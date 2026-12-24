@@ -90,9 +90,10 @@ void smoothNormals(Mesh& mesh, double creaseDegrees) {
     for (size_t corner = 0; corner < corners; ++corner) {
         const size_t first = corner - corner % 3;
         const Vec3 here = position(corner);
-        const Vec3 a = normalize(position(first + (corner + 1) % 3) - here);
-        const Vec3 b = normalize(position(first + (corner + 2) % 3) - here);
-        weighted[corner] = normal(corner) * std::acos(std::max(-1.0, std::min(1.0, dot(a, b))));
+        const Vec3 a = position(first + (corner + 1) % 3) - here, b = position(first + (corner + 2) % 3) - here;
+        const double doubledArea = length(cross(a, b)), angle = std::atan2(doubledArea, dot(a, b));
+        // By its angle alone, a sliver on a bevel's edge would tilt the normals of the large flat face next to it.
+        weighted[corner] = normal(corner) * (angle * doubledArea);
         cornersAt[{data[corner * 6], data[corner * 6 + 1], data[corner * 6 + 2]}].push_back(static_cast<uint32_t>(corner));
     }
 
