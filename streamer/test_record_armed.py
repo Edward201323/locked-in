@@ -47,7 +47,6 @@ def recorder(path: str, udp_port: int, armed: bool) -> int:
 
 
 def saved(path: pathlib.Path) -> list[tuple[int, float]]:
-    """(seq, time) of every sample in the file so far."""
     if not path.exists():
         return []
     lines = [line.split() for line in path.read_text().splitlines() if line and not line.startswith("#")]
@@ -120,7 +119,7 @@ def main() -> int:
         arriving(1.0)
         recorder_.send_signal(signal.SIGINT)
         recorder_.wait(timeout=3)
-        check("not armed: it saves from the start, as before", len(saved(path)) > 30, f"{len(saved(path))} samples")
+        check("not armed: it saves from the start", len(saved(path)) > 30, f"{len(saved(path))} samples")
 
     print("\nAll armed-recording checks passed.")
     return 0

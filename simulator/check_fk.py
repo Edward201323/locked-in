@@ -78,7 +78,6 @@ def expected(pose: list[float]) -> dict[str, np.ndarray]:
 
 
 def simulated(pose: list[float]) -> dict[str, np.ndarray]:
-    """World transform of every link, as the simulator computes it."""
     output = subprocess.run(
         [SIMULATOR, "--dump-fk", "--joint-map", JOINT_MAP, "--pose", *map(str, pose)],
         check=True,

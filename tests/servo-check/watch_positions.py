@@ -28,12 +28,10 @@ HIDE_CURSOR, SHOW_CURSOR, CLEAR_TO_EOL = "\033[?25l", "\033[?25h", "\033[K"
 
 
 def to_degrees(ticks: int) -> float:
-    """Convert encoder ticks to degrees away from the encoder's centre."""
     return (ticks - CENTER_TICKS) * 360 / TICKS_PER_REV
 
 
 def gauge(ticks: int) -> str:
-    """Draw where `ticks` sits in the encoder's 0-4095 range."""
     cells = ["─"] * GAUGE_WIDTH
     cells[GAUGE_WIDTH // 2] = "┼"
     fraction = min(max(ticks, 0), TICKS_PER_REV - 1) / (TICKS_PER_REV - 1)

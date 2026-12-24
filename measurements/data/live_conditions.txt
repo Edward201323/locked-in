@@ -1,1 +1,0 @@
-window 1280 x 800 pixels; in front at 0 of 5 checks

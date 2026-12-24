@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Generated using onshape-to-robot -->
 <!-- Onshape https://cad.onshape.com/documents/7715cc284bb430fe6dab4ffd/w/4fd0791b683777b02f8d975a/e/826c553ede3b7592eb9ca800 -->
-<!-- Changed from the SO-ARM100 original for the CS 184 digital twin: the colours below (white
-     printed parts, black servos), and the moving jaw has its own material. Nothing else. -->
+<!-- From https://github.com/TheRobotStudio/SO-ARM100 (Simulation/SO101, commit 141aea7bcac2), Apache 2.0.
+     Changed from the original: the colours below (white printed parts, black servos), and the moving
+     jaw has its own material. Nothing else. -->
 <robot name="so101_new_calib">
 
   <!-- Materials -->

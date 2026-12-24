@@ -2314,7 +2314,7 @@ void testProcess(const std::string& folder) {
         CHECK(child.lastLine() == "back at rest" && child.exitCode() == 0);
     }
 
-    test("process: stop() does not cut short a program that finishes itself (process.h: \"must never be cut short\")");
+    test("process: stop() does not cut short a program that finishes itself");
     {
         const std::string marker = folder + "/finished-despite-stop";
         ChildProcess child;

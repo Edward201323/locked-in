@@ -13,8 +13,8 @@ recording starts, plays it, then goes back to rest the way it came and only
 then lets go, so it never drops. Stopped early, it does not play the recording
 backwards: it folds straight to rest from where it is.
 
-The simulator's menu can start this too ("Play on the real arm"); its buttons
-then stand in for the Enter and Ctrl-C keys described here.
+The simulator's menu can start this too ("Move the real arm", then "Play"); its
+buttons then stand in for the Enter and Ctrl-C keys described here.
 
 Ctrl-C at any time sends it straight back to rest. A second Ctrl-C lets go of
 the arm at once, wherever it is; use that if something is being squeezed. It
@@ -247,7 +247,6 @@ class Driver:
         self.next_step = time.perf_counter()
 
     def send(self, pose: list[int]) -> None:
-        """Command one pose, wait out the control step, then check the arm followed."""
         self.bus.sync_write("Goal_Position", dict(zip(JOINTS, pose)), normalize=False, num_retry=RETRIES)
         self.next_step += 1 / CONTROL_HZ
         delay = self.next_step - time.perf_counter()
@@ -307,7 +306,6 @@ class PatientDriver(Driver):
         )
 
     def step(self, pose: list[int]) -> None:
-        """One control step: command `pose`, wait out the step, read the arm back."""
         super().send(pose)
         self.sends += 1
         if self.log and self.sends % CONTROL_HZ == 0:
@@ -463,7 +461,6 @@ def straight_home(driver: PatientDriver, home: list[int], stop: StopRequests) ->
 
 
 def side(value: int, reference: int) -> int:
-    """+1 if `value` is above `reference`, -1 if below, 0 if equal."""
     return (value > reference) - (value < reference)
 
 

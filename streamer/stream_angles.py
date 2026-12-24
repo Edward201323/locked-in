@@ -261,7 +261,6 @@ class Commands:
         self.closed = False
 
     def poll(self) -> list[list[str]]:
-        """Every complete line that has arrived since the last call, split into words."""
         while not self.closed and select.select([self.fd], [], [], 0)[0]:
             data = os.read(self.fd, 4096)
             if not data:

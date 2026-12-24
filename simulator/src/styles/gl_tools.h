@@ -7,8 +7,6 @@
 #include "../math3d.h"
 #include "../scene.h"
 
-// Small OpenGL helpers the styles share. A style is free not to use them.
-
 unsigned int linkProgram(const std::string& vertexSource, const std::string& fragmentSource, std::string& error);
 
 void setMatrix(unsigned int program, const char* name, const Mat4& matrix);

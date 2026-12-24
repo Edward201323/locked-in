@@ -4,7 +4,6 @@ namespace studio {
 
 const char* const kVersion = "#version 410 core\n";
 
-// What the scene is made of, for every program.
 const char* const kCommon = R"(
 const float PI = 3.14159265;
 

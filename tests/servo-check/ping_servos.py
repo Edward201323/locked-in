@@ -30,7 +30,6 @@ PING_RETRIES = 2
 
 
 def find_port() -> str:
-    """Return the only USB serial port, or exit asking for --port."""
     ports = sorted(glob.glob("/dev/tty.usbmodem*") + glob.glob("/dev/ttyACM*"))
     if len(ports) == 1:
         return ports[0]

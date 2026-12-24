@@ -137,7 +137,6 @@ sys.exit(D.drive(T.FakeBus(Now(), T.REST), T.CAL, D.Goals(), args.udp_port))
 
 
 def write_recording(path: pathlib.Path, samples) -> None:
-    """Save (time, values) samples the way the recorder does."""
     lines = ["# so101-angles v1", "# made up for simulator/test_menu.py"]
     lines += [A.format_sample(n, t, values) + " 0.000" for n, (t, values) in enumerate(samples)]
     path.write_text("\n".join(lines) + "\n")
@@ -582,7 +581,6 @@ def record_by_hand(c, root, port):
 
 
 def A_samples(path: pathlib.Path) -> list[tuple[int, float]]:
-    """(seq, time) of the samples in a recording, or none if it is not there."""
     if not path.exists():
         return []
     rows = [line.split() for line in path.read_text().splitlines() if line and not line.startswith("#")]

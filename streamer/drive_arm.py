@@ -79,7 +79,6 @@ class Goals:
         self.done = False
 
     def poll(self) -> list[float] | None:
-        """Take everything that has arrived and return the newest pose asked for."""
         while not self.done and select.select([self.fd], [], [], 0)[0]:
             data = os.read(self.fd, 4096)
             if not data:

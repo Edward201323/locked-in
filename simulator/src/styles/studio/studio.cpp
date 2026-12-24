@@ -426,7 +426,6 @@ void StudioStyle::useScene(unsigned int program) {
     setPair(program, "uPatchHalf", patchHalf_.x, patchHalf_.y);
 }
 
-// The corners of the boxes around `items`, in the scene.
 std::vector<Vec3> cornersOf(const Frame& frame, const std::vector<DrawItem>& items, Vec3& low, Vec3& high) {
     std::vector<Vec3> corners;
     low = {1e9, 1e9, 1e9}, high = {-1e9, -1e9, -1e9};
