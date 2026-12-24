@@ -550,6 +550,8 @@ void main() {
 )";
 
 // First pass over the arm: where it is on the screen, which way it faces, and what it is made of.
+// What goes from corners to pixels is `centroid`: on a triangle's edge a pixel's middle can lie outside the triangle, and
+// the values worked out there would be out of range and show as odd dots.
 const char* const kArmVertex = R"(
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
@@ -557,11 +559,11 @@ layout(location = 2) in vec3 aTag;  // on a screw's head: where, from -1 to 1, a
 layout(location = 3) in float aOpen;  // see openness.h
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
-out vec3 vPosition;
-out vec3 vNormal;
-out vec3 vLocal;
-out vec3 vTag;
-out float vOpen;
+centroid out vec3 vPosition;
+centroid out vec3 vNormal;
+centroid out vec3 vLocal;
+centroid out vec3 vTag;
+centroid out float vOpen;
 
 void main() {
     vec4 world = uModel * vec4(aPosition, 1.0);
@@ -575,9 +577,9 @@ void main() {
 )";
 
 const char* const kArmShapeFragment = R"(
-in vec3 vPosition;
-in vec3 vNormal;
-in float vOpen;
+centroid in vec3 vPosition;
+centroid in vec3 vNormal;
+centroid in float vOpen;
 uniform vec3 uEye;
 uniform vec3 uColor;
 uniform float uMetallic;
@@ -685,16 +687,6 @@ void main() {
 const char* const kCamera = R"(
 uniform vec3 uEye;
 uniform vec3 uForward;
-uniform float uFocus;
-
-// Every surface writes its depth's blur next to its colour: the radius of the circle a point becomes on the sensor, as
-// a part of the picture's height. Positive behind the plane of focus.
-const float kAperture = 0.0085;
-
-float blurAt(vec3 position) {
-    float depth = max(dot(position - uEye, uForward), 0.02);
-    return clamp(kAperture * (1.0 - uFocus / depth), -0.012, 0.012);
-}
 
 vec3 fresnel(vec3 mirror, float facing, float roughness) {
     return mirror + (max(vec3(1.0 - roughness), mirror) - mirror) * pow(1.0 - facing, 5.0);
@@ -702,11 +694,11 @@ vec3 fresnel(vec3 mirror, float facing, float roughness) {
 )";
 
 const char* const kArmFragment = R"(
-in vec3 vPosition;
-in vec3 vNormal;
-in vec3 vLocal;
-in vec3 vTag;
-in float vOpen;
+centroid in vec3 vPosition;
+centroid in vec3 vNormal;
+centroid in vec3 vLocal;
+centroid in vec3 vTag;
+centroid in float vOpen;
 uniform vec3 uColor;
 uniform float uRoughness;
 uniform sampler2D uShapeNormal;
@@ -725,16 +717,18 @@ float distanceOf(float depth) {
 }
 
 // The light on this point: the average of the 2 x 2 pixels that share the light points, leaving out those that show some
-// other surface. On the arm's edges that can be all four; then all neighbours count, the ones most like it the most.
+// other surface. On the arm's edges some shares are then missing, and without them the light would be far off; so there
+// the other neighbours are asked for them, and what none of them has is made up from all neighbours, the ones most like
+// this point the most.
 vec4 lightHere(vec3 normal) {
     ivec2 here = ivec2(gl_FragCoord.xy), last = textureSize(uShapeDepth, 0) - 1;
     float distance = distanceOf(gl_FragCoord.z);
-    vec4 sum = vec4(0.0), rough = vec4(0.0);
-    float weights = 0.0, roughWeights = 1e-9;
+    vec4 shares[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0)), weights = vec4(0.0), rough = vec4(0.0);
+    float roughWeights = 1e-9;
     for (int i = 0; i < 9; ++i) {
         const ivec2 kOrder[9] = ivec2[9](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(-1, 0), ivec2(0, -1),
                                          ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));
-        if (i == 4 && weights > 0.0) break;
+        if (i == 4 && dot(weights, vec4(1.0)) > 3.5) break;
         ivec2 at = clamp(here + kOrder[i], ivec2(0), last);
         float depth = texelFetch(uShapeDepth, at, 0).r;
         if (depth == 1.0) continue;
@@ -744,10 +738,14 @@ vec4 lightHere(vec3 normal) {
         rough += light * roughWeight;
         roughWeights += roughWeight;
         float weight = smoothstep(0.80, 0.95, fit);
-        sum += light * weight;
-        weights += weight;
+        int share = (at.x & 1) + 2 * (at.y & 1);
+        shares[share] += light * weight;
+        weights[share] += weight;
     }
-    return weights > 0.0 ? sum / weights : rough / roughWeights;
+    rough /= roughWeights;
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 4; ++i) sum += 0.25 * mix(rough, shares[i] / max(weights[i], 1e-4), min(weights[i], 1.0));
+    return sum;
 }
 
 // The servo's model is one piece, but its horns, their middle screws and the pins of its plugs are metal.
@@ -824,6 +822,7 @@ void main() {
     float facing = max(dot(normal, toEye), 0.0), roughness = clamp(uRoughness + printGloss, 0.3, 0.7);
     vec3 matte = uColor, mirror = vec3(uServo ? 0.028 : 0.04);  // the servos' moulded grain swallows part of it
     bool screw = vTag.z > 0.5;
+    float tagPixel = max(fwidth(vTag.x), fwidth(vTag.y)) + 1e-5;
     if (screw || (uServo && servoMetal())) {
         matte = vec3(0.0);
         mirror = screw ? vec3(0.90, 0.88, 0.85) : vec3(0.62, 0.61, 0.59);
@@ -839,7 +838,8 @@ void main() {
         // One sees into a screw's hole along the line that light comes in by, which the coarse shadow maps miss.
         light.a = 1.0;
         vec2 arms = abs(vTag.xy);
-        if (min(arms.x, arms.y) < 0.15 && max(arms.x, arms.y) < 0.62) mirror *= 0.10;
+        float outsideSlot = max(min(arms.x, arms.y) - 0.15, max(arms.x, arms.y) - 0.62);
+        mirror *= mix(0.10, 1.0, smoothstep(-0.5, 0.5, outsideSlot / tagPixel));
     }
     // Into the bottom of holes and narrow gaps next to no light finds its way.
     float open = smoothstep(0.02, 0.42, vOpen);
@@ -864,7 +864,7 @@ void main() {
         around = mix(around, neighbours.rgb, neighbours.a * uMetallic);
     }
     color += shine * around;
-    fragColor = vec4(color, blurAt(vPosition));
+    fragColor = vec4(color, 1.0);
 }
 )";
 
@@ -874,9 +874,9 @@ layout(location = 1) in vec3 aNormal;
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
 uniform vec3 uEye;
-out vec3 vPosition;
-out vec3 vNormal;
-out vec3 vLight;
+centroid out vec3 vPosition;
+centroid out vec3 vNormal;
+centroid out vec3 vLight;
 
 void main() {
     vPosition = (uModel * vec4(aPosition, 1.0)).xyz;
@@ -887,9 +887,9 @@ void main() {
 )";
 
 const char* const kTableFragment = R"(
-in vec3 vPosition;
-in vec3 vNormal;
-in vec3 vLight;
+centroid in vec3 vPosition;
+centroid in vec3 vNormal;
+centroid in vec3 vLight;
 uniform sampler2D uTableTopLight;
 uniform sampler2D uReflection;
 uniform vec2 uPicture;
@@ -929,8 +929,8 @@ void linoleum(vec2 at, out vec3 matte, out float shiny) {
     if (chance > 0.62) {
         vec2 speck = 0.15 + 0.7 * vec2(hash(cell + 17.0), hash(cell + 31.0));
         float size = mix(0.00012, 0.00030, fract(chance * 37.0));
-        // Smaller than a pixel it stays as wide as one and gets fainter instead.
-        float shown = max(size, 0.5 * across), away = length(inCell - speck) * 0.012;
+        // Smaller than two pixels it stays as wide as that and gets fainter instead, or it would twinkle.
+        float shown = max(size, 0.9 * across), away = length(inCell - speck) * 0.012;
         matte += 0.30 * square(size / shown) * (1.0 - smoothstep(0.6 * shown, 1.2 * shown, away));
     }
 }
@@ -947,21 +947,31 @@ float printedGrid(vec2 at) {
     return max(covered.x, covered.y) * inside * (0.9 + 0.1 * blots(at + 2.3, 0.004));
 }
 
+const vec3 kFibres = vec3(0.620, 0.480, 0.325), kCut = vec3(0.450, 0.325, 0.205);
+
+// One layer of the plywood's edge. Every second one is turned, so one sees its fibres from their ends, which look darker.
+// Around the table's corners the one gradually becomes the other.
+vec3 layerOfPlywood(float which, float alongX, float along) {
+    float ends = mod(which, 2.0) < 0.5 ? alongX : 1.0 - alongX;
+    float grain = mix(blots(vec2(along * 0.08, vPosition.z), 0.0003), blots(vec2(along, vPosition.z), 0.00035), ends);
+    return mix(kFibres, kCut, ends) * (1.0 + 0.10 * grain + 0.14 * (hash(vec2(which, 3.0)) - 0.5) + 0.08 * blots(vec2(along, 20.0 * vPosition.z), 0.045));
+}
+
 void plywood(vec3 normal, out vec3 matte) {
     const float kLayer = 0.00139;
-    bool alongX = abs(normal.y) > abs(normal.x);
-    float along = alongX ? vPosition.x : vPosition.y;
+    // On each side of the table one of the two stays the same, so that the sum runs on around the corners.
+    float along = vPosition.x + vPosition.y;
     float height = vPosition.z - uPaperHeight + 0.00012 * blots(vec2(along, vPosition.z * 0.5), 0.02);
-    float layer = height / kLayer, which = floor(layer), inLayer = layer - which, pixel = fwidth(layer);
-    // Every second layer is turned, so one sees its fibres from their ends, which look darker.
-    bool ends = (mod(which, 2.0) < 0.5) == alongX;
-    vec3 fibres = vec3(0.620, 0.480, 0.325), cut = vec3(0.450, 0.325, 0.205);
-    float grain = ends ? blots(vec2(along, vPosition.z), 0.00035) : blots(vec2(along * 0.08, vPosition.z), 0.0003);
-    vec3 own = (ends ? cut : fibres) * (1.0 + 0.10 * grain + 0.14 * (hash(vec2(which, 3.0)) - 0.5) + 0.08 * blots(vec2(along, which), 0.045));
-    float glue = 1.0 - smoothstep(0.05, 0.10 + pixel, min(inLayer, 1.0 - inLayer));
+    float layer = height / kLayer, pixel = fwidth(layer) + 1e-4;
+    // How much of the pixel is above the nearest joint, and how much of it is glue, whose line stays wider than a pixel.
+    float joint = round(layer), away = layer - joint, wide = 1.3 * pixel, line = 0.075 + 0.5 * pixel;
+    float above = clamp(away / wide + 0.5, 0.0, 1.0);
+    float glue = (clamp(away + 0.5 * wide, -line, line) - clamp(away - 0.5 * wide, -line, line)) / wide;
+    float alongX = square(normal.y) / max(dot(normal.xy, normal.xy), 1e-6);
+    vec3 own = mix(layerOfPlywood(joint - 1.0, alongX, along), layerOfPlywood(joint, alongX, along), above);
     own *= 1.0 - 0.45 * glue;
     // Too far away to tell the layers apart, there is only their average.
-    matte = mix(own, 0.47 * (fibres + cut), smoothstep(0.45, 1.1, pixel));
+    matte = mix(own, 0.47 * (kFibres + kCut), smoothstep(0.45, 1.1, pixel));
 }
 
 void main() {
@@ -1011,7 +1021,7 @@ void main() {
     }
     vec3 shine = shiny * fresnel(vec3(0.04), max(dot(normal, toEye), 0.0), kRoughness);
     vec3 color = matte * (1.0 - shine) * light / PI + shine * reflected;
-    fragColor = vec4(color, blurAt(vPosition));
+    fragColor = vec4(color, 1.0);
 }
 )";
 
@@ -1047,18 +1057,14 @@ void main() {
         unrolled = outward * (kPaperFlat + kPaperCurve * angle + max(at.z - kPaperCurve, 0.0));
     }
     vec2 at = paperToTexture(unrolled);
-    float passed = textureLod(uPastArm, at, 2.0).r, blur = 0.0;  // no blur: there is nothing on the paper to blur
-    float past = pastObjects(unrolled);
-    if (past < 1.0) {
-        passed = min(passed, past);
-        blur = blurAt(uEye + ray * along);
-    }
+    float passed = min(textureLod(uPastArm, at, 2.0).r, pastObjects(unrolled));
     vec3 light = textureLod(uPaperLit, at, 0.0).rgb * passed;
-    fragColor = vec4(kPaperColor * light / PI, blur);
+    fragColor = vec4(kPaperColor * light / PI, 1.0);
 }
 )";
 
-// The lens, the sensor and the development of the picture.
+// The sensor and the development of the picture. There is no lens blur, everything is in focus as in a catalogue: from close
+// by, the gripper is so much nearer than the base that no focus would keep both of them sharp.
 const char* const kDevelopFragment = R"(
 in vec2 vAt;
 uniform sampler2D uPhoto;
@@ -1077,45 +1083,13 @@ vec3 noiseAt(ivec2 pixel) {
     return vec3(v >> 16u) / 65536.0 + vec3(v & 65535u) / 65536.0 - 1.0;
 }
 
-// How far a point in the picture spreads, seen from a pixel whose own blur is `own`. What is behind the pixel may not
-// spread over it further than the pixel itself does.
-float spreadOf(float blur, float own) {
-    return blur > own ? min(abs(blur), 2.0 * abs(own)) : abs(blur);
-}
-
-vec3 throughLens() {
-    const float kWidest = 0.010;
-    vec4 middle = textureLod(uPhoto, vAt, 0.0);
-    // Nothing but paper around here.
-    if (textureLod(uGlow, vAt, 2.0).a == 0.0) return middle.rgb;
-    vec2 unit = vec2(uPicture.y / uPicture.x, 1.0);
-    float reach = min(spreadOf(middle.a, middle.a), kWidest);
-    for (int i = 0; i < 6; ++i) {
-        float radius = (i & 1) == 0 ? kWidest : 0.45 * kWidest, angle = float(i) * 1.0472;
-        float spread = spreadOf(textureLod(uPhoto, vAt + vec2(cos(angle), sin(angle)) * unit * radius, 0.0).a, middle.a);
-        if (spread > radius * 0.8) reach = max(reach, min(spread, kWidest));
-    }
-    if (reach * uPicture.y < 0.5) return middle.rgb;
-    const int kTaps = 18;
-    vec3 sum = middle.rgb;
-    float weights = 1.0;
-    for (int i = 1; i <= kTaps; ++i) {
-        float radius = sqrt(float(i) / float(kTaps)) * reach, angle = float(i) * 2.39996323;
-        vec4 tap = textureLod(uPhoto, vAt + vec2(cos(angle), sin(angle)) * unit * radius, 0.0);
-        float covers = smoothstep(radius - 0.0008, radius + 0.0008, spreadOf(tap.a, middle.a));
-        sum += mix(sum / weights, tap.rgb, covers);
-        weights += 1.0;
-    }
-    return sum / weights;
-}
-
 vec3 film(vec3 x) {
     vec3 bent = pow(x, vec3(1.45));
     return bent / (bent + 0.60);
 }
 
 void main() {
-    vec3 light = throughLens();
+    vec3 light = textureLod(uPhoto, vAt, 0.0).rgb;
     vec3 glow = 0.5 * textureLod(uGlow, vAt, 3.0).rgb + 0.5 * textureLod(uGlow, vAt, 5.0).rgb;
     light = mix(light, glow, 0.025);
     vec2 off = (vAt - 0.5) * vec2(uPicture.x / uPicture.y, 1.0);

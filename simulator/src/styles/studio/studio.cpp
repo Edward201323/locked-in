@@ -661,21 +661,10 @@ void StudioStyle::render(const Frame& frame) {
     const Mat4 mirror = translation({0, 0, 2 * tableTop_}) * scaling({1, 1, -1});
     lightArm(frame, mirrored_, viewProjection * mirror, transformPoint(mirror, scene.eye), true);
 
-    // In focus: the middle of the arm, as far away as it is along the view.
-    // The near parts count for more, as they do for the eye.
-    double nearness = 0, parts = 0;
-    for (const DrawItem& item : frame.items) {
-        if (item.role != Role::Printed) continue;
-        const Mesh& shape = frame.meshes[item.mesh].shape;
-        const Vec3 middle = transformPoint(item.model, (shape.low + shape.high) * 0.5);
-        nearness += 1 / std::max(dot(middle - scene.eye, camera.forward), 0.05), parts += 1;
-    }
-    const double focus = parts > 0 ? parts / nearness : 1.0;
     auto useCamera = [&](unsigned int program) {
         useScene(program);
         setVector(program, "uEye", scene.eye);
         setVector(program, "uForward", camera.forward);
-        setNumber(program, "uFocus", focus);
         setMatrix(program, "uViewProjection", viewProjection);
         setPair(program, "uPicture", picture_.width, picture_.height);
     };
