@@ -519,17 +519,39 @@ void testStl(const std::string& folder) {
         CHECK_NEAR(worst, 0, 1e-6);
     }
 
-    test("smoothNormals: with the limit above 90 degrees a box's corners are rounded off");
+    test("smoothNormals: with the limit above 90 degrees a cube's corners are rounded off evenly, whichever way its faces are cut");
+    {
+        // A corner that two of a face's triangles share must not count that face twice.
+        std::vector<Triangle> cutOtherwise;
+        const std::vector<Triangle> cube = boxTriangles({-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5});
+        for (size_t t = 0; t < cube.size(); t += 2) {
+            const Vec3 a = cube[t][0], b = cube[t][1], c = cube[t][2], d = cube[t + 1][2];
+            cutOtherwise.push_back({a, b, d}), cutOtherwise.push_back({b, c, d});
+        }
+        for (const std::vector<Triangle>& triangles : {cube, cutOtherwise}) {
+            Mesh smoothed = meshOf(triangles, folder);
+            CHECK(smoothed.triangleCount() == 12);
+            smoothNormals(smoothed, 100);
+            for (size_t corner = 0; corner < smoothed.vertices.size() / 6; ++corner) {
+                CHECK_VEC(cornerNormal(smoothed, corner), normalize(cornerPosition(smoothed, corner)), 1e-5);
+            }
+        }
+    }
+
+    test("smoothNormals: a box of three different sides gets one normal per corner, pointing outwards");
     {
         Mesh smoothed = binary;
         smoothNormals(smoothed, 100);
         const Vec3 middle = (low + high) * 0.5;
+        std::map<std::tuple<double, double, double>, Vec3> normals;
         for (size_t corner = 0; corner < smoothed.vertices.size() / 6; ++corner) {
-            const Vec3 from = cornerPosition(smoothed, corner) - middle;
-            const Vec3 expected = normalize({from.x > 0 ? 1.0 : -1.0, from.y > 0 ? 1.0 : -1.0, from.z > 0 ? 1.0 : -1.0});
-            CHECK_VEC(cornerNormal(smoothed, corner), expected, 1e-5);
-            CHECK_VEC(cornerPosition(smoothed, corner), cornerPosition(binary, corner), 0);
+            const Vec3 p = cornerPosition(smoothed, corner), n = cornerNormal(smoothed, corner), from = p - middle;
+            CHECK_NEAR(length(n), 1, 1e-6);
+            CHECK(n.x * from.x > 0 && n.y * from.y > 0 && n.z * from.z > 0);
+            CHECK_VEC(n, normals.emplace(std::make_tuple(p.x, p.y, p.z), n).first->second, 1e-6);
+            CHECK_VEC(p, cornerPosition(binary, corner), 0);
         }
+        CHECK(normals.size() == 8);
     }
 
     test("smoothNormals: a ball of flat triangles gets one normal per point, pointing outwards");
