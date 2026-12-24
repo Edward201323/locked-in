@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -16,19 +17,32 @@ struct KeyPress {
     char character = 0;
 };
 
+// The menu's colours: dark and a little blue, so that the picture is the brightest thing in the window.
 namespace theme {
-const Color panel{0.271f, 0.271f, 0.271f, 1};
-const Color bar{0.161f, 0.161f, 0.161f, 1};
-const Color header{0.204f, 0.204f, 0.196f, 1};
-const Color field{0.122f, 0.129f, 0.137f, 1};
-const Color hover{0.227f, 0.227f, 0.227f, 1};
-const Color accent{0.102f, 0.569f, 0.773f, 1};
-const Color fill{0.165f, 0.369f, 0.482f, 1};
-const Color text{0.80f, 0.80f, 0.80f, 1};
-const Color label{0.62f, 0.62f, 0.62f, 1};
-const Color faint{0.47f, 0.47f, 0.47f, 1};
-const Color warning{1.0f, 0.74f, 0.30f, 1};
+constexpr Color hex(unsigned int rgb, float alpha = 1) {
+    return {((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, alpha};
 }
+constexpr Color panel = hex(0x25282D), rail = hex(0x1C1E22);
+constexpr Color field = hex(0x17191C);  // what holds something: the message box, lists, slider tracks
+constexpr Color button = hex(0x383C43), hover = hex(0x474C55);
+constexpr Color accent = hex(0x1A7FAE), onAccent = hex(0xFFFFFF);  // what is switched on or is the main thing to press, and words on it
+constexpr Color fill = hex(0x24566F);                              // the filled part of a slider
+constexpr Color strong = hex(0xFFFFFF), text = hex(0xD5D8DC), label = hex(0xA3A9B2), faint = hex(0x8B929C);  // words, from titles to asides
+constexpr Color warning = hex(0xFFBD4D);
+constexpr Color edge = hex(0x000000, 0.45f);
+constexpr Color overlay = hex(0x1C1E22, 0.86f);  // the chips lying over the 3D view
+}
+
+enum class Icon { Arm, Recordings, View, Keys, Hide, Show, Right };
+
+// One of the icons in the rail.
+struct Tab {
+    std::string label;
+    Icon icon;
+    bool current = false;
+    bool running = false;  // a dot: something is going on in there
+    bool enabled = true;
+};
 
 class Ui {
 public:
@@ -41,20 +55,46 @@ public:
     void begin(int width, int height, double scale, double mouseX, double mouseY, bool clicked, bool held);
 
     void rect(double x, double y, double w, double h, Color color, double radius = 0);
+
+    // A piece of the menu's background. The mouse over it belongs to the menu, not to the 3D view.
+    void panel(double x, double y, double w, double h, Color color, double radius = 0);
+    // Whether that point was on such a piece in the last frame drawn.
+    bool over(double x, double y) const;
+
+    // Between these two only what falls inside the box is drawn, or feels the mouse.
+    void clip(double x, double y, double w, double h);
+    void unclip();
+
+    // A column that scrolls when what is in it is taller than its box. The first returns how far down it is scrolled;
+    // the second is told how tall the column turned out, and how far the wheel was turned.
+    double beginScroll(int id, double x, double y, double w, double h);
+    void endScroll(double contentHeight, double wheel);
+
     void line(double x0, double y0, double x1, double y1, double width, Color color);
     void triangle(double x0, double y0, double x1, double y1, double x2, double y2, Color color);
 
     void text(double x, double y, const std::string& words, double size, Color color);
+    // The same, halfway down a row of height h.
+    void textIn(double x, double y, double h, const std::string& words, double size, Color color);
     double textWidth(const std::string& words, double size) const;
+    void icon(Icon kind, double centreX, double centreY, double size, Color color);
 
     double paragraph(double x, double y, double width, const std::string& words, double size, Color color);
     double paragraphHeight(double width, const std::string& words, double size);
 
+    // A label ending in a key, as "Home (R)" does, has the key drawn fainter beside the words.
     bool button(double x, double y, double w, double h, const std::string& label, bool active);
+    bool iconButton(double x, double y, double size, Icon kind, const std::string& label);
+
+    // One of several, side by side; returns the one just picked, or -1.
+    int choice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current);
+
+    bool tab(double x, double y, double w, double h, const Tab& tab);
 
     bool row(double x, double y, double w, double h, const std::string& label, bool selected);
 
-    bool section(double x, double y, double w, const std::string& label, bool& open);
+    void heading(double x, double y, double h, const std::string& label);
+    void caption(double x, double y, const std::string& label);
 
     bool slider(int id, double x, double y, double w, const std::string& label, const std::string& value, double& fraction);
 
@@ -83,9 +123,29 @@ public:
 private:
     void vertex(double x, double y, double u, double v, Color color, double localX = 0, double localY = 0, double halfW = 0,
                 double halfH = 0, double radius = -1);
+    bool answersTo(const std::string& label);
+    void labelIn(double x, double y, double w, double h, const std::string& label, double size, Color ink, Color keyInk, bool centred);
+    void ring(double centreX, double centreY, double radius, double width, Color color);
     void glyphQuad(double x, double y, double w, double h, double u0, double v0, double u1, double v1, Color color);
 
+    struct Box {
+        double x, y, w, h;
+        bool holds(double px, double py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+    };
+    struct Batch {
+        size_t firstVertex;
+        bool clipped;
+        Box box;
+    };
+    struct Scroll {
+        double at = 0, content = 0;
+    };
+
     std::vector<float> vertices_;
+    std::vector<Batch> batches_;
+    std::vector<Box> panels_, panelsLast_;
+    std::map<int, Scroll> scrolls_;
+    int scrolling_ = -1;
     unsigned int program_ = 0, vertexArray_ = 0, buffer_ = 0, texture_ = 0;
     int width_ = 1, height_ = 1;
     double scale_ = 1, mouseX_ = 0, mouseY_ = 0;

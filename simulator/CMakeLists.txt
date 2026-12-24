@@ -38,6 +38,7 @@ add_executable(simulator
   src/jointmap.cpp
   src/kinematics.cpp
   src/png.cpp
+  src/pretend_arm.cpp
   src/process.cpp
   src/renderer.cpp
   src/selfcollision.cpp
@@ -77,6 +78,7 @@ add_executable(simulator_tests
   src/jointmap.cpp
   src/kinematics.cpp
   src/png.cpp
+  src/pretend_arm.cpp
   src/process.cpp
   src/selfcollision.cpp
   src/shapes.cpp

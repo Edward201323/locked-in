@@ -22,8 +22,10 @@ With --exact the pretend arm goes straight to each pose it is sent, with no
 easing of its own and only a cap a quarter above SLIDER_SPEED, which evens out
 poses that arrive in fits and starts. The simulator uses this: it does the
 easing itself, with the same limits, because it also has to stop the arm at
-the table and at its own parts, and only it knows where those are. The move back to rest at the
-end is still made here if the arm is not already there.
+the table and at its own parts, and only it knows where those are. For the
+same reason it is the simulator that brings the arm back to rest before it
+says q. Told to finish anywhere else, the pretend arm stops at the last pose it
+was sent, because the straight way to rest from there can lead through its base.
 
 With --no-save nothing is written: the sliders just pose the pretend arm,
 which is what the simulator's "Edit servos" does when "Move the real arm" is
@@ -87,7 +89,8 @@ def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool
 
     With `path` None the poses are sent but not saved. With `exact` the arm
     goes straight to each pose asked for, a little faster than SLIDER_SPEED at
-    most: whoever sends them has done the easing.
+    most, and nowhere else: whoever sends them does the easing, and brings it
+    back to rest.
     """
     lows, highs = limits(calibration)
     rest = P.to_angles(P.rest_pose(calibration), calibration)
@@ -111,6 +114,10 @@ def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool
         def step(target: list[float]) -> None:
             """Move the pretend arm one step towards `target`, never past what the real arm can reach."""
             nonlocal pose, speed
+            if exact:
+                reach = [EXACT_SPEED * degree / hz for degree in DEGREE]
+                pose = [w if abs(w - p) <= r else p + math.copysign(r, w - p) for p, w, r in zip(pose, target, reach)]
+                return
             pose, speed = follow(pose, speed, target, hz)
             for k, (low, high) in enumerate(zip(lows, highs)):
                 if not low <= pose[k] <= high:
@@ -127,24 +134,20 @@ def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool
         try:
             for _ in pace(hz):
                 asked = goals.poll()
-                if goals.done:
-                    break
                 if asked is not None:
                     wanted = [min(max(w, low), high) for w, low, high in zip(asked, lows, highs)]
-                if exact:
-                    reach = [EXACT_SPEED * degree / hz for degree in DEGREE]
-                    pose = [p + min(max(w - p, -r), r) for p, w, r in zip(pose, wanted, reach)]
-                    speed = [0.0] * len(JOINTS)
-                else:
-                    step(wanted)
+                if goals.done:
+                    break
+                step(wanted)
                 t = time.time()
                 save(pose, t)
         except KeyboardInterrupt:
             pass
+        last = wanted if exact else rest
         for _ in pace(hz):
-            if pose == rest:
+            if pose == last:
                 break
-            step(rest)
+            step(last)
             t += 1 / hz
             save(pose, t)
     return len(poses)
@@ -171,7 +174,7 @@ def main() -> int:
             sys.exit(f"{path} already exists; pick another name.")
         path.parent.mkdir(parents=True, exist_ok=True)
     count = record(path, json.loads(CALIBRATION.read_text()), Goals(), args.hz, args.udp_port, args.exact)
-    print(f"Saved {path} ({count} samples)" if path else "Back at rest.", flush=True)
+    print(f"Saved {path} ({count} samples)" if path else "Finished.", flush=True)
     return 0
 
 

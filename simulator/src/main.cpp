@@ -7,6 +7,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <map>
 #include <string>
@@ -22,6 +23,7 @@
 #include "kinematics.h"
 #include "math3d.h"
 #include "png.h"
+#include "pretend_arm.h"
 #include "process.h"
 #include "renderer.h"
 #include "selfcollision.h"
@@ -69,6 +71,7 @@ struct Options {
     std::string checkTable;
     std::string checkSelf;
     std::string style = "isaac";
+    bool menuHidden = false;
     bool grid = false;
     int size[2] = {1280, 800};
     int bench = 0;
@@ -79,7 +82,7 @@ const char* const kUsage =
     "  (no options)             draw the arm and move it from the socket; pick a source from the menu\n"
     "                           (W A S D or the arrow keys move the camera, dragging the mouse turns it;\n"
     "                           R, 1, 2, 3 pick a view, G switches Studio's table grid, P saves a picture, Space plays\n"
-    "                           or pauses, Esc quits)\n"
+    "                           or pauses, Tab hides or shows the menu, Esc quits)\n"
     "  --live                   start following the real arm at once, as the menu's Live arm button does\n"
     "  --play NAME              start playing streamer/recordings/NAME.txt at once, as clicking it does\n"
     "  --port N                 UDP port on 127.0.0.1 to listen on (default 18400)\n"
@@ -87,6 +90,7 @@ const char* const kUsage =
     "                           elbow flex, wrist flex, wrist roll in degrees, then gripper 0-1\n"
     "  --view AZIMUTH ELEVATION where the camera starts, in degrees around and above the arm (default -55 17)\n"
     "  --style NAME             how the scene is drawn: isaac (the default) or studio\n"
+    "  --hide-menu              start with the menu hidden, as the Tab key hides it\n"
     "  --grid                   start with a 10 cm grid on the table, as the G key switches on; Studio only\n"
     "  --screenshot FILE.png    save one frame and quit\n"
     "  --after SECONDS          with --screenshot: run this long first\n"
@@ -104,18 +108,19 @@ const char* const kUsage =
     "                           clicks. For testing the gripper target\n"
     "  --press KEYS             pretend these shortcut keys were pressed, 1.5 seconds apart, once the pretend\n"
     "                           clicks and drags are done: r 1 2 3 p g and the space as themselves, P for Shift-P,\n"
-    "                           \"<\" for Delete, \"!\" for Enter, \"~\" for Esc. For testing the menu\n"
+    "                           \"<\" for Delete, \"!\" for Enter, \"~\" for Esc, \"|\" for Tab. For testing the menu\n"
     "  --do \"STEP; STEP; ...\"   work the menu from a list of steps, a quarter of a second apart, for testing:\n"
     "                             click-on LABEL   click the button, row, tick box or section with that label\n"
     "                             slide LABEL F    drag that slider to F, from 0 to 1\n"
     "                             seek F           drag the playback bar to F, from 0 to 1\n"
-    "                             key NAME         space, delete, enter, esc, r, 1, 2, 3, g, p or P (Shift-P)\n"
+    "                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, p or P (Shift-P)\n"
     "                             focus N          give text box N the keyboard (1 new name, 2 rename)\n"
     "                             type TEXT        type TEXT; the special characters are those of --type\n"
     "                             click X Y        press the mouse at that point of the window\n"
     "                             drag X0 Y0 X1 Y1 press there, drag to the second point, let go\n"
     "                             dragball DX DY   drag the gripper's ball that far across the window\n"
     "                             scroll N         turn the wheel N notches over the list\n"
+    "                             wheel X Y N      turn it N notches with the mouse at that point of the window\n"
     "                             wait SECONDS     do nothing for that long\n"
     "                             state FILE       write what the menu shows and holds to FILE\n"
     "                             shot FILE.png    save a picture of the whole window\n"
@@ -194,6 +199,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
                 std::fprintf(stderr, "There is no style called %s. The styles are: %s.\n", options.style.c_str(), styleNames().c_str());
                 return false;
             }
+        } else if (flag == "--hide-menu") {
+            options.menuHidden = true;
         } else if (flag == "--grid") {
             options.grid = true;
         } else if (flag == "--bench" && left >= 1) {
@@ -296,7 +303,7 @@ void onKey(GLFWwindow* window, int key, int, int action, int modifiers) {
     if (key == GLFW_KEY_KP_ENTER) key = GLFW_KEY_ENTER;
     if (key == GLFW_KEY_BACKSPACE) key = GLFW_KEY_DELETE;
     for (int shortcut : {GLFW_KEY_ESCAPE, GLFW_KEY_ENTER, GLFW_KEY_SPACE, GLFW_KEY_DELETE, GLFW_KEY_R, GLFW_KEY_P,
-                         GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3, GLFW_KEY_V, GLFW_KEY_G}) {
+                         GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3, GLFW_KEY_V, GLFW_KEY_G, GLFW_KEY_TAB}) {
         if (key == shortcut) g_shortcuts.push_back({key, shift});
     }
 }
@@ -614,7 +621,7 @@ int main(int argc, char** argv) {
     glfwSetScrollCallback(window, onScroll);
     glfwSetCharCallback(window, onCharacter);
     std::printf("W A S D or the arrow keys move the camera; drag with the mouse to turn it. R, 1, 2, 3 pick a view,\n"
-                "P saves a picture, Space plays or pauses. Esc quits.\n");
+                "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc quits.\n");
 
     Renderer renderer;
     if (!renderer.setStyle(options.style, error)) {
@@ -802,8 +809,18 @@ int main(int argc, char** argv) {
     bool dragging = false;
 
     const bool menuShown = !options.fixedPose;
-    const double kPanelWidth = 300;
-    bool openSource = true, openControl = true, openRecordings = true;
+    // The menu is a rail of icons down the right edge, and beside it the page of the one that is picked, which can be hidden.
+    const double kRailWidth = 68, kPageWidth = 272;
+    bool menuOpen = !options.menuHidden;
+    // The rail's icons, from the top. What each one's page draws is in the list `sections` further down.
+    enum SectionId { kArm, kRecordings, kView, kKeys, kSectionCount };
+    int shown = kArm;
+    double noteHeight = 80;
+    auto viewAcross = [&]() {
+        int w = 1, h = 1;
+        glfwGetWindowSize(window, &w, &h);
+        return menuShown ? std::max(w - kRailWidth - (menuOpen ? kPageWidth : 0), 1.0) : w;
+    };
     bool wasHeld = false, menuHolds = false;
     enum class Source {
         None,
@@ -868,6 +885,14 @@ int main(int argc, char** argv) {
     double sliderLow[6] = {}, sliderHigh[6] = {}, sliderGoal[6] = {};
     std::string armStatus, armProblem, armVoltage;
     auto motorsOn = [&]() { return source == Source::Edit || source == Source::ArmPlayback; };
+    // Whether something is going on that has to be finished, or answered, before anything else can be started.
+    auto busy = [&]() {
+        return motorsOn() || countdownUntil > 0 || source == Source::Record || source == Source::Compose || source == Source::Pose ||
+               page == Page::ConfirmEdit || page == Page::ConfirmArmPlayback || page == Page::ConfirmDelete;
+    };
+    auto busySection = [&]() {
+        return source == Source::Edit || source == Source::Pose || (!motorsOn() && page == Page::ConfirmEdit) ? kArm : kRecordings;
+    };
     auto sendGoal = [&]() {
         char line[160];
         std::snprintf(line, sizeof line, "%.5f %.5f %.5f %.5f %.5f %.5f\n", sliderGoal[0], sliderGoal[1], sliderGoal[2],
@@ -875,22 +900,29 @@ int main(int argc, char** argv) {
         streamer.send(line);
     };
 
-    double ledPose[6] = {}, ledSpeed[6] = {};
+    PretendArm led;               // the arm on screen while the sliders lead it
+    std::vector<Pose> wayBack;    // once it is told to finish: the poses still ahead of it, the last of them rest
     double restPose[6] = {};
     bool ledReady = false;
     bool quitSent = false;
     double ledAt = 0, finishAskedAt = 0;
     double stuckSince = -1;
-    const double kLedSpeed = 40, kLedAccel = 60, kGripperDegrees = 122;
-    auto asModel = [&](const double pose[6]) {
+    auto asModel = [&](const double* pose) {
         std::vector<double> values(robot.joints.size(), 0.0);
         for (int k = 0; k < 6; ++k) values[maps[k].joint] = maps[k].offset + maps[k].scale * pose[k];
         return values;
     };
+    auto asPose = [](const double* values) {
+        Pose pose;
+        std::copy(values, values + 6, pose.begin());
+        return pose;
+    };
+    const PoseDepth ledDepth = [&](const Pose& pose) { return depthOf(asModel(pose.data())); };
     auto beginFinish = [&]() {
+        if (finishing) return;
         finishing = true;
         finishAskedAt = glfwGetTime();
-        std::copy(restPose, restPose + 6, sliderGoal);
+        if (ledReady) wayBack = wayHome(led, asPose(restPose), ledDepth);
     };
 
     Vec3 ikTarget;
@@ -927,6 +959,7 @@ int main(int argc, char** argv) {
         playAt = playTotal = liveVolts = lowestVolts = 0;
         recLive = finishing = false;
         ledReady = quitSent = false;
+        wayBack.clear();
         stuckSince = -1;
         std::string problem;
         const bool withMotors = kind == Source::Edit || kind == Source::ArmPlayback;
@@ -1052,6 +1085,7 @@ int main(int argc, char** argv) {
     } scriptDrag;
     bool scriptClick = false;
     double scriptClickAt[2] = {};
+    bool scriptWheel = false;
 
     const char* const kPageNames[] = {"Main", "Recording", "NewRecording", "ConfirmEdit", "ConfirmArmPlayback", "ConfirmDelete"};
     const char* const kSourceNames[] = {"None", "Live", "Recording", "Record", "Compose", "Pose", "Edit", "ArmPlayback"};
@@ -1092,14 +1126,14 @@ int main(int argc, char** argv) {
         six("slider_goal", sliderGoal);
         six("slider_low", sliderLow);
         six("slider_high", sliderHigh);
-        six("led_pose", ledPose);
+        six("led_pose", led.pose.data());
         six("rest_pose", restPose);
         out << "ik_shown=" << ikShown << "\nik_grabbed=" << ikGrabbed << "\nik_miss=" << ikMiss << "\n";
         out << "ik_target=" << ikTarget.x << " " << ikTarget.y << " " << ikTarget.z << "\n";
         double ballX = -1, ballY = -1, depth = 0;
         int w = 1, h = 1;
         glfwGetWindowSize(window, &w, &h);
-        if (ikShown) toView(ikTarget, menuShown ? w - kPanelWidth : w, h, ballX, ballY, depth);
+        if (ikShown) toView(ikTarget, viewAcross(), h, ballX, ballY, depth);
         out << "ik_ball_at=" << ballX << " " << ballY << "\n";
         const std::vector<Mat4> placed = forwardKinematics(robot, jointValues);
         out << "arm_depth=" << tableDepthAt(placed) - kClearance << "\n";
@@ -1107,6 +1141,8 @@ int main(int argc, char** argv) {
         out << "supply_now=" << liveVolts << "\nsupply_lowest=" << lowestVolts << "\n";
         out << "motors_on=" << motorsOn() << "\nasked_to_finish=" << askedToFinish << "\nback_at_rest=" << backAtRest << "\n";
         out << "style=" << renderer.style() << "\n";
+        const char* const sectionNames[kSectionCount] = {"Arm", "Recordings", "View", "Keys"};
+        out << "menu_open=" << menuOpen << "\nshown=" << sectionNames[shown] << "\nview_width=" << viewAcross() << "\n";
         out << "table_grid=" << scene.tableGrid << "\n";
         out << "eye=" << scene.eye.x << " " << scene.eye.y << " " << scene.eye.z << "\n";
         out << "heading_deg=" << heading / kDegrees << "\npitch_deg=" << pitch / kDegrees << "\n";
@@ -1121,9 +1157,10 @@ int main(int argc, char** argv) {
     while (true) {
         if (scriptQuit) break;
         if (glfwWindowShouldClose(window)) {
-            if (!motorsOn() || quitWhenAtRest) break;
+            // Not while the motors are on, nor in the middle of a recording that has to end at rest.
+            if ((!motorsOn() && source != Source::Compose) || quitWhenAtRest) break;
             quitWhenAtRest = true;
-            askToFinish();
+            motorsOn() ? askToFinish() : beginFinish();
             glfwSetWindowShouldClose(window, GLFW_FALSE);
         }
         const double frameStart = glfwGetTime();
@@ -1151,6 +1188,7 @@ int main(int argc, char** argv) {
             frameStart - started >= 1.0 + 1.5 * (options.clicks.size() + pressesDone) + 2.0 * options.drags.size()) {
             const char c = options.press[pressesDone++];
             const std::map<char, int> keys = {{'r', GLFW_KEY_R}, {'1', GLFW_KEY_1}, {'2', GLFW_KEY_2},      {'3', GLFW_KEY_3}, {'v', GLFW_KEY_V}, {'g', GLFW_KEY_G},
+                                              {'|', GLFW_KEY_TAB},
                                               {'p', GLFW_KEY_P}, {'P', GLFW_KEY_P}, {' ', GLFW_KEY_SPACE},  {'<', GLFW_KEY_DELETE},
                                               {'!', GLFW_KEY_ENTER}, {'~', GLFW_KEY_ESCAPE}};
             if (keys.count(c)) shortcuts.push_back({keys.at(c), c == 'P'});
@@ -1179,7 +1217,7 @@ int main(int argc, char** argv) {
                 const std::map<std::string, int> keys = {{"space", GLFW_KEY_SPACE}, {"delete", GLFW_KEY_DELETE}, {"enter", GLFW_KEY_ENTER},
                                                          {"esc", GLFW_KEY_ESCAPE},  {"r", GLFW_KEY_R},           {"1", GLFW_KEY_1},
                                                          {"2", GLFW_KEY_2},         {"3", GLFW_KEY_3},           {"p", GLFW_KEY_P},
-                                                         {"v", GLFW_KEY_V},         {"g", GLFW_KEY_G},
+                                                         {"v", GLFW_KEY_V},         {"g", GLFW_KEY_G},           {"tab", GLFW_KEY_TAB},
                                                          {"P", GLFW_KEY_P}};
                 understood = keys.count(rest) > 0;
                 if (understood && g_editing) {
@@ -1208,6 +1246,10 @@ int main(int argc, char** argv) {
             } else if (verb == "click") {
                 understood = static_cast<bool>(numbers >> scriptClickAt[0] >> scriptClickAt[1]);
                 scriptClick = understood;
+            } else if (verb == "wheel") {
+                understood = static_cast<bool>(numbers >> scriptClickAt[0] >> scriptClickAt[1] >> a);
+                scriptWheel = understood;
+                g_scrolled += a;
             } else if (verb == "drag" || verb == "dragball") {
                 if (verb == "drag") {
                     understood = static_cast<bool>(numbers >> a >> b >> c >> d);
@@ -1215,8 +1257,7 @@ int main(int argc, char** argv) {
                     int w = 1, h = 1;
                     glfwGetWindowSize(window, &w, &h);
                     double depth = 0;
-                    understood = static_cast<bool>(numbers >> c >> d) && ikShown &&
-                                 toView(ikTarget, menuShown ? w - kPanelWidth : w, h, a, b, depth);
+                    understood = static_cast<bool>(numbers >> c >> d) && ikShown && toView(ikTarget, viewAcross(), h, a, b, depth);
                     c += a, d += b;
                 }
                 if (understood) {
@@ -1251,6 +1292,7 @@ int main(int argc, char** argv) {
             if (key == GLFW_KEY_P) wantPicture = shift ? 2 : 1;
             if (key == GLFW_KEY_V) wantVideo = true;
             if (key == GLFW_KEY_G && styleHasGrid()) scene.tableGrid = !scene.tableGrid;
+            if (key == GLFW_KEY_TAB) menuOpen = !menuOpen;
             keySpace = keySpace || key == GLFW_KEY_SPACE;
             keyDelete = keyDelete || key == GLFW_KEY_DELETE;
             keyEnter = keyEnter || key == GLFW_KEY_ENTER;
@@ -1279,7 +1321,7 @@ int main(int argc, char** argv) {
             held = true;
         }
         const bool pressedNow = held && !wasHeld;
-        auto onMenu = [&](double px, double) { return menuShown && px >= windowWidth - kPanelWidth; };
+        auto onMenu = [&](double px, double py) { return menuShown && ui.over(px, py); };
         bool clicked = false;
         if (held && !wasHeld && onMenu(x, y)) clicked = menuHolds = true;
         if (!held) menuHolds = false;
@@ -1296,8 +1338,9 @@ int main(int argc, char** argv) {
             clicked = pretendHeld = onMenu(x, y);
             scriptClick = false;
         }
+        if (scriptWheel) x = scriptClickAt[0], y = scriptClickAt[1], scriptWheel = false;
 
-        const double viewPoints = menuShown ? windowWidth - kPanelWidth : windowWidth;
+        const double viewPoints = viewAcross();
         const bool ikOn = menuShown && tipLink >= 0 && haveRanges && !finishing && !askedToFinish &&
                           (source == Source::Pose || source == Source::Compose || source == Source::Edit);
         const bool ikLetGo = ikGrabbed && (!held || !ikOn);
@@ -1389,72 +1432,38 @@ int main(int argc, char** argv) {
         const double sinceLed = std::min(std::max(frameStart - ledAt, 0.0), 1.0 / 30);
         ledAt = frameStart;
         if (menuShown && ledReady && !quitSent && (source == Source::Pose || source == Source::Compose)) {
-            double next[6], nextSpeed[6];
-            bool moves = false;
-            for (int k = 0; k < 6; ++k) {
-                const double degree = k < 5 ? kDegrees : 1 / kGripperDegrees;
-                const double fastest = kLedSpeed * degree, change = kLedAccel * degree * sinceLed;
-                const double left = sliderGoal[k] - ledPose[k];
-                const double stopping = std::sqrt(2 * kLedAccel * degree * std::fabs(left));
-                const double aim = std::copysign(std::min(fastest, stopping), left);
-                double speed = ledSpeed[k] + std::min(std::max(aim - ledSpeed[k], -change), change);
-                if (std::fabs(left) <= std::fabs(speed) * sinceLed && std::fabs(speed) <= 2 * change) {
-                    next[k] = sliderGoal[k], speed = 0;
-                } else {
-                    next[k] = ledPose[k] + speed * sinceLed;
-                }
-                nextSpeed[k] = speed;
-                moves = moves || next[k] != ledPose[k];
+            if (!wayBack.empty()) std::copy(wayBack.front().begin(), wayBack.front().end(), sliderGoal);
+            const ArmStep step = stepToward(led, asPose(sliderGoal), sinceLed, ledDepth);
+            if (step.moved) {
+                char line[160];
+                std::snprintf(line, sizeof line, "%.5f %.5f %.5f %.5f %.5f %.5f\n", led.pose[0], led.pose[1], led.pose[2], led.pose[3],
+                              led.pose[4], led.pose[5]);
+                streamer.send(line);
             }
-            bool blocked = false, byItself = false;
-            if (moves) {
-                const double depthNow = depthOf(asModel(ledPose));
-                auto fine = [&](const double pose[6]) {
-                    const double depthThen = depthOf(asModel(pose));
-                    return depthThen <= 0 || depthThen <= depthNow;
-                };
-                if (!fine(next)) {
-                    double kept[6];
-                    std::copy(ledPose, ledPose + 6, kept);
-                    for (int k = 0; k < 6; ++k) {
-                        if (next[k] == ledPose[k]) continue;
-                        kept[k] = next[k];
-                        if (fine(kept)) continue;
-                        const std::vector<Mat4> refused = forwardKinematics(robot, asModel(kept));
-                        if (!blocked) byItself = selfDepthAt(refused) > std::max(tableDepthAt(refused), 0.0);
-                        kept[k] = ledPose[k], nextSpeed[k] = 0, blocked = true;
-                    }
-                    std::copy(kept, kept + 6, next);
-                }
-                const bool moved = !std::equal(next, next + 6, ledPose);
-                if (moved) {
-                    std::copy(next, next + 6, ledPose);
-                    char line[160];
-                    std::snprintf(line, sizeof line, "%.5f %.5f %.5f %.5f %.5f %.5f\n", next[0], next[1], next[2], next[3], next[4], next[5]);
-                    streamer.send(line);
-                }
-                std::copy(nextSpeed, nextSpeed + 6, ledSpeed);
-                if (moved || !blocked) {
-                    stuckSince = -1;
-                } else if (stuckSince < 0) {
-                    stuckSince = frameStart;
-                }
-            } else {
+            if (step.moved || !step.blocked) {
                 stuckSince = -1;
+            } else if (stuckSince < 0) {
+                stuckSince = frameStart;
             }
-            if (blocked && !finishing) {
+            if (step.blocked && !finishing) {
+                const std::vector<Mat4> refused = forwardKinematics(robot, asModel(step.refused.data()));
+                const bool byItself = selfDepthAt(refused) > std::max(tableDepthAt(refused), 0.0);
                 toast = byItself ? "The arm is in its own way" : "The table is in the way";
                 toastUntil = frameStart + 1.2;
             }
             const bool stuck = stuckSince >= 0 && frameStart - stuckSince > 0.4;
             if (stuck && !finishing && !ikGrabbed) {
-                std::copy(ledPose, ledPose + 6, sliderGoal);
+                std::copy(led.pose.begin(), led.pose.end(), sliderGoal);
                 stuckSince = -1;
             }
-            const bool atRest = std::equal(ledPose, ledPose + 6, restPose) && !moves;
-            if (finishing && (atRest || stuck || frameStart - finishAskedAt > 30)) {
-                streamer.send("q\n");
-                quitSent = true;
+            if (finishing) {
+                // The way back was rehearsed, but not with these very frames, so it can still jam. Then there is another from here.
+                if (step.arrived && !wayBack.empty()) wayBack.erase(wayBack.begin());
+                if (stuck) wayBack = wayHome(led, asPose(restPose), ledDepth), stuckSince = -1;
+                if (wayBack.empty() || frameStart - finishAskedAt > 60) {
+                    streamer.send("q\n");
+                    quitSent = true;
+                }
             }
         } else if (finishing && !quitSent && (source == Source::Pose || source == Source::Compose)) {
             streamer.send("q\n");
@@ -1473,22 +1482,22 @@ int main(int argc, char** argv) {
         for (const Part& part : partsToDraw) {
             items.push_back({part.mesh, world[part.link] * part.origin, part.material, part.role});
         }
-        const int viewWidth = menuShown ? width - static_cast<int>(std::lround(kPanelWidth * width / windowWidth)) : width;
+        const int viewWidth = std::max(static_cast<int>(std::lround(viewPoints * width / windowWidth)), 1);
         if (options.bench > 0) {
-            benchWidth = std::max(viewWidth, 1), benchHeight = height;
+            benchWidth = viewWidth, benchHeight = height;
             glFinish();
             const double benchFrom = glfwGetTime();
-            renderer.render(std::max(viewWidth, 1), height, frameStart - started, scene, items);
+            renderer.render(viewWidth, height, frameStart - started, scene, items);
             glFinish();
             benchTimes.push_back((glfwGetTime() - benchFrom) * 1000);
             heading += 0.2 * kDegrees;
             for (int k = 0; k < 5; ++k) jointValues[maps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
             if (static_cast<int>(benchTimes.size()) >= options.bench + kBenchWarmUp) scriptQuit = true;
         } else {
-            renderer.render(std::max(viewWidth, 1), height, frameStart - started, scene, items);
+            renderer.render(viewWidth, height, frameStart - started, scene, items);
         }
         if (wantPicture == 1) {
-            const std::string name = savePicture(std::max(viewWidth, 1), height);
+            const std::string name = savePicture(viewWidth, height);
             toast = name.empty() ? "Could not save the picture" : "Saved screenshots/" + name;
             toastUntil = frameStart + 3;
             wantPicture = 0;
@@ -1513,9 +1522,8 @@ int main(int argc, char** argv) {
                 if (first == "POSE") {
                     for (int k = 0; k < 6; ++k) in >> sliderGoal[k];
                     haveRanges = true;
-                    std::copy(sliderGoal, sliderGoal + 6, ledPose);
+                    led = {asPose(sliderGoal), {}};
                     std::copy(sliderGoal, sliderGoal + 6, restPose);
-                    std::fill(ledSpeed, ledSpeed + 6, 0.0);
                     self.forgive(forwardKinematics(robot, asModel(sliderGoal)), kSelfClearance);
                     ledReady = true;
                     return;
@@ -1585,12 +1593,14 @@ int main(int argc, char** argv) {
                     } else {
                         const std::string length = clockTime(recordingSeconds(file));
                         notice = "Recording stopped. Saved " + playing + ", " + length + " long.";
+                        if (source == Source::Compose && led.pose != asPose(restPose)) notice += " It does not end at rest: the arm found no clear way back.";
                         toast = "Stopped: saved " + playing + " (" + length + ")";
                         toastUntil = frameStart + 4;
                     }
                     countdownUntil = 0;
                     recLive = finishing = false;
                     scannedAt = -10;
+                    if (quitWhenAtRest) break;
                 } else {
                     notice = noticeIsError ? "Live stopped: " + streamer.lastLine() : "Live stopped.";
                 }
@@ -1639,9 +1649,16 @@ int main(int argc, char** argv) {
             } else if (keySpace && source == Source::ArmPlayback && !needsGoAhead) {
                 askToFinish();
             }
-            const bool idleOnRecording = page == Page::Recording && source == Source::None && !renaming;
-            const bool playKey = keySpace && idleOnRecording;
-            const bool deleteKey = keyDelete && idleOnRecording;
+            const bool idleOnRecording = page == Page::Recording && shown == kRecordings && source == Source::None && !renaming;
+            auto playChosen = [&]() {
+                if (withRealArm) {
+                    page = Page::ConfirmArmPlayback;
+                } else {
+                    startSource(Source::Recording, chosen);
+                }
+            };
+            if (keySpace && idleOnRecording) playChosen();
+            if (keyDelete && idleOnRecording && menuOpen) page = Page::ConfirmDelete;  // but not one that cannot be seen
             if (keyEscape) {
                 if (countdownUntil > 0) {
                     cancelCountdown();
@@ -1654,7 +1671,7 @@ int main(int argc, char** argv) {
                 }
             }
 
-            const double wheel = g_scrolled;
+            double wheel = g_scrolled;
             g_scrolled = 0;
             static bool typedYet = false;
             if (!options.type.empty() && !typedYet && frameStart - started >= 1.0 + 1.5 * options.clicks.size()) {
@@ -1679,26 +1696,7 @@ int main(int argc, char** argv) {
             g_enter = g_escape = false;
             ui.begin(width, height, static_cast<double>(width) / windowWidth, dragging ? -1 : x, dragging ? -1 : y, clicked,
                      menuHolds || pretendHeld);
-            const Color white{1, 1, 1, 1};
-            const double panelX = windowWidth - kPanelWidth;
-            const double left = panelX + 10, inner = kPanelWidth - 20;
-            const double pad = 6;
-            const double buttonHeight = 26, rowHeight = 26;
-
-            ui.rect(panelX, 0, kPanelWidth, windowHeight, theme::panel);
-            ui.rect(panelX, 0, kPanelWidth, 30, theme::bar);
-            ui.rect(panelX - 1, 0, 1, windowHeight, {0, 0, 0, 0.55f});
-            const std::string tab = "SO-101 Simulator";
-            ui.rect(panelX + 6, 5, ui.textWidth(tab, 12.5) + 28, 32, theme::panel, 4);
-            ui.text(panelX + 20, 5 + (25 - 12.5 * 1.36) / 2, tab, 12.5, theme::text);
-            double at = 40;
-
-            auto heading = [&](const std::string& words) {
-                bool open = true;
-                ui.section(left, at, inner, words, open);
-                at += 30;
-            };
-
+            // What is going on, in words: at the top of every page, and over the view when the menu is hidden.
             const char* const kMotorWarning = "This switches the real arm's motors on, and the arm goes stiff. If it is not"
                                               " folded at rest it folds itself there first. Keep your hands clear.";
             char rate[64];
@@ -1731,7 +1729,8 @@ int main(int argc, char** argv) {
                 status = "Recording " + playing + ", " + clockTime(frameStart - recordStartedAt) +
                          ". Move the arm by hand. Start and finish folded at rest if you will play it on the real arm.";
             } else if (source == Source::Compose && finishing) {
-                status = "Finishing " + playing + ": the arm on screen goes back to rest, then it is saved.";
+                status = "Finishing " + playing + ": the arm on screen goes back to rest, then it is saved" +
+                         (quitWhenAtRest ? " and the simulator quits. Close the window again to quit now." : ".");
             } else if (source == Source::Compose) {
                 status = "Recording " + playing + (recLive ? ", " + clockTime(frameStart - recordStartedAt) : "") +
                          ". The sliders move the arm on screen; the real arm is not touched.";
@@ -1751,29 +1750,51 @@ int main(int argc, char** argv) {
             } else {
                 status = "Nothing is arriving. Pick a source.";
             }
-            {
-                const double words = std::max(2 * 12 * 1.35, ui.paragraphHeight(inner - 24, status, 12));
-                ui.rect(left, at, inner, words + 16, theme::field, 3);
-                if (warn) ui.rect(left, at, 3, words + 16, theme::warning, 1.5);
-                ui.paragraph(left + 12, at + 8, inner - 24, status, 12, warn ? theme::warning : theme::text);
-                at += words + 16 + 10;
-                shownStatus = status, shownWarning = warn;
-            }
-            if (motorsOn()) {
-                const double rowTop = at + (22 - 12 * 1.36) / 2;
-                ui.text(left + pad + 2, rowTop, "Supply", 12, theme::label);
+            shownStatus = status, shownWarning = warn;
+
+            // The column being filled: where it starts, how wide it is, and how far down it has got.
+            double left = 0, inner = 0, at = 0;
+            const double buttonHeight = 28, rowHeight = 26, gap = 6;
+            auto wide = [&](const std::string& words, bool active = false) {
+                const bool pressed = ui.button(left, at, inner, buttonHeight, words, active);
+                at += buttonHeight + gap;
+                return pressed;
+            };
+            auto half = [&]() { return (inner - gap) / 2; };
+            auto heading = [&](const std::string& words) {
+                ui.heading(left, at, 24, words);
+                at += 28;
+            };
+            auto caption = [&](const std::string& words) {
+                ui.caption(left, at, words);
+                at += 19;
+            };
+            auto stopSource = [&]() {
+                streamer.stop();
+                source = Source::None;
+            };
+
+            auto drawStatus = [&]() {
+                const double lineHeight = 12.5 * 1.35, words = ui.paragraphHeight(inner - 38, status, 12.5);
+                const double box = std::max(2 * lineHeight, words) + 16, top = at + (box - words) / 2;
+                const bool running = source != Source::None || busy() || shownRate > 0;
+                ui.rect(left, at, inner, box, theme::field, 4);
+                ui.rect(left + 12, top + lineHeight / 2 - 3, 7, 7, warn ? theme::warning : running ? theme::accent : theme::faint, 3.5);
+                ui.paragraph(left + 27, top, inner - 38, status, 12.5, warn ? theme::warning : theme::text);
+                at += box + 10;
+                if (!motorsOn()) return;
+                ui.textIn(left, at, 20, "Supply", 12, theme::label);
                 if (liveVolts > 0) {
                     char now[32], lowest[48];
                     std::snprintf(now, sizeof now, "%.1f V", liveVolts);
                     std::snprintf(lowest, sizeof lowest, "lowest %.1f V", lowestVolts);
-                    ui.text(left + pad + 68, rowTop, now, 12, liveVolts < kLowVolts ? theme::warning : white);
-                    ui.text(left + inner - pad - 2 - ui.textWidth(lowest, 12), rowTop, lowest, 12,
-                            lowestVolts < kLowVolts ? theme::warning : theme::faint);
+                    ui.textIn(left + 60, at, 20, now, 12, liveVolts < kLowVolts ? theme::warning : theme::strong);
+                    ui.textIn(left + inner - ui.textWidth(lowest, 12), at, 20, lowest, 12, lowestVolts < kLowVolts ? theme::warning : theme::faint);
                 } else {
-                    ui.text(left + pad + 68, rowTop, "-", 12, theme::faint);
+                    ui.textIn(left + 60, at, 20, "-", 12, theme::faint);
                 }
                 at += 28;
-            }
+            };
 
             auto drawSliders = [&]() {
                 heading("Servos");
@@ -1786,140 +1807,76 @@ int main(int argc, char** argv) {
                     } else {
                         std::snprintf(value, sizeof value, "%+.0f deg", sliderGoal[k] / kDegrees);
                     }
-                    if (ui.slider(k, left + pad, at, inner - 2 * pad, kJointLabels[k], value, fraction)) {
+                    if (ui.slider(k, left, at, inner, kJointLabels[k], value, fraction)) {
                         sliderGoal[k] = sliderLow[k] + fraction * (sliderHigh[k] - sliderLow[k]);
                         moved = true;
                     }
-                    at += 26;
+                    at += 27;
                 }
                 if (moved && source == Source::Edit) sendGoal();
-                at += 6;
+                at += 8;
             };
             auto drawTarget = [&]() {
                 if (!ikShown) return;
                 heading("Gripper target");
-                const double rowTop = at + (22 - 12 * 1.36) / 2;
-                char place[64];
+                char place[64], reach[48] = "on target";
                 std::snprintf(place, sizeof place, "x %.1f  y %.1f  z %.1f cm", ikTarget.x * 100, ikTarget.y * 100, ikTarget.z * 100);
-                ui.text(left + pad + 2, rowTop, "Position", 12, theme::label);
-                ui.text(left + pad + 76, rowTop, place, 12, white);
-                at += 24;
-                char reach[48] = "on target";
                 if (ikMiss > 0.003) std::snprintf(reach, sizeof reach, "%.1f cm out of reach", ikMiss * 100);
-                ui.text(left + pad + 2, at + (22 - 12 * 1.36) / 2, "Reach", 12, theme::label);
-                ui.text(left + pad + 76, at + (22 - 12 * 1.36) / 2, reach, 12, ikMiss > 0.003 ? theme::warning : white);
-                at += 28;
-                at += ui.paragraph(left + pad + 2, at, inner - 2 * pad - 4,
+                ui.textIn(left, at, 20, "Position", 12, theme::label);
+                ui.textIn(left + 72, at, 20, place, 12, theme::strong);
+                ui.textIn(left, at + 22, 20, "Reach", 12, theme::label);
+                ui.textIn(left + 72, at + 22, 20, reach, 12, ikMiss > 0.003 ? theme::warning : theme::strong);
+                at += 48;
+                at += ui.paragraph(left, at, inner,
                                    "Drag the orange ball at the gripper in the 3D view: the arm works out its own joint"
                                    " angles (inverse kinematics). Scroll while dragging to push it away or pull it nearer.",
-                                   11, theme::faint) + 10;
+                                   11.5, theme::label) + 12;
             };
-            auto wide = [&](const std::string& words, bool active = false) {
-                const bool pressed = ui.button(left + pad, at, inner - 2 * pad, buttonHeight, words, active);
-                at += buttonHeight + 4;
-                return pressed;
-            };
-            const double half = (inner - 2 * pad - 4) / 2;
 
-            if (motorsOn()) {
-                if (askedToFinish) {
-                } else if (source == Source::ArmPlayback && needsGoAhead) {
-                    if (wide("Go ahead")) {
-                        streamer.send("\n");
-                        needsGoAhead = false;
-                    }
-                    if (wide("Cancel")) askToFinish();
-                } else if (source == Source::ArmPlayback) {
-                    if (wide("Stop: back to rest")) askToFinish();
-                } else if (haveRanges) {
-                    drawSliders();
-                    drawTarget();
-                    if (wide("Done")) askToFinish();
-                }
-            } else if (page == Page::ConfirmEdit || page == Page::ConfirmArmPlayback) {
-                const bool edit = page == Page::ConfirmEdit;
-                if (wide(edit ? "Switch the motors on" : "Switch the motors on and play")) {
-                    page = edit ? Page::Main : Page::Recording;
-                    startSource(edit ? Source::Edit : Source::ArmPlayback, edit ? "" : chosen);
-                }
-                if (wide("Cancel")) page = edit ? Page::Main : Page::Recording;
-            } else if (page == Page::ConfirmDelete) {
-                if (wide("Delete") || keyEnter) {
-                    if (source == Source::Recording && playing == chosen) {
-                        streamer.stop();
-                        source = Source::None;
-                    }
-                    std::error_code failed;
-                    std::filesystem::remove(recordingsDir + "/" + chosen + ".txt", failed);
-                    notice = failed ? "Could not delete " + chosen + ": " + failed.message() : "Deleted " + chosen + ".";
-                    noticeIsError = static_cast<bool>(failed);
-                    scannedAt = -10;
-                    page = Page::Main;
-                }
-                if (wide("Cancel")) page = Page::Recording;
-            } else if (countdownUntil > 0) {
-                if (wide("Cancel")) cancelCountdown();
-            } else if (source == Source::Record) {
-                if (wide("Stop and save (Space)") || keySpace) streamer.stop();
-            } else if (source == Source::Compose && finishing) {
-            } else if (source == Source::Compose) {
-                if (haveRanges) drawSliders();
-                drawTarget();
-                if (wide("Stop and save (Space)") || keySpace) beginFinish();
-            } else if (source == Source::Pose && finishing) {
-            } else if (source == Source::Pose) {
-                if (haveRanges) drawSliders();
-                drawTarget();
-                if (wide("Done")) beginFinish();
-            } else if (page == Page::NewRecording) {
-                if (ui.button(left, at, 64, 22, "< Back", false)) page = Page::Main;
-                at += 30;
-                heading("New recording");
-                ui.text(left + pad + 2, at + (26 - 12 * 1.36) / 2, "Name", 12, theme::label);
-                const bool entered = ui.textField(1, left + pad + 60, at, inner - 2 * pad - 60, nameTyped, kLongestName) == 1;
-                at += 32;
-                ui.toggle(left + pad, at, inner - 2 * pad, "Use the real arm", recordRealArm);
-                at += 24;
-                ui.paragraph(left + pad + 2, at, inner - 2 * pad - 4,
+            auto drawNewRecording = [&]() {
+                ui.textIn(left, at, 28, "Name", 12.5, theme::label);
+                const bool entered = ui.textField(1, left + 60, at, inner - 60, nameTyped, kLongestName) == 1;
+                at += 36;
+                ui.toggle(left, at, inner, "Use the real arm", recordRealArm);
+                at += 28;
+                ui.paragraph(left, at, inner,
                              recordRealArm ? "Move the arm by hand. Its motors stay off."
                                            : "Move sliders on screen. The real arm is not touched.",
-                             11, theme::faint);
-                at += 2 * 11 * 1.35 + 10;
-                if (wide("Start") || entered) {
-                    const std::string name = trimmed(nameTyped);
-                    if (name.empty()) {
-                        notice = "Give the recording a name first.";
-                        noticeIsError = true;
-                    } else if (std::filesystem::exists(recordingsDir + "/" + name + ".txt")) {
-                        notice = "There is already a recording called " + name + ". Pick another name.";
-                        noticeIsError = true;
+                             11.5, theme::label);
+                at += 2 * 11.5 * 1.35 + 8;
+                if (!wide("Start", true) && !entered) return;
+                const std::string name = trimmed(nameTyped);
+                if (name.empty()) {
+                    notice = "Give the recording a name first.";
+                    noticeIsError = true;
+                } else if (std::filesystem::exists(recordingsDir + "/" + name + ".txt")) {
+                    notice = "There is already a recording called " + name + ". Pick another name.";
+                    noticeIsError = true;
+                } else {
+                    page = Page::Main;
+                    notice.clear();
+                    if (recordRealArm) {
+                        startSource(Source::Record, name);
+                        if (source == Source::Record) countdownUntil = frameStart + kCountdown;
                     } else {
-                        page = Page::Main;
-                        notice.clear();
-                        if (recordRealArm) {
-                            startSource(Source::Record, name);
-                            if (source == Source::Record) countdownUntil = frameStart + kCountdown;
-                        } else {
-                            pendingCompose = name;
-                            countdownUntil = frameStart + kCountdown;
-                        }
+                        pendingCompose = name;
+                        countdownUntil = frameStart + kCountdown;
                     }
                 }
-            } else if (page == Page::Recording) {
-                if (ui.button(left, at, 64, 22, "< Back", false)) page = Page::Main;
-                at += 30;
-                heading("Recording");
-                ui.text(left + pad + 2, at + (26 - 12 * 1.36) / 2, "Name", 12, theme::label);
+            };
+            auto onScreen = [&]() { return source == Source::Recording && playing == chosen; };
+            auto drawRecordingPage = [&]() {
+                ui.textIn(left, at, 28, "Name", 12.5, theme::label);
                 if (source == Source::None) {
-                    const int key = ui.textField(2, left + pad + 60, at, inner - 2 * pad - 60, nameTyped, kLongestName);
-                    at += 32;
+                    const int key = ui.textField(2, left + 60, at, inner - 60, nameTyped, kLongestName);
+                    at += 34;
                     const std::string name = trimmed(nameTyped);
                     renaming = ui.typingIn(2) || name != chosen;
                     bool save = key == 1, cancel = key == -1;
                     if (renaming) {
-                        save = ui.button(left + pad, at, half, buttonHeight, "Save name", false) || save;
-                        cancel = ui.button(left + pad + half + 4, at, half, buttonHeight, "Cancel", false) || cancel;
-                        at += buttonHeight + 10;
+                        save = ui.button(left, at, half(), buttonHeight, "Save name", true) || save;
+                        cancel = ui.button(left + half() + gap, at, half(), buttonHeight, "Cancel", false) || cancel;
+                        at += buttonHeight + gap;
                     }
                     if (cancel || (save && name == chosen)) {
                         nameTyped = chosen;
@@ -1939,19 +1896,17 @@ int main(int argc, char** argv) {
                         scannedAt = -10;
                     }
                 } else {
-                    ui.text(left + pad + 68, at + (26 - 13 * 1.36) / 2, chosen, 13, white);
-                    at += 32;
+                    ui.textIn(left + 60, at, 28, chosen, 13, theme::strong);
+                    at += 34;
                 }
-                ui.text(left + pad + 2, at + (22 - 12 * 1.36) / 2, "Length", 12, theme::label);
-                ui.text(left + pad + 68, at + (22 - 12 * 1.36) / 2, lengths.count(chosen) ? clockTime(lengths[chosen].second) : "-",
-                        12, theme::text);
-                at += 26;
-                ui.toggle(left + pad, at, inner - 2 * pad, "Move the real arm", withRealArm, source == Source::None);
-                at += 30;
-                auto onScreen = [&]() { return source == Source::Recording && playing == chosen; };
+                ui.textIn(left, at, 24, "Length", 12.5, theme::label);
+                ui.textIn(left + 60, at, 24, lengths.count(chosen) ? clockTime(lengths[chosen].second) : "-", 12.5, theme::text);
+                at += 28;
+                ui.toggle(left, at, inner, "Move the real arm", withRealArm, source == Source::None);
+                at += 32;
                 if (onScreen()) {
                     double fraction = playTotal > 0 ? std::min(playAt / playTotal, 1.0) : 0;
-                    if (ui.progress(100, left + pad, at, inner - 2 * pad, fraction, playTotal > 0)) {
+                    if (ui.progress(100, left, at, inner, fraction, playTotal > 0)) {
                         playAt = fraction * playTotal;
                         toldAt = frameStart;
                         char line[48];
@@ -1960,167 +1915,229 @@ int main(int argc, char** argv) {
                     }
                     at += 16;
                     const std::string total = clockTime(playTotal);
-                    ui.text(left + pad + 1, at, clockTime(playAt), 11, theme::label);
-                    ui.text(left + inner - pad - 1 - ui.textWidth(total, 11), at, total, 11, theme::label);
-                    at += 20;
-                    if (ui.button(left + pad, at, half, buttonHeight, playPaused ? "Resume" : "Pause", false)) togglePause();
-                    if (ui.button(left + pad + half + 4, at, half, buttonHeight, "Stop", false)) {
-                        streamer.stop();
-                        source = Source::None;
-                    }
-                    at += buttonHeight + 4;
-                } else {
-                    if (wide("Play") || playKey) {
-                        if (withRealArm) {
-                            page = Page::ConfirmArmPlayback;
-                        } else {
-                            startSource(Source::Recording, chosen);
-                        }
-                    }
-                    if (source != Source::None && !onScreen()) {
-                        if (wide("Stop")) {
-                            streamer.stop();
-                            source = Source::None;
-                        }
-                    }
+                    ui.text(left, at, clockTime(playAt), 11.5, theme::label);
+                    ui.text(left + inner - ui.textWidth(total, 11.5), at, total, 11.5, theme::label);
+                    at += 22;
+                    if (ui.button(left, at, half(), buttonHeight, playPaused ? "Resume" : "Pause", true)) togglePause();
+                    if (ui.button(left + half() + gap, at, half(), buttonHeight, "Stop", false)) stopSource();
+                    at += buttonHeight + gap;
+                } else if (wide("Play", true)) {
+                    playChosen();
                 }
                 if (onScreen() || !withRealArm) {
                     at += 4;
-                    ui.text(left + pad + 2, at + (22 - 12 * 1.36) / 2, "Speed", 12, theme::label);
+                    ui.textIn(left, at, 26, "Speed", 12.5, theme::label);
                     const double speeds[4] = {0.25, 0.5, 1, 2};
-                    const char* const names[4] = {"0.25x", "0.5x", "1x", "2x"};
-                    const double each = (inner - 2 * pad - 60 - 3 * 4) / 4;
-                    for (int i = 0; i < 4; ++i) {
-                        const bool picked = ui.button(left + pad + 60 + i * (each + 4), at, each, 22, names[i], playSpeed == speeds[i]);
-                        if (picked && playSpeed != speeds[i]) {
-                            playSpeed = speeds[i];
-                            if (onScreen()) streamer.send("speed " + std::to_string(playSpeed) + "\n");
-                        }
+                    const int picked = ui.choice(left + 60, at, inner - 60, 26, {"0.25x", "0.5x", "1x", "2x"},
+                                                 static_cast<int>(std::find(speeds, speeds + 4, playSpeed) - speeds));
+                    if (picked >= 0 && playSpeed != speeds[picked]) {
+                        playSpeed = speeds[picked];
+                        if (onScreen()) streamer.send("speed " + std::to_string(playSpeed) + "\n");
                     }
-                    at += 28;
-                    if (ui.toggle(left + pad, at, inner - 2 * pad, "Loop", playLoop) && onScreen()) {
-                        streamer.send(playLoop ? "loop 1\n" : "loop 0\n");
-                    }
-                    at += 26;
+                    at += 32;
+                    if (ui.toggle(left, at, inner, "Loop", playLoop) && onScreen()) streamer.send(playLoop ? "loop 1\n" : "loop 0\n");
+                    at += 30;
                 }
                 if (source == Source::None && !renaming) {
                     at += 6;
-                    if (ui.button(left + pad, at, half, buttonHeight, "Rename", false)) {
+                    if (ui.button(left, at, half(), buttonHeight, "Rename", false)) {
                         notice.clear();
                         ui.focus(2);
                     }
-                    if (ui.button(left + pad + half + 4, at, half, buttonHeight, "Delete", false) || deleteKey) page = Page::ConfirmDelete;
-                    at += buttonHeight + 4;
+                    if (ui.button(left + half() + gap, at, half(), buttonHeight, "Delete", false)) page = Page::ConfirmDelete;
+                    at += buttonHeight + gap;
                 }
-            } else {
-                if (ui.section(left, at, inner, "Source", openSource)) {
-                    at += 30;
-                    if (wide("Live arm", source == Source::Live) && source != Source::Live) startSource(Source::Live, "");
-                    at += 6;
-                } else {
-                    at += 28;
-                }
-                if (ui.section(left, at, inner, "Control", openControl)) {
-                    at += 30;
-                    if (wide("Edit servos / move gripper")) {
-                        if (editRealArm) {
-                            page = Page::ConfirmEdit;
-                        } else {
-                            startSource(Source::Pose, "");
+            };
+
+            // Whatever is being done or asked right now, in place of the section it was started from. With `answersOnly` it
+            // is just the buttons that stop it or answer it, for where there is no room for the rest or it is out of sight.
+            auto drawTask = [&](bool answersOnly) {
+                if (motorsOn()) {
+                    if (askedToFinish) {
+                    } else if (source == Source::ArmPlayback && needsGoAhead) {
+                        if (wide("Go ahead", true)) {
+                            streamer.send("\n");
+                            needsGoAhead = false;
                         }
+                        if (wide("Cancel")) askToFinish();
+                    } else if (source == Source::ArmPlayback) {
+                        if (wide("Stop: back to rest", true)) askToFinish();
+                    } else if (haveRanges) {
+                        if (!answersOnly) drawSliders(), drawTarget();
+                        if (wide("Done", true)) askToFinish();
                     }
-                    ui.toggle(left + pad, at, inner - 2 * pad, "Move the real arm", editRealArm, source == Source::None);
-                    at += 28;
-                } else {
-                    at += 28;
+                } else if (page == Page::ConfirmEdit || page == Page::ConfirmArmPlayback) {
+                    const bool edit = page == Page::ConfirmEdit;
+                    if (wide(edit ? "Switch the motors on" : "Switch the motors on and play", true)) {
+                        page = edit ? Page::Main : Page::Recording;
+                        startSource(edit ? Source::Edit : Source::ArmPlayback, edit ? "" : chosen);
+                    }
+                    if (wide("Cancel")) page = edit ? Page::Main : Page::Recording;
+                } else if (page == Page::ConfirmDelete) {
+                    if (wide("Delete", true) || keyEnter) {
+                        if (onScreen()) stopSource();
+                        std::error_code failed;
+                        std::filesystem::remove(recordingsDir + "/" + chosen + ".txt", failed);
+                        notice = failed ? "Could not delete " + chosen + ": " + failed.message() : "Deleted " + chosen + ".";
+                        noticeIsError = static_cast<bool>(failed);
+                        scannedAt = -10;
+                        page = Page::Main;
+                    }
+                    if (wide("Cancel")) page = Page::Recording;
+                } else if (countdownUntil > 0) {
+                    if (wide("Cancel")) cancelCountdown();
+                } else if (source == Source::Record) {
+                    if (wide("Stop and save (Space)", true) || keySpace) streamer.stop();
+                } else if (source == Source::Compose || source == Source::Pose) {
+                    if (finishing) return;
+                    if (!answersOnly) {
+                        if (haveRanges) drawSliders();
+                        drawTarget();
+                    }
+                    const bool compose = source == Source::Compose;
+                    if (wide(compose ? "Stop and save (Space)" : "Done", true) || (compose && keySpace)) beginFinish();
+                } else if (page == Page::NewRecording || page == Page::Recording) {
+                    if (ui.button(left, at, 62, 24, "< Back", false)) page = Page::Main;
+                    ui.heading(left + 74, at, 24, page == Page::Recording ? "Recording" : "New recording");
+                    at += 34;
+                    page == Page::Recording ? drawRecordingPage() : drawNewRecording();
                 }
-                if (ui.section(left, at, inner, "Recordings", openRecordings)) {
-                    at += 30;
-                    if (wide("+ New recording")) {
-                        nameTyped = nextTakeName();
-                        notice.clear();
-                        page = Page::NewRecording;
+            };
+            auto taskUp = [&]() { return busy() || page != Page::Main; };
+
+            auto openNewRecording = [&]() {
+                nameTyped = nextTakeName();
+                notice.clear();
+                page = Page::NewRecording;
+            };
+            auto drawList = [&]() {
+                const size_t most = 14;
+                const size_t hidden = recordings.size() > most ? recordings.size() - most : 0;
+                const size_t rows = std::min(most, recordings.size());
+                const double listTop = at, listHeight = std::max<size_t>(rows, 1) * rowHeight + 4;
+                ui.rect(left, listTop, inner, listHeight, theme::field, 4);
+                if (hidden && ui.hovering(left, listTop, inner, listHeight)) scrollLeftOver += wheel, wheel = 0;
+                const int whole = static_cast<int>(scrollLeftOver);
+                scrollLeftOver -= whole;
+                const long wanted = static_cast<long>(firstShown) - whole;
+                firstShown = static_cast<size_t>(std::max(0L, std::min(static_cast<long>(hidden), wanted)));
+                const double rowWidth = inner - 4 - (hidden ? 8 : 0);
+                if (recordings.empty()) ui.textIn(left + 12, listTop + 2, rowHeight, "None yet", 12.5, theme::faint);
+                for (size_t i = 0; i < rows; ++i) {
+                    const std::string& name = recordings[firstShown + i];
+                    const bool current = source == Source::Recording && playing == name;
+                    const double rowTop = listTop + 2 + i * rowHeight;
+                    const std::string length = clockTime(lengths[name].second);
+                    const Color ink = current ? theme::onAccent : theme::faint;
+                    if (ui.row(left + 2, rowTop, rowWidth, rowHeight, name, current)) {
+                        chosen = nameTyped = name;
+                        renaming = false;
+                        page = Page::Recording;
                     }
-                    at += 2;
-                    const size_t kRows = 8;
-                    const size_t hidden = recordings.size() > kRows ? recordings.size() - kRows : 0;
-                    const size_t rows = std::min(kRows, recordings.size());
-                    const double listLeft = left + pad, listWidth = inner - 2 * pad;
-                    const double listTop = at, listHeight = std::max<size_t>(rows, 1) * rowHeight + 4;
-                    ui.rect(listLeft, listTop, listWidth, listHeight, theme::field, 3);
-                    if (ui.hovering(listLeft, listTop, listWidth, listHeight)) scrollLeftOver += wheel;
-                    const int whole = static_cast<int>(scrollLeftOver);
-                    scrollLeftOver -= whole;
-                    const long wanted = static_cast<long>(firstShown) - whole;
-                    firstShown = static_cast<size_t>(std::max(0L, std::min(static_cast<long>(hidden), wanted)));
-                    const double rowWidth = listWidth - 4 - (hidden ? 8 : 0);
-                    if (recordings.empty()) ui.text(listLeft + 10, listTop + 2 + (rowHeight - 12 * 1.36) / 2, "None yet", 12, theme::faint);
-                    for (size_t i = 0; i < rows; ++i) {
-                        const std::string& name = recordings[firstShown + i];
-                        const bool current = source == Source::Recording && playing == name;
-                        const double rowTop = listTop + 2 + i * rowHeight;
-                        if (ui.row(listLeft + 2, rowTop, rowWidth, rowHeight, name, current)) {
-                            chosen = name;
-                            nameTyped = name;
-                            renaming = false;
-                            page = Page::Recording;
-                        }
-                        ui.text(listLeft + rowWidth - 14, rowTop + (rowHeight - 12 * 1.36) / 2, ">", 12, current ? white : theme::faint);
-                        const std::string length = clockTime(lengths[name].second);
-                        ui.text(listLeft + rowWidth - 24 - ui.textWidth(length, 11.5), rowTop + (rowHeight - 11.5 * 1.36) / 2, length, 11.5,
-                                current ? white : theme::faint);
-                    }
-                    if (hidden) {
-                        const double barHeight = listHeight - 8, thumb = barHeight * kRows / recordings.size();
-                        ui.rect(listLeft + listWidth - 7, listTop + 4 + (barHeight - thumb) * firstShown / hidden, 4, thumb, theme::faint, 2);
-                    }
-                    at += listHeight + 10;
-                } else {
-                    at += 28;
+                    ui.icon(Icon::Right, left + rowWidth - 9, rowTop + rowHeight / 2, 10, ink);
+                    ui.textIn(left + rowWidth - 22 - ui.textWidth(length, 12), rowTop, rowHeight, length, 12, ink);
                 }
-                if (source != Source::None) {
-                    if (wide("Stop")) {
-                        streamer.stop();
-                        source = Source::None;
-                    }
+                if (hidden) {
+                    const double barHeight = listHeight - 8, thumb = barHeight * most / recordings.size();
+                    ui.rect(left + inner - 7, listTop + 4 + (barHeight - thumb) * firstShown / hidden, 4, thumb, theme::faint, 2);
                 }
-            }
-            {
-                const char* const kHints = "W A S D or arrows move the camera; drag in the view to look around. Space plays or"
-                                           " pauses. Shift-P saves the whole window. Esc quits.";
-                const double hintsHeight = ui.paragraphHeight(inner - 4, kHints, 11);
-                double foot = windowHeight - 10 - hintsHeight - 8 - 5 * (22 + 4) - 2 * 18;
-                ui.text(left + 2, foot, "Style", 11, theme::faint);
-                foot += 18;
-                const std::vector<StyleEntry> styles = allStyles();
-                const double eachStyle = (inner - 4.0 * (styles.size() - 1)) / styles.size();
-                for (size_t i = 0; i < styles.size(); ++i) {
-                    const bool current = renderer.style() == styles[i].name;
-                    if (!ui.button(left + i * (eachStyle + 4), foot, eachStyle, 22, styles[i].label, current) || current) continue;
-                    if (std::string problem; !renderer.setStyle(styles[i].name, problem)) {
-                        std::fprintf(stderr, "%s\n", problem.c_str());
-                        toast = std::string("Could not switch to ") + styles[i].label;
-                        toastUntil = frameStart + 4;
+                at += listHeight + 8;
+            };
+
+            auto drawArm = [&]() {
+                if (wide("Live arm", source == Source::Live) && source != Source::Live) startSource(Source::Live, "");
+                if (wide("Edit servos / move gripper")) {
+                    if (editRealArm) {
+                        page = Page::ConfirmEdit;
+                    } else {
+                        startSource(Source::Pose, "");
                     }
                 }
-                foot += 22 + 4;
-                ui.toggle(left, foot, inner, "10 cm grid on the table (G)", scene.tableGrid, styleHasGrid());
-                foot += 22 + 4;
-                ui.text(left + 2, foot, "View", 11, theme::faint);
-                foot += 18;
+                ui.toggle(left, at, inner, "Move the real arm", editRealArm, source == Source::None);
+                at += 30;
+            };
+            auto drawRecordings = [&]() {
+                if (wide("+ New recording")) openNewRecording();
+                drawList();
+            };
+            auto drawView = [&]() {
+                caption("Camera");
                 const char* const names[4] = {"Home (R)", "Front (1)", "Side (2)", "Top (3)"};
                 const double each = (inner - 3 * 4) / 4;
                 for (int view = 0; view < 4; ++view) {
-                    if (ui.button(left + view * (each + 4), foot, each, 22, names[view], false)) setView(view);
+                    if (ui.button(left + view * (each + 4), at, each, 26, names[view], false)) setView(view);
                 }
-                foot += 22 + 4;
-                if (ui.button(left, foot, inner, 22, "Save a picture of the view (P)", false)) wantPicture = 1;
-                foot += 22 + 4;
-                if (ui.button(left, foot, inner, 22, video.filming() ? "Stop video (V)" : "Record video (V)", video.filming())) wantVideo = true;
-                foot += 22 + 8;
-                ui.paragraph(left + 2, foot, inner - 4, kHints, 11, theme::faint);
-            }
+                at += 26 + 10;
+                caption("Style");
+                const std::vector<StyleEntry> styles = allStyles();
+                std::vector<std::string> labels;
+                int current = 0;
+                for (const StyleEntry& style : styles) {
+                    if (renderer.style() == style.name) current = static_cast<int>(labels.size());
+                    labels.push_back(style.label);
+                }
+                if (const int picked = ui.choice(left, at, inner, 26, labels, current); picked >= 0 && picked != current) {
+                    if (std::string problem; !renderer.setStyle(styles[picked].name, problem)) {
+                        std::fprintf(stderr, "%s\n", problem.c_str());
+                        toast = std::string("Could not switch to ") + styles[picked].label;
+                        toastUntil = frameStart + 4;
+                    }
+                }
+                at += 26 + 4;
+                ui.toggle(left, at, inner, "10 cm grid on the table (G)", scene.tableGrid, styleHasGrid());
+                at += 24 + 10;
+                caption("Save");
+                if (ui.button(left, at, half(), 26, "Picture (P)", false)) wantPicture = 1;
+                if (ui.button(left + half() + gap, at, half(), 26, video.filming() ? "Stop video (V)" : "Video (V)", video.filming())) wantVideo = true;
+                at += 26 + 8;
+            };
+            auto drawKeys = [&]() {
+                const std::pair<const char*, const char*> keys[] = {
+                    {"W A S D", "Move the camera"},       {"Drag", "Look around"},              {"Space", "Play or pause"},
+                    {"Tab", "Hide or show the menu"},     {"Shift P", "Save the whole window"}, {"Esc", "Quit"}};
+                for (const auto& [key, does] : keys) {
+                    const double keyWidth = ui.textWidth(key, 11.5) + 14;
+                    ui.rect(left, at + 2, keyWidth, 20, theme::field, 4);
+                    ui.textIn(left + 7, at + 2, 20, key, 11.5, theme::text);
+                    ui.textIn(left + 78, at + 2, 20, does, 12, theme::label);
+                    at += 25;
+                }
+                at += 4;
+            };
 
+            // The menu's sections. A new kind of thing to do, such as placing blocks, is one more entry here and in SectionId.
+            struct Section {
+                const char* name;
+                Icon icon;
+                bool whileBusy;  // whether it can still be used while something else has to be finished first
+                bool running;
+                std::function<void()> draw;
+            };
+            const bool recordingRuns = source == Source::Recording || source == Source::Record || source == Source::Compose || source == Source::ArmPlayback;
+            const std::vector<Section> sections = {
+                {"Arm", Icon::Arm, false, source != Source::None && !recordingRuns, drawArm},
+                {"Recordings", Icon::Recordings, false, recordingRuns || countdownUntil > 0, drawRecordings},
+                {"View", Icon::View, true, video.filming(), drawView},
+                {"Keys", Icon::Keys, true, false, drawKeys},
+            };
+
+            static bool wasBusy = false;
+            if (busy() && !wasBusy) shown = busySection();
+            wasBusy = busy();
+
+            // The message, and under it the way to stop or answer whatever is going on, unless that is in sight below anyway.
+            auto drawNow = [&](bool taskBelow) {
+                drawStatus();
+                const bool playerBelow = taskBelow && page == Page::Recording && onScreen();
+                if (busy() && !taskBelow) {
+                    drawTask(true);
+                } else if ((source == Source::Live || source == Source::Recording) && !busy() && !playerBelow) {
+                    if (wide("Stop")) stopSource();
+                }
+            };
+            auto taskInSight = [&]() { return taskUp() && shown == busySection(); };
+
+            // Over the view: what is followed, the readings, the count and the light of a recording, the axes.
             std::string following = "Idle";
             if (source == Source::Live) following = "Live arm";
             if (source == Source::Recording) following = (playPaused ? "Paused " : "Playing ") + playing;
@@ -2135,8 +2152,8 @@ int main(int argc, char** argv) {
             if (frameStart < toastUntil) chips.push_back(toast);
             for (const std::string& words : chips) {
                 const double chipWidth = ui.textWidth(words, 12) + 20;
-                ui.rect(chipLeft, 10, chipWidth, 24, {0.122f, 0.129f, 0.137f, 0.86f}, 4);
-                ui.text(chipLeft + 10, 10 + (24 - 12 * 1.36) / 2, words, 12, theme::text);
+                ui.rect(chipLeft, 10, chipWidth, 24, theme::overlay, 4);
+                ui.textIn(chipLeft + 10, 10, 24, words, 12, theme::text);
                 chipLeft += chipWidth + 6;
             }
             {
@@ -2146,50 +2163,50 @@ int main(int argc, char** argv) {
                 std::snprintf(words[2], sizeof words[2], "Latency: %.1f ms", shownLatency);
                 const int lines = shownRate > 0 ? 3 : 1;
                 for (int i = 0; i < lines && shownFps > 0; ++i) {
-                    const double textLeft = panelX - 14 - ui.textWidth(words[i], 12);
+                    const double textLeft = viewPoints - 14 - ui.textWidth(words[i], 12);
                     ui.text(textLeft + 1, 12 + i * 17 + 1, words[i], 12, {0, 0, 0, 0.55f});
-                    ui.text(textLeft, 12 + i * 17, words[i], 12, white);
+                    ui.text(textLeft, 12 + i * 17, words[i], 12, {1, 1, 1, 1});
                 }
             }
             if (countdownUntil > 0) {
-                const double middleX = panelX / 2, middleY = windowHeight / 2.0, box = 150, size = 84;
+                const double middleX = viewPoints / 2, middleY = windowHeight / 2.0, box = 150, size = 84;
                 const std::string count = std::to_string(static_cast<int>(std::ceil(countdownLeft)));
                 const std::string caption = "Recording starts in";
-                ui.rect(middleX - box / 2, middleY - box / 2, box, box, {0.10f, 0.10f, 0.11f, 0.84f}, 18);
+                ui.rect(middleX - box / 2, middleY - box / 2, box, box, theme::overlay, 18);
                 ui.text(middleX - ui.textWidth(caption, 12) / 2, middleY - box / 2 + 14, caption, 12, theme::text);
-                ui.text(middleX - ui.textWidth(count, size) / 2, middleY - size * 1.36 / 2 + 10, count, size, white);
+                ui.text(middleX - ui.textWidth(count, size) / 2, middleY - size * 1.36 / 2 + 10, count, size, theme::strong);
             } else if (source == Source::Record || source == Source::Compose) {
                 std::string words = "REC  " + clockTime(frameStart - recordStartedAt);
-                Color back{0.80f, 0.12f, 0.10f, 0.95f};
+                Color back{0.80f, 0.12f, 0.10f, 0.95f}, ink{1, 1, 1, 1};
                 if (finishing) {
                     words = "Finishing...";
                     back = {0.62f, 0.42f, 0.08f, 0.95f};
                 } else if (!recLive) {
                     words = "Connecting...";
-                    back = {0.122f, 0.129f, 0.137f, 0.86f};
+                    back = theme::overlay, ink = theme::text;
                 }
                 const bool dot = recLive && !finishing;
-                const double chipWidth = ui.textWidth(words, 13) + (dot ? 44 : 24), chipX = panelX / 2 - chipWidth / 2;
+                const double chipWidth = ui.textWidth(words, 13) + (dot ? 44 : 24), chipX = viewPoints / 2 - chipWidth / 2;
                 ui.rect(chipX, 10, chipWidth, 28, back, 5);
-                if (dot && std::fmod(frameStart, 1.0) < 0.6) ui.rect(chipX + 11, 10 + 9, 10, 10, white, 5);
-                ui.text(chipX + (dot ? 32 : 12), 10 + (28 - 13 * 1.36) / 2, words, 13, white);
+                if (dot && std::fmod(frameStart, 1.0) < 0.6) ui.rect(chipX + 11, 10 + 9, 10, 10, ink, 5);
+                ui.text(chipX + (dot ? 32 : 12), 10 + (28 - 13 * 1.36) / 2, words, 13, ink);
             }
             if (ikShown) {
                 const Vec3 tip{world[tipLink].at(0, 3), world[tipLink].at(1, 3), world[tipLink].at(2, 3)};
                 double fromX = 0, fromY = 0, toX = 0, toY = 0, depth = 0;
-                if (length(ikTarget - tip) > 0.004 && toView(tip, panelX, windowHeight, fromX, fromY, depth) &&
-                    toView(ikTarget, panelX, windowHeight, toX, toY, depth) && toX < panelX && fromX < panelX) {
-                    ui.line(fromX, fromY, toX, toY, 1.5, ikMiss > 0.003 ? theme::warning : Color{1, 1, 1, 0.7f});
+                if (length(ikTarget - tip) > 0.004 && toView(tip, viewPoints, windowHeight, fromX, fromY, depth) &&
+                    toView(ikTarget, viewPoints, windowHeight, toX, toY, depth)) {
+                    ui.line(fromX, fromY, toX, toY, 1.5, ikMiss > 0.003 ? Color{1.0f, 0.74f, 0.30f, 1} : Color{1, 1, 1, 0.7f});
                 }
             }
             if (playTotal > 0 && (source == Source::Recording || source == Source::ArmPlayback)) {
                 double shownAt = source == Source::ArmPlayback ? playAt + (frameStart - playHeardAt) : playAt;
                 shownAt = std::max(0.0, std::min(shownAt, playTotal));
-                const double stripWidth = std::min(440.0, panelX - 240), stripTop = windowHeight - 42;
+                const double stripWidth = std::min(440.0, viewPoints - 240), stripTop = windowHeight - 42;
                 if (stripWidth > 160) {
-                    const double stripLeft = (panelX - stripWidth) / 2;
+                    const double stripLeft = (viewPoints - stripWidth) / 2;
                     const std::string total = clockTime(playTotal);
-                    ui.rect(stripLeft, stripTop, stripWidth, 26, {0.122f, 0.129f, 0.137f, 0.86f}, 4);
+                    ui.rect(stripLeft, stripTop, stripWidth, 26, theme::overlay, 4);
                     ui.text(stripLeft + 12, stripTop + (26 - 12 * 1.36) / 2, clockTime(shownAt), 12, theme::text);
                     ui.text(stripLeft + stripWidth - 12 - ui.textWidth(total, 12), stripTop + (26 - 12 * 1.36) / 2, total, 12, theme::text);
                     double fraction = shownAt / playTotal;
@@ -2213,6 +2230,47 @@ int main(int argc, char** argv) {
                     ui.line(originX, originY, originX + dx, originY + dy, 2.2, axis.color);
                     ui.text(originX + dx * 1.28 - 4, originY + dy * 1.28 - 8, axis.name, 12, axis.color);
                 }
+            }
+            // The menu, on top of that. It goes by how things were when the frame began, as the 3D view did.
+            const bool open = menuOpen;
+            const double railLeft = windowWidth - kRailWidth;
+            if (open) {
+                const double x = railLeft - kPageWidth, margin = 14, title = 44;
+                ui.panel(x, 0, kPageWidth, windowHeight, theme::panel);
+                ui.rect(x - 1, 0, 1, windowHeight, theme::edge);
+                left = x + margin, inner = kPageWidth - 2 * margin;
+                ui.textIn(left, 0, title, sections[shown].name, 15, theme::strong);
+                at = title;
+                drawNow(taskInSight());
+                at += 4;
+                // The title and the message stay; what is under them scrolls if it does not fit.
+                const double top = at, start = top - ui.beginScroll(shown, x, top, kPageWidth, windowHeight - 6 - top);
+                at = start;
+                if (taskInSight()) {
+                    drawTask(false);
+                } else {
+                    sections[shown].draw();
+                }
+                ui.endScroll(at - start, wheel);
+            }
+            ui.panel(railLeft, 0, kRailWidth, windowHeight, theme::rail);
+            for (int i = 0; i < kSectionCount; ++i) {
+                const bool enabled = sections[i].whileBusy || !busy() || i == busySection();
+                const Tab tab{sections[i].name, sections[i].icon, open && shown == i, sections[i].running, enabled};
+                if (!ui.tab(railLeft + 4, 8 + i * 58, kRailWidth - 8, 54, tab)) continue;
+                menuOpen = !(open && shown == i);  // the one that is open already closes
+                shown = i;
+            }
+            if (ui.iconButton(railLeft + (kRailWidth - 28) / 2, windowHeight - 40, 28, open ? Icon::Hide : Icon::Show, open ? "Hide menu" : "Show menu")) {
+                menuOpen = !open;
+            }
+            // With the menu away, whatever is running or went wrong still says so, and can still be stopped.
+            if (!open && (source != Source::None || busy() || warn)) {
+                const double x = 10, top = 42;
+                ui.panel(x, top, 300, noteHeight, theme::panel, 6);
+                left = x + 8, inner = 300 - 16, at = top + 8;
+                drawNow(false);
+                noteHeight = at - top;
             }
             ui.end();
             if (const std::string label = ui.takeUnanswered(); !label.empty()) {

@@ -86,7 +86,7 @@ def main():
         child.stdin.write(" ".join(map(str, asked)) + "\nq\n")
         child.stdin.flush()
         output, _ = child.communicate(timeout=30)
-        assert child.returncode == 0 and output.strip().split("\n")[-1] == "Back at rest.", output
+        assert child.returncode == 0 and output.strip().split("\n")[-1] == "Finished.", output
         assert sorted(f.name for f in (scratch / "recordings").iterdir()) == before, "--no-save wrote a file"
         print("--no-save: moved the pretend arm, went back to rest, wrote nothing.")
         child = subprocess.Popen(
@@ -109,8 +109,25 @@ def main():
         cap = math.radians(R.EXACT_SPEED) / 120
         assert there[0] - leaving <= 3, f"took {there[0] - leaving} samples to cover a hundredth of a radian"
         assert all(abs(poses[k][j] - poses[k - 1][j]) <= cap + 1e-5 for k in range(1, there[0] + 1) for j in range(5)), "faster than its cap"
-        assert all(abs(a - b) < 1e-4 for a, b in zip(poses[-1], rest)), "must still end back at rest"
-        print(f"--exact: reached the pose it was sent in {there[0] - leaving} samples, no faster than its cap, and still ended at rest.")
+        assert all(abs(a - b) < 1e-4 for a, b in zip(poses[-1], near)), "must stop at the last pose it was sent, not find a way to rest of its own"
+        print(f"--exact: reached the pose it was sent in {there[0] - leaving} samples, no faster than its cap, and stopped there.")
+
+        child = subprocess.Popen(
+            [sys.executable, str(scratch / "record_sliders.py"), "home", "--exact", "--udp-port", "18499"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        time.sleep(0.4)
+        child.stdin.write(" ".join(f"{value:.5f}" for value in near) + "\n")
+        child.stdin.flush()
+        time.sleep(0.3)
+        child.stdin.write(" ".join(f"{value:.5f}" for value in rest) + "\nq\n")
+        child.stdin.flush()
+        output, _ = child.communicate(timeout=30)
+        assert child.returncode == 0, output
+        poses = [values for _, values in A.load_session(scratch / "recordings" / "home.txt")]
+        assert any(all(abs(a - b) < 1e-4 for a, b in zip(pose, near)) for pose in poses), "never got to the pose that was sent"
+        assert all(abs(a - b) < 1e-4 for a, b in zip(poses[-1], rest)), "a pose sent just before q must still be reached"
+        print("--exact: a pose sent just before it is told to finish is still reached.")
     print("All record_sliders checks passed.")
 
 

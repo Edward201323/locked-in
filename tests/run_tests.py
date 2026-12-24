@@ -2,7 +2,7 @@
 """Build the simulator and run every test in the project. No arm needed; takes about three minutes.
 
     python tests/run_tests.py              # everything
-    python tests/run_tests.py --no-menu    # skip the part that runs the simulator itself (about a minute and a half)
+    python tests/run_tests.py --no-menu    # skip the part that runs the simulator itself (about two minutes)
 
 Nothing here touches the real arm, the serial port or the project's own
 recordings. The motors' scripts are run against simulated servos.

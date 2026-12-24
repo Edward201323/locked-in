@@ -4,8 +4,10 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <sstream>
+#include <utility>
 
 #include <OpenGL/gl3.h>
 
@@ -71,6 +73,8 @@ Color faded(Color color, float by) {
     return color;
 }
 
+const size_t kFloats = 13;  // in each vertex
+
 }
 
 bool Ui::init(const std::string& fontFile, std::string& error) {
@@ -122,7 +126,7 @@ bool Ui::init(const std::string& fontFile, std::string& error) {
     glGenBuffers(1, &buffer_);
     glBindVertexArray(vertexArray_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
-    const int stride = 13 * sizeof(float);
+    const int stride = kFloats * sizeof(float);
     const int sizes[5] = {2, 2, 4, 2, 3};
     size_t offset = 0;
     for (int i = 0; i < 5; ++i) {
@@ -151,6 +155,8 @@ void Ui::begin(int width, int height, double scale, double mouseX, double mouseY
     fieldClicked_ = false;
     ++frame_;
     vertices_.clear();
+    batches_.assign(1, {0, false, {}});
+    panels_.clear();
     drawn_.clear();
 }
 
@@ -183,6 +189,55 @@ void Ui::rect(double x, double y, double w, double h, Color color, double radius
     const double corners[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
     for (const auto& c : corners) {
         vertex(left + halfW + c[0] * halfW, top + halfH + c[1] * halfH, -1, 0, color, c[0] * halfW, c[1] * halfH, halfW, halfH, r);
+    }
+}
+
+void Ui::panel(double x, double y, double w, double h, Color color, double radius) {
+    rect(x, y, w, h, color, radius);
+    panels_.push_back({x, y, w, h});
+}
+
+bool Ui::over(double x, double y) const {
+    return std::any_of(panelsLast_.begin(), panelsLast_.end(), [&](const Box& box) { return box.holds(x, y); });
+}
+
+void Ui::clip(double x, double y, double w, double h) {
+    batches_.push_back({vertices_.size() / kFloats, true, {x, y, std::max(w, 0.0), std::max(h, 0.0)}});
+}
+
+void Ui::unclip() {
+    batches_.push_back({vertices_.size() / kFloats, false, {}});
+}
+
+double Ui::beginScroll(int id, double x, double y, double w, double h) {
+    clip(x, y, w, h);
+    scrolling_ = id;
+    Scroll& scroll = scrolls_[id];
+    scroll.at = std::max(0.0, std::min(scroll.at, scroll.content - h));
+    return scroll.at;
+}
+
+void Ui::endScroll(double contentHeight, double wheel) {
+    const Box box = batches_.back().box;
+    Scroll& scroll = scrolls_[scrolling_];
+    scroll.content = contentHeight;
+    const double most = contentHeight - box.h;
+    if (most > 0) {
+        if (hovering(box.x, box.y, box.w, box.h)) scroll.at -= wheel * 24;
+        scroll.at = std::max(0.0, std::min(scroll.at, most));
+        const double thumb = std::max(24.0, box.h * box.h / contentHeight);
+        rect(box.x + box.w - 6, box.y + (box.h - thumb) * scroll.at / most, 3, thumb, theme::faint, 1.5);
+    }
+    scrolling_ = -1;
+    unclip();
+}
+
+void Ui::ring(double centreX, double centreY, double radius, double width, Color color) {
+    const int kSides = 28;
+    for (int i = 0; i < kSides; ++i) {
+        const double a = i * 2 * 3.14159265358979 / kSides, b = (i + 1.15) * 2 * 3.14159265358979 / kSides;
+        line(centreX + radius * std::cos(a), centreY + radius * std::sin(a), centreX + radius * std::cos(b), centreY + radius * std::sin(b),
+             width, color);
     }
 }
 
@@ -220,6 +275,58 @@ void Ui::text(double x, double y, const std::string& words, double size, Color c
     }
 }
 
+void Ui::textIn(double x, double y, double h, const std::string& words, double size, Color color) {
+    text(x, y + (h - size * 1.36) / 2, words, size, color);
+}
+
+// Drawn on a square 16 units across, with its middle at (0, 0).
+void Ui::icon(Icon kind, double centreX, double centreY, double size, Color color) {
+    const double u = size / 16, stroke = 1.5 * u;
+    auto stretch = [&](std::initializer_list<std::pair<double, double>> points) {
+        const std::pair<double, double>* before = nullptr;
+        for (const auto& point : points) {
+            if (before) line(centreX + before->first * u, centreY + before->second * u, centreX + point.first * u, centreY + point.second * u, stroke, color);
+            if (before) rect(centreX + point.first * u - stroke / 2, centreY + point.second * u - stroke / 2, stroke, stroke, color, stroke / 2);
+            before = &point;
+        }
+    };
+    auto dot = [&](double x, double y, double radius) {
+        rect(centreX + (x - radius) * u, centreY + (y - radius) * u, 2 * radius * u, 2 * radius * u, color, radius * u);
+    };
+    switch (kind) {
+        case Icon::Arm:
+            stretch({{-7, 7}, {1, 7}});
+            stretch({{-3, 6}, {-4.5, -3}, {3, -5}});
+            stretch({{7.5, -6.5}, {3, -5}, {6, -1.5}});
+            dot(-4.5, -3, 2), dot(3, -5, 1.8), dot(-3, 5.4, 2);
+            break;
+        case Icon::Recordings:
+            ring(centreX, centreY, 6.6 * u, stroke, color);
+            dot(0, 0, 3.2);
+            break;
+        case Icon::View:
+            stretch({{-7, -3.5}, {-3.5, -3.5}, {-2, -6}, {2, -6}, {3.5, -3.5}, {7, -3.5}, {7, 6}, {-7, 6}, {-7, -3.5}});
+            ring(centreX, centreY + 1 * u, 2.7 * u, stroke, color);
+            break;
+        case Icon::Keys:
+            stretch({{-7.5, -5}, {7.5, -5}, {7.5, 5}, {-7.5, 5}, {-7.5, -5}});
+            for (double x : {-4.5, -1.5, 1.5, 4.5}) dot(x, -1.6, 0.95);
+            stretch({{-3.5, 2}, {3.5, 2}});
+            break;
+        case Icon::Hide:
+            stretch({{-5, -4.5}, {-0.5, 0}, {-5, 4.5}});
+            stretch({{0.5, -4.5}, {5, 0}, {0.5, 4.5}});
+            break;
+        case Icon::Show:
+            stretch({{5, -4.5}, {0.5, 0}, {5, 4.5}});
+            stretch({{-0.5, -4.5}, {-5, 0}, {-0.5, 4.5}});
+            break;
+        case Icon::Right:
+            stretch({{-2, -4.5}, {2.5, 0}, {-2, 4.5}});
+            break;
+    }
+}
+
 double Ui::paragraph(double x, double y, double width, const std::string& words, double size, Color color) {
     const double lineHeight = size * 1.35;
     std::istringstream in(words);
@@ -254,54 +361,92 @@ double Ui::paragraphHeight(double width, const std::string& words, double size) 
 }
 
 bool Ui::hovering(double x, double y, double w, double h) const {
-    return mouseX_ >= x && mouseX_ < x + w && mouseY_ >= y && mouseY_ < y + h;
+    const bool reachable = batches_.empty() || !batches_.back().clipped || batches_.back().box.holds(mouseX_, mouseY_);
+    return reachable && Box{x, y, w, h}.holds(mouseX_, mouseY_);
+}
+
+// Notes that something with this label is on screen, and says whether --do asked for it to be clicked.
+bool Ui::answersTo(const std::string& label) {
+    drawn_.push_back(label);
+    if (pretendLabel_.empty() || pretendLabel_ != label) return false;
+    pretendLabel_.clear(), pretendAnswered_ = true;
+    return true;
+}
+
+void Ui::labelIn(double x, double y, double w, double h, const std::string& label, double size, Color ink, Color keyInk, bool centred) {
+    const size_t bracket = label.rfind(" (");
+    const bool hasKey = bracket != std::string::npos && label.back() == ')';
+    const std::string words = hasKey ? label.substr(0, bracket) : label;
+    const std::string key = hasKey ? label.substr(bracket + 2, label.size() - bracket - 3) : "";
+    const double keySize = size - 1.5, gap = 6;
+    const double whole = textWidth(words, size) + (hasKey ? gap + textWidth(key, keySize) : 0);
+    const double from = centred ? x + (w - whole) / 2 : x;
+    textIn(from, y, h, words, size, ink);
+    if (hasKey) textIn(from + textWidth(words, size) + gap, y + 0.4, h, key, keySize, keyInk);
 }
 
 bool Ui::button(double x, double y, double w, double h, const std::string& label, bool active) {
-    const bool hovered = hovering(x, y, w, h);
-    drawn_.push_back(label);
-    const bool pretended = !pretendLabel_.empty() && pretendLabel_ == label;
-    if (pretended) pretendLabel_.clear(), pretendAnswered_ = true;
-    rect(x, y, w, h, active ? theme::accent : hovered ? theme::hover : theme::bar, 3);
-    const double size = 12.5;
-    const Color ink = active || hovered ? Color{1, 1, 1, 1} : theme::text;
-    text(x + (w - textWidth(label, size)) / 2, y + (h - size * 1.36) / 2, label, size, ink);
+    const bool hovered = hovering(x, y, w, h), pretended = answersTo(label);
+    rect(x, y, w, h, active ? theme::accent : hovered ? theme::hover : theme::button, 4);
+    if (active && hovered) rect(x, y, w, h, {1, 1, 1, 0.10f}, 4);
+    labelIn(x, y, w, h, label, 12.5, active ? theme::onAccent : hovered ? theme::strong : theme::text, active ? faded(theme::onAccent, 0.7f) : theme::faint, true);
+    return (hovered && clicked_) || pretended;
+}
+
+bool Ui::iconButton(double x, double y, double size, Icon kind, const std::string& label) {
+    const bool hovered = hovering(x, y, size, size), pretended = answersTo(label);
+    if (hovered) rect(x, y, size, size, theme::hover, 4);
+    icon(kind, x + size / 2, y + size / 2, 13, hovered ? theme::strong : theme::label);
+    return (hovered && clicked_) || pretended;
+}
+
+int Ui::choice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current) {
+    rect(x, y, w, h, theme::field, 4);
+    const double each = (w - 4) / labels.size();
+    int picked = -1;
+    for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
+        const double from = x + 2 + i * each;
+        const bool hovered = hovering(from, y, each, h), pretended = answersTo(labels[i]);
+        if (i == current) rect(from, y + 2, each, h - 4, theme::accent, 3);
+        else if (hovered) rect(from, y + 2, each, h - 4, theme::hover, 3);
+        labelIn(from, y, each, h, labels[i], 12, i == current ? theme::onAccent : hovered ? theme::strong : theme::text, theme::faint, true);
+        if ((hovered && clicked_) || pretended) picked = i;
+    }
+    return picked;
+}
+
+bool Ui::tab(double x, double y, double w, double h, const Tab& tab) {
+    const bool hovered = tab.enabled && hovering(x, y, w, h), pretended = answersTo(tab.label) && tab.enabled;
+    if (tab.current) rect(x, y, w, h, theme::accent, 5);
+    else if (hovered) rect(x, y, w, h, theme::hover, 5);
+    const Color ink = faded(tab.current ? theme::onAccent : hovered ? theme::strong : theme::text, tab.enabled ? 1.0f : 0.35f);
+    const double size = 10.5;
+    icon(tab.icon, x + w / 2, y + h / 2 - 8, 18, ink);
+    text(x + (w - textWidth(tab.label, size)) / 2, y + h / 2 + 4, tab.label, size, ink);
+    if (tab.running) rect(x + w - 13, y + 7, 6, 6, tab.current ? theme::onAccent : theme::accent, 3);
     return (hovered && clicked_) || pretended;
 }
 
 bool Ui::row(double x, double y, double w, double h, const std::string& label, bool selected) {
-    const bool hovered = hovering(x, y, w, h);
-    drawn_.push_back(label);
-    const bool pretended = !pretendLabel_.empty() && pretendLabel_ == label;
-    if (pretended) pretendLabel_.clear(), pretendAnswered_ = true;
-    if (selected || hovered) rect(x, y, w, h, selected ? theme::accent : theme::hover, 2);
-    const double size = 12.5;
-    text(x + 10, y + (h - size * 1.36) / 2, label, size, selected || hovered ? Color{1, 1, 1, 1} : theme::text);
+    const bool hovered = hovering(x, y, w, h), pretended = answersTo(label);
+    if (selected || hovered) rect(x, y, w, h, selected ? theme::accent : theme::hover, 3);
+    textIn(x + 10, y, h, label, 12.5, selected ? theme::onAccent : hovered ? theme::strong : theme::text);
     return (hovered && clicked_) || pretended;
 }
 
-bool Ui::section(double x, double y, double w, const std::string& label, bool& open) {
-    const double height = 24;
-    const bool hovered = hovering(x, y, w, height);
+void Ui::heading(double x, double y, double h, const std::string& label) {
     drawn_.push_back(label);
-    const bool pretended = !pretendLabel_.empty() && pretendLabel_ == label;
-    if (pretended) pretendLabel_.clear(), pretendAnswered_ = true;
-    if ((hovered && clicked_) || pretended) open = !open;
-    rect(x, y, w, height, hovered ? theme::hover : theme::header, 2);
-    const double cx = x + 12, cy = y + height / 2, r = 4;
-    if (open) {
-        triangle(cx - r, cy - r * 0.6, cx + r, cy - r * 0.6, cx, cy + r * 0.8, theme::label);
-    } else {
-        triangle(cx - r * 0.6, cy - r, cx + r * 0.8, cy, cx - r * 0.6, cy + r, theme::label);
-    }
-    text(x + 24, y + (height - 12 * 1.36) / 2, label, 12, theme::text);
-    return open;
+    textIn(x, y, h, label, 13, theme::strong);
+}
+
+void Ui::caption(double x, double y, const std::string& label) {
+    labelIn(x, y, 0, 16, label, 11.5, theme::label, theme::faint, false);
 }
 
 bool Ui::slider(int id, double x, double y, double w, const std::string& label, const std::string& value, double& fraction) {
     const double height = 22, size = 12;
     const double boxLeft = x + w * 0.40, boxWidth = w * 0.60;
-    text(x + 2, y + (height - size * 1.36) / 2, label, size, theme::label);
+    textIn(x, y, height, label, size, theme::text);
 
     const bool onBox = hovering(boxLeft, y, boxWidth, height);
     if (clicked_ && onBox) draggedSlider_ = id;
@@ -322,7 +467,7 @@ bool Ui::slider(int id, double x, double y, double w, const std::string& label, 
     const bool lit = draggedSlider_ == id || onBox;
     rect(boxLeft, y, boxWidth, height, theme::field, 3);
     if (fraction > 0) rect(boxLeft, y, std::max(6.0, boxWidth * fraction), height, lit ? theme::accent : theme::fill, 3);
-    text(boxLeft + (boxWidth - textWidth(value, size)) / 2, y + (height - size * 1.36) / 2, value, size, {1, 1, 1, 1});
+    textIn(boxLeft + (boxWidth - textWidth(value, size)) / 2, y, height, value, size, theme::strong);
     return changed;
 }
 
@@ -346,33 +491,30 @@ bool Ui::progress(int id, double x, double y, double w, double& fraction, bool s
     const double top = y + (height - bar) / 2;
     rect(x, top, w, bar, theme::field, bar / 2);
     if (fraction > 0) rect(x, top, std::max(bar, w * fraction), bar, theme::accent, bar / 2);
-    if (lit) rect(x + w * fraction - 5, y + height / 2 - 5, 10, 10, {1, 1, 1, 1}, 5);
+    if (lit) rect(x + w * fraction - 5, y + height / 2 - 5, 10, 10, theme::strong, 5);
     return changed;
 }
 
 bool Ui::toggle(double x, double y, double w, const std::string& label, bool& on, bool enabled) {
-    const double height = 22, box = 14, size = 12;
-    const bool hovered = enabled && hovering(x, y, w, height);
-    drawn_.push_back(label);
-    const bool pretended = !pretendLabel_.empty() && pretendLabel_ == label;
-    if (pretended) pretendLabel_.clear(), pretendAnswered_ = true;
+    const double height = 24, box = 15, size = 12.5;
+    const bool hovered = enabled && hovering(x, y, w, height), pretended = answersTo(label);
     const bool flipped = (hovered && clicked_) || (pretended && enabled);
     if (flipped) on = !on;
     const float fade = enabled ? 1.0f : 0.4f;
-    text(x + 2, y + (height - size * 1.36) / 2, label, size, faded(hovered ? theme::text : theme::label, fade));
+    labelIn(x, y, w, height, label, size, faded(hovered ? theme::strong : theme::text, fade), faded(theme::faint, fade), false);
     const double left = x + w - box, top = y + (height - box) / 2;
     rect(left, top, box, box, faded(hovered ? theme::accent : theme::faint, fade), 3);
     rect(left + 1, top + 1, box - 2, box - 2, faded(on ? theme::accent : theme::field, fade), 2);
     if (on) {
-        const Color white{1, 1, 1, fade};
-        line(left + 3.2, top + 7.2, left + 5.9, top + 10.0, 1.6, white);
-        line(left + 5.9, top + 10.0, left + 10.8, top + 4.2, 1.6, white);
+        const Color tick = faded(theme::onAccent, fade);
+        line(left + 3.6, top + 7.7, left + 6.4, top + 10.6, 1.6, tick);
+        line(left + 6.4, top + 10.6, left + 11.4, top + 4.6, 1.6, tick);
     }
     return flipped;
 }
 
 int Ui::textField(int id, double x, double y, double w, std::string& text, size_t longest) {
-    const double height = 26, size = 13, textLeft = x + 8;
+    const double height = 28, size = 13, textLeft = x + 8;
     auto indexAt = [&](double px) {
         size_t best = 0;
         double nearest = 1e9;
@@ -493,9 +635,9 @@ int Ui::textField(int id, double x, double y, double w, std::string& text, size_
         const double to = textLeft + textWidth(text.substr(0, std::max(cursor_, anchor_)), size);
         rect(from, y + 4, to - from, height - 8, theme::accent, 1);
     }
-    this->text(textLeft, y + (height - size * 1.36) / 2, text, size, {1, 1, 1, 1});
+    textIn(textLeft, y, height, text, size, theme::strong);
     if (mine && (frame_ / 30 % 2 == 0 || selecting_)) {
-        rect(textLeft + textWidth(text.substr(0, cursor_), size), y + 5, 1.5, height - 10, {1, 1, 1, 1});
+        rect(textLeft + textWidth(text.substr(0, cursor_), size), y + 5, 1.5, height - 10, theme::strong);
     }
     return result;
 }
@@ -507,6 +649,7 @@ void Ui::end() {
     pretendSlider_.clear();
     pretendSeek_ = -1;
     drawnLast_ = drawn_;
+    panelsLast_ = panels_;
     if ((clicked_ || pretendAnswered_) && !fieldClicked_) focused_ = -1;
     pretendAnswered_ = false;
     presses_.clear();
@@ -524,7 +667,20 @@ void Ui::end() {
     glBindVertexArray(vertexArray_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
     glBufferData(GL_ARRAY_BUFFER, vertices_.size() * sizeof(float), vertices_.data(), GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(vertices_.size() / 13));
+    for (size_t i = 0; i < batches_.size(); ++i) {
+        const Batch& batch = batches_[i];
+        const size_t stop = i + 1 < batches_.size() ? batches_[i + 1].firstVertex : vertices_.size() / kFloats;
+        if (stop == batch.firstVertex) continue;
+        if (batch.clipped) {
+            const int left = static_cast<int>(std::round(batch.box.x * scale_)), top = static_cast<int>(std::round(batch.box.y * scale_));
+            const int right = static_cast<int>(std::round((batch.box.x + batch.box.w) * scale_));
+            const int bottom = static_cast<int>(std::round((batch.box.y + batch.box.h) * scale_));
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(left, height_ - bottom, right - left, bottom - top);
+        }
+        glDrawArrays(GL_TRIANGLES, static_cast<int>(batch.firstVertex), static_cast<int>(stop - batch.firstVertex));
+        glDisable(GL_SCISSOR_TEST);
+    }
     glBindVertexArray(0);
     glActiveTexture(GL_TEXTURE0);
     glDisable(GL_BLEND);

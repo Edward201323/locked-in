@@ -27,6 +27,7 @@
 #include "kinematics.h"
 #include "math3d.h"
 #include "png.h"
+#include "pretend_arm.h"
 #include "process.h"
 #include "selfcollision.h"
 #include "shapes.h"
@@ -1622,6 +1623,135 @@ void testSelfCollision(const std::string& folder) {
     }
 }
 
+void testPretendArm() {
+    const PoseDepth nothing = [](const Pose&) { return -1.0; };
+    const Pose degree{kDegrees, kDegrees, kDegrees, kDegrees, kDegrees, 1 / 122.0};
+    Random random(51);
+    auto frame = [&]() { return random.next() < 0.01 ? 1 / 30.0 : random.between(1 / 120.0, 1 / 60.0); };
+
+    test("pretend arm: every joint gets to its goal, no faster and no more suddenly than it may");
+    {
+        PretendArm arm;
+        const Pose goal{1.0, -1.2, 0.4, 0.002, 0, 0.9};
+        double fastest = 0, hardest = 0, took = 0;
+        ArmStep step;
+        while (!step.arrived && took < 30) {
+            const PretendArm before = arm;
+            const double seconds = frame();
+            step = stepToward(arm, goal, seconds, nothing);
+            took += seconds;
+            CHECK(!step.blocked);
+            for (int k = 0; k < 6; ++k) {
+                fastest = std::max(fastest, std::fabs(arm.pose[k] - before.pose[k]) / seconds / degree[k]);
+                if (arm.pose[k] != goal[k]) hardest = std::max(hardest, std::fabs(arm.speed[k] - before.speed[k]) / seconds / degree[k]);
+            }
+        }
+        CHECK(step.arrived && arm.pose == goal && arm.speed == Pose{});
+        CHECK_MSG(fastest > 39 && fastest <= 40 + 1e-9, number(fastest) + " degrees a second");
+        CHECK_MSG(hardest <= 60 + 1e-6, number(hardest) + " degrees a second, each second");
+        const double soonest = 0.9 * 122 / 40 + 40 / 60.0;  // the gripper has the furthest to go, and takes time to start and stop
+        CHECK_MSG(took > soonest - 0.05 && took < soonest + 0.6, number(took) + " s, " + number(soonest) + " at the soonest");
+    }
+
+    test("pretend arm: still for a moment as it turns round is not the same as arrived");
+    {
+        // A joint a little past its goal, going away from it at just the speed that one step takes off.
+        PretendArm arm;
+        const double each = 1 / 60.0;
+        arm.pose[4] = 0.33 * kDegrees, arm.speed[4] = 60 * kDegrees * each;
+        const ArmStep first = stepToward(arm, Pose{}, each, nothing);
+        CHECK(!first.moved && !first.arrived);
+        bool arrived = false;
+        for (int n = 0; n < 120 && !arrived; ++n) arrived = stepToward(arm, Pose{}, each, nothing).arrived;
+        CHECK(arrived && arm.pose == Pose{});
+    }
+
+    test("pretend arm: a joint that would go into something waits, and the others go on");
+    {
+        const PoseDepth wall = [](const Pose& pose) { return pose[1] - 0.5; };
+        PretendArm arm;
+        ArmStep step;
+        bool blocked = false;
+        for (int n = 0; n < 600; ++n) {
+            step = stepToward(arm, {0.8, 1.0, 0, 0, 0, 0}, 1 / 60.0, wall);
+            CHECK(arm.pose[1] <= 0.5);
+            if (step.blocked) CHECK(step.refused[1] > 0.5);
+            blocked = blocked || step.blocked;
+        }
+        CHECK(blocked && !step.arrived && !step.moved);
+        CHECK(arm.pose[0] == 0.8 && arm.pose[1] > 0.48);
+        CHECK(wayHome(PretendArm{}, {0.8, 1.0, 0, 0, 0, 0}, wall).empty());
+        arm = {{0, 0.7, 0, 0, 0, 0}, {}};
+        for (int n = 0; n < 600; ++n) step = stepToward(arm, Pose{}, 1 / 60.0, wall);
+        CHECK(step.arrived);  // one that is in something already can come out of it
+    }
+
+    test("pretend arm: with nothing in the way it goes straight home");
+    {
+        const Pose rest{0.1, -1.6, 1.6, 1.3, 1.5, 0.1};
+        const std::vector<Pose> way = wayHome({}, rest, nothing);
+        CHECK(way.size() == 1 && way[0] == rest);
+    }
+
+    test("pretend arm: from anywhere it is clear of itself, the real arm's model gets home and stays clear all the way");
+    {
+        Robot robot;
+        std::string error;
+        CHECK_MSG(loadUrdf(TEST_URDF, robot, error), error);
+        JointMap maps[6];
+        for (int k = 0; k < 6; ++k) maps[k].joint = robot.findJoint(kStreamJoints[k]);
+        CHECK_MSG(loadJointMap(TEST_JOINT_MAP, kStreamJoints, maps, error), error);
+        std::map<std::string, Mesh> meshes;
+        for (const Link& link : robot.links) {
+            for (const Visual& visual : link.visuals) {
+                if (!meshes.count(visual.meshPath)) CHECK_MSG(loadStl(visual.meshPath, meshes[visual.meshPath], error), error);
+            }
+        }
+        SelfCollision self(robot, meshes);
+        auto placed = [&](const Pose& pose) {
+            std::vector<double> values(robot.joints.size(), 0.0);
+            for (int k = 0; k < 6; ++k) values[maps[k].joint] = maps[k].offset + maps[k].scale * pose[k];
+            return forwardKinematics(robot, values);
+        };
+        const double clearance = 0.0015;
+        const Pose rest{0.02762, -1.62795, 1.66861, 1.37402, 1.5075, 0.13022};
+        self.forgive(placed(rest), clearance);
+        const PoseDepth depth = [&](const Pose& pose) { return clearance - self.nearest(placed(pose), clearance).distance; };
+
+        // Whether it gets there, going by frames that are not the ones the way was rehearsed with.
+        auto follow = [&](PretendArm& arm, const std::vector<Pose>& way) {
+            for (const Pose& next : way) {
+                double still = 0;
+                ArmStep step;
+                while (!step.arrived) {
+                    const double seconds = frame();
+                    step = stepToward(arm, next, seconds, depth);
+                    CHECK(depth(arm.pose) <= 0);
+                    still = step.moved ? 0 : still + seconds;
+                    if (still > 0.4) return false;
+                }
+            }
+            return true;
+        };
+        const int poses = 120;
+        int jams = 0, again = 0, home = 0;
+        for (int trial = 0; trial < poses; ++trial) {
+            PretendArm arm;
+            do {
+                arm.pose = {random.between(-1.92, 1.92), random.between(-1.62, 1.62), random.between(-1.66, 1.66),
+                            random.between(-1.76, 1.76), random.between(-3.11, 3.11), random.between(0.02, 0.98)};
+            } while (depth(arm.pose) > 0);
+            std::vector<Pose> way = wayHome(arm, rest, depth);
+            jams += way.size() != 1;
+            while (!way.empty() && !follow(arm, way) && ++again < poses) way = wayHome(arm, rest, depth);
+            home += arm.pose == rest;
+        }
+        CHECK_MSG(home == poses, std::to_string(home) + " of " + std::to_string(poses) + " got home");
+        CHECK_MSG(jams > poses / 20, "only " + std::to_string(jams) + " could not go straight, so this shows little");
+        CHECK_MSG(again < poses / 10, std::to_string(again) + " had to be planned again");
+    }
+}
+
 void testJointMap(const std::string& folder) {
     std::string error;
 
@@ -2345,6 +2475,7 @@ int main() {
     testKinematics(scratch);
     testIk();
     testSelfCollision(scratch);
+    testPretendArm();
     testJointMap(scratch);
     testUdp();
     testPng(scratch);
