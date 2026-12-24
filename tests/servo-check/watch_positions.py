@@ -19,10 +19,10 @@ from lerobot.motors.feetech import FeetechMotorsBus
 
 from ping_servos import JOINTS, MODEL, find_port
 
-TICKS_PER_REV = 4096  # STS3215 encoder resolution
-CENTER_TICKS = TICKS_PER_REV // 2  # shown as 0 degrees
+TICKS_PER_REV = 4096
+CENTER_TICKS = TICKS_PER_REV // 2
 READ_RETRIES = 1
-GAUGE_WIDTH = 33  # odd, so the centre mark sits on a cell
+GAUGE_WIDTH = 33
 
 HIDE_CURSOR, SHOW_CURSOR, CLEAR_TO_EOL = "\033[?25l", "\033[?25h", "\033[K"
 
@@ -72,11 +72,9 @@ def main() -> int:
         port=port,
         motors={name: Motor(id_, MODEL, MotorNormMode.DEGREES) for name, id_ in JOINTS.items()},
     )
-    # No handshake, as in ping_servos.py: a missing servo is reported in the
-    # status line instead of aborting the connection.
     bus.connect(handshake=False)
 
-    live = sys.stdout.isatty()  # a terminal gets the redrawn table, a pipe gets CSV
+    live = sys.stdout.isatty()
     out = sys.stdout
     if live:
         out.write(HIDE_CURSOR)
@@ -93,14 +91,11 @@ def main() -> int:
         while True:
             now = time.perf_counter()
             try:
-                # One sync-read packet returns all six positions from the same instant.
                 last_ticks = bus.sync_read("Present_Position", normalize=False, num_retry=READ_RETRIES)
                 ok = True
             except ConnectionError:
                 ok = False
 
-            # Close the one-second window before counting this sample, so each
-            # sample lands in exactly one window.
             if now - window_start >= 1:
                 rate = window_samples / (now - window_start)
                 window_start, window_samples = now, 0
@@ -132,7 +127,7 @@ def main() -> int:
             if delay > 0:
                 time.sleep(delay)
             else:
-                next_sample = time.perf_counter()  # fell behind; don't burst to catch up
+                next_sample = time.perf_counter()
     except KeyboardInterrupt:
         return 0
     except OSError as error:
@@ -142,11 +137,10 @@ def main() -> int:
         if live:
             out.write(SHOW_CURSOR)
             out.flush()
-        # Leave torque alone so this stays read-only.
         try:
             bus.disconnect(disable_torque=False)
         except Exception:
-            pass  # the port is already gone
+            pass
 
 
 if __name__ == "__main__":

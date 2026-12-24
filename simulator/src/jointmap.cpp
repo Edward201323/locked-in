@@ -13,9 +13,9 @@ bool loadJointMap(const std::string& path, const char* const names[6], JointMap 
     bool found[6] = {};
     std::string line;
     for (int number = 1; std::getline(file, line); ++number) {
-        std::istringstream in(line.substr(0, line.find('#')));  // '#' starts a comment
+        std::istringstream in(line.substr(0, line.find('#')));
         std::string name;
-        if (!(in >> name)) continue;  // blank line
+        if (!(in >> name)) continue;
         double scale = 0, offset = 0;
         int k = 0;
         while (k < 6 && name != names[k]) ++k;
@@ -23,8 +23,6 @@ bool loadJointMap(const std::string& path, const char* const names[6], JointMap 
             error = path + ":" + std::to_string(number) + ": expected a joint name, a scale and an offset";
             return false;
         }
-        // The file is in degrees. The five arm joints arrive in radians, so
-        // their scale needs no conversion; the gripper arrives as 0-1.
         maps[k].scale = k == 5 ? scale * kDegrees : scale;
         maps[k].offset = offset * kDegrees;
         found[k] = true;

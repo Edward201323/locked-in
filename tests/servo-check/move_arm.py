@@ -24,10 +24,10 @@ from lerobot.motors.feetech import FeetechMotorsBus
 from ping_servos import JOINTS, MODEL, find_port
 
 TICKS_PER_DEGREE = 4096 / 360
-STEP_HZ = 50  # goal updates per second while a joint is moving
-SWING_SECONDS = 1.5  # time for one swing out, and again for the swing back
-MARGIN_TICKS = 60  # keep goals this far inside each joint's calibrated limits
-MAX_LAG_TICKS = round(10 * TICKS_PER_DEGREE)  # further behind its goal than this means blocked
+STEP_HZ = 50
+SWING_SECONDS = 1.5
+MARGIN_TICKS = 60
+MAX_LAG_TICKS = round(10 * TICKS_PER_DEGREE)
 MAX_DEGREES = 60
 POSITION_MODE = 0
 RETRIES = 3
@@ -71,9 +71,9 @@ def main() -> int:
         port=args.port or find_port(),
         motors={name: Motor(id_, MODEL, MotorNormMode.DEGREES) for name, id_ in JOINTS.items()},
     )
-    bus.connect()  # with the handshake: every servo must answer before any of them is driven
+    bus.connect()
 
-    moving = None  # the joint that is away from its start position, if any
+    moving = None
     home = {}
     try:
         modes = bus.sync_read("Operating_Mode", normalize=False, num_retry=RETRIES)
@@ -88,8 +88,6 @@ def main() -> int:
         input("Press Enter to start (Ctrl-C stops and releases the arm)... ")
 
         home = bus.sync_read("Present_Position", normalize=False, num_retry=RETRIES)
-        # A servo jumps to its stored goal the moment torque comes on, so make
-        # that goal the position it is already in.
         for joint, position in home.items():
             bus.write("Goal_Position", joint, position, normalize=False, num_retry=RETRIES)
         bus.enable_torque(num_retry=RETRIES)
@@ -112,11 +110,10 @@ def main() -> int:
     finally:
         try:
             if moving is not None:
-                # Bring the interrupted joint back before letting go, so the arm does not drop.
                 here = bus.read("Present_Position", moving, normalize=False, num_retry=RETRIES)
                 glide(bus, moving, here, home[moving], 1.0, check=False)
         finally:
-            bus.disconnect()  # switches torque off on every servo, then closes the port
+            bus.disconnect()
             print("Torque is off; the arm is free to move by hand.")
 
 

@@ -39,13 +39,13 @@ import time
 import play_on_arm as P
 from stream_angles import HOST, JOINTS, PORT, find_port, open_bus
 
-EDIT_SPEED = 40  # degrees/s cap on every joint, following the sliders and going back to rest
-LOG = pathlib.Path(__file__).resolve().parent / "drive_arm.log"  # what happened in each session, for afterwards
+EDIT_SPEED = 40
+LOG = pathlib.Path(__file__).resolve().parent / "drive_arm.log"
 RETURN_TRIES, SETTLE_TICKS = P.RETURN_TRIES, P.SETTLE_TICKS
-TRACK_SPACING = round(2 * P.TICKS_PER_DEGREE)  # how far the arm moves before another pose is remembered
+TRACK_SPACING = round(2 * P.TICKS_PER_DEGREE)
 
 
-Quiet = P.Quiet  # keeps a closed pipe from stopping the arm being put away; see play_on_arm.py
+Quiet = P.Quiet
 
 
 class Logged:
@@ -56,7 +56,6 @@ class Logged:
 
     def write(self, text: str) -> int:
         for line in text.splitlines():
-            # Not the twice-a-second voltage for the menu: the log has its own line every second.
             if line.strip() and not line.startswith("SUPPLY "):
                 note(self.log, line)
         return self.stream.write(text)
@@ -66,24 +65,24 @@ class Logged:
 
 
 note = P.note
-PatientDriver = P.PatientDriver  # the goal waits for the arm; see play_on_arm.py
+PatientDriver = P.PatientDriver
 
 
 class Goals:
     """The poses the simulator asks for, read from standard input without ever waiting for one."""
 
     def __init__(self, stream=None) -> None:
-        self.stream = stream or sys.stdin  # kept, so the pipe is not closed behind our back
+        self.stream = stream or sys.stdin
         self.fd = self.stream.fileno()
         self.unfinished = b""
-        self.latest = None  # the newest pose asked for, or None before the first
-        self.done = False  # "q" arrived, or the simulator closed its end
+        self.latest = None
+        self.done = False
 
     def poll(self) -> list[float] | None:
         """Take everything that has arrived and return the newest pose asked for."""
         while not self.done and select.select([self.fd], [], [], 0)[0]:
             data = os.read(self.fd, 4096)
-            if not data:  # the other end is closed: the simulator quit or crashed
+            if not data:
                 self.done = True
                 break
             self.unfinished += data
@@ -96,7 +95,7 @@ class Goals:
                 try:
                     self.latest = [float(field) for field in fields]
                 except ValueError:
-                    pass  # not numbers: ignore the line
+                    pass
         return self.latest
 
 
@@ -134,11 +133,10 @@ def drive(bus, calibration: dict, goals, udp_port: int = PORT, log=None) -> int:
             return 1
 
         driver = PatientDriver(bus, calibration, udp_port, log)
-        P.RETURN_SPEED = EDIT_SPEED  # the way back is no faster than the way out
+        P.RETURN_SPEED = EDIT_SPEED
         home = driver.read()
         driver.idle_volts = driver.read_volts()
         if not P.at_rest(home, calibration):
-            # Rest is where the arm is let go at the end, so take it there first.
             print("The arm is not folded at rest. Folding it there first, slowly...", flush=True)
             for joint, position in zip(JOINTS, home):
                 bus.write("Goal_Position", joint, position, normalize=False, num_retry=P.RETRIES)
@@ -149,15 +147,12 @@ def drive(bus, calibration: dict, goals, udp_port: int = PORT, log=None) -> int:
             if home is None:
                 return 1
 
-        # Tell the simulator how far each slider can go and where the arm is now.
         lows = P.to_angles([calibration[j]["range_min"] + P.MARGIN_TICKS for j in JOINTS], calibration)
         highs = P.to_angles([calibration[j]["range_max"] - P.MARGIN_TICKS for j in JOINTS], calibration)
         print("RANGES " + " ".join(f"{low:.5f} {high:.5f}" for low, high in zip(lows, highs)), flush=True)
         print("POSE " + " ".join(f"{value:.5f}" for value in P.to_angles(home, calibration)), flush=True)
 
         if not torque_on:
-            # A servo jumps to its stored goal the moment torque comes on, so
-            # make that goal the position it is already in.
             for joint, position in zip(JOINTS, home):
                 bus.write("Goal_Position", joint, position, normalize=False, num_retry=P.RETRIES)
             signal.signal(signal.SIGINT, stop)
@@ -165,7 +160,7 @@ def drive(bus, calibration: dict, goals, udp_port: int = PORT, log=None) -> int:
             bus.enable_torque(num_retry=P.RETRIES)
         print("Motors on. The arm follows the sliders.", flush=True)
 
-        track = [home]  # the path taken, thinned out; going back to rest retraces it
+        track = [home]
         pose = home
         trouble = False
         try:
@@ -188,7 +183,7 @@ def drive(bus, calibration: dict, goals, udp_port: int = PORT, log=None) -> int:
 
         print("Going back to rest...", flush=True)
         if track[-1] != pose:
-            track.append(pose)  # where the arm was last sent, so the way back starts from there
+            track.append(pose)
         dropouts = stuck = 0
         while True:
             try:
@@ -198,17 +193,14 @@ def drive(bus, calibration: dict, goals, udp_port: int = PORT, log=None) -> int:
                 dropouts += 1
                 if dropouts > 2:
                     raise
-                driver.wait_for_contact()  # a dropout on the way back: carry on if they still hold the arm
+                driver.wait_for_contact()
             except P.Blocked as error:
-                # A joint stuck on the way back is more often a tired supply
-                # than an obstacle. Hold the arm where it is, which takes
-                # little current, let the supply recover, and try again.
                 stuck += 1
                 if stuck >= RETURN_TRIES:
                     raise
                 print(f"Slow getting back: {error}. Resting the motors, then trying again...", flush=True)
                 driver.relax()
-        driver.settle(home)  # the goal is at rest; give a slow joint time to arrive there too before letting go
+        driver.settle(home)
         print("Back at rest.", flush=True)
         return 1 if trouble else 0
     except KeyboardInterrupt:
@@ -252,11 +244,10 @@ def main() -> int:
     except OSError:
         log = None
     sys.stdout, sys.stderr = Quiet(sys.stdout), Quiet(sys.stderr)
-    P.LIVE = True  # the menu shows the supply voltage while the motors are on
+    P.LIVE = True
     if log:
         sys.stdout, sys.stderr = Logged(sys.stdout, log), Logged(sys.stderr, log)
     try:
-        # With the handshake: every servo must answer before any of them is driven.
         bus, calibration = open_bus(args.port or find_port(), handshake=True)
     except (ConnectionError, RuntimeError) as error:
         sys.exit(f"Could not reach all six servos: {error}. Check power and cables, and that nothing else is using the arm.")

@@ -30,7 +30,6 @@ def main() -> int:
     port = sock.getsockname()[1]
 
     with tempfile.TemporaryDirectory() as folder:
-        # The gripper goes steadily from 0 to 1, so its value says how far into the recording a pose is.
         path = pathlib.Path(folder) / "ramp.txt"
         count = HZ * SECONDS + 1
         path.write_text(
@@ -76,7 +75,7 @@ def main() -> int:
         check("reports where it is", abs(at - got[-1]) < 0.25 and total == SECONDS and state == "playing", f"AT {at} {total} {state}")
 
         tell("pause")
-        listen(0.2)  # let it take effect
+        listen(0.2)
         held = listen(0.5)
         check("pause stops the poses", not held and last_report()[2] == "paused", f"{len(held)} poses in 0.5 s, state {last_report()[2]}")
 
@@ -112,7 +111,6 @@ def main() -> int:
         replay.wait(timeout=3)
         check("without loop it ends by itself", replay.returncode == 0, f"exit {replay.returncode}")
 
-        # Whoever sends the commands going away ends it too, so a looping replay is never left running.
         orphan = subprocess.Popen(
             [sys.executable, str(HERE / "stream_angles.py"), "--udp-port", str(port), "replay", str(path), "--controls", "--loop"],
             stdin=subprocess.PIPE,

@@ -12,12 +12,12 @@
 namespace {
 
 const char* kVertexShader = R"(#version 410 core
-layout(location = 0) in vec2 aPosition;  // framebuffer pixels, from the top left
+layout(location = 0) in vec2 aPosition;
 layout(location = 1) in vec2 aTexture;
 layout(location = 2) in vec4 aColor;
-layout(location = 3) in vec2 aLocal;     // where this corner is from the middle of its rounded rectangle
-layout(location = 4) in vec3 aShape;     // that rectangle's half width, half height and corner radius
-uniform vec2 uSize;  // of the framebuffer
+layout(location = 3) in vec2 aLocal;
+layout(location = 4) in vec3 aShape;
+uniform vec2 uSize;
 out vec2 vTexture;
 out vec4 vColor;
 out vec2 vLocal;
@@ -32,13 +32,6 @@ void main() {
 }
 )";
 
-// A plain shape has no place in the font picture; it says so with a texture
-// coordinate of -1. The test is against -0.5 because, at the edge of a letter
-// in the picture's first column, the coordinate can come out a hair below 0.
-//
-// A rounded rectangle is one plain quad. Each pixel works out how far it is
-// from the rounded outline and fades out across the last pixel, which gives
-// smooth corners without any extra triangles.
 const char* kFragmentShader = R"(#version 410 core
 in vec2 vTexture;
 in vec4 vColor;
@@ -78,10 +71,9 @@ Color faded(Color color, float by) {
     return color;
 }
 
-}  // namespace
+}
 
 bool Ui::init(const std::string& fontFile, std::string& error) {
-    // The font is a binary PGM: "P5", width, height, 255, then one byte per pixel.
     std::ifstream file(fontFile, std::ios::binary);
     std::string magic;
     int maximum = 0;
@@ -89,13 +81,12 @@ bool Ui::init(const std::string& fontFile, std::string& error) {
         error = "cannot read the menu font " + fontFile + " (make it with simulator/tools/make_font.py)";
         return false;
     }
-    file.get();  // the single whitespace character before the pixels
+    file.get();
     std::string pixels((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     if (pixels.size() != static_cast<size_t>(atlasWidth_) * atlasHeight_ || atlasWidth_ < 100) {
         error = fontFile + " is not a font made by simulator/tools/make_font.py";
         return false;
     }
-    // Its first row holds numbers, not pixels: see tools/make_font.py.
     auto number = [&](int index) { return static_cast<unsigned char>(pixels[index]); };
     for (int i = 0; i < 95; ++i) advance_[i] = number(i) / 4.0;
     cellWidth_ = number(95), cellHeight_ = number(96), padding_ = number(97), fontSize_ = number(98);
@@ -105,7 +96,7 @@ bool Ui::init(const std::string& fontFile, std::string& error) {
     glBindTexture(GL_TEXTURE_2D, texture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, atlasWidth_, atlasHeight_, 0, GL_RED, GL_UNSIGNED_BYTE, pixels.data());
-    glGenerateMipmap(GL_TEXTURE_2D);  // smaller copies, for clean text on a non-Retina screen
+    glGenerateMipmap(GL_TEXTURE_2D);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -132,7 +123,7 @@ bool Ui::init(const std::string& fontFile, std::string& error) {
     glBindVertexArray(vertexArray_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer_);
     const int stride = 13 * sizeof(float);
-    const int sizes[5] = {2, 2, 4, 2, 3};  // position, texture, colour, local, shape
+    const int sizes[5] = {2, 2, 4, 2, 3};
     size_t offset = 0;
     for (int i = 0; i < 5; ++i) {
         glEnableVertexAttribArray(i);
@@ -177,7 +168,6 @@ void Ui::vertex(double x, double y, double u, double v, Color color, double loca
                       static_cast<float>(halfW), static_cast<float>(halfH), static_cast<float>(radius)});
 }
 
-// A rectangle showing part of the font picture. Positions are in points; `u`, `v` are in font pixels.
 void Ui::glyphQuad(double x, double y, double w, double h, double u0, double v0, double u1, double v1, Color color) {
     const double left = x * scale_, top = y * scale_, right = (x + w) * scale_, bottom = (y + h) * scale_;
     const double corners[6][4] = {{left, top, u0, v0},  {right, top, u1, v0},    {right, bottom, u1, v1},
@@ -186,7 +176,6 @@ void Ui::glyphQuad(double x, double y, double w, double h, double u0, double v0,
 }
 
 void Ui::rect(double x, double y, double w, double h, Color color, double radius) {
-    // Edges on whole pixels, so a rectangle is never a blurred half pixel wide.
     const double left = std::round(x * scale_), top = std::round(y * scale_);
     const double right = std::round((x + w) * scale_), bottom = std::round((y + h) * scale_);
     const double halfW = (right - left) / 2, halfH = (bottom - top) / 2;
@@ -200,7 +189,6 @@ void Ui::rect(double x, double y, double w, double h, Color color, double radius
 void Ui::line(double x0, double y0, double x1, double y1, double width, Color color) {
     const double dx = x1 - x0, dy = y1 - y0, length = std::sqrt(dx * dx + dy * dy);
     if (length <= 0) return;
-    // A thin rectangle along the line: step sideways by half the width at each end.
     const double sx = -dy / length * width / 2, sy = dx / length * width / 2;
     const double corners[6][2] = {{x0 + sx, y0 + sy}, {x1 + sx, y1 + sy}, {x1 - sx, y1 - sy},
                                   {x0 + sx, y0 + sy}, {x1 - sx, y1 - sy}, {x0 - sx, y0 - sy}};
@@ -220,8 +208,7 @@ double Ui::textWidth(const std::string& words, double size) const {
 }
 
 void Ui::text(double x, double y, const std::string& words, double size, Color color) {
-    const double k = size / fontSize_;  // points per font pixel
-    // Start on a whole pixel, so the letters are not smeared across two.
+    const double k = size / fontSize_;
     double pen = std::round(x * scale_) / scale_;
     const double top = std::round(y * scale_) / scale_;
     for (unsigned char c : words) {
@@ -246,7 +233,6 @@ double Ui::paragraph(double x, double y, double width, const std::string& words,
     };
     while (in >> word) {
         if (!line.empty() && textWidth(line + " " + word, size) > width) flush();
-        // A word too long for a line by itself, such as a file path, is cut where the line ends.
         while (textWidth(word, size) > width) {
             size_t fits = 1;
             while (fits < word.size() && textWidth(word.substr(0, fits + 1), size) <= width) ++fits;
@@ -263,7 +249,7 @@ double Ui::paragraph(double x, double y, double width, const std::string& words,
 double Ui::paragraphHeight(double width, const std::string& words, double size) {
     const size_t before = vertices_.size();
     const double height = paragraph(0, 0, width, words, size, {0, 0, 0, 0});
-    vertices_.resize(before);  // drawn only to be measured
+    vertices_.resize(before);
     return height;
 }
 
@@ -302,7 +288,6 @@ bool Ui::section(double x, double y, double w, const std::string& label, bool& o
     if (pretended) pretendLabel_.clear(), pretendAnswered_ = true;
     if ((hovered && clicked_) || pretended) open = !open;
     rect(x, y, w, height, hovered ? theme::hover : theme::header, 2);
-    // The triangle points down when the section is open, and right when it is closed.
     const double cx = x + 12, cy = y + height / 2, r = 4;
     if (open) {
         triangle(cx - r, cy - r * 0.6, cx + r, cy - r * 0.6, cx, cy + r * 0.8, theme::label);
@@ -315,7 +300,7 @@ bool Ui::section(double x, double y, double w, const std::string& label, bool& o
 
 bool Ui::slider(int id, double x, double y, double w, const std::string& label, const std::string& value, double& fraction) {
     const double height = 22, size = 12;
-    const double boxLeft = x + w * 0.40, boxWidth = w * 0.60;  // name on the left, value box on the right
+    const double boxLeft = x + w * 0.40, boxWidth = w * 0.60;
     text(x + 2, y + (height - size * 1.36) / 2, label, size, theme::label);
 
     const bool onBox = hovering(boxLeft, y, boxWidth, height);
@@ -361,7 +346,6 @@ bool Ui::progress(int id, double x, double y, double w, double& fraction, bool s
     const double top = y + (height - bar) / 2;
     rect(x, top, w, bar, theme::field, bar / 2);
     if (fraction > 0) rect(x, top, std::max(bar, w * fraction), bar, theme::accent, bar / 2);
-    // A knob where it has got to, while the pointer is on it: something to take hold of.
     if (lit) rect(x + w * fraction - 5, y + height / 2 - 5, 10, 10, {1, 1, 1, 1}, 5);
     return changed;
 }
@@ -374,12 +358,12 @@ bool Ui::toggle(double x, double y, double w, const std::string& label, bool& on
     if (pretended) pretendLabel_.clear(), pretendAnswered_ = true;
     const bool flipped = (hovered && clicked_) || (pretended && enabled);
     if (flipped) on = !on;
-    const float fade = enabled ? 1.0f : 0.4f;  // a box that cannot be used is drawn faint
+    const float fade = enabled ? 1.0f : 0.4f;
     text(x + 2, y + (height - size * 1.36) / 2, label, size, faded(hovered ? theme::text : theme::label, fade));
     const double left = x + w - box, top = y + (height - box) / 2;
-    rect(left, top, box, box, faded(hovered ? theme::accent : theme::faint, fade), 3);  // its outline ...
-    rect(left + 1, top + 1, box - 2, box - 2, faded(on ? theme::accent : theme::field, fade), 2);  // ... and inside
-    if (on) {  // the tick: a short stroke down, then a long one up
+    rect(left, top, box, box, faded(hovered ? theme::accent : theme::faint, fade), 3);
+    rect(left + 1, top + 1, box - 2, box - 2, faded(on ? theme::accent : theme::field, fade), 2);
+    if (on) {
         const Color white{1, 1, 1, fade};
         line(left + 3.2, top + 7.2, left + 5.9, top + 10.0, 1.6, white);
         line(left + 5.9, top + 10.0, left + 10.8, top + 4.2, 1.6, white);
@@ -389,7 +373,6 @@ bool Ui::toggle(double x, double y, double w, const std::string& label, bool& on
 
 int Ui::textField(int id, double x, double y, double w, std::string& text, size_t longest) {
     const double height = 26, size = 13, textLeft = x + 8;
-    // Where in the text a point across the box falls: between which two letters.
     auto indexAt = [&](double px) {
         size_t best = 0;
         double nearest = 1e9;
@@ -399,7 +382,6 @@ int Ui::textField(int id, double x, double y, double w, std::string& text, size_
         }
         return best;
     };
-    // The ends of the word, or run of spaces, that `index` is in.
     auto wordStart = [&](size_t index) {
         while (index > 0 && (text[index - 1] == ' ') == (text[std::min(index, text.size() - 1)] == ' ')) --index;
         return index;
@@ -418,7 +400,7 @@ int Ui::textField(int id, double x, double y, double w, std::string& text, size_
         fieldClicked_ = true;
         selectAll_ = false;
         cursor_ = anchor_ = indexAt(mouseX_);
-        if (again && !text.empty()) {  // a double click takes the whole word
+        if (again && !text.empty()) {
             const size_t on = std::min(cursor_, text.size() - 1);
             anchor_ = on, cursor_ = on + 1;
             while (anchor_ > 0 && (text[anchor_ - 1] == ' ') == (text[on] == ' ')) --anchor_;
@@ -434,9 +416,8 @@ int Ui::textField(int id, double x, double y, double w, std::string& text, size_
         cursor_ = std::min(cursor_, text.size());
         anchor_ = std::min(anchor_, text.size());
         if (!held_) selecting_ = false;
-        if (selecting_ && !clicked_) cursor_ = indexAt(mouseX_);  // dragging stretches the selection
+        if (selecting_ && !clicked_) cursor_ = indexAt(mouseX_);
 
-        // Removes what is selected, if anything is. Returns whether it did.
         auto removeSelection = [&]() {
             const size_t from = std::min(cursor_, anchor_), to = std::max(cursor_, anchor_);
             if (from == to) return false;
@@ -448,7 +429,6 @@ int Ui::textField(int id, double x, double y, double w, std::string& text, size_
             const size_t from = std::min(cursor_, anchor_), to = std::max(cursor_, anchor_);
             switch (press.key) {
                 case Key::Left:
-                    // With something selected, an unshifted arrow goes to that end of it.
                     if (!press.shift && from != to) cursor_ = from;
                     else if (press.word) cursor_ = cursor_ > 0 ? wordStart(cursor_ - 1) : 0;
                     else if (cursor_ > 0) --cursor_;
@@ -490,7 +470,6 @@ int Ui::textField(int id, double x, double y, double w, std::string& text, size_
                     if (press.key == Key::Cut) removeSelection();
                     break;
                 case Key::Type: {
-                    // Typing, or pasting, replaces what is selected and goes in at the cursor.
                     const char c = press.character;
                     const bool allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
                                          c == '_' || c == ' ';
@@ -507,30 +486,27 @@ int Ui::textField(int id, double x, double y, double w, std::string& text, size_
         if (escape_) result = -1;
         if (result) focused_ = -1;
     }
-    // A box with a one-pixel outline, blue while it has the keyboard.
     rect(x, y, w, height, mine ? theme::accent : inside ? theme::faint : theme::field, 3);
     rect(x + 1, y + 1, w - 2, height - 2, theme::field, 2);
-    if (mine && cursor_ != anchor_) {  // the selection, behind the letters
+    if (mine && cursor_ != anchor_) {
         const double from = textLeft + textWidth(text.substr(0, std::min(cursor_, anchor_)), size);
         const double to = textLeft + textWidth(text.substr(0, std::max(cursor_, anchor_)), size);
         rect(from, y + 4, to - from, height - 8, theme::accent, 1);
     }
     this->text(textLeft, y + (height - size * 1.36) / 2, text, size, {1, 1, 1, 1});
-    if (mine && (frame_ / 30 % 2 == 0 || selecting_)) {  // the cursor, blinking
+    if (mine && (frame_ / 30 % 2 == 0 || selecting_)) {
         rect(textLeft + textWidth(text.substr(0, cursor_), size), y + 5, 1.5, height - 10, {1, 1, 1, 1});
     }
     return result;
 }
 
 void Ui::end() {
-    // A pretend click or slide that nothing answered to is remembered, to be reported.
     if (!pretendLabel_.empty()) unanswered_ = pretendLabel_;
     if (!pretendSlider_.empty()) unanswered_ = pretendSlider_;
     pretendLabel_.clear();
     pretendSlider_.clear();
     pretendSeek_ = -1;
     drawnLast_ = drawn_;
-    // A click elsewhere takes the keyboard away from a text box. So does a pretend one.
     if ((clicked_ || pretendAnswered_) && !fieldClicked_) focused_ = -1;
     pretendAnswered_ = false;
     presses_.clear();

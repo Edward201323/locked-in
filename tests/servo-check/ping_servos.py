@@ -16,7 +16,6 @@ import sys
 from lerobot.motors import Motor, MotorNormMode
 from lerobot.motors.feetech import FeetechMotorsBus
 
-# The SO-101 leader's six joints, in bus-ID order (same layout LeRobot uses).
 JOINTS = {
     "shoulder_pan": 1,
     "shoulder_lift": 2,
@@ -26,7 +25,7 @@ JOINTS = {
     "gripper": 6,
 }
 MODEL = "sts3215"
-MODEL_NUMBER = 777  # what an STS3215 reports when pinged
+MODEL_NUMBER = 777
 PING_RETRIES = 2
 
 
@@ -57,8 +56,6 @@ def main() -> int:
         port=port,
         motors={name: Motor(id_, MODEL, MotorNormMode.DEGREES) for name, id_ in JOINTS.items()},
     )
-    # Skip LeRobot's handshake: it raises on the first missing motor, and we
-    # want a full per-motor report instead.
     bus.connect(handshake=False)
 
     print(f"Port: {port}\n")
@@ -78,15 +75,14 @@ def main() -> int:
                 failures += 1
                 status = f"model {model}?"
 
-            position = read_raw(bus, "Present_Position", name)  # encoder ticks, 0-4095
-            voltage = read_raw(bus, "Present_Voltage", name)  # tenths of a volt
-            temperature = read_raw(bus, "Present_Temperature", name)  # deg C
+            position = read_raw(bus, "Present_Position", name)
+            voltage = read_raw(bus, "Present_Voltage", name)
+            temperature = read_raw(bus, "Present_Temperature", name)
             pos_s = "-" if position is None else str(position)
             volt_s = "-" if voltage is None else f"{voltage / 10:.1f}"
             temp_s = "-" if temperature is None else f"{temperature}C"
             print(f"{id_:>2}  {name:<14} {status:<10} {pos_s:>8} {volt_s:>6} {temp_s:>5}")
     finally:
-        # Leave torque alone so the check stays read-only.
         bus.disconnect(disable_torque=False)
 
     total = len(JOINTS)

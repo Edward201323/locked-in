@@ -1,8 +1,7 @@
 #include "kinematics.h"
 
 std::vector<Mat4> forwardKinematics(const Robot& robot, const std::vector<double>& jointValues) {
-    std::vector<Mat4> world(robot.links.size());  // the root stays at identity
-    // The joints are ordered outwards from the root, so a parent is always done before its child.
+    std::vector<Mat4> world(robot.links.size());
     for (size_t i = 0; i < robot.joints.size(); ++i) {
         const Joint& joint = robot.joints[i];
         Mat4 motion;

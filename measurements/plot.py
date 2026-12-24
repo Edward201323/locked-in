@@ -83,7 +83,6 @@ def main() -> None:
         print(stats("Sample age at pick-up", age))
         print(f"Frames that drew a new sample: {len(age) / len(frame) * 100:.1f}%")
 
-    # Frame times: over the session, and how they are spread.
     fig, (over_time, spread) = plt.subplots(1, 2, figsize=(11, 3.6), width_ratios=[1.7, 1], constrained_layout=True)
     upper = max(25.0, np.ceil(np.percentile(frame, 99.5) / 5) * 5)
     over_time.plot(t, np.clip(frame, 0, upper), color=BLUE, linewidth=0.6)
@@ -91,7 +90,7 @@ def main() -> None:
     for ms in marks:
         over_time.axhline(ms, color=MUTED, linewidth=0.8, linestyle=(0, (4, 3)))
     over_time.set(ylim=(0, upper), xlabel="time in session (s)", ylabel="frame time (ms)")
-    named = over_time.secondary_yaxis("right")  # the same scale, only naming the two dashed lines
+    named = over_time.secondary_yaxis("right")
     named.set_yticks(list(marks), labels=list(marks.values()), fontsize=9)
     named.spines["right"].set_visible(False)
     named.tick_params(length=0)
@@ -116,7 +115,6 @@ def main() -> None:
         print(f"Sample rate: {(len(stamps) - 1) / (stamps[-1] - stamps[0]):.1f} per second over "
               f"{stamps[-1] - stamps[0]:.1f} s; longest gap {np.diff(stamps).max() * 1000:.2f} ms")
 
-    # Where the time inside the computer goes: one small panel per stage, same axis.
     stages = ([("Motor read: asking all six servos", read, ORANGE)] if read is not None else []) + [
         ("Sample age when a frame picks it up (includes the read)", age, BLUE),
         ("The program's own work on a frame", work, AQUA),

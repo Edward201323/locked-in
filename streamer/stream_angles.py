@@ -50,15 +50,12 @@ CALIBRATION = (
 )
 RECORDINGS = pathlib.Path(__file__).resolve().parent / "recordings"
 READ_RETRIES = 1
-STATUS_PERIOD = 0.5  # seconds between status-line updates
+STATUS_PERIOD = 0.5
 
-# The arm folded down, in the units of a sample: read from the real arm on
-# 2026-12-05 at 21:25 under the calibration saved that day. Shoulder lift and
-# elbow rest against their end stops; the other joints are not held by anything.
 REST = [math.radians(a) for a in (1.6, -94.2, 96.7, 78.7, 86.4)] + [0.13]
-REST_WITHIN = 6  # degrees from REST, at shoulder lift and elbow, that still counts as resting
-RETURN_SPEED = 60  # peak degrees/s of any joint on the way back to rest after a replay
-GRIPPER_DEGREES = 122  # the gripper's 0-1 in degrees, so the speed cap covers it too
+REST_WITHIN = 6
+RETURN_SPEED = 60
+GRIPPER_DEGREES = 122
 
 
 def format_sample(seq: int, t: float, values: list[float]) -> str:
@@ -109,7 +106,6 @@ def open_bus(port: str, handshake: bool = False):
     The handshake pings every servo and raises if one is missing; reading does
     not need it, driving the arm does.
     """
-    # Imported here so replay and listen run without LeRobot installed.
     from lerobot.motors import Motor, MotorCalibration, MotorNormMode
     from lerobot.motors.feetech import FeetechMotorsBus
 
@@ -154,9 +150,6 @@ def live(args: argparse.Namespace) -> int:
     print(f"Reading {port} at {args.hz:g} Hz, sending to {HOST}:{args.udp_port}. Ctrl-C to stop.")
     if recording:
         print(f"Recording to {record_path}")
-    # Armed: the arm is read and sent from the start, but nothing is saved
-    # until a line arrives on standard input. The simulator's menu uses this
-    # to count down to the moment a recording begins.
     go = Commands() if recording and getattr(args, "armed", False) else None
     show_status = sys.stdout.isatty()
     seq = failed = saved = 0
@@ -166,10 +159,9 @@ def live(args: argparse.Namespace) -> int:
     code = 0
     try:
         for _ in pace(args.hz):
-            t = time.time()  # stamped before the read, so latency measured from it includes the read
+            t = time.time()
             read_started = time.perf_counter()
             try:
-                # One sync-read packet returns all six positions from the same instant.
                 reading = bus.sync_read("Present_Position", num_retry=READ_RETRIES)
             except ConnectionError:
                 failed += 1
@@ -181,11 +173,11 @@ def live(args: argparse.Namespace) -> int:
             sock.sendto(format_sample(seq, t, values).encode(), target)
             if go and (go.poll() or go.closed):
                 if go.closed:
-                    break  # whoever was to say go has gone
+                    break
                 go = None
                 print("Recording started.", flush=True)
             if recording and not go:
-                recording.write(f"{format_sample(saved, t, values)} {read_ms:.3f}\n")  # numbered from 0 in the file
+                recording.write(f"{format_sample(saved, t, values)} {read_ms:.3f}\n")
                 saved += 1
             seq += 1
             read_times.append(read_ms)
@@ -205,11 +197,11 @@ def live(args: argparse.Namespace) -> int:
         if recording:
             recording.close()
             if not saved:
-                record_path.unlink(missing_ok=True)  # stopped before the first sample: leave no empty recording behind
+                record_path.unlink(missing_ok=True)
         try:
-            bus.disconnect(disable_torque=False)  # leave torque alone: read-only
+            bus.disconnect(disable_torque=False)
         except Exception:
-            pass  # the port is already gone
+            pass
 
     print(f"\nSent {seq} samples in {elapsed:.1f} s ({seq / elapsed:.1f} Hz), {failed} failed reads.")
     if read_times:
@@ -249,9 +241,8 @@ def way_back(poses: list[list[float]], hz: float) -> list[list[float]]:
     lift, elbow = JOINTS.index("shoulder_lift"), JOINTS.index("elbow_flex")
     if max(abs(math.degrees(home[joint] - REST[joint])) for joint in (lift, elbow)) > REST_WITHIN:
         home = REST
-    scale = [math.degrees(1)] * 5 + [GRIPPER_DEGREES]  # sample units -> degrees
+    scale = [math.degrees(1)] * 5 + [GRIPPER_DEGREES]
     apart = max(abs(a - b) * to_degrees for a, b, to_degrees in zip(last, home, scale))
-    # A cosine ease peaks at pi/2 times its average speed.
     steps = math.ceil(apart / RETURN_SPEED * (math.pi / 2) * hz)
     track = []
     for step in range(1, steps):
@@ -264,10 +255,10 @@ class Commands:
     """Lines arriving on standard input, taken without ever waiting for one."""
 
     def __init__(self, stream=None) -> None:
-        self.stream = stream or sys.stdin  # kept, so the pipe is not closed behind our back
+        self.stream = stream or sys.stdin
         self.fd = self.stream.fileno()
         self.unfinished = b""
-        self.closed = False  # the other end has gone: whoever started this quit
+        self.closed = False
 
     def poll(self) -> list[list[str]]:
         """Every complete line that has arrived since the last call, split into words."""
@@ -286,10 +277,8 @@ def replay(args: argparse.Namespace, commands: Commands | None = None) -> int:
     first_t = samples[0][0]
     offsets = [t - first_t for t, _ in samples]
     duration = offsets[-1]
-    # Gap between one sample and the next, and between passes when looping.
     step = statistics.median(b - a for a, b in zip(offsets, offsets[1:])) if len(offsets) > 1 else 1 / 120
     home = [] if args.no_return else way_back([values for _, values in samples], 1 / step)
-    # One list to walk along: the recording, then the way back to rest.
     recorded = len(samples)
     times = offsets + [duration + number * step for number in range(1, len(home) + 1)]
     poses = [values for _, values in samples] + home
@@ -309,8 +298,6 @@ def replay(args: argparse.Namespace, commands: Commands | None = None) -> int:
 
     def send(values: list[float]) -> None:
         nonlocal seq
-        # Restamped with the time of sending, so the receiver measures
-        # latency the same way for live and replayed samples.
         sock.sendto(format_sample(seq, time.time(), values).encode(), target)
         seq += 1
 
@@ -318,12 +305,11 @@ def replay(args: argparse.Namespace, commands: Commands | None = None) -> int:
         state = "paused" if paused else "playing" if index < recorded else "returning"
         print(f"AT {min(times[index], duration):.2f} {duration:.2f} {state}", flush=True)
 
-    index = 0  # the next pose to send
-    due = time.perf_counter()  # when to send it
+    index = 0
+    due = time.perf_counter()
     reported = 0.0
     try:
         while True:
-            # Wait until the pose is due. With controls, in short naps, so a command is acted on at once.
             while True:
                 now = time.perf_counter()
                 if commands:
@@ -343,11 +329,11 @@ def replay(args: argparse.Namespace, commands: Commands | None = None) -> int:
                                 index = min(bisect.bisect_left(offsets, float(words[1])), recorded - 1)
                                 due = now
                                 if paused:
-                                    send(poses[index])  # show where it now is, though nothing is moving
+                                    send(poses[index])
                         except (IndexError, ValueError):
-                            pass  # not a command: ignore the line
+                            pass
                     if commands.closed:
-                        raise KeyboardInterrupt  # whoever was controlling this has gone
+                        raise KeyboardInterrupt
                     if changed or now - reported >= 0.1:
                         report(index)
                         reported = now
@@ -365,7 +351,6 @@ def replay(args: argparse.Namespace, commands: Commands | None = None) -> int:
                 index = 0
                 due += step / speed
             else:
-                # The way back is not part of the recording, so the speed leaves it alone.
                 due += (times[index] - times[index - 1]) / (speed if index < recorded else 1)
     except KeyboardInterrupt:
         print()
@@ -400,7 +385,6 @@ def listen(args: argparse.Namespace) -> int:
                     print(f"Bad datagram ({error}): {data!r}")
                     continue
                 latencies.append((time.time() - t) * 1000)
-                # A lower number than expected means the sender restarted, not a loss.
                 if expected_seq is not None and seq > expected_seq:
                     lost += seq - expected_seq
                 expected_seq = seq + 1

@@ -17,20 +17,17 @@ void addTriangle(Mesh& mesh, const Corner& a, const Corner& b, const Corner& c) 
     }
 }
 
-// Two triangles filling the four-sided patch a-b-c-d, listed counter-clockwise seen from outside.
 void addQuad(Mesh& mesh, const Corner& a, const Corner& b, const Corner& c, const Corner& d) {
     addTriangle(mesh, a, b, c);
     addTriangle(mesh, a, c, d);
 }
 
-}  // namespace
+}
 
 Mesh makeSlab(double width, double depth, double height, double cornerRadius, double bevel) {
     const double kPi = 3.14159265358979323846;
-    const int kSegments = 16;  // per rounded corner
+    const int kSegments = 16;
 
-    // Walk the outline counter-clockwise seen from above: for every point,
-    // the centre of the corner arc it is on and the direction pointing outwards.
     struct OutlinePoint {
         Vec3 arcCentre, outward;
     };
@@ -50,7 +47,6 @@ Mesh makeSlab(double width, double depth, double height, double cornerRadius, do
     for (size_t i = 0; i < count; ++i) {
         const OutlinePoint& p = outline[i];
         const OutlinePoint& q = outline[(i + 1) % count];
-        // Three rings of points: the edge of the top face, the top of the side wall, and the bottom.
         auto ring = [&](const OutlinePoint& o, double radius, double z) {
             return o.arcCentre + o.outward * radius + Vec3{0, 0, z};
         };
@@ -59,10 +55,10 @@ Mesh makeSlab(double width, double depth, double height, double cornerRadius, do
         const Vec3 pBottom = ring(p, cornerRadius, -height), qBottom = ring(q, cornerRadius, -height);
         const Vec3 pSlope = normalize(p.outward + up), qSlope = normalize(q.outward + up);
 
-        addTriangle(mesh, {{0, 0, 0}, up}, {pTop, up}, {qTop, up});                                    // top face
-        addQuad(mesh, {pSide, pSlope}, {qSide, qSlope}, {qTop, qSlope}, {pTop, pSlope});               // bevel
-        addQuad(mesh, {pBottom, p.outward}, {qBottom, q.outward}, {qSide, q.outward}, {pSide, p.outward});  // wall
-        addTriangle(mesh, {{0, 0, -height}, down}, {qBottom, down}, {pBottom, down});                  // underside
+        addTriangle(mesh, {{0, 0, 0}, up}, {pTop, up}, {qTop, up});
+        addQuad(mesh, {pSide, pSlope}, {qSide, qSlope}, {qTop, qSlope}, {pTop, pSlope});
+        addQuad(mesh, {pBottom, p.outward}, {qBottom, q.outward}, {qSide, q.outward}, {pSide, p.outward});
+        addTriangle(mesh, {{0, 0, -height}, down}, {qBottom, down}, {pBottom, down});
     }
     mesh.low = {-width / 2, -depth / 2, -height};
     mesh.high = {width / 2, depth / 2, 0};
@@ -81,11 +77,11 @@ Mesh makeGround(double halfSize) {
 
 Mesh makeSphere(double radius) {
     const double kPi = 3.14159265358979323846;
-    const int kRings = 16, kSlices = 32;  // bands from pole to pole, and wedges around
+    const int kRings = 16, kSlices = 32;
     auto corner = [&](int ring, int slice) {
         const double polar = kPi * ring / kRings, around = 2 * kPi * slice / kSlices;
         const Vec3 outward{std::sin(polar) * std::cos(around), std::sin(polar) * std::sin(around), std::cos(polar)};
-        return Corner{outward * radius, outward};  // on a ball, the surface faces straight out from the centre
+        return Corner{outward * radius, outward};
     };
     Mesh mesh;
     for (int ring = 0; ring < kRings; ++ring) {

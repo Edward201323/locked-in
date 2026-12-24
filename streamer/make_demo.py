@@ -28,19 +28,13 @@ from stream_angles import CALIBRATION, JOINTS, RECORDINGS, format_sample
 
 NAME = "demo"
 HZ = 120
-STARTED = 1_796_500_000.0  # the time written on the first sample: fixed, so the file is the same every time it is made
-# The fastest each joint goes, in degrees a second (the gripper's 0-1 counted as its 122 degrees).
-# The shoulder and elbow carry the arm's weight, so they are the gentlest.
+STARTED = 1_796_500_000.0
 FASTEST = [55, 42, 52, 80, 110, 110]
-SMOOTHING = 0.2  # seconds: corners in the speed are rounded off over this long
+SMOOTHING = 0.2
 
-# Poses, in the units of the menu's sliders: degrees for shoulder pan,
-# shoulder lift, elbow, wrist flex and wrist roll (0 is the middle of the
-# joint's travel), then the gripper from 0 (closed) to 1 (open). After each,
-# how long to stay there in seconds; None means sweep straight through it.
-PICK, PLACE = 32, -32  # shoulder pan, in degrees, of the two spots on the platform
-OPEN, SHUT = 0.97, 0.12  # the gripper wide open, and closed on something
-LOOP = [  # one turn of a loop drawn in the air in front of the arm
+PICK, PLACE = 32, -32
+OPEN, SHUT = 0.97, 0.12
+LOOP = [
     (
         50 * math.sin(a),
         20 + 22 * math.cos(a),
@@ -54,35 +48,26 @@ LOOP = [  # one turn of a loop drawn in the air in front of the arm
 ]
 POSES = [
     ("rest", 0.6),
-    # Unfold: the gripper tips up off the table first, then the arm rises.
     (1.6, -88, 92, 40, 70, 0.13, None),
     (0, -45, 45, 45, 0, 0.4, None),
-    # Stand up and wave.
     (0, 10, 5, 0, 0, 0.5, 0.15),
     (0, 10, 5, -28, 80, OPEN, None),
     (0, 10, 5, 28, -80, 0.1, None),
     (0, 10, 5, -28, 80, OPEN, None),
     (0, 10, 5, 0, 0, 0.6, 0.1),
-    # Reach out to the left, and sweep all the way round to the right at arm's length.
     (-95, 35, -45, 30, -45, 0.9, 0.15),
     (0, 50, -70, 15, 0, 0.5, None),
     (95, 35, -45, 30, 45, 0.9, 0.15),
-    # Pick something up on one side of the platform. The gripper is turned a
-    # quarter of a turn, so that its jaw closes sideways and not down into the table ...
     (PICK, 0, 35, 80, 90, OPEN, None),
     (PICK, 20, 35, 85, 90, OPEN, 0.2),
     (PICK, 20, 35, 85, 90, SHUT, 0.2),
     (PICK, -5, 30, 75, 90, SHUT, None),
-    # ... carry it over the top ...
     (0, -18, 18, 68, 90, SHUT, None),
     (PLACE, -5, 30, 75, 90, SHUT, None),
-    # ... and put it down on the other.
     (PLACE, 20, 35, 85, 90, SHUT, 0.2),
     (PLACE, 20, 35, 85, 90, OPEN, 0.2),
     (PLACE, -5, 30, 75, 90, 0.6, None),
-    # Draw a loop in the air.
     *LOOP,
-    # Fold away.
     (0, -45, 45, 45, 40, 0.3, None),
     (1.6, -88, 92, 40, 70, 0.13, None),
     ("rest", 0.6),
@@ -116,7 +101,7 @@ def curve(knots: list[list[float]], times: list[float], stops: list[bool], t: fl
             before = (knots[i][j] - knots[i - 1][j]) / (times[i] - times[i - 1])
             after = (knots[i + 1][j] - knots[i][j]) / (times[i + 1] - times[i])
             if before * after <= 0:
-                return 0.0  # the joint turns round here: come to rest
+                return 0.0
             mean = (knots[i + 1][j] - knots[i - 1][j]) / (times[i + 1] - times[i - 1])
             return math.copysign(min(abs(mean), 3 * abs(before), 3 * abs(after)), mean)
 
@@ -136,9 +121,8 @@ def main() -> int:
     calibration = json.loads(CALIBRATION.read_text())
     rest = P.to_angles(P.rest_pose(calibration), calibration)
     lows, highs = limits(calibration)
-    degree = [math.radians(1)] * 5 + [1 / GRIPPER_DEGREES]  # one degree in each joint's units
+    degree = [math.radians(1)] * 5 + [1 / GRIPPER_DEGREES]
 
-    # The list above as knots: a pose that is stayed at is two knots, one to arrive at and one to leave from.
     knots, stops, stays = [], [], []
     for pose in POSES:
         values = list(rest) if pose[0] == "rest" else as_sample(pose)
@@ -150,8 +134,6 @@ def main() -> int:
         stops.append(stay is not None)
         stays.append(stay or 0)
 
-    # How long each move takes: long enough for the joint with furthest to go, then
-    # longer wherever the curve still makes a joint faster than its cap.
     def lay_out(spans: list[float]):
         times, points, halts = [0.0], [knots[0]], [stops[0]]
         for i in range(len(knots)):
@@ -172,7 +154,6 @@ def main() -> int:
     for _ in range(6):
         times, points, halts = lay_out(spans)
         samples = [curve(points, times, halts, n / HZ) for n in range(round(times[-1] * HZ) + 1)]
-        # Which move each moment belongs to, and how fast the fastest joint is going then, as a fraction of its cap.
         starts = [0.0]
         for i, span in enumerate(spans):
             starts.append(starts[-1] + stays[i] + span)
@@ -184,7 +165,6 @@ def main() -> int:
             break
         spans = [span * max(1.0, 1.03 * over) for span, over in zip(spans, worst)]
 
-    # Round off the corners in the speed: each sample becomes the average of those around it.
     width = round(SMOOTHING * HZ / 2)
     padded = [samples[0]] * width + samples + [samples[-1]] * width
     samples = [
@@ -193,7 +173,6 @@ def main() -> int:
     ]
     samples[0], samples[-1] = list(rest), list(rest)
 
-    # Check it before writing anything.
     for values in samples:
         for joint, value, low, high in zip(JOINTS, values, lows, highs):
             assert low - 1e-6 <= value <= high + 1e-6, f"{joint} leaves the arm's range"

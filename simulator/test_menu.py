@@ -3,6 +3,7 @@
 
     python simulator/test_menu.py            # everything
     python simulator/test_menu.py playback   # only the scenarios whose name contains "playback"
+    python simulator/test_menu.py --show     # with the windows on screen
     python simulator/test_menu.py -v         # list every check, not only the ones that fail
 
 Each scenario starts the real simulator with `--do`, a list of steps that work
@@ -17,7 +18,8 @@ stand-ins for the scripts in streamer/. The stand-ins run the real code of
 those scripts (the recorder, the replay, play() and drive()) against pretend
 servos, so the motors' side of the menu is exercised too.
 
-Simulator windows open and close while this runs; leave them alone.
+The simulators run without a window to see, so you can go on working. With --show
+their windows open and close as they run; leave them alone then.
 """
 
 import concurrent.futures
@@ -41,16 +43,17 @@ import play_on_arm as P  # noqa: E402
 import stream_angles as A  # noqa: E402
 import test_play_on_arm as T  # noqa: E402
 
-REST = P.to_angles(P.rest_pose(T.CAL), T.CAL)  # the pretend arm's rest, in a sample's units
+REST = P.to_angles(P.rest_pose(T.CAL), T.CAL)
 PAN, LIFT, ELBOW, WRIST, ROLL, GRIPPER = range(6)
-VIEWS = "Home (R)|Front (1)|Side (2)|Top (3)|Save a picture of the view (P)|Record video (V)"  # at the foot of every page
-LOOKED_AT = (0.07, 0.0, 0.12)  # the point the camera's fixed views look at
+STYLES = "Isaac|Studio"
+GRID = "10 cm grid on the table (G)"
+VIEWS = STYLES + "|" + GRID + "|Home (R)|Front (1)|Side (2)|Top (3)|Save a picture of the view (P)|Record video (V)"
+LOOKED_AT = (0.07, 0.0, 0.12)
+if "--show" not in sys.argv:
+    os.environ["SO101_HIDDEN"] = "1"  # no window, so nothing takes the keyboard from whoever is working
 
-
-# ---- The folders the scenarios run in ----
 
 STAND_INS = {
-    # The real stream_angles.py, reading pretend servos instead of opening the serial port.
     "stream_angles.py": """
 import sys
 sys.path.insert(0, {streamer!r})
@@ -60,7 +63,6 @@ S.open_bus = lambda port, handshake=False: (R.PretendBus(), {{"pretend": True}})
 S.find_port = lambda: "pretend arm"
 sys.exit(S.main())
 """,
-    # The real recorder, reading pretend servos and saving into this folder.
     "record.py": """
 import argparse, pathlib, sys
 sys.path.insert(0, {streamer!r})
@@ -73,7 +75,6 @@ args = parser.parse_args()
 path = pathlib.Path(__file__).resolve().parent / "recordings" / (args.name + ".txt")
 sys.exit(R.recorder(str(path), args.udp_port, args.armed))
 """,
-    # The real record_sliders.py, saving into this folder.
     "record_sliders.py": """
 import pathlib, runpy, sys
 sys.path[0] = {streamer!r}
@@ -81,7 +82,6 @@ import stream_angles
 stream_angles.RECORDINGS = pathlib.Path(__file__).resolve().parent / "recordings"
 runpy.run_path({streamer!r} + "/record_sliders.py", run_name="__main__")
 """,
-    # The real play() of play_on_arm.py, in real time, on simulated servos whose supply dips for a while.
     "play_on_arm.py": """
 import argparse, pathlib, sys, time
 sys.path.insert(0, {streamer!r})
@@ -113,7 +113,6 @@ samples = load_session(pathlib.Path(__file__).resolve().parent / "recordings" / 
 print("Recording: " + args.session)
 sys.exit(P.play(SaggingBus(Now(), T.REST), T.CAL, samples, 1, args.udp_port, args.from_anywhere))
 """,
-    # The real drive() of drive_arm.py, in real time, on simulated servos.
     "drive_arm.py": """
 import argparse, sys, time
 sys.path.insert(0, {streamer!r})
@@ -161,12 +160,9 @@ def make_folder(root: pathlib.Path, name: str, recordings: dict) -> pathlib.Path
     for age, (recording, samples) in enumerate(reversed(list(recordings.items()))):
         path = folder / "streamer" / "recordings" / f"{recording}.txt"
         write_recording(path, samples)
-        written = time.time() - 100 * (age + 1)  # a known order in the list: the last one named is the newest
+        written = time.time() - 100 * (age + 1)
         os.utime(path, (written, written))
     return folder
-
-
-# ---- Running the simulator and reading what it wrote ----
 
 
 class Run:
@@ -235,7 +231,7 @@ def png_pixels(path: pathlib.Path) -> tuple[int, int, list[bytes]]:
             packed += data[at + 8:at + 8 + length]
         at += 12 + length
     raw = zlib.decompress(packed)
-    row = 1 + 3 * width  # each row begins with a byte saying how it is filtered; the simulator never filters
+    row = 1 + 3 * width
     assert len(raw) == row * height and all(raw[y * row] == 0 for y in range(height)), f"{path} is not a plain RGB picture"
     return width, height, [raw[y * row + 1:(y + 1) * row] for y in range(height)]
 
@@ -255,9 +251,6 @@ class Checks:
 
     def ran_clean(self, run: Run) -> None:
         self("the simulator finished without a failed step", run.code == 0, f"exit {run.code}: {run.err.strip()[-300:]}")
-
-
-# ---- The scenarios ----
 
 
 def idle_views_pictures(c, root, port):
@@ -348,7 +341,7 @@ def idle_views_pictures(c, root, port):
 def playback_on_screen(c, root, port):
     """A recording's page; playing on screen; pause, speed, seek, loop, stop; how it ends."""
     folder = make_folder(root, "playback", {"other": wave(4), "wave": wave(20)})
-    whole = 20 - 1 / 120  # how long the recording lasts
+    whole = 20 - 1 / 120
     log = folder / "frames.csv"
     run = simulate(folder, port, [
         "click-on wave", "state page",
@@ -420,7 +413,7 @@ def playback_on_screen(c, root, port):
     c("... and the page back to Play, Rename and Delete", "Play" in controls(ended) and "Rename" in controls(ended), ended["controls"])
     c("Play plays it again", run["again"]["source"] == "Recording", run["again"]["source"])
     main = run["main_while_playing"]
-    c("Back returns to the list, where the main page offers Stop", main["page"] == "Main" and controls(main)[-7] == "Stop", main["controls"])
+    c("Back returns to the list, where the main page offers Stop", main["page"] == "Main" and main["controls"].endswith("|Stop|" + VIEWS), main["controls"])
     c("Stop stops it", run["stopped"]["source"] == "None", run["stopped"]["source"])
 
     frames = [line.split(",") for line in log.read_text().splitlines()[1:]]
@@ -436,20 +429,16 @@ def rename_and_delete(c, root, port):
     run = simulate(folder, port, [
         "click-on alpha", "click-on Rename", "state renaming",
         "type gamma", "key enter", "wait 0.4", "state renamed",
-        # A name that is taken, then one that is empty; each is refused, and Cancel puts the old one back.
         "click-on Rename", "type beta", "key enter", "state taken", "click-on Cancel", "state cancelled",
         "click-on Rename", "type <", "key enter", "state empty", "click-on Cancel",
         "click-on Rename", "type zzz", "state typing", "key esc", "state escaped",
-        # The editing keys. Typing replaces what is selected; "{" selects leftwards, "[" moves left, "<" is Backspace.
         "click-on Rename", "type abc{{Z", "state selected_typed", "type <", "type bc[Q", "state inserted",
         "type ^a/b!c d-e_f", "state filtered",
         "type ^abcdefghijklmnopqrstuvwxyz0123", "state capped",
         "type ^delta", "click-on Save name", "wait 0.4", "state saved_by_button",
-        # Deleting: the key asks, Esc keeps it, Cancel keeps it, Enter deletes.
         "key delete", "state asks", "key esc", "state kept",
         "click-on Delete", "state asks_again", "click-on Cancel", "state kept_again",
         "key delete", "key enter", "wait 0.4", "state deleted",
-        # And with the buttons alone.
         "click-on gone", "click-on Delete", "click-on Delete", "wait 0.4", "state deleted_by_button",
         "click-on beta", "click-on < Back", "state back",
         "quit",
@@ -529,14 +518,11 @@ def record_by_hand(c, root, port):
         "focus 1", "type my take", "state named",
         "click-on Start", "wait 0.6", "state counting", "wait 1.2", "state counting_on", "wait 1.9", "state live",
         "wait 1.5", "state live_on", "key space", "wait 0.9", "state saved",
-        # A name that is taken, and no name at all.
         "click-on + New recording", "focus 1", "type my take", "click-on Start", "state taken",
         "focus 1", "type <", "key enter", "state empty", "click-on < Back", "state back",
-        # Called off with Cancel, then with Esc. Enter in the name box starts it too.
         "click-on + New recording", "state second_name", "click-on Start", "wait 0.8", "click-on Cancel", "wait 0.8", "state cancelled",
         "click-on + New recording", "focus 1", "type by enter", "key enter", "wait 0.8", "state counting_again",
         "key esc", "wait 0.8", "state escaped",
-        # Stopped with the button.
         "click-on + New recording", "click-on Start", "wait 4.5", "click-on Stop and save (Space)", "wait 0.9", "state saved_by_button",
         "quit",
     ])
@@ -683,14 +669,10 @@ def pose_on_screen(c, root, port):
     folder = make_folder(root, "pose", {"wave": wave(4)})
     run = simulate(folder, port, [
         "click-on Move the real arm", "state unticked", "click-on Edit servos / move gripper", "wait 1.5", "state on",
-        # From rest, lifting the shoulder alone would swing the folded gripper into the table: refused.
         "slide Shoulder lift 0.9", "wait 0.25", "state refused_at_once", "wait 0.7", "state refused",
-        # Open the elbow first and it is free to lift.
         "slide Elbow 0.25", "wait 5.0", "state opened", "slide Shoulder lift 0.45", "wait 3.5", "state lifted",
-        # Folding the elbow right back from there would put the gripper through the arm's own base: stopped on the way.
         "slide Elbow 1", "wait 3.6", "state folded_at_once", "wait 1.5", "state folded", "slide Elbow 0.25", "wait 4.0", "state reopened",
         "slide Shoulder pan 0.2", "slide Wrist flex 0.6", "wait 3.5", "state panned",
-        # The ball: a small drag it can follow, one into the table, one far out of reach.
         "dragball 50 -40", "wait 3.0", "state followed",
         "dragball 0 700", "wait 0.9", "state down_dragging", "wait 4.5", "state down",
         "dragball -900 -900", "wait 1.0", "state far_dragging", "wait 3.5", "state far_let_go",
@@ -822,7 +804,7 @@ def close_while_driving(c, root, port):
     run = simulate(folder, port, [
         "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait 2.0",
         "slide Elbow 0.5", "wait 2.0", "state away", "close", "wait 0.5", "state closing",
-    ], timeout=60)  # no quit step: it has to quit by itself
+    ], timeout=60)
     c.ran_clean(run)
     c("the arm had been moved away from rest", degrees(abs(numbers(run["away"], "last_sample")[ELBOW] - A_rest_of_servos()[ELBOW])) > 40, run["away"]["last_sample"])
     closing = run["closing"]
@@ -912,7 +894,6 @@ def live_arm(c, root, port):
     c("... and shows what the servos say", abs(numbers(live, "last_sample")[GRIPPER] - 0.5) < 1e-6, live["last_sample"])
     c("Stop stops it", run["stopped"]["source"] == "None", run["stopped"]["source"])
 
-    # The arm is not plugged in: the script says so and ends.
     broken = make_folder(root, "live_no_arm", {"wave": wave(4)})
     script = broken / "streamer" / "stream_angles.py"
     script.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(\"No USB serial port found. Is the arm's controller board plugged in?\")\n")
@@ -926,7 +907,6 @@ def live_arm(c, root, port):
     c("a playback that fails gives its reason too",
       run["play_failed"]["status"].startswith("Could not play wave: No USB serial port found") and run["play_failed"]["status_is_warning"] == "1", run["play_failed"]["status"])
 
-    # The script itself is missing.
     script.unlink()
     run = simulate(broken, port, ["click-on Live arm", "wait 1.0", "state missing", "quit"])
     c.ran_clean(run)
@@ -977,7 +957,6 @@ def command_line(c, root, port):
     c("closing the window quits", run.code == 0, f"exit {run.code}")
     c("the rates are printed on the way out", "Drew " in run.out and "Received 0 samples" in run.out, run.out[-200:])
 
-    # The same port twice: the second simulator says why it cannot start.
     first = subprocess.Popen([str(SIMULATOR), "--port", str(port), "--streamer", str(folder / "streamer"), "--do", "wait 2.5; quit"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
@@ -1025,7 +1004,7 @@ def rendering(c, root, port):
     width, height, rows = first
     c("the same pose from the same place is drawn exactly the same, every pixel", differing(first, second)[0] == 0, differing(first, second))
 
-    def pixel(x, y):  # as fractions of the picture, from its top left
+    def pixel(x, y):
         row = rows[min(height - 1, int(y * height))]
         at = 3 * min(width - 1, int(x * width))
         return row[at], row[at + 1], row[at + 2]
@@ -1035,7 +1014,6 @@ def rendering(c, root, port):
     c("the bottom is ground: darker than the sky, and bluish grey", sum(ground) < sum(sky) - 90 and ground[2] > ground[0], ground)
     colours = {pixel(x / 20, y / 20) for x in range(20) for y in range(20)}
     c("the picture is not one flat colour", len(colours) > 40, f"{len(colours)} different colours at 400 spots")
-    # The arm's printed parts are white and its servos black: both must be there, near the middle.
     middle = [pixel(0.3 + 0.4 * x / 80, 0.15 + 0.6 * y / 80) for x in range(80) for y in range(80)]
     white = sum(1 for r, g, b in middle if min(r, g, b) > 225)
     black = sum(1 for r, g, b in middle if max(r, g, b) < 45)
@@ -1054,7 +1032,6 @@ def rendering(c, root, port):
     c("so does turning the shoulder, more of it", differing(first, turned)[0] > count, differing(first, turned)[0])
     side = picture("side", *up, view=(-90, 12))
     c("the same pose from somewhere else is a different picture", differing(first, side)[0] > 0.05 * width * height, differing(first, side)[0])
-    # The arm throws a shadow on the platform: under the raised arm, spots of the platform are darker than the platform in the open.
     top = picture("top", *up, view=(-90, 89))
     width, height, rows = top
     platform = [pixel(0.2 + 0.6 * x / 60, 0.3 + 0.4 * y / 60) for x in range(60) for y in range(60)]
@@ -1062,15 +1039,100 @@ def rendering(c, root, port):
     c("seen from above, the platform has lit parts and parts in the arm's shadow", len(greys) > 500 and greys[-1] - greys[len(greys) // 20] > 60,
       f"{len(greys)} grey spots, from {greys[len(greys) // 20] if greys else 0} to {greys[-1] if greys else 0} in brightness")
 
-    # With the menu: the panel is where it should be, and the view is not under it.
     run = simulate(folder, port, ["shot menu", "wait 0.3", "quit"])
     c.ran_clean(run)
     width, height, rows = png_pixels(folder / "menu.png")
-    points = max(1, width // 1280)  # pixels to a point: 2 on a Retina screen
-    panel = [pixel(x, y) for x in (0.80, 0.9, 0.99) for y in (0.5, 0.7)]  # empty parts of the panel
+    points = max(1, width // 1280)
+    panel = [pixel(x, y) for x in (0.80, 0.9, 0.99) for y in (0.5, 0.7)]
     c("the panel is one flat dark grey", len(set(panel)) == 1 and max(panel[0]) - min(panel[0]) <= 2 and 40 < panel[0][0] < 110, panel[0])
     c("the 3D view beside it is not", len({pixel(x / 30 * 0.74, y / 30) for x in range(30) for y in range(30)}) > 40, "")
     c("the picture is the whole window", (width, height) == (1280 * points, 800 * points), (width, height))
+
+
+def styles(c, root, port):
+    """The graphics styles: the picker, --style, and that nothing one style does shows in another or in the menu."""
+    folder = make_folder(root, "styles", {"wave": wave(4)})
+    names = [label.lower() for label in STYLES.split("|")]
+    steps = ["wait 0.4", "state start", "key p", "wait 0.4"]
+    for label in STYLES.split("|")[1:] + ["Isaac"]:
+        steps += [f"click-on {label}", "wait 0.4", f"state {label.lower()}", f"shot {label.lower()}", "wait 0.3"]
+    run = simulate(folder, port, steps + ["key p", "wait 0.4", "quit"])
+    c.ran_clean(run)
+    c("it starts in the isaac style", run["start"]["style"] == "isaac", run["start"]["style"])
+    for name in names:
+        c(f"the picker switches to {name}", run[name]["style"] == name, run[name]["style"])
+        c(f"... and {name} leaves the camera, the arm and the page alone",
+          all(run[name][key] == run["start"][key] for key in ("eye", "heading_deg", "last_sample", "page", "controls")), "")
+    shots = sorted((folder / "shots").glob("*.png"))
+    c("isaac draws the same picture after every other style has been used", len(shots) == 2 and shots[0].read_bytes() == shots[1].read_bytes(), len(shots))
+    panels = {}
+    for name in names:
+        width, height, rows = png_pixels(folder / f"{name}.png")
+        left = 3 * (width * 980 // 1280 + 2)
+        panels[name] = [row[left:] for row in rows[:height * 580 // 800]]
+    for name in names[1:]:
+        c(f"the menu looks the same in {name}", panels[name] == panels["isaac"], "")
+
+    for name in names:
+        run = simulate(folder, port, ["wait 0.3", "state s", "quit"], ["--style", name])
+        c(f"--style {name} starts in it", run.code == 0 and run["s"]["style"] == name, f"exit {run.code}: {run.err[-200:]}")
+        first, again = folder / f"{name}-1.png", folder / f"{name}-2.png"
+        for path in (first, again):
+            simulate(folder, port, [], ["--style", name, "--pose", 20, -20, 30, 20, 0, 0.5, "--after", 0.6, "--screenshot", path])
+        apart = [abs(a - b) for x, y in zip(png_pixels(first)[2][::7], png_pixels(again)[2][::7]) for a, b in zip(x[::5], y[::5])]
+        c("... and draws a still arm the same every time, to the eye", sum(apart) < 0.5 * len(apart), f"{sum(apart) / len(apart):.2f} levels apart on average")
+    run = simulate(folder, port, [], ["--style", "nonesuch"])
+    c("--style with a name there is none of says which there are", run.code == 2 and all(name in run.err for name in names), f"exit {run.code}: {run.err[-200:]}")
+
+
+def table_grid(c, root, port):
+    """The grid on Studio's table: the switch, the G key and --grid, that it stays on the table, and that isaac has none."""
+    folder = make_folder(root, "table_grid", {"wave": wave(4)})
+    on = lambda state: state["table_grid"] == "1"
+    run = simulate(folder, port, [
+        "wait 0.3", "state start", "key g", "state key_on", "key g", "state key_off",
+        f"click-on {GRID}", "state switch_on", "wait 0.1", "shot studio", "wait 0.2",
+        "click-on Isaac", "wait 0.3", "state isaac", "shot isaac", "wait 0.2", "key g", "state isaac_key", f"click-on {GRID}", "state isaac_switch",
+        "click-on Studio", "wait 0.3", "state back", f"click-on {GRID}", "state switch_off",
+        "click-on + New recording", "wait 0.2", "focus 1", "wait 0.2", "type g", "wait 0.1", "key g", "wait 0.1", "state typing", "quit",
+    ], ["--style", "studio"])
+    c.ran_clean(run)
+    c("the grid is off to begin with", not on(run["start"]), run["start"]["table_grid"])
+    c("G switches it on", on(run["key_on"]), run["key_on"]["table_grid"])
+    c("... and off again", not on(run["key_off"]), run["key_off"]["table_grid"])
+    c("the switch does the same", on(run["switch_on"]) and not on(run["switch_off"]), (run["switch_on"]["table_grid"], run["switch_off"]["table_grid"]))
+    c("isaac shows the switch too", GRID in controls(run["isaac"]) and controls(run["isaac"]) == controls(run["start"]), run["isaac"]["controls"])
+    c("... where neither G nor the switch changes anything", on(run["isaac_key"]) and on(run["isaac_switch"]), "")
+    c("the grid is still there back in studio", on(run["back"]), run["back"]["table_grid"])
+    c("a g typed into a name is only a letter", not on(run["typing"]) and run["typing"]["editing"] == "1" and "g" in run["typing"]["name_typed"],
+      (run["typing"]["table_grid"], run["typing"]["name_typed"]))
+    menus = []
+    for name in ("studio", "isaac"):
+        width, height, rows = png_pixels(folder / f"{name}.png")
+        left = 3 * (width * 980 // 1280 + 2)
+        menus.append([row[left:] for row in rows[height * 640 // 800:]])
+    c("everything below the switch is in the same place in both styles", menus[0] == menus[1], "")
+
+    run = simulate(folder, port, ["wait 0.3", "state s", "quit"], ["--style", "studio", "--grid"])
+    c("--grid starts with it on", run.code == 0 and on(run["s"]), f"exit {run.code}: {run.err[-200:]}")
+    run = simulate(folder, port, ["wait 2.5", "state s", "quit"], ["--style", "studio", "--press", "g"])
+    c("--press g presses it", run.code == 0 and on(run["s"]), f"exit {run.code}: {run.err[-200:]}")
+
+    def picture(name, *more):
+        path = folder / f"{name}.png"
+        simulate(folder, port, [], ["--pose", 0, -100, 95, 70, 0, 0.05, "--view", 0, 89, "--after", 0.4, "--screenshot", path, *more])
+        return png_pixels(path)
+
+    width, height, plain = picture("plain", "--style", "studio")
+    grid = picture("grid", "--style", "studio", "--grid")[2]
+    changed = [(x, y) for y, (a, b) in enumerate(zip(plain, grid)) if a != b for x in range(width) if sum(b[3 * x:3 * x + 3]) - sum(a[3 * x:3 * x + 3]) > 24]
+    c("the grid shows in the picture, as thin lines", 0.0005 < len(changed) / (width * height) < 0.02, f"{len(changed)} of {width * height} pixels lighter")
+    across = sorted({x for x in range(width) if sum(1 for spot in changed if spot[0] == x) > 0.15 * height})
+    lines = [x for i, x in enumerate(across) if not i or x > across[i - 1] + 2]
+    c("three lines run away from the base, evenly spaced and one through its middle",
+      len(lines) == 3 and abs(lines[1] - width / 2) <= 3 and abs((lines[2] - lines[1]) - (lines[1] - lines[0])) <= 3, f"at {lines} of {width}")
+    c("... all on the table", all(0.33 * width < x < 0.67 * width for x, _ in changed), "")
+    c("isaac draws the same picture with --grid as without", picture("isaac-plain")[2] == picture("isaac-grid", "--grid")[2], "")
 
 
 def video(c, root, port):
@@ -1081,7 +1143,7 @@ def video(c, root, port):
         "click-on wave", "click-on Move the real arm", "click-on Play", "wait 0.5", "state before",
         "key v", "wait 0.5", "state filming", "wait 2.5", "state filming_on", "key v", "wait 0.6", "state saved",
         "click-on Record video (V)", "wait 1.5", "state filming_again", "click-on Stop video (V)", "wait 0.6", "state saved_again",
-        "key v", "wait 1.0", "quit",  # one left running when the simulator quits is finished and kept
+        "key v", "wait 1.0", "quit",
     ])
     c.ran_clean(run)
     c("no video is being recorded to begin with", run["before"]["filming"] == "0" and "Record video (V)" in controls(run["before"]), run["before"]["filming"])
@@ -1104,7 +1166,7 @@ def video(c, root, port):
         data = file.read_bytes()
         c(f"{file.name} is an MPEG-4 file with its index written", data[4:8] == b"ftyp" and b"moov" in data and b"avc1" in data, f"{len(data)} bytes")
     probe = shutil.which("ffprobe")
-    if probe and files:  # not needed, but if it is installed, ask it what is in the first one
+    if probe and files:
         said = subprocess.run([probe, "-v", "error", "-show_entries", "stream=codec_name,width,height,nb_frames:format=duration", "-of", "default=nw=1", str(files[0])],
                               capture_output=True, text=True).stdout
         facts = dict(line.split("=") for line in said.strip().split("\n") if "=" in line)
@@ -1121,7 +1183,6 @@ def tools(c, root, port):
     if demo.exists():
         done = subprocess.run([str(SIMULATOR), "--check-table", "demo"], capture_output=True, text=True)
         c("--check-table finds the demonstration clear of the table", done.returncode == 0 and "stays clear of the table in all" in done.stdout, done.stdout.strip().split(": ")[-1])
-    # A recording that lifts the shoulder with the elbow folded: the gripper goes through the table.
     through = folder / "through.txt"
     samples = []
     for n in range(240):
@@ -1144,7 +1205,6 @@ def tools(c, root, port):
     if demo.exists():
         done = subprocess.run([str(SIMULATOR), "--check-self", "demo"], capture_output=True, text=True)
         c("--check-self finds the demonstration clear of itself", done.returncode == 0 and "stays clear of itself in all" in done.stdout, done.stdout.strip().split(": ")[-1])
-    # A recording that opens the arm out and then folds the elbow right back: the gripper goes through the base.
     folding = folder / "folding.txt"
     opened = list(REST)
     opened[LIFT], opened[ELBOW] = math.radians(-9.5), math.radians(-48.7)
@@ -1183,14 +1243,15 @@ def tools(c, root, port):
 
 SCENARIOS = [
     idle_views_pictures, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
-    drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, video, tools,
+    drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
+    tools,
 ]
 
 
 def main() -> int:
     if not SIMULATOR.exists():
         sys.exit(f"No simulator at {SIMULATOR}. Build it first: cmake -S simulator -B simulator/build && cmake --build simulator/build")
-    words = [word for word in sys.argv[1:] if not word.startswith("-")]  # -v lists every check, not only the failures
+    words = [word for word in sys.argv[1:] if not word.startswith("-")]
     wanted = [s for s in SCENARIOS if not words or any(word in s.__name__ for word in words)]
     if not wanted:
         sys.exit("No scenario of that name. They are: " + ", ".join(s.__name__ for s in SCENARIOS))
@@ -1202,11 +1263,11 @@ def main() -> int:
         checks = Checks(scenario.__name__)
         try:
             scenario(checks, root, 18440 + index)
-        except Exception:  # a scenario that falls over has failed, and says where
+        except Exception:
             checks("the scenario ran to its end", False, traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split("\n")[-3].strip())
         return checks
 
-    print(f"Running {len(wanted)} scenarios, four at a time. Simulator windows will open and close; leave them alone.")
+    print(f"Running {len(wanted)} scenarios, four at a time" + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows."))
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         finished = list(pool.map(run, enumerate(wanted)))
 
@@ -1220,7 +1281,6 @@ def main() -> int:
             if not ok or "-v" in sys.argv:
                 print(f"  {'ok  ' if ok else 'FAIL'}  {what}" + (f"\n        saw: {seen}" if seen and not ok else ""))
 
-    # The stand-ins that drive pretend motors finish by themselves; wait for them before clearing up.
     deadline = time.time() + 45
     while time.time() < deadline:
         listed = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout

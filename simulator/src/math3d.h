@@ -1,4 +1,3 @@
-// Vectors and 4x4 transforms. Everything the simulator needs, and nothing else.
 #pragma once
 
 #include <cmath>
@@ -20,7 +19,6 @@ inline Vec3 normalize(Vec3 a) {
     return l > 0 ? a * (1 / l) : a;
 }
 
-// Column-major, as OpenGL expects: element (row, column) is m[column * 4 + row].
 struct Mat4 {
     double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
@@ -64,7 +62,6 @@ inline Mat4 scaling(Vec3 s) {
     return out;
 }
 
-// Rotation by `angle` radians about `axis`, right-handed (Rodrigues' formula).
 inline Mat4 rotationAboutAxis(Vec3 axis, double angle) {
     Vec3 a = normalize(axis);
     double c = std::cos(angle), s = std::sin(angle), t = 1 - c;
@@ -81,14 +78,11 @@ inline Mat4 rotationAboutAxis(Vec3 axis, double angle) {
     return out;
 }
 
-// URDF "rpy": roll about X, then pitch about Y, then yaw about Z, all about
-// the fixed parent axes. As one matrix that is Rz(yaw) * Ry(pitch) * Rx(roll).
 inline Mat4 rotationFromRpy(double roll, double pitch, double yaw) {
     return rotationAboutAxis({0, 0, 1}, yaw) * rotationAboutAxis({0, 1, 0}, pitch) *
            rotationAboutAxis({1, 0, 0}, roll);
 }
 
-// OpenGL clip space: the camera looks down -Z, depth runs from -1 to 1.
 inline Mat4 perspective(double verticalFov, double aspect, double near, double far) {
     double f = 1 / std::tan(verticalFov / 2);
     Mat4 out;
@@ -101,8 +95,6 @@ inline Mat4 perspective(double verticalFov, double aspect, double near, double f
     return out;
 }
 
-// A box-shaped view with no perspective, as a far-away light sees the scene.
-// `near` and `far` are distances in front of the viewer.
 inline Mat4 orthographic(double left, double right, double bottom, double top, double near, double far) {
     Mat4 out;
     out.at(0, 0) = 2 / (right - left);

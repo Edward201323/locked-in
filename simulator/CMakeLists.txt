@@ -23,6 +23,15 @@ get_filename_component(STREAMER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../streamer" AB
 find_program(SO101_PYTHON python3)
 get_filename_component(PYTHON_DIR "${SO101_PYTHON}" DIRECTORY)
 
+# Each folder in src/styles is one graphics style, and all of its .cpp files are built. To build only some of them:
+#   cmake -S simulator -B some/folder -DSO101_STYLES="isaac"
+set(SO101_STYLES "isaac;studio" CACHE STRING "The graphics styles to build")
+set(STYLE_SOURCES)
+foreach(style IN LISTS SO101_STYLES)
+  file(GLOB found CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/${style}/*.cpp")
+  list(APPEND STYLE_SOURCES ${found})
+endforeach()
+
 add_executable(simulator
   src/main.cpp
   src/ik.cpp
@@ -34,10 +43,13 @@ add_executable(simulator
   src/selfcollision.cpp
   src/shapes.cpp
   src/stl.cpp
+  src/styles/gl_tools.cpp
+  src/styles/style.cpp
   src/udp.cpp
   src/ui.cpp
   src/urdf.cpp
   src/video.mm
+  ${STYLE_SOURCES}
 )
 set_source_files_properties(src/video.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_link_libraries(simulator PRIVATE glfw tinyxml2::tinyxml2 OpenGL::GL

@@ -2,7 +2,7 @@
 """Build the simulator and run every test in the project. No arm needed; takes about three minutes.
 
     python tests/run_tests.py              # everything
-    python tests/run_tests.py --no-menu    # skip the part that opens simulator windows (about a minute and a half)
+    python tests/run_tests.py --no-menu    # skip the part that runs the simulator itself (about a minute and a half)
 
 Nothing here touches the real arm, the serial port or the project's own
 recordings. The motors' scripts are run against simulated servos.
@@ -66,14 +66,14 @@ def main() -> int:
             if code:
                 break
         lines = [line for line in said.strip().split("\n") if line.strip()]
-        summary = [line for line in printed.strip().split("\n") if line.strip()]  # what it printed, not what a test case said on the way
+        summary = [line for line in printed.strip().split("\n") if line.strip()]
         last = summary[-1].strip() if summary else ""
         print(f"{'ok  ' if code == 0 else 'FAIL'} {time.perf_counter() - started:5.1f} s  {last[:110]}")
         if code:
             failed.append(name)
             print("    " + "\n    ".join(lines[-25:]))
             if name == "build":
-                break  # nothing else can run without it
+                break
 
     took = time.perf_counter() - began
     if failed:

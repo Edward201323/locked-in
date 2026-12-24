@@ -23,7 +23,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA = ROOT / "measurements" / "data"
 SIMULATOR = ROOT / "simulator" / "build" / "simulator"
-PORT = "18411"  # a spare one, so this never collides with a simulator already open
+PORT = "18411"
 ARM_USERS = "record.py|play_on_arm|stream_angles|drive_arm|watch_positions"
 
 
@@ -71,7 +71,7 @@ def session(name: str, seconds: float, extra: list[str], streamer: list[str] | N
         (DATA / f"{name}_streamer.log").write_text(reader.communicate(timeout=15)[0])
     stayed = bool(in_front) and all(in_front)
     width, height = picture_size(shot) if shot.exists() else (0, 0)
-    shot.unlink(missing_ok=True)  # only its size was wanted: it says which screen the window was on
+    shot.unlink(missing_ok=True)
     note = f"window {width} x {height} pixels; in front at {sum(in_front)} of {len(in_front)} checks"
     (DATA / f"{name}_conditions.txt").write_text(note + "\n")
     print(note + ("" if stayed else "   <-- NOT IN FRONT: do not use this session"), flush=True)

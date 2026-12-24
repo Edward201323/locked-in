@@ -10,9 +10,6 @@
 
 namespace {
 
-// Adds one triangle. Its normal comes from the corner order (counter-clockwise
-// seen from outside); the normal stored in the file is used only when the
-// triangle has no area.
 void addTriangle(Mesh& mesh, const Vec3 corners[3], Vec3 fileNormal) {
     Vec3 normal = cross(corners[1] - corners[0], corners[2] - corners[0]);
     normal = length(normal) > 0 ? normalize(normal) : normalize(fileNormal);
@@ -29,7 +26,7 @@ void addTriangle(Mesh& mesh, const Vec3 corners[3], Vec3 fileNormal) {
 
 float readFloat(const char* bytes) {
     float value;
-    std::memcpy(&value, bytes, sizeof value);  // STL floats are little-endian, like this machine
+    std::memcpy(&value, bytes, sizeof value);
     return value;
 }
 
@@ -37,8 +34,6 @@ Vec3 readVec3(const char* bytes) {
     return {readFloat(bytes), readFloat(bytes + 4), readFloat(bytes + 8)};
 }
 
-// Binary layout: 80-byte header, a 32-bit triangle count, then 50 bytes per
-// triangle: normal, three corners (twelve 32-bit floats) and two unused bytes.
 const size_t kHeaderBytes = 84, kTriangleBytes = 50;
 
 void parseBinary(const std::string& data, uint32_t count, Mesh& mesh) {
@@ -50,7 +45,6 @@ void parseBinary(const std::string& data, uint32_t count, Mesh& mesh) {
     }
 }
 
-// ASCII layout: "facet normal x y z", then three "vertex x y z" lines per triangle.
 bool parseAscii(const std::string& data, Mesh& mesh) {
     std::istringstream in(data);
     std::string word;
@@ -71,7 +65,7 @@ bool parseAscii(const std::string& data, Mesh& mesh) {
     return corner == 0;
 }
 
-}  // namespace
+}
 
 void smoothNormals(Mesh& mesh, double creaseDegrees) {
     const size_t corners = mesh.vertices.size() / 6;
@@ -79,8 +73,6 @@ void smoothNormals(Mesh& mesh, double creaseDegrees) {
     auto position = [&](size_t corner) { return Vec3{data[corner * 6], data[corner * 6 + 1], data[corner * 6 + 2]}; };
     auto normal = [&](size_t corner) { return Vec3{data[corner * 6 + 3], data[corner * 6 + 4], data[corner * 6 + 5]}; };
 
-    // An STL repeats a shared point in every triangle that uses it, bit for
-    // bit, so corners at the same place can be found by their exact bytes.
     struct Place {
         float x, y, z;
         bool operator==(const Place& other) const { return x == other.x && y == other.y && z == other.z; }
@@ -94,8 +86,6 @@ void smoothNormals(Mesh& mesh, double creaseDegrees) {
     };
     std::unordered_map<Place, std::vector<uint32_t>, PlaceHash> cornersAt;
     cornersAt.reserve(corners / 4);
-    // Each triangle counts in proportion to the angle it has at the corner,
-    // which keeps long thin triangles from pulling the average their way.
     std::vector<Vec3> weighted(corners);
     for (size_t corner = 0; corner < corners; ++corner) {
         const size_t first = corner - corner % 3;
@@ -133,8 +123,6 @@ bool loadStl(const std::string& path, Mesh& mesh, std::string& error) {
     std::string data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     mesh = Mesh();
 
-    // A binary file's size is fixed by its triangle count. Checking that is
-    // more reliable than looking for "solid", which binary headers may contain.
     uint32_t count = 0;
     if (data.size() >= kHeaderBytes) std::memcpy(&count, data.data() + 80, sizeof count);
     if (data.size() >= kHeaderBytes && data.size() == kHeaderBytes + count * kTriangleBytes) {
@@ -152,7 +140,6 @@ bool loadStl(const std::string& path, Mesh& mesh, std::string& error) {
 
 std::vector<Vec3> outermostPoints(const Mesh& mesh, int directions) {
     const double kPi = 3.14159265358979323846;
-    // Directions wound round the sphere in a spiral, each turned from the last by the golden angle.
     std::vector<Vec3> ways;
     for (int i = 0; i < directions; ++i) {
         const double z = 1 - 2 * (i + 0.5) / directions, r = std::sqrt(1 - z * z), turn = i * kPi * (3 - std::sqrt(5.0));
@@ -168,7 +155,6 @@ std::vector<Vec3> outermostPoints(const Mesh& mesh, int directions) {
             if (along > reach[w]) reach[w] = along, furthest[w] = v;
         }
     }
-    // Many directions pick the same corner; keep each once.
     std::sort(furthest.begin(), furthest.end());
     furthest.erase(std::unique(furthest.begin(), furthest.end()), furthest.end());
     std::vector<Vec3> points;

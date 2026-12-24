@@ -9,6 +9,7 @@ videos/
 # The finished video and what it is cut from stay on this computer.
 video-source/
 submission-videos/
+submission-video/
 # Recordings stay on this computer, all but the demonstration made by streamer/make_demo.py.
 streamer/recordings/*
 !streamer/recordings/demo.txt

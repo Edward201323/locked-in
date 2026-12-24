@@ -45,11 +45,10 @@ import play_on_arm as P
 from drive_arm import Goals
 from stream_angles import CALIBRATION, HOST, JOINTS, PORT, RECORDINGS, format_sample, pace
 
-SLIDER_SPEED = 40  # degrees/s: the fastest any joint of the pretend arm goes
-SLIDER_ACCEL = 60  # degrees/s per second: how quickly a joint may speed up or slow down
-EXACT_SPEED = 1.25 * SLIDER_SPEED  # degrees/s: with --exact, how fast it catches up with the pose it is sent
-GRIPPER_DEGREES = 122  # the gripper's 0-1 in degrees, so the same limits cover it
-# One degree in a sample's units: radians for the five joints, a fraction of its travel for the gripper.
+SLIDER_SPEED = 40
+SLIDER_ACCEL = 60
+EXACT_SPEED = 1.25 * SLIDER_SPEED
+GRIPPER_DEGREES = 122
 DEGREE = [math.radians(1)] * 5 + [1 / GRIPPER_DEGREES]
 
 
@@ -64,12 +63,11 @@ def follow(pose: list[float], speed: list[float], wanted: list[float], hz: float
     for p, v, w, degree in zip(pose, speed, wanted, DEGREE):
         fastest, change = SLIDER_SPEED * degree, SLIDER_ACCEL * degree / hz
         left = w - p
-        # The speed from which it can still stop exactly on the target, braking at SLIDER_ACCEL.
         stopping = math.sqrt(2 * SLIDER_ACCEL * degree * abs(left))
         aim = math.copysign(min(fastest, stopping), left)
         v += min(max(aim - v, -change), change)
         if abs(left) <= abs(v) / hz and abs(v) <= 2 * change:
-            p, v = w, 0.0  # close enough and slow enough: arrive
+            p, v = w, 0.0
         else:
             p += v / hz
         new_pose.append(p)
@@ -93,7 +91,7 @@ def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool
     """
     lows, highs = limits(calibration)
     rest = P.to_angles(P.rest_pose(calibration), calibration)
-    pose, speed = list(rest), [0.0] * len(JOINTS)  # folded at rest and still, like a recording made by hand
+    pose, speed = list(rest), [0.0] * len(JOINTS)
     print("RANGES " + " ".join(f"{low:.5f} {high:.5f}" for low, high in zip(lows, highs)), flush=True)
     print("POSE " + " ".join(f"{value:.5f}" for value in pose), flush=True)
 
@@ -115,7 +113,7 @@ def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool
             nonlocal pose, speed
             pose, speed = follow(pose, speed, target, hz)
             for k, (low, high) in enumerate(zip(lows, highs)):
-                if not low <= pose[k] <= high:  # braking a hair late at the very end of a joint's travel
+                if not low <= pose[k] <= high:
                     pose[k], speed[k] = min(max(pose[k], low), high), 0.0
 
         def save(values: list[float], t: float) -> None:
@@ -132,11 +130,8 @@ def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool
                 if goals.done:
                     break
                 if asked is not None:
-                    # Never past what the real arm can reach.
                     wanted = [min(max(w, low), high) for w, low, high in zip(asked, lows, highs)]
                 if exact:
-                    # The poses come once per frame of the simulator, which is not quite once
-                    # per sample here, so catch up at a capped speed instead of in jumps.
                     reach = [EXACT_SPEED * degree / hz for degree in DEGREE]
                     pose = [p + min(max(w - p, -r), r) for p, w, r in zip(pose, wanted, reach)]
                     speed = [0.0] * len(JOINTS)
@@ -146,7 +141,6 @@ def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool
                 save(pose, t)
         except KeyboardInterrupt:
             pass
-        # End where it began, at rest, moving there just as gently.
         for _ in pace(hz):
             if pose == rest:
                 break

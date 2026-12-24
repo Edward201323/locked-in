@@ -30,8 +30,6 @@ def main() -> None:
     leader = SO101Leader(SO101LeaderConfig(port=args.port or find_port(), id=args.id))
     leader.connect(calibrate=False)
     try:
-        # Forget the saved calibration so LeRobot records a new one instead of
-        # offering to write the saved values back to the servos.
         leader.calibration = {}
         leader.calibrate()
     finally:

@@ -9,8 +9,6 @@ using tinyxml2::XMLElement;
 
 namespace {
 
-// Reads up to three numbers from an attribute such as xyz="0 0.1 0". Returns
-// `fallback` when the attribute is missing.
 Vec3 readVec3(const XMLElement* element, const char* attribute, Vec3 fallback) {
     const char* text = element ? element->Attribute(attribute) : nullptr;
     if (!text) return fallback;
@@ -20,7 +18,6 @@ Vec3 readVec3(const XMLElement* element, const char* attribute, Vec3 fallback) {
     return value;
 }
 
-// <origin xyz="..." rpy="..."/> as a transform; identity when the element is missing.
 Mat4 readOrigin(const XMLElement* parent) {
     const XMLElement* origin = parent->FirstChildElement("origin");
     Vec3 xyz = readVec3(origin, "xyz", {0, 0, 0});
@@ -31,7 +28,7 @@ Mat4 readOrigin(const XMLElement* parent) {
 bool readColor(const XMLElement* material, Vec3& color) {
     const XMLElement* element = material->FirstChildElement("color");
     if (!element || !element->Attribute("rgba")) return false;
-    color = readVec3(element, "rgba", color);  // alpha, the fourth number, is not used
+    color = readVec3(element, "rgba", color);
     return true;
 }
 
@@ -40,7 +37,7 @@ std::string directoryOf(const std::string& path) {
     return slash == std::string::npos ? "" : path.substr(0, slash + 1);
 }
 
-}  // namespace
+}
 
 int Robot::findJoint(const std::string& jointName) const {
     for (size_t i = 0; i < joints.size(); ++i) {
@@ -64,7 +61,6 @@ bool loadUrdf(const std::string& path, Robot& robot, std::string& error) {
     robot.name = root->Attribute("name") ? root->Attribute("name") : "";
     const std::string folder = directoryOf(path);
 
-    // Materials defined at the top level, which visuals refer to by name.
     std::map<std::string, Vec3> materials;
     for (const XMLElement* m = root->FirstChildElement("material"); m; m = m->NextSiblingElement("material")) {
         Vec3 color;
@@ -82,10 +78,10 @@ bool loadUrdf(const std::string& path, Robot& robot, std::string& error) {
         for (const XMLElement* v = l->FirstChildElement("visual"); v; v = v->NextSiblingElement("visual")) {
             const XMLElement* geometry = v->FirstChildElement("geometry");
             const XMLElement* mesh = geometry ? geometry->FirstChildElement("mesh") : nullptr;
-            if (!mesh || !mesh->Attribute("filename")) continue;  // boxes, cylinders and spheres are not drawn
+            if (!mesh || !mesh->Attribute("filename")) continue;
             Visual visual;
             std::string file = mesh->Attribute("filename");
-            visual.meshPath = file[0] == '/' ? file : folder + file;  // relative names are relative to the URDF
+            visual.meshPath = file[0] == '/' ? file : folder + file;
             visual.origin = readOrigin(v) * scaling(readVec3(mesh, "scale", {1, 1, 1}));
             if (const XMLElement* material = v->FirstChildElement("material")) {
                 const char* name = material->Attribute("name");
@@ -105,7 +101,7 @@ bool loadUrdf(const std::string& path, Robot& robot, std::string& error) {
     }
 
     std::vector<Joint> joints;
-    std::vector<int> jointAbove(robot.links.size(), -1);  // for each link, the joint it is the child of
+    std::vector<int> jointAbove(robot.links.size(), -1);
     for (const XMLElement* j = root->FirstChildElement("joint"); j; j = j->NextSiblingElement("joint")) {
         Joint joint;
         joint.name = j->Attribute("name") ? j->Attribute("name") : "";
@@ -158,8 +154,6 @@ bool loadUrdf(const std::string& path, Robot& robot, std::string& error) {
         return false;
     }
 
-    // Order the joints outwards from the root, so one pass over them places
-    // every link after its parent.
     std::vector<int> reached = {robot.root};
     for (size_t next = 0; next < reached.size(); ++next) {
         for (const Joint& joint : joints) {

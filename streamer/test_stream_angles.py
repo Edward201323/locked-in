@@ -48,7 +48,6 @@ def write_recording(path: pathlib.Path, poses: list[list[float]], hz: float = 10
 
 
 def main() -> int:
-    # ---- One sample as text, and back ----
     values = [0.1, -1.5, 1.25, 0.33333, -3.14159, 0.5]
     text = S.format_sample(7, 1234567890.123456, values)
     check("a sample is eight fields of plain text", len(text.split()) == 8, text)
@@ -65,21 +64,19 @@ def main() -> int:
     said = S.describe([math.radians(10), math.radians(-20.5), 0, 0, 0, 0.5])
     check("the status line shows degrees and the gripper in percent", "pan  +10.0" in said and "lift  -20.5" in said and said.endswith("grip  50%"), said)
 
-    # ---- Keeping time ----
     ticks = S.pace(200)
     started = time.perf_counter()
     for _ in range(51):
         next(ticks)
     took = time.perf_counter() - started
     check("pace(200) gives 200 turns a second", 0.22 < took < 0.32, f"50 turns in {took:.3f} s")
-    time.sleep(0.1)  # a stall
+    time.sleep(0.1)
     started = time.perf_counter()
     for _ in range(10):
         next(ticks)
     took = time.perf_counter() - started
     check("after a stall it does not rush to catch up", took > 0.035, f"the next 10 turns took {took:.3f} s")
 
-    # ---- The way back to rest that a replay adds ----
     rest = list(S.REST)
     away = [0.5, 0.3, -0.4, 0.2, 0.1, 0.9]
     track = S.way_back([rest, away], 120)
@@ -94,8 +91,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
 
-        # ---- Reading a recording ----
-        poses = [[0.01 * n, -0.01 * n, 0.0, 0.0, 0.0, n / 200] for n in range(201)]  # two seconds, a steady drift
+        poses = [[0.01 * n, -0.01 * n, 0.0, 0.0, 0.0, n / 200] for n in range(201)]
         recording = folder / "drift.txt"
         write_recording(recording, poses)
         loaded = S.load_session(recording)
@@ -107,7 +103,6 @@ def main() -> int:
         said = exits(lambda: S.load_session(folder / "bad.txt")) or ""
         check("and one with a bad line, which is named by its number", "bad.txt:3:" in said, said)
 
-        # ---- Replay, as a program, into a socket of our own ----
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.bind((S.HOST, 0))
         sock.settimeout(0.2)
@@ -163,7 +158,6 @@ def main() -> int:
             done = subprocess.run([sys.executable, SCRIPT, *options], capture_output=True, text=True)
             check(f"{what} is refused before anything starts", done.returncode == 2, f"exit {done.returncode}")
 
-        # ---- The listener, as a program, fed from here ----
         probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         probe.bind((S.HOST, 0))
         listen_port = probe.getsockname()[1]
@@ -176,7 +170,7 @@ def main() -> int:
         out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         seq = 0
         began = time.perf_counter()
-        while time.perf_counter() - began < 2.3:  # a hundred a second, with samples 50 to 52 never sent, and one that is not a sample
+        while time.perf_counter() - began < 2.3:
             if seq == 50:
                 seq = 53
                 out.sendto(b"not a sample", (S.HOST, listen_port))
@@ -196,7 +190,6 @@ def main() -> int:
         check("a datagram that is not a sample is named and skipped", any("Bad datagram" in line for line in lines))
         check("Ctrl-C ends it cleanly", listener.returncode == 0, f"exit {listener.returncode}")
 
-        # ---- The recorder's file, from pretend servos ----
         saved = folder / "made.txt"
         recorder = subprocess.Popen([sys.executable, str(HERE / "test_record_armed.py"), "--recorder", str(saved), port], stdout=subprocess.PIPE, text=True)
         time.sleep(1.5)

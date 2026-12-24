@@ -25,9 +25,9 @@ import pathlib
 
 from PIL import Image, ImageDraw, ImageFont
 
-SIZE = 32  # pixels; text is drawn smaller than this and scaled, so it stays sharp on a Retina screen
+SIZE = 32
 COLUMNS, FIRST, LAST = 16, 32, 126
-PAD = 4  # empty pixels left of each character, so nothing touches its neighbour
+PAD = 4
 
 ASSETS = pathlib.Path(__file__).resolve().parent.parent / "assets"
 font = ImageFont.truetype(str(ASSETS / "OpenSans-SemiBold.ttf"), SIZE)

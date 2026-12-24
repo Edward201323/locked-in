@@ -21,8 +21,8 @@ bool UdpReceiver::open(int port, std::string& error) {
     address.sin_port = htons(static_cast<uint16_t>(port));
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (socket_ < 0 || bind(socket_, reinterpret_cast<sockaddr*>(&address), sizeof address) < 0 ||
-        fcntl(socket_, F_SETFL, O_NONBLOCK) < 0 ||  // non-blocking: reading never holds up a frame
-        fcntl(socket_, F_SETFD, FD_CLOEXEC) < 0) {  // not passed on to programs the simulator starts
+        fcntl(socket_, F_SETFL, O_NONBLOCK) < 0 ||
+        fcntl(socket_, F_SETFD, FD_CLOEXEC) < 0) {
         error = "cannot listen on 127.0.0.1:" + std::to_string(port) + " (" + std::strerror(errno) + ")";
         if (socket_ >= 0) close(socket_);
         socket_ = -1;
@@ -36,7 +36,7 @@ int UdpReceiver::drain(Sample& latest) {
     char text[512];
     while (socket_ >= 0) {
         ssize_t size = recv(socket_, text, sizeof text - 1, 0);
-        if (size < 0) break;  // nothing left to read
+        if (size < 0) break;
         text[size] = '\0';
         Sample sample;
         double* v = sample.values;
@@ -46,7 +46,6 @@ int UdpReceiver::drain(Sample& latest) {
             ++malformed;
             continue;
         }
-        // A lower number than expected means the sender restarted, not a loss.
         if (expectedSeq_ >= 0 && sample.seq > expectedSeq_) lost += sample.seq - expectedSeq_;
         expectedSeq_ = sample.seq + 1;
         latest = sample;

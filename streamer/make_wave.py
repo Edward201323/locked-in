@@ -20,18 +20,16 @@ import sys
 import make_demo as M
 
 M.NAME = "wave"
-# Shoulder pan, shoulder lift, elbow, wrist flex and wrist roll in degrees, the gripper 0 (closed) to 1 (open),
-# then how long to stay there in seconds; None means sweep straight through.
-LEFT = (90, -40, -14, 26, 0, 0.9, None)    # the forearm tipped one way, the hand further
-RIGHT = (90, -40, -48, -26, 0, 0.9, None)  # and the other way
+LEFT = (90, -40, -14, 26, 0, 0.9, None)
+RIGHT = (90, -40, -48, -26, 0, 0.9, None)
 M.POSES = [
     ("rest", 0.2),
-    (1.6, -88, 92, 40, 70, 0.13, None),    # the gripper tips up off the table first
-    (30, -70, 50, 30, 40, 0.4, None),      # rise, turning side on
+    (1.6, -88, 92, 40, 70, 0.13, None),
+    (30, -70, 50, 30, 40, 0.4, None),
     *[LEFT, RIGHT] * 8,
-    (90, -40, -35, 0, 0, 0.9, 0.3),        # stand straight
-    (0, -45, 45, 45, 40, 0.3, None),       # turn back
-    (1.6, -88, 92, 40, 70, 0.13, None),    # fold away
+    (90, -40, -35, 0, 0, 0.9, 0.3),
+    (0, -45, 45, 45, 40, 0.3, None),
+    (1.6, -88, 92, 40, 70, 0.13, None),
     ("rest", 0.3),
 ]
 

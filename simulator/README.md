@@ -67,7 +67,9 @@ a recording plays a bar along the bottom shows how far through it is.
 | **+ New recording** | Opens a page with a name box, **Start** and a **Use the real arm** switch. The box starts with a free name such as `take-01`; click it to type your own. On: records the real arm as you move it by hand, read-only. Off: six sliders move a pretend arm on screen and that is recorded, with the real arm untouched; the orange ball of **Edit servos / move gripper** is there too, so a motion made by dragging the gripper about can be recorded. Either way **Start** begins a count of 3, 2, 1 in the middle of the view, and nothing is saved until it reaches zero; with the real arm the screen already follows the arm during the count. **Cancel** or Esc calls it off. While it records, a red **REC** marker with a running clock shows at the top of the view. **Stop and save**, or Space, ends it: the box then says "Recording stopped. Saved NAME" with its length, and it is saved as `streamer/recordings/NAME.txt` and joins the list. A slider recording first takes the arm on screen back to rest, with the marker reading "Finishing...". A recording made with the sliders starts and ends folded at rest and stays within what the real arm can reach, so it can be played on the real arm |
 | A name under **Recordings** | Each name has its length beside it, in minutes and seconds. Clicking one opens that recording's own page. **Play** plays it on the real arm, with the on-screen arm following; switch **Move the real arm** off and Play moves only the on-screen arm (the switch is locked while something is playing). On screen only, **Speed** (0.25x to 2x) and **Loop** set how it plays and can be changed while it does; a bar shows how far it has got, and clicking or dragging on the bar jumps there; **Pause** holds it and **Resume** carries on. Its name is in a box: click the box, or **Rename**, and type a new one (Enter or **Save name** to keep it, Esc or **Cancel** to put the old one back). **Delete** removes the file, after asking. **< Back** returns to the list. The list shows eight recordings at a time: turn the mouse wheel over it to scroll |
 | **Stop** | Stops a live view or an on-screen playback. The arm stays where it was |
-| **Home**, **Front**, **Side**, **Top** at the foot of the panel | Put the camera in a fixed place: where it started, in front of the arm, at its side, or straight above. Each is the same every time, so pictures taken from one can be compared |
+| **Isaac**, **Studio** at the foot of the panel | Pick how the 3D view is drawn; only the picture changes, not how anything moves. `--style NAME` starts in one: `simulator/build/simulator --style studio`. See "Graphics styles" |
+| **10 cm grid on the table** under them | Prints a grid on Studio's table, counted from the origin of the arm's base, to judge distances by. Off to begin with. Greyed out in Isaac, which has a grid on its floor and draws none on the table |
+| **Home**, **Front**, **Side**, **Top** below that | Put the camera in a fixed place: where it started, in front of the arm, at its side, or straight above. Each is the same every time, so pictures taken from one can be compared |
 | **Save a picture of the view** | Saves the 3D view, without the panel or the words over it, as `screenshots/so101-DATE-TIME.png` in the project folder. The file's name shows over the view for a moment |
 | **Record video** | Starts recording a video of the whole simulator window, panel included; the button turns blue and reads **Stop video**, and the window's title bar shows how long it has run. Click it again to stop: the video is saved as `videos/so101-DATE-TIME.mp4` in the project folder, and its name and length show over the view. Only the simulator's own window is in it, at up to 60 pictures a second, so macOS does not ask for permission to record the screen. Closing the simulator while one is running saves it. Resizing the window, or moving it to a screen with a different sharpness, ends it, because a video cannot change size |
 
@@ -137,6 +139,7 @@ word at a time. **Rename** selects the whole name, ready to be typed over:
 | Turn the camera where it stands | Drag with the left mouse button. The pointer is hidden and stays put while you drag |
 | Move the gripper's target | With **Edit servos / move gripper** on, or while recording with the sliders, drag the orange ball; scroll while dragging for nearer or further |
 | Jump to a fixed view | R for where the camera started, 1 for the front, 2 for the side, 3 for the top |
+| Show or hide the grid on Studio's table | G. It does nothing in Isaac |
 | Save a picture of the 3D view | P. Shift-P saves the whole window, panel included |
 | Record a video of the window | V to start, V again to stop and save |
 | Play, pause or carry on | Space. On a recording's page it does what **Play** does; while a recording plays on screen it pauses and resumes; while the real arm plays one it does what **Stop: back to rest** does |
@@ -167,7 +170,7 @@ The arm stays in its last pose when nothing is arriving.
 | `--check-table NAME` | Say whether a recording ever puts the model of the arm into the table, and quit without opening a window. NAME is a recording's name or its file |
 | `--check-self NAME` | The same, for one part of the model of the arm going into another. See "The arm itself" below |
 | `--check-ik N` | Try the inverse kinematics on N random poses, print how close it gets, and quit without opening a window. See "Inverse kinematics" below |
-| `--press KEYS` | Pretend these shortcut keys were pressed, 1.5 seconds apart, once the pretend clicks and drags are done: `r`, `1`, `2`, `3`, `p` and a space as themselves, `P` for Shift-P, `<` for Delete, `!` for Enter, `~` for Esc. For testing the menu |
+| `--press KEYS` | Pretend these shortcut keys were pressed, 1.5 seconds apart, once the pretend clicks and drags are done: `r`, `1`, `2`, `3`, `p`, `g` and a space as themselves, `P` for Shift-P, `<` for Delete, `!` for Enter, `~` for Esc. For testing the menu |
 | `--do "STEP; STEP; ..."` | Work the menu from a list of steps, for testing: `click-on LABEL`, `slide LABEL F`, `seek F`, `key NAME`, `focus N`, `type TEXT`, `click X Y`, `drag X0 Y0 X1 Y1`, `dragball DX DY`, `scroll N`, `wait SECONDS`, `state FILE`, `shot FILE.png`, `close`, `quit`. `state FILE` writes what the menu shows and holds as `name=value` lines. The simulator exits with 3 if a step could not be done. See "Tests" |
 | `--frame-log FILE.csv` | Write one line per frame, for plotting: see "Frame log" below |
 | `--screenshots DIR` | Where the P key saves its pictures (default: `screenshots/` in the project folder) |
@@ -176,6 +179,7 @@ The arm stays in its last pose when nothing is arriving.
 | `--streamer DIR` | Folder holding `stream_angles.py`, `drive_arm.py` and `recordings/` (default: `streamer/`) |
 | `--pose P L E W R G` | Hold one pose and ignore the socket (no menu): shoulder pan, shoulder lift, elbow flex, wrist flex and wrist roll in degrees, then the gripper as 0 to 1 |
 | `--view AZIMUTH ELEVATION` | Where the camera starts, in degrees around and above the arm (default `-55 17`) |
+| `--grid` | Start with the 10 cm grid on the table, as the G key switches on. It shows in the Studio style only |
 | `--screenshot FILE.png` | Save one frame and quit |
 | `--after SECONDS` | With `--screenshot`: run this long first |
 | `--dump-fk` | Print every link's transform for the pose and quit, without opening a window |
@@ -217,15 +221,16 @@ python tests/run_tests.py
 builds the simulator and runs every test in the project, the streamer's
 included: about two minutes, no arm needed. Nothing in it touches
 the real arm, the serial port or your recordings; the scripts that drive the
-motors are run against simulated servos. Simulator windows open and close
-during the last part; `python tests/run_tests.py --no-menu` skips that part.
+motors are run against simulated servos. The last part runs the simulator
+itself, without opening any windows, so you can go on working;
+`python tests/run_tests.py --no-menu` skips that part.
 
 | Suite | Command by itself | What it checks |
 | --- | --- | --- |
 | Unit tests | `simulator/build/simulator_tests` | Everything that needs no window, in C++ (`tests/unit_tests.cpp`): the vector and matrix code, the STL and URDF loaders including broken files, forward kinematics against textbook formulas, the inverse kinematics solver and its limits, the distance fields and the check that keeps the arm out of itself, the joint map, the socket (parsing, lost and unreadable samples), the PNG writer (decoded back, checksums included), the shapes, and starting, stopping and talking to another program |
 | Forward kinematics | `python simulator/check_fk.py` | Every link's position against the same chain worked out in NumPy and SciPy |
 | Inverse kinematics | `simulator/build/simulator --check-ik 1000` | Random targets, followed and jumped to; see "Inverse kinematics" |
-| Menu | `python simulator/test_menu.py` | Every feature of the menu, in the real simulator: the main page, views, pictures, the frame log, playing on screen (pause, speed, seek, loop), renaming and the name box's editing keys, deleting, the scrolling list, recording by hand and with the sliders (countdown, REC, stop, cancel), Edit servos / move gripper on screen and on the arm, the table and the arm itself, playing on the arm, closing the window with the motors on, Live arm, what is said when a script fails, the command line's options, and the picture itself |
+| Menu | `python simulator/test_menu.py` | Every feature of the menu, in the real simulator: the main page, views, pictures, the frame log, playing on screen (pause, speed, seek, loop), renaming and the name box's editing keys, deleting, the scrolling list, recording by hand and with the sliders (countdown, REC, stop, cancel), Edit servos / move gripper on screen and on the arm, the table and the arm itself, playing on the arm, closing the window with the motors on, Live arm, what is said when a script fails, the command line's options, the graphics styles, Studio's table grid (its switch, G and `--grid`), and the picture itself |
 | Streamer | `python streamer/test_*.py` | See `streamer/README.md` |
 
 The menu test drives the simulator with `--do`, a list of steps that work the
@@ -417,7 +422,9 @@ in `assets/OpenSans-LICENSE.txt`), made once by `tools/make_font.py`.
 | `src/selfcollision.cpp` | Keeps the arm out of itself: a distance field for each link, and how near any two links are in a pose |
 | `src/jointmap.cpp` | Reads `joint_map.txt` |
 | `src/udp.cpp` | Non-blocking UDP receiver for the streamer's datagrams |
-| `src/renderer.cpp` | OpenGL 4.1 shaders and drawing: see "How it is drawn" |
+| `src/scene.h` | What there is to draw: the camera, and each thing's mesh, place, material and role (arm, servo, platform, ground, marker, object), and whether the table has a grid |
+| `src/renderer.cpp` | Holds the meshes, hands each frame to the style in use, and reads pictures back |
+| `src/styles/` | One folder for each graphics style, and what they share: see "Graphics styles" |
 | `src/shapes.cpp` | Builds the platform, the ground plane and the ball that marks the gripper's target |
 | `src/ui.cpp` | The menu: rectangles, text and buttons drawn over the 3D view |
 | `src/process.cpp` | Starts and stops the streamer the menu asks for, and reads what it prints |
@@ -440,7 +447,39 @@ rotation about the joint's axis by the joint's angle. URDF `rpy` angles are
 roll, pitch and yaw about the fixed axes, which as one matrix is
 `Rz(yaw) * Ry(pitch) * Rx(roll)`.
 
-## How it is drawn
+## Graphics styles
+
+A style decides everything between the scene and the pixels: its shaders,
+rendering passes, buffers, lights, sky, floor and materials. Each has a folder
+in `src/styles/` and is one class with two functions (`src/styles/style.h`):
+`init`, which runs the first time the style is picked, and `render`, which is
+given the scene and must leave a picture in the output. `src/renderer.cpp` puts
+OpenGL's state back to a known one before and after `render`, so nothing a
+style does shows in the menu or in another style.
+
+Before adding an object to the scene or changing how Studio draws one, read
+`src/styles/studio/README.md`.
+
+To add one, copy a folder, change the name at the end of its `.cpp` file and
+add the folder to `SO101_STYLES` in `CMakeLists.txt`; the menu and `--style`
+find it by themselves. A style that can draw the grid on the table says so
+there too (`tableGrid` in `src/styles/style.h`); the menu greys the switch out
+for the others. To see how long a style takes to draw on the graphics
+chip:
+
+```sh
+simulator/build/simulator --style studio --pose 25 -20 35 20 0 0.45 --size 2560 1440 --bench 300
+```
+
+`--size` is in points. On a Retina screen each is 2 x 2 pixels, so there
+`--size 1280 720` draws 2560 x 1440; the line it prints says how many pixels
+it drew.
+
+With `SO101_HIDDEN=1` set in the environment the simulator runs without
+showing a window, which the tests use so that they never take the keyboard
+from whoever is working.
+
+## How the isaac style is drawn
 
 The look follows NVIDIA Isaac Sim's default viewport: a robot on a grid floor
 under soft studio light. Each frame is drawn in two passes.

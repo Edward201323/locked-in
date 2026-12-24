@@ -1,17 +1,4 @@
 #!/bin/sh
-# Wraps the built simulator as "SO-101 Simulator.app", an app that can be
-# double-clicked, kept in the Dock and found with Spotlight.
-#
-#   simulator/tools/make_app.sh             makes simulator/build/SO-101 Simulator.app
-#   simulator/tools/make_app.sh --install   ... and puts a copy in /Applications
-#
-# The app carries the model, the font and the joint map inside it. It still
-# uses this project folder for everything else: the scripts in streamer/, the
-# recordings, and the screenshots/ and videos/ folders. If the project folder
-# is moved, or the simulator is rebuilt, run this again.
-#
-# The app is for this Mac: it needs GLFW and TinyXML2 from Homebrew and the
-# Python the project was built with, as the simulator itself does.
 set -e
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$HERE/build"
@@ -31,8 +18,6 @@ cp "$HERE/joint_map.txt" "$APP/Contents/Resources/joint_map.txt"
 cp "$HERE/assets/font.pgm" "$APP/Contents/Resources/assets/font.pgm"
 cp "$HERE/assets/icon.icns" "$APP/Contents/Resources/icon.icns"
 
-# What macOS needs to know about the app. NSHighResolutionCapable is what
-# makes the window sharp on a Retina screen.
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -54,7 +39,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-# Signed for this Mac only ("ad hoc"), which is what lets it run here.
 codesign --force --sign - "$APP" >/dev/null 2>&1 || echo "Could not sign the app; it may still run." >&2
 echo "Made $APP"
 

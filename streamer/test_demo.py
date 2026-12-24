@@ -84,7 +84,6 @@ def main() -> int:
     else:
         print("skip  the table check: the simulator has not been built")
 
-    # What make_demo.py makes today is the file that is there: nobody edited one without the other.
     with tempfile.TemporaryDirectory() as folder:
         kept = M.RECORDINGS
         M.RECORDINGS = pathlib.Path(folder)

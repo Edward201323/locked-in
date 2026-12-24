@@ -83,7 +83,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder) / "take.txt"
         recorder_ = start(path)
-        arriving(0.5)  # let it start up
+        arriving(0.5)
         watched = arriving(0.7)
         check("armed: the arm is sent to the socket before go", watched > 50, f"{watched} samples in 0.7 s")
         check("armed: nothing is saved before go", not saved(path), f"{len(saved(path))} samples in the file")

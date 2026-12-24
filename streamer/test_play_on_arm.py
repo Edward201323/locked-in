@@ -17,9 +17,9 @@ from stream_angles import CALIBRATION, HOST, JOINTS, PORT, parse_sample
 
 CAL = json.loads(CALIBRATION.read_text())
 DEG = P.TICKS_PER_DEGREE
-REST = [2079, 870, 3034, 2857, 3030, 2221]  # ticks, as read from the real arm at rest (2026-12-05 21:25)
+REST = [2079, 870, 3034, 2857, 3030, 2221]
 LIFT = JOINTS.index("shoulder_lift")
-EPOCH = 1_800_000_000.0  # Unix time at which the simulated clock starts
+EPOCH = 1_800_000_000.0
 
 
 class Clock:
@@ -27,7 +27,7 @@ class Clock:
 
     def __init__(self):
         self.t = 0.0
-        self.events = []  # (time, function) pairs to call once the clock passes them
+        self.events = []
 
     def perf_counter(self):
         return self.t
@@ -52,7 +52,7 @@ class FakeSocket:
 
     def __init__(self, broken=False):
         self.broken = broken
-        self.datagrams = []  # (bytes, address) pairs
+        self.datagrams = []
 
     def socket(self, family, kind):
         return self
@@ -81,14 +81,14 @@ class FakeBus:
         self.clock = clock
         self.position = [float(x) for x in start]
         self.goal = [None] * 6
-        self.stiff = set()  # joints with torque on
+        self.stiff = set()
         self.torque_ever = self.rebooted = False
         self.updated = 0.0
-        self.wall = wall  # (joint index, highest tick it can reach), or None
+        self.wall = wall
         self.wall_from, self.wall_until = 0.0, None
         self.silent, self.reboot_at = silent, reboot_at
-        self.sent = []  # every pose commanded with sync_write
-        self.readings = []  # (clock time, ticks) for every position reading that was answered
+        self.sent = []
+        self.readings = []
         self.goals_after_reboot = 0
         self.released_at = None
 
@@ -111,7 +111,7 @@ class FakeBus:
     def _answer(self):
         self._advance()
         if self.silent and self.silent[0] <= self.clock.t < self.silent[1]:
-            self.clock.sleep(0.05)  # the time a real read spends waiting for a reply
+            self.clock.sleep(0.05)
             raise ConnectionError("There is no status packet!")
 
     def sync_read(self, name, normalize=True, num_retry=0):
@@ -133,7 +133,7 @@ class FakeBus:
 
     def sync_write(self, name, values, normalize=True, num_retry=0):
         assert name == "Goal_Position"
-        self._advance()  # a sync write gets no reply, so it cannot tell that nobody is listening
+        self._advance()
         if self.rebooted:
             self.goals_after_reboot += 1
             return
@@ -204,7 +204,7 @@ def check_datagrams(bus):
         assert seq == number, "seq must count up from 0"
         assert abs(t - (EPOCH + read_at)) < 1e-5, "the timestamp must be the moment the read started"
         for joint, sent, measured in zip(JOINTS, values, angles(ticks)):
-            assert abs(sent - measured) <= 1e-5, (joint, sent, measured)  # 1e-5 rad is 0.007 encoder ticks
+            assert abs(sent - measured) <= 1e-5, (joint, sent, measured)
 
 
 def run(name, start, samples, speed=1, wall=None, ctrl_c_at=(), silent=None, reboot_at=None, stays_stiff=False,
@@ -214,7 +214,7 @@ def run(name, start, samples, speed=1, wall=None, ctrl_c_at=(), silent=None, reb
     bus = FakeBus(clock, start, wall, silent, reboot_at)
     bus.wall_from = wall_from
     P.time = clock
-    P.socket = wire = FakeSocket(broken_socket)  # so no test sends anything to a simulator that is running
+    P.socket = wire = FakeSocket(broken_socket)
     bus.datagrams = wire.datagrams
     builtins.input = lambda prompt="": ""
     for t in ctrl_c_at:
@@ -250,9 +250,8 @@ def main():
     rec = recording(REST, flick=True)
     targets = [P.to_ticks(values, CAL) for _, values in rec]
     track = P.build_track(REST, targets, [t - rec[0][0] for t, _ in rec], 1)
-    glide = len(P.build_track(REST, targets[:1], [0], 1)) - 2  # steps spent reaching the first recorded pose
+    glide = len(P.build_track(REST, targets[:1], [0], 1)) - 2
 
-    # The conversion used for the socket must undo the one used to drive the arm.
     spin = random.Random(184)
     for _ in range(2000):
         ticks = [
@@ -279,7 +278,7 @@ def main():
     assert max(back[-5:]) <= P.step_for(P.ARRIVE_SPEED + 6)
     error = max(
         abs(a - b)
-        for k, pose in enumerate(bus.sent[glide : glide + 270])  # 4.5 s, before the flick
+        for k, pose in enumerate(bus.sent[glide : glide + 270])
         for a, b in zip(pose, targets[min(len(targets) - 1, k * 2)])
     )
     print(f"    goals stay within {error / DEG:.1f} deg of the recording where it is slower than the cap")
@@ -291,8 +290,7 @@ def main():
     bus, code, clock = run("C. Ctrl-C after 4 s", REST, rec, ctrl_c_at=[4.0])
     assert code == 1 and off_rest(bus) <= 2
     assert max(steps_of(bus.sent)) <= P.step_for(P.PLAY_SPEED) + 3 * DEG
-    # Stopped early, it folds straight to rest: it must not play the recording backwards to get there.
-    played = next(k for k, pose in enumerate(bus.sent) if pose != track[k + 1])  # goals sent before it stopped
+    played = next(k for k, pose in enumerate(bus.sent) if pose != track[k + 1])
     home = bus.sent[played:]
     arrived = next(k for k, pose in enumerate(home) if pose == REST)
     turns = [
@@ -343,7 +341,6 @@ def main():
     assert code == 0 and off_rest(bus) <= 2 and not bus.datagrams
     assert bus.sent == whole_run, "a failing socket changed what the arm was sent"
 
-    # With from_anywhere, an arm that is not at rest is folded there first instead of being refused.
     lying = [2046, 1500, 2500, 2800, 2010, 2045]
     rest = P.rest_pose(CAL)
     bus, code, clock = run("M. Arm not at rest, told to start from anywhere", lying, recording(REST, come_back=True),
@@ -356,7 +353,6 @@ def main():
     assert max(folding) <= P.step_for(P.FOLD_SPEED) + 1, "folded to rest too fast"
     assert P.farthest(bus.released_at, rest) <= P.SETTLE_TICKS + 2, "must end at rest, not where it was lying"
 
-    # Started by the simulator's menu, it also says twice a second what the supply voltage is and how far it has got.
     P.LIVE = True
     bus, code, clock = run("N. Whole recording again, reporting to the menu", REST, rec)
     P.LIVE = False
@@ -370,7 +366,6 @@ def main():
     assert places == sorted(places) and places[0][0] < 0.6 and all(total == round(length, 2) for _, total in places)
     assert length - places[-1][0] < 1, "the last place reported should be near the end of the recording"
 
-    # Stopped early with something in the straight way home: after three tries it goes back the way it came.
     ELBOW = JOINTS.index("elbow_flex")
     bus, code, clock = run("O. Ctrl-C after 4 s, and the straight way to rest is shut", REST, rec, ctrl_c_at=[4.0],
                            wall=(ELBOW, 2000), wall_from=3.5, wall_until="the way it came instead")
@@ -380,7 +375,6 @@ def main():
     retraced = bus.sent[next(k for k, pose in enumerate(bus.sent) if pose != track[k + 1]):]
     assert len({P.side(b[0], a[0]) for a, b in zip(retraced, retraced[1:])} - {0}) > 1, "should have retraced the recording"
 
-    # The same, with the way it came shut too: nothing else to try, so it says so and lets go.
     bus, code, clock = run("P. Ctrl-C after 4 s, and every way to rest is shut", REST, rec, ctrl_c_at=[4.0],
                            wall=(ELBOW, 2000), wall_from=3.5)
     assert code == 1 and off_rest(bus) > 50 and "Could not get back to rest" in bus.output

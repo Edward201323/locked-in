@@ -21,12 +21,11 @@ URDF = HERE / "model" / "so101_new_calib.urdf"
 SIMULATOR = HERE / "build" / "simulator"
 JOINT_MAP = HERE / "joint_map.txt"
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
-TOLERANCE = 1e-6  # metres for positions; rotation-matrix entries have no unit
+TOLERANCE = 1e-6
 
-# Five joint angles in degrees, then the gripper as 0-1: what --pose takes.
 POSES = [
     [0, 0, 0, 0, 0, 0],
-    [1.6, -94.2, 96.7, 78.7, 86.4, 0.13],  # the real arm's rest position
+    [1.6, -94.2, 96.7, 78.7, 86.4, 0.13],
     [40, -30, 55, -70, 120, 1],
     [-105, 99, -96, 94, -150, 0.5],
     [17, 23, -31, 41, -53, 0.77],
@@ -68,7 +67,6 @@ def expected(pose: list[float]) -> dict[str, np.ndarray]:
             if parent not in world or child in world:
                 continue
             origin = joint.find("origin")
-            # URDF rpy is rotation about the fixed X, Y, Z axes in that order: SciPy's lowercase "xyz".
             placed = transform(Rotation.from_euler("xyz", numbers(origin, "rpy", "0 0 0")), numbers(origin, "xyz", "0 0 0"))
             if joint.get("type") == "revolute":
                 scale, offset = table[joint.get("name")]
