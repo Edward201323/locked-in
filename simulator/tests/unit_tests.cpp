@@ -748,6 +748,151 @@ const char* const kTestUrdf = R"(<?xml version="1.0"?>
 </robot>
 )";
 
+// A bar along y with the given outline in x and z (anticlockwise with x to the right and z up), its long sides cut into triangles along
+// one diagonal or the other in turn, and its ends as fans from the outline's first corner: long and thin, as in the real
+// parts.
+std::vector<Triangle> barTriangles(const std::vector<Vec3>& outline, double length) {
+    std::vector<Triangle> triangles;
+    const size_t n = outline.size();
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3 a = asFloats(outline[i]), b = asFloats(outline[(i + 1) % n]), along = asFloats({0, length, 0});
+        if (i % 2) {
+            triangles.push_back({a, b + along, b}), triangles.push_back({a, a + along, b + along});
+        } else {
+            triangles.push_back({a, a + along, b}), triangles.push_back({b, a + along, b + along});
+        }
+        if (i == 0 || i + 1 == n) continue;
+        const Vec3 first = asFloats(outline[0]);
+        triangles.push_back({first, a, b}), triangles.push_back({first + along, b + along, a + along});
+    }
+    return triangles;
+}
+
+// The outline of a block with rounded edges, each round in `steps` steps.
+std::vector<Vec3> roundedOutline(double halfX, double halfZ, double radius, int steps) {
+    std::vector<Vec3> outline;
+    const double signs[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
+    for (int corner = 0; corner < 4; ++corner) {
+        for (int i = 0; i <= steps; ++i) {
+            const double angle = (corner + static_cast<double>(i) / steps) * kPi / 2;
+            outline.push_back({signs[corner][0] * (halfX - radius) + radius * std::cos(angle), 0,
+                               signs[corner][1] * (halfZ - radius) + radius * std::sin(angle)});
+        }
+    }
+    return outline;
+}
+
+double degreesBetween(Vec3 a, Vec3 b) {
+    return std::atan2(length(cross(a, b)), dot(a, b)) / kDegrees;
+}
+
+// The most, in degrees, that a corner's normal is away from its own triangle's.
+double furthestFromFacets(const Mesh& mesh) {
+    double most = 0;
+    for (size_t corner = 0; corner < mesh.vertices.size() / 6; corner += 3) {
+        const Vec3 a = cornerPosition(mesh, corner);
+        const Vec3 facing = cross(cornerPosition(mesh, corner + 1) - a, cornerPosition(mesh, corner + 2) - a);
+        for (int k = 0; k < 3; ++k) most = std::max(most, degreesBetween(cornerNormal(mesh, corner + k), facing));
+    }
+    return most;
+}
+
+void testNormals(const std::string& folder) {
+    test("smoothNormals: solids that only touch keep their own normals");
+    {
+        const double s = 0.01;
+        for (const Vec3& other : {Vec3{s, s, s}, Vec3{s, s, 0}, Vec3{s, 0, 0}}) {  // at a corner, along an edge, over a face
+            std::vector<Triangle> both = boxTriangles({0, 0, 0}, {s, s, s});
+            for (const Triangle& t : boxTriangles(other, other + Vec3{s, s, s})) both.push_back(t);
+            Mesh touching = meshOf(both, folder);
+            smoothNormals(touching, 35);
+            CHECK(furthestFromFacets(touching) < 1e-3);
+        }
+        // A sheet with a front and a back in the same place.
+        const Vec3 a{0, 0, 0}, b{s, 0, 0}, c{0, s, 0};
+        Mesh sheet = meshOf({{a, b, c}, {a, c, b}}, folder);
+        smoothNormals(sheet, 35);
+        CHECK(furthestFromFacets(sheet) < 1e-3);
+    }
+
+    const double radius = 0.02, height = 0.05;
+    const std::vector<Triangle> cylinder = cylinderTriangles(radius, height, 32);
+    auto furthestOnCylinder = [&](const Mesh& mesh, size_t triangles) {
+        double most = 0;
+        for (size_t corner = 0; corner < triangles * 3; ++corner) {
+            const Vec3 p = cornerPosition(mesh, corner), n = cornerNormal(mesh, corner);
+            const Vec3 facing = normalOf({cornerPosition(mesh, corner - corner % 3), cornerPosition(mesh, corner - corner % 3 + 1), cornerPosition(mesh, corner - corner % 3 + 2)});
+            const double off = degreesBetween(n, std::fabs(facing.z) > 0.5 ? facing : Vec3{p.x, p.y, 0});
+            most = std::isfinite(off) ? std::max(most, off) : 1e9;
+        }
+        return most;
+    };
+
+    test("smoothNormals: triangles with no area, or next to none, do not tilt their neighbours");
+    {
+        std::vector<Triangle> triangles = cylinder;
+        for (size_t t = 0; t < cylinder.size(); ++t) {
+            const Vec3 a = cylinder[t][0], b = cylinder[t][1], middle = asFloats((a + b) * 0.5);
+            triangles.push_back({a, a, b});            // two corners in one place
+            triangles.push_back({a, a, a});            // all three
+            triangles.push_back({a, middle, b});       // in a line, as near as floats get
+            triangles.push_back({b, asFloats(a + normalOf(cylinder[t]) * 1e-8), a});  // a sliver standing on its edge
+        }
+        Mesh mesh = meshOf(triangles, folder);
+        CHECK(mesh.triangleCount() == 5 * cylinder.size());
+        smoothNormals(mesh, 35);
+        CHECK_NEAR(furthestOnCylinder(mesh, cylinder.size()), 0, 0.01);
+        bool finite = true;
+        for (float value : mesh.vertices) finite = finite && std::isfinite(value);
+        CHECK(finite);
+    }
+
+    test("smoothNormals: the order of the triangles and of their corners does not matter");
+    {
+        std::vector<Triangle> triangles = barTriangles(roundedOutline(0.03, 0.008, 0.002, 5), 0.09), mixed = triangles;
+        for (const Triangle& t : cylinder) triangles.push_back(t), mixed.push_back(t);
+        Random random(11);
+        for (size_t i = mixed.size() - 1; i > 0; --i) std::swap(mixed[i], mixed[static_cast<size_t>(random.next() * (i + 1))]);
+        for (Triangle& t : mixed) std::rotate(t.begin(), t.begin() + static_cast<int>(random.next() * 3), t.end());
+        std::map<std::array<float, 12>, Vec3> normals[2];  // by a corner's place, the triangle's middle and its facing
+        const std::vector<Triangle>* const orders[2] = {&triangles, &mixed};
+        for (int which = 0; which < 2; ++which) {
+            Mesh mesh = meshOf(*orders[which], folder);
+            smoothNormals(mesh, 35);
+            for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) {
+                std::vector<std::array<float, 3>> of;
+                for (size_t k = corner - corner % 3; k < corner - corner % 3 + 3; ++k) of.push_back({mesh.vertices[k * 6], mesh.vertices[k * 6 + 1], mesh.vertices[k * 6 + 2]});
+                std::array<float, 12> key;
+                std::copy_n(of[corner % 3].begin(), 3, key.begin());
+                std::sort(of.begin(), of.end());
+                for (int k = 0; k < 3; ++k) std::copy_n(of[k].begin(), 3, key.begin() + 3 + k * 3);
+                normals[which][key] = cornerNormal(mesh, corner);
+            }
+        }
+        CHECK(normals[0].size() == triangles.size() * 3 && normals[1].size() == normals[0].size());
+        double most = 0;
+        for (const auto& [key, n] : normals[0]) most = std::max(most, normals[1].count(key) ? degreesBetween(n, normals[1][key]) : 180);
+        CHECK_NEAR(most, 0, 0.001);
+    }
+
+    test("smoothNormals: a part in millimetres gets the same normals as one in metres");
+    {
+        std::vector<Triangle> large = barTriangles(roundedOutline(30, 8, 2, 5), 90);
+        Mesh metres = meshOf(barTriangles(roundedOutline(0.030, 0.008, 0.002, 5), 0.090), folder), millimetres = meshOf(large, folder);
+        smoothNormals(metres, 35), smoothNormals(millimetres, 35);
+        double most = 0;
+        for (size_t corner = 0; corner < metres.vertices.size() / 6; ++corner) most = std::max(most, degreesBetween(cornerNormal(metres, corner), cornerNormal(millimetres, corner)));
+        CHECK_NEAR(most, 0, 0.01);
+    }
+
+    test("smoothNormals: thousands of triangles may meet at one point");
+    {
+        Mesh wheel = meshOf(cylinderTriangles(radius, height, 6000), folder);
+        smoothNormals(wheel, 35);
+        CHECK_NEAR(furthestOnCylinder(wheel, wheel.triangleCount()), 0, 0.1);
+    }
+}
+
 void testUrdf(const std::string& folder) {
     std::string error;
 
@@ -2493,6 +2638,7 @@ int main() {
 
     testMath();
     testStl(scratch);
+    testNormals(scratch);
     testUrdf(scratch);
     testKinematics(scratch);
     testIk();
