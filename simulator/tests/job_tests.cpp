@@ -3,6 +3,7 @@
 #include "job_tests.h"
 #include "pathtracer_testing.h"
 #include "pathtracer/metal_exposure.h"
+#include "pathtracer/metal_preview.h"
 
 namespace {
 
@@ -49,7 +50,7 @@ void testMoving() {
         Job job(settings);
         Job::Print print;
         long last = 0, seen = 0;
-        int previews = 0, back = 0, stale = 0, wrong = 0;
+        int previews = 0, back = 0, stale = 0, wrong = 0, troubles = 0;
         double longest = 0;
         for (int i = 0; i < 250; ++i) {
             const double before = seconds();
@@ -57,6 +58,7 @@ void testMoving() {
             const bool got = job.take(print);
             longest = std::max(longest, seconds() - before);
             if (got) previews += print.preview, back += print.moment < seen, stale += !print.preview && print.moment != last, wrong += !fits(print, standard()), seen = print.moment;
+            troubles += !job.trouble().empty();
             pause(0.004);
         }
         CHECK_MSG(previews >= 5, "only " + number(previews) + " previews in a second");
@@ -69,6 +71,7 @@ void testMoving() {
         CHECK_MSG(stale == 0, number(stale) + " refined prints were not of the last moment");
         CHECK_MSG(wrong == 0, number(wrong) + " prints were not as large as they said, or larger than the window");
         CHECK(together == 0);
+        CHECK_MSG(troubles == 0 && job.trouble().empty(), "being stopped was taken for a chip that gives up, " + number(troubles) + " times");
         CHECK_MSG(longest < 0.1, "a call took " + number(longest * 1000) + " ms");  // about a hundredth of one; but the computer may be busy
     });
     test("job: after another size none of the old one comes", [] {
@@ -88,6 +91,20 @@ void testMoving() {
             wrong += print.moment != second || !fits(print, standard(800, 1000));
         }
         CHECK_MSG(wrong == 0, number(wrong) + " of 30 had the size from before");
+    });
+}
+
+void testStopped() {
+    test("job: a preview that is stopped before it has begun is no trouble", [] {
+        const auto world = smallStudio();
+        const Settings settings = fewThreads();
+        MetalPreview preview;
+        const std::atomic<bool> stop{true};
+        for (int i = 0; i < 20; ++i) {
+            CHECK(!preview.take(world, onTheWay(0.01 * i), settings, 45, false, &stop));
+            CHECK_MSG(preview.failure().empty(), preview.failure());
+        }
+        CHECK(preview.take(world, standard(), settings, 45, false, nullptr) && preview.failure().empty());
     });
 }
 
@@ -227,6 +244,7 @@ void testJob() {
         return;
     }
     testMoving();
+    testStopped();
     testLast();
     testOnTheWay();
     testUnwanted();
