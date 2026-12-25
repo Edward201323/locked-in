@@ -194,7 +194,7 @@ void TracedStyle::fetch() {
     moments_.push_front(printOf_);
     there_ = true;
     preview_ = print_.preview, clean_ = print_.clean;
-    progress_.samples = print_.samples, progress_.ms = print_.doneAt * 1000;
+    progress_.samples = print_.samples, progress_.ms = print_.secondsSinceAsked * 1000;
 }
 
 bool TracedStyle::ready(const Frame& frame) {

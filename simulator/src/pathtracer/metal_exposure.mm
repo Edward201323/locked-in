@@ -116,7 +116,7 @@ public:
         canvas.shape = texture(MTLPixelFormatRGBA32Float), canvas.light = texture(MTLPixelFormatRGBA32Float);
         canvas.before = texture(MTLPixelFormatRGBA16Float);
         if (room) return canvas;
-        letGo();  // the next try has more
+        releaseMemory();  // the next try has more
         return {};
     }
     void giveBack(const Canvas& canvas) {
@@ -125,7 +125,7 @@ public:
         spare_.push_back(canvas);
         if (spare_.size() > 1) spare_.erase(spare_.begin());  // a large one takes a gigabyte
     }
-    void letGo() {
+    void releaseMemory() {
         const std::lock_guard<std::mutex> lock(mutex_);
         spare_.clear();
     }
@@ -350,9 +350,9 @@ bool MetalExposure::available(std::string* why) {
 
 void MetalExposure::prepare(const World& world) { Chip::instance().take(world); }
 
-void MetalExposure::letGo() {
+void MetalExposure::releaseMemory() {
     @autoreleasepool {
-        Canvases::instance().letGo();
+        Canvases::instance().releaseMemory();
     }
 }
 

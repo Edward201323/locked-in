@@ -125,7 +125,7 @@ MetalPreview::MetalPreview() : insides_(new Insides) {
 }
 MetalPreview::~MetalPreview() = default;
 
-void MetalPreview::letGo() {
+void MetalPreview::releaseMemory() {
     Insides& in = *insides_;
     @autoreleasepool {
         in.sheet.reset(), in.worldBefore.reset(), in.placementsBefore = nil;

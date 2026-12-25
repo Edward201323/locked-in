@@ -23,7 +23,7 @@ public:
     bool take(const std::shared_ptr<const World>& world, const View& view, const Settings& settings, double budget, bool hurry, const std::atomic<bool>* stop);
     const std::string& failure() const;
     // Gives back the chip's memory, 0.3 GB for a large view. The next picture begins anew, and there is none until then.
-    void letGo();
+    void releaseMemory();
 
     // The last picture that was taken. Blue, green, red and one byte more for each pixel, from the top left.
     int width() const;

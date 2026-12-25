@@ -20,7 +20,7 @@ public:
     // Makes the structures for a world's shapes ahead of time.
     static void prepare(const World& world);
     // The chip's memory for a picture is kept for the next one, a gigabyte for a large one. This gives it back.
-    static void letGo();
+    static void releaseMemory();
 
     MetalExposure(std::shared_ptr<const World> world, const View& view, const Settings& settings);
     ~MetalExposure() override;
