@@ -92,6 +92,7 @@ add_executable(simulator
   src/app/arm_model.cpp
   src/app/command_checks.cpp
   src/app/options.cpp
+  src/app/trace_to_file.cpp
   src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp

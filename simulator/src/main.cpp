@@ -23,15 +23,13 @@
 #include "app/arm_model.h"
 #include "app/command_checks.h"
 #include "app/options.h"
+#include "app/trace_to_file.h"
 #include "camera.h"
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
 #include "math3d.h"
 #include "normalstore.h"
-#include "pathtracer/exposure.h"
-#include "pathtracer/metal_exposure.h"
-#include "pathtracer/studio_set.h"
 #include "png.h"
 #include "pretend_arm.h"
 #include "process.h"
@@ -80,64 +78,6 @@ std::string clockTime(double seconds) {
     char words[32];
     std::snprintf(words, sizeof words, "%d:%02d", whole / 60, whole % 60);
     return words;
-}
-
-// For --traced: takes the picture and says what it cost.
-bool traceToFile(const Options& options, const Scene& scene, const std::vector<DrawItem>& items, const std::vector<SceneMesh>& meshes, int width,
-                 int height) {
-    using Clock = std::chrono::steady_clock;
-    auto msSince = [](Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); };
-    const Clock::time_point preparing = Clock::now();
-    pathtracer::glossTable();
-    const double tables = msSince(preparing);
-    std::string why;
-    const bool metal = !options.traceOnCpu && pathtracer::MetalExposure::available(&why);
-    if (!options.traceOnCpu && !metal) std::fprintf(stderr, "Tracing on the processor instead: %s.\n", why.c_str());
-    const double shaders = msSince(preparing) - tables;
-    pathtracer::StudioSet set;
-    const std::shared_ptr<const pathtracer::World> first = set.arrange(items, meshes, scene.tableGrid);
-    if (metal) pathtracer::MetalExposure::prepare(*first);
-    std::printf("Prepared: meshes %.0f ms, tables %.0f ms, shaders %.0f ms\n", msSince(preparing) - tables - shaders, tables, shaders);
-
-    const Clock::time_point started = Clock::now();
-    const std::shared_ptr<const pathtracer::World> world = set.arrange(items, meshes, scene.tableGrid);
-    const pathtracer::View view = pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, width, height);
-    std::unique_ptr<pathtracer::Engine> exposure;
-    if (metal) exposure = std::make_unique<pathtracer::MetalExposure>(world, view, options.trace);
-    else exposure = std::make_unique<pathtracer::Exposure>(world, view, options.trace);
-    const double built = msSince(started);
-    const Clock::time_point sampling = Clock::now();
-    while (exposure->expose(16)) {}
-    double sampled = msSince(sampling);
-    Clock::time_point developing = Clock::now();
-    std::vector<unsigned char> print = exposure->print();
-    if (const std::string failure = exposure->failure(); !failure.empty()) {
-        std::fprintf(stderr, "Tracing on the processor instead: %s.\n", failure.c_str());
-        exposure = std::make_unique<pathtracer::Exposure>(world, view, options.trace);
-        while (exposure->expose(16)) {}
-        sampled = msSince(sampling), developing = Clock::now();
-        print = exposure->print();
-    }
-    double denoised = 0, developed = msSince(developing);
-    const double total = msSince(started);
-    if (const auto* onChip = dynamic_cast<const pathtracer::MetalExposure*>(exposure.get())) {
-        const pathtracer::MetalExposure::Times chip = onChip->times();
-        denoised = options.trace.raw ? 0 : chip.filter, developed -= denoised;
-        std::printf("On the chip: samples %.1f ms, filter %.1f ms, developing %.1f ms\n", chip.samples, chip.filter, chip.develop);
-    }
-    std::printf("Traced %dx%d, %.0f samples, %s: total %.0f ms (build %.1f, sample %.0f, denoise %.0f, develop %.0f)\n", width, height,
-                exposure->samplesPerPixel(), dynamic_cast<const pathtracer::MetalExposure*>(exposure.get()) ? "metal" : "cpu", total, built, sampled, denoised, developed);
-    if (exposure->lost()) std::fprintf(stderr, "%lld samples were not a number and were left out.\n", exposure->lost());
-    if (!options.traceLinear.empty() && !pathtracer::writePfm(options.traceLinear, exposure->picture())) {
-        std::fprintf(stderr, "Could not save %s\n", options.traceLinear.c_str());
-        return false;
-    }
-    if (!writePng(options.traced, width, height, print)) {
-        std::fprintf(stderr, "Could not save %s\n", options.traced.c_str());
-        return false;
-    }
-    std::printf("Saved %s\n", options.traced.c_str());
-    return true;
 }
 
 double g_scrolled = 0;
