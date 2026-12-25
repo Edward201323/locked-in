@@ -314,7 +314,7 @@ void StudioStyle::prepareMeshes(const Frame& frame) {
     for (size_t i = fineShadow_.size(); i < frame.meshes.size(); ++i) {
         const Mesh& shape = frame.meshes[i].shape;
         welded_.push_back(uploadMesh(makeWelded(shape)));
-        openness_.bake(welded_.back(), shape.low, shape.high);
+        openness_.bakeIntoAttribute(welded_.back(), shape.low, shape.high);
         fineShadow_.push_back(uploadMesh(makeShadowMesh(shape, 0.0025)));
         coarseShadow_.push_back(uploadMesh(makeShadowMesh(shape, 0.009)));
         screws_.push_back(uploadMesh(makeScrews(shape)));

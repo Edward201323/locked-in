@@ -52,8 +52,8 @@ void Renderer::render(int width, int height, double seconds, const Scene& scene,
 
 void Renderer::getReady(int width, int height, const Scene& scene, const std::vector<DrawItem>& items) {
     for (const StyleEntry& entry : allStyles()) {
-        std::string error;  // setStyle() will come across it again
-        if (entry.name == name_ || !prepare(entry.name, error)) continue;
+        std::string ignoredError;
+        if (entry.name == name_ || !prepare(entry.name, ignoredError)) continue;
         resetState();
         ready_.at(entry.name)->getReady({width, height, 0, 0, frames_, scene, items, meshes_, tracing_});
         resetState();

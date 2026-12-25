@@ -13,7 +13,8 @@ std::vector<StyleEntry>& registered() {
 
 RegisterStyle::RegisterStyle(const StyleEntry& entry) {
     std::vector<StyleEntry>& entries = registered();
-    const auto after = std::find_if(entries.begin(), entries.end(), [&](const StyleEntry& e) { return e.order > entry.order; });
+    const auto after = std::find_if(entries.begin(), entries.end(),
+                                    [&](const StyleEntry& other) { return other.order > entry.order; });
     entries.insert(after, entry);
 }
 
@@ -30,6 +31,9 @@ const StyleEntry* findStyle(const std::string& name) {
 
 std::string styleNames() {
     std::string names;
-    for (const StyleEntry& entry : registered()) names += (names.empty() ? "" : ", ") + std::string(entry.name);
+    for (const StyleEntry& entry : registered()) {
+        if (!names.empty()) names += ", ";
+        names += entry.name;
+    }
     return names;
 }
