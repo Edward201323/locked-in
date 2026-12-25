@@ -32,6 +32,21 @@ foreach(style IN LISTS SO101_STYLES)
   list(APPEND STYLE_SOURCES ${found})
 endforeach()
 
+# The path tracer. Like a style it draws the scene, but it needs neither a window nor OpenGL, so a test can link it as it
+# is: target_link_libraries(my_test PRIVATE pathtracer), and include "pathtracer/world.h" and its neighbours. It takes
+# its shapes, lamps and materials from the Studio style.
+file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp")
+set(SHARED_WITH_STUDIO
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/geometry.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/light_rig.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/materials.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/screws.cpp"
+)
+list(REMOVE_ITEM STYLE_SOURCES ${SHARED_WITH_STUDIO})
+add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO})
+target_include_directories(pathtracer PUBLIC src)
+target_compile_options(pathtracer PRIVATE -Wall -Wextra)
+
 add_executable(simulator
   src/main.cpp
   src/ik.cpp
@@ -54,7 +69,7 @@ add_executable(simulator
   ${STYLE_SOURCES}
 )
 set_source_files_properties(src/video.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-target_link_libraries(simulator PRIVATE glfw tinyxml2::tinyxml2 OpenGL::GL
+target_link_libraries(simulator PRIVATE pathtracer glfw tinyxml2::tinyxml2 OpenGL::GL
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
 target_compile_options(simulator PRIVATE -Wall -Wextra)
 target_compile_definitions(simulator PRIVATE

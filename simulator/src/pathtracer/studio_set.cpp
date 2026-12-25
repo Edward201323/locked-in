@@ -1,0 +1,97 @@
+#include "studio_set.h"
+
+#include <algorithm>
+#include <chrono>
+
+#include "../styles/studio/geometry.h"
+#include "../styles/studio/light_rig.h"
+#include "../styles/studio/materials.h"
+#include "../styles/studio/screws.h"
+#include "parallel.h"
+
+namespace pathtracer {
+
+namespace {
+
+std::shared_ptr<const Shape> shapeOf(const studio::MeshData& mesh) {
+    if (mesh.indices.empty()) return nullptr;
+    return std::make_shared<Shape>(mesh.vertices, mesh.floatsPerVertex, mesh.indices);
+}
+
+// Studio lets the main box light the scene from the middle 35% of its width and height, so that shadows have a shape, but shows
+// all of it in reflections. Here both are the same lamp: most of its power is in a round spot about as wide.
+void lightStudio(Room& room) {
+    const std::vector<studio::Softbox> boxes = studio::softboxes();
+    const double lamps[][2] = {{0.80, 0.20}, {0.35, 0.50}};  // how much of the power is in the spot, and how wide that is
+    for (size_t i = 0; i < boxes.size() && i < static_cast<size_t>(kMostBoxes); ++i) {
+        const double* lamp = lamps[std::min<size_t>(i, 1)];
+        room.boxes[room.boxCount++] = makeSoftbox(boxes[i].centre, boxes[i].across, boxes[i].up, boxes[i].radiance, lamp[0], lamp[1]);
+    }
+    const Vec3 horizon = studio::domeRadiance({1, 0, 0}), overhead = studio::domeRadiance({0, 0, 1});
+    room.domeColor = toFloat(horizon) / static_cast<float>(horizon.z);
+    room.domeLevel = static_cast<float>(horizon.z), room.domeRise = static_cast<float>(overhead.z - horizon.z);
+}
+
+}
+
+std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& items, const std::vector<SceneMesh>& meshes, bool tableGrid) {
+    const auto started = std::chrono::steady_clock::now();
+    std::vector<int> fresh;
+    bool newPlinth = false;
+    for (const DrawItem& item : items) {
+        if (item.role == Role::Platform) {
+            newPlinth = !plinth_;
+        } else if (item.role != Role::Ground && !prepared_.count(item.mesh)) {
+            prepared_[item.mesh] = {};
+            fresh.push_back(item.mesh);
+        }
+    }
+    if (!fresh.empty() || newPlinth) {
+        inParallel(static_cast<int>(fresh.size()), 0, [&](int i) {
+            const Mesh& mesh = meshes[fresh[i]].shape;
+            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(mesh)), shapeOf(studio::makeScrews(mesh)), studio::printDirection(mesh)};
+        });
+        for (const DrawItem& item : items) {
+            if (item.role == Role::Platform) plinth_ = shapeOf(studio::makePlinth(meshes[item.mesh].shape, 0.03));
+        }
+    }
+    preparedMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+
+    auto world = std::make_shared<World>();
+    Room& room = world->room;
+    lightStudio(room);
+    room.grid = tableGrid;
+    std::map<const Shape*, int> added;
+    auto place = [&](const std::shared_ptr<const Shape>& shape, const Mat4& where, const Look& look) {
+        const auto [known, isNew] = added.try_emplace(shape.get(), 0);
+        if (isNew) known->second = world->add(shape);
+        world->place(known->second, where, look);
+    };
+    for (const DrawItem& item : items) {
+        if (item.role == Role::Ground) continue;
+        if (item.role == Role::Platform) {
+            const Mesh& mesh = meshes[item.mesh].shape;
+            const Vec3 low = transformPoint(item.model, mesh.low), high = transformPoint(item.model, mesh.high);
+            room.hasPaper = true;
+            room.paperColor = vec3(0.385f, 0.385f, 0.394f);
+            room.tableCentre = toFloat((low + high) * 0.5).xy, room.tableHalf = toFloat((high - low) * 0.5).xy;
+            room.paperHeight = static_cast<float>(low.z), room.tableTop = static_cast<float>(high.z);
+            room.paperFlat = 0.9f, room.paperCurve = 2.8f, room.paperTop = 2.8f;
+            room.wallLamps = 0.95f;
+            place(plinth_, item.model, {vec3(0), vec3(0), 0.27f, 0, kTable});
+            continue;
+        }
+        const Prepared& mesh = prepared_.at(item.mesh);
+        const Material material = studio::photographed(item);
+        Look look{toFloat(material.color), vec3(0), static_cast<float>(material.roughness), static_cast<float>(material.metallic), kPlain};
+        if (item.role == Role::Printed) look.kind = kPrinted, look.printedAlong = toFloat(mesh.printedAlong);
+        if (item.role == Role::Servo) look.kind = kServo;
+        if (mesh.shape) place(mesh.shape, item.model, look);
+        look.kind = kScrew;
+        if (item.role == Role::Printed && mesh.screws) place(mesh.screws, item.model, look);
+    }
+    world->finish();
+    return world;
+}
+
+}

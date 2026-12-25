@@ -1,0 +1,736 @@
+// What the path tracer knows about light: surfaces, lamps, chance, and the walk of one path through the scene.
+//
+// This file is written in what C++ and Metal's shading language have in common, so that an engine on the graphics chip
+// runs the very same lines as the reference on the processor and cannot drift away from it. Whoever includes it brings a
+// `Tracer`, which finds what a ray hits; see tracePath() at the end. Three words stand for the memory something is in,
+// which only Metal wants to know: LOCAL for a function's own, SHARED for what all paths read, FIXED for constants.
+//
+// Lengths are metres, colours are linear, and light is measured as in Studio (light_rig.h): in the picture a surface of
+// colour c under light E looks c / pi * E bright.
+
+#pragma once
+
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+using namespace metal;
+#define LOCAL thread
+#define SHARED device
+#define FIXED constant
+#else
+#include <cmath>
+#include <cstdint>
+
+#include <simd/simd.h>
+#define LOCAL
+#define SHARED
+#define FIXED inline constexpr
+#endif
+
+namespace pathtracer {
+
+#ifndef __METAL_VERSION__
+using uint = uint32_t;
+using simd::float2;
+using simd::float3;
+using simd::float4;
+using simd::uint2;
+using simd::uint4;
+using simd::cross;
+using simd::dot;
+using simd::length;
+using simd::normalize;
+using std::abs;
+using std::atan2;
+using std::cos;
+using std::exp;
+using std::floor;
+using std::fmod;
+using std::isfinite;
+using std::log;
+using std::sin;
+using std::sqrt;
+
+inline float min(float a, float b) { return a < b ? a : b; }
+inline float max(float a, float b) { return a > b ? a : b; }
+inline float clamp(float x, float low, float high) { return min(max(x, low), high); }
+inline float saturate(float x) { return clamp(x, 0.0f, 1.0f); }
+inline float fract(float x) { return x - floor(x); }
+inline float round(float x) { return std::nearbyint(x); }
+inline float mix(float a, float b, float t) { return a + (b - a) * t; }
+inline float3 mix(float3 a, float3 b, float t) { return a + (b - a) * t; }
+inline float smoothstep(float low, float high, float x) {
+    const float t = saturate((x - low) / (high - low));
+    return t * t * (3.0f - 2.0f * t);
+}
+inline float2 floor(float2 v) { return simd::floor(v); }
+inline float3 fract(float3 v) { return v - simd::floor(v); }
+inline float2 fract(float2 v) { return v - simd::floor(v); }
+inline float2 abs(float2 v) { return simd::fabs(v); }
+inline float3 abs(float3 v) { return simd::fabs(v); }
+inline float2 max(float2 a, float2 b) { return simd::max(a, b); }
+inline float3 max(float3 a, float3 b) { return simd::max(a, b); }
+#endif
+
+inline float2 vec2(float x, float y) { float2 v; v.x = x, v.y = y; return v; }
+inline float3 vec3(float x, float y, float z) { float3 v; v.x = x, v.y = y, v.z = z; return v; }
+inline float3 vec3(float all) { return vec3(all, all, all); }
+
+FIXED float kPi = 3.14159265358979f;
+FIXED float kFar = 1e20f;
+
+inline float square(float x) { return x * x; }
+inline float brightest(float3 c) { return max(c.x, max(c.y, c.z)); }
+inline float luminance(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+
+// ---- What is in the scene ------------------------------------------------------------------------------------------
+
+struct Ray {
+    float3 origin, direction;
+};
+
+// How a thing is drawn. Everything but a Plain one has a pattern worked out from where on it one looks.
+enum LookKind { kPlain, kPrinted, kServo, kScrew, kTable };
+
+struct Look {
+    float3 color;
+    float3 printedAlong;  // the way a printed part stood in the printer, in its own frame
+    float roughness;
+    float metallic;
+    int kind;
+};
+
+// One corner of a shape's triangles, in the shape's own frame.
+struct Corner {
+    float3 position, normal;
+    float2 tag;  // on a screw's head: where, from -1 to 1
+};
+
+// Where a shape stands. The rows of the matrices; the fourth number of each is the shift.
+struct Placement {
+    float4 toWorld[3];
+    float4 toLocal[3];
+    Look look;
+};
+
+inline float3 turned(SHARED const float4* rows, float3 v) {
+    return vec3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v));
+}
+inline float3 moved(SHARED const float4* rows, float3 p) {
+    return turned(rows, p) + vec3(rows[0].w, rows[1].w, rows[2].w);
+}
+// A normal goes the other way through the transposed matrix, so `rows` are those of the inverse.
+inline float3 normalTurned(SHARED const float4* rows, float3 n) {
+    return normalize(rows[0].xyz * n.x + rows[1].xyz * n.y + rows[2].xyz * n.z);
+}
+
+// A softbox: a sheet of cloth with a lamp behind it, so it is brightest in the middle. `lamp` of its power comes from a
+// round spot that fades out over `spread` of its half width and height, the rest evenly from all of it. It shines
+// to its front only, the camera does not see it, and nothing bumps into it.
+struct Softbox {
+    float3 centre, across, up;  // across and up reach from the middle to the edges
+    float3 front;               // unit length, towards the scene
+    float3 radiance;            // the average over the box
+    float lamp, spread;
+};
+
+FIXED int kMostBoxes = 4;
+
+// Everything that is not made of triangles: the lamps, the light of the room, and the paper.
+struct Room {
+    Softbox boxes[kMostBoxes];
+    int boxCount;
+    // The room itself, in every direction in which there is nothing else.
+    float3 domeColor;
+    float domeLevel, domeRise;  // how bright at the horizon, and how much more overhead
+    // The paper: flat around the table, then a wide curve up into a wall, the same all the way round. Light passes over its
+    // top edge, but to the camera it goes on for ever.
+    int hasPaper;
+    float3 paperColor;
+    float2 tableCentre, tableHalf;
+    float paperHeight, tableTop, paperFlat, paperCurve, paperTop;
+    float wallLamps;  // the light on the wall by lamps of its own, or it would go dark towards the top
+    int grid;         // lines every 10 cm on the table
+};
+
+// ---- Chance --------------------------------------------------------------------------------------------------------
+
+// Random numbers that follow from the pixel, the number of the sample and the seed alone, in whatever order paths are
+// traced and on whatever machine (Jarzynski and Olano, "Hash Functions for GPU Rendering").
+struct Random {
+    uint4 key;
+    float4 pool;
+    int used;
+};
+
+inline uint4 scrambled(uint4 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.w, v.y += v.z * v.x, v.z += v.x * v.y, v.w += v.y * v.z;
+    v ^= v >> 16u;
+    v.x += v.y * v.w, v.y += v.z * v.x, v.z += v.x * v.y, v.w += v.y * v.z;
+    return v;
+}
+
+inline Random randomFor(uint x, uint y, uint sample, uint seed) {
+    Random random;
+    random.key.x = x, random.key.y = y, random.key.z = sample, random.key.w = seed * 2654435769u;
+    random.used = 4;
+    return random;
+}
+
+// From 0 up to but not including 1.
+inline float next(LOCAL Random& random) {
+    if (random.used == 4) {
+        const uint4 v = scrambled(random.key) >> 8u;
+        random.pool.x = float(v.x), random.pool.y = float(v.y), random.pool.z = float(v.z), random.pool.w = float(v.w);
+        random.key.w += 1u;
+        random.used = 0;
+    }
+    return random.pool[random.used++] * 5.9604644775390625e-8f;
+}
+
+// ---- Directions ----------------------------------------------------------------------------------------------------
+
+// Two directions square to a normal and to each other (Duff et al., "Building an Orthonormal Basis, Revisited").
+inline void frameAround(float3 n, LOCAL float3& side, LOCAL float3& over) {
+    const float sign = n.z >= 0.0f ? 1.0f : -1.0f;
+    const float a = -1.0f / (sign + n.z), b = n.x * n.y * a;
+    side = vec3(1.0f + sign * n.x * n.x * a, sign * b, -sign * n.x);
+    over = vec3(b, sign + n.y * n.y * a, -n.y);
+}
+
+inline float3 cosineDirection(float u, float v) {
+    const float r = sqrt(u), turn = 2.0f * kPi * v;
+    return vec3(r * cos(turn), r * sin(turn), sqrt(max(1.0f - u, 0.0f)));
+}
+
+// ---- How surfaces send light back ----------------------------------------------------------------------------------
+
+// A coat with a rough finish over a matte ground, or bare metal, which has no ground. The finish is GGX with the
+// height-correlated Smith term. Light that hits it more than once is not lost: what the finish does not send back at the first
+// go is either spread evenly (Kulla and Conty) or reaches the ground, so that a white thing in a white room disappears.
+//
+// For that it takes how much light the finish sends back in all, by the angle and the roughness. The table has pairs:
+// that for a perfect mirror is x + y, and for one that sends back f straight on it is f * x + y.
+FIXED int kGlossAngles = 64, kGlossRoughnesses = 32;  // after them come the averages over all angles, one for each roughness
+
+struct Surface {
+    float3 position;
+    float3 start;   // where rays that leave it begin: clear of the triangle, on the round surface it stands for
+    float3 facet;   // the triangle's own normal, towards the viewer
+    float3 normal;  // the one light goes by
+    float3 matte, mirror, glow;
+    float roughness;
+    float coat;  // 0: only the matte ground, as paper
+};
+
+inline float2 glossAverage(SHARED const float2* gloss, float roughness) {
+    const float r = saturate(roughness) * float(kGlossRoughnesses - 1);
+    const int row = int(min(r, float(kGlossRoughnesses - 2)));
+    SHARED const float2* averages = gloss + kGlossRoughnesses * kGlossAngles;
+    return averages[row] + (averages[row + 1] - averages[row]) * (r - float(row));
+}
+
+inline float2 glossAt(SHARED const float2* gloss, float cosine, float roughness) {
+    const float r = saturate(roughness) * float(kGlossRoughnesses - 1), a = sqrt(saturate(cosine)) * float(kGlossAngles - 1);
+    const int row = int(min(r, float(kGlossRoughnesses - 2))), column = int(min(a, float(kGlossAngles - 2)));
+    SHARED const float2* at = gloss + row * kGlossAngles + column;
+    const float2 here = at[0] + (at[1] - at[0]) * (a - float(column));
+    const float2 above = at[kGlossAngles] + (at[kGlossAngles + 1] - at[kGlossAngles]) * (a - float(column));
+    return here + (above - here) * (r - float(row));
+}
+
+inline float alphaOf(float roughness) { return max(roughness * roughness, 0.001f); }
+
+inline float ggx(float nh, float alpha2) {
+    const float d = (nh * alpha2 - nh) * nh + 1.0f;
+    return alpha2 / (kPi * d * d);
+}
+// The part of the microfacets one sees from an angle, and the same for two angles, over 4 * nl * nv.
+inline float smithOne(float nv, float alpha2) { return 2.0f * nv / (nv + sqrt(alpha2 + (1.0f - alpha2) * nv * nv)); }
+inline float smithBoth(float nl, float nv, float alpha2) {
+    return 0.5f / (nv * sqrt(alpha2 + (1.0f - alpha2) * nl * nl) + nl * sqrt(alpha2 + (1.0f - alpha2) * nv * nv));
+}
+
+// A microfacet's normal out of those that can be seen from `v`, in the frame where the normal is z (Heitz 2018).
+inline float3 visibleFacet(float3 v, float alpha, float u1, float u2) {
+    const float3 stretched = normalize(vec3(alpha * v.x, alpha * v.y, v.z));
+    const float flat = stretched.x * stretched.x + stretched.y * stretched.y;
+    const float3 side = flat > 1e-12f ? vec3(-stretched.y, stretched.x, 0.0f) / sqrt(flat) : vec3(1.0f, 0.0f, 0.0f);
+    const float3 over = cross(stretched, side);
+    const float r = sqrt(u1), turn = 2.0f * kPi * u2, s = 0.5f * (1.0f + stretched.z);
+    const float x = r * cos(turn), y = (1.0f - s) * sqrt(max(1.0f - x * x, 0.0f)) + s * r * sin(turn);
+    const float3 h = side * x + over * y + stretched * sqrt(max(1.0f - x * x - y * y, 0.0f));
+    return normalize(vec3(alpha * h.x, alpha * h.y, max(h.z, 1e-6f)));
+}
+
+// All of a surface's reflection that depends on the viewer alone, worked out once for each point.
+struct Reflection {
+    float3 normal, side, over, toEye;
+    float3 mirror;
+    float3 again;     // what the finish sends back after more than one hit, evenly in all directions
+    float3 ground;    // what the matte ground sends back, before the way out through the coat
+    float3 lostAgain; // the average colour of light hit more than once
+    float roughness, alpha, nv, coat;
+    float pickMirror; // how often a path follows the mirror rather than the matte ground
+};
+
+// How a surface at `surface` looks from `toEye`.
+inline Reflection reflectionOf(LOCAL const Surface& surface, float3 toEye, SHARED const float2* gloss) {
+    Reflection r;
+    r.normal = surface.normal, r.toEye = toEye, r.mirror = surface.mirror, r.coat = surface.coat;
+    frameAround(r.normal, r.side, r.over);
+    r.roughness = surface.roughness, r.alpha = alphaOf(surface.roughness);
+    r.nv = max(dot(r.normal, toEye), 1e-4f);
+    r.again = r.lostAgain = vec3(0.0f);
+    r.ground = surface.matte / kPi;
+    r.pickMirror = 0.0f;
+    if (r.coat == 0.0f) return r;
+    const float2 here = glossAt(gloss, r.nv, r.roughness), all = glossAverage(gloss, r.roughness);
+    const float once = here.x + here.y, onceAll = all.x + all.y;
+    const float3 average = r.mirror * (20.0f / 21.0f) + 1.0f / 21.0f;
+    r.lostAgain = average * average * onceAll / (vec3(1.0f) - average * (1.0f - onceAll));
+    r.again = r.lostAgain * (1.0f - once) / (kPi * max(1.0f - onceAll, 1e-6f));
+    const float3 sent = r.mirror * here.x + here.y, sentInAll = sent + r.lostAgain * (1.0f - once);
+    const float3 sentAverage = r.mirror * all.x + all.y + r.lostAgain * (1.0f - onceAll);
+    r.ground = surface.matte / kPi * (vec3(1.0f) - sentInAll) / max(vec3(1.0f) - sentAverage, vec3(1e-6f));
+    const float byMirror = luminance(sent), evenly = luminance(r.lostAgain) * (1.0f - once) + luminance(surface.matte * (vec3(1.0f) - sentInAll));
+    r.pickMirror = clamp(byMirror / max(byMirror + evenly, 1e-6f), 0.05f, 0.95f);
+    return r;
+}
+
+// The part of the light from `toLight` that goes to the viewer, times the cosine, and how likely directionFrom() is to pick
+// that direction, for each unit of solid angle.
+inline float3 sentBack(LOCAL const Reflection& r, float3 toLight, SHARED const float2* gloss, LOCAL float& chance) {
+    const float nl = dot(r.normal, toLight);
+    chance = 0.0f;
+    if (nl <= 0.0f) return vec3(0.0f);
+    chance = (1.0f - r.pickMirror) * nl / kPi;
+    if (r.coat == 0.0f) return r.ground * nl;
+    const float3 halfway = normalize(toLight + r.toEye);
+    const float nh = saturate(dot(r.normal, halfway)), vh = saturate(dot(r.toEye, halfway)), alpha2 = r.alpha * r.alpha;
+    const float facets = ggx(nh, alpha2), away = 1.0f - vh, away2 = away * away;
+    const float3 fresnel = r.mirror + (vec3(1.0f) - r.mirror) * (away2 * away2 * away);
+    chance += r.pickMirror * facets * smithOne(r.nv, alpha2) / (4.0f * r.nv);
+    const float2 there = glossAt(gloss, nl, r.roughness);
+    const float once = there.x + there.y;
+    const float3 through = vec3(1.0f) - (r.mirror * there.x + there.y + r.lostAgain * (1.0f - once));
+    return (fresnel * (facets * smithBoth(nl, r.nv, alpha2)) + r.again * (1.0f - once) + r.ground * through) * nl;
+}
+
+inline float3 directionFrom(LOCAL const Reflection& r, LOCAL Random& random) {
+    const float pick = next(random), u = next(random), v = next(random);
+    float3 local;
+    if (pick < r.pickMirror) {
+        const float3 eye = vec3(dot(r.toEye, r.side), dot(r.toEye, r.over), r.nv);
+        const float3 h = visibleFacet(normalize(eye), r.alpha, u, v);
+        local = h * (2.0f * dot(eye, h)) - eye;
+    } else {
+        local = cosineDirection(u, v);
+    }
+    return normalize(r.side * local.x + r.over * local.y + r.normal * local.z);
+}
+
+// ---- Lamps ---------------------------------------------------------------------------------------------------------
+
+// How likely a point of the box is picked, u and v going from -1 to 1. The light goes by the same numbers, so that every
+// point of the box brings about the same.
+inline float softboxDensity(LOCAL const Softbox& box, float u, float v) {
+    const float spot = exp(-0.5f * (u * u + v * v) / square(box.spread)) / (2.0f * kPi * square(box.spread));
+    return (1.0f - box.lamp) * 0.25f + box.lamp * spot;
+}
+
+struct LampLight {
+    float3 radiance;
+    float3 toward;
+    float distance;
+    float chance;  // for each unit of solid angle, as seen from the point it lights; 0: nothing comes from there
+};
+
+inline LampLight softboxSample(LOCAL const Softbox& box, float3 from, LOCAL Random& random) {
+    const float pick = next(random), a = next(random), b = next(random);
+    float u, v;
+    if (pick < box.lamp) {
+        const float r = box.spread * sqrt(-2.0f * log(max(1.0f - a, 1e-12f)));
+        u = r * cos(2.0f * kPi * b), v = r * sin(2.0f * kPi * b);
+    } else {
+        u = 2.0f * a - 1.0f, v = 2.0f * b - 1.0f;
+    }
+    LampLight light;
+    light.chance = 0.0f, light.radiance = vec3(0.0f), light.distance = 0.0f, light.toward = box.front;
+    if (max(abs(u), abs(v)) > 1.0f) return light;
+    const float3 to = box.centre + box.across * u + box.up * v - from;
+    const float distance2 = dot(to, to);
+    light.distance = sqrt(distance2);
+    light.toward = to / light.distance;
+    const float facing = -dot(light.toward, box.front);
+    if (facing <= 0.0f) return light;
+    const float density = softboxDensity(box, u, v);
+    light.radiance = box.radiance * (4.0f * density);
+    light.chance = density / (length(box.across) * length(box.up)) * distance2 / facing;
+    return light;
+}
+
+// The box as a ray runs into it.
+inline LampLight softboxSeen(LOCAL const Softbox& box, Ray ray) {
+    LampLight light;
+    light.chance = 0.0f, light.radiance = vec3(0.0f), light.distance = kFar, light.toward = ray.direction;
+    const float facing = -dot(ray.direction, box.front);
+    if (facing <= 1e-6f) return light;
+    const float away = dot(ray.origin - box.centre, box.front) / facing;
+    if (away <= 0.0f) return light;
+    const float3 at = ray.origin + ray.direction * away - box.centre;
+    const float u = dot(at, box.across) / dot(box.across, box.across), v = dot(at, box.up) / dot(box.up, box.up);
+    if (max(abs(u), abs(v)) > 1.0f) return light;
+    const float density = softboxDensity(box, u, v);
+    light.radiance = box.radiance * (4.0f * density);
+    light.distance = away;
+    light.chance = density / (length(box.across) * length(box.up)) * away * away / facing;
+    return light;
+}
+
+inline float3 domeSeen(LOCAL const Room& room, float3 direction) {
+    return room.domeColor * (room.domeLevel + room.domeRise * max(direction.z, 0.0f));
+}
+
+// Two ways of finding the same light share it out by how likely each was to find it.
+inline float shareOf(float own, float other) {
+    const float a = own * own, b = other * other;
+    return a > 0.0f ? a / (a + b) : 0.0f;
+}
+
+// ---- The paper -----------------------------------------------------------------------------------------------------
+
+// How far a point is outside the bowl the paper makes, negative inside, and which way that is. `p` is from the middle of
+// the paper's flat part.
+inline float outsidePaper(LOCAL const Room& room, float3 p, LOCAL float3& outward) {
+    const float across = length(p.xy);
+    const float2 out = across > 1e-6f ? p.xy / across : vec2(1.0f, 0.0f);
+    const float intoCurve = across - room.paperFlat, under = room.paperCurve - p.z;
+    if (intoCurve > 0.0f && under > 0.0f) {
+        const float reach = sqrt(intoCurve * intoCurve + under * under);
+        outward = vec3(out.x * intoCurve, out.y * intoCurve, -under) / max(reach, 1e-6f);
+        return reach - room.paperCurve;
+    }
+    const float wall = across - room.paperFlat - room.paperCurve;
+    if (wall > -p.z) {
+        outward = vec3(out.x, out.y, 0.0f);
+        return wall;
+    }
+    outward = vec3(0.0f, 0.0f, -1.0f);
+    return -p.z;
+}
+
+// Where a ray from inside the bowl reaches it, or kFar. The bowl is convex, so stepping back from outside by the slope of
+// the distance never steps past the surface, and is there after a few steps.
+inline float paperAlong(LOCAL const Room& room, Ray ray) {
+    const float3 from = ray.origin - vec3(room.tableCentre.x, room.tableCentre.y, room.paperHeight);
+    const float radius = room.paperFlat + room.paperCurve;
+    if (dot(from.xy, from.xy) > radius * radius || from.z < 0.0f) return kFar;
+    float t = ray.direction.z < 0.0f ? -from.z / ray.direction.z : kFar;
+    const float a = dot(ray.direction.xy, ray.direction.xy);
+    if (a > 1e-12f) {
+        const float b = dot(from.xy, ray.direction.xy), c = dot(from.xy, from.xy) - radius * radius;
+        t = min(t, (sqrt(max(b * b - a * c, 0.0f)) - b) / a);
+    }
+    if (t >= kFar) return kFar;
+    for (int i = 0; i < 12; ++i) {
+        float3 outward;
+        const float outside = outsidePaper(room, from + ray.direction * t, outward), slope = dot(outward, ray.direction);
+        if (outside < 1e-6f || slope < 1e-6f) break;
+        t -= outside / slope;
+    }
+    return max(t, 0.0f);
+}
+
+inline Surface paperAt(LOCAL const Room& room, float3 position) {
+    const float3 p = position - vec3(room.tableCentre.x, room.tableCentre.y, room.paperHeight);
+    float3 outward;
+    outsidePaper(room, p, outward);
+    // How far one would have to walk on the paper from its middle.
+    const float across = length(p.xy);
+    const float angle = atan2(max(across - room.paperFlat, 0.0f), max(room.paperCurve - p.z, 1e-6f));
+    const float along = min(across, room.paperFlat) + (across > room.paperFlat ? room.paperCurve * angle : 0.0f) + max(p.z - room.paperCurve, 0.0f);
+    Surface surface;
+    surface.position = position;
+    surface.facet = surface.normal = -outward;
+    surface.start = position + surface.facet * 1e-5f;
+    surface.matte = room.paperColor;
+    surface.mirror = vec3(0.0f);
+    surface.glow = room.paperColor / kPi * vec3(0.98f, 0.99f, 1.02f) * (room.wallLamps * smoothstep(0.35f, 3.2f, along));
+    surface.roughness = 1.0f, surface.coat = 0.0f;
+    return surface;
+}
+
+// ---- What things look like up close --------------------------------------------------------------------------------
+// The patterns are those of Studio's shaders.h, which says more about each. Studio has to fade them out where they get
+// smaller than a pixel; here many samples share a pixel, and their average does that by itself.
+
+inline float noise1(float n) { return fract(sin(n * 12.9898f) * 43758.5453f); }
+
+inline float smoothNoise(float x) {
+    const float whole = floor(x), part = x - whole;
+    return mix(noise1(whole), noise1(whole + 1.0f), part * part * (3.0f - 2.0f * part)) * 2.0f - 1.0f;
+}
+
+inline float noise2(float2 p) {
+    float3 q = fract(vec3(p.x, p.y, p.x) * 0.1031f);
+    q += dot(q, q.yzx + 33.33f);
+    return fract((q.x + q.y) * q.z);
+}
+
+inline float blots(float2 at, float size) {
+    const float2 p = at / size, whole = floor(p);
+    float2 part = p - whole;
+    part = part * part * (3.0f - 2.0f * part);
+    return mix(mix(noise2(whole), noise2(whole + vec2(1.0f, 0.0f)), part.x),
+               mix(noise2(whole + vec2(0.0f, 1.0f)), noise2(whole + vec2(1.0f, 1.0f)), part.x), part.y) * 2.0f - 1.0f;
+}
+
+inline float outsideTable(LOCAL const Room& room, float2 fromCentre) {
+    const float kCorner = 0.03f;
+    const float2 q = abs(fromCentre) - room.tableHalf + kCorner;
+    return length(max(q, vec2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - kCorner;
+}
+
+// The table's top: a sheet of dark grey linoleum. `shiny` is how strong its reflection is, against the average.
+inline float3 linoleum(LOCAL const Room& room, float2 at, LOCAL float& shiny) {
+    const float mottled = 0.045f * blots(at, 0.0009f) + 0.035f * blots(at + 0.3f, 0.0027f) + 0.02f * blots(at + 0.7f, 0.06f);
+    float3 matte = vec3(0.115f, 0.118f, 0.122f) * (1.0f + mottled);
+    shiny = 1.0f + 0.16f * blots(at + 1.7f, 0.038f) + 0.10f * blots(vec2(0.8f * at.x + 0.6f * at.y, -0.6f * at.x + 0.8f * at.y), 0.011f);
+    const float2 cell = floor(at / 0.012f), inCell = at / 0.012f - cell;
+    const float chance = noise2(cell);
+    if (chance > 0.62f) {
+        const float2 speck = vec2(0.15f + 0.7f * noise2(cell + 17.0f), 0.15f + 0.7f * noise2(cell + 31.0f));
+        const float size = mix(0.00012f, 0.00030f, fract(chance * 37.0f)), away = length(inCell - speck) * 0.012f;
+        matte += 0.30f * (1.0f - smoothstep(0.6f * size, 1.2f * size, away));
+    }
+    if (room.grid) {
+        const float2 lines = abs(fract(at / 0.1f - 0.5f) - 0.5f) * 0.1f;
+        if (min(lines.x, lines.y) < 0.00035f && -outsideTable(room, at - room.tableCentre) > 0.012f) {
+            matte = mix(matte, vec3(0.46f, 0.47f, 0.47f), 0.42f * (0.9f + 0.1f * blots(at + 2.3f, 0.004f)));
+        }
+    }
+    return matte;
+}
+
+// The table's edge: birch plywood, every second layer turned.
+inline float3 plywood(LOCAL const Room& room, float3 position, float3 normal) {
+    const float along = position.x + position.y;
+    const float height = position.z - room.paperHeight + 0.00012f * blots(vec2(along, position.z * 0.5f), 0.02f);
+    const float layer = height / 0.00139f, joint = round(layer), away = layer - joint, which = away > 0.0f ? joint : joint - 1.0f;
+    const float alongX = square(normal.y) / max(dot(normal.xy, normal.xy), 1e-6f);
+    const float ends = which - 2.0f * floor(which / 2.0f) < 0.5f ? alongX : 1.0f - alongX;
+    const float grain = mix(blots(vec2(along * 0.08f, position.z), 0.0003f), blots(vec2(along, position.z), 0.00035f), ends);
+    const float3 own = mix(vec3(0.620f, 0.480f, 0.325f), vec3(0.450f, 0.325f, 0.205f), ends) *
+                       (1.0f + 0.10f * grain + 0.14f * (noise2(vec2(which, 3.0f)) - 0.5f) + 0.08f * blots(vec2(along, 20.0f * position.z), 0.045f));
+    return abs(away) < 0.075f ? own * 0.55f : own;
+}
+
+// What a ray found on a shape, as a Tracer hands it over. `local` is in the shape's own frame. The normal light goes by is made
+// in foundOn() and nowhere else, so that is the place to round an edge; surfaceOf() only adds the pattern of the material.
+struct Found {
+    float away;
+    int thing;  // which of the things in the scene
+    float3 position, rounded, facet, normal;  // facet and normal point out of the shape; for rounded see roundedPoint()
+    float3 local, localFacet;
+    float2 tag;
+};
+
+// Where rays should leave a flat triangle that stands for a piece of a round surface: on the round surface, or its neighbours
+// would throw shadows with corners on it (Hanika, "Hacking the Shadow Terminator"). u and v belong to b and c.
+inline float3 roundedPoint(float3 p, float3 a, float3 b, float3 c, float3 na, float3 nb, float3 nc, float u, float v) {
+    const float3 fromA = p - a, fromB = p - b, fromC = p - c;
+    return p - (na * (min(dot(fromA, na), 0.0f) * (1.0f - u - v)) + nb * (min(dot(fromB, nb), 0.0f) * u) + nc * (min(dot(fromC, nc), 0.0f) * v));
+}
+
+// So far from a surface that a ray leaving it does not hit it again.
+inline float clearance(float3 p) { return 4e-6f * (1.0f + brightest(abs(p))); }
+
+// Fills in what there is to know about a point on a triangle. u and v are how much of b and c there is in it. The normals say
+// which side is out, whichever way around the corners go.
+inline void foundOn(SHARED const Corner& a, SHARED const Corner& b, SHARED const Corner& c, float u, float v, SHARED const Placement& placement,
+                    LOCAL Found& found) {
+    const float w = 1.0f - u - v;
+    found.local = a.position * w + b.position * u + c.position * v;
+    found.tag = a.tag * w + b.tag * u + c.tag * v;
+    const float3 normal = a.normal * w + b.normal * u + c.normal * v, across = cross(b.position - a.position, c.position - a.position);
+    found.localFacet = normalize(dot(across, normal) < 0.0f ? -across : across);
+    found.position = moved(placement.toWorld, found.local);
+    found.rounded = moved(placement.toWorld, roundedPoint(found.local, a.position, b.position, c.position, a.normal, b.normal, c.normal, u, v));
+    found.facet = normalTurned(placement.toLocal, found.localFacet);
+    found.normal = dot(normal, normal) > 0.0f ? normalTurned(placement.toLocal, normal) : found.facet;
+}
+
+inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& placement, LOCAL const Room& room, float3 toEye) {
+    SHARED const Look& look = placement.look;
+    Surface s;
+    s.position = found.position, s.facet = found.facet, s.normal = found.normal;
+    s.glow = vec3(0.0f), s.coat = 1.0f;
+    s.matte = look.color * (1.0f - look.metallic);
+    s.mirror = mix(vec3(0.04f), look.color, look.metallic);
+    s.roughness = clamp(look.roughness, 0.03f, 1.0f);
+    const bool behind = dot(s.facet, toEye) < 0.0f;
+    if (behind) s.facet = -s.facet, s.normal = -s.normal;
+    if (look.kind == kPrinted) {
+        // The printer's traces: rows of plastic, one for each layer on the sides and one for each stroke of the nozzle on
+        // flat tops. Each is a little rounded, and no two came out quite the same.
+        const bool flatTop = abs(dot(found.localFacet, look.printedAlong)) > 0.95f;
+        const float3 p = look.printedAlong;
+        const float3 along = flatTop ? normalize(vec3(p.y + p.z, p.z + p.x, p.x + p.y)) : p;
+        const float rows = dot(found.local, along) / (flatTop ? 0.00042f : 0.0002f);
+        const float shade = smoothNoise(rows) + smoothNoise(rows / 5.0f + 7.0f) + smoothNoise(rows / 23.0f + 14.0f);
+        float3 across = turned(placement.toWorld, along);
+        across -= s.normal * dot(across, s.normal);
+        s.normal = normalize(s.normal + across * (0.16f * sin(2.0f * kPi * fract(rows)) + 0.03f * shade));
+        s.matte *= 1.0f + 0.008f * shade;
+        s.roughness = clamp(s.roughness + (flatTop ? -0.08f : 0.06f * shade), 0.3f, 0.7f);
+    } else if (look.kind == kServo) {
+        // The servo's model is one piece, but its horns, their middle screws and the pins of its plugs are metal. The rest is
+        // a black case in three pieces with a groove between them, and on top a dark label with a red edge.
+        const float3 p = found.local * 1000.0f;
+        const bool horn = length(p.xy - vec2(12.4f, 0.0f)) < 10.15f && abs(p.z) > 15.95f, pin = abs(p.x + 1.6f) < 1.1f && p.z < -15.95f;
+        s.mirror = vec3(0.028f);
+        if (horn || pin) {
+            s.matte = vec3(0.0f), s.mirror = vec3(0.62f, 0.61f, 0.59f), s.roughness = 0.34f;
+        } else {
+            const float groove = min(abs(p.z - 10.6f), abs(p.z + 10.2f));
+            if (abs(p.z) < 14.0f) s.matte *= 1.0f - 0.85f * (1.0f - smoothstep(0.12f, 0.22f, groove));
+            const float inside = min(11.2f - abs(p.x + 9.6f), 6.2f - abs(p.y));
+            if (p.z > 16.9f && inside > 0.0f) {
+                s.roughness = 0.30f;
+                if (inside < 0.7f) s.matte = vec3(0.42f, 0.018f, 0.016f);
+            }
+        }
+    } else if (look.kind == kScrew) {
+        const float2 arms = abs(found.tag);
+        const bool slot = max(min(arms.x, arms.y) - 0.15f, max(arms.x, arms.y) - 0.62f) < 0.0f;
+        s.matte = vec3(0.0f), s.mirror = vec3(0.90f, 0.88f, 0.85f) * (slot ? 0.1f : 1.0f), s.roughness = 0.42f;
+    } else if (look.kind == kTable) {
+        s.roughness = 0.27f;
+        float shiny = 0.5f;
+        s.matte = room.tableTop - s.position.z < 0.0021f ? linoleum(room, s.position.xy, shiny) : plywood(room, s.position, s.normal);
+        s.mirror = vec3(0.04f * shiny);
+    }
+    // Round shapes are made of flat triangles, so near its outline the normal of the round one can point away from the viewer.
+    const float seen = dot(s.normal, toEye);
+    if (seen < 0.01f) s.normal = normalize(s.normal + toEye * (0.01f - seen));
+    s.start = (behind ? found.position : found.rounded) + s.facet * clearance(found.position);
+    return s;
+}
+
+// ---- The camera ----------------------------------------------------------------------------------------------------
+
+struct View {
+    float3 eye, forward;
+    float3 right, up;  // to the edges of the picture, one metre ahead
+    int width, height;
+    float lens, focus;  // the radius of the opening, and how far ahead everything is sharp; with an opening of 0 all is
+};
+
+// Through pixel (x, y), counted from the top left. A pixel collects light like a tent, from up to one pixel around its middle.
+inline Ray cameraRay(LOCAL const View& view, uint x, uint y, LOCAL Random& random) {
+    const float a = next(random), b = next(random);
+    const float dx = a < 0.5f ? sqrt(2.0f * a) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * a);
+    const float dy = b < 0.5f ? sqrt(2.0f * b) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * b);
+    const float px = (float(x) + 0.5f + dx) / float(view.width) * 2.0f - 1.0f, py = 1.0f - (float(y) + 0.5f + dy) / float(view.height) * 2.0f;
+    Ray ray;
+    ray.origin = view.eye;
+    ray.direction = view.forward + view.right * px + view.up * py;
+    if (view.lens > 0.0f) {
+        const float r = view.lens * sqrt(next(random)), turn = 2.0f * kPi * next(random);
+        const float3 on = (normalize(view.right) * cos(turn) + normalize(view.up) * sin(turn)) * r;
+        ray.origin += on;
+        ray.direction = ray.direction * view.focus - on;
+    }
+    ray.direction = normalize(ray.direction);
+    return ray;
+}
+
+// ---- One path ------------------------------------------------------------------------------------------------------
+
+FIXED int kNothing = -1, kPaper = -2;
+
+struct Seen {
+    float3 light;
+    // Of the first surface on the way, for a denoiser: how much light it sends back, its normal, how far away it is, and which
+    // thing it belongs to, or one of the two above.
+    float3 color, normal;
+    float away;
+    int thing;
+};
+
+// Follows light backwards from the camera, from surface to surface, and adds up what the lamps send along that way. At each
+// surface it asks the lamps straight on, and also goes where the surface would reflect; a lamp found both ways counts once.
+//
+// Tracer has   bool nearest(Ray, LOCAL Found&, SHARED const Placement* LOCAL&) const
+// and          bool blocked(Ray, float distance) const,   and is all this needs to know about triangles.
+template <class Tracer>
+inline Seen tracePath(LOCAL const Tracer& tracer, LOCAL const Room& room, SHARED const float2* gloss, Ray ray, LOCAL Random& random, int mostBounces) {
+    Seen seen;
+    seen.light = seen.color = seen.normal = vec3(0.0f), seen.away = kFar, seen.thing = kNothing;
+    float3 carried = vec3(1.0f);
+    float chance = 0.0f;  // how likely the last surface was to send the path this way
+    for (int bounce = 0;; ++bounce) {
+        Found found;
+        SHARED const Placement* placement = nullptr;
+        const bool onThing = tracer.nearest(ray, found, placement);
+        float away = onThing ? found.away : kFar;
+        if (bounce > 0) {
+            for (int i = 0; i < room.boxCount; ++i) {
+                const Softbox box = room.boxes[i];
+                const LampLight lamp = softboxSeen(box, ray);
+                if (lamp.chance > 0.0f && lamp.distance < away) seen.light += carried * lamp.radiance * shareOf(chance, lamp.chance);
+            }
+        }
+        const float3 toEye = -ray.direction;
+        Surface surface;
+        if (onThing) {
+            surface = surfaceOf(found, *placement, room, toEye);
+        } else {
+            if (room.hasPaper) away = paperAlong(room, ray);
+            const float3 at = ray.origin + ray.direction * min(away, 1e6f);
+            if (away >= kFar || (bounce > 0 && at.z - room.paperHeight > room.paperTop)) {
+                seen.light += carried * domeSeen(room, ray.direction);
+                if (bounce == 0) seen.color = vec3(1.0f);
+                break;
+            }
+            surface = paperAt(room, at);
+        }
+        if (bounce == 0) {
+            seen.color = surface.matte + surface.mirror, seen.normal = surface.normal, seen.away = away;
+            seen.thing = onThing ? found.thing : kPaper;
+        }
+        seen.light += carried * surface.glow;
+        if (bounce >= mostBounces) break;
+
+        const Reflection reflection = reflectionOf(surface, toEye, gloss);
+        for (int i = 0; i < room.boxCount; ++i) {
+            const Softbox box = room.boxes[i];
+            const LampLight lamp = softboxSample(box, surface.start, random);
+            if (lamp.chance <= 0.0f || dot(lamp.toward, surface.facet) <= 0.0f) continue;
+            float other;
+            const float3 back = sentBack(reflection, lamp.toward, gloss, other);
+            if (brightest(back) <= 0.0f) continue;
+            Ray shadow;
+            shadow.origin = surface.start, shadow.direction = lamp.toward;
+            if (tracer.blocked(shadow, lamp.distance * 0.9999f)) continue;
+            seen.light += carried * back * lamp.radiance * (shareOf(lamp.chance, other) / lamp.chance);
+        }
+
+        ray.origin = surface.start;
+        ray.direction = directionFrom(reflection, random);
+        if (dot(ray.direction, surface.facet) <= 0.0f) break;
+        const float3 back = sentBack(reflection, ray.direction, gloss, chance);
+        if (chance <= 0.0f) break;
+        carried *= back / chance;
+        // A path that carries little is not worth its time. It ends by chance, and those that go on carry more for it.
+        if (bounce >= 3) {
+            const float goesOn = min(brightest(carried), 0.95f);
+            if (next(random) >= goesOn) break;
+            carried /= goesOn;
+        }
+    }
+    return seen;
+}
+
+}
