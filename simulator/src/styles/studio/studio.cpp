@@ -224,7 +224,6 @@ Mat4 inverse(const Mat4& m) {
 }
 
 void setDefaultsOfMissingAttributes() {
-    const int kHeadPositionAndIsScrewAttribute = 2;
     const float kFullyOpen = 1;
     glVertexAttrib3f(kHeadPositionAndIsScrewAttribute, 0, 0, 0);
     glVertexAttrib1f(kOpennessAttribute, kFullyOpen);
@@ -556,15 +555,16 @@ void StudioStyle::lightTable() {
 void StudioStyle::lightPaper() {
     const unsigned int program = programs_.paperLight;
     enum Stage { kArmAndObjectsStage, kOnlyTableStage };
-    const bool tableHasMoved = !(table_ == tableWhenPaperWasLit_);
     glDisable(GL_DEPTH_TEST);
     useScene(program);
     useTexture(program, "uPaperLight", kPaperLightUnit, textureNeverDrawnInto());
     drawStage(program, kArmAndObjectsStage, unblockedByArmAndObjects_.target);
-    if (tableHasMoved) drawStage(program, kOnlyTableStage, paperLight_.target);
+    if (!(table_ == tableWhenPaperWasLit_)) {
+        drawStage(program, kOnlyTableStage, paperLight_.target);
+        generateMipmaps(paperLight_.texture);
+        tableWhenPaperWasLit_ = table_;
+    }
     generateMipmaps(unblockedByArmAndObjects_.texture);
-    if (tableHasMoved) generateMipmaps(paperLight_.texture);
-    tableWhenPaperWasLit_ = table_;
     glEnable(GL_DEPTH_TEST);
 }
 
@@ -674,7 +674,7 @@ void StudioStyle::lightArm(const ArmBuffers& buffers, const ViewPoint& from) {
 }
 
 void StudioStyle::setReflectionBox(const Frame& frame, const DrawItem& item, const Box& box, Vec3 towardLight,
-                                    int index) {
+                                   int index) {
     const unsigned int program = programs_.arm;
     const Mesh& shape = frame.meshes[item.mesh].shape;
     const double diagonal = std::hypot(box.high.x - box.low.x, box.high.y - box.low.y);
@@ -758,7 +758,6 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
 void StudioStyle::drawTable(const Frame& frame, const Camera& camera, const ViewPoint& from) {
     const unsigned int program = programs_.table;
     useCamera(program, camera, from);
-    useTexture(program, "uTableTopLight", kTableLightUnit, tableLight_.texture);
     useTexture(program, "uReflectionAndHeight", kFirstScratchUnit, reflected_.litArm.texture);
     setInteger(program, "uGrid", frame.scene.tableGrid);
     for (const DrawItem& item : frame.items) {
@@ -771,7 +770,6 @@ void StudioStyle::drawTable(const Frame& frame, const Camera& camera, const View
 void StudioStyle::drawPaper(const Camera& camera, const ViewPoint& from) {
     const unsigned int program = programs_.paper;
     useCamera(program, camera, from);
-    useTexture(program, "uPaperLit", kPaperLightUnit, paperLight_.texture);
     useTexture(program, "uUnblockedByArmAndObjects", kFirstScratchUnit, unblockedByArmAndObjects_.texture);
     setVector(program, "uRight", camera.right * camera.reachX);
     setVector(program, "uUp", camera.up * camera.reachY);

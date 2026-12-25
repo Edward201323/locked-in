@@ -265,7 +265,7 @@ float distanceOf(float depth) {
 
 vec4 gatherLightFromPixelsBeside(vec3 normal) {
     const ivec2 k2x2ThenItsNeighbours[9] = ivec2[9](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(-1, 0),
-                                                  ivec2(0, -1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));
+                                                    ivec2(0, -1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));
     const float kUnlikenessPerMetre = 60.0;
     ivec2 here = ivec2(gl_FragCoord.xy);
     ivec2 last = textureSize(uShapeDepth, 0) - 1;
@@ -406,27 +406,29 @@ void main() {
     vec3 normal = normalize(vNormal);
     vec3 toEye = normalize(uEye - vPosition);
     if (!gl_FrontFacing) normal = -normal;
-    vec4 light = gatherLightFromPixelsBeside(normal);
+    vec4 lightAndUnblockedHighlight = gatherLightFromPixelsBeside(normal);
+    vec3 light = lightAndUnblockedHighlight.rgb;
+    float unblockedHighlight = lightAndUnblockedHighlight.a;
     float extraRoughness = 0.0;
     bool isPrinted = uPrintedAlong != vec3(0.0);
     if (isPrinted) {
         PrintedRows rows = printedRowsHere(normal);
         normal = rows.normal;
-        light.rgb *= rows.brightness;
+        light *= rows.brightness;
         extraRoughness = rows.extraRoughness;
     }
     bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
-    if (isScrew) light.a = 1.0;
+    if (isScrew) unblockedHighlight = 1.0;
     Surface surface = surfaceHere(isScrew, extraRoughness);
     float lightReachingIn = smoothstep(0.02, 0.42, vOpenness);
-    light.rgb *= mix(kLightInDeepestHoles, 1.0, lightReachingIn);
-    light.a *= lightReachingIn;
+    light *= mix(kLightInDeepestHoles, 1.0, lightReachingIn);
+    unblockedHighlight *= lightReachingIn;
 
     vec3 shine = fresnel(surface.reflectanceHeadOn, max(dot(normal, toEye), 0.0), surface.roughness);
-    vec3 color = surface.matte * (1.0 - shine) * light.rgb / PI;
+    vec3 color = surface.matte * (1.0 - shine) * light / PI;
     vec3 toward = reflect(-toEye, normal);
-    vec3 nearbyArmRadiance = 0.5 * light.rgb / PI;
-    vec3 reflected = mix(nearbyArmRadiance, environmentReflection(toward, surface.roughness), light.a);
+    vec3 nearbyArmRadiance = 0.5 * light / PI;
+    vec3 reflected = mix(nearbyArmRadiance, environmentReflection(toward, surface.roughness), unblockedHighlight);
     if (uIsObject && uMetallic > 0.0) {
         reflected = withSurroundingsOfMetalObject(reflected, toward, surface.roughness, nearbyArmRadiance);
     }

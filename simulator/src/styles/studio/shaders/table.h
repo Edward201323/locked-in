@@ -23,7 +23,7 @@ const char* const kTableFragment = R"(
 centroid in vec3 vPosition;
 centroid in vec3 vNormal;
 centroid in vec3 vLight;
-uniform sampler2D uTableTopLight;
+uniform sampler2D uTableLight;
 uniform sampler2D uReflectionAndHeight;
 uniform vec2 uPictureSize;
 uniform bool uGrid;
@@ -127,11 +127,11 @@ vec3 plywoodColor(vec3 normal) {
 
 vec3 lightOnTop() {
     vec2 at = 0.5 + 0.5 * (vPosition.xy - uTableCentre) / uTableHalf;
-    vec2 pixelSize = 1.0 / vec2(textureSize(uTableTopLight, 0));
+    vec2 pixelSize = 1.0 / vec2(textureSize(uTableLight, 0));
     vec3 light = vec3(0.0);
     for (int i = 0; i < 4; ++i) {
         vec2 in2x2 = (vec2(i & 1, i >> 1) - 0.5) * pixelSize;
-        light += 0.25 * textureLod(uTableTopLight, at + in2x2, 0.0).rgb;
+        light += 0.25 * textureLod(uTableLight, at + in2x2, 0.0).rgb;
     }
     return light;
 }

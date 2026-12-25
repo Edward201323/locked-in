@@ -6,7 +6,7 @@ const char* const kPaperFragment = R"(
 in vec2 vTexCoord;
 uniform vec3 uRight;
 uniform vec3 uUp;
-uniform sampler2D uPaperLit;
+uniform sampler2D uPaperLight;
 uniform sampler2D uUnblockedByArmAndObjects;
 out vec4 fragColor;
 
@@ -45,7 +45,7 @@ void main() {
     vec2 unrolled = unrolledMeetingWithPaper(uEye - vec3(uTableCentre, uPaperHeight), ray);
     vec2 at = paperToTexture(unrolled);
     float unblocked = min(textureLod(uUnblockedByArmAndObjects, at, 2.0).r, unblockedByObjects(unrolled));
-    vec3 light = textureLod(uPaperLit, at, 0.0).rgb * unblocked;
+    vec3 light = textureLod(uPaperLight, at, 0.0).rgb * unblocked;
     fragColor = vec4(kPaperColor * light / PI, 1.0);
 }
 )";
