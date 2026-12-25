@@ -518,7 +518,7 @@ void testStl(const std::string& folder) {
 
     test("smoothNormals: a curve is smooth as long as its steps are within the limit, and keeps its facets beyond it");
     {
-        const Mesh flat = meshOf(cylinderTriangles(0.02, 0.05, 12), folder);  // in steps of 30 degrees
+        const Mesh flat = meshOf(cylinderTriangles(0.02, 0.05, 12), folder);
         Mesh within = flat, beyond = flat;
         smoothNormals(within, 35), smoothNormals(beyond, 25);
         for (size_t corner = 0; corner < flat.vertices.size() / 6; ++corner) {
@@ -722,9 +722,6 @@ const char* const kTestUrdf = R"(<?xml version="1.0"?>
 </robot>
 )";
 
-// A bar along y with the given outline in x and z (anticlockwise with x to the right and z up), its long sides cut into triangles along
-// one diagonal or the other in turn, and its ends as fans from the outline's first corner: long and thin, as in the real
-// parts.
 std::vector<Triangle> barTriangles(const std::vector<Vec3>& outline, double length) {
     std::vector<Triangle> triangles;
     const size_t n = outline.size();
@@ -742,7 +739,6 @@ std::vector<Triangle> barTriangles(const std::vector<Vec3>& outline, double leng
     return triangles;
 }
 
-// The outline of a block with rounded edges, each round in `steps` steps.
 std::vector<Vec3> roundedOutline(double halfX, double halfZ, double radius, int steps) {
     std::vector<Vec3> outline;
     const double signs[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
@@ -760,7 +756,6 @@ double degreesBetween(Vec3 a, Vec3 b) {
     return std::atan2(length(cross(a, b)), dot(a, b)) / kDegrees;
 }
 
-// The most, in degrees, that a corner's normal is away from its own triangle's.
 double furthestFromFacets(const Mesh& mesh) {
     double most = 0;
     for (size_t corner = 0; corner < mesh.vertices.size() / 6; corner += 3) {
@@ -771,9 +766,6 @@ double furthestFromFacets(const Mesh& mesh) {
     return most;
 }
 
-// A turned part and the way its surface truly faces at each corner of each triangle. The profile goes from the axis at
-// the top, outwards and down, back to the axis at the bottom: each step runs from one ring to the next, with the true
-// facing (outwards, up) at both.
 struct Turned {
     std::vector<Triangle> triangles;
     std::vector<Vec3> facing;
@@ -791,15 +783,14 @@ Turned turnedPart(const std::vector<ProfileStep>& profile, int slices) {
                 const double angle = 2 * kPi * ((slice + (k == 1 || k == 2)) % slices) / slices;
                 const bool lower = k >= 2;
                 double r = lower ? s.r1 : s.r0;
-                if (std::fabs(r) < 1e-9) r = 0;  // the cosine of a quarter turn is not quite nothing
+                if (std::fabs(r) < 1e-9) r = 0;
                 const double out = lower ? s.out1 : s.out0;
                 at[k] = asFloats({r * std::cos(angle), r * std::sin(angle), lower ? s.z1 : s.z0});
                 n[k] = {out * std::cos(angle), out * std::sin(angle), lower ? s.up1 : s.up0};
             }
-            // From above and outside: 0 and 1 on the upper or inner ring, 2 and 3 on the lower or outer one.
             const int cuts[2][2][3] = {{{0, 3, 2}, {0, 2, 1}}, {{0, 3, 1}, {1, 3, 2}}};
             for (const auto& t : cuts[slice % 2]) {
-                if (length(cross(at[t[1]] - at[t[0]], at[t[2]] - at[t[0]])) < 1e-12) continue;  // on the axis
+                if (length(cross(at[t[1]] - at[t[0]], at[t[2]] - at[t[0]])) < 1e-12) continue;
                 part.triangles.push_back({at[t[0]], at[t[1]], at[t[2]]});
                 for (int k : t) part.facing.push_back(n[k]);
             }
@@ -808,7 +799,6 @@ Turned turnedPart(const std::vector<ProfileStep>& profile, int slices) {
     return part;
 }
 
-// A quarter arc of a profile about (r, z), from one angle to another, in steps. A hollow one faces its centre.
 void addArc(std::vector<ProfileStep>& profile, double r, double z, double radius, double from, double to, int steps, bool hollow) {
     const double sign = hollow ? -1 : 1;
     for (int i = 0; i < steps; ++i) {
@@ -831,7 +821,7 @@ void testNormals(const std::string& folder) {
     test("smoothNormals: a block with rounded edges has flat sides and round edges, exactly");
     {
         const double halfX = 0.03, halfZ = 0.008, radius = 0.002, bar = 0.09;
-        for (int steps : {3, 5, 9, 18}) {  // an edge in steps of 30, 18, 10 and 5 degrees
+        for (int steps : {3, 5, 9, 18}) {
             Mesh block = meshOf(barTriangles(roundedOutline(halfX, halfZ, radius, steps), bar), folder);
             smoothNormals(block, 35);
             double flatWorst = 0, roundWorst = 0, endWorst = 0;
@@ -857,7 +847,6 @@ void testNormals(const std::string& folder) {
     test("smoothNormals: a bevel does not tilt the faces beside it, and stays inside its own turn");
     {
         for (double bevel : {12.0, 20.0, 30.0}) {
-            // The bevel leaves the top by `bevel` degrees and is 0.4 mm wide.
             const double x = 0.02, z = 0.01, wide = 0.0004, c = std::cos(bevel * kDegrees), s = std::sin(bevel * kDegrees);
             Mesh slab = meshOf(barTriangles({{-x, 0, -z}, {x, 0, -z}, {x, 0, z - wide * s}, {x - wide * c, 0, z}, {-x + wide * c, 0, z}, {-x, 0, z - wide * s}}, 0.08), folder);
             const Mesh flat = slab;
@@ -873,7 +862,7 @@ void testNormals(const std::string& folder) {
 
     test("smoothNormals: two wide flat faces that meet at a shallow angle keep their edge");
     {
-        for (double pitch : {4.0, 7.0, 16.0}) {  // half the angle the two sides of the roof meet at
+        for (double pitch : {4.0, 7.0, 16.0}) {
             const double x = 0.03, rise = x * std::tan(pitch * kDegrees);
             Mesh house = meshOf(barTriangles({{-x, 0, 0}, {x, 0, 0}, {x, 0, 0.02}, {0, 0, 0.02 + rise}, {-x, 0, 0.02}}, 0.07), folder);
             smoothNormals(house, 35);
@@ -885,7 +874,6 @@ void testNormals(const std::string& folder) {
     {
         const int slices = 48;
         const double R = 0.008, h = 0.012, f = 0.002, plate = 0.025, thick = 0.003;
-        // A boss on a plate, with a fillet around its top and a hollow one around its foot.
         std::vector<ProfileStep> boss{{0, h, R - f, h, 0, 1, 0, 1}};
         addArc(boss, R - f, h - f, f, kPi / 2, 0, 6, false);
         boss.push_back({R, h - f, R, f, 1, 0, 1, 0});
@@ -933,8 +921,6 @@ void testNormals(const std::string& folder) {
 
     test("smoothNormals: a long chamfer between two wide faces is flat");
     {
-        // A block, rounded at one end and square at the other, whose foot is chamfered by 15 degrees along the sides and round the
-        // rounded end, as the servos are.
         const double half = 0.0124, radius = 0.004, in = 0.0004, up = 0.0015, high = 0.03, back = -0.0207, front = 0.0072;
         std::vector<Vec3> wide, narrow;
         auto add = [&](double x, double y, double nx, double ny) { wide.push_back({x, y, 0}), narrow.push_back({x - in * nx, y - in * ny, 0}); };
@@ -968,7 +954,6 @@ void testNormals(const std::string& folder) {
 
     test("smoothNormals: a flat face whose corners lie on the circle of the curve beside it stays flat");
     {
-        // A bar whose top is an arc in steps of 3 degrees, but for one flat of 24 degrees cut across it, as on the gripper.
         const double radius = 0.012, degree = kPi / 180;
         std::vector<Vec3> outline{{-0.02, -0.02, 0}, {0.02, -0.02, 0}};
         for (double turn = 0; turn <= 180; turn += turn == 78 ? 24 : 3) outline.push_back({radius * std::cos(turn * degree), radius * std::sin(turn * degree), 0});
@@ -1013,7 +998,6 @@ void testNormals(const std::string& folder) {
 
     test("smoothNormals: an edge rounded unevenly, on no circle, has no strip that is lit as if it were flat");
     {
-        // A bar whose corner is a quarter of an ellipse in steps from 6 to 25 degrees; the strips turn by 4 to 21.
         for (const std::vector<double>& steps : {std::vector<double>{0, 10, 16, 35, 45, 70, 90}, std::vector<double>{0, 15, 30, 45, 60, 75, 90}, std::vector<double>{0, 6, 20, 27, 41, 48, 62, 69, 83, 90}}) {
             const double a = 0.003, b = 0.002, width = 0.02, height = 0.015;
             std::vector<Vec3> outline{{-width, -height, 0}, {a, -height, 0}}, facing{{0, 0, 0}, {1, 0, 0}};
@@ -1031,7 +1015,7 @@ void testNormals(const std::string& folder) {
             }
             Mesh mesh = meshOf(bar, folder);
             smoothNormals(mesh, 35);
-            double worst = 0, least = 90;  // from the ellipse; and of the strips, the one that is bent the least
+            double worst = 0, least = 90;
             for (size_t t = 0; t < mesh.triangleCount(); ++t) {
                 const Vec3 p = cornerPosition(mesh, t * 3), own = normalize(cross(cornerPosition(mesh, t * 3 + 1) - p, cornerPosition(mesh, t * 3 + 2) - p));
                 if (std::fabs(own.z) > 0.5 || own.x < 1e-3 || own.y < 1e-3) continue;
@@ -1050,7 +1034,6 @@ void testNormals(const std::string& folder) {
 
     test("smoothNormals: a gentle curve that meets a flat face at an angle keeps its own light up to the edge");
     {
-        // Strips that turn by 2 degrees each and grow in width, so no cylinder fits; the first meets the flat at 10 to 19 degrees.
         for (double meet : {10.0, 15.0, 19.0}) {
             std::vector<Vec3> outline{{0, -0.02, 0}, {0, 0, 0}};
             double wide = 0.0004;
@@ -1069,7 +1052,7 @@ void testNormals(const std::string& folder) {
             Mesh mesh = meshOf(bar, folder);
             smoothNormals(mesh, 35);
             double lean = 0;
-            for (size_t t = 4; t < 6; ++t) {  // the first strip
+            for (size_t t = 4; t < 6; ++t) {
                 const Vec3 p = cornerPosition(mesh, t * 3), own = normalize(cross(cornerPosition(mesh, t * 3 + 1) - p, cornerPosition(mesh, t * 3 + 2) - p));
                 for (size_t corner = t * 3; corner < t * 3 + 3; ++corner) lean = std::max(lean, degreesBetween(cornerNormal(mesh, corner), own));
             }
@@ -1080,14 +1063,13 @@ void testNormals(const std::string& folder) {
     test("smoothNormals: solids that only touch keep their own normals");
     {
         const double s = 0.01;
-        for (const Vec3& other : {Vec3{s, s, s}, Vec3{s, s, 0}, Vec3{s, 0, 0}}) {  // at a corner, along an edge, over a face
+        for (const Vec3& other : {Vec3{s, s, s}, Vec3{s, s, 0}, Vec3{s, 0, 0}}) {
             std::vector<Triangle> both = boxTriangles({0, 0, 0}, {s, s, s});
             for (const Triangle& t : boxTriangles(other, other + Vec3{s, s, s})) both.push_back(t);
             Mesh touching = meshOf(both, folder);
             smoothNormals(touching, 35);
             CHECK(furthestFromFacets(touching) < 1e-3);
         }
-        // A sheet with a front and a back in the same place.
         const Vec3 a{0, 0, 0}, b{s, 0, 0}, c{0, s, 0};
         Mesh sheet = meshOf({{a, b, c}, {a, c, b}}, folder);
         smoothNormals(sheet, 35);
@@ -1109,7 +1091,6 @@ void testNormals(const std::string& folder) {
 
     test("smoothNormals: a place whose zero is written -0 is the same place");
     {
-        // Half the triangles write their zeros with a minus sign, as some programs do.
         std::string data = binaryStl(cylinder);
         for (size_t t = 0; t < cylinder.size(); t += 2) {
             for (int k = 0; k < 9; ++k) {
@@ -1132,10 +1113,10 @@ void testNormals(const std::string& folder) {
         std::vector<Triangle> triangles = cylinder;
         for (size_t t = 0; t < cylinder.size(); ++t) {
             const Vec3 a = cylinder[t][0], b = cylinder[t][1], middle = asFloats((a + b) * 0.5);
-            triangles.push_back({a, a, b});            // two corners in one place
-            triangles.push_back({a, a, a});            // all three
-            triangles.push_back({a, middle, b});       // in a line, as near as floats get
-            triangles.push_back({b, asFloats(a + normalOf(cylinder[t]) * 1e-8), a});  // a sliver standing on its edge
+            triangles.push_back({a, a, b});
+            triangles.push_back({a, a, a});
+            triangles.push_back({a, middle, b});
+            triangles.push_back({b, asFloats(a + normalOf(cylinder[t]) * 1e-8), a});
         }
         Mesh mesh = meshOf(triangles, folder);
         CHECK(mesh.triangleCount() == 5 * cylinder.size());
@@ -1153,7 +1134,7 @@ void testNormals(const std::string& folder) {
         Random random(11);
         for (size_t i = mixed.size() - 1; i > 0; --i) std::swap(mixed[i], mixed[static_cast<size_t>(random.next() * (i + 1))]);
         for (Triangle& t : mixed) std::rotate(t.begin(), t.begin() + static_cast<int>(random.next() * 3), t.end());
-        std::map<std::array<float, 12>, Vec3> normals[2];  // by a corner's place, the triangle's middle and its facing
+        std::map<std::array<float, 12>, Vec3> normals[2];
         const std::vector<Triangle>* const orders[2] = {&triangles, &mixed};
         for (int which = 0; which < 2; ++which) {
             Mesh mesh = meshOf(*orders[which], folder);
@@ -1193,8 +1174,6 @@ void testNormals(const std::string& folder) {
 
     test("smoothNormals: on the real arm's parts flat faces are flat, round ones round, and edges survive");
     {
-        // surface_quality.h says what is measured. Flat shading would be perfectly flat, so roundness and the soft edges are
-        // held as well.
         Robot robot;
         std::string error;
         CHECK(loadUrdf(TEST_URDF, robot, error));
@@ -1212,7 +1191,7 @@ void testNormals(const std::string& folder) {
             CHECK_MSG(score.flatness() < 0.005, file + ": " + number(score.flatness()) + " degrees");
             all.add(score);
         }
-        CHECK(all.flatArea > 0.6 * (all.flatArea + all.roundArea + all.otherArea));  // it did find the flat faces
+        CHECK(all.flatArea > 0.6 * (all.flatArea + all.roundArea + all.otherArea));
         CHECK_MSG(all.roundness() < 0.015, number(all.roundness()));
         CHECK_MSG(all.hardKept > 0.9999 * all.hardLength, number(all.hardKept / all.hardLength));
         CHECK_MSG(all.softKept > 0.985 * all.softLength, number(all.softKept / all.softLength));
@@ -1228,10 +1207,8 @@ void testNormals(const std::string& folder) {
     }
 }
 
-// The store must never change a normal: whatever happens to it, the parts come out as if there were none.
 void testNormalStore(const std::string& folder) {
     std::string error;
-    // Loads the parts with this store and compares them with `right`, bit for bit. Returns how many had to be computed, or -1.
     auto computedWith = [&](const std::string& store, const std::map<std::string, Mesh>& right) {
         std::map<std::string, Mesh> parts;
         for (const auto& part : right) parts[part.first];
@@ -1260,7 +1237,6 @@ void testNormalStore(const std::string& folder) {
         CHECK(computedWith(TEST_NORMALS, withoutStore({files.begin(), files.end()})) == 0);
     }
 
-    // Three small parts, so that every byte of their store can be damaged.
     const std::string boxFile = folder + "/stored-box.stl", rodFile = folder + "/stored-rod.stl", ballFile = folder + "/stored-ball.stl";
     writeFile(boxFile, binaryStl(boxTriangles({0, 0, 0}, {0.01, 0.02, 0.03})));
     writeFile(rodFile, binaryStl(cylinderTriangles(0.01, 0.05, 12)));
@@ -1291,13 +1267,13 @@ void testNormalStore(const std::string& folder) {
             CHECK_MSG(computed >= 0, "byte " + number(static_cast<double>(at)));
             untouched += computed == 0;
         }
-        CHECK_MSG(untouched < 3 * 8, number(untouched));  // only the few that fill up to the next part's place
+        CHECK_MSG(untouched < 3 * 8, number(untouched));
     }
 
     test("a store made with another limit or by another version of the code is not used, though nothing in it is damaged");
     {
-        const size_t checked = 16, listEnd = 40 + 3 * 48;  // what the check at 8 covers
-        for (size_t at : {size_t{16}, size_t{24}}) {  // the version, the limit
+        const size_t checked = 16, listEnd = 40 + 3 * 48;
+        for (size_t at : {size_t{16}, size_t{24}}) {
             std::string bytes = good;
             if (at == 24) {
                 const double limit = 30;
@@ -1310,7 +1286,6 @@ void testNormalStore(const std::string& folder) {
             writeFile(damaged, bytes);
             CHECK(computedWith(damaged, parts) == 3);
         }
-        // The same steps with nothing changed: this is how such a file is made.
         std::string bytes = good;
         const uint64_t sum = fingerprint(bytes.data() + checked, listEnd - checked);
         std::memcpy(&bytes[8], &sum, sizeof sum);
@@ -1321,10 +1296,10 @@ void testNormalStore(const std::string& folder) {
     {
         const std::string before = readFile(rodFile);
         std::string bytes = before;
-        bytes[84 + 50 * 7 + 12] = static_cast<char>(bytes[84 + 50 * 7 + 12] ^ 1);  // the last bit of one corner
+        bytes[84 + 50 * 7 + 12] = static_cast<char>(bytes[84 + 50 * 7 + 12] ^ 1);
         writeFile(rodFile, bytes);
         CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 1);
-        writeFile(rodFile, readFile(boxFile));  // another part under this one's name
+        writeFile(rodFile, readFile(boxFile));
         CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 0);
         writeFile(rodFile, before);
         CHECK(computedWith(store, parts) == 0);
@@ -2294,13 +2269,12 @@ void testPretendArm() {
         CHECK(step.arrived && arm.pose == goal && arm.speed == Pose{});
         CHECK_MSG(fastest > 39 && fastest <= 40 + 1e-9, number(fastest) + " degrees a second");
         CHECK_MSG(hardest <= 60 + 1e-6, number(hardest) + " degrees a second, each second");
-        const double soonest = 0.9 * 122 / 40 + 40 / 60.0;  // the gripper has the furthest to go, and takes time to start and stop
+        const double soonest = 0.9 * 122 / 40 + 40 / 60.0;
         CHECK_MSG(took > soonest - 0.05 && took < soonest + 0.6, number(took) + " s, " + number(soonest) + " at the soonest");
     }
 
     test("pretend arm: still for a moment as it turns round is not the same as arrived");
     {
-        // A joint a little past its goal, going away from it at just the speed that one step takes off.
         PretendArm arm;
         const double each = 1 / 60.0;
         arm.pose[4] = 0.33 * kDegrees, arm.speed[4] = 60 * kDegrees * each;
@@ -2328,7 +2302,7 @@ void testPretendArm() {
         CHECK(wayHome(PretendArm{}, {0.8, 1.0, 0, 0, 0, 0}, wall).empty());
         arm = {{0, 0.7, 0, 0, 0, 0}, {}};
         for (int n = 0; n < 600; ++n) step = stepToward(arm, Pose{}, 1 / 60.0, wall);
-        CHECK(step.arrived);  // one that is in something already can come out of it
+        CHECK(step.arrived);
     }
 
     test("pretend arm: with nothing in the way it goes straight home");
@@ -2363,7 +2337,6 @@ void testPretendArm() {
         self.forgive(placed(rest), clearance);
         const PoseDepth depth = [&](const Pose& pose) { return clearance - self.nearest(placed(pose), clearance).distance; };
 
-        // Whether it gets there, going by frames that are not the ones the way was rehearsed with.
         auto follow = [&](PretendArm& arm, const std::vector<Pose>& way) {
             for (const Pose& next : way) {
                 double still = 0;
@@ -2471,13 +2444,10 @@ void testJointMap(const std::string& folder) {
     }
 }
 
-// ---- The gliding camera ------------------------------------------------------------------------------------------------------
-
 double shorterTurn(double from, double to) {
     return std::remainder(to - from, 2 * kPi);
 }
 
-// As in main.cpp: round this point, and the arm does not reach further from it than that. The table's top is a little under z = 0 there.
 const CameraRoom kRoom{{0.07, 0, 0.12}, 0.6, 0.01};
 
 CameraPose lookingFrom(double azimuth, double elevation, double away = 1) {
@@ -2499,7 +2469,6 @@ double elevationOf(const CameraPose& pose) {
     return std::atan2(out.z, std::hypot(out.x, out.y));
 }
 
-// Points of a part, no farther than about `apart` from each other.
 std::vector<Vec3> pointsAllOver(const Mesh& mesh, double apart) {
     std::vector<Vec3> points;
     std::set<std::array<int, 3>> taken;
@@ -2517,7 +2486,6 @@ std::vector<Vec3> pointsAllOver(const Mesh& mesh, double apart) {
     return points;
 }
 
-// Points that are asked again and again which of them is the nearest. More than `kCell` away counts as that much.
 class Cloud {
 public:
     void add(const Vec3& point) { cells_[cellOf(point)].push_back(point); }
@@ -2539,7 +2507,6 @@ private:
     std::map<Cell, std::vector<Vec3>> cells_;
 };
 
-// What every glide has to keep to, wherever it begins and ends, from two milliseconds to the next. Gives the places the eye was at.
 std::vector<Vec3> walkAlong(const CameraPose& from, const CameraPose& to, const std::vector<Vec3>& arm = {}) {
     const std::string which = "from " + words(from) + " to " + words(to) + ": ";
     const CameraGlide glide(from, to, kRoom, arm);
@@ -2563,8 +2530,6 @@ std::vector<Vec3> walkAlong(const CameraPose& from, const CameraPose& to, const 
         if (i == steps) last = moved;
         lowest = std::min(lowest, now.eye.z);
         if (was.eye.z < kRoom.lowest) down = std::max(down, was.eye.z - now.eye.z);
-        // Within the arm's reach the camera only backs out or goes in. It does not circle or turn there, but for keeping above the table. If the
-        // arm is in the way it goes past it, which is not straight away from the middle.
         if (length(now.eye - kRoom.middle) < clear && length(was.eye - kRoom.middle) < clear) {
             nearArm = std::max(nearArm, std::fabs(turn));
             const Vec3 before = was.eye - kRoom.middle, after = now.eye - kRoom.middle;
@@ -2580,7 +2545,6 @@ std::vector<Vec3> walkAlong(const CameraPose& from, const CameraPose& to, const 
     CHECK_MSG(std::max(first, last) < 0.1 * fastest + 1e-9, which + "it starts or stops at once: " + number(first) + " m and " + number(last) + " m, " + number(fastest) + " m on the way");
     if (onlyAStep) return eyes;
     CHECK_MSG(nearArm < 1e-6, which + "it circles or turns where the arm can be");
-    // Nearly above or below the middle the direction one is in says nothing.
     if (!arm.empty() || std::max(std::fabs(elevationOf(from)), std::fabs(elevationOf(to))) > 79 * kDegrees) return eyes;
     const double wanted = shorterTurn(azimuthOf(from), azimuthOf(to));
     CHECK_MSG(std::fabs(around - wanted) < 1e-6 || std::fabs(wanted) > kPi - 1e-6, which + "it goes round by " + number(around / kDegrees) + " degrees, not " + number(wanted / kDegrees));
@@ -2623,7 +2587,6 @@ void testCamera() {
         const CameraGlide glide(lookingFrom(170, 20), lookingFrom(-150, 20), kRoom);
         CHECK_NEAR(shorterTurn(azimuthOf(glide.at(half)), -170 * kDegrees), 0, 1e-9);
         walkAlong(lookingFrom(170, 20), lookingFrom(-150, 20));
-        // One who has turned round and round has a heading of more than a turn. The way back is still less than half of one.
         CameraPose dizzy = home;
         dizzy.heading += 6 * kPi;
         walkAlong(dizzy, front);
@@ -2636,15 +2599,13 @@ void testCamera() {
             walkAlong(from, to);
             const CameraGlide glide(from, to, kRoom);
             for (int i = 1; i <= 100; ++i) {
-                const double fastest = 1.5 * std::fabs(shorterTurn(from.heading, to.heading)) / 100;  // of a turn that starts and stops gently
+                const double fastest = 1.5 * std::fabs(shorterTurn(from.heading, to.heading)) / 100;
                 CHECK(std::fabs(shorterTurn(glide.at((i - 1) * 0.005).heading, glide.at(i * 0.005).heading)) < 1.001 * fastest + 1e-9);
             }
         }
     }
 
     Random random(11);
-    // Where one can get to with W A S D, looking anywhere: also close to the arm, and beside the table lower than its top. Not in the table
-    // or in the robot's foot, where there is nothing to see.
     auto anywhere = [&]() {
         while (true) {
             CameraPose pose{kRoom.middle + random.direction() * random.between(0.02, 2.5), random.between(-7, 7), random.between(-89, 89) * kDegrees};
@@ -2711,7 +2672,6 @@ void testCamera() {
         CHECK_MSG(reach > 0.3 && reach < kRoom.clear - 0.05, "it reaches " + number(reach) + " m");
 
         test("camera: from beside the arm and back it goes clear of the arm as it stands");
-        // The points the program gives the glide are 160 of each part. Between them there is room, so the way is also held against the surface.
         std::map<std::string, std::vector<Vec3>> outlines, surfaces;
         for (const auto& [path, mesh] : meshes) outlines[path] = outermostPoints(mesh, 160), surfaces[path] = pointsAllOver(mesh, 0.004);
         const char* names[] = {"shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"};
@@ -2737,11 +2697,10 @@ void testCamera() {
                     for (const Vec3& point : surfaces[visual.meshPath]) surface.add(transformPoint(at, point));
                 }
             }
-            if (lowest < 0) continue;  // through the table: the arm cannot stand like that
+            if (lowest < 0) continue;
             ++pose;
             for (int spots = 0, tries = 0; spots < 80 && tries < 200000; ++tries) {
                 CameraPose spot{kRoom.middle + random.direction() * random.between(0.05, 0.58), random.between(-7, 7), random.between(-89, 89) * kDegrees};
-                // Seldom is the arm in the way from there. So three of four spots are close beside it, with it between them and where straight out leads.
                 const bool behind = spots % 4;
                 if (behind) spot.eye = arm[static_cast<size_t>(random.next() * arm.size())] + random.direction() * random.between(0.02, 0.1);
                 const double toPoints = points.nearest(spot.eye), toSurface = surface.nearest(spot.eye);

@@ -1,9 +1,3 @@
-// The path tracer held against answers that were worked out without it: rays through the trees against asking every
-// triangle, light against closed formulas, and what is random against statistics. No window and no graphics chip needed.
-//
-// A test of something random says "wrong" only if chance would say so less than once in a million tests (kSure standard
-// errors), and first makes sure that its own noise is small enough to see the error it looks for.
-
 #include <array>
 #include <filesystem>
 #include <set>
@@ -15,9 +9,6 @@
 
 namespace {
 
-// ---- 1. The trees against asking every triangle --------------------------------------------------------------------------
-
-// `allowed`: how many rays may go wrong, for triangles so thin that the distance to them is mostly rounding.
 void compareWithAll(const Shape& shape, int rays, uint64_t seed, const std::string& where, int allowed = 0) {
     const float size = brightest(simd::max(abs(shape.box().low), abs(shape.box().high)));
     std::atomic<int> wrong{0}, wrongBlocked{0}, hit{0};
@@ -27,9 +18,7 @@ void compareWithAll(const Shape& shape, int rays, uint64_t seed, const std::stri
             const Ray ray = trickyRay(shape, dice);
             Shape::Hit fast, slow;
             const bool a = shape.nearest(ray, fast), b = shape.nearestOfAll(ray, slow);
-            // A ray that starts on a triangle hits it or not, as the last digit has it; surfaces keep clear of that by clearance().
             if (std::min(fast.away, slow.away) * simd::length(ray.direction) < 1e-6f * size) continue;
-            // Where triangles meet, either is right, and their distances can differ by a rounding.
             const float rounding = 2e-6f * (slow.away + brightest(abs(ray.origin)) / simd::length(ray.direction));
             if (a != b || (a && std::fabs(fast.away - slow.away) > rounding)) ++wrong;
             if (b) {
@@ -157,21 +146,18 @@ void testTrees(const std::string& meshes) {
     });
 }
 
-// ---- 2. The pinholes of the printed parts ---------------------------------------------------------------------------------
-
 Shape shapeLike(const Mesh& mesh) {
     std::vector<uint32_t> indices(mesh.vertices.size() / 6);
     for (size_t i = 0; i < indices.size(); ++i) indices[i] = static_cast<uint32_t>(i);
     return Shape(mesh.vertices, 6, indices);
 }
 
-// How many edges are not met by as many the other way round. None: the surface has no gap, and no face looks the wrong way.
 int openEdges(const Mesh& mesh) {
     using Point = std::array<float, 3>;
     std::map<std::pair<Point, Point>, int> edges;
     for (size_t i = 0; i < mesh.vertices.size(); i += 18) {
         Point p[3];
-        for (int k = 0; k < 3; ++k) for (int axis = 0; axis < 3; ++axis) p[k][axis] = mesh.vertices[i + 6 * k + axis] + 0.0f;  // -0 is 0
+        for (int k = 0; k < 3; ++k) for (int axis = 0; axis < 3; ++axis) p[k][axis] = mesh.vertices[i + 6 * k + axis] + 0.0f;
         for (int k = 0; k < 3; ++k) {
             const Point &a = p[k], &b = p[(k + 1) % 3];
             if (a < b) ++edges[{a, b}];
@@ -181,7 +167,6 @@ int openEdges(const Mesh& mesh) {
     return static_cast<int>(std::count_if(edges.begin(), edges.end(), [](const auto& edge) { return edge.second != 0; }));
 }
 
-// In cubic millimetres.
 double volumeOf(const Mesh& mesh) {
     double sum = 0;
     for (size_t i = 0; i < mesh.vertices.size(); i += 18) {
@@ -191,8 +176,6 @@ double volumeOf(const Mesh& mesh) {
     return sum;
 }
 
-// The middles of both ends of a row of holes, in millimetres, and the step from each to the next. Some are `blind`: open at `from` only. Where the part gets thinner along the
-// row, the later ones are shorter than that: where the face really is, one has to ask the part.
 struct Pinholes {
     const char* part;
     int count;
@@ -220,8 +203,6 @@ Ray rayInMillimetres(Vec3 from, Vec3 way) {
     return {vec3(float(from.x), float(from.y), float(from.z)) / 1000, vec3(float(way.x), float(way.y), float(way.z))};
 }
 
-// How far it is, in millimetres, to the face that a hole along `way` begins in: from what is hit close around it. Across from each other, one is as
-// much too near as the other is too far if the face is slanted. The one in the middle of eight such pairs, as some may miss the part or meet an edge.
 double faceAround(const Shape& part, Vec3 from, Vec3 way) {
     const Vec3 side = normalize(cross(way, std::fabs(way.x) < 0.7 ? Vec3{1, 0, 0} : Vec3{0, 1, 0})), other = cross(way, side);
     std::vector<double> pairs;
@@ -259,7 +240,7 @@ void testPinholes(const std::string& meshes) {
                 if (name != row.part) continue;
                 for (int i = 0; i < row.count; ++i) {
                     const Vec3 ends[2] = {row.from + row.step * i, row.to + row.step * i}, in = normalize(ends[1] - ends[0]);
-                    const Vec3 ways[2] = {in, in * -1}, starts[2] = {ends[0] - in, ends[1] + in};  // a millimetre outside
+                    const Vec3 ways[2] = {in, in * -1}, starts[2] = {ends[0] - in, ends[1] + in};
                     const double faces[2] = {faceAround(before, starts[0], ways[0]), row.blind ? 1 : faceAround(before, starts[1], ways[1])};
                     const double deep = length(starts[1] - starts[0]) - faces[0] - faces[1];
                     filled += kTurn / 2 * 0.75 * 0.75 * deep;
@@ -281,10 +262,6 @@ void testPinholes(const std::string& meshes) {
     });
 }
 
-// ---- 3. How surfaces send light back --------------------------------------------------------------------------------------
-
-// The part of the light that a rough mirror of colour 1 sends back at the first go, by cosine: GGX with the height-correlated
-// Smith term, alpha = roughness squared. Integrated with NumPy in two different ways that agree to 0.002.
 struct Gloss {
     double roughness, at[7];
 };
@@ -378,7 +355,7 @@ void testSurfaces() {
                             wanted[up / kFine * kAround + around / kFine] += here, all += here;
                         }
                     }
-                    wanted.back() = std::max(1 - all, 0.0);  // what goes into the surface is thrown away
+                    wanted.back() = std::max(1 - all, 0.0);
                     for (int i = 0; i < kThrows; ++i) {
                         Random random = randomFor(static_cast<uint>(i), 5, 0, 3);
                         const float3 to = directionFrom(r, random);
@@ -394,7 +371,6 @@ void testSurfaces() {
                             spareGot += got[i], spareWanted += expected;
                             continue;
                         }
-                        // The cells' own chances are summed up from few points, so half a hundredth is granted.
                         const double off = std::max(std::fabs(got[i] - expected) - 0.005 * expected, 0.0);
                         chi += off * off / expected, ++cells;
                     }
@@ -425,14 +401,11 @@ void testSurfaces() {
     });
 }
 
-// ---- 4. Whole pictures with a known answer ----------------------------------------------------------------------------------
-
 struct Shot {
-    std::vector<Tally> pixels;  // of each pixel, over all samples: the brightness of the green
+    std::vector<Tally> pixels;
     long long lost = 0;
 };
 
-// Every sample on its own, so that the spread is known.
 Shot shoot(const World& world, const View& view, int samples, int mostBounces, uint32_t seed = 5) {
     Shot shot;
     shot.pixels.resize(static_cast<size_t>(view.width) * view.height);
@@ -474,7 +447,6 @@ void testLight(const std::string& meshes) {
                 world.finish();
                 const Shot shot = shoot(world, viewOf({0, -6, 0}, {0, 0, 0}, 0.36, 40, 40), 400, 24);
                 const std::string where = std::string(name) + (smooth ? ", round normals: " : ", flat normals: ");
-                // Round normals on flat triangles cannot be exact: light that would go into the triangle is dropped.
                 CHECK_MEAN(together(shot), 1.0, smooth ? 0.012 : 0.006, where);
                 double worst = 0;
                 for (const Tally& pixel : shot.pixels) worst = std::max(worst, std::fabs(pixel.mean() - 1) - kSure * pixel.error());
@@ -491,12 +463,10 @@ void testLight(const std::string& meshes) {
         const View inside = viewOf({0, 0, 0}, {0.3, 1, -0.4}, 1.2, 24, 24);
         const Shot endless = shoot(world, inside, 600, 100000);
         CHECK_MEAN(together(endless), 1.0, 0.012, "to the end: ");
-        // As many surfaces as a picture is allowed. What is missing is light the picture never gets: (1 - opening) ^ surfaces.
         const Shot usual = shoot(world, inside, 600, Settings().mostBounces);
         CHECK_MSG(together(usual).mean() > 0.90, "only " + number(together(usual).mean()) + " of the light is left with the usual most of " + number(Settings().mostBounces));
     });
     test("light: a rectangular softbox on a matte floor", [] {
-        // A box of 1 x 0.6 m a metre above the floor, radiance 1. Lambert's formula of 1760 for the light from a polygon.
         const struct {
             const char* name;
             Vec3 at;
@@ -512,7 +482,6 @@ void testLight(const std::string& meshes) {
         }
     });
     test("light: the edge of a softbox's shadow", [] {
-        // The same box; a sheet 0.4 m above the floor covers all of x < 0. The camera is under the sheet, or above the open floor.
         const double at[][2] = {{-0.4, 0},         {-0.2, 0.0623402}, {-0.1, 0.1432000}, {0, 0.2455784},
                                 {0.1, 0.3422521}, {0.2, 0.4063836},  {0.4, 0.4075065}};
         World world;
@@ -528,7 +497,6 @@ void testLight(const std::string& meshes) {
         }
     });
     test("light: a shadow from close under the lamp", [] {
-        // The same light and a sheet over x < 0 again, 5 cm under the lamp this time. A shadow ray that ends too early misses it.
         const double at[][2] = {{-1, 0.0392621}, {0, 0.2455783}, {1, 0.1290069}};
         World world;
         floorOf(world, 0.5f);
@@ -543,8 +511,6 @@ void testLight(const std::string& meshes) {
         }
     });
     test("light: a crooked surface does not shade itself", [] {
-        // The light on a matte floor again, but all of it turned and moved to where no number is round, the floor made of many triangles.
-        // Rays that start on the surface itself hit it here and there, which costs light.
         const float3 across = simd::normalize(vec3(0.61f, 0.34f, 0.27f)), up = simd::normalize(simd::cross(vec3(-0.2f, 0.3f, 0.9f), across)), out = simd::cross(across, up);
         const float3 middle = vec3(0.731f, -1.273f, 3.457f);
         auto put = [&](float x, float y, float z) { return middle + across * x + up * y + out * z; };
@@ -559,7 +525,6 @@ void testLight(const std::string& meshes) {
             const float a = i * 2.0f / n - 1, b = j * 2.0f / n - 1, step = 2.0f / n;
             soup.quad(put(a, b, 0), put(a + step, b, 0), put(a + step, b + step, 0), put(a, b + step, 0));
         }
-        // The same white as in the furnace, whose answer for one reflection is found from a level floor below.
         world.place(world.add(soup.shape()), Mat4(), {vec3(0.5f), vec3(0), 0.5f, 0, kPlain});
         world.finish();
         World level;
@@ -577,7 +542,6 @@ void testLight(const std::string& meshes) {
         }
     });
     test("light: no light gets into a tiny closed ball", [] {
-        // 4 mm across, as small as a screw, in the full light of a lamp. Rays that start too far from a surface come out on the other side.
         World world;
         floorOf(world, 0.5f);
         world.room.boxes[world.room.boxCount++] = makeSoftbox({0, 0, 2}, {0.5, 0, 0}, {0, 0.3, 0}, {1, 1, 1}, 0, 0.3);
@@ -587,10 +551,9 @@ void testLight(const std::string& meshes) {
         CHECK_MSG(together(shot).mean() == 0, "light inside: " + number(together(shot).mean()));
     });
     test("light: the room's own light on the open floor", [] {
-        // Radiance a + b * height gives 2 pi (a / 2 + b / 3) on level ground.
         World world;
         floorOf(world, 0.5f);
-        world.room.paperFlat = 0.5f, world.room.paperCurve = 0.001f;  // no walls to speak of, so nothing hides the horizon
+        world.room.paperFlat = 0.5f, world.room.paperCurve = 0.001f;
         world.room.domeColor = vec3(1), world.room.domeLevel = 0.17f, world.room.domeRise = 0.17f;
         world.finish();
         const Shot shot = shoot(world, pointView({0, 0, 0}, {0.05, -0.05, 0.3}), 5000, 1);
@@ -607,7 +570,6 @@ void testLight(const std::string& meshes) {
                 sum += softboxSeen(box, {on + vec3(0, 0, side), vec3(0, 0, -side)}).radiance.x / (n * n);
             }
             CHECK_NEAR(sum, 2.0, 0.02, "lamp " + number(lamp) + " spread " + number(spread) + ": ");
-            // Picking points on it finds the solid angle it fills, and so does looking for it.
             const float3 from = vec3(0.2f, 0.3f, 1.0f) * side;
             Tally picked;
             Dice dice(51);
@@ -650,7 +612,6 @@ void testLight(const std::string& meshes) {
                 world.place(world.add(std::make_shared<Shape>(mesh.vertices, 6, indices)), Mat4(), {vec3(1), vec3(0, 0, 1), 0.5f, 0, kind});
                 world.finish();
                 const Shot shot = shoot(world, viewOf(middle + Vec3{1.2, -1.5, 0.9} * size, middle, 0.35, 96, 96), 200, 400);
-                // Print lines tilt the normal by up to 9 degrees, and then some light goes into the surface. More than 3% would show.
                 CHECK_MEAN(together(shot), 1.0, kind == kPlain ? 0.02 : 0.03, std::string(name) + (kind == kPlain ? ", plain: " : ", with print lines: "));
                 CHECK(shot.lost == 0);
             }
@@ -674,9 +635,6 @@ void testLight(const std::string& meshes) {
     });
 }
 
-// ---- 5. Taking the picture ------------------------------------------------------------------------------------------------
-
-// A softbox that looks at the origin.
 double averageOf(const Picture& picture) {
     double sum = 0;
     for (const float3& light : picture.light) sum += luminance(light);
@@ -735,7 +693,6 @@ void testExposure() {
         }
     });
     test("picture: stopping where it looks clean does not darken it", [&] {
-        // A tile whose bright paths have not come up yet looks calm and would be left as it is, too dark.
         Settings settings = fewThreads();
         settings.samples = 4096, settings.seed = 77;
         const Picture truth = taken(world, view, settings);
@@ -757,8 +714,6 @@ void testExposure() {
         CHECK_MSG(noise < 1.6, "the picture that says it is clean is off by " + number(noise) + " levels, after " + number(spent) + " samples");
     });
     test("picture: bright light is not cut off", [] {
-        // The softbox on the matte floor once more, ten thousand times as bright and through the whole of a picture's making. Cutting
-        // bright samples off hides fireflies, and takes light away that nobody would miss until it is compared with the truth.
         const auto bright = std::make_shared<World>();
         floorOf(*bright, 0.5f);
         bright->room.boxes[bright->room.boxCount++] = makeSoftbox({0, 0, 1}, {0.5, 0, 0}, {0, 0.3, 0}, {1e4, 1e4, 1e4}, 0, 0.3);
@@ -769,8 +724,6 @@ void testExposure() {
         CHECK_MSG(std::fabs(light / exact - 1) < 0.005, "the picture has " + number(light) + ", the exact answer is " + number(exact));
     });
     test("picture: light that seldom comes up is waited for", [] {
-        // Inside a grey ball with a tiny opening one path in a thousand finds the light. A tile of which none has done so yet has no
-        // noise at all, and is black if it is left at that.
         const auto dim = std::make_shared<World>();
         evenRoom(*dim, 0.17f);
         dim->place(dim->add(ball(1, 200, 0.001, true, true).shape()), Mat4(), {vec3(0.5f), vec3(0), 0.5f, 0, kPlain});
@@ -810,7 +763,6 @@ void testExposure() {
         for (const float3& light : exposure.picture().light) CHECK(isfinite(light.x) && light.x >= 0);
     });
     test("picture: things are where Studio's camera shows them", [&] {
-        // main.cpp's toView(), which the mouse goes by, says where on the screen a point is.
         const Vec3 eye{0.62, -0.62, 0.40}, target{0.10, 0, 0.12};
         const double fov = 38 * kTurn / 360;
         const int width = 320, height = 200;
@@ -847,8 +799,6 @@ void testExposure() {
 }
 
 int main(int argc, char** argv) {
-    // pathtracer_tests [words that a test's name must contain]
-    // pathtracer_tests --broken: engines with known mistakes, to see that the tests of the engines notice them
     const bool broken = argc > 1 && std::strcmp(argv[1], "--broken") == 0;
     if (argc > 1 + broken) g_only = argv[1 + broken];
 #ifdef TEST_MESHES

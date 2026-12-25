@@ -1,9 +1,5 @@
 #pragma once
 
-// How good a mesh's normals are, as numbers. What a surface is meant to be is worked out from the corners' places alone:
-// flat faces are found as groups of triangles in one plane, round ones as groups whose corners lie on one cylinder. The
-// normals that smoothNormals gave are then held against those.
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -18,13 +14,13 @@
 namespace quality {
 
 const double kDegree = 3.14159265358979323846 / 180;
-const double kCrease = 35;          // the limit the simulator smooths with
-const double kInPlane = 0.5e-6;     // metres off its plane that a flat face's corner may be
-const double kOnCylinder = 1.5e-6;  // and off its cylinder, a round one's
-const double kSliver = 20e-6;       // a triangle less high than this has no direction worth trusting
-const double kNarrow = 200e-6;      // and one less high than this can only be seen as a line
-const double kStrip = 500e-6;       // between two gentle turns the same way, a strip less wide than this rounds an edge
-const double kVisibleTilt = 0.1;    // degrees; changes the light by 1% where it rakes a face at 80 degrees
+const double kCrease = 35;
+const double kInPlane = 0.5e-6;
+const double kOnCylinder = 1.5e-6;
+const double kSliver = 20e-6;
+const double kNarrow = 200e-6;
+const double kStrip = 500e-6;
+const double kVisibleTilt = 0.1;
 
 inline double angleBetween(Vec3 a, Vec3 b) {
     return std::atan2(length(cross(a, b)), dot(a, b)) / kDegree;
@@ -47,24 +43,23 @@ struct Truth {
         bool outwards = true;
     };
     struct Edge {
-        uint32_t cornerA[2], cornerB[2];  // the two ends, as corners of the one triangle and of the other
-        double turn = 0, length = 0;      // degrees, metres
+        uint32_t cornerA[2], cornerB[2];
+        double turn = 0, length = 0;
     };
-    std::vector<Vec3> facing;  // of each triangle, from its corners
+    std::vector<Vec3> facing;
     std::vector<double> area, height;
-    std::vector<int> patch;  // which group of triangles in one plane it is in
+    std::vector<int> patch;
     std::vector<Vec3> patchFacing;
     std::vector<double> patchArea;
     std::vector<double> patchWidth;
-    std::vector<double> patchTurn;  // degrees to the neighbour it turns into the most, short of an edge
+    std::vector<double> patchTurn;
     std::vector<Kind> kind;
-    std::vector<int> cylinder;  // or -1
+    std::vector<int> cylinder;
     std::vector<Cylinder> cylinders;
     std::vector<Edge> edges;
-    std::vector<char> fold;  // of each edge, whether it only belongs to a sliver folded out of a surface that goes on beyond it
+    std::vector<char> fold;
     size_t openEdges = 0;
 
-    // The way the real surface faces at a point of this triangle. Only for flat and round ones.
     Vec3 at(size_t triangle, Vec3 p) const {
         if (kind[triangle] == Kind::Flat) return patchFacing[patch[triangle]];
         const Cylinder& c = cylinders[cylinder[triangle]];
@@ -73,7 +68,6 @@ struct Truth {
     }
 };
 
-// A circle through points in a plane, by least squares, that points can be added to.
 struct CircleFit {
     double n = 0, x = 0, y = 0, xx = 0, xy = 0, yy = 0, xz = 0, yz = 0, z = 0;
     double cx = 0, cy = 0, r = 0;
@@ -104,12 +98,11 @@ inline Truth findTruth(const Mesh& mesh) {
         t.height[i] = longest > 0 ? length(doubled) / longest : 0;
     }
 
-    // Which corners are at one place, and which triangles share an edge.
     std::vector<uint32_t> order(corners), place(corners);
     std::vector<std::array<float, 3>> at(corners);
     for (size_t i = 0; i < corners; ++i) {
         order[i] = static_cast<uint32_t>(i);
-        for (int k = 0; k < 3; ++k) at[i][k] = mesh.vertices[i * 6 + k] + 0.0f;  // which makes -0 and 0 one
+        for (int k = 0; k < 3; ++k) at[i][k] = mesh.vertices[i * 6 + k] + 0.0f;
     }
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return at[a] < at[b]; });
     uint32_t places = 0;
@@ -117,13 +110,13 @@ inline Truth findTruth(const Mesh& mesh) {
         if (i && at[order[i - 1]] != at[order[i]]) ++places;
         place[order[i]] = places;
     }
-    std::vector<std::pair<uint64_t, uint32_t>> sides;  // the two places of an edge, and the corner it starts from
+    std::vector<std::pair<uint64_t, uint32_t>> sides;
     for (uint32_t i = 0; i < corners; ++i) {
         const uint64_t a = place[i], b = place[i - i % 3 + (i + 1) % 3];
         if (a != b) sides.push_back({std::min(a, b) << 32 | std::max(a, b), i});
     }
     std::sort(sides.begin(), sides.end());
-    std::vector<std::vector<uint32_t>> around(triangles);  // the edges of each triangle
+    std::vector<std::vector<uint32_t>> around(triangles);
     for (size_t i = 0, end = 0; i < sides.size(); i = end) {
         while (end < sides.size() && sides[end].first == sides[i].first) ++end;
         if (end - i != 2) {
@@ -139,7 +132,7 @@ inline Truth findTruth(const Mesh& mesh) {
                            length(placeOf(mesh, aEnd) - placeOf(mesh, a))});
     }
 
-    auto beyond = [&](size_t triangle, uint32_t from) {  // over a narrow triangle, the way the light would go on without it
+    auto beyond = [&](size_t triangle, uint32_t from) {
         for (int hop = 0; hop < 3 && t.height[triangle] < kNarrow; ++hop) {
             uint32_t next = from;
             for (uint32_t e : around[triangle]) if (e != from && (next == from || t.edges[e].length > t.edges[next].length)) next = e;
@@ -156,7 +149,6 @@ inline Truth findTruth(const Mesh& mesh) {
         if (t.edges[e].turn > 10 && std::min(t.height[a], t.height[b]) < kNarrow) t.fold[e] = angleBetween(beyond(a, e), beyond(b, e)) < t.edges[e].turn / 2;
     }
 
-    // Groups of triangles in one plane, each grown from its largest one.
     std::vector<uint32_t> bySize(triangles);
     for (uint32_t i = 0; i < triangles; ++i) bySize[i] = i;
     std::stable_sort(bySize.begin(), bySize.end(), [&](uint32_t a, uint32_t b) { return t.area[a] > t.area[b]; });
@@ -203,7 +195,7 @@ inline Truth findTruth(const Mesh& mesh) {
     }
     std::vector<std::vector<int>> smoothNext(patches);
     std::vector<uint32_t> smoothEdges;
-    std::vector<std::vector<std::pair<double, double>>> turns(patches);  // degrees, metres
+    std::vector<std::vector<std::pair<double, double>>> turns(patches);
     for (uint32_t e = 0; e < t.edges.size(); ++e) {
         const int a = t.patch[t.edges[e].cornerA[0] / 3], b = t.patch[t.edges[e].cornerB[0] / 3];
         if (a == b) continue;
@@ -220,7 +212,6 @@ inline Truth findTruth(const Mesh& mesh) {
         if (turn < 5 && width[a] > width[b] / 3) rimGentle[b] += along;
     }
 
-    // Cylinders, each grown from two strips side by side, the longest first.
     std::vector<int> round(patches, -1);
     std::stable_sort(smoothEdges.begin(), smoothEdges.end(), [&](uint32_t a, uint32_t b) { return t.edges[a].length > t.edges[b].length; });
     for (uint32_t e : smoothEdges) {
@@ -230,7 +221,7 @@ inline Truth findTruth(const Mesh& mesh) {
         const Vec3 from = placeOf(mesh, t.edges[e].cornerA[0]), axis = normalize(placeOf(mesh, t.edges[e].cornerA[1]) - from);
         if (std::fabs(dot(axis, t.patchFacing[a])) > 0.002 || std::fabs(dot(axis, t.patchFacing[b])) > 0.002) continue;
         const Vec3 side = normalize(t.patchFacing[a] - axis * dot(axis, t.patchFacing[a])), over = cross(axis, side);
-        CircleFit fit;  // in millimetres
+        CircleFit fit;
         auto eachCorner = [&](int p, auto&& visit) {
             for (uint32_t i : members[p]) {
                 for (int k = 0; k < 3; ++k) {
@@ -259,7 +250,6 @@ inline Truth findTruth(const Mesh& mesh) {
                 if (found.size() < 40) take(p), fit.solve();
             }
         }
-        // Any three points are on some circle. It takes more than that to be a cylinder.
         std::vector<Vec3> ways;
         double turned = 0;
         bool good = true;
@@ -275,8 +265,6 @@ inline Truth findTruth(const Mesh& mesh) {
             for (int p : found) round[p] = -1;
             continue;
         }
-        // A flat face can have all its corners on the circle too, as the chord it is. The strips of a real one are about equally
-        // wide, but for the cut off ones at its ends.
         std::vector<double> spans;
         auto spanOf = [&](int p) {
             double x0 = 0, y0 = 0, most = 0;
@@ -295,8 +283,6 @@ inline Truth findTruth(const Mesh& mesh) {
         t.cylinders.push_back({axis, point, fit.r / 1000, dot(toFirst - axis * dot(toFirst, axis), t.patchFacing[a]) > 0});
     }
 
-    // A fillet around a hole is drawn as short straight pieces, each on a cylinder of its own that runs on into the next at a
-    // slight angle. The real shape is a ring, so these are left to the measures that need no fit.
     std::vector<std::vector<int>> runsInto(t.cylinders.size());
     for (uint32_t e : smoothEdges) {
         const int a = round[t.patch[t.edges[e].cornerA[0] / 3]], b = round[t.patch[t.edges[e].cornerB[0] / 3]];
@@ -313,10 +299,6 @@ inline Truth findTruth(const Mesh& mesh) {
     }
     for (size_t p = 0; p < patches; ++p) if (ring[p]) round[p] = -1;
 
-    // The rest is flat unless it is a strip of something curved. Such a one turns gently into neighbours about as wide as
-    // itself, on both sides and in the same sense; the last strip of a row does so on one side, into another such strip. A
-    // wide bevel has a flat face on one side and a hard edge on the other, and is flat itself. Where the turn is under 5
-    // degrees the shape is taken for a curve, as nothing here can tell.
     std::vector<char> strip(patches, 0);
     auto alike = [&](int a, int b) { return width[a] > width[b] / 3 && width[b] > width[a] / 3; };
     for (int p = 0; p < static_cast<int>(patches); ++p) {
@@ -351,27 +333,18 @@ inline Truth findTruth(const Mesh& mesh) {
 }
 
 struct Score {
-    // Areas, and sums of area x angle. "Over" is the area that is off by more than kVisibleTilt.
     double flatArea = 0, flatTilt = 0, flatOver = 0, flatWorst = 0;
     double roundArea = 0, roundTilt = 0, roundOver = 0, roundWorst = 0;
     double otherArea = 0;
-    // Edges that the light should break at, edges of something curved that it should run over, and shallow edges between
-    // two flat faces, which it should break at too. And the length of those where it does.
     double hardLength = 0, hardKept = 0, softLength = 0, softKept = 0, shallowLength = 0, shallowKept = 0;
-    double softJump = 0;  // length x degrees that the light jumps by at the soft ones
-    // Curves of any shape, judged without knowing which: on an arc the normals at a chord's two ends lean away from it by
-    // the same angle, one forwards and one backwards. Area x degrees by which they do not, for triangles that are on a
-    // cylinder and for freely curved ones. Flat shading passes this, but not the soft edges.
+    double softJump = 0;
     double roundChord = 0, freeChord = 0;
-    // Area x degrees that a freely curved face's normals lean further than it turns into any neighbour, which no smooth surface
-    // through its corners does. And the length of edges that the light breaks at at one end and runs over at the other.
     double freeStray = 0, tornLength = 0;
-    double faceted = 0;  // area of the strips that round an edge but are lit along their own plane, which shows as streaks
-    size_t marks = 0;  // narrow triangles that the light breaks off along both sides, though neither turns by as much as an edge
+    double faceted = 0;
+    size_t marks = 0;
     size_t notUnit = 0, backwards = 0;
-    std::vector<std::pair<float, float>> flatTilts, roundTilts;  // each with its area
+    std::vector<std::pair<float, float>> flatTilts, roundTilts;
 
-    // The flatness number: how far a flat face's normals lean, in degrees, averaged over the area of all flat faces.
     double flatness() const { return flatArea > 0 ? flatTilt / flatArea : 0; }
     double roundness() const { return roundArea > 0 ? roundTilt / roundArea : 0; }
     double meanJump() const { return softLength > 0 ? softJump / softLength : 0; }
@@ -397,10 +370,9 @@ struct Score {
     }
 };
 
-// `weight` is what each triangle counts for instead of its area, such as how much of it can be seen.
 inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<double>* weight = nullptr) {
     Score s;
-    const int kSplit = 4;  // each triangle is looked at in the middles of 16 smaller ones
+    const int kSplit = 4;
     for (size_t i = 0; i < truth.area.size(); ++i) {
         const double area = weight ? (*weight)[i] : truth.area[i];
         Vec3 p[3], n[3];
@@ -456,7 +428,7 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
         if (truth.height[a] < kSliver || truth.height[b] < kSliver || e.length < 20e-6 || truth.patch[a] == truth.patch[b]) continue;
         double jump[2];
         for (int k = 0; k < 2; ++k) jump[k] = angleBetween(normalOf(mesh, e.cornerA[k]), normalOf(mesh, e.cornerB[k]));
-        const double broken = e.length * ((jump[0] > e.turn / 2) + (jump[1] > e.turn / 2)) / 2;  // a crease may fade out at an end
+        const double broken = e.length * ((jump[0] > e.turn / 2) + (jump[1] > e.turn / 2)) / 2;
         const bool torn = std::min(jump[0], jump[1]) < 0.2 * e.turn && std::max(jump[0], jump[1]) > 0.8 * e.turn;
         if (torn && e.turn > 4 && e.turn < kCrease) s.tornLength += e.length;
         if (e.turn > kCrease + 2) {
@@ -484,7 +456,7 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
         const bool strip = truth.patchWidth[p] > 40e-6 && truth.patchWidth[p] < kStrip && truth.patchArea[p] > 0.05e-6 && gentle[p] > 0.7 * rim[p];
         if (strip && lean[p] < 0.2) s.faceted += truth.patchArea[p];
     }
-    std::vector<std::array<std::pair<double, double>, 2>> sides(truth.area.size());  // its two longest edges: length, jump
+    std::vector<std::array<std::pair<double, double>, 2>> sides(truth.area.size());
     for (const Truth::Edge& e : truth.edges) {
         const double jump = (angleBetween(normalOf(mesh, e.cornerA[0]), normalOf(mesh, e.cornerB[0])) + angleBetween(normalOf(mesh, e.cornerA[1]), normalOf(mesh, e.cornerB[1]))) / 2;
         for (const uint32_t corner : {e.cornerA[0], e.cornerB[0]}) {

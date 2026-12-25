@@ -1,7 +1,5 @@
 #pragma once
 
-// What the tests of the path tracer share: checks, statistics, dice, shapes, rays and scenes.
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -27,7 +25,6 @@
 
 using namespace pathtracer;
 
-// The tests leave some processors free, so that the computer stays usable while they run.
 const int kThreads = 6;
 inline Settings fewThreads() {
     Settings settings;
@@ -70,7 +67,6 @@ inline void checkNear(double got, double wanted, double within, const char* what
     check(std::fabs(got - wanted) <= within, what, line, where + "got " + number(got) + ", wanted " + number(wanted) + " within " + number(within));
 }
 
-// The average of numbers that chance made, each from a seed of its own.
 struct Tally {
     double sum = 0, squares = 0;
     long long count = 0;
@@ -91,7 +87,6 @@ inline void checkMean(const Tally& tally, double wanted, double within, const ch
 #define CHECK_NEAR(got, wanted, within, where) checkNear((got), (wanted), (within), #got " ~ " #wanted, __LINE__, (where))
 #define CHECK_MEAN(tally, wanted, within, where) checkMean((tally), (wanted), (within), #tally " ~ " #wanted, __LINE__, (where))
 
-// Not the path tracer's own random numbers: those are being tested.
 struct Dice {
     uint64_t state;
     explicit Dice(uint64_t seed) : state(seed * 2862933555777941757ULL + 3037000493ULL) { next(), next(); }
@@ -108,8 +103,6 @@ struct Dice {
         return vec3(static_cast<float>(r * std::cos(turn)), static_cast<float>(r * std::sin(turn)), static_cast<float>(z));
     }
 };
-
-// ---- Shapes to throw rays at ------------------------------------------------------------------------------------------
 
 struct Soup {
     std::vector<float> vertices;
@@ -129,8 +122,6 @@ struct Soup {
     std::shared_ptr<const Shape> shape() const { return std::make_shared<Shape>(vertices, 6, indices); }
 };
 
-// A ball of `across` x 2 `across` patches. `opening`: the part of its surface missing at the top, `flat`: normals of the
-// triangles instead of the round ones, `inside`: normals to the middle.
 inline Soup ball(float radius, int across, double opening = 0, bool flat = false, bool inside = false) {
     Soup soup;
     const int around = 2 * across;
@@ -170,7 +161,6 @@ inline Soup randomSoup(int count, uint64_t seed, float reach, float size) {
     return soup;
 }
 
-// Rays that are likely to go wrong: at corners, along edges, from the faces of the box, square to the axes.
 inline Ray trickyRay(const Shape& shape, Dice& dice) {
     const Box& box = shape.box();
     const float3 middle = (box.low + box.high) * 0.5f, half = simd::max((box.high - box.low) * 0.5f, vec3(1e-6f));
@@ -181,41 +171,36 @@ inline Ray trickyRay(const Shape& shape, Dice& dice) {
     const float3 a = shape.corners()[at[0]].position, b = shape.corners()[at[1]].position, c = shape.corners()[at[2]].position;
     switch (static_cast<int>(dice.next() * 7)) {
         case 0: ray.direction = dice.direction(); break;
-        case 1: ray.direction = a - ray.origin; break;                                             // at a corner
-        case 2: ray.direction = a + (b - a) * static_cast<float>(dice.next()) - ray.origin; break;  // at an edge
-        case 3: {                                                                                   // square to two axes
+        case 1: ray.direction = a - ray.origin; break;
+        case 2: ray.direction = a + (b - a) * static_cast<float>(dice.next()) - ray.origin; break;
+        case 3: {
             ray.direction = vec3(0);
             ray.direction[static_cast<int>(dice.next() * 3)] = dice.next() < 0.5 ? -1.0f : 1.0f;
             break;
         }
-        case 4: {                                                                                   // square, through a corner
+        case 4: {
             const int axis = static_cast<int>(dice.next() * 3);
             ray.origin = a, ray.origin[axis] = box.low[axis] - half[axis];
             ray.direction = vec3(0), ray.direction[axis] = 1;
             break;
         }
-        case 5: ray.origin = a, ray.direction = dice.direction(); break;                            // from a corner
-        default: ray.origin = (a + b + c) / 3.0f, ray.direction = dice.direction(); break;          // from a face
+        case 5: ray.origin = a, ray.direction = dice.direction(); break;
+        default: ray.origin = (a + b + c) / 3.0f, ray.direction = dice.direction(); break;
     }
     if (simd::length(ray.direction) == 0) ray.direction = vec3(0, 0, 1);
     return ray;
 }
 
-// ---- Scenes ---------------------------------------------------------------------------------------------------------
-
 inline void evenRoom(World& world, float level) {
     world.room.domeColor = vec3(1), world.room.domeLevel = level, world.room.domeRise = 0;
 }
 
-// A matte floor at z = 0, flat for a hundred metres around: the paper, without the table.
-// It ends a millimetre higher up, not at 0, or rounding would decide whether a ray that lands on it finds it.
 inline void floorOf(World& world, float color) {
     Room& room = world.room;
     room.hasPaper = true, room.paperColor = vec3(color), room.tableCentre = room.tableHalf = vec2(0, 0);
     room.paperHeight = 0, room.tableTop = 0, room.paperFlat = 100, room.paperCurve = 100, room.paperTop = 0.001f, room.wallLamps = 0;
 }
 
-// The camera a little above a point of the floor, looking straight at it through a narrow lens: all pixels see that point.
 inline View pointView(Vec3 at, Vec3 from) { return viewOf(from, at, 0.0005, 4, 4); }
 
 inline Softbox softboxAt(Vec3 centre, double halfWidth, double halfHeight, Vec3 radiance, double lamp, double spread) {
