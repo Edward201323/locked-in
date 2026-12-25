@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <limits>
 
 #include "../kinematics.h"
 #include "../normalstore.h"
@@ -94,7 +93,7 @@ double ArmCollision::penetrationWithMarginMetres(const std::vector<double>& mode
 }
 
 double ArmCollision::surfacePenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const {
-    double deepest = -std::numeric_limits<double>::infinity();
+    double deepest = -1e300;
     for (const LinkOutline& outline : outlines_) {
         const bool standsOnTable = outline.link == arm_.robot.root;
         if (standsOnTable) continue;

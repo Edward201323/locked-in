@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <limits>
 #include <optional>
 #include <vector>
 
@@ -196,7 +195,7 @@ int checkRecording(const Arm& arm, ArmCollision& collision, Obstacle obstacle, c
     long long samples = 0;
     long long samplesInside = 0;
     double firstSeconds = 0;
-    Contact deepest{-std::numeric_limits<double>::infinity(), ""};
+    Contact deepest{-1e300, ""};
     double deepestAtSeconds = 0;
     std::string line;
     while (std::getline(file, line)) {
