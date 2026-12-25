@@ -16,9 +16,6 @@ const double kPiece = 4;    // milliseconds, about; the window's own drawing get
 const double kParts[] = {1, 0.9, 0.8, 0.71, 0.63, 0.56, 0.5, 0.44, 0.39, 0.35, 0.31, 0.27, 0.24, 0.21, 0.18, 0.15, 0.12, 0.1};
 const int kPartCount = sizeof kParts / sizeof *kParts;
 const double kAfresh = 100;  // milliseconds without a picture, after which the next may have another size at once
-// How much brighter than its colour solid plastic has to be to stand in for plastic that light goes through, see quickExpose: the part of
-// the way to white. Then pictures from close by are as bright as the finished ones.
-const float kSolid = 0.4f;
 
 // As in preview.metal.
 struct Quick {
@@ -170,12 +167,6 @@ bool MetalPreview::Insides::attempt(const std::shared_ptr<const World>& world, c
     memory.within = turns[pictures % 4], memory.size = simd::make_uint2(width, height);
     const View from = goesOn ? viewBefore : view;
     const Chip::Things things = chip.arrange(*world);
-    const id<MTLBuffer> solid = [chip.device newBufferWithBytes:things.placements.contents length:things.placements.length options:MTLResourceStorageModeShared];
-    for (size_t i = 0; i < world->thingCount(); ++i) {
-        Look& look = static_cast<Placement*>(solid.contents)[i].look;
-        if (look.step > 0) look.color += (1.0f - look.color) * kSolid;
-        look.step = 0;
-    }
     Quick quick{width, height, before.size, memory.within, before.within, 0, pictures++ * kSamples, kSamples, settings.seed, settings.mostBounces, goesOn, static_cast<float>(kMostBefore)};
 
     const auto bind = [&](id<MTLComputeCommandEncoder> encoder) {
@@ -206,7 +197,6 @@ bool MetalPreview::Insides::attempt(const std::shared_ptr<const World>& world, c
         works.push_back([&, row](id<MTLComputeCommandEncoder> encoder) {
             quick.firstRow = row;
             bind(encoder), bindScene(encoder);
-            [encoder setBuffer:solid offset:0 atIndex:9];
             const id<MTLTexture> used[] = {paper->matte, paper->rest};
             [encoder setTextures:used withRange:NSMakeRange(0, 2)];
             each(encoder, expose, width, std::min(rows, height - row));

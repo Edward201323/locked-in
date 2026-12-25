@@ -14,13 +14,16 @@ const double kPi = 3.14159265358979323846;
 // Millimetres. A head's outline is given from its middle to its foot: how far out, and how high.
 struct Head {
     std::vector<std::pair<double, double>> outline;
-    double tip, arm;             // the cross: from the middle to the end of an arm, and how wide an arm is
-    double depth, depthAtTip;    // below the top
+    double tip, arm;  // the cross at the top: from the middle to the end of an arm, and how wide an arm is
+    double depth;     // of its floor, below the top
 };
 // M3 x 6 into the discs of the servos, and M2 x 6 into their cases. Sizes from ISO 7045, the model's own horn screw and photographs.
-const Head kM3{{{0, 2.0}, {1.0, 1.90}, {1.6, 1.74}, {2.0, 1.55}, {2.3, 1.25}, {2.45, 0.85}, {2.5, 0.4}, {2.5, 0}}, 1.5, 0.9, 1.6, 0.4};
-const Head kM2{{{0, 1.4}, {0.7, 1.32}, {1.1, 1.20}, {1.4, 1.02}, {1.62, 0.75}, {1.72, 0.45}, {1.75, 0.2}, {1.75, 0}}, 0.95, 0.5, 1.05, 0.4};
-const double kLean = 0.13;  // how far a wall of the cross leans outwards, for each step down: about 7 degrees
+const Head kM3{{{0, 2.0}, {1.0, 1.90}, {1.6, 1.74}, {2.0, 1.55}, {2.3, 1.25}, {2.45, 0.85}, {2.5, 0.4}, {2.5, 0}}, 1.5, 0.9, 1.6};
+const Head kM2{{{0, 1.4}, {0.7, 1.32}, {1.1, 1.20}, {1.4, 1.02}, {1.62, 0.75}, {1.72, 0.45}, {1.75, 0.2}, {1.75, 0}}, 0.95, 0.5, 1.05};
+// How far the walls of the cross lean, for each step down: those along an arm about 7 degrees, those at its end 26, as the driver's tip does.
+// So the cross is a narrow well that light seldom gets out of. With a floor that rises to the ends of the arms, one of them always faces the
+// camera, shines, and looks like a bar that sticks out.
+const double kLean = 0.13, kLeanAtTip = 0.49;
 
 struct Screw {
     Vec3 seat, out;
@@ -94,7 +97,7 @@ double heightAt(const Head& head, double r) {
     return head.outline.back().second;
 }
 
-// How far the cross reaches from the middle in a direction.
+// How far a cross reaches from the middle in a direction.
 double crossAt(const Head& head, double angle) {
     const double c = std::fabs(std::cos(angle)), s = std::fabs(std::sin(angle)), along = std::max(c, s), aside = std::min(c, s), half = head.arm / 2;
     // Inside the arm that lies this way: up to its end or its side, whichever comes first.
@@ -123,7 +126,7 @@ public:
     }
 };
 
-void addHead(Builder& to, const Head& head, double turned) {
+void addHead(Builder& to, Builder& well, const Head& head, double turned) {
     // The directions: evenly round, and each corner of the cross.
     std::vector<double> angles;
     for (int i = 0; i < 40; ++i) angles.push_back(2 * kPi * i / 40);
@@ -152,35 +155,38 @@ void addHead(Builder& to, const Head& head, double turned) {
             round.push_back(to.add(way * out + Vec3{0, 0, r < inner ? heightAt(head, inner) : h}, normal));
         }
         rim.push_back(way * inner + Vec3{0, 0, heightAt(head, inner)});
-        // The floor rises from the middle to the ends of the arms.
-        const auto floorAt = [&](double r) { return top - head.depth + (head.depth - head.depthAtTip) * r / head.tip; };
-        const double low = floorAt(inner), in = std::max(0.05, inner - kLean * (rim.back().z - low));
-        foot.push_back(way * in + Vec3{0, 0, floorAt(in)});
+        // The same place on the smaller cross of the floor: corners stand over corners.
+        const double half = head.arm / 2, lowHalf = half - kLean * head.depth, lowTip = head.tip - kLeanAtTip * head.depth;
+        const double c = std::cos(angle) * inner, s = std::sin(angle) * inner, along = std::max(std::fabs(c), std::fabs(s)), aside = std::min(std::fabs(c), std::fabs(s));
+        const double lowAlong = lowHalf + (along - half) * (lowTip - lowHalf) / (head.tip - half), lowAside = aside * lowHalf / half;
+        const Vec3 low = std::fabs(c) >= std::fabs(s) ? Vec3{std::copysign(lowAlong, c), std::copysign(lowAside, s), 0} : Vec3{std::copysign(lowAside, c), std::copysign(lowAlong, s), 0};
+        foot.push_back({low.x * std::cos(turned) - low.y * std::sin(turned), low.x * std::sin(turned) + low.y * std::cos(turned), top - head.depth});
     }
-    const Vec3 middle{0, 0, top - head.depth};
+    const Vec3 middle{0, 0, top - head.depth - 0.15};
     for (size_t a = 0; a < count; ++a) {
         const size_t b = (a + 1) % count;
         for (size_t i = 0; i + 1 < rings; ++i) {
             const uint32_t p = round[a * rings + i], q = round[b * rings + i];
             to.indices.insert(to.indices.end(), {p, p + 1, q + 1, p, q + 1, q});
         }
-        to.flat(rim[a], rim[b], foot[b]), to.flat(rim[a], foot[b], foot[a]);
-        to.flat(middle, foot[a], foot[b]);
+        well.flat(rim[a], rim[b], foot[b]), well.flat(rim[a], foot[b], foot[a]);
+        well.flat(middle, foot[a], foot[b]);
     }
 }
 
 }
 
-studio::MeshData makeScrewHeads(const Mesh& part) {
-    Builder made;
+ScrewHeads makeScrewHeads(const Mesh& part) {
+    Builder made, crosses;
     int count = 0;
     for (const Screw& screw : screwsOf(part.triangleCount())) {
         made.seat = screw.seat, made.out = screw.out;
         made.side = std::fabs(screw.out.z) > 0.5 ? Vec3{1, 0, 0} : Vec3{0, 0, 1};
         made.over = cross(made.out, made.side);
-        addHead(made, *screw.head, 2.4 * count++);  // no two screws stop at the same angle
+        crosses.seat = made.seat, crosses.out = made.out, crosses.side = made.side, crosses.over = made.over;
+        addHead(made, crosses, *screw.head, 2.4 * count++);  // no two screws stop at the same angle
     }
-    return {std::move(made.vertices), 6, std::move(made.indices)};
+    return {{std::move(made.vertices), 6, std::move(made.indices)}, {std::move(crosses.vertices), 6, std::move(crosses.indices)}};
 }
 
 }

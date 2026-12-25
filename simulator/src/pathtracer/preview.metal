@@ -64,7 +64,7 @@ kernel void quickLook(uint2 at [[thread_position_in_grid]], constant Quick& quic
         away = found.away;
         // The shape's own normal: the fine pattern of the material would only keep the filter from finding out who is alike.
         spot.normal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
-        ground = surfaceOf(found, *placement, room, -ray.direction).matte;
+        ground = surfaceOf(found, *placement, room, -ray.direction, true).matte;
         spot.whose = min(2u + uint(found.thing), kThings) | (all(ground < 0.002f) ? kMetal : 0u);
     } else if (room.hasPaper) {
         away = paperAlong(room, ray);
@@ -82,10 +82,10 @@ kernel void quickLook(uint2 at [[thread_position_in_grid]], constant Quick& quic
 
 kernel void quickExpose(uint2 inPiece [[thread_position_in_grid]], constant Quick& quick [[buffer(0)]], constant Room& room [[buffer(1)]], constant View& view [[buffer(2)]],
                         device const float2* gloss [[buffer(3)]], raytracing::instance_acceleration_structure things [[buffer(4)]],
-                        device const Placement* placements [[buffer(5)]], device const Mesh* meshes [[buffer(6)]], device const Placement* solid [[buffer(9)]],
-                        texture2d<float, access::write> matteOut [[texture(0)]], texture2d<float, access::write> restOut [[texture(1)]]) {
+                        device const Placement* placements [[buffer(5)]], device const Mesh* meshes [[buffer(6)]], texture2d<float, access::write> matteOut [[texture(0)]],
+                        texture2d<float, access::write> restOut [[texture(1)]]) {
     const uint2 at = uint2(inPiece.x, inPiece.y + quick.firstRow);
-    Tracer tracer{things, placements, meshes};
+    const Tracer tracer{things, placements, meshes};
     float3 light = float3(0.0f), matteLight = float3(0.0f), matte = float3(0.0f);
     float ofMatte = 0.0f, ofRest = 0.0f;
     // All samples go through the same place, so that a pixel's light is that of a single surface.
@@ -95,8 +95,6 @@ kernel void quickExpose(uint2 inPiece [[thread_position_in_grid]], constant Quic
     bool ended = true;
     for (uint i = 0; i < quick.samples;) {  // see samplesOf() in trace.metal
         if (ended) path = setOut(ray, evenlyFor(at.x, at.y, quick.firstSample + i, quick.seed, 6u));
-        // Light on its way through the plastic is followed only where one looks at the plastic itself. Further on it is as bright, but solid.
-        tracer.placements = path.bounce == 0 ? placements : solid;
         ended = !oneFurther(tracer, room, gloss, quick.mostBounces, path);
         if (!ended) continue;
         ++i;
@@ -108,8 +106,8 @@ kernel void quickExpose(uint2 inPiece [[thread_position_in_grid]], constant Quic
     }
     const float count = float(quick.samples), others = max(count - 1.0f, 1.0f);
     const float3 ground = max(matte, 0.004f), own = matteLight / count, rest = max(light / count - own, 0.0f);
-    matteOut.write(rounded(float4(own / ground, max(ofMatte / count - square(luminance(own)), 0.0f) / others / square(luminance(ground)))), at);
-    restOut.write(rounded(float4(rest, max(ofRest / count - square(luminance(rest)), 0.0f) / others)), at);
+    matteOut.write(rounded(float4(own / ground, sqrt(max(ofMatte / count - square(luminance(own)), 0.0f) / others) / luminance(ground))), at);
+    restOut.write(rounded(float4(rest, sqrt(max(ofRest / count - square(luminance(rest)), 0.0f) / others))), at);
 }
 
 // How much two pixels show the same surface, from 0 to 1: by which way they face, and by how far each is from the plane the other lies in.
@@ -132,15 +130,19 @@ constant int2 kAround[8] = {int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0),
 constant float kNearness[8] = {0.25f, 0.5f, 0.25f, 0.5f, 0.5f, 0.25f, 0.5f, 0.25f};
 
 // How bright it is around each pixel, on the same surface: a calmer picture, that the others ask who is alike. Two numbers for the light
-// from the matte ground, brightness and noise, and two for the rest.
+// from the matte ground, brightness and noise, and two for the rest. The noise is kept as a length, as in trace.metal: its square would be
+// nothing for dark things. But it is the squares that add up.
+inline float4 withSquares(float4 v) { return float4(v.x, v.y * v.y, v.z, v.w * v.w); }
+inline float4 withLengths(float4 v) { return float4(v.x, sqrt(v.y), v.z, sqrt(v.w)); }
+
 kernel void quickGuide(uint2 at [[thread_position_in_grid]], constant Quick& quick [[buffer(0)]], constant int& step [[buffer(1)]], constant View& view [[buffer(2)]],
                        texture2d<float, access::read> matte [[texture(0)]], texture2d<float, access::read> rest [[texture(1)]],
                        texture2d<uint, access::read> spots [[texture(3)]], texture2d<float, access::read> guideIn [[texture(5)]],
                        texture2d<float, access::write> guideOut [[texture(6)]]) {
     const auto valueAt = [&](uint2 p) {
-        if (step > 1) return guideIn.read(p);
+        if (step > 1) return withSquares(guideIn.read(p));
         const float4 a = matte.read(p), b = rest.read(p);
-        return float4(luminance(a.xyz), a.w, luminance(b.xyz), b.w);
+        return withSquares(float4(luminance(a.xyz), a.w, luminance(b.xyz), b.w));
     };
     float4 sum = valueAt(at);
     const Spot own = unpacked(spots.read(at).xy);
@@ -157,7 +159,7 @@ kernel void quickGuide(uint2 at [[thread_position_in_grid]], constant Quick& qui
         }
         sum /= float2(weights, weights * weights).xyxy;
     }
-    guideOut.write(rounded(sum), at);
+    guideOut.write(rounded(withLengths(sum)), at);
 }
 
 // The light of the pictures before, where it still holds. Out go this picture's light with theirs, and how many pictures are in it.
@@ -170,7 +172,7 @@ kernel void quickRejoin(uint2 at [[thread_position_in_grid]], constant Quick& qu
                         texture2d<float, access::read> matteBefore [[texture(10)]], texture2d<float, access::read> restBefore [[texture(11)]],
                         texture2d<uint, access::read> spotsBefore [[texture(12)]], texture2d<float, access::read> guideBefore [[texture(13)]],
                         texture2d<float, access::read> countsBefore [[texture(14)]]) {
-    float4 matte = matteIn.read(at), rest = restIn.read(at), guide = guideIn.read(at);
+    float4 matte = matteIn.read(at), rest = restIn.read(at), guide = withSquares(guideIn.read(at));
     float2 counts = float2(0.0f);
     const Spot own = unpacked(spots.read(at).xy);
     float2 from = float2(-1.0f);
@@ -204,7 +206,7 @@ kernel void quickRejoin(uint2 at [[thread_position_in_grid]], constant Quick& qu
             if (old.whose != own.whose || abs(old.nearness - nearnessThen) > 0.03f * nearnessThen) continue;
             const float weight = (corner.x ? part.x : 1.0f - part.x) * (corner.y ? part.y : 1.0f - part.y);
             oldMatte += matteBefore.read(uint2(p)) * weight, oldRest += restBefore.read(uint2(p)) * weight;
-            oldGuide += guideBefore.read(uint2(p)) * weight, oldCounts += countsBefore.read(uint2(p)).xy * weight;
+            oldGuide += withSquares(guideBefore.read(uint2(p))) * weight, oldCounts += countsBefore.read(uint2(p)).xy * weight;
             weights += weight;
         }
         if (weights > 0.01f) {
@@ -218,12 +220,11 @@ kernel void quickRejoin(uint2 at [[thread_position_in_grid]], constant Quick& qu
             counts = min(oldCounts * (1.0f - smoothstep(2.0f, 9.0f, far)), quick.mostBefore);
             counts.y = min(counts.y, 0.1f / max(turnedBy, 1e-4f));  // a reflection moves over a surface as one goes round it
             const float2 fresh = 1.0f / (counts + 1.0f), old = 1.0f - fresh;
-            matte = matte * float4(float3(fresh.x), fresh.x * fresh.x) + oldMatte * float4(float3(old.x), old.x * old.x);
-            rest = rest * float4(float3(fresh.y), fresh.y * fresh.y) + oldRest * float4(float3(old.y), old.y * old.y);
+            matte = matte * fresh.x + oldMatte * old.x, rest = rest * fresh.y + oldRest * old.y;
             guide = guide * float4(fresh.x, fresh.x * fresh.x, fresh.y, fresh.y * fresh.y) + oldGuide * float4(old.x, old.x * old.x, old.y, old.y * old.y);
         }
     }
-    matteOut.write(rounded(matte), at), restOut.write(rounded(rest), at), guideOut.write(rounded(guide), at);
+    matteOut.write(rounded(matte), at), restOut.write(rounded(rest), at), guideOut.write(rounded(withLengths(guide)), at);
     countsOut.write(float4(counts + 1.0f, 0.0f, 0.0f), at);
 }
 
@@ -235,7 +236,7 @@ kernel void quickSmooth(uint2 at [[thread_position_in_grid]], constant Quick& qu
     const Spot own = unpacked(spots.read(at).xy);
     if (own.nearness > 0.0f) {
         const Plane plane = planeOf(quick, view, own, throughCoarse(quick, view, at));
-        const float4 mine = guide.read(at);
+        const float4 mine = withSquares(guide.read(at));
         float2 weights = float2(1.0f), darkest = float2(kFar), lightest = float2(0.0f), darker = darkest, lighter = lightest;
         int others = 0;
         for (int i = 0; i < 8; ++i) {
@@ -256,7 +257,7 @@ kernel void quickSmooth(uint2 at [[thread_position_in_grid]], constant Quick& qu
             const float same = kNearness[i] * alike(plane, other, throughCoarse(quick, view, uint2(there)));
             if (same < 1e-3f) continue;
             // By the noise of both, or a dark pixel would leave the bright ones out more often than they leave out it.
-            const float4 theirs = guide.read(uint2(there));
+            const float4 theirs = withSquares(guide.read(uint2(there)));
             const float2 weight = same * exp(-abs(theirs.xz - mine.xz) / (3.0f * sqrt(mine.yw + theirs.yw) + 0.01f * mine.xz + 1e-6f));
             matte += matteIn.read(uint2(there)).xyz * weight.x, rest += restIn.read(uint2(there)).xyz * weight.y, weights += weight;
         }
