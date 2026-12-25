@@ -377,15 +377,6 @@ void testMath() {
         CHECK_NEAR(projected(narrow, {std::tan(19 * kDegrees) * 2 * 980.0 / 800, 0, -2}).x, 1, 1e-12);
     }
 
-    test("math3d: orthographic maps its box onto the cube from -1 to 1");
-    {
-        const Mat4 o = orthographic(-2, 6, -1, 3, 0.5, 20.5);
-        CHECK_VEC(transformPoint(o, {-2, -1, -0.5}), Vec3({-1, -1, -1}), 1e-12);
-        CHECK_VEC(transformPoint(o, {6, 3, -20.5}), Vec3({1, 1, 1}), 1e-12);
-        CHECK_VEC(transformPoint(o, {2, 1, -10.5}), Vec3({0, 0, 0}), 1e-12);
-        CHECK(o.at(3, 3) == 1 && o.at(3, 2) == 0);
-    }
-
     test("math3d: lookAt puts the eye at the origin looking down -Z with up as +Y");
     for (int trial = 0; trial < 100; ++trial) {
         const Vec3 eye = random.direction() * random.between(0.2, 5);
@@ -2829,24 +2820,6 @@ void testShapes() {
         CHECK_MSG(inwards == 0, std::to_string(inwards) + " triangles face inwards");
         const double rounded = (width * depth - (4 - kPi) * corner * corner) * height;
         CHECK(volumeOf(slab) > 0.99 * rounded && volumeOf(slab) < rounded);
-    }
-
-    test("shapes: the ground is one flat square facing up");
-    {
-        const Mesh ground = makeGround(150);
-        CHECK(ground.triangleCount() == 2);
-        CHECK_VEC(ground.low, Vec3({-150, -150, 0}), 0);
-        CHECK_VEC(ground.high, Vec3({150, 150, 0}), 0);
-        double area = 0;
-        for (size_t t = 0; t < ground.triangleCount(); ++t) {
-            const Vec3 a = cornerPosition(ground, t * 3), b = cornerPosition(ground, t * 3 + 1), c = cornerPosition(ground, t * 3 + 2);
-            area += cross(b - a, c - a).z / 2;
-            for (int k = 0; k < 3; ++k) {
-                CHECK(cornerPosition(ground, t * 3 + k).z == 0);
-                CHECK_VEC(cornerNormal(ground, t * 3 + k), Vec3({0, 0, 1}), 0);
-            }
-        }
-        CHECK_NEAR(area, 300.0 * 300.0, 1e-6);
     }
 
     test("shapes: the ball that marks the gripper's target");

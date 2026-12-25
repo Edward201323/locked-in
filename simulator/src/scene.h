@@ -6,7 +6,6 @@
 #include "stl.h"
 
 enum class Role {
-    Ground,
     Platform,
     Printed,
     Servo,
@@ -23,20 +22,16 @@ struct Material {
 struct DrawItem {
     int mesh = 0;
     Mat4 model;
-    Material material;
+    Material material;  // of an object or the marker. What the arm and the table are made of is for the style to say
     Role role = Role::Printed;
 };
 
 struct Scene {
     Vec3 eye, target;
     double verticalFov = 0.6;
-    Vec3 shadowCenter;
-    double shadowRadius = 1;
-    bool tableGrid = false;  // lines every 10 cm on the table, for the styles that can draw them
+    bool tableGrid = false;  // lines every 10 cm on the table
 };
 
 struct SceneMesh {
-    unsigned int vertexArray = 0, vertexBuffer = 0;
-    int vertexCount = 0;
     Mesh shape;
 };

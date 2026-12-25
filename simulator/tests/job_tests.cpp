@@ -1,0 +1,283 @@
+// The window's traced pictures: what Job hands out, of which moment, and what it must not hand out any more.
+
+#include "job_tests.h"
+#include "pathtracer_testing.h"
+#include "pathtracer/metal_exposure.h"
+#include "pathtracer/metal_preview.h"
+
+namespace {
+
+View standard(int width = 1280, int height = 800) { return viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, width, height); }
+
+void pause(double seconds) { std::this_thread::sleep_for(std::chrono::duration<double>(std::max(seconds, 0.0))); }
+
+// The next print for which `wanted` is true, waited for at most `patience` seconds.
+template <class Wanted>
+bool wait(Job& job, Job::Print& print, Wanted wanted, double patience = 5) {
+    for (const double until = seconds() + patience; seconds() < until; pause(0.0002)) {
+        if (job.take(print) && wanted(print)) return true;
+    }
+    return false;
+}
+
+// From somewhere on a circle around the middle.
+View onTheWay(double turn, int width = 1280, int height = 800) {
+    return viewOf({0.9 * std::sin(turn), -0.9 * std::cos(turn), 0.45}, {0, 0, 0.09}, 0.6, width, height);
+}
+
+bool fits(const Job::Print& print, const View& view) {
+    const size_t pixels = static_cast<size_t>(print.width) * print.height;
+    const bool full = print.width == view.width && print.height == view.height;
+    return pixels > 0 && print.width <= view.width && print.height <= view.height && print.forScreen.size() == pixels * 4 &&
+           print.pixels.size() == (print.preview ? 0 : pixels * 3) && (full || print.preview);
+}
+
+const auto kAny = [](const Job::Print&) { return true; };
+const auto kRefined = [](const Job::Print& print) { return !print.preview; };
+
+void testMoving() {
+    test("job: while things move there are previews all the time, and then what stands still is refined", [] {
+        const auto world = smallStudio();
+        std::atomic<int> inside{0}, together{0};
+        const auto setup = [&] {
+            together += ++inside > 1;
+            pause(0.001);
+            --inside;
+            return world;
+        };
+        Settings settings = fewThreads();
+        settings.samples = 1 << 20;
+        Job job(settings);
+        Job::Print print;
+        long last = 0, seen = 0;
+        int previews = 0, back = 0, stale = 0, wrong = 0, troubles = 0;
+        double longest = 0;
+        for (int i = 0; i < 250; ++i) {
+            const double before = seconds();
+            last = job.ask(setup, onTheWay(0.01 * i));
+            const bool got = job.take(print);
+            longest = std::max(longest, seconds() - before);
+            if (got) previews += print.preview, back += print.moment < seen, stale += !print.preview && print.moment != last, wrong += !fits(print, standard()), seen = print.moment;
+            troubles += !job.trouble().empty();
+            pause(0.004);
+        }
+        CHECK_MSG(previews >= 5, "only " + number(previews) + " previews in a second");
+        CHECK(wait(job, print, [&](const Job::Print& one) {
+            back += one.moment < seen, stale += !one.preview && one.moment != last, wrong += !fits(one, standard()), seen = one.moment;
+            return !one.preview;
+        }));
+        CHECK(print.moment == last);
+        CHECK_MSG(back == 0, number(back) + " prints were of an older moment than the one before");
+        CHECK_MSG(stale == 0, number(stale) + " refined prints were not of the last moment");
+        CHECK_MSG(wrong == 0, number(wrong) + " prints were not as large as they said, or larger than the window");
+        CHECK(together == 0);
+        CHECK_MSG(troubles == 0 && job.trouble().empty(), "being stopped was taken for a chip that gives up, " + number(troubles) + " times");
+        CHECK_MSG(longest < 0.1, "a call took " + number(longest * 1000) + " ms");  // about a hundredth of one; but the computer may be busy
+    });
+    test("job: after another size none of the old one comes", [] {
+        const auto world = smallStudio();
+        const auto setup = [&] { return world; };
+        Settings settings = fewThreads();
+        settings.samples = 1 << 20;
+        Job job(settings);
+        Dice dice(62);
+        int wrong = 0;
+        for (int i = 0; i < 30; ++i) {
+            Job::Print print;
+            job.ask(setup, standard());
+            pause(0.03 * dice.next());
+            const long second = job.ask(setup, standard(800, 1000));
+            CHECK(wait(job, print, kAny));
+            wrong += print.moment != second || !fits(print, standard(800, 1000));
+        }
+        CHECK_MSG(wrong == 0, number(wrong) + " of 30 had the size from before");
+    });
+}
+
+void testStopped() {
+    test("job: a preview that is stopped before it has begun is no trouble", [] {
+        const auto world = smallStudio();
+        const Settings settings = fewThreads();
+        MetalPreview preview;
+        const std::atomic<bool> stop{true};
+        for (int i = 0; i < 20; ++i) {
+            CHECK(!preview.take(world, onTheWay(0.01 * i), settings, 45, false, &stop));
+            CHECK_MSG(preview.failure().empty(), preview.failure());
+        }
+        CHECK(preview.take(world, standard(), settings, 45, false, nullptr) && preview.failure().empty());
+    });
+}
+
+void testLast() {
+    test("job: the last print is the one that MetalExposure makes by itself, and then nothing more happens", [] {
+        const auto world = smallStudio();
+        std::atomic<int> setups{0};
+        const auto setup = [&] { return ++setups, world; };
+        const View view = standard(320, 200);
+        Settings settings = fewThreads();
+        settings.noise = 3;
+        MetalExposure alone(world, view, settings);
+        while (alone.expose(16)) {}
+        const std::vector<unsigned char> wanted = alone.print();
+        Job job(settings);
+        Job::Print print;
+        job.ask(setup, onTheWay(1, 320, 200));  // what comes before leaves nothing behind
+        CHECK(wait(job, print, kRefined));
+        const long moment = job.ask(setup, view);
+        CHECK(wait(job, print, [](const Job::Print& one) { return one.clean; }, 20));
+        CHECK(print.moment == moment && !print.preview);
+        CHECK(!wanted.empty() && print.pixels == wanted);
+        CHECK_NEAR(print.samples, alone.samplesPerPixel(), 1e-9, "samples: ");
+        size_t others = print.forScreen.size() != wanted.size() / 3 * 4;
+        for (size_t i = 0; !others && i < wanted.size() / 3; ++i) {
+            const unsigned char *screen = &print.forScreen[i * 4], *pixel = &wanted[i * 3];
+            others += screen[0] != pixel[2] || screen[1] != pixel[1] || screen[2] != pixel[0] || screen[3] != 255;
+        }
+        CHECK_MSG(others == 0, "the colours for the screen are other ones");
+        const int before = setups;
+        int more = 0;
+        for (int look = 0; look < 300; ++look, pause(0.001)) more += job.take(print);
+        CHECK(more == 0 && setups == before && job.trouble().empty());
+    });
+}
+
+void testOnTheWay() {
+    test("job: a picture that is looked at on the way comes out the same", [] {
+        const auto world = smallStudio();
+        const View view = standard(960, 600);
+        Settings settings = fewThreads();
+        settings.noise = 0.7f;
+        MetalExposure whole(world, view, settings), parts(world, view, settings);
+        int steps = 0, looks = 0;
+        while (whole.expose(16)) ++steps;
+        parts.comeBackAfter(1);
+        while (parts.expose(16)) ++looks, CHECK(!parts.print().empty());
+        CHECK_MSG(looks > steps + 5, "it came back " + number(looks) + " times, and " + number(steps) + " without being asked to");
+        CHECK_NEAR(parts.samplesPerPixel(), whole.samplesPerPixel(), 1e-9, "samples: ");
+        CHECK(parts.print() == whole.print());
+    });
+}
+
+// The chip loses all that it is given from now on, until there is trouble.
+void breakDown(const Job& job) {
+    setenv("SO101_FAIL_METAL", "0+", 1);
+    for (const double until = seconds() + 5; job.trouble().empty() && seconds() < until; pause(0.0002)) {}
+    CHECK(!job.trouble().empty());
+}
+
+void testTrouble() {
+    Settings settings = fewThreads();
+    settings.samples = 1 << 20;
+    const auto world = smallStudio();
+    test("job: a chip that gives up is reported, left alone for two seconds and then tried again with the newest wish", [&] {
+        std::atomic<int> setups{0};
+        const auto setup = [&] { return ++setups, world; };
+        Job job(settings);
+        Job::Print print;
+        job.ask(setup, standard());
+        breakDown(job);
+        const double gaveUp = seconds();
+        CHECK(!job.take(print));
+        unsetenv("SO101_FAIL_METAL");
+        const int before = setups;
+        int early = 0;
+        long last = 0;
+        for (int i = 0; seconds() < gaveUp + 1.8; ++i) last = job.ask(setup, onTheWay(0.01 * i)), pause(0.01), early += job.take(print);
+        CHECK(early == 0 && setups == before && !job.trouble().empty());
+        int others = 0;
+        CHECK(wait(job, print, [&](const Job::Print& one) { return others += one.moment != last, !one.preview; }));
+        CHECK_MSG(others == 0 && print.moment == last, "after the trouble something else was shown than what was asked for last");
+        CHECK(job.trouble().empty());
+    });
+    test("job: a view that stands still comes back by itself after trouble, also if the chip needs longer", [&] {
+        Job job(settings);
+        Job::Print print;
+        const long moment = job.ask([&] { return world; }, standard());
+        CHECK(wait(job, print, kRefined));  // so that it is a refined one that gets lost
+        breakDown(job);
+        const double gaveUp = seconds();
+        while (job.take(print)) {}
+        while (seconds() < gaveUp + 2.5) pause(0.01);
+        CHECK(!job.take(print) && !job.trouble().empty());
+        unsetenv("SO101_FAIL_METAL");
+        CHECK(wait(job, print, kRefined));
+        CHECK(print.moment == moment && job.trouble().empty());
+    });
+    test("job: after a rest nothing comes back by itself", [&] {
+        std::atomic<int> setups{0};
+        Job job(settings);
+        Job::Print print;
+        job.ask([&] { return ++setups, world; }, standard());
+        breakDown(job);
+        unsetenv("SO101_FAIL_METAL");
+        job.rest();
+        const int before = setups;
+        pause(2.3);
+        CHECK(!job.take(print) && setups == before);
+    });
+}
+
+void testUnwanted() {
+    test("job: one that was stopped is not handed out afterwards", [] {
+        // A picture that is being developed when it is stopped gets finished all the same. By then nobody looks, or the window asks for another
+        // view. So each is stopped by chance within the 30 ms before its first refined picture is due, half of them by rest() and half by ask().
+        // In an empty room there is little to trace, and that is often while it is being developed.
+        const auto empty = std::make_shared<World>();
+        evenRoom(*empty, 0.5f);
+        empty->finish();
+        const auto setup = [&] { return empty; };
+        Settings settings = fewThreads();
+        settings.samples = 1 << 20;
+        std::vector<double> due;
+        for (int i = 0; i < 5; ++i) {
+            Job job(settings);
+            Job::Print print;
+            const double asked = seconds();
+            job.ask(setup, standard());
+            CHECK(wait(job, print, kRefined));
+            due.push_back(seconds() - asked);
+        }
+        std::sort(due.begin(), due.end());
+        Dice dice(61);
+        int late = 0, seen = 0, met = 0;
+        for (int i = 0; i < 80; ++i) {
+            Job job(settings);
+            Job::Print print;
+            const double asked = seconds();
+            const long first = job.ask(setup, standard());
+            seen += wait(job, print, kAny) && print.moment == first;
+            pause(asked + due[2] - 0.03 * dice.next() - seconds());
+            met += !(job.take(print) && !print.preview);
+            if (i % 2) {
+                job.rest();
+                for (int look = 0; look < 40; ++look, pause(0.001)) late += job.take(print);
+            } else {
+                const long second = job.ask(setup, standard());
+                CHECK(second > first);
+                CHECK(wait(job, print, [&](const Job::Print& one) {
+                    late += one.moment != second && !one.preview;
+                    return one.moment == second;
+                }));
+            }
+        }
+        CHECK_MSG(late == 0, number(late) + " of 80 stopped pictures were handed out afterwards");
+        CHECK_MSG(seen == 80, "a picture came in only " + number(seen) + " of 80 rounds");
+        CHECK_MSG(met >= 40, "only " + number(met) + " of 80 were stopped before their refined picture was there");
+    });
+}
+
+}
+
+void testJob() {
+    std::string why;
+    if (!MetalExposure::available(&why)) {
+        std::printf("The window's traced pictures are NOT tested: %s.\n", why.c_str());
+        return;
+    }
+    testMoving();
+    testStopped();
+    testLast();
+    testOnTheWay();
+    testUnwanted();
+    testTrouble();
+}

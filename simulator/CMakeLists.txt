@@ -43,8 +43,11 @@ add_custom_command(OUTPUT "${NORMALS_FILE}" COMMAND make_normals "${NORMALS_FILE
 add_custom_target(part_normals DEPENDS "${NORMALS_FILE}")
 
 # Each folder in src/styles is one graphics style, and all of its .cpp files are built. To build only some of them:
-#   cmake -S simulator -B some/folder -DSO101_STYLES="isaac"
-set(SO101_STYLES "isaac;studio" CACHE STRING "The graphics styles to build")
+#   cmake -S simulator -B some/folder -DSO101_STYLES="studio"
+set(SO101_STYLES
+  studio
+  traced
+  CACHE STRING "The graphics styles to build")
 set(STYLE_SOURCES)
 foreach(style IN LISTS SO101_STYLES)
   file(GLOB found CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/${style}/*.cpp")
@@ -57,7 +60,7 @@ endforeach()
 file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.mm")
 # Its shaders are compiled by Metal when it starts, so the program has their text in it. kernel.h is in both languages.
 set(SHADER_SOURCE "")
-foreach(name kernel.h trace.metal)
+foreach(name kernel.h trace.metal preview.metal)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/${name}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
   file(READ "${path}" text)
@@ -75,12 +78,12 @@ list(REMOVE_ITEM STYLE_SOURCES ${SHARED_WITH_STUDIO})
 add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO})
 target_include_directories(pathtracer PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
 target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework Foundation")
-set_source_files_properties(src/pathtracer/metal_exposure.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(src/pathtracer/metal_exposure.mm src/pathtracer/metal_preview.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
 add_executable(simulator
   src/main.cpp
-  src/compare.cpp
+  src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp
   src/kinematics.cpp
@@ -125,6 +128,7 @@ add_custom_target(app COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_app.sh" DE
 #   cmake --build simulator/build --target simulator_tests && simulator/build/simulator_tests
 add_executable(simulator_tests
   tests/unit_tests.cpp
+  src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp
   src/kinematics.cpp
@@ -154,6 +158,7 @@ target_compile_definitions(simulator_tests PRIVATE
 add_executable(pathtracer_tests
   tests/pathtracer_tests.cpp
   tests/engine_tests.cpp
+  tests/job_tests.cpp
   src/normals.cpp
   src/normalstore.cpp
   src/shapes.cpp

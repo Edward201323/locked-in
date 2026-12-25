@@ -33,7 +33,7 @@ constexpr Color edge = hex(0x000000, 0.45f);
 constexpr Color overlay = hex(0x1C1E22, 0.86f);  // the chips lying over the 3D view
 }
 
-enum class Icon { Arm, Recordings, View, Compare, Keys, Hide, Show, Right };
+enum class Icon { Arm, Recordings, View, Keys, Hide, Show, Right };
 
 // One of the icons in the rail.
 struct Tab {
@@ -71,7 +71,6 @@ public:
     void endScroll(double contentHeight, double wheel);
 
     void line(double x0, double y0, double x1, double y1, double width, Color color);
-    void triangle(double x0, double y0, double x1, double y1, double x2, double y2, Color color);
 
     void text(double x, double y, const std::string& words, double size, Color color);
     // The same, halfway down a row of height h.

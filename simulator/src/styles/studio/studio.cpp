@@ -196,7 +196,7 @@ Mat4 inverse(const Mat4& m) {
 
 // The arm, the marker and all objects, also those beside the table: whatever Studio lights and lets cast shadows.
 bool isLit(const DrawItem& item) {
-    return item.role != Role::Ground && item.role != Role::Platform;
+    return item.role != Role::Platform;
 }
 
 void copyMatrix(const Mat4& from, float* to) {
@@ -718,6 +718,6 @@ void StudioStyle::render(const Frame& frame) {
     fullScreen();
 }
 
-const RegisterStyle registered({"studio", "Studio", 4, [] { return std::unique_ptr<Style>(new StudioStyle); }, true});
+const RegisterStyle registered({"studio", "Studio", 4, [] { return std::unique_ptr<Style>(new StudioStyle); }});
 
 }

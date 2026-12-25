@@ -1,10 +1,12 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -13,46 +15,87 @@
 
 namespace pathtracer {
 
-// A picture that is taken in the background, while the window goes on being drawn: a small rough preview at once, and then, if
-// nobody has stopped it by then, the real one, handed out again and again as it gets better. On the graphics chip, and on the
-// processor where that cannot do it or gives up. Either way the window comes first, see kPiece in metal_exposure.mm and
-// kThreadsAtMost in job.cpp.
+class MetalPreview;
+
+// Pictures of what the window shows, taken by the graphics chip in the background while the window goes on being drawn. The window says
+// what it shows now and picks up what is ready; no call here waits for the tracer, only the destructor does.
 class Job {
 public:
     struct Print {
-        int width = 0, height = 0;
-        std::vector<unsigned char> pixels;     // as from develop()
-        std::vector<unsigned char> forScreen;  // the same as the window's driver likes it best: blue, green, red and one byte more
-        double samples = 0;                    // for each pixel of the real picture's size, on average
-        double doneAt = 0;                     // seconds since start()
-        bool preview = false;
-        bool clean = false;   // the last one: it does not get better any more
-        bool onChip = false;  // who took it
-        std::string trouble;  // why the graphics chip did not, if it was asked to
+        long moment = 0;                       // the number ask() gave for what this is a picture of
+        int width = 0, height = 0;             // may be smaller than the view that was asked for, and differ from print to print
+        // Blue, green, red and one byte more, the top row first. Before a refined print is clean some of the preview is still in it.
+        std::vector<unsigned char> forScreen;
+        std::vector<unsigned char> pixels;     // as from develop(): red, green, blue. Empty in a preview
+        double samples = 0;                    // for each pixel of the full size, on average
+        double doneAt = 0;                     // seconds since that ask()
+        bool preview = false;                  // made in a hurry, while things move
+        bool clean = false;                    // the last one of its moment: it does not get better any more
     };
-
-    ~Job() { stop(); }
-
     using Setup = std::function<std::shared_ptr<const World>()>;
 
-    // Ends the picture being taken, if there is one, and begins another, of what `setup` returns, which is called in the background
-    // as well. The real picture is begun `restFor` seconds after the preview.
-    void start(Setup setup, const View& view, const Settings& settings, bool onChip, double restFor);
-    // Comes back when the last thread has let go, which takes a few milliseconds. Prints nobody took are thrown away.
-    void stop();
+    explicit Job(const Settings& settings);
+    ~Job();  // lets go of the chip and ends the thread; within a few hundredths of a second
 
-    // The newest print, unless that was handed out before. If there is nothing new, waits for it for at most `patience` seconds.
-    bool take(Print& print, double patience = 0);
+    // Ahead of time, in the background: compiles the programs and takes in the shapes of what `setup` returns.
+    void getReady(Setup setup);
+    // From now on, pictures of this. `view` has the full size of the window's 3D part, in pixels. `setup` is called in the background,
+    // never two at once. Called again before anything came of it, the newest counts and the ones between are left out; but a preview
+    // that was begun is finished and handed out (unless the size changed), or none would ever come while things move.
+    // Nobody has to say that things have stopped: when no ask() has come for a moment, the picture is sharpened, and then refined
+    // until it is clean.
+    long ask(Setup setup, const View& view);
+    // Nobody looks (another style was picked, the window is put away): no more work after the piece the chip has now, and what was not
+    // handed out by then never is. ask() goes on.
+    void rest();
+    // The newest print, if there is one that was not handed out yet. What `print` held before is written over by one of the next, so
+    // whoever passes the same one every time saves the memory from being given back and fetched anew.
+    bool take(Print& print);
+    // Why the graphics chip does not do it, or empty. A Mac that cannot, and SO101_NO_METAL, stay that way. A chip that gave up twice on
+    // one picture is left alone for two seconds. Then it is tried again, with the newest that was asked for by then, and so on until it
+    // works or rest() is called. Nobody has to ask again: what is asked for meanwhile is kept, and a view that stands still comes back.
+    std::string trouble() const;
 
 private:
-    void run(Setup setup, View view, Settings settings, bool onChip, double restFor);
+    using Clock = std::chrono::steady_clock;
+    struct Wish {
+        Setup setup;
+        View view;
+        long moment;
+        Clock::time_point askedAt;
+    };
 
-    std::thread thread_;
-    std::atomic<bool> stop_{false};
-    std::mutex mutex_;
-    std::condition_variable news_;  // there is a new print, or stop_ was set
+    void run();
+    void getReadyNow(const Setup& setup);
+    std::shared_ptr<const World> takeWorld(const Wish& wish);  // null, and trouble_ is set, if there is no chip for it
+    // These leave early if they are told to, and set trouble_ if the chip gave up. A preview was handed out if it says true.
+    bool takePreview(const Wish& wish, const std::shared_ptr<const World>& world, bool moving);
+    void refine(const Wish& wish, const std::shared_ptr<const World>& world);
+    bool handOut(const Wish& wish, bool preview);  // print_, unless nobody wants it any more
+    void giveUp(const Wish& wish, const std::string& why);  // and the wish is kept, unless there is a newer one or a rest()
+
+    const Settings settings_;
+    std::unique_ptr<MetalPreview> preview_;  // these two only the worker uses
+    Print print_;                            // being filled; its memory goes round between here, newest_ and the window
+
+    mutable std::mutex mutex_;       // for all that follows
+    std::condition_variable news_;   // there is something to do, or to stop doing
+    std::optional<Setup> ahead_;     // what getReady() was given
+    std::optional<Wish> wish_;       // the newest, while nothing has been begun of it
+    long moments_ = 0;
+    Clock::time_point lastAsked_;
     Print newest_;
     bool isNew_ = false;
+    std::string trouble_;
+    bool forGood_ = false;           // the trouble does not go away
+    Clock::time_point gaveUpAt_;
+    int askedWidth_ = 0, askedHeight_ = 0;
+    // The worker looks at these between two pieces of work for the chip.
+    std::atomic<bool> quit_{false};
+    std::atomic<bool> moved_{false};     // what is being refined is not what the window shows any more
+    std::atomic<bool> unwanted_{false};  // and a preview would be of no use either
+
+    std::thread thread_;  // the last, so that everything is there when it starts
 };
 
 }
