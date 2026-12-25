@@ -149,7 +149,7 @@ struct Room {
     float3 paperColor;
     float2 tableCentre, tableHalf;
     float paperHeight, tableTop, paperFlat, paperCurve, paperTop;
-    float wallLamps;  // see wallLight()
+    float wallLamps;  // see wallLight(); 0: there are none, and the paper has only the light that falls on it
     int grid;         // lines every 10 cm on the table
 };
 
@@ -447,6 +447,7 @@ inline float paperAlong(LOCAL const Room& room, Ray ray) {
 // The light on the wall by lamps of its own, as in any studio, or it would go dark towards the top. They also make up for
 // what the softboxes do not give it: those shine forwards, and where the wall passes behind one there would be an edge.
 inline float3 wallLight(LOCAL const Room& room, float3 position, float3 normal) {
+    if (room.wallLamps <= 0.0f) return vec3(0.0f);
     float3 light = vec3(0.98f, 0.99f, 1.02f) * room.wallLamps;
     for (int i = 0; i < room.boxCount; ++i) {
         const Softbox box = room.boxes[i];
