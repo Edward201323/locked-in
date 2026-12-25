@@ -759,15 +759,20 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
         s.matte *= 1.0f + 0.008f * shade;
         s.roughness = clamp(s.roughness + (flatTop ? -0.08f : 0.06f * shade), 0.3f, 0.7f);
     } else if (look.kind == kServo) {
-        // The servo's model is one piece, but its discs, their middle screws and the pins of its plugs are metal. The rest is a
-        // black case in three pieces with a fine groove between them, and on top a glossy label. The sizes are from the maker's
-        // drawing (Feetech ST-3215-C044), in millimetres.
+        // The servo's model is one piece, but its discs are metal. The rest is a black case in three pieces with a fine groove between
+        // them, and on top a glossy label. The sizes are from the maker's drawing (Feetech ST-3215-C044), in millimetres.
         const float3 p = found.local * 1000.0f;
-        const bool disc = length(p.xy - vec2(12.4f, 0.0f)) < 10.15f && (p.z > 16.15f || p.z < -15.55f), pin = abs(p.x + 1.6f) < 1.1f && p.z < -15.95f;
+        const bool disc = length(p.xy - vec2(12.4f, 0.0f)) < 10.15f && (p.z > 16.15f || p.z < -15.55f), plug = abs(p.x + 1.6f) < 1.1f && p.z < -15.95f;
         s.mirror = vec3(0.028f);
-        if (disc || pin) {
+        if (disc) {
             s.matte = vec3(0.0f), s.mirror = vec3(0.80f), s.roughness = abs(found.localFacet.z) > 0.5f ? 0.35f : 0.20f;
-        } else {
+        } else if (plug && p.z < -19.3f) {
+            // Where the cables go in, the model has two rows of three thick pegs. On the real one these are dark holes, each with a thin
+            // contact in it.
+            const float along = abs(p.y), hole = along < 3.85f ? 2.73f : along < 6.3f ? 5.0f : 7.6f, away = length(vec2(p.x + 1.55f, along - hole));
+            if (away < 0.32f) s.matte = vec3(0.0f), s.mirror = vec3(0.70f, 0.60f, 0.40f), s.roughness = 0.40f;
+            else if (away < 0.80f) s.matte = vec3(0.002f), s.mirror = vec3(0.004f);
+        } else if (!plug) {
             const float groove = min(abs(p.z - 8.4f), abs(p.z + 4.4f));
             s.matte *= 1.0f - 0.2f * (1.0f - smoothstep(0.07f, 0.13f, groove));
             if (p.z > 16.9f && abs(p.x + 9.9f) < 7.95f && abs(p.y) < 5.5f) s.roughness = 0.30f;
