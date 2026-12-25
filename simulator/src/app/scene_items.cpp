@@ -13,7 +13,7 @@ DrawItem makeBox(double x, double y, double surfaceHeight, Renderer& renderer) {
     const double top = surfaceHeight + size;
     DrawItem box;
     box.role = Role::Object;
-    box.mesh = renderer.addMesh(makeSlab(size, size, size, 2 * bevel, bevel));
+    box.mesh = renderer.addMesh(makeSlab({size, size, size, 2 * bevel, bevel}));
     box.model = translation({x, y, top});
     box.material = {{0.75, 0.13, 0.10}, 0.45, 0};
     return box;
@@ -43,7 +43,13 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const ArmC
         }
     }
 
-    items.platform.mesh = renderer.addMesh(makeSlab(kPlatformWidth, kPlatformDepth, kPlatformHeight, 0.03, 0.003));
+    Slab platform;
+    platform.widthMetres = kPlatformWidth;
+    platform.depthMetres = kPlatformDepth;
+    platform.heightMetres = kPlatformHeight;
+    platform.cornerRadiusMetres = 0.03;
+    platform.bevelMetres = 0.003;
+    items.platform.mesh = renderer.addMesh(makeSlab(platform));
     items.platform.model = translation({kPlatformCentreX, 0, collision.platformTopZ});
     items.platform.role = Role::Platform;
 

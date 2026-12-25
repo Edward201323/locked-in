@@ -2,6 +2,11 @@
 
 #include "stl.h"
 
-Mesh makeSlab(double width, double depth, double height, double cornerRadius, double bevel);
+struct Slab {
+    double widthMetres = 0, depthMetres = 0, heightMetres = 0;
+    double cornerRadiusMetres = 0, bevelMetres = 0;
+};
+
+Mesh makeSlab(const Slab& slab);
 
 Mesh makeSphere(double radius, int rings = 16);

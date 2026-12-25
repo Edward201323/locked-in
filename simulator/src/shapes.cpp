@@ -24,7 +24,10 @@ void addQuad(Mesh& mesh, const Vertex& a, const Vertex& b, const Vertex& c, cons
 
 }
 
-Mesh makeSlab(double width, double depth, double height, double cornerRadius, double bevel) {
+Mesh makeSlab(const Slab& slab) {
+    const double cornerRadius = slab.cornerRadiusMetres;
+    const double bevel = slab.bevelMetres;
+    const double height = slab.heightMetres;
     const int kSegments = 16;
 
     struct OutlinePoint {
@@ -33,8 +36,8 @@ Mesh makeSlab(double width, double depth, double height, double cornerRadius, do
     std::vector<OutlinePoint> outline;
     const double signs[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
     for (int corner = 0; corner < 4; ++corner) {
-        const double centreX = signs[corner][0] * (width / 2 - cornerRadius);
-        const double centreY = signs[corner][1] * (depth / 2 - cornerRadius);
+        const double centreX = signs[corner][0] * (slab.widthMetres / 2 - cornerRadius);
+        const double centreY = signs[corner][1] * (slab.depthMetres / 2 - cornerRadius);
         for (int i = 0; i <= kSegments; ++i) {
             const double angle = (corner + static_cast<double>(i) / kSegments) * M_PI / 2;
             outline.push_back({{centreX, centreY, 0}, {std::cos(angle), std::sin(angle), 0}});
@@ -60,8 +63,8 @@ Mesh makeSlab(double width, double depth, double height, double cornerRadius, do
         addQuad(mesh, {pBottom, p.outward}, {qBottom, q.outward}, {qSide, q.outward}, {pSide, p.outward});
         addTriangle(mesh, {{0, 0, -height}, down}, {qBottom, down}, {pBottom, down});
     }
-    mesh.low = {-width / 2, -depth / 2, -height};
-    mesh.high = {width / 2, depth / 2, 0};
+    mesh.low = {-slab.widthMetres / 2, -slab.depthMetres / 2, -height};
+    mesh.high = {slab.widthMetres / 2, slab.depthMetres / 2, 0};
     return mesh;
 }
 

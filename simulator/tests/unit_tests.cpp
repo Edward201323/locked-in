@@ -3128,7 +3128,7 @@ void testShapes() {
     test("shapes: the platform is a slab with its top at z = 0");
     {
         const double width = 0.52, depth = 0.40, height = 0.03, corner = 0.03, bevel = 0.003;
-        const Mesh slab = makeSlab(width, depth, height, corner, bevel);
+        const Mesh slab = makeSlab({width, depth, height, corner, bevel});
         CHECK(slab.triangleCount() == 4 * 17 * 6);
         CHECK_VEC(slab.low, Vec3({-width / 2, -depth / 2, -height}), 0);
         CHECK_VEC(slab.high, Vec3({width / 2, depth / 2, 0}), 0);
