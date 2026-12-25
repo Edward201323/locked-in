@@ -1056,6 +1056,35 @@ void testNormals(const std::string& folder) {
         }
     }
 
+    test("smoothNormals: a gentle curve that meets a flat face at an angle keeps its own light up to the edge");
+    {
+        // Strips that turn by 2 degrees each and grow in width, so no cylinder fits; the first meets the flat at 10 to 19 degrees.
+        for (double meet : {10.0, 15.0, 19.0}) {
+            std::vector<Vec3> outline{{0, -0.02, 0}, {0, 0, 0}};
+            double wide = 0.0004;
+            for (int i = 0; i < 8; ++i, wide *= 1.3) {
+                const double turn = (meet + 2 * i) * kPi / 180;
+                outline.push_back(outline.back() + Vec3{-std::sin(turn), std::cos(turn), 0} * wide);
+            }
+            outline.push_back({-0.03, outline.back().y, 0}), outline.push_back({-0.03, -0.02, 0});
+            std::vector<Triangle> bar;
+            const Vec3 along{0, 0, 0.012}, middle{-0.015, -0.01, 0};
+            for (size_t i = 0; i < outline.size(); ++i) {
+                const Vec3 p = outline[i], q = outline[(i + 1) % outline.size()];
+                bar.push_back({p, q, q + along}), bar.push_back({p, q + along, p + along});
+                bar.push_back({middle, q, p}), bar.push_back({middle + along, p + along, q + along});
+            }
+            Mesh mesh = meshOf(bar, folder);
+            smoothNormals(mesh, 35);
+            double lean = 0;
+            for (size_t t = 4; t < 6; ++t) {  // the first strip
+                const Vec3 p = cornerPosition(mesh, t * 3), own = normalize(cross(cornerPosition(mesh, t * 3 + 1) - p, cornerPosition(mesh, t * 3 + 2) - p));
+                for (size_t corner = t * 3; corner < t * 3 + 3; ++corner) lean = std::max(lean, degreesBetween(cornerNormal(mesh, corner), own));
+            }
+            CHECK_MSG(lean < 3, "met at " + number(meet) + ", the first strip leans by " + number(lean));
+        }
+    }
+
     test("smoothNormals: solids that only touch keep their own normals");
     {
         const double s = 0.01;
