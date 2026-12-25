@@ -81,7 +81,7 @@ private:
     pathtracer::Job::Print uploadedPrint_;
     Moment uploadedMoment_{};
 
-    pathtracer::StudioSet studioSet_;
+    pathtracer::StudioSet studioSetOfJobsThread_;
     std::unique_ptr<pathtracer::Job> job_;  // last member: its thread uses the ones above until it is destroyed
 };
 
@@ -132,7 +132,7 @@ pathtracer::Job::Setup TracedStyle::setupOf(const Frame& frame) {
     std::vector<DrawItem> tracedItems;
     copyTracedItems(frame, tracedItems);
     return [this, &meshes = frame.meshes, items = std::move(tracedItems), grid = frame.scene.tableGrid] {
-        return studioSet_.arrange(items, meshes, grid);
+        return studioSetOfJobsThread_.arrange(items, meshes, grid);
     };
 }
 
