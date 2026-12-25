@@ -308,7 +308,8 @@ void World::describeHit(int thing, const Shape::Hit& hit, Found& found) const {
     const uint32_t* corner = &shape.indices()[hit.triangle * 3];
     found.distance = hit.away;
     found.thing = thing;
-    describeTrianglePoint(corners[corner[0]], corners[corner[1]], corners[corner[2]], hit.u, hit.v, placements_[thing], found);
+    describeTrianglePoint(corners[corner[0]], corners[corner[1]], corners[corner[2]], hit.u, hit.v, placements_[thing],
+                          found);
 }
 
 namespace {
@@ -330,7 +331,8 @@ float2 averageReflectionOverFacets(float cosine, float roughness) {
         const float vh = max(dot(eye, halfway), 0.0f);
         const float nl = 2 * vh * halfway.z - nv;
         if (nl <= 0) continue;
-        const float weight = smithMaskingShadowingOver4NlNv(nl, nv, alpha * alpha) * 4 * nl * nv / smithMasking(nv, alpha * alpha);
+        const float weight =
+            smithMaskingShadowingOver4NlNv(nl, nv, alpha * alpha) * 4 * nl * nv / smithMasking(nv, alpha * alpha);
         const float schlick = std::pow(1 - vh, 5.0f);
         fresnelScale += weight * (1 - schlick);
         fresnelBias += weight * schlick;

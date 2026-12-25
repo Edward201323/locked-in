@@ -66,7 +66,7 @@ inline uint mortonIndexInBlockOf256(uint x, uint y) {
     return spreadLowByteToEvenBits(x & 255u) | (spreadLowByteToEvenBits(y & 255u) << 1u);
 }
 
-// Ahmed and Wonka, "Screen-Space Blue-Noise Diffusion of Monte Carlo Sampling Error via Hierarchical Ordering of Pixels"
+// Ahmed and Wonka, "Screen-Space Blue-Noise Diffusion of Monte Carlo Sampling Error"
 inline Random blueNoiseRandomFor(uint x, uint y, uint sample, uint seed, uint log2SamplesPerBlock) {
     const uint sampleInBlock = sample & ((1u << log2SamplesPerBlock) - 1u);
     const uint sampleBlock = sample >> log2SamplesPerBlock;

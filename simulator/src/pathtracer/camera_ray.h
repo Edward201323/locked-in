@@ -17,16 +17,7 @@ inline Ray cameraRay(METAL_CONSTANT const View& view, uint x, uint y, METAL_THRE
     const float upView = 1.0f - (float(y) + 0.5f + dy) / float(view.height) * 2.0f;
     Ray ray;
     ray.origin = view.eye;
-    ray.direction = view.forward + view.right * acrossView + view.up * upView;
-    if (view.lens > 0.0f) {
-        const float2 inLens = nextRandomPair(random);
-        const float radius = view.lens * sqrt(inLens.x);
-        const float angle = 2.0f * kPi * inLens.y;
-        const float3 fromLensCentre = (normalize(view.right) * cos(angle) + normalize(view.up) * sin(angle)) * radius;
-        ray.origin += fromLensCentre;
-        ray.direction = ray.direction * view.focus - fromLensCentre;
-    }
-    ray.direction = normalize(ray.direction);
+    ray.direction = normalize(view.forward + view.right * acrossView + view.up * upView);
     return ray;
 }
 

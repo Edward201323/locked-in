@@ -67,7 +67,6 @@ struct View {
     float3 eye, forward;
     float3 right, up;
     int width, height;
-    float lens, focus;
 };
 
 struct Surface {

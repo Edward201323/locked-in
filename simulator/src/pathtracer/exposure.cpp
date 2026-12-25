@@ -19,8 +19,6 @@ View viewOf(Vec3 eye, Vec3 target, double verticalFov, int width, int height) {
     view.up = toFloat(up * halfHeightAtOneMetre);
     view.width = width;
     view.height = height;
-    view.lens = 0;
-    view.focus = 1;
     return view;
 }
 

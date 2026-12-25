@@ -85,7 +85,8 @@ inline float estimatedLight(METAL_CONSTANT const Softbox& box, float3 from, floa
     const float distance2 = dot(toLamp, toLamp);
     const float distance = sqrt(distance2);
     return luminance(box.radiance) * length(box.across) * length(box.up) / distance2 *
-           max(dot(toLamp, normal) / distance, kSmallestCosine) * max(-dot(toLamp, box.front) / distance, kSmallestCosine);
+           max(dot(toLamp, normal) / distance, kSmallestCosine) *
+           max(-dot(toLamp, box.front) / distance, kSmallestCosine);
 }
 
 struct LampChoice {
