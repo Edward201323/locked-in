@@ -21,6 +21,10 @@ const std::chrono::microseconds kPace(16500);
 // slowly, so after a little longer than that it is worth beginning; if it moves again after all, that is stopped.
 const double kStopped = 45;
 const std::chrono::milliseconds kStillFor(30);
+// But a thing that moves slowly gives a new picture only every now and then, as it has to have moved by a little for that. Hurried
+// pictures with sharp ones between them would make it flicker. So if the wishes come this far apart, each gets a sharp picture only, and
+// if they come closer, a hurried one only. Between the two limits it stays as it was. A sharp one is there 60 to 75 ms after its wish.
+const std::chrono::milliseconds kQuick(85), kSlow(120);
 const std::chrono::seconds kTryAgainAfter(2);
 const double kNewsAfter = 1000;  // milliseconds without a better picture, at most, about
 // With so many samples in each pixel a refined picture is about as far from the finished one as the preview is.
@@ -83,11 +87,12 @@ long Job::ask(Setup setup, const View& view) {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         moment = ++moments_;
-        lastAsked_ = now;
+        gap_ = now - lastAsked_, lastAsked_ = now;
+        slow_ = gap_ > (slow_ ? kQuick : kSlow);
         if (!newest_.preview) isNew_ = false;  // a fine picture of what is not there any more would look like going back
         if (forGood_) return moment;
         moved_ = true;
-        if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true, isNew_ = false;
+        if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true, isNew_ = fresh_ = false;
         askedWidth_ = view.width, askedHeight_ = view.height;
         wish_ = Wish{std::move(setup), view, moment, now};
     }
@@ -100,7 +105,7 @@ void Job::rest() {
         const std::lock_guard<std::mutex> lock(mutex_);
         wish_.reset();
         moved_ = unwanted_ = true;
-        isNew_ = false;
+        isNew_ = fresh_ = false;
     }
     news_.notify_all();
 }
@@ -151,7 +156,9 @@ void Job::run() {
         const bool good = world && takePreview(wish, world, true);
         lock.lock();
         if (!good) continue;
-        while (!moved_ && Clock::now() < lastAsked_ + kStillFor) news_.wait_until(lock, lastAsked_ + kStillFor);
+        // One and a half times as long as it took to the last wish: until then the next may well come.
+        const Clock::time_point still = lastAsked_ + (slow_ ? kStillFor : std::max<Clock::duration>(kStillFor, gap_ * 3 / 2));
+        while (!moved_ && Clock::now() < still) news_.wait_until(lock, still);
         if (moved_) continue;
         lock.unlock();
         if (takePreview(wish, world, false)) refine(wish, world);
@@ -174,6 +181,7 @@ void Job::giveUp(const Wish& wish, const std::string& why) {
     const std::lock_guard<std::mutex> lock(mutex_);
     trouble_ = why;
     gaveUpAt_ = Clock::now();
+    fresh_ = false;
     if (!moved_) wish_ = wish;  // it is still what the window shows, and nobody will ask for it once more
 }
 
@@ -184,7 +192,16 @@ bool Job::handOut(const Wish& wish, bool preview) {
     if (moved_ && (unwanted_ || !preview)) return false;
     trouble_.clear();
     std::swap(newest_, print_);
-    isNew_ = true;
+    isNew_ = fresh_ = true;
+    return true;
+}
+
+bool Job::movesSlowly() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!slow_ || !fresh_) return false;
+    while (!moved_ && Clock::now() < lastAsked_ + kStillFor) news_.wait_until(lock, lastAsked_ + kStillFor);
+    if (moved_) return false;
+    fresh_ = false;
     return true;
 }
 
@@ -204,6 +221,7 @@ bool Job::takePreview(const Wish& wish, const std::shared_ptr<const World>& worl
         if (!preview_->failure().empty()) giveUp(wish, preview_->failure());
         return false;
     }
+    if (moving && movesSlowly()) return true;
     print_.width = preview_->width(), print_.height = preview_->height();
     const size_t pixels = static_cast<size_t>(print_.width) * print_.height;
     print_.forScreen.resize(pixels * 4), print_.pixels.clear();

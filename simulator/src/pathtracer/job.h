@@ -43,7 +43,7 @@ public:
     // never two at once. Called again before anything came of it, the newest counts and the ones between are left out; but a preview
     // that was begun is finished and handed out (unless the size changed), or none would ever come while things move.
     // Nobody has to say that things have stopped: when no ask() has come for a moment, the picture is sharpened, and then refined
-    // until it is clean.
+    // until it is clean. If they keep coming a tenth of a second or more apart, as things move slowly, only sharp ones are handed out.
     long ask(Setup setup, const View& view);
     // Nobody looks (another style was picked, the window is put away): no more work after the piece the chip has now, and what was not
     // handed out by then never is. ask() goes on.
@@ -68,10 +68,12 @@ private:
     void run();
     void getReadyNow(const Setup& setup);
     std::shared_ptr<const World> takeWorld(const Wish& wish);  // null, and trouble_ is set, if there is no chip for it
-    // These leave early if they are told to, and set trouble_ if the chip gave up. A preview was handed out if it says true.
+    // These leave early if they are told to, and set trouble_ if the chip gave up. If a preview says true it was handed out, or held back
+    // because a sharp one comes at once.
     bool takePreview(const Wish& wish, const std::shared_ptr<const World>& world, bool moving);
     void refine(const Wish& wish, const std::shared_ptr<const World>& world);
     bool handOut(const Wish& wish, bool preview);  // print_, unless nobody wants it any more
+    bool movesSlowly();  // and then a hurried picture is not to be shown. Waits a little, as faster things would have the window ask again
     void giveUp(const Wish& wish, const std::string& why);  // and the wish is kept, unless there is a newer one or a rest()
 
     const Settings settings_;
@@ -84,8 +86,11 @@ private:
     std::optional<Wish> wish_;       // the newest, while nothing has been begun of it
     long moments_ = 0;
     Clock::time_point lastAsked_;
+    Clock::duration gap_{};          // between the last two times
+    bool slow_ = false;              // that is long, so things move slowly, or have begun to move just now
     Print newest_;
     bool isNew_ = false;
+    bool fresh_ = false;             // a print was handed out that is still of use, and no other was held back since
     std::string trouble_;
     bool forGood_ = false;           // the trouble does not go away
     Clock::time_point gaveUpAt_;

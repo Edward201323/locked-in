@@ -94,6 +94,40 @@ void testMoving() {
     });
 }
 
+void testSlowly() {
+    test("job: while things move slowly the pictures do not change in size all the time", [] {
+        const auto world = smallStudio();
+        Settings settings = fewThreads();
+        settings.samples = 1 << 20;
+        Job job(settings);
+        Job::Print print;
+        const auto setup = [&] { return world; };
+        const auto at = [](int i) { return onTheWay(0.001 * i, 2880, 1800); };
+        long last = job.ask(setup, at(0));
+        CHECK(wait(job, print, kRefined));
+        // Farther apart than a sharp picture takes, and closer. The first two may still be as it was before.
+        for (const double apart : {0.16, 0.06}) {
+            int before = 0, drops = 0, seen = 0;
+            double due = seconds();
+            for (int i = 1; i <= 14; ++i) {
+                last = job.ask(setup, at(i));
+                bool some = false;
+                for (due += apart; seconds() < due; pause(0.0005)) {
+                    if (!job.take(print)) continue;
+                    some = true;
+                    // By one size it may change now and then, as the preview finds out how much it can do.
+                    if (i > 2) drops += print.width < 0.75 * before, before = print.width;
+                }
+                seen += some && i > 2;
+            }
+            CHECK_MSG(seen >= 10, "with " + number(apart) + " s between them only " + number(seen) + " of 12 were shown");
+            CHECK_MSG(drops <= 1, "with " + number(apart) + " s between them " + number(drops) + " were much smaller than the one before");
+        }
+        CHECK(wait(job, print, kRefined));
+        CHECK(print.moment == last);
+    });
+}
+
 void testStopped() {
     test("job: a preview that is stopped before it has begun is no trouble", [] {
         const auto world = smallStudio();
@@ -275,6 +309,7 @@ void testJob() {
         return;
     }
     testMoving();
+    testSlowly();
     testStopped();
     testLast();
     testOnTheWay();
