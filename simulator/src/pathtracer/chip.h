@@ -56,18 +56,19 @@ public:
     }
 
     // Hands one piece of work to the chip. For trying out what happens when the chip gives up: SO101_FAIL_METAL=7 loses the seventh
-    // piece, 7+ that and all after it, and 7-90 the seventh to the ninetieth and none after them.
+    // piece, 7+ that and all after it, and 7-90 the seventh to the ninetieth and none after them. With an r before it, as in r1+, only the
+    // pieces of refined pictures count and get lost; the previews go on.
     using Work = std::function<void(id<MTLComputeCommandEncoder>)>;
     struct Piece {
         id<MTLCommandBuffer> buffer;
         bool lost;
     };
-    Piece begin(const Work& work) {
+    Piece begin(const Work& work, bool refined = false) {
         id<MTLCommandBuffer> buffer = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [buffer computeCommandEncoder];
         work(encoder);
         [encoder endEncoding];
-        const bool lost = losesNext();
+        const bool lost = losesNext(refined);
         if (!lost) [buffer commit];
         return {buffer, lost};
     }
@@ -190,10 +191,15 @@ private:
         gloss = [device newBufferWithBytes:table.data() length:table.size() * sizeof(float2) options:MTLResourceStorageModeShared];
     }
 
-    bool losesNext() {
-        const long number = ++pieces_;
-        const char* const fails = std::getenv("SO101_FAIL_METAL");
+    bool losesNext(bool refined = false) {
+        long number = ++pieces_;
+        if (refined) ++refinedPieces_;
+        const char* fails = std::getenv("SO101_FAIL_METAL");
         if (!fails) return false;
+        if (*fails == 'r') {
+            if (!refined) return false;
+            ++fails, number = refinedPieces_;
+        }
         char* rest = nullptr;
         const long first = std::strtol(fails, &rest, 10), last = *rest == '-' ? std::atol(rest + 1) : first;
         return number >= first && (number <= last || *rest == '+');
@@ -261,7 +267,7 @@ private:
     id<MTLLibrary> library_;
     std::mutex mutex_;
     std::map<const Shape*, Made> shapes_;
-    std::atomic<long> pieces_{0};
+    std::atomic<long> pieces_{0}, refinedPieces_{0};
 };
 
 }
