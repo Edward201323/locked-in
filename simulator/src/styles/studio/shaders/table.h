@@ -50,23 +50,23 @@ float blots(vec2 at, float size) {
     return (value * 2.0 - 1.0) * (1.0 - smoothstep(0.35, 0.9, max(pixel.x, pixel.y)));
 }
 
-float colorOfSpeck(vec2 at) {
-    const float kCell = 0.012;
-    vec2 cell = floor(at / kCell);
-    vec2 inCell = at / kCell - cell;
+vec3 linoleumColor(vec2 at) {
+    const float kSpeckCell = 0.012;
+    float mottled = 0.045 * blots(at, 0.0009) + 0.035 * blots(at + 0.3, 0.0027) + 0.02 * blots(at + 0.7, 0.06);
+    vec3 color = kTableColor * (1.0 + mottled);
+    vec2 cell = floor(at / kSpeckCell);
+    vec2 inCell = at / kSpeckCell - cell;
     float chance = hash(cell);
     float pixel = fwidth(at.x) + fwidth(at.y);
-    if (chance <= 0.62) return 0.0;
-    vec2 speck = 0.15 + 0.7 * vec2(hash(cell + 17.0), hash(cell + 31.0));
-    float size = mix(0.00012, 0.00030, fract(chance * 37.0));
-    float shownSize = max(size, 0.9 * pixel);
-    float away = length(inCell - speck) * kCell;
-    return 0.30 * square(size / shownSize) * (1.0 - smoothstep(0.6 * shownSize, 1.2 * shownSize, away));
-}
-
-vec3 linoleumColor(vec2 at) {
-    float mottled = 0.045 * blots(at, 0.0009) + 0.035 * blots(at + 0.3, 0.0027) + 0.02 * blots(at + 0.7, 0.06);
-    return kTableColor * (1.0 + mottled) + colorOfSpeck(at);
+    bool cellHasSpeck = chance > 0.62;
+    if (cellHasSpeck) {
+        vec2 speck = 0.15 + 0.7 * vec2(hash(cell + 17.0), hash(cell + 31.0));
+        float size = mix(0.00012, 0.00030, fract(chance * 37.0));
+        float shownSize = max(size, 0.9 * pixel);
+        float away = length(inCell - speck) * kSpeckCell;
+        color += 0.30 * square(size / shownSize) * (1.0 - smoothstep(0.6 * shownSize, 1.2 * shownSize, away));
+    }
+    return color;
 }
 
 float linoleumShine(vec2 at) {
@@ -134,8 +134,7 @@ vec3 lightOnTop() {
     return light;
 }
 
-vec2 offsetOnScreen(int i, int count, float blurRadius) {
-    float radius = sqrt((float(i) + 0.5) / float(count)) * blurRadius;
+vec2 offsetOnScreen(int i, float radius) {
     float angle = float(i) * kGoldenAngle;
     return vec2(cos(angle) * uPicture.y / uPicture.x, sin(angle) * 1.6) * radius;
 }
@@ -146,7 +145,8 @@ float meanReflectedHeight(vec2 screen, float perMetre) {
     float sum = 0.0;
     float hits = 0.0;
     for (int i = 0; i < kTaps; ++i) {
-        vec2 tap = screen + offsetOnScreen(i, kTaps, kSearchRadius * perMetre);
+        float radius = sqrt((float(i) + 0.5) / float(kTaps)) * kSearchRadius * perMetre;
+        vec2 tap = screen + offsetOnScreen(i, radius);
         float height = textureLod(uReflectionAndHeight, tap, 0.0).a;
         if (height > 0.0) {
             sum += height;
@@ -166,7 +166,8 @@ vec3 withArmReflection(vec3 reflected) {
     vec2 size = vec2(textureSize(uReflectionAndHeight, 0));
     vec4 colorAndCover = vec4(0.0);
     for (int i = 0; i < kTaps; ++i) {
-        vec2 tap = screen + offsetOnScreen(i, kTaps, blurRadius);
+        float radius = sqrt((float(i) + 0.5) / float(kTaps)) * blurRadius;
+        vec2 tap = screen + offsetOnScreen(i, radius);
         vec2 betweenFourPixels = round(tap * size) / size;
         vec4 heights = textureGather(uReflectionAndHeight, betweenFourPixels, 3);
         float cover = dot(vec4(greaterThan(heights, vec4(0.0))), vec4(0.25));

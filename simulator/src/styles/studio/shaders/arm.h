@@ -133,14 +133,14 @@ void main() {
 }
 )";
 
-const char* const kNeighbours = R"(
-const int kMostNeighbours = 32;
-uniform int uNeighbourCount;
-uniform int uOwnNeighbourIndex;
-uniform mat4 uWorldToNeighbour[kMostNeighbours];
-uniform vec4 uNeighbourHalfSizeAndIsTable[kMostNeighbours];
-uniform vec3 uNeighbourColor[kMostNeighbours];
-uniform vec2 uNeighbourGroundFromTableCentre[kMostNeighbours];
+const char* const kReflectionBoxes = R"(
+const int kMostReflectionBoxes = 32;
+uniform int uReflectionBoxCount;
+uniform int uOwnReflectionBox;
+uniform mat4 uWorldToReflectionBox[kMostReflectionBoxes];
+uniform vec4 uReflectionBoxHalfSizeAndIsTable[kMostReflectionBoxes];
+uniform vec3 uReflectionBoxColor[kMostReflectionBoxes];
+uniform vec2 uReflectionBoxGroundFromTableCentre[kMostReflectionBoxes];
 
 float distanceToGround(vec3 from, vec3 direction) {
     if (direction.z >= 0.0) return 1e6;
@@ -182,15 +182,15 @@ vec3 groundLight(vec2 fromTableCentre) {
     return textureLod(uTableLight, 0.5 + 0.5 * fromTableCentre / uTableHalf, 3.0).rgb;
 }
 
-vec4 neighboursReflection(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 towardMainLight) {
+vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 towardMainLight) {
     float ground = distanceToGround(from, direction);
     vec4 all = vec4(0.0);
     float nearest = 1e6;
-    for (int i = 0; i < uNeighbourCount; ++i) {
-        if (i == uOwnNeighbourIndex) continue;
-        mat4 toBox = uWorldToNeighbour[i];
-        vec3 halfSize = uNeighbourHalfSizeAndIsTable[i].xyz;
-        bool isTable = uNeighbourHalfSizeAndIsTable[i].w > 0.5;
+    for (int i = 0; i < uReflectionBoxCount; ++i) {
+        if (i == uOwnReflectionBox) continue;
+        mat4 toBox = uWorldToReflectionBox[i];
+        vec3 halfSize = uReflectionBoxHalfSizeAndIsTable[i].xyz;
+        bool isTable = uReflectionBoxHalfSizeAndIsTable[i].w > 0.5;
         vec3 start = (toBox * vec4(from, 1.0)).xyz;
         vec3 ray = mat3(toBox) * direction;
 
@@ -208,9 +208,9 @@ vec4 neighboursReflection(vec3 from, vec3 direction, float coneWidthPerMetre, ve
         covered *= smoothstep(-coneWidth, coneWidth, ground - along + 0.001);
         if (isTable) covered *= from.z < uTableTop ? 1.0 - smoothstep(0.3, 0.7, abs(normal.z)) : 0.0;
 
-        vec3 light = groundLight(uNeighbourGroundFromTableCentre[i]);
+        vec3 light = groundLight(uReflectionBoxGroundFromTableCentre[i]);
         light *= 0.16 + 0.84 * max(dot(normal, towardMainLight), 0.0) / towardMainLight.z;
-        vec3 color = uNeighbourColor[i] * light / PI;
+        vec3 color = uReflectionBoxColor[i] * light / PI;
         if (along < nearest) {
             all.rgb = mix(all.rgb, color, covered / max(covered + all.a * (1.0 - covered), 1e-4));
         } else {
@@ -378,8 +378,8 @@ vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float roughness,
     float seesGround = smoothstep(0.018, 0.045, below.g) * smoothstep(0.12, 0.40, past);
     below = mix(armGlow, below * past, seesGround);
     reflected = mix(reflected, below, smoothstep(-coneWidthPerMetre, coneWidthPerMetre, -toward.z) * uMetallic);
-    vec4 neighbours = neighboursReflection(vPosition, toward, 0.5 * coneWidthPerMetre, uTowardMainLight);
-    return mix(reflected, neighbours.rgb, neighbours.a * uMetallic);
+    vec4 boxes = reflectionOfBoxes(vPosition, toward, 0.5 * coneWidthPerMetre, uTowardMainLight);
+    return mix(reflected, boxes.rgb, boxes.a * uMetallic);
 }
 
 void main() {

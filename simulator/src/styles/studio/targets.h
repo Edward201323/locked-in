@@ -32,6 +32,7 @@ struct TextureTarget {
 unsigned int makeTexture(int width, int height, const TextureFormat& format, GLint filter);
 Target makeTarget(int width, int height, const std::vector<unsigned int>& colorTextures, unsigned int depthTexture);
 TextureTarget makeColorTarget(int width, int height, const TextureFormat& format, GLint filter);
+void generateMipmaps(unsigned int texture);
 void deleteTextureTarget(TextureTarget& target);
 
 void drawInto(const Target& target);
