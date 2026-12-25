@@ -68,7 +68,7 @@ void setInteger(unsigned int program, const char* name, int value) {
 }
 
 void resetState() {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, kWindowFramebuffer);
     glUseProgram(0);
     glBindVertexArray(0);
     for (int unit = 0; unit < 16; ++unit) glBindSampler(unit, 0);

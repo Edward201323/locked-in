@@ -270,7 +270,7 @@ bool TracedStyle::hasPictureFor(const Frame& frame) {
 }
 
 void TracedStyle::render(const Frame& frame) {
-    glBindFramebuffer(GL_FRAMEBUFFER, frame.output);
+    glBindFramebuffer(GL_FRAMEBUFFER, kWindowFramebuffer);
     glViewport(0, 0, frame.width, frame.height);
     glDisable(GL_DEPTH_TEST);
     glBindVertexArray(emptyVertexArray_);

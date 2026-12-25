@@ -12,7 +12,6 @@ struct Settings;
 
 struct Frame {
     int width, height;
-    unsigned int output;  // Multisampled, so glBlitFramebuffer() cannot copy a picture into it.
     double seconds;
     long number;
     const SceneView& scene;

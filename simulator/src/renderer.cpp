@@ -40,7 +40,7 @@ int Renderer::addMesh(const Mesh& mesh) {
 
 void Renderer::render(int width, int height, double seconds, const SceneView& scene,
                       const std::vector<DrawItem>& items) {
-    const Frame frame{width, height, 0, seconds, frames_++, scene, items, meshes_, tracing_};
+    const Frame frame{width, height, seconds, frames_++, scene, items, meshes_, tracing_};
     Style* style = startedStyles_.at(name_).get();
     resetState();
     if (!style->hasPictureFor(frame)) {
@@ -56,8 +56,8 @@ void Renderer::prepareOtherStyles(int width, int height, const SceneView& scene,
         std::string ignoredError;
         if (entry.name == name_ || !prepare(entry.name, ignoredError)) continue;
         resetState();
-        startedStyles_.at(entry.name)->prepareInBackground({width, height, 0, 0, frames_, scene, items, meshes_,
-                                                            tracing_});
+        startedStyles_.at(entry.name)->prepareInBackground(
+            {width, height, 0, frames_, scene, items, meshes_, tracing_});
         resetState();
     }
 }

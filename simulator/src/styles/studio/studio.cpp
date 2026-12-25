@@ -763,7 +763,7 @@ void StudioStyle::developPicture(const Frame& frame) {
     copyPicture(multisampledPicture_, resolvedPicture_.target, GL_NEAREST);
     copyPicture(resolvedPicture_.target, glow_.target, GL_LINEAR);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frame.output);
+    glBindFramebuffer(GL_FRAMEBUFFER, kWindowFramebuffer);
     glViewport(0, 0, frame.width, frame.height);
     glDisable(GL_DEPTH_TEST);
     generateMipmaps(glow_.texture);

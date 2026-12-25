@@ -7,6 +7,8 @@
 #include "../math3d.h"
 #include "../scene.h"
 
+const unsigned int kWindowFramebuffer = 0;  // Multisampled, so glBlitFramebuffer() cannot copy a picture into it.
+
 unsigned int linkProgram(const std::string& vertexSource, const std::string& fragmentSource, std::string& error);
 
 void setMatrix(unsigned int program, const char* name, const Mat4& matrix);
