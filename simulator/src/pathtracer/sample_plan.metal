@@ -13,20 +13,23 @@ inline float3 changeOnFilmOutOf255(float3 light, float3 before) {
 
 inline float updatedSquaredNoiseOverAllowed(Area area, float samples, float squaredPixelChange,
                                             float squaredPatchChange, float allowedNoiseOutOf255) {
-    const float kTrueOverVisibleSquaredError = 2.0f;
-    const float kPatchOverPixelVisibility = 2.0f;
-    const float kToleratedInSinglePixels = 4.0f;
     const float samplesBefore = area.samples;
     const float samplesAdded = samples - samplesBefore;
     if (samplesBefore <= 0.0f) return kUnknownSquaredNoise;
-    const float expected = area.squaredNoiseOverAllowed * samplesBefore / samples;
+    const float predicted = area.squaredNoiseOverAllowed * samplesBefore / samples;
     const float kMinShareOfNewSamples = 0.2f;
-    if (samplesAdded <= kMinShareOfNewSamples * samplesBefore) return min(expected, kUnknownSquaredNoise);
-    const float measured =
-        kTrueOverVisibleSquaredError *
-        max(squaredPixelChange / kToleratedInSinglePixels, kPatchOverPixelVisibility * squaredPatchChange) /
-        square(allowedNoiseOutOf255) * samplesBefore / samplesAdded;
-    return area.squaredNoiseOverAllowed < kUnknownSquaredNoise ? 0.5f * (measured + expected) : measured;
+    if (samplesAdded <= kMinShareOfNewSamples * samplesBefore) return min(predicted, kUnknownSquaredNoise);
+
+    const float kSquaredToleranceForGrain = 4.0f;
+    const float kSquaredVisibilityOfBlotches = 2.0f;
+    const float kSquaredNoiseOverVisibleChange = 2.0f;
+    const float visibleChange =
+        max(squaredPixelChange / kSquaredToleranceForGrain, kSquaredVisibilityOfBlotches * squaredPatchChange);
+    const float measured = kSquaredNoiseOverVisibleChange * visibleChange / square(allowedNoiseOutOf255) *
+                           samplesBefore / samplesAdded;
+    const bool hasPrediction = area.squaredNoiseOverAllowed < kUnknownSquaredNoise;
+    const float averageWithPrediction = 0.5f * (measured + predicted);
+    return hasPrediction ? averageWithPrediction : measured;
 }
 
 }

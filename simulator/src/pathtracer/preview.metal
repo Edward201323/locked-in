@@ -6,6 +6,9 @@
 
 namespace pathtracer {
 
+constant uint kFinePixelsAcrossPixel = 2u;
+constant float kFinePixelSizeInPixels = 0.5f;
+
 constant uint kNoOwner = 0u;
 constant uint kPaperOwner = 1u;
 constant uint kFirstThingOwner = 2u;
@@ -42,10 +45,12 @@ inline SeenSurface unpacked(uint2 bits) {
 }
 
 inline float3 directionThroughFinePixel(constant Preview& preview, constant View& view, uint2 finePixel) {
-    return directionThrough(view, (float2(finePixel) + 0.5f) / float2(2u * preview.width, 2u * preview.height));
+    const float2 sizeInFinePixels =
+        float2(kFinePixelsAcrossPixel * preview.width, kFinePixelsAcrossPixel * preview.height);
+    return directionThrough(view, (float2(finePixel) + 0.5f) / sizeInFinePixels);
 }
 inline float3 directionThroughPixel(constant Preview& preview, constant View& view, uint2 pixel) {
-    return directionThroughFinePixel(preview, view, pixel * 2u + preview.tracedFinePixel);
+    return directionThroughFinePixel(preview, view, pixel * kFinePixelsAcrossPixel + preview.tracedFinePixel);
 }
 
 inline SurfacePlane planeOf(constant Preview& preview, constant View& view, SeenSurface surface, float3 direction) {
@@ -87,10 +92,12 @@ struct ReprojectedPlace {
     float directionChange;
 };
 
+constant ReprojectedPlace kNoPlaceBefore = {false, float2(-1.0f), 0.0f, 1.0f};
+
 inline ReprojectedPlace reprojectedIntoPictureBefore(SeenSurface surface, float3 direction, constant View& view,
                                                      device const Placement* placements, constant View& viewBefore,
                                                      device const Placement* placementsBefore) {
-    ReprojectedPlace before = {false, float2(-1.0f), 0.0f, 1.0f};
+    ReprojectedPlace before = kNoPlaceBefore;
     const uint owner = ownerOf(surface);
     if (isEmpty(surface) || owner == kOwnerOfAllFurtherThings) return before;
     const bool isOnThing = owner >= kFirstThingOwner;
@@ -116,35 +123,37 @@ inline ReprojectedPlace reprojectedIntoPictureBefore(SeenSurface surface, float3
     return before;
 }
 
-inline float2 historyFramesStillValid(float4 guide, float4 guideBefore, float2 historyFramesBefore,
-                                      float directionChange, float maxHistoryFrames) {
-    const float kChangeWithinNoise = 2.0f;
-    const float kChangeBeyondNoise = 9.0f;
-    const float kMaxDirectionChangeOfHistory = 0.1f;
+inline float2 usableHistoryFramesOfMatteAndRest(float4 guide, float4 guideBefore, float2 historyFramesBefore,
+                                                float directionChange, float maxHistoryFrames) {
+    const float kToleratedShareOfBrightness = 0.03f;
+    const float kSquaredChangeWithinNoise = 2.0f;
+    const float kSquaredChangeBeyondNoise = 9.0f;
+    const float kMaxDirectionChangeOverHistory = 0.1f;
     const float2 brightness = brightnessOfMatteAndRest(guide);
     const float2 brightnessBefore = brightnessOfMatteAndRest(guideBefore);
-    const float2 squaredNoise = squaredNoiseOfMatteAndRest(guide);
     const float2 squaredNoiseBefore = squaredNoiseOfMatteAndRest(guideBefore);
-    const float2 tolerance = 0.03f * max(brightness, brightnessBefore);
-    const float2 variance = max(squaredNoise, squaredNoiseBefore * (historyFramesBefore + 1.0f)) + squaredNoiseBefore +
-                            tolerance * tolerance + 1e-8f;
-    const float2 changeOverNoise = (brightness - brightnessBefore) * (brightness - brightnessBefore) / variance;
-    float2 historyFrames =
-        min(historyFramesBefore * (1.0f - smoothstep(kChangeWithinNoise, kChangeBeyondNoise, changeOverNoise)),
-            maxHistoryFrames);
-    historyFrames.y = min(historyFrames.y, kMaxDirectionChangeOfHistory / max(directionChange, 1e-4f));
-    return historyFrames;
+    const float2 squaredNoiseOfOneFrameBefore = squaredNoiseBefore * (historyFramesBefore + 1.0f);
+    const float2 squaredNoiseNow = max(squaredNoiseOfMatteAndRest(guide), squaredNoiseOfOneFrameBefore);
+    const float2 tolerance = kToleratedShareOfBrightness * max(brightness, brightnessBefore);
+    const float2 squaredChangeByNoise = squaredNoiseNow + squaredNoiseBefore + tolerance * tolerance + 1e-8f;
+    const float2 change = brightness - brightnessBefore;
+    const float2 squaredChangeOverNoise = change * change / squaredChangeByNoise;
+    const float2 unchangedShare =
+        1.0f - smoothstep(kSquaredChangeWithinNoise, kSquaredChangeBeyondNoise, squaredChangeOverNoise);
+    float2 usableFrames = min(historyFramesBefore * unchangedShare, maxHistoryFrames);
+    usableFrames.y = min(usableFrames.y, kMaxDirectionChangeOverHistory / max(directionChange, 1e-4f));
+    return usableFrames;
 }
 
-inline ReusableLight blended(ReusableLight now, ReusableLight before, float2 validHistoryFrames) {
-    const float2 newShare = 1.0f / (validHistoryFrames + 1.0f);
+inline ReusableLight blended(ReusableLight now, ReusableLight before, float2 usableHistoryFrames) {
+    const float2 newShare = 1.0f / (usableHistoryFrames + 1.0f);
     const float2 oldShare = 1.0f - newShare;
     ReusableLight light;
     light.matte = now.matte * newShare.x + before.matte * oldShare.x;
     light.rest = now.rest * newShare.y + before.rest * oldShare.y;
     light.guide = now.guide * float4(newShare.x, newShare.x * newShare.x, newShare.y, newShare.y * newShare.y) +
                   before.guide * float4(oldShare.x, oldShare.x * oldShare.x, oldShare.y, oldShare.y * oldShare.y);
-    light.historyFrames = validHistoryFrames;
+    light.historyFrames = usableHistoryFrames;
     return light;
 }
 
@@ -189,7 +198,8 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     const uint4 packedSurface = uint4(packed(surface), 0u, 0u);
     fineSurfaces.write(packedSurface, at);
     matteColorOut.write(float4(max(matteColor, kMinMatteColor), 0.0f), at);
-    if (all(at % 2u == preview.tracedFinePixel)) surfaces.write(packedSurface, at / 2u);
+    const uint2 pixel = at / kFinePixelsAcrossPixel;
+    if (all(at % kFinePixelsAcrossPixel == preview.tracedFinePixel)) surfaces.write(packedSurface, pixel);
 }
 
 kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
@@ -216,11 +226,10 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
     bool pathEnded = true;
     uint finished = 0;
     while (finished < preview.samples) {
-        const uint kLog2OfRandomSequenceLength = 6u;
         const uint sample = preview.firstSample + finished;
         if (pathEnded) {
-            path =
-                startPath(ray, zOrderBlueNoiseRandomFor(at.x, at.y, sample, preview.seed, kLog2OfRandomSequenceLength));
+            path = startPath(ray, zOrderBlueNoiseRandomFor(at.x, at.y, sample, preview.seed,
+                                                           kLog2OfOpenEndedSequenceLength));
         }
         pathEnded = !continuePathToNextSurface(tracer, room, coatReflectance, preview.mostBounces, path);
         if (!pathEnded) continue;
@@ -304,15 +313,16 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
                               [[texture(kHistoryFramesBeforeTexture)]]) {
     ReusableLight light = {matteLightIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
     const SeenSurface own = unpacked(surfaces.read(at).xy);
-    ReprojectedPlace place = {false, float2(-1.0f), 0.0f, 1.0f};
+    ReprojectedPlace place = kNoPlaceBefore;
     if (preview.hasPictureBefore) {
         place = reprojectedIntoPictureBefore(own, directionThroughPixel(preview, view, at), view, placements,
                                              viewBefore, placementsBefore);
     }
     if (place.exists) {
         const int2 sizeBefore = int2(preview.sizeBefore);
-        const float2 tracedPointInPixel = 0.5f * (float2(preview.tracedFinePixelBefore) + 0.5f);
-        const float2 pixelBefore = place.inPicture * float2(sizeBefore) - tracedPointInPixel;
+        const float2 tracedPointInPixelBefore =
+            kFinePixelSizeInPixels * (float2(preview.tracedFinePixelBefore) + 0.5f);
+        const float2 pixelBefore = place.inPicture * float2(sizeBefore) - tracedPointInPixelBefore;
         const float2 lowCorner = floor(pixelBefore);
         const float2 fraction = pixelBefore - lowCorner;
         float4 matteLightSum = float4(0.0f);
@@ -338,9 +348,10 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
         if (weightSum > 0.01f) {
             const ReusableLight before = {matteLightSum / weightSum, restSum / weightSum, guideSum / weightSum,
                                           historyFramesSum / weightSum};
-            const float2 validHistoryFrames = historyFramesStillValid(light.guide, before.guide, before.historyFrames,
-                                                            place.directionChange, preview.maxHistoryFrames);
-            light = blended(light, before, validHistoryFrames);
+            const float2 usableHistoryFrames =
+                usableHistoryFramesOfMatteAndRest(light.guide, before.guide, before.historyFrames,
+                                                  place.directionChange, preview.maxHistoryFrames);
+            light = blended(light, before, usableHistoryFrames);
         }
     }
     matteLightOut.write(toNearestHalf4(light.matte), at);
@@ -439,7 +450,7 @@ kernel void previewJoin(uint2 at [[thread_position_in_grid]],
                         texture2d<float, access::read> rest [[texture(kRestTexture)]],
                         texture2d<float, access::read> matteColor [[texture(kMatteColorTexture)]],
                         texture2d<float, access::write> lightOut [[texture(kLightTexture)]]) {
-    const float3 color = matteColor.read(at * 2u + preview.tracedFinePixel).xyz;
+    const float3 color = matteColor.read(at * kFinePixelsAcrossPixel + preview.tracedFinePixel).xyz;
     lightOut.write(toNearestHalf4(float4(matteLight.read(at).xyz * color + rest.read(at).xyz, 1.0f)), at);
 }
 
@@ -491,7 +502,7 @@ kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
         restSum += rest.read(pixel).xyz * weight;
         weightSum += weight;
     };
-    const float2 inPreview = 0.5f * (float2(at) - float2(preview.tracedFinePixel));
+    const float2 inPreview = kFinePixelSizeInPixels * (float2(at) - float2(preview.tracedFinePixel));
     const float2 lowCorner = floor(inPreview);
     const float2 fraction = inPreview - lowCorner;
     for (int i = 0; i < 4; ++i) {
@@ -508,9 +519,10 @@ kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
         }
     }
     const float3 light = matteLightSum / weightSum * matteColor.read(at).xyz + restSum / weightSum;
-    const float2 bloomPosition = 0.5f * (float2(at) + 0.5f);
+    const float2 bloomPosition = kFinePixelSizeInPixels * (float2(at) + 0.5f);
     const float3 bloom = 0.5f * (interpolatedBloom(nearBloom, nearGrid, bloomPosition) +
                                 interpolatedBloom(farBloom, farGrid, bloomPosition));
-    const uchar3 rgb = developedColor(light, bloom, at, 2 * preview.width, 2 * preview.height);
-    print[at.y * 2u * preview.width + at.x] = uchar4(rgb.zyx, 255);
+    const uchar3 rgb = developedColor(light, bloom, at, kFinePixelsAcrossPixel * preview.width,
+                                      kFinePixelsAcrossPixel * preview.height);
+    print[at.y * kFinePixelsAcrossPixel * preview.width + at.x] = uchar4(rgb.zyx, 255);
 }

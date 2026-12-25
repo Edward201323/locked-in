@@ -28,10 +28,12 @@ inline float2 coatReflectanceAt(METAL_DEVICE const float2* coatReflectance, floa
     return inRow + (inNextRow - inRow) * (r - float(row));
 }
 
-inline float3 singleHitReflection(float2 scaleAndOffset, float3 mirror) {
-    return mirror * scaleAndOffset.x + scaleAndOffset.y;
+inline float3 singleHitReflection(float2 mirrorScaleAndOffset, float3 mirror) {
+    return mirror * mirrorScaleAndOffset.x + mirrorScaleAndOffset.y;
 }
-inline float perfectMirrorReflection(float2 scaleAndOffset) { return scaleAndOffset.x + scaleAndOffset.y; }
+inline float perfectMirrorReflection(float2 mirrorScaleAndOffset) {
+    return mirrorScaleAndOffset.x + mirrorScaleAndOffset.y;
+}
 
 inline float3 multipleHitColorByKullaConty(float3 fresnelAverage, float perfectMirrorAverage) {
     return fresnelAverage * fresnelAverage * perfectMirrorAverage /
@@ -71,7 +73,7 @@ struct Reflection {
     float3 normal, toEye;
     TangentAxes axes;
     float3 mirror;
-    float3 multipleHits;
+    float3 multipleHitsTowardEye;
     float3 matteThroughCoat;
     float3 multipleHitColor;
     float3 coatTransmissionToEye;
@@ -94,30 +96,30 @@ inline Reflection reflectionOf(METAL_THREAD const Surface& surface, float3 toEye
     r.nv = max(dot(r.normal, toEye), 1e-4f);
     r.isTranslucent = surface.isTranslucent;
     r.coatTransmissionToEye = vec3(1.0f);
-    r.multipleHits = vec3(0.0f);
+    r.multipleHitsTowardEye = vec3(0.0f);
     r.multipleHitColor = vec3(0.0f);
     r.matteThroughCoat = surface.matte / kPi;
     r.mirrorProbability = 0.0f;
     if (!r.hasCoat) return r;
 
-    const float2 scaleAndOffset = coatReflectanceAt(coatReflectance, r.nv, r.roughness);
-    const float2 averageScaleAndOffset = averageCoatReflectanceAt(coatReflectance, r.roughness);
-    const float perfectMirrorAtAngle = perfectMirrorReflection(scaleAndOffset);
-    const float perfectMirrorAverage = perfectMirrorReflection(averageScaleAndOffset);
+    const float2 mirrorScaleAndOffset = coatReflectanceAt(coatReflectance, r.nv, r.roughness);
+    const float2 averageMirrorScaleAndOffset = averageCoatReflectanceAt(coatReflectance, r.roughness);
+    const float perfectMirrorAtAngle = perfectMirrorReflection(mirrorScaleAndOffset);
+    const float perfectMirrorAverage = perfectMirrorReflection(averageMirrorScaleAndOffset);
     const float3 fresnelAverage = r.mirror * (20.0f / 21.0f) + 1.0f / 21.0f;
     if (!r.isTranslucent) r.multipleHitColor = multipleHitColorByKullaConty(fresnelAverage, perfectMirrorAverage);
-    r.multipleHits =
+    r.multipleHitsTowardEye =
         r.multipleHitColor * (1.0f - perfectMirrorAtAngle) / (kPi * max(1.0f - perfectMirrorAverage, 1e-6f));
-    const float3 singleHit = singleHitReflection(scaleAndOffset, r.mirror);
+    const float3 singleHit = singleHitReflection(mirrorScaleAndOffset, r.mirror);
     const float3 coatAtAngle = singleHit + r.multipleHitColor * (1.0f - perfectMirrorAtAngle);
     const float3 coatAverage =
-        singleHitReflection(averageScaleAndOffset, r.mirror) + r.multipleHitColor * (1.0f - perfectMirrorAverage);
+        singleHitReflection(averageMirrorScaleAndOffset, r.mirror) + r.multipleHitColor * (1.0f - perfectMirrorAverage);
     r.coatTransmissionToEye = (vec3(1.0f) - coatAtAngle) / max(vec3(1.0f) - coatAverage, vec3(1e-6f));
     r.matteThroughCoat = surface.isTranslucent ? vec3(0.0f) : surface.matte / kPi * r.coatTransmissionToEye;
-    const float byMirror = luminance(singleHit);
-    const float evenly = luminance(r.multipleHitColor) * (1.0f - perfectMirrorAtAngle) +
-                         luminance(surface.matte * (vec3(1.0f) - coatAtAngle));
-    r.mirrorProbability = clamp(byMirror / max(byMirror + evenly, 1e-6f), 0.05f, 0.95f);
+    const float mirrorLuminance = luminance(singleHit);
+    const float diffuseLuminance = luminance(r.multipleHitColor) * (1.0f - perfectMirrorAtAngle) +
+                                   luminance(surface.matte * (vec3(1.0f) - coatAtAngle));
+    r.mirrorProbability = clamp(mirrorLuminance / max(mirrorLuminance + diffuseLuminance, 1e-6f), 0.05f, 0.95f);
     return r;
 }
 
@@ -128,11 +130,11 @@ struct CoatPassage {
 
 inline CoatPassage passageThroughCoat(METAL_THREAD const Reflection& r, float cosine,
                                       METAL_DEVICE const float2* coatReflectance) {
-    const float2 scaleAndOffset = coatReflectanceAt(coatReflectance, cosine, r.roughness);
+    const float2 mirrorScaleAndOffset = coatReflectanceAt(coatReflectance, cosine, r.roughness);
     CoatPassage passage;
-    passage.perfectMirrorReflection = perfectMirrorReflection(scaleAndOffset);
+    passage.perfectMirrorReflection = perfectMirrorReflection(mirrorScaleAndOffset);
     passage.transmission =
-        vec3(1.0f) - (singleHitReflection(scaleAndOffset, r.mirror) +
+        vec3(1.0f) - (singleHitReflection(mirrorScaleAndOffset, r.mirror) +
                       r.multipleHitColor * (1.0f - passage.perfectMirrorReflection));
     return passage;
 }
@@ -169,7 +171,7 @@ inline ReflectedLight reflectedTowardEye(METAL_THREAD const Reflection& r, float
     const CoatPassage passage = passageThroughCoat(r, nl, coatReflectance);
     reflected.matte = r.matteThroughCoat * passage.transmission * nl;
     reflected.all = (fresnel * (facets * smithMaskingShadowingOver4NlNv(nl, r.nv, alpha2)) +
-                     r.multipleHits * (1.0f - passage.perfectMirrorReflection)) * nl + reflected.matte;
+                     r.multipleHitsTowardEye * (1.0f - passage.perfectMirrorReflection)) * nl + reflected.matte;
     return reflected;
 }
 

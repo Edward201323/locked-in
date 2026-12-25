@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "film.h"
+#include "random.h"
 #include "world.h"
 
 namespace pathtracer {
@@ -26,10 +27,9 @@ const uint32_t kMaxSamplesPerPixel = 16384;
 inline bool rendersUntilClean(const Settings& settings) { return settings.samplesPerPixel <= 0; }
 
 inline uint log2OfRandomSequenceLength(const Settings& settings) {
-    const int kLengthIfSampleCountIsUnknown = 64;
-    const int samples = rendersUntilClean(settings) ? kLengthIfSampleCountIsUnknown : settings.samplesPerPixel;
+    if (rendersUntilClean(settings)) return kLog2OfOpenEndedSequenceLength;
     uint log2Length = 0;
-    while (log2Length < 16 && (1 << log2Length) < samples) ++log2Length;
+    while (log2Length < 16 && (1 << log2Length) < settings.samplesPerPixel) ++log2Length;
     return log2Length;
 }
 

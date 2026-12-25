@@ -385,7 +385,7 @@ Softbox makeSoftbox(Vec3 centre, Vec3 halfAcross, Vec3 halfUp, Vec3 radiance, do
     softbox.radiance = toFloat(radiance);
     softbox.spotShareOfPower = static_cast<float>(spotShareOfPower);
     softbox.spotSigmaOverHalfSize = static_cast<float>(spotSigmaOverHalfSize);
-    softbox.spotShareOnCloth = static_cast<float>(spotPartInsideOneAxis * spotPartInsideOneAxis);
+    softbox.shareOfSpotOnCloth = static_cast<float>(spotPartInsideOneAxis * spotPartInsideOneAxis);
     return softbox;
 }
 

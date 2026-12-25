@@ -53,7 +53,11 @@ inline Random startRandom(uint index, uint seed) {
     return random;
 }
 
-inline Random randomFor(uint x, uint y, uint sample, uint seed) { return startRandom(0, pcg4d(x, y, sample, seed).x); }
+inline Random randomFor(uint x, uint y, uint sample, uint seed) {
+    const uint firstIndex = 0;
+    const uint seedOfSample = pcg4d(x, y, sample, seed).x;
+    return startRandom(firstIndex, seedOfSample);
+}
 
 inline uint spreadLowByteToEvenBits(uint v) {
     v = (v | (v << 4u)) & 0x0f0fu;
@@ -63,6 +67,8 @@ inline uint spreadLowByteToEvenBits(uint v) {
 inline uint mortonIndexInSquareOf256(uint x, uint y) {
     return spreadLowByteToEvenBits(x & 255u) | (spreadLowByteToEvenBits(y & 255u) << 1u);
 }
+
+SHARED_CONSTANT uint kLog2OfOpenEndedSequenceLength = 6u;
 
 inline Random zOrderBlueNoiseRandomFor(uint x, uint y, uint sample, uint seed, uint log2OfRandomSequenceLength) {
     const uint sampleInSequence = sample & ((1u << log2OfRandomSequenceLength) - 1u);

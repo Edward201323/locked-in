@@ -45,7 +45,7 @@ struct Softbox {
     float3 front;
     float3 radiance;
     float spotShareOfPower, spotSigmaOverHalfSize;
-    float spotShareOnCloth;
+    float shareOfSpotOnCloth;
 };
 
 SHARED_CONSTANT int kMostSoftboxes = 4;

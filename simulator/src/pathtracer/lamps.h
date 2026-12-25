@@ -11,12 +11,14 @@ struct ClothPoint {
 };
 
 inline ClothPoint clothPointAt(METAL_CONSTANT const Softbox& softbox, float u, float v) {
-    const float spot = exp(-0.5f * (u * u + v * v) / square(softbox.spotSigmaOverHalfSize)) /
-                       (2.0f * kPi * square(softbox.spotSigmaOverHalfSize));
-    const float even = (1.0f - softbox.spotShareOfPower) * 0.25f;
+    const float kAreaInUv = 4.0f;
+    const float spotDensity = exp(-0.5f * (u * u + v * v) / square(softbox.spotSigmaOverHalfSize)) /
+                              (2.0f * kPi * square(softbox.spotSigmaOverHalfSize));
+    const float evenDensity = (1.0f - softbox.spotShareOfPower) * (1.0f / kAreaInUv);
     ClothPoint point;
-    point.probabilityDensity = even + softbox.spotShareOfPower * spot;
-    point.brightnessOverAverage = 4.0f * (even + softbox.spotShareOfPower * spot / softbox.spotShareOnCloth);
+    point.probabilityDensity = evenDensity + softbox.spotShareOfPower * spotDensity;
+    point.brightnessOverAverage =
+        kAreaInUv * (evenDensity + softbox.spotShareOfPower * spotDensity / softbox.shareOfSpotOnCloth);
     return point;
 }
 
