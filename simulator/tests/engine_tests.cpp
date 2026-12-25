@@ -1,8 +1,3 @@
-// Every engine of the path tracer held against the same exact answers and against the reference: the rays it finds, the light
-// in scenes that can be worked out by hand, and whole pictures that may differ from the reference by their noise and nothing else.
-//
-// An engine only has to answer rays and to take pictures. A new one is one more entry in engines().
-
 #include "pathtracer_testing.h"
 #include "engine_tests.h"
 #include "pathtracer/metal_exposure.h"
@@ -15,14 +10,9 @@ const int kSeeds = 8;
 
 struct Candidate {
     std::string name;
-    // Whether it finds a triangle for every ray through the seam between two. The ray tracing hardware lets 3 in 1000 rays aimed exactly at an edge
-    // slip through (M5 Pro, macOS 26.5), and none of a million at corners or anywhere else.
     bool tight = true;
-    // For every ray the nearest thing before `hit.away`, if there is one, and whether anything is nearer than that. Empty if the engine does
-    // not answer single rays.
     std::function<std::vector<World::Hit>(const World&, const std::vector<Ray>&)> nearest;
     std::function<std::vector<char>(const World&, const std::vector<Ray>&, const std::vector<float>&)> blocked;
-    // Exactly settings.samples in every pixel, without a denoiser: the light itself.
     std::function<Picture(const std::shared_ptr<const World>&, const View&, const Settings&)> picture;
 };
 
@@ -51,7 +41,6 @@ Candidate reference() {
     return cpu;
 }
 
-// The graphics chip. It says of single rays what they hit, and whether they hit anything at all, however far away.
 Candidate onTheChip() {
     Candidate metal;
     metal.name = "metal", metal.tight = false;
@@ -61,7 +50,7 @@ Candidate onTheChip() {
         return hits;
     };
     metal.picture = [](const std::shared_ptr<const World>& world, const View& view, Settings settings) {
-        settings.raw = true;  // the light itself: what the filter makes of it is a matter of taste
+        settings.raw = true;
         MetalExposure exposure(world, view, settings);
         while (exposure.expose(64)) {}
         CHECK_MSG(exposure.lost() == 0, number(exposure.lost()) + " samples were not a number");
@@ -71,7 +60,6 @@ Candidate onTheChip() {
     return metal;
 }
 
-// Engines with a known mistake, to see that the tests below notice it. Asked for with --broken.
 std::vector<Candidate> brokenEngines() {
     std::vector<Candidate> all;
     auto add = [&](const char* name) -> Candidate& {
@@ -124,10 +112,6 @@ std::vector<Candidate> brokenEngines() {
     return all;
 }
 
-// ---- Rays --------------------------------------------------------------------------------------------------------------
-
-// Asks every triangle there is, for the ray itself and for a few beside it. At an edge, rounding decides which side a ray passes, and an engine
-// may round in its own way. So its answer is wrong only if no ray within a few millionths of the scene's size would have it.
 void compareRays(const Candidate& engine, const World& world, const std::vector<Ray>& rays, float size, const std::string& where) {
     const std::vector<World::Hit> hits = engine.nearest(world, rays);
     if (hits.size() != rays.size()) {
@@ -136,7 +120,7 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
     }
     std::vector<float> before(rays.size()), past(rays.size());
     std::vector<char> any(rays.size());
-    std::vector<char> open(rays.size(), 1);  // whether the two questions about blocked() have a clear answer
+    std::vector<char> open(rays.size(), 1);
     std::atomic<int> wrong{0}, found{0}, atEdges{0};
     std::string first;
     std::mutex mutex;
@@ -144,7 +128,6 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
         for (size_t i = part * size_t(256); i < std::min(rays.size(), (part + 1) * size_t(256)); ++i) {
             const float length = simd::length(rays[i].direction), near = 4e-5f * size;
             const World::Hit& hit = hits[i];
-            // Whether the thing it names has a surface where it says.
             auto isThere = [&](Ray ray) {
                 if (hit.thing < 0 || hit.thing >= static_cast<int>(world.thingCount())) return false;
                 const Placement& placement = world.placement(hit.thing);
@@ -156,9 +139,9 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
             auto agrees = [&](const Ray& ray) {
                 World::Hit all;
                 world.nearestOfAll(ray, all);
-                if (std::min(all.away, hit.away) * length < near) return true;  // it starts on a triangle; surfaces keep clear of that by themselves
+                if (std::min(all.away, hit.away) * length < near) return true;
                 if (all.thing < 0 || hit.thing < 0) return all.thing < 0 && hit.thing < 0;
-                return std::fabs(all.away - hit.away) * length < near && (all.thing == hit.thing || isThere(ray));  // things that touch may change places
+                return std::fabs(all.away - hit.away) * length < near && (all.thing == hit.thing || isThere(ray));
             };
             World::Hit all;
             world.nearestOfAll(rays[i], all);
@@ -175,13 +158,12 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
                 const std::lock_guard<std::mutex> lock(mutex);
                 if (first.empty()) first = "ray " + number(i) + " finds thing " + number(hit.thing) + " at " + number(hit.away) + ", there is " + number(all.thing) + " at " + number(all.away);
             }
-            // Shadow rays: nothing just before the nearest hit, something just past it.
             const float room = std::max(near / length, 1e-4f * all.away);
             open[i] = all.thing < 0 || all.away > 2 * room;
             before[i] = all.thing < 0 ? 1e6f : all.away - room, past[i] = all.thing < 0 ? 1e6f : all.away + room;
         }
     });
-    const int most = engine.tight ? 0 : static_cast<int>(rays.size() / 200);  // nearly all of these rays are aimed at edges
+    const int most = engine.tight ? 0 : static_cast<int>(rays.size() / 200);
     CHECK_MSG(wrong <= most, where + number(wrong) + " of " + number(rays.size()) + " rays are wrong, " + number(atEdges) + " more are matters of rounding; " + first);
     CHECK_MSG(atEdges <= static_cast<int>(rays.size() / (engine.tight ? 50 : 12)) + 1, where + number(atEdges) + " rays right only for a ray beside them");
     CHECK_MSG(found > static_cast<int>(rays.size()) / 20, where + "only " + number(found) + " rays hit anything");
@@ -190,7 +172,7 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
     int differ = 0;
     for (size_t i = 0; i < rays.size(); ++i) {
         if (!open[i] || (!early[i] && (late[i] != 0) == (any[i] != 0))) continue;
-        Dice dice(i + 7);  // does a ray beside it say the same?
+        Dice dice(i + 7);
         bool right = false;
         for (int k = 0; k < 24 && !right; ++k) {
             Ray beside = rays[i];
@@ -280,11 +262,8 @@ void testRays(const Candidate& engine, const std::string& meshes) {
     });
 }
 
-// ---- Light that is known -------------------------------------------------------------------------------------------------
-
-// The same picture from several seeds. How far they are apart, pixel by pixel, says how sure their average is.
 struct Known {
-    double mean, error, worst;  // `worst`: how far off the worst pixel is from `wanted`, beyond what chance explains
+    double mean, error, worst;
 };
 
 Pictures severalOf(const Candidate& engine, const std::shared_ptr<const World>& world, const View& view, int samples, int mostBounces, uint32_t firstSeed = 1) {
@@ -307,7 +286,6 @@ Known knownFrom(const Pictures& pictures, double wanted, int colour = 1) {
         means[i] = one.mean(), spreads[i] = one.error() * one.error();
         sum += means[i], variance += spreads[i];
     }
-    // One pixel's spread from eight numbers is a poor guess, so the worst pixel is held against the usual spread too.
     for (size_t i = 0; i < pixels; ++i) worst = std::max(worst, std::fabs(means[i] - wanted) - 6 * std::sqrt(std::max(spreads[i], variance / pixels)));
     return {sum / pixels, std::sqrt(variance) / pixels, worst};
 }
@@ -321,7 +299,7 @@ void checkKnown(const Candidate& engine, const World& world, const View& view, i
 
 void testKnownLight(const Candidate& engine) {
     const std::string who = engine.name + ": ";
-    const double matte = 0.5 / 3.14159265;  // what a grey of a half sends back
+    const double matte = 0.5 / 3.14159265;
     test(who + "white things disappear in an even room", [&] {
         const struct {
             const char* name;
@@ -339,7 +317,6 @@ void testKnownLight(const Candidate& engine) {
         evenRoom(hollow, 1);
         hollow.place(hollow.add(ball(1, 60, 0.1, true, true).shape()), Mat4(), {vec3(1), vec3(0), 0.5f, 0, kPlain});
         hollow.finish();
-        // Not all of it: the path ends after 24 surfaces. The reference says how much that is.
         const View inside = viewOf({0, 0, 0}, {0.3, 1, -0.4}, 1.2, 24, 24);
         const Known usual = knownFrom(severalOf(reference(), std::make_shared<World>(hollow), inside, 2000, 24, 900), 1);
         checkKnown(engine, hollow, inside, 1600, 24, usual.mean, 0.006, 0, "from inside a hollow ball: ");
@@ -388,9 +365,6 @@ void testKnownLight(const Candidate& engine) {
     });
 }
 
-// ---- Light inside plastic -------------------------------------------------------------------------------------------------
-
-// A body turned on a lathe: `outline` goes from the axis below, round the outside, to the axis above, in (distance from the axis, height).
 Soup turnedOnLathe(const std::vector<float2>& outline, int around) {
     Soup soup;
     auto at = [&](float2 p, int j) {
@@ -407,7 +381,6 @@ Soup turnedOnLathe(const std::vector<float2>& outline, int around) {
     return soup;
 }
 
-// Light goes `kStep` on average before it is turned aside. Of each of the three colours another part goes on: all of it, 99% and 90%.
 const float kStep = 0.0005f;
 const float3 kGoesOn = vec3(1.0f, 0.99f, 0.9f);
 
@@ -420,20 +393,7 @@ Look plasticOf(float3 goesOn, int kind = kPlain) {
 void testPlastic(const Candidate& engine) {
     const std::string who = engine.name + ": light through plastic: ";
     const char* colours[] = {"all goes on", "99% goes on", "90% goes on"};
-    // The numbers were found by following light through a ball and a plate to the end, by a program that shares nothing with this one, and for
-    // something endlessly thick by Chandrasekhar's H function of 1950.
-    //
-    // Nothing may be gained or lost where nothing is absorbed: kEnergy. Where something is, wander() stops following the light after 4 turns and
-    // works out the rest, which is not exact; followed for 200 turns, balls and plates are right within 0.015. Measured with 4, as parts of the
-    // light that gets in:
-    //     a ball of 10 steps        0.933 comes out for 0.894 (99% goes on, the arm's white), 0.600 for 0.547 (90%: no such plastic is on the arm)
-    //     an endless one            0.506 for 0.478 (90%); right at 99%
-    //     through a plate of 4      0.192 for 0.209 (99%)
-    //     back from a plate of 10   0.522 for 0.497 (90%)
-    // The limits are a little wider than that. The ball of 10 steps at 90% would not keep them and is left out.
     const double kEnergy = 0.006, kShortcut = 0.045, kBack = 0.03, kThrough = 0.02;
-    // What a body in an even room sends back is the coat's part, and of the rest what finds its way out again. The coat's part, with whatever
-    // of the picture is empty, is known from the same body when nothing goes on inside, but for the little that flies straight through.
     auto comesOut = [&](const Soup& body, const View& view, int kind, int samples, double straight, const double (&wanted)[3], double energy, const std::string& where) {
         Pictures taken[2];
         const auto shape = body.shape();
@@ -465,14 +425,12 @@ void testPlastic(const Candidate& engine) {
         comesOut(ball(2 * kStep, 60, 0, true), from(2 * kStep), kPlain, 800, flies(2), ballOf2, kEnergy, "a ball of 2 steps: ");
         comesOut(ball(10 * kStep, 60, 0, true), from(10 * kStep), kPlain, 800, flies(10), ballOf10, kEnergy, "a ball of 10 steps: ");
         comesOut(ball(400 * kStep, 60, 0, true), from(400 * kStep), kPlain, 800, 0, thick, kEnergy, "a ball of 400 steps: ");
-        // The energy alone, in shapes of the kind the arm is made of: a cup with a wall of 6 steps, which light leaves and enters many times.
         const float wall = 6 * kStep, r = 0.02f, h = 0.03f;
         const Soup cup = turnedOnLathe({vec2(0, 0), vec2(r, 0), vec2(r, h), vec2(r - wall, h), vec2(r - wall, wall), vec2(0, wall)}, 96);
         comesOut(cup, viewOf({0.02, -0.1, 0.11}, {0, 0, 0.015}, 0.5, 32, 32), kPlain, 1600, 0, lossless, kEnergy, "a cup: ");
         comesOut(cup, viewOf({0.02, -0.1, 0.11}, {0, 0, 0.015}, 0.5, 32, 32), kPrinted, 1600, 0, lossless, kEnergy, "a cup with print lines: ");
     });
     test(who + "as much goes through a plate as should", [&] {
-        // A lamp as wide as the sky above a plate, and nothing below it. What is seen from below has come through.
         const struct {
             float steps;
             double back[3], through[3];
@@ -487,12 +445,12 @@ void testPlastic(const Candidate& engine) {
             for (int i = 0; i < 4; ++i) soup.quad(low[i], low[(i + 1) % 4], high[(i + 1) % 4], high[i]);
             const auto shape = soup.shape();
             CHECK_MSG(shape->closed(), "the plate is not closed");
-            double together = 0;  // of what comes back and what goes through, where nothing is absorbed
+            double together = 0;
             for (bool below : {false, true}) {
                 const Vec3 at = {0, 0, below ? -thick : 0.0}, from = at + Vec3{0.02, -0.03, below ? -0.08 : 0.08};
                 double coat = 0;
                 {
-                    World world;  // the coat's part from this side, in an even room with a plate so thick that nothing comes out
+                    World world;
                     evenRoom(world, 1);
                     world.place(world.add(ball(0.05f, 60, 0, true).shape()), translation({0, 0, -0.05}), plasticOf(vec3(0.0f)));
                     world.finish();
@@ -518,7 +476,7 @@ void testPlastic(const Candidate& engine) {
         }
     });
     test(who + "a thick piece is as bright as its colour says", [&] {
-        for (float colour : {0.8f, 0.5f, 0.2f}) {  // with 4 turns 0.5 comes out as 0.531; the others are right within 0.025
+        for (float colour : {0.8f, 0.5f, 0.2f}) {
             const double wanted[] = {colour, -1, -1};
             const Soup body = ball(400 * kStep, 60, 0, true);
             const View view = viewOf(Vec3{0, -6, 1} * (400 * kStep), {0, 0, 0}, 0.36, 32, 32);
@@ -539,10 +497,6 @@ void testPlastic(const Candidate& engine) {
     });
 }
 
-// ---- Against the reference -------------------------------------------------------------------------------------------------
-
-// Two engines take the same picture from different seeds. In every tile of 8 x 8 pixels the difference is held against the noise of both, and
-// over the whole picture as well, where a small error everywhere shows.
 void comparePictures(const Pictures& a, const Pictures& b, const View& view, const std::string& where) {
     double difference = 0, variance = 0, light = 0, squares = 0;
     int tiles = 0, far = 0;
@@ -558,7 +512,6 @@ void comparePictures(const Pictures& a, const Pictures& b, const View& view, con
                 off += one.mean() - two.mean(), spread += square(one.error()) + square(two.error()), bright += two.mean();
             }
             const double z = off / std::sqrt(std::max(spread, 1e-30));
-            // Bright, rare samples make the spread a poor guess in single tiles, so there a hundredth of the light is let pass.
             if (std::fabs(off) > 0.01 * bright + kSure * std::sqrt(spread)) {
                 ++far;
                 if (which.empty()) which = " (first at " + number(x) + ", " + number(y) + ": " + number(100 * off / bright) + "%)";
@@ -596,11 +549,9 @@ void testAgainstReference(const Candidate& engine) {
         compareEngines(engine, reference(), smallStudio(), viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 96, 64), 2048, "balls of plastic and metal, a cup, a softbox: ");
     });
     test(who + "several lamps together give as much light as each of them alone", [&] {
-        // Not every surface asks every lamp. Whichever it picks, and however often: the light has to come out the same. There is one lamp for each
-        // case that is hard to pick right: large and near, small and bright, faint, and one behind the things, which few surfaces see.
         const Softbox lamps[] = {softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2), softboxAt({-0.5, -0.6, 0.5}, 0.03, 0.03, {900, 800, 700}, 0, 0.3),
                                  softboxAt({0, -1.2, 0.3}, 0.3, 0.2, {1, 1, 2}, 0.35, 0.5), softboxAt({0.1, 0.7, 0.35}, 0.1, 0.05, {150, 100, 60}, 0, 0.3)};
-        auto lit = [&](int which) {  // -1: by all
+        auto lit = [&](int which) {
             auto world = std::make_shared<World>(*smallStudio());
             world->room.boxCount = 0, world->room.domeLevel = 0;
             for (int i = 0; i < 4; ++i) if (which < 0 || which == i) world->room.boxes[world->room.boxCount++] = lamps[i];
@@ -622,8 +573,6 @@ void testAgainstReference(const Candidate& engine) {
     });
 }
 
-
-// What only the chip can get wrong: it works on many pixels at once, and nobody says in which order.
 void testChip() {
     test("metal: the same picture every time, and light wherever the reference has it", [&] {
         const auto world = smallStudio();
@@ -632,12 +581,12 @@ void testChip() {
         const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 640, 400);
         auto take = [&] {
             MetalExposure exposure(world, view, settings);
-            while (exposure.expose(1)) {}  // many small batches: more chances for one to go missing
+            while (exposure.expose(1)) {}
             return exposure.picture();
         };
         const Picture first = take();
         int other = 0, dark = 0, worst = 0;
-        const Picture usual = byReference(world, view, settings);  // which has some black pixels too, where the balls touch the floor
+        const Picture usual = byReference(world, view, settings);
         for (size_t i = 0; i < first.light.size(); ++i) dark += luminance(first.light[i]) <= 0 && luminance(usual.light[i]) > 0;
         const int rounds = 60;
         for (int round = 0; round < rounds; ++round) {
@@ -650,9 +599,6 @@ void testChip() {
         CHECK_MSG(dark == 0, number(dark) + " pixels have lost all their light");
     });
     test("metal: the filter hands out numbers, also for black things in bright light", [&] {
-        // A few samples that are far apart have a spread beyond what the filter's textures can hold. Once that became a hole in the picture, as wide
-        // as the filter reaches: on the arm with 2 samples for one seed of four, here with a lamp a thousand times as bright for nearly all. This is
-        // the light that --trace-linear saves.
         auto world = std::make_shared<World>(*smallStudio());
         for (int i = 0; i < 3; ++i) world->place(world->add(ball(0.1f, 24).shape()), translation({-0.22 + 0.22 * i, -0.22, 0.1}), {vec3(0.017f), vec3(0), 0.54f, 0, kPlain});
         world->room.boxes[0].radiance *= 1000.0f;
@@ -674,7 +620,6 @@ void testChip() {
         }
     });
     test("metal: a stricter setting takes more samples, and the same seed the same picture", [&] {
-        // As the button takes it, with the filter, which asks for more samples where it cannot help. Once there was no room for all it asked for.
         const auto world = smallStudio();
         const View view = viewOf({0.1, -0.5, 0.25}, {0, 0, 0.09}, 0.6, 320, 200);
         double before = 0;
@@ -720,7 +665,6 @@ void testChip() {
             const double a = luminance(one.light[i]), b = luminance(two.light[i]);
             differ += std::fabs(a - b) > 0.001 * b + 1e-6, difference += a - b, light += b;
         }
-        // Rounding sends a path another way now and then, and each such pixel differs; a mistake in the sums would show in all of them.
         CHECK_MSG(differ < static_cast<int>(one.light.size()) / 10, number(100.0 * differ / one.light.size()) + "% of the pixels differ by more than a thousandth");
         CHECK_MSG(std::fabs(difference / light) < 0.001, "the picture is " + number(100 * difference / light) + "% brighter");
     });
