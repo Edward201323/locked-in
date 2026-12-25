@@ -63,8 +63,8 @@ private:
 
     static Solid buildSolid(int link, const std::vector<Vec3>& triangles);
     static std::vector<Cluster> clusterSurfacePoints(const std::vector<Vec3>& triangles, const DistanceField& field);
-    static double distanceBetween(const Solid& points, const Solid& surface, const Mat4& pointsToSurface,
-                                  double limitMetres);
+    static double distanceFromPointsToSurface(const Solid& points, const Solid& surface, const Mat4& pointsToSurface,
+                                              double limitMetres);
 
     std::optional<size_t> solidOfLink(int link) const;
     Pair& pairOf(size_t a, size_t b) { return pairs_[a * solids_.size() + b]; }

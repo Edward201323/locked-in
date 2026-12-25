@@ -295,8 +295,7 @@ double DistanceField::at(Vec3 p) const {
     if (isInsideGrid) return fromClamped;
 
     const double toClamped = cell * length(inCells - clampedInCells);
-    const double leastByClampedPoint =
-        fromClamped > 0 ? std::sqrt(fromClamped * fromClamped + toClamped * toClamped) : toClamped;
+    const double leastByClampedPoint = std::sqrt(fromClamped * fromClamped + toClamped * toClamped);
     const double leastByBoundingBox = length(maxPerAxis(maxPerAxis(solidLow - p, p - solidHigh), {0, 0, 0}));
     return std::max(leastByBoundingBox, leastByClampedPoint);
 }
@@ -392,8 +391,8 @@ std::vector<int> SelfCollision::links() const {
     return links;
 }
 
-double SelfCollision::distanceBetween(const Solid& points, const Solid& surface, const Mat4& pointsToSurface,
-                                      double limitMetres) {
+double SelfCollision::distanceFromPointsToSurface(const Solid& points, const Solid& surface,
+                                                  const Mat4& pointsToSurface, double limitMetres) {
     const DistanceField& field = surface.field;
     const double fieldError = 2 * field.cell;
     double nearest = limitMetres;
@@ -422,8 +421,9 @@ SelfCollision::Nearest SelfCollision::nearest(const std::vector<Mat4>& linkPoses
             if (!pair.isCompared) continue;
             const Mat4 aToB = worldToSolid[b] * linkPoses[solids_[a].link];
             const double limit = best.distance - pair.forgivenMetres;
-            const double distance = distanceBetween(solids_[a], solids_[b], aToB, limit);
-            if (distance < limit) best = {distance + pair.forgivenMetres, solids_[a].link, solids_[b].link};
+            const double distance = distanceFromPointsToSurface(solids_[a], solids_[b], aToB, limit);
+            const double distanceAfterForgiving = distance + pair.forgivenMetres;
+            if (distance < limit) best = {distanceAfterForgiving, solids_[a].link, solids_[b].link};
         }
     }
     return best;
@@ -436,8 +436,9 @@ void SelfCollision::forgive(const std::vector<Mat4>& linkPoses, double clearance
         for (size_t b = a + 1; b < solids_.size(); ++b) {
             if (!pairOf(a, b).isCompared) continue;
             const Mat4 aToB = inverseOfRigid(linkPoses[solids_[b].link]) * linkPoses[solids_[a].link];
-            const double aPointsToB = distanceBetween(solids_[a], solids_[b], aToB, clearanceMetres);
-            const double bPointsToA = distanceBetween(solids_[b], solids_[a], inverseOfRigid(aToB), clearanceMetres);
+            const Mat4 bToA = inverseOfRigid(aToB);
+            const double aPointsToB = distanceFromPointsToSurface(solids_[a], solids_[b], aToB, clearanceMetres);
+            const double bPointsToA = distanceFromPointsToSurface(solids_[b], solids_[a], bToA, clearanceMetres);
             const double distance = std::min(aPointsToB, bPointsToA);
             if (distance >= clearanceMetres) continue;
             const double forgiven = clearanceMetres - distance + kExtraMetres;
