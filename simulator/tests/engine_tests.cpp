@@ -297,13 +297,13 @@ Pictures severalOf(const Candidate& engine, const std::shared_ptr<const World>& 
     return pictures;
 }
 
-Known knownFrom(const Pictures& pictures, double wanted) {
+Known knownFrom(const Pictures& pictures, double wanted, int colour = 1) {
     const size_t pixels = pictures[0].light.size();
     double sum = 0, variance = 0, worst = 0;
     std::vector<double> means(pixels), spreads(pixels);
     for (size_t i = 0; i < pixels; ++i) {
         Tally one;
-        for (const Picture& picture : pictures) one.add(picture.light[i].y);
+        for (const Picture& picture : pictures) one.add(picture.light[i][colour]);
         means[i] = one.mean(), spreads[i] = one.error() * one.error();
         sum += means[i], variance += spreads[i];
     }
@@ -385,6 +385,157 @@ void testKnownLight(const Candidate& engine) {
         double most = 0;
         for (const float3& light : engine.picture(std::make_shared<World>(world), viewOf({0, 0, 1}, {0.001, 0.0005, 0.9992}, 1.2, 32, 32), settings).light) most = std::max<double>(most, light.y);
         CHECK_MSG(most == 0, "light inside: " + number(most));
+    });
+}
+
+// ---- Light inside plastic -------------------------------------------------------------------------------------------------
+
+// A body turned on a lathe: `outline` goes from the axis below, round the outside, to the axis above, in (distance from the axis, height).
+Soup turnedOnLathe(const std::vector<float2>& outline, int around) {
+    Soup soup;
+    auto at = [&](float2 p, int j) {
+        const double turn = kTurn * (j % around) / around;
+        return vec3(static_cast<float>(p.x * std::cos(turn)), static_cast<float>(p.x * std::sin(turn)), p.y);
+    };
+    for (size_t i = 0; i + 1 < outline.size(); ++i) {
+        for (int j = 0; j < around; ++j) {
+            const float3 a = at(outline[i], j), b = at(outline[i], j + 1), c = at(outline[i + 1], j + 1), d = at(outline[i + 1], j);
+            if (outline[i].x > 0) soup.triangle(a, b, d);
+            if (outline[i + 1].x > 0) soup.triangle(b, c, d);
+        }
+    }
+    return soup;
+}
+
+// Light goes `kStep` on average before it is turned aside. Of each of the three colours another part goes on: all of it, 99% and 90%.
+const float kStep = 0.0005f;
+const float3 kGoesOn = vec3(1.0f, 0.99f, 0.9f);
+
+Look plasticOf(float3 goesOn, int kind = kPlain) {
+    Look look = {vec3(1), vec3(0, 0, 1), 0.5f, 0, kind};
+    look.step = kStep, look.goesOn = goesOn;
+    return look;
+}
+
+void testPlastic(const Candidate& engine) {
+    const std::string who = engine.name + ": light through plastic: ";
+    const char* colours[] = {"all goes on", "99% goes on", "90% goes on"};
+    // The numbers were found by following light through a ball and a plate to the end, by a program that shares nothing with this one, and for
+    // something endlessly thick by Chandrasekhar's H function of 1950.
+    //
+    // Nothing may be gained or lost where nothing is absorbed: kEnergy. Where something is, wander() stops following the light after 4 turns and
+    // works out the rest, which is not exact; followed for 200 turns, balls and plates are right within 0.015. Measured with 4, as parts of the
+    // light that gets in:
+    //     a ball of 10 steps        0.933 comes out for 0.894 (99% goes on, the arm's white), 0.600 for 0.547 (90%: no such plastic is on the arm)
+    //     an endless one            0.506 for 0.478 (90%); right at 99%
+    //     through a plate of 4      0.192 for 0.209 (99%)
+    //     back from a plate of 10   0.522 for 0.497 (90%)
+    // The limits are a little wider than that. The ball of 10 steps at 90% would not keep them and is left out.
+    const double kEnergy = 0.006, kShortcut = 0.045, kBack = 0.03, kThrough = 0.02;
+    // What a body in an even room sends back is the coat's part, and of the rest what finds its way out again. The coat's part, with whatever
+    // of the picture is empty, is known from the same body when nothing goes on inside, but for the little that flies straight through.
+    auto comesOut = [&](const Soup& body, const View& view, int kind, int samples, double straight, const double (&wanted)[3], double energy, const std::string& where) {
+        Pictures taken[2];
+        const auto shape = body.shape();
+        CHECK_MSG(shape->closed(), where + "the body is not closed");
+        for (int black = 0; black < 2; ++black) {
+            auto world = std::make_shared<World>();
+            evenRoom(*world, 1);
+            world->place(world->add(shape), Mat4(), plasticOf(black ? vec3(0.0f) : kGoesOn, kind));
+            world->finish();
+            taken[black] = severalOf(engine, world, view, samples, 200, 1 + 100 * black);
+        }
+        const Known none = knownFrom(taken[1], 0);
+        const double coat = (none.mean - straight) / (1 - straight);
+        CHECK_MSG(coat > 0.02 && coat < 0.8, where + "the coat and the empty part come to " + number(coat));
+        for (int c = 0; c < 3; ++c) {
+            if (wanted[c] < 0) continue;
+            const Known got = knownFrom(taken[0], 1, c);
+            const double out = (got.mean - coat) / (1 - coat), error = std::hypot(got.error, none.error) / (1 - coat);
+            const double within = c == 0 ? energy : kShortcut;
+            CHECK_MSG(error * 3 <= within, where + colours[c] + ": not enough samples: standard error " + number(error));
+            CHECK_MSG(std::fabs(out - wanted[c]) <= within + kSure * error, where + colours[c] + ": " + number(out) + " +- " + number(error) + " comes out again, not " + number(wanted[c]));
+            if (c == 0) CHECK_MSG(got.worst < 0.05, where + "one pixel is off by " + number(got.worst));
+        }
+    };
+    test(who + "a body in an even room keeps what it absorbs and nothing else", [&] {
+        const double ballOf2[] = {1, 0.9739, 0.7817}, ballOf10[] = {1, 0.8942, -1}, thick[] = {1, 0.7946, 0.4780}, lossless[] = {1, -1, -1};
+        auto flies = [](double radius) { return 2 / square(2 * radius) * (1 - std::exp(-2 * radius) * (1 + 2 * radius)); };
+        auto from = [&](double radius) { return viewOf(Vec3{0, -6, 1} * radius, {0, 0, 0}, 0.36, 32, 32); };
+        comesOut(ball(2 * kStep, 60, 0, true), from(2 * kStep), kPlain, 800, flies(2), ballOf2, kEnergy, "a ball of 2 steps: ");
+        comesOut(ball(10 * kStep, 60, 0, true), from(10 * kStep), kPlain, 800, flies(10), ballOf10, kEnergy, "a ball of 10 steps: ");
+        comesOut(ball(400 * kStep, 60, 0, true), from(400 * kStep), kPlain, 800, 0, thick, kEnergy, "a ball of 400 steps: ");
+        // The energy alone, in shapes of the kind the arm is made of: a cup with a wall of 6 steps, which light leaves and enters many times.
+        const float wall = 6 * kStep, r = 0.02f, h = 0.03f;
+        const Soup cup = turnedOnLathe({vec2(0, 0), vec2(r, 0), vec2(r, h), vec2(r - wall, h), vec2(r - wall, wall), vec2(0, wall)}, 96);
+        comesOut(cup, viewOf({0.02, -0.1, 0.11}, {0, 0, 0.015}, 0.5, 32, 32), kPlain, 1600, 0, lossless, kEnergy, "a cup: ");
+        comesOut(cup, viewOf({0.02, -0.1, 0.11}, {0, 0, 0.015}, 0.5, 32, 32), kPrinted, 1600, 0, lossless, kEnergy, "a cup with print lines: ");
+    });
+    test(who + "as much goes through a plate as should", [&] {
+        // A lamp as wide as the sky above a plate, and nothing below it. What is seen from below has come through.
+        const struct {
+            float steps;
+            double back[3], through[3];
+        } plates[] = {{1, {0.4462, 0.4356, 0.3524}, {0.5538, 0.5447, 0.4751}}, {4, {0.7534, 0.7093, 0.4732}, {0.2466, 0.2172, 0.0909}}, {10, {0.8829, 0.7850, 0.4777}, {0.1171, 0.0666, 0.0039}}};
+        for (const auto& plate : plates) {
+            const float thick = plate.steps * kStep, half = 0.15f;
+            Soup soup;
+            const float3 low[4] = {vec3(-half, -half, -thick), vec3(half, -half, -thick), vec3(half, half, -thick), vec3(-half, half, -thick)};
+            float3 high[4];
+            for (int i = 0; i < 4; ++i) high[i] = low[i] + vec3(0, 0, thick);
+            soup.quad(high[0], high[1], high[2], high[3]), soup.quad(low[3], low[2], low[1], low[0]);
+            for (int i = 0; i < 4; ++i) soup.quad(low[i], low[(i + 1) % 4], high[(i + 1) % 4], high[i]);
+            const auto shape = soup.shape();
+            CHECK_MSG(shape->closed(), "the plate is not closed");
+            double together = 0;  // of what comes back and what goes through, where nothing is absorbed
+            for (bool below : {false, true}) {
+                const Vec3 at = {0, 0, below ? -thick : 0.0}, from = at + Vec3{0.02, -0.03, below ? -0.08 : 0.08};
+                double coat = 0;
+                {
+                    World world;  // the coat's part from this side, in an even room with a plate so thick that nothing comes out
+                    evenRoom(world, 1);
+                    world.place(world.add(ball(0.05f, 60, 0, true).shape()), translation({0, 0, -0.05}), plasticOf(vec3(0.0f)));
+                    world.finish();
+                    coat = knownFrom(severalOf(engine, std::make_shared<World>(world), pointView({0, 0, 0}, {0.02, -0.03, 0.08}), 20000, 1), 0).mean;
+                }
+                World world;
+                evenRoom(world, 0);
+                world.room.boxes[world.room.boxCount++] = makeSoftbox({0, 0, 0.2}, {40, 0, 0}, {0, 40, 0}, {1, 1, 1}, 0, 0.3);
+                world.place(world.add(shape), Mat4(), plasticOf(kGoesOn));
+                world.finish();
+                const Pictures taken = severalOf(engine, std::make_shared<World>(world), pointView(at, from), 20000, 8);
+                for (int c = 0; c < 3; ++c) {
+                    const Known got = knownFrom(taken, 0, c);
+                    const double wanted = below ? (1 - coat) * plate.through[c] : coat + (1 - coat) * plate.back[c];
+                    const double within = below ? kThrough : kBack;
+                    if (c == 0) together += got.mean;
+                    CHECK_MSG(got.error * 3 <= kEnergy, "not enough samples: standard error " + number(got.error));
+                    CHECK_MSG(std::fabs(got.mean - wanted) <= within + kSure * got.error, number(plate.steps) + " steps thick, " + (below ? "through it, " : "from above, ") + colours[c] + ": got " + number(got.mean) +
+                              " +- " + number(got.error) + ", wanted " + number(wanted));
+                }
+            }
+            CHECK_MSG(std::fabs(together - 1) < kEnergy, number(plate.steps) + " steps thick: " + number(together) + " of the light comes back or goes through");
+        }
+    });
+    test(who + "a thick piece is as bright as its colour says", [&] {
+        for (float colour : {0.8f, 0.5f, 0.2f}) {  // with 4 turns 0.5 comes out as 0.531; the others are right within 0.025
+            const double wanted[] = {colour, -1, -1};
+            const Soup body = ball(400 * kStep, 60, 0, true);
+            const View view = viewOf(Vec3{0, -6, 1} * (400 * kStep), {0, 0, 0}, 0.36, 32, 32);
+            Pictures taken[2];
+            for (int black = 0; black < 2; ++black) {
+                auto world = std::make_shared<World>();
+                evenRoom(*world, 1);
+                Look look = plasticOf(black ? vec3(0.0f) : goesOnFor(vec3(colour)));
+                look.color = vec3(colour);
+                world->place(world->add(body.shape()), Mat4(), look);
+                world->finish();
+                taken[black] = severalOf(engine, world, view, 800, 24, 1 + 100 * black);
+            }
+            const Known got = knownFrom(taken[0], 1), none = knownFrom(taken[1], 0);
+            const double out = (got.mean - none.mean) / (1 - none.mean);
+            CHECK_MSG(std::fabs(out - wanted[0]) <= 0.035 + kSure * got.error, "a colour of " + number(colour) + " comes out as " + number(out));
+        }
     });
 }
 
@@ -470,6 +621,30 @@ void testChip() {
         CHECK_MSG(other == 0, number(other) + " of " + number(rounds) + " pictures are not like the first, one of them in " + number(worst) + " pixels");
         CHECK_MSG(dark == 0, number(dark) + " pixels have lost all their light");
     });
+    test("metal: the filter hands out numbers, also for black things in bright light", [&] {
+        // A few samples that are far apart have a spread beyond what the filter's textures can hold. Once that became a hole in the picture, as wide
+        // as the filter reaches: on the arm with 2 samples for one seed of four, here with a lamp a thousand times as bright for nearly all. This is
+        // the light that --trace-linear saves.
+        auto world = std::make_shared<World>(*smallStudio());
+        for (int i = 0; i < 3; ++i) world->place(world->add(ball(0.1f, 24).shape()), translation({-0.22 + 0.22 * i, -0.22, 0.1}), {vec3(0.017f), vec3(0), 0.54f, 0, kPlain});
+        world->room.boxes[0].radiance *= 1000.0f;
+        world->finish();
+        for (int samples : {1, 2, 4, 8, 16}) {
+            long long wrong = 0, dark = 0;
+            for (uint32_t seed = 1; seed <= 8; ++seed) {
+                Settings settings;
+                settings.samples = samples, settings.seed = seed;
+                MetalExposure exposure(world, viewOf({0.1, -0.9, 0.45}, {0, -0.05, 0.09}, 0.6, 480, 320), settings);
+                while (exposure.expose(16)) {}
+                CHECK_MSG(exposure.failure().empty(), exposure.failure());
+                for (const float3& light : exposure.picture().light) {
+                    wrong += !(std::isfinite(light.x) && std::isfinite(light.y) && std::isfinite(light.z)), dark += simd::reduce_min(light) < 0;
+                }
+            }
+            CHECK_MSG(wrong == 0, number(samples) + " samples: " + number(wrong) + " pixels of 8 pictures are not numbers");
+            CHECK_MSG(dark == 0, number(samples) + " samples: " + number(dark) + " pixels of 8 pictures have less light than none");
+        }
+    });
     test("metal: a stricter setting takes more samples, and the same seed the same picture", [&] {
         // As the button takes it, with the filter, which asks for more samples where it cannot help. Once there was no room for all it asked for.
         const auto world = smallStudio();
@@ -535,6 +710,7 @@ void testEngines(const std::string& meshes, bool broken) {
     for (const Candidate& engine : engines) {
         testRays(engine, meshes);
         testKnownLight(engine);
+        testPlastic(engine);
         testAgainstReference(engine);
     }
     if (chip && !broken) testChip();

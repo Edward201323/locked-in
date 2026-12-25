@@ -205,19 +205,25 @@ def work_the_chip_loses(c, root, port):
         done = subprocess.run([str(M.SIMULATOR), *STUDIO, "--size", "160", "100", "--traced", str(picture), "--trace-samples", "32", "--trace-raw", "--trace-threads", "6"],
                               capture_output=True, text=True, env=env, timeout=120)
         c(f"{name}: there is a picture", done.returncode == 0 and picture.exists(), done.stderr[-200:])
-        return done.stdout + done.stderr, M.png_pixels(picture)[2]
+        wide, high, rows = M.png_pixels(picture)
+        return done.stdout + done.stderr, (wide, high), rows
 
-    said, right = trace("nothing_lost", "")
-    if "metal:" not in said: return  # no such chip here: the processor does it all
-    said, again = trace("one_piece_lost", "2")
+    # A screen that is plugged in or out between two pictures can change how many pixels a point has. Then they are taken again.
+    for attempt in range(3):
+        plain, size, right = trace("nothing_lost", "")
+        if "metal:" not in plain: return  # no such chip here: the processor does it all
+        said, one_size, again = trace("one_piece_lost", "2")
+        last, all_size, other = trace("all_lost", "2+")
+        if size == one_size == all_size: break
+    same = size == one_size == all_size
+    c("all three pictures have the same size", same, f"{size}, {one_size} and {all_size} pixels: did a screen come or go? Their values are NOT compared")
     c("one lost piece: the chip does it again", "metal:" in said, said[-200:])
     # The work is cut up by the clock, so sums may be rounded in another order. Light that is missing would show in thousands of pixels.
     far = [abs(a - b) for one, two in zip(right, again) for a, b in zip(one, two) if a != b]
-    c("... and the picture is the same", len(far) < 200 and max(far, default=0) <= 3, f"{len(far)} values differ, by up to {max(far, default=0)}")
-    said, other = trace("all_lost", "2+")
-    c("a chip that keeps giving up: the processor takes over, and it says so", "cpu:" in said and "processor instead" in said, said[-200:])
+    if same: c("... and the picture is the same", len(far) < 200 and max(far, default=0) <= 3, f"{len(far)} values differ, by up to {max(far, default=0)}")
+    c("a chip that keeps giving up: the processor takes over, and it says so", "cpu:" in last and "processor instead" in last, last[-200:])
     far = [abs(a - b) for one, two in zip(right, other) for a, b in zip(one, two)]
-    c("... and the picture is as good", sum(far) / len(far) < 0.5, f"{sum(far) / len(far):.2f} levels off on average")
+    if same: c("... and the picture is as good", sum(far) / len(far) < 0.5, f"{sum(far) / len(far):.2f} levels off on average")
 
 
 def odd_starts(c, root, port):
