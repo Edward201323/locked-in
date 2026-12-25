@@ -15,9 +15,11 @@
 #include <vector>
 
 #include "math3d.h"
+#include "pathtracer/camera_ray.h"
 #include "pathtracer/exposure.h"
 #include "pathtracer/job.h"
 #include "pathtracer/parallel.h"
+#include "pathtracer/path.h"
 #include "pathtracer/studio_set.h"
 #include "pathtracer/world.h"
 #include "shapes.h"
@@ -269,9 +271,9 @@ inline void addSoftbox(World& world, const Softbox& box) {
 }
 
 inline void evenRoom(World& world, float level) {
-    world.room.domeColor = vec3(1);
-    world.room.domeLevel = level;
-    world.room.domeRise = 0;
+    world.room.skyColor = vec3(1);
+    world.room.skyBrightnessAtHorizon = level;
+    world.room.skyBrightnessAddedOverhead = 0;
 }
 
 inline void floorOf(World& world, float color) {

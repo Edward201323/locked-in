@@ -122,7 +122,7 @@ Chip::Chip() {
     residency.label = @"The arm's shapes";
     shapesInMemory_ = [device_ newResidencySetWithDescriptor:residency error:&error];
     [queue_ addResidencySet:shapesInMemory_];
-    gloss_ = newBufferWith(device_, glossTable());
+    coatReflectance_ = newBufferWith(device_, coatReflectanceTable());
 }
 
 id<MTLBuffer> Chip::newBuffer(size_t bytes, MTLResourceOptions options) {

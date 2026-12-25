@@ -52,10 +52,10 @@ Candidate onTheChip() {
         return hits;
     };
     metal.unfilteredPicture = [](const std::shared_ptr<const World>& world, const View& view, Settings settings) {
-        settings.raw = true;
+        settings.skipsNoiseFilter = true;
         MetalExposure exposure(world, view, settings);
         while (exposure.expose(64)) {}
-        CHECK_MSG(exposure.lost() == 0, number(exposure.lost()) + " samples were not a number");
+        CHECK_MSG(exposure.nonFiniteSamples() == 0, number(exposure.nonFiniteSamples()) + " samples were not a number");
         CHECK_MSG(exposure.failure().empty(), exposure.failure());
         return exposure.picture();
     };
@@ -79,9 +79,9 @@ std::vector<Candidate> brokenEngines() {
         return byReference(world, view, settings);
     };
     add("samples cut off at 4").unfilteredPicture = [](const auto& world, const View& view, Settings settings) {
-        const int samples = settings.samples;
+        const int samples = settings.samplesPerPixel;
         const uint32_t seed = settings.seed;
-        settings.samples = 1;
+        settings.samplesPerPixel = 1;
         Picture sum;
         for (int i = 0; i < samples; ++i) {
             settings.seed = seed * 100003 + i;
@@ -124,18 +124,18 @@ bool isAtItsThing(const World& world, const World::Hit& hit, Ray ray, float slac
     if (hit.thing < 0 || hit.thing >= static_cast<int>(world.thingCount())) return false;
     const Placement& placement = world.placement(hit.thing);
     World::Hit named;
-    named.away = hit.away + slack;
-    ray.origin = moved(placement.toLocal, ray.origin);
-    ray.direction = turned(placement.toLocal, ray.direction);
-    return world.shapes()[world.shapeOf(hit.thing)]->nearestOfAll(ray, named);
+    named.distance = hit.distance + slack;
+    ray.origin = transformPoint(placement.toLocal, ray.origin);
+    ray.direction = transformDirection(placement.toLocal, ray.direction);
+    return world.shapes()[world.shapeOf(hit.thing)]->nearestByBruteForce(ray, named);
 }
 
 bool agreesWithEveryTriangle(const World& world, const World::Hit& hit, const Ray& ray, float length, float near) {
     World::Hit all;
-    world.nearestOfAll(ray, all);
-    if (std::min(all.away, hit.away) * length < near) return true;
+    world.nearestByBruteForce(ray, all);
+    if (std::min(all.distance, hit.distance) * length < near) return true;
     if (all.thing < 0 || hit.thing < 0) return all.thing < 0 && hit.thing < 0;
-    const bool isAsFar = std::fabs(all.away - hit.away) * length < near;
+    const bool isAsFar = std::fabs(all.distance - hit.distance) * length < near;
     return isAsFar && (all.thing == hit.thing || isAtItsThing(world, hit, ray, near / length));
 }
 
@@ -158,8 +158,8 @@ void compareShadowRays(const Candidate& engine, const World& world, const std::v
             Ray beside = rays[i];
             beside.origin += dice.direction() * size * 3e-6f;
             beside.direction += dice.direction() * length * 3e-6f;
-            right = world.blockedByAny(beside, known.before[i]) == (early[i] != 0) &&
-                    world.blockedByAny(beside, known.past[i]) == (late[i] != 0);
+            right = world.blockedByBruteForce(beside, known.before[i]) == (early[i] != 0) &&
+                    world.blockedByBruteForce(beside, known.past[i]) == (late[i] != 0);
         }
         differ += !right;
     }
@@ -187,7 +187,7 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
             const float length = simd::length(rays[i].direction), near = 4e-5f * size;
             const World::Hit& hit = hits[i];
             World::Hit all;
-            world.nearestOfAll(rays[i], all);
+            world.nearestByBruteForce(rays[i], all);
             const bool hitsAnything = all.thing >= 0;
             found += hitsAnything;
             bool right = agreesWithEveryTriangle(world, hit, rays[i], length, near);
@@ -203,15 +203,15 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
                 ++wrong;
                 const std::lock_guard<std::mutex> lock(mutex);
                 if (first.empty()) {
-                    first = "ray " + number(i) + " finds thing " + number(hit.thing) + " at " + number(hit.away) +
-                            ", there is " + number(all.thing) + " at " + number(all.away);
+                    first = "ray " + number(i) + " finds thing " + number(hit.thing) + " at " + number(hit.distance) +
+                            ", there is " + number(all.thing) + " at " + number(all.distance);
                 }
             }
-            const float room = std::max(near / length, 1e-4f * all.away);
+            const float room = std::max(near / length, 1e-4f * all.distance);
             known.any[i] = hitsAnything;
-            known.open[i] = !hitsAnything || all.away > 2 * room;
-            known.before[i] = hitsAnything ? all.away - room : 1e6f;
-            known.past[i] = hitsAnything ? all.away + room : 1e6f;
+            known.open[i] = !hitsAnything || all.distance > 2 * room;
+            known.before[i] = hitsAnything ? all.distance - room : 1e6f;
+            known.past[i] = hitsAnything ? all.distance + room : 1e6f;
         }
     });
     const int most = engine.noRaySlipsThroughEdges ? 0 : static_cast<int>(rays.size() / 200);
@@ -335,7 +335,7 @@ Pictures severalOf(const Candidate& engine, const std::shared_ptr<const World>& 
     Pictures pictures;
     for (int k = 0; k < kSeeds; ++k) {
         Settings settings = fewThreads();
-        settings.samples = std::max(samples / kSeeds, 1);
+        settings.samplesPerPixel = std::max(samples / kSeeds, 1);
         settings.mostBounces = mostBounces;
         settings.seed = firstSeed + k;
         pictures.push_back(engine.unfilteredPicture(world, view, settings));
@@ -460,7 +460,7 @@ void testKnownLight(const Candidate& engine) {
         world.place(world.add(ball(0.002f, 24, 0, false, true).shape()), translation({0, 0, 1}), kGreyPlastic);
         world.finish();
         Settings settings = fewThreads();
-        settings.samples = 400;
+        settings.samplesPerPixel = 400;
         settings.mostBounces = 8;
         double most = 0;
         const View fromInside = viewOf({0, 0, 1}, {0.001, 0.0005, 0.9992}, 1.2, 32, 32);
@@ -490,10 +490,10 @@ Soup turnedOnLathe(const std::vector<float2>& outlineBottomToTop, int around) {
 const float kStep = 0.0005f;
 const float3 kGoesOn = vec3(1.0f, 0.99f, 0.9f);
 
-Look plasticOf(float3 goesOn, int kind = kPlain) {
+Look plasticOf(float3 scatterAlbedo, int kind = kPlain) {
     Look look = {vec3(1), vec3(0, 0, 1), 0.5f, 0, kind};
-    look.step = kStep;
-    look.goesOn = goesOn;
+    look.scatterDistanceMetres = kStep;
+    look.scatterAlbedo = scatterAlbedo;
     return look;
 }
 
@@ -618,7 +618,7 @@ void testPlastic(const Candidate& engine) {
             for (int black = 0; black < 2; ++black) {
                 auto world = std::make_shared<World>();
                 evenRoom(*world, 1);
-                Look look = plasticOf(black ? vec3(0.0f) : goesOnFor(vec3(colour)));
+                Look look = plasticOf(black ? vec3(0.0f) : scatterAlbedoFor(vec3(colour)));
                 look.color = vec3(colour);
                 world->place(world->add(body.shape()), Mat4(), look);
                 world->finish();
@@ -685,7 +685,7 @@ void testAgainstReference(const Candidate& engine) {
     test(who + "another seed gives other noise", [&] {
         const auto world = smallStudio();
         Settings settings = fewThreads();
-        settings.samples = 16;
+        settings.samplesPerPixel = 16;
         settings.seed = 1;
         const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 96, 64);
         const Picture one = engine.unfilteredPicture(world, view, settings);
@@ -713,12 +713,12 @@ void testAgainstReference(const Candidate& engine) {
         auto lit = [&](int which) {
             auto world = std::make_shared<World>(*smallStudio());
             world->room.boxCount = 0;
-            world->room.domeLevel = 0;
+            world->room.skyBrightnessAtHorizon = 0;
             for (int i = 0; i < 4; ++i) {
                 if (which < 0 || which == i) addSoftbox(*world, lamps[i]);
             }
             Look white = plasticOf(vec3(0.99f), kPrinted);
-            white.step = 0.005f;
+            white.scatterDistanceMetres = 0.005f;
             world->place(world->add(ball(0.06f, 24).shape()), translation({0.05, -0.2, 0.06}), white);
             world->finish();
             return world;
@@ -744,9 +744,9 @@ void testChip() {
     test("metal: the same picture every time, and light wherever the reference has it", [&] {
         const auto world = smallStudio();
         Settings settings = fewThreads();
-        settings.samples = 8;
+        settings.samplesPerPixel = 8;
         settings.seed = 3;
-        settings.raw = true;
+        settings.skipsNoiseFilter = true;
         const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 640, 400);
         auto take = [&] {
             MetalExposure exposure(world, view, settings);
@@ -785,7 +785,7 @@ void testChip() {
             long long wrong = 0, dark = 0;
             for (uint32_t seed = 1; seed <= 8; ++seed) {
                 Settings settings;
-                settings.samples = samples;
+                settings.samplesPerPixel = samples;
                 settings.seed = seed;
                 MetalExposure exposure(world, viewOf({0.1, -0.9, 0.45}, {0, -0.05, 0.09}, 0.6, 480, 320), settings);
                 while (exposure.expose(16)) {}
@@ -809,12 +809,12 @@ void testChip() {
         for (float noise : {2.0f, 1.0f, 0.5f, 0.35f}) {
             Settings settings;
             settings.seed = 3;
-            settings.noise = noise;
+            settings.allowedNoiseOutOf255 = noise;
             std::vector<unsigned char> first;
             for (int round = 0; round < 3; ++round) {
                 MetalExposure exposure(world, view, settings);
                 while (exposure.expose(16)) {}
-                const std::vector<unsigned char> print = exposure.print();
+                const std::vector<unsigned char> print = exposure.developedRgb();
                 if (round) {
                     int differ = 0;
                     for (size_t i = 0; i < print.size(); ++i) differ += print[i] != first[i];
@@ -838,8 +838,8 @@ void testChip() {
         for (int i = 0; i < 200000; ++i) rays.push_back({dice.inBox(0.5f), dice.direction()});
         int differ = 0, hit = 0;
         for (const MetalExposure::RayHit& answer : MetalExposure::intersect(*world, rays)) {
-            differ += answer.blocked != (answer.hit.thing >= 0);
-            hit += answer.blocked;
+            differ += answer.isBlocked != (answer.hit.thing >= 0);
+            hit += answer.isBlocked;
         }
         CHECK_MSG(differ == 0, number(differ) + " rays hit something and nothing");
         CHECK_MSG(hit > 1000 && hit < 199000, number(hit) + " rays hit anything");
@@ -847,7 +847,7 @@ void testChip() {
     test("metal: with the same random numbers almost the same picture as the reference", [&] {
         const auto world = smallStudio();
         Settings settings = fewThreads();
-        settings.samples = 64;
+        settings.samplesPerPixel = 64;
         settings.seed = 5;
         const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 192, 128);
         const Picture one = onTheChip().unfilteredPicture(world, view, settings);

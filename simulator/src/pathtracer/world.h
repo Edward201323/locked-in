@@ -14,15 +14,15 @@ public:
     Shape(const std::vector<float>& vertices, int floatsPerVertex, const std::vector<uint32_t>& indices);
 
     struct Hit {
-        float away = kFar;
+        float distance = kNoHitDistanceMetres;
         uint32_t triangle = 0;
         float u = 0, v = 0;
     };
 
     bool nearest(Ray ray, Hit& hit) const;
     bool blocked(Ray ray, float distance) const;
-    bool nearestOfAll(Ray ray, Hit& hit) const;
-    bool blockedByAny(Ray ray, float distance) const;
+    bool nearestByBruteForce(Ray ray, Hit& hit) const;
+    bool blockedByBruteForce(Ray ray, float distance) const;
 
     const std::vector<Corner>& corners() const { return corners_; }
     const std::vector<uint32_t>& indices() const { return indices_; }
@@ -55,11 +55,11 @@ public:
         int thing = -1;
     };
     bool nearest(Ray ray, Hit& hit) const;
-    bool nearestOfAll(Ray ray, Hit& hit) const;
+    bool nearestByBruteForce(Ray ray, Hit& hit) const;
     bool blocked(Ray ray, float distance) const;
-    bool blockedByAny(Ray ray, float distance) const;
+    bool blockedByBruteForce(Ray ray, float distance) const;
 
-    bool nearest(Ray ray, Found& found, const Placement*& placement) const;
+    bool nearestPoint(Ray ray, Found& found, const Placement*& placement) const;
     bool nearestOnThing(Ray localRay, float maxDistance, int thing, Found& found) const;
 
     Room room;
@@ -81,7 +81,7 @@ private:
     BoundingVolumeHierarchy tree_;
 };
 
-const std::vector<float2>& glossTable();
+const std::vector<float2>& coatReflectanceTable();
 
 Softbox makeSoftbox(Vec3 centre, Vec3 across, Vec3 up, Vec3 radiance, double spotShare, double spotWidth);
 

@@ -5,25 +5,26 @@
 
 namespace pathtracer {
 
-SHARED_CONSTANT int kGlossAngles = 64;
-SHARED_CONSTANT int kGlossRoughnesses = 32;
+SHARED_CONSTANT int kCoatReflectanceAngles = 64;
+SHARED_CONSTANT int kCoatReflectanceRoughnesses = 32;
 
-inline float2 glossAverageAt(METAL_DEVICE const float2* gloss, float roughness) {
-    METAL_DEVICE const float2* averages = gloss + kGlossRoughnesses * kGlossAngles;
-    const float r = saturate(roughness) * float(kGlossRoughnesses - 1);
-    const int row = int(min(r, float(kGlossRoughnesses - 2)));
+inline float2 averageCoatReflectanceAt(METAL_DEVICE const float2* coatReflectance, float roughness) {
+    METAL_DEVICE const float2* averages = coatReflectance + kCoatReflectanceRoughnesses * kCoatReflectanceAngles;
+    const float r = saturate(roughness) * float(kCoatReflectanceRoughnesses - 1);
+    const int row = int(min(r, float(kCoatReflectanceRoughnesses - 2)));
     return averages[row] + (averages[row + 1] - averages[row]) * (r - float(row));
 }
 
-inline float2 glossAt(METAL_DEVICE const float2* gloss, float cosine, float roughness) {
-    const float r = saturate(roughness) * float(kGlossRoughnesses - 1);
-    const float a = sqrt(saturate(cosine)) * float(kGlossAngles - 1);
-    const int row = int(min(r, float(kGlossRoughnesses - 2)));
-    const int column = int(min(a, float(kGlossAngles - 2)));
-    METAL_DEVICE const float2* cell = gloss + row * kGlossAngles + column;
+inline float2 coatReflectanceAt(METAL_DEVICE const float2* coatReflectance, float cosine, float roughness) {
+    const float r = saturate(roughness) * float(kCoatReflectanceRoughnesses - 1);
+    const float a = sqrt(saturate(cosine)) * float(kCoatReflectanceAngles - 1);
+    const int row = int(min(r, float(kCoatReflectanceRoughnesses - 2)));
+    const int column = int(min(a, float(kCoatReflectanceAngles - 2)));
+    METAL_DEVICE const float2* cell = coatReflectance + row * kCoatReflectanceAngles + column;
     const float2 inRow = cell[0] + (cell[1] - cell[0]) * (a - float(column));
     const float2 inNextRow =
-        cell[kGlossAngles] + (cell[kGlossAngles + 1] - cell[kGlossAngles]) * (a - float(column));
+        cell[kCoatReflectanceAngles] +
+        (cell[kCoatReflectanceAngles + 1] - cell[kCoatReflectanceAngles]) * (a - float(column));
     return inRow + (inNextRow - inRow) * (r - float(row));
 }
 
@@ -79,7 +80,8 @@ struct Reflection {
     bool isTranslucent;
 };
 
-inline Reflection reflectionOf(METAL_THREAD const Surface& surface, float3 toEye, METAL_DEVICE const float2* gloss) {
+inline Reflection reflectionOf(METAL_THREAD const Surface& surface, float3 toEye,
+                               METAL_DEVICE const float2* coatReflectance) {
     Reflection r;
     r.normal = surface.normal;
     r.axes = tangentAxesByDuffsMethod(surface.normal);
@@ -97,8 +99,8 @@ inline Reflection reflectionOf(METAL_THREAD const Surface& surface, float3 toEye
     r.mirrorProbability = 0.0f;
     if (r.coat == 0.0f) return r;
 
-    const float2 scaleAndOffset = glossAt(gloss, r.nv, r.roughness);
-    const float2 averageScaleAndOffset = glossAverageAt(gloss, r.roughness);
+    const float2 scaleAndOffset = coatReflectanceAt(coatReflectance, r.nv, r.roughness);
+    const float2 averageScaleAndOffset = averageCoatReflectanceAt(coatReflectance, r.roughness);
     const float perfectMirrorAtAngle = perfectMirrorReflection(scaleAndOffset);
     const float perfectMirrorAverage = perfectMirrorReflection(averageScaleAndOffset);
     const float3 fresnelAverage = r.mirror * (20.0f / 21.0f) + 1.0f / 21.0f;
@@ -124,8 +126,8 @@ struct CoatPassage {
 };
 
 inline CoatPassage passageThroughCoat(METAL_THREAD const Reflection& r, float cosine,
-                                      METAL_DEVICE const float2* gloss) {
-    const float2 scaleAndOffset = glossAt(gloss, cosine, r.roughness);
+                                      METAL_DEVICE const float2* coatReflectance) {
+    const float2 scaleAndOffset = coatReflectanceAt(coatReflectance, cosine, r.roughness);
     CoatPassage passage;
     passage.perfectMirrorReflection = perfectMirrorReflection(scaleAndOffset);
     passage.transmission =
@@ -141,7 +143,7 @@ struct ReflectedLight {
 };
 
 inline ReflectedLight reflectedTowardEye(METAL_THREAD const Reflection& r, float3 toLight,
-                                         METAL_DEVICE const float2* gloss) {
+                                         METAL_DEVICE const float2* coatReflectance) {
     ReflectedLight reflected;
     reflected.all = vec3(0.0f);
     reflected.matte = vec3(0.0f);
@@ -163,7 +165,7 @@ inline ReflectedLight reflectedTowardEye(METAL_THREAD const Reflection& r, float
     const float grazing2 = grazing * grazing;
     const float3 fresnel = r.mirror + (vec3(1.0f) - r.mirror) * (grazing2 * grazing2 * grazing);
     reflected.probabilityDensity += r.mirrorProbability * facets * smithMasking(r.nv, alpha2) / (4.0f * r.nv);
-    const CoatPassage passage = passageThroughCoat(r, nl, gloss);
+    const CoatPassage passage = passageThroughCoat(r, nl, coatReflectance);
     reflected.matte = r.matteThroughCoat * passage.transmission * nl;
     reflected.all = (fresnel * (facets * smithMaskingShadowingOver4NlNv(nl, r.nv, alpha2)) +
                      r.multipleHits * (1.0f - passage.perfectMirrorReflection)) * nl + reflected.matte;
@@ -171,14 +173,14 @@ inline ReflectedLight reflectedTowardEye(METAL_THREAD const Reflection& r, float
 }
 
 #ifndef __METAL_VERSION__
-inline float3 sentBack(const Reflection& r, float3 toLight, const float2* gloss, float& probabilityDensity) {
-    const ReflectedLight reflected = reflectedTowardEye(r, toLight, gloss);
+inline float3 sentBack(const Reflection& r, float3 toLight, const float2* coatReflectance, float& probabilityDensity) {
+    const ReflectedLight reflected = reflectedTowardEye(r, toLight, coatReflectance);
     probabilityDensity = reflected.probabilityDensity;
     return reflected.all;
 }
 #endif
 
-inline float3 directionFrom(METAL_THREAD const Reflection& r, METAL_THREAD Random& random) {
+inline float3 randomReflectedDirection(METAL_THREAD const Reflection& r, METAL_THREAD Random& random) {
     float2 pair = nextRandomPair(random);
     float3 inTangentAxes;
     if (r.isTranslucent || chooseAndReuse(pair, r.mirrorProbability)) {

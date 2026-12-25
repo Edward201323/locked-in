@@ -97,7 +97,8 @@ inline float3 vec3(float x, float y, float z) {
 inline float3 vec3(float all) { return vec3(all, all, all); }
 
 SHARED_CONSTANT float kPi = 3.14159265358979f;
-SHARED_CONSTANT float kFar = 1e20f;
+SHARED_CONSTANT float kPracticallyInfinite = 1e20f;
+SHARED_CONSTANT float kNoHitDistanceMetres = 1e20f;
 
 inline float square(float x) { return x * x; }
 inline float brightest(float3 c) { return max(c.x, max(c.y, c.z)); }

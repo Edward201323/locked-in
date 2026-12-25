@@ -49,7 +49,7 @@ public:
 
     id<MTLDevice> device() const { return device_; }
     id<MTLCommandQueue> queue() const { return queue_; }
-    id<MTLBuffer> gloss() const { return gloss_; }
+    id<MTLBuffer> coatReflectance() const { return coatReflectance_; }
     const std::string& whyUnavailable() const { return whyUnavailable_; }
 
     id<MTLBuffer> newBuffer(size_t bytes, MTLResourceOptions options = MTLResourceStorageModeShared);
@@ -82,7 +82,7 @@ private:
     id<MTLCommandQueue> queue_;
     id<MTLLibrary> library_;
     id<MTLResidencySet> shapesInMemory_;
-    id<MTLBuffer> gloss_;
+    id<MTLBuffer> coatReflectance_;
     std::string whyUnavailable_;
     double samplesPerMs_ = 100000;
     std::mutex shapesMutex_;

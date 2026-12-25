@@ -39,9 +39,9 @@ void addLamps(Room& room) {
     }
     const Vec3 horizon = studio::domeRadiance({1, 0, 0});
     const Vec3 overhead = studio::domeRadiance({0, 0, 1});
-    room.domeColor = toFloat(horizon) / static_cast<float>(horizon.z);
-    room.domeLevel = static_cast<float>(horizon.z);
-    room.domeRise = static_cast<float>(overhead.z - horizon.z);
+    room.skyColor = toFloat(horizon) / static_cast<float>(horizon.z);
+    room.skyBrightnessAtHorizon = static_cast<float>(horizon.z);
+    room.skyBrightnessAddedOverhead = static_cast<float>(overhead.z - horizon.z);
 }
 
 void addPaperAroundTable(Room& room, const DrawItem& table, const Mesh& tableMesh) {
@@ -67,8 +67,8 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
         look.kind = kPrinted;
         look.printedAlong = toFloat(printedAlong);
         if (shape && shape->closed()) {
-            look.step = kMeanFreePathInPlasticMetres;
-            look.goesOn = goesOnFor(look.color);
+            look.scatterDistanceMetres = kMeanFreePathInPlasticMetres;
+            look.scatterAlbedo = scatterAlbedoFor(look.color);
         }
     }
     if (item.role == Role::Servo) {

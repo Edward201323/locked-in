@@ -123,7 +123,7 @@ inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const 
         dot(found.localPosition, acrossLines) / (onFlatTop ? kNozzleStrokeWidthMetres : kLayerHeightMetres);
     const float unevenness =
         smoothNoise(lines) + smoothNoise(lines / 5.0f + 7.0f) + smoothNoise(lines / 23.0f + 14.0f);
-    float3 tilt = turned(placement.toWorld, acrossLines);
+    float3 tilt = transformDirection(placement.toWorld, acrossLines);
     tilt -= surface.normal * dot(tilt, surface.normal);
     surface.normal =
         normalize(surface.normal + tilt * (0.16f * sin(2.0f * kPi * fract(lines)) + 0.03f * unevenness));
@@ -269,7 +269,7 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     surface.normal = seenFromBehind ? -found.normal : found.normal;
     surface.glow = vec3(0.0f);
     surface.coat = 1.0f;
-    surface.isTranslucent = look.step > 0.0f && isSeenSharply;
+    surface.isTranslucent = look.scatterDistanceMetres > 0.0f && isSeenSharply;
     surface.matte = look.color * (1.0f - look.metallic);
     surface.mirror = mix(vec3(0.04f), look.color, look.metallic);
     surface.roughness = clamp(look.roughness, 0.03f, 1.0f);

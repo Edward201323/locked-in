@@ -97,7 +97,8 @@ inline ReprojectedPlace reprojectedIntoPictureBefore(Spot spot, float3 direction
     const uint thing = isOnThing ? owner - kFirstThingOwner : 0u;
     const float3 point = view.eye + direction / spot.nearness;
     const float3 pointBefore =
-        isOnThing ? moved(placementsBefore[thing].toWorld, moved(placements[thing].toLocal, point)) : point;
+        isOnThing ? transformPoint(placementsBefore[thing].toWorld, transformPoint(placements[thing].toLocal, point))
+                  : point;
     const float3 fromEye = pointBefore - viewBefore.eye;
     const float depth = dot(fromEye, viewBefore.forward);
     if (depth <= 1e-6f) return before;
@@ -107,7 +108,9 @@ inline ReprojectedPlace reprojectedIntoPictureBefore(Spot spot, float3 direction
     before.nearness = 1.0f / depth;
     const float3 seenBefore = normalize(fromEye);
     const float3 seenBeforeOnThingNow =
-        isOnThing ? turned(placements[thing].toWorld, turned(placementsBefore[thing].toLocal, seenBefore)) : seenBefore;
+        isOnThing ? transformDirection(placements[thing].toWorld,
+                                       transformDirection(placementsBefore[thing].toLocal, seenBefore))
+                  : seenBefore;
     before.directionChange = length(seenBeforeOnThingNow - normalize(point - view.eye));
     before.exists = all(before.inPicture >= 0.0f) && all(before.inPicture <= 1.0f);
     return before;
@@ -163,10 +166,10 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     ray.direction = normalize(directionThroughFinePixel(preview, view, at));
     Spot spot{float3(0.0f), 0.0f, kNoOwner};
     float3 matteColor = float3(1.0f);
-    float distance = kFar;
+    float distance = kNoHitDistanceMetres;
     Found found;
     device const Placement* placement = nullptr;
-    if (tracer.nearest(ray, found, placement)) {
+    if (tracer.nearestPoint(ray, found, placement)) {
         distance = found.distance;
         spot.normal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
         matteColor = surfaceOf(found, *placement, room, -ray.direction, true).matte;
@@ -175,14 +178,14 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
         if (isBareMetal) spot.ownerAndFlag |= kBareMetalFlag;
     } else if (room.hasPaper) {
         distance = distanceToPaper(room, ray);
-        if (distance < kFar) {
+        if (distance < kNoHitDistanceMetres) {
             const Surface paper = paperSurfaceAt(room, ray.origin + ray.direction * distance);
             spot.normal = paper.normal;
             spot.ownerAndFlag = kPaperOwner;
             matteColor = paper.matte;
         }
     }
-    if (distance < kFar) spot.nearness = 1.0f / (distance * dot(ray.direction, view.forward));
+    if (distance < kNoHitDistanceMetres) spot.nearness = 1.0f / (distance * dot(ray.direction, view.forward));
     const uint4 packedSpot = uint4(packed(spot), 0u, 0u);
     fineSpots.write(packedSpot, at);
     matteColorOut.write(float4(max(matteColor, kMinMatteColor), 0.0f), at);
@@ -193,7 +196,7 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
                           constant Preview& preview [[buffer(kPreviewBuffer)]],
                           constant Room& room [[buffer(kRoomBuffer)]],
                           constant View& view [[buffer(kViewBuffer)]],
-                          device const float2* gloss [[buffer(kGlossBuffer)]],
+                          device const float2* coatReflectance [[buffer(kCoatReflectanceBuffer)]],
                           raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
                           device const Placement* placements [[buffer(kPlacementsBuffer)]],
                           device const Mesh* meshes [[buffer(kMeshesBuffer)]],
@@ -218,7 +221,7 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
         if (pathEnded) {
             path = startPath(ray, blueNoiseRandomFor(at.x, at.y, sample, preview.seed, kLog2SamplesPerSet));
         }
-        pathEnded = !continuePathToNextSurface(tracer, room, gloss, preview.mostBounces, path);
+        pathEnded = !continuePathToNextSurface(tracer, room, coatReflectance, preview.mostBounces, path);
         if (!pathEnded) continue;
         ++finished;
         const float luminanceOfAll = luminance(path.light);
@@ -388,7 +391,8 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
     float3 matte = matteIn.read(at).xyz;
     float3 rest = restIn.read(at).xyz;
     float2 weightSum = float2(1.0f);
-    NeighbourBrightness neighbours = {float2(kFar), float2(kFar), float2(0.0f), float2(0.0f), 0};
+    NeighbourBrightness neighbours = {float2(kPracticallyInfinite), float2(kPracticallyInfinite), float2(0.0f),
+                                      float2(0.0f), 0};
     for (int i = 0; i < 8; ++i) {
         int2 neighbour = int2(at) + kNeighbours[i] * spacing;
         if (!isLastStep) neighbour += randomShift(at, i, spacing);

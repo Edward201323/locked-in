@@ -17,7 +17,7 @@ struct ItemRange {
 struct Split {
     int axis = -1;
     int firstRightBin = 0;
-    float cost = kFar;
+    float cost = kPracticallyInfinite;
 
     bool found() const { return axis >= 0; }
 };

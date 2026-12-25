@@ -136,10 +136,10 @@ pathtracer::Job::Setup TracedStyle::setupOf(const Frame& frame) {
     };
 }
 
-void TracedStyle::prepareInBackground(const Frame& frame) { job(frame).getReady(setupOf(frame)); }
+void TracedStyle::prepareInBackground(const Frame& frame) { job(frame).prepareInBackground(setupOf(frame)); }
 
 void TracedStyle::pauseWhileHidden() {
-    if (job_) job_->rest();
+    if (job_) job_->pauseWhileHidden();
     wasPaused_ = true;
     uploading_ = false;
     progress_.state = Progress::State::Waiting;
@@ -173,7 +173,7 @@ void TracedStyle::request(const Frame& frame) {
     const SceneView& scene = frame.scene;
     const pathtracer::View view =
         pathtracer::viewOf(scene.eye, scene.target, scene.verticalFovRadians, frame.width, frame.height);
-    progress_.requestedPictureNumber = job(frame).ask(setupOf(frame), view);
+    progress_.requestedPictureNumber = job(frame).requestPicture(setupOf(frame), view);
     copyTracedItems(frame, lastRequestedItems_);
     lastRequestSeconds_ = frame.seconds;
     requestedMoments_.push_back({progress_.requestedPictureNumber, scene, frame.width, frame.height});
@@ -184,12 +184,13 @@ bool TracedStyle::isWorseThanShown(const Moment& moment) const {
     using Quality = ShownPicture::Quality;
     const bool showsRefined = shown_.quality == Quality::Unfinished || shown_.quality == Quality::Clean;
     const bool isOfShownMoment = moment.number == shown_.moment.number;
-    return showsRefined && isOfShownMoment && uploadedPrint_.samples < shown_.samplesPerPixel && !uploadedPrint_.clean;
+    return showsRefined && isOfShownMoment && uploadedPrint_.samplesPerPixel < shown_.samplesPerPixel &&
+           !uploadedPrint_.clean;
 }
 
 void TracedStyle::takeNewestPicture() {
-    if (!job_->take(uploadedPrint_)) return;
-    const auto isOfPrint = [&](const Moment& moment) { return moment.number == uploadedPrint_.moment; };
+    if (!job_->takeNewestPicture(uploadedPrint_)) return;
+    const auto isOfPrint = [&](const Moment& moment) { return moment.number == uploadedPrint_.requestNumber; };
     const auto moment = std::find_if(requestedMoments_.begin(), requestedMoments_.end(), isOfPrint);
     if (moment == requestedMoments_.end() || isWorseThanShown(*moment)) return;
     uploadedMoment_ = *moment;
@@ -201,7 +202,7 @@ void TracedStyle::takeNewestPicture() {
 void TracedStyle::fetchPicture() {
     if (!uploading_) takeNewestPicture();
     if (!uploading_) return;
-    uploadTexture_.uploadNextRows(uploadedPrint_.forScreen);
+    uploadTexture_.uploadNextRows(uploadedPrint_.bgra);
     if (uploadTexture_.isUploaded()) showUploadedPicture();
 }
 
@@ -214,8 +215,8 @@ void TracedStyle::showUploadedPicture() {
         shown_.quality = uploadedPrint_.clean ? ShownPicture::Quality::Clean : ShownPicture::Quality::Unfinished;
     }
     shown_.moment = uploadedMoment_;
-    shown_.samplesPerPixel = uploadedPrint_.samples;
-    shown_.millisecondsUntilShown = uploadedPrint_.secondsSinceAsked * 1000;
+    shown_.samplesPerPixel = uploadedPrint_.samplesPerPixel;
+    shown_.millisecondsUntilShown = uploadedPrint_.secondsSinceRequest * 1000;
     while (requestedMoments_.front().number < shown_.moment.number) requestedMoments_.pop_front();
 }
 
@@ -253,7 +254,7 @@ void TracedStyle::updateProgress(const Frame& frame) {
     progress_.shownWidthPixels = showsPicture ? shownTexture_.width() : 0;
     progress_.samplesPerPixel = shown_.samplesPerPixel;
     progress_.millisecondsUntilShown = shown_.millisecondsUntilShown;
-    progress_.stuck = progress_.state == Progress::State::Refining && !uploading_ && job_->stuck();
+    progress_.stuck = progress_.state == Progress::State::Refining && !uploading_ && job_->refiningFailed();
 }
 
 void TracedStyle::requestIfChanged(const Frame& frame) {
@@ -269,7 +270,7 @@ void TracedStyle::requestIfChanged(const Frame& frame) {
 bool TracedStyle::hasPictureFor(const Frame& frame) {
     requestIfChanged(frame);
     fetchPicture();
-    progress_.failureReason = job_->trouble();
+    progress_.failureReason = job_->failureReason();
     if (!progress_.failureReason.empty()) shown_.quality = ShownPicture::Quality::None;
     updateProgress(frame);
     return showsPictureWideEnoughFor(frame);

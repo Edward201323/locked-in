@@ -101,7 +101,7 @@ struct MetalExposure::Implementation {
 
     double totalSamplesTraced = 0;
     double totalSamplesInLight = kNoLightYet;
-    float worstNoise = 255;
+    float worstNoiseOutOf255 = 255;
     bool done = false;
     int chipFailures = 0;
     std::string failure;
@@ -150,10 +150,10 @@ private:
 MetalExposure::Implementation::Implementation(std::shared_ptr<const World> newWorld, const View& newView,
                                               const Settings& newSettings)
     : world(std::move(newWorld)), view(newView), settings(newSettings) {
-    if (settings.samples > 0) {
+    if (settings.samplesPerPixel > 0) {
         mode = Mode::FixedSamples;
     } else {
-        mode = settings.raw ? Mode::UntilTilesAreClean : Mode::UntilFilteredPictureIsClean;
+        mode = settings.skipsNoiseFilter ? Mode::UntilTilesAreClean : Mode::UntilFilteredPictureIsClean;
     }
     tilesAcross = cellsToCover(view.width, kTilePixels);
     tilesDown = cellsToCover(view.height, kTilePixels);
@@ -219,7 +219,7 @@ Shot MetalExposure::Implementation::shotOf(uint firstSample, uint samples) const
     shot.seed = settings.seed;
     shot.mostBounces = settings.mostBounces;
     shot.tilesAcross = tilesAcross;
-    shot.usesBlueNoise = settings.evenly;
+    shot.usesBlueNoise = settings.usesBlueNoise;
     shot.log2SamplesPerBlock = log2OfRandomSequenceLength(settings);
     return shot;
 }
@@ -230,7 +230,7 @@ SamplePlan MetalExposure::Implementation::samplePlan() const {
     plan.height = view.height;
     plan.areasAcross = cellsToCover(view.width, kAreaPixels);
     plan.areasDown = cellsToCover(view.height, kAreaPixels);
-    plan.allowedErrorOutOf255 = settings.noise * kSafetyMarginOfAllowedNoise;
+    plan.allowedErrorOutOf255 = settings.allowedNoiseOutOf255 * kSafetyMarginOfAllowedNoise;
     plan.maxSamplesPerPixel = kMaxSamplesPlannedPerPixel;
     return plan;
 }
@@ -250,7 +250,7 @@ void MetalExposure::Implementation::bindScene(id<MTLComputeCommandEncoder> encod
     bindSampleSums(encoder, shot);
     [encoder setBytes:&view length:sizeof view atIndex:kViewBuffer];
     [encoder setBytes:&world->room length:sizeof(Room) atIndex:kRoomBuffer];
-    [encoder setBuffer:Chip::instance().gloss() offset:0 atIndex:kGlossBuffer];
+    [encoder setBuffer:Chip::instance().coatReflectance() offset:0 atIndex:kCoatReflectanceBuffer];
     [encoder setAccelerationStructure:things.structure atBufferIndex:kThingsBuffer];
     [encoder setBuffer:things.placements offset:0 atIndex:kPlacementsBuffer];
     [encoder setBuffer:things.meshes offset:0 atIndex:kMeshesBuffer];
@@ -274,7 +274,7 @@ void MetalExposure::Implementation::bindPlan(id<MTLComputeCommandEncoder> encode
 
 uint MetalExposure::Implementation::maxSamplesInPasses() const {
     switch (mode) {
-        case Mode::FixedSamples: return settings.samples;
+        case Mode::FixedSamples: return settings.samplesPerPixel;
         case Mode::UntilTilesAreClean: return kMaxSamplesPerPixel;
         case Mode::UntilFilteredPictureIsClean: return kSamplesBeforePlanning;
     }
@@ -357,11 +357,11 @@ bool MetalExposure::Implementation::updateUncleanTiles() {
     if (!run({measuring}, times.samples)) return false;
     const auto* noise = static_cast<const float*>(memory->tileNoise.contents);
     if (samplesPerPixelDone >= kMinSamplesToEstimateNoise) {
-        const auto isClean = [&](uint tile) { return noise[tile] <= settings.noise; };
+        const auto isClean = [&](uint tile) { return noise[tile] <= settings.allowedNoiseOutOf255; };
         uncleanTiles.erase(std::remove_if(uncleanTiles.begin(), uncleanTiles.end(), isClean), uncleanTiles.end());
     }
-    worstNoise = 0;
-    for (const uint tile : uncleanTiles) worstNoise = std::max(worstNoise, noise[tile]);
+    worstNoiseOutOf255 = 0;
+    for (const uint tile : uncleanTiles) worstNoiseOutOf255 = std::max(worstNoiseOutOf255, noise[tile]);
     return true;
 }
 
@@ -457,7 +457,8 @@ void MetalExposure::Implementation::finishPlannedRound() {
     for (size_t i = 0; i < memory->areas.length / sizeof(Area); ++i) {
         worstSquaredError = std::max(worstSquaredError, areas[i].squaredErrorOverAllowed);
     }
-    worstNoise = plannedTooFewToSee ? settings.noise : settings.noise * std::sqrt(worstSquaredError);
+    worstNoiseOutOf255 = settings.allowedNoiseOutOf255;
+    if (!plannedTooFewToSee) worstNoiseOutOf255 *= std::sqrt(worstSquaredError);
     ++plannedRounds;
     done = plannedTooFewToSee || plannedRounds >= kMaxPlannedRounds;
 }
@@ -470,7 +471,7 @@ bool MetalExposure::Implementation::updateLight(double& ms) {
 }
 
 std::vector<Chip::Work> MetalExposure::Implementation::lightFromSamples() const {
-    if (settings.raw) {
+    if (settings.skipsNoiseFilter) {
         return {[this](id<MTLComputeCommandEncoder> encoder) {
             bindSampleSums(encoder, shotOf(0, 0));
             [encoder setTexture:memory->light atIndex:kLightTexture];
@@ -582,7 +583,7 @@ bool MetalExposure::available(std::string* why) {
     return reason.empty();
 }
 
-void MetalExposure::prepare(const World& world) { Chip::instance().addNewShapes(world); }
+void MetalExposure::loadShapes(const World& world) { Chip::instance().addNewShapes(world); }
 
 void MetalExposure::releaseMemory() {
     @autoreleasepool {
@@ -608,13 +609,13 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
     return !in.done;
 }
 
-void MetalExposure::comeBackAfter(double ms) { implementation_->maxExposeMs = ms; }
+void MetalExposure::setMaxExposeMilliseconds(double milliseconds) { implementation_->maxExposeMs = milliseconds; }
 
 bool MetalExposure::done() const { return implementation_->done; }
 
 std::string MetalExposure::failure() const { return implementation_->failure; }
 
-float MetalExposure::noise() const { return implementation_->worstNoise; }
+float MetalExposure::worstNoiseOutOf255() const { return implementation_->worstNoiseOutOf255; }
 
 MetalExposure::Times MetalExposure::times() const { return implementation_->times; }
 
@@ -623,7 +624,7 @@ double MetalExposure::samplesPerPixel() const {
     return implementation_->totalSamplesTraced / (static_cast<double>(view.width) * view.height);
 }
 
-long long MetalExposure::lost() const {
+long long MetalExposure::nonFiniteSamples() const {
     if (!implementation_->memory) return 0;
     const auto* lost = static_cast<const uint32_t*>(implementation_->memory->lost.contents);
     return std::accumulate(lost, lost + kLostCounters, 0LL);
@@ -661,7 +662,7 @@ Picture MetalExposure::picture() const {
     return picture;
 }
 
-std::vector<unsigned char> MetalExposure::print() {
+std::vector<unsigned char> MetalExposure::developedRgb() {
     @autoreleasepool {
         if (!implementation_->makePrint()) return {};
     }
@@ -717,8 +718,8 @@ std::vector<MetalExposure::RayHit> MetalExposure::intersect(const World& world, 
             hit.triangle = answer.triangle;
             hit.u = answer.u;
             hit.v = answer.v;
-            hit.away = answer.thing < 0 ? kFar : answer.distance;
-            hits[i].blocked = answer.blocked;
+            hit.distance = answer.thing < 0 ? kNoHitDistanceMetres : answer.distance;
+            hits[i].isBlocked = answer.blocked;
         }
     }
     return hits;

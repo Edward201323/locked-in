@@ -9,7 +9,7 @@
 namespace pathtracer {
 
 struct Box {
-    float3 low = vec3(kFar), high = vec3(-kFar);
+    float3 low = vec3(kPracticallyInfinite), high = vec3(-kPracticallyInfinite);
 
     void add(float3 p) {
         low = simd::min(low, p);
@@ -61,7 +61,7 @@ inline float distanceToBox(const BoundingVolumeHierarchy::Node& node, float3 ori
     const float3 toHigh = (high - origin) * inverseDirection;
     const float enter = simd_reduce_max(simd_min(toLow, toHigh));
     const float leave = simd_reduce_min(simd_max(toLow, toHigh));
-    return enter <= leave * kRoundingSlack && leave >= 0 && enter < maxDistance ? enter : kFar;
+    return enter <= leave * kRoundingSlack && leave >= 0 && enter < maxDistance ? enter : kNoHitDistanceMetres;
 }
 
 enum class AfterLeaf { Continue, Stop };
@@ -81,7 +81,7 @@ inline bool visitLeavesNearestFirst(const BoundingVolumeHierarchy& tree, Ray ray
     PendingNode stack[kMaxTreeDepth + 4];
     int pending = 0;
     const auto push = [&](uint32_t node, float distance) {
-        if (distance >= kFar) return;
+        if (distance >= kNoHitDistanceMetres) return;
         stack[pending] = {node, distance};
         ++pending;
     };

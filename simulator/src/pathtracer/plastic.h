@@ -5,7 +5,7 @@
 
 namespace pathtracer {
 
-inline float3 goesOnFor(float3 color) {
+inline float3 scatterAlbedoFor(float3 color) {
     const float3 exponent = color * (-5.09406f) + color * color * 2.61188f - color * color * color * 4.31805f;
     return vec3(1.0f - exp(exponent.x), 1.0f - exp(exponent.y), 1.0f - exp(exponent.z));
 }
@@ -51,18 +51,18 @@ inline PlasticExit exitAfterDiffusingAlong(METAL_THREAD const Tracer& tracer, ME
     PlasticExit exit;
     exit.lightLeft = lightLeft;
     Found behind;
-    const bool foundAhead = tracer.nearestOnThing(ray, kFar, thing, exit.point);
+    const bool foundAhead = tracer.nearestOnThing(ray, kNoHitDistanceMetres, thing, exit.point);
     ray.direction = -ray.direction;
-    const bool foundBehind = tracer.nearestOnThing(ray, kFar, thing, behind);
+    const bool foundBehind = tracer.nearestOnThing(ray, kNoHitDistanceMetres, thing, behind);
     exit.exists = foundAhead && foundBehind;
     if (!exit.exists) return exit;
 
     const float kDiffusionExtrapolationSteps = 0.71f;
     const float kDimensions = 3.0f;
     const float kDepthOverPathLength = 0.4f;
-    const float stepsAhead = exit.point.distance / look.step + kDiffusionExtrapolationSteps;
-    const float stepsBehind = behind.distance / look.step + kDiffusionExtrapolationSteps;
-    const float3 absorbedPerScattering = max(vec3(1.0f) - look.goesOn, vec3(1e-6f));
+    const float stepsAhead = exit.point.distance / look.scatterDistanceMetres + kDiffusionExtrapolationSteps;
+    const float stepsBehind = behind.distance / look.scatterDistanceMetres + kDiffusionExtrapolationSteps;
+    const float3 absorbedPerScattering = max(vec3(1.0f) - look.scatterAlbedo, vec3(1e-6f));
     const float3 attenuationPerStep =
         vec3(sqrt(absorbedPerScattering.x), sqrt(absorbedPerScattering.y), sqrt(absorbedPerScattering.z)) *
         (kDepthOverPathLength * sqrt(kDimensions));
@@ -88,9 +88,9 @@ inline PlasticExit scatterInsidePlastic(METAL_THREAD const Tracer& tracer, METAL
     exit.lightLeft = vec3(1.0f);
     Ray ray = refractedIntoPlastic(entry, random);
     for (int i = 0; i < kMaxScatterings; ++i) {
-        const float distance = -log(max(1.0f - nextRandom(random), 1e-12f)) * look.step;
+        const float distance = -log(max(1.0f - nextRandom(random), 1e-12f)) * look.scatterDistanceMetres;
         if (tracer.nearestOnThing(ray, distance, entry.thing, exit.point)) return exit;
-        exit.lightLeft *= look.goesOn;
+        exit.lightLeft *= look.scatterAlbedo;
         ray.origin += ray.direction * distance;
         ray.direction = randomDirectionOnSphere(nextRandomPair(random));
     }

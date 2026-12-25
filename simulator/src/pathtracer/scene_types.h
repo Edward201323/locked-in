@@ -16,8 +16,8 @@ struct Look {
     float roughness;
     float metallic;
     int kind;
-    float step = 0.0f;
-    float3 goesOn = vec3(0.0f);
+    float scatterDistanceMetres = 0.0f;
+    float3 scatterAlbedo = vec3(0.0f);
 };
 
 struct Corner {
@@ -30,11 +30,11 @@ struct Placement {
     Look look;
 };
 
-inline float3 turned(METAL_DEVICE const float4* rows, float3 v) {
+inline float3 transformDirection(METAL_DEVICE const float4* rows, float3 v) {
     return vec3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v));
 }
-inline float3 moved(METAL_DEVICE const float4* rows, float3 p) {
-    return turned(rows, p) + vec3(rows[0].w, rows[1].w, rows[2].w);
+inline float3 transformPoint(METAL_DEVICE const float4* rows, float3 p) {
+    return transformDirection(rows, p) + vec3(rows[0].w, rows[1].w, rows[2].w);
 }
 inline float3 turnedNormal(METAL_DEVICE const float4* inverseRows, float3 n) {
     return normalize(inverseRows[0].xyz * n.x + inverseRows[1].xyz * n.y + inverseRows[2].xyz * n.z);
@@ -53,8 +53,8 @@ SHARED_CONSTANT int kMostBoxes = 4;
 struct Room {
     Softbox boxes[kMostBoxes];
     int boxCount;
-    float3 domeColor;
-    float domeLevel, domeRise;
+    float3 skyColor;
+    float skyBrightnessAtHorizon, skyBrightnessAddedOverhead;
     int hasPaper;
     float3 paperColor;
     float2 tableCentre, tableHalf;
@@ -107,8 +107,9 @@ inline void describeTrianglePoint(METAL_DEVICE const Corner& a, METAL_DEVICE con
     const float3 local = a.position * w + b.position * u + c.position * v;
     found.localPosition = local;
     found.localFacet = normalize(dot(across, normal) < 0.0f ? -across : across);
-    found.position = moved(placement.toWorld, local);
-    found.positionOnRoundSurface = moved(placement.toWorld, pointOnRoundSurfaceByHanikasMethod(local, a, b, c, u, v));
+    found.position = transformPoint(placement.toWorld, local);
+    found.positionOnRoundSurface =
+        transformPoint(placement.toWorld, pointOnRoundSurfaceByHanikasMethod(local, a, b, c, u, v));
     found.facet = turnedNormal(placement.toLocal, found.localFacet);
     found.normal = dot(normal, normal) > 0.0f ? turnedNormal(placement.toLocal, normal) : found.facet;
 }

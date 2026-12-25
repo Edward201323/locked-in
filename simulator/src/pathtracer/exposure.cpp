@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 
+#include "camera_ray.h"
 #include "parallel.h"
+#include "path.h"
 #include "shader_types.h"
 
 namespace pathtracer {
@@ -28,7 +30,7 @@ Exposure::Exposure(std::shared_ptr<const World> world, const View& view, const S
       view_(view),
       settings_(settings),
       log2OfRandomSequenceLength_(log2OfRandomSequenceLength(settings)),
-      gloss_(glossTable().data()),
+      coatReflectance_(coatReflectanceTable().data()),
       pixels_(static_cast<size_t>(view.width) * view.height) {
     const int tilePixels = kTilePixels;
     for (int y = 0; y < view.height; y += tilePixels) {
@@ -45,15 +47,16 @@ void Exposure::exposePixel(int x, int y, int samples) {
     Pixel& pixel = pixelAt(x, y);
     for (int i = 0; i < samples; ++i) {
         Random random =
-            settings_.evenly
+            settings_.usesBlueNoise
                 ? blueNoiseRandomFor(column, row, pixel.samples, settings_.seed, log2OfRandomSequenceLength_)
                 : randomFor(column, row, pixel.samples, settings_.seed);
         const Ray ray = cameraRay(view_, column, row, random);
-        const float3 light = tracePath(*world_, world_->room, gloss_, ray, random, settings_.mostBounces).light;
+        const float3 light =
+            tracePath(*world_, world_->room, coatReflectance_, ray, random, settings_.mostBounces).light;
         const float brightness = luminance(light);
         ++pixel.samples;
         if (!isfinite(brightness)) {
-            ++lost_;
+            ++nonFiniteSamples_;
             continue;
         }
         pixel.lightSum += light;
@@ -81,13 +84,13 @@ float Exposure::estimateNoise(const Tile& tile) const {
 void Exposure::exposeTile(Tile& tile, uint32_t samples) {
     const bool untilClean = rendersUntilClean(settings_);
     const uint32_t before = pixelAt(tile.x, tile.y).samples;
-    const uint32_t maxSamples = untilClean ? kMaxSamplesPerPixel : static_cast<uint32_t>(settings_.samples);
+    const uint32_t maxSamples = untilClean ? kMaxSamplesPerPixel : static_cast<uint32_t>(settings_.samplesPerPixel);
     const uint32_t after = std::min(before + samples, maxSamples);
     for (int y = tile.y; y < tile.y + tile.height; ++y) {
         for (int x = tile.x; x < tile.x + tile.width; ++x) exposePixel(x, y, static_cast<int>(after - before));
     }
     tile.noise = estimateNoise(tile);
-    const bool noiseIsLow = after >= kMinSamplesToEstimateNoise && tile.noise <= settings_.noise;
+    const bool noiseIsLow = after >= kMinSamplesToEstimateNoise && tile.noise <= settings_.allowedNoiseOutOf255;
     tile.clean = after >= maxSamples || (untilClean && noiseIsLow);
 }
 
@@ -102,11 +105,11 @@ bool Exposure::expose(int samples, const std::atomic<bool>* stop) {
         if (stop && *stop) stopped = true;
         if (!stopped) exposeTile(*uncleanTiles[i], static_cast<uint32_t>(samples));
     });
-    noise_ = 0;
+    worstNoiseOutOf255_ = 0;
     done_ = true;
     for (const Tile& tile : tiles_) {
         if (tile.clean) continue;
-        noise_ = max(noise_, tile.noise);
+        worstNoiseOutOf255_ = max(worstNoiseOutOf255_, tile.noise);
         done_ = false;
     }
     return !done_;

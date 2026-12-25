@@ -10,7 +10,7 @@ inline float srgbEncoded(float linear) {
     return linear > 0.0031308f ? 1.055f * pow(linear, 1.0f / 2.4f) - 0.055f : 12.92f * linear;
 }
 
-inline float onFilm(float light) {
+inline float filmBrightnessOf(float light) {
     const float kExposure = 1.12f;
     const float kContrast = 1.45f;
     const float kLightAtHalfBrightness = 0.60f;
@@ -18,13 +18,13 @@ inline float onFilm(float light) {
     return srgbEncoded(exposed / (exposed + kLightAtHalfBrightness));
 }
 
-inline float3 onFilmPerChannel(float3 light) {
-    return vec3(onFilm(light.x), onFilm(light.y), onFilm(light.z));
+inline float3 filmBrightnessPerChannel(float3 light) {
+    return vec3(filmBrightnessOf(light.x), filmBrightnessOf(light.y), filmBrightnessOf(light.z));
 }
 
 inline float filmSlopeOutOf255(float light) {
     const float step = max(light * 0.01f, 1e-4f);
-    return (onFilm(light + step) - onFilm(light)) / step * 255.0f;
+    return (filmBrightnessOf(light + step) - filmBrightnessOf(light)) / step * 255.0f;
 }
 
 inline float3 filmGrainAt(uint x, uint y) {
@@ -54,7 +54,7 @@ inline float3 developPixel(float3 light, float3 bloom, uint x, uint y, int width
     light /= square(1.0f + kCornerDarkening * (fromMiddleX * fromMiddleX + fromMiddleY * fromMiddleY));
     const float3 random = filmGrainAt(x, uint(height) - 1u - y);
     const float3 grain = vec3(random.x) * 0.8f + random.yzx * 0.45f;
-    return onFilmPerChannel(light) * 255.0f + grain * 0.9f;
+    return filmBrightnessPerChannel(light) * 255.0f + grain * 0.9f;
 }
 
 }

@@ -21,7 +21,7 @@ public:
     int width() const;
     int height() const;
     double tracedSamples() const;
-    const unsigned char* forScreen() const;
+    const unsigned char* bgra() const;
 
 private:
     struct Implementation;

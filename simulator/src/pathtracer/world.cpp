@@ -62,8 +62,8 @@ bool intersectWatertight(const ShearedRay& ray, float3 cornerA, float3 cornerB, 
     if (weightSum == 0) return false;
     const float distance = (weightA * ray.scaleZ * a[ray.zAxis] + weightB * ray.scaleZ * b[ray.zAxis] +
                             weightC * ray.scaleZ * c[ray.zAxis]) / weightSum;
-    if (!(distance > 0 && distance < hit.away)) return false;
-    hit.away = distance;
+    if (!(distance > 0 && distance < hit.distance)) return false;
+    hit.distance = distance;
     hit.u = weightB / weightSum;
     hit.v = weightC / weightSum;
     return true;
@@ -115,7 +115,7 @@ Box transformedBounds(const Box& box, const float4* toWorld) {
         const float x = corner & 1 ? box.high.x : box.low.x;
         const float y = corner & 2 ? box.high.y : box.low.y;
         const float z = corner & 4 ? box.high.z : box.low.z;
-        bounds.add(moved(toWorld, vec3(x, y, z)));
+        bounds.add(transformPoint(toWorld, vec3(x, y, z)));
     }
     const float roundingSlack = 1e-6f * (1 + brightest(max(abs(bounds.low), abs(bounds.high))));
     bounds.low -= roundingSlack;
@@ -160,7 +160,7 @@ Shape::Shape(const std::vector<float>& vertices, int floatsPerVertex, const std:
 bool Shape::nearest(Ray ray, Hit& hit) const {
     const ShearedRay shearedRay(ray);
     bool found = false;
-    visitLeavesNearestFirst(tree_, ray, hit.away, [&](uint32_t first, uint32_t count) {
+    visitLeavesNearestFirst(tree_, ray, hit.distance, [&](uint32_t first, uint32_t count) {
         for (uint32_t i = first; i < first + count; ++i) {
             const Triangle& triangle = trianglesInTreeOrder_[i];
             if (!intersectWatertight(shearedRay, triangle.a, triangle.b, triangle.c, hit)) continue;
@@ -175,7 +175,7 @@ bool Shape::nearest(Ray ray, Hit& hit) const {
 bool Shape::blocked(Ray ray, float distance) const {
     const ShearedRay shearedRay(ray);
     Hit hit;
-    hit.away = distance;
+    hit.distance = distance;
     return visitLeavesNearestFirst(tree_, ray, distance, [&](uint32_t first, uint32_t count) {
         for (uint32_t i = first; i < first + count; ++i) {
             const Triangle& triangle = trianglesInTreeOrder_[i];
@@ -185,7 +185,7 @@ bool Shape::blocked(Ray ray, float distance) const {
     });
 }
 
-bool Shape::nearestOfAll(Ray ray, Hit& hit) const {
+bool Shape::nearestByBruteForce(Ray ray, Hit& hit) const {
     const ShearedRay shearedRay(ray);
     bool found = false;
     for (size_t i = 0; i < trianglesInTreeOrder_.size(); ++i) {
@@ -197,10 +197,10 @@ bool Shape::nearestOfAll(Ray ray, Hit& hit) const {
     return found;
 }
 
-bool Shape::blockedByAny(Ray ray, float distance) const {
+bool Shape::blockedByBruteForce(Ray ray, float distance) const {
     Hit hit;
-    hit.away = distance;
-    return nearestOfAll(ray, hit);
+    hit.distance = distance;
+    return nearestByBruteForce(ray, hit);
 }
 
 World::World() : room{} {}
@@ -241,12 +241,12 @@ size_t World::triangleCount() const {
 
 Ray World::toLocalFrame(size_t thing, Ray ray) const {
     const Placement& placement = placements_[thing];
-    return {moved(placement.toLocal, ray.origin), turned(placement.toLocal, ray.direction)};
+    return {transformPoint(placement.toLocal, ray.origin), transformDirection(placement.toLocal, ray.direction)};
 }
 
 bool World::nearest(Ray ray, Hit& hit) const {
     bool found = false;
-    visitLeavesNearestFirst(tree_, ray, hit.away, [&](uint32_t first, uint32_t count) {
+    visitLeavesNearestFirst(tree_, ray, hit.distance, [&](uint32_t first, uint32_t count) {
         for (uint32_t i = first; i < first + count; ++i) {
             const uint32_t thing = tree_.itemOrder[i];
             if (!shapeAt(thing).nearest(toLocalFrame(thing, ray), hit)) continue;
@@ -258,10 +258,10 @@ bool World::nearest(Ray ray, Hit& hit) const {
     return found;
 }
 
-bool World::nearestOfAll(Ray ray, Hit& hit) const {
+bool World::nearestByBruteForce(Ray ray, Hit& hit) const {
     bool found = false;
     for (size_t thing = 0; thing < thingCount(); ++thing) {
-        if (!shapeAt(thing).nearestOfAll(toLocalFrame(thing, ray), hit)) continue;
+        if (!shapeAt(thing).nearestByBruteForce(toLocalFrame(thing, ray), hit)) continue;
         hit.thing = static_cast<int>(thing);
         found = true;
     }
@@ -278,14 +278,14 @@ bool World::blocked(Ray ray, float distance) const {
     });
 }
 
-bool World::blockedByAny(Ray ray, float distance) const {
+bool World::blockedByBruteForce(Ray ray, float distance) const {
     for (size_t thing = 0; thing < thingCount(); ++thing) {
-        if (shapeAt(thing).blockedByAny(toLocalFrame(thing, ray), distance)) return true;
+        if (shapeAt(thing).blockedByBruteForce(toLocalFrame(thing, ray), distance)) return true;
     }
     return false;
 }
 
-bool World::nearest(Ray ray, Found& found, const Placement*& placement) const {
+bool World::nearestPoint(Ray ray, Found& found, const Placement*& placement) const {
     Hit hit;
     if (!nearest(ray, hit)) return false;
     placement = &placements_[hit.thing];
@@ -295,7 +295,7 @@ bool World::nearest(Ray ray, Found& found, const Placement*& placement) const {
 
 bool World::nearestOnThing(Ray localRay, float maxDistance, int thing, Found& found) const {
     Shape::Hit hit;
-    hit.away = maxDistance;
+    hit.distance = maxDistance;
     if (!shapeAt(thing).nearest(localRay, hit)) return false;
     describeHit(thing, hit, found);
     return true;
@@ -305,7 +305,7 @@ void World::describeHit(int thing, const Shape::Hit& hit, Found& found) const {
     const Shape& shape = shapeAt(thing);
     const std::vector<Corner>& corners = shape.corners();
     const uint32_t* corner = &shape.indices()[hit.triangle * 3];
-    found.distance = hit.away;
+    found.distance = hit.distance;
     found.thing = thing;
     describeTrianglePoint(corners[corner[0]], corners[corner[1]], corners[corner[2]], hit.u, hit.v, placements_[thing],
                           found);
@@ -313,7 +313,7 @@ void World::describeHit(int thing, const Shape::Hit& hit, Found& found) const {
 
 namespace {
 
-float glossRoughnessOfRow(int row) { return static_cast<float>(row) / (kGlossRoughnesses - 1); }
+float roughnessOfRow(int row) { return static_cast<float>(row) / (kCoatReflectanceRoughnesses - 1); }
 
 float2 averageReflectionOverFacets(float cosine, float roughness) {
     const int kFacets = 1024;
@@ -345,31 +345,32 @@ float2 averageOverAngles(const std::vector<float2>& table, float roughness) {
     double fresnelBias = 0;
     for (int i = 0; i < kSteps; ++i) {
         const float cosine = (i + 0.5f) / kSteps;
-        const float2 value = glossAt(table.data(), cosine, roughness);
+        const float2 value = coatReflectanceAt(table.data(), cosine, roughness);
         fresnelScale += 2.0 * cosine * value.x / kSteps;
         fresnelBias += 2.0 * cosine * value.y / kSteps;
     }
     return vec2(static_cast<float>(fresnelScale), static_cast<float>(fresnelBias));
 }
 
-std::vector<float2> makeGlossTable() {
-    std::vector<float2> table(kGlossRoughnesses * (kGlossAngles + 1));
-    for (int row = 0; row < kGlossRoughnesses; ++row) {
-        for (int column = 0; column < kGlossAngles; ++column) {
-            const float cosine = square(static_cast<float>(column) / (kGlossAngles - 1));
-            table[row * kGlossAngles + column] = averageReflectionOverFacets(cosine, glossRoughnessOfRow(row));
+std::vector<float2> makeCoatReflectanceTable() {
+    std::vector<float2> table(kCoatReflectanceRoughnesses * (kCoatReflectanceAngles + 1));
+    for (int row = 0; row < kCoatReflectanceRoughnesses; ++row) {
+        for (int column = 0; column < kCoatReflectanceAngles; ++column) {
+            const float cosine = square(static_cast<float>(column) / (kCoatReflectanceAngles - 1));
+            table[row * kCoatReflectanceAngles + column] = averageReflectionOverFacets(cosine, roughnessOfRow(row));
         }
     }
-    for (int row = 0; row < kGlossRoughnesses; ++row) {
-        table[kGlossRoughnesses * kGlossAngles + row] = averageOverAngles(table, glossRoughnessOfRow(row));
+    for (int row = 0; row < kCoatReflectanceRoughnesses; ++row) {
+        table[kCoatReflectanceRoughnesses * kCoatReflectanceAngles + row] =
+            averageOverAngles(table, roughnessOfRow(row));
     }
     return table;
 }
 
 }
 
-const std::vector<float2>& glossTable() {
-    static const std::vector<float2> table = makeGlossTable();
+const std::vector<float2>& coatReflectanceTable() {
+    static const std::vector<float2> table = makeCoatReflectanceTable();
     return table;
 }
 

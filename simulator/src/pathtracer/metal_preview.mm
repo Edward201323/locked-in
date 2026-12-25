@@ -228,7 +228,7 @@ void PreviewPasses::bind(id<MTLComputeCommandEncoder> encoder, const Preview& pr
 
 void PreviewPasses::bindScene(id<MTLComputeCommandEncoder> encoder) const {
     [encoder setBytes:&world_.room length:sizeof(Room) atIndex:kRoomBuffer];
-    [encoder setBuffer:Chip::instance().gloss() offset:0 atIndex:kGlossBuffer];
+    [encoder setBuffer:Chip::instance().coatReflectance() offset:0 atIndex:kCoatReflectanceBuffer];
     [encoder setAccelerationStructure:things_.structure atBufferIndex:kThingsBuffer];
     [encoder setBuffer:things_.placements offset:0 atIndex:kPlacementsBuffer];
     [encoder setBuffer:things_.meshes offset:0 atIndex:kMeshesBuffer];
@@ -484,7 +484,7 @@ const std::string& MetalPreview::failure() const { return implementation_->failu
 int MetalPreview::width() const { return implementation_->last.fineWidth; }
 int MetalPreview::height() const { return implementation_->last.fineHeight; }
 double MetalPreview::tracedSamples() const { return kSamples * (width() / 2.0) * (height() / 2.0); }
-const unsigned char* MetalPreview::forScreen() const {
+const unsigned char* MetalPreview::bgra() const {
     return static_cast<const unsigned char*>(implementation_->last.memory->print.contents);
 }
 

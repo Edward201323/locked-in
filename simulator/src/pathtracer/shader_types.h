@@ -15,7 +15,7 @@ enum BufferIndex {
     kShotBuffer,
     kRoomBuffer,
     kViewBuffer,
-    kGlossBuffer,
+    kCoatReflectanceBuffer,
     kThingsBuffer,
     kPlacementsBuffer,
     kMeshesBuffer,

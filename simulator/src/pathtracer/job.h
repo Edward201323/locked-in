@@ -13,11 +13,11 @@ namespace pathtracer {
 class Job {
 public:
     struct Print {
-        long moment = 0;
+        long requestNumber = 0;
         int width = 0, height = 0;
-        std::vector<unsigned char> forScreen;
-        double samples = 0;
-        double secondsSinceAsked = 0;
+        std::vector<unsigned char> bgra;
+        double samplesPerPixel = 0;
+        double secondsSinceRequest = 0;
         bool preview = false;
         bool clean = false;
     };
@@ -26,12 +26,12 @@ public:
     explicit Job(const Settings& settings);
     ~Job();
 
-    void getReady(Setup setup);
-    long ask(Setup setup, const View& view);
-    void rest();
-    bool take(Print& print);
-    std::string trouble() const;
-    bool stuck() const;
+    void prepareInBackground(Setup setup);
+    long requestPicture(Setup setup, const View& view);
+    void pauseWhileHidden();
+    bool takeNewestPicture(Print& print);
+    std::string failureReason() const;
+    bool refiningFailed() const;
 
 private:
     struct SharedWithWorker;

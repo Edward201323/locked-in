@@ -8,7 +8,7 @@ constant uint kPatchPixels = 8;
 constant float kUnknownSquaredError = 1e9f;
 
 inline float3 changeOnFilmOutOf255(float3 light, float3 before) {
-    return 255.0f * (onFilmPerChannel(light) - onFilmPerChannel(before));
+    return 255.0f * (filmBrightnessPerChannel(light) - filmBrightnessPerChannel(before));
 }
 
 inline float updatedSquaredErrorOverAllowed(Area area, float samples, float squaredPixelChange,

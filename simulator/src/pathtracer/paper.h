@@ -42,16 +42,16 @@ inline float distanceToPaper(METAL_CONSTANT const Room& room, Ray ray) {
     const float3 from = ray.origin - paperOrigin(room);
     const float radius = room.paperFlat + room.paperCurve;
     const bool startsInside = dot(from.xy, from.xy) <= radius * radius && from.z >= 0.0f;
-    if (!startsInside) return kFar;
+    if (!startsInside) return kNoHitDistanceMetres;
 
-    float distance = ray.direction.z < 0.0f ? -from.z / ray.direction.z : kFar;
+    float distance = ray.direction.z < 0.0f ? -from.z / ray.direction.z : kNoHitDistanceMetres;
     const float a = dot(ray.direction.xy, ray.direction.xy);
     if (a > 1e-12f) {
         const float b = dot(from.xy, ray.direction.xy);
         const float c = dot(from.xy, from.xy) - radius * radius;
         distance = min(distance, (sqrt(max(b * b - a * c, 0.0f)) - b) / a);
     }
-    if (distance >= kFar) return kFar;
+    if (distance >= kNoHitDistanceMetres) return kNoHitDistanceMetres;
 
     const int kMaxStepsBack = 12;
     for (int i = 0; i < kMaxStepsBack; ++i) {

@@ -15,10 +15,11 @@ struct HardwareTracer {
     device const Placement* placements;
     device const Mesh* meshes;
 
-    bool nearest(Ray ray, thread Found& found, thread device const Placement*& placement) const {
+    bool nearestPoint(Ray ray, thread Found& found, thread device const Placement*& placement) const {
         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> intersector;
         expectOpaqueTriangles(intersector);
-        const auto hit = intersector.intersect(raytracing::ray(ray.origin, ray.direction, 0.0f, kFar), things, 0xFF);
+        const auto hit =
+            intersector.intersect(raytracing::ray(ray.origin, ray.direction, 0.0f, kNoHitDistanceMetres), things, 0xFF);
         if (hit.type == raytracing::intersection_type::none) return false;
         placement = &placements[hit.instance_id];
         describeHit(hit.instance_id, hit.distance, hit.primitive_id, hit.triangle_barycentric_coord, found);
@@ -86,7 +87,7 @@ inline void addPath(thread const Path& path, thread TracedSamples& traced) {
 
 // One loop over all samples' surfaces: with a loop per sample, 32 threads would wait for the longest path every time.
 inline TracedSamples traceSamples(uint2 pixel, uint firstSample, uint samples, constant Shot& shot, constant Room& room,
-                                  constant View& view, device const float2* gloss,
+                                  constant View& view, device const float2* coatReflectance,
                                   thread const HardwareTracer& tracer) {
     TracedSamples traced{{float4(0.0f), float4(0.0f), float4(0.0f), float4(0.0f)}, 0};
     Path path;
@@ -94,7 +95,7 @@ inline TracedSamples traceSamples(uint2 pixel, uint firstSample, uint samples, c
     uint finished = 0;
     while (finished < samples) {
         if (pathEnded) path = startCameraPath(pixel, firstSample + finished, shot, view);
-        pathEnded = !continuePathToNextSurface(tracer, room, gloss, shot.mostBounces, path);
+        pathEnded = !continuePathToNextSurface(tracer, room, coatReflectance, shot.mostBounces, path);
         if (!pathEnded) continue;
         ++finished;
         addPath(path, traced);
@@ -124,7 +125,7 @@ kernel void exposeTiles(uint2 inTile [[thread_position_in_threadgroup]],
                         constant Shot& shot [[buffer(kShotBuffer)]],
                         constant Room& room [[buffer(kRoomBuffer)]],
                         constant View& view [[buffer(kViewBuffer)]],
-                        device const float2* gloss [[buffer(kGlossBuffer)]],
+                        device const float2* coatReflectance [[buffer(kCoatReflectanceBuffer)]],
                         raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
                         device const Placement* placements [[buffer(kPlacementsBuffer)]],
                         device const Mesh* meshes [[buffer(kMeshesBuffer)]],
@@ -134,7 +135,7 @@ kernel void exposeTiles(uint2 inTile [[thread_position_in_threadgroup]],
                         device uint* notFinite [[buffer(kLostBuffer)]]) {
     const uint2 pixel = pixelInTile(tiles[group.x], inTile, shot);
     if (pixel.x >= shot.width || pixel.y >= shot.height) return;
-    const TracedSamples traced = traceSamples(pixel, shot.firstSample, shot.samples, shot, room, view, gloss,
+    const TracedSamples traced = traceSamples(pixel, shot.firstSample, shot.samples, shot, room, view, coatReflectance,
                                               HardwareTracer{things, placements, meshes});
     const uint index = pixel.y * shot.width + pixel.x;
     PixelSums sums = traced.sums;
@@ -152,7 +153,7 @@ kernel void exposeBlocks(uint index [[thread_position_in_grid]],
                          constant Shot& shot [[buffer(kShotBuffer)]],
                          constant Room& room [[buffer(kRoomBuffer)]],
                          constant View& view [[buffer(kViewBuffer)]],
-                         device const float2* gloss [[buffer(kGlossBuffer)]],
+                         device const float2* coatReflectance [[buffer(kCoatReflectanceBuffer)]],
                          raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
                          device const Placement* placements [[buffer(kPlacementsBuffer)]],
                          device const Mesh* meshes [[buffer(kMeshesBuffer)]],
@@ -163,7 +164,7 @@ kernel void exposeBlocks(uint index [[thread_position_in_grid]],
     const uint batch = batchList[index] >> kPixelIndexBits;
     const TracedSamples traced =
         traceSamples(uint2(pixel % shot.width, pixel / shot.width), batch * kSamplesPerBlock, kSamplesPerBlock, shot,
-                     room, view, gloss, HardwareTracer{things, placements, meshes});
+                     room, view, coatReflectance, HardwareTracer{things, placements, meshes});
     batchSums[index] = traced.sums;
     notFinite[pixel % kLostCounters] += traced.notFinite;
 }
@@ -206,7 +207,8 @@ kernel void measureTileNoise(uint2 inTile [[thread_position_in_threadgroup]],
         const float count = counts[index];
         const float4 average = pixels[index].lightAndSquaredLuminance / count;
         const float mean = luminance(average.xyz);
-        const float variance = count < 2.0f ? kFar : max(average.w - mean * mean, 0.0f) / (count - 1.0f);
+        const float variance =
+            count < 2.0f ? kPracticallyInfinite : max(average.w - mean * mean, 0.0f) / (count - 1.0f);
         squaredError = variance * square(filmSlopeOutOf255(mean));
         pixelCount = 1.0f;
     }
@@ -225,13 +227,14 @@ kernel void intersectAll(uint index [[thread_position_in_grid]],
     const Ray ray = rays[index];
     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> intersector;
     expectOpaqueTriangles(intersector);
-    const auto hit = intersector.intersect(raytracing::ray(ray.origin, ray.direction, 0.0f, kFar), things, 0xFF);
+    const auto hit =
+        intersector.intersect(raytracing::ray(ray.origin, ray.direction, 0.0f, kNoHitDistanceMetres), things, 0xFF);
     RayAnswer answer;
     answer.thing = hit.type == raytracing::intersection_type::none ? -1 : int(hit.instance_id);
     answer.distance = hit.distance;
     answer.u = hit.triangle_barycentric_coord.x;
     answer.v = hit.triangle_barycentric_coord.y;
     answer.triangle = hit.primitive_id;
-    answer.blocked = HardwareTracer{things, nullptr, nullptr}.blocked(ray, kFar);
+    answer.blocked = HardwareTracer{things, nullptr, nullptr}.blocked(ray, kNoHitDistanceMetres);
     answers[index] = answer;
 }

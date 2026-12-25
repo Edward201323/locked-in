@@ -23,7 +23,7 @@ const std::chrono::microseconds kMovingPreviewInterval(16500);
 const double kStandingStillPreviewBudgetMs = 45;
 const std::chrono::seconds kFirstRetryDelay(2);
 const std::chrono::seconds kLongestRetryDelay(30);
-const std::chrono::seconds kRestBeforeReleasingMemory(10);
+const std::chrono::seconds kPauseBeforeReleasingMemory(10);
 const double kLongestExposeMs = 1000;
 const int kSamplesPerExpose = 16;
 const double kSamplesAsGoodAsPreview = 8;
@@ -81,8 +81,8 @@ void blendInPreview(std::vector<unsigned char>& refined, const unsigned char* pr
 struct Request {
     Job::Setup setup;
     View view;
-    long moment;
-    Clock::time_point askedAt;
+    long requestNumber;
+    Clock::time_point requestedAt;
 };
 
 enum class Cancelled { Nothing, Refining, RefiningAndStandstillPreview, AllPictures };
@@ -91,16 +91,16 @@ struct GuardedByMutex {
     bool quitting = false;
     std::optional<Job::Setup> shapesToPrepare;
     std::optional<Request> pendingRequest;
-    long lastMomentAsked = 0;
-    int askedWidth = 0, askedHeight = 0;
+    long lastRequestNumber = 0;
+    int requestedWidth = 0, requestedHeight = 0;
     RequestPace pace;
-    std::optional<Clock::time_point> restingSince;
+    std::optional<Clock::time_point> pausedSince;
     Cancelled cancelled = Cancelled::Nothing;
 
     Job::Print newestPrint;
     bool newestPrintNotTaken = false;
     bool lastPrintStillUseful = false;
-    std::string trouble;
+    std::string failureReason;
     bool chipIsUnavailable = false;
     int failuresInARow = 0;
 };
@@ -156,7 +156,7 @@ private:
     Print print_;
     Clock::time_point lastStart_;
     Clock::time_point lastFailure_;
-    long lastMomentPublished_ = 0;
+    long lastPublishedRequestNumber_ = 0;
     bool holdsPictureMemory_ = false;
 };
 
@@ -175,7 +175,7 @@ Job::~Job() {
     workerThread_.join();
 }
 
-void Job::getReady(Setup setup) {
+void Job::prepareInBackground(Setup setup) {
     {
         const std::lock_guard<std::mutex> lock(shared_->mutex);
         shared_->guarded.shapesToPrepare = std::move(setup);
@@ -183,21 +183,21 @@ void Job::getReady(Setup setup) {
     shared_->wakeWorker.notify_all();
 }
 
-long Job::ask(Setup setup, const View& view) {
+long Job::requestPicture(Setup setup, const View& view) {
     const Clock::time_point now = Clock::now();
-    long moment;
+    long requestNumber;
     {
         const std::lock_guard<std::mutex> lock(shared_->mutex);
         GuardedByMutex& guarded = shared_->guarded;
-        ++guarded.lastMomentAsked;
-        moment = guarded.lastMomentAsked;
-        guarded.restingSince.reset();
+        ++guarded.lastRequestNumber;
+        requestNumber = guarded.lastRequestNumber;
+        guarded.pausedSince.reset();
         guarded.pace.addRequest(now);
         if (!guarded.newestPrint.preview) guarded.newestPrintNotTaken = false;
-        if (guarded.chipIsUnavailable) return moment;
-        const bool sizeChanged = view.width != guarded.askedWidth || view.height != guarded.askedHeight;
-        guarded.askedWidth = view.width;
-        guarded.askedHeight = view.height;
+        if (guarded.chipIsUnavailable) return requestNumber;
+        const bool sizeChanged = view.width != guarded.requestedWidth || view.height != guarded.requestedHeight;
+        guarded.requestedWidth = view.width;
+        guarded.requestedHeight = view.height;
         if (sizeChanged) {
             shared_->setCancelledWhileLocked(Cancelled::AllPictures);
             guarded.newestPrintNotTaken = false;
@@ -208,18 +208,18 @@ long Job::ask(Setup setup, const View& view) {
             shared_->setCancelledWhileLocked(std::max(guarded.cancelled, atLeast));
         }
         guarded.failuresInARow = 0;
-        guarded.pendingRequest = Request{std::move(setup), view, moment, now};
+        guarded.pendingRequest = Request{std::move(setup), view, requestNumber, now};
     }
     shared_->wakeWorker.notify_all();
-    return moment;
+    return requestNumber;
 }
 
-void Job::rest() {
+void Job::pauseWhileHidden() {
     {
         const std::lock_guard<std::mutex> lock(shared_->mutex);
         GuardedByMutex& guarded = shared_->guarded;
-        if (guarded.restingSince) return;
-        guarded.restingSince = Clock::now();
+        if (guarded.pausedSince) return;
+        guarded.pausedSince = Clock::now();
         guarded.pendingRequest.reset();
         shared_->setCancelledWhileLocked(Cancelled::AllPictures);
         guarded.newestPrintNotTaken = false;
@@ -228,7 +228,7 @@ void Job::rest() {
     shared_->wakeWorker.notify_all();
 }
 
-bool Job::take(Print& print) {
+bool Job::takeNewestPicture(Print& print) {
     const std::lock_guard<std::mutex> lock(shared_->mutex);
     GuardedByMutex& guarded = shared_->guarded;
     if (!guarded.newestPrintNotTaken) return false;
@@ -237,14 +237,14 @@ bool Job::take(Print& print) {
     return true;
 }
 
-std::string Job::trouble() const {
+std::string Job::failureReason() const {
     const std::lock_guard<std::mutex> lock(shared_->mutex);
-    return shared_->guarded.trouble;
+    return shared_->guarded.failureReason;
 }
 
-bool Job::stuck() const {
+bool Job::refiningFailed() const {
     const std::lock_guard<std::mutex> lock(shared_->mutex);
-    return shared_->guarded.trouble.empty() && shared_->guarded.failuresInARow >= 2;
+    return shared_->guarded.failureReason.empty() && shared_->guarded.failuresInARow >= 2;
 }
 
 void Job::Worker::run() {
@@ -269,7 +269,7 @@ std::optional<Job::Worker::Task> Job::Worker::waitForTask() {
             continue;
         }
         Clock::time_point start = lastStart_ + kMovingPreviewInterval;
-        if (!guarded.trouble.empty()) start = std::max(start, nextTryWhileLocked());
+        if (!guarded.failureReason.empty()) start = std::max(start, nextTryWhileLocked());
         if (Clock::now() < start) {
             shared_.wakeWorker.wait_until(lock, start);
             continue;
@@ -288,11 +288,11 @@ std::optional<Job::Worker::Task> Job::Worker::waitForTask() {
 
 void Job::Worker::waitWithoutRequest(std::unique_lock<std::mutex>& lock) {
     GuardedByMutex& guarded = shared_.guarded;
-    if (!holdsPictureMemory_ || !guarded.restingSince) {
+    if (!holdsPictureMemory_ || !guarded.pausedSince) {
         shared_.wakeWorker.wait(lock);
         return;
     }
-    const Clock::time_point release = *guarded.restingSince + kRestBeforeReleasingMemory;
+    const Clock::time_point release = *guarded.pausedSince + kPauseBeforeReleasingMemory;
     if (Clock::now() < release) {
         shared_.wakeWorker.wait_until(lock, release);
         return;
@@ -313,13 +313,13 @@ bool Job::Worker::prepareChip() {
         return true;
     }
     const std::lock_guard<std::mutex> lock(shared_.mutex);
-    shared_.guarded.trouble = reason;
+    shared_.guarded.failureReason = reason;
     shared_.guarded.chipIsUnavailable = true;
     return false;
 }
 
 void Job::Worker::prepareShapes(const Setup& setup) {
-    if (prepareChip()) MetalExposure::prepare(*setup());
+    if (prepareChip()) MetalExposure::loadShapes(*setup());
 }
 
 void Job::Worker::makePictures(const Task& task) {
@@ -343,9 +343,10 @@ bool Job::Worker::makePreview(const Request& request, const std::shared_ptr<cons
     if (moving && !waitToSeeWhetherMovingPreviewIsNeeded()) return true;
     print_.width = preview_->width();
     print_.height = preview_->height();
-    print_.forScreen.resize(static_cast<size_t>(print_.width) * print_.height * 4);
-    std::memcpy(print_.forScreen.data(), preview_->forScreen(), print_.forScreen.size());
-    print_.samples = preview_->tracedSamples() / (static_cast<double>(request.view.width) * request.view.height);
+    print_.bgra.resize(static_cast<size_t>(print_.width) * print_.height * 4);
+    std::memcpy(print_.bgra.data(), preview_->bgra(), print_.bgra.size());
+    print_.samplesPerPixel =
+        preview_->tracedSamples() / (static_cast<double>(request.view.width) * request.view.height);
     print_.clean = false;
     if (stop && *stop) return false;
     return publish(request, true);
@@ -397,12 +398,12 @@ bool Job::Worker::refine(const Request& request, const std::shared_ptr<const Wor
     const int height = request.view.height;
     const std::atomic<bool>& stop = shared_.stopRefining;
     MetalExposure engine(world, request.view, settings_);
-    engine.comeBackAfter(kLongestExposeMs);
+    engine.setMaxExposeMilliseconds(kLongestExposeMs);
     std::vector<unsigned char> enlargedPreview;
     const auto fullSizePreview = [&]() -> const unsigned char* {
-        if (preview_->width() == width && preview_->height() == height) return preview_->forScreen();
+        if (preview_->width() == width && preview_->height() == height) return preview_->bgra();
         if (enlargedPreview.empty()) {
-            enlargedPreview = enlarged(preview_->forScreen(), preview_->width(), preview_->height(), width, height);
+            enlargedPreview = enlarged(preview_->bgra(), preview_->width(), preview_->height(), width, height);
         }
         return enlargedPreview.data();
     };
@@ -418,21 +419,21 @@ bool Job::Worker::refine(const Request& request, const std::shared_ptr<const Wor
         const bool failed = !engine.failure().empty();
         if (stop && !failed) return true;
         if (hasMoreToDo && !isTimeForNextPrint(started, lastPrint)) continue;
-        if (failed || !engine.developBgra(print_.forScreen)) {
+        if (failed || !engine.developBgra(print_.bgra)) {
             reportFailure(request, engine.failure());
             return false;
         }
         if (stop) return true;
         print_.width = width;
         print_.height = height;
-        print_.samples = engine.samplesPerPixel();
+        print_.samplesPerPixel = engine.samplesPerPixel();
         print_.clean = !hasMoreToDo;
         if (hasMoreToDo) {
             const unsigned char* const preview = fullSizePreview();
             if (stop) return true;
-            blendInPreview(print_.forScreen, preview, engine.samplesPerPixel());
+            blendInPreview(print_.bgra, preview, engine.samplesPerPixel());
         }
-        samplesShown = print_.samples;
+        samplesShown = print_.samplesPerPixel;
         if (!publish(request, false)) return true;
         if (!hasMoreToDo) return true;
         lastPrint = Clock::now();
@@ -441,20 +442,20 @@ bool Job::Worker::refine(const Request& request, const std::shared_ptr<const Wor
 }
 
 bool Job::Worker::publish(const Request& request, bool isPreview) {
-    print_.moment = request.moment;
+    print_.requestNumber = request.requestNumber;
     print_.preview = isPreview;
-    print_.secondsSinceAsked = std::chrono::duration<double>(Clock::now() - request.askedAt).count();
+    print_.secondsSinceRequest = std::chrono::duration<double>(Clock::now() - request.requestedAt).count();
     const std::lock_guard<std::mutex> lock(shared_.mutex);
     GuardedByMutex& guarded = shared_.guarded;
     const bool isCancelled =
         isPreview ? guarded.cancelled == Cancelled::AllPictures : guarded.cancelled != Cancelled::Nothing;
     if (isCancelled) return false;
-    guarded.trouble.clear();
+    guarded.failureReason.clear();
     guarded.failuresInARow = 0;
     std::swap(guarded.newestPrint, print_);
     guarded.newestPrintNotTaken = true;
     guarded.lastPrintStillUseful = true;
-    lastMomentPublished_ = request.moment;
+    lastPublishedRequestNumber_ = request.requestNumber;
     return true;
 }
 
@@ -469,9 +470,9 @@ void Job::Worker::reportFailure(const Request& request, const std::string& reaso
     lastFailure_ = Clock::now();
     const bool stillWanted = guarded.cancelled == Cancelled::Nothing;
     if (stillWanted) ++guarded.failuresInARow;
-    const bool hasPictureOfThisMoment = lastMomentPublished_ == request.moment;
-    if (hasPictureOfThisMoment) return;
-    guarded.trouble = reason;
+    const bool hasPictureOfThisRequest = lastPublishedRequestNumber_ == request.requestNumber;
+    if (hasPictureOfThisRequest) return;
+    guarded.failureReason = reason;
     guarded.lastPrintStillUseful = false;
     if (stillWanted) guarded.pendingRequest = request;
 }

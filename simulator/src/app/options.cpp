@@ -182,9 +182,12 @@ const OptionRule kOptionRules[] = {
     {"--bench", 1, [](Options& o, char** v) { o.benchFrames = std::atoi(v[0]); }},
     {"--object", 3, [](Options& o, char** v) { o.objects.push_back(sceneObjectFrom(v)); }, problemWithObject},
     {"--traced", 1, [](Options& o, char** v) { o.tracedPath = v[0]; }},
-    {"--trace-samples", 1, [](Options& o, char** v) { o.traceSettings.samples = std::max(1, std::atoi(v[0])); }},
+    {"--trace-samples", 1,
+     [](Options& o, char** v) { o.traceSettings.samplesPerPixel = std::max(1, std::atoi(v[0])); }},
     {"--trace-noise", 1,
-     [](Options& o, char** v) { o.traceSettings.noise = std::max(0.01f, static_cast<float>(std::atof(v[0]))); }},
+     [](Options& o, char** v) {
+         o.traceSettings.allowedNoiseOutOf255 = std::max(0.01f, static_cast<float>(std::atof(v[0])));
+     }},
     {"--trace-seed", 1,
      [](Options& o, char** v) { o.traceSettings.seed = static_cast<unsigned int>(std::strtoul(v[0], nullptr, 10)); }},
     {"--trace-bounces", 1, [](Options& o, char** v) { o.traceSettings.mostBounces = std::max(0, std::atoi(v[0])); }},
@@ -192,8 +195,8 @@ const OptionRule kOptionRules[] = {
     {"--trace-linear", 1, [](Options& o, char** v) { o.traceLinearPath = v[0]; }},
     {"--trace-engine", 1, [](Options& o, char** v) { o.traceOnCpu = std::string(v[0]) == "cpu"; },
      problemWithTraceEngine},
-    {"--trace-independent", 0, [](Options& o, char**) { o.traceSettings.evenly = false; }},
-    {"--trace-raw", 0, [](Options& o, char**) { o.traceSettings.raw = true; }},
+    {"--trace-independent", 0, [](Options& o, char**) { o.traceSettings.usesBlueNoise = false; }},
+    {"--trace-raw", 0, [](Options& o, char**) { o.traceSettings.skipsNoiseFilter = true; }},
     {"--size", 2,
      [](Options& o, char** v) {
          o.windowWidth = std::max(kSmallestWindowWidth, std::atoi(v[0]));

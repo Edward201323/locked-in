@@ -23,21 +23,21 @@ inline float quarterAreaOf(METAL_CONSTANT const Softbox& box) { return length(bo
 
 struct LampLight {
     float3 radiance;
-    float3 toward;
+    float3 direction;
     float distance;
-    float chance;
+    float probabilityDensity;
 };
 
-inline LampLight noLampLight(float3 toward, float distance) {
+inline LampLight noLampLight(float3 direction, float distance) {
     LampLight light;
     light.radiance = vec3(0.0f);
-    light.toward = toward;
+    light.direction = direction;
     light.distance = distance;
-    light.chance = 0.0f;
+    light.probabilityDensity = 0.0f;
     return light;
 }
 
-inline LampLight softboxSample(METAL_CONSTANT const Softbox& box, float3 from, METAL_THREAD Random& random) {
+inline LampLight sampleSoftbox(METAL_CONSTANT const Softbox& box, float3 from, METAL_THREAD Random& random) {
     float2 pair = nextRandomPair(random);
     float u, v;
     if (chooseAndReuse(pair, box.lamp)) {
@@ -53,17 +53,17 @@ inline LampLight softboxSample(METAL_CONSTANT const Softbox& box, float3 from, M
     const float3 toLamp = box.centre + box.across * u + box.up * v - from;
     const float distance2 = dot(toLamp, toLamp);
     light.distance = sqrt(distance2);
-    light.toward = toLamp / light.distance;
-    const float facing = -dot(light.toward, box.front);
+    light.direction = toLamp / light.distance;
+    const float facing = -dot(light.direction, box.front);
     if (facing <= 0.0f) return light;
     const ClothPoint point = clothPointAt(box, u, v);
     light.radiance = box.radiance * point.brightnessOverAverage;
-    light.chance = point.probabilityDensity / quarterAreaOf(box) * distance2 / facing;
+    light.probabilityDensity = point.probabilityDensity / quarterAreaOf(box) * distance2 / facing;
     return light;
 }
 
-inline LampLight softboxSeen(METAL_CONSTANT const Softbox& box, Ray ray) {
-    LampLight light = noLampLight(ray.direction, kFar);
+inline LampLight softboxHitBy(METAL_CONSTANT const Softbox& box, Ray ray) {
+    LampLight light = noLampLight(ray.direction, kNoHitDistanceMetres);
     const float facing = -dot(ray.direction, box.front);
     if (facing <= 1e-6f) return light;
     const float distance = dot(ray.origin - box.centre, box.front) / facing;
@@ -75,7 +75,7 @@ inline LampLight softboxSeen(METAL_CONSTANT const Softbox& box, Ray ray) {
     const ClothPoint point = clothPointAt(box, u, v);
     light.radiance = box.radiance * point.brightnessOverAverage;
     light.distance = distance;
-    light.chance = point.probabilityDensity / quarterAreaOf(box) * distance * distance / facing;
+    light.probabilityDensity = point.probabilityDensity / quarterAreaOf(box) * distance * distance / facing;
     return light;
 }
 
@@ -123,8 +123,8 @@ inline LampChoice chooseOneLamp(METAL_CONSTANT const Room& room, float3 from, fl
     return choice;
 }
 
-inline float3 domeRadianceToward(METAL_CONSTANT const Room& room, float3 direction) {
-    return room.domeColor * (room.domeLevel + room.domeRise * max(direction.z, 0.0f));
+inline float3 skyRadianceToward(METAL_CONSTANT const Room& room, float3 direction) {
+    return room.skyColor * (room.skyBrightnessAtHorizon + room.skyBrightnessAddedOverhead * max(direction.z, 0.0f));
 }
 
 inline float powerHeuristic(float ownProbabilityDensity, float otherProbabilityDensity) {

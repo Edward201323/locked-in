@@ -5,9 +5,7 @@
 #include <memory>
 #include <vector>
 
-#include "camera_ray.h"
 #include "engine.h"
-#include "path.h"
 
 namespace pathtracer {
 
@@ -18,10 +16,10 @@ public:
     bool expose(int samples, const std::atomic<bool>* stop = nullptr) override;
     bool done() const override { return done_; }
     Picture picture() const override;
-    std::vector<unsigned char> print() override { return develop(picture(), settings_.threads); }
+    std::vector<unsigned char> developedRgb() override { return develop(picture(), settings_.threads); }
     double samplesPerPixel() const override;
-    float noise() const override { return noise_; }
-    long long lost() const override { return lost_; }
+    float worstNoiseOutOf255() const override { return worstNoiseOutOf255_; }
+    long long nonFiniteSamples() const override { return nonFiniteSamples_; }
 
 private:
     struct Pixel {
@@ -45,12 +43,12 @@ private:
     View view_;
     Settings settings_;
     uint log2OfRandomSequenceLength_;
-    const float2* gloss_;
+    const float2* coatReflectance_;
     std::vector<Pixel> pixels_;
     std::vector<Tile> tiles_;
     bool done_ = false;
-    float noise_ = 255;
-    std::atomic<long long> lost_{0};
+    float worstNoiseOutOf255_ = 255;
+    std::atomic<long long> nonFiniteSamples_{0};
 };
 
 View viewOf(Vec3 eye, Vec3 target, double verticalFovRadians, int width, int height);

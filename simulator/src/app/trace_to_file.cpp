@@ -41,7 +41,7 @@ TracedPhotograph takePhotograph(pathtracer::Engine& engine, Clock::time_point sa
     }
     photograph.sampleMs = msSince(samplingStarted);
     const Clock::time_point developing = Clock::now();
-    photograph.pixels = engine.print();
+    photograph.pixels = engine.developedRgb();
     photograph.developMs = msSince(developing);
     return photograph;
 }
@@ -65,7 +65,7 @@ bool saveTracedFiles(const Options& options, const pathtracer::Engine& engine, c
 bool traceToFile(const Options& options, const SceneView& scene, const std::vector<DrawItem>& items,
                  const std::vector<Mesh>& meshes, int width, int height) {
     const Clock::time_point tablesStarted = Clock::now();
-    pathtracer::glossTable();
+    pathtracer::coatReflectanceTable();
     const double tablesMs = msSince(tablesStarted);
 
     const Clock::time_point shadersStarted = Clock::now();
@@ -75,7 +75,7 @@ bool traceToFile(const Options& options, const SceneView& scene, const std::vect
     const Clock::time_point meshesStarted = Clock::now();
     pathtracer::StudioSet set;
     const std::shared_ptr<const pathtracer::World> worldForPreparing = set.arrange(items, meshes, scene.tableGrid);
-    if (useChip) pathtracer::MetalExposure::prepare(*worldForPreparing);
+    if (useChip) pathtracer::MetalExposure::loadShapes(*worldForPreparing);
     const double meshesMs = msSince(meshesStarted);
     std::printf("Prepared: meshes %.0f ms, tables %.0f ms, shaders %.0f ms\n", meshesMs, tablesMs, shadersMs);
 
@@ -104,15 +104,15 @@ bool traceToFile(const Options& options, const SceneView& scene, const std::vect
     const auto* const chipEngine = dynamic_cast<const pathtracer::MetalExposure*>(engine.get());
     if (chipEngine) {
         const pathtracer::MetalExposure::Times chip = chipEngine->times();
-        if (!options.traceSettings.raw) denoiseMs = chip.filter;
+        if (!options.traceSettings.skipsNoiseFilter) denoiseMs = chip.filter;
         std::printf("On the chip: samples %.1f ms, filter %.1f ms, developing %.1f ms\n", chip.samples, chip.filter,
                     chip.develop);
     }
     std::printf("Traced %dx%d, %.0f samples, %s: total %.0f ms (build %.1f, sample %.0f, denoise %.0f, develop %.0f)\n",
                 width, height, engine->samplesPerPixel(), chipEngine ? "metal" : "cpu", totalMs, buildMs,
                 photograph.sampleMs, denoiseMs, photograph.developMs - denoiseMs);
-    if (engine->lost()) {
-        std::fprintf(stderr, "%lld samples were not a number and were left out.\n", engine->lost());
+    if (engine->nonFiniteSamples()) {
+        std::fprintf(stderr, "%lld samples were not a number and were left out.\n", engine->nonFiniteSamples());
     }
     return saveTracedFiles(options, *engine, photograph, width, height);
 }
