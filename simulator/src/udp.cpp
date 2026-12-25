@@ -39,9 +39,9 @@ int UdpReceiver::drain(Sample& latest) {
         if (size < 0) break;
         text[size] = '\0';
         Sample sample;
-        double* v = sample.values;
-        int fields = std::sscanf(text, "%lld %lf %lf %lf %lf %lf %lf %lf", &sample.seq, &sample.t, &v[0], &v[1],
-                                 &v[2], &v[3], &v[4], &v[5]);
+        double* values = sample.values;
+        int fields = std::sscanf(text, "%lld %lf %lf %lf %lf %lf %lf %lf", &sample.seq, &sample.t, &values[0],
+                                 &values[1], &values[2], &values[3], &values[4], &values[5]);
         if (fields != 8) {
             ++malformed;
             continue;

@@ -12,7 +12,19 @@ struct VideoWriter::State {
     AVAssetWriterInputPixelBufferAdaptor* adaptor = nil;
 };
 
-VideoWriter::VideoWriter() {}
+namespace {
+
+const int kTicksPerSecond = 600;
+
+int evenAtMost(int size) {
+    return size - size % 2;
+}
+
+std::string describe(NSError* problem, const char* fallback) {
+    return problem ? problem.localizedDescription.UTF8String : fallback;
+}
+
+}
 
 VideoWriter::~VideoWriter() {
     std::string ignored;
@@ -23,8 +35,10 @@ bool VideoWriter::start(const std::string& path, int width, int height, std::str
     std::string ignored;
     finish(ignored);
     @autoreleasepool {
-        sourceWidth_ = width, sourceHeight_ = height;
-        width_ = width - width % 2, height_ = height - height % 2;
+        sourceWidth_ = width;
+        sourceHeight_ = height;
+        width_ = evenAtMost(width);
+        height_ = evenAtMost(height);
         if (width_ < 2 || height_ < 2) {
             error = "the window is too small to film";
             return false;
@@ -34,7 +48,7 @@ bool VideoWriter::start(const std::string& path, int width, int height, std::str
         NSError* problem = nil;
         AVAssetWriter* writer = [[AVAssetWriter alloc] initWithURL:file fileType:AVFileTypeMPEG4 error:&problem];
         if (!writer) {
-            error = std::string("cannot make ") + path + ": " + (problem ? problem.localizedDescription.UTF8String : "unknown reason");
+            error = "cannot make " + path + ": " + describe(problem, "unknown reason");
             return false;
         }
         NSDictionary* compression = @{
@@ -48,50 +62,59 @@ bool VideoWriter::start(const std::string& path, int width, int height, std::str
             AVVideoHeightKey : @(height_),
             AVVideoCompressionPropertiesKey : compression,
         };
-        AVAssetWriterInput* input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
+        AVAssetWriterInput* input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
+                                                                       outputSettings:settings];
         input.expectsMediaDataInRealTime = YES;
         NSDictionary* pictures = @{
             (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
             (id)kCVPixelBufferWidthKey : @(width_),
             (id)kCVPixelBufferHeightKey : @(height_),
         };
-        AVAssetWriterInputPixelBufferAdaptor* adaptor =
-            [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input sourcePixelBufferAttributes:pictures];
+        AVAssetWriterInputPixelBufferAdaptor* adaptor = [AVAssetWriterInputPixelBufferAdaptor
+            assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input
+                                       sourcePixelBufferAttributes:pictures];
         if (![writer canAddInput:input]) {
             error = "the encoder will not take pictures of this size";
             return false;
         }
         [writer addInput:input];
         if (![writer startWriting]) {
-            error = std::string("cannot write ") + path + ": " + (writer.error ? writer.error.localizedDescription.UTF8String : "unknown reason");
+            error = "cannot write " + path + ": " + describe(writer.error, "unknown reason");
             return false;
         }
         [writer startSessionAtSourceTime:kCMTimeZero];
-        state_ = new State;
-        state_->writer = writer, state_->input = input, state_->adaptor = adaptor;
-        frames_ = 0, last_ = -1;
+        state_ = new State{writer, input, adaptor};
+        frames_ = 0;
+        lastSeconds_ = -1;
     }
     return true;
 }
 
-bool VideoWriter::add(const unsigned char* bgra, double seconds) {
+bool VideoWriter::add(const unsigned char* bottomUpBgra, double seconds) {
     if (!state_) return false;
     @autoreleasepool {
         if (!state_->input.readyForMoreMediaData || !state_->adaptor.pixelBufferPool) return false;
-        if (seconds <= last_) seconds = last_ + 1.0 / 600;
+        if (seconds <= lastSeconds_) seconds = lastSeconds_ + 1.0 / kTicksPerSecond;
         CVPixelBufferRef picture = nullptr;
-        if (CVPixelBufferPoolCreatePixelBuffer(nullptr, state_->adaptor.pixelBufferPool, &picture) != kCVReturnSuccess || !picture) return false;
+        const CVReturn created =
+            CVPixelBufferPoolCreatePixelBuffer(nullptr, state_->adaptor.pixelBufferPool, &picture);
+        if (created != kCVReturnSuccess || !picture) return false;
+
         CVPixelBufferLockBaseAddress(picture, 0);
-        unsigned char* rows = static_cast<unsigned char*>(CVPixelBufferGetBaseAddress(picture));
-        const size_t stride = CVPixelBufferGetBytesPerRow(picture);
+        unsigned char* topRow = static_cast<unsigned char*>(CVPixelBufferGetBaseAddress(picture));
+        const size_t bytesPerRow = CVPixelBufferGetBytesPerRow(picture);
+        const size_t sourceBytesPerRow = static_cast<size_t>(sourceWidth_) * 4;
         for (int y = 0; y < height_; ++y) {
-            std::memcpy(rows + y * stride, bgra + static_cast<size_t>(sourceHeight_ - 1 - y) * sourceWidth_ * 4, static_cast<size_t>(width_) * 4);
+            const unsigned char* sourceRow = bottomUpBgra + (sourceHeight_ - 1 - y) * sourceBytesPerRow;
+            std::memcpy(topRow + y * bytesPerRow, sourceRow, static_cast<size_t>(width_) * 4);
         }
         CVPixelBufferUnlockBaseAddress(picture, 0);
-        const bool taken = [state_->adaptor appendPixelBuffer:picture withPresentationTime:CMTimeMakeWithSeconds(seconds, 600)];
+
+        const CMTime time = CMTimeMakeWithSeconds(seconds, kTicksPerSecond);
+        const bool taken = [state_->adaptor appendPixelBuffer:picture withPresentationTime:time];
         CVPixelBufferRelease(picture);
         if (!taken) return false;
-        last_ = seconds;
+        lastSeconds_ = seconds;
         ++frames_;
     }
     return true;
@@ -109,7 +132,7 @@ bool VideoWriter::finish(std::string& error) {
         }];
         dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
         complete = writer.status == AVAssetWriterStatusCompleted;
-        if (!complete) error = writer.error ? writer.error.localizedDescription.UTF8String : "the film could not be finished";
+        if (!complete) error = describe(writer.error, "the film could not be finished");
     }
     delete state_;
     state_ = nullptr;

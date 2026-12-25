@@ -26,6 +26,7 @@ public:
 
 private:
     void readOutput();
+    void endLine();
     void finish(int status);
     void letGo();
 

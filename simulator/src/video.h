@@ -4,12 +4,11 @@
 
 class VideoWriter {
 public:
-    VideoWriter();
     ~VideoWriter();
 
     bool start(const std::string& path, int width, int height, std::string& error);
 
-    bool add(const unsigned char* bgra, double seconds);
+    bool add(const unsigned char* bottomUpBgra, double seconds);
 
     bool finish(std::string& error);
 
@@ -21,5 +20,5 @@ private:
     State* state_ = nullptr;
     int width_ = 0, height_ = 0, sourceWidth_ = 0, sourceHeight_ = 0;
     long frames_ = 0;
-    double last_ = -1;
+    double lastSeconds_ = -1;
 };
