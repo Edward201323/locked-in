@@ -88,15 +88,10 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
 void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const std::vector<Mesh>& meshes) {
     std::vector<int> newMeshes;
     for (const DrawItem& item : items) {
-        if (item.role == Role::Platform) {
-            if (tableSlab_) continue;
-            tableSlab_ = shapeFrom(studio::makeTableMesh(meshes[item.meshIndex], kTableCornerRadiusMetres));
-        } else if (prepared_.count(item.meshIndex) == 0) {
-            prepared_[item.meshIndex] = {};
-            newMeshes.push_back(item.meshIndex);
-        }
+        if (item.role == Role::Platform || prepared_.count(item.meshIndex) != 0) continue;
+        prepared_[item.meshIndex] = {};
+        newMeshes.push_back(item.meshIndex);
     }
-    if (newMeshes.empty()) return;
     inParallel(static_cast<int>(newMeshes.size()), 0, [&](int i) {
         const Mesh& mesh = meshes[newMeshes[i]];
         const ScrewHeads screws = makeScrewHeads(mesh);
@@ -106,6 +101,10 @@ void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const std::
         prepared.crossRecessesIfAny = shapeFrom(screws.crossRecesses);
         prepared.printedAlong = studio::axisAcrossLargestFlatFace(mesh);
     });
+    for (const DrawItem& item : items) {
+        if (item.role != Role::Platform || tableSlab_) continue;
+        tableSlab_ = shapeFrom(studio::makeTableMesh(meshes[item.meshIndex], kTableCornerRadiusMetres));
+    }
 }
 
 std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& items,
