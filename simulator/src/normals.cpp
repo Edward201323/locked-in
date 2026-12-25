@@ -56,7 +56,7 @@ std::vector<uint32_t> largestFirst(uint32_t count, SizeOf sizeOf) {
         const float size = sizeOf(i);
         uint32_t bits;
         std::memcpy(&bits, &size, sizeof bits);
-        return 0x7fff - (bits >> 16);
+        return 0x7fff - (bits >> 16 & 0x7fff);
     };
     for (uint32_t i = 0; i < count; ++i) ++first[bucket(i) + 1];
     for (uint32_t b = 1; b < first.size(); ++b) first[b] += first[b - 1];
@@ -71,6 +71,7 @@ struct Face {
     uint32_t firstTriangle, firstPlace;
     uint32_t cylinder = kNone;
     bool flat = false;
+    float meets = 0;  // see findMeetings()
 };
 
 struct Cylinder {
@@ -107,9 +108,11 @@ public:
         pairTriangles();
         findFaces();
         unfold();
+        unfold();  // for those folded against each other
         findCylinders();
         dropSlices();
         findFlats();
+        findMeetings();
         setNormals();
     }
 
@@ -122,6 +125,7 @@ private:
     void findCylinders();
     void dropSlices();
     void findFlats();
+    void findMeetings();
     void setNormals();
 
     V3 place(uint32_t corner) const { return points_[pointOf_[corner]]; }
@@ -178,8 +182,10 @@ void Surfaces::weld() {
         if (table[at] == kNone) table[at] = static_cast<uint32_t>(points_.size()), points_.push_back(p);
         pointOf_[c] = table[at];
     }
-    V3 low = points_[0], high = low;
+    // A damaged file can hold numbers that are none. They say nothing about how large the part is.
+    V3 low{1e30f, 1e30f, 1e30f}, high = low * -1;
     for (const V3& p : points_) {
+        if (!std::isfinite(p.x + p.y + p.z)) continue;
         low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
         high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
     }
@@ -193,7 +199,7 @@ void Surfaces::measureTriangles() {
     for (uint32_t t = 0; t < triangles; ++t) {
         const V3 a = place(t * 3), b = place(t * 3 + 1), c = place(t * 3 + 2), n = cross(b - a, c - a);
         const float longest = std::sqrt(std::max({dot(b - a, b - a), dot(c - b, c - b), dot(a - c, a - c)}));
-        doubled_[t] = length(n);
+        doubled_[t] = std::isfinite(longest) && std::isfinite(length(n)) ? length(n) : 0;
         thin_[t] = doubled_[t] <= sliver_ * longest;
         facing_[t] = doubled_[t] > 0 ? n * (1 / doubled_[t]) : V3{data_[t * 18 + 3], data_[t * 18 + 4], data_[t * 18 + 5]};
     }
@@ -293,10 +299,10 @@ void Surfaces::findFaces() {
 }
 
 // CAD programs leave slivers behind, folded out of the surface by a few hundredths of a millimetre. They face somewhere else
-// by up to 35 degrees and would show as sharp marks. What tells them is that the faces around them agree with each other.
+// by up to 50 degrees and would show as sharp marks. What tells them is that the faces around them agree with each other.
 // Such a sliver is taken to face the way those do.
 void Surfaces::unfold() {
-    const float kFold = apart(6 * kDegree), kFarthest = apart(35 * kDegree);
+    const float kFold = apart(6 * kDegree), kFarthest = apart(50 * kDegree);
     std::vector<std::pair<uint32_t, V3>> folded;
     for (uint32_t f = 0; f < faceCount(); ++f) {
         const Face& face = faces_[f];
@@ -386,7 +392,7 @@ void Surfaces::findCylinders() {
         }
         const double p = far[0][0] * far[0][0] + far[0][1] * far[0][1], q = far[1][0] * far[1][0] + far[1][1] * far[1][1];
         const double twice = 2 * (far[0][0] * far[1][1] - far[0][1] * far[1][0]);
-        if (twice == 0) continue;
+        if (!(std::fabs(twice) > 0)) continue;
         const double x = (p * far[1][1] - q * far[0][1]) / twice, y = (q * far[0][0] - p * far[1][0]) / twice;
         setCircle(x, y, std::sqrt(x * x + y * y));
         if (!on(a) || !on(b)) continue;
@@ -416,6 +422,12 @@ void Surfaces::findCylinders() {
                 take(other);
                 if (circle.solve()) setCircle(circle.cx * 1e3, circle.cy * 1e3, circle.r * 1e3);
             });
+        }
+        // Most attempts end here.
+        const V3 firstFacing = faces_[found[0]].facing;
+        if (std::none_of(found.begin(), found.end(), [&](uint32_t face) { return faces_[face].width >= sliver_ && apart(firstFacing, faces_[face].facing) >= kEnough; })) {
+            for (uint32_t face : found) faces_[face].cylinder = kNone;
+            continue;
         }
         // A flat face can end on the curve at both sides and not be a part of it. It is then much wider than the strips are.
         auto bulge = [&](uint32_t face) {  // how far the curve rises over a strip, as a part of the radius
@@ -563,13 +575,14 @@ void Surfaces::findFlats() {
     for (uint32_t f = 0; f < faceCount(); ++f) {
         Face& face = faces_[f];
         if (face.cylinder != kNone || face.width < 50 * near_) continue;
-        float border = 0, alike = 0, fine = 0;
+        float border = 0, alike = 0, fine = 0, gently = 0;
         turns.clear();
         eachBorder(f, [&](uint32_t c, uint32_t other) {
             const float long_ = length(place(next(c)) - place(c)), turn = apart(face.facing, faces_[other].facing);
             border += long_;
             if (turn > limit_) return;
             const bool wide = faces_[other].width > face.width / 3;
+            gently += turn < gentle_ ? long_ : 0;
             if (wide) alike += long_;
             if (wide && turn < kFine) fine += long_;
             turns.push_back({cross(face.facing, faces_[other].facing), wide && faces_[other].width < face.width * 3});
@@ -584,6 +597,8 @@ void Surfaces::findFlats() {
             }
             return false;
         };
+        // A small triangle by itself with no edge around it at all is a piece of a curve too, whatever its neighbours are.
+        if (faces_[f + 1].firstTriangle - face.firstTriangle == 1 && face.width < 200 * near_ && gently > 0.95f * border) continue;
         face.flat = alike < 0.4f * border || (fine < 0.1f * border && !curved());
     }
     // Two that meet at a degree or so are pieces of something slightly curved, and only the larger one can pass for flat.
@@ -596,13 +611,29 @@ void Surfaces::findFlats() {
     }
 }
 
+// How far a free shape may turn where it meets a plane or a cylinder and still run on into it. A fillet leaves its flat at
+// half of one of its own steps, so a turn far beyond those is an edge.
+void Surfaces::findMeetings() {
+    const float kLeast = apart(8 * kDegree), kSteps = 3 * 3;  // turns are squared
+    for (uint32_t f = 0; f < faceCount(); ++f) {
+        if (exact(f)) continue;
+        float step = 0;
+        bool any = false;
+        eachBorder(f, [&](uint32_t, uint32_t other) {
+            const float turn = apart(faces_[f].facing, faces_[other].facing);
+            if (!exact(other) && turn <= limit_) step = std::max(step, turn), any = true;
+        });
+        faces_[f].meets = any ? std::min(std::max(kSteps * step, kLeast), gentle_) : gentle_;
+    }
+}
+
 // Whether the light runs on over the edge from this corner to the next: it does inside one surface, and where two of them
 // face the same way.
 bool Surfaces::runsOn(uint32_t corner) const {
     if (twin_[corner] == kNone) return false;
     const uint32_t a = faceAt(corner), b = faceAt(twin_[corner]);
     if (a == b || (faces_[a].cylinder != kNone && faces_[a].cylinder == faces_[b].cylinder)) return true;
-    if (!exact(a) || !exact(b)) return apart(faces_[a].facing, faces_[b].facing) <= (exact(a) || exact(b) ? gentle_ : limit_);
+    if (!exact(a) || !exact(b)) return apart(faces_[a].facing, faces_[b].facing) <= (exact(a) ? faces_[b].meets : exact(b) ? faces_[a].meets : limit_);
     const float kTangent = apart(2 * kDegree);
     const V3 from = place(corner), to = place(next(corner));
     return apart(exactNormal(a, from), exactNormal(b, from)) < kTangent && apart(exactNormal(a, to), exactNormal(b, to)) < kTangent;
@@ -611,7 +642,10 @@ bool Surfaces::runsOn(uint32_t corner) const {
 // Planes and cylinders have their own normals. The free shapes between them take those over where they meet one, or else
 // share the average of the triangles around the corner, by weights that are right on a sphere (Max 1999).
 void Surfaces::setNormals() {
-    auto set = [&](uint32_t corner, V3 normal) { std::memcpy(data_ + corner * 6 + 3, &normal, sizeof normal); };
+    auto set = [&](uint32_t corner, V3 normal) {
+        if (!(dot(normal, normal) > 0.5f)) normal = {0, 0, 1};  // nothing around it has an area, or the numbers are none
+        std::memcpy(data_ + corner * 6 + 3, &normal, sizeof normal);
+    };
     std::vector<uint32_t> free;
     for (uint32_t t = 0; t < corners_ / 3; ++t) {
         const uint32_t face = faceOf_[t];
@@ -620,7 +654,13 @@ void Surfaces::setNormals() {
     }
     const float kSlight = apart(5 * kDegree), kTogether = apart(3 * kDegree);
     std::vector<char> done(corners_);
-    std::vector<uint32_t> fan;
+    struct Blade {  // one triangle of the fan around a place
+        uint32_t corner;
+        bool exact, thin;
+        V3 facing, a, b;  // the last two are its edges from the place
+        float doubled;
+    };
+    std::vector<Blade> fan;
     std::vector<V3> known;
     for (uint32_t t : free) {
         for (uint32_t c = t * 3; c < t * 3 + 3; ++c) {
@@ -632,65 +672,76 @@ void Surfaces::setNormals() {
                 start = before;
             }
             fan.clear(), known.clear();
+            const V3 here = place(c);
             float area = 0;
             V3 middle;
+            bool round = false;
             for (uint32_t at = start; !done[at]; at = twin_[previous(at)]) {
-                fan.push_back(at), done[at] = 1;
-                area += doubled_[at / 3];
-                if (exact(faceAt(at))) known.push_back(exactNormal(faceAt(at), place(at)));
-                else middle = middle + faces_[faceAt(at)].facing * doubled_[at / 3];
-                if (!runsOn(previous(at))) break;
+                const uint32_t triangle = at / 3, face = faceOf_[triangle];
+                fan.push_back({at, exact(face), thin_[triangle] != 0, faces_[face].facing, place(next(at)) - here, place(previous(at)) - here, doubled_[triangle]});
+                done[at] = 1;
+                area += doubled_[triangle];
+                if (fan.back().exact) known.push_back(exactNormal(face, here));
+                else middle = middle + fan.back().facing * doubled_[triangle];
+                round = runsOn(previous(at));
+                if (!round) break;
             }
+            const size_t count = fan.size();
+            round = round && count > 2;
             auto averageOf = [&](auto counts, auto weight) {
                 V3 sum;
-                for (uint32_t at : fan) {
-                    if (thin_[at / 3] || !counts(at)) continue;
-                    const V3 here = place(at), a = place(next(at)) - here, b = place(previous(at)) - here;
-                    sum = sum + faces_[faceAt(at)].facing * weight(cross(a, b), dot(a, a) * dot(b, b));
+                for (const Blade& blade : fan) {
+                    if (blade.thin || !counts(blade)) continue;
+                    sum = sum + blade.facing * weight(cross(blade.a, blade.b), dot(blade.a, blade.a) * dot(blade.b, blade.b));
                 }
                 return normalize(sum);
             };
             // Where something nearly flat meets the tight curve of a fillet, nearly all of the area is on the flat side, and the
             // curve sets out from there.
-            float slightArea = 0;
             middle = normalize(middle);
-            auto slight = [&](uint32_t at) { return doubled_[at / 3] > 0.01f * area && !exact(faceAt(at)) && apart(faces_[faceAt(at)].facing, middle) < kSlight; };
-            for (uint32_t at : fan) slightArea += slight(at) ? doubled_[at / 3] : 0;
-            if (slightArea > 0.9f * area && !std::all_of(fan.begin(), fan.end(), slight)) {
+            auto slight = [&](const Blade& blade) { return blade.doubled > 0.01f * area && !blade.exact && apart(blade.facing, middle) < kSlight; };
+            float slightArea = 0;
+            size_t slights = 0;
+            for (const Blade& blade : fan) {
+                if (slight(blade)) slightArea += blade.doubled, ++slights;
+            }
+            if (slightArea > 0.9f * area && slights < count) {
                 // By the angles alone: weights that are right on a curve would let the shortest edge decide.
                 const V3 there = averageOf(slight, [](V3 over, float squares) { return dot(over, over) / squares; });
                 if (std::none_of(known.begin(), known.end(), [&](V3 k) { return apart(k, there) < kSlight; })) known.push_back(there);
             }
-            const V3 average = averageOf([](uint32_t) { return true; }, [](V3 over, float squares) { return length(over) / squares; });
+            const V3 average = averageOf([](const Blade&) { return true; }, [](V3 over, float squares) { return length(over) / squares; });
             // Faces next to each other that are nearly flat together get the same normal: the nearest known one, unless it leans
             // much further from them than they turn into the next face.
-            const size_t count = fan.size();
-            const bool round = count > 2 && runsOn(previous(fan[count - 1]));
-            auto facingAt = [&](size_t i) { return faces_[faceAt(fan[i % count])].facing; };
+            auto blade = [&](size_t i) -> const Blade& { return fan[i < count ? i : i - count]; };
             auto together = [&](size_t i) {  // with the one after it
-                return (round || i + 1 < count) && !exact(faceAt(fan[i])) && !exact(faceAt(fan[(i + 1) % count])) && apart(facingAt(i), facingAt(i + 1)) < kTogether;
+                return (round || i + 1 < count) && !blade(i).exact && !blade(i + 1).exact && apart(blade(i).facing, blade(i + 1).facing) < kTogether;
             };
             size_t first = 0;
-            while (first + 1 < count && round && together((first + count - 1) % count)) ++first;
+            while (first + 1 < count && round && together(first == 0 ? count - 1 : first - 1)) ++first;
             for (size_t i = 0; i < count;) {
+                const Blade& begin = blade(first + i);
                 size_t end = i + 1;
+                if (begin.exact) {
+                    i = end;
+                    continue;
+                }
                 while (end < count && together((first + end - 1) % count)) ++end;
                 V3 own;
                 float turn = 0;
                 for (size_t k = i; k < end; ++k) {
-                    own = own + facingAt(first + k) * doubled_[fan[(first + k) % count] / 3];
-                    if (round || k > 0) turn = std::max(turn, apart(facingAt(first + k), facingAt(first + k + count - 1)));
-                    if (round || k + 1 < count) turn = std::max(turn, apart(facingAt(first + k), facingAt(first + k + 1)));
+                    const Blade& one = blade(first + k);
+                    own = own + one.facing * one.doubled;
+                    if (round || k > 0) turn = std::max(turn, apart(one.facing, blade((first + k + count - 1) % count).facing));
+                    if (round || k + 1 < count) turn = std::max(turn, apart(one.facing, blade((first + k + 1) % count).facing));
                 }
                 own = normalize(own);
-                if (!exact(faceAt(fan[(first + i) % count]))) {
-                    V3 result = dot(average, average) > 0 ? average : own;
-                    float nearest = std::min(gentle_, turn * 2.5f);
-                    for (V3 there : known) {
-                        if (apart(there, own) < nearest) nearest = apart(there, own), result = there;
-                    }
-                    for (size_t k = i; k < end; ++k) set(fan[(first + k) % count], result);
+                V3 result = dot(average, average) > 0 ? average : dot(own, own) > 0 ? own : begin.facing;
+                float nearest = std::min(gentle_, turn * 2.5f);
+                for (V3 there : known) {
+                    if (apart(there, own) < nearest) nearest = apart(there, own), result = there;
                 }
+                for (size_t k = i; k < end; ++k) set(blade(first + k).corner, result);
                 i = end;
             }
         }

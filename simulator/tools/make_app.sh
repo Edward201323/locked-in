@@ -16,6 +16,8 @@ cp "$BUILD/simulator" "$APP/Contents/MacOS/simulator"
 cp -R "$HERE/model" "$APP/Contents/Resources/model"
 cp "$HERE/joint_map.txt" "$APP/Contents/Resources/joint_map.txt"
 cp "$HERE/assets/font.pgm" "$APP/Contents/Resources/assets/font.pgm"
+# Without it the app works the normals out itself, a little slower.
+cp "$BUILD/normals.bin" "$APP/Contents/Resources/normals.bin" || true
 cp "$HERE/assets/icon.icns" "$APP/Contents/Resources/icon.icns"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'

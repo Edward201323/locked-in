@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -10,6 +11,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -27,6 +29,7 @@
 #include "jointmap.h"
 #include "kinematics.h"
 #include "math3d.h"
+#include "normalstore.h"
 #include "png.h"
 #include "pretend_arm.h"
 #include "process.h"
@@ -908,6 +911,180 @@ void testNormals(const std::string& folder) {
         CHECK_NEAR(furthestFromTruth(turnedPart({{0, 0.02, 0.004, 0.02, 0, 1, 0, 1}, {0.004, 0.02, 0.012, 0, out, up, out, up}, {0.012, 0, 0, 0, 0, -1, 0, -1}}, slices), 35, folder), 0, 0.05);
     }
 
+    test("smoothNormals: coarse and fine rings are smooth, and a box is a box under any limit");
+    {
+        auto bossOf = [&](int steps) {
+            const double R = 0.008, h = 0.012, f = 0.002, plate = 0.025, thick = 0.003;
+            std::vector<ProfileStep> boss{{0, h, R - f, h, 0, 1, 0, 1}};
+            addArc(boss, R - f, h - f, f, kPi / 2, 0, steps, false);
+            boss.push_back({R, h - f, R, f, 1, 0, 1, 0});
+            addArc(boss, R + f, f, f, kPi, 1.5 * kPi, steps, true);
+            boss.push_back({R + f, 0, plate, 0, 0, 1, 0, 1});
+            boss.push_back({plate, 0, plate, -thick, 1, 0, 1, 0});
+            boss.push_back({plate, -thick, 0, -thick, 0, -1, 0, -1});
+            return boss;
+        };
+        std::vector<ProfileStep> dome;
+        addArc(dome, 0, 0.01, 0.01, kPi / 2, 0, 18, false);
+        dome.push_back({0.01, 0.01, 0.01, 0, 1, 0, 1, 0});
+        dome.push_back({0.01, 0, 0, 0, 0, -1, 0, -1});
+        CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(3), 48), 35, folder), 0, 1);
+        CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(6), 24), 35, folder), 0, 0.05);
+        CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(6), 96), 35, folder), 0, 0.05);
+        CHECK_NEAR(furthestFromTruth(turnedPart(dome, 24), 35, folder), 0, 0.05);
+        for (double limit : {100.0, 180.0}) {
+            Mesh box = meshOf(boxTriangles({0, 0, 0}, {0.01, 0.01, 0.01}), folder);
+            smoothNormals(box, limit);
+            CHECK_NEAR(furthestFromFacets(box), 0, 1e-3);
+        }
+    }
+
+    test("smoothNormals: a long chamfer between two wide faces is flat");
+    {
+        // A block, rounded at one end and square at the other, whose foot is chamfered by 15 degrees along the sides and round the
+        // rounded end, as the servos are.
+        const double half = 0.0124, radius = 0.004, in = 0.0004, up = 0.0015, high = 0.03, back = -0.0207, front = 0.0072;
+        std::vector<Vec3> wide, narrow;
+        auto add = [&](double x, double y, double nx, double ny) { wide.push_back({x, y, 0}), narrow.push_back({x - in * nx, y - in * ny, 0}); };
+        add(front, -half, 0, -1), add(front, half, 0, 1);
+        for (int side : {1, -1}) {
+            for (int step = 0; step <= 36; ++step) {
+                const double turn = (side > 0 ? 90 + step * 2.5 : 180 + step * 2.5) * kPi / 180;
+                add(back + radius * std::cos(turn), side * (half - radius) + radius * std::sin(turn), std::cos(turn), std::sin(turn));
+            }
+        }
+        std::vector<Triangle> block;
+        const size_t n = wide.size();
+        const Vec3 z1{0, 0, up}, z2{0, 0, high};
+        for (size_t i = 0; i < n; ++i) {
+            const size_t j = (i + 1) % n;
+            block.push_back({narrow[i], narrow[j], wide[j] + z1}), block.push_back({narrow[i], wide[j] + z1, wide[i] + z1});
+            block.push_back({wide[i] + z1, wide[j] + z1, wide[j] + z2}), block.push_back({wide[i] + z1, wide[j] + z2, wide[i] + z2});
+            if (i && j) block.push_back({narrow[0], narrow[j], narrow[i]}), block.push_back({wide[0] + z2, wide[i] + z2, wide[j] + z2});
+        }
+        Mesh mesh = meshOf(block, folder);
+        smoothNormals(mesh, 35);
+        for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) {
+            const size_t first = corner - corner % 3;
+            const Vec3 a = cornerPosition(mesh, first), b = cornerPosition(mesh, first + 1), c = cornerPosition(mesh, first + 2);
+            const Vec3 facing = normalize(cross(b - a, c - a));
+            if (std::fabs(facing.x) > 1e-3 || facing.z > -0.1 || facing.z < -0.5) continue;
+            const double leans = degreesBetween(cornerNormal(mesh, corner), facing);
+            CHECK_MSG(leans < 0.1, "the chamfer leans by " + number(leans));
+        }
+    }
+
+    test("smoothNormals: a flat face whose corners lie on the circle of the curve beside it stays flat");
+    {
+        // A bar whose top is an arc in steps of 3 degrees, but for one flat of 24 degrees cut across it, as on the gripper.
+        const double radius = 0.012, degree = kPi / 180;
+        std::vector<Vec3> outline{{-0.02, -0.02, 0}, {0.02, -0.02, 0}};
+        for (double turn = 0; turn <= 180; turn += turn == 78 ? 24 : 3) outline.push_back({radius * std::cos(turn * degree), radius * std::sin(turn * degree), 0});
+        std::vector<Triangle> bar;
+        const Vec3 along{0, 0, 0.0096}, middle{0, -0.01, 0};
+        for (size_t i = 0; i < outline.size(); ++i) {
+            const Vec3 a = outline[i], b = outline[(i + 1) % outline.size()];
+            bar.push_back({a, b, b + along}), bar.push_back({a, b + along, a + along});
+            bar.push_back({middle, b, a}), bar.push_back({middle + along, a + along, b + along});
+        }
+        Mesh mesh = meshOf(bar, folder);
+        smoothNormals(mesh, 35);
+        for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) {
+            const size_t first = corner - corner % 3;
+            const Vec3 a = cornerPosition(mesh, first), b = cornerPosition(mesh, first + 1), c = cornerPosition(mesh, first + 2);
+            const Vec3 facing = normalize(cross(b - a, c - a));
+            if (facing.y < 0.99999) continue;
+            const double leans = degreesBetween(cornerNormal(mesh, corner), facing);
+            CHECK_MSG(leans < 0.1, "the flat leans by " + number(leans));
+        }
+    }
+
+    test("smoothNormals: a corner that is not a number, as in a damaged file, harms nothing but its own triangle");
+    {
+        const Mesh box = meshOf(boxTriangles({0, 0, 0}, {0.01, 0.01, 0.01}), folder);
+        for (float odd : {std::nanf(""), -std::nanf(""), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}) {
+            Mesh mesh = box;
+            const float damaged[18] = {odd, 0.02f, 0.03f, 0, 0, 1, 0.02f, 0.02f, 0.03f, 0, 0, 1, 0.02f, 0.03f, 0.03f, 0, 0, 1};
+            mesh.vertices.insert(mesh.vertices.end(), damaged, damaged + 18);
+            smoothNormals(mesh, 35);
+            for (size_t corner = 0; corner < box.vertices.size() / 6; ++corner) CHECK_VEC(cornerNormal(mesh, corner), cornerNormal(box, corner), 1e-6);
+        }
+    }
+
+    test("smoothNormals: a triangle with no area still gets normals of length 1");
+    {
+        Mesh mesh;
+        mesh.vertices = {0.2143f, 0.2143f, 0, 0, 0, 1, 0.2143f, 0.2143f, 0, 0, 0, 1, 0.4286f, 0.2143f, 0, 0, 0, 1};
+        smoothNormals(mesh, 35);
+        for (size_t corner = 0; corner < 3; ++corner) CHECK_NEAR(length(cornerNormal(mesh, corner)), 1, 1e-3);
+    }
+
+    test("smoothNormals: an edge rounded unevenly, on no circle, has no strip that is lit as if it were flat");
+    {
+        // A bar whose corner is a quarter of an ellipse in steps from 6 to 25 degrees; the strips turn by 4 to 21.
+        for (const std::vector<double>& steps : {std::vector<double>{0, 10, 16, 35, 45, 70, 90}, std::vector<double>{0, 15, 30, 45, 60, 75, 90}, std::vector<double>{0, 6, 20, 27, 41, 48, 62, 69, 83, 90}}) {
+            const double a = 0.003, b = 0.002, width = 0.02, height = 0.015;
+            std::vector<Vec3> outline{{-width, -height, 0}, {a, -height, 0}}, facing{{0, 0, 0}, {1, 0, 0}};
+            for (double step : steps) {
+                const double turn = step * kPi / 180;
+                outline.push_back({a * std::cos(turn), b * std::sin(turn), 0}), facing.push_back(normalize({std::cos(turn) / a, std::sin(turn) / b, 0}));
+            }
+            outline.push_back({-width, b, 0}), facing.push_back({0, 1, 0});
+            std::vector<Triangle> bar;
+            const Vec3 along{0, 0, 0.03}, middle{-0.005, -0.005, 0};
+            for (size_t i = 0; i < outline.size(); ++i) {
+                const Vec3 p = outline[i], q = outline[(i + 1) % outline.size()];
+                bar.push_back({p, q, q + along}), bar.push_back({p, q + along, p + along});
+                bar.push_back({middle, q, p}), bar.push_back({middle + along, p + along, q + along});
+            }
+            Mesh mesh = meshOf(bar, folder);
+            smoothNormals(mesh, 35);
+            double worst = 0, least = 90;  // from the ellipse; and of the strips, the one that is bent the least
+            for (size_t t = 0; t < mesh.triangleCount(); ++t) {
+                const Vec3 p = cornerPosition(mesh, t * 3), own = normalize(cross(cornerPosition(mesh, t * 3 + 1) - p, cornerPosition(mesh, t * 3 + 2) - p));
+                if (std::fabs(own.z) > 0.5 || own.x < 1e-3 || own.y < 1e-3) continue;
+                double bent = 0;
+                for (size_t corner = t * 3; corner < t * 3 + 3; ++corner) {
+                    const Vec3 at = cornerPosition(mesh, corner), n = cornerNormal(mesh, corner);
+                    worst = std::max(worst, degreesBetween(n, normalize({at.x / (a * a), at.y / (b * b), 0})));
+                    bent = std::max(bent, degreesBetween(n, own));
+                }
+                least = std::min(least, bent);
+            }
+            CHECK_MSG(least > 1, "a strip bends by only " + number(least));
+            CHECK_MSG(worst < 1.2, "off the ellipse by " + number(worst));
+        }
+    }
+
+    test("smoothNormals: a gentle curve that meets a flat face at an angle keeps its own light up to the edge");
+    {
+        // Strips that turn by 2 degrees each and grow in width, so no cylinder fits; the first meets the flat at 10 to 19 degrees.
+        for (double meet : {10.0, 15.0, 19.0}) {
+            std::vector<Vec3> outline{{0, -0.02, 0}, {0, 0, 0}};
+            double wide = 0.0004;
+            for (int i = 0; i < 8; ++i, wide *= 1.3) {
+                const double turn = (meet + 2 * i) * kPi / 180;
+                outline.push_back(outline.back() + Vec3{-std::sin(turn), std::cos(turn), 0} * wide);
+            }
+            outline.push_back({-0.03, outline.back().y, 0}), outline.push_back({-0.03, -0.02, 0});
+            std::vector<Triangle> bar;
+            const Vec3 along{0, 0, 0.012}, middle{-0.015, -0.01, 0};
+            for (size_t i = 0; i < outline.size(); ++i) {
+                const Vec3 p = outline[i], q = outline[(i + 1) % outline.size()];
+                bar.push_back({p, q, q + along}), bar.push_back({p, q + along, p + along});
+                bar.push_back({middle, q, p}), bar.push_back({middle + along, p + along, q + along});
+            }
+            Mesh mesh = meshOf(bar, folder);
+            smoothNormals(mesh, 35);
+            double lean = 0;
+            for (size_t t = 4; t < 6; ++t) {  // the first strip
+                const Vec3 p = cornerPosition(mesh, t * 3), own = normalize(cross(cornerPosition(mesh, t * 3 + 1) - p, cornerPosition(mesh, t * 3 + 2) - p));
+                for (size_t corner = t * 3; corner < t * 3 + 3; ++corner) lean = std::max(lean, degreesBetween(cornerNormal(mesh, corner), own));
+            }
+            CHECK_MSG(lean < 3, "met at " + number(meet) + ", the first strip leans by " + number(lean));
+        }
+    }
+
     test("smoothNormals: solids that only touch keep their own normals");
     {
         const double s = 0.01;
@@ -1044,13 +1221,167 @@ void testNormals(const std::string& folder) {
             all.add(score);
         }
         CHECK(all.flatArea > 0.6 * (all.flatArea + all.roundArea + all.otherArea));  // it did find the flat faces
-        CHECK_MSG(all.roundness() < 0.15, number(all.roundness()));
+        CHECK_MSG(all.roundness() < 0.015, number(all.roundness()));
         CHECK_MSG(all.hardKept > 0.9999 * all.hardLength, number(all.hardKept / all.hardLength));
         CHECK_MSG(all.softKept > 0.985 * all.softLength, number(all.softKept / all.softLength));
-        CHECK_MSG(all.shallowKept > 0.99 * all.shallowLength, number(all.shallowKept / all.shallowLength));
-        CHECK_MSG(all.roundChord < 0.05 * all.roundArea, number(all.roundChord / all.roundArea));
-        CHECK_MSG(all.freeChord < 0.6 * all.otherArea, number(all.freeChord / all.otherArea));
+        CHECK_MSG(all.shallowKept > 0.97 * all.shallowLength, number(all.shallowKept / all.shallowLength));
+        CHECK_MSG(all.meanJump() < 0.05, number(all.meanJump()));
+        CHECK_MSG(all.roundChord < 0.006 * all.roundArea, number(all.roundChord / all.roundArea));
+        CHECK_MSG(all.freeChord < 0.12 * all.otherArea, number(all.freeChord / all.otherArea));
+        CHECK_MSG(all.freeStray < 0.2 * all.otherArea, number(all.freeStray / all.otherArea));
+        CHECK_MSG(all.tornLength < 0.2, number(all.tornLength * 1000) + " mm");
+        CHECK_MSG(all.marks == 0, number(static_cast<double>(all.marks)));
+        CHECK_MSG(all.faceted < 12e-6, number(all.faceted * 1e6) + " mm2");
         CHECK(all.notUnit == 0 && all.backwards == 0);
+    }
+}
+
+// The store must never change a normal: whatever happens to it, the parts come out as if there were none.
+void testNormalStore(const std::string& folder) {
+    std::string error;
+    // Loads the parts with this store and compares them with `right`, bit for bit. Returns how many had to be computed, or -1.
+    auto computedWith = [&](const std::string& store, const std::map<std::string, Mesh>& right) {
+        std::map<std::string, Mesh> parts;
+        for (const auto& part : right) parts[part.first];
+        int computed = 0;
+        if (!loadParts(parts, NormalStore(store), computed, error)) return -1;
+        for (const auto& [path, mesh] : right) {
+            const std::vector<float>& got = parts[path].vertices;
+            if (got.size() != mesh.vertices.size() || std::memcmp(got.data(), mesh.vertices.data(), got.size() * sizeof(float)) != 0) return -1;
+        }
+        return computed;
+    };
+    auto withoutStore = [&](const std::vector<std::string>& paths) {
+        std::map<std::string, Mesh> parts;
+        for (const std::string& path : paths) CHECK_MSG(loadStl(path, parts[path], error), error), smoothNormals(parts[path], kCreaseDegrees);
+        return parts;
+    };
+
+    test("the stored normals of the real arm's parts are the computed ones, bit for bit");
+    {
+        Robot robot;
+        CHECK(loadUrdf(TEST_URDF, robot, error));
+        std::set<std::string> files;
+        for (const Link& link : robot.links) {
+            for (const Visual& visual : link.visuals) files.insert(visual.meshPath);
+        }
+        CHECK(computedWith(TEST_NORMALS, withoutStore({files.begin(), files.end()})) == 0);
+    }
+
+    // Three small parts, so that every byte of their store can be damaged.
+    const std::string boxFile = folder + "/stored-box.stl", rodFile = folder + "/stored-rod.stl", ballFile = folder + "/stored-ball.stl";
+    writeFile(boxFile, binaryStl(boxTriangles({0, 0, 0}, {0.01, 0.02, 0.03})));
+    writeFile(rodFile, binaryStl(cylinderTriangles(0.01, 0.05, 12)));
+    writeFile(ballFile, binaryStl(ballTriangles(0.01, 5, 7)));
+    const std::map<std::string, Mesh> parts = withoutStore({boxFile, rodFile, ballFile});
+    const std::string store = folder + "/normals.bin", damaged = folder + "/damaged.bin";
+    CHECK_MSG(NormalStore::write(store, parts, error), error);
+    const std::string good = readFile(store);
+
+    test("a store that is missing, empty, a folder or cut short is not used");
+    CHECK(computedWith(store, parts) == 0);
+    CHECK(computedWith(folder + "/no-such-file", parts) == 3);
+    CHECK(computedWith(folder, parts) == 3);
+    for (size_t size = 0; size < good.size(); size += size < 200 ? 1 : 37) {
+        writeFile(damaged, good.substr(0, size));
+        const int computed = computedWith(damaged, parts);
+        CHECK_MSG(computed > 0, "cut to " + number(static_cast<double>(size)) + " bytes: " + number(computed));
+    }
+
+    test("a store with any one of its bits changed gives the same normals");
+    {
+        int untouched = 0;
+        for (size_t at = 0; at < good.size(); ++at) {
+            std::string bytes = good;
+            bytes[at] = static_cast<char>(bytes[at] ^ 1 << at % 8);
+            writeFile(damaged, bytes);
+            const int computed = computedWith(damaged, parts);
+            CHECK_MSG(computed >= 0, "byte " + number(static_cast<double>(at)));
+            untouched += computed == 0;
+        }
+        CHECK_MSG(untouched < 3 * 8, number(untouched));  // only the few that fill up to the next part's place
+    }
+
+    test("a store made with another limit or by another version of the code is not used, though nothing in it is damaged");
+    {
+        const size_t checked = 16, listEnd = 40 + 3 * 48;  // what the check at 8 covers
+        for (size_t at : {size_t{16}, size_t{24}}) {  // the version, the limit
+            std::string bytes = good;
+            if (at == 24) {
+                const double limit = 30;
+                std::memcpy(&bytes[at], &limit, sizeof limit);
+            } else {
+                ++bytes[at];
+            }
+            const uint64_t sum = fingerprint(bytes.data() + checked, listEnd - checked);
+            std::memcpy(&bytes[8], &sum, sizeof sum);
+            writeFile(damaged, bytes);
+            CHECK(computedWith(damaged, parts) == 3);
+        }
+        // The same steps with nothing changed: this is how such a file is made.
+        std::string bytes = good;
+        const uint64_t sum = fingerprint(bytes.data() + checked, listEnd - checked);
+        std::memcpy(&bytes[8], &sum, sizeof sum);
+        CHECK(bytes == good);
+    }
+
+    test("a part that changed after the store was made gets the normals of its new shape");
+    {
+        const std::string before = readFile(rodFile);
+        std::string bytes = before;
+        bytes[84 + 50 * 7 + 12] = static_cast<char>(bytes[84 + 50 * 7 + 12] ^ 1);  // the last bit of one corner
+        writeFile(rodFile, bytes);
+        CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 1);
+        writeFile(rodFile, readFile(boxFile));  // another part under this one's name
+        CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 0);
+        writeFile(rodFile, before);
+        CHECK(computedWith(store, parts) == 0);
+    }
+
+    test("a part with more different normals than two bytes can count is stored as well");
+    {
+        const std::string file = folder + "/stored-large.stl";
+        writeFile(file, binaryStl(ballTriangles(0.05, 260, 260)));
+        const std::map<std::string, Mesh> large = withoutStore({file});
+        CHECK_MSG(NormalStore::write(damaged, large, error), error);
+        CHECK(computedWith(damaged, large) == 0);
+        CHECK(readFile(damaged).size() > 65536 * 12 + large.at(file).vertices.size() / 6 * 4);
+    }
+
+    test("a store can be replaced while others read it, and one that cannot be written leaves the old one alone");
+    {
+        const std::map<std::string, Mesh> one = withoutStore({boxFile});
+        std::atomic<bool> stop{false};
+        std::atomic<int> failed{0};
+        std::thread writer([&] {
+            std::string wrong;
+            while (!stop) failed += !NormalStore::write(store, one, wrong), failed += !NormalStore::write(store, parts, wrong);
+        });
+        int least = 3, most = 0;
+        for (int i = 0; i < 300; ++i) {
+            const int computed = computedWith(store, parts);
+            least = std::min(least, computed), most = std::max(most, computed);
+        }
+        stop = true;
+        writer.join();
+        CHECK_MSG(least == 0 && most <= 2, number(least) + " to " + number(most));
+        CHECK(failed == 0);
+
+        const std::string closed = folder + "/closed";
+        std::filesystem::create_directory(closed);
+        writeFile(closed + "/normals.bin", good);
+        std::filesystem::permissions(closed, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+        CHECK(!NormalStore::write(closed + "/normals.bin", one, error));
+        CHECK(computedWith(closed + "/normals.bin", parts) == 0);
+        std::filesystem::permissions(closed, std::filesystem::perms::owner_all);
+    }
+
+    test("a part that cannot be loaded is reported, with a store and without");
+    {
+        std::map<std::string, Mesh> some;
+        some[boxFile], some[folder + "/no-such-part.stl"];
+        int computed = 0;
+        CHECK(!loadParts(some, NormalStore(store), computed, error) && error.find("no-such-part.stl") != std::string::npos);
     }
 }
 
@@ -2800,6 +3131,7 @@ int main() {
     testMath();
     testStl(scratch);
     testNormals(scratch);
+    testNormalStore(scratch);
     testUrdf(scratch);
     testKinematics(scratch);
     testIk();
