@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "../ui.h"
+#include "options.h"
+#include "view_camera.h"
 
 struct GLFWwindow;
 
@@ -27,8 +29,36 @@ struct InputQueue {
     double scrollGestureBeganAt = -1;
 };
 
+struct ScriptedPointer {
+    std::optional<Point> dragAt;
+    std::optional<Point> clickAt;
+    std::optional<Point> wheelAt;
+};
+
+struct Pointer {
+    double x = 0;
+    double y = 0;
+    bool down = false;
+    bool pressedNow = false;
+    bool clickedMenu = false;
+    bool scriptedClickOnMenu = false;
+    bool scriptedDrag = false;
+};
+
+struct PointerHistory {
+    bool wasDown = false;
+    bool pressBeganOnMenu = false;
+    bool turningCamera = false;
+    double lastX = 0;
+    double lastY = 0;
+};
+
 void queueKeysAndWheel(GLFWwindow* window, InputQueue& input);
 
 std::vector<KeyPress> textKeysFor(const std::string& testText);
 std::optional<Shortcut> shortcutForTestCharacter(char character);
 std::optional<Shortcut> shortcutForTestName(const std::string& name);
+
+Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const Ui& ui, PointerHistory& history);
+void turnCameraWithMouse(GLFWwindow* window, Pointer& pointer, bool targetGrabbed, PointerHistory& history,
+                         ViewCamera& camera);

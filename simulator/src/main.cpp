@@ -22,13 +22,13 @@
 #include "app/arm_collision.h"
 #include "app/arm_model.h"
 #include "app/command_checks.h"
+#include "app/gripper_target.h"
 #include "app/options.h"
 #include "app/scene_items.h"
 #include "app/trace_to_file.h"
 #include "app/user_input.h"
 #include "app/view_camera.h"
 #include "app/window.h"
-#include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
 #include "math3d.h"
@@ -239,8 +239,7 @@ int main(int argc, char** argv) {
     };
     bool othersReady = false;
 
-    double mouseX = 0, mouseY = 0;
-    bool dragging = false;
+    PointerHistory pointerHistory;
 
     // The menu is a rail of icons down the right edge, and beside it the page of the one that is picked, which can be hidden.
     const double kRailWidth = 68, kPageWidth = 272;
@@ -253,7 +252,6 @@ int main(int argc, char** argv) {
         const int w = windowSize(window).width;
         return menuShown ? std::max(w - kRailWidth - (menuOpen ? kPageWidth : 0), 1.0) : w;
     };
-    bool wasHeld = false, menuHolds = false;
     enum class Source {
         None,
         Live,
@@ -308,11 +306,10 @@ int main(int argc, char** argv) {
     };
 
     const char* const kJointLabels[6] = {"Shoulder pan", "Shoulder lift", "Elbow", "Wrist flex", "Wrist roll", "Gripper"};
-    bool haveRanges = false;
+    Sliders sliders;
     bool askedToFinish = false;
     bool quitWhenAtRest = false;
     bool backAtRest = false;
-    double sliderLow[6] = {}, sliderHigh[6] = {}, sliderGoal[6] = {};
     std::string armStatus, armProblem, armVoltage;
     auto motorsOn = [&]() { return source == Source::Edit || source == Source::ArmPlayback; };
     // Whether something is going on that has to be finished, or answered, before anything else can be started.
@@ -325,8 +322,8 @@ int main(int argc, char** argv) {
     };
     auto sendGoal = [&]() {
         char line[160];
-        std::snprintf(line, sizeof line, "%.5f %.5f %.5f %.5f %.5f %.5f\n", sliderGoal[0], sliderGoal[1], sliderGoal[2],
-                      sliderGoal[3], sliderGoal[4], sliderGoal[5]);
+        std::snprintf(line, sizeof line, "%.5f %.5f %.5f %.5f %.5f %.5f\n", sliders.goal[0], sliders.goal[1], sliders.goal[2],
+                      sliders.goal[3], sliders.goal[4], sliders.goal[5]);
         streamer.send(line);
     };
 
@@ -349,35 +346,15 @@ int main(int argc, char** argv) {
         if (finishing) return;
         finishing = true;
         finishAskedAt = glfwGetTime();
-        if (haveRanges) wayBack = wayHome(led, asPose(restPose), ledDepth);
+        if (sliders.ready) wayBack = wayHome(led, asPose(restPose), ledDepth);
     };
 
-    Vec3 ikTarget;
-    Vec3 ikGrabOffset;
-    bool ikGrabbed = false;
-    bool ikHover = false;
-    bool ikShown = false;
-    double ikMiss = 0;
-    auto goalAsModel = [&]() { return asModel(sliderGoal); };
-    auto ikChain = [&]() {
-        std::vector<IkJoint> chain;
-        for (int k = 0; k < kIkJointCount; ++k) {
-            const double a = arm.jointMaps[k].offset + arm.jointMaps[k].scale * sliderLow[k], b = arm.jointMaps[k].offset + arm.jointMaps[k].scale * sliderHigh[k];
-            chain.push_back({arm.jointMaps[k].joint, std::min(a, b), std::max(a, b)});
-        }
-        return chain;
-    };
-    auto adoptGoal = [&](const std::vector<double>& values) {
-        for (int k = 0; k < kIkJointCount; ++k) {
-            const double wanted = streamedValueFor(arm, k, values);
-            sliderGoal[k] = std::min(std::max(wanted, sliderLow[k]), sliderHigh[k]);
-        }
-    };
+    GripperTarget target;
 
     auto start = [&](Source kind, const std::string& name, const std::vector<std::string>& command) {
         notice.clear();
         noticeIsError = false;
-        haveRanges = askedToFinish = backAtRest = false;
+        sliders.ready = askedToFinish = backAtRest = false;
         armStatus = "Connecting to the arm...";
         armProblem.clear();
         armVoltage.clear();
@@ -517,10 +494,7 @@ int main(int argc, char** argv) {
     const char* const kSourceNames[] = {"None", "Live", "Recording", "Record", "Compose", "Pose", "Edit", "ArmPlayback"};
     std::string waitingFor;  // a line of the state, and until when
     double waitUntil = 0, waitCheckedAt = 0;
-    auto targetOnScreen = [&]() -> std::optional<ScreenPoint> {
-        if (!ikShown) return std::nullopt;
-        return camera.project(ikTarget, {viewAcross(), static_cast<double>(windowSize(window).height)});
-    };
+    auto ballOnScreen = [&]() { return targetOnScreen(target, camera, {viewAcross(), static_cast<double>(windowSize(window).height)}); };
     auto describe = [&](std::ostream& out) {
         out.precision(9);
         auto six = [&](const char* name, const double* values) {
@@ -552,15 +526,15 @@ int main(int argc, char** argv) {
         out << "play_speed=" << playSpeed << "\nplay_loop=" << playLoop << "\n";
         out << "countdown_left=" << (countdownUntil > 0 ? countdownUntil - now : 0.0) << "\n";
         out << "rec_live=" << recLive << "\nrec_seconds=" << (recLive ? now - recordStartedAt : 0.0) << "\nfinishing=" << finishing << "\n";
-        out << "have_ranges=" << haveRanges << "\n";
-        six("slider_goal", sliderGoal);
-        six("slider_low", sliderLow);
-        six("slider_high", sliderHigh);
+        out << "have_ranges=" << sliders.ready << "\n";
+        six("slider_goal", sliders.goal.data());
+        six("slider_low", sliders.low.data());
+        six("slider_high", sliders.high.data());
         six("led_pose", led.pose.data());
         six("rest_pose", restPose);
-        out << "ik_shown=" << ikShown << "\nik_grabbed=" << ikGrabbed << "\nik_miss=" << ikMiss << "\n";
-        out << "ik_target=" << ikTarget.x << " " << ikTarget.y << " " << ikTarget.z << "\n";
-        const std::optional<ScreenPoint> ball = targetOnScreen();
+        out << "ik_shown=" << target.shown << "\nik_grabbed=" << target.grabbed << "\nik_miss=" << target.missDistance << "\n";
+        out << "ik_target=" << target.position.x << " " << target.position.y << " " << target.position.z << "\n";
+        const std::optional<ScreenPoint> ball = ballOnScreen();
         const Point ballAt = ball ? Point{ball->x, ball->y} : Point{-1, -1};
         out << "ik_ball_at=" << ballAt.x << " " << ballAt.y << "\n";
         const std::vector<Mat4> placed = forwardKinematics(arm.robot, armOnScreen.jointValues);
@@ -725,7 +699,7 @@ int main(int argc, char** argv) {
                 if (verb == "drag") {
                     understood = static_cast<bool>(numbers >> a >> b >> c >> d);
                 } else {
-                    const std::optional<ScreenPoint> ball = targetOnScreen();
+                    const std::optional<ScreenPoint> ball = ballOnScreen();
                     understood = static_cast<bool>(numbers >> c >> d) && ball;
                     if (ball) {
                         a = ball->x;
@@ -773,9 +747,7 @@ int main(int argc, char** argv) {
             keyEscape = keyEscape || key == GLFW_KEY_ESCAPE;
         }
 
-        double x = 0, y = 0;
-        glfwGetCursorPos(window, &x, &y);
-        bool held = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS, pretendDrag = false;
+        ScriptedPointer scripted;
         int windowWidth = 1, windowHeight = 1;
         glfwGetWindowSize(window, &windowWidth, &windowHeight);
         const double afterClicks = 1.0 + 1.5 * options.testInput.clicks.size();
@@ -784,73 +756,40 @@ int main(int argc, char** argv) {
             if (since >= 0 && since < 1.3) {
                 const PointerDrag& drag = options.testInput.drags[k];
                 const double along = std::min(since / 1.2, 1.0);
-                x = drag.from.x + (drag.to.x - drag.from.x) * along;
-                y = drag.from.y + (drag.to.y - drag.from.y) * along;
-                held = pretendDrag = true;
+                scripted.dragAt = Point{drag.from.x + (drag.to.x - drag.from.x) * along, drag.from.y + (drag.to.y - drag.from.y) * along};
             }
         }
         if (frameStart - scriptDrag.startedAt < 1.3) {
             const double along = std::min((frameStart - scriptDrag.startedAt) / 1.2, 1.0);
-            x = scriptDrag.from[0] + (scriptDrag.to[0] - scriptDrag.from[0]) * along;
-            y = scriptDrag.from[1] + (scriptDrag.to[1] - scriptDrag.from[1]) * along;
-            held = pretendDrag = true;
+            scripted.dragAt = Point{scriptDrag.from[0] + (scriptDrag.to[0] - scriptDrag.from[0]) * along,
+                                    scriptDrag.from[1] + (scriptDrag.to[1] - scriptDrag.from[1]) * along};
         }
-        const bool pressedNow = held && !wasHeld;
-        auto onMenu = [&](double px, double py) { return menuShown && ui.over(px, py); };
-        bool clicked = false;
-        if (held && !wasHeld && onMenu(x, y)) clicked = menuHolds = true;
-        if (!held) menuHolds = false;
-        wasHeld = held;
         static size_t clicksDone = 0;
-        bool pretendHeld = false;
         if (clicksDone < options.testInput.clicks.size() && frameStart - started >= 1.0 + 1.5 * clicksDone) {
-            x = options.testInput.clicks[clicksDone].x;
-            y = options.testInput.clicks[clicksDone].y;
-            clicked = pretendHeld = onMenu(x, y);
+            scripted.clickAt = options.testInput.clicks[clicksDone];
             ++clicksDone;
         }
         if (scriptClick) {
-            x = scriptClickAt[0], y = scriptClickAt[1];
-            clicked = pretendHeld = onMenu(x, y);
+            scripted.clickAt = Point{scriptClickAt[0], scriptClickAt[1]};
             scriptClick = false;
         }
         if (scriptWheel) {
-            x = scriptWheelAt[0], y = scriptWheelAt[1];
+            scripted.wheelAt = Point{scriptWheelAt[0], scriptWheelAt[1]};
             input.addScroll(scriptNotches, glfwGetTime());
             if (frameStart >= scriptWheelsUntil) scriptWheel = false;
         }
+        Pointer pointer = readPointer(window, scripted, ui, pointerHistory);
+        const bool pointerOnMenu = ui.over(pointer.x, pointer.y);
         double wheel = std::exchange(input.scrollNotches, 0);  // what nobody has a use for in this frame is not kept for the next
-
-        camera.followGlide(frameStart, wheel != 0 && !onMenu(x, y), input.scrollGestureBeganAt);
+        camera.followGlide(frameStart, wheel != 0 && !pointerOnMenu, input.scrollGestureBeganAt);
 
         const double viewPoints = viewAcross();
         const ViewSize view{viewPoints, static_cast<double>(windowHeight)};
-        const bool ikOn = arm.tipLink >= 0 && haveRanges && !finishing && !askedToFinish &&
+        const bool ikOn = arm.tipLink >= 0 && sliders.ready && !finishing && !askedToFinish &&
                           (source == Source::Pose || source == Source::Compose || source == Source::Edit);
-        const bool ikLetGo = ikGrabbed && (!held || !ikOn);
-        if (ikLetGo) ikGrabbed = false;
-        ikHover = false;
-        if (ikOn && ikShown && !onMenu(x, y) && !dragging) {
-            if (const std::optional<ScreenPoint> ball = camera.project(ikTarget, view)) {
-                const double radius = kTargetMarkerRadius / (ball->depth * std::tan(camera.verticalFov / 2)) * view.height / 2;
-                const double grabWithin = std::max(14.0, 1.6 * radius);
-                ikHover = (x - ball->x) * (x - ball->x) + (y - ball->y) * (y - ball->y) <= grabWithin * grabWithin;
-                if (ikHover && pressedNow) {
-                    ikGrabbed = true;
-                    const Vec3 forward = camera.axes().forward, ray = camera.rayThrough(x, y, view);
-                    ikGrabOffset = ikTarget - (camera.pose.eye + ray * (dot(ikTarget - camera.pose.eye, forward) / dot(ray, forward)));
-                }
-            }
-        }
-        const bool turning = held && !menuHolds && !ikGrabbed;
-        if (turning || ikGrabbed) camera.stopGlide();
-        if (turning != dragging) {
-            glfwSetInputMode(window, GLFW_CURSOR, turning ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
-            if (!pretendDrag) glfwGetCursorPos(window, &x, &y);  // it may have been put elsewhere
-        } else if (turning) {
-            camera.turn(x - mouseX, y - mouseY);
-        }
-        dragging = turning, mouseX = x, mouseY = y;
+        const TargetGrab grab =
+            updateTargetGrab(target, ikOn, pointer, pointerOnMenu, pointerHistory.turningCamera, camera, view);
+        turnCameraWithMouse(window, pointer, target.grabbed, pointerHistory, camera);
 
         auto down = [&](int letter, int arrow) {
             return glfwGetKey(window, letter) == GLFW_PRESS || glfwGetKey(window, arrow) == GLFW_PRESS ||
@@ -863,7 +802,6 @@ int main(int argc, char** argv) {
         moveKeys.left = down(GLFW_KEY_A, GLFW_KEY_LEFT);
         camera.moveWithKeys(moveKeys, input.textFieldFocused, frameStart);
         const CameraAxes axes = camera.axes();
-        const Vec3 facing = axes.forward;
         const Scene scene{camera.pose.eye, camera.pose.eye + axes.forward, camera.verticalFov, tableGrid};
         int width = 0, height = 0;
         glfwGetFramebufferSize(window, &width, &height);
@@ -885,42 +823,21 @@ int main(int argc, char** argv) {
             ++fresh;
         }
 
-        ikShown = false;
-        if (ikOn) {
-            const std::vector<IkJoint> chain = ikChain();
-            const IkDepth ikDepth = [&](const std::vector<double>& values) { return collision.depthWithMargin(values); };
-            std::vector<double> goal = goalAsModel();
-            auto tipOf = [&](const std::vector<double>& values) {
-                return tipPosition(arm, forwardKinematics(arm.robot, values));
-            };
-            if (ikGrabbed) {
-                const Vec3 ray = camera.rayThrough(x, y, view);
-                const Vec3 held3d = ikTarget - ikGrabOffset;
-                ikTarget = camera.pose.eye + ray * (dot(held3d - camera.pose.eye, facing) / dot(ray, facing)) + ikGrabOffset;
-                ikTarget = ikTarget + facing * (wheel * 0.01);
-                wheel = 0;
-                ikTarget.z = std::max(ikTarget.z, collision.surfaceHeightAt(ikTarget.x, ikTarget.y) + 0.005);
-                ikMiss = solveIk(arm.robot, goal, chain, arm.tipLink, ikTarget, 20, ikDepth);
-                double before[6];
-                std::copy(sliderGoal, sliderGoal + 6, before);
-                adoptGoal(goal);
-                if (source == Source::Edit && !std::equal(before, before + 6, sliderGoal)) sendGoal();
-            } else {
-                if (ikLetGo && ikMiss > 0.003 && source != Source::Edit) {
-                    if (solveIkAnywhere(arm.robot, goal, chain, arm.tipLink, ikTarget, 16, ikDepth) < 0.003 && ikDepth(goal) <= 0) adoptGoal(goal);
-                    goal = goalAsModel();
-                }
-                ikTarget = tipOf(goal);
-                ikMiss = 0;
-            }
-            ikShown = true;
+        if (ikOn && target.grabbed) {
+            dragTargetWithMouse(target, pointer, camera, view, collision, wheel);
+            const bool goalMoved = pullArmToTarget(target, arm, collision, sliders);
+            if (goalMoved && source == Source::Edit) sendGoal();
+        } else if (ikOn) {
+            const bool searchOtherPoses = grab.releasedNow && source != Source::Edit;
+            settleTargetOnTip(target, searchOtherPoses, arm, collision, sliders);
         }
+        target.shown = ikOn;
 
         const double sinceLed = std::min(std::max(frameStart - ledAt, 0.0), 1.0 / 30);
         ledAt = frameStart;
-        if (haveRanges && !quitSent && (source == Source::Pose || source == Source::Compose)) {
-            if (!wayBack.empty()) std::copy(wayBack.front().begin(), wayBack.front().end(), sliderGoal);
-            const ArmStep step = stepToward(led, asPose(sliderGoal), sinceLed, ledDepth);
+        if (sliders.ready && !quitSent && (source == Source::Pose || source == Source::Compose)) {
+            if (!wayBack.empty()) sliders.goal = wayBack.front();
+            const ArmStep step = stepToward(led, sliders.goal, sinceLed, ledDepth);
             if (step.moved) {
                 char line[160];
                 std::snprintf(line, sizeof line, "%.5f %.5f %.5f %.5f %.5f %.5f\n", led.pose[0], led.pose[1], led.pose[2], led.pose[3],
@@ -939,8 +856,8 @@ int main(int argc, char** argv) {
                 toastUntil = frameStart + 1.2;
             }
             const bool stuck = stuckSince >= 0 && frameStart - stuckSince > 0.4;
-            if (stuck && !finishing && !ikGrabbed) {
-                std::copy(led.pose.begin(), led.pose.end(), sliderGoal);
+            if (stuck && !finishing && !target.grabbed) {
+                sliders.goal = led.pose;
                 stuckSince = -1;
             }
             if (finishing) {
@@ -958,11 +875,8 @@ int main(int argc, char** argv) {
         }
 
         const std::vector<Mat4> world = forwardKinematics(arm.robot, armOnScreen.jointValues);
-        if (ikShown) {
-            sceneItems.targetMarker.material.color = ikMiss > 0.003 ? Vec3{0.86, 0.16, 0.12} : ikGrabbed || ikHover ? Vec3{1.0, 0.66, 0.22} : Vec3{0.96, 0.45, 0.10};
-            sceneItems.targetMarker.model = translation(ikTarget);
-        }
-        listDrawItems(sceneItems, ikShown, world, items);
+        updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
+        listDrawItems(sceneItems, target.shown, world, items);
         const int viewWidth = std::max(static_cast<int>(std::lround(viewPoints * width / windowWidth)), 1);
         if (!options.traced.empty()) {
             const bool traced = traceToFile(options, scene, items, renderer.meshes(), viewWidth, height);
@@ -1023,15 +937,15 @@ int main(int argc, char** argv) {
                 std::string first;
                 in >> first;
                 if (first == "RANGES") {
-                    for (int k = 0; k < 6; ++k) in >> sliderLow[k] >> sliderHigh[k];
+                    for (int k = 0; k < 6; ++k) in >> sliders.low[k] >> sliders.high[k];
                     return;
                 }
                 if (first == "POSE") {
-                    for (int k = 0; k < 6; ++k) in >> sliderGoal[k];
-                    haveRanges = true;
-                    led = {asPose(sliderGoal), {}};
-                    std::copy(sliderGoal, sliderGoal + 6, restPose);
-                    collision.forgiveContactsAt(forwardKinematics(arm.robot, asModel(sliderGoal)));
+                    for (int k = 0; k < 6; ++k) in >> sliders.goal[k];
+                    sliders.ready = true;
+                    led = {sliders.goal, {}};
+                    std::copy(sliders.goal.begin(), sliders.goal.end(), restPose);
+                    collision.forgiveContactsAt(forwardKinematics(arm.robot, asModel(sliders.goal.data())));
                     return;
                 }
                 if (first == "SUPPLY") {
@@ -1142,7 +1056,7 @@ int main(int argc, char** argv) {
                 }
             }
             if (!recLive && countdownUntil == 0 &&
-                ((source == Source::Record && receiver.received > samplesAtGo) || (source == Source::Compose && haveRanges))) {
+                ((source == Source::Record && receiver.received > samplesAtGo) || (source == Source::Compose && sliders.ready))) {
                 recLive = true;
                 recordStartedAt = frameStart;
             }
@@ -1187,8 +1101,9 @@ int main(int argc, char** argv) {
             input.textKeys.clear();
             input.enterPressed = false;
             input.escapePressed = false;
-            ui.begin(width, height, static_cast<double>(width) / windowWidth, dragging ? -1 : x, dragging ? -1 : y, clicked,
-                     menuHolds || pretendHeld);
+            ui.begin(width, height, static_cast<double>(width) / windowWidth, pointerHistory.turningCamera ? -1 : pointer.x,
+                     pointerHistory.turningCamera ? -1 : pointer.y, pointer.clickedMenu,
+                     pointerHistory.pressBeganOnMenu || pointer.scriptedClickOnMenu);
             // What is going on, in words: at the top of every page, and over the view when the menu is hidden.
             const char* const kMotorWarning = "This switches the real arm's motors on, and the arm goes stiff. If it is not"
                                               " folded at rest it folds itself there first. Keep your hands clear.";
@@ -1289,15 +1204,15 @@ int main(int argc, char** argv) {
                 heading("Servos");
                 bool moved = false;
                 for (int k = 0; k < 6; ++k) {
-                    double fraction = (sliderGoal[k] - sliderLow[k]) / (sliderHigh[k] - sliderLow[k]);
+                    double fraction = (sliders.goal[k] - sliders.low[k]) / (sliders.high[k] - sliders.low[k]);
                     char value[32];
                     if (k == 5) {
-                        std::snprintf(value, sizeof value, "%.0f%%", sliderGoal[k] * 100);
+                        std::snprintf(value, sizeof value, "%.0f%%", sliders.goal[k] * 100);
                     } else {
-                        std::snprintf(value, sizeof value, "%+.0f deg", sliderGoal[k] / kDegrees);
+                        std::snprintf(value, sizeof value, "%+.0f deg", sliders.goal[k] / kDegrees);
                     }
                     if (ui.slider(k, left, at, inner, kJointLabels[k], value, fraction)) {
-                        sliderGoal[k] = sliderLow[k] + fraction * (sliderHigh[k] - sliderLow[k]);
+                        sliders.goal[k] = sliders.low[k] + fraction * (sliders.high[k] - sliders.low[k]);
                         moved = true;
                     }
                     at += 27;
@@ -1306,15 +1221,15 @@ int main(int argc, char** argv) {
                 at += 8;
             };
             auto drawTarget = [&]() {
-                if (!ikShown) return;
+                if (!target.shown) return;
                 heading("Gripper target");
                 char place[64], reach[48] = "on target";
-                std::snprintf(place, sizeof place, "x %.1f  y %.1f  z %.1f cm", ikTarget.x * 100, ikTarget.y * 100, ikTarget.z * 100);
-                if (ikMiss > 0.003) std::snprintf(reach, sizeof reach, "%.1f cm out of reach", ikMiss * 100);
+                std::snprintf(place, sizeof place, "x %.1f  y %.1f  z %.1f cm", target.position.x * 100, target.position.y * 100, target.position.z * 100);
+                if (target.missDistance > 0.003) std::snprintf(reach, sizeof reach, "%.1f cm out of reach", target.missDistance * 100);
                 ui.textIn(left, at, 20, "Position", 12, theme::label);
                 ui.textIn(left + 72, at, 20, place, 12, theme::strong);
                 ui.textIn(left, at + 22, 20, "Reach", 12, theme::label);
-                ui.textIn(left + 72, at + 22, 20, reach, 12, ikMiss > 0.003 ? theme::warning : theme::strong);
+                ui.textIn(left + 72, at + 22, 20, reach, 12, target.missDistance > 0.003 ? theme::warning : theme::strong);
                 at += 48;
                 at += ui.paragraph(left, at, inner,
                                    "Drag the orange ball at the gripper in the 3D view: the arm works out its own joint"
@@ -1445,7 +1360,7 @@ int main(int argc, char** argv) {
                     if (askedToFinish) return;
                     if (source == Source::ArmPlayback) {
                         if (wide("Stop: back to rest", true)) askToFinish();
-                    } else if (haveRanges) {
+                    } else if (sliders.ready) {
                         if (!answersOnly) drawSliders(), drawTarget();
                         if (wide("Done", true)) askToFinish();
                     }
@@ -1474,7 +1389,7 @@ int main(int argc, char** argv) {
                 } else if (source == Source::Compose || source == Source::Pose) {
                     if (finishing) return;
                     if (!answersOnly) {
-                        if (haveRanges) drawSliders();
+                        if (sliders.ready) drawSliders();
                         drawTarget();
                     }
                     const bool compose = source == Source::Compose;
@@ -1680,11 +1595,11 @@ int main(int argc, char** argv) {
                 if (dot && std::fmod(frameStart, 1.0) < 0.6) ui.rect(chipX + 11, 10 + 9, 10, 10, ink, 5);
                 ui.text(chipX + (dot ? 32 : 12), 10 + (28 - 13 * 1.36) / 2, words, 13, ink);
             }
-            if (ikShown) {
+            if (target.shown) {
                 const Vec3 tip = tipPosition(arm, world);
-                const std::optional<ScreenPoint> from = camera.project(tip, view), to = camera.project(ikTarget, view);
-                if (length(ikTarget - tip) > 0.004 && from && to) {
-                    ui.line(from->x, from->y, to->x, to->y, 1.5, ikMiss > 0.003 ? Color{1.0f, 0.74f, 0.30f, 1} : Color{1, 1, 1, 0.7f});
+                const std::optional<ScreenPoint> from = camera.project(tip, view), to = camera.project(target.position, view);
+                if (length(target.position - tip) > 0.004 && from && to) {
+                    ui.line(from->x, from->y, to->x, to->y, 1.5, target.missDistance > 0.003 ? Color{1.0f, 0.74f, 0.30f, 1} : Color{1, 1, 1, 0.7f});
                 }
             }
             if (playTotal > 0 && (source == Source::Recording || source == Source::ArmPlayback)) {
@@ -1711,7 +1626,7 @@ int main(int argc, char** argv) {
                 Axis arrows[3] = {{{1, 0, 0}, {0.90f, 0.27f, 0.24f, 1}, "X"},
                                 {{0, 1, 0}, {0.50f, 0.76f, 0.16f, 1}, "Y"},
                                 {{0, 0, 1}, {0.26f, 0.56f, 0.93f, 1}, "Z"}};
-                std::sort(arrows, arrows + 3, [&](const Axis& a, const Axis& b) { return dot(a.direction, facing) > dot(b.direction, facing); });
+                std::sort(arrows, arrows + 3, [&](const Axis& a, const Axis& b) { return dot(a.direction, axes.forward) > dot(b.direction, axes.forward); });
                 const double originX = 54, originY = windowHeight - 54, reach = 36;
                 for (const Axis& axis : arrows) {
                     const double dx = dot(axis.direction, sideways) * reach, dy = -dot(axis.direction, above) * reach;

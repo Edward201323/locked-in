@@ -148,3 +148,49 @@ std::optional<Shortcut> shortcutForTestName(const std::string& name) {
     }
     return std::nullopt;
 }
+
+Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const Ui& ui, PointerHistory& history) {
+    Pointer pointer;
+    glfwGetCursorPos(window, &pointer.x, &pointer.y);
+    pointer.down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    if (scripted.dragAt) {
+        pointer.x = scripted.dragAt->x;
+        pointer.y = scripted.dragAt->y;
+        pointer.down = true;
+        pointer.scriptedDrag = true;
+    }
+    pointer.pressedNow = pointer.down && !history.wasDown;
+    history.wasDown = pointer.down;
+    if (!pointer.down) history.pressBeganOnMenu = false;
+    if (pointer.pressedNow && ui.over(pointer.x, pointer.y)) {
+        pointer.clickedMenu = true;
+        history.pressBeganOnMenu = true;
+    }
+
+    if (scripted.clickAt) {
+        pointer.x = scripted.clickAt->x;
+        pointer.y = scripted.clickAt->y;
+        pointer.scriptedClickOnMenu = ui.over(pointer.x, pointer.y);
+        pointer.clickedMenu = pointer.scriptedClickOnMenu;
+    }
+    if (scripted.wheelAt) {
+        pointer.x = scripted.wheelAt->x;
+        pointer.y = scripted.wheelAt->y;
+    }
+    return pointer;
+}
+
+void turnCameraWithMouse(GLFWwindow* window, Pointer& pointer, bool targetGrabbed, PointerHistory& history,
+                         ViewCamera& camera) {
+    const bool turning = pointer.down && !history.pressBeganOnMenu && !targetGrabbed;
+    if (turning || targetGrabbed) camera.stopGlide();
+    if (turning != history.turningCamera) {
+        glfwSetInputMode(window, GLFW_CURSOR, turning ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+        if (!pointer.scriptedDrag) glfwGetCursorPos(window, &pointer.x, &pointer.y);
+    } else if (turning) {
+        camera.turn(pointer.x - history.lastX, pointer.y - history.lastY);
+    }
+    history.turningCamera = turning;
+    history.lastX = pointer.x;
+    history.lastY = pointer.y;
+}
