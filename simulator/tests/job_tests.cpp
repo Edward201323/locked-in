@@ -106,12 +106,15 @@ void testSlowly() {
         const auto at = [](int i) { return onTheWay(0.001 * i, 2880, 1800); };
         long last = job.ask(setup, at(0));
         CHECK(wait(job, print, kRefined));
-        // Farther apart than a sharp picture takes, and closer. The first two may still be as it was before.
-        for (const double apart : {0.16, 0.06}) {
-            int before = 0, drops = 0, seen = 0;
+        // Farther apart than a sharp picture takes, and closer. The first two may still be as it was before. Then as an arm that creeps gives
+        // them, or a slow hand: by chance, between 40 and 150 ms.
+        const std::vector<double> chance = {.075, .13, .125, .06, .095, .135, .115, .14, .13, .05, .135, .04, .115, .08, .125, .075, .07, .15, .115, .125, .125, .115, .1, .14};
+        const std::vector<double> another = {.135, .08, .095, .15, .14, .12, .04, .11, .075, .14, .045, .065, .055, .095, .115, .075, .1, .125, .055, .13, .075, .04, .07, .105};
+        for (const std::vector<double>& gaps : {std::vector<double>(14, 0.16), std::vector<double>(14, 0.06), chance, another}) {
+            int before = 0, drops = 0, seen = 0, i = 0;
             double due = seconds();
-            for (int i = 1; i <= 14; ++i) {
-                last = job.ask(setup, at(i));
+            for (const double apart : gaps) {
+                last = job.ask(setup, at(++i));
                 bool some = false;
                 for (due += apart; seconds() < due; pause(0.0005)) {
                     if (!job.take(print)) continue;
@@ -121,8 +124,9 @@ void testSlowly() {
                 }
                 seen += some && i > 2;
             }
-            CHECK_MSG(seen >= 10, "with " + number(apart) + " s between them only " + number(seen) + " of 12 were shown");
-            CHECK_MSG(drops <= 1, "with " + number(apart) + " s between them " + number(drops) + " were much smaller than the one before");
+            const std::string first = "with " + number(gaps[0]) + ", " + number(gaps[1]) + " s and so on between them ";
+            CHECK_MSG(seen >= static_cast<int>(gaps.size()) - 4, first + "only " + number(seen) + " of " + number(static_cast<int>(gaps.size()) - 2) + " were shown");
+            CHECK_MSG(drops <= 1, first + number(drops) + " were much smaller than the one before");
         }
         CHECK(wait(job, print, kRefined));
         CHECK(print.moment == last);
@@ -263,15 +267,16 @@ void testTrouble() {
     test("job: a view that stands still comes back by itself after trouble, also if the chip needs longer", [&] {
         Job job(settings);
         Job::Print print;
+        setenv("SO101_FAIL_METAL", "0+", 1);  // from the first piece, as with a preview on screen it would be no trouble
         const long moment = job.ask([&] { return world; }, standard());
-        CHECK(wait(job, print, kRefined));  // so that it is a refined one that gets lost
         breakDown(job);
         const double gaveUp = seconds();
-        while (job.take(print)) {}
         while (seconds() < gaveUp + 2.5) pause(0.01);
         CHECK(!job.take(print) && !job.trouble().empty());
         unsetenv("SO101_FAIL_METAL");
         CHECK(wait(job, print, kRefined));
+        const double after = seconds() - gaveUp;
+        CHECK_MSG(after > 5.5 && after < 7.5, "it came back after " + number(after) + " s, not after two and then four");
         CHECK(print.moment == moment && job.trouble().empty());
     });
     test("job: shapes that the chip did not take in are given to it again", [&] {
@@ -284,6 +289,61 @@ void testTrouble() {
         unsetenv("SO101_FAIL_METAL");
         CHECK(wait(job, print, kRefined));
         CHECK(print.moment == moment && job.trouble().empty());
+    });
+    test("job: if only the refined picture fails, the best there is stays without trouble, and it is tried again", [&] {
+        Job job(settings);
+        Job::Print print, best;
+        int troubles = 0, others = 0;
+        // Whatever comes until then has to be a preview of the moment, and none smaller than the one before.
+        const auto until = [&](double when, long moment) {
+            for (; seconds() < when; pause(0.001)) {
+                troubles += !job.trouble().empty();
+                if (!job.take(print)) continue;
+                others += !print.preview || print.moment != moment || print.width < best.width;
+                std::swap(best, print);
+            }
+        };
+        const auto comesBack = [&](double from, double to, long moment, double soonest, double latest, const char* what) {
+            until(from + to, moment);
+            unsetenv("SO101_FAIL_METAL");
+            const int before = troubles;
+            CHECK(wait(job, print, [&](const Job::Print& one) { return troubles += !job.trouble().empty(), one.moment == moment && !one.preview; }, 10));
+            const double after = seconds() - from;
+            CHECK_MSG(after > soonest && after < latest && troubles == before, std::string(what) + ": it came after " + number(after) + " s");
+        };
+        setenv("SO101_FAIL_METAL", "r1+", 1);
+        double asked = seconds();
+        long moment = job.ask([&] { return world; }, standard());
+        until(asked + 1, moment);
+        const std::vector<unsigned char> sharp = best.forScreen;
+        CHECK_MSG(best.width == standard().width && !sharp.empty(), "the last preview is " + number(best.width) + " wide");
+        until(asked + 2.5, moment);
+        CHECK_MSG(best.forScreen == sharp, "what was on screen has changed");
+        comesBack(asked, 2.6, moment, 5.5, 7.5, "after two failures in a row");
+        // What was asked for anew is not kept waiting, nor does what came before make its own first wait longer.
+        setenv("SO101_FAIL_METAL", "r1+", 1);
+        asked = seconds(), best = {};
+        moment = job.ask([&] { return world; }, onTheWay(0.3));
+        until(asked + 2.6, moment);
+        asked = seconds(), best = {};
+        moment = job.ask([&] { return world; }, onTheWay(0.6));
+        comesBack(asked, 0.5, moment, 1.8, 3.5, "after one failure");
+        // Half way it is begun again from nothing, and nobody is to see that.
+        double samples = print.samples;
+        for (const double end = seconds() + 0.5; seconds() < end; pause(0.001)) if (job.take(print)) samples = print.samples;
+        setenv("SO101_FAIL_METAL", "r1+", 1);
+        asked = seconds();
+        int back = 0, more = 0;
+        for (; seconds() < asked + 10 && !more; pause(0.001)) {
+            if (seconds() > asked + 1) unsetenv("SO101_FAIL_METAL");
+            troubles += !job.trouble().empty();
+            if (!job.take(print)) continue;
+            back += print.preview || print.samples < samples, more += seconds() > asked + 1.5;
+            samples = print.samples;
+        }
+        CHECK_MSG(more && !back, "after a failure half way " + number(back) + " prints were worse than the one before");
+        CHECK_MSG(others == 0, number(others) + " prints were worse than the one before, or of something else");
+        CHECK_MSG(troubles == 0, "it was called trouble");
     });
     test("job: after a rest nothing comes back by itself", [&] {
         std::atomic<int> setups{0};

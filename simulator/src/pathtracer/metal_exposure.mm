@@ -73,6 +73,7 @@ public:
         return canvases;
     }
 
+    // Without a size if the chip has no room for it.
     Canvas fetch(int width, int height) {
         {
             const std::lock_guard<std::mutex> lock(mutex_);
@@ -86,30 +87,41 @@ public:
         Chip& chip = Chip::instance();
         const size_t pixels = static_cast<size_t>(width) * height, tiles = static_cast<size_t>((width + kTile - 1) / kTile) * ((height + kTile - 1) / kTile);
         Canvas canvas;
+        bool room = true;
+        const auto buffer = [&](size_t bytes, MTLResourceOptions options = MTLResourceStorageModeShared) {
+            const id<MTLBuffer> one = chip.buffer(bytes, options);
+            room = room && one;
+            return one;
+        };
         canvas.width = width, canvas.height = height;
-        canvas.pixels = chip.buffer(pixels * 4 * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.counts = chip.buffer(pixels * sizeof(float));
-        canvas.tiles = chip.buffer(tiles * sizeof(uint32_t)), canvas.noise = chip.buffer(tiles * sizeof(float));
-        canvas.areas = chip.buffer(((width + kArea - 1) / kArea) * ((height + kArea - 1) / kArea) * sizeof(Area));
-        canvas.lost = chip.buffer(64 * 64 * sizeof(uint32_t));
-        canvas.list = chip.buffer(std::max(pixels, static_cast<size_t>(width) * kMostAsked / kBlock) * sizeof(uint32_t), MTLResourceStorageModePrivate);
-        canvas.length = chip.buffer(sizeof(uint32_t)), canvas.sums = chip.buffer(kMostBlocks * 4 * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.wanted = chip.buffer(pixels * sizeof(uint16_t), MTLResourceStorageModePrivate), canvas.rows = chip.buffer(height * sizeof(uint32_t));
-        canvas.nearGlow = chip.buffer((width / 16 + 1) * (height / 16 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.farGlow = chip.buffer((width / 64 + 1) * (height / 64 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.print = chip.buffer(pixels * 3);
+        canvas.pixels = buffer(pixels * 4 * sizeof(float4), MTLResourceStorageModePrivate);
+        canvas.counts = buffer(pixels * sizeof(float));
+        canvas.tiles = buffer(tiles * sizeof(uint32_t)), canvas.noise = buffer(tiles * sizeof(float));
+        canvas.areas = buffer(((width + kArea - 1) / kArea) * ((height + kArea - 1) / kArea) * sizeof(Area));
+        canvas.lost = buffer(64 * 64 * sizeof(uint32_t));
+        canvas.list = buffer(std::max(pixels, static_cast<size_t>(width) * kMostAsked / kBlock) * sizeof(uint32_t), MTLResourceStorageModePrivate);
+        canvas.length = buffer(sizeof(uint32_t)), canvas.sums = buffer(kMostBlocks * 4 * sizeof(float4), MTLResourceStorageModePrivate);
+        canvas.wanted = buffer(pixels * sizeof(uint16_t), MTLResourceStorageModePrivate), canvas.rows = buffer(height * sizeof(uint32_t));
+        canvas.nearGlow = buffer((width / 16 + 1) * (height / 16 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
+        canvas.farGlow = buffer((width / 64 + 1) * (height / 64 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
+        canvas.print = buffer(pixels * 3);
         auto texture = [&](MTLPixelFormat format) {
             MTLTextureDescriptor* plan = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
             plan.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
             plan.storageMode = MTLStorageModePrivate;
-            return [chip.device newTextureWithDescriptor:plan];
+            const id<MTLTexture> one = [chip.device newTextureWithDescriptor:plan];
+            room = room && one;
+            return one;
         };
         for (int i = 0; i < 3; ++i) canvas.matte[i] = texture(MTLPixelFormatRGBA16Float), canvas.rest[i] = texture(MTLPixelFormatRGBA16Float);
         canvas.shape = texture(MTLPixelFormatRGBA32Float), canvas.light = texture(MTLPixelFormatRGBA32Float);
         canvas.before = texture(MTLPixelFormatRGBA16Float);
-        return canvas;
+        if (room) return canvas;
+        letGo();  // the next try has more
+        return {};
     }
     void giveBack(const Canvas& canvas) {
+        if (!canvas.width) return;
         const std::lock_guard<std::mutex> lock(mutex_);
         spare_.push_back(canvas);
         if (spare_.size() > 1) spare_.erase(spare_.begin());  // a large one takes a gigabyte
@@ -169,7 +181,7 @@ struct MetalExposure::Insides {
     bool run(const std::vector<Chip::Work>& works, double& ms) const {
         Chip& chip = Chip::instance();
         std::vector<Chip::Piece> pieces;
-        for (const Chip::Work& work : works) pieces.push_back(chip.begin(work));
+        for (const Chip::Work& work : works) pieces.push_back(chip.begin(work, true));
         bool good = true;
         for (const Chip::Piece& piece : pieces) good = chip.finish(piece, ms) && good;
         return good;
@@ -178,7 +190,7 @@ struct MetalExposure::Insides {
     bool trace(double paths, const Chip::Work& work) {
         Chip& chip = Chip::instance();
         double ms = 0;
-        if (!chip.finish(chip.begin(work), ms) || things.made.status != MTLCommandBufferStatusCompleted) return false;
+        if (!chip.finish(chip.begin(work, true), ms) || things.made.status != MTLCommandBufferStatusCompleted) return false;
         times.samples += ms;
         if (ms > 0.2) chip.pathsInMs = std::max(1000.0, (chip.pathsInMs + paths / ms) / 2);
         std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(kGap));
@@ -353,8 +365,7 @@ MetalExposure::MetalExposure(std::shared_ptr<const World> world, const View& vie
         in.things = chip.arrange(*in.world);
         in.tilesAcross = (view.width + kTile - 1) / kTile, in.tilesDown = (view.height + kTile - 1) / kTile;
         in.canvas = Canvases::instance().fetch(view.width, view.height);
-        const bool room = in.canvas.pixels && in.canvas.list && in.canvas.print && in.canvas.light;
-        in.failure = !chip.why.empty() ? chip.why : !in.things.structure ? "the graphics chip did not take in the arm's shapes" : room ? "" : "the graphics chip has no room for the picture";
+        in.failure = !chip.why.empty() ? chip.why : !in.things.structure ? "the graphics chip did not take in the arm's shapes" : in.canvas.width ? "" : "the graphics chip has no room for the picture";
         if (in.failure.empty()) in.begin();
         else in.done = true;
     }
