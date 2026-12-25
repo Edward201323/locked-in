@@ -112,7 +112,8 @@ const char* const kUsage =
     "  --grid                   start with a 10 cm grid on the table, as the G key switches on\n"
     "  --object KIND X Y        put a thing next to the arm, X and Y in metres from its base: box (red plastic, 4 cm) or\n"
     "                           ball (polished steel, 4 cm); may be given several times. Only drawn: the arm goes through it\n"
-    "  --screenshot FILE.png    save one frame and quit; in the traced style the finished picture\n"
+    "  --screenshot FILE.png    save one frame and quit; in the traced style the finished picture,\n"
+    "                           or the best there is if the graphics chip gives up on that\n"
     "  --after SECONDS          with --screenshot: run this long first\n"
     "  --camera EX EY EZ LX LY LZ FOV  put the camera at E looking at L, in metres, with this vertical\n"
     "                           field of view in degrees (for matching a photo); overrides --view\n"
@@ -987,7 +988,7 @@ int main(int argc, char** argv) {
     };
     auto tracingEnded = [&]() {  // or there is nothing to wait for
         const Progress* const progress = renderer.progress();
-        return !progress || progress->state == Progress::State::Done || progress->state == Progress::State::Failed;
+        return !progress || progress->state == Progress::State::Done || progress->state == Progress::State::Failed || progress->stuck;
     };
     bool othersReady = false;
 
@@ -2612,6 +2613,9 @@ int main(int argc, char** argv) {
         const double now = glfwGetTime();
         if (!options.screenshot.empty() && frames >= 3 && now - started >= options.after && tracingEnded()) {
             saved = writePng(options.screenshot, width, height, renderer.readPixels(width, height));
+            if (const Progress* const progress = renderer.progress(); progress && progress->stuck) {
+                std::fprintf(stderr, "The graphics chip gave up on the finished picture. This is the best there was, with %.1f samples for each pixel.\n", progress->samples);
+            }
             break;
         }
         workMs = (glfwGetTime() - frameStart) * 1000;
