@@ -56,7 +56,7 @@ std::vector<uint32_t> largestFirst(uint32_t count, SizeOf sizeOf) {
         const float size = sizeOf(i);
         uint32_t bits;
         std::memcpy(&bits, &size, sizeof bits);
-        return 0x7fff - (bits >> 16);
+        return 0x7fff - (bits >> 16 & 0x7fff);
     };
     for (uint32_t i = 0; i < count; ++i) ++first[bucket(i) + 1];
     for (uint32_t b = 1; b < first.size(); ++b) first[b] += first[b - 1];
@@ -178,8 +178,10 @@ void Surfaces::weld() {
         if (table[at] == kNone) table[at] = static_cast<uint32_t>(points_.size()), points_.push_back(p);
         pointOf_[c] = table[at];
     }
-    V3 low = points_[0], high = low;
+    // A damaged file can hold numbers that are none. They say nothing about how large the part is.
+    V3 low{1e30f, 1e30f, 1e30f}, high = low * -1;
     for (const V3& p : points_) {
+        if (!std::isfinite(p.x + p.y + p.z)) continue;
         low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
         high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
     }
@@ -193,7 +195,7 @@ void Surfaces::measureTriangles() {
     for (uint32_t t = 0; t < triangles; ++t) {
         const V3 a = place(t * 3), b = place(t * 3 + 1), c = place(t * 3 + 2), n = cross(b - a, c - a);
         const float longest = std::sqrt(std::max({dot(b - a, b - a), dot(c - b, c - b), dot(a - c, a - c)}));
-        doubled_[t] = length(n);
+        doubled_[t] = std::isfinite(longest) && std::isfinite(length(n)) ? length(n) : 0;
         thin_[t] = doubled_[t] <= sliver_ * longest;
         facing_[t] = doubled_[t] > 0 ? n * (1 / doubled_[t]) : V3{data_[t * 18 + 3], data_[t * 18 + 4], data_[t * 18 + 5]};
     }
@@ -386,7 +388,7 @@ void Surfaces::findCylinders() {
         }
         const double p = far[0][0] * far[0][0] + far[0][1] * far[0][1], q = far[1][0] * far[1][0] + far[1][1] * far[1][1];
         const double twice = 2 * (far[0][0] * far[1][1] - far[0][1] * far[1][0]);
-        if (twice == 0) continue;
+        if (!(std::fabs(twice) > 0)) continue;
         const double x = (p * far[1][1] - q * far[0][1]) / twice, y = (q * far[0][0] - p * far[1][0]) / twice;
         setCircle(x, y, std::sqrt(x * x + y * y));
         if (!on(a) || !on(b)) continue;
@@ -611,7 +613,10 @@ bool Surfaces::runsOn(uint32_t corner) const {
 // Planes and cylinders have their own normals. The free shapes between them take those over where they meet one, or else
 // share the average of the triangles around the corner, by weights that are right on a sphere (Max 1999).
 void Surfaces::setNormals() {
-    auto set = [&](uint32_t corner, V3 normal) { std::memcpy(data_ + corner * 6 + 3, &normal, sizeof normal); };
+    auto set = [&](uint32_t corner, V3 normal) {
+        if (!(dot(normal, normal) > 0.5f)) normal = {0, 0, 1};  // nothing around it has an area, or the numbers are none
+        std::memcpy(data_ + corner * 6 + 3, &normal, sizeof normal);
+    };
     std::vector<uint32_t> free;
     for (uint32_t t = 0; t < corners_ / 3; ++t) {
         const uint32_t face = faceOf_[t];
@@ -684,7 +689,7 @@ void Surfaces::setNormals() {
                 }
                 own = normalize(own);
                 if (!exact(faceAt(fan[(first + i) % count]))) {
-                    V3 result = dot(average, average) > 0 ? average : own;
+                    V3 result = dot(average, average) > 0 ? average : dot(own, own) > 0 ? own : facingAt(first + i);
                     float nearest = std::min(gentle_, turn * 2.5f);
                     for (V3 there : known) {
                         if (apart(there, own) < nearest) nearest = apart(there, own), result = there;
