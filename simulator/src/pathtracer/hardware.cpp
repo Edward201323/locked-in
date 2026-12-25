@@ -23,10 +23,10 @@ struct Head {
 // M3 x 6 into the discs of the servos, and M2 x 6 into their cases. Sizes from ISO 7045, the model's own horn screw and photographs.
 const Head kM3{{{0, 2.0}, {1.0, 1.90}, {1.6, 1.74}, {2.0, 1.55}, {2.3, 1.25}, {2.45, 0.85}, {2.5, 0.4}, {2.5, 0}}, 1.5, 0.9, 1.6};
 const Head kM2{{{0, 1.4}, {0.7, 1.32}, {1.1, 1.20}, {1.4, 1.02}, {1.62, 0.75}, {1.72, 0.45}, {1.75, 0.2}, {1.75, 0}}, 0.95, 0.5, 1.05};
-// How far the walls of the cross lean, for each step down: those along an arm about 7 degrees, those at its end 26, as the driver's tip does.
-// So the cross is a narrow well that light seldom gets out of. With a floor that rises to the ends of the arms, one of them always faces the
-// camera, shines, and looks like a bar that sticks out.
-const double kLean = 0.13, kLeanAtTip = 0.49;
+// How far the walls of the cross lean, for each step down. So the cross is a narrow well that light seldom gets out of. The end of an arm leans 26
+// degrees on the driver's tip, but with that one looks at the whole of it from the side, in one even tone up to the top, and it seems to lie
+// across the cross like a bar. So does a floor that rises to the ends of the arms.
+const double kLean = 0.13, kLeanAtTip = 0.15;
 const double kLip = 0.10;  // how wide the worn edge of the cross is
 
 struct Screw {

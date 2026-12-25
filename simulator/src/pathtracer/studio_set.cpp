@@ -104,7 +104,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
         if (item.role == Role::Printed && mesh.screws) {
             // Steel with a bright coat of zinc. The driver and the press leave what is in the cross rough and dull.
             place(mesh.screws, item.model, {vec3(0.74f, 0.745f, 0.765f), vec3(0), 0.14f, 1, kPlain});
-            place(mesh.crosses, item.model, {vec3(0.27f, 0.27f, 0.28f), vec3(0), 0.30f, 1, kPlain});
+            place(mesh.crosses, item.model, {vec3(0.14f, 0.14f, 0.145f), vec3(0), 0.50f, 1, kPlain});
         }
     }
     world->finish();
