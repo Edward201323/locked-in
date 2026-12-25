@@ -35,7 +35,7 @@ double lowestPointOfBase(const Arm& arm, const MeshFiles& meshFiles) {
         for (const double x : {mesh.low.x, mesh.high.x}) {
             for (const double y : {mesh.low.y, mesh.high.y}) {
                 for (const double z : {mesh.low.z, mesh.high.z}) {
-                    lowest = std::min(lowest, transformPoint(visual.origin, {x, y, z}).z);
+                    lowest = std::min(lowest, transformPoint(visual.linkFromMesh, {x, y, z}).z);
                 }
             }
         }
@@ -49,12 +49,12 @@ bool loadArmMeshes(const Arm& arm, const std::string& normalsPath, MeshFiles& me
     for (const Link& link : arm.robot.links) {
         for (const Visual& visual : link.visuals) meshFiles[visual.meshPath];
     }
-    int normalsComputed = 0;
-    if (!loadParts(meshFiles, NormalStore(normalsPath), normalsComputed, error)) return false;
+    int partsNotInStore = 0;
+    if (!loadParts(meshFiles, NormalStore(normalsPath), partsNotInStore, error)) return false;
     printLoadedSummary(arm, meshFiles);
-    if (normalsComputed) {
+    if (partsNotInStore) {
         std::printf("%s has no normals that fit %d of the mesh files, so they were worked out now.\n",
-                    normalsPath.c_str(), normalsComputed);
+                    normalsPath.c_str(), partsNotInStore);
     }
     return true;
 }
@@ -68,7 +68,7 @@ ArmCollision::ArmCollision(const Arm& arm, const MeshFiles& meshFiles)
         LinkOutline outline{static_cast<int>(i), {}};
         for (const Visual& visual : arm.robot.links[i].visuals) {
             for (const Vec3& point : outlineOfMesh.at(visual.meshPath)) {
-                outline.points.push_back(transformPoint(visual.origin, point));
+                outline.points.push_back(transformPoint(visual.linkFromMesh, point));
             }
         }
         if (!outline.points.empty()) outlines_.push_back(outline);
@@ -107,7 +107,7 @@ double ArmCollision::surfacePenetrationWithMarginMetres(const std::vector<Mat4>&
 }
 
 double ArmCollision::selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const {
-    return kSelfMarginMetres - self_.nearest(linkPoses, kSelfMarginMetres).distance;
+    return kSelfMarginMetres - self_.nearest(linkPoses, kSelfMarginMetres).distanceMetres;
 }
 
 std::vector<Vec3> ArmCollision::outlinePoints(const std::vector<double>& modelJoints) const {
@@ -120,5 +120,5 @@ std::vector<Vec3> ArmCollision::outlinePoints(const std::vector<double>& modelJo
 }
 
 void ArmCollision::ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses) {
-    self_.forgive(linkPoses, kSelfMarginMetres);
+    self_.ignoreContactsAlreadyIn(linkPoses, kSelfMarginMetres);
 }

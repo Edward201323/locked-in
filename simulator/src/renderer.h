@@ -24,9 +24,9 @@ public:
     void rest() { startedStyles_.at(name_)->rest(); }
     const Progress* progress() const { return startedStyles_.at(name_)->progress(); }
 
-    std::vector<unsigned char> readPixels(int width, int height);
+    std::vector<unsigned char> readTopDownRgb(int width, int height);
 
-    void readForFilm(int width, int height, std::vector<unsigned char>& pixels);
+    void readBottomUpBgra(int width, int height, std::vector<unsigned char>& pixels);
 
 private:
     bool prepare(const std::string& name, std::string& error);

@@ -17,7 +17,7 @@ public:
 
     void stop();
 
-    bool running();
+    bool pollRunning();
 
     int exitCode() const { return exitCode_; }
     const std::string& lastLine() const { return lastLine_; }

@@ -163,7 +163,7 @@ void ChildProcess::finish(int status) {
     exitCode_ = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
-bool ChildProcess::running() {
+bool ChildProcess::pollRunning() {
     if (pid_ < 0) return false;
     readOutput();
     int status = 0;

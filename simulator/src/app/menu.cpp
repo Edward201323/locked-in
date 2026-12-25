@@ -73,7 +73,7 @@ void drawPage(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& sessi
     ui.panel(left, 0, kPageWidth, frame.view.height, theme::panel);
     ui.rect(left - 1, 0, 1, frame.view.height, theme::edge);
     Column column{ui, left + kPageMargin, kPageWidth - 2 * kPageMargin, 0};
-    ui.textIn(column.left, 0, kTitleHeight, sectionName(menu.section), 15, theme::strong);
+    ui.textInRow(column.left, 0, kTitleHeight, sectionName(menu.section), 15, theme::strong);
     column.y = kTitleHeight;
     drawStatusAndStop(column, frame, taskInSight(menu, session), menu, session, recordings, target);
     column.y += 4;

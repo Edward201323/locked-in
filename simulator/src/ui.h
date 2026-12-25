@@ -45,7 +45,7 @@ class Ui {
 public:
     bool init(const std::string& fontFile, std::string& error);
 
-    void keys(const std::vector<KeyPress>& presses, bool enter, bool escape);
+    void setKeyPresses(const std::vector<KeyPress>& presses, bool enter, bool escape);
 
     std::string takeCopied();
 
@@ -55,7 +55,7 @@ public:
     void rect(double x, double y, double w, double h, Color color, double radius = 0);
 
     void panel(double x, double y, double w, double h, Color color, double radius = 0);
-    bool over(double x, double y) const;
+    bool isOnPanel(double x, double y) const;
 
     double beginScroll(int id, double x, double y, double w, double h);
     void endScroll(double contentHeight, double wheel);
@@ -63,17 +63,17 @@ public:
     void line(double x0, double y0, double x1, double y1, double width, Color color);
 
     void text(double x, double y, const std::string& words, double size, Color color);
-    void textIn(double x, double y, double rowHeight, const std::string& words, double size, Color color);
+    void textInRow(double x, double y, double rowHeight, const std::string& words, double size, Color color);
     double textWidth(const std::string& words, double size) const;
     void icon(Icon kind, double centreX, double centreY, double size, Color color);
 
-    double paragraph(double x, double y, double width, const std::string& words, double size, Color color);
+    double drawParagraph(double x, double y, double width, const std::string& words, double size, Color color);
     double paragraphHeight(double width, const std::string& words, double size);
 
     bool button(double x, double y, double w, double h, const std::string& label, bool active);
     bool iconButton(double x, double y, double size, Icon kind, const std::string& label);
 
-    int choice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current);
+    int segmentedChoice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current);
 
     bool tab(double x, double y, double w, double h, const Tab& tab);
 
@@ -85,7 +85,7 @@ public:
     bool slider(int id, double x, double y, double w, const std::string& label, const std::string& valueText,
                 double& fraction);
 
-    bool progress(int id, double x, double y, double w, double& fraction, bool seekable);
+    bool progressBar(int id, double x, double y, double w, double& fraction, bool seekable);
 
     bool toggle(double x, double y, double w, const std::string& label, bool& on, bool enabled = true);
 
@@ -97,11 +97,11 @@ public:
 
     bool typingIn(int id) const { return focused_ == id; }
 
-    void pretendClick(const std::string& label) { pretendLabel_ = label; }
-    void pretendSlide(const std::string& label, double fraction);
-    void pretendSeek(double fraction) { pretendSeek_ = fraction; }
-    std::string takeUnanswered();
-    const std::vector<std::string>& drawn() const { return drawnLast_; }
+    void scriptedClick(const std::string& label) { scriptedClickLabel_ = label; }
+    void scriptedSlide(const std::string& label, double fraction);
+    void scriptedSeek(double fraction) { scriptedSeekFraction_ = fraction; }
+    std::string takeUnmatchedScriptLabel();
+    const std::vector<std::string>& labelsOnScreen() const { return labelsLastFrame_; }
 
     bool hovering(double x, double y, double w, double h) const;
 
@@ -180,11 +180,11 @@ private:
     bool enter_ = false;
     bool escape_ = false;
 
-    std::string pretendLabel_, pretendSlider_, unanswered_;
-    double pretendFraction_ = 0;
-    double pretendSeek_ = -1;
-    bool pretendAnswered_ = false;
-    std::vector<std::string> drawn_, drawnLast_;
+    std::string scriptedClickLabel_, scriptedSliderLabel_, unmatchedScriptLabel_;
+    double scriptedSliderFraction_ = 0;
+    double scriptedSeekFraction_ = -1;
+    bool scriptedClickMatched_ = false;
+    std::vector<std::string> labelsThisFrame_, labelsLastFrame_;
 
     static const int kCharacters = 95;
     int atlasWidth_ = 1;

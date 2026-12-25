@@ -56,7 +56,7 @@ void printKeysHelp() {
 
 Pose poseIn(const Sample& sample) {
     Pose pose;
-    std::copy(sample.values, sample.values + kJointCount, pose.begin());
+    std::copy(sample.measured, sample.measured + kJointCount, pose.begin());
     return pose;
 }
 
@@ -100,10 +100,10 @@ double timeOneRender(Renderer& renderer, int width, int height, double seconds, 
 }
 
 void moveForBench(const Arm& arm, size_t benchFrames, ViewCamera& camera, ArmOnScreen& armOnScreen) {
-    camera.pose.heading += 0.2 * kDegrees;
+    camera.pose.headingRadians += 0.2 * kRadiansPerDegree;
     const double jointStepDegrees = benchFrames % 100 < 50 ? 0.2 : -0.2;
     for (int k = 0; k < kAngleCount; ++k) {
-        armOnScreen.modelJoints[arm.jointMaps[k].joint] += jointStepDegrees * kDegrees;
+        armOnScreen.modelJoints[arm.jointMaps[k].modelJoint] += jointStepDegrees * kRadiansPerDegree;
     }
 }
 
@@ -127,7 +127,7 @@ bool screenshotDue(const Options& options, const FrameStats& stats, double now) 
 }
 
 bool saveScreenshot(const std::string& path, Renderer& renderer, int width, int height) {
-    const bool saved = writePng(path, width, height, renderer.readPixels(width, height));
+    const bool saved = writePng(path, width, height, renderer.readTopDownRgb(width, height));
     const Progress* const progress = renderer.progress();
     if (progress && progress->stuck) {
         std::fprintf(stderr,
@@ -240,7 +240,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
 
         const ScriptedPointer scriptedPointer = testScript.takeScriptedPointer(frameStart, sinceStart);
         Pointer pointer = readPointer(window, scriptedPointer, ui, pointerHistory);
-        const bool pointerOnMenu = ui.over(pointer.x, pointer.y);
+        const bool pointerOnMenu = ui.isOnPanel(pointer.x, pointer.y);
         double wheelNotches = std::exchange(input.scrollNotches, 0);
         const bool menuOpenThisFrame = menu.open;
         const WindowSize windowPoints = windowSize(window);
@@ -324,7 +324,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             handleMenuKeys(keys, menu, session, window);
 
             testScript.typeOptionText(sinceStart);
-            ui.keys(input.textKeys, input.enterPressed, input.escapePressed);
+            ui.setKeyPresses(input.textKeys, input.enterPressed, input.escapePressed);
             input.clearTextKeys();
             beginUi(ui, pixels, windowPoints, pointer, pointerHistory);
             menu.shownStatus = statusLine(menu, session, stats.readings, frameStart);
@@ -335,8 +335,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             drawMenu(ui, menuFrame, menu, session, recordings, sceneControls, target, wheelNotches);
             ui.end();
 
-            const std::string unansweredLabel = ui.takeUnanswered();
-            if (!unansweredLabel.empty()) testScript.fail("nothing on screen is labelled \"" + unansweredLabel + "\"");
+            const std::string unmatchedLabel = ui.takeUnmatchedScriptLabel();
+            if (!unmatchedLabel.empty()) testScript.fail("nothing on screen is labelled \"" + unmatchedLabel + "\"");
             if (captures.pictureRequest == PictureRequest::WholeWindow) {
                 captures.savePicture(renderer, pixels.width, pixels.height, frameStart, toast);
             }

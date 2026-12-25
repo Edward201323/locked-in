@@ -6,7 +6,7 @@
 #include "math3d.h"
 
 struct Visual {
-    Mat4 origin;
+    Mat4 linkFromMesh;
     std::string meshPath;
     std::string material;
 };

@@ -201,7 +201,8 @@ bool NormalStore::write(const std::string& path, const std::map<std::string, Mes
     return true;
 }
 
-bool loadParts(std::map<std::string, Mesh>& meshes, const NormalStore& store, int& computed, std::string& error) {
+bool loadParts(std::map<std::string, Mesh>& meshes, const NormalStore& store, int& partsNotInStore,
+               std::string& error) {
     struct Job {
         const std::string* path;
         Mesh* mesh;
@@ -240,7 +241,7 @@ bool loadParts(std::map<std::string, Mesh>& meshes, const NormalStore& store, in
     work();
     for (std::thread& worker : workers) worker.join();
 
-    computed = smoothedHere;
+    partsNotInStore = smoothedHere;
     for (const Job& job : jobs) {
         if (job.error.empty()) continue;
         error = job.error;

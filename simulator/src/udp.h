@@ -4,8 +4,8 @@
 
 struct Sample {
     long long seq = 0;
-    double t = 0;
-    double values[6] = {};
+    double sentAtUnixSeconds = 0;
+    double measured[6] = {};
 };
 
 class UdpReceiver {

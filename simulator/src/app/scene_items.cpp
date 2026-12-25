@@ -39,7 +39,7 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const ArmC
     for (size_t link = 0; link < arm.robot.links.size(); ++link) {
         for (const Visual& visual : arm.robot.links[link].visuals) {
             const Role role = visual.material == "sts3215" ? Role::Servo : Role::Printed;
-            items.armParts.push_back({static_cast<int>(link), meshOfFile[visual.meshPath], visual.origin, role});
+            items.armParts.push_back({static_cast<int>(link), meshOfFile[visual.meshPath], visual.linkFromMesh, role});
         }
     }
 
@@ -67,6 +67,6 @@ void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const st
     drawItems.insert(drawItems.end(), sceneItems.objects.begin(), sceneItems.objects.end());
     if (showTargetMarker) drawItems.push_back(sceneItems.targetMarker);
     for (const ArmPart& part : sceneItems.armParts) {
-        drawItems.push_back({part.mesh, linkPoses[part.link] * part.origin, {}, part.role});
+        drawItems.push_back({part.mesh, linkPoses[part.link] * part.linkFromMesh, {}, part.role});
     }
 }

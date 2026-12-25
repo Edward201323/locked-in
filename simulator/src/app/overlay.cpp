@@ -16,7 +16,7 @@ void drawChips(Ui& ui, const std::vector<std::string>& labels) {
     for (const std::string& label : labels) {
         const double width = ui.textWidth(label, 12) + 20;
         ui.rect(left, 10, width, 24, theme::overlay, 4);
-        ui.textIn(left + 10, 10, 24, label, 12, theme::text);
+        ui.textInRow(left + 10, 10, 24, label, 12, theme::text);
         left += width + 6;
     }
 }
@@ -42,7 +42,7 @@ void drawTracingTrouble(Ui& ui, const std::string& trouble, double viewWidth) {
     const double left = viewWidth - 10 - width;
     const double top = 70;
     ui.rect(left, top, width, ui.paragraphHeight(width - 20, text, 12) + 14, theme::overlay, 4);
-    ui.paragraph(left + 10, top + 7, width - 20, text, 12, theme::warning);
+    ui.drawParagraph(left + 10, top + 7, width - 20, text, 12, theme::warning);
 }
 
 void drawCountdown(Ui& ui, double secondsLeft, ViewSize view) {
@@ -114,7 +114,7 @@ void drawPlaybackStrip(Ui& ui, const ArmSession& session, double frameStart, Vie
     ui.text(left + 12, textTop, minutesAndSeconds(position), 12, theme::text);
     ui.text(left + width - 12 - ui.textWidth(total, 12), textTop, total, 12, theme::text);
     double fraction = position / playback.totalSeconds;
-    ui.progress(kPlaybackStrip, left + 52, top + 5, width - 104, fraction, false);
+    ui.progressBar(kPlaybackStrip, left + 52, top + 5, width - 104, fraction, false);
 }
 
 void drawAxes(Ui& ui, const CameraAxes& camera, double viewHeight) {

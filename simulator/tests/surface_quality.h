@@ -13,7 +13,6 @@
 
 namespace quality {
 
-const double kDegree = 3.14159265358979323846 / 180;
 const double kCrease = 35;
 const double kInPlane = 0.5e-6;
 const double kOnCylinder = 1.5e-6;
@@ -23,7 +22,7 @@ const double kStrip = 500e-6;
 const double kVisibleTilt = 0.1;
 
 inline double angleBetween(Vec3 a, Vec3 b) {
-    return std::atan2(length(cross(a, b)), dot(a, b)) / kDegree;
+    return std::atan2(length(cross(a, b)), dot(a, b)) / kRadiansPerDegree;
 }
 
 inline Vec3 placeOf(const Mesh& mesh, size_t corner) {
@@ -273,7 +272,7 @@ inline Truth findTruth(const Mesh& mesh) {
                 if (first) x0 = x - fit.cx, y0 = y - fit.cy, first = false;
                 most = std::max(most, std::hypot(x - fit.cx - x0, y - fit.cy - y0));
             });
-            return 2 * std::asin(std::min(1.0, most / 2 / fit.r)) / kDegree;
+            return 2 * std::asin(std::min(1.0, most / 2 / fit.r)) / kRadiansPerDegree;
         };
         for (int p : found) if (width[p] > kSliver) spans.push_back(spanOf(p));
         std::nth_element(spans.begin(), spans.begin() + spans.size() / 2, spans.end());
@@ -383,7 +382,10 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
         }
         if (truth.kind[i] != Kind::Flat && truth.height[i] > kSliver) {
             double off = 0;
-            for (int k = 0; k < 3; ++k) off += std::fabs(dot(n[k] + n[(k + 1) % 3], normalize(p[(k + 1) % 3] - p[k]))) / 2 / kDegree / 3;
+            for (int k = 0; k < 3; ++k) {
+                const Vec3 edgeDirection = normalize(p[(k + 1) % 3] - p[k]);
+                off += std::fabs(dot(n[k] + n[(k + 1) % 3], edgeDirection)) / 2 / kRadiansPerDegree / 3;
+            }
             (truth.kind[i] == Kind::Round ? s.roundChord : s.freeChord) += area * off;
         }
         if (truth.kind[i] == Kind::Other) {

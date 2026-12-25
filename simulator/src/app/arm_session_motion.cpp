@@ -19,7 +19,7 @@ void ArmSession::sendScreenArmToRest() {
     if (returnToRest != ReturnToRest::NotAsked) return;
     returnToRest = ReturnToRest::ScreenArmReturning;
     screenArm.returnAskedAt = glfwGetTime();
-    if (sliders.ready) screenArm.pathToRest = wayHome(screenArm.arm, screenArm.restPose, poseDepth_);
+    if (sliders.ready) screenArm.pathToRest = findPathToRest(screenArm.arm, screenArm.restPose, posePenetration_);
 }
 
 void ArmSession::stepScreenArm(double frameStart, bool targetGrabbed, Toast& toast) {
@@ -33,14 +33,14 @@ void ArmSession::stepScreenArm(double frameStart, bool targetGrabbed, Toast& toa
     }
 
     if (!screenArm.pathToRest.empty()) sliders.goal = screenArm.pathToRest.front();
-    const ArmStep step = stepToward(screenArm.arm, sliders.goal, stepSeconds, poseDepth_);
+    const ArmStep step = stepToward(screenArm.arm, sliders.goal, stepSeconds, posePenetration_);
     if (step.moved) sendPose(screenArm.arm.pose);
     const bool stuck = updateStuck(step, frameStart);
     if (returning) {
         walkBackToRest(step, stuck, frameStart);
         return;
     }
-    if (step.blocked) toast = {blockedMessage(step.refused), frameStart + kBlockedToastSeconds};
+    if (step.blocked) toast = {blockedMessage(step.blockedPose), frameStart + kBlockedToastSeconds};
     if (stuck && !targetGrabbed) {
         sliders.goal = screenArm.arm.pose;
         screenArm.blockedSince.reset();
@@ -60,7 +60,7 @@ void ArmSession::walkBackToRest(const ArmStep& step, bool stuck, double frameSta
     std::vector<Pose>& path = screenArm.pathToRest;
     if (step.arrived && !path.empty()) path.erase(path.begin());
     if (stuck) {
-        path = wayHome(screenArm.arm, screenArm.restPose, poseDepth_);
+        path = findPathToRest(screenArm.arm, screenArm.restPose, posePenetration_);
         screenArm.blockedSince.reset();
     }
     const bool atRestOrNoWayFound = path.empty();
@@ -73,8 +73,8 @@ void ArmSession::tellScriptToQuit() {
     returnToRest = ReturnToRest::ScriptToldToQuit;
 }
 
-std::string ArmSession::blockedMessage(const Pose& refused) const {
-    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJointsFor(arm_, refused));
+std::string ArmSession::blockedMessage(const Pose& blockedPose) const {
+    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJointsFor(arm_, blockedPose));
     const double intoSurface = std::max(collision_.surfacePenetrationWithMarginMetres(linkPoses), 0.0);
     const bool blockedByItself = collision_.selfPenetrationWithMarginMetres(linkPoses) > intoSurface;
     return blockedByItself ? "The arm is in its own way" : "The table is in the way";

@@ -166,7 +166,7 @@ void Ui::makeVertexArray() {
     glBindVertexArray(0);
 }
 
-void Ui::keys(const std::vector<KeyPress>& presses, bool enter, bool escape) {
+void Ui::setKeyPresses(const std::vector<KeyPress>& presses, bool enter, bool escape) {
     presses_ = presses;
     enter_ = enter;
     escape_ = escape;
@@ -193,7 +193,7 @@ void Ui::begin(int widthPixels, int heightPixels, double pixelsPerPoint, double 
     vertices_.clear();
     batches_.assign(1, {0, false, {}});
     panels_.clear();
-    drawn_.clear();
+    labelsThisFrame_.clear();
 }
 
 void Ui::focus(int id) {
@@ -202,14 +202,14 @@ void Ui::focus(int id) {
     selectsAllWhenFocused_ = true;
 }
 
-void Ui::pretendSlide(const std::string& label, double fraction) {
-    pretendSlider_ = label;
-    pretendFraction_ = fraction;
+void Ui::scriptedSlide(const std::string& label, double fraction) {
+    scriptedSliderLabel_ = label;
+    scriptedSliderFraction_ = fraction;
 }
 
-std::string Ui::takeUnanswered() {
+std::string Ui::takeUnmatchedScriptLabel() {
     std::string label;
-    label.swap(unanswered_);
+    label.swap(unmatchedScriptLabel_);
     return label;
 }
 
@@ -243,7 +243,7 @@ void Ui::panel(double x, double y, double w, double h, Color color, double radiu
     panels_.push_back({x, y, w, h});
 }
 
-bool Ui::over(double x, double y) const {
+bool Ui::isOnPanel(double x, double y) const {
     return std::any_of(panelsLast_.begin(), panelsLast_.end(), [&](const Box& box) { return box.holds(x, y); });
 }
 
@@ -358,7 +358,7 @@ void Ui::glyph(double x, double y, int characterIndex, double pointsPerAtlasPixe
     }
 }
 
-void Ui::textIn(double x, double y, double rowHeight, const std::string& words, double size, Color color) {
+void Ui::textInRow(double x, double y, double rowHeight, const std::string& words, double size, Color color) {
     text(x, y + (rowHeight - size * kTextHeightPerSize) / 2, words, size, color);
 }
 
@@ -443,7 +443,7 @@ std::vector<std::string> Ui::wrapLines(const std::string& words, double width, d
     return lines;
 }
 
-double Ui::paragraph(double x, double y, double width, const std::string& words, double size, Color color) {
+double Ui::drawParagraph(double x, double y, double width, const std::string& words, double size, Color color) {
     const double lineSpacing = size * kParagraphSpacingPerSize;
     double height = 0;
     for (const std::string& line : wrapLines(words, width, size)) {
@@ -467,13 +467,13 @@ bool Ui::hovering(double x, double y, double w, double h) const {
 }
 
 bool Ui::addClickable(const std::string& label, bool hovered) {
-    drawn_.push_back(label);
-    const bool pretended = !pretendLabel_.empty() && pretendLabel_ == label;
-    if (pretended) {
-        pretendLabel_.clear();
-        pretendAnswered_ = true;
+    labelsThisFrame_.push_back(label);
+    const bool isScriptedClick = !scriptedClickLabel_.empty() && scriptedClickLabel_ == label;
+    if (isScriptedClick) {
+        scriptedClickLabel_.clear();
+        scriptedClickMatched_ = true;
     }
-    return pretended || (hovered && clicked_);
+    return isScriptedClick || (hovered && clicked_);
 }
 
 void Ui::labelWithKey(const Box& box, const std::string& label, double size, Color ink, Color keyInk, bool centred) {
@@ -483,8 +483,8 @@ void Ui::labelWithKey(const Box& box, const std::string& label, double size, Col
     const double wordsWidth = textWidth(words, size);
     const double wholeWidth = wordsWidth + (key.empty() ? 0 : kGap + textWidth(key, keySize));
     const double left = centred ? box.x + (box.w - wholeWidth) / 2 : box.x;
-    textIn(left, box.y, box.h, words, size, ink);
-    if (!key.empty()) textIn(left + wordsWidth + kGap, box.y + 0.4, box.h, key, keySize, keyInk);
+    textInRow(left, box.y, box.h, words, size, ink);
+    if (!key.empty()) textInRow(left + wordsWidth + kGap, box.y + 0.4, box.h, key, keySize, keyInk);
 }
 
 bool Ui::button(double x, double y, double w, double h, const std::string& label, bool active) {
@@ -509,7 +509,7 @@ bool Ui::iconButton(double x, double y, double size, Icon kind, const std::strin
     return clicked;
 }
 
-int Ui::choice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current) {
+int Ui::segmentedChoice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current) {
     rect(x, y, w, h, theme::field, 4);
     const double each = (w - 4) / labels.size();
     int picked = -1;
@@ -541,13 +541,13 @@ bool Ui::row(double x, double y, double w, double h, const std::string& label, b
     const bool hovered = hovering(x, y, w, h);
     const bool clicked = addClickable(label, hovered);
     if (selected || hovered) rect(x, y, w, h, selected ? theme::accent : theme::hover, 3);
-    textIn(x + 10, y, h, label, 12.5, inkOn(selected, hovered));
+    textInRow(x + 10, y, h, label, 12.5, inkOn(selected, hovered));
     return clicked;
 }
 
 void Ui::heading(double x, double y, double h, const std::string& label) {
-    drawn_.push_back(label);
-    textIn(x, y, h, label, 13, theme::strong);
+    labelsThisFrame_.push_back(label);
+    textInRow(x, y, h, label, 13, theme::strong);
 }
 
 void Ui::caption(double x, double y, const std::string& label) {
@@ -561,19 +561,19 @@ bool Ui::slider(int id, double x, double y, double w, const std::string& label, 
     const double kLeastFill = 6;
     const double boxLeft = x + w * 0.40;
     const double boxWidth = w * 0.60;
-    textIn(x, y, kHeight, label, kTextSize, theme::text);
+    textInRow(x, y, kHeight, label, kTextSize, theme::text);
 
     const bool hovered = hovering(boxLeft, y, boxWidth, kHeight);
     if (clicked_ && hovered) draggedSlider_ = id;
-    drawn_.push_back(label);
+    labelsThisFrame_.push_back(label);
     bool changed = false;
     auto moveTo = [&](double newFraction) {
         changed = clampedToUnit(newFraction) != fraction;
         fraction = clampedToUnit(newFraction);
     };
-    if (!pretendSlider_.empty() && pretendSlider_ == label) {
-        pretendSlider_.clear();
-        moveTo(pretendFraction_);
+    if (!scriptedSliderLabel_.empty() && scriptedSliderLabel_ == label) {
+        scriptedSliderLabel_.clear();
+        moveTo(scriptedSliderFraction_);
     }
     if (isDragging(id)) moveTo((mouseX_ - boxLeft) / boxWidth);
 
@@ -584,11 +584,11 @@ bool Ui::slider(int id, double x, double y, double w, const std::string& label, 
         rect(boxLeft, y, fillWidth, kHeight, lit ? theme::accent : theme::sliderFill, 3);
     }
     const double valueLeft = boxLeft + (boxWidth - textWidth(valueText, kTextSize)) / 2;
-    textIn(valueLeft, y, kHeight, valueText, kTextSize, theme::strong);
+    textInRow(valueLeft, y, kHeight, valueText, kTextSize, theme::strong);
     return changed;
 }
 
-bool Ui::progress(int id, double x, double y, double w, double& fraction, bool seekable) {
+bool Ui::progressBar(int id, double x, double y, double w, double& fraction, bool seekable) {
     const double kHeight = 16;
     const double kBarHeight = 6;
     const double kKnobSize = 10;
@@ -600,10 +600,10 @@ bool Ui::progress(int id, double x, double y, double w, double& fraction, bool s
         changed = newFraction != fraction;
         fraction = newFraction;
     }
-    if (seekable && pretendSeek_ >= 0) {
-        changed = pretendSeek_ != fraction;
-        fraction = clampedToUnit(pretendSeek_);
-        pretendSeek_ = -1;
+    if (seekable && scriptedSeekFraction_ >= 0) {
+        changed = scriptedSeekFraction_ != fraction;
+        fraction = clampedToUnit(scriptedSeekFraction_);
+        scriptedSeekFraction_ = -1;
     }
 
     const double barTop = y + (kHeight - kBarHeight) / 2;
@@ -693,7 +693,7 @@ void Ui::drawTextField(const Box& box, double textLeft, const std::string& text,
         const double left = positionOf(edit_.selectionBegin());
         rect(left, box.y + 4, positionOf(edit_.selectionEnd()) - left, box.h - 8, theme::accent, 1);
     }
-    textIn(textLeft, box.y, box.h, text, kFieldTextSize, theme::strong);
+    textInRow(textLeft, box.y, box.h, text, kFieldTextSize, theme::strong);
     const bool showsCursor = selecting_ || frame_ / kFramesPerBlink % 2 == 0;
     if (isFocused && showsCursor) rect(positionOf(edit_.cursor()), box.y + 5, 1.5, box.h - 10, theme::strong);
 }
@@ -724,15 +724,15 @@ void Ui::drawBatch(const Batch& batch, size_t endVertex) {
 }
 
 void Ui::end() {
-    if (!pretendLabel_.empty()) unanswered_ = pretendLabel_;
-    if (!pretendSlider_.empty()) unanswered_ = pretendSlider_;
-    pretendLabel_.clear();
-    pretendSlider_.clear();
-    pretendSeek_ = -1;
-    drawnLast_ = drawn_;
+    if (!scriptedClickLabel_.empty()) unmatchedScriptLabel_ = scriptedClickLabel_;
+    if (!scriptedSliderLabel_.empty()) unmatchedScriptLabel_ = scriptedSliderLabel_;
+    scriptedClickLabel_.clear();
+    scriptedSliderLabel_.clear();
+    scriptedSeekFraction_ = -1;
+    labelsLastFrame_ = labelsThisFrame_;
     panelsLast_ = panels_;
-    if ((clicked_ || pretendAnswered_) && !keepsFocusThisFrame_) focused_ = -1;
-    pretendAnswered_ = false;
+    if ((clicked_ || scriptedClickMatched_) && !keepsFocusThisFrame_) focused_ = -1;
+    scriptedClickMatched_ = false;
     presses_.clear();
     enter_ = false;
     escape_ = false;

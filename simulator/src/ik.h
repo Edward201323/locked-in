@@ -7,13 +7,13 @@
 #include "urdf.h"
 
 struct IkJoint {
-    int joint = -1;
+    int jointIndex = -1;
     double lower = 0, upper = 0;
 };
 
-using IkDepth = std::function<double(const std::vector<double>&)>;
+using JointsPenetrationMetres = std::function<double(const std::vector<double>&)>;
 double solveIk(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain, int tipLink,
-               Vec3 target, int iterations = 30, const IkDepth& depth = nullptr);
+               Vec3 target, int iterations = 30, const JointsPenetrationMetres& depth = nullptr);
 
 double solveIkAnywhere(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain,
-                       int tipLink, Vec3 target, int tries = 16, const IkDepth& depth = nullptr);
+                       int tipLink, Vec3 target, int tries = 16, const JointsPenetrationMetres& depth = nullptr);

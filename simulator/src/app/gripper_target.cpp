@@ -17,7 +17,7 @@ const double kGrabRadiusFactor = 1.6;
 const int kIterationsPerFrame = 20;
 const int kIterationsPerStartingPose = 16;
 
-IkDepth penetrationOf(const ArmCollision& collision) {
+JointsPenetrationMetres penetrationOf(const ArmCollision& collision) {
     return [&collision](const std::vector<double>& modelJoints) {
         return collision.penetrationWithMarginMetres(modelJoints);
     };
@@ -28,7 +28,7 @@ std::vector<IkJoint> ikChainWithin(const Arm& arm, const Sliders& sliders) {
     const std::vector<double> atHigh = modelJointsFor(arm, sliders.high);
     std::vector<IkJoint> chain;
     for (int k = 0; k < kIkJointCount; ++k) {
-        const int joint = arm.jointMaps[k].joint;
+        const int joint = arm.jointMaps[k].modelJoint;
         const auto [lower, upper] = std::minmax(atLow[joint], atHigh[joint]);
         chain.push_back({joint, lower, upper});
     }
@@ -97,7 +97,7 @@ bool pullArmToTarget(GripperTarget& target, const Arm& arm, const ArmCollision& 
 void reachTargetFromAnotherPose(const GripperTarget& target, const Arm& arm, const ArmCollision& collision,
                                 Sliders& sliders) {
     if (target.missDistance <= kReachTolerance) return;
-    const IkDepth penetration = penetrationOf(collision);
+    const JointsPenetrationMetres penetration = penetrationOf(collision);
     std::vector<double> modelJoints = modelJointsFor(arm, sliders.goal);
     const double miss = solveIkAnywhere(arm.robot, modelJoints, ikChainWithin(arm, sliders), arm.tipLink,
                                         target.position, kIterationsPerStartingPose, penetration);

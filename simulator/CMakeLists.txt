@@ -119,7 +119,7 @@ add_executable(simulator
   ${NORMALS_PARTS}
   src/normalstore.cpp
   src/png.cpp
-  src/pretend_arm.cpp
+  src/simulated_arm.cpp
   src/process.cpp
   src/renderer.cpp
   src/selfcollision.cpp
@@ -166,7 +166,7 @@ add_executable(simulator_tests
   ${NORMALS_PARTS}
   src/normalstore.cpp
   src/png.cpp
-  src/pretend_arm.cpp
+  src/simulated_arm.cpp
   src/process.cpp
   src/selfcollision.cpp
   src/shapes.cpp

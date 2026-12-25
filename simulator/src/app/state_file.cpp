@@ -37,7 +37,7 @@ void writeMenu(std::ostream& out, const StateSources& from, double now) {
     out << "toast=" << (now < from.toast.until ? from.toast.text : "") << "\n";
     out << "controls=";
     const char* separator = "";
-    for (const std::string& control : from.ui.drawn()) {
+    for (const std::string& control : from.ui.labelsOnScreen()) {
         out << separator << control;
         separator = "|";
     }
@@ -92,7 +92,7 @@ void writeArm(std::ostream& out, const StateSources& from) {
     out << "ik_ball_at=" << targetAt.x << " " << targetAt.y << "\n";
     const std::vector<Mat4> linkPoses = forwardKinematics(from.arm.robot, from.armOnScreen.modelJoints);
     out << "arm_depth=" << from.collision.surfacePenetrationMetres(linkPoses) << "\n";
-    out << "self_depth=" << -from.collision.nearestParts(linkPoses).distance << "\n";
+    out << "self_depth=" << -from.collision.nearestParts(linkPoses).distanceMetres << "\n";
     out << "supply_now=" << session.motors.supplyVolts << "\n";
     out << "supply_lowest=" << session.motors.lowestSupplyVolts << "\n";
     out << "motors_on=" << session.motorsOn() << "\n";
@@ -108,8 +108,8 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "view_width=" << from.currentView().width << "\n";
     out << "table_grid=" << from.tableGrid << "\n";
     writePoint(out, "eye", camera.eye);
-    out << "heading_deg=" << camera.heading / kDegrees << "\n";
-    out << "pitch_deg=" << camera.pitch / kDegrees << "\n";
+    out << "heading_deg=" << camera.headingRadians / kRadiansPerDegree << "\n";
+    out << "pitch_deg=" << camera.pitchRadians / kRadiansPerDegree << "\n";
     out << "gliding=" << from.camera.gliding() << "\n";
 }
 
@@ -143,8 +143,8 @@ void writeTracing(std::ostream& out, const Progress* progress, const TracedViews
     out << "traced_samples=" << progress->samples << "\n";
     out << "traced_ms=" << progress->ms << "\n";
     writePoint(out, "traced_eye", view->camera.eye);
-    out << "traced_heading_deg=" << view->camera.heading / kDegrees << "\n";
-    out << "traced_pitch_deg=" << view->camera.pitch / kDegrees << "\n";
+    out << "traced_heading_deg=" << view->camera.headingRadians / kRadiansPerDegree << "\n";
+    out << "traced_pitch_deg=" << view->camera.pitchRadians / kRadiansPerDegree << "\n";
     writePose(out, "traced_joints", view->pose);
     out << "traced_grid=" << view->tableGrid << "\n";
     out << "traced_size=" << view->width << " " << view->height << "\n";

@@ -80,7 +80,7 @@ void FrameStats::dontTimeThisFrame() {
 }
 
 void FrameStats::sampleDrawn(const Sample& sample) {
-    drawnSampleAgeSeconds_ = unixNow() - sample.t;
+    drawnSampleAgeSeconds_ = unixNow() - sample.sentAtUnixSeconds;
     drawnSampleNumber_ = sample.seq;
     latencySinceReadings_.add(drawnSampleAgeSeconds_);
     latencyTotal_.add(drawnSampleAgeSeconds_);
@@ -176,7 +176,7 @@ void FrameStats::printSamples(const UdpReceiver& receiver, long long lastSampleN
                 latencyTotal_.count);
     std::printf("Last sample: seq %lld,", lastSampleNumber);
     for (int k = 0; k < kAngleCount; ++k) {
-        std::printf(" %s %+.1f deg,", kStreamedJointNames[k], lastPose[k] / kDegrees);
+        std::printf(" %s %+.1f deg,", kStreamedJointNames[k], lastPose[k] / kRadiansPerDegree);
     }
     std::printf(" gripper %.0f%%\n", lastPose[kGripper] * 100);
 }

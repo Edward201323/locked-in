@@ -41,7 +41,7 @@ bool readVisual(const XMLElement& element, const std::string& folder, Visual& vi
     if (!mesh || !mesh->Attribute("filename")) return false;
     const std::string file = mesh->Attribute("filename");
     visual.meshPath = file[0] == '/' ? file : folder + file;
-    visual.origin = readOrigin(element) * scaling(readVec3(mesh, "scale", {1, 1, 1}));
+    visual.linkFromMesh = readOrigin(element) * scaling(readVec3(mesh, "scale", {1, 1, 1}));
     if (const XMLElement* material = element.FirstChildElement("material")) {
         visual.material = attributeOrEmpty(*material, "name");
     }
