@@ -9,9 +9,11 @@
 #include "../style.h"
 #include "geometry.h"
 #include "light_rig.h"
+#include "materials.h"
 #include "openness.h"
 #include "screws.h"
 #include "shaders.h"
+#include "upload.h"
 
 namespace {
 
@@ -197,21 +199,6 @@ bool isLit(const DrawItem& item) {
     return item.role != Role::Ground && item.role != Role::Platform;
 }
 
-// What things are made of in a photograph. The arm model's own white and black are too pure for real plastic; objects
-// keep the material they were given.
-Material photographed(const DrawItem& item) {
-    if (item.role == Role::Printed) return {{0.80, 0.788, 0.755}, 0.50, 0};
-    if (item.role == Role::Servo) return {{0.017, 0.0185, 0.022}, 0.54, 0};
-    const Vec3 c = item.material.color;
-    if (item.role == Role::Object) {
-        const double kOnScreen = 2.2;  // as in the Isaac style, so that one colour suits both
-        return {{std::pow(c.x, kOnScreen), std::pow(c.y, kOnScreen), std::pow(c.z, kOnScreen)}, item.material.roughness, item.material.metallic};
-    }
-    // The marker's colour means something, so it has to come out of the camera as it was given.
-    const double kOnFilm = 2.7;
-    return {{std::pow(c.x, kOnFilm), std::pow(c.y, kOnFilm), std::pow(c.z, kOnFilm)}, item.material.roughness, 0};
-}
-
 void copyMatrix(const Mat4& from, float* to) {
     std::copy(from.m, from.m + 16, to);
 }
@@ -326,11 +313,11 @@ void StudioStyle::drawStudio() {
 void StudioStyle::prepareMeshes(const Frame& frame) {
     for (size_t i = fineShadow_.size(); i < frame.meshes.size(); ++i) {
         const Mesh& shape = frame.meshes[i].shape;
-        welded_.push_back(makeWelded(shape));
+        welded_.push_back(uploadMesh(makeWelded(shape)));
         openness_.bake(welded_.back(), shape.low, shape.high);
-        fineShadow_.push_back(makeShadowMesh(shape, 0.0025));
-        coarseShadow_.push_back(makeShadowMesh(shape, 0.009));
-        screws_.push_back(makeScrews(shape));
+        fineShadow_.push_back(uploadMesh(makeShadowMesh(shape, 0.0025)));
+        coarseShadow_.push_back(uploadMesh(makeShadowMesh(shape, 0.009)));
+        screws_.push_back(uploadMesh(makeScrews(shape)));
         printedAlong_.push_back(printDirection(shape));
     }
 }
@@ -339,7 +326,7 @@ void StudioStyle::placeTable(const Frame& frame) {
     for (const DrawItem& item : frame.items) {
         if (item.role != Role::Platform) continue;
         const Mesh& shape = frame.meshes[item.mesh].shape;
-        if (!plinth_.vertexArray) plinth_ = makePlinth(shape, 0.03);
+        if (!plinth_.vertexArray) plinth_ = uploadMesh(makePlinth(shape, 0.03));
         const Vec3 low = transformPoint(item.model, shape.low), high = transformPoint(item.model, shape.high);
         tableTop_ = high.z, paperHeight_ = low.z;
         tableCentre_ = (low + high) * 0.5, tableHalf_ = (high - low) * 0.5;

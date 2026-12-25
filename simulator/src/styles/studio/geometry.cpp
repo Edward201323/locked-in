@@ -5,8 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
-
-#include <OpenGL/gl3.h>
+#include <utility>
 
 namespace studio {
 
@@ -21,28 +20,7 @@ Vec3 corner(const Mesh& mesh, size_t i) {
 
 }
 
-IndexedMesh uploadMesh(const std::vector<float>& vertices, int floatsPerVertex, const std::vector<uint32_t>& indices) {
-    IndexedMesh out;
-    out.indexCount = static_cast<int>(indices.size());
-    out.vertexCount = static_cast<int>(vertices.size()) / floatsPerVertex;
-    unsigned int buffers[2];
-    glGenVertexArrays(1, &out.vertexArray);
-    glGenBuffers(2, buffers);
-    glBindVertexArray(out.vertexArray);
-    glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
-    glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(float), vertices.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[1]);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(uint32_t), indices.data(), GL_STATIC_DRAW);
-    const int stride = floatsPerVertex * static_cast<int>(sizeof(float));
-    for (int i = 0; i < floatsPerVertex / 3; ++i) {
-        glEnableVertexAttribArray(i);
-        glVertexAttribPointer(i, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(i * 3 * sizeof(float)));
-    }
-    glBindVertexArray(0);
-    return out;
-}
-
-IndexedMesh makeWelded(const Mesh& mesh) {
+MeshData makeWelded(const Mesh& mesh) {
     struct Corner {
         std::array<float, 6> v;
         bool operator==(const Corner& other) const { return v == other.v; }
@@ -68,10 +46,10 @@ IndexedMesh makeWelded(const Mesh& mesh) {
         if (isNew) vertices.insert(vertices.end(), corner.v.begin(), corner.v.end());
         indices[i] = place->second;
     }
-    return uploadMesh(vertices, 6, indices);
+    return {std::move(vertices), 6, std::move(indices)};
 }
 
-IndexedMesh makeShadowMesh(const Mesh& mesh, double cell) {
+MeshData makeShadowMesh(const Mesh& mesh, double cell) {
     struct Cluster {
         Vec3 sum;
         int count = 0;
@@ -105,10 +83,10 @@ IndexedMesh makeShadowMesh(const Mesh& mesh, double cell) {
     triangles.erase(std::unique(triangles.begin(), triangles.end()), triangles.end());
     std::vector<uint32_t> indices;
     for (const auto& t : triangles) indices.insert(indices.end(), t.begin(), t.end());
-    return uploadMesh(vertices, 3, indices);
+    return {std::move(vertices), 3, std::move(indices)};
 }
 
-IndexedMesh makePlinth(const Mesh& platform, double cornerRadius) {
+MeshData makePlinth(const Mesh& platform, double cornerRadius) {
     const double kTopRound = 0.0012, kBottomRound = 0.0010;
     const int kRoundSteps = 8, kCornerSteps = 16, kSideSteps = 80;
 
@@ -172,7 +150,7 @@ IndexedMesh makePlinth(const Mesh& platform, double cornerRadius) {
     const uint32_t centre = rings * around;
     add({middle.x, middle.y, top}, {0, 0, 1});
     for (uint32_t i = 0; i < around; ++i) indices.insert(indices.end(), {centre, i, (i + 1) % around});
-    return uploadMesh(vertices, 6, indices);
+    return {std::move(vertices), 6, std::move(indices)};
 }
 
 Vec3 printDirection(const Mesh& mesh) {

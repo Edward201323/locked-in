@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace studio {
@@ -78,7 +79,7 @@ std::vector<Screw> screwsOf(size_t triangles) {
 
 }
 
-IndexedMesh makeScrews(const Mesh& part) {
+MeshData makeScrews(const Mesh& part) {
     // From the middle of the head outwards: how far, how high, both as a part of the radius, and how steep there.
     const double profile[][3] = {{0, 0.62, 0}, {0.45, 0.58, 0.15}, {0.75, 0.48, 0.45}, {0.93, 0.30, 0.90}, {1.0, 0.10, 1.45}, {1.0, 0, 1.57}};
     const int kRings = 6, kAround = 20;
@@ -107,7 +108,7 @@ IndexedMesh makeScrews(const Mesh& part) {
             }
         }
     }
-    return indices.empty() ? IndexedMesh() : uploadMesh(vertices, 9, indices);
+    return {std::move(vertices), 9, std::move(indices)};
 }
 
 }
