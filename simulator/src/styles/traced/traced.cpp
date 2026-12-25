@@ -25,12 +25,17 @@ namespace {
 
 const double kMoved = 0.0006;  // metres. A real arm that stands still still trembles by a tick of its encoders
 const size_t kMostMoments = 1000;
-// Bytes for the driver in one frame. A whole picture of a big window takes it up to 4 ms, this much 1.5; a preview is smaller anyway.
-const int kMostAtOnce = 8 << 20;
+const double kStill = 0.05;    // seconds without a change after which nothing moves any more
+// Bytes for the driver in one frame. A whole picture of a big window takes it up to 4 ms, this much half of that. A preview made while
+// things move has to fit in, or it would be on its way for longer than it takes to make the next.
+const int kMostAtOnce = 12 << 20;
 
+// Previews differ in size from one to the next, and new memory for each would take longer than the picture itself. So there is
+// memory for the whole view, and a smaller picture fills a corner of it.
 struct Texture {
     unsigned int name = 0;
-    int width = 0, height = 0;
+    int roomAcross = 0, roomDown = 0;
+    int width = 0, height = 0;  // of the picture in it
 };
 
 class TracedStyle : public Style {
@@ -65,6 +70,7 @@ private:
     std::deque<Moment> moments_;   // asked for, from the one on screen to the newest
     bool there_ = false;           // shown_ holds a picture of moments_.front()
     bool rested_ = false;
+    double askedAt_ = 0;           // when that was, in the time of the frames
     bool preview_ = false, clean_ = false;  // of the picture on screen
     Progress progress_;
 
@@ -149,16 +155,18 @@ void TracedStyle::ask(const Frame& frame) {
     progress_.asked = job(frame).ask(setupOf(frame), pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, frame.width, frame.height));
     items_.clear();
     std::copy_if(frame.items.begin(), frame.items.end(), std::back_inserter(items_), isTraced);
+    askedAt_ = frame.seconds;
     moments_.push_back({progress_.asked, scene, frame.width, frame.height});
     if (moments_.size() > kMostMoments) moments_.erase(moments_.begin() + 1);  // the first may be on screen
 }
 
 // Takes the newest picture and gives it to the driver, in the texture that is not on screen.
 void TracedStyle::fetch() {
-    if (job_->take(print_)) {
+    // One that is on its way gets there first. If the next always took its place, none would ever get on screen while things move.
+    if (!sending_ && job_->take(print_)) {
         const auto wanted = std::find_if(moments_.begin(), moments_.end(), [&](const Moment& m) { return m.number == print_.moment; });
         // After a rest a picture is begun again from nothing. The one on screen stays until there is a better one.
-        const bool worse = there_ && wanted == moments_.begin() && print_.samples < progress_.samples && !print_.clean;
+        const bool worse = there_ && !preview_ && wanted == moments_.begin() && print_.samples < progress_.samples && !print_.clean;
         sending_ = wanted != moments_.end() && !worse;
         rowsSent_ = 0;
         if (sending_) printOf_ = *wanted;
@@ -168,10 +176,12 @@ void TracedStyle::fetch() {
     glBindTexture(GL_TEXTURE_2D, coming_.name);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     // Into the memory that is there already, and in the order the driver has it itself: that takes a tenth of the time.
-    if (print_.width != coming_.width || print_.height != coming_.height) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, print_.width, print_.height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
-        coming_.width = print_.width, coming_.height = print_.height;
+    if (print_.width > coming_.roomAcross || print_.height > coming_.roomDown) {
+        coming_.roomAcross = std::max({coming_.roomAcross, print_.width, printOf_.width});
+        coming_.roomDown = std::max({coming_.roomDown, print_.height, printOf_.height});
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, coming_.roomAcross, coming_.roomDown, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
     }
+    coming_.width = print_.width, coming_.height = print_.height;
     const int rows = std::min(print_.height - rowsSent_, std::max(1, kMostAtOnce / (print_.width * 4)));
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, rowsSent_, print_.width, rows, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV,
                     &print_.forScreen[static_cast<size_t>(rowsSent_) * print_.width * 4]);
@@ -198,15 +208,20 @@ bool TracedStyle::ready(const Frame& frame) {
             if (there_) moments_.pop_front();  // the one on screen is of the new moment as well, as nothing has changed
         }
     }
-    if (moved) ask(frame);
+    if (moved) {
+        // Things begin to move, or the size is another: the big picture that may be on its way would only keep the first preview waiting.
+        if (frame.seconds - askedAt_ > kStill || frame.width != printOf_.width || frame.height != printOf_.height) sending_ = false;
+        ask(frame);
+    }
     fetch();
 
     progress_.trouble = job_->trouble();
     if (!progress_.trouble.empty()) there_ = false;
     // Another window than it was asked for shows the middle of it, as high as the window. It must not be too narrow for that.
     const bool fits = there_ && static_cast<double>(frame.width) * moments_.front().height <= static_cast<double>(frame.height) * moments_.front().width;
+    const bool moving = moments_.size() > 1 || (preview_ && frame.seconds - askedAt_ < kStill);
     using State = Progress::State;
-    progress_.state = !progress_.trouble.empty() ? State::Failed : !fits ? State::Waiting : preview_ || moments_.size() > 1 ? State::Moving
+    progress_.state = !progress_.trouble.empty() ? State::Failed : !fits ? State::Waiting : moving ? State::Moving
                       : clean_ ? State::Done : State::Refining;
     progress_.moment = fits ? moments_.front().number : 0;
     progress_.width = fits ? shown_.width : 0;
@@ -221,6 +236,7 @@ void TracedStyle::render(const Frame& frame) {
     glUseProgram(pictureProgram_);
     glBindTexture(GL_TEXTURE_2D, shown_.name);
     setInteger(pictureProgram_, "uPicture", 0);
+    glUniform2f(glGetUniformLocation(pictureProgram_, "uSize"), static_cast<float>(shown_.width), static_cast<float>(shown_.height));
     setNumber(pictureProgram_, "uPart", static_cast<double>(frame.width) / frame.height / (static_cast<double>(moment.width) / moment.height));
     glBindVertexArray(noVertices_);
     glDrawArrays(GL_TRIANGLES, 0, 3);

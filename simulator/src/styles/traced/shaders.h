@@ -14,12 +14,14 @@ void main() {
 
 const char* const kPictureFragment = R"(#version 410 core
 in vec2 vAt;
-uniform sampler2D uPicture;  // its first row is the top one
+uniform sampler2D uPicture;  // the first row is the top one
+uniform vec2 uSize;          // of the picture in it, in pixels; what lies beyond is left from others
 uniform float uPart;         // how much of its width fills the view
 out vec4 fragColor;
 
 void main() {
-    fragColor = vec4(textureLod(uPicture, vec2(0.5 + (vAt.x - 0.5) * uPart, 1.0 - vAt.y), 0.0).rgb, 1.0);
+    vec2 at = clamp(vec2(0.5 + (vAt.x - 0.5) * uPart, 1.0 - vAt.y) * uSize, vec2(0.5), uSize - 0.5);
+    fragColor = vec4(textureLod(uPicture, at / vec2(textureSize(uPicture, 0)), 0.0).rgb, 1.0);
 }
 )";
 
