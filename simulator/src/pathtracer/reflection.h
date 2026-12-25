@@ -173,14 +173,6 @@ inline ReflectedLight reflectedTowardEye(METAL_THREAD const Reflection& r, float
     return reflected;
 }
 
-#ifndef __METAL_VERSION__
-inline float3 sentBack(const Reflection& r, float3 toLight, const float2* coatReflectance, float& probabilityDensity) {
-    const ReflectedLight reflected = reflectedTowardEye(r, toLight, coatReflectance);
-    probabilityDensity = reflected.probabilityDensity;
-    return reflected.all;
-}
-#endif
-
 inline float3 randomReflectedDirection(METAL_THREAD const Reflection& r, METAL_THREAD Random& random) {
     float2 pair = nextRandomPair(random);
     float3 inTangentAxes;

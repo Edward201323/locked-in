@@ -355,10 +355,9 @@ void testSurfaces() {
                     inParallel(32, kThreads, [&](int part) {
                         for (int i = 0; i < 6000; ++i) {
                             Random random = randomFor(static_cast<uint>(i), static_cast<uint>(part), 1, 77);
-                            float chance = 0;
                             const float3 to = randomReflectedDirection(r, random);
-                            const float3 back = sentBack(r, to, coatReflectance, chance);
-                            parts[part].add(chance > 0 ? back.y / chance : 0.0);
+                            const ReflectedLight back = reflectedTowardEye(r, to, coatReflectance);
+                            parts[part].add(back.probabilityDensity > 0 ? back.all.y / back.probabilityDensity : 0.0);
                         }
                     });
                     Tally all;
@@ -382,9 +381,10 @@ void testSurfaces() {
             const Surface surface = surfaceLike(stuff.matte, stuff.mirror, dice.between(0.1, 1), i % 7 != 0);
             const float3 a = leaning(dice.between(0.05, 1), dice.next() * kTurn);
             const float3 b = leaning(dice.between(0.05, 1), dice.next() * kTurn);
-            float unused;
-            const float3 there = sentBack(reflectionOf(surface, a, coatReflectance), b, coatReflectance, unused) / b.z;
-            const float3 back = sentBack(reflectionOf(surface, b, coatReflectance), a, coatReflectance, unused) / a.z;
+            const Reflection towardA = reflectionOf(surface, a, coatReflectance);
+            const Reflection towardB = reflectionOf(surface, b, coatReflectance);
+            const float3 there = reflectedTowardEye(towardA, b, coatReflectance).all / b.z;
+            const float3 back = reflectedTowardEye(towardB, a, coatReflectance).all / a.z;
             CHECK_MSG(std::fabs(there.y - back.y) <= 1e-3f * (there.y + back.y) + 1e-6f,
                       number(there.y) + " and " + number(back.y));
         }
@@ -401,10 +401,10 @@ void testSurfaces() {
                     double all = 0;
                     for (int up = 0; up < kUp * kFine; ++up) {
                         for (int around = 0; around < kAround * kFine; ++around) {
-                            float chance = 0;
-                            sentBack(r, leaning((up + 0.5) / (kUp * kFine), (around + 0.5) / (kAround * kFine) * kTurn),
-                                     coatReflectance, chance);
-                            const double here = chance * kTurn / (kUp * kFine) / (kAround * kFine);
+                            const float3 to =
+                                leaning((up + 0.5) / (kUp * kFine), (around + 0.5) / (kAround * kFine) * kTurn);
+                            const float density = reflectedTowardEye(r, to, coatReflectance).probabilityDensity;
+                            const double here = density * kTurn / (kUp * kFine) / (kAround * kFine);
                             wanted[up / kFine * kAround + around / kFine] += here;
                             all += here;
                         }
@@ -460,14 +460,14 @@ void testSurfaces() {
             const float3 light = leaning(cosines[static_cast<int>(dice.next() * 7)], dice.next() * kTurn);
             const Surface surface = surfaceLike(stuff.matte, stuff.mirror, dice.between(0, 1), i % 3 != 0);
             const Reflection r = reflectionOf(surface, eye, coatReflectance);
-            float chance;
-            const float3 back = sentBack(r, light, coatReflectance, chance);
+            const ReflectedLight reflected = reflectedTowardEye(r, light, coatReflectance);
+            const float3 back = reflected.all;
             Random random = randomFor(static_cast<uint>(i), 0, 0, 1);
             const float3 to = randomReflectedDirection(r, random);
             const bool goodLight = isfinite(back.x) && isfinite(back.y) && isfinite(back.z) && back.x >= 0;
-            const bool goodChance = isfinite(chance) && chance >= 0;
+            const bool goodDensity = isfinite(reflected.probabilityDensity) && reflected.probabilityDensity >= 0;
             const bool goodDirection = std::fabs(simd::length(to) - 1) < 1e-3f;
-            bad += !(goodLight && goodChance && goodDirection);
+            bad += !(goodLight && goodDensity && goodDirection);
         }
         CHECK_MSG(bad == 0, number(bad) + " of 300000");
     });
