@@ -43,6 +43,7 @@ long Job::ask(Setup setup, const View& view) {
         const std::lock_guard<std::mutex> lock(mutex_);
         moment = ++moments_;
         lastAsked_ = now;
+        if (!newest_.preview) isNew_ = false;  // a fine picture of what is not there any more would look like going back
         if (!trouble_.empty() && (forGood_ || now - gaveUpAt_ < kTryAgainAfter)) return moment;
         moved_ = true;
         if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true;
