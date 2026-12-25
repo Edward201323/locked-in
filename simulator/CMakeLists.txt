@@ -90,9 +90,11 @@ add_executable(simulator
   src/main.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
+  src/app/captures.cpp
   src/app/command_checks.cpp
   src/app/gripper_target.cpp
   src/app/options.cpp
+  src/app/recording_list.cpp
   src/app/scene_items.cpp
   src/app/trace_to_file.cpp
   src/app/user_input.cpp

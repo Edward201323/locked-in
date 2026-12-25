@@ -21,9 +21,11 @@
 
 #include "app/arm_collision.h"
 #include "app/arm_model.h"
+#include "app/captures.h"
 #include "app/command_checks.h"
 #include "app/gripper_target.h"
 #include "app/options.h"
+#include "app/recording_list.h"
 #include "app/scene_items.h"
 #include "app/trace_to_file.h"
 #include "app/user_input.h"
@@ -42,7 +44,6 @@
 #include "udp.h"
 #include "ui.h"
 #include "urdf.h"
-#include "video.h"
 
 namespace {
 
@@ -53,33 +54,6 @@ int failWith(const std::string& error) {
 
 double unixNow() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
-}
-
-double recordingSeconds(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
-    auto timeOf = [](const std::string& line, double& t) {
-        return !line.empty() && line[0] != '#' && std::sscanf(line.c_str(), "%*s %lf", &t) == 1;
-    };
-    std::string line;
-    double first = 0, last = 0;
-    bool found = false;
-    while (!found && std::getline(file, line)) found = timeOf(line, first);
-    if (!found) return 0;
-    file.clear();
-    file.seekg(0, std::ios::end);
-    const std::streamoff size = file.tellg(), from = std::max<std::streamoff>(0, size - 1024);
-    file.seekg(from);
-    if (from > 0) std::getline(file, line);
-    last = first;
-    while (std::getline(file, line)) timeOf(line, last);
-    return std::max(0.0, last - first);
-}
-
-std::string clockTime(double seconds) {
-    const int whole = static_cast<int>(std::max(0.0, seconds));
-    char words[32];
-    std::snprintf(words, sizeof words, "%d:%02d", whole / 60, whole % 60);
-    return words;
 }
 
 }
@@ -148,75 +122,8 @@ int main(int argc, char** argv) {
     ViewCamera camera(options, collision.tableTopZ);
     const auto goToView = [&](View view) { camera.goToView(view, collision.outlinePoints(armOnScreen.jointValues)); };
 
-    std::filesystem::path shotsDir = options.screenshotsDir;
-    if (options.screenshotsDir.empty()) {
-        std::filesystem::path scripts = options.streamerDir;
-        if (!scripts.has_filename()) scripts = scripts.parent_path();
-        shotsDir = scripts.parent_path() / "screenshots";
-    }
-    auto stampedName = [&](const std::filesystem::path& folder, const std::string& ending) {
-        std::error_code ignored;
-        std::filesystem::create_directories(folder, ignored);
-        const std::time_t now = std::time(nullptr);
-        std::tm local{};
-        localtime_r(&now, &local);
-        char stamp[40];
-        std::strftime(stamp, sizeof stamp, "so101-%Y%m%d-%H%M%S", &local);
-        std::string name = std::string(stamp) + ending;
-        for (int copy = 2; std::filesystem::exists(folder / name); ++copy) {
-            name = std::string(stamp) + "-" + std::to_string(copy) + ending;
-        }
-        return name;
-    };
-    auto savePicture = [&](int w, int h) {
-        const std::string name = stampedName(shotsDir, ".png");
-        if (!writePng((shotsDir / name).string(), w, h, renderer.readPixels(w, h))) {
-            std::fprintf(stderr, "Could not save %s\n", (shotsDir / name).string().c_str());
-            return std::string();
-        }
-        std::printf("Saved %s\n", (shotsDir / name).string().c_str());
-        return name;
-    };
-    int wantPicture = 0;
-    std::string toast;
-    double toastUntil = 0;
-
-    std::filesystem::path videosDir = options.videosDir;
-    if (options.videosDir.empty()) videosDir = shotsDir.parent_path() / "videos";
-    VideoWriter video;
-    const double kVideoRate = 60;
-    bool wantVideo = false;
-    std::string videoName;
-    double videoStartedAt = 0, videoPictureAt = 0;
-    int videoWidth = 0, videoHeight = 0;
-    std::vector<unsigned char> videoPixels;
-    auto stopVideo = [&](const std::string& why) {
-        std::string problem;
-        const double length = glfwGetTime() - videoStartedAt;
-        const long pictures = video.frames();
-        if (video.finish(problem)) {
-            std::printf("Saved %s (%.1f s, %ld pictures)%s\n", (videosDir / videoName).string().c_str(), length, pictures, why.c_str());
-            toast = "Saved videos/" + videoName + " (" + clockTime(length) + ")";
-        } else {
-            std::fprintf(stderr, "Could not save %s: %s\n", (videosDir / videoName).string().c_str(), problem.c_str());
-            toast = "Could not save the video";
-        }
-        toastUntil = glfwGetTime() + 4;
-    };
-    auto startVideo = [&](int w, int h) {
-        videoName = stampedName(videosDir, ".mp4");
-        std::string problem;
-        if (!video.start((videosDir / videoName).string(), w, h, problem)) {
-            std::fprintf(stderr, "Could not record a video: %s\n", problem.c_str());
-            toast = "Could not record a video";
-            toastUntil = glfwGetTime() + 4;
-            return;
-        }
-        videoWidth = w, videoHeight = h;
-        videoStartedAt = glfwGetTime();
-        videoPictureAt = -1;
-        std::printf("Recording a video of the window to %s\n", (videosDir / videoName).string().c_str());
-    };
+    Captures captures(options);
+    Toast toast;
 
     // What the window showed when a traced picture was asked for. They come later than that, and `state` says what the one on screen is of.
     struct TracedMoment {
@@ -272,10 +179,8 @@ int main(int argc, char** argv) {
     bool shownWarning = false;
     bool noticeIsError = false;
     ChildProcess streamer;
-    const std::string recordingsDir = options.streamerDir + "/recordings";
+    RecordingList recordings(options.streamerDir + "/recordings");
     const std::string port = std::to_string(options.port);
-    std::vector<std::string> recordings;
-    std::map<std::string, std::pair<std::filesystem::file_time_type, double>> lengths;
     double playSpeed = 1;
     bool playLoop = false;
     bool playPaused = false;
@@ -284,7 +189,7 @@ int main(int argc, char** argv) {
     double toldAt = -10;
     double liveVolts = 0, lowestVolts = 0;
     const double kLowVolts = 4.2;
-    double scannedAt = -10, recordStartedAt = 0;
+    double recordStartedAt = 0;
     const double kCountdown = 3;
     double countdownUntil = 0;
     std::string pendingCompose;
@@ -381,7 +286,7 @@ int main(int argc, char** argv) {
             start(kind, name, {scripts + "/stream_angles.py", "--udp-port", port, "live"});
         } else if (kind == Source::Recording) {
             std::vector<std::string> command = {scripts + "/stream_angles.py", "--udp-port", port, "replay",
-                                                recordingsDir + "/" + name + ".txt", "--controls", "--speed",
+                                                recordings.pathOf(name), "--controls", "--speed",
                                                 std::to_string(playSpeed)};
             if (playLoop) command.push_back("--loop");
             start(kind, name, command);
@@ -423,13 +328,6 @@ int main(int argc, char** argv) {
         playPaused = !playPaused;
         toldAt = glfwGetTime();
         streamer.send(playPaused ? "pause\n" : "resume\n");
-    };
-    auto nextTakeName = [&]() {
-        for (int number = 1;; ++number) {
-            char name[32];
-            std::snprintf(name, sizeof name, "take-%02d", number);
-            if (!std::filesystem::exists(recordingsDir + "/" + name + ".txt")) return std::string(name);
-        }
     };
     double shownRate = 0;
     double shownFps = 0;
@@ -509,13 +407,13 @@ int main(int argc, char** argv) {
         out << "status=" << shownStatus << "\n";
         out << "status_is_warning=" << shownWarning << "\n";
         out << "following=" << shownFollowing << "\n";
-        out << "toast=" << (now < toastUntil ? toast : "") << "\n";
+        out << "toast=" << (now < toast.until ? toast.text : "") << "\n";
         out << "controls=";
         for (size_t i = 0; i < ui.drawn().size(); ++i) out << (i ? "|" : "") << ui.drawn()[i];
         out << "\n";
         out << "recordings=";
-        for (size_t i = 0; i < recordings.size(); ++i) {
-            out << (i ? "|" : "") << recordings[i] << ":" << (lengths.count(recordings[i]) ? lengths[recordings[i]].second : -1.0);
+        for (size_t i = 0; i < recordings.names.size(); ++i) {
+            out << (i ? "|" : "") << recordings.names[i] << ":" << recordings.secondsOf(recordings.names[i]);
         }
         out << "\n";
         out << "first_shown=" << firstShown << "\n";
@@ -553,7 +451,7 @@ int main(int argc, char** argv) {
         out << "samples_per_second=" << shownRate << "\nfps=" << shownFps << "\nlatency_ms=" << shownLatency << "\n";
         six("last_sample", armOnScreen.sample.values);
         out << "frames=" << frames << "\nwindow=" << windowSize(window).width << " " << windowSize(window).height << "\n";
-        out << "filming=" << video.filming() << "\nvideo_pictures=" << video.frames() << "\n";
+        out << "filming=" << captures.video.filming() << "\nvideo_pictures=" << captures.video.frames() << "\n";
         // How far tracing has got, and then what the traced picture on screen shows: nothing after the "=" if there is none.
         const char* const tracedNames[] = {"waiting", "moving", "refining", "done", "failed"};
         const Progress* const progress = renderer.progress();
@@ -737,8 +635,8 @@ int main(int argc, char** argv) {
             if (key == GLFW_KEY_1) goToView(View::Front);
             if (key == GLFW_KEY_2) goToView(View::Side);
             if (key == GLFW_KEY_3) goToView(View::Top);
-            if (key == GLFW_KEY_P) wantPicture = shift ? 2 : 1;
-            if (key == GLFW_KEY_V) wantVideo = true;
+            if (key == GLFW_KEY_P) captures.pictureRequest = shift ? PictureRequest::WholeWindow : PictureRequest::ViewOnly;
+            if (key == GLFW_KEY_V) captures.videoToggleRequested = true;
             if (key == GLFW_KEY_G) tableGrid = !tableGrid;
             if (key == GLFW_KEY_TAB) menuOpen = !menuOpen;
             keySpace = keySpace || key == GLFW_KEY_SPACE;
@@ -852,8 +750,7 @@ int main(int argc, char** argv) {
             if (step.blocked && !finishing) {
                 const std::vector<Mat4> refused = forwardKinematics(arm.robot, asModel(step.refused.data()));
                 const bool byItself = collision.selfDepthWithMargin(refused) > std::max(collision.tableDepthWithMargin(refused), 0.0);
-                toast = byItself ? "The arm is in its own way" : "The table is in the way";
-                toastUntil = frameStart + 1.2;
+                toast = {byItself ? "The arm is in its own way" : "The table is in the way", frameStart + 1.2};
             }
             const bool stuck = stuckSince >= 0 && frameStart - stuckSince > 0.4;
             if (stuck && !finishing && !target.grabbed) {
@@ -898,7 +795,7 @@ int main(int argc, char** argv) {
             camera.pose.heading += 0.2 * kDegrees;
             for (int k = 0; k < 5; ++k) armOnScreen.jointValues[arm.jointMaps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
             if (static_cast<int>(benchTimes.size()) >= options.benchFrames + kBenchWarmUp) scriptQuit = true;
-        } else if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) && !video.filming() && !wantPicture && shotPath.empty() && options.screenshot.empty()) {
+        } else if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) && !captures.video.filming() && captures.pictureRequest == PictureRequest::None && shotPath.empty() && options.screenshot.empty()) {
             renderer.rest();  // nobody sees a window that is put away
         } else {
             renderer.render(viewWidth, height, frameStart - started, scene, items);
@@ -917,12 +814,7 @@ int main(int argc, char** argv) {
             while (tracedMoments.size() > 1000 || (!tracedMoments.empty() && tracedMoments.front().number < progress->moment)) tracedMoments.pop_front();
             drawnMoment = progress->moment, drawnWidth = progress->width;
         }
-        if (wantPicture == 1) {
-            const std::string name = savePicture(viewWidth, height);
-            toast = name.empty() ? "Could not save the picture" : "Saved screenshots/" + name;
-            toastUntil = frameStart + 3;
-            wantPicture = 0;
-        }
+        if (captures.pictureRequest == PictureRequest::ViewOnly) captures.savePicture(renderer, viewWidth, height, frameStart, toast);
         if (keyEscape && !menuShown) glfwSetWindowShouldClose(window, GLFW_TRUE);
 
         if (menuShown) {
@@ -1004,46 +896,26 @@ int main(int argc, char** argv) {
                 } else if (source == Source::Pose) {
                     notice = noticeIsError ? "Edit servos stopped: " + streamer.lastLine() : "";
                 } else if (source == Source::Record || source == Source::Compose) {
-                    const std::string file = recordingsDir + "/" + playing + ".txt";
                     if (noticeIsError) {
                         notice = "Could not record: " + streamer.lastLine();
-                    } else if (!std::filesystem::exists(file)) {
+                    } else if (!recordings.fileExists(playing)) {
                         notice = "Cancelled. Nothing was recorded.";
                     } else {
-                        const std::string length = clockTime(recordingSeconds(file));
+                        const std::string length = minutesAndSeconds(recordingSeconds(recordings.pathOf(playing)));
                         notice = "Recording stopped. Saved " + playing + ", " + length + " long.";
                         if (source == Source::Compose && led.pose != asPose(restPose)) notice += " It does not end at rest: the arm found no clear way back.";
-                        toast = "Stopped: saved " + playing + " (" + length + ")";
-                        toastUntil = frameStart + 4;
+                        toast = {"Stopped: saved " + playing + " (" + length + ")", frameStart + 4};
                     }
                     countdownUntil = 0;
                     recLive = finishing = false;
-                    scannedAt = -10;
+                    recordings.rescanNextFrame();
                     if (quitWhenAtRest) break;
                 } else {
                     notice = noticeIsError ? "Live stopped: " + streamer.lastLine() : "Live stopped.";
                 }
                 source = Source::None;
             }
-            if (frameStart - scannedAt > 2) {
-                scannedAt = frameStart;
-                std::vector<std::pair<std::filesystem::file_time_type, std::string>> found;
-                std::error_code ignored;
-                for (const auto& entry : std::filesystem::directory_iterator(recordingsDir, ignored)) {
-                    if (entry.path().extension() == ".txt") {
-                        found.push_back({entry.last_write_time(ignored), entry.path().stem().string()});
-                    }
-                }
-                std::sort(found.rbegin(), found.rend());
-                recordings.clear();
-                for (const auto& [written, name] : found) {
-                    recordings.push_back(name);
-                    auto known = lengths.find(name);
-                    if (known == lengths.end() || known->second.first != written) {
-                        lengths[name] = {written, recordingSeconds(recordingsDir + "/" + name + ".txt")};
-                    }
-                }
-            }
+            recordings.rescanIfDue(frameStart);
             if (countdownUntil > 0 && frameStart >= countdownUntil) {
                 countdownUntil = 0;
                 if (!pendingCompose.empty()) {
@@ -1130,13 +1002,13 @@ int main(int argc, char** argv) {
             } else if (source == Source::Record && !recLive) {
                 status = "Recording " + playing + ": connecting to the arm...";
             } else if (source == Source::Record) {
-                status = "Recording " + playing + ", " + clockTime(frameStart - recordStartedAt) +
+                status = "Recording " + playing + ", " + minutesAndSeconds(frameStart - recordStartedAt) +
                          ". Move the arm by hand. Start and finish folded at rest if you will play it on the real arm.";
             } else if (source == Source::Compose && finishing) {
                 status = "Finishing " + playing + ": the arm on screen goes back to rest, then it is saved" +
                          (quitWhenAtRest ? " and the simulator quits. Close the window again to quit now." : ".");
             } else if (source == Source::Compose) {
-                status = "Recording " + playing + (recLive ? ", " + clockTime(frameStart - recordStartedAt) : "") +
+                status = "Recording " + playing + (recLive ? ", " + minutesAndSeconds(frameStart - recordStartedAt) : "") +
                          ". The sliders move the arm on screen; the real arm is not touched.";
             } else if (source == Source::Pose && finishing) {
                 status = "Going back to rest...";
@@ -1253,7 +1125,7 @@ int main(int argc, char** argv) {
                 if (name.empty()) {
                     notice = "Give the recording a name first.";
                     noticeIsError = true;
-                } else if (std::filesystem::exists(recordingsDir + "/" + name + ".txt")) {
+                } else if (recordings.fileExists(name)) {
                     notice = "There is already a recording called " + name + ". Pick another name.";
                     noticeIsError = true;
                 } else {
@@ -1287,24 +1159,24 @@ int main(int argc, char** argv) {
                     } else if (save && name.empty()) {
                         notice = "A recording needs a name.";
                         noticeIsError = true;
-                    } else if (save && std::filesystem::exists(recordingsDir + "/" + name + ".txt")) {
+                    } else if (save && recordings.fileExists(name)) {
                         notice = "There is already a recording called " + name + ". Pick another name.";
                         noticeIsError = true;
                     } else if (save) {
                         std::error_code failed;
-                        std::filesystem::rename(recordingsDir + "/" + chosen + ".txt", recordingsDir + "/" + name + ".txt", failed);
+                        std::filesystem::rename(recordings.pathOf(chosen), recordings.pathOf(name), failed);
                         notice = failed ? "Could not rename " + chosen + ": " + failed.message() : "Renamed " + chosen + " to " + name + ".";
                         noticeIsError = static_cast<bool>(failed);
                         if (!failed) chosen = name;
                         nameTyped = chosen;
-                        scannedAt = -10;
+                        recordings.rescanNextFrame();
                     }
                 } else {
                     ui.textIn(left + 60, at, 28, chosen, 13, theme::strong);
                     at += 34;
                 }
                 ui.textIn(left, at, 24, "Length", 12.5, theme::label);
-                ui.textIn(left + 60, at, 24, lengths.count(chosen) ? clockTime(lengths[chosen].second) : "-", 12.5, theme::text);
+                ui.textIn(left + 60, at, 24, recordings.lengthOf(chosen), 12.5, theme::text);
                 at += 28;
                 ui.toggle(left, at, inner, "Move the real arm", withRealArm, source == Source::None);
                 at += 32;
@@ -1318,8 +1190,8 @@ int main(int argc, char** argv) {
                         streamer.send(line);
                     }
                     at += 16;
-                    const std::string total = clockTime(playTotal);
-                    ui.text(left, at, clockTime(playAt), 11.5, theme::label);
+                    const std::string total = minutesAndSeconds(playTotal);
+                    ui.text(left, at, minutesAndSeconds(playAt), 11.5, theme::label);
                     ui.text(left + inner - ui.textWidth(total, 11.5), at, total, 11.5, theme::label);
                     at += 22;
                     if (ui.button(left, at, half(), buttonHeight, playPaused ? "Resume" : "Pause", true)) togglePause();
@@ -1375,10 +1247,10 @@ int main(int argc, char** argv) {
                     if (wide("Delete", true) || keyEnter) {
                         if (onScreen()) stopSource();
                         std::error_code failed;
-                        std::filesystem::remove(recordingsDir + "/" + chosen + ".txt", failed);
+                        std::filesystem::remove(recordings.pathOf(chosen), failed);
                         notice = failed ? "Could not delete " + chosen + ": " + failed.message() : "Deleted " + chosen + ".";
                         noticeIsError = static_cast<bool>(failed);
-                        scannedAt = -10;
+                        recordings.rescanNextFrame();
                         page = Page::Main;
                     }
                     if (wide("Cancel")) page = Page::Recording;
@@ -1404,14 +1276,14 @@ int main(int argc, char** argv) {
             auto taskUp = [&]() { return busy() || page != Page::Main; };
 
             auto openNewRecording = [&]() {
-                nameTyped = nextTakeName();
+                nameTyped = recordings.nextTakeName();
                 notice.clear();
                 page = Page::NewRecording;
             };
             auto drawList = [&]() {
                 const size_t most = 14;
-                const size_t hidden = recordings.size() > most ? recordings.size() - most : 0;
-                const size_t rows = std::min(most, recordings.size());
+                const size_t hidden = recordings.names.size() > most ? recordings.names.size() - most : 0;
+                const size_t rows = std::min(most, recordings.names.size());
                 const double listTop = at, listHeight = std::max<size_t>(rows, 1) * rowHeight + 4;
                 ui.rect(left, listTop, inner, listHeight, theme::field, 4);
                 if (hidden && ui.hovering(left, listTop, inner, listHeight)) scrollLeftOver += wheel, wheel = 0;
@@ -1420,12 +1292,12 @@ int main(int argc, char** argv) {
                 const long wanted = static_cast<long>(firstShown) - whole;
                 firstShown = static_cast<size_t>(std::max(0L, std::min(static_cast<long>(hidden), wanted)));
                 const double rowWidth = inner - 4 - (hidden ? 8 : 0);
-                if (recordings.empty()) ui.textIn(left + 12, listTop + 2, rowHeight, "None yet", 12.5, theme::faint);
+                if (recordings.names.empty()) ui.textIn(left + 12, listTop + 2, rowHeight, "None yet", 12.5, theme::faint);
                 for (size_t i = 0; i < rows; ++i) {
-                    const std::string& name = recordings[firstShown + i];
+                    const std::string& name = recordings.names[firstShown + i];
                     const bool current = source == Source::Recording && playing == name;
                     const double rowTop = listTop + 2 + i * rowHeight;
-                    const std::string length = clockTime(lengths[name].second);
+                    const std::string length = recordings.lengthOf(name);
                     const Color ink = current ? theme::onAccent : theme::faint;
                     if (ui.row(left + 2, rowTop, rowWidth, rowHeight, name, current)) {
                         chosen = nameTyped = name;
@@ -1436,7 +1308,7 @@ int main(int argc, char** argv) {
                     ui.textIn(left + rowWidth - 22 - ui.textWidth(length, 12), rowTop, rowHeight, length, 12, ink);
                 }
                 if (hidden) {
-                    const double barHeight = listHeight - 8, thumb = barHeight * most / recordings.size();
+                    const double barHeight = listHeight - 8, thumb = barHeight * most / recordings.names.size();
                     ui.rect(left + inner - 7, listTop + 4 + (barHeight - thumb) * firstShown / hidden, 4, thumb, theme::faint, 2);
                 }
                 at += listHeight + 8;
@@ -1477,16 +1349,15 @@ int main(int argc, char** argv) {
                 if (const int picked = ui.choice(left, at, inner, 26, labels, current); picked >= 0 && picked != current) {
                     if (std::string problem; !renderer.setStyle(styles[picked].name, problem)) {
                         std::fprintf(stderr, "%s\n", problem.c_str());
-                        toast = std::string("Could not switch to ") + styles[picked].label;
-                        toastUntil = frameStart + 4;
+                        toast = {std::string("Could not switch to ") + styles[picked].label, frameStart + 4};
                     }
                 }
                 at += 26 + 4;
                 ui.toggle(left, at, inner, "10 cm grid on the table (G)", tableGrid);
                 at += 24 + 10;
                 caption("Save");
-                if (ui.button(left, at, half(), 26, "Picture (P)", false)) wantPicture = 1;
-                if (ui.button(left + half() + gap, at, half(), 26, video.filming() ? "Stop video (V)" : "Video (V)", video.filming())) wantVideo = true;
+                if (ui.button(left, at, half(), 26, "Picture (P)", false)) captures.pictureRequest = PictureRequest::ViewOnly;
+                if (ui.button(left + half() + gap, at, half(), 26, captures.video.filming() ? "Stop video (V)" : "Video (V)", captures.video.filming())) captures.videoToggleRequested = true;
                 at += 26 + 8;
             };
             auto drawKeys = [&]() {
@@ -1515,7 +1386,7 @@ int main(int argc, char** argv) {
             const std::vector<Section> sections = {
                 {"Arm", Icon::Arm, false, source != Source::None && !recordingRuns, drawArm},
                 {"Recordings", Icon::Recordings, false, recordingRuns || countdownUntil > 0, drawRecordings},
-                {"View", Icon::View, true, video.filming(), drawView},
+                {"View", Icon::View, true, captures.video.filming(), drawView},
                 {"Keys", Icon::Keys, true, false, drawKeys},
             };
 
@@ -1547,7 +1418,7 @@ int main(int argc, char** argv) {
             shownFollowing = following;
             double chipLeft = 10;
             std::vector<std::string> chips = {"Perspective", following};
-            if (frameStart < toastUntil) chips.push_back(toast);
+            if (frameStart < toast.until) chips.push_back(toast.text);
             for (const std::string& words : chips) {
                 const double chipWidth = ui.textWidth(words, 12) + 20;
                 ui.rect(chipLeft, 10, chipWidth, 24, theme::overlay, 4);
@@ -1580,7 +1451,7 @@ int main(int argc, char** argv) {
                 ui.text(middleX - ui.textWidth(caption, 12) / 2, middleY - box / 2 + 14, caption, 12, theme::text);
                 ui.text(middleX - ui.textWidth(count, size) / 2, middleY - size * 1.36 / 2 + 10, count, size, theme::strong);
             } else if (source == Source::Record || source == Source::Compose) {
-                std::string words = "REC  " + clockTime(frameStart - recordStartedAt);
+                std::string words = "REC  " + minutesAndSeconds(frameStart - recordStartedAt);
                 Color back{0.80f, 0.12f, 0.10f, 0.95f}, ink{1, 1, 1, 1};
                 if (finishing) {
                     words = "Finishing...";
@@ -1608,9 +1479,9 @@ int main(int argc, char** argv) {
                 const double stripWidth = std::min(440.0, viewPoints - 240), stripTop = windowHeight - 42;
                 if (stripWidth > 160) {
                     const double stripLeft = (viewPoints - stripWidth) / 2;
-                    const std::string total = clockTime(playTotal);
+                    const std::string total = minutesAndSeconds(playTotal);
                     ui.rect(stripLeft, stripTop, stripWidth, 26, theme::overlay, 4);
-                    ui.text(stripLeft + 12, stripTop + (26 - 12 * 1.36) / 2, clockTime(shownAt), 12, theme::text);
+                    ui.text(stripLeft + 12, stripTop + (26 - 12 * 1.36) / 2, minutesAndSeconds(shownAt), 12, theme::text);
                     ui.text(stripLeft + stripWidth - 12 - ui.textWidth(total, 12), stripTop + (26 - 12 * 1.36) / 2, total, 12, theme::text);
                     double fraction = shownAt / playTotal;
                     ui.progress(101, stripLeft + 52, stripTop + 5, stripWidth - 104, fraction, false);
@@ -1680,32 +1551,11 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "[do] nothing on screen is labelled \"%s\"\n", label.c_str());
                 scriptFailed = true;
             }
-            if (wantPicture == 2) {
-                const std::string name = savePicture(width, height);
-                toast = name.empty() ? "Could not save the picture" : "Saved screenshots/" + name;
-                toastUntil = frameStart + 3;
-                wantPicture = 0;
-            }
+            if (captures.pictureRequest == PictureRequest::WholeWindow) captures.savePicture(renderer, width, height, frameStart, toast);
             input.textFieldFocused = ui.editing();
             if (const std::string copied = ui.takeCopied(); !copied.empty()) glfwSetClipboardString(window, copied.c_str());
         }
-        if (wantVideo) {
-            wantVideo = false;
-            if (video.filming()) {
-                stopVideo("");
-            } else {
-                startVideo(width, height);
-            }
-        }
-        if (video.filming()) {
-            if (width != videoWidth || height != videoHeight) {
-                stopVideo(": the window changed size");
-            } else if (frameStart - videoPictureAt >= 1 / kVideoRate - 0.002) {
-                renderer.readForFilm(width, height, videoPixels);
-                video.add(videoPixels.data(), frameStart - videoStartedAt);
-                videoPictureAt = frameStart;
-            }
-        }
+        captures.updateVideo(renderer, width, height, frameStart, toast);
         ++frames;
         if (!shotPath.empty()) {
             if (!writePng(shotPath, width, height, renderer.readPixels(width, height))) {
@@ -1743,7 +1593,7 @@ int main(int argc, char** argv) {
                               (receiver.received - samplesAtStatus) / seconds, fps,
                               latencyCount ? latencySum / latencyCount * 1000 : 0.0, receiver.lost);
             }
-            const std::string shown = video.filming() ? std::string(title) + " | recording video " + clockTime(now - videoStartedAt) : title;
+            const std::string shown = captures.video.filming() ? std::string(title) + " | recording video " + minutesAndSeconds(now - captures.videoStartedAt) : title;
             glfwSetWindowTitle(window, shown.c_str());
             latencyTotal += latencySum;
             latencyTotalCount += latencyCount;
@@ -1755,7 +1605,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (video.filming()) stopVideo(": the simulator was closed");
+    if (captures.video.filming()) captures.stopVideo(": the simulator was closed", toast);
     const double seconds = glfwGetTime() - started;
     latencyTotal += latencySum;
     latencyTotalCount += latencyCount;
