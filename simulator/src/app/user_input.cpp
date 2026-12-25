@@ -97,7 +97,7 @@ void onKey(GLFWwindow* window, int pressedKey, int, int action, int modifiers) {
 }
 
 void InputQueue::addScroll(double notches, double now) {
-    // After a flick on a trackpad macOS goes on sending wheel events for a second or so: without a gap they are one gesture.
+    // macOS goes on sending wheel events for a second after a flick on a trackpad: without a gap they are one gesture.
     if (now - lastScrollAt > 0.1) scrollGestureBeganAt = now;
     lastScrollAt = now;
     scrollNotches += notches;

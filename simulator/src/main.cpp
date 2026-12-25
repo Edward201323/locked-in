@@ -23,10 +23,11 @@
 #include "app/arm_model.h"
 #include "app/command_checks.h"
 #include "app/options.h"
+#include "app/scene_items.h"
 #include "app/trace_to_file.h"
 #include "app/user_input.h"
+#include "app/view_camera.h"
 #include "app/window.h"
-#include "camera.h"
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
@@ -37,7 +38,6 @@
 #include "process.h"
 #include "renderer.h"
 #include "selfcollision.h"
-#include "shapes.h"
 #include "stl.h"
 #include "udp.h"
 #include "ui.h"
@@ -144,114 +144,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    struct Part {
-        int link, mesh;
-        Mat4 origin;
-        Role role;
-    };
-    std::map<std::string, int> meshIds;
-    for (const auto& [path, mesh] : meshFiles) meshIds[path] = renderer.addMesh(mesh);
-    std::vector<Part> partsToDraw;
-    for (size_t i = 0; i < arm.robot.links.size(); ++i) {
-        for (const Visual& visual : arm.robot.links[i].visuals) {
-            const Role role = visual.material == "sts3215" ? Role::Servo : Role::Printed;
-            partsToDraw.push_back({static_cast<int>(i), meshIds[visual.meshPath], visual.origin, role});
-        }
-    }
-
-    DrawItem platform;
-    platform.mesh = renderer.addMesh(makeSlab(kPlatformWidth, kPlatformDepth, kPlatformHeight, 0.03, 0.003));
-    platform.model = translation({kPlatformCentreX, 0, collision.tableTopZ});
-    platform.role = Role::Platform;
-
-    std::vector<DrawItem> objects;
-    for (const SceneObject& wanted : options.objects) {
-        const double size = 0.04, bevel = 0.001, floor = collision.surfaceHeightAt(wanted.x, wanted.y);
-        DrawItem object;
-        object.role = Role::Object;
-        if (wanted.kind == ObjectKind::Box) {
-            object.mesh = renderer.addMesh(makeSlab(size, size, size, 2 * bevel, bevel));
-            object.model = translation({wanted.x, wanted.y, floor + size});  // a slab's origin is in the middle of its top
-            object.material = {{0.75, 0.13, 0.10}, 0.45, 0};
-        } else {
-            object.mesh = renderer.addMesh(makeSphere(size / 2, 64));
-            object.model = translation({wanted.x, wanted.y, floor + size / 2});
-            object.material = {{0.80, 0.79, 0.77}, 0.12, 1};
-        }
-        objects.push_back(object);
-    }
-
-    const double kMarkerRadius = 0.011;
-    DrawItem marker;
-    marker.mesh = renderer.addMesh(makeSphere(kMarkerRadius));
-    marker.material.roughness = 0.35;
-    marker.role = Role::Marker;
-
-    Scene scene;
-    const Vec3 lookedAt{0.07, 0, 0.12};
-    const double kMoveSpeed = 0.5;
-    const double kTurnPerPixel = 0.2 * kDegrees;
-    const double kLowestEye = collision.tableTopZ - kPlatformHeight + 0.02;
-    const double startAzimuth = options.viewAzimuthDegrees * kDegrees, startElevation = options.viewElevationDegrees * kDegrees;
-    scene.eye = lookedAt + Vec3{std::cos(startElevation) * std::cos(startAzimuth),
-                                std::cos(startElevation) * std::sin(startAzimuth), std::sin(startElevation)};
-    double heading = std::atan2(lookedAt.y - scene.eye.y, lookedAt.x - scene.eye.x);
-    double pitch = -startElevation;
-    scene.verticalFov = 38 * kDegrees;
-    if (options.cameraPlacement) {
-        scene.eye = options.cameraPlacement->eye;
-        const Vec3 toward = normalize(options.cameraPlacement->lookAt - scene.eye);
-        heading = std::atan2(toward.y, toward.x);
-        pitch = std::asin(toward.z);
-        scene.verticalFov = options.cameraPlacement->verticalFovDegrees * kDegrees;
-    }
-    const CameraPose home{scene.eye, heading, pitch};
-    auto lookFrom = [&](double azimuth, double elevation) {
-        const double a = azimuth * kDegrees, e = elevation * kDegrees;
-        const Vec3 eye = lookedAt + Vec3{std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
-        return CameraPose{eye, std::atan2(lookedAt.y - eye.y, lookedAt.x - eye.x), -e};
-    };
-    auto placeCamera = [&](const CameraPose& pose) { scene.eye = pose.eye, heading = pose.heading, pitch = pose.pitch; };
-    // The camera is on its way to a view, until it is there or somebody takes over. The arm reaches 0.46 m from lookedAt at most.
-    std::optional<CameraGlide> glide;
-    double glideStartedAt = 0;
-    const CameraRoom cameraRoom{lookedAt, 0.6, collision.tableTopZ + 0.02};
-    const bool cameraGlides = options.screenshot.empty() && options.traced.empty() && options.benchFrames == 0;  // else nobody watches it
-    enum View { kHome, kFront, kSide, kTop };
-    auto setView = [&](int view) {
-        const CameraPose from{scene.eye, heading, pitch};
-        const CameraPose to = view == kHome ? home : view == kFront ? lookFrom(0, 12) : view == kSide ? lookFrom(-90, 12) : lookFrom(-90, 89);
-        if (!cameraGlides) return placeCamera(to);
-        if (glide && glide->end() == to) return;
-        if (from == to) return glide.reset();
-        glide.emplace(from, to, cameraRoom, collision.outlinePoints(armOnScreen.jointValues));
-        glideStartedAt = glfwGetTime();
-    };
-
-    struct CameraAxes {
-        Vec3 forward, right, up;
-    };
-    auto cameraAxes = [&]() {
-        const Vec3 forward{std::cos(pitch) * std::cos(heading), std::cos(pitch) * std::sin(heading), std::sin(pitch)};
-        const Vec3 right{std::sin(heading), -std::cos(heading), 0};
-        return CameraAxes{forward, right, cross(right, forward)};
-    };
-    auto rayThrough = [&](double px, double py, double viewWidth, double viewHeight) {
-        const CameraAxes axes = cameraAxes();
-        const double reach = std::tan(scene.verticalFov / 2);
-        const double across = (2 * px / viewWidth - 1) * reach * viewWidth / viewHeight, upwards = (1 - 2 * py / viewHeight) * reach;
-        return normalize(axes.forward + axes.right * across + axes.up * upwards);
-    };
-    auto toView = [&](Vec3 point, double viewWidth, double viewHeight, double& px, double& py, double& depth) {
-        const CameraAxes axes = cameraAxes();
-        const Vec3 from = point - scene.eye;
-        depth = dot(from, axes.forward);
-        if (depth < 0.03) return false;
-        const double reach = std::tan(scene.verticalFov / 2);
-        px = (dot(from, axes.right) / (depth * reach * viewWidth / viewHeight) + 1) / 2 * viewWidth;
-        py = (1 - dot(from, axes.up) / (depth * reach)) / 2 * viewHeight;
-        return true;
-    };
+    SceneItems sceneItems = makeSceneItems(arm, meshFiles, collision, options.objects, renderer);
+    ViewCamera camera(options, collision.tableTopZ);
+    const auto goToView = [&](View view) { camera.goToView(view, collision.outlinePoints(armOnScreen.jointValues)); };
 
     std::filesystem::path shotsDir = options.screenshotsDir;
     if (options.screenshotsDir.empty()) {
@@ -326,8 +221,8 @@ int main(int argc, char** argv) {
     // What the window showed when a traced picture was asked for. They come later than that, and `state` says what the one on screen is of.
     struct TracedMoment {
         long number;
-        double heading, pitch, joints[6];
-        Vec3 eye;
+        CameraPose camera;
+        double joints[6];
         bool grid;
         int width, height;
     };
@@ -344,7 +239,6 @@ int main(int argc, char** argv) {
     };
     bool othersReady = false;
 
-    double movedAt = glfwGetTime();
     double mouseX = 0, mouseY = 0;
     bool dragging = false;
 
@@ -565,7 +459,7 @@ int main(int argc, char** argv) {
     double shownLatency = 0;
     if (menuShown && options.followLiveArm) startSource(Source::Live, "");
     if (menuShown && !options.followLiveArm && !options.playRecording.empty()) startSource(Source::Recording, options.playRecording);
-    scene.tableGrid = options.tableGrid;
+    bool tableGrid = options.tableGrid;
     std::vector<DrawItem> items;
 
     long long frames = 0, framesAtStatus = 0, samplesAtStatus = 0, fresh = 0;
@@ -623,6 +517,10 @@ int main(int argc, char** argv) {
     const char* const kSourceNames[] = {"None", "Live", "Recording", "Record", "Compose", "Pose", "Edit", "ArmPlayback"};
     std::string waitingFor;  // a line of the state, and until when
     double waitUntil = 0, waitCheckedAt = 0;
+    auto targetOnScreen = [&]() -> std::optional<ScreenPoint> {
+        if (!ikShown) return std::nullopt;
+        return camera.project(ikTarget, {viewAcross(), static_cast<double>(windowSize(window).height)});
+    };
     auto describe = [&](std::ostream& out) {
         out.precision(9);
         auto six = [&](const char* name, const double* values) {
@@ -662,11 +560,9 @@ int main(int argc, char** argv) {
         six("rest_pose", restPose);
         out << "ik_shown=" << ikShown << "\nik_grabbed=" << ikGrabbed << "\nik_miss=" << ikMiss << "\n";
         out << "ik_target=" << ikTarget.x << " " << ikTarget.y << " " << ikTarget.z << "\n";
-        double ballX = -1, ballY = -1, depth = 0;
-        int w = 1, h = 1;
-        glfwGetWindowSize(window, &w, &h);
-        if (ikShown) toView(ikTarget, viewAcross(), h, ballX, ballY, depth);
-        out << "ik_ball_at=" << ballX << " " << ballY << "\n";
+        const std::optional<ScreenPoint> ball = targetOnScreen();
+        const Point ballAt = ball ? Point{ball->x, ball->y} : Point{-1, -1};
+        out << "ik_ball_at=" << ballAt.x << " " << ballAt.y << "\n";
         const std::vector<Mat4> placed = forwardKinematics(arm.robot, armOnScreen.jointValues);
         out << "arm_depth=" << collision.tableDepth(placed) << "\n";
         out << "self_depth=" << -collision.nearestParts(placed).distance << "\n";
@@ -676,13 +572,13 @@ int main(int argc, char** argv) {
         const char* const sectionNames[] = {"Arm", "Recordings", "View", "Keys"};
         static_assert(sizeof sectionNames / sizeof *sectionNames == kSectionCount, "every page has a name");
         out << "menu_open=" << menuOpen << "\nshown=" << sectionNames[shown] << "\nview_width=" << viewAcross() << "\n";
-        out << "table_grid=" << scene.tableGrid << "\n";
-        out << "eye=" << scene.eye.x << " " << scene.eye.y << " " << scene.eye.z << "\n";
-        out << "heading_deg=" << heading / kDegrees << "\npitch_deg=" << pitch / kDegrees << "\ngliding=" << glide.has_value() << "\n";
+        out << "table_grid=" << tableGrid << "\n";
+        out << "eye=" << camera.pose.eye.x << " " << camera.pose.eye.y << " " << camera.pose.eye.z << "\n";
+        out << "heading_deg=" << camera.pose.heading / kDegrees << "\npitch_deg=" << camera.pose.pitch / kDegrees << "\ngliding=" << camera.gliding() << "\n";
         out << "samples_received=" << receiver.received << "\nsamples_lost=" << receiver.lost << "\nsamples_malformed=" << receiver.malformed << "\n";
         out << "samples_per_second=" << shownRate << "\nfps=" << shownFps << "\nlatency_ms=" << shownLatency << "\n";
         six("last_sample", armOnScreen.sample.values);
-        out << "frames=" << frames << "\nwindow=" << w << " " << h << "\n";
+        out << "frames=" << frames << "\nwindow=" << windowSize(window).width << " " << windowSize(window).height << "\n";
         out << "filming=" << video.filming() << "\nvideo_pictures=" << video.frames() << "\n";
         // How far tracing has got, and then what the traced picture on screen shows: nothing after the "=" if there is none.
         const char* const tracedNames[] = {"waiting", "moving", "refining", "done", "failed"};
@@ -692,8 +588,8 @@ int main(int argc, char** argv) {
         out << "traced_trouble=" << (progress ? progress->trouble : "") << "\ntraces_started=" << tracesStarted << "\n";
         if (traced) {
             out << "traced_moment=" << traced->number << "\ntraced_samples=" << progress->samples << "\ntraced_ms=" << progress->ms << "\n";
-            out << "traced_eye=" << traced->eye.x << " " << traced->eye.y << " " << traced->eye.z << "\n";
-            out << "traced_heading_deg=" << traced->heading / kDegrees << "\ntraced_pitch_deg=" << traced->pitch / kDegrees << "\n";
+            out << "traced_eye=" << traced->camera.eye.x << " " << traced->camera.eye.y << " " << traced->camera.eye.z << "\n";
+            out << "traced_heading_deg=" << traced->camera.heading / kDegrees << "\ntraced_pitch_deg=" << traced->camera.pitch / kDegrees << "\n";
             six("traced_joints", traced->joints);
             out << "traced_grid=" << traced->grid << "\ntraced_size=" << traced->width << " " << traced->height << "\n";
         } else {
@@ -829,11 +725,14 @@ int main(int argc, char** argv) {
                 if (verb == "drag") {
                     understood = static_cast<bool>(numbers >> a >> b >> c >> d);
                 } else {
-                    int w = 1, h = 1;
-                    glfwGetWindowSize(window, &w, &h);
-                    double depth = 0;
-                    understood = static_cast<bool>(numbers >> c >> d) && ikShown && toView(ikTarget, viewAcross(), h, a, b, depth);
-                    c += a, d += b;
+                    const std::optional<ScreenPoint> ball = targetOnScreen();
+                    understood = static_cast<bool>(numbers >> c >> d) && ball;
+                    if (ball) {
+                        a = ball->x;
+                        b = ball->y;
+                    }
+                    c += a;
+                    d += b;
                 }
                 if (understood) {
                     scriptDrag.from[0] = a, scriptDrag.from[1] = b, scriptDrag.to[0] = c, scriptDrag.to[1] = d;
@@ -860,13 +759,13 @@ int main(int argc, char** argv) {
         }
         bool keySpace = false, keyDelete = false, keyEnter = false, keyEscape = false;
         for (const auto& [key, shift] : shortcuts) {
-            if (key == GLFW_KEY_R) setView(kHome);
-            if (key == GLFW_KEY_1) setView(kFront);
-            if (key == GLFW_KEY_2) setView(kSide);
-            if (key == GLFW_KEY_3) setView(kTop);
+            if (key == GLFW_KEY_R) goToView(View::Home);
+            if (key == GLFW_KEY_1) goToView(View::Front);
+            if (key == GLFW_KEY_2) goToView(View::Side);
+            if (key == GLFW_KEY_3) goToView(View::Top);
             if (key == GLFW_KEY_P) wantPicture = shift ? 2 : 1;
             if (key == GLFW_KEY_V) wantVideo = true;
-            if (key == GLFW_KEY_G) scene.tableGrid = !scene.tableGrid;
+            if (key == GLFW_KEY_G) tableGrid = !tableGrid;
             if (key == GLFW_KEY_TAB) menuOpen = !menuOpen;
             keySpace = keySpace || key == GLFW_KEY_SPACE;
             keyDelete = keyDelete || key == GLFW_KEY_DELETE;
@@ -922,40 +821,34 @@ int main(int argc, char** argv) {
         }
         double wheel = std::exchange(input.scrollNotches, 0);  // what nobody has a use for in this frame is not kept for the next
 
-        if (glide) {
-            placeCamera(glide->at(frameStart - glideStartedAt));
-            const bool scrolling = wheel != 0 && input.scrollGestureBeganAt > glideStartedAt && !onMenu(x, y);
-            if (frameStart - glideStartedAt >= CameraGlide::kSeconds || scrolling) glide.reset();
-        }
+        camera.followGlide(frameStart, wheel != 0 && !onMenu(x, y), input.scrollGestureBeganAt);
 
         const double viewPoints = viewAcross();
+        const ViewSize view{viewPoints, static_cast<double>(windowHeight)};
         const bool ikOn = arm.tipLink >= 0 && haveRanges && !finishing && !askedToFinish &&
                           (source == Source::Pose || source == Source::Compose || source == Source::Edit);
         const bool ikLetGo = ikGrabbed && (!held || !ikOn);
         if (ikLetGo) ikGrabbed = false;
         ikHover = false;
         if (ikOn && ikShown && !onMenu(x, y) && !dragging) {
-            double ballX = 0, ballY = 0, depth = 0;
-            if (toView(ikTarget, viewPoints, windowHeight, ballX, ballY, depth)) {
-                const double radius = kMarkerRadius / (depth * std::tan(scene.verticalFov / 2)) * windowHeight / 2;
+            if (const std::optional<ScreenPoint> ball = camera.project(ikTarget, view)) {
+                const double radius = kTargetMarkerRadius / (ball->depth * std::tan(camera.verticalFov / 2)) * view.height / 2;
                 const double grabWithin = std::max(14.0, 1.6 * radius);
-                ikHover = (x - ballX) * (x - ballX) + (y - ballY) * (y - ballY) <= grabWithin * grabWithin;
+                ikHover = (x - ball->x) * (x - ball->x) + (y - ball->y) * (y - ball->y) <= grabWithin * grabWithin;
                 if (ikHover && pressedNow) {
                     ikGrabbed = true;
-                    const Vec3 forward = cameraAxes().forward, ray = rayThrough(x, y, viewPoints, windowHeight);
-                    ikGrabOffset = ikTarget - (scene.eye + ray * (dot(ikTarget - scene.eye, forward) / dot(ray, forward)));
+                    const Vec3 forward = camera.axes().forward, ray = camera.rayThrough(x, y, view);
+                    ikGrabOffset = ikTarget - (camera.pose.eye + ray * (dot(ikTarget - camera.pose.eye, forward) / dot(ray, forward)));
                 }
             }
         }
         const bool turning = held && !menuHolds && !ikGrabbed;
-        if (turning || ikGrabbed) glide.reset();
+        if (turning || ikGrabbed) camera.stopGlide();
         if (turning != dragging) {
             glfwSetInputMode(window, GLFW_CURSOR, turning ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
             if (!pretendDrag) glfwGetCursorPos(window, &x, &y);  // it may have been put elsewhere
         } else if (turning) {
-            heading -= (x - mouseX) * kTurnPerPixel;
-            pitch -= (y - mouseY) * kTurnPerPixel;
-            pitch = std::max(-89 * kDegrees, std::min(89 * kDegrees, pitch));
+            camera.turn(x - mouseX, y - mouseY);
         }
         dragging = turning, mouseX = x, mouseY = y;
 
@@ -963,16 +856,15 @@ int main(int argc, char** argv) {
             return glfwGetKey(window, letter) == GLFW_PRESS || glfwGetKey(window, arrow) == GLFW_PRESS ||
                    (letter == scriptHolds && frameStart < scriptHoldsUntil);
         };
-        const Vec3 facing{std::cos(pitch) * std::cos(heading), std::cos(pitch) * std::sin(heading), std::sin(pitch)};
-        const Vec3 sideways{std::sin(heading), -std::cos(heading), 0};
-        const double step = input.textFieldFocused ? 0 : kMoveSpeed * std::min(frameStart - movedAt, 0.1);
-        movedAt = frameStart;
-        const bool ahead = down(GLFW_KEY_W, GLFW_KEY_UP), back = down(GLFW_KEY_S, GLFW_KEY_DOWN);
-        const bool right = down(GLFW_KEY_D, GLFW_KEY_RIGHT), left = down(GLFW_KEY_A, GLFW_KEY_LEFT);
-        if (!input.textFieldFocused && (ahead || back || right || left)) glide.reset();
-        scene.eye = scene.eye + facing * (step * (ahead - back)) + sideways * (step * (right - left));
-        scene.eye.z = std::max(scene.eye.z, kLowestEye);
-        scene.target = scene.eye + facing;
+        MoveKeys moveKeys;
+        moveKeys.forward = down(GLFW_KEY_W, GLFW_KEY_UP);
+        moveKeys.back = down(GLFW_KEY_S, GLFW_KEY_DOWN);
+        moveKeys.right = down(GLFW_KEY_D, GLFW_KEY_RIGHT);
+        moveKeys.left = down(GLFW_KEY_A, GLFW_KEY_LEFT);
+        camera.moveWithKeys(moveKeys, input.textFieldFocused, frameStart);
+        const CameraAxes axes = camera.axes();
+        const Vec3 facing = axes.forward;
+        const Scene scene{camera.pose.eye, camera.pose.eye + axes.forward, camera.verticalFov, tableGrid};
         int width = 0, height = 0;
         glfwGetFramebufferSize(window, &width, &height);
         if (width == 0 || height == 0) {
@@ -1002,9 +894,9 @@ int main(int argc, char** argv) {
                 return tipPosition(arm, forwardKinematics(arm.robot, values));
             };
             if (ikGrabbed) {
-                const Vec3 ray = rayThrough(x, y, viewPoints, windowHeight);
+                const Vec3 ray = camera.rayThrough(x, y, view);
                 const Vec3 held3d = ikTarget - ikGrabOffset;
-                ikTarget = scene.eye + ray * (dot(held3d - scene.eye, facing) / dot(ray, facing)) + ikGrabOffset;
+                ikTarget = camera.pose.eye + ray * (dot(held3d - camera.pose.eye, facing) / dot(ray, facing)) + ikGrabOffset;
                 ikTarget = ikTarget + facing * (wheel * 0.01);
                 wheel = 0;
                 ikTarget.z = std::max(ikTarget.z, collision.surfaceHeightAt(ikTarget.x, ikTarget.y) + 0.005);
@@ -1066,17 +958,11 @@ int main(int argc, char** argv) {
         }
 
         const std::vector<Mat4> world = forwardKinematics(arm.robot, armOnScreen.jointValues);
-        items.clear();
-        items.push_back(platform);
-        items.insert(items.end(), objects.begin(), objects.end());
         if (ikShown) {
-            marker.material.color = ikMiss > 0.003 ? Vec3{0.86, 0.16, 0.12} : ikGrabbed || ikHover ? Vec3{1.0, 0.66, 0.22} : Vec3{0.96, 0.45, 0.10};
-            marker.model = translation(ikTarget);
-            items.push_back(marker);
+            sceneItems.targetMarker.material.color = ikMiss > 0.003 ? Vec3{0.86, 0.16, 0.12} : ikGrabbed || ikHover ? Vec3{1.0, 0.66, 0.22} : Vec3{0.96, 0.45, 0.10};
+            sceneItems.targetMarker.model = translation(ikTarget);
         }
-        for (const Part& part : partsToDraw) {
-            items.push_back({part.mesh, world[part.link] * part.origin, {}, part.role});
-        }
+        listDrawItems(sceneItems, ikShown, world, items);
         const int viewWidth = std::max(static_cast<int>(std::lround(viewPoints * width / windowWidth)), 1);
         if (!options.traced.empty()) {
             const bool traced = traceToFile(options, scene, items, renderer.meshes(), viewWidth, height);
@@ -1095,7 +981,7 @@ int main(int argc, char** argv) {
             }
             glFinish();
             benchTimes.push_back((glfwGetTime() - benchFrom) * 1000);
-            heading += 0.2 * kDegrees;
+            camera.pose.heading += 0.2 * kDegrees;
             for (int k = 0; k < 5; ++k) armOnScreen.jointValues[arm.jointMaps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
             if (static_cast<int>(benchTimes.size()) >= options.benchFrames + kBenchWarmUp) scriptQuit = true;
         } else if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) && !video.filming() && !wantPicture && shotPath.empty() && options.screenshot.empty()) {
@@ -1111,7 +997,7 @@ int main(int argc, char** argv) {
         if (const Progress* const progress = renderer.progress()) {
             if (progress->asked != tracesStarted) {
                 tracesStarted = progress->asked;
-                tracedMoments.push_back({tracesStarted, heading, pitch, {}, scene.eye, scene.tableGrid, viewWidth, height});
+                tracedMoments.push_back({tracesStarted, camera.pose, {}, tableGrid, viewWidth, height});
                 std::copy(armOnScreen.sample.values, armOnScreen.sample.values + 6, tracedMoments.back().joints);
             }
             while (tracedMoments.size() > 1000 || (!tracedMoments.empty() && tracedMoments.front().number < progress->moment)) tracedMoments.pop_front();
@@ -1662,7 +1548,7 @@ int main(int argc, char** argv) {
                 const char* const names[4] = {"Home (R)", "Front (1)", "Side (2)", "Top (3)"};
                 const double each = (inner - 3 * 4) / 4;
                 for (int view = 0; view < 4; ++view) {
-                    if (ui.button(left + view * (each + 4), at, each, 26, names[view], false)) setView(view);
+                    if (ui.button(left + view * (each + 4), at, each, 26, names[view], false)) goToView(static_cast<View>(view));
                 }
                 at += 26 + 10;
                 caption("Style");
@@ -1681,7 +1567,7 @@ int main(int argc, char** argv) {
                     }
                 }
                 at += 26 + 4;
-                ui.toggle(left, at, inner, "10 cm grid on the table (G)", scene.tableGrid);
+                ui.toggle(left, at, inner, "10 cm grid on the table (G)", tableGrid);
                 at += 24 + 10;
                 caption("Save");
                 if (ui.button(left, at, half(), 26, "Picture (P)", false)) wantPicture = 1;
@@ -1796,10 +1682,9 @@ int main(int argc, char** argv) {
             }
             if (ikShown) {
                 const Vec3 tip = tipPosition(arm, world);
-                double fromX = 0, fromY = 0, toX = 0, toY = 0, depth = 0;
-                if (length(ikTarget - tip) > 0.004 && toView(tip, viewPoints, windowHeight, fromX, fromY, depth) &&
-                    toView(ikTarget, viewPoints, windowHeight, toX, toY, depth)) {
-                    ui.line(fromX, fromY, toX, toY, 1.5, ikMiss > 0.003 ? Color{1.0f, 0.74f, 0.30f, 1} : Color{1, 1, 1, 0.7f});
+                const std::optional<ScreenPoint> from = camera.project(tip, view), to = camera.project(ikTarget, view);
+                if (length(ikTarget - tip) > 0.004 && from && to) {
+                    ui.line(from->x, from->y, to->x, to->y, 1.5, ikMiss > 0.003 ? Color{1.0f, 0.74f, 0.30f, 1} : Color{1, 1, 1, 0.7f});
                 }
             }
             if (playTotal > 0 && (source == Source::Recording || source == Source::ArmPlayback)) {
@@ -1817,18 +1702,18 @@ int main(int argc, char** argv) {
                 }
             }
             {
-                const Vec3 above = cross(sideways, facing);
+                const Vec3 sideways = axes.right, above = axes.up;
                 struct Axis {
                     Vec3 direction;
                     Color color;
                     const char* name;
                 };
-                Axis axes[3] = {{{1, 0, 0}, {0.90f, 0.27f, 0.24f, 1}, "X"},
+                Axis arrows[3] = {{{1, 0, 0}, {0.90f, 0.27f, 0.24f, 1}, "X"},
                                 {{0, 1, 0}, {0.50f, 0.76f, 0.16f, 1}, "Y"},
                                 {{0, 0, 1}, {0.26f, 0.56f, 0.93f, 1}, "Z"}};
-                std::sort(axes, axes + 3, [&](const Axis& a, const Axis& b) { return dot(a.direction, facing) > dot(b.direction, facing); });
+                std::sort(arrows, arrows + 3, [&](const Axis& a, const Axis& b) { return dot(a.direction, facing) > dot(b.direction, facing); });
                 const double originX = 54, originY = windowHeight - 54, reach = 36;
-                for (const Axis& axis : axes) {
+                for (const Axis& axis : arrows) {
                     const double dx = dot(axis.direction, sideways) * reach, dy = -dot(axis.direction, above) * reach;
                     ui.line(originX, originY, originX + dx, originY + dy, 2.2, axis.color);
                     ui.text(originX + dx * 1.28 - 4, originY + dy * 1.28 - 8, axis.name, 12, axis.color);
