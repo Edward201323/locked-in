@@ -1,0 +1,116 @@
+#pragma once
+
+#include "metal_compat.h"
+
+namespace pathtracer {
+
+struct Ray {
+    float3 origin, direction;
+};
+
+enum LookKind { kPlain, kPrinted, kServo, kTable };
+
+struct Look {
+    float3 color;
+    float3 printedAlong;
+    float roughness;
+    float metallic;
+    int kind;
+    float step = 0.0f;
+    float3 goesOn = vec3(0.0f);
+};
+
+struct Corner {
+    float3 position, normal;
+};
+
+struct Placement {
+    float4 toWorld[3];
+    float4 toLocal[3];
+    Look look;
+};
+
+inline float3 turned(METAL_DEVICE const float4* rows, float3 v) {
+    return vec3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v));
+}
+inline float3 moved(METAL_DEVICE const float4* rows, float3 p) {
+    return turned(rows, p) + vec3(rows[0].w, rows[1].w, rows[2].w);
+}
+inline float3 turnedNormal(METAL_DEVICE const float4* inverseRows, float3 n) {
+    return normalize(inverseRows[0].xyz * n.x + inverseRows[1].xyz * n.y + inverseRows[2].xyz * n.z);
+}
+
+struct Softbox {
+    float3 centre, across, up;
+    float3 front;
+    float3 radiance;
+    float lamp, spread;
+    float spotInside;
+};
+
+SHARED_CONSTANT int kMostBoxes = 4;
+
+struct Room {
+    Softbox boxes[kMostBoxes];
+    int boxCount;
+    float3 domeColor;
+    float domeLevel, domeRise;
+    int hasPaper;
+    float3 paperColor;
+    float2 tableCentre, tableHalf;
+    float paperHeight, tableTop, paperFlat, paperCurve, paperTop;
+    float wallLamps;
+    int grid;
+};
+
+struct View {
+    float3 eye, forward;
+    float3 right, up;
+    int width, height;
+};
+
+struct Surface {
+    float3 position;
+    float3 start;
+    float3 facet;
+    float3 normal;
+    float3 matte, mirror, glow;
+    float roughness;
+    float coat;
+    bool isTranslucent = false;
+};
+
+struct Found {
+    float distance;
+    int thing;
+    float3 position, positionOnRoundSurface, facet, normal;
+    float3 localPosition, localFacet;
+};
+
+inline float selfHitMargin(float3 p) { return 4e-6f * (1.0f + brightest(abs(p))); }
+
+inline float3 pointOnRoundSurfaceByHanikasMethod(float3 p, METAL_DEVICE const Corner& a, METAL_DEVICE const Corner& b,
+                                  METAL_DEVICE const Corner& c, float u, float v) {
+    const float3 fromA = p - a.position;
+    const float3 fromB = p - b.position;
+    const float3 fromC = p - c.position;
+    return p - (a.normal * (min(dot(fromA, a.normal), 0.0f) * (1.0f - u - v)) +
+                b.normal * (min(dot(fromB, b.normal), 0.0f) * u) + c.normal * (min(dot(fromC, c.normal), 0.0f) * v));
+}
+
+inline void describeTrianglePoint(METAL_DEVICE const Corner& a, METAL_DEVICE const Corner& b,
+                                  METAL_DEVICE const Corner& c, float u, float v,
+                                  METAL_DEVICE const Placement& placement, METAL_THREAD Found& found) {
+    const float w = 1.0f - u - v;
+    const float3 normal = a.normal * w + b.normal * u + c.normal * v;
+    const float3 across = cross(b.position - a.position, c.position - a.position);
+    const float3 local = a.position * w + b.position * u + c.position * v;
+    found.localPosition = local;
+    found.localFacet = normalize(dot(across, normal) < 0.0f ? -across : across);
+    found.position = moved(placement.toWorld, local);
+    found.positionOnRoundSurface = moved(placement.toWorld, pointOnRoundSurfaceByHanikasMethod(local, a, b, c, u, v));
+    found.facet = turnedNormal(placement.toLocal, found.localFacet);
+    found.normal = dot(normal, normal) > 0.0f ? turnedNormal(placement.toLocal, normal) : found.facet;
+}
+
+}

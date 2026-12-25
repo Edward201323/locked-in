@@ -64,13 +64,15 @@ endforeach()
 # is: target_link_libraries(my_test PRIVATE pathtracer), and include "pathtracer/world.h" and its neighbours. It takes
 # its shapes, lamps and materials from the Studio style.
 file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.mm")
-# Its shaders are compiled by Metal when it starts, so the program has their text in it. kernel.h is in both languages.
+# Its shaders are compiled by Metal when it starts, so the program has their text in it. The headers are in both languages.
 set(SHADER_SOURCE "")
-foreach(name kernel.h trace.metal preview.metal)
+foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h surfaces.h plastic.h path.h camera_ray.h film_curve.h
+    shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/${name}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
   file(READ "${path}" text)
   string(REPLACE "#pragma once\n" "" text "${text}")
+  string(REGEX REPLACE "#include \"[^\n]*\n" "" text "${text}")
   string(APPEND SHADER_SOURCE "${text}")
 endforeach()
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/shader_source.h.in" "${CMAKE_CURRENT_BINARY_DIR}/made/shader_source.h" @ONLY)
@@ -84,7 +86,8 @@ list(REMOVE_ITEM STYLE_SOURCES ${SHARED_WITH_STUDIO})
 add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO})
 target_include_directories(pathtracer PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
 target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework Foundation")
-set_source_files_properties(src/pathtracer/metal_exposure.mm src/pathtracer/metal_preview.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(src/pathtracer/chip.mm src/pathtracer/picture_memory.mm src/pathtracer/metal_exposure.mm src/pathtracer/metal_preview.mm
+  PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
 add_executable(simulator

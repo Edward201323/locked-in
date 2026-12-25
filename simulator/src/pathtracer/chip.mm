@@ -1,0 +1,268 @@
+#include "chip.h"
+
+#include <algorithm>
+#include <cstdlib>
+
+#include "reflection.h"
+#include "shader_source.h"
+
+namespace pathtracer {
+
+namespace {
+
+MTLPrimitiveAccelerationStructureDescriptor* structureDescriptorOf(const Shape& shape, id<MTLBuffer> corners,
+                                                                   id<MTLBuffer> indices) {
+    MTLAccelerationStructureTriangleGeometryDescriptor* geometry =
+        [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
+    geometry.vertexBuffer = corners;
+    geometry.vertexStride = sizeof(Corner);
+    geometry.vertexFormat = MTLAttributeFormatFloat3;
+    geometry.indexBuffer = indices;
+    geometry.indexType = MTLIndexTypeUInt32;
+    geometry.triangleCount = shape.triangleCount();
+    geometry.opaque = YES;
+    MTLPrimitiveAccelerationStructureDescriptor* descriptor = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+    descriptor.geometryDescriptors = @[ geometry ];
+    descriptor.usage = MTLAccelerationStructureUsagePreferFastIntersection;
+    return descriptor;
+}
+
+MTLAccelerationStructureInstanceDescriptor instanceOf(const Placement& placement, size_t shapeIndex) {
+    MTLAccelerationStructureInstanceDescriptor instance = {};
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 3; ++row) {
+            instance.transformationMatrix.columns[column].elements[row] = placement.toWorld[row][column];
+        }
+    }
+    instance.mask = 0xFF;
+    instance.options =
+        MTLAccelerationStructureInstanceOptionOpaque | MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
+    instance.accelerationStructureIndex = static_cast<uint32_t>(shapeIndex);
+    return instance;
+}
+
+template <class Element>
+id<MTLBuffer> newBufferWith(id<MTLDevice> device, const std::vector<Element>& elements) {
+    const size_t bytes = std::max<size_t>(elements.size(), 1) * sizeof(Element);
+    return [device newBufferWithBytes:elements.data() length:bytes options:MTLResourceStorageModeShared];
+}
+
+bool waitUntilCompleted(id<MTLCommandBuffer> commands) {
+    [commands commit];
+    [commands waitUntilCompleted];
+    return commands.status == MTLCommandBufferStatusCompleted;
+}
+
+}
+
+double chipMsOf(id<MTLCommandBuffer> commands) { return (commands.GPUEndTime - commands.GPUStartTime) * 1000; }
+
+bool SimulatedFailures::losesNextPiece(PieceKind kind) {
+    const long piece = ++pieces_;
+    const long refinedPiece = kind == PieceKind::Refined ? ++refinedPieces_ : 0;
+    const char* setting = std::getenv("SO101_FAIL_METAL");
+    if (!setting) return false;
+    const bool countsOnlyRefined = *setting == 'r';
+    if (countsOnlyRefined && kind != PieceKind::Refined) return false;
+    const long number = countsOnlyRefined ? refinedPiece : piece;
+    char* afterFirst = nullptr;
+    const long first = std::strtol(countsOnlyRefined ? setting + 1 : setting, &afterFirst, 10);
+    if (number < first) return false;
+    if (*afterFirst == '+') return true;
+    const long last = *afterFirst == '-' ? std::atol(afterFirst + 1) : first;
+    return number <= last;
+}
+
+Chip& Chip::instance() {
+    static Chip chip;
+    return chip;
+}
+
+Chip::Chip() {
+    if (std::getenv("SO101_NO_METAL")) {
+        whyUnavailable_ = "SO101_NO_METAL is set";
+        return;
+    }
+    device_ = MTLCreateSystemDefaultDevice();
+    if (!device_ || !device_.supportsRaytracing || ![device_ supportsFamily:MTLGPUFamilyApple9]) {
+        whyUnavailable_ = "this Mac's graphics chip has no ray tracing hardware";
+        return;
+    }
+    queue_ = [device_ newCommandQueue];
+    MTLCompileOptions* options = [MTLCompileOptions new];
+    options.languageVersion = MTLLanguageVersion4_0;
+    options.mathMode = MTLMathModeRelaxed;  // not Fast: that assumes nothing is infinite or NaN, and the shaders check
+    NSError* error = nil;
+    library_ = [device_ newLibraryWithSource:@(kShaderSource) options:options error:&error];
+    if (!library_) {
+        whyUnavailable_ = std::string("the shaders do not compile: ") + error.localizedDescription.UTF8String;
+        return;
+    }
+    MTLResidencySetDescriptor* residency = [MTLResidencySetDescriptor new];
+    residency.label = @"The arm's shapes";
+    shapesInMemory_ = [device_ newResidencySetWithDescriptor:residency error:&error];
+    [queue_ addResidencySet:shapesInMemory_];
+    gloss_ = newBufferWith(device_, glossTable());
+}
+
+id<MTLBuffer> Chip::newBuffer(size_t bytes, MTLResourceOptions options) {
+    const size_t kMinBytes = 16;
+    return [device_ newBufferWithLength:std::max(bytes, kMinBytes) options:options];
+}
+
+id<MTLTexture> Chip::newPrivateTexture(MTLPixelFormat format, int width, int height) {
+    MTLTextureDescriptor* descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                                                                          width:width
+                                                                                         height:height
+                                                                                      mipmapped:NO];
+    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    descriptor.storageMode = MTLStorageModePrivate;
+    return [device_ newTextureWithDescriptor:descriptor];
+}
+
+id<MTLComputePipelineState> Chip::program(NSString* name) {
+    if (!whyUnavailable_.empty()) return nil;
+    NSError* error = nil;
+    id<MTLFunction> function = [library_ newFunctionWithName:name];
+    id<MTLComputePipelineState> program = nil;
+    if (function) program = [device_ newComputePipelineStateWithFunction:function error:&error];
+    if (!program) {
+        whyUnavailable_ = std::string("no program ") + name.UTF8String;
+        if (error) whyUnavailable_ += std::string(": ") + error.localizedDescription.UTF8String;
+    }
+    return program;
+}
+
+Chip::Piece Chip::start(const Work& work, PieceKind kind) {
+    id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+    id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+    work(encoder);
+    [encoder endEncoding];
+    const bool simulatesFailure = failures_.losesNextPiece(kind);
+    if (!simulatesFailure) [commands commit];
+    return {commands, simulatesFailure};
+}
+
+bool Chip::finish(const Piece& piece, double& ms) {
+    if (piece.simulatesFailure) return false;
+    [piece.commands waitUntilCompleted];
+    ms += chipMsOf(piece.commands);
+    if (piece.commands.status == MTLCommandBufferStatusCompleted) return true;
+    NSLog(@"The graphics chip gave up: %@", piece.commands.error);
+    return false;
+}
+
+void Chip::learnSpeed(double samples, double ms) {
+    const double kTooShortToMeasureMs = 0.2;
+    const double kMinSamplesPerMs = 1000;
+    if (ms > kTooShortToMeasureMs) samplesPerMs_ = std::max(kMinSamplesPerMs, (samplesPerMs_ + samples / ms) / 2);
+}
+
+const Chip::ShapeOnChip& Chip::shapeOnChip(const Shape& shape) {
+    const std::lock_guard<std::mutex> lock(shapesMutex_);
+    return shapes_.at(&shape);
+}
+
+bool Chip::addNewShapes(const World& world) {
+    const std::lock_guard<std::mutex> lock(shapesMutex_);
+    std::vector<ShapeOnChip*> newShapes;
+    for (const std::shared_ptr<const Shape>& shape : world.shapes()) {
+        const auto [position, isNew] = shapes_.try_emplace(shape.get());
+        if (!isNew) continue;
+        ShapeOnChip& onChip = position->second;
+        onChip.shape = shape;
+        newShapes.push_back(&onChip);
+    }
+    if (newShapes.empty() || buildStructures(newShapes)) return true;
+    for (const ShapeOnChip* onChip : newShapes) shapes_.erase(onChip->shape.get());
+    return false;
+}
+
+bool Chip::buildStructures(const std::vector<ShapeOnChip*>& shapes) {
+    if (failures_.losesNextPiece(PieceKind::Shapes)) return false;
+    std::vector<id<MTLAccelerationStructure>> uncompacted;
+    id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+    id<MTLAccelerationStructureCommandEncoder> encoder = [commands accelerationStructureCommandEncoder];
+    for (ShapeOnChip* onChip : shapes) {
+        onChip->corners = newBufferWith(device_, onChip->shape->corners());
+        onChip->indices = newBufferWith(device_, onChip->shape->indices());
+        MTLPrimitiveAccelerationStructureDescriptor* descriptor =
+            structureDescriptorOf(*onChip->shape, onChip->corners, onChip->indices);
+        const MTLAccelerationStructureSizes sizes = [device_ accelerationStructureSizesWithDescriptor:descriptor];
+        uncompacted.push_back([device_ newAccelerationStructureWithSize:sizes.accelerationStructureSize]);
+        [encoder buildAccelerationStructure:uncompacted.back()
+                                 descriptor:descriptor
+                              scratchBuffer:newBuffer(sizes.buildScratchBufferSize, MTLResourceStorageModePrivate)
+                        scratchBufferOffset:0];
+    }
+    [encoder endEncoding];
+    id<MTLBuffer> compactedSizes = newBuffer(shapes.size() * sizeof(uint32_t));
+    encoder = [commands accelerationStructureCommandEncoder];
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        [encoder writeCompactedAccelerationStructureSize:uncompacted[i]
+                                                toBuffer:compactedSizes
+                                                  offset:i * sizeof(uint32_t)];
+    }
+    [encoder endEncoding];
+    if (!waitUntilCompleted(commands)) return false;
+
+    const auto* sizes = static_cast<const uint32_t*>(compactedSizes.contents);
+    commands = [queue_ commandBuffer];
+    encoder = [commands accelerationStructureCommandEncoder];
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        shapes[i]->triangles = [device_ newAccelerationStructureWithSize:sizes[i]];
+        [encoder copyAndCompactAccelerationStructure:uncompacted[i] toAccelerationStructure:shapes[i]->triangles];
+    }
+    [encoder endEncoding];
+    if (!waitUntilCompleted(commands)) return false;
+    keepInMemory(shapes);
+    return true;
+}
+
+void Chip::keepInMemory(const std::vector<ShapeOnChip*>& shapes) {
+    for (const ShapeOnChip* onChip : shapes) {
+        [shapesInMemory_ addAllocation:onChip->triangles];
+        [shapesInMemory_ addAllocation:onChip->corners];
+        [shapesInMemory_ addAllocation:onChip->indices];
+    }
+    [shapesInMemory_ commit];
+    [shapesInMemory_ requestResidency];
+}
+
+Chip::ThingsOnChip Chip::arrange(const World& world) {
+    if (!addNewShapes(world)) return {};
+    const size_t count = world.thingCount();
+    ThingsOnChip things;
+    things.placements = newBuffer(count * sizeof(Placement));
+    things.meshes = newBuffer(count * sizeof(Mesh));
+    id<MTLBuffer> instances = newBuffer(count * sizeof(MTLAccelerationStructureInstanceDescriptor));
+    auto* placements = static_cast<Placement*>(things.placements.contents);
+    auto* meshes = static_cast<Mesh*>(things.meshes.contents);
+    auto* instance = static_cast<MTLAccelerationStructureInstanceDescriptor*>(instances.contents);
+    for (size_t i = 0; i < count; ++i) {
+        const ShapeOnChip& onChip = shapeOnChip(*world.shapes()[world.shapeOf(i)]);
+        placements[i] = world.placement(i);
+        meshes[i] = {onChip.corners.gpuAddress, onChip.indices.gpuAddress, onChip.triangles.gpuResourceID};
+        instance[i] = instanceOf(world.placement(i), world.shapeOf(i));
+    }
+    NSMutableArray<id<MTLAccelerationStructure>>* shapeStructures = [NSMutableArray array];
+    for (const auto& shape : world.shapes()) [shapeStructures addObject:shapeOnChip(*shape).triangles];
+    MTLInstanceAccelerationStructureDescriptor* descriptor = [MTLInstanceAccelerationStructureDescriptor descriptor];
+    descriptor.instancedAccelerationStructures = shapeStructures;
+    descriptor.instanceCount = count;
+    descriptor.instanceDescriptorBuffer = instances;
+    descriptor.usage = MTLAccelerationStructureUsagePreferFastIntersection;
+    const MTLAccelerationStructureSizes sizes = [device_ accelerationStructureSizesWithDescriptor:descriptor];
+    things.structure = [device_ newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+    things.buildCommands = [queue_ commandBuffer];
+    id<MTLAccelerationStructureCommandEncoder> encoder = [things.buildCommands accelerationStructureCommandEncoder];
+    [encoder buildAccelerationStructure:things.structure
+                             descriptor:descriptor
+                          scratchBuffer:newBuffer(sizes.buildScratchBufferSize, MTLResourceStorageModePrivate)
+                    scratchBufferOffset:0];
+    [encoder endEncoding];
+    [things.buildCommands commit];
+    return things;
+}
+
+}

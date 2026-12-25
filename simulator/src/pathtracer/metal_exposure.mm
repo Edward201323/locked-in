@@ -3,589 +3,728 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
-#include <mutex>
 #include <numeric>
 #include <thread>
 
-#include "chip.h"
+#include "picture_memory.h"
 
 namespace pathtracer {
 
 namespace {
 
-const uint32_t kTile = 16;
-const uint32_t kFewestSamples = 64, kMostSamples = 16384;  // without the filter, as in exposure.cpp
-// With the filter: so many samples for every pixel, with a look at the picture after half of them, and then more for those that ask for
-// it, until hardly any does. The caps are so many samples for one pixel, and so many rounds of asking.
-const uint32_t kFirstSamples = 16, kMostAsked = 2048;
-const int kMostRounds = 12;
-const uint32_t kArea = 32;  // as in trace.metal
-const float kMargin = 0.8f;  // only so much of the noise allowed is asked for: with kUnseen in trace.metal, for what the filter gets wrong unseen
-const uint32_t kBlock = 8, kMostBlocks = 1 << 17;  // the first as in trace.metal; the other: in one piece of work
-// The chip draws the whole screen as well. So it gets the work in pieces of about so many milliseconds, and a little time after each.
-const double kPiece = 5, kGap = 1;
+const uint kSamplesBeforePlanning = 16;
+const uint kSamplesBeforeFirstComparison = kSamplesBeforePlanning / 2;
+const int kMaxPlannedRounds = 12;
+const float kSafetyMarginOfAllowedNoise = 0.8f;
+const double kPieceMs = 5;
+const std::chrono::milliseconds kPauseBetweenPieces(1);
 
-// As in trace.metal.
-struct Shot {
-    uint32_t width, height;
-    uint32_t firstSample, samples;
-    uint32_t seed;
-    int32_t mostBounces;
-    uint32_t tilesAcross;
-    int32_t order;
-};
-struct Filter {
-    uint32_t width, height;
-    int32_t step;
-    float strictness;
-    int32_t scattered;
-};
-struct Asking {
-    uint32_t width, height, areasAcross, areasDown;
-    float allowed;
-    uint32_t most;
-};
-struct Area {
-    float error, samples, share;
-};
-struct Glow {
-    simd::uint2 cells;
-    uint32_t cell;
-};
-struct RayAnswer {
-    float away, u, v;
-    int32_t thing;
-    uint32_t triangle, blocked;
+const int kUnfiltered = 0;
+const int kFilteredOnce = 1;
+const int kFilteredTwice = 2;
+
+struct Programs {
+    id<MTLComputePipelineState> exposeTiles, measureTileNoise;
+    id<MTLComputePipelineState> exposeBlocks, addBlockSums;
+    id<MTLComputePipelineState> measureError, rememberLight, measureSampleSpread;
+    id<MTLComputePipelineState> planSamplesOfAreas, countBlocksWanted, listBlocksWanted;
+    id<MTLComputePipelineState> splitLight, smoothLight, joinLight, averageLight;
+    id<MTLComputePipelineState> averageNearCells, averageFarCells, developPrint;
+    id<MTLComputePipelineState> intersectAll;
 };
 
-// The paper a picture is taken on: everything that depends on its size alone. Used again for the next picture.
-struct Canvas {
-    int width = 0, height = 0;
-    id<MTLBuffer> pixels, counts, tiles, noise, areas, lost, wanted, rows, list, length, sums, nearGlow, farGlow, print;
-    id<MTLTexture> matte[3], rest[3], shape, light, before;
-};
-
-// The papers nobody is using just now.
-class Canvases {
-public:
-    static Canvases& instance() {
-        static Canvases canvases;
-        return canvases;
-    }
-
-    // Without a size if the chip has no room for it.
-    Canvas fetch(int width, int height) {
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            const auto known = std::find_if(spare_.begin(), spare_.end(), [&](const Canvas& c) { return c.width == width && c.height == height; });
-            if (known != spare_.end()) {
-                Canvas canvas = *known;
-                spare_.erase(known);
-                return canvas;
-            }
-        }
+const Programs& programs() {
+    static const Programs programs = [] {
         Chip& chip = Chip::instance();
-        const size_t pixels = static_cast<size_t>(width) * height, tiles = static_cast<size_t>((width + kTile - 1) / kTile) * ((height + kTile - 1) / kTile);
-        Canvas canvas;
-        bool room = true;
-        const auto buffer = [&](size_t bytes, MTLResourceOptions options = MTLResourceStorageModeShared) {
-            const id<MTLBuffer> one = chip.buffer(bytes, options);
-            room = room && one;
-            return one;
-        };
-        canvas.width = width, canvas.height = height;
-        canvas.pixels = buffer(pixels * 4 * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.counts = buffer(pixels * sizeof(float));
-        canvas.tiles = buffer(tiles * sizeof(uint32_t)), canvas.noise = buffer(tiles * sizeof(float));
-        canvas.areas = buffer(((width + kArea - 1) / kArea) * ((height + kArea - 1) / kArea) * sizeof(Area));
-        canvas.lost = buffer(64 * 64 * sizeof(uint32_t));
-        canvas.list = buffer(std::max(pixels, static_cast<size_t>(width) * kMostAsked / kBlock) * sizeof(uint32_t), MTLResourceStorageModePrivate);
-        canvas.length = buffer(sizeof(uint32_t)), canvas.sums = buffer(kMostBlocks * 4 * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.wanted = buffer(pixels * sizeof(uint16_t), MTLResourceStorageModePrivate), canvas.rows = buffer(height * sizeof(uint32_t));
-        canvas.nearGlow = buffer((width / 16 + 1) * (height / 16 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.farGlow = buffer((width / 64 + 1) * (height / 64 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.print = buffer(pixels * 3);
-        auto texture = [&](MTLPixelFormat format) {
-            MTLTextureDescriptor* plan = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
-            plan.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-            plan.storageMode = MTLStorageModePrivate;
-            const id<MTLTexture> one = [chip.device newTextureWithDescriptor:plan];
-            room = room && one;
-            return one;
-        };
-        for (int i = 0; i < 3; ++i) canvas.matte[i] = texture(MTLPixelFormatRGBA16Float), canvas.rest[i] = texture(MTLPixelFormatRGBA16Float);
-        canvas.shape = texture(MTLPixelFormatRGBA32Float), canvas.light = texture(MTLPixelFormatRGBA32Float);
-        canvas.before = texture(MTLPixelFormatRGBA16Float);
-        if (room) return canvas;
-        letGo();  // the next try has more
-        return {};
-    }
-    void giveBack(const Canvas& canvas) {
-        if (!canvas.width) return;
-        const std::lock_guard<std::mutex> lock(mutex_);
-        spare_.push_back(canvas);
-        if (spare_.size() > 1) spare_.erase(spare_.begin());  // a large one takes a gigabyte
-    }
-    void letGo() {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        spare_.clear();
-    }
+        Programs loaded;
+        loaded.exposeTiles = chip.program(@"exposeTiles");
+        loaded.measureTileNoise = chip.program(@"measureTileNoise");
+        loaded.exposeBlocks = chip.program(@"exposeBlocks");
+        loaded.addBlockSums = chip.program(@"addBlockSums");
+        loaded.measureError = chip.program(@"measureError");
+        loaded.rememberLight = chip.program(@"rememberLight");
+        loaded.measureSampleSpread = chip.program(@"measureSampleSpread");
+        loaded.planSamplesOfAreas = chip.program(@"planSamplesOfAreas");
+        loaded.countBlocksWanted = chip.program(@"countBlocksWanted");
+        loaded.listBlocksWanted = chip.program(@"listBlocksWanted");
+        loaded.splitLight = chip.program(@"splitLight");
+        loaded.smoothLight = chip.program(@"smoothLight");
+        loaded.joinLight = chip.program(@"joinLight");
+        loaded.averageLight = chip.program(@"averageLight");
+        loaded.averageNearCells = chip.program(@"averageNearCells");
+        loaded.averageFarCells = chip.program(@"averageFarCells");
+        loaded.developPrint = chip.program(@"developPrint");
+        loaded.intersectAll = chip.program(@"intersectAll");
+        return loaded;
+    }();
+    return programs;
+}
 
-private:
-    std::mutex mutex_;
-    std::vector<Canvas> spare_;
-};
+void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> program, MTLSize threads,
+              MTLSize threadsPerGroup) {
+    [encoder setComputePipelineState:program];
+    [encoder dispatchThreads:threads threadsPerThreadgroup:threadsPerGroup];
+}
+
+GlowGrid glowGridOf(const View& view, uint cellPixels) {
+    const uint across = (view.width + cellPixels - 1) / cellPixels;
+    const uint down = (view.height + cellPixels - 1) / cellPixels;
+    return {simd::make_uint2(across, down), cellPixels};
+}
 
 }
 
-struct MetalExposure::Insides {
+struct MetalExposure::Implementation {
+    enum class Mode { FixedSamples, UntilTilesAreClean, UntilFilteredPictureIsClean };
+    enum class Outcome { Finished, Stopped, ChipFailed };
+    enum class FilterRound { GuidedByItself, GuidedByFirstRound };
+
     std::shared_ptr<const World> world;
     View view;
     Settings settings;
-    Chip::Things things;
-    Canvas canvas;
-    uint32_t tilesAcross, tilesDown;
-    std::vector<uint32_t> unclean;            // tiles
-    uint32_t samples = 0, next = 0;           // in each pixel of those, and once the pass being made is through
-    size_t tilesDone = 0;                     // of the unclean ones, in this pass
-    int rowsListed = 0;                       // how far down the wishes of this round have got onto the list
-    uint32_t listed = 0, listDone = 0;        // pieces of work on it
-    double wanted = 0;                        // samples, in this round
-    double paths = 0;                         // in all pixels together
-    double gathered = -1;                     // how many of those the light in canvas.light was made from
-    int rounds = 0;                           // of asking for more
+    Mode mode;
+    double maxExposeMs = 0;
+
+    Chip::ThingsOnChip things;
+    std::optional<PictureMemory> memory;
+    uint tilesAcross, tilesDown;
+
+    std::vector<uint32_t> uncleanTiles;
+    uint samplesDone = 0;
+    uint samplesAfterPass = 0;
+    size_t tilesTracedInPass = 0;
+
+    int plannedRounds = 0;
+    double samplesPlannedInRound = 0;
+    int rowsListed = 0;
+    uint blocksListed = 0;
+    uint blocksTraced = 0;
+
+    double samplesTraced = 0;
+    double samplesInLight = -1;
+    float worstNoise = 255;
     bool done = false;
-    float worst = 255;
-    double patience = 0;                      // milliseconds for one expose(), 0: as long as it takes
+    int chipFailures = 0;
+    std::string failure;
     Times times;
-    int failures = 0;
-    std::string failure;  // why this cannot go on
 
-    // Back to the white paper.
-    void begin() {
-        unclean.resize(static_cast<size_t>(tilesAcross) * tilesDown);
-        std::iota(unclean.begin(), unclean.end(), 0u);
-        samples = next = listed = listDone = 0, tilesDone = 0, paths = 0, gathered = -1, rounds = 0, rowsListed = view.height;
-        std::memset(canvas.areas.contents, 0, canvas.areas.length);
-        std::memset(canvas.lost.contents, 0, canvas.lost.length);
-    }
+    Implementation(std::shared_ptr<const World> newWorld, const View& newView, const Settings& newSettings);
+    ~Implementation();
 
-    // The chip gave up on a piece of work, and nobody knows what of it is in the picture. So it is begun afresh, once.
-    void fail() {
-        begin();
-        if (++failures < 2) return;
-        failure = "the graphics chip gave up twice";
-        done = true;
-    }
-    // Several pieces of work that need each other, one after the other.
-    bool run(const std::vector<Chip::Work>& works, double& ms) const {
-        Chip& chip = Chip::instance();
-        std::vector<Chip::Piece> pieces;
-        for (const Chip::Work& work : works) pieces.push_back(chip.begin(work, true));
-        bool good = true;
-        for (const Chip::Piece& piece : pieces) good = chip.finish(piece, ms) && good;
-        return good;
-    }
-    // One that is `paths` paths, and a rest for the chip.
-    bool trace(double paths, const Chip::Work& work) {
-        Chip& chip = Chip::instance();
-        double ms = 0;
-        if (!chip.finish(chip.begin(work, true), ms) || things.made.status != MTLCommandBufferStatusCompleted) return false;
-        times.samples += ms;
-        if (ms > 0.2) chip.pathsInMs = std::max(1000.0, (chip.pathsInMs + paths / ms) / 2);
-        std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(kGap));
-        return true;
-    }
+    std::string whyUnusable() const;
+    void startOver();
+    void startOverOrGiveUp();
+    Outcome expose(uint samples, const std::atomic<bool>* stop);
+    bool makePrint();
+    bool updateLight(double& ms);
 
-    Shot shot(uint32_t first, uint32_t samples) const {
-        return {static_cast<uint32_t>(view.width), static_cast<uint32_t>(view.height), first, samples, settings.seed, settings.mostBounces, tilesAcross,
-                settings.evenly ? static_cast<int32_t>(orderFor(settings)) : -1};
-    }
+private:
+    uint maxSamplesInPasses() const;
+    Outcome tracePass(uint samples, const std::atomic<bool>* stop);
+    Outcome traceUncleanTiles(uint samples, const std::atomic<bool>* stop);
+    double pixelsInUncleanTiles() const;
+    bool updateUncleanTiles();
 
-    void everyPixel(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> program) const {
-        [encoder setComputePipelineState:program];
-        [encoder dispatchThreads:MTLSizeMake(view.width, view.height, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
-    }
+    Outcome tracePlannedRound(const std::atomic<bool>* stop);
+    bool startPlannedRound();
+    bool listNextRows();
+    bool traceNextBlocks();
+    void finishPlannedRound();
+    bool compareWithLightBefore(bool planMoreSamples);
 
-    void bindScene(id<MTLComputeCommandEncoder> encoder, const Shot& shot) const {
-        [encoder setBytes:&shot length:sizeof shot atIndex:0];
-        [encoder setBytes:&world->room length:sizeof(Room) atIndex:1];
-        [encoder setBytes:&view length:sizeof view atIndex:2];
-        [encoder setBuffer:Chip::instance().gloss offset:0 atIndex:3];
-        [encoder setAccelerationStructure:things.structure atBufferIndex:4];
-        [encoder setBuffer:things.placements offset:0 atIndex:5];
-        [encoder setBuffer:things.meshes offset:0 atIndex:6];
-        [encoder setBuffer:canvas.tiles offset:0 atIndex:7];
-        [encoder setBuffer:canvas.pixels offset:0 atIndex:8];
-        [encoder setBuffer:canvas.counts offset:0 atIndex:9];
-        [encoder setBuffer:canvas.lost offset:0 atIndex:10];
-    }
+    std::vector<Chip::Work> lightFromSamples() const;
+    Chip::Work splittingLight() const;
+    void addSmoothing(FilterRound round, std::vector<Chip::Work>& works) const;
+    Chip::Work smoothing(FilterRound round, int spacing, int from, int to) const;
+    Chip::Work joiningLight() const;
+    Chip::Work developing() const;
 
-    Asking asking() const {
-        return {static_cast<uint32_t>(view.width), static_cast<uint32_t>(view.height), (view.width + kArea - 1) / kArea, (view.height + kArea - 1) / kArea,
-                settings.noise * kMargin, kMostAsked};
-    }
-
-    // Looks at the picture as it is now, and how far it is from the last time; `more`: and how many samples more each pixel needs.
-    bool look(bool more) {
-        Chip& chip = Chip::instance();
-        if (!gather(times.samples)) return false;
-        std::memset(canvas.rows.contents, 0, canvas.rows.length);
-        return run({[&](id<MTLComputeCommandEncoder> encoder) {
-            const Asking now = asking();
-            const auto everyArea = [&](id<MTLComputePipelineState> program) {
-                [encoder setComputePipelineState:program];
-                [encoder dispatchThreads:MTLSizeMake(now.areasAcross, now.areasDown, 1) threadsPerThreadgroup:MTLSizeMake(8, 4, 1)];
-            };
-            bindPicture(encoder);
-            [encoder setBytes:&now length:sizeof now atIndex:0];
-            [encoder setBuffer:canvas.wanted offset:0 atIndex:1];
-            [encoder setBuffer:canvas.rows offset:0 atIndex:2];
-            [encoder setBuffer:canvas.areas offset:0 atIndex:3];
-            const id<MTLTexture> used[] = {canvas.matte[kFiltered], canvas.rest[kFiltered], canvas.light, canvas.shape, canvas.before};
-            [encoder setTextures:used withRange:NSMakeRange(0, 5)];
-            everyArea(chip.measureError);
-            everyPixel(encoder, chip.keepLight);
-            if (!more) return;
-            everyPixel(encoder, chip.measureSpread);
-            everyArea(chip.shareOut);
-            everyPixel(encoder, chip.askForMore);
-        }}, times.samples);
-    }
-
-    // Finds out how many samples more each pixel needs.
-    bool ask() {
-        if (!look(true)) return false;
-        const auto* rows = static_cast<const uint32_t*>(canvas.rows.contents);
-        wanted = std::accumulate(rows, rows + view.height, 0.0) * kBlock;
-        rowsListed = 0, listed = listDone = 0;
-        return true;
-    }
-
-    // Fills the list anew with the wishes of the next rows. All of them get their turn, one listful after the other.
-    bool list() {
-        const auto* rows = static_cast<const uint32_t*>(canvas.rows.contents);
-        const size_t room = canvas.list.length / sizeof(uint32_t);
-        const int first = rowsListed;
-        listed = listDone = 0;
-        while (rowsListed < view.height && listed + rows[rowsListed] <= room) listed += rows[rowsListed++];
-        if (listed == 0) return true;
-        *static_cast<uint32_t*>(canvas.length.contents) = 0;
-        return run({[&](id<MTLComputeCommandEncoder> encoder) {
-            const Asking now = asking();
-            bindPicture(encoder);
-            [encoder setBytes:&now length:sizeof now atIndex:0];
-            [encoder setBuffer:canvas.wanted offset:0 atIndex:1];
-            [encoder setBuffer:canvas.list offset:0 atIndex:3];
-            [encoder setBuffer:canvas.length offset:0 atIndex:4];
-            [encoder setComputePipelineState:Chip::instance().listWanted];
-            [encoder setBytes:&first length:sizeof first atIndex:5];
-            [encoder dispatchThreads:MTLSizeMake(view.width, rowsListed - first, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
-        }}, times.samples);
-    }
-
-    void bindPicture(id<MTLComputeCommandEncoder> encoder) const {
-        const Shot now = shot(0, 0);
-        [encoder setBytes:&now length:sizeof now atIndex:0];
-        [encoder setBytes:&view length:sizeof view atIndex:2];
-        [encoder setBuffer:canvas.pixels offset:0 atIndex:8];
-        [encoder setBuffer:canvas.counts offset:0 atIndex:9];
-        [encoder setTexture:canvas.light atIndex:2];
-    }
-
-    // From the samples to the light the picture is developed from, in canvas.light.
-    bool gather(double& ms) {
-        if (gathered == paths) return true;
-        gathered = run(gathering(), ms) ? paths : -1;
-        return gathered == paths;
-    }
-    std::vector<Chip::Work> gathering() const {
-        Chip& chip = Chip::instance();
-        if (settings.raw) return {[this, &chip](id<MTLComputeCommandEncoder> encoder) { bindPicture(encoder), everyPixel(encoder, chip.rawLight); }};
-        // Twice. The first time only the noisy light itself can say which pixels are alike, and one that happens to be bright is left
-        // out more often than one that happens to be dark, which makes the picture a little too dark. The second time the light is
-        // averaged afresh, and the outcome of the first says who is alike.
-        std::vector<Chip::Work> works;
-        for (const bool again : {false, true}) {
-            works.push_back([this, &chip](id<MTLComputeCommandEncoder> encoder) {
-                bindPicture(encoder);
-                const id<MTLTexture> used[] = {canvas.matte[0], canvas.rest[0], canvas.shape};
-                [encoder setTextures:used withRange:NSMakeRange(0, 3)];
-                everyPixel(encoder, chip.sortLight);
-            });
-            int from = 0;
-            // The second time from wide to narrow, so that what pattern the wide steps leave is gone in the end.
-            for (int step : again ? std::vector<int>{16, 8, 4, 2, 1} : std::vector<int>{1, 2, 4, 8, 16}) {
-                const int to = (again ? kFiltered : kGuide) - from, like = again ? kGuide : from;
-                works.push_back([=, &chip](id<MTLComputeCommandEncoder> encoder) {
-                    bindPicture(encoder);
-                    const Filter filter{static_cast<uint32_t>(view.width), static_cast<uint32_t>(view.height), step, again ? 4.0f : 3.0f,
-                                        again && step > 1};
-                    const id<MTLTexture> used[] = {canvas.matte[from], canvas.rest[from], canvas.shape, canvas.matte[to], canvas.rest[to],
-                                                   canvas.matte[like], canvas.rest[like]};
-                    [encoder setBytes:&filter length:sizeof filter atIndex:0];
-                    [encoder setTextures:used withRange:NSMakeRange(0, 7)];
-                    everyPixel(encoder, chip.smooth);
-                });
-                from = to;
-            }
-        }
-        works.push_back([this, &chip](id<MTLComputeCommandEncoder> encoder) {
-            bindPicture(encoder);
-            const id<MTLTexture> used[] = {canvas.matte[kFiltered], canvas.rest[kFiltered], canvas.light};
-            [encoder setTextures:used withRange:NSMakeRange(0, 3)];
-            everyPixel(encoder, chip.joinLight);
-        });
-        return works;
-    }
-    // The finished photograph of what there is so far, into canvas.print.
-    bool develop();
-    static constexpr int kGuide = 1, kFiltered = 2;  // which of canvas.matte and canvas.rest holds what the first and the second time come to
+    bool tracePiece(double samples, const Chip::Work& work);
+    bool run(const std::vector<Chip::Work>& works, double& ms) const;
+    Shot shotOf(uint firstSample, uint samples) const;
+    SamplePlan samplePlan() const;
+    void bindScene(id<MTLComputeCommandEncoder> encoder, const Shot& shot) const;
+    void bindPicture(id<MTLComputeCommandEncoder> encoder) const;
+    void bindPlan(id<MTLComputeCommandEncoder> encoder) const;
+    void dispatchPerPixel(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> program) const;
 };
 
-bool MetalExposure::available(std::string* why) {
+MetalExposure::Implementation::Implementation(std::shared_ptr<const World> newWorld, const View& newView,
+                                              const Settings& newSettings)
+    : world(std::move(newWorld)), view(newView), settings(newSettings) {
+    if (settings.samples > 0) {
+        mode = Mode::FixedSamples;
+    } else {
+        mode = settings.raw ? Mode::UntilTilesAreClean : Mode::UntilFilteredPictureIsClean;
+    }
+    tilesAcross = (view.width + kTilePixels - 1) / kTilePixels;
+    tilesDown = (view.height + kTilePixels - 1) / kTilePixels;
+    programs();
+    things = Chip::instance().arrange(*world);
+    memory = PictureMemoryCache::instance().takeOrAllocate(view.width, view.height);
+    failure = whyUnusable();
+    done = !failure.empty();
+    if (!done) startOver();
+}
+
+MetalExposure::Implementation::~Implementation() {
+    if (memory) PictureMemoryCache::instance().giveBack(*memory);
+}
+
+std::string MetalExposure::Implementation::whyUnusable() const {
     const Chip& chip = Chip::instance();
-    if (why) *why = chip.why;
-    return chip.why.empty();
+    if (!chip.whyUnavailable().empty()) return chip.whyUnavailable();
+    if (!things.structure) return "the graphics chip did not take in the arm's shapes";
+    if (!memory) return "the graphics chip has no room for the picture";
+    return "";
 }
 
-void MetalExposure::prepare(const World& world) { Chip::instance().take(world); }
+void MetalExposure::Implementation::startOver() {
+    uncleanTiles.resize(static_cast<size_t>(tilesAcross) * tilesDown);
+    std::iota(uncleanTiles.begin(), uncleanTiles.end(), 0u);
+    samplesDone = 0;
+    samplesAfterPass = 0;
+    tilesTracedInPass = 0;
+    plannedRounds = 0;
+    rowsListed = view.height;
+    blocksListed = 0;
+    blocksTraced = 0;
+    samplesTraced = 0;
+    samplesInLight = -1;
+    std::memset(memory->areas.contents, 0, memory->areas.length);
+    std::memset(memory->lost.contents, 0, memory->lost.length);
+}
 
-void MetalExposure::letGo() {
-    @autoreleasepool {
-        Canvases::instance().letGo();
+void MetalExposure::Implementation::startOverOrGiveUp() {
+    startOver();
+    ++chipFailures;
+    if (chipFailures < 2) return;
+    failure = "the graphics chip gave up twice";
+    done = true;
+}
+
+bool MetalExposure::Implementation::run(const std::vector<Chip::Work>& works, double& ms) const {
+    Chip& chip = Chip::instance();
+    std::vector<Chip::Piece> pieces;
+    for (const Chip::Work& work : works) pieces.push_back(chip.start(work, Chip::PieceKind::Refined));
+    bool allCompleted = true;
+    for (const Chip::Piece& piece : pieces) {
+        const bool completed = chip.finish(piece, ms);
+        allCompleted = allCompleted && completed;
+    }
+    return allCompleted;
+}
+
+bool MetalExposure::Implementation::tracePiece(double samples, const Chip::Work& work) {
+    double ms = 0;
+    if (!run({work}, ms) || things.buildCommands.status != MTLCommandBufferStatusCompleted) return false;
+    times.samples += ms;
+    Chip::instance().learnSpeed(samples, ms);
+    std::this_thread::sleep_for(kPauseBetweenPieces);
+    return true;
+}
+
+Shot MetalExposure::Implementation::shotOf(uint firstSample, uint samples) const {
+    Shot shot;
+    shot.width = view.width;
+    shot.height = view.height;
+    shot.firstSample = firstSample;
+    shot.samples = samples;
+    shot.seed = settings.seed;
+    shot.mostBounces = settings.mostBounces;
+    shot.tilesAcross = tilesAcross;
+    shot.usesBlueNoise = settings.evenly;
+    shot.log2SamplesPerBlock = log2SamplesPerBlock(settings);
+    return shot;
+}
+
+SamplePlan MetalExposure::Implementation::samplePlan() const {
+    SamplePlan plan;
+    plan.width = view.width;
+    plan.height = view.height;
+    plan.areasAcross = (view.width + kAreaPixels - 1) / kAreaPixels;
+    plan.areasDown = (view.height + kAreaPixels - 1) / kAreaPixels;
+    plan.allowedErrorOutOf255 = settings.noise * kSafetyMarginOfAllowedNoise;
+    plan.maxSamplesPerPixel = kMaxSamplesPlannedPerPixel;
+    return plan;
+}
+
+void MetalExposure::Implementation::dispatchPerPixel(id<MTLComputeCommandEncoder> encoder,
+                                                     id<MTLComputePipelineState> program) const {
+    dispatch(encoder, program, MTLSizeMake(view.width, view.height, 1), MTLSizeMake(16, 16, 1));
+}
+
+void MetalExposure::Implementation::bindPicture(id<MTLComputeCommandEncoder> encoder) const {
+    const Shot shot = shotOf(0, 0);
+    [encoder setBytes:&shot length:sizeof shot atIndex:kShotBuffer];
+    [encoder setBytes:&view length:sizeof view atIndex:kViewBuffer];
+    [encoder setBuffer:memory->pixels offset:0 atIndex:kPixelsBuffer];
+    [encoder setBuffer:memory->counts offset:0 atIndex:kCountsBuffer];
+    [encoder setTexture:memory->light atIndex:kLightTexture];
+}
+
+void MetalExposure::Implementation::bindScene(id<MTLComputeCommandEncoder> encoder, const Shot& shot) const {
+    bindPicture(encoder);
+    [encoder setBytes:&shot length:sizeof shot atIndex:kShotBuffer];
+    [encoder setBytes:&world->room length:sizeof(Room) atIndex:kRoomBuffer];
+    [encoder setBuffer:Chip::instance().gloss() offset:0 atIndex:kGlossBuffer];
+    [encoder setAccelerationStructure:things.structure atBufferIndex:kThingsBuffer];
+    [encoder setBuffer:things.placements offset:0 atIndex:kPlacementsBuffer];
+    [encoder setBuffer:things.meshes offset:0 atIndex:kMeshesBuffer];
+    [encoder setBuffer:memory->lost offset:0 atIndex:kLostBuffer];
+}
+
+void MetalExposure::Implementation::bindPlan(id<MTLComputeCommandEncoder> encoder) const {
+    const SamplePlan plan = samplePlan();
+    bindPicture(encoder);
+    [encoder setBytes:&plan length:sizeof plan atIndex:kSamplePlanBuffer];
+    [encoder setBuffer:memory->blocksWanted offset:0 atIndex:kBlocksWantedBuffer];
+    [encoder setBuffer:memory->blocksInRow offset:0 atIndex:kBlocksInRowBuffer];
+    [encoder setBuffer:memory->areas offset:0 atIndex:kAreasBuffer];
+    [encoder setTexture:memory->matte[kFilteredTwice] atIndex:kMatteTexture];
+    [encoder setTexture:memory->rest[kFilteredTwice] atIndex:kRestTexture];
+    [encoder setTexture:memory->lightBefore atIndex:kLightBeforeTexture];
+    [encoder setTexture:memory->shape atIndex:kSpreadTexture];
+}
+
+uint MetalExposure::Implementation::maxSamplesInPasses() const {
+    switch (mode) {
+        case Mode::FixedSamples: return settings.samples;
+        case Mode::UntilTilesAreClean: return kMaxSamplesPerPixel;
+        case Mode::UntilFilteredPictureIsClean: return kSamplesBeforePlanning;
     }
 }
 
-MetalExposure::MetalExposure(std::shared_ptr<const World> world, const View& view, const Settings& settings) : insides_(new Insides) {
-    @autoreleasepool {
-        Chip& chip = Chip::instance();
-        Insides& in = *insides_;
-        in.world = std::move(world), in.view = view, in.settings = settings;
-        in.things = chip.arrange(*in.world);
-        in.tilesAcross = (view.width + kTile - 1) / kTile, in.tilesDown = (view.height + kTile - 1) / kTile;
-        in.canvas = Canvases::instance().fetch(view.width, view.height);
-        in.failure = !chip.why.empty() ? chip.why : !in.things.structure ? "the graphics chip did not take in the arm's shapes" : in.canvas.width ? "" : "the graphics chip has no room for the picture";
-        if (in.failure.empty()) in.begin();
-        else in.done = true;
+MetalExposure::Implementation::Outcome MetalExposure::Implementation::expose(uint samples,
+                                                                             const std::atomic<bool>* stop) {
+    return samplesDone < maxSamplesInPasses() ? tracePass(samples, stop) : tracePlannedRound(stop);
+}
+
+MetalExposure::Implementation::Outcome MetalExposure::Implementation::tracePass(uint samples,
+                                                                                const std::atomic<bool>* stop) {
+    const bool willPlan = mode == Mode::UntilFilteredPictureIsClean;
+    const bool stopsForComparison = willPlan && samplesDone < kSamplesBeforeFirstComparison;
+    if (tilesTracedInPass == 0) {
+        const uint mostNow = stopsForComparison ? kSamplesBeforeFirstComparison : maxSamplesInPasses();
+        samplesAfterPass = std::min(samplesDone + samples, mostNow);
+    }
+    const uint samplesInPass = samplesAfterPass - samplesDone;
+    const Outcome outcome = traceUncleanTiles(samplesInPass, stop);
+    if (outcome != Outcome::Finished) return outcome;
+    samplesTraced += pixelsInUncleanTiles() * samplesInPass;
+    samplesDone = samplesAfterPass;
+    tilesTracedInPass = 0;
+    if (willPlan) {
+        const bool compares = samplesDone == kSamplesBeforeFirstComparison;
+        return !compares || compareWithLightBefore(false) ? Outcome::Finished : Outcome::ChipFailed;
+    }
+    if (mode == Mode::UntilTilesAreClean && !updateUncleanTiles()) return Outcome::ChipFailed;
+    done = uncleanTiles.empty() || samplesDone == maxSamplesInPasses();
+    return Outcome::Finished;
+}
+
+MetalExposure::Implementation::Outcome MetalExposure::Implementation::traceUncleanTiles(
+    uint samples, const std::atomic<bool>* stop) {
+    std::copy(uncleanTiles.begin(), uncleanTiles.end(), static_cast<uint32_t*>(memory->tiles.contents));
+    const double samplesPerTile = kTilePixels * kTilePixels * samples;
+    while (tilesTracedInPass < uncleanTiles.size()) {
+        if (stop && *stop) return Outcome::Stopped;
+        const double tilesInPieceMs = Chip::instance().samplesPerMs() * kPieceMs / samplesPerTile;
+        const size_t tiles =
+            std::min(uncleanTiles.size() - tilesTracedInPass, static_cast<size_t>(std::max(1.0, tilesInPieceMs)));
+        const bool traced = tracePiece(tiles * samplesPerTile, [&](id<MTLComputeCommandEncoder> encoder) {
+            bindScene(encoder, shotOf(samplesDone, samples));
+            [encoder setBuffer:memory->tiles offset:tilesTracedInPass * sizeof(uint32_t) atIndex:kTilesBuffer];
+            [encoder setComputePipelineState:programs().exposeTiles];
+            [encoder dispatchThreadgroups:MTLSizeMake(tiles, 1, 1)
+                    threadsPerThreadgroup:MTLSizeMake(kTilePixels, kTilePixels, 1)];
+        });
+        if (!traced) return Outcome::ChipFailed;
+        tilesTracedInPass += tiles;
+    }
+    return Outcome::Finished;
+}
+
+double MetalExposure::Implementation::pixelsInUncleanTiles() const {
+    double pixels = 0;
+    for (const uint tile : uncleanTiles) {
+        const uint x = tile % tilesAcross * kTilePixels;
+        const uint y = tile / tilesAcross * kTilePixels;
+        const uint width = std::min(kTilePixels, view.width - x);
+        const uint height = std::min(kTilePixels, view.height - y);
+        pixels += width * height;
+    }
+    return pixels;
+}
+
+bool MetalExposure::Implementation::updateUncleanTiles() {
+    const auto measuring = [&](id<MTLComputeCommandEncoder> encoder) {
+        const NSUInteger kMostSimdGroups = 32;
+        bindPicture(encoder);
+        [encoder setBuffer:memory->tiles offset:0 atIndex:kTilesBuffer];
+        [encoder setBuffer:memory->tileNoise offset:0 atIndex:kTileNoiseBuffer];
+        [encoder setThreadgroupMemoryLength:kMostSimdGroups * sizeof(float2) atIndex:0];
+        [encoder setComputePipelineState:programs().measureTileNoise];
+        [encoder dispatchThreadgroups:MTLSizeMake(uncleanTiles.size(), 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(kTilePixels, kTilePixels, 1)];
+    };
+    if (!run({measuring}, times.samples)) return false;
+    const auto* noise = static_cast<const float*>(memory->tileNoise.contents);
+    if (samplesDone >= kMinSamplesToEstimateNoise) {
+        const auto isClean = [&](uint tile) { return noise[tile] <= settings.noise; };
+        uncleanTiles.erase(std::remove_if(uncleanTiles.begin(), uncleanTiles.end(), isClean), uncleanTiles.end());
+    }
+    worstNoise = 0;
+    for (const uint tile : uncleanTiles) worstNoise = std::max(worstNoise, noise[tile]);
+    return true;
+}
+
+MetalExposure::Implementation::Outcome MetalExposure::Implementation::tracePlannedRound(
+    const std::atomic<bool>* stop) {
+    const bool roundIsTraced = blocksTraced == blocksListed && rowsListed == view.height;
+    if (roundIsTraced && !startPlannedRound()) return Outcome::ChipFailed;
+    const auto started = std::chrono::steady_clock::now();
+    while (blocksTraced < blocksListed || rowsListed < view.height) {
+        if (stop && *stop) return Outcome::Stopped;
+        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - started;
+        if (maxExposeMs > 0 && elapsed.count() > maxExposeMs) return Outcome::Stopped;
+        if (blocksTraced == blocksListed && !listNextRows()) return Outcome::ChipFailed;
+        if (blocksListed > 0 && !traceNextBlocks()) return Outcome::ChipFailed;
+    }
+    finishPlannedRound();
+    return Outcome::Finished;
+}
+
+bool MetalExposure::Implementation::startPlannedRound() {
+    if (!compareWithLightBefore(true)) return false;
+    const auto* blocksInRow = static_cast<const uint32_t*>(memory->blocksInRow.contents);
+    samplesPlannedInRound = std::accumulate(blocksInRow, blocksInRow + view.height, 0.0) * kSamplesPerBlock;
+    rowsListed = 0;
+    blocksListed = 0;
+    blocksTraced = 0;
+    return true;
+}
+
+bool MetalExposure::Implementation::compareWithLightBefore(bool planMoreSamples) {
+    if (!updateLight(times.samples)) return false;
+    std::memset(memory->blocksInRow.contents, 0, memory->blocksInRow.length);
+    const auto comparing = [&](id<MTLComputeCommandEncoder> encoder) {
+        const SamplePlan plan = samplePlan();
+        const MTLSize areas = MTLSizeMake(plan.areasAcross, plan.areasDown, 1);
+        const MTLSize areasPerGroup = MTLSizeMake(8, 4, 1);
+        bindPlan(encoder);
+        dispatch(encoder, programs().measureError, areas, areasPerGroup);
+        dispatchPerPixel(encoder, programs().rememberLight);
+        if (!planMoreSamples) return;
+        dispatchPerPixel(encoder, programs().measureSampleSpread);
+        dispatch(encoder, programs().planSamplesOfAreas, areas, areasPerGroup);
+        dispatchPerPixel(encoder, programs().countBlocksWanted);
+    };
+    return run({comparing}, times.samples);
+}
+
+bool MetalExposure::Implementation::listNextRows() {
+    const auto* blocksInRow = static_cast<const uint32_t*>(memory->blocksInRow.contents);
+    const size_t mostBlocks = memory->blockList.length / sizeof(uint32_t);
+    const int firstRow = rowsListed;
+    blocksListed = 0;
+    blocksTraced = 0;
+    while (rowsListed < view.height && blocksListed + blocksInRow[rowsListed] <= mostBlocks) {
+        blocksListed += blocksInRow[rowsListed];
+        ++rowsListed;
+    }
+    if (blocksListed == 0) return true;
+    *static_cast<uint32_t*>(memory->blockListLength.contents) = 0;
+    const auto listing = [&](id<MTLComputeCommandEncoder> encoder) {
+        bindPlan(encoder);
+        [encoder setBuffer:memory->blockList offset:0 atIndex:kBlockListBuffer];
+        [encoder setBuffer:memory->blockListLength offset:0 atIndex:kBlockListLengthBuffer];
+        [encoder setBytes:&firstRow length:sizeof firstRow atIndex:kFirstRowBuffer];
+        dispatch(encoder, programs().listBlocksWanted, MTLSizeMake(view.width, rowsListed - firstRow, 1),
+                 MTLSizeMake(16, 16, 1));
+    };
+    return run({listing}, times.samples);
+}
+
+bool MetalExposure::Implementation::traceNextBlocks() {
+    const double blocksInPieceMs = Chip::instance().samplesPerMs() * kPieceMs / kSamplesPerBlock;
+    const uint mostInPiece = std::min(kMaxBlocksPerPiece, static_cast<uint>(std::max(64.0, blocksInPieceMs)));
+    const uint blocks = std::min(blocksListed - blocksTraced, mostInPiece);
+    const double samples = static_cast<double>(blocks) * kSamplesPerBlock;
+    const bool traced = tracePiece(samples, [&](id<MTLComputeCommandEncoder> encoder) {
+        bindScene(encoder, shotOf(0, 0));
+        [encoder setBuffer:memory->blockList offset:blocksTraced * sizeof(uint32_t) atIndex:kBlockListBuffer];
+        [encoder setBuffer:memory->blockSums offset:0 atIndex:kBlockSumsBuffer];
+        dispatch(encoder, programs().exposeBlocks, MTLSizeMake(blocks, 1, 1), MTLSizeMake(64, 1, 1));
+        dispatch(encoder, programs().addBlockSums, MTLSizeMake(blocks, 1, 1), MTLSizeMake(64, 1, 1));
+    });
+    if (!traced) return false;
+    blocksTraced += blocks;
+    samplesTraced += samples;
+    return true;
+}
+
+void MetalExposure::Implementation::finishPlannedRound() {
+    const bool plannedTooFewToSee = samplesPlannedInRound * 100 < samplesTraced;
+    const auto* areas = static_cast<const Area*>(memory->areas.contents);
+    float worstSquaredError = 0;
+    for (size_t i = 0; i < memory->areas.length / sizeof(Area); ++i) {
+        worstSquaredError = std::max(worstSquaredError, areas[i].squaredErrorOverAllowed);
+    }
+    worstNoise = plannedTooFewToSee ? settings.noise : settings.noise * std::sqrt(worstSquaredError);
+    ++plannedRounds;
+    done = plannedTooFewToSee || plannedRounds >= kMaxPlannedRounds;
+}
+
+bool MetalExposure::Implementation::updateLight(double& ms) {
+    if (samplesInLight == samplesTraced) return true;
+    const bool completed = run(lightFromSamples(), ms);
+    samplesInLight = completed ? samplesTraced : -1;
+    return completed;
+}
+
+std::vector<Chip::Work> MetalExposure::Implementation::lightFromSamples() const {
+    if (settings.raw) {
+        return {[this](id<MTLComputeCommandEncoder> encoder) {
+            bindPicture(encoder);
+            dispatchPerPixel(encoder, programs().averageLight);
+        }};
+    }
+    std::vector<Chip::Work> works;
+    works.push_back(splittingLight());
+    addSmoothing(FilterRound::GuidedByItself, works);
+    works.push_back(splittingLight());
+    addSmoothing(FilterRound::GuidedByFirstRound, works);
+    works.push_back(joiningLight());
+    return works;
+}
+
+void MetalExposure::Implementation::addSmoothing(FilterRound round, std::vector<Chip::Work>& works) const {
+    const bool isFirst = round == FilterRound::GuidedByItself;
+    const std::vector<int> spacings = isFirst ? std::vector<int>{1, 2, 4, 8, 16} : std::vector<int>{16, 8, 4, 2, 1};
+    const int result = isFirst ? kFilteredOnce : kFilteredTwice;
+    int from = kUnfiltered;
+    for (const int spacing : spacings) {
+        const int to = from == kUnfiltered ? result : kUnfiltered;
+        works.push_back(smoothing(round, spacing, from, to));
+        from = to;
     }
 }
 
-MetalExposure::~MetalExposure() { Canvases::instance().giveBack(insides_->canvas); }
+Chip::Work MetalExposure::Implementation::splittingLight() const {
+    return [this](id<MTLComputeCommandEncoder> encoder) {
+        bindPicture(encoder);
+        [encoder setTexture:memory->matte[kUnfiltered] atIndex:kMatteOutTexture];
+        [encoder setTexture:memory->rest[kUnfiltered] atIndex:kRestOutTexture];
+        [encoder setTexture:memory->shape atIndex:kShapeTexture];
+        dispatchPerPixel(encoder, programs().splitLight);
+    };
+}
+
+Chip::Work MetalExposure::Implementation::smoothing(FilterRound round, int spacing, int from, int to) const {
+    return [=](id<MTLComputeCommandEncoder> encoder) {
+        const bool isFirst = round == FilterRound::GuidedByItself;
+        const int guide = isFirst ? from : kFilteredOnce;
+        FilterStep step;
+        step.width = view.width;
+        step.height = view.height;
+        step.spacing = spacing;
+        step.allowedNoiseMultiples = isFirst ? 3.0f : 4.0f;
+        step.shiftsNeighboursRandomly = !isFirst && spacing > 1;
+        bindPicture(encoder);
+        [encoder setBytes:&step length:sizeof step atIndex:kFilterStepBuffer];
+        [encoder setTexture:memory->matte[from] atIndex:kMatteTexture];
+        [encoder setTexture:memory->rest[from] atIndex:kRestTexture];
+        [encoder setTexture:memory->shape atIndex:kShapeTexture];
+        [encoder setTexture:memory->matte[to] atIndex:kMatteOutTexture];
+        [encoder setTexture:memory->rest[to] atIndex:kRestOutTexture];
+        [encoder setTexture:memory->matte[guide] atIndex:kMatteGuideTexture];
+        [encoder setTexture:memory->rest[guide] atIndex:kRestGuideTexture];
+        dispatchPerPixel(encoder, programs().smoothLight);
+    };
+}
+
+Chip::Work MetalExposure::Implementation::joiningLight() const {
+    return [this](id<MTLComputeCommandEncoder> encoder) {
+        bindPicture(encoder);
+        [encoder setTexture:memory->matte[kFilteredTwice] atIndex:kMatteTexture];
+        [encoder setTexture:memory->rest[kFilteredTwice] atIndex:kRestTexture];
+        dispatchPerPixel(encoder, programs().joinLight);
+    };
+}
+
+Chip::Work MetalExposure::Implementation::developing() const {
+    return [this](id<MTLComputeCommandEncoder> encoder) {
+        const uint nearCellPixels = nearGlowCellPixels(view.width, view.height);
+        const GlowGrid nearGrid = glowGridOf(view, nearCellPixels);
+        const GlowGrid farGrid = glowGridOf(view, nearCellPixels * kNearCellsPerFarCell);
+        const MTLSize cellsPerGroup = MTLSizeMake(8, 4, 1);
+        bindPicture(encoder);
+        [encoder setBytes:&nearGrid length:sizeof nearGrid atIndex:kNearGridBuffer];
+        [encoder setBuffer:memory->nearGlow offset:0 atIndex:kNearGlowBuffer];
+        [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
+        [encoder setBuffer:memory->farGlow offset:0 atIndex:kFarGlowBuffer];
+        [encoder setBuffer:memory->print offset:0 atIndex:kPrintBuffer];
+        dispatch(encoder, programs().averageNearCells, MTLSizeMake(nearGrid.cells.x, nearGrid.cells.y, 1),
+                 cellsPerGroup);
+        dispatch(encoder, programs().averageFarCells, MTLSizeMake(farGrid.cells.x, farGrid.cells.y, 1), cellsPerGroup);
+        dispatchPerPixel(encoder, programs().developPrint);
+    };
+}
+
+bool MetalExposure::Implementation::makePrint() {
+    if (!failure.empty()) return false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        times.filter = 0;
+        times.develop = 0;
+        if (updateLight(times.filter) && run({developing()}, times.develop)) return true;
+    }
+    failure = "the graphics chip gave up twice";
+    done = true;
+    return false;
+}
+
+bool MetalExposure::available(std::string* why) {
+    programs();
+    const std::string& reason = Chip::instance().whyUnavailable();
+    if (why) *why = reason;
+    return reason.empty();
+}
+
+void MetalExposure::prepare(const World& world) { Chip::instance().addNewShapes(world); }
+
+void MetalExposure::releaseMemory() {
+    @autoreleasepool {
+        PictureMemoryCache::instance().release();
+    }
+}
+
+MetalExposure::MetalExposure(std::shared_ptr<const World> world, const View& view, const Settings& settings) {
+    @autoreleasepool {
+        implementation_ = std::make_unique<Implementation>(std::move(world), view, settings);
+    }
+}
+
+MetalExposure::~MetalExposure() = default;
 
 bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
-    Insides& in = *insides_;
-    Chip& chip = Chip::instance();
-    const bool fixed = in.settings.samples > 0, raw = in.settings.raw, judging = !fixed && raw;
-    const uint32_t most = fixed ? static_cast<uint32_t>(in.settings.samples) : raw ? kMostSamples : kFirstSamples;
+    Implementation& in = *implementation_;
     if (in.done) return false;
     @autoreleasepool {
-        if (in.samples < most) {  // so many for every pixel, or for every one in the unclean tiles
-            const uint32_t half = kFirstSamples / 2;
-            if (in.tilesDone == 0) in.next = std::min(in.samples + static_cast<uint32_t>(samples), !fixed && !raw && in.samples < half ? half : most);
-            const uint32_t now = in.next - in.samples;
-            std::copy(in.unclean.begin(), in.unclean.end(), static_cast<uint32_t*>(in.canvas.tiles.contents));
-            while (in.tilesDone < in.unclean.size()) {
-                if (stop && *stop) return true;
-                const double each = kTile * kTile * now;
-                const size_t count = std::min(in.unclean.size() - in.tilesDone, static_cast<size_t>(std::max(1.0, chip.pathsInMs * kPiece / each)));
-                const bool good = in.trace(count * each, [&](id<MTLComputeCommandEncoder> encoder) {
-                    in.bindScene(encoder, in.shot(in.samples, now));
-                    [encoder setBuffer:in.canvas.tiles offset:in.tilesDone * sizeof(uint32_t) atIndex:7];
-                    [encoder setComputePipelineState:chip.expose];
-                    [encoder dispatchThreadgroups:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(kTile, kTile, 1)];
-                });
-                if (!good) {
-                    in.fail();
-                    return !in.done;
-                }
-                in.tilesDone += count;
-            }
-            for (uint32_t tile : in.unclean) {
-                const int x = tile % in.tilesAcross * kTile, y = tile / in.tilesAcross * kTile;
-                in.paths += static_cast<double>(std::min<int>(kTile, in.view.width - x)) * std::min<int>(kTile, in.view.height - y) * now;
-            }
-            in.samples = in.next, in.tilesDone = 0;
-            if (!fixed && !raw && in.samples == half && !in.look(false)) {
-                in.fail();
-                return !in.done;
-            }
-            if (judging) {
-                const bool good = in.run({[&](id<MTLComputeCommandEncoder> encoder) {
-                    in.bindScene(encoder, in.shot(0, 0));
-                    [encoder setComputePipelineState:chip.judge];
-                    [encoder setBuffer:in.canvas.noise offset:0 atIndex:10];
-                    [encoder setThreadgroupMemoryLength:32 * 2 * sizeof(float) atIndex:0];
-                    [encoder dispatchThreadgroups:MTLSizeMake(in.unclean.size(), 1, 1) threadsPerThreadgroup:MTLSizeMake(kTile, kTile, 1)];
-                }}, in.times.samples);
-                if (!good) {
-                    in.fail();
-                    return !in.done;
-                }
-                const auto* noise = static_cast<const float*>(in.canvas.noise.contents);
-                auto clean = [&](uint32_t tile) { return noise[tile] <= in.settings.noise; };
-                if (in.samples >= kFewestSamples) in.unclean.erase(std::remove_if(in.unclean.begin(), in.unclean.end(), clean), in.unclean.end());
-                in.worst = 0;
-                for (uint32_t tile : in.unclean) in.worst = std::max(in.worst, noise[tile]);
-            }
-            in.done = in.unclean.empty() || (in.samples == most && (fixed || raw));
-            return !in.done;
-        }
-
-        // And then more where the filter alone does not get it clean.
-        if (in.listDone == in.listed && in.rowsListed == in.view.height && !in.ask()) {
-            in.fail();
-            return !in.done;
-        }
-        const auto started = std::chrono::steady_clock::now();
-        while (in.listDone < in.listed || in.rowsListed < in.view.height) {
-            if (stop && *stop) return true;
-            if (in.patience > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() > in.patience) return true;
-            if (in.listDone == in.listed && !in.list()) {
-                in.fail();
-                return !in.done;
-            }
-            if (in.listed == 0) continue;
-            const uint32_t count = std::min({in.listed - in.listDone, kMostBlocks, static_cast<uint32_t>(std::max(64.0, chip.pathsInMs * kPiece / kBlock))});
-            const bool good = in.trace(static_cast<double>(count) * kBlock, [&](id<MTLComputeCommandEncoder> encoder) {
-                in.bindScene(encoder, in.shot(0, 0));
-                [encoder setBuffer:in.canvas.list offset:in.listDone * sizeof(uint32_t) atIndex:7];
-                [encoder setBuffer:in.canvas.sums offset:0 atIndex:11];
-                for (id<MTLComputePipelineState> program : {chip.exposeListed, chip.addListed}) {
-                    [encoder setComputePipelineState:program];
-                    [encoder dispatchThreads:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
-                }
-            });
-            if (!good) {
-                in.fail();
-                return !in.done;
-            }
-            in.listDone += count;
-            in.paths += static_cast<double>(count) * kBlock;
-        }
-        // Areas come to an end one by one. When all that is wanted is less than a hundredth of the samples there are, nobody could see it.
-        const bool enough = in.wanted * 100 < in.paths;
-        const auto* areas = static_cast<const Area*>(in.canvas.areas.contents);
-        const float most = std::accumulate(areas, areas + in.canvas.areas.length / sizeof(Area), 0.0f, [](float sum, const Area& area) { return std::max(sum, area.error); });
-        in.worst = in.settings.noise * (enough ? 1.0f : std::sqrt(most));
-        in.done = ++in.rounds >= kMostRounds || enough;
+        const Implementation::Outcome outcome = in.expose(static_cast<uint>(samples), stop);
+        if (outcome == Implementation::Outcome::ChipFailed) in.startOverOrGiveUp();
     }
     return !in.done;
 }
 
-void MetalExposure::comeBackAfter(double ms) { insides_->patience = ms; }
+void MetalExposure::comeBackAfter(double ms) { implementation_->maxExposeMs = ms; }
 
-bool MetalExposure::done() const { return insides_->done; }
+bool MetalExposure::done() const { return implementation_->done; }
 
-std::string MetalExposure::failure() const { return insides_->failure; }
+std::string MetalExposure::failure() const { return implementation_->failure; }
 
-float MetalExposure::noise() const { return insides_->worst; }
+float MetalExposure::noise() const { return implementation_->worstNoise; }
 
-double MetalExposure::samplesPerPixel() const { return insides_->paths / (static_cast<double>(insides_->view.width) * insides_->view.height); }
+MetalExposure::Times MetalExposure::times() const { return implementation_->times; }
+
+double MetalExposure::samplesPerPixel() const {
+    const View& view = implementation_->view;
+    return implementation_->samplesTraced / (static_cast<double>(view.width) * view.height);
+}
 
 long long MetalExposure::lost() const {
-    const auto* lost = static_cast<const uint32_t*>(insides_->canvas.lost.contents);
-    return std::accumulate(lost, lost + insides_->canvas.lost.length / sizeof(uint32_t), 0LL);
+    if (!implementation_->memory) return 0;
+    const auto* lost = static_cast<const uint32_t*>(implementation_->memory->lost.contents);
+    return std::accumulate(lost, lost + kLostCounters, 0LL);
 }
 
 Picture MetalExposure::picture() const {
-    const Insides& in = *insides_;
+    Implementation& in = *implementation_;
     const size_t pixels = static_cast<size_t>(in.view.width) * in.view.height;
     Picture picture{in.view.width, in.view.height, std::vector<float3>(pixels)};
     @autoreleasepool {
-        Chip& chip = Chip::instance();
-        id<MTLBuffer> read = chip.buffer(pixels * sizeof(float4));
         double ms = 0;
-        if (!insides_->gather(ms) && !insides_->gather(ms)) return picture;
-        id<MTLCommandBuffer> work = [chip.queue commandBuffer];
-        id<MTLBlitCommandEncoder> copy = [work blitCommandEncoder];
-        [copy copyFromTexture:in.canvas.light sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
-                   sourceSize:MTLSizeMake(in.view.width, in.view.height, 1) toBuffer:read destinationOffset:0
-       destinationBytesPerRow:in.view.width * sizeof(float4) destinationBytesPerImage:0];
-        [copy endEncoding];
-        [work commit];
-        [work waitUntilCompleted];
-        const auto* light = static_cast<const float4*>(read.contents);
+        if (!in.memory || (!in.updateLight(ms) && !in.updateLight(ms))) return picture;
+        Chip& chip = Chip::instance();
+        id<MTLBuffer> copy = chip.newBuffer(pixels * sizeof(float4));
+        id<MTLCommandBuffer> commands = [chip.queue() commandBuffer];
+        id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
+        [encoder copyFromTexture:in.memory->light
+                         sourceSlice:0
+                         sourceLevel:0
+                        sourceOrigin:MTLOriginMake(0, 0, 0)
+                          sourceSize:MTLSizeMake(in.view.width, in.view.height, 1)
+                            toBuffer:copy
+                   destinationOffset:0
+              destinationBytesPerRow:in.view.width * sizeof(float4)
+            destinationBytesPerImage:0];
+        [encoder endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+        const auto* light = static_cast<const float4*>(copy.contents);
         for (size_t i = 0; i < pixels; ++i) picture.light[i] = light[i].xyz;
     }
     return picture;
 }
 
-bool MetalExposure::Insides::develop() {
-    Insides& in = *this;
-    if (!in.failure.empty()) return false;
-    @autoreleasepool {
-        Chip& chip = Chip::instance();
-        // Studio draws small windows at twice their size, and there the glow reaches half as far.
-        const uint32_t cell = static_cast<long>(in.view.width) * in.view.height <= 1500000 ? 16 : 32;
-        const Chip::Work developing = [&](id<MTLComputeCommandEncoder> encoder) {
-            auto glowOf = [&](uint32_t size) { return Glow{simd::make_uint2((in.view.width + size - 1) / size, (in.view.height + size - 1) / size), size}; };
-            const Glow near = glowOf(cell), far = glowOf(cell * 4);
-            [encoder setBytes:&near length:sizeof near atIndex:0];
-            [encoder setBuffer:in.canvas.nearGlow offset:0 atIndex:1];
-            [encoder setBytes:&far length:sizeof far atIndex:2];
-            [encoder setBuffer:in.canvas.farGlow offset:0 atIndex:3];
-            [encoder setBuffer:in.canvas.print offset:0 atIndex:4];
-            [encoder setTexture:in.canvas.light atIndex:2];
-            [encoder setComputePipelineState:chip.blurPixels];
-            [encoder dispatchThreads:MTLSizeMake(near.cells.x, near.cells.y, 1) threadsPerThreadgroup:MTLSizeMake(8, 4, 1)];
-            [encoder setComputePipelineState:chip.blurAgain];
-            [encoder dispatchThreads:MTLSizeMake(far.cells.x, far.cells.y, 1) threadsPerThreadgroup:MTLSizeMake(8, 4, 1)];
-            in.everyPixel(encoder, chip.develop);
-        };
-        // These read the samples but do not change them, so they can simply be tried again.
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            in.times.filter = in.times.develop = 0;
-            if (!in.gather(in.times.filter) || !in.run({developing}, in.times.develop)) continue;
-            return true;
-        }
-        in.failure = "the graphics chip gave up twice", in.done = true;
-    }
-    return false;
-}
-
 std::vector<unsigned char> MetalExposure::print() {
-    if (!insides_->develop()) return {};
-    const auto* print = static_cast<const unsigned char*>(insides_->canvas.print.contents);
-    return std::vector<unsigned char>(print, print + insides_->canvas.print.length);
+    @autoreleasepool {
+        if (!implementation_->makePrint()) return {};
+    }
+    const id<MTLBuffer> print = implementation_->memory->print;
+    const auto* bytes = static_cast<const unsigned char*>(print.contents);
+    return std::vector<unsigned char>(bytes, bytes + print.length);
 }
 
 bool MetalExposure::print(std::vector<unsigned char>& forScreen) {
-    if (!insides_->develop()) return false;
-    const auto* print = static_cast<const unsigned char*>(insides_->canvas.print.contents);
-    const size_t count = static_cast<size_t>(insides_->view.width) * insides_->view.height;
-    forScreen.resize(count * 4);
-    unsigned char* to = forScreen.data();
-    for (size_t i = 0; i < count; ++i) to[i * 4] = print[i * 3 + 2], to[i * 4 + 1] = print[i * 3 + 1], to[i * 4 + 2] = print[i * 3], to[i * 4 + 3] = 255;
+    @autoreleasepool {
+        if (!implementation_->makePrint()) return false;
+    }
+    const View& view = implementation_->view;
+    const size_t pixels = static_cast<size_t>(view.width) * view.height;
+    forScreen.resize(pixels * 4);
+    const auto* rgb = static_cast<const unsigned char*>(implementation_->memory->print.contents);
+    unsigned char* bgra = forScreen.data();
+    for (size_t i = 0; i < pixels; ++i) {
+        bgra[0] = rgb[2];
+        bgra[1] = rgb[1];
+        bgra[2] = rgb[0];
+        bgra[3] = 255;
+        rgb += 3;
+        bgra += 4;
+    }
     return true;
 }
-
-MetalExposure::Times MetalExposure::times() const { return insides_->times; }
 
 std::vector<MetalExposure::RayHit> MetalExposure::intersect(const World& world, const std::vector<Ray>& rays) {
     std::vector<RayHit> hits(rays.size());
     if (rays.empty()) return hits;
     @autoreleasepool {
         Chip& chip = Chip::instance();
-        const Chip::Things things = chip.arrange(world);
-        id<MTLBuffer> asked = [chip.device newBufferWithBytes:rays.data() length:rays.size() * sizeof(Ray) options:MTLResourceStorageModeShared];
-        id<MTLBuffer> answers = chip.buffer(rays.size() * sizeof(RayAnswer));
-        id<MTLCommandBuffer> work = [chip.queue commandBuffer];
-        id<MTLComputeCommandEncoder> encoder = [work computeCommandEncoder];
-        [encoder setComputePipelineState:chip.intersectAll];
-        [encoder setBuffer:asked offset:0 atIndex:0];
-        [encoder setBuffer:answers offset:0 atIndex:1];
-        [encoder setAccelerationStructure:things.structure atBufferIndex:4];
-        [encoder dispatchThreads:MTLSizeMake(rays.size(), 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        const Chip::ThingsOnChip things = chip.arrange(world);
+        id<MTLBuffer> raysOnChip = [chip.device() newBufferWithBytes:rays.data()
+                                                              length:rays.size() * sizeof(Ray)
+                                                             options:MTLResourceStorageModeShared];
+        id<MTLBuffer> answersOnChip = chip.newBuffer(rays.size() * sizeof(RayAnswer));
+        id<MTLCommandBuffer> commands = [chip.queue() commandBuffer];
+        id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+        [encoder setBuffer:raysOnChip offset:0 atIndex:kRaysBuffer];
+        [encoder setBuffer:answersOnChip offset:0 atIndex:kRayAnswersBuffer];
+        [encoder setAccelerationStructure:things.structure atBufferIndex:kThingsBuffer];
+        dispatch(encoder, programs().intersectAll, MTLSizeMake(rays.size(), 1, 1), MTLSizeMake(64, 1, 1));
         [encoder endEncoding];
-        [work commit];
-        [work waitUntilCompleted];
-        const auto* answer = static_cast<const RayAnswer*>(answers.contents);
+        [commands commit];
+        [commands waitUntilCompleted];
+        const auto* answers = static_cast<const RayAnswer*>(answersOnChip.contents);
         for (size_t i = 0; i < rays.size(); ++i) {
+            const RayAnswer& answer = answers[i];
             World::Hit& hit = hits[i].hit;
-            hit.thing = answer[i].thing, hit.triangle = answer[i].triangle, hit.u = answer[i].u, hit.v = answer[i].v;
-            hit.away = hit.thing < 0 ? kFar : answer[i].away;
-            hits[i].blocked = answer[i].blocked;
+            hit.thing = answer.thing;
+            hit.triangle = answer.triangle;
+            hit.u = answer.u;
+            hit.v = answer.v;
+            hit.away = answer.thing < 0 ? kFar : answer.distance;
+            hits[i].blocked = answer.blocked;
         }
     }
     return hits;
