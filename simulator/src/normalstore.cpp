@@ -16,6 +16,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "normals.h"
+
 namespace {
 
 struct FileHeader {

@@ -24,6 +24,4 @@ bool loadStl(const std::string& path, Mesh& mesh, const NormalStore& store, bool
 
 uint64_t fingerprint(const char* data, size_t size);
 
-void smoothNormals(Mesh& mesh, double creaseDegrees);
-
 std::vector<Vec3> outermostPoints(const Mesh& mesh, int directionCount);

@@ -30,6 +30,7 @@
 #include "jointmap.h"
 #include "kinematics.h"
 #include "math3d.h"
+#include "normals.h"
 #include "normalstore.h"
 #include "png.h"
 #include "process.h"
