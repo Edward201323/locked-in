@@ -718,6 +718,6 @@ void StudioStyle::render(const Frame& frame) {
     fullScreen();
 }
 
-const RegisterStyle registered({"studio", "Studio", 4, [] { return std::unique_ptr<Style>(new StudioStyle); }, true});
+const RegisterStyle registered({"studio", "Studio", 4, [] { return std::unique_ptr<Style>(new StudioStyle); }});
 
 }

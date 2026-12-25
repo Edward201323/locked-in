@@ -110,6 +110,6 @@ void IsaacStyle::render(const Frame& frame) {
     }
 }
 
-const RegisterStyle registered({"isaac", "Isaac", 0, [] { return std::unique_ptr<Style>(new IsaacStyle); }});
+const RegisterStyle registered({"isaac", "Isaac", 0, [] { return std::unique_ptr<Style>(new IsaacStyle); }, false});
 
 }

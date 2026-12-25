@@ -75,7 +75,7 @@ struct Options {
     int checkIk = 0;
     std::string checkTable;
     std::string checkSelf;
-    std::string style = "isaac";
+    std::string style;  // empty: the first there is
     bool menuHidden = false;
     bool grid = false;
     int size[2] = {1280, 800};
@@ -103,7 +103,7 @@ const char* const kUsage =
     "  --pose P L E W R G       hold one pose and ignore the socket: shoulder pan, shoulder lift,\n"
     "                           elbow flex, wrist flex, wrist roll in degrees, then gripper 0-1\n"
     "  --view AZIMUTH ELEVATION where the camera starts, in degrees around and above the arm (default -55 17)\n"
-    "  --style NAME             how the scene is drawn: isaac (the default) or studio\n"
+    "  --style NAME             how the scene is drawn; the styles in this build are listed below\n"
     "  --hide-menu              start with the menu hidden, as the Tab key hides it\n"
     "  --grid                   start with a 10 cm grid on the table, as the G key switches on; Studio only\n"
     "  --object KIND X Y        put a thing next to the arm, X and Y in metres from its base: box (red plastic, 4 cm) or\n"
@@ -282,7 +282,9 @@ bool parseOptions(int argc, char** argv, Options& options) {
         } else if (flag == "--streamer" && left >= 1) {
             options.streamerDir = argv[++i];
         } else {
-            std::fputs(kUsage, flag == "--help" || flag == "-h" ? stdout : stderr);
+            std::FILE* const out = flag == "--help" || flag == "-h" ? stdout : stderr;
+            std::fputs(kUsage, out);
+            std::fprintf(out, "Styles: %s. The first is the default.\n", styleNames().c_str());
             return false;
         }
     }
@@ -455,6 +457,7 @@ int main(int argc, char** argv) {
         }
     }
     if (!parseOptions(argc, argv, options)) return 2;
+    if (options.style.empty()) options.style = allStyles().front().name;
     std::signal(SIGPIPE, SIG_IGN);
 
     std::string error;

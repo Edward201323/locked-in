@@ -37,7 +37,7 @@ struct StyleEntry {
     const char* label;
     int order;
     std::unique_ptr<Style> (*make)();
-    bool tableGrid = false;  // whether it can draw Scene::tableGrid
+    bool tableGrid = true;  // whether it can draw Scene::tableGrid
 };
 
 // A style adds itself to the list with one of these at the end of its .cpp file, so a new one needs only its folder.
