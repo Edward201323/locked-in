@@ -24,6 +24,8 @@
 #include "app/command_checks.h"
 #include "app/options.h"
 #include "app/trace_to_file.h"
+#include "app/user_input.h"
+#include "app/window.h"
 #include "camera.h"
 #include "ik.h"
 #include "jointmap.h"
@@ -80,59 +82,6 @@ std::string clockTime(double seconds) {
     return words;
 }
 
-double g_scrolled = 0;
-// After a flick on a trackpad macOS goes on sending wheel events for a second or so. Without a gap they are all of one scrolling.
-double g_scrolledAt = -1, g_scrollBeganAt = -1;
-
-void onScroll(GLFWwindow*, double, double vertical) {
-    const double now = glfwGetTime();
-    if (now - g_scrolledAt > 0.1) g_scrollBeganAt = now;
-    g_scrolledAt = now;
-    g_scrolled += vertical;
-}
-
-std::vector<KeyPress> g_presses;
-bool g_enter = false, g_escape = false;
-bool g_editing = false;
-std::vector<std::pair<int, bool>> g_shortcuts;
-
-void onCharacter(GLFWwindow*, unsigned int character) {
-    if (character >= 32 && character <= 126) g_presses.push_back({Key::Type, false, false, static_cast<char>(character)});
-}
-
-void onKey(GLFWwindow* window, int key, int, int action, int modifiers) {
-    if (action == GLFW_RELEASE) return;
-    const bool shift = modifiers & GLFW_MOD_SHIFT, option = modifiers & GLFW_MOD_ALT;
-    const bool command = modifiers & (GLFW_MOD_SUPER | GLFW_MOD_CONTROL);
-    if (key == GLFW_KEY_LEFT) g_presses.push_back({command ? Key::Home : Key::Left, shift, option});
-    if (key == GLFW_KEY_RIGHT) g_presses.push_back({command ? Key::End : Key::Right, shift, option});
-    if (key == GLFW_KEY_HOME || key == GLFW_KEY_UP) g_presses.push_back({Key::Home, shift});
-    if (key == GLFW_KEY_END || key == GLFW_KEY_DOWN) g_presses.push_back({Key::End, shift});
-    if (key == GLFW_KEY_BACKSPACE) g_presses.push_back({Key::Backspace, false, option});
-    if (key == GLFW_KEY_DELETE) g_presses.push_back({Key::Delete, false, option});
-    if (command && key == GLFW_KEY_A) g_presses.push_back({Key::SelectAll});
-    if (command && key == GLFW_KEY_C) g_presses.push_back({Key::Copy});
-    if (command && key == GLFW_KEY_X) g_presses.push_back({Key::Cut});
-    if (command && key == GLFW_KEY_V) {
-        if (const char* pasted = glfwGetClipboardString(window)) {
-            for (const char* c = pasted; *c; ++c) g_presses.push_back({Key::Type, false, false, *c});
-        }
-    }
-    if (action != GLFW_PRESS) return;
-    if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) g_enter = true;
-    if (g_editing) {
-        if (key == GLFW_KEY_ESCAPE) g_escape = true;
-        return;
-    }
-    if (command) return;
-    if (key == GLFW_KEY_KP_ENTER) key = GLFW_KEY_ENTER;
-    if (key == GLFW_KEY_BACKSPACE) key = GLFW_KEY_DELETE;
-    for (int shortcut : {GLFW_KEY_ESCAPE, GLFW_KEY_ENTER, GLFW_KEY_SPACE, GLFW_KEY_DELETE, GLFW_KEY_R, GLFW_KEY_P,
-                         GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3, GLFW_KEY_V, GLFW_KEY_G, GLFW_KEY_TAB}) {
-        if (key == shortcut) g_shortcuts.push_back({key, shift});
-    }
-}
-
 }
 
 int main(int argc, char** argv) {
@@ -174,47 +123,10 @@ int main(int argc, char** argv) {
         std::printf("Listening on 127.0.0.1:%d. Pick a source from the menu in the window.\n", options.port);
     }
 
-    if (!glfwInit()) {
-        std::fprintf(stderr, "Could not start GLFW.\n");
-        return 1;
-    }
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-    glfwWindowHint(GLFW_SAMPLES, 4);
-    int windowAt[2];
-    const char* const windowPos = std::getenv("SO101_WINDOW_POS");
-    const bool placeWindow = windowPos && std::sscanf(windowPos, "%d,%d", &windowAt[0], &windowAt[1]) == 2;
-    const bool hidden = std::getenv("SO101_HIDDEN") != nullptr || !options.traced.empty();
-    if (placeWindow || hidden) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    if (hidden) glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
-    GLFWwindow* window = glfwCreateWindow(options.windowWidth, options.windowHeight, "SO-101 Simulator", nullptr, nullptr);
-    if (!window) {
-        std::fprintf(stderr, "Could not open an OpenGL 4.1 window.\n");
-        glfwTerminate();
-        return 1;
-    }
-    if (placeWindow && !hidden) {
-        glfwSetWindowPos(window, windowAt[0], windowAt[1]);
-        glfwShowWindow(window);
-    } else if (hidden) {
-        // Nobody sees where it is. On the screen with the finest pixels, pictures do not get smaller when another one is plugged in.
-        int count = 0, x = 0, y = 0;
-        float finest = 0;
-        GLFWmonitor** const monitors = glfwGetMonitors(&count);
-        for (int i = 0; i < count; ++i) {
-            float scale = 0, vertical = 0;
-            glfwGetMonitorContentScale(monitors[i], &scale, &vertical);
-            if (scale > finest) finest = scale, glfwGetMonitorPos(monitors[i], &x, &y);
-        }
-        if (count > 0) glfwSetWindowPos(window, x + 40, y + 60);
-    }
-    glfwMakeContextCurrent(window);
-    glfwSwapInterval(options.benchFrames > 0 ? 0 : 1);
-    glfwSetKeyCallback(window, onKey);
-    glfwSetScrollCallback(window, onScroll);
-    glfwSetCharCallback(window, onCharacter);
+    GLFWwindow* const window = openWindow(options);
+    if (!window) return 1;
+    InputQueue input;
+    queueKeysAndWheel(window, input);
     std::printf("W A S D or the arrow keys move the camera; drag with the mouse to turn it. R, 1, 2, 3 pick a view,\n"
                 "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc quits.\n");
 
@@ -444,8 +356,7 @@ int main(int argc, char** argv) {
     int shown = kArm;
     double noteHeight = 80;
     auto viewAcross = [&]() {
-        int w = 1, h = 1;
-        glfwGetWindowSize(window, &w, &h);
+        const int w = windowSize(window).width;
         return menuShown ? std::max(w - kRailWidth - (menuOpen ? kPageWidth : 0), 1.0) : w;
     };
     bool wasHeld = false, menuHolds = false;
@@ -680,9 +591,7 @@ int main(int argc, char** argv) {
         }
         std::fprintf(frameLog, "t_s,frame_ms,work_ms,sample_seq,sample_age_ms,traced,traced_width\n");
     }
-    GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-    const GLFWvidmode* screen = monitor ? glfwGetVideoMode(monitor) : nullptr;
-    const double framePeriod = 1.0 / (screen && screen->refreshRate > 0 ? screen->refreshRate : 60);
+    const double framePeriod = displayFramePeriodSeconds();
 
     std::vector<std::pair<std::string, std::string>> steps;
     {
@@ -739,7 +648,7 @@ int main(int argc, char** argv) {
         out << "\n";
         out << "first_shown=" << firstShown << "\n";
         out << "chosen=" << chosen << "\nplaying=" << playing << "\nname_typed=" << nameTyped << "\n";
-        out << "editing=" << g_editing << "\n";
+        out << "editing=" << input.textFieldFocused << "\n";
         out << "with_real_arm=" << withRealArm << "\nrecord_real_arm=" << recordRealArm << "\nedit_real_arm=" << editRealArm << "\n";
         out << "play_at=" << playAt << "\nplay_total=" << playTotal << "\nplay_paused=" << playPaused << "\n";
         out << "play_speed=" << playSpeed << "\nplay_loop=" << playLoop << "\n";
@@ -829,17 +738,14 @@ int main(int argc, char** argv) {
 
         glfwPollEvents();
 
-        std::vector<std::pair<int, bool>> shortcuts;
-        shortcuts.swap(g_shortcuts);
+        std::vector<Shortcut> shortcuts;
+        shortcuts.swap(input.shortcuts);
         static size_t pressesDone = 0;
         if (pressesDone < options.testInput.pressKeys.size() &&
             frameStart - started >= 1.0 + 1.5 * (options.testInput.clicks.size() + pressesDone) + 2.0 * options.testInput.drags.size()) {
             const char c = options.testInput.pressKeys[pressesDone++];
-            const std::map<char, int> keys = {{'r', GLFW_KEY_R}, {'1', GLFW_KEY_1}, {'2', GLFW_KEY_2},      {'3', GLFW_KEY_3}, {'v', GLFW_KEY_V}, {'g', GLFW_KEY_G},
-                                              {'|', GLFW_KEY_TAB},
-                                              {'p', GLFW_KEY_P}, {'P', GLFW_KEY_P}, {' ', GLFW_KEY_SPACE},  {'<', GLFW_KEY_DELETE},
-                                              {'!', GLFW_KEY_ENTER}, {'~', GLFW_KEY_ESCAPE}};
-            if (keys.count(c)) shortcuts.push_back({keys.at(c), c == 'P'});
+            const std::optional<Shortcut> shortcut = shortcutForTestCharacter(c);
+            if (shortcut) shortcuts.push_back(*shortcut);
         }
         if (!waitingFor.empty() && frameStart - waitCheckedAt > 0.03) {
             waitCheckedAt = frameStart;
@@ -893,17 +799,13 @@ int main(int argc, char** argv) {
                 understood = static_cast<bool>(numbers >> a);
                 ui.pretendSeek(a);
             } else if (verb == "key") {
-                const std::map<std::string, int> keys = {{"space", GLFW_KEY_SPACE}, {"delete", GLFW_KEY_DELETE}, {"enter", GLFW_KEY_ENTER},
-                                                         {"esc", GLFW_KEY_ESCAPE},  {"r", GLFW_KEY_R},           {"1", GLFW_KEY_1},
-                                                         {"2", GLFW_KEY_2},         {"3", GLFW_KEY_3},           {"p", GLFW_KEY_P},
-                                                         {"v", GLFW_KEY_V},         {"g", GLFW_KEY_G},           {"tab", GLFW_KEY_TAB},
-                                                         {"P", GLFW_KEY_P}};
-                understood = keys.count(rest) > 0;
-                if (understood && g_editing) {
-                    if (rest == "enter") g_enter = true;
-                    if (rest == "esc") g_escape = true;
+                const std::optional<Shortcut> shortcut = shortcutForTestName(rest);
+                understood = shortcut.has_value();
+                if (understood && input.textFieldFocused) {
+                    if (rest == "enter") input.enterPressed = true;
+                    if (rest == "esc") input.escapePressed = true;
                 } else if (understood) {
-                    shortcuts.push_back({keys.at(rest), rest == "P"});
+                    shortcuts.push_back(*shortcut);
                 }
             } else if (verb == "hold") {
                 std::string name;
@@ -914,19 +816,8 @@ int main(int argc, char** argv) {
                 understood = static_cast<bool>(numbers >> a);
                 ui.focus(static_cast<int>(a));
             } else if (verb == "type") {
-                for (char letter : rest) {
-                    if (letter == '<') {
-                        g_presses.push_back({Key::Backspace});
-                    } else if (letter == '^') {
-                        g_presses.push_back({Key::SelectAll});
-                    } else if (letter == '[') {
-                        g_presses.push_back({Key::Left});
-                    } else if (letter == '{') {
-                        g_presses.push_back({Key::Left, true});
-                    } else {
-                        g_presses.push_back({Key::Type, false, false, letter});
-                    }
-                }
+                const std::vector<KeyPress> typed = textKeysFor(rest);
+                input.textKeys.insert(input.textKeys.end(), typed.begin(), typed.end());
             } else if (verb == "click") {
                 understood = static_cast<bool>(numbers >> scriptClickAt[0] >> scriptClickAt[1]);
                 scriptClick = understood;
@@ -1026,14 +917,14 @@ int main(int argc, char** argv) {
         }
         if (scriptWheel) {
             x = scriptWheelAt[0], y = scriptWheelAt[1];
-            onScroll(window, 0, scriptNotches);
+            input.addScroll(scriptNotches, glfwGetTime());
             if (frameStart >= scriptWheelsUntil) scriptWheel = false;
         }
-        double wheel = std::exchange(g_scrolled, 0);  // what nobody has a use for in this frame is not kept for the next
+        double wheel = std::exchange(input.scrollNotches, 0);  // what nobody has a use for in this frame is not kept for the next
 
         if (glide) {
             placeCamera(glide->at(frameStart - glideStartedAt));
-            const bool scrolling = wheel != 0 && g_scrollBeganAt > glideStartedAt && !onMenu(x, y);
+            const bool scrolling = wheel != 0 && input.scrollGestureBeganAt > glideStartedAt && !onMenu(x, y);
             if (frameStart - glideStartedAt >= CameraGlide::kSeconds || scrolling) glide.reset();
         }
 
@@ -1074,11 +965,11 @@ int main(int argc, char** argv) {
         };
         const Vec3 facing{std::cos(pitch) * std::cos(heading), std::cos(pitch) * std::sin(heading), std::sin(pitch)};
         const Vec3 sideways{std::sin(heading), -std::cos(heading), 0};
-        const double step = g_editing ? 0 : kMoveSpeed * std::min(frameStart - movedAt, 0.1);
+        const double step = input.textFieldFocused ? 0 : kMoveSpeed * std::min(frameStart - movedAt, 0.1);
         movedAt = frameStart;
         const bool ahead = down(GLFW_KEY_W, GLFW_KEY_UP), back = down(GLFW_KEY_S, GLFW_KEY_DOWN);
         const bool right = down(GLFW_KEY_D, GLFW_KEY_RIGHT), left = down(GLFW_KEY_A, GLFW_KEY_LEFT);
-        if (!g_editing && (ahead || back || right || left)) glide.reset();
+        if (!input.textFieldFocused && (ahead || back || right || left)) glide.reset();
         scene.eye = scene.eye + facing * (step * (ahead - back)) + sideways * (step * (right - left));
         scene.eye.z = std::max(scene.eye.z, kLowestEye);
         scene.target = scene.eye + facing;
@@ -1402,24 +1293,14 @@ int main(int argc, char** argv) {
             static bool typedYet = false;
             if (!options.testInput.typeText.empty() && !typedYet && frameStart - started >= 1.0 + 1.5 * options.testInput.clicks.size()) {
                 typedYet = true;
-                for (char c : options.testInput.typeText) {
-                    if (c == '<') {
-                        g_presses.push_back({Key::Backspace});
-                    } else if (c == '^') {
-                        g_presses.push_back({Key::SelectAll});
-                    } else if (c == '[') {
-                        g_presses.push_back({Key::Left});
-                    } else if (c == '{') {
-                        g_presses.push_back({Key::Left, true});
-                    } else {
-                        g_presses.push_back({Key::Type, false, false, c});
-                    }
-                }
-                g_enter = true;
+                const std::vector<KeyPress> typed = textKeysFor(options.testInput.typeText);
+                input.textKeys.insert(input.textKeys.end(), typed.begin(), typed.end());
+                input.enterPressed = true;
             }
-            ui.keys(g_presses, g_enter, g_escape);
-            g_presses.clear();
-            g_enter = g_escape = false;
+            ui.keys(input.textKeys, input.enterPressed, input.escapePressed);
+            input.textKeys.clear();
+            input.enterPressed = false;
+            input.escapePressed = false;
             ui.begin(width, height, static_cast<double>(width) / windowWidth, dragging ? -1 : x, dragging ? -1 : y, clicked,
                      menuHolds || pretendHeld);
             // What is going on, in words: at the top of every page, and over the view when the menu is hidden.
@@ -2005,7 +1886,7 @@ int main(int argc, char** argv) {
                 toastUntil = frameStart + 3;
                 wantPicture = 0;
             }
-            g_editing = ui.editing();
+            input.textFieldFocused = ui.editing();
             if (const std::string copied = ui.takeCopied(); !copied.empty()) glfwSetClipboardString(window, copied.c_str());
         }
         if (wantVideo) {
