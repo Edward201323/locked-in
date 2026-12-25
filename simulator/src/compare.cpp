@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include <pthread/qos.h>
+
 #include "pathtracer/parallel.h"
 #include "styles/gl_tools.h"
 
@@ -36,9 +38,9 @@ void main() {
 }
 )";
 
-const int kPreviewPart = 4;         // the preview has a quarter of the pixels each way
 const double kMoved = 0.0006;       // metres. A real arm that stands still still trembles by a tick of its encoders
 const double kStillFor = 0.10;      // seconds without a change before the real picture is begun
+const double kPatience = 0.06;      // seconds the window waits for a preview, at most
 const double kSlide = 0.45;         // seconds the line takes to come in
 const double kTap = 0.3;            // seconds; a key held longer is let go to go back
 const double kGrab = 12;            // points to either side of the line
@@ -75,16 +77,36 @@ bool Comparison::makeProgram(std::string& error) {
     program_ = linkProgram(kVertex, kFragment, error);
     if (!program_) return false;
     glGenVertexArrays(1, &noVertices_);
-    studioTexture_ = plainTexture();
     tracedTexture_ = plainTexture();
-    glGenFramebuffers(1, &studioBuffer_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+    for (Picture3D* picture : {&studio_, &nextStudio_}) {
+        picture->texture = plainTexture();
+        glGenFramebuffers(1, &picture->buffer);
+    }
     return true;
+}
+
+Comparison::~Comparison() {
+    job_.stop();
+    if (gettingReady_.joinable()) gettingReady_.join();
+}
+
+void Comparison::getReady(const Renderer& renderer, const std::vector<DrawItem>& items) {
+    if (gettingReady_.joinable()) return;
+    std::string error;  // start() will come across it again
+    makeProgram(error);
+    gettingReady_ = std::thread([this, &meshes = renderer.meshes(), items] {
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+        pathtracer::glossTable();
+        set_.arrange(items, meshes, false);
+    });
 }
 
 bool Comparison::start(Renderer& renderer, std::string& error) {
     if (!renderer.prepare("studio", error) || !makeProgram(error)) return false;
     if (!on_) {
         on_ = fresh_ = true;
+        pending_ = tracedThere_ = false;
         side_ = Side::Both;
         wasHeld_ = flipDown_ = false;
         wholePicture();
@@ -98,12 +120,11 @@ void Comparison::stop() {
     job_.stop();
     if (!clean_) ++cancelled_;
     clean_ = true;
-    startJobAt_ = -1;
-    on_ = nearLine_ = false;
+    on_ = nearLine_ = pending_ = false;
     items_.clear();
 }
 
-// Whether the moment has passed that both sides show.
+// Whether the moment last begun has passed.
 bool Comparison::changed(const Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height) const {
     if (stale_ || width != width_ || height != height_ || items.size() != items_.size()) return true;
     if (!same(scene.eye, scene_.eye) || !same(scene.target, scene_.target) || scene.verticalFov != scene_.verticalFov) return true;
@@ -121,43 +142,49 @@ bool Comparison::changed(const Renderer& renderer, const Scene& scene, const std
     return false;
 }
 
-void Comparison::show(int width, int height, const std::vector<unsigned char>& pixels) {
+void Comparison::showNewStudio() {
+    std::swap(studio_, nextStudio_);
+}
+
+void Comparison::show(const pathtracer::Job::Print& print) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tracedTexture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, print.width, print.height, 0, GL_RGB, GL_UNSIGNED_BYTE, print.pixels.data());
 }
 
 void Comparison::takeAnew(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height) {
-    const bool pressed = stale_;
     takenAt_ = now();
     job_.stop();
     if (!clean_) ++cancelled_;
     ++started_;
-    clean_ = stale_ = false;
-    preview_ = true;
-    traced_.clear();
-    if (width != width_ || height != height_) {
-        glBindTexture(GL_TEXTURE_2D, studioTexture_);
+    clean_ = false;
+    pending_ = true;
+    if (width != nextStudio_.width || height != nextStudio_.height) {
+        glBindTexture(GL_TEXTURE_2D, nextStudio_.texture);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glBindFramebuffer(GL_FRAMEBUFFER, studioBuffer_);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, studioTexture_, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, nextStudio_.buffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, nextStudio_.texture, 0);
+        nextStudio_.width = width, nextStudio_.height = height;
     }
     scene_ = scene, items_ = items, width_ = width, height_ = height;
-    renderer.renderInto(studioBuffer_, "studio", width, height, 0, scene, items);
+    renderer.renderInto(nextStudio_.buffer, "studio", width, height, 0, scene, items);
+    // Pictures of another shape than the window cannot stay on until the new ones are there, so Studio is there first.
+    if (!tracedThere_ || width != studio_.width || height != studio_.height) {
+        showNewStudio();
+        tracedThere_ = false;
+    }
 
-    world_ = set_.arrange(items, renderer.meshes(), scene.tableGrid);
     view_ = pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, width, height);
-    pathtracer::View small = view_;
-    small.width = std::max(width / kPreviewPart, 1), small.height = std::max(height / kPreviewPart, 1);
     pathtracer::Settings settings;
-    settings.samples = 2;
-    pathtracer::Exposure exposure(world_, small, settings);
-    exposure.expose(settings.samples);
-    show(small.width, small.height, pathtracer::develop(exposure.picture()));
-    samples_ = static_cast<double>(settings.samples) / (kPreviewPart * kPreviewPart);
-    seconds_ = now() - takenAt_;
-    startJobAt_ = now() + (pressed ? 0 : kStillFor);
+    settings.threads = std::max(1, pathtracer::threadsFor(0) - 1);  // one is left for the window
+    jobAt_ = now();
+    auto setup = [this, &meshes = renderer.meshes(), items, grid = scene.tableGrid] {
+        if (gettingReady_.joinable()) gettingReady_.join();
+        return set_.arrange(items, meshes, grid);
+    };
+    job_.start(setup, view_, settings, stale_ ? 0 : kStillFor);
+    stale_ = false;
 }
 
 // Where the arm's middle is across the picture, for the line to start at.
@@ -176,33 +203,36 @@ double Comparison::middleOfArm(const Renderer& renderer) const {
     return left < right ? std::max(0.2, std::min(0.8, (std::max(left, 0.0) + std::min(right, 1.0)) / 2)) : 0.5;
 }
 
-bool Comparison::draw(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height) {
-    const bool taken = changed(renderer, scene, items, width, height);
-    if (taken) takeAnew(renderer, scene, items, width, height);
-    if (fresh_) {
-        fresh_ = false;
-        line_ = middleOfArm(renderer);
-        slidFrom_ = now();
-    }
-    if (startJobAt_ >= 0 && now() >= startJobAt_) {
-        pathtracer::Settings settings;
-        settings.threads = std::max(1, pathtracer::threadsFor(0) - 1);  // one is left for the window
-        jobAt_ = now();
-        startJobAt_ = -1;
-        job_.start(world_, view_, settings);
+Comparison::Drawn Comparison::draw(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height) {
+    Drawn drawn;
+    // One moment after the other: a preview that is slow to come is waited for, however much moves meanwhile, or none would ever come.
+    if ((!pending_ || width != width_ || height != height_) && changed(renderer, scene, items, width, height)) {
+        takeAnew(renderer, scene, items, width, height);
+        drawn.begun = true;
+        drawn.shown = !tracedThere_;
     }
     pathtracer::Job::Print print;
-    if (job_.take(print)) {
-        show(print.width, print.height, print.pixels);
-        traced_ = std::move(print.pixels);
-        preview_ = false;
+    if (job_.take(print, drawn.begun ? std::max(0.001, kPatience - (now() - takenAt_)) : 0)) {
+        show(print);
+        if (pending_ && tracedThere_) showNewStudio();
+        if (pending_) drawn.shown = true;
+        pending_ = false;
+        tracedThere_ = true;
+        preview_ = print.preview;
         samples_ = print.samples;
         seconds_ = jobAt_ - takenAt_ + print.doneAt;
+        if (preview_) traced_.clear();
+        else traced_ = std::move(print.pixels);
         if (print.clean) clean_ = true, ++finished_;
+        if (fresh_) {
+            fresh_ = false;
+            line_ = middleOfArm(renderer);
+            slidFrom_ = now();
+        }
     }
 
     const double slid = std::min(std::max((now() - slidFrom_) / kSlide, 0.0), 1.0), eased = 1 - std::pow(1 - slid, 3);
-    const double line = side_ == Side::Studio ? 2 : side_ == Side::Traced ? -1 : 1 + (line_ - 1) * eased;
+    const double line = !tracedThere_ || side_ == Side::Studio ? 2 : side_ == Side::Traced ? -1 : 1 + (line_ - 1) * eased;
     resetState();
     glDisable(GL_DEPTH_TEST);
     glViewport(0, 0, width, height);
@@ -213,7 +243,7 @@ bool Comparison::draw(Renderer& renderer, const Scene& scene, const std::vector<
     glBindTexture(GL_TEXTURE_2D, tracedTexture_);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, preview_ ? GL_LINEAR : magnified);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, studioTexture_);
+    glBindTexture(GL_TEXTURE_2D, studio_.texture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magnified);
     setInteger(program_, "uStudio", 0);
     setInteger(program_, "uTraced", 1);
@@ -223,7 +253,7 @@ bool Comparison::draw(Renderer& renderer, const Scene& scene, const std::vector<
     glBindVertexArray(noVertices_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     resetState();
-    return taken;
+    return drawn;
 }
 
 void Comparison::keepInside() {
@@ -280,15 +310,15 @@ void Comparison::flip(bool down) {
 }
 
 Comparison::State Comparison::state() const {
-    return !on_ ? State::Off : clean_ ? State::Done : preview_ ? State::Tracing : State::Refining;
+    return !on_ ? State::Off : clean_ ? State::Done : preview_ || pending_ ? State::Tracing : State::Refining;
 }
 
 bool Comparison::pictures(std::vector<unsigned char>& studio, std::vector<unsigned char>& traced, int& width, int& height) const {
-    if (preview_) return false;
+    if (preview_ || pending_) return false;
     width = width_, height = height_, traced = traced_;
     std::vector<unsigned char> bottomUp(static_cast<size_t>(width) * height * 3);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, studioTexture_);
+    glBindTexture(GL_TEXTURE_2D, studio_.texture);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_UNSIGNED_BYTE, bottomUp.data());
     studio.resize(bottomUp.size());
@@ -300,7 +330,7 @@ bool Comparison::pictures(std::vector<unsigned char>& studio, std::vector<unsign
 bool Comparison::drawOver(Ui& ui, double width, double height, bool forSaving) {
     const double at = line_ * width;
     const bool both = side_ == Side::Both;
-    if (both && now() - slidFrom_ >= kSlide) {
+    if (both && tracedThere_ && now() - slidFrom_ >= kSlide) {
         ui.rect(at - 1.5, 0, 3, height, {0, 0, 0, 0.25f});
         ui.rect(at - 0.75, 0, 1.5, height, theme::strong);
         if (!forSaving) {
@@ -314,7 +344,9 @@ bool Comparison::drawOver(Ui& ui, double width, double height, bool forSaving) {
     }
 
     char words[96];
-    if (state() == State::Tracing) std::snprintf(words, sizeof words, "Path traced, preview");
+    if (!tracedThere_) std::snprintf(words, sizeof words, "Path tracing...");
+    else if (behind()) std::snprintf(words, sizeof words, "Path traced, catching up");
+    else if (preview_) std::snprintf(words, sizeof words, "Path traced, preview");
     else if (clean_) std::snprintf(words, sizeof words, "Path traced in %.1f s", seconds_);
     else std::snprintf(words, sizeof words, "Path traced, %.1f s so far", seconds_);
     // Each stays in the corner of its own side, and goes when the line gets to it.

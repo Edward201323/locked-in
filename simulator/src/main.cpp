@@ -923,7 +923,8 @@ int main(int argc, char** argv) {
         double heading = 0, pitch = 0, joints[6] = {};
         Vec3 eye;
         int width = 0, height = 0;
-    } taken;
+    } taking, taken;  // the last ones begun, and those on screen
+    bool compareReady = false;
     GLFWcursor* const overLine = glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR);
     bool overLineShown = false;
     auto startComparing = [&]() {
@@ -1298,6 +1299,7 @@ int main(int argc, char** argv) {
         out << "filming=" << video.filming() << "\nvideo_pictures=" << video.frames() << "\n";
         const char* const compareNames[] = {"off", "tracing", "refining", "done"};
         out << "compare=" << compareNames[static_cast<int>(compare.state())] << "\n";
+        out << "compare_behind=" << compare.behind() << "\n";
         out << "compare_samples=" << compare.samples() << "\ncompare_ms=" << compare.seconds() * 1000 << "\n";
         out << "compare_divider=" << compare.line() << "\ncompare_zoom=" << compare.zoom() << "\ncompare_side=" << compare.side() << "\n";
         out << "traced_eye=" << taken.eye.x << " " << taken.eye.y << " " << taken.eye.z << "\n";
@@ -1701,12 +1703,18 @@ int main(int argc, char** argv) {
             for (int k = 0; k < 5; ++k) jointValues[maps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
             if (static_cast<int>(benchTimes.size()) >= options.bench + kBenchWarmUp) scriptQuit = true;
         } else if (compare.on()) {
-            if (compare.draw(renderer, scene, items, viewWidth, height)) {
-                taken = {heading, pitch, {}, scene.eye, viewWidth, height};
-                std::copy(sample.values, sample.values + 6, taken.joints);
+            const Comparison::Drawn drawn = compare.draw(renderer, scene, items, viewWidth, height);
+            if (drawn.begun) {
+                taking = {heading, pitch, {}, scene.eye, viewWidth, height};
+                std::copy(sample.values, sample.values + 6, taking.joints);
             }
+            if (drawn.shown) taken = taking;
         } else {
             renderer.render(viewWidth, height, frameStart - started, scene, items);
+            if (menuShown && !compareReady && frameStart - started > 0.5) {
+                compare.getReady(renderer, items);
+                compareReady = true;
+            }
         }
         if (wantPicture == 1 && !compare.on()) {
             const std::string name = savePicture(viewWidth, height);

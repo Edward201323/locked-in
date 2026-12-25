@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "pathtracer/job.h"
@@ -11,9 +12,15 @@
 
 // The Compare button: the view in the Studio style on the left, the same view path-traced on the right, and a line between
 // them to drag. Both sides always show the same moment. When the arm, the camera or the window changes, both are taken anew:
-// the traced side at once as a rough preview, and once things keep still, better and better until it is clean.
+// the traced side at once as a rough preview, and once things keep still, better and better until it is clean. The window
+// never waits long for that: if the preview takes its time, both sides stay as they were, and it is written on them.
 class Comparison {
 public:
+    ~Comparison();
+
+    // Does ahead of time what the first press would have to wait for, the arm's shapes in the background.
+    void getReady(const Renderer& renderer, const std::vector<DrawItem>& items);
+
     // False, with a reason, if the Studio style is not there or does not start.
     bool start(Renderer& renderer, std::string& error);
     void stop();
@@ -22,8 +29,13 @@ public:
     void again() { stale_ = true; }
 
     // Draws the comparison into the window's framebuffer in place of the 3D view, `width` x `height` pixels from the lower left.
-    // True if it had to take both sides anew.
-    bool draw(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height);
+    struct Drawn {
+        bool begun = false;  // both sides are being taken anew, of what this was given
+        bool shown = false;  // the pictures last begun are the ones on screen now
+    };
+    Drawn draw(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height);
+    // Whether the pictures on screen are of the moment before, because the new ones are not there yet.
+    bool behind() const { return on_ && pending_ && tracedThere_; }
 
     // The rest is in points, counted from the top left of a view of `width` x `height`. `held`: the button is down and went
     // down over the view, not over a menu.
@@ -58,24 +70,31 @@ private:
     bool makeProgram(std::string& error);
     bool changed(const Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height) const;
     void takeAnew(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height);
-    void show(int width, int height, const std::vector<unsigned char>& pixels);
+    void showNewStudio();
+    void show(const pathtracer::Job::Print& print);
     double middleOfArm(const Renderer& renderer) const;
     void keepInside();
 
     bool on_ = false, stale_ = false, fresh_ = false;
-    unsigned int program_ = 0, noVertices_ = 0, studioBuffer_ = 0, studioTexture_ = 0, tracedTexture_ = 0;
+    bool pending_ = false;      // both sides were begun, and the traced one is not there yet
+    bool tracedThere_ = false;  // there is a traced picture to show, of whichever moment
+    unsigned int program_ = 0, noVertices_ = 0, tracedTexture_ = 0;
+    struct Picture3D {
+        unsigned int buffer = 0, texture = 0;
+        int width = 0, height = 0;
+    } studio_, nextStudio_;  // on screen, and what will be together with the next traced picture
 
-    // The moment both sides show.
+    // The moment last begun.
     Scene scene_;
     std::vector<DrawItem> items_;
     int width_ = 0, height_ = 0;
     pathtracer::View view_{};
-    std::shared_ptr<const pathtracer::World> world_;
 
     pathtracer::StudioSet set_;
+    std::thread gettingReady_;  // has set_ for itself while it runs, then job_ has
     pathtracer::Job job_;
     std::vector<unsigned char> traced_;  // empty while there is only a preview
-    double takenAt_ = 0, jobAt_ = 0, startJobAt_ = -1;
+    double takenAt_ = 0, jobAt_ = 0;
     double samples_ = 0, seconds_ = 0;
     bool preview_ = true, clean_ = true;
     long started_ = 0, finished_ = 0, cancelled_ = 0;

@@ -1,7 +1,8 @@
 #pragma once
 
 #include <atomic>
-#include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -11,35 +12,39 @@
 
 namespace pathtracer {
 
-// A picture that is taken in the background, while the window goes on being drawn, and handed out again and again as it
-// gets better.
+// A picture that is taken in the background, while the window goes on being drawn: a small rough preview at once, and then, if
+// nobody has stopped it by then, the real one, handed out again and again as it gets better.
 class Job {
 public:
     struct Print {
         int width = 0, height = 0;
         std::vector<unsigned char> pixels;  // as from develop()
-        double samples = 0;                 // for each pixel, on average
+        double samples = 0;                 // for each pixel of the real picture's size, on average
         double doneAt = 0;                  // seconds since start()
-        bool clean = false;                 // the last one: it does not get better any more
+        bool preview = false;
+        bool clean = false;  // the last one: it does not get better any more
     };
 
     ~Job() { stop(); }
 
-    // Ends the picture being taken, if there is one, and begins another.
-    void start(std::shared_ptr<const World> world, const View& view, const Settings& settings);
-    // Comes back when the last thread has let go, which takes a few milliseconds.
-    void stop();
-    bool running() const { return running_; }
+    using Setup = std::function<std::shared_ptr<const World>()>;
 
-    // The newest print, unless that was handed out before. False if there is nothing new.
-    bool take(Print& print);
+    // Ends the picture being taken, if there is one, and begins another, of what `setup` returns, which is called in the background
+    // as well. The real picture is begun `restFor` seconds after the preview.
+    void start(Setup setup, const View& view, const Settings& settings, double restFor);
+    // Comes back when the last thread has let go, which takes a few milliseconds. Prints nobody took are thrown away.
+    void stop();
+
+    // The newest print, unless that was handed out before. If there is nothing new, waits for it for at most `patience` seconds.
+    bool take(Print& print, double patience = 0);
 
 private:
-    void run(std::shared_ptr<const World> world, View view, Settings settings);
+    void run(Setup setup, View view, Settings settings, double restFor);
 
     std::thread thread_;
-    std::atomic<bool> stop_{false}, running_{false};
+    std::atomic<bool> stop_{false};
     std::mutex mutex_;
+    std::condition_variable news_;  // there is a new print, or stop_ was set
     Print newest_;
     bool isNew_ = false;
 };
