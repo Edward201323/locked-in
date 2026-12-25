@@ -1,4 +1,4 @@
-// Made by CMakeLists.txt from kernel.h and trace.metal, which the program carries with it and hands to Metal when it starts.
+// Made by CMakeLists.txt from kernel.h, trace.metal and preview.metal, which the program carries with it and hands to Metal when it starts.
 #pragma once
 
 namespace pathtracer {

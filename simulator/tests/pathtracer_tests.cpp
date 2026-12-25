@@ -5,6 +5,7 @@
 // errors), and first makes sure that its own noise is small enough to see the error it looks for.
 
 #include "engine_tests.h"
+#include "job_tests.h"
 #include "pathtracer_testing.h"
 
 namespace {
@@ -679,28 +680,6 @@ void testExposure() {
         CHECK(!exposure.done());
         for (const float3& light : exposure.picture().light) CHECK(isfinite(light.x) && light.x >= 0);
     });
-    test("picture: one that was stopped is not handed out afterwards", [] {
-        // A picture that is being developed when it is stopped gets finished all the same. By then the window asks for another view.
-        // An empty room is traced in no time, so that a stop just after the preview most often meets the first real picture being developed.
-        const auto empty = std::make_shared<World>();
-        evenRoom(*empty, 0.5f);
-        empty->finish();
-        Settings settings = fewThreads();
-        settings.samples = 1 << 20;
-        Dice dice(61);
-        int late = 0, seen = 0;
-        for (int i = 0; i < 80; ++i) {  // half of them on the graphics chip, if there is one
-            Job job;
-            Job::Print print;
-            job.start([&] { return empty; }, viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 1280, 800), settings, i % 2, 0);
-            seen += job.take(print, 5);
-            std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int>(30000 * dice.next())));
-            job.stop();
-            late += job.take(print, 0);
-        }
-        CHECK_MSG(late == 0, number(late) + " of 80 stopped pictures were handed out afterwards");
-        CHECK_MSG(seen == 80, "a picture came in only " + number(seen) + " of 80 rounds");
-    });
     test("picture: things are where Studio's camera shows them", [&] {
         // main.cpp's toView(), which the mouse goes by, says where on the screen a point is.
         const Vec3 eye{0.62, -0.62, 0.40}, target{0.10, 0, 0.12};
@@ -756,6 +735,7 @@ int main(int argc, char** argv) {
         testExposure();
     }
     testEngines(meshes, broken);
+    if (!broken) testJob();
     std::printf("\n%d tests, %d checks, %d failed, in %.1f s.\n", g_tests, g_checks, g_failures, seconds() - started);
     if (!g_tests) {
         std::printf("No test has that in its name.\n");

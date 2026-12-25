@@ -18,10 +18,10 @@ std::shared_ptr<const Shape> shapeOf(const studio::MeshData& mesh) {
     return std::make_shared<Shape>(mesh.vertices, mesh.floatsPerVertex, mesh.indices);
 }
 
-// How far light goes on average in the white plastic before it is turned aside, in metres. Photographs of the arm show holes 7 mm
-// wide at 0.62 to 0.76 of the brightness of the surface around them. In the two holes measured it is 0.45 and 0.57 with 0.5 mm,
-// 0.57 and 0.61 with this, and 0.74 and 0.68 with 0.75 mm, but then the arm looks like wax and its smaller holes are gone.
-const float kStepInPlastic = 0.0006f;
+// How far light goes on average in the white plastic before it is turned aside, in metres. With three times this, holes in the arm are as
+// bright inside as in photographs, but then it looks like wax: the holes in its foot melt away and edges lose their shape. With this they
+// can be counted, and edges still have a soft rim.
+const float kStepInPlastic = 0.0002f;
 
 // Studio lets the main box light the scene from the middle 35% of its width and height, so that shadows have a shape, but shows
 // all of it in reflections. Here both are the same lamp: most of its power is in a round spot about as wide.
@@ -54,7 +54,8 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     if (!fresh.empty() || newPlinth) {
         inParallel(static_cast<int>(fresh.size()), 0, [&](int i) {
             const Mesh& mesh = meshes[fresh[i]].shape;
-            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(mesh)), shapeOf(makeScrewHeads(mesh)), studio::printDirection(mesh)};
+            const ScrewHeads screws = makeScrewHeads(mesh);
+            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(mesh)), shapeOf(screws.heads), shapeOf(screws.crosses), studio::printDirection(mesh)};
         });
         for (const DrawItem& item : items) {
             if (item.role == Role::Platform) plinth_ = shapeOf(studio::makePlinth(meshes[item.mesh].shape, 0.03));
@@ -92,10 +93,17 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
             look.kind = kPrinted, look.printedAlong = toFloat(mesh.printedAlong);
             if (mesh.shape && mesh.shape->closed()) look.step = kStepInPlastic, look.goesOn = goesOnFor(look.color);
         }
-        if (item.role == Role::Servo) look.kind = kServo;
+        if (item.role == Role::Servo) {
+            // Lighter than Studio's black. That one comes out near 20 of 255 here, like cut-out paper, where a photograph of the arm in much
+            // the same light has 44.
+            look.kind = kServo, look.color = vec3(0.036f, 0.039f, 0.046f), look.roughness = 0.45f;
+        }
         if (mesh.shape) place(mesh.shape, item.model, look);
-        look.kind = kScrew;
-        if (item.role == Role::Printed && mesh.screws) place(mesh.screws, item.model, look);
+        if (item.role == Role::Printed && mesh.screws) {
+            // Steel with a thin coat of zinc. The driver and the press leave what is in the cross rough and dull.
+            place(mesh.screws, item.model, {vec3(0.56f, 0.565f, 0.58f), vec3(0), 0.22f, 1, kPlain});
+            place(mesh.crosses, item.model, {vec3(0.17f, 0.17f, 0.175f), vec3(0), 0.50f, 1, kPlain});
+        }
     }
     world->finish();
     return world;

@@ -100,7 +100,7 @@ struct Ray {
 };
 
 // How a thing is drawn. Everything but a Plain one has a pattern worked out from where on it one looks.
-enum LookKind { kPlain, kPrinted, kServo, kScrew, kTable };
+enum LookKind { kPlain, kPrinted, kServo, kTable };
 
 struct Look {
     float3 color;
@@ -718,30 +718,52 @@ inline void foundOn(SHARED const Corner& a, SHARED const Corner& b, SHARED const
     found.normal = dot(normal, normal) > 0.0f ? normalTurned(placement.toLocal, normal) : found.facet;
 }
 
-// The four long edges of a servo's case, at the ends of its slanted corners, are round on the real one, with a radius of 2 mm, and sharp in
-// the model. The normal of the round edge at `p`, in millimetres; 0 where there is none.
-inline float3 servoNormal(float3 p, float3 facet) {
+// The case of a servo has round edges, which are what one sees of a black thing: each catches light from somewhere. In the model they are
+// sharp. The normal of the round edge at `p`, in millimetres, or 0 where the case is flat. The four long edges at the ends of its slanted
+// corners have a radius of 2 mm; the rims of both ends are as wide here as they look in photographs of the arm, which is a little more than on
+// the maker's drawing. `rubbed` goes from 0 to 1 on the way to such an edge: nylon that is touched there turns lighter.
+FIXED float kRim = 0.7f;
+inline float3 servoNormal(float3 p, float3 facet, LOCAL float& rubbed) {
     const float2 at = vec2(p.x, abs(p.y));  // both sides are the same
-    const float2 first = at - vec2(18.87f, 10.40f), second = at - vec2(20.70f, 8.57f);  // from the middles of the two circles
-    const bool onFirst = first.x > 0.0f && first.y > first.x, onSecond = second.y > 0.0f && second.x > second.y;
-    if (abs(facet.z) > 0.5f || !(onFirst || onSecond)) return vec3(0.0f);
-    const float2 out = onFirst ? first : second;
-    if (abs(length(out) - 2.0f) > 0.3f) return vec3(0.0f);
-    return vec3(out.x, p.y < 0.0f ? -out.y : out.y, 0.0f) / length(out);
+    const float up = p.z < 0.0f ? -1.0f : 1.0f, top = p.x < 7.2f ? 15.9f : 14.4f;
+    float3 out = facet;
+    float into = kRim;  // how far from the sharp edge
+    if (abs(facet.z) < 0.5f) {
+        const float2 first = at - vec2(18.87f, 10.40f), second = at - vec2(20.70f, 8.57f);  // from the middles of the two circles
+        const bool onFirst = first.x > 0.0f && first.y > first.x, onSecond = second.y > 0.0f && second.x > second.y;
+        const float2 round = onFirst ? first : second;
+        const float reach = length(round);
+        if ((onFirst || onSecond) && abs(reach - 2.0f) < 0.3f) out = vec3(round.x, p.y < 0.0f ? -round.y : round.y, 0.0f) / reach;
+        into = top - abs(p.z);
+        if (into >= 0.0f && into < kRim) out = normalize(out + vec3(0.0f, 0.0f, up * (1.0f - into / kRim)));
+    } else if (abs(abs(p.z) - top) < 0.1f) {
+        // The sides of the outline: along y, along x and the slanted ones. The nearest is the one whose edge this is.
+        const float overY = 12.4f - at.y, overX = 22.7f - abs(at.x), slanted = 22.70f - (at.x + at.y) * 0.70711f;
+        into = min(min(overY, overX), slanted);
+        const float right = p.y < 0.0f ? -1.0f : 1.0f;
+        const float3 side = into == overY ? vec3(0.0f, right, 0.0f) : into == overX ? vec3(p.x < 0.0f ? -1.0f : 1.0f, 0.0f, 0.0f) : vec3(0.70711f, 0.70711f * right, 0.0f);
+        if (into >= 0.0f && into < kRim) out = normalize(out + side * (1.0f - into / kRim));
+    }
+    rubbed = into >= 0.0f ? saturate(1.0f - into / kRim) : 0.0f;
+    return dot(out, facet) > 0.99999f ? vec3(0.0f) : out;
 }
 
-inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& placement, GIVEN const Room& room, float3 toEye) {
+// A thing that is not `inSight`, but only sends light on to a matte surface, can be simpler. The way through the plastic is followed only where one
+// sees it: it costs more than all the rest in the hollows of the arm. But light that would seep through several walls in turn is left out there.
+// There are no print lines. And mirrors are duller. A lamp's sharp image in the table or a screw is seldom found from a matte surface by chance, and
+// then it is a spark; now the same light falls there, spread over a wider patch.
+inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& placement, GIVEN const Room& room, float3 toEye, bool inSight) {
     SHARED const Look& look = placement.look;
     Surface s;
     s.position = found.position, s.facet = found.facet, s.normal = found.normal;
     s.glow = vec3(0.0f), s.coat = 1.0f;
-    s.deep = look.step > 0.0f;
+    s.deep = look.step > 0.0f && inSight;
     s.matte = look.color * (1.0f - look.metallic);
     s.mirror = mix(vec3(0.04f), look.color, look.metallic);
     s.roughness = clamp(look.roughness, 0.03f, 1.0f);
     const bool behind = dot(s.facet, toEye) < 0.0f;
     if (behind) s.facet = -s.facet, s.normal = -s.normal;
-    if (look.kind == kPrinted) {
+    if (look.kind == kPrinted && inSight) {
         // The printer's traces: rows of plastic, one for each layer on the sides and one for each stroke of the nozzle on
         // flat tops. Each is a little rounded, and no two came out quite the same.
         const bool flatTop = abs(dot(found.localFacet, look.printedAlong)) > 0.95f;
@@ -755,23 +777,27 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
         s.matte *= 1.0f + 0.008f * shade;
         s.roughness = clamp(s.roughness + (flatTop ? -0.08f : 0.06f * shade), 0.3f, 0.7f);
     } else if (look.kind == kServo) {
-        // The servo's model is one piece, but its discs, their middle screws and the pins of its plugs are metal. The rest is a
-        // black case in three pieces with a fine groove between them, and on top a glossy label. The sizes are from the maker's
-        // drawing (Feetech ST-3215-C044), in millimetres.
+        // The servo's model is one piece, but its discs are metal. The rest is a black case in three pieces with a fine groove between
+        // them, and on top a glossy label. The sizes are from the maker's drawing (Feetech ST-3215-C044), in millimetres.
         const float3 p = found.local * 1000.0f;
-        const bool disc = length(p.xy - vec2(12.4f, 0.0f)) < 10.15f && (p.z > 16.15f || p.z < -15.55f), pin = abs(p.x + 1.6f) < 1.1f && p.z < -15.95f;
-        s.mirror = vec3(0.028f);
-        if (disc || pin) {
+        const bool disc = length(p.xy - vec2(12.4f, 0.0f)) < 10.15f && (p.z > 16.15f || p.z < -15.55f), plug = abs(p.x + 1.6f) < 1.1f && p.z < -15.95f;
+        if (disc) {
             s.matte = vec3(0.0f), s.mirror = vec3(0.80f), s.roughness = abs(found.localFacet.z) > 0.5f ? 0.35f : 0.20f;
-        } else {
+        } else if (plug && p.z < -19.3f) {
+            // Where the cables go in, the model has two rows of three thick pegs. On the real one these are dark holes, each with a thin
+            // contact in it.
+            const float along = abs(p.y), hole = along < 3.85f ? 2.73f : along < 6.3f ? 5.0f : 7.6f, away = length(vec2(p.x + 1.55f, along - hole));
+            if (away < 0.32f) s.matte = vec3(0.0f), s.mirror = vec3(0.70f, 0.60f, 0.40f), s.roughness = 0.40f;
+            else if (away < 0.80f) s.matte = vec3(0.002f), s.mirror = vec3(0.004f);
+        } else if (!plug) {
             const float groove = min(abs(p.z - 8.4f), abs(p.z + 4.4f));
             s.matte *= 1.0f - 0.2f * (1.0f - smoothstep(0.07f, 0.13f, groove));
             if (p.z > 16.9f && abs(p.x + 9.9f) < 7.95f && abs(p.y) < 5.5f) s.roughness = 0.30f;
-            const float3 round = servoNormal(p, found.localFacet);
+            float rubbed;
+            const float3 round = servoNormal(p, found.localFacet, rubbed);
+            s.matte += vec3(0.14f) * (rubbed * rubbed);
             if (dot(round, round) > 0.5f) s.normal = normalTurned(placement.toLocal, behind ? -round : round);
         }
-    } else if (look.kind == kScrew) {
-        s.matte = vec3(0.0f), s.mirror = vec3(0.66f, 0.61f, 0.54f), s.roughness = 0.25f;  // nickel
     } else if (look.kind == kTable) {
         // Studio says 0.27 for both, but then shows the arm in the linoleum as sharply as this does, and so do photographs.
         const bool onTop = room.tableTop - s.position.z < 0.0021f;
@@ -780,6 +806,7 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
         s.matte = onTop ? linoleum(room, s.position.xy, shiny) : plywood(room, s.position, s.normal);
         s.mirror = vec3(0.04f * shiny);
     }
+    if (!inSight) s.roughness = max(s.roughness, 0.45f);
     // Round shapes are made of flat triangles, so near its outline the normal of the round one can point away from the viewer.
     const float seen = dot(s.normal, toEye);
     if (seen < 0.01f) s.normal = normalize(s.normal + toEye * (0.01f - seen));
@@ -893,6 +920,7 @@ inline Random startingAt(Random random, uint pair) {
 // ---- One path ------------------------------------------------------------------------------------------------------
 
 FIXED int kNothing = -1, kPaper = -2;
+FIXED float kMirrored = 2.0f;  // a path likelier than this, for each unit of solid angle, to go where it went came off a mirror; a matte surface has 0.3 at most
 
 struct Seen {
     float3 light;
@@ -958,7 +986,7 @@ inline bool oneFurther(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARE
     const float3 toEye = -ray.direction;
     Surface surface;
     if (onThing) {
-        surface = surfaceOf(found, *placement, room, toEye);
+        surface = surfaceOf(found, *placement, room, toEye, bounce == 0 || chance >= kMirrored);
     } else {
         if (room.hasPaper) away = paperAlong(room, ray);
         const float3 at = ray.origin + ray.direction * min(away, 1e6f);

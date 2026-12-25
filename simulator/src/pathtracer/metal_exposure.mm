@@ -2,18 +2,12 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdlib>
 #include <cstring>
-#include <functional>
-#include <map>
 #include <mutex>
 #include <numeric>
 #include <thread>
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-
-#include "shader_source.h"
+#include "chip.h"
 
 namespace pathtracer {
 
@@ -32,10 +26,6 @@ const uint32_t kBlock = 8, kMostBlocks = 1 << 17;  // the first as in trace.meta
 const double kPiece = 5, kGap = 1;
 
 // As in trace.metal.
-struct Mesh {
-    uint64_t corners, indices;
-    MTLResourceID triangles;
-};
 struct Shot {
     uint32_t width, height;
     uint32_t firstSample, samples;
@@ -68,13 +58,6 @@ struct RayAnswer {
     uint32_t triangle, blocked;
 };
 
-// A shape in the chip's memory, and the structure in which its hardware looks for triangles.
-struct Made {
-    std::shared_ptr<const Shape> shape;  // held on to, so that no other can come to have its address
-    id<MTLBuffer> corners, indices;
-    id<MTLAccelerationStructure> triangles;
-};
-
 // The paper a picture is taken on: everything that depends on its size alone. Used again for the next picture.
 struct Canvas {
     int width = 0, height = 0;
@@ -82,121 +65,15 @@ struct Canvas {
     id<MTLTexture> matte[3], rest[3], shape, light, before;
 };
 
-double msOf(id<MTLCommandBuffer> work) { return (work.GPUEndTime - work.GPUStartTime) * 1000; }
-
-// What stays from one picture to the next.
-class Chip {
+// The papers nobody is using just now.
+class Canvases {
 public:
-    static Chip& instance() {
-        static Chip chip;
-        return chip;
+    static Canvases& instance() {
+        static Canvases canvases;
+        return canvases;
     }
 
-    id<MTLDevice> device;
-    id<MTLCommandQueue> queue;
-    id<MTLComputePipelineState> expose, exposeListed, addListed, judge, measureError, keepLight, measureSpread, shareOut, askForMore, listWanted;
-    id<MTLComputePipelineState> sortLight, smooth, joinLight, rawLight, blurPixels, blurAgain, develop, intersectAll;
-    id<MTLResidencySet> shapesInMemory;
-    id<MTLBuffer> gloss;
-    std::string why;  // empty if all is well
-    double pathsInMs = 100000;  // about how many it can do; found out as it goes
-
-    id<MTLBuffer> buffer(size_t bytes, MTLResourceOptions options = MTLResourceStorageModeShared) {
-        return [device newBufferWithLength:std::max<size_t>(bytes, 16) options:options];
-    }
-
-    // Hands one piece of work to the chip. For trying out what happens when the chip gives up: SO101_FAIL_METAL=7 loses the seventh
-    // piece, and 7+ that and all after it.
-    using Work = std::function<void(id<MTLComputeCommandEncoder>)>;
-    struct Piece {
-        id<MTLCommandBuffer> buffer;
-        bool lost;
-    };
-    Piece begin(const Work& work) {
-        id<MTLCommandBuffer> buffer = [queue commandBuffer];
-        id<MTLComputeCommandEncoder> encoder = [buffer computeCommandEncoder];
-        work(encoder);
-        [encoder endEncoding];
-        static const char* const fails = std::getenv("SO101_FAIL_METAL");
-        const long number = ++pieces_, first = fails ? std::atol(fails) : 0;
-        const bool lost = fails && (number == first || (number > first && std::strchr(fails, '+')));
-        if (!lost) [buffer commit];
-        return {buffer, lost};
-    }
-    // Waits for it. False if the chip gave up on it: whatever it was to write may then be half written.
-    bool finish(const Piece& piece, double& ms) {
-        if (piece.lost) return false;
-        [piece.buffer waitUntilCompleted];
-        ms += msOf(piece.buffer);
-        if (piece.buffer.status == MTLCommandBufferStatusCompleted) return true;
-        NSLog(@"The graphics chip gave up: %@", piece.buffer.error);
-        return false;
-    }
-
-    // The shapes of `world` that are new are taken in, all at once.
-    void take(const World& world) {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        std::vector<Made*> fresh;
-        for (const std::shared_ptr<const Shape>& shape : world.shapes()) {
-            const auto [at, isNew] = shapes_.try_emplace(shape.get());
-            if (!isNew) continue;
-            at->second.shape = shape;
-            fresh.push_back(&at->second);
-        }
-        if (!fresh.empty()) build(fresh);
-    }
-    const Made& of(const Shape& shape) {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        return shapes_.at(&shape);
-    }
-
-    // Where the things of a world stand, for the hardware.
-    struct Things {
-        id<MTLAccelerationStructure> structure;
-        id<MTLBuffer> placements, meshes;
-        id<MTLCommandBuffer> made;
-    };
-    Things arrange(const World& world) {
-        take(world);
-        const size_t count = world.thingCount();
-        NSMutableArray<id<MTLAccelerationStructure>>* structures = [NSMutableArray array];
-        for (const auto& shape : world.shapes()) [structures addObject:of(*shape).triangles];
-        id<MTLBuffer> descriptors = buffer(count * sizeof(MTLAccelerationStructureInstanceDescriptor));
-        Things things;
-        things.placements = buffer(count * sizeof(Placement));
-        things.meshes = buffer(count * sizeof(Mesh));
-        auto* descriptor = static_cast<MTLAccelerationStructureInstanceDescriptor*>(descriptors.contents);
-        for (size_t i = 0; i < count; ++i) {
-            const Placement& placement = world.placement(i);
-            static_cast<Placement*>(things.placements.contents)[i] = placement;
-            const Made& made = of(*world.shapes()[world.shapeOf(i)]);
-            static_cast<Mesh*>(things.meshes.contents)[i] = {made.corners.gpuAddress, made.indices.gpuAddress, made.triangles.gpuResourceID};
-            descriptor[i] = {};
-            for (int column = 0; column < 4; ++column) {
-                for (int row = 0; row < 3; ++row) descriptor[i].transformationMatrix.columns[column].elements[row] = placement.toWorld[row][column];
-            }
-            descriptor[i].mask = 0xFF;
-            descriptor[i].options = MTLAccelerationStructureInstanceOptionOpaque | MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
-            descriptor[i].accelerationStructureIndex = static_cast<uint32_t>(world.shapeOf(i));
-        }
-        MTLInstanceAccelerationStructureDescriptor* plan = [MTLInstanceAccelerationStructureDescriptor descriptor];
-        plan.instancedAccelerationStructures = structures;
-        plan.instanceCount = count;
-        plan.instanceDescriptorBuffer = descriptors;
-        plan.usage = MTLAccelerationStructureUsagePreferFastIntersection;
-        const MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:plan];
-        things.structure = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
-        id<MTLCommandBuffer> work = [queue commandBuffer];
-        id<MTLAccelerationStructureCommandEncoder> encoder = [work accelerationStructureCommandEncoder];
-        [encoder buildAccelerationStructure:things.structure descriptor:plan scratchBuffer:buffer(sizes.buildScratchBufferSize, MTLResourceStorageModePrivate)
-                        scratchBufferOffset:0];
-        [encoder endEncoding];
-        [work commit];
-        things.made = work;
-        return things;
-    }
-
-    Canvas canvas(int width, int height) {
+    Canvas fetch(int width, int height) {
         {
             const std::lock_guard<std::mutex> lock(mutex_);
             const auto known = std::find_if(spare_.begin(), spare_.end(), [&](const Canvas& c) { return c.width == width && c.height == height; });
@@ -206,25 +83,26 @@ public:
                 return canvas;
             }
         }
+        Chip& chip = Chip::instance();
         const size_t pixels = static_cast<size_t>(width) * height, tiles = static_cast<size_t>((width + kTile - 1) / kTile) * ((height + kTile - 1) / kTile);
         Canvas canvas;
         canvas.width = width, canvas.height = height;
-        canvas.pixels = buffer(pixels * 4 * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.counts = buffer(pixels * sizeof(float));
-        canvas.tiles = buffer(tiles * sizeof(uint32_t)), canvas.noise = buffer(tiles * sizeof(float));
-        canvas.areas = buffer(((width + kArea - 1) / kArea) * ((height + kArea - 1) / kArea) * sizeof(Area));
-        canvas.lost = buffer(64 * 64 * sizeof(uint32_t));
-        canvas.list = buffer(std::max(pixels, static_cast<size_t>(width) * kMostAsked / kBlock) * sizeof(uint32_t), MTLResourceStorageModePrivate);
-        canvas.length = buffer(sizeof(uint32_t)), canvas.sums = buffer(kMostBlocks * 4 * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.wanted = buffer(pixels * sizeof(uint16_t), MTLResourceStorageModePrivate), canvas.rows = buffer(height * sizeof(uint32_t));
-        canvas.nearGlow = buffer((width / 16 + 1) * (height / 16 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.farGlow = buffer((width / 64 + 1) * (height / 64 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
-        canvas.print = buffer(pixels * 3);
+        canvas.pixels = chip.buffer(pixels * 4 * sizeof(float4), MTLResourceStorageModePrivate);
+        canvas.counts = chip.buffer(pixels * sizeof(float));
+        canvas.tiles = chip.buffer(tiles * sizeof(uint32_t)), canvas.noise = chip.buffer(tiles * sizeof(float));
+        canvas.areas = chip.buffer(((width + kArea - 1) / kArea) * ((height + kArea - 1) / kArea) * sizeof(Area));
+        canvas.lost = chip.buffer(64 * 64 * sizeof(uint32_t));
+        canvas.list = chip.buffer(std::max(pixels, static_cast<size_t>(width) * kMostAsked / kBlock) * sizeof(uint32_t), MTLResourceStorageModePrivate);
+        canvas.length = chip.buffer(sizeof(uint32_t)), canvas.sums = chip.buffer(kMostBlocks * 4 * sizeof(float4), MTLResourceStorageModePrivate);
+        canvas.wanted = chip.buffer(pixels * sizeof(uint16_t), MTLResourceStorageModePrivate), canvas.rows = chip.buffer(height * sizeof(uint32_t));
+        canvas.nearGlow = chip.buffer((width / 16 + 1) * (height / 16 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
+        canvas.farGlow = chip.buffer((width / 64 + 1) * (height / 64 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
+        canvas.print = chip.buffer(pixels * 3);
         auto texture = [&](MTLPixelFormat format) {
             MTLTextureDescriptor* plan = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
             plan.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
             plan.storageMode = MTLStorageModePrivate;
-            return [device newTextureWithDescriptor:plan];
+            return [chip.device newTextureWithDescriptor:plan];
         };
         for (int i = 0; i < 3; ++i) canvas.matte[i] = texture(MTLPixelFormatRGBA16Float), canvas.rest[i] = texture(MTLPixelFormatRGBA16Float);
         canvas.shape = texture(MTLPixelFormatRGBA32Float), canvas.light = texture(MTLPixelFormatRGBA32Float);
@@ -234,108 +112,12 @@ public:
     void giveBack(const Canvas& canvas) {
         const std::lock_guard<std::mutex> lock(mutex_);
         spare_.push_back(canvas);
-        if (spare_.size() > 3) spare_.erase(spare_.begin());
+        if (spare_.size() > 1) spare_.erase(spare_.begin());  // a large one takes a gigabyte
     }
 
 private:
-    Chip() {
-        if (std::getenv("SO101_NO_METAL")) {
-            why = "SO101_NO_METAL is set";
-            return;
-        }
-        device = MTLCreateSystemDefaultDevice();
-        if (!device || !device.supportsRaytracing || ![device supportsFamily:MTLGPUFamilyApple9]) {
-            why = "this Mac's graphics chip has no ray tracing hardware";
-            return;
-        }
-        queue = [device newCommandQueue];
-        MTLCompileOptions* options = [MTLCompileOptions new];
-        options.languageVersion = MTLLanguageVersion4_0;
-        options.mathMode = MTLMathModeRelaxed;  // Fast would let it assume that nothing is ever infinite or not a number
-        NSError* error = nil;
-        id<MTLLibrary> library = [device newLibraryWithSource:@(kShaderSource) options:options error:&error];
-        if (!library) {
-            why = std::string("the shaders do not compile: ") + error.localizedDescription.UTF8String;
-            return;
-        }
-        auto program = [&](NSString* name) -> id<MTLComputePipelineState> {
-            id<MTLFunction> function = [library newFunctionWithName:name];
-            id<MTLComputePipelineState> made = function ? [device newComputePipelineStateWithFunction:function error:&error] : nil;
-            if (!made) why = std::string("no program ") + name.UTF8String + (error ? std::string(": ") + error.localizedDescription.UTF8String : "");
-            return made;
-        };
-        expose = program(@"expose"), judge = program(@"judge"), intersectAll = program(@"intersectAll");
-        exposeListed = program(@"exposeListed"), addListed = program(@"addListed"), askForMore = program(@"askForMore"), listWanted = program(@"listWanted");
-        measureSpread = program(@"measureSpread"), shareOut = program(@"shareOut"), measureError = program(@"measureError"), keepLight = program(@"keepLight");
-        sortLight = program(@"sortLight"), smooth = program(@"smooth"), joinLight = program(@"joinLight"), rawLight = program(@"rawLight");
-        blurPixels = program(@"blurPixels"), blurAgain = program(@"blurAgain"), develop = program(@"develop");
-        if (!why.empty()) return;
-        MTLResidencySetDescriptor* plan = [MTLResidencySetDescriptor new];
-        plan.label = @"The arm's shapes";
-        shapesInMemory = [device newResidencySetWithDescriptor:plan error:&error];
-        [queue addResidencySet:shapesInMemory];
-        const std::vector<float2>& table = glossTable();
-        gloss = [device newBufferWithBytes:table.data() length:table.size() * sizeof(float2) options:MTLResourceStorageModeShared];
-    }
-
-    void build(const std::vector<Made*>& fresh) {
-        std::vector<id<MTLAccelerationStructure>> rough;
-        std::vector<MTLPrimitiveAccelerationStructureDescriptor*> plans;
-        id<MTLBuffer> sizes = buffer(fresh.size() * sizeof(uint32_t));
-        id<MTLCommandBuffer> work = [queue commandBuffer];
-        id<MTLAccelerationStructureCommandEncoder> encoder = [work accelerationStructureCommandEncoder];
-        for (size_t i = 0; i < fresh.size(); ++i) {
-            Made& made = *fresh[i];
-            const std::vector<Corner>& corners = made.shape->corners();
-            const std::vector<uint32_t>& indices = made.shape->indices();
-            made.corners = [device newBufferWithBytes:corners.data() length:std::max<size_t>(corners.size(), 1) * sizeof(Corner) options:MTLResourceStorageModeShared];
-            made.indices = [device newBufferWithBytes:indices.data() length:std::max<size_t>(indices.size(), 1) * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-            MTLAccelerationStructureTriangleGeometryDescriptor* geometry = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
-            geometry.vertexBuffer = made.corners;
-            geometry.vertexStride = sizeof(Corner);
-            geometry.vertexFormat = MTLAttributeFormatFloat3;
-            geometry.indexBuffer = made.indices;
-            geometry.indexType = MTLIndexTypeUInt32;
-            geometry.triangleCount = made.shape->triangleCount();
-            geometry.opaque = YES;
-            MTLPrimitiveAccelerationStructureDescriptor* plan = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
-            plan.geometryDescriptors = @[ geometry ];
-            plan.usage = MTLAccelerationStructureUsagePreferFastIntersection;
-            plans.push_back(plan);
-            const MTLAccelerationStructureSizes needed = [device accelerationStructureSizesWithDescriptor:plan];
-            rough.push_back([device newAccelerationStructureWithSize:needed.accelerationStructureSize]);
-            [encoder buildAccelerationStructure:rough[i] descriptor:plan
-                                  scratchBuffer:buffer(needed.buildScratchBufferSize, MTLResourceStorageModePrivate) scratchBufferOffset:0];
-        }
-        [encoder endEncoding];
-        encoder = [work accelerationStructureCommandEncoder];
-        for (size_t i = 0; i < fresh.size(); ++i) {
-            [encoder writeCompactedAccelerationStructureSize:rough[i] toBuffer:sizes offset:i * sizeof(uint32_t)];
-        }
-        [encoder endEncoding];
-        [work commit];
-        [work waitUntilCompleted];
-        work = [queue commandBuffer];
-        encoder = [work accelerationStructureCommandEncoder];
-        for (size_t i = 0; i < fresh.size(); ++i) {
-            fresh[i]->triangles = [device newAccelerationStructureWithSize:static_cast<uint32_t*>(sizes.contents)[i]];
-            [encoder copyAndCompactAccelerationStructure:rough[i] toAccelerationStructure:fresh[i]->triangles];
-            [shapesInMemory addAllocation:fresh[i]->triangles];
-            [shapesInMemory addAllocation:fresh[i]->corners];
-            [shapesInMemory addAllocation:fresh[i]->indices];
-        }
-        [encoder endEncoding];
-        [work commit];
-        [shapesInMemory commit];
-        [shapesInMemory requestResidency];
-        [work waitUntilCompleted];
-        if (work.status != MTLCommandBufferStatusCompleted) why = "the graphics chip did not take in the arm's shapes";
-    }
-
     std::mutex mutex_;
-    std::map<const Shape*, Made> shapes_;
     std::vector<Canvas> spare_;
-    std::atomic<long> pieces_{0};
 };
 
 }
@@ -358,6 +140,7 @@ struct MetalExposure::Insides {
     int rounds = 0;                           // of asking for more
     bool done = false;
     float worst = 255;
+    double patience = 0;                      // milliseconds for one expose(), 0: as long as it takes
     Times times;
     int failures = 0;
     std::string failure;  // why this cannot go on
@@ -539,6 +322,8 @@ struct MetalExposure::Insides {
         });
         return works;
     }
+    // The finished photograph of what there is so far, into canvas.print.
+    bool develop();
     static constexpr int kGuide = 1, kFiltered = 2;  // which of canvas.matte and canvas.rest holds what the first and the second time come to
 };
 
@@ -557,13 +342,13 @@ MetalExposure::MetalExposure(std::shared_ptr<const World> world, const View& vie
         in.world = std::move(world), in.view = view, in.settings = settings;
         in.things = chip.arrange(*in.world);
         in.tilesAcross = (view.width + kTile - 1) / kTile, in.tilesDown = (view.height + kTile - 1) / kTile;
-        in.canvas = chip.canvas(view.width, view.height);
+        in.canvas = Canvases::instance().fetch(view.width, view.height);
         if (chip.why.empty() && in.canvas.pixels && in.canvas.list && in.canvas.print && in.canvas.light) in.begin();
         else in.done = true, in.failure = chip.why.empty() ? "the graphics chip has no room for the picture" : chip.why;
     }
 }
 
-MetalExposure::~MetalExposure() { Chip::instance().giveBack(insides_->canvas); }
+MetalExposure::~MetalExposure() { Canvases::instance().giveBack(insides_->canvas); }
 
 bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
     Insides& in = *insides_;
@@ -629,8 +414,10 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
             in.fail();
             return !in.done;
         }
+        const auto started = std::chrono::steady_clock::now();
         while (in.listDone < in.listed || in.rowsListed < in.view.height) {
             if (stop && *stop) return true;
+            if (in.patience > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() > in.patience) return true;
             if (in.listDone == in.listed && !in.list()) {
                 in.fail();
                 return !in.done;
@@ -662,6 +449,8 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
     }
     return !in.done;
 }
+
+void MetalExposure::comeBackAfter(double ms) { insides_->patience = ms; }
 
 bool MetalExposure::done() const { return insides_->done; }
 
@@ -699,9 +488,9 @@ Picture MetalExposure::picture() const {
     return picture;
 }
 
-std::vector<unsigned char> MetalExposure::print() {
-    Insides& in = *insides_;
-    if (!in.failure.empty()) return {};
+bool MetalExposure::Insides::develop() {
+    Insides& in = *this;
+    if (!in.failure.empty()) return false;
     @autoreleasepool {
         Chip& chip = Chip::instance();
         // Studio draws small windows at twice their size, and there the glow reaches half as far.
@@ -725,12 +514,28 @@ std::vector<unsigned char> MetalExposure::print() {
         for (int attempt = 0; attempt < 2; ++attempt) {
             in.times.filter = in.times.develop = 0;
             if (!in.gather(in.times.filter) || !in.run({developing}, in.times.develop)) continue;
-            const auto* print = static_cast<const unsigned char*>(in.canvas.print.contents);
-            return std::vector<unsigned char>(print, print + in.canvas.print.length);
+            return true;
         }
         in.failure = "the graphics chip gave up twice", in.done = true;
     }
-    return {};
+    return false;
+}
+
+std::vector<unsigned char> MetalExposure::print() {
+    if (!insides_->develop()) return {};
+    const auto* print = static_cast<const unsigned char*>(insides_->canvas.print.contents);
+    return std::vector<unsigned char>(print, print + insides_->canvas.print.length);
+}
+
+bool MetalExposure::print(std::vector<unsigned char>& pixels, std::vector<unsigned char>& forScreen) {
+    if (!insides_->develop()) return false;
+    const auto* print = static_cast<const unsigned char*>(insides_->canvas.print.contents);
+    const size_t count = static_cast<size_t>(insides_->view.width) * insides_->view.height;
+    pixels.assign(print, print + count * 3);
+    forScreen.resize(count * 4);
+    unsigned char* to = forScreen.data();
+    for (size_t i = 0; i < count; ++i) to[i * 4] = print[i * 3 + 2], to[i * 4 + 1] = print[i * 3 + 1], to[i * 4 + 2] = print[i * 3], to[i * 4 + 3] = 255;
+    return true;
 }
 
 MetalExposure::Times MetalExposure::times() const { return insides_->times; }

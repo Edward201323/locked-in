@@ -196,9 +196,16 @@ kernel void judge(uint2 inTile [[thread_position_in_threadgroup]], uint2 group [
 // matte ground is taken without the ground's colour, so that specks and lines in that colour never meet the filter, and the
 // rest, which is mostly reflections, goes separately. A neighbour counts less the more its normal, its place and its
 // brightness differ, and the brightness is measured against the noise both have: with more samples the noise goes down, ever
-// smaller differences are taken for real, and in the end every pixel stands for itself alone. So the picture still
-// converges to the true one (Dammertz et al., "Edge-Avoiding A-Trous Wavelet Transform"; Schied et al., "Spatiotemporal
+// smaller differences are taken for real, and in the end only those pixels share that are the same to the eye. So the picture still
+// comes to within a step of 255 of the true one (Dammertz et al., "Edge-Avoiding A-Trous Wavelet Transform"; Schied et al., "Spatiotemporal
 // Variance-Guided Filtering").
+
+// Two pixels that differ by less than this part of their brightness may always share, whatever their noise. A step of the finished picture's
+// 255 is about as much. The noise is reckoned as if neighbours had nothing to do with each other, but after a round or two they have been
+// averaged with the same others; it comes out too low, and patches of noise would be kept as if they were clouds in the plastic.
+FIXED float kAlike = 0.01f;
+
+inline float2 square(float2 v) { return v * v; }
 
 struct Filter {
     uint width, height;
@@ -211,8 +218,8 @@ struct Filter {
 inline float3 groundOf(device const Pixel& pixel, float samples) { return max(pixel.ground.xyz / samples, 0.004f); }
 
 // To the nearest number that the filter's textures can hold. Left to itself the chip cuts off, and a part in a thousand of the light
-// is gone after a few rounds. The largest they hold is 65504; the spread of a black pixel's few bright samples can be more, and
-// without end it would blot out everything around.
+// is gone after a few rounds. The largest they hold is 65504, the smallest 0.00000006. The fourth number of each says how much noise the
+// pixel has, as a length and not as its square: that of a black servo's shine would be nothing here, and then every spark would stand for itself.
 inline float4 rounded(float4 v) { return float4(half4(min(v, 65000.0f))); }
 
 kernel void sortLight(uint2 at [[thread_position_in_grid]], constant Shot& shot [[buffer(0)]], device const Pixel* pixels [[buffer(8)]],
@@ -223,8 +230,8 @@ kernel void sortLight(uint2 at [[thread_position_in_grid]], constant Shot& shot 
     const float3 ground = groundOf(pixel, count), matte = pixel.matte.xyz / count, rest = max(pixel.light.xyz / count - matte, 0.0f);
     const float ofMatte = max(pixel.matte.w / count - square(luminance(matte)), 0.0f) / others;
     const float ofRest = max(pixel.ground.w / count - square(luminance(rest)), 0.0f) / others;
-    matteOut.write(rounded(float4(matte / ground, ofMatte / square(luminance(ground)))), at);
-    restOut.write(rounded(float4(rest, ofRest)), at);
+    matteOut.write(rounded(float4(matte / ground, sqrt(ofMatte) / luminance(ground))), at);
+    restOut.write(rounded(float4(rest, sqrt(ofRest))), at);
     const float3 normal = pixel.shape.xyz;
     const float size = length(normal);
     shapeOut.write(float4(size > 0.0f ? normal / size : float3(0.0f), pixel.shape.w / count), at);
@@ -246,17 +253,19 @@ kernel void smooth(uint2 at [[thread_position_in_grid]], constant Filter& filter
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             const uint2 there = uint2(clamp(here + int2(x, y), int2(0), size - 1));
-            noise += float2(matteGuide.read(there).w, restGuide.read(there).w) * (x == 0 ? 0.5f : 0.25f) * (y == 0 ? 0.5f : 0.25f);
+            const float2 one = float2(matteGuide.read(there).w, restGuide.read(there).w);
+            noise += square(one) * (x == 0 ? 0.5f : 0.25f) * (y == 0 ? 0.5f : 0.25f);
         }
     }
-    const float2 allowed = 1.0f / (filter.strictness * sqrt(noise) + 1e-6f);
     const float2 bright = float2(luminance(matteGuide.read(at).xyz), luminance(restGuide.read(at).xyz));
+    const float2 allowed = 1.0f / (filter.strictness * sqrt(noise) + kAlike * bright + 1e-6f);
     const auto along = [&](int2 p) {
         return view.forward + view.right * ((float(p.x) + 0.5f) / float(filter.width) * 2.0f - 1.0f) + view.up * (1.0f - (float(p.y) + 0.5f) / float(filter.height) * 2.0f);
     };
     const float3 place = normalize(along(here)) / own.w;
     const float pixelWide = 2.0f * length(view.up) / float(filter.height) / own.w;
-    float4 matteSum = matte, restSum = rest;
+    float3 matteSum = matte.xyz, restSum = rest.xyz;
+    float2 noiseSum = square(float2(matte.w, rest.w));
     float2 weights = float2(1.0f);
     const float nearness[3] = {1.0f, 2.0f / 3.0f, 1.0f / 6.0f};
     for (int y = -2; y <= 2; ++y) {
@@ -277,13 +286,13 @@ kernel void smooth(uint2 at [[thread_position_in_grid]], constant Filter& filter
             const float4 matteThere = matteIn.read(uint2(there)), restThere = restIn.read(uint2(there));
             const float2 differ = abs(float2(luminance(matteGuide.read(uint2(there)).xyz), luminance(restGuide.read(uint2(there)).xyz)) - bright) * allowed;
             const float2 weight = alike * exp(-differ);
-            matteSum += matteThere * float4(float3(weight.x), weight.x * weight.x);
-            restSum += restThere * float4(float3(weight.y), weight.y * weight.y);
+            matteSum += matteThere.xyz * weight.x, restSum += restThere.xyz * weight.y;
+            noiseSum += square(float2(matteThere.w, restThere.w) * weight);
             weights += weight;
         }
     }
-    matteOut.write(rounded(matteSum / float4(float3(weights.x), weights.x * weights.x)), at);
-    restOut.write(rounded(restSum / float4(float3(weights.y), weights.y * weights.y)), at);
+    noiseSum = sqrt(noiseSum);
+    matteOut.write(rounded(float4(matteSum, noiseSum.x) / weights.x), at), restOut.write(rounded(float4(restSum, noiseSum.y) / weights.y), at);
 }
 
 // Light and colour together again.
@@ -304,6 +313,7 @@ kernel void joinLight(uint2 at [[thread_position_in_grid]], constant Shot& shot 
 // in blocks of a few each, so that the chip's threads all have about the same to do.
 FIXED uint kArea = 32, kPart = 8;
 FIXED float kUnknown = 1e9f;
+FIXED float kUnseen = 2.0f;  // the true square of the error over the seen one: what the filter gets wrong in both pictures alike does not show in their difference
 FIXED float kLone = 6.0f;  // so many times more noise than allowed between areas may be left in one pixel
 
 struct Asking {
@@ -346,7 +356,7 @@ kernel void measureError(uint2 at [[thread_position_in_grid]], constant Asking& 
     } else {
         const float expected = area.error * old / samples;
         if (fresh > 0.2f * old) {
-            const float seen = max(fine / 4.0f, coarse) / square(asking.allowed) * old / fresh;
+            const float seen = kUnseen * max(fine / 4.0f, coarse) / square(asking.allowed) * old / fresh;
             // One look at an area is itself a rough guess, and where it happened to come out high there were more samples than needed.
             area.error = area.error < kUnknown ? 0.5f * (seen + expected) : seen;
         } else {
@@ -370,7 +380,7 @@ kernel void measureSpread(uint2 at [[thread_position_in_grid]], constant Asking&
     const float3 ground = groundOf(pixels[index], counts[index]);
     const float4 ofMatte = matte.read(at), ofRest = rest.read(at);
     const float bright = luminance(ofMatte.xyz * ground + ofRest.xyz);
-    spread.write(float4(sqrt((ofMatte.w * square(luminance(ground)) + ofRest.w) * counts[index]) * filmSlope(bright)), at);
+    spread.write(float4(sqrt((square(ofMatte.w * luminance(ground)) + square(ofRest.w)) * counts[index]) * filmSlope(bright)), at);
 }
 
 kernel void shareOut(uint2 at [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device Area* areas [[buffer(3)]],
