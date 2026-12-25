@@ -752,6 +752,8 @@ inline float3 servoNormal(float3 p, float3 facet, LOCAL float& rubbed) {
 // sees it: it costs more than all the rest in the hollows of the arm. But light that would seep through several walls in turn is left out there.
 // There are no print lines. And mirrors are duller. A lamp's sharp image in the table or a screw is seldom found from a matte surface by chance, and
 // then it is a spark; now the same light falls there, spread over a wider patch.
+// Dull mirrors count as matte here, see kMirrored. So what the table's top mirrors is in part the simpler arm: a fiftieth of that light if one looks
+// along the table and a fifth from straight above. In its wooden edge it is nearly all, unless one looks along that.
 inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& placement, GIVEN const Room& room, float3 toEye, bool inSight) {
     SHARED const Look& look = placement.look;
     Surface s;

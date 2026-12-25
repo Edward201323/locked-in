@@ -20,7 +20,7 @@ const uint32_t kFewestSamples = 64, kMostSamples = 16384;  // without the filter
 const uint32_t kFirstSamples = 16, kMostAsked = 2048;
 const int kMostRounds = 12;
 const uint32_t kArea = 32;  // as in trace.metal
-const float kMargin = 0.8f;  // the filter also blurs a little, which two pictures by the same filter do not show
+const float kMargin = 0.8f;  // only so much of the noise allowed is asked for: with kUnseen in trace.metal, for what the filter gets wrong unseen
 const uint32_t kBlock = 8, kMostBlocks = 1 << 17;  // the first as in trace.metal; the other: in one piece of work
 // The chip draws the whole screen as well. So it gets the work in pieces of about so many milliseconds, and a little time after each.
 const double kPiece = 5, kGap = 1;
