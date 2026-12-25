@@ -7,7 +7,9 @@
 
 #include <pthread/qos.h>
 
-#include "pathtracer/parallel.h"
+#include "pathtracer/exposure.h"
+#include "pathtracer/metal_exposure.h"
+#include "pathtracer/world.h"
 #include "styles/gl_tools.h"
 
 namespace {
@@ -41,7 +43,10 @@ void main() {
 const double kMoved = 0.0006;       // metres. A real arm that stands still still trembles by a tick of its encoders
 const double kStillFor = 0.10;      // seconds without a change before the real picture is begun
 const double kPatience = 0.06;      // seconds the window waits for a preview, at most
-const double kSlide = 0.45;         // seconds the line takes to come in
+const double kSweep = 0.9;          // seconds the line takes across the arm at first,
+const double kReturn = 0.5;         // and from there to where it rests
+const double kFollow = 0.12;        // seconds in which it makes up most of its way when the arm has moved
+const double kHintFor = 3;          // seconds the hints stay after the mouse was last used
 const double kTap = 0.3;            // seconds; a key held longer is let go to go back
 const double kGrab = 12;            // points to either side of the line
 const double kMostZoom = 32;
@@ -61,6 +66,11 @@ unsigned int plainTexture() {
     for (GLenum side : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, side, GL_CLAMP_TO_EDGE);
     for (GLenum filter : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, filter, GL_LINEAR);
     return texture;
+}
+
+double eased(double part) {
+    part = std::min(std::max(part, 0.0), 1.0);
+    return part * part * (3 - 2 * part);
 }
 
 template <class Do>
@@ -98,7 +108,8 @@ void Comparison::getReady(const Renderer& renderer, const std::vector<DrawItem>&
     gettingReady_ = std::thread([this, &meshes = renderer.meshes(), items] {
         pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
         pathtracer::glossTable();
-        set_.arrange(items, meshes, false);
+        const std::shared_ptr<const pathtracer::World> world = set_.arrange(items, meshes, false);
+        if (onChip_ && pathtracer::MetalExposure::available()) pathtracer::MetalExposure::prepare(*world);
     });
 }
 
@@ -106,8 +117,9 @@ bool Comparison::start(Renderer& renderer, std::string& error) {
     if (!renderer.prepare("studio", error) || !makeProgram(error)) return false;
     if (!on_) {
         on_ = fresh_ = true;
-        pending_ = tracedThere_ = false;
+        pending_ = tracedThere_ = lineIsMine_ = false;
         side_ = Side::Both;
+        handAt_ = now();
         wasHeld_ = flipDown_ = false;
         wholePicture();
     }
@@ -149,8 +161,14 @@ void Comparison::showNewStudio() {
 void Comparison::show(const pathtracer::Job::Print& print) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tracedTexture_);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, print.width, print.height, 0, GL_RGB, GL_UNSIGNED_BYTE, print.pixels.data());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    // Into the memory that is there already, and in the order the driver has it itself: that takes a tenth of the time.
+    if (print.width != shownWidth_ || print.height != shownHeight_) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, print.width, print.height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, print.forScreen.data());
+        shownWidth_ = print.width, shownHeight_ = print.height;
+    } else {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, print.width, print.height, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, print.forScreen.data());
+    }
 }
 
 void Comparison::takeAnew(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height) {
@@ -176,34 +194,68 @@ void Comparison::takeAnew(Renderer& renderer, const Scene& scene, const std::vec
     }
 
     view_ = pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, width, height);
-    pathtracer::Settings settings;
-    settings.threads = std::max(1, pathtracer::threadsFor(0) - 1);  // one is left for the window
     jobAt_ = now();
-    auto setup = [this, &meshes = renderer.meshes(), items, grid = scene.tableGrid] {
+    auto setup = [this, &meshes = renderer.meshes(), items, grid = scene.tableGrid, view = view_] {
         if (gettingReady_.joinable()) gettingReady_.join();
-        return set_.arrange(items, meshes, grid);
+        const std::shared_ptr<const pathtracer::World> world = set_.arrange(items, meshes, grid);
+        const Rest rest = restFor(*world, view);
+        const std::lock_guard<std::mutex> lock(restMutex_);
+        nextRest_ = rest;
+        return world;
     };
-    job_.start(setup, view_, settings, stale_ ? 0 : kStillFor);
+    job_.start(setup, view_, settings_, onChip_, stale_ ? 0 : kStillFor);
     stale_ = false;
 }
 
-// Where the arm's middle is across the picture, for the line to start at.
-double Comparison::middleOfArm(const Renderer& renderer) const {
-    double left = 1, right = 0;
-    for (const DrawItem& item : items_) {
-        if (item.role != Role::Printed && item.role != Role::Servo) continue;
-        eachCorner(renderer.meshes()[item.mesh].shape, [&](Vec3 p) {
-            const pathtracer::float3 from = pathtracer::toFloat(transformPoint(item.model, p)) - view_.eye;
-            const double ahead = pathtracer::dot(from, view_.forward);
-            if (ahead < 0.01) return;
-            const double across = pathtracer::dot(from, view_.right) / pathtracer::dot(view_.right, view_.right) / ahead * 0.5 + 0.5;
-            left = std::min(left, across), right = std::max(right, across);
-        });
+// The line belongs where the sides can be told apart: with some of the arm on Studio's side, and more than half of it and its shadow
+// on the traced one. A coarse picture tells how much there is of them in each column.
+Comparison::Rest Comparison::restFor(const pathtracer::World& world, const pathtracer::View& view) {
+    using namespace pathtracer;
+    const int across = 128, down = std::max(1, across * view.height / std::max(view.width, 1));
+    const double ofShadow = 0.4, onTracedSide = 0.6;
+    std::vector<double> columns(across, 0.0);
+    double all = 0, armFrom = 1;
+    for (int x = 0; x < across; ++x) {
+        for (int y = 0; y < down; ++y) {
+            const float3 way = view.forward + view.right * ((x + 0.5f) / across * 2 - 1) + view.up * (1 - (y + 0.5f) / down * 2);
+            const Ray ray{view.eye, normalize(way)};
+            World::Hit hit;
+            const bool found = world.nearest(ray, hit);
+            double much = 0;
+            if (found && world.placement(hit.thing).look.kind != kTable) {
+                much = 1, armFrom = std::min(armFrom, (x + 0.5) / across);
+            } else if (found && world.room.boxCount > 0) {
+                const float3 at = ray.origin + ray.direction * hit.away, toLamp = world.room.boxes[0].centre - at;
+                const Ray up{at + toLamp * (0.0005f / length(toLamp)), normalize(toLamp)};
+                if (world.blocked(up, length(toLamp) * 0.99f)) much = ofShadow;
+            }
+            columns[x] += much, all += much;
+        }
     }
-    return left < right ? std::max(0.2, std::min(0.8, (std::max(left, 0.0) + std::min(right, 1.0)) / 2)) : 0.5;
+    if (all <= 0) return {};
+    double right = 0;
+    int column = across;
+    while (column > 0 && right < onTracedSide * all) right += columns[--column];
+    return {std::max(0.15, std::min(0.85, static_cast<double>(column) / across)), std::min(armFrom, 0.9)};
 }
 
-Comparison::Drawn Comparison::draw(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height) {
+bool Comparison::sweeping() const {
+    return on_ && tracedThere_ && now() - sweptFrom_ < kSweep + kReturn;
+}
+
+void Comparison::moveLine() {
+    const double time = now(), since = time - sweptFrom_, passed = time - lineMovedAt_;
+    lineMovedAt_ = time;
+    if (since < kSweep + kReturn) {
+        const double end = std::max(0.0, rest_.armFrom - 0.03);
+        line_ = since < kSweep ? 1 + (end - 1) * eased(since / kSweep) : end + (rest_.line - end) * eased((since - kSweep) / kReturn);
+    } else if (!lineIsMine_) {
+        line_ += (rest_.line - line_) * (1 - std::exp(-passed / kFollow));
+    }
+}
+
+Comparison::Drawn Comparison::draw(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height,
+                                   bool forSaving) {
     Drawn drawn;
     // One moment after the other: a preview that is slow to come is waited for, however much moves meanwhile, or none would ever come.
     if ((!pending_ || width != width_ || height != height_) && changed(renderer, scene, items, width, height)) {
@@ -224,15 +276,21 @@ Comparison::Drawn Comparison::draw(Renderer& renderer, const Scene& scene, const
         if (preview_) traced_.clear();
         else traced_ = std::move(print.pixels);
         if (print.clean) clean_ = true, ++finished_;
+        tookOnChip_ = print.onChip, trouble_ = print.trouble;
+        {
+            const std::lock_guard<std::mutex> lock(restMutex_);
+            rest_ = nextRest_;
+        }
         if (fresh_) {
             fresh_ = false;
-            line_ = middleOfArm(renderer);
-            slidFrom_ = now();
+            sweptFrom_ = now();
         }
     }
+    moveLine();
 
-    const double slid = std::min(std::max((now() - slidFrom_) / kSlide, 0.0), 1.0), eased = 1 - std::pow(1 - slid, 3);
-    const double line = !tracedThere_ || side_ == Side::Studio ? 2 : side_ == Side::Traced ? -1 : 1 + (line_ - 1) * eased;
+    const Side side = forSaving ? Side::Both : side_;
+    const double both = forSaving && sweeping() ? rest_.line : line_;
+    const double line = !tracedThere_ || side == Side::Studio ? 2 : side == Side::Traced ? -1 : both;
     resetState();
     glDisable(GL_DEPTH_TEST);
     glViewport(0, 0, width, height);
@@ -268,27 +326,31 @@ void Comparison::wholePicture() {
 
 void Comparison::mouse(double x, double y, bool held, double width, double height) {
     const bool both = side_ == Side::Both, onView = x >= 0 && y >= 0 && x < width && y < height;
+    if (onView && (held || std::fabs(x - lastX_) + std::fabs(y - lastY_) > 1)) {
+        handAt_ = now();
+        if (sweeping() && held) sweptFrom_ = -10;
+    }
+    const bool near = both && std::fabs(x - line_ * width) <= kGrab;
     if (held && !wasHeld_) {
         const bool again = now() - pressedAt_ < 0.35 && std::fabs(x - lastX_) + std::fabs(y - lastY_) < 6;
         pressedAt_ = now();
         if (again && zoom_ > 1) wholePicture();
-        movesLine_ = both && (zoom_ == 1 || std::fabs(x - line_ * width) <= kGrab);
-        lastX_ = x, lastY_ = y;
-    }
-    if (held && movesLine_) {
+        movesLine_ = near;
+    } else if (held && movesLine_) {
         line_ = std::max(0.0, std::min(1.0, x / width));
-        slidFrom_ = -10;
+        lineIsMine_ = true;
     } else if (held && zoom_ > 1) {
         centreX_ -= (x - lastX_) / width / zoom_, centreY_ -= (y - lastY_) / height / zoom_;
         keepInside();
     }
-    if (held) lastX_ = x, lastY_ = y;
+    lastX_ = x, lastY_ = y;
     wasHeld_ = held;
-    nearLine_ = both && ((held && movesLine_) || (!held && onView && std::fabs(x - line_ * width) <= kGrab));
+    nearLine_ = both && !sweeping() && (held ? movesLine_ : onView && near);
 }
 
 void Comparison::wheel(double x, double y, double notches, double width, double height) {
     if (notches == 0) return;
+    handAt_ = now(), sweptFrom_ = -10;
     // What is under the pointer stays there.
     const double fromMiddleX = x / width - 0.5, fromMiddleY = y / height - 0.5;
     const double atX = centreX_ + fromMiddleX / zoom_, atY = centreY_ + fromMiddleY / zoom_;
@@ -302,8 +364,8 @@ void Comparison::flip(bool down) {
     flipDown_ = down;
     if (down) {
         sideBefore_ = side_;
-        side_ = side_ == Side::Traced ? Side::Studio : Side::Traced;
-        flippedAt_ = now();
+        side_ = side_ == Side::Both ? Side::Traced : side_ == Side::Traced ? Side::Studio : Side::Both;
+        flippedAt_ = now(), sweptFrom_ = -10;
     } else if (now() - flippedAt_ > kTap) {
         side_ = sideBefore_;
     }
@@ -328,9 +390,10 @@ bool Comparison::pictures(std::vector<unsigned char>& studio, std::vector<unsign
 }
 
 bool Comparison::drawOver(Ui& ui, double width, double height, bool forSaving) {
-    const double at = line_ * width;
-    const bool both = side_ == Side::Both;
-    if (both && tracedThere_ && now() - slidFrom_ >= kSlide) {
+    const Side side = forSaving ? Side::Both : side_;
+    const bool both = side == Side::Both;
+    const double at = (forSaving && sweeping() ? rest_.line : line_) * width;
+    if (both && tracedThere_) {
         ui.rect(at - 1.5, 0, 3, height, {0, 0, 0, 0.25f});
         ui.rect(at - 0.75, 0, 1.5, height, theme::strong);
         if (!forSaving) {
@@ -343,27 +406,39 @@ bool Comparison::drawOver(Ui& ui, double width, double height, bool forSaving) {
         }
     }
 
-    char words[96];
-    if (!tracedThere_) std::snprintf(words, sizeof words, "Path tracing...");
-    else if (behind()) std::snprintf(words, sizeof words, "Path traced, catching up");
-    else if (preview_) std::snprintf(words, sizeof words, "Path traced, preview");
-    else if (clean_) std::snprintf(words, sizeof words, "Path traced in %.1f s", seconds_);
-    else std::snprintf(words, sizeof words, "Path traced, %.1f s so far", seconds_);
-    // Each stays in the corner of its own side, and goes when the line gets to it.
+    // What each side is, in the corner of its own side, in the most words there is room for.
     const double size = 13, top = 10, high = 28;
-    auto chip = [&](double left, double wide, const std::string& label) {
-        ui.rect(left, top, wide, high, theme::overlay, 4);
-        ui.textIn(left + 12, top, high, label, size, theme::strong);
+    auto chip = [&](bool onRight, double room, const std::vector<std::string>& labels) {
+        for (const std::string& label : labels) {
+            const double wide = ui.textWidth(label, size) + 24;
+            if (wide > room - 16) continue;
+            const double left = onRight ? width - 10 - wide : 10;
+            ui.rect(left, top, wide, high, theme::overlay, 4);
+            ui.textIn(left + 12, top, high, label, size, theme::strong);
+            return;
+        }
     };
-    const double studioWide = ui.textWidth("Studio", size) + 24, tracedWide = ui.textWidth(words, size) + 24;
-    if (side_ == Side::Studio || (both && at > 10 + studioWide + 6)) chip(10, studioWide, "Studio");
-    if (side_ == Side::Traced || (both && at < width - 10 - tracedWide - 6)) chip(width - 10 - tracedWide, tracedWide, words);
+    char took[32];
+    std::snprintf(took, sizeof took, "%.1f s", seconds_);
+    const std::string time = took, by = trouble_.empty() ? "Path traced" : "Path traced on the processor";
+    std::vector<std::string> traced;
+    if (!tracedThere_) traced = {"Path tracing...", "Tracing"};
+    else if (behind()) traced = {by + ", catching up", "Traced, catching up", "Traced"};
+    else if (preview_) traced = {by + ", preview", "Traced, preview", "Traced"};
+    else if (clean_) traced = {by + " in " + time, "Path traced in " + time, "Traced " + time, time};
+    else traced = {by + ", " + time + " so far", "Path traced, " + time + " so far", "Traced " + time, time};
+    if (side != Side::Traced) chip(false, both && tracedThere_ ? at : width, {"Studio"});
+    if (side != Side::Studio) chip(true, both && tracedThere_ ? width - at : width - ui.textWidth("Studio", size) - 40, traced);
     if (forSaving) return false;
 
-    const std::string hint = zoom_ > 1 ? "Drag to move    Scroll to zoom    Z  whole picture    F  flip    P  save" : "Drag the line    Scroll to zoom    F  flip    P  save";
-    const double hintWide = ui.textWidth(hint, 12), closeWide = 92, bar = 36;
+    // What one can do slides away when nobody seems to need it: it would lie over the picture.
+    const double bar = 36, idle = now() - handAt_ - kHintFor;
+    if (idle > 0.4) return false;
+    const std::string hint = zoom_ > 1 ? "Drag to move    Scroll to zoom    Z  whole picture    F  flip    P  save"
+                                       : "Drag the line, or beside it to turn    Scroll to zoom    F  flip    P  save";
+    const double hintWide = ui.textWidth(hint, 12), closeWide = 92;
     const bool room = width > hintWide + closeWide + 60;
-    const double wide = room ? hintWide + closeWide + 34 : closeWide + 8, left = (width - wide) / 2, y = height - bar - 12;
+    const double wide = room ? hintWide + closeWide + 34 : closeWide + 8, left = (width - wide) / 2, y = height - (bar + 12) * (1 - eased(idle / 0.4));
     ui.panel(left, y, wide, bar, theme::overlay, 6);
     if (room) ui.textIn(left + 16, y, bar, hint, 12, theme::text);
     return ui.button(left + wide - closeWide - 4, y + 4, closeWide, bar - 8, "Close (Esc)", false);

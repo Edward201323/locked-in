@@ -956,7 +956,7 @@ int main(int argc, char** argv) {
         std::printf("Recording a video of the window to %s\n", (videosDir / videoName).string().c_str());
     };
 
-    Comparison compare;
+    Comparison compare(options.trace, options.traceEngine != "cpu");
     struct {  // when and where the pictures being compared were taken
         double heading = 0, pitch = 0, joints[6] = {};
         Vec3 eye;
@@ -1339,6 +1339,8 @@ int main(int argc, char** argv) {
         out << "compare=" << compareNames[static_cast<int>(compare.state())] << "\n";
         out << "compare_behind=" << compare.behind() << "\n";
         out << "compare_samples=" << compare.samples() << "\ncompare_ms=" << compare.seconds() * 1000 << "\n";
+        out << "compare_engine=" << (compare.onChip() ? "metal" : "cpu") << "\ncompare_trouble=" << compare.trouble() << "\n";
+        out << "compare_sweeping=" << compare.sweeping() << "\n";
         out << "compare_divider=" << compare.line() << "\ncompare_zoom=" << compare.zoom() << "\ncompare_side=" << compare.side() << "\n";
         out << "traced_eye=" << taken.eye.x << " " << taken.eye.y << " " << taken.eye.z << "\n";
         out << "traced_heading_deg=" << taken.heading / kDegrees << "\ntraced_pitch_deg=" << taken.pitch / kDegrees << "\n";
@@ -1600,7 +1602,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        const bool turning = held && !menuHolds && !ikGrabbed && !comparing;
+        const bool turning = held && !menuHolds && !ikGrabbed && !(comparing && compare.holdsMouse());
         if (turning != dragging) {
             glfwSetInputMode(window, GLFW_CURSOR, turning ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
             glfwGetCursorPos(window, &x, &y);
@@ -1741,7 +1743,7 @@ int main(int argc, char** argv) {
             for (int k = 0; k < 5; ++k) jointValues[maps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
             if (static_cast<int>(benchTimes.size()) >= options.bench + kBenchWarmUp) scriptQuit = true;
         } else if (compare.on()) {
-            const Comparison::Drawn drawn = compare.draw(renderer, scene, items, viewWidth, height);
+            const Comparison::Drawn drawn = compare.draw(renderer, scene, items, viewWidth, height, wantPicture == 1);
             if (drawn.begun) {
                 taking = {heading, pitch, {}, scene.eye, viewWidth, height};
                 std::copy(sample.values, sample.values + 6, taking.joints);
@@ -2368,6 +2370,8 @@ int main(int argc, char** argv) {
                 line("Picture", compare.state() == Comparison::State::Done ? "clean" : compare.state() == Comparison::State::Refining ? "getting clearer" : "preview");
                 line("Render time", seconds);
                 line("Paths a pixel", samples);
+                line("Taken by", compare.onChip() ? "the graphics chip" : "the processor");
+                if (!compare.trouble().empty()) at += ui.paragraph(left, at, inner, "Not by the graphics chip: " + compare.trouble() + ".", 11.5, theme::label);
                 at += 10;
                 if (ui.button(left, at, half(), buttonHeight, "Flip sides (F)", false)) compare.flip(true), compare.flip(false);
                 if (ui.button(left + half() + gap, at, half(), buttonHeight, "Save (P)", false)) wantPicture = 1;
@@ -2541,7 +2545,8 @@ int main(int argc, char** argv) {
                 left = x + margin, inner = kPageWidth - 2 * margin;
                 ui.textIn(left, 0, title, sections[shown].name, 15, theme::strong);
                 at = title;
-                drawNow(taskInSight());
+                // What arrives or does not is nothing to somebody who compares two pictures, unless something is running.
+                if (shown != kCompare || source != Source::None || busy() || warn) drawNow(taskInSight());
                 at += 4;
                 // The title and the message stay; what is under them scrolls if it does not fit.
                 const double top = at, start = top - ui.beginScroll(shown, x, top, kPageWidth, windowHeight - 6 - top);
