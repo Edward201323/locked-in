@@ -95,9 +95,9 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
             if (mesh.shape && mesh.shape->closed()) look.step = kStepInPlastic, look.goesOn = goesOnFor(look.color);
         }
         if (item.role == Role::Servo) {
-            // Lighter than Studio's black. That one comes out near 20 of 255 here, like cut-out paper, where a photograph of the arm in much
-            // the same light has 44.
-            look.kind = kServo, look.color = vec3(0.036f, 0.039f, 0.046f), look.roughness = 0.45f;
+            // Lighter than Studio's black, which comes out near 20 of 255 here on the side away from the lamps, like cut-out paper, where a
+            // photograph of the arm has 44. And duller: the smoother the case, the more it looks like a grey plate where it mirrors a lamp.
+            look.kind = kServo, look.color = vec3(0.052f, 0.055f, 0.061f), look.roughness = 0.80f;
         }
         if (mesh.shape) place(mesh.shape, item.model, look);
         if (item.role == Role::Printed && mesh.screws) {
