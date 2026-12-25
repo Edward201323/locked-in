@@ -43,6 +43,7 @@ private:
     pathtracer::Job& job(const Frame& frame);
     pathtracer::Job::Setup setupOf(const Frame& frame);
     bool differsFromLastRequest(const Frame& frame) const;
+    bool itemsDifferFromLastRequest(const Frame& frame) const;
     void request(const Frame& frame);
     void showAgainAfterRest(const Frame& frame, bool changed);
     void fetchPicture();
@@ -77,10 +78,9 @@ private:
 
 bool isInTracedPicture(const DrawItem& item) { return item.role != Role::Marker; }
 
-std::vector<DrawItem> tracedItemsOf(const Frame& frame) {
-    std::vector<DrawItem> items;
+void copyTracedItems(const Frame& frame, std::vector<DrawItem>& items) {
+    items.clear();
     std::copy_if(frame.items.begin(), frame.items.end(), std::back_inserter(items), isInTracedPicture);
-    return items;
 }
 
 bool isSame(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
@@ -120,7 +120,9 @@ pathtracer::Job& TracedStyle::job(const Frame& frame) {
 }
 
 pathtracer::Job::Setup TracedStyle::setupOf(const Frame& frame) {
-    return [this, &meshes = frame.meshes, items = tracedItemsOf(frame), grid = frame.scene.tableGrid] {
+    std::vector<DrawItem> tracedItems;
+    copyTracedItems(frame, tracedItems);
+    return [this, &meshes = frame.meshes, items = std::move(tracedItems), grid = frame.scene.tableGrid] {
         return studioSet_.arrange(items, meshes, grid);
     };
 }
@@ -141,17 +143,21 @@ bool TracedStyle::differsFromLastRequest(const Frame& frame) const {
     if (shownAndRequestedMoments_.empty()) return true;
     const Moment& last = shownAndRequestedMoments_.back();
     if (frame.width != last.width || frame.height != last.height) return true;
-    if (!isSameView(frame.scene, last.scene)) return true;
-    const std::vector<DrawItem> items = tracedItemsOf(frame);
-    if (items.size() != lastRequestedItems_.size()) return true;
-    for (size_t i = 0; i < items.size(); ++i) {
-        const DrawItem& item = items[i];
-        const DrawItem& before = lastRequestedItems_[i];
+    return !isSameView(frame.scene, last.scene) || itemsDifferFromLastRequest(frame);
+}
+
+bool TracedStyle::itemsDifferFromLastRequest(const Frame& frame) const {
+    size_t compared = 0;
+    for (const DrawItem& item : frame.items) {
+        if (!isInTracedPicture(item)) continue;
+        if (compared == lastRequestedItems_.size()) return true;
+        const DrawItem& before = lastRequestedItems_[compared];
+        ++compared;
         if (item.mesh != before.mesh || item.role != before.role) return true;
         if (!isSame(item.material.color, before.material.color)) return true;
         if (hasMoved(item, before, frame.meshes[item.mesh].shape)) return true;
     }
-    return false;
+    return compared != lastRequestedItems_.size();
 }
 
 void TracedStyle::request(const Frame& frame) {
@@ -159,7 +165,7 @@ void TracedStyle::request(const Frame& frame) {
     const pathtracer::View view =
         pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, frame.width, frame.height);
     progress_.asked = job(frame).ask(setupOf(frame), view);
-    lastRequestedItems_ = tracedItemsOf(frame);
+    copyTracedItems(frame, lastRequestedItems_);
     lastRequestSeconds_ = frame.seconds;
     std::deque<Moment>& moments = shownAndRequestedMoments_;
     moments.push_back({progress_.asked, scene, frame.width, frame.height});

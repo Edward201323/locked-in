@@ -222,7 +222,6 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
 void PreviewPasses::bind(id<MTLComputeCommandEncoder> encoder, const Preview& preview) const {
     [encoder setBytes:&preview length:sizeof preview atIndex:kPreviewBuffer];
     [encoder setBytes:&view_ length:sizeof view_ atIndex:kViewBuffer];
-    [encoder setTexture:now_.spots atIndex:kSpotsTexture];
 }
 
 void PreviewPasses::bindScene(id<MTLComputeCommandEncoder> encoder) const {
@@ -260,6 +259,7 @@ Chip::Work PreviewPasses::findingSurfaces() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder, preview_);
         bindScene(encoder);
+        [encoder setTexture:now_.spots atIndex:kSpotsTexture];
         [encoder setTexture:memory_->fineSpots atIndex:kFineSpotsTexture];
         [encoder setTexture:memory_->matteColor atIndex:kMatteColorTexture];
         dispatch(encoder, programs_.surfaces, 2 * width_, 2 * height_);
@@ -282,6 +282,7 @@ Chip::Work PreviewPasses::reusingLight() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         const id<MTLTexture> roughGuide = memory_->light;
         bind(encoder, preview_);
+        [encoder setTexture:now_.spots atIndex:kSpotsTexture];
         [encoder setTexture:memory_->matte[0] atIndex:kMatteTexture];
         [encoder setTexture:memory_->rest[0] atIndex:kRestTexture];
         const int nearSpacing = 1;
@@ -317,6 +318,7 @@ Chip::Work PreviewPasses::smoothing(int spacing, id<MTLTexture> matte, id<MTLTex
     return [=](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder, preview_);
         [encoder setBytes:&spacing length:sizeof spacing atIndex:kStepBuffer];
+        [encoder setTexture:now_.spots atIndex:kSpotsTexture];
         [encoder setTexture:matte atIndex:kMatteTexture];
         [encoder setTexture:rest atIndex:kRestTexture];
         [encoder setTexture:now_.guide atIndex:kGuideTexture];
@@ -339,6 +341,7 @@ Chip::Work PreviewPasses::developing(id<MTLTexture> matte, id<MTLTexture> rest) 
         const GlowGrid nearGrid = glowGridOf(nearCellPixels);
         const GlowGrid farGrid = glowGridOf(nearCellPixels * kNearCellsPerFarCell);
         bind(encoder, preview_);
+        [encoder setTexture:now_.spots atIndex:kSpotsTexture];
         [encoder setTexture:matte atIndex:kMatteTexture];
         [encoder setTexture:rest atIndex:kRestTexture];
         [encoder setTexture:memory_->matteColor atIndex:kMatteColorTexture];

@@ -144,7 +144,7 @@ private:
     Shot shotOf(uint firstSample, uint samples) const;
     SamplePlan samplePlan() const;
     void bindScene(id<MTLComputeCommandEncoder> encoder, const Shot& shot) const;
-    void bindPicture(id<MTLComputeCommandEncoder> encoder) const;
+    void bindSampleSums(id<MTLComputeCommandEncoder> encoder, const Shot& shot) const;
     void bindPlan(id<MTLComputeCommandEncoder> encoder) const;
     void dispatchPerPixel(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> program) const;
 };
@@ -254,18 +254,15 @@ void MetalExposure::Implementation::dispatchPerPixel(id<MTLComputeCommandEncoder
     dispatch(encoder, program, MTLSizeMake(view.width, view.height, 1), MTLSizeMake(16, 16, 1));
 }
 
-void MetalExposure::Implementation::bindPicture(id<MTLComputeCommandEncoder> encoder) const {
-    const Shot shot = shotOf(0, 0);
+void MetalExposure::Implementation::bindSampleSums(id<MTLComputeCommandEncoder> encoder, const Shot& shot) const {
     [encoder setBytes:&shot length:sizeof shot atIndex:kShotBuffer];
-    [encoder setBytes:&view length:sizeof view atIndex:kViewBuffer];
     [encoder setBuffer:memory->pixels offset:0 atIndex:kPixelsBuffer];
     [encoder setBuffer:memory->counts offset:0 atIndex:kCountsBuffer];
-    [encoder setTexture:memory->light atIndex:kLightTexture];
 }
 
 void MetalExposure::Implementation::bindScene(id<MTLComputeCommandEncoder> encoder, const Shot& shot) const {
-    bindPicture(encoder);
-    [encoder setBytes:&shot length:sizeof shot atIndex:kShotBuffer];
+    bindSampleSums(encoder, shot);
+    [encoder setBytes:&view length:sizeof view atIndex:kViewBuffer];
     [encoder setBytes:&world->room length:sizeof(Room) atIndex:kRoomBuffer];
     [encoder setBuffer:Chip::instance().gloss() offset:0 atIndex:kGlossBuffer];
     [encoder setAccelerationStructure:things.structure atBufferIndex:kThingsBuffer];
@@ -276,8 +273,10 @@ void MetalExposure::Implementation::bindScene(id<MTLComputeCommandEncoder> encod
 
 void MetalExposure::Implementation::bindPlan(id<MTLComputeCommandEncoder> encoder) const {
     const SamplePlan plan = samplePlan();
-    bindPicture(encoder);
     [encoder setBytes:&plan length:sizeof plan atIndex:kSamplePlanBuffer];
+    [encoder setBuffer:memory->pixels offset:0 atIndex:kPixelsBuffer];
+    [encoder setBuffer:memory->counts offset:0 atIndex:kCountsBuffer];
+    [encoder setTexture:memory->light atIndex:kLightTexture];
     [encoder setBuffer:memory->blocksWanted offset:0 atIndex:kBlocksWantedBuffer];
     [encoder setBuffer:memory->blocksInRow offset:0 atIndex:kBlocksInRowBuffer];
     [encoder setBuffer:memory->areas offset:0 atIndex:kAreasBuffer];
@@ -360,7 +359,7 @@ double MetalExposure::Implementation::pixelsInUncleanTiles() const {
 bool MetalExposure::Implementation::updateUncleanTiles() {
     const auto measuring = [&](id<MTLComputeCommandEncoder> encoder) {
         const NSUInteger kMostSimdGroups = 32;
-        bindPicture(encoder);
+        bindSampleSums(encoder, shotOf(0, 0));
         [encoder setBuffer:memory->tiles offset:0 atIndex:kTilesBuffer];
         [encoder setBuffer:memory->tileNoise offset:0 atIndex:kTileNoiseBuffer];
         [encoder setThreadgroupMemoryLength:kMostSimdGroups * sizeof(float2) atIndex:0];
@@ -486,7 +485,8 @@ bool MetalExposure::Implementation::updateLight(double& ms) {
 std::vector<Chip::Work> MetalExposure::Implementation::lightFromSamples() const {
     if (settings.raw) {
         return {[this](id<MTLComputeCommandEncoder> encoder) {
-            bindPicture(encoder);
+            bindSampleSums(encoder, shotOf(0, 0));
+            [encoder setTexture:memory->light atIndex:kLightTexture];
             dispatchPerPixel(encoder, programs().averageLight);
         }};
     }
@@ -513,7 +513,7 @@ void MetalExposure::Implementation::addSmoothing(FilterRound round, std::vector<
 
 Chip::Work MetalExposure::Implementation::splittingLight() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
-        bindPicture(encoder);
+        bindSampleSums(encoder, shotOf(0, 0));
         [encoder setTexture:memory->matte[kUnfiltered] atIndex:kMatteOutTexture];
         [encoder setTexture:memory->rest[kUnfiltered] atIndex:kRestOutTexture];
         [encoder setTexture:memory->shape atIndex:kShapeTexture];
@@ -531,7 +531,7 @@ Chip::Work MetalExposure::Implementation::smoothing(FilterRound round, int spaci
         step.spacing = spacing;
         step.allowedNoiseMultiples = isFirst ? 3.0f : 4.0f;
         step.shiftsNeighboursRandomly = !isFirst && spacing > 1;
-        bindPicture(encoder);
+        [encoder setBytes:&view length:sizeof view atIndex:kViewBuffer];
         [encoder setBytes:&step length:sizeof step atIndex:kFilterStepBuffer];
         [encoder setTexture:memory->matte[from] atIndex:kMatteTexture];
         [encoder setTexture:memory->rest[from] atIndex:kRestTexture];
@@ -546,7 +546,8 @@ Chip::Work MetalExposure::Implementation::smoothing(FilterRound round, int spaci
 
 Chip::Work MetalExposure::Implementation::joiningLight() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
-        bindPicture(encoder);
+        bindSampleSums(encoder, shotOf(0, 0));
+        [encoder setTexture:memory->light atIndex:kLightTexture];
         [encoder setTexture:memory->matte[kFilteredTwice] atIndex:kMatteTexture];
         [encoder setTexture:memory->rest[kFilteredTwice] atIndex:kRestTexture];
         dispatchPerPixel(encoder, programs().joinLight);
@@ -559,7 +560,7 @@ Chip::Work MetalExposure::Implementation::developing() const {
         const GlowGrid nearGrid = glowGridOf(view, nearCellPixels);
         const GlowGrid farGrid = glowGridOf(view, nearCellPixels * kNearCellsPerFarCell);
         const MTLSize cellsPerGroup = MTLSizeMake(8, 4, 1);
-        bindPicture(encoder);
+        [encoder setTexture:memory->light atIndex:kLightTexture];
         [encoder setBytes:&nearGrid length:sizeof nearGrid atIndex:kNearGridBuffer];
         [encoder setBuffer:memory->nearGlow offset:0 atIndex:kNearGlowBuffer];
         [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
