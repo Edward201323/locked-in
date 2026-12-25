@@ -23,7 +23,7 @@ struct CameraRoom {
 
 // The way from one pose to another, for each moment on it. It circles round the arm the shorter way, turning evenly from the one
 // direction of sight to the other. From a place the arm can reach it backs out first, and to such a place it goes in last: straight
-// away from the middle, or if some of `arm`, points all over it as it stands now, are in the way there, past them.
+// away from the middle, or if some of `arm`, the outermost points of its parts as it stands now, are in the way there, past them.
 class CameraGlide {
 public:
     static constexpr double kSeconds = 0.5;

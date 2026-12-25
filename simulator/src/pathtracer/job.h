@@ -61,8 +61,11 @@ public:
     // If there is a preview, but the chip gives up on what is better, that is no trouble: the best there is stays, nothing worse is handed
     // out of that moment, and the better picture is tried again.
     // In both cases the first try comes after two seconds, and as long as nothing works each waits twice as long as the one before, at most
-    // thirty seconds. An ask() begins anew with two.
+    // thirty seconds. An ask() begins anew with two. Its previews come at once, but nothing is refined within two seconds of a failure.
     std::string trouble() const;
+    // There is a picture of what was asked for last, but the chip has given up on a better one at least twice in a row. It is tried on and
+    // on all the same; this is for whoever does not want to wait for ever.
+    bool stuck() const;
 
 private:
     using Clock = std::chrono::steady_clock;

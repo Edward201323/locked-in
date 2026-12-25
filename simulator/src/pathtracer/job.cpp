@@ -25,8 +25,8 @@ const std::chrono::milliseconds kStillFor(30);
 // with sharp ones between them would make it flicker. So there are only sharp ones if the wishes come far apart, and only hurried ones if
 // they come close. The last three gaps together say which: under the first limit it is quick, over the second slow, and between them it
 // stays as it was, so that uneven gaps do not turn it over and over. One long gap counts only for so much, or it would take too long until
-// a hand that suddenly goes fast gets its hurried pictures.
-const std::chrono::milliseconds kQuick(150), kSlow(300), kMostOfGap(110);
+// a hand that suddenly goes fast gets its hurried pictures. And two very short ones are enough.
+const std::chrono::milliseconds kQuick(150), kQuickTwo(70), kSlow(300), kMostOfGap(110);
 // After so long without a wish the next one begins another movement. Its first gaps are taken to be such that one more under 40 ms, as
 // from frame to frame, is enough to call it quick.
 const std::chrono::milliseconds kNewMovement(300), kFirstGaps(55);
@@ -99,7 +99,7 @@ long Job::ask(Setup setup, const View& view) {
         if (begins) gaps_.fill(kFirstGaps), slow_ = true;
         else gaps_ = {gaps_[1], gaps_[2], std::min<Clock::duration>(gap, kMostOfGap)};
         const Clock::duration together = gaps_[0] + gaps_[1] + gaps_[2];
-        if (together < kQuick) slow_ = false;
+        if (together < kQuick || gaps_[1] + gaps_[2] < kQuickTwo) slow_ = false;
         if (together > kSlow) slow_ = true;
         lastAsked_ = now;
         if (!newest_.preview) isNew_ = false;  // a fine picture of what is not there any more would look like going back
@@ -138,6 +138,11 @@ bool Job::take(Print& print) {
 std::string Job::trouble() const {
     const std::lock_guard<std::mutex> lock(mutex_);
     return trouble_;
+}
+
+bool Job::stuck() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return trouble_.empty() && failures_ >= 2;
 }
 
 void Job::run() {
@@ -216,7 +221,8 @@ Job::Clock::time_point Job::nextTry() const {
 
 void Job::giveUp(const Wish& wish, const std::string& why) {
     const std::lock_guard<std::mutex> lock(mutex_);
-    gaveUpAt_ = Clock::now(), ++failures_;
+    gaveUpAt_ = Clock::now();
+    if (!moved_) ++failures_;  // else it says nothing about what is wanted now
     if (shown_ == wish.moment) return;  // there is a picture of it, and finish() sees to a better one
     trouble_ = why;
     fresh_ = false;
@@ -273,11 +279,13 @@ void Job::finish(const Wish& wish, const std::shared_ptr<const World>& world) {
     double samples = 0;
     while (true) {
         if (!sharp) sharp = takePreview(wish, world, false);
-        if (sharp && (moved_ || refine(wish, world, samples))) return;
-        // Stopped, or the chip gave up on it. Then what is on screen stays there until this has come further.
-        std::unique_lock<std::mutex> lock(mutex_);
-        while (!moved_ && !wish_ && Clock::now() < nextTry()) news_.wait_until(lock, nextTry());
-        if (moved_ || wish_) return;
+        {
+            // Stopped, or the chip gave up a moment ago, on this or on what was wanted before. Then it is left alone, and what is on screen stays.
+            std::unique_lock<std::mutex> lock(mutex_);
+            while (!moved_ && !wish_ && Clock::now() < nextTry()) news_.wait_until(lock, nextTry());
+            if (moved_ || wish_) return;
+        }
+        if (sharp && refine(wish, world, samples)) return;
     }
 }
 
@@ -287,12 +295,13 @@ bool Job::refine(const Wish& wish, const std::shared_ptr<const World>& world, do
     std::vector<unsigned char> larger;
     // The preview has no grain. The first refined pictures have, though their edges and all that is fine are better, and where light has
     // to find its way deep into the arm they would look like a step back. So the preview stays in them, less and less.
-    const auto mixInPreview = [&] {
-        const unsigned char* preview = preview_->forScreen();
-        if (preview_->width() != wish.view.width || preview_->height() != wish.view.height) {
-            if (larger.empty()) larger = enlarged(preview, preview_->width(), preview_->height(), wish.view.width, wish.view.height);
-            preview = larger.data();
-        }
+    const auto previewInFull = [&] {
+        const unsigned char* const preview = preview_->forScreen();
+        if (preview_->width() == wish.view.width && preview_->height() == wish.view.height) return preview;
+        if (larger.empty()) larger = enlarged(preview, preview_->width(), preview_->height(), wish.view.width, wish.view.height);
+        return static_cast<const unsigned char*>(larger.data());
+    };
+    const auto mixIn = [&](const unsigned char* preview) {
         const double samples = engine.samplesPerPixel() / kAsGood;
         const int part = static_cast<int>(std::lround(256 * samples * samples / (samples * samples + 1)));
         for (size_t i = 0; i < print_.forScreen.size(); ++i) print_.forScreen[i] = static_cast<unsigned char>((print_.forScreen[i] * part + preview[i] * (256 - part) + 128) >> 8);
@@ -301,7 +310,7 @@ bool Job::refine(const Wish& wish, const std::shared_ptr<const World>& world, do
     Clock::time_point shownAt = began;
     while (!moved_) {
         const bool more = engine.expose(16, &moved_);
-        if (moved_) return true;
+        if (moved_ && engine.failure().empty()) return true;
         // Developing takes time as well, so prints come ever less often. One that was begun afresh first has to be as far as it was.
         const Clock::time_point now = Clock::now();
         if (more && (engine.samplesPerPixel() <= shown || now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began))) continue;
@@ -309,9 +318,14 @@ bool Job::refine(const Wish& wish, const std::shared_ptr<const World>& world, do
             giveUp(wish, engine.failure());
             return false;
         }
+        if (moved_) return true;  // each of these steps takes a few milliseconds, and somebody may be waiting for the next preview
         print_.width = wish.view.width, print_.height = wish.view.height;
         print_.samples = engine.samplesPerPixel(), print_.clean = !more;
-        if (more) mixInPreview();
+        if (more) {
+            const unsigned char* const preview = previewInFull();
+            if (moved_) return true;
+            mixIn(preview);
+        }
         shown = print_.samples;
         if (!handOut(wish, false) || !more) return true;
         shownAt = Clock::now();

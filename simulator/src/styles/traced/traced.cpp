@@ -120,7 +120,7 @@ void TracedStyle::getReady(const Frame& frame) {
 void TracedStyle::rest() {
     if (job_) job_->rest();
     rested_ = true, sending_ = false;
-    progress_.state = Progress::State::Waiting, progress_.moment = 0, progress_.width = 0;
+    progress_.state = Progress::State::Waiting, progress_.moment = 0, progress_.width = 0, progress_.stuck = false;
 }
 
 bool same(Vec3 a, Vec3 b) {
@@ -225,6 +225,7 @@ bool TracedStyle::ready(const Frame& frame) {
                       : clean_ ? State::Done : State::Refining;
     progress_.moment = fits ? moments_.front().number : 0;
     progress_.width = fits ? shown_.width : 0;
+    progress_.stuck = progress_.state == State::Refining && !sending_ && job_->stuck();
     return fits;
 }
 
