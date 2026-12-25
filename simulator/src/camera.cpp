@@ -7,7 +7,6 @@ namespace {
 
 const double kPi = 3.14159265358979323846;
 const double kNearlyAbove = 80 * kPi / 180;
-const double kEitherWay = 150 * kPi / 180;
 const double kStep = 0.05;  // metres
 
 double mix(double a, double b, double part) {
@@ -51,8 +50,6 @@ CameraGlide::CameraGlide(const CameraPose& from, const CameraPose& to, const Cam
     straight_ = length(to.eye - from.eye) < kStep;
     turn_ = shorterWay(to.heading - from.heading);
     around_ = shorterWay(stop_.azimuth - start_.azimuth);
-    // To the other side both ways are about as long. Then it is the one on which the arm stays in sight.
-    if (std::fabs(around_) > kEitherWay && std::fabs(turn_) > kPi / 2 && around_ * turn_ < 0) around_ -= std::copysign(2 * kPi, around_);
 
     const double clear = room.clear;
     farthest_ = std::max(start_.distance, stop_.distance);
