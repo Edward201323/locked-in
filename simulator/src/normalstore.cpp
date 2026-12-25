@@ -113,7 +113,7 @@ bool NormalStore::write(const std::string& path, const std::map<std::string, Mes
     std::memcpy(&all[0], &header, sizeof header);
     all += body;
     // A simulator that is starting meanwhile sees the old file or the new one, whole.
-    const std::string unfinished = path + ".new";
+    const std::string unfinished = path + "." + std::to_string(getpid()) + ".new";
     std::ofstream file(unfinished, std::ios::binary);
     file.write(all.data(), static_cast<std::streamsize>(all.size()));
     file.close();

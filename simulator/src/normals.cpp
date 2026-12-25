@@ -107,6 +107,7 @@ public:
         pairTriangles();
         findFaces();
         unfold();
+        unfold();  // for those folded against each other
         findCylinders();
         dropSlices();
         findFlats();
@@ -295,10 +296,10 @@ void Surfaces::findFaces() {
 }
 
 // CAD programs leave slivers behind, folded out of the surface by a few hundredths of a millimetre. They face somewhere else
-// by up to 35 degrees and would show as sharp marks. What tells them is that the faces around them agree with each other.
+// by up to 50 degrees and would show as sharp marks. What tells them is that the faces around them agree with each other.
 // Such a sliver is taken to face the way those do.
 void Surfaces::unfold() {
-    const float kFold = apart(6 * kDegree), kFarthest = apart(35 * kDegree);
+    const float kFold = apart(6 * kDegree), kFarthest = apart(50 * kDegree);
     std::vector<std::pair<uint32_t, V3>> folded;
     for (uint32_t f = 0; f < faceCount(); ++f) {
         const Face& face = faces_[f];
@@ -571,13 +572,14 @@ void Surfaces::findFlats() {
     for (uint32_t f = 0; f < faceCount(); ++f) {
         Face& face = faces_[f];
         if (face.cylinder != kNone || face.width < 50 * near_) continue;
-        float border = 0, alike = 0, fine = 0;
+        float border = 0, alike = 0, fine = 0, gently = 0;
         turns.clear();
         eachBorder(f, [&](uint32_t c, uint32_t other) {
             const float long_ = length(place(next(c)) - place(c)), turn = apart(face.facing, faces_[other].facing);
             border += long_;
             if (turn > limit_) return;
             const bool wide = faces_[other].width > face.width / 3;
+            gently += turn < gentle_ ? long_ : 0;
             if (wide) alike += long_;
             if (wide && turn < kFine) fine += long_;
             turns.push_back({cross(face.facing, faces_[other].facing), wide && faces_[other].width < face.width * 3});
@@ -592,6 +594,8 @@ void Surfaces::findFlats() {
             }
             return false;
         };
+        // A small triangle by itself with no edge around it at all is a piece of a curve too, whatever its neighbours are.
+        if (faces_[f + 1].firstTriangle - face.firstTriangle == 1 && face.width < 200 * near_ && gently > 0.95f * border) continue;
         face.flat = alike < 0.4f * border || (fine < 0.1f * border && !curved());
     }
     // Two that meet at a degree or so are pieces of something slightly curved, and only the larger one can pass for flat.
