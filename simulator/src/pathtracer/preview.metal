@@ -226,8 +226,8 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
     bool pathEnded = true;
     uint finished = 0;
     while (finished < preview.samples) {
-        const uint sample = preview.firstSample + finished;
         if (pathEnded) {
+            const uint sample = preview.firstSample + finished;
             path = startPath(ray, zOrderBlueNoiseRandomFor(at.x, at.y, sample, preview.seed,
                                                            kLog2OfOpenEndedSequenceLength));
         }
