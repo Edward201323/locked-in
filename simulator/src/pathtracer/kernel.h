@@ -117,7 +117,6 @@ struct Look {
 // One corner of a shape's triangles, in the shape's own frame.
 struct Corner {
     float3 position, normal;
-    float2 tag;  // on a screw's head: where, from -1 to 1
 };
 
 // Where a shape stands. The rows of the matrices; the fourth number of each is the shift.
@@ -625,8 +624,9 @@ inline float3 linoleum(GIVEN const Room& room, float2 at, LOCAL float& shiny) {
     const float chance = noise2(cell);
     if (chance > 0.62f) {
         const float2 speck = vec2(0.15f + 0.7f * noise2(cell + 17.0f), 0.15f + 0.7f * noise2(cell + 31.0f));
-        const float size = mix(0.00012f, 0.00030f, fract(chance * 37.0f)), away = length(inCell - speck) * 0.012f;
-        matte += 0.30f * (1.0f - smoothstep(0.6f * size, 1.2f * size, away));
+        // Larger and fainter than Studio's: bright ones a pixel wide pass for noise.
+        const float size = mix(0.00035f, 0.00080f, fract(chance * 37.0f)), away = length(inCell - speck) * 0.012f;
+        matte += 0.035f * (1.0f - smoothstep(0.5f * size, 1.2f * size, away));
     }
     if (room.grid) {
         const float2 lines = abs(fract(at / 0.1f - 0.5f) - 0.5f) * 0.1f;
@@ -650,14 +650,13 @@ inline float3 plywood(GIVEN const Room& room, float3 position, float3 normal) {
     return abs(away) < 0.075f ? own * 0.55f : own;
 }
 
-// What a ray found on a shape, as a Tracer hands it over. `local` is in the shape's own frame. The normal light goes by is made
-// in foundOn() and nowhere else, so that is the place to round an edge; surfaceOf() only adds the pattern of the material.
+// What a ray found on a shape, as a Tracer hands it over. `local` is in the shape's own frame. surfaceOf() adds the pattern of the
+// material to the normal light goes by, and rounds the edges that the model has sharp.
 struct Found {
     float away;
     int thing;  // which of the things in the scene
     float3 position, rounded, facet, normal;  // facet and normal point out of the shape; for rounded see roundedPoint()
     float3 local, localFacet;
-    float2 tag;
 };
 
 // Where rays should leave a flat triangle that stands for a piece of a round surface: on the round surface, or its neighbours
@@ -676,13 +675,24 @@ inline void foundOn(SHARED const Corner& a, SHARED const Corner& b, SHARED const
                     LOCAL Found& found) {
     const float w = 1.0f - u - v;
     found.local = a.position * w + b.position * u + c.position * v;
-    found.tag = a.tag * w + b.tag * u + c.tag * v;
     const float3 normal = a.normal * w + b.normal * u + c.normal * v, across = cross(b.position - a.position, c.position - a.position);
     found.localFacet = normalize(dot(across, normal) < 0.0f ? -across : across);
     found.position = moved(placement.toWorld, found.local);
     found.rounded = moved(placement.toWorld, roundedPoint(found.local, a.position, b.position, c.position, a.normal, b.normal, c.normal, u, v));
     found.facet = normalTurned(placement.toLocal, found.localFacet);
     found.normal = dot(normal, normal) > 0.0f ? normalTurned(placement.toLocal, normal) : found.facet;
+}
+
+// The four long edges of a servo's case, at the ends of its slanted corners, are round on the real one, with a radius of 2 mm, and sharp in
+// the model. The normal of the round edge at `p`, in millimetres; 0 where there is none.
+inline float3 servoNormal(float3 p, float3 facet) {
+    const float2 at = vec2(p.x, abs(p.y));  // both sides are the same
+    const float2 first = at - vec2(18.87f, 10.40f), second = at - vec2(20.70f, 8.57f);  // from the middles of the two circles
+    const bool onFirst = first.x > 0.0f && first.y > first.x, onSecond = second.y > 0.0f && second.x > second.y;
+    if (abs(facet.z) > 0.5f || !(onFirst || onSecond)) return vec3(0.0f);
+    const float2 out = onFirst ? first : second;
+    if (abs(length(out) - 2.0f) > 0.3f) return vec3(0.0f);
+    return vec3(out.x, p.y < 0.0f ? -out.y : out.y, 0.0f) / length(out);
 }
 
 inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& placement, GIVEN const Room& room, float3 toEye) {
@@ -710,26 +720,23 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
         s.matte *= 1.0f + 0.008f * shade;
         s.roughness = clamp(s.roughness + (flatTop ? -0.08f : 0.06f * shade), 0.3f, 0.7f);
     } else if (look.kind == kServo) {
-        // The servo's model is one piece, but its horns, their middle screws and the pins of its plugs are metal. The rest is
-        // a black case in three pieces with a groove between them, and on top a dark label with a red edge.
+        // The servo's model is one piece, but its discs, their middle screws and the pins of its plugs are metal. The rest is a
+        // black case in three pieces with a fine groove between them, and on top a glossy label. The sizes are from the maker's
+        // drawing (Feetech ST-3215-C044), in millimetres.
         const float3 p = found.local * 1000.0f;
-        const bool horn = length(p.xy - vec2(12.4f, 0.0f)) < 10.15f && abs(p.z) > 15.95f, pin = abs(p.x + 1.6f) < 1.1f && p.z < -15.95f;
+        const bool disc = length(p.xy - vec2(12.4f, 0.0f)) < 10.15f && (p.z > 16.15f || p.z < -15.55f), pin = abs(p.x + 1.6f) < 1.1f && p.z < -15.95f;
         s.mirror = vec3(0.028f);
-        if (horn || pin) {
-            s.matte = vec3(0.0f), s.mirror = vec3(0.62f, 0.61f, 0.59f), s.roughness = 0.34f;
+        if (disc || pin) {
+            s.matte = vec3(0.0f), s.mirror = vec3(0.80f), s.roughness = abs(found.localFacet.z) > 0.5f ? 0.35f : 0.20f;
         } else {
-            const float groove = min(abs(p.z - 10.6f), abs(p.z + 10.2f));
-            if (abs(p.z) < 14.0f) s.matte *= 1.0f - 0.85f * (1.0f - smoothstep(0.12f, 0.22f, groove));
-            const float inside = min(11.2f - abs(p.x + 9.6f), 6.2f - abs(p.y));
-            if (p.z > 16.9f && inside > 0.0f) {
-                s.roughness = 0.30f;
-                if (inside < 0.7f) s.matte = vec3(0.42f, 0.018f, 0.016f);
-            }
+            const float groove = min(abs(p.z - 8.4f), abs(p.z + 4.4f));
+            s.matte *= 1.0f - 0.2f * (1.0f - smoothstep(0.07f, 0.13f, groove));
+            if (p.z > 16.9f && abs(p.x + 9.9f) < 7.95f && abs(p.y) < 5.5f) s.roughness = 0.30f;
+            const float3 round = servoNormal(p, found.localFacet);
+            if (dot(round, round) > 0.5f) s.normal = normalTurned(placement.toLocal, behind ? -round : round);
         }
     } else if (look.kind == kScrew) {
-        const float2 arms = abs(found.tag);
-        const bool slot = max(min(arms.x, arms.y) - 0.15f, max(arms.x, arms.y) - 0.62f) < 0.0f;
-        s.matte = vec3(0.0f), s.mirror = vec3(0.90f, 0.88f, 0.85f) * (slot ? 0.1f : 1.0f), s.roughness = 0.42f;
+        s.matte = vec3(0.0f), s.mirror = vec3(0.90f, 0.88f, 0.85f), s.roughness = 0.30f;
     } else if (look.kind == kTable) {
         // Studio says 0.27 for both, but then shows the arm in the linoleum as sharply as this does, and so do photographs.
         const bool onTop = room.tableTop - s.position.z < 0.0021f;

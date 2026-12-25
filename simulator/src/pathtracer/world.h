@@ -12,7 +12,7 @@ namespace pathtracer {
 // A thing's triangles in its own frame, ready to be hit by rays. Made once; any number of things can share it.
 class Shape {
 public:
-    // `vertices` holds `floatsPerVertex` numbers for each corner: position, normal, and from 8 on a tag. Triangles
+    // `vertices` holds `floatsPerVertex` numbers for each corner, the first six of them position and normal. Triangles
     // without an area are left out.
     Shape(const std::vector<float>& vertices, int floatsPerVertex, const std::vector<uint32_t>& indices);
 

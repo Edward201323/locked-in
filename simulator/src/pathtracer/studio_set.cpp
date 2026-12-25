@@ -6,7 +6,7 @@
 #include "../styles/studio/geometry.h"
 #include "../styles/studio/light_rig.h"
 #include "../styles/studio/materials.h"
-#include "../styles/studio/screws.h"
+#include "hardware.h"
 #include "parallel.h"
 
 namespace pathtracer {
@@ -54,7 +54,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     if (!fresh.empty() || newPlinth) {
         inParallel(static_cast<int>(fresh.size()), 0, [&](int i) {
             const Mesh& mesh = meshes[fresh[i]].shape;
-            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(mesh)), shapeOf(studio::makeScrews(mesh)), studio::printDirection(mesh)};
+            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(mesh)), shapeOf(makeScrewHeads(mesh)), studio::printDirection(mesh)};
         });
         for (const DrawItem& item : items) {
             if (item.role == Role::Platform) plinth_ = shapeOf(studio::makePlinth(meshes[item.mesh].shape, 0.03));

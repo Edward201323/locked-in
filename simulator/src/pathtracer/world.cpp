@@ -85,7 +85,7 @@ Shape::Shape(const std::vector<float>& vertices, int floatsPerVertex, const std:
     corners_.resize(vertices.size() / floatsPerVertex);
     for (size_t i = 0; i < corners_.size(); ++i) {
         const float* v = &vertices[i * floatsPerVertex];
-        corners_[i] = {vec3(v[0], v[1], v[2]), vec3(v[3], v[4], v[5]), floatsPerVertex >= 8 ? vec2(v[6], v[7]) : vec2(0, 0)};
+        corners_[i] = {vec3(v[0], v[1], v[2]), vec3(v[3], v[4], v[5])};
     }
     std::vector<Box> boxes;
     for (size_t i = 0; i + 2 < indices.size(); i += 3) {
