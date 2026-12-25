@@ -4,206 +4,18 @@
 // A test of something random says "wrong" only if chance would say so less than once in a million tests (kSure standard
 // errors), and first makes sure that its own noise is small enough to see the error it looks for.
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
-#include <functional>
-#include <limits>
-#include <map>
-#include <memory>
-#include <string>
-#include <thread>
-#include <vector>
-
-#include "math3d.h"
-#include "pathtracer/exposure.h"
-#include "pathtracer/job.h"
-#include "pathtracer/parallel.h"
-#include "pathtracer/studio_set.h"
-#include "pathtracer/world.h"
-#include "shapes.h"
-#include "stl.h"
+#include "engine_tests.h"
+#include "pathtracer_testing.h"
 
 namespace {
 
-using namespace pathtracer;
-
-const double kTurn = 6.283185307179586;
-const double kSure = 5.5;
-
-int g_checks = 0, g_failures = 0, g_testChecks = 0, g_testFailures = 0, g_tests = 0, g_testsFailed = 0;
-std::string g_test, g_only;
-
-double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-
-void check(bool ok, const char* what, int line, const std::string& detail = "") {
-    ++g_checks, ++g_testChecks;
-    if (ok) return;
-    ++g_failures, ++g_testFailures;
-    if (g_testFailures <= 4) std::printf("FAIL    %s: line %d: %s%s%s\n", g_test.c_str(), line, what, detail.empty() ? "" : " | ", detail.c_str());
-}
-
-void test(const std::string& name, const std::function<void()>& body) {
-    if (!g_only.empty() && name.find(g_only) == std::string::npos) return;
-    g_test = name, g_testChecks = g_testFailures = 0;
-    const double started = seconds();
-    body();
-    std::printf("%s  %s (%d checks, %.1f s)\n", g_testFailures ? "FAIL" : "ok  ", name.c_str(), g_testChecks, seconds() - started);
-    std::fflush(stdout);
-    ++g_tests, g_testsFailed += g_testFailures > 0;
-}
-
-std::string number(double value) {
-    char text[40];
-    std::snprintf(text, sizeof text, "%.6g", value);
-    return text;
-}
-
-void checkNear(double got, double wanted, double within, const char* what, int line, const std::string& where = "") {
-    check(std::fabs(got - wanted) <= within, what, line, where + "got " + number(got) + ", wanted " + number(wanted) + " within " + number(within));
-}
-
-// The average of numbers that chance made, each from a seed of its own.
-struct Tally {
-    double sum = 0, squares = 0;
-    long long count = 0;
-    void add(double x) { sum += x, squares += x * x, ++count; }
-    void add(const Tally& other) { sum += other.sum, squares += other.squares, count += other.count; }
-    double mean() const { return sum / count; }
-    double error() const { return std::sqrt(std::max(squares / count - mean() * mean(), 0.0) / std::max(count - 1, 1LL)); }
-};
-
-void checkMean(const Tally& tally, double wanted, double within, const char* what, int line, const std::string& where = "") {
-    check(tally.error() * 3 <= within, "enough samples to tell", line, where + "standard error " + number(tally.error()) + " for a tolerance of " + number(within));
-    check(std::fabs(tally.mean() - wanted) <= within + kSure * tally.error(), what, line,
-          where + "got " + number(tally.mean()) + " +- " + number(tally.error()) + ", wanted " + number(wanted) + " within " + number(within));
-}
-
-#define CHECK(condition) check((condition), #condition, __LINE__)
-#define CHECK_MSG(condition, detail) check((condition), #condition, __LINE__, (detail))
-#define CHECK_NEAR(got, wanted, within, where) checkNear((got), (wanted), (within), #got " ~ " #wanted, __LINE__, (where))
-#define CHECK_MEAN(tally, wanted, within, where) checkMean((tally), (wanted), (within), #tally " ~ " #wanted, __LINE__, (where))
-
-// Not the path tracer's own random numbers: those are being tested.
-struct Dice {
-    uint64_t state;
-    explicit Dice(uint64_t seed) : state(seed * 2862933555777941757ULL + 3037000493ULL) { next(), next(); }
-    double next() {
-        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
-        uint64_t x = state ^ (state >> 32);
-        x *= 0xd6e8feb86659fd93ULL, x ^= x >> 32;
-        return static_cast<double>(x >> 11) / 9007199254740992.0;
-    }
-    float between(double low, double high) { return static_cast<float>(low + next() * (high - low)); }
-    float3 inBox(float size) { return vec3(between(-size, size), between(-size, size), between(-size, size)); }
-    float3 direction() {
-        const double z = 2 * next() - 1, turn = kTurn * next(), r = std::sqrt(1 - z * z);
-        return vec3(static_cast<float>(r * std::cos(turn)), static_cast<float>(r * std::sin(turn)), static_cast<float>(z));
-    }
-};
-
-// ---- Shapes to throw rays at ------------------------------------------------------------------------------------------
-
-struct Soup {
-    std::vector<float> vertices;
-    std::vector<uint32_t> indices;
-
-    uint32_t corner(float3 p, float3 n) {
-        vertices.insert(vertices.end(), {p.x, p.y, p.z, n.x, n.y, n.z});
-        return static_cast<uint32_t>(vertices.size() / 6 - 1);
-    }
-    void triangle(float3 a, float3 b, float3 c) {
-        const float3 across = simd::cross(b - a, c - a), n = simd::length(across) > 0 ? simd::normalize(across) : vec3(0, 0, 1);
-        const uint32_t first = corner(a, n);
-        corner(b, n), corner(c, n);
-        indices.insert(indices.end(), {first, first + 1, first + 2});
-    }
-    void quad(float3 a, float3 b, float3 c, float3 d) { triangle(a, b, c), triangle(a, c, d); }
-    std::shared_ptr<const Shape> shape() const { return std::make_shared<Shape>(vertices, 6, indices); }
-};
-
-// A ball of `across` x 2 `across` patches. `opening`: the part of its surface missing at the top, `flat`: normals of the
-// triangles instead of the round ones, `inside`: normals to the middle.
-Soup ball(float radius, int across, double opening = 0, bool flat = false, bool inside = false) {
-    Soup soup;
-    const int around = 2 * across;
-    auto at = [&](int i, int j) {
-        const double top = 1 - 2 * opening, z = std::cos(std::acos(top) + (kTurn / 2 - std::acos(top)) * i / across);
-        const double r = std::sqrt(std::max(1 - z * z, 0.0)), turn = kTurn * (j % around) / around;
-        return vec3(static_cast<float>(r * std::cos(turn)), static_cast<float>(r * std::sin(turn)), static_cast<float>(z));
-    };
-    auto add = [&](float3 a, float3 b, float3 c) {
-        if (simd::length(simd::cross(b - a, c - a)) < 1e-9f) return;
-        if (flat) {
-            soup.triangle(a * radius, b * radius, c * radius);
-            if (inside) for (size_t i = soup.vertices.size() - 18; i < soup.vertices.size(); i += 6) for (int k = 3; k < 6; ++k) soup.vertices[i + k] *= -1;
-            return;
-        }
-        const float side = inside ? -1.0f : 1.0f;
-        const uint32_t first = soup.corner(a * radius, a * side);
-        soup.corner(b * radius, b * side), soup.corner(c * radius, c * side);
-        soup.indices.insert(soup.indices.end(), {first, first + 1, first + 2});
-    };
-    for (int i = 0; i < across; ++i) {
-        for (int j = 0; j < around; ++j) {
-            const float3 a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), d = at(i, j + 1);
-            add(a, b, c), add(a, c, d);
-        }
-    }
-    return soup;
-}
-
-Soup randomSoup(int count, uint64_t seed, float reach, float size) {
-    Dice dice(seed);
-    Soup soup;
-    for (int i = 0; i < count; ++i) {
-        const float3 middle = dice.inBox(reach);
-        soup.triangle(middle + dice.inBox(size), middle + dice.inBox(size), middle + dice.inBox(size));
-    }
-    return soup;
-}
-
 // ---- 1. The trees against asking every triangle --------------------------------------------------------------------------
-
-// Rays that are likely to go wrong: at corners, along edges, from the faces of the box, square to the axes.
-Ray trickyRay(const Shape& shape, Dice& dice) {
-    const Box& box = shape.box();
-    const float3 middle = (box.low + box.high) * 0.5f, half = simd::max((box.high - box.low) * 0.5f, vec3(1e-6f));
-    Ray ray;
-    ray.origin = middle + dice.inBox(1.6f) * half;
-    const size_t triangle = static_cast<size_t>(dice.next() * shape.triangleCount());
-    const uint32_t* at = &shape.indices()[3 * std::min(triangle, shape.triangleCount() - 1)];
-    const float3 a = shape.corners()[at[0]].position, b = shape.corners()[at[1]].position, c = shape.corners()[at[2]].position;
-    switch (static_cast<int>(dice.next() * 7)) {
-        case 0: ray.direction = dice.direction(); break;
-        case 1: ray.direction = a - ray.origin; break;                                             // at a corner
-        case 2: ray.direction = a + (b - a) * static_cast<float>(dice.next()) - ray.origin; break;  // at an edge
-        case 3: {                                                                                   // square to two axes
-            ray.direction = vec3(0);
-            ray.direction[static_cast<int>(dice.next() * 3)] = dice.next() < 0.5 ? -1.0f : 1.0f;
-            break;
-        }
-        case 4: {                                                                                   // square, through a corner
-            const int axis = static_cast<int>(dice.next() * 3);
-            ray.origin = a, ray.origin[axis] = box.low[axis] - half[axis];
-            ray.direction = vec3(0), ray.direction[axis] = 1;
-            break;
-        }
-        case 5: ray.origin = a, ray.direction = dice.direction(); break;                            // from a corner
-        default: ray.origin = (a + b + c) / 3.0f, ray.direction = dice.direction(); break;          // from a face
-    }
-    if (simd::length(ray.direction) == 0) ray.direction = vec3(0, 0, 1);
-    return ray;
-}
 
 // `allowed`: how many rays may go wrong, for triangles so thin that the distance to them is mostly rounding.
 void compareWithAll(const Shape& shape, int rays, uint64_t seed, const std::string& where, int allowed = 0) {
     const float size = brightest(simd::max(abs(shape.box().low), abs(shape.box().high)));
     std::atomic<int> wrong{0}, wrongBlocked{0}, hit{0};
-    inParallel(64, 0, [&](int part) {
+    inParallel(64, kThreads, [&](int part) {
         Dice dice(seed * 1000 + part);
         for (int i = 0; i < rays / 64 + 1; ++i) {
             const Ray ray = trickyRay(shape, dice);
@@ -291,7 +103,7 @@ void testTrees(const std::string& meshes) {
     test("rays: a closed ball is closed, also exactly at its corners and edges", [] {
         const auto shape = ball(1, 40).shape();
         std::atomic<int> escaped{0};
-        inParallel(64, 0, [&](int part) {
+        inParallel(64, kThreads, [&](int part) {
             Dice dice(700 + part);
             for (int i = 0; i < 20000; ++i) {
                 const float3 from = dice.inBox(0.5f);
@@ -388,7 +200,7 @@ void testSurfaces() {
                 for (double cosine : {1.0, 0.7, 0.3, 0.1, 0.02}) {
                     const Reflection r = reflectionOf(surfaceLike(stuff.matte, stuff.mirror, roughness), leaning(cosine), gloss);
                     std::vector<Tally> parts(32);
-                    inParallel(32, 0, [&](int part) {
+                    inParallel(32, kThreads, [&](int part) {
                         for (int i = 0; i < 6000; ++i) {
                             Random random = randomFor(static_cast<uint>(i), static_cast<uint>(part), 1, 77);
                             float chance = 0;
@@ -496,7 +308,7 @@ Shot shoot(const World& world, const View& view, int samples, int mostBounces, u
     shot.pixels.resize(static_cast<size_t>(view.width) * view.height);
     const float2* gloss = glossTable().data();
     std::atomic<long long> lost{0};
-    inParallel(view.height, 0, [&](int y) {
+    inParallel(view.height, kThreads, [&](int y) {
         for (int x = 0; x < view.width; ++x) {
             for (int i = 0; i < samples; ++i) {
                 Random random = randomFor(static_cast<uint>(x), static_cast<uint>(y), static_cast<uint>(i), seed);
@@ -509,20 +321,6 @@ Shot shoot(const World& world, const View& view, int samples, int mostBounces, u
     shot.lost = lost;
     return shot;
 }
-
-void evenRoom(World& world, float level) {
-    world.room.domeColor = vec3(1), world.room.domeLevel = level, world.room.domeRise = 0;
-}
-
-// A matte floor at z = 0, flat for a hundred metres around: the paper, without the table.
-void floorOf(World& world, float color) {
-    Room& room = world.room;
-    room.hasPaper = true, room.paperColor = vec3(color), room.tableCentre = room.tableHalf = vec2(0, 0);
-    room.paperHeight = 0, room.tableTop = 0, room.paperFlat = 100, room.paperCurve = 100, room.paperTop = 0, room.wallLamps = 0;
-}
-
-// The camera a little above a point of the floor, looking straight at it through a narrow lens: all pixels see that point.
-View pointView(Vec3 at, Vec3 from) { return viewOf(from, at, 0.0005, 4, 4); }
 
 Tally together(const Shot& shot) {
     Tally all;
@@ -749,26 +547,6 @@ void testLight(const std::string& meshes) {
 // ---- 4. Taking the picture ------------------------------------------------------------------------------------------------
 
 // A softbox that looks at the origin.
-Softbox softboxAt(Vec3 centre, double halfWidth, double halfHeight, Vec3 radiance, double lamp, double spread) {
-    const Vec3 toward = normalize(centre), across = normalize(cross({0, 0, 1}, toward)), up = cross(toward, across);
-    return makeSoftbox(centre, across * halfWidth, up * halfHeight, radiance, lamp, spread);
-}
-
-std::shared_ptr<World> smallStudio() {
-    auto world = std::make_shared<World>();
-    floorOf(*world, 0.385f);
-    evenRoom(*world, 0.25f);
-    Soup things = ball(0.1f, 24);
-    Soup hollow = ball(0.1f, 24, 0.2, true, true);
-    const int solid = world->add(things.shape()), cup = world->add(hollow.shape());
-    world->place(solid, translation({0, 0, 0.1}), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain});
-    world->place(solid, translation({0.22, 0, 0.1}), {vec3(0.62f), vec3(0), 0.34f, 1, kPlain});
-    world->place(cup, translation({-0.22, 0, 0.1}), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain});
-    world->room.boxes[world->room.boxCount++] = softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2);
-    world->finish();
-    return world;
-}
-
 double averageOf(const Picture& picture) {
     double sum = 0;
     for (const float3& light : picture.light) sum += luminance(light);
@@ -791,7 +569,7 @@ void testExposure() {
     const std::shared_ptr<const World> world = smallStudio();
     const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 96, 64);
     test("picture: the seed and nothing else decides the noise", [&] {
-        Settings settings;
+        Settings settings = fewThreads();
         settings.samples = 24, settings.seed = 3;
         const Picture usual = taken(world, view, settings);
         auto same = [&](const Picture& other) { return std::memcmp(usual.light.data(), other.light.data(), usual.light.size() * sizeof(float3)) == 0; };
@@ -805,7 +583,7 @@ void testExposure() {
         CHECK(print.size() == static_cast<size_t>(3 * view.width * view.height) && print == again);
     });
     test("picture: four times the samples, half the noise, and never another brightness", [&] {
-        Settings settings;
+        Settings settings = fewThreads();
         settings.samples = 8192, settings.seed = 900;
         const Picture truth = taken(world, view, settings);
         std::vector<double> errors, counts;
@@ -828,7 +606,7 @@ void testExposure() {
     });
     test("picture: stopping where it looks clean does not darken it", [&] {
         // A tile whose bright paths have not come up yet looks calm and would be left as it is, too dark.
-        Settings settings;
+        Settings settings = fewThreads();
         settings.samples = 4096, settings.seed = 77;
         const Picture truth = taken(world, view, settings);
         settings.samples = 0;
@@ -855,7 +633,7 @@ void testExposure() {
         floorOf(*bright, 0.5f);
         bright->room.boxes[bright->room.boxCount++] = makeSoftbox({0, 0, 1}, {0.5, 0, 0}, {0, 0.3, 0}, {1e4, 1e4, 1e4}, 0, 0.3);
         bright->finish();
-        Settings settings;
+        Settings settings = fewThreads();
         settings.samples = 4096, settings.mostBounces = 1;
         const double light = averageOf(taken(bright, viewOf({0.3, -0.2, 0.5}, {0, 0, 0}, 0.0005, 16, 16), settings)), exact = 1e4 * 0.5 / 3.14159265 * 0.4911567;
         CHECK_MSG(std::fabs(light / exact - 1) < 0.005, "the picture has " + number(light) + ", the exact answer is " + number(exact));
@@ -868,7 +646,7 @@ void testExposure() {
         dim->place(dim->add(ball(1, 200, 0.001, true, true).shape()), Mat4(), {vec3(0.5f), vec3(0), 0.5f, 0, kPlain});
         dim->finish();
         const View inside = viewOf({0, 0, 0}, {0.3, 1, -0.4}, 1.2, 32, 32);
-        Settings settings;
+        Settings settings = fewThreads();
         settings.samples = 2048, settings.seed = 77;
         const double truth = averageOf(taken(dim, inside, settings));
         settings.samples = 0;
@@ -883,7 +661,7 @@ void testExposure() {
         CHECK_MSG(std::fabs(light.mean() / truth - 1) < 0.10, "stopping by itself gives " + number(light.mean()) + ", a fixed number of samples " + number(truth) + ", after " + number(spent) + " samples");
     });
     test("picture: told to stop, it stops at once and keeps what it has", [&] {
-        Settings settings;
+        Settings settings = fewThreads();
         settings.samples = 1 << 20;
         Exposure exposure(world, viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 1280, 800), settings);
         exposure.expose(1);
@@ -901,24 +679,27 @@ void testExposure() {
         CHECK(!exposure.done());
         for (const float3& light : exposure.picture().light) CHECK(isfinite(light.x) && light.x >= 0);
     });
-    test("picture: one that was stopped is not handed out afterwards", [&] {
+    test("picture: one that was stopped is not handed out afterwards", [] {
         // A picture that is being developed when it is stopped gets finished all the same. By then the window asks for another view.
+        // An empty room is traced in no time, so that a stop just after the preview most often meets the first real picture being developed.
+        const auto empty = std::make_shared<World>();
+        evenRoom(*empty, 0.5f);
+        empty->finish();
+        Settings settings = fewThreads();
+        settings.samples = 1 << 20;
         Dice dice(61);
         int late = 0, seen = 0;
-        for (int i = 0; i < 30; ++i) {
+        for (int i = 0; i < 80; ++i) {  // half of them on the graphics chip, if there is one
             Job job;
             Job::Print print;
-            job.start([&] { return world; }, viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 1280, 800), Settings(), 0);
-            const double until = seconds() + 0.02 + 0.4 * dice.next();
-            while (seconds() < until) {
-                seen += job.take(print, 0);
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
+            job.start([&] { return empty; }, viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 1280, 800), settings, i % 2, 0);
+            seen += job.take(print, 5);
+            std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int>(30000 * dice.next())));
             job.stop();
             late += job.take(print, 0);
         }
-        CHECK_MSG(late == 0, number(late) + " of 30 stopped pictures were handed out afterwards");
-        CHECK_MSG(seen > 0, "no picture came at all");
+        CHECK_MSG(late == 0, number(late) + " of 80 stopped pictures were handed out afterwards");
+        CHECK_MSG(seen == 80, "a picture came in only " + number(seen) + " of 80 rounds");
     });
     test("picture: things are where Studio's camera shows them", [&] {
         // main.cpp's toView(), which the mouse goes by, says where on the screen a point is.
@@ -946,7 +727,7 @@ void testExposure() {
     });
     test("picture: looking straight down, and from inside a thing, every number is a number", [&] {
         for (const auto& [eye, target] : std::vector<std::pair<Vec3, Vec3>>{{{0, 0, 0.8}, {0, 0, 0}}, {{0, 0, 0.1}, {0.3, 0, 0.1}}, {{0, 0, -0.5}, {0, 0, 0}}}) {
-            Settings settings;
+            Settings settings = fewThreads();
             settings.samples = 8;
             Exposure exposure(world, viewOf(eye, target, 0.6, 48, 32), settings);
             while (exposure.expose(8)) {}
@@ -958,18 +739,23 @@ void testExposure() {
 }
 
 int main(int argc, char** argv) {
-    // simulator_tests-like use: pathtracer_tests [words that a test's name must contain]
-    if (argc > 1) g_only = argv[1];
+    // pathtracer_tests [words that a test's name must contain]
+    // pathtracer_tests --broken: engines with known mistakes, to see that the tests of the engines notice them
+    const bool broken = argc > 1 && std::strcmp(argv[1], "--broken") == 0;
+    if (argc > 1 + broken) g_only = argv[1 + broken];
 #ifdef TEST_MESHES
     const std::string meshes = TEST_MESHES;
 #else
     const std::string meshes;
 #endif
     const double started = seconds();
-    testTrees(meshes);
-    testSurfaces();
-    testLight(meshes);
-    testExposure();
+    if (!broken) {
+        testTrees(meshes);
+        testSurfaces();
+        testLight(meshes);
+        testExposure();
+    }
+    testEngines(meshes, broken);
     std::printf("\n%d tests, %d checks, %d failed, in %.1f s.\n", g_tests, g_checks, g_failures, seconds() - started);
     if (!g_tests) {
         std::printf("No test has that in its name.\n");

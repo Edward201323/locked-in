@@ -124,10 +124,11 @@ target_compile_definitions(simulator_tests PRIVATE
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
 )
 
-# The path tracer held against exact answers.
+# The path tracer held against exact answers, on the processor and on the graphics chip.
 #   cmake --build simulator/build --target pathtracer_tests && simulator/build/pathtracer_tests [words of a test's name]
 add_executable(pathtracer_tests
   tests/pathtracer_tests.cpp
+  tests/engine_tests.cpp
   src/normals.cpp
   src/shapes.cpp
   src/stl.cpp

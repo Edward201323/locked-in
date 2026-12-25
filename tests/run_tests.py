@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build the simulator and run every test in the project. No arm needed; takes about three minutes.
+"""Build the simulator and run every test in the project. No arm needed; takes about six minutes.
 
     python tests/run_tests.py              # everything
-    python tests/run_tests.py --no-menu    # skip the part that runs the simulator itself (about two minutes)
+    python tests/run_tests.py --no-menu    # skip the parts that run the simulator itself (about four minutes)
 
 Nothing here touches the real arm, the serial port or the project's own
 recordings. The motors' scripts are run against simulated servos.
@@ -13,7 +13,8 @@ What runs, in order:
     unit tests            simulator/build/simulator_tests: the loaders, the mathematics, forward and inverse
                           kinematics, the arm against itself, the socket, the PNG writer, the shapes and the
                           child process
-    path tracer           simulator/build/pathtracer_tests: rays, materials, light and pictures against exact answers
+    path tracer           simulator/build/pathtracer_tests: rays, materials, light and pictures against exact answers, on the
+                          processor and on the graphics chip
     forward kinematics    simulator/check_fk.py: against the same chain worked out in NumPy and SciPy
     inverse kinematics    simulator --check-ik: random targets, followed and jumped to
     stream_angles         streamer/test_stream_angles.py: the sample format, replay, listen, the recorder's file
@@ -24,6 +25,7 @@ What runs, in order:
     drive the arm         streamer/test_drive_arm.py: seventeen cases on simulated servos
     demonstration         streamer/test_demo.py: the recording that comes with the project
     menu                  simulator/test_menu.py: every feature of the menu, in the real simulator
+    compare button        simulator/test_compare.py: what a hurried hand can do to it while it traces
 """
 
 import pathlib
@@ -52,9 +54,10 @@ def main() -> int:
         ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
         ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
         ("menu", [[PYTHON, str(SIM / "test_menu.py")]]),
+        ("compare button", [[PYTHON, str(SIM / "test_compare.py")]]),
     ]
     if "--no-menu" in sys.argv:
-        suites = [suite for suite in suites if suite[0] != "menu"]
+        suites = [suite for suite in suites if suite[0] not in ("menu", "compare button")]
 
     failed = []
     began = time.perf_counter()
