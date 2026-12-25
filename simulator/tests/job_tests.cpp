@@ -1,5 +1,7 @@
 // The window's traced pictures: what Job hands out, of which moment, and what it must not hand out any more.
 
+#include <mach/mach.h>
+
 #include "job_tests.h"
 #include "pathtracer_testing.h"
 #include "pathtracer/metal_exposure.h"
@@ -28,8 +30,7 @@ View onTheWay(double turn, int width = 1280, int height = 800) {
 bool fits(const Job::Print& print, const View& view) {
     const size_t pixels = static_cast<size_t>(print.width) * print.height;
     const bool full = print.width == view.width && print.height == view.height;
-    return pixels > 0 && print.width <= view.width && print.height <= view.height && print.forScreen.size() == pixels * 4 &&
-           print.pixels.size() == (print.preview ? 0 : pixels * 3) && (full || print.preview);
+    return pixels > 0 && print.width <= view.width && print.height <= view.height && print.forScreen.size() == pixels * 4 && (full || print.preview);
 }
 
 const auto kAny = [](const Job::Print&) { return true; };
@@ -94,6 +95,40 @@ void testMoving() {
     });
 }
 
+void testSlowly() {
+    test("job: while things move slowly the pictures do not change in size all the time", [] {
+        const auto world = smallStudio();
+        Settings settings = fewThreads();
+        settings.samples = 1 << 20;
+        Job job(settings);
+        Job::Print print;
+        const auto setup = [&] { return world; };
+        const auto at = [](int i) { return onTheWay(0.001 * i, 2880, 1800); };
+        long last = job.ask(setup, at(0));
+        CHECK(wait(job, print, kRefined));
+        // Farther apart than a sharp picture takes, and closer. The first two may still be as it was before.
+        for (const double apart : {0.16, 0.06}) {
+            int before = 0, drops = 0, seen = 0;
+            double due = seconds();
+            for (int i = 1; i <= 14; ++i) {
+                last = job.ask(setup, at(i));
+                bool some = false;
+                for (due += apart; seconds() < due; pause(0.0005)) {
+                    if (!job.take(print)) continue;
+                    some = true;
+                    // By one size it may change now and then, as the preview finds out how much it can do.
+                    if (i > 2) drops += print.width < 0.75 * before, before = print.width;
+                }
+                seen += some && i > 2;
+            }
+            CHECK_MSG(seen >= 10, "with " + number(apart) + " s between them only " + number(seen) + " of 12 were shown");
+            CHECK_MSG(drops <= 1, "with " + number(apart) + " s between them " + number(drops) + " were much smaller than the one before");
+        }
+        CHECK(wait(job, print, kRefined));
+        CHECK(print.moment == last);
+    });
+}
+
 void testStopped() {
     test("job: a preview that is stopped before it has begun is no trouble", [] {
         const auto world = smallStudio();
@@ -126,14 +161,14 @@ void testLast() {
         const long moment = job.ask(setup, view);
         CHECK(wait(job, print, [](const Job::Print& one) { return one.clean; }, 20));
         CHECK(print.moment == moment && !print.preview);
-        CHECK(!wanted.empty() && print.pixels == wanted);
+        CHECK(!wanted.empty());
         CHECK_NEAR(print.samples, alone.samplesPerPixel(), 1e-9, "samples: ");
         size_t others = print.forScreen.size() != wanted.size() / 3 * 4;
         for (size_t i = 0; !others && i < wanted.size() / 3; ++i) {
             const unsigned char *screen = &print.forScreen[i * 4], *pixel = &wanted[i * 3];
             others += screen[0] != pixel[2] || screen[1] != pixel[1] || screen[2] != pixel[0] || screen[3] != 255;
         }
-        CHECK_MSG(others == 0, "the colours for the screen are other ones");
+        CHECK_MSG(others == 0, "it is another picture");
         const int before = setups;
         int more = 0;
         for (int look = 0; look < 300; ++look, pause(0.001)) more += job.take(print);
@@ -155,6 +190,42 @@ void testOnTheWay() {
         CHECK_MSG(looks > steps + 5, "it came back " + number(looks) + " times, and " + number(steps) + " without being asked to");
         CHECK_NEAR(parts.samplesPerPixel(), whole.samplesPerPixel(), 1e-9, "samples: ");
         CHECK(parts.print() == whole.print());
+    });
+}
+
+// What the program holds of the computer's memory, which is the graphics chip's as well, in GB.
+double held() {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    CHECK(task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS);
+    return info.phys_footprint / 1e9;
+}
+
+void testRest() {
+    test("job: after ten seconds of rest the memory is given back, and then all goes on as before", [] {
+        const auto world = smallStudio();
+        const auto setup = [&] { return world; };
+        const View view = standard(2880, 1800);
+        Settings settings = fewThreads();
+        settings.samples = 1 << 20;
+        Job job(settings);
+        Job::Print print;
+        job.ask(setup, view);
+        CHECK(wait(job, print, kRefined));
+        const double rested = seconds();
+        const auto after = [&](double seconds_) {
+            for (; seconds() < rested + seconds_; pause(0.01)) job.rest();  // as a window does that is put away
+            return held();
+        };
+        const double full = after(3), soon = after(9), later = after(11);  // by the third second the chip has tidied up after itself
+        const std::string is = number(full) + " GB, " + number(soon) + " after nine seconds and " + number(later) + " after eleven";
+        CHECK_MSG(soon > full - 0.1, "it was given back too soon: " + is);
+        CHECK_MSG(later < full - 0.9, "too much is held: " + is);
+        const double before = seconds();
+        const long moment = job.ask(setup, view);
+        CHECK_MSG(seconds() - before < 0.1, "a call took " + number((seconds() - before) * 1000) + " ms");
+        CHECK(wait(job, print, kRefined));
+        CHECK(print.moment == moment && fits(print, view) && job.trouble().empty());
     });
 }
 
@@ -199,6 +270,17 @@ void testTrouble() {
         while (job.take(print)) {}
         while (seconds() < gaveUp + 2.5) pause(0.01);
         CHECK(!job.take(print) && !job.trouble().empty());
+        unsetenv("SO101_FAIL_METAL");
+        CHECK(wait(job, print, kRefined));
+        CHECK(print.moment == moment && job.trouble().empty());
+    });
+    test("job: shapes that the chip did not take in are given to it again", [&] {
+        Job job(settings);
+        Job::Print print;
+        const auto fresh = smallStudio();  // no other test has given it these
+        setenv("SO101_FAIL_METAL", "0+", 1);
+        const long moment = job.ask([&] { return fresh; }, standard());
+        breakDown(job);
         unsetenv("SO101_FAIL_METAL");
         CHECK(wait(job, print, kRefined));
         CHECK(print.moment == moment && job.trouble().empty());
@@ -275,9 +357,11 @@ void testJob() {
         return;
     }
     testMoving();
+    testSlowly();
     testStopped();
     testLast();
     testOnTheWay();
     testUnwanted();
+    testRest();
     testTrouble();
 }

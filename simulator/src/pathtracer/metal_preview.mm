@@ -125,6 +125,14 @@ MetalPreview::MetalPreview() : insides_(new Insides) {
 }
 MetalPreview::~MetalPreview() = default;
 
+void MetalPreview::letGo() {
+    Insides& in = *insides_;
+    @autoreleasepool {
+        in.sheet.reset(), in.worldBefore.reset(), in.placementsBefore = nil;
+        in.width = in.height = 0;
+    }
+}
+
 const std::string& MetalPreview::failure() const { return insides_->failure; }
 int MetalPreview::width() const { return insides_->width; }
 int MetalPreview::height() const { return insides_->height; }
@@ -167,6 +175,10 @@ bool MetalPreview::Insides::attempt(const std::shared_ptr<const World>& world, c
     memory.within = turns[pictures % 4], memory.size = simd::make_uint2(width, height);
     const View from = goesOn ? viewBefore : view;
     const Chip::Things things = chip.arrange(*world);
+    if (!things.structure) {
+        lost = true;
+        return false;
+    }
     Quick quick{width, height, before.size, memory.within, before.within, 0, pictures++ * kSamples, kSamples, settings.seed, settings.mostBounces, goesOn, static_cast<float>(kMostBefore)};
 
     const auto bind = [&](id<MTLComputeCommandEncoder> encoder) {

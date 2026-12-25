@@ -21,7 +21,12 @@ const std::chrono::microseconds kPace(16500);
 // slowly, so after a little longer than that it is worth beginning; if it moves again after all, that is stopped.
 const double kStopped = 45;
 const std::chrono::milliseconds kStillFor(30);
+// But a thing that moves slowly gives a new picture only every now and then, as it has to have moved by a little for that. Hurried
+// pictures with sharp ones between them would make it flicker. So if the wishes come this far apart, each gets a sharp picture only, and
+// if they come closer, a hurried one only. Between the two limits it stays as it was. A sharp one is there 60 to 75 ms after its wish.
+const std::chrono::milliseconds kQuick(85), kSlow(120);
 const std::chrono::seconds kTryAgainAfter(2);
+const std::chrono::seconds kLetGoAfter(10);  // of rest: whoever only had a quick look at something else finds all as it was
 const double kNewsAfter = 1000;  // milliseconds without a better picture, at most, about
 // With so many samples in each pixel a refined picture is about as far from the finished one as the preview is.
 const double kAsGood = 8;
@@ -83,11 +88,13 @@ long Job::ask(Setup setup, const View& view) {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         moment = ++moments_;
-        lastAsked_ = now;
+        restsSince_.reset();
+        gap_ = now - lastAsked_, lastAsked_ = now;
+        slow_ = gap_ > (slow_ ? kQuick : kSlow);
         if (!newest_.preview) isNew_ = false;  // a fine picture of what is not there any more would look like going back
         if (forGood_) return moment;
         moved_ = true;
-        if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true, isNew_ = false;
+        if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true, isNew_ = fresh_ = false;
         askedWidth_ = view.width, askedHeight_ = view.height;
         wish_ = Wish{std::move(setup), view, moment, now};
     }
@@ -98,9 +105,11 @@ long Job::ask(Setup setup, const View& view) {
 void Job::rest() {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
+        if (restsSince_) return;  // a window that is put away says so again and again
+        restsSince_ = Clock::now();
         wish_.reset();
         moved_ = unwanted_ = true;
-        isNew_ = false;
+        isNew_ = fresh_ = false;
     }
     news_.notify_all();
 }
@@ -133,7 +142,19 @@ void Job::run() {
             continue;
         }
         if (!wish_) {
-            news_.wait(lock);
+            if (!holds_ || !restsSince_) {
+                news_.wait(lock);
+            } else if (Clock::now() < *restsSince_ + kLetGoAfter) {
+                news_.wait_until(lock, *restsSince_ + kLetGoAfter);
+            } else {
+                holds_ = false;
+                newest_ = {};  // rest() has seen to it that nobody gets it
+                lock.unlock();
+                print_ = {};
+                if (preview_) preview_->letGo();
+                MetalExposure::letGo();
+                lock.lock();
+            }
             continue;
         }
         // Not yet, and then what is the newest by that time. A chip that gave up is left alone for longer.
@@ -146,12 +167,15 @@ void Job::run() {
         const Wish wish = std::move(*wish_);
         wish_.reset();
         moved_ = unwanted_ = false;
+        holds_ = true;
         lock.unlock();
         const std::shared_ptr<const World> world = takeWorld(wish);
         const bool good = world && takePreview(wish, world, true);
         lock.lock();
         if (!good) continue;
-        while (!moved_ && Clock::now() < lastAsked_ + kStillFor) news_.wait_until(lock, lastAsked_ + kStillFor);
+        // One and a half times as long as it took to the last wish: until then the next may well come.
+        const Clock::time_point still = lastAsked_ + (slow_ ? kStillFor : std::max<Clock::duration>(kStillFor, gap_ * 3 / 2));
+        while (!moved_ && Clock::now() < still) news_.wait_until(lock, still);
         if (moved_) continue;
         lock.unlock();
         if (takePreview(wish, world, false)) refine(wish, world);
@@ -174,6 +198,7 @@ void Job::giveUp(const Wish& wish, const std::string& why) {
     const std::lock_guard<std::mutex> lock(mutex_);
     trouble_ = why;
     gaveUpAt_ = Clock::now();
+    fresh_ = false;
     if (!moved_) wish_ = wish;  // it is still what the window shows, and nobody will ask for it once more
 }
 
@@ -184,7 +209,16 @@ bool Job::handOut(const Wish& wish, bool preview) {
     if (moved_ && (unwanted_ || !preview)) return false;
     trouble_.clear();
     std::swap(newest_, print_);
-    isNew_ = true;
+    isNew_ = fresh_ = true;
+    return true;
+}
+
+bool Job::movesSlowly() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!slow_ || !fresh_) return false;
+    while (!moved_ && Clock::now() < lastAsked_ + kStillFor) news_.wait_until(lock, lastAsked_ + kStillFor);
+    if (moved_) return false;
+    fresh_ = false;
     return true;
 }
 
@@ -204,9 +238,10 @@ bool Job::takePreview(const Wish& wish, const std::shared_ptr<const World>& worl
         if (!preview_->failure().empty()) giveUp(wish, preview_->failure());
         return false;
     }
+    if (moving && movesSlowly()) return true;
     print_.width = preview_->width(), print_.height = preview_->height();
     const size_t pixels = static_cast<size_t>(print_.width) * print_.height;
-    print_.forScreen.resize(pixels * 4), print_.pixels.clear();
+    print_.forScreen.resize(pixels * 4);
     std::memcpy(print_.forScreen.data(), preview_->forScreen(), pixels * 4);
     print_.samples = preview_->samples() * pixels / 4 / (static_cast<double>(wish.view.width) * wish.view.height);
     print_.clean = false;
@@ -238,7 +273,7 @@ void Job::refine(const Wish& wish, const std::shared_ptr<const World>& world) {
         // Developing takes time as well, so prints come ever less often.
         const Clock::time_point now = Clock::now();
         if (more && (engine.samplesPerPixel() <= 0 || now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began))) continue;
-        if (!engine.failure().empty() || !engine.print(print_.pixels, print_.forScreen)) return giveUp(wish, engine.failure());
+        if (!engine.failure().empty() || !engine.print(print_.forScreen)) return giveUp(wish, engine.failure());
         print_.width = wish.view.width, print_.height = wish.view.height;
         print_.samples = engine.samplesPerPixel(), print_.clean = !more;
         if (more) mixInPreview();
