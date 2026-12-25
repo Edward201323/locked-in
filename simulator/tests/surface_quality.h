@@ -631,7 +631,7 @@ inline void scoreTriangle(Score& s, const Truth& truth, const Mesh& mesh, size_t
         return;
     }
     s.otherArea += area;
-    if (sliver) return;
+    if (truth.height[i] < kSliverMetres) return;
     for (int k = 0; k < 3; ++k) {
         const double lean = angleBetween(n[k], truth.patchFacing[truth.patch[i]]);
         s.freeStray += area / 3 * std::max(0.0, lean - truth.patchTurnDegrees[truth.patch[i]] - 0.1);
