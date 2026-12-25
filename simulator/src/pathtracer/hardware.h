@@ -14,4 +14,8 @@ struct ScrewHeads {
 };
 ScrewHeads makeScrewHeads(const Mesh& part);
 
+// The part with its pinholes closed but for a shallow dimple, as they come out of a printer: the rows of plastic it lays are 0.4 mm wide and
+// run into each other round a hole of 1.5 mm. In the model they are open and look like dots drawn with a pen.
+Mesh closePinholes(const Mesh& part);
+
 }

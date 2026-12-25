@@ -1,8 +1,11 @@
 #include "hardware.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <vector>
 
 namespace pathtracer {
@@ -20,10 +23,11 @@ struct Head {
 // M3 x 6 into the discs of the servos, and M2 x 6 into their cases. Sizes from ISO 7045, the model's own horn screw and photographs.
 const Head kM3{{{0, 2.0}, {1.0, 1.90}, {1.6, 1.74}, {2.0, 1.55}, {2.3, 1.25}, {2.45, 0.85}, {2.5, 0.4}, {2.5, 0}}, 1.5, 0.9, 1.6};
 const Head kM2{{{0, 1.4}, {0.7, 1.32}, {1.1, 1.20}, {1.4, 1.02}, {1.62, 0.75}, {1.72, 0.45}, {1.75, 0.2}, {1.75, 0}}, 0.95, 0.5, 1.05};
-// How far the walls of the cross lean, for each step down: those along an arm about 7 degrees, those at its end 26, as the driver's tip does.
-// So the cross is a narrow well that light seldom gets out of. With a floor that rises to the ends of the arms, one of them always faces the
-// camera, shines, and looks like a bar that sticks out.
-const double kLean = 0.13, kLeanAtTip = 0.49;
+// How far the walls of the cross lean, for each step down. So the cross is a narrow well that light seldom gets out of. The end of an arm leans 26
+// degrees on the driver's tip, but with that one looks at the whole of it from the side, in one even tone up to the top, and it seems to lie
+// across the cross like a bar. So does a floor that rises to the ends of the arms.
+const double kLean = 0.13, kLeanAtTip = 0.15;
+const double kLip = 0.10;  // how wide the worn edge of the cross is
 
 struct Screw {
     Vec3 seat, out;
@@ -88,6 +92,37 @@ std::vector<Screw> screwsOf(size_t triangles) {
     return s;
 }
 
+struct Tunnel {
+    Vec3 from, to;
+};
+
+// Measured like the screws. They stand in rows.
+std::vector<Tunnel> pinholesOf(size_t triangles) {
+    std::vector<Tunnel> s;
+    auto row = [&](int count, Vec3 from, Vec3 to, Vec3 step) {
+        for (int i = 0; i < count; ++i) s.push_back({from + step * i, to + step * i});
+    };
+    switch (triangles) {
+    case 28270:  // moving_jaw
+        row(4, {1.81, -28.84, -10.1}, {1.81, -28.84, 10.1}, {-1.053, -9.95, 0});
+        row(4, {-8.3, -22.89, 0}, {7.46, -24.55, 0}, {-1.057, -9.95, 0}), row(1, {-8.3, -59.03, 0}, {1.57, -63.85, 0}, {});
+        row(1, {-10.3, -67, 0}, {-5.3, -67, 0}, {}), row(1, {-8.21, -70.2, 0}, {-2.82, -72.84, 0}, {});
+        break;
+    case 28796:  // wrist_roll_follower
+        row(5, {-27.3, -10.6, 50.74}, {-27.3, 10.6, 50.74}, {3.42, 0, 9.397});
+        row(1, {-35.2, 0, 39.11}, {-15, 0, 39.11}, {}), row(1, {-14.9, 0, 90.38}, {-9.9, 0, 90.38}, {}), row(1, {-16.39, 0, 95.79}, {-10.75, 0, 93.74}, {});
+        row(1, {-33.49, 0, 48.8}, {-15, 0, 42.08}, {}), row(2, {-30.07, 0, 58.2}, {-13.3, 0, 52.1}, {3.42, 0, 9.4});
+        row(2, {-23.23, 0, 77}, {-11.6, 0, 72.76}, {3.42, 0, 9.4});
+        break;
+    case 17672:  // rotation_pitch
+        for (double z : {-12.54, 12.86}) row(2, {-59.8, 21.25, z}, {-53.8, 21.25, z}, {0, 25.4, 0});
+        break;
+    default:
+        break;
+    }
+    return s;
+}
+
 double heightAt(const Head& head, double r) {
     for (size_t i = 1; i < head.outline.size(); ++i) {
         const auto [r0, h0] = head.outline[i - 1];
@@ -126,6 +161,11 @@ public:
     }
 };
 
+// A cheap screw is pressed, not turned: its head is a little uneven, and so are the lights in it.
+Vec3 dents(Vec3 p, double turned) {
+    return Vec3{std::sin(5.1 * p.x + 2.3 * p.y + 7 * turned) + std::sin(3.7 * p.y - 1.9 * p.x + 3 * turned), std::sin(4.3 * p.y - 2.9 * p.x + 5 * turned) + std::sin(4.9 * p.x + 1.7 * p.y + turned), 0} * 0.04;
+}
+
 void addHead(Builder& to, Builder& well, const Head& head, double turned) {
     // The directions: evenly round, and each corner of the cross.
     std::vector<double> angles;
@@ -143,34 +183,66 @@ void addHead(Builder& to, Builder& well, const Head& head, double turned) {
     std::vector<Vec3> rim, foot;                  // of the cross
     const double top = head.outline.front().second;
     for (double angle : angles) {
-        const Vec3 way{std::cos(angle + turned), std::sin(angle + turned), 0};
-        const double inner = crossAt(head, angle);
+        const double half = head.arm / 2, c = std::cos(angle) * crossAt(head, angle), s = std::sin(angle) * crossAt(head, angle);
+        const double along = std::max(std::fabs(c), std::fabs(s)), aside = std::min(std::fabs(c), std::fabs(s));
+        // The same place on a wider or narrower cross: corners stand over corners.
+        auto onCross = [&](double wider, double longer) {
+            const double half2 = half + wider, u = half2 + (along - half) * (head.tip + longer - half2) / (head.tip - half), v = aside * half2 / half;
+            const Vec3 at = std::fabs(c) >= std::fabs(s) ? Vec3{std::copysign(u, c), std::copysign(v, s), 0} : Vec3{std::copysign(v, c), std::copysign(u, s), 0};
+            return Vec3{at.x * std::cos(turned) - at.y * std::sin(turned), at.x * std::sin(turned) + at.y * std::cos(turned), 0};
+        };
+        // The edge of the cross is worn round, so it shines in places where the head around it does not.
+        const Vec3 lip = onCross(kLip, kLip), edge = onCross(0, 0);
+        const double inner = length(lip);
+        const Vec3 way = lip * (1 / inner);
         for (size_t i = 0; i < rings; ++i) {
             const auto [r, h] = head.outline[i];
             // The slope from the pieces before and after; the foot stands upright.
             const auto before = head.outline[i > 0 ? i - 1 : 0], after = head.outline[std::min(i + 1, rings - 1)];
-            const double along = after.first - before.first, down = before.second - after.second, long_ = std::hypot(along, down);
-            const Vec3 normal = i == 0 ? Vec3{0, 0, 1} : way * (down / long_) + Vec3{0, 0, along / long_};
+            const double reach = after.first - before.first, down = before.second - after.second, long_ = std::hypot(reach, down);
+            const Vec3 normal = i == 0 ? Vec3{0, 0, 1} : way * (down / long_) + Vec3{0, 0, reach / long_};
             const double out = std::max(r, inner);
-            round.push_back(to.add(way * out + Vec3{0, 0, r < inner ? heightAt(head, inner) : h}, normal));
+            const Vec3 at = way * out;
+            round.push_back(to.add(at + Vec3{0, 0, r < inner ? heightAt(head, inner) : h}, normalize(normal + dents(at, turned))));
         }
-        rim.push_back(way * inner + Vec3{0, 0, heightAt(head, inner)});
-        // The same place on the smaller cross of the floor: corners stand over corners.
-        const double half = head.arm / 2, lowHalf = half - kLean * head.depth, lowTip = head.tip - kLeanAtTip * head.depth;
-        const double c = std::cos(angle) * inner, s = std::sin(angle) * inner, along = std::max(std::fabs(c), std::fabs(s)), aside = std::min(std::fabs(c), std::fabs(s));
-        const double lowAlong = lowHalf + (along - half) * (lowTip - lowHalf) / (head.tip - half), lowAside = aside * lowHalf / half;
-        const Vec3 low = std::fabs(c) >= std::fabs(s) ? Vec3{std::copysign(lowAlong, c), std::copysign(lowAside, s), 0} : Vec3{std::copysign(lowAside, c), std::copysign(lowAlong, s), 0};
-        foot.push_back({low.x * std::cos(turned) - low.y * std::sin(turned), low.x * std::sin(turned) + low.y * std::cos(turned), top - head.depth});
+        round.push_back(to.add(edge + Vec3{0, 0, heightAt(head, inner) - kLip}, normalize(normalize(edge - lip) + Vec3{0, 0, 0.3})));
+        rim.push_back(edge + Vec3{0, 0, heightAt(head, inner) - kLip});
+        foot.push_back(onCross(-kLean * head.depth, -kLeanAtTip * head.depth) + Vec3{0, 0, top - head.depth});
     }
     const Vec3 middle{0, 0, top - head.depth - 0.15};
     for (size_t a = 0; a < count; ++a) {
         const size_t b = (a + 1) % count;
         for (size_t i = 0; i + 1 < rings; ++i) {
-            const uint32_t p = round[a * rings + i], q = round[b * rings + i];
+            const uint32_t p = round[a * (rings + 1) + i], q = round[b * (rings + 1) + i];
             to.indices.insert(to.indices.end(), {p, p + 1, q + 1, p, q + 1, q});
         }
+        const uint32_t p = round[a * (rings + 1)], q = round[b * (rings + 1)];
+        to.indices.insert(to.indices.end(), {p, q, round[b * (rings + 1) + rings], p, round[b * (rings + 1) + rings], round[a * (rings + 1) + rings]});
         well.flat(rim[a], rim[b], foot[b]), well.flat(rim[a], foot[b], foot[a]);
         well.flat(middle, foot[a], foot[b]);
+    }
+}
+
+// A lid over a ring of points, flat at the rim and with a shallow dimple in the middle.
+void addDimple(Mesh& to, const std::vector<Vec3>& rim) {
+    const double kDeep = 0.0002, kDish = 0.75;  // metres, and a part of the hole's width
+    const int kRings = 6;
+    Vec3 middle, out;
+    for (const Vec3& p : rim) middle = middle + p * (1.0 / rim.size());
+    for (size_t k = 0; k < rim.size(); ++k) out = out + cross(rim[k] - middle, rim[(k + 1) % rim.size()] - middle);
+    out = normalize(out);
+    auto corner = [&](Vec3 from, int ring) {
+        const double part = 1 - ring / double(kRings), dish = std::min(part / kDish, 1.0), wide = length(from - middle);
+        const Vec3 way = normalize(from - middle), n = normalize(out - way * (0.5 * kDeep * kPi / (kDish * wide) * std::sin(kPi * dish)));
+        const Vec3 p = ring ? middle + (from - middle) * part - out * (0.5 * kDeep * (1 + std::cos(kPi * dish))) : from;
+        for (double value : {p.x, p.y, p.z, n.x, n.y, n.z}) to.vertices.push_back(static_cast<float>(value));
+    };
+    for (size_t k = 0; k < rim.size(); ++k) {
+        const Vec3 a = rim[k], b = rim[(k + 1) % rim.size()];
+        for (int ring = 0; ring < kRings; ++ring) {
+            corner(a, ring), corner(b, ring), corner(b, ring + 1);
+            if (ring + 1 < kRings) corner(a, ring), corner(b, ring + 1), corner(a, ring + 1);
+        }
     }
 }
 
@@ -187,6 +259,53 @@ ScrewHeads makeScrewHeads(const Mesh& part) {
         addHead(made, crosses, *screw.head, 2.4 * count++);  // no two screws stop at the same angle
     }
     return {{std::move(made.vertices), 6, std::move(made.indices)}, {std::move(crosses.vertices), 6, std::move(crosses.indices)}};
+}
+
+Mesh closePinholes(const Mesh& part) {
+    const std::vector<Tunnel> tunnels = pinholesOf(part.triangleCount());
+    if (tunnels.empty()) return part;
+    const double kWall = 0.97, kBeyond = 0.6;  // the widest tunnel measures 0.91, and some end on a slanted face
+    // Which tunnel a corner is in, or -1. None of them meet.
+    auto tunnelAt = [&](const float* corner) {
+        for (size_t i = 0; i < tunnels.size(); ++i) {
+            const Vec3 all = tunnels[i].to - tunnels[i].from, way = normalize(all), off = Vec3{corner[0], corner[1], corner[2]} * 1000 - tunnels[i].from;
+            const double along = dot(off, way);
+            if (along > -kBeyond && along < length(all) + kBeyond && length(off - way * along) < kWall) return static_cast<int>(i);
+        }
+        return -1;
+    };
+    using Point = std::array<float, 3>;
+    std::set<std::pair<Point, Point>> open;  // the edges of what stays that have lost their neighbour
+    Mesh made;
+    made.low = part.low, made.high = part.high, made.fingerprint = part.fingerprint;
+    for (size_t i = 0; i < part.vertices.size(); i += 18) {
+        const float* corner = &part.vertices[i];
+        const int in[3] = {tunnelAt(corner), tunnelAt(corner + 6), tunnelAt(corner + 12)};
+        // All three in the same tunnel: long thin triangles on the face reach from the rim of one to that of the next.
+        if (in[0] >= 0 && in[0] == in[1] && in[1] == in[2]) continue;
+        made.vertices.insert(made.vertices.end(), corner, corner + 18);
+        for (int k = 0; k < 3; ++k) {
+            const int next = (k + 1) % 3;
+            if (in[k] < 0 || in[k] != in[next]) continue;  // no edge of a rim
+            const float *a = corner + 6 * k, *b = corner + 6 * next;
+            const Point from{a[0], a[1], a[2]}, to{b[0], b[1], b[2]};
+            if (!open.erase({to, from})) open.insert({from, to});
+        }
+    }
+    // What is open now are the rims of the tunnels. Each gets a lid of the same plastic.
+    std::map<Point, Point> after;
+    for (const auto& [from, to] : open) after[to] = from;
+    while (!after.empty()) {
+        std::vector<Vec3> rim;
+        for (auto at = after.begin(); at != after.end();) {
+            const Point next = at->second;
+            rim.push_back({next[0], next[1], next[2]});
+            after.erase(at);
+            at = after.find(next);
+        }
+        addDimple(made, rim);
+    }
+    return made;
 }
 
 }
