@@ -114,6 +114,7 @@ void TracedStyle::getReady(const Frame& frame) {
 void TracedStyle::rest() {
     if (job_) job_->rest();
     rested_ = true, sending_ = false;
+    progress_.state = Progress::State::Waiting, progress_.moment = 0, progress_.width = 0;
 }
 
 bool same(Vec3 a, Vec3 b) {
