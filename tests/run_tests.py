@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the simulator and run every test in the project. No arm needed; takes about eight minutes.
+"""Build the simulator and run every test in the project. No arm needed; takes about nine minutes.
 
     python tests/run_tests.py              # everything
     python tests/run_tests.py --no-menu    # skip the parts that run the simulator itself (about three minutes)
