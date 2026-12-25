@@ -1650,8 +1650,9 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        // From when a picture is due nothing moves any more, or a traced one would never be finished.
-        const bool pictureDue = !options.screenshot.empty() && frameStart - started >= options.after;
+        // From when a picture is due nothing moves any more, or a traced one would never be finished. Never before the first few frames,
+        // so that it is of what arrives and not of the arm before anything did.
+        const bool pictureDue = !options.screenshot.empty() && frames >= 3 && frameStart - started >= options.after;
         if (!stillPicture && !pictureDue && receiver.drain(sample) > 0) {
             applySample(sample.values);
             drawnAge = unixNow() - sample.t;
