@@ -73,7 +73,8 @@ void check(bool ok, const char* what, int line, const std::string& detail = "") 
     ++g_failures;
     ++g_testFailures;
     if (g_testFailures <= 4) {
-        std::printf("FAIL    %s: line %d: %s%s%s\n", g_test.c_str(), line, what, detail.empty() ? "" : " | ", detail.c_str());
+        std::printf("FAIL    %s: line %d: %s%s%s\n", g_test.c_str(), line, what, detail.empty() ? "" : " | ",
+                    detail.c_str());
     }
 }
 
@@ -356,7 +357,8 @@ void testMath() {
     CHECK_VEC(transformPoint(rotationFromRpy(0, M_PI / 2, M_PI / 2), {1, 0, 0}), Vec3({0, 0, -1}), 1e-12);
     for (int trial = 0; trial < 50; ++trial) {
         const double roll = random.between(-3, 3), pitch = random.between(-1.5, 1.5), yaw = random.between(-3, 3);
-        const Mat4 expected = rotationAboutAxis({0, 0, 1}, yaw) * rotationAboutAxis({0, 1, 0}, pitch) * rotationAboutAxis({1, 0, 0}, roll);
+        const Mat4 expected = rotationAboutAxis({0, 0, 1}, yaw) * rotationAboutAxis({0, 1, 0}, pitch) *
+                              rotationAboutAxis({1, 0, 0}, roll);
         CHECK_NEAR(apart(rotationFromRpy(roll, pitch, yaw), expected), 0, 1e-12);
         CHECK(isRigid(rotationFromRpy(roll, pitch, yaw)));
     }
@@ -523,7 +525,8 @@ void testStl(const std::string& folder) {
         smoothNormals(within, 35), smoothNormals(beyond, 25);
         for (size_t corner = 0; corner < flat.vertices.size() / 6; ++corner) {
             const Vec3 p = cornerPosition(flat, corner), before = cornerNormal(flat, corner);
-            CHECK_VEC(cornerNormal(within, corner), std::fabs(before.z) > 0.5 ? before : normalize({p.x, p.y, 0}), 1e-4);
+            CHECK_VEC(cornerNormal(within, corner), std::fabs(before.z) > 0.5 ? before : normalize({p.x, p.y, 0}),
+                      1e-4);
             CHECK_VEC(cornerNormal(beyond, corner), before, 1e-6);
         }
     }
@@ -538,7 +541,8 @@ void testStl(const std::string& folder) {
         std::vector<size_t> order(ball.vertices.size() / 6);
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
         auto place = [&](size_t corner) {
-            return std::make_tuple(ball.vertices[corner * 6], ball.vertices[corner * 6 + 1], ball.vertices[corner * 6 + 2]);
+            return std::make_tuple(ball.vertices[corner * 6], ball.vertices[corner * 6 + 1],
+                                   ball.vertices[corner * 6 + 2]);
         };
         std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return place(a) < place(b); });
         int places = 0, differedBefore = 0;
@@ -635,8 +639,10 @@ void testStl(const std::string& folder) {
             shortestFew = std::min(shortestFew, reachOf(few, way));
             shortestMany = std::min(shortestMany, reachOf(many, way));
         }
-        CHECK_MSG(shortestFew >= 0.95 * radius, "160 directions: least reach " + number(shortestFew / radius) + " of the radius");
-        CHECK_MSG(shortestMany >= 0.98 * radius, "2000 directions: least reach " + number(shortestMany / radius) + " of the radius");
+        CHECK_MSG(shortestFew >= 0.95 * radius,
+                  "160 directions: least reach " + number(shortestFew / radius) + " of the radius");
+        CHECK_MSG(shortestMany >= 0.98 * radius,
+                  "2000 directions: least reach " + number(shortestMany / radius) + " of the radius");
         CHECK(shortestMany >= shortestFew);
     }
 
@@ -667,7 +673,8 @@ void testStl(const std::string& folder) {
     }
 }
 
-const char* const kStreamJoints[6] = {"shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"};
+const char* const kStreamJoints[6] = {"shoulder_pan", "shoulder_lift", "elbow_flex",
+                                      "wrist_flex", "wrist_roll", "gripper"};
 
 int linkNamed(const Robot& robot, const std::string& name) {
     for (size_t i = 0; i < robot.links.size(); ++i) {
@@ -841,7 +848,8 @@ void testNormals(const std::string& folder) {
                     else roundWorst = std::max(roundWorst, degreesBetween(n, p - inside));
                 }
             }
-            const std::string detail = std::to_string(steps) + " steps: flat " + number(flatWorst) + ", round " + number(roundWorst) + ", ends " + number(endWorst) + " degrees";
+            const std::string detail = std::to_string(steps) + " steps: flat " + number(flatWorst) + ", round " +
+                                       number(roundWorst) + ", ends " + number(endWorst) + " degrees";
             CHECK_MSG(flatWorst < 1e-3, detail);
             CHECK_MSG(roundWorst < 0.1, detail);
             CHECK_MSG(endWorst < 1e-3, detail);
@@ -871,7 +879,8 @@ void testNormals(const std::string& folder) {
             const double x = 0.03, rise = x * std::tan(pitch * kRadiansPerDegree);
             Mesh house = meshOf(barTriangles({{-x, 0, 0}, {x, 0, 0}, {x, 0, 0.02}, {0, 0, 0.02 + rise}, {-x, 0, 0.02}}, 0.07), folder);
             smoothNormals(house, 35);
-            CHECK_MSG(furthestFromFacets(house) < 1e-3, "a roof of " + number(pitch) + " degrees leans by " + number(furthestFromFacets(house)));
+            CHECK_MSG(furthestFromFacets(house) < 1e-3,
+                      "a roof of " + number(pitch) + " degrees leans by " + number(furthestFromFacets(house)));
         }
     }
 
@@ -933,7 +942,8 @@ void testNormals(const std::string& folder) {
         for (int side : {1, -1}) {
             for (int step = 0; step <= 36; ++step) {
                 const double turn = (side > 0 ? 90 + step * 2.5 : 180 + step * 2.5) * M_PI / 180;
-                add(back + radius * std::cos(turn), side * (half - radius) + radius * std::sin(turn), std::cos(turn), std::sin(turn));
+                add(back + radius * std::cos(turn), side * (half - radius) + radius * std::sin(turn),
+                    std::cos(turn), std::sin(turn));
             }
         }
         std::vector<Triangle> block;
@@ -986,7 +996,9 @@ void testNormals(const std::string& folder) {
         const Mesh box = meshOf(boxTriangles({0, 0, 0}, {0.01, 0.01, 0.01}), folder);
         for (float odd : {std::nanf(""), -std::nanf(""), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}) {
             Mesh mesh = box;
-            const float damaged[18] = {odd, 0.02f, 0.03f, 0, 0, 1, 0.02f, 0.02f, 0.03f, 0, 0, 1, 0.02f, 0.03f, 0.03f, 0, 0, 1};
+            const float damaged[18] = {odd, 0.02f, 0.03f, 0, 0, 1,
+                                       0.02f, 0.02f, 0.03f, 0, 0, 1,
+                                       0.02f, 0.03f, 0.03f, 0, 0, 1};
             mesh.vertices.insert(mesh.vertices.end(), damaged, damaged + 18);
             smoothNormals(mesh, 35);
             for (size_t corner = 0; corner < box.vertices.size() / 6; ++corner) CHECK_VEC(cornerNormal(mesh, corner), cornerNormal(box, corner), 1e-6);
@@ -996,7 +1008,9 @@ void testNormals(const std::string& folder) {
     test("smoothNormals: a triangle with no area still gets normals of length 1");
     {
         Mesh mesh;
-        mesh.vertices = {0.2143f, 0.2143f, 0, 0, 0, 1, 0.2143f, 0.2143f, 0, 0, 0, 1, 0.4286f, 0.2143f, 0, 0, 0, 1};
+        mesh.vertices = {0.2143f, 0.2143f, 0, 0, 0, 1,
+                         0.2143f, 0.2143f, 0, 0, 0, 1,
+                         0.4286f, 0.2143f, 0, 0, 0, 1};
         smoothNormals(mesh, 35);
         for (size_t corner = 0; corner < 3; ++corner) CHECK_NEAR(length(cornerNormal(mesh, corner)), 1, 1e-3);
     }
@@ -1358,7 +1372,8 @@ void testNormalStore(const std::string& folder) {
         std::map<std::string, Mesh> some;
         some[boxFile], some[folder + "/no-such-part.stl"];
         int computed = 0;
-        CHECK(!loadParts(some, NormalStore(store), computed, error) && error.find("no-such-part.stl") != std::string::npos);
+        CHECK(!loadParts(some, NormalStore(store), computed, error) &&
+              error.find("no-such-part.stl") != std::string::npos);
     }
 }
 
@@ -1371,8 +1386,8 @@ void testUrdf(const std::string& folder) {
     CHECK(robot.name == "so101_new_calib");
     CHECK(robot.links.size() == 8);
     CHECK(robot.joints.size() == 7);
-    for (const char* name : {"base_link", "shoulder_link", "upper_arm_link", "lower_arm_link", "wrist_link", "gripper_link",
-                             "gripper_frame_link", "moving_jaw_so101_v1_link"}) {
+    for (const char* name : {"base_link", "shoulder_link", "upper_arm_link", "lower_arm_link", "wrist_link",
+                             "gripper_link", "gripper_frame_link", "moving_jaw_so101_v1_link"}) {
         CHECK_MSG(linkNamed(robot, name) >= 0, std::string("no link named ") + name);
     }
     CHECK(robot.root == linkNamed(robot, "base_link"));
@@ -1382,9 +1397,10 @@ void testUrdf(const std::string& folder) {
     {
         const double limits[6][2] = {{-1.91986, 1.91986}, {-1.74533, 1.74533}, {-1.69, 1.69},
                                      {-1.65806, 1.65806}, {-2.74385, 2.84121}, {-0.174533, 1.74533}};
-        const char* const parents[6] = {"base_link", "shoulder_link", "upper_arm_link", "lower_arm_link", "wrist_link", "gripper_link"};
-        const char* const children[6] = {"shoulder_link", "upper_arm_link", "lower_arm_link", "wrist_link", "gripper_link",
-                                         "moving_jaw_so101_v1_link"};
+        const char* const parents[6] = {"base_link", "shoulder_link", "upper_arm_link",
+                                        "lower_arm_link", "wrist_link", "gripper_link"};
+        const char* const children[6] = {"shoulder_link", "upper_arm_link", "lower_arm_link",
+                                         "wrist_link", "gripper_link", "moving_jaw_so101_v1_link"};
         for (int k = 0; k < 6; ++k) {
             const int index = robot.findJoint(kStreamJoints[k]);
             CHECK_MSG(index >= 0, std::string("no joint named ") + kStreamJoints[k]);
@@ -1485,18 +1501,22 @@ void testUrdf(const std::string& folder) {
 
     test("urdf: descriptions that cannot be used are refused, with a reason");
     {
-        auto refused = [&](const std::string& name, const std::string& contents, const std::string& mentions, bool write = true) {
+        auto refused = [&](const std::string& name, const std::string& contents, const std::string& mentions,
+                           bool write = true) {
             const std::string path = folder + "/" + name;
             if (write) writeFile(path, contents);
             Robot bot;
             std::string why;
             const bool loaded = loadUrdf(path, bot, why);
             CHECK_MSG(!loaded, name + " was accepted");
-            CHECK_MSG(why.find(mentions) != std::string::npos, name + ": the reason \"" + why + "\" does not mention \"" + mentions + "\"");
+            CHECK_MSG(why.find(mentions) != std::string::npos,
+                      name + ": the reason \"" + why + "\" does not mention \"" + mentions + "\"");
         };
         const std::string links = "<link name=\"a\"/><link name=\"b\"/><link name=\"c\"/>";
-        auto joint = [](const std::string& name, const std::string& type, const std::string& parent, const std::string& child) {
-            return "<joint name=\"" + name + "\" type=\"" + type + "\"><parent link=\"" + parent + "\"/><child link=\"" + child + "\"/></joint>";
+        auto joint = [](const std::string& name, const std::string& type, const std::string& parent,
+                        const std::string& child) {
+            return "<joint name=\"" + name + "\" type=\"" + type + "\"><parent link=\"" + parent +
+                   "\"/><child link=\"" + child + "\"/></joint>";
         };
         refused("missing.urdf", "", "missing.urdf", false);
         refused("not-xml.urdf", "<robot name=\"broken\"><link name=\"a\">", "not-xml.urdf");
@@ -1506,16 +1526,25 @@ void testUrdf(const std::string& folder) {
         refused("unnamed-link.urdf", "<robot><link/></robot>", "no name");
         refused("twin-links.urdf", "<robot><link name=\"a\"/><link name=\"a\"/></robot>", "'a'");
         refused("odd-joint.urdf", "<robot>" + links + joint("j", "floating", "a", "b") + "</robot>", "floating");
-        refused("no-type.urdf", "<robot>" + links + "<joint name=\"j\"><parent link=\"a\"/><child link=\"b\"/></joint></robot>", "unsupported type");
+        refused("no-type.urdf",
+                "<robot>" + links + "<joint name=\"j\"><parent link=\"a\"/><child link=\"b\"/></joint></robot>",
+                "unsupported type");
         refused("unknown-link.urdf", "<robot>" + links + joint("j", "fixed", "a", "nowhere") + "</robot>", "'j'");
-        refused("no-child.urdf", "<robot>" + links + "<joint name=\"j\" type=\"fixed\"><parent link=\"a\"/></joint></robot>", "'j'");
-        refused("two-parents.urdf", "<robot>" + links + joint("j1", "fixed", "a", "c") + joint("j2", "fixed", "b", "c") + "</robot>",
+        refused("no-child.urdf",
+                "<robot>" + links + "<joint name=\"j\" type=\"fixed\"><parent link=\"a\"/></joint></robot>",
+                "'j'");
+        refused("two-parents.urdf",
+                "<robot>" + links + joint("j1", "fixed", "a", "c") + joint("j2", "fixed", "b", "c") + "</robot>",
                 "child of two joints");
         refused("two-roots.urdf", "<robot>" + links + joint("j1", "fixed", "a", "b") + "</robot>", "both roots");
-        refused("loop.urdf", "<robot>" + links + joint("j1", "fixed", "a", "b") + joint("j2", "fixed", "b", "c") + joint("j3", "fixed", "c", "a") +
-                                 "</robot>", "loop");
-        refused("island.urdf", "<robot>" + links + "<link name=\"d\"/>" + joint("j1", "fixed", "a", "b") + joint("j2", "fixed", "c", "d") +
-                                   joint("j3", "fixed", "d", "c") + "</robot>", "not connected");
+        refused("loop.urdf",
+                "<robot>" + links + joint("j1", "fixed", "a", "b") + joint("j2", "fixed", "b", "c") +
+                    joint("j3", "fixed", "c", "a") + "</robot>",
+                "loop");
+        refused("island.urdf",
+                "<robot>" + links + "<link name=\"d\"/>" + joint("j1", "fixed", "a", "b") +
+                    joint("j2", "fixed", "c", "d") + joint("j3", "fixed", "d", "c") + "</robot>",
+                "not connected");
     }
 
     test("urdf: one link and no joints is a robot");
@@ -1553,7 +1582,9 @@ void testKinematics(const std::string& folder) {
             values[shoulder] = a, values[elbow] = b;
             const std::vector<Mat4> world = forwardKinematics(planar, values);
             CHECK(world.size() == planar.links.size());
-            CHECK_VEC(positionOf(world[tip]), Vec3({first * std::cos(a) + second * std::cos(a + b), first * std::sin(a) + second * std::sin(a + b), 0}),
+            CHECK_VEC(positionOf(world[tip]),
+                      Vec3({first * std::cos(a) + second * std::cos(a + b),
+                            first * std::sin(a) + second * std::sin(a + b), 0}),
                       1e-12);
             CHECK_VEC(positionOf(world[fore]), Vec3({first * std::cos(a), first * std::sin(a), 0}), 1e-12);
             CHECK_VEC(turned(world[tip], {1, 0, 0}), Vec3({std::cos(a + b), std::sin(a + b), 0}), 1e-12);
@@ -1584,7 +1615,8 @@ void testKinematics(const std::string& folder) {
         CHECK_VEC(positionOf(forwardKinematics(bot, values)[tool]), expected, 1e-12);
         values[spin] = 1.1;
         CHECK_VEC(positionOf(forwardKinematics(bot, values)[tool]), expected, 1e-12);
-        CHECK_VEC(turned(forwardKinematics(bot, values)[wheel], {1, 0, 0}), Vec3({std::cos(1.1), 0, -std::sin(1.1)}), 1e-12);
+        CHECK_VEC(turned(forwardKinematics(bot, values)[wheel], {1, 0, 0}),
+                  Vec3({std::cos(1.1), 0, -std::sin(1.1)}), 1e-12);
         values[slide] = -0.05;
         CHECK_NEAR(positionOf(forwardKinematics(bot, values)[tool]).z, 1.05, 1e-12);
     }
@@ -1737,7 +1769,9 @@ void testIk() {
             if (miss < 1e-3) ++reached;
             worst = std::max(worst, miss);
         }
-        CHECK_MSG(reached == trials, std::to_string(reached) + " of " + std::to_string(trials) + " reached; worst miss " + number(worst * 1000) + " mm");
+        CHECK_MSG(reached == trials,
+                  std::to_string(reached) + " of " + std::to_string(trials) + " reached; worst miss " +
+                      number(worst * 1000) + " mm");
     }
 
     test("ik: follows a moving target a few steps at a time, as a drag does");
@@ -1758,7 +1792,8 @@ void testIk() {
             }
             if (worst < 1e-3) ++followed;
         }
-        CHECK_MSG(followed >= 95, std::to_string(followed) + " of " + std::to_string(trials) + " stayed within 1 mm all the way");
+        CHECK_MSG(followed >= 95,
+                  std::to_string(followed) + " of " + std::to_string(trials) + " stayed within 1 mm all the way");
     }
 
     test("ik: a target far out of reach makes the arm stretch towards it, inside its limits");
@@ -1798,8 +1833,8 @@ void testIk() {
                 CHECK(values[j.jointIndex] >= j.lower - 1e-12 && values[j.jointIndex] <= j.upper + 1e-12);
             }
             const double before = length(target - arm.tipOf(start));
-            std::string detail = "trial " + std::to_string(trial) + ": began " + number(before * 1000) + " mm from the target, ended " +
-                                 number(miss * 1000) + " mm from it; start";
+            std::string detail = "trial " + std::to_string(trial) + ": began " + number(before * 1000) +
+                                 " mm from the target, ended " + number(miss * 1000) + " mm from it; start";
             for (const IkJoint& j : narrow) detail += " " + number(start[j.jointIndex]);
             detail += "; limits each +-0.05 of that; target " + words(target);
             CHECK_MSG(miss <= before + 1e-9, detail);
@@ -1827,12 +1862,15 @@ void testIk() {
             const double first = solveIk(robot, once, chain, arm.tip, target, 60);
             const double second = solveIk(robot, again, chain, arm.tip, target, 60);
             CHECK(once == again && first == second);
-            const double third = solveIk(robot, checked, chain, arm.tip, target, 60, [](const std::vector<double>&) { return -1.0; });
+            const double third = solveIk(robot, checked, chain, arm.tip, target, 60,
+                                         [](const std::vector<double>&) { return -1.0; });
             CHECK(checked == once && third == first);
         }
     }
 
-    auto floorAt = [&](double height) { return [&arm, height](const std::vector<double>& values) { return height - arm.tipOf(values).z; }; };
+    auto floorAt = [&](double height) {
+        return [&arm, height](const std::vector<double>& values) { return height - arm.tipOf(values).z; };
+    };
 
     test("ik: with a depth to respect, no step takes an arm that is clear into the solid");
     {
@@ -1848,7 +1886,9 @@ void testIk() {
             std::vector<double> values = start;
             for (int step = 0; step < 150; ++step) {
                 solveIk(robot, values, chain, arm.tip, target, 1, depth);
-                CHECK_MSG(depth(values) <= 1e-12, "step " + std::to_string(step) + " left the tip " + number(depth(values) * 1000) + " mm under the floor");
+                CHECK_MSG(depth(values) <= 1e-12,
+                          "step " + std::to_string(step) + " left the tip " + number(depth(values) * 1000) +
+                              " mm under the floor");
                 CHECK(arm.insideLimits(values));
             }
             if (arm.tipOf(values).z < tip.z - 0.02) ++gotLower;
@@ -1856,7 +1896,8 @@ void testIk() {
             solveIk(robot, free, chain, arm.tip, target, 150);
             CHECK(height - arm.tipOf(free).z > 0.02);
         }
-        CHECK_MSG(gotLower >= 30, "the gripper went down towards the floor in only " + std::to_string(gotLower) + " of 40");
+        CHECK_MSG(gotLower >= 30,
+                  "the gripper went down towards the floor in only " + std::to_string(gotLower) + " of 40");
     }
 
     test("ik: an arm that starts inside the solid may come out, and never goes deeper");
@@ -1905,7 +1946,8 @@ void testIk() {
             if (miss < 1e-3) ++rescued;
         }
         CHECK_MSG(hard == 60, "found only " + std::to_string(hard) + " cases the plain solver misses");
-        CHECK_MSG(rescued >= 57, std::to_string(rescued) + " of " + std::to_string(hard) + " reached with other starting shapes");
+        CHECK_MSG(rescued >= 57,
+                  std::to_string(rescued) + " of " + std::to_string(hard) + " reached with other starting shapes");
     }
 
     test("ik: solveIkAnywhere is left alone by a target it is already on, and repeats itself");
@@ -1935,7 +1977,8 @@ void testIk() {
             ++tried;
             std::vector<double> values = start;
             const double miss = solveIkAnywhere(robot, values, chain, arm.tip, target, 16, depth);
-            CHECK_MSG(depth(values) <= 1e-12, "answered with the tip " + number(depth(values) * 1000) + " mm under the floor");
+            CHECK_MSG(depth(values) <= 1e-12,
+                      "answered with the tip " + number(depth(values) * 1000) + " mm under the floor");
             CHECK(arm.insideLimits(values));
             CHECK_NEAR(miss, length(target - arm.tipOf(values)), 1e-12);
             if (target.z < height) CHECK(miss >= height - target.z - 1e-9);
@@ -1951,7 +1994,9 @@ std::vector<Vec3> cornersOf(const std::vector<Triangle>& triangles) {
 
 double boxDistance(Vec3 p, Vec3 low, Vec3 high) {
     const Vec3 middle = (low + high) * 0.5, half = (high - low) * 0.5;
-    const Vec3 q{std::fabs(p.x - middle.x) - half.x, std::fabs(p.y - middle.y) - half.y, std::fabs(p.z - middle.z) - half.z};
+    const Vec3 q{std::fabs(p.x - middle.x) - half.x,
+                 std::fabs(p.y - middle.y) - half.y,
+                 std::fabs(p.z - middle.z) - half.z};
     const Vec3 outside{std::max(q.x, 0.0), std::max(q.y, 0.0), std::max(q.z, 0.0)};
     return length(outside) + std::min(std::max({q.x, q.y, q.z}), 0.0);
 }
@@ -1972,7 +2017,8 @@ void testSelfCollision(const std::string& folder) {
         std::vector<Vec3> points = surfacePoints(cornersOf({small}), 0.002);
         CHECK(points.size() == 3);
         for (const Vec3& corner : small) {
-            CHECK(std::count_if(points.begin(), points.end(), [&](const Vec3& p) { return length(p - corner) == 0; }) == 1);
+            CHECK(std::count_if(points.begin(), points.end(),
+                                [&](const Vec3& p) { return length(p - corner) == 0; }) == 1);
         }
 
         const Triangle large{{Vec3{0.01, 0.02, 0.03}, Vec3{0.09, 0.03, 0.01}, Vec3{0.02, 0.08, 0.06}}};
@@ -2009,7 +2055,9 @@ void testSelfCollision(const std::string& folder) {
         Random random(31);
         double worst = 0;
         for (int trial = 0; trial < 20000; ++trial) {
-            const Vec3 p{random.between(low.x - 0.003, high.x + 0.003), random.between(low.y - 0.003, high.y + 0.003), random.between(low.z - 0.003, high.z + 0.003)};
+            const Vec3 p{random.between(low.x - 0.003, high.x + 0.003),
+                         random.between(low.y - 0.003, high.y + 0.003),
+                         random.between(low.z - 0.003, high.z + 0.003)};
             worst = std::max(worst, std::fabs(field.distanceAt(p) - boxDistance(p, low, high)));
         }
         CHECK_MSG(worst <= 1.5 * cell, "worst " + number(worst / cell) + " cells out");
@@ -2039,7 +2087,8 @@ void testSelfCollision(const std::string& folder) {
             const Vec3 way = random.direction();
             const double far = random.between(radius + 0.01, 0.5);
             const double here = field.distanceAt(way * far), further = field.distanceAt(way * (far + 0.01));
-            CHECK_MSG(here <= far - radius + 1.5 * cell, number(here) + " at " + number(far - radius) + " from the ball");
+            CHECK_MSG(here <= far - radius + 1.5 * cell,
+                      number(here) + " at " + number(far - radius) + " from the ball");
             CHECK(here > 0.004 && further > here);
         }
         CHECK_NEAR(field.distanceAt({0.5, 0, 0}), 0.5 - radius, 0.004);
@@ -2095,7 +2144,8 @@ void testSelfCollision(const std::string& folder) {
         CHECK(!self.isCompared(0, 0) && !self.isCompared(0, 7));
         Robot close = blocks;
         close.links[1].visuals[0].meshPath = "cube";
-        const SelfCollision::Nearest nearest = SelfCollision(close, blockMeshes).nearest(forwardKinematics(close, {0, 0.1}));
+        const SelfCollision::Nearest nearest =
+            SelfCollision(close, blockMeshes).nearest(forwardKinematics(close, {0, 0.1}));
         CHECK_NEAR(nearest.distanceMetres, SelfCollision::kSearchLimitMetres, 0);
         CHECK_NEAR(SelfCollision(close, blockMeshes).nearest(forwardKinematics(close, {0, 0.1}), 1.0).distanceMetres,
                    0.06, 1.5 * cell);
@@ -2215,7 +2265,8 @@ void testSelfCollision(const std::string& folder) {
         CHECK_MSG(shown > -0.006 && shown < clearance, number(shown * 1000) + " mm at rest");
         self.ignoreContactsAlreadyIn(placed(rest), clearance);
         const double then = self.nearest(placed(rest)).distanceMetres;
-        CHECK_MSG(then >= clearance && then <= clearance + 0.0005 + 1e-12, number(then * 1000) + " mm at rest once let off");
+        CHECK_MSG(then >= clearance && then <= clearance + 0.0005 + 1e-12,
+                  number(then * 1000) + " mm at rest once let off");
     }
 
     test("self collision: the real arm's gripper folded into its base is found, and a pose in the open is clear");
@@ -2233,8 +2284,9 @@ void testSelfCollision(const std::string& folder) {
         int touching = 0;
         const int poses = 400;
         for (int trial = 0; trial < poses; ++trial) {
-            const std::array<double, 6> pose{random.between(-110, 110), random.between(-95, 95), random.between(-97, 97),
-                                             random.between(-103, 103), random.between(-180, 180), random.next()};
+            const std::array<double, 6> pose{random.between(-110, 110), random.between(-95, 95),
+                                             random.between(-97, 97), random.between(-103, 103),
+                                             random.between(-180, 180), random.next()};
             const std::vector<Mat4> world = placed(pose);
             const SelfCollision::Nearest whole = self.nearest(world, 1.0);
             if (whole.distanceMetres < 0) ++touching;
@@ -2246,7 +2298,8 @@ void testSelfCollision(const std::string& folder) {
                               number(whole.distanceMetres) + " looking further");
             }
         }
-        CHECK_MSG(touching > poses / 50 && touching < poses / 2, std::to_string(touching) + " of " + std::to_string(poses));
+        CHECK_MSG(touching > poses / 50 && touching < poses / 2,
+                  std::to_string(touching) + " of " + std::to_string(poses));
     }
 
     test("self collision: the solver, given the arm itself to respect, stops at the base instead of going through it");
@@ -2308,7 +2361,8 @@ void testSimulatedArm() {
         CHECK_MSG(fastest > 39 && fastest <= 40 + 1e-9, number(fastest) + " degrees a second");
         CHECK_MSG(hardest <= 60 + 1e-6, number(hardest) + " degrees a second, each second");
         const double soonest = 0.9 * 122 / 40 + 40 / 60.0;
-        CHECK_MSG(took > soonest - 0.05 && took < soonest + 0.6, number(took) + " s, " + number(soonest) + " at the soonest");
+        CHECK_MSG(took > soonest - 0.05 && took < soonest + 0.6,
+                  number(took) + " s, " + number(soonest) + " at the soonest");
     }
 
     test("pretend arm: still for a moment as it turns round is not the same as arrived");
@@ -2464,20 +2518,25 @@ void testJointMap(const std::string& folder) {
 
     test("jointmap: maps that cannot be used are refused, with a reason");
     {
-        const std::string good = "shoulder_pan 1 0\nshoulder_lift 1 0\nelbow_flex 1 0\nwrist_flex 1 0\nwrist_roll 1 0\ngripper 100 0\n";
-        auto refused = [&](const std::string& name, const std::string& contents, const std::string& mentions, bool write = true) {
+        const std::string good =
+            "shoulder_pan 1 0\nshoulder_lift 1 0\nelbow_flex 1 0\nwrist_flex 1 0\nwrist_roll 1 0\ngripper 100 0\n";
+        auto refused = [&](const std::string& name, const std::string& contents, const std::string& mentions,
+                           bool write = true) {
             if (write) writeFile(folder + "/" + name, contents);
             ArmToModelJoint maps[6];
             std::string why;
             const bool loaded = loadJointMap(folder + "/" + name, kStreamJoints, maps, why);
             CHECK_MSG(!loaded, name + " was accepted");
-            CHECK_MSG(why.find(mentions) != std::string::npos, name + ": the reason \"" + why + "\" does not mention \"" + mentions + "\"");
+            CHECK_MSG(why.find(mentions) != std::string::npos,
+                      name + ": the reason \"" + why + "\" does not mention \"" + mentions + "\"");
         };
         refused("no-such-map.txt", "", "no-such-map.txt", false);
         refused("empty-map.txt", "", "shoulder_pan");
         refused("comments-only.txt", "# nothing here\n# at all\n", "shoulder_pan");
         refused("no-gripper.txt", good.substr(0, good.find("gripper")), "gripper");
-        refused("no-elbow.txt", "shoulder_pan 1 0\nshoulder_lift 1 0\nwrist_flex 1 0\nwrist_roll 1 0\ngripper 100 0\n", "elbow_flex");
+        refused("no-elbow.txt",
+                "shoulder_pan 1 0\nshoulder_lift 1 0\nwrist_flex 1 0\nwrist_roll 1 0\ngripper 100 0\n",
+                "elbow_flex");
         refused("unknown-joint.txt", good + "thumb 1 0\n", "unknown-joint.txt:7:");
         refused("name-only.txt", "shoulder_pan\n" + good, "name-only.txt:1:");
         refused("one-number.txt", good + "\n\nwrist_flex 1\n", "one-number.txt:9:");
@@ -2545,7 +2604,11 @@ public:
 private:
     using Cell = std::array<int, 3>;
     static constexpr double kCell = 0.04;
-    static Cell cellOf(const Vec3& p) { return {static_cast<int>(std::floor(p.x / kCell)), static_cast<int>(std::floor(p.y / kCell)), static_cast<int>(std::floor(p.z / kCell))}; }
+    static Cell cellOf(const Vec3& p) {
+        return {static_cast<int>(std::floor(p.x / kCell)),
+                static_cast<int>(std::floor(p.y / kCell)),
+                static_cast<int>(std::floor(p.z / kCell))};
+    }
     std::map<Cell, std::vector<Vec3>> cells_;
 };
 
@@ -2595,7 +2658,9 @@ std::vector<Vec3> eyesAlongCheckedGlide(const CameraPose& from, const CameraPose
         CHECK_MSG(down < 1e-9, which + "from below the table's top it goes down first, by " + number(down));
     }
     CHECK_MSG(fastest < 40 * each, which + "it jumps by " + number(fastest) + " m");
-    CHECK_MSG(std::max(first, last) < 0.1 * fastest + 1e-9, which + "it starts or stops at once: " + number(first) + " m and " + number(last) + " m, " + number(fastest) + " m on the way");
+    CHECK_MSG(std::max(first, last) < 0.1 * fastest + 1e-9,
+              which + "it starts or stops at once: " + number(first) + " m and " + number(last) + " m, " +
+              number(fastest) + " m on the way");
     if (onlyAStep) return eyes;
     CHECK_MSG(nearArm < 1e-6, which + "it circles or turns where the arm can be");
     const double steepest = std::max(std::fabs(elevationOf(from)), std::fabs(elevationOf(to)));
@@ -2675,7 +2740,8 @@ void testCamera() {
                             random.between(-7, 7), random.between(-89, 89) * kRadiansPerDegree};
             pose.eye.z = std::max(pose.eye.z, -0.02);
             const bool overTable = std::fabs(pose.eye.x - 0.09) < 0.27 && std::fabs(pose.eye.y) < 0.21;
-            const bool inFoot = pose.eye.x > -0.05 && pose.eye.x < 0.12 && std::fabs(pose.eye.y) < 0.08 && pose.eye.z < 0.13;
+            const bool inFoot = pose.eye.x > -0.05 && pose.eye.x < 0.12 && std::fabs(pose.eye.y) < 0.08 &&
+                                pose.eye.z < 0.13;
             if (!inFoot && (!overTable || pose.eye.z > kAppLimits.lowestEyeMetres)) return pose;
         }
     };
@@ -2693,7 +2759,8 @@ void testCamera() {
     }
 
     test("camera: from exactly over, under and at the point it circles round, and from close beside it");
-    for (const Vec3 off : {Vec3{0, 0, 1}, Vec3{0, 0, 0.3}, Vec3{0, 0, -0.09}, Vec3{0, 0, 0}, Vec3{1e-9, 0, 0.5}, Vec3{0, 1e-4, 0.7}, Vec3{0.03, 0, 0.02}}) {
+    for (const Vec3 off : {Vec3{0, 0, 1}, Vec3{0, 0, 0.3}, Vec3{0, 0, -0.09}, Vec3{0, 0, 0},
+                           Vec3{1e-9, 0, 0.5}, Vec3{0, 1e-4, 0.7}, Vec3{0.03, 0, 0.02}}) {
         for (const CameraPose& to : views) {
             eyesAlongCheckedGlide({kAppLimits.armCentre + off, 1.0, -0.4}, to);
             eyesAlongCheckedGlide(to, {kAppLimits.armCentre + off, 1.0, -0.4});
@@ -2793,7 +2860,9 @@ void testCamera() {
                         nearSurface = std::min(nearSurface, surface.nearestUpToCell(eye));
                     }
                     const std::string which = "from " + words(from) + " to " + words(to) + ": ";
-                    CHECK_MSG(nearPoints > std::min(0.02, 0.989 * toPoints), which + "it passes the points it was given at " + number(nearPoints) + " m, and " + number(toPoints) + " where it starts or ends");
+                    CHECK_MSG(nearPoints > std::min(0.02, 0.989 * toPoints),
+                              which + "it passes the points it was given at " + number(nearPoints) + " m, and " +
+                                  number(toPoints) + " where it starts or ends");
                     if (toSurface >= 0.03) CHECK_MSG(nearSurface >= 0.02, which + "it passes the arm at " + number(nearSurface) + " m, and is " + number(toSurface) + " away where it starts or ends");
                     const CameraGlide unknowing(from, to, kAppLimits);
                     for (int i = 0; i <= 100; ++i) {
@@ -2997,7 +3066,8 @@ std::vector<unsigned char> readBackPng(const std::string& path, int width, int h
             break;
         }
         chunks.push_back({png.substr(at + 4, 4), png.substr(at + 8, size)});
-        CHECK_MSG(bigEndian(png, at + 8 + size) == checksumOf(png, at + 4, 4 + size), "the " + chunks.back().type + " chunk's checksum is wrong");
+        CHECK_MSG(bigEndian(png, at + 8 + size) == checksumOf(png, at + 4, 4 + size),
+                  "the " + chunks.back().type + " chunk's checksum is wrong");
         at += 12 + size;
     }
     CHECK(sound && at == png.size());
@@ -3029,7 +3099,8 @@ std::vector<unsigned char> readBackPng(const std::string& path, int width, int h
     while (!last && z + 5 <= zlib.size()) {
         const unsigned flags = static_cast<unsigned char>(zlib[z]);
         const unsigned size = static_cast<unsigned char>(zlib[z + 1]) | (static_cast<unsigned char>(zlib[z + 2]) << 8);
-        const unsigned inverse = static_cast<unsigned char>(zlib[z + 3]) | (static_cast<unsigned char>(zlib[z + 4]) << 8);
+        const unsigned inverse = static_cast<unsigned char>(zlib[z + 3]) |
+                                 (static_cast<unsigned char>(zlib[z + 4]) << 8);
         CHECK((flags & 0x06) == 0);
         CHECK((flags & 0xF8) == 0);
         CHECK(inverse == (~size & 0xFFFF));
@@ -3041,7 +3112,8 @@ std::vector<unsigned char> readBackPng(const std::string& path, int width, int h
     }
     CHECK(last);
     const size_t expected = static_cast<size_t>(height) * (static_cast<size_t>(width) * 3 + 1);
-    CHECK_MSG(rows.size() == expected, "the blocks hold " + std::to_string(rows.size()) + " bytes, not " + std::to_string(expected));
+    CHECK_MSG(rows.size() == expected,
+              "the blocks hold " + std::to_string(rows.size()) + " bytes, not " + std::to_string(expected));
     CHECK(blocks == static_cast<int>((expected + 65534) / 65535));
     CHECK(z + 4 == zlib.size());
     if (z + 4 != zlib.size() || rows.size() != expected) return pixels;
@@ -3084,7 +3156,8 @@ void testPng(const std::string& folder) {
                           {1457, 15, "one full block and fifteen bytes over"},
                           {980, 400, "about a third of the simulator's own view"}};
     for (const Size& size : sizes) {
-        test(std::string("png: ") + std::to_string(size.width) + " x " + std::to_string(size.height) + ", " + size.why + ", reads back as it was written");
+        test(std::string("png: ") + std::to_string(size.width) + " x " + std::to_string(size.height) + ", " +
+             size.why + ", reads back as it was written");
         const std::string path = folder + "/picture.png";
         const std::vector<unsigned char> rgb = picture(size.width, size.height);
         CHECK(writePng(path, size.width, size.height, rgb));
@@ -3148,7 +3221,8 @@ void testShapes() {
         int inwards = 0;
         for (size_t t = 0; t < slab.triangleCount(); ++t) {
             const Vec3 wound = cross(cornerPosition(slab, t * 3 + 1) - cornerPosition(slab, t * 3), cornerPosition(slab, t * 3 + 2) - cornerPosition(slab, t * 3));
-            const Vec3 normals = cornerNormal(slab, t * 3) + cornerNormal(slab, t * 3 + 1) + cornerNormal(slab, t * 3 + 2);
+            const Vec3 normals = cornerNormal(slab, t * 3) + cornerNormal(slab, t * 3 + 1) +
+                                 cornerNormal(slab, t * 3 + 2);
             if (length(wound) > 1e-12 && dot(wound, normals) <= 0) ++inwards;
         }
         CHECK_MSG(inwards == 0, std::to_string(inwards) + " triangles face inwards");
@@ -3215,7 +3289,9 @@ void testProcess(const std::string& folder) {
     test("process: what a program prints arrives line by line, in order");
     {
         ChildProcess child;
-        CHECK_MSG(child.start(shell("echo one; echo two 2; echo; echo 'to stderr' >&2; printf 'no newline at the end'"), error), error);
+        CHECK_MSG(child.start(shell("echo one; echo two 2; echo; echo 'to stderr' >&2; printf 'no newline at the end'"),
+                              error),
+                  error);
         CHECK(waitForExit(child));
         const std::vector<std::string> lines = child.takeLines();
         CHECK(lines == std::vector<std::string>({"one", "two 2", "to stderr", "no newline at the end"}));
@@ -3237,7 +3313,8 @@ void testProcess(const std::string& folder) {
     test("process: two thousand lines arrive whole");
     {
         ChildProcess child;
-        CHECK(child.start(shell("i=0; while [ $i -lt 2000 ]; do echo \"line $i of two thousand\"; i=$((i+1)); done"), error));
+        CHECK(child.start(shell("i=0; while [ $i -lt 2000 ]; do echo \"line $i of two thousand\"; i=$((i+1)); done"),
+                          error));
         std::vector<std::string> lines;
         const bool ended = waitUntil([&]() {
             const bool running = child.pollRunning();
@@ -3273,7 +3350,8 @@ void testProcess(const std::string& folder) {
     {
         setenv("UNIT_TEST_MARK", "passed on", 1);
         ChildProcess child;
-        CHECK(child.start(shell("echo \"$PYTHONUNBUFFERED\"; echo \"$UNIT_TEST_MARK\"; echo \"$0\"", "the argument"), error));
+        CHECK(child.start(shell("echo \"$PYTHONUNBUFFERED\"; echo \"$UNIT_TEST_MARK\"; echo \"$0\"", "the argument"),
+                          error));
         CHECK(waitForExit(child));
         CHECK(child.takeLines() == std::vector<std::string>({"1", "passed on", "the argument"}));
     }
@@ -3317,7 +3395,8 @@ void testProcess(const std::string& folder) {
     test("process: interrupt is one Ctrl-C, which the program can catch and act on");
     {
         ChildProcess child;
-        CHECK(child.start(shell("trap 'echo going back to rest; exit 7' INT; echo ready; while :; do sleep 0.02; done"), error));
+        CHECK(child.start(shell("trap 'echo going back to rest; exit 7' INT; echo ready; while :; do sleep 0.02; done"),
+                          error));
         CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
         const auto start = std::chrono::steady_clock::now();
         child.interrupt();
@@ -3338,7 +3417,8 @@ void testProcess(const std::string& folder) {
         CHECK(!child.pollRunning());
         CHECK(child.exitCode() == 128 + SIGINT);
         child.stop();
-        CHECK(child.start(shell("trap 'echo port closed; exit 0' INT; echo ready; while :; do sleep 0.02; done"), error));
+        CHECK(child.start(shell("trap 'echo port closed; exit 0' INT; echo ready; while :; do sleep 0.02; done"),
+                          error));
         CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
         child.stop();
         CHECK(child.lastLine() == "port closed" && child.exitCode() == 0);
@@ -3361,7 +3441,9 @@ void testProcess(const std::string& folder) {
     {
         const std::string marker = folder + "/stopped-first";
         ChildProcess child;
-        CHECK(child.start(shell("trap 'echo yes > \"$0\"; exit 0' INT; echo ready; while :; do sleep 0.02; done", marker), error));
+        CHECK(child.start(shell("trap 'echo yes > \"$0\"; exit 0' INT; echo ready; while :; do sleep 0.02; done",
+                                marker),
+                          error));
         CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
         CHECK(child.start(shell("echo second"), error));
         CHECK(std::filesystem::exists(marker));
@@ -3374,7 +3456,9 @@ void testProcess(const std::string& folder) {
         const std::string marker = folder + "/stopped-at-the-end";
         {
             ChildProcess child;
-            CHECK(child.start(shell("trap 'echo yes > \"$0\"; exit 0' INT; echo ready; while :; do sleep 0.02; done", marker), error));
+            CHECK(child.start(shell("trap 'echo yes > \"$0\"; exit 0' INT; echo ready; while :; do sleep 0.02; done",
+                                    marker),
+                              error));
             CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
         }
         CHECK(std::filesystem::exists(marker));
@@ -3394,7 +3478,8 @@ void testProcess(const std::string& folder) {
         }
         CHECK(secondsSince(start) < 0.4);
         CHECK(!std::filesystem::exists(marker));
-        CHECK_MSG(waitUntil([&]() { return std::filesystem::exists(marker); }, 4), "it never finished: it was cut short");
+        CHECK_MSG(waitUntil([&]() { return std::filesystem::exists(marker); }, 4),
+                  "it never finished: it was cut short");
     }
 
     test("process: closing the input of a program that finishes itself lets it finish in its own time");
@@ -3414,7 +3499,8 @@ void testProcess(const std::string& folder) {
     {
         const std::string marker = folder + "/finished-despite-stop";
         ChildProcess child;
-        CHECK(child.start(shell("trap '' INT; cat > /dev/null; sleep 2.5; echo finished > \"$0\"", marker), error, OnStop::LetFinish));
+        CHECK(child.start(shell("trap '' INT; cat > /dev/null; sleep 2.5; echo finished > \"$0\"", marker), error,
+                          OnStop::LetFinish));
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         child.stop();
         CHECK_MSG(waitUntil([&]() { return std::filesystem::exists(marker); }, 4),
@@ -3429,7 +3515,8 @@ int main() {
     std::signal(SIGINT, SIG_DFL);
 
     const auto start = std::chrono::steady_clock::now();
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("so101-unit-tests-" + std::to_string(getpid()));
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() / ("so101-unit-tests-" + std::to_string(getpid()));
     std::error_code ignored;
     std::filesystem::remove_all(folder, ignored);
     std::filesystem::create_directories(folder);
