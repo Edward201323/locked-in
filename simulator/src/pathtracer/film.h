@@ -12,9 +12,14 @@ struct Picture {
     std::vector<float3> light;
 };
 
+inline int cellsToCover(int pixels, int cellPixels) { return (pixels + cellPixels - 1) / cellPixels; }
+
+const int kMinNearGlowCellPixels = 16;
+
 inline int nearGlowCellPixels(int width, int height) {
     const long kMaxPixelsStudioDrawsAtTwiceTheSize = 1500000;
-    return static_cast<long>(width) * height <= kMaxPixelsStudioDrawsAtTwiceTheSize ? 16 : 32;
+    const bool isSmall = static_cast<long>(width) * height <= kMaxPixelsStudioDrawsAtTwiceTheSize;
+    return isSmall ? kMinNearGlowCellPixels : 2 * kMinNearGlowCellPixels;
 }
 
 std::vector<unsigned char> develop(const Picture& picture, int threads = 0);

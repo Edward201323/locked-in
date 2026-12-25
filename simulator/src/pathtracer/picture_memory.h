@@ -11,13 +11,18 @@ namespace pathtracer {
 const uint kMaxSamplesPlannedPerPixel = 2048;
 const uint kMaxBlocksPerPiece = 1 << 17;
 
+struct SplitLight {
+    id<MTLTexture> matteAndNoise, restAndNoise;
+};
+
 struct PictureMemory {
     int width = 0, height = 0;
     id<MTLBuffer> pixels, counts, lost;
     id<MTLBuffer> tiles, tileNoise;
     id<MTLBuffer> areas, blocksWanted, blocksInRow, blockList, blockListLength, blockSums;
     id<MTLBuffer> nearGlow, farGlow, print;
-    id<MTLTexture> matte[3], rest[3], shape, light, lightBefore;
+    SplitLight unfiltered, filteredOnce, filteredTwice;
+    id<MTLTexture> shapeThenSpread, light, lightBefore;
 };
 
 class PictureMemoryCache {

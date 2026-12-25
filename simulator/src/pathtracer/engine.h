@@ -25,11 +25,12 @@ const uint32_t kMaxSamplesPerPixel = 16384;
 
 inline bool rendersUntilClean(const Settings& settings) { return settings.samples <= 0; }
 
-inline uint log2SamplesPerBlock(const Settings& settings) {
-    if (rendersUntilClean(settings)) return 6;
-    uint log2Samples = 0;
-    while (log2Samples < 16 && (1 << log2Samples) < settings.samples) ++log2Samples;
-    return log2Samples;
+inline uint log2OfRandomSequenceLength(const Settings& settings) {
+    const int kLengthIfSampleCountIsUnknown = 64;
+    const int samples = rendersUntilClean(settings) ? kLengthIfSampleCountIsUnknown : settings.samples;
+    uint log2Length = 0;
+    while (log2Length < 16 && (1 << log2Length) < samples) ++log2Length;
+    return log2Length;
 }
 
 class Engine {

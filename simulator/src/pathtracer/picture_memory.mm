@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "film.h"
+
 namespace pathtracer {
 
 namespace {
@@ -24,8 +26,14 @@ std::optional<PictureMemory> allocate(int width, int height) {
         allAllocated = allAllocated && texture;
         return texture;
     };
-    const auto cellsOf = [&](size_t cellPixels) {
-        return (width + cellPixels - 1) / cellPixels * ((height + cellPixels - 1) / cellPixels);
+    const auto cellsOf = [&](int cellPixels) {
+        return static_cast<size_t>(cellsToCover(width, cellPixels)) * cellsToCover(height, cellPixels);
+    };
+    const auto glowCells = [&](int minCellPixels) {
+        return static_cast<size_t>(width / minCellPixels + 1) * (height / minCellPixels + 1);
+    };
+    const auto splitLight = [&] {
+        return SplitLight{texture(MTLPixelFormatRGBA16Float), texture(MTLPixelFormatRGBA16Float)};
     };
     const size_t pixels = static_cast<size_t>(width) * height;
     const size_t mostBlocksInRow = static_cast<size_t>(width) * kMaxSamplesPlannedPerPixel / kSamplesPerBlock;
@@ -44,14 +52,13 @@ std::optional<PictureMemory> allocate(int width, int height) {
     memory.blockList = onlyOnChip(std::max(pixels, mostBlocksInRow) * sizeof(uint32_t));
     memory.blockListLength = shared(sizeof(uint32_t));
     memory.blockSums = onlyOnChip(kMaxBlocksPerPiece * sizeof(PixelSums));
-    memory.nearGlow = onlyOnChip((width / 16 + 1) * (height / 16 + 1) * sizeof(float4));
-    memory.farGlow = onlyOnChip((width / 64 + 1) * (height / 64 + 1) * sizeof(float4));
+    memory.nearGlow = onlyOnChip(glowCells(kMinNearGlowCellPixels) * sizeof(float4));
+    memory.farGlow = onlyOnChip(glowCells(kMinNearGlowCellPixels * kNearCellsPerFarCell) * sizeof(float4));
     memory.print = shared(pixels * 3);
-    for (int i = 0; i < 3; ++i) {
-        memory.matte[i] = texture(MTLPixelFormatRGBA16Float);
-        memory.rest[i] = texture(MTLPixelFormatRGBA16Float);
-    }
-    memory.shape = texture(MTLPixelFormatRGBA32Float);
+    memory.unfiltered = splitLight();
+    memory.filteredOnce = splitLight();
+    memory.filteredTwice = splitLight();
+    memory.shapeThenSpread = texture(MTLPixelFormatRGBA32Float);
     memory.light = texture(MTLPixelFormatRGBA32Float);
     memory.lightBefore = texture(MTLPixelFormatRGBA16Float);
     if (!allAllocated) return std::nullopt;

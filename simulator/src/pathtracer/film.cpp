@@ -14,8 +14,8 @@ class DownscaledLight {
 public:
     DownscaledLight(const Picture& picture, int cellPixels, int threads)
         : cellPixels_(cellPixels),
-          columns_((picture.width + cellPixels - 1) / cellPixels),
-          rows_((picture.height + cellPixels - 1) / cellPixels),
+          columns_(cellsToCover(picture.width, cellPixels)),
+          rows_(cellsToCover(picture.height, cellPixels)),
           averages_(static_cast<size_t>(columns_) * rows_) {
         inParallel(rows_, threads, [&](int row) {
             for (int column = 0; column < columns_; ++column) {

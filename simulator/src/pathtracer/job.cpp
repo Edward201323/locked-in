@@ -418,7 +418,7 @@ bool Job::Worker::refine(const Request& request, const std::shared_ptr<const Wor
         const bool failed = !engine.failure().empty();
         if (stop && !failed) return true;
         if (hasMoreToDo && !isTimeForNextPrint(started, lastPrint)) continue;
-        if (failed || !engine.print(print_.forScreen)) {
+        if (failed || !engine.developBgra(print_.forScreen)) {
             reportFailure(request, engine.failure());
             return false;
         }
