@@ -9,6 +9,7 @@
 #include "stl.h"
 
 const double kCreaseDegrees = 35;
+const size_t kFloatsBeforeNormal = 3;
 
 struct StoredNormals {
     const float* normals = nullptr;
@@ -21,13 +22,15 @@ struct StoredNormals {
         for (size_t i = 0; i < 3; ++i) {
             const size_t corner = triangle * 3 + i;
             const size_t index = shortIndices ? shortIndices[corner] : longIndices[corner];
-            std::memcpy(triangleVertices + i * kFloatsPerVertex + 3, normals + index * 3, 3 * sizeof(float));
+            float* const vertex = triangleVertices + i * kFloatsPerVertex;
+            std::memcpy(vertex + kFloatsBeforeNormal, normals + index * 3, 3 * sizeof(float));
         }
     }
 };
 
 class NormalStore {
 public:
+    NormalStore() = default;
     explicit NormalStore(const std::string& path);
     ~NormalStore();
     NormalStore(const NormalStore&) = delete;
@@ -39,7 +42,8 @@ public:
 
 private:
     const char* data_ = nullptr;
-    size_t size_ = 0, partCount_ = 0;
+    size_t size_ = 0;
+    size_t partCount_ = 0;
 };
 
 bool loadParts(std::map<std::string, Mesh>& meshes, const NormalStore& store, int& computed, std::string& error);
