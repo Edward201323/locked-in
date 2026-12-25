@@ -1,0 +1,250 @@
+#pragma once
+
+namespace studio {
+
+const char* const kVersion = "#version 410 core\n";
+
+const char* const kCommon = R"(
+const float PI = 3.14159265;
+const float kGoldenAngle = 2.39996323;
+
+const vec3 kPaperColor = vec3(0.385, 0.385, 0.394);
+const vec3 kTableColor = vec3(0.115, 0.118, 0.122);
+
+uniform float uTableTop;
+uniform float uPaperHeight;
+uniform vec2 uTableCentre;
+uniform vec2 uTableHalf;
+const float kTableCorner = 0.03;
+const float kTableTolerance = 0.001;
+
+float square(float x) {
+    return x * x;
+}
+
+float outsideTable(vec2 fromCentre) {
+    vec2 q = abs(fromCentre) - uTableHalf + kTableCorner;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - kTableCorner;
+}
+
+vec2 pointOnDisc(int i, int count, float radius) {
+    float reach = radius * sqrt((float(i) + 0.5) / float(count));
+    float angle = kGoldenAngle * float(i);
+    return reach * vec2(cos(angle), sin(angle));
+}
+
+int indexIn2x2(ivec2 pixel) {
+    return (pixel.x & 1) + 2 * (pixel.y & 1);
+}
+
+int indexIn4x4(ivec2 pixel) {
+    return (pixel.x & 3) + 4 * (pixel.y & 3);
+}
+
+const float kPaperFlatRadius = 0.9;
+const float kPaperCurveRadius = 2.8;
+const float kPaperFineRadius = 0.35;
+
+vec2 paperToTexture(vec2 unrolled) {
+    return 0.5 + 0.5 * unrolled / (kPaperFineRadius + abs(unrolled));
+}
+
+vec2 textureToPaper(vec2 at) {
+    vec2 u = at * 2.0 - 1.0;
+    return u * kPaperFineRadius / max(1.0 - abs(u), 0.02);
+}
+
+void paperSurface(vec2 unrolled, out vec3 position, out vec3 normal) {
+    float along = length(unrolled);
+    vec2 outward = along > 1e-5 ? unrolled / along : vec2(1.0, 0.0);
+    float angle = clamp((along - kPaperFlatRadius) / kPaperCurveRadius, 0.0, 0.5 * PI);
+    float radius = min(along, kPaperFlatRadius) + kPaperCurveRadius * sin(angle);
+    float aboveCurve = max(along - kPaperFlatRadius - kPaperCurveRadius * 0.5 * PI, 0.0);
+    float height = kPaperCurveRadius * (1.0 - cos(angle)) + aboveCurve;
+    position = vec3(uTableCentre + outward * radius, uPaperHeight + height);
+    normal = vec3(-outward * sin(angle), cos(angle));
+}
+)";
+
+const char* const kFullScreenVertex = R"(
+out vec2 vAt;
+
+void main() {
+    vec2 corner = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    vAt = corner * 0.5 + 0.5;
+    gl_Position = vec4(corner, 1.0, 1.0);
+}
+)";
+
+const char* const kNothingFragment = R"(
+void main() {}
+)";
+
+const char* const kLights = R"(
+const int kSoftboxPoints = 48;
+const int kBelowFrom = 144;
+const int kLightPoints = 176;
+
+layout(std140) uniform Lights {
+    mat4 uToTile[kLightPoints];
+    vec4 uLightPosition[kLightPoints];
+    vec4 uLightPowerAndSolidAngle[kLightPoints];
+};
+)";
+
+const char* const kBelow = R"(
+uniform sampler2D uTableLight;
+uniform sampler2D uPaperLight;
+
+vec3 lightFromBelow(vec3 from, vec3 direction, float coneWidthPerMetre) {
+    float toPaper = (from.z - uPaperHeight) / -direction.z;
+    vec2 onPaper = from.xy + direction.xy * toPaper - uTableCentre;
+    vec3 paper = kPaperColor / PI * textureLod(uPaperLight, paperToTexture(onPaper), 5.0).rgb;
+    float toTable = (from.z - uTableTop) / -direction.z;
+    if (toTable < -kTableTolerance) return paper;
+    vec2 onTable = from.xy + direction.xy * toTable - uTableCentre;
+    float spread = coneWidthPerMetre * max(toTable, 0.0);
+    float level = log2(max(spread * float(textureSize(uTableLight, 0).x) / (2.0 * uTableHalf.x), 2.0));
+    vec3 table = kTableColor / PI * textureLod(uTableLight, 0.5 + 0.5 * onTable / uTableHalf, level).rgb;
+    return mix(table, paper, smoothstep(-0.5 * spread - 1e-4, 0.5 * spread + 1e-4, outsideTable(onTable)));
+}
+)";
+
+const char* const kContact = R"(
+uniform bool uAnyObjectsOnPaper;
+uniform sampler2D uContactLight;
+uniform vec2 uPatchFromTableCentre;
+uniform vec2 uPatchHalf;
+
+float lightPastObjects(vec2 onPaper) {
+    if (!uAnyObjectsOnPaper) return 1.0;
+    vec2 onPatch = (onPaper - uPatchFromTableCentre) / uPatchHalf;
+    bool isInPatch = max(abs(onPatch.x), abs(onPatch.y)) < 1.0;
+    return isInPatch ? textureLod(uContactLight, 0.5 + 0.5 * onPatch, 0.0).r : 1.0;
+}
+
+float lightPastObjectsWhereRayMeetsPaper(vec3 from, vec3 directionDown) {
+    vec2 meeting = from.xy + directionDown.xy * (from.z - uPaperHeight) / -directionDown.z;
+    return lightPastObjects(meeting - uTableCentre);
+}
+)";
+
+const char* const kGather = R"(
+uniform sampler2DShadow uSoftboxShadows;
+uniform sampler2DShadow uDomeShadows;
+
+const float kBelowConeWidthPerMetre = 0.3;
+const vec3 kArmGlow = vec3(0.120, 0.116, 0.108);
+
+vec2 onSoftboxTiles(int i, vec2 inTile) {
+    return (vec2(i % 8, i / 8) + inTile) / vec2(8.0, 6.0);
+}
+
+vec2 onDomeTiles(int i, vec2 inTile) {
+    return (vec2(i % 16, i / 16) + inTile) / vec2(16.0, 8.0);
+}
+
+float lightPastTable(vec2 fromCentre, float depthBelowTop, vec3 toLight) {
+    const int kSteps = 4;
+    vec2 acrossTopLayer = toLight.xy / max(toLight.z, 1e-3) * depthBelowTop;
+    float nearest = 1.0;
+    for (int i = 0; i <= kSteps; ++i) {
+        nearest = min(nearest, outsideTable(fromCentre + acrossTopLayer * float(i) / float(kSteps)));
+    }
+    return smoothstep(-0.003, 0.003, nearest);
+}
+
+float shadowMapLight(int i, vec3 from) {
+    vec4 projected = uToTile[i] * vec4(from, 1.0);
+    vec2 inTile = projected.xy / projected.w;
+    if (any(lessThan(inTile, vec2(0.0))) || any(greaterThan(inTile, vec2(1.0)))) return 1.0;
+    float depth = min(projected.z / projected.w, 1.0);
+    if (i < kSoftboxPoints) return texture(uSoftboxShadows, vec3(onSoftboxTiles(i, inTile), depth));
+    return texture(uDomeShadows, vec3(onDomeTiles(i - kSoftboxPoints, inTile), depth));
+}
+
+vec3 lightArriving(int i, vec3 position, vec3 toLight, float squaredDistance) {
+    if (i < kBelowFrom) return uLightPowerAndSolidAngle[i].rgb / squaredDistance;
+    return lightFromBelow(position, toLight, kBelowConeWidthPerMetre) * uLightPowerAndSolidAngle[i].w;
+}
+
+vec3 collectLight(vec3 position, vec3 normal, int first, int last, float softenRadius, ivec2 pixel) {
+    vec3 light = vec3(0.0);
+    for (int i = first; i < last; ++i) {
+        vec3 toLight = uLightPosition[i].xyz - position;
+        float squaredDistance = dot(toLight, toLight);
+        toLight *= inversesqrt(squaredDistance);
+        float cosine = dot(normal, toLight);
+        if (cosine <= 0.0) continue;
+        vec3 arriving = lightArriving(i, position, toLight, squaredDistance);
+        float reached = 0.0;
+        if (softenRadius > 0.0) {
+            float spin = float(i) + kGoldenAngle * float(indexIn4x4(pixel));
+            for (int k = 0; k < 2; ++k) {
+                float turn = spin + PI * float(k);
+                float reach = softenRadius * sqrt((float(k) + 0.5) / 2.0);
+                reached += 0.5 * shadowMapLight(i, position + vec3(cos(turn), sin(turn), 0.0) * reach);
+            }
+        } else {
+            reached = shadowMapLight(i, position);
+        }
+        light += cosine * mix(kArmGlow * uLightPowerAndSolidAngle[i].w, arriving, reached);
+    }
+    return light;
+}
+)";
+
+const char* const kBlockers = R"(
+uniform sampler2D uSoftboxDepths;
+uniform float uShadowEdgeSpacingPerHeight;
+
+float blockerHeight(int i, vec3 from) {
+    mat4 rows = transpose(uToTile[i]);
+    vec4 projected = uToTile[i] * vec4(from, 1.0);
+    vec2 inTile = projected.xy / projected.w;
+    float depth = textureLod(uSoftboxDepths, onSoftboxTiles(i, inTile), 0.0).r;
+    bool isBlocked = depth < min(projected.z / projected.w, 1.0);
+    if (!isBlocked) return 0.0;
+    float depthScale = dot(rows[2].xyz, rows[3].xyz);
+    float depthShift = rows[2].w - depthScale * rows[3].w;
+    float blockerDistance = depthShift / (depth - depthScale);
+    return (1.0 - blockerDistance / projected.w) * (uLightPosition[i].z - from.z);
+}
+
+float shadowEdgeSpacing(sampler2D blockerHeights, int channel, vec2 at, vec2 areaHalf) {
+    const int kTaps = 8;
+    const float kSearchRadius = 0.018;
+    float sum = 0.0;
+    float hits = 0.0;
+    for (int i = 0; i < kTaps; ++i) {
+        vec2 tap = at + pointOnDisc(i, kTaps, kSearchRadius) / (2.0 * areaHalf);
+        float height = textureLod(blockerHeights, tap, 0.0)[channel];
+        if (height > 0.0) {
+            sum += height;
+            hits += 1.0;
+        }
+    }
+    return hits > 0.0 ? uShadowEdgeSpacingPerHeight * sum / hits : 0.0;
+}
+)";
+
+const char* const kReflections = R"(
+uniform sampler2D uStudio;
+const float kStudioLevels = 6.0;
+
+vec3 studioReflection(vec3 direction, float roughness) {
+    vec2 at = vec2(atan(direction.y, direction.x) / (2.0 * PI), acos(clamp(direction.z, -1.0, 1.0)) / PI);
+    return textureLod(uStudio, at, roughness * (kStudioLevels - 1.0)).rgb;
+}
+)";
+
+const char* const kCamera = R"(
+uniform vec3 uEye;
+uniform vec3 uForward;
+
+vec3 fresnel(vec3 mirror, float cosine, float roughness) {
+    return mirror + (max(vec3(1.0 - roughness), mirror) - mirror) * pow(1.0 - cosine, 5.0);
+}
+)";
+
+}

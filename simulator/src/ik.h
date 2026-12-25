@@ -15,5 +15,5 @@ using IkDepth = std::function<double(const std::vector<double>&)>;
 double solveIk(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain, int tipLink,
                Vec3 target, int iterations = 30, const IkDepth& depth = nullptr);
 
-double solveIkAnywhere(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain, int tipLink,
-                       Vec3 target, int tries = 16, const IkDepth& depth = nullptr);
+double solveIkAnywhere(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain,
+                       int tipLink, Vec3 target, int tries = 16, const IkDepth& depth = nullptr);

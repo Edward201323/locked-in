@@ -6,28 +6,54 @@ namespace studio {
 
 namespace {
 
-const double kPi = 3.14159265358979323846;
 const Vec3 kAim{0.08, 0, 0.12};
 
-Softbox aimed(double azimuth, double elevation, double distance, double halfWidth, double halfHeight, Vec3 radiance) {
-    const double a = azimuth * kPi / 180, e = elevation * kPi / 180;
-    const Vec3 toward{std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
-    const Vec3 across = normalize(cross({0, 0, 1}, toward)), up = cross(toward, across);
+struct Direction {
+    double azimuthDegrees, elevationDegrees;
+};
+
+Softbox aimedSoftbox(Direction direction, double distance, double halfWidth, double halfHeight, Vec3 radiance) {
+    const double azimuth = direction.azimuthDegrees * M_PI / 180;
+    const double elevation = direction.elevationDegrees * M_PI / 180;
+    const Vec3 toward{std::cos(elevation) * std::cos(azimuth), std::cos(elevation) * std::sin(azimuth),
+                      std::sin(elevation)};
+    const Vec3 across = normalize(cross({0, 0, 1}, toward));
+    const Vec3 up = cross(toward, across);
     return {kAim + toward * distance, across * halfWidth, up * halfHeight, radiance};
 }
 
-// Points spread over a softbox so that, looked at along any line, no two are behind each other (Roberts' R2 sequence).
-// With points in rows, the straight edges of the arm would draw stripes into their shadows.
-// The points fill `part` of the box and have the power of all of it.
-void addSoftbox(std::vector<LightPoint>& points, const Softbox& box, int count, double part) {
+double fraction(double x) {
+    return x - std::floor(x);
+}
+
+void addPointsSpreadByR2Sequence(std::vector<LightPoint>& points, const Softbox& box, int count, double usedPart) {
     const Vec3 normal = normalize(cross(box.across, box.up));
-    const double area = 4 * length(box.across) * length(box.up) / count;
+    const double areaPerPoint = 4 * length(box.across) * length(box.up) / count;
     for (int i = 0; i < count; ++i) {
-        const double u = 0.5 + i * 0.7548776662466927, v = 0.5 + i * 0.5698402909980532;
-        const double x = part * (2 * (u - std::floor(u)) - 1), y = part * (2 * (v - std::floor(v)) - 1);
+        const double u = 0.5 + i * 0.7548776662466927;
+        const double v = 0.5 + i * 0.5698402909980532;
+        const double x = usedPart * (2 * fraction(u) - 1);
+        const double y = usedPart * (2 * fraction(v) - 1);
         const Vec3 position = box.centre + box.across * x + box.up * y;
-        const double facing = std::fabs(dot(normal, normalize(kAim - position)));
-        points.push_back({position, box.radiance * (area * facing), 0});
+        const double cosine = std::fabs(dot(normal, normalize(kAim - position)));
+        points.push_back({position, box.radiance * (areaPerPoint * cosine), 0});
+    }
+}
+
+enum class Hemisphere { Above, Below };
+
+void addDome(std::vector<LightPoint>& points, int count, Hemisphere hemisphere) {
+    const double kDistance = 4;
+    const double kGoldenAngle = M_PI * (3 - std::sqrt(5.0));
+    const double solidAngle = 2 * M_PI / count;
+    const bool isAbove = hemisphere == Hemisphere::Above;
+    for (int i = 0; i < count; ++i) {
+        const double z = (i + 0.5) / count;
+        const double radius = std::sqrt(1 - z * z);
+        const double turn = i * kGoldenAngle;
+        const Vec3 direction{radius * std::cos(turn), radius * std::sin(turn), isAbove ? z : -z};
+        const Vec3 radiance = isAbove ? domeRadiance(direction) : Vec3{};
+        points.push_back({kAim + direction * kDistance, radiance * (solidAngle * kDistance * kDistance), solidAngle});
     }
 }
 
@@ -35,8 +61,8 @@ void addSoftbox(std::vector<LightPoint>& points, const Softbox& box, int count, 
 
 std::vector<Softbox> softboxes() {
     return {
-        aimed(0, 50, 1.25, 0.30, 0.24, Vec3{1.00, 0.985, 0.955} * 36.0),
-        aimed(-165, 38, 1.60, 0.45, 0.60, Vec3{0.95, 0.98, 1.00} * 5.4),
+        aimedSoftbox({0, 50}, 1.25, 0.30, 0.24, Vec3{1.00, 0.985, 0.955} * 36.0),
+        aimedSoftbox({-165, 38}, 1.60, 0.45, 0.60, Vec3{0.95, 0.98, 1.00} * 5.4),
     };
 }
 
@@ -46,25 +72,13 @@ Vec3 domeRadiance(Vec3 direction) {
 }
 
 std::vector<LightPoint> lightPoints() {
-    std::vector<LightPoint> points;
+    const int kMainSoftboxPoints = 40;
     const std::vector<Softbox> boxes = softboxes();
-    addSoftbox(points, boxes[0], 40, kLampPart);
-    addSoftbox(points, boxes[1], 8, 1);
-
-    const double kDomeDistance = 4;
-    const double kGoldenTurn = kPi * (3 - std::sqrt(5.0));
-    auto addDome = [&](int count, double sign) {
-        const double solidAngle = 2 * kPi / count;
-        for (int i = 0; i < count; ++i) {
-            const double z = (i + 0.5) / count, r = std::sqrt(1 - z * z), turn = i * kGoldenTurn;
-            const Vec3 direction{r * std::cos(turn), r * std::sin(turn), sign * z};
-            const Vec3 radiance = sign > 0 ? domeRadiance(direction) : Vec3{};
-            points.push_back({kAim + direction * kDomeDistance,
-                              radiance * (solidAngle * kDomeDistance * kDomeDistance), solidAngle});
-        }
-    };
-    addDome(kDomePoints, 1);
-    addDome(kBelowPoints, -1);
+    std::vector<LightPoint> points;
+    addPointsSpreadByR2Sequence(points, boxes[0], kMainSoftboxPoints, kLampPart);
+    addPointsSpreadByR2Sequence(points, boxes[1], kSoftboxPoints - kMainSoftboxPoints, 1);
+    addDome(points, kDomePoints, Hemisphere::Above);
+    addDome(points, kBelowPoints, Hemisphere::Below);
     return points;
 }
 

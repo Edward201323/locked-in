@@ -18,7 +18,7 @@ bool Renderer::prepare(const std::string& name, std::string& error) {
         error = "There is no style called " + name + ". The styles are: " + styleNames() + ".";
         return false;
     }
-    if (!ready_.count(name)) {
+    if (!startedStyles_.count(name)) {
         std::unique_ptr<Style> style = entry->make();
         resetState();
         const bool ok = style->init(error);
@@ -28,7 +28,7 @@ bool Renderer::prepare(const std::string& name, std::string& error) {
             return false;
         }
         if (style->meanwhile() && !prepare(style->meanwhile(), error)) return false;
-        ready_[name] = std::move(style);
+        startedStyles_[name] = std::move(style);
     }
     return true;
 }
@@ -40,10 +40,10 @@ int Renderer::addMesh(const Mesh& mesh) {
 
 void Renderer::render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items) {
     const Frame frame{width, height, 0, seconds, frames_++, scene, items, meshes_, tracing_};
-    Style* style = ready_.at(name_).get();
+    Style* style = startedStyles_.at(name_).get();
     resetState();
     if (!style->ready(frame)) {
-        style = ready_.at(style->meanwhile()).get();
+        style = startedStyles_.at(style->meanwhile()).get();
         resetState();
     }
     style->render(frame);
@@ -52,10 +52,10 @@ void Renderer::render(int width, int height, double seconds, const Scene& scene,
 
 void Renderer::getReady(int width, int height, const Scene& scene, const std::vector<DrawItem>& items) {
     for (const StyleEntry& entry : allStyles()) {
-        std::string error;  // setStyle() will come across it again
-        if (entry.name == name_ || !prepare(entry.name, error)) continue;
+        std::string ignoredError;
+        if (entry.name == name_ || !prepare(entry.name, ignoredError)) continue;
         resetState();
-        ready_.at(entry.name)->getReady({width, height, 0, 0, frames_, scene, items, meshes_, tracing_});
+        startedStyles_.at(entry.name)->getReady({width, height, 0, 0, frames_, scene, items, meshes_, tracing_});
         resetState();
     }
 }

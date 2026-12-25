@@ -53,9 +53,18 @@ private:
         double radius = 0;
         std::vector<Cluster> clusters;
     };
-    double between(size_t a, size_t b, const Mat4& across, double within) const;
+    struct Pair {
+        bool compared = true;
+        double forgivenMetres = 0;
+    };
+
+    static void buildSolid(const std::vector<Vec3>& triangles, Solid& solid);
+    static double distanceBetween(const Solid& points, const Solid& surface, const Mat4& pointsToSurface,
+                                  double within);
+
+    Pair& pair(size_t a, size_t b) { return pairs_[a * solids_.size() + b]; }
+    const Pair& pair(size_t a, size_t b) const { return pairs_[a * solids_.size() + b]; }
 
     std::vector<Solid> solids_;
-    std::vector<char> compared_;
-    std::vector<double> forgiven_;
+    std::vector<Pair> pairs_;
 };

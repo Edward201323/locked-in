@@ -10,7 +10,7 @@ enum class Role {
     Printed,
     Servo,
     Marker,
-    Object,  // anything that is not part of the arm; drawn with its own material
+    Object,
 };
 
 struct Material {
@@ -22,14 +22,14 @@ struct Material {
 struct DrawItem {
     int mesh = 0;
     Mat4 model;
-    Material material;  // of an object or the marker. What the arm and the table are made of is for the style to say
+    Material material;
     Role role = Role::Printed;
 };
 
 struct Scene {
     Vec3 eye, target;
     double verticalFov = 0.6;
-    bool tableGrid = false;  // lines every 10 cm on the table
+    bool tableGrid = false;
 };
 
 struct SceneMesh {

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -18,26 +18,98 @@
 
 namespace {
 
-struct Header {
+struct FileHeader {
     char magic[8];
-    uint64_t check;    // the fingerprint of what follows, up to the end of the list of parts
-    uint64_t code;     // the version of smoothNormals
-    double crease;
-    uint64_t parts;
+    uint64_t fingerprintOfRestOfHeaderAndPartList;
+    uint64_t codeVersion;
+    double creaseDegrees;
+    uint64_t partCount;
 };
-struct Part {
-    uint64_t file, check;      // the fingerprints of the STL file and of this part's normals below
-    uint64_t begin, size;      // where those are: first the different normals, then which of them each corner has
-    uint64_t corners, normals;
+
+struct PartEntry {
+    uint64_t stlFingerprint;
+    uint64_t dataFingerprint;
+    uint64_t dataOffset;
+    uint64_t dataBytes;
+    uint64_t cornerCount;
+    uint64_t normalCount;
 };
+
 const char kMagic[8] = {'S', 'O', '1', '0', '1', 'n', 'r', 'm'};
-const size_t kChecked = offsetof(Header, code);
+const size_t kFingerprintedFrom = offsetof(FileHeader, codeVersion);
+const size_t kNormalBytes = 3 * sizeof(float);
+const size_t kDataAlignment = 8;
 
-size_t indexBytes(size_t normals) { return normals <= 65536 ? 2 : 4; }
+using NormalBits = std::array<uint32_t, 3>;
 
-uint64_t thisCode() {
-    const std::string code = NORMALS_CODE;
-    return fingerprint(code.data(), code.size());
+struct NormalBitsHash {
+    size_t operator()(const NormalBits& normal) const {
+        return fingerprint(reinterpret_cast<const char*>(normal.data()), kNormalBytes);
+    }
+};
+
+size_t bytesPerIndex(size_t normalCount) {
+    return normalCount <= 65536 ? sizeof(uint16_t) : sizeof(uint32_t);
+}
+
+uint64_t currentCodeVersion() {
+    const std::string hashOfSources = NORMALS_CODE;
+    return fingerprint(hashOfSources.data(), hashOfSources.size());
+}
+
+size_t partCountIfUsable(const char* data, size_t size) {
+    FileHeader header;
+    std::memcpy(&header, data, sizeof header);
+    if (std::memcmp(header.magic, kMagic, sizeof kMagic) != 0) return 0;
+    if (header.codeVersion != currentCodeVersion() || header.creaseDegrees != kCreaseDegrees) return 0;
+    if (header.partCount > (size - sizeof header) / sizeof(PartEntry)) return 0;
+    const size_t fingerprintedBytes = sizeof header - kFingerprintedFrom + header.partCount * sizeof(PartEntry);
+    if (fingerprint(data + kFingerprintedFrom, fingerprintedBytes) != header.fingerprintOfRestOfHeaderAndPartList) {
+        return 0;
+    }
+    return header.partCount;
+}
+
+bool isIntact(const PartEntry& part, const char* data, size_t size) {
+    if (part.dataOffset > size || part.dataBytes > size - part.dataOffset) return false;
+    if (part.dataOffset % kDataAlignment != 0 || part.normalCount > part.cornerCount) return false;
+    const size_t expectedBytes =
+        part.normalCount * kNormalBytes + part.cornerCount * bytesPerIndex(part.normalCount);
+    if (part.dataBytes != expectedBytes) return false;
+    return fingerprint(data + part.dataOffset, part.dataBytes) == part.dataFingerprint;
+}
+
+std::string packNormals(const Mesh& mesh, PartEntry& part) {
+    std::unordered_map<NormalBits, uint32_t, NormalBitsHash> indexOf;
+    std::vector<uint32_t> cornerIndices;
+    std::string packed;
+    for (size_t at = 0; at < mesh.vertices.size(); at += 6) {
+        NormalBits normal;
+        std::memcpy(normal.data(), &mesh.vertices[at + 3], kNormalBytes);
+        const auto [found, isNew] = indexOf.insert({normal, static_cast<uint32_t>(indexOf.size())});
+        if (isNew) packed.append(reinterpret_cast<const char*>(normal.data()), kNormalBytes);
+        cornerIndices.push_back(found->second);
+    }
+    const size_t indexBytes = bytesPerIndex(indexOf.size());
+    for (uint32_t index : cornerIndices) packed.append(reinterpret_cast<const char*>(&index), indexBytes);
+
+    part.stlFingerprint = mesh.fingerprint;
+    part.dataFingerprint = fingerprint(packed.data(), packed.size());
+    part.dataBytes = packed.size();
+    part.cornerCount = cornerIndices.size();
+    part.normalCount = indexOf.size();
+    return packed;
+}
+
+bool replaceFileAtomically(const std::string& path, const std::string& bytes) {
+    const std::string unfinished = path + "." + std::to_string(getpid()) + ".new";
+    std::ofstream file(unfinished, std::ios::binary);
+    file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    file.close();
+    if (!file) return false;
+    std::error_code failed;
+    std::filesystem::rename(unfinished, path, failed);
+    return !failed;
 }
 
 }
@@ -46,80 +118,65 @@ NormalStore::NormalStore(const std::string& path) {
     const int file = open(path.c_str(), O_RDONLY);
     if (file < 0) return;
     struct stat about;
-    if (fstat(file, &about) == 0 && S_ISREG(about.st_mode) && about.st_size >= static_cast<off_t>(sizeof(Header))) {
+    if (fstat(file, &about) == 0 && S_ISREG(about.st_mode) &&
+        about.st_size >= static_cast<off_t>(sizeof(FileHeader))) {
         void* const mapped = mmap(nullptr, static_cast<size_t>(about.st_size), PROT_READ, MAP_PRIVATE, file, 0);
-        if (mapped != MAP_FAILED) data_ = static_cast<const char*>(mapped), size_ = static_cast<size_t>(about.st_size);
+        if (mapped != MAP_FAILED) {
+            data_ = static_cast<const char*>(mapped);
+            size_ = static_cast<size_t>(about.st_size);
+        }
     }
     close(file);
-    if (!data_) return;
-    Header header;
-    std::memcpy(&header, data_, sizeof header);
-    if (std::memcmp(header.magic, kMagic, sizeof kMagic) != 0 || header.code != thisCode() || header.crease != kCreaseDegrees) return;
-    if (header.parts > (size_ - sizeof header) / sizeof(Part)) return;
-    if (fingerprint(data_ + kChecked, sizeof header - kChecked + header.parts * sizeof(Part)) != header.check) return;
-    parts_ = header.parts;
+    if (data_) partCount_ = partCountIfUsable(data_, size_);
 }
 
 NormalStore::~NormalStore() {
     if (data_) munmap(const_cast<char*>(data_), size_);
 }
 
-NormalStore::Normals NormalStore::find(uint64_t file, size_t corners) const {
-    for (size_t i = 0; i < parts_; ++i) {
-        Part part;
-        std::memcpy(&part, data_ + sizeof(Header) + i * sizeof part, sizeof part);
-        if (part.file != file || part.corners != corners) continue;
-        if (part.begin > size_ || part.size > size_ - part.begin || part.begin % 8 != 0) return {};
-        if (part.normals > corners || part.size != part.normals * 12 + corners * indexBytes(part.normals)) return {};
-        const char* const normals = data_ + part.begin;
-        if (fingerprint(normals, part.size) != part.check) return {};
-        const char* const numbers = normals + part.normals * 12;
-        const bool two = indexBytes(part.normals) == 2;
-        return {reinterpret_cast<const float*>(normals), two ? reinterpret_cast<const uint16_t*>(numbers) : nullptr,
-                two ? nullptr : reinterpret_cast<const uint32_t*>(numbers)};
+StoredNormals NormalStore::find(uint64_t stlFingerprint, size_t triangleCount) const {
+    for (size_t i = 0; i < partCount_; ++i) {
+        PartEntry part;
+        std::memcpy(&part, data_ + sizeof(FileHeader) + i * sizeof part, sizeof part);
+        if (part.stlFingerprint != stlFingerprint || part.cornerCount != triangleCount * 3) continue;
+        if (!isIntact(part, data_, size_)) return {};
+        const char* const normals = data_ + part.dataOffset;
+        const char* const indices = normals + part.normalCount * kNormalBytes;
+        StoredNormals found;
+        found.normals = reinterpret_cast<const float*>(normals);
+        if (bytesPerIndex(part.normalCount) == sizeof(uint16_t)) {
+            found.shortIndices = reinterpret_cast<const uint16_t*>(indices);
+        } else {
+            found.longIndices = reinterpret_cast<const uint32_t*>(indices);
+        }
+        return found;
     }
     return {};
 }
 
 bool NormalStore::write(const std::string& path, const std::map<std::string, Mesh>& meshes, std::string& error) {
-    struct Hash {
-        size_t operator()(const std::array<uint32_t, 3>& n) const { return fingerprint(reinterpret_cast<const char*>(n.data()), 12); }
-    };
-    std::vector<Part> parts;
-    std::string body;
+    const size_t dataStart = sizeof(FileHeader) + meshes.size() * sizeof(PartEntry);
+    std::vector<PartEntry> parts;
+    std::string allData;
     for (const auto& [name, mesh] : meshes) {
-        std::unordered_map<std::array<uint32_t, 3>, uint32_t, Hash> numbers;
-        std::vector<uint32_t> which;
-        std::string packed;
-        for (size_t at = 0; at < mesh.vertices.size(); at += 6) {
-            std::array<uint32_t, 3> normal;
-            std::memcpy(normal.data(), &mesh.vertices[at + 3], 12);
-            const auto [found, added] = numbers.insert({normal, static_cast<uint32_t>(numbers.size())});
-            if (added) packed.append(reinterpret_cast<const char*>(normal.data()), 12);
-            which.push_back(found->second);
-        }
-        for (uint32_t number : which) packed.append(reinterpret_cast<const char*>(&number), indexBytes(numbers.size()));
-        parts.push_back({mesh.fingerprint, fingerprint(packed.data(), packed.size()), body.size(), packed.size(), which.size(), numbers.size()});
-        body += packed;
-        body.resize((body.size() + 7) / 8 * 8);
+        PartEntry part;
+        const std::string packed = packNormals(mesh, part);
+        part.dataOffset = dataStart + allData.size();
+        parts.push_back(part);
+        allData += packed;
+        allData.resize((allData.size() + kDataAlignment - 1) / kDataAlignment * kDataAlignment);
     }
-    const size_t before = sizeof(Header) + parts.size() * sizeof(Part);
-    for (Part& part : parts) part.begin += before;
-    Header header = {{}, 0, thisCode(), kCreaseDegrees, parts.size()};
+
+    FileHeader header = {{}, 0, currentCodeVersion(), kCreaseDegrees, parts.size()};
     std::memcpy(header.magic, kMagic, sizeof kMagic);
-    std::string all(reinterpret_cast<const char*>(&header), sizeof header);
-    all.append(reinterpret_cast<const char*>(parts.data()), parts.size() * sizeof(Part));
-    header.check = fingerprint(all.data() + kChecked, all.size() - kChecked);
-    std::memcpy(&all[0], &header, sizeof header);
-    all += body;
-    // A simulator that is starting meanwhile sees the old file or the new one, whole.
-    const std::string unfinished = path + "." + std::to_string(getpid()) + ".new";
-    std::ofstream file(unfinished, std::ios::binary);
-    file.write(all.data(), static_cast<std::streamsize>(all.size()));
-    file.close();
-    std::error_code failed;
-    if (file) std::filesystem::rename(unfinished, path, failed);
-    if (!file || failed) {
+    std::string bytes(reinterpret_cast<const char*>(&header), sizeof header);
+    bytes.append(reinterpret_cast<const char*>(parts.data()), parts.size() * sizeof(PartEntry));
+    header.fingerprintOfRestOfHeaderAndPartList =
+        fingerprint(bytes.data() + kFingerprintedFrom, bytes.size() - kFingerprintedFrom);
+    std::memcpy(&bytes[0], &header, sizeof header);
+    bytes += allData;
+
+    if (!replaceFileAtomically(path, bytes)) {
         error = "cannot write " + path;
         return false;
     }
@@ -130,36 +187,41 @@ bool loadParts(std::map<std::string, Mesh>& meshes, const NormalStore& store, in
     struct Job {
         const std::string* path;
         Mesh* mesh;
-        uintmax_t size;
+        uintmax_t fileBytes;
         std::string error;
     };
     std::vector<Job> jobs;
     for (auto& [path, mesh] : meshes) {
         std::error_code failed;
-        const uintmax_t size = std::filesystem::file_size(path, failed);
-        jobs.push_back({&path, &mesh, failed ? 0 : size, ""});
+        const uintmax_t fileBytes = std::filesystem::file_size(path, failed);
+        jobs.push_back({&path, &mesh, failed ? 0 : fileBytes, ""});
     }
-    std::vector<Job*> order;
-    for (Job& job : jobs) order.push_back(&job);
-    std::stable_sort(order.begin(), order.end(), [](const Job* a, const Job* b) { return a->size > b->size; });
-    std::atomic<size_t> next{0};
-    std::atomic<int> missing{0};
+    std::vector<Job*> largestFirst;
+    for (Job& job : jobs) largestFirst.push_back(&job);
+    std::stable_sort(largestFirst.begin(), largestFirst.end(),
+                     [](const Job* a, const Job* b) { return a->fileBytes > b->fileBytes; });
+
+    std::atomic<size_t> nextJob{0};
+    std::atomic<int> smoothedHere{0};
     auto work = [&] {
-        for (size_t i; (i = next++) < order.size();) {
-            Job& job = *order[i];
-            bool smooth = false;
-            if (!loadStl(*job.path, *job.mesh, job.error, &store, &smooth) || smooth) continue;
+        while (true) {
+            const size_t i = nextJob++;
+            if (i >= largestFirst.size()) return;
+            Job& job = *largestFirst[i];
+            bool usedStore = false;
+            if (!loadStl(*job.path, *job.mesh, store, usedStore, job.error) || usedStore) continue;
             smoothNormals(*job.mesh, kCreaseDegrees);
-            ++missing;
+            ++smoothedHere;
         }
     };
+    const size_t kMostThreadsThatHelp = 4;
+    const size_t threadCount = std::min(jobs.size(), kMostThreadsThatHelp);
     std::vector<std::thread> workers;
-    // Reading is mostly a matter of memory, and more than four get in each other's way.
-    const size_t threads = std::min<size_t>(jobs.size(), 4);
-    for (size_t i = 1; i < threads; ++i) workers.emplace_back(work);
+    for (size_t i = 1; i < threadCount; ++i) workers.emplace_back(work);
     work();
     for (std::thread& worker : workers) worker.join();
-    computed = missing;
+
+    computed = smoothedHere;
     for (const Job& job : jobs) {
         if (job.error.empty()) continue;
         error = job.error;

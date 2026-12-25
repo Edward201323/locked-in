@@ -4,17 +4,30 @@
 
 namespace studio {
 
+namespace {
+
+Vec3 toThePower(Vec3 color, double exponent) {
+    return {std::pow(color.x, exponent), std::pow(color.y, exponent), std::pow(color.z, exponent)};
+}
+
+}
+
 Material photographed(const DrawItem& item) {
-    if (item.role == Role::Printed) return {{0.80, 0.788, 0.755}, 0.50, 0};
-    if (item.role == Role::Servo) return {{0.017, 0.0185, 0.022}, 0.54, 0};
-    const Vec3 c = item.material.color;
-    if (item.role == Role::Object) {
-        const double kOnScreen = 2.2;  // an object's colour is given as a screen shows it
-        return {{std::pow(c.x, kOnScreen), std::pow(c.y, kOnScreen), std::pow(c.z, kOnScreen)}, item.material.roughness, item.material.metallic};
+    const double kScreenToLinear = 2.2;
+    const double kColorUnchangedByToneCurve = 2.7;
+    const Material& material = item.material;
+    switch (item.role) {
+    case Role::Printed:
+        return {{0.80, 0.788, 0.755}, 0.50, 0};
+    case Role::Servo:
+        return {{0.017, 0.0185, 0.022}, 0.54, 0};
+    case Role::Object:
+        return {toThePower(material.color, kScreenToLinear), material.roughness, material.metallic};
+    case Role::Platform:
+    case Role::Marker:
+        break;
     }
-    // The marker's colour means something, so it has to come out of the camera as it was given.
-    const double kOnFilm = 2.7;
-    return {{std::pow(c.x, kOnFilm), std::pow(c.y, kOnFilm), std::pow(c.z, kOnFilm)}, item.material.roughness, 0};
+    return {toThePower(material.color, kColorUnchangedByToneCurve), material.roughness, 0};
 }
 
 }

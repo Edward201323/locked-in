@@ -1,6 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+
+const double kRadiansPerDegree = M_PI / 180;
 
 struct Vec3 {
     double x = 0, y = 0, z = 0;
@@ -18,6 +21,8 @@ inline Vec3 normalize(Vec3 a) {
     double l = length(a);
     return l > 0 ? a * (1 / l) : a;
 }
+inline Vec3 minPerAxis(Vec3 a, Vec3 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
+inline Vec3 maxPerAxis(Vec3 a, Vec3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
 
 struct Mat4 {
     double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -100,9 +105,15 @@ inline Mat4 lookAt(Vec3 eye, Vec3 target, Vec3 up) {
     Vec3 side = normalize(cross(forward, up));
     Vec3 above = cross(side, forward);
     Mat4 out;
-    out.at(0, 0) = side.x, out.at(0, 1) = side.y, out.at(0, 2) = side.z;
-    out.at(1, 0) = above.x, out.at(1, 1) = above.y, out.at(1, 2) = above.z;
-    out.at(2, 0) = -forward.x, out.at(2, 1) = -forward.y, out.at(2, 2) = -forward.z;
+    out.at(0, 0) = side.x;
+    out.at(0, 1) = side.y;
+    out.at(0, 2) = side.z;
+    out.at(1, 0) = above.x;
+    out.at(1, 1) = above.y;
+    out.at(1, 2) = above.z;
+    out.at(2, 0) = -forward.x;
+    out.at(2, 1) = -forward.y;
+    out.at(2, 2) = -forward.z;
     out.at(0, 3) = -dot(side, eye);
     out.at(1, 3) = -dot(above, eye);
     out.at(2, 3) = dot(forward, eye);
