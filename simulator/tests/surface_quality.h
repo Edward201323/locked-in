@@ -19,7 +19,6 @@ const double kOnCylinderMetres = 1.5e-6;
 const double kSliverMetres = 20e-6;
 const double kNarrowMetres = 200e-6;
 const double kStripMetres = 500e-6;
-const double kVisibleTiltDegrees = 0.1;
 
 inline double angleBetween(Vec3 a, Vec3 b) {
     return std::atan2(length(cross(a, b)), dot(a, b)) / kRadiansPerDegree;
@@ -512,8 +511,8 @@ inline Truth findTruth(const Mesh& mesh) {
 }
 
 struct Score {
-    double flatArea = 0, flatTilt = 0, flatOver = 0, flatWorst = 0;
-    double roundArea = 0, roundTilt = 0, roundOver = 0, roundWorst = 0;
+    double flatArea = 0, flatTilt = 0;
+    double roundArea = 0, roundTilt = 0;
     double otherArea = 0;
     double hardLength = 0, hardKept = 0, softLength = 0, softKept = 0, shallowLength = 0, shallowKept = 0;
     double softJump = 0;
@@ -522,31 +521,16 @@ struct Score {
     double faceted = 0;
     size_t marks = 0;
     size_t notUnit = 0, backwards = 0;
-    std::vector<std::pair<float, float>> flatTilts, roundTilts;
 
     double flatness() const { return flatArea > 0 ? flatTilt / flatArea : 0; }
     double roundness() const { return roundArea > 0 ? roundTilt / roundArea : 0; }
     double meanJump() const { return softLength > 0 ? softJump / softLength : 0; }
 
-    static double percentile(std::vector<std::pair<float, float>> sorted, double part) {
-        std::sort(sorted.begin(), sorted.end());
-        double whole = 0, sum = 0;
-        for (const auto& tilt : sorted) whole += tilt.second;
-        for (const auto& tilt : sorted) {
-            sum += tilt.second;
-            if (sum >= part * whole) return tilt.first;
-        }
-        return 0;
-    }
     void add(const Score& o) {
         flatArea += o.flatArea;
         flatTilt += o.flatTilt;
-        flatOver += o.flatOver;
-        flatWorst = std::max(flatWorst, o.flatWorst);
         roundArea += o.roundArea;
         roundTilt += o.roundTilt;
-        roundOver += o.roundOver;
-        roundWorst = std::max(roundWorst, o.roundWorst);
         otherArea += o.otherArea;
         hardLength += o.hardLength;
         hardKept += o.hardKept;
@@ -563,47 +547,30 @@ struct Score {
         marks += o.marks;
         notUnit += o.notUnit;
         backwards += o.backwards;
-        flatTilts.insert(flatTilts.end(), o.flatTilts.begin(), o.flatTilts.end());
-        roundTilts.insert(roundTilts.end(), o.roundTilts.begin(), o.roundTilts.end());
     }
 };
 
 inline void scoreTilt(Score& s, const Truth& truth, size_t i, const Vec3 (&p)[3], const Vec3 (&n)[3], double area) {
     const int kSplit = 4;
     const double share = 1.0 / (kSplit * kSplit);
-    const bool flat = truth.kind[i] == Kind::Flat;
-    std::vector<std::pair<float, float>>& tilts = flat ? s.flatTilts : s.roundTilts;
-    double sum = 0, over = 0, worst = 0;
-    auto tiltAt = [&](double u, double v) {
+    double meanTilt = 0;
+    const auto addTiltAt = [&](double u, double v) {
         const double w = 1 - u - v;
         const Vec3 facing = truth.facingOnFlatOrRound(i, p[0] * w + p[1] * u + p[2] * v);
-        return angleBetween(n[0] * w + n[1] * u + n[2] * v, facing);
-    };
-    auto look = [&](double u, double v) {
-        const double off = tiltAt(u, v);
-        worst = std::max(worst, off);
-        sum += off * share;
-        if (off > kVisibleTiltDegrees) over += share;
-        if (area > 0) tilts.push_back({static_cast<float>(off), static_cast<float>(area * share)});
+        meanTilt += angleBetween(n[0] * w + n[1] * u + n[2] * v, facing) * share;
     };
     for (int row = 0; row < kSplit; ++row) {
         for (int column = 0; column + row < kSplit; ++column) {
-            look((column + 1.0 / 3) / kSplit, (row + 1.0 / 3) / kSplit);
-            if (column + row + 1 < kSplit) look((column + 2.0 / 3) / kSplit, (row + 2.0 / 3) / kSplit);
+            addTiltAt((column + 1.0 / 3) / kSplit, (row + 1.0 / 3) / kSplit);
+            if (column + row + 1 < kSplit) addTiltAt((column + 2.0 / 3) / kSplit, (row + 2.0 / 3) / kSplit);
         }
     }
-    if (truth.height[i] > kSliverMetres) worst = std::max({worst, tiltAt(0, 0), tiltAt(1, 0), tiltAt(0, 1)});
-    if (!(area > 0)) worst = 0;
-    if (flat) {
+    if (truth.kind[i] == Kind::Flat) {
         s.flatArea += area;
-        s.flatTilt += area * sum;
-        s.flatOver += area * over;
-        s.flatWorst = std::max(s.flatWorst, worst);
+        s.flatTilt += area * meanTilt;
     } else {
         s.roundArea += area;
-        s.roundTilt += area * sum;
-        s.roundOver += area * over;
-        s.roundWorst = std::max(s.roundWorst, worst);
+        s.roundTilt += area * meanTilt;
     }
 }
 
@@ -723,11 +690,9 @@ inline size_t countMarks(const Truth& truth, const Mesh& mesh) {
     return marks;
 }
 
-inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<double>* weightInsteadOfArea = nullptr) {
+inline Score score(const Truth& truth, const Mesh& mesh) {
     Score s;
-    for (size_t i = 0; i < truth.area.size(); ++i) {
-        scoreTriangle(s, truth, mesh, i, weightInsteadOfArea ? (*weightInsteadOfArea)[i] : truth.area[i]);
-    }
+    for (size_t i = 0; i < truth.area.size(); ++i) scoreTriangle(s, truth, mesh, i, truth.area[i]);
     for (size_t e = 0; e < truth.edges.size(); ++e) scoreEdge(s, truth, mesh, truth.edges[e], truth.fold[e]);
     s.faceted = facetedArea(truth, mesh);
     s.marks = countMarks(truth, mesh);
