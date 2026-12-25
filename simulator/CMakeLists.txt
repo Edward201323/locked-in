@@ -105,6 +105,7 @@ add_executable(simulator
   src/stl.cpp
   src/styles/gl_tools.cpp
   src/styles/style.cpp
+  src/textedit.cpp
   src/udp.cpp
   src/ui.cpp
   src/urdf.cpp
