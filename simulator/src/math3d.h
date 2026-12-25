@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 
 const double kRadiansPerDegree = M_PI / 180;
@@ -20,6 +21,8 @@ inline Vec3 normalize(Vec3 a) {
     double l = length(a);
     return l > 0 ? a * (1 / l) : a;
 }
+inline Vec3 minPerAxis(Vec3 a, Vec3 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
+inline Vec3 maxPerAxis(Vec3 a, Vec3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
 
 struct Mat4 {
     double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
