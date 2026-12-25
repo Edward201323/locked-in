@@ -88,6 +88,28 @@ target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
 add_executable(simulator
   src/main.cpp
+  src/app/arm_collision.cpp
+  src/app/arm_model.cpp
+  src/app/arm_session.cpp
+  src/app/arm_session_motion.cpp
+  src/app/captures.cpp
+  src/app/command_checks.cpp
+  src/app/frame_stats.cpp
+  src/app/gripper_target.cpp
+  src/app/menu.cpp
+  src/app/menu_pages.cpp
+  src/app/options.cpp
+  src/app/overlay.cpp
+  src/app/recording_list.cpp
+  src/app/run_window.cpp
+  src/app/scene_items.cpp
+  src/app/state_file.cpp
+  src/app/status_text.cpp
+  src/app/test_script.cpp
+  src/app/trace_to_file.cpp
+  src/app/user_input.cpp
+  src/app/view_camera.cpp
+  src/app/window.cpp
   src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp

@@ -1,0 +1,8 @@
+#pragma once
+
+#include <string>
+
+#include "menu.h"
+
+Notice statusLine(const MenuState& menu, const ArmSession& session, const Readings& readings, double frameStart);
+std::string activityLabel(const ArmSession& session);
