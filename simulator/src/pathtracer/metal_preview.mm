@@ -1,7 +1,10 @@
 #include "metal_preview.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <deque>
+#include <iterator>
 
 #include "chip.h"
 
@@ -9,294 +12,487 @@ namespace pathtracer {
 
 namespace {
 
-const int kSamples = 2;     // fewer do not say how far apart they are
-const int kMostBefore = 16;
-const double kPiece = 4;    // milliseconds, about; the window's own drawing gets in between two of them
-// A picture in a hurry is so much smaller than the view, each way. From one to the next nobody sees the difference.
-const double kParts[] = {1, 0.9, 0.8, 0.71, 0.63, 0.56, 0.5, 0.44, 0.39, 0.35, 0.31, 0.27, 0.24, 0.21, 0.18, 0.15, 0.12, 0.1};
-const int kPartCount = sizeof kParts / sizeof *kParts;
-const double kAfresh = 100;  // milliseconds without a picture, after which the next may have another size at once
+const uint kSamples = 2;
+const float kMaxPicturesReused = 16;
+const double kPieceMs = 4;
+const double kPauseMs = 100;
+const double kScales[] = {1,    0.9,  0.8,  0.71, 0.63, 0.56, 0.5,  0.44, 0.39,
+                          0.35, 0.31, 0.27, 0.24, 0.21, 0.18, 0.15, 0.12, 0.1};
+const int kSmallestScale = static_cast<int>(std::size(kScales)) - 1;
 
-// As in preview.metal.
-struct Quick {
-    uint32_t width, height;
-    simd::uint2 sizeBefore;
-    simd::uint2 within, withinBefore;
-    uint32_t firstRow;
-    uint32_t firstSample, samples;
-    uint32_t seed;
-    int32_t mostBounces;
-    int32_t fromBefore;
-    float mostBefore;
-};
-struct Glow {
-    simd::uint2 cells;
-    uint32_t cell;
+struct Programs {
+    id<MTLComputePipelineState> surfaces, expose, guide, reuseLight, smooth, join;
+    id<MTLComputePipelineState> averageNearCells, averageFarCells, develop;
 };
 
-// What a picture leaves for the next one.
-struct Memory {
-    id<MTLTexture> matte, rest, spots, guide, counts;
-    simd::uint2 size{0, 0}, within{0, 0};
+struct ReusableTextures {
+    id<MTLTexture> matte, rest, spots, guide, pictures;
+    simd::uint2 size{0, 0}, tracedFinePixel{0, 0};
 };
-// The paper for all pictures of one view, whatever their size: a smaller one uses the upper left part of it.
-struct Sheet {
-    int width = 0, height = 0;    // coarse pixels, for the largest picture
-    id<MTLTexture> fine, ground;  // twice as many each way
-    id<MTLTexture> matte, rest, guide, spareMatte, spareRest, light;
-    Memory memories[2];
-    int newest = 0;
+
+struct PreviewMemory {
+    int width = 0, height = 0;
+    id<MTLTexture> fineSpots, matteColor;
+    id<MTLTexture> matte[2], rest[2], guide, light;
+    ReusableTextures reusable[2];
+    int newestReusable = 0;
     id<MTLBuffer> nearGlow, farGlow, print;
 };
 
-double now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-
-}
-
-struct MetalPreview::Insides {
-    id<MTLComputePipelineState> look, expose, guide, rejoin, smooth, join, blurNear, blurFar, develop;
-    std::shared_ptr<Sheet> sheet;   // of the last picture, which the next goes on from
-    int width = 0, height = 0;      // of that picture
-    std::shared_ptr<const World> worldBefore;
-    View viewBefore;
-    id<MTLBuffer> placementsBefore;
-    uint32_t pictures = 0;
-    double msForPixel = 6e-6;       // found out as it goes
-    double doneAt = 0;
-    int part = kPartCount - 1, calm = 0;  // of kParts, and for how many pictures there has been time for a larger one
-    Times times;
-    std::string failure;
-
-    // How large the next picture in a hurry is. Within a movement it changes seldom and by one step, unless there is no time for that.
-    double nextPart(double pixels, double budget) {
-        const auto msFor = [&](int which) { return kParts[which] * kParts[which] * pixels * msForPixel; };
-        if (now() - doneAt > kAfresh) {
-            for (part = 0; part < kPartCount - 1 && msFor(part) > budget; ++part) {}
-            calm = 0;
-        } else if (msFor(part) > 1.12 * budget) {
-            for (++part; part < kPartCount - 1 && msFor(part) > 1.4 * budget; ++part) {}
-            part = std::min(part, kPartCount - 1), calm = 0;
-        } else if (part > 0 && msFor(part - 1) < 0.88 * budget) {  // well below, or it would soon have to go back
-            if (++calm >= 12) --part, calm = 0;
-        } else {
-            calm = 0;
-        }
-        return kParts[part];
-    }
-
-    std::shared_ptr<Sheet> sheetFor(const View& view) {
-        const int width = (view.width + 1) / 2, height = (view.height + 1) / 2;
-        if (sheet && sheet->width == width && sheet->height == height) return sheet;
-        Chip& chip = Chip::instance();
-        auto made = std::make_shared<Sheet>();
-        made->width = width, made->height = height;
-        bool room = true;
-        auto texture = [&](MTLPixelFormat format, int times = 1) {
-            MTLTextureDescriptor* plan = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width * times height:height * times mipmapped:NO];
-            plan.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-            plan.storageMode = MTLStorageModePrivate;
-            const id<MTLTexture> one = [chip.device newTextureWithDescriptor:plan];
-            room = room && one;
-            return one;
-        };
-        for (__strong id<MTLTexture>* one : {&made->matte, &made->rest, &made->guide, &made->spareMatte, &made->spareRest, &made->light}) *one = texture(MTLPixelFormatRGBA16Float);
-        made->fine = texture(MTLPixelFormatRG32Uint, 2), made->ground = texture(MTLPixelFormatRGBA16Float, 2);
-        for (Memory& memory : made->memories) {
-            memory.matte = texture(MTLPixelFormatRGBA16Float), memory.rest = texture(MTLPixelFormatRGBA16Float), memory.guide = texture(MTLPixelFormatRGBA16Float);
-            memory.spots = texture(MTLPixelFormatRG32Uint), memory.counts = texture(MTLPixelFormatRG16Float);
-        }
-        made->nearGlow = chip.buffer((width / 2 + 1) * (height / 2 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
-        made->farGlow = chip.buffer((width / 8 + 1) * (height / 8 + 1) * sizeof(float4), MTLResourceStorageModePrivate);
-        made->print = chip.buffer(static_cast<size_t>(width) * height * 4 * 4);
-        return room && made->nearGlow && made->farGlow && made->print ? made : nullptr;
-    }
-
-    // One picture. False if it was stopped or the chip gave up, which `lost` says.
-    bool attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings, double part, bool hurry, const std::atomic<bool>* stop, bool& lost);
+struct TakenPicture {
+    int width = 0, height = 0;
+    std::shared_ptr<PreviewMemory> memory;
+    std::shared_ptr<const World> world;
+    View view;
+    id<MTLBuffer> placements;
 };
 
-MetalPreview::MetalPreview() : insides_(new Insides) {
+double nowMs() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+class PreviewSize {
+public:
+    double scaleForMoving(double viewPixels, double budgetMs);
+    double scaleForStandingStill(double viewPixels, double budgetMs) const;
+    void learnCost(double startedMs, double pixels);
+    void finished() { lastFinishedMs_ = nowMs(); }
+    double msPerPixel() const { return msPerPixel_; }
+
+private:
+    int firstScaleWithin(int from, double viewPixels, double budgetMs) const;
+    double expectedMs(int scale, double viewPixels) const {
+        return kScales[scale] * kScales[scale] * viewPixels * msPerPixel_;
+    }
+
+    double msPerPixel_ = 6e-6;
+    double lastFinishedMs_ = 0;
+    int scale_ = kSmallestScale;
+    int picturesWithTimeForLarger_ = 0;
+};
+
+int PreviewSize::firstScaleWithin(int from, double viewPixels, double budgetMs) const {
+    int scale = std::min(from, kSmallestScale);
+    while (scale < kSmallestScale && expectedMs(scale, viewPixels) > budgetMs) ++scale;
+    return scale;
+}
+
+double PreviewSize::scaleForMoving(double viewPixels, double budgetMs) {
+    const int kPicturesBeforeGrowing = 12;
+    const bool afterPause = nowMs() - lastFinishedMs_ > kPauseMs;
+    if (afterPause) {
+        scale_ = firstScaleWithin(0, viewPixels, budgetMs);
+        picturesWithTimeForLarger_ = 0;
+    } else if (expectedMs(scale_, viewPixels) > 1.12 * budgetMs) {
+        scale_ = firstScaleWithin(scale_ + 1, viewPixels, 1.4 * budgetMs);
+        picturesWithTimeForLarger_ = 0;
+    } else if (scale_ > 0 && expectedMs(scale_ - 1, viewPixels) < 0.88 * budgetMs) {
+        ++picturesWithTimeForLarger_;
+    } else {
+        picturesWithTimeForLarger_ = 0;
+    }
+    if (picturesWithTimeForLarger_ == kPicturesBeforeGrowing) {
+        --scale_;
+        picturesWithTimeForLarger_ = 0;
+    }
+    return kScales[scale_];
+}
+
+double PreviewSize::scaleForStandingStill(double viewPixels, double budgetMs) const {
+    return std::min(1.0, std::sqrt(budgetMs / (viewPixels * msPerPixel_)));
+}
+
+void PreviewSize::learnCost(double startedMs, double pixels) {
+    const bool chipHadToWakeUp = startedMs - lastFinishedMs_ >= kPauseMs;
+    if (chipHadToWakeUp) return;
+    const double cost = (nowMs() - startedMs) / pixels;
+    msPerPixel_ += 0.3 * (std::min(cost, 2 * msPerPixel_) - msPerPixel_);
+}
+
+std::shared_ptr<PreviewMemory> allocate(int width, int height) {
+    Chip& chip = Chip::instance();
+    auto memory = std::make_shared<PreviewMemory>();
+    memory->width = width;
+    memory->height = height;
+    bool allAllocated = true;
+    const auto texture = [&](MTLPixelFormat format, int finePixels = 1) {
+        const id<MTLTexture> texture = chip.newPrivateTexture(format, width * finePixels, height * finePixels);
+        allAllocated = allAllocated && texture;
+        return texture;
+    };
+    memory->fineSpots = texture(MTLPixelFormatRG32Uint, 2);
+    memory->matteColor = texture(MTLPixelFormatRGBA16Float, 2);
+    memory->guide = texture(MTLPixelFormatRGBA16Float);
+    memory->light = texture(MTLPixelFormatRGBA16Float);
+    for (int i = 0; i < 2; ++i) {
+        memory->matte[i] = texture(MTLPixelFormatRGBA16Float);
+        memory->rest[i] = texture(MTLPixelFormatRGBA16Float);
+        ReusableTextures& reusable = memory->reusable[i];
+        reusable.matte = texture(MTLPixelFormatRGBA16Float);
+        reusable.rest = texture(MTLPixelFormatRGBA16Float);
+        reusable.guide = texture(MTLPixelFormatRGBA16Float);
+        reusable.spots = texture(MTLPixelFormatRG32Uint);
+        reusable.pictures = texture(MTLPixelFormatRG16Float);
+    }
+    const size_t nearCells = (width / 2 + 1) * (height / 2 + 1);
+    const size_t farCells = (width / 8 + 1) * (height / 8 + 1);
+    const size_t finePixels = static_cast<size_t>(width) * height * 4;
+    memory->nearGlow = chip.newBuffer(nearCells * sizeof(float4), MTLResourceStorageModePrivate);
+    memory->farGlow = chip.newBuffer(farCells * sizeof(float4), MTLResourceStorageModePrivate);
+    memory->print = chip.newBuffer(finePixels * 4);
+    if (!allAllocated || !memory->nearGlow || !memory->farGlow || !memory->print) return nullptr;
+    return memory;
+}
+
+class PreviewPasses {
+public:
+    PreviewPasses(const Programs& programs, const World& world, const View& view, const Settings& settings,
+                  double scale, uint picturesTaken, std::shared_ptr<PreviewMemory> memory,
+                  const TakenPicture& last);
+
+    std::vector<Chip::Work> all(double msPerPixel) const;
+    const Chip::ThingsOnChip& things() const { return things_; }
+    int width() const { return width_; }
+    int height() const { return height_; }
+
+private:
+    Chip::Work findingSurfaces() const;
+    Chip::Work exposing(uint firstRow, uint rows) const;
+    Chip::Work reusingLight() const;
+    Chip::Work smoothing(int spacing, id<MTLTexture> matte, id<MTLTexture> rest, id<MTLTexture> matteOut,
+                         id<MTLTexture> restOut) const;
+    Chip::Work developing(id<MTLTexture> matte, id<MTLTexture> rest) const;
+    void bind(id<MTLComputeCommandEncoder> encoder, const Preview& preview) const;
+    void bindScene(id<MTLComputeCommandEncoder> encoder) const;
+    GlowGrid glowGridOf(uint cellPixels) const;
+
+    const Programs& programs_;
+    const World& world_;
+    const View& view_;
+    const double scale_;
+    const uint width_, height_;
+    const std::shared_ptr<PreviewMemory> memory_;
+    const Chip::ThingsOnChip things_;
+    ReusableTextures now_, before_;
+    View viewBefore_;
+    id<MTLBuffer> placementsBefore_;
+    Preview preview_;
+};
+
+void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> program, uint across, uint down) {
+    [encoder setComputePipelineState:program];
+    [encoder dispatchThreads:MTLSizeMake(across, down, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+}
+
+PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const View& view, const Settings& settings,
+                             double scale, uint picturesTaken, std::shared_ptr<PreviewMemory> memory,
+                             const TakenPicture& last)
+    : programs_(programs),
+      world_(world),
+      view_(view),
+      scale_(scale),
+      width_(std::max(1, static_cast<int>(view.width * scale / 2))),
+      height_(std::max(1, static_cast<int>(view.height * scale / 2))),
+      memory_(std::move(memory)),
+      things_(Chip::instance().arrange(world)) {
+    const simd::uint2 kFinePixelsInTurn[] = {{0, 0}, {1, 1}, {1, 0}, {0, 1}};
+    ReusableTextures& reusable = memory_->reusable[1 - memory_->newestReusable];
+    reusable.tracedFinePixel = kFinePixelsInTurn[picturesTaken % 4];
+    reusable.size = simd::make_uint2(width_, height_);
+    now_ = reusable;
+    const bool reusesLast = last.memory && last.world && last.world->thingCount() == world.thingCount();
+    before_ = last.memory ? last.memory->reusable[last.memory->newestReusable] : reusable;
+    viewBefore_ = reusesLast ? last.view : view;
+    placementsBefore_ = reusesLast ? last.placements : things_.placements;
+
+    preview_.width = width_;
+    preview_.height = height_;
+    preview_.sizeBefore = before_.size;
+    preview_.tracedFinePixel = now_.tracedFinePixel;
+    preview_.tracedFinePixelBefore = before_.tracedFinePixel;
+    preview_.firstRow = 0;
+    preview_.firstSample = picturesTaken * kSamples;
+    preview_.samples = kSamples;
+    preview_.seed = settings.seed;
+    preview_.mostBounces = settings.mostBounces;
+    preview_.hasPictureBefore = reusesLast;
+    preview_.maxPicturesReused = kMaxPicturesReused;
+}
+
+void PreviewPasses::bind(id<MTLComputeCommandEncoder> encoder, const Preview& preview) const {
+    [encoder setBytes:&preview length:sizeof preview atIndex:kPreviewBuffer];
+    [encoder setBytes:&view_ length:sizeof view_ atIndex:kViewBuffer];
+    [encoder setTexture:now_.spots atIndex:kSpotsTexture];
+}
+
+void PreviewPasses::bindScene(id<MTLComputeCommandEncoder> encoder) const {
+    [encoder setBytes:&world_.room length:sizeof(Room) atIndex:kRoomBuffer];
+    [encoder setBuffer:Chip::instance().gloss() offset:0 atIndex:kGlossBuffer];
+    [encoder setAccelerationStructure:things_.structure atBufferIndex:kThingsBuffer];
+    [encoder setBuffer:things_.placements offset:0 atIndex:kPlacementsBuffer];
+    [encoder setBuffer:things_.meshes offset:0 atIndex:kMeshesBuffer];
+}
+
+std::vector<Chip::Work> PreviewPasses::all(double msPerPixel) const {
+    std::vector<Chip::Work> works = {findingSurfaces()};
+    const double kExposingShare = 0.6;
+    const double exposingMs = kExposingShare * 4 * width_ * height_ * msPerPixel;
+    const uint pieces = std::max(1.0, std::ceil(exposingMs / kPieceMs));
+    const uint rowsInPiece = (height_ / pieces + 8) / 8 * 8;
+    for (uint row = 0; row < height_; row += rowsInPiece) {
+        works.push_back(exposing(row, std::min(rowsInPiece, height_ - row)));
+    }
+    works.push_back(reusingLight());
+    id<MTLTexture> matte = now_.matte;
+    id<MTLTexture> rest = now_.rest;
+    int target = 0;
+    for (const int spacing : {16, 8, 4, 2, 1}) {
+        works.push_back(smoothing(spacing, matte, rest, memory_->matte[target], memory_->rest[target]));
+        matte = memory_->matte[target];
+        rest = memory_->rest[target];
+        target = 1 - target;
+    }
+    works.push_back(developing(matte, rest));
+    return works;
+}
+
+Chip::Work PreviewPasses::findingSurfaces() const {
+    return [this](id<MTLComputeCommandEncoder> encoder) {
+        bind(encoder, preview_);
+        bindScene(encoder);
+        [encoder setTexture:memory_->fineSpots atIndex:kFineSpotsTexture];
+        [encoder setTexture:memory_->matteColor atIndex:kMatteColorTexture];
+        dispatch(encoder, programs_.surfaces, 2 * width_, 2 * height_);
+    };
+}
+
+Chip::Work PreviewPasses::exposing(uint firstRow, uint rows) const {
+    return [this, firstRow, rows](id<MTLComputeCommandEncoder> encoder) {
+        Preview preview = preview_;
+        preview.firstRow = firstRow;
+        bind(encoder, preview);
+        bindScene(encoder);
+        [encoder setTexture:memory_->matte[0] atIndex:kMatteOutTexture];
+        [encoder setTexture:memory_->rest[0] atIndex:kRestOutTexture];
+        dispatch(encoder, programs_.expose, width_, rows);
+    };
+}
+
+Chip::Work PreviewPasses::reusingLight() const {
+    return [this](id<MTLComputeCommandEncoder> encoder) {
+        const id<MTLTexture> roughGuide = memory_->light;
+        bind(encoder, preview_);
+        [encoder setTexture:memory_->matte[0] atIndex:kMatteTexture];
+        [encoder setTexture:memory_->rest[0] atIndex:kRestTexture];
+        const int nearSpacing = 1;
+        [encoder setBytes:&nearSpacing length:sizeof nearSpacing atIndex:kStepBuffer];
+        [encoder setTexture:memory_->guide atIndex:kGuideTexture];
+        [encoder setTexture:roughGuide atIndex:kGuideOutTexture];
+        dispatch(encoder, programs_.guide, width_, height_);
+        const int wideSpacing = 2;
+        [encoder setBytes:&wideSpacing length:sizeof wideSpacing atIndex:kStepBuffer];
+        [encoder setTexture:roughGuide atIndex:kGuideTexture];
+        [encoder setTexture:memory_->guide atIndex:kGuideOutTexture];
+        dispatch(encoder, programs_.guide, width_, height_);
+
+        [encoder setBuffer:things_.placements offset:0 atIndex:kPlacementsBuffer];
+        [encoder setBytes:&viewBefore_ length:sizeof viewBefore_ atIndex:kViewBeforeBuffer];
+        [encoder setBuffer:placementsBefore_ offset:0 atIndex:kPlacementsBeforeBuffer];
+        [encoder setTexture:memory_->guide atIndex:kGuideTexture];
+        [encoder setTexture:now_.guide atIndex:kGuideOutTexture];
+        [encoder setTexture:now_.matte atIndex:kMatteOutTexture];
+        [encoder setTexture:now_.rest atIndex:kRestOutTexture];
+        [encoder setTexture:now_.pictures atIndex:kPicturesOutTexture];
+        [encoder setTexture:before_.matte atIndex:kMatteBeforeTexture];
+        [encoder setTexture:before_.rest atIndex:kRestBeforeTexture];
+        [encoder setTexture:before_.spots atIndex:kSpotsBeforeTexture];
+        [encoder setTexture:before_.guide atIndex:kGuideBeforeTexture];
+        [encoder setTexture:before_.pictures atIndex:kPicturesBeforeTexture];
+        dispatch(encoder, programs_.reuseLight, width_, height_);
+    };
+}
+
+Chip::Work PreviewPasses::smoothing(int spacing, id<MTLTexture> matte, id<MTLTexture> rest, id<MTLTexture> matteOut,
+                                    id<MTLTexture> restOut) const {
+    return [=](id<MTLComputeCommandEncoder> encoder) {
+        bind(encoder, preview_);
+        [encoder setBytes:&spacing length:sizeof spacing atIndex:kStepBuffer];
+        [encoder setTexture:matte atIndex:kMatteTexture];
+        [encoder setTexture:rest atIndex:kRestTexture];
+        [encoder setTexture:now_.guide atIndex:kGuideTexture];
+        [encoder setTexture:matteOut atIndex:kMatteOutTexture];
+        [encoder setTexture:restOut atIndex:kRestOutTexture];
+        dispatch(encoder, programs_.smooth, width_, height_);
+    };
+}
+
+GlowGrid PreviewPasses::glowGridOf(uint cellPixels) const {
+    const uint across = (width_ + cellPixels - 1) / cellPixels;
+    const uint down = (height_ + cellPixels - 1) / cellPixels;
+    return {simd::make_uint2(across, down), cellPixels};
+}
+
+Chip::Work PreviewPasses::developing(id<MTLTexture> matte, id<MTLTexture> rest) const {
+    return [=](id<MTLComputeCommandEncoder> encoder) {
+        const double nearCell = nearGlowCellPixels(view_.width, view_.height) * scale_ / 2;
+        const uint nearCellPixels = std::max(2, static_cast<int>(std::lround(nearCell)));
+        const GlowGrid nearGrid = glowGridOf(nearCellPixels);
+        const GlowGrid farGrid = glowGridOf(nearCellPixels * kNearCellsPerFarCell);
+        bind(encoder, preview_);
+        [encoder setTexture:matte atIndex:kMatteTexture];
+        [encoder setTexture:rest atIndex:kRestTexture];
+        [encoder setTexture:memory_->matteColor atIndex:kMatteColorTexture];
+        [encoder setTexture:memory_->fineSpots atIndex:kFineSpotsTexture];
+        [encoder setTexture:memory_->light atIndex:kLightTexture];
+        [encoder setBytes:&nearGrid length:sizeof nearGrid atIndex:kNearGridBuffer];
+        [encoder setBuffer:memory_->nearGlow offset:0 atIndex:kNearGlowBuffer];
+        [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
+        [encoder setBuffer:memory_->farGlow offset:0 atIndex:kFarGlowBuffer];
+        [encoder setBuffer:memory_->print offset:0 atIndex:kPrintBuffer];
+        dispatch(encoder, programs_.join, width_, height_);
+        dispatch(encoder, programs_.averageNearCells, nearGrid.cells.x, nearGrid.cells.y);
+        dispatch(encoder, programs_.averageFarCells, farGrid.cells.x, farGrid.cells.y);
+        dispatch(encoder, programs_.develop, 2 * width_, 2 * height_);
+    };
+}
+
+enum class Outcome { Taken, Stopped, ChipFailed };
+
+Outcome runAllAtOnce(const std::vector<Chip::Work>& works) {
+    Chip& chip = Chip::instance();
+    std::vector<Chip::Piece> pieces;
+    for (const Chip::Work& work : works) pieces.push_back(chip.start(work, Chip::PieceKind::Preview));
+    double ms = 0;
+    bool allCompleted = true;
+    for (const Chip::Piece& piece : pieces) {
+        const bool completed = chip.finish(piece, ms);
+        allCompleted = allCompleted && completed;
+    }
+    return allCompleted ? Outcome::Taken : Outcome::ChipFailed;
+}
+
+Outcome runTwoAtATime(const std::vector<Chip::Work>& works, const std::atomic<bool>* stop) {
+    Chip& chip = Chip::instance();
+    std::deque<Chip::Piece> running;
+    double ms = 0;
+    bool allCompleted = true;
+    const auto finishOldest = [&] {
+        const bool completed = chip.finish(running.front(), ms);
+        allCompleted = allCompleted && completed;
+        running.pop_front();
+    };
+    bool stopped = false;
+    for (const Chip::Work& work : works) {
+        if (running.size() == 2) finishOldest();
+        stopped = stop && *stop;
+        if (stopped || !allCompleted) break;
+        running.push_back(chip.start(work, Chip::PieceKind::Preview));
+    }
+    while (!running.empty()) finishOldest();
+    if (!allCompleted) return Outcome::ChipFailed;
+    return stopped ? Outcome::Stopped : Outcome::Taken;
+}
+
+}
+
+struct MetalPreview::Implementation {
+    Programs programs;
+    PreviewSize size;
+    TakenPicture last;
+    uint picturesTaken = 0;
+    std::string failure;
+
+    std::shared_ptr<PreviewMemory> memoryFor(const View& view) const;
+    Outcome attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
+                    double scale, bool hurry, const std::atomic<bool>* stop);
+};
+
+std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const View& view) const {
+    const int width = (view.width + 1) / 2;
+    const int height = (view.height + 1) / 2;
+    if (last.memory && last.memory->width == width && last.memory->height == height) return last.memory;
+    return allocate(width, height);
+}
+
+Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>& world, const View& view,
+                                              const Settings& settings, double scale, bool hurry,
+                                              const std::atomic<bool>* stop) {
+    const double startedMs = nowMs();
+    const std::shared_ptr<PreviewMemory> memory = memoryFor(view);
+    const std::string& whyUnavailable = Chip::instance().whyUnavailable();
+    if (!whyUnavailable.empty() || !memory) {
+        failure = whyUnavailable.empty() ? "the graphics chip has no room for the picture" : whyUnavailable;
+        return Outcome::ChipFailed;
+    }
+    const PreviewPasses passes(programs, *world, view, settings, scale, picturesTaken, memory, last);
+    const Chip::ThingsOnChip& things = passes.things();
+    if (!things.structure) return Outcome::ChipFailed;
+    ++picturesTaken;
+    const std::vector<Chip::Work> works = passes.all(size.msPerPixel());
+    const Outcome outcome = hurry ? runAllAtOnce(works) : runTwoAtATime(works, stop);
+    [things.buildCommands waitUntilCompleted];
+    if (things.buildCommands.status != MTLCommandBufferStatusCompleted) return Outcome::ChipFailed;
+    if (outcome != Outcome::Taken) return outcome;
+
+    if (hurry) size.learnCost(startedMs, 4.0 * passes.width() * passes.height());
+    size.finished();
+    memory->newestReusable = 1 - memory->newestReusable;
+    last.width = 2 * passes.width();
+    last.height = 2 * passes.height();
+    last.memory = memory;
+    last.world = world;
+    last.view = view;
+    last.placements = things.placements;
+    return Outcome::Taken;
+}
+
+MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>()) {
     @autoreleasepool {
-        Insides& in = *insides_;
         Chip& chip = Chip::instance();
-        in.look = chip.program(@"quickLook"), in.expose = chip.program(@"quickExpose"), in.guide = chip.program(@"quickGuide"), in.rejoin = chip.program(@"quickRejoin");
-        in.smooth = chip.program(@"quickSmooth"), in.join = chip.program(@"quickJoin"), in.blurNear = chip.program(@"quickBlur"), in.blurFar = chip.program(@"quickBlurAgain"), in.develop = chip.program(@"quickDevelop");
+        Programs& programs = implementation_->programs;
+        programs.surfaces = chip.program(@"previewSurfaces");
+        programs.expose = chip.program(@"previewExpose");
+        programs.guide = chip.program(@"previewGuide");
+        programs.reuseLight = chip.program(@"previewReuseLight");
+        programs.smooth = chip.program(@"previewSmooth");
+        programs.join = chip.program(@"previewJoin");
+        programs.averageNearCells = chip.program(@"previewAverageNearCells");
+        programs.averageFarCells = chip.program(@"averageFarCells");
+        programs.develop = chip.program(@"previewDevelop");
     }
 }
+
 MetalPreview::~MetalPreview() = default;
 
-void MetalPreview::releaseMemory() {
-    Insides& in = *insides_;
-    @autoreleasepool {
-        in.sheet.reset(), in.worldBefore.reset(), in.placementsBefore = nil;
-        in.width = in.height = 0;
-    }
-}
-
-const std::string& MetalPreview::failure() const { return insides_->failure; }
-int MetalPreview::width() const { return insides_->width; }
-int MetalPreview::height() const { return insides_->height; }
-int MetalPreview::samples() const { return kSamples; }
-const unsigned char* MetalPreview::forScreen() const { return static_cast<const unsigned char*>(insides_->sheet->print.contents); }
-const MetalPreview::Times& MetalPreview::times() const { return insides_->times; }
-
-bool MetalPreview::take(const std::shared_ptr<const World>& world, const View& view, const Settings& settings, double budget, bool hurry, const std::atomic<bool>* stop) {
-    Insides& in = *insides_;
+bool MetalPreview::take(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
+                        double budgetMs, bool hurry, const std::atomic<bool>* stop) {
+    Implementation& in = *implementation_;
     @autoreleasepool {
         in.failure.clear();
-        const double pixels = static_cast<double>(view.width) * view.height;
-        const double part = hurry ? in.nextPart(pixels, budget) : std::min(1.0, std::sqrt(budget / (pixels * in.msForPixel)));
-        // Nothing of a picture that failed is used, so it can simply be tried again, once.
+        const double viewPixels = static_cast<double>(view.width) * view.height;
+        const double scale = hurry ? in.size.scaleForMoving(viewPixels, budgetMs)
+                                   : in.size.scaleForStandingStill(viewPixels, budgetMs);
         for (int attempt = 0; attempt < 2; ++attempt) {
-            bool lost = false;
-            if (in.attempt(world, view, settings, part, hurry, stop, lost)) return true;
-            if (!lost) return false;
+            const Outcome outcome = in.attempt(world, view, settings, scale, hurry, stop);
+            if (outcome != Outcome::ChipFailed) return outcome == Outcome::Taken;
         }
         if (in.failure.empty()) in.failure = "the graphics chip gave up twice";
     }
     return false;
 }
 
-bool MetalPreview::Insides::attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings, double part, bool hurry, const std::atomic<bool>* stop, bool& lost) {
-    Chip& chip = Chip::instance();
-    const double started = now();
-    const std::shared_ptr<Sheet> old = sheet, paper = sheetFor(view);
-    if (!chip.why.empty() || !paper) {
-        failure = chip.why.empty() ? "the graphics chip has no room for the picture" : chip.why;
-        lost = true;
-        return false;
+void MetalPreview::releaseMemory() {
+    @autoreleasepool {
+        implementation_->last = {};
     }
-    const uint32_t width = std::max(1, static_cast<int>(view.width * part / 2)), height = std::max(1, static_cast<int>(view.height * part / 2));
-    Memory& memory = paper->memories[paper->newest ^ 1];
-    const Memory before = old ? old->memories[old->newest] : memory;
-    const bool goesOn = old && worldBefore && worldBefore->thingCount() == world->thingCount();
-    // One after the other, so that over the pictures each fine pixel gets its turn.
-    const simd::uint2 turns[] = {{0, 0}, {1, 1}, {1, 0}, {0, 1}};
-    memory.within = turns[pictures % 4], memory.size = simd::make_uint2(width, height);
-    const View from = goesOn ? viewBefore : view;
-    const Chip::Things things = chip.arrange(*world);
-    if (!things.structure) {
-        lost = true;
-        return false;
-    }
-    Quick quick{width, height, before.size, memory.within, before.within, 0, pictures++ * kSamples, kSamples, settings.seed, settings.mostBounces, goesOn, static_cast<float>(kMostBefore)};
+}
 
-    const auto bind = [&](id<MTLComputeCommandEncoder> encoder) {
-        [encoder setBytes:&quick length:sizeof quick atIndex:0];
-        [encoder setBytes:&view length:sizeof view atIndex:2];
-    };
-    const auto bindScene = [&](id<MTLComputeCommandEncoder> encoder) {
-        [encoder setBytes:&world->room length:sizeof(Room) atIndex:1];
-        [encoder setBuffer:chip.gloss offset:0 atIndex:3];
-        [encoder setAccelerationStructure:things.structure atBufferIndex:4];
-        [encoder setBuffer:things.placements offset:0 atIndex:5];
-        [encoder setBuffer:things.meshes offset:0 atIndex:6];
-    };
-    const auto each = [](id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> program, uint32_t across, uint32_t down) {
-        [encoder setComputePipelineState:program];
-        [encoder dispatchThreads:MTLSizeMake(across, down, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-    };
-
-    std::vector<Chip::Work> works;
-    works.push_back([&](id<MTLComputeCommandEncoder> encoder) {
-        bind(encoder), bindScene(encoder);
-        const id<MTLTexture> used[] = {paper->fine, paper->ground, memory.spots};
-        [encoder setTextures:used withRange:NSMakeRange(0, 3)];
-        each(encoder, look, 2 * width, 2 * height);
-    });
-    const uint32_t pieces = std::max(1.0, std::ceil(0.6 * 4 * width * height * msForPixel / kPiece)), rows = (height / pieces + 8) / 8 * 8;
-    for (uint32_t row = 0; row < height; row += rows) {
-        works.push_back([&, row](id<MTLComputeCommandEncoder> encoder) {
-            quick.firstRow = row;
-            bind(encoder), bindScene(encoder);
-            const id<MTLTexture> used[] = {paper->matte, paper->rest};
-            [encoder setTextures:used withRange:NSMakeRange(0, 2)];
-            each(encoder, expose, width, std::min(rows, height - row));
-        });
-    }
-    const size_t traced = works.size();
-    works.push_back([&](id<MTLComputeCommandEncoder> encoder) {
-        bind(encoder);
-        [encoder setBuffer:things.placements offset:0 atIndex:5];
-        [encoder setBytes:&from length:sizeof from atIndex:7];
-        [encoder setBuffer:goesOn ? placementsBefore : things.placements offset:0 atIndex:8];
-        const id<MTLTexture> used[] = {paper->matte, paper->rest};
-        [encoder setTextures:used withRange:NSMakeRange(0, 2)];
-        [encoder setTexture:memory.spots atIndex:3];
-        for (int step : {1, 2}) {
-            [encoder setBytes:&step length:sizeof step atIndex:1];
-            [encoder setTexture:step == 1 ? paper->guide : paper->light atIndex:5];
-            [encoder setTexture:step == 1 ? paper->light : paper->guide atIndex:6];
-            each(encoder, guide, width, height);
-        }
-        const id<MTLTexture> more[] = {paper->guide, memory.guide, memory.matte, memory.rest, memory.counts, before.matte, before.rest, before.spots, before.guide, before.counts};
-        [encoder setTextures:more withRange:NSMakeRange(5, 10)];
-        each(encoder, rejoin, width, height);
-    });
-    const int steps[] = {16, 8, 4, 2, 1};
-    id<MTLTexture> matte = memory.matte, rest = memory.rest;  // as far as they have got
-    const id<MTLTexture> matteOf[] = {paper->matte, paper->spareMatte}, restOf[] = {paper->rest, paper->spareRest};
-    for (int i = 0; i < 5; ++i) {
-        const id<MTLTexture> matteTo = matteOf[i % 2], restTo = restOf[i % 2];
-        works.push_back([&, i, matte, rest, matteTo, restTo](id<MTLComputeCommandEncoder> encoder) {
-            bind(encoder);
-            [encoder setBytes:&steps[i] length:sizeof(int) atIndex:1];
-            const id<MTLTexture> used[] = {matte, rest};
-            [encoder setTextures:used withRange:NSMakeRange(0, 2)];
-            [encoder setTexture:memory.spots atIndex:3];
-            [encoder setTexture:memory.guide atIndex:5];
-            [encoder setTexture:matteTo atIndex:7];
-            [encoder setTexture:restTo atIndex:8];
-            each(encoder, smooth, width, height);
-        });
-        matte = matteTo, rest = restTo;
-    }
-    works.push_back([&](id<MTLComputeCommandEncoder> encoder) {
-        bind(encoder);
-        const id<MTLTexture> used[] = {matte, rest, paper->ground, memory.spots, paper->fine};
-        [encoder setTextures:used withRange:NSMakeRange(0, 5)];
-        [encoder setTexture:paper->light atIndex:7];
-        each(encoder, join, width, height);
-        // As wide as in the finished picture, see MetalExposure::print().
-        const uint32_t cell = std::max(2, static_cast<int>(std::lround(nearGlowCellPixels(view.width, view.height) * part / 2)));
-        const auto glowOf = [&](uint32_t size) { return Glow{simd::make_uint2((width + size - 1) / size, (height + size - 1) / size), size}; };
-        const Glow near = glowOf(cell), far = glowOf(cell * kNearCellsPerFarCell);
-        [encoder setBytes:&near length:sizeof near atIndex:1];
-        [encoder setBuffer:paper->nearGlow offset:0 atIndex:3];
-        [encoder setBytes:&far length:sizeof far atIndex:4];
-        [encoder setBuffer:paper->farGlow offset:0 atIndex:5];
-        [encoder setBuffer:paper->print offset:0 atIndex:6];
-        each(encoder, blurNear, near.cells.x, near.cells.y);
-        each(encoder, blurFar, far.cells.x, far.cells.y);
-        each(encoder, develop, 2 * width, 2 * height);
-    });
-
-    std::vector<Chip::Piece> handed;
-    double ms = 0;
-    bool good = true;
-    size_t finished = 0;
-    // In a hurry the chip gets all pieces at once. Else never more than two, so that it can be stopped.
-    for (const Chip::Work& work : works) {
-        if (!hurry && handed.size() >= finished + 2) good = chip.finish(handed[finished++], ms) && good;
-        if (!good || (!hurry && stop && *stop)) break;
-        handed.push_back(chip.begin(work));
-    }
-    while (finished < handed.size()) good = chip.finish(handed[finished++], ms) && good;
-    [things.made waitUntilCompleted];  // if it was stopped before the first piece, nothing has waited for this yet
-    lost = !good || things.made.status != MTLCommandBufferStatusCompleted;
-    if (lost || handed.size() < works.size()) return false;
-
-    times = {};
-    times.all = now() - started, times.chip = (handed.back().buffer.GPUEndTime - things.made.GPUStartTime) * 1000;
-    for (size_t i = 0; i < handed.size(); ++i) (i < traced ? times.trace : times.filter) += msOf(handed[i].buffer);
-    paper->newest ^= 1;
-    sheet = paper, this->width = 2 * width, this->height = 2 * height;
-    worldBefore = world, viewBefore = view, placementsBefore = things.placements;
-    // The first picture after a pause also waits for the chip to wake up.
-    const double cost = times.all / (4.0 * width * height);
-    if (hurry && started - doneAt < kAfresh) msForPixel += 0.3 * (std::min(cost, 2 * msForPixel) - msForPixel);
-    doneAt = now();
-    return true;
+const std::string& MetalPreview::failure() const { return implementation_->failure; }
+int MetalPreview::width() const { return implementation_->last.width; }
+int MetalPreview::height() const { return implementation_->last.height; }
+int MetalPreview::samples() const { return kSamples; }
+const unsigned char* MetalPreview::forScreen() const {
+    return static_cast<const unsigned char*>(implementation_->last.memory->print.contents);
 }
 
 }

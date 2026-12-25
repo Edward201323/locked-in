@@ -4,10 +4,16 @@
 
 namespace pathtracer {
 
+SHARED_CONSTANT uint kNearCellsPerFarCell = 4u;
+
 inline float onFilm(float light) {
     const float bent = pow(max(light * 1.12f, 0.0f), 1.45f);
     const float print = bent / (bent + 0.60f);
     return print > 0.0031308f ? 1.055f * pow(print, 1.0f / 2.4f) - 0.055f : 12.92f * print;
+}
+
+inline float3 onFilmPerChannel(float3 light) {
+    return vec3(onFilm(light.x), onFilm(light.y), onFilm(light.z));
 }
 
 inline float filmSlopeOutOf255(float light) {

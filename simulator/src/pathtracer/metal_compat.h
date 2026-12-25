@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include <metal_raytracing>
 #include <metal_stdlib>
 using namespace metal;
 #define METAL_THREAD thread
