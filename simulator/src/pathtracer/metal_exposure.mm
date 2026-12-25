@@ -527,11 +527,10 @@ std::vector<unsigned char> MetalExposure::print() {
     return std::vector<unsigned char>(print, print + insides_->canvas.print.length);
 }
 
-bool MetalExposure::print(std::vector<unsigned char>& pixels, std::vector<unsigned char>& forScreen) {
+bool MetalExposure::print(std::vector<unsigned char>& forScreen) {
     if (!insides_->develop()) return false;
     const auto* print = static_cast<const unsigned char*>(insides_->canvas.print.contents);
     const size_t count = static_cast<size_t>(insides_->view.width) * insides_->view.height;
-    pixels.assign(print, print + count * 3);
     forScreen.resize(count * 4);
     unsigned char* to = forScreen.data();
     for (size_t i = 0; i < count; ++i) to[i * 4] = print[i * 3 + 2], to[i * 4 + 1] = print[i * 3 + 1], to[i * 4 + 2] = print[i * 3], to[i * 4 + 3] = 255;

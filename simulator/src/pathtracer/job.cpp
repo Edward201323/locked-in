@@ -224,7 +224,7 @@ bool Job::takePreview(const Wish& wish, const std::shared_ptr<const World>& worl
     if (moving && movesSlowly()) return true;
     print_.width = preview_->width(), print_.height = preview_->height();
     const size_t pixels = static_cast<size_t>(print_.width) * print_.height;
-    print_.forScreen.resize(pixels * 4), print_.pixels.clear();
+    print_.forScreen.resize(pixels * 4);
     std::memcpy(print_.forScreen.data(), preview_->forScreen(), pixels * 4);
     print_.samples = preview_->samples() * pixels / 4 / (static_cast<double>(wish.view.width) * wish.view.height);
     print_.clean = false;
@@ -256,7 +256,7 @@ void Job::refine(const Wish& wish, const std::shared_ptr<const World>& world) {
         // Developing takes time as well, so prints come ever less often.
         const Clock::time_point now = Clock::now();
         if (more && (engine.samplesPerPixel() <= 0 || now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began))) continue;
-        if (!engine.failure().empty() || !engine.print(print_.pixels, print_.forScreen)) return giveUp(wish, engine.failure());
+        if (!engine.failure().empty() || !engine.print(print_.forScreen)) return giveUp(wish, engine.failure());
         print_.width = wish.view.width, print_.height = wish.view.height;
         print_.samples = engine.samplesPerPixel(), print_.clean = !more;
         if (more) mixInPreview();

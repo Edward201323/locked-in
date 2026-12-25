@@ -28,8 +28,7 @@ View onTheWay(double turn, int width = 1280, int height = 800) {
 bool fits(const Job::Print& print, const View& view) {
     const size_t pixels = static_cast<size_t>(print.width) * print.height;
     const bool full = print.width == view.width && print.height == view.height;
-    return pixels > 0 && print.width <= view.width && print.height <= view.height && print.forScreen.size() == pixels * 4 &&
-           print.pixels.size() == (print.preview ? 0 : pixels * 3) && (full || print.preview);
+    return pixels > 0 && print.width <= view.width && print.height <= view.height && print.forScreen.size() == pixels * 4 && (full || print.preview);
 }
 
 const auto kAny = [](const Job::Print&) { return true; };
@@ -160,14 +159,14 @@ void testLast() {
         const long moment = job.ask(setup, view);
         CHECK(wait(job, print, [](const Job::Print& one) { return one.clean; }, 20));
         CHECK(print.moment == moment && !print.preview);
-        CHECK(!wanted.empty() && print.pixels == wanted);
+        CHECK(!wanted.empty());
         CHECK_NEAR(print.samples, alone.samplesPerPixel(), 1e-9, "samples: ");
         size_t others = print.forScreen.size() != wanted.size() / 3 * 4;
         for (size_t i = 0; !others && i < wanted.size() / 3; ++i) {
             const unsigned char *screen = &print.forScreen[i * 4], *pixel = &wanted[i * 3];
             others += screen[0] != pixel[2] || screen[1] != pixel[1] || screen[2] != pixel[0] || screen[3] != 255;
         }
-        CHECK_MSG(others == 0, "the colours for the screen are other ones");
+        CHECK_MSG(others == 0, "it is another picture");
         const int before = setups;
         int more = 0;
         for (int look = 0; look < 300; ++look, pause(0.001)) more += job.take(print);
