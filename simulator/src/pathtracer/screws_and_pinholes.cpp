@@ -26,21 +26,21 @@ const size_t kWristRollPitch = 53994;
 }
 
 struct OutlinePoint {
-    double radius, height;
+    double radiusMm, heightMm;
 };
-struct ScrewProfileMm {
+struct ScrewProfile {
     std::vector<OutlinePoint> outlineFromTopToFoot;
-    double crossArmLength, crossArmWidth, crossDepth;
+    double crossArmLengthMm, crossArmWidthMm, crossDepthMm;
 };
-const ScrewProfileMm kIso7045M3{
+const ScrewProfile kIso7045M3{
     {{0, 2.0}, {1.0, 1.90}, {1.6, 1.74}, {2.0, 1.55}, {2.3, 1.25}, {2.45, 0.85}, {2.5, 0.4}, {2.5, 0}}, 1.5, 0.9, 1.6};
-const ScrewProfileMm kIso7045M2{
+const ScrewProfile kIso7045M2{
     {{0, 1.4}, {0.7, 1.32}, {1.1, 1.20}, {1.4, 1.02}, {1.62, 0.75}, {1.72, 0.45}, {1.75, 0.2}, {1.75, 0}},
     0.95, 0.5, 1.05};
 
 struct Screw {
     Vec3 seatMm, headDirection;
-    const ScrewProfileMm* profile;
+    const ScrewProfile* profile;
 };
 
 const Vec3 kX{1, 0, 0}, kY{0, 1, 0}, kZ{0, 0, 1};
@@ -197,46 +197,47 @@ private:
     Vec3 seatMm_, xAxis_, yAxis_, zAxis_;
 };
 
-double headHeightAt(const ScrewProfileMm& profile, double radius) {
+double headHeightAt(const ScrewProfile& profile, double radius) {
     const std::vector<OutlinePoint>& outline = profile.outlineFromTopToFoot;
     for (size_t i = 1; i < outline.size(); ++i) {
         const auto [r0, h0] = outline[i - 1];
         const auto [r1, h1] = outline[i];
         if (radius <= r1 && r1 > r0) return h0 + (h1 - h0) * (radius - r0) / (r1 - r0);
     }
-    return outline.back().height;
+    return outline.back().heightMm;
 }
 
-Vec3 headNormalAt(const ScrewProfileMm& profile, size_t outlineIndex, Vec3 awayFromAxis) {
+Vec3 headNormalAt(const ScrewProfile& profile, size_t outlineIndex, Vec3 awayFromAxis) {
     if (outlineIndex == 0) return {0, 0, 1};
     const std::vector<OutlinePoint>& outline = profile.outlineFromTopToFoot;
     const OutlinePoint before = outline[outlineIndex - 1];
     const OutlinePoint after = outline[std::min(outlineIndex + 1, outline.size() - 1)];
-    const double run = after.radius - before.radius;
-    const double drop = before.height - after.height;
+    const double run = after.radiusMm - before.radiusMm;
+    const double drop = before.heightMm - after.heightMm;
     const double slopeLength = std::hypot(run, drop);
     return awayFromAxis * (drop / slopeLength) + Vec3{0, 0, run / slopeLength};
 }
 
-double crossRadiusAt(const ScrewProfileMm& profile, double angle) {
+double crossRadiusAt(const ScrewProfile& profile, double angle) {
     const double cosine = std::fabs(std::cos(angle));
     const double sine = std::fabs(std::sin(angle));
     const double alongArm = std::max(cosine, sine);
     const double acrossArm = std::min(cosine, sine);
-    const double radiusAtArmSide = acrossArm > 1e-9 ? profile.crossArmWidth / 2 / acrossArm : 1e9;
-    return std::min(profile.crossArmLength / alongArm, radiusAtArmSide);
+    const double radiusAtArmSide = acrossArm > 1e-9 ? profile.crossArmWidthMm / 2 / acrossArm : 1e9;
+    return std::min(profile.crossArmLengthMm / alongArm, radiusAtArmSide);
 }
 
-Vec3 pointOnWidenedCross(const ScrewProfileMm& profile, double angle, double extraHalfWidth, double extraLength) {
-    const double halfWidth = profile.crossArmWidth / 2;
+Vec3 pointOnWidenedCross(const ScrewProfile& profile, double angle, double extraHalfWidth, double extraLength) {
+    const double halfWidth = profile.crossArmWidthMm / 2;
     const double newHalfWidth = halfWidth + extraHalfWidth;
-    const double newLength = profile.crossArmLength + extraLength;
+    const double newLength = profile.crossArmLengthMm + extraLength;
+    const double cornerToTip = profile.crossArmLengthMm - halfWidth;
+    const double newCornerToTip = newLength - newHalfWidth;
     const double x = std::cos(angle) * crossRadiusAt(profile, angle);
     const double y = std::sin(angle) * crossRadiusAt(profile, angle);
     const double alongArm = std::max(std::fabs(x), std::fabs(y));
     const double acrossArm = std::min(std::fabs(x), std::fabs(y));
-    const double newAlongArm = newHalfWidth + (alongArm - halfWidth) * (newLength - newHalfWidth) /
-                                                  (profile.crossArmLength - halfWidth);
+    const double newAlongArm = newHalfWidth + (alongArm - halfWidth) * newCornerToTip / cornerToTip;
     const double newAcrossArm = acrossArm * newHalfWidth / halfWidth;
     if (std::fabs(x) >= std::fabs(y)) return {std::copysign(newAlongArm, x), std::copysign(newAcrossArm, y), 0};
     return {std::copysign(newAcrossArm, x), std::copysign(newAlongArm, y), 0};
@@ -246,11 +247,11 @@ Vec3 rotatedAboutZ(Vec3 p, double angle) {
     return {p.x * std::cos(angle) - p.y * std::sin(angle), p.x * std::sin(angle) + p.y * std::cos(angle), 0};
 }
 
-std::vector<double> spokeAnglesOf(const ScrewProfileMm& profile) {
+std::vector<double> spokeAnglesOf(const ScrewProfile& profile) {
     const int kEvenSpokes = 40;
     std::vector<double> angles;
     for (int i = 0; i < kEvenSpokes; ++i) angles.push_back(2 * M_PI * i / kEvenSpokes);
-    const double outerCorner = std::atan2(profile.crossArmWidth / 2, profile.crossArmLength);
+    const double outerCorner = std::atan2(profile.crossArmWidthMm / 2, profile.crossArmLengthMm);
     const double innerCorner = M_PI / 4;
     for (int quarter = 0; quarter < 4; ++quarter) {
         for (double corner : {-outerCorner, outerCorner, innerCorner}) {
@@ -275,14 +276,14 @@ struct Spoke {
     Vec3 recessRim, recessFoot;
 };
 
-Spoke addSpoke(ScrewMeshBuilder& head, const ScrewProfileMm& profile, double spokeAngle, double screwAngle) {
-    const double kWornEdgeWidth = 0.10;
+Spoke addSpoke(ScrewMeshBuilder& head, const ScrewProfile& profile, double spokeAngle, double screwAngle) {
+    const double kWornEdgeWidthMm = 0.10;
     const double kSideWallLeanPerDepth = 0.13;
     const double kTipWallLeanPerDepth = 0.15;
     const auto crossPoint = [&](double extraHalfWidth, double extraLength) {
         return rotatedAboutZ(pointOnWidenedCross(profile, spokeAngle, extraHalfWidth, extraLength), screwAngle);
     };
-    const Vec3 wornEdgeStart = crossPoint(kWornEdgeWidth, kWornEdgeWidth);
+    const Vec3 wornEdgeStart = crossPoint(kWornEdgeWidthMm, kWornEdgeWidthMm);
     const Vec3 edge = crossPoint(0, 0);
     const double innerRadius = length(wornEdgeStart);
     const Vec3 awayFromAxis = wornEdgeStart * (1 / innerRadius);
@@ -296,21 +297,22 @@ Spoke addSpoke(ScrewMeshBuilder& head, const ScrewProfileMm& profile, double spo
         const Vec3 lift{0, 0, radius < innerRadius ? innerHeight : height};
         spoke.outlineVertices.push_back(head.addVertex(position + lift, normalize(normal)));
     }
-    spoke.recessRim = edge + Vec3{0, 0, innerHeight - kWornEdgeWidth};
+    spoke.recessRim = edge + Vec3{0, 0, innerHeight - kWornEdgeWidthMm};
     const Vec3 wornEdgeNormal = normalize(normalize(edge - wornEdgeStart) + Vec3{0, 0, 0.3});
     spoke.wornEdgeVertex = head.addVertex(spoke.recessRim, wornEdgeNormal);
-    const double top = profile.outlineFromTopToFoot.front().height;
+    const double top = profile.outlineFromTopToFoot.front().heightMm;
     spoke.recessFoot =
-        crossPoint(-kSideWallLeanPerDepth * profile.crossDepth, -kTipWallLeanPerDepth * profile.crossDepth) +
-        Vec3{0, 0, top - profile.crossDepth};
+        crossPoint(-kSideWallLeanPerDepth * profile.crossDepthMm, -kTipWallLeanPerDepth * profile.crossDepthMm) +
+        Vec3{0, 0, top - profile.crossDepthMm};
     return spoke;
 }
 
-void addScrewHead(ScrewMeshBuilder& head, ScrewMeshBuilder& recess, const ScrewProfileMm& profile, double screwAngle) {
+void addScrewHead(ScrewMeshBuilder& head, ScrewMeshBuilder& recess, const ScrewProfile& profile, double screwAngle) {
     std::vector<Spoke> spokes;
     for (double spokeAngle : spokeAnglesOf(profile)) spokes.push_back(addSpoke(head, profile, spokeAngle, screwAngle));
-    const double top = profile.outlineFromTopToFoot.front().height;
-    const Vec3 recessFloorCentre{0, 0, top - profile.crossDepth - 0.15};
+    const double top = profile.outlineFromTopToFoot.front().heightMm;
+    const double kFloorSlopesDownMm = 0.15;
+    const Vec3 recessFloorCentre{0, 0, top - profile.crossDepthMm - kFloorSlopesDownMm};
     for (size_t i = 0; i < spokes.size(); ++i) {
         const Spoke& a = spokes[i];
         const Spoke& b = spokes[(i + 1) % spokes.size()];
@@ -433,13 +435,13 @@ std::vector<std::vector<Vec3>> rimsFrom(const OpenEdges& openEdges) {
 }
 
 ScrewHeads makeScrewHeads(const Mesh& part) {
-    const double kAngleBetweenScrews = 2.4;
+    const double kAngleBetweenScrewsRadians = 2.4;
     ScrewMeshBuilder heads, recesses;
     int count = 0;
     for (const Screw& screw : screwsOf(part)) {
         heads.moveTo(screw);
         recesses.moveTo(screw);
-        addScrewHead(heads, recesses, *screw.profile, kAngleBetweenScrews * count);
+        addScrewHead(heads, recesses, *screw.profile, kAngleBetweenScrewsRadians * count);
         ++count;
     }
     return {std::move(heads.mesh), std::move(recesses.mesh)};
