@@ -25,8 +25,8 @@ const std::chrono::milliseconds kStillFor(30);
 // with sharp ones between them would make it flicker. So there are only sharp ones if the wishes come far apart, and only hurried ones if
 // they come close. The last three gaps together say which: under the first limit it is quick, over the second slow, and between them it
 // stays as it was, so that uneven gaps do not turn it over and over. One long gap counts only for so much, or it would take too long until
-// a hand that suddenly goes fast gets its hurried pictures.
-const std::chrono::milliseconds kQuick(150), kSlow(300), kMostOfGap(110);
+// a hand that suddenly goes fast gets its hurried pictures. And two very short ones are enough.
+const std::chrono::milliseconds kQuick(150), kQuickTwo(70), kSlow(300), kMostOfGap(110);
 // After so long without a wish the next one begins another movement. Its first gaps are taken to be such that one more under 40 ms, as
 // from frame to frame, is enough to call it quick.
 const std::chrono::milliseconds kNewMovement(300), kFirstGaps(55);
@@ -99,7 +99,7 @@ long Job::ask(Setup setup, const View& view) {
         if (begins) gaps_.fill(kFirstGaps), slow_ = true;
         else gaps_ = {gaps_[1], gaps_[2], std::min<Clock::duration>(gap, kMostOfGap)};
         const Clock::duration together = gaps_[0] + gaps_[1] + gaps_[2];
-        if (together < kQuick) slow_ = false;
+        if (together < kQuick || gaps_[1] + gaps_[2] < kQuickTwo) slow_ = false;
         if (together > kSlow) slow_ = true;
         lastAsked_ = now;
         if (!newest_.preview) isNew_ = false;  // a fine picture of what is not there any more would look like going back
