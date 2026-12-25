@@ -54,12 +54,6 @@ void printKeysHelp() {
                 "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc quits.\n");
 }
 
-Pose poseIn(const Sample& sample) {
-    Pose pose;
-    std::copy(sample.measured, sample.measured + kJointCount, pose.begin());
-    return pose;
-}
-
 MoveKeys heldMoveKeys(GLFWwindow* window, const TestScript& testScript, double frameStart) {
     const auto held = [&](int letter, int arrow) {
         return glfwGetKey(window, letter) == GLFW_PRESS || glfwGetKey(window, arrow) == GLFW_PRESS ||
@@ -265,7 +259,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const bool armHeldForScreenshot = screenshotDue(options, stats, frameStart);
         const bool newSampleArrived = interactive && !armHeldForScreenshot && receiver.drain(lastSample) > 0;
         if (newSampleArrived) {
-            setPose(arm, poseIn(lastSample), armOnScreen);
+            setPose(arm, lastSample.measured, armOnScreen);
             stats.sampleDrawn(lastSample);
         }
         if (targetActive && target.grabbed) {

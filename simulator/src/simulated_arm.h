@@ -1,10 +1,9 @@
 #pragma once
 
-#include <array>
 #include <functional>
 #include <vector>
 
-using Pose = std::array<double, 6>;
+#include "pose.h"
 
 using PosePenetrationMetres = std::function<double(const Pose&)>;
 
