@@ -20,7 +20,7 @@ const uint32_t kFewestSamples = 64, kMostSamples = 16384;  // without the filter
 const uint32_t kFirstSamples = 16, kMostAsked = 2048;
 const int kMostRounds = 12;
 const uint32_t kArea = 32;  // as in trace.metal
-const float kMargin = 0.8f;  // the filter also blurs a little, which two pictures by the same filter do not show
+const float kMargin = 0.8f;  // only so much of the noise allowed is asked for: with kUnseen in trace.metal, for what the filter gets wrong unseen
 const uint32_t kBlock = 8, kMostBlocks = 1 << 17;  // the first as in trace.metal; the other: in one piece of work
 // The chip draws the whole screen as well. So it gets the work in pieces of about so many milliseconds, and a little time after each.
 const double kPiece = 5, kGap = 1;
@@ -113,6 +113,10 @@ public:
         const std::lock_guard<std::mutex> lock(mutex_);
         spare_.push_back(canvas);
         if (spare_.size() > 1) spare_.erase(spare_.begin());  // a large one takes a gigabyte
+    }
+    void letGo() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        spare_.clear();
     }
 
 private:
@@ -335,6 +339,12 @@ bool MetalExposure::available(std::string* why) {
 
 void MetalExposure::prepare(const World& world) { Chip::instance().take(world); }
 
+void MetalExposure::letGo() {
+    @autoreleasepool {
+        Canvases::instance().letGo();
+    }
+}
+
 MetalExposure::MetalExposure(std::shared_ptr<const World> world, const View& view, const Settings& settings) : insides_(new Insides) {
     @autoreleasepool {
         Chip& chip = Chip::instance();
@@ -343,8 +353,10 @@ MetalExposure::MetalExposure(std::shared_ptr<const World> world, const View& vie
         in.things = chip.arrange(*in.world);
         in.tilesAcross = (view.width + kTile - 1) / kTile, in.tilesDown = (view.height + kTile - 1) / kTile;
         in.canvas = Canvases::instance().fetch(view.width, view.height);
-        if (chip.why.empty() && in.canvas.pixels && in.canvas.list && in.canvas.print && in.canvas.light) in.begin();
-        else in.done = true, in.failure = chip.why.empty() ? "the graphics chip has no room for the picture" : chip.why;
+        const bool room = in.canvas.pixels && in.canvas.list && in.canvas.print && in.canvas.light;
+        in.failure = !chip.why.empty() ? chip.why : !in.things.structure ? "the graphics chip did not take in the arm's shapes" : room ? "" : "the graphics chip has no room for the picture";
+        if (in.failure.empty()) in.begin();
+        else in.done = true;
     }
 }
 
@@ -527,11 +539,10 @@ std::vector<unsigned char> MetalExposure::print() {
     return std::vector<unsigned char>(print, print + insides_->canvas.print.length);
 }
 
-bool MetalExposure::print(std::vector<unsigned char>& pixels, std::vector<unsigned char>& forScreen) {
+bool MetalExposure::print(std::vector<unsigned char>& forScreen) {
     if (!insides_->develop()) return false;
     const auto* print = static_cast<const unsigned char*>(insides_->canvas.print.contents);
     const size_t count = static_cast<size_t>(insides_->view.width) * insides_->view.height;
-    pixels.assign(print, print + count * 3);
     forScreen.resize(count * 4);
     unsigned char* to = forScreen.data();
     for (size_t i = 0; i < count; ++i) to[i * 4] = print[i * 3 + 2], to[i * 4 + 1] = print[i * 3 + 1], to[i * 4 + 2] = print[i * 3], to[i * 4 + 3] = 255;

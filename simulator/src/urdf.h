@@ -8,7 +8,6 @@
 struct Visual {
     Mat4 origin;
     std::string meshPath;
-    Vec3 color{0.7, 0.7, 0.7};
     std::string material;
 };
 

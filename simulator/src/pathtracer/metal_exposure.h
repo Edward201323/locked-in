@@ -19,6 +19,8 @@ public:
     static bool available(std::string* why = nullptr);
     // Makes the structures for a world's shapes ahead of time.
     static void prepare(const World& world);
+    // The chip's memory for a picture is kept for the next one, a gigabyte for a large one. This gives it back.
+    static void letGo();
 
     MetalExposure(std::shared_ptr<const World> world, const View& view, const Settings& settings);
     ~MetalExposure() override;
@@ -27,9 +29,9 @@ public:
     bool done() const override;
     Picture picture() const override;  // unless the settings say raw, without most of its noise; see "Taking out the noise" in trace.metal
     std::vector<unsigned char> print() override;
-    // The same into memory that is there already, and once more in the order the screen has its colours: blue, green, red and one byte more.
+    // The same into memory that is there already, and in the order the screen has its colours: blue, green, red and one byte more.
     // False if there is no picture, see failure().
-    bool print(std::vector<unsigned char>& pixels, std::vector<unsigned char>& forScreen);
+    bool print(std::vector<unsigned char>& forScreen);
     // From then on expose() comes back after about so many milliseconds, also in the middle of its samples, and goes on with them the next
     // time: some views need a quarter of a minute for them, and meanwhile there is something to show. The picture stays the same in the
     // end. It takes the first samples, the same for every pixel, in one go all the same.

@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
-#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -68,14 +67,7 @@ public:
         id<MTLComputeCommandEncoder> encoder = [buffer computeCommandEncoder];
         work(encoder);
         [encoder endEncoding];
-        const char* const fails = std::getenv("SO101_FAIL_METAL");
-        const long number = ++pieces_;
-        bool lost = false;
-        if (fails) {
-            char* rest = nullptr;
-            const long first = std::strtol(fails, &rest, 10), last = *rest == '-' ? std::atol(rest + 1) : first;
-            lost = number >= first && (number <= last || *rest == '+');
-        }
+        const bool lost = losesNext();
         if (!lost) [buffer commit];
         return {buffer, lost};
     }
@@ -98,8 +90,8 @@ public:
         return made;
     }
 
-    // The shapes of `world` that are new are taken in, all at once.
-    void take(const World& world) {
+    // The shapes of `world` that are new are taken in, all at once. False if the chip gave up on that; the next time it is tried again.
+    bool take(const World& world) {
         const std::lock_guard<std::mutex> lock(mutex_);
         std::vector<Made*> fresh;
         for (const std::shared_ptr<const Shape>& shape : world.shapes()) {
@@ -108,21 +100,23 @@ public:
             at->second.shape = shape;
             fresh.push_back(&at->second);
         }
-        if (!fresh.empty()) build(fresh);
+        if (fresh.empty() || build(fresh)) return true;
+        for (const Made* made : fresh) shapes_.erase(made->shape.get());
+        return false;
     }
     const Made& of(const Shape& shape) {
         const std::lock_guard<std::mutex> lock(mutex_);
         return shapes_.at(&shape);
     }
 
-    // Where the things of a world stand, for the hardware.
+    // Where the things of a world stand, for the hardware. Empty if the chip did not take in the shapes.
     struct Things {
         id<MTLAccelerationStructure> structure;
         id<MTLBuffer> placements, meshes;
         id<MTLCommandBuffer> made;
     };
     Things arrange(const World& world) {
-        take(world);
+        if (!take(world)) return {};
         const size_t count = world.thingCount();
         NSMutableArray<id<MTLAccelerationStructure>>* structures = [NSMutableArray array];
         for (const auto& shape : world.shapes()) [structures addObject:of(*shape).triangles];
@@ -196,7 +190,17 @@ private:
         gloss = [device newBufferWithBytes:table.data() length:table.size() * sizeof(float2) options:MTLResourceStorageModeShared];
     }
 
-    void build(const std::vector<Made*>& fresh) {
+    bool losesNext() {
+        const long number = ++pieces_;
+        const char* const fails = std::getenv("SO101_FAIL_METAL");
+        if (!fails) return false;
+        char* rest = nullptr;
+        const long first = std::strtol(fails, &rest, 10), last = *rest == '-' ? std::atol(rest + 1) : first;
+        return number >= first && (number <= last || *rest == '+');
+    }
+
+    bool build(const std::vector<Made*>& fresh) {
+        if (losesNext()) return false;
         std::vector<id<MTLAccelerationStructure>> rough;
         std::vector<MTLPrimitiveAccelerationStructureDescriptor*> plans;
         id<MTLBuffer> sizes = buffer(fresh.size() * sizeof(uint32_t));
@@ -233,21 +237,25 @@ private:
         [encoder endEncoding];
         [work commit];
         [work waitUntilCompleted];
+        if (work.status != MTLCommandBufferStatusCompleted) return false;
         work = [queue commandBuffer];
         encoder = [work accelerationStructureCommandEncoder];
         for (size_t i = 0; i < fresh.size(); ++i) {
             fresh[i]->triangles = [device newAccelerationStructureWithSize:static_cast<uint32_t*>(sizes.contents)[i]];
             [encoder copyAndCompactAccelerationStructure:rough[i] toAccelerationStructure:fresh[i]->triangles];
-            [shapesInMemory addAllocation:fresh[i]->triangles];
-            [shapesInMemory addAllocation:fresh[i]->corners];
-            [shapesInMemory addAllocation:fresh[i]->indices];
         }
         [encoder endEncoding];
         [work commit];
+        [work waitUntilCompleted];
+        if (work.status != MTLCommandBufferStatusCompleted) return false;
+        for (const Made* made : fresh) {
+            [shapesInMemory addAllocation:made->triangles];
+            [shapesInMemory addAllocation:made->corners];
+            [shapesInMemory addAllocation:made->indices];
+        }
         [shapesInMemory commit];
         [shapesInMemory requestResidency];
-        [work waitUntilCompleted];
-        if (work.status != MTLCommandBufferStatusCompleted) why = "the graphics chip did not take in the arm's shapes";
+        return true;
     }
 
     id<MTLLibrary> library_;

@@ -25,13 +25,6 @@ Mat4 readOrigin(const XMLElement* parent) {
     return translation(xyz) * rotationFromRpy(rpy.x, rpy.y, rpy.z);
 }
 
-bool readColor(const XMLElement* material, Vec3& color) {
-    const XMLElement* element = material->FirstChildElement("color");
-    if (!element || !element->Attribute("rgba")) return false;
-    color = readVec3(element, "rgba", color);
-    return true;
-}
-
 std::string directoryOf(const std::string& path) {
     size_t slash = path.find_last_of('/');
     return slash == std::string::npos ? "" : path.substr(0, slash + 1);
@@ -61,12 +54,6 @@ bool loadUrdf(const std::string& path, Robot& robot, std::string& error) {
     robot.name = root->Attribute("name") ? root->Attribute("name") : "";
     const std::string folder = directoryOf(path);
 
-    std::map<std::string, Vec3> materials;
-    for (const XMLElement* m = root->FirstChildElement("material"); m; m = m->NextSiblingElement("material")) {
-        Vec3 color;
-        if (m->Attribute("name") && readColor(m, color)) materials[m->Attribute("name")] = color;
-    }
-
     std::map<std::string, int> linkIndex;
     for (const XMLElement* l = root->FirstChildElement("link"); l; l = l->NextSiblingElement("link")) {
         Link link;
@@ -84,11 +71,7 @@ bool loadUrdf(const std::string& path, Robot& robot, std::string& error) {
             visual.meshPath = file[0] == '/' ? file : folder + file;
             visual.origin = readOrigin(v) * scaling(readVec3(mesh, "scale", {1, 1, 1}));
             if (const XMLElement* material = v->FirstChildElement("material")) {
-                const char* name = material->Attribute("name");
-                if (name) visual.material = name;
-                if (!readColor(material, visual.color) && name && materials.count(name)) {
-                    visual.color = materials[name];
-                }
+                if (const char* name = material->Attribute("name")) visual.material = name;
             }
             link.visuals.push_back(visual);
         }

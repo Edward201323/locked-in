@@ -304,9 +304,10 @@ kernel void joinLight(uint2 at [[thread_position_in_grid]], constant Shot& shot 
 }
 
 // How much noise is left is not guessed but seen: the filtered picture is compared with the one before, made with fewer samples. If
-// there were half as many, the two are as far apart as the later one still is from the truth. That holds whatever the filter does and
-// however the samples lie; guesses from how far single samples are apart asked for three times too many on smooth surfaces, whose
-// samples make up for each other, and for too few in mirror images, where the filter itself is misled.
+// there were half as many, the two are as far apart as the later one still is from the truth. That holds however the samples lie;
+// guesses from how far single samples are apart asked for three times too many on smooth surfaces, whose samples make up for each
+// other, and for too few in mirror images, where the filter itself is misled. It does not hold for what the filter gets wrong in both
+// pictures alike, such as a pattern it blurs: that is not seen. Two numbers make up for it, kUnseen here and kMargin in metal_exposure.mm.
 //
 // This is done for areas of 32 x 32 pixels, about a third of a degree of a viewer's sight. An area that has too much noise left gets
 // as many samples as should be enough, and of those each pixel its share by how far its own samples are apart. They are put on a list
@@ -314,12 +315,13 @@ kernel void joinLight(uint2 at [[thread_position_in_grid]], constant Shot& shot 
 FIXED uint kArea = 32, kPart = 8;
 FIXED float kUnknown = 1e9f;
 FIXED float kUnseen = 2.0f;  // the true square of the error over the seen one: what the filter gets wrong in both pictures alike does not show in their difference
+FIXED float kBlotches = 2.0f;  // so many times more they count, squared: on an even face in shade one sees them where the same noise in single pixels is grain
 FIXED float kLone = 6.0f;  // so many times more noise than allowed between areas may be left in one pixel
 
 struct Asking {
     uint width, height;
     uint areasAcross, areasDown;
-    float allowed;  // this many steps of the finished picture's 255 between 8 x 8 pixels and the next, and twice as many between single ones
+    float allowed;  // in steps of the finished picture's 255: twice as many between single pixels, and 0.7 times as many (see kBlotches) between 8 x 8 and the next
     uint most;      // samples for one pixel
 };
 struct Area {
@@ -356,7 +358,7 @@ kernel void measureError(uint2 at [[thread_position_in_grid]], constant Asking& 
     } else {
         const float expected = area.error * old / samples;
         if (fresh > 0.2f * old) {
-            const float seen = kUnseen * max(fine / 4.0f, coarse) / square(asking.allowed) * old / fresh;
+            const float seen = kUnseen * max(fine / 4.0f, kBlotches * coarse) / square(asking.allowed) * old / fresh;
             // One look at an area is itself a rough guess, and where it happened to come out high there were more samples than needed.
             area.error = area.error < kUnknown ? 0.5f * (seen + expected) : seen;
         } else {

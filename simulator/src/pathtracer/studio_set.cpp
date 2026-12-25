@@ -55,7 +55,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
         inParallel(static_cast<int>(fresh.size()), 0, [&](int i) {
             const Mesh& mesh = meshes[fresh[i]].shape;
             const ScrewHeads screws = makeScrewHeads(mesh);
-            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(mesh)), shapeOf(screws.heads), shapeOf(screws.crosses), studio::printDirection(mesh)};
+            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(closePinholes(mesh))), shapeOf(screws.heads), shapeOf(screws.crosses), studio::printDirection(mesh)};
         });
         for (const DrawItem& item : items) {
             if (item.role == Role::Platform) plinth_ = shapeOf(studio::makePlinth(meshes[item.mesh].shape, 0.03));
@@ -94,15 +94,16 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
             if (mesh.shape && mesh.shape->closed()) look.step = kStepInPlastic, look.goesOn = goesOnFor(look.color);
         }
         if (item.role == Role::Servo) {
-            // Lighter than Studio's black. That one comes out near 20 of 255 here, like cut-out paper, where a photograph of the arm in much
-            // the same light has 44.
-            look.kind = kServo, look.color = vec3(0.036f, 0.039f, 0.046f), look.roughness = 0.45f;
+            // Not Studio's black, which looks like cut-out paper here on the side away from the lamps. The base is the same on every face; it is the
+            // broad, weak sheen that differs from one to the next and gives the case its shape. With more of it, a face that mirrors a lamp
+            // looks like a grey plate, and with a lighter base instead all faces look painted grey.
+            look.kind = kServo, look.color = vec3(0.031f, 0.033f, 0.0365f), look.roughness = 0.50f;
         }
         if (mesh.shape) place(mesh.shape, item.model, look);
         if (item.role == Role::Printed && mesh.screws) {
-            // Steel with a thin coat of zinc. The driver and the press leave what is in the cross rough and dull.
-            place(mesh.screws, item.model, {vec3(0.56f, 0.565f, 0.58f), vec3(0), 0.22f, 1, kPlain});
-            place(mesh.crosses, item.model, {vec3(0.17f, 0.17f, 0.175f), vec3(0), 0.50f, 1, kPlain});
+            // Steel with a bright coat of zinc. The driver and the press leave what is in the cross rough and dull.
+            place(mesh.screws, item.model, {vec3(0.74f, 0.745f, 0.765f), vec3(0), 0.14f, 1, kPlain});
+            place(mesh.crosses, item.model, {vec3(0.14f, 0.14f, 0.145f), vec3(0), 0.50f, 1, kPlain});
         }
     }
     world->finish();
