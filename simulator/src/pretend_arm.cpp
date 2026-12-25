@@ -104,8 +104,8 @@ std::vector<Pose> wayHome(const PretendArm& from, const Pose& rest, const PoseDe
     for (double shoulderDegrees : {-60, -30, 0}) {
         for (double elbowDegrees : {30, 0, 60}) {
             const Pose liftedInPlace = liftedWithStraightWrist(from.pose, shoulderDegrees, elbowDegrees);
-            const Pose liftedAndTurnedToRest = liftedWithStraightWrist(restWithOpenElbow, shoulderDegrees, elbowDegrees);
-            ways.push_back({liftedInPlace, liftedAndTurnedToRest, restWithOpenElbow, rest});
+            const Pose liftedAndTurned = liftedWithStraightWrist(restWithOpenElbow, shoulderDegrees, elbowDegrees);
+            ways.push_back({liftedInPlace, liftedAndTurned, restWithOpenElbow, rest});
         }
     }
     for (const std::vector<Pose>& way : ways) {

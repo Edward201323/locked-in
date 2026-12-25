@@ -567,9 +567,9 @@ bool Ui::slider(int id, double x, double y, double w, const std::string& label, 
     if (clicked_ && hovered) draggedSlider_ = id;
     drawn_.push_back(label);
     bool changed = false;
-    auto moveTo = [&](double wanted) {
-        changed = clampedToUnit(wanted) != fraction;
-        fraction = clampedToUnit(wanted);
+    auto moveTo = [&](double newFraction) {
+        changed = clampedToUnit(newFraction) != fraction;
+        fraction = clampedToUnit(newFraction);
     };
     if (!pretendSlider_.empty() && pretendSlider_ == label) {
         pretendSlider_.clear();
@@ -596,9 +596,9 @@ bool Ui::progress(int id, double x, double y, double w, double& fraction, bool s
     if (clicked_ && hovered) draggedSlider_ = id;
     bool changed = false;
     if (seekable && isDragging(id)) {
-        const double wanted = clampedToUnit((mouseX_ - x) / w);
-        changed = wanted != fraction;
-        fraction = wanted;
+        const double newFraction = clampedToUnit((mouseX_ - x) / w);
+        changed = newFraction != fraction;
+        fraction = newFraction;
     }
     if (seekable && pretendSeek_ >= 0) {
         changed = pretendSeek_ != fraction;
