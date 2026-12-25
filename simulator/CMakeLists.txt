@@ -37,6 +37,7 @@ add_executable(simulator
   src/ik.cpp
   src/jointmap.cpp
   src/kinematics.cpp
+  src/normals.cpp
   src/png.cpp
   src/pretend_arm.cpp
   src/process.cpp
@@ -77,6 +78,7 @@ add_executable(simulator_tests
   src/ik.cpp
   src/jointmap.cpp
   src/kinematics.cpp
+  src/normals.cpp
   src/png.cpp
   src/pretend_arm.cpp
   src/process.cpp

@@ -6,7 +6,6 @@
 #include <fstream>
 #include <iterator>
 #include <sstream>
-#include <unordered_map>
 
 namespace {
 
@@ -65,54 +64,6 @@ bool parseAscii(const std::string& data, Mesh& mesh) {
     return corner == 0;
 }
 
-}
-
-void smoothNormals(Mesh& mesh, double creaseDegrees) {
-    const size_t corners = mesh.vertices.size() / 6;
-    const float* data = mesh.vertices.data();
-    auto position = [&](size_t corner) { return Vec3{data[corner * 6], data[corner * 6 + 1], data[corner * 6 + 2]}; };
-    auto normal = [&](size_t corner) { return Vec3{data[corner * 6 + 3], data[corner * 6 + 4], data[corner * 6 + 5]}; };
-
-    struct Place {
-        float x, y, z;
-        bool operator==(const Place& other) const { return x == other.x && y == other.y && z == other.z; }
-    };
-    struct PlaceHash {
-        size_t operator()(const Place& p) const {
-            uint32_t bits[3];
-            std::memcpy(bits, &p, sizeof bits);
-            return (bits[0] * 73856093u) ^ (bits[1] * 19349663u) ^ (bits[2] * 83492791u);
-        }
-    };
-    std::unordered_map<Place, std::vector<uint32_t>, PlaceHash> cornersAt;
-    cornersAt.reserve(corners / 4);
-    std::vector<Vec3> weighted(corners);
-    for (size_t corner = 0; corner < corners; ++corner) {
-        const size_t first = corner - corner % 3;
-        const Vec3 here = position(corner);
-        const Vec3 a = position(first + (corner + 1) % 3) - here, b = position(first + (corner + 2) % 3) - here;
-        const double doubledArea = length(cross(a, b)), angle = std::atan2(doubledArea, dot(a, b));
-        // By its angle alone, a sliver on a bevel's edge would tilt the normals of the large flat face next to it.
-        weighted[corner] = normal(corner) * (angle * doubledArea);
-        cornersAt[{data[corner * 6], data[corner * 6 + 1], data[corner * 6 + 2]}].push_back(static_cast<uint32_t>(corner));
-    }
-
-    const double cosCrease = std::cos(creaseDegrees * 3.14159265358979323846 / 180);
-    std::vector<float> smoothed(mesh.vertices);
-    for (const auto& [place, group] : cornersAt) {
-        for (uint32_t corner : group) {
-            const Vec3 own = normal(corner);
-            Vec3 sum;
-            for (uint32_t other : group) {
-                if (dot(own, normal(other)) >= cosCrease) sum = sum + weighted[other];
-            }
-            const Vec3 average = length(sum) > 0 ? normalize(sum) : own;
-            smoothed[corner * 6 + 3] = static_cast<float>(average.x);
-            smoothed[corner * 6 + 4] = static_cast<float>(average.y);
-            smoothed[corner * 6 + 5] = static_cast<float>(average.z);
-        }
-    }
-    mesh.vertices.swap(smoothed);
 }
 
 bool loadStl(const std::string& path, Mesh& mesh, std::string& error) {
