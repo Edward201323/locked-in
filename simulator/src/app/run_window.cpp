@@ -112,8 +112,10 @@ void beginUi(Ui& ui, WindowSize pixels, WindowSize windowPoints, const Pointer& 
 }
 
 bool tracingEnded(const Progress* progress) {
-    if (!progress || progress->stuck) return true;
-    return progress->state == Progress::State::Done || progress->state == Progress::State::Failed;
+    if (!progress) return true;
+    const Progress::State state = progress->state;
+    return state == Progress::State::Done || state == Progress::State::RefiningFailed ||
+           state == Progress::State::Failed;
 }
 
 bool screenshotDue(const Options& options, const FrameStats& stats, double now) {
@@ -124,7 +126,7 @@ bool screenshotDue(const Options& options, const FrameStats& stats, double now) 
 bool saveScreenshot(const std::string& path, Renderer& renderer, int width, int height) {
     const bool saved = writePng(path, width, height, renderer.readTopDownRgb(width, height));
     const Progress* const progress = renderer.progress();
-    if (progress && progress->stuck) {
+    if (progress && progress->state == Progress::State::RefiningFailed) {
         std::fprintf(stderr,
                      "The graphics chip gave up on the finished picture. This is the best there was, with %.1f samples "
                      "for each pixel.\n",

@@ -22,7 +22,7 @@ struct Frame {
 };
 
 struct Progress {
-    enum class State { Waiting, Moving, Refining, Done, Failed };
+    enum class State { Waiting, Moving, Refining, RefiningFailed, Done, Failed };
     State state = State::Waiting;
     long requestedPictureNumber = 0;
     long shownPictureNumber = 0;
@@ -30,7 +30,6 @@ struct Progress {
     double samplesPerPixel = 0;
     double millisecondsUntilShown = 0;
     std::string failureReason;
-    bool stuck = false;
 };
 
 class Style {

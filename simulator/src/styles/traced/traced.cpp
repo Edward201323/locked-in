@@ -146,7 +146,6 @@ void TracedStyle::pauseWhileHidden() {
     progress_.state = Progress::State::Waiting;
     progress_.shownPictureNumber = 0;
     progress_.shownWidthPixels = 0;
-    progress_.stuck = false;
 }
 
 bool TracedStyle::differsFromLastRequest(const Frame& frame) const {
@@ -238,7 +237,8 @@ Progress::State TracedStyle::stateOf(const Frame& frame) const {
     if (hasNewerRequestThanShown()) return Progress::State::Moving;
     const bool requestedLately = frame.seconds - lastRequestSeconds_ < kStillAfterSeconds;
     if (shown_.quality == Quality::Preview && requestedLately) return Progress::State::Moving;
-    return shown_.quality == Quality::Clean ? Progress::State::Done : Progress::State::Refining;
+    if (shown_.quality == Quality::Clean) return Progress::State::Done;
+    return !uploading_ && job_->refiningFailed() ? Progress::State::RefiningFailed : Progress::State::Refining;
 }
 
 void TracedStyle::updateProgress(const Frame& frame) {
@@ -248,7 +248,6 @@ void TracedStyle::updateProgress(const Frame& frame) {
     progress_.shownWidthPixels = showsPicture ? shownTexture_.width() : 0;
     progress_.samplesPerPixel = shown_.samplesPerPixel;
     progress_.millisecondsUntilShown = shown_.millisecondsUntilShown;
-    progress_.stuck = progress_.state == Progress::State::Refining && !uploading_ && job_->refiningFailed();
 }
 
 void TracedStyle::requestIfChanged(const Frame& frame) {

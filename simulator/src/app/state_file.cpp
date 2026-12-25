@@ -10,7 +10,7 @@ const char* const kTestPageNames[] = {"Main",        "Recording",          "NewR
                                       "ConfirmEdit", "ConfirmArmPlayback", "ConfirmDelete"};
 const char* const kTestSourceNames[] = {"None",    "Live", "Recording", "Record",
                                         "Compose", "Pose", "Edit",      "ArmPlayback"};
-const char* const kTestTracingNames[] = {"waiting", "moving", "refining", "done", "failed"};
+const char* const kTestTracingNames[] = {"waiting", "moving", "refining", "refining", "done", "failed"};
 
 template <typename Enum>
 const char* nameOf(Enum value, const char* const names[]) {
