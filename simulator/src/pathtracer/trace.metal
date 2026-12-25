@@ -314,6 +314,7 @@ kernel void joinLight(uint2 at [[thread_position_in_grid]], constant Shot& shot 
 FIXED uint kArea = 32, kPart = 8;
 FIXED float kUnknown = 1e9f;
 FIXED float kUnseen = 2.0f;  // the true square of the error over the seen one: what the filter gets wrong in both pictures alike does not show in their difference
+FIXED float kBlotches = 2.0f;  // so many times more they count, squared: on an even face in shade one sees them where the same noise in single pixels is grain
 FIXED float kLone = 6.0f;  // so many times more noise than allowed between areas may be left in one pixel
 
 struct Asking {
@@ -356,7 +357,7 @@ kernel void measureError(uint2 at [[thread_position_in_grid]], constant Asking& 
     } else {
         const float expected = area.error * old / samples;
         if (fresh > 0.2f * old) {
-            const float seen = kUnseen * max(fine / 4.0f, coarse) / square(asking.allowed) * old / fresh;
+            const float seen = kUnseen * max(fine / 4.0f, kBlotches * coarse) / square(asking.allowed) * old / fresh;
             // One look at an area is itself a rough guess, and where it happened to come out high there were more samples than needed.
             area.error = area.error < kUnknown ? 0.5f * (seen + expected) : seen;
         } else {
