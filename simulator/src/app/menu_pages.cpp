@@ -36,7 +36,7 @@ Notice nameTakenNotice(const std::string& name) {
 
 void drawSupply(Column& column, const MotorRun& motors) {
     Ui& ui = column.ui;
-    ui.textIn(column.left, column.y, 20, "Supply", 12, theme::label);
+    ui.textInRow(column.left, column.y, 20, "Supply", 12, theme::label);
     if (motors.supplyVolts > 0) {
         char present[32];
         char lowest[48];
@@ -45,10 +45,10 @@ void drawSupply(Column& column, const MotorRun& motors) {
         const Color presentColor = motors.supplyVolts < kLowSupplyVolts ? theme::warning : theme::strong;
         const Color lowestColor = motors.lowestSupplyVolts < kLowSupplyVolts ? theme::warning : theme::faint;
         const double lowestLeft = column.left + column.width - ui.textWidth(lowest, 12);
-        ui.textIn(column.left + kValueLeft, column.y, 20, present, 12, presentColor);
-        ui.textIn(lowestLeft, column.y, 20, lowest, 12, lowestColor);
+        ui.textInRow(column.left + kValueLeft, column.y, 20, present, 12, presentColor);
+        ui.textInRow(lowestLeft, column.y, 20, lowest, 12, lowestColor);
     } else {
-        ui.textIn(column.left + kValueLeft, column.y, 20, "-", 12, theme::faint);
+        ui.textInRow(column.left + kValueLeft, column.y, 20, "-", 12, theme::faint);
     }
     column.y += 28;
 }
@@ -67,7 +67,7 @@ void drawSliders(Column& column, ArmSession& session) {
         if (isGripper) {
             std::snprintf(value, sizeof value, "%.0f%%", sliders.goal[k] * 100);
         } else {
-            std::snprintf(value, sizeof value, "%+.0f deg", sliders.goal[k] / kDegrees);
+            std::snprintf(value, sizeof value, "%+.0f deg", sliders.goal[k] / kRadiansPerDegree);
         }
         if (column.ui.slider(k, column.left, column.y, column.width, labels[k], value, fraction)) {
             sliders.goal[k] = sliders.low[k] + fraction * range;
@@ -90,15 +90,15 @@ void drawTargetReadout(Column& column, const GripperTarget& target) {
                   target.position.y * 100, target.position.z * 100);
     if (outOfReach) std::snprintf(reach, sizeof reach, "%.1f cm out of reach", target.missDistance * 100);
     column.heading("Gripper target");
-    ui.textIn(column.left, column.y, 20, "Position", 12, theme::label);
-    ui.textIn(valueLeft, column.y, 20, position, 12, theme::strong);
-    ui.textIn(column.left, column.y + 22, 20, "Reach", 12, theme::label);
-    ui.textIn(valueLeft, column.y + 22, 20, reach, 12, outOfReach ? theme::warning : theme::strong);
+    ui.textInRow(column.left, column.y, 20, "Position", 12, theme::label);
+    ui.textInRow(valueLeft, column.y, 20, position, 12, theme::strong);
+    ui.textInRow(column.left, column.y + 22, 20, "Reach", 12, theme::label);
+    ui.textInRow(valueLeft, column.y + 22, 20, reach, 12, outOfReach ? theme::warning : theme::strong);
     column.y += 48;
     const std::string help =
         "Drag the orange ball at the gripper in the 3D view: the arm works out its own joint angles (inverse "
         "kinematics). Scroll while dragging to push it away or pull it nearer.";
-    column.y += ui.paragraph(column.left, column.y, column.width, help, 11.5, theme::label) + 12;
+    column.y += ui.drawParagraph(column.left, column.y, column.width, help, 11.5, theme::label) + 12;
 }
 
 void drawMotorControls(Column& column, TaskDetail detail, ArmSession& session, const GripperTarget& target) {
@@ -181,18 +181,17 @@ void startNewRecording(const std::string& name, double frameStart, MenuState& me
 void drawNewRecordingPage(Column& column, double frameStart, MenuState& menu, ArmSession& session,
                           const RecordingList& recordings) {
     Ui& ui = column.ui;
-    ui.textIn(column.left, column.y, 28, "Name", 12.5, theme::label);
-    const int fieldKey = ui.textField(kNewNameField, column.left + kValueLeft, column.y, column.width - kValueLeft,
-                                      menu.nameField, kLongestName);
-    const bool enterPressed = fieldKey == 1;
+    ui.textInRow(column.left, column.y, 28, "Name", 12.5, theme::label);
+    const FieldResult nameResult = ui.textField(kNewNameField, column.left + kValueLeft, column.y,
+                                                column.width - kValueLeft, menu.nameField, kLongestName);
     column.y += 36;
     ui.toggle(column.left, column.y, column.width, "Use the real arm", menu.recordFromRealArm);
     column.y += 28;
     const char* const howToMove = menu.recordFromRealArm ? "Move the arm by hand. Its motors stay off."
                                                          : "Move sliders on screen. The real arm is not touched.";
-    ui.paragraph(column.left, column.y, column.width, howToMove, 11.5, theme::label);
+    ui.drawParagraph(column.left, column.y, column.width, howToMove, 11.5, theme::label);
     column.y += 2 * 11.5 * kParagraphLineHeight + 8;
-    if (column.wideButton("Start", true) || enterPressed) {
+    if (column.wideButton("Start", true) || nameResult == FieldResult::Accepted) {
         startNewRecording(trimSpaces(menu.nameField), frameStart, menu, session, recordings);
     }
 }
@@ -212,13 +211,13 @@ void renameSelectedRecording(const std::string& name, MenuState& menu, ArmSessio
 }
 
 void drawNameField(Column& column, MenuState& menu, ArmSession& session, RecordingList& recordings) {
-    const int fieldKey = column.ui.textField(kRenameField, column.left + kValueLeft, column.y,
-                                             column.width - kValueLeft, menu.nameField, kLongestName);
+    const FieldResult nameResult = column.ui.textField(kRenameField, column.left + kValueLeft, column.y,
+                                                       column.width - kValueLeft, menu.nameField, kLongestName);
     column.y += 34;
     const std::string name = trimSpaces(menu.nameField);
     menu.renaming = column.ui.typingIn(kRenameField) || name != menu.selectedRecording;
-    bool save = fieldKey == 1;
-    bool cancel = fieldKey == -1;
+    bool save = nameResult == FieldResult::Accepted;
+    bool cancel = nameResult == FieldResult::Cancelled;
     if (menu.renaming) {
         const ButtonPair saveOrCancel = column.buttonPair("Save name", "Cancel", true);
         save = save || saveOrCancel.leftPressed;
@@ -241,7 +240,7 @@ void drawPlayer(Column& column, double frameStart, ArmSession& session) {
     const Playback& playback = session.playback;
     const bool lengthKnown = playback.totalSeconds > 0;
     double fraction = lengthKnown ? std::min(playback.positionSeconds / playback.totalSeconds, 1.0) : 0;
-    if (ui.progress(kPlaybackBar, column.left, column.y, column.width, fraction, lengthKnown)) {
+    if (ui.progressBar(kPlaybackBar, column.left, column.y, column.width, fraction, lengthKnown)) {
         session.seekTo(fraction * playback.totalSeconds, frameStart);
     }
     column.y += 16;
@@ -261,10 +260,10 @@ void drawSpeedAndLoop(Column& column, const MenuState& menu, ArmSession& session
     const double speeds[4] = {0.25, 0.5, 1, 2};
     const std::vector<std::string> labels = {"0.25x", "0.5x", "1x", "2x"};
     column.y += 4;
-    ui.textIn(column.left, column.y, 26, "Speed", 12.5, theme::label);
+    ui.textInRow(column.left, column.y, 26, "Speed", 12.5, theme::label);
     const int current = static_cast<int>(std::find(speeds, speeds + 4, playback.speed) - speeds);
     const int picked =
-        ui.choice(column.left + kValueLeft, column.y, column.width - kValueLeft, 26, labels, current);
+        ui.segmentedChoice(column.left + kValueLeft, column.y, column.width - kValueLeft, 26, labels, current);
     if (picked >= 0 && playback.speed != speeds[picked]) {
         playback.speed = speeds[picked];
         const std::string command = "speed " + std::to_string(playback.speed) + "\n";
@@ -281,16 +280,17 @@ void drawSpeedAndLoop(Column& column, const MenuState& menu, ArmSession& session
 void drawSelectedRecordingPage(Column& column, double frameStart, MenuState& menu, ArmSession& session,
                                RecordingList& recordings) {
     Ui& ui = column.ui;
-    ui.textIn(column.left, column.y, 28, "Name", 12.5, theme::label);
+    ui.textInRow(column.left, column.y, 28, "Name", 12.5, theme::label);
     const bool idle = session.source == Source::None;
     if (idle) {
         drawNameField(column, menu, session, recordings);
     } else {
-        ui.textIn(column.left + kValueLeft, column.y, 28, menu.selectedRecording, 13, theme::strong);
+        ui.textInRow(column.left + kValueLeft, column.y, 28, menu.selectedRecording, 13, theme::strong);
         column.y += 34;
     }
-    ui.textIn(column.left, column.y, 24, "Length", 12.5, theme::label);
-    ui.textIn(column.left + kValueLeft, column.y, 24, recordings.lengthOf(menu.selectedRecording), 12.5, theme::text);
+    ui.textInRow(column.left, column.y, 24, "Length", 12.5, theme::label);
+    ui.textInRow(column.left + kValueLeft, column.y, 24, recordings.lengthOf(menu.selectedRecording), 12.5,
+                 theme::text);
     column.y += 28;
     ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.playOnRealArm, idle);
     column.y += 32;
@@ -335,7 +335,7 @@ void drawRecordingRow(Ui& ui, double left, double top, double width, const std::
         menu.page = Page::SelectedRecording;
     }
     ui.icon(Icon::Right, left + width - 11, top + kRowHeight / 2, 10, ink);
-    ui.textIn(left + width - 24 - ui.textWidth(length, 12), top, kRowHeight, length, 12, ink);
+    ui.textInRow(left + width - 24 - ui.textWidth(length, 12), top, kRowHeight, length, 12, ink);
 }
 
 void scrollList(MenuState& menu, size_t hiddenRows) {
@@ -360,7 +360,7 @@ void drawRecordingList(Column& column, MenuState& menu, const ArmSession& sessio
     }
     scrollList(menu, hiddenRows);
 
-    if (count == 0) ui.textIn(column.left + 12, top + 2, kRowHeight, "None yet", 12.5, theme::faint);
+    if (count == 0) ui.textInRow(column.left + 12, top + 2, kRowHeight, "None yet", 12.5, theme::faint);
     const double scrollBarRoom = hiddenRows ? 8 : 0;
     for (size_t i = 0; i < rows; ++i) {
         const std::string& name = recordings.names[menu.firstVisibleRow + i];
@@ -385,7 +385,8 @@ void drawStyleChoice(Column& column, SceneControls& sceneControls, double frameS
         if (sceneControls.renderer.style() == style.name) current = static_cast<int>(labels.size());
         labels.push_back(style.label);
     }
-    const int picked = column.ui.choice(column.left, column.y, column.width, kSmallButtonHeight, labels, current);
+    const int picked =
+        column.ui.segmentedChoice(column.left, column.y, column.width, kSmallButtonHeight, labels, current);
     if (picked < 0 || picked == current) return;
     std::string error;
     if (!sceneControls.renderer.setStyle(styles[picked].name, error)) {
@@ -432,8 +433,8 @@ void drawStatusBox(Column& column, const Notice& status, const ArmSession& sessi
     if (status.isWarning) light = theme::warning;
     ui.rect(column.left, column.y, column.width, boxHeight, theme::field, 4);
     ui.rect(column.left + 12, textTop + lineHeight / 2 - 3, 7, 7, light, 3.5);
-    ui.paragraph(column.left + 27, textTop, textWidth, status.text, 12.5,
-                 status.isWarning ? theme::warning : theme::text);
+    ui.drawParagraph(column.left + 27, textTop, textWidth, status.text, 12.5,
+                     status.isWarning ? theme::warning : theme::text);
     column.y += boxHeight + 10;
     if (session.motorsOn()) drawSupply(column, session.motors);
 }
@@ -546,8 +547,8 @@ void drawKeysPage(Column& column) {
     for (const KeyHelp& help : keys) {
         const double keyWidth = ui.textWidth(help.key, 11.5) + 14;
         ui.rect(column.left, column.y + 2, keyWidth, 20, theme::field, 4);
-        ui.textIn(column.left + 7, column.y + 2, 20, help.key, 11.5, theme::text);
-        ui.textIn(column.left + 78, column.y + 2, 20, help.action, 12, theme::label);
+        ui.textInRow(column.left + 7, column.y + 2, 20, help.key, 11.5, theme::text);
+        ui.textInRow(column.left + 78, column.y + 2, 20, help.action, 12, theme::label);
         column.y += 25;
     }
     column.y += 4;

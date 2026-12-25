@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
@@ -9,17 +10,24 @@
 #include "stl.h"
 #include "urdf.h"
 
-struct DistanceField {
-    Vec3 low;
-    double cell = 0;
+struct Grid {
     int nx = 0, ny = 0, nz = 0;
-    std::vector<float> values;
-    Vec3 solidLow, solidHigh;
 
-    double at(Vec3 p) const;
+    size_t rowStride() const { return nx; }
+    size_t layerStride() const { return static_cast<size_t>(nx) * ny; }
+    size_t cellCount() const { return layerStride() * nz; }
+    size_t index(int i, int j, int k) const { return k * layerStride() + j * rowStride() + i; }
 };
 
-std::vector<Vec3> surfacePoints(const std::vector<Vec3>& triangles, double spacingMetres);
+struct DistanceField {
+    Vec3 firstCellCentre;
+    double cellMetres = 0;
+    Grid grid;
+    std::vector<float> distancesMetres;
+    Vec3 solidLow, solidHigh;
+
+    double distanceAt(Vec3 p) const;
+};
 
 DistanceField makeDistanceField(const std::vector<Vec3>& triangles, double cellMetres);
 
@@ -28,17 +36,17 @@ public:
     SelfCollision(const Robot& robot, const std::map<std::string, Mesh>& meshes);
 
     struct Nearest {
-        double distance = 0;
+        double distanceMetres = 0;
         int linkA = -1, linkB = -1;
     };
-    Nearest nearest(const std::vector<Mat4>& linkPoses, double limitMetres = kFar) const;
+    Nearest nearest(const std::vector<Mat4>& linkPoses, double limitMetres = kSearchLimitMetres) const;
 
-    static constexpr double kFar = 0.03;
+    static constexpr double kSearchLimitMetres = 0.03;
 
-    void forgive(const std::vector<Mat4>& linkPoses, double clearanceMetres);
+    void ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses, double clearanceMetres);
 
     void setCompared(int linkA, int linkB, bool compared);
-    bool compared(int linkA, int linkB) const;
+    bool isCompared(int linkA, int linkB) const;
     std::vector<int> links() const;
 
 private:
@@ -58,7 +66,7 @@ private:
     };
     struct Pair {
         bool isCompared = true;
-        double forgivenMetres = 0;
+        double ignoredMetres = 0;
     };
 
     static Solid buildSolid(int link, const std::vector<Vec3>& triangles);

@@ -24,7 +24,7 @@ class IkTrials {
 public:
     explicit IkTrials(const Arm& arm) : arm_(arm) {
         for (int k = 0; k < kIkJointCount; ++k) {
-            const int joint = arm.jointMaps[k].joint;
+            const int joint = arm.jointMaps[k].modelJoint;
             chain_.push_back({joint, arm.robot.joints[joint].lower, arm.robot.joints[joint].upper});
         }
     }
@@ -37,7 +37,7 @@ public:
         double furthest = 0;
         for (int step = 1; step <= kStepsToMovingTarget; ++step) {
             for (const IkJoint& limits : chain_) {
-                const int j = limits.joint;
+                const int j = limits.jointIndex;
                 along[j] = from[j] + (to[j] - from[j]) * step / kStepsToMovingTarget;
             }
             const double miss = solveIk(arm_.robot, solved, chain_, arm_.tipLink, tipOf(along),
@@ -74,7 +74,9 @@ private:
 
     std::vector<double> randomPose() {
         std::vector<double> modelJoints(arm_.robot.joints.size(), 0.0);
-        for (const IkJoint& j : chain_) modelJoints[j.joint] = j.lower + randomBetween0And1() * (j.upper - j.lower);
+        for (const IkJoint& j : chain_) {
+            modelJoints[j.jointIndex] = j.lower + randomBetween0And1() * (j.upper - j.lower);
+        }
         return modelJoints;
     }
 
@@ -84,7 +86,7 @@ private:
 
     bool insideLimits(const std::vector<double>& modelJoints) const {
         for (const IkJoint& j : chain_) {
-            const double value = modelJoints[j.joint];
+            const double value = modelJoints[j.jointIndex];
             if (value < j.lower - 1e-9 || value > j.upper + 1e-9) return false;
         }
         return true;
@@ -125,10 +127,10 @@ Contact contactWith(Obstacle obstacle, const Arm& arm, const ArmCollision& colli
                     const std::vector<Mat4>& linkPoses) {
     if (obstacle == Obstacle::Table) return {collision.surfacePenetrationMetres(linkPoses), ""};
     const SelfCollision::Nearest nearest = collision.nearestParts(linkPoses);
-    if (nearest.linkA < 0) return {-nearest.distance, ""};
+    if (nearest.linkA < 0) return {-nearest.distanceMetres, ""};
     const std::string& partA = arm.robot.links[nearest.linkA].name;
     const std::string& partB = arm.robot.links[nearest.linkB].name;
-    return {-nearest.distance, ", " + partA + " and " + partB};
+    return {-nearest.distanceMetres, ", " + partA + " and " + partB};
 }
 
 }

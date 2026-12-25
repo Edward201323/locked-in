@@ -2,10 +2,12 @@
 
 #include <string>
 
+#include "pose.h"
+
 struct Sample {
     long long seq = 0;
-    double t = 0;
-    double values[6] = {};
+    double sentAtUnixSeconds = 0;
+    Pose measured{};
 };
 
 class UdpReceiver {

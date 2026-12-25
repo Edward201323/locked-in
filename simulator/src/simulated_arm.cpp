@@ -1,4 +1,4 @@
-#include "pretend_arm.h"
+#include "simulated_arm.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,7 +33,7 @@ JointMotion accelerateToward(double goal, const JointMotion& now, double seconds
     return {now.position + speed * seconds, speed};
 }
 
-void holdBackJointsThatGoDeeper(const Pose& current, const PoseDepth& depth, Pose& next, Pose& nextSpeed,
+void holdBackJointsThatGoDeeper(const Pose& current, const PosePenetrationMetres& depth, Pose& next, Pose& nextSpeed,
                                 ArmStep& step) {
     const double depthNow = depth(current);
     if (isAllowedDepth(depth(next), depthNow)) return;
@@ -42,7 +42,7 @@ void holdBackJointsThatGoDeeper(const Pose& current, const PoseDepth& depth, Pos
         if (next[k] == current[k]) continue;
         kept[k] = next[k];
         if (isAllowedDepth(depth(kept), depthNow)) continue;
-        if (!step.blocked) step.refused = kept;
+        if (!step.blocked) step.blockedPose = kept;
         step.blocked = true;
         kept[k] = current[k];
         nextSpeed[k] = 0;
@@ -50,7 +50,7 @@ void holdBackJointsThatGoDeeper(const Pose& current, const PoseDepth& depth, Pos
     next = kept;
 }
 
-bool moveUntilArrived(PretendArm& arm, const Pose& goal, const PoseDepth& depth) {
+bool moveUntilArrived(SimulatedArm& arm, const Pose& goal, const PosePenetrationMetres& depth) {
     const int kStepsPerSecond = 60;
     const int kLongestSteps = 30 * kStepsPerSecond;
     const int kStepsUntilStuck = kStepsPerSecond / 5;
@@ -63,7 +63,7 @@ bool moveUntilArrived(PretendArm& arm, const Pose& goal, const PoseDepth& depth)
     return false;
 }
 
-bool canFollow(const std::vector<Pose>& way, PretendArm arm, const PoseDepth& depth) {
+bool canFollow(const std::vector<Pose>& way, SimulatedArm arm, const PosePenetrationMetres& depth) {
     for (const Pose& goal : way) {
         if (!moveUntilArrived(arm, goal, depth)) return false;
     }
@@ -79,7 +79,7 @@ Pose liftedWithStraightWrist(Pose pose, double shoulderDegrees, double elbowDegr
 
 }
 
-ArmStep stepToward(PretendArm& arm, const Pose& goal, double seconds, const PoseDepth& depth) {
+ArmStep stepToward(SimulatedArm& arm, const Pose& goal, double seconds, const PosePenetrationMetres& depth) {
     ArmStep step;
     Pose next, nextSpeed;
     for (int k = 0; k < 6; ++k) {
@@ -97,7 +97,7 @@ ArmStep stepToward(PretendArm& arm, const Pose& goal, double seconds, const Pose
     return step;
 }
 
-std::vector<Pose> wayHome(const PretendArm& from, const Pose& rest, const PoseDepth& depth) {
+std::vector<Pose> findPathToRest(const SimulatedArm& from, const Pose& rest, const PosePenetrationMetres& depth) {
     Pose restWithOpenElbow = rest;
     restWithOpenElbow[kElbow] -= 30 * kRadiansPerDegree;
     std::vector<std::vector<Pose>> ways = {{rest}, {restWithOpenElbow, rest}};

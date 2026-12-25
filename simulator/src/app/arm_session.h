@@ -4,8 +4,8 @@
 #include <string>
 #include <vector>
 
-#include "../pretend_arm.h"
 #include "../process.h"
+#include "../simulated_arm.h"
 #include "arm_collision.h"
 #include "arm_model.h"
 #include "captures.h"
@@ -38,7 +38,7 @@ struct MotorRun {
 };
 
 struct ScreenArm {
-    PretendArm arm;
+    SimulatedArm arm;
     Pose restPose{};
     std::vector<Pose> pathToRest;
     double steppedAt = 0;
@@ -126,11 +126,11 @@ private:
     bool updateStuck(const ArmStep& step, double frameStart);
     void walkBackToRest(const ArmStep& step, bool stuck, double frameStart);
     void tellScriptToQuit();
-    std::string blockedMessage(const Pose& refused) const;
+    std::string blockedMessage(const Pose& blockedPose) const;
 
     const Arm& arm_;
     ArmCollision& collision_;
-    const PoseDepth poseDepth_;
+    const PosePenetrationMetres posePenetration_;
     const std::string scriptsDir_;
     const std::string port_;
 };

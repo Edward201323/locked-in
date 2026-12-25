@@ -52,24 +52,24 @@ Vec3 withHeightAtLeast(Vec3 unit, double leastZ, double fallbackAzimuth) {
 }
 
 CameraGlide::Orbit CameraGlide::orbitOf(const CameraPose& pose) const {
-    const Vec3 fromMiddle = pose.eye - room_.middle;
-    const double distance = length(fromMiddle);
-    const double azimuthFromHeading = pose.heading + M_PI;
+    const Vec3 fromArmCentre = pose.eye - limits_.armCentre;
+    const double distance = length(fromArmCentre);
+    const double azimuthFromHeading = pose.headingRadians + M_PI;
     if (distance < 1e-6) return {azimuthFromHeading, 0, 0, {}, {}};
 
-    const Vec3 outward = fromMiddle * (1 / distance);
+    const Vec3 outward = fromArmCentre * (1 / distance);
     const double elevation = std::asin(std::min(std::max(outward.z, -1.0), 1.0));
     const bool isNearlyOverhead = elevation > kNearlyOverheadRadians;
-    const bool isOnAxis = std::hypot(fromMiddle.x, fromMiddle.y) < 1e-6;
+    const bool isOnAxis = std::hypot(fromArmCentre.x, fromArmCentre.y) < 1e-6;
     const double azimuth =
-        isNearlyOverhead || isOnAxis ? azimuthFromHeading : std::atan2(fromMiddle.y, fromMiddle.x);
+        isNearlyOverhead || isOnAxis ? azimuthFromHeading : std::atan2(fromArmCentre.y, fromArmCentre.x);
     const Vec3 directionCorrection = isNearlyOverhead ? outward - direction(azimuth, elevation) : Vec3{};
     return {azimuth, elevation, distance, directionCorrection, {}};
 }
 
 CameraGlide::Orbit CameraGlide::orbitAroundArm(const CameraPose& pose, const std::vector<Vec3>& armPoints) const {
     const Orbit straight = orbitOf(pose);
-    if (straight.distance >= room_.clear) return straight;
+    if (straight.distance >= limits_.clearRadiusMetres) return straight;
 
     double preferredClearance = kPreferredArmClearanceMetres;
     for (const Vec3& point : armPoints) {
@@ -82,7 +82,7 @@ CameraGlide::Orbit CameraGlide::orbitAroundArm(const CameraPose& pose, const std
     };
 
     const Vec3 outward = direction(straight.azimuth, straight.elevation) + straight.directionCorrection;
-    double bestClearance = clearanceOnWayTo(room_.middle + outward * room_.clear);
+    double bestClearance = clearanceOnWayTo(limits_.armCentre + outward * limits_.clearRadiusMetres);
     if (bestClearance >= preferredClearance) return straight;
 
     const int kTriedDirections = 200;
@@ -90,8 +90,8 @@ CameraGlide::Orbit CameraGlide::orbitAroundArm(const CameraPose& pose, const std
     std::optional<Vec3> bestExit;
     for (int i = 0; i < kTriedDirections; ++i) {
         const Vec3 toward = evenlySpreadDirection(i, kTriedDirections);
-        const Vec3 exit = room_.middle + toward * room_.clear;
-        if (exit.z < room_.lowest) continue;
+        const Vec3 exit = limits_.armCentre + toward * limits_.clearRadiusMetres;
+        if (exit.z < limits_.lowestEyeMetres) continue;
         const double clearance = clearanceOnWayTo(exit);
         const double bend = 1 - dot(toward, outward);
         const bool isBetter = clearance > bestClearance || (clearance == bestClearance && bend < leastBend);
@@ -101,20 +101,24 @@ CameraGlide::Orbit CameraGlide::orbitAroundArm(const CameraPose& pose, const std
         bestExit = exit;
     }
     if (!bestExit) return straight;
-    Orbit aroundArm = orbitOf({*bestExit, pose.heading, pose.pitch});
+    Orbit aroundArm = orbitOf({*bestExit, pose.headingRadians, pose.pitchRadians});
     aroundArm.distance = straight.distance;
     aroundArm.exitAroundArm = bestExit;
     return aroundArm;
 }
 
-CameraGlide::CameraGlide(const CameraPose& from, const CameraPose& to, const CameraRoom& room,
+CameraGlide::CameraGlide(const CameraPose& from, const CameraPose& to, const GlideLimits& limits,
                          const std::vector<Vec3>& armPoints)
-    : from_(from), to_(to), room_(room), start_(orbitAroundArm(from, armPoints)), stop_(orbitAroundArm(to, armPoints)) {
+    : from_(from),
+      to_(to),
+      limits_(limits),
+      start_(orbitAroundArm(from, armPoints)),
+      stop_(orbitAroundArm(to, armPoints)) {
     isShortStep_ = length(to.eye - from.eye) < kShortStepMetres;
-    headingChange_ = shortestTurn(to.heading - from.heading);
+    headingChange_ = shortestTurn(to.headingRadians - from.headingRadians);
     azimuthChange_ = shortestTurn(stop_.azimuth - start_.azimuth);
 
-    const double clear = room.clear;
+    const double clear = limits.clearRadiusMetres;
     farthestDistance_ = std::max(start_.distance, stop_.distance);
     if (std::min(start_.distance, stop_.distance) < clear) {
         farthestDistance_ = std::max(farthestDistance_, 1.25 * clear);
@@ -136,7 +140,7 @@ bool CameraGlide::backsOutMidway() const {
 }
 
 double CameraGlide::legFractionAtClearDistance(double closeDistance) const {
-    return inverseSmoothstep((room_.clear - closeDistance) / (farthestDistance_ - closeDistance));
+    return inverseSmoothstep((limits_.clearRadiusMetres - closeDistance) / (farthestDistance_ - closeDistance));
 }
 
 double CameraGlide::distanceAt(double timeFraction) const {
@@ -146,14 +150,14 @@ double CameraGlide::distanceAt(double timeFraction) const {
 }
 
 Vec3 CameraGlide::eyeOnWayAroundArm(const Orbit& orbit, Vec3 eyeNearArm, double distance) const {
-    const double fraction = (distance - orbit.distance) / (room_.clear - orbit.distance);
+    const double fraction = (distance - orbit.distance) / (limits_.clearRadiusMetres - orbit.distance);
     return eyeNearArm + (*orbit.exitAroundArm - eyeNearArm) * fraction;
 }
 
 CameraPose CameraGlide::shortStepAt(double timeFraction) const {
     const double fraction = smoothstep(timeFraction);
-    return {from_.eye + (to_.eye - from_.eye) * fraction, from_.heading + headingChange_ * fraction,
-            mix(from_.pitch, to_.pitch, fraction)};
+    return {from_.eye + (to_.eye - from_.eye) * fraction, from_.headingRadians + headingChange_ * fraction,
+            mix(from_.pitchRadians, to_.pitchRadians, fraction)};
 }
 
 CameraPose CameraGlide::circlingAt(double timeFraction, double distance) const {
@@ -164,27 +168,27 @@ CameraPose CameraGlide::circlingAt(double timeFraction, double distance) const {
     const Vec3 outward = normalize(direction(azimuth, elevation) + start_.directionCorrection * (1 - fraction) +
                                    stop_.directionCorrection * fraction);
 
-    const double lowestAtStart = std::min(from_.eye.z, room_.lowest);
-    const double lowestAtStop = std::min(to_.eye.z, room_.lowest);
+    const double lowestAtStart = std::min(from_.eye.z, limits_.lowestEyeMetres);
+    const double lowestAtStop = std::min(to_.eye.z, limits_.lowestEyeMetres);
     const double lowest = mix(lowestAtStart, lowestAtStop, smoothstep(timeFraction));
-    const double leastZ = std::min(std::max((lowest - room_.middle.z) / distance, -1.0), 1.0);
+    const double leastZ = std::min(std::max((lowest - limits_.armCentre.z) / distance, -1.0), 1.0);
     const Vec3 raised = withHeightAtLeast(outward, leastZ, azimuth);
-    return {room_.middle + raised * distance, from_.heading + headingChange_ * fraction,
-            mix(from_.pitch, to_.pitch, fraction)};
+    return {limits_.armCentre + raised * distance, from_.headingRadians + headingChange_ * fraction,
+            mix(from_.pitchRadians, to_.pitchRadians, fraction)};
 }
 
 CameraPose CameraGlide::at(double seconds) const {
     if (seconds <= 0) return from_;
-    if (seconds >= kSeconds) return to_;
-    const double timeFraction = seconds / kSeconds;
+    if (seconds >= kDurationSeconds) return to_;
+    const double timeFraction = seconds / kDurationSeconds;
     if (isShortStep_) return shortStepAt(timeFraction);
 
     const double distance = distanceAt(timeFraction);
     if (start_.exitAroundArm && timeFraction < leavesArmAtFraction_) {
-        return {eyeOnWayAroundArm(start_, from_.eye, distance), from_.heading, from_.pitch};
+        return {eyeOnWayAroundArm(start_, from_.eye, distance), from_.headingRadians, from_.pitchRadians};
     }
     if (stop_.exitAroundArm && timeFraction > reachesArmAtFraction_) {
-        return {eyeOnWayAroundArm(stop_, to_.eye, distance), from_.heading + headingChange_, to_.pitch};
+        return {eyeOnWayAroundArm(stop_, to_.eye, distance), from_.headingRadians + headingChange_, to_.pitchRadians};
     }
     return circlingAt(timeFraction, distance);
 }

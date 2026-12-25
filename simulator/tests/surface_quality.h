@@ -9,21 +9,20 @@
 #include <vector>
 
 #include "math3d.h"
+#include "normalstore.h"
 #include "stl.h"
 
 namespace quality {
 
-const double kDegree = 3.14159265358979323846 / 180;
-const double kCrease = 35;
-const double kInPlane = 0.5e-6;
-const double kOnCylinder = 1.5e-6;
-const double kSliver = 20e-6;
-const double kNarrow = 200e-6;
-const double kStrip = 500e-6;
-const double kVisibleTilt = 0.1;
+const double kInPlaneMetres = 0.5e-6;
+const double kOnCylinderMetres = 1.5e-6;
+const double kSliverMetres = 20e-6;
+const double kNarrowMetres = 200e-6;
+const double kStripMetres = 500e-6;
+const double kVisibleTiltDegrees = 0.1;
 
 inline double angleBetween(Vec3 a, Vec3 b) {
-    return std::atan2(length(cross(a, b)), dot(a, b)) / kDegree;
+    return std::atan2(length(cross(a, b)), dot(a, b)) / kRadiansPerDegree;
 }
 
 inline Vec3 placeOf(const Mesh& mesh, size_t corner) {
@@ -44,7 +43,7 @@ struct Truth {
     };
     struct Edge {
         uint32_t cornerA[2], cornerB[2];
-        double turn = 0, length = 0;
+        double turnDegrees = 0, lengthMetres = 0;
     };
     std::vector<Vec3> facing;
     std::vector<double> area, height;
@@ -52,7 +51,7 @@ struct Truth {
     std::vector<Vec3> patchFacing;
     std::vector<double> patchArea;
     std::vector<double> patchWidth;
-    std::vector<double> patchTurn;
+    std::vector<double> patchTurnDegrees;
     std::vector<Kind> kind;
     std::vector<int> cylinder;
     std::vector<Cylinder> cylinders;
@@ -60,7 +59,7 @@ struct Truth {
     std::vector<char> fold;
     size_t openEdges = 0;
 
-    Vec3 at(size_t triangle, Vec3 p) const {
+    Vec3 facingOnFlatOrRound(size_t triangle, Vec3 p) const {
         if (kind[triangle] == Kind::Flat) return patchFacing[patch[triangle]];
         const Cylinder& c = cylinders[cylinder[triangle]];
         const Vec3 from = p - c.point, out = normalize(from - c.axis * dot(from, c.axis));
@@ -133,20 +132,24 @@ inline Truth findTruth(const Mesh& mesh) {
     }
 
     auto beyond = [&](size_t triangle, uint32_t from) {
-        for (int hop = 0; hop < 3 && t.height[triangle] < kNarrow; ++hop) {
+        for (int hop = 0; hop < 3 && t.height[triangle] < kNarrowMetres; ++hop) {
             uint32_t next = from;
-            for (uint32_t e : around[triangle]) if (e != from && (next == from || t.edges[e].length > t.edges[next].length)) next = e;
+            for (uint32_t e : around[triangle]) {
+                if (e != from && (next == from || t.edges[e].lengthMetres > t.edges[next].lengthMetres)) next = e;
+            }
             if (next == from) break;
             const size_t other = t.edges[next].cornerA[0] / 3 == triangle ? t.edges[next].cornerB[0] / 3 : t.edges[next].cornerA[0] / 3;
             triangle = other, from = next;
-            if (t.height[triangle] > kSliver / 2) break;
+            if (t.height[triangle] > kSliverMetres / 2) break;
         }
         return t.facing[triangle];
     };
     t.fold.assign(t.edges.size(), 0);
     for (uint32_t e = 0; e < t.edges.size(); ++e) {
         const size_t a = t.edges[e].cornerA[0] / 3, b = t.edges[e].cornerB[0] / 3;
-        if (t.edges[e].turn > 10 && std::min(t.height[a], t.height[b]) < kNarrow) t.fold[e] = angleBetween(beyond(a, e), beyond(b, e)) < t.edges[e].turn / 2;
+        if (t.edges[e].turnDegrees > 10 && std::min(t.height[a], t.height[b]) < kNarrowMetres) {
+            t.fold[e] = angleBetween(beyond(a, e), beyond(b, e)) < t.edges[e].turnDegrees / 2;
+        }
     }
 
     std::vector<uint32_t> bySize(triangles);
@@ -167,9 +170,11 @@ inline Truth findTruth(const Mesh& mesh) {
             for (uint32_t e : around[here]) {
                 const uint32_t one = t.edges[e].cornerA[0] / 3, other = one == here ? t.edges[e].cornerB[0] / 3 : one;
                 if (t.patch[other] >= 0) continue;
-                if (t.height[other] > kSliver && angleBetween(facing, t.facing[other]) > 0.02) continue;
+                if (t.height[other] > kSliverMetres && angleBetween(facing, t.facing[other]) > 0.02) continue;
                 bool inPlane = true;
-                for (int k = 0; k < 3; ++k) inPlane = inPlane && std::fabs(dot(placeOf(mesh, other * 3 + k) - from, facing)) < kInPlane;
+                for (int k = 0; k < 3; ++k) {
+                    inPlane = inPlane && std::fabs(dot(placeOf(mesh, other * 3 + k) - from, facing)) < kInPlaneMetres;
+                }
                 if (!inPlane) continue;
                 t.patch[other] = id;
                 group.push_back(other);
@@ -199,12 +204,14 @@ inline Truth findTruth(const Mesh& mesh) {
     for (uint32_t e = 0; e < t.edges.size(); ++e) {
         const int a = t.patch[t.edges[e].cornerA[0] / 3], b = t.patch[t.edges[e].cornerB[0] / 3];
         if (a == b) continue;
-        const double along = t.edges[e].length;
+        const double along = t.edges[e].lengthMetres;
         rim[a] += along, rim[b] += along;
         const double turn = angleBetween(t.patchFacing[a], t.patchFacing[b]);
-        if (turn >= kCrease) continue;
+        if (turn >= kCreaseDegrees) continue;
         smoothNext[a].push_back(b), smoothNext[b].push_back(a);
-        if (std::min(width[a], width[b]) > kSliver) turns[a].push_back({turn, along}), turns[b].push_back({turn, along});
+        if (std::min(width[a], width[b]) > kSliverMetres) {
+            turns[a].push_back({turn, along}), turns[b].push_back({turn, along});
+        }
         smoothEdges.push_back(e);
         if (width[b] > width[a] / 3) rimAlike[a] += along;
         if (width[a] > width[b] / 3) rimAlike[b] += along;
@@ -213,15 +220,16 @@ inline Truth findTruth(const Mesh& mesh) {
     }
 
     std::vector<int> round(patches, -1);
-    std::stable_sort(smoothEdges.begin(), smoothEdges.end(), [&](uint32_t a, uint32_t b) { return t.edges[a].length > t.edges[b].length; });
+    std::stable_sort(smoothEdges.begin(), smoothEdges.end(),
+                     [&](uint32_t a, uint32_t b) { return t.edges[a].lengthMetres > t.edges[b].lengthMetres; });
     for (uint32_t e : smoothEdges) {
         const int a = t.patch[t.edges[e].cornerA[0] / 3], b = t.patch[t.edges[e].cornerB[0] / 3];
-        if (round[a] >= 0 || round[b] >= 0 || width[a] < kSliver || width[b] < kSliver) continue;
+        if (round[a] >= 0 || round[b] >= 0 || width[a] < kSliverMetres || width[b] < kSliverMetres) continue;
         if (angleBetween(t.patchFacing[a], t.patchFacing[b]) < 0.3) continue;
         const Vec3 from = placeOf(mesh, t.edges[e].cornerA[0]), axis = normalize(placeOf(mesh, t.edges[e].cornerA[1]) - from);
         if (std::fabs(dot(axis, t.patchFacing[a])) > 0.002 || std::fabs(dot(axis, t.patchFacing[b])) > 0.002) continue;
         const Vec3 side = normalize(t.patchFacing[a] - axis * dot(axis, t.patchFacing[a])), over = cross(axis, side);
-        CircleFit fit;
+        CircleFit fitInMillimetres;
         auto eachCorner = [&](int p, auto&& visit) {
             for (uint32_t i : members[p]) {
                 for (int k = 0; k < 3; ++k) {
@@ -230,24 +238,27 @@ inline Truth findTruth(const Mesh& mesh) {
                 }
             }
         };
-        auto take = [&](int p) { eachCorner(p, [&](double x, double y) { fit.add(x, y); }); };
+        auto take = [&](int p) { eachCorner(p, [&](double x, double y) { fitInMillimetres.add(x, y); }); };
         auto on = [&](int p) {
             bool good = true;
-            eachCorner(p, [&](double x, double y) { good = good && std::fabs(std::hypot(x - fit.cx, y - fit.cy) - fit.r) < kOnCylinder * 1000; });
+            eachCorner(p, [&](double x, double y) {
+                const double distance = std::hypot(x - fitInMillimetres.cx, y - fitInMillimetres.cy);
+                good = good && std::fabs(distance - fitInMillimetres.r) < kOnCylinderMetres * 1000;
+            });
             return good;
         };
         take(a), take(b);
-        if (!fit.solve() || fit.r > 300 || !on(a) || !on(b)) continue;
+        if (!fitInMillimetres.solve() || fitInMillimetres.r > 300 || !on(a) || !on(b)) continue;
         const int id = static_cast<int>(t.cylinders.size());
         std::vector<int> found{a, b};
         round[a] = round[b] = id;
         for (size_t next = 0; next < found.size(); ++next) {
             for (int p : smoothNext[found[next]]) {
                 if (round[p] >= 0 || !on(p)) continue;
-                if (width[p] > kSliver && std::fabs(dot(axis, t.patchFacing[p])) > 0.005) continue;
+                if (width[p] > kSliverMetres && std::fabs(dot(axis, t.patchFacing[p])) > 0.005) continue;
                 round[p] = id;
                 found.push_back(p);
-                if (found.size() < 40) take(p), fit.solve();
+                if (found.size() < 40) take(p), fitInMillimetres.solve();
             }
         }
         std::vector<Vec3> ways;
@@ -255,7 +266,7 @@ inline Truth findTruth(const Mesh& mesh) {
         bool good = true;
         for (int p : found) {
             good = good && on(p);
-            if (width[p] < kSliver) continue;
+            if (width[p] < kSliverMetres) continue;
             bool isNew = true;
             for (const Vec3& w : ways) isNew = isNew && angleBetween(w, t.patchFacing[p]) > 0.2;
             if (isNew) ways.push_back(t.patchFacing[p]);
@@ -270,17 +281,19 @@ inline Truth findTruth(const Mesh& mesh) {
             double x0 = 0, y0 = 0, most = 0;
             bool first = true;
             eachCorner(p, [&](double x, double y) {
-                if (first) x0 = x - fit.cx, y0 = y - fit.cy, first = false;
-                most = std::max(most, std::hypot(x - fit.cx - x0, y - fit.cy - y0));
+                if (first) x0 = x - fitInMillimetres.cx, y0 = y - fitInMillimetres.cy, first = false;
+                most = std::max(most, std::hypot(x - fitInMillimetres.cx - x0, y - fitInMillimetres.cy - y0));
             });
-            return 2 * std::asin(std::min(1.0, most / 2 / fit.r)) / kDegree;
+            return 2 * std::asin(std::min(1.0, most / 2 / fitInMillimetres.r)) / kRadiansPerDegree;
         };
-        for (int p : found) if (width[p] > kSliver) spans.push_back(spanOf(p));
+        for (int p : found) if (width[p] > kSliverMetres) spans.push_back(spanOf(p));
         std::nth_element(spans.begin(), spans.begin() + spans.size() / 2, spans.end());
         const double usual = spans[spans.size() / 2];
-        for (int p : found) if (width[p] > kSliver && spanOf(p) > std::max(3 * usual, 8.0)) round[p] = -1;
-        const Vec3 point = from + side * (fit.cx / 1000) + over * (fit.cy / 1000), toFirst = placeOf(mesh, members[a][0] * 3) - point;
-        t.cylinders.push_back({axis, point, fit.r / 1000, dot(toFirst - axis * dot(toFirst, axis), t.patchFacing[a]) > 0});
+        for (int p : found) if (width[p] > kSliverMetres && spanOf(p) > std::max(3 * usual, 8.0)) round[p] = -1;
+        const Vec3 point = from + side * (fitInMillimetres.cx / 1000) + over * (fitInMillimetres.cy / 1000);
+        const Vec3 toFirst = placeOf(mesh, members[a][0] * 3) - point;
+        t.cylinders.push_back({axis, point, fitInMillimetres.r / 1000,
+                               dot(toFirst - axis * dot(toFirst, axis), t.patchFacing[a]) > 0});
     }
 
     std::vector<std::vector<int>> runsInto(t.cylinders.size());
@@ -288,7 +301,7 @@ inline Truth findTruth(const Mesh& mesh) {
         const int a = round[t.patch[t.edges[e].cornerA[0] / 3]], b = round[t.patch[t.edges[e].cornerB[0] / 3]];
         if (a < 0 || b < 0 || a == b || std::fabs(t.cylinders[a].radius / t.cylinders[b].radius - 1) > 0.1) continue;
         const double bend = angleBetween(t.cylinders[a].axis, t.cylinders[b].axis);
-        if (std::min(bend, 180 - bend) < 1 || std::min(bend, 180 - bend) > kCrease) continue;
+        if (std::min(bend, 180 - bend) < 1 || std::min(bend, 180 - bend) > kCreaseDegrees) continue;
         if (std::find(runsInto[a].begin(), runsInto[a].end(), b) == runsInto[a].end()) runsInto[a].push_back(b), runsInto[b].push_back(a);
     }
     std::vector<char> ring(patches, 0);
@@ -303,27 +316,31 @@ inline Truth findTruth(const Mesh& mesh) {
     auto alike = [&](int a, int b) { return width[a] > width[b] / 3 && width[b] > width[a] / 3; };
     for (int p = 0; p < static_cast<int>(patches); ++p) {
         for (int one : smoothNext[p]) {
-            if (!alike(p, one) && width[p] > kStrip) continue;
+            if (!alike(p, one) && width[p] > kStripMetres) continue;
             const Vec3 into = cross(t.patchFacing[one], t.patchFacing[p]);
             for (int other : smoothNext[p]) {
-                if (other == one || (!alike(p, other) && width[p] > kStrip)) continue;
+                if (other == one || (!alike(p, other) && width[p] > kStripMetres)) continue;
                 const Vec3 onwards = cross(t.patchFacing[p], t.patchFacing[other]);
                 const double a = length(into), b = length(onwards);
-                if (dot(into, onwards) > 0.5 * a * b && (width[p] < kStrip ? std::min(a, b) > 0.03 : a < 3 * b && b < 3 * a)) strip[p] = 1;
+                const bool alikeInLength = width[p] < kStripMetres ? std::min(a, b) > 0.03 : a < 3 * b && b < 3 * a;
+                if (dot(into, onwards) > 0.5 * a * b && alikeInLength) strip[p] = 1;
             }
         }
     }
     t.patchWidth = width;
-    t.patchTurn.assign(patches, 0);
+    t.patchTurnDegrees.assign(patches, 0);
     for (size_t p = 0; p < patches; ++p) {
-        for (const auto& [turn, along] : turns[p]) if (along > 0.03 * rim[p]) t.patchTurn[p] = std::max(t.patchTurn[p], turn);
+        for (const auto& [turn, along] : turns[p]) {
+            if (along > 0.03 * rim[p]) t.patchTurnDegrees[p] = std::max(t.patchTurnDegrees[p], turn);
+        }
     }
     t.kind.assign(triangles, Kind::Other), t.cylinder.assign(triangles, -1);
     for (int p = 0; p < static_cast<int>(patches); ++p) {
         bool lastOfRow = false;
         for (int next : smoothNext[p]) lastOfRow = lastOfRow || (alike(p, next) && (strip[next] || round[next] >= 0));
         const bool wide = !ring[p] && t.patchArea[p] > 0.2e-6 && width[p] > 100e-6;
-        const bool flat = wide && !(strip[p] && width[p] < kStrip) && (rimAlike[p] < 0.4 * rim[p] || (!strip[p] && !lastOfRow && rimGentle[p] < 0.1 * rim[p]));
+        const bool flat = wide && !(strip[p] && width[p] < kStripMetres) &&
+            (rimAlike[p] < 0.4 * rim[p] || (!strip[p] && !lastOfRow && rimGentle[p] < 0.1 * rim[p]));
         for (uint32_t i : members[p]) {
             t.cylinder[i] = round[p];
             t.kind[i] = round[p] >= 0 ? Kind::Round : flat ? Kind::Flat : Kind::Other;
@@ -370,28 +387,31 @@ struct Score {
     }
 };
 
-inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<double>* weight = nullptr) {
+inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<double>* weightInsteadOfArea = nullptr) {
     Score s;
     const int kSplit = 4;
     for (size_t i = 0; i < truth.area.size(); ++i) {
-        const double area = weight ? (*weight)[i] : truth.area[i];
+        const double area = weightInsteadOfArea ? (*weightInsteadOfArea)[i] : truth.area[i];
         Vec3 p[3], n[3];
         for (int k = 0; k < 3; ++k) {
             p[k] = placeOf(mesh, i * 3 + k), n[k] = normalOf(mesh, i * 3 + k);
             if (!(std::fabs(length(n[k]) - 1) < 1e-3)) ++s.notUnit;
-            if (truth.height[i] > kSliver && !(dot(n[k], truth.facing[i]) > 0)) ++s.backwards;
+            if (truth.height[i] > kSliverMetres && !(dot(n[k], truth.facing[i]) > 0)) ++s.backwards;
         }
-        if (truth.kind[i] != Kind::Flat && truth.height[i] > kSliver) {
+        if (truth.kind[i] != Kind::Flat && truth.height[i] > kSliverMetres) {
             double off = 0;
-            for (int k = 0; k < 3; ++k) off += std::fabs(dot(n[k] + n[(k + 1) % 3], normalize(p[(k + 1) % 3] - p[k]))) / 2 / kDegree / 3;
+            for (int k = 0; k < 3; ++k) {
+                const Vec3 edgeDirection = normalize(p[(k + 1) % 3] - p[k]);
+                off += std::fabs(dot(n[k] + n[(k + 1) % 3], edgeDirection)) / 2 / kRadiansPerDegree / 3;
+            }
             (truth.kind[i] == Kind::Round ? s.roundChord : s.freeChord) += area * off;
         }
         if (truth.kind[i] == Kind::Other) {
             s.otherArea += area;
-            if (truth.height[i] < kSliver) continue;
+            if (truth.height[i] < kSliverMetres) continue;
             for (int k = 0; k < 3; ++k) {
                 const double lean = angleBetween(n[k], truth.patchFacing[truth.patch[i]]);
-                s.freeStray += area / 3 * std::max(0.0, lean - truth.patchTurn[truth.patch[i]] - 0.1);
+                s.freeStray += area / 3 * std::max(0.0, lean - truth.patchTurnDegrees[truth.patch[i]] - 0.1);
             }
             continue;
         }
@@ -399,13 +419,14 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
         double sum = 0, over = 0, worst = 0;
         auto tilt = [&](double u, double v) {
             const double w = 1 - u - v;
-            const double off = angleBetween(n[0] * w + n[1] * u + n[2] * v, truth.at(i, p[0] * w + p[1] * u + p[2] * v));
+            const Vec3 facing = truth.facingOnFlatOrRound(i, p[0] * w + p[1] * u + p[2] * v);
+            const double off = angleBetween(n[0] * w + n[1] * u + n[2] * v, facing);
             worst = std::max(worst, off);
             return off;
         };
         auto look = [&](double u, double v) {
             const double off = tilt(u, v), share = 1.0 / (kSplit * kSplit);
-            sum += off * share, over += off > kVisibleTilt ? share : 0;
+            sum += off * share, over += off > kVisibleTiltDegrees ? share : 0;
             if (area > 0) (flat ? s.flatTilts : s.roundTilts).push_back({static_cast<float>(off), static_cast<float>(area * share)});
         };
         for (int row = 0; row < kSplit; ++row) {
@@ -414,7 +435,7 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
                 if (column + row + 1 < kSplit) look((column + 2.0 / 3) / kSplit, (row + 2.0 / 3) / kSplit);
             }
         }
-        if (truth.height[i] > kSliver) tilt(0, 0), tilt(1, 0), tilt(0, 1);
+        if (truth.height[i] > kSliverMetres) tilt(0, 0), tilt(1, 0), tilt(0, 1);
         if (!(area > 0)) worst = 0;
         if (flat) {
             s.flatArea += area, s.flatTilt += area * sum, s.flatOver += area * over, s.flatWorst = std::max(s.flatWorst, worst);
@@ -425,20 +446,22 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
     for (const Truth::Edge& e : truth.edges) {
         const bool fold = truth.fold[&e - truth.edges.data()];
         const size_t a = e.cornerA[0] / 3, b = e.cornerB[0] / 3;
-        if (truth.height[a] < kSliver || truth.height[b] < kSliver || e.length < 20e-6 || truth.patch[a] == truth.patch[b]) continue;
+        if (truth.height[a] < kSliverMetres || truth.height[b] < kSliverMetres) continue;
+        if (e.lengthMetres < 20e-6 || truth.patch[a] == truth.patch[b]) continue;
         double jump[2];
         for (int k = 0; k < 2; ++k) jump[k] = angleBetween(normalOf(mesh, e.cornerA[k]), normalOf(mesh, e.cornerB[k]));
-        const double broken = e.length * ((jump[0] > e.turn / 2) + (jump[1] > e.turn / 2)) / 2;
-        const bool torn = std::min(jump[0], jump[1]) < 0.2 * e.turn && std::max(jump[0], jump[1]) > 0.8 * e.turn;
-        if (torn && e.turn > 4 && e.turn < kCrease) s.tornLength += e.length;
-        if (e.turn > kCrease + 2) {
-            if (!fold) s.hardLength += e.length, s.hardKept += broken;
-        } else if (e.turn > 0.2 && truth.kind[a] == Kind::Flat && truth.kind[b] == Kind::Flat) {
-            s.shallowLength += e.length, s.shallowKept += broken;
-        } else if (e.turn > 0.2 && e.turn < kCrease - 2) {
-            const double let = std::max(0.1, 0.05 * e.turn);
-            s.softLength += e.length, s.softKept += jump[0] < let && jump[1] < let ? e.length : 0;
-            s.softJump += e.length * (jump[0] + jump[1]) / 2;
+        const double broken = e.lengthMetres * ((jump[0] > e.turnDegrees / 2) + (jump[1] > e.turnDegrees / 2)) / 2;
+        const bool torn = std::min(jump[0], jump[1]) < 0.2 * e.turnDegrees &&
+            std::max(jump[0], jump[1]) > 0.8 * e.turnDegrees;
+        if (torn && e.turnDegrees > 4 && e.turnDegrees < kCreaseDegrees) s.tornLength += e.lengthMetres;
+        if (e.turnDegrees > kCreaseDegrees + 2) {
+            if (!fold) s.hardLength += e.lengthMetres, s.hardKept += broken;
+        } else if (e.turnDegrees > 0.2 && truth.kind[a] == Kind::Flat && truth.kind[b] == Kind::Flat) {
+            s.shallowLength += e.lengthMetres, s.shallowKept += broken;
+        } else if (e.turnDegrees > 0.2 && e.turnDegrees < kCreaseDegrees - 2) {
+            const double let = std::max(0.1, 0.05 * e.turnDegrees);
+            s.softLength += e.lengthMetres, s.softKept += jump[0] < let && jump[1] < let ? e.lengthMetres : 0;
+            s.softJump += e.lengthMetres * (jump[0] + jump[1]) / 2;
         }
     }
     std::vector<double> rim(truth.patchArea.size()), gentle(rim), lean(rim);
@@ -446,14 +469,18 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
         const int a = truth.patch[e.cornerA[0] / 3], b = truth.patch[e.cornerB[0] / 3];
         if (a == b) continue;
         const double turn = angleBetween(truth.patchFacing[a], truth.patchFacing[b]);
-        for (int p : {a, b}) rim[p] += e.length, gentle[p] += turn > 3 && turn < kCrease - 2 ? e.length : 0;
+        for (int p : {a, b}) {
+            rim[p] += e.lengthMetres;
+            gentle[p] += turn > 3 && turn < kCreaseDegrees - 2 ? e.lengthMetres : 0;
+        }
     }
     for (size_t i = 0; i < truth.area.size() * 3; ++i) {
         const int p = truth.patch[i / 3];
         if (truth.height[i / 3] > 5e-6) lean[p] = std::max(lean[p], angleBetween(normalOf(mesh, i), truth.patchFacing[p]));
     }
     for (size_t p = 0; p < rim.size(); ++p) {
-        const bool strip = truth.patchWidth[p] > 40e-6 && truth.patchWidth[p] < kStrip && truth.patchArea[p] > 0.05e-6 && gentle[p] > 0.7 * rim[p];
+        const bool strip = truth.patchWidth[p] > 40e-6 && truth.patchWidth[p] < kStripMetres &&
+            truth.patchArea[p] > 0.05e-6 && gentle[p] > 0.7 * rim[p];
         if (strip && lean[p] < 0.2) s.faceted += truth.patchArea[p];
     }
     std::vector<std::array<std::pair<double, double>, 2>> sides(truth.area.size());
@@ -461,13 +488,15 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
         const double jump = (angleBetween(normalOf(mesh, e.cornerA[0]), normalOf(mesh, e.cornerB[0])) + angleBetween(normalOf(mesh, e.cornerA[1]), normalOf(mesh, e.cornerB[1]))) / 2;
         for (const uint32_t corner : {e.cornerA[0], e.cornerB[0]}) {
             auto& two = sides[corner / 3];
-            const std::pair<double, double> here{e.length, e.turn > 10 && e.turn < kCrease - 2 ? jump : 0};
+            const bool isSoftBend = e.turnDegrees > 10 && e.turnDegrees < kCreaseDegrees - 2;
+            const std::pair<double, double> here{e.lengthMetres, isSoftBend ? jump : 0};
             if (here.first > two[0].first) two[1] = two[0], two[0] = here;
             else if (here.first > two[1].first) two[1] = here;
         }
     }
     for (size_t i = 0; i < sides.size(); ++i) {
-        const bool narrow = truth.height[i] > 5e-6 && truth.height[i] < kNarrow && sides[i][0].first > 0.5e-3 && sides[i][1].first > 0.3e-3;
+        const bool narrow = truth.height[i] > 5e-6 && truth.height[i] < kNarrowMetres && sides[i][0].first > 0.5e-3 &&
+            sides[i][1].first > 0.3e-3;
         if (narrow && std::min(sides[i][0].second, sides[i][1].second) > 10) ++s.marks;
     }
     return s;

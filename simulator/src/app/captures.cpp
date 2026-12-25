@@ -47,7 +47,7 @@ void Captures::savePicture(Renderer& renderer, int width, int height, double fra
     pictureRequest = PictureRequest::None;
     toast.until = frameStart + kPictureToastSeconds;
     const std::filesystem::path path = newStampedPath(screenshotsDir_, ".png");
-    if (!writePng(path.string(), width, height, renderer.readPixels(width, height))) {
+    if (!writePng(path.string(), width, height, renderer.readTopDownRgb(width, height))) {
         std::fprintf(stderr, "Could not save %s\n", path.string().c_str());
         toast.text = "Could not save the picture";
         return;
@@ -72,7 +72,7 @@ void Captures::updateVideo(Renderer& renderer, int width, int height, double fra
     }
     const bool frameDue = frameStart - lastVideoFrameAt_ >= 1 / kVideoFramesPerSecond - kFrameMayComeEarlySeconds;
     if (!frameDue) return;
-    renderer.readForFilm(width, height, videoPixels_);
+    renderer.readBottomUpBgra(width, height, videoPixels_);
     video.add(videoPixels_.data(), frameStart - videoStartedAt);
     lastVideoFrameAt_ = frameStart;
 }

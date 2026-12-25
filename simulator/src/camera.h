@@ -7,28 +7,28 @@
 
 struct CameraPose {
     Vec3 eye;
-    double heading = 0, pitch = 0;
+    double headingRadians = 0, pitchRadians = 0;
 };
 
 inline bool operator==(const CameraPose& a, const CameraPose& b) {
-    return length(a.eye - b.eye) == 0 && a.heading == b.heading && a.pitch == b.pitch;
+    return length(a.eye - b.eye) == 0 && a.headingRadians == b.headingRadians && a.pitchRadians == b.pitchRadians;
 }
 
-struct CameraRoom {
-    Vec3 middle;
-    double clear;
-    double lowest;
+struct GlideLimits {
+    Vec3 armCentre;
+    double clearRadiusMetres;
+    double lowestEyeMetres;
 };
 
 class CameraGlide {
 public:
-    static constexpr double kSeconds = 0.5;
+    static constexpr double kDurationSeconds = 0.5;
 
-    CameraGlide(const CameraPose& from, const CameraPose& to, const CameraRoom& room,
+    CameraGlide(const CameraPose& from, const CameraPose& to, const GlideLimits& limits,
                 const std::vector<Vec3>& armPoints = {});
 
     CameraPose at(double seconds) const;
-    const CameraPose& end() const { return to_; }
+    const CameraPose& destination() const { return to_; }
 
 private:
     struct Orbit {
@@ -48,7 +48,7 @@ private:
     CameraPose circlingAt(double timeFraction, double distance) const;
 
     CameraPose from_, to_;
-    CameraRoom room_;
+    GlideLimits limits_;
     Orbit start_, stop_;
     bool isShortStep_;
     double farthestDistance_;

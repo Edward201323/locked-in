@@ -46,4 +46,4 @@ private:
     size_t partCount_ = 0;
 };
 
-bool loadParts(std::map<std::string, Mesh>& meshes, const NormalStore& store, int& computed, std::string& error);
+bool loadParts(std::map<std::string, Mesh>& meshes, const NormalStore& store, int& partsNotInStore, std::string& error);

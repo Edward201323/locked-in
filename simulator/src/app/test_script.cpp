@@ -89,7 +89,7 @@ bool restoreWindow(StepRun& run, const std::string&) {
 }
 
 bool clickOnLabel(StepRun& run, const std::string& label) {
-    run.handles.ui.pretendClick(label);
+    run.handles.ui.scriptedClick(label);
     return true;
 }
 
@@ -97,13 +97,13 @@ bool slide(StepRun& run, const std::string& arguments) {
     const size_t labelEnd = arguments.find_last_of(' ');
     if (labelEnd == std::string::npos) return false;
     const double fraction = std::atof(arguments.c_str() + labelEnd + 1);
-    run.handles.ui.pretendSlide(arguments.substr(0, labelEnd), fraction);
+    run.handles.ui.scriptedSlide(arguments.substr(0, labelEnd), fraction);
     return true;
 }
 
 bool seek(StepRun& run, const std::string& arguments) {
     const std::optional<double> fraction = firstNumberIn(arguments);
-    run.handles.ui.pretendSeek(fraction.value_or(0));
+    run.handles.ui.scriptedSeek(fraction.value_or(0));
     return fraction.has_value();
 }
 
@@ -343,7 +343,7 @@ bool TestScript::shotRequested() const {
 
 void TestScript::saveRequestedShot(Renderer& renderer, int width, int height) {
     if (!shotRequested()) return;
-    const bool saved = writePng(scripted_.shotPath, width, height, renderer.readPixels(width, height));
+    const bool saved = writePng(scripted_.shotPath, width, height, renderer.readTopDownRgb(width, height));
     if (!saved) fail("could not save " + scripted_.shotPath);
     scripted_.shotPath.clear();
 }

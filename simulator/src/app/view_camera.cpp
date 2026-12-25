@@ -13,15 +13,15 @@ const Vec3 kArmCentre{0.07, 0, 0.12};
 const double kClearOfArmMetres = 0.6;
 const double kDefaultVerticalFovDegrees = 38;
 const double kMoveMetresPerSecond = 0.5;
-const double kTurnPerPoint = 0.2 * kDegrees;
-const double kSteepestPitch = 89 * kDegrees;
+const double kTurnPerPoint = 0.2 * kRadiansPerDegree;
+const double kSteepestPitch = 89 * kRadiansPerDegree;
 const double kEyeAboveSurfaceMetres = 0.02;
 const double kNearestProjectedMetres = 0.03;
 const double kLongestMoveStepSeconds = 0.1;
 
 CameraPose lookAtArmFrom(double azimuthDegrees, double elevationDegrees) {
-    const double azimuth = azimuthDegrees * kDegrees;
-    const double elevation = elevationDegrees * kDegrees;
+    const double azimuth = azimuthDegrees * kRadiansPerDegree;
+    const double elevation = elevationDegrees * kRadiansPerDegree;
     const Vec3 eye = kArmCentre + Vec3{std::cos(elevation) * std::cos(azimuth),
                                        std::cos(elevation) * std::sin(azimuth), std::sin(elevation)};
     return {eye, std::atan2(kArmCentre.y - eye.y, kArmCentre.x - eye.x), -elevation};
@@ -48,24 +48,25 @@ CameraPose poseOf(ViewPreset view, const CameraPose& home) {
 }
 
 ViewCamera::ViewCamera(const Options& options, double platformTopZ)
-    : room_{kArmCentre, kClearOfArmMetres, platformTopZ + kEyeAboveSurfaceMetres},
+    : limits_{kArmCentre, kClearOfArmMetres, platformTopZ + kEyeAboveSurfaceMetres},
       lowestEyeZ_(platformTopZ - kPlatformHeight + kEyeAboveSurfaceMetres),
       animatesViewChanges_(options.screenshotPath.empty() && options.tracedPath.empty() && options.benchFrames == 0),
       movedAt_(glfwGetTime()) {
     if (options.cameraPlacement) {
         pose = poseOf(*options.cameraPlacement);
-        verticalFovRadians = options.cameraPlacement->verticalFovDegrees * kDegrees;
+        verticalFovRadians = options.cameraPlacement->verticalFovDegrees * kRadiansPerDegree;
     } else {
         pose = lookAtArmFrom(options.viewAzimuthDegrees, options.viewElevationDegrees);
-        verticalFovRadians = kDefaultVerticalFovDegrees * kDegrees;
+        verticalFovRadians = kDefaultVerticalFovDegrees * kRadiansPerDegree;
     }
     home_ = pose;
 }
 
 CameraAxes ViewCamera::axes() const {
-    const Vec3 forward{std::cos(pose.pitch) * std::cos(pose.heading), std::cos(pose.pitch) * std::sin(pose.heading),
-                       std::sin(pose.pitch)};
-    const Vec3 right{std::sin(pose.heading), -std::cos(pose.heading), 0};
+    const Vec3 forward{std::cos(pose.pitchRadians) * std::cos(pose.headingRadians),
+                       std::cos(pose.pitchRadians) * std::sin(pose.headingRadians),
+                       std::sin(pose.pitchRadians)};
+    const Vec3 right{std::sin(pose.headingRadians), -std::cos(pose.headingRadians), 0};
     return {forward, right, cross(right, forward)};
 }
 
@@ -94,13 +95,13 @@ void ViewCamera::goToPreset(ViewPreset view, const std::vector<Vec3>& armOutline
         pose = target;
         return;
     }
-    const bool alreadyOnTheWay = glide_ && glide_->path.end() == target;
+    const bool alreadyOnTheWay = glide_ && glide_->path.destination() == target;
     if (alreadyOnTheWay) return;
     if (pose == target) {
         glide_.reset();
         return;
     }
-    const CameraGlide path(pose, target, room_, armOutline);
+    const CameraGlide path(pose, target, limits_, armOutline);
     glide_ = Glide{path, glfwGetTime()};
 }
 
@@ -108,7 +109,7 @@ void ViewCamera::followGlide(double frameStart, bool scrollingOverView, double s
     if (!glide_) return;
     const double seconds = frameStart - glide_->startedAt;
     pose = glide_->path.at(seconds);
-    const bool arrived = seconds >= CameraGlide::kSeconds;
+    const bool arrived = seconds >= CameraGlide::kDurationSeconds;
     const bool userTookOver = scrollingOverView && scrollGestureBeganAt > glide_->startedAt;
     if (arrived || userTookOver) glide_.reset();
 }
@@ -122,9 +123,9 @@ bool ViewCamera::gliding() const {
 }
 
 void ViewCamera::turn(double pointsRight, double pointsDown) {
-    pose.heading -= pointsRight * kTurnPerPoint;
-    pose.pitch -= pointsDown * kTurnPerPoint;
-    pose.pitch = std::clamp(pose.pitch, -kSteepestPitch, kSteepestPitch);
+    pose.headingRadians -= pointsRight * kTurnPerPoint;
+    pose.pitchRadians -= pointsDown * kTurnPerPoint;
+    pose.pitchRadians = std::clamp(pose.pitchRadians, -kSteepestPitch, kSteepestPitch);
 }
 
 void ViewCamera::moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart) {

@@ -6,7 +6,7 @@
 
 #include "../math3d.h"
 #include "../pathtracer/engine.h"
-#include "../pretend_arm.h"
+#include "../simulated_arm.h"
 
 constexpr int kSmallestWindowWidth = 400;
 constexpr int kSmallestWindowHeight = 300;

@@ -5,11 +5,8 @@
 
 #include "../jointmap.h"
 #include "../math3d.h"
-#include "../pretend_arm.h"
+#include "../simulated_arm.h"
 #include "../urdf.h"
-
-constexpr double kPi = 3.14159265358979323846;
-constexpr double kDegrees = kPi / 180;
 
 constexpr int kJointCount = 6;
 constexpr int kAngleCount = 5;
@@ -20,7 +17,7 @@ constexpr const char* kTipLinkName = "gripper_frame_link";
 
 struct Arm {
     Robot robot;
-    JointMap jointMaps[kJointCount];
+    ArmToModelJoint jointMaps[kJointCount];
     int tipLink = -1;
 };
 

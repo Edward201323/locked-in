@@ -69,7 +69,7 @@ std::string withoutEnterPrompt(const std::string& line) {
 ArmSession::ArmSession(const Options& options, const Arm& arm, ArmCollision& collision)
     : arm_(arm),
       collision_(collision),
-      poseDepth_([this](const Pose& pose) {
+      posePenetration_([this](const Pose& pose) {
           return collision_.penetrationWithMarginMetres(modelJointsFor(arm_, pose));
       }),
       scriptsDir_(options.streamerDir),
@@ -131,8 +131,9 @@ void ArmSession::start(Source kind, const std::string& name) {
     forgetPlaybackLength();
 
     std::string error;
-    const bool finishesWhenInputCloses = kind == Source::DriveArm || kind == Source::PlayOnArm;
-    if (!armScript.start(commandFor(kind, name), error, finishesWhenInputCloses)) {
+    const bool movesRealArm = kind == Source::DriveArm || kind == Source::PlayOnArm;
+    const OnStop onStop = movesRealArm ? OnStop::LetFinish : OnStop::Interrupt;
+    if (!armScript.start(commandFor(kind, name), error, onStop)) {
         source = Source::None;
         notice = {error, true};
         return;
@@ -315,7 +316,7 @@ void ArmSession::readMotorMessage(const std::string& line) {
 }
 
 bool ArmSession::endRunIfScriptExited(double frameStart, RecordingList& recordings, Toast& toast) {
-    if (source == Source::None || armScript.running()) return false;
+    if (source == Source::None || armScript.pollRunning()) return false;
     const bool failed = armScript.exitCode() != 0;
     if (motorsOn()) {
         for (const std::string& line : armScript.takeLines()) handleScriptLine(line, frameStart);

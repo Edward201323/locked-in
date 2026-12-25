@@ -74,7 +74,7 @@ ChildProcess::~ChildProcess() {
     stop();
 }
 
-bool ChildProcess::start(const std::vector<std::string>& command, std::string& error, bool finishesWhenInputCloses) {
+bool ChildProcess::start(const std::vector<std::string>& command, std::string& error, OnStop onStop) {
     stop();
     lastLine_.clear();
     partial_.clear();
@@ -99,7 +99,7 @@ bool ChildProcess::start(const std::vector<std::string>& command, std::string& e
     pid_ = pid;
     output_ = output.readEnd;
     input_ = input.writeEnd;
-    finishesWhenInputCloses_ = finishesWhenInputCloses;
+    onStop_ = onStop;
     for (int end : {output_, input_}) {
         fcntl(end, F_SETFL, O_NONBLOCK);
         fcntl(end, F_SETFD, FD_CLOEXEC);
@@ -131,7 +131,7 @@ void ChildProcess::closePipesAndForget() {
     if (output_ >= 0) close(output_);
     output_ = -1;
     pid_ = -1;
-    finishesWhenInputCloses_ = false;
+    onStop_ = OnStop::Interrupt;
 }
 
 void ChildProcess::endLine() {
@@ -163,7 +163,7 @@ void ChildProcess::finish(int status) {
     exitCode_ = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
-bool ChildProcess::running() {
+bool ChildProcess::pollRunning() {
     if (pid_ < 0) return false;
     readOutput();
     int status = 0;
@@ -174,7 +174,7 @@ bool ChildProcess::running() {
 
 void ChildProcess::stop() {
     if (pid_ < 0) return;
-    if (finishesWhenInputCloses_) {
+    if (onStop_ == OnStop::LetFinish) {
         closePipesAndForget();
         return;
     }

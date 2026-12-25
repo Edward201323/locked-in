@@ -173,7 +173,7 @@ Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const U
     pointer.pressedNow = pointer.down && !history.wasDown;
     history.wasDown = pointer.down;
     if (!pointer.down) history.pressBeganOnMenu = false;
-    if (pointer.pressedNow && ui.over(pointer.x, pointer.y)) {
+    if (pointer.pressedNow && ui.isOnPanel(pointer.x, pointer.y)) {
         pointer.menuPressedNow = true;
         history.pressBeganOnMenu = true;
     }
@@ -182,7 +182,7 @@ Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const U
     if (scripted.clickAt) {
         pointer.x = scripted.clickAt->x;
         pointer.y = scripted.clickAt->y;
-        pointer.menuPressedNow = ui.over(pointer.x, pointer.y);
+        pointer.menuPressedNow = ui.isOnPanel(pointer.x, pointer.y);
         if (pointer.menuPressedNow) pointer.menuHoldsMouse = true;
     }
     if (scripted.wheelAt) {

@@ -42,14 +42,14 @@ Vec3 solveByCramersRule(const double a[3][3], Vec3 b) {
 void findTipVelocityPerJoint(const Robot& robot, const std::vector<Mat4>& world, const std::vector<IkJoint>& chain,
                              Vec3 tip, std::vector<Vec3>& jacobian) {
     for (size_t c = 0; c < chain.size(); ++c) {
-        const Joint& joint = robot.joints[chain[c].joint];
+        const Joint& joint = robot.joints[chain[c].jointIndex];
         const Mat4& frame = world[joint.child];
         jacobian[c] = cross(rotate(frame, normalize(joint.axis)), tip - positionOf(frame));
     }
 }
 
 double turnTowardMiddle(const IkJoint& joint, const std::vector<double>& jointValues) {
-    return kCentring * ((joint.lower + joint.upper) / 2 - jointValues[joint.joint]);
+    return kCentring * ((joint.lower + joint.upper) / 2 - jointValues[joint.jointIndex]);
 }
 
 bool pushesPastLimit(const IkJoint& joint, double value, double turn) {
@@ -93,7 +93,7 @@ void findDampedLeastSquaresStep(const std::vector<IkJoint>& chain, const std::ve
             const double centringTurn = turnTowardMiddle(chain[c], jointValues);
             const double turnThatUndoesDrift = dot(jacobian[c], weightsForDrift);
             step.turns[c] = turnForPull + centringTurn - turnThatUndoesDrift;
-            if (pushesPastLimit(chain[c], jointValues[chain[c].joint], step.turns[c])) {
+            if (pushesPastLimit(chain[c], jointValues[chain[c].jointIndex], step.turns[c])) {
                 step.heldAtLimit[c] = true;
                 newlyHeld = true;
             }
@@ -113,17 +113,18 @@ std::vector<double> valuesAfter(const IkStep& step, double fraction, const std::
     std::vector<double> next = jointValues;
     for (size_t c = 0; c < chain.size(); ++c) {
         if (step.heldAtLimit[c]) continue;
-        double& value = next[chain[c].joint];
+        double& value = next[chain[c].jointIndex];
         value = std::min(std::max(value + step.turns[c] * fraction, chain[c].lower), chain[c].upper);
     }
     return next;
 }
 
 std::vector<double> movedJointByJoint(const std::vector<double>& jointValues, const std::vector<double>& next,
-                                      double depthNow, const std::vector<IkJoint>& chain, const IkDepth& depth) {
+                                      double depthNow, const std::vector<IkJoint>& chain,
+                                      const JointsPenetrationMetres& depth) {
     std::vector<double> moved = jointValues;
     for (const IkJoint& chainJoint : chain) {
-        const int joint = chainJoint.joint;
+        const int joint = chainJoint.jointIndex;
         moved[joint] = next[joint];
         if (!isAllowedDepth(depth(moved), depthNow)) moved[joint] = jointValues[joint];
     }
@@ -133,7 +134,7 @@ std::vector<double> movedJointByJoint(const std::vector<double>& jointValues, co
 }
 
 double solveIk(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain, int tipLink,
-               Vec3 target, int iterations, const IkDepth& depth) {
+               Vec3 target, int iterations, const JointsPenetrationMetres& depth) {
     auto missOf = [&](const std::vector<double>& values) {
         return length(target - positionOf(forwardKinematics(robot, values)[tipLink]));
     };
@@ -171,7 +172,7 @@ double solveIk(const Robot& robot, std::vector<double>& jointValues, const std::
 }
 
 double solveIkAnywhere(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain,
-                       int tipLink, Vec3 target, int tries, const IkDepth& depth) {
+                       int tipLink, Vec3 target, int tries, const JointsPenetrationMetres& depth) {
     const int kIterations = 300;
     const double kIrrationalStrides[4] = {0.6180339887, 0.7548776662, 0.5698402910, 0.8191725134};
     std::vector<double> best = jointValues;
@@ -181,7 +182,7 @@ double solveIkAnywhere(const Robot& robot, std::vector<double>& jointValues, con
         for (size_t c = 0; c < chain.size(); ++c) {
             double fraction = 0.5 + (attempt + 1) * kIrrationalStrides[c % 4];
             fraction -= std::floor(fraction);
-            values[chain[c].joint] = chain[c].lower + fraction * (chain[c].upper - chain[c].lower);
+            values[chain[c].jointIndex] = chain[c].lower + fraction * (chain[c].upper - chain[c].lower);
         }
         const double miss = solveIk(robot, values, chain, tipLink, target, kIterations, depth);
         if (depth && depth(values) > 0) continue;

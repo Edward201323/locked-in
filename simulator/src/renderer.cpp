@@ -60,7 +60,7 @@ void Renderer::getReady(int width, int height, const Scene& scene, const std::ve
     }
 }
 
-std::vector<unsigned char> Renderer::readPixels(int width, int height) {
+std::vector<unsigned char> Renderer::readTopDownRgb(int width, int height) {
     std::vector<unsigned char> bottomUp(static_cast<size_t>(width) * height * 3);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadBuffer(GL_BACK);
@@ -73,7 +73,7 @@ std::vector<unsigned char> Renderer::readPixels(int width, int height) {
     return image;
 }
 
-void Renderer::readForFilm(int width, int height, std::vector<unsigned char>& pixels) {
+void Renderer::readBottomUpBgra(int width, int height, std::vector<unsigned char>& pixels) {
     pixels.resize(static_cast<size_t>(width) * height * 4);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadBuffer(GL_BACK);

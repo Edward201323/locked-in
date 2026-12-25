@@ -5,7 +5,7 @@
 
 #include "math3d.h"
 
-bool loadJointMap(const std::string& path, const char* const names[6], JointMap maps[6], std::string& error) {
+bool loadJointMap(const std::string& path, const char* const names[6], ArmToModelJoint maps[6], std::string& error) {
     const int kGripper = 5;
     std::ifstream file(path);
     if (!file) {
@@ -28,7 +28,7 @@ bool loadJointMap(const std::string& path, const char* const names[6], JointMap 
         }
         const bool scaleIsInDegrees = k == kGripper;
         maps[k].scale = scaleIsInDegrees ? scale * kRadiansPerDegree : scale;
-        maps[k].offset = offsetDegrees * kRadiansPerDegree;
+        maps[k].offsetRadians = offsetDegrees * kRadiansPerDegree;
         found[k] = true;
     }
     for (int k = 0; k < 6; ++k) {

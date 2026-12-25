@@ -58,7 +58,7 @@ private:
     };
 
     CameraPose home_;
-    CameraRoom room_;
+    GlideLimits limits_;
     double lowestEyeZ_;
     bool animatesViewChanges_;
     std::optional<Glide> glide_;

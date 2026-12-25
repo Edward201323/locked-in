@@ -1,3 +1,5 @@
+#include "normals.h"
+
 #include <algorithm>
 
 #include "normals/bent_pipes.h"
@@ -5,7 +7,6 @@
 #include "normals/cylinders.h"
 #include "normals/surfaces.h"
 #include "normals/welded_mesh.h"
-#include "stl.h"
 
 void smoothNormals(Mesh& mesh, double creaseDegrees) {
     using namespace normals;

@@ -30,21 +30,21 @@
 #include "jointmap.h"
 #include "kinematics.h"
 #include "math3d.h"
+#include "normals.h"
 #include "normalstore.h"
 #include "png.h"
-#include "pretend_arm.h"
 #include "process.h"
 #include "selfcollision.h"
 #include "shapes.h"
+#include "simulated_arm.h"
 #include "stl.h"
+#include "surface_points.h"
 #include "surface_quality.h"
 #include "udp.h"
 #include "urdf.h"
 
 namespace {
 
-const double kPi = 3.14159265358979323846;
-const double kDegrees = kPi / 180;
 
 int g_checks = 0, g_failures = 0;
 int g_testChecks = 0, g_testFailures = 0;
@@ -111,7 +111,7 @@ struct Random {
     }
     double between(double low, double high) { return low + next() * (high - low); }
     Vec3 direction() {
-        const double z = between(-1, 1), turn = between(0, 2 * kPi), r = std::sqrt(1 - z * z);
+        const double z = between(-1, 1), turn = between(0, 2 * M_PI), r = std::sqrt(1 - z * z);
         return {r * std::cos(turn), r * std::sin(turn), z};
     }
 };
@@ -182,7 +182,7 @@ std::vector<Triangle> ballTriangles(double radius, int rings, int slices) {
     auto point = [&](int ring, int slice) {
         if (ring == 0) return Vec3{0, 0, radius};
         if (ring == rings) return Vec3{0, 0, -radius};
-        const double polar = kPi * ring / rings, around = 2 * kPi * (slice % slices) / slices;
+        const double polar = M_PI * ring / rings, around = 2 * M_PI * (slice % slices) / slices;
         return asFloats({radius * std::sin(polar) * std::cos(around), radius * std::sin(polar) * std::sin(around),
                          radius * std::cos(polar)});
     };
@@ -199,7 +199,7 @@ std::vector<Triangle> ballTriangles(double radius, int rings, int slices) {
 
 std::vector<Triangle> cylinderTriangles(double radius, double height, int sides) {
     auto rim = [&](int side, double z) {
-        const double around = 2 * kPi * (side % sides) / sides;
+        const double around = 2 * M_PI * (side % sides) / sides;
         return asFloats({radius * std::cos(around), radius * std::sin(around), z});
     };
     std::vector<Triangle> triangles;
@@ -306,14 +306,14 @@ void testMath() {
     CHECK_VEC(transformPoint(scaling({2, 3, 4}), {1, 2, 3}), Vec3({2, 6, 12}), 0);
 
     test("math3d: rotationAboutAxis at known angles");
-    CHECK_VEC(transformPoint(rotationAboutAxis({0, 0, 1}, kPi / 2), {1, 0, 0}), Vec3({0, 1, 0}), 1e-12);
-    CHECK_VEC(transformPoint(rotationAboutAxis({1, 0, 0}, kPi / 2), {0, 1, 0}), Vec3({0, 0, 1}), 1e-12);
-    CHECK_VEC(transformPoint(rotationAboutAxis({0, 1, 0}, kPi / 2), {0, 0, 1}), Vec3({1, 0, 0}), 1e-12);
-    CHECK_VEC(transformPoint(rotationAboutAxis({0, 0, 1}, kPi), {1, 2, 3}), Vec3({-1, -2, 3}), 1e-12);
-    CHECK_VEC(transformPoint(rotationAboutAxis({0, 0, 1}, -kPi / 2), {1, 0, 0}), Vec3({0, -1, 0}), 1e-12);
+    CHECK_VEC(transformPoint(rotationAboutAxis({0, 0, 1}, M_PI / 2), {1, 0, 0}), Vec3({0, 1, 0}), 1e-12);
+    CHECK_VEC(transformPoint(rotationAboutAxis({1, 0, 0}, M_PI / 2), {0, 1, 0}), Vec3({0, 0, 1}), 1e-12);
+    CHECK_VEC(transformPoint(rotationAboutAxis({0, 1, 0}, M_PI / 2), {0, 0, 1}), Vec3({1, 0, 0}), 1e-12);
+    CHECK_VEC(transformPoint(rotationAboutAxis({0, 0, 1}, M_PI), {1, 2, 3}), Vec3({-1, -2, 3}), 1e-12);
+    CHECK_VEC(transformPoint(rotationAboutAxis({0, 0, 1}, -M_PI / 2), {1, 0, 0}), Vec3({0, -1, 0}), 1e-12);
     CHECK_NEAR(apart(rotationAboutAxis({0.3, -0.5, 0.8}, 0), identity), 0, 1e-15);
-    CHECK_NEAR(apart(rotationAboutAxis({0, 0, 1}, 2 * kPi), identity), 0, 1e-12);
-    const Mat4 diagonal = rotationAboutAxis({1, 1, 1}, 2 * kPi / 3);
+    CHECK_NEAR(apart(rotationAboutAxis({0, 0, 1}, 2 * M_PI), identity), 0, 1e-12);
+    const Mat4 diagonal = rotationAboutAxis({1, 1, 1}, 2 * M_PI / 3);
     CHECK_VEC(transformPoint(diagonal, {1, 0, 0}), Vec3({0, 1, 0}), 1e-12);
     CHECK_VEC(transformPoint(diagonal, {0, 1, 0}), Vec3({0, 0, 1}), 1e-12);
 
@@ -321,7 +321,7 @@ void testMath() {
     Random random(1);
     for (int trial = 0; trial < 200; ++trial) {
         const Vec3 axis = random.direction();
-        const double angle = random.between(-2 * kPi, 2 * kPi), other = random.between(-kPi, kPi);
+        const double angle = random.between(-2 * M_PI, 2 * M_PI), other = random.between(-M_PI, M_PI);
         const Mat4 r = rotationAboutAxis(axis, angle);
         CHECK(isRigid(r));
         CHECK_VEC(transformPoint(r, axis), axis, 1e-12);
@@ -334,7 +334,7 @@ void testMath() {
     }
 
     test("math3d: matrices multiply right to left");
-    const Mat4 quarter = rotationAboutAxis({0, 0, 1}, kPi / 2), along = translation({1, 0, 0});
+    const Mat4 quarter = rotationAboutAxis({0, 0, 1}, M_PI / 2), along = translation({1, 0, 0});
     CHECK_VEC(transformPoint(along * quarter, {1, 0, 0}), Vec3({1, 1, 0}), 1e-12);
     CHECK_VEC(transformPoint(quarter * along, {1, 0, 0}), Vec3({0, 2, 0}), 1e-12);
     for (int trial = 0; trial < 50; ++trial) {
@@ -349,11 +349,11 @@ void testMath() {
     }
 
     test("math3d: rotationFromRpy is roll about X, then pitch about Y, then yaw about Z");
-    CHECK_VEC(transformPoint(rotationFromRpy(kPi / 2, 0, 0), {0, 1, 0}), Vec3({0, 0, 1}), 1e-12);
-    CHECK_VEC(transformPoint(rotationFromRpy(0, kPi / 2, 0), {1, 0, 0}), Vec3({0, 0, -1}), 1e-12);
-    CHECK_VEC(transformPoint(rotationFromRpy(0, 0, kPi / 2), {1, 0, 0}), Vec3({0, 1, 0}), 1e-12);
-    CHECK_VEC(transformPoint(rotationFromRpy(kPi / 2, 0, kPi / 2), {0, 1, 0}), Vec3({0, 0, 1}), 1e-12);
-    CHECK_VEC(transformPoint(rotationFromRpy(0, kPi / 2, kPi / 2), {1, 0, 0}), Vec3({0, 0, -1}), 1e-12);
+    CHECK_VEC(transformPoint(rotationFromRpy(M_PI / 2, 0, 0), {0, 1, 0}), Vec3({0, 0, 1}), 1e-12);
+    CHECK_VEC(transformPoint(rotationFromRpy(0, M_PI / 2, 0), {1, 0, 0}), Vec3({0, 0, -1}), 1e-12);
+    CHECK_VEC(transformPoint(rotationFromRpy(0, 0, M_PI / 2), {1, 0, 0}), Vec3({0, 1, 0}), 1e-12);
+    CHECK_VEC(transformPoint(rotationFromRpy(M_PI / 2, 0, M_PI / 2), {0, 1, 0}), Vec3({0, 0, 1}), 1e-12);
+    CHECK_VEC(transformPoint(rotationFromRpy(0, M_PI / 2, M_PI / 2), {1, 0, 0}), Vec3({0, 0, -1}), 1e-12);
     for (int trial = 0; trial < 50; ++trial) {
         const double roll = random.between(-3, 3), pitch = random.between(-1.5, 1.5), yaw = random.between(-3, 3);
         const Mat4 expected = rotationAboutAxis({0, 0, 1}, yaw) * rotationAboutAxis({0, 1, 0}, pitch) * rotationAboutAxis({1, 0, 0}, roll);
@@ -363,7 +363,7 @@ void testMath() {
 
     test("math3d: perspective puts the near plane at -1, the far plane at +1 and the edges of the view at +-1");
     {
-        const double fov = 90 * kDegrees, aspect = 2, near = 1, far = 10;
+        const double fov = 90 * kRadiansPerDegree, aspect = 2, near = 1, far = 10;
         const Mat4 p = perspective(fov, aspect, near, far);
         double w = 0;
         CHECK_VEC(projected(p, {0, 0, -near}, &w), Vec3({0, 0, -1}), 1e-12);
@@ -373,9 +373,9 @@ void testMath() {
         CHECK_VEC(projected(p, {2, 1, -1}), Vec3({1, 1, -1}), 1e-12);
         CHECK_VEC(projected(p, {-10, -5, -5}), Vec3({-1, -1, projected(p, {0, 0, -5}).z}), 1e-12);
         CHECK(projected(p, {0, 0, -3}).z > projected(p, {0, 0, -2}).z);
-        const Mat4 narrow = perspective(38 * kDegrees, 980.0 / 800, 0.03, 400);
-        CHECK_NEAR(projected(narrow, {0, std::tan(19 * kDegrees) * 2, -2}).y, 1, 1e-12);
-        CHECK_NEAR(projected(narrow, {std::tan(19 * kDegrees) * 2 * 980.0 / 800, 0, -2}).x, 1, 1e-12);
+        const Mat4 narrow = perspective(38 * kRadiansPerDegree, 980.0 / 800, 0.03, 400);
+        CHECK_NEAR(projected(narrow, {0, std::tan(19 * kRadiansPerDegree) * 2, -2}).y, 1, 1e-12);
+        CHECK_NEAR(projected(narrow, {std::tan(19 * kRadiansPerDegree) * 2 * 980.0 / 800, 0, -2}).x, 1, 1e-12);
     }
 
     test("math3d: lookAt puts the eye at the origin looking down -Z with up as +Y");
@@ -545,7 +545,8 @@ void testStl(const std::string& folder) {
         for (size_t i = 0; i < order.size(); ++i) {
             const size_t corner = order[i];
             CHECK_NEAR(length(cornerNormal(ball, corner)), 1, 1e-5);
-            CHECK(dot(cornerNormal(ball, corner), normalize(cornerPosition(ball, corner))) > std::cos(3 * kDegrees));
+            const Vec3 outward = normalize(cornerPosition(ball, corner));
+            CHECK(dot(cornerNormal(ball, corner), outward) > std::cos(3 * kRadiansPerDegree));
             if (i == 0 || place(order[i - 1]) != place(corner)) {
                 ++places;
             } else {
@@ -722,18 +723,19 @@ const char* const kTestUrdf = R"(<?xml version="1.0"?>
 </robot>
 )";
 
-std::vector<Triangle> barTriangles(const std::vector<Vec3>& outline, double length) {
+std::vector<Triangle> barTriangles(const std::vector<Vec3>& anticlockwiseOutlineXZ, double length) {
     std::vector<Triangle> triangles;
-    const size_t n = outline.size();
+    const size_t n = anticlockwiseOutlineXZ.size();
     for (size_t i = 0; i < n; ++i) {
-        const Vec3 a = asFloats(outline[i]), b = asFloats(outline[(i + 1) % n]), along = asFloats({0, length, 0});
+        const Vec3 a = asFloats(anticlockwiseOutlineXZ[i]), b = asFloats(anticlockwiseOutlineXZ[(i + 1) % n]);
+        const Vec3 along = asFloats({0, length, 0});
         if (i % 2) {
             triangles.push_back({a, b + along, b}), triangles.push_back({a, a + along, b + along});
         } else {
             triangles.push_back({a, a + along, b}), triangles.push_back({b, a + along, b + along});
         }
         if (i == 0 || i + 1 == n) continue;
-        const Vec3 first = asFloats(outline[0]);
+        const Vec3 first = asFloats(anticlockwiseOutlineXZ[0]);
         triangles.push_back({first, a, b}), triangles.push_back({first + along, b + along, a + along});
     }
     return triangles;
@@ -744,7 +746,7 @@ std::vector<Vec3> roundedOutline(double halfX, double halfZ, double radius, int 
     const double signs[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
     for (int corner = 0; corner < 4; ++corner) {
         for (int i = 0; i <= steps; ++i) {
-            const double angle = (corner + static_cast<double>(i) / steps) * kPi / 2;
+            const double angle = (corner + static_cast<double>(i) / steps) * M_PI / 2;
             outline.push_back({signs[corner][0] * (halfX - radius) + radius * std::cos(angle), 0,
                                signs[corner][1] * (halfZ - radius) + radius * std::sin(angle)});
         }
@@ -753,7 +755,7 @@ std::vector<Vec3> roundedOutline(double halfX, double halfZ, double radius, int 
 }
 
 double degreesBetween(Vec3 a, Vec3 b) {
-    return std::atan2(length(cross(a, b)), dot(a, b)) / kDegrees;
+    return std::atan2(length(cross(a, b)), dot(a, b)) / kRadiansPerDegree;
 }
 
 double furthestFromFacets(const Mesh& mesh) {
@@ -774,13 +776,13 @@ struct ProfileStep {
     double r0, z0, r1, z1, out0, up0, out1, up1;
 };
 
-Turned turnedPart(const std::vector<ProfileStep>& profile, int slices) {
+Turned turnedPart(const std::vector<ProfileStep>& profileTopToBottom, int slices) {
     Turned part;
-    for (const ProfileStep& s : profile) {
+    for (const ProfileStep& s : profileTopToBottom) {
         for (int slice = 0; slice < slices; ++slice) {
             Vec3 at[4], n[4];
             for (int k = 0; k < 4; ++k) {
-                const double angle = 2 * kPi * ((slice + (k == 1 || k == 2)) % slices) / slices;
+                const double angle = 2 * M_PI * ((slice + (k == 1 || k == 2)) % slices) / slices;
                 const bool lower = k >= 2;
                 double r = lower ? s.r1 : s.r0;
                 if (std::fabs(r) < 1e-9) r = 0;
@@ -799,12 +801,14 @@ Turned turnedPart(const std::vector<ProfileStep>& profile, int slices) {
     return part;
 }
 
-void addArc(std::vector<ProfileStep>& profile, double r, double z, double radius, double from, double to, int steps, bool hollow) {
+void addArc(std::vector<ProfileStep>& profileTopToBottom, double r, double z, double radius, double from, double to,
+            int steps, bool hollow) {
     const double sign = hollow ? -1 : 1;
     for (int i = 0; i < steps; ++i) {
         const double a = from + (to - from) * i / steps, b = from + (to - from) * (i + 1) / steps;
-        profile.push_back({r + radius * std::cos(a), z + radius * std::sin(a), r + radius * std::cos(b), z + radius * std::sin(b),
-                           sign * std::cos(a), sign * std::sin(a), sign * std::cos(b), sign * std::sin(b)});
+        profileTopToBottom.push_back({r + radius * std::cos(a), z + radius * std::sin(a),
+                                      r + radius * std::cos(b), z + radius * std::sin(b),
+                                      sign * std::cos(a), sign * std::sin(a), sign * std::cos(b), sign * std::sin(b)});
     }
 }
 
@@ -847,7 +851,8 @@ void testNormals(const std::string& folder) {
     test("smoothNormals: a bevel does not tilt the faces beside it, and stays inside its own turn");
     {
         for (double bevel : {12.0, 20.0, 30.0}) {
-            const double x = 0.02, z = 0.01, wide = 0.0004, c = std::cos(bevel * kDegrees), s = std::sin(bevel * kDegrees);
+            const double x = 0.02, z = 0.01, wide = 0.0004;
+            const double c = std::cos(bevel * kRadiansPerDegree), s = std::sin(bevel * kRadiansPerDegree);
             Mesh slab = meshOf(barTriangles({{-x, 0, -z}, {x, 0, -z}, {x, 0, z - wide * s}, {x - wide * c, 0, z}, {-x + wide * c, 0, z}, {-x, 0, z - wide * s}}, 0.08), folder);
             const Mesh flat = slab;
             smoothNormals(slab, 35);
@@ -863,7 +868,7 @@ void testNormals(const std::string& folder) {
     test("smoothNormals: two wide flat faces that meet at a shallow angle keep their edge");
     {
         for (double pitch : {4.0, 7.0, 16.0}) {
-            const double x = 0.03, rise = x * std::tan(pitch * kDegrees);
+            const double x = 0.03, rise = x * std::tan(pitch * kRadiansPerDegree);
             Mesh house = meshOf(barTriangles({{-x, 0, 0}, {x, 0, 0}, {x, 0, 0.02}, {0, 0, 0.02 + rise}, {-x, 0, 0.02}}, 0.07), folder);
             smoothNormals(house, 35);
             CHECK_MSG(furthestFromFacets(house) < 1e-3, "a roof of " + number(pitch) + " degrees leans by " + number(furthestFromFacets(house)));
@@ -875,15 +880,15 @@ void testNormals(const std::string& folder) {
         const int slices = 48;
         const double R = 0.008, h = 0.012, f = 0.002, plate = 0.025, thick = 0.003;
         std::vector<ProfileStep> boss{{0, h, R - f, h, 0, 1, 0, 1}};
-        addArc(boss, R - f, h - f, f, kPi / 2, 0, 6, false);
+        addArc(boss, R - f, h - f, f, M_PI / 2, 0, 6, false);
         boss.push_back({R, h - f, R, f, 1, 0, 1, 0});
-        addArc(boss, R + f, f, f, kPi, 1.5 * kPi, 6, true);
+        addArc(boss, R + f, f, f, M_PI, 1.5 * M_PI, 6, true);
         boss.push_back({R + f, 0, plate, 0, 0, 1, 0, 1});
         boss.push_back({plate, 0, plate, -thick, 1, 0, 1, 0});
         boss.push_back({plate, -thick, 0, -thick, 0, -1, 0, -1});
         CHECK_NEAR(furthestFromTruth(turnedPart(boss, slices), 35, folder), 0, 0.05);
         std::vector<ProfileStep> dome;
-        addArc(dome, 0, 0.01, 0.01, kPi / 2, 0, 18, false);
+        addArc(dome, 0, 0.01, 0.01, M_PI / 2, 0, 18, false);
         dome.push_back({0.01, 0.01, 0.01, 0, 1, 0, 1, 0});
         dome.push_back({0.01, 0, 0, 0, 0, -1, 0, -1});
         CHECK_NEAR(furthestFromTruth(turnedPart(dome, slices), 35, folder), 0, 0.05);
@@ -896,16 +901,16 @@ void testNormals(const std::string& folder) {
         auto bossOf = [&](int steps) {
             const double R = 0.008, h = 0.012, f = 0.002, plate = 0.025, thick = 0.003;
             std::vector<ProfileStep> boss{{0, h, R - f, h, 0, 1, 0, 1}};
-            addArc(boss, R - f, h - f, f, kPi / 2, 0, steps, false);
+            addArc(boss, R - f, h - f, f, M_PI / 2, 0, steps, false);
             boss.push_back({R, h - f, R, f, 1, 0, 1, 0});
-            addArc(boss, R + f, f, f, kPi, 1.5 * kPi, steps, true);
+            addArc(boss, R + f, f, f, M_PI, 1.5 * M_PI, steps, true);
             boss.push_back({R + f, 0, plate, 0, 0, 1, 0, 1});
             boss.push_back({plate, 0, plate, -thick, 1, 0, 1, 0});
             boss.push_back({plate, -thick, 0, -thick, 0, -1, 0, -1});
             return boss;
         };
         std::vector<ProfileStep> dome;
-        addArc(dome, 0, 0.01, 0.01, kPi / 2, 0, 18, false);
+        addArc(dome, 0, 0.01, 0.01, M_PI / 2, 0, 18, false);
         dome.push_back({0.01, 0.01, 0.01, 0, 1, 0, 1, 0});
         dome.push_back({0.01, 0, 0, 0, 0, -1, 0, -1});
         CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(3), 48), 35, folder), 0, 1);
@@ -927,7 +932,7 @@ void testNormals(const std::string& folder) {
         add(front, -half, 0, -1), add(front, half, 0, 1);
         for (int side : {1, -1}) {
             for (int step = 0; step <= 36; ++step) {
-                const double turn = (side > 0 ? 90 + step * 2.5 : 180 + step * 2.5) * kPi / 180;
+                const double turn = (side > 0 ? 90 + step * 2.5 : 180 + step * 2.5) * M_PI / 180;
                 add(back + radius * std::cos(turn), side * (half - radius) + radius * std::sin(turn), std::cos(turn), std::sin(turn));
             }
         }
@@ -954,7 +959,7 @@ void testNormals(const std::string& folder) {
 
     test("smoothNormals: a flat face whose corners lie on the circle of the curve beside it stays flat");
     {
-        const double radius = 0.012, degree = kPi / 180;
+        const double radius = 0.012, degree = M_PI / 180;
         std::vector<Vec3> outline{{-0.02, -0.02, 0}, {0.02, -0.02, 0}};
         for (double turn = 0; turn <= 180; turn += turn == 78 ? 24 : 3) outline.push_back({radius * std::cos(turn * degree), radius * std::sin(turn * degree), 0});
         std::vector<Triangle> bar;
@@ -1002,7 +1007,7 @@ void testNormals(const std::string& folder) {
             const double a = 0.003, b = 0.002, width = 0.02, height = 0.015;
             std::vector<Vec3> outline{{-width, -height, 0}, {a, -height, 0}}, facing{{0, 0, 0}, {1, 0, 0}};
             for (double step : steps) {
-                const double turn = step * kPi / 180;
+                const double turn = step * M_PI / 180;
                 outline.push_back({a * std::cos(turn), b * std::sin(turn), 0}), facing.push_back(normalize({std::cos(turn) / a, std::sin(turn) / b, 0}));
             }
             outline.push_back({-width, b, 0}), facing.push_back({0, 1, 0});
@@ -1038,7 +1043,7 @@ void testNormals(const std::string& folder) {
             std::vector<Vec3> outline{{0, -0.02, 0}, {0, 0, 0}};
             double wide = 0.0004;
             for (int i = 0; i < 8; ++i, wide *= 1.3) {
-                const double turn = (meet + 2 * i) * kPi / 180;
+                const double turn = (meet + 2 * i) * M_PI / 180;
                 outline.push_back(outline.back() + Vec3{-std::sin(turn), std::cos(turn), 0} * wide);
             }
             outline.push_back({-0.03, outline.back().y, 0}), outline.push_back({-0.03, -0.02, 0});
@@ -1209,14 +1214,18 @@ void testNormals(const std::string& folder) {
 
 void testNormalStore(const std::string& folder) {
     std::string error;
-    auto computedWith = [&](const std::string& store, const std::map<std::string, Mesh>& right) {
+    const int kFailedOrDifferent = -1;
+    auto partsComputedWith = [&](const std::string& store, const std::map<std::string, Mesh>& right) {
         std::map<std::string, Mesh> parts;
         for (const auto& part : right) parts[part.first];
         int computed = 0;
-        if (!loadParts(parts, NormalStore(store), computed, error)) return -1;
+        if (!loadParts(parts, NormalStore(store), computed, error)) return kFailedOrDifferent;
         for (const auto& [path, mesh] : right) {
             const std::vector<float>& got = parts[path].vertices;
-            if (got.size() != mesh.vertices.size() || std::memcmp(got.data(), mesh.vertices.data(), got.size() * sizeof(float)) != 0) return -1;
+            if (got.size() != mesh.vertices.size()) return kFailedOrDifferent;
+            if (std::memcmp(got.data(), mesh.vertices.data(), got.size() * sizeof(float)) != 0) {
+                return kFailedOrDifferent;
+            }
         }
         return computed;
     };
@@ -1234,7 +1243,7 @@ void testNormalStore(const std::string& folder) {
         for (const Link& link : robot.links) {
             for (const Visual& visual : link.visuals) files.insert(visual.meshPath);
         }
-        CHECK(computedWith(TEST_NORMALS, withoutStore({files.begin(), files.end()})) == 0);
+        CHECK(partsComputedWith(TEST_NORMALS, withoutStore({files.begin(), files.end()})) == 0);
     }
 
     const std::string boxFile = folder + "/stored-box.stl", rodFile = folder + "/stored-rod.stl", ballFile = folder + "/stored-ball.stl";
@@ -1247,12 +1256,12 @@ void testNormalStore(const std::string& folder) {
     const std::string good = readFile(store);
 
     test("a store that is missing, empty, a folder or cut short is not used");
-    CHECK(computedWith(store, parts) == 0);
-    CHECK(computedWith(folder + "/no-such-file", parts) == 3);
-    CHECK(computedWith(folder, parts) == 3);
+    CHECK(partsComputedWith(store, parts) == 0);
+    CHECK(partsComputedWith(folder + "/no-such-file", parts) == 3);
+    CHECK(partsComputedWith(folder, parts) == 3);
     for (size_t size = 0; size < good.size(); size += size < 200 ? 1 : 37) {
         writeFile(damaged, good.substr(0, size));
-        const int computed = computedWith(damaged, parts);
+        const int computed = partsComputedWith(damaged, parts);
         CHECK_MSG(computed > 0, "cut to " + number(static_cast<double>(size)) + " bytes: " + number(computed));
     }
 
@@ -1263,8 +1272,8 @@ void testNormalStore(const std::string& folder) {
             std::string bytes = good;
             bytes[at] = static_cast<char>(bytes[at] ^ 1 << at % 8);
             writeFile(damaged, bytes);
-            const int computed = computedWith(damaged, parts);
-            CHECK_MSG(computed >= 0, "byte " + number(static_cast<double>(at)));
+            const int computed = partsComputedWith(damaged, parts);
+            CHECK_MSG(computed != kFailedOrDifferent, "byte " + number(static_cast<double>(at)));
             untouched += computed == 0;
         }
         CHECK_MSG(untouched < 3 * 8, number(untouched));
@@ -1272,23 +1281,24 @@ void testNormalStore(const std::string& folder) {
 
     test("a store made with another limit or by another version of the code is not used, though nothing in it is damaged");
     {
-        const size_t checked = 16, listEnd = 40 + 3 * 48;
-        for (size_t at : {size_t{16}, size_t{24}}) {
+        const size_t kChecksumAt = 8, kVersionAt = 16, kLimitAt = 24;
+        const size_t kChecksummedFrom = kVersionAt, listEnd = 40 + 3 * 48;
+        for (size_t at : {kVersionAt, kLimitAt}) {
             std::string bytes = good;
-            if (at == 24) {
+            if (at == kLimitAt) {
                 const double limit = 30;
                 std::memcpy(&bytes[at], &limit, sizeof limit);
             } else {
                 ++bytes[at];
             }
-            const uint64_t sum = fingerprint(bytes.data() + checked, listEnd - checked);
-            std::memcpy(&bytes[8], &sum, sizeof sum);
+            const uint64_t sum = fingerprint(bytes.data() + kChecksummedFrom, listEnd - kChecksummedFrom);
+            std::memcpy(&bytes[kChecksumAt], &sum, sizeof sum);
             writeFile(damaged, bytes);
-            CHECK(computedWith(damaged, parts) == 3);
+            CHECK(partsComputedWith(damaged, parts) == 3);
         }
         std::string bytes = good;
-        const uint64_t sum = fingerprint(bytes.data() + checked, listEnd - checked);
-        std::memcpy(&bytes[8], &sum, sizeof sum);
+        const uint64_t sum = fingerprint(bytes.data() + kChecksummedFrom, listEnd - kChecksummedFrom);
+        std::memcpy(&bytes[kChecksumAt], &sum, sizeof sum);
         CHECK(bytes == good);
     }
 
@@ -1298,11 +1308,11 @@ void testNormalStore(const std::string& folder) {
         std::string bytes = before;
         bytes[84 + 50 * 7 + 12] = static_cast<char>(bytes[84 + 50 * 7 + 12] ^ 1);
         writeFile(rodFile, bytes);
-        CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 1);
+        CHECK(partsComputedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 1);
         writeFile(rodFile, readFile(boxFile));
-        CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 0);
+        CHECK(partsComputedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 0);
         writeFile(rodFile, before);
-        CHECK(computedWith(store, parts) == 0);
+        CHECK(partsComputedWith(store, parts) == 0);
     }
 
     test("a part with more different normals than two bytes can count is stored as well");
@@ -1311,7 +1321,7 @@ void testNormalStore(const std::string& folder) {
         writeFile(file, binaryStl(ballTriangles(0.05, 260, 260)));
         const std::map<std::string, Mesh> large = withoutStore({file});
         CHECK_MSG(NormalStore::write(damaged, large, error), error);
-        CHECK(computedWith(damaged, large) == 0);
+        CHECK(partsComputedWith(damaged, large) == 0);
         CHECK(readFile(damaged).size() > 65536 * 12 + large.at(file).vertices.size() / 6 * 4);
     }
 
@@ -1326,7 +1336,7 @@ void testNormalStore(const std::string& folder) {
         });
         int least = 3, most = 0;
         for (int i = 0; i < 300; ++i) {
-            const int computed = computedWith(store, parts);
+            const int computed = partsComputedWith(store, parts);
             least = std::min(least, computed), most = std::max(most, computed);
         }
         stop = true;
@@ -1339,7 +1349,7 @@ void testNormalStore(const std::string& folder) {
         writeFile(closed + "/normals.bin", good);
         std::filesystem::permissions(closed, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
         CHECK(!NormalStore::write(closed + "/normals.bin", one, error));
-        CHECK(computedWith(closed + "/normals.bin", parts) == 0);
+        CHECK(partsComputedWith(closed + "/normals.bin", parts) == 0);
         std::filesystem::permissions(closed, std::filesystem::perms::owner_all);
     }
 
@@ -1458,10 +1468,10 @@ void testUrdf(const std::string& folder) {
         if (base.visuals.size() == 2) {
             CHECK(base.visuals[0].meshPath == folder + "/meshes/part.stl");
             CHECK(base.visuals[0].material == "blue");
-            CHECK_VEC(transformPoint(base.visuals[0].origin, {1, 1, 1}), Vec3({2, 3, 4.5}), 1e-12);
+            CHECK_VEC(transformPoint(base.visuals[0].linkFromMesh, {1, 1, 1}), Vec3({2, 3, 4.5}), 1e-12);
             CHECK(base.visuals[1].meshPath == "/somewhere/else/other.stl");
             CHECK(base.visuals[1].material == "red");
-            CHECK_NEAR(apart(base.visuals[1].origin, Mat4()), 0, 0);
+            CHECK_NEAR(apart(base.visuals[1].linkFromMesh, Mat4()), 0, 0);
         }
         CHECK(bot.links[linkNamed(bot, "arm")].visuals.empty());
     }
@@ -1537,7 +1547,7 @@ void testKinematics(const std::string& folder) {
         const int fore = linkNamed(planar, "fore");
         Random random(5);
         for (int trial = 0; trial < 200; ++trial) {
-            const double known[5][2] = {{0, 0}, {kPi / 2, 0}, {0, kPi / 2}, {kPi / 2, -kPi / 2}, {kPi, kPi}};
+            const double known[5][2] = {{0, 0}, {M_PI / 2, 0}, {0, M_PI / 2}, {M_PI / 2, -M_PI / 2}, {M_PI, M_PI}};
             const double a = trial < 5 ? known[trial][0] : random.between(-4, 4), b = trial < 5 ? known[trial][1] : random.between(-4, 4);
             std::vector<double> values(planar.joints.size(), 0.0);
             values[shoulder] = a, values[elbow] = b;
@@ -1552,7 +1562,7 @@ void testKinematics(const std::string& folder) {
         }
         std::vector<double> values(planar.joints.size(), 0.0);
         CHECK_VEC(positionOf(forwardKinematics(planar, values)[tip]), Vec3({0.5, 0, 0}), 1e-15);
-        values[elbow] = kPi;
+        values[elbow] = M_PI;
         CHECK_VEC(positionOf(forwardKinematics(planar, values)[tip]), Vec3({0.1, 0, 0}), 1e-12);
     }
 
@@ -1568,7 +1578,7 @@ void testKinematics(const std::string& folder) {
         values[slide] = 0.2;
         CHECK_VEC(positionOf(forwardKinematics(bot, values)[tool]), Vec3({0, 1, 1.3}), 1e-12);
         values[swing] = 0.5;
-        const Vec3 expected{std::cos(kPi / 2 + 0.5), std::sin(kPi / 2 + 0.5), 1.3};
+        const Vec3 expected{std::cos(M_PI / 2 + 0.5), std::sin(M_PI / 2 + 0.5), 1.3};
         CHECK_VEC(positionOf(forwardKinematics(bot, values)[tool]), expected, 1e-12);
         values[mount] = 5;
         CHECK_VEC(positionOf(forwardKinematics(bot, values)[tool]), expected, 1e-12);
@@ -1631,7 +1641,7 @@ void testKinematics(const std::string& folder) {
                 values[robot.findJoint(kStreamJoints[k])] = random.between(joint.lower, joint.upper);
             }
             const std::vector<Mat4> before = forwardKinematics(robot, values);
-            values[pan] = kPi / 2;
+            values[pan] = M_PI / 2;
             const std::vector<Mat4> after = forwardKinematics(robot, values);
             const Joint& joint = robot.joints[pan];
             const Vec3 axis = normalize(turned(before[joint.child], joint.axis)), through = positionOf(before[joint.child]);
@@ -1653,13 +1663,13 @@ struct Arm {
     Vec3 tipOf(const std::vector<double>& values) const { return positionOf(forwardKinematics(robot, values)[tip]); }
     bool insideLimits(const std::vector<double>& values) const {
         for (const IkJoint& j : chain) {
-            if (values[j.joint] < j.lower - 1e-12 || values[j.joint] > j.upper + 1e-12) return false;
+            if (values[j.jointIndex] < j.lower - 1e-12 || values[j.jointIndex] > j.upper + 1e-12) return false;
         }
         return true;
     }
     std::vector<double> pose(Random& random, double from = 0, double to = 1) const {
         std::vector<double> values(robot.joints.size(), 0.0);
-        for (const IkJoint& j : chain) values[j.joint] = j.lower + random.between(from, to) * (j.upper - j.lower);
+        for (const IkJoint& j : chain) values[j.jointIndex] = j.lower + random.between(from, to) * (j.upper - j.lower);
         return values;
     }
 };
@@ -1714,7 +1724,10 @@ void testIk() {
             std::vector<double> start = arm.pose(random, 0.15, 0.85);
             start[roll] = 0.4, start[jaw] = 0.7;
             std::vector<double> there = start;
-            for (const IkJoint& j : chain) there[j.joint] = std::min(std::max(there[j.joint] + random.between(-0.15, 0.15), j.lower), j.upper);
+            for (const IkJoint& j : chain) {
+                there[j.jointIndex] =
+                    std::min(std::max(there[j.jointIndex] + random.between(-0.15, 0.15), j.lower), j.upper);
+            }
             const Vec3 target = arm.tipOf(there);
             std::vector<double> values = start;
             const double miss = solveIk(robot, values, chain, arm.tip, target, 100);
@@ -1737,7 +1750,9 @@ void testIk() {
             std::vector<double> values = from, along = from;
             double worst = 0;
             for (int step = 1; step <= 300; ++step) {
-                for (const IkJoint& j : chain) along[j.joint] = from[j.joint] + (to[j.joint] - from[j.joint]) * step / 300;
+                for (const IkJoint& j : chain) {
+                    along[j.jointIndex] = from[j.jointIndex] + (to[j.jointIndex] - from[j.jointIndex]) * step / 300;
+                }
                 worst = std::max(worst, solveIk(robot, values, chain, arm.tip, arm.tipOf(along), 12));
                 CHECK(arm.insideLimits(values));
             }
@@ -1775,15 +1790,17 @@ void testIk() {
         for (int trial = 0; trial < 100; ++trial) {
             const std::vector<double> start = arm.pose(random, 0.2, 0.8);
             std::vector<IkJoint> narrow = chain;
-            for (IkJoint& j : narrow) j.lower = start[j.joint] - 0.05, j.upper = start[j.joint] + 0.05;
+            for (IkJoint& j : narrow) j.lower = start[j.jointIndex] - 0.05, j.upper = start[j.jointIndex] + 0.05;
             const Vec3 target = arm.tipOf(arm.pose(random));
             std::vector<double> values = start;
             const double miss = solveIk(robot, values, narrow, arm.tip, target, 200);
-            for (const IkJoint& j : narrow) CHECK(values[j.joint] >= j.lower - 1e-12 && values[j.joint] <= j.upper + 1e-12);
+            for (const IkJoint& j : narrow) {
+                CHECK(values[j.jointIndex] >= j.lower - 1e-12 && values[j.jointIndex] <= j.upper + 1e-12);
+            }
             const double before = length(target - arm.tipOf(start));
             std::string detail = "trial " + std::to_string(trial) + ": began " + number(before * 1000) + " mm from the target, ended " +
                                  number(miss * 1000) + " mm from it; start";
-            for (const IkJoint& j : narrow) detail += " " + number(start[j.joint]);
+            for (const IkJoint& j : narrow) detail += " " + number(start[j.jointIndex]);
             detail += "; limits each +-0.05 of that; target " + words(target);
             CHECK_MSG(miss <= before + 1e-9, detail);
         }
@@ -1825,7 +1842,7 @@ void testIk() {
             const std::vector<double> start = arm.pose(random, 0.2, 0.8);
             const Vec3 tip = arm.tipOf(start);
             const double height = tip.z - 0.04;
-            const IkDepth depth = floorAt(height);
+            const JointsPenetrationMetres depth = floorAt(height);
             const Vec3 target = tip + Vec3{random.between(-0.05, 0.05), random.between(-0.05, 0.05), -0.14};
             ++tried;
             std::vector<double> values = start;
@@ -1849,7 +1866,7 @@ void testIk() {
         for (int trial = 0; trial < 40; ++trial) {
             const std::vector<double> start = arm.pose(random, 0.2, 0.8);
             const Vec3 tip = arm.tipOf(start);
-            const IkDepth depth = floorAt(tip.z + 0.03);
+            const JointsPenetrationMetres depth = floorAt(tip.z + 0.03);
             std::vector<double> values = start;
             double deepest = depth(values);
             for (int step = 0; step < 150; ++step) {
@@ -1913,7 +1930,7 @@ void testIk() {
         while (tried < 40) {
             const std::vector<double> start = arm.pose(random);
             const double height = arm.tipOf(start).z - random.between(0.01, 0.1);
-            const IkDepth depth = floorAt(height);
+            const JointsPenetrationMetres depth = floorAt(height);
             const Vec3 target = arm.tipOf(arm.pose(random));
             ++tried;
             std::vector<double> values = start;
@@ -1937,6 +1954,12 @@ double boxDistance(Vec3 p, Vec3 low, Vec3 high) {
     const Vec3 q{std::fabs(p.x - middle.x) - half.x, std::fabs(p.y - middle.y) - half.y, std::fabs(p.z - middle.z) - half.z};
     const Vec3 outside{std::max(q.x, 0.0), std::max(q.y, 0.0), std::max(q.z, 0.0)};
     return length(outside) + std::min(std::max({q.x, q.y, q.z}), 0.0);
+}
+
+std::vector<Vec3> surfacePoints(const std::vector<Vec3>& triangles, double spacingMetres) {
+    std::vector<Vec3> points;
+    forEachSurfacePoint(triangles, spacingMetres, [&](Vec3 p) { points.push_back(p); });
+    return points;
 }
 
 void testSelfCollision(const std::string& folder) {
@@ -1981,15 +2004,16 @@ void testSelfCollision(const std::string& folder) {
     {
         const Vec3 low{-0.0213, 0.0041, 0.0102}, high{0.0187, 0.0338, 0.0299};
         const DistanceField field = makeDistanceField(cornersOf(boxTriangles(low, high)), cell);
-        CHECK(field.cell == cell && field.values.size() == static_cast<size_t>(field.nx) * field.ny * field.nz);
+        const size_t cellCount = static_cast<size_t>(field.grid.nx) * field.grid.ny * field.grid.nz;
+        CHECK(field.cellMetres == cell && field.distancesMetres.size() == cellCount);
         Random random(31);
         double worst = 0;
         for (int trial = 0; trial < 20000; ++trial) {
             const Vec3 p{random.between(low.x - 0.003, high.x + 0.003), random.between(low.y - 0.003, high.y + 0.003), random.between(low.z - 0.003, high.z + 0.003)};
-            worst = std::max(worst, std::fabs(field.at(p) - boxDistance(p, low, high)));
+            worst = std::max(worst, std::fabs(field.distanceAt(p) - boxDistance(p, low, high)));
         }
         CHECK_MSG(worst <= 1.5 * cell, "worst " + number(worst / cell) + " cells out");
-        CHECK_NEAR(field.at((low + high) * 0.5), -(high.z - low.z) / 2, 1.5 * cell);
+        CHECK_NEAR(field.distanceAt((low + high) * 0.5), -(high.z - low.z) / 2, 1.5 * cell);
     }
 
     test("distance field: a ball, which is only a surface, is solid inside");
@@ -2000,10 +2024,10 @@ void testSelfCollision(const std::string& folder) {
         double worst = 0;
         for (int trial = 0; trial < 20000; ++trial) {
             const Vec3 p = random.direction() * random.between(0, radius + 0.003);
-            worst = std::max(worst, std::fabs(field.at(p) - (length(p) - radius)));
+            worst = std::max(worst, std::fabs(field.distanceAt(p) - (length(p) - radius)));
         }
         CHECK_MSG(worst <= 1.5 * cell, "worst " + number(worst / cell) + " cells out");
-        CHECK_NEAR(field.at({0, 0, 0}), -radius, 1.5 * cell);
+        CHECK_NEAR(field.distanceAt({0, 0, 0}), -radius, 1.5 * cell);
     }
 
     test("distance field: beyond its grid, never more than the true distance, and still growing");
@@ -2014,11 +2038,11 @@ void testSelfCollision(const std::string& folder) {
         for (int trial = 0; trial < 2000; ++trial) {
             const Vec3 way = random.direction();
             const double far = random.between(radius + 0.01, 0.5);
-            const double here = field.at(way * far), further = field.at(way * (far + 0.01));
+            const double here = field.distanceAt(way * far), further = field.distanceAt(way * (far + 0.01));
             CHECK_MSG(here <= far - radius + 1.5 * cell, number(here) + " at " + number(far - radius) + " from the ball");
             CHECK(here > 0.004 && further > here);
         }
-        CHECK_NEAR(field.at({0.5, 0, 0}), 0.5 - radius, 0.004);
+        CHECK_NEAR(field.distanceAt({0.5, 0, 0}), 0.5 - radius, 0.004);
     }
 
     test("distance field: a gap in the surface narrower than a cell does not let the outside in");
@@ -2030,17 +2054,17 @@ void testSelfCollision(const std::string& folder) {
             if (!onLid(t)) continue;
             for (Vec3& corner : t) corner.x *= 0.97, corner.y *= 0.97;
         }
-        CHECK_NEAR(makeDistanceField(cornersOf(triangles), cell).at({0, 0, 0}), -0.01, 1.5 * cell);
+        CHECK_NEAR(makeDistanceField(cornersOf(triangles), cell).distanceAt({0, 0, 0}), -0.01, 1.5 * cell);
         triangles.erase(std::remove_if(triangles.begin(), triangles.end(), onLid), triangles.end());
         CHECK(triangles.size() == 10);
-        CHECK(makeDistanceField(cornersOf(triangles), cell).at({0, 0, 0}) > 0.005);
+        CHECK(makeDistanceField(cornersOf(triangles), cell).distanceAt({0, 0, 0}) > 0.005);
     }
 
     test("distance field: nothing to make one from");
     {
-        CHECK(makeDistanceField({}, cell).values.empty());
-        CHECK(makeDistanceField(cornersOf(boxTriangles({0, 0, 0}, {1, 1, 1})), 0).values.empty());
-        CHECK(makeDistanceField({}, cell).at({0, 0, 0}) > 1e6);
+        CHECK(makeDistanceField({}, cell).distancesMetres.empty());
+        CHECK(makeDistanceField(cornersOf(boxTriangles({0, 0, 0}, {1, 1, 1})), 0).distancesMetres.empty());
+        CHECK(makeDistanceField({}, cell).distanceAt({0, 0, 0}) > 1e6);
     }
 
     Robot blocks;
@@ -2066,14 +2090,15 @@ void testSelfCollision(const std::string& folder) {
     {
         SelfCollision self(blocks, blockMeshes);
         CHECK(self.links() == std::vector<int>({0, 1, 2}));
-        CHECK(self.compared(0, 2) && self.compared(2, 0));
-        CHECK(!self.compared(0, 1) && !self.compared(1, 2));
-        CHECK(!self.compared(0, 0) && !self.compared(0, 7));
+        CHECK(self.isCompared(0, 2) && self.isCompared(2, 0));
+        CHECK(!self.isCompared(0, 1) && !self.isCompared(1, 2));
+        CHECK(!self.isCompared(0, 0) && !self.isCompared(0, 7));
         Robot close = blocks;
         close.links[1].visuals[0].meshPath = "cube";
         const SelfCollision::Nearest nearest = SelfCollision(close, blockMeshes).nearest(forwardKinematics(close, {0, 0.1}));
-        CHECK_NEAR(nearest.distance, SelfCollision::kFar, 0);
-        CHECK_NEAR(SelfCollision(close, blockMeshes).nearest(forwardKinematics(close, {0, 0.1}), 1.0).distance, 0.06, 1.5 * cell);
+        CHECK_NEAR(nearest.distanceMetres, SelfCollision::kSearchLimitMetres, 0);
+        CHECK_NEAR(SelfCollision(close, blockMeshes).nearest(forwardKinematics(close, {0, 0.1}), 1.0).distanceMetres,
+                   0.06, 1.5 * cell);
         Robot bare = blocks;
         bare.links[1].visuals.clear();
         CHECK(SelfCollision(bare, blockMeshes).links() == std::vector<int>({0, 2}));
@@ -2087,15 +2112,19 @@ void testSelfCollision(const std::string& folder) {
         double worst = 0;
         for (double gap = -0.015; gap <= 0.0251; gap += 0.0005) {
             const SelfCollision::Nearest nearest = self.nearest(blocksAt(0, 0.04 + gap));
-            worst = std::max(worst, std::fabs(nearest.distance - gap));
+            worst = std::max(worst, std::fabs(nearest.distanceMetres - gap));
             CHECK(std::min(nearest.linkA, nearest.linkB) == 0 && std::max(nearest.linkA, nearest.linkB) == 2);
         }
         CHECK_MSG(worst <= 1.5 * cell, "worst " + number(worst * 1000) + " mm out");
         SelfCollision::Nearest nearest = self.nearest(blocksAt(0, 0.04 + 0.05));
-        CHECK(nearest.distance == SelfCollision::kFar && nearest.linkA == -1 && nearest.linkB == -1);
+        CHECK(nearest.distanceMetres == SelfCollision::kSearchLimitMetres && nearest.linkA == -1 &&
+              nearest.linkB == -1);
         nearest = self.nearest(blocksAt(0, 0.04 + 0.01), 0.002);
-        CHECK(nearest.distance == 0.002 && nearest.linkA == -1);
-        for (double within : {0.002, 0.01, 1.0}) CHECK(self.nearest(blocksAt(0, 0.041), within).distance == self.nearest(blocksAt(0, 0.041)).distance);
+        CHECK(nearest.distanceMetres == 0.002 && nearest.linkA == -1);
+        for (double within : {0.002, 0.01, 1.0}) {
+            const std::vector<Mat4> blocks = blocksAt(0, 0.041);
+            CHECK(self.nearest(blocks, within).distanceMetres == self.nearest(blocks).distanceMetres);
+        }
     }
 
     test("self collision: an edge against a face, with the links turned");
@@ -2104,9 +2133,9 @@ void testSelfCollision(const std::string& folder) {
         double worst = 0;
         for (double gap = -0.008; gap <= 0.0201; gap += 0.0005) {
             const double out = 0.02 * std::sqrt(2.0) + 0.02 + gap;
-            worst = std::max(worst, std::fabs(self.nearest(blocksAt(kPi / 4, out)).distance - gap));
-            worst = std::max(worst, std::fabs(self.nearest(blocksAt(kPi / 4 + kPi, out)).distance - gap));
-            worst = std::max(worst, std::fabs(self.nearest(blocksAt(kPi / 2, 0.04 + gap)).distance - gap));
+            worst = std::max(worst, std::fabs(self.nearest(blocksAt(M_PI / 4, out)).distanceMetres - gap));
+            worst = std::max(worst, std::fabs(self.nearest(blocksAt(M_PI / 4 + M_PI, out)).distanceMetres - gap));
+            worst = std::max(worst, std::fabs(self.nearest(blocksAt(M_PI / 2, 0.04 + gap)).distanceMetres - gap));
         }
         CHECK_MSG(worst <= 1.5 * cell, "worst " + number(worst * 1000) + " mm out");
     }
@@ -2115,40 +2144,41 @@ void testSelfCollision(const std::string& folder) {
     {
         SelfCollision self(blocks, blockMeshes);
         self.setCompared(0, 2, false);
-        CHECK(!self.compared(0, 2) && !self.compared(2, 0));
+        CHECK(!self.isCompared(0, 2) && !self.isCompared(2, 0));
         CHECK(self.nearest(blocksAt(0, 0.03)).linkA == -1);
         self.setCompared(2, 0, true);
-        CHECK(self.compared(0, 2));
-        CHECK(self.nearest(blocksAt(0, 0.03)).distance < -0.008);
+        CHECK(self.isCompared(0, 2));
+        CHECK(self.nearest(blocksAt(0, 0.03)).distanceMetres < -0.008);
         self.setCompared(0, 0, true);
         self.setCompared(0, 9, true);
-        CHECK(!self.compared(0, 0) && !self.compared(0, 9));
+        CHECK(!self.isCompared(0, 0) && !self.isCompared(0, 9));
     }
 
     test("self collision: a pose taken as one the arm can be in counts as clear, and its two links are let off that much everywhere");
     {
         SelfCollision self(blocks, blockMeshes);
         const double clearance = 0.0015;
-        const double before = self.nearest(blocksAt(0, 0.037)).distance;
+        const double before = self.nearest(blocksAt(0, 0.037)).distanceMetres;
         CHECK_NEAR(before, -0.003, 1.5 * cell);
-        self.forgive(blocksAt(0, 0.037), clearance);
-        CHECK_NEAR(self.nearest(blocksAt(0, 0.037)).distance, clearance + 0.0005, 1e-12);
+        self.ignoreContactsAlreadyIn(blocksAt(0, 0.037), clearance);
+        CHECK_NEAR(self.nearest(blocksAt(0, 0.037)).distanceMetres, clearance + 0.0005, 1e-12);
         const double let = clearance + 0.0005 - before;
         for (double out : {0.030, 0.035, 0.040, 0.045}) {
             SelfCollision fresh(blocks, blockMeshes);
-            CHECK_NEAR(self.nearest(blocksAt(0, out)).distance, fresh.nearest(blocksAt(0, out)).distance + let, 1e-12);
+            const std::vector<Mat4> blocks = blocksAt(0, out);
+            CHECK_NEAR(self.nearest(blocks).distanceMetres, fresh.nearest(blocks).distanceMetres + let, 1e-12);
         }
-        CHECK(self.nearest(blocksAt(0, 0.034)).distance < 0);
-        self.forgive(blocksAt(0, 0.06), clearance);
-        CHECK(self.nearest(blocksAt(0, 0.037)).distance == before);
+        CHECK(self.nearest(blocksAt(0, 0.034)).distanceMetres < 0);
+        self.ignoreContactsAlreadyIn(blocksAt(0, 0.06), clearance);
+        CHECK(self.nearest(blocksAt(0, 0.037)).distanceMetres == before);
     }
 
     Robot robot;
-    JointMap maps[6];
+    ArmToModelJoint maps[6];
     std::map<std::string, Mesh> meshes;
     test("self collision: setting up on the real arm");
     CHECK_MSG(loadUrdf(TEST_URDF, robot, error), error);
-    for (int k = 0; k < 6; ++k) maps[k].joint = robot.findJoint(kStreamJoints[k]);
+    for (int k = 0; k < 6; ++k) maps[k].modelJoint = robot.findJoint(kStreamJoints[k]);
     CHECK_MSG(loadJointMap(TEST_JOINT_MAP, kStreamJoints, maps, error), error);
     for (const Link& link : robot.links) {
         for (const Visual& visual : link.visuals) {
@@ -2158,7 +2188,10 @@ void testSelfCollision(const std::string& folder) {
     SelfCollision self(robot, meshes);
     auto modelOf = [&](const std::array<double, 6>& pose) {
         std::vector<double> values(robot.joints.size(), 0.0);
-        for (int k = 0; k < 6; ++k) values[maps[k].joint] = maps[k].offset + maps[k].scale * (k < 5 ? pose[k] * kDegrees : pose[k]);
+        for (int k = 0; k < 6; ++k) {
+            const double streamed = k < 5 ? pose[k] * kRadiansPerDegree : pose[k];
+            values[maps[k].modelJoint] = maps[k].offsetRadians + maps[k].scale * streamed;
+        }
         return values;
     };
     auto placed = [&](const std::array<double, 6>& pose) { return forwardKinematics(robot, modelOf(pose)); };
@@ -2170,26 +2203,26 @@ void testSelfCollision(const std::string& folder) {
         CHECK(self.links().size() == 7);
         int comparedPairs = 0;
         for (int a : self.links()) {
-            for (int b : self.links()) comparedPairs += a < b && self.compared(a, b);
+            for (int b : self.links()) comparedPairs += a < b && self.isCompared(a, b);
         }
         CHECK(comparedPairs == 21 - 6);
-        for (const Joint& joint : robot.joints) CHECK(!self.compared(joint.parent, joint.child));
+        for (const Joint& joint : robot.joints) CHECK(!self.isCompared(joint.parent, joint.child));
     }
 
     test("self collision: the real arm at rest is clear once that pose is taken as one it can be in");
     {
-        const double shown = self.nearest(placed(rest)).distance;
+        const double shown = self.nearest(placed(rest)).distanceMetres;
         CHECK_MSG(shown > -0.006 && shown < clearance, number(shown * 1000) + " mm at rest");
-        self.forgive(placed(rest), clearance);
-        const double then = self.nearest(placed(rest)).distance;
+        self.ignoreContactsAlreadyIn(placed(rest), clearance);
+        const double then = self.nearest(placed(rest)).distanceMetres;
         CHECK_MSG(then >= clearance && then <= clearance + 0.0005 + 1e-12, number(then * 1000) + " mm at rest once let off");
     }
 
     test("self collision: the real arm's gripper folded into its base is found, and a pose in the open is clear");
     {
         const SelfCollision::Nearest open = self.nearest(placed(lifted)), shut = self.nearest(placed(folded));
-        CHECK_MSG(open.distance > 0.005, number(open.distance * 1000) + " mm");
-        CHECK_MSG(shut.distance < -0.005, number(shut.distance * 1000) + " mm");
+        CHECK_MSG(open.distanceMetres > 0.005, number(open.distanceMetres * 1000) + " mm");
+        CHECK_MSG(shut.distanceMetres < -0.005, number(shut.distanceMetres * 1000) + " mm");
         const std::set<std::string> names{robot.links[shut.linkA].name, robot.links[shut.linkB].name};
         CHECK(names == std::set<std::string>({"base_link", "gripper_link"}));
     }
@@ -2204,12 +2237,13 @@ void testSelfCollision(const std::string& folder) {
                                              random.between(-103, 103), random.between(-180, 180), random.next()};
             const std::vector<Mat4> world = placed(pose);
             const SelfCollision::Nearest whole = self.nearest(world, 1.0);
-            if (whole.distance < 0) ++touching;
-            if (whole.linkA >= 0) CHECK(self.compared(whole.linkA, whole.linkB));
-            for (double within : {0.0, clearance, 0.01, SelfCollision::kFar}) {
+            if (whole.distanceMetres < 0) ++touching;
+            if (whole.linkA >= 0) CHECK(self.isCompared(whole.linkA, whole.linkB));
+            for (double within : {0.0, clearance, 0.01, SelfCollision::kSearchLimitMetres}) {
                 const SelfCollision::Nearest nearest = self.nearest(world, within);
-                CHECK_MSG(std::fabs(nearest.distance - std::min(within, whole.distance)) <= 1e-12,
-                          "within " + number(within) + ": " + number(nearest.distance) + ", but " + number(whole.distance) + " looking further");
+                CHECK_MSG(std::fabs(nearest.distanceMetres - std::min(within, whole.distanceMetres)) <= 1e-12,
+                          "within " + number(within) + ": " + number(nearest.distanceMetres) + ", but " +
+                              number(whole.distanceMetres) + " looking further");
             }
         }
         CHECK_MSG(touching > poses / 50 && touching < poses / 2, std::to_string(touching) + " of " + std::to_string(poses));
@@ -2219,9 +2253,12 @@ void testSelfCollision(const std::string& folder) {
     {
         const int tip = linkNamed(robot, "gripper_frame_link");
         std::vector<IkJoint> chain;
-        for (int k = 0; k < 4; ++k) chain.push_back({maps[k].joint, robot.joints[maps[k].joint].lower, robot.joints[maps[k].joint].upper});
-        const IkDepth depth = [&](const std::vector<double>& values) {
-            return clearance - self.nearest(forwardKinematics(robot, values), clearance).distance;
+        for (int k = 0; k < 4; ++k) {
+            const int joint = maps[k].modelJoint;
+            chain.push_back({joint, robot.joints[joint].lower, robot.joints[joint].upper});
+        }
+        const JointsPenetrationMetres depth = [&](const std::vector<double>& values) {
+            return clearance - self.nearest(forwardKinematics(robot, values), clearance).distanceMetres;
         };
         const std::vector<double> start = modelOf(lifted);
         const Vec3 from = positionOf(forwardKinematics(robot, start)[tip]), into{0.0, 0.0, 0.03};
@@ -2235,28 +2272,29 @@ void testSelfCollision(const std::string& folder) {
             solveIk(robot, free, chain, tip, target, 20);
         }
         CHECK_MSG(deepest <= 0, "the arm got " + number(deepest * 1000) + " mm nearer itself than it is allowed");
-        CHECK(self.nearest(forwardKinematics(robot, values)).distance >= clearance - 1e-12);
+        CHECK(self.nearest(forwardKinematics(robot, values)).distanceMetres >= clearance - 1e-12);
         CHECK(miss > 0.02);
         CHECK(length(positionOf(forwardKinematics(robot, values)[tip]) - into) < length(from - into) / 2);
-        const double freeDistance = self.nearest(forwardKinematics(robot, free)).distance;
+        const double freeDistance = self.nearest(forwardKinematics(robot, free)).distanceMetres;
         CHECK_MSG(freeDistance < -0.005, number(freeDistance * 1000) + " mm");
     }
 }
 
-void testPretendArm() {
-    const PoseDepth nothing = [](const Pose&) { return -1.0; };
-    const Pose degree{kDegrees, kDegrees, kDegrees, kDegrees, kDegrees, 1 / 122.0};
+void testSimulatedArm() {
+    const PosePenetrationMetres nothing = [](const Pose&) { return -1.0; };
+    const Pose degree{kRadiansPerDegree, kRadiansPerDegree, kRadiansPerDegree,
+                      kRadiansPerDegree, kRadiansPerDegree, 1 / 122.0};
     Random random(51);
     auto frame = [&]() { return random.next() < 0.01 ? 1 / 30.0 : random.between(1 / 120.0, 1 / 60.0); };
 
     test("pretend arm: every joint gets to its goal, no faster and no more suddenly than it may");
     {
-        PretendArm arm;
+        SimulatedArm arm;
         const Pose goal{1.0, -1.2, 0.4, 0.002, 0, 0.9};
         double fastest = 0, hardest = 0, took = 0;
         ArmStep step;
         while (!step.arrived && took < 30) {
-            const PretendArm before = arm;
+            const SimulatedArm before = arm;
             const double seconds = frame();
             step = stepToward(arm, goal, seconds, nothing);
             took += seconds;
@@ -2275,9 +2313,9 @@ void testPretendArm() {
 
     test("pretend arm: still for a moment as it turns round is not the same as arrived");
     {
-        PretendArm arm;
+        SimulatedArm arm;
         const double each = 1 / 60.0;
-        arm.pose[4] = 0.33 * kDegrees, arm.speed[4] = 60 * kDegrees * each;
+        arm.pose[4] = 0.33 * kRadiansPerDegree, arm.speed[4] = 60 * kRadiansPerDegree * each;
         const ArmStep first = stepToward(arm, Pose{}, each, nothing);
         CHECK(!first.moved && !first.arrived);
         bool arrived = false;
@@ -2287,19 +2325,19 @@ void testPretendArm() {
 
     test("pretend arm: a joint that would go into something waits, and the others go on");
     {
-        const PoseDepth wall = [](const Pose& pose) { return pose[1] - 0.5; };
-        PretendArm arm;
+        const PosePenetrationMetres wall = [](const Pose& pose) { return pose[1] - 0.5; };
+        SimulatedArm arm;
         ArmStep step;
         bool blocked = false;
         for (int n = 0; n < 600; ++n) {
             step = stepToward(arm, {0.8, 1.0, 0, 0, 0, 0}, 1 / 60.0, wall);
             CHECK(arm.pose[1] <= 0.5);
-            if (step.blocked) CHECK(step.refused[1] > 0.5);
+            if (step.blocked) CHECK(step.blockedPose[1] > 0.5);
             blocked = blocked || step.blocked;
         }
         CHECK(blocked && !step.arrived && !step.moved);
         CHECK(arm.pose[0] == 0.8 && arm.pose[1] > 0.48);
-        CHECK(wayHome(PretendArm{}, {0.8, 1.0, 0, 0, 0, 0}, wall).empty());
+        CHECK(findPathToRest(SimulatedArm{}, {0.8, 1.0, 0, 0, 0, 0}, wall).empty());
         arm = {{0, 0.7, 0, 0, 0, 0}, {}};
         for (int n = 0; n < 600; ++n) step = stepToward(arm, Pose{}, 1 / 60.0, wall);
         CHECK(step.arrived);
@@ -2308,7 +2346,7 @@ void testPretendArm() {
     test("pretend arm: with nothing in the way it goes straight home");
     {
         const Pose rest{0.1, -1.6, 1.6, 1.3, 1.5, 0.1};
-        const std::vector<Pose> way = wayHome({}, rest, nothing);
+        const std::vector<Pose> way = findPathToRest({}, rest, nothing);
         CHECK(way.size() == 1 && way[0] == rest);
     }
 
@@ -2317,8 +2355,8 @@ void testPretendArm() {
         Robot robot;
         std::string error;
         CHECK_MSG(loadUrdf(TEST_URDF, robot, error), error);
-        JointMap maps[6];
-        for (int k = 0; k < 6; ++k) maps[k].joint = robot.findJoint(kStreamJoints[k]);
+        ArmToModelJoint maps[6];
+        for (int k = 0; k < 6; ++k) maps[k].modelJoint = robot.findJoint(kStreamJoints[k]);
         CHECK_MSG(loadJointMap(TEST_JOINT_MAP, kStreamJoints, maps, error), error);
         std::map<std::string, Mesh> meshes;
         for (const Link& link : robot.links) {
@@ -2329,15 +2367,17 @@ void testPretendArm() {
         SelfCollision self(robot, meshes);
         auto placed = [&](const Pose& pose) {
             std::vector<double> values(robot.joints.size(), 0.0);
-            for (int k = 0; k < 6; ++k) values[maps[k].joint] = maps[k].offset + maps[k].scale * pose[k];
+            for (int k = 0; k < 6; ++k) values[maps[k].modelJoint] = maps[k].offsetRadians + maps[k].scale * pose[k];
             return forwardKinematics(robot, values);
         };
         const double clearance = 0.0015;
         const Pose rest{0.02762, -1.62795, 1.66861, 1.37402, 1.5075, 0.13022};
-        self.forgive(placed(rest), clearance);
-        const PoseDepth depth = [&](const Pose& pose) { return clearance - self.nearest(placed(pose), clearance).distance; };
+        self.ignoreContactsAlreadyIn(placed(rest), clearance);
+        const PosePenetrationMetres depth = [&](const Pose& pose) {
+            return clearance - self.nearest(placed(pose), clearance).distanceMetres;
+        };
 
-        auto follow = [&](PretendArm& arm, const std::vector<Pose>& way) {
+        auto follow = [&](SimulatedArm& arm, const std::vector<Pose>& way) {
             for (const Pose& next : way) {
                 double still = 0;
                 ArmStep step;
@@ -2354,14 +2394,14 @@ void testPretendArm() {
         const int poses = 120;
         int jams = 0, again = 0, home = 0;
         for (int trial = 0; trial < poses; ++trial) {
-            PretendArm arm;
+            SimulatedArm arm;
             do {
                 arm.pose = {random.between(-1.92, 1.92), random.between(-1.62, 1.62), random.between(-1.66, 1.66),
                             random.between(-1.76, 1.76), random.between(-3.11, 3.11), random.between(0.02, 0.98)};
             } while (depth(arm.pose) > 0);
-            std::vector<Pose> way = wayHome(arm, rest, depth);
+            std::vector<Pose> way = findPathToRest(arm, rest, depth);
             jams += way.size() != 1;
-            while (!way.empty() && !follow(arm, way) && ++again < poses) way = wayHome(arm, rest, depth);
+            while (!way.empty() && !follow(arm, way) && ++again < poses) way = findPathToRest(arm, rest, depth);
             home += arm.pose == rest;
         }
         CHECK_MSG(home == poses, std::to_string(home) + " of " + std::to_string(poses) + " got home");
@@ -2375,17 +2415,18 @@ void testJointMap(const std::string& folder) {
 
     test("jointmap: the real joint_map.txt");
     {
-        JointMap maps[6];
+        ArmToModelJoint maps[6];
         CHECK_MSG(loadJointMap(TEST_JOINT_MAP, kStreamJoints, maps, error), error);
-        const double scales[6] = {1, 1, 1, 1, 1, 122.2 * kDegrees};
-        const double offsets[6] = {0, -8.5 * kDegrees, -6.4 * kDegrees, 2 * kDegrees, 15 * kDegrees, -10 * kDegrees};
+        const double scales[6] = {1, 1, 1, 1, 1, 122.2 * kRadiansPerDegree};
+        const double offsetsDegrees[6] = {0, -8.5, -6.4, 2, 15, -10};
         for (int k = 0; k < 6; ++k) {
             CHECK_NEAR(maps[k].scale, scales[k], 1e-12);
-            CHECK_NEAR(maps[k].offset, offsets[k], 1e-12);
+            CHECK_NEAR(maps[k].offsetRadians, offsetsDegrees[k] * kRadiansPerDegree, 1e-12);
         }
-        CHECK_NEAR((maps[5].offset + maps[5].scale * 0) / kDegrees, -10, 1e-9);
-        CHECK_NEAR((maps[5].offset + maps[5].scale * 1) / kDegrees, 112.2, 1e-9);
-        CHECK_NEAR((maps[1].offset + maps[1].scale * (-94.2 * kDegrees)) / kDegrees, -102.7, 1e-9);
+        CHECK_NEAR((maps[5].offsetRadians + maps[5].scale * 0) / kRadiansPerDegree, -10, 1e-9);
+        CHECK_NEAR((maps[5].offsetRadians + maps[5].scale * 1) / kRadiansPerDegree, 112.2, 1e-9);
+        const double shoulderLift = maps[1].offsetRadians + maps[1].scale * (-94.2 * kRadiansPerDegree);
+        CHECK_NEAR(shoulderLift / kRadiansPerDegree, -102.7, 1e-9);
     }
 
     test("jointmap: comments, blank lines, any order and any spacing");
@@ -2400,25 +2441,25 @@ void testJointMap(const std::string& folder) {
                   "elbow_flex 1 -6.4 extra words are ignored\n"
                   "shoulder_lift 0.5 90\n"
                   "shoulder_pan 1 0");
-        JointMap maps[6];
+        ArmToModelJoint maps[6];
         CHECK_MSG(loadJointMap(folder + "/map.txt", kStreamJoints, maps, error), error);
         CHECK_NEAR(maps[0].scale, 1, 0);
-        CHECK_NEAR(maps[0].offset, 0, 0);
+        CHECK_NEAR(maps[0].offsetRadians, 0, 0);
         CHECK_NEAR(maps[1].scale, 0.5, 0);
-        CHECK_NEAR(maps[1].offset, kPi / 2, 1e-15);
-        CHECK_NEAR(maps[2].offset, -6.4 * kDegrees, 1e-15);
+        CHECK_NEAR(maps[1].offsetRadians, M_PI / 2, 1e-15);
+        CHECK_NEAR(maps[2].offsetRadians, -6.4 * kRadiansPerDegree, 1e-15);
         CHECK_NEAR(maps[4].scale, -1, 0);
-        CHECK_NEAR(maps[5].scale, 100 * kDegrees, 1e-15);
-        CHECK_NEAR(maps[5].offset, -5 * kDegrees, 1e-15);
+        CHECK_NEAR(maps[5].scale, 100 * kRadiansPerDegree, 1e-15);
+        CHECK_NEAR(maps[5].offsetRadians, -5 * kRadiansPerDegree, 1e-15);
     }
 
     test("jointmap: a joint given twice takes the later line");
     {
         writeFile(folder + "/twice.txt", "shoulder_pan 1 0\nshoulder_lift 1 0\nelbow_flex 1 0\nwrist_flex 1 0\nwrist_roll 1 0\ngripper 100 0\nshoulder_pan -1 30\n");
-        JointMap maps[6];
+        ArmToModelJoint maps[6];
         CHECK_MSG(loadJointMap(folder + "/twice.txt", kStreamJoints, maps, error), error);
         CHECK_NEAR(maps[0].scale, -1, 0);
-        CHECK_NEAR(maps[0].offset, 30 * kDegrees, 1e-15);
+        CHECK_NEAR(maps[0].offsetRadians, 30 * kRadiansPerDegree, 1e-15);
     }
 
     test("jointmap: maps that cannot be used are refused, with a reason");
@@ -2426,7 +2467,7 @@ void testJointMap(const std::string& folder) {
         const std::string good = "shoulder_pan 1 0\nshoulder_lift 1 0\nelbow_flex 1 0\nwrist_flex 1 0\nwrist_roll 1 0\ngripper 100 0\n";
         auto refused = [&](const std::string& name, const std::string& contents, const std::string& mentions, bool write = true) {
             if (write) writeFile(folder + "/" + name, contents);
-            JointMap maps[6];
+            ArmToModelJoint maps[6];
             std::string why;
             const bool loaded = loadJointMap(folder + "/" + name, kStreamJoints, maps, why);
             CHECK_MSG(!loaded, name + " was accepted");
@@ -2445,27 +2486,28 @@ void testJointMap(const std::string& folder) {
 }
 
 double shorterTurn(double from, double to) {
-    return std::remainder(to - from, 2 * kPi);
+    return std::remainder(to - from, 2 * M_PI);
 }
 
-const CameraRoom kRoom{{0.07, 0, 0.12}, 0.6, 0.01};
+const GlideLimits kAppLimits{{0.07, 0, 0.12}, 0.6, 0.01};
 
 CameraPose lookingFrom(double azimuth, double elevation, double away = 1) {
-    const double a = azimuth * kDegrees, e = elevation * kDegrees;
+    const double a = azimuth * kRadiansPerDegree, e = elevation * kRadiansPerDegree;
     const Vec3 out{std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
-    return {kRoom.middle + out * away, std::atan2(-out.y, -out.x), -e};
+    return {kAppLimits.armCentre + out * away, std::atan2(-out.y, -out.x), -e};
 }
 
 std::string words(const CameraPose& pose) {
-    return words(pose.eye) + " heading " + number(pose.heading / kDegrees) + " pitch " + number(pose.pitch / kDegrees);
+    return words(pose.eye) + " heading " + number(pose.headingRadians / kRadiansPerDegree) + " pitch " +
+           number(pose.pitchRadians / kRadiansPerDegree);
 }
 
 double azimuthOf(const CameraPose& pose) {
-    return std::atan2(pose.eye.y - kRoom.middle.y, pose.eye.x - kRoom.middle.x);
+    return std::atan2(pose.eye.y - kAppLimits.armCentre.y, pose.eye.x - kAppLimits.armCentre.x);
 }
 
 double elevationOf(const CameraPose& pose) {
-    const Vec3 out = pose.eye - kRoom.middle;
+    const Vec3 out = pose.eye - kAppLimits.armCentre;
     return std::atan2(out.z, std::hypot(out.x, out.y));
 }
 
@@ -2489,7 +2531,7 @@ std::vector<Vec3> pointsAllOver(const Mesh& mesh, double apart) {
 class Cloud {
 public:
     void add(const Vec3& point) { cells_[cellOf(point)].push_back(point); }
-    double nearest(const Vec3& to) const {
+    double nearestUpToCell(const Vec3& to) const {
         double best = kCell;
         const Cell middle = cellOf(to);
         for (int i = 0; i < 27; ++i) {
@@ -2507,100 +2549,121 @@ private:
     std::map<Cell, std::vector<Vec3>> cells_;
 };
 
-std::vector<Vec3> walkAlong(const CameraPose& from, const CameraPose& to, const std::vector<Vec3>& arm = {}) {
+std::vector<Vec3> eyesAlongCheckedGlide(const CameraPose& from, const CameraPose& to,
+                                        const std::vector<Vec3>& arm = {}) {
     const std::string which = "from " + words(from) + " to " + words(to) + ": ";
-    const CameraGlide glide(from, to, kRoom, arm);
+    const CameraGlide glide(from, to, kAppLimits, arm);
     std::vector<Vec3> eyes{from.eye};
     CHECK_MSG(glide.at(-0.1) == from && glide.at(0) == from, which + "it does not begin there");
-    CHECK_MSG(glide.at(CameraGlide::kSeconds) == to && glide.at(9) == to && glide.end() == to, which + "it does not end there");
+    CHECK_MSG(glide.at(CameraGlide::kDurationSeconds) == to && glide.at(9) == to && glide.destination() == to,
+              which + "it does not end there");
 
     const int steps = 250;
-    const double each = CameraGlide::kSeconds / steps, clear = kRoom.clear - 1e-9, step = 0.05;
+    const double each = CameraGlide::kDurationSeconds / steps, step = 0.05;
+    const double clear = kAppLimits.clearRadiusMetres - 1e-9;
     const bool onlyAStep = length(to.eye - from.eye) < step;
     CameraPose was = from;
     double turned = 0, turnedBack = 0, around = 0, fastest = 0, lowest = 9, down = 0, nearArm = 0, first = 0, last = 0;
     for (int i = 1; i <= steps; ++i) {
         const CameraPose now = glide.at(i * each);
         eyes.push_back(now.eye);
-        const double turn = shorterTurn(was.heading, now.heading), moved = length(now.eye - was.eye);
+        const double turn = shorterTurn(was.headingRadians, now.headingRadians), moved = length(now.eye - was.eye);
         turned += turn, around += shorterTurn(azimuthOf(was), azimuthOf(now));
-        if (turn * shorterTurn(from.heading, to.heading) < 0) turnedBack = std::max(turnedBack, std::fabs(turn));
+        if (turn * shorterTurn(from.headingRadians, to.headingRadians) < 0) {
+            turnedBack = std::max(turnedBack, std::fabs(turn));
+        }
         fastest = std::max(fastest, moved);
         if (i == 1) first = moved;
         if (i == steps) last = moved;
         lowest = std::min(lowest, now.eye.z);
-        if (was.eye.z < kRoom.lowest) down = std::max(down, was.eye.z - now.eye.z);
-        if (length(now.eye - kRoom.middle) < clear && length(was.eye - kRoom.middle) < clear) {
+        if (was.eye.z < kAppLimits.lowestEyeMetres) down = std::max(down, was.eye.z - now.eye.z);
+        if (length(now.eye - kAppLimits.armCentre) < clear && length(was.eye - kAppLimits.armCentre) < clear) {
             nearArm = std::max(nearArm, std::fabs(turn));
-            const Vec3 before = was.eye - kRoom.middle, after = now.eye - kRoom.middle;
-            const bool onTable = std::min(was.eye.z, now.eye.z) <= kRoom.lowest + 1e-9, inMiddle = std::min(length(before), length(after)) < 1e-9;
+            const Vec3 before = was.eye - kAppLimits.armCentre, after = now.eye - kAppLimits.armCentre;
+            const bool onTable = std::min(was.eye.z, now.eye.z) <= kAppLimits.lowestEyeMetres + 1e-9;
+            const bool inMiddle = std::min(length(before), length(after)) < 1e-9;
             if (!onTable && !inMiddle && arm.empty()) nearArm = std::max(nearArm, length(normalize(after) - normalize(before)));
         }
         was = now;
     }
-    CHECK_MSG(std::fabs(turned - shorterTurn(from.heading, to.heading)) < 1e-6 && turnedBack < 1e-9, which + "it turns by " + number(turned / kDegrees) + " degrees, and back by " + number(turnedBack / kDegrees));
-    CHECK_MSG(lowest >= std::min({from.eye.z, to.eye.z, kRoom.lowest}) - 1e-9, which + "it goes down to " + number(lowest));
-    if (to.eye.z >= kRoom.lowest) CHECK_MSG(down < 1e-9, which + "from below the table's top it goes down first, by " + number(down));
+    CHECK_MSG(std::fabs(turned - shorterTurn(from.headingRadians, to.headingRadians)) < 1e-6 && turnedBack < 1e-9,
+              which + "it turns by " + number(turned / kRadiansPerDegree) + " degrees, and back by " +
+              number(turnedBack / kRadiansPerDegree));
+    CHECK_MSG(lowest >= std::min({from.eye.z, to.eye.z, kAppLimits.lowestEyeMetres}) - 1e-9,
+              which + "it goes down to " + number(lowest));
+    if (to.eye.z >= kAppLimits.lowestEyeMetres) {
+        CHECK_MSG(down < 1e-9, which + "from below the table's top it goes down first, by " + number(down));
+    }
     CHECK_MSG(fastest < 40 * each, which + "it jumps by " + number(fastest) + " m");
     CHECK_MSG(std::max(first, last) < 0.1 * fastest + 1e-9, which + "it starts or stops at once: " + number(first) + " m and " + number(last) + " m, " + number(fastest) + " m on the way");
     if (onlyAStep) return eyes;
     CHECK_MSG(nearArm < 1e-6, which + "it circles or turns where the arm can be");
-    if (!arm.empty() || std::max(std::fabs(elevationOf(from)), std::fabs(elevationOf(to))) > 79 * kDegrees) return eyes;
+    const double steepest = std::max(std::fabs(elevationOf(from)), std::fabs(elevationOf(to)));
+    if (!arm.empty() || steepest > 79 * kRadiansPerDegree) return eyes;
     const double wanted = shorterTurn(azimuthOf(from), azimuthOf(to));
-    CHECK_MSG(std::fabs(around - wanted) < 1e-6 || std::fabs(wanted) > kPi - 1e-6, which + "it goes round by " + number(around / kDegrees) + " degrees, not " + number(wanted / kDegrees));
+    CHECK_MSG(std::fabs(around - wanted) < 1e-6 || std::fabs(wanted) > M_PI - 1e-6,
+              which + "it goes round by " + number(around / kRadiansPerDegree) + " degrees, not " +
+              number(wanted / kRadiansPerDegree));
     return eyes;
 }
 
 void testCamera() {
     const CameraPose home = lookingFrom(-55, 17), front = lookingFrom(0, 12), side = lookingFrom(-90, 12), top = lookingFrom(-90, 89);
     const CameraPose views[] = {home, front, side, top};
-    const double half = CameraGlide::kSeconds / 2;
+    const double half = CameraGlide::kDurationSeconds / 2;
 
     test("camera: a glide takes half a second, starts and stops gently and is half way in the middle");
     {
-        CHECK(CameraGlide::kSeconds == 0.5);
-        const CameraGlide glide(front, side, kRoom);
-        CHECK_NEAR(azimuthOf(glide.at(half)) / kDegrees, -45, 1e-9);
-        CHECK_NEAR(shorterTurn(135 * kDegrees, glide.at(half).heading), 0, 1e-9);
-        CHECK_NEAR(glide.at(half).pitch / kDegrees, -12, 1e-9);
-        CHECK(std::fabs(azimuthOf(glide.at(0.05))) < 4 * kDegrees && std::fabs(azimuthOf(glide.at(0.45))) > 86 * kDegrees);
+        CHECK(CameraGlide::kDurationSeconds == 0.5);
+        const CameraGlide glide(front, side, kAppLimits);
+        CHECK_NEAR(azimuthOf(glide.at(half)) / kRadiansPerDegree, -45, 1e-9);
+        CHECK_NEAR(shorterTurn(135 * kRadiansPerDegree, glide.at(half).headingRadians), 0, 1e-9);
+        CHECK_NEAR(glide.at(half).pitchRadians / kRadiansPerDegree, -12, 1e-9);
+        CHECK(std::fabs(azimuthOf(glide.at(0.05))) < 4 * kRadiansPerDegree &&
+              std::fabs(azimuthOf(glide.at(0.45))) > 86 * kRadiansPerDegree);
     }
 
     test("camera: from each view to each other one, a metre away from the arm and with it in the middle of the picture");
     for (const CameraPose& from : views) {
         for (const CameraPose& to : views) {
             if (from == to) continue;
-            walkAlong(from, to);
-            const CameraGlide glide(from, to, kRoom);
-            for (double t = 0; t < CameraGlide::kSeconds; t += 0.01) {
+            eyesAlongCheckedGlide(from, to);
+            const CameraGlide glide(from, to, kAppLimits);
+            for (double t = 0; t < CameraGlide::kDurationSeconds; t += 0.01) {
                 const CameraPose now = glide.at(t);
-                const Vec3 forward{std::cos(now.pitch) * std::cos(now.heading), std::cos(now.pitch) * std::sin(now.heading), std::sin(now.pitch)};
-                const Vec3 toArm = kRoom.middle - now.eye;
+                const Vec3 forward{std::cos(now.pitchRadians) * std::cos(now.headingRadians),
+                                   std::cos(now.pitchRadians) * std::sin(now.headingRadians),
+                                   std::sin(now.pitchRadians)};
+                const Vec3 toArm = kAppLimits.armCentre - now.eye;
                 CHECK_NEAR(length(toArm), 1, 1e-9);
-                CHECK_MSG(dot(normalize(toArm), forward) > std::cos(0.5 * kDegrees), "the arm is " + number(std::acos(dot(normalize(toArm), forward)) / kDegrees) + " degrees off the middle");
+                CHECK_MSG(dot(normalize(toArm), forward) > std::cos(0.5 * kRadiansPerDegree),
+                          "the arm is " + number(std::acos(dot(normalize(toArm), forward)) / kRadiansPerDegree) +
+                          " degrees off the middle");
             }
         }
     }
 
     test("camera: the shorter way is the one across the back as well");
     {
-        const CameraGlide glide(lookingFrom(170, 20), lookingFrom(-150, 20), kRoom);
-        CHECK_NEAR(shorterTurn(azimuthOf(glide.at(half)), -170 * kDegrees), 0, 1e-9);
-        walkAlong(lookingFrom(170, 20), lookingFrom(-150, 20));
+        const CameraGlide glide(lookingFrom(170, 20), lookingFrom(-150, 20), kAppLimits);
+        CHECK_NEAR(shorterTurn(azimuthOf(glide.at(half)), -170 * kRadiansPerDegree), 0, 1e-9);
+        eyesAlongCheckedGlide(lookingFrom(170, 20), lookingFrom(-150, 20));
         CameraPose dizzy = home;
-        dizzy.heading += 6 * kPi;
-        walkAlong(dizzy, front);
-        CHECK_NEAR(CameraGlide(dizzy, front, kRoom).at(half).heading - dizzy.heading, shorterTurn(home.heading, front.heading) / 2, 1e-9);
+        dizzy.headingRadians += 6 * M_PI;
+        eyesAlongCheckedGlide(dizzy, front);
+        CHECK_NEAR(CameraGlide(dizzy, front, kAppLimits).at(half).headingRadians - dizzy.headingRadians,
+                   shorterTurn(home.headingRadians, front.headingRadians) / 2, 1e-9);
     }
 
     test("camera: to Top and back the picture turns as far as it has to, and does not spin");
     for (double azimuth = -180; azimuth < 180; azimuth += 15) {
         for (const auto& [from, to] : {std::pair{lookingFrom(azimuth, 12), top}, std::pair{top, lookingFrom(azimuth, 12)}}) {
-            walkAlong(from, to);
-            const CameraGlide glide(from, to, kRoom);
+            eyesAlongCheckedGlide(from, to);
+            const CameraGlide glide(from, to, kAppLimits);
             for (int i = 1; i <= 100; ++i) {
-                const double fastest = 1.5 * std::fabs(shorterTurn(from.heading, to.heading)) / 100;
-                CHECK(std::fabs(shorterTurn(glide.at((i - 1) * 0.005).heading, glide.at(i * 0.005).heading)) < 1.001 * fastest + 1e-9);
+                const double fastest = 1.5 * std::fabs(shorterTurn(from.headingRadians, to.headingRadians)) / 100;
+                CHECK(std::fabs(shorterTurn(glide.at((i - 1) * 0.005).headingRadians,
+                                            glide.at(i * 0.005).headingRadians)) < 1.001 * fastest + 1e-9);
             }
         }
     }
@@ -2608,35 +2671,40 @@ void testCamera() {
     Random random(11);
     auto anywhere = [&]() {
         while (true) {
-            CameraPose pose{kRoom.middle + random.direction() * random.between(0.02, 2.5), random.between(-7, 7), random.between(-89, 89) * kDegrees};
+            CameraPose pose{kAppLimits.armCentre + random.direction() * random.between(0.02, 2.5),
+                            random.between(-7, 7), random.between(-89, 89) * kRadiansPerDegree};
             pose.eye.z = std::max(pose.eye.z, -0.02);
             const bool overTable = std::fabs(pose.eye.x - 0.09) < 0.27 && std::fabs(pose.eye.y) < 0.21;
             const bool inFoot = pose.eye.x > -0.05 && pose.eye.x < 0.12 && std::fabs(pose.eye.y) < 0.08 && pose.eye.z < 0.13;
-            if (!inFoot && (!overTable || pose.eye.z > kRoom.lowest)) return pose;
+            if (!inFoot && (!overTable || pose.eye.z > kAppLimits.lowestEyeMetres)) return pose;
         }
     };
     test("camera: from anywhere to a view: never under the table, clear of the arm, the shorter way and without a jump");
-    for (int i = 0; i < 4000; ++i) walkAlong(anywhere(), views[i % 4]);
+    for (int i = 0; i < 4000; ++i) eyesAlongCheckedGlide(anywhere(), views[i % 4]);
 
     test("camera: and to anywhere, as Home can be when it is a --camera");
-    for (int i = 0; i < 2000; ++i) walkAlong(i % 2 ? anywhere() : views[i / 2 % 4], anywhere());
+    for (int i = 0; i < 2000; ++i) eyesAlongCheckedGlide(i % 2 ? anywhere() : views[i / 2 % 4], anywhere());
 
     test("camera: another view chosen on the way goes there from the spot the camera is at");
     for (int i = 0; i < 2000; ++i) {
-        const CameraPose spot = CameraGlide(i % 2 ? anywhere() : views[i / 2 % 4], views[(i / 8 + 1) % 4], kRoom).at(random.between(0, CameraGlide::kSeconds));
-        walkAlong(spot, views[i % 4]);
+        const CameraGlide path(i % 2 ? anywhere() : views[i / 2 % 4], views[(i / 8 + 1) % 4], kAppLimits);
+        const CameraPose spot = path.at(random.between(0, CameraGlide::kDurationSeconds));
+        eyesAlongCheckedGlide(spot, views[i % 4]);
     }
 
     test("camera: from exactly over, under and at the point it circles round, and from close beside it");
     for (const Vec3 off : {Vec3{0, 0, 1}, Vec3{0, 0, 0.3}, Vec3{0, 0, -0.09}, Vec3{0, 0, 0}, Vec3{1e-9, 0, 0.5}, Vec3{0, 1e-4, 0.7}, Vec3{0.03, 0, 0.02}}) {
-        for (const CameraPose& to : views) walkAlong({kRoom.middle + off, 1.0, -0.4}, to), walkAlong(to, {kRoom.middle + off, 1.0, -0.4});
+        for (const CameraPose& to : views) {
+            eyesAlongCheckedGlide({kAppLimits.armCentre + off, 1.0, -0.4}, to);
+            eyesAlongCheckedGlide(to, {kAppLimits.armCentre + off, 1.0, -0.4});
+        }
     }
 
     test("camera: a step of a few centimetres is taken straight, also beside the arm");
     {
         const CameraPose from{{0.25, 0.1, 0.2}, 0.3, -0.2}, to{{0.27, 0.12, 0.21}, 0.5, -0.1};
-        walkAlong(from, to);
-        CHECK_VEC(CameraGlide(from, to, kRoom).at(half).eye, (Vec3{0.26, 0.11, 0.205}), 1e-9);
+        eyesAlongCheckedGlide(from, to);
+        CHECK_VEC(CameraGlide(from, to, kAppLimits).at(half).eye, (Vec3{0.26, 0.11, 0.205}), 1e-9);
     }
 
     test("camera: the arm reaches nowhere so far that a circling camera could meet it");
@@ -2661,15 +2729,16 @@ void testCamera() {
             for (size_t l = 0; l < robot.links.size(); ++l) {
                 for (const Visual& visual : robot.links[l].visuals) {
                     const Mesh& mesh = meshes[visual.meshPath];
-                    const Mat4 at = placed[l] * visual.origin;
+                    const Mat4 at = placed[l] * visual.linkFromMesh;
                     for (int c = 0; c < 8; ++c) {
                         const Vec3 corner = transformPoint(at, {c & 1 ? mesh.high.x : mesh.low.x, c & 2 ? mesh.high.y : mesh.low.y, c & 4 ? mesh.high.z : mesh.low.z});
-                        if (corner.z > -0.03) reach = std::max(reach, length(corner - kRoom.middle));
+                        if (corner.z > -0.03) reach = std::max(reach, length(corner - kAppLimits.armCentre));
                     }
                 }
             }
         }
-        CHECK_MSG(reach > 0.3 && reach < kRoom.clear - 0.05, "it reaches " + number(reach) + " m");
+        CHECK_MSG(reach > 0.3 && reach < kAppLimits.clearRadiusMetres - 0.05,
+                  "it reaches " + number(reach) + " m");
 
         test("camera: from beside the arm and back it goes clear of the arm as it stands");
         std::map<std::string, std::vector<Vec3>> outlines, surfaces;
@@ -2681,7 +2750,8 @@ void testCamera() {
             for (int j = 0; j < 6; ++j) {
                 const int joint = robot.findJoint(names[j]);
                 const double low = robot.joints[joint].lower, high = robot.joints[joint].upper;
-                joints[joint] = pose > 1 ? random.between(low, high) : std::clamp((pose ? stretched : folded)[j] * kDegrees, low, high);
+                joints[joint] = pose > 1 ? random.between(low, high)
+                                         : std::clamp((pose ? stretched : folded)[j] * kRadiansPerDegree, low, high);
             }
             const std::vector<Mat4> placed = forwardKinematics(robot, joints);
             std::vector<Vec3> arm;
@@ -2689,7 +2759,7 @@ void testCamera() {
             double lowest = 9;
             for (size_t l = 0; l < robot.links.size(); ++l) {
                 for (const Visual& visual : robot.links[l].visuals) {
-                    const Mat4 at = placed[l] * visual.origin;
+                    const Mat4 at = placed[l] * visual.linkFromMesh;
                     for (const Vec3& point : outlines[visual.meshPath]) {
                         arm.push_back(transformPoint(at, point)), points.add(arm.back());
                         if (static_cast<int>(l) != robot.root) lowest = std::min(lowest, arm.back().z);
@@ -2700,26 +2770,36 @@ void testCamera() {
             if (lowest < 0) continue;
             ++pose;
             for (int spots = 0, tries = 0; spots < 80 && tries < 200000; ++tries) {
-                CameraPose spot{kRoom.middle + random.direction() * random.between(0.05, 0.58), random.between(-7, 7), random.between(-89, 89) * kDegrees};
+                CameraPose spot{kAppLimits.armCentre + random.direction() * random.between(0.05, 0.58),
+                                random.between(-7, 7), random.between(-89, 89) * kRadiansPerDegree};
                 const bool behind = spots % 4;
                 if (behind) spot.eye = arm[static_cast<size_t>(random.next() * arm.size())] + random.direction() * random.between(0.02, 0.1);
-                const double toPoints = points.nearest(spot.eye), toSurface = surface.nearest(spot.eye);
-                if (spot.eye.z < kRoom.lowest || toSurface < 0.02) continue;
+                const double toPoints = points.nearestUpToCell(spot.eye), toSurface = surface.nearestUpToCell(spot.eye);
+                if (spot.eye.z < kAppLimits.lowestEyeMetres || toSurface < 0.02) continue;
                 if (behind) {
-                    const Vec3 out = spot.eye - kRoom.middle;
+                    const Vec3 out = spot.eye - kAppLimits.armCentre;
                     double onTheWay = 9;
-                    for (double away = length(out); away < kRoom.clear; away += 0.01) onTheWay = std::min(onTheWay, surface.nearest(kRoom.middle + normalize(out) * away));
+                    for (double away = length(out); away < kAppLimits.clearRadiusMetres; away += 0.01) {
+                        const Vec3 eye = kAppLimits.armCentre + normalize(out) * away;
+                        onTheWay = std::min(onTheWay, surface.nearestUpToCell(eye));
+                    }
                     if (onTheWay > 0.005) continue;
                 }
                 const CameraPose& view = views[spots++ / 4 % 4];
                 for (const auto& [from, to] : {std::pair(spot, view), std::pair(view, spot)}) {
                     double nearPoints = 9, nearSurface = 9, straight = 9;
-                    for (const Vec3& eye : walkAlong(from, to, arm)) nearPoints = std::min(nearPoints, points.nearest(eye)), nearSurface = std::min(nearSurface, surface.nearest(eye));
+                    for (const Vec3& eye : eyesAlongCheckedGlide(from, to, arm)) {
+                        nearPoints = std::min(nearPoints, points.nearestUpToCell(eye));
+                        nearSurface = std::min(nearSurface, surface.nearestUpToCell(eye));
+                    }
                     const std::string which = "from " + words(from) + " to " + words(to) + ": ";
                     CHECK_MSG(nearPoints > std::min(0.02, 0.989 * toPoints), which + "it passes the points it was given at " + number(nearPoints) + " m, and " + number(toPoints) + " where it starts or ends");
                     if (toSurface >= 0.03) CHECK_MSG(nearSurface >= 0.02, which + "it passes the arm at " + number(nearSurface) + " m, and is " + number(toSurface) + " away where it starts or ends");
-                    const CameraGlide unknowing(from, to, kRoom);
-                    for (int i = 0; i <= 100; ++i) straight = std::min(straight, surface.nearest(unknowing.at(i * CameraGlide::kSeconds / 100).eye));
+                    const CameraGlide unknowing(from, to, kAppLimits);
+                    for (int i = 0; i <= 100; ++i) {
+                        const Vec3 eye = unknowing.at(i * CameraGlide::kDurationSeconds / 100).eye;
+                        straight = std::min(straight, surface.nearestUpToCell(eye));
+                    }
                     inTheWay += straight < 0.01;
                 }
             }
@@ -2790,10 +2870,10 @@ void testUdp() {
     send("0 1765000000.250000 0.10000 -0.20000 0.30000 -0.40000 0.50000 0.75000");
     CHECK(drainFor(1, 0) == 1);
     CHECK(latest.seq == 0);
-    CHECK_NEAR(latest.t, 1765000000.25, 1e-6);
+    CHECK_NEAR(latest.sentAtUnixSeconds, 1765000000.25, 1e-6);
     {
         const double expected[6] = {0.1, -0.2, 0.3, -0.4, 0.5, 0.75};
-        for (int k = 0; k < 6; ++k) CHECK_NEAR(latest.values[k], expected[k], 1e-12);
+        for (int k = 0; k < 6; ++k) CHECK_NEAR(latest.measured[k], expected[k], 1e-12);
     }
     CHECK(receiver.received == 1 && receiver.lost == 0 && receiver.malformed == 0);
 
@@ -2802,7 +2882,7 @@ void testUdp() {
     send("2 2.5 2 2 2 2 2 2");
     send("3 3.5 3 3 3 3 3 0.3");
     CHECK(drainFor(3, 0) == 3);
-    CHECK(latest.seq == 3 && latest.t == 3.5 && latest.values[0] == 3 && latest.values[5] == 0.3);
+    CHECK(latest.seq == 3 && latest.sentAtUnixSeconds == 3.5 && latest.measured[0] == 3 && latest.measured[5] == 0.3);
     CHECK(receiver.received == 4 && receiver.lost == 0);
 
     test("udp: a jump in the numbering is counted as that many lost");
@@ -2820,7 +2900,7 @@ void testUdp() {
     send("0 9.5 0 0 0 0 0 0.9");
     CHECK(drainFor(1, 0) == 1);
     CHECK(receiver.lost == 101);
-    CHECK(latest.seq == 0 && latest.values[5] == 0.9);
+    CHECK(latest.seq == 0 && latest.measured[5] == 0.9);
     send("1 9.6 0 0 0 0 0 0");
     send("3 9.7 0 0 0 0 0 0");
     CHECK(drainFor(2, 0) == 2);
@@ -2843,7 +2923,8 @@ void testUdp() {
         CHECK(drainFor(0, 5) == 0);
         CHECK(receiver.malformed == 5);
         CHECK(receiver.received == received + 1 && receiver.lost == lost);
-        CHECK(latest.seq == good.seq && latest.t == good.t && latest.values[3] == good.values[3]);
+        CHECK(latest.seq == good.seq && latest.sentAtUnixSeconds == good.sentAtUnixSeconds &&
+              latest.measured[3] == good.measured[3]);
         send("5 10.7 0 0 0 0 0 0");
         CHECK(drainFor(1, 0) == 1);
         CHECK(receiver.lost == lost);
@@ -2854,10 +2935,11 @@ void testUdp() {
         const long long malformed = receiver.malformed;
         send("6 10.8 0.1 0.2 0.3 0.4 0.5 0.6 1.234");
         CHECK(drainFor(1, 0) == 1);
-        CHECK(latest.seq == 6 && latest.values[5] == 0.6);
+        CHECK(latest.seq == 6 && latest.measured[5] == 0.6);
         send("7\t1.0e1   -1e-3 +2.5 .5 -0 3 1\n");
         CHECK(drainFor(1, 0) == 1);
-        CHECK(latest.seq == 7 && latest.t == 10 && latest.values[0] == -0.001 && latest.values[1] == 2.5 && latest.values[2] == 0.5);
+        CHECK(latest.seq == 7 && latest.sentAtUnixSeconds == 10 && latest.measured[0] == -0.001 &&
+              latest.measured[1] == 2.5 && latest.measured[2] == 0.5);
         CHECK(receiver.malformed == malformed);
     }
 
@@ -2872,7 +2954,7 @@ void testUdp() {
         CHECK(drainFor(500, 0) == 500);
         CHECK(receiver.received == received + 500 && receiver.lost == lost);
         CHECK(latest.seq == 507);
-        CHECK_NEAR(latest.values[0], 0.499, 1e-12);
+        CHECK_NEAR(latest.measured[0], 0.499, 1e-12);
     }
     close(sender);
 }
@@ -3046,7 +3128,7 @@ void testShapes() {
     test("shapes: the platform is a slab with its top at z = 0");
     {
         const double width = 0.52, depth = 0.40, height = 0.03, corner = 0.03, bevel = 0.003;
-        const Mesh slab = makeSlab(width, depth, height, corner, bevel);
+        const Mesh slab = makeSlab({width, depth, height, corner, bevel});
         CHECK(slab.triangleCount() == 4 * 17 * 6);
         CHECK_VEC(slab.low, Vec3({-width / 2, -depth / 2, -height}), 0);
         CHECK_VEC(slab.high, Vec3({width / 2, depth / 2, 0}), 0);
@@ -3070,7 +3152,7 @@ void testShapes() {
             if (length(wound) > 1e-12 && dot(wound, normals) <= 0) ++inwards;
         }
         CHECK_MSG(inwards == 0, std::to_string(inwards) + " triangles face inwards");
-        const double rounded = (width * depth - (4 - kPi) * corner * corner) * height;
+        const double rounded = (width * depth - (4 - M_PI) * corner * corner) * height;
         CHECK(volumeOf(slab) > 0.99 * rounded && volumeOf(slab) < rounded);
     }
 
@@ -3095,7 +3177,7 @@ void testShapes() {
             if (length(wound) > 1e-9 * radius * radius && dot(wound, a + b + c) <= 0) ++inwards;
         }
         CHECK_MSG(inwards == 0, std::to_string(inwards) + " triangles face inwards");
-        const double whole = 4.0 / 3 * kPi * radius * radius * radius;
+        const double whole = 4.0 / 3 * M_PI * radius * radius * radius;
         CHECK(volumeOf(ball) > 0.97 * whole && volumeOf(ball) < whole);
     }
 }
@@ -3107,7 +3189,7 @@ std::vector<std::string> shell(const std::string& script, const std::string& arg
 }
 
 bool waitForExit(ChildProcess& child, double seconds = 4) {
-    return waitUntil([&]() { return !child.running(); }, seconds);
+    return waitUntil([&]() { return !child.pollRunning(); }, seconds);
 }
 
 void testProcess(const std::string& folder) {
@@ -3118,7 +3200,7 @@ void testProcess(const std::string& folder) {
         ChildProcess child;
         CHECK(!child.start({"/no/such/program", "argument"}, error));
         CHECK_MSG(error.find("/no/such/program") != std::string::npos, error);
-        CHECK(!child.running());
+        CHECK(!child.pollRunning());
         CHECK(child.takeLines().empty());
         child.send("nobody is listening\n");
         child.interrupt();
@@ -3141,7 +3223,7 @@ void testProcess(const std::string& folder) {
         CHECK(child.exitCode() == 0);
         CHECK(child.takeLines().empty());
         CHECK(child.lastLine() == "no newline at the end");
-        CHECK(!child.running());
+        CHECK(!child.pollRunning());
     }
 
     test("process: a carriage return ends a line too, as a redrawn status line does");
@@ -3158,7 +3240,7 @@ void testProcess(const std::string& folder) {
         CHECK(child.start(shell("i=0; while [ $i -lt 2000 ]; do echo \"line $i of two thousand\"; i=$((i+1)); done"), error));
         std::vector<std::string> lines;
         const bool ended = waitUntil([&]() {
-            const bool running = child.running();
+            const bool running = child.pollRunning();
             for (const std::string& line : child.takeLines()) lines.push_back(line);
             return !running;
         }, 6);
@@ -3203,7 +3285,7 @@ void testProcess(const std::string& folder) {
         std::vector<std::string> lines;
         auto collect = [&](size_t wanted) {
             return waitUntil([&]() {
-                child.running();
+                child.pollRunning();
                 for (const std::string& line : child.takeLines()) lines.push_back(line);
                 return lines.size() >= wanted;
             }, 3);
@@ -3213,7 +3295,7 @@ void testProcess(const std::string& folder) {
         child.send("pause\nresume\n");
         CHECK(collect(3));
         CHECK(lines == std::vector<std::string>({"0.1 0.2 0.3 0.4 0.5 0.6", "pause", "resume"}));
-        CHECK(child.running());
+        CHECK(child.pollRunning());
         child.closeInput();
         CHECK(waitForExit(child));
         CHECK(child.exitCode() == 0);
@@ -3227,7 +3309,7 @@ void testProcess(const std::string& folder) {
         CHECK(child.start(shell("exec 0<&-; sleep 0.4; echo still here"), error));
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         for (int i = 0; i < 20; ++i) child.send("anyone?\n");
-        CHECK(child.running());
+        CHECK(child.pollRunning());
         CHECK(waitForExit(child));
         CHECK(child.lastLine() == "still here" && child.exitCode() == 0);
     }
@@ -3236,7 +3318,7 @@ void testProcess(const std::string& folder) {
     {
         ChildProcess child;
         CHECK(child.start(shell("trap 'echo going back to rest; exit 7' INT; echo ready; while :; do sleep 0.02; done"), error));
-        CHECK(waitUntil([&]() { return child.running() && child.lastLine() == "ready"; }, 3));
+        CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
         const auto start = std::chrono::steady_clock::now();
         child.interrupt();
         CHECK(secondsSince(start) < 0.1);
@@ -3249,15 +3331,15 @@ void testProcess(const std::string& folder) {
     {
         ChildProcess child;
         CHECK(child.start({"/bin/sleep", "30"}, error));
-        CHECK(child.running());
+        CHECK(child.pollRunning());
         const auto start = std::chrono::steady_clock::now();
         child.stop();
         CHECK_MSG(secondsSince(start) < 1.0, "took " + number(secondsSince(start)) + " s");
-        CHECK(!child.running());
+        CHECK(!child.pollRunning());
         CHECK(child.exitCode() == 128 + SIGINT);
         child.stop();
         CHECK(child.start(shell("trap 'echo port closed; exit 0' INT; echo ready; while :; do sleep 0.02; done"), error));
-        CHECK(waitUntil([&]() { return child.running() && child.lastLine() == "ready"; }, 3));
+        CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
         child.stop();
         CHECK(child.lastLine() == "port closed" && child.exitCode() == 0);
     }
@@ -3271,7 +3353,7 @@ void testProcess(const std::string& folder) {
         child.stop();
         const double took = secondsSince(start);
         CHECK_MSG(took > 1.8 && took < 3.0, "took " + number(took) + " s");
-        CHECK(!child.running());
+        CHECK(!child.pollRunning());
         CHECK(child.exitCode() == 128 + SIGKILL);
     }
 
@@ -3280,7 +3362,7 @@ void testProcess(const std::string& folder) {
         const std::string marker = folder + "/stopped-first";
         ChildProcess child;
         CHECK(child.start(shell("trap 'echo yes > \"$0\"; exit 0' INT; echo ready; while :; do sleep 0.02; done", marker), error));
-        CHECK(waitUntil([&]() { return child.running() && child.lastLine() == "ready"; }, 3));
+        CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
         CHECK(child.start(shell("echo second"), error));
         CHECK(std::filesystem::exists(marker));
         CHECK(waitForExit(child));
@@ -3293,7 +3375,7 @@ void testProcess(const std::string& folder) {
         {
             ChildProcess child;
             CHECK(child.start(shell("trap 'echo yes > \"$0\"; exit 0' INT; echo ready; while :; do sleep 0.02; done", marker), error));
-            CHECK(waitUntil([&]() { return child.running() && child.lastLine() == "ready"; }, 3));
+            CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
         }
         CHECK(std::filesystem::exists(marker));
     }
@@ -3306,9 +3388,9 @@ void testProcess(const std::string& folder) {
         const auto start = std::chrono::steady_clock::now();
         {
             ChildProcess child;
-            CHECK(child.start(shell(foldsAway, marker), error, true));
+            CHECK(child.start(shell(foldsAway, marker), error, OnStop::LetFinish));
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            CHECK(child.running());
+            CHECK(child.pollRunning());
         }
         CHECK(secondsSince(start) < 0.4);
         CHECK(!std::filesystem::exists(marker));
@@ -3319,10 +3401,10 @@ void testProcess(const std::string& folder) {
     {
         const std::string marker = folder + "/finished-when-told";
         ChildProcess child;
-        CHECK(child.start(shell(foldsAway + "; echo back at rest", marker), error, true));
+        CHECK(child.start(shell(foldsAway + "; echo back at rest", marker), error, OnStop::LetFinish));
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         child.closeInput();
-        CHECK(child.running());
+        CHECK(child.pollRunning());
         CHECK(waitForExit(child));
         CHECK(std::filesystem::exists(marker));
         CHECK(child.lastLine() == "back at rest" && child.exitCode() == 0);
@@ -3332,7 +3414,7 @@ void testProcess(const std::string& folder) {
     {
         const std::string marker = folder + "/finished-despite-stop";
         ChildProcess child;
-        CHECK(child.start(shell("trap '' INT; cat > /dev/null; sleep 2.5; echo finished > \"$0\"", marker), error, true));
+        CHECK(child.start(shell("trap '' INT; cat > /dev/null; sleep 2.5; echo finished > \"$0\"", marker), error, OnStop::LetFinish));
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         child.stop();
         CHECK_MSG(waitUntil([&]() { return std::filesystem::exists(marker); }, 4),
@@ -3361,7 +3443,7 @@ int main() {
     testKinematics(scratch);
     testIk();
     testSelfCollision(scratch);
-    testPretendArm();
+    testSimulatedArm();
     testJointMap(scratch);
     testCamera();
     testUdp();

@@ -10,10 +10,10 @@ const int kSeeds = 8;
 
 struct Candidate {
     std::string name;
-    bool tight = true;
+    bool noRaySlipsThroughEdges = true;
     std::function<std::vector<World::Hit>(const World&, const std::vector<Ray>&)> nearest;
     std::function<std::vector<char>(const World&, const std::vector<Ray>&, const std::vector<float>&)> blocked;
-    std::function<Picture(const std::shared_ptr<const World>&, const View&, const Settings&)> picture;
+    std::function<Picture(const std::shared_ptr<const World>&, const View&, const Settings&)> unfilteredPicture;
 };
 
 Picture byReference(const std::shared_ptr<const World>& world, const View& view, const Settings& settings) {
@@ -37,19 +37,19 @@ Candidate reference() {
         for (size_t i = 0; i < rays.size(); ++i) hidden[i] = world.blocked(rays[i], distances[i]);
         return hidden;
     };
-    cpu.picture = byReference;
+    cpu.unfilteredPicture = byReference;
     return cpu;
 }
 
 Candidate onTheChip() {
     Candidate metal;
-    metal.name = "metal", metal.tight = false;
+    metal.name = "metal", metal.noRaySlipsThroughEdges = false;
     metal.nearest = [](const World& world, const std::vector<Ray>& rays) {
         std::vector<World::Hit> hits;
         for (const MetalExposure::RayHit& answer : MetalExposure::intersect(world, rays)) hits.push_back(answer.hit);
         return hits;
     };
-    metal.picture = [](const std::shared_ptr<const World>& world, const View& view, Settings settings) {
+    metal.unfilteredPicture = [](const std::shared_ptr<const World>& world, const View& view, Settings settings) {
         settings.raw = true;
         MetalExposure exposure(world, view, settings);
         while (exposure.expose(64)) {}
@@ -67,16 +67,16 @@ std::vector<Candidate> brokenEngines() {
         all.back().name = name;
         return all.back();
     };
-    add("1% too bright").picture = [](const auto& world, const View& view, const Settings& settings) {
+    add("1% too bright").unfilteredPicture = [](const auto& world, const View& view, const Settings& settings) {
         Picture picture = byReference(world, view, settings);
         for (float3& light : picture.light) light *= 1.01f;
         return picture;
     };
-    add("at most 6 surfaces").picture = [](const auto& world, const View& view, Settings settings) {
+    add("at most 6 surfaces").unfilteredPicture = [](const auto& world, const View& view, Settings settings) {
         settings.mostBounces = std::min(settings.mostBounces, 6);
         return byReference(world, view, settings);
     };
-    add("samples cut off at 4").picture = [](const auto& world, const View& view, Settings settings) {
+    add("samples cut off at 4").unfilteredPicture = [](const auto& world, const View& view, Settings settings) {
         const int samples = settings.samples;
         const uint32_t seed = settings.seed;
         settings.samples = 1;
@@ -105,7 +105,8 @@ std::vector<Candidate> brokenEngines() {
         for (World::Hit& hit : hits) if (hit.thing > 0) hit.thing = static_cast<int>(world.thingCount()) - hit.thing;
         return hits;
     };
-    add("the same noise from every seed").picture = [](const auto& world, const View& view, Settings settings) {
+    add("the same noise from every seed").unfilteredPicture = [](const auto& world, const View& view,
+                                                                 Settings settings) {
         settings.seed = 1;
         return byReference(world, view, settings);
     };
@@ -147,7 +148,7 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
             world.nearestOfAll(rays[i], all);
             found += any[i] = all.thing >= 0;
             bool right = agrees(rays[i]);
-            Dice dice(i + 1);
+            IndependentDice dice(i + 1);
             for (int k = 0; k < 24 && !right; ++k) {
                 Ray beside = rays[i];
                 beside.origin += dice.direction() * size * 3e-6f, beside.direction += dice.direction() * length * 3e-6f;
@@ -163,16 +164,17 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
             before[i] = all.thing < 0 ? 1e6f : all.away - room, past[i] = all.thing < 0 ? 1e6f : all.away + room;
         }
     });
-    const int most = engine.tight ? 0 : static_cast<int>(rays.size() / 200);
+    const int most = engine.noRaySlipsThroughEdges ? 0 : static_cast<int>(rays.size() / 200);
     CHECK_MSG(wrong <= most, where + number(wrong) + " of " + number(rays.size()) + " rays are wrong, " + number(atEdges) + " more are matters of rounding; " + first);
-    CHECK_MSG(atEdges <= static_cast<int>(rays.size() / (engine.tight ? 50 : 12)) + 1, where + number(atEdges) + " rays right only for a ray beside them");
+    CHECK_MSG(atEdges <= static_cast<int>(rays.size() / (engine.noRaySlipsThroughEdges ? 50 : 12)) + 1,
+              where + number(atEdges) + " rays right only for a ray beside them");
     CHECK_MSG(found > static_cast<int>(rays.size()) / 20, where + "only " + number(found) + " rays hit anything");
     if (!engine.blocked) return;
     const std::vector<char> early = engine.blocked(world, rays, before), late = engine.blocked(world, rays, past);
     int differ = 0;
     for (size_t i = 0; i < rays.size(); ++i) {
         if (!open[i] || (!early[i] && (late[i] != 0) == (any[i] != 0))) continue;
-        Dice dice(i + 7);
+        IndependentDice dice(i + 7);
         bool right = false;
         for (int k = 0; k < 24 && !right; ++k) {
             Ray beside = rays[i];
@@ -194,7 +196,7 @@ void testRays(const Candidate& engine, const std::string& meshes) {
         return world;
     };
     auto tricky = [](const Shape& shape, int count, uint64_t seed) {
-        Dice dice(seed);
+        IndependentDice dice(seed);
         std::vector<Ray> rays;
         for (int i = 0; i < count; ++i) {
             rays.push_back(trickyRay(shape, dice));
@@ -204,7 +206,7 @@ void testRays(const Candidate& engine, const std::string& meshes) {
     };
     test(who + "rays find what asking every triangle finds", [&] {
         Soup twice, grid;
-        Dice dice(5);
+        IndependentDice dice(5);
         for (int i = 0; i < 200; ++i) {
             const float3 a = dice.inBox(1), b = dice.inBox(1), c = dice.inBox(1);
             twice.triangle(a, b, c), twice.triangle(c, b, a);
@@ -231,7 +233,7 @@ void testRays(const Candidate& engine, const std::string& meshes) {
     test(who + "rays find the right thing among many, turned and moved", [&] {
         World world;
         const int round = world.add(ball(0.2f, 6).shape()), soup = world.add(randomSoup(60, 8, 0.2f, 0.16f).shape());
-        Dice dice(9);
+        IndependentDice dice(9);
         for (int i = 0; i < 80; ++i) {
             const Mat4 where = translation({dice.between(-1, 1), dice.between(-1, 1), dice.between(-1, 1)}) *
                                rotationAboutAxis({dice.next() - 0.5, dice.next() - 0.5, dice.next() + 0.1}, dice.next() * kTurn);
@@ -245,7 +247,7 @@ void testRays(const Candidate& engine, const std::string& meshes) {
     test(who + "no ray gets out of a closed ball", [&] {
         const auto shape = ball(1, 40).shape();
         const World world = alone(shape);
-        Dice dice(700);
+        IndependentDice dice(700);
         std::vector<Ray> rays;
         for (int i = 0; i < 1000000; ++i) {
             const float3 from = dice.inBox(0.5f);
@@ -258,7 +260,8 @@ void testRays(const Candidate& engine, const std::string& meshes) {
         const std::vector<World::Hit> hits = engine.nearest(world, rays);
         for (size_t i = 0; i < hits.size(); ++i) (i % 4 == 1 || i % 4 == 2 ? atEdges : escaped) += hits[i].thing < 0;
         CHECK_MSG(hits.size() == rays.size() && escaped == 0, number(escaped) + " of 500000 rays got out");
-        CHECK_MSG(atEdges <= (engine.tight ? 0 : 5000), number(atEdges) + " of 500000 rays aimed at edges got out");
+        CHECK_MSG(atEdges <= (engine.noRaySlipsThroughEdges ? 0 : 5000),
+                  number(atEdges) + " of 500000 rays aimed at edges got out");
     });
 }
 
@@ -271,7 +274,7 @@ Pictures severalOf(const Candidate& engine, const std::shared_ptr<const World>& 
     for (int k = 0; k < kSeeds; ++k) {
         Settings settings = fewThreads();
         settings.samples = std::max(samples / kSeeds, 1), settings.mostBounces = mostBounces, settings.seed = firstSeed + k;
-        pictures.push_back(engine.picture(world, view, settings));
+        pictures.push_back(engine.unfilteredPicture(world, view, settings));
     }
     return pictures;
 }
@@ -293,7 +296,9 @@ Known knownFrom(const Pictures& pictures, double wanted, int colour = 1) {
 void checkKnown(const Candidate& engine, const World& world, const View& view, int samples, int mostBounces, double wanted, double within, double worst, const std::string& where) {
     const Known got = knownFrom(severalOf(engine, std::make_shared<World>(world), view, samples, mostBounces), wanted);
     CHECK_MSG(got.error * 3 <= within, where + "not enough samples: standard error " + number(got.error) + " for a tolerance of " + number(within));
-    CHECK_MSG(std::fabs(got.mean - wanted) <= within + kSure * got.error, where + "got " + number(got.mean) + " +- " + number(got.error) + ", wanted " + number(wanted) + " within " + number(within));
+    CHECK_MSG(std::fabs(got.mean - wanted) <= within + kSureStandardErrors * got.error,
+              where + "got " + number(got.mean) + " +- " + number(got.error) + ", wanted " + number(wanted) +
+              " within " + number(within));
     if (worst > 0) CHECK_MSG(got.worst < worst, where + "one pixel is off by " + number(got.worst));
 }
 
@@ -360,22 +365,25 @@ void testKnownLight(const Candidate& engine) {
         Settings settings = fewThreads();
         settings.samples = 400, settings.mostBounces = 8;
         double most = 0;
-        for (const float3& light : engine.picture(std::make_shared<World>(world), viewOf({0, 0, 1}, {0.001, 0.0005, 0.9992}, 1.2, 32, 32), settings).light) most = std::max<double>(most, light.y);
+        const View fromInside = viewOf({0, 0, 1}, {0.001, 0.0005, 0.9992}, 1.2, 32, 32);
+        const Picture seen = engine.unfilteredPicture(std::make_shared<World>(world), fromInside, settings);
+        for (const float3& light : seen.light) most = std::max<double>(most, light.y);
         CHECK_MSG(most == 0, "light inside: " + number(most));
     });
 }
 
-Soup turnedOnLathe(const std::vector<float2>& outline, int around) {
+Soup turnedOnLathe(const std::vector<float2>& outlineBottomToTop, int around) {
     Soup soup;
     auto at = [&](float2 p, int j) {
         const double turn = kTurn * (j % around) / around;
         return vec3(static_cast<float>(p.x * std::cos(turn)), static_cast<float>(p.x * std::sin(turn)), p.y);
     };
-    for (size_t i = 0; i + 1 < outline.size(); ++i) {
+    for (size_t i = 0; i + 1 < outlineBottomToTop.size(); ++i) {
         for (int j = 0; j < around; ++j) {
-            const float3 a = at(outline[i], j), b = at(outline[i], j + 1), c = at(outline[i + 1], j + 1), d = at(outline[i + 1], j);
-            if (outline[i].x > 0) soup.triangle(a, b, d);
-            if (outline[i + 1].x > 0) soup.triangle(b, c, d);
+            const float3 a = at(outlineBottomToTop[i], j), b = at(outlineBottomToTop[i], j + 1);
+            const float3 c = at(outlineBottomToTop[i + 1], j + 1), d = at(outlineBottomToTop[i + 1], j);
+            if (outlineBottomToTop[i].x > 0) soup.triangle(a, b, d);
+            if (outlineBottomToTop[i + 1].x > 0) soup.triangle(b, c, d);
         }
     }
     return soup;
@@ -393,7 +401,7 @@ Look plasticOf(float3 goesOn, int kind = kPlain) {
 void testPlastic(const Candidate& engine) {
     const std::string who = engine.name + ": light through plastic: ";
     const char* colours[] = {"all goes on", "99% goes on", "90% goes on"};
-    const double kEnergy = 0.006, kShortcut = 0.045, kBack = 0.03, kThrough = 0.02;
+    const double kEnergy = 0.006, kErrorOfStoppingAfterFourTurns = 0.045, kBack = 0.03, kThrough = 0.02;
     auto comesOut = [&](const Soup& body, const View& view, int kind, int samples, double straight, const double (&wanted)[3], double energy, const std::string& where) {
         Pictures taken[2];
         const auto shape = body.shape();
@@ -412,19 +420,25 @@ void testPlastic(const Candidate& engine) {
             if (wanted[c] < 0) continue;
             const Known got = knownFrom(taken[0], 1, c);
             const double out = (got.mean - coat) / (1 - coat), error = std::hypot(got.error, none.error) / (1 - coat);
-            const double within = c == 0 ? energy : kShortcut;
+            const double within = c == 0 ? energy : kErrorOfStoppingAfterFourTurns;
             CHECK_MSG(error * 3 <= within, where + colours[c] + ": not enough samples: standard error " + number(error));
-            CHECK_MSG(std::fabs(out - wanted[c]) <= within + kSure * error, where + colours[c] + ": " + number(out) + " +- " + number(error) + " comes out again, not " + number(wanted[c]));
+            CHECK_MSG(std::fabs(out - wanted[c]) <= within + kSureStandardErrors * error,
+                      where + colours[c] + ": " + number(out) + " +- " + number(error) + " comes out again, not " +
+                      number(wanted[c]));
             if (c == 0) CHECK_MSG(got.worst < 0.05, where + "one pixel is off by " + number(got.worst));
         }
     };
     test(who + "a body in an even room keeps what it absorbs and nothing else", [&] {
-        const double ballOf2[] = {1, 0.9739, 0.7817}, ballOf10[] = {1, 0.8942, -1}, thick[] = {1, 0.7946, 0.4780}, lossless[] = {1, -1, -1};
+        const double independentBallOf2[] = {1, 0.9739, 0.7817}, independentBallOf10[] = {1, 0.8942, -1};
+        const double chandrasekharThick[] = {1, 0.7946, 0.4780}, lossless[] = {1, -1, -1};
         auto flies = [](double radius) { return 2 / square(2 * radius) * (1 - std::exp(-2 * radius) * (1 + 2 * radius)); };
         auto from = [&](double radius) { return viewOf(Vec3{0, -6, 1} * radius, {0, 0, 0}, 0.36, 32, 32); };
-        comesOut(ball(2 * kStep, 60, 0, true), from(2 * kStep), kPlain, 800, flies(2), ballOf2, kEnergy, "a ball of 2 steps: ");
-        comesOut(ball(10 * kStep, 60, 0, true), from(10 * kStep), kPlain, 800, flies(10), ballOf10, kEnergy, "a ball of 10 steps: ");
-        comesOut(ball(400 * kStep, 60, 0, true), from(400 * kStep), kPlain, 800, 0, thick, kEnergy, "a ball of 400 steps: ");
+        comesOut(ball(2 * kStep, 60, 0, true), from(2 * kStep), kPlain, 800, flies(2), independentBallOf2, kEnergy,
+                 "a ball of 2 steps: ");
+        comesOut(ball(10 * kStep, 60, 0, true), from(10 * kStep), kPlain, 800, flies(10), independentBallOf10, kEnergy,
+                 "a ball of 10 steps: ");
+        comesOut(ball(400 * kStep, 60, 0, true), from(400 * kStep), kPlain, 800, 0, chandrasekharThick, kEnergy,
+                 "a ball of 400 steps: ");
         const float wall = 6 * kStep, r = 0.02f, h = 0.03f;
         const Soup cup = turnedOnLathe({vec2(0, 0), vec2(r, 0), vec2(r, h), vec2(r - wall, h), vec2(r - wall, wall), vec2(0, wall)}, 96);
         comesOut(cup, viewOf({0.02, -0.1, 0.11}, {0, 0, 0.015}, 0.5, 32, 32), kPlain, 1600, 0, lossless, kEnergy, "a cup: ");
@@ -434,8 +448,10 @@ void testPlastic(const Candidate& engine) {
         const struct {
             float steps;
             double back[3], through[3];
-        } plates[] = {{1, {0.4462, 0.4356, 0.3524}, {0.5538, 0.5447, 0.4751}}, {4, {0.7534, 0.7093, 0.4732}, {0.2466, 0.2172, 0.0909}}, {10, {0.8829, 0.7850, 0.4777}, {0.1171, 0.0666, 0.0039}}};
-        for (const auto& plate : plates) {
+        } independentPlates[] = {{1, {0.4462, 0.4356, 0.3524}, {0.5538, 0.5447, 0.4751}},
+                                 {4, {0.7534, 0.7093, 0.4732}, {0.2466, 0.2172, 0.0909}},
+                                 {10, {0.8829, 0.7850, 0.4777}, {0.1171, 0.0666, 0.0039}}};
+        for (const auto& plate : independentPlates) {
             const float thick = plate.steps * kStep, half = 0.15f;
             Soup soup;
             const float3 low[4] = {vec3(-half, -half, -thick), vec3(half, -half, -thick), vec3(half, half, -thick), vec3(-half, half, -thick)};
@@ -468,7 +484,9 @@ void testPlastic(const Candidate& engine) {
                     const double within = below ? kThrough : kBack;
                     if (c == 0) together += got.mean;
                     CHECK_MSG(got.error * 3 <= kEnergy, "not enough samples: standard error " + number(got.error));
-                    CHECK_MSG(std::fabs(got.mean - wanted) <= within + kSure * got.error, number(plate.steps) + " steps thick, " + (below ? "through it, " : "from above, ") + colours[c] + ": got " + number(got.mean) +
+                    CHECK_MSG(std::fabs(got.mean - wanted) <= within + kSureStandardErrors * got.error,
+                              number(plate.steps) + " steps thick, " + (below ? "through it, " : "from above, ") +
+                              colours[c] + ": got " + number(got.mean) +
                               " +- " + number(got.error) + ", wanted " + number(wanted));
                 }
             }
@@ -476,6 +494,7 @@ void testPlastic(const Candidate& engine) {
         }
     });
     test(who + "a thick piece is as bright as its colour says", [&] {
+        const double kThickColourTolerance = 0.035;
         for (float colour : {0.8f, 0.5f, 0.2f}) {
             const double wanted[] = {colour, -1, -1};
             const Soup body = ball(400 * kStep, 60, 0, true);
@@ -492,7 +511,8 @@ void testPlastic(const Candidate& engine) {
             }
             const Known got = knownFrom(taken[0], 1), none = knownFrom(taken[1], 0);
             const double out = (got.mean - none.mean) / (1 - none.mean);
-            CHECK_MSG(std::fabs(out - wanted[0]) <= 0.035 + kSure * got.error, "a colour of " + number(colour) + " comes out as " + number(out));
+            CHECK_MSG(std::fabs(out - wanted[0]) <= kThickColourTolerance + kSureStandardErrors * got.error,
+                      "a colour of " + number(colour) + " comes out as " + number(out));
         }
     });
 }
@@ -512,7 +532,7 @@ void comparePictures(const Pictures& a, const Pictures& b, const View& view, con
                 off += one.mean() - two.mean(), spread += square(one.error()) + square(two.error()), bright += two.mean();
             }
             const double z = off / std::sqrt(std::max(spread, 1e-30));
-            if (std::fabs(off) > 0.01 * bright + kSure * std::sqrt(spread)) {
+            if (std::fabs(off) > 0.01 * bright + kSureStandardErrors * std::sqrt(spread)) {
                 ++far;
                 if (which.empty()) which = " (first at " + number(x) + ", " + number(y) + ": " + number(100 * off / bright) + "%)";
             }
@@ -521,7 +541,8 @@ void comparePictures(const Pictures& a, const Pictures& b, const View& view, con
     }
     const double off = difference / light, error = std::sqrt(variance) / light;
     CHECK_MSG(error < 0.001, where + "not enough samples: the whole picture is only known to " + number(100 * error) + "%");
-    CHECK_MSG(std::fabs(off) < 0.002 + kSure * error, where + "the picture is " + number(100 * off) + " +- " + number(100 * error) + "% brighter");
+    CHECK_MSG(std::fabs(off) < 0.002 + kSureStandardErrors * error,
+              where + "the picture is " + number(100 * off) + " +- " + number(100 * error) + "% brighter");
     CHECK_MSG(far == 0, where + number(far) + " of " + number(tiles) + " tiles differ by more than their noise" + which);
     CHECK_MSG(squares / tiles < 1.5 && squares / tiles > 0.6, where + "the differences are " + number(std::sqrt(squares / tiles)) + " times what the noise explains");
 }
@@ -537,9 +558,10 @@ void testAgainstReference(const Candidate& engine) {
         Settings settings = fewThreads();
         settings.samples = 16, settings.seed = 1;
         const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 96, 64);
-        const Picture one = engine.picture(world, view, settings), again = engine.picture(world, view, settings);
+        const Picture one = engine.unfilteredPicture(world, view, settings);
+        const Picture again = engine.unfilteredPicture(world, view, settings);
         settings.seed = 2;
-        const Picture other = engine.picture(world, view, settings);
+        const Picture other = engine.unfilteredPicture(world, view, settings);
         int same = 0, differ = 0;
         for (size_t i = 0; i < one.light.size(); ++i) same += simd::all(one.light[i] == other.light[i]), differ += !simd::all(one.light[i] == again.light[i]);
         CHECK_MSG(same < static_cast<int>(one.light.size()) / 50, number(same) + " pixels are the same");
@@ -645,7 +667,7 @@ void testChip() {
     });
     test("metal: whether a ray hits anything, and what it hits, go together", [&] {
         const auto world = smallStudio();
-        Dice dice(31);
+        IndependentDice dice(31);
         std::vector<Ray> rays;
         for (int i = 0; i < 200000; ++i) rays.push_back({dice.inBox(0.5f), dice.direction()});
         int differ = 0, hit = 0;
@@ -658,7 +680,8 @@ void testChip() {
         Settings settings = fewThreads();
         settings.samples = 64, settings.seed = 5;
         const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 192, 128);
-        const Picture one = onTheChip().picture(world, view, settings), two = byReference(world, view, settings);
+        const Picture one = onTheChip().unfilteredPicture(world, view, settings);
+        const Picture two = byReference(world, view, settings);
         int differ = 0;
         double difference = 0, light = 0;
         for (size_t i = 0; i < one.light.size(); ++i) {

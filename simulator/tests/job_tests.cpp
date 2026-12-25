@@ -77,7 +77,7 @@ void testMoving() {
         Settings settings = fewThreads();
         settings.samples = 1 << 20;
         Job job(settings);
-        Dice dice(62);
+        IndependentDice dice(62);
         int wrong = 0;
         for (int i = 0; i < 30; ++i) {
             Job::Print print;
@@ -102,9 +102,14 @@ void testSlowly() {
         const auto at = [](int i) { return onTheWay(0.001 * i, 2880, 1800); };
         long last = job.ask(setup, at(0));
         CHECK(wait(job, print, kRefined));
-        const std::vector<double> chance = {.075, .13, .125, .06, .095, .135, .115, .14, .13, .05, .135, .04, .115, .08, .125, .075, .07, .15, .115, .125, .125, .115, .1, .14};
-        const std::vector<double> another = {.135, .08, .095, .15, .14, .12, .04, .11, .075, .14, .045, .065, .055, .095, .115, .075, .1, .125, .055, .13, .075, .04, .07, .105};
-        for (const std::vector<double>& gaps : {std::vector<double>(14, 0.16), std::vector<double>(14, 0.06), chance, another}) {
+        const std::vector<double> unevenGapsSeconds = {
+            .075, .13, .125, .06, .095, .135, .115, .14, .13, .05, .135, .04,
+            .115, .08, .125, .075, .07, .15, .115, .125, .125, .115, .1, .14};
+        const std::vector<double> moreUnevenGapsSeconds = {
+            .135, .08, .095, .15, .14, .12, .04, .11, .075, .14, .045, .065,
+            .055, .095, .115, .075, .1, .125, .055, .13, .075, .04, .07, .105};
+        for (const std::vector<double>& gaps :
+             {std::vector<double>(14, 0.16), std::vector<double>(14, 0.06), unevenGapsSeconds, moreUnevenGapsSeconds}) {
             int before = 0, drops = 0, seen = 0, i = 0;
             double due = seconds();
             for (const double apart : gaps) {
@@ -190,7 +195,7 @@ void testOnTheWay() {
     });
 }
 
-double held() {
+double memoryFootprintGB() {
     task_vm_info_data_t info;
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     CHECK(task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS);
@@ -211,12 +216,13 @@ void testRest() {
         const double rested = seconds();
         const auto after = [&](double seconds_) {
             for (; seconds() < rested + seconds_; pause(0.01)) job.rest();
-            return held();
+            return memoryFootprintGB();
         };
-        const double full = after(3), soon = after(9), later = after(11);
-        const std::string is = number(full) + " GB, " + number(soon) + " after nine seconds and " + number(later) + " after eleven";
-        CHECK_MSG(soon > full - 0.1, "it was given back too soon: " + is);
-        CHECK_MSG(later < full - 0.9, "too much is held: " + is);
+        const double footprintOnceTidied = after(3), soon = after(9), later = after(11);
+        const std::string is = number(footprintOnceTidied) + " GB, " + number(soon) + " after nine seconds and " +
+            number(later) + " after eleven";
+        CHECK_MSG(soon > footprintOnceTidied - 0.1, "it was given back too soon: " + is);
+        CHECK_MSG(later < footprintOnceTidied - 0.9, "too much is held: " + is);
         const double before = seconds();
         const long moment = job.ask(setup, view);
         CHECK_MSG(seconds() - before < 0.1, "a call took " + number((seconds() - before) * 1000) + " ms");
@@ -273,9 +279,9 @@ void testTrouble() {
     test("job: shapes that the chip did not take in are given to it again", [&] {
         Job job(settings);
         Job::Print print;
-        const auto fresh = smallStudio();
+        const auto studioTheChipHasNotSeen = smallStudio();
         setenv("SO101_FAIL_METAL", "0+", 1);
-        const long moment = job.ask([&] { return fresh; }, standard());
+        const long moment = job.ask([&] { return studioTheChipHasNotSeen; }, standard());
         breakDown(job);
         unsetenv("SO101_FAIL_METAL");
         CHECK(wait(job, print, kRefined));
@@ -354,10 +360,10 @@ void testTrouble() {
 
 void testUnwanted() {
     test("job: one that was stopped is not handed out afterwards", [] {
-        const auto empty = std::make_shared<World>();
-        evenRoom(*empty, 0.5f);
-        empty->finish();
-        const auto setup = [&] { return empty; };
+        const auto quickToTraceRoom = std::make_shared<World>();
+        evenRoom(*quickToTraceRoom, 0.5f);
+        quickToTraceRoom->finish();
+        const auto setup = [&] { return quickToTraceRoom; };
         Settings settings = fewThreads();
         settings.samples = 1 << 20;
         std::vector<double> due;
@@ -370,7 +376,7 @@ void testUnwanted() {
             due.push_back(seconds() - asked);
         }
         std::sort(due.begin(), due.end());
-        Dice dice(61);
+        IndependentDice dice(61);
         int late = 0, seen = 0, met = 0;
         for (int i = 0; i < 80; ++i) {
             Job job(settings);
