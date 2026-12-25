@@ -22,6 +22,7 @@
 #include "jointmap.h"
 #include "kinematics.h"
 #include "math3d.h"
+#include "normalstore.h"
 #include "png.h"
 #include "pretend_arm.h"
 #include "process.h"
@@ -46,6 +47,7 @@ struct Options {
     std::string urdf = DEFAULT_URDF;
     std::string jointMap = DEFAULT_JOINT_MAP;
     std::string font = DEFAULT_FONT;
+    std::string normals = DEFAULT_NORMALS;
     std::string streamerDir = DEFAULT_STREAMER_DIR;
     bool live = false;
     std::string play;
@@ -324,6 +326,7 @@ int main(int argc, char** argv) {
             fallBack(options.urdf, "model/so101_new_calib.urdf");
             fallBack(options.jointMap, "joint_map.txt");
             fallBack(options.font, "assets/font.pgm");
+            fallBack(options.normals, "normals.bin");
         }
         const std::string python = DEFAULT_PYTHON_DIR, paths = std::getenv("PATH") ? std::getenv("PATH") : "";
         if (!python.empty() && (":" + paths + ":").find(":" + python + ":") == std::string::npos) {
@@ -455,15 +458,15 @@ int main(int argc, char** argv) {
     std::map<std::string, Mesh> meshFiles;
     size_t triangles = 0, parts = 0;
     for (const Link& link : robot.links) {
+        for (const Visual& visual : link.visuals) meshFiles[visual.meshPath];
+    }
+    int computed = 0;
+    if (!loadParts(meshFiles, NormalStore(options.normals), computed, error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    for (const Link& link : robot.links) {
         for (const Visual& visual : link.visuals) {
-            if (!meshFiles.count(visual.meshPath)) {
-                Mesh& mesh = meshFiles[visual.meshPath];
-                if (!loadStl(visual.meshPath, mesh, error)) {
-                    std::fprintf(stderr, "%s\n", error.c_str());
-                    return 1;
-                }
-                smoothNormals(mesh, 35);
-            }
             triangles += meshFiles[visual.meshPath].triangleCount();
             ++parts;
         }
@@ -522,6 +525,7 @@ int main(int argc, char** argv) {
 
     std::printf("Loaded %s: %zu links, %zu joints, %zu parts from %zu mesh files, %zu triangles.\n",
                 robot.name.c_str(), robot.links.size(), robot.joints.size(), parts, meshFiles.size(), triangles);
+    if (computed) std::printf("%s has no normals that fit %d of the mesh files, so they were worked out now.\n", options.normals.c_str(), computed);
 
     if (!options.checkTable.empty() || !options.checkSelf.empty()) {
         const bool table = !options.checkTable.empty();

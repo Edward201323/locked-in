@@ -23,6 +23,25 @@ get_filename_component(STREAMER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../streamer" AB
 find_program(SO101_PYTHON python3)
 get_filename_component(PYTHON_DIR "${SO101_PYTHON}" DIRECTORY)
 
+# The parts' smooth normals are worked out here, so that the simulator need not do it when it starts (src/normalstore.h).
+# They carry the version of the code that made them.
+set(NORMALS_SOURCES src/normals.cpp src/stl.cpp)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${NORMALS_SOURCES})
+set(NORMALS_CODE "")
+foreach(source IN LISTS NORMALS_SOURCES)
+  file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${source}" code)
+  string(APPEND NORMALS_CODE "${code}")
+endforeach()
+set_source_files_properties(src/normalstore.cpp PROPERTIES COMPILE_DEFINITIONS "NORMALS_CODE=\"${NORMALS_CODE}\"")
+file(GLOB PART_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/model/assets/*.stl")
+set(NORMALS_FILE "${CMAKE_CURRENT_BINARY_DIR}/normals.bin")
+add_executable(make_normals tools/make_normals.cpp src/normalstore.cpp ${NORMALS_SOURCES})
+target_include_directories(make_normals PRIVATE src)
+target_compile_options(make_normals PRIVATE -Wall -Wextra)
+add_custom_command(OUTPUT "${NORMALS_FILE}" COMMAND make_normals "${NORMALS_FILE}" ${PART_FILES}
+  DEPENDS make_normals ${PART_FILES} VERBATIM)
+add_custom_target(part_normals DEPENDS "${NORMALS_FILE}")
+
 # Each folder in src/styles is one graphics style, and all of its .cpp files are built. To build only some of them:
 #   cmake -S simulator -B some/folder -DSO101_STYLES="isaac"
 set(SO101_STYLES "isaac;studio" CACHE STRING "The graphics styles to build")
@@ -38,6 +57,7 @@ add_executable(simulator
   src/jointmap.cpp
   src/kinematics.cpp
   src/normals.cpp
+  src/normalstore.cpp
   src/png.cpp
   src/pretend_arm.cpp
   src/process.cpp
@@ -57,12 +77,14 @@ set_source_files_properties(src/video.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_link_libraries(simulator PRIVATE glfw tinyxml2::tinyxml2 OpenGL::GL
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
 target_compile_options(simulator PRIVATE -Wall -Wextra)
+add_dependencies(simulator part_normals)
 target_compile_definitions(simulator PRIVATE
   GL_SILENCE_DEPRECATION
   GLFW_INCLUDE_NONE
   DEFAULT_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   DEFAULT_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   DEFAULT_FONT="${CMAKE_CURRENT_SOURCE_DIR}/assets/font.pgm"
+  DEFAULT_NORMALS="${NORMALS_FILE}"
   DEFAULT_STREAMER_DIR="${STREAMER_DIR}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
 )
@@ -79,6 +101,7 @@ add_executable(simulator_tests
   src/jointmap.cpp
   src/kinematics.cpp
   src/normals.cpp
+  src/normalstore.cpp
   src/png.cpp
   src/pretend_arm.cpp
   src/process.cpp
@@ -91,7 +114,9 @@ add_executable(simulator_tests
 target_include_directories(simulator_tests PRIVATE src)
 target_link_libraries(simulator_tests PRIVATE tinyxml2::tinyxml2)
 target_compile_options(simulator_tests PRIVATE -Wall -Wextra)
+add_dependencies(simulator_tests part_normals)
 target_compile_definitions(simulator_tests PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_NORMALS="${NORMALS_FILE}"
 )
