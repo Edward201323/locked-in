@@ -543,8 +543,7 @@ void testPlastic(const Candidate& engine) {
 
 // Two engines take the same picture from different seeds. In every tile of 8 x 8 pixels the difference is held against the noise of both, and
 // over the whole picture as well, where a small error everywhere shows.
-void compareEngines(const Candidate& engine, const Candidate& other, const std::shared_ptr<const World>& world, const View& view, int samples, const std::string& where) {
-    const Pictures a = severalOf(engine, world, view, samples, 24, 1), b = severalOf(other, world, view, samples, 24, 1001);
+void comparePictures(const Pictures& a, const Pictures& b, const View& view, const std::string& where) {
     double difference = 0, variance = 0, light = 0, squares = 0;
     int tiles = 0, far = 0;
     std::string which;
@@ -574,6 +573,10 @@ void compareEngines(const Candidate& engine, const Candidate& other, const std::
     CHECK_MSG(squares / tiles < 1.5 && squares / tiles > 0.6, where + "the differences are " + number(std::sqrt(squares / tiles)) + " times what the noise explains");
 }
 
+void compareEngines(const Candidate& engine, const Candidate& other, const std::shared_ptr<const World>& world, const View& view, int samples, const std::string& where) {
+    comparePictures(severalOf(engine, world, view, samples, 24, 1), severalOf(other, world, view, samples, 24, 1001), view, where);
+}
+
 void testAgainstReference(const Candidate& engine) {
     const std::string who = engine.name + ": ";
     test(who + "another seed gives other noise", [&] {
@@ -591,6 +594,31 @@ void testAgainstReference(const Candidate& engine) {
     });
     test(who + "the same picture as the reference, but for the noise", [&] {
         compareEngines(engine, reference(), smallStudio(), viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 96, 64), 2048, "balls of plastic and metal, a cup, a softbox: ");
+    });
+    test(who + "several lamps together give as much light as each of them alone", [&] {
+        // Not every surface asks every lamp. Whichever it picks, and however often: the light has to come out the same. There is one lamp for each
+        // case that is hard to pick right: large and near, small and bright, faint, and one behind the things, which few surfaces see.
+        const Softbox lamps[] = {softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2), softboxAt({-0.5, -0.6, 0.5}, 0.03, 0.03, {900, 800, 700}, 0, 0.3),
+                                 softboxAt({0, -1.2, 0.3}, 0.3, 0.2, {1, 1, 2}, 0.35, 0.5), softboxAt({0.1, 0.7, 0.35}, 0.1, 0.05, {150, 100, 60}, 0, 0.3)};
+        auto lit = [&](int which) {  // -1: by all
+            auto world = std::make_shared<World>(*smallStudio());
+            world->room.boxCount = 0, world->room.domeLevel = 0;
+            for (int i = 0; i < 4; ++i) if (which < 0 || which == i) world->room.boxes[world->room.boxCount++] = lamps[i];
+            Look white = plasticOf(vec3(0.99f), kPrinted);
+            white.step = 0.005f;
+            world->place(world->add(ball(0.06f, 24).shape()), translation({0.05, -0.2, 0.06}), white);
+            world->finish();
+            return world;
+        };
+        const View view = viewOf({0.1, -0.9, 0.45}, {0, -0.05, 0.08}, 0.6, 96, 64);
+        const Pictures together = severalOf(engine, lit(-1), view, 3072, 24, 1);
+        Pictures sum;
+        for (int i = 0; i < 4; ++i) {
+            const Pictures alone = severalOf(engine, lit(i), view, 3072, 24, 2001 + 100 * i);
+            if (!i) sum = alone;
+            else for (size_t k = 0; k < sum.size(); ++k) for (size_t p = 0; p < sum[k].light.size(); ++p) sum[k].light[p] += alone[k].light[p];
+        }
+        comparePictures(together, sum, view, "four lamps: ");
     });
 }
 
