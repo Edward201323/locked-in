@@ -25,7 +25,7 @@ What runs, in order:
     drive the arm         streamer/test_drive_arm.py: seventeen cases on simulated servos
     demonstration         streamer/test_demo.py: the recording that comes with the project
     menu                  simulator/test_menu.py: every feature of the menu, in the real simulator
-    compare button        simulator/test_compare.py: what a hurried hand can do to it while it traces
+    traced view           simulator/test_traced.py: that it shows what the window should show, whatever one does while it traces
 """
 
 import pathlib
@@ -54,10 +54,10 @@ def main() -> int:
         ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
         ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
         ("menu", [[PYTHON, str(SIM / "test_menu.py")]]),
-        ("compare button", [[PYTHON, str(SIM / "test_compare.py")]]),
+        ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
     ]
     if "--no-menu" in sys.argv:
-        suites = [suite for suite in suites if suite[0] not in ("menu", "compare button")]
+        suites = [suite for suite in suites if suite[0] not in ("menu", "traced view")]
 
     failed = []
     began = time.perf_counter()

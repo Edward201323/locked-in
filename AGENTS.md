@@ -69,7 +69,7 @@ No arm:
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, in the real program |
-| `simulator/test_compare.py [words]` | out of date: the Compare view it tests is gone |
+| `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
 | `streamer/test_*.py` | the script each is named after, on pretend servos |
 
 ## Too big to read whole: search in them
