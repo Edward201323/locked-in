@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "kernel.h"
+#include "film_curve.h"
 
 namespace pathtracer {
 

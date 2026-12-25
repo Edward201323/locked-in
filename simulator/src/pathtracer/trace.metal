@@ -61,8 +61,8 @@ struct Tracer {
     void fill(uint thing, float away, uint triangle, float2 where, thread Found& found) const {
         device const Mesh& mesh = meshes[thing];
         device const uint* at = mesh.indices + triangle * 3;
-        found.away = away, found.thing = int(thing);
-        foundOn(mesh.corners[at[0]], mesh.corners[at[1]], mesh.corners[at[2]], where.x, where.y, placements[thing], found);
+        found.distance = away, found.thing = int(thing);
+        describeTrianglePoint(mesh.corners[at[0]], mesh.corners[at[1]], mesh.corners[at[2]], where.x, where.y, placements[thing], found);
     }
 
     bool blocked(Ray ray, float distance) const {
@@ -74,7 +74,7 @@ struct Tracer {
     }
 };
 
-FIXED uint kTile = 16;
+constant uint kTile = 16;
 
 }
 
@@ -96,22 +96,21 @@ inline Exposed samplesOf(uint2 at, uint first, uint samples, constant Shot& shot
     for (uint i = 0; i < samples;) {
         if (ended) {
             const uint sample = first + i;
-            Random random = shot.order >= 0 ? evenlyFor(at.x, at.y, sample, shot.seed, uint(shot.order)) : randomFor(at.x, at.y, sample, shot.seed);
+            Random random = shot.order >= 0 ? blueNoiseRandomFor(at.x, at.y, sample, shot.seed, uint(shot.order)) : randomFor(at.x, at.y, sample, shot.seed);
             const Ray ray = cameraRay(view, at.x, at.y, random);
-            path = setOut(ray, random);
+            path = startPath(ray, random);
         }
-        ended = !oneFurther(tracer, room, gloss, shot.mostBounces, path);
+        ended = !continuePathToNextSurface(tracer, room, gloss, shot.mostBounces, path);
         if (!ended) continue;
         ++i;
-        const Seen seen = path.seen;
-        const float brightness = luminance(seen.light), matte = luminance(seen.matteLight);
+                const float brightness = luminance(path.light), matte = luminance(path.lightViaFirstMatte);
         // No branch here: with one around the sums, and counting the bad ones atomically in it, now and then a whole group of 32 threads
         // ended with nothing in a sum, on an M5 Pro with macOS 26.5.
         const bool good = isfinite(brightness);
-        all.sum.light += select(float4(0.0f), float4(seen.light, brightness * brightness), good);
-        all.sum.matte += select(float4(0.0f), float4(seen.matteLight, matte * matte), good);
-        all.sum.ground += select(float4(0.0f), float4(seen.matte, square(brightness - matte)), good);
-        all.sum.shape += select(float4(0.0f), float4(seen.normal, 1.0f / seen.away), good);
+        all.sum.light += select(float4(0.0f), float4(path.light, brightness * brightness), good);
+        all.sum.matte += select(float4(0.0f), float4(path.lightViaFirstMatte, matte * matte), good);
+        all.sum.ground += select(float4(0.0f), float4(path.firstSurface.matte, square(brightness - matte)), good);
+        all.sum.shape += select(float4(0.0f), float4(path.firstSurface.normal, 1.0f / path.firstSurface.distance), good);
         all.bad += good ? 0u : 1u;
     }
     return all;
@@ -138,7 +137,7 @@ kernel void expose(uint2 inTile [[thread_position_in_threadgroup]], uint2 group 
 
 // Blocks of work on a list: so many samples of one pixel, see askForMore(). Several threads can be at the same pixel at once, so each
 // block's sums are first kept apart, and then added one after the other. In whatever order they were done, the picture is the same.
-FIXED uint kBlock = 8, kPixelBits = 24;
+constant uint kBlock = 8, kPixelBits = 24;
 
 inline uint pixelOf(uint listed) { return listed & ((1u << kPixelBits) - 1u); }
 
@@ -179,7 +178,7 @@ kernel void judge(uint2 inTile [[thread_position_in_threadgroup]], uint2 group [
         const float count = counts[at.y * shot.width + at.x];
         const float4 sum = pixels[at.y * shot.width + at.x].light / count;
         const float mean = luminance(sum.xyz), variance = count < 2.0f ? kFar : max(sum.w - mean * mean, 0.0f) / (count - 1.0f);
-        error = variance * square(filmSlope(mean)), inside = 1.0f;
+        error = variance * square(filmSlopeOutOf255(mean)), inside = 1.0f;
     }
     error = simd_sum(error), inside = simd_sum(inside);
     sums[index * 2] = error, sums[index * 2 + 1] = inside;
@@ -203,7 +202,7 @@ kernel void judge(uint2 inTile [[thread_position_in_threadgroup]], uint2 group [
 // Two pixels that differ by less than this part of their brightness may always share, whatever their noise. A step of the finished picture's
 // 255 is about as much. The noise is reckoned as if neighbours had nothing to do with each other, but after a round or two they have been
 // averaged with the same others; it comes out too low, and patches of noise would be kept as if they were clouds in the plastic.
-FIXED float kAlike = 0.01f;
+constant float kAlike = 0.01f;
 
 inline float2 square(float2 v) { return v * v; }
 
@@ -272,7 +271,7 @@ kernel void smooth(uint2 at [[thread_position_in_grid]], constant Filter& filter
         for (int x = -2; x <= 2; ++x) {
             int2 there = here + int2(x, y) * filter.step;
             if (filter.scattered) {
-                const float2 off = vec2(noise2(float2(at) + float(5 * y + x) * 7.31f), noise2(float2(at) + float(5 * y + x) * 3.77f + 91.0f));
+                const float2 off = vec2(randomFromPoint(float2(at) + float(5 * y + x) * 7.31f), randomFromPoint(float2(at) + float(5 * y + x) * 3.77f + 91.0f));
                 there += int2(floor((off - 0.5f) * float(filter.step) + 0.5f));
             }
             if ((x == 0 && y == 0) || any(there < 0) || any(there >= size)) continue;
@@ -312,11 +311,11 @@ kernel void joinLight(uint2 at [[thread_position_in_grid]], constant Shot& shot 
 // This is done for areas of 32 x 32 pixels, about a third of a degree of a viewer's sight. An area that has too much noise left gets
 // as many samples as should be enough, and of those each pixel its share by how far its own samples are apart. They are put on a list
 // in blocks of a few each, so that the chip's threads all have about the same to do.
-FIXED uint kArea = 32, kPart = 8;
-FIXED float kUnknown = 1e9f;
-FIXED float kUnseen = 2.0f;  // the true square of the error over the seen one: what the filter gets wrong in both pictures alike does not show in their difference
-FIXED float kBlotches = 2.0f;  // so many times more they count, squared: on an even face in shade one sees them where the same noise in single pixels is grain
-FIXED float kLone = 6.0f;  // so many times more noise than allowed between areas may be left in one pixel
+constant uint kArea = 32, kPart = 8;
+constant float kUnknown = 1e9f;
+constant float kUnseen = 2.0f;  // the true square of the error over the seen one: what the filter gets wrong in both pictures alike does not show in their difference
+constant float kBlotches = 2.0f;  // so many times more they count, squared: on an even face in shade one sees them where the same noise in single pixels is grain
+constant float kLone = 6.0f;  // so many times more noise than allowed between areas may be left in one pixel
 
 struct Asking {
     uint width, height;
@@ -382,7 +381,7 @@ kernel void measureSpread(uint2 at [[thread_position_in_grid]], constant Asking&
     const float3 ground = groundOf(pixels[index], counts[index]);
     const float4 ofMatte = matte.read(at), ofRest = rest.read(at);
     const float bright = luminance(ofMatte.xyz * ground + ofRest.xyz);
-    spread.write(float4(sqrt((square(ofMatte.w * luminance(ground)) + square(ofRest.w)) * counts[index]) * filmSlope(bright)), at);
+    spread.write(float4(sqrt((square(ofMatte.w * luminance(ground)) + square(ofRest.w)) * counts[index]) * filmSlopeOutOf255(bright)), at);
 }
 
 kernel void shareOut(uint2 at [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device Area* areas [[buffer(3)]],
@@ -491,7 +490,7 @@ kernel void develop(uint2 at [[thread_position_in_grid]], constant Glow& near [[
     const float2 middle = float2(at) + 0.5f;
     const uint width = light.get_width(), height = light.get_height();
     const float3 glow = 0.5f * (glowAt(nearGlow, near, middle) + glowAt(farGlow, far, middle));
-    const uchar3 done = uchar3(clamp(developed(light.read(at).xyz, glow, at.x, at.y, int(width), int(height)) + 0.5f, 0.0f, 255.0f));
+    const uchar3 done = uchar3(clamp(developPixel(light.read(at).xyz, glow, at.x, at.y, int(width), int(height)) + 0.5f, 0.0f, 255.0f));
     device uchar* to = print + (at.y * width + at.x) * 3;
     to[0] = done.x, to[1] = done.y, to[2] = done.z;
 }

@@ -4,7 +4,7 @@
 #include <utility>
 #include <vector>
 
-#include "kernel.h"
+#include "scene_types.h"
 
 namespace pathtracer {
 

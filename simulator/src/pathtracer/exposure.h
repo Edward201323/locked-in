@@ -5,7 +5,9 @@
 #include <memory>
 #include <vector>
 
+#include "camera_ray.h"
 #include "engine.h"
+#include "path.h"
 
 namespace pathtracer {
 

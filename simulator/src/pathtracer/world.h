@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "../math3d.h"
-#include "kernel.h"
+#include "scene_types.h"
 #include "tree.h"
 
 namespace pathtracer {

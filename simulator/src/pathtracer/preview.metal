@@ -61,15 +61,15 @@ kernel void quickLook(uint2 at [[thread_position_in_grid]], constant Quick& quic
     float3 ground = float3(1.0f);
     float away = kFar;
     if (tracer.nearest(ray, found, placement)) {
-        away = found.away;
+        away = found.distance;
         // The shape's own normal: the fine pattern of the material would only keep the filter from finding out who is alike.
         spot.normal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
         ground = surfaceOf(found, *placement, room, -ray.direction, true).matte;
         spot.whose = min(2u + uint(found.thing), kThings) | (all(ground < 0.002f) ? kMetal : 0u);
     } else if (room.hasPaper) {
-        away = paperAlong(room, ray);
+        away = distanceToPaper(room, ray);
         if (away < kFar) {
-            const Surface paper = paperAt(room, ray.origin + ray.direction * away);
+            const Surface paper = paperSurfaceAt(room, ray.origin + ray.direction * away);
             spot.normal = paper.normal, spot.whose = 1u, ground = paper.matte;
         }
     }
@@ -94,14 +94,13 @@ kernel void quickExpose(uint2 inPiece [[thread_position_in_grid]], constant Quic
     Path path;
     bool ended = true;
     for (uint i = 0; i < quick.samples;) {  // see samplesOf() in trace.metal
-        if (ended) path = setOut(ray, evenlyFor(at.x, at.y, quick.firstSample + i, quick.seed, 6u));
-        ended = !oneFurther(tracer, room, gloss, quick.mostBounces, path);
+        if (ended) path = startPath(ray, blueNoiseRandomFor(at.x, at.y, quick.firstSample + i, quick.seed, 6u));
+        ended = !continuePathToNextSurface(tracer, room, gloss, quick.mostBounces, path);
         if (!ended) continue;
         ++i;
-        const Seen seen = path.seen;
-        const float ofAll = luminance(seen.light), own = luminance(seen.matteLight);
+                const float ofAll = luminance(path.light), own = luminance(path.lightViaFirstMatte);
         const bool good = isfinite(ofAll);
-        light += select(float3(0.0f), seen.light, good), matteLight += select(float3(0.0f), seen.matteLight, good), matte = seen.matte;
+        light += select(float3(0.0f), path.light, good), matteLight += select(float3(0.0f), path.lightViaFirstMatte, good), matte = path.firstSurface.matte;
         ofMatte += select(0.0f, own * own, good), ofRest += select(0.0f, square(ofAll - own), good);
     }
     const float count = float(quick.samples), others = max(count - 1.0f, 1.0f);
@@ -242,7 +241,7 @@ kernel void quickSmooth(uint2 at [[thread_position_in_grid]], constant Quick& qu
         for (int i = 0; i < 8; ++i) {
             int2 there = int2(at) + kAround[i] * step;
             if (step > 1) {  // each somewhere about its place, another for every pixel, or their grid would show in the picture
-                const float2 off = vec2(noise2(float2(at) + float(i) * 7.31f), noise2(float2(at) + float(i) * 3.77f + 91.0f));
+                const float2 off = vec2(randomFromPoint(float2(at) + float(i) * 7.31f), randomFromPoint(float2(at) + float(i) * 3.77f + 91.0f));
                 there += int2(floor((off - 0.5f) * float(step) + 0.5f));
             }
             if (any(there < 0) || any(there >= int2(quick.width, quick.height))) continue;
@@ -337,6 +336,6 @@ kernel void quickDevelop(uint2 at [[thread_position_in_grid]], constant Quick& q
     const float3 light = ofMatte / weights * ground.read(at).xyz + ofRest / weights;
     const float2 middle = 0.5f * (float2(at) + 0.5f);
     const float3 glow = 0.5f * (glowAt(nearGlow, near, middle) + glowAt(farGlow, far, middle));
-    const uchar3 done = uchar3(clamp(developed(light, glow, at.x, at.y, 2 * size.x, 2 * size.y) + 0.5f, 0.0f, 255.0f));
+    const uchar3 done = uchar3(clamp(developPixel(light, glow, at.x, at.y, 2 * size.x, 2 * size.y) + 0.5f, 0.0f, 255.0f));
     print[at.y * 2u * quick.width + at.x] = uchar4(done.zyx, 255);
 }

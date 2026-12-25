@@ -7,6 +7,7 @@
 #include "../styles/studio/materials.h"
 #include "hardware.h"
 #include "parallel.h"
+#include "plastic.h"
 
 namespace pathtracer {
 

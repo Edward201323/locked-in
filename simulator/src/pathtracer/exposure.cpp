@@ -45,17 +45,17 @@ void Exposure::exposePixel(int x, int y, int samples) {
     const float2* gloss = glossTable().data();
     Pixel& pixel = pixelAt(x, y);
     for (int i = 0; i < samples; ++i) {
-        Random random = settings_.evenly ? evenlyFor(column, row, pixel.samples, settings_.seed, log2Block)
+        Random random = settings_.evenly ? blueNoiseRandomFor(column, row, pixel.samples, settings_.seed, log2Block)
                                          : randomFor(column, row, pixel.samples, settings_.seed);
         const Ray ray = cameraRay(view_, column, row, random);
-        const Seen seen = tracePath(*world_, world_->room, gloss, ray, random, settings_.mostBounces);
-        const float brightness = luminance(seen.light);
+        const float3 light = tracePath(*world_, world_->room, gloss, ray, random, settings_.mostBounces).light;
+        const float brightness = luminance(light);
         ++pixel.samples;
         if (!isfinite(brightness)) {
             ++lost_;
             continue;
         }
-        pixel.lightSum += seen.light;
+        pixel.lightSum += light;
         pixel.brightnessSquaredSum += brightness * brightness;
     }
 }
@@ -70,7 +70,7 @@ float Exposure::estimateNoise(const Tile& tile) const {
             const double mean = luminance(pixel.lightSum) / count;
             const double sampleVariance = std::max(pixel.brightnessSquaredSum / count - mean * mean, 0.0);
             const double varianceOfMean = sampleVariance / (count - 1);
-            const double slope = filmSlope(static_cast<float>(mean));
+            const double slope = filmSlopeOutOf255(static_cast<float>(mean));
             varianceSum += varianceOfMean * slope * slope;
         }
     }

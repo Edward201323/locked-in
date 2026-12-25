@@ -71,7 +71,7 @@ std::vector<unsigned char> develop(const Picture& picture, int threads) {
             const float3 glow =
                 0.5f * (nearGlow.interpolatedAt(x + 0.5f, y + 0.5f) + farGlow.interpolatedAt(x + 0.5f, y + 0.5f));
             const float3 color =
-                developed(picture.light[pixel], glow, static_cast<uint>(x), static_cast<uint>(y), width, height);
+                developPixel(picture.light[pixel], glow, static_cast<uint>(x), static_cast<uint>(y), width, height);
             for (int channel = 0; channel < 3; ++channel) {
                 rgb[pixel * 3 + channel] = static_cast<unsigned char>(clamp(color[channel] + 0.5f, 0, 255));
             }

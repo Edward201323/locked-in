@@ -6,6 +6,8 @@
 #include <tuple>
 #include <unordered_map>
 
+#include "reflection.h"
+
 namespace pathtracer {
 
 namespace {
@@ -304,9 +306,9 @@ void World::describeHit(int thing, const Shape::Hit& hit, Found& found) const {
     const Shape& shape = shapeAt(thing);
     const std::vector<Corner>& corners = shape.corners();
     const uint32_t* corner = &shape.indices()[hit.triangle * 3];
-    found.away = hit.away;
+    found.distance = hit.away;
     found.thing = thing;
-    foundOn(corners[corner[0]], corners[corner[1]], corners[corner[2]], hit.u, hit.v, placements_[thing], found);
+    describeTrianglePoint(corners[corner[0]], corners[corner[1]], corners[corner[2]], hit.u, hit.v, placements_[thing], found);
 }
 
 namespace {
@@ -316,7 +318,7 @@ float glossRoughnessOfRow(int row) { return static_cast<float>(row) / (kGlossRou
 float2 averageReflectionOverFacets(float cosine, float roughness) {
     const int kFacets = 1024;
     const float kGoldenRatioFraction = 0.6180339887498949f;
-    const float alpha = alphaOf(roughness);
+    const float alpha = ggxAlpha(roughness);
     const float nv = max(cosine, 1e-4f);
     const float3 eye = vec3(sqrt(1 - nv * nv), 0, nv);
     double fresnelScale = 0;
@@ -324,11 +326,11 @@ float2 averageReflectionOverFacets(float cosine, float roughness) {
     for (int i = 0; i < kFacets; ++i) {
         const float u = (i + 0.5f) / kFacets;
         const float v = i * kGoldenRatioFraction;
-        const float3 halfway = visibleFacet(eye, alpha, u, v - std::floor(v));
+        const float3 halfway = randomVisibleFacetNormal(eye, alpha, vec2(u, v - std::floor(v)));
         const float vh = max(dot(eye, halfway), 0.0f);
         const float nl = 2 * vh * halfway.z - nv;
         if (nl <= 0) continue;
-        const float weight = smithBoth(nl, nv, alpha * alpha) * 4 * nl * nv / smithOne(nv, alpha * alpha);
+        const float weight = smithMaskingShadowingOver4NlNv(nl, nv, alpha * alpha) * 4 * nl * nv / smithMasking(nv, alpha * alpha);
         const float schlick = std::pow(1 - vh, 5.0f);
         fresnelScale += weight * (1 - schlick);
         fresnelBias += weight * schlick;
