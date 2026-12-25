@@ -68,8 +68,8 @@ float unblockedFromSoftboxPoint(int i, vec3 from, vec3 across, vec3 along, float
     float turn = kGoldenAngle * float(i);
     vec3 one = kSoftboxPointSpread * openness * (across * cos(turn) + along * sin(turn));
     vec3 other = kSoftboxPointSpread * openness * (along * cos(turn) - across * sin(turn));
-    return 0.25 * (unblockedInShadowMap(i, from + one) + unblockedInShadowMap(i, from - one) + unblockedInShadowMap(i, from + other) +
-                   unblockedInShadowMap(i, from - other));
+    return 0.25 * (unblockedInShadowMap(i, from + one) + unblockedInShadowMap(i, from - one) +
+                   unblockedInShadowMap(i, from + other) + unblockedInShadowMap(i, from - other));
 }
 
 vec4 lightAndUnblockedHighlight(vec3 position, vec3 normal, float openness, vec3 toEye, int quarter) {
@@ -110,7 +110,8 @@ vec4 reflectionColorAndHeight(vec4 light, vec3 position, vec3 normal, vec3 toEye
     vec3 own = colorAndMetallic.rgb;
     float metallic = colorAndMetallic.a;
     vec3 color = own * (1.0 - metallic) * light.rgb / PI;
-    color += mix(vec3(0.05), own, metallic) * environmentReflection(reflect(-toEye, normal), kTypicalRoughness) * light.a;
+    vec3 reflected = environmentReflection(reflect(-toEye, normal), kTypicalRoughness);
+    color += mix(vec3(0.05), own, metallic) * reflected * light.a;
     return vec4(color, max(position.z - uTableTop, 0.0) + 0.001);
 }
 
@@ -135,7 +136,6 @@ void main() {
 )";
 
 const char* const kReflectionBoxes = R"(
-const int kMostReflectionBoxes = 32;
 uniform int uReflectionBoxCount;
 uniform int uOwnReflectionBox;
 uniform mat4 uWorldToReflectionBox[kMostReflectionBoxes];
@@ -191,7 +191,7 @@ vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 
         if (i == uOwnReflectionBox) continue;
         mat4 toBox = uWorldToReflectionBox[i];
         vec3 halfSize = uReflectionBoxHalfSizeAndIsTable[i].xyz;
-        bool isTable = uReflectionBoxHalfSizeAndIsTable[i].w > 0.5;
+        bool boxIsTable = uReflectionBoxHalfSizeAndIsTable[i].w > 0.5;
         vec3 start = (toBox * vec4(from, 1.0)).xyz;
         vec3 ray = mat3(toBox) * direction;
 
@@ -207,7 +207,7 @@ vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 
         vec3 normalInBox = roundedBoxNormal(start + ray * along, halfSize);
         vec3 normal = normalInBox * mat3(toBox);
         covered *= smoothstep(-coneWidth, coneWidth, ground - along + 0.001);
-        if (isTable) covered *= from.z < uTableTop ? 1.0 - smoothstep(0.3, 0.7, abs(normal.z)) : 0.0;
+        if (boxIsTable) covered *= from.z < uTableTop ? 1.0 - smoothstep(0.3, 0.7, abs(normal.z)) : 0.0;
 
         vec3 light = groundLight(uReflectionBoxGroundFromTableCentre[i]);
         light *= 0.16 + 0.84 * max(dot(normal, towardMainLight), 0.0) / towardMainLight.z;

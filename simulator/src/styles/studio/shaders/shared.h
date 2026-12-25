@@ -83,10 +83,6 @@ void main() {}
 )";
 
 const char* const kLights = R"(
-const int kSoftboxPoints = 48;
-const int kFirstPointBelow = 144;
-const int kLightPoints = 176;
-
 layout(std140) uniform Lights {
     mat4 uToTile[kLightPoints];
     vec4 uLightPosition[kLightPoints];
@@ -94,7 +90,7 @@ layout(std140) uniform Lights {
 };
 )";
 
-const char* const kBelow = R"(
+const char* const kLightFromBelow = R"(
 uniform sampler2D uTableLight;
 uniform sampler2D uPaperLight;
 
@@ -112,9 +108,9 @@ vec3 lightFromBelow(vec3 from, vec3 direction, float coneWidthPerMetre) {
 }
 )";
 
-const char* const kContact = R"(
+const char* const kObjectsOnPaper = R"(
 uniform bool uAnyObjectsOnPaper;
-uniform sampler2D uContactLight;
+uniform sampler2D uUnblockedOnPatch;
 uniform vec2 uPatchFromTableCentre;
 uniform vec2 uPatchHalf;
 
@@ -122,7 +118,7 @@ float unblockedByObjects(vec2 onPaper) {
     if (!uAnyObjectsOnPaper) return 1.0;
     vec2 onPatch = (onPaper - uPatchFromTableCentre) / uPatchHalf;
     bool isInPatch = max(abs(onPatch.x), abs(onPatch.y)) < 1.0;
-    return isInPatch ? textureLod(uContactLight, 0.5 + 0.5 * onPatch, 0.0).r : 1.0;
+    return isInPatch ? textureLod(uUnblockedOnPatch, 0.5 + 0.5 * onPatch, 0.0).r : 1.0;
 }
 
 float unblockedByObjectsWhereRayMeetsPaper(vec3 from, vec3 directionDown) {
@@ -131,7 +127,7 @@ float unblockedByObjectsWhereRayMeetsPaper(vec3 from, vec3 directionDown) {
 }
 )";
 
-const char* const kGather = R"(
+const char* const kCollectLight = R"(
 uniform sampler2DShadow uSoftboxShadows;
 uniform sampler2DShadow uDomeShadows;
 
@@ -139,11 +135,11 @@ const float kBelowConeWidthPerMetre = 0.3;
 const vec3 kBlockerRadiance = vec3(0.120, 0.116, 0.108);
 
 vec2 onSoftboxTiles(int i, vec2 inTile) {
-    return (vec2(i % 8, i / 8) + inTile) / vec2(8.0, 6.0);
+    return (vec2(i % kSoftboxTilesX, i / kSoftboxTilesX) + inTile) / vec2(kSoftboxTilesX, kSoftboxTilesY);
 }
 
 vec2 onDomeTiles(int i, vec2 inTile) {
-    return (vec2(i % 16, i / 16) + inTile) / vec2(16.0, 8.0);
+    return (vec2(i % kDomeTilesX, i / kDomeTilesX) + inTile) / vec2(kDomeTilesX, kDomeTilesY);
 }
 
 float unblockedByTable(vec2 fromCentre, float depthBelowTop, vec3 toLight) {
@@ -233,11 +229,10 @@ float penumbraRadius(sampler2D blockerHeights, int channel, vec2 at, vec2 areaHa
 
 const char* const kEnvironmentReflection = R"(
 uniform sampler2D uEnvironment;
-const float kEnvironmentLevels = 6.0;
 
 vec3 environmentReflection(vec3 direction, float roughness) {
     vec2 at = vec2(atan(direction.y, direction.x) / (2.0 * PI), acos(clamp(direction.z, -1.0, 1.0)) / PI);
-    return textureLod(uEnvironment, at, roughness * (kEnvironmentLevels - 1.0)).rgb;
+    return textureLod(uEnvironment, at, roughness * float(kEnvironmentLevels - 1)).rgb;
 }
 )";
 

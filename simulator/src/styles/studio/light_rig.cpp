@@ -52,8 +52,9 @@ void addDome(std::vector<LightPoint>& points, int count, Hemisphere hemisphere) 
         const double radius = std::sqrt(1 - z * z);
         const double turn = i * kGoldenAngle;
         const Vec3 direction{radius * std::cos(turn), radius * std::sin(turn), isAbove ? z : -z};
+        const Vec3 position = kSoftboxAim + direction * kDistance;
         const Vec3 radiance = isAbove ? domeRadiance(direction) : Vec3{};
-        points.push_back({kSoftboxAim + direction * kDistance, radiance * (solidAngle * kDistance * kDistance), solidAngle});
+        points.push_back({position, radiance * (solidAngle * kDistance * kDistance), solidAngle});
     }
 }
 

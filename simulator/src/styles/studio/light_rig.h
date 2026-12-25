@@ -21,7 +21,8 @@ struct Softbox {
 const int kSoftboxPoints = 48;
 const int kDomePoints = 96;
 const int kBelowPoints = 32;
-const int kLightPoints = kSoftboxPoints + kDomePoints + kBelowPoints;
+const int kFirstPointBelow = kSoftboxPoints + kDomePoints;
+const int kLightPoints = kFirstPointBelow + kBelowPoints;
 
 const double kLitShareOfMainSoftbox = 0.35;
 
