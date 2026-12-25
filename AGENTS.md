@@ -31,7 +31,7 @@ Two rules:
 | Adding or picking a style | `src/styles/style.h` (`Style`, `RegisterStyle`), `src/renderer.cpp`, `SO101_STYLES` in `CMakeLists.txt` |
 | Studio look | `src/styles/studio/`: `studio.cpp` (passes), `shaders.h`, `geometry.cpp`, `screws.cpp`, `openness.cpp` (dark holes) |
 | Traced look | `src/pathtracer/`: `studio_set.cpp` (the scene), `world.cpp`, `hardware.cpp` (screws), `film.cpp` (light to picture); in the window: `src/styles/traced/traced.cpp` |
-| Tracing speed | `src/pathtracer/job.cpp` (previews, background work), `metal_exposure.mm` (work for the graphics chip: `kPiece`, `Chip`) |
+| Tracing speed | `src/pathtracer/job.cpp` (background work: what is traced when), `metal_preview.mm` and `preview.metal` (quick pictures while things move), `metal_exposure.mm` (the finished picture: `kPiece`), `chip.h` (`Chip`, shared by both) |
 | Light and materials | lamps: `src/styles/studio/light_rig.cpp`; materials: `materials.cpp` beside it; how light behaves when traced: `src/pathtracer/kernel.h` |
 | Noise filter | `src/pathtracer/trace.metal`: "Taking out the noise", `smooth`; its order: `gathering` in `metal_exposure.mm` |
 | Tracer on the processor (the reference) | `src/pathtracer/exposure.cpp`, `tree.cpp` |
@@ -66,7 +66,7 @@ No arm:
 | Test | Covers |
 |---|---|
 | `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, pretend arm, UDP, PNG, child processes |
-| `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
+| `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, in the real program |
 | `simulator/test_compare.py [words]` | out of date: the Compare view it tests is gone |
