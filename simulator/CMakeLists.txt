@@ -90,6 +90,8 @@ add_executable(simulator
   src/main.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
+  src/app/arm_session.cpp
+  src/app/arm_session_motion.cpp
   src/app/captures.cpp
   src/app/command_checks.cpp
   src/app/gripper_target.cpp
