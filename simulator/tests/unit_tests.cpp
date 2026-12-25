@@ -38,6 +38,7 @@
 #include "shapes.h"
 #include "simulated_arm.h"
 #include "stl.h"
+#include "surface_points.h"
 #include "surface_quality.h"
 #include "udp.h"
 #include "urdf.h"
@@ -1953,6 +1954,12 @@ double boxDistance(Vec3 p, Vec3 low, Vec3 high) {
     const Vec3 q{std::fabs(p.x - middle.x) - half.x, std::fabs(p.y - middle.y) - half.y, std::fabs(p.z - middle.z) - half.z};
     const Vec3 outside{std::max(q.x, 0.0), std::max(q.y, 0.0), std::max(q.z, 0.0)};
     return length(outside) + std::min(std::max({q.x, q.y, q.z}), 0.0);
+}
+
+std::vector<Vec3> surfacePoints(const std::vector<Vec3>& triangles, double spacingMetres) {
+    std::vector<Vec3> points;
+    forEachSurfacePoint(triangles, spacingMetres, [&](Vec3 p) { points.push_back(p); });
+    return points;
 }
 
 void testSelfCollision(const std::string& folder) {

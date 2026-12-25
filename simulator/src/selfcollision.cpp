@@ -7,6 +7,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "surface_points.h"
+
 namespace {
 
 const double kCellMetres = 0.001;
@@ -15,24 +17,6 @@ const double kClusterMetres = 0.012;
 const int kPaddingCells = 3;
 
 enum class Cell : char { Unknown, Surface, Outside };
-
-template <typename Visit>
-void forEachSurfacePoint(const std::vector<Vec3>& triangles, double spacingMetres, Visit visit) {
-    for (size_t t = 0; t + 2 < triangles.size(); t += 3) {
-        const Vec3 a = triangles[t];
-        const Vec3 b = triangles[t + 1];
-        const Vec3 c = triangles[t + 2];
-        const double longestSideMetres = std::max({length(b - a), length(c - b), length(a - c)});
-        const bool isUsable = longestSideMetres < 1e6;
-        if (!isUsable) continue;
-        const int steps = std::max(1, static_cast<int>(std::ceil(longestSideMetres / spacingMetres)));
-        for (int i = 0; i <= steps; ++i) {
-            for (int j = 0; i + j <= steps; ++j) {
-                visit(a + (b - a) * (static_cast<double>(i) / steps) + (c - a) * (static_cast<double>(j) / steps));
-            }
-        }
-    }
-}
 
 const double kPracticallyInfinite = 1e12;
 
@@ -237,13 +221,6 @@ struct Box {
     Vec3 centre() const { return (low + high) * 0.5; }
 };
 
-}
-
-std::vector<Vec3> surfacePoints(const std::vector<Vec3>& triangles, double spacingMetres) {
-    std::vector<Vec3> points;
-    if (!(spacingMetres > 0)) return points;
-    forEachSurfacePoint(triangles, spacingMetres, [&](Vec3 p) { points.push_back(p); });
-    return points;
 }
 
 DistanceField makeDistanceField(const std::vector<Vec3>& triangles, double cellMetres) {

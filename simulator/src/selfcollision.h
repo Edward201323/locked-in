@@ -29,8 +29,6 @@ struct DistanceField {
     double distanceAt(Vec3 p) const;
 };
 
-std::vector<Vec3> surfacePoints(const std::vector<Vec3>& triangles, double spacingMetres);
-
 DistanceField makeDistanceField(const std::vector<Vec3>& triangles, double cellMetres);
 
 class SelfCollision {
