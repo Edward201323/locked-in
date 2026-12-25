@@ -718,16 +718,34 @@ inline void foundOn(SHARED const Corner& a, SHARED const Corner& b, SHARED const
     found.normal = dot(normal, normal) > 0.0f ? normalTurned(placement.toLocal, normal) : found.facet;
 }
 
-// The four long edges of a servo's case, at the ends of its slanted corners, are round on the real one, with a radius of 2 mm, and sharp in
-// the model. The normal of the round edge at `p`, in millimetres; 0 where there is none.
-inline float3 servoNormal(float3 p, float3 facet) {
+// The case of a servo has round edges, which are what one sees of a black thing: each catches light from somewhere. In the model they are
+// sharp. The normal of the round edge at `p`, in millimetres, or 0 where the case is flat. The four long edges at the ends of its slanted
+// corners have a radius of 2 mm; the rims of both ends are as wide here as they look in photographs of the arm, which is a little more than on
+// the maker's drawing. `rubbed` goes from 0 to 1 on the way to such an edge: nylon that is touched there turns lighter.
+FIXED float kRim = 0.7f;
+inline float3 servoNormal(float3 p, float3 facet, LOCAL float& rubbed) {
     const float2 at = vec2(p.x, abs(p.y));  // both sides are the same
-    const float2 first = at - vec2(18.87f, 10.40f), second = at - vec2(20.70f, 8.57f);  // from the middles of the two circles
-    const bool onFirst = first.x > 0.0f && first.y > first.x, onSecond = second.y > 0.0f && second.x > second.y;
-    if (abs(facet.z) > 0.5f || !(onFirst || onSecond)) return vec3(0.0f);
-    const float2 out = onFirst ? first : second;
-    if (abs(length(out) - 2.0f) > 0.3f) return vec3(0.0f);
-    return vec3(out.x, p.y < 0.0f ? -out.y : out.y, 0.0f) / length(out);
+    const float up = p.z < 0.0f ? -1.0f : 1.0f, top = p.x < 7.2f ? 15.9f : 14.4f;
+    float3 out = facet;
+    float into = kRim;  // how far from the sharp edge
+    if (abs(facet.z) < 0.5f) {
+        const float2 first = at - vec2(18.87f, 10.40f), second = at - vec2(20.70f, 8.57f);  // from the middles of the two circles
+        const bool onFirst = first.x > 0.0f && first.y > first.x, onSecond = second.y > 0.0f && second.x > second.y;
+        const float2 round = onFirst ? first : second;
+        const float reach = length(round);
+        if ((onFirst || onSecond) && abs(reach - 2.0f) < 0.3f) out = vec3(round.x, p.y < 0.0f ? -round.y : round.y, 0.0f) / reach;
+        into = top - abs(p.z);
+        if (into >= 0.0f && into < kRim) out = normalize(out + vec3(0.0f, 0.0f, up * (1.0f - into / kRim)));
+    } else if (abs(abs(p.z) - top) < 0.1f) {
+        // The sides of the outline: along y, along x and the slanted ones. The nearest is the one whose edge this is.
+        const float overY = 12.4f - at.y, overX = 22.7f - abs(at.x), slanted = 22.70f - (at.x + at.y) * 0.70711f;
+        into = min(min(overY, overX), slanted);
+        const float right = p.y < 0.0f ? -1.0f : 1.0f;
+        const float3 side = into == overY ? vec3(0.0f, right, 0.0f) : into == overX ? vec3(p.x < 0.0f ? -1.0f : 1.0f, 0.0f, 0.0f) : vec3(0.70711f, 0.70711f * right, 0.0f);
+        if (into >= 0.0f && into < kRim) out = normalize(out + side * (1.0f - into / kRim));
+    }
+    rubbed = into >= 0.0f ? saturate(1.0f - into / kRim) : 0.0f;
+    return dot(out, facet) > 0.99999f ? vec3(0.0f) : out;
 }
 
 // A thing that is not `inSight`, but only sends light on to a matte surface, can be simpler. The way through the plastic is followed only where one
@@ -763,7 +781,6 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
         // them, and on top a glossy label. The sizes are from the maker's drawing (Feetech ST-3215-C044), in millimetres.
         const float3 p = found.local * 1000.0f;
         const bool disc = length(p.xy - vec2(12.4f, 0.0f)) < 10.15f && (p.z > 16.15f || p.z < -15.55f), plug = abs(p.x + 1.6f) < 1.1f && p.z < -15.95f;
-        s.mirror = vec3(0.028f);
         if (disc) {
             s.matte = vec3(0.0f), s.mirror = vec3(0.80f), s.roughness = abs(found.localFacet.z) > 0.5f ? 0.35f : 0.20f;
         } else if (plug && p.z < -19.3f) {
@@ -776,7 +793,9 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
             const float groove = min(abs(p.z - 8.4f), abs(p.z + 4.4f));
             s.matte *= 1.0f - 0.2f * (1.0f - smoothstep(0.07f, 0.13f, groove));
             if (p.z > 16.9f && abs(p.x + 9.9f) < 7.95f && abs(p.y) < 5.5f) s.roughness = 0.30f;
-            const float3 round = servoNormal(p, found.localFacet);
+            float rubbed;
+            const float3 round = servoNormal(p, found.localFacet, rubbed);
+            s.matte += vec3(0.14f) * (rubbed * rubbed);
             if (dot(round, round) > 0.5f) s.normal = normalTurned(placement.toLocal, behind ? -round : round);
         }
     } else if (look.kind == kTable) {
