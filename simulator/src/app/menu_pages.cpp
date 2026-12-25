@@ -12,6 +12,7 @@ const double kSmallButtonHeight = 26;
 const double kRowHeight = 26;
 const double kGap = 6;
 const double kValueLeft = 60;
+const double kParagraphLineHeight = 1.35;
 const size_t kMostRows = 14;
 const size_t kLongestName = 22;
 const double kLowSupplyVolts = 4.2;
@@ -37,14 +38,14 @@ void drawSupply(Column& column, const MotorRun& motors) {
     Ui& ui = column.ui;
     ui.textIn(column.left, column.y, 20, "Supply", 12, theme::label);
     if (motors.supplyVolts > 0) {
-        char now[32];
+        char present[32];
         char lowest[48];
-        std::snprintf(now, sizeof now, "%.1f V", motors.supplyVolts);
+        std::snprintf(present, sizeof present, "%.1f V", motors.supplyVolts);
         std::snprintf(lowest, sizeof lowest, "lowest %.1f V", motors.lowestSupplyVolts);
-        const Color nowColor = motors.supplyVolts < kLowSupplyVolts ? theme::warning : theme::strong;
+        const Color presentColor = motors.supplyVolts < kLowSupplyVolts ? theme::warning : theme::strong;
         const Color lowestColor = motors.lowestSupplyVolts < kLowSupplyVolts ? theme::warning : theme::faint;
         const double lowestLeft = column.left + column.width - ui.textWidth(lowest, 12);
-        ui.textIn(column.left + kValueLeft, column.y, 20, now, 12, nowColor);
+        ui.textIn(column.left + kValueLeft, column.y, 20, present, 12, presentColor);
         ui.textIn(lowestLeft, column.y, 20, lowest, 12, lowestColor);
     } else {
         ui.textIn(column.left + kValueLeft, column.y, 20, "-", 12, theme::faint);
@@ -53,15 +54,16 @@ void drawSupply(Column& column, const MotorRun& motors) {
 }
 
 void drawSliders(Column& column, ArmSession& session) {
-    const char* const labels[6] = {"Shoulder pan", "Shoulder lift", "Elbow", "Wrist flex", "Wrist roll", "Gripper"};
+    const char* const labels[kJointCount] = {"Shoulder pan", "Shoulder lift", "Elbow",
+                                             "Wrist flex",   "Wrist roll",    "Gripper"};
     Sliders& sliders = session.sliders;
     column.heading("Servos");
     bool moved = false;
-    for (int k = 0; k < 6; ++k) {
+    for (int k = 0; k < kJointCount; ++k) {
         const double range = sliders.high[k] - sliders.low[k];
         double fraction = (sliders.goal[k] - sliders.low[k]) / range;
         char value[32];
-        const bool isGripper = k == 5;
+        const bool isGripper = k == kGripper;
         if (isGripper) {
             std::snprintf(value, sizeof value, "%.0f%%", sliders.goal[k] * 100);
         } else {
@@ -189,7 +191,7 @@ void drawNewRecordingPage(Column& column, double frameStart, MenuState& menu, Ar
     const char* const howToMove = menu.recordFromRealArm ? "Move the arm by hand. Its motors stay off."
                                                          : "Move sliders on screen. The real arm is not touched.";
     ui.paragraph(column.left, column.y, column.width, howToMove, 11.5, theme::label);
-    column.y += 2 * 11.5 * 1.35 + 8;
+    column.y += 2 * 11.5 * kParagraphLineHeight + 8;
     if (column.wideButton("Start", true) || enterPressed) {
         startNewRecording(trimSpaces(menu.nameField), frameStart, menu, session, recordings);
     }
@@ -218,8 +220,9 @@ void drawNameField(Column& column, MenuState& menu, ArmSession& session, Recordi
     bool save = fieldKey == 1;
     bool cancel = fieldKey == -1;
     if (menu.renaming) {
-        if (column.leftButton("Save name", true)) save = true;
-        if (column.rightButton("Cancel")) cancel = true;
+        const ButtonPair saveOrCancel = column.buttonPair("Save name", "Cancel", true);
+        save = save || saveOrCancel.leftPressed;
+        cancel = cancel || saveOrCancel.rightPressed;
     }
 
     if (cancel || (save && name == menu.selectedRecording)) {
@@ -247,8 +250,9 @@ void drawPlayer(Column& column, double frameStart, ArmSession& session) {
     ui.text(column.left, column.y, minutesAndSeconds(playback.positionSeconds), 11.5, theme::label);
     ui.text(totalLeft, column.y, total, 11.5, theme::label);
     column.y += 22;
-    if (column.leftButton(playback.paused ? "Resume" : "Pause", true)) session.togglePause();
-    if (column.rightButton("Stop")) session.stop();
+    const ButtonPair pauseOrStop = column.buttonPair(playback.paused ? "Resume" : "Pause", "Stop", true);
+    if (pauseOrStop.leftPressed) session.togglePause();
+    if (pauseOrStop.rightPressed) session.stop();
 }
 
 void drawSpeedAndLoop(Column& column, const MenuState& menu, ArmSession& session) {
@@ -278,7 +282,8 @@ void drawSelectedRecordingPage(Column& column, double frameStart, MenuState& men
                                RecordingList& recordings) {
     Ui& ui = column.ui;
     ui.textIn(column.left, column.y, 28, "Name", 12.5, theme::label);
-    if (session.source == Source::None) {
+    const bool idle = session.source == Source::None;
+    if (idle) {
         drawNameField(column, menu, session, recordings);
     } else {
         ui.textIn(column.left + kValueLeft, column.y, 28, menu.selectedRecording, 13, theme::strong);
@@ -287,7 +292,6 @@ void drawSelectedRecordingPage(Column& column, double frameStart, MenuState& men
     ui.textIn(column.left, column.y, 24, "Length", 12.5, theme::label);
     ui.textIn(column.left + kValueLeft, column.y, 24, recordings.lengthOf(menu.selectedRecording), 12.5, theme::text);
     column.y += 28;
-    const bool idle = session.source == Source::None;
     ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.playOnRealArm, idle);
     column.y += 32;
     if (playingSelectedRecording(menu, session)) {
@@ -296,13 +300,15 @@ void drawSelectedRecordingPage(Column& column, double frameStart, MenuState& men
         playSelectedRecording(menu, session);
     }
     if (playingSelectedRecording(menu, session) || !menu.playOnRealArm) drawSpeedAndLoop(column, menu, session);
-    if (session.source == Source::None && !menu.renaming) {
+    const bool idleAfterButtons = session.source == Source::None;
+    if (idleAfterButtons && !menu.renaming) {
         column.y += 6;
-        if (column.leftButton("Rename")) {
+        const ButtonPair renameOrDelete = column.buttonPair("Rename", "Delete");
+        if (renameOrDelete.leftPressed) {
             session.notice = {};
             ui.focus(kRenameField);
         }
-        if (column.rightButton("Delete")) menu.page = Page::ConfirmDelete;
+        if (renameOrDelete.rightPressed) menu.page = Page::ConfirmDelete;
     }
 }
 
@@ -332,11 +338,11 @@ void drawRecordingRow(Ui& ui, double left, double top, double width, const std::
     ui.textIn(left + width - 24 - ui.textWidth(length, 12), top, kRowHeight, length, 12, ink);
 }
 
-size_t scrollList(MenuState& menu, size_t hiddenRows) {
+void scrollList(MenuState& menu, size_t hiddenRows) {
     const int notches = static_cast<int>(menu.listScrollNotches);
     menu.listScrollNotches -= notches;
     const long wanted = static_cast<long>(menu.firstVisibleRow) - notches;
-    return static_cast<size_t>(std::max(0L, std::min(static_cast<long>(hiddenRows), wanted)));
+    menu.firstVisibleRow = std::max(0L, std::min(static_cast<long>(hiddenRows), wanted));
 }
 
 void drawRecordingList(Column& column, MenuState& menu, const ArmSession& session, const RecordingList& recordings,
@@ -352,7 +358,7 @@ void drawRecordingList(Column& column, MenuState& menu, const ArmSession& sessio
         menu.listScrollNotches += wheelNotches;
         wheelNotches = 0;
     }
-    menu.firstVisibleRow = scrollList(menu, hiddenRows);
+    scrollList(menu, hiddenRows);
 
     if (count == 0) ui.textIn(column.left + 12, top + 2, kRowHeight, "None yet", 12.5, theme::faint);
     const double scrollBarRoom = hiddenRows ? 8 : 0;
@@ -371,20 +377,20 @@ void drawRecordingList(Column& column, MenuState& menu, const ArmSession& sessio
     column.y += height + 8;
 }
 
-void drawStyleChoice(Column& column, SceneControls& view, double frameStart) {
+void drawStyleChoice(Column& column, SceneControls& sceneControls, double frameStart) {
     const std::vector<StyleEntry> styles = allStyles();
     std::vector<std::string> labels;
     int current = 0;
     for (const StyleEntry& style : styles) {
-        if (view.renderer.style() == style.name) current = static_cast<int>(labels.size());
+        if (sceneControls.renderer.style() == style.name) current = static_cast<int>(labels.size());
         labels.push_back(style.label);
     }
     const int picked = column.ui.choice(column.left, column.y, column.width, kSmallButtonHeight, labels, current);
     if (picked < 0 || picked == current) return;
     std::string error;
-    if (!view.renderer.setStyle(styles[picked].name, error)) {
+    if (!sceneControls.renderer.setStyle(styles[picked].name, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
-        view.toast = {std::string("Could not switch to ") + styles[picked].label, frameStart + 4};
+        sceneControls.toast = {std::string("Could not switch to ") + styles[picked].label, frameStart + kToastSeconds};
     }
 }
 
@@ -396,15 +402,13 @@ bool Column::wideButton(const std::string& label, bool primary) {
     return pressed;
 }
 
-bool Column::leftButton(const std::string& label, bool primary) {
-    return ui.button(left, y, halfWidth(*this), kButtonHeight, label, primary);
-}
-
-bool Column::rightButton(const std::string& label, bool primary) {
+ButtonPair Column::buttonPair(const std::string& leftLabel, const std::string& rightLabel, bool leftPrimary) {
     const double half = halfWidth(*this);
-    const bool pressed = ui.button(left + half + kGap, y, half, kButtonHeight, label, primary);
+    ButtonPair pair;
+    pair.leftPressed = ui.button(left, y, half, kButtonHeight, leftLabel, leftPrimary);
+    pair.rightPressed = ui.button(left + half + kGap, y, half, kButtonHeight, rightLabel, false);
     y += kButtonHeight + kGap;
-    return pressed;
+    return pair;
 }
 
 void Column::heading(const std::string& label) {
@@ -419,7 +423,7 @@ void Column::caption(const std::string& label) {
 
 void drawStatusBox(Column& column, const Notice& status, const ArmSession& session, bool running) {
     Ui& ui = column.ui;
-    const double lineHeight = 12.5 * 1.35;
+    const double lineHeight = 12.5 * kParagraphLineHeight;
     const double textWidth = column.width - 38;
     const double textHeight = ui.paragraphHeight(textWidth, status.text, 12.5);
     const double boxHeight = std::max(2 * lineHeight, textHeight) + 16;
@@ -488,9 +492,9 @@ void drawRecordingsPage(Column& column, MenuState& menu, ArmSession& session, co
     drawRecordingList(column, menu, session, recordings, wheelNotches);
 }
 
-void drawViewPage(Column& column, SceneControls& view, double frameStart) {
+void drawViewPage(Column& column, SceneControls& sceneControls, double frameStart) {
     struct ViewButton {
-        ViewPreset view;
+        ViewPreset preset;
         const char* label;
     };
     const ViewButton buttons[] = {
@@ -504,28 +508,28 @@ void drawViewPage(Column& column, SceneControls& view, double frameStart) {
     double buttonLeft = column.left;
     for (const ViewButton& button : buttons) {
         if (column.ui.button(buttonLeft, column.y, buttonWidth, kSmallButtonHeight, button.label, false)) {
-            view.goToPreset(button.view);
+            sceneControls.goToPreset(button.preset);
         }
         buttonLeft += buttonWidth + 4;
     }
     column.y += kSmallButtonHeight + 10;
 
     column.caption("Style");
-    drawStyleChoice(column, view, frameStart);
+    drawStyleChoice(column, sceneControls, frameStart);
     column.y += kSmallButtonHeight + 4;
-    column.ui.toggle(column.left, column.y, column.width, "10 cm grid on the table (G)", view.tableGrid);
+    column.ui.toggle(column.left, column.y, column.width, "10 cm grid on the table (G)", sceneControls.tableGrid);
     column.y += 24 + 10;
 
     column.caption("Save");
     const double half = halfWidth(column);
     const double videoLeft = column.left + half + kGap;
-    const bool filming = view.captures.video.filming();
+    const bool filming = sceneControls.captures.video.filming();
     if (column.ui.button(column.left, column.y, half, kSmallButtonHeight, "Picture (P)", false)) {
-        view.captures.pictureRequest = PictureRequest::ViewOnly;
+        sceneControls.captures.pictureRequest = PictureRequest::ViewOnly;
     }
     const char* const videoLabel = filming ? "Stop video (V)" : "Video (V)";
     if (column.ui.button(videoLeft, column.y, half, kSmallButtonHeight, videoLabel, filming)) {
-        view.captures.videoToggleRequested = true;
+        sceneControls.captures.videoToggleRequested = true;
     }
     column.y += kSmallButtonHeight + 8;
 }

@@ -7,6 +7,7 @@
 namespace {
 
 const double kLineHeight = 1.36;
+const double kShortestLineToTargetMetres = 0.004;
 const int kPlaybackStrip = 101;
 const Color kWhite{1, 1, 1, 1};
 
@@ -62,7 +63,7 @@ void drawRecordingLight(Ui& ui, const ArmSession& session, double frameStart, do
     std::string label = "Connecting...";
     Color background = theme::overlay;
     Color ink = theme::text;
-    bool blinking = false;
+    bool hasLight = false;
     if (session.returnToRest != ReturnToRest::NotAsked) {
         label = "Finishing...";
         background = {0.62f, 0.42f, 0.08f, 0.95f};
@@ -71,20 +72,20 @@ void drawRecordingLight(Ui& ui, const ArmSession& session, double frameStart, do
         label = "REC  " + minutesAndSeconds(frameStart - session.recording.startedAt);
         background = {0.80f, 0.12f, 0.10f, 0.95f};
         ink = kWhite;
-        blinking = true;
+        hasLight = true;
     }
     const double top = 10;
     const double height = 28;
-    const double width = ui.textWidth(label, 13) + (blinking ? 44 : 24);
+    const double width = ui.textWidth(label, 13) + (hasLight ? 44 : 24);
     const double left = viewWidth / 2 - width / 2;
-    const double labelLeft = left + (blinking ? 32 : 12);
+    const double labelLeft = left + (hasLight ? 32 : 12);
     ui.rect(left, top, width, height, background, 5);
-    if (blinking && std::fmod(frameStart, 1.0) < 0.6) ui.rect(left + 11, top + 9, 10, 10, ink, 5);
+    if (hasLight && std::fmod(frameStart, 1.0) < 0.6) ui.rect(left + 11, top + 9, 10, 10, ink, 5);
     ui.text(labelLeft, top + (height - 13 * kLineHeight) / 2, label, 13, ink);
 }
 
 void drawLineToTarget(Ui& ui, const GripperTarget& target, Vec3 tip, const ViewCamera& camera, ViewSize view) {
-    if (!target.shown || length(target.position - tip) <= 0.004) return;
+    if (!target.shown || length(target.position - tip) <= kShortestLineToTargetMetres) return;
     const std::optional<ScreenPoint> from = camera.project(tip, view);
     const std::optional<ScreenPoint> to = camera.project(target.position, view);
     if (!from || !to) return;
@@ -143,13 +144,15 @@ void drawAxes(Ui& ui, const CameraAxes& camera, double viewHeight) {
 }
 
 void drawOverlay(Ui& ui, const MenuFrame& frame, const MenuState& menu, const ArmSession& session, const Toast& toast,
-                 const Progress* tracing, const GripperTarget& target, Vec3 tip, const ViewCamera& camera,
+                 const Progress* renderProgress, const GripperTarget& target, Vec3 tip, const ViewCamera& camera,
                  const CameraAxes& cameraAxes) {
     std::vector<std::string> chips = {"Perspective", menu.shownActivity};
     if (frame.frameStart < toast.until) chips.push_back(toast.text);
     drawChips(ui, chips);
     drawReadings(ui, frame.readings, frame.view.width);
-    if (tracing && !tracing->trouble.empty()) drawTracingTrouble(ui, tracing->trouble, frame.view.width);
+    if (renderProgress && !renderProgress->trouble.empty()) {
+        drawTracingTrouble(ui, renderProgress->trouble, frame.view.width);
+    }
     if (session.countingDown()) {
         drawCountdown(ui, session.recording.countdownEndsAt - frame.frameStart, frame.view);
     } else if (session.source == Source::RecordByHand || session.source == Source::RecordWithSliders) {

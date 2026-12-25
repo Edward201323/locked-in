@@ -41,7 +41,8 @@ public:
     bool benchDone(int framesWanted) const;
     size_t benchFrames() const;
 
-    std::optional<std::string> newTitleOncePerSecond(double now, const UdpReceiver& receiver, bool fixedPose);
+    bool updateReadingsEachSecond(double now, long long samplesReceived);
+    std::string windowTitle(long long samplesLost, bool fixedPose) const;
     void printSummary(const Options& options, const Renderer& renderer, const UdpReceiver& receiver,
                       long long lastSampleNumber, const Pose& lastPose);
 
@@ -50,24 +51,24 @@ public:
     Readings readings;
 
 private:
-    void logFrame(double frameMs) const;
+    void logFrame(double sinceStart, double frameMs) const;
     void printBench(const std::string& style) const;
     void printSamples(const UdpReceiver& receiver, long long lastSampleNumber, const Pose& lastPose,
                       double seconds) const;
 
     std::FILE* frameLog_ = nullptr;
     std::vector<double> frameTimesMs_;
-    double lastFrameStart_ = -1;
+    std::optional<double> lastFrameStart_;
     double workMs_ = 0;
     long long drawnSampleNumber_ = -1;
     double drawnSampleAgeSeconds_ = 0;
     long drawnTracedView_ = 0;
     int drawnTracedWidth_ = 0;
 
-    double titleMadeAt_;
-    long long framesAtTitle_ = 0;
-    long long samplesAtTitle_ = 0;
-    Latency latencySinceTitle_;
+    double readingsTakenAt_;
+    long long framesAtReadings_ = 0;
+    long long samplesAtReadings_ = 0;
+    Latency latencySinceReadings_;
     Latency latencyTotal_;
 
     std::vector<double> benchTimesMs_;
@@ -95,5 +96,3 @@ public:
 private:
     std::deque<TracedView> requested_;
 };
-
-bool tracingEnded(const Progress* progress);

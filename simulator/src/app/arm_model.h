@@ -13,6 +13,7 @@ constexpr double kDegrees = kPi / 180;
 
 constexpr int kJointCount = 6;
 constexpr int kAngleCount = 5;
+constexpr int kGripper = kAngleCount;
 constexpr int kIkJointCount = 4;
 extern const char* const kStreamedJointNames[kJointCount];
 constexpr const char* kTipLinkName = "gripper_frame_link";

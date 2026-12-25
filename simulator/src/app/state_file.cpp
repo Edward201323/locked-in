@@ -10,7 +10,6 @@ const char* const kTestPageNames[] = {"Main",        "Recording",          "NewR
                                       "ConfirmEdit", "ConfirmArmPlayback", "ConfirmDelete"};
 const char* const kTestSourceNames[] = {"None",    "Live", "Recording", "Record",
                                         "Compose", "Pose", "Edit",      "ArmPlayback"};
-const char* const kTestSectionNames[kSectionCount] = {"Arm", "Recordings", "View", "Keys"};
 const char* const kTestTracingNames[] = {"waiting", "moving", "refining", "done", "failed"};
 
 template <typename Enum>
@@ -105,7 +104,7 @@ void writeView(std::ostream& out, const StateSources& from) {
     const CameraPose& camera = from.camera.pose;
     out << "style=" << from.renderer.style() << "\n";
     out << "menu_open=" << from.menu.open << "\n";
-    out << "shown=" << nameOf(from.menu.section, kTestSectionNames) << "\n";
+    out << "shown=" << sectionName(from.menu.section) << "\n";
     out << "view_width=" << from.currentView().width << "\n";
     out << "table_grid=" << from.tableGrid << "\n";
     writePoint(out, "eye", camera.eye);

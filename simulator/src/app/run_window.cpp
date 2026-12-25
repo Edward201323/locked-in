@@ -116,6 +116,11 @@ void beginUi(Ui& ui, WindowSize pixels, WindowSize windowPoints, const Pointer& 
              pointer.menuHoldsMouse);
 }
 
+bool tracingEnded(const Progress* progress) {
+    if (!progress || progress->stuck) return true;
+    return progress->state == Progress::State::Done || progress->state == Progress::State::Failed;
+}
+
 bool screenshotDue(const Options& options, const FrameStats& stats, double now) {
     if (options.screenshotPath.empty() || stats.frames < 3) return false;
     return now - stats.startedAt >= options.screenshotAfterSeconds;
@@ -351,9 +356,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         stats.workDone((glfwGetTime() - frameStart) * 1000);
         glfwSwapBuffers(window);
         if (options.benchFrames <= 0) waitForNextFrame(frameStart, framePeriod);
-        const std::optional<std::string> title =
-            stats.newTitleOncePerSecond(now, receiver, options.fixedPose.has_value());
-        if (title) showTitle(window, *title, captures, now);
+        if (stats.updateReadingsEachSecond(now, receiver.received)) {
+            showTitle(window, stats.windowTitle(receiver.lost, options.fixedPose.has_value()), captures, now);
+        }
     }
 
     if (captures.video.filming()) captures.stopVideo(": the simulator was closed", toast);

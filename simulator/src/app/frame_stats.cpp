@@ -38,7 +38,7 @@ double Latency::meanMs() const {
     return count ? sumSeconds / count * 1000 : 0;
 }
 
-FrameStats::FrameStats(double startedAt) : startedAt(startedAt), titleMadeAt_(startedAt) {}
+FrameStats::FrameStats(double startedAt) : startedAt(startedAt), readingsTakenAt_(startedAt) {}
 
 bool FrameStats::openFrameLog(const std::string& path) {
     if (path.empty()) return true;
@@ -52,17 +52,17 @@ bool FrameStats::openFrameLog(const std::string& path) {
 }
 
 void FrameStats::beginFrame(double frameStart) {
-    if (lastFrameStart_ >= 0) {
-        const double frameMs = (frameStart - lastFrameStart_) * 1000;
+    if (lastFrameStart_) {
+        const double frameMs = (frameStart - *lastFrameStart_) * 1000;
         frameTimesMs_.push_back(frameMs);
-        if (frameLog_) logFrame(frameMs);
+        if (frameLog_) logFrame(*lastFrameStart_ - startedAt, frameMs);
     }
     lastFrameStart_ = frameStart;
     drawnSampleNumber_ = -1;
 }
 
-void FrameStats::logFrame(double frameMs) const {
-    std::fprintf(frameLog_, "%.4f,%.3f,%.3f,", lastFrameStart_ - startedAt, frameMs, workMs_);
+void FrameStats::logFrame(double sinceStart, double frameMs) const {
+    std::fprintf(frameLog_, "%.4f,%.3f,%.3f,", sinceStart, frameMs, workMs_);
     if (drawnSampleNumber_ >= 0) {
         std::fprintf(frameLog_, "%lld,%.3f,", drawnSampleNumber_, drawnSampleAgeSeconds_ * 1000);
     } else {
@@ -76,13 +76,13 @@ void FrameStats::logFrame(double frameMs) const {
 }
 
 void FrameStats::dontTimeThisFrame() {
-    lastFrameStart_ = -1;
+    lastFrameStart_.reset();
 }
 
 void FrameStats::sampleDrawn(const Sample& sample) {
     drawnSampleAgeSeconds_ = unixNow() - sample.t;
     drawnSampleNumber_ = sample.seq;
-    latencySinceTitle_.add(drawnSampleAgeSeconds_);
+    latencySinceReadings_.add(drawnSampleAgeSeconds_);
     latencyTotal_.add(drawnSampleAgeSeconds_);
 }
 
@@ -109,29 +109,30 @@ size_t FrameStats::benchFrames() const {
     return benchTimesMs_.size();
 }
 
-std::optional<std::string> FrameStats::newTitleOncePerSecond(double now, const UdpReceiver& receiver,
-                                                             bool fixedPose) {
-    const double seconds = now - titleMadeAt_;
-    if (seconds < 1) return std::nullopt;
-    const long long samples = receiver.received - samplesAtTitle_;
-    readings.framesPerSecond = (frames - framesAtTitle_) / seconds;
-    readings.samplesPerSecond = samples / seconds;
-    readings.latencyMs = latencySinceTitle_.meanMs();
-    titleMadeAt_ = now;
-    framesAtTitle_ = frames;
-    samplesAtTitle_ = receiver.received;
-    latencySinceTitle_ = {};
+bool FrameStats::updateReadingsEachSecond(double now, long long samplesReceived) {
+    const double seconds = now - readingsTakenAt_;
+    if (seconds < 1) return false;
+    readings.framesPerSecond = (frames - framesAtReadings_) / seconds;
+    readings.samplesPerSecond = (samplesReceived - samplesAtReadings_) / seconds;
+    readings.latencyMs = latencySinceReadings_.meanMs();
+    readingsTakenAt_ = now;
+    framesAtReadings_ = frames;
+    samplesAtReadings_ = samplesReceived;
+    latencySinceReadings_ = {};
+    return true;
+}
 
+std::string FrameStats::windowTitle(long long samplesLost, bool fixedPose) const {
     char title[200];
     const double fps = readings.framesPerSecond;
     if (fixedPose) {
         std::snprintf(title, sizeof title, "SO-101 Simulator | fixed pose | %.0f fps", fps);
-    } else if (samples == 0) {
+    } else if (readings.samplesPerSecond == 0) {
         std::snprintf(title, sizeof title, "SO-101 Simulator | no samples arriving | %.0f fps", fps);
     } else {
         std::snprintf(title, sizeof title,
                       "SO-101 Simulator | %.0f samples/s in | %.0f fps | latency %.1f ms | lost %lld",
-                      readings.samplesPerSecond, fps, readings.latencyMs, receiver.lost);
+                      readings.samplesPerSecond, fps, readings.latencyMs, samplesLost);
     }
     return title;
 }
@@ -177,7 +178,7 @@ void FrameStats::printSamples(const UdpReceiver& receiver, long long lastSampleN
     for (int k = 0; k < kAngleCount; ++k) {
         std::printf(" %s %+.1f deg,", kStreamedJointNames[k], lastPose[k] / kDegrees);
     }
-    std::printf(" gripper %.0f%%\n", lastPose[5] * 100);
+    std::printf(" gripper %.0f%%\n", lastPose[kGripper] * 100);
 }
 
 void TracedViews::noteRequest(const Progress* progress, const CameraPose& camera, const Pose& pose,
@@ -199,9 +200,4 @@ const TracedView* TracedViews::onScreen(const Progress* progress) const {
         if (view.number == progress->moment) return &view;
     }
     return nullptr;
-}
-
-bool tracingEnded(const Progress* progress) {
-    if (!progress || progress->stuck) return true;
-    return progress->state == Progress::State::Done || progress->state == Progress::State::Failed;
 }

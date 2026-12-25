@@ -29,14 +29,18 @@ const SectionEntry kSections[kSectionCount] = {
     {"Keys", Icon::Keys, true},
 };
 
+Section sectionOfSource(Source source) {
+    const bool onArmPage = source == Source::LiveArm || source == Source::PoseOnScreen || source == Source::DriveArm;
+    return onArmPage ? Section::Arm : Section::Recordings;
+}
+
 bool sectionRunning(Section section, const ArmSession& session, bool filming) {
-    const bool recordingRuns = session.source == Source::PlayOnScreen || session.source == Source::RecordByHand ||
-                               session.source == Source::RecordWithSliders || session.source == Source::PlayOnArm;
+    const bool sourceRuns = session.source != Source::None && sectionOfSource(session.source) == section;
     switch (section) {
         case Section::Arm:
-            return session.source != Source::None && !recordingRuns;
+            return sourceRuns;
         case Section::Recordings:
-            return recordingRuns || session.countingDown();
+            return sourceRuns || session.countingDown();
         case Section::View:
             return filming;
         case Section::Keys:
@@ -53,31 +57,30 @@ void drawStatusAndStop(Column& column, const MenuFrame& frame, bool taskBelow, M
     const bool busy = mustBeFinishedFirst(currentTask(menu, session));
     const bool running = session.source != Source::None || busy || frame.readings.samplesPerSecond > 0;
     drawStatusBox(column, menu.shownStatus, session, running);
+    if (busy) {
+        if (!taskBelow) drawTask(column, frame, TaskDetail::ButtonsOnly, menu, session, recordings, target);
+        return;
+    }
     const bool playerBelow =
         taskBelow && menu.page == Page::SelectedRecording && playingSelectedRecording(menu, session);
     const bool canStop = session.source == Source::LiveArm || session.source == Source::PlayOnScreen;
-    if (busy && !taskBelow) {
-        drawTask(column, frame, TaskDetail::ButtonsOnly, menu, session, recordings, target);
-    } else if (canStop && !busy && !playerBelow) {
-        if (column.wideButton("Stop")) session.stop();
-    }
+    if (canStop && !playerBelow && column.wideButton("Stop")) session.stop();
 }
 
 void drawPage(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
-              SceneControls& view, const GripperTarget& target, double& wheelNotches) {
+              SceneControls& sceneControls, const GripperTarget& target, double& wheelNotches) {
     const double left = frame.windowWidth - kRailWidth - kPageWidth;
     ui.panel(left, 0, kPageWidth, frame.view.height, theme::panel);
     ui.rect(left - 1, 0, 1, frame.view.height, theme::edge);
     Column column{ui, left + kPageMargin, kPageWidth - 2 * kPageMargin, 0};
-    const int section = static_cast<int>(menu.section);
-    ui.textIn(column.left, 0, kTitleHeight, kSections[section].name, 15, theme::strong);
+    ui.textIn(column.left, 0, kTitleHeight, sectionName(menu.section), 15, theme::strong);
     column.y = kTitleHeight;
     drawStatusAndStop(column, frame, taskInSight(menu, session), menu, session, recordings, target);
     column.y += 4;
 
     const double scrollTop = column.y;
     const double scrolledDown =
-        ui.beginScroll(section, left, scrollTop, kPageWidth, frame.view.height - 6 - scrollTop);
+        ui.beginScroll(static_cast<int>(menu.section), left, scrollTop, kPageWidth, frame.view.height - 6 - scrollTop);
     const double contentTop = scrollTop - scrolledDown;
     column.y = contentTop;
     if (taskInSight(menu, session)) {
@@ -91,7 +94,7 @@ void drawPage(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& sessi
                 drawRecordingsPage(column, menu, session, recordings, wheelNotches);
                 break;
             case Section::View:
-                drawViewPage(column, view, frame.frameStart);
+                drawViewPage(column, sceneControls, frame.frameStart);
                 break;
             case Section::Keys:
                 drawKeysPage(column);
@@ -150,9 +153,13 @@ bool mustBeFinishedFirst(Task task) {
 }
 
 Section sectionOfTask(const MenuState& menu, const ArmSession& session) {
-    if (session.source == Source::DriveArm || session.source == Source::PoseOnScreen) return Section::Arm;
-    if (!session.motorsOn() && menu.page == Page::ConfirmDriveArm) return Section::Arm;
-    return Section::Recordings;
+    if (menu.page == Page::ConfirmDriveArm) return Section::Arm;
+    const bool taskIsNotTheSource = session.source == Source::None || session.source == Source::LiveArm;
+    return taskIsNotTheSource ? Section::Recordings : sectionOfSource(session.source);
+}
+
+const char* sectionName(Section section) {
+    return kSections[static_cast<int>(section)].name;
 }
 
 bool playingSelectedRecording(const MenuState& menu, const ArmSession& session) {
@@ -170,30 +177,31 @@ ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints) {
     return {std::max(windowPoints.width - menuWidth, 1.0), height};
 }
 
-FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& view, bool& menuOpen) {
+FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen) {
     FrameKeys keys;
     for (const Shortcut& shortcut : shortcuts) {
         switch (shortcut.key) {
             case GLFW_KEY_R:
-                view.goToPreset(ViewPreset::Home);
+                sceneControls.goToPreset(ViewPreset::Home);
                 break;
             case GLFW_KEY_1:
-                view.goToPreset(ViewPreset::Front);
+                sceneControls.goToPreset(ViewPreset::Front);
                 break;
             case GLFW_KEY_2:
-                view.goToPreset(ViewPreset::Side);
+                sceneControls.goToPreset(ViewPreset::Side);
                 break;
             case GLFW_KEY_3:
-                view.goToPreset(ViewPreset::Top);
+                sceneControls.goToPreset(ViewPreset::Top);
                 break;
             case GLFW_KEY_P:
-                view.captures.pictureRequest = shortcut.shift ? PictureRequest::WholeWindow : PictureRequest::ViewOnly;
+                sceneControls.captures.pictureRequest =
+                    shortcut.shift ? PictureRequest::WholeWindow : PictureRequest::ViewOnly;
                 break;
             case GLFW_KEY_V:
-                view.captures.videoToggleRequested = true;
+                sceneControls.captures.videoToggleRequested = true;
                 break;
             case GLFW_KEY_G:
-                view.tableGrid = !view.tableGrid;
+                sceneControls.tableGrid = !sceneControls.tableGrid;
                 break;
             case GLFW_KEY_TAB:
                 menuOpen = !menuOpen;
@@ -227,9 +235,9 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     if (!keys.escape) return;
     if (session.countingDown()) {
         session.cancelCountdown();
-    } else if (!session.motorsOn() && menu.page == Page::ConfirmDriveArm) {
+    } else if (menu.page == Page::ConfirmDriveArm) {
         menu.page = Page::Main;
-    } else if (!session.motorsOn() && (menu.page == Page::ConfirmPlayOnArm || menu.page == Page::ConfirmDelete)) {
+    } else if (menu.page == Page::ConfirmPlayOnArm || menu.page == Page::ConfirmDelete) {
         menu.page = Page::SelectedRecording;
     } else {
         glfwSetWindowShouldClose(window, GLFW_TRUE);
@@ -245,16 +253,16 @@ void playSelectedRecording(MenuState& menu, ArmSession& session) {
 }
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
-              SceneControls& view, const GripperTarget& target, double& wheelNotches) {
+              SceneControls& sceneControls, const GripperTarget& target, double& wheelNotches) {
     const bool busy = mustBeFinishedFirst(currentTask(menu, session));
     if (busy && !menu.wasBusy) menu.section = sectionOfTask(menu, session);
     menu.wasBusy = busy;
 
     bool running[kSectionCount];
     for (int i = 0; i < kSectionCount; ++i) {
-        running[i] = sectionRunning(static_cast<Section>(i), session, view.captures.video.filming());
+        running[i] = sectionRunning(static_cast<Section>(i), session, sceneControls.captures.video.filming());
     }
-    if (frame.menuOpen) drawPage(ui, frame, menu, session, recordings, view, target, wheelNotches);
+    if (frame.menuOpen) drawPage(ui, frame, menu, session, recordings, sceneControls, target, wheelNotches);
     drawRail(ui, frame, running, session, menu);
 
     const bool somethingToSay = session.source != Source::None || menu.shownStatus.isWarning ||

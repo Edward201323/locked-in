@@ -12,8 +12,6 @@ namespace {
 const double kCountdownSeconds = 3;
 const double kIgnorePositionAfterCommandSeconds = 0.15;
 
-enum class Match { FirstWord, Start, Anywhere };
-
 enum class MotorMessage {
     Voltage,
     MoveToStartPrompt,
@@ -26,54 +24,35 @@ enum class MotorMessage {
     Problem,
 };
 
-struct MotorMessageRule {
-    Match match;
+struct MotorMessageStart {
     const char* text;
     MotorMessage meaning;
 };
 
-const MotorMessageRule kMotorMessageRules[] = {
-    {Match::FirstWord, "Supply", MotorMessage::Voltage},
-    {Match::Start, "The arm will move there slowly first", MotorMessage::MoveToStartPrompt},
-    {Match::FirstWord, "Torque", MotorMessage::WhyItMovesToStart},
-    {Match::Start, "The recording starts with the arm", MotorMessage::WhyItMovesToStart},
-    {Match::Anywhere, "has to turn", MotorMessage::WhyItMovesToStart},
-    {Match::FirstWord, "Back", MotorMessage::BackAtRest},
-    {Match::FirstWord, "Going", MotorMessage::GoingToRest},
-    {Match::FirstWord, "Motors", MotorMessage::MotorsSwitched},
-    {Match::FirstWord, "Stopping", MotorMessage::Stopping},
-    {Match::FirstWord, "Fold", MotorMessage::Progress},
-    {Match::FirstWord, "Playing", MotorMessage::Progress},
-    {Match::FirstWord, "Recording:", MotorMessage::Progress},
-    {Match::FirstWord, "Press", MotorMessage::Progress},
-    {Match::FirstWord, "They", MotorMessage::Progress},
+const MotorMessageStart kMotorMessageStarts[] = {
+    {"Supply ", MotorMessage::Voltage},
+    {"The arm will move there slowly first", MotorMessage::MoveToStartPrompt},
+    {"The recording starts with the arm", MotorMessage::WhyItMovesToStart},
+    {"Torque ", MotorMessage::WhyItMovesToStart},
+    {"Back ", MotorMessage::BackAtRest},
+    {"Going ", MotorMessage::GoingToRest},
+    {"Motors ", MotorMessage::MotorsSwitched},
+    {"Stopping ", MotorMessage::Stopping},
+    {"Fold ", MotorMessage::Progress},
+    {"Playing ", MotorMessage::Progress},
+    {"Recording: ", MotorMessage::Progress},
+    {"Press ", MotorMessage::Progress},
+    {"They ", MotorMessage::Progress},
 };
 
 bool startsWith(const std::string& line, const std::string& prefix) {
     return line.rfind(prefix, 0) == 0;
 }
 
-std::string firstWordOf(const std::string& line) {
-    std::istringstream words(line);
-    std::string first;
-    words >> first;
-    return first;
-}
-
-bool matches(const MotorMessageRule& rule, const std::string& line) {
-    switch (rule.match) {
-        case Match::FirstWord:
-            return firstWordOf(line) == rule.text;
-        case Match::Start:
-            return startsWith(line, rule.text);
-        case Match::Anywhere:
-            return line.find(rule.text) != std::string::npos;
-    }
-}
-
 MotorMessage meaningOf(const std::string& line) {
-    for (const MotorMessageRule& rule : kMotorMessageRules) {
-        if (matches(rule, line)) return rule.meaning;
+    if (line.find("has to turn") != std::string::npos) return MotorMessage::WhyItMovesToStart;
+    for (const MotorMessageStart& start : kMotorMessageStarts) {
+        if (startsWith(line, start.text)) return start.meaning;
     }
     return MotorMessage::Problem;
 }
@@ -315,40 +294,24 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
 
 void ArmSession::readMotorMessage(const std::string& line) {
     std::printf("[arm] %s\n", line.c_str());
-    const bool returning = returnToRest == ReturnToRest::RealArmReturning;
-    switch (meaningOf(line)) {
-        case MotorMessage::Voltage:
-            motors.voltageLine = line;
-            break;
-        case MotorMessage::MoveToStartPrompt:
-            answerEnterPrompt();
-            motors.status = "Moving slowly to where the recording starts...";
-            break;
-        case MotorMessage::WhyItMovesToStart:
-            break;
-        case MotorMessage::BackAtRest:
-            motors.backAtRest = true;
-            motors.status = line;
-            break;
-        case MotorMessage::GoingToRest:
-            forgetPlaybackLength();
-            motors.status = line;
-            break;
-        case MotorMessage::MotorsSwitched:
-            if (!returning) motors.status = line;
-            break;
-        case MotorMessage::Stopping:
-            motors.status = line;
-            if (!returning) motors.problem = line;
-            break;
-        case MotorMessage::Progress:
-            motors.status = line;
-            break;
-        case MotorMessage::Problem:
-            motors.status = line;
-            motors.problem = line;
-            break;
+    const MotorMessage message = meaningOf(line);
+    if (message == MotorMessage::WhyItMovesToStart) return;
+    if (message == MotorMessage::Voltage) {
+        motors.voltageLine = line;
+        return;
     }
+    if (message == MotorMessage::MoveToStartPrompt) {
+        answerEnterPrompt();
+        motors.status = "Moving slowly to where the recording starts...";
+        return;
+    }
+
+    if (message == MotorMessage::BackAtRest) motors.backAtRest = true;
+    if (message == MotorMessage::GoingToRest) forgetPlaybackLength();
+    const bool returning = returnToRest == ReturnToRest::RealArmReturning;
+    if (!returning || message != MotorMessage::MotorsSwitched) motors.status = line;
+    const bool stoppedUnasked = message == MotorMessage::Stopping && !returning;
+    if (message == MotorMessage::Problem || stoppedUnasked) motors.problem = line;
 }
 
 bool ArmSession::endRunIfScriptExited(double frameStart, RecordingList& recordings, Toast& toast) {

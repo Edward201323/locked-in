@@ -164,7 +164,7 @@ bool turnWheel(StepRun& run, const std::string& arguments) {
 bool dragBetween(StepRun& run, const std::string& arguments) {
     const std::vector<double> numbers = numbersIn(arguments);
     if (numbers.size() < 4) return false;
-    run.scripted.drag = {{numbers[0], numbers[1]}, {numbers[2], numbers[3]}};
+    run.scripted.drag = PointerDrag{{numbers[0], numbers[1]}, {numbers[2], numbers[3]}};
     run.scripted.dragStartedAt = run.frameStart;
     return true;
 }
@@ -174,7 +174,7 @@ bool dragGripperTarget(StepRun& run, const std::string& arguments) {
     const StateSources& state = run.handles.state;
     const std::optional<ScreenPoint> targetAt = targetOnScreen(state.target, state.camera, state.currentView());
     if (numbers.size() < 2 || !targetAt) return false;
-    run.scripted.drag = {{targetAt->x, targetAt->y}, {targetAt->x + numbers[0], targetAt->y + numbers[1]}};
+    run.scripted.drag = PointerDrag{{targetAt->x, targetAt->y}, {targetAt->x + numbers[0], targetAt->y + numbers[1]}};
     run.scripted.dragStartedAt = run.frameStart;
     return true;
 }
@@ -311,8 +311,10 @@ ScriptedPointer TestScript::takeScriptedPointer(double frameStart, double sinceS
         const std::optional<Point> dragAt = dragPointAfter(options_.drags[k], seconds);
         if (dragAt) pointer.dragAt = dragAt;
     }
-    const std::optional<Point> dragAt = dragPointAfter(scripted_.drag, frameStart - scripted_.dragStartedAt);
-    if (dragAt) pointer.dragAt = dragAt;
+    if (scripted_.drag) {
+        const std::optional<Point> dragAt = dragPointAfter(*scripted_.drag, frameStart - scripted_.dragStartedAt);
+        if (dragAt) pointer.dragAt = dragAt;
+    }
 
     const bool optionClickDue = optionClicksDone_ < options_.clicks.size() &&
                                 sinceStart >= kFirstOptionInputAt + kSecondsPerOptionClickOrKey * optionClicksDone_;

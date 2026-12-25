@@ -50,6 +50,7 @@ enum class Task {
 
 Task currentTask(const MenuState& menu, const ArmSession& session);
 bool mustBeFinishedFirst(Task task);
+const char* sectionName(Section section);
 Section sectionOfTask(const MenuState& menu, const ArmSession& session);
 bool playingSelectedRecording(const MenuState& menu, const ArmSession& session);
 

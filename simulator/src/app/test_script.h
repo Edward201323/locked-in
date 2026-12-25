@@ -28,8 +28,8 @@ struct ScriptedInput {
     double awaitCheckedAt = 0;
 
     std::optional<Point> click;
-    PointerDrag drag;
-    double dragStartedAt = -10;
+    std::optional<PointerDrag> drag;
+    double dragStartedAt = 0;
 
     std::optional<Point> wheelAt;
     double wheelNotches = 0;
