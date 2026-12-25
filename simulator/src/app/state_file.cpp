@@ -6,70 +6,15 @@
 
 namespace {
 
-const char* stateNameOf(Page page) {
-    switch (page) {
-        case Page::Main:
-            return "Main";
-        case Page::SelectedRecording:
-            return "Recording";
-        case Page::NewRecording:
-            return "NewRecording";
-        case Page::ConfirmDriveArm:
-            return "ConfirmEdit";
-        case Page::ConfirmPlayOnArm:
-            return "ConfirmArmPlayback";
-        case Page::ConfirmDelete:
-            return "ConfirmDelete";
-    }
-}
+const char* const kPageNames[] = {"Main", "Recording", "NewRecording", "ConfirmEdit", "ConfirmArmPlayback",
+                                  "ConfirmDelete"};
+const char* const kSourceNames[] = {"None", "Live", "Recording", "Record", "Compose", "Pose", "Edit", "ArmPlayback"};
+const char* const kSectionNames[kSectionCount] = {"Arm", "Recordings", "View", "Keys"};
+const char* const kTracingNames[] = {"waiting", "moving", "refining", "done", "failed"};
 
-const char* stateNameOf(Source source) {
-    switch (source) {
-        case Source::None:
-            return "None";
-        case Source::LiveArm:
-            return "Live";
-        case Source::PlayOnScreen:
-            return "Recording";
-        case Source::RecordByHand:
-            return "Record";
-        case Source::RecordWithSliders:
-            return "Compose";
-        case Source::PoseOnScreen:
-            return "Pose";
-        case Source::DriveArm:
-            return "Edit";
-        case Source::PlayOnArm:
-            return "ArmPlayback";
-    }
-}
-
-const char* stateNameOf(Section section) {
-    switch (section) {
-        case Section::Arm:
-            return "Arm";
-        case Section::Recordings:
-            return "Recordings";
-        case Section::View:
-            return "View";
-        case Section::Keys:
-            return "Keys";
-    }
-}
-
-const char* stateNameOf(Progress::State state) {
-    switch (state) {
-        case Progress::State::Waiting:
-            return "waiting";
-        case Progress::State::Moving:
-            return "moving";
-        case Progress::State::Refining:
-            return "refining";
-        case Progress::State::Done:
-            return "done";
-        case Progress::State::Failed:
-            return "failed";
-    }
+template <typename Enum>
+const char* nameOf(Enum value, const char* const names[]) {
+    return names[static_cast<int>(value)];
 }
 
 void writeSix(std::ostream& out, const char* key, const double* values) {
@@ -84,8 +29,8 @@ void writePoint(std::ostream& out, const char* key, Vec3 point) {
 
 void writeMenu(std::ostream& out, const StateSources& from, double now) {
     const MenuState& menu = from.menu;
-    out << "page=" << stateNameOf(menu.page) << "\n";
-    out << "source=" << stateNameOf(from.session.source) << "\n";
+    out << "page=" << nameOf(menu.page, kPageNames) << "\n";
+    out << "source=" << nameOf(from.session.source, kSourceNames) << "\n";
     out << "status=" << menu.shownStatus.text << "\n";
     out << "status_is_warning=" << menu.shownStatus.isWarning << "\n";
     out << "following=" << menu.shownActivity << "\n";
@@ -159,7 +104,7 @@ void writeView(std::ostream& out, const StateSources& from) {
     const CameraPose& camera = from.camera.pose;
     out << "style=" << from.renderer.style() << "\n";
     out << "menu_open=" << from.menu.open << "\n";
-    out << "shown=" << stateNameOf(from.menu.section) << "\n";
+    out << "shown=" << nameOf(from.menu.section, kSectionNames) << "\n";
     out << "view_width=" << from.currentView().width << "\n";
     out << "table_grid=" << from.tableGrid << "\n";
     writePoint(out, "eye", camera.eye);
@@ -184,7 +129,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
 }
 
 void writeTracing(std::ostream& out, const Progress* progress, const TracedViews& tracedViews) {
-    out << "traced=" << (progress ? stateNameOf(progress->state) : "off") << "\n";
+    out << "traced=" << (progress ? nameOf(progress->state, kTracingNames) : "off") << "\n";
     out << "traced_trouble=" << (progress ? progress->trouble : "") << "\n";
     out << "traces_started=" << tracedViews.requestsSeen << "\n";
     const TracedView* const view = tracedViews.onScreen(progress);

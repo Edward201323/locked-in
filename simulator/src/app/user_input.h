@@ -17,6 +17,7 @@ struct Shortcut {
 
 struct InputQueue {
     void addScroll(double notches, double now);
+    void clearTextKeys();
 
     std::vector<KeyPress> textKeys;
     bool enterPressed = false;

@@ -1,0 +1,347 @@
+#include "run_window.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <GLFW/glfw3.h>
+#include <OpenGL/gl3.h>
+
+#include "../kinematics.h"
+#include "../png.h"
+#include "../renderer.h"
+#include "../udp.h"
+#include "../ui.h"
+#include "arm_session.h"
+#include "captures.h"
+#include "frame_stats.h"
+#include "gripper_target.h"
+#include "menu.h"
+#include "overlay.h"
+#include "recording_list.h"
+#include "scene_items.h"
+#include "state_file.h"
+#include "status_text.h"
+#include "test_script.h"
+#include "trace_to_file.h"
+#include "user_input.h"
+#include "view_camera.h"
+#include "window.h"
+
+namespace {
+
+bool listenForSamples(UdpReceiver& receiver, int port) {
+    std::string error;
+    if (!receiver.open(port, error)) {
+        std::fprintf(stderr, "%s\nIs another simulator or `stream_angles.py listen` running?\n", error.c_str());
+        return false;
+    }
+    std::printf("Listening on 127.0.0.1:%d. Pick a source from the menu in the window.\n", port);
+    return true;
+}
+
+void printKeysHelp() {
+    std::printf("W A S D or the arrow keys move the camera; drag with the mouse to turn it. R, 1, 2, 3 pick a view,\n"
+                "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc quits.\n");
+}
+
+MoveKeys heldMoveKeys(GLFWwindow* window, const TestScript& testScript, double frameStart) {
+    const auto held = [&](int letter, int arrow) {
+        return glfwGetKey(window, letter) == GLFW_PRESS || glfwGetKey(window, arrow) == GLFW_PRESS ||
+               testScript.holdsKey(letter, frameStart);
+    };
+    MoveKeys keys;
+    keys.forward = held(GLFW_KEY_W, GLFW_KEY_UP);
+    keys.back = held(GLFW_KEY_S, GLFW_KEY_DOWN);
+    keys.right = held(GLFW_KEY_D, GLFW_KEY_RIGHT);
+    keys.left = held(GLFW_KEY_A, GLFW_KEY_LEFT);
+    return keys;
+}
+
+int viewWidthPixels(ViewSize view, WindowSize pixels, WindowSize windowPoints) {
+    const double width = view.width * pixels.width / windowPoints.width;
+    return std::max(static_cast<int>(std::lround(width)), 1);
+}
+
+bool nobodySeesThePicture(GLFWwindow* window, const Captures& captures, const TestScript& testScript,
+                          const Options& options) {
+    const bool minimized = glfwGetWindowAttrib(window, GLFW_ICONIFIED);
+    const bool captureWanted = captures.video.filming() || captures.pictureRequest != PictureRequest::None;
+    return minimized && !captureWanted && !testScript.wantsShot() && options.screenshot.empty();
+}
+
+double timeOneRender(Renderer& renderer, int width, int height, double seconds, const Scene& scene,
+                     const std::vector<DrawItem>& items) {
+    glFinish();
+    const double startedAt = glfwGetTime();
+    renderer.render(width, height, seconds, scene, items);
+    const Progress* const progress = renderer.progress();
+    while (progress && progress->state != Progress::State::Failed && progress->moment != progress->asked) {
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        renderer.render(width, height, seconds, scene, items);
+    }
+    glFinish();
+    return (glfwGetTime() - startedAt) * 1000;
+}
+
+void moveForBench(const Arm& arm, size_t benchFrames, ViewCamera& camera, ArmOnScreen& armOnScreen) {
+    camera.pose.heading += 0.2 * kDegrees;
+    const double jointStepDegrees = benchFrames % 100 < 50 ? 0.2 : -0.2;
+    for (int k = 0; k < 5; ++k) {
+        armOnScreen.jointValues[arm.jointMaps[k].joint] += jointStepDegrees * kDegrees;
+    }
+}
+
+void beginUi(Ui& ui, WindowSize pixels, WindowSize windowPoints, const Pointer& pointer,
+             const PointerHistory& history) {
+    const double mouseX = history.turningCamera ? -1 : pointer.x;
+    const double mouseY = history.turningCamera ? -1 : pointer.y;
+    const double pixelsPerPoint = static_cast<double>(pixels.width) / windowPoints.width;
+    const bool menuHoldsMouse = history.pressBeganOnMenu || pointer.scriptedClickOnMenu;
+    ui.begin(pixels.width, pixels.height, pixelsPerPoint, mouseX, mouseY, pointer.clickedMenu, menuHoldsMouse);
+}
+
+bool screenshotDue(const Options& options, const FrameStats& stats, double now) {
+    if (options.screenshot.empty() || stats.frames < 3) return false;
+    return now - stats.startedAt >= options.screenshotAfterSeconds;
+}
+
+bool saveScreenshot(const std::string& path, Renderer& renderer, int width, int height) {
+    const bool saved = writePng(path, width, height, renderer.readPixels(width, height));
+    const Progress* const progress = renderer.progress();
+    if (progress && progress->stuck) {
+        std::fprintf(stderr,
+                     "The graphics chip gave up on the finished picture. This is the best there was, with %.1f samples "
+                     "for each pixel.\n",
+                     progress->samples);
+    }
+    return saved;
+}
+
+void waitForNextFrame(double frameStart, double framePeriod) {
+    if (glfwGetTime() - frameStart >= 0.9 * framePeriod) return;
+    std::this_thread::sleep_for(std::chrono::duration<double>(frameStart + framePeriod - glfwGetTime()));
+}
+
+void showTitle(GLFWwindow* window, std::string title, const Captures& captures, double now) {
+    if (captures.video.filming()) {
+        title += " | recording video " + minutesAndSeconds(now - captures.videoStartedAt);
+    }
+    glfwSetWindowTitle(window, title.c_str());
+}
+
+int reportScreenshot(const std::string& path, bool saved) {
+    if (path.empty()) return 0;
+    if (!saved) {
+        std::fprintf(stderr, "Could not save %s\n", path.c_str());
+        return 1;
+    }
+    std::printf("Saved %s\n", path.c_str());
+    return 0;
+}
+
+}
+
+int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collision) {
+    const bool hasMenu = !options.fixedPose && options.traced.empty();
+    UdpReceiver receiver;
+    if (hasMenu && !listenForSamples(receiver, options.port)) return 1;
+    GLFWwindow* const window = openWindow(options);
+    if (!window) return 1;
+    InputQueue input;
+    queueKeysAndWheel(window, input);
+    printKeysHelp();
+
+    std::string error;
+    Renderer renderer(options.trace);
+    Ui ui;
+    if (!renderer.setStyle(options.style, error) || !ui.init(options.font, error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        glfwTerminate();
+        return 1;
+    }
+
+    ArmOnScreen armOnScreen;
+    setPose(arm, options.fixedPose.value_or(Pose{}), armOnScreen);
+    SceneItems sceneItems = makeSceneItems(arm, meshFiles, collision, options.objects, renderer);
+    std::vector<DrawItem> drawItems;
+    ViewCamera camera(options, collision.tableTopZ);
+    bool tableGrid = options.tableGrid;
+    PointerHistory pointerHistory;
+    GripperTarget target;
+    TracedViews tracedViews;
+    Toast toast;
+    Captures captures(options);
+    RecordingList recordings(options.streamerDir + "/recordings");
+    ArmSession session(options, arm, collision);
+    MenuState menu;
+    menu.open = !options.menuHidden;
+    menu.listScrollNotches = options.testInput.scrollNotches;
+    ViewControls viewControls{camera, renderer, captures, tableGrid, toast, collision, armOnScreen};
+
+    if (hasMenu && options.followLiveArm) {
+        session.start(Source::LiveArm);
+    } else if (hasMenu && !options.playRecording.empty()) {
+        session.start(Source::PlayOnScreen, options.playRecording);
+    }
+    FrameStats stats(glfwGetTime());
+    if (!stats.openFrameLog(options.frameLog)) {
+        glfwTerminate();
+        return 1;
+    }
+
+    const double framePeriod = displayFramePeriodSeconds();
+    bool quitRequested = false;
+    bool otherStylesPrepared = false;
+    bool screenshotSaved = false;
+    const StateSources stateSources{window, hasMenu, ui, renderer, arm, collision, armOnScreen, receiver, session,
+                                    target, menu, recordings, camera, tableGrid, captures, toast, input, stats,
+                                    tracedViews};
+    TestScript testScript(options.testInput, {window, ui, input, arm, armOnScreen, menu.listScrollNotches,
+                                              quitRequested, stateSources});
+
+    while (!quitRequested) {
+        if (glfwWindowShouldClose(window)) {
+            if (session.mayQuitNow()) break;
+            session.finishThenQuit();
+            glfwSetWindowShouldClose(window, GLFW_FALSE);
+        }
+        const double frameStart = glfwGetTime();
+        const double sinceStart = frameStart - stats.startedAt;
+        stats.beginFrame(frameStart);
+        glfwPollEvents();
+
+        std::vector<Shortcut> shortcuts = std::exchange(input.shortcuts, {});
+        testScript.addPressedKeys(sinceStart, shortcuts);
+        testScript.checkAwaitedState(frameStart);
+        testScript.runDueStep(frameStart, sinceStart, shortcuts);
+        const FrameKeys keys = applyShortcuts(shortcuts, viewControls, menu.open);
+
+        Pointer pointer = readPointer(window, testScript.pointerInput(frameStart, sinceStart), ui, pointerHistory);
+        const bool pointerOnMenu = ui.over(pointer.x, pointer.y);
+        double wheelNotches = std::exchange(input.scrollNotches, 0);
+        const bool menuOpen = menu.open;
+        const WindowSize windowPoints = windowSize(window);
+        const ViewSize view = viewSize(hasMenu, menuOpen, windowPoints);
+
+        camera.followGlide(frameStart, wheelNotches != 0 && !pointerOnMenu, input.scrollGestureBeganAt);
+        const bool targetActive = arm.tipLink >= 0 && session.slidersUsable();
+        const TargetGrab grab =
+            updateTargetGrab(target, targetActive, pointer, pointerOnMenu, pointerHistory.turningCamera, camera, view);
+        turnCameraWithMouse(window, pointer, target.grabbed, pointerHistory, camera);
+        camera.moveWithKeys(heldMoveKeys(window, testScript, frameStart), input.textFieldFocused, frameStart);
+        const CameraAxes cameraAxes = camera.axes();
+        const Scene scene{camera.pose.eye, camera.pose.eye + cameraAxes.forward, camera.verticalFov, tableGrid};
+
+        const WindowSize pixels = framebufferSize(window);
+        if (pixels.width == 0 || pixels.height == 0) {
+            glfwWaitEventsTimeout(0.1);
+            stats.forgetFrame();
+            continue;
+        }
+
+        if (hasMenu && !screenshotDue(options, stats, frameStart) && receiver.drain(armOnScreen.sample) > 0) {
+            armOnScreen.jointValues = jointValuesFor(arm, armOnScreen.sample.values);
+            stats.sampleDrawn(armOnScreen.sample);
+        }
+        if (targetActive && target.grabbed) {
+            dragTargetWithMouse(target, pointer, camera, view, collision, wheelNotches);
+            const bool goalMoved = pullArmToTarget(target, arm, collision, session.sliders);
+            if (goalMoved && session.source == Source::DriveArm) session.sendPose(session.sliders.goal);
+        } else if (targetActive) {
+            const bool searchOtherPoses = grab.releasedNow && session.source != Source::DriveArm;
+            settleTargetOnTip(target, searchOtherPoses, arm, collision, session.sliders);
+        }
+        target.shown = targetActive;
+        session.stepScreenArm(frameStart, target.grabbed, toast);
+
+        const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, armOnScreen.jointValues);
+        updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
+        listDrawItems(sceneItems, target.shown, linkPoses, drawItems);
+        const int viewWidth = viewWidthPixels(view, pixels, windowPoints);
+        const int height = pixels.height;
+        if (!options.traced.empty()) {
+            const bool traced = traceToFile(options, scene, drawItems, renderer.meshes(), viewWidth, height);
+            glfwTerminate();
+            return traced ? 0 : 1;
+        }
+        if (options.benchFrames > 0) {
+            const double renderMs = timeOneRender(renderer, viewWidth, height, sinceStart, scene, drawItems);
+            stats.addBenchFrame(renderMs, viewWidth, height);
+            moveForBench(arm, stats.benchFrames(), camera, armOnScreen);
+            if (stats.benchDone(options.benchFrames)) quitRequested = true;
+        } else if (nobodySeesThePicture(window, captures, testScript, options)) {
+            renderer.rest();
+        } else {
+            renderer.render(viewWidth, height, sinceStart, scene, drawItems);
+            if (hasMenu && !otherStylesPrepared && sinceStart > 0.5) {
+                renderer.getReady(viewWidth, height, scene, drawItems);
+                otherStylesPrepared = true;
+            }
+        }
+        const Progress* const tracing = renderer.progress();
+        tracedViews.noteRequest(tracing, camera.pose, armOnScreen.sample.values, tableGrid, viewWidth, height);
+        stats.pictureDrawn(tracing);
+        if (captures.pictureRequest == PictureRequest::ViewOnly) {
+            captures.savePicture(renderer, viewWidth, height, frameStart, toast);
+        }
+        if (keys.escape && !hasMenu) glfwSetWindowShouldClose(window, GLFW_TRUE);
+
+        if (hasMenu) {
+            session.readStreamer(frameStart);
+            const bool runEnded = session.endRunIfStreamerExited(frameStart, recordings, toast);
+            if (runEnded && session.quitWhenFinished) break;
+            recordings.rescanIfDue(frameStart);
+            session.updateRecordingProgress(frameStart, receiver.received);
+            handleMenuKeys(keys, menu, session, window);
+
+            testScript.typeOptionText(sinceStart);
+            ui.keys(input.textKeys, input.enterPressed, input.escapePressed);
+            input.clearTextKeys();
+            beginUi(ui, pixels, windowPoints, pointer, pointerHistory);
+            menu.shownStatus = statusLine(menu, session, stats.readings, frameStart);
+            menu.shownActivity = activityLabel(session);
+            const MenuFrame menuFrame{frameStart, keys, menuOpen, view, windowPoints.width, stats.readings};
+            const Vec3 tip = target.shown ? tipPosition(arm, linkPoses) : Vec3{};
+            drawOverlay(ui, menuFrame, menu, session, toast, tracing, target, tip, camera, cameraAxes);
+            drawMenu(ui, menuFrame, menu, session, recordings, viewControls, target, wheelNotches);
+            ui.end();
+
+            const std::string unansweredLabel = ui.takeUnanswered();
+            if (!unansweredLabel.empty()) testScript.fail("nothing on screen is labelled \"" + unansweredLabel + "\"");
+            if (captures.pictureRequest == PictureRequest::WholeWindow) {
+                captures.savePicture(renderer, pixels.width, height, frameStart, toast);
+            }
+            input.textFieldFocused = ui.editing();
+            const std::string copied = ui.takeCopied();
+            if (!copied.empty()) glfwSetClipboardString(window, copied.c_str());
+        }
+
+        captures.updateVideo(renderer, pixels.width, height, frameStart, toast);
+        ++stats.frames;
+        testScript.saveShotIfAsked(renderer, pixels.width, height);
+        const double now = glfwGetTime();
+        if (screenshotDue(options, stats, now) && tracingEnded(renderer.progress())) {
+            screenshotSaved = saveScreenshot(options.screenshot, renderer, pixels.width, height);
+            break;
+        }
+        stats.workDone((glfwGetTime() - frameStart) * 1000);
+        glfwSwapBuffers(window);
+        if (options.benchFrames <= 0) waitForNextFrame(frameStart, framePeriod);
+        const std::optional<std::string> title =
+            stats.newTitleOncePerSecond(now, receiver, options.fixedPose.has_value());
+        if (title) showTitle(window, *title, captures, now);
+    }
+
+    if (captures.video.filming()) captures.stopVideo(": the simulator was closed", toast);
+    stats.printSummary(options, renderer, receiver, armOnScreen.sample);
+    glfwTerminate();
+    if (testScript.failed) return 3;
+    return reportScreenshot(options.screenshot, screenshotSaved);
+}

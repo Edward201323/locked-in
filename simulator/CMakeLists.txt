@@ -101,6 +101,7 @@ add_executable(simulator
   src/app/options.cpp
   src/app/overlay.cpp
   src/app/recording_list.cpp
+  src/app/run_window.cpp
   src/app/scene_items.cpp
   src/app/state_file.cpp
   src/app/status_text.cpp

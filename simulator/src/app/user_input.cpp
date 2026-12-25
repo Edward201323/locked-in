@@ -103,6 +103,12 @@ void InputQueue::addScroll(double notches, double now) {
     scrollNotches += notches;
 }
 
+void InputQueue::clearTextKeys() {
+    textKeys.clear();
+    enterPressed = false;
+    escapePressed = false;
+}
+
 void queueKeysAndWheel(GLFWwindow* window, InputQueue& input) {
     glfwSetWindowUserPointer(window, &input);
     glfwSetKeyCallback(window, onKey);

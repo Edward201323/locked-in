@@ -1,7 +1,6 @@
 #include "arm_session.h"
 
 #include <cstdio>
-#include <filesystem>
 #include <set>
 #include <sstream>
 
@@ -97,7 +96,7 @@ void ArmSession::start(Source kind, const std::string& name) {
     sliders.ready = false;
     screenArm.pathToRest.clear();
     screenArm.blockedSince = -1;
-    if (!countingDown()) recording.phase = RecordingPhase::NotRecording;
+    recording.phase = RecordingPhase::NotRecording;
     playback.paused = false;
     playback.positionSeconds = 0;
     playback.totalSeconds = 0;
