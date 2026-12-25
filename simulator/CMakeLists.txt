@@ -111,3 +111,15 @@ target_compile_definitions(simulator_tests PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
 )
+
+# The path tracer held against exact answers.
+#   cmake --build simulator/build --target pathtracer_tests && simulator/build/pathtracer_tests [words of a test's name]
+add_executable(pathtracer_tests
+  tests/pathtracer_tests.cpp
+  src/normals.cpp
+  src/shapes.cpp
+  src/stl.cpp
+)
+target_link_libraries(pathtracer_tests PRIVATE pathtracer)
+target_compile_options(pathtracer_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(pathtracer_tests PRIVATE TEST_MESHES="${CMAKE_CURRENT_SOURCE_DIR}/model/assets")

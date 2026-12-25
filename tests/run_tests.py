@@ -13,6 +13,7 @@ What runs, in order:
     unit tests            simulator/build/simulator_tests: the loaders, the mathematics, forward and inverse
                           kinematics, the arm against itself, the socket, the PNG writer, the shapes and the
                           child process
+    path tracer           simulator/build/pathtracer_tests: rays, materials, light and pictures against exact answers
     forward kinematics    simulator/check_fk.py: against the same chain worked out in NumPy and SciPy
     inverse kinematics    simulator --check-ik: random targets, followed and jumped to
     stream_angles         streamer/test_stream_angles.py: the sample format, replay, listen, the recorder's file
@@ -40,6 +41,7 @@ def main() -> int:
     suites = [
         ("build", [["cmake", "-S", str(SIM), "-B", str(BUILD)], ["cmake", "--build", str(BUILD)]]),
         ("unit tests", [[str(BUILD / "simulator_tests")]]),
+        ("path tracer", [[str(BUILD / "pathtracer_tests")]]),
         ("forward kinematics", [[PYTHON, str(SIM / "check_fk.py")]]),
         ("inverse kinematics", [[str(BUILD / "simulator"), "--check-ik", "1000"]]),
         ("stream_angles", [[PYTHON, str(ROOT / "streamer" / "test_stream_angles.py")]]),
