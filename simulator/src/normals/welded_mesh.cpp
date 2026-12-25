@@ -89,8 +89,8 @@ void WeldedMesh::setTolerances() {
         low = minPerAxis(low, p);
         high = maxPerAxis(high, p);
     }
-    tolerance = 1.2e-5f * length(high - low);
-    sliverHeight = 0.5f * tolerance;
+    positionTolerance = 1.2e-5f * length(high - low);
+    sliverHeight = 0.5f * positionTolerance;
 }
 
 void WeldedMesh::measureTriangles(const std::vector<float>& vertices) {
@@ -99,9 +99,9 @@ void WeldedMesh::measureTriangles(const std::vector<float>& vertices) {
     doubledAreas.resize(triangles);
     isSliver.resize(triangles);
     for (uint32_t t = 0; t < triangles; ++t) {
-        const Vec3f a = place(t * 3);
-        const Vec3f b = place(t * 3 + 1);
-        const Vec3f c = place(t * 3 + 2);
+        const Vec3f a = position(t * 3);
+        const Vec3f b = position(t * 3 + 1);
+        const Vec3f c = position(t * 3 + 2);
         const Vec3f normal = cross(b - a, c - a);
         const float longestEdge = std::sqrt(std::max({dot(b - a, b - a), dot(c - b, c - b), dot(a - c, a - c)}));
         const float doubledArea = length(normal);

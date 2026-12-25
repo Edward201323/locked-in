@@ -5,16 +5,16 @@ namespace normals {
 namespace {
 
 const float kLargestRingStepDegrees = 16;
-const float kLargestRingStep = squaredChordOfDegrees(kLargestRingStepDegrees);
+const float kLargestRingStepSquaredChord = squaredChordOfDegrees(kLargestRingStepDegrees);
 const float kSineOfLargestRingStep = std::sin(radians(kLargestRingStepDegrees));
 
 struct PieceEnd {
     float borderLength = 0;
     float similarBorderLength = 0;
-    float widestTurn = 0;
+    float widestSquaredChord = 0;
 
     bool goesOnIntoSimilarPiece() const {
-        return similarBorderLength > 0.3f * borderLength && widestTurn < kLargestRingStep;
+        return similarBorderLength > 0.3f * borderLength && widestSquaredChord < kLargestRingStepSquaredChord;
     }
 };
 
@@ -69,7 +69,7 @@ bool BentPipes::turnsSlightlyAtEnd(uint32_t strip) const {
         const Face& face = surfaces_.faces[other];
         if (face.cylinder != surfaces_.faces[strip].cylinder &&
             std::fabs(dot(axis, face.normal)) < kSineOfLargestRingStep &&
-            surfaces_.turnBetween(strip, other) < kLargestRingStep) {
+            surfaces_.squaredChordBetween(strip, other) < kLargestRingStepSquaredChord) {
             turnsSlightly = true;
         }
     });
@@ -91,9 +91,9 @@ void BentPipes::listStripsOfPossiblePieces() {
 void BentPipes::measureLength(uint32_t strip) {
     const Cylinder& cylinder = cylinderOf(strip);
     Piece& piece = pieces_[surfaces_.faces[strip].cylinder];
-    const Range& places = surfaces_.faces[strip].places;
-    for (uint32_t i = places.begin; i < places.end; ++i) {
-        const float alongAxis = dot(surfaces_.facePlaces[i] - cylinder.pointOnAxis, cylinder.axis);
+    const Range& positions = surfaces_.faces[strip].positions;
+    for (uint32_t i = positions.begin; i < positions.end; ++i) {
+        const float alongAxis = dot(surfaces_.facePositions[i] - cylinder.pointOnAxis, cylinder.axis);
         piece.low = std::min(piece.low, alongAxis);
         piece.high = std::max(piece.high, alongAxis);
     }
@@ -111,8 +111,8 @@ void BentPipes::examineEndEdge(uint32_t strip, uint32_t edge, uint32_t other) {
     const Cylinder& cylinder = surfaces_.cylinders[id];
     Piece& piece = pieces_[id];
 
-    const Vec3f from = mesh_.place(edge);
-    const Vec3f to = mesh_.place(nextCorner(edge));
+    const Vec3f from = mesh_.position(edge);
+    const Vec3f to = mesh_.position(nextCorner(edge));
     const float edgeLength = length(to - from);
     const float lengthAlongAxis = std::fabs(dot(to - from, cylinder.axis));
     if (lengthAlongAxis > 0.5f * edgeLength) return;
@@ -121,16 +121,16 @@ void BentPipes::examineEndEdge(uint32_t strip, uint32_t edge, uint32_t other) {
     const uint32_t endIndex = middle * 2 > piece.low + piece.high ? 1 : 0;
     PieceEnd& end = piece.ends[endIndex];
     end.borderLength += edgeLength;
-    const float turn = surfaces_.turnBetween(strip, other);
-    if (turn > surfaces_.creaseTurn) return;
-    end.widestTurn = std::max(end.widestTurn, turn);
+    const float turn = surfaces_.squaredChordBetween(strip, other);
+    if (turn > surfaces_.creaseSquaredChord) return;
+    end.widestSquaredChord = std::max(end.widestSquaredChord, turn);
 
     const bool isSlanted = lengthAlongAxis > 0.2f * edgeLength;
     const bool leansTooFar = std::fabs(dot(cylinder.axis, surfaces_.faces[other].normal)) > kSineOfLargestRingStep;
     if (isSlanted || leansTooFar) return;
 
     const float distanceFromRingCurve = piece.length() * std::sqrt(turn) / 8;
-    const float mostDistance = std::max(100 * mesh_.tolerance, 0.04f / std::fabs(cylinder.signedCurvature));
+    const float mostDistance = std::max(100 * mesh_.positionTolerance, 0.04f / std::fabs(cylinder.signedCurvature));
     if (distanceFromRingCurve > mostDistance) return;
 
     const Vec3f direction = (to - from) * (1 / edgeLength);
@@ -143,9 +143,9 @@ void BentPipes::examineEndEdge(uint32_t strip, uint32_t edge, uint32_t other) {
 }
 
 bool BentPipes::reachesFromEdge(uint32_t face, Vec3f from, Vec3f direction, float distance) const {
-    const Range& places = surfaces_.faces[face].places;
-    for (uint32_t i = places.begin; i < places.end; ++i) {
-        const Vec3f offset = cross(surfaces_.facePlaces[i] - from, direction);
+    const Range& positions = surfaces_.faces[face].positions;
+    for (uint32_t i = positions.begin; i < positions.end; ++i) {
+        const Vec3f offset = cross(surfaces_.facePositions[i] - from, direction);
         if (dot(offset, offset) >= distance * distance) return true;
     }
     return false;
@@ -167,7 +167,7 @@ std::vector<char> BentPipes::findPiecesOfRings() const {
 
 }
 
-void dropPiecesOfBentPipes(Surfaces& surfaces) {
+void releaseSegmentsOfBentPipes(Surfaces& surfaces) {
     BentPipes(surfaces).drop();
 }
 

@@ -15,11 +15,11 @@ void smoothNormals(Mesh& mesh, double creaseDegrees) {
 
     const WeldedMesh welded(mesh.vertices);
     Surfaces surfaces(welded, static_cast<float>(std::min(creaseDegrees, kMostCreaseDegreesBeforeBoxesLookRound)));
-    const int kPassesForSliversFoldedOntoEachOther = 2;
-    for (int pass = 0; pass < kPassesForSliversFoldedOntoEachOther; ++pass) straightenFoldedSlivers(surfaces);
+    const int kPassesForFacesFoldedOntoEachOther = 2;
+    for (int pass = 0; pass < kPassesForFacesFoldedOntoEachOther; ++pass) straightenFoldedNarrowFaces(surfaces);
     findCylinders(surfaces);
-    dropPiecesOfBentPipes(surfaces);
+    releaseSegmentsOfBentPipes(surfaces);
     markFlatFaces(surfaces);
-    limitSmoothMeetings(surfaces);
+    setBlendLimits(surfaces);
     setCornerNormals(surfaces, mesh.vertices);
 }

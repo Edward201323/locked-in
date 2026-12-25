@@ -18,8 +18,8 @@ public:
 
     uint32_t cornerCount() const { return static_cast<uint32_t>(pointOfCorner.size()); }
     uint32_t triangleCount() const { return cornerCount() / 3; }
-    Vec3f place(uint32_t corner) const { return points[pointOfCorner[corner]]; }
-    Vec3f edge(uint32_t corner) const { return place(nextCorner(corner)) - place(corner); }
+    Vec3f position(uint32_t corner) const { return points[pointOfCorner[corner]]; }
+    Vec3f edge(uint32_t corner) const { return position(nextCorner(corner)) - position(corner); }
 
     std::vector<Vec3f> points;
     std::vector<uint32_t> pointOfCorner;
@@ -27,7 +27,7 @@ public:
     std::vector<Vec3f> triangleNormals;
     std::vector<float> doubledAreas;
     std::vector<char> isSliver;
-    float tolerance = 0;
+    float positionTolerance = 0;
     float sliverHeight = 0;
 
 private:
