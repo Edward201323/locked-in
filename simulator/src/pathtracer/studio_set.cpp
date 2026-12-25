@@ -55,7 +55,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
         inParallel(static_cast<int>(fresh.size()), 0, [&](int i) {
             const Mesh& mesh = meshes[fresh[i]].shape;
             const ScrewHeads screws = makeScrewHeads(mesh);
-            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(closePinholes(mesh))), shapeOf(screws.heads), shapeOf(screws.crosses), studio::printDirection(mesh)};
+            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(closePinholes(mesh))), shapeOf(screws.heads), shapeOf(screws.crossRecesses), studio::printDirection(mesh)};
         });
         for (const DrawItem& item : items) {
             if (item.role == Role::Platform) plinth_ = shapeOf(studio::makePlinth(meshes[item.mesh].shape, 0.03));
