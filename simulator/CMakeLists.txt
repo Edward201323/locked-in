@@ -154,6 +154,7 @@ target_compile_definitions(simulator_tests PRIVATE
 add_executable(pathtracer_tests
   tests/pathtracer_tests.cpp
   tests/engine_tests.cpp
+  tests/job_tests.cpp
   src/normals.cpp
   src/normalstore.cpp
   src/shapes.cpp
