@@ -13,6 +13,9 @@ struct Picture {
 };
 
 inline int cellsToCover(int pixels, int cellPixels) { return (pixels + cellPixels - 1) / cellPixels; }
+inline size_t cellsToCover(int width, int height, int cellPixels) {
+    return static_cast<size_t>(cellsToCover(width, cellPixels)) * cellsToCover(height, cellPixels);
+}
 
 const int kMinNearBloomCellPixels = 16;
 

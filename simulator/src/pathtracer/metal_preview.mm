@@ -6,7 +6,7 @@
 #include <deque>
 #include <iterator>
 
-#include "chip.h"
+#include "picture_memory.h"
 
 namespace pathtracer {
 
@@ -28,16 +28,17 @@ struct Programs {
 };
 
 struct ReusableTextures {
-    id<MTLTexture> matte, rest, spots, guide, historyFrames;
+    SplitLight light;
+    id<MTLTexture> spots, guide, historyFrames;
     simd::uint2 size{0, 0}, tracedFinePixel{0, 0};
 };
 
 struct PreviewMemory {
     int maxTracedWidth = 0, maxTracedHeight = 0;
     id<MTLTexture> fineSpots, matteColor;
-    id<MTLTexture> matte[2], rest[2], guide, light;
-    ReusableTextures reusable[2];
-    int newestReusable = 0;
+    SplitLight exposedThenSmoothed, smoothed;
+    id<MTLTexture> guide, roughGuideThenLight;
+    ReusableTextures reusableOfLastPicture, reusableOfNextPicture;
     id<MTLBuffer> nearBloom, farBloom, print;
 };
 
@@ -123,22 +124,23 @@ std::shared_ptr<PreviewMemory> allocate(int maxTracedWidth, int maxTracedHeight)
         allAllocated = allAllocated && texture;
         return texture;
     };
+    const auto splitLight = [&] {
+        return SplitLight{texture(MTLPixelFormatRGBA16Float), texture(MTLPixelFormatRGBA16Float)};
+    };
     memory->fineSpots = texture(MTLPixelFormatRG32Uint, 2);
     memory->matteColor = texture(MTLPixelFormatRGBA16Float, 2);
     memory->guide = texture(MTLPixelFormatRGBA16Float);
-    memory->light = texture(MTLPixelFormatRGBA16Float);
-    for (int i = 0; i < 2; ++i) {
-        memory->matte[i] = texture(MTLPixelFormatRGBA16Float);
-        memory->rest[i] = texture(MTLPixelFormatRGBA16Float);
-        ReusableTextures& reusable = memory->reusable[i];
-        reusable.matte = texture(MTLPixelFormatRGBA16Float);
-        reusable.rest = texture(MTLPixelFormatRGBA16Float);
-        reusable.guide = texture(MTLPixelFormatRGBA16Float);
-        reusable.spots = texture(MTLPixelFormatRG32Uint);
-        reusable.historyFrames = texture(MTLPixelFormatRG16Float);
+    memory->roughGuideThenLight = texture(MTLPixelFormatRGBA16Float);
+    memory->exposedThenSmoothed = splitLight();
+    memory->smoothed = splitLight();
+    for (ReusableTextures* reusable : {&memory->reusableOfLastPicture, &memory->reusableOfNextPicture}) {
+        reusable->light = splitLight();
+        reusable->guide = texture(MTLPixelFormatRGBA16Float);
+        reusable->spots = texture(MTLPixelFormatRG32Uint);
+        reusable->historyFrames = texture(MTLPixelFormatRG16Float);
     }
-    const size_t nearCells = (maxTracedWidth / kMinNearCellPixels + 1) * (maxTracedHeight / kMinNearCellPixels + 1);
-    const size_t farCells = (maxTracedWidth / kMinFarCellPixels + 1) * (maxTracedHeight / kMinFarCellPixels + 1);
+    const size_t nearCells = cellsToCover(maxTracedWidth, maxTracedHeight, kMinNearCellPixels);
+    const size_t farCells = cellsToCover(maxTracedWidth, maxTracedHeight, kMinFarCellPixels);
     const size_t finePixels = static_cast<size_t>(maxTracedWidth) * maxTracedHeight * 4;
     memory->nearBloom = chip.newBuffer(nearCells * sizeof(float4), MTLResourceStorageModePrivate);
     memory->farBloom = chip.newBuffer(farCells * sizeof(float4), MTLResourceStorageModePrivate);
@@ -162,9 +164,8 @@ private:
     Chip::Work findingSurfaces() const;
     Chip::Work exposing(uint firstRow, uint rows) const;
     Chip::Work reusingLight() const;
-    Chip::Work smoothing(int spacing, id<MTLTexture> matte, id<MTLTexture> rest, id<MTLTexture> matteOut,
-                         id<MTLTexture> restOut) const;
-    Chip::Work developing(id<MTLTexture> matte, id<MTLTexture> rest) const;
+    Chip::Work smoothing(int spacing, const SplitLight& from, const SplitLight& to) const;
+    Chip::Work developing(const SplitLight& smoothedLight) const;
     void bind(id<MTLComputeCommandEncoder> encoder, const Preview& preview) const;
     void bindScene(id<MTLComputeCommandEncoder> encoder) const;
 
@@ -198,12 +199,12 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
       memory_(std::move(memory)),
       things_(Chip::instance().arrange(world)) {
     const simd::uint2 kFinePixelsInTurn[] = {{0, 0}, {1, 1}, {1, 0}, {0, 1}};
-    ReusableTextures& reusable = memory_->reusable[1 - memory_->newestReusable];
+    ReusableTextures& reusable = memory_->reusableOfNextPicture;
     reusable.tracedFinePixel = kFinePixelsInTurn[picturesRendered % 4];
     reusable.size = simd::make_uint2(tracedWidth_, tracedHeight_);
     now_ = reusable;
     const bool reusesLast = last.memory && last.world && last.world->thingCount() == world.thingCount();
-    before_ = last.memory ? last.memory->reusable[last.memory->newestReusable] : reusable;
+    before_ = last.memory ? last.memory->reusableOfLastPicture : reusable;
     viewBefore_ = reusesLast ? last.view : view;
     placementsBefore_ = reusesLast ? last.placements : things_.placements;
 
@@ -244,16 +245,16 @@ std::vector<Chip::Work> PreviewPasses::all(double msPerPixel) const {
         works.push_back(exposing(row, std::min(rowsInPiece, tracedHeight_ - row)));
     }
     works.push_back(reusingLight());
-    id<MTLTexture> matte = now_.matte;
-    id<MTLTexture> rest = now_.rest;
-    int target = 0;
+    SplitLight from = now_.light;
+    SplitLight to = memory_->exposedThenSmoothed;
+    SplitLight nextTarget = memory_->smoothed;
     for (const int spacing : {16, 8, 4, 2, 1}) {
-        works.push_back(smoothing(spacing, matte, rest, memory_->matte[target], memory_->rest[target]));
-        matte = memory_->matte[target];
-        rest = memory_->rest[target];
-        target = 1 - target;
+        works.push_back(smoothing(spacing, from, to));
+        from = to;
+        std::swap(to, nextTarget);
     }
-    works.push_back(developing(matte, rest));
+    const SplitLight& smoothedLight = from;
+    works.push_back(developing(smoothedLight));
     return works;
 }
 
@@ -274,27 +275,26 @@ Chip::Work PreviewPasses::exposing(uint firstRow, uint rows) const {
         preview.firstRow = firstRow;
         bind(encoder, preview);
         bindScene(encoder);
-        [encoder setTexture:memory_->matte[0] atIndex:kMatteOutTexture];
-        [encoder setTexture:memory_->rest[0] atIndex:kRestOutTexture];
+        [encoder setTexture:memory_->exposedThenSmoothed.matteAndNoise atIndex:kMatteOutTexture];
+        [encoder setTexture:memory_->exposedThenSmoothed.restAndNoise atIndex:kRestOutTexture];
         dispatch(encoder, programs_.expose, tracedWidth_, rows);
     };
 }
 
 Chip::Work PreviewPasses::reusingLight() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
-        const id<MTLTexture> roughGuide = memory_->light;
         bind(encoder, preview_);
         [encoder setTexture:now_.spots atIndex:kSpotsTexture];
-        [encoder setTexture:memory_->matte[0] atIndex:kMatteTexture];
-        [encoder setTexture:memory_->rest[0] atIndex:kRestTexture];
+        [encoder setTexture:memory_->exposedThenSmoothed.matteAndNoise atIndex:kMatteTexture];
+        [encoder setTexture:memory_->exposedThenSmoothed.restAndNoise atIndex:kRestTexture];
         const int nearSpacing = 1;
         [encoder setBytes:&nearSpacing length:sizeof nearSpacing atIndex:kSpacingBuffer];
         [encoder setTexture:memory_->guide atIndex:kGuideTexture];
-        [encoder setTexture:roughGuide atIndex:kGuideOutTexture];
+        [encoder setTexture:memory_->roughGuideThenLight atIndex:kGuideOutTexture];
         dispatch(encoder, programs_.guide, tracedWidth_, tracedHeight_);
         const int wideSpacing = 2;
         [encoder setBytes:&wideSpacing length:sizeof wideSpacing atIndex:kSpacingBuffer];
-        [encoder setTexture:roughGuide atIndex:kGuideTexture];
+        [encoder setTexture:memory_->roughGuideThenLight atIndex:kGuideTexture];
         [encoder setTexture:memory_->guide atIndex:kGuideOutTexture];
         dispatch(encoder, programs_.guide, tracedWidth_, tracedHeight_);
 
@@ -303,11 +303,11 @@ Chip::Work PreviewPasses::reusingLight() const {
         [encoder setBuffer:placementsBefore_ offset:0 atIndex:kPlacementsBeforeBuffer];
         [encoder setTexture:memory_->guide atIndex:kGuideTexture];
         [encoder setTexture:now_.guide atIndex:kGuideOutTexture];
-        [encoder setTexture:now_.matte atIndex:kMatteOutTexture];
-        [encoder setTexture:now_.rest atIndex:kRestOutTexture];
+        [encoder setTexture:now_.light.matteAndNoise atIndex:kMatteOutTexture];
+        [encoder setTexture:now_.light.restAndNoise atIndex:kRestOutTexture];
         [encoder setTexture:now_.historyFrames atIndex:kHistoryFramesOutTexture];
-        [encoder setTexture:before_.matte atIndex:kMatteBeforeTexture];
-        [encoder setTexture:before_.rest atIndex:kRestBeforeTexture];
+        [encoder setTexture:before_.light.matteAndNoise atIndex:kMatteBeforeTexture];
+        [encoder setTexture:before_.light.restAndNoise atIndex:kRestBeforeTexture];
         [encoder setTexture:before_.spots atIndex:kSpotsBeforeTexture];
         [encoder setTexture:before_.guide atIndex:kGuideBeforeTexture];
         [encoder setTexture:before_.historyFrames atIndex:kHistoryFramesBeforeTexture];
@@ -315,22 +315,21 @@ Chip::Work PreviewPasses::reusingLight() const {
     };
 }
 
-Chip::Work PreviewPasses::smoothing(int spacing, id<MTLTexture> matte, id<MTLTexture> rest, id<MTLTexture> matteOut,
-                                    id<MTLTexture> restOut) const {
+Chip::Work PreviewPasses::smoothing(int spacing, const SplitLight& from, const SplitLight& to) const {
     return [=](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder, preview_);
         [encoder setBytes:&spacing length:sizeof spacing atIndex:kSpacingBuffer];
         [encoder setTexture:now_.spots atIndex:kSpotsTexture];
-        [encoder setTexture:matte atIndex:kMatteTexture];
-        [encoder setTexture:rest atIndex:kRestTexture];
+        [encoder setTexture:from.matteAndNoise atIndex:kMatteTexture];
+        [encoder setTexture:from.restAndNoise atIndex:kRestTexture];
         [encoder setTexture:now_.guide atIndex:kGuideTexture];
-        [encoder setTexture:matteOut atIndex:kMatteOutTexture];
-        [encoder setTexture:restOut atIndex:kRestOutTexture];
+        [encoder setTexture:to.matteAndNoise atIndex:kMatteOutTexture];
+        [encoder setTexture:to.restAndNoise atIndex:kRestOutTexture];
         dispatch(encoder, programs_.smooth, tracedWidth_, tracedHeight_);
     };
 }
 
-Chip::Work PreviewPasses::developing(id<MTLTexture> matte, id<MTLTexture> rest) const {
+Chip::Work PreviewPasses::developing(const SplitLight& smoothedLight) const {
     return [=](id<MTLComputeCommandEncoder> encoder) {
         const double nearCell = nearBloomCellPixels(view_.width, view_.height) * scale_ / 2;
         const int nearCellPixels = std::max(kMinNearCellPixels, static_cast<int>(std::lround(nearCell)));
@@ -338,11 +337,11 @@ Chip::Work PreviewPasses::developing(id<MTLTexture> matte, id<MTLTexture> rest) 
         const BloomGrid farGrid = bloomGridOver(tracedWidth_, tracedHeight_, nearCellPixels * kNearCellsPerFarCell);
         bind(encoder, preview_);
         [encoder setTexture:now_.spots atIndex:kSpotsTexture];
-        [encoder setTexture:matte atIndex:kMatteTexture];
-        [encoder setTexture:rest atIndex:kRestTexture];
+        [encoder setTexture:smoothedLight.matteAndNoise atIndex:kMatteTexture];
+        [encoder setTexture:smoothedLight.restAndNoise atIndex:kRestTexture];
         [encoder setTexture:memory_->matteColor atIndex:kMatteColorTexture];
         [encoder setTexture:memory_->fineSpots atIndex:kFineSpotsTexture];
-        [encoder setTexture:memory_->light atIndex:kLightTexture];
+        [encoder setTexture:memory_->roughGuideThenLight atIndex:kLightTexture];
         [encoder setBytes:&nearGrid length:sizeof nearGrid atIndex:kNearGridBuffer];
         [encoder setBuffer:memory_->nearBloom offset:0 atIndex:kNearBloomBuffer];
         [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
@@ -430,7 +429,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
 
     if (isMoving) size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
     size.finished();
-    memory->newestReusable = 1 - memory->newestReusable;
+    std::swap(memory->reusableOfLastPicture, memory->reusableOfNextPicture);
     last.fineWidth = 2 * passes.tracedWidth();
     last.fineHeight = 2 * passes.tracedHeight();
     last.memory = memory;

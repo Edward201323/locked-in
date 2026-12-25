@@ -26,12 +26,7 @@ std::optional<PictureMemory> allocate(int width, int height) {
         allAllocated = allAllocated && texture;
         return texture;
     };
-    const auto cellsOf = [&](int cellPixels) {
-        return static_cast<size_t>(cellsToCover(width, cellPixels)) * cellsToCover(height, cellPixels);
-    };
-    const auto bloomCells = [&](int minCellPixels) {
-        return static_cast<size_t>(width / minCellPixels + 1) * (height / minCellPixels + 1);
-    };
+    const auto cellsOf = [&](int cellPixels) { return cellsToCover(width, height, cellPixels); };
     const auto splitLight = [&] {
         return SplitLight{texture(MTLPixelFormatRGBA16Float), texture(MTLPixelFormatRGBA16Float)};
     };
@@ -52,8 +47,8 @@ std::optional<PictureMemory> allocate(int width, int height) {
     memory.batchList = onlyOnChip(std::max(pixels, mostBatchesInRow) * sizeof(uint32_t));
     memory.batchListLength = shared(sizeof(uint32_t));
     memory.batchSums = onlyOnChip(kMaxBatchesPerPiece * sizeof(PixelSums));
-    memory.nearBloom = onlyOnChip(bloomCells(kMinNearBloomCellPixels) * sizeof(float4));
-    memory.farBloom = onlyOnChip(bloomCells(kMinNearBloomCellPixels * kNearCellsPerFarCell) * sizeof(float4));
+    memory.nearBloom = onlyOnChip(cellsOf(kMinNearBloomCellPixels) * sizeof(float4));
+    memory.farBloom = onlyOnChip(cellsOf(kMinNearBloomCellPixels * kNearCellsPerFarCell) * sizeof(float4));
     memory.print = shared(pixels * 3);
     memory.unfiltered = splitLight();
     memory.filteredOnce = splitLight();
