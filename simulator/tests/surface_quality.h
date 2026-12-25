@@ -127,7 +127,9 @@ inline Truth findTruth(const Mesh& mesh) {
         const bool opposite = place[a] == place[bEnd];
         around[a / 3].push_back(static_cast<uint32_t>(t.edges.size()));
         around[b / 3].push_back(static_cast<uint32_t>(t.edges.size()));
-        t.edges.push_back({{a, aEnd}, {opposite ? bEnd : b, opposite ? b : bEnd}, angleBetween(t.facing[a / 3], t.facing[b / 3]),
+        t.edges.push_back({{a, aEnd},
+                           {opposite ? bEnd : b, opposite ? b : bEnd},
+                           angleBetween(t.facing[a / 3], t.facing[b / 3]),
                            length(placeOf(mesh, aEnd) - placeOf(mesh, a))});
     }
 
@@ -138,7 +140,8 @@ inline Truth findTruth(const Mesh& mesh) {
                 if (e != from && (next == from || t.edges[e].lengthMetres > t.edges[next].lengthMetres)) next = e;
             }
             if (next == from) break;
-            const size_t other = t.edges[next].cornerA[0] / 3 == triangle ? t.edges[next].cornerB[0] / 3 : t.edges[next].cornerA[0] / 3;
+            const size_t other =
+                t.edges[next].cornerA[0] / 3 == triangle ? t.edges[next].cornerB[0] / 3 : t.edges[next].cornerA[0] / 3;
             triangle = other, from = next;
             if (t.height[triangle] > kSliverMetres / 2) break;
         }
@@ -226,7 +229,8 @@ inline Truth findTruth(const Mesh& mesh) {
         const int a = t.patch[t.edges[e].cornerA[0] / 3], b = t.patch[t.edges[e].cornerB[0] / 3];
         if (round[a] >= 0 || round[b] >= 0 || width[a] < kSliverMetres || width[b] < kSliverMetres) continue;
         if (angleBetween(t.patchFacing[a], t.patchFacing[b]) < 0.3) continue;
-        const Vec3 from = placeOf(mesh, t.edges[e].cornerA[0]), axis = normalize(placeOf(mesh, t.edges[e].cornerA[1]) - from);
+        const Vec3 from = placeOf(mesh, t.edges[e].cornerA[0]),
+                   axis = normalize(placeOf(mesh, t.edges[e].cornerA[1]) - from);
         if (std::fabs(dot(axis, t.patchFacing[a])) > 0.002 || std::fabs(dot(axis, t.patchFacing[b])) > 0.002) continue;
         const Vec3 side = normalize(t.patchFacing[a] - axis * dot(axis, t.patchFacing[a])), over = cross(axis, side);
         CircleFit fitInMillimetres;
@@ -302,7 +306,8 @@ inline Truth findTruth(const Mesh& mesh) {
         if (a < 0 || b < 0 || a == b || std::fabs(t.cylinders[a].radius / t.cylinders[b].radius - 1) > 0.1) continue;
         const double bend = angleBetween(t.cylinders[a].axis, t.cylinders[b].axis);
         if (std::min(bend, 180 - bend) < 1 || std::min(bend, 180 - bend) > kCreaseDegrees) continue;
-        if (std::find(runsInto[a].begin(), runsInto[a].end(), b) == runsInto[a].end()) runsInto[a].push_back(b), runsInto[b].push_back(a);
+        if (std::find(runsInto[a].begin(), runsInto[a].end(), b) == runsInto[a].end())
+            runsInto[a].push_back(b), runsInto[b].push_back(a);
     }
     std::vector<char> ring(patches, 0);
     for (size_t p = 0; p < patches; ++p) {
@@ -374,8 +379,10 @@ struct Score {
         return 0;
     }
     void add(const Score& o) {
-        flatArea += o.flatArea, flatTilt += o.flatTilt, flatOver += o.flatOver, flatWorst = std::max(flatWorst, o.flatWorst);
-        roundArea += o.roundArea, roundTilt += o.roundTilt, roundOver += o.roundOver, roundWorst = std::max(roundWorst, o.roundWorst);
+        flatArea += o.flatArea, flatTilt += o.flatTilt, flatOver += o.flatOver,
+            flatWorst = std::max(flatWorst, o.flatWorst);
+        roundArea += o.roundArea, roundTilt += o.roundTilt, roundOver += o.roundOver,
+            roundWorst = std::max(roundWorst, o.roundWorst);
         otherArea += o.otherArea, notUnit += o.notUnit, backwards += o.backwards;
         hardLength += o.hardLength, hardKept += o.hardKept, softLength += o.softLength, softKept += o.softKept;
         shallowLength += o.shallowLength, shallowKept += o.shallowKept;
@@ -427,7 +434,9 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
         auto look = [&](double u, double v) {
             const double off = tilt(u, v), share = 1.0 / (kSplit * kSplit);
             sum += off * share, over += off > kVisibleTiltDegrees ? share : 0;
-            if (area > 0) (flat ? s.flatTilts : s.roundTilts).push_back({static_cast<float>(off), static_cast<float>(area * share)});
+            if (area > 0)
+                (flat ? s.flatTilts : s.roundTilts)
+                    .push_back({static_cast<float>(off), static_cast<float>(area * share)});
         };
         for (int row = 0; row < kSplit; ++row) {
             for (int column = 0; column + row < kSplit; ++column) {
@@ -438,9 +447,11 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
         if (truth.height[i] > kSliverMetres) tilt(0, 0), tilt(1, 0), tilt(0, 1);
         if (!(area > 0)) worst = 0;
         if (flat) {
-            s.flatArea += area, s.flatTilt += area * sum, s.flatOver += area * over, s.flatWorst = std::max(s.flatWorst, worst);
+            s.flatArea += area, s.flatTilt += area * sum, s.flatOver += area * over,
+                s.flatWorst = std::max(s.flatWorst, worst);
         } else {
-            s.roundArea += area, s.roundTilt += area * sum, s.roundOver += area * over, s.roundWorst = std::max(s.roundWorst, worst);
+            s.roundArea += area, s.roundTilt += area * sum, s.roundOver += area * over,
+                s.roundWorst = std::max(s.roundWorst, worst);
         }
     }
     for (const Truth::Edge& e : truth.edges) {
@@ -476,7 +487,8 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
     }
     for (size_t i = 0; i < truth.area.size() * 3; ++i) {
         const int p = truth.patch[i / 3];
-        if (truth.height[i / 3] > 5e-6) lean[p] = std::max(lean[p], angleBetween(normalOf(mesh, i), truth.patchFacing[p]));
+        if (truth.height[i / 3] > 5e-6)
+            lean[p] = std::max(lean[p], angleBetween(normalOf(mesh, i), truth.patchFacing[p]));
     }
     for (size_t p = 0; p < rim.size(); ++p) {
         const bool strip = truth.patchWidth[p] > 40e-6 && truth.patchWidth[p] < kStripMetres &&
@@ -485,7 +497,9 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
     }
     std::vector<std::array<std::pair<double, double>, 2>> sides(truth.area.size());
     for (const Truth::Edge& e : truth.edges) {
-        const double jump = (angleBetween(normalOf(mesh, e.cornerA[0]), normalOf(mesh, e.cornerB[0])) + angleBetween(normalOf(mesh, e.cornerA[1]), normalOf(mesh, e.cornerB[1]))) / 2;
+        const double jump = (angleBetween(normalOf(mesh, e.cornerA[0]), normalOf(mesh, e.cornerB[0])) +
+                             angleBetween(normalOf(mesh, e.cornerA[1]), normalOf(mesh, e.cornerB[1]))) /
+                            2;
         for (const uint32_t corner : {e.cornerA[0], e.cornerB[0]}) {
             auto& two = sides[corner / 3];
             const bool isSoftBend = e.turnDegrees > 10 && e.turnDegrees < kCreaseDegrees - 2;
