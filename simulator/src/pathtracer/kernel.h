@@ -149,7 +149,7 @@ struct Room {
     float3 paperColor;
     float2 tableCentre, tableHalf;
     float paperHeight, tableTop, paperFlat, paperCurve, paperTop;
-    float wallLamps;  // the light on the wall by lamps of its own, or it would go dark towards the top
+    float wallLamps;  // see wallLight()
     int grid;         // lines every 10 cm on the table
 };
 
@@ -444,6 +444,21 @@ inline float paperAlong(LOCAL const Room& room, Ray ray) {
     return max(t, 0.0f);
 }
 
+// The light on the wall by lamps of its own, as in any studio, or it would go dark towards the top. They also make up for
+// what the softboxes do not give it: those shine forwards, and where the wall passes behind one there would be an edge.
+inline float3 wallLight(LOCAL const Room& room, float3 position, float3 normal) {
+    float3 light = vec3(0.98f, 0.99f, 1.02f) * room.wallLamps;
+    for (int i = 0; i < room.boxCount; ++i) {
+        const Softbox box = room.boxes[i];
+        const float3 to = box.centre - position;
+        const float distance2 = dot(to, to);
+        const float3 toward = to / sqrt(distance2);
+        const float missing = 1.0f - max(-dot(toward, box.front), 0.0f);
+        light += box.radiance * (4.0f * length(box.across) * length(box.up) * missing * max(dot(normal, toward), 0.0f) / distance2);
+    }
+    return light;
+}
+
 inline Surface paperAt(LOCAL const Room& room, float3 position) {
     const float3 p = position - vec3(room.tableCentre.x, room.tableCentre.y, room.paperHeight);
     float3 outward;
@@ -458,7 +473,7 @@ inline Surface paperAt(LOCAL const Room& room, float3 position) {
     surface.start = position + surface.facet * 1e-5f;
     surface.matte = room.paperColor;
     surface.mirror = vec3(0.0f);
-    surface.glow = room.paperColor / kPi * vec3(0.98f, 0.99f, 1.02f) * (room.wallLamps * smoothstep(0.35f, 3.2f, along));
+    surface.glow = room.paperColor / kPi * wallLight(room, position, surface.normal) * smoothstep(0.35f, 3.2f, along);
     surface.roughness = 1.0f, surface.coat = 0.0f;
     return surface;
 }
@@ -608,9 +623,11 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
         const bool slot = max(min(arms.x, arms.y) - 0.15f, max(arms.x, arms.y) - 0.62f) < 0.0f;
         s.matte = vec3(0.0f), s.mirror = vec3(0.90f, 0.88f, 0.85f) * (slot ? 0.1f : 1.0f), s.roughness = 0.42f;
     } else if (look.kind == kTable) {
-        s.roughness = 0.27f;
+        // Studio says 0.27 for both, but then shows the arm in the linoleum as sharply as this does, and so do photographs.
+        const bool onTop = room.tableTop - s.position.z < 0.0021f;
+        s.roughness = onTop ? 0.15f : 0.27f;
         float shiny = 0.5f;
-        s.matte = room.tableTop - s.position.z < 0.0021f ? linoleum(room, s.position.xy, shiny) : plywood(room, s.position, s.normal);
+        s.matte = onTop ? linoleum(room, s.position.xy, shiny) : plywood(room, s.position, s.normal);
         s.mirror = vec3(0.04f * shiny);
     }
     // Round shapes are made of flat triangles, so near its outline the normal of the round one can point away from the viewer.
