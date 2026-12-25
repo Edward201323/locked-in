@@ -14,7 +14,7 @@ namespace pathtracer {
 namespace {
 
 const uint kSamplesBeforePlanning = 16;
-const uint kSamplesBeforeFirstComparison = kSamplesBeforePlanning / 2;
+const uint kSamplesBeforeFirstEstimate = kSamplesBeforePlanning / 2;
 const int kMaxPlannedRounds = 12;
 const float kSafetyMarginOfAllowedNoise = 0.8f;
 const double kPieceMs = 5;
@@ -115,11 +115,11 @@ struct MetalExposure::Implementation {
     void startOverOrGiveUp();
     Outcome expose(uint samples, const std::atomic<bool>* stop);
     bool makePrint();
-    bool updateLight(double& ms);
+    bool filterNewSamples(double& ms);
 
 private:
     uint maxSamplesInPasses() const;
-    Outcome tracePass(uint samples, const std::atomic<bool>* stop);
+    Outcome tracePassOverTiles(uint samples, const std::atomic<bool>* stop);
     Outcome traceUncleanTiles(uint samples, const std::atomic<bool>* stop);
     double pixelsInUncleanTiles() const;
     bool updateUncleanTiles();
@@ -129,9 +129,9 @@ private:
     bool listNextRows();
     bool traceNextBatches();
     void finishPlannedRound();
-    bool compareWithLightBefore(Planning planning);
+    bool filterAndEstimateNoise(Planning planning);
 
-    std::vector<Chip::Work> lightFromSamples() const;
+    std::vector<Chip::Work> filteringSamples() const;
     Chip::Work splittingLight() const;
     void addSmoothing(FilterRound round, std::vector<Chip::Work>& works) const;
     Chip::Work smoothing(FilterRound round, int spacing, const SplitLight& from, const SplitLight& to) const;
@@ -282,15 +282,15 @@ uint MetalExposure::Implementation::maxSamplesInPasses() const {
 
 MetalExposure::Implementation::Outcome MetalExposure::Implementation::expose(uint samples,
                                                                              const std::atomic<bool>* stop) {
-    return samplesPerPixelDone < maxSamplesInPasses() ? tracePass(samples, stop) : tracePlannedRound(stop);
+    return samplesPerPixelDone < maxSamplesInPasses() ? tracePassOverTiles(samples, stop) : tracePlannedRound(stop);
 }
 
-MetalExposure::Implementation::Outcome MetalExposure::Implementation::tracePass(uint samples,
-                                                                                const std::atomic<bool>* stop) {
+MetalExposure::Implementation::Outcome MetalExposure::Implementation::tracePassOverTiles(
+    uint samples, const std::atomic<bool>* stop) {
     const bool willPlan = mode == Mode::UntilFilteredPictureIsClean;
-    const bool stopsForComparison = willPlan && samplesPerPixelDone < kSamplesBeforeFirstComparison;
+    const bool isBeforeFirstEstimate = willPlan && samplesPerPixelDone < kSamplesBeforeFirstEstimate;
     if (tilesTracedInPass == 0) {
-        const uint mostNow = stopsForComparison ? kSamplesBeforeFirstComparison : maxSamplesInPasses();
+        const uint mostNow = isBeforeFirstEstimate ? kSamplesBeforeFirstEstimate : maxSamplesInPasses();
         samplesPerPixelAfterPass = std::min(samplesPerPixelDone + samples, mostNow);
     }
     const uint samplesInPass = samplesPerPixelAfterPass - samplesPerPixelDone;
@@ -300,8 +300,8 @@ MetalExposure::Implementation::Outcome MetalExposure::Implementation::tracePass(
     samplesPerPixelDone = samplesPerPixelAfterPass;
     tilesTracedInPass = 0;
     if (willPlan) {
-        const bool isTimeToCompare = samplesPerPixelDone == kSamplesBeforeFirstComparison;
-        if (isTimeToCompare && !compareWithLightBefore(Planning::None)) return Outcome::ChipFailed;
+        const bool isTimeToEstimate = samplesPerPixelDone == kSamplesBeforeFirstEstimate;
+        if (isTimeToEstimate && !filterAndEstimateNoise(Planning::None)) return Outcome::ChipFailed;
         return Outcome::Finished;
     }
     if (mode == Mode::UntilTilesAreClean && !updateUncleanTiles()) return Outcome::ChipFailed;
@@ -382,7 +382,7 @@ MetalExposure::Implementation::Outcome MetalExposure::Implementation::tracePlann
 }
 
 bool MetalExposure::Implementation::startPlannedRound() {
-    if (!compareWithLightBefore(Planning::MoreSamples)) return false;
+    if (!filterAndEstimateNoise(Planning::MoreSamples)) return false;
     const auto* batchesInRow = static_cast<const uint32_t*>(memory->batchesInRow.contents);
     samplesPlannedInRound = std::accumulate(batchesInRow, batchesInRow + view.height, 0.0) * kSamplesPerBatch;
     rowsListed = 0;
@@ -391,10 +391,10 @@ bool MetalExposure::Implementation::startPlannedRound() {
     return true;
 }
 
-bool MetalExposure::Implementation::compareWithLightBefore(Planning planning) {
-    if (!updateLight(times.samples)) return false;
+bool MetalExposure::Implementation::filterAndEstimateNoise(Planning planning) {
+    if (!filterNewSamples(times.samples)) return false;
     std::memset(memory->batchesInRow.contents, 0, memory->batchesInRow.length);
-    const auto comparing = [&](id<MTLComputeCommandEncoder> encoder) {
+    const auto estimating = [&](id<MTLComputeCommandEncoder> encoder) {
         const SamplePlan plan = samplePlan();
         const MTLSize areas = MTLSizeMake(plan.areasAcross, plan.areasDown, 1);
         const MTLSize areasPerGroup = MTLSizeMake(8, 4, 1);
@@ -406,7 +406,7 @@ bool MetalExposure::Implementation::compareWithLightBefore(Planning planning) {
         dispatch(encoder, programs().planSamplesOfAreas, areas, areasPerGroup);
         dispatchPerPixel(encoder, programs().countBatchesWanted);
     };
-    return run({comparing}, times.samples);
+    return run({estimating}, times.samples);
 }
 
 bool MetalExposure::Implementation::listNextRows() {
@@ -451,26 +451,26 @@ bool MetalExposure::Implementation::traceNextBatches() {
 }
 
 void MetalExposure::Implementation::finishPlannedRound() {
-    const bool plannedTooFewToSee = samplesPlannedInRound * 100 < totalSamplesTraced;
+    const bool plannedUnderOnePercent = samplesPlannedInRound * 100 < totalSamplesTraced;
     const auto* areas = static_cast<const Area*>(memory->areas.contents);
     float worstSquaredError = 0;
     for (size_t i = 0; i < memory->areas.length / sizeof(Area); ++i) {
         worstSquaredError = std::max(worstSquaredError, areas[i].squaredErrorOverAllowed);
     }
     worstNoiseOutOf255 = settings.allowedNoiseOutOf255;
-    if (!plannedTooFewToSee) worstNoiseOutOf255 *= std::sqrt(worstSquaredError);
+    if (!plannedUnderOnePercent) worstNoiseOutOf255 *= std::sqrt(worstSquaredError);
     ++plannedRounds;
-    done = plannedTooFewToSee || plannedRounds >= kMaxPlannedRounds;
+    done = plannedUnderOnePercent || plannedRounds >= kMaxPlannedRounds;
 }
 
-bool MetalExposure::Implementation::updateLight(double& ms) {
+bool MetalExposure::Implementation::filterNewSamples(double& ms) {
     if (totalSamplesInLight == totalSamplesTraced) return true;
-    const bool completed = run(lightFromSamples(), ms);
+    const bool completed = run(filteringSamples(), ms);
     totalSamplesInLight = completed ? totalSamplesTraced : kNoLightYet;
     return completed;
 }
 
-std::vector<Chip::Work> MetalExposure::Implementation::lightFromSamples() const {
+std::vector<Chip::Work> MetalExposure::Implementation::filteringSamples() const {
     if (settings.skipsNoiseFilter) {
         return {[this](id<MTLComputeCommandEncoder> encoder) {
             bindSampleSums(encoder, shotOf(0, 0));
@@ -569,7 +569,7 @@ bool MetalExposure::Implementation::makePrint() {
     for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
         times.filter = 0;
         times.develop = 0;
-        if (updateLight(times.filter) && run({developing()}, times.develop)) return true;
+        if (filterNewSamples(times.filter) && run({developing()}, times.develop)) return true;
     }
     failure = kGaveUpOnAllAttempts;
     done = true;
@@ -637,7 +637,9 @@ Picture MetalExposure::picture() const {
         double ms = 0;
         if (!implementation_->memory) return picture;
         bool hasLight = false;
-        for (int attempt = 0; attempt < kMaxAttempts && !hasLight; ++attempt) hasLight = implementation_->updateLight(ms);
+        for (int attempt = 0; attempt < kMaxAttempts && !hasLight; ++attempt) {
+            hasLight = implementation_->filterNewSamples(ms);
+        }
         if (!hasLight) return picture;
         Chip& chip = Chip::instance();
         id<MTLBuffer> copy = chip.newBuffer(pixels * sizeof(float4));
