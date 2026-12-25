@@ -87,7 +87,6 @@ struct Options {
     std::string traced;
     std::string traceLinear;
     std::string traceEngine = "auto";
-    bool traceRaw = false;
     pathtracer::Settings trace;
 };
 
@@ -154,13 +153,15 @@ const char* const kUsage =
     "  --traced FILE.png        path-trace the view instead of drawing it, however long that takes, save the picture and\n"
     "                           quit. The view is that of --pose, --camera or --view, --size and --grid\n"
     "  --trace-samples N        trace exactly N paths for each pixel (default: until the picture is clean)\n"
+    "  --trace-noise X          how clean that is: how much noise may be left, in steps of the picture's 255 (default 1)\n"
     "  --trace-seed N           which random numbers to use (default 0); another number gives other noise\n"
+    "  --trace-independent      let chance alone say where samples go, instead of spreading them evenly\n"
     "  --trace-bounces N        the most surfaces a path may go by (default 24)\n"
     "  --trace-threads N        how many threads to trace with (default: one for each processor)\n"
     "  --trace-linear FILE.pfm  save the light itself as well: linear, before glow, film curve and grain\n"
     "  --trace-engine NAME      which path tracer: metal, on the graphics chip, or cpu, the reference (default: metal, or cpu\n"
     "                           on a Mac that cannot do it, or where SO101_NO_METAL is set)\n"
-    "  --trace-raw              without a denoiser, to measure how it converges (there is none yet)\n"
+    "  --trace-raw              leave whatever noise there is in the picture, to measure how it converges\n"
     "  --size W H               the window's size in points (default 1280 800)\n"
     "  --screenshots DIR        where the P key saves its pictures (default: screenshots/ in the project folder)\n"
     "  --videos DIR             where the V key saves its films of the window (default: videos/ in the project folder)\n"
@@ -248,6 +249,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
             options.traced = argv[++i];
         } else if (flag == "--trace-samples" && left >= 1) {
             options.trace.samples = std::max(1, std::atoi(argv[++i]));
+        } else if (flag == "--trace-noise" && left >= 1) {
+            options.trace.noise = std::max(0.01f, static_cast<float>(std::atof(argv[++i])));
         } else if (flag == "--trace-seed" && left >= 1) {
             options.trace.seed = static_cast<unsigned int>(std::strtoul(argv[++i], nullptr, 10));
         } else if (flag == "--trace-bounces" && left >= 1) {
@@ -262,8 +265,10 @@ bool parseOptions(int argc, char** argv, Options& options) {
                 std::fprintf(stderr, "There is no path tracer called %s. There are: metal, cpu.\n", options.traceEngine.c_str());
                 return false;
             }
+        } else if (flag == "--trace-independent") {
+            options.trace.evenly = false;
         } else if (flag == "--trace-raw") {
-            options.traceRaw = true;
+            options.trace.raw = true;
         } else if (flag == "--size" && left >= 2) {
             options.size[0] = std::max(400, std::atoi(argv[++i]));
             options.size[1] = std::max(300, std::atoi(argv[++i]));
@@ -345,15 +350,27 @@ bool traceToFile(const Options& options, const Scene& scene, const std::vector<D
     const double built = msSince(started);
     const Clock::time_point sampling = Clock::now();
     while (exposure->expose(16)) {}
-    const pathtracer::Picture picture = exposure->picture();
-    const double sampled = msSince(sampling);
-    const Clock::time_point developing = Clock::now();
-    const std::vector<unsigned char> print = pathtracer::develop(picture, options.trace.threads);
-    const double developed = msSince(developing), total = msSince(started);
+    double sampled = msSince(sampling);
+    Clock::time_point developing = Clock::now();
+    std::vector<unsigned char> print = exposure->print();
+    if (const std::string failure = exposure->failure(); !failure.empty()) {
+        std::fprintf(stderr, "Tracing on the processor instead: %s.\n", failure.c_str());
+        exposure = std::make_unique<pathtracer::Exposure>(world, view, options.trace);
+        while (exposure->expose(16)) {}
+        sampled = msSince(sampling), developing = Clock::now();
+        print = exposure->print();
+    }
+    double denoised = 0, developed = msSince(developing);
+    const double total = msSince(started);
+    if (const auto* onChip = dynamic_cast<const pathtracer::MetalExposure*>(exposure.get())) {
+        const pathtracer::MetalExposure::Times chip = onChip->times();
+        denoised = options.trace.raw ? 0 : chip.filter, developed -= denoised;
+        std::printf("On the chip: samples %.1f ms, filter %.1f ms, developing %.1f ms\n", chip.samples, chip.filter, chip.develop);
+    }
     std::printf("Traced %dx%d, %.0f samples, %s: total %.0f ms (build %.1f, sample %.0f, denoise %.0f, develop %.0f)\n", width, height,
-                exposure->samplesPerPixel(), metal ? "metal" : "cpu", total, built, sampled, 0.0, developed);
+                exposure->samplesPerPixel(), dynamic_cast<const pathtracer::MetalExposure*>(exposure.get()) ? "metal" : "cpu", total, built, sampled, denoised, developed);
     if (exposure->lost()) std::fprintf(stderr, "%lld samples were not a number and were left out.\n", exposure->lost());
-    if (!options.traceLinear.empty() && !pathtracer::writePfm(options.traceLinear, picture)) {
+    if (!options.traceLinear.empty() && !pathtracer::writePfm(options.traceLinear, exposure->picture())) {
         std::fprintf(stderr, "Could not save %s\n", options.traceLinear.c_str());
         return false;
     }

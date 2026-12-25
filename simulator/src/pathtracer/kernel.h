@@ -167,13 +167,32 @@ struct Room {
 // ---- Chance --------------------------------------------------------------------------------------------------------
 
 // Random numbers that follow from the pixel, the number of the sample and the seed alone, in whatever order paths are
-// traced and on whatever machine (Jarzynski and Olano, "Hash Functions for GPU Rendering").
+// traced and on whatever machine. They come in pairs, and there are two kinds.
+//
+// randomFor(): each sample's are independent of all others.
+//
+// evenlyFor(): the pairs of 2^order samples of a pixel lie evenly in the square, those of neighbouring pixels fall between them,
+// and so on for ever larger blocks of pixels: one point set for the whole picture, dealt out along a curve that goes through it
+// quarter by quarter. What is too bright in one pixel is then too dark in the next, and to an eye, or a filter, the noise is gone
+// long before it is gone from the pixels (Ahmed and Wonka, "Screen-Space Blue-Noise Diffusion of Monte Carlo Sampling Error via
+// Hierarchical Ordering of Pixels"). The points are Sobol's, shuffled anew for each pair a path draws (Burley, "Practical
+// Hash-based Owen Scrambling").
 struct Random {
-    uint4 key;
-    float4 pool;
-    int used;
+    uint index, seed;
+    uint pairs;  // drawn so far
+    float spare;
+    bool hasSpare;
 };
 
+inline uint turnedRound(uint v) {
+#ifdef __METAL_VERSION__
+    return reverse_bits(v);
+#else
+    return __builtin_bitreverse32(v);
+#endif
+}
+
+// Jarzynski and Olano, "Hash Functions for GPU Rendering".
 inline uint4 scrambled(uint4 v) {
     v = v * 1664525u + 1013904223u;
     v.x += v.y * v.w, v.y += v.z * v.x, v.z += v.x * v.y, v.w += v.y * v.z;
@@ -181,23 +200,75 @@ inline uint4 scrambled(uint4 v) {
     v.x += v.y * v.w, v.y += v.z * v.x, v.z += v.x * v.y, v.w += v.y * v.z;
     return v;
 }
+inline uint4 scrambled(uint a, uint b, uint c, uint d) {
+    uint4 v;
+    v.x = a, v.y = b, v.z = c, v.w = d;
+    return scrambled(v);
+}
+
+// Changes each bit depending on those below it alone (Vegdahl, "Building a Better LK Hash").
+inline uint upwards(uint v, uint seed) {
+    v ^= v * 0x3d20adeau;
+    v += seed;
+    v *= (seed >> 16u) | 1u;
+    v ^= v * 0x05526c56u;
+    v ^= v * 0x53a22864u;
+    return v;
+}
 
 inline Random randomFor(uint x, uint y, uint sample, uint seed) {
     Random random;
-    random.key.x = x, random.key.y = y, random.key.z = sample, random.key.w = seed * 2654435769u;
-    random.used = 4;
+    random.index = 0, random.seed = scrambled(x, y, sample, seed).x;
+    random.pairs = 0, random.spare = 0.0f, random.hasSpare = false;
     return random;
 }
 
-// From 0 up to but not including 1.
+// The bits of a number below 256, each followed by a 0.
+inline uint spreadOut(uint v) {
+    v = (v | (v << 4u)) & 0x0f0fu;
+    v = (v | (v << 2u)) & 0x3333u;
+    return (v | (v << 1u)) & 0x5555u;
+}
+
+inline Random evenlyFor(uint x, uint y, uint sample, uint seed, uint order) {
+    Random random;
+    random.index = ((spreadOut(x & 255u) | (spreadOut(y & 255u) << 1u)) << order) | (sample & ((1u << order) - 1u));
+    random.seed = scrambled(x >> 8u, y >> 8u, sample >> order, seed ^ 0x5bd1e995u).x;
+    random.pairs = 0, random.spare = 0.0f, random.hasSpare = false;
+    return random;
+}
+
+inline float fromBits(uint v) { return float(v >> 8u) * 5.9604644775390625e-8f; }
+
+// Two numbers from 0 up to but not including 1.
+inline float2 nextPair(LOCAL Random& random) {
+    const uint4 key = scrambled(random.seed, random.pairs++, 0x9e3779b9u, 0x7f4a7c15u);
+    const uint i = turnedRound(upwards(turnedRound(random.index), key.x));
+    // The second number of Sobol's pairs: bit k of i goes into every bit whose own number is part of k's.
+    uint j = i;
+    j ^= (j >> 16u) & 0x0000ffffu;
+    j ^= (j >> 8u) & 0x00ff00ffu;
+    j ^= (j >> 4u) & 0x0f0f0f0fu;
+    j ^= (j >> 2u) & 0x33333333u;
+    j ^= (j >> 1u) & 0x55555555u;
+    return vec2(fromBits(turnedRound(upwards(i, key.y))), fromBits(turnedRound(upwards(j, key.z))));
+}
+
 inline float next(LOCAL Random& random) {
-    if (random.used == 4) {
-        const uint4 v = scrambled(random.key) >> 8u;
-        random.pool.x = float(v.x), random.pool.y = float(v.y), random.pool.z = float(v.z), random.pool.w = float(v.w);
-        random.key.w += 1u;
-        random.used = 0;
+    if (random.hasSpare) {
+        random.hasSpare = false;
+        return random.spare;
     }
-    return random.pool[random.used++] * 5.9604644775390625e-8f;
+    const float2 pair = nextPair(random);
+    random.spare = pair.y, random.hasSpare = true;
+    return pair.x;
+}
+
+// Whether the first number of a pair says yes, with this chance. What is left of the number is as good as new.
+inline bool drawn(LOCAL float2& pair, float chance) {
+    const bool yes = pair.x < chance;
+    pair.x = min(yes ? pair.x / chance : (pair.x - chance) / (1.0f - chance), 0.99999994f);
+    return yes;
 }
 
 // ---- Directions ----------------------------------------------------------------------------------------------------
@@ -311,13 +382,13 @@ inline Reflection reflectionOf(LOCAL const Surface& surface, float3 toEye, SHARE
 }
 
 // The part of the light from `toLight` that goes to the viewer, times the cosine, and how likely directionFrom() is to pick
-// that direction, for each unit of solid angle.
-inline float3 sentBack(LOCAL const Reflection& r, float3 toLight, SHARED const float2* gloss, LOCAL float& chance) {
+// that direction, for each unit of solid angle. `matte` is what of it comes from the ground.
+inline float3 sentBack(LOCAL const Reflection& r, float3 toLight, SHARED const float2* gloss, LOCAL float& chance, LOCAL float3& matte) {
     const float nl = dot(r.normal, toLight);
-    chance = 0.0f;
+    chance = 0.0f, matte = vec3(0.0f);
     if (nl <= 0.0f) return vec3(0.0f);
     chance = (1.0f - r.pickMirror) * nl / kPi;
-    if (r.coat == 0.0f) return r.ground * nl;
+    if (r.coat == 0.0f) return matte = r.ground * nl;
     const float3 halfway = normalize(toLight + r.toEye);
     const float nh = saturate(dot(r.normal, halfway)), vh = saturate(dot(r.toEye, halfway)), alpha2 = r.alpha * r.alpha;
     const float facets = ggx(nh, alpha2), away = 1.0f - vh, away2 = away * away;
@@ -326,18 +397,23 @@ inline float3 sentBack(LOCAL const Reflection& r, float3 toLight, SHARED const f
     const float2 there = glossAt(gloss, nl, r.roughness);
     const float once = there.x + there.y;
     const float3 through = vec3(1.0f) - (r.mirror * there.x + there.y + r.lostAgain * (1.0f - once));
-    return (fresnel * (facets * smithBoth(nl, r.nv, alpha2)) + r.again * (1.0f - once) + r.ground * through) * nl;
+    matte = r.ground * through * nl;
+    return (fresnel * (facets * smithBoth(nl, r.nv, alpha2)) + r.again * (1.0f - once)) * nl + matte;
+}
+inline float3 sentBack(LOCAL const Reflection& r, float3 toLight, SHARED const float2* gloss, LOCAL float& chance) {
+    float3 matte;
+    return sentBack(r, toLight, gloss, chance, matte);
 }
 
 inline float3 directionFrom(LOCAL const Reflection& r, LOCAL Random& random) {
-    const float pick = next(random), u = next(random), v = next(random);
+    float2 u = nextPair(random);
     float3 local;
-    if (pick < r.pickMirror) {
+    if (drawn(u, r.pickMirror)) {
         const float3 eye = vec3(dot(r.toEye, r.side), dot(r.toEye, r.over), r.nv);
-        const float3 h = visibleFacet(normalize(eye), r.alpha, u, v);
+        const float3 h = visibleFacet(normalize(eye), r.alpha, u.x, u.y);
         local = h * (2.0f * dot(eye, h)) - eye;
     } else {
-        local = cosineDirection(u, v);
+        local = cosineDirection(u.x, u.y);
     }
     return normalize(r.side * local.x + r.over * local.y + r.normal * local.z);
 }
@@ -360,13 +436,13 @@ struct LampLight {
 };
 
 inline LampLight softboxSample(GIVEN const Softbox& box, float3 from, LOCAL Random& random) {
-    const float pick = next(random), a = next(random), b = next(random);
+    float2 pick = nextPair(random);
     float u, v;
-    if (pick < box.lamp) {
-        const float r = box.spread * sqrt(-2.0f * log(max(1.0f - a, 1e-12f)));
-        u = r * cos(2.0f * kPi * b), v = r * sin(2.0f * kPi * b);
+    if (drawn(pick, box.lamp)) {
+        const float r = box.spread * sqrt(-2.0f * log(max(1.0f - pick.x, 1e-12f)));
+        u = r * cos(2.0f * kPi * pick.y), v = r * sin(2.0f * kPi * pick.y);
     } else {
-        u = 2.0f * a - 1.0f, v = 2.0f * b - 1.0f;
+        u = 2.0f * pick.x - 1.0f, v = 2.0f * pick.y - 1.0f;
     }
     LampLight light;
     light.chance = 0.0f, light.radiance = vec3(0.0f), light.distance = 0.0f, light.toward = box.front;
@@ -660,15 +736,16 @@ struct View {
 
 // Through pixel (x, y), counted from the top left. A pixel collects light like a tent, from up to one pixel around its middle.
 inline Ray cameraRay(GIVEN const View& view, uint x, uint y, LOCAL Random& random) {
-    const float a = next(random), b = next(random);
-    const float dx = a < 0.5f ? sqrt(2.0f * a) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * a);
-    const float dy = b < 0.5f ? sqrt(2.0f * b) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * b);
+    const float2 a = nextPair(random);
+    const float dx = a.x < 0.5f ? sqrt(2.0f * a.x) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * a.x);
+    const float dy = a.y < 0.5f ? sqrt(2.0f * a.y) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * a.y);
     const float px = (float(x) + 0.5f + dx) / float(view.width) * 2.0f - 1.0f, py = 1.0f - (float(y) + 0.5f + dy) / float(view.height) * 2.0f;
     Ray ray;
     ray.origin = view.eye;
     ray.direction = view.forward + view.right * px + view.up * py;
     if (view.lens > 0.0f) {
-        const float r = view.lens * sqrt(next(random)), turn = 2.0f * kPi * next(random);
+        const float2 b = nextPair(random);
+        const float r = view.lens * sqrt(b.x), turn = 2.0f * kPi * b.y;
         const float3 on = (normalize(view.right) * cos(turn) + normalize(view.up) * sin(turn)) * r;
         ray.origin += on;
         ray.direction = ray.direction * view.focus - on;
@@ -683,10 +760,11 @@ FIXED int kNothing = -1, kPaper = -2;
 
 struct Seen {
     float3 light;
-    // Of the first surface on the way, for a denoiser: how much light it sends back, its normal, how far away it is, and which
-    // thing it belongs to, or one of the two above.
-    float3 color, normal;
-    float away;
+    float3 matteLight;  // the part of it that comes from the matte ground of the first surface
+    // Of that surface, for a denoiser: the colour of its ground and of its finish, its normal, how rough and how far away it is,
+    // and which thing it belongs to, or one of the two above.
+    float3 matte, mirror, normal;
+    float roughness, away;
     int thing;
 };
 
@@ -698,8 +776,9 @@ struct Seen {
 template <class Tracer>
 inline Seen tracePath(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARED const float2* gloss, Ray ray, LOCAL Random& random, int mostBounces) {
     Seen seen;
-    seen.light = seen.color = seen.normal = vec3(0.0f), seen.away = kFar, seen.thing = kNothing;
-    float3 carried = vec3(1.0f);
+    seen.light = seen.matteLight = seen.matte = seen.mirror = seen.normal = vec3(0.0f);
+    seen.roughness = 1.0f, seen.away = kFar, seen.thing = kNothing;
+    float3 carried = vec3(1.0f), byMatte = vec3(0.0f);  // and how much of that goes by the first surface's ground
     float chance = 0.0f;  // how likely the last surface was to send the path this way
     for (int bounce = 0;; ++bounce) {
         Found found;
@@ -708,9 +787,10 @@ inline Seen tracePath(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARED
         float away = onThing ? found.away : kFar;
         if (bounce > 0) {
             for (int i = 0; i < room.boxCount; ++i) {
-                GIVEN const Softbox& box = room.boxes[i];
-                const LampLight lamp = softboxSeen(box, ray);
-                if (lamp.chance > 0.0f && lamp.distance < away) seen.light += carried * lamp.radiance * shareOf(chance, lamp.chance);
+                const LampLight lamp = softboxSeen(room.boxes[i], ray);
+                if (lamp.chance <= 0.0f || lamp.distance >= away) continue;
+                const float3 light = lamp.radiance * shareOf(chance, lamp.chance);
+                seen.light += carried * light, seen.matteLight += byMatte * light;
             }
         }
         const float3 toEye = -ray.direction;
@@ -721,44 +801,48 @@ inline Seen tracePath(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARED
             if (room.hasPaper) away = paperAlong(room, ray);
             const float3 at = ray.origin + ray.direction * min(away, 1e6f);
             if (away >= kFar || (bounce > 0 && at.z - room.paperHeight > room.paperTop)) {
-                seen.light += carried * domeSeen(room, ray.direction);
-                if (bounce == 0) seen.color = vec3(1.0f);
+                const float3 light = domeSeen(room, ray.direction);
+                seen.light += carried * light, seen.matteLight += byMatte * light;
                 break;
             }
             surface = paperAt(room, at);
         }
         if (bounce == 0) {
-            seen.color = surface.matte + surface.mirror, seen.normal = surface.normal, seen.away = away;
-            seen.thing = onThing ? found.thing : kPaper;
+            seen.matte = surface.matte, seen.mirror = surface.coat * surface.mirror, seen.normal = surface.normal;
+            seen.roughness = surface.roughness, seen.away = away, seen.thing = onThing ? found.thing : kPaper;
         }
-        seen.light += carried * surface.glow;
+        seen.light += carried * surface.glow, seen.matteLight += byMatte * surface.glow;
         if (bounce >= mostBounces) break;
 
         const Reflection reflection = reflectionOf(surface, toEye, gloss);
         for (int i = 0; i < room.boxCount; ++i) {
-            GIVEN const Softbox& box = room.boxes[i];
-            const LampLight lamp = softboxSample(box, surface.start, random);
+            const LampLight lamp = softboxSample(room.boxes[i], surface.start, random);
             if (lamp.chance <= 0.0f || dot(lamp.toward, surface.facet) <= 0.0f) continue;
             float other;
-            const float3 back = sentBack(reflection, lamp.toward, gloss, other);
+            float3 matte;
+            const float3 back = sentBack(reflection, lamp.toward, gloss, other, matte);
             if (brightest(back) <= 0.0f) continue;
             Ray shadow;
             shadow.origin = surface.start, shadow.direction = lamp.toward;
             if (tracer.blocked(shadow, lamp.distance * 0.9999f)) continue;
-            seen.light += carried * back * lamp.radiance * (shareOf(lamp.chance, other) / lamp.chance);
+            const float3 light = lamp.radiance * (shareOf(lamp.chance, other) / lamp.chance);
+            seen.light += carried * back * light, seen.matteLight += (bounce == 0 ? matte : byMatte * back) * light;
         }
 
         ray.origin = surface.start;
         ray.direction = directionFrom(reflection, random);
         if (dot(ray.direction, surface.facet) <= 0.0f) break;
-        const float3 back = sentBack(reflection, ray.direction, gloss, chance);
+        float3 matte;
+        const float3 back = sentBack(reflection, ray.direction, gloss, chance, matte);
         if (chance <= 0.0f) break;
         carried *= back / chance;
+        byMatte = bounce == 0 ? matte / chance : byMatte * back / chance;
         // A path that carries little is not worth its time. It ends by chance, and those that go on carry more for it.
+        const float dice = next(random);
         if (bounce >= 3) {
             const float goesOn = min(brightest(carried), 0.95f);
-            if (next(random) >= goesOn) break;
-            carried /= goesOn;
+            if (dice >= goesOn) break;
+            carried /= goesOn, byMatte /= goesOn;
         }
     }
     return seen;

@@ -11,10 +11,7 @@ namespace {
 
 const int kTile = 16;
 
-// A picture is clean when the noise left in each tile is this much, in steps of the finished picture's 255. The film's own
-// grain is 0.5 of them.
-const float kCleanNoise = 1.0f;
-// The noise is guessed from the samples themselves, and from few of them the guess is poor.
+// A picture is clean when the noise left in each tile is no more than the settings allow. The film's own grain is 0.5. The noise is guessed from the samples themselves, and from few of them the guess is poor.
 const uint32_t kFewestSamples = 64, kMostSamples = 16384;
 
 }
@@ -37,11 +34,13 @@ Exposure::Exposure(std::shared_ptr<const World> world, const View& view, const S
 
 void Exposure::exposeTile(const Tile& tile, int samples) {
     const float2* gloss = glossTable().data();
+    const uint order = orderFor(settings_);
     for (int y = tile.y; y < tile.y + tile.height; ++y) {
         for (int x = tile.x; x < tile.x + tile.width; ++x) {
             Pixel& pixel = pixels_[static_cast<size_t>(y) * view_.width + x];
             for (int i = 0; i < samples; ++i) {
-                Random random = randomFor(static_cast<uint>(x), static_cast<uint>(y), pixel.samples, settings_.seed);
+                Random random = settings_.evenly ? evenlyFor(static_cast<uint>(x), static_cast<uint>(y), pixel.samples, settings_.seed, order)
+                                                 : randomFor(static_cast<uint>(x), static_cast<uint>(y), pixel.samples, settings_.seed);
                 const Ray ray = cameraRay(view_, static_cast<uint>(x), static_cast<uint>(y), random);
                 const Seen seen = tracePath(*world_, world_->room, gloss, ray, random, settings_.mostBounces);
                 const float brightness = luminance(seen.light);
@@ -51,7 +50,7 @@ void Exposure::exposeTile(const Tile& tile, int samples) {
                     continue;
                 }
                 if (pixel.samples == 1) pixel.thing = seen.thing;
-                pixel.color += seen.color, pixel.normal += seen.normal, pixel.nearness += 1 / seen.away;
+                pixel.color += seen.matte + seen.mirror, pixel.normal += seen.normal, pixel.nearness += 1 / seen.away;
                 pixel.light += seen.light;
                 pixel.squares += brightness * brightness;
             }
@@ -91,7 +90,7 @@ bool Exposure::expose(int samples, const std::atomic<bool>* stop) {
         const uint32_t now = std::min(before + static_cast<uint32_t>(samples), most);
         exposeTile(tile, static_cast<int>(now - before));
         tile.noise = noiseIn(tile);
-        tile.clean = now >= most || (settings_.samples <= 0 && now >= kFewestSamples && tile.noise <= kCleanNoise);
+        tile.clean = now >= most || (settings_.samples <= 0 && now >= kFewestSamples && tile.noise <= settings_.noise);
     });
     noise_ = 0;
     for (const Tile& tile : tiles_) if (!tile.clean) noise_ = max(noise_, tile.noise);

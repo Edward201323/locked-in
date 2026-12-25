@@ -25,10 +25,18 @@ public:
 
     bool expose(int samples, const std::atomic<bool>* stop = nullptr) override;
     bool done() const override;
-    Picture picture() const override;
+    Picture picture() const override;  // unless the settings say raw, without most of its noise; see "Taking out the noise" in trace.metal
+    std::vector<unsigned char> print() override;
     double samplesPerPixel() const override;
+    std::string failure() const override;
     float noise() const override;
     long long lost() const override;
+
+    // How long the chip worked on it: all samples, and the last print's filter and developing. In milliseconds.
+    struct Times {
+        double samples = 0, filter = 0, develop = 0;
+    };
+    Times times() const;
 
     // The nearest thing each ray hits, and whether it hits any, as World says it; for checking one against the other.
     struct RayHit {

@@ -29,7 +29,8 @@ public:
 
     bool expose(int samples, const std::atomic<bool>* stop = nullptr) override;
     bool done() const override { return done_; }
-    Picture picture() const override;
+    Picture picture() const override;  // the light as it was found: there is no filter here
+    std::vector<unsigned char> print() override { return develop(picture(), settings_.threads); }
     double samplesPerPixel() const override;
     float noise() const override { return noise_; }
     long long lost() const override { return lost_; }
