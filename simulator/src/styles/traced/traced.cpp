@@ -177,7 +177,7 @@ void TracedStyle::request(const Frame& frame) {
     copyTracedItems(frame, lastRequestedItems_);
     lastRequestSeconds_ = frame.seconds;
     requestedMoments_.push_back({progress_.requestedPictureNumber, scene, frame.width, frame.height});
-    if (requestedMoments_.size() > kMaxMoments) requestedMoments_.pop_front();
+    if (requestedMoments_.size() > kMaxMoments) requestedMoments_.erase(requestedMoments_.begin() + 1);
 }
 
 bool TracedStyle::isWorseThanShown(const Moment& moment) const {
