@@ -83,25 +83,25 @@ std::optional<Vec3f> normalAroundIfFoldedOut(const Surfaces& surfaces, uint32_t 
     const float kMostFoldHeightInTolerances = 40;
     const float kLeastFoldSquaredChord = squaredChordOfDegrees(6);
     const float kMostFoldSquaredChord = squaredChordOfDegrees(50);
-    const float kLeastShareOfBorder = 0.9f;
-    const float kShareOfBorderOfLongEdge = 0.1f;
+    const float kLeastShareWithinMostFold = 0.9f;
+    const float kLeastShareOfLongEdge = 0.1f;
     const WeldedMesh& mesh = surfaces.mesh;
     const Face& face = surfaces.faces[f];
     if (surfaces.isSliver(f) || face.width > kMostWidthInTolerances * mesh.positionTolerance) return std::nullopt;
 
     Vec3f weightedNormal;
     float borderLength = 0;
-    float foldedLength = 0;
+    float lengthWithinMostFold = 0;
     surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
         const float edgeLength = length(mesh.edge(edge));
         borderLength += edgeLength;
         if (surfaces.squaredChordBetween(f, other) > kMostFoldSquaredChord) return;
-        foldedLength += edgeLength;
+        lengthWithinMostFold += edgeLength;
         weightedNormal = weightedNormal + surfaces.faces[other].normal * edgeLength;
     });
     const Vec3f normalAround = normalize(weightedNormal);
     const float foldSquaredChord = squaredChord(face.normal, normalAround);
-    if (foldedLength < kLeastShareOfBorder * borderLength) return std::nullopt;
+    if (lengthWithinMostFold < kLeastShareWithinMostFold * borderLength) return std::nullopt;
     if (foldSquaredChord < kLeastFoldSquaredChord) return std::nullopt;
     const float triangleHeight = 2 * face.width;
     const float foldHeight = triangleHeight * std::sqrt(foldSquaredChord);
@@ -110,7 +110,7 @@ std::optional<Vec3f> normalAroundIfFoldedOut(const Surfaces& surfaces, uint32_t 
     const float squaredChordOfHalfFold = foldSquaredChord / 4;
     bool neighboursAgree = true;
     surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
-        const bool isLongEdge = length(mesh.edge(edge)) > kShareOfBorderOfLongEdge * borderLength;
+        const bool isLongEdge = length(mesh.edge(edge)) > kLeastShareOfLongEdge * borderLength;
         const float disagreement = squaredChord(surfaces.faces[other].normal, normalAround);
         if (isLongEdge && disagreement > squaredChordOfHalfFold) neighboursAgree = false;
     });
@@ -126,7 +126,7 @@ struct BorderLengths {
 };
 
 BorderLengths measureBorder(const Surfaces& surfaces, uint32_t f) {
-    const float kFineSquaredChord = squaredChordOfDegrees(5);
+    const float kSquaredChordOf5Degrees = squaredChordOfDegrees(5);
     BorderLengths border;
     surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
         const float edgeLength = length(surfaces.mesh.edge(edge));
@@ -136,7 +136,7 @@ BorderLengths measureBorder(const Surfaces& surfaces, uint32_t f) {
         if (squaredChordAcross < surfaces.gentleSquaredChord) border.gentle += edgeLength;
         const bool isIntoWide = surfaces.faces[other].width > surfaces.faces[f].width / 3;
         if (isIntoWide) border.smoothIntoWide += edgeLength;
-        if (isIntoWide && squaredChordAcross < kFineSquaredChord) border.fineIntoWide += edgeLength;
+        if (isIntoWide && squaredChordAcross < kSquaredChordOf5Degrees) border.fineIntoWide += edgeLength;
     });
     return border;
 }
@@ -177,19 +177,42 @@ bool isStepOfCurve(const Surfaces& surfaces, uint32_t f) {
 }
 
 bool isFlat(const Surfaces& surfaces, uint32_t f) {
+    const float kLeastWidthInTolerances = 50;
+    const float kMostSmallTriangleWidthInTolerances = 200;
+    const float kNearlyAllOfBorder = 0.95f;
+    const float kMuchOfBorder = 0.4f;
+    const float kLittleOfBorder = 0.1f;
     const Face& face = surfaces.faces[f];
     const float tolerance = surfaces.mesh.positionTolerance;
-    if (face.cylinder != kNone || face.width < 50 * tolerance) return false;
+    if (face.cylinder != kNone || face.width < kLeastWidthInTolerances * tolerance) return false;
 
     const BorderLengths border = measureBorder(surfaces, f);
-    const bool isSmallTriangle = surfaces.trianglesOf(f).size() == 1 && face.width < 200 * tolerance;
-    const bool hasNoSharpEdge = border.gentle > 0.95f * border.whole;
-    if (isSmallTriangle && hasNoSharpEdge) return false;
+    const bool isSmallTriangle =
+        surfaces.trianglesOf(f).size() == 1 && face.width < kMostSmallTriangleWidthInTolerances * tolerance;
+    const bool isGentleAllAround = border.gentle > kNearlyAllOfBorder * border.whole;
+    if (isSmallTriangle && isGentleAllAround) return false;
 
-    const bool hasFewSmoothWideNeighbours = border.smoothIntoWide < 0.4f * border.whole;
+    const bool hasFewSmoothWideNeighbours = border.smoothIntoWide < kMuchOfBorder * border.whole;
     if (hasFewSmoothWideNeighbours) return true;
-    const bool turnsCoarselyIntoWide = border.fineIntoWide < 0.1f * border.whole;
+    const bool turnsCoarselyIntoWide = border.fineIntoWide < kLittleOfBorder * border.whole;
     return turnsCoarselyIntoWide && !isStepOfCurve(surfaces, f);
+}
+
+bool isBesideLargerFlatFaceWithin2Degrees(const Surfaces& surfaces, uint32_t f) {
+    const float kSquaredChordOf2Degrees = squaredChordOfDegrees(2);
+    bool isBeside = false;
+    surfaces.forEachBorderEdge(f, [&](uint32_t, uint32_t other) {
+        const bool isLargerFlat = surfaces.faces[other].isFlat && surfaces.faces[other].width > surfaces.faces[f].width;
+        if (isLargerFlat && surfaces.squaredChordBetween(f, other) < kSquaredChordOf2Degrees) isBeside = true;
+    });
+    return isBeside;
+}
+
+void unmarkFlatFacesBesideLargerOnesInTurn(Surfaces& surfaces) {
+    for (uint32_t f = 0; f < surfaces.faceCount(); ++f) {
+        Face& face = surfaces.faces[f];
+        if (face.isFlat && isBesideLargerFlatFaceWithin2Degrees(surfaces, f)) face.isFlat = false;
+    }
 }
 
 }
@@ -205,16 +228,7 @@ void straightenFoldedNarrowFaces(Surfaces& surfaces) {
 
 void markFlatFaces(Surfaces& surfaces) {
     for (uint32_t f = 0; f < surfaces.faceCount(); ++f) surfaces.faces[f].isFlat = isFlat(surfaces, f);
-
-    const float kSlightSquaredChord = squaredChordOfDegrees(2);
-    for (uint32_t f = 0; f < surfaces.faceCount(); ++f) {
-        Face& face = surfaces.faces[f];
-        if (!face.isFlat) continue;
-        surfaces.forEachBorderEdge(f, [&](uint32_t, uint32_t other) {
-            const bool isLargerFlat = surfaces.faces[other].isFlat && surfaces.faces[other].width > face.width;
-            if (isLargerFlat && surfaces.squaredChordBetween(f, other) < kSlightSquaredChord) face.isFlat = false;
-        });
-    }
+    unmarkFlatFacesBesideLargerOnesInTurn(surfaces);
 }
 
 void setBlendLimits(Surfaces& surfaces) {
@@ -226,9 +240,9 @@ void setBlendLimits(Surfaces& surfaces) {
         bool hasSteps = false;
         surfaces.forEachBorderEdge(f, [&](uint32_t, uint32_t other) {
             const float squaredChordAcross = surfaces.squaredChordBetween(f, other);
-            const bool isStepOfCurve =
+            const bool isSmoothIntoCurved =
                 !surfaces.hasExactNormals(other) && squaredChordAcross <= surfaces.creaseSquaredChord;
-            if (!isStepOfCurve) return;
+            if (!isSmoothIntoCurved) return;
             largestStepSquaredChord = std::max(largestStepSquaredChord, squaredChordAcross);
             hasSteps = true;
         });
