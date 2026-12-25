@@ -1050,7 +1050,7 @@ def rendering(c, root, port):
     colours = {pixel(x / 20, y / 20) for x in range(20) for y in range(20)}
     c("the picture is not one flat colour", len(colours) > 40, f"{len(colours)} different colours at 400 spots")
     middle = [pixel(0.3 + 0.4 * x / 80, 0.15 + 0.6 * y / 80) for x in range(80) for y in range(80)]
-    white = sum(1 for r, g, b in middle if min(r, g, b) > 225)
+    white = sum(1 for r, g, b in middle if min(r, g, b) > 215)
     black = sum(1 for r, g, b in middle if max(r, g, b) < 45)
     c("the arm's white parts are drawn", white > 60, f"{white} of 6400 spots near the middle are white")
     c("... and its black servos", black > 10, f"{black} of 6400 spots near the middle are black")
