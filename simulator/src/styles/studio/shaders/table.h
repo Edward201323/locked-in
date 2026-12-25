@@ -49,10 +49,13 @@ float blots(vec2 at, float sizeMetres) {
     return (value * 2.0 - 1.0) * (1.0 - smoothstep(0.35, 0.9, max(pixel.x, pixel.y)));
 }
 
-vec3 linoleumColor(vec2 at) {
-    const float kSpeckCellMetres = 0.012;
+vec3 mottledLinoleumColor(vec2 at) {
     float mottled = 0.045 * blots(at, 0.0009) + 0.035 * blots(at + 0.3, 0.0027) + 0.02 * blots(at + 0.7, 0.06);
-    vec3 color = kTableColor * (1.0 + mottled);
+    return kTableColor * (1.0 + mottled);
+}
+
+void addLinoleumSpeck(vec2 at, inout vec3 color) {
+    const float kSpeckCellMetres = 0.012;
     vec2 cell = floor(at / kSpeckCellMetres);
     vec2 inCell = at / kSpeckCellMetres - cell;
     float chance = hash(cell);
@@ -66,7 +69,6 @@ vec3 linoleumColor(vec2 at) {
         color += 0.30 * square(sizeMetres / shownSizeMetres) *
                  (1.0 - smoothstep(0.6 * shownSizeMetres, 1.2 * shownSizeMetres, away));
     }
-    return color;
 }
 
 float linoleumShine(vec2 at) {
@@ -199,8 +201,9 @@ void main() {
     vec3 matte;
     float shiny;
     if (uTableTop - vPosition.z < kLinoleumThicknessMetres) {
-        matte = linoleumColor(vPosition.xy);
+        matte = mottledLinoleumColor(vPosition.xy);
         shiny = linoleumShine(vPosition.xy);
+        addLinoleumSpeck(vPosition.xy, matte);
         if (uGrid && isTop) matte = mix(matte, kInkColor, kInkOpacity * printedGrid(vPosition.xy));
     } else {
         matte = plywoodColor(normal);
