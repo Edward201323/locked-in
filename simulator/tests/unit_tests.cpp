@@ -1996,7 +1996,7 @@ void testSelfCollision(const std::string& folder) {
     {
         const Vec3 low{-0.0213, 0.0041, 0.0102}, high{0.0187, 0.0338, 0.0299};
         const DistanceField field = makeDistanceField(cornersOf(boxTriangles(low, high)), cell);
-        const size_t cellCount = static_cast<size_t>(field.nx) * field.ny * field.nz;
+        const size_t cellCount = static_cast<size_t>(field.grid.nx) * field.grid.ny * field.grid.nz;
         CHECK(field.cellMetres == cell && field.distancesMetres.size() == cellCount);
         Random random(31);
         double worst = 0;

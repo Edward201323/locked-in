@@ -14,15 +14,6 @@ const double kPointSpacingMetres = 0.002;
 const double kClusterMetres = 0.012;
 const int kPaddingCells = 3;
 
-struct Grid {
-    int nx, ny, nz;
-
-    size_t rowStride() const { return nx; }
-    size_t layerStride() const { return static_cast<size_t>(nx) * ny; }
-    size_t cellCount() const { return layerStride() * nz; }
-    size_t index(int i, int j, int k) const { return k * layerStride() + j * rowStride() + i; }
-};
-
 enum class Cell : char { Unknown, Surface, Outside };
 
 template <typename Visit>
@@ -185,13 +176,13 @@ double mix(double a, double b, double fraction) {
 }
 
 double interpolated(const DistanceField& field, Vec3 positionInCells) {
-    const int i = std::min(static_cast<int>(positionInCells.x), field.nx - 2);
-    const int j = std::min(static_cast<int>(positionInCells.y), field.ny - 2);
-    const int k = std::min(static_cast<int>(positionInCells.z), field.nz - 2);
+    const Grid& grid = field.grid;
+    const int i = std::min(static_cast<int>(positionInCells.x), grid.nx - 2);
+    const int j = std::min(static_cast<int>(positionInCells.y), grid.ny - 2);
+    const int k = std::min(static_cast<int>(positionInCells.z), grid.nz - 2);
     const double fractionX = positionInCells.x - i;
     const double fractionY = positionInCells.y - j;
     const double fractionZ = positionInCells.z - k;
-    const Grid grid{field.nx, field.ny, field.nz};
     const size_t row = grid.rowStride();
     const size_t layer = grid.layerStride();
     const float* corner = &field.distancesMetres[grid.index(i, j, k)];
@@ -273,9 +264,7 @@ DistanceField makeDistanceField(const std::vector<Vec3>& triangles, double cellM
     const Grid grid{cellsAcross(size.x), cellsAcross(size.y), cellsAcross(size.z)};
     const double padding = kPaddingCells * cellMetres;
     const Vec3 gridCorner = field.solidLow - Vec3{padding, padding, padding};
-    field.nx = grid.nx;
-    field.ny = grid.ny;
-    field.nz = grid.nz;
+    field.grid = grid;
     field.firstCellCentre = gridCorner + Vec3{cellMetres / 2, cellMetres / 2, cellMetres / 2};
 
     std::vector<Cell> cells(grid.cellCount(), Cell::Unknown);
@@ -289,7 +278,8 @@ double DistanceField::distanceAt(Vec3 p) const {
     if (distancesMetres.empty()) return 1e9;
     const Vec3 fromFirstCell = p - firstCellCentre;
     const Vec3 inCells{fromFirstCell.x / cellMetres, fromFirstCell.y / cellMetres, fromFirstCell.z / cellMetres};
-    const Vec3 clampedInCells = minPerAxis(maxPerAxis(inCells, {0, 0, 0}), {nx - 1.0, ny - 1.0, nz - 1.0});
+    const Vec3 lastCell{grid.nx - 1.0, grid.ny - 1.0, grid.nz - 1.0};
+    const Vec3 clampedInCells = minPerAxis(maxPerAxis(inCells, {0, 0, 0}), lastCell);
     const double fromClamped = interpolated(*this, clampedInCells);
     const bool isInsideGrid =
         inCells.x == clampedInCells.x && inCells.y == clampedInCells.y && inCells.z == clampedInCells.z;

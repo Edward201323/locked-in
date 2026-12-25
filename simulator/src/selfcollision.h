@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
@@ -9,10 +10,19 @@
 #include "stl.h"
 #include "urdf.h"
 
+struct Grid {
+    int nx = 0, ny = 0, nz = 0;
+
+    size_t rowStride() const { return nx; }
+    size_t layerStride() const { return static_cast<size_t>(nx) * ny; }
+    size_t cellCount() const { return layerStride() * nz; }
+    size_t index(int i, int j, int k) const { return k * layerStride() + j * rowStride() + i; }
+};
+
 struct DistanceField {
     Vec3 firstCellCentre;
     double cellMetres = 0;
-    int nx = 0, ny = 0, nz = 0;
+    Grid grid;
     std::vector<float> distancesMetres;
     Vec3 solidLow, solidHigh;
 
