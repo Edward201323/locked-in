@@ -53,9 +53,14 @@ public:
     // The newest print, if there is one that was not handed out yet. What `print` held before is written over by one of the next, so
     // whoever passes the same one every time saves the memory from being given back and fetched anew.
     bool take(Print& print);
-    // Why the graphics chip does not do it, or empty. A Mac that cannot, and SO101_NO_METAL, stay that way. A chip that gave up twice on
-    // one picture is left alone for two seconds. Then it is tried again, with the newest that was asked for by then, and so on until it
-    // works or rest() is called. Nobody has to ask again: what is asked for meanwhile is kept, and a view that stands still comes back.
+    // Why there is no picture at all of what was asked for, not even a preview; or empty. A Mac that cannot, and SO101_NO_METAL, stay that
+    // way. A chip that gave up twice on one picture is left alone for two seconds. Then it is tried again, with the newest that was asked
+    // for by then, and so on until it works or rest() is called. Nobody has to ask again: what is asked for meanwhile is kept, and a view
+    // that stands still comes back.
+    // If there is a preview, but the chip gives up on what is better, that is no trouble: the best there is stays, nothing worse is handed
+    // out of that moment, and the better picture is tried again.
+    // In both cases the first try comes after two seconds, and as long as nothing works each waits twice as long as the one before, at most
+    // thirty seconds. An ask() begins anew with two.
     std::string trouble() const;
 
 private:
@@ -73,10 +78,14 @@ private:
     // These leave early if they are told to, and set trouble_ if the chip gave up. If a preview says true it was handed out, or held back
     // because a sharp one comes at once.
     bool takePreview(const Wish& wish, const std::shared_ptr<const World>& world, bool moving);
-    void refine(const Wish& wish, const std::shared_ptr<const World>& world);
+    // All that comes when things have stopped, until it is clean or nobody wants it any more.
+    void finish(const Wish& wish, const std::shared_ptr<const World>& world);
+    // False if the chip gave up. `shown`: how many samples the best print has that was handed out.
+    bool refine(const Wish& wish, const std::shared_ptr<const World>& world, double& shown);
     bool handOut(const Wish& wish, bool preview);  // print_, unless nobody wants it any more
     bool movesSlowly();  // and then a hurried picture is not to be shown. Waits a little, as faster things would have the window ask again
-    void giveUp(const Wish& wish, const std::string& why);  // and the wish is kept, unless there is a newer one or a rest()
+    // Trouble, unless there is a picture of it already. And the wish is kept, unless there is a newer one or a rest().
+    void giveUp(const Wish& wish, const std::string& why);
 
     const Settings settings_;
     std::unique_ptr<MetalPreview> preview_;  // these two only the worker uses
@@ -86,7 +95,7 @@ private:
     std::condition_variable news_;   // there is something to do, or to stop doing
     std::optional<Setup> ahead_;     // what getReady() was given
     std::optional<Wish> wish_;       // the newest, while nothing has been begun of it
-    long moments_ = 0;
+    long moments_ = 0, shown_ = 0;   // the last that was asked for, and of which there was a print
     Clock::time_point lastAsked_;
     Clock::duration gap_{};          // between the last two times
     bool slow_ = false;              // that is long, so things move slowly, or have begun to move just now
@@ -98,6 +107,8 @@ private:
     std::optional<Clock::time_point> restsSince_;  // the first rest() after the last ask()
     bool holds_ = false;             // memory for pictures
     Clock::time_point gaveUpAt_;
+    int failures_ = 0;               // in a row
+    Clock::time_point nextTry() const;
     int askedWidth_ = 0, askedHeight_ = 0;
     // The worker looks at these between two pieces of work for the chip.
     std::atomic<bool> quit_{false};

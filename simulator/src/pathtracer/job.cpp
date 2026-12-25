@@ -25,7 +25,7 @@ const std::chrono::milliseconds kStillFor(30);
 // pictures with sharp ones between them would make it flicker. So if the wishes come this far apart, each gets a sharp picture only, and
 // if they come closer, a hurried one only. Between the two limits it stays as it was. A sharp one is there 60 to 75 ms after its wish.
 const std::chrono::milliseconds kQuick(85), kSlow(120);
-const std::chrono::seconds kTryAgainAfter(2);
+const std::chrono::seconds kTryAgainAfter(2), kTryAgainAtLeast(30);
 const std::chrono::seconds kLetGoAfter(10);  // of rest: whoever only had a quick look at something else finds all as it was
 const double kNewsAfter = 1000;  // milliseconds without a better picture, at most, about
 // With so many samples in each pixel a refined picture is about as far from the finished one as the preview is.
@@ -96,6 +96,7 @@ long Job::ask(Setup setup, const View& view) {
         moved_ = true;
         if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true, isNew_ = fresh_ = false;
         askedWidth_ = view.width, askedHeight_ = view.height;
+        failures_ = 0;
         wish_ = Wish{std::move(setup), view, moment, now};
     }
     news_.notify_all();
@@ -158,7 +159,7 @@ void Job::run() {
             continue;
         }
         // Not yet, and then what is the newest by that time. A chip that gave up is left alone for longer.
-        const Clock::time_point due = trouble_.empty() ? began + kPace : std::max(began + kPace, gaveUpAt_ + kTryAgainAfter);
+        const Clock::time_point due = trouble_.empty() ? began + kPace : std::max(began + kPace, nextTry());
         if (Clock::now() < due) {
             news_.wait_until(lock, due);
             continue;
@@ -178,7 +179,7 @@ void Job::run() {
         while (!moved_ && Clock::now() < still) news_.wait_until(lock, still);
         if (moved_) continue;
         lock.unlock();
-        if (takePreview(wish, world, false)) refine(wish, world);
+        finish(wish, world);
         lock.lock();
     }
 }
@@ -194,10 +195,15 @@ void Job::getReadyNow(const Setup& setup) {
     if (setup) MetalExposure::prepare(*setup());
 }
 
+Job::Clock::time_point Job::nextTry() const {
+    return gaveUpAt_ + std::min<Clock::duration>(kTryAgainAfter * (1 << std::clamp(failures_ - 1, 0, 4)), kTryAgainAtLeast);
+}
+
 void Job::giveUp(const Wish& wish, const std::string& why) {
     const std::lock_guard<std::mutex> lock(mutex_);
+    gaveUpAt_ = Clock::now(), ++failures_;
+    if (shown_ == wish.moment) return;  // there is a picture of it, and finish() sees to a better one
     trouble_ = why;
-    gaveUpAt_ = Clock::now();
     fresh_ = false;
     if (!moved_) wish_ = wish;  // it is still what the window shows, and nobody will ask for it once more
 }
@@ -207,9 +213,9 @@ bool Job::handOut(const Wish& wish, bool preview) {
     print_.doneAt = std::chrono::duration<double>(Clock::now() - wish.askedAt).count();
     const std::lock_guard<std::mutex> lock(mutex_);
     if (moved_ && (unwanted_ || !preview)) return false;
-    trouble_.clear();
+    trouble_.clear(), failures_ = 0;
     std::swap(newest_, print_);
-    isNew_ = fresh_ = true;
+    isNew_ = fresh_ = true, shown_ = wish.moment;
     return true;
 }
 
@@ -249,7 +255,20 @@ bool Job::takePreview(const Wish& wish, const std::shared_ptr<const World>& worl
     return handOut(wish, true);
 }
 
-void Job::refine(const Wish& wish, const std::shared_ptr<const World>& world) {
+void Job::finish(const Wish& wish, const std::shared_ptr<const World>& world) {
+    bool sharp = false;
+    double samples = 0;
+    while (true) {
+        if (!sharp) sharp = takePreview(wish, world, false);
+        if (sharp && refine(wish, world, samples)) return;
+        // Stopped, or the chip gave up on it. Then what is on screen stays there until this has come further.
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!moved_ && !wish_ && Clock::now() < nextTry()) news_.wait_until(lock, nextTry());
+        if (moved_ || wish_) return;
+    }
+}
+
+bool Job::refine(const Wish& wish, const std::shared_ptr<const World>& world, double& shown) {
     MetalExposure engine(world, wish.view, settings_);
     engine.comeBackAfter(kNewsAfter);
     std::vector<unsigned char> larger;
@@ -269,17 +288,22 @@ void Job::refine(const Wish& wish, const std::shared_ptr<const World>& world) {
     Clock::time_point shownAt = began;
     while (!moved_) {
         const bool more = engine.expose(16, &moved_);
-        if (moved_) return;
-        // Developing takes time as well, so prints come ever less often.
+        if (moved_) return true;
+        // Developing takes time as well, so prints come ever less often. One that was begun afresh first has to be as far as it was.
         const Clock::time_point now = Clock::now();
-        if (more && (engine.samplesPerPixel() <= 0 || now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began))) continue;
-        if (!engine.failure().empty() || !engine.print(print_.forScreen)) return giveUp(wish, engine.failure());
+        if (more && (engine.samplesPerPixel() <= shown || now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began))) continue;
+        if (!engine.failure().empty() || !engine.print(print_.forScreen)) {
+            giveUp(wish, engine.failure());
+            return false;
+        }
         print_.width = wish.view.width, print_.height = wish.view.height;
         print_.samples = engine.samplesPerPixel(), print_.clean = !more;
         if (more) mixInPreview();
-        if (!handOut(wish, false) || !more) return;
+        shown = print_.samples;
+        if (!handOut(wish, false) || !more) return true;
         shownAt = Clock::now();
     }
+    return true;
 }
 
 }
