@@ -39,10 +39,10 @@ inline float3 filmGrainAt(uint x, uint y) {
     return (fromHighBits + fromLowBits) / 65536.0f - 1.0f;
 }
 
-inline float3 developPixel(float3 light, float3 glow, uint x, uint y, int width, int height) {
-    const float kGlowShare = 0.025f;
+inline float3 developPixel(float3 light, float3 bloom, uint x, uint y, int width, int height) {
+    const float kBloomShare = 0.025f;
     const float kCornerDarkening = 0.16f;
-    light = mix(light, glow, kGlowShare);
+    light = mix(light, bloom, kBloomShare);
     const float fromMiddleX = ((float(x) + 0.5f) / float(width) - 0.5f) * float(width) / float(height);
     const float fromMiddleY = (float(y) + 0.5f) / float(height) - 0.5f;
     light /= square(1.0f + kCornerDarkening * (fromMiddleX * fromMiddleX + fromMiddleY * fromMiddleY));

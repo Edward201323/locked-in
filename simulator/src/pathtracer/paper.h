@@ -74,16 +74,20 @@ inline float distanceAlongPaperFromMiddle(METAL_CONSTANT const Room& room, float
 inline float3 lightFromWallLamps(METAL_CONSTANT const Room& room, float3 position, float3 normal,
                                  float distanceAlongPaper) {
     if (room.wallLamps <= 0.0f) return vec3(0.0f);
-    const float kFadeStart = 0.35f;
-    float3 light = vec3(0.98f, 0.99f, 1.02f) * (room.wallLamps * smoothstep(kFadeStart, 3.2f, distanceAlongPaper));
-    const float share = smoothstep(kFadeStart, 1.8f, distanceAlongPaper);
+    const float kFadeStartMetres = 0.35f;
+    const float kFullWallLampsMetres = 3.2f;
+    const float kFullFillLightMetres = 1.8f;
+    const float3 wallLampColor = vec3(0.98f, 0.99f, 1.02f);
+    float3 light = wallLampColor *
+                   (room.wallLamps * smoothstep(kFadeStartMetres, kFullWallLampsMetres, distanceAlongPaper));
+    const float fillLightShare = smoothstep(kFadeStartMetres, kFullFillLightMetres, distanceAlongPaper);
     for (int i = 0; i < room.boxCount; ++i) {
         METAL_CONSTANT const Softbox& box = room.boxes[i];
         const float3 toLamp = box.centre - position;
         const float distance2 = dot(toLamp, toLamp);
         const float3 toward = toLamp / sqrt(distance2);
         const float missingBehindLamp = 1.0f - max(-dot(toward, box.front), 0.0f);
-        light += box.radiance * (share * 4.0f * length(box.across) * length(box.up) * missingBehindLamp *
+        light += box.radiance * (fillLightShare * 4.0f * length(box.across) * length(box.up) * missingBehindLamp *
                                  max(dot(normal, toward), 0.0f) / distance2);
     }
     return light;
@@ -103,7 +107,6 @@ inline Surface paperSurfaceAt(METAL_CONSTANT const Room& room, float3 position) 
     surface.glow = room.paperColor / kPi * lightFromWallLamps(room, position, normal, distanceAlongPaper);
     surface.roughness = 1.0f;
     surface.coat = 0.0f;
-    surface.deep = false;
     return surface;
 }
 

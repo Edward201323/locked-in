@@ -68,26 +68,27 @@ inline float bilinearWeight(int2 corner, float2 fraction) {
     return (corner.x ? fraction.x : 1.0f - fraction.x) * (corner.y ? fraction.y : 1.0f - fraction.y);
 }
 
-inline float4 withSquaredNoise(float4 guide) { return float4(guide.x, guide.y * guide.y, guide.z, guide.w * guide.w); }
-inline float4 withNoise(float4 guide) { return float4(guide.x, sqrt(guide.y), guide.z, sqrt(guide.w)); }
+inline float4 withSquaredNoises(float4 guide) { return float4(guide.x, guide.y * guide.y, guide.z, guide.w * guide.w); }
+inline float4 withNoises(float4 guide) { return float4(guide.x, sqrt(guide.y), guide.z, sqrt(guide.w)); }
 inline float4 guideWeight(float weight) { return float2(weight, weight * weight).xyxy; }
 
 struct ReusableLight {
     float4 matte, rest;
     float4 guide;
-    float2 pictures;
+    float2 historyFrames;
 };
 
-struct PlaceBefore {
+struct ReprojectedPlace {
     bool exists;
     float2 inPicture;
     float nearness;
     float directionChange;
 };
 
-inline PlaceBefore placeBefore(Spot spot, float3 direction, constant View& view, device const Placement* placements,
-                               constant View& viewBefore, device const Placement* placementsBefore) {
-    PlaceBefore before = {false, float2(-1.0f), 0.0f, 1.0f};
+inline ReprojectedPlace reprojectedIntoPictureBefore(Spot spot, float3 direction, constant View& view,
+                                                     device const Placement* placements, constant View& viewBefore,
+                                                     device const Placement* placementsBefore) {
+    ReprojectedPlace before = {false, float2(-1.0f), 0.0f, 1.0f};
     const uint owner = ownerOf(spot);
     if (isEmpty(spot) || owner == kOwnerOfAllFurtherThings) return before;
     const bool isOnThing = owner >= kFirstThingOwner;
@@ -110,28 +111,33 @@ inline PlaceBefore placeBefore(Spot spot, float3 direction, constant View& view,
     return before;
 }
 
-inline float2 picturesStillValid(float4 guide, float4 guideBefore, float2 picturesBefore, float directionChange,
-                                 float maxPictures) {
+inline float2 historyFramesStillValid(float4 guide, float4 guideBefore, float2 historyFramesBefore,
+                                      float directionChange, float maxHistoryFrames) {
+    const float kChangeWithinNoise = 2.0f;
+    const float kChangeBeyondNoise = 9.0f;
+    const float kMaxDirectionChangeOfHistory = 0.1f;
     const float2 brightness = guide.xz;
     const float2 brightnessBefore = guideBefore.xz;
     const float2 tolerance = 0.03f * max(brightness, brightnessBefore);
-    const float2 variance = max(guide.yw, guideBefore.yw * (picturesBefore + 1.0f)) + guideBefore.yw +
+    const float2 variance = max(guide.yw, guideBefore.yw * (historyFramesBefore + 1.0f)) + guideBefore.yw +
                             tolerance * tolerance + 1e-8f;
-    const float2 change = (brightness - brightnessBefore) * (brightness - brightnessBefore) / variance;
-    float2 pictures = min(picturesBefore * (1.0f - smoothstep(2.0f, 9.0f, change)), maxPictures);
-    pictures.y = min(pictures.y, 0.1f / max(directionChange, 1e-4f));
-    return pictures;
+    const float2 changeOverNoise = (brightness - brightnessBefore) * (brightness - brightnessBefore) / variance;
+    float2 historyFrames =
+        min(historyFramesBefore * (1.0f - smoothstep(kChangeWithinNoise, kChangeBeyondNoise, changeOverNoise)),
+            maxHistoryFrames);
+    historyFrames.y = min(historyFrames.y, kMaxDirectionChangeOfHistory / max(directionChange, 1e-4f));
+    return historyFrames;
 }
 
-inline ReusableLight blended(ReusableLight now, ReusableLight before, float2 validPictures) {
-    const float2 newShare = 1.0f / (validPictures + 1.0f);
+inline ReusableLight blended(ReusableLight now, ReusableLight before, float2 validHistoryFrames) {
+    const float2 newShare = 1.0f / (validHistoryFrames + 1.0f);
     const float2 oldShare = 1.0f - newShare;
     ReusableLight light;
     light.matte = now.matte * newShare.x + before.matte * oldShare.x;
     light.rest = now.rest * newShare.y + before.rest * oldShare.y;
     light.guide = now.guide * float4(newShare.x, newShare.x * newShare.x, newShare.y, newShare.y * newShare.y) +
                   before.guide * float4(oldShare.x, oldShare.x * oldShare.x, oldShare.y, oldShare.y * oldShare.y);
-    light.pictures = validPictures;
+    light.historyFrames = validHistoryFrames;
     return light;
 }
 
@@ -203,10 +209,10 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
     bool pathEnded = true;
     uint finished = 0;
     while (finished < preview.samples) {
-        const uint kLog2SamplesPerBlock = 6u;
+        const uint kLog2SamplesPerSet = 6u;
         const uint sample = preview.firstSample + finished;
         if (pathEnded) {
-            path = startPath(ray, blueNoiseRandomFor(at.x, at.y, sample, preview.seed, kLog2SamplesPerBlock));
+            path = startPath(ray, blueNoiseRandomFor(at.x, at.y, sample, preview.seed, kLog2SamplesPerSet));
         }
         pathEnded = !continuePathToNextSurface(tracer, room, gloss, preview.mostBounces, path);
         if (!pathEnded) continue;
@@ -241,10 +247,10 @@ kernel void previewGuide(uint2 at [[thread_position_in_grid]],
                          texture2d<float, access::read> guideIn [[texture(kGuideTexture)]],
                          texture2d<float, access::write> guideOut [[texture(kGuideOutTexture)]]) {
     const auto brightnessAndSquaredNoiseAt = [&](uint2 pixel) {
-        if (spacing > 1) return withSquaredNoise(guideIn.read(pixel));
+        if (spacing > 1) return withSquaredNoises(guideIn.read(pixel));
         const float4 matteHere = matte.read(pixel);
         const float4 restHere = rest.read(pixel);
-        return withSquaredNoise(
+        return withSquaredNoises(
             float4(luminance(matteHere.xyz), matteHere.w, luminance(restHere.xyz), restHere.w));
     };
     float4 sum = brightnessAndSquaredNoiseAt(at);
@@ -264,7 +270,7 @@ kernel void previewGuide(uint2 at [[thread_position_in_grid]],
         }
         sum /= guideWeight(weightSum);
     }
-    guideOut.write(toNearestHalf4(withNoise(sum)), at);
+    guideOut.write(toNearestHalf4(withNoises(sum)), at);
 }
 
 kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
@@ -280,18 +286,18 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
                               texture2d<float, access::write> guideOut [[texture(kGuideOutTexture)]],
                               texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
                               texture2d<float, access::write> restOut [[texture(kRestOutTexture)]],
-                              texture2d<float, access::write> picturesOut [[texture(kPicturesOutTexture)]],
+                              texture2d<float, access::write> historyFramesOut [[texture(kPicturesOutTexture)]],
                               texture2d<float, access::read> matteBefore [[texture(kMatteBeforeTexture)]],
                               texture2d<float, access::read> restBefore [[texture(kRestBeforeTexture)]],
                               texture2d<uint, access::read> spotsBefore [[texture(kSpotsBeforeTexture)]],
                               texture2d<float, access::read> guideBefore [[texture(kGuideBeforeTexture)]],
-                              texture2d<float, access::read> picturesBefore [[texture(kPicturesBeforeTexture)]]) {
-    ReusableLight light = {matteIn.read(at), restIn.read(at), withSquaredNoise(guideIn.read(at)), float2(0.0f)};
+                              texture2d<float, access::read> historyFramesBefore [[texture(kPicturesBeforeTexture)]]) {
+    ReusableLight light = {matteIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
     const Spot own = unpacked(spots.read(at).xy);
-    PlaceBefore place = {false, float2(-1.0f), 0.0f, 1.0f};
+    ReprojectedPlace place = {false, float2(-1.0f), 0.0f, 1.0f};
     if (preview.hasPictureBefore) {
-        place = placeBefore(own, directionThroughPixel(preview, view, at), view, placements, viewBefore,
-                            placementsBefore);
+        place = reprojectedIntoPictureBefore(own, directionThroughPixel(preview, view, at), view, placements,
+                                             viewBefore, placementsBefore);
     }
     if (place.exists) {
         const int2 sizeBefore = int2(preview.sizeBefore);
@@ -302,7 +308,7 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
         float4 matteSum = float4(0.0f);
         float4 restSum = float4(0.0f);
         float4 guideSum = float4(0.0f);
-        float2 picturesSum = float2(0.0f);
+        float2 historyFramesSum = float2(0.0f);
         float weightSum = 0.0f;
         for (int i = 0; i < 4; ++i) {
             const int2 corner = int2(i & 1, i >> 1);
@@ -315,22 +321,22 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
             const float weight = bilinearWeight(corner, fraction);
             matteSum += matteBefore.read(pixel) * weight;
             restSum += restBefore.read(pixel) * weight;
-            guideSum += withSquaredNoise(guideBefore.read(pixel)) * weight;
-            picturesSum += picturesBefore.read(pixel).xy * weight;
+            guideSum += withSquaredNoises(guideBefore.read(pixel)) * weight;
+            historyFramesSum += historyFramesBefore.read(pixel).xy * weight;
             weightSum += weight;
         }
         if (weightSum > 0.01f) {
             const ReusableLight before = {matteSum / weightSum, restSum / weightSum, guideSum / weightSum,
-                                          picturesSum / weightSum};
-            const float2 validPictures = picturesStillValid(light.guide, before.guide, before.pictures,
+                                          historyFramesSum / weightSum};
+            const float2 validHistoryFrames = historyFramesStillValid(light.guide, before.guide, before.historyFrames,
                                                             place.directionChange, preview.maxPicturesReused);
-            light = blended(light, before, validPictures);
+            light = blended(light, before, validHistoryFrames);
         }
     }
     matteOut.write(toNearestHalf4(light.matte), at);
     restOut.write(toNearestHalf4(light.rest), at);
-    guideOut.write(toNearestHalf4(withNoise(light.guide)), at);
-    picturesOut.write(float4(light.pictures + 1.0f, 0.0f, 0.0f), at);
+    guideOut.write(toNearestHalf4(withNoises(light.guide)), at);
+    historyFramesOut.write(float4(light.historyFrames + 1.0f, 0.0f, 0.0f), at);
 }
 
 namespace pathtracer {
@@ -372,7 +378,7 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
         return;
     }
     const SurfacePlane plane = planeOf(preview, view, own, directionThroughPixel(preview, view, at));
-    const float4 ownGuide = withSquaredNoise(guide.read(at));
+    const float4 ownGuide = withSquaredNoises(guide.read(at));
     const bool isLastStep = spacing == 1;
     float3 matte = matteIn.read(at).xyz;
     float3 rest = restIn.read(at).xyz;
@@ -391,7 +397,7 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
         const float surfaceWeight =
             distanceWeight(kNeighbours[i]) * likeness(plane, other, directionThroughPixel(preview, view, pixel));
         if (surfaceWeight < 1e-3f) continue;
-        const float4 otherGuide = withSquaredNoise(guide.read(pixel));
+        const float4 otherGuide = withSquaredNoises(guide.read(pixel));
         const float2 allowed =
             3.0f * sqrt(ownGuide.yw + otherGuide.yw) + 0.01f * ownGuide.xz + 1e-6f;
         const float2 weight = surfaceWeight * exp(-abs(otherGuide.xz - ownGuide.xz) / allowed);
@@ -440,9 +446,9 @@ kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
                            constant Preview& preview [[buffer(kPreviewBuffer)]],
                            constant View& view [[buffer(kViewBuffer)]],
                            constant GlowGrid& nearGrid [[buffer(kNearGridBuffer)]],
-                           device const float4* nearGlow [[buffer(kNearGlowBuffer)]],
+                           device const float4* nearBloom [[buffer(kNearGlowBuffer)]],
                            constant GlowGrid& farGrid [[buffer(kFarGridBuffer)]],
-                           device const float4* farGlow [[buffer(kFarGlowBuffer)]],
+                           device const float4* farBloom [[buffer(kFarGlowBuffer)]],
                            device uchar4* print [[buffer(kPrintBuffer)]],
                            texture2d<float, access::read> matte [[texture(kMatteTexture)]],
                            texture2d<float, access::read> rest [[texture(kRestTexture)]],
@@ -486,9 +492,9 @@ kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
         }
     }
     const float3 light = matteSum / weightSum * matteColor.read(at).xyz + restSum / weightSum;
-    const float2 glowPosition = 0.5f * (float2(at) + 0.5f);
-    const float3 glow = 0.5f * (interpolatedGlow(nearGlow, nearGrid, glowPosition) +
-                                interpolatedGlow(farGlow, farGrid, glowPosition));
-    const uchar3 rgb = developedColor(light, glow, at, 2 * preview.width, 2 * preview.height);
+    const float2 bloomPosition = 0.5f * (float2(at) + 0.5f);
+    const float3 bloom = 0.5f * (interpolatedBloom(nearBloom, nearGrid, bloomPosition) +
+                                interpolatedBloom(farBloom, farGrid, bloomPosition));
+    const uchar3 rgb = developedColor(light, bloom, at, 2 * preview.width, 2 * preview.height);
     print[at.y * 2u * preview.width + at.x] = uchar4(rgb.zyx, 255);
 }

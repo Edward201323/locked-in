@@ -77,7 +77,7 @@ struct Surface {
     float3 matte, mirror, glow;
     float roughness;
     float coat;
-    bool deep = false;
+    bool isTranslucent = false;
 };
 
 struct Found {
@@ -89,7 +89,7 @@ struct Found {
 
 inline float selfHitMargin(float3 p) { return 4e-6f * (1.0f + brightest(abs(p))); }
 
-inline float3 pointOnRoundSurface(float3 p, METAL_DEVICE const Corner& a, METAL_DEVICE const Corner& b,
+inline float3 pointOnRoundSurfaceByHanikasMethod(float3 p, METAL_DEVICE const Corner& a, METAL_DEVICE const Corner& b,
                                   METAL_DEVICE const Corner& c, float u, float v) {
     const float3 fromA = p - a.position;
     const float3 fromB = p - b.position;
@@ -108,7 +108,7 @@ inline void describeTrianglePoint(METAL_DEVICE const Corner& a, METAL_DEVICE con
     found.localPosition = local;
     found.localFacet = normalize(dot(across, normal) < 0.0f ? -across : across);
     found.position = moved(placement.toWorld, local);
-    found.positionOnRoundSurface = moved(placement.toWorld, pointOnRoundSurface(local, a, b, c, u, v));
+    found.positionOnRoundSurface = moved(placement.toWorld, pointOnRoundSurfaceByHanikasMethod(local, a, b, c, u, v));
     found.facet = turnedNormal(placement.toLocal, found.localFacet);
     found.normal = dot(normal, normal) > 0.0f ? turnedNormal(placement.toLocal, normal) : found.facet;
 }

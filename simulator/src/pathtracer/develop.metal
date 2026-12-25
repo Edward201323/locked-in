@@ -36,7 +36,7 @@ kernel void averageFarCells(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
-inline float3 interpolatedGlow(device const float4* averages, constant GlowGrid& grid, float2 pixelPosition) {
+inline float3 interpolatedBloom(device const float4* averages, constant GlowGrid& grid, float2 pixelPosition) {
     const float2 cell = clamp(pixelPosition / float(grid.cellPixels) - 0.5f, 0.0f, float2(grid.cells - 1u));
     const uint2 low = uint2(cell);
     const uint2 high = min(low + 1u, grid.cells - 1u);
@@ -48,8 +48,8 @@ inline float3 interpolatedGlow(device const float4* averages, constant GlowGrid&
     return mix(above, below, fraction.y);
 }
 
-inline uchar3 developedColor(float3 light, float3 glow, uint2 at, uint width, uint height) {
-    const float3 color = developPixel(light, glow, at.x, at.y, int(width), int(height));
+inline uchar3 developedColor(float3 light, float3 bloom, uint2 at, uint width, uint height) {
+    const float3 color = developPixel(light, bloom, at.x, at.y, int(width), int(height));
     return uchar3(clamp(color + 0.5f, 0.0f, 255.0f));
 }
 
@@ -57,16 +57,16 @@ inline uchar3 developedColor(float3 light, float3 glow, uint2 at, uint width, ui
 
 kernel void developPrint(uint2 at [[thread_position_in_grid]],
                          constant GlowGrid& nearGrid [[buffer(kNearGridBuffer)]],
-                         device const float4* nearGlow [[buffer(kNearGlowBuffer)]],
+                         device const float4* nearBloom [[buffer(kNearGlowBuffer)]],
                          constant GlowGrid& farGrid [[buffer(kFarGridBuffer)]],
-                         device const float4* farGlow [[buffer(kFarGlowBuffer)]],
+                         device const float4* farBloom [[buffer(kFarGlowBuffer)]],
                          device uchar* print [[buffer(kPrintBuffer)]],
                          texture2d<float, access::read> light [[texture(kLightTexture)]]) {
     const float2 pixelCentre = float2(at) + 0.5f;
-    const float3 glow = 0.5f * (interpolatedGlow(nearGlow, nearGrid, pixelCentre) +
-                                interpolatedGlow(farGlow, farGrid, pixelCentre));
+    const float3 bloom = 0.5f * (interpolatedBloom(nearBloom, nearGrid, pixelCentre) +
+                                interpolatedBloom(farBloom, farGrid, pixelCentre));
     const uint width = light.get_width();
-    const uchar3 color = developedColor(light.read(at).xyz, glow, at, width, light.get_height());
+    const uchar3 color = developedColor(light.read(at).xyz, bloom, at, width, light.get_height());
     device uchar* rgb = print + (at.y * width + at.x) * 3;
     rgb[0] = color.x;
     rgb[1] = color.y;

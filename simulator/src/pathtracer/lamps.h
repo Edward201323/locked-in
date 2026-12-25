@@ -127,9 +127,9 @@ inline float3 domeRadianceToward(METAL_CONSTANT const Room& room, float3 directi
     return room.domeColor * (room.domeLevel + room.domeRise * max(direction.z, 0.0f));
 }
 
-inline float powerHeuristic(float ownDensity, float otherDensity) {
-    const float own2 = ownDensity * ownDensity;
-    const float other2 = otherDensity * otherDensity;
+inline float powerHeuristic(float ownProbabilityDensity, float otherProbabilityDensity) {
+    const float own2 = ownProbabilityDensity * ownProbabilityDensity;
+    const float other2 = otherProbabilityDensity * otherProbabilityDensity;
     return own2 > 0.0f ? own2 / (own2 + other2) : 0.0f;
 }
 

@@ -57,7 +57,7 @@ private:
 
 struct TracedSamples {
     PixelSums sums;
-    uint lost;
+    uint notFinite;
 };
 
 inline Path startCameraPath(uint2 pixel, uint sample, constant Shot& shot, constant View& view) {
@@ -81,7 +81,7 @@ inline void addPath(thread const Path& path, thread TracedSamples& traced) {
     traced.sums.matteLightAndSquaredLuminance += select(float4(0.0f), matteLight, isFinite);
     traced.sums.matteColorAndSquaredRestLuminance += select(float4(0.0f), matteColor, isFinite);
     traced.sums.normalAndNearness += select(float4(0.0f), normal, isFinite);
-    traced.lost += isFinite ? 0u : 1u;
+    traced.notFinite += isFinite ? 0u : 1u;
 }
 
 // One loop over all samples' surfaces: with a loop per sample, 32 threads would wait for the longest path every time.
@@ -113,7 +113,7 @@ inline uint2 pixelInTile(uint tile, uint2 inTile, constant Shot& shot) {
     return uint2(tile % shot.tilesAcross, tile / shot.tilesAcross) * kTilePixels + inTile;
 }
 
-inline uint pixelOfBlock(uint listedBlock) { return listedBlock & ((1u << kPixelIndexBits) - 1u); }
+inline uint pixelOfBatch(uint listedBatch) { return listedBatch & ((1u << kPixelIndexBits) - 1u); }
 
 }
 
@@ -131,7 +131,7 @@ kernel void exposeTiles(uint2 inTile [[thread_position_in_threadgroup]],
                         device const uint* tiles [[buffer(kTilesBuffer)]],
                         device PixelSums* pixels [[buffer(kPixelsBuffer)]],
                         device float* counts [[buffer(kCountsBuffer)]],
-                        device uint* lost [[buffer(kLostBuffer)]]) {
+                        device uint* notFinite [[buffer(kLostBuffer)]]) {
     const uint2 pixel = pixelInTile(tiles[group.x], inTile, shot);
     if (pixel.x >= shot.width || pixel.y >= shot.height) return;
     const TracedSamples traced = traceSamples(pixel, shot.firstSample, shot.samples, shot, room, view, gloss,
@@ -145,7 +145,7 @@ kernel void exposeTiles(uint2 inTile [[thread_position_in_threadgroup]],
     }
     pixels[index] = sums;
     counts[index] = samples;
-    lost[index % kLostCounters] += traced.lost;
+    notFinite[index % kLostCounters] += traced.notFinite;
 }
 
 kernel void exposeBlocks(uint index [[thread_position_in_grid]],
@@ -156,31 +156,31 @@ kernel void exposeBlocks(uint index [[thread_position_in_grid]],
                          raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
                          device const Placement* placements [[buffer(kPlacementsBuffer)]],
                          device const Mesh* meshes [[buffer(kMeshesBuffer)]],
-                         device const uint* blockList [[buffer(kBlockListBuffer)]],
-                         device uint* lost [[buffer(kLostBuffer)]],
-                         device PixelSums* blockSums [[buffer(kBlockSumsBuffer)]]) {
-    const uint pixel = pixelOfBlock(blockList[index]);
-    const uint block = blockList[index] >> kPixelIndexBits;
+                         device const uint* batchList [[buffer(kBlockListBuffer)]],
+                         device uint* notFinite [[buffer(kLostBuffer)]],
+                         device PixelSums* batchSums [[buffer(kBlockSumsBuffer)]]) {
+    const uint pixel = pixelOfBatch(batchList[index]);
+    const uint batch = batchList[index] >> kPixelIndexBits;
     const TracedSamples traced =
-        traceSamples(uint2(pixel % shot.width, pixel / shot.width), block * kSamplesPerBlock, kSamplesPerBlock, shot,
+        traceSamples(uint2(pixel % shot.width, pixel / shot.width), batch * kSamplesPerBlock, kSamplesPerBlock, shot,
                      room, view, gloss, HardwareTracer{things, placements, meshes});
-    blockSums[index] = traced.sums;
-    lost[pixel % kLostCounters] += traced.lost;
+    batchSums[index] = traced.sums;
+    notFinite[pixel % kLostCounters] += traced.notFinite;
 }
 
 kernel void addBlockSums(uint index [[thread_position_in_grid]],
-                         uint blockCount [[threads_per_grid]],
-                         device const uint* blockList [[buffer(kBlockListBuffer)]],
+                         uint batchCount [[threads_per_grid]],
+                         device const uint* batchList [[buffer(kBlockListBuffer)]],
                          device PixelSums* pixels [[buffer(kPixelsBuffer)]],
                          device float* counts [[buffer(kCountsBuffer)]],
-                         device const PixelSums* blockSums [[buffer(kBlockSumsBuffer)]]) {
-    const uint pixel = pixelOfBlock(blockList[index]);
-    const bool isFirstOfPixel = index == 0 || pixelOfBlock(blockList[index - 1]) != pixel;
+                         device const PixelSums* batchSums [[buffer(kBlockSumsBuffer)]]) {
+    const uint pixel = pixelOfBatch(batchList[index]);
+    const bool isFirstOfPixel = index == 0 || pixelOfBatch(batchList[index - 1]) != pixel;
     if (!isFirstOfPixel) return;
     PixelSums sum = pixels[pixel];
     uint end = index;
-    while (end < blockCount && pixelOfBlock(blockList[end]) == pixel) {
-        addSums(sum, blockSums[end]);
+    while (end < batchCount && pixelOfBatch(batchList[end]) == pixel) {
+        addSums(sum, batchSums[end]);
         ++end;
     }
     pixels[pixel] = sum;

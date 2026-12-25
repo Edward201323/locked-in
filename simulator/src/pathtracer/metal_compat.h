@@ -107,7 +107,7 @@ struct TangentAxes {
     float3 side, over;
 };
 
-inline TangentAxes tangentAxesOf(float3 n) {
+inline TangentAxes tangentAxesByDuffsMethod(float3 n) {
     const float sign = n.z >= 0.0f ? 1.0f : -1.0f;
     const float a = -1.0f / (sign + n.z);
     const float b = n.x * n.y * a;

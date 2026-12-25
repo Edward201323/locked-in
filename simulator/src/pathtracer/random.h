@@ -60,15 +60,15 @@ inline uint spreadLowByteToEvenBits(uint v) {
     v = (v | (v << 2u)) & 0x3333u;
     return (v | (v << 1u)) & 0x5555u;
 }
-inline uint mortonIndexInBlockOf256(uint x, uint y) {
+inline uint mortonIndexInSquareOf256(uint x, uint y) {
     return spreadLowByteToEvenBits(x & 255u) | (spreadLowByteToEvenBits(y & 255u) << 1u);
 }
 
-inline Random blueNoiseRandomFor(uint x, uint y, uint sample, uint seed, uint log2SamplesPerBlock) {
-    const uint sampleInBlock = sample & ((1u << log2SamplesPerBlock) - 1u);
-    const uint sampleBlock = sample >> log2SamplesPerBlock;
-    const uint index = (mortonIndexInBlockOf256(x, y) << log2SamplesPerBlock) | sampleInBlock;
-    return startRandom(index, pcg4d(x >> 8u, y >> 8u, sampleBlock, seed ^ 0x5bd1e995u).x);
+inline Random blueNoiseRandomFor(uint x, uint y, uint sample, uint seed, uint log2SamplesPerSet) {
+    const uint sampleInSet = sample & ((1u << log2SamplesPerSet) - 1u);
+    const uint sampleSet = sample >> log2SamplesPerSet;
+    const uint index = (mortonIndexInSquareOf256(x, y) << log2SamplesPerSet) | sampleInSet;
+    return startRandom(index, pcg4d(x >> 8u, y >> 8u, sampleSet, seed ^ 0x5bd1e995u).x);
 }
 
 inline uint secondSobolDimension(uint i) {
