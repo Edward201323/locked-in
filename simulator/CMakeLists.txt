@@ -94,6 +94,7 @@ add_executable(simulator
   src/app/arm_session_motion.cpp
   src/app/captures.cpp
   src/app/command_checks.cpp
+  src/app/frame_stats.cpp
   src/app/gripper_target.cpp
   src/app/options.cpp
   src/app/recording_list.cpp

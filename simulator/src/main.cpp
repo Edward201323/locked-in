@@ -24,6 +24,7 @@
 #include "app/arm_session.h"
 #include "app/captures.h"
 #include "app/command_checks.h"
+#include "app/frame_stats.h"
 #include "app/gripper_target.h"
 #include "app/options.h"
 #include "app/recording_list.h"
@@ -51,10 +52,6 @@ namespace {
 int failWith(const std::string& error) {
     std::fprintf(stderr, "%s\n", error.c_str());
     return 1;
-}
-
-double unixNow() {
-    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
 }
@@ -126,25 +123,7 @@ int main(int argc, char** argv) {
     Captures captures(options);
     Toast toast;
 
-    // What the window showed when a traced picture was asked for. They come later than that, and `state` says what the one on screen is of.
-    struct TracedMoment {
-        long number;
-        CameraPose camera;
-        double joints[6];
-        bool grid;
-        int width, height;
-    };
-    std::deque<TracedMoment> tracedMoments;  // from the one on screen to the newest
-    long tracesStarted = 0;
-    auto tracedOnScreen = [&]() -> const TracedMoment* {
-        const Progress* const progress = renderer.progress();
-        for (const TracedMoment& moment : tracedMoments) if (progress && moment.number == progress->moment) return &moment;
-        return nullptr;
-    };
-    auto tracingEnded = [&]() {  // or there is nothing to wait for
-        const Progress* const progress = renderer.progress();
-        return !progress || progress->state == Progress::State::Done || progress->state == Progress::State::Failed || progress->stuck;
-    };
+    TracedViews tracedViews;
     bool othersReady = false;
 
     PointerHistory pointerHistory;
@@ -192,37 +171,17 @@ int main(int argc, char** argv) {
         return session.source == Source::DriveArm || session.source == Source::PoseOnScreen || (!session.motorsOn() && page == Page::ConfirmEdit) ? kArm : kRecordings;
     };
     GripperTarget target;
-    double shownRate = 0;
-    double shownFps = 0;
-    double shownLatency = 0;
     if (menuShown && options.followLiveArm) session.start(Source::LiveArm, "");
     if (menuShown && !options.followLiveArm && !options.playRecording.empty()) session.start(Source::PlayOnScreen, options.playRecording);
     bool tableGrid = options.tableGrid;
     std::vector<DrawItem> items;
 
-    long long frames = 0, framesAtStatus = 0, samplesAtStatus = 0, fresh = 0;
-    double latencySum = 0, latencyTotal = 0;
-    long long latencyCount = 0, latencyTotalCount = 0;
-    const double started = glfwGetTime();
-    double statusAt = started;
-    bool saved = false;
-    std::vector<double> frameTimes, benchTimes;
-    const int kBenchWarmUp = 20;
-    int benchWidth = 0, benchHeight = 0;
-    double lastFrameStart = -1, workMs = 0, drawnAge = 0;
-    long long drawnSeq = -1;
-    long drawnMoment = 0;
-    int drawnWidth = 0;
-    std::FILE* frameLog = nullptr;
-    if (!options.frameLog.empty()) {
-        frameLog = std::fopen(options.frameLog.c_str(), "w");
-        if (!frameLog) {
-            std::fprintf(stderr, "Could not write %s\n", options.frameLog.c_str());
-            glfwTerminate();
-            return 1;
-        }
-        std::fprintf(frameLog, "t_s,frame_ms,work_ms,sample_seq,sample_age_ms,traced,traced_width\n");
+    FrameStats stats(glfwGetTime());
+    if (!stats.openFrameLog(options.frameLog)) {
+        glfwTerminate();
+        return 1;
     }
+    bool saved = false;
     const double framePeriod = displayFramePeriodSeconds();
 
     std::vector<std::pair<std::string, std::string>> steps;
@@ -264,7 +223,7 @@ int main(int argc, char** argv) {
             out << "\n";
         };
         const double now = glfwGetTime();
-        out << "time=" << now - started << "\n";
+        out << "time=" << now - stats.startedAt << "\n";
         out << "page=" << kPageNames[static_cast<int>(page)] << "\n";
         out << "source=" << kSourceNames[static_cast<int>(session.source)] << "\n";
         out << "status=" << shownStatus << "\n";
@@ -311,22 +270,22 @@ int main(int argc, char** argv) {
         out << "eye=" << camera.pose.eye.x << " " << camera.pose.eye.y << " " << camera.pose.eye.z << "\n";
         out << "heading_deg=" << camera.pose.heading / kDegrees << "\npitch_deg=" << camera.pose.pitch / kDegrees << "\ngliding=" << camera.gliding() << "\n";
         out << "samples_received=" << receiver.received << "\nsamples_lost=" << receiver.lost << "\nsamples_malformed=" << receiver.malformed << "\n";
-        out << "samples_per_second=" << shownRate << "\nfps=" << shownFps << "\nlatency_ms=" << shownLatency << "\n";
+        out << "samples_per_second=" << stats.readings.samplesPerSecond << "\nfps=" << stats.readings.framesPerSecond << "\nlatency_ms=" << stats.readings.latencyMs << "\n";
         six("last_sample", armOnScreen.sample.values);
-        out << "frames=" << frames << "\nwindow=" << windowSize(window).width << " " << windowSize(window).height << "\n";
+        out << "frames=" << stats.frames << "\nwindow=" << windowSize(window).width << " " << windowSize(window).height << "\n";
         out << "filming=" << captures.video.filming() << "\nvideo_pictures=" << captures.video.frames() << "\n";
         // How far tracing has got, and then what the traced picture on screen shows: nothing after the "=" if there is none.
         const char* const tracedNames[] = {"waiting", "moving", "refining", "done", "failed"};
         const Progress* const progress = renderer.progress();
-        const TracedMoment* const traced = tracedOnScreen();
+        const TracedView* const traced = tracedViews.onScreen(progress);
         out << "traced=" << (progress ? tracedNames[static_cast<int>(progress->state)] : "off") << "\n";
-        out << "traced_trouble=" << (progress ? progress->trouble : "") << "\ntraces_started=" << tracesStarted << "\n";
+        out << "traced_trouble=" << (progress ? progress->trouble : "") << "\ntraces_started=" << tracedViews.requestsSeen << "\n";
         if (traced) {
             out << "traced_moment=" << traced->number << "\ntraced_samples=" << progress->samples << "\ntraced_ms=" << progress->ms << "\n";
             out << "traced_eye=" << traced->camera.eye.x << " " << traced->camera.eye.y << " " << traced->camera.eye.z << "\n";
             out << "traced_heading_deg=" << traced->camera.heading / kDegrees << "\ntraced_pitch_deg=" << traced->camera.pitch / kDegrees << "\n";
             six("traced_joints", traced->joints);
-            out << "traced_grid=" << traced->grid << "\ntraced_size=" << traced->width << " " << traced->height << "\n";
+            out << "traced_grid=" << traced->tableGrid << "\ntraced_size=" << traced->width << " " << traced->height << "\n";
         } else {
             for (const char* key : {"moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "joints", "grid", "size"}) out << "traced_" << key << "=\n";
         }
@@ -346,33 +305,14 @@ int main(int argc, char** argv) {
             glfwSetWindowShouldClose(window, GLFW_FALSE);
         }
         const double frameStart = glfwGetTime();
-        if (lastFrameStart >= 0) {
-            const double frameMs = (frameStart - lastFrameStart) * 1000;
-            frameTimes.push_back(frameMs);
-            if (frameLog) {
-                std::fprintf(frameLog, "%.4f,%.3f,%.3f,", lastFrameStart - started, frameMs, workMs);
-                if (drawnSeq >= 0) {
-                    std::fprintf(frameLog, "%lld,%.3f,", drawnSeq, drawnAge * 1000);
-                } else {
-                    std::fprintf(frameLog, ",,");
-                }
-                if (drawnMoment > 0) {
-                    std::fprintf(frameLog, "%ld,%d\n", drawnMoment, drawnWidth);
-                } else {
-                    std::fprintf(frameLog, ",\n");
-                }
-            }
-        }
-        lastFrameStart = frameStart;
-        drawnSeq = -1;
-
+        stats.beginFrame(frameStart);
         glfwPollEvents();
 
         std::vector<Shortcut> shortcuts;
         shortcuts.swap(input.shortcuts);
         static size_t pressesDone = 0;
         if (pressesDone < options.testInput.pressKeys.size() &&
-            frameStart - started >= 1.0 + 1.5 * (options.testInput.clicks.size() + pressesDone) + 2.0 * options.testInput.drags.size()) {
+            frameStart - stats.startedAt >= 1.0 + 1.5 * (options.testInput.clicks.size() + pressesDone) + 2.0 * options.testInput.drags.size()) {
             const char c = options.testInput.pressKeys[pressesDone++];
             const std::optional<Shortcut> shortcut = shortcutForTestCharacter(c);
             if (shortcut) shortcuts.push_back(*shortcut);
@@ -388,17 +328,17 @@ int main(int argc, char** argv) {
             }
             if (there || frameStart > waitUntil) waitingFor.clear();
         }
-        if (stepsDone < steps.size() && frameStart - started >= nextStepAt && waitingFor.empty()) {
+        if (stepsDone < steps.size() && frameStart - stats.startedAt >= nextStepAt && waitingFor.empty()) {
             const std::string& verb = steps[stepsDone].first;
             const std::string& rest = steps[stepsDone].second;
             ++stepsDone;
-            nextStepAt = frameStart - started + 0.25;
+            nextStepAt = frameStart - stats.startedAt + 0.25;
             std::istringstream numbers(rest);
             double a = 0, b = 0, c = 0, d = 0;
             bool understood = true;
             if (verb == "wait") {
                 understood = static_cast<bool>(numbers >> a);
-                nextStepAt = frameStart - started + a;
+                nextStepAt = frameStart - stats.startedAt + a;
             } else if (verb == "wait-for") {
                 const size_t first = rest.find(' '), last = rest.rfind(' ');
                 understood = first != std::string::npos && last > first;
@@ -512,7 +452,7 @@ int main(int argc, char** argv) {
         glfwGetWindowSize(window, &windowWidth, &windowHeight);
         const double afterClicks = 1.0 + 1.5 * options.testInput.clicks.size();
         for (size_t k = 0; k < options.testInput.drags.size(); ++k) {
-            const double since = frameStart - started - (afterClicks + 2.0 * k);
+            const double since = frameStart - stats.startedAt - (afterClicks + 2.0 * k);
             if (since >= 0 && since < 1.3) {
                 const PointerDrag& drag = options.testInput.drags[k];
                 const double along = std::min(since / 1.2, 1.0);
@@ -525,7 +465,7 @@ int main(int argc, char** argv) {
                                     scriptDrag.from[1] + (scriptDrag.to[1] - scriptDrag.from[1]) * along};
         }
         static size_t clicksDone = 0;
-        if (clicksDone < options.testInput.clicks.size() && frameStart - started >= 1.0 + 1.5 * clicksDone) {
+        if (clicksDone < options.testInput.clicks.size() && frameStart - stats.startedAt >= 1.0 + 1.5 * clicksDone) {
             scripted.clickAt = options.testInput.clicks[clicksDone];
             ++clicksDone;
         }
@@ -566,20 +506,16 @@ int main(int argc, char** argv) {
         glfwGetFramebufferSize(window, &width, &height);
         if (width == 0 || height == 0) {
             glfwWaitEventsTimeout(0.1);
-            lastFrameStart = -1;
+            stats.forgetFrame();
             continue;
         }
 
         // From when a picture is due nothing moves any more, or a traced one would never be finished. Never before the first few frames,
         // so that it is of what arrives and not of the arm before anything did.
-        const bool pictureDue = !options.screenshot.empty() && frames >= 3 && frameStart - started >= options.screenshotAfterSeconds;
+        const bool pictureDue = !options.screenshot.empty() && stats.frames >= 3 && frameStart - stats.startedAt >= options.screenshotAfterSeconds;
         if (menuShown && !pictureDue && receiver.drain(armOnScreen.sample) > 0) {
             armOnScreen.jointValues = jointValuesFor(arm, armOnScreen.sample.values);
-            drawnAge = unixNow() - armOnScreen.sample.t;
-            drawnSeq = armOnScreen.sample.seq;
-            latencySum += drawnAge;
-            ++latencyCount;
-            ++fresh;
+            stats.sampleDrawn(armOnScreen.sample);
         }
 
         if (ikOn && target.grabbed) {
@@ -604,39 +540,30 @@ int main(int argc, char** argv) {
             return traced ? 0 : 1;
         }
         if (options.benchFrames > 0) {
-            benchWidth = viewWidth, benchHeight = height;
             glFinish();
             const double benchFrom = glfwGetTime();
-            renderer.render(viewWidth, height, frameStart - started, scene, items);
+            renderer.render(viewWidth, height, frameStart - stats.startedAt, scene, items);
             // A picture taken in the background is looked for again and again until it is there.
             for (const Progress* p = renderer.progress(); p && p->state != Progress::State::Failed && p->moment != p->asked;) {
                 std::this_thread::sleep_for(std::chrono::microseconds(200));
-                renderer.render(viewWidth, height, frameStart - started, scene, items);
+                renderer.render(viewWidth, height, frameStart - stats.startedAt, scene, items);
             }
             glFinish();
-            benchTimes.push_back((glfwGetTime() - benchFrom) * 1000);
+            stats.addBenchFrame((glfwGetTime() - benchFrom) * 1000, viewWidth, height);
             camera.pose.heading += 0.2 * kDegrees;
-            for (int k = 0; k < 5; ++k) armOnScreen.jointValues[arm.jointMaps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
-            if (static_cast<int>(benchTimes.size()) >= options.benchFrames + kBenchWarmUp) scriptQuit = true;
+            for (int k = 0; k < 5; ++k) armOnScreen.jointValues[arm.jointMaps[k].joint] += (stats.benchFrames() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
+            if (stats.benchDone(options.benchFrames)) scriptQuit = true;
         } else if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) && !captures.video.filming() && captures.pictureRequest == PictureRequest::None && shotPath.empty() && options.screenshot.empty()) {
             renderer.rest();  // nobody sees a window that is put away
         } else {
-            renderer.render(viewWidth, height, frameStart - started, scene, items);
-            if (menuShown && !othersReady && frameStart - started > 0.5) {
+            renderer.render(viewWidth, height, frameStart - stats.startedAt, scene, items);
+            if (menuShown && !othersReady && frameStart - stats.startedAt > 0.5) {
                 renderer.getReady(viewWidth, height, scene, items);
                 othersReady = true;
             }
         }
-        drawnMoment = 0;
-        if (const Progress* const progress = renderer.progress()) {
-            if (progress->asked != tracesStarted) {
-                tracesStarted = progress->asked;
-                tracedMoments.push_back({tracesStarted, camera.pose, {}, tableGrid, viewWidth, height});
-                std::copy(armOnScreen.sample.values, armOnScreen.sample.values + 6, tracedMoments.back().joints);
-            }
-            while (tracedMoments.size() > 1000 || (!tracedMoments.empty() && tracedMoments.front().number < progress->moment)) tracedMoments.pop_front();
-            drawnMoment = progress->moment, drawnWidth = progress->width;
-        }
+        tracedViews.noteRequest(renderer.progress(), camera.pose, armOnScreen.sample.values, tableGrid, viewWidth, height);
+        stats.pictureDrawn(renderer.progress());
         if (captures.pictureRequest == PictureRequest::ViewOnly) captures.savePicture(renderer, viewWidth, height, frameStart, toast);
         if (keyEscape && !menuShown) glfwSetWindowShouldClose(window, GLFW_TRUE);
 
@@ -677,7 +604,7 @@ int main(int argc, char** argv) {
             }
 
             static bool typedYet = false;
-            if (!options.testInput.typeText.empty() && !typedYet && frameStart - started >= 1.0 + 1.5 * options.testInput.clicks.size()) {
+            if (!options.testInput.typeText.empty() && !typedYet && frameStart - stats.startedAt >= 1.0 + 1.5 * options.testInput.clicks.size()) {
                 typedYet = true;
                 const std::vector<KeyPress> typed = textKeysFor(options.testInput.typeText);
                 input.textKeys.insert(input.textKeys.end(), typed.begin(), typed.end());
@@ -694,7 +621,7 @@ int main(int argc, char** argv) {
             const char* const kMotorWarning = "This switches the real arm's motors on, and the arm goes stiff. If it is not"
                                               " folded at rest it folds itself there first. Keep your hands clear.";
             char rate[64];
-            std::snprintf(rate, sizeof rate, "%.0f samples a second", shownRate);
+            std::snprintf(rate, sizeof rate, "%.0f samples a second", stats.readings.samplesPerSecond);
             std::string status;
             bool warn = false;
             if (page == Page::ConfirmEdit || page == Page::ConfirmArmPlayback) {
@@ -732,10 +659,10 @@ int main(int argc, char** argv) {
                 status = session.notice.text;
                 warn = session.notice.isError;
             } else if (session.source == Source::LiveArm) {
-                status = shownRate > 0 ? std::string("Live: following the real arm, ") + rate + "." : "Live: connecting to the arm...";
+                status = stats.readings.samplesPerSecond > 0 ? std::string("Live: following the real arm, ") + rate + "." : "Live: connecting to the arm...";
             } else if (session.source == Source::PlayOnScreen) {
                 status = (session.playback.paused ? "Paused " : "Playing ") + session.recordingName + " on screen only.";
-            } else if (shownRate > 0) {
+            } else if (stats.readings.samplesPerSecond > 0) {
                 status = std::string("Receiving ") + rate + " from a streamer started outside this window.";
             } else {
                 status = "Nothing is arriving. Pick a source.";
@@ -763,7 +690,7 @@ int main(int argc, char** argv) {
             auto drawStatus = [&]() {
                 const double lineHeight = 12.5 * 1.35, words = ui.paragraphHeight(inner - 38, status, 12.5);
                 const double box = std::max(2 * lineHeight, words) + 16, top = at + (box - words) / 2;
-                const bool running = session.source != Source::None || busy() || shownRate > 0;
+                const bool running = session.source != Source::None || busy() || stats.readings.samplesPerSecond > 0;
                 ui.rect(left, at, inner, box, theme::field, 4);
                 ui.rect(left + 12, top + lineHeight / 2 - 3, 7, 7, warn ? theme::warning : running ? theme::accent : theme::faint, 3.5);
                 ui.paragraph(left + 27, top, inner - 38, status, 12.5, warn ? theme::warning : theme::text);
@@ -1133,11 +1060,11 @@ int main(int argc, char** argv) {
             }
             {
                 char words[3][48];
-                std::snprintf(words[0], sizeof words[0], "FPS: %.0f", shownFps);
-                std::snprintf(words[1], sizeof words[1], "Samples: %.0f/s", shownRate);
-                std::snprintf(words[2], sizeof words[2], "Latency: %.1f ms", shownLatency);
-                const int lines = shownRate > 0 ? 3 : 1;
-                for (int i = 0; i < lines && shownFps > 0; ++i) {
+                std::snprintf(words[0], sizeof words[0], "FPS: %.0f", stats.readings.framesPerSecond);
+                std::snprintf(words[1], sizeof words[1], "Samples: %.0f/s", stats.readings.samplesPerSecond);
+                std::snprintf(words[2], sizeof words[2], "Latency: %.1f ms", stats.readings.latencyMs);
+                const int lines = stats.readings.samplesPerSecond > 0 ? 3 : 1;
+                for (int i = 0; i < lines && stats.readings.framesPerSecond > 0; ++i) {
                     const double textLeft = viewPoints - 14 - ui.textWidth(words[i], 12);
                     ui.text(textLeft + 1, 12 + i * 17 + 1, words[i], 12, {0, 0, 0, 0.55f});
                     ui.text(textLeft, 12 + i * 17, words[i], 12, {1, 1, 1, 1});
@@ -1262,7 +1189,7 @@ int main(int argc, char** argv) {
             if (const std::string copied = ui.takeCopied(); !copied.empty()) glfwSetClipboardString(window, copied.c_str());
         }
         captures.updateVideo(renderer, width, height, frameStart, toast);
-        ++frames;
+        ++stats.frames;
         if (!shotPath.empty()) {
             if (!writePng(shotPath, width, height, renderer.readPixels(width, height))) {
                 std::fprintf(stderr, "[do] could not save %s\n", shotPath.c_str());
@@ -1272,82 +1199,29 @@ int main(int argc, char** argv) {
         }
 
         const double now = glfwGetTime();
-        if (!options.screenshot.empty() && frames >= 3 && now - started >= options.screenshotAfterSeconds && tracingEnded()) {
+        if (!options.screenshot.empty() && stats.frames >= 3 && now - stats.startedAt >= options.screenshotAfterSeconds && tracingEnded(renderer.progress())) {
             saved = writePng(options.screenshot, width, height, renderer.readPixels(width, height));
             if (const Progress* const progress = renderer.progress(); progress && progress->stuck) {
                 std::fprintf(stderr, "The graphics chip gave up on the finished picture. This is the best there was, with %.1f samples for each pixel.\n", progress->samples);
             }
             break;
         }
-        workMs = (glfwGetTime() - frameStart) * 1000;
+        stats.workDone((glfwGetTime() - frameStart) * 1000);
         glfwSwapBuffers(window);
         if (options.benchFrames <= 0 && glfwGetTime() - frameStart < 0.9 * framePeriod) {
             std::this_thread::sleep_for(std::chrono::duration<double>(frameStart + framePeriod - glfwGetTime()));
         }
 
-        if (now - statusAt >= 1) {
-            char title[200];
-            const double seconds = now - statusAt;
-            const double fps = (frames - framesAtStatus) / seconds;
-            if (options.fixedPose) {
-                std::snprintf(title, sizeof title, "SO-101 Simulator | fixed pose | %.0f fps", fps);
-            } else if (receiver.received == samplesAtStatus) {
-                std::snprintf(title, sizeof title, "SO-101 Simulator | no samples arriving | %.0f fps", fps);
-            } else {
-                std::snprintf(title, sizeof title,
-                              "SO-101 Simulator | %.0f samples/s in | %.0f fps | latency %.1f ms | lost %lld",
-                              (receiver.received - samplesAtStatus) / seconds, fps,
-                              latencyCount ? latencySum / latencyCount * 1000 : 0.0, receiver.lost);
-            }
-            const std::string shown = captures.video.filming() ? std::string(title) + " | recording video " + minutesAndSeconds(now - captures.videoStartedAt) : title;
-            glfwSetWindowTitle(window, shown.c_str());
-            latencyTotal += latencySum;
-            latencyTotalCount += latencyCount;
-            shownRate = (receiver.received - samplesAtStatus) / seconds;
-            shownFps = fps;
-            shownLatency = latencyCount ? latencySum / latencyCount * 1000 : 0;
-            statusAt = now, framesAtStatus = frames, samplesAtStatus = receiver.received;
-            latencySum = 0, latencyCount = 0;
+        const std::optional<std::string> title =
+            stats.newTitleOncePerSecond(now, receiver, options.fixedPose.has_value());
+        if (title) {
+            const std::string filmed = captures.video.filming() ? " | recording video " + minutesAndSeconds(now - captures.videoStartedAt) : "";
+            glfwSetWindowTitle(window, (*title + filmed).c_str());
         }
     }
 
     if (captures.video.filming()) captures.stopVideo(": the simulator was closed", toast);
-    const double seconds = glfwGetTime() - started;
-    latencyTotal += latencySum;
-    latencyTotalCount += latencyCount;
-    std::printf("Drew %lld frames in %.1f s (%.1f fps).\n", frames, seconds, frames / seconds);
-    if (frameTimes.size() >= 2) {
-        std::vector<double> sorted = frameTimes;
-        std::sort(sorted.begin(), sorted.end());
-        const double median = sorted[sorted.size() / 2], high = sorted[static_cast<size_t>(0.95 * (sorted.size() - 1))];
-        std::printf("Frame time: median %.2f ms (%.0f fps), 95th percentile %.2f ms, longest %.2f ms.\n", median,
-                    1000 / median, high, sorted.back());
-    }
-    if (static_cast<int>(benchTimes.size()) > kBenchWarmUp) {
-        std::vector<double> sorted(benchTimes.begin() + kBenchWarmUp, benchTimes.end());
-        std::sort(sorted.begin(), sorted.end());
-        std::printf("Bench %s, %d x %d pixels, %zu frames: median %.2f ms, 95th percentile %.2f ms, longest %.2f ms.\n",
-                    renderer.style().c_str(), benchWidth, benchHeight, sorted.size(), sorted[sorted.size() / 2],
-                    sorted[static_cast<size_t>(0.95 * (sorted.size() - 1))], sorted.back());
-    }
-    if (const Progress* const progress = renderer.progress(); progress && !progress->trouble.empty()) {
-        std::printf("What was drawn is the Studio style. It could not be traced: %s.\n", progress->trouble.c_str());
-    }
-    if (frameLog) {
-        std::fclose(frameLog);
-        std::printf("Wrote %zu frames to %s\n", frameTimes.size(), options.frameLog.c_str());
-    }
-    if (!options.fixedPose) {
-        std::printf("Received %lld samples (%.1f per second), %lld lost, %lld unreadable.\n", receiver.received,
-                    receiver.received / seconds, receiver.lost, receiver.malformed);
-        if (latencyTotalCount) {
-            std::printf("Sample age when a frame picked it up: %.2f ms on average over %lld frames.\n",
-                        latencyTotal / latencyTotalCount * 1000, fresh);
-            std::printf("Last sample: seq %lld,", armOnScreen.sample.seq);
-            for (int k = 0; k < 5; ++k) std::printf(" %s %+.1f deg,", kStreamedJointNames[k], armOnScreen.sample.values[k] / kDegrees);
-            std::printf(" gripper %.0f%%\n", armOnScreen.sample.values[5] * 100);
-        }
-    }
+    stats.printSummary(options, renderer, receiver, armOnScreen.sample);
     glfwTerminate();
     if (scriptFailed) return 3;
     if (!options.screenshot.empty()) {
