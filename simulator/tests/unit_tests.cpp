@@ -1420,7 +1420,7 @@ void testUrdf(const std::string& folder) {
         CHECK(robot.findJoint("Shoulder_Pan") == -1);
     }
 
-    test("urdf: the real arm's meshes, colours and materials");
+    test("urdf: the real arm's meshes and materials");
     {
         size_t visuals = 0;
         std::set<std::string> files, materials;
@@ -1431,10 +1431,6 @@ void testUrdf(const std::string& folder) {
                 materials.insert(visual.material);
                 CHECK_MSG(std::filesystem::exists(visual.meshPath), visual.meshPath + " is not on disk");
                 CHECK(visual.meshPath[0] == '/');
-                CHECK(visual.color.x >= 0 && visual.color.x <= 1 && visual.color.y >= 0 && visual.color.y <= 1 &&
-                      visual.color.z >= 0 && visual.color.z <= 1);
-                if (visual.material == "sts3215") CHECK_VEC(visual.color, Vec3({0.10, 0.10, 0.10}), 1e-9);
-                if (visual.material == "3d_printed") CHECK_VEC(visual.color, Vec3({0.90, 0.90, 0.88}), 1e-9);
             }
         }
         CHECK(visuals == 17);
@@ -1486,11 +1482,9 @@ void testUrdf(const std::string& folder) {
         if (base.visuals.size() == 2) {
             CHECK(base.visuals[0].meshPath == folder + "/meshes/part.stl");
             CHECK(base.visuals[0].material == "blue");
-            CHECK_VEC(base.visuals[0].color, Vec3({0.1, 0.2, 0.9}), 0);
             CHECK_VEC(transformPoint(base.visuals[0].origin, {1, 1, 1}), Vec3({2, 3, 4.5}), 1e-12);
             CHECK(base.visuals[1].meshPath == "/somewhere/else/other.stl");
             CHECK(base.visuals[1].material == "red");
-            CHECK_VEC(base.visuals[1].color, Vec3({1, 0, 0}), 0);
             CHECK_NEAR(apart(base.visuals[1].origin, Mat4()), 0, 0);
         }
         CHECK(bot.links[linkNamed(bot, "arm")].visuals.empty());
@@ -2080,7 +2074,7 @@ void testSelfCollision(const std::string& folder) {
     for (const char* name : {"block", "carrier", "slider"}) {
         Link link;
         link.name = name;
-        link.visuals.push_back(Visual{Mat4(), std::string(name) == "carrier" ? "small" : "cube", {0.7, 0.7, 0.7}, ""});
+        link.visuals.push_back(Visual{Mat4(), std::string(name) == "carrier" ? "small" : "cube", ""});
         blocks.links.push_back(link);
     }
     blocks.root = 0;

@@ -99,7 +99,7 @@ const char* const kUsage =
     "Usage: simulator [options]\n"
     "  (no options)             draw the arm and move it from the socket; pick a source from the menu\n"
     "                           (W A S D or the arrow keys move the camera, dragging the mouse turns it;\n"
-    "                           R, 1, 2, 3 pick a view, G switches Studio's table grid, P saves a picture, Space plays\n"
+    "                           R, 1, 2, 3 pick a view, G switches the grid on the table, P saves a picture, Space plays\n"
     "                           or pauses, Tab hides or shows the menu, Esc quits)\n"
     "  --live                   start following the real arm at once, as the menu's Live arm button does\n"
     "  --play NAME              start playing streamer/recordings/NAME.txt at once, as clicking it does\n"
