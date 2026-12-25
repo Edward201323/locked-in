@@ -71,6 +71,7 @@ struct Face {
     uint32_t firstTriangle, firstPlace;
     uint32_t cylinder = kNone;
     bool flat = false;
+    float meets = 0;  // see findMeetings()
 };
 
 struct Cylinder {
@@ -111,6 +112,7 @@ public:
         findCylinders();
         dropSlices();
         findFlats();
+        findMeetings();
         setNormals();
     }
 
@@ -123,6 +125,7 @@ private:
     void findCylinders();
     void dropSlices();
     void findFlats();
+    void findMeetings();
     void setNormals();
 
     V3 place(uint32_t corner) const { return points_[pointOf_[corner]]; }
@@ -572,7 +575,7 @@ void Surfaces::findFlats() {
     for (uint32_t f = 0; f < faceCount(); ++f) {
         Face& face = faces_[f];
         if (face.cylinder != kNone || face.width < 50 * near_) continue;
-        float border = 0, alike = 0, fine = 0, gently = 0;
+        float border = 0, alike = 0, fine = 0, gently = 0, steepest = 0;
         turns.clear();
         eachBorder(f, [&](uint32_t c, uint32_t other) {
             const float long_ = length(place(next(c)) - place(c)), turn = apart(face.facing, faces_[other].facing);
@@ -580,6 +583,7 @@ void Surfaces::findFlats() {
             if (turn > limit_) return;
             const bool wide = faces_[other].width > face.width / 3;
             gently += turn < gentle_ ? long_ : 0;
+            steepest = std::max(steepest, turn);
             if (wide) alike += long_;
             if (wide && turn < kFine) fine += long_;
             turns.push_back({cross(face.facing, faces_[other].facing), wide && faces_[other].width < face.width * 3});
@@ -594,8 +598,9 @@ void Surfaces::findFlats() {
             }
             return false;
         };
-        // A small triangle by itself with no edge around it at all is a piece of a curve too, whatever its neighbours are.
-        if (faces_[f + 1].firstTriangle - face.firstTriangle == 1 && face.width < 200 * near_ && gently > 0.95f * border) continue;
+        // A small triangle by itself that turns on all sides, with no edge anywhere, is a piece of a curve too, whatever its
+        // neighbours are. One that hardly turns at all is flat as it is.
+        if (faces_[f + 1].firstTriangle - face.firstTriangle == 1 && face.width < 200 * near_ && gently > 0.95f * border && steepest > apart(4 * kDegree)) continue;
         face.flat = alike < 0.4f * border || (fine < 0.1f * border && !curved());
     }
     // Two that meet at a degree or so are pieces of something slightly curved, and only the larger one can pass for flat.
@@ -608,13 +613,29 @@ void Surfaces::findFlats() {
     }
 }
 
+// How far a free shape may turn where it meets a plane or a cylinder and still run on into it. A fillet leaves its flat at
+// half of one of its own steps, so a turn far beyond those is an edge.
+void Surfaces::findMeetings() {
+    const float kLeast = apart(8 * kDegree), kSteps = 3 * 3;  // turns are squared
+    for (uint32_t f = 0; f < faceCount(); ++f) {
+        if (exact(f)) continue;
+        float step = 0;
+        bool any = false;
+        eachBorder(f, [&](uint32_t, uint32_t other) {
+            const float turn = apart(faces_[f].facing, faces_[other].facing);
+            if (!exact(other) && turn <= limit_) step = std::max(step, turn), any = true;
+        });
+        faces_[f].meets = any ? std::min(std::max(kSteps * step, kLeast), gentle_) : gentle_;
+    }
+}
+
 // Whether the light runs on over the edge from this corner to the next: it does inside one surface, and where two of them
 // face the same way.
 bool Surfaces::runsOn(uint32_t corner) const {
     if (twin_[corner] == kNone) return false;
     const uint32_t a = faceAt(corner), b = faceAt(twin_[corner]);
     if (a == b || (faces_[a].cylinder != kNone && faces_[a].cylinder == faces_[b].cylinder)) return true;
-    if (!exact(a) || !exact(b)) return apart(faces_[a].facing, faces_[b].facing) <= (exact(a) || exact(b) ? gentle_ : limit_);
+    if (!exact(a) || !exact(b)) return apart(faces_[a].facing, faces_[b].facing) <= (exact(a) ? faces_[b].meets : exact(b) ? faces_[a].meets : limit_);
     const float kTangent = apart(2 * kDegree);
     const V3 from = place(corner), to = place(next(corner));
     return apart(exactNormal(a, from), exactNormal(b, from)) < kTangent && apart(exactNormal(a, to), exactNormal(b, to)) < kTangent;
