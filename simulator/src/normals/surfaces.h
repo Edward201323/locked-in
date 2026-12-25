@@ -54,6 +54,7 @@ public:
 
     bool hasExactNormals(uint32_t face) const { return faces[face].isFlat || faces[face].cylinder != kNone; }
     Vec3f exactNormal(uint32_t face, Vec3f position) const;
+    bool isSliver(uint32_t face) const { return faces[face].width < mesh.sliverHeight; }
 
     Span<uint32_t> trianglesOf(uint32_t face) const { return {faceTriangles, faces[face].triangles}; }
     Span<Vec3f> positionsOf(uint32_t face) const { return {facePositions, faces[face].positions}; }

@@ -87,8 +87,7 @@ std::optional<Vec3f> normalAroundIfFoldedOut(const Surfaces& surfaces, uint32_t 
     const float kShareOfBorderOfLongEdge = 0.1f;
     const WeldedMesh& mesh = surfaces.mesh;
     const Face& face = surfaces.faces[f];
-    const bool isSliver = face.width < mesh.sliverHeight;
-    if (isSliver || face.width > kMostWidthInTolerances * mesh.positionTolerance) return std::nullopt;
+    if (surfaces.isSliver(f) || face.width > kMostWidthInTolerances * mesh.positionTolerance) return std::nullopt;
 
     Vec3f weightedNormal;
     float borderLength = 0;

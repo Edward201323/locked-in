@@ -139,15 +139,13 @@ bool canStartFrom(const Surfaces& surfaces, uint32_t edge) {
     const float squaredLength = dot(along, along);
     if (!isStrip(surfaces, a, squaredLength) || !isStrip(surfaces, b, squaredLength)) return false;
 
-    const Face& faceA = surfaces.faces[a];
-    const Face& faceB = surfaces.faces[b];
     const float squaredChordAcross = surfaces.squaredChordBetween(a, b);
     if (squaredChordAcross < kLeastSquaredChord || squaredChordAcross > surfaces.creaseSquaredChord) return false;
-    if (faceA.width < mesh.sliverHeight || faceB.width < mesh.sliverHeight) return false;
+    if (surfaces.isSliver(a) || surfaces.isSliver(b)) return false;
 
     const float mostSquaredOffset = kMostSineToFace * kMostSineToFace * squaredLength;
-    const float offsetA = dot(along, faceA.normal);
-    const float offsetB = dot(along, faceB.normal);
+    const float offsetA = dot(along, surfaces.faces[a].normal);
+    const float offsetB = dot(along, surfaces.faces[b].normal);
     return !(offsetA * offsetA > mostSquaredOffset || offsetB * offsetB > mostSquaredOffset);
 }
 
@@ -175,11 +173,12 @@ public:
 private:
     enum class Facing { Outward, Inward, Mixed };
 
-    uint32_t cylinderId() const { return static_cast<uint32_t>(surfaces_.cylinders.size()); }
+    uint32_t nextCylinderId() const { return static_cast<uint32_t>(surfaces_.cylinders.size()); }
 
     Point seedCornerFarthestFromOrigin(uint32_t face) const;
     float centreToPlaneOverSquaredTolerance(uint32_t face) const;
     float sagittaOverRadius(uint32_t face) const;
+    bool isSliverOrAtLimit(uint32_t face) const { return surfaces_.faces[face].width <= mesh_.sliverHeight; }
     bool spansMoreThanCrease(uint32_t face) const;
     bool fitsCylinder(uint32_t face) const;
 
@@ -259,27 +258,28 @@ float CylinderGrower::centreToPlaneOverSquaredTolerance(uint32_t face) const {
 }
 
 float CylinderGrower::sagittaOverRadius(uint32_t face) const {
-    return 1 - std::fabs(centreToPlaneOverSquaredTolerance(face)) * mesh_.positionTolerance / ring_.middleRadius();
+    const float centreToPlaneInTolerances =
+        std::fabs(centreToPlaneOverSquaredTolerance(face)) * mesh_.positionTolerance;
+    return 1 - centreToPlaneInTolerances / ring_.middleRadius();
 }
 
 bool CylinderGrower::spansMoreThanCrease(uint32_t face) const {
     const float squaredCosineOfHalfCrease = 1 - surfaces_.creaseSquaredChord / 4;
     const float squaredTolerance = mesh_.positionTolerance * mesh_.positionTolerance;
-    const float squaredLeastDistance = ring_.squaredInnerRadius * squaredCosineOfHalfCrease / squaredTolerance;
-    const float distance = centreToPlaneOverSquaredTolerance(face);
-    return distance * distance < squaredLeastDistance;
+    const float squaredLeastInTolerances = ring_.squaredInnerRadius * squaredCosineOfHalfCrease;
+    const float centreToPlane = centreToPlaneOverSquaredTolerance(face);
+    return centreToPlane * centreToPlane < squaredLeastInTolerances / squaredTolerance;
 }
 
 bool CylinderGrower::fitsCylinder(uint32_t face) const {
     for (Vec3f position : surfaces_.positionsOf(face)) {
         if (!ring_.contains(section_.inTolerances(position))) return false;
     }
-    const bool isSliver = surfaces_.faces[face].width <= mesh_.sliverHeight;
-    return isSliver || !spansMoreThanCrease(face);
+    return isSliverOrAtLimit(face) || !spansMoreThanCrease(face);
 }
 
 void CylinderGrower::join(uint32_t face) {
-    surfaces_.faces[face].cylinder = cylinderId();
+    surfaces_.faces[face].cylinder = nextCylinderId();
     members_.push_back(face);
     improveCircle();
 }
@@ -306,7 +306,7 @@ bool CylinderGrower::canJoin(uint32_t member, uint32_t other) const {
     if (face.cylinder != kNone) return false;
     if (surfaces_.squaredChordBetween(member, other) > surfaces_.creaseSquaredChord) return false;
     const bool leansAlongAxis = std::fabs(dot(section_.axis, face.normal)) > kMostCosineToAxis;
-    if (face.width > mesh_.sliverHeight && leansAlongAxis) return false;
+    if (leansAlongAxis && !isSliverOrAtLimit(other)) return false;
     return fitsCylinder(other);
 }
 
@@ -325,7 +325,7 @@ void CylinderGrower::releaseMuchWiderFaces() {
     std::vector<float> sagittasOverRadius;
     sagittasOverRadius.reserve(members_.size());
     for (uint32_t face : members_) {
-        if (surfaces_.faces[face].width > mesh_.sliverHeight) sagittasOverRadius.push_back(sagittaOverRadius(face));
+        if (!isSliverOrAtLimit(face)) sagittasOverRadius.push_back(sagittaOverRadius(face));
     }
     const auto median = sagittasOverRadius.begin() + sagittasOverRadius.size() / 2;
     std::nth_element(sagittasOverRadius.begin(), median, sagittasOverRadius.end());
@@ -335,8 +335,7 @@ void CylinderGrower::releaseMuchWiderFaces() {
         std::max(squaredWidthRatio * usualSagittaOverRadius, kNarrowFaceSagittaOverRadius);
 
     for (uint32_t face : members_) {
-        const bool isSliver = surfaces_.faces[face].width <= mesh_.sliverHeight;
-        const bool canStay = isSliver || sagittaOverRadius(face) < tooLargeSagittaOverRadius;
+        const bool canStay = isSliverOrAtLimit(face) || sagittaOverRadius(face) < tooLargeSagittaOverRadius;
         if (!canStay) surfaces_.faces[face].cylinder = kNone;
     }
     const auto released = std::remove_if(members_.begin(), members_.end(),
@@ -350,7 +349,7 @@ void CylinderGrower::releaseMembers() {
 
 bool CylinderGrower::isArcLongEnough() const {
     return std::any_of(members_.begin(), members_.end(), [&](uint32_t face) {
-        return surfaces_.faces[face].width >= mesh_.sliverHeight &&
+        return !surfaces_.isSliver(face) &&
                surfaces_.squaredChordBetween(members_[0], face) >= kLeastArcSquaredChord;
     });
 }
@@ -359,7 +358,7 @@ CylinderGrower::Facing CylinderGrower::facingOfMembers() const {
     bool anyOutward = false;
     bool anyInward = false;
     for (uint32_t face : members_) {
-        if (surfaces_.faces[face].width < mesh_.sliverHeight) continue;
+        if (surfaces_.isSliver(face)) continue;
         if (centreToPlaneOverSquaredTolerance(face) > 0) {
             anyOutward = true;
         } else {
@@ -376,7 +375,7 @@ size_t CylinderGrower::countDistinctDirections() const {
     directions.reserve(kDirectionsThatProveACylinder);
     for (uint32_t face : members_) {
         if (directions.size() == kDirectionsThatProveACylinder) break;
-        if (surfaces_.faces[face].width < mesh_.sliverHeight) continue;
+        if (surfaces_.isSliver(face)) continue;
         const Vec3f normal = surfaces_.faces[face].normal;
         const bool isDistinct = std::all_of(directions.begin(), directions.end(), [&](Vec3f known) {
             return squaredChord(known, normal) > kDistinctSquaredChord;
@@ -403,7 +402,7 @@ size_t CylinderGrower::countEndsAtTangentFaces() const {
     std::vector<Vec3f> outwardAtEnds;
     for (uint32_t member : members_) {
         surfaces_.forEachBorderEdge(member, [&](uint32_t edge, uint32_t other) {
-            if (outwardAtEnds.size() == 2 || surfaces_.faces[other].cylinder == cylinderId()) return;
+            if (outwardAtEnds.size() == 2 || surfaces_.faces[other].cylinder == nextCylinderId()) return;
             if (surfaces_.squaredChordBetween(member, other) > surfaces_.creaseSquaredChord) return;
             if (!isParallelToAxis(mesh_.edge(edge))) return;
             const Vec3f outward = outwardAt(mesh_.position(edge));
