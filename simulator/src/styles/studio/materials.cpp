@@ -13,8 +13,8 @@ Vec3 toThePower(Vec3 color, double exponent) {
 }
 
 Material photographed(const DrawItem& item) {
-    const double kScreenToLinear = 2.2;
-    const double kColorUnchangedByToneCurve = 2.7;
+    const double kScreenToLinearExponent = 2.2;
+    const double kUndoToneCurveExponent = 2.7;
     const Material& material = item.material;
     switch (item.role) {
     case Role::Printed:
@@ -22,12 +22,12 @@ Material photographed(const DrawItem& item) {
     case Role::Servo:
         return {{0.017, 0.0185, 0.022}, 0.54, 0};
     case Role::Object:
-        return {toThePower(material.color, kScreenToLinear), material.roughness, material.metallic};
+        return {toThePower(material.color, kScreenToLinearExponent), material.roughness, material.metallic};
     case Role::Platform:
     case Role::Marker:
         break;
     }
-    return {toThePower(material.color, kColorUnchangedByToneCurve), material.roughness, 0};
+    return {toThePower(material.color, kUndoToneCurveExponent), material.roughness, 0};
 }
 
 }

@@ -25,25 +25,26 @@ using namespace studio;
 
 const int kSoftboxTileSize = 320;
 const int kDomeTileSize = 112;
-const int kContactSoftboxTileSize = 192;
-const int kContactDomeTileSize = 80;
+const int kPatchSoftboxTileSize = 192;
+const int kPatchDomeTileSize = 80;
 const int kTableLightWidth = 520;
 const int kTableLightHeight = 400;
 const int kTableDomeDivisor = 4;
 const int kPaperLightSize = 1152;
-const int kPastArmSize = 288;
-const int kContactSize = 512;
-const int kStudioWidth = 256;
-const int kStudioHeight = 128;
-const int kStudioLevels = 6;
+const int kUnblockedByArmSize = 288;
+const int kPatchLightSize = 512;
+const int kEnvironmentWidth = 256;
+const int kEnvironmentHeight = 128;
+const int kEnvironmentLevels = 6;
 const int kSamplesPerPixel = 4;
 const int kReflectionDivisor = 3;
 const int kGlowDivisor = 4;
 const long kMostPixelsDrawnAtTwiceTheSize = 1500000;
-const int kMostNeighbours = 32;
+const int kMostReflectionBoxes = 32;
+const int kNoReflectionBox = -1;
 const double kNearMetres = 0.03;
 const double kFarMetres = 30;
-const double kShadowEdgeSpacingPerHeight = 0.075 * kLampPart;
+const double kPenumbraRadiusPerHeight = 0.075 * kLitShareOfMainSoftbox;
 const Vec3 kMeanPlywoodColor{0.535, 0.40, 0.265};
 
 enum TextureUnit {
@@ -51,19 +52,19 @@ enum TextureUnit {
     kDomeShadowUnit,
     kTableLightUnit,
     kPaperLightUnit,
-    kStudioUnit,
-    kFirstPassUnit,
-    kSecondPassUnit,
-    kThirdPassUnit,
-    kContactUnit,
+    kEnvironmentUnit,
+    kFirstScratchUnit,
+    kSecondScratchUnit,
+    kThirdScratchUnit,
+    kPatchUnit,
 };
 
 struct Programs {
     unsigned int shadow = 0;
     unsigned int tableLight = 0;
     unsigned int paperLight = 0;
-    unsigned int contactLight = 0;
-    unsigned int studio = 0;
+    unsigned int patchLight = 0;
+    unsigned int environment = 0;
     unsigned int armShape = 0;
     unsigned int armLight = 0;
     unsigned int arm = 0;
@@ -72,10 +73,10 @@ struct Programs {
     unsigned int develop = 0;
 };
 
-struct ArmView {
+struct ArmBuffers {
     bool isReflection;
     Target shape{};
-    unsigned int normalAndRoom = 0;
+    unsigned int normalAndOpenness = 0;
     unsigned int colorAndMetallic = 0;
     unsigned int depth = 0;
     TextureTarget light{};
@@ -98,6 +99,17 @@ private:
     static bool equal(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 };
 
+struct PaperPatch {
+    bool anyObjects = false;
+    std::vector<DrawItem> objectsWhenLit;
+    Vec3 fromTableCentre, half;
+    ShadowMaps shadows;
+    Target measured;
+    unsigned int lightTexture = 0;
+    unsigned int blockerHeightTexture = 0;
+    TextureTarget unblocked;
+};
+
 class StudioStyle : public Style {
 public:
     bool init(std::string& error) override;
@@ -106,16 +118,18 @@ public:
 private:
     bool makePrograms(std::string& error);
     void makeDepthSampler();
-    void drawStudioForReflections();
+    void drawEnvironment();
     void prepareNewMeshes(const Frame& frame);
     void placeTable(const Frame& frame);
 
     void resize(int width, int height);
-    void makeArmView(ArmView& view, int width, int height);
-    void makePicture(int width, int height);
+    void deleteSizedBuffers();
+    void makeArmBuffers(ArmBuffers& buffers, int width, int height);
+    void makeMultisampledPicture(int width, int height);
 
     void useScene(unsigned int program);
     void drawFullScreen();
+    void drawStage(unsigned int program, int stage, const Target& into);
     void drawPart(const DrawItem& item);
 
     void updateLight(const Frame& frame);
@@ -124,25 +138,25 @@ private:
                      const std::vector<IndexedMesh>& meshes);
     void lightTable();
     void lightPaper();
-    void updateContactLight(const Frame& frame);
-    void makeContactTargets();
-    void lightContactPatch();
+    void updatePatch(const Frame& frame);
+    void makePatchTargets();
+    void lightPatch();
 
-    void drawArmShape(const Frame& frame, const ArmView& view, const ViewPoint& from);
-    void lightArm(const ArmView& view, const ViewPoint& from);
+    void drawArmShape(const Frame& frame, const ArmBuffers& buffers, const ViewPoint& from);
+    void lightArm(const ArmBuffers& buffers, const ViewPoint& from);
 
     void useCamera(unsigned int program, const Camera& camera, const ViewPoint& from);
     void drawArm(const Frame& frame, const Camera& camera, const ViewPoint& from);
     void drawTable(const Frame& frame, const Camera& camera, const ViewPoint& from);
     void drawPaper(const Camera& camera, const ViewPoint& from);
-    void showNeighbours(const Frame& frame);
-    void showNeighbour(const Frame& frame, const DrawItem& item, Vec3 color, int index);
+    std::vector<int> showReflectionBoxes(const Frame& frame);
+    void showReflectionBox(const Frame& frame, const DrawItem& item, const Box& box, Vec3 towardLight, int index);
     void developPicture(const Frame& frame);
 
     Vec3 towardMainLight() const { return normalize(softboxes()[0].centre - table_.middle()); }
     double tableTop() const { return table_.high.z; }
     double paperHeight() const { return table_.low.z; }
-    unsigned int placeholderTexture() const { return studioTexture_; }
+    unsigned int placeholderTexture() const { return environmentTexture_; }
 
     Programs programs_;
     unsigned int noVertices_ = 0;
@@ -150,33 +164,25 @@ private:
     std::vector<LightPoint> lightPoints_;
     OpennessBaker openness_;
 
-    std::vector<IndexedMesh> weldedMeshes_, fineShadowMeshes_, coarseShadowMeshes_, screwMeshes_;
+    std::vector<IndexedMesh> weldedMeshes_, fineSimplifiedMeshes_, coarseSimplifiedMeshes_, screwMeshes_;
     std::vector<Vec3> printDirections_;
-    IndexedMesh plinth_;
+    IndexedMesh tableMesh_;
 
     Box table_{{0, 0, 0}, {0, 0, 0}};
-    Box tableOfPaperLight_;
-    std::vector<DrawItem> litItems_;
+    Box tableWhenPaperWasLit_;
+    std::vector<DrawItem> itemsWhenLit_;
     ShadowMaps shadows_;
-    TextureTarget tableDome_, tableSoftboxes_, tableLight_, paperLight_, pastArm_;
-    unsigned int studioTexture_ = 0;
-
-    std::vector<DrawItem> itemsOnPaper_;
-    bool anyItemsOnPaper_ = false;
-    ShadowMaps contactShadows_;
-    Target contactMeasured_;
-    unsigned int contactReachedTexture_ = 0;
-    unsigned int contactBlockerTexture_ = 0;
-    TextureTarget contactLight_;
-    Vec3 patchFromTableCentre_, patchHalf_;
+    TextureTarget tableDome_, tableSoftboxes_, tableLight_, paperLight_, unblockedByArm_;
+    PaperPatch patch_;
+    unsigned int environmentTexture_ = 0;
 
     int width_ = 0;
     int height_ = 0;
-    ArmView direct_{false}, reflected_{true};
-    Target picture_;
+    ArmBuffers direct_{false}, reflected_{true};
+    Target multisampledPicture_;
     unsigned int pictureColorBuffer_ = 0;
     unsigned int pictureDepthBuffer_ = 0;
-    TextureTarget photo_, glow_;
+    TextureTarget resolvedPicture_, glow_;
 };
 
 Mat4 inverse(const Mat4& m) {
@@ -208,17 +214,28 @@ Mat4 inverse(const Mat4& m) {
     return out;
 }
 
+void setDefaultsOfMissingAttributes() {
+    const int kHeadPositionAndIsScrewAttribute = 2;
+    const float kFullyOpen = 1;
+    glVertexAttrib3f(kHeadPositionAndIsScrewAttribute, 0, 0, 0);
+    glVertexAttrib1f(kOpennessAttribute, kFullyOpen);
+}
+
 void drawIndexed(const IndexedMesh& mesh) {
     glBindVertexArray(mesh.vertexArray);
     glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
 }
 
-bool isPlatform(const DrawItem& item) {
+bool isTable(const DrawItem& item) {
     return item.role == Role::Platform;
 }
 
 bool isObject(const DrawItem& item) {
     return item.role == Role::Object;
+}
+
+bool isMetalObject(const DrawItem& item) {
+    return isObject(item) && item.material.metallic > 0;
 }
 
 bool areInSamePlaces(const std::vector<DrawItem>& a, const std::vector<DrawItem>& b) {
@@ -228,51 +245,67 @@ bool areInSamePlaces(const std::vector<DrawItem>& a, const std::vector<DrawItem>
     });
 }
 
-std::vector<Vec3> boxCorners(const Frame& frame, const DrawItem& item) {
-    const Mesh& shape = frame.meshes[item.mesh].shape;
+std::vector<Vec3> boxCorners(const Frame& frame, const std::vector<DrawItem>& items) {
     std::vector<Vec3> corners;
-    for (double x : {shape.low.x, shape.high.x}) {
-        for (double y : {shape.low.y, shape.high.y}) {
-            for (double z : {shape.low.z, shape.high.z}) corners.push_back(transformPoint(item.model, {x, y, z}));
+    corners.reserve(8 * items.size());
+    for (const DrawItem& item : items) {
+        const Mesh& shape = frame.meshes[item.mesh].shape;
+        for (double x : {shape.low.x, shape.high.x}) {
+            for (double y : {shape.low.y, shape.high.y}) {
+                for (double z : {shape.low.z, shape.high.z}) corners.push_back(transformPoint(item.model, {x, y, z}));
+            }
         }
     }
     return corners;
 }
 
-Box boxAround(const Frame& frame, const std::vector<DrawItem>& items) {
+Box boxAround(const std::vector<Vec3>& points) {
     Box box;
-    for (const DrawItem& item : items) {
-        for (const Vec3& corner : boxCorners(frame, item)) {
-            box.low = minPerAxis(box.low, corner);
-            box.high = maxPerAxis(box.high, corner);
-        }
+    for (const Vec3& point : points) {
+        box.low = minPerAxis(box.low, point);
+        box.high = maxPerAxis(box.high, point);
     }
     return box;
 }
 
+std::string glslConstant(const std::string& name, int value) {
+    return "const int " + name + " = " + std::to_string(value) + ";\n";
+}
+
+std::string constantsSharedWithShaders() {
+    return glslConstant("kSoftboxPoints", kSoftboxPoints) + glslConstant("kFirstPointBelow", kFirstPointBelow) +
+           glslConstant("kLightPoints", kLightPoints) + glslConstant("kSoftboxTilesX", kSoftboxTilesX) +
+           glslConstant("kSoftboxTilesY", kSoftboxTilesY) + glslConstant("kDomeTilesX", kDomeTilesX) +
+           glslConstant("kDomeTilesY", kDomeTilesY) + glslConstant("kEnvironmentLevels", kEnvironmentLevels) +
+           glslConstant("kMostReflectionBoxes", kMostReflectionBoxes);
+}
+
 bool StudioStyle::makePrograms(std::string& error) {
-    const std::string version = kVersion;
-    const std::string start = version + kCommon;
-    const std::string lit = start + kLights + kBelow + kGather;
-    const std::string screen = version + kFullScreenVertex;
-    const std::string armVertex = version + kArmVertex;
-    struct {
+    struct ProgramSource {
         unsigned int& program;
         std::string vertex, fragment;
-    } const sources[] = {
+    };
+    const std::string version = kVersion + constantsSharedWithShaders();
+    const std::string start = version + kCommon;
+    const std::string lit = start + kLights + kLightFromBelow + kCollectLight;
+    const std::string surroundings =
+        std::string(kEnvironmentReflection) + kLightFromBelow + kObjectsOnPaper + kReflectionBoxes;
+    const std::string screen = version + kFullScreenVertex;
+    const std::string armVertex = version + kArmVertex;
+    const ProgramSource sources[] = {
         {programs_.shadow, version + kLights + kShadowVertex, version + kNothingFragment},
         {programs_.tableLight, screen, lit + kBlockers + kTableLightFragment},
         {programs_.paperLight, screen, lit + kPaperLightFragment},
-        {programs_.contactLight, screen, lit + kBlockers + kContactLightFragment},
-        {programs_.studio, screen, start + kStudioFragment},
+        {programs_.patchLight, screen, lit + kBlockers + kPatchLightFragment},
+        {programs_.environment, screen, start + kEnvironmentFragment},
         {programs_.armShape, armVertex, start + kArmShapeFragment},
-        {programs_.armLight, screen, lit + kContact + kReflections + kArmLightFragment},
-        {programs_.arm, armVertex, start + kReflections + kBelow + kContact + kNeighbours + kCamera + kArmFragment},
-        {programs_.table, lit + kTableVertex, start + kReflections + kCamera + kTableFragment},
-        {programs_.paper, screen, start + kContact + kCamera + kPaperFragment},
+        {programs_.armLight, screen, lit + kObjectsOnPaper + kEnvironmentReflection + kArmLightFragment},
+        {programs_.arm, armVertex, start + surroundings + kCamera + kArmFragment},
+        {programs_.table, lit + kTableVertex, start + kEnvironmentReflection + kCamera + kTableFragment},
+        {programs_.paper, screen, start + kObjectsOnPaper + kCamera + kPaperFragment},
         {programs_.develop, screen, start + kDevelopFragment},
     };
-    for (const auto& source : sources) {
+    for (const ProgramSource& source : sources) {
         source.program = linkProgram(source.vertex, source.fragment, error);
         if (!source.program) return false;
         const unsigned int lights = glGetUniformBlockIndex(source.program, "Lights");
@@ -299,36 +332,38 @@ bool StudioStyle::init(std::string& error) {
     tableSoftboxes_ = makeColorTarget(kTableLightWidth, kTableLightHeight, kHdrColor, GL_LINEAR);
     tableLight_ = makeColorTarget(kTableLightWidth, kTableLightHeight, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
     paperLight_ = makeColorTarget(kPaperLightSize, kPaperLightSize, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
-    pastArm_ = makeColorTarget(kPastArmSize, kPastArmSize, kHdrGray, GL_LINEAR_MIPMAP_LINEAR);
+    unblockedByArm_ = makeColorTarget(kUnblockedByArmSize, kUnblockedByArmSize, kHdrGray, GL_LINEAR_MIPMAP_LINEAR);
+    for (const TextureTarget& target : {tableLight_, paperLight_, unblockedByArm_}) generateMipmaps(target.texture);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         error = "could not create the light textures";
         return false;
     }
-    drawStudioForReflections();
+    drawEnvironment();
     return true;
 }
 
-void StudioStyle::drawStudioForReflections() {
-    studioTexture_ = makeTexture(kStudioWidth, kStudioHeight, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
+void StudioStyle::drawEnvironment() {
+    environmentTexture_ = makeTexture(kEnvironmentWidth, kEnvironmentHeight, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, kStudioLevels - 1);
-    glUseProgram(programs_.studio);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, kEnvironmentLevels - 1);
+    generateMipmaps(environmentTexture_);
+    glUseProgram(programs_.environment);
     const std::vector<Softbox> boxes = softboxes();
     for (size_t i = 0; i < boxes.size(); ++i) {
         const std::string index = "[" + std::to_string(i) + "]";
-        setVector(programs_.studio, ("uBoxCentre" + index).c_str(), boxes[i].centre);
-        setVector(programs_.studio, ("uBoxAcross" + index).c_str(), boxes[i].across);
-        setVector(programs_.studio, ("uBoxUp" + index).c_str(), boxes[i].up);
-        setVector(programs_.studio, ("uBoxRadiance" + index).c_str(), boxes[i].radiance);
+        setVector(programs_.environment, ("uBoxCentre" + index).c_str(), boxes[i].centre);
+        setVector(programs_.environment, ("uBoxHalfAcross" + index).c_str(), boxes[i].across);
+        setVector(programs_.environment, ("uBoxHalfUp" + index).c_str(), boxes[i].up);
+        setVector(programs_.environment, ("uBoxRadiance" + index).c_str(), boxes[i].radiance);
     }
     unsigned int framebuffer;
     glGenFramebuffers(1, &framebuffer);
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glDisable(GL_DEPTH_TEST);
-    for (int level = 0; level < kStudioLevels; ++level) {
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, studioTexture_, level);
-        glViewport(0, 0, kStudioWidth >> level, kStudioHeight >> level);
-        setNumber(programs_.studio, "uRoughness", static_cast<double>(level) / (kStudioLevels - 1));
+    for (int level = 0; level < kEnvironmentLevels; ++level) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, environmentTexture_, level);
+        glViewport(0, 0, kEnvironmentWidth >> level, kEnvironmentHeight >> level);
+        setNumber(programs_.environment, "uRoughness", static_cast<double>(level) / (kEnvironmentLevels - 1));
         drawFullScreen();
     }
     glDeleteFramebuffers(1, &framebuffer);
@@ -341,54 +376,61 @@ void StudioStyle::prepareNewMeshes(const Frame& frame) {
         const Mesh& shape = frame.meshes[i].shape;
         weldedMeshes_.push_back(uploadMesh(makeWelded(shape)));
         openness_.bakeIntoAttribute(weldedMeshes_.back(), shape.low, shape.high);
-        fineShadowMeshes_.push_back(uploadMesh(makeShadowMesh(shape, kFineCellMetres)));
-        coarseShadowMeshes_.push_back(uploadMesh(makeShadowMesh(shape, kCoarseCellMetres)));
+        fineSimplifiedMeshes_.push_back(uploadMesh(makeSimplified(shape, kFineCellMetres)));
+        coarseSimplifiedMeshes_.push_back(uploadMesh(makeSimplified(shape, kCoarseCellMetres)));
         screwMeshes_.push_back(uploadMesh(makeScrews(shape)));
         printDirections_.push_back(printDirection(shape));
     }
 }
 
 void StudioStyle::placeTable(const Frame& frame) {
-    const double kCornerRadiusMetres = 0.03;
+    const double kTableCornerRadiusMetres = 0.03;
     for (const DrawItem& item : frame.items) {
-        if (!isPlatform(item)) continue;
+        if (!isTable(item)) continue;
         const Mesh& shape = frame.meshes[item.mesh].shape;
-        if (!plinth_.vertexArray) plinth_ = uploadMesh(makePlinth(shape, kCornerRadiusMetres));
+        if (!tableMesh_.vertexArray) tableMesh_ = uploadMesh(makePlinth(shape, kTableCornerRadiusMetres));
         table_.low = transformPoint(item.model, shape.low);
         table_.high = transformPoint(item.model, shape.high);
     }
 }
 
-void StudioStyle::makeArmView(ArmView& view, int width, int height) {
-    glDeleteFramebuffers(1, &view.shape.framebuffer);
-    for (unsigned int texture : {view.normalAndRoom, view.colorAndMetallic, view.depth}) glDeleteTextures(1, &texture);
-    deleteTextureTarget(view.light);
-
-    view.normalAndRoom = makeTexture(width, height, kPackedNormal, GL_NEAREST);
-    view.depth = makeTexture(width, height, kExactDepth, GL_NEAREST);
-    std::vector<unsigned int> colorTextures = {view.normalAndRoom};
-    if (view.isReflection) {
-        view.colorAndMetallic = makeTexture(width, height, kByteColor, GL_NEAREST);
-        colorTextures.push_back(view.colorAndMetallic);
+void StudioStyle::deleteSizedBuffers() {
+    for (ArmBuffers* buffers : {&direct_, &reflected_}) {
+        glDeleteFramebuffers(1, &buffers->shape.framebuffer);
+        for (unsigned int texture : {buffers->normalAndOpenness, buffers->colorAndMetallic, buffers->depth}) {
+            glDeleteTextures(1, &texture);
+        }
+        deleteTextureTarget(buffers->light);
     }
-    view.shape = makeTarget(width, height, colorTextures, view.depth);
-    view.light = makeColorTarget(width, height, kHdrColor, view.isReflection ? GL_LINEAR : GL_NEAREST);
-}
-
-void StudioStyle::makePicture(int width, int height) {
-    glDeleteFramebuffers(1, &picture_.framebuffer);
+    glDeleteFramebuffers(1, &multisampledPicture_.framebuffer);
     glDeleteRenderbuffers(1, &pictureColorBuffer_);
     glDeleteRenderbuffers(1, &pictureDepthBuffer_);
+    deleteTextureTarget(resolvedPicture_);
+    deleteTextureTarget(glow_);
+}
 
+void StudioStyle::makeArmBuffers(ArmBuffers& buffers, int width, int height) {
+    buffers.normalAndOpenness = makeTexture(width, height, kPackedNormal, GL_NEAREST);
+    buffers.depth = makeTexture(width, height, kExactDepth, GL_NEAREST);
+    std::vector<unsigned int> colorTextures = {buffers.normalAndOpenness};
+    if (buffers.isReflection) {
+        buffers.colorAndMetallic = makeTexture(width, height, kByteColor, GL_NEAREST);
+        colorTextures.push_back(buffers.colorAndMetallic);
+    }
+    buffers.shape = makeTarget(width, height, colorTextures, buffers.depth);
+    buffers.light = makeColorTarget(width, height, kHdrColor, buffers.isReflection ? GL_LINEAR : GL_NEAREST);
+}
+
+void StudioStyle::makeMultisampledPicture(int width, int height) {
     glGenRenderbuffers(1, &pictureColorBuffer_);
     glBindRenderbuffer(GL_RENDERBUFFER, pictureColorBuffer_);
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, kSamplesPerPixel, GL_RGBA16F, width, height);
     glGenRenderbuffers(1, &pictureDepthBuffer_);
     glBindRenderbuffer(GL_RENDERBUFFER, pictureDepthBuffer_);
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, kSamplesPerPixel, GL_DEPTH_COMPONENT24, width, height);
-    picture_ = {0, width, height};
-    glGenFramebuffers(1, &picture_.framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, picture_.framebuffer);
+    multisampledPicture_ = {0, width, height};
+    glGenFramebuffers(1, &multisampledPicture_.framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, multisampledPicture_.framebuffer);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, pictureColorBuffer_);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, pictureDepthBuffer_);
 }
@@ -397,16 +439,15 @@ void StudioStyle::resize(int width, int height) {
     if (width == width_ && height == height_) return;
     width_ = width;
     height_ = height;
+    deleteSizedBuffers();
     const int scale = static_cast<long>(width) * height <= kMostPixelsDrawnAtTwiceTheSize ? 2 : 1;
     const int drawnWidth = width * scale;
     const int drawnHeight = height * scale;
-    makeArmView(direct_, drawnWidth, drawnHeight);
-    makeArmView(reflected_, std::max(drawnWidth / kReflectionDivisor, 1),
-                std::max(drawnHeight / kReflectionDivisor, 1));
-    makePicture(drawnWidth, drawnHeight);
-    deleteTextureTarget(photo_);
-    photo_ = makeColorTarget(drawnWidth, drawnHeight, kHdrColor, GL_LINEAR);
-    deleteTextureTarget(glow_);
+    makeArmBuffers(direct_, drawnWidth, drawnHeight);
+    makeArmBuffers(reflected_, std::max(drawnWidth / kReflectionDivisor, 1),
+                   std::max(drawnHeight / kReflectionDivisor, 1));
+    makeMultisampledPicture(drawnWidth, drawnHeight);
+    resolvedPicture_ = makeColorTarget(drawnWidth, drawnHeight, kHdrColor, GL_LINEAR);
     glow_ = makeColorTarget(std::max(drawnWidth / kGlowDivisor, 1), std::max(drawnHeight / kGlowDivisor, 1), kHdrColor,
                             GL_LINEAR_MIPMAP_LINEAR);
 }
@@ -423,11 +464,12 @@ void StudioStyle::useScene(unsigned int program) {
     useTexture(program, "uDomeShadows", kDomeShadowUnit, shadows_.dome.texture);
     useTexture(program, "uTableLight", kTableLightUnit, tableLight_.texture);
     useTexture(program, "uPaperLight", kPaperLightUnit, paperLight_.texture);
-    useTexture(program, "uStudio", kStudioUnit, studioTexture_);
-    setInteger(program, "uAnyObjectsOnPaper", anyItemsOnPaper_);
-    useTexture(program, "uContactLight", kContactUnit, anyItemsOnPaper_ ? contactLight_.texture : placeholderTexture());
-    setPair(program, "uPatchFromTableCentre", patchFromTableCentre_.x, patchFromTableCentre_.y);
-    setPair(program, "uPatchHalf", patchHalf_.x, patchHalf_.y);
+    useTexture(program, "uEnvironment", kEnvironmentUnit, environmentTexture_);
+    setInteger(program, "uAnyObjectsOnPaper", patch_.anyObjects);
+    useTexture(program, "uUnblockedOnPatch", kPatchUnit,
+               patch_.anyObjects ? patch_.unblocked.texture : placeholderTexture());
+    setPair(program, "uPatchFromTableCentre", patch_.fromTableCentre.x, patch_.fromTableCentre.y);
+    setPair(program, "uPatchHalf", patch_.half.x, patch_.half.y);
 }
 
 void StudioStyle::drawFullScreen() {
@@ -435,10 +477,14 @@ void StudioStyle::drawFullScreen() {
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+void StudioStyle::drawStage(unsigned int program, int stage, const Target& into) {
+    setInteger(program, "uStage", stage);
+    drawInto(into);
+    drawFullScreen();
+}
+
 void StudioStyle::drawPart(const DrawItem& item) {
-    const int kScrewTagAttribute = 2;
-    glVertexAttrib3f(kScrewTagAttribute, 0, 0, 0);
-    glVertexAttrib1f(kOpennessAttribute, 1);
+    setDefaultsOfMissingAttributes();
     drawIndexed(weldedMeshes_[item.mesh]);
     const IndexedMesh& screws = screwMeshes_[item.mesh];
     if (item.role == Role::Printed && screws.indexCount) drawIndexed(screws);
@@ -458,214 +504,203 @@ void StudioStyle::drawCasters(const Target& tiles, int firstLight, int lightCoun
 }
 
 void StudioStyle::castShadows(const Frame& frame, const ShadowMaps& maps, const std::vector<DrawItem>& casters) {
-    const Vec3 centre = boxAround(frame, casters).middle();
+    const std::vector<Vec3> corners = boxCorners(frame, casters);
+    const Vec3 centre = boxAround(corners).middle();
     double radius = 0.01;
-    for (const DrawItem& item : casters) {
-        for (const Vec3& corner : boxCorners(frame, item)) radius = std::max(radius, length(corner - centre));
-    }
+    for (const Vec3& corner : corners) radius = std::max(radius, length(corner - centre));
     aimLights(maps, lightPoints_, centre, radius);
 
     glUseProgram(programs_.shadow);
     const int tiles = glGetUniformLocation(programs_.shadow, "uTiles");
     glUniform2i(tiles, kSoftboxTilesX, kSoftboxTilesY);
-    drawCasters(maps.softboxes.target, 0, kSoftboxPoints, casters, fineShadowMeshes_);
+    drawCasters(maps.softboxes.target, 0, kSoftboxPoints, casters, fineSimplifiedMeshes_);
     glUniform2i(tiles, kDomeTilesX, kDomeTilesY);
-    drawCasters(maps.dome.target, kSoftboxPoints, kDomePoints + kBelowPoints, casters, coarseShadowMeshes_);
+    drawCasters(maps.dome.target, kSoftboxPoints, kDomePoints + kBelowPoints, casters, coarseSimplifiedMeshes_);
 }
 
 void StudioStyle::lightTable() {
     const unsigned int program = programs_.tableLight;
     enum Stage { kDomeStage, kSoftboxStage, kSmoothStage };
-    auto drawStage = [&](Stage stage, const TextureTarget& into) {
-        drawInto(into.target);
-        setInteger(program, "uStage", stage);
-        drawFullScreen();
-    };
     glDisable(GL_DEPTH_TEST);
     useScene(program);
-    setNumber(program, "uShadowEdgeSpacingPerHeight", kShadowEdgeSpacingPerHeight);
+    setNumber(program, "uPenumbraRadiusPerHeight", kPenumbraRadiusPerHeight);
     useTexture(program, "uTableLight", kTableLightUnit, placeholderTexture());
-    useTexture(program, "uDomeOnTable", kFirstPassUnit, placeholderTexture());
-    useTexture(program, "uSoftboxesOnTable", kSecondPassUnit, placeholderTexture());
-    useTexture(program, "uSoftboxDepths", kThirdPassUnit, shadows_.softboxes.texture);
-    glBindSampler(kThirdPassUnit, depthSampler_);
-    drawStage(kDomeStage, tableDome_);
-    drawStage(kSoftboxStage, tableSoftboxes_);
-    useTexture(program, "uDomeOnTable", kFirstPassUnit, tableDome_.texture);
-    useTexture(program, "uSoftboxesOnTable", kSecondPassUnit, tableSoftboxes_.texture);
-    drawStage(kSmoothStage, tableLight_);
-    glBindSampler(kThirdPassUnit, 0);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tableLight_.texture);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    useTexture(program, "uDomeOnTable", kFirstScratchUnit, placeholderTexture());
+    useTexture(program, "uSoftboxesOnTable", kSecondScratchUnit, placeholderTexture());
+    useTexture(program, "uSoftboxDepths", kThirdScratchUnit, shadows_.softboxes.texture);
+    glBindSampler(kThirdScratchUnit, depthSampler_);
+    drawStage(program, kDomeStage, tableDome_.target);
+    drawStage(program, kSoftboxStage, tableSoftboxes_.target);
+    useTexture(program, "uDomeOnTable", kFirstScratchUnit, tableDome_.texture);
+    useTexture(program, "uSoftboxesOnTable", kSecondScratchUnit, tableSoftboxes_.texture);
+    drawStage(program, kSmoothStage, tableLight_.target);
+    glBindSampler(kThirdScratchUnit, 0);
+    generateMipmaps(tableLight_.texture);
     glEnable(GL_DEPTH_TEST);
 }
 
 void StudioStyle::lightPaper() {
     const unsigned int program = programs_.paperLight;
-    auto draw = [&](bool measureLightPastArm, const TextureTarget& into) {
-        useScene(program);
-        useTexture(program, "uPaperLight", kPaperLightUnit, placeholderTexture());
-        setInteger(program, "uMeasureLightPastArm", measureLightPastArm);
-        drawInto(into.target);
-        drawFullScreen();
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, into.texture);
-        glGenerateMipmap(GL_TEXTURE_2D);
-    };
+    enum Stage { kArmStage, kPaperStage };
+    const bool tableHasMoved = !(table_ == tableWhenPaperWasLit_);
     glDisable(GL_DEPTH_TEST);
-    draw(true, pastArm_);
-    if (!(table_ == tableOfPaperLight_)) {
-        tableOfPaperLight_ = table_;
-        draw(false, paperLight_);
-    }
+    useScene(program);
+    useTexture(program, "uPaperLight", kPaperLightUnit, placeholderTexture());
+    drawStage(program, kArmStage, unblockedByArm_.target);
+    if (tableHasMoved) drawStage(program, kPaperStage, paperLight_.target);
+    generateMipmaps(unblockedByArm_.texture);
+    if (tableHasMoved) generateMipmaps(paperLight_.texture);
+    tableWhenPaperWasLit_ = table_;
     glEnable(GL_DEPTH_TEST);
 }
 
-void StudioStyle::makeContactTargets() {
-    contactShadows_ = makeShadowMaps(kContactSoftboxTileSize, kContactDomeTileSize);
-    contactReachedTexture_ = makeTexture(kContactSize, kContactSize, kHdrColor, GL_LINEAR);
-    contactBlockerTexture_ = makeTexture(kContactSize, kContactSize, kHdrGray, GL_LINEAR);
-    contactMeasured_ = makeTarget(kContactSize, kContactSize, {contactReachedTexture_, contactBlockerTexture_}, 0);
-    contactLight_ = makeColorTarget(kContactSize, kContactSize, kHdrGray, GL_LINEAR);
+void StudioStyle::makePatchTargets() {
+    patch_.shadows = makeShadowMaps(kPatchSoftboxTileSize, kPatchDomeTileSize);
+    patch_.lightTexture = makeTexture(kPatchLightSize, kPatchLightSize, kHdrColor, GL_LINEAR);
+    patch_.blockerHeightTexture = makeTexture(kPatchLightSize, kPatchLightSize, kHdrGray, GL_LINEAR);
+    patch_.measured =
+        makeTarget(kPatchLightSize, kPatchLightSize, {patch_.lightTexture, patch_.blockerHeightTexture}, 0);
+    patch_.unblocked = makeColorTarget(kPatchLightSize, kPatchLightSize, kHdrGray, GL_LINEAR);
 }
 
-void StudioStyle::updateContactLight(const Frame& frame) {
+void StudioStyle::updatePatch(const Frame& frame) {
     const double kBelowTopMetres = 0.001;
-    std::vector<DrawItem> onPaper;
+    std::vector<DrawItem> objects;
     for (const DrawItem& item : frame.items) {
-        if (isObject(item) && boxAround(frame, {item}).low.z < tableTop() - kBelowTopMetres) onPaper.push_back(item);
+        if (!isObject(item)) continue;
+        if (boxAround(boxCorners(frame, {item})).low.z < tableTop() - kBelowTopMetres) objects.push_back(item);
     }
-    anyItemsOnPaper_ = !onPaper.empty();
-    if (!anyItemsOnPaper_ || areInSamePlaces(onPaper, itemsOnPaper_)) return;
-    itemsOnPaper_ = onPaper;
-    if (!contactLight_.texture) makeContactTargets();
-    castShadows(frame, contactShadows_, onPaper);
+    patch_.anyObjects = !objects.empty();
+    if (!patch_.anyObjects || areInSamePlaces(objects, patch_.objectsWhenLit)) return;
+    patch_.objectsWhenLit = objects;
+    if (!patch_.unblocked.texture) makePatchTargets();
+    castShadows(frame, patch_.shadows, objects);
 
     const double kLongestShadowPerHeight = 1.6;
     const double kMarginMetres = 0.03;
-    const Box box = boxAround(frame, onPaper);
-    const double reach = kMarginMetres + kLongestShadowPerHeight * std::max(box.high.z - paperHeight(), 0.0);
-    patchFromTableCentre_ = box.middle() - table_.middle();
-    patchHalf_ = box.half() + Vec3{reach, reach, 0};
-    lightContactPatch();
+    const Box box = boxAround(boxCorners(frame, objects));
+    const double margin = kMarginMetres + kLongestShadowPerHeight * std::max(box.high.z - paperHeight(), 0.0);
+    patch_.fromTableCentre = box.middle() - table_.middle();
+    patch_.half = box.half() + Vec3{margin, margin, 0};
+    lightPatch();
     bindLights(shadows_);
 }
 
-void StudioStyle::lightContactPatch() {
-    const unsigned int program = programs_.contactLight;
+void StudioStyle::lightPatch() {
+    const unsigned int program = programs_.patchLight;
     enum Stage { kMeasureStage, kSmoothStage };
     glDisable(GL_DEPTH_TEST);
     useScene(program);
-    setNumber(program, "uShadowEdgeSpacingPerHeight", kShadowEdgeSpacingPerHeight);
-    useTexture(program, "uSoftboxShadows", kSoftboxShadowUnit, contactShadows_.softboxes.texture);
-    useTexture(program, "uDomeShadows", kDomeShadowUnit, contactShadows_.dome.texture);
-    useTexture(program, "uReachedAndUnblocked", kFirstPassUnit, placeholderTexture());
-    useTexture(program, "uBlockerHeights", kSecondPassUnit, placeholderTexture());
-    useTexture(program, "uSoftboxDepths", kThirdPassUnit, contactShadows_.softboxes.texture);
-    glBindSampler(kThirdPassUnit, depthSampler_);
-    setInteger(program, "uStage", kMeasureStage);
-    drawInto(contactMeasured_);
-    drawFullScreen();
-    useTexture(program, "uReachedAndUnblocked", kFirstPassUnit, contactReachedTexture_);
-    useTexture(program, "uBlockerHeights", kSecondPassUnit, contactBlockerTexture_);
-    setInteger(program, "uStage", kSmoothStage);
-    drawInto(contactLight_.target);
-    drawFullScreen();
-    glBindSampler(kThirdPassUnit, 0);
+    setNumber(program, "uPenumbraRadiusPerHeight", kPenumbraRadiusPerHeight);
+    useTexture(program, "uSoftboxShadows", kSoftboxShadowUnit, patch_.shadows.softboxes.texture);
+    useTexture(program, "uDomeShadows", kDomeShadowUnit, patch_.shadows.dome.texture);
+    useTexture(program, "uLightWithAndWithoutObjects", kFirstScratchUnit, placeholderTexture());
+    useTexture(program, "uBlockerHeights", kSecondScratchUnit, placeholderTexture());
+    useTexture(program, "uSoftboxDepths", kThirdScratchUnit, patch_.shadows.softboxes.texture);
+    glBindSampler(kThirdScratchUnit, depthSampler_);
+    drawStage(program, kMeasureStage, patch_.measured);
+    useTexture(program, "uLightWithAndWithoutObjects", kFirstScratchUnit, patch_.lightTexture);
+    useTexture(program, "uBlockerHeights", kSecondScratchUnit, patch_.blockerHeightTexture);
+    drawStage(program, kSmoothStage, patch_.unblocked.target);
+    glBindSampler(kThirdScratchUnit, 0);
     glActiveTexture(GL_TEXTURE0);
     glEnable(GL_DEPTH_TEST);
 }
 
 void StudioStyle::updateLight(const Frame& frame) {
-    if (areInSamePlaces(frame.items, litItems_)) return;
-    litItems_ = frame.items;
+    if (areInSamePlaces(frame.items, itemsWhenLit_)) return;
+    itemsWhenLit_ = frame.items;
     std::vector<DrawItem> casters;
     for (const DrawItem& item : frame.items) {
-        if (!isPlatform(item)) casters.push_back(item);
+        if (!isTable(item)) casters.push_back(item);
     }
     castShadows(frame, shadows_, casters);
     lightTable();
     lightPaper();
-    updateContactLight(frame);
+    updatePatch(frame);
 }
 
-void StudioStyle::drawArmShape(const Frame& frame, const ArmView& view, const ViewPoint& from) {
+void StudioStyle::drawArmShape(const Frame& frame, const ArmBuffers& buffers, const ViewPoint& from) {
     const unsigned int program = programs_.armShape;
-    drawInto(view.shape);
+    drawInto(buffers.shape);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     useScene(program);
     setMatrix(program, "uViewProjection", from.viewProjection);
     setVector(program, "uEye", from.eye);
-    setInteger(program, "uIsReflection", view.isReflection);
+    setInteger(program, "uIsReflection", buffers.isReflection);
     for (const DrawItem& item : frame.items) {
-        if (isPlatform(item)) continue;
+        if (isTable(item)) continue;
         const Material material = photographed(item);
         setMatrix(program, "uModel", item.model);
         setVector(program, "uColor", material.color);
         setNumber(program, "uMetallic", material.metallic);
-        if (view.isReflection) {
-            drawIndexed(fineShadowMeshes_[item.mesh]);
+        if (buffers.isReflection) {
+            drawIndexed(fineSimplifiedMeshes_[item.mesh]);
         } else {
             drawPart(item);
         }
     }
 }
 
-void StudioStyle::lightArm(const ArmView& view, const ViewPoint& from) {
+void StudioStyle::lightArm(const ArmBuffers& buffers, const ViewPoint& from) {
     const unsigned int program = programs_.armLight;
     glDisable(GL_DEPTH_TEST);
-    drawInto(view.light.target);
+    drawInto(buffers.light.target);
     useScene(program);
-    useTexture(program, "uShapeNormalAndRoom", kFirstPassUnit, view.normalAndRoom);
-    if (view.isReflection) useTexture(program, "uShapeColorAndMetallic", kSecondPassUnit, view.colorAndMetallic);
-    useTexture(program, "uShapeDepth", kThirdPassUnit, view.depth);
+    useTexture(program, "uShapeNormalAndOpenness", kFirstScratchUnit, buffers.normalAndOpenness);
+    if (buffers.isReflection) {
+        useTexture(program, "uShapeColorAndMetallic", kSecondScratchUnit, buffers.colorAndMetallic);
+    }
+    useTexture(program, "uShapeDepth", kThirdScratchUnit, buffers.depth);
     setMatrix(program, "uUnproject", inverse(from.viewProjection));
     setVector(program, "uEye", from.eye);
-    setInteger(program, "uIsReflection", view.isReflection);
+    setInteger(program, "uIsReflection", buffers.isReflection);
     drawFullScreen();
     glEnable(GL_DEPTH_TEST);
 }
 
-void StudioStyle::showNeighbour(const Frame& frame, const DrawItem& item, Vec3 color, int index) {
+void StudioStyle::showReflectionBox(const Frame& frame, const DrawItem& item, const Box& box, Vec3 towardLight,
+                                    int index) {
     const unsigned int program = programs_.arm;
     const Mesh& shape = frame.meshes[item.mesh].shape;
-    const Box box = boxAround(frame, {item});
-    const Vec3 towardLight = towardMainLight();
     const double diagonal = std::hypot(box.high.x - box.low.x, box.high.y - box.low.y);
-    const double reach = 0.01 + 0.5 * diagonal / std::hypot(towardLight.x, towardLight.y);
-    const Vec3 litGround = box.middle() - table_.middle() + towardLight * reach;
+    const double distanceInFront = 0.01 + 0.5 * diagonal / std::hypot(towardLight.x, towardLight.y);
+    const Vec3 litGround = box.middle() - table_.middle() + towardLight * distanceInFront;
     const Vec3 middle = (shape.low + shape.high) * 0.5;
     const Vec3 half = (shape.high - shape.low) * 0.5;
+    const Vec3 color = isTable(item) ? kMeanPlywoodColor : photographed(item).color;
 
     const std::string at = "[" + std::to_string(index) + "]";
-    setMatrix(program, ("uWorldToNeighbour" + at).c_str(), inverse(item.model * translation(middle)));
-    glUniform4f(glGetUniformLocation(program, ("uNeighbourHalfSizeAndIsTable" + at).c_str()),
-                static_cast<float>(half.x), static_cast<float>(half.y), static_cast<float>(half.z), isPlatform(item));
-    setVector(program, ("uNeighbourColor" + at).c_str(), color);
-    setPair(program, ("uNeighbourGroundFromTableCentre" + at).c_str(), litGround.x, litGround.y);
+    setMatrix(program, ("uWorldToReflectionBox" + at).c_str(), inverse(item.model * translation(middle)));
+    glUniform4f(glGetUniformLocation(program, ("uReflectionBoxHalfSizeAndIsTable" + at).c_str()),
+                static_cast<float>(half.x), static_cast<float>(half.y), static_cast<float>(half.z), isTable(item));
+    setVector(program, ("uReflectionBoxColor" + at).c_str(), color);
+    setPair(program, ("uReflectionBoxGroundFromTableCentre" + at).c_str(), litGround.x, litGround.y);
 }
 
-void StudioStyle::showNeighbours(const Frame& frame) {
+std::vector<int> StudioStyle::showReflectionBoxes(const Frame& frame) {
     const double kArmFootHeightMetres = 0.01;
+    const Vec3 towardLight = towardMainLight();
+    std::vector<int> boxOfItem(frame.items.size(), kNoReflectionBox);
     int count = 0;
-    auto show = [&](const DrawItem& item, Vec3 color) {
-        if (count == kMostNeighbours) return;
-        showNeighbour(frame, item, color, count);
+    auto show = [&](size_t i) {
+        if (count == kMostReflectionBoxes) return;
+        const DrawItem& item = frame.items[i];
+        const Box box = boxAround(boxCorners(frame, {item}));
+        const bool isArm = !isObject(item) && !isTable(item);
+        if (isArm && box.low.z > tableTop() + kArmFootHeightMetres) return;
+        showReflectionBox(frame, item, box, towardLight, count);
+        boxOfItem[i] = count;
         ++count;
     };
-    for (const DrawItem& item : frame.items) {
-        if (isObject(item)) show(item, photographed(item).color);
+    for (size_t i = 0; i < frame.items.size(); ++i) {
+        if (isObject(frame.items[i])) show(i);
     }
-    for (const DrawItem& item : frame.items) {
-        if (isObject(item)) continue;
-        if (isPlatform(item)) {
-            show(item, kMeanPlywoodColor);
-        } else if (boxAround(frame, {item}).low.z <= tableTop() + kArmFootHeightMetres) {
-            show(item, photographed(item).color);
-        }
+    for (size_t i = 0; i < frame.items.size(); ++i) {
+        if (!isObject(frame.items[i])) show(i);
     }
-    setInteger(programs_.arm, "uNeighbourCount", count);
+    setInteger(programs_.arm, "uReflectionBoxCount", count);
+    return boxOfItem;
 }
 
 void StudioStyle::useCamera(unsigned int program, const Camera& camera, const ViewPoint& from) {
@@ -673,30 +708,27 @@ void StudioStyle::useCamera(unsigned int program, const Camera& camera, const Vi
     setVector(program, "uEye", from.eye);
     setVector(program, "uForward", camera.forward);
     setMatrix(program, "uViewProjection", from.viewProjection);
-    setPair(program, "uPicture", picture_.width, picture_.height);
+    setPair(program, "uPictureSize", multisampledPicture_.width, multisampledPicture_.height);
 }
 
 void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPoint& from) {
     const unsigned int program = programs_.arm;
     useCamera(program, camera, from);
-    useTexture(program, "uShapeNormalAndRoom", kFirstPassUnit, direct_.normalAndRoom);
-    useTexture(program, "uArmLight", kSecondPassUnit, direct_.light.texture);
-    useTexture(program, "uShapeDepth", kThirdPassUnit, direct_.depth);
+    useTexture(program, "uShapeNormalAndOpenness", kFirstScratchUnit, direct_.normalAndOpenness);
+    useTexture(program, "uArmLight", kSecondScratchUnit, direct_.light.texture);
+    useTexture(program, "uShapeDepth", kThirdScratchUnit, direct_.depth);
     setPair(program, "uDepthRange", kNearMetres, kFarMetres);
     setVector(program, "uTowardMainLight", towardMainLight());
-    const bool anyMetalObject = std::any_of(frame.items.begin(), frame.items.end(), [](const DrawItem& item) {
-        return isObject(item) && item.material.metallic > 0;
-    });
-    if (anyMetalObject) showNeighbours(frame);
+    std::vector<int> reflectionBoxOfItem;
+    if (std::any_of(frame.items.begin(), frame.items.end(), isMetalObject)) {
+        reflectionBoxOfItem = showReflectionBoxes(frame);
+    }
 
-    int objectIndex = 0;
-    for (const DrawItem& item : frame.items) {
-        if (isPlatform(item)) continue;
+    for (size_t i = 0; i < frame.items.size(); ++i) {
+        const DrawItem& item = frame.items[i];
+        if (isTable(item)) continue;
         const Material material = photographed(item);
-        if (isObject(item)) {
-            setInteger(program, "uOwnNeighbourIndex", objectIndex);
-            ++objectIndex;
-        }
+        if (isMetalObject(item)) setInteger(program, "uOwnReflectionBox", reflectionBoxOfItem[i]);
         setMatrix(program, "uModel", item.model);
         setVector(program, "uColor", material.color);
         setVector(program, "uPrintedAlong", item.role == Role::Printed ? printDirections_[item.mesh] : Vec3{0, 0, 0});
@@ -712,12 +744,12 @@ void StudioStyle::drawTable(const Frame& frame, const Camera& camera, const View
     const unsigned int program = programs_.table;
     useCamera(program, camera, from);
     useTexture(program, "uTableTopLight", kTableLightUnit, tableLight_.texture);
-    useTexture(program, "uReflectionAndHeight", kFirstPassUnit, reflected_.light.texture);
+    useTexture(program, "uReflectionAndHeight", kFirstScratchUnit, reflected_.light.texture);
     setInteger(program, "uGrid", frame.scene.tableGrid);
     for (const DrawItem& item : frame.items) {
-        if (!isPlatform(item)) continue;
+        if (!isTable(item)) continue;
         setMatrix(program, "uModel", item.model);
-        drawIndexed(plinth_);
+        drawIndexed(tableMesh_);
     }
 }
 
@@ -725,7 +757,7 @@ void StudioStyle::drawPaper(const Camera& camera, const ViewPoint& from) {
     const unsigned int program = programs_.paper;
     useCamera(program, camera, from);
     useTexture(program, "uPaperLit", kPaperLightUnit, paperLight_.texture);
-    useTexture(program, "uPastArm", kFirstPassUnit, pastArm_.texture);
+    useTexture(program, "uUnblockedByArm", kFirstScratchUnit, unblockedByArm_.texture);
     setVector(program, "uRight", camera.right * camera.reachX);
     setVector(program, "uUp", camera.up * camera.reachY);
     glDepthFunc(GL_LEQUAL);
@@ -740,17 +772,20 @@ void copyPicture(const Target& from, const Target& to, GLenum filter) {
 }
 
 void StudioStyle::developPicture(const Frame& frame) {
-    copyPicture(picture_, photo_.target, GL_NEAREST);
-    copyPicture(photo_.target, glow_.target, GL_LINEAR);
+    const unsigned int program = programs_.develop;
+    const int kPictureUnit = 0;
+    const int kGlowUnit = 1;
+    copyPicture(multisampledPicture_, resolvedPicture_.target, GL_NEAREST);
+    copyPicture(resolvedPicture_.target, glow_.target, GL_LINEAR);
 
     glBindFramebuffer(GL_FRAMEBUFFER, frame.output);
     glViewport(0, 0, frame.width, frame.height);
     glDisable(GL_DEPTH_TEST);
-    glUseProgram(programs_.develop);
-    useTexture(programs_.develop, "uPhoto", 0, photo_.texture);
-    useTexture(programs_.develop, "uGlow", 1, glow_.texture);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    setPair(programs_.develop, "uPicture", frame.width, frame.height);
+    generateMipmaps(glow_.texture);
+    glUseProgram(program);
+    useTexture(program, "uResolvedPicture", kPictureUnit, resolvedPicture_.texture);
+    useTexture(program, "uGlow", kGlowUnit, glow_.texture);
+    setPair(program, "uPictureSize", frame.width, frame.height);
     drawFullScreen();
 }
 
@@ -769,7 +804,7 @@ void StudioStyle::render(const Frame& frame) {
     drawArmShape(frame, reflected_, reflected);
     lightArm(reflected_, reflected);
 
-    drawInto(picture_);
+    drawInto(multisampledPicture_);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     drawArm(frame, camera, direct);
     drawTable(frame, camera, direct);

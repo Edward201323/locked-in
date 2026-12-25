@@ -16,13 +16,13 @@ namespace {
 
 const int kDepthSize = 768;
 const int kDirections = 64;
-const int kCornersPerRow = 256;
+const int kVerticesPerRow = 256;
 
 int rowsFor(const IndexedMesh& mesh) {
-    return (mesh.vertexCount + kCornersPerRow - 1) / kCornersPerRow;
+    return (mesh.vertexCount + kVerticesPerRow - 1) / kVerticesPerRow;
 }
 
-Vec3 directionOnHemisphere(int i) {
+Vec3 directionOnSphere(int i) {
     const double kGoldenAngle = 2.39996322972865332;
     const double z = 1 - (2.0 * i + 1) / kDirections;
     const double radius = std::sqrt(1 - z * z);
@@ -48,8 +48,8 @@ Mat4 viewFittingSphere(Vec3 toward, Vec3 centre, double radius) {
 
 std::vector<float> readOpenness(const IndexedMesh& mesh) {
     const int rows = rowsFor(mesh);
-    std::vector<float> seenAndTotal(static_cast<size_t>(kCornersPerRow) * rows * 2);
-    glReadPixels(0, 0, kCornersPerRow, rows, GL_RG, GL_FLOAT, seenAndTotal.data());
+    std::vector<float> seenAndTotal(static_cast<size_t>(kVerticesPerRow) * rows * 2);
+    glReadPixels(0, 0, kVerticesPerRow, rows, GL_RG, GL_FLOAT, seenAndTotal.data());
     std::vector<float> openness(mesh.vertexCount);
     for (int i = 0; i < mesh.vertexCount; ++i) {
         const float seen = seenAndTotal[i * 2];
@@ -102,7 +102,7 @@ void OpennessBaker::drawDepth(const IndexedMesh& mesh, const Mat4& view) const {
 
 void OpennessBaker::addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const Mat4& view, double radius) const {
     const int rows = rowsFor(mesh);
-    glViewport(0, 0, kCornersPerRow, rows);
+    glViewport(0, 0, kVerticesPerRow, rows);
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
@@ -111,7 +111,7 @@ void OpennessBaker::addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const M
     setVector(gatherProgram_, "uToward", toward);
     setNumber(gatherProgram_, "uRadius", radius);
     setInteger(gatherProgram_, "uDepth", 0);
-    glUniform2i(glGetUniformLocation(gatherProgram_, "uCells"), kCornersPerRow, rows);
+    glUniform2i(glGetUniformLocation(gatherProgram_, "uCells"), kVerticesPerRow, rows);
     glDrawArrays(GL_POINTS, 0, mesh.vertexCount);
     glDisable(GL_BLEND);
 }
@@ -120,7 +120,7 @@ void OpennessBaker::bakeIntoAttribute(const IndexedMesh& mesh, Vec3 low, Vec3 hi
     unsigned int sums, target;
     glGenTextures(1, &sums);
     glBindTexture(GL_TEXTURE_2D, sums);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, kCornersPerRow, rowsFor(mesh), 0, GL_RG, GL_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, kVerticesPerRow, rowsFor(mesh), 0, GL_RG, GL_FLOAT, nullptr);
     glGenFramebuffers(1, &target);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sums, 0);
@@ -134,7 +134,7 @@ void OpennessBaker::bakeIntoAttribute(const IndexedMesh& mesh, Vec3 low, Vec3 hi
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, depthTexture_);
     for (int i = 0; i < kDirections; ++i) {
-        const Vec3 toward = directionOnHemisphere(i);
+        const Vec3 toward = directionOnSphere(i);
         const Mat4 view = viewFittingSphere(toward, centre, radius);
         drawDepth(mesh, view);
         glBindFramebuffer(GL_FRAMEBUFFER, target);

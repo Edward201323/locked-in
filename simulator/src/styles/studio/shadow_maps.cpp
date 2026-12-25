@@ -1,6 +1,7 @@
 #include "shadow_maps.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace studio {
@@ -9,8 +10,8 @@ namespace {
 
 struct LightBlock {
     float toTile[kLightPoints][16];
-    float position[kLightPoints][4];
-    float powerAndSolidAngle[kLightPoints][4];
+    std::array<float, 4> position[kLightPoints];
+    std::array<float, 4> powerAndSolidAngle[kLightPoints];
 };
 
 TextureTarget makeDepthTiles(int width, int height) {
@@ -29,7 +30,7 @@ Mat4 fromClipToTextureRange() {
     return matrix;
 }
 
-Mat4 viewOfSphere(Vec3 from, Vec3 centre, double radius) {
+Mat4 worldToTile(Vec3 from, Vec3 centre, double radius) {
     const double kMostHalfAngleSine = 0.95;
     const double kNearest = 0.05;
     const Vec3 toCentre = centre - from;
@@ -40,11 +41,8 @@ Mat4 viewOfSphere(Vec3 from, Vec3 centre, double radius) {
     return fromClipToTextureRange() * projection * lookAt(from, centre, up);
 }
 
-void setFour(float (&out)[4], Vec3 xyz, double w) {
-    out[0] = static_cast<float>(xyz.x);
-    out[1] = static_cast<float>(xyz.y);
-    out[2] = static_cast<float>(xyz.z);
-    out[3] = static_cast<float>(w);
+std::array<float, 4> toFloats(Vec3 xyz, double w) {
+    return {static_cast<float>(xyz.x), static_cast<float>(xyz.y), static_cast<float>(xyz.z), static_cast<float>(w)};
 }
 
 }
@@ -65,10 +63,10 @@ void aimLights(const ShadowMaps& maps, const std::vector<LightPoint>& points, Ve
     LightBlock block;
     for (int i = 0; i < kLightPoints; ++i) {
         const LightPoint& point = points[i];
-        const Mat4 toTile = viewOfSphere(point.position, centre, radius);
+        const Mat4 toTile = worldToTile(point.position, centre, radius);
         std::copy(toTile.m, toTile.m + 16, block.toTile[i]);
-        setFour(block.position[i], point.position, 1);
-        setFour(block.powerAndSolidAngle[i], point.power, point.solidAngle);
+        block.position[i] = toFloats(point.position, 1);
+        block.powerAndSolidAngle[i] = toFloats(point.power, point.solidAngle);
     }
     glBindBuffer(GL_UNIFORM_BUFFER, maps.lightBuffer);
     glBufferData(GL_UNIFORM_BUFFER, sizeof block, &block, GL_STREAM_DRAW);

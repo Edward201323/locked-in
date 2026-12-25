@@ -13,7 +13,6 @@ unsigned int makeTexture(int width, int height, const TextureFormat& format, GLi
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter == GL_NEAREST ? GL_NEAREST : GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    if (filter == GL_LINEAR_MIPMAP_LINEAR) glGenerateMipmap(GL_TEXTURE_2D);
     return texture;
 }
 
@@ -39,6 +38,12 @@ Target makeTarget(int width, int height, const std::vector<unsigned int>& colorT
 TextureTarget makeColorTarget(int width, int height, const TextureFormat& format, GLint filter) {
     const unsigned int texture = makeTexture(width, height, format, filter);
     return {makeTarget(width, height, {texture}, 0), texture};
+}
+
+void generateMipmaps(unsigned int texture) {
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glGenerateMipmap(GL_TEXTURE_2D);
 }
 
 void deleteTextureTarget(TextureTarget& target) {

@@ -6,14 +6,14 @@ namespace studio {
 const char* const kArmVertex = R"(
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec3 aScrewTag;
+layout(location = 2) in vec3 aHeadPositionAndIsScrew;
 layout(location = 3) in float aOpenness;
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
 centroid out vec3 vPosition;
 centroid out vec3 vNormal;
 centroid out vec3 vLocal;
-centroid out vec3 vScrewTag;
+centroid out vec3 vHeadPositionAndIsScrew;
 centroid out float vOpenness;
 
 void main() {
@@ -21,7 +21,7 @@ void main() {
     vPosition = world.xyz;
     vNormal = mat3(uModel) * aNormal;
     vLocal = aPosition;
-    vScrewTag = aScrewTag;
+    vHeadPositionAndIsScrew = aHeadPositionAndIsScrew;
     vOpenness = aOpenness;
     gl_Position = uViewProjection * world;
 }
@@ -35,24 +35,24 @@ uniform vec3 uEye;
 uniform vec3 uColor;
 uniform float uMetallic;
 uniform bool uIsReflection;
-layout(location = 0) out vec4 outNormalAndRoom;
+layout(location = 0) out vec4 outNormalAndOpenness;
 layout(location = 1) out vec4 outColorAndMetallic;
 
 void main() {
     bool isBelowTop = vPosition.z < uTableTop - kTableTolerance;
-    if (isBelowTop && (uIsReflection || outsideTable(vPosition.xy - uTableCentre) < -0.001)) discard;
+    if (isBelowTop && (uIsReflection || distanceOutsideTable(vPosition.xy - uTableCentre) < -0.001)) discard;
     vec3 facet = normalize(cross(dFdx(vPosition), dFdy(vPosition)));
     if (dot(facet, uEye - vPosition) < 0.0) facet = -facet;
     vec3 normal = uIsReflection ? facet : normalize(vNormal);
     if (dot(normal, facet) < 0.0) normal = -normal;
-    outNormalAndRoom = vec4(normal * 0.5 + 0.5, smoothstep(0.75, 0.98, vOpenness));
+    outNormalAndOpenness = vec4(normal * 0.5 + 0.5, smoothstep(0.75, 0.98, vOpenness));
     outColorAndMetallic = vec4(uColor, uMetallic);
 }
 )";
 
 const char* const kArmLightFragment = R"(
-in vec2 vAt;
-uniform sampler2D uShapeNormalAndRoom;
+in vec2 vTexCoord;
+uniform sampler2D uShapeNormalAndOpenness;
 uniform sampler2D uShapeColorAndMetallic;
 uniform sampler2D uShapeDepth;
 uniform mat4 uUnproject;
@@ -64,52 +64,54 @@ const float kSimplifiedShapeError = 0.0025;
 const float kTypicalRoughness = 0.42;
 const float kSoftboxPointSpread = 0.0025;
 
-float softboxPointLight(int i, vec3 from, vec3 across, vec3 along, float room) {
+float unblockedFromSoftboxPoint(int i, vec3 from, vec3 across, vec3 along, float openness) {
     float turn = kGoldenAngle * float(i);
-    vec3 one = kSoftboxPointSpread * room * (across * cos(turn) + along * sin(turn));
-    vec3 other = kSoftboxPointSpread * room * (along * cos(turn) - across * sin(turn));
-    return 0.25 * (shadowMapLight(i, from + one) + shadowMapLight(i, from - one) + shadowMapLight(i, from + other) +
-                   shadowMapLight(i, from - other));
+    vec3 one = kSoftboxPointSpread * openness * (across * cos(turn) + along * sin(turn));
+    vec3 other = kSoftboxPointSpread * openness * (along * cos(turn) - across * sin(turn));
+    return 0.25 * (unblockedInShadowMap(i, from + one) + unblockedInShadowMap(i, from - one) +
+                   unblockedInShadowMap(i, from + other) + unblockedInShadowMap(i, from - other));
 }
 
-vec4 lightAndHighlightPart(vec3 position, vec3 normal, float room, vec3 toEye, int share) {
+vec4 lightAndUnblockedHighlight(vec3 position, vec3 normal, float openness, vec3 toEye, int quarter) {
     vec3 from = position + normal * kSimplifiedShapeError;
     vec3 across = normalize(abs(normal.z) < 0.9 ? vec3(-normal.y, normal.x, 0.0) : vec3(0.0, -normal.z, normal.y));
     vec3 along = cross(normal, across);
     float squaredAlpha = square(square(kTypicalRoughness));
     bool isBesideTable = position.z < uTableTop - kTableTolerance;
     vec3 light = vec3(0.0);
-    float highlightReached = 0.0;
+    float highlightUnblocked = 0.0;
     float highlightTotal = 1e-6;
-    for (int i = share; i < kLightPoints; i += 4) {
+    for (int i = quarter; i < kLightPoints; i += kLightQuarters) {
         vec3 toLight = uLightPosition[i].xyz - position;
         float squaredDistance = dot(toLight, toLight);
         toLight *= inversesqrt(squaredDistance);
         float cosine = dot(normal, toLight);
         if (cosine <= 0.0) continue;
-        bool isBelow = i >= kBelowFrom;
+        bool isBelow = i >= kFirstPointBelow;
         vec3 arriving = lightArriving(i, position, toLight, squaredDistance);
-        float reached = i < kSoftboxPoints ? softboxPointLight(i, from, across, along, room) : shadowMapLight(i, from);
-        if (isBesideTable && isBelow) arriving *= lightPastObjectsWhereRayMeetsPaper(position, toLight);
+        float unblocked = i < kSoftboxPoints ? unblockedFromSoftboxPoint(i, from, across, along, openness)
+                                             : unblockedInShadowMap(i, from);
+        if (isBesideTable && isBelow) arriving *= unblockedByObjectsWhereRayMeetsPaper(position, toLight);
         if (isBesideTable && !isBelow) {
-            reached *= lightPastTable(position.xy - uTableCentre, uTableTop - position.z, toLight);
+            unblocked *= unblockedByTable(position.xy - uTableCentre, uTableTop - position.z, toLight);
         }
-        light += cosine * mix(kArmGlow * uLightPowerAndSolidAngle[i].w, arriving, reached);
+        light += cosine * mix(kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
         if (isBelow) continue;
         float normalDotHalfway = dot(normal, normalize(toLight + toEye));
-        float highlight =
-            cosine * arriving.g / square(normalDotHalfway * normalDotHalfway * (squaredAlpha - 1.0) + 1.0);
-        highlightReached += highlight * reached;
+        float ggxDenominator = square(normalDotHalfway * normalDotHalfway * (squaredAlpha - 1.0) + 1.0);
+        float highlight = cosine * arriving.g / ggxDenominator;
+        highlightUnblocked += highlight * unblocked;
         highlightTotal += highlight;
     }
-    return vec4(light * 4.0, highlightReached / highlightTotal);
+    return vec4(light * float(kLightQuarters), highlightUnblocked / highlightTotal);
 }
 
 vec4 reflectionColorAndHeight(vec4 light, vec3 position, vec3 normal, vec3 toEye, vec4 colorAndMetallic) {
     vec3 own = colorAndMetallic.rgb;
     float metallic = colorAndMetallic.a;
     vec3 color = own * (1.0 - metallic) * light.rgb / PI;
-    color += mix(vec3(0.05), own, metallic) * studioReflection(reflect(-toEye, normal), kTypicalRoughness) * light.a;
+    vec3 reflected = environmentReflection(reflect(-toEye, normal), kTypicalRoughness);
+    color += mix(vec3(0.05), own, metallic) * reflected * light.a;
     return vec4(color, max(position.z - uTableTop, 0.0) + 0.001);
 }
 
@@ -120,12 +122,12 @@ void main() {
         fragColor = vec4(0.0);
         return;
     }
-    vec4 world = uUnproject * vec4(vec3(vAt, depth) * 2.0 - 1.0, 1.0);
+    vec4 world = uUnproject * vec4(vec3(vTexCoord, depth) * 2.0 - 1.0, 1.0);
     vec3 position = world.xyz / world.w;
     vec3 toEye = normalize(uEye - position);
-    vec4 normalAndRoom = texelFetch(uShapeNormalAndRoom, pixel, 0);
-    vec3 normal = normalize(normalAndRoom.xyz * 2.0 - 1.0);
-    fragColor = lightAndHighlightPart(position, normal, normalAndRoom.a, toEye, indexIn2x2(pixel));
+    vec4 normalAndOpenness = texelFetch(uShapeNormalAndOpenness, pixel, 0);
+    vec3 normal = normalize(normalAndOpenness.xyz * 2.0 - 1.0);
+    fragColor = lightAndUnblockedHighlight(position, normal, normalAndOpenness.a, toEye, lightQuarterOf(pixel));
     if (uIsReflection) {
         vec4 colorAndMetallic = texelFetch(uShapeColorAndMetallic, pixel, 0);
         fragColor = reflectionColorAndHeight(fragColor, position, normal, toEye, colorAndMetallic);
@@ -133,33 +135,33 @@ void main() {
 }
 )";
 
-const char* const kNeighbours = R"(
-const int kMostNeighbours = 32;
-uniform int uNeighbourCount;
-uniform int uOwnNeighbourIndex;
-uniform mat4 uWorldToNeighbour[kMostNeighbours];
-uniform vec4 uNeighbourHalfSizeAndIsTable[kMostNeighbours];
-uniform vec3 uNeighbourColor[kMostNeighbours];
-uniform vec2 uNeighbourGroundFromTableCentre[kMostNeighbours];
+const char* const kReflectionBoxes = R"(
+uniform int uReflectionBoxCount;
+uniform int uOwnReflectionBox;
+uniform mat4 uWorldToReflectionBox[kMostReflectionBoxes];
+uniform vec4 uReflectionBoxHalfSizeAndIsTable[kMostReflectionBoxes];
+uniform vec3 uReflectionBoxColor[kMostReflectionBoxes];
+uniform vec2 uReflectionBoxGroundFromTableCentre[kMostReflectionBoxes];
 
 float distanceToGround(vec3 from, vec3 direction) {
     if (direction.z >= 0.0) return 1e6;
     float toTable = (from.z - uTableTop) / -direction.z;
-    bool missesTable = outsideTable(from.xy + direction.xy * toTable - uTableCentre) > 0.0;
+    bool missesTable = distanceOutsideTable(from.xy + direction.xy * toTable - uTableCentre) > 0.0;
     if (toTable < 0.0 || missesTable) return (from.z - uPaperHeight) / -direction.z;
     return toTable;
 }
 
-float alongRayNearestToBox(vec3 start, vec3 ray, vec3 halfSize, float along, out vec3 onBox) {
+float rayDistanceNearestToBox(vec3 start, vec3 ray, vec3 halfSize, float firstGuess, out vec3 onBox) {
+    float rayDistance = firstGuess;
     onBox = vec3(0.0);
     for (int k = 0; k < 8; ++k) {
-        onBox = clamp(start + ray * along, -halfSize, halfSize);
-        along = max(dot(onBox - start, ray), 0.0);
+        onBox = clamp(start + ray * rayDistance, -halfSize, halfSize);
+        rayDistance = max(dot(onBox - start, ray), 0.0);
     }
-    return along;
+    return rayDistance;
 }
 
-float alongRayWhereItEntersBox(vec3 start, vec3 ray, vec3 halfSize, float ifItMisses) {
+float rayDistanceToBoxEntry(vec3 start, vec3 ray, vec3 halfSize, float ifItMisses) {
     vec3 slope = 1.0 / (abs(ray) + 1e-6) * sign(ray + 1e-9);
     vec3 toLowSides = (-halfSize - start) * slope;
     vec3 toHighSides = (halfSize - start) * slope;
@@ -176,48 +178,52 @@ vec3 roundedBoxNormal(vec3 onBox, vec3 halfSize) {
 }
 
 vec3 groundLight(vec2 fromTableCentre) {
-    if (outsideTable(fromTableCentre) > 0.0) {
+    if (distanceOutsideTable(fromTableCentre) > 0.0) {
         return textureLod(uPaperLight, paperToTexture(fromTableCentre), 5.0).rgb;
     }
     return textureLod(uTableLight, 0.5 + 0.5 * fromTableCentre / uTableHalf, 3.0).rgb;
 }
 
-vec4 neighboursReflection(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 towardMainLight) {
-    float ground = distanceToGround(from, direction);
+vec3 colorOfFrontOverBack(vec4 front, vec4 back) {
+    return mix(back.rgb, front.rgb, front.a / max(front.a + back.a * (1.0 - front.a), 1e-4));
+}
+
+vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 towardMainLight) {
+    float groundDistance = distanceToGround(from, direction);
     vec4 all = vec4(0.0);
-    float nearest = 1e6;
-    for (int i = 0; i < uNeighbourCount; ++i) {
-        if (i == uOwnNeighbourIndex) continue;
-        mat4 toBox = uWorldToNeighbour[i];
-        vec3 halfSize = uNeighbourHalfSizeAndIsTable[i].xyz;
-        bool isTable = uNeighbourHalfSizeAndIsTable[i].w > 0.5;
+    float nearestDistance = 1e6;
+    for (int i = 0; i < uReflectionBoxCount; ++i) {
+        if (i == uOwnReflectionBox) continue;
+        mat4 toBox = uWorldToReflectionBox[i];
+        vec3 halfSize = uReflectionBoxHalfSizeAndIsTable[i].xyz;
+        bool boxIsTable = uReflectionBoxHalfSizeAndIsTable[i].w > 0.5;
         vec3 start = (toBox * vec4(from, 1.0)).xyz;
         vec3 ray = mat3(toBox) * direction;
 
-        float along = max(dot(-start, ray), 0.0);
-        float coneWidth = coneWidthPerMetre * along + 0.0004;
+        float rayDistance = max(dot(-start, ray), 0.0);
+        float coneWidth = coneWidthPerMetre * rayDistance + 0.0004;
         vec3 core = max(halfSize - coneWidth, 0.25 * halfSize);
         vec3 onCore;
-        along = alongRayNearestToBox(start, ray, core, along, onCore);
-        float covered = 1.0 - smoothstep(0.0, 2.0 * coneWidth, distance(start + ray * along, onCore));
+        rayDistance = rayDistanceNearestToBox(start, ray, core, rayDistance, onCore);
+        float covered = 1.0 - smoothstep(0.0, 2.0 * coneWidth, distance(start + ray * rayDistance, onCore));
         if (covered <= 0.0) continue;
 
-        along = alongRayWhereItEntersBox(start, ray, halfSize, along);
-        vec3 normalInBox = roundedBoxNormal(start + ray * along, halfSize);
+        rayDistance = rayDistanceToBoxEntry(start, ray, halfSize, rayDistance);
+        vec3 normalInBox = roundedBoxNormal(start + ray * rayDistance, halfSize);
         vec3 normal = normalInBox * mat3(toBox);
-        covered *= smoothstep(-coneWidth, coneWidth, ground - along + 0.001);
-        if (isTable) covered *= from.z < uTableTop ? 1.0 - smoothstep(0.3, 0.7, abs(normal.z)) : 0.0;
+        covered *= smoothstep(-coneWidth, coneWidth, groundDistance - rayDistance + 0.001);
+        if (boxIsTable) covered *= from.z < uTableTop ? 1.0 - smoothstep(0.3, 0.7, abs(normal.z)) : 0.0;
 
-        vec3 light = groundLight(uNeighbourGroundFromTableCentre[i]);
+        vec3 light = groundLight(uReflectionBoxGroundFromTableCentre[i]);
         light *= 0.16 + 0.84 * max(dot(normal, towardMainLight), 0.0) / towardMainLight.z;
-        vec3 color = uNeighbourColor[i] * light / PI;
-        if (along < nearest) {
-            all.rgb = mix(all.rgb, color, covered / max(covered + all.a * (1.0 - covered), 1e-4));
+        vec4 box = vec4(uReflectionBoxColor[i] * light / PI, covered);
+        if (rayDistance < nearestDistance) {
+            all.rgb = colorOfFrontOverBack(box, all);
         } else {
-            all.rgb = mix(color, all.rgb, all.a / max(all.a + covered * (1.0 - all.a), 1e-4));
+            all.rgb = colorOfFrontOverBack(all, box);
         }
         all.a += covered * (1.0 - all.a);
-        if (covered > 0.5) nearest = min(nearest, along);
+        if (covered > 0.5) nearestDistance = min(nearestDistance, rayDistance);
     }
     return all;
 }
@@ -227,11 +233,11 @@ const char* const kArmFragment = R"(
 centroid in vec3 vPosition;
 centroid in vec3 vNormal;
 centroid in vec3 vLocal;
-centroid in vec3 vScrewTag;
+centroid in vec3 vHeadPositionAndIsScrew;
 centroid in float vOpenness;
 uniform vec3 uColor;
 uniform float uRoughness;
-uniform sampler2D uShapeNormalAndRoom;
+uniform sampler2D uShapeNormalAndOpenness;
 uniform sampler2D uShapeDepth;
 uniform sampler2D uArmLight;
 uniform vec2 uDepthRange;
@@ -245,7 +251,7 @@ out vec4 fragColor;
 
 struct Surface {
     vec3 matte;
-    vec3 mirror;
+    vec3 reflectanceHeadOn;
     float roughness;
 };
 
@@ -253,37 +259,37 @@ float distanceOf(float depth) {
     return uDepthRange.x * uDepthRange.y / (uDepthRange.y - depth * (uDepthRange.y - uDepthRange.x));
 }
 
-vec4 lightAndHighlightPartHere(vec3 normal) {
-    const ivec2 kNeighbours2x2First[9] = ivec2[9](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(-1, 0),
+vec4 gatherLightFromPixelsBeside(vec3 normal) {
+    const ivec2 kPixelOffsets[9] = ivec2[9](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(-1, 0),
                                                   ivec2(0, -1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));
     ivec2 here = ivec2(gl_FragCoord.xy);
     ivec2 last = textureSize(uShapeDepth, 0) - 1;
     float distance = distanceOf(gl_FragCoord.z);
-    vec4 shares[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+    vec4 quarters[kLightQuarters] = vec4[kLightQuarters](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
     vec4 weights = vec4(0.0);
     vec4 fallback = vec4(0.0);
     float fallbackWeights = 1e-9;
     for (int i = 0; i < 9; ++i) {
-        bool hasAllShares = i == 4 && dot(weights, vec4(1.0)) > 3.5;
-        if (hasAllShares) break;
-        ivec2 at = clamp(here + kNeighbours2x2First[i], ivec2(0), last);
+        bool hasAllQuarters = i == kLightQuarters && dot(weights, vec4(1.0)) > 3.5;
+        if (hasAllQuarters) break;
+        ivec2 at = clamp(here + kPixelOffsets[i], ivec2(0), last);
         float depth = texelFetch(uShapeDepth, at, 0).r;
         if (depth == 1.0) continue;
-        vec3 otherNormal = texelFetch(uShapeNormalAndRoom, at, 0).xyz * 2.0 - 1.0;
+        vec3 otherNormal = texelFetch(uShapeNormalAndOpenness, at, 0).xyz * 2.0 - 1.0;
         float likeness = dot(otherNormal, normal) - abs(distanceOf(depth) - distance) * 60.0;
         vec4 light = texelFetch(uArmLight, at, 0);
         float fallbackWeight = exp(6.0 * max(likeness, -2.0));
         fallback += light * fallbackWeight;
         fallbackWeights += fallbackWeight;
         float weight = smoothstep(0.80, 0.95, likeness);
-        int share = indexIn2x2(at);
-        shares[share] += light * weight;
-        weights[share] += weight;
+        int quarter = lightQuarterOf(at);
+        quarters[quarter] += light * weight;
+        weights[quarter] += weight;
     }
     fallback /= fallbackWeights;
     vec4 sum = vec4(0.0);
-    for (int i = 0; i < 4; ++i) {
-        sum += 0.25 * mix(fallback, shares[i] / max(weights[i], 1e-4), min(weights[i], 1.0));
+    for (int i = 0; i < kLightQuarters; ++i) {
+        sum += mix(fallback, quarters[i] / max(weights[i], 1e-4), min(weights[i], 1.0)) / float(kLightQuarters);
     }
     return sum;
 }
@@ -295,7 +301,7 @@ bool isMetalOfServo() {
     return isHorn || isPlugPin;
 }
 
-void addGroovesAndLabelOfServo(inout Surface surface) {
+Surface withGroovesAndLabelOfServo(Surface surface) {
     vec3 mm = vLocal * 1000.0;
     float pixel = max(fwidth(mm.x), max(fwidth(mm.y), fwidth(mm.z)));
     float toGroove = min(abs(mm.z - 10.6), abs(mm.z + 10.2));
@@ -310,6 +316,7 @@ void addGroovesAndLabelOfServo(inout Surface surface) {
         surface.roughness = 0.30;
         surface.matte = mix(surface.matte, kRedEdge, 1.0 - smoothstep(0.7, 0.7 + pixel, insideLabel));
     }
+    return surface;
 }
 
 float hash(float n) {
@@ -318,8 +325,8 @@ float hash(float n) {
 
 float smoothNoise(float x) {
     float whole = floor(x);
-    float part = x - whole;
-    return mix(hash(whole), hash(whole + 1.0), part * part * (3.0 - 2.0 * part)) * 2.0 - 1.0;
+    float fraction = x - whole;
+    return mix(hash(whole), hash(whole + 1.0), fraction * fraction * (3.0 - 2.0 * fraction)) * 2.0 - 1.0;
 }
 
 vec2 slopeAndShadeOfPrintedRows(vec3 across, float rowHeight) {
@@ -334,52 +341,58 @@ vec2 slopeAndShadeOfPrintedRows(vec3 across, float rowHeight) {
     return vec2(slope, shade);
 }
 
-float addPrintedRows(inout vec3 normal, inout vec3 light) {
+struct PrintedRows {
+    vec3 normal;
+    float brightness;
+    float extraRoughness;
+};
+
+PrintedRows printedRowsHere(vec3 smoothNormal) {
     const float kNozzleStroke = 0.00042;
     const float kLayerHeight = 0.0002;
     vec3 facet = normalize(cross(dFdx(vLocal), dFdy(vLocal)));
     bool isFlatTop = abs(dot(facet, uPrintedAlong)) > 0.95;
-    vec3 acrossRows = isFlatTop ? normalize(uPrintedAlong.yzx + uPrintedAlong.zxy) : uPrintedAlong;
+    vec3 diagonalOfFlatTop = normalize(uPrintedAlong.yzx + uPrintedAlong.zxy);
+    vec3 acrossRows = isFlatTop ? diagonalOfFlatTop : uPrintedAlong;
     vec2 slopeAndShade = slopeAndShadeOfPrintedRows(acrossRows, isFlatTop ? kNozzleStroke : kLayerHeight);
     vec3 slopeDirection = mat3(uModel) * acrossRows;
-    slopeDirection -= normal * dot(slopeDirection, normal);
-    vec3 smoothNormal = normal;
-    normal = normalize(normal + slopeDirection * slopeAndShade.x * 0.16);
+    slopeDirection -= smoothNormal * dot(slopeDirection, smoothNormal);
+    vec3 normal = normalize(smoothNormal + slopeDirection * slopeAndShade.x * 0.16);
     float grazing = 1.0 - abs(dot(smoothNormal, uTowardMainLight));
-    light *= 1.0 + (0.008 + 0.030 * grazing) * slopeAndShade.y + 1.1 * dot(normal - smoothNormal, uTowardMainLight);
-    float extraRoughness = isFlatTop ? -0.08 : 0.06 * slopeAndShade.y;
-    return extraRoughness;
+    float brightness =
+        1.0 + (0.008 + 0.030 * grazing) * slopeAndShade.y + 1.1 * dot(normal - smoothNormal, uTowardMainLight);
+    return PrintedRows(normal, brightness, isFlatTop ? -0.08 : 0.06 * slopeAndShade.y);
 }
 
-Surface surfaceHere(float extraRoughness) {
-    bool isScrew = vScrewTag.z > 0.5;
-    if (isScrew) return Surface(vec3(0.0), vec3(0.90, 0.88, 0.85), 0.42);
-    if (uIsServo && isMetalOfServo()) return Surface(vec3(0.0), vec3(0.62, 0.61, 0.59), 0.34);
-    if (uIsObject) {
-        return Surface(uColor * (1.0 - uMetallic), mix(vec3(0.04), uColor, uMetallic), clamp(uRoughness, 0.1, 1.0));
-    }
-    Surface surface = Surface(uColor, vec3(uIsServo ? 0.028 : 0.04), clamp(uRoughness + extraRoughness, 0.3, 0.7));
-    if (uIsServo) addGroovesAndLabelOfServo(surface);
-    return surface;
-}
-
-float mirrorPartOutsideScrewSlot() {
-    float pixel = max(fwidth(vScrewTag.x), fwidth(vScrewTag.y)) + 1e-5;
-    vec2 onHead = abs(vScrewTag.xy);
+float brightnessOutsideScrewSlot() {
+    float pixel = max(fwidth(vHeadPositionAndIsScrew.x), fwidth(vHeadPositionAndIsScrew.y)) + 1e-5;
+    vec2 onHead = abs(vHeadPositionAndIsScrew.xy);
     float outsideSlot = max(min(onHead.x, onHead.y) - 0.15, max(onHead.x, onHead.y) - 0.62);
     return mix(0.10, 1.0, smoothstep(-0.5, 0.5, outsideSlot / pixel));
 }
 
-vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float roughness, vec3 armGlow) {
+Surface surfaceHere(bool isScrew, float extraRoughness) {
+    if (isScrew) return Surface(vec3(0.0), vec3(0.90, 0.88, 0.85) * brightnessOutsideScrewSlot(), 0.42);
+    if (uIsServo) {
+        if (isMetalOfServo()) return Surface(vec3(0.0), vec3(0.62, 0.61, 0.59), 0.34);
+        return withGroovesAndLabelOfServo(Surface(uColor, vec3(0.028), clamp(uRoughness + extraRoughness, 0.3, 0.7)));
+    }
+    if (uIsObject) {
+        return Surface(uColor * (1.0 - uMetallic), mix(vec3(0.04), uColor, uMetallic), clamp(uRoughness, 0.1, 1.0));
+    }
+    return Surface(uColor, vec3(0.04), clamp(uRoughness + extraRoughness, 0.3, 0.7));
+}
+
+vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float roughness, vec3 nearbyArmRadiance) {
     float coneWidthPerMetre = 2.0 * square(roughness);
     vec3 down = normalize(vec3(toward.xy, min(toward.z, -0.03 - 0.3 * coneWidthPerMetre)));
     vec3 below = lightFromBelow(vPosition, down, coneWidthPerMetre);
-    float past = lightPastObjectsWhereRayMeetsPaper(vPosition, down);
-    float seesGround = smoothstep(0.018, 0.045, below.g) * smoothstep(0.12, 0.40, past);
-    below = mix(armGlow, below * past, seesGround);
+    float unblocked = unblockedByObjectsWhereRayMeetsPaper(vPosition, down);
+    float seesGround = smoothstep(0.018, 0.045, below.g) * smoothstep(0.12, 0.40, unblocked);
+    below = mix(nearbyArmRadiance, below * unblocked, seesGround);
     reflected = mix(reflected, below, smoothstep(-coneWidthPerMetre, coneWidthPerMetre, -toward.z) * uMetallic);
-    vec4 neighbours = neighboursReflection(vPosition, toward, 0.5 * coneWidthPerMetre, uTowardMainLight);
-    return mix(reflected, neighbours.rgb, neighbours.a * uMetallic);
+    vec4 boxes = reflectionOfBoxes(vPosition, toward, 0.5 * coneWidthPerMetre, uTowardMainLight);
+    return mix(reflected, boxes.rgb, boxes.a * uMetallic);
 }
 
 void main() {
@@ -387,25 +400,29 @@ void main() {
     vec3 normal = normalize(vNormal);
     vec3 toEye = normalize(uEye - vPosition);
     if (!gl_FrontFacing) normal = -normal;
-    vec4 light = lightAndHighlightPartHere(normal);
+    vec4 light = gatherLightFromPixelsBeside(normal);
     float extraRoughness = 0.0;
-    if (uPrintedAlong != vec3(0.0)) extraRoughness = addPrintedRows(normal, light.rgb);
-    Surface surface = surfaceHere(extraRoughness);
-    if (vScrewTag.z > 0.5) {
-        light.a = 1.0;
-        surface.mirror *= mirrorPartOutsideScrewSlot();
+    bool isPrinted = uPrintedAlong != vec3(0.0);
+    if (isPrinted) {
+        PrintedRows rows = printedRowsHere(normal);
+        normal = rows.normal;
+        light.rgb *= rows.brightness;
+        extraRoughness = rows.extraRoughness;
     }
+    bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
+    if (isScrew) light.a = 1.0;
+    Surface surface = surfaceHere(isScrew, extraRoughness);
     float open = smoothstep(0.02, 0.42, vOpenness);
     light.rgb *= mix(kLightInDeepestHoles, 1.0, open);
     light.a *= open;
 
-    vec3 shine = fresnel(surface.mirror, max(dot(normal, toEye), 0.0), surface.roughness);
+    vec3 shine = fresnel(surface.reflectanceHeadOn, max(dot(normal, toEye), 0.0), surface.roughness);
     vec3 color = surface.matte * (1.0 - shine) * light.rgb / PI;
     vec3 toward = reflect(-toEye, normal);
-    vec3 armGlow = 0.5 * light.rgb / PI;
-    vec3 reflected = mix(armGlow, studioReflection(toward, surface.roughness), light.a);
+    vec3 nearbyArmRadiance = 0.5 * light.rgb / PI;
+    vec3 reflected = mix(nearbyArmRadiance, environmentReflection(toward, surface.roughness), light.a);
     if (uIsObject && uMetallic > 0.0) {
-        reflected = withSurroundingsOfMetalObject(reflected, toward, surface.roughness, armGlow);
+        reflected = withSurroundingsOfMetalObject(reflected, toward, surface.roughness, nearbyArmRadiance);
     }
     color += shine * reflected;
     fragColor = vec4(color, 1.0);
