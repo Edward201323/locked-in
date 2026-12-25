@@ -46,6 +46,7 @@ add_custom_target(part_normals DEPENDS "${NORMALS_FILE}")
 #   cmake -S simulator -B some/folder -DSO101_STYLES="studio"
 set(SO101_STYLES
   studio
+  traced
   CACHE STRING "The graphics styles to build")
 set(STYLE_SOURCES)
 foreach(style IN LISTS SO101_STYLES)

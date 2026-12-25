@@ -7,6 +7,7 @@
 
 bool Renderer::setStyle(const std::string& name, std::string& error) {
     if (!prepare(name, error)) return false;
+    if (!name_.empty() && name_ != name) rest();
     name_ = name;
     return true;
 }
@@ -26,6 +27,7 @@ bool Renderer::prepare(const std::string& name, std::string& error) {
             error = "The style " + name + " could not start: " + error;
             return false;
         }
+        if (style->meanwhile() && !prepare(style->meanwhile(), error)) return false;
         ready_[name] = std::move(style);
     }
     return true;
@@ -37,9 +39,25 @@ int Renderer::addMesh(const Mesh& mesh) {
 }
 
 void Renderer::render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items) {
+    const Frame frame{width, height, 0, seconds, frames_++, scene, items, meshes_, tracing_};
+    Style* style = ready_.at(name_).get();
     resetState();
-    ready_.at(name_)->render({width, height, 0, seconds, frames_++, scene, items, meshes_});
+    if (!style->ready(frame)) {
+        style = ready_.at(style->meanwhile()).get();
+        resetState();
+    }
+    style->render(frame);
     resetState();
+}
+
+void Renderer::getReady(int width, int height, const Scene& scene, const std::vector<DrawItem>& items) {
+    for (const StyleEntry& entry : allStyles()) {
+        std::string error;  // setStyle() will come across it again
+        if (entry.name == name_ || !prepare(entry.name, error)) continue;
+        resetState();
+        ready_.at(entry.name)->getReady({width, height, 0, 0, frames_, scene, items, meshes_, tracing_});
+        resetState();
+    }
 }
 
 std::vector<unsigned char> Renderer::readPixels(int width, int height) {

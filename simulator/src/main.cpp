@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -108,7 +109,7 @@ const char* const kUsage =
     "  --grid                   start with a 10 cm grid on the table, as the G key switches on\n"
     "  --object KIND X Y        put a thing next to the arm, X and Y in metres from its base: box (red plastic, 4 cm) or\n"
     "                           ball (polished steel, 4 cm); may be given several times. Only drawn: the arm goes through it\n"
-    "  --screenshot FILE.png    save one frame and quit\n"
+    "  --screenshot FILE.png    save one frame and quit; in the traced style the finished picture\n"
     "  --after SECONDS          with --screenshot: run this long first\n"
     "  --camera EX EY EZ LX LY LZ FOV  put the camera at E looking at L, in metres, with this vertical\n"
     "                           field of view in degrees (for matching a photo); overrides --view\n"
@@ -148,11 +149,14 @@ const char* const kUsage =
     "                             close            close the window, as its red button does\n"
     "                             quit             stop at once\n"
     "  --frame-log FILE.csv     write one line per frame: when it started, how long it lasted, how long the\n"
-    "                           program worked on it, and the age of the sample it drew\n"
+    "                           program worked on it, the age of the sample it drew, and which traced picture was\n"
+    "                           on screen (they are numbered as they are asked for) and how many pixels wide it is\n"
     "  --bench N                draw N frames as fast as they will go, the camera and the arm turning a little each\n"
-    "                           time, say how long the 3D view took on the graphics chip, and quit\n"
+    "                           time, say how long the 3D view took on the graphics chip, and quit. In the traced style\n"
+    "                           that is the time from asking for a picture to having it on screen\n"
     "  --traced FILE.png        path-trace the view instead of drawing it, however long that takes, save the picture and\n"
     "                           quit. The view is that of --pose, --camera or --view, --size and --grid\n"
+    "                           Most of the next ones also hold for the finished pictures of the traced style:\n"
     "  --trace-samples N        trace exactly N paths for each pixel (default: until the picture is clean)\n"
     "  --trace-noise X          how clean that is: how much noise may be left, in steps of the picture's 255 (default 1)\n"
     "  --trace-seed N           which random numbers to use (default 0); another number gives other noise\n"
@@ -160,8 +164,8 @@ const char* const kUsage =
     "  --trace-bounces N        the most surfaces a path may go by (default 24)\n"
     "  --trace-threads N        how many threads to trace with (default: one for each processor)\n"
     "  --trace-linear FILE.pfm  save the light itself as well: linear, before glow, film curve and grain\n"
-    "  --trace-engine NAME      which path tracer: metal, on the graphics chip, or cpu, the reference (default: metal, or cpu\n"
-    "                           on a Mac that cannot do it, or where SO101_NO_METAL is set)\n"
+    "  --trace-engine NAME      which path tracer --traced uses: metal, on the graphics chip, or cpu, the reference (default:\n"
+    "                           metal, or cpu on a Mac that cannot do it, or where SO101_NO_METAL is set)\n"
     "  --trace-raw              leave whatever noise there is in the picture, to measure how it converges\n"
     "  --size W H               the window's size in points (default 1280 800)\n"
     "  --screenshots DIR        where the P key saves its pictures (default: screenshots/ in the project folder)\n"
@@ -759,7 +763,7 @@ int main(int argc, char** argv) {
     std::printf("W A S D or the arrow keys move the camera; drag with the mouse to turn it. R, 1, 2, 3 pick a view,\n"
                 "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc quits.\n");
 
-    Renderer renderer;
+    Renderer renderer(options.trace);
     if (!renderer.setStyle(options.style, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         glfwTerminate();
@@ -945,6 +949,27 @@ int main(int argc, char** argv) {
         videoPictureAt = -1;
         std::printf("Recording a video of the window to %s\n", (videosDir / videoName).string().c_str());
     };
+
+    // What the window showed when a traced picture was asked for. They come later than that, and `state` says what the one on screen is of.
+    struct TracedMoment {
+        long number;
+        double heading, pitch, joints[6];
+        Vec3 eye;
+        bool grid;
+        int width, height;
+    };
+    std::deque<TracedMoment> tracedMoments;  // from the one on screen to the newest
+    long tracesStarted = 0;
+    auto tracedOnScreen = [&]() -> const TracedMoment* {
+        const Progress* const progress = renderer.progress();
+        for (const TracedMoment& moment : tracedMoments) if (progress && moment.number == progress->moment) return &moment;
+        return nullptr;
+    };
+    auto tracingEnded = [&]() {  // or there is nothing to wait for
+        const Progress* const progress = renderer.progress();
+        return !progress || progress->state == Progress::State::Done || progress->state == Progress::State::Failed;
+    };
+    bool othersReady = false;
 
     double movedAt = glfwGetTime();
     double mouseX = 0, mouseY = 0;
@@ -1189,6 +1214,8 @@ int main(int argc, char** argv) {
     int benchWidth = 0, benchHeight = 0;
     double lastFrameStart = -1, workMs = 0, drawnAge = 0;
     long long drawnSeq = -1;
+    long drawnMoment = 0;
+    int drawnWidth = 0;
     std::FILE* frameLog = nullptr;
     if (!options.frameLog.empty()) {
         frameLog = std::fopen(options.frameLog.c_str(), "w");
@@ -1197,7 +1224,7 @@ int main(int argc, char** argv) {
             glfwTerminate();
             return 1;
         }
-        std::fprintf(frameLog, "t_s,frame_ms,work_ms,sample_seq,sample_age_ms\n");
+        std::fprintf(frameLog, "t_s,frame_ms,work_ms,sample_seq,sample_age_ms,traced,traced_width\n");
     }
     GLFWmonitor* monitor = glfwGetPrimaryMonitor();
     const GLFWvidmode* screen = monitor ? glfwGetVideoMode(monitor) : nullptr;
@@ -1291,6 +1318,21 @@ int main(int argc, char** argv) {
         six("last_sample", sample.values);
         out << "frames=" << frames << "\nwindow=" << w << " " << h << "\n";
         out << "filming=" << video.filming() << "\nvideo_pictures=" << video.frames() << "\n";
+        // How far tracing has got, and then what the traced picture on screen shows: nothing after the "=" if there is none.
+        const char* const tracedNames[] = {"waiting", "moving", "refining", "done", "failed"};
+        const Progress* const progress = renderer.progress();
+        const TracedMoment* const traced = tracedOnScreen();
+        out << "traced=" << (progress ? tracedNames[static_cast<int>(progress->state)] : "off") << "\n";
+        out << "traced_trouble=" << (progress ? progress->trouble : "") << "\ntraces_started=" << tracesStarted << "\n";
+        if (traced) {
+            out << "traced_moment=" << traced->number << "\ntraced_samples=" << progress->samples << "\ntraced_ms=" << progress->ms << "\n";
+            out << "traced_eye=" << traced->eye.x << " " << traced->eye.y << " " << traced->eye.z << "\n";
+            out << "traced_heading_deg=" << traced->heading / kDegrees << "\ntraced_pitch_deg=" << traced->pitch / kDegrees << "\n";
+            six("traced_joints", traced->joints);
+            out << "traced_grid=" << traced->grid << "\ntraced_size=" << traced->width << " " << traced->height << "\n";
+        } else {
+            for (const char* key : {"moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "joints", "grid", "size"}) out << "traced_" << key << "=\n";
+        }
     };
     auto writeState = [&](const std::string& path) {
         std::ofstream out(path);
@@ -1314,7 +1356,12 @@ int main(int argc, char** argv) {
             if (frameLog) {
                 std::fprintf(frameLog, "%.4f,%.3f,%.3f,", lastFrameStart - started, frameMs, workMs);
                 if (drawnSeq >= 0) {
-                    std::fprintf(frameLog, "%lld,%.3f\n", drawnSeq, drawnAge * 1000);
+                    std::fprintf(frameLog, "%lld,%.3f,", drawnSeq, drawnAge * 1000);
+                } else {
+                    std::fprintf(frameLog, ",,");
+                }
+                if (drawnMoment > 0) {
+                    std::fprintf(frameLog, "%ld,%d\n", drawnMoment, drawnWidth);
                 } else {
                     std::fprintf(frameLog, ",\n");
                 }
@@ -1563,7 +1610,9 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        if (!stillPicture && receiver.drain(sample) > 0) {
+        // From when a picture is due nothing moves any more, or a traced one would never be finished.
+        const bool pictureDue = !options.screenshot.empty() && frameStart - started >= options.after;
+        if (!stillPicture && !pictureDue && receiver.drain(sample) > 0) {
             applySample(sample.values);
             drawnAge = unixNow() - sample.t;
             drawnSeq = sample.seq;
@@ -1667,13 +1716,34 @@ int main(int argc, char** argv) {
             glFinish();
             const double benchFrom = glfwGetTime();
             renderer.render(viewWidth, height, frameStart - started, scene, items);
+            // A picture taken in the background is looked for again and again until it is there.
+            for (const Progress* p = renderer.progress(); p && p->state != Progress::State::Failed && p->moment != p->asked;) {
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+                renderer.render(viewWidth, height, frameStart - started, scene, items);
+            }
             glFinish();
             benchTimes.push_back((glfwGetTime() - benchFrom) * 1000);
             heading += 0.2 * kDegrees;
             for (int k = 0; k < 5; ++k) jointValues[maps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
             if (static_cast<int>(benchTimes.size()) >= options.bench + kBenchWarmUp) scriptQuit = true;
+        } else if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) && !video.filming() && !wantPicture && shotPath.empty() && options.screenshot.empty()) {
+            renderer.rest();  // nobody sees a window that is put away
         } else {
             renderer.render(viewWidth, height, frameStart - started, scene, items);
+            if (menuShown && !othersReady && frameStart - started > 0.5) {
+                renderer.getReady(viewWidth, height, scene, items);
+                othersReady = true;
+            }
+        }
+        drawnMoment = 0;
+        if (const Progress* const progress = renderer.progress()) {
+            if (progress->asked != tracesStarted) {
+                tracesStarted = progress->asked;
+                tracedMoments.push_back({tracesStarted, heading, pitch, {}, scene.eye, scene.tableGrid, viewWidth, height});
+                std::copy(sample.values, sample.values + 6, tracedMoments.back().joints);
+            }
+            while (tracedMoments.size() > 1000 || (!tracedMoments.empty() && tracedMoments.front().number < progress->moment)) tracedMoments.pop_front();
+            drawnMoment = progress->moment, drawnWidth = progress->width;
         }
         if (wantPicture == 1) {
             const std::string name = savePicture(viewWidth, height);
@@ -2347,6 +2417,12 @@ int main(int argc, char** argv) {
                     ui.text(textLeft, 12 + i * 17, words[i], 12, {1, 1, 1, 1});
                 }
             }
+            if (const Progress* const progress = renderer.progress(); progress && !progress->trouble.empty()) {
+                const std::string words = "This is the Studio style. It cannot be traced: " + progress->trouble + ".";
+                const double noteWidth = std::min(270.0, viewPoints - 20), noteLeft = viewPoints - 10 - noteWidth, noteTop = 70;
+                ui.rect(noteLeft, noteTop, noteWidth, ui.paragraphHeight(noteWidth - 20, words, 12) + 14, theme::overlay, 4);
+                ui.paragraph(noteLeft + 10, noteTop + 7, noteWidth - 20, words, 12, theme::warning);
+            }
             if (countdownUntil > 0) {
                 const double middleX = viewPoints / 2, middleY = windowHeight / 2.0, box = 150, size = 84;
                 const std::string count = std::to_string(static_cast<int>(std::ceil(countdownLeft)));
@@ -2492,7 +2568,7 @@ int main(int argc, char** argv) {
         }
 
         const double now = glfwGetTime();
-        if (!options.screenshot.empty() && frames >= 3 && now - started >= options.after) {
+        if (!options.screenshot.empty() && frames >= 3 && now - started >= options.after && tracingEnded()) {
             saved = writePng(options.screenshot, width, height, renderer.readPixels(width, height));
             break;
         }
@@ -2546,6 +2622,9 @@ int main(int argc, char** argv) {
         std::printf("Bench %s, %d x %d pixels, %zu frames: median %.2f ms, 95th percentile %.2f ms, longest %.2f ms.\n",
                     renderer.style().c_str(), benchWidth, benchHeight, sorted.size(), sorted[sorted.size() / 2],
                     sorted[static_cast<size_t>(0.95 * (sorted.size() - 1))], sorted.back());
+    }
+    if (const Progress* const progress = renderer.progress(); progress && !progress->trouble.empty()) {
+        std::printf("What was drawn is the Studio style. It could not be traced: %s.\n", progress->trouble.c_str());
     }
     if (frameLog) {
         std::fclose(frameLog);
