@@ -267,8 +267,8 @@ inline Ray trickyRay(const Shape& shape, IndependentDice& dice) {
 inline const Look kGreyPlastic = {vec3(0.5f), vec3(0), 0.5f, 0, kPlain};
 
 inline void addSoftbox(World& world, const Softbox& box) {
-    world.room.boxes[world.room.boxCount] = box;
-    ++world.room.boxCount;
+    world.room.softboxes[world.room.softboxCount] = box;
+    ++world.room.softboxCount;
 }
 
 inline void evenRoom(World& world, float level) {

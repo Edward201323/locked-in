@@ -83,13 +83,13 @@ inline float3 lightFromWallLamps(METAL_CONSTANT const Room& room, float3 positio
     float3 light = wallLampColor *
                    (room.wallLampBrightness * smoothstep(kFadeStartMetres, kFullWallLampsMetres, distanceAlongPaper));
     const float fillLightShare = smoothstep(kFadeStartMetres, kFullFillLightMetres, distanceAlongPaper);
-    for (int i = 0; i < room.boxCount; ++i) {
-        METAL_CONSTANT const Softbox& box = room.boxes[i];
-        const float3 toLamp = box.centre - position;
+    for (int i = 0; i < room.softboxCount; ++i) {
+        METAL_CONSTANT const Softbox& softbox = room.softboxes[i];
+        const float3 toLamp = softbox.centre - position;
         const float distance2 = dot(toLamp, toLamp);
         const float3 toward = toLamp / sqrt(distance2);
-        const float missingBehindLamp = 1.0f - max(-dot(toward, box.front), 0.0f);
-        light += box.radiance * (fillLightShare * 4.0f * length(box.halfAcross) * length(box.halfUp) *
+        const float missingBehindLamp = 1.0f - max(-dot(toward, softbox.front), 0.0f);
+        light += softbox.radiance * (fillLightShare * 4.0f * length(softbox.halfAcross) * length(softbox.halfUp) *
                                  missingBehindLamp * max(dot(normal, toward), 0.0f) / distance2);
     }
     return light;

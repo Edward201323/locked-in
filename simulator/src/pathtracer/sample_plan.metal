@@ -5,38 +5,38 @@
 namespace pathtracer {
 
 constant uint kPatchPixels = 8;
-constant float kUnknownSquaredError = 1e9f;
+constant float kUnknownSquaredNoise = 1e9f;
 
 inline float3 changeOnFilmOutOf255(float3 light, float3 before) {
     return 255.0f * (filmBrightnessPerChannel(light) - filmBrightnessPerChannel(before));
 }
 
-inline float updatedSquaredErrorOverAllowed(Area area, float samples, float squaredPixelChange,
-                                            float squaredPatchChange, float allowedErrorOutOf255) {
+inline float updatedSquaredNoiseOverAllowed(Area area, float samples, float squaredPixelChange,
+                                            float squaredPatchChange, float allowedNoiseOutOf255) {
     const float kTrueOverVisibleSquaredError = 2.0f;
     const float kPatchOverPixelVisibility = 2.0f;
     const float kToleratedInSinglePixels = 4.0f;
     const float samplesBefore = area.samples;
     const float samplesAdded = samples - samplesBefore;
-    if (samplesBefore <= 0.0f) return kUnknownSquaredError;
-    const float expected = area.squaredErrorOverAllowed * samplesBefore / samples;
+    if (samplesBefore <= 0.0f) return kUnknownSquaredNoise;
+    const float expected = area.squaredNoiseOverAllowed * samplesBefore / samples;
     const float kMinShareOfNewSamples = 0.2f;
-    if (samplesAdded <= kMinShareOfNewSamples * samplesBefore) return min(expected, kUnknownSquaredError);
+    if (samplesAdded <= kMinShareOfNewSamples * samplesBefore) return min(expected, kUnknownSquaredNoise);
     const float measured =
         kTrueOverVisibleSquaredError *
         max(squaredPixelChange / kToleratedInSinglePixels, kPatchOverPixelVisibility * squaredPatchChange) /
-        square(allowedErrorOutOf255) * samplesBefore / samplesAdded;
-    return area.squaredErrorOverAllowed < kUnknownSquaredError ? 0.5f * (measured + expected) : measured;
+        square(allowedNoiseOutOf255) * samplesBefore / samplesAdded;
+    return area.squaredNoiseOverAllowed < kUnknownSquaredNoise ? 0.5f * (measured + expected) : measured;
 }
 
 }
 
-kernel void estimateSquaredErrors(uint2 at [[thread_position_in_grid]],
-                                  constant SamplePlan& plan [[buffer(kSamplePlanBuffer)]],
-                                  device Area* areas [[buffer(kAreasBuffer)]],
-                                  device const float* counts [[buffer(kCountsBuffer)]],
-                                  texture2d<float, access::read> light [[texture(kLightTexture)]],
-                                  texture2d<float, access::read> lightBefore [[texture(kLightBeforeTexture)]]) {
+kernel void estimateNoiseOfAreas(uint2 at [[thread_position_in_grid]],
+                                 constant SamplePlan& plan [[buffer(kSamplePlanBuffer)]],
+                                 device Area* areas [[buffer(kAreasBuffer)]],
+                                 device const float* counts [[buffer(kCountsBuffer)]],
+                                 texture2d<float, access::read> light [[texture(kLightTexture)]],
+                                 texture2d<float, access::read> lightBefore [[texture(kLightBeforeTexture)]]) {
     const uint2 size = uint2(plan.width, plan.height);
     const uint2 from = at * kAreaPixels;
     const uint2 to = min(from + kAreaPixels, size);
@@ -65,8 +65,8 @@ kernel void estimateSquaredErrors(uint2 at [[thread_position_in_grid]],
     const float squaredPixelChange = squaredPixelChangeSum / float((to.x - from.x) * (to.y - from.y));
     const float squaredPatchChange = squaredPatchChangeSum / patchCount;
     device Area& area = areas[at.y * plan.areasAcross + at.x];
-    area.squaredErrorOverAllowed = updatedSquaredErrorOverAllowed(area, samples, squaredPixelChange,
-                                                                  squaredPatchChange, plan.allowedErrorOutOf255);
+    area.squaredNoiseOverAllowed = updatedSquaredNoiseOverAllowed(area, samples, squaredPixelChange,
+                                                                  squaredPatchChange, plan.allowedNoiseOutOf255);
     area.samples = samples;
 }
 
@@ -76,47 +76,49 @@ kernel void rememberLight(uint2 at [[thread_position_in_grid]],
     lightBefore.write(light.read(at), at);
 }
 
-kernel void measureSampleSpread(uint2 at [[thread_position_in_grid]],
-                                constant SamplePlan& plan [[buffer(kSamplePlanBuffer)]],
-                                device const PixelSums* pixels [[buffer(kPixelsBuffer)]],
-                                device const float* counts [[buffer(kCountsBuffer)]],
-                                texture2d<float, access::read> matteAndNoise [[texture(kMatteTexture)]],
-                                texture2d<float, access::read> restAndNoise [[texture(kRestTexture)]],
-                                texture2d<float, access::write> spread [[texture(kSpreadTexture)]]) {
+kernel void measureNoiseOfOneSample(uint2 at [[thread_position_in_grid]],
+                                    constant SamplePlan& plan [[buffer(kSamplePlanBuffer)]],
+                                    device const PixelSums* pixels [[buffer(kPixelsBuffer)]],
+                                    device const float* counts [[buffer(kCountsBuffer)]],
+                                    texture2d<float, access::read> matteAndNoise [[texture(kMatteLightTexture)]],
+                                    texture2d<float, access::read> restAndNoise [[texture(kRestTexture)]],
+                                    texture2d<float, access::write> noiseOfOneSample
+                                    [[texture(kNoiseOfOneSampleTexture)]]) {
     const uint index = at.y * plan.width + at.x;
     const float3 matteColor = averageMatteColor(pixels[index], counts[index]);
-    const float4 matte = matteAndNoise.read(at);
+    const float4 matteLight = matteAndNoise.read(at);
     const float4 rest = restAndNoise.read(at);
-    const float brightness = luminance(matte.xyz * matteColor + rest.xyz);
-    const float varianceOfOneSample = (square(matte.w * luminance(matteColor)) + square(rest.w)) * counts[index];
-    spread.write(float4(sqrt(varianceOfOneSample) * filmSlopeOutOf255(brightness)), at);
+    const float brightness = luminance(matteLight.xyz * matteColor + rest.xyz);
+    const float varianceOfOneSample = (square(matteLight.w * luminance(matteColor)) + square(rest.w)) * counts[index];
+    noiseOfOneSample.write(float4(sqrt(varianceOfOneSample) * filmSlopeOutOf255(brightness)), at);
 }
 
 kernel void planSamplesOfAreas(uint2 at [[thread_position_in_grid]],
                                constant SamplePlan& plan [[buffer(kSamplePlanBuffer)]],
                                device Area* areas [[buffer(kAreasBuffer)]],
-                               texture2d<float, access::read> spread [[texture(kSpreadTexture)]]) {
+                               texture2d<float, access::read> noiseOfOneSample [[texture(kNoiseOfOneSampleTexture)]]) {
     device Area& area = areas[at.y * plan.areasAcross + at.x];
     const int2 lastArea = int2(int(plan.areasAcross), int(plan.areasDown)) - 1;
-    float squaredErrorAround = 0.0f;
+    float squaredNoiseAround = 0.0f;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             const int2 neighbour = clamp(int2(at) + int2(x, y), int2(0), lastArea);
-            squaredErrorAround +=
-                areas[neighbour.y * int(plan.areasAcross) + neighbour.x].squaredErrorOverAllowed * tentWeight(x, y);
+            squaredNoiseAround +=
+                areas[neighbour.y * int(plan.areasAcross) + neighbour.x].squaredNoiseOverAllowed * tentWeight(x, y);
         }
     }
-    const float squaredError = 0.5f * (area.squaredErrorOverAllowed + squaredErrorAround);
+    const float squaredNoise = 0.5f * (area.squaredNoiseOverAllowed + squaredNoiseAround);
     const uint2 from = at * kAreaPixels;
     const uint2 to = min(from + kAreaPixels, uint2(plan.width, plan.height));
-    float spreadSum = 0.0f;
+    float noiseOfOneSampleSum = 0.0f;
     for (uint y = from.y; y < to.y; ++y) {
-        for (uint x = from.x; x < to.x; ++x) spreadSum += spread.read(uint2(x, y)).x;
+        for (uint x = from.x; x < to.x; ++x) noiseOfOneSampleSum += noiseOfOneSample.read(uint2(x, y)).x;
     }
     const float kMinGrowth = 1.5f;
     const float kMaxGrowth = 8.0f;
-    area.samplesPerSpread =
-        squaredError > 1.0f ? area.samples * clamp(squaredError, kMinGrowth, kMaxGrowth) / max(spreadSum, 1e-6f) : 0.0f;
+    const bool needsMoreSamples = squaredNoise > 1.0f;
+    const float samplesNeeded = area.samples * clamp(squaredNoise, kMinGrowth, kMaxGrowth);
+    area.samplesPerNoise = needsMoreSamples ? samplesNeeded / max(noiseOfOneSampleSum, 1e-6f) : 0.0f;
 }
 
 kernel void countBatchesWanted(uint2 at [[thread_position_in_grid]],
@@ -125,20 +127,21 @@ kernel void countBatchesWanted(uint2 at [[thread_position_in_grid]],
                                device atomic_uint* batchesInRow [[buffer(kBatchesInRowBuffer)]],
                                device const Area* areas [[buffer(kAreasBuffer)]],
                                device const float* counts [[buffer(kCountsBuffer)]],
-                               texture2d<float, access::read> spread [[texture(kSpreadTexture)]]) {
+                               texture2d<float, access::read> noiseOfOneSample [[texture(kNoiseOfOneSampleTexture)]]) {
     const float kSinglePixelTolerance = 6.0f;
     const int2 lastPixel = int2(int(plan.width), int(plan.height)) - 1;
-    float spreadAround = 0.0f;
+    float noiseOfOneSampleAround = 0.0f;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             const int2 neighbour = clamp(int2(at) + int2(x, y), int2(0), lastPixel);
-            spreadAround += spread.read(uint2(neighbour)).x * tentWeight(x, y);
+            noiseOfOneSampleAround += noiseOfOneSample.read(uint2(neighbour)).x * tentWeight(x, y);
         }
     }
     const uint index = at.y * plan.width + at.x;
     const uint area = at.y / kAreaPixels * plan.areasAcross + at.x / kAreaPixels;
-    const float samplesForArea = spreadAround * areas[area].samplesPerSpread;
-    const float samplesForPixelAlone = square(spreadAround / (kSinglePixelTolerance * plan.allowedErrorOutOf255));
+    const float samplesForArea = noiseOfOneSampleAround * areas[area].samplesPerNoise;
+    const float samplesForPixelAlone =
+        square(noiseOfOneSampleAround / (kSinglePixelTolerance * plan.allowedNoiseOutOf255));
     const float samples = clamp(max(samplesForArea, samplesForPixelAlone), 0.0f, float(plan.maxSamplesPerPixel));
     const uint batches = uint(samples / float(kSamplesPerBatch) + 0.5f);
     const uint batchesDone = uint(counts[index]) / kSamplesPerBatch;

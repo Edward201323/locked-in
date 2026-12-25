@@ -53,7 +53,7 @@ std::optional<PictureMemory> allocate(int width, int height) {
     memory.unfiltered = splitLight();
     memory.filteredOnce = splitLight();
     memory.filteredTwice = splitLight();
-    memory.shapeThenSpread = texture(MTLPixelFormatRGBA32Float);
+    memory.shapeThenNoiseOfOneSample = texture(MTLPixelFormatRGBA32Float);
     memory.light = texture(MTLPixelFormatRGBA32Float);
     memory.lightBefore = texture(MTLPixelFormatRGBA16Float);
     if (!allAllocated) return std::nullopt;

@@ -71,9 +71,9 @@ inline Path startCameraPath(uint2 pixel, uint sample, constant Shot& shot, const
 
 inline void addPath(thread const Path& path, thread TracedSamples& traced) {
     const float luminanceOfAll = luminance(path.light);
-    const float luminanceOfMatte = luminance(path.lightViaFirstMatte);
+    const float luminanceOfMatte = luminance(path.lightViaFirstSurfaceMatte);
     const float4 light = float4(path.light, luminanceOfAll * luminanceOfAll);
-    const float4 matteLight = float4(path.lightViaFirstMatte, luminanceOfMatte * luminanceOfMatte);
+    const float4 matteLight = float4(path.lightViaFirstSurfaceMatte, luminanceOfMatte * luminanceOfMatte);
     const float4 matteColor = float4(path.firstSurface.matte, square(luminanceOfAll - luminanceOfMatte));
     const float4 normal = float4(path.firstSurface.normal, 1.0f / path.firstSurface.distance);
     const bool isFinite = isfinite(luminanceOfAll);
@@ -81,7 +81,7 @@ inline void addPath(thread const Path& path, thread TracedSamples& traced) {
     traced.sums.lightAndSquaredLuminance += select(float4(0.0f), light, isFinite);
     traced.sums.matteLightAndSquaredLuminance += select(float4(0.0f), matteLight, isFinite);
     traced.sums.matteColorAndSquaredRestLuminance += select(float4(0.0f), matteColor, isFinite);
-    traced.sums.normalAndNearness += select(float4(0.0f), normal, isFinite);
+    traced.sums.normalAndInverseDistance += select(float4(0.0f), normal, isFinite);
     traced.notFinite += isFinite ? 0u : 1u;
 }
 
@@ -107,7 +107,7 @@ inline void addSums(thread PixelSums& sum, PixelSums more) {
     sum.lightAndSquaredLuminance += more.lightAndSquaredLuminance;
     sum.matteLightAndSquaredLuminance += more.matteLightAndSquaredLuminance;
     sum.matteColorAndSquaredRestLuminance += more.matteColorAndSquaredRestLuminance;
-    sum.normalAndNearness += more.normalAndNearness;
+    sum.normalAndInverseDistance += more.normalAndInverseDistance;
 }
 
 inline uint2 pixelInTile(uint tile, uint2 inTile, constant Shot& shot) {
@@ -197,10 +197,10 @@ kernel void measureTileNoise(uint2 inTile [[thread_position_in_threadgroup]],
                              device const PixelSums* pixels [[buffer(kPixelsBuffer)]],
                              device const float* counts [[buffer(kCountsBuffer)]],
                              device float* tileNoise [[buffer(kTileNoiseBuffer)]],
-                             threadgroup float2* errorAndPixelsOfSimdGroup [[threadgroup(0)]]) {
+                             threadgroup float2* squaredNoiseAndPixelsOfSimdGroup [[threadgroup(0)]]) {
     const uint tile = tiles[group.x];
     const uint2 pixel = pixelInTile(tile, inTile, shot);
-    float squaredError = 0.0f;
+    float squaredNoise = 0.0f;
     float pixelCount = 0.0f;
     if (pixel.x < shot.width && pixel.y < shot.height) {
         const uint index = pixel.y * shot.width + pixel.x;
@@ -209,14 +209,14 @@ kernel void measureTileNoise(uint2 inTile [[thread_position_in_threadgroup]],
         const float mean = luminance(average.xyz);
         const float variance =
             count < 2.0f ? kPracticallyInfinite : max(average.w - mean * mean, 0.0f) / (count - 1.0f);
-        squaredError = variance * square(filmSlopeOutOf255(mean));
+        squaredNoise = variance * square(filmSlopeOutOf255(mean));
         pixelCount = 1.0f;
     }
-    errorAndPixelsOfSimdGroup[simdGroup] = float2(simd_sum(squaredError), simd_sum(pixelCount));
+    squaredNoiseAndPixelsOfSimdGroup[simdGroup] = float2(simd_sum(squaredNoise), simd_sum(pixelCount));
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (inTile.x != 0 || inTile.y != 0) return;
     float2 sum = float2(0.0f);
-    for (uint i = 0; i < simdGroups; ++i) sum += errorAndPixelsOfSimdGroup[i];
+    for (uint i = 0; i < simdGroups; ++i) sum += squaredNoiseAndPixelsOfSimdGroup[i];
     tileNoise[tile] = min(sqrt(sum.x / max(sum.y, 1.0f)), 255.0f);
 }
 

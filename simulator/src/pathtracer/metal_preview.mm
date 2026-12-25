@@ -29,13 +29,13 @@ struct Programs {
 
 struct ReusableTextures {
     SplitLight light;
-    id<MTLTexture> spots, guide, historyFrames;
+    id<MTLTexture> surfaces, guide, historyFrames;
     simd::uint2 size{0, 0}, tracedFinePixel{0, 0};
 };
 
 struct PreviewMemory {
     int maxTracedWidth = 0, maxTracedHeight = 0;
-    id<MTLTexture> fineSpots, matteColor;
+    id<MTLTexture> fineSurfaces, matteColor;
     SplitLight exposedThenSmoothed, smoothed;
     id<MTLTexture> guide, roughGuideThenLight;
     ReusableTextures reusableOfLastPicture, reusableOfNextPicture;
@@ -127,7 +127,7 @@ std::shared_ptr<PreviewMemory> allocate(int maxTracedWidth, int maxTracedHeight)
     const auto splitLight = [&] {
         return SplitLight{texture(MTLPixelFormatRGBA16Float), texture(MTLPixelFormatRGBA16Float)};
     };
-    memory->fineSpots = texture(MTLPixelFormatRG32Uint, 2);
+    memory->fineSurfaces = texture(MTLPixelFormatRG32Uint, 2);
     memory->matteColor = texture(MTLPixelFormatRGBA16Float, 2);
     memory->guide = texture(MTLPixelFormatRGBA16Float);
     memory->roughGuideThenLight = texture(MTLPixelFormatRGBA16Float);
@@ -136,7 +136,7 @@ std::shared_ptr<PreviewMemory> allocate(int maxTracedWidth, int maxTracedHeight)
     for (ReusableTextures* reusable : {&memory->reusableOfLastPicture, &memory->reusableOfNextPicture}) {
         reusable->light = splitLight();
         reusable->guide = texture(MTLPixelFormatRGBA16Float);
-        reusable->spots = texture(MTLPixelFormatRG32Uint);
+        reusable->surfaces = texture(MTLPixelFormatRG32Uint);
         reusable->historyFrames = texture(MTLPixelFormatRG16Float);
     }
     const size_t nearCells = cellsToCover(maxTracedWidth, maxTracedHeight, kMinNearCellPixels);
@@ -262,8 +262,8 @@ Chip::Work PreviewPasses::findingSurfaces() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder, preview_);
         bindScene(encoder);
-        [encoder setTexture:now_.spots atIndex:kSpotsTexture];
-        [encoder setTexture:memory_->fineSpots atIndex:kFineSpotsTexture];
+        [encoder setTexture:now_.surfaces atIndex:kSurfacesTexture];
+        [encoder setTexture:memory_->fineSurfaces atIndex:kFineSurfacesTexture];
         [encoder setTexture:memory_->matteColor atIndex:kMatteColorTexture];
         dispatch(encoder, programs_.surfaces, 2 * tracedWidth_, 2 * tracedHeight_);
     };
@@ -275,7 +275,7 @@ Chip::Work PreviewPasses::exposing(uint firstRow, uint rows) const {
         preview.firstRow = firstRow;
         bind(encoder, preview);
         bindScene(encoder);
-        [encoder setTexture:memory_->exposedThenSmoothed.matteAndNoise atIndex:kMatteOutTexture];
+        [encoder setTexture:memory_->exposedThenSmoothed.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:memory_->exposedThenSmoothed.restAndNoise atIndex:kRestOutTexture];
         dispatch(encoder, programs_.expose, tracedWidth_, rows);
     };
@@ -284,8 +284,8 @@ Chip::Work PreviewPasses::exposing(uint firstRow, uint rows) const {
 Chip::Work PreviewPasses::reusingLight() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder, preview_);
-        [encoder setTexture:now_.spots atIndex:kSpotsTexture];
-        [encoder setTexture:memory_->exposedThenSmoothed.matteAndNoise atIndex:kMatteTexture];
+        [encoder setTexture:now_.surfaces atIndex:kSurfacesTexture];
+        [encoder setTexture:memory_->exposedThenSmoothed.matteAndNoise atIndex:kMatteLightTexture];
         [encoder setTexture:memory_->exposedThenSmoothed.restAndNoise atIndex:kRestTexture];
         const int nearSpacing = 1;
         [encoder setBytes:&nearSpacing length:sizeof nearSpacing atIndex:kSpacingBuffer];
@@ -303,12 +303,12 @@ Chip::Work PreviewPasses::reusingLight() const {
         [encoder setBuffer:placementsBefore_ offset:0 atIndex:kPlacementsBeforeBuffer];
         [encoder setTexture:memory_->guide atIndex:kGuideTexture];
         [encoder setTexture:now_.guide atIndex:kGuideOutTexture];
-        [encoder setTexture:now_.light.matteAndNoise atIndex:kMatteOutTexture];
+        [encoder setTexture:now_.light.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:now_.light.restAndNoise atIndex:kRestOutTexture];
         [encoder setTexture:now_.historyFrames atIndex:kHistoryFramesOutTexture];
-        [encoder setTexture:before_.light.matteAndNoise atIndex:kMatteBeforeTexture];
+        [encoder setTexture:before_.light.matteAndNoise atIndex:kMatteLightBeforeTexture];
         [encoder setTexture:before_.light.restAndNoise atIndex:kRestBeforeTexture];
-        [encoder setTexture:before_.spots atIndex:kSpotsBeforeTexture];
+        [encoder setTexture:before_.surfaces atIndex:kSurfacesBeforeTexture];
         [encoder setTexture:before_.guide atIndex:kGuideBeforeTexture];
         [encoder setTexture:before_.historyFrames atIndex:kHistoryFramesBeforeTexture];
         dispatch(encoder, programs_.reuseLight, tracedWidth_, tracedHeight_);
@@ -319,11 +319,11 @@ Chip::Work PreviewPasses::smoothing(int spacing, const SplitLight& from, const S
     return [=](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder, preview_);
         [encoder setBytes:&spacing length:sizeof spacing atIndex:kSpacingBuffer];
-        [encoder setTexture:now_.spots atIndex:kSpotsTexture];
-        [encoder setTexture:from.matteAndNoise atIndex:kMatteTexture];
+        [encoder setTexture:now_.surfaces atIndex:kSurfacesTexture];
+        [encoder setTexture:from.matteAndNoise atIndex:kMatteLightTexture];
         [encoder setTexture:from.restAndNoise atIndex:kRestTexture];
         [encoder setTexture:now_.guide atIndex:kGuideTexture];
-        [encoder setTexture:to.matteAndNoise atIndex:kMatteOutTexture];
+        [encoder setTexture:to.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:to.restAndNoise atIndex:kRestOutTexture];
         dispatch(encoder, programs_.smooth, tracedWidth_, tracedHeight_);
     };
@@ -336,11 +336,11 @@ Chip::Work PreviewPasses::developing(const SplitLight& smoothedLight) const {
         const BloomGrid nearGrid = bloomGridOver(tracedWidth_, tracedHeight_, nearCellPixels);
         const BloomGrid farGrid = bloomGridOver(tracedWidth_, tracedHeight_, nearCellPixels * kNearCellsPerFarCell);
         bind(encoder, preview_);
-        [encoder setTexture:now_.spots atIndex:kSpotsTexture];
-        [encoder setTexture:smoothedLight.matteAndNoise atIndex:kMatteTexture];
+        [encoder setTexture:now_.surfaces atIndex:kSurfacesTexture];
+        [encoder setTexture:smoothedLight.matteAndNoise atIndex:kMatteLightTexture];
         [encoder setTexture:smoothedLight.restAndNoise atIndex:kRestTexture];
         [encoder setTexture:memory_->matteColor atIndex:kMatteColorTexture];
-        [encoder setTexture:memory_->fineSpots atIndex:kFineSpotsTexture];
+        [encoder setTexture:memory_->fineSurfaces atIndex:kFineSurfacesTexture];
         [encoder setTexture:memory_->roughGuideThenLight atIndex:kLightTexture];
         [encoder setBytes:&nearGrid length:sizeof nearGrid atIndex:kNearGridBuffer];
         [encoder setBuffer:memory_->nearBloom offset:0 atIndex:kNearBloomBuffer];

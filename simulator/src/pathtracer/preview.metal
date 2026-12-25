@@ -17,23 +17,23 @@ constant uint kOwnerAndFlagBits = 255u;
 constant int2 kNeighbours[8] = {int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0),
                                 int2(1, 0),   int2(-1, 1), int2(0, 1),  int2(1, 1)};
 
-struct Spot {
+struct SeenSurface {
     float3 normal;
-    float nearness;
+    float inverseDepth;
     uint ownerAndFlag;
 };
 
-inline bool isEmpty(Spot spot) { return spot.nearness <= 0.0f; }
-inline uint ownerOf(Spot spot) { return spot.ownerAndFlag & kOwnerMask; }
+inline bool isEmpty(SeenSurface surface) { return surface.inverseDepth <= 0.0f; }
+inline uint ownerOf(SeenSurface surface) { return surface.ownerAndFlag & kOwnerMask; }
 
-inline uint2 packed(Spot spot) {
-    const float3 n = spot.normal / max(abs(spot.normal.x) + abs(spot.normal.y) + abs(spot.normal.z), 1e-9f);
+inline uint2 packed(SeenSurface surface) {
+    const float3 n = surface.normal / max(abs(surface.normal.x) + abs(surface.normal.y) + abs(surface.normal.z), 1e-9f);
     const float2 folded = (1.0f - abs(n.yx)) * select(float2(-1.0f), float2(1.0f), n.xy >= 0.0f);
     const uint octahedralNormal = pack_float_to_snorm2x16(n.z < 0.0f ? folded : n.xy);
-    return uint2(octahedralNormal, (as_type<uint>(spot.nearness) & ~kOwnerAndFlagBits) | spot.ownerAndFlag);
+    return uint2(octahedralNormal, (as_type<uint>(surface.inverseDepth) & ~kOwnerAndFlagBits) | surface.ownerAndFlag);
 }
 
-inline Spot unpacked(uint2 bits) {
+inline SeenSurface unpacked(uint2 bits) {
     const float2 p = unpack_snorm2x16_to_float(bits.x);
     float3 n = float3(p, 1.0f - abs(p.x) - abs(p.y));
     const float folded = max(-n.z, 0.0f);
@@ -48,18 +48,18 @@ inline float3 directionThroughPixel(constant Preview& preview, constant View& vi
     return directionThroughFinePixel(preview, view, pixel * 2u + preview.tracedFinePixel);
 }
 
-inline SurfacePlane planeOf(constant Preview& preview, constant View& view, Spot spot, float3 direction) {
-    return {spot.normal, direction / spot.nearness,
-            2.0f * length(view.up) / float(preview.height) / spot.nearness};
+inline SurfacePlane planeOf(constant Preview& preview, constant View& view, SeenSurface surface, float3 direction) {
+    return {surface.normal, direction / surface.inverseDepth,
+            2.0f * length(view.up) / float(preview.height) / surface.inverseDepth};
 }
 
-inline float likeness(thread const SurfacePlane& own, Spot other, float3 otherDirection) {
+inline float likeness(thread const SurfacePlane& own, SeenSurface other, float3 otherDirection) {
     const float cosine = max(dot(own.normal, other.normal), 0.0f);
     const float cosine2 = cosine * cosine;
     const float cosine4 = cosine2 * cosine2;
     const float cosine8 = cosine4 * cosine4;
     const float cosine16 = cosine8 * cosine8;
-    return cosine16 * cosine16 * likenessByPlane(own, other.normal, otherDirection / other.nearness);
+    return cosine16 * cosine16 * likenessByPlane(own, other.normal, otherDirection / other.inverseDepth);
 }
 
 inline float distanceWeight(int2 toNeighbour) { return toNeighbour.x != 0 && toNeighbour.y != 0 ? 0.25f : 0.5f; }
@@ -83,19 +83,19 @@ struct ReusableLight {
 struct ReprojectedPlace {
     bool exists;
     float2 inPicture;
-    float nearness;
+    float inverseDepth;
     float directionChange;
 };
 
-inline ReprojectedPlace reprojectedIntoPictureBefore(Spot spot, float3 direction, constant View& view,
+inline ReprojectedPlace reprojectedIntoPictureBefore(SeenSurface surface, float3 direction, constant View& view,
                                                      device const Placement* placements, constant View& viewBefore,
                                                      device const Placement* placementsBefore) {
     ReprojectedPlace before = {false, float2(-1.0f), 0.0f, 1.0f};
-    const uint owner = ownerOf(spot);
-    if (isEmpty(spot) || owner == kOwnerOfAllFurtherThings) return before;
+    const uint owner = ownerOf(surface);
+    if (isEmpty(surface) || owner == kOwnerOfAllFurtherThings) return before;
     const bool isOnThing = owner >= kFirstThingOwner;
     const uint thing = isOnThing ? owner - kFirstThingOwner : 0u;
-    const float3 point = view.eye + direction / spot.nearness;
+    const float3 point = view.eye + direction / surface.inverseDepth;
     const float3 pointBefore =
         isOnThing ? transformPoint(placementsBefore[thing].toWorld, transformPoint(placements[thing].toLocal, point))
                   : point;
@@ -105,7 +105,7 @@ inline ReprojectedPlace reprojectedIntoPictureBefore(Spot spot, float3 direction
     before.inPicture.x =
         0.5f + 0.5f * dot(fromEye, viewBefore.right) / (depth * dot(viewBefore.right, viewBefore.right));
     before.inPicture.y = 0.5f - 0.5f * dot(fromEye, viewBefore.up) / (depth * dot(viewBefore.up, viewBefore.up));
-    before.nearness = 1.0f / depth;
+    before.inverseDepth = 1.0f / depth;
     const float3 seenBefore = normalize(fromEye);
     const float3 seenBeforeOnThingNow =
         isOnThing ? transformDirection(placements[thing].toWorld,
@@ -157,39 +157,39 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
                             raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
                             device const Placement* placements [[buffer(kPlacementsBuffer)]],
                             device const MeshOnChip* meshes [[buffer(kMeshesBuffer)]],
-                            texture2d<uint, access::write> fineSpots [[texture(kFineSpotsTexture)]],
+                            texture2d<uint, access::write> fineSurfaces [[texture(kFineSurfacesTexture)]],
                             texture2d<float, access::write> matteColorOut [[texture(kMatteColorTexture)]],
-                            texture2d<uint, access::write> spots [[texture(kSpotsTexture)]]) {
+                            texture2d<uint, access::write> surfaces [[texture(kSurfacesTexture)]]) {
     const HardwareTracer tracer{things, placements, meshes};
     Ray ray;
     ray.origin = view.eye;
     ray.direction = normalize(directionThroughFinePixel(preview, view, at));
-    Spot spot{float3(0.0f), 0.0f, kNoOwner};
+    SeenSurface surface{float3(0.0f), 0.0f, kNoOwner};
     float3 matteColor = float3(1.0f);
     float distance = kNoHitDistanceMetres;
     Found found;
     device const Placement* placement = nullptr;
     if (tracer.nearestPoint(ray, found, placement)) {
         distance = found.distance;
-        spot.normal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
+        surface.normal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
         matteColor = surfaceOf(found, *placement, room, -ray.direction, true).matte;
         const bool isBareMetal = all(matteColor < 0.002f);
-        spot.ownerAndFlag = min(kFirstThingOwner + uint(found.thing), kOwnerOfAllFurtherThings);
-        if (isBareMetal) spot.ownerAndFlag |= kBareMetalFlag;
+        surface.ownerAndFlag = min(kFirstThingOwner + uint(found.thing), kOwnerOfAllFurtherThings);
+        if (isBareMetal) surface.ownerAndFlag |= kBareMetalFlag;
     } else if (room.hasPaper) {
         distance = distanceToPaper(room, ray);
         if (distance < kNoHitDistanceMetres) {
             const Surface paper = paperSurfaceAt(room, ray.origin + ray.direction * distance);
-            spot.normal = paper.normal;
-            spot.ownerAndFlag = kPaperOwner;
+            surface.normal = paper.normal;
+            surface.ownerAndFlag = kPaperOwner;
             matteColor = paper.matte;
         }
     }
-    if (distance < kNoHitDistanceMetres) spot.nearness = 1.0f / (distance * dot(ray.direction, view.forward));
-    const uint4 packedSpot = uint4(packed(spot), 0u, 0u);
-    fineSpots.write(packedSpot, at);
+    if (distance < kNoHitDistanceMetres) surface.inverseDepth = 1.0f / (distance * dot(ray.direction, view.forward));
+    const uint4 packedSurface = uint4(packed(surface), 0u, 0u);
+    fineSurfaces.write(packedSurface, at);
     matteColorOut.write(float4(max(matteColor, kMinMatteColor), 0.0f), at);
-    if (all(at % 2u == preview.tracedFinePixel)) spots.write(packedSpot, at / 2u);
+    if (all(at % 2u == preview.tracedFinePixel)) surfaces.write(packedSurface, at / 2u);
 }
 
 kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
@@ -200,7 +200,7 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
                           raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
                           device const Placement* placements [[buffer(kPlacementsBuffer)]],
                           device const MeshOnChip* meshes [[buffer(kMeshesBuffer)]],
-                          texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
+                          texture2d<float, access::write> matteLightOut [[texture(kMatteLightOutTexture)]],
                           texture2d<float, access::write> restOut [[texture(kRestOutTexture)]]) {
     const uint2 at = uint2(inRows.x, inRows.y + preview.firstRow);
     const HardwareTracer tracer{things, placements, meshes};
@@ -210,7 +210,7 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
     float3 lightSum = float3(0.0f);
     float3 matteLightSum = float3(0.0f);
     float3 firstMatteColor = float3(0.0f);
-    float squaredMatteSum = 0.0f;
+    float squaredMatteLightSum = 0.0f;
     float squaredRestSum = 0.0f;
     Path path;
     bool pathEnded = true;
@@ -226,22 +226,23 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
         if (!pathEnded) continue;
         ++finished;
         const float luminanceOfAll = luminance(path.light);
-        const float luminanceOfMatte = luminance(path.lightViaFirstMatte);
+        const float luminanceOfMatte = luminance(path.lightViaFirstSurfaceMatte);
         const bool isFinite = isfinite(luminanceOfAll);
         lightSum += select(float3(0.0f), path.light, isFinite);
-        matteLightSum += select(float3(0.0f), path.lightViaFirstMatte, isFinite);
+        matteLightSum += select(float3(0.0f), path.lightViaFirstSurfaceMatte, isFinite);
         firstMatteColor = path.firstSurface.matte;
-        squaredMatteSum += select(0.0f, luminanceOfMatte * luminanceOfMatte, isFinite);
+        squaredMatteLightSum += select(0.0f, luminanceOfMatte * luminanceOfMatte, isFinite);
         squaredRestSum += select(0.0f, square(luminanceOfAll - luminanceOfMatte), isFinite);
     }
     const float count = float(preview.samples);
     const float countMinusOne = max(count - 1.0f, 1.0f);
     const float3 matteColor = max(firstMatteColor, kMinMatteColor);
-    const float3 matte = matteLightSum / count;
-    const float3 rest = max(lightSum / count - matte, 0.0f);
-    const float matteNoise = sqrt(max(squaredMatteSum / count - square(luminance(matte)), 0.0f) / countMinusOne);
+    const float3 matteLight = matteLightSum / count;
+    const float3 rest = max(lightSum / count - matteLight, 0.0f);
+    const float matteLightNoise =
+        sqrt(max(squaredMatteLightSum / count - square(luminance(matteLight)), 0.0f) / countMinusOne);
     const float restNoise = sqrt(max(squaredRestSum / count - square(luminance(rest)), 0.0f) / countMinusOne);
-    matteOut.write(toNearestHalf4(float4(matte / matteColor, matteNoise / luminance(matteColor))), at);
+    matteLightOut.write(toNearestHalf4(float4(matteLight / matteColor, matteLightNoise / luminance(matteColor))), at);
     restOut.write(toNearestHalf4(float4(rest, restNoise)), at);
 }
 
@@ -249,27 +250,27 @@ kernel void previewGuide(uint2 at [[thread_position_in_grid]],
                          constant Preview& preview [[buffer(kPreviewBuffer)]],
                          constant int& spacing [[buffer(kSpacingBuffer)]],
                          constant View& view [[buffer(kViewBuffer)]],
-                         texture2d<float, access::read> matte [[texture(kMatteTexture)]],
+                         texture2d<float, access::read> matteLight [[texture(kMatteLightTexture)]],
                          texture2d<float, access::read> rest [[texture(kRestTexture)]],
-                         texture2d<uint, access::read> spots [[texture(kSpotsTexture)]],
+                         texture2d<uint, access::read> surfaces [[texture(kSurfacesTexture)]],
                          texture2d<float, access::read> guideIn [[texture(kGuideTexture)]],
                          texture2d<float, access::write> guideOut [[texture(kGuideOutTexture)]]) {
     const auto brightnessAndSquaredNoiseAt = [&](uint2 pixel) {
         if (spacing > 1) return withSquaredNoises(guideIn.read(pixel));
-        const float4 matteHere = matte.read(pixel);
+        const float4 matteLightHere = matteLight.read(pixel);
         const float4 restHere = rest.read(pixel);
         return withSquaredNoises(
-            float4(luminance(matteHere.xyz), matteHere.w, luminance(restHere.xyz), restHere.w));
+            float4(luminance(matteLightHere.xyz), matteLightHere.w, luminance(restHere.xyz), restHere.w));
     };
     float4 sum = brightnessAndSquaredNoiseAt(at);
-    const Spot own = unpacked(spots.read(at).xy);
+    const SeenSurface own = unpacked(surfaces.read(at).xy);
     if (!isEmpty(own)) {
         const SurfacePlane plane = planeOf(preview, view, own, directionThroughPixel(preview, view, at));
         float weightSum = 1.0f;
         for (int i = 0; i < 8; ++i) {
             const int2 neighbour = int2(at) + kNeighbours[i] * spacing;
             if (any(neighbour < 0) || any(neighbour >= int2(preview.width, preview.height))) continue;
-            const Spot other = unpacked(spots.read(uint2(neighbour)).xy);
+            const SeenSurface other = unpacked(surfaces.read(uint2(neighbour)).xy);
             if (isEmpty(other) || other.ownerAndFlag != own.ownerAndFlag) continue;
             const float weight = distanceWeight(kNeighbours[i]) *
                                  likeness(plane, other, directionThroughPixel(preview, view, uint2(neighbour)));
@@ -287,22 +288,22 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
                               device const Placement* placements [[buffer(kPlacementsBuffer)]],
                               constant View& viewBefore [[buffer(kViewBeforeBuffer)]],
                               device const Placement* placementsBefore [[buffer(kPlacementsBeforeBuffer)]],
-                              texture2d<float, access::read> matteIn [[texture(kMatteTexture)]],
+                              texture2d<float, access::read> matteLightIn [[texture(kMatteLightTexture)]],
                               texture2d<float, access::read> restIn [[texture(kRestTexture)]],
-                              texture2d<uint, access::read> spots [[texture(kSpotsTexture)]],
+                              texture2d<uint, access::read> surfaces [[texture(kSurfacesTexture)]],
                               texture2d<float, access::read> guideIn [[texture(kGuideTexture)]],
                               texture2d<float, access::write> guideOut [[texture(kGuideOutTexture)]],
-                              texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
+                              texture2d<float, access::write> matteLightOut [[texture(kMatteLightOutTexture)]],
                               texture2d<float, access::write> restOut [[texture(kRestOutTexture)]],
                               texture2d<float, access::write> historyFramesOut [[texture(kHistoryFramesOutTexture)]],
-                              texture2d<float, access::read> matteBefore [[texture(kMatteBeforeTexture)]],
+                              texture2d<float, access::read> matteLightBefore [[texture(kMatteLightBeforeTexture)]],
                               texture2d<float, access::read> restBefore [[texture(kRestBeforeTexture)]],
-                              texture2d<uint, access::read> spotsBefore [[texture(kSpotsBeforeTexture)]],
+                              texture2d<uint, access::read> surfacesBefore [[texture(kSurfacesBeforeTexture)]],
                               texture2d<float, access::read> guideBefore [[texture(kGuideBeforeTexture)]],
                               texture2d<float, access::read> historyFramesBefore
                               [[texture(kHistoryFramesBeforeTexture)]]) {
-    ReusableLight light = {matteIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
-    const Spot own = unpacked(spots.read(at).xy);
+    ReusableLight light = {matteLightIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
+    const SeenSurface own = unpacked(surfaces.read(at).xy);
     ReprojectedPlace place = {false, float2(-1.0f), 0.0f, 1.0f};
     if (preview.hasPictureBefore) {
         place = reprojectedIntoPictureBefore(own, directionThroughPixel(preview, view, at), view, placements,
@@ -314,7 +315,7 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
         const float2 pixelBefore = place.inPicture * float2(sizeBefore) - tracedPointInPixel;
         const float2 lowCorner = floor(pixelBefore);
         const float2 fraction = pixelBefore - lowCorner;
-        float4 matteSum = float4(0.0f);
+        float4 matteLightSum = float4(0.0f);
         float4 restSum = float4(0.0f);
         float4 guideSum = float4(0.0f);
         float2 historyFramesSum = float2(0.0f);
@@ -324,25 +325,25 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
             const int2 neighbour = int2(lowCorner) + corner;
             if (any(neighbour < 0) || any(neighbour >= sizeBefore)) continue;
             const uint2 pixel = uint2(neighbour);
-            const Spot other = unpacked(spotsBefore.read(pixel).xy);
-            const bool isSameDepth = abs(other.nearness - place.nearness) <= 0.03f * place.nearness;
+            const SeenSurface other = unpacked(surfacesBefore.read(pixel).xy);
+            const bool isSameDepth = abs(other.inverseDepth - place.inverseDepth) <= 0.03f * place.inverseDepth;
             if (other.ownerAndFlag != own.ownerAndFlag || !isSameDepth) continue;
             const float weight = bilinearWeight(corner, fraction);
-            matteSum += matteBefore.read(pixel) * weight;
+            matteLightSum += matteLightBefore.read(pixel) * weight;
             restSum += restBefore.read(pixel) * weight;
             guideSum += withSquaredNoises(guideBefore.read(pixel)) * weight;
             historyFramesSum += historyFramesBefore.read(pixel).xy * weight;
             weightSum += weight;
         }
         if (weightSum > 0.01f) {
-            const ReusableLight before = {matteSum / weightSum, restSum / weightSum, guideSum / weightSum,
+            const ReusableLight before = {matteLightSum / weightSum, restSum / weightSum, guideSum / weightSum,
                                           historyFramesSum / weightSum};
             const float2 validHistoryFrames = historyFramesStillValid(light.guide, before.guide, before.historyFrames,
                                                             place.directionChange, preview.maxHistoryFrames);
             light = blended(light, before, validHistoryFrames);
         }
     }
-    matteOut.write(toNearestHalf4(light.matte), at);
+    matteLightOut.write(toNearestHalf4(light.matte), at);
     restOut.write(toNearestHalf4(light.rest), at);
     guideOut.write(toNearestHalf4(withNoises(light.guide)), at);
     historyFramesOut.write(float4(light.historyFrames + 1.0f, 0.0f, 0.0f), at);
@@ -374,15 +375,15 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
                           constant Preview& preview [[buffer(kPreviewBuffer)]],
                           constant int& spacing [[buffer(kSpacingBuffer)]],
                           constant View& view [[buffer(kViewBuffer)]],
-                          texture2d<float, access::read> matteIn [[texture(kMatteTexture)]],
+                          texture2d<float, access::read> matteLightIn [[texture(kMatteLightTexture)]],
                           texture2d<float, access::read> restIn [[texture(kRestTexture)]],
-                          texture2d<uint, access::read> spots [[texture(kSpotsTexture)]],
+                          texture2d<uint, access::read> surfaces [[texture(kSurfacesTexture)]],
                           texture2d<float, access::read> guide [[texture(kGuideTexture)]],
-                          texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
+                          texture2d<float, access::write> matteLightOut [[texture(kMatteLightOutTexture)]],
                           texture2d<float, access::write> restOut [[texture(kRestOutTexture)]]) {
-    const Spot own = unpacked(spots.read(at).xy);
+    const SeenSurface own = unpacked(surfaces.read(at).xy);
     if (isEmpty(own)) {
-        matteOut.write(toNearestHalf4(float4(matteIn.read(at).xyz, 0.0f)), at);
+        matteLightOut.write(toNearestHalf4(float4(matteLightIn.read(at).xyz, 0.0f)), at);
         restOut.write(toNearestHalf4(float4(restIn.read(at).xyz, 0.0f)), at);
         return;
     }
@@ -390,7 +391,7 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
     const float4 ownGuide = withSquaredNoises(guide.read(at));
     const float2 brightness = brightnessOfMatteAndRest(ownGuide);
     const bool isLastStep = spacing == 1;
-    float3 matte = matteIn.read(at).xyz;
+    float3 matteLight = matteLightIn.read(at).xyz;
     float3 rest = restIn.read(at).xyz;
     float2 weightSum = float2(1.0f);
     NeighbourBrightness neighbours = {float2(kPracticallyInfinite), float2(kPracticallyInfinite), float2(0.0f),
@@ -400,10 +401,12 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
         if (!isLastStep) neighbour += randomShift(at, i, spacing);
         if (any(neighbour < 0) || any(neighbour >= int2(preview.width, preview.height))) continue;
         const uint2 pixel = uint2(neighbour);
-        const Spot other = unpacked(spots.read(pixel).xy);
+        const SeenSurface other = unpacked(surfaces.read(pixel).xy);
         if (isEmpty(other) || other.ownerAndFlag != own.ownerAndFlag) continue;
         if (isLastStep) {
-            addNeighbour(float2(luminance(matteIn.read(pixel).xyz), luminance(restIn.read(pixel).xyz)), neighbours);
+            const float2 otherLight =
+                float2(luminance(matteLightIn.read(pixel).xyz), luminance(restIn.read(pixel).xyz));
+            addNeighbour(otherLight, neighbours);
         }
         const float surfaceWeight =
             distanceWeight(kNeighbours[i]) * likeness(plane, other, directionThroughPixel(preview, view, pixel));
@@ -414,30 +417,30 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
             0.01f * brightness + 1e-6f;
         const float2 change = abs(brightnessOfMatteAndRest(otherGuide) - brightness);
         const float2 weight = surfaceWeight * exp(-change / allowed);
-        matte += matteIn.read(pixel).xyz * weight.x;
+        matteLight += matteLightIn.read(pixel).xyz * weight.x;
         rest += restIn.read(pixel).xyz * weight.y;
         weightSum += weight;
     }
-    matte /= weightSum.x;
+    matteLight /= weightSum.x;
     rest /= weightSum.y;
     if (neighbours.count >= 4) {
-        const float2 smoothed = float2(luminance(matte), luminance(rest));
+        const float2 smoothed = float2(luminance(matteLight), luminance(rest));
         const float2 factor = limitedBySecondExtremes(smoothed, neighbours) / max(smoothed, 1e-6f);
-        matte *= factor.x;
+        matteLight *= factor.x;
         rest *= factor.y;
     }
-    matteOut.write(toNearestHalf4(float4(matte, 0.0f)), at);
+    matteLightOut.write(toNearestHalf4(float4(matteLight, 0.0f)), at);
     restOut.write(toNearestHalf4(float4(rest, 0.0f)), at);
 }
 
 kernel void previewJoin(uint2 at [[thread_position_in_grid]],
                         constant Preview& preview [[buffer(kPreviewBuffer)]],
-                        texture2d<float, access::read> matte [[texture(kMatteTexture)]],
+                        texture2d<float, access::read> matteLight [[texture(kMatteLightTexture)]],
                         texture2d<float, access::read> rest [[texture(kRestTexture)]],
                         texture2d<float, access::read> matteColor [[texture(kMatteColorTexture)]],
                         texture2d<float, access::write> lightOut [[texture(kLightTexture)]]) {
     const float3 color = matteColor.read(at * 2u + preview.tracedFinePixel).xyz;
-    lightOut.write(toNearestHalf4(float4(matte.read(at).xyz * color + rest.read(at).xyz, 1.0f)), at);
+    lightOut.write(toNearestHalf4(float4(matteLight.read(at).xyz * color + rest.read(at).xyz, 1.0f)), at);
 }
 
 kernel void previewAverageNearCells(uint2 at [[thread_position_in_grid]],
@@ -463,20 +466,20 @@ kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
                            constant BloomGrid& farGrid [[buffer(kFarGridBuffer)]],
                            device const float4* farBloom [[buffer(kFarBloomBuffer)]],
                            device uchar4* print [[buffer(kPrintBuffer)]],
-                           texture2d<float, access::read> matte [[texture(kMatteTexture)]],
+                           texture2d<float, access::read> matteLight [[texture(kMatteLightTexture)]],
                            texture2d<float, access::read> rest [[texture(kRestTexture)]],
                            texture2d<float, access::read> matteColor [[texture(kMatteColorTexture)]],
-                           texture2d<uint, access::read> spots [[texture(kSpotsTexture)]],
-                           texture2d<uint, access::read> fineSpots [[texture(kFineSpotsTexture)]]) {
-    const Spot own = unpacked(fineSpots.read(at).xy);
+                           texture2d<uint, access::read> surfaces [[texture(kSurfacesTexture)]],
+                           texture2d<uint, access::read> fineSurfaces [[texture(kFineSurfacesTexture)]]) {
+    const SeenSurface own = unpacked(fineSurfaces.read(at).xy);
     const SurfacePlane plane = planeOf(preview, view, own, directionThroughFinePixel(preview, view, at));
     const int2 size = int2(int(preview.width), int(preview.height));
-    float3 matteSum = float3(0.0f);
+    float3 matteLightSum = float3(0.0f);
     float3 restSum = float3(0.0f);
     float weightSum = 0.0f;
     const auto surfaceWeight = [&](uint2 pixel) {
         if (isEmpty(own)) return 1.0f;
-        const Spot other = unpacked(spots.read(pixel).xy);
+        const SeenSurface other = unpacked(surfaces.read(pixel).xy);
         if (isEmpty(other)) return 1e-9f;
         if (other.ownerAndFlag != own.ownerAndFlag) return 1e-6f;
         return likeness(plane, other, directionThroughPixel(preview, view, pixel)) + 1e-4f;
@@ -484,7 +487,7 @@ kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
     const auto addNeighbourLight = [&](int2 neighbour, float positionWeight) {
         const uint2 pixel = uint2(clamp(neighbour, int2(0), size - 1));
         const float weight = positionWeight * surfaceWeight(pixel);
-        matteSum += matte.read(pixel).xyz * weight;
+        matteLightSum += matteLight.read(pixel).xyz * weight;
         restSum += rest.read(pixel).xyz * weight;
         weightSum += weight;
     };
@@ -504,7 +507,7 @@ kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
             }
         }
     }
-    const float3 light = matteSum / weightSum * matteColor.read(at).xyz + restSum / weightSum;
+    const float3 light = matteLightSum / weightSum * matteColor.read(at).xyz + restSum / weightSum;
     const float2 bloomPosition = 0.5f * (float2(at) + 0.5f);
     const float3 bloom = 0.5f * (interpolatedBloom(nearBloom, nearGrid, bloomPosition) +
                                 interpolatedBloom(farBloom, farGrid, bloomPosition));

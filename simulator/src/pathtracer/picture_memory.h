@@ -22,7 +22,7 @@ struct PictureMemory {
     id<MTLBuffer> areas, batchesWanted, batchesInRow, batchList, batchListLength, batchSums;
     id<MTLBuffer> nearBloom, farBloom, print;
     SplitLight unfiltered, filteredOnce, filteredTwice;
-    id<MTLTexture> shapeThenSpread, light, lightBefore;
+    id<MTLTexture> shapeThenNoiseOfOneSample, light, lightBefore;
 };
 
 class PictureMemoryCache {

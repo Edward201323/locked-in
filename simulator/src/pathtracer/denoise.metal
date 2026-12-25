@@ -3,7 +3,7 @@
 
 namespace pathtracer {
 
-constant float kMinNearness = 1e-19f;
+constant float kMinInverseDistance = 1e-19f;
 constant float kMinMatteColor = 0.004f;
 
 inline float2 square(float2 v) { return v * v; }
@@ -60,7 +60,7 @@ kernel void splitLight(uint2 at [[thread_position_in_grid]],
                        constant Shot& shot [[buffer(kShotBuffer)]],
                        device const PixelSums* pixels [[buffer(kPixelsBuffer)]],
                        device const float* counts [[buffer(kCountsBuffer)]],
-                       texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
+                       texture2d<float, access::write> matteLightOut [[texture(kMatteLightOutTexture)]],
                        texture2d<float, access::write> restOut [[texture(kRestOutTexture)]],
                        texture2d<float, access::write> shapeOut [[texture(kShapeTexture)]]) {
     const uint index = at.y * shot.width + at.x;
@@ -68,36 +68,37 @@ kernel void splitLight(uint2 at [[thread_position_in_grid]],
     const float count = max(counts[index], 1.0f);
     const float countMinusOne = max(count - 1.0f, 1.0f);
     const float3 matteColor = averageMatteColor(pixel, count);
-    const float3 matte = pixel.matteLightAndSquaredLuminance.xyz / count;
-    const float3 rest = max(pixel.lightAndSquaredLuminance.xyz / count - matte, 0.0f);
-    const float matteVariance =
-        max(pixel.matteLightAndSquaredLuminance.w / count - square(luminance(matte)), 0.0f) / countMinusOne;
+    const float3 matteLight = pixel.matteLightAndSquaredLuminance.xyz / count;
+    const float3 rest = max(pixel.lightAndSquaredLuminance.xyz / count - matteLight, 0.0f);
+    const float matteLightVariance =
+        max(pixel.matteLightAndSquaredLuminance.w / count - square(luminance(matteLight)), 0.0f) / countMinusOne;
     const float restVariance =
         max(pixel.matteColorAndSquaredRestLuminance.w / count - square(luminance(rest)), 0.0f) / countMinusOne;
-    matteOut.write(toNearestHalf4(float4(matte / matteColor, sqrt(matteVariance) / luminance(matteColor))), at);
+    const float matteLightNoise = sqrt(matteLightVariance) / luminance(matteColor);
+    matteLightOut.write(toNearestHalf4(float4(matteLight / matteColor, matteLightNoise)), at);
     restOut.write(toNearestHalf4(float4(rest, sqrt(restVariance))), at);
-    const float3 normalSum = pixel.normalAndNearness.xyz;
+    const float3 normalSum = pixel.normalAndInverseDistance.xyz;
     const float normalLength = length(normalSum);
     const float3 normal = normalLength > 0.0f ? normalSum / normalLength : float3(0.0f);
-    shapeOut.write(float4(normal, pixel.normalAndNearness.w / count), at);
+    shapeOut.write(float4(normal, pixel.normalAndInverseDistance.w / count), at);
 }
 
 kernel void smoothLightATrous(uint2 at [[thread_position_in_grid]],
                               constant FilterStep& filter [[buffer(kFilterStepBuffer)]],
                               constant View& view [[buffer(kViewBuffer)]],
-                              texture2d<float, access::read> matteIn [[texture(kMatteTexture)]],
+                              texture2d<float, access::read> matteLightIn [[texture(kMatteLightTexture)]],
                               texture2d<float, access::read> restIn [[texture(kRestTexture)]],
                               texture2d<float, access::read> shape [[texture(kShapeTexture)]],
-                              texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
+                              texture2d<float, access::write> matteLightOut [[texture(kMatteLightOutTexture)]],
                               texture2d<float, access::write> restOut [[texture(kRestOutTexture)]],
                               texture2d<float, access::read> matteGuide [[texture(kMatteGuideTexture)]],
                               texture2d<float, access::read> restGuide [[texture(kRestGuideTexture)]]) {
     const int2 size = int2(int(filter.width), int(filter.height));
-    const float4 matte = matteIn.read(at);
+    const float4 matteLight = matteLightIn.read(at);
     const float4 rest = restIn.read(at);
     const float4 ownShape = shape.read(at);
-    if (ownShape.w <= kMinNearness) {
-        matteOut.write(matte, at);
+    if (ownShape.w <= kMinInverseDistance) {
+        matteLightOut.write(matteLight, at);
         restOut.write(rest, at);
         return;
     }
@@ -113,9 +114,9 @@ kernel void smoothLightATrous(uint2 at [[thread_position_in_grid]],
         1.0f / (filter.allowedNoiseMultiples * noise + kAlwaysAllowedDifference * brightness + 1e-6f);
     const float kDistanceWeights[3] = {1.0f, 2.0f / 3.0f, 1.0f / 6.0f};
 
-    float3 matteSum = matte.xyz;
+    float3 matteLightSum = matteLight.xyz;
     float3 restSum = rest.xyz;
-    float2 squaredNoiseSum = square(float2(matte.w, rest.w));
+    float2 squaredNoiseSum = square(float2(matteLight.w, rest.w));
     float2 weightSum = float2(1.0f);
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
@@ -124,7 +125,7 @@ kernel void smoothLightATrous(uint2 at [[thread_position_in_grid]],
             if ((x == 0 && y == 0) || any(neighbour < 0) || any(neighbour >= size)) continue;
             const uint2 other = uint2(neighbour);
             const float4 otherShape = shape.read(other);
-            if (otherShape.w <= kMinNearness) continue;
+            if (otherShape.w <= kMinInverseDistance) continue;
             const float3 otherPoint = normalize(directionTo(neighbour)) / otherShape.w;
             const float likenessByNormal = pow(max(dot(ownShape.xyz, otherShape.xyz), 0.0f), 128.0f);
             const float likeness = kDistanceWeights[abs(x)] * kDistanceWeights[abs(y)] * likenessByNormal *
@@ -133,16 +134,16 @@ kernel void smoothLightATrous(uint2 at [[thread_position_in_grid]],
             const float2 otherBrightness =
                 float2(luminance(matteGuide.read(other).xyz), luminance(restGuide.read(other).xyz));
             const float2 weight = likeness * exp(-(abs(otherBrightness - brightness) * oneOverAllowed));
-            const float4 otherMatte = matteIn.read(other);
+            const float4 otherMatteLight = matteLightIn.read(other);
             const float4 otherRest = restIn.read(other);
-            matteSum += otherMatte.xyz * weight.x;
+            matteLightSum += otherMatteLight.xyz * weight.x;
             restSum += otherRest.xyz * weight.y;
-            squaredNoiseSum += square(float2(otherMatte.w, otherRest.w) * weight);
+            squaredNoiseSum += square(float2(otherMatteLight.w, otherRest.w) * weight);
             weightSum += weight;
         }
     }
     const float2 noiseSum = sqrt(squaredNoiseSum);
-    matteOut.write(toNearestHalf4(float4(matteSum, noiseSum.x) / weightSum.x), at);
+    matteLightOut.write(toNearestHalf4(float4(matteLightSum, noiseSum.x) / weightSum.x), at);
     restOut.write(toNearestHalf4(float4(restSum, noiseSum.y) / weightSum.y), at);
 }
 
@@ -150,12 +151,12 @@ kernel void joinLight(uint2 at [[thread_position_in_grid]],
                       constant Shot& shot [[buffer(kShotBuffer)]],
                       device const PixelSums* pixels [[buffer(kPixelsBuffer)]],
                       device const float* counts [[buffer(kCountsBuffer)]],
-                      texture2d<float, access::read> matte [[texture(kMatteTexture)]],
+                      texture2d<float, access::read> matteLight [[texture(kMatteLightTexture)]],
                       texture2d<float, access::read> rest [[texture(kRestTexture)]],
                       texture2d<float, access::write> lightOut [[texture(kLightTexture)]]) {
     const uint index = at.y * shot.width + at.x;
     const float3 matteColor = averageMatteColor(pixels[index], max(counts[index], 1.0f));
-    lightOut.write(float4(matte.read(at).xyz * matteColor + rest.read(at).xyz, 1.0f), at);
+    lightOut.write(float4(matteLight.read(at).xyz * matteColor + rest.read(at).xyz, 1.0f), at);
 }
 
 kernel void averageLight(uint2 at [[thread_position_in_grid]],

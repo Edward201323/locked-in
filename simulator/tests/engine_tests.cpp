@@ -712,7 +712,7 @@ void testAgainstReference(const Candidate& engine) {
                                  softboxAt({0.1, 0.7, 0.35}, 0.1, 0.05, {150, 100, 60}, 0, 0.3)};
         auto lit = [&](int which) {
             auto world = std::make_shared<World>(*smallStudio());
-            world->room.boxCount = 0;
+            world->room.softboxCount = 0;
             world->room.skyBrightnessAtHorizon = 0;
             for (int i = 0; i < 4; ++i) {
                 if (which < 0 || which == i) addSoftbox(*world, lamps[i]);
@@ -779,7 +779,7 @@ void testChip() {
             const Mat4 where = translation({-0.22 + 0.22 * i, -0.22, 0.1});
             world->place(world->add(ball(0.1f, 24).shape()), where, blackPlastic);
         }
-        world->room.boxes[0].radiance *= 1000.0f;
+        world->room.softboxes[0].radiance *= 1000.0f;
         world->finish();
         for (int samples : {1, 2, 4, 8, 16}) {
             long long wrong = 0, dark = 0;

@@ -48,25 +48,25 @@ enum BufferIndex {
 enum RayTestBufferIndex { kRaysBuffer = 0, kRayAnswersBuffer = 1 };
 
 enum TextureIndex {
-    kMatteTexture,
+    kMatteLightTexture,
     kRestTexture,
     kShapeTexture,
     kLightTexture,
     kLightBeforeTexture,
-    kSpreadTexture,
+    kNoiseOfOneSampleTexture,
     kGuideTexture,
     kMatteGuideTexture,
     kRestGuideTexture,
-    kMatteOutTexture,
+    kMatteLightOutTexture,
     kRestOutTexture,
     kGuideOutTexture,
     kHistoryFramesOutTexture,
-    kFineSpotsTexture,
-    kSpotsTexture,
+    kFineSurfacesTexture,
+    kSurfacesTexture,
     kMatteColorTexture,
-    kMatteBeforeTexture,
+    kMatteLightBeforeTexture,
     kRestBeforeTexture,
-    kSpotsBeforeTexture,
+    kSurfacesBeforeTexture,
     kGuideBeforeTexture,
     kHistoryFramesBeforeTexture,
 };
@@ -85,7 +85,7 @@ struct PixelSums {
     float4 lightAndSquaredLuminance;
     float4 matteLightAndSquaredLuminance;
     float4 matteColorAndSquaredRestLuminance;
-    float4 normalAndNearness;
+    float4 normalAndInverseDistance;
 };
 
 struct FilterStep {
@@ -98,14 +98,14 @@ struct FilterStep {
 struct SamplePlan {
     uint width, height;
     uint areasAcross, areasDown;
-    float allowedErrorOutOf255;
+    float allowedNoiseOutOf255;
     uint maxSamplesPerPixel;
 };
 
 struct Area {
-    float squaredErrorOverAllowed;
+    float squaredNoiseOverAllowed;
     float samples;
-    float samplesPerSpread;
+    float samplesPerNoise;
 };
 
 struct BloomGrid {

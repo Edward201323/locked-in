@@ -24,7 +24,7 @@ const std::chrono::milliseconds kPauseBetweenPieces(1);
 struct Programs {
     id<MTLComputePipelineState> exposeTiles, measureTileNoise;
     id<MTLComputePipelineState> exposeBatches, addBatchSums;
-    id<MTLComputePipelineState> estimateSquaredErrors, rememberLight, measureSampleSpread;
+    id<MTLComputePipelineState> estimateNoiseOfAreas, rememberLight, measureNoiseOfOneSample;
     id<MTLComputePipelineState> planSamplesOfAreas, countBatchesWanted, listBatchesWanted;
     id<MTLComputePipelineState> splitLight, smoothLightATrous, joinLight, averageLight;
     id<MTLComputePipelineState> averageNearCells, averageFarCells, developPrint;
@@ -39,9 +39,9 @@ const Programs& programs() {
         loaded.measureTileNoise = chip.program(@"measureTileNoise");
         loaded.exposeBatches = chip.program(@"exposeBatches");
         loaded.addBatchSums = chip.program(@"addBatchSums");
-        loaded.estimateSquaredErrors = chip.program(@"estimateSquaredErrors");
+        loaded.estimateNoiseOfAreas = chip.program(@"estimateNoiseOfAreas");
         loaded.rememberLight = chip.program(@"rememberLight");
-        loaded.measureSampleSpread = chip.program(@"measureSampleSpread");
+        loaded.measureNoiseOfOneSample = chip.program(@"measureNoiseOfOneSample");
         loaded.planSamplesOfAreas = chip.program(@"planSamplesOfAreas");
         loaded.countBatchesWanted = chip.program(@"countBatchesWanted");
         loaded.listBatchesWanted = chip.program(@"listBatchesWanted");
@@ -230,7 +230,7 @@ SamplePlan MetalExposure::Implementation::samplePlan() const {
     plan.height = view.height;
     plan.areasAcross = cellsToCover(view.width, kAreaPixels);
     plan.areasDown = cellsToCover(view.height, kAreaPixels);
-    plan.allowedErrorOutOf255 = settings.allowedNoiseOutOf255 * kSafetyMarginOfAllowedNoise;
+    plan.allowedNoiseOutOf255 = settings.allowedNoiseOutOf255 * kSafetyMarginOfAllowedNoise;
     plan.maxSamplesPerPixel = kMaxSamplesPlannedPerPixel;
     return plan;
 }
@@ -266,10 +266,10 @@ void MetalExposure::Implementation::bindPlan(id<MTLComputeCommandEncoder> encode
     [encoder setBuffer:memory->batchesWanted offset:0 atIndex:kBatchesWantedBuffer];
     [encoder setBuffer:memory->batchesInRow offset:0 atIndex:kBatchesInRowBuffer];
     [encoder setBuffer:memory->areas offset:0 atIndex:kAreasBuffer];
-    [encoder setTexture:memory->filteredTwice.matteAndNoise atIndex:kMatteTexture];
+    [encoder setTexture:memory->filteredTwice.matteAndNoise atIndex:kMatteLightTexture];
     [encoder setTexture:memory->filteredTwice.restAndNoise atIndex:kRestTexture];
     [encoder setTexture:memory->lightBefore atIndex:kLightBeforeTexture];
-    [encoder setTexture:memory->shapeThenSpread atIndex:kSpreadTexture];
+    [encoder setTexture:memory->shapeThenNoiseOfOneSample atIndex:kNoiseOfOneSampleTexture];
 }
 
 uint MetalExposure::Implementation::maxSamplesInPasses() const {
@@ -399,10 +399,10 @@ bool MetalExposure::Implementation::filterAndEstimateNoise(Planning planning) {
         const MTLSize areas = MTLSizeMake(plan.areasAcross, plan.areasDown, 1);
         const MTLSize areasPerGroup = MTLSizeMake(8, 4, 1);
         bindPlan(encoder);
-        dispatch(encoder, programs().estimateSquaredErrors, areas, areasPerGroup);
+        dispatch(encoder, programs().estimateNoiseOfAreas, areas, areasPerGroup);
         dispatchPerPixel(encoder, programs().rememberLight);
         if (planning == Planning::None) return;
-        dispatchPerPixel(encoder, programs().measureSampleSpread);
+        dispatchPerPixel(encoder, programs().measureNoiseOfOneSample);
         dispatch(encoder, programs().planSamplesOfAreas, areas, areasPerGroup);
         dispatchPerPixel(encoder, programs().countBatchesWanted);
     };
@@ -453,12 +453,12 @@ bool MetalExposure::Implementation::traceNextBatches() {
 void MetalExposure::Implementation::finishPlannedRound() {
     const bool plannedUnderOnePercent = samplesPlannedInRound * 100 < totalSamplesTraced;
     const auto* areas = static_cast<const Area*>(memory->areas.contents);
-    float worstSquaredError = 0;
+    float worstSquaredNoiseOverAllowed = 0;
     for (size_t i = 0; i < memory->areas.length / sizeof(Area); ++i) {
-        worstSquaredError = std::max(worstSquaredError, areas[i].squaredErrorOverAllowed);
+        worstSquaredNoiseOverAllowed = std::max(worstSquaredNoiseOverAllowed, areas[i].squaredNoiseOverAllowed);
     }
     worstNoiseOutOf255 = settings.allowedNoiseOutOf255;
-    if (!plannedUnderOnePercent) worstNoiseOutOf255 *= std::sqrt(worstSquaredError);
+    if (!plannedUnderOnePercent) worstNoiseOutOf255 *= std::sqrt(worstSquaredNoiseOverAllowed);
     ++plannedRounds;
     done = plannedUnderOnePercent || plannedRounds >= kMaxPlannedRounds;
 }
@@ -504,9 +504,9 @@ void MetalExposure::Implementation::addSmoothing(FilterRound round, std::vector<
 Chip::Work MetalExposure::Implementation::splittingLight() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         bindSampleSums(encoder, shotOf(0, 0));
-        [encoder setTexture:memory->unfiltered.matteAndNoise atIndex:kMatteOutTexture];
+        [encoder setTexture:memory->unfiltered.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:memory->unfiltered.restAndNoise atIndex:kRestOutTexture];
-        [encoder setTexture:memory->shapeThenSpread atIndex:kShapeTexture];
+        [encoder setTexture:memory->shapeThenNoiseOfOneSample atIndex:kShapeTexture];
         dispatchPerPixel(encoder, programs().splitLight);
     };
 }
@@ -524,10 +524,10 @@ Chip::Work MetalExposure::Implementation::smoothing(FilterRound round, int spaci
         step.shiftsNeighboursRandomly = !isFirst && spacing > 1;
         [encoder setBytes:&view length:sizeof view atIndex:kViewBuffer];
         [encoder setBytes:&step length:sizeof step atIndex:kFilterStepBuffer];
-        [encoder setTexture:from.matteAndNoise atIndex:kMatteTexture];
+        [encoder setTexture:from.matteAndNoise atIndex:kMatteLightTexture];
         [encoder setTexture:from.restAndNoise atIndex:kRestTexture];
-        [encoder setTexture:memory->shapeThenSpread atIndex:kShapeTexture];
-        [encoder setTexture:to.matteAndNoise atIndex:kMatteOutTexture];
+        [encoder setTexture:memory->shapeThenNoiseOfOneSample atIndex:kShapeTexture];
+        [encoder setTexture:to.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:to.restAndNoise atIndex:kRestOutTexture];
         [encoder setTexture:guide.matteAndNoise atIndex:kMatteGuideTexture];
         [encoder setTexture:guide.restAndNoise atIndex:kRestGuideTexture];
@@ -539,7 +539,7 @@ Chip::Work MetalExposure::Implementation::joiningLight() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         bindSampleSums(encoder, shotOf(0, 0));
         [encoder setTexture:memory->light atIndex:kLightTexture];
-        [encoder setTexture:memory->filteredTwice.matteAndNoise atIndex:kMatteTexture];
+        [encoder setTexture:memory->filteredTwice.matteAndNoise atIndex:kMatteLightTexture];
         [encoder setTexture:memory->filteredTwice.restAndNoise atIndex:kRestTexture];
         dispatchPerPixel(encoder, programs().joinLight);
     };

@@ -607,7 +607,7 @@ void testLight(const std::string& meshes) {
         World world;
         floorOf(world, 0.5f);
         addSoftbox(world, makeSoftbox(vec(put(0, 0, 1)), vec(across * 0.5f), vec(up * 0.3f), {1, 1, 1}, 0, 0.3));
-        CHECK_MSG(std::fabs(std::fabs(simd::dot(world.room.boxes[0].front, out)) - 1) < 1e-5f,
+        CHECK_MSG(std::fabs(std::fabs(simd::dot(world.room.softboxes[0].front, out)) - 1) < 1e-5f,
                   "the lamp is not turned as the floor is");
         Soup soup;
         const int n = 60;

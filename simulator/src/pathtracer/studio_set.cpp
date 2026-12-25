@@ -33,13 +33,13 @@ void addLamps(Room& room) {
     };
     const Spot kMainBoxSpot{0.80, 0.20};
     const Spot kOtherBoxSpot{0.35, 0.50};
-    for (const studio::Softbox& box : studio::softboxes()) {
-        if (room.boxCount == kMostBoxes) break;
-        const Spot& spot = room.boxCount == 0 ? kMainBoxSpot : kOtherBoxSpot;
-        room.boxes[room.boxCount] =
-            makeSoftbox(box.centre, box.halfAcross, box.halfUp, box.radiance, spot.shareOfPower,
+    for (const studio::Softbox& softbox : studio::softboxes()) {
+        if (room.softboxCount == kMostSoftboxes) break;
+        const Spot& spot = room.softboxCount == 0 ? kMainBoxSpot : kOtherBoxSpot;
+        room.softboxes[room.softboxCount] =
+            makeSoftbox(softbox.centre, softbox.halfAcross, softbox.halfUp, softbox.radiance, spot.shareOfPower,
                         spot.sigmaOverHalfSize);
-        ++room.boxCount;
+        ++room.softboxCount;
     }
     const Vec3 horizon = studio::domeRadiance({1, 0, 0});
     const Vec3 overhead = studio::domeRadiance({0, 0, 1});

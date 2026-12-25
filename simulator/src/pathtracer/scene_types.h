@@ -48,11 +48,11 @@ struct Softbox {
     float spotShareOnCloth;
 };
 
-SHARED_CONSTANT int kMostBoxes = 4;
+SHARED_CONSTANT int kMostSoftboxes = 4;
 
 struct Room {
-    Softbox boxes[kMostBoxes];
-    int boxCount;
+    Softbox softboxes[kMostSoftboxes];
+    int softboxCount;
     float3 skyColor;
     float skyBrightnessAtHorizon, skyBrightnessAddedOverhead;
     int hasPaper;
