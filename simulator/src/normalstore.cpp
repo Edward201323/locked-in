@@ -20,7 +20,7 @@ namespace {
 
 struct FileHeader {
     char magic[8];
-    uint64_t fingerprintOfRestOfHeaderAndPartList;
+    uint64_t fingerprintOfHeaderAndParts;
     uint64_t codeVersion;
     double creaseDegrees;
     uint64_t partCount;
@@ -64,7 +64,7 @@ size_t partCountIfUsable(const char* data, size_t size) {
     if (header.codeVersion != currentCodeVersion() || header.creaseDegrees != kCreaseDegrees) return 0;
     if (header.partCount > (size - sizeof header) / sizeof(PartEntry)) return 0;
     const size_t fingerprintedBytes = sizeof header - kFingerprintedFrom + header.partCount * sizeof(PartEntry);
-    if (fingerprint(data + kFingerprintedFrom, fingerprintedBytes) != header.fingerprintOfRestOfHeaderAndPartList) {
+    if (fingerprint(data + kFingerprintedFrom, fingerprintedBytes) != header.fingerprintOfHeaderAndParts) {
         return 0;
     }
     return header.partCount;
@@ -189,7 +189,7 @@ bool NormalStore::write(const std::string& path, const std::map<std::string, Mes
     std::memcpy(header.magic, kMagic, sizeof kMagic);
     std::string bytes(reinterpret_cast<const char*>(&header), sizeof header);
     bytes.append(reinterpret_cast<const char*>(parts.data()), parts.size() * sizeof(PartEntry));
-    header.fingerprintOfRestOfHeaderAndPartList =
+    header.fingerprintOfHeaderAndParts =
         fingerprint(bytes.data() + kFingerprintedFrom, bytes.size() - kFingerprintedFrom);
     std::memcpy(&bytes[0], &header, sizeof header);
     bytes += allData;

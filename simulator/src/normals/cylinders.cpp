@@ -112,7 +112,7 @@ CrossSection crossSectionAt(const Surfaces& surfaces, uint32_t edge) {
     const Vec3f normal = surfaces.faces[surfaces.faceOfCorner(edge)].normal;
     CrossSection section;
     section.origin = mesh.position(edge);
-    section.axis = normalize(mesh.edge(edge));
+    section.axis = normalize(mesh.edgeStartingAt(edge));
     section.xAxisOverTolerance =
         normalize(normal - section.axis * dot(section.axis, normal)) * (1 / mesh.positionTolerance);
     section.yAxisOverTolerance = cross(section.axis, section.xAxisOverTolerance);
@@ -135,7 +135,7 @@ bool canStartFrom(const Surfaces& surfaces, uint32_t edge) {
     const uint32_t b = surfaces.faceOfCorner(twin);
     if (a == b) return false;
 
-    const Vec3f along = mesh.edge(edge);
+    const Vec3f along = mesh.edgeStartingAt(edge);
     const float squaredLength = dot(along, along);
     if (!isStrip(surfaces, a, squaredLength) || !isStrip(surfaces, b, squaredLength)) return false;
 
@@ -154,7 +154,7 @@ std::vector<uint32_t> startingEdgesLongestFirst(const Surfaces& surfaces) {
     std::vector<float> squaredLengths;
     for (uint32_t edge = 0; edge < surfaces.mesh.cornerCount(); ++edge) {
         if (!canStartFrom(surfaces, edge)) continue;
-        const Vec3f along = surfaces.mesh.edge(edge);
+        const Vec3f along = surfaces.mesh.edgeStartingAt(edge);
         edges.push_back(edge);
         squaredLengths.push_back(dot(along, along));
     }
@@ -404,7 +404,7 @@ size_t CylinderGrower::countEndsAtTangentFaces() const {
         surfaces_.forEachBorderEdge(member, [&](uint32_t edge, uint32_t other) {
             if (outwardAtEnds.size() == 2 || surfaces_.faces[other].cylinder == nextCylinderId()) return;
             if (surfaces_.squaredChordBetween(member, other) > surfaces_.creaseSquaredChord) return;
-            if (!isParallelToAxis(mesh_.edge(edge))) return;
+            if (!isParallelToAxis(mesh_.edgeStartingAt(edge))) return;
             const Vec3f outward = outwardAt(mesh_.position(edge));
             if (std::fabs(dot(outward, surfaces_.faces[other].normal)) < kTangentCosine) return;
             const bool isNewEnd =

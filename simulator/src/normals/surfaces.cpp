@@ -93,7 +93,7 @@ std::optional<Vec3f> normalAroundIfFoldedOut(const Surfaces& surfaces, uint32_t 
     float borderLength = 0;
     float lengthWithinMostFold = 0;
     surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
-        const float edgeLength = length(mesh.edge(edge));
+        const float edgeLength = length(mesh.edgeStartingAt(edge));
         borderLength += edgeLength;
         if (surfaces.squaredChordBetween(f, other) > kMostFoldSquaredChord) return;
         lengthWithinMostFold += edgeLength;
@@ -110,7 +110,7 @@ std::optional<Vec3f> normalAroundIfFoldedOut(const Surfaces& surfaces, uint32_t 
     const float squaredChordOfHalfFold = foldSquaredChord / 4;
     bool neighboursAgree = true;
     surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
-        const bool isLongEdge = length(mesh.edge(edge)) > kLeastShareOfLongEdge * borderLength;
+        const bool isLongEdge = length(mesh.edgeStartingAt(edge)) > kLeastShareOfLongEdge * borderLength;
         const float disagreement = squaredChord(surfaces.faces[other].normal, normalAround);
         if (isLongEdge && disagreement > squaredChordOfHalfFold) neighboursAgree = false;
     });
@@ -129,7 +129,7 @@ BorderLengths measureBorder(const Surfaces& surfaces, uint32_t f) {
     const float kSquaredChordOf5Degrees = squaredChordOfDegrees(5);
     BorderLengths border;
     surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
-        const float edgeLength = length(surfaces.mesh.edge(edge));
+        const float edgeLength = length(surfaces.mesh.edgeStartingAt(edge));
         const float squaredChordAcross = surfaces.squaredChordBetween(f, other);
         border.whole += edgeLength;
         if (squaredChordAcross > surfaces.creaseSquaredChord) return;

@@ -20,7 +20,7 @@ public:
     uint32_t cornerCount() const { return static_cast<uint32_t>(pointOfCorner.size()); }
     uint32_t triangleCount() const { return cornerCount() / 3; }
     Vec3f position(uint32_t corner) const { return points[pointOfCorner[corner]]; }
-    Vec3f edge(uint32_t firstCorner) const { return position(nextCorner(firstCorner)) - position(firstCorner); }
+    Vec3f edgeStartingAt(uint32_t corner) const { return position(nextCorner(corner)) - position(corner); }
     uint32_t nextAroundPoint(uint32_t corner) const { return twinOfEdge[previousCorner(corner)]; }
     uint32_t previousAroundPoint(uint32_t corner) const { return nextCorner(twinOfEdge[corner]); }
 

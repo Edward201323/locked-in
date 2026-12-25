@@ -20,12 +20,12 @@ uint64_t hashOf(const Vec3f& p) {
     return hash ^ hash >> 32;
 }
 
-const uint32_t kExponentAndTopMantissaValues = 1 << 15;
+const uint32_t kRoughSizeCount = 1 << 15;
 
-uint32_t exponentAndTopMantissaBits(float x) {
+uint32_t roughSizeOf(float x) {
     uint32_t bits;
     std::memcpy(&bits, &x, sizeof bits);
-    return bits >> 16 & (kExponentAndTopMantissaValues - 1);
+    return bits >> 16 & (kRoughSizeCount - 1);
 }
 
 class FirstEdges {
@@ -187,8 +187,8 @@ void WeldedMesh::pairCrowdedEdges(const std::vector<uint32_t>& crowdedEdges,
 }
 
 std::vector<uint32_t> roughlyLargestFirst(const std::vector<float>& sizes) {
-    const uint32_t kBuckets = kExponentAndTopMantissaValues;
-    auto bucketOf = [](float size) { return kBuckets - 1 - exponentAndTopMantissaBits(size); };
+    const uint32_t kBuckets = kRoughSizeCount;
+    auto bucketOf = [](float size) { return kBuckets - 1 - roughSizeOf(size); };
     std::vector<uint32_t> nextInBucket(kBuckets + 1);
     for (float size : sizes) ++nextInBucket[bucketOf(size) + 1];
     for (uint32_t b = 1; b <= kBuckets; ++b) nextInBucket[b] += nextInBucket[b - 1];
