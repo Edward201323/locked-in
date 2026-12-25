@@ -14,7 +14,7 @@ struct LightPoint {
 
 struct Softbox {
     Vec3 centre;
-    Vec3 across, up;
+    Vec3 halfAcross, halfUp;
     Vec3 radiance;
 };
 

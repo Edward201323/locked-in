@@ -130,7 +130,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
 
 void writeTracing(std::ostream& out, const Progress* progress, const TracedViews& tracedViews) {
     out << "traced=" << (progress ? nameOf(progress->state, kTestTracingNames) : "off") << "\n";
-    out << "traced_trouble=" << (progress ? progress->trouble : "") << "\n";
+    out << "traced_trouble=" << (progress ? progress->failureReason : "") << "\n";
     out << "traces_started=" << tracedViews.requestsSeen << "\n";
     const TracedView* const view = tracedViews.onScreen(progress);
     if (!view) {
@@ -140,8 +140,8 @@ void writeTracing(std::ostream& out, const Progress* progress, const TracedViews
         return;
     }
     out << "traced_moment=" << view->number << "\n";
-    out << "traced_samples=" << progress->samples << "\n";
-    out << "traced_ms=" << progress->ms << "\n";
+    out << "traced_samples=" << progress->samplesPerPixel << "\n";
+    out << "traced_ms=" << progress->millisecondsUntilShown << "\n";
     writePoint(out, "traced_eye", view->camera.eye);
     out << "traced_heading_deg=" << view->camera.headingRadians / kRadiansPerDegree << "\n";
     out << "traced_pitch_deg=" << view->camera.pitchRadians / kRadiansPerDegree << "\n";

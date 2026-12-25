@@ -15,21 +15,21 @@ struct Frame {
     unsigned int output;  // Multisampled, so glBlitFramebuffer() cannot copy a picture into it.
     double seconds;
     long number;
-    const Scene& scene;
+    const SceneView& scene;
     const std::vector<DrawItem>& items;
-    const std::vector<SceneMesh>& meshes;
+    const std::vector<Mesh>& meshes;
     const pathtracer::Settings& tracing;
 };
 
 struct Progress {
     enum class State { Waiting, Moving, Refining, Done, Failed };
     State state = State::Waiting;
-    long asked = 0;
-    long moment = 0;
-    int width = 0;
-    double samples = 0;
-    double ms = 0;
-    std::string trouble;
+    long requestedPictureNumber = 0;
+    long shownPictureNumber = 0;
+    int shownWidthPixels = 0;
+    double samplesPerPixel = 0;
+    double millisecondsUntilShown = 0;
+    std::string failureReason;
     bool stuck = false;
 };
 
@@ -38,10 +38,10 @@ public:
     virtual ~Style() = default;
     virtual bool init(std::string& error) = 0;
     virtual void render(const Frame& frame) = 0;
-    virtual bool ready(const Frame&) { return true; }
-    virtual const char* meanwhile() const { return nullptr; }
-    virtual void getReady(const Frame&) {}
-    virtual void rest() {}
+    virtual bool hasPictureFor(const Frame&) { return true; }
+    virtual const char* styleShownWhileWaiting() const { return nullptr; }
+    virtual void prepareInBackground(const Frame&) {}
+    virtual void pauseWhileHidden() {}
     virtual const Progress* progress() const { return nullptr; }
 };
 

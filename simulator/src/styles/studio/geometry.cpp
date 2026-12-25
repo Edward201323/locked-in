@@ -106,7 +106,7 @@ struct ProfilePoint {
     double inset, height, normalOutward, normalUp;
 };
 
-std::vector<ProfilePoint> plinthProfile(double top, double bottom) {
+std::vector<ProfilePoint> tableProfile(double top, double bottom) {
     const double kTopRoundingMetres = 0.0012;
     const double kBottomRoundingMetres = 0.0010;
     const int kRoundSteps = 8;
@@ -137,11 +137,11 @@ struct OutlinePoint {
     Vec3 position, outward;
 };
 
-std::vector<OutlinePoint> plinthOutline(const Mesh& platform, double cornerRadius) {
+std::vector<OutlinePoint> tableOutline(const Mesh& table, double cornerRadius) {
     const int kCornerSteps = 16;
     const int kSideSteps = 80;
-    const Vec3 middle = (platform.low + platform.high) * 0.5;
-    const Vec3 half = (platform.high - platform.low) * 0.5;
+    const Vec3 middle = (table.low + table.high) * 0.5;
+    const Vec3 half = (table.high - table.low) * 0.5;
     const double signs[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
     auto arcCentre = [&](int corner) {
         return Vec3{middle.x + signs[corner][0] * (half.x - cornerRadius),
@@ -167,10 +167,10 @@ std::vector<OutlinePoint> plinthOutline(const Mesh& platform, double cornerRadiu
 
 }
 
-MeshData makePlinth(const Mesh& platform, double cornerRadiusMetres) {
-    const double top = platform.high.z;
-    const std::vector<ProfilePoint> profile = plinthProfile(top, platform.low.z);
-    const std::vector<OutlinePoint> outline = plinthOutline(platform, cornerRadiusMetres);
+MeshData makeTableMesh(const Mesh& table, double cornerRadiusMetres) {
+    const double top = table.high.z;
+    const std::vector<ProfilePoint> profile = tableProfile(top, table.low.z);
+    const std::vector<OutlinePoint> outline = tableOutline(table, cornerRadiusMetres);
 
     std::vector<float> vertices;
     auto addVertex = [&](Vec3 p, Vec3 n) {
@@ -182,7 +182,7 @@ MeshData makePlinth(const Mesh& platform, double cornerRadiusMetres) {
             addVertex(position, o.outward * p.normalOutward + Vec3{0, 0, p.normalUp});
         }
     }
-    const Vec3 middle = (platform.low + platform.high) * 0.5;
+    const Vec3 middle = (table.low + table.high) * 0.5;
     addVertex({middle.x, middle.y, top}, {0, 0, 1});
 
     std::vector<uint32_t> indices;
@@ -202,7 +202,7 @@ MeshData makePlinth(const Mesh& platform, double cornerRadiusMetres) {
     return {std::move(vertices), kFloatsPerVertex, std::move(indices)};
 }
 
-Vec3 printDirection(const Mesh& mesh) {
+Vec3 axisAcrossLargestFlatFace(const Mesh& mesh) {
     const double kPlaneStepMetres = 0.0002;
     const Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     std::unordered_map<long, double> doubledAreaOfPlane[3];

@@ -194,35 +194,6 @@ private:
     TextureTarget resolvedPicture_, glow_;
 };
 
-Mat4 inverse(const Mat4& m) {
-    double rows[4][8];
-    for (int row = 0; row < 4; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            rows[row][column] = m.at(row, column);
-            rows[row][column + 4] = row == column;
-        }
-    }
-    for (int column = 0; column < 4; ++column) {
-        int pivot = column;
-        for (int row = column + 1; row < 4; ++row) {
-            if (std::fabs(rows[row][column]) > std::fabs(rows[pivot][column])) pivot = row;
-        }
-        std::swap(rows[column], rows[pivot]);
-        const double scale = 1 / rows[column][column];
-        for (double& value : rows[column]) value *= scale;
-        for (int row = 0; row < 4; ++row) {
-            if (row == column) continue;
-            const double factor = rows[row][column];
-            for (int k = 0; k < 8; ++k) rows[row][k] -= factor * rows[column][k];
-        }
-    }
-    Mat4 out;
-    for (int row = 0; row < 4; ++row) {
-        for (int column = 0; column < 4; ++column) out.at(row, column) = rows[row][column + 4];
-    }
-    return out;
-}
-
 void setDefaultsOfMissingAttributes() {
     const float kFullyOpen = 1;
     glVertexAttrib3f(kHeadPositionAndIsScrewAttribute, 0, 0, 0);
@@ -248,7 +219,7 @@ bool isMetalObject(const DrawItem& item) {
 
 bool areInSamePlaces(const std::vector<DrawItem>& a, const std::vector<DrawItem>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const DrawItem& itemA, const DrawItem& itemB) {
-        return itemA.mesh == itemB.mesh && itemA.role == itemB.role &&
+        return itemA.meshIndex == itemB.meshIndex && itemA.role == itemB.role &&
                std::equal(itemA.model.m, itemA.model.m + 16, itemB.model.m);
     });
 }
@@ -257,7 +228,7 @@ std::vector<Vec3> boxCorners(const Frame& frame, const std::vector<DrawItem>& it
     std::vector<Vec3> corners;
     corners.reserve(8 * items.size());
     for (const DrawItem& item : items) {
-        const Mesh& shape = frame.meshes[item.mesh].shape;
+        const Mesh& shape = frame.meshes[item.meshIndex];
         for (double x : {shape.low.x, shape.high.x}) {
             for (double y : {shape.low.y, shape.high.y}) {
                 for (double z : {shape.low.z, shape.high.z}) corners.push_back(transformPoint(item.model, {x, y, z}));
@@ -364,8 +335,8 @@ void StudioStyle::drawEnvironment() {
     for (size_t i = 0; i < boxes.size(); ++i) {
         const std::string index = "[" + std::to_string(i) + "]";
         setVector(programs_.environment, ("uBoxCentre" + index).c_str(), boxes[i].centre);
-        setVector(programs_.environment, ("uBoxHalfAcross" + index).c_str(), boxes[i].across);
-        setVector(programs_.environment, ("uBoxHalfUp" + index).c_str(), boxes[i].up);
+        setVector(programs_.environment, ("uBoxHalfAcross" + index).c_str(), boxes[i].halfAcross);
+        setVector(programs_.environment, ("uBoxHalfUp" + index).c_str(), boxes[i].halfUp);
         setVector(programs_.environment, ("uBoxRadiance" + index).c_str(), boxes[i].radiance);
     }
     unsigned int framebuffer;
@@ -385,13 +356,13 @@ void StudioStyle::prepareNewMeshes(const Frame& frame) {
     const double kFineCellMetres = 0.0025;
     const double kCoarseCellMetres = 0.009;
     for (size_t i = weldedMeshes_.size(); i < frame.meshes.size(); ++i) {
-        const Mesh& shape = frame.meshes[i].shape;
+        const Mesh& shape = frame.meshes[i];
         weldedMeshes_.push_back(uploadMesh(makeWelded(shape)));
         openness_.bakeIntoAttribute(weldedMeshes_.back(), shape.low, shape.high);
         fineSimplifiedMeshes_.push_back(uploadMesh(makeSimplified(shape, kFineCellMetres)));
         coarseSimplifiedMeshes_.push_back(uploadMesh(makeSimplified(shape, kCoarseCellMetres)));
         screwMeshes_.push_back(uploadMesh(makeScrews(shape)));
-        printDirections_.push_back(printDirection(shape));
+        printDirections_.push_back(axisAcrossLargestFlatFace(shape));
     }
 }
 
@@ -399,8 +370,8 @@ void StudioStyle::placeTable(const Frame& frame) {
     const double kTableCornerRadiusMetres = 0.03;
     for (const DrawItem& item : frame.items) {
         if (!isTable(item)) continue;
-        const Mesh& shape = frame.meshes[item.mesh].shape;
-        if (!tableMesh_.vertexArray) tableMesh_ = uploadMesh(makePlinth(shape, kTableCornerRadiusMetres));
+        const Mesh& shape = frame.meshes[item.meshIndex];
+        if (!tableMesh_.vertexArray) tableMesh_ = uploadMesh(makeTableMesh(shape, kTableCornerRadiusMetres));
         table_.low = transformPoint(item.model, shape.low);
         table_.high = transformPoint(item.model, shape.high);
     }
@@ -497,8 +468,8 @@ void StudioStyle::drawStage(unsigned int program, int stage, const Target& into)
 
 void StudioStyle::drawPart(const DrawItem& item) {
     setDefaultsOfMissingAttributes();
-    drawIndexed(weldedMeshes_[item.mesh]);
-    const IndexedMesh& screws = screwMeshes_[item.mesh];
+    drawIndexed(weldedMeshes_[item.meshIndex]);
+    const IndexedMesh& screws = screwMeshes_[item.meshIndex];
     if (item.role == Role::Printed && screws.indexCount) drawIndexed(screws);
 }
 
@@ -508,7 +479,7 @@ void StudioStyle::drawCasters(const Target& tiles, int firstLight, int lightCoun
     glClear(GL_DEPTH_BUFFER_BIT);
     setInteger(programs_.shadow, "uFirst", firstLight);
     for (const DrawItem& item : casters) {
-        const IndexedMesh& mesh = meshes[item.mesh];
+        const IndexedMesh& mesh = meshes[item.meshIndex];
         setMatrix(programs_.shadow, "uModel", item.model);
         glBindVertexArray(mesh.vertexArray);
         glDrawElementsInstanced(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr, lightCount);
@@ -644,12 +615,12 @@ void StudioStyle::drawArmShape(const Frame& frame, const ArmBuffers& buffers, co
     setInteger(program, "uIsReflection", buffers.isReflection);
     for (const DrawItem& item : frame.items) {
         if (isTable(item)) continue;
-        const Material material = photographed(item);
+        const Material material = studioMaterial(item);
         setMatrix(program, "uModel", item.model);
         setVector(program, "uColor", material.color);
         setNumber(program, "uMetallic", material.metallic);
         if (buffers.isReflection) {
-            drawIndexed(fineSimplifiedMeshes_[item.mesh]);
+            drawIndexed(fineSimplifiedMeshes_[item.meshIndex]);
         } else {
             drawPart(item);
         }
@@ -676,14 +647,14 @@ void StudioStyle::lightArm(const ArmBuffers& buffers, const ViewPoint& from) {
 void StudioStyle::setReflectionBox(const Frame& frame, const DrawItem& item, const Box& box, Vec3 towardLight,
                                    int index) {
     const unsigned int program = programs_.arm;
-    const Mesh& shape = frame.meshes[item.mesh].shape;
+    const Mesh& shape = frame.meshes[item.meshIndex];
     const double diagonal = std::hypot(box.high.x - box.low.x, box.high.y - box.low.y);
     const double kGapMetres = 0.01;
     const double distanceInFront = kGapMetres + 0.5 * diagonal / std::hypot(towardLight.x, towardLight.y);
     const Vec3 groundLightingBox = box.middle() - table_.middle() + towardLight * distanceInFront;
     const Vec3 middle = (shape.low + shape.high) * 0.5;
     const Vec3 half = (shape.high - shape.low) * 0.5;
-    const Vec3 color = isTable(item) ? kMeanPlywoodColor : photographed(item).color;
+    const Vec3 color = isTable(item) ? kMeanPlywoodColor : studioMaterial(item).color;
 
     const std::string at = "[" + std::to_string(index) + "]";
     setMatrix(program, ("uWorldToReflectionBox" + at).c_str(), inverse(item.model * translation(middle)));
@@ -742,11 +713,12 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
     for (size_t i = 0; i < frame.items.size(); ++i) {
         const DrawItem& item = frame.items[i];
         if (isTable(item)) continue;
-        const Material material = photographed(item);
+        const Material material = studioMaterial(item);
         if (isMetalObject(item)) setInteger(program, "uOwnReflectionBox", reflectionBoxOfItem[i]);
         setMatrix(program, "uModel", item.model);
         setVector(program, "uColor", material.color);
-        setVector(program, "uPrintedAlong", item.role == Role::Printed ? printDirections_[item.mesh] : Vec3{0, 0, 0});
+        setVector(program, "uPrintedAlong",
+                  item.role == Role::Printed ? printDirections_[item.meshIndex] : Vec3{0, 0, 0});
         setNumber(program, "uRoughness", material.roughness);
         setInteger(program, "uIsServo", item.role == Role::Servo);
         setInteger(program, "uIsObject", isObject(item));
@@ -771,8 +743,8 @@ void StudioStyle::drawPaper(const Camera& camera, const ViewPoint& from) {
     const unsigned int program = programs_.paper;
     useCamera(program, camera, from);
     useTexture(program, "uUnblockedByArmAndObjects", kFirstScratchUnit, unblockedByArmAndObjects_.texture);
-    setVector(program, "uRight", camera.right * camera.reachX);
-    setVector(program, "uUp", camera.up * camera.reachY);
+    setVector(program, "uRight", camera.right * camera.tanHalfWidth);
+    setVector(program, "uUp", camera.up * camera.tanHalfHeight);
     glDepthFunc(GL_LEQUAL);
     drawFullScreen();
     glDepthFunc(GL_LESS);

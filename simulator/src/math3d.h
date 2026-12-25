@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 const double kRadiansPerDegree = M_PI / 180;
 
@@ -88,8 +89,8 @@ inline Mat4 rotationFromRpy(double roll, double pitch, double yaw) {
            rotationAboutAxis({1, 0, 0}, roll);
 }
 
-inline Mat4 perspective(double verticalFov, double aspect, double near, double far) {
-    double f = 1 / std::tan(verticalFov / 2);
+inline Mat4 perspective(double verticalFovRadians, double aspect, double near, double far) {
+    double f = 1 / std::tan(verticalFovRadians / 2);
     Mat4 out;
     out.at(0, 0) = f / aspect;
     out.at(1, 1) = f;
@@ -117,5 +118,34 @@ inline Mat4 lookAt(Vec3 eye, Vec3 target, Vec3 up) {
     out.at(0, 3) = -dot(side, eye);
     out.at(1, 3) = -dot(above, eye);
     out.at(2, 3) = dot(forward, eye);
+    return out;
+}
+
+inline Mat4 inverse(const Mat4& m) {
+    double rows[4][8];
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            rows[row][column] = m.at(row, column);
+            rows[row][column + 4] = row == column;
+        }
+    }
+    for (int column = 0; column < 4; ++column) {
+        int pivot = column;
+        for (int row = column + 1; row < 4; ++row) {
+            if (std::fabs(rows[row][column]) > std::fabs(rows[pivot][column])) pivot = row;
+        }
+        std::swap(rows[column], rows[pivot]);
+        const double scale = 1 / rows[column][column];
+        for (double& value : rows[column]) value *= scale;
+        for (int row = 0; row < 4; ++row) {
+            if (row == column) continue;
+            const double factor = rows[row][column];
+            for (int k = 0; k < 8; ++k) rows[row][k] -= factor * rows[column][k];
+        }
+    }
+    Mat4 out;
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) out.at(row, column) = rows[row][column + 4];
+    }
     return out;
 }

@@ -36,8 +36,8 @@ void drawReadings(Ui& ui, const Readings& readings, double viewWidth) {
     }
 }
 
-void drawTracingTrouble(Ui& ui, const std::string& trouble, double viewWidth) {
-    const std::string text = "This is the Studio style. It cannot be traced: " + trouble + ".";
+void drawTracingFailure(Ui& ui, const std::string& failureReason, double viewWidth) {
+    const std::string text = "This is the Studio style. It cannot be traced: " + failureReason + ".";
     const double width = std::min(270.0, viewWidth - 20);
     const double left = viewWidth - 10 - width;
     const double top = 70;
@@ -150,8 +150,8 @@ void drawOverlay(Ui& ui, const MenuFrame& frame, const MenuState& menu, const Ar
     if (frame.frameStart < toast.until) chips.push_back(toast.text);
     drawChips(ui, chips);
     drawReadings(ui, frame.readings, frame.view.width);
-    if (renderProgress && !renderProgress->trouble.empty()) {
-        drawTracingTrouble(ui, renderProgress->trouble, frame.view.width);
+    if (renderProgress && !renderProgress->failureReason.empty()) {
+        drawTracingFailure(ui, renderProgress->failureReason, frame.view.width);
     }
     if (session.countingDown()) {
         drawCountdown(ui, session.recording.countdownEndsAt - frame.frameStart, frame.view);

@@ -87,8 +87,8 @@ void FrameStats::sampleDrawn(const Sample& sample) {
 }
 
 void FrameStats::pictureDrawn(const Progress* progress) {
-    drawnTracedView_ = progress ? progress->moment : 0;
-    drawnTracedWidth_ = progress ? progress->width : 0;
+    drawnTracedView_ = progress ? progress->shownPictureNumber : 0;
+    drawnTracedWidth_ = progress ? progress->shownWidthPixels : 0;
 }
 
 void FrameStats::addBenchFrame(double renderMs, int width, int height) {
@@ -148,8 +148,9 @@ void FrameStats::printSummary(const Options& options, const Renderer& renderer, 
     }
     printBench(renderer.style());
     const Progress* const progress = renderer.progress();
-    if (progress && !progress->trouble.empty()) {
-        std::printf("What was drawn is the Studio style. It could not be traced: %s.\n", progress->trouble.c_str());
+    if (progress && !progress->failureReason.empty()) {
+        std::printf("What was drawn is the Studio style. It could not be traced: %s.\n",
+                    progress->failureReason.c_str());
     }
     if (frameLog_) {
         std::fclose(frameLog_);
@@ -184,12 +185,12 @@ void FrameStats::printSamples(const UdpReceiver& receiver, long long lastSampleN
 void TracedViews::noteRequest(const Progress* progress, const CameraPose& camera, const Pose& pose,
                               bool tableGrid, int width, int height) {
     if (!progress) return;
-    if (progress->asked != requestsSeen) {
-        requestsSeen = progress->asked;
+    if (progress->requestedPictureNumber != requestsSeen) {
+        requestsSeen = progress->requestedPictureNumber;
         requested_.push_back({requestsSeen, camera, pose, tableGrid, width, height});
     }
     while (!requested_.empty() &&
-           (requested_.size() > kMostTracedViews || requested_.front().number < progress->moment)) {
+           (requested_.size() > kMostTracedViews || requested_.front().number < progress->shownPictureNumber)) {
         requested_.pop_front();
     }
 }
@@ -197,7 +198,7 @@ void TracedViews::noteRequest(const Progress* progress, const CameraPose& camera
 const TracedView* TracedViews::onScreen(const Progress* progress) const {
     if (!progress) return nullptr;
     for (const TracedView& view : requested_) {
-        if (view.number == progress->moment) return &view;
+        if (view.number == progress->shownPictureNumber) return &view;
     }
     return nullptr;
 }

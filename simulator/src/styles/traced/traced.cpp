@@ -25,17 +25,17 @@ const double kStillAfterSeconds = 0.05;
 class TracedStyle : public Style {
 public:
     bool init(std::string& error) override;
-    const char* meanwhile() const override { return "studio"; }
-    void getReady(const Frame& frame) override;
-    bool ready(const Frame& frame) override;
+    const char* styleShownWhileWaiting() const override { return "studio"; }
+    void prepareInBackground(const Frame& frame) override;
+    bool hasPictureFor(const Frame& frame) override;
     void render(const Frame& frame) override;
-    void rest() override;
+    void pauseWhileHidden() override;
     const Progress* progress() const override { return &progress_; }
 
 private:
     struct Moment {
         long number;
-        Scene scene;
+        SceneView scene;
         int width, height;
     };
     struct ShownPicture {
@@ -53,7 +53,7 @@ private:
     bool hasNewerRequestThanShown() const { return requestedMoments_.back().number > shown_.moment.number; }
     void requestIfChanged(const Frame& frame);
     void request(const Frame& frame);
-    void showAgainAfterRest(const Frame& frame, bool changed);
+    void showAgainAfterPause(const Frame& frame, bool changed);
     void fetchPicture();
     void takeNewestPicture();
     bool isWorseThanShown(const Moment& moment) const;
@@ -74,7 +74,7 @@ private:
     std::vector<DrawItem> lastRequestedItems_;
     double lastRequestSeconds_ = 0;
     ShownPicture shown_;
-    bool rested_ = false;
+    bool wasPaused_ = false;
     Progress progress_;
 
     bool uploading_ = false;
@@ -94,8 +94,8 @@ void copyTracedItems(const Frame& frame, std::vector<DrawItem>& items) {
 
 bool isSame(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 
-bool isSameView(const Scene& a, const Scene& b) {
-    return isSame(a.eye, b.eye) && isSame(a.target, b.target) && a.verticalFov == b.verticalFov &&
+bool isSameView(const SceneView& a, const SceneView& b) {
+    return isSame(a.eye, b.eye) && isSame(a.target, b.target) && a.verticalFovRadians == b.verticalFovRadians &&
            a.tableGrid == b.tableGrid;
 }
 
@@ -136,15 +136,15 @@ pathtracer::Job::Setup TracedStyle::setupOf(const Frame& frame) {
     };
 }
 
-void TracedStyle::getReady(const Frame& frame) { job(frame).getReady(setupOf(frame)); }
+void TracedStyle::prepareInBackground(const Frame& frame) { job(frame).getReady(setupOf(frame)); }
 
-void TracedStyle::rest() {
+void TracedStyle::pauseWhileHidden() {
     if (job_) job_->rest();
-    rested_ = true;
+    wasPaused_ = true;
     uploading_ = false;
     progress_.state = Progress::State::Waiting;
-    progress_.moment = 0;
-    progress_.width = 0;
+    progress_.shownPictureNumber = 0;
+    progress_.shownWidthPixels = 0;
     progress_.stuck = false;
 }
 
@@ -162,21 +162,21 @@ bool TracedStyle::itemsDifferFromLastRequest(const Frame& frame) const {
         if (compared == lastRequestedItems_.size()) return true;
         const DrawItem& before = lastRequestedItems_[compared];
         ++compared;
-        if (item.mesh != before.mesh || item.role != before.role) return true;
+        if (item.meshIndex != before.meshIndex || item.role != before.role) return true;
         if (!isSame(item.material.color, before.material.color)) return true;
-        if (hasMoved(item, before, frame.meshes[item.mesh].shape)) return true;
+        if (hasMoved(item, before, frame.meshes[item.meshIndex])) return true;
     }
     return compared != lastRequestedItems_.size();
 }
 
 void TracedStyle::request(const Frame& frame) {
-    const Scene& scene = frame.scene;
+    const SceneView& scene = frame.scene;
     const pathtracer::View view =
-        pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, frame.width, frame.height);
-    progress_.asked = job(frame).ask(setupOf(frame), view);
+        pathtracer::viewOf(scene.eye, scene.target, scene.verticalFovRadians, frame.width, frame.height);
+    progress_.requestedPictureNumber = job(frame).ask(setupOf(frame), view);
     copyTracedItems(frame, lastRequestedItems_);
     lastRequestSeconds_ = frame.seconds;
-    requestedMoments_.push_back({progress_.asked, scene, frame.width, frame.height});
+    requestedMoments_.push_back({progress_.requestedPictureNumber, scene, frame.width, frame.height});
     if (requestedMoments_.size() > kMaxMoments) requestedMoments_.pop_front();
 }
 
@@ -219,9 +219,9 @@ void TracedStyle::showUploadedPicture() {
     while (requestedMoments_.front().number < shown_.moment.number) requestedMoments_.pop_front();
 }
 
-void TracedStyle::showAgainAfterRest(const Frame& frame, bool changed) {
+void TracedStyle::showAgainAfterPause(const Frame& frame, bool changed) {
     using Quality = ShownPicture::Quality;
-    rested_ = false;
+    wasPaused_ = false;
     if (changed || hasNewerRequestThanShown()) shown_.quality = Quality::None;
     if (changed || shown_.quality == Quality::Clean) return;
     request(frame);
@@ -238,7 +238,7 @@ bool TracedStyle::showsPictureWideEnoughFor(const Frame& frame) const {
 
 Progress::State TracedStyle::stateOf(const Frame& frame) const {
     using Quality = ShownPicture::Quality;
-    if (!progress_.trouble.empty()) return Progress::State::Failed;
+    if (!progress_.failureReason.empty()) return Progress::State::Failed;
     if (!showsPictureWideEnoughFor(frame)) return Progress::State::Waiting;
     if (hasNewerRequestThanShown()) return Progress::State::Moving;
     const bool requestedLately = frame.seconds - lastRequestSeconds_ < kStillAfterSeconds;
@@ -249,16 +249,16 @@ Progress::State TracedStyle::stateOf(const Frame& frame) const {
 void TracedStyle::updateProgress(const Frame& frame) {
     const bool showsPicture = showsPictureWideEnoughFor(frame);
     progress_.state = stateOf(frame);
-    progress_.moment = showsPicture ? shown_.moment.number : 0;
-    progress_.width = showsPicture ? shownTexture_.width() : 0;
-    progress_.samples = shown_.samplesPerPixel;
-    progress_.ms = shown_.millisecondsUntilShown;
+    progress_.shownPictureNumber = showsPicture ? shown_.moment.number : 0;
+    progress_.shownWidthPixels = showsPicture ? shownTexture_.width() : 0;
+    progress_.samplesPerPixel = shown_.samplesPerPixel;
+    progress_.millisecondsUntilShown = shown_.millisecondsUntilShown;
     progress_.stuck = progress_.state == Progress::State::Refining && !uploading_ && job_->stuck();
 }
 
 void TracedStyle::requestIfChanged(const Frame& frame) {
     const bool changed = differsFromLastRequest(frame);
-    if (rested_) showAgainAfterRest(frame, changed);
+    if (wasPaused_) showAgainAfterPause(frame, changed);
     if (!changed) return;
     const bool startsMoving = frame.seconds - lastRequestSeconds_ > kStillAfterSeconds;
     const bool sizeChanged = frame.width != uploadedMoment_.width || frame.height != uploadedMoment_.height;
@@ -266,11 +266,11 @@ void TracedStyle::requestIfChanged(const Frame& frame) {
     request(frame);
 }
 
-bool TracedStyle::ready(const Frame& frame) {
+bool TracedStyle::hasPictureFor(const Frame& frame) {
     requestIfChanged(frame);
     fetchPicture();
-    progress_.trouble = job_->trouble();
-    if (!progress_.trouble.empty()) shown_.quality = ShownPicture::Quality::None;
+    progress_.failureReason = job_->trouble();
+    if (!progress_.failureReason.empty()) shown_.quality = ShownPicture::Quality::None;
     updateProgress(frame);
     return showsPictureWideEnoughFor(frame);
 }
@@ -293,31 +293,28 @@ void TracedStyle::drawPicture(const Frame& frame) const {
     glUseProgram(pictureProgram_);
     glBindTexture(GL_TEXTURE_2D, shownTexture_.name());
     setInteger(pictureProgram_, "uTextureWithTopRowFirst", 0);
-    glUniform2f(glGetUniformLocation(pictureProgram_, "uPictureSizePixels"), static_cast<float>(shownTexture_.width()),
-                static_cast<float>(shownTexture_.height()));
+    setPair(pictureProgram_, "uPictureSizePixels", shownTexture_.width(), shownTexture_.height());
     setNumber(pictureProgram_, "uVisibleShareOfWidth", windowAspect / pictureAspect);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
 void TracedStyle::drawBall(const Frame& frame, const DrawItem& ball) const {
-    const Scene& scene = shown_.moment.scene;
+    const SceneView& scene = shown_.moment.scene;
     const Camera camera = cameraOf(scene, frame.width, frame.height, 0.03, 30);
     const Vec3 centre = transformPoint(ball.model, {0, 0, 0});
     const Vec3 toBall = centre - scene.eye;
-    const double radius = frame.meshes[ball.mesh].shape.high.x;
+    const double radius = frame.meshes[ball.meshIndex].high.x;
     const double depth = dot(toBall, camera.forward);
     if (depth < 2 * radius) return;
     const double kRoomForPerspectiveStretch = 1.6;
     const double halfSize = kRoomForPerspectiveStretch * radius / depth;
-    const double centreX = dot(toBall, camera.right) / (depth * camera.reachX);
-    const double centreY = dot(toBall, camera.up) / (depth * camera.reachY);
+    const double centreX = dot(toBall, camera.right) / (depth * camera.tanHalfWidth);
+    const double centreY = dot(toBall, camera.up) / (depth * camera.tanHalfHeight);
     glUseProgram(ballProgram_);
-    glUniform2f(glGetUniformLocation(ballProgram_, "uSquareCentre"), static_cast<float>(centreX),
-                static_cast<float>(centreY));
-    glUniform2f(glGetUniformLocation(ballProgram_, "uSquareHalfSize"), static_cast<float>(halfSize / camera.reachX),
-                static_cast<float>(halfSize / camera.reachY));
-    setVector(ballProgram_, "uRightToEdge", camera.right * camera.reachX);
-    setVector(ballProgram_, "uUpToEdge", camera.up * camera.reachY);
+    setPair(ballProgram_, "uSquareCentre", centreX, centreY);
+    setPair(ballProgram_, "uSquareHalfSize", halfSize / camera.tanHalfWidth, halfSize / camera.tanHalfHeight);
+    setVector(ballProgram_, "uRightToEdge", camera.right * camera.tanHalfWidth);
+    setVector(ballProgram_, "uUpToEdge", camera.up * camera.tanHalfHeight);
     setVector(ballProgram_, "uForward", camera.forward);
     setVector(ballProgram_, "uToBall", toBall);
     setNumber(ballProgram_, "uRadius", radius);

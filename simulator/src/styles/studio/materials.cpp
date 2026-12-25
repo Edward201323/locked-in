@@ -12,7 +12,7 @@ Vec3 toThePower(Vec3 color, double exponent) {
 
 }
 
-Material photographed(const DrawItem& item) {
+Material studioMaterial(const DrawItem& item) {
     const double kScreenToLinearExponent = 2.2;
     const double kUndoToneCurveExponent = 2.7;
     const Material& material = item.material;

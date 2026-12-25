@@ -20,18 +20,14 @@ struct Material {
 };
 
 struct DrawItem {
-    int mesh = 0;
+    int meshIndex = 0;
     Mat4 model;
     Material material;
     Role role = Role::Printed;
 };
 
-struct Scene {
+struct SceneView {
     Vec3 eye, target;
-    double verticalFov = 0.6;
+    double verticalFovRadians = 0.6;
     bool tableGrid = false;
-};
-
-struct SceneMesh {
-    Mesh shape;
 };

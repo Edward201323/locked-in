@@ -79,13 +79,14 @@ bool nobodySeesThePicture(GLFWwindow* window, const Captures& captures, const Te
     return minimized && !captureWanted && !testScript.shotRequested() && options.screenshotPath.empty();
 }
 
-double timeOneRender(Renderer& renderer, int width, int height, double seconds, const Scene& scene,
+double timeOneRender(Renderer& renderer, int width, int height, double seconds, const SceneView& scene,
                      const std::vector<DrawItem>& items) {
     glFinish();
     const double startedAt = glfwGetTime();
     renderer.render(width, height, seconds, scene, items);
     const Progress* const progress = renderer.progress();
-    while (progress && progress->state != Progress::State::Failed && progress->moment != progress->asked) {
+    while (progress && progress->state != Progress::State::Failed &&
+           progress->shownPictureNumber != progress->requestedPictureNumber) {
         std::this_thread::sleep_for(std::chrono::microseconds(200));
         renderer.render(width, height, seconds, scene, items);
     }
@@ -127,7 +128,7 @@ bool saveScreenshot(const std::string& path, Renderer& renderer, int width, int 
         std::fprintf(stderr,
                      "The graphics chip gave up on the finished picture. This is the best there was, with %.1f samples "
                      "for each pixel.\n",
-                     progress->samples);
+                     progress->samplesPerPixel);
     }
     return saved;
 }
@@ -247,7 +248,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         turnCameraUnlessTargetGrabbed(window, pointer, target.grabbed, pointerHistory, camera);
         camera.moveWithKeys(heldMoveKeys(window, testScript, frameStart), input.textFieldFocused, frameStart);
         const CameraAxes cameraAxes = camera.axes();
-        const Scene scene{camera.pose.eye, camera.pose.eye + cameraAxes.forward, camera.verticalFovRadians, tableGrid};
+        const SceneView scene{camera.pose.eye, camera.pose.eye + cameraAxes.forward, camera.verticalFovRadians,
+                              tableGrid};
 
         const WindowSize pixels = framebufferSize(window);
         if (pixels.width == 0 || pixels.height == 0) {
@@ -293,11 +295,11 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             moveForBench(arm, stats.benchFrames(), camera, armOnScreen);
             if (stats.benchDone(options.benchFrames)) quitRequested = true;
         } else if (nobodySeesThePicture(window, captures, testScript, options)) {
-            renderer.rest();
+            renderer.pauseWhileHidden();
         } else {
             renderer.render(viewWidth, viewHeight, sinceStart, scene, drawItems);
             if (interactive && !otherStylesPrepared && sinceStart > kPrepareOtherStylesAfterSeconds) {
-                renderer.getReady(viewWidth, viewHeight, scene, drawItems);
+                renderer.prepareOtherStyles(viewWidth, viewHeight, scene, drawItems);
                 otherStylesPrepared = true;
             }
         }

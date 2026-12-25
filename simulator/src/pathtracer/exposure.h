@@ -53,6 +53,6 @@ private:
     std::atomic<long long> lost_{0};
 };
 
-View viewOf(Vec3 eye, Vec3 target, double verticalFov, int width, int height);
+View viewOf(Vec3 eye, Vec3 target, double verticalFovRadians, int width, int height);
 
 }

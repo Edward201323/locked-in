@@ -11,6 +11,7 @@ unsigned int linkProgram(const std::string& vertexSource, const std::string& fra
 
 void setMatrix(unsigned int program, const char* name, const Mat4& matrix);
 void setVector(unsigned int program, const char* name, Vec3 v);
+void setPair(unsigned int program, const char* name, double x, double y);
 void setNumber(unsigned int program, const char* name, double value);
 void setInteger(unsigned int program, const char* name, int value);
 
@@ -19,6 +20,6 @@ void resetState();
 struct Camera {
     Mat4 view, projection;
     Vec3 right, up, forward;
-    double reachX, reachY;
+    double tanHalfWidth, tanHalfHeight;
 };
-Camera cameraOf(const Scene& scene, int width, int height, double near, double far);
+Camera cameraOf(const SceneView& scene, int width, int height, double near, double far);

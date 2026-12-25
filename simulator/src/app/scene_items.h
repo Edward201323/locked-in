@@ -11,7 +11,7 @@ constexpr double kTargetMarkerRadius = 0.011;
 
 struct ArmPart {
     int link;
-    int mesh;
+    int meshIndex;
     Mat4 linkFromMesh;
     Role role;
 };

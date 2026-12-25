@@ -11,7 +11,7 @@ namespace pathtracer {
 
 class StudioSet {
 public:
-    std::shared_ptr<const World> arrange(const std::vector<DrawItem>& items, const std::vector<SceneMesh>& meshes,
+    std::shared_ptr<const World> arrange(const std::vector<DrawItem>& items, const std::vector<Mesh>& meshes,
                                          bool tableGrid);
 
 private:
@@ -21,7 +21,7 @@ private:
         Vec3 printedAlong;
     };
 
-    void prepareNewMeshes(const std::vector<DrawItem>& items, const std::vector<SceneMesh>& meshes);
+    void prepareNewMeshes(const std::vector<DrawItem>& items, const std::vector<Mesh>& meshes);
 
     std::map<int, PreparedMesh> prepared_;
     std::shared_ptr<const Shape> tableSlab_;

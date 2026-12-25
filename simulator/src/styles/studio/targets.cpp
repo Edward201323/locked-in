@@ -63,8 +63,4 @@ void useTexture(unsigned int program, const char* name, int unit, unsigned int t
     setInteger(program, name, unit);
 }
 
-void setPair(unsigned int program, const char* name, double x, double y) {
-    glUniform2f(glGetUniformLocation(program, name), static_cast<float>(x), static_cast<float>(y));
-}
-
 }

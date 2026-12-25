@@ -15,7 +15,7 @@ struct MeshData {
 
 MeshData makeWelded(const Mesh& mesh);
 MeshData makeSimplified(const Mesh& mesh, double cellMetres);
-MeshData makePlinth(const Mesh& platform, double cornerRadiusMetres);
-Vec3 printDirection(const Mesh& mesh);
+MeshData makeTableMesh(const Mesh& table, double cornerRadiusMetres);
+Vec3 axisAcrossLargestFlatFace(const Mesh& mesh);
 
 }

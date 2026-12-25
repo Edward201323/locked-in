@@ -62,8 +62,8 @@ bool saveTracedFiles(const Options& options, const pathtracer::Engine& engine, c
 
 }
 
-bool traceToFile(const Options& options, const Scene& scene, const std::vector<DrawItem>& items,
-                 const std::vector<SceneMesh>& meshes, int width, int height) {
+bool traceToFile(const Options& options, const SceneView& scene, const std::vector<DrawItem>& items,
+                 const std::vector<Mesh>& meshes, int width, int height) {
     const Clock::time_point tablesStarted = Clock::now();
     pathtracer::glossTable();
     const double tablesMs = msSince(tablesStarted);
@@ -81,7 +81,7 @@ bool traceToFile(const Options& options, const Scene& scene, const std::vector<D
 
     const Clock::time_point started = Clock::now();
     const std::shared_ptr<const pathtracer::World> world = set.arrange(items, meshes, scene.tableGrid);
-    const pathtracer::View view = pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, width, height);
+    const pathtracer::View view = pathtracer::viewOf(scene.eye, scene.target, scene.verticalFovRadians, width, height);
     std::unique_ptr<pathtracer::Engine> engine;
     if (useChip) {
         engine = std::make_unique<pathtracer::MetalExposure>(world, view, options.traceSettings);

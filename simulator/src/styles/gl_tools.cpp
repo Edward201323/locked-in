@@ -55,6 +55,10 @@ void setVector(unsigned int program, const char* name, Vec3 v) {
                 static_cast<float>(v.z));
 }
 
+void setPair(unsigned int program, const char* name, double x, double y) {
+    glUniform2f(glGetUniformLocation(program, name), static_cast<float>(x), static_cast<float>(y));
+}
+
 void setNumber(unsigned int program, const char* name, double value) {
     glUniform1f(glGetUniformLocation(program, name), static_cast<float>(value));
 }
@@ -87,16 +91,16 @@ void resetState() {
     glClearDepth(1);
 }
 
-Camera cameraOf(const Scene& scene, int width, int height, double near, double far) {
+Camera cameraOf(const SceneView& scene, int width, int height, double near, double far) {
     const double aspect = static_cast<double>(width) / height;
     Camera camera;
     camera.view = lookAt(scene.eye, scene.target, {0, 0, 1});
-    camera.projection = perspective(scene.verticalFov, aspect, near, far);
+    camera.projection = perspective(scene.verticalFovRadians, aspect, near, far);
     const Mat4& view = camera.view;
     camera.right = {view.at(0, 0), view.at(0, 1), view.at(0, 2)};
     camera.up = {view.at(1, 0), view.at(1, 1), view.at(1, 2)};
     camera.forward = {-view.at(2, 0), -view.at(2, 1), -view.at(2, 2)};
-    camera.reachY = std::tan(scene.verticalFov / 2);
-    camera.reachX = camera.reachY * aspect;
+    camera.tanHalfHeight = std::tan(scene.verticalFovRadians / 2);
+    camera.tanHalfWidth = camera.tanHalfHeight * aspect;
     return camera;
 }

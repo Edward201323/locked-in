@@ -30,14 +30,14 @@ double fraction(double x) {
 void addPointsSpreadByR2Sequence(std::vector<LightPoint>& points, const Softbox& box, int count,
                                  double usedShareOfWidthAndHeight) {
     const double kNoLightOffBlockers = 0;
-    const Vec3 normal = normalize(cross(box.across, box.up));
-    const double areaPerPoint = 4 * length(box.across) * length(box.up) / count;
+    const Vec3 normal = normalize(cross(box.halfAcross, box.halfUp));
+    const double areaPerPoint = 4 * length(box.halfAcross) * length(box.halfUp) / count;
     for (int i = 0; i < count; ++i) {
         const double u = 0.5 + i * 0.7548776662466927;
         const double v = 0.5 + i * 0.5698402909980532;
         const double x = usedShareOfWidthAndHeight * (2 * fraction(u) - 1);
         const double y = usedShareOfWidthAndHeight * (2 * fraction(v) - 1);
-        const Vec3 position = box.centre + box.across * x + box.up * y;
+        const Vec3 position = box.centre + box.halfAcross * x + box.halfUp * y;
         const double cosine = std::fabs(dot(normal, normalize(kSoftboxAim - position)));
         points.push_back({position, box.radiance * (areaPerPoint * cosine), kNoLightOffBlockers});
     }

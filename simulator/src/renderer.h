@@ -17,11 +17,11 @@ public:
     const std::string& style() const { return name_; }
 
     int addMesh(const Mesh& mesh);
-    const std::vector<SceneMesh>& meshes() const { return meshes_; }
+    const std::vector<Mesh>& meshes() const { return meshes_; }
 
-    void render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items);
-    void getReady(int width, int height, const Scene& scene, const std::vector<DrawItem>& items);
-    void rest() { startedStyles_.at(name_)->rest(); }
+    void render(int width, int height, double seconds, const SceneView& scene, const std::vector<DrawItem>& items);
+    void prepareOtherStyles(int width, int height, const SceneView& scene, const std::vector<DrawItem>& items);
+    void pauseWhileHidden() { startedStyles_.at(name_)->pauseWhileHidden(); }
     const Progress* progress() const { return startedStyles_.at(name_)->progress(); }
 
     std::vector<unsigned char> readTopDownRgb(int width, int height);
@@ -32,7 +32,7 @@ private:
     bool prepare(const std::string& name, std::string& error);
 
     const pathtracer::Settings& tracing_;
-    std::vector<SceneMesh> meshes_;  // Declared before startedStyles_: styles use the meshes until they are destroyed.
+    std::vector<Mesh> meshes_;  // Declared before startedStyles_: styles use the meshes until they are destroyed.
     std::map<std::string, std::unique_ptr<Style>> startedStyles_;
     std::string name_;
     long frames_ = 0;

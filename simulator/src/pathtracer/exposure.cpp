@@ -8,11 +8,11 @@
 
 namespace pathtracer {
 
-View viewOf(Vec3 eye, Vec3 target, double verticalFov, int width, int height) {
+View viewOf(Vec3 eye, Vec3 target, double verticalFovRadians, int width, int height) {
     const Vec3 forward = normalize(target - eye);
     const Vec3 right = normalize(cross(forward, {0, 0, 1}));
     const Vec3 up = cross(right, forward);
-    const double halfHeightAtOneMetre = std::tan(verticalFov / 2);
+    const double halfHeightAtOneMetre = std::tan(verticalFovRadians / 2);
     View view;
     view.eye = toFloat(eye);
     view.forward = toFloat(forward);

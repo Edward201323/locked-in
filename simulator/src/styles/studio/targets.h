@@ -37,6 +37,5 @@ void deleteTextureTarget(TextureTarget& target);
 
 void drawInto(const Target& target);
 void useTexture(unsigned int program, const char* name, int unit, unsigned int texture);
-void setPair(unsigned int program, const char* name, double x, double y);
 
 }

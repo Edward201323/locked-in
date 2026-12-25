@@ -7,7 +7,7 @@
 
 bool Renderer::setStyle(const std::string& name, std::string& error) {
     if (!prepare(name, error)) return false;
-    if (!name_.empty() && name_ != name) rest();
+    if (!name_.empty() && name_ != name) pauseWhileHidden();
     name_ = name;
     return true;
 }
@@ -27,35 +27,37 @@ bool Renderer::prepare(const std::string& name, std::string& error) {
             error = "The style " + name + " could not start: " + error;
             return false;
         }
-        if (style->meanwhile() && !prepare(style->meanwhile(), error)) return false;
+        if (style->styleShownWhileWaiting() && !prepare(style->styleShownWhileWaiting(), error)) return false;
         startedStyles_[name] = std::move(style);
     }
     return true;
 }
 
 int Renderer::addMesh(const Mesh& mesh) {
-    meshes_.push_back({mesh});
+    meshes_.push_back(mesh);
     return static_cast<int>(meshes_.size()) - 1;
 }
 
-void Renderer::render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items) {
+void Renderer::render(int width, int height, double seconds, const SceneView& scene,
+                      const std::vector<DrawItem>& items) {
     const Frame frame{width, height, 0, seconds, frames_++, scene, items, meshes_, tracing_};
     Style* style = startedStyles_.at(name_).get();
     resetState();
-    if (!style->ready(frame)) {
-        style = startedStyles_.at(style->meanwhile()).get();
+    if (!style->hasPictureFor(frame)) {
+        style = startedStyles_.at(style->styleShownWhileWaiting()).get();
         resetState();
     }
     style->render(frame);
     resetState();
 }
 
-void Renderer::getReady(int width, int height, const Scene& scene, const std::vector<DrawItem>& items) {
+void Renderer::prepareOtherStyles(int width, int height, const SceneView& scene, const std::vector<DrawItem>& items) {
     for (const StyleEntry& entry : allStyles()) {
         std::string ignoredError;
         if (entry.name == name_ || !prepare(entry.name, ignoredError)) continue;
         resetState();
-        startedStyles_.at(entry.name)->getReady({width, height, 0, 0, frames_, scene, items, meshes_, tracing_});
+        startedStyles_.at(entry.name)->prepareInBackground({width, height, 0, 0, frames_, scene, items, meshes_,
+                                                            tracing_});
         resetState();
     }
 }

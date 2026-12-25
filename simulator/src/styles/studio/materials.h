@@ -4,6 +4,6 @@
 
 namespace studio {
 
-Material photographed(const DrawItem& item);
+Material studioMaterial(const DrawItem& item);
 
 }

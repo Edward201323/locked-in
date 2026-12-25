@@ -34,7 +34,7 @@ void addLamps(Room& room) {
         if (room.boxCount == kMostBoxes) break;
         const Spot& spot = room.boxCount == 0 ? kMainBoxSpot : kOtherBoxSpot;
         room.boxes[room.boxCount] =
-            makeSoftbox(box.centre, box.across, box.up, box.radiance, spot.shareOfPower, spot.width);
+            makeSoftbox(box.centre, box.halfAcross, box.halfUp, box.radiance, spot.shareOfPower, spot.width);
         ++room.boxCount;
     }
     const Vec3 horizon = studio::domeRadiance({1, 0, 0});
@@ -44,9 +44,9 @@ void addLamps(Room& room) {
     room.domeRise = static_cast<float>(overhead.z - horizon.z);
 }
 
-void addPaperAroundTable(Room& room, const DrawItem& platform, const Mesh& platformMesh) {
-    const Vec3 low = transformPoint(platform.model, platformMesh.low);
-    const Vec3 high = transformPoint(platform.model, platformMesh.high);
+void addPaperAroundTable(Room& room, const DrawItem& table, const Mesh& tableMesh) {
+    const Vec3 low = transformPoint(table.model, tableMesh.low);
+    const Vec3 high = transformPoint(table.model, tableMesh.high);
     room.hasPaper = true;
     room.paperColor = vec3(0.385f, 0.385f, 0.394f);
     room.tableCentre = toFloat((low + high) * 0.5).xy;
@@ -60,7 +60,7 @@ void addPaperAroundTable(Room& room, const DrawItem& platform, const Mesh& platf
 }
 
 Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
-    const Material material = studio::photographed(item);
+    const Material material = studio::studioMaterial(item);
     Look look{toFloat(material.color), vec3(0), static_cast<float>(material.roughness),
               static_cast<float>(material.metallic), kPlain};
     if (item.role == Role::Printed) {
@@ -81,32 +81,32 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
 
 }
 
-void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const std::vector<SceneMesh>& meshes) {
+void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const std::vector<Mesh>& meshes) {
     const double kTableCornerRadiusMetres = 0.03;
     std::vector<int> newMeshes;
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {
             if (tableSlab_) continue;
-            tableSlab_ = shapeFrom(studio::makePlinth(meshes[item.mesh].shape, kTableCornerRadiusMetres));
-        } else if (prepared_.count(item.mesh) == 0) {
-            prepared_[item.mesh] = {};
-            newMeshes.push_back(item.mesh);
+            tableSlab_ = shapeFrom(studio::makeTableMesh(meshes[item.meshIndex], kTableCornerRadiusMetres));
+        } else if (prepared_.count(item.meshIndex) == 0) {
+            prepared_[item.meshIndex] = {};
+            newMeshes.push_back(item.meshIndex);
         }
     }
     if (newMeshes.empty()) return;
     inParallel(static_cast<int>(newMeshes.size()), 0, [&](int i) {
-        const Mesh& mesh = meshes[newMeshes[i]].shape;
+        const Mesh& mesh = meshes[newMeshes[i]];
         const ScrewHeads screws = makeScrewHeads(mesh);
         PreparedMesh& prepared = prepared_.at(newMeshes[i]);
         prepared.shape = shapeFrom(studio::makeWelded(closePinholes(mesh)));
         prepared.screwHeadsIfAny = shapeFrom(screws.heads);
         prepared.crossRecessesIfAny = shapeFrom(screws.crossRecesses);
-        prepared.printedAlong = studio::printDirection(mesh);
+        prepared.printedAlong = studio::axisAcrossLargestFlatFace(mesh);
     });
 }
 
 std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& items,
-                                                const std::vector<SceneMesh>& meshes, bool tableGrid) {
+                                                const std::vector<Mesh>& meshes, bool tableGrid) {
     prepareNewMeshes(items, meshes);
     auto world = std::make_shared<World>();
     world->room.grid = tableGrid;
@@ -120,11 +120,11 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     };
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {
-            addPaperAroundTable(world->room, item, meshes[item.mesh].shape);
+            addPaperAroundTable(world->room, item, meshes[item.meshIndex]);
             place(tableSlab_, item.model, kLinoleumTable);
             continue;
         }
-        const PreparedMesh& mesh = prepared_.at(item.mesh);
+        const PreparedMesh& mesh = prepared_.at(item.meshIndex);
         place(mesh.shape, item.model, lookOf(item, mesh.shape.get(), mesh.printedAlong));
         if (item.role == Role::Printed) {
             place(mesh.screwHeadsIfAny, item.model, kZincPlatedSteel);

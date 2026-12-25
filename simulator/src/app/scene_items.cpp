@@ -13,7 +13,7 @@ DrawItem makeBox(double x, double y, double surfaceHeight, Renderer& renderer) {
     const double top = surfaceHeight + size;
     DrawItem box;
     box.role = Role::Object;
-    box.mesh = renderer.addMesh(makeSlab({size, size, size, 2 * bevel, bevel}));
+    box.meshIndex = renderer.addMesh(makeSlab({size, size, size, 2 * bevel, bevel}));
     box.model = translation({x, y, top});
     box.material = {{0.75, 0.13, 0.10}, 0.45, 0};
     return box;
@@ -23,7 +23,7 @@ DrawItem makeBall(double x, double y, double surfaceHeight, Renderer& renderer) 
     const double radius = 0.02;
     DrawItem ball;
     ball.role = Role::Object;
-    ball.mesh = renderer.addMesh(makeSphere(radius, 64));
+    ball.meshIndex = renderer.addMesh(makeSphere(radius, 64));
     ball.model = translation({x, y, surfaceHeight + radius});
     ball.material = {{0.80, 0.79, 0.77}, 0.12, 1};
     return ball;
@@ -49,7 +49,7 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const ArmC
     platform.heightMetres = kPlatformHeight;
     platform.cornerRadiusMetres = 0.03;
     platform.bevelMetres = 0.003;
-    items.platform.mesh = renderer.addMesh(makeSlab(platform));
+    items.platform.meshIndex = renderer.addMesh(makeSlab(platform));
     items.platform.model = translation({kPlatformCentreX, 0, collision.platformTopZ});
     items.platform.role = Role::Platform;
 
@@ -60,7 +60,7 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const ArmC
                                       : makeBall(object.xMetres, object.yMetres, surfaceHeight, renderer));
     }
 
-    items.targetMarker.mesh = renderer.addMesh(makeSphere(kTargetMarkerRadius));
+    items.targetMarker.meshIndex = renderer.addMesh(makeSphere(kTargetMarkerRadius));
     items.targetMarker.material.roughness = 0.35;
     items.targetMarker.role = Role::Marker;
     return items;
@@ -73,6 +73,6 @@ void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const st
     drawItems.insert(drawItems.end(), sceneItems.objects.begin(), sceneItems.objects.end());
     if (showTargetMarker) drawItems.push_back(sceneItems.targetMarker);
     for (const ArmPart& part : sceneItems.armParts) {
-        drawItems.push_back({part.mesh, linkPoses[part.link] * part.linkFromMesh, {}, part.role});
+        drawItems.push_back({part.meshIndex, linkPoses[part.link] * part.linkFromMesh, {}, part.role});
     }
 }
