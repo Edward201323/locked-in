@@ -85,7 +85,7 @@ long Job::ask(Setup setup, const View& view) {
         moment = ++moments_;
         lastAsked_ = now;
         if (!newest_.preview) isNew_ = false;  // a fine picture of what is not there any more would look like going back
-        if (!trouble_.empty() && (forGood_ || now - gaveUpAt_ < kTryAgainAfter)) return moment;
+        if (forGood_) return moment;
         moved_ = true;
         if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true, isNew_ = false;
         askedWidth_ = view.width, askedHeight_ = view.height;
@@ -136,9 +136,10 @@ void Job::run() {
             news_.wait(lock);
             continue;
         }
-        // Not yet, and then what is the newest by that time.
-        if (Clock::now() < began + kPace) {
-            news_.wait_until(lock, began + kPace);
+        // Not yet, and then what is the newest by that time. A chip that gave up is left alone for longer.
+        const Clock::time_point due = trouble_.empty() ? began + kPace : std::max(began + kPace, gaveUpAt_ + kTryAgainAfter);
+        if (Clock::now() < due) {
+            news_.wait_until(lock, due);
             continue;
         }
         began = Clock::now();
@@ -169,10 +170,11 @@ void Job::getReadyNow(const Setup& setup) {
     if (setup) MetalExposure::prepare(*setup());
 }
 
-void Job::giveUp(const std::string& why) {
+void Job::giveUp(const Wish& wish, const std::string& why) {
     const std::lock_guard<std::mutex> lock(mutex_);
     trouble_ = why;
     gaveUpAt_ = Clock::now();
+    if (!moved_) wish_ = wish;  // it is still what the window shows, and nobody will ask for it once more
 }
 
 bool Job::handOut(const Wish& wish, bool preview) {
@@ -199,7 +201,7 @@ std::shared_ptr<const World> Job::takeWorld(const Wish& wish) {
 
 bool Job::takePreview(const Wish& wish, const std::shared_ptr<const World>& world, bool moving) {
     if (!preview_->take(world, wish.view, settings_, moving ? kMoving : kStopped, moving, &moved_)) {
-        if (!preview_->failure().empty()) giveUp(preview_->failure());
+        if (!preview_->failure().empty()) giveUp(wish, preview_->failure());
         return false;
     }
     print_.width = preview_->width(), print_.height = preview_->height();
@@ -236,7 +238,7 @@ void Job::refine(const Wish& wish, const std::shared_ptr<const World>& world) {
         // Developing takes time as well, so prints come ever less often.
         const Clock::time_point now = Clock::now();
         if (more && (engine.samplesPerPixel() <= 0 || now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began))) continue;
-        if (!engine.failure().empty() || !engine.print(print_.pixels, print_.forScreen)) return giveUp(engine.failure());
+        if (!engine.failure().empty() || !engine.print(print_.pixels, print_.forScreen)) return giveUp(wish, engine.failure());
         print_.width = wish.view.width, print_.height = wish.view.height;
         print_.samples = engine.samplesPerPixel(), print_.clean = !more;
         if (more) mixInPreview();

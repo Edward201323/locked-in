@@ -158,31 +158,62 @@ void testOnTheWay() {
     });
 }
 
+// The chip loses all that it is given from now on, until there is trouble.
+void breakDown(const Job& job) {
+    setenv("SO101_FAIL_METAL", "0+", 1);
+    for (const double until = seconds() + 5; job.trouble().empty() && seconds() < until; pause(0.0002)) {}
+    CHECK(!job.trouble().empty());
+}
+
 void testTrouble() {
-    test("job: a chip that gives up is reported, left alone for two seconds and then tried again", [] {
-        const auto world = smallStudio();
+    Settings settings = fewThreads();
+    settings.samples = 1 << 20;
+    const auto world = smallStudio();
+    test("job: a chip that gives up is reported, left alone for two seconds and then tried again with the newest wish", [&] {
         std::atomic<int> setups{0};
         const auto setup = [&] { return ++setups, world; };
-        Settings settings = fewThreads();
-        settings.samples = 1 << 20;
         Job job(settings);
         Job::Print print;
-        setenv("SO101_FAIL_METAL", "0+", 1);  // all that it is given from now on
         job.ask(setup, standard());
-        const double asked = seconds();
-        while (job.trouble().empty() && seconds() < asked + 5) pause(0.0002);
+        breakDown(job);
         const double gaveUp = seconds();
-        CHECK(!job.trouble().empty());
         CHECK(!job.take(print));
         unsetenv("SO101_FAIL_METAL");
         const int before = setups;
         int early = 0;
-        while (seconds() < gaveUp + 1.8) job.ask(setup, standard()), pause(0.01), early += job.take(print);
+        long last = 0;
+        for (int i = 0; seconds() < gaveUp + 1.8; ++i) last = job.ask(setup, onTheWay(0.01 * i)), pause(0.01), early += job.take(print);
         CHECK(early == 0 && setups == before && !job.trouble().empty());
-        pause(gaveUp + 2.05 - seconds());
-        const long moment = job.ask(setup, standard());
+        int others = 0;
+        CHECK(wait(job, print, [&](const Job::Print& one) { return others += one.moment != last, !one.preview; }));
+        CHECK_MSG(others == 0 && print.moment == last, "after the trouble something else was shown than what was asked for last");
+        CHECK(job.trouble().empty());
+    });
+    test("job: a view that stands still comes back by itself after trouble, also if the chip needs longer", [&] {
+        Job job(settings);
+        Job::Print print;
+        const long moment = job.ask([&] { return world; }, standard());
+        CHECK(wait(job, print, kRefined));  // so that it is a refined one that gets lost
+        breakDown(job);
+        const double gaveUp = seconds();
+        while (job.take(print)) {}
+        while (seconds() < gaveUp + 2.5) pause(0.01);
+        CHECK(!job.take(print) && !job.trouble().empty());
+        unsetenv("SO101_FAIL_METAL");
         CHECK(wait(job, print, kRefined));
         CHECK(print.moment == moment && job.trouble().empty());
+    });
+    test("job: after a rest nothing comes back by itself", [&] {
+        std::atomic<int> setups{0};
+        Job job(settings);
+        Job::Print print;
+        job.ask([&] { return ++setups, world; }, standard());
+        breakDown(job);
+        unsetenv("SO101_FAIL_METAL");
+        job.rest();
+        const int before = setups;
+        pause(2.3);
+        CHECK(!job.take(print) && setups == before);
     });
 }
 
