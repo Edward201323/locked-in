@@ -1522,7 +1522,7 @@ int main(int argc, char** argv) {
 
         double x = 0, y = 0;
         glfwGetCursorPos(window, &x, &y);
-        bool held = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+        bool held = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS, pretendDrag = false;
         int windowWidth = 1, windowHeight = 1;
         glfwGetWindowSize(window, &windowWidth, &windowHeight);
         const double afterClicks = 1.0 + 1.5 * options.clicks.size();
@@ -1532,14 +1532,14 @@ int main(int argc, char** argv) {
                 const std::array<double, 4>& drag = options.drags[k];
                 const double along = std::min(since / 1.2, 1.0);
                 x = drag[0] + (drag[2] - drag[0]) * along, y = drag[1] + (drag[3] - drag[1]) * along;
-                held = true;
+                held = pretendDrag = true;
             }
         }
         if (frameStart - scriptDrag.startedAt < 1.3) {
             const double along = std::min((frameStart - scriptDrag.startedAt) / 1.2, 1.0);
             x = scriptDrag.from[0] + (scriptDrag.to[0] - scriptDrag.from[0]) * along;
             y = scriptDrag.from[1] + (scriptDrag.to[1] - scriptDrag.from[1]) * along;
-            held = true;
+            held = pretendDrag = true;
         }
         const bool pressedNow = held && !wasHeld;
         auto onMenu = [&](double px, double py) { return menuShown && ui.over(px, py); };
@@ -1583,7 +1583,7 @@ int main(int argc, char** argv) {
         const bool turning = held && !menuHolds && !ikGrabbed;
         if (turning != dragging) {
             glfwSetInputMode(window, GLFW_CURSOR, turning ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
-            glfwGetCursorPos(window, &x, &y);
+            if (!pretendDrag) glfwGetCursorPos(window, &x, &y);  // it may have been put elsewhere
         } else if (turning) {
             heading -= (x - mouseX) * kTurnPerPixel;
             pitch -= (y - mouseY) * kTurnPerPixel;
