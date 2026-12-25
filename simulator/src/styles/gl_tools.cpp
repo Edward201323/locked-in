@@ -63,11 +63,6 @@ void setInteger(unsigned int program, const char* name, int value) {
     glUniform1i(glGetUniformLocation(program, name), value);
 }
 
-void drawMesh(const SceneMesh& mesh) {
-    glBindVertexArray(mesh.vertexArray);
-    glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount);
-}
-
 void resetState() {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glUseProgram(0);

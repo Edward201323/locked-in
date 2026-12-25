@@ -14,8 +14,6 @@ void setVector(unsigned int program, const char* name, Vec3 v);
 void setNumber(unsigned int program, const char* name, double value);
 void setInteger(unsigned int program, const char* name, int value);
 
-void drawMesh(const SceneMesh& mesh);
-
 // The state every render() starts from: framebuffer 0, depth test and writes on, multisampling on, everything else off,
 // no program, vertex array or sampler bound, texture unit 0 active.
 void resetState();
