@@ -31,11 +31,11 @@ const int kTableLightWidth = 520;
 const int kTableLightHeight = 400;
 const int kTableDomeDivisor = 4;
 const int kPaperLightSize = 1152;
-const int kPastArmSize = 288;
+const int kUnblockedByArmSize = 288;
 const int kContactSize = 512;
-const int kStudioWidth = 256;
-const int kStudioHeight = 128;
-const int kStudioLevels = 6;
+const int kEnvironmentWidth = 256;
+const int kEnvironmentHeight = 128;
+const int kEnvironmentLevels = 6;
 const int kSamplesPerPixel = 4;
 const int kReflectionDivisor = 3;
 const int kGlowDivisor = 4;
@@ -44,7 +44,7 @@ const int kMostReflectionBoxes = 32;
 const int kNoReflectionBox = -1;
 const double kNearMetres = 0.03;
 const double kFarMetres = 30;
-const double kShadowEdgeSpacingPerHeight = 0.075 * kLampPart;
+const double kPenumbraRadiusPerHeight = 0.075 * kLitShareOfMainSoftbox;
 const Vec3 kMeanPlywoodColor{0.535, 0.40, 0.265};
 
 enum TextureUnit {
@@ -52,7 +52,7 @@ enum TextureUnit {
     kDomeShadowUnit,
     kTableLightUnit,
     kPaperLightUnit,
-    kStudioUnit,
+    kEnvironmentUnit,
     kFirstPassUnit,
     kSecondPassUnit,
     kThirdPassUnit,
@@ -76,7 +76,7 @@ struct Programs {
 struct ArmView {
     bool isReflection;
     Target shape{};
-    unsigned int normalAndRoom = 0;
+    unsigned int normalAndOpenness = 0;
     unsigned int colorAndMetallic = 0;
     unsigned int depth = 0;
     TextureTarget light{};
@@ -107,7 +107,7 @@ public:
 private:
     bool makePrograms(std::string& error);
     void makeDepthSampler();
-    void drawStudioForReflections();
+    void drawEnvironment();
     void prepareNewMeshes(const Frame& frame);
     void placeTable(const Frame& frame);
 
@@ -144,7 +144,7 @@ private:
     Vec3 towardMainLight() const { return normalize(softboxes()[0].centre - table_.middle()); }
     double tableTop() const { return table_.high.z; }
     double paperHeight() const { return table_.low.z; }
-    unsigned int placeholderTexture() const { return studioTexture_; }
+    unsigned int placeholderTexture() const { return environmentTexture_; }
 
     Programs programs_;
     unsigned int noVertices_ = 0;
@@ -160,8 +160,8 @@ private:
     Box tableOfPaperLight_;
     std::vector<DrawItem> litItems_;
     ShadowMaps shadows_;
-    TextureTarget tableDome_, tableSoftboxes_, tableLight_, paperLight_, pastArm_;
-    unsigned int studioTexture_ = 0;
+    TextureTarget tableDome_, tableSoftboxes_, tableLight_, paperLight_, unblockedByArm_;
+    unsigned int environmentTexture_ = 0;
 
     std::vector<DrawItem> itemsOnPaper_;
     bool anyItemsOnPaper_ = false;
@@ -271,11 +271,11 @@ bool StudioStyle::makePrograms(std::string& error) {
         {programs_.tableLight, screen, lit + kBlockers + kTableLightFragment},
         {programs_.paperLight, screen, lit + kPaperLightFragment},
         {programs_.contactLight, screen, lit + kBlockers + kContactLightFragment},
-        {programs_.studio, screen, start + kStudioFragment},
+        {programs_.studio, screen, start + kEnvironmentFragment},
         {programs_.armShape, armVertex, start + kArmShapeFragment},
-        {programs_.armLight, screen, lit + kContact + kReflections + kArmLightFragment},
-        {programs_.arm, armVertex, start + kReflections + kBelow + kContact + kReflectionBoxes + kCamera + kArmFragment},
-        {programs_.table, lit + kTableVertex, start + kReflections + kCamera + kTableFragment},
+        {programs_.armLight, screen, lit + kContact + kEnvironmentReflection + kArmLightFragment},
+        {programs_.arm, armVertex, start + kEnvironmentReflection + kBelow + kContact + kReflectionBoxes + kCamera + kArmFragment},
+        {programs_.table, lit + kTableVertex, start + kEnvironmentReflection + kCamera + kTableFragment},
         {programs_.paper, screen, start + kContact + kCamera + kPaperFragment},
         {programs_.develop, screen, start + kDevelopFragment},
     };
@@ -306,21 +306,21 @@ bool StudioStyle::init(std::string& error) {
     tableSoftboxes_ = makeColorTarget(kTableLightWidth, kTableLightHeight, kHdrColor, GL_LINEAR);
     tableLight_ = makeColorTarget(kTableLightWidth, kTableLightHeight, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
     paperLight_ = makeColorTarget(kPaperLightSize, kPaperLightSize, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
-    pastArm_ = makeColorTarget(kPastArmSize, kPastArmSize, kHdrGray, GL_LINEAR_MIPMAP_LINEAR);
-    for (const TextureTarget& target : {tableLight_, paperLight_, pastArm_}) generateMipmaps(target.texture);
+    unblockedByArm_ = makeColorTarget(kUnblockedByArmSize, kUnblockedByArmSize, kHdrGray, GL_LINEAR_MIPMAP_LINEAR);
+    for (const TextureTarget& target : {tableLight_, paperLight_, unblockedByArm_}) generateMipmaps(target.texture);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         error = "could not create the light textures";
         return false;
     }
-    drawStudioForReflections();
+    drawEnvironment();
     return true;
 }
 
-void StudioStyle::drawStudioForReflections() {
-    studioTexture_ = makeTexture(kStudioWidth, kStudioHeight, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
+void StudioStyle::drawEnvironment() {
+    environmentTexture_ = makeTexture(kEnvironmentWidth, kEnvironmentHeight, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, kStudioLevels - 1);
-    generateMipmaps(studioTexture_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, kEnvironmentLevels - 1);
+    generateMipmaps(environmentTexture_);
     glUseProgram(programs_.studio);
     const std::vector<Softbox> boxes = softboxes();
     for (size_t i = 0; i < boxes.size(); ++i) {
@@ -334,10 +334,10 @@ void StudioStyle::drawStudioForReflections() {
     glGenFramebuffers(1, &framebuffer);
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glDisable(GL_DEPTH_TEST);
-    for (int level = 0; level < kStudioLevels; ++level) {
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, studioTexture_, level);
-        glViewport(0, 0, kStudioWidth >> level, kStudioHeight >> level);
-        setNumber(programs_.studio, "uRoughness", static_cast<double>(level) / (kStudioLevels - 1));
+    for (int level = 0; level < kEnvironmentLevels; ++level) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, environmentTexture_, level);
+        glViewport(0, 0, kEnvironmentWidth >> level, kEnvironmentHeight >> level);
+        setNumber(programs_.studio, "uRoughness", static_cast<double>(level) / (kEnvironmentLevels - 1));
         drawFullScreen();
     }
     glDeleteFramebuffers(1, &framebuffer);
@@ -371,7 +371,7 @@ void StudioStyle::placeTable(const Frame& frame) {
 void StudioStyle::deletePictures() {
     for (ArmView* view : {&direct_, &reflected_}) {
         glDeleteFramebuffers(1, &view->shape.framebuffer);
-        for (unsigned int texture : {view->normalAndRoom, view->colorAndMetallic, view->depth}) {
+        for (unsigned int texture : {view->normalAndOpenness, view->colorAndMetallic, view->depth}) {
             glDeleteTextures(1, &texture);
         }
         deleteTextureTarget(view->light);
@@ -384,9 +384,9 @@ void StudioStyle::deletePictures() {
 }
 
 void StudioStyle::makeArmView(ArmView& view, int width, int height) {
-    view.normalAndRoom = makeTexture(width, height, kPackedNormal, GL_NEAREST);
+    view.normalAndOpenness = makeTexture(width, height, kPackedNormal, GL_NEAREST);
     view.depth = makeTexture(width, height, kExactDepth, GL_NEAREST);
-    std::vector<unsigned int> colorTextures = {view.normalAndRoom};
+    std::vector<unsigned int> colorTextures = {view.normalAndOpenness};
     if (view.isReflection) {
         view.colorAndMetallic = makeTexture(width, height, kByteColor, GL_NEAREST);
         colorTextures.push_back(view.colorAndMetallic);
@@ -438,7 +438,7 @@ void StudioStyle::useScene(unsigned int program) {
     useTexture(program, "uDomeShadows", kDomeShadowUnit, shadows_.dome.texture);
     useTexture(program, "uTableLight", kTableLightUnit, tableLight_.texture);
     useTexture(program, "uPaperLight", kPaperLightUnit, paperLight_.texture);
-    useTexture(program, "uStudio", kStudioUnit, studioTexture_);
+    useTexture(program, "uEnvironment", kEnvironmentUnit, environmentTexture_);
     setInteger(program, "uAnyObjectsOnPaper", anyItemsOnPaper_);
     useTexture(program, "uContactLight", kContactUnit, anyItemsOnPaper_ ? contactLight_.texture : placeholderTexture());
     setPair(program, "uPatchFromTableCentre", patchFromTableCentre_.x, patchFromTableCentre_.y);
@@ -497,7 +497,7 @@ void StudioStyle::lightTable() {
     };
     glDisable(GL_DEPTH_TEST);
     useScene(program);
-    setNumber(program, "uShadowEdgeSpacingPerHeight", kShadowEdgeSpacingPerHeight);
+    setNumber(program, "uPenumbraRadiusPerHeight", kPenumbraRadiusPerHeight);
     useTexture(program, "uTableLight", kTableLightUnit, placeholderTexture());
     useTexture(program, "uDomeOnTable", kFirstPassUnit, placeholderTexture());
     useTexture(program, "uSoftboxesOnTable", kSecondPassUnit, placeholderTexture());
@@ -524,7 +524,7 @@ void StudioStyle::lightPaper() {
         generateMipmaps(into.texture);
     };
     glDisable(GL_DEPTH_TEST);
-    draw(true, pastArm_);
+    draw(true, unblockedByArm_);
     if (!(table_ == tableOfPaperLight_)) {
         tableOfPaperLight_ = table_;
         draw(false, paperLight_);
@@ -568,7 +568,7 @@ void StudioStyle::lightContactPatch() {
     enum Stage { kMeasureStage, kSmoothStage };
     glDisable(GL_DEPTH_TEST);
     useScene(program);
-    setNumber(program, "uShadowEdgeSpacingPerHeight", kShadowEdgeSpacingPerHeight);
+    setNumber(program, "uPenumbraRadiusPerHeight", kPenumbraRadiusPerHeight);
     useTexture(program, "uSoftboxShadows", kSoftboxShadowUnit, contactShadows_.softboxes.texture);
     useTexture(program, "uDomeShadows", kDomeShadowUnit, contactShadows_.dome.texture);
     useTexture(program, "uReachedAndUnblocked", kFirstPassUnit, placeholderTexture());
@@ -628,7 +628,7 @@ void StudioStyle::lightArm(const ArmView& view, const ViewPoint& from) {
     glDisable(GL_DEPTH_TEST);
     drawInto(view.light.target);
     useScene(program);
-    useTexture(program, "uShapeNormalAndRoom", kFirstPassUnit, view.normalAndRoom);
+    useTexture(program, "uShapeNormalAndOpenness", kFirstPassUnit, view.normalAndOpenness);
     if (view.isReflection) useTexture(program, "uShapeColorAndMetallic", kSecondPassUnit, view.colorAndMetallic);
     useTexture(program, "uShapeDepth", kThirdPassUnit, view.depth);
     setMatrix(program, "uUnproject", inverse(from.viewProjection));
@@ -687,13 +687,13 @@ void StudioStyle::useCamera(unsigned int program, const Camera& camera, const Vi
     setVector(program, "uEye", from.eye);
     setVector(program, "uForward", camera.forward);
     setMatrix(program, "uViewProjection", from.viewProjection);
-    setPair(program, "uPicture", picture_.width, picture_.height);
+    setPair(program, "uPictureSize", picture_.width, picture_.height);
 }
 
 void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPoint& from) {
     const unsigned int program = programs_.arm;
     useCamera(program, camera, from);
-    useTexture(program, "uShapeNormalAndRoom", kFirstPassUnit, direct_.normalAndRoom);
+    useTexture(program, "uShapeNormalAndOpenness", kFirstPassUnit, direct_.normalAndOpenness);
     useTexture(program, "uArmLight", kSecondPassUnit, direct_.light.texture);
     useTexture(program, "uShapeDepth", kThirdPassUnit, direct_.depth);
     setPair(program, "uDepthRange", kNearMetres, kFarMetres);
@@ -736,7 +736,7 @@ void StudioStyle::drawPaper(const Camera& camera, const ViewPoint& from) {
     const unsigned int program = programs_.paper;
     useCamera(program, camera, from);
     useTexture(program, "uPaperLit", kPaperLightUnit, paperLight_.texture);
-    useTexture(program, "uPastArm", kFirstPassUnit, pastArm_.texture);
+    useTexture(program, "uUnblockedByArm", kFirstPassUnit, unblockedByArm_.texture);
     setVector(program, "uRight", camera.right * camera.reachX);
     setVector(program, "uUp", camera.up * camera.reachY);
     glDepthFunc(GL_LEQUAL);
@@ -759,9 +759,9 @@ void StudioStyle::developPicture(const Frame& frame) {
     glDisable(GL_DEPTH_TEST);
     generateMipmaps(glow_.texture);
     glUseProgram(programs_.develop);
-    useTexture(programs_.develop, "uPhoto", 0, photo_.texture);
+    useTexture(programs_.develop, "uResolvedPicture", 0, photo_.texture);
     useTexture(programs_.develop, "uGlow", 1, glow_.texture);
-    setPair(programs_.develop, "uPicture", frame.width, frame.height);
+    setPair(programs_.develop, "uPictureSize", frame.width, frame.height);
     drawFullScreen();
 }
 

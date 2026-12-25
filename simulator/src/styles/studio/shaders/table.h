@@ -7,7 +7,6 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
-uniform vec3 uEye;
 centroid out vec3 vPosition;
 centroid out vec3 vNormal;
 centroid out vec3 vLight;
@@ -26,7 +25,7 @@ centroid in vec3 vNormal;
 centroid in vec3 vLight;
 uniform sampler2D uTableTopLight;
 uniform sampler2D uReflectionAndHeight;
-uniform vec2 uPicture;
+uniform vec2 uPictureSize;
 uniform bool uGrid;
 out vec4 fragColor;
 
@@ -42,10 +41,10 @@ float hash(vec2 p) {
 float blots(vec2 at, float size) {
     vec2 p = at / size;
     vec2 whole = floor(p);
-    vec2 part = p - whole;
-    part *= part * (3.0 - 2.0 * part);
-    float value = mix(mix(hash(whole), hash(whole + vec2(1.0, 0.0)), part.x),
-                      mix(hash(whole + vec2(0.0, 1.0)), hash(whole + vec2(1.0, 1.0)), part.x), part.y);
+    vec2 blend = p - whole;
+    blend *= blend * (3.0 - 2.0 * blend);
+    float value = mix(mix(hash(whole), hash(whole + vec2(1.0, 0.0)), blend.x),
+                      mix(hash(whole + vec2(0.0, 1.0)), hash(whole + vec2(1.0, 1.0)), blend.x), blend.y);
     vec2 pixel = max(abs(dFdx(p)), abs(dFdy(p)));
     return (value * 2.0 - 1.0) * (1.0 - smoothstep(0.35, 0.9, max(pixel.x, pixel.y)));
 }
@@ -87,27 +86,27 @@ float printedGrid(vec2 at) {
     vec2 pixel = 1.3 * vec2(length(vec2(dFdx(at.x), dFdy(at.x))), length(vec2(dFdx(at.y), dFdy(at.y)))) + 1e-7;
     vec2 toLine = abs(fract(at / kCell - 0.5) - 0.5) * kCell;
     vec2 covered = coveredByLine(toLine, 0.5 * kLine, pixel);
-    float inside = smoothstep(0.0, max(pixel.x, pixel.y), -outsideTable(at - uTableCentre) - kMargin);
+    float inside = smoothstep(0.0, max(pixel.x, pixel.y), -distanceOutsideTable(at - uTableCentre) - kMargin);
     return max(covered.x, covered.y) * inside * (0.9 + 0.1 * blots(at + 2.3, 0.004));
 }
 
 const vec3 kLongFibres = vec3(0.620, 0.480, 0.325);
 const vec3 kFibreEnds = vec3(0.450, 0.325, 0.205);
 
-vec3 plywoodLayer(float index, float alongX, float along) {
-    float endsShown = mod(index, 2.0) < 0.5 ? alongX : 1.0 - alongX;
-    float longGrain = blots(vec2(along * 0.08, vPosition.z), 0.0003);
-    float endGrain = blots(vec2(along, vPosition.z), 0.00035);
+vec3 plywoodLayer(float index, float edgeRunsAlongX, float alongEdge) {
+    float endsShown = mod(index, 2.0) < 0.5 ? edgeRunsAlongX : 1.0 - edgeRunsAlongX;
+    float longGrain = blots(vec2(alongEdge * 0.08, vPosition.z), 0.0003);
+    float endGrain = blots(vec2(alongEdge, vPosition.z), 0.00035);
     float grain = mix(longGrain, endGrain, endsShown);
     float tone = 0.14 * (hash(vec2(index, 3.0)) - 0.5);
-    float stains = 0.08 * blots(vec2(along, 20.0 * vPosition.z), 0.045);
+    float stains = 0.08 * blots(vec2(alongEdge, 20.0 * vPosition.z), 0.045);
     return mix(kLongFibres, kFibreEnds, endsShown) * (1.0 + 0.10 * grain + tone + stains);
 }
 
 vec3 plywoodColor(vec3 normal) {
     const float kLayer = 0.00139;
-    float along = vPosition.x + vPosition.y;
-    float height = vPosition.z - uPaperHeight + 0.00012 * blots(vec2(along, vPosition.z * 0.5), 0.02);
+    float alongEdge = vPosition.x + vPosition.y;
+    float height = vPosition.z - uPaperHeight + 0.00012 * blots(vec2(alongEdge, vPosition.z * 0.5), 0.02);
     float layer = height / kLayer;
     float pixel = fwidth(layer) + 1e-4;
     float joint = round(layer);
@@ -116,8 +115,10 @@ vec3 plywoodColor(vec3 normal) {
     float halfGlue = 0.075 + 0.5 * pixel;
     float aboveJoint = clamp(fromJoint / softPixel + 0.5, 0.0, 1.0);
     float glue = coveredByLine(vec2(fromJoint), halfGlue, vec2(softPixel)).x;
-    float alongX = square(normal.y) / max(dot(normal.xy, normal.xy), 1e-6);
-    vec3 layers = mix(plywoodLayer(joint - 1.0, alongX, along), plywoodLayer(joint, alongX, along), aboveJoint);
+    float edgeRunsAlongX = square(normal.y) / max(dot(normal.xy, normal.xy), 1e-6);
+    vec3 layerBelow = plywoodLayer(joint - 1.0, edgeRunsAlongX, alongEdge);
+    vec3 layerAbove = plywoodLayer(joint, edgeRunsAlongX, alongEdge);
+    vec3 layers = mix(layerBelow, layerAbove, aboveJoint);
     layers *= 1.0 - 0.45 * glue;
     vec3 average = 0.47 * (kLongFibres + kFibreEnds);
     return mix(layers, average, smoothstep(0.45, 1.1, pixel));
@@ -136,16 +137,16 @@ vec3 lightOnTop() {
 
 vec2 offsetOnScreen(int i, float radius) {
     float angle = float(i) * kGoldenAngle;
-    return vec2(cos(angle) * uPicture.y / uPicture.x, sin(angle) * 1.6) * radius;
+    return vec2(cos(angle) * uPictureSize.y / uPictureSize.x, sin(angle) * 1.6) * radius;
 }
 
-float meanReflectedHeight(vec2 screen, float perMetre) {
+float meanReflectedHeight(vec2 screen, float screenHeightPerMetre) {
     const int kTaps = 6;
     const float kSearchRadius = 0.05;
     float sum = 0.0;
     float hits = 0.0;
     for (int i = 0; i < kTaps; ++i) {
-        float radius = sqrt((float(i) + 0.5) / float(kTaps)) * kSearchRadius * perMetre;
+        float radius = sqrt((float(i) + 0.5) / float(kTaps)) * kSearchRadius * screenHeightPerMetre;
         vec2 tap = screen + offsetOnScreen(i, radius);
         float height = textureLod(uReflectionAndHeight, tap, 0.0).a;
         if (height > 0.0) {
@@ -158,11 +159,11 @@ float meanReflectedHeight(vec2 screen, float perMetre) {
 
 vec3 withArmReflection(vec3 reflected) {
     const int kTaps = 10;
-    vec2 screen = gl_FragCoord.xy / uPicture;
-    float perMetre = 0.55 / max(dot(vPosition - uEye, uForward), 0.05);
-    float height = meanReflectedHeight(screen, perMetre);
+    vec2 screen = gl_FragCoord.xy / uPictureSize;
+    float screenHeightPerMetre = 0.55 / max(dot(vPosition - uEye, uForward), 0.05);
+    float height = meanReflectedHeight(screen, screenHeightPerMetre);
     if (height == 0.0) return reflected;
-    float blurRadius = clamp(height * 0.20, 0.0015, 0.05) * perMetre;
+    float blurRadius = clamp(height * 0.20, 0.0015, 0.05) * screenHeightPerMetre;
     vec2 size = vec2(textureSize(uReflectionAndHeight, 0));
     vec4 colorAndCover = vec4(0.0);
     for (int i = 0; i < kTaps; ++i) {
@@ -184,7 +185,7 @@ void main() {
     vec3 toEye = normalize(uEye - vPosition);
     bool isTop = normal.z > 0.99;
     vec3 light = mix(vLight, lightOnTop(), smoothstep(0.99, 0.9999, normal.z));
-    vec3 reflected = studioReflection(reflect(-toEye, normal), kRoughness);
+    vec3 reflected = environmentReflection(reflect(-toEye, normal), kRoughness);
     if (isTop) reflected = withArmReflection(reflected);
     vec3 matte;
     float shiny;
