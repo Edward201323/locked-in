@@ -4,8 +4,13 @@
 // A test of something random says "wrong" only if chance would say so less than once in a million tests (kSure standard
 // errors), and first makes sure that its own noise is small enough to see the error it looks for.
 
+#include <array>
+#include <filesystem>
+#include <set>
+
 #include "engine_tests.h"
 #include "job_tests.h"
+#include "pathtracer/hardware.h"
 #include "pathtracer_testing.h"
 
 namespace {
@@ -152,7 +157,131 @@ void testTrees(const std::string& meshes) {
     });
 }
 
-// ---- 2. How surfaces send light back --------------------------------------------------------------------------------------
+// ---- 2. The pinholes of the printed parts ---------------------------------------------------------------------------------
+
+Shape shapeLike(const Mesh& mesh) {
+    std::vector<uint32_t> indices(mesh.vertices.size() / 6);
+    for (size_t i = 0; i < indices.size(); ++i) indices[i] = static_cast<uint32_t>(i);
+    return Shape(mesh.vertices, 6, indices);
+}
+
+// How many edges are not met by as many the other way round. None: the surface has no gap, and no face looks the wrong way.
+int openEdges(const Mesh& mesh) {
+    using Point = std::array<float, 3>;
+    std::map<std::pair<Point, Point>, int> edges;
+    for (size_t i = 0; i < mesh.vertices.size(); i += 18) {
+        Point p[3];
+        for (int k = 0; k < 3; ++k) for (int axis = 0; axis < 3; ++axis) p[k][axis] = mesh.vertices[i + 6 * k + axis] + 0.0f;  // -0 is 0
+        for (int k = 0; k < 3; ++k) {
+            const Point &a = p[k], &b = p[(k + 1) % 3];
+            if (a < b) ++edges[{a, b}];
+            if (b < a) --edges[{b, a}];
+        }
+    }
+    return static_cast<int>(std::count_if(edges.begin(), edges.end(), [](const auto& edge) { return edge.second != 0; }));
+}
+
+// In cubic millimetres.
+double volumeOf(const Mesh& mesh) {
+    double sum = 0;
+    for (size_t i = 0; i < mesh.vertices.size(); i += 18) {
+        const float* v = &mesh.vertices[i];
+        sum += dot(Vec3{v[0], v[1], v[2]}, cross({v[6], v[7], v[8]}, {v[12], v[13], v[14]})) / 6 * 1e9;
+    }
+    return sum;
+}
+
+// The middles of both ends of a row of holes, in millimetres, and the step from each to the next. Some are `blind`: open at `from` only. Where the part gets thinner along the
+// row, the later ones are shorter than that: where the face really is, one has to ask the part.
+struct Pinholes {
+    const char* part;
+    int count;
+    Vec3 from, to, step;
+    bool blind = false;
+};
+const Pinholes kPinholes[] = {
+    {"moving_jaw_so101_v1", 4, {1.81, -28.84, -10.1}, {1.81, -28.84, 10.1}, {-1.053, -9.95, 0}},
+    {"moving_jaw_so101_v1", 4, {-8.3, -22.89, 0}, {7.46, -24.55, 0}, {-1.057, -9.95, 0}},
+    {"moving_jaw_so101_v1", 1, {-8.3, -59.03, 0}, {1.57, -63.85, 0}, {}},
+    {"moving_jaw_so101_v1", 1, {-10.3, -67, 0}, {-5.3, -67, 0}, {}, true},
+    {"moving_jaw_so101_v1", 1, {-2.82, -72.84, 0}, {-8.21, -70.2, 0}, {}, true},
+    {"wrist_roll_follower_so101_v1", 5, {-27.3, -10.6, 50.74}, {-27.3, 10.6, 50.74}, {3.42, 0, 9.397}},
+    {"wrist_roll_follower_so101_v1", 1, {-35.2, 0, 39.11}, {-15, 0, 39.11}, {}},
+    {"wrist_roll_follower_so101_v1", 1, {-9.9, 0, 90.38}, {-14.9, 0, 90.38}, {}, true},
+    {"wrist_roll_follower_so101_v1", 1, {-16.39, 0, 95.79}, {-10.75, 0, 93.74}, {}, true},
+    {"wrist_roll_follower_so101_v1", 1, {-33.49, 0, 48.8}, {-15, 0, 42.08}, {}},
+    {"wrist_roll_follower_so101_v1", 2, {-30.07, 0, 58.2}, {-13.3, 0, 52.1}, {3.42, 0, 9.4}},
+    {"wrist_roll_follower_so101_v1", 2, {-23.23, 0, 77}, {-11.6, 0, 72.76}, {3.42, 0, 9.4}},
+    {"rotation_pitch_so101_v1", 2, {-59.8, 21.25, -12.54}, {-53.8, 21.25, -12.54}, {0, 25.4, 0}, true},
+    {"rotation_pitch_so101_v1", 2, {-59.8, 21.25, 12.86}, {-53.8, 21.25, 12.86}, {0, 25.4, 0}, true},
+};
+
+Ray rayInMillimetres(Vec3 from, Vec3 way) {
+    return {vec3(float(from.x), float(from.y), float(from.z)) / 1000, vec3(float(way.x), float(way.y), float(way.z))};
+}
+
+// How far it is, in millimetres, to the face that a hole along `way` begins in: from what is hit close around it. Across from each other, one is as
+// much too near as the other is too far if the face is slanted. The one in the middle of eight such pairs, as some may miss the part or meet an edge.
+double faceAround(const Shape& part, Vec3 from, Vec3 way) {
+    const Vec3 side = normalize(cross(way, std::fabs(way.x) < 0.7 ? Vec3{1, 0, 0} : Vec3{0, 1, 0})), other = cross(way, side);
+    std::vector<double> pairs;
+    for (int i = 0; i < 8; ++i) {
+        const Vec3 off = side * (1.1 * std::cos(kTurn * i / 16)) + other * (1.1 * std::sin(kTurn * i / 16));
+        Shape::Hit one, two;
+        const bool both = part.nearest(rayInMillimetres(from + off, way), one) && part.nearest(rayInMillimetres(from - off, way), two);
+        pairs.push_back(both ? (one.away + two.away) * 500 : 1e9);
+    }
+    std::sort(pairs.begin(), pairs.end());
+    return (pairs[3] + pairs[4]) / 2;
+}
+
+void testPinholes(const std::string& meshes) {
+    test("pinholes: closed in the three parts that have them, and every part is as whole as before", [&] {
+        std::set<std::string> holed, seen;
+        for (const Pinholes& row : kPinholes) holed.insert(row.part);
+        for (const auto& file : std::filesystem::directory_iterator(meshes)) {
+            if (file.path().extension() != ".stl") continue;
+            const std::string name = file.path().stem().string();
+            Mesh mesh;
+            std::string error;
+            CHECK_MSG(loadStl(file.path().string(), mesh, error), error);
+            const Mesh made = closePinholes(mesh);
+            CHECK_MSG(openEdges(made) == openEdges(mesh), name + ": " + number(openEdges(made)) + " open edges, and " + number(openEdges(mesh)) + " in the file");
+            CHECK_MSG(shapeLike(made).closed() == shapeLike(mesh).closed(), name + ": the tracer takes it for another kind of thing than before");
+            if (!holed.count(name)) {
+                CHECK_MSG(made.vertices == mesh.vertices, name + " has no pinholes, and yet it is changed");
+                continue;
+            }
+            seen.insert(name);
+            const Shape before = shapeLike(mesh), after = shapeLike(made);
+            double filled = 0;
+            for (const Pinholes& row : kPinholes) {
+                if (name != row.part) continue;
+                for (int i = 0; i < row.count; ++i) {
+                    const Vec3 ends[2] = {row.from + row.step * i, row.to + row.step * i}, in = normalize(ends[1] - ends[0]);
+                    const Vec3 ways[2] = {in, in * -1}, starts[2] = {ends[0] - in, ends[1] + in};  // a millimetre outside
+                    const double faces[2] = {faceAround(before, starts[0], ways[0]), row.blind ? 1 : faceAround(before, starts[1], ways[1])};
+                    const double deep = length(starts[1] - starts[0]) - faces[0] - faces[1];
+                    filled += kTurn / 2 * 0.75 * 0.75 * deep;
+                    for (int end = 0; end < (row.blind ? 1 : 2); ++end) {
+                        const std::string which = name + ", " + number(ends[end].x) + " " + number(ends[end].y) + " " + number(ends[end].z) + ": ";
+                        const Ray ray = rayInMillimetres(starts[end], ways[end]);
+                        Shape::Hit hit;
+                        const double open = before.nearest(ray, hit) ? hit.away * 1000 - faces[end] : 1e9;
+                        CHECK_MSG(row.blind ? std::fabs(open - deep) < 0.5 : open > deep, which + "no such hole in the file: plastic " + number(open) + " mm in, of " + number(deep));
+                        hit = {};
+                        const double plug = after.nearest(ray, hit) ? hit.away * 1000 - faces[end] : 1e9;
+                        CHECK_MSG(std::fabs(plug) < 0.5, which + "still open: plastic " + number(plug) + " mm behind the face");
+                    }
+                }
+            }
+            CHECK_NEAR(volumeOf(made) - volumeOf(mesh), filled, 0.2 * filled, name + ", mm3 of plastic more: ");
+        }
+        CHECK_MSG(seen == holed, "only " + number(seen.size()) + " of the parts with pinholes are there");
+    });
+}
+
+// ---- 3. How surfaces send light back --------------------------------------------------------------------------------------
 
 // The part of the light that a rough mirror of colour 1 sends back at the first go, by cosine: GGX with the height-correlated
 // Smith term, alpha = roughness squared. Integrated with NumPy in two different ways that agree to 0.002.
@@ -296,7 +425,7 @@ void testSurfaces() {
     });
 }
 
-// ---- 3. Whole pictures with a known answer ----------------------------------------------------------------------------------
+// ---- 4. Whole pictures with a known answer ----------------------------------------------------------------------------------
 
 struct Shot {
     std::vector<Tally> pixels;  // of each pixel, over all samples: the brightness of the green
@@ -545,7 +674,7 @@ void testLight(const std::string& meshes) {
     });
 }
 
-// ---- 4. Taking the picture ------------------------------------------------------------------------------------------------
+// ---- 5. Taking the picture ------------------------------------------------------------------------------------------------
 
 // A softbox that looks at the origin.
 double averageOf(const Picture& picture) {
@@ -730,6 +859,7 @@ int main(int argc, char** argv) {
     const double started = seconds();
     if (!broken) {
         testTrees(meshes);
+        testPinholes(meshes);
         testSurfaces();
         testLight(meshes);
         testExposure();

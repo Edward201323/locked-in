@@ -25,6 +25,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "camera.h"
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
@@ -2470,6 +2471,304 @@ void testJointMap(const std::string& folder) {
     }
 }
 
+// ---- The gliding camera ------------------------------------------------------------------------------------------------------
+
+double shorterTurn(double from, double to) {
+    return std::remainder(to - from, 2 * kPi);
+}
+
+// As in main.cpp: round this point, and the arm does not reach further from it than that. The table's top is a little under z = 0 there.
+const CameraRoom kRoom{{0.07, 0, 0.12}, 0.6, 0.01};
+
+CameraPose lookingFrom(double azimuth, double elevation, double away = 1) {
+    const double a = azimuth * kDegrees, e = elevation * kDegrees;
+    const Vec3 out{std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
+    return {kRoom.middle + out * away, std::atan2(-out.y, -out.x), -e};
+}
+
+std::string words(const CameraPose& pose) {
+    return words(pose.eye) + " heading " + number(pose.heading / kDegrees) + " pitch " + number(pose.pitch / kDegrees);
+}
+
+double azimuthOf(const CameraPose& pose) {
+    return std::atan2(pose.eye.y - kRoom.middle.y, pose.eye.x - kRoom.middle.x);
+}
+
+double elevationOf(const CameraPose& pose) {
+    const Vec3 out = pose.eye - kRoom.middle;
+    return std::atan2(out.z, std::hypot(out.x, out.y));
+}
+
+// Points of a part, no farther than about `apart` from each other.
+std::vector<Vec3> pointsAllOver(const Mesh& mesh, double apart) {
+    std::vector<Vec3> points;
+    std::set<std::array<int, 3>> taken;
+    for (size_t i = 0; i < mesh.vertices.size(); i += 18) {
+        const float* v = &mesh.vertices[i];
+        const Vec3 a{v[0], v[1], v[2]}, b{v[6], v[7], v[8]}, c{v[12], v[13], v[14]};
+        const int n = std::max(1, static_cast<int>(std::ceil(std::max({length(a - b), length(b - c), length(c - a)}) / apart)));
+        for (int j = 0; j <= n; ++j) {
+            for (int k = 0; j + k <= n; ++k) {
+                const Vec3 point = a + (b - a) * (static_cast<double>(j) / n) + (c - a) * (static_cast<double>(k) / n);
+                if (taken.insert({static_cast<int>(std::floor(point.x / apart)), static_cast<int>(std::floor(point.y / apart)), static_cast<int>(std::floor(point.z / apart))}).second) points.push_back(point);
+            }
+        }
+    }
+    return points;
+}
+
+// Points that are asked again and again which of them is the nearest. More than `kCell` away counts as that much.
+class Cloud {
+public:
+    void add(const Vec3& point) { cells_[cellOf(point)].push_back(point); }
+    double nearest(const Vec3& to) const {
+        double best = kCell;
+        const Cell middle = cellOf(to);
+        for (int i = 0; i < 27; ++i) {
+            const auto found = cells_.find({middle[0] + i / 9 - 1, middle[1] + i / 3 % 3 - 1, middle[2] + i % 3 - 1});
+            if (found == cells_.end()) continue;
+            for (const Vec3& point : found->second) best = std::min(best, length(point - to));
+        }
+        return best;
+    }
+
+private:
+    using Cell = std::array<int, 3>;
+    static constexpr double kCell = 0.04;
+    static Cell cellOf(const Vec3& p) { return {static_cast<int>(std::floor(p.x / kCell)), static_cast<int>(std::floor(p.y / kCell)), static_cast<int>(std::floor(p.z / kCell))}; }
+    std::map<Cell, std::vector<Vec3>> cells_;
+};
+
+// What every glide has to keep to, wherever it begins and ends, from two milliseconds to the next. Gives the places the eye was at.
+std::vector<Vec3> walkAlong(const CameraPose& from, const CameraPose& to, const std::vector<Vec3>& arm = {}) {
+    const std::string which = "from " + words(from) + " to " + words(to) + ": ";
+    const CameraGlide glide(from, to, kRoom, arm);
+    std::vector<Vec3> eyes{from.eye};
+    CHECK_MSG(glide.at(-0.1) == from && glide.at(0) == from, which + "it does not begin there");
+    CHECK_MSG(glide.at(CameraGlide::kSeconds) == to && glide.at(9) == to && glide.end() == to, which + "it does not end there");
+
+    const int steps = 250;
+    const double each = CameraGlide::kSeconds / steps, clear = kRoom.clear - 1e-9, step = 0.05;
+    const bool onlyAStep = length(to.eye - from.eye) < step;
+    CameraPose was = from;
+    double turned = 0, turnedBack = 0, around = 0, fastest = 0, lowest = 9, down = 0, nearArm = 0, first = 0, last = 0;
+    for (int i = 1; i <= steps; ++i) {
+        const CameraPose now = glide.at(i * each);
+        eyes.push_back(now.eye);
+        const double turn = shorterTurn(was.heading, now.heading), moved = length(now.eye - was.eye);
+        turned += turn, around += shorterTurn(azimuthOf(was), azimuthOf(now));
+        if (turn * shorterTurn(from.heading, to.heading) < 0) turnedBack = std::max(turnedBack, std::fabs(turn));
+        fastest = std::max(fastest, moved);
+        if (i == 1) first = moved;
+        if (i == steps) last = moved;
+        lowest = std::min(lowest, now.eye.z);
+        if (was.eye.z < kRoom.lowest) down = std::max(down, was.eye.z - now.eye.z);
+        // Within the arm's reach the camera only backs out or goes in. It does not circle or turn there, but for keeping above the table. If the
+        // arm is in the way it goes past it, which is not straight away from the middle.
+        if (length(now.eye - kRoom.middle) < clear && length(was.eye - kRoom.middle) < clear) {
+            nearArm = std::max(nearArm, std::fabs(turn));
+            const Vec3 before = was.eye - kRoom.middle, after = now.eye - kRoom.middle;
+            const bool onTable = std::min(was.eye.z, now.eye.z) <= kRoom.lowest + 1e-9, inMiddle = std::min(length(before), length(after)) < 1e-9;
+            if (!onTable && !inMiddle && arm.empty()) nearArm = std::max(nearArm, length(normalize(after) - normalize(before)));
+        }
+        was = now;
+    }
+    CHECK_MSG(std::fabs(turned - shorterTurn(from.heading, to.heading)) < 1e-6 && turnedBack < 1e-9, which + "it turns by " + number(turned / kDegrees) + " degrees, and back by " + number(turnedBack / kDegrees));
+    CHECK_MSG(lowest >= std::min({from.eye.z, to.eye.z, kRoom.lowest}) - 1e-9, which + "it goes down to " + number(lowest));
+    if (to.eye.z >= kRoom.lowest) CHECK_MSG(down < 1e-9, which + "from below the table's top it goes down first, by " + number(down));
+    CHECK_MSG(fastest < 40 * each, which + "it jumps by " + number(fastest) + " m");
+    CHECK_MSG(std::max(first, last) < 0.1 * fastest + 1e-9, which + "it starts or stops at once: " + number(first) + " m and " + number(last) + " m, " + number(fastest) + " m on the way");
+    if (onlyAStep) return eyes;
+    CHECK_MSG(nearArm < 1e-6, which + "it circles or turns where the arm can be");
+    // Nearly above or below the middle the direction one is in says nothing.
+    if (!arm.empty() || std::max(std::fabs(elevationOf(from)), std::fabs(elevationOf(to))) > 79 * kDegrees) return eyes;
+    const double wanted = shorterTurn(azimuthOf(from), azimuthOf(to));
+    CHECK_MSG(std::fabs(around - wanted) < 1e-6 || std::fabs(wanted) > kPi - 1e-6, which + "it goes round by " + number(around / kDegrees) + " degrees, not " + number(wanted / kDegrees));
+    return eyes;
+}
+
+void testCamera() {
+    const CameraPose home = lookingFrom(-55, 17), front = lookingFrom(0, 12), side = lookingFrom(-90, 12), top = lookingFrom(-90, 89);
+    const CameraPose views[] = {home, front, side, top};
+    const double half = CameraGlide::kSeconds / 2;
+
+    test("camera: a glide takes half a second, starts and stops gently and is half way in the middle");
+    {
+        CHECK(CameraGlide::kSeconds == 0.5);
+        const CameraGlide glide(front, side, kRoom);
+        CHECK_NEAR(azimuthOf(glide.at(half)) / kDegrees, -45, 1e-9);
+        CHECK_NEAR(shorterTurn(135 * kDegrees, glide.at(half).heading), 0, 1e-9);
+        CHECK_NEAR(glide.at(half).pitch / kDegrees, -12, 1e-9);
+        CHECK(std::fabs(azimuthOf(glide.at(0.05))) < 4 * kDegrees && std::fabs(azimuthOf(glide.at(0.45))) > 86 * kDegrees);
+    }
+
+    test("camera: from each view to each other one, a metre away from the arm and with it in the middle of the picture");
+    for (const CameraPose& from : views) {
+        for (const CameraPose& to : views) {
+            if (from == to) continue;
+            walkAlong(from, to);
+            const CameraGlide glide(from, to, kRoom);
+            for (double t = 0; t < CameraGlide::kSeconds; t += 0.01) {
+                const CameraPose now = glide.at(t);
+                const Vec3 forward{std::cos(now.pitch) * std::cos(now.heading), std::cos(now.pitch) * std::sin(now.heading), std::sin(now.pitch)};
+                const Vec3 toArm = kRoom.middle - now.eye;
+                CHECK_NEAR(length(toArm), 1, 1e-9);
+                CHECK_MSG(dot(normalize(toArm), forward) > std::cos(0.5 * kDegrees), "the arm is " + number(std::acos(dot(normalize(toArm), forward)) / kDegrees) + " degrees off the middle");
+            }
+        }
+    }
+
+    test("camera: the shorter way is the one across the back as well");
+    {
+        const CameraGlide glide(lookingFrom(170, 20), lookingFrom(-150, 20), kRoom);
+        CHECK_NEAR(shorterTurn(azimuthOf(glide.at(half)), -170 * kDegrees), 0, 1e-9);
+        walkAlong(lookingFrom(170, 20), lookingFrom(-150, 20));
+        // One who has turned round and round has a heading of more than a turn. The way back is still less than half of one.
+        CameraPose dizzy = home;
+        dizzy.heading += 6 * kPi;
+        walkAlong(dizzy, front);
+        CHECK_NEAR(CameraGlide(dizzy, front, kRoom).at(half).heading - dizzy.heading, shorterTurn(home.heading, front.heading) / 2, 1e-9);
+    }
+
+    test("camera: to Top and back the picture turns as far as it has to, and does not spin");
+    for (double azimuth = -180; azimuth < 180; azimuth += 15) {
+        for (const auto& [from, to] : {std::pair{lookingFrom(azimuth, 12), top}, std::pair{top, lookingFrom(azimuth, 12)}}) {
+            walkAlong(from, to);
+            const CameraGlide glide(from, to, kRoom);
+            for (int i = 1; i <= 100; ++i) {
+                const double fastest = 1.5 * std::fabs(shorterTurn(from.heading, to.heading)) / 100;  // of a turn that starts and stops gently
+                CHECK(std::fabs(shorterTurn(glide.at((i - 1) * 0.005).heading, glide.at(i * 0.005).heading)) < 1.001 * fastest + 1e-9);
+            }
+        }
+    }
+
+    Random random(11);
+    // Where one can get to with W A S D, looking anywhere: also close to the arm, and beside the table lower than its top. Not in the table
+    // or in the robot's foot, where there is nothing to see.
+    auto anywhere = [&]() {
+        while (true) {
+            CameraPose pose{kRoom.middle + random.direction() * random.between(0.02, 2.5), random.between(-7, 7), random.between(-89, 89) * kDegrees};
+            pose.eye.z = std::max(pose.eye.z, -0.02);
+            const bool overTable = std::fabs(pose.eye.x - 0.09) < 0.27 && std::fabs(pose.eye.y) < 0.21;
+            const bool inFoot = pose.eye.x > -0.05 && pose.eye.x < 0.12 && std::fabs(pose.eye.y) < 0.08 && pose.eye.z < 0.13;
+            if (!inFoot && (!overTable || pose.eye.z > kRoom.lowest)) return pose;
+        }
+    };
+    test("camera: from anywhere to a view: never under the table, clear of the arm, the shorter way and without a jump");
+    for (int i = 0; i < 4000; ++i) walkAlong(anywhere(), views[i % 4]);
+
+    test("camera: and to anywhere, as Home can be when it is a --camera");
+    for (int i = 0; i < 2000; ++i) walkAlong(i % 2 ? anywhere() : views[i / 2 % 4], anywhere());
+
+    test("camera: another view chosen on the way goes there from the spot the camera is at");
+    for (int i = 0; i < 2000; ++i) {
+        const CameraPose spot = CameraGlide(i % 2 ? anywhere() : views[i / 2 % 4], views[(i / 8 + 1) % 4], kRoom).at(random.between(0, CameraGlide::kSeconds));
+        walkAlong(spot, views[i % 4]);
+    }
+
+    test("camera: from exactly over, under and at the point it circles round, and from close beside it");
+    for (const Vec3 off : {Vec3{0, 0, 1}, Vec3{0, 0, 0.3}, Vec3{0, 0, -0.09}, Vec3{0, 0, 0}, Vec3{1e-9, 0, 0.5}, Vec3{0, 1e-4, 0.7}, Vec3{0.03, 0, 0.02}}) {
+        for (const CameraPose& to : views) walkAlong({kRoom.middle + off, 1.0, -0.4}, to), walkAlong(to, {kRoom.middle + off, 1.0, -0.4});
+    }
+
+    test("camera: a step of a few centimetres is taken straight, also beside the arm");
+    {
+        const CameraPose from{{0.25, 0.1, 0.2}, 0.3, -0.2}, to{{0.27, 0.12, 0.21}, 0.5, -0.1};
+        walkAlong(from, to);
+        CHECK_VEC(CameraGlide(from, to, kRoom).at(half).eye, (Vec3{0.26, 0.11, 0.205}), 1e-9);
+    }
+
+    test("camera: the arm reaches nowhere so far that a circling camera could meet it");
+    {
+        std::string error;
+        Robot robot;
+        CHECK_MSG(loadUrdf(TEST_URDF, robot, error), error);
+        std::map<std::string, Mesh> meshes;
+        for (const Link& link : robot.links) {
+            for (const Visual& visual : link.visuals) {
+                if (!meshes.count(visual.meshPath)) CHECK_MSG(loadStl(visual.meshPath, meshes[visual.meshPath], error), error);
+            }
+        }
+        double reach = 0;
+        std::vector<double> joints(robot.joints.size());
+        for (int i = 0; i < 20000; ++i) {
+            for (size_t j = 0; j < joints.size(); ++j) {
+                const double low = robot.joints[j].lower, high = robot.joints[j].upper;
+                joints[j] = i % 3 ? random.between(low, high) : random.next() < 0.5 ? low : high;
+            }
+            const std::vector<Mat4> placed = forwardKinematics(robot, joints);
+            for (size_t l = 0; l < robot.links.size(); ++l) {
+                for (const Visual& visual : robot.links[l].visuals) {
+                    const Mesh& mesh = meshes[visual.meshPath];
+                    const Mat4 at = placed[l] * visual.origin;
+                    for (int c = 0; c < 8; ++c) {
+                        const Vec3 corner = transformPoint(at, {c & 1 ? mesh.high.x : mesh.low.x, c & 2 ? mesh.high.y : mesh.low.y, c & 4 ? mesh.high.z : mesh.low.z});
+                        if (corner.z > -0.03) reach = std::max(reach, length(corner - kRoom.middle));
+                    }
+                }
+            }
+        }
+        CHECK_MSG(reach > 0.3 && reach < kRoom.clear - 0.05, "it reaches " + number(reach) + " m");
+
+        test("camera: from beside the arm and back it goes clear of the arm as it stands");
+        // The points the program gives the glide are 160 of each part. Between them there is room, so the way is also held against the surface.
+        std::map<std::string, std::vector<Vec3>> outlines, surfaces;
+        for (const auto& [path, mesh] : meshes) outlines[path] = outermostPoints(mesh, 160), surfaces[path] = pointsAllOver(mesh, 0.004);
+        const char* names[] = {"shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"};
+        const double folded[] = {0, -108, 88, 72, 15, -4}, stretched[] = {0, 0, 0, 0, 0, 20};
+        int inTheWay = 0;
+        for (int pose = 0; pose < 6;) {
+            for (int j = 0; j < 6; ++j) {
+                const int joint = robot.findJoint(names[j]);
+                const double low = robot.joints[joint].lower, high = robot.joints[joint].upper;
+                joints[joint] = pose > 1 ? random.between(low, high) : std::clamp((pose ? stretched : folded)[j] * kDegrees, low, high);
+            }
+            const std::vector<Mat4> placed = forwardKinematics(robot, joints);
+            std::vector<Vec3> arm;
+            Cloud points, surface;
+            double lowest = 9;
+            for (size_t l = 0; l < robot.links.size(); ++l) {
+                for (const Visual& visual : robot.links[l].visuals) {
+                    const Mat4 at = placed[l] * visual.origin;
+                    for (const Vec3& point : outlines[visual.meshPath]) {
+                        arm.push_back(transformPoint(at, point)), points.add(arm.back());
+                        if (static_cast<int>(l) != robot.root) lowest = std::min(lowest, arm.back().z);
+                    }
+                    for (const Vec3& point : surfaces[visual.meshPath]) surface.add(transformPoint(at, point));
+                }
+            }
+            if (lowest < 0) continue;  // through the table: the arm cannot stand like that
+            ++pose;
+            for (int spots = 0, tries = 0; spots < 80 && tries < 200000; ++tries) {
+                CameraPose spot{kRoom.middle + random.direction() * random.between(0.05, 0.58), random.between(-7, 7), random.between(-89, 89) * kDegrees};
+                // Seldom is the arm in the way from there. So three of four spots are close beside it, with it between them and where straight out leads.
+                const bool behind = spots % 4;
+                if (behind) spot.eye = arm[static_cast<size_t>(random.next() * arm.size())] + random.direction() * random.between(0.02, 0.1);
+                const double toPoints = points.nearest(spot.eye), toSurface = surface.nearest(spot.eye);
+                if (spot.eye.z < kRoom.lowest || toSurface < 0.02) continue;
+                if (behind) {
+                    const Vec3 out = spot.eye - kRoom.middle;
+                    double onTheWay = 9;
+                    for (double away = length(out); away < kRoom.clear; away += 0.01) onTheWay = std::min(onTheWay, surface.nearest(kRoom.middle + normalize(out) * away));
+                    if (onTheWay > 0.005) continue;
+                }
+                const CameraPose& view = views[spots++ / 4 % 4];
+                for (const auto& [from, to] : {std::pair(spot, view), std::pair(view, spot)}) {
+                    double nearPoints = 9, nearSurface = 9, straight = 9;
+                    for (const Vec3& eye : walkAlong(from, to, arm)) nearPoints = std::min(nearPoints, points.nearest(eye)), nearSurface = std::min(nearSurface, surface.nearest(eye));
+                    const std::string which = "from " + words(from) + " to " + words(to) + ": ";
+                    CHECK_MSG(nearPoints > std::min(0.02, 0.989 * toPoints), which + "it passes the points it was given at " + number(nearPoints) + " m, and " + number(toPoints) + " where it starts or ends");
+                    if (toSurface >= 0.03) CHECK_MSG(nearSurface >= 0.02, which + "it passes the arm at " + number(nearSurface) + " m, and is " + number(toSurface) + " away where it starts or ends");
+                    const CameraGlide unknowing(from, to, kRoom);
+                    for (int i = 0; i <= 100; ++i) straight = std::min(straight, surface.nearest(unknowing.at(i * CameraGlide::kSeconds / 100).eye));
+                    inTheWay += straight < 0.01;
+                }
+            }
+        }
+        CHECK_MSG(inTheWay > 500, "the arm is in the way only " + number(inTheWay) + " times, so this tested little");
+    }
+}
+
 void testUdp() {
     std::string error;
     UdpReceiver receiver;
@@ -3105,6 +3404,7 @@ int main() {
     testSelfCollision(scratch);
     testPretendArm();
     testJointMap(scratch);
+    testCamera();
     testUdp();
     testPng(scratch);
     testShapes();

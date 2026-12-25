@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the simulator's menu from end to end. Needs no arm; takes about two minutes.
+"""Check the simulator's menu from end to end. Needs no arm; takes about three minutes.
 
     python simulator/test_menu.py            # everything
     python simulator/test_menu.py playback   # only the scenarios whose name contains "playback"
@@ -23,14 +23,18 @@ their windows open and close as they run; leave them alone then.
 """
 
 import concurrent.futures
+import contextlib
+import itertools
 import math
 import os
 import pathlib
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import zlib
@@ -45,13 +49,17 @@ import test_play_on_arm as T  # noqa: E402
 
 REST = P.to_angles(P.rest_pose(T.CAL), T.CAL)
 PAN, LIFT, ELBOW, WRIST, ROLL, GRIPPER = range(6)
-STYLES = "Isaac|Studio"
+STYLES = "Traced|Studio"
 GRID = "10 cm grid on the table (G)"
 # What each page of the menu holds when nothing is going on. The recordings' page has the list as well.
 ARM = "Live arm|Edit servos / move gripper|Move the real arm"
 VIEW = "Home (R)|Front (1)|Side (2)|Top (3)|" + STYLES + "|" + GRID + "|Picture (P)|Video (V)"
 RAIL = "Arm|Recordings|View|Keys|Hide menu"
 LOOKED_AT = (0.07, 0.0, 0.12)
+# The simulator starts in the traced style, and so do the scenarios about what one sees at the start. The others use Studio: they run four at
+# a time on one graphics chip. The traced view has tests of its own, in test_traced.py.
+STUDIO = ["--style", "studio"]
+THERE = "wait-for gliding 0 3"  # the camera takes half a second to a view
 if "--show" not in sys.argv:
     os.environ["SO101_HIDDEN"] = "1"  # no window, so nothing takes the keyboard from whoever is working
 
@@ -260,15 +268,36 @@ class Checks:
         self("the simulator finished without a failed step", run.code == 0, f"exit {run.code}: {run.err.strip()[-300:]}")
 
 
+VIEWS = {"home": (-55, 17, 125), "front": (0, 12, 180), "side": (-90, 12, 90), "top": (-90, 89, 90)}  # azimuth, elevation, heading
+
+
+def looks_from(c, state, view, what):
+    azimuth, elevation, heading = VIEWS[view]
+    a, e = math.radians(azimuth), math.radians(elevation)
+    eye = [LOOKED_AT[0] + math.cos(e) * math.cos(a), LOOKED_AT[1] + math.cos(e) * math.sin(a), LOOKED_AT[2] + math.sin(e)]
+    got = numbers(state, "eye")
+    c(f"{what}: the camera is a metre from the arm, where that view puts it",
+      max(abs(g - w) for g, w in zip(got, eye)) < 1e-6, f"eye {got}, wanted {[round(v, 4) for v in eye]}")
+    turned = (number(state, "heading_deg") - heading + 180) % 360 - 180
+    c(f"{what}: it faces the arm", abs(turned) < 1e-6 and abs(number(state, "pitch_deg") + elevation) < 1e-6,
+      f"heading {state['heading_deg']}, pitch {state['pitch_deg']}")
+
+
+def circling(state) -> tuple[float, float, float]:
+    """How far round the arm the camera is and how far above it, in degrees, and how far away."""
+    x, y, z = (a - b for a, b in zip(numbers(state, "eye"), LOOKED_AT))
+    return degrees(math.atan2(y, x)), degrees(math.atan2(z, math.hypot(x, y))), math.hypot(x, y, z)
+
+
 def idle_views_pictures(c, root, port):
     """The menu's pages with nothing running; the fixed views; saving pictures; the frame log."""
     folder = make_folder(root, "idle", {"older": wave(4), "newer": wave(8)})
     log = folder / "frames.csv"
     run = simulate(folder, port, [
         "state idle",
-        "key 1", "state front", "key 2", "state side", "key 3", "state top", "key r", "state home",
-        "click-on View", "state view_page", "click-on Front (1)", "state front_button", "click-on Top (3)", "state top_button",
-        "click-on Side (2)", "state side_button", "click-on Home (R)", "state home_button",
+        "key 1", THERE, "state front", "key 2", THERE, "state side", "key 3", THERE, "state top", "key r", THERE, "state home",
+        "click-on View", "state view_page", "click-on Front (1)", THERE, "state front_button", "click-on Top (3)", THERE, "state top_button",
+        "click-on Side (2)", THERE, "state side_button", "click-on Home (R)", THERE, "state home_button",
         "key p", "wait 0.4", "state after_p",
         "key P", "wait 0.4", "state after_shift_p",
         "click-on Picture (P)", "wait 0.4", "state after_button",
@@ -295,20 +324,8 @@ def idle_views_pictures(c, root, port):
       (idle["edit_real_arm"], idle["with_real_arm"], idle["record_real_arm"]))
     c("no ball is shown with nothing running", idle["ik_shown"] == "0", idle["ik_shown"])
 
-    def looks_from(state, azimuth, elevation, heading, what):
-        a, e = math.radians(azimuth), math.radians(elevation)
-        eye = [LOOKED_AT[0] + math.cos(e) * math.cos(a), LOOKED_AT[1] + math.cos(e) * math.sin(a), LOOKED_AT[2] + math.sin(e)]
-        got = numbers(state, "eye")
-        c(f"{what}: the camera is a metre from the arm, where that view puts it",
-          max(abs(g - w) for g, w in zip(got, eye)) < 1e-6, f"eye {got}, wanted {[round(v, 4) for v in eye]}")
-        turned = (number(state, "heading_deg") - heading + 180) % 360 - 180
-        c(f"{what}: it faces the arm", abs(turned) < 1e-6 and abs(number(state, "pitch_deg") + elevation) < 1e-6,
-          f"heading {state['heading_deg']}, pitch {state['pitch_deg']}")
-
-    looks_from(run["home"], -55, 17, 125, "R")
-    looks_from(run["front"], 0, 12, 180, "1")
-    looks_from(run["side"], -90, 12, 90, "2")
-    looks_from(run["top"], -90, 89, 90, "3")
+    for name, key in (("home", "R"), ("front", "1"), ("side", "2"), ("top", "3")):
+        looks_from(c, run[name], name, key)
     for key, button in (("home", "home_button"), ("front", "front_button"), ("side", "side_button"), ("top", "top_button")):
         c(f"the {key} button does what its key does", run[key]["eye"] == run[button]["eye"] and run[key]["pitch_deg"] == run[button]["pitch_deg"],
           run[button]["eye"])
@@ -328,7 +345,7 @@ def idle_views_pictures(c, root, port):
         c(f"{name}: the picture's name shows over the view", run[name]["toast"].startswith("Saved screenshots/so101-"), run[name]["toast"])
 
     rows = [line.split(",") for line in log.read_text().splitlines()]
-    c("the frame log has its five columns", rows[0] == ["t_s", "frame_ms", "work_ms", "sample_seq", "sample_age_ms"], rows[0])
+    c("the frame log has its seven columns", rows[0] == ["t_s", "frame_ms", "work_ms", "sample_seq", "sample_age_ms", "traced", "traced_width"], rows[0])
     frames = [[float(v) if v else None for v in row] for row in rows[1:]]
     drawn = int(run.out.split("Drew ")[1].split(" frames")[0])
     c("it has a line for every frame but the last", len(frames) == drawn - 1, f"{len(frames)} lines, {drawn} frames")
@@ -339,6 +356,69 @@ def idle_views_pictures(c, root, port):
       max(f[2] - f[1] for f in frames))
     c("no sample is logged when none arrived", all(f[3] is None and f[4] is None for f in frames), "")
     c("frame times are summed up on exit", "Frame time: median" in run.out and "95th percentile" in run.out, run.out[-300:])
+
+
+def gliding(c, root, port):
+    """The camera on its way from one view to another: half a second, round the arm, until somebody takes over."""
+    folder = make_folder(root, "gliding", {"wave": wave(4)})
+    run = simulate(folder, port, [
+        "state start", "key 1", "state to_front", "wait 0.05", "state front", "key 2", "state to_side", THERE, "state side", "key r", THERE,
+        # what takes over does so where the camera is by then: half the way along
+        "key 3", "wheel 300 300 1", "state scrolled", "wait 0.6", "state scrolled_later", "key r", THERE,
+        "key 2", "drag 300 300 400 300", "state dragging", "wait 1.5", "state dragged", "key r", THERE,
+        "key 1", "hold w 0.3", "wait 0.6", "state walked", "key r", THERE,
+        "key 3", "key 1", "state turned_off", THERE, "state then_front", "key r", THERE,
+        "key 3", "key 3", "wait 0.1", "state asked_twice",
+        "click-on View", "click-on Front (1)", "state button_to_front", "quit",
+    ], STUDIO)
+    c.ran_clean(run)
+    c("a view's key lets the camera go there, and does not put it there", run["to_front"]["gliding"] == "1" and run["start"]["gliding"] == "0", run["to_front"]["gliding"])
+    # Looked at 0.25 and 0.55 s after the key. A busy Mac may be late with either, but that does not make it look longer than it is.
+    c("it takes about half a second", run["front"]["gliding"] == "0", f"still on its way {number(run['front'], 'time') - number(run['start'], 'time') - 0.25:.2f} s after the key")
+    looks_from(c, run["front"], "front", "it arrives")
+    for name, first, last in (("to_front", -55, 0), ("to_side", 0, -90), ("button_to_front", -90, 0)):
+        around, above, away = circling(run[name])
+        c(f"{name}: a quarter of a second later it is on its way", min(first, last) + 5 < around < max(first, last) - 5, f"at {around:.0f} degrees, from {first} to {last}")
+        c(f"{name}: ... round the arm and not through it", 0.98 < away < 1.02 and above > 11, f"{away:.3f} m away, {above:.0f} degrees up")
+    c("the button glides as the key does", run["button_to_front"]["gliding"] == "1", run["button_to_front"]["gliding"])
+
+    scrolled, later = run["scrolled"], run["scrolled_later"]
+    c("scrolling over the view stops it where it is", scrolled["gliding"] == "0" and scrolled["eye"] == later["eye"] and scrolled["pitch_deg"] == later["pitch_deg"], later["eye"])
+    c("... half the way up", 25 < circling(later)[1] < 80, f"{circling(later)[1]:.0f} degrees up")
+    dragging, dragged = run["dragging"], run["dragged"]
+    c("dragging takes over at once", dragging["gliding"] == "0" and dragging["eye"] == dragged["eye"] and -85 < circling(dragged)[0] < -60, dragged["eye"])
+    turned = (number(dragged, "heading_deg") - circling(dragged)[0]) % 360 - 180  # from facing the arm, as it did on the way
+    c.near("... and turns the view from where it looked by then, and nothing else does", turned, -100 * 0.2, 0.5)
+    around, above, away = circling(run["walked"])
+    c("a movement key takes over at once", run["walked"]["gliding"] == "0" and -50 < around < -5, f"at {around:.0f} degrees")
+    c.near("... and walks from there, half a metre a second", away, 1 - 0.3 * 0.5, 0.06)
+    # Had it gone up first it would be at 50 degrees by now, and had it begun again from home at 15.
+    c("another view chosen on the way is gone to from there", run["turned_off"]["gliding"] == "1" and 22 < circling(run["turned_off"])[1] < 44, f"{circling(run['turned_off'])[1]:.0f} degrees up")
+    looks_from(c, run["then_front"], "front", "... and arrived at")
+    c("asking twice for the same view does not begin afresh", run["asked_twice"]["gliding"] == "0", run["asked_twice"]["gliding"])
+    looks_from(c, run["asked_twice"], "top", "... it is there in the time of one")
+
+    # Two keys within one frame, or from one to the next: the camera is asked to go back before it has moved at all.
+    run = simulate(folder, port, ["wait 0.5", "key r", "wait 0.8", "state end", "quit"], STUDIO + ["--press", "2"])
+    c.ran_clean(run)
+    looks_from(c, run["end"], "home", "sent away and back at once, it stays")
+
+    # After a flick on a trackpad the wheel goes on turning for a second. It is not turned by somebody who wants to take over from a glide
+    # that began only then; one that starts to turn during the glide is.
+    run = simulate(folder, port, ["key 1", THERE, "wheel 300 200 -0.3 0.9", "key 2", "state old", THERE, "state old_there", "wait 1", "key 1", "wheel 300 200 -0.3 0.3", "state new", "wait 0.6", "state new_later", "quit"], STUDIO)
+    c.ran_clean(run)
+    old, new, later = run["old"], run["new"], run["new_later"]
+    c("the rest of an earlier flick does not stop a glide", old["gliding"] == "1" and -85 < circling(old)[0] < -5, (old["gliding"], f"at {circling(old)[0]:.0f} degrees"))
+    looks_from(c, run["old_there"], "side", "... it arrives")
+    c("a flick that begins on the way does", new["gliding"] == "0" and new["eye"] == later["eye"], (new["gliding"], new["eye"], later["eye"]))
+    c("... half the way along", -80 < circling(later)[0] < -10, f"at {circling(later)[0]:.0f} degrees")
+
+    # In the crook of the arm, straight away from the middle would be through it.
+    run = simulate(folder, port, ["wait 0.5", "key 1", "state leaving", THERE, "state gone", "quit"], STUDIO + ["--pose", 0, 0, 0, 0, 0, 0.3, "--camera", 0.18, 0.01, 0.18, 1, 0, 0.18, 38])
+    c.ran_clean(run)
+    around, above, _ = circling(run["leaving"])  # 5 and 29 degrees where it begins, and 0 and 12 where it is going
+    c("from the crook of the arm the camera does not leave straight through it", run["leaving"]["gliding"] == "1" and not (-1 < around < 6 and 11 < above < 30), f"at {around:.0f} degrees, {above:.0f} up")
+    looks_from(c, run["gone"], "front", "... and arrives all the same")
 
 
 def playback_on_screen(c, root, port):
@@ -363,7 +443,7 @@ def playback_on_screen(c, root, port):
         "click-on Play", "wait 0.8", "state again", "click-on < Back", "state main_while_playing",
         "click-on Stop", "wait 0.3", "state stopped",
         "wait 0.3", "quit",
-    ], ["--frame-log", log])
+    ], STUDIO + ["--frame-log", log])
     c.ran_clean(run)
     page = run["page"]
     c("clicking a recording opens its page", (page["page"], page["chosen"]) == ("Recording", "wave"), (page["page"], page["chosen"]))
@@ -446,7 +526,7 @@ def rename_and_delete(c, root, port):
         "click-on gone", "click-on Delete", "click-on Delete", "wait 0.4", "state deleted_by_button",
         "click-on beta", "click-on < Back", "state back",
         "quit",
-    ])
+    ], STUDIO)
     c.ran_clean(run)
     renaming = run["renaming"]
     c("Rename gives the name box the keyboard", renaming["editing"] == "1", renaming["editing"])
@@ -497,7 +577,7 @@ def long_list(c, root, port):
     run = simulate(folder, port, [
         "click-on Recordings", "state top", "scroll -3", "state down_three", "scroll -10", "state bottom", "scroll 1", "state up_one", "scroll 50", "state top_again",
         "scroll -3", "click-on r01", "state opened", "quit",
-    ])
+    ], STUDIO)
     c.ran_clean(run)
 
     def shown(state):
@@ -529,7 +609,7 @@ def record_by_hand(c, root, port):
         "key esc", "wait 0.8", "state escaped",
         "click-on + New recording", "click-on Start", "wait 4.5", "click-on Stop and save (Space)", "wait 0.9", "state saved_by_button",
         "quit",
-    ])
+    ], STUDIO)
     c.ran_clean(run)
     page = run["page"]
     c("+ New recording opens its page with a free name", (page["page"], page["name_typed"]) == ("NewRecording", "take-01"), (page["page"], page["name_typed"]))
@@ -604,7 +684,7 @@ def record_with_sliders(c, root, port):
         "dragball 80 600", "wait 5.0", "state pushed_down",
         "key space", "wait 0.4", "state finishing", "wait 9", "state saved",
         "quit",
-    ])
+    ], STUDIO)
     c.ran_clean(run)
     c("the switch chooses the sliders", run["switched"]["record_real_arm"] == "0", run["switched"]["record_real_arm"])
     counting = run["counting"]
@@ -678,7 +758,7 @@ def fold_home(c, root, port):
         "click-on Start", "wait 3.8", *turned, "state turned", "key space", "wait 0.3", "state folding", "wait 11", "state folded",
         "click-on + New recording", "click-on Start", "wait 3.8", *again, "state again", "click-on Stop and save (Space)", "wait 11", "state folded_again",
         "click-on + New recording", "click-on Start", "wait 3.8", "slide Elbow 0.7", "wait 3.2", "slide Wrist roll 0.2", "wait 3", "close", "wait 0.5", "state closing", "wait 20",
-    ])
+    ], STUDIO)
     c.ran_clean(run)
     c("the wrist is far from where it rests", degrees(abs(numbers(run["turned"], "led_pose")[ROLL] - REST[ROLL])) > 150, run["turned"]["led_pose"])
     c("on the way back the chip over the view is not telling anyone that something is in the way", not run["folding"]["toast"], run["folding"]["toast"])
@@ -709,11 +789,11 @@ def pose_on_screen(c, root, port):
         "slide Elbow 1", "wait 3.6", "state folded_at_once", "wait 1.5", "state folded", "slide Elbow 0.25", "wait 4.0", "state reopened",
         "slide Shoulder pan 0.2", "slide Wrist flex 0.6", "wait 3.5", "state panned",
         "dragball 50 -40", "wait 3.0", "state followed",
-        "dragball 0 700", "wait 0.9", "state down_dragging", "wait 4.5", "state down",
-        "dragball -900 -900", "wait 1.0", "state far_dragging", "wait 3.5", "state far_let_go",
+        "dragball 0 900", "wait 0.7", "state down_dragging", "wait 4.5", "state down",
+        "dragball -1300 -1300", "wait 0.6", "state far_dragging", "wait 3.5", "state far_let_go",
         "click-on Done", "wait 0.3", "state finishing", "wait 9", "state done",
         "quit",
-    ])
+    ], STUDIO)
     c.ran_clean(run)
     c("the box under the button can be unticked", run["unticked"]["edit_real_arm"] == "0", run["unticked"]["edit_real_arm"])
     on = run["on"]
@@ -751,6 +831,7 @@ def pose_on_screen(c, root, port):
     c("the gripper follows a ball dragged a little way", number(followed, "ik_miss") == 0 and followed["slider_goal"] != run["panned"]["slider_goal"], followed["slider_goal"])
     c("... the pretend arm arriving at the solver's pose", max(abs(a - b) for a, b in zip(numbers(followed, "led_pose"), numbers(followed, "slider_goal"))) < 1e-6, "")
     down = run["down"]
+    # The pretend hand lets go 1.3 s after it took the ball. Both looks at it are well before that, as a busy Mac may be late with them.
     c("dragged far below the table, the ball stops on it", numbers(run["down_dragging"], "ik_target")[2] < 0.03, run["down_dragging"]["ik_target"])
     c("... and the arm stops at the table instead of going through", number(down, "arm_depth") <= 2e-4, f"{number(down, 'arm_depth') * 1000:.2f} mm")
     far = run["far_dragging"]
@@ -783,7 +864,7 @@ def drive_the_arm(c, root, port):
         "dragball -40 -110", "wait 4.5", "state dragged",
         "click-on Done", "wait 0.3", "state asked", "wait 12", "state done",
         "quit",
-    ], timeout=150)
+    ], STUDIO, timeout=150)
     c.ran_clean(run)
     asks = run["asks"]
     c("ticked, the button asks first", (asks["page"], asks["source"]) == ("ConfirmEdit", "None"), (asks["page"], asks["source"]))
@@ -839,7 +920,7 @@ def close_while_driving(c, root, port):
     run = simulate(folder, port, [
         "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait 2.0",
         "slide Elbow 0.5", "wait 2.0", "state away", "close", "wait 0.5", "state closing",
-    ], timeout=60)
+    ], STUDIO, timeout=60)
     c.ran_clean(run)
     c("the arm had been moved away from rest", degrees(abs(numbers(run["away"], "last_sample")[ELBOW] - A_rest_of_servos()[ELBOW])) > 40, run["away"]["last_sample"])
     closing = run["closing"]
@@ -858,7 +939,7 @@ def play_on_the_arm(c, root, port):
         "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "state playing", "wait 3.3", "state after_dip",
         "key space", "wait 0.4", "state stopping", "wait 12", "state stopped",
         "quit",
-    ], timeout=150)
+    ], STUDIO, timeout=150)
     c.ran_clean(run)
     asks = run["asks"]
     c("Space on the page, with the real arm ticked, asks first", (asks["page"], asks["source"]) == ("ConfirmArmPlayback", "None"), (asks["page"], asks["source"]))
@@ -897,7 +978,7 @@ def play_on_the_arm_to_the_end(c, root, port):
         "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 3.0", "state playing", "wait 8", "state played",
         "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "click-on Stop: back to rest", "wait 10", "state stopped",
         "quit",
-    ], timeout=150)
+    ], STUDIO, timeout=150)
     c.ran_clean(run)
     c.near("it plays", number(run["playing"], "play_total"), 4.99, 0.02)
     played = run["played"]
@@ -915,7 +996,7 @@ def live_arm(c, root, port):
     run = simulate(folder, port, [
         "click-on Live arm", "wait 0.3", "state connecting", "wait 2.4", "state live", "wait 1.0", "state live_on",
         "click-on Stop", "wait 0.3", "state stopped", "quit",
-    ])
+    ], STUDIO)
     c.ran_clean(run)
     c("Live arm starts at once", run["connecting"]["source"] == "Live", run["connecting"]["source"])
     live = run["live"]
@@ -933,7 +1014,7 @@ def live_arm(c, root, port):
     script = broken / "streamer" / "stream_angles.py"
     script.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(\"No USB serial port found. Is the arm's controller board plugged in?\")\n")
     run = simulate(broken, port, ["click-on Live arm", "wait 1.5", "state failed", "click-on Recordings", "click-on wave", "click-on Move the real arm",
-                                  "click-on Play", "wait 1.5", "state play_failed", "quit"])
+                                  "click-on Play", "wait 1.5", "state play_failed", "quit"], STUDIO)
     c.ran_clean(run)
     failed = run["failed"]
     c("with no arm, Live arm stops and gives the script's reason, in amber",
@@ -943,10 +1024,31 @@ def live_arm(c, root, port):
       run["play_failed"]["status"].startswith("Could not play wave: No USB serial port found") and run["play_failed"]["status_is_warning"] == "1", run["play_failed"]["status"])
 
     script.unlink()
-    run = simulate(broken, port, ["click-on Live arm", "wait 1.0", "state missing", "quit"])
+    run = simulate(broken, port, ["click-on Live arm", "wait 1.0", "state missing", "quit"], STUDIO)
     c.ran_clean(run)
     c("a script that is not there is reported, in amber, and nothing runs", run["missing"]["source"] == "None" and run["missing"]["status_is_warning"] == "1",
       run["missing"]["status"])
+
+
+@contextlib.contextmanager
+def streaming(port, values):
+    """Somebody who sends the simulator the same sample a hundred times a second, as stream_angles.py does."""
+    over = threading.Event()
+
+    def send():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            for seq in itertools.count():
+                if over.wait(0.01):
+                    return
+                sock.sendto(A.format_sample(seq, time.time(), values).encode(), ("127.0.0.1", port))
+
+    thread = threading.Thread(target=send)
+    thread.start()
+    try:
+        yield
+    finally:
+        over.set()
+        thread.join()
 
 
 def command_line(c, root, port):
@@ -960,35 +1062,52 @@ def command_line(c, root, port):
     c.ran_clean(run)
     c("--live starts following the arm at once", run["s"]["source"] == "Live" and number(run["s"], "samples_per_second") > 90, (run["s"]["source"], run["s"]["samples_per_second"]))
 
-    run = simulate(folder, port, ["wait 0.3", "state s", "key 2", "key p", "wait 0.4", "state side", "key esc"], ["--pose", 10, -20, 30, 40, 50, 0.5])
+    run = simulate(folder, port, ["wait 0.3", "state s", "key 2", THERE, "key p", "wait 0.4", "state side", "wheel 300 300 1", "wait 0.3", "key 1", THERE, "state front", "key esc"],
+                   ["--pose", 10, -20, 30, 40, 50, 0.5])
     c("--pose holds that pose, and Esc quits", run.code == 0, f"exit {run.code}: {run.err[-200:]}")
     wanted = [math.radians(v) for v in (10, -20, 30, 40, 50)] + [0.5]
     c("... the pose given, in degrees", max(abs(a - b) for a, b in zip(numbers(run["s"], "last_sample"), wanted)) < 1e-9, run["s"]["last_sample"])
     c("... with no menu", run["s"]["controls"] == "", run["s"]["controls"])
-    c("... the view keys still working", abs(number(run["side"], "heading_deg") - 90) < 1e-6, run["side"]["heading_deg"])
+    looks_from(c, run["side"], "side", "... the view keys still working")
+    looks_from(c, run["front"], "front", "... also after a turn of the wheel, which has nothing to scroll there")
     shots = list((folder / "shots").glob("*.png"))
     width, height = (int(v) for v in run["s"]["window"].split())
     size = png_size(shots[0]) if len(shots) == 1 else (0, 0)
     c("... and P saving the view, which is then the whole window", size[0] >= width and size[0] * height == size[1] * width, [png_size(p) for p in shots])
 
-    run = simulate(folder, port, ["state s", "quit"], ["--view", 30, 20])
+    run = simulate(folder, port, ["state s", "quit"], STUDIO + ["--view", 30, 20])
     a, e = math.radians(30), math.radians(20)
     eye = [LOOKED_AT[0] + math.cos(e) * math.cos(a), LOOKED_AT[1] + math.cos(e) * math.sin(a), LOOKED_AT[2] + math.sin(e)]
     c("--view puts the camera that far round and above", max(abs(g - w) for g, w in zip(numbers(run["s"], "eye"), eye)) < 1e-9, run["s"]["eye"])
-    run = simulate(folder, port, ["state s", "key 1", "key r", "state reset", "quit"], ["--camera", 1, 0, 0.5, 0, 0, 0.1, 45])
+    run = simulate(folder, port, ["state s", "key 1", THERE, "key r", THERE, "state reset", "quit"], STUDIO + ["--camera", 1, 0, 0.5, 0, 0, 0.1, 45])
     c("--camera puts it exactly", numbers(run["s"], "eye") == [1, 0, 0.5], run["s"]["eye"])
     c("... looking at the point given", abs(abs(number(run["s"], "heading_deg")) - 180) < 1e-6 and abs(number(run["s"], "pitch_deg") + degrees(math.atan2(0.4, 1))) < 1e-6,
       (run["s"]["heading_deg"], run["s"]["pitch_deg"]))
     c("... and R comes back to it", run["reset"]["eye"] == run["s"]["eye"] and run["reset"]["pitch_deg"] == run["s"]["pitch_deg"], run["reset"]["eye"])
 
     picture = folder / "one.png"
-    run = simulate(folder, port, [], ["--after", 0.5, "--screenshot", picture])
-    c("--screenshot saves a picture and quits", run.code == 0 and picture.exists() and png_size(picture)[0] >= 1280, f"exit {run.code}")
-    c("... after waiting as long as --after says", run.out.count("Saved") == 1 and float(run.out.split(" frames in ")[1].split(" s")[0]) >= 0.5, run.out[-200:])
+    run = simulate(folder, port, ["key 1", "state s"], ["--size", 640, 400, "--after", 1.0, "--screenshot", picture])
+    size = png_size(picture) if picture.exists() else (0, 0)
+    c("--screenshot saves a picture of the window and quits", run.code == 0 and size[0] >= 640 and size[0] % 640 == 0 and size[0] * 400 == size[1] * 640, f"exit {run.code}, {size}")
+    c("... after waiting as long as --after says", run.out.count("Saved") == 1 and float(run.out.split(" frames in ")[1].split(" s")[0]) >= 1.0, run.out[-200:])
+    looks_from(c, run["s"], "front", "... with nobody to see the camera glide, a view's key puts it there at once")
+
+    def middle(name, *more):
+        path = folder / f"{name}.png"
+        simulate(folder, port, [], STUDIO + ["--hide-menu", "--size", 640, 400, "--screenshot", path, *more])
+        width, height, rows = png_pixels(path)
+        return b"".join(row[3 * (width // 5):3 * (width * 4 // 5)] for row in rows[height // 5:height * 4 // 5])
+
+    apart = lambda a, b: sum(abs(x - y) for x, y in zip(a[::7], b[::7])) / len(a[::7])
+    nothing = middle("nothing")
+    with streaming(port, [0, -1.6, 1.7, 1.4, 1.5, 0.13]):
+        at_once, later = middle("streamed"), middle("streamed_later", "--after", 0.8)
+    c("--screenshot with samples arriving is of the pose they give, not of the arm before the first", apart(at_once, nothing) > 2, f"{apart(at_once, nothing):.2f} levels apart on average")
+    c("... the same as after a while", apart(at_once, later) < 0.5, f"{apart(at_once, later):.2f} levels apart on average")
 
     run = simulate(folder, port, ["wait 0.5", "key esc"])
     c("Esc on the main page quits", run.code == 0, f"exit {run.code}")
-    run = simulate(folder, port, ["wait 0.5", "close"])
+    run = simulate(folder, port, ["wait 0.5", "close"], STUDIO)
     c("closing the window quits", run.code == 0, f"exit {run.code}")
     c("the rates are printed on the way out", "Drew " in run.out and "Received 0 samples" in run.out, run.out[-200:])
 
@@ -1016,20 +1135,21 @@ def command_line(c, root, port):
 
 
 def rendering(c, root, port):
-    """The picture itself: that the arm, the platform, the ground and the sky are drawn, and drawn the same every time."""
+    """The picture itself, in Studio: that the arm, the platform and the paper behind them are drawn, and drawn the same every time."""
     folder = make_folder(root, "rendering", {"wave": wave(4)})
 
     def picture(name, *pose, view=(-55, 17)):
         path = folder / f"{name}.png"
-        done = subprocess.run([str(SIMULATOR), "--pose", *[str(v) for v in pose], "--view", str(view[0]), str(view[1]), "--after", "0.3", "--screenshot", str(path)],
-                              capture_output=True, text=True, timeout=60)
+        done = subprocess.run([str(SIMULATOR), *STUDIO, "--size", "640", "400", "--pose", *[str(v) for v in pose], "--view", str(view[0]), str(view[1]), "--after", "0.3",
+                               "--screenshot", str(path)], capture_output=True, text=True, timeout=60)
         assert done.returncode == 0, done.stderr
         return png_pixels(path)
 
-    def differing(a, b):
-        """Where two pictures of the same size differ: how many pixels, and the box they lie in."""
+    def differing(a, b, by=1):
+        """Where two pictures of the same size differ: how many pixels, and the box they lie in. In Studio the lens spreads a little of all light
+        over the whole picture, so when anything moves, spots far away can change by one level."""
         spots = [(x, y) for y, (row_a, row_b) in enumerate(zip(a[2], b[2])) if row_a != row_b
-                 for x in range(a[0]) if row_a[3 * x:3 * x + 3] != row_b[3 * x:3 * x + 3]]
+                 for x in range(a[0]) if any(abs(p - q) >= by for p, q in zip(row_a[3 * x:3 * x + 3], row_b[3 * x:3 * x + 3]))]
         if not spots:
             return 0, None
         return len(spots), (min(x for x, _ in spots), min(y for _, y in spots), max(x for x, _ in spots), max(y for _, y in spots))
@@ -1044,35 +1164,39 @@ def rendering(c, root, port):
         at = 3 * min(width - 1, int(x * width))
         return row[at], row[at + 1], row[at + 2]
 
-    sky, ground = pixel(0.5, 0.02), pixel(0.05, 0.97)
-    c("the top of the picture is sky: light, and no redder than it is blue", min(sky) > 150 and sky[2] >= sky[0], sky)
-    c("the bottom is ground: darker than the sky, and bluish grey", sum(ground) < sum(sky) - 90 and ground[2] > ground[0], ground)
+    far, near = pixel(0.5, 0.02), pixel(0.5, 0.97)
+    c("the top of the picture is the paper further back: grey, without a colour", 100 < min(far) and max(far) - min(far) < 8, far)
+    c("the bottom is the paper in front: lighter, and just as grey", sum(near) > sum(far) + 90 and max(near) - min(near) < 8, near)
     colours = {pixel(x / 20, y / 20) for x in range(20) for y in range(20)}
     c("the picture is not one flat colour", len(colours) > 40, f"{len(colours)} different colours at 400 spots")
     middle = [pixel(0.3 + 0.4 * x / 80, 0.15 + 0.6 * y / 80) for x in range(80) for y in range(80)]
-    white = sum(1 for r, g, b in middle if min(r, g, b) > 215)
+    white = sum(1 for r, g, b in middle if min(r, g, b) > 200)  # the paper there is 192 at most
     black = sum(1 for r, g, b in middle if max(r, g, b) < 45)
     c("the arm's white parts are drawn", white > 60, f"{white} of 6400 spots near the middle are white")
     c("... and its black servos", black > 10, f"{black} of 6400 spots near the middle are black")
 
     folded = picture("folded", 0, -94, 97, 79, 86, 0.13)
-    count, box = differing(first, folded)
+    count, box = differing(first, folded, 2)
     c("a different pose is a different picture", count > 0.01 * width * height, f"{count} pixels differ")
-    c("... the same along the top and down the left, where only sky and ground are", box is not None and box[0] > 0.05 * width and box[1] > 0.02 * height,
+    c("... the same along the top and down the left, where only paper is", box is not None and box[0] > 0.05 * width and box[1] > 0.02 * height,
       f"the pixels that differ lie in {box} of {width} x {height}")
     grip = picture("grip", 0, 0, 0, 0, 0, 1.0)
-    count, box = differing(first, grip)
+    count, box = differing(first, grip, 2)
     c("opening the gripper changes only a small part of the picture", 0 < count < 0.02 * width * height, f"{count} pixels differ, in {box}")
     turned = picture("turned", 40, 0, 0, 0, 0, 0.5)
-    c("so does turning the shoulder, more of it", differing(first, turned)[0] > count, differing(first, turned)[0])
+    c("so does turning the shoulder, more of it", differing(first, turned, 2)[0] > count, differing(first, turned, 2)[0])
     side = picture("side", *up, view=(-90, 12))
-    c("the same pose from somewhere else is a different picture", differing(first, side)[0] > 0.05 * width * height, differing(first, side)[0])
+    c("the same pose from somewhere else is a different picture", differing(first, side, 2)[0] > 0.05 * width * height, differing(first, side, 2)[0])
     top = picture("top", *up, view=(-90, 89))
     width, height, rows = top
-    platform = [pixel(0.2 + 0.6 * x / 60, 0.3 + 0.4 * y / 60) for x in range(60) for y in range(60)]
-    greys = sorted(sum(p) for p in platform if max(p) - min(p) < 25 and 250 < sum(p) < 720)
-    c("seen from above, the platform has lit parts and parts in the arm's shadow", len(greys) > 500 and greys[-1] - greys[len(greys) // 20] > 60,
-      f"{len(greys)} grey spots, from {greys[len(greys) // 20] if greys else 0} to {greys[-1] if greys else 0} in brightness")
+    def patch(left, across, top, down):
+        """The middle one of many spots on a part of the platform where the arm is not, and whether they are all grey."""
+        spots = [pixel(left + across * x / 40, top + down * y / 40) for x in range(40) for y in range(40)]
+        return sorted(sum(p) for p in spots)[len(spots) // 2], all(max(p) - min(p) < 25 for p in spots)
+
+    lit, shade, paper = patch(0.45, 0.25, 0.62, 0.1), patch(0.32, 0.08, 0.46, 0.1), patch(0.8, 0.15, 0.62, 0.1)
+    c("seen from above, the platform has lit parts and parts in the arm's shadow", lit[0] - shade[0] > 60 and lit[1] and shade[1], f"{lit[0]} and {shade[0]} in brightness")
+    c("... and is darker than the paper it stands on", paper[0] - lit[0] > 60, f"{lit[0]} and {paper[0]}")
 
     run = simulate(folder, port, ["shot menu", "wait 0.3", "quit"])
     c.ran_clean(run)
@@ -1089,32 +1213,36 @@ def styles(c, root, port):
     """The graphics styles: the picker, --style, and that nothing one style does shows in another or in the menu."""
     folder = make_folder(root, "styles", {"wave": wave(4)})
     names = [label.lower() for label in STYLES.split("|")]
-    steps = ["click-on View", "wait 0.4", "state start", "key p", "wait 0.4"]
-    for label in STYLES.split("|")[1:] + ["Isaac"]:
-        steps += [f"click-on {label}", "wait 0.4", f"state {label.lower()}", f"shot {label.lower()}", "wait 0.3"]
-    run = simulate(folder, port, steps + ["key p", "wait 0.4", "quit"])
+    small = ["--size", 800, 500]
+    settle = ["wait-for traced done 30", "wait 0.2"]
+    steps = ["click-on View", "wait 0.4", "state start", *settle, "key p", "wait 0.4"]
+    for label in STYLES.split("|")[1:] + STYLES.split("|"):
+        steps += [f"click-on {label}", "wait 0.4", f"state {label.lower()}", *(settle if label == "Traced" else []), f"shot {label.lower()}", "wait 0.3", "key p", "wait 0.4"]
+    run = simulate(folder, port, steps + ["quit"], small)
     c.ran_clean(run)
-    c("it starts in the isaac style", run["start"]["style"] == "isaac", run["start"]["style"])
+    c(f"it starts in the {names[0]} style", run["start"]["style"] == names[0], run["start"]["style"])
     for name in names:
         c(f"the picker switches to {name}", run[name]["style"] == name, run[name]["style"])
         c(f"... and {name} leaves the camera, the arm and the page alone",
           all(run[name][key] == run["start"][key] for key in ("eye", "heading_deg", "last_sample", "page", "controls")), "")
-    shots = sorted((folder / "shots").glob("*.png"))
-    c("isaac draws the same picture after every other style has been used", len(shots) == 2 and shots[0].read_bytes() == shots[1].read_bytes(), len(shots))
+    shots = [p.read_bytes() for p in sorted((folder / "shots").glob("*.png"), key=lambda p: p.stat().st_mtime)]
+    for n, name in enumerate(names):
+        c(f"{name} draws the same picture after every other style has been used", len(shots) == 4 and shots[n] == shots[n + 2], len(shots))
+    c("... and not that of the other", len(shots) == 4 and shots[0] != shots[1], len(shots))
     panels = {}
     for name in names:
         width, height, rows = png_pixels(folder / f"{name}.png")
-        left = 3 * (width * 940 // 1280 + 2)
-        panels[name] = [row[left:] for row in rows[:height * 180 // 800]]
+        left = 3 * (width * 460 // 800 + 2)
+        panels[name] = [row[left:] for row in rows[:height * 180 // 500]]
     for name in names[1:]:
-        c(f"the menu above the picker looks the same in {name}", panels[name] == panels["isaac"], "")
+        c(f"the menu above the picker looks the same in {name}", panels[name] == panels[names[0]], "")
 
     for name in names:
-        run = simulate(folder, port, ["wait 0.3", "state s", "quit"], ["--style", name])
+        run = simulate(folder, port, ["wait 0.3", "state s", "quit"], small + ["--style", name])
         c(f"--style {name} starts in it", run.code == 0 and run["s"]["style"] == name, f"exit {run.code}: {run.err[-200:]}")
         first, again = folder / f"{name}-1.png", folder / f"{name}-2.png"
         for path in (first, again):
-            simulate(folder, port, [], ["--style", name, "--pose", 20, -20, 30, 20, 0, 0.5, "--after", 0.6, "--screenshot", path])
+            simulate(folder, port, [], ["--size", 640, 400, "--style", name, "--pose", 20, -20, 30, 20, 0, 0.5, "--after", 0.6, "--screenshot", path])
         apart = [abs(a - b) for x, y in zip(png_pixels(first)[2][::7], png_pixels(again)[2][::7]) for a, b in zip(x[::5], y[::5])]
         c("... and draws a still arm the same every time, to the eye", sum(apart) < 0.5 * len(apart), f"{sum(apart) / len(apart):.2f} levels apart on average")
     run = simulate(folder, port, [], ["--style", "nonesuch"])
@@ -1187,7 +1315,7 @@ def tabs(c, root, port):
     folder = make_folder(root, "tabs-motors", {"wave": wave(8)})
     run = simulate(folder, port, [
         "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "key tab", "wait 0.2", "state playing",
-        "click-on Stop: back to rest", "wait 0.3", "state stopping", "wait 10", "state stopped", "quit"])
+        "click-on Stop: back to rest", "wait 0.3", "state stopping", "wait 10", "state stopped", "quit"], STUDIO)
     c.ran_clean(run)
     playing = run["playing"]
     c("with the motors on and the menu hidden, the way to stop the arm is on screen",
@@ -1198,7 +1326,7 @@ def tabs(c, root, port):
     folder = make_folder(root, "tabs-mouse", {"wave": wave(4)})
     run = simulate(folder, port, [
         "wait 0.3", "state start", "drag 1000 700 1100 740", "wait 1.6", "state over_menu", "click 1246 93", "wait 0.1", "state other", "click 1246 93", "wait 0.1", "state hidden",
-        "drag 1000 500 1100 540", "wait 1.6", "state over_view", "click 1246 774", "wait 0.1", "state shown", "quit"])
+        "drag 1000 500 1100 540", "wait 1.6", "state over_view", "click 1246 774", "wait 0.1", "state shown", "quit"], STUDIO)
     c.ran_clean(run)
     c("dragging over the menu does not turn the camera", run["over_menu"]["heading_deg"] == run["start"]["heading_deg"], run["over_menu"]["heading_deg"])
     c("clicking an icon goes to its page", (run["other"]["shown"], run["other"]["menu_open"]) == ("Recordings", "1"), run["other"]["shown"])
@@ -1208,7 +1336,7 @@ def tabs(c, root, port):
 
     # A window too low for what is on the page: it scrolls, and what is pinned above it stays.
     run = simulate(folder, port, ["click-on View", "wait 0.3", "shot top", "wait 0.2", "wheel 700 200 -6", "wait 0.2", "shot down", "wait 0.2", "wheel 700 200 50", "wait 0.2", "shot up", "wait 0.2",
-                                  "wheel 200 200 -6", "wait 0.2", "shot elsewhere", "wait 0.2", "quit"], ["--size", 800, 280])
+                                  "wheel 200 200 -6", "wait 0.2", "shot elsewhere", "wait 0.2", "quit"], STUDIO + ["--size", 800, 280])
     c.ran_clean(run)
     shots = {}
     for name in ("top", "down", "up", "elsewhere"):
@@ -1228,53 +1356,53 @@ def tabs(c, root, port):
 
 
 def table_grid(c, root, port):
-    """The grid on Studio's table: the switch, the G key and --grid, that it stays on the table, and that isaac has none."""
+    """The grid on the table: the switch, the G key and --grid, in both styles, and that it stays on the table."""
     folder = make_folder(root, "table_grid", {"wave": wave(4)})
     on = lambda state: state["table_grid"] == "1"
     run = simulate(folder, port, [
         "click-on View", "wait 0.3", "state start", "key g", "state key_on", "key g", "state key_off",
         f"click-on {GRID}", "state switch_on", "wait 0.1", "shot studio", "wait 0.2",
-        "click-on Isaac", "wait 0.3", "state isaac", "shot isaac", "wait 0.2", "key g", "state isaac_key", f"click-on {GRID}", "state isaac_switch",
+        "click-on Traced", "wait 0.3", "state traced", "shot traced", "wait 0.2", "key g", "state traced_key", f"click-on {GRID}", "state traced_switch",
         "click-on Studio", "wait 0.3", "state back", f"click-on {GRID}", "state switch_off",
         "click-on Recordings", "click-on + New recording", "wait 0.2", "focus 1", "wait 0.2", "type g", "wait 0.1", "key g", "wait 0.1", "state typing", "quit",
-    ], ["--style", "studio"])
+    ], STUDIO)
     c.ran_clean(run)
     c("the grid is off to begin with", not on(run["start"]), run["start"]["table_grid"])
     c("G switches it on", on(run["key_on"]), run["key_on"]["table_grid"])
     c("... and off again", not on(run["key_off"]), run["key_off"]["table_grid"])
     c("the switch does the same", on(run["switch_on"]) and not on(run["switch_off"]), (run["switch_on"]["table_grid"], run["switch_off"]["table_grid"]))
-    c("isaac shows the switch too", GRID in controls(run["isaac"]) and controls(run["isaac"]) == controls(run["start"]), run["isaac"]["controls"])
-    c("... where neither G nor the switch changes anything", on(run["isaac_key"]) and on(run["isaac_switch"]), "")
+    c("traced keeps it, and has the same page", on(run["traced"]) and controls(run["traced"]) == controls(run["start"]), run["traced"]["controls"])
+    c("... where G and the switch do what they do in studio", not on(run["traced_key"]) and on(run["traced_switch"]), (run["traced_key"]["table_grid"], run["traced_switch"]["table_grid"]))
     c("the grid is still there back in studio", on(run["back"]), run["back"]["table_grid"])
     c("a g typed into a name is only a letter", not on(run["typing"]) and run["typing"]["editing"] == "1" and "g" in run["typing"]["name_typed"],
       (run["typing"]["table_grid"], run["typing"]["name_typed"]))
     menus = []
-    for name in ("studio", "isaac"):
+    for name in ("studio", "traced"):
         width, height, rows = png_pixels(folder / f"{name}.png")
         left = 3 * (width * 940 // 1280 + 2)
         menus.append([row[left:] for row in rows[height * 236 // 800:]])
     c("everything below the switch is in the same place in both styles", menus[0] == menus[1], "")
 
-    run = simulate(folder, port, ["wait 0.3", "state s", "quit"], ["--style", "studio", "--grid"])
+    run = simulate(folder, port, ["wait 0.3", "state s", "quit"], STUDIO + ["--grid"])
     c("--grid starts with it on", run.code == 0 and on(run["s"]), f"exit {run.code}: {run.err[-200:]}")
-    run = simulate(folder, port, ["wait 2.5", "state s", "quit"], ["--style", "studio", "--press", "g"])
+    run = simulate(folder, port, ["wait 2.5", "state s", "quit"], STUDIO + ["--press", "g"])
     c("--press g presses it", run.code == 0 and on(run["s"]), f"exit {run.code}: {run.err[-200:]}")
 
-    def picture(name, *more):
-        path = folder / f"{name}.png"
-        simulate(folder, port, [], ["--pose", 0, -100, 95, 70, 0, 0.05, "--view", 0, 89, "--after", 0.4, "--screenshot", path, *more])
-        return png_pixels(path)
+    for style, size in (("studio", (1280, 800)), ("traced", (640, 400))):
+        def picture(name, *more):
+            path = folder / f"{style}-{name}.png"
+            simulate(folder, port, [], ["--style", style, "--size", *size, "--pose", 0, -100, 95, 70, 0, 0.05, "--view", 0, 89, "--after", 0.4, "--screenshot", path, *more])
+            return png_pixels(path)
 
-    width, height, plain = picture("plain", "--style", "studio")
-    grid = picture("grid", "--style", "studio", "--grid")[2]
-    changed = [(x, y) for y, (a, b) in enumerate(zip(plain, grid)) if a != b for x in range(width) if sum(b[3 * x:3 * x + 3]) - sum(a[3 * x:3 * x + 3]) > 24]
-    c("the grid shows in the picture, as thin lines", 0.0005 < len(changed) / (width * height) < 0.02, f"{len(changed)} of {width * height} pixels lighter")
-    across = sorted({x for x in range(width) if sum(1 for spot in changed if spot[0] == x) > 0.15 * height})
-    lines = [x for i, x in enumerate(across) if not i or x > across[i - 1] + 2]
-    c("three lines run away from the base, evenly spaced and one through its middle",
-      len(lines) == 3 and abs(lines[1] - width / 2) <= 3 and abs((lines[2] - lines[1]) - (lines[1] - lines[0])) <= 3, f"at {lines} of {width}")
-    c("... all on the table", all(0.33 * width < x < 0.67 * width for x, _ in changed), "")
-    c("isaac draws the same picture with --grid as without", picture("isaac-plain")[2] == picture("isaac-grid", "--grid")[2], "")
+        width, height, plain = picture("plain")
+        grid = picture("grid", "--grid")[2]
+        changed = [(x, y) for y, (a, b) in enumerate(zip(plain, grid)) if a != b for x in range(width) if sum(b[3 * x:3 * x + 3]) - sum(a[3 * x:3 * x + 3]) > 24]
+        c(f"{style}: the grid shows in the picture, as thin lines", 0.0005 < len(changed) / (width * height) < 0.02, f"{len(changed)} of {width * height} pixels lighter")
+        across = sorted({x for x in range(width) if sum(1 for spot in changed if spot[0] == x) > 0.15 * height})
+        lines = [x for i, x in enumerate(across) if not i or x > across[i - 1] + 2]
+        c(f"{style}: three lines run away from the base, evenly spaced and one through its middle",
+          len(lines) == 3 and abs(lines[1] - width / 2) <= 3 and abs((lines[2] - lines[1]) - (lines[1] - lines[0])) <= 3, f"at {lines} of {width}")
+        c(f"{style}: ... all on the table", all(0.33 * width < x < 0.67 * width for x, _ in changed), "")
 
 
 def video(c, root, port):
@@ -1286,7 +1414,7 @@ def video(c, root, port):
         "key v", "wait 0.5", "state filming", "wait 2.5", "state filming_on", "key v", "wait 0.6", "state saved",
         "click-on Video (V)", "wait 1.5", "state filming_again", "click-on Stop video (V)", "wait 0.6", "state saved_again",
         "key v", "wait 1.0", "quit",
-    ])
+    ], STUDIO)
     c.ran_clean(run)
     c("no video is being recorded to begin with", run["before"]["filming"] == "0" and "Video (V)" in controls(run["before"]), run["before"]["filming"])
     filming = run["filming"]
@@ -1384,10 +1512,13 @@ def tools(c, root, port):
 
 
 SCENARIOS = [
-    tabs, fold_home, idle_views_pictures, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]
+# Three others that start and stop beside them hold a window up for up to half a second. One of these holds the window to its frame rate, and
+# the other looks at the camera in the middle of a movement that lasts no longer than that.
+ALONE = (video, gliding)
 
 
 def main() -> int:
@@ -1409,9 +1540,11 @@ def main() -> int:
             checks("the scenario ran to its end", False, traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split("\n")[-3].strip())
         return checks
 
+    together = [job for job in enumerate(wanted) if job[1] not in ALONE]
     print(f"Running {len(wanted)} scenarios, four at a time" + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows."))
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        finished = list(pool.map(run, enumerate(wanted)))
+        finished = list(pool.map(run, together))
+    finished += [run(job) for job in enumerate(wanted) if job[1] in ALONE]
 
     failed = total = 0
     for checks in finished:
