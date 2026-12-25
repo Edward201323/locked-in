@@ -19,9 +19,9 @@ std::shared_ptr<const Shape> shapeOf(const studio::MeshData& mesh) {
 }
 
 // How far light goes on average in the white plastic before it is turned aside, in metres. Photographs of the arm show holes 7 mm
-// wide at 0.62 to 0.76 of the brightness of the surface around them. With 0.5 mm it is 0.40 and 0.56 in the two holes measured,
-// with 1 mm 0.87 and 0.74.
-const float kStepInPlastic = 0.00075f;
+// wide at 0.62 to 0.76 of the brightness of the surface around them. In the two holes measured it is 0.45 and 0.57 with 0.5 mm,
+// 0.57 and 0.61 with this, and 0.74 and 0.68 with 0.75 mm, but then the arm looks like wax and its smaller holes are gone.
+const float kStepInPlastic = 0.0006f;
 
 // Studio lets the main box light the scene from the middle 35% of its width and height, so that shadows have a shape, but shows
 // all of it in reflections. Here both are the same lamp: most of its power is in a round spot about as wide.
