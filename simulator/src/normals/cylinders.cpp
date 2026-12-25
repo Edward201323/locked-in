@@ -7,152 +7,156 @@ namespace normals {
 namespace {
 
 const float kLeastArcSquaredChord = squaredChordOfDegrees(8);
-const size_t kProofNeeded = 4;
-
-struct Circle {
-    double x, y, radius;
-};
-
-struct FarCorner {
-    double x = 0, y = 0, squaredDistance = -1;
-};
+const size_t kDirectionsThatProveACylinder = 4;
 
 struct Point {
     float x, y;
 };
 
-struct AxisView {
-    Vec3f origin, axis, side, over;
-
-    Point direction(Vec3f d) const { return {dot(d, side), dot(d, over)}; }
-    Point position(Vec3f position) const { return direction(position - origin); }
+struct Circle {
+    double centreX, centreY, radius;
 };
 
-class CircleFit {
+double squaredDistanceFromOrigin(Point p) {
+    const double x = p.x;
+    const double y = p.y;
+    return x * x + y * y;
+}
+
+std::optional<Circle> circleThroughOriginAnd(Point a, Point b) {
+    const double ax = a.x;
+    const double ay = a.y;
+    const double bx = b.x;
+    const double by = b.y;
+    const double aSquared = squaredDistanceFromOrigin(a);
+    const double bSquared = squaredDistanceFromOrigin(b);
+    const double determinant = 2 * (ax * by - ay * bx);
+    if (!(std::fabs(determinant) > 0)) return std::nullopt;
+    const double centreX = (aSquared * by - bSquared * ay) / determinant;
+    const double centreY = (bSquared * ax - aSquared * bx) / determinant;
+    return Circle{centreX, centreY, std::sqrt(centreX * centreX + centreY * centreY)};
+}
+
+class KasaCircleFit {
 public:
     void add(double x, double y) {
-        const double square = x * x + y * y;
+        const double squaredRadius = x * x + y * y;
         count_ += 1;
-        x_ += x;
-        y_ += y;
-        xx_ += x * x;
-        xy_ += x * y;
-        yy_ += y * y;
-        xSquare_ += x * square;
-        ySquare_ += y * square;
-        square_ += square;
+        sumX_ += x;
+        sumY_ += y;
+        sumXX_ += x * x;
+        sumXY_ += x * y;
+        sumYY_ += y * y;
+        sumXTimesSquaredRadius_ += x * squaredRadius;
+        sumYTimesSquaredRadius_ += y * squaredRadius;
+        sumSquaredRadius_ += squaredRadius;
     }
 
-    std::optional<Circle> leastSquaresCircle() const {
-        const double a = xx_ - x_ * x_ / count_;
-        const double b = xy_ - x_ * y_ / count_;
-        const double d = yy_ - y_ * y_ / count_;
-        const double u = (xSquare_ - x_ * square_ / count_) / 2;
-        const double v = (ySquare_ - y_ * square_ / count_) / 2;
-        const double determinant = a * d - b * b;
-        if (!(determinant > 1e-12 * (a + d) * (a + d))) return std::nullopt;
-        const double x = (u * d - v * b) / determinant;
-        const double y = (a * v - b * u) / determinant;
-        const double squaredRadius = square_ / count_ - 2 * (x * x_ + y * y_) / count_ + x * x + y * y;
+    std::optional<Circle> solve() const {
+        const double scatterXX = sumXX_ - sumX_ * sumX_ / count_;
+        const double scatterXY = sumXY_ - sumX_ * sumY_ / count_;
+        const double scatterYY = sumYY_ - sumY_ * sumY_ / count_;
+        const double rightSideX = (sumXTimesSquaredRadius_ - sumX_ * sumSquaredRadius_ / count_) / 2;
+        const double rightSideY = (sumYTimesSquaredRadius_ - sumY_ * sumSquaredRadius_ / count_) / 2;
+        const double determinant = scatterXX * scatterYY - scatterXY * scatterXY;
+        const bool isSolvable = determinant > 1e-12 * (scatterXX + scatterYY) * (scatterXX + scatterYY);
+        if (!isSolvable) return std::nullopt;
+        const double x = (rightSideX * scatterYY - rightSideY * scatterXY) / determinant;
+        const double y = (scatterXX * rightSideY - scatterXY * rightSideX) / determinant;
+        const double squaredRadius =
+            sumSquaredRadius_ / count_ - 2 * (x * sumX_ + y * sumY_) / count_ + x * x + y * y;
         return Circle{x, y, std::sqrt(std::max(0.0, squaredRadius))};
     }
 
 private:
-    double count_ = 0, x_ = 0, y_ = 0, xx_ = 0, xy_ = 0, yy_ = 0, xSquare_ = 0, ySquare_ = 0, square_ = 0;
+    double count_ = 0;
+    double sumX_ = 0, sumY_ = 0;
+    double sumXX_ = 0, sumXY_ = 0, sumYY_ = 0;
+    double sumXTimesSquaredRadius_ = 0, sumYTimesSquaredRadius_ = 0, sumSquaredRadius_ = 0;
 };
 
-struct ArcSurvey {
-    int facesFacingOutward = 0;
-    int facesFacingInward = 0;
-    size_t distinctDirections = 0;
-    float widestSquaredChord = 0;
+struct RingInTolerances {
+    float centreX = 0, centreY = 0;
+    float squaredInnerRadius = 0, squaredOuterRadius = 0;
+
+    bool contains(Point p) const {
+        const float x = p.x - centreX;
+        const float y = p.y - centreY;
+        const float squaredDistance = x * x + y * y;
+        return !(squaredDistance < squaredInnerRadius || squaredDistance > squaredOuterRadius);
+    }
+    float middleRadius() const { return std::sqrt((squaredInnerRadius + squaredOuterRadius) / 2); }
 };
 
-class CylinderFinder {
-public:
-    explicit CylinderFinder(Surfaces& surfaces) : surfaces_(surfaces), mesh_(surfaces.mesh) {}
-
-    void findAll();
-
-private:
-    bool isStrip(uint32_t face, float squaredEdgeLength) const;
-    bool canStartFrom(uint32_t edge) const;
-    std::vector<uint32_t> startingEdgesLongestFirst() const;
-
-    void growFrom(uint32_t edge);
-    void lookAlong(uint32_t edge, uint32_t face);
-    FarCorner cornerFarthestFromAxis(uint32_t face) const;
-    std::optional<Circle> circleThroughEdgeAndFarSides(uint32_t a, uint32_t b) const;
-    void setCircle(double xInTolerances, double yInTolerances, double radiusInTolerances);
-    float circleRadiusInTolerances() const { return std::sqrt((squaredInnerRadius_ + squaredOuterRadius_) / 2); }
-
-    float scaledDepth(uint32_t face) const;
-    bool isOnCircle(uint32_t face) const;
-    bool canJoin(uint32_t member, uint32_t other) const;
-    void join(uint32_t face);
-    void joinNeighbours();
-    bool turnsEnough() const;
-    float relativeRise(uint32_t face) const;
-    void releaseMuchWiderFaces();
-    ArcSurvey surveyArc() const;
-    size_t countFlatsTheArcRunsInto() const;
-    void addCylinderIfProven();
-    void releaseMembers();
-
-    Surfaces& surfaces_;
-    const WeldedMesh& mesh_;
-
-    uint32_t id_ = kNone;
-    std::vector<uint32_t> members_;
-    std::vector<float> rises_;
-    AxisView view_;
-    CircleFit fit_;
-    float centreX_ = 0, centreY_ = 0;
-    float squaredInnerRadius_ = 0, squaredOuterRadius_ = 0;
-    float squaredLeastDepth_ = 0;
-};
-
-void CylinderFinder::findAll() {
-    for (uint32_t edge : startingEdgesLongestFirst()) growFrom(edge);
+RingInTolerances ringOneToleranceAround(const Circle& circleInTolerances) {
+    const double inner = circleInTolerances.radius - 1;
+    const double outer = circleInTolerances.radius + 1;
+    RingInTolerances ring;
+    ring.centreX = static_cast<float>(circleInTolerances.centreX);
+    ring.centreY = static_cast<float>(circleInTolerances.centreY);
+    ring.squaredInnerRadius = static_cast<float>(inner * inner);
+    ring.squaredOuterRadius = static_cast<float>(outer * outer);
+    return ring;
 }
 
-bool CylinderFinder::isStrip(uint32_t face, float squaredEdgeLength) const {
-    const Range& triangles = surfaces_.faces[face].triangles;
-    const bool isLongThinTriangle =
-        mesh_.doubledAreas[surfaces_.faceTriangles[triangles.begin]] < 0.5f * squaredEdgeLength;
+struct CrossSection {
+    Vec3f origin, axis;
+    Vec3f xAxisOverTolerance, yAxisOverTolerance;
+
+    Point overTolerance(Vec3f v) const { return {dot(v, xAxisOverTolerance), dot(v, yAxisOverTolerance)}; }
+    Point inTolerances(Vec3f position) const { return overTolerance(position - origin); }
+};
+
+CrossSection crossSectionAt(const Surfaces& surfaces, uint32_t edge) {
+    const WeldedMesh& mesh = surfaces.mesh;
+    const Vec3f normal = surfaces.faces[surfaces.faceOfCorner(edge)].normal;
+    CrossSection section;
+    section.origin = mesh.position(edge);
+    section.axis = normalize(mesh.edge(edge));
+    section.xAxisOverTolerance =
+        normalize(normal - section.axis * dot(section.axis, normal)) * (1 / mesh.positionTolerance);
+    section.yAxisOverTolerance = cross(section.axis, section.xAxisOverTolerance);
+    return section;
+}
+
+bool isStrip(const Surfaces& surfaces, uint32_t face, float squaredEdgeLength) {
+    const Span<uint32_t> triangles = surfaces.trianglesOf(face);
+    const bool isLongThinTriangle = surfaces.mesh.doubledAreas[triangles[0]] < 0.5f * squaredEdgeLength;
     return triangles.size() > 1 || isLongThinTriangle;
 }
 
-bool CylinderFinder::canStartFrom(uint32_t edge) const {
+bool canStartFrom(const Surfaces& surfaces, uint32_t edge) {
     const float kLeastSquaredChord = squaredChordOfDegrees(0.3f);
-    const uint32_t twin = mesh_.twinOfEdge[edge];
+    const float kMostSineToFace = 0.002f;
+    const WeldedMesh& mesh = surfaces.mesh;
+    const uint32_t twin = mesh.twinOfEdge[edge];
     if (twin == kNone || twin < edge) return false;
-    const uint32_t a = surfaces_.faceOfCorner(edge);
-    const uint32_t b = surfaces_.faceOfCorner(twin);
+    const uint32_t a = surfaces.faceOfCorner(edge);
+    const uint32_t b = surfaces.faceOfCorner(twin);
     if (a == b) return false;
 
-    const Vec3f along = mesh_.edge(edge);
+    const Vec3f along = mesh.edge(edge);
     const float squaredLength = dot(along, along);
-    if (!isStrip(a, squaredLength) || !isStrip(b, squaredLength)) return false;
+    if (!isStrip(surfaces, a, squaredLength) || !isStrip(surfaces, b, squaredLength)) return false;
 
-    const Face& faceA = surfaces_.faces[a];
-    const Face& faceB = surfaces_.faces[b];
-    const float turn = surfaces_.squaredChordBetween(a, b);
-    if (turn < kLeastSquaredChord || turn > surfaces_.creaseSquaredChord) return false;
-    if (faceA.width < mesh_.sliverHeight || faceB.width < mesh_.sliverHeight) return false;
+    const Face& faceA = surfaces.faces[a];
+    const Face& faceB = surfaces.faces[b];
+    const float squaredChordAcross = surfaces.squaredChordBetween(a, b);
+    if (squaredChordAcross < kLeastSquaredChord || squaredChordAcross > surfaces.creaseSquaredChord) return false;
+    if (faceA.width < mesh.sliverHeight || faceB.width < mesh.sliverHeight) return false;
 
-    const float mostSquaredOffset = 0.002f * 0.002f * squaredLength;
+    const float mostSquaredOffset = kMostSineToFace * kMostSineToFace * squaredLength;
     const float offsetA = dot(along, faceA.normal);
     const float offsetB = dot(along, faceB.normal);
     return !(offsetA * offsetA > mostSquaredOffset || offsetB * offsetB > mostSquaredOffset);
 }
 
-std::vector<uint32_t> CylinderFinder::startingEdgesLongestFirst() const {
+std::vector<uint32_t> startingEdgesLongestFirst(const Surfaces& surfaces) {
     std::vector<uint32_t> edges;
     std::vector<float> squaredLengths;
-    for (uint32_t edge = 0; edge < mesh_.cornerCount(); ++edge) {
-        if (!canStartFrom(edge)) continue;
-        const Vec3f along = mesh_.edge(edge);
+    for (uint32_t edge = 0; edge < surfaces.mesh.cornerCount(); ++edge) {
+        if (!canStartFrom(surfaces, edge)) continue;
+        const Vec3f along = surfaces.mesh.edge(edge);
         edges.push_back(edge);
         squaredLengths.push_back(dot(along, along));
     }
@@ -162,120 +166,151 @@ std::vector<uint32_t> CylinderFinder::startingEdgesLongestFirst() const {
     return sorted;
 }
 
-void CylinderFinder::growFrom(uint32_t edge) {
+class CylinderGrower {
+public:
+    explicit CylinderGrower(Surfaces& surfaces) : surfaces_(surfaces), mesh_(surfaces.mesh) {}
+
+    void growFrom(uint32_t edge);
+
+private:
+    enum class Facing { Outward, Inward, Mixed };
+
+    uint32_t cylinderId() const { return static_cast<uint32_t>(surfaces_.cylinders.size()); }
+
+    Point seedCornerFarthestFromOrigin(uint32_t face) const;
+    float centreToPlaneOverSquaredTolerance(uint32_t face) const;
+    float sagittaOverRadius(uint32_t face) const;
+    bool spansMoreThanCrease(uint32_t face) const;
+    bool fitsCylinder(uint32_t face) const;
+
+    void join(uint32_t face);
+    void improveCircle();
+    bool canJoin(uint32_t member, uint32_t other) const;
+    void joinNeighbours();
+    void releaseMuchWiderFaces();
+    void releaseMembers();
+
+    bool isArcLongEnough() const;
+    Facing facingOfMembers() const;
+    size_t countDistinctDirections() const;
+    bool isParallelToAxis(Vec3f v) const;
+    Vec3f outwardAt(Vec3f position) const;
+    size_t countEndsAtTangentFaces() const;
+    bool areMembersProvenRound() const;
+    void addCylinder(Facing facing);
+
+    Surfaces& surfaces_;
+    const WeldedMesh& mesh_;
+
+    std::vector<uint32_t> members_;
+    CrossSection section_;
+    KasaCircleFit fitInThousandTolerances_;
+    RingInTolerances ring_;
+};
+
+void CylinderGrower::growFrom(uint32_t edge) {
     const uint32_t a = surfaces_.faceOfCorner(edge);
     const uint32_t b = surfaces_.faceOfCorner(mesh_.twinOfEdge[edge]);
     if (surfaces_.faces[a].cylinder != kNone || surfaces_.faces[b].cylinder != kNone) return;
 
-    lookAlong(edge, a);
-    const std::optional<Circle> firstCircle = circleThroughEdgeAndFarSides(a, b);
+    section_ = crossSectionAt(surfaces_, edge);
+    const std::optional<Circle> firstCircle =
+        circleThroughOriginAnd(seedCornerFarthestFromOrigin(a), seedCornerFarthestFromOrigin(b));
     if (!firstCircle) return;
-    setCircle(firstCircle->x, firstCircle->y, firstCircle->radius);
-    if (!isOnCircle(a) || !isOnCircle(b)) return;
+    ring_ = ringOneToleranceAround(*firstCircle);
+    if (!fitsCylinder(a) || !fitsCylinder(b)) return;
 
-    id_ = static_cast<uint32_t>(surfaces_.cylinders.size());
     members_.clear();
-    fit_ = CircleFit();
+    fitInThousandTolerances_ = KasaCircleFit();
     join(a);
     join(b);
     joinNeighbours();
-    if (!turnsEnough()) {
+    if (!isArcLongEnough()) {
         releaseMembers();
         return;
     }
     releaseMuchWiderFaces();
-    if (!members_.empty()) addCylinderIfProven();
+    const Facing facing = facingOfMembers();
+    if (facing != Facing::Mixed && areMembersProvenRound()) {
+        addCylinder(facing);
+    } else {
+        releaseMembers();
+    }
 }
 
-void CylinderFinder::lookAlong(uint32_t edge, uint32_t face) {
-    const Vec3f normal = surfaces_.faces[face].normal;
-    view_.origin = mesh_.position(edge);
-    view_.axis = normalize(mesh_.edge(edge));
-    view_.side = normalize(normal - view_.axis * dot(view_.axis, normal)) * (1 / mesh_.positionTolerance);
-    view_.over = cross(view_.axis, view_.side);
-}
-
-FarCorner CylinderFinder::cornerFarthestFromAxis(uint32_t face) const {
-    FarCorner farthest;
-    const uint32_t first = surfaces_.faces[face].positions.begin;
-    for (uint32_t i = first; i < first + 3; ++i) {
-        const Point p = view_.position(surfaces_.facePositions[i]);
-        const double x = p.x;
-        const double y = p.y;
-        const double squaredDistance = x * x + y * y;
-        if (squaredDistance > farthest.squaredDistance) farthest = {x, y, squaredDistance};
+Point CylinderGrower::seedCornerFarthestFromOrigin(uint32_t face) const {
+    Point farthest{0, 0};
+    double largestSquaredDistance = -1;
+    for (Vec3f corner : surfaces_.seedTriangleOf(face)) {
+        const Point p = section_.inTolerances(corner);
+        const double squaredDistance = squaredDistanceFromOrigin(p);
+        if (squaredDistance > largestSquaredDistance) {
+            largestSquaredDistance = squaredDistance;
+            farthest = p;
+        }
     }
     return farthest;
 }
 
-std::optional<Circle> CylinderFinder::circleThroughEdgeAndFarSides(uint32_t a, uint32_t b) const {
-    const FarCorner p = cornerFarthestFromAxis(a);
-    const FarCorner q = cornerFarthestFromAxis(b);
-    const double determinant = 2 * (p.x * q.y - p.y * q.x);
-    if (!(std::fabs(determinant) > 0)) return std::nullopt;
-    const double x = (p.squaredDistance * q.y - q.squaredDistance * p.y) / determinant;
-    const double y = (q.squaredDistance * p.x - p.squaredDistance * q.x) / determinant;
-    return Circle{x, y, std::sqrt(x * x + y * y)};
+float CylinderGrower::centreToPlaneOverSquaredTolerance(uint32_t face) const {
+    const Point normal = section_.overTolerance(surfaces_.faces[face].normal);
+    const Point p = section_.inTolerances(surfaces_.positionsOf(face)[0]);
+    return normal.x * (p.x - ring_.centreX) + normal.y * (p.y - ring_.centreY);
 }
 
-void CylinderFinder::setCircle(double xInTolerances, double yInTolerances, double radiusInTolerances) {
-    const double inner = radiusInTolerances - 1;
-    const double outer = radiusInTolerances + 1;
+float CylinderGrower::sagittaOverRadius(uint32_t face) const {
+    return 1 - std::fabs(centreToPlaneOverSquaredTolerance(face)) * mesh_.positionTolerance / ring_.middleRadius();
+}
+
+bool CylinderGrower::spansMoreThanCrease(uint32_t face) const {
     const float squaredCosineOfHalfCrease = 1 - surfaces_.creaseSquaredChord / 4;
-    centreX_ = static_cast<float>(xInTolerances);
-    centreY_ = static_cast<float>(yInTolerances);
-    squaredInnerRadius_ = static_cast<float>(inner * inner);
-    squaredOuterRadius_ = static_cast<float>(outer * outer);
-    squaredLeastDepth_ = squaredInnerRadius_ * squaredCosineOfHalfCrease / (mesh_.positionTolerance * mesh_.positionTolerance);
+    const float squaredTolerance = mesh_.positionTolerance * mesh_.positionTolerance;
+    const float squaredLeastDistance = ring_.squaredInnerRadius * squaredCosineOfHalfCrease / squaredTolerance;
+    const float distance = centreToPlaneOverSquaredTolerance(face);
+    return distance * distance < squaredLeastDistance;
 }
 
-float CylinderFinder::scaledDepth(uint32_t face) const {
-    const Point normal = view_.direction(surfaces_.faces[face].normal);
-    const Point p = view_.position(surfaces_.facePositions[surfaces_.faces[face].positions.begin]);
-    return normal.x * (p.x - centreX_) + normal.y * (p.y - centreY_);
-}
-
-bool CylinderFinder::isOnCircle(uint32_t face) const {
-    const float depth = scaledDepth(face);
-    const bool cutsTooDeep = depth * depth < squaredLeastDepth_;
-    if (surfaces_.faces[face].width > mesh_.sliverHeight && cutsTooDeep) return false;
-    const Range& positions = surfaces_.faces[face].positions;
-    for (uint32_t i = positions.begin; i < positions.end; ++i) {
-        const Point p = view_.position(surfaces_.facePositions[i]);
-        const float x = p.x - centreX_;
-        const float y = p.y - centreY_;
-        const float squaredDistance = x * x + y * y;
-        if (squaredDistance < squaredInnerRadius_ || squaredDistance > squaredOuterRadius_) return false;
+bool CylinderGrower::fitsCylinder(uint32_t face) const {
+    for (Vec3f position : surfaces_.positionsOf(face)) {
+        if (!ring_.contains(section_.inTolerances(position))) return false;
     }
-    return true;
+    const bool isSliver = surfaces_.faces[face].width <= mesh_.sliverHeight;
+    return isSliver || !spansMoreThanCrease(face);
 }
 
-bool CylinderFinder::canJoin(uint32_t member, uint32_t other) const {
-    const Face& face = surfaces_.faces[other];
-    if (face.cylinder != kNone || surfaces_.squaredChordBetween(member, other) > surfaces_.creaseSquaredChord) return false;
-    const bool leansAlongAxis = std::fabs(dot(view_.axis, face.normal)) > 0.005f;
-    if (face.width > mesh_.sliverHeight && leansAlongAxis) return false;
-    return isOnCircle(other);
-}
-
-void CylinderFinder::join(uint32_t face) {
-    const size_t kMostFacesInFit = 40;
-    const double kScaleThatBalancesSums = 1e-3;
-    surfaces_.faces[face].cylinder = id_;
+void CylinderGrower::join(uint32_t face) {
+    surfaces_.faces[face].cylinder = cylinderId();
     members_.push_back(face);
-    if (members_.size() > kMostFacesInFit) return;
-
-    const Range& positions = surfaces_.faces[face].positions;
-    for (uint32_t i = positions.begin; i < positions.end; ++i) {
-        const Point p = view_.position(surfaces_.facePositions[i]);
-        fit_.add(p.x * kScaleThatBalancesSums, p.y * kScaleThatBalancesSums);
-    }
-    if (members_.size() < 3) return;
-    const std::optional<Circle> circle = fit_.leastSquaresCircle();
-    if (circle) setCircle(circle->x * 1e3, circle->y * 1e3, circle->radius * 1e3);
+    improveCircle();
 }
 
-void CylinderFinder::joinNeighbours() {
+void CylinderGrower::improveCircle() {
+    const size_t kFewestFacesInFit = 3;
+    const size_t kMostFacesInFit = 40;
+    if (members_.size() < kFewestFacesInFit || members_.size() > kMostFacesInFit) return;
+    const size_t firstNewMember = members_.size() == kFewestFacesInFit ? 0 : members_.size() - 1;
+    for (size_t i = firstNewMember; i < members_.size(); ++i) {
+        for (Vec3f position : surfaces_.positionsOf(members_[i])) {
+            const Point p = section_.inTolerances(position);
+            fitInThousandTolerances_.add(p.x * 1e-3, p.y * 1e-3);
+        }
+    }
+    const std::optional<Circle> fitted = fitInThousandTolerances_.solve();
+    if (!fitted) return;
+    ring_ = ringOneToleranceAround({fitted->centreX * 1e3, fitted->centreY * 1e3, fitted->radius * 1e3});
+}
+
+bool CylinderGrower::canJoin(uint32_t member, uint32_t other) const {
+    const float kMostCosineToAxis = 0.005f;
+    const Face& face = surfaces_.faces[other];
+    if (face.cylinder != kNone) return false;
+    if (surfaces_.squaredChordBetween(member, other) > surfaces_.creaseSquaredChord) return false;
+    const bool leansAlongAxis = std::fabs(dot(section_.axis, face.normal)) > kMostCosineToAxis;
+    if (face.width > mesh_.sliverHeight && leansAlongAxis) return false;
+    return fitsCylinder(other);
+}
+
+void CylinderGrower::joinNeighbours() {
     for (size_t i = 0; i < members_.size(); ++i) {
         const uint32_t member = members_[i];
         surfaces_.forEachBorderEdge(member, [&](uint32_t, uint32_t other) {
@@ -284,114 +319,128 @@ void CylinderFinder::joinNeighbours() {
     }
 }
 
-bool CylinderFinder::turnsEnough() const {
+void CylinderGrower::releaseMuchWiderFaces() {
+    const float kMostTimesAsWide = 3;
+    const float kNarrowFaceSagittaOverRadius = squaredChordOfDegrees(8) / 8;
+    std::vector<float> sagittasOverRadius;
+    sagittasOverRadius.reserve(members_.size());
+    for (uint32_t face : members_) {
+        if (surfaces_.faces[face].width > mesh_.sliverHeight) sagittasOverRadius.push_back(sagittaOverRadius(face));
+    }
+    const auto median = sagittasOverRadius.begin() + sagittasOverRadius.size() / 2;
+    std::nth_element(sagittasOverRadius.begin(), median, sagittasOverRadius.end());
+    const float usualSagittaOverRadius = *median;
+    const float squaredWidthRatio = kMostTimesAsWide * kMostTimesAsWide;
+    const float tooLargeSagittaOverRadius =
+        std::max(squaredWidthRatio * usualSagittaOverRadius, kNarrowFaceSagittaOverRadius);
+
+    for (uint32_t face : members_) {
+        const bool isSliver = surfaces_.faces[face].width <= mesh_.sliverHeight;
+        const bool canStay = isSliver || sagittaOverRadius(face) < tooLargeSagittaOverRadius;
+        if (!canStay) surfaces_.faces[face].cylinder = kNone;
+    }
+    const auto released = std::remove_if(members_.begin(), members_.end(),
+                                         [&](uint32_t face) { return surfaces_.faces[face].cylinder == kNone; });
+    members_.erase(released, members_.end());
+}
+
+void CylinderGrower::releaseMembers() {
+    for (uint32_t face : members_) surfaces_.faces[face].cylinder = kNone;
+}
+
+bool CylinderGrower::isArcLongEnough() const {
     return std::any_of(members_.begin(), members_.end(), [&](uint32_t face) {
         return surfaces_.faces[face].width >= mesh_.sliverHeight &&
                surfaces_.squaredChordBetween(members_[0], face) >= kLeastArcSquaredChord;
     });
 }
 
-float CylinderFinder::relativeRise(uint32_t face) const {
-    return 1 - std::fabs(scaledDepth(face)) * mesh_.positionTolerance / circleRadiusInTolerances();
-}
-
-void CylinderFinder::releaseMuchWiderFaces() {
-    const float kRiseOfNarrowStrip = squaredChordOfDegrees(8) / 8;
-    rises_.clear();
-    for (uint32_t face : members_) {
-        if (surfaces_.faces[face].width > mesh_.sliverHeight) rises_.push_back(relativeRise(face));
-    }
-    const auto median = rises_.begin() + rises_.size() / 2;
-    std::nth_element(rises_.begin(), median, rises_.end());
-    const float muchHigher = std::max(9 * *median, kRiseOfNarrowStrip);
-
-    size_t kept = 0;
-    for (uint32_t face : members_) {
-        const bool isSliver = surfaces_.faces[face].width <= mesh_.sliverHeight;
-        if (isSliver || relativeRise(face) < muchHigher) {
-            members_[kept] = face;
-            ++kept;
-        } else {
-            surfaces_.faces[face].cylinder = kNone;
-        }
-    }
-    members_.resize(kept);
-}
-
-ArcSurvey CylinderFinder::surveyArc() const {
-    const float kDistinctSquaredChord = squaredChordOfDegrees(0.2f);
-    ArcSurvey survey;
-    Vec3f directions[kProofNeeded];
+CylinderGrower::Facing CylinderGrower::facingOfMembers() const {
+    bool anyOutward = false;
+    bool anyInward = false;
     for (uint32_t face : members_) {
         if (surfaces_.faces[face].width < mesh_.sliverHeight) continue;
-        if (scaledDepth(face) > 0) {
-            ++survey.facesFacingOutward;
+        if (centreToPlaneOverSquaredTolerance(face) > 0) {
+            anyOutward = true;
         } else {
-            ++survey.facesFacingInward;
+            anyInward = true;
         }
-        survey.widestSquaredChord = std::max(survey.widestSquaredChord, surfaces_.squaredChordBetween(members_[0], face));
+    }
+    if (anyOutward && anyInward) return Facing::Mixed;
+    return anyInward ? Facing::Inward : Facing::Outward;
+}
 
+size_t CylinderGrower::countDistinctDirections() const {
+    const float kDistinctSquaredChord = squaredChordOfDegrees(0.2f);
+    std::vector<Vec3f> directions;
+    directions.reserve(kDirectionsThatProveACylinder);
+    for (uint32_t face : members_) {
+        if (directions.size() == kDirectionsThatProveACylinder) break;
+        if (surfaces_.faces[face].width < mesh_.sliverHeight) continue;
         const Vec3f normal = surfaces_.faces[face].normal;
-        const Vec3f* end = directions + survey.distinctDirections;
-        const bool isDistinct = std::all_of(static_cast<const Vec3f*>(directions), end, [&](Vec3f known) {
+        const bool isDistinct = std::all_of(directions.begin(), directions.end(), [&](Vec3f known) {
             return squaredChord(known, normal) > kDistinctSquaredChord;
         });
-        if (survey.distinctDirections < kProofNeeded && isDistinct) {
-            directions[survey.distinctDirections] = normal;
-            ++survey.distinctDirections;
-        }
+        if (isDistinct) directions.push_back(normal);
     }
-    return survey;
+    return directions.size();
 }
 
-size_t CylinderFinder::countFlatsTheArcRunsInto() const {
+bool CylinderGrower::isParallelToAxis(Vec3f v) const {
+    const float kLeastSquaredCosine = 0.9998f;
+    const float alongAxis = dot(v, section_.axis);
+    return !(alongAxis * alongAxis < kLeastSquaredCosine * dot(v, v));
+}
+
+Vec3f CylinderGrower::outwardAt(Vec3f position) const {
+    const Point p = section_.inTolerances(position);
+    return normalize(section_.xAxisOverTolerance * (p.x - ring_.centreX) +
+                     section_.yAxisOverTolerance * (p.y - ring_.centreY));
+}
+
+size_t CylinderGrower::countEndsAtTangentFaces() const {
     const float kTangentCosine = std::cos(radians(2));
-    size_t count = 0;
-    Vec3f firstOutward;
+    std::vector<Vec3f> outwardAtEnds;
     for (uint32_t member : members_) {
         surfaces_.forEachBorderEdge(member, [&](uint32_t edge, uint32_t other) {
-            const Face& face = surfaces_.faces[other];
-            if (face.cylinder == id_ || surfaces_.squaredChordBetween(member, other) > surfaces_.creaseSquaredChord) return;
-            const Vec3f along = mesh_.edge(edge);
-            const float alongAxis = dot(along, view_.axis);
-            if (alongAxis * alongAxis < 0.9998f * dot(along, along)) return;
-            const Point p = view_.position(mesh_.position(edge));
-            const Vec3f outward = normalize(view_.side * (p.x - centreX_) + view_.over * (p.y - centreY_));
-            if (std::fabs(dot(outward, face.normal)) < kTangentCosine) return;
-            const bool isSecondEnd = count == 1 && squaredChord(outward, firstOutward) > kLeastArcSquaredChord;
-            if (count == 0) firstOutward = outward;
-            if (count == 0 || isSecondEnd) ++count;
+            if (outwardAtEnds.size() == 2 || surfaces_.faces[other].cylinder == cylinderId()) return;
+            if (surfaces_.squaredChordBetween(member, other) > surfaces_.creaseSquaredChord) return;
+            if (!isParallelToAxis(mesh_.edge(edge))) return;
+            const Vec3f outward = outwardAt(mesh_.position(edge));
+            if (std::fabs(dot(outward, surfaces_.faces[other].normal)) < kTangentCosine) return;
+            const bool isNewEnd =
+                outwardAtEnds.empty() || squaredChord(outward, outwardAtEnds[0]) > kLeastArcSquaredChord;
+            if (isNewEnd) outwardAtEnds.push_back(outward);
         });
     }
-    return count;
+    return outwardAtEnds.size();
 }
 
-void CylinderFinder::addCylinderIfProven() {
-    const ArcSurvey survey = surveyArc();
-    size_t proof = survey.distinctDirections;
-    if (proof < kProofNeeded) proof += countFlatsTheArcRunsInto();
-    const bool facesBothWays = survey.facesFacingOutward > 0 && survey.facesFacingInward > 0;
-    const bool areAllOnCircle =
-        std::all_of(members_.begin(), members_.end(), [&](uint32_t face) { return isOnCircle(face); });
-    if (proof < kProofNeeded || survey.widestSquaredChord < kLeastArcSquaredChord || facesBothWays || !areAllOnCircle) {
-        releaseMembers();
-        return;
-    }
-    const Vec3f toCentre = view_.side * centreX_ + view_.over * centreY_;
-    const Vec3f pointOnAxis = view_.origin + toCentre * (mesh_.positionTolerance * mesh_.positionTolerance);
-    const float radius = circleRadiusInTolerances() * mesh_.positionTolerance;
-    const bool isHole = survey.facesFacingInward > 0;
-    surfaces_.cylinders.push_back({view_.axis, pointOnAxis, (isHole ? -1 : 1) / radius});
+bool CylinderGrower::areMembersProvenRound() const {
+    if (!isArcLongEnough()) return false;
+    size_t directions = countDistinctDirections();
+    if (directions < kDirectionsThatProveACylinder) directions += countEndsAtTangentFaces();
+    if (directions < kDirectionsThatProveACylinder) return false;
+    return std::all_of(members_.begin(), members_.end(), [&](uint32_t face) { return fitsCylinder(face); });
 }
 
-void CylinderFinder::releaseMembers() {
-    for (uint32_t face : members_) surfaces_.faces[face].cylinder = kNone;
+void CylinderGrower::addCylinder(Facing facing) {
+    const float tolerance = mesh_.positionTolerance;
+    const Vec3f toCentreOverSquaredTolerance =
+        section_.xAxisOverTolerance * ring_.centreX + section_.yAxisOverTolerance * ring_.centreY;
+    const float radius = ring_.middleRadius() * tolerance;
+    Cylinder cylinder;
+    cylinder.axis = section_.axis;
+    cylinder.pointOnAxis = section_.origin + toCentreOverSquaredTolerance * (tolerance * tolerance);
+    cylinder.signedCurvature = (facing == Facing::Inward ? -1 : 1) / radius;
+    surfaces_.cylinders.push_back(cylinder);
 }
 
 }
 
 void findCylinders(Surfaces& surfaces) {
-    CylinderFinder(surfaces).findAll();
+    CylinderGrower grower(surfaces);
+    for (uint32_t edge : startingEdgesLongestFirst(surfaces)) grower.growFrom(edge);
 }
 
 }
