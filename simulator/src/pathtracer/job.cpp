@@ -106,7 +106,7 @@ void Job::run(Setup setup, View view, Settings settings, bool onChip, double res
         double shownAt = 0;
         // Short steps at first, so that something can be seen soon. Developing takes time as well, so prints come ever less often.
         for (int pass = 0; !stop_; ++pass) {
-            const bool more = onChip ? engine->expose(pass < 1 ? 4 : 12, &stop_) : engine->expose(pass < 4 ? 1 : pass < 7 ? 4 : 16, &stop_);
+            const bool more = onChip ? engine->expose(pass < 1 ? 8 : 12, &stop_) : engine->expose(pass < 4 ? 1 : pass < 7 ? 4 : 16, &stop_);
             if (stop_) return true;
             const double now = seconds();
             if (more && !onChip && engine->samplesPerPixel() > 1.5 && now - shownAt < 0.3 + 0.05 * now) continue;

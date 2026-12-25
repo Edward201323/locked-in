@@ -21,11 +21,12 @@ namespace {
 
 const uint32_t kTile = 16;
 const uint32_t kFewestSamples = 64, kMostSamples = 16384;  // without the filter, as in exposure.cpp
-// With the filter: so many samples for every pixel, and then more for those that ask for it, until hardly any does. The caps are so
-// many samples for one pixel, and so many rounds of asking.
+// With the filter: so many samples for every pixel, with a look at the picture after half of them, and then more for those that ask for
+// it, until hardly any does. The caps are so many samples for one pixel, and so many rounds of asking.
 const uint32_t kFirstSamples = 16, kMostAsked = 2048;
 const int kMostRounds = 12;
-const float kHonesty = 0.75f;  // what the filter says it leaves of the noise is a little less than it does leave
+const uint32_t kArea = 32;  // as in trace.metal
+const float kMargin = 0.8f;  // the filter also blurs a little, which two pictures by the same filter do not show
 const uint32_t kBlock = 8, kMostBlocks = 1 << 17;  // the first as in trace.metal; the other: in one piece of work
 // The chip draws the whole screen as well. So it gets the work in pieces of about so many milliseconds, and a little time after each.
 const double kPiece = 5, kGap = 1;
@@ -50,9 +51,12 @@ struct Filter {
     int32_t scattered;
 };
 struct Asking {
-    uint32_t width, height, tilesAcross, tilesDown;
+    uint32_t width, height, areasAcross, areasDown;
     float allowed;
     uint32_t most;
+};
+struct Area {
+    float error, samples, share;
 };
 struct Glow {
     simd::uint2 cells;
@@ -74,8 +78,8 @@ struct Made {
 // The paper a picture is taken on: everything that depends on its size alone. Used again for the next picture.
 struct Canvas {
     int width = 0, height = 0;
-    id<MTLBuffer> pixels, counts, tiles, noise, lost, wanted, rows, list, length, sums, nearGlow, farGlow, print;
-    id<MTLTexture> matte[3], rest[3], shape, light;
+    id<MTLBuffer> pixels, counts, tiles, noise, areas, lost, wanted, rows, list, length, sums, nearGlow, farGlow, print;
+    id<MTLTexture> matte[3], rest[3], shape, light, before;
 };
 
 double msOf(id<MTLCommandBuffer> work) { return (work.GPUEndTime - work.GPUStartTime) * 1000; }
@@ -90,7 +94,7 @@ public:
 
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    id<MTLComputePipelineState> expose, exposeListed, addListed, judge, measureSpread, averageSpread, askForMore, listWanted;
+    id<MTLComputePipelineState> expose, exposeListed, addListed, judge, measureError, keepLight, measureSpread, shareOut, askForMore, listWanted;
     id<MTLComputePipelineState> sortLight, smooth, joinLight, rawLight, blurPixels, blurAgain, develop, intersectAll;
     id<MTLResidencySet> shapesInMemory;
     id<MTLBuffer> gloss;
@@ -208,6 +212,7 @@ public:
         canvas.pixels = buffer(pixels * 4 * sizeof(float4), MTLResourceStorageModePrivate);
         canvas.counts = buffer(pixels * sizeof(float));
         canvas.tiles = buffer(tiles * sizeof(uint32_t)), canvas.noise = buffer(tiles * sizeof(float));
+        canvas.areas = buffer(((width + kArea - 1) / kArea) * ((height + kArea - 1) / kArea) * sizeof(Area));
         canvas.lost = buffer(64 * 64 * sizeof(uint32_t));
         canvas.list = buffer(std::max(pixels, static_cast<size_t>(width) * kMostAsked / kBlock) * sizeof(uint32_t), MTLResourceStorageModePrivate);
         canvas.length = buffer(sizeof(uint32_t)), canvas.sums = buffer(kMostBlocks * 4 * sizeof(float4), MTLResourceStorageModePrivate);
@@ -223,6 +228,7 @@ public:
         };
         for (int i = 0; i < 3; ++i) canvas.matte[i] = texture(MTLPixelFormatRGBA16Float), canvas.rest[i] = texture(MTLPixelFormatRGBA16Float);
         canvas.shape = texture(MTLPixelFormatRGBA32Float), canvas.light = texture(MTLPixelFormatRGBA32Float);
+        canvas.before = texture(MTLPixelFormatRGBA16Float);
         return canvas;
     }
     void giveBack(const Canvas& canvas) {
@@ -260,7 +266,7 @@ private:
         };
         expose = program(@"expose"), judge = program(@"judge"), intersectAll = program(@"intersectAll");
         exposeListed = program(@"exposeListed"), addListed = program(@"addListed"), askForMore = program(@"askForMore"), listWanted = program(@"listWanted");
-        measureSpread = program(@"measureSpread"), averageSpread = program(@"averageSpread");
+        measureSpread = program(@"measureSpread"), shareOut = program(@"shareOut"), measureError = program(@"measureError"), keepLight = program(@"keepLight");
         sortLight = program(@"sortLight"), smooth = program(@"smooth"), joinLight = program(@"joinLight"), rawLight = program(@"rawLight");
         blurPixels = program(@"blurPixels"), blurAgain = program(@"blurAgain"), develop = program(@"develop");
         if (!why.empty()) return;
@@ -348,6 +354,7 @@ struct MetalExposure::Insides {
     uint32_t listed = 0, listDone = 0;        // pieces of work on it
     double wanted = 0;                        // samples, in this round
     double paths = 0;                         // in all pixels together
+    double gathered = -1;                     // how many of those the light in canvas.light was made from
     int rounds = 0;                           // of asking for more
     bool done = false;
     float worst = 255;
@@ -359,7 +366,8 @@ struct MetalExposure::Insides {
     void begin() {
         unclean.resize(static_cast<size_t>(tilesAcross) * tilesDown);
         std::iota(unclean.begin(), unclean.end(), 0u);
-        samples = next = listed = listDone = 0, tilesDone = 0, paths = 0, rounds = 0, rowsListed = view.height;
+        samples = next = listed = listDone = 0, tilesDone = 0, paths = 0, gathered = -1, rounds = 0, rowsListed = view.height;
+        std::memset(canvas.areas.contents, 0, canvas.areas.length);
         std::memset(canvas.lost.contents, 0, canvas.lost.length);
     }
 
@@ -415,29 +423,40 @@ struct MetalExposure::Insides {
     }
 
     Asking asking() const {
-        return {static_cast<uint32_t>(view.width), static_cast<uint32_t>(view.height), tilesAcross, tilesDown, settings.noise * kHonesty, kMostAsked};
+        return {static_cast<uint32_t>(view.width), static_cast<uint32_t>(view.height), (view.width + kArea - 1) / kArea, (view.height + kArea - 1) / kArea,
+                settings.noise * kMargin, kMostAsked};
     }
 
-    // Finds out how many samples more each pixel needs.
-    bool ask() {
+    // Looks at the picture as it is now, and how far it is from the last time; `more`: and how many samples more each pixel needs.
+    bool look(bool more) {
         Chip& chip = Chip::instance();
-        std::vector<Chip::Work> works = gathering();
-        works.push_back([this, &chip](id<MTLComputeCommandEncoder> encoder) {
+        if (!gather(times.samples)) return false;
+        std::memset(canvas.rows.contents, 0, canvas.rows.length);
+        return run({[&](id<MTLComputeCommandEncoder> encoder) {
             const Asking now = asking();
+            const auto everyArea = [&](id<MTLComputePipelineState> program) {
+                [encoder setComputePipelineState:program];
+                [encoder dispatchThreads:MTLSizeMake(now.areasAcross, now.areasDown, 1) threadsPerThreadgroup:MTLSizeMake(8, 4, 1)];
+            };
             bindPicture(encoder);
             [encoder setBytes:&now length:sizeof now atIndex:0];
             [encoder setBuffer:canvas.wanted offset:0 atIndex:1];
             [encoder setBuffer:canvas.rows offset:0 atIndex:2];
-            [encoder setBuffer:canvas.noise offset:0 atIndex:3];
-            const id<MTLTexture> used[] = {canvas.matte[kFiltered], canvas.rest[kFiltered], canvas.light, canvas.shape};
-            [encoder setTextures:used withRange:NSMakeRange(0, 4)];
+            [encoder setBuffer:canvas.areas offset:0 atIndex:3];
+            const id<MTLTexture> used[] = {canvas.matte[kFiltered], canvas.rest[kFiltered], canvas.light, canvas.shape, canvas.before};
+            [encoder setTextures:used withRange:NSMakeRange(0, 5)];
+            everyArea(chip.measureError);
+            everyPixel(encoder, chip.keepLight);
+            if (!more) return;
             everyPixel(encoder, chip.measureSpread);
-            [encoder setComputePipelineState:chip.averageSpread];
-            [encoder dispatchThreads:MTLSizeMake(tilesAcross, tilesDown, 1) threadsPerThreadgroup:MTLSizeMake(8, 4, 1)];
+            everyArea(chip.shareOut);
             everyPixel(encoder, chip.askForMore);
-        });
-        std::memset(canvas.rows.contents, 0, canvas.rows.length);
-        if (!run(works, times.samples)) return false;
+        }}, times.samples);
+    }
+
+    // Finds out how many samples more each pixel needs.
+    bool ask() {
+        if (!look(true)) return false;
         const auto* rows = static_cast<const uint32_t*>(canvas.rows.contents);
         wanted = std::accumulate(rows, rows + view.height, 0.0) * kBlock;
         rowsListed = 0, listed = listDone = 0;
@@ -476,6 +495,11 @@ struct MetalExposure::Insides {
     }
 
     // From the samples to the light the picture is developed from, in canvas.light.
+    bool gather(double& ms) {
+        if (gathered == paths) return true;
+        gathered = run(gathering(), ms) ? paths : -1;
+        return gathered == paths;
+    }
     std::vector<Chip::Work> gathering() const {
         Chip& chip = Chip::instance();
         if (settings.raw) return {[this, &chip](id<MTLComputeCommandEncoder> encoder) { bindPicture(encoder), everyPixel(encoder, chip.rawLight); }};
@@ -549,7 +573,8 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
     if (in.done) return false;
     @autoreleasepool {
         if (in.samples < most) {  // so many for every pixel, or for every one in the unclean tiles
-            if (in.tilesDone == 0) in.next = std::min(in.samples + static_cast<uint32_t>(samples), most);
+            const uint32_t half = kFirstSamples / 2;
+            if (in.tilesDone == 0) in.next = std::min(in.samples + static_cast<uint32_t>(samples), !fixed && !raw && in.samples < half ? half : most);
             const uint32_t now = in.next - in.samples;
             std::copy(in.unclean.begin(), in.unclean.end(), static_cast<uint32_t*>(in.canvas.tiles.contents));
             while (in.tilesDone < in.unclean.size()) {
@@ -573,6 +598,10 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
                 in.paths += static_cast<double>(std::min<int>(kTile, in.view.width - x)) * std::min<int>(kTile, in.view.height - y) * now;
             }
             in.samples = in.next, in.tilesDone = 0;
+            if (!fixed && !raw && in.samples == half && !in.look(false)) {
+                in.fail();
+                return !in.done;
+            }
             if (judging) {
                 const bool good = in.run({[&](id<MTLComputeCommandEncoder> encoder) {
                     in.bindScene(encoder, in.shot(0, 0));
@@ -624,10 +653,11 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
             in.listDone += count;
             in.paths += static_cast<double>(count) * kBlock;
         }
-        // Each round leaves about a third of the wishes of the one before. What is wanted when they come to less than a hundredth of all
-        // samples makes no difference one could see.
+        // Areas come to an end one by one. When all that is wanted is less than a hundredth of the samples there are, nobody could see it.
         const bool enough = in.wanted * 100 < in.paths;
-        in.worst = in.settings.noise * (enough ? 1.0f : static_cast<float>(std::sqrt(1 + in.wanted / in.paths)));
+        const auto* areas = static_cast<const Area*>(in.canvas.areas.contents);
+        const float most = std::accumulate(areas, areas + in.canvas.areas.length / sizeof(Area), 0.0f, [](float sum, const Area& area) { return std::max(sum, area.error); });
+        in.worst = in.settings.noise * (enough ? 1.0f : std::sqrt(most));
         in.done = ++in.rounds >= kMostRounds || enough;
     }
     return !in.done;
@@ -654,7 +684,7 @@ Picture MetalExposure::picture() const {
         Chip& chip = Chip::instance();
         id<MTLBuffer> read = chip.buffer(pixels * sizeof(float4));
         double ms = 0;
-        if (!in.run(in.gathering(), ms) && !in.run(in.gathering(), ms)) return picture;
+        if (!insides_->gather(ms) && !insides_->gather(ms)) return picture;
         id<MTLCommandBuffer> work = [chip.queue commandBuffer];
         id<MTLBlitCommandEncoder> copy = [work blitCommandEncoder];
         [copy copyFromTexture:in.canvas.light sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
@@ -694,7 +724,7 @@ std::vector<unsigned char> MetalExposure::print() {
         // These read the samples but do not change them, so they can simply be tried again.
         for (int attempt = 0; attempt < 2; ++attempt) {
             in.times.filter = in.times.develop = 0;
-            if (!in.run(in.gathering(), in.times.filter) || !in.run({developing}, in.times.develop)) continue;
+            if (!in.gather(in.times.filter) || !in.run({developing}, in.times.develop)) continue;
             const auto* print = static_cast<const unsigned char*>(in.canvas.print.contents);
             return std::vector<unsigned char>(print, print + in.canvas.print.length);
         }

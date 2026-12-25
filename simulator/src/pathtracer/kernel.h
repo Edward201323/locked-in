@@ -474,6 +474,41 @@ inline LampLight softboxSample(GIVEN const Softbox& box, float3 from, LOCAL Rand
     return light;
 }
 
+// How often each lamp is asked at a surface: every time, if there is time to ask them `all`, or else one of them only, picked by about
+// how much each would give there if nothing were in the way.
+struct Asked {
+    float often[kMostBoxes];
+    int first, after;  // those to ask now
+};
+inline Asked lampsToAsk(GIVEN const Room& room, float3 from, float3 normal, bool all, LOCAL Random& random) {
+    Asked asked;
+    asked.first = 0, asked.after = room.boxCount;
+    float sum = 0.0f;
+    for (int i = 0; i < kMostBoxes; ++i) {
+        asked.often[i] = i < room.boxCount ? 1.0f : 0.0f;
+        if (all || i >= room.boxCount) continue;
+        const float3 to = room.boxes[i].centre - from;
+        const float away2 = dot(to, to), away = sqrt(away2);
+        // The middle of the box says little about its rims, and the normal little about a mirror, so none is left out.
+        asked.often[i] = luminance(room.boxes[i].radiance) * length(room.boxes[i].across) * length(room.boxes[i].up) / away2 *
+                         max(dot(to, normal) / away, 0.05f) * max(-dot(to, room.boxes[i].front) / away, 0.05f);
+        sum += asked.often[i];
+    }
+    if (all || room.boxCount == 0) return asked;
+    float left = next(random) * sum;
+    asked.first = room.boxCount - 1;
+    for (int i = 0; i + 1 < room.boxCount; ++i) {
+        if (left < asked.often[i]) {
+            asked.first = i;
+            break;
+        }
+        left -= asked.often[i];
+    }
+    asked.after = asked.first + 1;
+    for (int i = 0; i < room.boxCount; ++i) asked.often[i] /= sum;
+    return asked;
+}
+
 // The box as a ray runs into it.
 inline LampLight softboxSeen(GIVEN const Softbox& box, Ray ray) {
     LampLight light;
@@ -768,9 +803,8 @@ inline float3 endOfLine(float3 fades, float near, float far) {
 //
 // Going in and coming out it takes any direction, more often a steep one, as through a rough surface. A third of the light is turned
 // more than a dozen times, some of it for ever, and on the graphics chip 32 paths wait for the slowest. So after kMostTurns the rest
-// is worked out: along the line on which it is going, how much would come out at either end if it went on at random between them. In
-// flat pieces from 3 steps thick to endless, both what comes back and what comes through is then within 0.015 of all the
-// light of what going all the way gives.
+// is worked out: along the line on which it is going, how much would come out at either end if it went on at random between them.
+// Against exact answers, solid pieces 10 steps thick then come out 4% too bright, and walls of 4 steps let through 8% too little.
 FIXED int kMostTurns = 4;
 
 template <class Tracer>
@@ -803,7 +837,7 @@ inline bool wander(LOCAL const Tracer& tracer, SHARED const Placement& placement
     const float3 lost = max(vec3(1.0f) - placement.look.goesOn, vec3(1e-6f));
     const float3 fades = vec3(sqrt(lost.x), sqrt(lost.y), sqrt(lost.z)) * (0.4f * sqrt(3.0f));
     const float3 atA = endOfLine(fades, a, b), atB = endOfLine(fades, b, a);
-    const float toA = luminance(atA) / luminance(atA + atB);
+    const float toA = luminance(atA) / max(luminance(atA + atB), 1e-30f);
     if (next(random) < toA) {
         weight *= atA / toA;
     } else {
@@ -870,14 +904,13 @@ struct Seen {
     int thing;
 };
 
-FIXED int kAskAll = 1;
-
 struct Path {
     Ray ray;  // on to the next surface
     Random random;
     Seen seen;                // so far
     float3 carried, byMatte;  // how much of the light from there on arrives, and how much of that goes by the first surface's ground
     float chance;             // how likely the last surface was to send the path this way
+    float often[kMostBoxes];  // how often each lamp is asked at such a surface
     int bounce;               // how many surfaces it has met
 };
 
@@ -887,12 +920,13 @@ inline Path setOut(Ray ray, Random random) {
     path.seen.light = path.seen.matteLight = path.seen.matte = path.seen.mirror = path.seen.normal = vec3(0.0f);
     path.seen.roughness = 1.0f, path.seen.away = kFar, path.seen.thing = kNothing;
     path.carried = vec3(1.0f), path.byMatte = vec3(0.0f), path.chance = 0.0f, path.bounce = 0;
+    for (int i = 0; i < kMostBoxes; ++i) path.often[i] = 1.0f;
     return path;
 }
 
 // Follows light backwards from the camera, one surface further, and adds up what the lamps send along that way. False: this was the
 // last. At each surface it asks the lamps straight on, and also goes where the surface would reflect; a lamp found both ways counts
-// once. The first surfaces ask all lamps, those after them one, picked by chance.
+// once.
 //
 // Tracer has   bool nearest(Ray, LOCAL Found&, SHARED const Placement* LOCAL&) const
 //              bool blocked(Ray, float distance) const
@@ -908,7 +942,6 @@ inline bool oneFurther(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARE
     LOCAL float3& byMatte = path.byMatte;
     LOCAL float& chance = path.chance;
     const int bounce = path.bounce++;
-    const float asked = bounce > kAskAll ? 1.0f / float(max(room.boxCount, 1)) : 1.0f;  // how often each lamp is
     random = startingAt(random, uint(bounce) * 64u + 4u);
     Found found;
     SHARED const Placement* placement = nullptr;
@@ -918,7 +951,7 @@ inline bool oneFurther(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARE
         for (int i = 0; i < room.boxCount; ++i) {
             const LampLight lamp = softboxSeen(room.boxes[i], ray);
             if (lamp.chance <= 0.0f || lamp.distance >= away) continue;
-            const float3 light = lamp.radiance * shareOf(chance, bounce > kAskAll + 1 ? lamp.chance * asked : lamp.chance);
+            const float3 light = lamp.radiance * shareOf(chance, lamp.chance * path.often[i]);
             seen.light += carried * light, seen.matteLight += byMatte * light;
         }
     }
@@ -944,13 +977,10 @@ inline bool oneFurther(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARE
     if (bounce >= mostBounces) return false;
 
     const Reflection reflection = reflectionOf(surface, toEye, gloss);
-    // The shine of plastic seen in something else is faint. It is enough that some paths go that way.
-    const bool ask = !(surface.deep && bounce > 0);
-    int firstLamp = 0, afterLamp = room.boxCount;
-    if (bounce > kAskAll && room.boxCount > 0) firstLamp = min(int(next(random) * float(room.boxCount)), room.boxCount - 1), afterLamp = firstLamp + 1;
-    for (int i = firstLamp; i < afterLamp && ask; ++i) {
+    Asked asked = lampsToAsk(room, surface.start, surface.normal, bounce == 0, random);
+    for (int i = asked.first; i < asked.after; ++i) {
         LampLight lamp = softboxSample(room.boxes[i], surface.start, random);
-        lamp.chance *= asked;
+        lamp.chance *= asked.often[i];
         if (lamp.chance <= 0.0f || dot(lamp.toward, surface.facet) <= 0.0f) continue;
         float other;
         float3 matte;
@@ -973,9 +1003,10 @@ inline bool oneFurther(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARE
         carried *= left, byMatte = bounce == 0 ? carried : byMatte * left;
         const float3 start = found.rounded + found.facet * clearance(found.position);
         float once;
-        for (int i = firstLamp; i < afterLamp; ++i) {
+        asked = lampsToAsk(room, start, found.normal, bounce == 0, random);
+        for (int i = asked.first; i < asked.after; ++i) {
             LampLight lamp = softboxSample(room.boxes[i], start, random);
-            lamp.chance *= asked;
+            lamp.chance *= asked.often[i];
             const float cosine = dot(lamp.toward, found.normal);
             if (lamp.chance <= 0.0f || cosine <= 0.0f || dot(lamp.toward, found.facet) <= 0.0f) continue;
             Ray shadow;
@@ -1005,8 +1036,8 @@ inline bool oneFurther(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARE
         // `chance` has pickMirror in it already, for deep plastic too.
         carried *= back / chance;
         byMatte = bounce == 0 ? matte / chance : byMatte * back / chance;
-        if (!ask) chance = 1e12f;  // no lamp was asked for this, so what the path finds counts in full
     }
+    for (int i = 0; i < kMostBoxes; ++i) path.often[i] = asked.often[i];
     // A path that carries little is not worth its time. It ends by chance, and those that go on carry more for it.
     const float dice = next(random);
     if (bounce >= 2) {

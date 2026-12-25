@@ -294,16 +294,73 @@ kernel void joinLight(uint2 at [[thread_position_in_grid]], constant Shot& shot 
     lightOut.write(float4(matte.read(at).xyz * groundOf(pixels[at.y * shot.width + at.x], count) + rest.read(at).xyz, 1.0f), at);
 }
 
-// Along edges and in narrow gaps a pixel has few neighbours like itself, and the filter leaves its noise in. How much, it says
-// itself: next to the light it hands on the noise that goes with it. Noise is seen by area, not by pixel, so it is the neighbourhood
-// that has to be calm enough. The fewest samples that achieve this go to pixels in proportion to how far each one's samples
-// are apart. They are put on a list in blocks of a few each, so that the chip's threads all have about the same to do.
+// How much noise is left is not guessed but seen: the filtered picture is compared with the one before, made with fewer samples. If
+// there were half as many, the two are as far apart as the later one still is from the truth. That holds whatever the filter does and
+// however the samples lie; guesses from how far single samples are apart asked for three times too many on smooth surfaces, whose
+// samples make up for each other, and for too few in mirror images, where the filter itself is misled.
+//
+// This is done for areas of 32 x 32 pixels, about a third of a degree of a viewer's sight. An area that has too much noise left gets
+// as many samples as should be enough, and of those each pixel its share by how far its own samples are apart. They are put on a list
+// in blocks of a few each, so that the chip's threads all have about the same to do.
+FIXED uint kArea = 32, kPart = 8;
+FIXED float kUnknown = 1e9f;
+FIXED float kLone = 6.0f;  // so many times more noise than allowed between areas may be left in one pixel
+
 struct Asking {
     uint width, height;
-    uint tilesAcross, tilesDown;
-    float allowed;  // steps of the finished picture's 255
+    uint areasAcross, areasDown;
+    float allowed;  // this many steps of the finished picture's 255 between 8 x 8 pixels and the next, and twice as many between single ones
     uint most;      // samples for one pixel
 };
+struct Area {
+    float error;    // the square of how many times more noise is left than allowed
+    float samples;  // in all its pixels, when it was last looked at
+    float share;    // samples for each step that a pixel's samples are apart; 0: it needs none
+};
+
+kernel void measureError(uint2 at [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device Area* areas [[buffer(3)]],
+                         device const float* counts [[buffer(9)]], texture2d<float, access::read> light [[texture(2)]],
+                         texture2d<float, access::read> before [[texture(4)]]) {
+    const uint2 size = uint2(asking.width, asking.height), from = at * kArea, to = min(from + kArea, size);
+    float fine = 0.0f, coarse = 0.0f, parts = 0.0f, samples = 0.0f;
+    for (uint partY = from.y; partY < to.y; partY += kPart) {
+        for (uint partX = from.x; partX < to.x; partX += kPart) {
+            const uint2 end = min(uint2(partX, partY) + kPart, size);
+            float3 sum = float3(0.0f);
+            for (uint y = partY; y < end.y; ++y) {
+                for (uint x = partX; x < end.x; ++x) {
+                    const float3 now = light.read(uint2(x, y)).xyz, then = before.read(uint2(x, y)).xyz;
+                    const float3 differ = 255.0f * float3(onFilm(now.x) - onFilm(then.x), onFilm(now.y) - onFilm(then.y), onFilm(now.z) - onFilm(then.z));
+                    fine += dot(differ, differ) / 3.0f, sum += differ, samples += counts[y * size.x + x];
+                }
+            }
+            sum /= float((end.x - partX) * (end.y - partY));
+            coarse += dot(sum, sum) / 3.0f, parts += 1.0f;
+        }
+    }
+    fine /= float((to.x - from.x) * (to.y - from.y)), coarse /= parts;
+    device Area& area = areas[at.y * asking.areasAcross + at.x];
+    const float old = area.samples, fresh = samples - old;
+    if (old <= 0.0f) {
+        area.error = kUnknown;
+    } else {
+        const float expected = area.error * old / samples;
+        if (fresh > 0.2f * old) {
+            const float seen = max(fine / 4.0f, coarse) / square(asking.allowed) * old / fresh;
+            // One look at an area is itself a rough guess, and where it happened to come out high there were more samples than needed.
+            area.error = area.error < kUnknown ? 0.5f * (seen + expected) : seen;
+        } else {
+            area.error = min(expected, kUnknown);
+        }
+    }
+    area.samples = samples;
+}
+
+// For the next comparison.
+kernel void keepLight(uint2 at [[thread_position_in_grid]], texture2d<float, access::read> light [[texture(2)]],
+                      texture2d<float, access::write> before [[texture(4)]]) {
+    before.write(light.read(at), at);
+}
 
 // How far one sample of a pixel is from the next, in steps of the finished picture's 255, as far as the filter cannot help it.
 kernel void measureSpread(uint2 at [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device const Pixel* pixels [[buffer(8)]],
@@ -316,33 +373,43 @@ kernel void measureSpread(uint2 at [[thread_position_in_grid]], constant Asking&
     spread.write(float4(sqrt((ofMatte.w * square(luminance(ground)) + ofRest.w) * counts[index]) * filmSlope(bright)), at);
 }
 
-kernel void averageSpread(uint2 tile [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device float* spreads [[buffer(3)]],
-                          texture2d<float, access::read> spread [[texture(3)]]) {
-    float sum = 0.0f, count = 0.0f;
-    for (uint y = tile.y * kTile; y < min(tile.y * kTile + kTile, asking.height); ++y) {
-        for (uint x = tile.x * kTile; x < min(tile.x * kTile + kTile, asking.width); ++x) sum += spread.read(uint2(x, y)).x, count += 1.0f;
+kernel void shareOut(uint2 at [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device Area* areas [[buffer(3)]],
+                     texture2d<float, access::read> spread [[texture(3)]]) {
+    device Area& area = areas[at.y * asking.areasAcross + at.x];
+    float around = 0.0f;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const int2 there = clamp(int2(at) + int2(x, y), int2(0), int2(int(asking.areasAcross), int(asking.areasDown)) - 1);
+            around += areas[there.y * int(asking.areasAcross) + there.x].error * (x == 0 ? 0.5f : 0.25f) * (y == 0 ? 0.5f : 0.25f);
+        }
     }
-    spreads[tile.y * asking.tilesAcross + tile.x] = sum / count;
+    const float error = 0.5f * (area.error + around);
+    float sum = 0.0f;
+    const uint2 from = at * kArea, to = min(from + kArea, uint2(asking.width, asking.height));
+    for (uint y = from.y; y < to.y; ++y) {
+        for (uint x = from.x; x < to.x; ++x) sum += spread.read(uint2(x, y)).x;
+    }
+    area.share = error > 1.0f ? area.samples * clamp(error, 1.5f, 8.0f) / max(sum, 1e-6f) : 0.0f;
 }
 
 // How many blocks each pixel wants, and how many all in a row together, which is how much of the list the row will take.
 kernel void askForMore(uint2 at [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device ushort* wanted [[buffer(1)]],
-                       device atomic_uint* rows [[buffer(2)]], device const float* spreads [[buffer(3)]], device const float* counts [[buffer(9)]],
+                       device atomic_uint* rows [[buffer(2)]], device const Area* areas [[buffer(3)]], device const float* counts [[buffer(9)]],
                        texture2d<float, access::read> spread [[texture(3)]]) {
-    float own = 0.0f, around = 0.0f;
-    const int2 tile = int2(at / kTile), size = int2(int(asking.width), int(asking.height)), tiles = int2(int(asking.tilesAcross), int(asking.tilesDown));
+    float own = 0.0f;
+    const int2 size = int2(int(asking.width), int(asking.height));
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            const float share = (x == 0 ? 0.5f : 0.25f) * (y == 0 ? 0.5f : 0.25f);
             // One pixel alone may by chance not have noticed yet how far its samples are apart.
-            own += spread.read(uint2(clamp(int2(at) + int2(x, y), int2(0), size - 1))).x * share;
-            const int2 there = clamp(tile + int2(x, y), int2(0), tiles - 1);
-            around += spreads[there.y * tiles.x + there.x] * share;
+            own += spread.read(uint2(clamp(int2(at) + int2(x, y), int2(0), size - 1))).x * (x == 0 ? 0.5f : 0.25f) * (y == 0 ? 0.5f : 0.25f);
         }
     }
     const uint index = at.y * asking.width + at.x;
     const uint has = uint(counts[index]) / kBlock;
-    const uint blocks = uint(clamp(own * around / square(asking.allowed), 0.0f, float(asking.most)) / float(kBlock) + 0.5f);
+    const float share = areas[at.y / kArea * asking.areasAcross + at.x / kArea].share;
+    // A single pixel far off does not count for much in an area, but it is seen as a dot.
+    const float alone = square(own / (kLone * asking.allowed));
+    const uint blocks = uint(clamp(max(own * share, alone), 0.0f, float(asking.most)) / float(kBlock) + 0.5f);
     wanted[index] = blocks > has ? ushort(blocks - has) : ushort(0);
     if (blocks > has) atomic_fetch_add_explicit(&rows[at.y], blocks - has, memory_order_relaxed);
 }
