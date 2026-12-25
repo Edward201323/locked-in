@@ -28,6 +28,7 @@ Two rules:
 | The arm on screen that sliders move | `src/pretend_arm.cpp` |
 | Saving pictures and videos | `src/main.cpp`: `savePicture`, `startVideo`, `stopVideo`; `src/png.cpp`, `src/video.mm` |
 | Starting the Python scripts | `src/main.cpp`: `startSource`; `src/process.cpp` (`ChildProcess`) |
+| The Mac app and its icon | `tools/make_app.sh`, `tools/make_icon.py` |
 | Adding or picking a style | `src/styles/style.h` (`Style`, `RegisterStyle`), `src/renderer.cpp`, `SO101_STYLES` in `CMakeLists.txt` |
 | Studio look | `src/styles/studio/`: `studio.cpp` (passes), `shaders.h`, `geometry.cpp`, `screws.cpp`, `openness.cpp` (dark holes) |
 | Traced look | `src/pathtracer/`: `studio_set.cpp` (the scene), `world.cpp`, `hardware.cpp` (screws, pinholes), `film.cpp` (light to picture); in the window: `src/styles/traced/traced.cpp` |
