@@ -13,7 +13,7 @@ inline void expectOpaqueTriangles(thread Intersector& intersector) {
 struct HardwareTracer {
     raytracing::instance_acceleration_structure things;
     device const Placement* placements;
-    device const Mesh* meshes;
+    device const MeshOnChip* meshes;
 
     bool nearestPoint(Ray ray, thread Found& found, thread device const Placement*& placement) const {
         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> intersector;
@@ -47,7 +47,7 @@ struct HardwareTracer {
 
 private:
     void describeHit(uint thing, float distance, uint triangle, float2 uv, thread Found& found) const {
-        device const Mesh& mesh = meshes[thing];
+        device const MeshOnChip& mesh = meshes[thing];
         device const uint* corner = mesh.indices + triangle * 3;
         found.distance = distance;
         found.thing = int(thing);
@@ -63,7 +63,7 @@ struct TracedSamples {
 
 inline Path startCameraPath(uint2 pixel, uint sample, constant Shot& shot, constant View& view) {
     Random random = shot.usesBlueNoise
-                        ? blueNoiseRandomFor(pixel.x, pixel.y, sample, shot.seed, shot.log2SamplesPerBlock)
+                        ? zOrderBlueNoiseRandomFor(pixel.x, pixel.y, sample, shot.seed, shot.log2OfRandomSequenceLength)
                         : randomFor(pixel.x, pixel.y, sample, shot.seed);
     const Ray ray = cameraRay(view, pixel.x, pixel.y, random);
     return startPath(ray, random);
@@ -128,11 +128,11 @@ kernel void exposeTiles(uint2 inTile [[thread_position_in_threadgroup]],
                         device const float2* coatReflectance [[buffer(kCoatReflectanceBuffer)]],
                         raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
                         device const Placement* placements [[buffer(kPlacementsBuffer)]],
-                        device const Mesh* meshes [[buffer(kMeshesBuffer)]],
+                        device const MeshOnChip* meshes [[buffer(kMeshesBuffer)]],
                         device const uint* tiles [[buffer(kTilesBuffer)]],
                         device PixelSums* pixels [[buffer(kPixelsBuffer)]],
                         device float* counts [[buffer(kCountsBuffer)]],
-                        device uint* notFinite [[buffer(kLostBuffer)]]) {
+                        device uint* notFinite [[buffer(kNotFiniteBuffer)]]) {
     const uint2 pixel = pixelInTile(tiles[group.x], inTile, shot);
     if (pixel.x >= shot.width || pixel.y >= shot.height) return;
     const TracedSamples traced = traceSamples(pixel, shot.firstSample, shot.samples, shot, room, view, coatReflectance,
@@ -146,35 +146,35 @@ kernel void exposeTiles(uint2 inTile [[thread_position_in_threadgroup]],
     }
     pixels[index] = sums;
     counts[index] = samples;
-    notFinite[index % kLostCounters] += traced.notFinite;
+    notFinite[index % kNotFiniteCounters] += traced.notFinite;
 }
 
-kernel void exposeBlocks(uint index [[thread_position_in_grid]],
-                         constant Shot& shot [[buffer(kShotBuffer)]],
-                         constant Room& room [[buffer(kRoomBuffer)]],
-                         constant View& view [[buffer(kViewBuffer)]],
-                         device const float2* coatReflectance [[buffer(kCoatReflectanceBuffer)]],
-                         raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
-                         device const Placement* placements [[buffer(kPlacementsBuffer)]],
-                         device const Mesh* meshes [[buffer(kMeshesBuffer)]],
-                         device const uint* batchList [[buffer(kBlockListBuffer)]],
-                         device uint* notFinite [[buffer(kLostBuffer)]],
-                         device PixelSums* batchSums [[buffer(kBlockSumsBuffer)]]) {
+kernel void exposeBatches(uint index [[thread_position_in_grid]],
+                          constant Shot& shot [[buffer(kShotBuffer)]],
+                          constant Room& room [[buffer(kRoomBuffer)]],
+                          constant View& view [[buffer(kViewBuffer)]],
+                          device const float2* coatReflectance [[buffer(kCoatReflectanceBuffer)]],
+                          raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
+                          device const Placement* placements [[buffer(kPlacementsBuffer)]],
+                          device const MeshOnChip* meshes [[buffer(kMeshesBuffer)]],
+                          device const uint* batchList [[buffer(kBatchListBuffer)]],
+                          device uint* notFinite [[buffer(kNotFiniteBuffer)]],
+                          device PixelSums* batchSums [[buffer(kBatchSumsBuffer)]]) {
     const uint pixel = pixelOfBatch(batchList[index]);
     const uint batch = batchList[index] >> kPixelIndexBits;
     const TracedSamples traced =
-        traceSamples(uint2(pixel % shot.width, pixel / shot.width), batch * kSamplesPerBlock, kSamplesPerBlock, shot,
+        traceSamples(uint2(pixel % shot.width, pixel / shot.width), batch * kSamplesPerBatch, kSamplesPerBatch, shot,
                      room, view, coatReflectance, HardwareTracer{things, placements, meshes});
     batchSums[index] = traced.sums;
-    notFinite[pixel % kLostCounters] += traced.notFinite;
+    notFinite[pixel % kNotFiniteCounters] += traced.notFinite;
 }
 
-kernel void addBlockSums(uint index [[thread_position_in_grid]],
+kernel void addBatchSums(uint index [[thread_position_in_grid]],
                          uint batchCount [[threads_per_grid]],
-                         device const uint* batchList [[buffer(kBlockListBuffer)]],
+                         device const uint* batchList [[buffer(kBatchListBuffer)]],
                          device PixelSums* pixels [[buffer(kPixelsBuffer)]],
                          device float* counts [[buffer(kCountsBuffer)]],
-                         device const PixelSums* batchSums [[buffer(kBlockSumsBuffer)]]) {
+                         device const PixelSums* batchSums [[buffer(kBatchSumsBuffer)]]) {
     const uint pixel = pixelOfBatch(batchList[index]);
     const bool isFirstOfPixel = index == 0 || pixelOfBatch(batchList[index - 1]) != pixel;
     if (!isFirstOfPixel) return;
@@ -185,7 +185,7 @@ kernel void addBlockSums(uint index [[thread_position_in_grid]],
         ++end;
     }
     pixels[pixel] = sum;
-    counts[pixel] += float((end - index) * kSamplesPerBlock);
+    counts[pixel] += float((end - index) * kSamplesPerBatch);
 }
 
 kernel void measureTileNoise(uint2 inTile [[thread_position_in_threadgroup]],

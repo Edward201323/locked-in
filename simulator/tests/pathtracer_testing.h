@@ -281,21 +281,22 @@ inline void floorOf(World& world, float color) {
     Room& room = world.room;
     room.hasPaper = true;
     room.paperColor = vec3(color);
-    room.tableCentre = vec2(0, 0);
-    room.tableHalf = vec2(0, 0);
-    room.paperHeight = 0;
-    room.tableTop = 0;
-    room.paperFlat = 100;
-    room.paperCurve = 100;
-    room.paperTop = kClearOfRoundingMetres;
-    room.wallLamps = 0;
+    room.tableCentreMetres = vec2(0, 0);
+    room.tableHalfSizeMetres = vec2(0, 0);
+    room.paperFloorZMetres = 0;
+    room.tableTopZMetres = 0;
+    room.paperFlatRadiusMetres = 100;
+    room.paperCurveRadiusMetres = 100;
+    room.paperWallHeightMetres = kClearOfRoundingMetres;
+    room.wallLampBrightness = 0;
 }
 
 inline View pointView(Vec3 at, Vec3 from) { return viewOf(from, at, 0.0005, 4, 4); }
 
-inline Softbox softboxAt(Vec3 centre, double halfWidth, double halfHeight, Vec3 radiance, double lamp, double spread) {
+inline Softbox softboxAt(Vec3 centre, double halfWidth, double halfHeight, Vec3 radiance, double spotShareOfPower,
+                         double spotSigmaOverHalfSize) {
     const Vec3 toward = normalize(centre), across = normalize(cross({0, 0, 1}, toward)), up = cross(toward, across);
-    return makeSoftbox(centre, across * halfWidth, up * halfHeight, radiance, lamp, spread);
+    return makeSoftbox(centre, across * halfWidth, up * halfHeight, radiance, spotShareOfPower, spotSigmaOverHalfSize);
 }
 
 inline std::shared_ptr<World> smallStudio() {

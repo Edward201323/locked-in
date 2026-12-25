@@ -7,9 +7,10 @@ namespace pathtracer {
 
 SHARED_CONSTANT uint kTilePixels = 16u;
 SHARED_CONSTANT uint kAreaPixels = 32u;
-SHARED_CONSTANT uint kSamplesPerBlock = 8u;
+SHARED_CONSTANT uint kSamplesPerBatch = 8u;
 SHARED_CONSTANT uint kPixelIndexBits = 24u;
-SHARED_CONSTANT uint kLostCounters = 4096u;
+SHARED_CONSTANT uint kNotFiniteCounters = 4096u;
+SHARED_CONSTANT uint kNearCellsPerFarCell = 4u;
 
 enum BufferIndex {
     kShotBuffer,
@@ -22,24 +23,24 @@ enum BufferIndex {
     kTilesBuffer,
     kPixelsBuffer,
     kCountsBuffer,
-    kLostBuffer,
-    kBlockSumsBuffer,
+    kNotFiniteBuffer,
+    kBatchSumsBuffer,
     kTileNoiseBuffer,
     kFilterStepBuffer,
     kSamplePlanBuffer,
-    kBlocksWantedBuffer,
-    kBlocksInRowBuffer,
+    kBatchesWantedBuffer,
+    kBatchesInRowBuffer,
     kAreasBuffer,
-    kBlockListBuffer,
-    kBlockListLengthBuffer,
+    kBatchListBuffer,
+    kBatchListLengthBuffer,
     kFirstRowBuffer,
     kNearGridBuffer,
-    kNearGlowBuffer,
+    kNearBloomBuffer,
     kFarGridBuffer,
-    kFarGlowBuffer,
+    kFarBloomBuffer,
     kPrintBuffer,
     kPreviewBuffer,
-    kStepBuffer,
+    kSpacingBuffer,
     kViewBeforeBuffer,
     kPlacementsBeforeBuffer,
 };
@@ -59,7 +60,7 @@ enum TextureIndex {
     kMatteOutTexture,
     kRestOutTexture,
     kGuideOutTexture,
-    kPicturesOutTexture,
+    kHistoryFramesOutTexture,
     kFineSpotsTexture,
     kSpotsTexture,
     kMatteColorTexture,
@@ -67,7 +68,7 @@ enum TextureIndex {
     kRestBeforeTexture,
     kSpotsBeforeTexture,
     kGuideBeforeTexture,
-    kPicturesBeforeTexture,
+    kHistoryFramesBeforeTexture,
 };
 
 struct Shot {
@@ -77,7 +78,7 @@ struct Shot {
     int mostBounces;
     uint tilesAcross;
     int usesBlueNoise;
-    uint log2SamplesPerBlock;
+    uint log2OfRandomSequenceLength;
 };
 
 struct PixelSums {
@@ -107,7 +108,7 @@ struct Area {
     float samplesPerSpread;
 };
 
-struct GlowGrid {
+struct BloomGrid {
     uint2 cells;
     uint cellPixels;
 };
@@ -127,17 +128,17 @@ struct Preview {
     uint seed;
     int mostBounces;
     int hasPictureBefore;
-    float maxPicturesReused;
+    float maxHistoryFrames;
 };
 
 #if defined(__METAL_VERSION__)
-struct Mesh {
+struct MeshOnChip {
     device const Corner* corners;
     device const uint* indices;
     raytracing::primitive_acceleration_structure triangles;
 };
 #elif defined(__OBJC__)
-struct Mesh {
+struct MeshOnChip {
     uint64_t corners, indices;
     MTLResourceID triangles;
 };

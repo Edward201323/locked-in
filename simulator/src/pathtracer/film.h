@@ -14,12 +14,12 @@ struct Picture {
 
 inline int cellsToCover(int pixels, int cellPixels) { return (pixels + cellPixels - 1) / cellPixels; }
 
-const int kMinNearGlowCellPixels = 16;
+const int kMinNearBloomCellPixels = 16;
 
-inline int nearGlowCellPixels(int width, int height) {
+inline int nearBloomCellPixels(int width, int height) {
     const long kMaxPixelsStudioDrawsAtTwiceTheSize = 1500000;
     const bool isSmall = static_cast<long>(width) * height <= kMaxPixelsStudioDrawsAtTwiceTheSize;
-    return isSmall ? kMinNearGlowCellPixels : 2 * kMinNearGlowCellPixels;
+    return isSmall ? kMinNearBloomCellPixels : 2 * kMinNearBloomCellPixels;
 }
 
 std::vector<unsigned char> develop(const Picture& picture, int threads = 0);

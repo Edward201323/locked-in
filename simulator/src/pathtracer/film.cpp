@@ -5,6 +5,7 @@
 #include <fstream>
 
 #include "parallel.h"
+#include "shader_types.h"
 
 namespace pathtracer {
 
@@ -62,16 +63,16 @@ std::vector<unsigned char> develop(const Picture& picture, int threads) {
     const int height = picture.height;
     std::vector<unsigned char> rgb(static_cast<size_t>(width) * height * 3);
     if (rgb.empty()) return rgb;
-    const int nearCellPixels = nearGlowCellPixels(width, height);
-    const DownscaledLight nearGlow(picture, nearCellPixels, threads);
-    const DownscaledLight farGlow(picture, nearCellPixels * kNearCellsPerFarCell, threads);
+    const int nearCellPixels = nearBloomCellPixels(width, height);
+    const DownscaledLight nearBloom(picture, nearCellPixels, threads);
+    const DownscaledLight farBloom(picture, nearCellPixels * kNearCellsPerFarCell, threads);
     inParallel(height, threads, [&](int y) {
         for (int x = 0; x < width; ++x) {
             const size_t pixel = static_cast<size_t>(y) * width + x;
-            const float3 glow =
-                0.5f * (nearGlow.interpolatedAt(x + 0.5f, y + 0.5f) + farGlow.interpolatedAt(x + 0.5f, y + 0.5f));
+            const float3 bloom =
+                0.5f * (nearBloom.interpolatedAt(x + 0.5f, y + 0.5f) + farBloom.interpolatedAt(x + 0.5f, y + 0.5f));
             const float3 color =
-                developPixel(picture.light[pixel], glow, static_cast<uint>(x), static_cast<uint>(y), width, height);
+                developPixel(picture.light[pixel], bloom, static_cast<uint>(x), static_cast<uint>(y), width, height);
             for (int channel = 0; channel < 3; ++channel) {
                 rgb[pixel * 3 + channel] = static_cast<unsigned char>(clamp(color[channel] + 0.5f, 0, 255));
             }

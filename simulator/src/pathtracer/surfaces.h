@@ -32,7 +32,7 @@ inline float smoothBlotches(float2 at, float size) {
 
 inline float distanceOutsideTable(METAL_CONSTANT const Room& room, float2 fromCentre) {
     const float kCornerRadius = 0.03f;
-    const float2 q = abs(fromCentre) - room.tableHalf + kCornerRadius;
+    const float2 q = abs(fromCentre) - room.tableHalfSizeMetres + kCornerRadius;
     return length(max(q, vec2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - kCornerRadius;
 }
 
@@ -42,7 +42,7 @@ inline bool isOnGridLine(METAL_CONSTANT const Room& room, float2 at) {
     const float kMarginAtTableEdge = 0.012f;
     const float2 toLine = abs(fract(at / kSpacing - 0.5f) - 0.5f) * kSpacing;
     return min(toLine.x, toLine.y) < kHalfLineWidth &&
-           -distanceOutsideTable(room, at - room.tableCentre) > kMarginAtTableEdge;
+           -distanceOutsideTable(room, at - room.tableCentreMetres) > kMarginAtTableEdge;
 }
 
 struct Linoleum {
@@ -68,7 +68,7 @@ inline Linoleum linoleumAt(METAL_CONSTANT const Room& room, float2 at) {
         const float distance = length(inCell - centre) * kCellSize;
         linoleum.color += 0.035f * (1.0f - smoothstep(0.5f * size, 1.2f * size, distance));
     }
-    if (room.grid && isOnGridLine(room, at)) {
+    if (room.showsTableGrid && isOnGridLine(room, at)) {
         const float opacity = 0.42f * (0.9f + 0.1f * smoothBlotches(at + 2.3f, 0.004f));
         linoleum.color = mix(linoleum.color, vec3(0.46f, 0.47f, 0.47f), opacity);
     }
@@ -79,7 +79,7 @@ inline float3 plywoodColor(METAL_CONSTANT const Room& room, float3 position, flo
     const float kPlyThickness = 0.00139f;
     const float along = position.x + position.y;
     const float height =
-        position.z - room.paperHeight + 0.00012f * smoothBlotches(vec2(along, position.z * 0.5f), 0.02f);
+        position.z - room.paperFloorZMetres + 0.00012f * smoothBlotches(vec2(along, position.z * 0.5f), 0.02f);
     const float layer = height / kPlyThickness;
     const float nearestJoint = round(layer);
     const float fromJoint = layer - nearestJoint;
@@ -97,7 +97,7 @@ inline float3 plywoodColor(METAL_CONSTANT const Room& room, float3 position, flo
 }
 
 inline void applyTable(METAL_CONSTANT const Room& room, METAL_THREAD Surface& surface) {
-    const bool onTop = room.tableTop - surface.position.z < 0.0021f;
+    const bool onTop = room.tableTopZMetres - surface.position.z < 0.0021f;
     if (onTop) {
         const Linoleum linoleum = linoleumAt(room, surface.position.xy);
         surface.matte = linoleum.color;
@@ -117,7 +117,7 @@ inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const 
     const float kLayerHeightMetres = 0.0002f;
     const float kNozzleStrokeWidthMetres = 0.00042f;
     const float3 up = placement.look.printedAlong;
-    const bool onFlatTop = abs(dot(found.localFacet, up)) > 0.95f;
+    const bool onFlatTop = abs(dot(found.localFacetNormal, up)) > 0.95f;
     const float3 acrossLines = onFlatTop ? diagonalAcrossFlatTop(up) : up;
     const float lines =
         dot(found.localPosition, acrossLines) / (onFlatTop ? kNozzleStrokeWidthMetres : kLayerHeightMetres);
@@ -158,7 +158,7 @@ inline ServoSide nearestServoSide(float2 atMm, float signX, float signY) {
     return side;
 }
 
-inline ServoEdge servoEdgeAt(float3 pMm, float3 facet) {
+inline ServoEdge servoEdgeAt(float3 pMm, float3 facetNormal) {
     const float kRimWidthMm = 0.7f;
     const float kLongEdgeRadiusMm = 2.0f;
     const float2 longEdgeCentre1Mm = vec2(18.87f, 10.40f);
@@ -171,9 +171,9 @@ inline ServoEdge servoEdgeAt(float3 pMm, float3 facet) {
     const float signY = pMm.y < 0.0f ? -1.0f : 1.0f;
     const float signZ = pMm.z < 0.0f ? -1.0f : 1.0f;
     const float halfHeightMm = pMm.x < kLowerEndStartMm ? kHalfHeightMm : kHalfHeightOfLowerEndMm;
-    float3 normal = facet;
+    float3 normal = facetNormal;
     float toEdgeMm = kRimWidthMm;
-    if (abs(facet.z) < 0.5f) {
+    if (abs(facetNormal.z) < 0.5f) {
         const float2 from1 = atMm - longEdgeCentre1Mm;
         const float2 from2 = atMm - longEdgeCentre2Mm;
         const bool onEdge1 = from1.x > 0.0f && from1.y > from1.x;
@@ -196,7 +196,7 @@ inline ServoEdge servoEdgeAt(float3 pMm, float3 facet) {
     }
     ServoEdge edge;
     edge.normal = normal;
-    edge.isRounded = dot(normal, facet) <= 0.99999f;
+    edge.isRounded = dot(normal, facetNormal) <= 0.99999f;
     edge.wear = toEdgeMm >= 0.0f ? saturate(1.0f - toEdgeMm / kRimWidthMm) : 0.0f;
     return edge;
 }
@@ -220,7 +220,7 @@ inline void applyServoCableHole(float3 pMm, METAL_THREAD Surface& surface) {
     }
 }
 
-inline void applyServoCase(float3 pMm, float3 localFacet, bool seenFromBehind,
+inline void applyServoCase(float3 pMm, float3 localFacetNormal, bool seenFromBehind,
                            METAL_DEVICE const Placement& placement, METAL_THREAD Surface& surface) {
     const float toGrooveMm = min(abs(pMm.z - 8.4f), abs(pMm.z + 4.4f));
     surface.matte *= 1.0f - 0.2f * (1.0f - smoothstep(0.07f, 0.13f, toGrooveMm));
@@ -229,7 +229,7 @@ inline void applyServoCase(float3 pMm, float3 localFacet, bool seenFromBehind,
         surface.mirror = vec3(0.04f);
         surface.roughness = 0.30f;
     }
-    const ServoEdge edge = servoEdgeAt(pMm, localFacet);
+    const ServoEdge edge = servoEdgeAt(pMm, localFacetNormal);
     surface.mirror = mix(surface.mirror, vec3(0.04f), edge.wear);
     surface.roughness = mix(surface.roughness, 0.35f, edge.wear);
     const float blotches = smoothBlotches(vec2(pMm.x + pMm.z, pMm.y - pMm.z), 4.0f);
@@ -251,24 +251,24 @@ inline void applyServo(METAL_THREAD const Found& found, bool seenFromBehind, MET
     if (onMetalDisc) {
         surface.matte = vec3(0.0f);
         surface.mirror = vec3(0.80f);
-        surface.roughness = abs(found.localFacet.z) > 0.5f ? 0.35f : 0.20f;
+        surface.roughness = abs(found.localFacetNormal.z) > 0.5f ? 0.35f : 0.20f;
     } else if (onCablePlug) {
         if (pMm.z < -19.3f) applyServoCableHole(pMm, surface);
     } else {
-        applyServoCase(pMm, found.localFacet, seenFromBehind, placement, surface);
+        applyServoCase(pMm, found.localFacetNormal, seenFromBehind, placement, surface);
     }
 }
 
 inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
                          METAL_CONSTANT const Room& room, float3 toEye, bool isSeenSharply) {
     METAL_DEVICE const Look& look = placement.look;
-    const bool seenFromBehind = dot(found.facet, toEye) < 0.0f;
+    const bool seenFromBehind = dot(found.facetNormal, toEye) < 0.0f;
     Surface surface;
     surface.position = found.position;
-    surface.facet = seenFromBehind ? -found.facet : found.facet;
+    surface.facetNormal = seenFromBehind ? -found.facetNormal : found.facetNormal;
     surface.normal = seenFromBehind ? -found.normal : found.normal;
     surface.glow = vec3(0.0f);
-    surface.coat = 1.0f;
+    surface.hasCoat = true;
     surface.isTranslucent = look.scatterDistanceMetres > 0.0f && isSeenSharply;
     surface.matte = look.color * (1.0f - look.metallic);
     surface.mirror = mix(vec3(0.04f), look.color, look.metallic);
@@ -288,8 +288,8 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     if (cosineToEye < kMinCosineToEye) {
         surface.normal = normalize(surface.normal + toEye * (kMinCosineToEye - cosineToEye));
     }
-    surface.start = (seenFromBehind ? found.position : found.positionOnRoundSurface) +
-                    surface.facet * selfHitMargin(found.position);
+    surface.rayStart = (seenFromBehind ? found.position : found.positionOnRoundSurface) +
+                       surface.facetNormal * selfHitMargin(found.position);
     return surface;
 }
 

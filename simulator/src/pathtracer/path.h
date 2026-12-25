@@ -85,12 +85,12 @@ inline void addLampLightAtSurface(METAL_THREAD const Tracer& tracer, METAL_CONST
                                   METAL_DEVICE const float2* coatReflectance, METAL_THREAD const Surface& surface,
                                   METAL_THREAD const Reflection& reflection, int bounce, METAL_THREAD Path& path) {
     for (int i = path.lamps.first; i < path.lamps.end; ++i) {
-        LampLight lamp = sampleSoftbox(room.boxes[i], surface.start, path.random);
+        LampLight lamp = sampleSoftbox(room.boxes[i], surface.rayStart, path.random);
         lamp.probabilityDensity *= path.lamps.probability[i];
-        if (lamp.probabilityDensity <= 0.0f || dot(lamp.direction, surface.facet) <= 0.0f) continue;
+        if (lamp.probabilityDensity <= 0.0f || dot(lamp.direction, surface.facetNormal) <= 0.0f) continue;
         const ReflectedLight reflected = reflectedTowardEye(reflection, lamp.direction, coatReflectance);
         if (brightest(reflected.all) <= 0.0f) continue;
-        if (!isLampVisible(tracer, surface.start, lamp)) continue;
+        if (!isLampVisible(tracer, surface.rayStart, lamp)) continue;
         const float share = powerHeuristic(lamp.probabilityDensity, reflected.probabilityDensity);
         const float3 viaFirstMatte = bounce == 0 ? reflected.matte : path.throughputViaFirstMatte * reflected.all;
         addLight(path, path.throughput * reflected.all, viaFirstMatte,
@@ -101,14 +101,16 @@ inline void addLampLightAtSurface(METAL_THREAD const Tracer& tracer, METAL_CONST
 template <class Tracer>
 inline void addLampLightAtPlasticExit(METAL_THREAD const Tracer& tracer, METAL_CONSTANT const Room& room,
                                       METAL_DEVICE const float2* coatReflectance, METAL_THREAD const Found& exit,
-                                      float3 start, METAL_THREAD const Reflection& reflection,
+                                      float3 rayStart, METAL_THREAD const Reflection& reflection,
                                       METAL_THREAD Path& path) {
     for (int i = path.lamps.first; i < path.lamps.end; ++i) {
-        LampLight lamp = sampleSoftbox(room.boxes[i], start, path.random);
+        LampLight lamp = sampleSoftbox(room.boxes[i], rayStart, path.random);
         lamp.probabilityDensity *= path.lamps.probability[i];
         const float cosine = dot(lamp.direction, exit.normal);
-        if (lamp.probabilityDensity <= 0.0f || cosine <= 0.0f || dot(lamp.direction, exit.facet) <= 0.0f) continue;
-        if (!isLampVisible(tracer, start, lamp)) continue;
+        if (lamp.probabilityDensity <= 0.0f || cosine <= 0.0f || dot(lamp.direction, exit.facetNormal) <= 0.0f) {
+            continue;
+        }
+        if (!isLampVisible(tracer, rayStart, lamp)) continue;
         const float3 transmission = passageThroughCoat(reflection, cosine, coatReflectance).transmission;
         const float share = powerHeuristic(lamp.probabilityDensity, cosine / kPi);
         addLight(path, path.throughput, path.throughputViaFirstMatte,
@@ -137,15 +139,16 @@ inline bool continueThroughPlastic(METAL_THREAD const Tracer& tracer, METAL_CONS
     path.throughputViaFirstMatte = bounce == 0 ? path.throughput : path.throughputViaFirstMatte * lightLeft;
 
     const float3 normal = exit.point.normal;
-    const float3 start = exit.point.positionOnRoundSurface + exit.point.facet * selfHitMargin(exit.point.position);
-    path.lamps = chooseLamps(room, start, normal, bounce, path.random);
-    addLampLightAtPlasticExit(tracer, room, coatReflectance, exit.point, start, reflection, path);
+    const float3 rayStart =
+        exit.point.positionOnRoundSurface + exit.point.facetNormal * selfHitMargin(exit.point.position);
+    path.lamps = chooseLamps(room, rayStart, normal, bounce, path.random);
+    addLampLightAtPlasticExit(tracer, room, coatReflectance, exit.point, rayStart, reflection, path);
 
     const TangentAxes axes = tangentAxesByDuffsMethod(normal);
     const float3 direction = cosineWeightedDirection(nextRandomPair(path.random));
-    path.ray.origin = start;
+    path.ray.origin = rayStart;
     path.ray.direction = normalize(axes.side * direction.x + axes.over * direction.y + normal * direction.z);
-    if (dot(path.ray.direction, exit.point.facet) <= 0.0f) return false;
+    if (dot(path.ray.direction, exit.point.facetNormal) <= 0.0f) return false;
     path.directionProbabilityDensity = direction.z / kPi;
     const float3 transmission = passageThroughCoat(reflection, direction.z, coatReflectance).transmission;
     path.throughput *= transmission;
@@ -155,9 +158,9 @@ inline bool continueThroughPlastic(METAL_THREAD const Tracer& tracer, METAL_CONS
 
 inline bool continueByReflection(METAL_DEVICE const float2* coatReflectance, METAL_THREAD const Surface& surface,
                                  METAL_THREAD const Reflection& reflection, int bounce, METAL_THREAD Path& path) {
-    path.ray.origin = surface.start;
+    path.ray.origin = surface.rayStart;
     path.ray.direction = randomReflectedDirection(reflection, path.random);
-    if (dot(path.ray.direction, surface.facet) <= 0.0f) return false;
+    if (dot(path.ray.direction, surface.facetNormal) <= 0.0f) return false;
     const ReflectedLight reflected = reflectedTowardEye(reflection, path.ray.direction, coatReflectance);
     path.directionProbabilityDensity = reflected.probabilityDensity;
     if (path.directionProbabilityDensity <= 0.0f) return false;
@@ -196,7 +199,8 @@ inline bool continuePathToNextSurface(METAL_THREAD const Tracer& tracer, METAL_C
     } else {
         if (room.hasPaper) distance = distanceToPaper(room, path.ray);
         const float3 position = path.ray.origin + path.ray.direction * min(distance, 1e6f);
-        if (distance >= kNoHitDistanceMetres || (bounce > 0 && position.z - room.paperHeight > room.paperTop)) {
+        if (distance >= kNoHitDistanceMetres ||
+            (bounce > 0 && position.z - room.paperFloorZMetres > room.paperWallHeightMetres)) {
             addLight(path, path.throughput, path.throughputViaFirstMatte,
                      skyRadianceToward(room, path.ray.direction));
             return false;
@@ -212,7 +216,7 @@ inline bool continuePathToNextSurface(METAL_THREAD const Tracer& tracer, METAL_C
     if (bounce >= mostBounces) return false;
 
     const Reflection reflection = reflectionOf(surface, toEye, coatReflectance);
-    path.lamps = chooseLamps(room, surface.start, surface.normal, bounce, path.random);
+    path.lamps = chooseLamps(room, surface.rayStart, surface.normal, bounce, path.random);
     addLampLightAtSurface(tracer, room, coatReflectance, surface, reflection, bounce, path);
 
     const bool entersPlastic = surface.isTranslucent && nextRandom(path.random) >= reflection.mirrorProbability;

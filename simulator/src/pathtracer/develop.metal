@@ -2,8 +2,8 @@
 #include "shader_types.h"
 
 kernel void averageNearCells(uint2 at [[thread_position_in_grid]],
-                             constant GlowGrid& grid [[buffer(kNearGridBuffer)]],
-                             device float4* averagesAndCounts [[buffer(kNearGlowBuffer)]],
+                             constant BloomGrid& grid [[buffer(kNearGridBuffer)]],
+                             device float4* averagesAndCounts [[buffer(kNearBloomBuffer)]],
                              texture2d<float, access::read> light [[texture(kLightTexture)]]) {
     const uint2 from = at * grid.cellPixels;
     const uint2 to = min(from + grid.cellPixels, uint2(light.get_width(), light.get_height()));
@@ -18,10 +18,10 @@ kernel void averageNearCells(uint2 at [[thread_position_in_grid]],
 }
 
 kernel void averageFarCells(uint2 at [[thread_position_in_grid]],
-                            constant GlowGrid& nearGrid [[buffer(kNearGridBuffer)]],
-                            device const float4* nearAveragesAndCounts [[buffer(kNearGlowBuffer)]],
-                            constant GlowGrid& farGrid [[buffer(kFarGridBuffer)]],
-                            device float4* farAveragesAndCounts [[buffer(kFarGlowBuffer)]]) {
+                            constant BloomGrid& nearGrid [[buffer(kNearGridBuffer)]],
+                            device const float4* nearAveragesAndCounts [[buffer(kNearBloomBuffer)]],
+                            constant BloomGrid& farGrid [[buffer(kFarGridBuffer)]],
+                            device float4* farAveragesAndCounts [[buffer(kFarBloomBuffer)]]) {
     const uint2 from = at * kNearCellsPerFarCell;
     const uint2 to = min(from + kNearCellsPerFarCell, nearGrid.cells);
     float4 sum = float4(0.0f);
@@ -36,7 +36,7 @@ kernel void averageFarCells(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
-inline float3 interpolatedBloom(device const float4* averages, constant GlowGrid& grid, float2 pixelPosition) {
+inline float3 interpolatedBloom(device const float4* averages, constant BloomGrid& grid, float2 pixelPosition) {
     const float2 cell = clamp(pixelPosition / float(grid.cellPixels) - 0.5f, 0.0f, float2(grid.cells - 1u));
     const uint2 low = uint2(cell);
     const uint2 high = min(low + 1u, grid.cells - 1u);
@@ -56,10 +56,10 @@ inline uchar3 developedColor(float3 light, float3 bloom, uint2 at, uint width, u
 }
 
 kernel void developPrint(uint2 at [[thread_position_in_grid]],
-                         constant GlowGrid& nearGrid [[buffer(kNearGridBuffer)]],
-                         device const float4* nearBloom [[buffer(kNearGlowBuffer)]],
-                         constant GlowGrid& farGrid [[buffer(kFarGridBuffer)]],
-                         device const float4* farBloom [[buffer(kFarGlowBuffer)]],
+                         constant BloomGrid& nearGrid [[buffer(kNearGridBuffer)]],
+                         device const float4* nearBloom [[buffer(kNearBloomBuffer)]],
+                         constant BloomGrid& farGrid [[buffer(kFarGridBuffer)]],
+                         device const float4* farBloom [[buffer(kFarBloomBuffer)]],
                          device uchar* print [[buffer(kPrintBuffer)]],
                          texture2d<float, access::read> light [[texture(kLightTexture)]]) {
     const float2 pixelCentre = float2(at) + 0.5f;

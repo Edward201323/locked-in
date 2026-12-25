@@ -30,7 +30,7 @@ inline float3 randomDirectionOnSphere(float2 random) {
 }
 
 inline Ray refractedIntoPlastic(METAL_THREAD const Found& entry, METAL_THREAD Random& random) {
-    const float3 inward = -entry.localFacet;
+    const float3 inward = -entry.localFacetNormal;
     const TangentAxes axes = tangentAxesByDuffsMethod(inward);
     const float3 direction = cosineWeightedDirection(nextRandomPair(random));
     Ray ray;

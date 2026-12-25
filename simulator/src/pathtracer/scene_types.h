@@ -41,11 +41,11 @@ inline float3 turnedNormal(METAL_DEVICE const float4* inverseRows, float3 n) {
 }
 
 struct Softbox {
-    float3 centre, across, up;
+    float3 centre, halfAcross, halfUp;
     float3 front;
     float3 radiance;
-    float lamp, spread;
-    float spotInside;
+    float spotShareOfPower, spotSigmaOverHalfSize;
+    float spotShareOnCloth;
 };
 
 SHARED_CONSTANT int kMostBoxes = 4;
@@ -57,10 +57,11 @@ struct Room {
     float skyBrightnessAtHorizon, skyBrightnessAddedOverhead;
     int hasPaper;
     float3 paperColor;
-    float2 tableCentre, tableHalf;
-    float paperHeight, tableTop, paperFlat, paperCurve, paperTop;
-    float wallLamps;
-    int grid;
+    float2 tableCentreMetres, tableHalfSizeMetres;
+    float paperFloorZMetres, tableTopZMetres;
+    float paperFlatRadiusMetres, paperCurveRadiusMetres, paperWallHeightMetres;
+    float wallLampBrightness;
+    int showsTableGrid;
 };
 
 struct View {
@@ -71,20 +72,20 @@ struct View {
 
 struct Surface {
     float3 position;
-    float3 start;
-    float3 facet;
+    float3 rayStart;
+    float3 facetNormal;
     float3 normal;
     float3 matte, mirror, glow;
     float roughness;
-    float coat;
+    bool hasCoat;
     bool isTranslucent = false;
 };
 
 struct Found {
     float distance;
     int thing;
-    float3 position, positionOnRoundSurface, facet, normal;
-    float3 localPosition, localFacet;
+    float3 position, positionOnRoundSurface, facetNormal, normal;
+    float3 localPosition, localFacetNormal;
 };
 
 inline float selfHitMargin(float3 p) { return 4e-6f * (1.0f + brightest(abs(p))); }
@@ -106,12 +107,12 @@ inline void describeTrianglePoint(METAL_DEVICE const Corner& a, METAL_DEVICE con
     const float3 across = cross(b.position - a.position, c.position - a.position);
     const float3 local = a.position * w + b.position * u + c.position * v;
     found.localPosition = local;
-    found.localFacet = normalize(dot(across, normal) < 0.0f ? -across : across);
+    found.localFacetNormal = normalize(dot(across, normal) < 0.0f ? -across : across);
     found.position = transformPoint(placement.toWorld, local);
     found.positionOnRoundSurface =
         transformPoint(placement.toWorld, pointOnRoundSurfaceByHanikasMethod(local, a, b, c, u, v));
-    found.facet = turnedNormal(placement.toLocal, found.localFacet);
-    found.normal = dot(normal, normal) > 0.0f ? turnedNormal(placement.toLocal, normal) : found.facet;
+    found.facetNormal = turnedNormal(placement.toLocal, found.localFacetNormal);
+    found.normal = dot(normal, normal) > 0.0f ? turnedNormal(placement.toLocal, normal) : found.facetNormal;
 }
 
 }

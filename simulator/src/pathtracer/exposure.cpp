@@ -48,7 +48,7 @@ void Exposure::exposePixel(int x, int y, int samples) {
     for (int i = 0; i < samples; ++i) {
         Random random =
             settings_.usesBlueNoise
-                ? blueNoiseRandomFor(column, row, pixel.samples, settings_.seed, log2OfRandomSequenceLength_)
+                ? zOrderBlueNoiseRandomFor(column, row, pixel.samples, settings_.seed, log2OfRandomSequenceLength_)
                 : randomFor(column, row, pixel.samples, settings_.seed);
         const Ray ray = cameraRay(view_, column, row, random);
         const float3 light =

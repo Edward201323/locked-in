@@ -83,7 +83,8 @@ private:
 
 const std::vector<float2>& coatReflectanceTable();
 
-Softbox makeSoftbox(Vec3 centre, Vec3 across, Vec3 up, Vec3 radiance, double spotShare, double spotWidth);
+Softbox makeSoftbox(Vec3 centre, Vec3 halfAcross, Vec3 halfUp, Vec3 radiance, double spotShareOfPower,
+                    double spotSigmaOverHalfSize);
 
 inline float3 toFloat(Vec3 v) {
     return vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));

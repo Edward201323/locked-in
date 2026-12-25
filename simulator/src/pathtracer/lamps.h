@@ -11,15 +11,16 @@ struct ClothPoint {
 };
 
 inline ClothPoint clothPointAt(METAL_CONSTANT const Softbox& box, float u, float v) {
-    const float spot = exp(-0.5f * (u * u + v * v) / square(box.spread)) / (2.0f * kPi * square(box.spread));
-    const float even = (1.0f - box.lamp) * 0.25f;
+    const float spot = exp(-0.5f * (u * u + v * v) / square(box.spotSigmaOverHalfSize)) /
+                       (2.0f * kPi * square(box.spotSigmaOverHalfSize));
+    const float even = (1.0f - box.spotShareOfPower) * 0.25f;
     ClothPoint point;
-    point.probabilityDensity = even + box.lamp * spot;
-    point.brightnessOverAverage = 4.0f * (even + box.lamp * spot / box.spotInside);
+    point.probabilityDensity = even + box.spotShareOfPower * spot;
+    point.brightnessOverAverage = 4.0f * (even + box.spotShareOfPower * spot / box.spotShareOnCloth);
     return point;
 }
 
-inline float quarterAreaOf(METAL_CONSTANT const Softbox& box) { return length(box.across) * length(box.up); }
+inline float quarterAreaOf(METAL_CONSTANT const Softbox& box) { return length(box.halfAcross) * length(box.halfUp); }
 
 struct LampLight {
     float3 radiance;
@@ -40,8 +41,8 @@ inline LampLight noLampLight(float3 direction, float distance) {
 inline LampLight sampleSoftbox(METAL_CONSTANT const Softbox& box, float3 from, METAL_THREAD Random& random) {
     float2 pair = nextRandomPair(random);
     float u, v;
-    if (chooseAndReuse(pair, box.lamp)) {
-        const float r = box.spread * sqrt(-2.0f * log(max(1.0f - pair.x, 1e-12f)));
+    if (chooseAndReuse(pair, box.spotShareOfPower)) {
+        const float r = box.spotSigmaOverHalfSize * sqrt(-2.0f * log(max(1.0f - pair.x, 1e-12f)));
         u = r * cos(2.0f * kPi * pair.y);
         v = r * sin(2.0f * kPi * pair.y);
     } else {
@@ -50,7 +51,7 @@ inline LampLight sampleSoftbox(METAL_CONSTANT const Softbox& box, float3 from, M
     }
     LampLight light = noLampLight(box.front, 0.0f);
     if (max(abs(u), abs(v)) > 1.0f) return light;
-    const float3 toLamp = box.centre + box.across * u + box.up * v - from;
+    const float3 toLamp = box.centre + box.halfAcross * u + box.halfUp * v - from;
     const float distance2 = dot(toLamp, toLamp);
     light.distance = sqrt(distance2);
     light.direction = toLamp / light.distance;
@@ -69,8 +70,8 @@ inline LampLight softboxHitBy(METAL_CONSTANT const Softbox& box, Ray ray) {
     const float distance = dot(ray.origin - box.centre, box.front) / facing;
     if (distance <= 0.0f) return light;
     const float3 fromCentre = ray.origin + ray.direction * distance - box.centre;
-    const float u = dot(fromCentre, box.across) / dot(box.across, box.across);
-    const float v = dot(fromCentre, box.up) / dot(box.up, box.up);
+    const float u = dot(fromCentre, box.halfAcross) / dot(box.halfAcross, box.halfAcross);
+    const float v = dot(fromCentre, box.halfUp) / dot(box.halfUp, box.halfUp);
     if (max(abs(u), abs(v)) > 1.0f) return light;
     const ClothPoint point = clothPointAt(box, u, v);
     light.radiance = box.radiance * point.brightnessOverAverage;
@@ -84,7 +85,7 @@ inline float estimatedLight(METAL_CONSTANT const Softbox& box, float3 from, floa
     const float3 toLamp = box.centre - from;
     const float distance2 = dot(toLamp, toLamp);
     const float distance = sqrt(distance2);
-    return luminance(box.radiance) * length(box.across) * length(box.up) / distance2 *
+    return luminance(box.radiance) * length(box.halfAcross) * length(box.halfUp) / distance2 *
            max(dot(toLamp, normal) / distance, kSmallestCosine) *
            max(-dot(toLamp, box.front) / distance, kSmallestCosine);
 }

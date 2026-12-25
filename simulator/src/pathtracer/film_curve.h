@@ -4,8 +4,6 @@
 
 namespace pathtracer {
 
-SHARED_CONSTANT uint kNearCellsPerFarCell = 4u;
-
 inline float srgbEncoded(float linear) {
     return linear > 0.0031308f ? 1.055f * pow(linear, 1.0f / 2.4f) - 0.055f : 12.92f * linear;
 }

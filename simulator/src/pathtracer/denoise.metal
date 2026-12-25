@@ -82,16 +82,16 @@ kernel void splitLight(uint2 at [[thread_position_in_grid]],
     shapeOut.write(float4(normal, pixel.normalAndNearness.w / count), at);
 }
 
-kernel void smoothLight(uint2 at [[thread_position_in_grid]],
-                        constant FilterStep& filter [[buffer(kFilterStepBuffer)]],
-                        constant View& view [[buffer(kViewBuffer)]],
-                        texture2d<float, access::read> matteIn [[texture(kMatteTexture)]],
-                        texture2d<float, access::read> restIn [[texture(kRestTexture)]],
-                        texture2d<float, access::read> shape [[texture(kShapeTexture)]],
-                        texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
-                        texture2d<float, access::write> restOut [[texture(kRestOutTexture)]],
-                        texture2d<float, access::read> matteGuide [[texture(kMatteGuideTexture)]],
-                        texture2d<float, access::read> restGuide [[texture(kRestGuideTexture)]]) {
+kernel void smoothLightATrous(uint2 at [[thread_position_in_grid]],
+                              constant FilterStep& filter [[buffer(kFilterStepBuffer)]],
+                              constant View& view [[buffer(kViewBuffer)]],
+                              texture2d<float, access::read> matteIn [[texture(kMatteTexture)]],
+                              texture2d<float, access::read> restIn [[texture(kRestTexture)]],
+                              texture2d<float, access::read> shape [[texture(kShapeTexture)]],
+                              texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
+                              texture2d<float, access::write> restOut [[texture(kRestOutTexture)]],
+                              texture2d<float, access::read> matteGuide [[texture(kMatteGuideTexture)]],
+                              texture2d<float, access::read> restGuide [[texture(kRestGuideTexture)]]) {
     const int2 size = int2(int(filter.width), int(filter.height));
     const float4 matte = matteIn.read(at);
     const float4 rest = restIn.read(at);

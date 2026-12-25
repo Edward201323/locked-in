@@ -26,7 +26,7 @@ std::shared_ptr<const Shape> shapeFrom(const studio::MeshData& mesh) {
 
 void addLamps(Room& room) {
     struct Spot {
-        double shareOfPower, width;
+        double shareOfPower, sigmaOverHalfSize;
     };
     const Spot kMainBoxSpot{0.80, 0.20};
     const Spot kOtherBoxSpot{0.35, 0.50};
@@ -34,7 +34,8 @@ void addLamps(Room& room) {
         if (room.boxCount == kMostBoxes) break;
         const Spot& spot = room.boxCount == 0 ? kMainBoxSpot : kOtherBoxSpot;
         room.boxes[room.boxCount] =
-            makeSoftbox(box.centre, box.halfAcross, box.halfUp, box.radiance, spot.shareOfPower, spot.width);
+            makeSoftbox(box.centre, box.halfAcross, box.halfUp, box.radiance, spot.shareOfPower,
+                        spot.sigmaOverHalfSize);
         ++room.boxCount;
     }
     const Vec3 horizon = studio::domeRadiance({1, 0, 0});
@@ -49,14 +50,14 @@ void addPaperAroundTable(Room& room, const DrawItem& table, const Mesh& tableMes
     const Vec3 high = transformPoint(table.model, tableMesh.high);
     room.hasPaper = true;
     room.paperColor = vec3(0.385f, 0.385f, 0.394f);
-    room.tableCentre = toFloat((low + high) * 0.5).xy;
-    room.tableHalf = toFloat((high - low) * 0.5).xy;
-    room.paperHeight = static_cast<float>(low.z);
-    room.tableTop = static_cast<float>(high.z);
-    room.paperFlat = 0.9f;
-    room.paperCurve = 2.8f;
-    room.paperTop = 2.8f;
-    room.wallLamps = 0.60f;
+    room.tableCentreMetres = toFloat((low + high) * 0.5).xy;
+    room.tableHalfSizeMetres = toFloat((high - low) * 0.5).xy;
+    room.paperFloorZMetres = static_cast<float>(low.z);
+    room.tableTopZMetres = static_cast<float>(high.z);
+    room.paperFlatRadiusMetres = 0.9f;
+    room.paperCurveRadiusMetres = 2.8f;
+    room.paperWallHeightMetres = 2.8f;
+    room.wallLampBrightness = 0.60f;
 }
 
 Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
@@ -109,7 +110,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
                                                 const std::vector<Mesh>& meshes, bool tableGrid) {
     prepareNewMeshes(items, meshes);
     auto world = std::make_shared<World>();
-    world->room.grid = tableGrid;
+    world->room.showsTableGrid = tableGrid;
     addLamps(world->room);
     std::map<const Shape*, int> shapeNumbers;
     const auto place = [&](const std::shared_ptr<const Shape>& shape, const Mat4& toWorld, const Look& look) {

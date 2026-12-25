@@ -15,7 +15,7 @@ namespace {
 const uint kSamples = 2;
 const int kMinNearCellPixels = 2;
 const int kMinFarCellPixels = kMinNearCellPixels * kNearCellsPerFarCell;
-const float kMaxPicturesReused = 16;
+const float kMaxHistoryFrames = 16;
 const double kPieceMs = 4;
 const double kPauseMs = 100;
 const double kScales[] = {1,    0.9,  0.8,  0.71, 0.63, 0.56, 0.5,  0.44, 0.39,
@@ -28,7 +28,7 @@ struct Programs {
 };
 
 struct ReusableTextures {
-    id<MTLTexture> matte, rest, spots, guide, pictures;
+    id<MTLTexture> matte, rest, spots, guide, historyFrames;
     simd::uint2 size{0, 0}, tracedFinePixel{0, 0};
 };
 
@@ -38,7 +38,7 @@ struct PreviewMemory {
     id<MTLTexture> matte[2], rest[2], guide, light;
     ReusableTextures reusable[2];
     int newestReusable = 0;
-    id<MTLBuffer> nearGlow, farGlow, print;
+    id<MTLBuffer> nearBloom, farBloom, print;
 };
 
 struct TakenPicture {
@@ -135,15 +135,15 @@ std::shared_ptr<PreviewMemory> allocate(int maxTracedWidth, int maxTracedHeight)
         reusable.rest = texture(MTLPixelFormatRGBA16Float);
         reusable.guide = texture(MTLPixelFormatRGBA16Float);
         reusable.spots = texture(MTLPixelFormatRG32Uint);
-        reusable.pictures = texture(MTLPixelFormatRG16Float);
+        reusable.historyFrames = texture(MTLPixelFormatRG16Float);
     }
     const size_t nearCells = (maxTracedWidth / kMinNearCellPixels + 1) * (maxTracedHeight / kMinNearCellPixels + 1);
     const size_t farCells = (maxTracedWidth / kMinFarCellPixels + 1) * (maxTracedHeight / kMinFarCellPixels + 1);
     const size_t finePixels = static_cast<size_t>(maxTracedWidth) * maxTracedHeight * 4;
-    memory->nearGlow = chip.newBuffer(nearCells * sizeof(float4), MTLResourceStorageModePrivate);
-    memory->farGlow = chip.newBuffer(farCells * sizeof(float4), MTLResourceStorageModePrivate);
+    memory->nearBloom = chip.newBuffer(nearCells * sizeof(float4), MTLResourceStorageModePrivate);
+    memory->farBloom = chip.newBuffer(farCells * sizeof(float4), MTLResourceStorageModePrivate);
     memory->print = chip.newBuffer(finePixels * 4);
-    if (!allAllocated || !memory->nearGlow || !memory->farGlow || !memory->print) return nullptr;
+    if (!allAllocated || !memory->nearBloom || !memory->farBloom || !memory->print) return nullptr;
     return memory;
 }
 
@@ -218,7 +218,7 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     preview_.seed = settings.seed;
     preview_.mostBounces = settings.mostBounces;
     preview_.hasPictureBefore = reusesLast;
-    preview_.maxPicturesReused = kMaxPicturesReused;
+    preview_.maxHistoryFrames = kMaxHistoryFrames;
 }
 
 void PreviewPasses::bind(id<MTLComputeCommandEncoder> encoder, const Preview& preview) const {
@@ -288,12 +288,12 @@ Chip::Work PreviewPasses::reusingLight() const {
         [encoder setTexture:memory_->matte[0] atIndex:kMatteTexture];
         [encoder setTexture:memory_->rest[0] atIndex:kRestTexture];
         const int nearSpacing = 1;
-        [encoder setBytes:&nearSpacing length:sizeof nearSpacing atIndex:kStepBuffer];
+        [encoder setBytes:&nearSpacing length:sizeof nearSpacing atIndex:kSpacingBuffer];
         [encoder setTexture:memory_->guide atIndex:kGuideTexture];
         [encoder setTexture:roughGuide atIndex:kGuideOutTexture];
         dispatch(encoder, programs_.guide, tracedWidth_, tracedHeight_);
         const int wideSpacing = 2;
-        [encoder setBytes:&wideSpacing length:sizeof wideSpacing atIndex:kStepBuffer];
+        [encoder setBytes:&wideSpacing length:sizeof wideSpacing atIndex:kSpacingBuffer];
         [encoder setTexture:roughGuide atIndex:kGuideTexture];
         [encoder setTexture:memory_->guide atIndex:kGuideOutTexture];
         dispatch(encoder, programs_.guide, tracedWidth_, tracedHeight_);
@@ -305,12 +305,12 @@ Chip::Work PreviewPasses::reusingLight() const {
         [encoder setTexture:now_.guide atIndex:kGuideOutTexture];
         [encoder setTexture:now_.matte atIndex:kMatteOutTexture];
         [encoder setTexture:now_.rest atIndex:kRestOutTexture];
-        [encoder setTexture:now_.pictures atIndex:kPicturesOutTexture];
+        [encoder setTexture:now_.historyFrames atIndex:kHistoryFramesOutTexture];
         [encoder setTexture:before_.matte atIndex:kMatteBeforeTexture];
         [encoder setTexture:before_.rest atIndex:kRestBeforeTexture];
         [encoder setTexture:before_.spots atIndex:kSpotsBeforeTexture];
         [encoder setTexture:before_.guide atIndex:kGuideBeforeTexture];
-        [encoder setTexture:before_.pictures atIndex:kPicturesBeforeTexture];
+        [encoder setTexture:before_.historyFrames atIndex:kHistoryFramesBeforeTexture];
         dispatch(encoder, programs_.reuseLight, tracedWidth_, tracedHeight_);
     };
 }
@@ -319,7 +319,7 @@ Chip::Work PreviewPasses::smoothing(int spacing, id<MTLTexture> matte, id<MTLTex
                                     id<MTLTexture> restOut) const {
     return [=](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder, preview_);
-        [encoder setBytes:&spacing length:sizeof spacing atIndex:kStepBuffer];
+        [encoder setBytes:&spacing length:sizeof spacing atIndex:kSpacingBuffer];
         [encoder setTexture:now_.spots atIndex:kSpotsTexture];
         [encoder setTexture:matte atIndex:kMatteTexture];
         [encoder setTexture:rest atIndex:kRestTexture];
@@ -332,10 +332,10 @@ Chip::Work PreviewPasses::smoothing(int spacing, id<MTLTexture> matte, id<MTLTex
 
 Chip::Work PreviewPasses::developing(id<MTLTexture> matte, id<MTLTexture> rest) const {
     return [=](id<MTLComputeCommandEncoder> encoder) {
-        const double nearCell = nearGlowCellPixels(view_.width, view_.height) * scale_ / 2;
+        const double nearCell = nearBloomCellPixels(view_.width, view_.height) * scale_ / 2;
         const int nearCellPixels = std::max(kMinNearCellPixels, static_cast<int>(std::lround(nearCell)));
-        const GlowGrid nearGrid = glowGridOver(tracedWidth_, tracedHeight_, nearCellPixels);
-        const GlowGrid farGrid = glowGridOver(tracedWidth_, tracedHeight_, nearCellPixels * kNearCellsPerFarCell);
+        const BloomGrid nearGrid = bloomGridOver(tracedWidth_, tracedHeight_, nearCellPixels);
+        const BloomGrid farGrid = bloomGridOver(tracedWidth_, tracedHeight_, nearCellPixels * kNearCellsPerFarCell);
         bind(encoder, preview_);
         [encoder setTexture:now_.spots atIndex:kSpotsTexture];
         [encoder setTexture:matte atIndex:kMatteTexture];
@@ -344,9 +344,9 @@ Chip::Work PreviewPasses::developing(id<MTLTexture> matte, id<MTLTexture> rest) 
         [encoder setTexture:memory_->fineSpots atIndex:kFineSpotsTexture];
         [encoder setTexture:memory_->light atIndex:kLightTexture];
         [encoder setBytes:&nearGrid length:sizeof nearGrid atIndex:kNearGridBuffer];
-        [encoder setBuffer:memory_->nearGlow offset:0 atIndex:kNearGlowBuffer];
+        [encoder setBuffer:memory_->nearBloom offset:0 atIndex:kNearBloomBuffer];
         [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
-        [encoder setBuffer:memory_->farGlow offset:0 atIndex:kFarGlowBuffer];
+        [encoder setBuffer:memory_->farBloom offset:0 atIndex:kFarBloomBuffer];
         [encoder setBuffer:memory_->print offset:0 atIndex:kPrintBuffer];
         dispatch(encoder, programs_.join, tracedWidth_, tracedHeight_);
         dispatch(encoder, programs_.averageNearCells, nearGrid.cells.x, nearGrid.cells.y);

@@ -23,10 +23,10 @@ const std::chrono::milliseconds kPauseBetweenPieces(1);
 
 struct Programs {
     id<MTLComputePipelineState> exposeTiles, measureTileNoise;
-    id<MTLComputePipelineState> exposeBlocks, addBlockSums;
-    id<MTLComputePipelineState> measureError, rememberLight, measureSampleSpread;
-    id<MTLComputePipelineState> planSamplesOfAreas, countBlocksWanted, listBlocksWanted;
-    id<MTLComputePipelineState> splitLight, smoothLight, joinLight, averageLight;
+    id<MTLComputePipelineState> exposeBatches, addBatchSums;
+    id<MTLComputePipelineState> estimateSquaredErrors, rememberLight, measureSampleSpread;
+    id<MTLComputePipelineState> planSamplesOfAreas, countBatchesWanted, listBatchesWanted;
+    id<MTLComputePipelineState> splitLight, smoothLightATrous, joinLight, averageLight;
     id<MTLComputePipelineState> averageNearCells, averageFarCells, developPrint;
     id<MTLComputePipelineState> intersectAll;
 };
@@ -37,16 +37,16 @@ const Programs& programs() {
         Programs loaded;
         loaded.exposeTiles = chip.program(@"exposeTiles");
         loaded.measureTileNoise = chip.program(@"measureTileNoise");
-        loaded.exposeBlocks = chip.program(@"exposeBlocks");
-        loaded.addBlockSums = chip.program(@"addBlockSums");
-        loaded.measureError = chip.program(@"measureError");
+        loaded.exposeBatches = chip.program(@"exposeBatches");
+        loaded.addBatchSums = chip.program(@"addBatchSums");
+        loaded.estimateSquaredErrors = chip.program(@"estimateSquaredErrors");
         loaded.rememberLight = chip.program(@"rememberLight");
         loaded.measureSampleSpread = chip.program(@"measureSampleSpread");
         loaded.planSamplesOfAreas = chip.program(@"planSamplesOfAreas");
-        loaded.countBlocksWanted = chip.program(@"countBlocksWanted");
-        loaded.listBlocksWanted = chip.program(@"listBlocksWanted");
+        loaded.countBatchesWanted = chip.program(@"countBatchesWanted");
+        loaded.listBatchesWanted = chip.program(@"listBatchesWanted");
         loaded.splitLight = chip.program(@"splitLight");
-        loaded.smoothLight = chip.program(@"smoothLight");
+        loaded.smoothLightATrous = chip.program(@"smoothLightATrous");
         loaded.joinLight = chip.program(@"joinLight");
         loaded.averageLight = chip.program(@"averageLight");
         loaded.averageNearCells = chip.program(@"averageNearCells");
@@ -96,8 +96,8 @@ struct MetalExposure::Implementation {
     int plannedRounds = 0;
     double samplesPlannedInRound = 0;
     int rowsListed = 0;
-    uint blocksListed = 0;
-    uint blocksTraced = 0;
+    uint batchesListed = 0;
+    uint batchesTraced = 0;
 
     double totalSamplesTraced = 0;
     double totalSamplesInLight = kNoLightYet;
@@ -127,7 +127,7 @@ private:
     Outcome tracePlannedRound(const std::atomic<bool>* stop);
     bool startPlannedRound();
     bool listNextRows();
-    bool traceNextBlocks();
+    bool traceNextBatches();
     void finishPlannedRound();
     bool compareWithLightBefore(Planning planning);
 
@@ -185,12 +185,12 @@ void MetalExposure::Implementation::startOver() {
     tilesTracedInPass = 0;
     plannedRounds = 0;
     rowsListed = view.height;
-    blocksListed = 0;
-    blocksTraced = 0;
+    batchesListed = 0;
+    batchesTraced = 0;
     totalSamplesTraced = 0;
     totalSamplesInLight = kNoLightYet;
     std::memset(memory->areas.contents, 0, memory->areas.length);
-    std::memset(memory->lost.contents, 0, memory->lost.length);
+    std::memset(memory->notFinite.contents, 0, memory->notFinite.length);
 }
 
 void MetalExposure::Implementation::startOverOrGiveUp() {
@@ -220,7 +220,7 @@ Shot MetalExposure::Implementation::shotOf(uint firstSample, uint samples) const
     shot.mostBounces = settings.mostBounces;
     shot.tilesAcross = tilesAcross;
     shot.usesBlueNoise = settings.usesBlueNoise;
-    shot.log2SamplesPerBlock = log2OfRandomSequenceLength(settings);
+    shot.log2OfRandomSequenceLength = log2OfRandomSequenceLength(settings);
     return shot;
 }
 
@@ -254,7 +254,7 @@ void MetalExposure::Implementation::bindScene(id<MTLComputeCommandEncoder> encod
     [encoder setAccelerationStructure:things.structure atBufferIndex:kThingsBuffer];
     [encoder setBuffer:things.placements offset:0 atIndex:kPlacementsBuffer];
     [encoder setBuffer:things.meshes offset:0 atIndex:kMeshesBuffer];
-    [encoder setBuffer:memory->lost offset:0 atIndex:kLostBuffer];
+    [encoder setBuffer:memory->notFinite offset:0 atIndex:kNotFiniteBuffer];
 }
 
 void MetalExposure::Implementation::bindPlan(id<MTLComputeCommandEncoder> encoder) const {
@@ -263,8 +263,8 @@ void MetalExposure::Implementation::bindPlan(id<MTLComputeCommandEncoder> encode
     [encoder setBuffer:memory->pixels offset:0 atIndex:kPixelsBuffer];
     [encoder setBuffer:memory->counts offset:0 atIndex:kCountsBuffer];
     [encoder setTexture:memory->light atIndex:kLightTexture];
-    [encoder setBuffer:memory->blocksWanted offset:0 atIndex:kBlocksWantedBuffer];
-    [encoder setBuffer:memory->blocksInRow offset:0 atIndex:kBlocksInRowBuffer];
+    [encoder setBuffer:memory->batchesWanted offset:0 atIndex:kBatchesWantedBuffer];
+    [encoder setBuffer:memory->batchesInRow offset:0 atIndex:kBatchesInRowBuffer];
     [encoder setBuffer:memory->areas offset:0 atIndex:kAreasBuffer];
     [encoder setTexture:memory->filteredTwice.matteAndNoise atIndex:kMatteTexture];
     [encoder setTexture:memory->filteredTwice.restAndNoise atIndex:kRestTexture];
@@ -367,15 +367,15 @@ bool MetalExposure::Implementation::updateUncleanTiles() {
 
 MetalExposure::Implementation::Outcome MetalExposure::Implementation::tracePlannedRound(
     const std::atomic<bool>* stop) {
-    const bool roundIsTraced = blocksTraced == blocksListed && rowsListed == view.height;
+    const bool roundIsTraced = batchesTraced == batchesListed && rowsListed == view.height;
     if (roundIsTraced && !startPlannedRound()) return Outcome::ChipFailed;
     const auto started = std::chrono::steady_clock::now();
-    while (blocksTraced < blocksListed || rowsListed < view.height) {
+    while (batchesTraced < batchesListed || rowsListed < view.height) {
         if (stop && *stop) return Outcome::Stopped;
         const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - started;
         if (maxExposeMs > 0 && elapsed.count() > maxExposeMs) return Outcome::Stopped;
-        if (blocksTraced == blocksListed && !listNextRows()) return Outcome::ChipFailed;
-        if (blocksListed > 0 && !traceNextBlocks()) return Outcome::ChipFailed;
+        if (batchesTraced == batchesListed && !listNextRows()) return Outcome::ChipFailed;
+        if (batchesListed > 0 && !traceNextBatches()) return Outcome::ChipFailed;
     }
     finishPlannedRound();
     return Outcome::Finished;
@@ -383,69 +383,69 @@ MetalExposure::Implementation::Outcome MetalExposure::Implementation::tracePlann
 
 bool MetalExposure::Implementation::startPlannedRound() {
     if (!compareWithLightBefore(Planning::MoreSamples)) return false;
-    const auto* blocksInRow = static_cast<const uint32_t*>(memory->blocksInRow.contents);
-    samplesPlannedInRound = std::accumulate(blocksInRow, blocksInRow + view.height, 0.0) * kSamplesPerBlock;
+    const auto* batchesInRow = static_cast<const uint32_t*>(memory->batchesInRow.contents);
+    samplesPlannedInRound = std::accumulate(batchesInRow, batchesInRow + view.height, 0.0) * kSamplesPerBatch;
     rowsListed = 0;
-    blocksListed = 0;
-    blocksTraced = 0;
+    batchesListed = 0;
+    batchesTraced = 0;
     return true;
 }
 
 bool MetalExposure::Implementation::compareWithLightBefore(Planning planning) {
     if (!updateLight(times.samples)) return false;
-    std::memset(memory->blocksInRow.contents, 0, memory->blocksInRow.length);
+    std::memset(memory->batchesInRow.contents, 0, memory->batchesInRow.length);
     const auto comparing = [&](id<MTLComputeCommandEncoder> encoder) {
         const SamplePlan plan = samplePlan();
         const MTLSize areas = MTLSizeMake(plan.areasAcross, plan.areasDown, 1);
         const MTLSize areasPerGroup = MTLSizeMake(8, 4, 1);
         bindPlan(encoder);
-        dispatch(encoder, programs().measureError, areas, areasPerGroup);
+        dispatch(encoder, programs().estimateSquaredErrors, areas, areasPerGroup);
         dispatchPerPixel(encoder, programs().rememberLight);
         if (planning == Planning::None) return;
         dispatchPerPixel(encoder, programs().measureSampleSpread);
         dispatch(encoder, programs().planSamplesOfAreas, areas, areasPerGroup);
-        dispatchPerPixel(encoder, programs().countBlocksWanted);
+        dispatchPerPixel(encoder, programs().countBatchesWanted);
     };
     return run({comparing}, times.samples);
 }
 
 bool MetalExposure::Implementation::listNextRows() {
-    const auto* blocksInRow = static_cast<const uint32_t*>(memory->blocksInRow.contents);
-    const size_t mostBlocks = memory->blockList.length / sizeof(uint32_t);
+    const auto* batchesInRow = static_cast<const uint32_t*>(memory->batchesInRow.contents);
+    const size_t mostBatches = memory->batchList.length / sizeof(uint32_t);
     const int firstRow = rowsListed;
-    blocksListed = 0;
-    blocksTraced = 0;
-    while (rowsListed < view.height && blocksListed + blocksInRow[rowsListed] <= mostBlocks) {
-        blocksListed += blocksInRow[rowsListed];
+    batchesListed = 0;
+    batchesTraced = 0;
+    while (rowsListed < view.height && batchesListed + batchesInRow[rowsListed] <= mostBatches) {
+        batchesListed += batchesInRow[rowsListed];
         ++rowsListed;
     }
-    if (blocksListed == 0) return true;
-    *static_cast<uint32_t*>(memory->blockListLength.contents) = 0;
+    if (batchesListed == 0) return true;
+    *static_cast<uint32_t*>(memory->batchListLength.contents) = 0;
     const auto listing = [&](id<MTLComputeCommandEncoder> encoder) {
         bindPlan(encoder);
-        [encoder setBuffer:memory->blockList offset:0 atIndex:kBlockListBuffer];
-        [encoder setBuffer:memory->blockListLength offset:0 atIndex:kBlockListLengthBuffer];
+        [encoder setBuffer:memory->batchList offset:0 atIndex:kBatchListBuffer];
+        [encoder setBuffer:memory->batchListLength offset:0 atIndex:kBatchListLengthBuffer];
         [encoder setBytes:&firstRow length:sizeof firstRow atIndex:kFirstRowBuffer];
-        dispatch(encoder, programs().listBlocksWanted, MTLSizeMake(view.width, rowsListed - firstRow, 1),
+        dispatch(encoder, programs().listBatchesWanted, MTLSizeMake(view.width, rowsListed - firstRow, 1),
                  MTLSizeMake(16, 16, 1));
     };
     return run({listing}, times.samples);
 }
 
-bool MetalExposure::Implementation::traceNextBlocks() {
-    const double blocksPerPiece = Chip::instance().samplesPerMs() * kPieceMs / kSamplesPerBlock;
-    const uint mostInPiece = std::min(kMaxBlocksPerPiece, static_cast<uint>(std::max(64.0, blocksPerPiece)));
-    const uint blocks = std::min(blocksListed - blocksTraced, mostInPiece);
-    const double samples = static_cast<double>(blocks) * kSamplesPerBlock;
+bool MetalExposure::Implementation::traceNextBatches() {
+    const double batchesPerPiece = Chip::instance().samplesPerMs() * kPieceMs / kSamplesPerBatch;
+    const uint mostInPiece = std::min(kMaxBatchesPerPiece, static_cast<uint>(std::max(64.0, batchesPerPiece)));
+    const uint batches = std::min(batchesListed - batchesTraced, mostInPiece);
+    const double samples = static_cast<double>(batches) * kSamplesPerBatch;
     const bool traced = tracePiece(samples, [&](id<MTLComputeCommandEncoder> encoder) {
         bindScene(encoder, shotOf(0, 0));
-        [encoder setBuffer:memory->blockList offset:blocksTraced * sizeof(uint32_t) atIndex:kBlockListBuffer];
-        [encoder setBuffer:memory->blockSums offset:0 atIndex:kBlockSumsBuffer];
-        dispatch(encoder, programs().exposeBlocks, MTLSizeMake(blocks, 1, 1), MTLSizeMake(64, 1, 1));
-        dispatch(encoder, programs().addBlockSums, MTLSizeMake(blocks, 1, 1), MTLSizeMake(64, 1, 1));
+        [encoder setBuffer:memory->batchList offset:batchesTraced * sizeof(uint32_t) atIndex:kBatchListBuffer];
+        [encoder setBuffer:memory->batchSums offset:0 atIndex:kBatchSumsBuffer];
+        dispatch(encoder, programs().exposeBatches, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
+        dispatch(encoder, programs().addBatchSums, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
     });
     if (!traced) return false;
-    blocksTraced += blocks;
+    batchesTraced += batches;
     totalSamplesTraced += samples;
     return true;
 }
@@ -531,7 +531,7 @@ Chip::Work MetalExposure::Implementation::smoothing(FilterRound round, int spaci
         [encoder setTexture:to.restAndNoise atIndex:kRestOutTexture];
         [encoder setTexture:guide.matteAndNoise atIndex:kMatteGuideTexture];
         [encoder setTexture:guide.restAndNoise atIndex:kRestGuideTexture];
-        dispatchPerPixel(encoder, programs().smoothLight);
+        dispatchPerPixel(encoder, programs().smoothLightATrous);
     };
 }
 
@@ -547,15 +547,15 @@ Chip::Work MetalExposure::Implementation::joiningLight() const {
 
 Chip::Work MetalExposure::Implementation::developing() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
-        const int nearCellPixels = nearGlowCellPixels(view.width, view.height);
-        const GlowGrid nearGrid = glowGridOver(view.width, view.height, nearCellPixels);
-        const GlowGrid farGrid = glowGridOver(view.width, view.height, nearCellPixels * kNearCellsPerFarCell);
+        const int nearCellPixels = nearBloomCellPixels(view.width, view.height);
+        const BloomGrid nearGrid = bloomGridOver(view.width, view.height, nearCellPixels);
+        const BloomGrid farGrid = bloomGridOver(view.width, view.height, nearCellPixels * kNearCellsPerFarCell);
         const MTLSize cellsPerGroup = MTLSizeMake(8, 4, 1);
         [encoder setTexture:memory->light atIndex:kLightTexture];
         [encoder setBytes:&nearGrid length:sizeof nearGrid atIndex:kNearGridBuffer];
-        [encoder setBuffer:memory->nearGlow offset:0 atIndex:kNearGlowBuffer];
+        [encoder setBuffer:memory->nearBloom offset:0 atIndex:kNearBloomBuffer];
         [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
-        [encoder setBuffer:memory->farGlow offset:0 atIndex:kFarGlowBuffer];
+        [encoder setBuffer:memory->farBloom offset:0 atIndex:kFarBloomBuffer];
         [encoder setBuffer:memory->print offset:0 atIndex:kPrintBuffer];
         dispatch(encoder, programs().averageNearCells, MTLSizeMake(nearGrid.cells.x, nearGrid.cells.y, 1),
                  cellsPerGroup);
@@ -626,8 +626,8 @@ double MetalExposure::samplesPerPixel() const {
 
 long long MetalExposure::nonFiniteSamples() const {
     if (!implementation_->memory) return 0;
-    const auto* lost = static_cast<const uint32_t*>(implementation_->memory->lost.contents);
-    return std::accumulate(lost, lost + kLostCounters, 0LL);
+    const auto* notFinite = static_cast<const uint32_t*>(implementation_->memory->notFinite.contents);
+    return std::accumulate(notFinite, notFinite + kNotFiniteCounters, 0LL);
 }
 
 Picture MetalExposure::picture() const {

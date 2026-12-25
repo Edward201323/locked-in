@@ -76,7 +76,7 @@ bool waitUntilCompleted(id<MTLCommandBuffer> commands) {
 
 double chipMsOf(id<MTLCommandBuffer> commands) { return (commands.GPUEndTime - commands.GPUStartTime) * 1000; }
 
-GlowGrid glowGridOver(int width, int height, int cellPixels) {
+BloomGrid bloomGridOver(int width, int height, int cellPixels) {
     const uint across = cellsToCover(width, cellPixels);
     const uint down = cellsToCover(height, cellPixels);
     return {simd::make_uint2(across, down), static_cast<uint>(cellPixels)};
@@ -265,10 +265,10 @@ Chip::ThingsOnChip Chip::arrange(const World& world) {
     const size_t count = world.thingCount();
     ThingsOnChip things;
     things.placements = newBuffer(count * sizeof(Placement));
-    things.meshes = newBuffer(count * sizeof(Mesh));
+    things.meshes = newBuffer(count * sizeof(MeshOnChip));
     id<MTLBuffer> instances = newBuffer(count * sizeof(MTLAccelerationStructureInstanceDescriptor));
     auto* placements = static_cast<Placement*>(things.placements.contents);
-    auto* meshes = static_cast<Mesh*>(things.meshes.contents);
+    auto* meshes = static_cast<MeshOnChip*>(things.meshes.contents);
     auto* instance = static_cast<MTLAccelerationStructureInstanceDescriptor*>(instances.contents);
     for (size_t i = 0; i < count; ++i) {
         const ShapeOnChip& onChip = shapeOnChip(*world.shapes()[world.shapeOf(i)]);

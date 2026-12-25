@@ -301,17 +301,17 @@ const CoatReflectance kGgxSmithReflectanceFromNumpy[] = {
     {1.00, {0.30685, 0.32751, 0.37889, 0.45069, 0.56010, 0.76021, 0.89392}},
 };
 
-Surface surfaceLike(float3 matte, float3 mirror, float roughness, float coat = 1) {
+Surface surfaceLike(float3 matte, float3 mirror, float roughness, bool hasCoat = true) {
     Surface s;
     s.position = vec3(0);
-    s.start = vec3(0);
-    s.facet = vec3(0, 0, 1);
+    s.rayStart = vec3(0);
+    s.facetNormal = vec3(0, 0, 1);
     s.normal = vec3(0, 0, 1);
     s.matte = matte;
     s.mirror = mirror;
     s.glow = vec3(0);
     s.roughness = roughness;
-    s.coat = coat;
+    s.hasCoat = hasCoat;
     return s;
 }
 
@@ -379,7 +379,7 @@ void testSurfaces() {
         IndependentDice dice(41);
         for (int i = 0; i < 20000; ++i) {
             const auto& stuff = kStuffs[i % 5];
-            const Surface surface = surfaceLike(stuff.matte, stuff.mirror, dice.between(0.1, 1), i % 7 ? 1.0f : 0.0f);
+            const Surface surface = surfaceLike(stuff.matte, stuff.mirror, dice.between(0.1, 1), i % 7 != 0);
             const float3 a = leaning(dice.between(0.05, 1), dice.next() * kTurn);
             const float3 b = leaning(dice.between(0.05, 1), dice.next() * kTurn);
             float unused;
@@ -458,7 +458,7 @@ void testSurfaces() {
             const float cosines[] = {1, 0.9999999f, 1e-3f, 1e-5f, 1e-8f, 0, -1e-6f};
             const float3 eye = leaning(cosines[static_cast<int>(dice.next() * 7)], dice.next() * kTurn);
             const float3 light = leaning(cosines[static_cast<int>(dice.next() * 7)], dice.next() * kTurn);
-            const Surface surface = surfaceLike(stuff.matte, stuff.mirror, dice.between(0, 1), i % 3 ? 1.0f : 0.0f);
+            const Surface surface = surfaceLike(stuff.matte, stuff.mirror, dice.between(0, 1), i % 3 != 0);
             const Reflection r = reflectionOf(surface, eye, coatReflectance);
             float chance;
             const float3 back = sentBack(r, light, coatReflectance, chance);
@@ -648,8 +648,8 @@ void testLight(const std::string& meshes) {
     test("light: the room's own light on the open floor", [] {
         World world;
         floorOf(world, 0.5f);
-        world.room.paperFlat = 0.5f;
-        world.room.paperCurve = 0.001f;
+        world.room.paperFlatRadiusMetres = 0.5f;
+        world.room.paperCurveRadiusMetres = 0.001f;
         world.room.skyColor = vec3(1);
         world.room.skyBrightnessAtHorizon = 0.17f;
         world.room.skyBrightnessAddedOverhead = 0.17f;
@@ -665,7 +665,7 @@ void testLight(const std::string& meshes) {
             const int n = 400;
             const float side = box.front.z > 0 ? 1.0f : -1.0f;
             auto placeOn = [&](int i, int j) {
-                return box.centre + box.across * ((i + 0.5f) / n * 2 - 1) + box.up * ((j + 0.5f) / n * 2 - 1);
+                return box.centre + box.halfAcross * ((i + 0.5f) / n * 2 - 1) + box.halfUp * ((j + 0.5f) / n * 2 - 1);
             };
             for (int i = 0; i < n; ++i) {
                 for (int j = 0; j < n; ++j) {

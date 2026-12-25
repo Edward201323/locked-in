@@ -64,11 +64,11 @@ inline uint mortonIndexInSquareOf256(uint x, uint y) {
     return spreadLowByteToEvenBits(x & 255u) | (spreadLowByteToEvenBits(y & 255u) << 1u);
 }
 
-inline Random blueNoiseRandomFor(uint x, uint y, uint sample, uint seed, uint log2SamplesPerSet) {
-    const uint sampleInSet = sample & ((1u << log2SamplesPerSet) - 1u);
-    const uint sampleSet = sample >> log2SamplesPerSet;
-    const uint index = (mortonIndexInSquareOf256(x, y) << log2SamplesPerSet) | sampleInSet;
-    return startRandom(index, pcg4d(x >> 8u, y >> 8u, sampleSet, seed ^ 0x5bd1e995u).x);
+inline Random zOrderBlueNoiseRandomFor(uint x, uint y, uint sample, uint seed, uint log2OfRandomSequenceLength) {
+    const uint sampleInSequence = sample & ((1u << log2OfRandomSequenceLength) - 1u);
+    const uint sequence = sample >> log2OfRandomSequenceLength;
+    const uint index = (mortonIndexInSquareOf256(x, y) << log2OfRandomSequenceLength) | sampleInSequence;
+    return startRandom(index, pcg4d(x >> 8u, y >> 8u, sequence, seed ^ 0x5bd1e995u).x);
 }
 
 inline uint secondSobolDimension(uint i) {

@@ -29,31 +29,31 @@ std::optional<PictureMemory> allocate(int width, int height) {
     const auto cellsOf = [&](int cellPixels) {
         return static_cast<size_t>(cellsToCover(width, cellPixels)) * cellsToCover(height, cellPixels);
     };
-    const auto glowCells = [&](int minCellPixels) {
+    const auto bloomCells = [&](int minCellPixels) {
         return static_cast<size_t>(width / minCellPixels + 1) * (height / minCellPixels + 1);
     };
     const auto splitLight = [&] {
         return SplitLight{texture(MTLPixelFormatRGBA16Float), texture(MTLPixelFormatRGBA16Float)};
     };
     const size_t pixels = static_cast<size_t>(width) * height;
-    const size_t mostBlocksInRow = static_cast<size_t>(width) * kMaxSamplesPlannedPerPixel / kSamplesPerBlock;
+    const size_t mostBatchesInRow = static_cast<size_t>(width) * kMaxSamplesPlannedPerPixel / kSamplesPerBatch;
 
     PictureMemory memory;
     memory.width = width;
     memory.height = height;
     memory.pixels = onlyOnChip(pixels * sizeof(PixelSums));
     memory.counts = shared(pixels * sizeof(float));
-    memory.lost = shared(kLostCounters * sizeof(uint32_t));
+    memory.notFinite = shared(kNotFiniteCounters * sizeof(uint32_t));
     memory.tiles = shared(cellsOf(kTilePixels) * sizeof(uint32_t));
     memory.tileNoise = shared(cellsOf(kTilePixels) * sizeof(float));
     memory.areas = shared(cellsOf(kAreaPixels) * sizeof(Area));
-    memory.blocksWanted = onlyOnChip(pixels * sizeof(uint16_t));
-    memory.blocksInRow = shared(height * sizeof(uint32_t));
-    memory.blockList = onlyOnChip(std::max(pixels, mostBlocksInRow) * sizeof(uint32_t));
-    memory.blockListLength = shared(sizeof(uint32_t));
-    memory.blockSums = onlyOnChip(kMaxBlocksPerPiece * sizeof(PixelSums));
-    memory.nearGlow = onlyOnChip(glowCells(kMinNearGlowCellPixels) * sizeof(float4));
-    memory.farGlow = onlyOnChip(glowCells(kMinNearGlowCellPixels * kNearCellsPerFarCell) * sizeof(float4));
+    memory.batchesWanted = onlyOnChip(pixels * sizeof(uint16_t));
+    memory.batchesInRow = shared(height * sizeof(uint32_t));
+    memory.batchList = onlyOnChip(std::max(pixels, mostBatchesInRow) * sizeof(uint32_t));
+    memory.batchListLength = shared(sizeof(uint32_t));
+    memory.batchSums = onlyOnChip(kMaxBatchesPerPiece * sizeof(PixelSums));
+    memory.nearBloom = onlyOnChip(bloomCells(kMinNearBloomCellPixels) * sizeof(float4));
+    memory.farBloom = onlyOnChip(bloomCells(kMinNearBloomCellPixels * kNearCellsPerFarCell) * sizeof(float4));
     memory.print = shared(pixels * 3);
     memory.unfiltered = splitLight();
     memory.filteredOnce = splitLight();

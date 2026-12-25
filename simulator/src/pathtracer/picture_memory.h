@@ -9,7 +9,7 @@
 namespace pathtracer {
 
 const uint kMaxSamplesPlannedPerPixel = 2048;
-const uint kMaxBlocksPerPiece = 1 << 17;
+const uint kMaxBatchesPerPiece = 1 << 17;
 
 struct SplitLight {
     id<MTLTexture> matteAndNoise, restAndNoise;
@@ -17,10 +17,10 @@ struct SplitLight {
 
 struct PictureMemory {
     int width = 0, height = 0;
-    id<MTLBuffer> pixels, counts, lost;
+    id<MTLBuffer> pixels, counts, notFinite;
     id<MTLBuffer> tiles, tileNoise;
-    id<MTLBuffer> areas, blocksWanted, blocksInRow, blockList, blockListLength, blockSums;
-    id<MTLBuffer> nearGlow, farGlow, print;
+    id<MTLBuffer> areas, batchesWanted, batchesInRow, batchList, batchListLength, batchSums;
+    id<MTLBuffer> nearBloom, farBloom, print;
     SplitLight unfiltered, filteredOnce, filteredTwice;
     id<MTLTexture> shapeThenSpread, light, lightBefore;
 };

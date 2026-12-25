@@ -156,7 +156,7 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
                             constant View& view [[buffer(kViewBuffer)]],
                             raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
                             device const Placement* placements [[buffer(kPlacementsBuffer)]],
-                            device const Mesh* meshes [[buffer(kMeshesBuffer)]],
+                            device const MeshOnChip* meshes [[buffer(kMeshesBuffer)]],
                             texture2d<uint, access::write> fineSpots [[texture(kFineSpotsTexture)]],
                             texture2d<float, access::write> matteColorOut [[texture(kMatteColorTexture)]],
                             texture2d<uint, access::write> spots [[texture(kSpotsTexture)]]) {
@@ -199,7 +199,7 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
                           device const float2* coatReflectance [[buffer(kCoatReflectanceBuffer)]],
                           raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
                           device const Placement* placements [[buffer(kPlacementsBuffer)]],
-                          device const Mesh* meshes [[buffer(kMeshesBuffer)]],
+                          device const MeshOnChip* meshes [[buffer(kMeshesBuffer)]],
                           texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
                           texture2d<float, access::write> restOut [[texture(kRestOutTexture)]]) {
     const uint2 at = uint2(inRows.x, inRows.y + preview.firstRow);
@@ -216,10 +216,11 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
     bool pathEnded = true;
     uint finished = 0;
     while (finished < preview.samples) {
-        const uint kLog2SamplesPerSet = 6u;
+        const uint kLog2OfRandomSequenceLength = 6u;
         const uint sample = preview.firstSample + finished;
         if (pathEnded) {
-            path = startPath(ray, blueNoiseRandomFor(at.x, at.y, sample, preview.seed, kLog2SamplesPerSet));
+            path =
+                startPath(ray, zOrderBlueNoiseRandomFor(at.x, at.y, sample, preview.seed, kLog2OfRandomSequenceLength));
         }
         pathEnded = !continuePathToNextSurface(tracer, room, coatReflectance, preview.mostBounces, path);
         if (!pathEnded) continue;
@@ -246,7 +247,7 @@ kernel void previewExpose(uint2 inRows [[thread_position_in_grid]],
 
 kernel void previewGuide(uint2 at [[thread_position_in_grid]],
                          constant Preview& preview [[buffer(kPreviewBuffer)]],
-                         constant int& spacing [[buffer(kStepBuffer)]],
+                         constant int& spacing [[buffer(kSpacingBuffer)]],
                          constant View& view [[buffer(kViewBuffer)]],
                          texture2d<float, access::read> matte [[texture(kMatteTexture)]],
                          texture2d<float, access::read> rest [[texture(kRestTexture)]],
@@ -293,12 +294,13 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
                               texture2d<float, access::write> guideOut [[texture(kGuideOutTexture)]],
                               texture2d<float, access::write> matteOut [[texture(kMatteOutTexture)]],
                               texture2d<float, access::write> restOut [[texture(kRestOutTexture)]],
-                              texture2d<float, access::write> historyFramesOut [[texture(kPicturesOutTexture)]],
+                              texture2d<float, access::write> historyFramesOut [[texture(kHistoryFramesOutTexture)]],
                               texture2d<float, access::read> matteBefore [[texture(kMatteBeforeTexture)]],
                               texture2d<float, access::read> restBefore [[texture(kRestBeforeTexture)]],
                               texture2d<uint, access::read> spotsBefore [[texture(kSpotsBeforeTexture)]],
                               texture2d<float, access::read> guideBefore [[texture(kGuideBeforeTexture)]],
-                              texture2d<float, access::read> historyFramesBefore [[texture(kPicturesBeforeTexture)]]) {
+                              texture2d<float, access::read> historyFramesBefore
+                              [[texture(kHistoryFramesBeforeTexture)]]) {
     ReusableLight light = {matteIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
     const Spot own = unpacked(spots.read(at).xy);
     ReprojectedPlace place = {false, float2(-1.0f), 0.0f, 1.0f};
@@ -336,7 +338,7 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
             const ReusableLight before = {matteSum / weightSum, restSum / weightSum, guideSum / weightSum,
                                           historyFramesSum / weightSum};
             const float2 validHistoryFrames = historyFramesStillValid(light.guide, before.guide, before.historyFrames,
-                                                            place.directionChange, preview.maxPicturesReused);
+                                                            place.directionChange, preview.maxHistoryFrames);
             light = blended(light, before, validHistoryFrames);
         }
     }
@@ -370,7 +372,7 @@ inline float2 limitedBySecondExtremes(float2 brightness, thread const NeighbourB
 
 kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
                           constant Preview& preview [[buffer(kPreviewBuffer)]],
-                          constant int& spacing [[buffer(kStepBuffer)]],
+                          constant int& spacing [[buffer(kSpacingBuffer)]],
                           constant View& view [[buffer(kViewBuffer)]],
                           texture2d<float, access::read> matteIn [[texture(kMatteTexture)]],
                           texture2d<float, access::read> restIn [[texture(kRestTexture)]],
@@ -440,8 +442,8 @@ kernel void previewJoin(uint2 at [[thread_position_in_grid]],
 
 kernel void previewAverageNearCells(uint2 at [[thread_position_in_grid]],
                                     constant Preview& preview [[buffer(kPreviewBuffer)]],
-                                    constant GlowGrid& grid [[buffer(kNearGridBuffer)]],
-                                    device float4* averagesAndCounts [[buffer(kNearGlowBuffer)]],
+                                    constant BloomGrid& grid [[buffer(kNearGridBuffer)]],
+                                    device float4* averagesAndCounts [[buffer(kNearBloomBuffer)]],
                                     texture2d<float, access::read> light [[texture(kLightTexture)]]) {
     const uint2 from = at * grid.cellPixels;
     const uint2 to = min(from + grid.cellPixels, uint2(preview.width, preview.height));
@@ -456,10 +458,10 @@ kernel void previewAverageNearCells(uint2 at [[thread_position_in_grid]],
 kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
                            constant Preview& preview [[buffer(kPreviewBuffer)]],
                            constant View& view [[buffer(kViewBuffer)]],
-                           constant GlowGrid& nearGrid [[buffer(kNearGridBuffer)]],
-                           device const float4* nearBloom [[buffer(kNearGlowBuffer)]],
-                           constant GlowGrid& farGrid [[buffer(kFarGridBuffer)]],
-                           device const float4* farBloom [[buffer(kFarGlowBuffer)]],
+                           constant BloomGrid& nearGrid [[buffer(kNearGridBuffer)]],
+                           device const float4* nearBloom [[buffer(kNearBloomBuffer)]],
+                           constant BloomGrid& farGrid [[buffer(kFarGridBuffer)]],
+                           device const float4* farBloom [[buffer(kFarBloomBuffer)]],
                            device uchar4* print [[buffer(kPrintBuffer)]],
                            texture2d<float, access::read> matte [[texture(kMatteTexture)]],
                            texture2d<float, access::read> rest [[texture(kRestTexture)]],

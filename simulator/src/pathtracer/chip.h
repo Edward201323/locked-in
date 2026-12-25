@@ -20,7 +20,7 @@ const int kMaxAttempts = 2;
 const char* const kGaveUpOnAllAttempts = "the graphics chip gave up twice";
 
 double chipMsOf(id<MTLCommandBuffer> commands);
-GlowGrid glowGridOver(int width, int height, int cellPixels);
+BloomGrid bloomGridOver(int width, int height, int cellPixels);
 
 class SimulatedFailures {
 public:
