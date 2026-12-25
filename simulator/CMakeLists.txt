@@ -96,9 +96,13 @@ add_executable(simulator
   src/app/command_checks.cpp
   src/app/frame_stats.cpp
   src/app/gripper_target.cpp
+  src/app/menu.cpp
+  src/app/menu_pages.cpp
   src/app/options.cpp
+  src/app/overlay.cpp
   src/app/recording_list.cpp
   src/app/scene_items.cpp
+  src/app/status_text.cpp
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
   src/app/view_camera.cpp
