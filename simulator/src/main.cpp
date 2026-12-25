@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -19,8 +18,8 @@
 
 #include <GLFW/glfw3.h>
 #include <OpenGL/gl3.h>
-#include <mach-o/dyld.h>
 
+#include "app/options.h"
 #include "camera.h"
 #include "ik.h"
 #include "jointmap.h"
@@ -44,262 +43,8 @@
 
 namespace {
 
-const double kPi = 3.14159265358979323846;
-const double kDegrees = kPi / 180;
-
 const char* const kStreamJoints[6] = {"shoulder_pan", "shoulder_lift", "elbow_flex",
                                       "wrist_flex",   "wrist_roll",    "gripper"};
-
-struct Options {
-    std::string urdf = DEFAULT_URDF;
-    std::string jointMap = DEFAULT_JOINT_MAP;
-    std::string font = DEFAULT_FONT;
-    std::string normals = DEFAULT_NORMALS;
-    std::string streamerDir = DEFAULT_STREAMER_DIR;
-    bool live = false;
-    std::string play;
-    std::vector<std::pair<double, double>> clicks;
-    double scroll = 0;
-    std::string type;
-    std::vector<std::array<double, 4>> drags;
-    std::string press;
-    std::string script;
-    std::string frameLog;
-    std::string screenshots;
-    std::string videos;
-    int port = 18400;
-    bool fixedPose = false;
-    double pose[6] = {};
-    double azimuth = -55, elevation = 17;
-    std::string screenshot;
-    double after = 0;
-    bool placed = false;
-    double camera[7] = {};
-    bool dumpFk = false;
-    int checkIk = 0;
-    std::string checkTable;
-    std::string checkSelf;
-    std::string style;  // empty: the first there is
-    bool menuHidden = false;
-    bool grid = false;
-    int size[2] = {1280, 800};
-    int bench = 0;
-    struct Object {
-        std::string kind;
-        double x, y;
-    };
-    std::vector<Object> objects;
-    std::string traced;
-    std::string traceLinear;
-    std::string traceEngine = "auto";
-    pathtracer::Settings trace;
-};
-
-const char* const kUsage =
-    "Usage: simulator [options]\n"
-    "  (no options)             draw the arm and move it from the socket; pick a source from the menu\n"
-    "                           (W A S D or the arrow keys move the camera, dragging the mouse turns it;\n"
-    "                           R, 1, 2, 3 pick a view, G switches the grid on the table, P saves a picture, Space plays\n"
-    "                           or pauses, Tab hides or shows the menu, Esc quits)\n"
-    "  --live                   start following the real arm at once, as the menu's Live arm button does\n"
-    "  --play NAME              start playing streamer/recordings/NAME.txt at once, as clicking it does\n"
-    "  --port N                 UDP port on 127.0.0.1 to listen on (default 18400)\n"
-    "  --pose P L E W R G       hold one pose and ignore the socket: shoulder pan, shoulder lift,\n"
-    "                           elbow flex, wrist flex, wrist roll in degrees, then gripper 0-1\n"
-    "  --view AZIMUTH ELEVATION where the camera starts, in degrees around and above the arm (default -55 17)\n"
-    "  --style NAME             how the scene is drawn; the styles in this build are listed below\n"
-    "  --hide-menu              start with the menu hidden, as the Tab key hides it\n"
-    "  --grid                   start with a 10 cm grid on the table, as the G key switches on\n"
-    "  --object KIND X Y        put a thing next to the arm, X and Y in metres from its base: box (red plastic, 4 cm) or\n"
-    "                           ball (polished steel, 4 cm); may be given several times. Only drawn: the arm goes through it\n"
-    "  --screenshot FILE.png    save one frame and quit; in the traced style the finished picture,\n"
-    "                           or the best there is if the graphics chip gives up on that\n"
-    "  --after SECONDS          with --screenshot: run this long first\n"
-    "  --camera EX EY EZ LX LY LZ FOV  put the camera at E looking at L, in metres, with this vertical\n"
-    "                           field of view in degrees (for matching a photo); overrides --view\n"
-    "  --click X Y              pretend the mouse was clicked there (window points); may be given several\n"
-    "                           times, and the clicks then come 1.5 seconds apart. For testing the menu\n"
-    "  --type TEXT              pretend TEXT was typed, then Enter, once the pretend clicks are done. In it\n"
-    "                           \"<\" is Backspace, \"^\" is select all, \"[\" is the left arrow and \"{\" is\n"
-    "                           Shift with the left arrow. For testing the menu\n"
-    "  --scroll N               pretend the mouse wheel was turned N notches over the list of recordings\n"
-    "                           (negative scrolls down). For testing the menu\n"
-    "  --drag X0 Y0 X1 Y1       pretend the mouse was pressed at the first point, dragged to the second over a\n"
-    "                           second or so, and let go; may be given several times. Comes after the pretend\n"
-    "                           clicks. For testing the gripper target\n"
-    "  --press KEYS             pretend these shortcut keys were pressed, 1.5 seconds apart, once the pretend\n"
-    "                           clicks and drags are done: r 1 2 3 p g and the space as themselves, P for Shift-P,\n"
-    "                           \"<\" for Delete, \"!\" for Enter, \"~\" for Esc, \"|\" for Tab. For testing the menu\n"
-    "  --do \"STEP; STEP; ...\"   work the menu from a list of steps, a quarter of a second apart, for testing:\n"
-    "                             click-on LABEL   click the button, row, tick box or section with that label\n"
-    "                             slide LABEL F    drag that slider to F, from 0 to 1\n"
-    "                             seek F           drag the playback bar to F, from 0 to 1\n"
-    "                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, p or P (Shift-P)\n"
-    "                             hold KEY SECONDS  keep w, a, s or d down that long, while the other steps go on\n"
-    "                             focus N          give text box N the keyboard (1 new name, 2 rename)\n"
-    "                             type TEXT        type TEXT; the special characters are those of --type\n"
-    "                             click X Y        press the mouse at that point of the window\n"
-    "                             drag X0 Y0 X1 Y1 press there, drag to the second point, let go\n"
-    "                             dragball DX DY   drag the gripper's ball that far across the window\n"
-    "                             scroll N         turn the wheel N notches over the list\n"
-    "                             wheel X Y N [S]  turn it N notches with the mouse at that point of the window, and with S\n"
-    "                                              again in every frame for S seconds, as a flick on a trackpad does\n"
-    "                             wait SECONDS     do nothing for that long\n"
-    "                             wait-for KEY VALUE SECONDS  wait until \"state\" would write KEY=VALUE, at most that long\n"
-    "                             pose P L E W R G put the arm on screen there, as --pose does, until a sample arrives\n"
-    "                             resize W H       make the window that big, in points\n"
-    "                             minimize         put the window away, and\n"
-    "                             restore          bring it back\n"
-    "                             state FILE       write what the menu shows and holds to FILE\n"
-    "                             shot FILE.png    save a picture of the whole window\n"
-    "                             close            close the window, as its red button does\n"
-    "                             quit             stop at once\n"
-    "  --frame-log FILE.csv     write one line per frame: when it started, how long it lasted, how long the\n"
-    "                           program worked on it, the age of the sample it drew, and which traced picture was\n"
-    "                           on screen (they are numbered as they are asked for) and how many pixels wide it is\n"
-    "  --bench N                draw N frames as fast as they will go, the camera and the arm turning a little each\n"
-    "                           time, say how long the 3D view took on the graphics chip, and quit. In the traced style\n"
-    "                           that is the time from asking for a picture to having it on screen\n"
-    "  --traced FILE.png        path-trace the view instead of drawing it, however long that takes, save the picture and\n"
-    "                           quit. The view is that of --pose, --camera or --view, --size and --grid\n"
-    "                           Most of the next ones also hold for the finished pictures of the traced style:\n"
-    "  --trace-samples N        trace exactly N paths for each pixel (default: until the picture is clean)\n"
-    "  --trace-noise X          how clean that is: how much noise may be left, in steps of the picture's 255 (default 1)\n"
-    "  --trace-seed N           which random numbers to use (default 0); another number gives other noise\n"
-    "  --trace-independent      let chance alone say where samples go, instead of spreading them evenly\n"
-    "  --trace-bounces N        the most surfaces a path may go by (default 24)\n"
-    "  --trace-threads N        how many threads to trace with (default: one for each processor)\n"
-    "  --trace-linear FILE.pfm  save the light itself as well: linear, before glow, film curve and grain\n"
-    "  --trace-engine NAME      which path tracer --traced uses: metal, on the graphics chip, or cpu, the reference (default:\n"
-    "                           metal, or cpu on a Mac that cannot do it, or where SO101_NO_METAL is set)\n"
-    "  --trace-raw              leave whatever noise there is in the picture, to measure how it converges\n"
-    "  --size W H               the window's size in points (default 1280 800)\n"
-    "  --screenshots DIR        where the P key saves its pictures (default: screenshots/ in the project folder)\n"
-    "  --videos DIR             where the V key saves its films of the window (default: videos/ in the project folder)\n"
-    "  --streamer DIR           folder holding stream_angles.py, drive_arm.py and recordings/\n"
-    "  --dump-fk                print every link's transform for the pose and quit (no window)\n"
-    "  --check-table FILE       say whether a recording ever puts the model of the arm into the table, and how\n"
-    "                           far, and quit (no window). FILE is a recording's file, or its name\n"
-    "  --check-self FILE        the same, for one part of the arm going into another\n"
-    "  --check-ik N             try the inverse kinematics on N random poses, say how close it gets, and quit\n"
-    "                           (no window)\n"
-    "  --urdf FILE              robot description to load\n"
-    "  --joint-map FILE         table matching measured values to the model's joints (default simulator/joint_map.txt)\n";
-
-bool parseOptions(int argc, char** argv, Options& options) {
-    for (int i = 1; i < argc; ++i) {
-        const std::string flag = argv[i];
-        int left = argc - i - 1;
-        if (flag == "--port" && left >= 1) {
-            options.port = std::atoi(argv[++i]);
-        } else if (flag == "--pose" && left >= 6) {
-            options.fixedPose = true;
-            for (int k = 0; k < 6; ++k) options.pose[k] = std::atof(argv[++i]) * (k < 5 ? kDegrees : 1);
-        } else if (flag == "--view" && left >= 2) {
-            options.azimuth = std::atof(argv[++i]);
-            options.elevation = std::atof(argv[++i]);
-        } else if (flag == "--screenshot" && left >= 1) {
-            options.screenshot = argv[++i];
-        } else if (flag == "--camera" && left >= 7) {
-            options.placed = true;
-            for (double& value : options.camera) value = std::atof(argv[++i]);
-        } else if (flag == "--after" && left >= 1) {
-            options.after = std::atof(argv[++i]);
-        } else if (flag == "--dump-fk") {
-            options.dumpFk = true;
-        } else if (flag == "--check-table" && left >= 1) {
-            options.checkTable = argv[++i];
-        } else if (flag == "--check-self" && left >= 1) {
-            options.checkSelf = argv[++i];
-        } else if (flag == "--check-ik" && left >= 1) {
-            options.checkIk = std::atoi(argv[++i]);
-        } else if (flag == "--urdf" && left >= 1) {
-            options.urdf = argv[++i];
-        } else if (flag == "--joint-map" && left >= 1) {
-            options.jointMap = argv[++i];
-        } else if (flag == "--live") {
-            options.live = true;
-        } else if (flag == "--play" && left >= 1) {
-            options.play = argv[++i];
-        } else if (flag == "--click" && left >= 2) {
-            const double x = std::atof(argv[++i]);
-            options.clicks.push_back({x, std::atof(argv[++i])});
-        } else if (flag == "--type" && left >= 1) {
-            options.type = argv[++i];
-        } else if (flag == "--drag" && left >= 4) {
-            std::array<double, 4> drag{};
-            for (double& value : drag) value = std::atof(argv[++i]);
-            options.drags.push_back(drag);
-        } else if (flag == "--press" && left >= 1) {
-            options.press = argv[++i];
-        } else if (flag == "--do" && left >= 1) {
-            options.script = argv[++i];
-        } else if (flag == "--frame-log" && left >= 1) {
-            options.frameLog = argv[++i];
-        } else if (flag == "--style" && left >= 1) {
-            options.style = argv[++i];
-            if (!findStyle(options.style)) {
-                std::fprintf(stderr, "There is no style called %s. The styles are: %s.\n", options.style.c_str(), styleNames().c_str());
-                return false;
-            }
-        } else if (flag == "--hide-menu") {
-            options.menuHidden = true;
-        } else if (flag == "--grid") {
-            options.grid = true;
-        } else if (flag == "--bench" && left >= 1) {
-            options.bench = std::atoi(argv[++i]);
-        } else if (flag == "--object" && left >= 3) {
-            const std::string kind = argv[++i];
-            const double x = std::atof(argv[++i]), y = std::atof(argv[++i]);
-            if (kind != "box" && kind != "ball") {
-                std::fprintf(stderr, "There is no object called %s. There are: box, ball.\n", kind.c_str());
-                return false;
-            }
-            options.objects.push_back({kind, x, y});
-        } else if (flag == "--traced" && left >= 1) {
-            options.traced = argv[++i];
-        } else if (flag == "--trace-samples" && left >= 1) {
-            options.trace.samples = std::max(1, std::atoi(argv[++i]));
-        } else if (flag == "--trace-noise" && left >= 1) {
-            options.trace.noise = std::max(0.01f, static_cast<float>(std::atof(argv[++i])));
-        } else if (flag == "--trace-seed" && left >= 1) {
-            options.trace.seed = static_cast<unsigned int>(std::strtoul(argv[++i], nullptr, 10));
-        } else if (flag == "--trace-bounces" && left >= 1) {
-            options.trace.mostBounces = std::max(0, std::atoi(argv[++i]));
-        } else if (flag == "--trace-threads" && left >= 1) {
-            options.trace.threads = std::max(0, std::atoi(argv[++i]));
-        } else if (flag == "--trace-linear" && left >= 1) {
-            options.traceLinear = argv[++i];
-        } else if (flag == "--trace-engine" && left >= 1) {
-            options.traceEngine = argv[++i];
-            if (options.traceEngine != "cpu" && options.traceEngine != "metal" && options.traceEngine != "auto") {
-                std::fprintf(stderr, "There is no path tracer called %s. There are: metal, cpu.\n", options.traceEngine.c_str());
-                return false;
-            }
-        } else if (flag == "--trace-independent") {
-            options.trace.evenly = false;
-        } else if (flag == "--trace-raw") {
-            options.trace.raw = true;
-        } else if (flag == "--size" && left >= 2) {
-            options.size[0] = std::max(400, std::atoi(argv[++i]));
-            options.size[1] = std::max(300, std::atoi(argv[++i]));
-        } else if (flag == "--screenshots" && left >= 1) {
-            options.screenshots = argv[++i];
-        } else if (flag == "--videos" && left >= 1) {
-            options.videos = argv[++i];
-        } else if (flag == "--scroll" && left >= 1) {
-            options.scroll = std::atof(argv[++i]);
-        } else if (flag == "--streamer" && left >= 1) {
-            options.streamerDir = argv[++i];
-        } else {
-            std::FILE* const out = flag == "--help" || flag == "-h" ? stdout : stderr;
-            std::fputs(kUsage, out);
-            std::fprintf(out, "Styles: %s. The first is the default.\n", styleNames().c_str());
-            return false;
-        }
-    }
-    return true;
-}
 
 double unixNow() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -341,8 +86,8 @@ bool traceToFile(const Options& options, const Scene& scene, const std::vector<D
     pathtracer::glossTable();
     const double tables = msSince(preparing);
     std::string why;
-    const bool metal = options.traceEngine != "cpu" && pathtracer::MetalExposure::available(&why);
-    if (options.traceEngine != "cpu" && !metal) std::fprintf(stderr, "Tracing on the processor instead: %s.\n", why.c_str());
+    const bool metal = !options.traceOnCpu && pathtracer::MetalExposure::available(&why);
+    if (!options.traceOnCpu && !metal) std::fprintf(stderr, "Tracing on the processor instead: %s.\n", why.c_str());
     const double shaders = msSince(preparing) - tables;
     pathtracer::StudioSet set;
     const std::shared_ptr<const pathtracer::World> first = set.arrange(items, meshes, scene.tableGrid);
@@ -447,27 +192,9 @@ void onKey(GLFWwindow* window, int key, int, int action, int modifiers) {
 
 int main(int argc, char** argv) {
     Options options;
-    {
-        char path[4096];
-        uint32_t size = sizeof path;
-        std::error_code failed;
-        if (_NSGetExecutablePath(path, &size) == 0) {
-            const std::filesystem::path inside = std::filesystem::canonical(path, failed).parent_path().parent_path() / "Resources";
-            auto fallBack = [&](std::string& file, const char* bundled) {
-                if (!std::filesystem::exists(file, failed) && std::filesystem::exists(inside / bundled, failed)) file = (inside / bundled).string();
-            };
-            fallBack(options.urdf, "model/so101_new_calib.urdf");
-            fallBack(options.jointMap, "joint_map.txt");
-            fallBack(options.font, "assets/font.pgm");
-            fallBack(options.normals, "normals.bin");
-        }
-        const std::string python = DEFAULT_PYTHON_DIR, paths = std::getenv("PATH") ? std::getenv("PATH") : "";
-        if (!python.empty() && (":" + paths + ":").find(":" + python + ":") == std::string::npos) {
-            setenv("PATH", (python + ":" + paths).c_str(), 1);
-        }
-    }
+    useBundledFilesWhereDefaultsAreMissing(options);
+    putPythonOnPath();
     if (!parseOptions(argc, argv, options)) return 2;
-    if (options.style.empty()) options.style = allStyles().front().name;
     std::signal(SIGPIPE, SIG_IGN);
 
     std::string error;
@@ -495,10 +222,11 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 6; ++k) jointValues[maps[k].joint] = maps[k].offset + maps[k].scale * streamed[k];
     };
     Sample sample;
-    std::copy(options.pose, options.pose + 6, sample.values);
+    const Pose startPose = options.fixedPose.value_or(Pose{});
+    std::copy(startPose.begin(), startPose.end(), sample.values);
     applySample(sample.values);
 
-    if (options.dumpFk) {
+    if (options.dumpForwardKinematics) {
         std::vector<Mat4> world = forwardKinematics(robot, jointValues);
         for (size_t i = 0; i < robot.links.size(); ++i) {
             std::printf("%s\n", robot.links[i].name.c_str());
@@ -516,7 +244,7 @@ int main(int argc, char** argv) {
     }
     const int kIkJoints = 4;
 
-    if (options.checkIk > 0) {
+    if (options.inverseKinematicsTrials > 0) {
         if (tipLink < 0) {
             std::fprintf(stderr, "%s has no link named gripper_frame_link to aim with.\n", options.urdf.c_str());
             return 1;
@@ -546,7 +274,7 @@ int main(int argc, char** argv) {
             }
             return true;
         };
-        const int trials = options.checkIk;
+        const int trials = options.inverseKinematicsTrials;
 
         int followed = 0;
         double worstOnPath = 0;
@@ -745,7 +473,7 @@ int main(int argc, char** argv) {
     const bool hidden = std::getenv("SO101_HIDDEN") != nullptr || !options.traced.empty();
     if (placeWindow || hidden) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     if (hidden) glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
-    GLFWwindow* window = glfwCreateWindow(options.size[0], options.size[1], "SO-101 Simulator", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(options.windowWidth, options.windowHeight, "SO-101 Simulator", nullptr, nullptr);
     if (!window) {
         std::fprintf(stderr, "Could not open an OpenGL 4.1 window.\n");
         glfwTerminate();
@@ -767,7 +495,7 @@ int main(int argc, char** argv) {
         if (count > 0) glfwSetWindowPos(window, x + 40, y + 60);
     }
     glfwMakeContextCurrent(window);
-    glfwSwapInterval(options.bench > 0 ? 0 : 1);
+    glfwSwapInterval(options.benchFrames > 0 ? 0 : 1);
     glfwSetKeyCallback(window, onKey);
     glfwSetScrollCallback(window, onScroll);
     glfwSetCharCallback(window, onCharacter);
@@ -809,11 +537,11 @@ int main(int argc, char** argv) {
     platform.role = Role::Platform;
 
     std::vector<DrawItem> objects;
-    for (const Options::Object& wanted : options.objects) {
+    for (const SceneObject& wanted : options.objects) {
         const double size = 0.04, bevel = 0.001, floor = floorAt(wanted.x, wanted.y);
         DrawItem object;
         object.role = Role::Object;
-        if (wanted.kind == "box") {
+        if (wanted.kind == ObjectKind::Box) {
             object.mesh = renderer.addMesh(makeSlab(size, size, size, 2 * bevel, bevel));
             object.model = translation({wanted.x, wanted.y, floor + size});  // a slab's origin is in the middle of its top
             object.material = {{0.75, 0.13, 0.10}, 0.45, 0};
@@ -836,19 +564,18 @@ int main(int argc, char** argv) {
     const double kMoveSpeed = 0.5;
     const double kTurnPerPixel = 0.2 * kDegrees;
     const double kLowestEye = floorZ - kPlatformHeight + 0.02;
-    const double startAzimuth = options.azimuth * kDegrees, startElevation = options.elevation * kDegrees;
+    const double startAzimuth = options.viewAzimuthDegrees * kDegrees, startElevation = options.viewElevationDegrees * kDegrees;
     scene.eye = lookedAt + Vec3{std::cos(startElevation) * std::cos(startAzimuth),
                                 std::cos(startElevation) * std::sin(startAzimuth), std::sin(startElevation)};
     double heading = std::atan2(lookedAt.y - scene.eye.y, lookedAt.x - scene.eye.x);
     double pitch = -startElevation;
     scene.verticalFov = 38 * kDegrees;
-    if (options.placed) {
-        const double* c = options.camera;
-        scene.eye = {c[0], c[1], c[2]};
-        const Vec3 toward = normalize(Vec3{c[3], c[4], c[5]} - scene.eye);
+    if (options.cameraPlacement) {
+        scene.eye = options.cameraPlacement->eye;
+        const Vec3 toward = normalize(options.cameraPlacement->lookAt - scene.eye);
         heading = std::atan2(toward.y, toward.x);
         pitch = std::asin(toward.z);
-        scene.verticalFov = c[6] * kDegrees;
+        scene.verticalFov = options.cameraPlacement->verticalFovDegrees * kDegrees;
     }
     const CameraPose home{scene.eye, heading, pitch};
     auto lookFrom = [&](double azimuth, double elevation) {
@@ -861,7 +588,7 @@ int main(int argc, char** argv) {
     std::optional<CameraGlide> glide;
     double glideStartedAt = 0;
     const CameraRoom cameraRoom{lookedAt, 0.6, floorZ + 0.02};
-    const bool cameraGlides = options.screenshot.empty() && options.traced.empty() && options.bench == 0;  // else nobody watches it
+    const bool cameraGlides = options.screenshot.empty() && options.traced.empty() && options.benchFrames == 0;  // else nobody watches it
     enum View { kHome, kFront, kSide, kTop };
     auto setView = [&](int view) {
         const CameraPose from{scene.eye, heading, pitch};
@@ -901,8 +628,8 @@ int main(int argc, char** argv) {
         return true;
     };
 
-    std::filesystem::path shotsDir = options.screenshots;
-    if (options.screenshots.empty()) {
+    std::filesystem::path shotsDir = options.screenshotsDir;
+    if (options.screenshotsDir.empty()) {
         std::filesystem::path scripts = options.streamerDir;
         if (!scripts.has_filename()) scripts = scripts.parent_path();
         shotsDir = scripts.parent_path() / "screenshots";
@@ -934,8 +661,8 @@ int main(int argc, char** argv) {
     std::string toast;
     double toastUntil = 0;
 
-    std::filesystem::path videosDir = options.videos;
-    if (options.videos.empty()) videosDir = shotsDir.parent_path() / "videos";
+    std::filesystem::path videosDir = options.videosDir;
+    if (options.videosDir.empty()) videosDir = shotsDir.parent_path() / "videos";
     VideoWriter video;
     const double kVideoRate = 60;
     bool wantVideo = false;
@@ -1049,7 +776,7 @@ int main(int argc, char** argv) {
     bool finishing = false;
     long long samplesAtGo = 0;
     size_t firstShown = 0;
-    double scrollLeftOver = options.scroll;
+    double scrollLeftOver = options.testInput.scrollNotches;
     bool withRealArm = true;
     bool recordRealArm = true;
     bool editRealArm = true;
@@ -1214,9 +941,9 @@ int main(int argc, char** argv) {
     double shownRate = 0;
     double shownFps = 0;
     double shownLatency = 0;
-    if (menuShown && options.live) startSource(Source::Live, "");
-    if (menuShown && !options.live && !options.play.empty()) startSource(Source::Recording, options.play);
-    scene.tableGrid = options.grid;
+    if (menuShown && options.followLiveArm) startSource(Source::Live, "");
+    if (menuShown && !options.followLiveArm && !options.playRecording.empty()) startSource(Source::Recording, options.playRecording);
+    scene.tableGrid = options.tableGrid;
     std::vector<DrawItem> items;
 
     long long frames = 0, framesAtStatus = 0, samplesAtStatus = 0, fresh = 0;
@@ -1248,7 +975,7 @@ int main(int argc, char** argv) {
 
     std::vector<std::pair<std::string, std::string>> steps;
     {
-        std::istringstream in(options.script);
+        std::istringstream in(options.testInput.script);
         std::string step;
         while (std::getline(in, step, ';')) {
             const size_t from = step.find_first_not_of(" \t\n");
@@ -1394,9 +1121,9 @@ int main(int argc, char** argv) {
         std::vector<std::pair<int, bool>> shortcuts;
         shortcuts.swap(g_shortcuts);
         static size_t pressesDone = 0;
-        if (pressesDone < options.press.size() &&
-            frameStart - started >= 1.0 + 1.5 * (options.clicks.size() + pressesDone) + 2.0 * options.drags.size()) {
-            const char c = options.press[pressesDone++];
+        if (pressesDone < options.testInput.pressKeys.size() &&
+            frameStart - started >= 1.0 + 1.5 * (options.testInput.clicks.size() + pressesDone) + 2.0 * options.testInput.drags.size()) {
+            const char c = options.testInput.pressKeys[pressesDone++];
             const std::map<char, int> keys = {{'r', GLFW_KEY_R}, {'1', GLFW_KEY_1}, {'2', GLFW_KEY_2},      {'3', GLFW_KEY_3}, {'v', GLFW_KEY_V}, {'g', GLFW_KEY_G},
                                               {'|', GLFW_KEY_TAB},
                                               {'p', GLFW_KEY_P}, {'P', GLFW_KEY_P}, {' ', GLFW_KEY_SPACE},  {'<', GLFW_KEY_DELETE},
@@ -1433,10 +1160,13 @@ int main(int argc, char** argv) {
                     waitUntil = frameStart + std::atof(rest.c_str() + last);
                 }
             } else if (verb == "pose") {
-                double pose[6];
-                for (double& value : pose) understood = understood && numbers >> value;
-                for (int k = 0; k < 6 && understood; ++k) sample.values[k] = pose[k] * (k < 5 ? kDegrees : 1);
-                if (understood) applySample(sample.values);
+                Pose typed;
+                for (double& value : typed) understood = understood && numbers >> value;
+                if (understood) {
+                    const Pose pose = poseFromDegrees(typed);
+                    std::copy(pose.begin(), pose.end(), sample.values);
+                    applySample(sample.values);
+                }
             } else if (verb == "resize") {
                 understood = static_cast<bool>(numbers >> a >> b);
                 if (understood) glfwSetWindowSize(window, std::max(400, static_cast<int>(a)), std::max(300, static_cast<int>(b)));
@@ -1549,13 +1279,14 @@ int main(int argc, char** argv) {
         bool held = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS, pretendDrag = false;
         int windowWidth = 1, windowHeight = 1;
         glfwGetWindowSize(window, &windowWidth, &windowHeight);
-        const double afterClicks = 1.0 + 1.5 * options.clicks.size();
-        for (size_t k = 0; k < options.drags.size(); ++k) {
+        const double afterClicks = 1.0 + 1.5 * options.testInput.clicks.size();
+        for (size_t k = 0; k < options.testInput.drags.size(); ++k) {
             const double since = frameStart - started - (afterClicks + 2.0 * k);
             if (since >= 0 && since < 1.3) {
-                const std::array<double, 4>& drag = options.drags[k];
+                const PointerDrag& drag = options.testInput.drags[k];
                 const double along = std::min(since / 1.2, 1.0);
-                x = drag[0] + (drag[2] - drag[0]) * along, y = drag[1] + (drag[3] - drag[1]) * along;
+                x = drag.from.x + (drag.to.x - drag.from.x) * along;
+                y = drag.from.y + (drag.to.y - drag.from.y) * along;
                 held = pretendDrag = true;
             }
         }
@@ -1573,8 +1304,9 @@ int main(int argc, char** argv) {
         wasHeld = held;
         static size_t clicksDone = 0;
         bool pretendHeld = false;
-        if (clicksDone < options.clicks.size() && frameStart - started >= 1.0 + 1.5 * clicksDone) {
-            x = options.clicks[clicksDone].first, y = options.clicks[clicksDone].second;
+        if (clicksDone < options.testInput.clicks.size() && frameStart - started >= 1.0 + 1.5 * clicksDone) {
+            x = options.testInput.clicks[clicksDone].x;
+            y = options.testInput.clicks[clicksDone].y;
             clicked = pretendHeld = onMenu(x, y);
             ++clicksDone;
         }
@@ -1651,7 +1383,7 @@ int main(int argc, char** argv) {
 
         // From when a picture is due nothing moves any more, or a traced one would never be finished. Never before the first few frames,
         // so that it is of what arrives and not of the arm before anything did.
-        const bool pictureDue = !options.screenshot.empty() && frames >= 3 && frameStart - started >= options.after;
+        const bool pictureDue = !options.screenshot.empty() && frames >= 3 && frameStart - started >= options.screenshotAfterSeconds;
         if (menuShown && !pictureDue && receiver.drain(sample) > 0) {
             applySample(sample.values);
             drawnAge = unixNow() - sample.t;
@@ -1751,7 +1483,7 @@ int main(int argc, char** argv) {
             glfwTerminate();
             return traced ? 0 : 1;
         }
-        if (options.bench > 0) {
+        if (options.benchFrames > 0) {
             benchWidth = viewWidth, benchHeight = height;
             glFinish();
             const double benchFrom = glfwGetTime();
@@ -1765,7 +1497,7 @@ int main(int argc, char** argv) {
             benchTimes.push_back((glfwGetTime() - benchFrom) * 1000);
             heading += 0.2 * kDegrees;
             for (int k = 0; k < 5; ++k) jointValues[maps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
-            if (static_cast<int>(benchTimes.size()) >= options.bench + kBenchWarmUp) scriptQuit = true;
+            if (static_cast<int>(benchTimes.size()) >= options.benchFrames + kBenchWarmUp) scriptQuit = true;
         } else if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) && !video.filming() && !wantPicture && shotPath.empty() && options.screenshot.empty()) {
             renderer.rest();  // nobody sees a window that is put away
         } else {
@@ -1959,9 +1691,9 @@ int main(int argc, char** argv) {
             }
 
             static bool typedYet = false;
-            if (!options.type.empty() && !typedYet && frameStart - started >= 1.0 + 1.5 * options.clicks.size()) {
+            if (!options.testInput.typeText.empty() && !typedYet && frameStart - started >= 1.0 + 1.5 * options.testInput.clicks.size()) {
                 typedYet = true;
-                for (char c : options.type) {
+                for (char c : options.testInput.typeText) {
                     if (c == '<') {
                         g_presses.push_back({Key::Backspace});
                     } else if (c == '^') {
@@ -2594,7 +2326,7 @@ int main(int argc, char** argv) {
         }
 
         const double now = glfwGetTime();
-        if (!options.screenshot.empty() && frames >= 3 && now - started >= options.after && tracingEnded()) {
+        if (!options.screenshot.empty() && frames >= 3 && now - started >= options.screenshotAfterSeconds && tracingEnded()) {
             saved = writePng(options.screenshot, width, height, renderer.readPixels(width, height));
             if (const Progress* const progress = renderer.progress(); progress && progress->stuck) {
                 std::fprintf(stderr, "The graphics chip gave up on the finished picture. This is the best there was, with %.1f samples for each pixel.\n", progress->samples);
@@ -2603,7 +2335,7 @@ int main(int argc, char** argv) {
         }
         workMs = (glfwGetTime() - frameStart) * 1000;
         glfwSwapBuffers(window);
-        if (options.bench <= 0 && glfwGetTime() - frameStart < 0.9 * framePeriod) {
+        if (options.benchFrames <= 0 && glfwGetTime() - frameStart < 0.9 * framePeriod) {
             std::this_thread::sleep_for(std::chrono::duration<double>(frameStart + framePeriod - glfwGetTime()));
         }
 
