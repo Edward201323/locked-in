@@ -57,7 +57,7 @@ endforeach()
 file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.mm")
 # Its shaders are compiled by Metal when it starts, so the program has their text in it. kernel.h is in both languages.
 set(SHADER_SOURCE "")
-foreach(name kernel.h trace.metal)
+foreach(name kernel.h trace.metal preview.metal)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/${name}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
   file(READ "${path}" text)
@@ -75,7 +75,7 @@ list(REMOVE_ITEM STYLE_SOURCES ${SHARED_WITH_STUDIO})
 add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO})
 target_include_directories(pathtracer PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
 target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework Foundation")
-set_source_files_properties(src/pathtracer/metal_exposure.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(src/pathtracer/metal_exposure.mm src/pathtracer/metal_preview.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
 add_executable(simulator
