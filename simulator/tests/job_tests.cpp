@@ -1,5 +1,7 @@
 // The window's traced pictures: what Job hands out, of which moment, and what it must not hand out any more.
 
+#include <mach/mach.h>
+
 #include "job_tests.h"
 #include "pathtracer_testing.h"
 #include "pathtracer/metal_exposure.h"
@@ -191,6 +193,42 @@ void testOnTheWay() {
     });
 }
 
+// What the program holds of the computer's memory, which is the graphics chip's as well, in GB.
+double held() {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    CHECK(task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS);
+    return info.phys_footprint / 1e9;
+}
+
+void testRest() {
+    test("job: after ten seconds of rest the memory is given back, and then all goes on as before", [] {
+        const auto world = smallStudio();
+        const auto setup = [&] { return world; };
+        const View view = standard(2880, 1800);
+        Settings settings = fewThreads();
+        settings.samples = 1 << 20;
+        Job job(settings);
+        Job::Print print;
+        job.ask(setup, view);
+        CHECK(wait(job, print, kRefined));
+        const double rested = seconds();
+        const auto after = [&](double seconds_) {
+            for (; seconds() < rested + seconds_; pause(0.01)) job.rest();  // as a window does that is put away
+            return held();
+        };
+        const double full = after(3), soon = after(9), later = after(11);  // by the third second the chip has tidied up after itself
+        const std::string is = number(full) + " GB, " + number(soon) + " after nine seconds and " + number(later) + " after eleven";
+        CHECK_MSG(soon > full - 0.1, "it was given back too soon: " + is);
+        CHECK_MSG(later < full - 0.9, "too much is held: " + is);
+        const double before = seconds();
+        const long moment = job.ask(setup, view);
+        CHECK_MSG(seconds() - before < 0.1, "a call took " + number((seconds() - before) * 1000) + " ms");
+        CHECK(wait(job, print, kRefined));
+        CHECK(print.moment == moment && fits(print, view) && job.trouble().empty());
+    });
+}
+
 // The chip loses all that it is given from now on, until there is trouble.
 void breakDown(const Job& job) {
     setenv("SO101_FAIL_METAL", "0+", 1);
@@ -236,6 +274,17 @@ void testTrouble() {
         CHECK(wait(job, print, kRefined));
         CHECK(print.moment == moment && job.trouble().empty());
     });
+    test("job: shapes that the chip did not take in are given to it again", [&] {
+        Job job(settings);
+        Job::Print print;
+        const auto fresh = smallStudio();  // no other test has given it these
+        setenv("SO101_FAIL_METAL", "0+", 1);
+        const long moment = job.ask([&] { return fresh; }, standard());
+        breakDown(job);
+        unsetenv("SO101_FAIL_METAL");
+        CHECK(wait(job, print, kRefined));
+        CHECK(print.moment == moment && job.trouble().empty());
+    });
     test("job: after a rest nothing comes back by itself", [&] {
         std::atomic<int> setups{0};
         Job job(settings);
@@ -274,17 +323,6 @@ void testUnwanted() {
         Dice dice(61);
         int late = 0, seen = 0, met = 0;
         for (int i = 0; i < 80; ++i) {
-    test("job: shapes that the chip did not take in are given to it again", [&] {
-        Job job(settings);
-        Job::Print print;
-        const auto fresh = smallStudio();  // no other test has given it these
-        setenv("SO101_FAIL_METAL", "0+", 1);
-        const long moment = job.ask([&] { return fresh; }, standard());
-        breakDown(job);
-        unsetenv("SO101_FAIL_METAL");
-        CHECK(wait(job, print, kRefined));
-        CHECK(print.moment == moment && job.trouble().empty());
-    });
             Job job(settings);
             Job::Print print;
             const double asked = seconds();
@@ -324,5 +362,6 @@ void testJob() {
     testLast();
     testOnTheWay();
     testUnwanted();
+    testRest();
     testTrouble();
 }

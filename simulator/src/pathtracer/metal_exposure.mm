@@ -114,6 +114,10 @@ public:
         spare_.push_back(canvas);
         if (spare_.size() > 1) spare_.erase(spare_.begin());  // a large one takes a gigabyte
     }
+    void letGo() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        spare_.clear();
+    }
 
 private:
     std::mutex mutex_;
@@ -334,6 +338,12 @@ bool MetalExposure::available(std::string* why) {
 }
 
 void MetalExposure::prepare(const World& world) { Chip::instance().take(world); }
+
+void MetalExposure::letGo() {
+    @autoreleasepool {
+        Canvases::instance().letGo();
+    }
+}
 
 MetalExposure::MetalExposure(std::shared_ptr<const World> world, const View& view, const Settings& settings) : insides_(new Insides) {
     @autoreleasepool {

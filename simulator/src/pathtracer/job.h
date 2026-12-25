@@ -47,7 +47,8 @@ public:
     // until it is clean. If they keep coming a tenth of a second or more apart, as things move slowly, only sharp ones are handed out.
     long ask(Setup setup, const View& view);
     // Nobody looks (another style was picked, the window is put away): no more work after the piece the chip has now, and what was not
-    // handed out by then never is. ask() goes on.
+    // handed out by then never is. After ten seconds of that the memory for the pictures is given back, a gigabyte or more for a large
+    // window. ask() goes on, and then the first picture takes a little longer.
     void rest();
     // The newest print, if there is one that was not handed out yet. What `print` held before is written over by one of the next, so
     // whoever passes the same one every time saves the memory from being given back and fetched anew.
@@ -94,6 +95,8 @@ private:
     bool fresh_ = false;             // a print was handed out that is still of use, and no other was held back since
     std::string trouble_;
     bool forGood_ = false;           // the trouble does not go away
+    std::optional<Clock::time_point> restsSince_;  // the first rest() after the last ask()
+    bool holds_ = false;             // memory for pictures
     Clock::time_point gaveUpAt_;
     int askedWidth_ = 0, askedHeight_ = 0;
     // The worker looks at these between two pieces of work for the chip.

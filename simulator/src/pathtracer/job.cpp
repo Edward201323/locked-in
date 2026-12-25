@@ -26,6 +26,7 @@ const std::chrono::milliseconds kStillFor(30);
 // if they come closer, a hurried one only. Between the two limits it stays as it was. A sharp one is there 60 to 75 ms after its wish.
 const std::chrono::milliseconds kQuick(85), kSlow(120);
 const std::chrono::seconds kTryAgainAfter(2);
+const std::chrono::seconds kLetGoAfter(10);  // of rest: whoever only had a quick look at something else finds all as it was
 const double kNewsAfter = 1000;  // milliseconds without a better picture, at most, about
 // With so many samples in each pixel a refined picture is about as far from the finished one as the preview is.
 const double kAsGood = 8;
@@ -87,6 +88,7 @@ long Job::ask(Setup setup, const View& view) {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         moment = ++moments_;
+        restsSince_.reset();
         gap_ = now - lastAsked_, lastAsked_ = now;
         slow_ = gap_ > (slow_ ? kQuick : kSlow);
         if (!newest_.preview) isNew_ = false;  // a fine picture of what is not there any more would look like going back
@@ -103,6 +105,8 @@ long Job::ask(Setup setup, const View& view) {
 void Job::rest() {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
+        if (restsSince_) return;  // a window that is put away says so again and again
+        restsSince_ = Clock::now();
         wish_.reset();
         moved_ = unwanted_ = true;
         isNew_ = fresh_ = false;
@@ -138,7 +142,19 @@ void Job::run() {
             continue;
         }
         if (!wish_) {
-            news_.wait(lock);
+            if (!holds_ || !restsSince_) {
+                news_.wait(lock);
+            } else if (Clock::now() < *restsSince_ + kLetGoAfter) {
+                news_.wait_until(lock, *restsSince_ + kLetGoAfter);
+            } else {
+                holds_ = false;
+                newest_ = {};  // rest() has seen to it that nobody gets it
+                lock.unlock();
+                print_ = {};
+                if (preview_) preview_->letGo();
+                MetalExposure::letGo();
+                lock.lock();
+            }
             continue;
         }
         // Not yet, and then what is the newest by that time. A chip that gave up is left alone for longer.
@@ -151,6 +167,7 @@ void Job::run() {
         const Wish wish = std::move(*wish_);
         wish_.reset();
         moved_ = unwanted_ = false;
+        holds_ = true;
         lock.unlock();
         const std::shared_ptr<const World> world = takeWorld(wish);
         const bool good = world && takePreview(wish, world, true);
