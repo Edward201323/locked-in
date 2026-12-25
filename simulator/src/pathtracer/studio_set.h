@@ -22,7 +22,7 @@ public:
 
 private:
     struct Prepared {
-        std::shared_ptr<const Shape> shape, screws;  // screws: null if there are none
+        std::shared_ptr<const Shape> shape, screws, crosses;  // the last two are null if there are none
         Vec3 printedAlong;
     };
 

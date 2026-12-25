@@ -100,7 +100,7 @@ struct Ray {
 };
 
 // How a thing is drawn. Everything but a Plain one has a pattern worked out from where on it one looks.
-enum LookKind { kPlain, kPrinted, kServo, kScrew, kTable };
+enum LookKind { kPlain, kPrinted, kServo, kTable };
 
 struct Look {
     float3 color;
@@ -779,8 +779,6 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
             const float3 round = servoNormal(p, found.localFacet);
             if (dot(round, round) > 0.5f) s.normal = normalTurned(placement.toLocal, behind ? -round : round);
         }
-    } else if (look.kind == kScrew) {
-        s.matte = vec3(0.0f), s.mirror = vec3(0.66f, 0.61f, 0.54f), s.roughness = 0.25f;  // nickel
     } else if (look.kind == kTable) {
         // Studio says 0.27 for both, but then shows the arm in the linoleum as sharply as this does, and so do photographs.
         const bool onTop = room.tableTop - s.position.z < 0.0021f;

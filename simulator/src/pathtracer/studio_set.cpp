@@ -54,7 +54,8 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     if (!fresh.empty() || newPlinth) {
         inParallel(static_cast<int>(fresh.size()), 0, [&](int i) {
             const Mesh& mesh = meshes[fresh[i]].shape;
-            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(mesh)), shapeOf(makeScrewHeads(mesh)), studio::printDirection(mesh)};
+            const ScrewHeads screws = makeScrewHeads(mesh);
+            prepared_.at(fresh[i]) = {shapeOf(studio::makeWelded(mesh)), shapeOf(screws.heads), shapeOf(screws.crosses), studio::printDirection(mesh)};
         });
         for (const DrawItem& item : items) {
             if (item.role == Role::Platform) plinth_ = shapeOf(studio::makePlinth(meshes[item.mesh].shape, 0.03));
@@ -95,8 +96,11 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
         }
         if (item.role == Role::Servo) look.kind = kServo;
         if (mesh.shape) place(mesh.shape, item.model, look);
-        look.kind = kScrew;
-        if (item.role == Role::Printed && mesh.screws) place(mesh.screws, item.model, look);
+        if (item.role == Role::Printed && mesh.screws) {
+            // Steel with a thin coat of zinc. The driver and the press leave what is in the cross rough and dull.
+            place(mesh.screws, item.model, {vec3(0.56f, 0.565f, 0.58f), vec3(0), 0.22f, 1, kPlain});
+            place(mesh.crosses, item.model, {vec3(0.17f, 0.17f, 0.175f), vec3(0), 0.50f, 1, kPlain});
+        }
     }
     world->finish();
     return world;
