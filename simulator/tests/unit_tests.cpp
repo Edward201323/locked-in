@@ -1019,6 +1019,43 @@ void testNormals(const std::string& folder) {
         for (size_t corner = 0; corner < 3; ++corner) CHECK_NEAR(length(cornerNormal(mesh, corner)), 1, 1e-3);
     }
 
+    test("smoothNormals: an edge rounded unevenly, on no circle, has no strip that is lit as if it were flat");
+    {
+        // A bar whose corner is a quarter of an ellipse in steps from 6 to 25 degrees; the strips turn by 4 to 21.
+        for (const std::vector<double>& steps : {std::vector<double>{0, 10, 16, 35, 45, 70, 90}, std::vector<double>{0, 15, 30, 45, 60, 75, 90}, std::vector<double>{0, 6, 20, 27, 41, 48, 62, 69, 83, 90}}) {
+            const double a = 0.003, b = 0.002, width = 0.02, height = 0.015;
+            std::vector<Vec3> outline{{-width, -height, 0}, {a, -height, 0}}, facing{{0, 0, 0}, {1, 0, 0}};
+            for (double step : steps) {
+                const double turn = step * kPi / 180;
+                outline.push_back({a * std::cos(turn), b * std::sin(turn), 0}), facing.push_back(normalize({std::cos(turn) / a, std::sin(turn) / b, 0}));
+            }
+            outline.push_back({-width, b, 0}), facing.push_back({0, 1, 0});
+            std::vector<Triangle> bar;
+            const Vec3 along{0, 0, 0.03}, middle{-0.005, -0.005, 0};
+            for (size_t i = 0; i < outline.size(); ++i) {
+                const Vec3 p = outline[i], q = outline[(i + 1) % outline.size()];
+                bar.push_back({p, q, q + along}), bar.push_back({p, q + along, p + along});
+                bar.push_back({middle, q, p}), bar.push_back({middle + along, p + along, q + along});
+            }
+            Mesh mesh = meshOf(bar, folder);
+            smoothNormals(mesh, 35);
+            double worst = 0, least = 90;  // from the ellipse; and of the strips, the one that is bent the least
+            for (size_t t = 0; t < mesh.triangleCount(); ++t) {
+                const Vec3 p = cornerPosition(mesh, t * 3), own = normalize(cross(cornerPosition(mesh, t * 3 + 1) - p, cornerPosition(mesh, t * 3 + 2) - p));
+                if (std::fabs(own.z) > 0.5 || own.x < 1e-3 || own.y < 1e-3) continue;
+                double bent = 0;
+                for (size_t corner = t * 3; corner < t * 3 + 3; ++corner) {
+                    const Vec3 at = cornerPosition(mesh, corner), n = cornerNormal(mesh, corner);
+                    worst = std::max(worst, degreesBetween(n, normalize({at.x / (a * a), at.y / (b * b), 0})));
+                    bent = std::max(bent, degreesBetween(n, own));
+                }
+                least = std::min(least, bent);
+            }
+            CHECK_MSG(least > 1, "a strip bends by only " + number(least));
+            CHECK_MSG(worst < 1.2, "off the ellipse by " + number(worst));
+        }
+    }
+
     test("smoothNormals: solids that only touch keep their own normals");
     {
         const double s = 0.01;
@@ -1163,8 +1200,9 @@ void testNormals(const std::string& folder) {
         CHECK_MSG(all.roundChord < 0.006 * all.roundArea, number(all.roundChord / all.roundArea));
         CHECK_MSG(all.freeChord < 0.12 * all.otherArea, number(all.freeChord / all.otherArea));
         CHECK_MSG(all.freeStray < 0.2 * all.otherArea, number(all.freeStray / all.otherArea));
-        CHECK_MSG(all.tornLength < 0.3, number(all.tornLength * 1000) + " mm");
+        CHECK_MSG(all.tornLength < 0.2, number(all.tornLength * 1000) + " mm");
         CHECK_MSG(all.marks == 0, number(static_cast<double>(all.marks)));
+        CHECK_MSG(all.faceted < 12e-6, number(all.faceted * 1e6) + " mm2");
         CHECK(all.notUnit == 0 && all.backwards == 0);
     }
 }

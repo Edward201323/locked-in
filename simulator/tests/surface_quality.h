@@ -23,6 +23,7 @@ const double kInPlane = 0.5e-6;     // metres off its plane that a flat face's c
 const double kOnCylinder = 1.5e-6;  // and off its cylinder, a round one's
 const double kSliver = 20e-6;       // a triangle less high than this has no direction worth trusting
 const double kNarrow = 200e-6;      // and one less high than this can only be seen as a line
+const double kStrip = 500e-6;       // between two gentle turns the same way, a strip less wide than this rounds an edge
 const double kVisibleTilt = 0.1;    // degrees; changes the light by 1% where it rakes a face at 80 degrees
 
 inline double angleBetween(Vec3 a, Vec3 b) {
@@ -54,6 +55,7 @@ struct Truth {
     std::vector<int> patch;  // which group of triangles in one plane it is in
     std::vector<Vec3> patchFacing;
     std::vector<double> patchArea;
+    std::vector<double> patchWidth;
     std::vector<double> patchTurn;  // degrees to the neighbour it turns into the most, short of an edge
     std::vector<Kind> kind;
     std::vector<int> cylinder;  // or -1
@@ -319,16 +321,17 @@ inline Truth findTruth(const Mesh& mesh) {
     auto alike = [&](int a, int b) { return width[a] > width[b] / 3 && width[b] > width[a] / 3; };
     for (int p = 0; p < static_cast<int>(patches); ++p) {
         for (int one : smoothNext[p]) {
-            if (!alike(p, one)) continue;
+            if (!alike(p, one) && width[p] > kStrip) continue;
             const Vec3 into = cross(t.patchFacing[one], t.patchFacing[p]);
             for (int other : smoothNext[p]) {
-                if (other == one || !alike(p, other)) continue;
+                if (other == one || (!alike(p, other) && width[p] > kStrip)) continue;
                 const Vec3 onwards = cross(t.patchFacing[p], t.patchFacing[other]);
                 const double a = length(into), b = length(onwards);
-                if (dot(into, onwards) > 0.5 * a * b && a < 3 * b && b < 3 * a) strip[p] = 1;
+                if (dot(into, onwards) > 0.5 * a * b && (width[p] < kStrip ? std::min(a, b) > 0.03 : a < 3 * b && b < 3 * a)) strip[p] = 1;
             }
         }
     }
+    t.patchWidth = width;
     t.patchTurn.assign(patches, 0);
     for (size_t p = 0; p < patches; ++p) {
         for (const auto& [turn, along] : turns[p]) if (along > 0.03 * rim[p]) t.patchTurn[p] = std::max(t.patchTurn[p], turn);
@@ -338,7 +341,7 @@ inline Truth findTruth(const Mesh& mesh) {
         bool lastOfRow = false;
         for (int next : smoothNext[p]) lastOfRow = lastOfRow || (alike(p, next) && (strip[next] || round[next] >= 0));
         const bool wide = !ring[p] && t.patchArea[p] > 0.2e-6 && width[p] > 100e-6;
-        const bool flat = wide && (rimAlike[p] < 0.4 * rim[p] || (!strip[p] && !lastOfRow && rimGentle[p] < 0.1 * rim[p]));
+        const bool flat = wide && !(strip[p] && width[p] < kStrip) && (rimAlike[p] < 0.4 * rim[p] || (!strip[p] && !lastOfRow && rimGentle[p] < 0.1 * rim[p]));
         for (uint32_t i : members[p]) {
             t.cylinder[i] = round[p];
             t.kind[i] = round[p] >= 0 ? Kind::Round : flat ? Kind::Flat : Kind::Other;
@@ -363,6 +366,7 @@ struct Score {
     // Area x degrees that a freely curved face's normals lean further than it turns into any neighbour, which no smooth surface
     // through its corners does. And the length of edges that the light breaks at at one end and runs over at the other.
     double freeStray = 0, tornLength = 0;
+    double faceted = 0;  // area of the strips that round an edge but are lit along their own plane, which shows as streaks
     size_t marks = 0;  // narrow triangles that the light breaks off along both sides, though neither turns by as much as an edge
     size_t notUnit = 0, backwards = 0;
     std::vector<std::pair<float, float>> flatTilts, roundTilts;  // each with its area
@@ -387,6 +391,7 @@ struct Score {
         shallowLength += o.shallowLength, shallowKept += o.shallowKept;
         softJump += o.softJump, roundChord += o.roundChord, freeChord += o.freeChord;
         freeStray += o.freeStray, tornLength += o.tornLength, marks += o.marks;
+        faceted += o.faceted;
         flatTilts.insert(flatTilts.end(), o.flatTilts.begin(), o.flatTilts.end());
         roundTilts.insert(roundTilts.end(), o.roundTilts.begin(), o.roundTilts.end());
     }
@@ -463,6 +468,21 @@ inline Score score(const Truth& truth, const Mesh& mesh, const std::vector<doubl
             s.softLength += e.length, s.softKept += jump[0] < let && jump[1] < let ? e.length : 0;
             s.softJump += e.length * (jump[0] + jump[1]) / 2;
         }
+    }
+    std::vector<double> rim(truth.patchArea.size()), gentle(rim), lean(rim);
+    for (const Truth::Edge& e : truth.edges) {
+        const int a = truth.patch[e.cornerA[0] / 3], b = truth.patch[e.cornerB[0] / 3];
+        if (a == b) continue;
+        const double turn = angleBetween(truth.patchFacing[a], truth.patchFacing[b]);
+        for (int p : {a, b}) rim[p] += e.length, gentle[p] += turn > 3 && turn < kCrease - 2 ? e.length : 0;
+    }
+    for (size_t i = 0; i < truth.area.size() * 3; ++i) {
+        const int p = truth.patch[i / 3];
+        if (truth.height[i / 3] > 5e-6) lean[p] = std::max(lean[p], angleBetween(normalOf(mesh, i), truth.patchFacing[p]));
+    }
+    for (size_t p = 0; p < rim.size(); ++p) {
+        const bool strip = truth.patchWidth[p] > 40e-6 && truth.patchWidth[p] < kStrip && truth.patchArea[p] > 0.05e-6 && gentle[p] > 0.7 * rim[p];
+        if (strip && lean[p] < 0.2) s.faceted += truth.patchArea[p];
     }
     std::vector<std::array<std::pair<double, double>, 2>> sides(truth.area.size());  // its two longest edges: length, jump
     for (const Truth::Edge& e : truth.edges) {
