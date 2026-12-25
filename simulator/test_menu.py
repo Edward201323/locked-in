@@ -216,6 +216,12 @@ def number(state: dict, key: str) -> float:
     return float(state[key])
 
 
+def between(before: dict, after: dict, key: str = "time") -> float:
+    """How far a number got from one state to the next. A busy Mac takes the steps later than asked, never sooner, so what is said about a speed
+    is held against the time that passed and not against the one the steps ask for."""
+    return number(after, key) - number(before, key)
+
+
 def controls(state: dict) -> list[str]:
     return state["controls"].split("|") if state["controls"] else []
 
@@ -463,7 +469,8 @@ def playback_on_screen(c, root, port):
     c("while it plays the page offers Pause and Stop, and not Rename or Delete",
       playing["controls"] == menu("< Back|Recording|Move the real arm|Pause|Stop|0.25x|0.5x|1x|2x|Loop"), playing["controls"])
     c.near("the player says how long the recording is", number(playing, "play_total"), whole, 0.02)
-    c("about a second and a half in, it is about that far through", 0.9 < number(playing, "play_at") < 1.8, playing["play_at"])
+    ago = between(run["settings"], playing) - 0.75  # the key came three steps after the settings
+    c("about a second and a half in, it is about that far through", 0.9 < number(playing, "play_at") < ago - 0.05, f"at {playing['play_at']} s, {ago:.2f} s after the key")
     # The rate is worked out once a second, so the first one can still count a moment from before it played.
     c("samples arrive at the recorded rate", 100 < number(run["locked"], "samples_per_second") < 135, run["locked"]["samples_per_second"])
     c("none are lost", playing["samples_lost"] == "0" and playing["samples_malformed"] == "0", playing["samples_lost"])
@@ -480,13 +487,14 @@ def playback_on_screen(c, root, port):
     c.near("dragging the bar while paused moves to that place", number(sought, "play_at"), 0.5 * whole, 0.15)
     c("... and shows that pose, with one sample", int(sought["samples_received"]) == int(still["samples_received"]) + 1,
       (still["samples_received"], sought["samples_received"]))
-    c("Resume carries on from there", run["resumed"]["play_paused"] == "0" and 0.2 < number(run["resumed"], "play_at") - number(sought, "play_at") < 1.0,
-      run["resumed"]["play_at"])
-    fast = number(run["fast_to"], "play_at") - number(run["fast_from"], "play_at")
-    c("at 2x it covers about two seconds a second", 1.6 < fast < 2.5, f"{fast:.2f} s of recording in about 1.0 s")
-    slow = number(run["slow_to"], "play_at") - number(run["slow_from"], "play_at")
-    c("at 0.25x it covers about a quarter", 0.15 < slow < 0.4, f"{slow:.2f} s of recording in about 1.0 s")
-    c.near("dragging the bar while playing jumps there", number(run["sought"], "play_at"), 0.9 * whole + 0.4, 0.35)
+    ago, moved = between(sought, run["resumed"]) - 0.25, between(sought, run["resumed"], "play_at")
+    c("Resume carries on from there", run["resumed"]["play_paused"] == "0" and 0.2 < moved < ago + 0.05, f"{moved:.2f} s further, {ago:.2f} s after the click")
+    # The player says ten times a second where it is, so what it said last can be a tenth of a second old.
+    for speed, first, last, low, high in ((2, "fast_from", "fast_to", 1.6, 2.4), (0.25, "slow_from", "slow_to", 0.18, 0.32)):
+        moved, took = between(run[first], run[last], "play_at"), between(run[first], run[last])
+        c(f"at {speed}x it covers about {speed} seconds a second", low < moved / took < high, f"{moved:.2f} s of recording in {took:.2f} s, which is {moved / took:.2f}")
+    ago, moved = between(run["slow_to"], run["sought"]) - 0.5, number(run["sought"], "play_at") - 0.9 * whole
+    c("dragging the bar while playing jumps there", 0.05 < moved < ago + 0.05, f"{moved:.2f} s past the place, {ago:.2f} s after the drag")
     looped = run["looped"]
     c("with Loop on it starts again after the end", looped["source"] == "Recording" and number(looped, "play_at") < 3, looped["play_at"])
     ended = run["ended"]
@@ -616,7 +624,8 @@ def record_by_hand(c, root, port):
     c("the page has Back, Use the real arm and Start", page["controls"] == menu("< Back|New recording|Use the real arm|Start"), page["controls"])
     c("giving the name box the keyboard selects the name, so typing replaces it", run["named"]["name_typed"] == "my take", run["named"]["name_typed"])
     counting = run["counting"]
-    c("Start begins a count from three", 2.0 < number(counting, "countdown_left") < 2.7, counting["countdown_left"])
+    ago = between(run["named"], counting) - 0.25
+    c("Start begins a count from three", 3 - ago - 0.01 < number(counting, "countdown_left") < 2.5, f"{counting['countdown_left']} s left, {ago:.2f} s after the click")
     c("the message box counts with it",
       counting["status"] == "Recording my take starts in 3. Get your hands on the arm; nothing is saved until the count reaches zero.", counting["status"])
     c("the chip says it is getting ready", counting["following"] == "Getting ready: my take", counting["following"])
@@ -630,7 +639,7 @@ def record_by_hand(c, root, port):
     c("the chip and the message box say so", live["following"] == "Recording my take" and live["status"].startswith("Recording my take, 0:0"),
       (live["following"], live["status"]))
     c("the only thing to press is Stop and save", live["controls"] == menu("Stop and save (Space)"), live["controls"])
-    c("the clock runs", 1.2 < number(run["live_on"], "rec_seconds") - number(live, "rec_seconds") < 2.2, run["live_on"]["rec_seconds"])
+    c.near("the clock runs", between(live, run["live_on"], "rec_seconds"), between(live, run["live_on"]), 0.001)
     saved = run["saved"]
     c("Space stops it", saved["source"] == "None", saved["source"])
     c("the message box says it stopped and what was saved", saved["status"].startswith("Recording stopped. Saved my take, 0:0") and saved["status"].endswith(" long."),
@@ -638,7 +647,9 @@ def record_by_hand(c, root, port):
     c("... and so does the view, for a moment", saved["toast"].startswith("Stopped: saved my take (0:0"), saved["toast"])
     c("the new recording heads the list", saved["recordings"].startswith("my take:"), saved["recordings"])
     length = float(saved["recordings"].split("|")[0].split(":")[1])
-    c("it is as long as the time from zero to Space", 2.6 < length < 4.2, f"{length:.2f} s")
+    zero = number(live, "time") - number(live, "rec_seconds")
+    soonest, latest = number(run["live_on"], "time") + 0.25 - zero, number(saved, "time") - 1.15 - zero  # Space came between the steps before and after it
+    c("it is as long as the time from zero to Space", soonest - 0.15 < length < latest + 0.1, f"{length:.2f} s, and Space {soonest:.2f} to {latest:.2f} s after zero")
     samples = A_samples(recordings / "my take.txt")
     c("the file's samples are numbered from 0", [seq for seq, _ in samples] == list(range(len(samples))), len(samples))
     c("... at the recorder's hundred a second", abs(len(samples) / max(length, 0.1) - 100) < 8, f"{len(samples)} samples in {length:.2f} s")
@@ -688,8 +699,9 @@ def record_with_sliders(c, root, port):
     c.ran_clean(run)
     c("the switch chooses the sliders", run["switched"]["record_real_arm"] == "0", run["switched"]["record_real_arm"])
     counting = run["counting"]
-    c("the count runs with nothing started yet", counting["source"] == "None" and 2.0 < number(counting, "countdown_left") < 2.7,
-      (counting["source"], counting["countdown_left"]))
+    ago = between(run["switched"], counting) - 0.25
+    c("the count runs with nothing started yet", counting["source"] == "None" and 3 - ago - 0.01 < number(counting, "countdown_left") < 2.5,
+      (counting["source"], f"{counting['countdown_left']} s left, {ago:.2f} s after the click"))
     c("the message box says the sliders come at zero",
       counting["status"] == "Recording take-01 starts in 3. The sliders appear when the count reaches zero.", counting["status"])
     live = run["live"]
@@ -704,7 +716,9 @@ def record_with_sliders(c, root, port):
     moving, there = run["elbow_moving"], run["elbow_there"]
     c.near("a slider sets the pose asked for", numbers(moving, "slider_goal")[ELBOW], wanted, 1e-6)
     gone = degrees(abs(numbers(moving, "led_pose")[ELBOW] - REST[ELBOW]))
-    c("the pretend arm heads there at no more than 40 degrees a second", 60 < gone < 2.6 * 40 + 1, f"{gone:.0f} degrees in about 2.5 s")
+    took = between(live, moving) - 0.25
+    farthest = 40 * took - 40 ** 2 / (2 * 60)  # it gathers speed at 60 degrees a second each second
+    c("the pretend arm heads there at no more than 40 degrees a second", 60 < gone < farthest + 1, f"{gone:.1f} degrees in {took:.2f} s, in which it can go {farthest:.1f}")
     c.near("... and arrives", numbers(there, "led_pose")[ELBOW], wanted, 1e-6)
     c("the arm on screen is where the pretend arm is", max(abs(a - b) for a, b in zip(numbers(there, "last_sample"), numbers(there, "led_pose"))) < 0.02,
       there["last_sample"])
@@ -888,7 +902,8 @@ def drive_the_arm(c, root, port):
     wanted = low[ELBOW] + 0.3 * (high[ELBOW] - low[ELBOW])
     moving, there = run["moving"], run["there"]
     gone = degrees(abs(numbers(moving, "last_sample")[ELBOW] - numbers(on, "last_sample")[ELBOW]))
-    c("a slider drives the arm's joint at no more than 40 degrees a second", 15 < gone < 1.3 * 40 + 6, f"{gone:.0f} degrees in about 1.0 s")
+    took = between(on, moving) - 0.25
+    c("a slider drives the arm's joint at no more than 40 degrees a second", 15 < gone < 40 * took + 3, f"{gone:.1f} degrees in {took:.2f} s")
     c.near("... to where the slider says", numbers(there, "last_sample")[ELBOW], wanted, math.radians(1.5))
     dragged = run["dragged"]
     turned = [degrees(abs(a - b)) for a, b in zip(numbers(dragged, "slider_goal"), numbers(there, "slider_goal"))]
@@ -953,7 +968,8 @@ def play_on_the_arm(c, root, port):
       (playing["source"], playing["following"]))
     c("the only thing to press is Stop", playing["controls"] == menu("Stop: back to rest"), playing["controls"])
     c.near("the script says how long the recording is", number(playing, "play_total"), 7.99, 0.02)
-    c("... and how far through it is", 0.8 < number(playing, "play_at") < 2.6, playing["play_at"])
+    ago = between(run["escaped"], playing) - 0.5
+    c("... and how far through it is", 0.8 < number(playing, "play_at") < ago - 0.15, f"at {playing['play_at']} s, {ago:.2f} s after the click")
     c("the supply voltage is shown", number(playing, "supply_now") == 4.6, playing["supply_now"])
     c("the screen shows the arm moving", max(abs(a - b) for a, b in zip(numbers(playing, "last_sample"), A_rest_of_servos())) > 0.05, playing["last_sample"])
     c("no ball is shown while a recording plays", playing["ik_shown"] == "0", playing["ik_shown"])
@@ -1426,7 +1442,11 @@ def video(c, root, port):
     c("the simulator keeps its frame rate while recording", number(run["filming_on"], "fps") > 50, run["filming_on"]["fps"])
     saved = run["saved"]
     c("V again stops it", saved["filming"] == "0" and "Video (V)" in controls(saved), saved["filming"])
-    c("the view says what was saved and how long it is", saved["toast"].startswith("Saved videos/so101-20") and saved["toast"].endswith(".mp4 (0:03)"), saved["toast"])
+    # V came twice, each time between the steps before and after it.
+    shortest = between(run["before"], run["filming_on"]) + 0.25 - (between(run["before"], filming) - 0.75)
+    longest = between(run["before"], saved) - 0.85 - 0.25
+    lengths = [f".mp4 (0:{second:02d})" for second in range(int(shortest - 0.3), int(longest + 0.05) + 1)]
+    c("the view says what was saved and how long it is", saved["toast"].startswith("Saved videos/so101-20") and saved["toast"].endswith(tuple(lengths)), (saved["toast"], f"{shortest:.2f} to {longest:.2f} s"))
     c("the button starts one too", run["filming_again"]["filming"] == "1", run["filming_again"]["filming"])
     c("... and stops it", run["saved_again"]["filming"] == "0" and run["saved_again"]["toast"].startswith("Saved videos/"), run["saved_again"]["toast"])
     files = sorted(videos.glob("*.mp4"))
@@ -1442,8 +1462,8 @@ def video(c, root, port):
         facts = dict(line.split("=") for line in said.strip().split("\n") if "=" in line)
         c("it is H.264", facts.get("codec_name") == "h264", facts)
         c("the size of the window, in whole pixels", int(facts["width"]) % width == 0 and int(facts["width"]) * height == int(facts["height"]) * width, facts)
-        c("as long as it was recorded for", abs(float(facts["duration"]) - 3.25) < 0.6, facts["duration"])
-        c("with every picture taken in it", abs(int(facts["nb_frames"]) - int(run["filming_on"]["video_pictures"])) < 40, facts["nb_frames"])
+        c("as long as it was recorded for", shortest - 0.3 < float(facts["duration"]) < longest + 0.05, f"{facts['duration']} s, recorded for {shortest:.2f} to {longest:.2f} s")
+        c("with every picture taken in it", abs(int(facts["nb_frames"]) - int(saved["video_pictures"])) <= 1, (facts["nb_frames"], saved["video_pictures"]))
 
 
 def tools(c, root, port):
