@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the simulator's menu from end to end. Needs no arm; takes about two minutes.
+"""Check the simulator's menu from end to end. Needs no arm; takes about three minutes.
 
     python simulator/test_menu.py            # everything
     python simulator/test_menu.py playback   # only the scenarios whose name contains "playback"
@@ -362,7 +362,7 @@ def gliding(c, root, port):
     """The camera on its way from one view to another: half a second, round the arm, until somebody takes over."""
     folder = make_folder(root, "gliding", {"wave": wave(4)})
     run = simulate(folder, port, [
-        "state start", "key 1", "state to_front", THERE, "state front", "key 2", "state to_side", THERE, "state side", "key r", THERE,
+        "state start", "key 1", "state to_front", "wait 0.05", "state front", "key 2", "state to_side", THERE, "state side", "key r", THERE,
         # what takes over does so where the camera is by then: half the way along
         "key 3", "wheel 300 300 1", "state scrolled", "wait 0.6", "state scrolled_later", "key r", THERE,
         "key 2", "drag 300 300 400 300", "state dragging", "wait 1.5", "state dragged", "key r", THERE,
@@ -373,8 +373,8 @@ def gliding(c, root, port):
     ], STUDIO)
     c.ran_clean(run)
     c("a view's key lets the camera go there, and does not put it there", run["to_front"]["gliding"] == "1" and run["start"]["gliding"] == "0", run["to_front"]["gliding"])
-    took = number(run["front"], "time") - number(run["start"], "time") - 0.25  # the key comes that long after the first look
-    c("it takes about half a second", 0.48 < took < 0.8, f"{took:.2f} s")
+    # Looked at 0.25 and 0.55 s after the key. A busy Mac may be late with either, but that does not make it look longer than it is.
+    c("it takes about half a second", run["front"]["gliding"] == "0", f"still on its way {number(run['front'], 'time') - number(run['start'], 'time') - 0.25:.2f} s after the key")
     looks_from(c, run["front"], "front", "it arrives")
     for name, first, last in (("to_front", -55, 0), ("to_side", 0, -90), ("button_to_front", -90, 0)):
         around, above, away = circling(run[name])
@@ -789,8 +789,8 @@ def pose_on_screen(c, root, port):
         "slide Elbow 1", "wait 3.6", "state folded_at_once", "wait 1.5", "state folded", "slide Elbow 0.25", "wait 4.0", "state reopened",
         "slide Shoulder pan 0.2", "slide Wrist flex 0.6", "wait 3.5", "state panned",
         "dragball 50 -40", "wait 3.0", "state followed",
-        "dragball 0 700", "wait 0.9", "state down_dragging", "wait 4.5", "state down",
-        "dragball -900 -900", "wait 1.0", "state far_dragging", "wait 3.5", "state far_let_go",
+        "dragball 0 900", "wait 0.7", "state down_dragging", "wait 4.5", "state down",
+        "dragball -1300 -1300", "wait 0.6", "state far_dragging", "wait 3.5", "state far_let_go",
         "click-on Done", "wait 0.3", "state finishing", "wait 9", "state done",
         "quit",
     ], STUDIO)
@@ -831,6 +831,7 @@ def pose_on_screen(c, root, port):
     c("the gripper follows a ball dragged a little way", number(followed, "ik_miss") == 0 and followed["slider_goal"] != run["panned"]["slider_goal"], followed["slider_goal"])
     c("... the pretend arm arriving at the solver's pose", max(abs(a - b) for a, b in zip(numbers(followed, "led_pose"), numbers(followed, "slider_goal"))) < 1e-6, "")
     down = run["down"]
+    # The pretend hand lets go 1.3 s after it took the ball. Both looks at it are well before that, as a busy Mac may be late with them.
     c("dragged far below the table, the ball stops on it", numbers(run["down_dragging"], "ik_target")[2] < 0.03, run["down_dragging"]["ik_target"])
     c("... and the arm stops at the table instead of going through", number(down, "arm_depth") <= 2e-4, f"{number(down, 'arm_depth') * 1000:.2f} mm")
     far = run["far_dragging"]
@@ -1515,7 +1516,9 @@ SCENARIOS = [
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]
-ALONE = (video,)  # it holds the window to its frame rate, which three others would take from it
+# Three others that start and stop beside them hold a window up for up to half a second. One of these holds the window to its frame rate, and
+# the other looks at the camera in the middle of a movement that lasts no longer than that.
+ALONE = (video, gliding)
 
 
 def main() -> int:
