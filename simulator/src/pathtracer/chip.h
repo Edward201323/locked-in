@@ -57,7 +57,7 @@ public:
     }
 
     // Hands one piece of work to the chip. For trying out what happens when the chip gives up: SO101_FAIL_METAL=7 loses the seventh
-    // piece, and 7+ that and all after it.
+    // piece, 7+ that and all after it, and 7-90 the seventh to the ninetieth and none after them.
     using Work = std::function<void(id<MTLComputeCommandEncoder>)>;
     struct Piece {
         id<MTLCommandBuffer> buffer;
@@ -69,8 +69,13 @@ public:
         work(encoder);
         [encoder endEncoding];
         const char* const fails = std::getenv("SO101_FAIL_METAL");
-        const long number = ++pieces_, first = fails ? std::atol(fails) : 0;
-        const bool lost = fails && (number == first || (number > first && std::strchr(fails, '+')));
+        const long number = ++pieces_;
+        bool lost = false;
+        if (fails) {
+            char* rest = nullptr;
+            const long first = std::strtol(fails, &rest, 10), last = *rest == '-' ? std::atol(rest + 1) : first;
+            lost = number >= first && (number <= last || *rest == '+');
+        }
         if (!lost) [buffer commit];
         return {buffer, lost};
     }
