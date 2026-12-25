@@ -1,6 +1,7 @@
 #include "arm_session.h"
 
 #include <cstdio>
+#include <map>
 #include <sstream>
 
 #include <GLFW/glfw3.h>
@@ -24,37 +25,38 @@ enum class MotorMessage {
     Problem,
 };
 
-struct MotorMessageStart {
-    const char* text;
-    MotorMessage meaning;
-};
-
-const MotorMessageStart kMotorMessageStarts[] = {
-    {"Supply ", MotorMessage::Voltage},
-    {"The arm will move there slowly first", MotorMessage::MoveToStartPrompt},
-    {"The recording starts with the arm", MotorMessage::WhyItMovesToStart},
-    {"Torque ", MotorMessage::WhyItMovesToStart},
-    {"Back ", MotorMessage::BackAtRest},
-    {"Going ", MotorMessage::GoingToRest},
-    {"Motors ", MotorMessage::MotorsSwitched},
-    {"Stopping ", MotorMessage::Stopping},
-    {"Fold ", MotorMessage::Progress},
-    {"Playing ", MotorMessage::Progress},
-    {"Recording: ", MotorMessage::Progress},
-    {"Press ", MotorMessage::Progress},
-    {"They ", MotorMessage::Progress},
+const std::map<std::string, MotorMessage> kMeaningByFirstWord = {
+    {"Torque", MotorMessage::WhyItMovesToStart},
+    {"Back", MotorMessage::BackAtRest},
+    {"Going", MotorMessage::GoingToRest},
+    {"Motors", MotorMessage::MotorsSwitched},
+    {"Stopping", MotorMessage::Stopping},
+    {"Fold", MotorMessage::Progress},
+    {"Playing", MotorMessage::Progress},
+    {"Recording:", MotorMessage::Progress},
+    {"Press", MotorMessage::Progress},
+    {"They", MotorMessage::Progress},
 };
 
 bool startsWith(const std::string& line, const std::string& prefix) {
     return line.rfind(prefix, 0) == 0;
 }
 
+std::string firstWordOf(const std::string& line) {
+    std::istringstream in(line);
+    std::string word;
+    in >> word;
+    return word;
+}
+
 MotorMessage meaningOf(const std::string& line) {
+    const std::string firstWord = firstWordOf(line);
+    if (firstWord == "Supply") return MotorMessage::Voltage;
     if (line.find("has to turn") != std::string::npos) return MotorMessage::WhyItMovesToStart;
-    for (const MotorMessageStart& start : kMotorMessageStarts) {
-        if (startsWith(line, start.text)) return start.meaning;
-    }
-    return MotorMessage::Problem;
+    if (startsWith(line, "The recording starts with the arm")) return MotorMessage::WhyItMovesToStart;
+    if (startsWith(line, "The arm will move there slowly first")) return MotorMessage::MoveToStartPrompt;
+    const auto known = kMeaningByFirstWord.find(firstWord);
+    return known == kMeaningByFirstWord.end() ? MotorMessage::Problem : known->second;
 }
 
 std::string withoutEnterPrompt(const std::string& line) {
@@ -264,10 +266,9 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
         return true;
     }
     if (kind == "POSE") {
-        Pose restPose{};
-        for (double& value : restPose) in >> value;
-        sliders.goal = restPose;
+        for (double& value : sliders.goal) in >> value;
         sliders.ready = true;
+        const Pose restPose = sliders.goal;
         screenArm.arm = {restPose, {}};
         screenArm.restPose = restPose;
         collision_.ignoreContactsAlreadyIn(forwardKinematics(arm_.robot, modelJointsFor(arm_, restPose)));
