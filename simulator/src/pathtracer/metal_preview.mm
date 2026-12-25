@@ -396,7 +396,7 @@ struct MetalPreview::Implementation {
 
     std::shared_ptr<PreviewMemory> memoryFor(const View& view) const;
     Outcome attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
-                    double scale, bool hurry, const std::atomic<bool>* stop);
+                    double scale, PreviewKind kind, const std::atomic<bool>* stop);
 };
 
 std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const View& view) const {
@@ -408,7 +408,7 @@ std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const Vie
 }
 
 Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>& world, const View& view,
-                                              const Settings& settings, double scale, bool hurry,
+                                              const Settings& settings, double scale, PreviewKind kind,
                                               const std::atomic<bool>* stop) {
     const double startedMs = nowMs();
     const std::shared_ptr<PreviewMemory> memory = memoryFor(view);
@@ -422,12 +422,13 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     if (!things.structure) return Outcome::ChipFailed;
     ++picturesTaken;
     const std::vector<Chip::Work> works = passes.all(size.msPerPixel());
-    const Outcome outcome = hurry ? runAllAtOnce(works) : runTwoAtATime(works, stop);
+    const bool isMoving = kind == PreviewKind::WhileMoving;
+    const Outcome outcome = isMoving ? runAllAtOnce(works) : runTwoAtATime(works, stop);
     [things.buildCommands waitUntilCompleted];
     if (things.buildCommands.status != MTLCommandBufferStatusCompleted) return Outcome::ChipFailed;
     if (outcome != Outcome::Taken) return outcome;
 
-    if (hurry) size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
+    if (isMoving) size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
     size.finished();
     memory->newestReusable = 1 - memory->newestReusable;
     last.fineWidth = 2 * passes.tracedWidth();
@@ -458,15 +459,15 @@ MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>(
 MetalPreview::~MetalPreview() = default;
 
 bool MetalPreview::take(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
-                        double budgetMs, bool hurry, const std::atomic<bool>* stop) {
+                        double budgetMs, PreviewKind kind, const std::atomic<bool>* stop) {
     Implementation& in = *implementation_;
     @autoreleasepool {
         in.failure.clear();
         const double viewPixels = static_cast<double>(view.width) * view.height;
-        const double scale = hurry ? in.size.scaleForMoving(viewPixels, budgetMs)
-                                   : in.size.scaleForStandingStill(viewPixels, budgetMs);
+        const double scale = kind == PreviewKind::WhileMoving ? in.size.scaleForMoving(viewPixels, budgetMs)
+                                                              : in.size.scaleForStandingStill(viewPixels, budgetMs);
         for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
-            const Outcome outcome = in.attempt(world, view, settings, scale, hurry, stop);
+            const Outcome outcome = in.attempt(world, view, settings, scale, kind, stop);
             if (outcome != Outcome::ChipFailed) return outcome == Outcome::Taken;
         }
         if (in.failure.empty()) in.failure = kGaveUpOnAllAttempts;

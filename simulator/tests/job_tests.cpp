@@ -25,15 +25,17 @@ View onTheWay(double turn, int width = 1280, int height = 800) {
     return viewOf({0.9 * std::sin(turn), -0.9 * std::cos(turn), 0.45}, {0, 0, 0.09}, 0.6, width, height);
 }
 
+bool isPreview(const Job::Print& print) { return print.quality == Job::Quality::Preview; }
+
 bool fits(const Job::Print& print, const View& view) {
     const size_t pixels = static_cast<size_t>(print.width) * print.height;
     const bool full = print.width == view.width && print.height == view.height;
     return pixels > 0 && print.width <= view.width && print.height <= view.height &&
-           print.bgra.size() == pixels * 4 && (full || print.preview);
+           print.bgra.size() == pixels * 4 && (full || isPreview(print));
 }
 
 const auto kAny = [](const Job::Print&) { return true; };
-const auto kRefined = [](const Job::Print& print) { return !print.preview; };
+const auto kRefined = [](const Job::Print& print) { return !isPreview(print); };
 
 void testMoving() {
     test("job: while things move there are previews all the time, and then what stands still is refined", [] {
@@ -58,9 +60,9 @@ void testMoving() {
             const bool got = job.takeNewestPicture(print);
             longest = std::max(longest, seconds() - before);
             if (got) {
-                previews += print.preview;
+                previews += isPreview(print);
                 back += print.requestNumber < seen;
-                stale += !print.preview && print.requestNumber != last;
+                stale += !isPreview(print) && print.requestNumber != last;
                 wrong += !fits(print, standard());
                 seen = print.requestNumber;
             }
@@ -70,10 +72,10 @@ void testMoving() {
         CHECK_MSG(previews >= 5, "only " + number(previews) + " previews in a second");
         CHECK(wait(job, print, [&](const Job::Print& one) {
             back += one.requestNumber < seen;
-            stale += !one.preview && one.requestNumber != last;
+            stale += !isPreview(one) && one.requestNumber != last;
             wrong += !fits(one, standard());
             seen = one.requestNumber;
-            return !one.preview;
+            return !isPreview(one);
         }));
         CHECK(print.requestNumber == last);
         CHECK_MSG(back == 0, number(back) + " prints were of an older moment than the one before");
@@ -156,10 +158,11 @@ void testStopped() {
         MetalPreview preview;
         const std::atomic<bool> stop{true};
         for (int i = 0; i < 20; ++i) {
-            CHECK(!preview.take(world, onTheWay(0.01 * i), settings, 45, false, &stop));
+            CHECK(!preview.take(world, onTheWay(0.01 * i), settings, 45, PreviewKind::StandingStill, &stop));
             CHECK_MSG(preview.failure().empty(), preview.failure());
         }
-        CHECK(preview.take(world, standard(), settings, 45, false, nullptr) && preview.failure().empty());
+        CHECK(preview.take(world, standard(), settings, 45, PreviewKind::StandingStill, nullptr) &&
+              preview.failure().empty());
     });
 }
 
@@ -182,8 +185,8 @@ void testLast() {
         job.requestPicture(setup, onTheWay(1, 320, 200));
         CHECK(wait(job, print, kRefined));
         const long request = job.requestPicture(setup, view);
-        CHECK(wait(job, print, [](const Job::Print& one) { return one.clean; }, 20));
-        CHECK(print.requestNumber == request && !print.preview);
+        CHECK(wait(job, print, [](const Job::Print& one) { return one.quality == Job::Quality::Clean; }, 20));
+        CHECK(print.requestNumber == request && !isPreview(print));
         CHECK(!wanted.empty());
         CHECK_NEAR(print.samplesPerPixel, alone.samplesPerPixel(), 1e-9, "samples: ");
         size_t others = print.bgra.size() != wanted.size() / 3 * 4;
@@ -296,7 +299,7 @@ void testTrouble() {
             int others = 0;
             const auto isRefined = [&](const Job::Print& one) {
                 others += one.requestNumber != last;
-                return !one.preview;
+                return !isPreview(one);
             };
             CHECK(wait(job, print, isRefined));
             CHECK_MSG(others == 0 && print.requestNumber == last,
@@ -338,7 +341,7 @@ void testTrouble() {
             for (; seconds() < when; pause(0.001)) {
                 failures += !job.failureReason().empty();
                 if (!job.takeNewestPicture(print)) continue;
-                others += !print.preview || print.requestNumber != request || print.width < best.width;
+                others += !isPreview(print) || print.requestNumber != request || print.width < best.width;
                 std::swap(best, print);
             }
         };
@@ -349,7 +352,7 @@ void testTrouble() {
             const int before = failures;
             const auto isRefined = [&](const Job::Print& one) {
                 failures += !job.failureReason().empty();
-                return one.requestNumber == request && !one.preview;
+                return one.requestNumber == request && !isPreview(one);
             };
             CHECK(wait(job, print, isRefined, 10));
             const double after = seconds() - from;
@@ -390,7 +393,7 @@ void testTrouble() {
             if (seconds() > asked + 1) unsetenv("SO101_FAIL_METAL");
             failures += !job.failureReason().empty();
             if (!job.takeNewestPicture(print)) continue;
-            back += print.preview || print.samplesPerPixel < samples;
+            back += isPreview(print) || print.samplesPerPixel < samples;
             more += seconds() > asked + 1.5;
             samples = print.samplesPerPixel;
         }
@@ -444,7 +447,7 @@ void testUnwanted() {
             const long first = job.requestPicture(setup, standard());
             seen += wait(job, print, kAny) && print.requestNumber == first;
             pause(asked + due[2] - 0.03 * dice.next() - seconds());
-            met += !(job.takeNewestPicture(print) && !print.preview);
+            met += !(job.takeNewestPicture(print) && !isPreview(print));
             if (i % 2) {
                 job.pauseWhileHidden();
                 for (int look = 0; look < 40; ++look) {
@@ -455,7 +458,7 @@ void testUnwanted() {
                 const long second = job.requestPicture(setup, standard());
                 CHECK(second > first);
                 CHECK(wait(job, print, [&](const Job::Print& one) {
-                    late += one.requestNumber != second && !one.preview;
+                    late += one.requestNumber != second && !isPreview(one);
                     return one.requestNumber == second;
                 }));
             }

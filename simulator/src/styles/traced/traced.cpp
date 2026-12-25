@@ -3,6 +3,7 @@
 #include <deque>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,14 +34,14 @@ public:
     const Progress* progress() const override { return &progress_; }
 
 private:
+    using Quality = pathtracer::Job::Quality;
     struct Moment {
         long number;
         SceneView scene;
         int width, height;
     };
     struct ShownPicture {
-        enum class Quality { None, Preview, Unfinished, Clean };
-        Quality quality = Quality::None;
+        std::optional<Quality> quality;
         Moment moment{};
         double samplesPerPixel = 0;
         double millisecondsUntilShown = 0;
@@ -181,11 +182,10 @@ void TracedStyle::request(const Frame& frame) {
 }
 
 bool TracedStyle::isWorseThanShown(const Moment& moment) const {
-    using Quality = ShownPicture::Quality;
     const bool showsRefined = shown_.quality == Quality::Unfinished || shown_.quality == Quality::Clean;
     const bool isOfShownMoment = moment.number == shown_.moment.number;
     return showsRefined && isOfShownMoment && uploadedPrint_.samplesPerPixel < shown_.samplesPerPixel &&
-           !uploadedPrint_.clean;
+           uploadedPrint_.quality != Quality::Clean;
 }
 
 void TracedStyle::takeNewestPicture() {
@@ -209,11 +209,7 @@ void TracedStyle::fetchPicture() {
 void TracedStyle::showUploadedPicture() {
     uploading_ = false;
     std::swap(shownTexture_, uploadTexture_);
-    if (uploadedPrint_.preview) {
-        shown_.quality = ShownPicture::Quality::Preview;
-    } else {
-        shown_.quality = uploadedPrint_.clean ? ShownPicture::Quality::Clean : ShownPicture::Quality::Unfinished;
-    }
+    shown_.quality = uploadedPrint_.quality;
     shown_.moment = uploadedMoment_;
     shown_.samplesPerPixel = uploadedPrint_.samplesPerPixel;
     shown_.millisecondsUntilShown = uploadedPrint_.secondsSinceRequest * 1000;
@@ -221,24 +217,22 @@ void TracedStyle::showUploadedPicture() {
 }
 
 void TracedStyle::showAgainAfterPause(const Frame& frame, bool changed) {
-    using Quality = ShownPicture::Quality;
     wasPaused_ = false;
-    if (changed || hasNewerRequestThanShown()) shown_.quality = Quality::None;
+    if (changed || hasNewerRequestThanShown()) shown_.quality.reset();
     if (changed || shown_.quality == Quality::Clean) return;
     request(frame);
-    if (shown_.quality == Quality::None) return;
+    if (!shown_.quality) return;
     shown_.moment = requestedMoments_.back();
     requestedMoments_.pop_front();
 }
 
 bool TracedStyle::showsPictureWideEnoughFor(const Frame& frame) const {
-    if (shown_.quality == ShownPicture::Quality::None) return false;
+    if (!shown_.quality) return false;
     const Moment& moment = shown_.moment;
     return static_cast<double>(frame.width) * moment.height <= static_cast<double>(frame.height) * moment.width;
 }
 
 Progress::State TracedStyle::stateOf(const Frame& frame) const {
-    using Quality = ShownPicture::Quality;
     if (!progress_.failureReason.empty()) return Progress::State::Failed;
     if (!showsPictureWideEnoughFor(frame)) return Progress::State::Waiting;
     if (hasNewerRequestThanShown()) return Progress::State::Moving;
@@ -271,7 +265,7 @@ bool TracedStyle::hasPictureFor(const Frame& frame) {
     requestIfChanged(frame);
     fetchPicture();
     progress_.failureReason = job_->failureReason();
-    if (!progress_.failureReason.empty()) shown_.quality = ShownPicture::Quality::None;
+    if (!progress_.failureReason.empty()) shown_.quality.reset();
     updateProgress(frame);
     return showsPictureWideEnoughFor(frame);
 }

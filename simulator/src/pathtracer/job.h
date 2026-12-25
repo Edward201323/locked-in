@@ -12,14 +12,14 @@ namespace pathtracer {
 
 class Job {
 public:
+    enum class Quality { Preview, Unfinished, Clean };
     struct Print {
         long requestNumber = 0;
         int width = 0, height = 0;
         std::vector<unsigned char> bgra;
         double samplesPerPixel = 0;
         double secondsSinceRequest = 0;
-        bool preview = false;
-        bool clean = false;
+        Quality quality = Quality::Unfinished;
     };
     using Setup = std::function<std::shared_ptr<const World>()>;
 

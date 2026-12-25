@@ -8,13 +8,15 @@
 
 namespace pathtracer {
 
+enum class PreviewKind { WhileMoving, StandingStill };
+
 class MetalPreview {
 public:
     MetalPreview();
     ~MetalPreview();
 
     bool take(const std::shared_ptr<const World>& world, const View& view, const Settings& settings, double budgetMs,
-              bool hurry, const std::atomic<bool>* stop);
+              PreviewKind kind, const std::atomic<bool>* stop);
     const std::string& failure() const;
     void releaseMemory();
 

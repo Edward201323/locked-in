@@ -132,7 +132,6 @@ private:
         Request request;
         bool needsMovingPreview;
     };
-    enum class PreviewKind { WhileMoving, StandingStill };
 
     std::optional<Task> waitForTask();
     void waitWithoutRequest(std::unique_lock<std::mutex>& lock);
@@ -145,7 +144,7 @@ private:
     bool waitUntilRetryAllowed();
     void refineUntilClean(const Request& request, const std::shared_ptr<const World>& world);
     bool refine(const Request& request, const std::shared_ptr<const World>& world, double& samplesShown);
-    bool publish(const Request& request, bool isPreview);
+    bool publish(const Request& request);
     void reportFailure(const Request& request, const std::string& reason);
     Clock::time_point nextTryWhileLocked() const;
 
@@ -193,7 +192,7 @@ long Job::requestPicture(Setup setup, const View& view) {
         requestNumber = guarded.lastRequestNumber;
         guarded.pausedSince.reset();
         guarded.pace.addRequest(now);
-        if (!guarded.newestPrint.preview) guarded.newestPrintNotTaken = false;
+        if (guarded.newestPrint.quality != Quality::Preview) guarded.newestPrintNotTaken = false;
         if (guarded.chipIsUnavailable) return requestNumber;
         const bool sizeChanged = view.width != guarded.requestedWidth || view.height != guarded.requestedHeight;
         guarded.requestedWidth = view.width;
@@ -336,7 +335,7 @@ bool Job::Worker::makePreview(const Request& request, const std::shared_ptr<cons
     const bool moving = kind == PreviewKind::WhileMoving;
     const double budgetMs = moving ? kMovingPreviewBudgetMs : kStandingStillPreviewBudgetMs;
     const std::atomic<bool>* const stop = moving ? nullptr : &shared_.stopStandstillPreview;
-    if (!preview_->take(world, request.view, settings_, budgetMs, moving, stop)) {
+    if (!preview_->take(world, request.view, settings_, budgetMs, kind, stop)) {
         if (!preview_->failure().empty()) reportFailure(request, preview_->failure());
         return false;
     }
@@ -347,9 +346,9 @@ bool Job::Worker::makePreview(const Request& request, const std::shared_ptr<cons
     std::memcpy(print_.bgra.data(), preview_->bgra(), print_.bgra.size());
     print_.samplesPerPixel =
         preview_->tracedSamples() / (static_cast<double>(request.view.width) * request.view.height);
-    print_.clean = false;
+    print_.quality = Quality::Preview;
     if (stop && *stop) return false;
-    return publish(request, true);
+    return publish(request);
 }
 
 bool Job::Worker::waitToSeeWhetherMovingPreviewIsNeeded() {
@@ -427,28 +426,27 @@ bool Job::Worker::refine(const Request& request, const std::shared_ptr<const Wor
         print_.width = width;
         print_.height = height;
         print_.samplesPerPixel = engine.samplesPerPixel();
-        print_.clean = !hasMoreToDo;
+        print_.quality = hasMoreToDo ? Quality::Unfinished : Quality::Clean;
         if (hasMoreToDo) {
             const unsigned char* const preview = fullSizePreview();
             if (stop) return true;
             blendInPreview(print_.bgra, preview, engine.samplesPerPixel());
         }
         samplesShown = print_.samplesPerPixel;
-        if (!publish(request, false)) return true;
+        if (!publish(request)) return true;
         if (!hasMoreToDo) return true;
         lastPrint = Clock::now();
     }
     return true;
 }
 
-bool Job::Worker::publish(const Request& request, bool isPreview) {
+bool Job::Worker::publish(const Request& request) {
     print_.requestNumber = request.requestNumber;
-    print_.preview = isPreview;
     print_.secondsSinceRequest = std::chrono::duration<double>(Clock::now() - request.requestedAt).count();
     const std::lock_guard<std::mutex> lock(shared_.mutex);
     GuardedByMutex& guarded = shared_.guarded;
-    const bool isCancelled =
-        isPreview ? guarded.cancelled == Cancelled::AllPictures : guarded.cancelled != Cancelled::Nothing;
+    const bool isCancelled = print_.quality == Quality::Preview ? guarded.cancelled == Cancelled::AllPictures
+                                                                : guarded.cancelled != Cancelled::Nothing;
     if (isCancelled) return false;
     guarded.failureReason.clear();
     guarded.failuresInARow = 0;
