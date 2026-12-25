@@ -70,6 +70,8 @@ inline float bilinearWeight(int2 corner, float2 fraction) {
 
 inline float4 withSquaredNoises(float4 guide) { return float4(guide.x, guide.y * guide.y, guide.z, guide.w * guide.w); }
 inline float4 withNoises(float4 guide) { return float4(guide.x, sqrt(guide.y), guide.z, sqrt(guide.w)); }
+inline float2 brightnessOfMatteAndRest(float4 guide) { return guide.xz; }
+inline float2 squaredNoiseOfMatteAndRest(float4 guide) { return guide.yw; }
 inline float4 guideWeight(float weight) { return float2(weight, weight * weight).xyxy; }
 
 struct ReusableLight {
@@ -116,10 +118,12 @@ inline float2 historyFramesStillValid(float4 guide, float4 guideBefore, float2 h
     const float kChangeWithinNoise = 2.0f;
     const float kChangeBeyondNoise = 9.0f;
     const float kMaxDirectionChangeOfHistory = 0.1f;
-    const float2 brightness = guide.xz;
-    const float2 brightnessBefore = guideBefore.xz;
+    const float2 brightness = brightnessOfMatteAndRest(guide);
+    const float2 brightnessBefore = brightnessOfMatteAndRest(guideBefore);
+    const float2 squaredNoise = squaredNoiseOfMatteAndRest(guide);
+    const float2 squaredNoiseBefore = squaredNoiseOfMatteAndRest(guideBefore);
     const float2 tolerance = 0.03f * max(brightness, brightnessBefore);
-    const float2 variance = max(guide.yw, guideBefore.yw * (historyFramesBefore + 1.0f)) + guideBefore.yw +
+    const float2 variance = max(squaredNoise, squaredNoiseBefore * (historyFramesBefore + 1.0f)) + squaredNoiseBefore +
                             tolerance * tolerance + 1e-8f;
     const float2 changeOverNoise = (brightness - brightnessBefore) * (brightness - brightnessBefore) / variance;
     float2 historyFrames =
@@ -301,8 +305,8 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
     }
     if (place.exists) {
         const int2 sizeBefore = int2(preview.sizeBefore);
-        const float2 pixelBefore =
-            place.inPicture * float2(sizeBefore) - 0.5f * (float2(preview.tracedFinePixelBefore) + 0.5f);
+        const float2 tracedPointInPixel = 0.5f * (float2(preview.tracedFinePixelBefore) + 0.5f);
+        const float2 pixelBefore = place.inPicture * float2(sizeBefore) - tracedPointInPixel;
         const float2 lowCorner = floor(pixelBefore);
         const float2 fraction = pixelBefore - lowCorner;
         float4 matteSum = float4(0.0f);
@@ -379,6 +383,7 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
     }
     const SurfacePlane plane = planeOf(preview, view, own, directionThroughPixel(preview, view, at));
     const float4 ownGuide = withSquaredNoises(guide.read(at));
+    const float2 brightness = brightnessOfMatteAndRest(ownGuide);
     const bool isLastStep = spacing == 1;
     float3 matte = matteIn.read(at).xyz;
     float3 rest = restIn.read(at).xyz;
@@ -399,8 +404,10 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
         if (surfaceWeight < 1e-3f) continue;
         const float4 otherGuide = withSquaredNoises(guide.read(pixel));
         const float2 allowed =
-            3.0f * sqrt(ownGuide.yw + otherGuide.yw) + 0.01f * ownGuide.xz + 1e-6f;
-        const float2 weight = surfaceWeight * exp(-abs(otherGuide.xz - ownGuide.xz) / allowed);
+            3.0f * sqrt(squaredNoiseOfMatteAndRest(ownGuide) + squaredNoiseOfMatteAndRest(otherGuide)) +
+            0.01f * brightness + 1e-6f;
+        const float2 change = abs(brightnessOfMatteAndRest(otherGuide) - brightness);
+        const float2 weight = surfaceWeight * exp(-change / allowed);
         matte += matteIn.read(pixel).xyz * weight.x;
         rest += restIn.read(pixel).xyz * weight.y;
         weightSum += weight;
@@ -408,8 +415,8 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
     matte /= weightSum.x;
     rest /= weightSum.y;
     if (neighbours.count >= 4) {
-        const float2 brightness = float2(luminance(matte), luminance(rest));
-        const float2 factor = limitedBySecondExtremes(brightness, neighbours) / max(brightness, 1e-6f);
+        const float2 smoothed = float2(luminance(matte), luminance(rest));
+        const float2 factor = limitedBySecondExtremes(smoothed, neighbours) / max(smoothed, 1e-6f);
         matte *= factor.x;
         rest *= factor.y;
     }

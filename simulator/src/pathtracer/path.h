@@ -127,7 +127,8 @@ inline bool continueThroughPlastic(METAL_THREAD const Tracer& tracer, METAL_CONS
     const PlasticExit exit = scatterInsidePlastic(tracer, look, entry, path.random);
     if (!exit.exists) return false;
     useRandomPairsFrom(path, bounce, kFirstPairAtPlasticExit);
-    const float3 lightLeft = exit.lightLeft * (surface.matte / look.color * reflection.coatTransmissionToEye /
+    const float3 patternOverPlainColor = surface.matte / look.color;
+    const float3 lightLeft = exit.lightLeft * (patternOverPlainColor * reflection.coatTransmissionToEye /
                                                (1.0f - reflection.mirrorProbability));
     path.throughput *= lightLeft;
     path.throughputViaFirstMatte = bounce == 0 ? path.throughput : path.throughputViaFirstMatte * lightLeft;

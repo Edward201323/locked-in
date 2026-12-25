@@ -6,10 +6,16 @@ namespace pathtracer {
 
 SHARED_CONSTANT uint kNearCellsPerFarCell = 4u;
 
+inline float srgbEncoded(float linear) {
+    return linear > 0.0031308f ? 1.055f * pow(linear, 1.0f / 2.4f) - 0.055f : 12.92f * linear;
+}
+
 inline float onFilm(float light) {
-    const float bent = pow(max(light * 1.12f, 0.0f), 1.45f);
-    const float print = bent / (bent + 0.60f);
-    return print > 0.0031308f ? 1.055f * pow(print, 1.0f / 2.4f) - 0.055f : 12.92f * print;
+    const float kExposure = 1.12f;
+    const float kContrast = 1.45f;
+    const float kLightAtHalfBrightness = 0.60f;
+    const float exposed = pow(max(light * kExposure, 0.0f), kContrast);
+    return srgbEncoded(exposed / (exposed + kLightAtHalfBrightness));
 }
 
 inline float3 onFilmPerChannel(float3 light) {
@@ -48,7 +54,7 @@ inline float3 developPixel(float3 light, float3 bloom, uint x, uint y, int width
     light /= square(1.0f + kCornerDarkening * (fromMiddleX * fromMiddleX + fromMiddleY * fromMiddleY));
     const float3 random = filmGrainAt(x, uint(height) - 1u - y);
     const float3 grain = vec3(random.x) * 0.8f + random.yzx * 0.45f;
-    return vec3(onFilm(light.x), onFilm(light.y), onFilm(light.z)) * 255.0f + grain * 0.9f;
+    return onFilmPerChannel(light) * 255.0f + grain * 0.9f;
 }
 
 }

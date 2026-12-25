@@ -110,13 +110,15 @@ inline void applyTable(METAL_CONSTANT const Room& room, METAL_THREAD Surface& su
     }
 }
 
+inline float3 diagonalAcrossFlatTop(float3 up) { return normalize(vec3(up.y + up.z, up.z + up.x, up.x + up.y)); }
+
 inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
                             METAL_THREAD Surface& surface) {
     const float kLayerHeightMetres = 0.0002f;
     const float kNozzleStrokeWidthMetres = 0.00042f;
     const float3 up = placement.look.printedAlong;
     const bool onFlatTop = abs(dot(found.localFacet, up)) > 0.95f;
-    const float3 acrossLines = onFlatTop ? normalize(vec3(up.y + up.z, up.z + up.x, up.x + up.y)) : up;
+    const float3 acrossLines = onFlatTop ? diagonalAcrossFlatTop(up) : up;
     const float lines =
         dot(found.localPosition, acrossLines) / (onFlatTop ? kNozzleStrokeWidthMetres : kLayerHeightMetres);
     const float unevenness =
