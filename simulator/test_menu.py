@@ -403,6 +403,23 @@ def gliding(c, root, port):
     c.ran_clean(run)
     looks_from(c, run["end"], "home", "sent away and back at once, it stays")
 
+    # After a flick on a trackpad the wheel goes on turning for a second. It is not turned by somebody who wants to take over from a glide
+    # that began only then; one that starts to turn during the glide is.
+    run = simulate(folder, port, ["key 1", THERE, "wheel 300 200 -0.3 0.9", "key 2", "state old", THERE, "state old_there", "wait 1", "key 1", "wheel 300 200 -0.3 0.3", "state new", "wait 0.6", "state new_later", "quit"], STUDIO)
+    c.ran_clean(run)
+    old, new, later = run["old"], run["new"], run["new_later"]
+    c("the rest of an earlier flick does not stop a glide", old["gliding"] == "1" and -85 < circling(old)[0] < -5, (old["gliding"], f"at {circling(old)[0]:.0f} degrees"))
+    looks_from(c, run["old_there"], "side", "... it arrives")
+    c("a flick that begins on the way does", new["gliding"] == "0" and new["eye"] == later["eye"], (new["gliding"], new["eye"], later["eye"]))
+    c("... half the way along", -80 < circling(later)[0] < -10, f"at {circling(later)[0]:.0f} degrees")
+
+    # In the crook of the arm, straight away from the middle would be through it.
+    run = simulate(folder, port, ["wait 0.5", "key 1", "state leaving", THERE, "state gone", "quit"], STUDIO + ["--pose", 0, 0, 0, 0, 0, 0.3, "--camera", 0.18, 0.01, 0.18, 1, 0, 0.18, 38])
+    c.ran_clean(run)
+    around, above, _ = circling(run["leaving"])  # 5 and 29 degrees where it begins, and 0 and 12 where it is going
+    c("from the crook of the arm the camera does not leave straight through it", run["leaving"]["gliding"] == "1" and not (-1 < around < 6 and 11 < above < 30), f"at {around:.0f} degrees, {above:.0f} up")
+    looks_from(c, run["gone"], "front", "... and arrives all the same")
+
 
 def playback_on_screen(c, root, port):
     """A recording's page; playing on screen; pause, speed, seek, loop, stop; how it ends."""
