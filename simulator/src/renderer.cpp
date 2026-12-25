@@ -43,6 +43,7 @@ void Renderer::render(int width, int height, double seconds, const SceneView& sc
     const Frame frame{width, height, seconds, frames_++, scene, items, meshes_, tracing_};
     Style* style = startedStyles_.at(name_).get();
     resetState();
+    style->updatePicture(frame);
     if (!style->hasPictureFor(frame)) {
         style = startedStyles_.at(style->styleShownWhileWaiting()).get();
         resetState();

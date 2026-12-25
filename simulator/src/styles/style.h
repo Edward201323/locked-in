@@ -36,7 +36,8 @@ public:
     virtual ~Style() = default;
     virtual bool init(std::string& error) = 0;
     virtual void render(const Frame& frame) = 0;
-    virtual bool hasPictureFor(const Frame&) { return true; }
+    virtual void updatePicture(const Frame&) {}
+    virtual bool hasPictureFor(const Frame&) const { return true; }
     virtual const char* styleShownWhileWaiting() const { return nullptr; }
     virtual void prepareInBackground(const Frame&) {}
     virtual void pauseWhileHidden() {}
