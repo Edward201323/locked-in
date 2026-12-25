@@ -11,6 +11,7 @@
 #include <functional>
 #include <sstream>
 #include <map>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -19,6 +20,7 @@
 #include <OpenGL/gl3.h>
 #include <mach-o/dyld.h>
 
+#include "camera.h"
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
@@ -131,6 +133,7 @@ const char* const kUsage =
     "                             slide LABEL F    drag that slider to F, from 0 to 1\n"
     "                             seek F           drag the playback bar to F, from 0 to 1\n"
     "                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, p or P (Shift-P)\n"
+    "                             hold KEY SECONDS  keep w, a, s or d down that long, while the other steps go on\n"
     "                             focus N          give text box N the keyboard (1 new name, 2 rename)\n"
     "                             type TEXT        type TEXT; the special characters are those of --type\n"
     "                             click X Y        press the mouse at that point of the window\n"
@@ -839,20 +842,26 @@ int main(int argc, char** argv) {
         pitch = std::asin(toward.z);
         scene.verticalFov = c[6] * kDegrees;
     }
-    const Vec3 homeEye = scene.eye;
-    const double homeHeading = heading, homePitch = pitch;
+    const CameraPose home{scene.eye, heading, pitch};
     auto lookFrom = [&](double azimuth, double elevation) {
         const double a = azimuth * kDegrees, e = elevation * kDegrees;
-        scene.eye = lookedAt + Vec3{std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
-        heading = std::atan2(lookedAt.y - scene.eye.y, lookedAt.x - scene.eye.x);
-        pitch = -e;
+        const Vec3 eye = lookedAt + Vec3{std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
+        return CameraPose{eye, std::atan2(lookedAt.y - eye.y, lookedAt.x - eye.x), -e};
     };
+    auto placeCamera = [&](const CameraPose& pose) { scene.eye = pose.eye, heading = pose.heading, pitch = pose.pitch; };
+    // The camera is on its way to a view, until it is there or somebody takes over. The arm reaches 0.46 m from lookedAt at most.
+    std::optional<CameraGlide> glide;
+    double glideStartedAt = 0;
+    const CameraRoom cameraRoom{lookedAt, 0.6, floorZ + 0.02};
+    const bool cameraGlides = options.screenshot.empty() && options.traced.empty() && options.bench == 0;  // else nobody watches it
     enum View { kHome, kFront, kSide, kTop };
     auto setView = [&](int view) {
-        if (view == kHome) scene.eye = homeEye, heading = homeHeading, pitch = homePitch;
-        if (view == kFront) lookFrom(0, 12);
-        if (view == kSide) lookFrom(-90, 12);
-        if (view == kTop) lookFrom(-90, 89);
+        const CameraPose from{scene.eye, heading, pitch};
+        const CameraPose to = view == kHome ? home : view == kFront ? lookFrom(0, 12) : view == kSide ? lookFrom(-90, 12) : lookFrom(-90, 89);
+        if (!cameraGlides) return placeCamera(to);
+        if (from == to || (glide && glide->end() == to)) return;
+        glide.emplace(from, to, cameraRoom);
+        glideStartedAt = glfwGetTime();
     };
 
     struct CameraAxes {
@@ -1252,6 +1261,8 @@ int main(int argc, char** argv) {
     bool scriptClick = false;
     double scriptClickAt[2] = {};
     bool scriptWheel = false;
+    int scriptHolds = 0;
+    double scriptHoldsUntil = 0;
 
     const char* const kPageNames[] = {"Main", "Recording", "NewRecording", "ConfirmEdit", "ConfirmArmPlayback", "ConfirmDelete"};
     const char* const kSourceNames[] = {"None", "Live", "Recording", "Record", "Compose", "Pose", "Edit", "ArmPlayback"};
@@ -1312,7 +1323,7 @@ int main(int argc, char** argv) {
         out << "menu_open=" << menuOpen << "\nshown=" << sectionNames[shown] << "\nview_width=" << viewAcross() << "\n";
         out << "table_grid=" << scene.tableGrid << "\n";
         out << "eye=" << scene.eye.x << " " << scene.eye.y << " " << scene.eye.z << "\n";
-        out << "heading_deg=" << heading / kDegrees << "\npitch_deg=" << pitch / kDegrees << "\n";
+        out << "heading_deg=" << heading / kDegrees << "\npitch_deg=" << pitch / kDegrees << "\ngliding=" << glide.has_value() << "\n";
         out << "samples_received=" << receiver.received << "\nsamples_lost=" << receiver.lost << "\nsamples_malformed=" << receiver.malformed << "\n";
         out << "samples_per_second=" << shownRate << "\nfps=" << shownFps << "\nlatency_ms=" << shownLatency << "\n";
         six("last_sample", sample.values);
@@ -1447,6 +1458,11 @@ int main(int argc, char** argv) {
                 } else if (understood) {
                     shortcuts.push_back({keys.at(rest), rest == "P"});
                 }
+            } else if (verb == "hold") {
+                std::string name;
+                const std::map<std::string, int> keys = {{"w", GLFW_KEY_W}, {"a", GLFW_KEY_A}, {"s", GLFW_KEY_S}, {"d", GLFW_KEY_D}};
+                understood = numbers >> name >> a && keys.count(name);
+                if (understood) scriptHolds = keys.at(name), scriptHoldsUntil = frameStart + a;
             } else if (verb == "focus") {
                 understood = static_cast<bool>(numbers >> a);
                 ui.focus(static_cast<int>(a));
@@ -1561,6 +1577,11 @@ int main(int argc, char** argv) {
         }
         if (scriptWheel) x = scriptClickAt[0], y = scriptClickAt[1], scriptWheel = false;
 
+        if (glide) {
+            placeCamera(glide->at(frameStart - glideStartedAt));
+            if (frameStart - glideStartedAt >= CameraGlide::kSeconds || (g_scrolled != 0 && !onMenu(x, y))) glide.reset();
+        }
+
         const double viewPoints = viewAcross();
         const bool ikOn = menuShown && tipLink >= 0 && haveRanges && !finishing && !askedToFinish &&
                           (source == Source::Pose || source == Source::Compose || source == Source::Edit);
@@ -1581,6 +1602,7 @@ int main(int argc, char** argv) {
             }
         }
         const bool turning = held && !menuHolds && !ikGrabbed;
+        if (turning || ikGrabbed) glide.reset();
         if (turning != dragging) {
             glfwSetInputMode(window, GLFW_CURSOR, turning ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
             if (!pretendDrag) glfwGetCursorPos(window, &x, &y);  // it may have been put elsewhere
@@ -1592,14 +1614,17 @@ int main(int argc, char** argv) {
         dragging = turning, mouseX = x, mouseY = y;
 
         auto down = [&](int letter, int arrow) {
-            return glfwGetKey(window, letter) == GLFW_PRESS || glfwGetKey(window, arrow) == GLFW_PRESS;
+            return glfwGetKey(window, letter) == GLFW_PRESS || glfwGetKey(window, arrow) == GLFW_PRESS ||
+                   (letter == scriptHolds && frameStart < scriptHoldsUntil);
         };
         const Vec3 facing{std::cos(pitch) * std::cos(heading), std::cos(pitch) * std::sin(heading), std::sin(pitch)};
         const Vec3 sideways{std::sin(heading), -std::cos(heading), 0};
         const double step = g_editing ? 0 : kMoveSpeed * std::min(frameStart - movedAt, 0.1);
         movedAt = frameStart;
-        scene.eye = scene.eye + facing * (step * (down(GLFW_KEY_W, GLFW_KEY_UP) - down(GLFW_KEY_S, GLFW_KEY_DOWN))) +
-                    sideways * (step * (down(GLFW_KEY_D, GLFW_KEY_RIGHT) - down(GLFW_KEY_A, GLFW_KEY_LEFT)));
+        const bool ahead = down(GLFW_KEY_W, GLFW_KEY_UP), back = down(GLFW_KEY_S, GLFW_KEY_DOWN);
+        const bool right = down(GLFW_KEY_D, GLFW_KEY_RIGHT), left = down(GLFW_KEY_A, GLFW_KEY_LEFT);
+        if (!g_editing && (ahead || back || right || left)) glide.reset();
+        scene.eye = scene.eye + facing * (step * (ahead - back)) + sideways * (step * (right - left));
         scene.eye.z = std::max(scene.eye.z, kLowestEye);
         scene.target = scene.eye + facing;
         int width = 0, height = 0;

@@ -83,6 +83,7 @@ target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
 add_executable(simulator
   src/main.cpp
+  src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp
   src/kinematics.cpp
@@ -127,6 +128,7 @@ add_custom_target(app COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_app.sh" DE
 #   cmake --build simulator/build --target simulator_tests && simulator/build/simulator_tests
 add_executable(simulator_tests
   tests/unit_tests.cpp
+  src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp
   src/kinematics.cpp
