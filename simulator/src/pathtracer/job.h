@@ -24,7 +24,8 @@ public:
     struct Print {
         long moment = 0;                       // the number ask() gave for what this is a picture of
         int width = 0, height = 0;             // may be smaller than the view that was asked for, and differ from print to print
-        std::vector<unsigned char> forScreen;  // blue, green, red and one byte more, the top row first
+        // Blue, green, red and one byte more, the top row first. Before a refined print is clean some of the preview is still in it.
+        std::vector<unsigned char> forScreen;
         std::vector<unsigned char> pixels;     // as from develop(): red, green, blue. Empty in a preview
         double samples = 0;                    // for each pixel of the full size, on average
         double doneAt = 0;                     // seconds since that ask()

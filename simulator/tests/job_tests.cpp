@@ -124,6 +124,23 @@ void testLast() {
     });
 }
 
+void testOnTheWay() {
+    test("job: a picture that is looked at on the way comes out the same", [] {
+        const auto world = smallStudio();
+        const View view = standard(960, 600);
+        Settings settings = fewThreads();
+        settings.noise = 0.7f;
+        MetalExposure whole(world, view, settings), parts(world, view, settings);
+        int steps = 0, looks = 0;
+        while (whole.expose(16)) ++steps;
+        parts.comeBackAfter(1);
+        while (parts.expose(16)) ++looks, CHECK(!parts.print().empty());
+        CHECK_MSG(looks > steps + 5, "it came back " + number(looks) + " times, and " + number(steps) + " without being asked to");
+        CHECK_NEAR(parts.samplesPerPixel(), whole.samplesPerPixel(), 1e-9, "samples: ");
+        CHECK(parts.print() == whole.print());
+    });
+}
+
 void testTrouble() {
     test("job: a chip that gives up is reported, left alone for two seconds and then tried again", [] {
         const auto world = smallStudio();
@@ -211,6 +228,7 @@ void testJob() {
     }
     testMoving();
     testLast();
+    testOnTheWay();
     testUnwanted();
     testTrouble();
 }

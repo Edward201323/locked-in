@@ -30,6 +30,10 @@ public:
     // The same into memory that is there already, and once more in the order the screen has its colours: blue, green, red and one byte more.
     // False if there is no picture, see failure().
     bool print(std::vector<unsigned char>& pixels, std::vector<unsigned char>& forScreen);
+    // From then on expose() comes back after about so many milliseconds, also in the middle of its samples, and goes on with them the next
+    // time: some views need a quarter of a minute for them, and meanwhile there is something to show. The picture stays the same in the
+    // end. It takes the first samples, the same for every pixel, in one go all the same.
+    void comeBackAfter(double ms);
     double samplesPerPixel() const override;
     std::string failure() const override;
     float noise() const override;

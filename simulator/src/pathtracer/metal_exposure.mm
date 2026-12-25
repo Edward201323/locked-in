@@ -140,6 +140,7 @@ struct MetalExposure::Insides {
     int rounds = 0;                           // of asking for more
     bool done = false;
     float worst = 255;
+    double patience = 0;                      // milliseconds for one expose(), 0: as long as it takes
     Times times;
     int failures = 0;
     std::string failure;  // why this cannot go on
@@ -413,8 +414,10 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
             in.fail();
             return !in.done;
         }
+        const auto started = std::chrono::steady_clock::now();
         while (in.listDone < in.listed || in.rowsListed < in.view.height) {
             if (stop && *stop) return true;
+            if (in.patience > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() > in.patience) return true;
             if (in.listDone == in.listed && !in.list()) {
                 in.fail();
                 return !in.done;
@@ -446,6 +449,8 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
     }
     return !in.done;
 }
+
+void MetalExposure::comeBackAfter(double ms) { insides_->patience = ms; }
 
 bool MetalExposure::done() const { return insides_->done; }
 

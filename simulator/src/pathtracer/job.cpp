@@ -1,6 +1,7 @@
 #include "job.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include <pthread/qos.h>
@@ -21,6 +22,39 @@ const std::chrono::microseconds kPace(16500);
 const double kStopped = 45;
 const std::chrono::milliseconds kStillFor(30);
 const std::chrono::seconds kTryAgainAfter(2);
+const double kNewsAfter = 1000;  // milliseconds without a better picture, at most, about
+// With so many samples in each pixel a refined picture is about as far from the finished one as the preview is.
+const double kAsGood = 8;
+
+// A picture made as large as another, four bytes for each pixel.
+std::vector<unsigned char> enlarged(const unsigned char* from, int width, int height, int toWidth, int toHeight) {
+    struct Place {
+        int first, second, part;  // of the second, in 256ths
+    };
+    const auto placesOf = [](int size, int toSize) {
+        std::vector<Place> places(toSize);
+        for (int i = 0; i < toSize; ++i) {
+            const double at = std::max((i + 0.5) * size / toSize - 0.5, 0.0);
+            const int first = std::min(static_cast<int>(at), size - 1);
+            places[i] = {first, std::min(first + 1, size - 1), static_cast<int>((at - first) * 256)};
+        }
+        return places;
+    };
+    const std::vector<Place> across = placesOf(width, toWidth), down = placesOf(height, toHeight);
+    std::vector<unsigned char> to(static_cast<size_t>(toWidth) * toHeight * 4);
+    unsigned char* out = to.data();
+    for (const Place& y : down) {
+        const unsigned char *upper = from + static_cast<size_t>(y.first) * width * 4, *lower = from + static_cast<size_t>(y.second) * width * 4;
+        for (const Place& x : across) {
+            for (int c = 0; c < 4; ++c) {
+                const int above = upper[x.first * 4 + c] * (256 - x.part) + upper[x.second * 4 + c] * x.part;
+                const int below = lower[x.first * 4 + c] * (256 - x.part) + lower[x.second * 4 + c] * x.part;
+                *out++ = static_cast<unsigned char>((above * (256 - y.part) + below * y.part + 32768) >> 16);
+            }
+        }
+    }
+    return to;
+}
 
 }
 
@@ -180,6 +214,20 @@ bool Job::takePreview(const Wish& wish, const std::shared_ptr<const World>& worl
 
 void Job::refine(const Wish& wish, const std::shared_ptr<const World>& world) {
     MetalExposure engine(world, wish.view, settings_);
+    engine.comeBackAfter(kNewsAfter);
+    std::vector<unsigned char> larger;
+    // The preview has no grain. The first refined pictures have, though their edges and all that is fine are better, and where light has
+    // to find its way deep into the arm they would look like a step back. So the preview stays in them, less and less.
+    const auto mixInPreview = [&] {
+        const unsigned char* preview = preview_->forScreen();
+        if (preview_->width() != wish.view.width || preview_->height() != wish.view.height) {
+            if (larger.empty()) larger = enlarged(preview, preview_->width(), preview_->height(), wish.view.width, wish.view.height);
+            preview = larger.data();
+        }
+        const double samples = engine.samplesPerPixel() / kAsGood;
+        const int part = static_cast<int>(std::lround(256 * samples * samples / (samples * samples + 1)));
+        for (size_t i = 0; i < print_.forScreen.size(); ++i) print_.forScreen[i] = static_cast<unsigned char>((print_.forScreen[i] * part + preview[i] * (256 - part) + 128) >> 8);
+    };
     const Clock::time_point began = Clock::now();
     Clock::time_point shownAt = began;
     while (!moved_) {
@@ -187,10 +235,11 @@ void Job::refine(const Wish& wish, const std::shared_ptr<const World>& world) {
         if (moved_) return;
         // Developing takes time as well, so prints come ever less often.
         const Clock::time_point now = Clock::now();
-        if (more && now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began)) continue;
+        if (more && (engine.samplesPerPixel() <= 0 || now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began))) continue;
         if (!engine.failure().empty() || !engine.print(print_.pixels, print_.forScreen)) return giveUp(engine.failure());
         print_.width = wish.view.width, print_.height = wish.view.height;
         print_.samples = engine.samplesPerPixel(), print_.clean = !more;
+        if (more) mixInPreview();
         if (!handOut(wish, false) || !more) return;
         shownAt = Clock::now();
     }
