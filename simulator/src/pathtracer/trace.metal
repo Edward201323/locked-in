@@ -112,26 +112,36 @@ kernel void expose(uint2 inTile [[thread_position_in_threadgroup]], uint2 group 
     lost[index % 4096] += more.bad;  // two threads may meet here and one count be lost, but not all of them
 }
 
-// Pieces of work on a list: so many samples of one pixel, see askForMore(). Several threads can be at the same pixel at once.
+// Blocks of work on a list: so many samples of one pixel, see askForMore(). Several threads can be at the same pixel at once, so each
+// block's sums are first kept apart, and then added one after the other. In whatever order they were done, the picture is the same.
 FIXED uint kBlock = 8, kPixelBits = 24;
 
-inline void addTo(device float4& sum, float4 more) {
-    device atomic_float* to = reinterpret_cast<device atomic_float*>(&sum);
-    for (int i = 0; i < 4; ++i) atomic_fetch_add_explicit(to + i, more[i], memory_order_relaxed);
-}
+inline uint pixelOf(uint listed) { return listed & ((1u << kPixelBits) - 1u); }
 
 kernel void exposeListed(uint index [[thread_position_in_grid]], constant Shot& shot [[buffer(0)]], constant Room& room [[buffer(1)]],
                          constant View& view [[buffer(2)]], device const float2* gloss [[buffer(3)]],
                          raytracing::instance_acceleration_structure things [[buffer(4)]], device const Placement* placements [[buffer(5)]],
-                         device const Mesh* meshes [[buffer(6)]], device const uint* list [[buffer(7)]], device Pixel* pixels [[buffer(8)]],
-                         device float* counts [[buffer(9)]], device uint* lost [[buffer(10)]]) {
-    const uint pixel = list[index] & ((1u << kPixelBits) - 1u), block = list[index] >> kPixelBits;
+                         device const Mesh* meshes [[buffer(6)]], device const uint* list [[buffer(7)]], device uint* lost [[buffer(10)]],
+                         device Pixel* sums [[buffer(11)]]) {
+    const uint pixel = pixelOf(list[index]), block = list[index] >> kPixelBits;
     const Exposed more = samplesOf(uint2(pixel % shot.width, pixel / shot.width), block * kBlock, kBlock, shot, room, view, gloss,
                                    Tracer{things, placements, meshes});
-    device Pixel& to = pixels[pixel];
-    addTo(to.light, more.sum.light), addTo(to.matte, more.sum.matte), addTo(to.ground, more.sum.ground), addTo(to.shape, more.sum.shape);
-    atomic_fetch_add_explicit(reinterpret_cast<device atomic_float*>(counts + pixel), float(kBlock), memory_order_relaxed);
+    sums[index] = more.sum;
     lost[pixel % 4096] += more.bad;
+}
+
+// The blocks of a pixel are next to each other on the list; the thread that comes to the first one adds them all.
+kernel void addListed(uint index [[thread_position_in_grid]], uint count [[threads_per_grid]], device const uint* list [[buffer(7)]],
+                      device Pixel* pixels [[buffer(8)]], device float* counts [[buffer(9)]], device const Pixel* sums [[buffer(11)]]) {
+    const uint pixel = pixelOf(list[index]);
+    if (index > 0 && pixelOf(list[index - 1]) == pixel) return;
+    Pixel sum = pixels[pixel];
+    uint next = index;
+    for (; next < count && pixelOf(list[next]) == pixel; ++next) {
+        sum.light += sums[next].light, sum.matte += sums[next].matte, sum.ground += sums[next].ground, sum.shape += sums[next].shape;
+    }
+    pixels[pixel] = sum;
+    counts[pixel] += float((next - index) * kBlock);
 }
 
 // How much noise is left in each tile of the finished picture, from how far the samples of its pixels were apart.
@@ -170,10 +180,15 @@ struct Filter {
     uint width, height;
     int step;          // how far apart the neighbours looked at are
     float strictness;  // how many times the noise two pixels may differ
+    int scattered;     // 1: each somewhere about its place, another for every pixel, or their grid would show in the picture
 };
 
 // The ground's colour, but never quite black, so that one can divide by it.
 inline float3 groundOf(device const Pixel& pixel, float samples) { return max(pixel.ground.xyz / samples, 0.004f); }
+
+// To the nearest number that the filter's textures can hold. Left to itself the chip cuts off, and a part in a thousand of the light
+// is gone after a few rounds.
+inline float4 rounded(float4 v) { return float4(half4(v)); }
 
 kernel void sortLight(uint2 at [[thread_position_in_grid]], constant Shot& shot [[buffer(0)]], device const Pixel* pixels [[buffer(8)]],
                       device const float* counts [[buffer(9)]], texture2d<float, access::write> matteOut [[texture(0)]],
@@ -183,8 +198,8 @@ kernel void sortLight(uint2 at [[thread_position_in_grid]], constant Shot& shot 
     const float3 ground = groundOf(pixel, count), matte = pixel.matte.xyz / count, rest = max(pixel.light.xyz / count - matte, 0.0f);
     const float ofMatte = max(pixel.matte.w / count - square(luminance(matte)), 0.0f) / others;
     const float ofRest = max(pixel.ground.w / count - square(luminance(rest)), 0.0f) / others;
-    matteOut.write(float4(matte / ground, ofMatte / square(luminance(ground))), at);
-    restOut.write(float4(rest, ofRest), at);
+    matteOut.write(rounded(float4(matte / ground, ofMatte / square(luminance(ground)))), at);
+    restOut.write(rounded(float4(rest, ofRest)), at);
     const float3 normal = pixel.shape.xyz;
     const float size = length(normal);
     shapeOut.write(float4(size > 0.0f ? normal / size : float3(0.0f), pixel.shape.w / count), at);
@@ -221,7 +236,11 @@ kernel void smooth(uint2 at [[thread_position_in_grid]], constant Filter& filter
     const float nearness[3] = {1.0f, 2.0f / 3.0f, 1.0f / 6.0f};
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
-            const int2 there = here + int2(x, y) * filter.step;
+            int2 there = here + int2(x, y) * filter.step;
+            if (filter.scattered) {
+                const float2 off = vec2(noise2(float2(at) + float(5 * y + x) * 7.31f), noise2(float2(at) + float(5 * y + x) * 3.77f + 91.0f));
+                there += int2(floor((off - 0.5f) * float(filter.step) + 0.5f));
+            }
             if ((x == 0 && y == 0) || any(there < 0) || any(there >= size)) continue;
             const float4 other = shape.read(uint2(there));
             if (other.w <= 1e-19f) continue;
@@ -238,8 +257,8 @@ kernel void smooth(uint2 at [[thread_position_in_grid]], constant Filter& filter
             weights += weight;
         }
     }
-    matteOut.write(matteSum / float4(float3(weights.x), weights.x * weights.x), at);
-    restOut.write(restSum / float4(float3(weights.y), weights.y * weights.y), at);
+    matteOut.write(rounded(matteSum / float4(float3(weights.x), weights.x * weights.x)), at);
+    restOut.write(rounded(restSum / float4(float3(weights.y), weights.y * weights.y)), at);
 }
 
 // Light and colour together again.
@@ -259,7 +278,6 @@ struct Asking {
     uint tilesAcross, tilesDown;
     float allowed;  // steps of the finished picture's 255
     uint most;      // samples for one pixel
-    uint room;      // on the list
 };
 
 // How far one sample of a pixel is from the next, in steps of the finished picture's 255, as far as the filter cannot help it.
@@ -282,8 +300,9 @@ kernel void averageSpread(uint2 tile [[thread_position_in_grid]], constant Askin
     spreads[tile.y * asking.tilesAcross + tile.x] = sum / count;
 }
 
-kernel void askForMore(uint2 at [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device uint* list [[buffer(1)]],
-                       device atomic_uint& length [[buffer(2)]], device const float* spreads [[buffer(3)]], device const float* counts [[buffer(9)]],
+// How many blocks each pixel wants, and how many all in a row together, which is how much of the list the row will take.
+kernel void askForMore(uint2 at [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device ushort* wanted [[buffer(1)]],
+                       device atomic_uint* rows [[buffer(2)]], device const float* spreads [[buffer(3)]], device const float* counts [[buffer(9)]],
                        texture2d<float, access::read> spread [[texture(3)]]) {
     float own = 0.0f, around = 0.0f;
     const int2 tile = int2(at / kTile), size = int2(int(asking.width), int(asking.height)), tiles = int2(int(asking.tilesAcross), int(asking.tilesDown));
@@ -299,9 +318,18 @@ kernel void askForMore(uint2 at [[thread_position_in_grid]], constant Asking& as
     const uint index = at.y * asking.width + at.x;
     const uint has = uint(counts[index]) / kBlock;
     const uint blocks = uint(clamp(own * around / square(asking.allowed), 0.0f, float(asking.most)) / float(kBlock) + 0.5f);
-    if (blocks <= has) return;
-    const uint first = atomic_fetch_add_explicit(&length, blocks - has, memory_order_relaxed);
-    for (uint i = has; i < blocks && first + i - has < asking.room; ++i) list[first + i - has] = index | i << kPixelBits;
+    wanted[index] = blocks > has ? ushort(blocks - has) : ushort(0);
+    if (blocks > has) atomic_fetch_add_explicit(&rows[at.y], blocks - has, memory_order_relaxed);
+}
+
+// Puts the wishes of some rows on the list: as many rows as it has room for.
+kernel void listWanted(uint2 inRows [[thread_position_in_grid]], constant Asking& asking [[buffer(0)]], device const ushort* wanted [[buffer(1)]],
+                       device uint* list [[buffer(3)]], device atomic_uint& length [[buffer(4)]], constant int& firstRow [[buffer(5)]],
+                       device const float* counts [[buffer(9)]]) {
+    const uint index = (uint(firstRow) + inRows.y) * asking.width + inRows.x, blocks = wanted[index];
+    if (blocks == 0) return;
+    const uint has = uint(counts[index]) / kBlock, first = atomic_fetch_add_explicit(&length, blocks, memory_order_relaxed);
+    for (uint i = 0; i < blocks; ++i) list[first + i] = index | (has + i) << kPixelBits;
 }
 
 // The light as it was found.
