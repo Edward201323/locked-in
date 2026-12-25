@@ -106,12 +106,15 @@ void testSlowly() {
         const auto at = [](int i) { return onTheWay(0.001 * i, 2880, 1800); };
         long last = job.ask(setup, at(0));
         CHECK(wait(job, print, kRefined));
-        // Farther apart than a sharp picture takes, and closer. The first two may still be as it was before.
-        for (const double apart : {0.16, 0.06}) {
-            int before = 0, drops = 0, seen = 0;
+        // Farther apart than a sharp picture takes, and closer. The first two may still be as it was before. Then as an arm that creeps gives
+        // them, or a slow hand: by chance, between 40 and 150 ms.
+        const std::vector<double> chance = {.075, .13, .125, .06, .095, .135, .115, .14, .13, .05, .135, .04, .115, .08, .125, .075, .07, .15, .115, .125, .125, .115, .1, .14};
+        const std::vector<double> another = {.135, .08, .095, .15, .14, .12, .04, .11, .075, .14, .045, .065, .055, .095, .115, .075, .1, .125, .055, .13, .075, .04, .07, .105};
+        for (const std::vector<double>& gaps : {std::vector<double>(14, 0.16), std::vector<double>(14, 0.06), chance, another}) {
+            int before = 0, drops = 0, seen = 0, i = 0;
             double due = seconds();
-            for (int i = 1; i <= 14; ++i) {
-                last = job.ask(setup, at(i));
+            for (const double apart : gaps) {
+                last = job.ask(setup, at(++i));
                 bool some = false;
                 for (due += apart; seconds() < due; pause(0.0005)) {
                     if (!job.take(print)) continue;
@@ -121,8 +124,9 @@ void testSlowly() {
                 }
                 seen += some && i > 2;
             }
-            CHECK_MSG(seen >= 10, "with " + number(apart) + " s between them only " + number(seen) + " of 12 were shown");
-            CHECK_MSG(drops <= 1, "with " + number(apart) + " s between them " + number(drops) + " were much smaller than the one before");
+            const std::string first = "with " + number(gaps[0]) + ", " + number(gaps[1]) + " s and so on between them ";
+            CHECK_MSG(seen >= static_cast<int>(gaps.size()) - 4, first + "only " + number(seen) + " of " + number(static_cast<int>(gaps.size()) - 2) + " were shown");
+            CHECK_MSG(drops <= 1, first + number(drops) + " were much smaller than the one before");
         }
         CHECK(wait(job, print, kRefined));
         CHECK(print.moment == last);

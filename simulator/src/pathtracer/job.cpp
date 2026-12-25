@@ -21,10 +21,15 @@ const std::chrono::microseconds kPace(16500);
 // slowly, so after a little longer than that it is worth beginning; if it moves again after all, that is stopped.
 const double kStopped = 45;
 const std::chrono::milliseconds kStillFor(30);
-// But a thing that moves slowly gives a new picture only every now and then, as it has to have moved by a little for that. Hurried
-// pictures with sharp ones between them would make it flicker. So if the wishes come this far apart, each gets a sharp picture only, and
-// if they come closer, a hurried one only. Between the two limits it stays as it was. A sharp one is there 60 to 75 ms after its wish.
-const std::chrono::milliseconds kQuick(85), kSlow(120);
+// But a thing that moves slowly gives a new wish only every now and then, as it has to have moved by a little for that. Hurried pictures
+// with sharp ones between them would make it flicker. So there are only sharp ones if the wishes come far apart, and only hurried ones if
+// they come close. The last three gaps together say which: under the first limit it is quick, over the second slow, and between them it
+// stays as it was, so that uneven gaps do not turn it over and over. One long gap counts only for so much, or it would take too long until
+// a hand that suddenly goes fast gets its hurried pictures.
+const std::chrono::milliseconds kQuick(150), kSlow(300), kMostOfGap(110);
+// After so long without a wish the next one begins another movement. Its first gaps are taken to be such that one more under 40 ms, as
+// from frame to frame, is enough to call it quick.
+const std::chrono::milliseconds kNewMovement(300), kFirstGaps(55);
 const std::chrono::seconds kTryAgainAfter(2), kTryAgainAtLeast(30);
 const std::chrono::seconds kLetGoAfter(10);  // of rest: whoever only had a quick look at something else finds all as it was
 const double kNewsAfter = 1000;  // milliseconds without a better picture, at most, about
@@ -68,7 +73,7 @@ Job::Job(const Settings& settings) : settings_(settings), thread_(&Job::run, thi
 Job::~Job() {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        quit_ = moved_ = unwanted_ = true;
+        quit_ = moved_ = tooLate_ = unwanted_ = true;
     }
     news_.notify_all();
     thread_.join();
@@ -89,15 +94,22 @@ long Job::ask(Setup setup, const View& view) {
         const std::lock_guard<std::mutex> lock(mutex_);
         moment = ++moments_;
         restsSince_.reset();
-        gap_ = now - lastAsked_, lastAsked_ = now;
-        slow_ = gap_ > (slow_ ? kQuick : kSlow);
+        const Clock::duration gap = now - lastAsked_;
+        const bool begins = gap > kNewMovement;
+        if (begins) gaps_.fill(kFirstGaps), slow_ = true;
+        else gaps_ = {gaps_[1], gaps_[2], std::min<Clock::duration>(gap, kMostOfGap)};
+        const Clock::duration together = gaps_[0] + gaps_[1] + gaps_[2];
+        if (together < kQuick) slow_ = false;
+        if (together > kSlow) slow_ = true;
+        lastAsked_ = now;
         if (!newest_.preview) isNew_ = false;  // a fine picture of what is not there any more would look like going back
         if (forGood_) return moment;
         moved_ = true;
-        if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true, isNew_ = fresh_ = false;
+        if (!slow_) tooLate_ = true;
+        if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = tooLate_ = true, isNew_ = fresh_ = false;
         askedWidth_ = view.width, askedHeight_ = view.height;
         failures_ = 0;
-        wish_ = Wish{std::move(setup), view, moment, now};
+        wish_ = Wish{std::move(setup), view, moment, now, begins};
     }
     news_.notify_all();
     return moment;
@@ -109,7 +121,7 @@ void Job::rest() {
         if (restsSince_) return;  // a window that is put away says so again and again
         restsSince_ = Clock::now();
         wish_.reset();
-        moved_ = unwanted_ = true;
+        moved_ = tooLate_ = unwanted_ = true;
         isNew_ = fresh_ = false;
     }
     news_.notify_all();
@@ -167,17 +179,20 @@ void Job::run() {
         began = Clock::now();
         const Wish wish = std::move(*wish_);
         wish_.reset();
-        moved_ = unwanted_ = false;
+        moved_ = tooLate_ = unwanted_ = false;
         holds_ = true;
+        const bool hurries = !slow_ || !fresh_ || wish.begins;
         lock.unlock();
         const std::shared_ptr<const World> world = takeWorld(wish);
-        const bool good = world && takePreview(wish, world, true);
+        const bool good = world && (!hurries || takePreview(wish, world, true));
         lock.lock();
         if (!good) continue;
-        // One and a half times as long as it took to the last wish: until then the next may well come.
-        const Clock::time_point still = lastAsked_ + (slow_ ? kStillFor : std::max<Clock::duration>(kStillFor, gap_ * 3 / 2));
-        while (!moved_ && Clock::now() < still) news_.wait_until(lock, still);
-        if (moved_) continue;
+        if (hurries) {
+            // One and a half times as long as the longest of the last gaps: until then the next wish may well come.
+            const Clock::time_point still = lastAsked_ + (slow_ ? kStillFor : std::max<Clock::duration>(kStillFor, *std::max_element(gaps_.begin(), gaps_.end()) * 3 / 2));
+            while (!moved_ && Clock::now() < still) news_.wait_until(lock, still);
+            if (moved_) continue;
+        }
         lock.unlock();
         finish(wish, world);
         lock.lock();
@@ -223,9 +238,7 @@ bool Job::movesSlowly() {
     std::unique_lock<std::mutex> lock(mutex_);
     if (!slow_ || !fresh_) return false;
     while (!moved_ && Clock::now() < lastAsked_ + kStillFor) news_.wait_until(lock, lastAsked_ + kStillFor);
-    if (moved_) return false;
-    fresh_ = false;
-    return true;
+    return slow_;
 }
 
 std::shared_ptr<const World> Job::takeWorld(const Wish& wish) {
@@ -240,7 +253,7 @@ std::shared_ptr<const World> Job::takeWorld(const Wish& wish) {
 }
 
 bool Job::takePreview(const Wish& wish, const std::shared_ptr<const World>& world, bool moving) {
-    if (!preview_->take(world, wish.view, settings_, moving ? kMoving : kStopped, moving, &moved_)) {
+    if (!preview_->take(world, wish.view, settings_, moving ? kMoving : kStopped, moving, &tooLate_)) {
         if (!preview_->failure().empty()) giveUp(wish, preview_->failure());
         return false;
     }
@@ -251,7 +264,7 @@ bool Job::takePreview(const Wish& wish, const std::shared_ptr<const World>& worl
     std::memcpy(print_.forScreen.data(), preview_->forScreen(), pixels * 4);
     print_.samples = preview_->samples() * pixels / 4 / (static_cast<double>(wish.view.width) * wish.view.height);
     print_.clean = false;
-    if (!moving && moved_) return false;
+    if (!moving && tooLate_) return false;
     return handOut(wish, true);
 }
 
@@ -260,7 +273,7 @@ void Job::finish(const Wish& wish, const std::shared_ptr<const World>& world) {
     double samples = 0;
     while (true) {
         if (!sharp) sharp = takePreview(wish, world, false);
-        if (sharp && refine(wish, world, samples)) return;
+        if (sharp && (moved_ || refine(wish, world, samples))) return;
         // Stopped, or the chip gave up on it. Then what is on screen stays there until this has come further.
         std::unique_lock<std::mutex> lock(mutex_);
         while (!moved_ && !wish_ && Clock::now() < nextTry()) news_.wait_until(lock, nextTry());

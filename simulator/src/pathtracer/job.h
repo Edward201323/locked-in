@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -44,7 +45,7 @@ public:
     // never two at once. Called again before anything came of it, the newest counts and the ones between are left out; but a preview
     // that was begun is finished and handed out (unless the size changed), or none would ever come while things move.
     // Nobody has to say that things have stopped: when no ask() has come for a moment, the picture is sharpened, and then refined
-    // until it is clean. If they keep coming a tenth of a second or more apart, as things move slowly, only sharp ones are handed out.
+    // until it is clean. If they keep coming far apart, as things move slowly, only sharp ones are handed out.
     long ask(Setup setup, const View& view);
     // Nobody looks (another style was picked, the window is put away): no more work after the piece the chip has now, and what was not
     // handed out by then never is. After ten seconds of that the memory for the pictures is given back, a gigabyte or more for a large
@@ -70,6 +71,7 @@ private:
         View view;
         long moment;
         Clock::time_point askedAt;
+        bool begins;  // a movement: nothing was asked for in a while
     };
 
     void run();
@@ -97,11 +99,11 @@ private:
     std::optional<Wish> wish_;       // the newest, while nothing has been begun of it
     long moments_ = 0, shown_ = 0;   // the last that was asked for, and of which there was a print
     Clock::time_point lastAsked_;
-    Clock::duration gap_{};          // between the last two times
-    bool slow_ = false;              // that is long, so things move slowly, or have begun to move just now
+    std::array<Clock::duration, 3> gaps_{};  // between the last times, the newest at the end
+    bool slow_ = false;              // those are long, so things move slowly; or they have begun to move just now
     Print newest_;
     bool isNew_ = false;
-    bool fresh_ = false;             // a print was handed out that is still of use, and no other was held back since
+    bool fresh_ = false;             // a print was handed out that is still of use
     std::string trouble_;
     bool forGood_ = false;           // the trouble does not go away
     std::optional<Clock::time_point> restsSince_;  // the first rest() after the last ask()
@@ -113,7 +115,8 @@ private:
     // The worker looks at these between two pieces of work for the chip.
     std::atomic<bool> quit_{false};
     std::atomic<bool> moved_{false};     // what is being refined is not what the window shows any more
-    std::atomic<bool> unwanted_{false};  // and a preview would be of no use either
+    std::atomic<bool> tooLate_{false};   // and things move too fast to wait for a sharp preview of it
+    std::atomic<bool> unwanted_{false};  // and a preview would be of no use at all
 
     std::thread thread_;  // the last, so that everything is there when it starts
 };
