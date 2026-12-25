@@ -40,7 +40,6 @@ inline float smithMaskingShadowingOver4NlNv(float nl, float nv, float alpha2) {
     return 0.5f / (nv * sqrt(alpha2 + (1.0f - alpha2) * nl * nl) + nl * sqrt(alpha2 + (1.0f - alpha2) * nv * nv));
 }
 
-// Heitz, "Sampling the GGX Distribution of Visible Normals"
 inline float3 randomVisibleFacetNormal(float3 toEyeInTangentAxes, float alpha, float2 random) {
     const float3 v = toEyeInTangentAxes;
     const float3 stretched = normalize(vec3(alpha * v.x, alpha * v.y, v.z));
@@ -94,7 +93,6 @@ inline Reflection reflectionOf(METAL_THREAD const Surface& surface, float3 toEye
     const float whiteAverage = average.x + average.y;
     const float3 fresnelAverage = r.mirror * (20.0f / 21.0f) + 1.0f / 21.0f;
     if (!r.deep) {
-        // Kulla and Conty, "Revisiting Physically Based Shading"
         r.multipleHitColor =
             fresnelAverage * fresnelAverage * whiteAverage / (vec3(1.0f) - fresnelAverage * (1.0f - whiteAverage));
     }

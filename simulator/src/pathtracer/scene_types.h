@@ -89,7 +89,6 @@ struct Found {
 
 inline float selfHitMargin(float3 p) { return 4e-6f * (1.0f + brightest(abs(p))); }
 
-// Hanika, "Hacking the Shadow Terminator"
 inline float3 pointOnRoundSurface(float3 p, METAL_DEVICE const Corner& a, METAL_DEVICE const Corner& b,
                                   METAL_DEVICE const Corner& c, float u, float v) {
     const float3 fromA = p - a.position;

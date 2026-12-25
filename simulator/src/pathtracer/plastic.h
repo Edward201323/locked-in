@@ -5,7 +5,6 @@
 
 namespace pathtracer {
 
-// Chiang et al., "Practical and Controllable Subsurface Scattering for Production Path Tracing"
 inline float3 goesOnFor(float3 color) {
     const float3 exponent = color * (-5.09406f) + color * color * 2.61188f - color * color * color * 4.31805f;
     return vec3(1.0f - exp(exponent.x), 1.0f - exp(exponent.y), 1.0f - exp(exponent.z));

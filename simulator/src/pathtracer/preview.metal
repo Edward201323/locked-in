@@ -1,3 +1,9 @@
+#include "denoise.metal"
+#include "develop.metal"
+#include "path.h"
+#include "shader_types.h"
+#include "trace.metal"
+
 namespace pathtracer {
 
 constant uint kNoOwner = 0u;
@@ -379,9 +385,9 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
         const uint2 pixel = uint2(neighbour);
         const Spot other = unpacked(spots.read(pixel).xy);
         if (isEmpty(other) || other.ownerAndFlag != own.ownerAndFlag) continue;
-        const float3 otherMatte = matteIn.read(pixel).xyz;
-        const float3 otherRest = restIn.read(pixel).xyz;
-        if (isLastStep) addNeighbour(float2(luminance(otherMatte), luminance(otherRest)), neighbours);
+        if (isLastStep) {
+            addNeighbour(float2(luminance(matteIn.read(pixel).xyz), luminance(restIn.read(pixel).xyz)), neighbours);
+        }
         const float surfaceWeight =
             distanceWeight(kNeighbours[i]) * likeness(plane, other, directionThroughPixel(preview, view, pixel));
         if (surfaceWeight < 1e-3f) continue;
@@ -389,8 +395,8 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
         const float2 allowed =
             3.0f * sqrt(ownGuide.yw + otherGuide.yw) + 0.01f * ownGuide.xz + 1e-6f;
         const float2 weight = surfaceWeight * exp(-abs(otherGuide.xz - ownGuide.xz) / allowed);
-        matte += otherMatte * weight.x;
-        rest += otherRest * weight.y;
+        matte += matteIn.read(pixel).xyz * weight.x;
+        rest += restIn.read(pixel).xyz * weight.y;
         weightSum += weight;
     }
     matte /= weightSum.x;

@@ -107,7 +107,6 @@ struct TangentAxes {
     float3 side, over;
 };
 
-// Duff et al., "Building an Orthonormal Basis, Revisited"
 inline TangentAxes tangentAxesOf(float3 n) {
     const float sign = n.z >= 0.0f ? 1.0f : -1.0f;
     const float a = -1.0f / (sign + n.z);

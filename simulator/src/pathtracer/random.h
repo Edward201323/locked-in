@@ -11,7 +11,6 @@ struct Random {
     bool hasSpareNumber;
 };
 
-// Jarzynski and Olano, "Hash Functions for GPU Rendering"
 inline uint4 pcg4d(uint4 v) {
     v = v * 1664525u + 1013904223u;
     v.x += v.y * v.w;
@@ -34,7 +33,6 @@ inline uint4 pcg4d(uint a, uint b, uint c, uint d) {
     return pcg4d(v);
 }
 
-// Vegdahl, "Building a Better LK Hash"
 inline uint laineKarrasHash(uint v, uint seed) {
     v ^= v * 0x3d20adeau;
     v += seed;
@@ -66,7 +64,6 @@ inline uint mortonIndexInBlockOf256(uint x, uint y) {
     return spreadLowByteToEvenBits(x & 255u) | (spreadLowByteToEvenBits(y & 255u) << 1u);
 }
 
-// Ahmed and Wonka, "Screen-Space Blue-Noise Diffusion of Monte Carlo Sampling Error"
 inline Random blueNoiseRandomFor(uint x, uint y, uint sample, uint seed, uint log2SamplesPerBlock) {
     const uint sampleInBlock = sample & ((1u << log2SamplesPerBlock) - 1u);
     const uint sampleBlock = sample >> log2SamplesPerBlock;
@@ -85,7 +82,6 @@ inline uint secondSobolDimension(uint i) {
 
 inline float toFloatBelowOne(uint v) { return float(v >> 8u) * 5.9604644775390625e-8f; }
 
-// Burley, "Practical Hash-based Owen Scrambling"
 inline float2 nextRandomPair(METAL_THREAD Random& random) {
     const uint4 key = pcg4d(random.seed, random.pairsDrawn, 0x9e3779b9u, 0x7f4a7c15u);
     ++random.pairsDrawn;

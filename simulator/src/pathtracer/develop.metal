@@ -1,3 +1,6 @@
+#include "film_curve.h"
+#include "shader_types.h"
+
 kernel void averageNearCells(uint2 at [[thread_position_in_grid]],
                              constant GlowGrid& grid [[buffer(kNearGridBuffer)]],
                              device float4* averagesAndCounts [[buffer(kNearGlowBuffer)]],

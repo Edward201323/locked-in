@@ -1,3 +1,7 @@
+#include "denoise.metal"
+#include "film_curve.h"
+#include "shader_types.h"
+
 namespace pathtracer {
 
 constant uint kPartPixels = 8;

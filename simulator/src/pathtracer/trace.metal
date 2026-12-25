@@ -1,3 +1,7 @@
+#include "camera_ray.h"
+#include "path.h"
+#include "shader_types.h"
+
 namespace pathtracer {
 
 template <class Intersector>

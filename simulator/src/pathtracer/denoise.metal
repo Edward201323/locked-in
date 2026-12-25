@@ -1,4 +1,5 @@
-// Dammertz et al., "Edge-Avoiding A-Trous Wavelet Transform"; Schied et al., "Spatiotemporal Variance-Guided Filtering"
+#include "shader_types.h"
+#include "surfaces.h"
 
 namespace pathtracer {
 
