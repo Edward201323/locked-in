@@ -1,17 +1,28 @@
 #include "corner_normals.h"
 
+#include <optional>
+
+#include "stl.h"
+
 namespace normals {
 
 namespace {
 
 const float kNearlyFlatSquaredChord = squaredChordOfDegrees(5);
-const float kSameGroupSquaredChord = squaredChordOfDegrees(3);
+const float kCoplanarSquaredChord = squaredChordOfDegrees(3);
 
 struct FanTriangle {
     uint32_t corner;
     bool hasExactNormal, isSliver;
     Vec3f normal, nextEdge, previousEdge;
     float doubledArea;
+
+    float squaredEdgeLengths() const { return dot(nextEdge, nextEdge) * dot(previousEdge, previousEdge); }
+    float maxWeight() const { return length(cross(nextEdge, previousEdge)) / squaredEdgeLengths(); }
+    float squaredSineOfAngle() const {
+        const Vec3f normalTimesSine = cross(nextEdge, previousEdge);
+        return dot(normalTimesSine, normalTimesSine) / squaredEdgeLengths();
+    }
 };
 
 class CornerNormals {
@@ -23,22 +34,26 @@ public:
 
 private:
     void setNormal(uint32_t corner, Vec3f normal);
+    void setNormalsAround(uint32_t corner);
 
     float smoothLimitSquaredChord(uint32_t faceA, uint32_t faceB) const;
     bool isSmoothAcross(uint32_t edge) const;
 
-    void setFanAround(uint32_t corner);
     uint32_t firstCornerOfFan(uint32_t corner) const;
     void collectFan(uint32_t firstCorner);
-
-    Vec3f averageWeightedForSpheres() const;
-    void addNormalOfNearlyFlatPart();
-
+    FanTriangle fanTriangleAt(uint32_t corner) const;
     const FanTriangle& fanAt(size_t i) const { return fan_[i < fan_.size() ? i : i - fan_.size()]; }
-    bool isGroupedWithNext(size_t i) const;
-    size_t firstOfAGroup() const;
-    void setGroups();
-    void setGroup(size_t begin, size_t end, Vec3f fanAverage);
+
+    void listNormalsToSnapTo();
+    std::optional<Vec3f> normalOfNearlyFlatPart() const;
+    Vec3f averageNormalByMaxWeights() const;
+
+    bool isCoplanarWithNext(size_t i) const;
+    size_t startOfACoplanarGroup() const;
+    void setNormalsOfGroups();
+    Vec3f normalOfGroup(size_t begin, size_t end, Vec3f fanAverage) const;
+    float widestSquaredChordAtGroup(size_t begin, size_t end) const;
+    std::optional<Vec3f> nearestNormalToSnapTo(Vec3f normal, float limitSquaredChord) const;
 
     const Surfaces& surfaces_;
     const WeldedMesh& mesh_;
@@ -46,24 +61,39 @@ private:
     std::vector<char> isDone_;
 
     std::vector<FanTriangle> fan_;
-    std::vector<Vec3f> knownNormals_;
     bool isFanClosed_ = false;
+    std::vector<Vec3f> normalsToSnapTo_;
 };
 
 void CornerNormals::setAll() {
-    for (uint32_t c = 0; c < mesh_.cornerCount(); ++c) {
-        const uint32_t face = surfaces_.faceOfCorner(c);
-        if (surfaces_.hasExactNormals(face)) setNormal(c, surfaces_.exactNormal(face, mesh_.position(c)));
+    std::vector<uint32_t> curvedTriangles;
+    for (uint32_t triangle = 0; triangle < mesh_.triangleCount(); ++triangle) {
+        const uint32_t face = surfaces_.faceOfTriangle[triangle];
+        if (!surfaces_.hasExactNormals(face)) {
+            curvedTriangles.push_back(triangle);
+            continue;
+        }
+        for (uint32_t c = triangle * 3; c < triangle * 3 + 3; ++c) {
+            setNormal(c, surfaces_.exactNormal(face, mesh_.position(c)));
+        }
     }
-    for (uint32_t c = 0; c < mesh_.cornerCount(); ++c) {
-        if (!surfaces_.hasExactNormals(surfaces_.faceOfCorner(c)) && !isDone_[c]) setFanAround(c);
+    for (uint32_t triangle : curvedTriangles) {
+        for (uint32_t c = triangle * 3; c < triangle * 3 + 3; ++c) {
+            if (!isDone_[c]) setNormalsAround(c);
+        }
     }
+}
+
+void CornerNormals::setNormalsAround(uint32_t corner) {
+    collectFan(firstCornerOfFan(corner));
+    listNormalsToSnapTo();
+    setNormalsOfGroups();
 }
 
 void CornerNormals::setNormal(uint32_t corner, Vec3f normal) {
     const bool isUsable = dot(normal, normal) > 0.5f;
     if (!isUsable) normal = {0, 0, 1};
-    float* vertex = &vertices_[static_cast<size_t>(corner) * 6];
+    float* vertex = &vertices_[corner * kFloatsPerVertex];
     vertex[3] = normal.x;
     vertex[4] = normal.y;
     vertex[5] = normal.z;
@@ -87,21 +117,17 @@ bool CornerNormals::isSmoothAcross(uint32_t edge) const {
         return surfaces_.squaredChordBetween(a, b) <= smoothLimitSquaredChord(a, b);
     }
     auto areTangentAt = [&](Vec3f position) {
-        return squaredChord(surfaces_.exactNormal(a, position), surfaces_.exactNormal(b, position)) < kTangentSquaredChord;
+        const Vec3f normalA = surfaces_.exactNormal(a, position);
+        const Vec3f normalB = surfaces_.exactNormal(b, position);
+        return squaredChord(normalA, normalB) < kTangentSquaredChord;
     };
     return areTangentAt(mesh_.position(edge)) && areTangentAt(mesh_.position(nextCorner(edge)));
-}
-
-void CornerNormals::setFanAround(uint32_t corner) {
-    collectFan(firstCornerOfFan(corner));
-    addNormalOfNearlyFlatPart();
-    setGroups();
 }
 
 uint32_t CornerNormals::firstCornerOfFan(uint32_t corner) const {
     uint32_t first = corner;
     while (isSmoothAcross(first)) {
-        const uint32_t before = nextCorner(mesh_.twinOfEdge[first]);
+        const uint32_t before = mesh_.previousAroundPoint(first);
         const bool wentAround = before == corner;
         if (wentAround) break;
         first = before;
@@ -111,128 +137,153 @@ uint32_t CornerNormals::firstCornerOfFan(uint32_t corner) const {
 
 void CornerNormals::collectFan(uint32_t firstCorner) {
     fan_.clear();
-    knownNormals_.clear();
-    const Vec3f here = mesh_.position(firstCorner);
+    uint32_t corner = firstCorner;
     bool goesOn = true;
-    for (uint32_t c = firstCorner; goesOn && !isDone_[c]; c = mesh_.twinOfEdge[previousCorner(c)]) {
-        const uint32_t face = surfaces_.faceOfCorner(c);
-        const bool isExact = surfaces_.hasExactNormals(face);
-        const Vec3f nextEdge = mesh_.position(nextCorner(c)) - here;
-        const Vec3f previousEdge = mesh_.position(previousCorner(c)) - here;
-        fan_.push_back({c, isExact, mesh_.isSliver[c / 3] != 0, surfaces_.faces[face].normal, nextEdge, previousEdge,
-                        mesh_.doubledAreas[c / 3]});
-        if (isExact) knownNormals_.push_back(surfaces_.exactNormal(face, here));
-        isDone_[c] = true;
-        goesOn = isSmoothAcross(previousCorner(c));
+    bool wentAround = false;
+    while (goesOn && !wentAround) {
+        fan_.push_back(fanTriangleAt(corner));
+        isDone_[corner] = true;
+        goesOn = isSmoothAcross(previousCorner(corner));
+        corner = mesh_.nextAroundPoint(corner);
+        wentAround = corner == firstCorner;
     }
     isFanClosed_ = goesOn && fan_.size() > 2;
 }
 
-Vec3f CornerNormals::averageWeightedForSpheres() const {
+FanTriangle CornerNormals::fanTriangleAt(uint32_t corner) const {
+    const uint32_t face = surfaces_.faceOfCorner(corner);
+    const Vec3f here = mesh_.position(corner);
+    FanTriangle triangle;
+    triangle.corner = corner;
+    triangle.hasExactNormal = surfaces_.hasExactNormals(face);
+    triangle.isSliver = mesh_.isSliver[corner / 3];
+    triangle.normal = surfaces_.faces[face].normal;
+    triangle.nextEdge = mesh_.position(nextCorner(corner)) - here;
+    triangle.previousEdge = mesh_.position(previousCorner(corner)) - here;
+    triangle.doubledArea = mesh_.doubledAreas[corner / 3];
+    return triangle;
+}
+
+void CornerNormals::listNormalsToSnapTo() {
+    normalsToSnapTo_.clear();
+    for (const FanTriangle& triangle : fan_) {
+        if (!triangle.hasExactNormal) continue;
+        const uint32_t face = surfaces_.faceOfCorner(triangle.corner);
+        normalsToSnapTo_.push_back(surfaces_.exactNormal(face, mesh_.position(triangle.corner)));
+    }
+    const std::optional<Vec3f> flatNormal = normalOfNearlyFlatPart();
+    if (flatNormal && !nearestNormalToSnapTo(*flatNormal, kNearlyFlatSquaredChord)) {
+        normalsToSnapTo_.push_back(*flatNormal);
+    }
+}
+
+std::optional<Vec3f> CornerNormals::normalOfNearlyFlatPart() const {
+    const float kLeastShareOfTriangle = 0.01f;
+    const float kLeastShareOfFlatPart = 0.9f;
+    float doubledArea = 0;
+    Vec3f weightedNormal;
+    for (const FanTriangle& triangle : fan_) {
+        doubledArea += triangle.doubledArea;
+        if (!triangle.hasExactNormal) weightedNormal = weightedNormal + triangle.normal * triangle.doubledArea;
+    }
+    const Vec3f averageNormal = normalize(weightedNormal);
+
+    auto isInFlatPart = [&](const FanTriangle& triangle) {
+        return triangle.doubledArea > kLeastShareOfTriangle * doubledArea && !triangle.hasExactNormal &&
+               squaredChord(triangle.normal, averageNormal) < kNearlyFlatSquaredChord;
+    };
+    float doubledFlatArea = 0;
+    size_t flatCount = 0;
+    for (const FanTriangle& triangle : fan_) {
+        if (!isInFlatPart(triangle)) continue;
+        doubledFlatArea += triangle.doubledArea;
+        ++flatCount;
+    }
+    const bool isNearlyWholeFan = doubledFlatArea > kLeastShareOfFlatPart * doubledArea && flatCount < fan_.size();
+    if (!isNearlyWholeFan) return std::nullopt;
+
     Vec3f sum;
     for (const FanTriangle& triangle : fan_) {
-        if (triangle.isSliver) continue;
-        const Vec3f normal = cross(triangle.nextEdge, triangle.previousEdge);
-        const float squaredLengths =
-            dot(triangle.nextEdge, triangle.nextEdge) * dot(triangle.previousEdge, triangle.previousEdge);
-        sum = sum + triangle.normal * (length(normal) / squaredLengths);
+        if (isInFlatPart(triangle) && !triangle.isSliver) sum = sum + triangle.normal * triangle.squaredSineOfAngle();
     }
     return normalize(sum);
 }
 
-void CornerNormals::addNormalOfNearlyFlatPart() {
-    float area = 0;
-    Vec3f weightedNormal;
-    for (const FanTriangle& triangle : fan_) {
-        area += triangle.doubledArea;
-        if (!triangle.hasExactNormal) weightedNormal = weightedNormal + triangle.normal * triangle.doubledArea;
-    }
-    const Vec3f middle = normalize(weightedNormal);
-
-    float flatArea = 0;
-    size_t flatCount = 0;
+Vec3f CornerNormals::averageNormalByMaxWeights() const {
     Vec3f sum;
     for (const FanTriangle& triangle : fan_) {
-        const bool isInFlatPart = triangle.doubledArea > 0.01f * area && !triangle.hasExactNormal &&
-                                  squaredChord(triangle.normal, middle) < kNearlyFlatSquaredChord;
-        if (!isInFlatPart) continue;
-        flatArea += triangle.doubledArea;
-        ++flatCount;
-        if (triangle.isSliver) continue;
-        const Vec3f normal = cross(triangle.nextEdge, triangle.previousEdge);
-        const float squaredSineOfAngle =
-            dot(normal, normal) /
-            (dot(triangle.nextEdge, triangle.nextEdge) * dot(triangle.previousEdge, triangle.previousEdge));
-        sum = sum + triangle.normal * squaredSineOfAngle;
+        if (!triangle.isSliver) sum = sum + triangle.normal * triangle.maxWeight();
     }
-    if (flatArea <= 0.9f * area || flatCount == fan_.size()) return;
-
-    const Vec3f flatNormal = normalize(sum);
-    const bool isAlreadyKnown = std::any_of(knownNormals_.begin(), knownNormals_.end(), [&](Vec3f known) {
-        return squaredChord(known, flatNormal) < kNearlyFlatSquaredChord;
-    });
-    if (!isAlreadyKnown) knownNormals_.push_back(flatNormal);
+    return normalize(sum);
 }
 
-bool CornerNormals::isGroupedWithNext(size_t i) const {
+bool CornerNormals::isCoplanarWithNext(size_t i) const {
     if (!isFanClosed_ && i + 1 >= fan_.size()) return false;
     const FanTriangle& triangle = fanAt(i);
     const FanTriangle& next = fanAt(i + 1);
     return !triangle.hasExactNormal && !next.hasExactNormal &&
-           squaredChord(triangle.normal, next.normal) < kSameGroupSquaredChord;
+           squaredChord(triangle.normal, next.normal) < kCoplanarSquaredChord;
 }
 
-size_t CornerNormals::firstOfAGroup() const {
+size_t CornerNormals::startOfACoplanarGroup() const {
     const size_t last = fan_.size() - 1;
-    if (!isFanClosed_ || !isGroupedWithNext(last)) return 0;
-    size_t first = 1;
-    while (first < last && isGroupedWithNext(first - 1)) ++first;
-    return first;
+    if (!isFanClosed_ || !isCoplanarWithNext(last)) return 0;
+    size_t start = 1;
+    while (start < last && isCoplanarWithNext(start - 1)) ++start;
+    return start;
 }
 
-void CornerNormals::setGroups() {
-    const Vec3f fanAverage = averageWeightedForSpheres();
-    const size_t first = firstOfAGroup();
-    const size_t stop = first + fan_.size();
-    size_t begin = first;
+void CornerNormals::setNormalsOfGroups() {
+    const Vec3f fanAverage = averageNormalByMaxWeights();
+    const size_t start = startOfACoplanarGroup();
+    const size_t stop = start + fan_.size();
+    size_t begin = start;
     while (begin < stop) {
         size_t end = begin + 1;
+        while (end < stop && isCoplanarWithNext(end - 1)) ++end;
         if (!fanAt(begin).hasExactNormal) {
-            while (end < stop && isGroupedWithNext((end - 1) % fan_.size())) ++end;
-            setGroup(begin, end, fanAverage);
+            const Vec3f normal = normalOfGroup(begin, end, fanAverage);
+            for (size_t i = begin; i < end; ++i) setNormal(fanAt(i).corner, normal);
         }
         begin = end;
     }
 }
 
-void CornerNormals::setGroup(size_t begin, size_t end, Vec3f fanAverage) {
-    const size_t count = fan_.size();
+Vec3f CornerNormals::normalOfGroup(size_t begin, size_t end, Vec3f fanAverage) const {
     Vec3f weightedNormal;
-    float widestSquaredChord = 0;
-    for (size_t i = begin; i < end; ++i) {
-        const FanTriangle& triangle = fanAt(i);
-        weightedNormal = weightedNormal + triangle.normal * triangle.doubledArea;
-        const bool hasPrevious = isFanClosed_ || i > 0;
-        const bool hasNext = isFanClosed_ || i + 1 < count;
-        if (hasPrevious) {
-            widestSquaredChord = std::max(widestSquaredChord, squaredChord(triangle.normal, fan_[(i + count - 1) % count].normal));
-        }
-        if (hasNext) widestSquaredChord = std::max(widestSquaredChord, squaredChord(triangle.normal, fan_[(i + 1) % count].normal));
-    }
+    for (size_t i = begin; i < end; ++i) weightedNormal = weightedNormal + fanAt(i).normal * fanAt(i).doubledArea;
     const Vec3f groupNormal = normalize(weightedNormal);
 
-    Vec3f result = fanAt(begin).normal;
-    if (dot(groupNormal, groupNormal) > 0) result = groupNormal;
-    if (dot(fanAverage, fanAverage) > 0) result = fanAverage;
-    float nearest = std::min(surfaces_.gentleSquaredChord, widestSquaredChord * 2.5f);
-    for (Vec3f known : knownNormals_) {
-        const float turn = squaredChord(known, groupNormal);
-        if (turn < nearest) {
-            nearest = turn;
-            result = known;
+    const float snapLimit = std::min(surfaces_.gentleSquaredChord, widestSquaredChordAtGroup(begin, end) * 2.5f);
+    const std::optional<Vec3f> snapped = nearestNormalToSnapTo(groupNormal, snapLimit);
+    if (snapped) return *snapped;
+    if (dot(fanAverage, fanAverage) > 0) return fanAverage;
+    if (dot(groupNormal, groupNormal) > 0) return groupNormal;
+    return fanAt(begin).normal;
+}
+
+float CornerNormals::widestSquaredChordAtGroup(size_t begin, size_t end) const {
+    float widest = 0;
+    for (size_t i = begin; i <= end; ++i) {
+        const bool hasBothSides = isFanClosed_ || (i > 0 && i < fan_.size());
+        if (!hasBothSides) continue;
+        const Vec3f before = fanAt(i == 0 ? fan_.size() - 1 : i - 1).normal;
+        widest = std::max(widest, squaredChord(before, fanAt(i).normal));
+    }
+    return widest;
+}
+
+std::optional<Vec3f> CornerNormals::nearestNormalToSnapTo(Vec3f normal, float limitSquaredChord) const {
+    std::optional<Vec3f> nearest;
+    float nearestSquaredChord = limitSquaredChord;
+    for (Vec3f candidate : normalsToSnapTo_) {
+        const float distance = squaredChord(candidate, normal);
+        if (distance < nearestSquaredChord) {
+            nearestSquaredChord = distance;
+            nearest = candidate;
         }
     }
-    for (size_t i = begin; i < end; ++i) setNormal(fanAt(i).corner, result);
+    return nearest;
 }
 
 }
