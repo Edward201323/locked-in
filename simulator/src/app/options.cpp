@@ -137,7 +137,7 @@ CameraPlacement cameraPlacementFrom(char** values) {
 
 Pose poseFrom(char** values) {
     Pose typed;
-    for (int k = 0; k < 6; ++k) typed[k] = std::atof(values[k]);
+    for (int k = 0; k < kJointCount; ++k) typed[k] = std::atof(values[k]);
     return poseFromDegrees(typed);
 }
 
