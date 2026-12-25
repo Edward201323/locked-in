@@ -7,6 +7,7 @@
 
 bool Renderer::setStyle(const std::string& name, std::string& error) {
     if (!prepare(name, error)) return false;
+    if (!name_.empty() && name_ != name) rest();
     name_ = name;
     return true;
 }
@@ -26,39 +27,37 @@ bool Renderer::prepare(const std::string& name, std::string& error) {
             error = "The style " + name + " could not start: " + error;
             return false;
         }
+        if (style->meanwhile() && !prepare(style->meanwhile(), error)) return false;
         ready_[name] = std::move(style);
     }
     return true;
 }
 
 int Renderer::addMesh(const Mesh& mesh) {
-    SceneMesh gpu;
-    gpu.shape = mesh;
-    gpu.vertexCount = static_cast<int>(mesh.vertices.size() / 6);
-    glGenVertexArrays(1, &gpu.vertexArray);
-    glGenBuffers(1, &gpu.vertexBuffer);
-    glBindVertexArray(gpu.vertexArray);
-    glBindBuffer(GL_ARRAY_BUFFER, gpu.vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER, mesh.vertices.size() * sizeof(float), mesh.vertices.data(), GL_STATIC_DRAW);
-    const int stride = 6 * sizeof(float);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(3 * sizeof(float)));
-    glBindVertexArray(0);
-    meshes_.push_back(std::move(gpu));
+    meshes_.push_back({mesh});
     return static_cast<int>(meshes_.size()) - 1;
 }
 
 void Renderer::render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items) {
-    renderInto(0, name_, width, height, seconds, scene, items);
+    const Frame frame{width, height, 0, seconds, frames_++, scene, items, meshes_, tracing_};
+    Style* style = ready_.at(name_).get();
+    resetState();
+    if (!style->ready(frame)) {
+        style = ready_.at(style->meanwhile()).get();
+        resetState();
+    }
+    style->render(frame);
+    resetState();
 }
 
-void Renderer::renderInto(unsigned int output, const std::string& style, int width, int height, double seconds, const Scene& scene,
-                          const std::vector<DrawItem>& items) {
-    resetState();
-    ready_.at(style)->render({width, height, output, seconds, frames_++, scene, items, meshes_});
-    resetState();
+void Renderer::getReady(int width, int height, const Scene& scene, const std::vector<DrawItem>& items) {
+    for (const StyleEntry& entry : allStyles()) {
+        std::string error;  // setStyle() will come across it again
+        if (entry.name == name_ || !prepare(entry.name, error)) continue;
+        resetState();
+        ready_.at(entry.name)->getReady({width, height, 0, 0, frames_, scene, items, meshes_, tracing_});
+        resetState();
+    }
 }
 
 std::vector<unsigned char> Renderer::readPixels(int width, int height) {

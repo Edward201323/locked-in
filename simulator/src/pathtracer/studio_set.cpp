@@ -46,7 +46,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {
             newPlinth = !plinth_;
-        } else if (item.role != Role::Ground && !prepared_.count(item.mesh)) {
+        } else if (!prepared_.count(item.mesh)) {
             prepared_[item.mesh] = {};
             fresh.push_back(item.mesh);
         }
@@ -73,7 +73,6 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
         world->place(known->second, where, look);
     };
     for (const DrawItem& item : items) {
-        if (item.role == Role::Ground) continue;
         if (item.role == Role::Platform) {
             const Mesh& mesh = meshes[item.mesh].shape;
             const Vec3 low = transformPoint(item.model, mesh.low), high = transformPoint(item.model, mesh.high);

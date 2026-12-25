@@ -9,7 +9,7 @@ Material photographed(const DrawItem& item) {
     if (item.role == Role::Servo) return {{0.017, 0.0185, 0.022}, 0.54, 0};
     const Vec3 c = item.material.color;
     if (item.role == Role::Object) {
-        const double kOnScreen = 2.2;  // as in the Isaac style, so that one colour suits both
+        const double kOnScreen = 2.2;  // an object's colour is given as a screen shows it
         return {{std::pow(c.x, kOnScreen), std::pow(c.y, kOnScreen), std::pow(c.z, kOnScreen)}, item.material.roughness, item.material.metallic};
     }
     // The marker's colour means something, so it has to come out of the camera as it was given.

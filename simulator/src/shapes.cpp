@@ -65,16 +65,6 @@ Mesh makeSlab(double width, double depth, double height, double cornerRadius, do
     return mesh;
 }
 
-Mesh makeGround(double halfSize) {
-    Mesh mesh;
-    const Vec3 up{0, 0, 1};
-    const double s = halfSize;
-    addQuad(mesh, {{-s, -s, 0}, up}, {{s, -s, 0}, up}, {{s, s, 0}, up}, {{-s, s, 0}, up});
-    mesh.low = {-s, -s, 0};
-    mesh.high = {s, s, 0};
-    return mesh;
-}
-
 Mesh makeSphere(double radius, int rings) {
     const double kPi = 3.14159265358979323846;
     const int kRings = rings, kSlices = 2 * rings;

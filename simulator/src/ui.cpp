@@ -250,12 +250,6 @@ void Ui::line(double x0, double y0, double x1, double y1, double width, Color co
     for (const auto& c : corners) vertex(c[0] * scale_, c[1] * scale_, -1, 0, color);
 }
 
-void Ui::triangle(double x0, double y0, double x1, double y1, double x2, double y2, Color color) {
-    vertex(x0 * scale_, y0 * scale_, -1, 0, color);
-    vertex(x1 * scale_, y1 * scale_, -1, 0, color);
-    vertex(x2 * scale_, y2 * scale_, -1, 0, color);
-}
-
 double Ui::textWidth(const std::string& words, double size) const {
     double width = 0;
     for (unsigned char c : words) width += advance_[c >= 32 && c <= 126 ? c - 32 : '?' - 32];
@@ -307,11 +301,6 @@ void Ui::icon(Icon kind, double centreX, double centreY, double size, Color colo
         case Icon::View:
             stretch({{-7, -3.5}, {-3.5, -3.5}, {-2, -6}, {2, -6}, {3.5, -3.5}, {7, -3.5}, {7, 6}, {-7, 6}, {-7, -3.5}});
             ring(centreX, centreY + 1 * u, 2.7 * u, stroke, color);
-            break;
-        case Icon::Compare:
-            stretch({{-7, -5.5}, {7, -5.5}, {7, 5.5}, {-7, 5.5}, {-7, -5.5}});
-            rect(centreX, centreY - 5.5 * u, 7 * u, 11 * u, color);
-            stretch({{0, -7.5}, {0, 7.5}});
             break;
         case Icon::Keys:
             stretch({{-7.5, -5}, {7.5, -5}, {7.5, 5}, {-7.5, 5}, {-7.5, -5}});

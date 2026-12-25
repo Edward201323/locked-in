@@ -95,17 +95,6 @@ inline Mat4 perspective(double verticalFov, double aspect, double near, double f
     return out;
 }
 
-inline Mat4 orthographic(double left, double right, double bottom, double top, double near, double far) {
-    Mat4 out;
-    out.at(0, 0) = 2 / (right - left);
-    out.at(1, 1) = 2 / (top - bottom);
-    out.at(2, 2) = -2 / (far - near);
-    out.at(0, 3) = -(right + left) / (right - left);
-    out.at(1, 3) = -(top + bottom) / (top - bottom);
-    out.at(2, 3) = -(far + near) / (far - near);
-    return out;
-}
-
 inline Mat4 lookAt(Vec3 eye, Vec3 target, Vec3 up) {
     Vec3 forward = normalize(target - eye);
     Vec3 side = normalize(cross(forward, up));
