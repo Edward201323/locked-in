@@ -374,7 +374,7 @@ void drawRecordingList(Column& column, MenuState& menu, const ArmSession& sessio
     column.y += height + 8;
 }
 
-void drawStyleChoice(Column& column, ViewControls& view, double frameStart) {
+void drawStyleChoice(Column& column, SceneControls& view, double frameStart) {
     const std::vector<StyleEntry> styles = allStyles();
     std::vector<std::string> labels;
     int current = 0;
@@ -491,19 +491,23 @@ void drawRecordingsPage(Column& column, MenuState& menu, ArmSession& session, co
     drawRecordingList(column, menu, session, recordings, wheelNotches);
 }
 
-void drawViewPage(Column& column, ViewControls& view, double frameStart) {
+void drawViewPage(Column& column, SceneControls& view, double frameStart) {
     struct ViewButton {
-        View view;
+        ViewPreset view;
         const char* label;
     };
     const ViewButton buttons[] = {
-        {View::Home, "Home (R)"}, {View::Front, "Front (1)"}, {View::Side, "Side (2)"}, {View::Top, "Top (3)"}};
+        {ViewPreset::Home, "Home (R)"},
+        {ViewPreset::Front, "Front (1)"},
+        {ViewPreset::Side, "Side (2)"},
+        {ViewPreset::Top, "Top (3)"},
+    };
     column.caption("Camera");
     const double buttonWidth = (column.width - 3 * 4) / 4;
     double buttonLeft = column.left;
     for (const ViewButton& button : buttons) {
         if (column.ui.button(buttonLeft, column.y, buttonWidth, kSmallButtonHeight, button.label, false)) {
-            view.goToView(button.view);
+            view.goToPreset(button.view);
         }
         buttonLeft += buttonWidth + 4;
     }

@@ -65,8 +65,8 @@ struct FrameKeys {
     bool escape = false;
 };
 
-struct ViewControls {
-    void goToView(View view);
+struct SceneControls {
+    void goToPreset(ViewPreset view);
 
     ViewCamera& camera;
     Renderer& renderer;
@@ -86,11 +86,11 @@ struct MenuFrame {
     Readings readings;
 };
 
-ViewSize viewSize(bool hasMenu, bool menuOpen, WindowSize windowPoints);
+ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints);
 
-FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, ViewControls& view, bool& menuOpen);
+FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen);
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, GLFWwindow* window);
 void playSelectedRecording(MenuState& menu, ArmSession& session);
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
-              ViewControls& view, const GripperTarget& target, double& wheelNotches);
+              SceneControls& sceneControls, const GripperTarget& target, double& wheelNotches);

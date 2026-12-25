@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -12,7 +13,12 @@
 
 namespace {
 
-const double kSolvedWithin = 1e-3;
+const double kSolvedWithinMetres = 1e-3;
+const int kStepsToMovingTarget = 400;
+const int kIterationsPerStep = 12;
+const int kIterationsPerJump = 300;
+const double kSmallestShareFollowed = 0.9;
+const double kSmallestShareSolved = 0.98;
 
 class IkTrials {
 public:
@@ -23,41 +29,41 @@ public:
         }
     }
 
-    std::optional<double> furthestBehindMovingTarget() {
-        const int steps = 400;
+    std::optional<double> metresBehindUnlessLimitsBroken() {
         const std::vector<double> from = randomPose();
         const std::vector<double> to = randomPose();
         std::vector<double> solved = from;
         std::vector<double> along = from;
         double furthest = 0;
-        for (int step = 1; step <= steps; ++step) {
+        for (int step = 1; step <= kStepsToMovingTarget; ++step) {
             for (const IkJoint& limits : chain_) {
                 const int j = limits.joint;
-                along[j] = from[j] + (to[j] - from[j]) * step / steps;
+                along[j] = from[j] + (to[j] - from[j]) * step / kStepsToMovingTarget;
             }
-            const double miss = solveIk(arm_.robot, solved, chain_, arm_.tipLink, tipOf(along), 12);
+            const double miss = solveIk(arm_.robot, solved, chain_, arm_.tipLink, tipOf(along),
+                                        kIterationsPerStep);
             furthest = std::max(furthest, miss);
             if (!insideLimits(solved)) return std::nullopt;
         }
         return furthest;
     }
 
-    struct Jump {
+    struct JumpResult {
         bool solvedFromStart;
         bool solvedFromAnywhere;
     };
 
-    std::optional<Jump> jumpToRandomTarget() {
+    std::optional<JumpResult> jumpUnlessLimitsBroken() {
         const Vec3 target = tipOf(randomPose());
         const std::vector<double> start = randomPose();
-        std::vector<double> fromStart = start;
-        std::vector<double> fromAnywhere = start;
-        Jump jump;
-        jump.solvedFromStart = solveIk(arm_.robot, fromStart, chain_, arm_.tipLink, target, 300) < kSolvedWithin;
-        jump.solvedFromAnywhere =
-            solveIkAnywhere(arm_.robot, fromAnywhere, chain_, arm_.tipLink, target) < kSolvedWithin;
-        if (!insideLimits(fromStart) || !insideLimits(fromAnywhere)) return std::nullopt;
-        return jump;
+        std::vector<double> solutionFromStart = start;
+        std::vector<double> solutionFromAnywhere = start;
+        const double missFromStart =
+            solveIk(arm_.robot, solutionFromStart, chain_, arm_.tipLink, target, kIterationsPerJump);
+        const double missFromAnywhere =
+            solveIkAnywhere(arm_.robot, solutionFromAnywhere, chain_, arm_.tipLink, target);
+        if (!insideLimits(solutionFromStart) || !insideLimits(solutionFromAnywhere)) return std::nullopt;
+        return JumpResult{missFromStart < kSolvedWithinMetres, missFromAnywhere < kSolvedWithinMetres};
     }
 
 private:
@@ -67,18 +73,18 @@ private:
     }
 
     std::vector<double> randomPose() {
-        std::vector<double> jointValues(arm_.robot.joints.size(), 0.0);
-        for (const IkJoint& j : chain_) jointValues[j.joint] = j.lower + randomBetween0And1() * (j.upper - j.lower);
-        return jointValues;
+        std::vector<double> modelJoints(arm_.robot.joints.size(), 0.0);
+        for (const IkJoint& j : chain_) modelJoints[j.joint] = j.lower + randomBetween0And1() * (j.upper - j.lower);
+        return modelJoints;
     }
 
-    Vec3 tipOf(const std::vector<double>& jointValues) const {
-        return tipPosition(arm_, forwardKinematics(arm_.robot, jointValues));
+    Vec3 tipOf(const std::vector<double>& modelJoints) const {
+        return tipPosition(arm_, forwardKinematics(arm_.robot, modelJoints));
     }
 
-    bool insideLimits(const std::vector<double>& jointValues) const {
+    bool insideLimits(const std::vector<double>& modelJoints) const {
         for (const IkJoint& j : chain_) {
-            const double value = jointValues[j.joint];
+            const double value = modelJoints[j.joint];
             if (value < j.lower - 1e-9 || value > j.upper + 1e-9) return false;
         }
         return true;
@@ -96,14 +102,14 @@ int failOutsideLimits() {
 
 struct RecordedSample {
     double seconds;
-    double pose[6];
+    Pose pose;
 };
 
 std::optional<RecordedSample> parseRecordedSample(const std::string& line) {
     if (line.empty() || line[0] == '#') return std::nullopt;
     long long sequence = 0;
     RecordedSample sample;
-    double* const pose = sample.pose;
+    Pose& pose = sample.pose;
     const int found = std::sscanf(line.c_str(), "%lld %lf %lf %lf %lf %lf %lf %lf", &sequence, &sample.seconds,
                                   &pose[0], &pose[1], &pose[2], &pose[3], &pose[4], &pose[5]);
     if (found != 8) return std::nullopt;
@@ -111,13 +117,13 @@ std::optional<RecordedSample> parseRecordedSample(const std::string& line) {
 }
 
 struct Contact {
-    double depth;
-    std::string parts;
+    double penetrationMetres;
+    std::string partsSuffix;
 };
 
 Contact contactWith(Obstacle obstacle, const Arm& arm, const ArmCollision& collision,
                     const std::vector<Mat4>& linkPoses) {
-    if (obstacle == Obstacle::Table) return {collision.tableDepth(linkPoses), ""};
+    if (obstacle == Obstacle::Table) return {collision.surfacePenetrationMetres(linkPoses), ""};
     const SelfCollision::Nearest nearest = collision.nearestParts(linkPoses);
     if (nearest.linkA < 0) return {-nearest.distance, ""};
     const std::string& partA = arm.robot.links[nearest.linkA].name;
@@ -128,7 +134,7 @@ Contact contactWith(Obstacle obstacle, const Arm& arm, const ArmCollision& colli
 }
 
 int dumpForwardKinematics(const Arm& arm, const Pose& pose) {
-    const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, jointValuesFor(arm, pose.data()));
+    const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, modelJointsFor(arm, pose));
     for (size_t i = 0; i < arm.robot.links.size(); ++i) {
         std::printf("%s\n", arm.robot.links[i].name.c_str());
         const Mat4& link = linkPoses[i];
@@ -141,7 +147,7 @@ int dumpForwardKinematics(const Arm& arm, const Pose& pose) {
 
 int checkInverseKinematics(const Arm& arm, int trials, const std::string& urdfPath) {
     if (arm.tipLink < 0) {
-        std::fprintf(stderr, "%s has no link named gripper_frame_link to aim with.\n", urdfPath.c_str());
+        std::fprintf(stderr, "%s has no link named %s to aim with.\n", urdfPath.c_str(), kTipLinkName);
         return 1;
     }
     IkTrials ikTrials(arm);
@@ -149,9 +155,9 @@ int checkInverseKinematics(const Arm& arm, int trials, const std::string& urdfPa
     int followed = 0;
     double furthestBehind = 0;
     for (int trial = 0; trial < trials; ++trial) {
-        const std::optional<double> behind = ikTrials.furthestBehindMovingTarget();
+        const std::optional<double> behind = ikTrials.metresBehindUnlessLimitsBroken();
         if (!behind) return failOutsideLimits();
-        if (*behind < kSolvedWithin) ++followed;
+        if (*behind < kSolvedWithinMetres) ++followed;
         furthestBehind = std::max(furthestBehind, *behind);
     }
     std::printf("Inverse kinematics, %d random trials of each kind. No joint ever left its limits.\n", trials);
@@ -161,7 +167,7 @@ int checkInverseKinematics(const Arm& arm, int trials, const std::string& urdfPa
     int solvedFromStart = 0;
     int solvedFromAnywhere = 0;
     for (int trial = 0; trial < trials; ++trial) {
-        const std::optional<IkTrials::Jump> jump = ikTrials.jumpToRandomTarget();
+        const std::optional<IkTrials::JumpResult> jump = ikTrials.jumpUnlessLimitsBroken();
         if (!jump) return failOutsideLimits();
         if (jump->solvedFromStart) ++solvedFromStart;
         if (jump->solvedFromAnywhere) ++solvedFromAnywhere;
@@ -170,8 +176,9 @@ int checkInverseKinematics(const Arm& arm, int trials, const std::string& urdfPa
                 "  and in %d (%.1f%%) when other starting shapes are tried as well\n",
                 solvedFromStart, 100.0 * solvedFromStart / trials, solvedFromAnywhere,
                 100.0 * solvedFromAnywhere / trials);
-    const bool passed = followed >= 0.9 * trials && solvedFromAnywhere >= 0.98 * trials;
-    return passed ? 0 : 1;
+    const bool followedEnough = followed >= kSmallestShareFollowed * trials;
+    const bool solvedEnough = solvedFromAnywhere >= kSmallestShareSolved * trials;
+    return followedEnough && solvedEnough ? 0 : 1;
 }
 
 int checkRecording(const Arm& arm, ArmCollision& collision, Obstacle obstacle, const std::string& nameOrPath,
@@ -187,23 +194,23 @@ int checkRecording(const Arm& arm, ArmCollision& collision, Obstacle obstacle, c
     long long samples = 0;
     long long samplesInside = 0;
     double firstSeconds = 0;
-    Contact deepest{-1e300, ""};
+    Contact deepest{-std::numeric_limits<double>::infinity(), ""};
     double deepestAtSeconds = 0;
     std::string line;
     while (std::getline(file, line)) {
         const std::optional<RecordedSample> sample = parseRecordedSample(line);
         if (!sample) continue;
-        const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, jointValuesFor(arm, sample->pose));
+        const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, modelJointsFor(arm, sample->pose));
         if (samples == 0) {
             firstSeconds = sample->seconds;
-            collision.forgiveContactsAt(linkPoses);
+            collision.ignoreContactsAlreadyIn(linkPoses);
         }
         const Contact contact = contactWith(obstacle, arm, collision, linkPoses);
-        if (contact.depth > deepest.depth) {
+        if (contact.penetrationMetres > deepest.penetrationMetres) {
             deepest = contact;
             deepestAtSeconds = sample->seconds - firstSeconds;
         }
-        if (contact.depth > 0) ++samplesInside;
+        if (contact.penetrationMetres > 0) ++samplesInside;
         ++samples;
     }
     if (samples == 0) {
@@ -212,13 +219,14 @@ int checkRecording(const Arm& arm, ArmCollision& collision, Obstacle obstacle, c
     }
 
     const char* const obstacleName = obstacle == Obstacle::Table ? "the table" : "itself";
-    if (deepest.depth > 0) {
+    if (deepest.penetrationMetres > 0) {
         std::printf("%s: the arm is in %s in %lld of %lld samples, deepest %.1f mm at %.1f s%s.\n", path.c_str(),
-                    obstacleName, samplesInside, samples, deepest.depth * 1000, deepestAtSeconds,
-                    deepest.parts.c_str());
+                    obstacleName, samplesInside, samples, deepest.penetrationMetres * 1000, deepestAtSeconds,
+                    deepest.partsSuffix.c_str());
         return 1;
     }
     std::printf("%s: the arm stays clear of %s in all %lld samples; nearest %.1f mm at %.1f s%s.\n", path.c_str(),
-                obstacleName, samples, -deepest.depth * 1000, deepestAtSeconds, deepest.parts.c_str());
+                obstacleName, samples, -deepest.penetrationMetres * 1000, deepestAtSeconds,
+                deepest.partsSuffix.c_str());
     return 0;
 }

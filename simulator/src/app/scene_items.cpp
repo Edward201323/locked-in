@@ -44,14 +44,14 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const ArmC
     }
 
     items.platform.mesh = renderer.addMesh(makeSlab(kPlatformWidth, kPlatformDepth, kPlatformHeight, 0.03, 0.003));
-    items.platform.model = translation({kPlatformCentreX, 0, collision.tableTopZ});
+    items.platform.model = translation({kPlatformCentreX, 0, collision.platformTopZ});
     items.platform.role = Role::Platform;
 
     for (const SceneObject& object : objects) {
-        const double surfaceHeight = collision.surfaceHeightAt(object.x, object.y);
+        const double surfaceHeight = collision.surfaceHeightAt(object.xMetres, object.yMetres);
         const bool isBox = object.kind == ObjectKind::Box;
-        items.objects.push_back(isBox ? makeBox(object.x, object.y, surfaceHeight, renderer)
-                                      : makeBall(object.x, object.y, surfaceHeight, renderer));
+        items.objects.push_back(isBox ? makeBox(object.xMetres, object.yMetres, surfaceHeight, renderer)
+                                      : makeBall(object.xMetres, object.yMetres, surfaceHeight, renderer));
     }
 
     items.targetMarker.mesh = renderer.addMesh(makeSphere(kTargetMarkerRadius));

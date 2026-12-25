@@ -38,7 +38,9 @@ std::string withoutEnterPrompt(const std::string& line) {
 ArmSession::ArmSession(const Options& options, const Arm& arm, ArmCollision& collision)
     : arm_(arm),
       collision_(collision),
-      poseDepth_([this](const Pose& pose) { return collision_.depthWithMargin(jointValuesFor(arm_, pose.data())); }),
+      poseDepth_([this](const Pose& pose) {
+          return collision_.penetrationWithMarginMetres(modelJointsFor(arm_, pose));
+      }),
       scriptsDir_(options.streamerDir),
       port_(std::to_string(options.port)) {}
 
@@ -219,7 +221,7 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
         sliders.ready = true;
         screenArm.arm = {sliders.goal, {}};
         screenArm.restPose = sliders.goal;
-        collision_.forgiveContactsAt(forwardKinematics(arm_.robot, jointValuesFor(arm_, sliders.goal.data())));
+        collision_.ignoreContactsAlreadyIn(forwardKinematics(arm_.robot, modelJointsFor(arm_, sliders.goal)));
         return true;
     }
     if (kind == "SUPPLY") {

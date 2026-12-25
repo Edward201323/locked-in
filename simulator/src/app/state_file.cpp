@@ -6,20 +6,21 @@
 
 namespace {
 
-const char* const kPageNames[] = {"Main", "Recording", "NewRecording", "ConfirmEdit", "ConfirmArmPlayback",
-                                  "ConfirmDelete"};
-const char* const kSourceNames[] = {"None", "Live", "Recording", "Record", "Compose", "Pose", "Edit", "ArmPlayback"};
-const char* const kSectionNames[kSectionCount] = {"Arm", "Recordings", "View", "Keys"};
-const char* const kTracingNames[] = {"waiting", "moving", "refining", "done", "failed"};
+const char* const kTestPageNames[] = {"Main",        "Recording",          "NewRecording",
+                                      "ConfirmEdit", "ConfirmArmPlayback", "ConfirmDelete"};
+const char* const kTestSourceNames[] = {"None",    "Live", "Recording", "Record",
+                                        "Compose", "Pose", "Edit",      "ArmPlayback"};
+const char* const kTestSectionNames[kSectionCount] = {"Arm", "Recordings", "View", "Keys"};
+const char* const kTestTracingNames[] = {"waiting", "moving", "refining", "done", "failed"};
 
 template <typename Enum>
 const char* nameOf(Enum value, const char* const names[]) {
     return names[static_cast<int>(value)];
 }
 
-void writeSix(std::ostream& out, const char* key, const double* values) {
+void writePose(std::ostream& out, const char* key, const Pose& values) {
     out << key << "=" << values[0];
-    for (int k = 1; k < 6; ++k) out << " " << values[k];
+    for (int k = 1; k < kJointCount; ++k) out << " " << values[k];
     out << "\n";
 }
 
@@ -29,8 +30,8 @@ void writePoint(std::ostream& out, const char* key, Vec3 point) {
 
 void writeMenu(std::ostream& out, const StateSources& from, double now) {
     const MenuState& menu = from.menu;
-    out << "page=" << nameOf(menu.page, kPageNames) << "\n";
-    out << "source=" << nameOf(from.session.source, kSourceNames) << "\n";
+    out << "page=" << nameOf(menu.page, kTestPageNames) << "\n";
+    out << "source=" << nameOf(from.session.source, kTestSourceNames) << "\n";
     out << "status=" << menu.shownStatus.text << "\n";
     out << "status_is_warning=" << menu.shownStatus.isWarning << "\n";
     out << "following=" << menu.shownActivity << "\n";
@@ -77,21 +78,21 @@ void writePlaybackAndRecording(std::ostream& out, const ArmSession& session, dou
 
 void writeArm(std::ostream& out, const StateSources& from) {
     const ArmSession& session = from.session;
-    const std::optional<ScreenPoint> ball = targetOnScreen(from.target, from.camera, from.currentView());
+    const ScreenPoint notShown{-1, -1, 0};
+    const ScreenPoint targetAt = targetOnScreen(from.target, from.camera, from.currentView()).value_or(notShown);
     out << "have_ranges=" << session.sliders.ready << "\n";
-    writeSix(out, "slider_goal", session.sliders.goal.data());
-    writeSix(out, "slider_low", session.sliders.low.data());
-    writeSix(out, "slider_high", session.sliders.high.data());
-    writeSix(out, "led_pose", session.screenArm.arm.pose.data());
-    writeSix(out, "rest_pose", session.screenArm.restPose.data());
+    writePose(out, "slider_goal", session.sliders.goal);
+    writePose(out, "slider_low", session.sliders.low);
+    writePose(out, "slider_high", session.sliders.high);
+    writePose(out, "led_pose", session.screenArm.arm.pose);
+    writePose(out, "rest_pose", session.screenArm.restPose);
     out << "ik_shown=" << from.target.shown << "\n";
     out << "ik_grabbed=" << from.target.grabbed << "\n";
     out << "ik_miss=" << from.target.missDistance << "\n";
     writePoint(out, "ik_target", from.target.position);
-    const Point ballAt = ball ? Point{ball->x, ball->y} : Point{-1, -1};
-    out << "ik_ball_at=" << ballAt.x << " " << ballAt.y << "\n";
-    const std::vector<Mat4> linkPoses = forwardKinematics(from.arm.robot, from.armOnScreen.jointValues);
-    out << "arm_depth=" << from.collision.tableDepth(linkPoses) << "\n";
+    out << "ik_ball_at=" << targetAt.x << " " << targetAt.y << "\n";
+    const std::vector<Mat4> linkPoses = forwardKinematics(from.arm.robot, from.armOnScreen.modelJoints);
+    out << "arm_depth=" << from.collision.surfacePenetrationMetres(linkPoses) << "\n";
     out << "self_depth=" << -from.collision.nearestParts(linkPoses).distance << "\n";
     out << "supply_now=" << session.motors.supplyVolts << "\n";
     out << "supply_lowest=" << session.motors.lowestSupplyVolts << "\n";
@@ -104,7 +105,7 @@ void writeView(std::ostream& out, const StateSources& from) {
     const CameraPose& camera = from.camera.pose;
     out << "style=" << from.renderer.style() << "\n";
     out << "menu_open=" << from.menu.open << "\n";
-    out << "shown=" << nameOf(from.menu.section, kSectionNames) << "\n";
+    out << "shown=" << nameOf(from.menu.section, kTestSectionNames) << "\n";
     out << "view_width=" << from.currentView().width << "\n";
     out << "table_grid=" << from.tableGrid << "\n";
     writePoint(out, "eye", camera.eye);
@@ -121,7 +122,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "samples_per_second=" << from.stats.readings.samplesPerSecond << "\n";
     out << "fps=" << from.stats.readings.framesPerSecond << "\n";
     out << "latency_ms=" << from.stats.readings.latencyMs << "\n";
-    writeSix(out, "last_sample", from.armOnScreen.sample.values);
+    writePose(out, "last_sample", from.armOnScreen.pose);
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
     out << "filming=" << from.captures.video.filming() << "\n";
@@ -129,7 +130,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
 }
 
 void writeTracing(std::ostream& out, const Progress* progress, const TracedViews& tracedViews) {
-    out << "traced=" << (progress ? nameOf(progress->state, kTracingNames) : "off") << "\n";
+    out << "traced=" << (progress ? nameOf(progress->state, kTestTracingNames) : "off") << "\n";
     out << "traced_trouble=" << (progress ? progress->trouble : "") << "\n";
     out << "traces_started=" << tracedViews.requestsSeen << "\n";
     const TracedView* const view = tracedViews.onScreen(progress);
@@ -145,7 +146,7 @@ void writeTracing(std::ostream& out, const Progress* progress, const TracedViews
     writePoint(out, "traced_eye", view->camera.eye);
     out << "traced_heading_deg=" << view->camera.heading / kDegrees << "\n";
     out << "traced_pitch_deg=" << view->camera.pitch / kDegrees << "\n";
-    writeSix(out, "traced_joints", view->joints);
+    writePose(out, "traced_joints", view->pose);
     out << "traced_grid=" << view->tableGrid << "\n";
     out << "traced_size=" << view->width << " " << view->height << "\n";
 }
@@ -153,7 +154,7 @@ void writeTracing(std::ostream& out, const Progress* progress, const TracedViews
 }
 
 ViewSize StateSources::currentView() const {
-    return viewSize(hasMenu, menu.open, windowSize(window));
+    return viewSize(interactive, menu.open, windowSize(window));
 }
 
 void writeState(std::ostream& out, const StateSources& from) {

@@ -3,14 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 #include "../kinematics.h"
 #include "../normalstore.h"
 
 namespace {
 
-const double kTableMargin = 0.001;
-const double kSelfMargin = 0.0015;
+const double kSurfaceMarginMetres = 0.001;
+const double kSelfMarginMetres = 0.0015;
 const int kOutlineDirections = 160;
 
 void printLoadedSummary(const Arm& arm, const MeshFiles& meshFiles) {
@@ -59,7 +60,7 @@ bool loadArmMeshes(const Arm& arm, const std::string& normalsPath, MeshFiles& me
 }
 
 ArmCollision::ArmCollision(const Arm& arm, const MeshFiles& meshFiles)
-    : tableTopZ(lowestPointOfBase(arm, meshFiles)), arm_(arm), self_(arm.robot, meshFiles) {
+    : platformTopZ(lowestPointOfBase(arm, meshFiles)), arm_(arm), self_(arm.robot, meshFiles) {
     std::map<std::string, std::vector<Vec3>> outlineOfMesh;
     for (const auto& [path, mesh] : meshFiles) outlineOfMesh[path] = outermostPoints(mesh, kOutlineDirections);
 
@@ -76,41 +77,41 @@ ArmCollision::ArmCollision(const Arm& arm, const MeshFiles& meshFiles)
 
 double ArmCollision::surfaceHeightAt(double x, double y) const {
     const bool onPlatform = std::fabs(x - kPlatformCentreX) <= kPlatformWidth / 2 && std::fabs(y) <= kPlatformDepth / 2;
-    return onPlatform ? tableTopZ : tableTopZ - kPlatformHeight;
+    return onPlatform ? platformTopZ : platformTopZ - kPlatformHeight;
 }
 
-double ArmCollision::tableDepth(const std::vector<Mat4>& linkPoses) const {
-    return tableDepthWithMargin(linkPoses) - kTableMargin;
+double ArmCollision::surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const {
+    return surfacePenetrationWithMarginMetres(linkPoses) - kSurfaceMarginMetres;
 }
 
 SelfCollision::Nearest ArmCollision::nearestParts(const std::vector<Mat4>& linkPoses) const {
     return self_.nearest(linkPoses);
 }
 
-double ArmCollision::depthWithMargin(const std::vector<double>& jointValues) const {
-    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, jointValues);
-    return std::max(tableDepthWithMargin(linkPoses), selfDepthWithMargin(linkPoses));
+double ArmCollision::penetrationWithMarginMetres(const std::vector<double>& modelJoints) const {
+    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJoints);
+    return std::max(surfacePenetrationWithMarginMetres(linkPoses), selfPenetrationWithMarginMetres(linkPoses));
 }
 
-double ArmCollision::tableDepthWithMargin(const std::vector<Mat4>& linkPoses) const {
-    double deepest = -1e300;
+double ArmCollision::surfacePenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const {
+    double deepest = -std::numeric_limits<double>::infinity();
     for (const LinkOutline& outline : outlines_) {
         const bool standsOnTable = outline.link == arm_.robot.root;
         if (standsOnTable) continue;
         for (const Vec3& point : outline.points) {
             const Vec3 p = transformPoint(linkPoses[outline.link], point);
-            deepest = std::max(deepest, surfaceHeightAt(p.x, p.y) + kTableMargin - p.z);
+            deepest = std::max(deepest, surfaceHeightAt(p.x, p.y) + kSurfaceMarginMetres - p.z);
         }
     }
     return deepest;
 }
 
-double ArmCollision::selfDepthWithMargin(const std::vector<Mat4>& linkPoses) const {
-    return kSelfMargin - self_.nearest(linkPoses, kSelfMargin).distance;
+double ArmCollision::selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const {
+    return kSelfMarginMetres - self_.nearest(linkPoses, kSelfMarginMetres).distance;
 }
 
-std::vector<Vec3> ArmCollision::outlinePoints(const std::vector<double>& jointValues) const {
-    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, jointValues);
+std::vector<Vec3> ArmCollision::outlinePoints(const std::vector<double>& modelJoints) const {
+    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJoints);
     std::vector<Vec3> points;
     for (const LinkOutline& outline : outlines_) {
         for (const Vec3& point : outline.points) points.push_back(transformPoint(linkPoses[outline.link], point));
@@ -118,6 +119,6 @@ std::vector<Vec3> ArmCollision::outlinePoints(const std::vector<double>& jointVa
     return points;
 }
 
-void ArmCollision::forgiveContactsAt(const std::vector<Mat4>& linkPoses) {
-    self_.forgive(linkPoses, kSelfMargin);
+void ArmCollision::ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses) {
+    self_.forgive(linkPoses, kSelfMarginMetres);
 }

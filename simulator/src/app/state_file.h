@@ -19,7 +19,7 @@ struct StateSources {
     ViewSize currentView() const;
 
     GLFWwindow* window;
-    bool hasMenu;
+    bool interactive;
     const Ui& ui;
     const Renderer& renderer;
     const Arm& arm;

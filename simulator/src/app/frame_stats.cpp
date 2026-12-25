@@ -75,7 +75,7 @@ void FrameStats::logFrame(double frameMs) const {
     }
 }
 
-void FrameStats::forgetFrame() {
+void FrameStats::dontTimeThisFrame() {
     lastFrameStart_ = -1;
 }
 
@@ -137,7 +137,7 @@ std::optional<std::string> FrameStats::newTitleOncePerSecond(double now, const U
 }
 
 void FrameStats::printSummary(const Options& options, const Renderer& renderer, const UdpReceiver& receiver,
-                              const Sample& lastSample) {
+                              long long lastSampleNumber, const Pose& lastPose) {
     const double seconds = glfwGetTime() - startedAt;
     std::printf("Drew %lld frames in %.1f s (%.1f fps).\n", frames, seconds, frames / seconds);
     if (frameTimesMs_.size() >= 2) {
@@ -152,9 +152,9 @@ void FrameStats::printSummary(const Options& options, const Renderer& renderer, 
     }
     if (frameLog_) {
         std::fclose(frameLog_);
-        std::printf("Wrote %zu frames to %s\n", frameTimesMs_.size(), options.frameLog.c_str());
+        std::printf("Wrote %zu frames to %s\n", frameTimesMs_.size(), options.frameLogPath.c_str());
     }
-    if (!options.fixedPose) printSamples(receiver, lastSample, seconds);
+    if (!options.fixedPose) printSamples(receiver, lastSampleNumber, lastPose, seconds);
 }
 
 void FrameStats::printBench(const std::string& style) const {
@@ -166,27 +166,26 @@ void FrameStats::printBench(const std::string& style) const {
                 spread.longest);
 }
 
-void FrameStats::printSamples(const UdpReceiver& receiver, const Sample& lastSample, double seconds) const {
+void FrameStats::printSamples(const UdpReceiver& receiver, long long lastSampleNumber, const Pose& lastPose,
+                              double seconds) const {
     std::printf("Received %lld samples (%.1f per second), %lld lost, %lld unreadable.\n", receiver.received,
                 receiver.received / seconds, receiver.lost, receiver.malformed);
     if (latencyTotal_.count == 0) return;
     std::printf("Sample age when a frame picked it up: %.2f ms on average over %lld frames.\n", latencyTotal_.meanMs(),
                 latencyTotal_.count);
-    std::printf("Last sample: seq %lld,", lastSample.seq);
-    for (int k = 0; k < 5; ++k) {
-        std::printf(" %s %+.1f deg,", kStreamedJointNames[k], lastSample.values[k] / kDegrees);
+    std::printf("Last sample: seq %lld,", lastSampleNumber);
+    for (int k = 0; k < kAngleCount; ++k) {
+        std::printf(" %s %+.1f deg,", kStreamedJointNames[k], lastPose[k] / kDegrees);
     }
-    std::printf(" gripper %.0f%%\n", lastSample.values[5] * 100);
+    std::printf(" gripper %.0f%%\n", lastPose[5] * 100);
 }
 
-void TracedViews::noteRequest(const Progress* progress, const CameraPose& camera, const double joints[6],
+void TracedViews::noteRequest(const Progress* progress, const CameraPose& camera, const Pose& pose,
                               bool tableGrid, int width, int height) {
     if (!progress) return;
     if (progress->asked != requestsSeen) {
         requestsSeen = progress->asked;
-        TracedView view{requestsSeen, camera, {}, tableGrid, width, height};
-        std::copy(joints, joints + 6, view.joints);
-        requested_.push_back(view);
+        requested_.push_back({requestsSeen, camera, pose, tableGrid, width, height});
     }
     while (!requested_.empty() &&
            (requested_.size() > kMostTracedViews || requested_.front().number < progress->moment)) {

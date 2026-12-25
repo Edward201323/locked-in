@@ -13,7 +13,7 @@ struct ScreenPosition {
     int y = 0;
 };
 
-std::optional<ScreenPosition> askedWindowPosition() {
+std::optional<ScreenPosition> requestedWindowPosition() {
     const char* const text = std::getenv("SO101_WINDOW_POS");
     ScreenPosition position;
     if (!text || std::sscanf(text, "%d,%d", &position.x, &position.y) != 2) return std::nullopt;
@@ -45,8 +45,8 @@ GLFWwindow* openWindow(const Options& options) {
         std::fprintf(stderr, "Could not start GLFW.\n");
         return nullptr;
     }
-    const std::optional<ScreenPosition> position = askedWindowPosition();
-    const bool hidden = std::getenv("SO101_HIDDEN") != nullptr || !options.traced.empty();
+    const std::optional<ScreenPosition> position = requestedWindowPosition();
+    const bool hidden = std::getenv("SO101_HIDDEN") != nullptr || !options.tracedPath.empty();
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);

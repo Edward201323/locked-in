@@ -17,6 +17,13 @@ const ShortcutKey kShortcutKeys[] = {
     {GLFW_KEY_P, 'p', "p"},        {GLFW_KEY_V, 'v', "v"},           {GLFW_KEY_G, 'g', "g"},
 };
 
+KeyPress typedKey(char character) {
+    KeyPress press;
+    press.key = Key::Type;
+    press.character = character;
+    return press;
+}
+
 InputQueue& inputQueueOf(GLFWwindow* window) {
     return *static_cast<InputQueue*>(glfwGetWindowUserPointer(window));
 }
@@ -27,7 +34,7 @@ void onScroll(GLFWwindow* window, double, double notches) {
 
 void onCharacter(GLFWwindow* window, unsigned int character) {
     const bool printable = character >= 32 && character <= 126;
-    if (printable) inputQueueOf(window).textKeys.push_back({Key::Type, false, false, static_cast<char>(character)});
+    if (printable) inputQueueOf(window).textKeys.push_back(typedKey(static_cast<char>(character)));
 }
 
 bool commandHeld(int modifiers) {
@@ -64,7 +71,7 @@ std::optional<KeyPress> editingKeyFor(int key, int modifiers) {
 void pasteClipboard(GLFWwindow* window, std::vector<KeyPress>& textKeys) {
     const char* const clipboard = glfwGetClipboardString(window);
     if (!clipboard) return;
-    for (const char character : std::string(clipboard)) textKeys.push_back({Key::Type, false, false, character});
+    for (const char character : std::string(clipboard)) textKeys.push_back(typedKey(character));
 }
 
 int shortcutKeyFor(int key) {
@@ -109,34 +116,32 @@ void InputQueue::clearTextKeys() {
     escapePressed = false;
 }
 
-void queueKeysAndWheel(GLFWwindow* window, InputQueue& input) {
+void installInputCallbacks(GLFWwindow* window, InputQueue& input) {
     glfwSetWindowUserPointer(window, &input);
     glfwSetKeyCallback(window, onKey);
     glfwSetScrollCallback(window, onScroll);
     glfwSetCharCallback(window, onCharacter);
 }
 
-std::vector<KeyPress> textKeysFor(const std::string& testText) {
-    std::vector<KeyPress> keys;
+void InputQueue::addTestText(const std::string& testText) {
     for (const char character : testText) {
         switch (character) {
             case '<':
-                keys.push_back({Key::Backspace});
+                textKeys.push_back({Key::Backspace});
                 break;
             case '^':
-                keys.push_back({Key::SelectAll});
+                textKeys.push_back({Key::SelectAll});
                 break;
             case '[':
-                keys.push_back({Key::Left});
+                textKeys.push_back({Key::Left});
                 break;
             case '{':
-                keys.push_back({Key::Left, true});
+                textKeys.push_back({Key::Left, true});
                 break;
             default:
-                keys.push_back({Key::Type, false, false, character});
+                textKeys.push_back(typedKey(character));
         }
     }
-    return keys;
 }
 
 std::optional<Shortcut> shortcutForTestCharacter(char character) {
@@ -169,15 +174,16 @@ Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const U
     history.wasDown = pointer.down;
     if (!pointer.down) history.pressBeganOnMenu = false;
     if (pointer.pressedNow && ui.over(pointer.x, pointer.y)) {
-        pointer.clickedMenu = true;
+        pointer.menuPressedNow = true;
         history.pressBeganOnMenu = true;
     }
+    pointer.menuHoldsMouse = history.pressBeganOnMenu;
 
     if (scripted.clickAt) {
         pointer.x = scripted.clickAt->x;
         pointer.y = scripted.clickAt->y;
-        pointer.scriptedClickOnMenu = ui.over(pointer.x, pointer.y);
-        pointer.clickedMenu = pointer.scriptedClickOnMenu;
+        pointer.menuPressedNow = ui.over(pointer.x, pointer.y);
+        if (pointer.menuPressedNow) pointer.menuHoldsMouse = true;
     }
     if (scripted.wheelAt) {
         pointer.x = scripted.wheelAt->x;
@@ -186,8 +192,8 @@ Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const U
     return pointer;
 }
 
-void turnCameraWithMouse(GLFWwindow* window, Pointer& pointer, bool targetGrabbed, PointerHistory& history,
-                         ViewCamera& camera) {
+void turnCameraUnlessTargetGrabbed(GLFWwindow* window, Pointer& pointer, bool targetGrabbed,
+                                   PointerHistory& history, ViewCamera& camera) {
     const bool turning = pointer.down && !history.pressBeganOnMenu && !targetGrabbed;
     if (turning || targetGrabbed) camera.stopGlide();
     if (turning != history.turningCamera) {

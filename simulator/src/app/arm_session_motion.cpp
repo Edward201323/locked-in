@@ -73,9 +73,9 @@ void ArmSession::tellStreamerToQuit() {
 }
 
 std::string ArmSession::blockedMessage(const Pose& refused) const {
-    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, jointValuesFor(arm_, refused.data()));
-    const double tableDepth = std::max(collision_.tableDepthWithMargin(linkPoses), 0.0);
-    const bool blockedByItself = collision_.selfDepthWithMargin(linkPoses) > tableDepth;
+    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJointsFor(arm_, refused));
+    const double tableDepth = std::max(collision_.surfacePenetrationWithMarginMetres(linkPoses), 0.0);
+    const bool blockedByItself = collision_.selfPenetrationWithMarginMetres(linkPoses) > tableDepth;
     return blockedByItself ? "The arm is in its own way" : "The table is in the way";
 }
 

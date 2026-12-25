@@ -17,6 +17,7 @@ struct Shortcut {
 
 struct InputQueue {
     void addScroll(double notches, double now);
+    void addTestText(const std::string& testText);
     void clearTextKeys();
 
     std::vector<KeyPress> textKeys;
@@ -41,8 +42,8 @@ struct Pointer {
     double y = 0;
     bool down = false;
     bool pressedNow = false;
-    bool clickedMenu = false;
-    bool scriptedClickOnMenu = false;
+    bool menuPressedNow = false;
+    bool menuHoldsMouse = false;
     bool scriptedDrag = false;
 };
 
@@ -54,12 +55,11 @@ struct PointerHistory {
     double lastY = 0;
 };
 
-void queueKeysAndWheel(GLFWwindow* window, InputQueue& input);
+void installInputCallbacks(GLFWwindow* window, InputQueue& input);
 
-std::vector<KeyPress> textKeysFor(const std::string& testText);
 std::optional<Shortcut> shortcutForTestCharacter(char character);
 std::optional<Shortcut> shortcutForTestName(const std::string& name);
 
 Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const Ui& ui, PointerHistory& history);
-void turnCameraWithMouse(GLFWwindow* window, Pointer& pointer, bool targetGrabbed, PointerHistory& history,
-                         ViewCamera& camera);
+void turnCameraUnlessTargetGrabbed(GLFWwindow* window, Pointer& pointer, bool targetGrabbed,
+                                   PointerHistory& history, ViewCamera& camera);

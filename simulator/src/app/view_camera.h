@@ -6,7 +6,7 @@
 #include "../camera.h"
 #include "options.h"
 
-enum class View { Home, Front, Side, Top };
+enum class ViewPreset { Home, Front, Side, Top };
 
 struct ViewSize {
     double width;
@@ -34,14 +34,14 @@ struct MoveKeys {
 
 class ViewCamera {
 public:
-    ViewCamera(const Options& options, double tableTopZ);
+    ViewCamera(const Options& options, double platformTopZ);
 
     CameraAxes axes() const;
     Vec3 rayThrough(double x, double y, ViewSize view) const;
     std::optional<ScreenPoint> project(Vec3 point, ViewSize view) const;
 
-    void goToView(View view, const std::vector<Vec3>& armOutline);
-    void followGlide(double frameStart, bool wheelTurnedOverView, double scrollGestureBeganAt);
+    void goToPreset(ViewPreset view, const std::vector<Vec3>& armOutline);
+    void followGlide(double frameStart, bool scrollingOverView, double scrollGestureBeganAt);
     void stopGlide();
     bool gliding() const;
 
@@ -49,7 +49,7 @@ public:
     void moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart);
 
     CameraPose pose;
-    double verticalFov;
+    double verticalFovRadians;
 
 private:
     struct Glide {
@@ -60,7 +60,7 @@ private:
     CameraPose home_;
     CameraRoom room_;
     double lowestEyeZ_;
-    bool viewsGlide_;
+    bool animatesViewChanges_;
     std::optional<Glide> glide_;
     double movedAt_;
 };

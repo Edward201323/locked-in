@@ -32,7 +32,7 @@ public:
     bool openFrameLog(const std::string& path);
 
     void beginFrame(double frameStart);
-    void forgetFrame();
+    void dontTimeThisFrame();
     void sampleDrawn(const Sample& sample);
     void pictureDrawn(const Progress* progress);
     void addBenchFrame(double renderMs, int width, int height);
@@ -43,7 +43,7 @@ public:
 
     std::optional<std::string> newTitleOncePerSecond(double now, const UdpReceiver& receiver, bool fixedPose);
     void printSummary(const Options& options, const Renderer& renderer, const UdpReceiver& receiver,
-                      const Sample& lastSample);
+                      long long lastSampleNumber, const Pose& lastPose);
 
     const double startedAt;
     long long frames = 0;
@@ -52,7 +52,8 @@ public:
 private:
     void logFrame(double frameMs) const;
     void printBench(const std::string& style) const;
-    void printSamples(const UdpReceiver& receiver, const Sample& lastSample, double seconds) const;
+    void printSamples(const UdpReceiver& receiver, long long lastSampleNumber, const Pose& lastPose,
+                      double seconds) const;
 
     std::FILE* frameLog_ = nullptr;
     std::vector<double> frameTimesMs_;
@@ -77,7 +78,7 @@ private:
 struct TracedView {
     long number;
     CameraPose camera;
-    double joints[6];
+    Pose pose;
     bool tableGrid;
     int width;
     int height;
@@ -85,8 +86,8 @@ struct TracedView {
 
 class TracedViews {
 public:
-    void noteRequest(const Progress* progress, const CameraPose& camera, const double joints[6], bool tableGrid,
-                     int width, int height);
+    void noteRequest(const Progress* progress, const CameraPose& camera, const Pose& pose, bool tableGrid, int width,
+                     int height);
     const TracedView* onScreen(const Progress* progress) const;
 
     long requestsSeen = 0;

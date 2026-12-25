@@ -23,18 +23,18 @@ public:
 
     double surfaceHeightAt(double x, double y) const;
 
-    double tableDepth(const std::vector<Mat4>& linkPoses) const;
+    double surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const;
     SelfCollision::Nearest nearestParts(const std::vector<Mat4>& linkPoses) const;
 
-    double depthWithMargin(const std::vector<double>& jointValues) const;
-    double tableDepthWithMargin(const std::vector<Mat4>& linkPoses) const;
-    double selfDepthWithMargin(const std::vector<Mat4>& linkPoses) const;
+    double penetrationWithMarginMetres(const std::vector<double>& modelJoints) const;
+    double surfacePenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const;
+    double selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const;
 
-    std::vector<Vec3> outlinePoints(const std::vector<double>& jointValues) const;
+    std::vector<Vec3> outlinePoints(const std::vector<double>& modelJoints) const;
 
-    void forgiveContactsAt(const std::vector<Mat4>& linkPoses);
+    void ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses);
 
-    const double tableTopZ;
+    const double platformTopZ;
 
 private:
     struct LinkOutline {

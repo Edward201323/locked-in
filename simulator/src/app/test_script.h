@@ -11,11 +11,9 @@
 #include "state_file.h"
 #include "user_input.h"
 
-struct ScriptTargets {
-    GLFWwindow* window;
+struct ScriptHandles {
     Ui& ui;
     InputQueue& input;
-    const Arm& arm;
     ArmOnScreen& armOnScreen;
     double& listScrollNotches;
     bool& quitRequested;
@@ -23,7 +21,7 @@ struct ScriptTargets {
 };
 
 struct ScriptedInput {
-    double nextStepAt = 0.5;
+    double nextStepAtSinceStart = 0.5;
 
     std::string awaitedStateLine;
     double awaitDeadline = 0;
@@ -45,17 +43,17 @@ struct ScriptedInput {
 
 class TestScript {
 public:
-    TestScript(const TestInputOptions& options, const ScriptTargets& targets);
+    TestScript(const TestInputOptions& options, const ScriptHandles& handles);
 
     void addPressedKeys(double sinceStart, std::vector<Shortcut>& shortcuts);
     void checkAwaitedState(double frameStart);
     void runDueStep(double frameStart, double sinceStart, std::vector<Shortcut>& shortcuts);
     void typeOptionText(double sinceStart);
-    ScriptedPointer pointerInput(double frameStart, double sinceStart);
+    ScriptedPointer takeScriptedPointer(double frameStart, double sinceStart);
     bool holdsKey(int key, double frameStart) const;
 
-    bool wantsShot() const;
-    void saveShotIfAsked(Renderer& renderer, int width, int height);
+    bool shotRequested() const;
+    void saveRequestedShot(Renderer& renderer, int width, int height);
 
     void fail(const std::string& message);
 
@@ -70,7 +68,7 @@ private:
     static std::vector<Step> stepsIn(const std::string& script);
 
     const TestInputOptions& options_;
-    ScriptTargets targets_;
+    ScriptHandles handles_;
     std::vector<Step> steps_;
     size_t stepsDone_ = 0;
     ScriptedInput scripted_;

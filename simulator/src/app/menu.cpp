@@ -64,7 +64,7 @@ void drawStatusAndStop(Column& column, const MenuFrame& frame, bool taskBelow, M
 }
 
 void drawPage(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
-              ViewControls& view, const GripperTarget& target, double& wheelNotches) {
+              SceneControls& view, const GripperTarget& target, double& wheelNotches) {
     const double left = frame.windowWidth - kRailWidth - kPageWidth;
     ui.panel(left, 0, kPageWidth, frame.view.height, theme::panel);
     ui.rect(left - 1, 0, 1, frame.view.height, theme::edge);
@@ -159,32 +159,32 @@ bool playingSelectedRecording(const MenuState& menu, const ArmSession& session) 
     return session.source == Source::PlayOnScreen && session.recordingName == menu.selectedRecording;
 }
 
-void ViewControls::goToView(View view) {
-    camera.goToView(view, collision.outlinePoints(armOnScreen.jointValues));
+void SceneControls::goToPreset(ViewPreset view) {
+    camera.goToPreset(view, collision.outlinePoints(armOnScreen.modelJoints));
 }
 
-ViewSize viewSize(bool hasMenu, bool menuOpen, WindowSize windowPoints) {
+ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints) {
     const double height = windowPoints.height;
-    if (!hasMenu) return {static_cast<double>(windowPoints.width), height};
+    if (!interactive) return {static_cast<double>(windowPoints.width), height};
     const double menuWidth = kRailWidth + (menuOpen ? kPageWidth : 0);
     return {std::max(windowPoints.width - menuWidth, 1.0), height};
 }
 
-FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, ViewControls& view, bool& menuOpen) {
+FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& view, bool& menuOpen) {
     FrameKeys keys;
     for (const Shortcut& shortcut : shortcuts) {
         switch (shortcut.key) {
             case GLFW_KEY_R:
-                view.goToView(View::Home);
+                view.goToPreset(ViewPreset::Home);
                 break;
             case GLFW_KEY_1:
-                view.goToView(View::Front);
+                view.goToPreset(ViewPreset::Front);
                 break;
             case GLFW_KEY_2:
-                view.goToView(View::Side);
+                view.goToPreset(ViewPreset::Side);
                 break;
             case GLFW_KEY_3:
-                view.goToView(View::Top);
+                view.goToPreset(ViewPreset::Top);
                 break;
             case GLFW_KEY_P:
                 view.captures.pictureRequest = shortcut.shift ? PictureRequest::WholeWindow : PictureRequest::ViewOnly;
@@ -245,7 +245,7 @@ void playSelectedRecording(MenuState& menu, ArmSession& session) {
 }
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
-              ViewControls& view, const GripperTarget& target, double& wheelNotches) {
+              SceneControls& view, const GripperTarget& target, double& wheelNotches) {
     const bool busy = mustBeFinishedFirst(currentTask(menu, session));
     if (busy && !menu.wasBusy) menu.section = sectionOfTask(menu, session);
     menu.wasBusy = busy;

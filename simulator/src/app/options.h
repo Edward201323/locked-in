@@ -9,6 +9,9 @@
 #include "../pathtracer/engine.h"
 #include "../pretend_arm.h"
 
+constexpr int kSmallestWindowWidth = 400;
+constexpr int kSmallestWindowHeight = 300;
+
 struct Point {
     double x = 0;
     double y = 0;
@@ -23,8 +26,8 @@ enum class ObjectKind { Box, Ball };
 
 struct SceneObject {
     ObjectKind kind;
-    double x;
-    double y;
+    double xMetres;
+    double yMetres;
 };
 
 struct CameraPlacement {
@@ -53,7 +56,7 @@ struct Options {
     int port = 18400;
 
     bool followLiveArm = false;
-    std::string playRecording;
+    std::string playRecordingName;
     std::optional<Pose> fixedPose;
     double viewAzimuthDegrees = -55;
     double viewElevationDegrees = 17;
@@ -67,16 +70,16 @@ struct Options {
 
     bool dumpForwardKinematics = false;
     int inverseKinematicsTrials = 0;
-    std::string checkTable;
-    std::string checkSelf;
-    std::string screenshot;
+    std::string checkTableRecording;
+    std::string checkSelfRecording;
+    std::string screenshotPath;
     double screenshotAfterSeconds = 0;
     int benchFrames = 0;
-    std::string frameLog;
-    std::string traced;
-    std::string traceLinear;
+    std::string frameLogPath;
+    std::string tracedPath;
+    std::string traceLinearPath;
     bool traceOnCpu = false;
-    pathtracer::Settings trace;
+    pathtracer::Settings traceSettings;
 
     TestInputOptions testInput;
 };

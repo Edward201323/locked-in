@@ -26,5 +26,5 @@ void drawTask(Column& column, const MenuFrame& frame, TaskDetail detail, MenuSta
 void drawArmPage(Column& column, MenuState& menu, ArmSession& session);
 void drawRecordingsPage(Column& column, MenuState& menu, ArmSession& session, const RecordingList& recordings,
                         double& wheelNotches);
-void drawViewPage(Column& column, ViewControls& view, double frameStart);
+void drawViewPage(Column& column, SceneControls& view, double frameStart);
 void drawKeysPage(Column& column);

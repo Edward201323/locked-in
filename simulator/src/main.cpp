@@ -35,11 +35,11 @@ int main(int argc, char** argv) {
     MeshFiles meshFiles;
     if (!loadArmMeshes(arm, options.normals, meshFiles, error)) return failWith(error);
     ArmCollision collision(arm, meshFiles);
-    if (!options.checkTable.empty()) {
-        return checkRecording(arm, collision, Obstacle::Table, options.checkTable, options.streamerDir);
+    if (!options.checkTableRecording.empty()) {
+        return checkRecording(arm, collision, Obstacle::Table, options.checkTableRecording, options.streamerDir);
     }
-    if (!options.checkSelf.empty()) {
-        return checkRecording(arm, collision, Obstacle::ArmItself, options.checkSelf, options.streamerDir);
+    if (!options.checkSelfRecording.empty()) {
+        return checkRecording(arm, collision, Obstacle::ArmItself, options.checkSelfRecording, options.streamerDir);
     }
     return runWindow(options, arm, meshFiles, collision);
 }

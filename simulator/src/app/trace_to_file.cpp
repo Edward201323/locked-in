@@ -48,15 +48,15 @@ TracedPhotograph takePhotograph(pathtracer::Engine& engine, Clock::time_point sa
 
 bool saveTracedFiles(const Options& options, const pathtracer::Engine& engine, const TracedPhotograph& photograph,
                      int width, int height) {
-    if (!options.traceLinear.empty() && !pathtracer::writePfm(options.traceLinear, engine.picture())) {
-        std::fprintf(stderr, "Could not save %s\n", options.traceLinear.c_str());
+    if (!options.traceLinearPath.empty() && !pathtracer::writePfm(options.traceLinearPath, engine.picture())) {
+        std::fprintf(stderr, "Could not save %s\n", options.traceLinearPath.c_str());
         return false;
     }
-    if (!writePng(options.traced, width, height, photograph.pixels)) {
-        std::fprintf(stderr, "Could not save %s\n", options.traced.c_str());
+    if (!writePng(options.tracedPath, width, height, photograph.pixels)) {
+        std::fprintf(stderr, "Could not save %s\n", options.tracedPath.c_str());
         return false;
     }
-    std::printf("Saved %s\n", options.traced.c_str());
+    std::printf("Saved %s\n", options.tracedPath.c_str());
     return true;
 }
 
@@ -64,15 +64,19 @@ bool saveTracedFiles(const Options& options, const pathtracer::Engine& engine, c
 
 bool traceToFile(const Options& options, const Scene& scene, const std::vector<DrawItem>& items,
                  const std::vector<SceneMesh>& meshes, int width, int height) {
-    const Clock::time_point preparing = Clock::now();
+    const Clock::time_point tablesStarted = Clock::now();
     pathtracer::glossTable();
-    const double tablesMs = msSince(preparing);
+    const double tablesMs = msSince(tablesStarted);
+
+    const Clock::time_point shadersStarted = Clock::now();
     const bool useChip = !options.traceOnCpu && graphicsChipCanTrace();
-    const double shadersMs = msSince(preparing) - tablesMs;
+    const double shadersMs = msSince(shadersStarted);
+
+    const Clock::time_point meshesStarted = Clock::now();
     pathtracer::StudioSet set;
-    const std::shared_ptr<const pathtracer::World> firstWorld = set.arrange(items, meshes, scene.tableGrid);
-    if (useChip) pathtracer::MetalExposure::prepare(*firstWorld);
-    const double meshesMs = msSince(preparing) - tablesMs - shadersMs;
+    const std::shared_ptr<const pathtracer::World> worldForPreparing = set.arrange(items, meshes, scene.tableGrid);
+    if (useChip) pathtracer::MetalExposure::prepare(*worldForPreparing);
+    const double meshesMs = msSince(meshesStarted);
     std::printf("Prepared: meshes %.0f ms, tables %.0f ms, shaders %.0f ms\n", meshesMs, tablesMs, shadersMs);
 
     const Clock::time_point started = Clock::now();
@@ -80,9 +84,9 @@ bool traceToFile(const Options& options, const Scene& scene, const std::vector<D
     const pathtracer::View view = pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, width, height);
     std::unique_ptr<pathtracer::Engine> engine;
     if (useChip) {
-        engine = std::make_unique<pathtracer::MetalExposure>(world, view, options.trace);
+        engine = std::make_unique<pathtracer::MetalExposure>(world, view, options.traceSettings);
     } else {
-        engine = std::make_unique<pathtracer::Exposure>(world, view, options.trace);
+        engine = std::make_unique<pathtracer::Exposure>(world, view, options.traceSettings);
     }
     const double buildMs = msSince(started);
 
@@ -91,7 +95,7 @@ bool traceToFile(const Options& options, const Scene& scene, const std::vector<D
     const std::string failure = engine->failure();
     if (!failure.empty()) {
         sayTracingOnProcessor(failure);
-        engine = std::make_unique<pathtracer::Exposure>(world, view, options.trace);
+        engine = std::make_unique<pathtracer::Exposure>(world, view, options.traceSettings);
         photograph = takePhotograph(*engine, samplingStarted);
     }
     const double totalMs = msSince(started);
@@ -100,7 +104,7 @@ bool traceToFile(const Options& options, const Scene& scene, const std::vector<D
     const auto* const chipEngine = dynamic_cast<const pathtracer::MetalExposure*>(engine.get());
     if (chipEngine) {
         const pathtracer::MetalExposure::Times chip = chipEngine->times();
-        if (!options.trace.raw) denoiseMs = chip.filter;
+        if (!options.traceSettings.raw) denoiseMs = chip.filter;
         std::printf("On the chip: samples %.1f ms, filter %.1f ms, developing %.1f ms\n", chip.samples, chip.filter,
                     chip.develop);
     }
