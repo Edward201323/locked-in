@@ -575,7 +575,7 @@ void Surfaces::findFlats() {
     for (uint32_t f = 0; f < faceCount(); ++f) {
         Face& face = faces_[f];
         if (face.cylinder != kNone || face.width < 50 * near_) continue;
-        float border = 0, alike = 0, fine = 0, gently = 0, steepest = 0;
+        float border = 0, alike = 0, fine = 0, gently = 0;
         turns.clear();
         eachBorder(f, [&](uint32_t c, uint32_t other) {
             const float long_ = length(place(next(c)) - place(c)), turn = apart(face.facing, faces_[other].facing);
@@ -583,7 +583,6 @@ void Surfaces::findFlats() {
             if (turn > limit_) return;
             const bool wide = faces_[other].width > face.width / 3;
             gently += turn < gentle_ ? long_ : 0;
-            steepest = std::max(steepest, turn);
             if (wide) alike += long_;
             if (wide && turn < kFine) fine += long_;
             turns.push_back({cross(face.facing, faces_[other].facing), wide && faces_[other].width < face.width * 3});
@@ -598,9 +597,8 @@ void Surfaces::findFlats() {
             }
             return false;
         };
-        // A small triangle by itself that turns on all sides, with no edge anywhere, is a piece of a curve too, whatever its
-        // neighbours are. One that hardly turns at all is flat as it is.
-        if (faces_[f + 1].firstTriangle - face.firstTriangle == 1 && face.width < 200 * near_ && gently > 0.95f * border && steepest > apart(4 * kDegree)) continue;
+        // A small triangle by itself with no edge around it at all is a piece of a curve too, whatever its neighbours are.
+        if (faces_[f + 1].firstTriangle - face.firstTriangle == 1 && face.width < 200 * near_ && gently > 0.95f * border) continue;
         face.flat = alike < 0.4f * border || (fine < 0.1f * border && !curved());
     }
     // Two that meet at a degree or so are pieces of something slightly curved, and only the larger one can pass for flat.
