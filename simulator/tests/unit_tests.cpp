@@ -3380,7 +3380,7 @@ void testProcess(const std::string& folder) {
         const auto start = std::chrono::steady_clock::now();
         {
             ChildProcess child;
-            CHECK(child.start(shell(foldsAway, marker), error, true));
+            CHECK(child.start(shell(foldsAway, marker), error, OnStop::LetFinish));
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             CHECK(child.pollRunning());
         }
@@ -3393,7 +3393,7 @@ void testProcess(const std::string& folder) {
     {
         const std::string marker = folder + "/finished-when-told";
         ChildProcess child;
-        CHECK(child.start(shell(foldsAway + "; echo back at rest", marker), error, true));
+        CHECK(child.start(shell(foldsAway + "; echo back at rest", marker), error, OnStop::LetFinish));
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         child.closeInput();
         CHECK(child.pollRunning());
@@ -3406,7 +3406,7 @@ void testProcess(const std::string& folder) {
     {
         const std::string marker = folder + "/finished-despite-stop";
         ChildProcess child;
-        CHECK(child.start(shell("trap '' INT; cat > /dev/null; sleep 2.5; echo finished > \"$0\"", marker), error, true));
+        CHECK(child.start(shell("trap '' INT; cat > /dev/null; sleep 2.5; echo finished > \"$0\"", marker), error, OnStop::LetFinish));
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         child.stop();
         CHECK_MSG(waitUntil([&]() { return std::filesystem::exists(marker); }, 4),

@@ -131,8 +131,9 @@ void ArmSession::start(Source kind, const std::string& name) {
     forgetPlaybackLength();
 
     std::string error;
-    const bool finishesWhenInputCloses = kind == Source::DriveArm || kind == Source::PlayOnArm;
-    if (!armScript.start(commandFor(kind, name), error, finishesWhenInputCloses)) {
+    const bool movesRealArm = kind == Source::DriveArm || kind == Source::PlayOnArm;
+    const OnStop onStop = movesRealArm ? OnStop::LetFinish : OnStop::Interrupt;
+    if (!armScript.start(commandFor(kind, name), error, onStop)) {
         source = Source::None;
         notice = {error, true};
         return;

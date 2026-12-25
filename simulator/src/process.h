@@ -3,11 +3,13 @@
 #include <string>
 #include <vector>
 
+enum class OnStop { Interrupt, LetFinish };
+
 class ChildProcess {
 public:
     ~ChildProcess();
 
-    bool start(const std::vector<std::string>& command, std::string& error, bool finishesWhenInputCloses = false);
+    bool start(const std::vector<std::string>& command, std::string& error, OnStop onStop = OnStop::Interrupt);
 
     void send(const std::string& text);
 
@@ -31,7 +33,7 @@ private:
     void closePipesAndForget();
 
     int pid_ = -1, output_ = -1, input_ = -1, exitCode_ = 0;
-    bool finishesWhenInputCloses_ = false;
+    OnStop onStop_ = OnStop::Interrupt;
     std::string partial_, lastLine_;
     std::vector<std::string> lines_;
 };
