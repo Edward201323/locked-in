@@ -150,7 +150,7 @@ struct Soup {
 
     uint32_t corner(float3 p, float3 n) {
         vertices.insert(vertices.end(), {p.x, p.y, p.z, n.x, n.y, n.z});
-        return static_cast<uint32_t>(vertices.size() / 6 - 1);
+        return static_cast<uint32_t>(vertices.size() / kFloatsPerVertex - 1);
     }
     void triangle(float3 a, float3 b, float3 c) {
         const float3 across = simd::cross(b - a, c - a);
@@ -164,7 +164,7 @@ struct Soup {
         triangle(a, b, c);
         triangle(a, c, d);
     }
-    std::shared_ptr<const Shape> shape() const { return std::make_shared<Shape>(vertices, 6, indices); }
+    std::shared_ptr<const Shape> shape() const { return std::make_shared<Shape>(vertices, kFloatsPerVertex, indices); }
 };
 
 inline Soup ball(float radius, int across, double opening = 0, bool flat = false, bool inside = false) {
@@ -181,8 +181,9 @@ inline Soup ball(float radius, int across, double opening = 0, bool flat = false
         if (flat) {
             soup.triangle(a * radius, b * radius, c * radius);
             if (!inside) return;
-            for (size_t corner = soup.vertices.size() - 18; corner < soup.vertices.size(); corner += 6) {
-                for (int k = 3; k < 6; ++k) soup.vertices[corner + k] *= -1;
+            for (size_t corner = soup.vertices.size() - kFloatsPerTriangle; corner < soup.vertices.size();
+                 corner += kFloatsPerVertex) {
+                for (size_t k = kFloatsBeforeNormal; k < kFloatsPerVertex; ++k) soup.vertices[corner + k] *= -1;
             }
             return;
         }
@@ -203,9 +204,9 @@ inline Soup ball(float radius, int across, double opening = 0, bool flat = false
 }
 
 inline Shape shapeLike(const Mesh& mesh) {
-    std::vector<uint32_t> indices(mesh.vertices.size() / 6);
+    std::vector<uint32_t> indices(mesh.vertices.size() / kFloatsPerVertex);
     for (size_t i = 0; i < indices.size(); ++i) indices[i] = static_cast<uint32_t>(i);
-    return Shape(mesh.vertices, 6, indices);
+    return Shape(mesh.vertices, kFloatsPerVertex, indices);
 }
 
 inline Soup randomSoup(int count, uint64_t seed, float reach, float size) {

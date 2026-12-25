@@ -14,7 +14,6 @@ namespace {
 const size_t kBinaryHeaderBytes = 84;
 const size_t kBinaryCountOffset = 80;
 const size_t kBinaryTriangleBytes = 50;
-const size_t kFloatsPerTriangle = 3 * kFloatsPerVertex;
 
 Vec3 facetNormal(const Vec3 corners[3], const Vec3& fileNormal) {
     const Vec3 normal = cross(corners[1] - corners[0], corners[2] - corners[0]);
@@ -41,10 +40,10 @@ void writePositions(Mesh& mesh, size_t triangle, const Vec3 corners[3]) {
 void writeNormal(Mesh& mesh, size_t triangle, const Vec3& normal) {
     float* const floats = &mesh.vertices[triangle * kFloatsPerTriangle];
     for (int i = 0; i < 3; ++i) {
-        float* const vertex = floats + i * kFloatsPerVertex;
-        vertex[3] = static_cast<float>(normal.x);
-        vertex[4] = static_cast<float>(normal.y);
-        vertex[5] = static_cast<float>(normal.z);
+        float* const vertexNormal = floats + i * kFloatsPerVertex + kFloatsBeforeNormal;
+        vertexNormal[0] = static_cast<float>(normal.x);
+        vertexNormal[1] = static_cast<float>(normal.y);
+        vertexNormal[2] = static_cast<float>(normal.z);
     }
 }
 

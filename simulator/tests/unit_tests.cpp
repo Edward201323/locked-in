@@ -261,11 +261,13 @@ std::string asciiStl(const std::vector<Triangle>& triangles) {
 }
 
 Vec3 cornerPosition(const Mesh& mesh, size_t corner) {
-    return {mesh.vertices[corner * 6], mesh.vertices[corner * 6 + 1], mesh.vertices[corner * 6 + 2]};
+    const float* const position = &mesh.vertices[corner * kFloatsPerVertex];
+    return {position[0], position[1], position[2]};
 }
 
 Vec3 cornerNormal(const Mesh& mesh, size_t corner) {
-    return {mesh.vertices[corner * 6 + 3], mesh.vertices[corner * 6 + 4], mesh.vertices[corner * 6 + 5]};
+    const float* const normal = &mesh.vertices[corner * kFloatsPerVertex + kFloatsBeforeNormal];
+    return {normal[0], normal[1], normal[2]};
 }
 
 Triangle triangleAt(const Mesh& mesh, size_t triangle) {
@@ -305,7 +307,9 @@ double reachOf(const std::vector<Vec3>& points, Vec3 direction) {
 
 std::vector<Vec3> allCorners(const Mesh& mesh) {
     std::vector<Vec3> points;
-    for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) points.push_back(cornerPosition(mesh, corner));
+    for (size_t corner = 0; corner < mesh.vertices.size() / kFloatsPerVertex; ++corner) {
+        points.push_back(cornerPosition(mesh, corner));
+    }
     return points;
 }
 
@@ -442,7 +446,7 @@ void testStl(const std::string& folder) {
     writeFile(folder + "/box-binary.stl", binaryStl(box));
     CHECK(loadStl(folder + "/box-binary.stl", binary, error));
     CHECK(binary.triangleCount() == 12);
-    CHECK(binary.vertices.size() == 12 * 18);
+    CHECK(binary.vertices.size() == 12 * kFloatsPerTriangle);
     CHECK_VEC(binary.low, low, 1e-6);
     CHECK_VEC(binary.high, high, 1e-6);
     for (size_t t = 0; t < binary.triangleCount(); ++t) {
@@ -538,7 +542,7 @@ void testStl(const std::string& folder) {
             CHECK(mesh.triangleCount() > 10);
             CHECK(length(mesh.high - mesh.low) > 0.005 && length(mesh.high - mesh.low) < 0.5);
             bool unit = true;
-            for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) {
+            for (size_t corner = 0; corner < mesh.vertices.size() / kFloatsPerVertex; ++corner) {
                 unit = unit && std::fabs(length(cornerNormal(mesh, corner)) - 1) < 1e-3;
             }
             CHECK_MSG(unit, file + " has a normal that is not of length 1");
@@ -564,7 +568,7 @@ void testStl(const std::string& folder) {
         smoothNormals(within, 35);
         Mesh beyond = flat;
         smoothNormals(beyond, 25);
-        for (size_t corner = 0; corner < flat.vertices.size() / 6; ++corner) {
+        for (size_t corner = 0; corner < flat.vertices.size() / kFloatsPerVertex; ++corner) {
             const Vec3 p = cornerPosition(flat, corner), before = cornerNormal(flat, corner);
             CHECK_VEC(cornerNormal(within, corner), std::fabs(before.z) > 0.5 ? before : normalize({p.x, p.y, 0}),
                       1e-4);
@@ -579,11 +583,11 @@ void testStl(const std::string& folder) {
         CHECK(ball.triangleCount() == 2 * 24 * 48 - 2 * 48);
         const Mesh flat = ball;
         smoothNormals(ball, 35);
-        std::vector<size_t> order(ball.vertices.size() / 6);
+        std::vector<size_t> order(ball.vertices.size() / kFloatsPerVertex);
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
         auto place = [&](size_t corner) {
-            return std::make_tuple(ball.vertices[corner * 6], ball.vertices[corner * 6 + 1],
-                                   ball.vertices[corner * 6 + 2]);
+            const float* const position = &ball.vertices[corner * kFloatsPerVertex];
+            return std::make_tuple(position[0], position[1], position[2]);
         };
         std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return place(a) < place(b); });
         int places = 0, differedBefore = 0;
@@ -610,7 +614,7 @@ void testStl(const std::string& folder) {
         CHECK(cylinder.triangleCount() == 4 * 32);
         const Mesh flat = cylinder;
         smoothNormals(cylinder, 35);
-        for (size_t corner = 0; corner < cylinder.vertices.size() / 6; ++corner) {
+        for (size_t corner = 0; corner < cylinder.vertices.size() / kFloatsPerVertex; ++corner) {
             const Vec3 p = cornerPosition(cylinder, corner);
             const Vec3 before = cornerNormal(flat, corner), after = cornerNormal(cylinder, corner);
             if (std::fabs(before.z) > 0.5) {
@@ -825,7 +829,7 @@ double degreesBetween(Vec3 a, Vec3 b) {
 
 double furthestFromFacets(const Mesh& mesh) {
     double most = 0;
-    for (size_t corner = 0; corner < mesh.vertices.size() / 6; corner += 3) {
+    for (size_t corner = 0; corner < mesh.vertices.size() / kFloatsPerVertex; corner += 3) {
         const Vec3 a = cornerPosition(mesh, corner);
         const Vec3 facing = cross(cornerPosition(mesh, corner + 1) - a, cornerPosition(mesh, corner + 2) - a);
         for (int k = 0; k < 3; ++k) most = std::max(most, degreesBetween(cornerNormal(mesh, corner + k), facing));
@@ -929,7 +933,7 @@ void testNormals(const std::string& folder) {
             Mesh slab = meshOf(barTriangles(outline, 0.08), folder);
             const Mesh flat = slab;
             smoothNormals(slab, 35);
-            for (size_t corner = 0; corner < slab.vertices.size() / 6; ++corner) {
+            for (size_t corner = 0; corner < slab.vertices.size() / kFloatsPerVertex; ++corner) {
                 const Vec3 facing = cornerNormal(flat, corner), n = cornerNormal(slab, corner);
                 const bool onBevel = std::fabs(facing.z) > 0.01 && std::fabs(facing.z) < 0.9999;
                 if (onBevel) {
@@ -1040,7 +1044,7 @@ void testNormals(const std::string& folder) {
         }
         Mesh mesh = meshOf(block, folder);
         smoothNormals(mesh, 35);
-        for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) {
+        for (size_t corner = 0; corner < mesh.vertices.size() / kFloatsPerVertex; ++corner) {
             const Vec3 facing = normalOf(triangleAt(mesh, corner / 3));
             if (std::fabs(facing.x) > 1e-3 || facing.z > -0.1 || facing.z < -0.5) continue;
             const double leans = degreesBetween(cornerNormal(mesh, corner), facing);
@@ -1057,7 +1061,7 @@ void testNormals(const std::string& folder) {
         }
         Mesh mesh = meshOf(extruded(outline, {0, 0, 0.0096}, {0, -0.01, 0}), folder);
         smoothNormals(mesh, 35);
-        for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) {
+        for (size_t corner = 0; corner < mesh.vertices.size() / kFloatsPerVertex; ++corner) {
             const Vec3 facing = normalOf(triangleAt(mesh, corner / 3));
             if (facing.y < 0.99999) continue;
             const double leans = degreesBetween(cornerNormal(mesh, corner), facing);
@@ -1071,12 +1075,12 @@ void testNormals(const std::string& folder) {
         const float infinity = std::numeric_limits<float>::infinity();
         for (float odd : {std::nanf(""), -std::nanf(""), infinity, -infinity}) {
             Mesh mesh = box;
-            const float damaged[18] = {odd, 0.02f, 0.03f, 0, 0, 1,
-                                       0.02f, 0.02f, 0.03f, 0, 0, 1,
-                                       0.02f, 0.03f, 0.03f, 0, 0, 1};
-            mesh.vertices.insert(mesh.vertices.end(), damaged, damaged + 18);
+            const float damaged[kFloatsPerTriangle] = {odd, 0.02f, 0.03f, 0, 0, 1,
+                                                       0.02f, 0.02f, 0.03f, 0, 0, 1,
+                                                       0.02f, 0.03f, 0.03f, 0, 0, 1};
+            mesh.vertices.insert(mesh.vertices.end(), damaged, damaged + kFloatsPerTriangle);
             smoothNormals(mesh, 35);
-            for (size_t corner = 0; corner < box.vertices.size() / 6; ++corner) {
+            for (size_t corner = 0; corner < box.vertices.size() / kFloatsPerVertex; ++corner) {
                 CHECK_VEC(cornerNormal(mesh, corner), cornerNormal(box, corner), 1e-6);
             }
         }
@@ -1231,11 +1235,12 @@ void testNormals(const std::string& folder) {
         for (int which = 0; which < 2; ++which) {
             Mesh mesh = meshOf(*orders[which], folder);
             smoothNormals(mesh, 35);
-            for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) {
+            for (size_t corner = 0; corner < mesh.vertices.size() / kFloatsPerVertex; ++corner) {
                 const size_t first = corner - corner % 3;
                 std::vector<std::array<float, 3>> of;
                 for (size_t k = first; k < first + 3; ++k) {
-                    of.push_back({mesh.vertices[k * 6], mesh.vertices[k * 6 + 1], mesh.vertices[k * 6 + 2]});
+                    const float* const position = &mesh.vertices[k * kFloatsPerVertex];
+                    of.push_back({position[0], position[1], position[2]});
                 }
                 std::array<float, 12> key;
                 std::copy_n(of[corner % 3].begin(), 3, key.begin());
@@ -1259,7 +1264,7 @@ void testNormals(const std::string& folder) {
         smoothNormals(metres, 35);
         smoothNormals(millimetres, 35);
         double most = 0;
-        for (size_t corner = 0; corner < metres.vertices.size() / 6; ++corner) {
+        for (size_t corner = 0; corner < metres.vertices.size() / kFloatsPerVertex; ++corner) {
             most = std::max(most, degreesBetween(cornerNormal(metres, corner), cornerNormal(millimetres, corner)));
         }
         CHECK_NEAR(most, 0, 0.01);
@@ -1417,7 +1422,7 @@ void testNormalStore(const std::string& folder) {
         const std::map<std::string, Mesh> large = withoutStore({file});
         CHECK_MSG(NormalStore::write(damaged, large, error), error);
         CHECK(partsComputedWith(damaged, large) == 0);
-        CHECK(readFile(damaged).size() > 65536 * 12 + large.at(file).vertices.size() / 6 * 4);
+        CHECK(readFile(damaged).size() > 65536 * 12 + large.at(file).vertices.size() / kFloatsPerVertex * 4);
     }
 
     test("a store can be replaced while others read it, and one that cannot be written leaves the old one alone");
@@ -2697,9 +2702,10 @@ double elevationOf(const CameraPose& pose) {
 std::vector<Vec3> pointsAllOver(const Mesh& mesh, double apart) {
     std::vector<Vec3> points;
     std::set<std::array<int, 3>> taken;
-    for (size_t i = 0; i < mesh.vertices.size(); i += 18) {
-        const float* v = &mesh.vertices[i];
-        const Vec3 a{v[0], v[1], v[2]}, b{v[6], v[7], v[8]}, c{v[12], v[13], v[14]};
+    for (size_t i = 0; i < mesh.vertices.size(); i += kFloatsPerTriangle) {
+        const Vec3 a = cornerPosition(mesh, i / kFloatsPerVertex);
+        const Vec3 b = cornerPosition(mesh, i / kFloatsPerVertex + 1);
+        const Vec3 c = cornerPosition(mesh, i / kFloatsPerVertex + 2);
         const double longestSide = std::max({length(a - b), length(b - c), length(c - a)});
         const int n = std::max(1, static_cast<int>(std::ceil(longestSide / apart)));
         for (int j = 0; j <= n; ++j) {
@@ -3376,7 +3382,7 @@ void testShapes() {
         CHECK_VEC(slab.high, Vec3({width / 2, depth / 2, 0}), 0);
         Vec3 low{1e9, 1e9, 1e9}, high{-1e9, -1e9, -1e9};
         bool unit = true, facing = true;
-        for (size_t c = 0; c < slab.vertices.size() / 6; ++c) {
+        for (size_t c = 0; c < slab.vertices.size() / kFloatsPerVertex; ++c) {
             const Vec3 p = cornerPosition(slab, c), n = cornerNormal(slab, c);
             low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
             high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
@@ -3409,7 +3415,7 @@ void testShapes() {
         CHECK_VEC(ball.low, Vec3({-radius, -radius, -radius}), 0);
         CHECK_VEC(ball.high, Vec3({radius, radius, radius}), 0);
         bool onSurface = true, outward = true;
-        for (size_t c = 0; c < ball.vertices.size() / 6; ++c) {
+        for (size_t c = 0; c < ball.vertices.size() / kFloatsPerVertex; ++c) {
             const Vec3 p = cornerPosition(ball, c), n = cornerNormal(ball, c);
             onSurface = onSurface && std::fabs(length(p) - radius) < 1e-6 * radius;
             outward = outward && std::fabs(length(n) - 1) < 1e-6 && length(n - p * (1 / radius)) < 1e-6;

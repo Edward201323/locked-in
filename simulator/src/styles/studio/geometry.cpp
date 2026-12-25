@@ -11,8 +11,6 @@ namespace studio {
 
 namespace {
 
-const int kFloatsPerVertex = 6;
-
 size_t cornerCount(const Mesh& mesh) {
     return mesh.vertices.size() / kFloatsPerVertex;
 }

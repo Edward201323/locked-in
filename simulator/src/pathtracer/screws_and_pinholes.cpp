@@ -387,8 +387,6 @@ using Point = std::array<float, 3>;
 using OpenEdges = std::set<std::pair<Point, Point>>;
 
 Mesh withoutPinholeWalls(const Mesh& part, const std::vector<Pinhole>& pinholes, OpenEdges& openEdges) {
-    const int kFloatsPerVertex = 6;
-    const int kFloatsPerTriangle = 3 * kFloatsPerVertex;
     Mesh kept;
     kept.low = part.low;
     kept.high = part.high;

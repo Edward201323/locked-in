@@ -9,14 +9,16 @@
 
 class NormalStore;
 
+const size_t kFloatsBeforeNormal = 3;
 const size_t kFloatsPerVertex = 6;
+const size_t kFloatsPerTriangle = 3 * kFloatsPerVertex;
 
 struct Mesh {
     std::vector<float> vertices;
     Vec3 low, high;
     uint64_t fingerprint = 0;
 
-    size_t triangleCount() const { return vertices.size() / (3 * kFloatsPerVertex); }
+    size_t triangleCount() const { return vertices.size() / kFloatsPerTriangle; }
 };
 
 bool loadStl(const std::string& path, Mesh& mesh, std::string& error);

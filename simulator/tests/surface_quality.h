@@ -26,11 +26,13 @@ inline double angleBetween(Vec3 a, Vec3 b) {
 }
 
 inline Vec3 placeOf(const Mesh& mesh, size_t corner) {
-    return {mesh.vertices[corner * 6], mesh.vertices[corner * 6 + 1], mesh.vertices[corner * 6 + 2]};
+    const float* const position = &mesh.vertices[corner * kFloatsPerVertex];
+    return {position[0], position[1], position[2]};
 }
 
 inline Vec3 normalOf(const Mesh& mesh, size_t corner) {
-    return {mesh.vertices[corner * 6 + 3], mesh.vertices[corner * 6 + 4], mesh.vertices[corner * 6 + 5]};
+    const float* const normal = &mesh.vertices[corner * kFloatsPerVertex + kFloatsBeforeNormal];
+    return {normal[0], normal[1], normal[2]};
 }
 
 enum class Kind : char { Flat, Round, Other };
@@ -129,7 +131,7 @@ inline std::vector<uint32_t> numberPlacesOfCorners(const Mesh& mesh) {
     std::vector<std::array<float, 3>> at(corners);
     for (size_t i = 0; i < corners; ++i) {
         order[i] = static_cast<uint32_t>(i);
-        for (int k = 0; k < 3; ++k) at[i][k] = mesh.vertices[i * 6 + k] + 0.0f;
+        for (int k = 0; k < 3; ++k) at[i][k] = mesh.vertices[i * kFloatsPerVertex + k] + 0.0f;
     }
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return at[a] < at[b]; });
     uint32_t places = 0;

@@ -122,8 +122,8 @@ void WeldedMesh::measureTriangles(const std::vector<float>& vertices) {
         if (doubledAreas[t] > 0) {
             triangleNormals[t] = normal * (1 / doubledAreas[t]);
         } else {
-            const float* vertex = &vertices[t * 3 * kFloatsPerVertex];
-            triangleNormals[t] = {vertex[3], vertex[4], vertex[5]};
+            const float* storedNormal = &vertices[t * kFloatsPerTriangle + kFloatsBeforeNormal];
+            triangleNormals[t] = {storedNormal[0], storedNormal[1], storedNormal[2]};
         }
     }
 }

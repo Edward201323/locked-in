@@ -97,10 +97,10 @@ void CornerNormals::setNormalsAround(uint32_t corner) {
 void CornerNormals::setNormal(uint32_t corner, Vec3f normal) {
     const bool isUsable = dot(normal, normal) > 0.5f;
     if (!isUsable) normal = {0, 0, 1};
-    float* vertex = &vertices_[corner * kFloatsPerVertex];
-    vertex[3] = normal.x;
-    vertex[4] = normal.y;
-    vertex[5] = normal.z;
+    float* const cornerNormal = &vertices_[corner * kFloatsPerVertex + kFloatsBeforeNormal];
+    cornerNormal[0] = normal.x;
+    cornerNormal[1] = normal.y;
+    cornerNormal[2] = normal.z;
 }
 
 float CornerNormals::smoothLimitSquaredChord(uint32_t faceA, uint32_t faceB) const {

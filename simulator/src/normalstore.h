@@ -9,7 +9,6 @@
 #include "stl.h"
 
 const double kCreaseDegrees = 35;
-const size_t kFloatsBeforeNormal = 3;
 
 struct StoredNormals {
     const float* normals = nullptr;

@@ -79,7 +79,7 @@ void testTrees(const std::string& meshes) {
             compareWithAll(*soup.shape(), 100000, 21, "size " + number(size) + ": ");
         }
         Soup far = randomSoup(1000, 4, 1, 0.1f);
-        for (size_t i = 0; i < far.vertices.size(); i += 6) far.vertices[i] += 1000;
+        for (size_t i = 0; i < far.vertices.size(); i += kFloatsPerVertex) far.vertices[i] += 1000;
         compareWithAll(*far.shape(), 100000, 22, "a kilometre from the origin: ");
     });
     test("rays: triangles without an area, and none at all, are never hit", [] {
@@ -163,10 +163,10 @@ void testTrees(const std::string& meshes) {
 int openEdges(const Mesh& mesh) {
     using Point = std::array<float, 3>;
     std::map<std::pair<Point, Point>, int> edges;
-    for (size_t i = 0; i < mesh.vertices.size(); i += 18) {
+    for (size_t i = 0; i < mesh.vertices.size(); i += kFloatsPerTriangle) {
         Point p[3];
         for (int k = 0; k < 3; ++k) {
-            for (int axis = 0; axis < 3; ++axis) p[k][axis] = mesh.vertices[i + 6 * k + axis] + 0.0f;
+            for (int axis = 0; axis < 3; ++axis) p[k][axis] = mesh.vertices[i + kFloatsPerVertex * k + axis] + 0.0f;
         }
         for (int k = 0; k < 3; ++k) {
             const Point &a = p[k], &b = p[(k + 1) % 3];
@@ -181,9 +181,11 @@ int openEdges(const Mesh& mesh) {
 
 double cubicMillimetresOf(const Mesh& mesh) {
     double sum = 0;
-    for (size_t i = 0; i < mesh.vertices.size(); i += 18) {
-        const float* v = &mesh.vertices[i];
-        sum += dot(Vec3{v[0], v[1], v[2]}, cross({v[6], v[7], v[8]}, {v[12], v[13], v[14]})) / 6 * 1e9;
+    for (size_t i = 0; i < mesh.vertices.size(); i += kFloatsPerTriangle) {
+        const float* const a = &mesh.vertices[i];
+        const float* const b = a + kFloatsPerVertex;
+        const float* const c = b + kFloatsPerVertex;
+        sum += dot(Vec3{a[0], a[1], a[2]}, cross({b[0], b[1], b[2]}, {c[0], c[1], c[2]})) / 6 * 1e9;
     }
     return sum;
 }
