@@ -1,5 +1,3 @@
-// Works out the smooth normals of STL files and stores them for the simulator. The build runs it.
-//   make_normals build/normals.bin part.stl ...
 #include <cstdio>
 
 #include "normalstore.h"
@@ -10,7 +8,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::map<std::string, Mesh> meshes;
-    for (int i = 2; i < argc; ++i) meshes[argv[i]];
+    for (int i = 2; i < argc; ++i) meshes.emplace(argv[i], Mesh());
     int computed = 0;
     std::string error;
     if (!loadParts(meshes, NormalStore(""), computed, error) || !NormalStore::write(argv[1], meshes, error)) {
