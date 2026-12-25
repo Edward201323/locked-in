@@ -9,9 +9,6 @@
 #include "../pathtracer/engine.h"
 #include "../pretend_arm.h"
 
-constexpr double kPi = 3.14159265358979323846;
-constexpr double kDegrees = kPi / 180;
-
 struct Point {
     double x = 0;
     double y = 0;
@@ -87,4 +84,3 @@ struct Options {
 void useBundledFilesWhereDefaultsAreMissing(Options& options);
 void putPythonOnPath();
 bool parseOptions(int argc, char** argv, Options& options);
-Pose poseFromDegrees(Pose pose);

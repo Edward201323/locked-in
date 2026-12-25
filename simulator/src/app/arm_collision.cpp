@@ -1,0 +1,123 @@
+#include "arm_collision.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "../kinematics.h"
+#include "../normalstore.h"
+
+namespace {
+
+const double kTableMargin = 0.001;
+const double kSelfMargin = 0.0015;
+const int kOutlineDirections = 160;
+
+void printLoadedSummary(const Arm& arm, const MeshFiles& meshFiles) {
+    size_t triangles = 0;
+    size_t parts = 0;
+    for (const Link& link : arm.robot.links) {
+        for (const Visual& visual : link.visuals) {
+            triangles += meshFiles.at(visual.meshPath).triangleCount();
+            ++parts;
+        }
+    }
+    std::printf("Loaded %s: %zu links, %zu joints, %zu parts from %zu mesh files, %zu triangles.\n",
+                arm.robot.name.c_str(), arm.robot.links.size(), arm.robot.joints.size(), parts, meshFiles.size(),
+                triangles);
+}
+
+double lowestPointOfBase(const Arm& arm, const MeshFiles& meshFiles) {
+    double lowest = 0;
+    for (const Visual& visual : arm.robot.links[arm.robot.root].visuals) {
+        const Mesh& mesh = meshFiles.at(visual.meshPath);
+        for (const double x : {mesh.low.x, mesh.high.x}) {
+            for (const double y : {mesh.low.y, mesh.high.y}) {
+                for (const double z : {mesh.low.z, mesh.high.z}) {
+                    lowest = std::min(lowest, transformPoint(visual.origin, {x, y, z}).z);
+                }
+            }
+        }
+    }
+    return lowest;
+}
+
+}
+
+bool loadArmMeshes(const Arm& arm, const std::string& normalsPath, MeshFiles& meshFiles, std::string& error) {
+    for (const Link& link : arm.robot.links) {
+        for (const Visual& visual : link.visuals) meshFiles[visual.meshPath];
+    }
+    int normalsComputed = 0;
+    if (!loadParts(meshFiles, NormalStore(normalsPath), normalsComputed, error)) return false;
+    printLoadedSummary(arm, meshFiles);
+    if (normalsComputed) {
+        std::printf("%s has no normals that fit %d of the mesh files, so they were worked out now.\n",
+                    normalsPath.c_str(), normalsComputed);
+    }
+    return true;
+}
+
+ArmCollision::ArmCollision(const Arm& arm, const MeshFiles& meshFiles)
+    : tableTopZ(lowestPointOfBase(arm, meshFiles)), arm_(arm), self_(arm.robot, meshFiles) {
+    std::map<std::string, std::vector<Vec3>> outlineOfMesh;
+    for (const auto& [path, mesh] : meshFiles) outlineOfMesh[path] = outermostPoints(mesh, kOutlineDirections);
+
+    for (size_t i = 0; i < arm.robot.links.size(); ++i) {
+        LinkOutline outline{static_cast<int>(i), {}};
+        for (const Visual& visual : arm.robot.links[i].visuals) {
+            for (const Vec3& point : outlineOfMesh.at(visual.meshPath)) {
+                outline.points.push_back(transformPoint(visual.origin, point));
+            }
+        }
+        if (!outline.points.empty()) outlines_.push_back(outline);
+    }
+}
+
+double ArmCollision::surfaceHeightAt(double x, double y) const {
+    const bool onPlatform = std::fabs(x - kPlatformCentreX) <= kPlatformWidth / 2 && std::fabs(y) <= kPlatformDepth / 2;
+    return onPlatform ? tableTopZ : tableTopZ - kPlatformHeight;
+}
+
+double ArmCollision::tableDepth(const std::vector<Mat4>& linkPoses) const {
+    return tableDepthWithMargin(linkPoses) - kTableMargin;
+}
+
+SelfCollision::Nearest ArmCollision::nearestParts(const std::vector<Mat4>& linkPoses) const {
+    return self_.nearest(linkPoses);
+}
+
+double ArmCollision::depthWithMargin(const std::vector<double>& jointValues) const {
+    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, jointValues);
+    return std::max(tableDepthWithMargin(linkPoses), selfDepthWithMargin(linkPoses));
+}
+
+double ArmCollision::tableDepthWithMargin(const std::vector<Mat4>& linkPoses) const {
+    double deepest = -1e300;
+    for (const LinkOutline& outline : outlines_) {
+        const bool standsOnTable = outline.link == arm_.robot.root;
+        if (standsOnTable) continue;
+        for (const Vec3& point : outline.points) {
+            const Vec3 p = transformPoint(linkPoses[outline.link], point);
+            deepest = std::max(deepest, surfaceHeightAt(p.x, p.y) + kTableMargin - p.z);
+        }
+    }
+    return deepest;
+}
+
+double ArmCollision::selfDepthWithMargin(const std::vector<Mat4>& linkPoses) const {
+    return kSelfMargin - self_.nearest(linkPoses, kSelfMargin).distance;
+}
+
+std::vector<Vec3> ArmCollision::outlinePoints(const std::vector<double>& jointValues) const {
+    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, jointValues);
+    std::vector<Vec3> points;
+    for (const LinkOutline& outline : outlines_) {
+        for (const Vec3& point : outline.points) points.push_back(transformPoint(linkPoses[outline.link], point));
+    }
+    return points;
+}
+
+void ArmCollision::forgiveContactsAt(const std::vector<Mat4>& linkPoses) {
+    self_.forgive(linkPoses, kSelfMargin);
+}

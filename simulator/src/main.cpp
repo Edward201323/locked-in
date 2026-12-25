@@ -19,6 +19,9 @@
 #include <GLFW/glfw3.h>
 #include <OpenGL/gl3.h>
 
+#include "app/arm_collision.h"
+#include "app/arm_model.h"
+#include "app/command_checks.h"
 #include "app/options.h"
 #include "camera.h"
 #include "ik.h"
@@ -43,8 +46,10 @@
 
 namespace {
 
-const char* const kStreamJoints[6] = {"shoulder_pan", "shoulder_lift", "elbow_flex",
-                                      "wrist_flex",   "wrist_roll",    "gripper"};
+int failWith(const std::string& error) {
+    std::fprintf(stderr, "%s\n", error.c_str());
+    return 1;
+}
 
 double unixNow() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -198,254 +203,25 @@ int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
 
     std::string error;
-    Robot robot;
-    if (!loadUrdf(options.urdf, robot, error)) {
-        std::fprintf(stderr, "%s\n", error.c_str());
-        return 1;
-    }
-
-    JointMap maps[6];
-    for (int k = 0; k < 6; ++k) {
-        maps[k].joint = robot.findJoint(kStreamJoints[k]);
-        if (maps[k].joint < 0) {
-            std::fprintf(stderr, "%s has no joint named '%s'\n", options.urdf.c_str(), kStreamJoints[k]);
-            return 1;
-        }
-    }
-    if (!loadJointMap(options.jointMap, kStreamJoints, maps, error)) {
-        std::fprintf(stderr, "%s\n", error.c_str());
-        return 1;
-    }
-
-    std::vector<double> jointValues(robot.joints.size(), 0.0);
-    auto applySample = [&](const double streamed[6]) {
-        for (int k = 0; k < 6; ++k) jointValues[maps[k].joint] = maps[k].offset + maps[k].scale * streamed[k];
-    };
-    Sample sample;
+    Arm arm;
+    if (!loadArm(options.urdf, options.jointMap, arm, error)) return failWith(error);
     const Pose startPose = options.fixedPose.value_or(Pose{});
-    std::copy(startPose.begin(), startPose.end(), sample.values);
-    applySample(sample.values);
-
-    if (options.dumpForwardKinematics) {
-        std::vector<Mat4> world = forwardKinematics(robot, jointValues);
-        for (size_t i = 0; i < robot.links.size(); ++i) {
-            std::printf("%s\n", robot.links[i].name.c_str());
-            for (int row = 0; row < 4; ++row) {
-                std::printf("%.9f %.9f %.9f %.9f\n", world[i].at(row, 0), world[i].at(row, 1), world[i].at(row, 2),
-                            world[i].at(row, 3));
-            }
-        }
-        return 0;
-    }
-
-    int tipLink = -1;
-    for (size_t i = 0; i < robot.links.size(); ++i) {
-        if (robot.links[i].name == "gripper_frame_link") tipLink = static_cast<int>(i);
-    }
-    const int kIkJoints = 4;
-
+    if (options.dumpForwardKinematics) return dumpForwardKinematics(arm, startPose);
     if (options.inverseKinematicsTrials > 0) {
-        if (tipLink < 0) {
-            std::fprintf(stderr, "%s has no link named gripper_frame_link to aim with.\n", options.urdf.c_str());
-            return 1;
-        }
-        std::vector<IkJoint> chain;
-        for (int k = 0; k < kIkJoints; ++k) {
-            const Joint& joint = robot.joints[maps[k].joint];
-            chain.push_back({maps[k].joint, joint.lower, joint.upper});
-        }
-        unsigned long long state = 184;
-        auto random01 = [&]() {
-            state = state * 6364136223846793005ULL + 1442695040888963407ULL;
-            return static_cast<double>(state >> 11) / 9007199254740992.0;
-        };
-        auto randomPose = [&]() {
-            std::vector<double> values(robot.joints.size(), 0.0);
-            for (const IkJoint& j : chain) values[j.joint] = j.lower + random01() * (j.upper - j.lower);
-            return values;
-        };
-        auto tipOf = [&](const std::vector<double>& values) {
-            const Mat4 tip = forwardKinematics(robot, values)[tipLink];
-            return Vec3{tip.at(0, 3), tip.at(1, 3), tip.at(2, 3)};
-        };
-        auto insideLimits = [&](const std::vector<double>& values) {
-            for (const IkJoint& j : chain) {
-                if (values[j.joint] < j.lower - 1e-9 || values[j.joint] > j.upper + 1e-9) return false;
-            }
-            return true;
-        };
-        const int trials = options.inverseKinematicsTrials;
-
-        int followed = 0;
-        double worstOnPath = 0;
-        for (int trial = 0; trial < trials; ++trial) {
-            const std::vector<double> from = randomPose(), to = randomPose();
-            std::vector<double> values = from, along = from;
-            double worstHere = 0;
-            const int steps = 400;
-            for (int step = 1; step <= steps; ++step) {
-                for (const IkJoint& j : chain) along[j.joint] = from[j.joint] + (to[j.joint] - from[j.joint]) * step / steps;
-                worstHere = std::max(worstHere, solveIk(robot, values, chain, tipLink, tipOf(along), 12));
-                if (!insideLimits(values)) {
-                    std::fprintf(stderr, "A joint was left outside its limits.\n");
-                    return 1;
-                }
-            }
-            if (worstHere < 1e-3) ++followed;
-            worstOnPath = std::max(worstOnPath, worstHere);
-        }
-        std::printf("Inverse kinematics, %d random trials of each kind. No joint ever left its limits.\n", trials);
-        std::printf("  Following a moving target: stayed within 1 mm all the way in %d (%.1f%%); furthest behind %.1f mm\n",
-                    followed, 100.0 * followed / trials, worstOnPath * 1000);
-
-        int solved = 0, solvedAnywhere = 0;
-        for (int trial = 0; trial < trials; ++trial) {
-            const Vec3 target = tipOf(randomPose());
-            const std::vector<double> start = randomPose();
-            std::vector<double> values = start;
-            if (solveIk(robot, values, chain, tipLink, target, 300) < 1e-3) ++solved;
-            std::vector<double> again = start;
-            if (solveIkAnywhere(robot, again, chain, tipLink, target) < 1e-3) ++solvedAnywhere;
-            if (!insideLimits(values) || !insideLimits(again)) {
-                std::fprintf(stderr, "A joint was left outside its limits.\n");
-                return 1;
-            }
-        }
-        std::printf("  Jumping to a far-off target: within 1 mm in %d (%.1f%%) from the starting shape alone,\n"
-                    "  and in %d (%.1f%%) when other starting shapes are tried as well\n",
-                    solved, 100.0 * solved / trials, solvedAnywhere, 100.0 * solvedAnywhere / trials);
-        return followed >= 0.9 * trials && solvedAnywhere >= 0.98 * trials ? 0 : 1;
+        return checkInverseKinematics(arm, options.inverseKinematicsTrials, options.urdf);
     }
 
-    std::map<std::string, Mesh> meshFiles;
-    size_t triangles = 0, parts = 0;
-    for (const Link& link : robot.links) {
-        for (const Visual& visual : link.visuals) meshFiles[visual.meshPath];
+    MeshFiles meshFiles;
+    if (!loadArmMeshes(arm, options.normals, meshFiles, error)) return failWith(error);
+    ArmCollision collision(arm, meshFiles);
+    if (!options.checkTable.empty()) {
+        return checkRecording(arm, collision, Obstacle::Table, options.checkTable, options.streamerDir);
     }
-    int computed = 0;
-    if (!loadParts(meshFiles, NormalStore(options.normals), computed, error)) {
-        std::fprintf(stderr, "%s\n", error.c_str());
-        return 1;
+    if (!options.checkSelf.empty()) {
+        return checkRecording(arm, collision, Obstacle::ArmItself, options.checkSelf, options.streamerDir);
     }
-    for (const Link& link : robot.links) {
-        for (const Visual& visual : link.visuals) {
-            triangles += meshFiles[visual.meshPath].triangleCount();
-            ++parts;
-        }
-    }
-
-    double floorZ = 0;
-    for (const Visual& visual : robot.links[robot.root].visuals) {
-        const Mesh& mesh = meshFiles[visual.meshPath];
-        for (int corner = 0; corner < 8; ++corner) {
-            const Vec3 point{corner & 1 ? mesh.high.x : mesh.low.x, corner & 2 ? mesh.high.y : mesh.low.y,
-                             corner & 4 ? mesh.high.z : mesh.low.z};
-            floorZ = std::min(floorZ, transformPoint(visual.origin, point).z);
-        }
-    }
-    const double kPlatformWidth = 0.52, kPlatformDepth = 0.40, kPlatformHeight = 0.03;
-    const double kPlatformX = 0.09;
-    auto floorAt = [&](double x, double y) {
-        const bool onPlatform = std::fabs(x - kPlatformX) <= kPlatformWidth / 2 && std::fabs(y) <= kPlatformDepth / 2;
-        return onPlatform ? floorZ : floorZ - kPlatformHeight;
-    };
-    struct BodyPoints {
-        int link;
-        std::vector<Vec3> points;
-    };
-    std::vector<BodyPoints> body;
-    {
-        std::map<std::string, std::vector<Vec3>> outlines;
-        for (size_t i = 0; i < robot.links.size(); ++i) {
-            BodyPoints part{static_cast<int>(i), {}};
-            for (const Visual& visual : robot.links[i].visuals) {
-                if (!outlines.count(visual.meshPath)) outlines[visual.meshPath] = outermostPoints(meshFiles[visual.meshPath], 160);
-                for (const Vec3& point : outlines[visual.meshPath]) part.points.push_back(transformPoint(visual.origin, point));
-            }
-            if (!part.points.empty()) body.push_back(part);
-        }
-    }
-    const double kClearance = 0.001;
-    auto tableDepthAt = [&](const std::vector<Mat4>& placed) {
-        double deepest = -1e300;
-        for (const BodyPoints& part : body) {
-            if (part.link == robot.root) continue;  // it stands on the table
-            for (const Vec3& point : part.points) {
-                const Vec3 p = transformPoint(placed[part.link], point);
-                deepest = std::max(deepest, floorAt(p.x, p.y) + kClearance - p.z);
-            }
-        }
-        return deepest;
-    };
-    SelfCollision self(robot, meshFiles);
-    const double kSelfClearance = 0.0015;
-    auto selfDepthAt = [&](const std::vector<Mat4>& placed) { return kSelfClearance - self.nearest(placed, kSelfClearance).distance; };
-    auto depthOf = [&](const std::vector<double>& values) {
-        const std::vector<Mat4> placed = forwardKinematics(robot, values);
-        return std::max(tableDepthAt(placed), selfDepthAt(placed));
-    };
-
-    std::printf("Loaded %s: %zu links, %zu joints, %zu parts from %zu mesh files, %zu triangles.\n",
-                robot.name.c_str(), robot.links.size(), robot.joints.size(), parts, meshFiles.size(), triangles);
-    if (computed) std::printf("%s has no normals that fit %d of the mesh files, so they were worked out now.\n", options.normals.c_str(), computed);
-
-    if (!options.checkTable.empty() || !options.checkSelf.empty()) {
-        const bool table = !options.checkTable.empty();
-        const std::string& asked = table ? options.checkTable : options.checkSelf;
-        const char* const what = table ? "the table" : "itself";
-        std::string path = asked;
-        if (!std::filesystem::exists(path)) path = options.streamerDir + "/recordings/" + asked + ".txt";
-        std::ifstream file(path);
-        if (!file) {
-            std::fprintf(stderr, "No recording at %s\n", path.c_str());
-            return 1;
-        }
-        std::string line;
-        long long samples = 0, inside = 0;
-        double deepest = -1e300, deepestAt = 0, first = 0;
-        SelfCollision::Nearest deepestLinks;
-        while (std::getline(file, line)) {
-            if (line.empty() || line[0] == '#') continue;
-            long long seq = 0;
-            double t = 0, pose[6];
-            if (std::sscanf(line.c_str(), "%lld %lf %lf %lf %lf %lf %lf %lf", &seq, &t, &pose[0], &pose[1], &pose[2], &pose[3],
-                            &pose[4], &pose[5]) != 8) {
-                continue;
-            }
-            if (!samples) first = t;
-            std::vector<double> values(robot.joints.size(), 0.0);
-            for (int k = 0; k < 6; ++k) values[maps[k].joint] = maps[k].offset + maps[k].scale * pose[k];
-            const std::vector<Mat4> placed = forwardKinematics(robot, values);
-            double depth = 0;
-            if (table) {
-                depth = tableDepthAt(placed) - kClearance;
-            } else {
-                if (!samples) self.forgive(placed, kSelfClearance);
-                const SelfCollision::Nearest nearest = self.nearest(placed);
-                depth = -nearest.distance;
-                if (depth > deepest) deepestLinks = nearest;
-            }
-            if (depth > deepest) deepest = depth, deepestAt = t - first;
-            if (depth > 0) ++inside;
-            ++samples;
-        }
-        if (!samples) {
-            std::fprintf(stderr, "%s has no samples.\n", path.c_str());
-            return 1;
-        }
-        std::string where;
-        if (!table && deepestLinks.linkA >= 0) {
-            where = ", " + robot.links[deepestLinks.linkA].name + " and " + robot.links[deepestLinks.linkB].name;
-        }
-        if (deepest > 0) {
-            std::printf("%s: the arm is in %s in %lld of %lld samples, deepest %.1f mm at %.1f s%s.\n", path.c_str(), what, inside,
-                        samples, deepest * 1000, deepestAt, where.c_str());
-        } else {
-            std::printf("%s: the arm stays clear of %s in all %lld samples; nearest %.1f mm at %.1f s%s.\n", path.c_str(), what,
-                        samples, -deepest * 1000, deepestAt, where.c_str());
-        }
-        return deepest > 0 ? 1 : 0;
-    }
+    ArmOnScreen armOnScreen;
+    setPose(arm, startPose, armOnScreen);
 
     // Without a menu, a source or a window to look at: only the arm in the pose of --pose.
     const bool menuShown = !options.fixedPose && options.traced.empty();
@@ -524,8 +300,8 @@ int main(int argc, char** argv) {
     std::map<std::string, int> meshIds;
     for (const auto& [path, mesh] : meshFiles) meshIds[path] = renderer.addMesh(mesh);
     std::vector<Part> partsToDraw;
-    for (size_t i = 0; i < robot.links.size(); ++i) {
-        for (const Visual& visual : robot.links[i].visuals) {
+    for (size_t i = 0; i < arm.robot.links.size(); ++i) {
+        for (const Visual& visual : arm.robot.links[i].visuals) {
             const Role role = visual.material == "sts3215" ? Role::Servo : Role::Printed;
             partsToDraw.push_back({static_cast<int>(i), meshIds[visual.meshPath], visual.origin, role});
         }
@@ -533,12 +309,12 @@ int main(int argc, char** argv) {
 
     DrawItem platform;
     platform.mesh = renderer.addMesh(makeSlab(kPlatformWidth, kPlatformDepth, kPlatformHeight, 0.03, 0.003));
-    platform.model = translation({kPlatformX, 0, floorZ});
+    platform.model = translation({kPlatformCentreX, 0, collision.tableTopZ});
     platform.role = Role::Platform;
 
     std::vector<DrawItem> objects;
     for (const SceneObject& wanted : options.objects) {
-        const double size = 0.04, bevel = 0.001, floor = floorAt(wanted.x, wanted.y);
+        const double size = 0.04, bevel = 0.001, floor = collision.surfaceHeightAt(wanted.x, wanted.y);
         DrawItem object;
         object.role = Role::Object;
         if (wanted.kind == ObjectKind::Box) {
@@ -563,7 +339,7 @@ int main(int argc, char** argv) {
     const Vec3 lookedAt{0.07, 0, 0.12};
     const double kMoveSpeed = 0.5;
     const double kTurnPerPixel = 0.2 * kDegrees;
-    const double kLowestEye = floorZ - kPlatformHeight + 0.02;
+    const double kLowestEye = collision.tableTopZ - kPlatformHeight + 0.02;
     const double startAzimuth = options.viewAzimuthDegrees * kDegrees, startElevation = options.viewElevationDegrees * kDegrees;
     scene.eye = lookedAt + Vec3{std::cos(startElevation) * std::cos(startAzimuth),
                                 std::cos(startElevation) * std::sin(startAzimuth), std::sin(startElevation)};
@@ -587,7 +363,7 @@ int main(int argc, char** argv) {
     // The camera is on its way to a view, until it is there or somebody takes over. The arm reaches 0.46 m from lookedAt at most.
     std::optional<CameraGlide> glide;
     double glideStartedAt = 0;
-    const CameraRoom cameraRoom{lookedAt, 0.6, floorZ + 0.02};
+    const CameraRoom cameraRoom{lookedAt, 0.6, collision.tableTopZ + 0.02};
     const bool cameraGlides = options.screenshot.empty() && options.traced.empty() && options.benchFrames == 0;  // else nobody watches it
     enum View { kHome, kFront, kSide, kTop };
     auto setView = [&](int view) {
@@ -596,10 +372,7 @@ int main(int argc, char** argv) {
         if (!cameraGlides) return placeCamera(to);
         if (glide && glide->end() == to) return;
         if (from == to) return glide.reset();
-        std::vector<Vec3> arm;
-        const std::vector<Mat4> placed = forwardKinematics(robot, jointValues);
-        for (const BodyPoints& part : body) for (const Vec3& point : part.points) arm.push_back(transformPoint(placed[part.link], point));
-        glide.emplace(from, to, cameraRoom, arm);
+        glide.emplace(from, to, cameraRoom, collision.outlinePoints(armOnScreen.jointValues));
         glideStartedAt = glfwGetTime();
     };
 
@@ -819,16 +592,14 @@ int main(int argc, char** argv) {
     double ledAt = 0, finishAskedAt = 0;
     double stuckSince = -1;
     auto asModel = [&](const double* pose) {
-        std::vector<double> values(robot.joints.size(), 0.0);
-        for (int k = 0; k < 6; ++k) values[maps[k].joint] = maps[k].offset + maps[k].scale * pose[k];
-        return values;
+        return jointValuesFor(arm, pose);
     };
     auto asPose = [](const double* values) {
         Pose pose;
         std::copy(values, values + 6, pose.begin());
         return pose;
     };
-    const PoseDepth ledDepth = [&](const Pose& pose) { return depthOf(asModel(pose.data())); };
+    const PoseDepth ledDepth = [&](const Pose& pose) { return collision.depthWithMargin(asModel(pose.data())); };
     auto beginFinish = [&]() {
         if (finishing) return;
         finishing = true;
@@ -845,15 +616,15 @@ int main(int argc, char** argv) {
     auto goalAsModel = [&]() { return asModel(sliderGoal); };
     auto ikChain = [&]() {
         std::vector<IkJoint> chain;
-        for (int k = 0; k < kIkJoints; ++k) {
-            const double a = maps[k].offset + maps[k].scale * sliderLow[k], b = maps[k].offset + maps[k].scale * sliderHigh[k];
-            chain.push_back({maps[k].joint, std::min(a, b), std::max(a, b)});
+        for (int k = 0; k < kIkJointCount; ++k) {
+            const double a = arm.jointMaps[k].offset + arm.jointMaps[k].scale * sliderLow[k], b = arm.jointMaps[k].offset + arm.jointMaps[k].scale * sliderHigh[k];
+            chain.push_back({arm.jointMaps[k].joint, std::min(a, b), std::max(a, b)});
         }
         return chain;
     };
     auto adoptGoal = [&](const std::vector<double>& values) {
-        for (int k = 0; k < kIkJoints; ++k) {
-            const double wanted = (values[maps[k].joint] - maps[k].offset) / maps[k].scale;
+        for (int k = 0; k < kIkJointCount; ++k) {
+            const double wanted = streamedValueFor(arm, k, values);
             sliderGoal[k] = std::min(std::max(wanted, sliderLow[k]), sliderHigh[k]);
         }
     };
@@ -1047,9 +818,9 @@ int main(int argc, char** argv) {
         glfwGetWindowSize(window, &w, &h);
         if (ikShown) toView(ikTarget, viewAcross(), h, ballX, ballY, depth);
         out << "ik_ball_at=" << ballX << " " << ballY << "\n";
-        const std::vector<Mat4> placed = forwardKinematics(robot, jointValues);
-        out << "arm_depth=" << tableDepthAt(placed) - kClearance << "\n";
-        out << "self_depth=" << -self.nearest(placed).distance << "\n";
+        const std::vector<Mat4> placed = forwardKinematics(arm.robot, armOnScreen.jointValues);
+        out << "arm_depth=" << collision.tableDepth(placed) << "\n";
+        out << "self_depth=" << -collision.nearestParts(placed).distance << "\n";
         out << "supply_now=" << liveVolts << "\nsupply_lowest=" << lowestVolts << "\n";
         out << "motors_on=" << motorsOn() << "\nasked_to_finish=" << askedToFinish << "\nback_at_rest=" << backAtRest << "\n";
         out << "style=" << renderer.style() << "\n";
@@ -1061,7 +832,7 @@ int main(int argc, char** argv) {
         out << "heading_deg=" << heading / kDegrees << "\npitch_deg=" << pitch / kDegrees << "\ngliding=" << glide.has_value() << "\n";
         out << "samples_received=" << receiver.received << "\nsamples_lost=" << receiver.lost << "\nsamples_malformed=" << receiver.malformed << "\n";
         out << "samples_per_second=" << shownRate << "\nfps=" << shownFps << "\nlatency_ms=" << shownLatency << "\n";
-        six("last_sample", sample.values);
+        six("last_sample", armOnScreen.sample.values);
         out << "frames=" << frames << "\nwindow=" << w << " " << h << "\n";
         out << "filming=" << video.filming() << "\nvideo_pictures=" << video.frames() << "\n";
         // How far tracing has got, and then what the traced picture on screen shows: nothing after the "=" if there is none.
@@ -1163,9 +934,7 @@ int main(int argc, char** argv) {
                 Pose typed;
                 for (double& value : typed) understood = understood && numbers >> value;
                 if (understood) {
-                    const Pose pose = poseFromDegrees(typed);
-                    std::copy(pose.begin(), pose.end(), sample.values);
-                    applySample(sample.values);
+                    setPose(arm, poseFromDegrees(typed), armOnScreen);
                 }
             } else if (verb == "resize") {
                 understood = static_cast<bool>(numbers >> a >> b);
@@ -1329,7 +1098,7 @@ int main(int argc, char** argv) {
         }
 
         const double viewPoints = viewAcross();
-        const bool ikOn = tipLink >= 0 && haveRanges && !finishing && !askedToFinish &&
+        const bool ikOn = arm.tipLink >= 0 && haveRanges && !finishing && !askedToFinish &&
                           (source == Source::Pose || source == Source::Compose || source == Source::Edit);
         const bool ikLetGo = ikGrabbed && (!held || !ikOn);
         if (ikLetGo) ikGrabbed = false;
@@ -1384,10 +1153,10 @@ int main(int argc, char** argv) {
         // From when a picture is due nothing moves any more, or a traced one would never be finished. Never before the first few frames,
         // so that it is of what arrives and not of the arm before anything did.
         const bool pictureDue = !options.screenshot.empty() && frames >= 3 && frameStart - started >= options.screenshotAfterSeconds;
-        if (menuShown && !pictureDue && receiver.drain(sample) > 0) {
-            applySample(sample.values);
-            drawnAge = unixNow() - sample.t;
-            drawnSeq = sample.seq;
+        if (menuShown && !pictureDue && receiver.drain(armOnScreen.sample) > 0) {
+            armOnScreen.jointValues = jointValuesFor(arm, armOnScreen.sample.values);
+            drawnAge = unixNow() - armOnScreen.sample.t;
+            drawnSeq = armOnScreen.sample.seq;
             latencySum += drawnAge;
             ++latencyCount;
             ++fresh;
@@ -1396,10 +1165,10 @@ int main(int argc, char** argv) {
         ikShown = false;
         if (ikOn) {
             const std::vector<IkJoint> chain = ikChain();
+            const IkDepth ikDepth = [&](const std::vector<double>& values) { return collision.depthWithMargin(values); };
             std::vector<double> goal = goalAsModel();
             auto tipOf = [&](const std::vector<double>& values) {
-                const Mat4 tip = forwardKinematics(robot, values)[tipLink];
-                return Vec3{tip.at(0, 3), tip.at(1, 3), tip.at(2, 3)};
+                return tipPosition(arm, forwardKinematics(arm.robot, values));
             };
             if (ikGrabbed) {
                 const Vec3 ray = rayThrough(x, y, viewPoints, windowHeight);
@@ -1407,15 +1176,15 @@ int main(int argc, char** argv) {
                 ikTarget = scene.eye + ray * (dot(held3d - scene.eye, facing) / dot(ray, facing)) + ikGrabOffset;
                 ikTarget = ikTarget + facing * (wheel * 0.01);
                 wheel = 0;
-                ikTarget.z = std::max(ikTarget.z, floorAt(ikTarget.x, ikTarget.y) + 0.005);
-                ikMiss = solveIk(robot, goal, chain, tipLink, ikTarget, 20, depthOf);
+                ikTarget.z = std::max(ikTarget.z, collision.surfaceHeightAt(ikTarget.x, ikTarget.y) + 0.005);
+                ikMiss = solveIk(arm.robot, goal, chain, arm.tipLink, ikTarget, 20, ikDepth);
                 double before[6];
                 std::copy(sliderGoal, sliderGoal + 6, before);
                 adoptGoal(goal);
                 if (source == Source::Edit && !std::equal(before, before + 6, sliderGoal)) sendGoal();
             } else {
                 if (ikLetGo && ikMiss > 0.003 && source != Source::Edit) {
-                    if (solveIkAnywhere(robot, goal, chain, tipLink, ikTarget, 16, depthOf) < 0.003 && depthOf(goal) <= 0) adoptGoal(goal);
+                    if (solveIkAnywhere(arm.robot, goal, chain, arm.tipLink, ikTarget, 16, ikDepth) < 0.003 && ikDepth(goal) <= 0) adoptGoal(goal);
                     goal = goalAsModel();
                 }
                 ikTarget = tipOf(goal);
@@ -1441,8 +1210,8 @@ int main(int argc, char** argv) {
                 stuckSince = frameStart;
             }
             if (step.blocked && !finishing) {
-                const std::vector<Mat4> refused = forwardKinematics(robot, asModel(step.refused.data()));
-                const bool byItself = selfDepthAt(refused) > std::max(tableDepthAt(refused), 0.0);
+                const std::vector<Mat4> refused = forwardKinematics(arm.robot, asModel(step.refused.data()));
+                const bool byItself = collision.selfDepthWithMargin(refused) > std::max(collision.tableDepthWithMargin(refused), 0.0);
                 toast = byItself ? "The arm is in its own way" : "The table is in the way";
                 toastUntil = frameStart + 1.2;
             }
@@ -1465,7 +1234,7 @@ int main(int argc, char** argv) {
             quitSent = true;
         }
 
-        const std::vector<Mat4> world = forwardKinematics(robot, jointValues);
+        const std::vector<Mat4> world = forwardKinematics(arm.robot, armOnScreen.jointValues);
         items.clear();
         items.push_back(platform);
         items.insert(items.end(), objects.begin(), objects.end());
@@ -1496,7 +1265,7 @@ int main(int argc, char** argv) {
             glFinish();
             benchTimes.push_back((glfwGetTime() - benchFrom) * 1000);
             heading += 0.2 * kDegrees;
-            for (int k = 0; k < 5; ++k) jointValues[maps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
+            for (int k = 0; k < 5; ++k) armOnScreen.jointValues[arm.jointMaps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
             if (static_cast<int>(benchTimes.size()) >= options.benchFrames + kBenchWarmUp) scriptQuit = true;
         } else if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) && !video.filming() && !wantPicture && shotPath.empty() && options.screenshot.empty()) {
             renderer.rest();  // nobody sees a window that is put away
@@ -1512,7 +1281,7 @@ int main(int argc, char** argv) {
             if (progress->asked != tracesStarted) {
                 tracesStarted = progress->asked;
                 tracedMoments.push_back({tracesStarted, heading, pitch, {}, scene.eye, scene.tableGrid, viewWidth, height});
-                std::copy(sample.values, sample.values + 6, tracedMoments.back().joints);
+                std::copy(armOnScreen.sample.values, armOnScreen.sample.values + 6, tracedMoments.back().joints);
             }
             while (tracedMoments.size() > 1000 || (!tracedMoments.empty() && tracedMoments.front().number < progress->moment)) tracedMoments.pop_front();
             drawnMoment = progress->moment, drawnWidth = progress->width;
@@ -1545,7 +1314,7 @@ int main(int argc, char** argv) {
                     haveRanges = true;
                     led = {asPose(sliderGoal), {}};
                     std::copy(sliderGoal, sliderGoal + 6, restPose);
-                    self.forgive(forwardKinematics(robot, asModel(sliderGoal)), kSelfClearance);
+                    collision.forgiveContactsAt(forwardKinematics(arm.robot, asModel(sliderGoal)));
                     return;
                 }
                 if (first == "SUPPLY") {
@@ -2205,7 +1974,7 @@ int main(int argc, char** argv) {
                 ui.text(chipX + (dot ? 32 : 12), 10 + (28 - 13 * 1.36) / 2, words, 13, ink);
             }
             if (ikShown) {
-                const Vec3 tip{world[tipLink].at(0, 3), world[tipLink].at(1, 3), world[tipLink].at(2, 3)};
+                const Vec3 tip = tipPosition(arm, world);
                 double fromX = 0, fromY = 0, toX = 0, toY = 0, depth = 0;
                 if (length(ikTarget - tip) > 0.004 && toView(tip, viewPoints, windowHeight, fromX, fromY, depth) &&
                     toView(ikTarget, viewPoints, windowHeight, toX, toY, depth)) {
@@ -2397,9 +2166,9 @@ int main(int argc, char** argv) {
         if (latencyTotalCount) {
             std::printf("Sample age when a frame picked it up: %.2f ms on average over %lld frames.\n",
                         latencyTotal / latencyTotalCount * 1000, fresh);
-            std::printf("Last sample: seq %lld,", sample.seq);
-            for (int k = 0; k < 5; ++k) std::printf(" %s %+.1f deg,", kStreamJoints[k], sample.values[k] / kDegrees);
-            std::printf(" gripper %.0f%%\n", sample.values[5] * 100);
+            std::printf("Last sample: seq %lld,", armOnScreen.sample.seq);
+            for (int k = 0; k < 5; ++k) std::printf(" %s %+.1f deg,", kStreamedJointNames[k], armOnScreen.sample.values[k] / kDegrees);
+            std::printf(" gripper %.0f%%\n", armOnScreen.sample.values[5] * 100);
         }
     }
     glfwTerminate();

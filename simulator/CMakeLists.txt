@@ -88,6 +88,9 @@ target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
 add_executable(simulator
   src/main.cpp
+  src/app/arm_collision.cpp
+  src/app/arm_model.cpp
+  src/app/command_checks.cpp
   src/app/options.cpp
   src/camera.cpp
   src/ik.cpp

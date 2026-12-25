@@ -10,6 +10,7 @@
 #include <mach-o/dyld.h>
 
 #include "../styles/style.h"
+#include "arm_model.h"
 
 namespace {
 
@@ -216,11 +217,6 @@ void printUsage(std::FILE* out) {
     std::fprintf(out, "Styles: %s. The first is the default.\n", styleNames().c_str());
 }
 
-}
-
-Pose poseFromDegrees(Pose pose) {
-    for (int k = 0; k < 5; ++k) pose[k] *= kDegrees;
-    return pose;
 }
 
 void useBundledFilesWhereDefaultsAreMissing(Options& options) {
