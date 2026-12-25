@@ -61,7 +61,7 @@ No arm:
 ## Build, run, test (from the top folder)
     cmake -S simulator -B simulator/build && cmake --build simulator/build -j 4
     simulator/build/simulator                         # --help lists every option; SO101_HIDDEN=1 shows no window
-    python3 tests/run_tests.py                        # every suite, about seven minutes, no arm needed
+    python3 tests/run_tests.py                        # every suite, about eight minutes, no arm needed
 
 | Test | Covers |
 |---|---|
