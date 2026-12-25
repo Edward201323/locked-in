@@ -308,6 +308,11 @@ void Ui::icon(Icon kind, double centreX, double centreY, double size, Color colo
             stretch({{-7, -3.5}, {-3.5, -3.5}, {-2, -6}, {2, -6}, {3.5, -3.5}, {7, -3.5}, {7, 6}, {-7, 6}, {-7, -3.5}});
             ring(centreX, centreY + 1 * u, 2.7 * u, stroke, color);
             break;
+        case Icon::Compare:
+            stretch({{-7, -5.5}, {7, -5.5}, {7, 5.5}, {-7, 5.5}, {-7, -5.5}});
+            rect(centreX, centreY - 5.5 * u, 7 * u, 11 * u, color);
+            stretch({{0, -7.5}, {0, 7.5}});
+            break;
         case Icon::Keys:
             stretch({{-7.5, -5}, {7.5, -5}, {7.5, 5}, {-7.5, 5}, {-7.5, -5}});
             for (double x : {-4.5, -1.5, 1.5, 4.5}) dot(x, -1.6, 0.95);

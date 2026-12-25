@@ -11,6 +11,8 @@
 class Renderer {
 public:
     bool setStyle(const std::string& name, std::string& error);
+    // Gets a style ready to draw without switching to it.
+    bool prepare(const std::string& name, std::string& error);
 
     const std::string& style() const { return name_; }
 
@@ -18,6 +20,9 @@ public:
     const std::vector<SceneMesh>& meshes() const { return meshes_; }
 
     void render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items);
+    // The same in a style that prepare() has got ready, into another framebuffer than the window's.
+    void renderInto(unsigned int output, const std::string& style, int width, int height, double seconds, const Scene& scene,
+                    const std::vector<DrawItem>& items);
 
     std::vector<unsigned char> readPixels(int width, int height);
 

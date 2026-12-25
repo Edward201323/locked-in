@@ -6,6 +6,12 @@
 #include "styles/gl_tools.h"
 
 bool Renderer::setStyle(const std::string& name, std::string& error) {
+    if (!prepare(name, error)) return false;
+    name_ = name;
+    return true;
+}
+
+bool Renderer::prepare(const std::string& name, std::string& error) {
     const StyleEntry* entry = findStyle(name);
     if (!entry) {
         error = "There is no style called " + name + ". The styles are: " + styleNames() + ".";
@@ -22,7 +28,6 @@ bool Renderer::setStyle(const std::string& name, std::string& error) {
         }
         ready_[name] = std::move(style);
     }
-    name_ = name;
     return true;
 }
 
@@ -46,8 +51,13 @@ int Renderer::addMesh(const Mesh& mesh) {
 }
 
 void Renderer::render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items) {
+    renderInto(0, name_, width, height, seconds, scene, items);
+}
+
+void Renderer::renderInto(unsigned int output, const std::string& style, int width, int height, double seconds, const Scene& scene,
+                          const std::vector<DrawItem>& items) {
     resetState();
-    ready_.at(name_)->render({width, height, 0, seconds, frames_++, scene, items, meshes_});
+    ready_.at(style)->render({width, height, output, seconds, frames_++, scene, items, meshes_});
     resetState();
 }
 

@@ -33,7 +33,7 @@ constexpr Color edge = hex(0x000000, 0.45f);
 constexpr Color overlay = hex(0x1C1E22, 0.86f);  // the chips lying over the 3D view
 }
 
-enum class Icon { Arm, Recordings, View, Keys, Hide, Show, Right };
+enum class Icon { Arm, Recordings, View, Compare, Keys, Hide, Show, Right };
 
 // One of the icons in the rail.
 struct Tab {
