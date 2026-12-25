@@ -22,6 +22,8 @@
 #include "jointmap.h"
 #include "kinematics.h"
 #include "math3d.h"
+#include "pathtracer/exposure.h"
+#include "pathtracer/studio_set.h"
 #include "png.h"
 #include "pretend_arm.h"
 #include "process.h"
@@ -75,6 +77,16 @@ struct Options {
     bool grid = false;
     int size[2] = {1280, 800};
     int bench = 0;
+    struct Object {
+        std::string kind;
+        double x, y;
+    };
+    std::vector<Object> objects;
+    std::string traced;
+    std::string traceLinear;
+    std::string traceEngine = "cpu";
+    bool traceRaw = false;
+    pathtracer::Settings trace;
 };
 
 const char* const kUsage =
@@ -92,6 +104,8 @@ const char* const kUsage =
     "  --style NAME             how the scene is drawn: isaac (the default) or studio\n"
     "  --hide-menu              start with the menu hidden, as the Tab key hides it\n"
     "  --grid                   start with a 10 cm grid on the table, as the G key switches on; Studio only\n"
+    "  --object KIND X Y        put a thing next to the arm, X and Y in metres from its base: box (red plastic, 4 cm) or\n"
+    "                           ball (polished steel, 4 cm); may be given several times. Only drawn: the arm goes through it\n"
     "  --screenshot FILE.png    save one frame and quit\n"
     "  --after SECONDS          with --screenshot: run this long first\n"
     "  --camera EX EY EZ LX LY LZ FOV  put the camera at E looking at L, in metres, with this vertical\n"
@@ -130,6 +144,15 @@ const char* const kUsage =
     "                           program worked on it, and the age of the sample it drew\n"
     "  --bench N                draw N frames as fast as they will go, the camera and the arm turning a little each\n"
     "                           time, say how long the 3D view took on the graphics chip, and quit\n"
+    "  --traced FILE.png        path-trace the view instead of drawing it, however long that takes, save the picture and\n"
+    "                           quit. The view is that of --pose, --camera or --view, --size and --grid\n"
+    "  --trace-samples N        trace exactly N paths for each pixel (default: until the picture is clean)\n"
+    "  --trace-seed N           which random numbers to use (default 0); another number gives other noise\n"
+    "  --trace-bounces N        the most surfaces a path may go by (default 24)\n"
+    "  --trace-threads N        how many threads to trace with (default: one for each processor)\n"
+    "  --trace-linear FILE.pfm  save the light itself as well: linear, before glow, film curve and grain\n"
+    "  --trace-engine NAME      which path tracer: cpu, the reference, is the only one so far\n"
+    "  --trace-raw              without a denoiser, to measure how it converges (there is none yet)\n"
     "  --size W H               the window's size in points (default 1280 800)\n"
     "  --screenshots DIR        where the P key saves its pictures (default: screenshots/ in the project folder)\n"
     "  --videos DIR             where the V key saves its films of the window (default: videos/ in the project folder)\n"
@@ -205,6 +228,34 @@ bool parseOptions(int argc, char** argv, Options& options) {
             options.grid = true;
         } else if (flag == "--bench" && left >= 1) {
             options.bench = std::atoi(argv[++i]);
+        } else if (flag == "--object" && left >= 3) {
+            const std::string kind = argv[++i];
+            const double x = std::atof(argv[++i]), y = std::atof(argv[++i]);
+            if (kind != "box" && kind != "ball") {
+                std::fprintf(stderr, "There is no object called %s. There are: box, ball.\n", kind.c_str());
+                return false;
+            }
+            options.objects.push_back({kind, x, y});
+        } else if (flag == "--traced" && left >= 1) {
+            options.traced = argv[++i];
+        } else if (flag == "--trace-samples" && left >= 1) {
+            options.trace.samples = std::max(1, std::atoi(argv[++i]));
+        } else if (flag == "--trace-seed" && left >= 1) {
+            options.trace.seed = static_cast<unsigned int>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (flag == "--trace-bounces" && left >= 1) {
+            options.trace.mostBounces = std::max(0, std::atoi(argv[++i]));
+        } else if (flag == "--trace-threads" && left >= 1) {
+            options.trace.threads = std::max(0, std::atoi(argv[++i]));
+        } else if (flag == "--trace-linear" && left >= 1) {
+            options.traceLinear = argv[++i];
+        } else if (flag == "--trace-engine" && left >= 1) {
+            options.traceEngine = argv[++i];
+            if (options.traceEngine != "cpu") {
+                std::fprintf(stderr, "There is no path tracer called %s. There is: cpu.\n", options.traceEngine.c_str());
+                return false;
+            }
+        } else if (flag == "--trace-raw") {
+            options.traceRaw = true;
         } else if (flag == "--size" && left >= 2) {
             options.size[0] = std::max(400, std::atoi(argv[++i]));
             options.size[1] = std::max(300, std::atoi(argv[++i]));
@@ -258,6 +309,44 @@ std::string clockTime(double seconds) {
     char words[32];
     std::snprintf(words, sizeof words, "%d:%02d", whole / 60, whole % 60);
     return words;
+}
+
+// For --traced: takes the picture and says what it cost.
+bool traceToFile(const Options& options, const Scene& scene, const std::vector<DrawItem>& items, const std::vector<SceneMesh>& meshes, int width,
+                 int height) {
+    using Clock = std::chrono::steady_clock;
+    auto msSince = [](Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); };
+    const Clock::time_point preparing = Clock::now();
+    pathtracer::glossTable();
+    const double tables = msSince(preparing);
+    pathtracer::StudioSet set;
+    set.arrange(items, meshes, scene.tableGrid);
+    std::printf("Prepared: meshes %.0f ms, tables %.0f ms\n", msSince(preparing) - tables, tables);
+
+    const Clock::time_point started = Clock::now();
+    const std::shared_ptr<const pathtracer::World> world = set.arrange(items, meshes, scene.tableGrid);
+    const double built = msSince(started);
+    const Clock::time_point sampling = Clock::now();
+    pathtracer::Exposure exposure(world, pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, width, height), options.trace);
+    while (exposure.expose(16)) {}
+    const pathtracer::Picture picture = exposure.picture();
+    const double sampled = msSince(sampling);
+    const Clock::time_point developing = Clock::now();
+    const std::vector<unsigned char> print = pathtracer::develop(picture, options.trace.threads);
+    const double developed = msSince(developing), total = msSince(started);
+    std::printf("Traced %dx%d, %.0f samples, %s: total %.0f ms (build %.1f, sample %.0f, denoise %.0f, develop %.0f)\n", width, height,
+                exposure.samplesPerPixel(), options.traceEngine.c_str(), total, built, sampled, 0.0, developed);
+    if (exposure.lost()) std::fprintf(stderr, "%lld samples were not a number and were left out.\n", exposure.lost());
+    if (!options.traceLinear.empty() && !pathtracer::writePfm(options.traceLinear, picture)) {
+        std::fprintf(stderr, "Could not save %s\n", options.traceLinear.c_str());
+        return false;
+    }
+    if (!writePng(options.traced, width, height, print)) {
+        std::fprintf(stderr, "Could not save %s\n", options.traced.c_str());
+        return false;
+    }
+    std::printf("Saved %s\n", options.traced.c_str());
+    return true;
 }
 
 double g_scrolled = 0;
@@ -581,8 +670,10 @@ int main(int argc, char** argv) {
         return deepest > 0 ? 1 : 0;
     }
 
+    // Without a menu, a source or a window to look at: only the arm in the pose of --pose.
+    const bool stillPicture = options.fixedPose || !options.traced.empty();
     UdpReceiver receiver;
-    if (!options.fixedPose) {
+    if (!stillPicture) {
         if (!receiver.open(options.port, error)) {
             std::fprintf(stderr, "%s\nIs another simulator or `stream_angles.py listen` running?\n", error.c_str());
             return 1;
@@ -602,7 +693,7 @@ int main(int argc, char** argv) {
     int windowAt[2];
     const char* const windowPos = std::getenv("SO101_WINDOW_POS");
     const bool placeWindow = windowPos && std::sscanf(windowPos, "%d,%d", &windowAt[0], &windowAt[1]) == 2;
-    const bool hidden = std::getenv("SO101_HIDDEN") != nullptr;
+    const bool hidden = std::getenv("SO101_HIDDEN") != nullptr || !options.traced.empty();
     if (placeWindow || hidden) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     if (hidden) glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
     GLFWwindow* window = glfwCreateWindow(options.size[0], options.size[1], "SO-101 Simulator", nullptr, nullptr);
@@ -667,6 +758,23 @@ int main(int argc, char** argv) {
     ground.material.color = {0.30, 0.33, 0.37};
     ground.material.roughness = 0.62;
     ground.role = Role::Ground;
+
+    std::vector<DrawItem> objects;
+    for (const Options::Object& wanted : options.objects) {
+        const double size = 0.04, bevel = 0.001, floor = floorAt(wanted.x, wanted.y);
+        DrawItem object;
+        object.role = Role::Object;
+        if (wanted.kind == "box") {
+            object.mesh = renderer.addMesh(makeSlab(size, size, size, 2 * bevel, bevel));
+            object.model = translation({wanted.x, wanted.y, floor + size});  // a slab's origin is in the middle of its top
+            object.material = {{0.75, 0.13, 0.10}, 0.45, 0};
+        } else {
+            object.mesh = renderer.addMesh(makeSphere(size / 2, 64));
+            object.model = translation({wanted.x, wanted.y, floor + size / 2});
+            object.material = {{0.80, 0.79, 0.77}, 0.12, 1};
+        }
+        objects.push_back(object);
+    }
 
     const double kMarkerRadius = 0.011;
     DrawItem marker;
@@ -808,7 +916,7 @@ int main(int argc, char** argv) {
     double mouseX = 0, mouseY = 0;
     bool dragging = false;
 
-    const bool menuShown = !options.fixedPose;
+    const bool menuShown = !stillPicture;
     // The menu is a rail of icons down the right edge, and beside it the page of the one that is picked, which can be hidden.
     const double kRailWidth = 68, kPageWidth = 272;
     bool menuOpen = !options.menuHidden;
@@ -1389,7 +1497,7 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        if (!options.fixedPose && receiver.drain(sample) > 0) {
+        if (!stillPicture && receiver.drain(sample) > 0) {
             applySample(sample.values);
             drawnAge = unixNow() - sample.t;
             drawnSeq = sample.seq;
@@ -1474,6 +1582,7 @@ int main(int argc, char** argv) {
         items.clear();
         items.push_back(ground);
         items.push_back(platform);
+        items.insert(items.end(), objects.begin(), objects.end());
         if (ikShown) {
             marker.material.color = ikMiss > 0.003 ? Vec3{0.86, 0.16, 0.12} : ikGrabbed || ikHover ? Vec3{1.0, 0.66, 0.22} : Vec3{0.96, 0.45, 0.10};
             marker.model = translation(ikTarget);
@@ -1483,6 +1592,11 @@ int main(int argc, char** argv) {
             items.push_back({part.mesh, world[part.link] * part.origin, part.material, part.role});
         }
         const int viewWidth = std::max(static_cast<int>(std::lround(viewPoints * width / windowWidth)), 1);
+        if (!options.traced.empty()) {
+            const bool traced = traceToFile(options, scene, items, renderer.meshes(), viewWidth, height);
+            glfwTerminate();
+            return traced ? 0 : 1;
+        }
         if (options.bench > 0) {
             benchWidth = viewWidth, benchHeight = height;
             glFinish();

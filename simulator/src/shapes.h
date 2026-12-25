@@ -6,4 +6,4 @@ Mesh makeSlab(double width, double depth, double height, double cornerRadius, do
 
 Mesh makeGround(double halfSize);
 
-Mesh makeSphere(double radius);
+Mesh makeSphere(double radius, int rings = 16);

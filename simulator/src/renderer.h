@@ -15,6 +15,7 @@ public:
     const std::string& style() const { return name_; }
 
     int addMesh(const Mesh& mesh);
+    const std::vector<SceneMesh>& meshes() const { return meshes_; }
 
     void render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items);
 

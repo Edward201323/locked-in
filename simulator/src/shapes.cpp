@@ -75,9 +75,9 @@ Mesh makeGround(double halfSize) {
     return mesh;
 }
 
-Mesh makeSphere(double radius) {
+Mesh makeSphere(double radius, int rings) {
     const double kPi = 3.14159265358979323846;
-    const int kRings = 16, kSlices = 32;
+    const int kRings = rings, kSlices = 2 * rings;
     auto corner = [&](int ring, int slice) {
         const double polar = kPi * ring / kRings, around = 2 * kPi * slice / kSlices;
         const Vec3 outward{std::sin(polar) * std::cos(around), std::sin(polar) * std::sin(around), std::cos(polar)};
