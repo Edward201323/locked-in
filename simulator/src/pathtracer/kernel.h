@@ -730,18 +730,22 @@ inline float3 servoNormal(float3 p, float3 facet) {
     return vec3(out.x, p.y < 0.0f ? -out.y : out.y, 0.0f) / length(out);
 }
 
-inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& placement, GIVEN const Room& room, float3 toEye) {
+// A thing that is not `inSight`, but only sends light on to a matte surface, can be simpler. The way through the plastic is followed only where one
+// sees it: it costs more than all the rest in the hollows of the arm. But light that would seep through several walls in turn is left out there.
+// There are no print lines. And mirrors are duller. A lamp's sharp image in the table or a screw is seldom found from a matte surface by chance, and
+// then it is a spark; now the same light falls there, spread over a wider patch.
+inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& placement, GIVEN const Room& room, float3 toEye, bool inSight) {
     SHARED const Look& look = placement.look;
     Surface s;
     s.position = found.position, s.facet = found.facet, s.normal = found.normal;
     s.glow = vec3(0.0f), s.coat = 1.0f;
-    s.deep = look.step > 0.0f;
+    s.deep = look.step > 0.0f && inSight;
     s.matte = look.color * (1.0f - look.metallic);
     s.mirror = mix(vec3(0.04f), look.color, look.metallic);
     s.roughness = clamp(look.roughness, 0.03f, 1.0f);
     const bool behind = dot(s.facet, toEye) < 0.0f;
     if (behind) s.facet = -s.facet, s.normal = -s.normal;
-    if (look.kind == kPrinted) {
+    if (look.kind == kPrinted && inSight) {
         // The printer's traces: rows of plastic, one for each layer on the sides and one for each stroke of the nozzle on
         // flat tops. Each is a little rounded, and no two came out quite the same.
         const bool flatTop = abs(dot(found.localFacet, look.printedAlong)) > 0.95f;
@@ -780,6 +784,7 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
         s.matte = onTop ? linoleum(room, s.position.xy, shiny) : plywood(room, s.position, s.normal);
         s.mirror = vec3(0.04f * shiny);
     }
+    if (!inSight) s.roughness = max(s.roughness, 0.45f);
     // Round shapes are made of flat triangles, so near its outline the normal of the round one can point away from the viewer.
     const float seen = dot(s.normal, toEye);
     if (seen < 0.01f) s.normal = normalize(s.normal + toEye * (0.01f - seen));
@@ -893,6 +898,7 @@ inline Random startingAt(Random random, uint pair) {
 // ---- One path ------------------------------------------------------------------------------------------------------
 
 FIXED int kNothing = -1, kPaper = -2;
+FIXED float kMirrored = 2.0f;  // a path likelier than this, for each unit of solid angle, to go where it went came off a mirror; a matte surface has 0.3 at most
 
 struct Seen {
     float3 light;
@@ -958,7 +964,7 @@ inline bool oneFurther(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARE
     const float3 toEye = -ray.direction;
     Surface surface;
     if (onThing) {
-        surface = surfaceOf(found, *placement, room, toEye);
+        surface = surfaceOf(found, *placement, room, toEye, bounce == 0 || chance >= kMirrored);
     } else {
         if (room.hasPaper) away = paperAlong(room, ray);
         const float3 at = ray.origin + ray.direction * min(away, 1e6f);
