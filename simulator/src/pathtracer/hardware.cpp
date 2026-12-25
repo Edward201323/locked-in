@@ -1,8 +1,11 @@
 #include "hardware.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <vector>
 
 namespace pathtracer {
@@ -81,6 +84,37 @@ std::vector<Screw> screwsOf(size_t triangles) {
     case 53994:  // wrist_roll_pitch
         addDisc(s, {-21.10, 0, 28.0}, x * -1), addDisc(s, {21.10, 0, 28.0}, x);
         add(28.96, -10.25, -32.80, z * -1), add(28.96, 10.25, -32.80, z * -1);
+        break;
+    default:
+        break;
+    }
+    return s;
+}
+
+struct Tunnel {
+    Vec3 from, to;
+};
+
+// Measured like the screws. They stand in rows.
+std::vector<Tunnel> pinholesOf(size_t triangles) {
+    std::vector<Tunnel> s;
+    auto row = [&](int count, Vec3 from, Vec3 to, Vec3 step) {
+        for (int i = 0; i < count; ++i) s.push_back({from + step * i, to + step * i});
+    };
+    switch (triangles) {
+    case 28270:  // moving_jaw
+        row(4, {1.81, -28.84, -10.1}, {1.81, -28.84, 10.1}, {-1.053, -9.95, 0});
+        row(4, {-8.3, -22.89, 0}, {7.46, -24.55, 0}, {-1.057, -9.95, 0}), row(1, {-8.3, -59.03, 0}, {1.57, -63.85, 0}, {});
+        row(1, {-10.3, -67, 0}, {-5.3, -67, 0}, {}), row(1, {-8.21, -70.2, 0}, {-2.82, -72.84, 0}, {});
+        break;
+    case 28796:  // wrist_roll_follower
+        row(5, {-27.3, -10.6, 50.74}, {-27.3, 10.6, 50.74}, {3.42, 0, 9.397});
+        row(1, {-35.2, 0, 39.11}, {-15, 0, 39.11}, {}), row(1, {-14.9, 0, 90.38}, {-9.9, 0, 90.38}, {}), row(1, {-16.39, 0, 95.79}, {-10.75, 0, 93.74}, {});
+        row(1, {-33.49, 0, 48.8}, {-15, 0, 42.08}, {}), row(2, {-30.07, 0, 58.2}, {-13.3, 0, 52.1}, {3.42, 0, 9.4});
+        row(2, {-23.23, 0, 77}, {-11.6, 0, 72.76}, {3.42, 0, 9.4});
+        break;
+    case 17672:  // rotation_pitch
+        for (double z : {-12.54, 12.86}) row(2, {-59.8, 21.25, z}, {-53.8, 21.25, z}, {0, 25.4, 0});
         break;
     default:
         break;
@@ -174,6 +208,29 @@ void addHead(Builder& to, Builder& well, const Head& head, double turned) {
     }
 }
 
+// A lid over a ring of points, flat at the rim and with a shallow dimple in the middle.
+void addDimple(Mesh& to, const std::vector<Vec3>& rim) {
+    const double kDeep = 0.0002, kDish = 0.75;  // metres, and a part of the hole's width
+    const int kRings = 6;
+    Vec3 middle, out;
+    for (const Vec3& p : rim) middle = middle + p * (1.0 / rim.size());
+    for (size_t k = 0; k < rim.size(); ++k) out = out + cross(rim[k] - middle, rim[(k + 1) % rim.size()] - middle);
+    out = normalize(out);
+    auto corner = [&](Vec3 from, int ring) {
+        const double part = 1 - ring / double(kRings), dish = std::min(part / kDish, 1.0), wide = length(from - middle);
+        const Vec3 way = normalize(from - middle), n = normalize(out - way * (0.5 * kDeep * kPi / (kDish * wide) * std::sin(kPi * dish)));
+        const Vec3 p = ring ? middle + (from - middle) * part - out * (0.5 * kDeep * (1 + std::cos(kPi * dish))) : from;
+        for (double value : {p.x, p.y, p.z, n.x, n.y, n.z}) to.vertices.push_back(static_cast<float>(value));
+    };
+    for (size_t k = 0; k < rim.size(); ++k) {
+        const Vec3 a = rim[k], b = rim[(k + 1) % rim.size()];
+        for (int ring = 0; ring < kRings; ++ring) {
+            corner(a, ring), corner(b, ring), corner(b, ring + 1);
+            if (ring + 1 < kRings) corner(a, ring), corner(b, ring + 1), corner(a, ring + 1);
+        }
+    }
+}
+
 }
 
 ScrewHeads makeScrewHeads(const Mesh& part) {
@@ -187,6 +244,53 @@ ScrewHeads makeScrewHeads(const Mesh& part) {
         addHead(made, crosses, *screw.head, 2.4 * count++);  // no two screws stop at the same angle
     }
     return {{std::move(made.vertices), 6, std::move(made.indices)}, {std::move(crosses.vertices), 6, std::move(crosses.indices)}};
+}
+
+Mesh closePinholes(const Mesh& part) {
+    const std::vector<Tunnel> tunnels = pinholesOf(part.triangleCount());
+    if (tunnels.empty()) return part;
+    const double kWall = 0.97, kBeyond = 0.6;  // the widest tunnel measures 0.91, and some end on a slanted face
+    // Which tunnel a corner is in, or -1. None of them meet.
+    auto tunnelAt = [&](const float* corner) {
+        for (size_t i = 0; i < tunnels.size(); ++i) {
+            const Vec3 all = tunnels[i].to - tunnels[i].from, way = normalize(all), off = Vec3{corner[0], corner[1], corner[2]} * 1000 - tunnels[i].from;
+            const double along = dot(off, way);
+            if (along > -kBeyond && along < length(all) + kBeyond && length(off - way * along) < kWall) return static_cast<int>(i);
+        }
+        return -1;
+    };
+    using Point = std::array<float, 3>;
+    std::set<std::pair<Point, Point>> open;  // the edges of what stays that have lost their neighbour
+    Mesh made;
+    made.low = part.low, made.high = part.high, made.fingerprint = part.fingerprint;
+    for (size_t i = 0; i < part.vertices.size(); i += 18) {
+        const float* corner = &part.vertices[i];
+        const int in[3] = {tunnelAt(corner), tunnelAt(corner + 6), tunnelAt(corner + 12)};
+        // All three in the same tunnel: long thin triangles on the face reach from the rim of one to that of the next.
+        if (in[0] >= 0 && in[0] == in[1] && in[1] == in[2]) continue;
+        made.vertices.insert(made.vertices.end(), corner, corner + 18);
+        for (int k = 0; k < 3; ++k) {
+            const int next = (k + 1) % 3;
+            if (in[k] < 0 || in[k] != in[next]) continue;  // no edge of a rim
+            const float *a = corner + 6 * k, *b = corner + 6 * next;
+            const Point from{a[0], a[1], a[2]}, to{b[0], b[1], b[2]};
+            if (!open.erase({to, from})) open.insert({from, to});
+        }
+    }
+    // What is open now are the rims of the tunnels. Each gets a lid of the same plastic.
+    std::map<Point, Point> after;
+    for (const auto& [from, to] : open) after[to] = from;
+    while (!after.empty()) {
+        std::vector<Vec3> rim;
+        for (auto at = after.begin(); at != after.end();) {
+            const Point next = at->second;
+            rim.push_back({next[0], next[1], next[2]});
+            after.erase(at);
+            at = after.find(next);
+        }
+        addDimple(made, rim);
+    }
+    return made;
 }
 
 }
