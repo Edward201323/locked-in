@@ -25,7 +25,8 @@ get_filename_component(PYTHON_DIR "${SO101_PYTHON}" DIRECTORY)
 
 # The parts' smooth normals are worked out here, so that the simulator need not do it when it starts (src/normalstore.h).
 # They carry the version of the code that made them.
-set(NORMALS_SOURCES src/normals.cpp src/stl.cpp)
+file(GLOB NORMALS_PARTS CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" src/normals/*.cpp src/normals/*.h)
+set(NORMALS_SOURCES src/normals.cpp src/stl.cpp ${NORMALS_PARTS})
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${NORMALS_SOURCES})
 set(NORMALS_CODE "")
 foreach(source IN LISTS NORMALS_SOURCES)
@@ -93,6 +94,7 @@ add_executable(simulator
   src/jointmap.cpp
   src/kinematics.cpp
   src/normals.cpp
+  ${NORMALS_PARTS}
   src/normalstore.cpp
   src/png.cpp
   src/pretend_arm.cpp
@@ -138,6 +140,7 @@ add_executable(simulator_tests
   src/jointmap.cpp
   src/kinematics.cpp
   src/normals.cpp
+  ${NORMALS_PARTS}
   src/normalstore.cpp
   src/png.cpp
   src/pretend_arm.cpp
@@ -165,6 +168,7 @@ add_executable(pathtracer_tests
   tests/engine_tests.cpp
   tests/job_tests.cpp
   src/normals.cpp
+  ${NORMALS_PARTS}
   src/normalstore.cpp
   src/shapes.cpp
   src/stl.cpp
