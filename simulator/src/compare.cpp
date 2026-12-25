@@ -41,8 +41,6 @@ void main() {
 )";
 
 const double kMoved = 0.0006;       // metres. A real arm that stands still still trembles by a tick of its encoders
-const double kStillFor = 0.10;      // seconds without a change before the real picture is begun
-const double kPatience = 0.06;      // seconds the window waits for a preview, at most
 const double kSweep = 0.9;          // seconds the line takes across the arm at first,
 const double kReturn = 0.5;         // and from there to where it rests
 const double kFollow = 0.12;        // seconds in which it makes up most of its way when the arm has moved
@@ -97,7 +95,6 @@ bool Comparison::makeProgram(std::string& error) {
 }
 
 Comparison::~Comparison() {
-    job_.stop();
     if (gettingReady_.joinable()) gettingReady_.join();
 }
 
@@ -129,7 +126,7 @@ bool Comparison::start(Renderer& renderer, std::string& error) {
 
 void Comparison::stop() {
     if (!on_) return;
-    job_.stop();
+    job_.rest();
     if (!clean_) ++cancelled_;
     clean_ = true;
     on_ = nearLine_ = pending_ = false;
@@ -173,7 +170,7 @@ void Comparison::show(const pathtracer::Job::Print& print) {
 
 void Comparison::takeAnew(Renderer& renderer, const Scene& scene, const std::vector<DrawItem>& items, int width, int height) {
     takenAt_ = now();
-    job_.stop();
+    job_.rest();
     if (!clean_) ++cancelled_;
     ++started_;
     clean_ = false;
@@ -203,7 +200,7 @@ void Comparison::takeAnew(Renderer& renderer, const Scene& scene, const std::vec
         nextRest_ = rest;
         return world;
     };
-    job_.start(setup, view_, settings_, onChip_, stale_ ? 0 : kStillFor);
+    job_.ask(setup, view_);
     stale_ = false;
 }
 
@@ -264,7 +261,7 @@ Comparison::Drawn Comparison::draw(Renderer& renderer, const Scene& scene, const
         drawn.shown = !tracedThere_;
     }
     pathtracer::Job::Print print;
-    if (job_.take(print, drawn.begun ? std::max(0.001, kPatience - (now() - takenAt_)) : 0)) {
+    if (job_.take(print)) {
         show(print);
         if (pending_ && tracedThere_) showNewStudio();
         if (pending_) drawn.shown = true;
@@ -276,7 +273,7 @@ Comparison::Drawn Comparison::draw(Renderer& renderer, const Scene& scene, const
         if (preview_) traced_.clear();
         else traced_ = std::move(print.pixels);
         if (print.clean) clean_ = true, ++finished_;
-        tookOnChip_ = print.onChip, trouble_ = print.trouble;
+        tookOnChip_ = true, trouble_ = job_.trouble();
         {
             const std::lock_guard<std::mutex> lock(restMutex_);
             rest_ = nextRest_;

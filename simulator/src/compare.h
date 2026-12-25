@@ -20,7 +20,7 @@
 class Comparison {
 public:
     // How the traced side is taken: `onChip` asks for the graphics chip.
-    Comparison(const pathtracer::Settings& settings, bool onChip) : settings_(settings), onChip_(onChip) {}
+    Comparison(const pathtracer::Settings& settings, bool onChip) : job_(settings), onChip_(onChip) {}
     ~Comparison();
 
     // Does ahead of time what the first press would have to wait for, the arm's shapes in the background.
@@ -105,7 +105,6 @@ private:
     pathtracer::StudioSet set_;
     std::thread gettingReady_;  // has set_ for itself while it runs, then job_ has
     pathtracer::Job job_;
-    const pathtracer::Settings settings_;
     const bool onChip_;
     bool tookOnChip_ = false;
     std::string trouble_;
