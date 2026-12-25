@@ -1,18 +1,25 @@
 #include "job.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include <pthread/qos.h>
 
 #include "metal_exposure.h"
+#include "metal_preview.h"
 
 namespace pathtracer {
 
 namespace {
 
-// The preview: a part of the pixels each way, and so many samples for each of those.
-const int kPart = 2, kRoughSamples = 4;
-const std::chrono::milliseconds kStillFor(100);  // without an ask() before the picture is refined
+// While things move: milliseconds for a picture, and from the beginning of one to that of the next. That makes sixty a second, and more
+// would hardly be seen. What is left of the time is for what the window itself draws.
+const double kMoving = 12;
+const std::chrono::microseconds kPace(16500);
+// And for the first one when they have stopped. The window asks at least every 17 ms while something moves, also when a movement ends
+// slowly, so after a little longer than that it is worth beginning; if it moves again after all, that is stopped.
+const double kStopped = 45;
+const std::chrono::milliseconds kStillFor(30);
 const std::chrono::seconds kTryAgainAfter(2);
 
 }
@@ -46,7 +53,7 @@ long Job::ask(Setup setup, const View& view) {
         if (!newest_.preview) isNew_ = false;  // a fine picture of what is not there any more would look like going back
         if (!trouble_.empty() && (forGood_ || now - gaveUpAt_ < kTryAgainAfter)) return moment;
         moved_ = true;
-        if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true;
+        if (view.width != askedWidth_ || view.height != askedHeight_) unwanted_ = true, isNew_ = false;
         askedWidth_ = view.width, askedHeight_ = view.height;
         wish_ = Wish{std::move(setup), view, moment, now};
     }
@@ -80,6 +87,7 @@ std::string Job::trouble() const {
 void Job::run() {
     // Somebody is waiting for the previews. The work is the chip's; this only hands it over.
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+    Clock::time_point began;  // the last preview
     std::unique_lock<std::mutex> lock(mutex_);
     while (!quit_) {
         if (ahead_) {
@@ -94,17 +102,24 @@ void Job::run() {
             news_.wait(lock);
             continue;
         }
+        // Not yet, and then what is the newest by that time.
+        if (Clock::now() < began + kPace) {
+            news_.wait_until(lock, began + kPace);
+            continue;
+        }
+        began = Clock::now();
         const Wish wish = std::move(*wish_);
         wish_.reset();
         moved_ = unwanted_ = false;
         lock.unlock();
-        const std::shared_ptr<const World> world = takePreview(wish);
+        const std::shared_ptr<const World> world = takeWorld(wish);
+        const bool good = world && takePreview(wish, world, true);
         lock.lock();
-        if (!world) continue;
+        if (!good) continue;
         while (!moved_ && Clock::now() < lastAsked_ + kStillFor) news_.wait_until(lock, lastAsked_ + kStillFor);
         if (moved_) continue;
         lock.unlock();
-        refine(wish, world);
+        if (takePreview(wish, world, false)) refine(wish, world);
         lock.lock();
     }
 }
@@ -116,6 +131,7 @@ void Job::getReadyNow(const Setup& setup) {
         trouble_ = why, forGood_ = true;
         return;
     }
+    if (!preview_) preview_ = std::make_unique<MetalPreview>();
     if (setup) MetalExposure::prepare(*setup());
 }
 
@@ -125,63 +141,58 @@ void Job::giveUp(const std::string& why) {
     gaveUpAt_ = Clock::now();
 }
 
-bool Job::handOut(Engine& engine, const Wish& wish, const View& size, bool preview, bool clean) {
-    Print print;
-    print.pixels = engine.print();
-    if (print.pixels.empty()) return false;
-    const size_t pixels = static_cast<size_t>(size.width) * size.height;
-    print.forScreen.resize(pixels * 4);
-    for (size_t i = 0; i < pixels; ++i) {
-        const unsigned char* from = &print.pixels[i * 3];
-        unsigned char* to = &print.forScreen[i * 4];
-        to[0] = from[2], to[1] = from[1], to[2] = from[0], to[3] = 255;
-    }
-    if (preview) print.pixels.clear();
-    print.moment = wish.moment;
-    print.width = size.width, print.height = size.height;
-    print.samples = engine.samplesPerPixel() * pixels / (static_cast<double>(wish.view.width) * wish.view.height);
-    print.preview = preview, print.clean = clean;
-    print.doneAt = std::chrono::duration<double>(Clock::now() - wish.askedAt).count();
+bool Job::handOut(const Wish& wish, bool preview) {
+    print_.moment = wish.moment, print_.preview = preview;
+    print_.doneAt = std::chrono::duration<double>(Clock::now() - wish.askedAt).count();
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (preview ? unwanted_ : moved_) return true;  // told while it was being developed
+    if (moved_ && (unwanted_ || !preview)) return false;
     trouble_.clear();
-    std::swap(newest_, print);
+    std::swap(newest_, print_);
     isNew_ = true;
     return true;
 }
 
-std::shared_ptr<const World> Job::takePreview(const Wish& wish) {
+std::shared_ptr<const World> Job::takeWorld(const Wish& wish) {
     std::string why;
-    if (!MetalExposure::available(&why)) {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        trouble_ = why, forGood_ = true;
-        return nullptr;
+    if (MetalExposure::available(&why)) {
+        if (!preview_) preview_ = std::make_unique<MetalPreview>();
+        return wish.setup();
     }
-    const std::shared_ptr<const World> world = wish.setup();
-    View small = wish.view;
-    small.width = std::max(small.width / kPart, 1), small.height = std::max(small.height / kPart, 1);
-    Settings quick = settings_;
-    quick.samples = kRoughSamples, quick.raw = false;
-    MetalExposure engine(world, small, quick);
-    while (!unwanted_ && engine.expose(kRoughSamples, &unwanted_)) {}
-    if (unwanted_) return nullptr;
-    if (engine.failure().empty() && handOut(engine, wish, small, true, false)) return world;
-    giveUp(engine.failure());
+    const std::lock_guard<std::mutex> lock(mutex_);
+    trouble_ = why, forGood_ = true;
     return nullptr;
+}
+
+bool Job::takePreview(const Wish& wish, const std::shared_ptr<const World>& world, bool moving) {
+    if (!preview_->take(world, wish.view, settings_, moving ? kMoving : kStopped, moving, &moved_)) {
+        if (!preview_->failure().empty()) giveUp(preview_->failure());
+        return false;
+    }
+    print_.width = preview_->width(), print_.height = preview_->height();
+    const size_t pixels = static_cast<size_t>(print_.width) * print_.height;
+    print_.forScreen.resize(pixels * 4), print_.pixels.clear();
+    std::memcpy(print_.forScreen.data(), preview_->forScreen(), pixels * 4);
+    print_.samples = preview_->samples() * pixels / 4 / (static_cast<double>(wish.view.width) * wish.view.height);
+    print_.clean = false;
+    if (!moving && moved_) return false;
+    return handOut(wish, true);
 }
 
 void Job::refine(const Wish& wish, const std::shared_ptr<const World>& world) {
     MetalExposure engine(world, wish.view, settings_);
-    Clock::time_point began = Clock::now(), shownAt = began - std::chrono::hours(1);
-    for (int pass = 0; !moved_; ++pass) {
-        const bool more = engine.expose(pass < 1 ? 8 : 12, &moved_);
+    const Clock::time_point began = Clock::now();
+    Clock::time_point shownAt = began;
+    while (!moved_) {
+        const bool more = engine.expose(16, &moved_);
         if (moved_) return;
         // Developing takes time as well, so prints come ever less often.
         const Clock::time_point now = Clock::now();
         if (more && now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began)) continue;
-        if (!engine.failure().empty() || !handOut(engine, wish, wish.view, false, !more)) return giveUp(engine.failure());
+        if (!engine.failure().empty() || !engine.print(print_.pixels, print_.forScreen)) return giveUp(engine.failure());
+        print_.width = wish.view.width, print_.height = wish.view.height;
+        print_.samples = engine.samplesPerPixel(), print_.clean = !more;
+        if (!handOut(wish, false) || !more) return;
         shownAt = Clock::now();
-        if (!more) return;
     }
 }
 

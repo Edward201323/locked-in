@@ -15,6 +15,8 @@
 
 namespace pathtracer {
 
+class MetalPreview;
+
 // Pictures of what the window shows, taken by the graphics chip in the background while the window goes on being drawn. The window says
 // what it shows now and picks up what is ready; no call here waits for the tracer, only the destructor does.
 class Job {
@@ -63,13 +65,16 @@ private:
 
     void run();
     void getReadyNow(const Setup& setup);
-    // Both leave early if they are told to, and set trouble_ if the chip gave up.
-    std::shared_ptr<const World> takePreview(const Wish& wish);
+    std::shared_ptr<const World> takeWorld(const Wish& wish);  // null, and trouble_ is set, if there is no chip for it
+    // These leave early if they are told to, and set trouble_ if the chip gave up. A preview was handed out if it says true.
+    bool takePreview(const Wish& wish, const std::shared_ptr<const World>& world, bool moving);
     void refine(const Wish& wish, const std::shared_ptr<const World>& world);
-    bool handOut(Engine& engine, const Wish& wish, const View& size, bool preview, bool clean);
+    bool handOut(const Wish& wish, bool preview);  // print_, unless nobody wants it any more
     void giveUp(const std::string& why);
 
     const Settings settings_;
+    std::unique_ptr<MetalPreview> preview_;  // these two only the worker uses
+    Print print_;                            // being filled; its memory goes round between here, newest_ and the window
 
     mutable std::mutex mutex_;       // for all that follows
     std::condition_variable news_;   // there is something to do, or to stop doing
