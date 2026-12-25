@@ -73,5 +73,5 @@ No arm:
 | `streamer/test_*.py` | the script each is named after, on pretend servos |
 
 ## Too big to read whole: search in them
-`simulator/src/main.cpp`, `simulator/tests/unit_tests.cpp`, `simulator/test_menu.py`, `src/styles/studio/shaders.h`, `src/pathtracer/kernel.h`,
-`streamer/recordings/demo.txt`. Never open `simulator/assets/` or `simulator/model/assets/`: fonts, icon and STL files.
+`simulator/src/main.cpp`, `simulator/tests/unit_tests.cpp`, `simulator/test_menu.py`, `simulator/src/styles/studio/shaders.h`,
+`simulator/src/pathtracer/kernel.h`, `streamer/recordings/demo.txt`. Never open `simulator/assets/` or `simulator/model/assets/`: fonts, icon and STL files.

@@ -51,8 +51,9 @@ public:
     // The newest print, if there is one that was not handed out yet. What `print` held before is written over by one of the next, so
     // whoever passes the same one every time saves the memory from being given back and fetched anew.
     bool take(Print& print);
-    // Why the graphics chip does not do it, or empty. A Mac that cannot, SO101_NO_METAL, or a chip that gave up twice on one picture.
-    // After the last, the next ask() that comes at least two seconds later tries again.
+    // Why the graphics chip does not do it, or empty. A Mac that cannot, and SO101_NO_METAL, stay that way. A chip that gave up twice on
+    // one picture is left alone for two seconds. Then it is tried again, with the newest that was asked for by then, and so on until it
+    // works or rest() is called. Nobody has to ask again: what is asked for meanwhile is kept, and a view that stands still comes back.
     std::string trouble() const;
 
 private:
@@ -71,7 +72,7 @@ private:
     bool takePreview(const Wish& wish, const std::shared_ptr<const World>& world, bool moving);
     void refine(const Wish& wish, const std::shared_ptr<const World>& world);
     bool handOut(const Wish& wish, bool preview);  // print_, unless nobody wants it any more
-    void giveUp(const std::string& why);
+    void giveUp(const Wish& wish, const std::string& why);  // and the wish is kept, unless there is a newer one or a rest()
 
     const Settings settings_;
     std::unique_ptr<MetalPreview> preview_;  // these two only the worker uses

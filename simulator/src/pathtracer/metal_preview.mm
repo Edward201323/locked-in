@@ -270,6 +270,7 @@ bool MetalPreview::Insides::attempt(const std::shared_ptr<const World>& world, c
         handed.push_back(chip.begin(work));
     }
     while (finished < handed.size()) good = chip.finish(handed[finished++], ms) && good;
+    [things.made waitUntilCompleted];  // if it was stopped before the first piece, nothing has waited for this yet
     lost = !good || things.made.status != MTLCommandBufferStatusCompleted;
     if (lost || handed.size() < works.size()) return false;
 
