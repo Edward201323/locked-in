@@ -434,8 +434,9 @@ def work_the_chip_loses(c, root, port):
     for attempt in range(3):
         plain, size, right = trace("nothing_lost", "")
         if "metal:" not in plain: return  # no such chip here: the processor does it all
-        said, one_size, again = trace("one_piece_lost", "2")
-        last, all_size, other = trace("all_lost", "2+")
+        # The first piece is to take in the shapes. The third is one of the samples, after others that are kept.
+        said, one_size, again = trace("one_piece_lost", "3")
+        last, all_size, other = trace("all_lost", "3+")
         if size == one_size == all_size: break
     same = size == one_size == all_size
     c("all three pictures have the same size", same, f"{size}, {one_size} and {all_size} pixels: did a screen come or go? Their values are NOT compared")
@@ -474,7 +475,9 @@ def without_the_chip(c, root, port):
 
     folder = M.make_folder(root, "gives_up", {})
     with environment(SO101_FAIL_METAL="60+"):
-        run = M.simulate(folder, port, ["wait-for traced failed 20", "state failed", "key 1", M.THERE, "wait 2.2", "key 2", M.THERE, "wait 0.3", "state later", "quit"], [*size, "--frame-log", folder / "frames.csv"])
+        # It is found out with the next change of the view: a picture that there is already stays there.
+        run = M.simulate(folder, port, ["wait-for traced refining 20", "key 1", "wait-for traced failed 20", "state failed", "wait 2.2", "key 2", M.THERE, "wait 0.3", "state later", "quit"],
+                         [*size, "--frame-log", folder / "frames.csv"])
     c.ran_clean(run)
     for name in ("failed", "later"):
         c(f"a chip that gives up for good, {name}: the state says so", of(run[name], "traced") == "failed" and "gave up" in of(run[name], "traced_trouble"), (run[name]["traced"], run[name]["traced_trouble"]))
@@ -483,12 +486,23 @@ def without_the_chip(c, root, port):
     longest = Frames(folder / "frames.csv").longest(0.4)
     c("... and trying again does not hold the window up", longest < 500, f"{longest:.0f} ms")
 
-    # Every try takes some of the pieces that are lost, and there is one every two seconds. Nothing in the view changes meanwhile.
+    # The first picture and the first try to take it again are lost, and the next try, two seconds later, is not. Nothing in the view changes meanwhile.
     folder = M.make_folder(root, "comes_round", {})
-    with environment(SO101_FAIL_METAL="40-60"):
+    with environment(SO101_FAIL_METAL="2-12"):
         run = M.simulate(folder, port, ["wait-for traced failed 20", "state failed", "wait-for traced done 30", "state done", "quit"], [*size, *QUICK])
     c("a chip that comes round, with nobody touching anything: the traced picture comes back by itself", run.code == 0 and "done" in run.states and run["done"]["traced"] == "done", f"exit {run.code}: {run.err.strip()[-200:]}")
     if "done" in run.states: honest(c, run["done"], "a chip that comes round"), c("... without the note", not run["done"]["traced_trouble"], run["done"]["traced_trouble"])
+
+    folder = M.make_folder(root, "never_refined", {})
+    with environment(SO101_FAIL_METAL="r1+"):
+        run = M.simulate(folder, port, ["wait-for traced refining 20", "state early", "wait 2.6", "state tried_again", "key 1", "state on_the_way", M.THERE, "wait 0.5", "state elsewhere", "wait 2.6", "state elsewhere_later", "quit"],
+                         [*size, "--frame-log", folder / "frames.csv"])
+    c.ran_clean(run)
+    for name, state in run.states.items(): honest(c, state, f"a chip that cannot refine, {name}", moving=name == "on_the_way")
+    c("a chip that cannot refine: that is no trouble", all(of(s, "traced") in ("moving", "refining") and not s["traced_trouble"] for s in run.states.values()), [(name, s["traced"], s["traced_trouble"]) for name, s in run.states.items()])
+    frames = [row[2] for row in Frames(folder / "frames.csv").rows]
+    first = next((n for n, picture in enumerate(frames) if picture), len(frames))
+    c("... the traced preview stays on screen, and Studio is never seen again", len(frames) - first > 100 and all(frames[first:]), f"{frames[first:].count(0)} of {len(frames) - first} frames without it")
 
 
 def odd_starts(c, root, port):
