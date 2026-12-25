@@ -34,7 +34,9 @@ public:
     using Setup = std::function<std::shared_ptr<const World>()>;
 
     explicit Job(const Settings& settings);
-    ~Job();  // lets go of the chip and ends the thread; within a few hundredths of a second
+    // Lets go of the chip and ends the thread. That takes a few hundredths of a second, unless the programs are being compiled or shapes
+    // are being taken in just then: that is finished first.
+    ~Job();
 
     // Ahead of time, in the background: compiles the programs and takes in the shapes of what `setup` returns.
     void getReady(Setup setup);
