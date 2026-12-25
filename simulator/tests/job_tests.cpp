@@ -272,7 +272,7 @@ void testTrouble() {
         breakDown(job);
         const double gaveUp = seconds();
         while (seconds() < gaveUp + 2.5) pause(0.01);
-        CHECK(!job.take(print) && !job.trouble().empty());
+        CHECK(!job.take(print) && !job.trouble().empty() && !job.stuck());
         unsetenv("SO101_FAIL_METAL");
         CHECK(wait(job, print, kRefined));
         const double after = seconds() - gaveUp;
@@ -317,7 +317,9 @@ void testTrouble() {
         until(asked + 1, moment);
         const std::vector<unsigned char> sharp = best.forScreen;
         CHECK_MSG(best.width == standard().width && !sharp.empty(), "the last preview is " + number(best.width) + " wide");
+        CHECK(!job.stuck());  // one failure may be chance
         until(asked + 2.5, moment);
+        CHECK(job.stuck());
         CHECK_MSG(best.forScreen == sharp, "what was on screen has changed");
         comesBack(asked, 2.6, moment, 5.5, 7.5, "after two failures in a row");
         // For something else that is asked for the chip is left alone just as long, but not longer because it had failed twice.
@@ -325,8 +327,10 @@ void testTrouble() {
         asked = seconds(), best = {};
         moment = job.ask([&] { return world; }, onTheWay(0.3));
         until(asked + 2.6, moment);
+        CHECK(job.stuck());
         asked = seconds(), best = {};
         moment = job.ask([&] { return world; }, onTheWay(0.6));
+        CHECK(!job.stuck());
         comesBack(asked, 0, moment, 1.4, 2.6, "asked for half a second after a failure");
         // Half way it is begun again from nothing, and nobody is to see that.
         double samples = print.samples;
@@ -342,6 +346,7 @@ void testTrouble() {
             samples = print.samples;
         }
         CHECK_MSG(more && !back, "after a failure half way " + number(back) + " prints were worse than the one before");
+        CHECK(!job.stuck());
         CHECK_MSG(others == 0, number(others) + " prints were worse than the one before, or of something else");
         CHECK_MSG(troubles == 0, "it was called trouble");
     });

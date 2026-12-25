@@ -33,6 +33,7 @@ struct Progress {
     int width = 0;                 // of that picture, in pixels
     double samples = 0, ms = 0;    // of the last picture: paths for each pixel, and how long after it was asked for it was there
     std::string trouble;           // why it cannot take pictures
+    bool stuck = false;            // refining, but that has failed again and again: a better picture than the one on screen may never come
 };
 
 // How the scene looks. A style owns everything between the scene and the pixels: shaders, passes, buffers, lights, sky,

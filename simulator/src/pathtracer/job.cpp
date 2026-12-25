@@ -140,6 +140,11 @@ std::string Job::trouble() const {
     return trouble_;
 }
 
+bool Job::stuck() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return trouble_.empty() && failures_ >= 2;
+}
+
 void Job::run() {
     // Somebody is waiting for the previews. The work is the chip's; this only hands it over.
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
