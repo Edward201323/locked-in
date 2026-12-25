@@ -20,7 +20,7 @@ public:
 
     int width() const;
     int height() const;
-    int samples() const;
+    double tracedSamples() const;
     const unsigned char* forScreen() const;
 
 private:

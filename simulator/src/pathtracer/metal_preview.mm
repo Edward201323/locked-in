@@ -493,7 +493,7 @@ void MetalPreview::releaseMemory() {
 const std::string& MetalPreview::failure() const { return implementation_->failure; }
 int MetalPreview::width() const { return implementation_->last.width; }
 int MetalPreview::height() const { return implementation_->last.height; }
-int MetalPreview::samples() const { return kSamples; }
+double MetalPreview::tracedSamples() const { return kSamples * (width() / 2.0) * (height() / 2.0); }
 const unsigned char* MetalPreview::forScreen() const {
     return static_cast<const unsigned char*>(implementation_->last.memory->print.contents);
 }
