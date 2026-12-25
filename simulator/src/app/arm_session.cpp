@@ -1,7 +1,6 @@
 #include "arm_session.h"
 
 #include <cstdio>
-#include <set>
 #include <sstream>
 
 #include <GLFW/glfw3.h>
@@ -12,8 +11,43 @@ namespace {
 
 const double kCountdownSeconds = 3;
 const double kIgnorePositionAfterCommandSeconds = 0.15;
-const std::set<std::string> kRoutineFirstWords = {"Motors",  "Going",      "Back",  "Fold",
-                                                  "Playing", "Recording:", "Press", "They"};
+
+enum class Match { FirstWord, Start, Anywhere };
+
+enum class MotorMessage {
+    Voltage,
+    MoveToStartPrompt,
+    WhyItMovesToStart,
+    BackAtRest,
+    GoingToRest,
+    MotorsSwitched,
+    Stopping,
+    Progress,
+    Problem,
+};
+
+struct MotorMessageRule {
+    Match match;
+    const char* text;
+    MotorMessage meaning;
+};
+
+const MotorMessageRule kMotorMessageRules[] = {
+    {Match::FirstWord, "Supply", MotorMessage::Voltage},
+    {Match::Start, "The arm will move there slowly first", MotorMessage::MoveToStartPrompt},
+    {Match::FirstWord, "Torque", MotorMessage::WhyItMovesToStart},
+    {Match::Start, "The recording starts with the arm", MotorMessage::WhyItMovesToStart},
+    {Match::Anywhere, "has to turn", MotorMessage::WhyItMovesToStart},
+    {Match::FirstWord, "Back", MotorMessage::BackAtRest},
+    {Match::FirstWord, "Going", MotorMessage::GoingToRest},
+    {Match::FirstWord, "Motors", MotorMessage::MotorsSwitched},
+    {Match::FirstWord, "Stopping", MotorMessage::Stopping},
+    {Match::FirstWord, "Fold", MotorMessage::Progress},
+    {Match::FirstWord, "Playing", MotorMessage::Progress},
+    {Match::FirstWord, "Recording:", MotorMessage::Progress},
+    {Match::FirstWord, "Press", MotorMessage::Progress},
+    {Match::FirstWord, "They", MotorMessage::Progress},
+};
 
 bool startsWith(const std::string& line, const std::string& prefix) {
     return line.rfind(prefix, 0) == 0;
@@ -24,6 +58,24 @@ std::string firstWordOf(const std::string& line) {
     std::string first;
     words >> first;
     return first;
+}
+
+bool matches(const MotorMessageRule& rule, const std::string& line) {
+    switch (rule.match) {
+        case Match::FirstWord:
+            return firstWordOf(line) == rule.text;
+        case Match::Start:
+            return startsWith(line, rule.text);
+        case Match::Anywhere:
+            return line.find(rule.text) != std::string::npos;
+    }
+}
+
+MotorMessage meaningOf(const std::string& line) {
+    for (const MotorMessageRule& rule : kMotorMessageRules) {
+        if (matches(rule, line)) return rule.meaning;
+    }
+    return MotorMessage::Problem;
 }
 
 std::string withoutEnterPrompt(const std::string& line) {
@@ -61,10 +113,6 @@ bool ArmSession::countingDown() const {
     return recording.phase == RecordingPhase::CountingDown;
 }
 
-std::string ArmSession::countdownName() const {
-    return recording.sliderRecordingName.empty() ? recordingName : recording.sliderRecordingName;
-}
-
 std::vector<std::string> ArmSession::commandFor(Source kind, const std::string& name) const {
     switch (kind) {
         case Source::None:
@@ -97,36 +145,44 @@ void ArmSession::start(Source kind, const std::string& name) {
     motors = {};
     sliders.ready = false;
     screenArm.pathToRest.clear();
-    screenArm.blockedSince = -1;
+    screenArm.blockedSince.reset();
     recording.phase = RecordingPhase::NotRecording;
     playback.paused = false;
     playback.positionSeconds = 0;
-    playback.totalSeconds = 0;
+    forgetPlaybackLength();
 
     std::string error;
-    const bool switchesMotorsOn = kind == Source::DriveArm || kind == Source::PlayOnArm;
-    if (!streamer.start(commandFor(kind, name), error, switchesMotorsOn)) {
+    const bool finishesWhenInputCloses = kind == Source::DriveArm || kind == Source::PlayOnArm;
+    if (!armScript.start(commandFor(kind, name), error, finishesWhenInputCloses)) {
         source = Source::None;
         notice = {error, true};
         return;
     }
     source = kind;
     recordingName = name;
-    if (kind == Source::PlayOnArm) streamer.send("\n");
+    if (kind == Source::PlayOnArm) answerEnterPrompt();
+}
+
+void ArmSession::answerEnterPrompt() {
+    armScript.send("\n");
+}
+
+void ArmSession::forgetPlaybackLength() {
+    playback.totalSeconds = 0;
 }
 
 void ArmSession::stop() {
-    streamer.stop();
+    armScript.stop();
     source = Source::None;
 }
 
 bool ArmSession::mayQuitNow() const {
     const bool mustReturnToRestFirst = motorsOn() || source == Source::RecordWithSliders;
-    return !mustReturnToRestFirst || quitWhenFinished;
+    return !mustReturnToRestFirst || closeRequested;
 }
 
 void ArmSession::finishThenQuit() {
-    quitWhenFinished = true;
+    closeRequested = true;
     if (motorsOn()) {
         sendRealArmToRest();
     } else {
@@ -137,55 +193,66 @@ void ArmSession::finishThenQuit() {
 void ArmSession::sendRealArmToRest() {
     if (!motorsOn() || returnToRest != ReturnToRest::NotAsked) return;
     if (source == Source::DriveArm) {
-        streamer.send("q\n");
+        armScript.send("q\n");
     } else {
-        streamer.interrupt();
+        armScript.interrupt();
     }
     returnToRest = ReturnToRest::RealArmReturning;
-    playback.totalSeconds = 0;
+    forgetPlaybackLength();
     motors.status = "Going back to rest...";
 }
 
-void ArmSession::startCountdown(double now) {
+void ArmSession::startHandRecording(const std::string& name, double now) {
+    start(Source::RecordByHand, name);
+    if (source == Source::RecordByHand) startCountdown(Source::RecordByHand, name, now);
+}
+
+void ArmSession::startSliderRecording(const std::string& name, double now) {
+    notice = {};
+    startCountdown(Source::RecordWithSliders, name, now);
+}
+
+void ArmSession::startCountdown(Source kind, const std::string& name, double now) {
     recording.phase = RecordingPhase::CountingDown;
+    recording.kind = kind;
+    recording.name = name;
     recording.countdownEndsAt = now + kCountdownSeconds;
 }
 
 void ArmSession::cancelCountdown() {
     recording.phase = RecordingPhase::NotRecording;
-    if (!recording.sliderRecordingName.empty()) {
-        recording.sliderRecordingName.clear();
+    if (recording.kind == Source::RecordByHand) {
+        armScript.stop();
+    } else {
         notice = {"Cancelled. Nothing was recorded.", false};
-    } else if (source == Source::RecordByHand) {
-        streamer.stop();
     }
 }
 
-void ArmSession::updateRecordingProgress(double frameStart, long long samplesReceived) {
-    if (countingDown() && frameStart >= recording.countdownEndsAt) {
-        recording.phase = RecordingPhase::NotRecording;
-        if (!recording.sliderRecordingName.empty()) {
-            const std::string name = recording.sliderRecordingName;
-            recording.sliderRecordingName.clear();
-            start(Source::RecordWithSliders, name);
-        } else if (source == Source::RecordByHand) {
-            streamer.send("go\n");
-            recording.samplesAtGo = samplesReceived;
-        }
+void ArmSession::finishCountdown(long long samplesReceived) {
+    if (recording.kind == Source::RecordByHand) {
+        armScript.send("go\n");
+        recording.samplesBeforeRecording = samplesReceived;
+    } else {
+        start(Source::RecordWithSliders, recording.name);
+        if (source == Source::None) return;
     }
-    if (recording.phase != RecordingPhase::NotRecording) return;
-    const bool handRecordingBegan = source == Source::RecordByHand && samplesReceived > recording.samplesAtGo;
-    const bool sliderRecordingBegan = source == Source::RecordWithSliders && sliders.ready;
-    if (handRecordingBegan || sliderRecordingBegan) {
-        recording.phase = RecordingPhase::Recording;
-        recording.startedAt = frameStart;
-    }
+    recording.phase = RecordingPhase::WaitingForFirstSample;
+}
+
+void ArmSession::updateRecording(double frameStart, long long samplesReceived) {
+    if (countingDown() && frameStart >= recording.countdownEndsAt) finishCountdown(samplesReceived);
+    if (recording.phase != RecordingPhase::WaitingForFirstSample) return;
+    const bool byHand = recording.kind == Source::RecordByHand;
+    const bool began = byHand ? samplesReceived > recording.samplesBeforeRecording : sliders.ready;
+    if (!began) return;
+    recording.phase = RecordingPhase::Recording;
+    recording.startedAt = frameStart;
 }
 
 void ArmSession::togglePause() {
     playback.paused = !playback.paused;
     playback.commandSentAt = glfwGetTime();
-    streamer.send(playback.paused ? "pause\n" : "resume\n");
+    armScript.send(playback.paused ? "pause\n" : "resume\n");
 }
 
 void ArmSession::seekTo(double seconds, double now) {
@@ -193,16 +260,16 @@ void ArmSession::seekTo(double seconds, double now) {
     playback.commandSentAt = now;
     char line[48];
     std::snprintf(line, sizeof line, "seek %.2f\n", seconds);
-    streamer.send(line);
+    armScript.send(line);
 }
 
-void ArmSession::readStreamer(double frameStart) {
-    const bool heard = motorsOn() || slidersMoveScreenArm() || source == Source::PlayOnScreen;
-    if (!heard) return;
-    for (const std::string& line : streamer.takeLines()) handleStreamerLine(line, frameStart);
+void ArmSession::readScriptOutput(double frameStart) {
+    const bool scriptReportsState = motorsOn() || slidersMoveScreenArm() || source == Source::PlayOnScreen;
+    if (!scriptReportsState) return;
+    for (const std::string& line : armScript.takeLines()) handleScriptLine(line, frameStart);
 }
 
-void ArmSession::handleStreamerLine(const std::string& rawLine, double frameStart) {
+void ArmSession::handleScriptLine(const std::string& rawLine, double frameStart) {
     const std::string line = withoutEnterPrompt(rawLine);
     if (line.empty() || readDataLine(line, frameStart)) return;
     if (motorsOn()) readMotorMessage(line);
@@ -213,15 +280,17 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     std::string kind;
     in >> kind;
     if (kind == "RANGES") {
-        for (int k = 0; k < 6; ++k) in >> sliders.low[k] >> sliders.high[k];
+        for (int k = 0; k < kJointCount; ++k) in >> sliders.low[k] >> sliders.high[k];
         return true;
     }
     if (kind == "POSE") {
-        for (double& value : sliders.goal) in >> value;
+        Pose restPose{};
+        for (double& value : restPose) in >> value;
+        sliders.goal = restPose;
         sliders.ready = true;
-        screenArm.arm = {sliders.goal, {}};
-        screenArm.restPose = sliders.goal;
-        collision_.ignoreContactsAlreadyIn(forwardKinematics(arm_.robot, modelJointsFor(arm_, sliders.goal)));
+        screenArm.arm = {restPose, {}};
+        screenArm.restPose = restPose;
+        collision_.ignoreContactsAlreadyIn(forwardKinematics(arm_.robot, modelJointsFor(arm_, restPose)));
         return true;
     }
     if (kind == "SUPPLY") {
@@ -232,7 +301,9 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
         double position = 0;
         double total = 0;
         in >> position >> total;
-        if (frameStart - playback.commandSentAt > kIgnorePositionAfterCommandSeconds) {
+        const bool sentBeforeCommand =
+            playback.commandSentAt && frameStart - *playback.commandSentAt <= kIgnorePositionAfterCommandSeconds;
+        if (!sentBeforeCommand) {
             playback.positionSeconds = position;
             playback.positionHeardAt = frameStart;
         }
@@ -244,40 +315,51 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
 
 void ArmSession::readMotorMessage(const std::string& line) {
     std::printf("[arm] %s\n", line.c_str());
-    const std::string first = firstWordOf(line);
-    if (first == "Supply") {
-        motors.voltageLine = line;
-        return;
-    }
-    if (startsWith(line, "The arm will move there slowly first")) {
-        streamer.send("\n");
-        motors.status = "Moving slowly to where the recording starts...";
-        return;
-    }
-    const bool aboutTheStart = first == "Torque" || startsWith(line, "The recording starts with the arm") ||
-                               line.find("has to turn") != std::string::npos;
-    if (aboutTheStart) return;
-
-    if (first == "Back") motors.backAtRest = true;
-    if (first == "Going") playback.totalSeconds = 0;
     const bool returning = returnToRest == ReturnToRest::RealArmReturning;
-    if (!returning || first != "Motors") motors.status = line;
-    const bool routine = kRoutineFirstWords.count(first) || (returning && first == "Stopping");
-    if (!routine) motors.problem = line;
+    switch (meaningOf(line)) {
+        case MotorMessage::Voltage:
+            motors.voltageLine = line;
+            break;
+        case MotorMessage::MoveToStartPrompt:
+            answerEnterPrompt();
+            motors.status = "Moving slowly to where the recording starts...";
+            break;
+        case MotorMessage::WhyItMovesToStart:
+            break;
+        case MotorMessage::BackAtRest:
+            motors.backAtRest = true;
+            motors.status = line;
+            break;
+        case MotorMessage::GoingToRest:
+            forgetPlaybackLength();
+            motors.status = line;
+            break;
+        case MotorMessage::MotorsSwitched:
+            if (!returning) motors.status = line;
+            break;
+        case MotorMessage::Stopping:
+            motors.status = line;
+            if (!returning) motors.problem = line;
+            break;
+        case MotorMessage::Progress:
+            motors.status = line;
+            break;
+        case MotorMessage::Problem:
+            motors.status = line;
+            motors.problem = line;
+            break;
+    }
 }
 
-bool ArmSession::endRunIfStreamerExited(double frameStart, RecordingList& recordings, Toast& toast) {
-    if (source == Source::None || streamer.running()) return false;
-    const bool failed = streamer.exitCode() != 0;
+bool ArmSession::endRunIfScriptExited(double frameStart, RecordingList& recordings, Toast& toast) {
+    if (source == Source::None || armScript.running()) return false;
+    const bool failed = armScript.exitCode() != 0;
     if (motorsOn()) {
-        for (const std::string& line : streamer.takeLines()) handleStreamerLine(line, frameStart);
+        for (const std::string& line : armScript.takeLines()) handleScriptLine(line, frameStart);
         notice = motorRunNotice(failed);
-        std::printf("[arm] finished with exit code %d\n", streamer.exitCode());
+        std::printf("[arm] finished with exit code %d\n", armScript.exitCode());
     } else if (source == Source::RecordByHand || source == Source::RecordWithSliders) {
-        notice = finishedRecordingNotice(failed, recordings, frameStart, toast);
-        recording.phase = RecordingPhase::NotRecording;
-        returnToRest = ReturnToRest::NotAsked;
-        recordings.rescanNextFrame();
+        endRecording(failed, frameStart, recordings, toast);
     } else {
         notice = screenRunNotice(failed);
     }
@@ -291,32 +373,38 @@ Notice ArmSession::motorRunNotice(bool failed) const {
     if (!failed) return {"Played " + recordingName + ". " + atRest, false};
     if (motors.backAtRest && motors.problem.empty()) return {"Stopped early. " + atRest, false};
     if (motors.backAtRest) return {motors.problem + " " + atRest, true};
-    const std::string& reason = motors.problem.empty() ? streamer.lastLine() : motors.problem;
+    const std::string& reason = motors.problem.empty() ? armScript.lastLine() : motors.problem;
     return {reason + " The arm did NOT get back to rest.", true};
 }
 
-Notice ArmSession::finishedRecordingNotice(bool failed, const RecordingList& recordings, double frameStart,
-                                           Toast& toast) const {
-    if (failed) return {"Could not record: " + streamer.lastLine(), true};
-    if (!recordings.fileExists(recordingName)) return {"Cancelled. Nothing was recorded.", false};
-
+void ArmSession::endRecording(bool failed, double frameStart, RecordingList& recordings, Toast& toast) {
+    recording.phase = RecordingPhase::NotRecording;
+    returnToRest = ReturnToRest::NotAsked;
+    recordings.rescanNextFrame();
+    if (failed) {
+        notice = {"Could not record: " + armScript.lastLine(), true};
+        return;
+    }
+    if (!recordings.fileExists(recordingName)) {
+        notice = {"Cancelled. Nothing was recorded.", false};
+        return;
+    }
     const std::string length = minutesAndSeconds(recordingSeconds(recordings.pathOf(recordingName)));
-    toast = {"Stopped: saved " + recordingName + " (" + length + ")", frameStart + 4};
-    std::string text = "Recording stopped. Saved " + recordingName + ", " + length + " long.";
+    toast = {"Stopped: saved " + recordingName + " (" + length + ")", frameStart + kToastSeconds};
+    notice = {"Recording stopped. Saved " + recordingName + ", " + length + " long.", false};
     const bool endsAwayFromRest = source == Source::RecordWithSliders && screenArm.arm.pose != screenArm.restPose;
-    if (endsAwayFromRest) text += " It does not end at rest: the arm found no clear way back.";
-    return {text, false};
+    if (endsAwayFromRest) notice.text += " It does not end at rest: the arm found no clear way back.";
 }
 
 Notice ArmSession::screenRunNotice(bool failed) const {
     if (source == Source::PlayOnScreen) {
-        if (failed) return {"Could not play " + recordingName + ": " + streamer.lastLine(), true};
+        if (failed) return {"Could not play " + recordingName + ": " + armScript.lastLine(), true};
         return {"Finished " + recordingName + ". The arm is back at rest.", false};
     }
     if (source == Source::PoseOnScreen) {
-        if (failed) return {"Edit servos stopped: " + streamer.lastLine(), true};
+        if (failed) return {"Edit servos stopped: " + armScript.lastLine(), true};
         return {};
     }
-    if (failed) return {"Live stopped: " + streamer.lastLine(), true};
+    if (failed) return {"Live stopped: " + armScript.lastLine(), true};
     return {"Live stopped.", false};
 }

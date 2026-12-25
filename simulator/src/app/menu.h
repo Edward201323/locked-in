@@ -19,11 +19,6 @@ constexpr int kSectionCount = 4;
 
 enum class Page { Main, SelectedRecording, NewRecording, ConfirmDriveArm, ConfirmPlayOnArm, ConfirmDelete };
 
-struct StatusLine {
-    std::string text;
-    bool isWarning = false;
-};
-
 struct MenuState {
     bool open = true;
     Section section = Section::Arm;
@@ -38,7 +33,7 @@ struct MenuState {
     double listScrollNotches = 0;
     double noteHeight = 80;
     bool wasBusy = false;
-    StatusLine shownStatus;
+    Notice shownStatus;
     std::string shownActivity;
 };
 

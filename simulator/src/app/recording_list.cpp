@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <system_error>
 #include <utility>
@@ -48,7 +49,7 @@ std::string minutesAndSeconds(double seconds) {
 RecordingList::RecordingList(const std::string& directory) : directory_(directory) {}
 
 void RecordingList::rescanIfDue(double now) {
-    if (now - scannedAt_ <= kRescanEverySeconds) return;
+    if (scannedAt_ && now - *scannedAt_ <= kRescanEverySeconds) return;
     scannedAt_ = now;
     std::vector<std::pair<std::filesystem::file_time_type, std::string>> found;
     std::error_code ignored;
@@ -56,7 +57,7 @@ void RecordingList::rescanIfDue(double now) {
         if (entry.path().extension() != ".txt") continue;
         found.push_back({entry.last_write_time(ignored), entry.path().stem().string()});
     }
-    std::sort(found.rbegin(), found.rend());
+    std::sort(found.begin(), found.end(), std::greater<>());
     names.clear();
     for (const auto& [writtenAt, name] : found) {
         names.push_back(name);
@@ -67,7 +68,7 @@ void RecordingList::rescanIfDue(double now) {
 }
 
 void RecordingList::rescanNextFrame() {
-    scannedAt_ = -10;
+    scannedAt_.reset();
 }
 
 std::string RecordingList::pathOf(const std::string& name) const {

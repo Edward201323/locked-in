@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,5 +32,5 @@ private:
 
     std::string directory_;
     std::map<std::string, KnownLength> lengths_;
-    double scannedAt_ = -10;
+    std::optional<double> scannedAt_;
 };

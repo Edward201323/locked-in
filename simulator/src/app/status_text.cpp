@@ -13,10 +13,10 @@ std::string rateText(const Readings& readings) {
 
 std::string countdownText(const ArmSession& session, double frameStart) {
     const int secondsLeft = static_cast<int>(std::ceil(session.recording.countdownEndsAt - frameStart));
-    const char* const whatNext = session.source == Source::RecordByHand
+    const char* const whatNext = session.recording.kind == Source::RecordByHand
                                      ? " Get your hands on the arm; nothing is saved until the count reaches zero."
                                      : " The sliders appear when the count reaches zero.";
-    return "Recording " + session.countdownName() + " starts in " + std::to_string(secondsLeft) + "." + whatNext;
+    return "Recording " + session.recording.name + " starts in " + std::to_string(secondsLeft) + "." + whatNext;
 }
 
 std::string handRecordingText(const ArmSession& session, double frameStart) {
@@ -29,7 +29,7 @@ std::string handRecordingText(const ArmSession& session, double frameStart) {
 std::string sliderRecordingText(const ArmSession& session, double frameStart) {
     const std::string& name = session.recordingName;
     if (session.returnToRest != ReturnToRest::NotAsked) {
-        const char* const whatNext = session.quitWhenFinished
+        const char* const whatNext = session.closeRequested
                                          ? " and the simulator quits. Close the window again to quit now."
                                          : ".";
         return "Finishing " + name + ": the arm on screen goes back to rest, then it is saved" + whatNext;
@@ -43,7 +43,7 @@ std::string sliderRecordingText(const ArmSession& session, double frameStart) {
 
 }
 
-StatusLine statusLine(const MenuState& menu, const ArmSession& session, const Readings& readings, double frameStart) {
+Notice statusLine(const MenuState& menu, const ArmSession& session, const Readings& readings, double frameStart) {
     if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) {
         return {"This switches the real arm's motors on, and the arm goes stiff. If it is not folded at rest it folds "
                 "itself there first. Keep your hands clear.",
@@ -53,7 +53,7 @@ StatusLine statusLine(const MenuState& menu, const ArmSession& session, const Re
         return {"Delete the recording " + menu.selectedRecording + "? This cannot be undone.", true};
     }
     if (session.motorsOn()) {
-        if (session.quitWhenFinished) {
+        if (session.closeRequested) {
             return {"Going back to rest, then quitting. Close the window again to quit now.", false};
         }
         return {session.motors.status, false};
@@ -66,7 +66,7 @@ StatusLine statusLine(const MenuState& menu, const ArmSession& session, const Re
         return {"Edit servos, on screen only. Move the sliders or drag the orange ball; the real arm is not touched.",
                 false};
     }
-    if (!session.notice.text.empty()) return {session.notice.text, session.notice.isError};
+    if (!session.notice.text.empty()) return session.notice;
 
     const bool samplesArriving = readings.samplesPerSecond > 0;
     if (session.source == Source::LiveArm) {
@@ -88,7 +88,7 @@ std::string activityLabel(const ArmSession& session) {
     if (session.source == Source::PlayOnArm) return "Playing " + name + " on the arm";
     if (session.source == Source::PoseOnScreen) return "Edit servos, on screen";
     if (session.source == Source::DriveArm) return "Edit servos";
-    if (session.countingDown()) return "Getting ready: " + session.countdownName();
+    if (session.countingDown()) return "Getting ready: " + session.recording.name;
     switch (session.source) {
         case Source::LiveArm:
             return "Live arm";

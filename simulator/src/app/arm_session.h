@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,12 +13,12 @@
 #include "recording_list.h"
 
 enum class Source { None, LiveArm, PlayOnScreen, RecordByHand, RecordWithSliders, PoseOnScreen, DriveArm, PlayOnArm };
-enum class ReturnToRest { NotAsked, RealArmReturning, ScreenArmReturning, ToldToQuit };
-enum class RecordingPhase { NotRecording, CountingDown, Recording };
+enum class ReturnToRest { NotAsked, RealArmReturning, ScreenArmReturning, ScriptToldToQuit };
+enum class RecordingPhase { NotRecording, CountingDown, WaitingForFirstSample, Recording };
 
 struct Notice {
     std::string text;
-    bool isError = false;
+    bool isWarning = false;
 };
 
 struct Sliders {
@@ -42,15 +43,16 @@ struct ScreenArm {
     std::vector<Pose> pathToRest;
     double steppedAt = 0;
     double returnAskedAt = 0;
-    double blockedSince = -1;
+    std::optional<double> blockedSince;
 };
 
 struct RecordingProgress {
     RecordingPhase phase = RecordingPhase::NotRecording;
+    Source kind = Source::RecordByHand;
+    std::string name;
     double countdownEndsAt = 0;
     double startedAt = 0;
-    std::string sliderRecordingName;
-    long long samplesAtGo = 0;
+    long long samplesBeforeRecording = 0;
 };
 
 struct Playback {
@@ -60,7 +62,7 @@ struct Playback {
     double positionSeconds = 0;
     double totalSeconds = 0;
     double positionHeardAt = 0;
-    double commandSentAt = -10;
+    std::optional<double> commandSentAt;
 };
 
 class ArmSession {
@@ -71,7 +73,6 @@ public:
     bool slidersMoveScreenArm() const;
     bool slidersUsable() const;
     bool countingDown() const;
-    std::string countdownName() const;
 
     void start(Source kind, const std::string& recordingName = "");
     void stop();
@@ -81,23 +82,24 @@ public:
     void sendRealArmToRest();
     void sendScreenArmToRest();
 
-    void startCountdown(double now);
+    void startHandRecording(const std::string& name, double now);
+    void startSliderRecording(const std::string& name, double now);
     void cancelCountdown();
     void togglePause();
     void seekTo(double seconds, double now);
     void sendPose(const Pose& pose);
 
     void stepScreenArm(double frameStart, bool targetGrabbed, Toast& toast);
-    void readStreamer(double frameStart);
-    bool endRunIfStreamerExited(double frameStart, RecordingList& recordings, Toast& toast);
-    void updateRecordingProgress(double frameStart, long long samplesReceived);
+    void readScriptOutput(double frameStart);
+    bool endRunIfScriptExited(double frameStart, RecordingList& recordings, Toast& toast);
+    void updateRecording(double frameStart, long long samplesReceived);
 
     Source source = Source::None;
     std::string recordingName;
-    ChildProcess streamer;
+    ChildProcess armScript;
     Notice notice;
     ReturnToRest returnToRest = ReturnToRest::NotAsked;
-    bool quitWhenFinished = false;
+    bool closeRequested = false;
     MotorRun motors;
     Sliders sliders;
     ScreenArm screenArm;
@@ -107,18 +109,23 @@ public:
 private:
     std::vector<std::string> commandFor(Source kind, const std::string& name) const;
 
-    void handleStreamerLine(const std::string& line, double frameStart);
+    void handleScriptLine(const std::string& line, double frameStart);
     bool readDataLine(const std::string& line, double frameStart);
     void readMotorMessage(const std::string& line);
 
+    void answerEnterPrompt();
+    void forgetPlaybackLength();
+
+    void startCountdown(Source kind, const std::string& name, double now);
+    void finishCountdown(long long samplesReceived);
+
     Notice motorRunNotice(bool failed) const;
-    Notice finishedRecordingNotice(bool failed, const RecordingList& recordings, double frameStart,
-                                   Toast& toast) const;
+    void endRecording(bool failed, double frameStart, RecordingList& recordings, Toast& toast);
     Notice screenRunNotice(bool failed) const;
 
     bool updateStuck(const ArmStep& step, double frameStart);
     void walkBackToRest(const ArmStep& step, bool stuck, double frameStart);
-    void tellStreamerToQuit();
+    void tellScriptToQuit();
     std::string blockedMessage(const Pose& refused) const;
 
     const Arm& arm_;

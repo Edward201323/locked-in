@@ -8,6 +8,8 @@
 #include "../video.h"
 #include "options.h"
 
+constexpr double kToastSeconds = 4;
+
 struct Toast {
     std::string text;
     double until = 0;
@@ -21,7 +23,7 @@ public:
 
     void savePicture(Renderer& renderer, int width, int height, double frameStart, Toast& toast);
     void updateVideo(Renderer& renderer, int width, int height, double frameStart, Toast& toast);
-    void stopVideo(const std::string& reason, Toast& toast);
+    void stopVideo(const std::string& messageSuffix, Toast& toast);
 
     PictureRequest pictureRequest = PictureRequest::None;
     bool videoToggleRequested = false;

@@ -169,14 +169,11 @@ void startNewRecording(const std::string& name, double frameStart, MenuState& me
         return;
     }
     menu.page = Page::Main;
-    session.notice = {};
-    if (!menu.recordFromRealArm) {
-        session.recording.sliderRecordingName = name;
-        session.startCountdown(frameStart);
-        return;
+    if (menu.recordFromRealArm) {
+        session.startHandRecording(name, frameStart);
+    } else {
+        session.startSliderRecording(name, frameStart);
     }
-    session.start(Source::RecordByHand, name);
-    if (session.source == Source::RecordByHand) session.startCountdown(frameStart);
 }
 
 void drawNewRecordingPage(Column& column, double frameStart, MenuState& menu, ArmSession& session,
@@ -267,12 +264,12 @@ void drawSpeedAndLoop(Column& column, const MenuState& menu, ArmSession& session
     if (picked >= 0 && playback.speed != speeds[picked]) {
         playback.speed = speeds[picked];
         const std::string command = "speed " + std::to_string(playback.speed) + "\n";
-        if (playingSelectedRecording(menu, session)) session.streamer.send(command);
+        if (playingSelectedRecording(menu, session)) session.armScript.send(command);
     }
     column.y += 32;
     const bool loopChanged = ui.toggle(column.left, column.y, column.width, "Loop", playback.loop);
     if (loopChanged && playingSelectedRecording(menu, session)) {
-        session.streamer.send(playback.loop ? "loop 1\n" : "loop 0\n");
+        session.armScript.send(playback.loop ? "loop 1\n" : "loop 0\n");
     }
     column.y += 30;
 }
@@ -420,7 +417,7 @@ void Column::caption(const std::string& label) {
     y += 19;
 }
 
-void drawStatusBox(Column& column, const StatusLine& status, const ArmSession& session, bool running) {
+void drawStatusBox(Column& column, const Notice& status, const ArmSession& session, bool running) {
     Ui& ui = column.ui;
     const double lineHeight = 12.5 * 1.35;
     const double textWidth = column.width - 38;
@@ -455,7 +452,7 @@ void drawTask(Column& column, const MenuFrame& frame, TaskDetail detail, MenuSta
             if (column.wideButton("Cancel")) session.cancelCountdown();
             break;
         case Task::RecordByHand:
-            if (column.wideButton("Stop and save (Space)", true) || frame.keys.space) session.streamer.stop();
+            if (column.wideButton("Stop and save (Space)", true) || frame.keys.space) session.armScript.stop();
             break;
         case Task::SlidersOnScreen:
             drawScreenArmControls(column, frame.keys.space, detail, session, target);

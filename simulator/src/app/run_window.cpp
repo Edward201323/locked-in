@@ -311,11 +311,11 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (keys.escape && !interactive) glfwSetWindowShouldClose(window, GLFW_TRUE);
 
         if (interactive) {
-            session.readStreamer(frameStart);
-            const bool runEnded = session.endRunIfStreamerExited(frameStart, recordings, toast);
-            if (runEnded && session.quitWhenFinished) break;
+            session.readScriptOutput(frameStart);
+            const bool runEnded = session.endRunIfScriptExited(frameStart, recordings, toast);
+            if (runEnded && session.closeRequested) break;
             recordings.rescanIfDue(frameStart);
-            session.updateRecordingProgress(frameStart, receiver.received);
+            session.updateRecording(frameStart, receiver.received);
             handleMenuKeys(keys, menu, session, window);
 
             testScript.typeOptionText(sinceStart);

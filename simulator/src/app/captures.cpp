@@ -12,6 +12,8 @@
 namespace {
 
 const double kVideoFramesPerSecond = 60;
+const double kFrameMayComeEarlySeconds = 0.002;
+const double kPictureToastSeconds = 3;
 
 std::filesystem::path projectDir(const Options& options) {
     std::filesystem::path streamerDir = options.streamerDir;
@@ -43,7 +45,7 @@ Captures::Captures(const Options& options) : screenshotsDir_(options.screenshots
 
 void Captures::savePicture(Renderer& renderer, int width, int height, double frameStart, Toast& toast) {
     pictureRequest = PictureRequest::None;
-    toast.until = frameStart + 3;
+    toast.until = frameStart + kPictureToastSeconds;
     const std::filesystem::path path = newStampedPath(screenshotsDir_, ".png");
     if (!writePng(path.string(), width, height, renderer.readPixels(width, height))) {
         std::fprintf(stderr, "Could not save %s\n", path.string().c_str());
@@ -68,7 +70,7 @@ void Captures::updateVideo(Renderer& renderer, int width, int height, double fra
         stopVideo(": the window changed size", toast);
         return;
     }
-    const bool frameDue = frameStart - lastVideoFrameAt_ >= 1 / kVideoFramesPerSecond - 0.002;
+    const bool frameDue = frameStart - lastVideoFrameAt_ >= 1 / kVideoFramesPerSecond - kFrameMayComeEarlySeconds;
     if (!frameDue) return;
     renderer.readForFilm(width, height, videoPixels_);
     video.add(videoPixels_.data(), frameStart - videoStartedAt);
@@ -80,7 +82,7 @@ void Captures::startVideo(int width, int height, Toast& toast) {
     std::string error;
     if (!video.start(videoPath_.string(), width, height, error)) {
         std::fprintf(stderr, "Could not record a video: %s\n", error.c_str());
-        toast = {"Could not record a video", glfwGetTime() + 4};
+        toast = {"Could not record a video", glfwGetTime() + kToastSeconds};
         return;
     }
     videoWidth_ = width;
@@ -90,17 +92,17 @@ void Captures::startVideo(int width, int height, Toast& toast) {
     std::printf("Recording a video of the window to %s\n", videoPath_.string().c_str());
 }
 
-void Captures::stopVideo(const std::string& reason, Toast& toast) {
+void Captures::stopVideo(const std::string& messageSuffix, Toast& toast) {
     const double seconds = glfwGetTime() - videoStartedAt;
     const long frames = video.frames();
     std::string error;
     if (video.finish(error)) {
         std::printf("Saved %s (%.1f s, %ld pictures)%s\n", videoPath_.string().c_str(), seconds, frames,
-                    reason.c_str());
+                    messageSuffix.c_str());
         toast.text = "Saved videos/" + videoPath_.filename().string() + " (" + minutesAndSeconds(seconds) + ")";
     } else {
         std::fprintf(stderr, "Could not save %s: %s\n", videoPath_.string().c_str(), error.c_str());
         toast.text = "Could not save the video";
     }
-    toast.until = glfwGetTime() + 4;
+    toast.until = glfwGetTime() + kToastSeconds;
 }

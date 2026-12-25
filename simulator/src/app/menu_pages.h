@@ -19,7 +19,7 @@ struct Column {
 
 enum class TaskDetail { Full, ButtonsOnly };
 
-void drawStatusBox(Column& column, const StatusLine& status, const ArmSession& session, bool running);
+void drawStatusBox(Column& column, const Notice& status, const ArmSession& session, bool running);
 void drawTask(Column& column, const MenuFrame& frame, TaskDetail detail, MenuState& menu, ArmSession& session,
               RecordingList& recordings, const GripperTarget& target);
 

@@ -64,7 +64,7 @@ void writePlaybackAndRecording(std::ostream& out, const ArmSession& session, dou
     const RecordingProgress& recording = session.recording;
     const bool recordingNow = recording.phase == RecordingPhase::Recording;
     const bool screenArmFinishing = session.returnToRest == ReturnToRest::ScreenArmReturning ||
-                                    session.returnToRest == ReturnToRest::ToldToQuit;
+                                    session.returnToRest == ReturnToRest::ScriptToldToQuit;
     out << "play_at=" << playback.positionSeconds << "\n";
     out << "play_total=" << playback.totalSeconds << "\n";
     out << "play_paused=" << playback.paused << "\n";
