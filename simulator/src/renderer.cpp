@@ -51,13 +51,8 @@ int Renderer::addMesh(const Mesh& mesh) {
 }
 
 void Renderer::render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items) {
-    renderInto(0, name_, width, height, seconds, scene, items);
-}
-
-void Renderer::renderInto(unsigned int output, const std::string& style, int width, int height, double seconds, const Scene& scene,
-                          const std::vector<DrawItem>& items) {
     resetState();
-    ready_.at(style)->render({width, height, output, seconds, frames_++, scene, items, meshes_});
+    ready_.at(name_)->render({width, height, 0, seconds, frames_++, scene, items, meshes_});
     resetState();
 }
 

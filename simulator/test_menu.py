@@ -50,7 +50,7 @@ GRID = "10 cm grid on the table (G)"
 # What each page of the menu holds when nothing is going on. The recordings' page has the list as well.
 ARM = "Live arm|Edit servos / move gripper|Move the real arm"
 VIEW = "Home (R)|Front (1)|Side (2)|Top (3)|" + STYLES + "|" + GRID + "|Picture (P)|Video (V)"
-RAIL = "Arm|Recordings|View|Compare|Keys|Hide menu"
+RAIL = "Arm|Recordings|View|Keys|Hide menu"
 LOOKED_AT = (0.07, 0.0, 0.12)
 if "--show" not in sys.argv:
     os.environ["SO101_HIDDEN"] = "1"  # no window, so nothing takes the keyboard from whoever is working
@@ -1149,7 +1149,7 @@ def tabs(c, root, port):
     c("it starts with the menu showing, on the arm's page", is_open(start) and start["shown"] == "Arm", (start["menu_open"], start["shown"]))
     c("the 3D view is the part of the window beside it", number(start, "view_width") == beside, start["view_width"])
     c("Tab hides the page, and the view takes its place", not is_open(hidden) and number(hidden, "view_width") == whole, (hidden["menu_open"], hidden["view_width"]))
-    c("... leaving the rail, with the button that brings it back", hidden["controls"] == "Arm|Recordings|View|Compare|Keys|Show menu", hidden["controls"])
+    c("... leaving the rail, with the button that brings it back", hidden["controls"] == "Arm|Recordings|View|Keys|Show menu", hidden["controls"])
     c("... which it does", is_open(run["shown_again"]) and number(run["shown_again"], "view_width") == beside, run["shown_again"]["view_width"])
     c("Hide menu hides it as Tab does", not is_open(run["hidden_again"]), run["hidden_again"]["menu_open"])
     c("an icon opens its page when the menu is hidden", is_open(run["by_icon"]) and run["by_icon"]["controls"] == menu(VIEW), run["by_icon"]["controls"])

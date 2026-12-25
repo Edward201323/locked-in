@@ -18,7 +18,6 @@
 #include <OpenGL/gl3.h>
 #include <mach-o/dyld.h>
 
-#include "compare.h"
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
@@ -130,7 +129,7 @@ const char* const kUsage =
     "                             click-on LABEL   click the button, row, tick box or section with that label\n"
     "                             slide LABEL F    drag that slider to F, from 0 to 1\n"
     "                             seek F           drag the playback bar to F, from 0 to 1\n"
-    "                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, f, z, p or P (Shift-P)\n"
+    "                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, p or P (Shift-P)\n"
     "                             focus N          give text box N the keyboard (1 new name, 2 rename)\n"
     "                             type TEXT        type TEXT; the special characters are those of --type\n"
     "                             click X Y        press the mouse at that point of the window\n"
@@ -427,7 +426,7 @@ void onKey(GLFWwindow* window, int key, int, int action, int modifiers) {
     if (key == GLFW_KEY_KP_ENTER) key = GLFW_KEY_ENTER;
     if (key == GLFW_KEY_BACKSPACE) key = GLFW_KEY_DELETE;
     for (int shortcut : {GLFW_KEY_ESCAPE, GLFW_KEY_ENTER, GLFW_KEY_SPACE, GLFW_KEY_DELETE, GLFW_KEY_R, GLFW_KEY_P,
-                         GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3, GLFW_KEY_V, GLFW_KEY_G, GLFW_KEY_F, GLFW_KEY_Z, GLFW_KEY_TAB}) {
+                         GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3, GLFW_KEY_V, GLFW_KEY_G, GLFW_KEY_TAB}) {
         if (key == shortcut) g_shortcuts.push_back({key, shift});
     }
 }
@@ -960,37 +959,6 @@ int main(int argc, char** argv) {
         std::printf("Recording a video of the window to %s\n", (videosDir / videoName).string().c_str());
     };
 
-    Comparison compare(options.trace, options.traceEngine != "cpu");
-    struct {  // when and where the pictures being compared were taken
-        double heading = 0, pitch = 0, joints[6] = {};
-        Vec3 eye;
-        int width = 0, height = 0;
-    } taking, taken;  // the last ones begun, and those on screen
-    bool compareReady = false;
-    GLFWcursor* const overLine = glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR);
-    bool overLineShown = false;
-    auto startComparing = [&]() {
-        if (std::string problem; !compare.start(renderer, problem)) {
-            std::fprintf(stderr, "%s\n", problem.c_str());
-            toast = "Could not compare";
-            toastUntil = glfwGetTime() + 4;
-        }
-    };
-    // What is being compared, as one sees it, and both pictures whole beside it.
-    auto saveComparison = [&](int w, int h) {
-        std::vector<unsigned char> studio, traced;
-        int wide = 0, high = 0;
-        const std::string name = stampedName(shotsDir, "-compare.png"), stem = name.substr(0, name.size() - 12);
-        bool ok = writePng((shotsDir / name).string(), w, h, renderer.readPixels(w, h));
-        if (ok && compare.pictures(studio, traced, wide, high)) {
-            ok = writePng((shotsDir / (stem + "-studio.png")).string(), wide, high, studio) &&
-                 writePng((shotsDir / (stem + "-traced.png")).string(), wide, high, traced);
-        }
-        if (ok) std::printf("Saved %s\n", (shotsDir / name).string().c_str());
-        else std::fprintf(stderr, "Could not save %s\n", (shotsDir / name).string().c_str());
-        return ok ? name : std::string();
-    };
-
     double movedAt = glfwGetTime();
     double mouseX = 0, mouseY = 0;
     bool dragging = false;
@@ -1000,7 +968,7 @@ int main(int argc, char** argv) {
     const double kRailWidth = 68, kPageWidth = 272;
     bool menuOpen = !options.menuHidden;
     // The rail's icons, from the top. What each one's page draws is in the list `sections` further down.
-    enum SectionId { kArm, kRecordings, kView, kCompare, kKeys, kSectionCount };
+    enum SectionId { kArm, kRecordings, kView, kKeys, kSectionCount };
     int shown = kArm;
     double noteHeight = 80;
     auto viewAcross = [&]() {
@@ -1328,7 +1296,7 @@ int main(int argc, char** argv) {
         out << "supply_now=" << liveVolts << "\nsupply_lowest=" << lowestVolts << "\n";
         out << "motors_on=" << motorsOn() << "\nasked_to_finish=" << askedToFinish << "\nback_at_rest=" << backAtRest << "\n";
         out << "style=" << renderer.style() << "\n";
-        const char* const sectionNames[] = {"Arm", "Recordings", "View", "Compare", "Keys"};
+        const char* const sectionNames[] = {"Arm", "Recordings", "View", "Keys"};
         static_assert(sizeof sectionNames / sizeof *sectionNames == kSectionCount, "every page has a name");
         out << "menu_open=" << menuOpen << "\nshown=" << sectionNames[shown] << "\nview_width=" << viewAcross() << "\n";
         out << "table_grid=" << scene.tableGrid << "\n";
@@ -1339,18 +1307,6 @@ int main(int argc, char** argv) {
         six("last_sample", sample.values);
         out << "frames=" << frames << "\nwindow=" << w << " " << h << "\n";
         out << "filming=" << video.filming() << "\nvideo_pictures=" << video.frames() << "\n";
-        const char* const compareNames[] = {"off", "tracing", "refining", "done"};
-        out << "compare=" << compareNames[static_cast<int>(compare.state())] << "\n";
-        out << "compare_behind=" << compare.behind() << "\n";
-        out << "compare_samples=" << compare.samples() << "\ncompare_ms=" << compare.seconds() * 1000 << "\n";
-        out << "compare_engine=" << (compare.onChip() ? "metal" : "cpu") << "\ncompare_trouble=" << compare.trouble() << "\n";
-        out << "compare_sweeping=" << compare.sweeping() << "\n";
-        out << "compare_divider=" << compare.line() << "\ncompare_zoom=" << compare.zoom() << "\ncompare_side=" << compare.side() << "\n";
-        out << "traced_eye=" << taken.eye.x << " " << taken.eye.y << " " << taken.eye.z << "\n";
-        out << "traced_heading_deg=" << taken.heading / kDegrees << "\ntraced_pitch_deg=" << taken.pitch / kDegrees << "\n";
-        six("traced_joints", taken.joints);
-        out << "traced_size=" << taken.width << " " << taken.height << "\n";
-        out << "traces_started=" << compare.started() << "\ntraces_finished=" << compare.finished() << "\ntraces_cancelled=" << compare.cancelled() << "\n";
     };
     auto writeState = [&](const std::string& path) {
         std::ofstream out(path);
@@ -1452,7 +1408,7 @@ int main(int argc, char** argv) {
                                                          {"esc", GLFW_KEY_ESCAPE},  {"r", GLFW_KEY_R},           {"1", GLFW_KEY_1},
                                                          {"2", GLFW_KEY_2},         {"3", GLFW_KEY_3},           {"p", GLFW_KEY_P},
                                                          {"v", GLFW_KEY_V},         {"g", GLFW_KEY_G},           {"tab", GLFW_KEY_TAB},
-                                                         {"f", GLFW_KEY_F},         {"z", GLFW_KEY_Z},           {"P", GLFW_KEY_P}};
+                                                         {"P", GLFW_KEY_P}};
                 understood = keys.count(rest) > 0;
                 if (understood && g_editing) {
                     if (rest == "enter") g_enter = true;
@@ -1527,15 +1483,11 @@ int main(int argc, char** argv) {
             if (key == GLFW_KEY_V) wantVideo = true;
             if (key == GLFW_KEY_G && styleHasGrid()) scene.tableGrid = !scene.tableGrid;
             if (key == GLFW_KEY_TAB) menuOpen = !menuOpen;
-            if (key == GLFW_KEY_F && compare.on()) compare.flip(true);
-            if (key == GLFW_KEY_Z && compare.on()) compare.wholePicture();
             keySpace = keySpace || key == GLFW_KEY_SPACE;
             keyDelete = keyDelete || key == GLFW_KEY_DELETE;
             keyEnter = keyEnter || key == GLFW_KEY_ENTER;
             keyEscape = keyEscape || key == GLFW_KEY_ESCAPE;
         }
-
-        if (glfwGetKey(window, GLFW_KEY_F) != GLFW_PRESS) compare.flip(false);
 
         double x = 0, y = 0;
         glfwGetCursorPos(window, &x, &y);
@@ -1584,16 +1536,7 @@ int main(int argc, char** argv) {
         const bool ikLetGo = ikGrabbed && (!held || !ikOn);
         if (ikLetGo) ikGrabbed = false;
         ikHover = false;
-        const bool comparing = compare.on();
-        if (comparing) {
-            compare.mouse(x, y, held && !menuHolds, viewPoints, windowHeight);
-            if (!onMenu(x, y) && x < viewPoints) compare.wheel(x, y, g_scrolled, viewPoints, windowHeight), g_scrolled = 0;
-        }
-        if (compare.nearLine() != overLineShown) {
-            overLineShown = compare.nearLine();
-            glfwSetCursor(window, overLineShown ? overLine : nullptr);
-        }
-        if (ikOn && ikShown && !onMenu(x, y) && !dragging && !comparing) {
+        if (ikOn && ikShown && !onMenu(x, y) && !dragging) {
             double ballX = 0, ballY = 0, depth = 0;
             if (toView(ikTarget, viewPoints, windowHeight, ballX, ballY, depth)) {
                 const double radius = kMarkerRadius / (depth * std::tan(scene.verticalFov / 2)) * windowHeight / 2;
@@ -1606,7 +1549,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        const bool turning = held && !menuHolds && !ikGrabbed && !(comparing && compare.holdsMouse());
+        const bool turning = held && !menuHolds && !ikGrabbed;
         if (turning != dragging) {
             glfwSetInputMode(window, GLFW_CURSOR, turning ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
             glfwGetCursorPos(window, &x, &y);
@@ -1746,21 +1689,10 @@ int main(int argc, char** argv) {
             heading += 0.2 * kDegrees;
             for (int k = 0; k < 5; ++k) jointValues[maps[k].joint] += (benchTimes.size() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
             if (static_cast<int>(benchTimes.size()) >= options.bench + kBenchWarmUp) scriptQuit = true;
-        } else if (compare.on()) {
-            const Comparison::Drawn drawn = compare.draw(renderer, scene, items, viewWidth, height, wantPicture == 1);
-            if (drawn.begun) {
-                taking = {heading, pitch, {}, scene.eye, viewWidth, height};
-                std::copy(sample.values, sample.values + 6, taking.joints);
-            }
-            if (drawn.shown) taken = taking;
         } else {
             renderer.render(viewWidth, height, frameStart - started, scene, items);
-            if (menuShown && !compareReady && frameStart - started > 0.5) {
-                compare.getReady(renderer, items);
-                compareReady = true;
-            }
         }
-        if (wantPicture == 1 && !compare.on()) {
+        if (wantPicture == 1) {
             const std::string name = savePicture(viewWidth, height);
             toast = name.empty() ? "Could not save the picture" : "Saved screenshots/" + name;
             toastUntil = frameStart + 3;
@@ -1930,8 +1862,6 @@ int main(int argc, char** argv) {
                     page = Page::Main;
                 } else if (!motorsOn() && (page == Page::ConfirmArmPlayback || page == Page::ConfirmDelete)) {
                     page = Page::Recording;
-                } else if (compare.on()) {
-                    compare.stop();
                 } else {
                     glfwSetWindowShouldClose(window, GLFW_TRUE);
                 }
@@ -2357,36 +2287,6 @@ int main(int argc, char** argv) {
                 if (ui.button(left + half() + gap, at, half(), 26, video.filming() ? "Stop video (V)" : "Video (V)", video.filming())) wantVideo = true;
                 at += 26 + 8;
             };
-            auto drawCompare = [&]() {
-                if (!compare.on()) {
-                    at += ui.paragraph(left, at, inner, "The view as a path tracer sees it, light by light, beside the live Studio style.", 12, theme::label) + 10;
-                    if (wide("Compare this view", true)) startComparing();
-                    return;
-                }
-                const auto line = [&](const char* what, const std::string& value) {
-                    ui.textIn(left, at, 22, what, 12, theme::label);
-                    ui.textIn(left + 92, at, 22, value, 12, theme::strong);
-                    at += 22;
-                };
-                char seconds[32], samples[32];
-                std::snprintf(seconds, sizeof seconds, "%.1f s", compare.seconds());
-                std::snprintf(samples, sizeof samples, compare.samples() < 10 ? "%.2g" : "%.0f", compare.samples());
-                line("Picture", compare.state() == Comparison::State::Done ? "clean" : compare.state() == Comparison::State::Refining ? "getting clearer" : "preview");
-                line("Render time", seconds);
-                line("Paths a pixel", samples);
-                line("Taken by", compare.onChip() ? "the graphics chip" : "the processor");
-                if (!compare.trouble().empty()) at += ui.paragraph(left, at, inner, "Not by the graphics chip: " + compare.trouble() + ".", 11.5, theme::label);
-                at += 10;
-                if (ui.button(left, at, half(), buttonHeight, "Flip sides (F)", false)) compare.flip(true), compare.flip(false);
-                if (ui.button(left + half() + gap, at, half(), buttonHeight, "Save (P)", false)) wantPicture = 1;
-                at += buttonHeight + gap;
-                if (wide("Take it again")) compare.again();
-                at += 6;
-                at += ui.paragraph(left, at, inner,
-                                   "Both sides follow the arm and the camera. While something moves the right one is a rough"
-                                   " preview; it clears up when all is still.",
-                                   11.5, theme::label) + 8;
-            };
             auto drawKeys = [&]() {
                 const std::pair<const char*, const char*> keys[] = {
                     {"W A S D", "Move the camera"},       {"Drag", "Look around"},              {"Space", "Play or pause"},
@@ -2414,7 +2314,6 @@ int main(int argc, char** argv) {
                 {"Arm", Icon::Arm, false, source != Source::None && !recordingRuns, drawArm},
                 {"Recordings", Icon::Recordings, false, recordingRuns || countdownUntil > 0, drawRecordings},
                 {"View", Icon::View, true, video.filming(), drawView},
-                {"Compare", Icon::Compare, true, compare.on(), drawCompare},
                 {"Keys", Icon::Keys, true, false, drawKeys},
             };
 
@@ -2445,19 +2344,8 @@ int main(int argc, char** argv) {
             if (source == Source::ArmPlayback) following = "Playing " + playing + " on the arm";
             shownFollowing = following;
             double chipLeft = 10;
-            const bool saving = compare.on() && wantPicture == 1;
             std::vector<std::string> chips = {"Perspective", following};
-            if (compare.on()) {
-                if (compare.drawOver(ui, viewPoints, windowHeight, saving)) compare.stop();
-                chips.clear();
-                if (frameStart < toastUntil && !saving) {
-                    const double chipWidth = ui.textWidth(toast, 12) + 20;
-                    ui.rect((viewPoints - chipWidth) / 2, 46, chipWidth, 24, theme::overlay, 4);
-                    ui.textIn((viewPoints - chipWidth) / 2 + 10, 46, 24, toast, 12, theme::text);
-                }
-            } else if (frameStart < toastUntil) {
-                chips.push_back(toast);
-            }
+            if (frameStart < toastUntil) chips.push_back(toast);
             for (const std::string& words : chips) {
                 const double chipWidth = ui.textWidth(words, 12) + 20;
                 ui.rect(chipLeft, 10, chipWidth, 24, theme::overlay, 4);
@@ -2469,7 +2357,7 @@ int main(int argc, char** argv) {
                 std::snprintf(words[0], sizeof words[0], "FPS: %.0f", shownFps);
                 std::snprintf(words[1], sizeof words[1], "Samples: %.0f/s", shownRate);
                 std::snprintf(words[2], sizeof words[2], "Latency: %.1f ms", shownLatency);
-                const int lines = compare.on() ? 0 : shownRate > 0 ? 3 : 1;
+                const int lines = shownRate > 0 ? 3 : 1;
                 for (int i = 0; i < lines && shownFps > 0; ++i) {
                     const double textLeft = viewPoints - 14 - ui.textWidth(words[i], 12);
                     ui.text(textLeft + 1, 12 + i * 17 + 1, words[i], 12, {0, 0, 0, 0.55f});
@@ -2499,7 +2387,7 @@ int main(int argc, char** argv) {
                 if (dot && std::fmod(frameStart, 1.0) < 0.6) ui.rect(chipX + 11, 10 + 9, 10, 10, ink, 5);
                 ui.text(chipX + (dot ? 32 : 12), 10 + (28 - 13 * 1.36) / 2, words, 13, ink);
             }
-            if (ikShown && !compare.on()) {
+            if (ikShown) {
                 const Vec3 tip{world[tipLink].at(0, 3), world[tipLink].at(1, 3), world[tipLink].at(2, 3)};
                 double fromX = 0, fromY = 0, toX = 0, toY = 0, depth = 0;
                 if (length(ikTarget - tip) > 0.004 && toView(tip, viewPoints, windowHeight, fromX, fromY, depth) &&
@@ -2521,7 +2409,7 @@ int main(int argc, char** argv) {
                     ui.progress(101, stripLeft + 52, stripTop + 5, stripWidth - 104, fraction, false);
                 }
             }
-            if (!compare.on()) {
+            {
                 const Vec3 above = cross(sideways, facing);
                 struct Axis {
                     Vec3 direction;
@@ -2549,8 +2437,7 @@ int main(int argc, char** argv) {
                 left = x + margin, inner = kPageWidth - 2 * margin;
                 ui.textIn(left, 0, title, sections[shown].name, 15, theme::strong);
                 at = title;
-                // What arrives or does not is nothing to somebody who compares two pictures, unless something is running.
-                if (shown != kCompare || source != Source::None || busy() || warn) drawNow(taskInSight());
+                drawNow(taskInSight());
                 at += 4;
                 // The title and the message stay; what is under them scrolls if it does not fit.
                 const double top = at, start = top - ui.beginScroll(shown, x, top, kPageWidth, windowHeight - 6 - top);
@@ -2567,12 +2454,6 @@ int main(int argc, char** argv) {
                 const bool enabled = sections[i].whileBusy || !busy() || i == busySection();
                 const Tab tab{sections[i].name, sections[i].icon, open && shown == i, sections[i].running, enabled};
                 if (!ui.tab(railLeft + 4, 8 + i * 58, kRailWidth - 8, 54, tab)) continue;
-                if (i == kCompare) {
-                    // This one does something at once, and pressed again it does it again.
-                    startComparing();
-                    shown = i;
-                    continue;
-                }
                 menuOpen = !(open && shown == i);  // the one that is open already closes
                 shown = i;
             }
@@ -2588,12 +2469,6 @@ int main(int argc, char** argv) {
                 noteHeight = at - top;
             }
             ui.end();
-            if (saving) {
-                const std::string name = saveComparison(viewWidth, height);
-                toast = name.empty() ? "Could not save the comparison" : "Saved screenshots/" + name;
-                toastUntil = frameStart + 4;
-                wantPicture = 0;
-            }
             if (const std::string label = ui.takeUnanswered(); !label.empty()) {
                 std::fprintf(stderr, "[do] nothing on screen is labelled \"%s\"\n", label.c_str());
                 scriptFailed = true;
@@ -2670,7 +2545,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    compare.stop();
     if (video.filming()) stopVideo(": the simulator was closed");
     const double seconds = glfwGetTime() - started;
     latencyTotal += latencySum;
