@@ -18,15 +18,17 @@ bool loadJointMap(const std::string& path, const char* const names[6], JointMap 
         std::istringstream in(line.substr(0, line.find('#')));
         std::string name;
         if (!(in >> name)) continue;
-        double scale = 0, offset = 0;
+        double scale = 0;
+        double offsetDegrees = 0;
         int k = 0;
         while (k < 6 && name != names[k]) ++k;
-        if (k == 6 || !(in >> scale >> offset)) {
+        if (k == 6 || !(in >> scale >> offsetDegrees)) {
             error = path + ":" + std::to_string(number) + ": expected a joint name, a scale and an offset";
             return false;
         }
-        maps[k].scale = k == kGripper ? scale * kRadiansPerDegree : scale;
-        maps[k].offset = offset * kRadiansPerDegree;
+        const bool scaleIsInDegrees = k == kGripper;
+        maps[k].scale = scaleIsInDegrees ? scale * kRadiansPerDegree : scale;
+        maps[k].offset = offsetDegrees * kRadiansPerDegree;
         found[k] = true;
     }
     for (int k = 0; k < 6; ++k) {

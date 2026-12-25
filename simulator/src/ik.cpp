@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "kinematics.h"
+#include "penetration.h"
 
 namespace {
 
@@ -79,8 +80,8 @@ void findDampedLeastSquaresStep(const std::vector<IkJoint>& chain, const std::ve
             }
             tipDrift = tipDrift + jacobian[c] * turnTowardMiddle(chain[c], jointValues);
         }
-        const Vec3 towardTarget = solveByCramersRule(normalMatrix, pull);
-        const Vec3 againstDrift = solveByCramersRule(normalMatrix, tipDrift);
+        const Vec3 weightsForPull = solveByCramersRule(normalMatrix, pull);
+        const Vec3 weightsForDrift = solveByCramersRule(normalMatrix, tipDrift);
 
         bool newlyHeld = false;
         for (size_t c = 0; c < n; ++c) {
@@ -88,8 +89,10 @@ void findDampedLeastSquaresStep(const std::vector<IkJoint>& chain, const std::ve
                 step.turns[c] = 0;
                 continue;
             }
-            const double centring = turnTowardMiddle(chain[c], jointValues);
-            step.turns[c] = dot(jacobian[c], towardTarget) + centring - dot(jacobian[c], againstDrift);
+            const double turnForPull = dot(jacobian[c], weightsForPull);
+            const double centringTurn = turnTowardMiddle(chain[c], jointValues);
+            const double turnThatUndoesDrift = dot(jacobian[c], weightsForDrift);
+            step.turns[c] = turnForPull + centringTurn - turnThatUndoesDrift;
             if (pushesPastLimit(chain[c], jointValues[chain[c].joint], step.turns[c])) {
                 step.heldAtLimit[c] = true;
                 newlyHeld = true;
@@ -116,18 +119,13 @@ std::vector<double> valuesAfter(const IkStep& step, double fraction, const std::
     return next;
 }
 
-bool isAllowed(const std::vector<double>& jointValues, double depthNow, const IkDepth& depth) {
-    const double newDepth = depth(jointValues);
-    return newDepth <= 0 || newDepth <= depthNow;
-}
-
 std::vector<double> movedJointByJoint(const std::vector<double>& jointValues, const std::vector<double>& next,
                                       double depthNow, const std::vector<IkJoint>& chain, const IkDepth& depth) {
     std::vector<double> moved = jointValues;
     for (const IkJoint& chainJoint : chain) {
         const int joint = chainJoint.joint;
         moved[joint] = next[joint];
-        if (!isAllowed(moved, depthNow, depth)) moved[joint] = jointValues[joint];
+        if (!isAllowedDepth(depth(moved), depthNow)) moved[joint] = jointValues[joint];
     }
     return moved;
 }
@@ -153,12 +151,13 @@ double solveIk(const Robot& robot, std::vector<double>& jointValues, const std::
         findDampedLeastSquaresStep(chain, jointValues, jacobian, pull, step);
         const double largest = largestTurn(step.turns);
         const double wholeStep = largest > kBiggestTurnRadians ? kBiggestTurnRadians / largest : 1;
+        const double smallestFraction = wholeStep / 10;
         const double depthNow = depth ? depth(jointValues) : 0;
 
         bool stepped = false;
-        for (double fraction = wholeStep; fraction > wholeStep / 10 && !stepped; fraction /= 2) {
+        for (double fraction = wholeStep; fraction > smallestFraction && !stepped; fraction /= 2) {
             std::vector<double> next = valuesAfter(step, fraction, chain, jointValues);
-            if (depth && !isAllowed(next, depthNow, depth)) {
+            if (depth && !isAllowedDepth(depth(next), depthNow)) {
                 next = movedJointByJoint(jointValues, next, depthNow, chain, depth);
             }
             if (missOf(next) <= miss) {

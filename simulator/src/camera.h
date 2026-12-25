@@ -33,16 +33,17 @@ public:
 private:
     struct Orbit {
         double azimuth, elevation, distance;
-        Vec3 offsetFromAngles;
-        std::optional<Vec3> exitPastArm;
+        Vec3 directionCorrection;
+        std::optional<Vec3> exitAroundArm;
     };
 
     Orbit orbitOf(const CameraPose& pose) const;
-    Orbit orbitPastArm(const CameraPose& pose, const std::vector<Vec3>& armPoints) const;
+    Orbit orbitAroundArm(const CameraPose& pose, const std::vector<Vec3>& armPoints) const;
 
     bool backsOutMidway() const;
+    double legFractionAtClearDistance(double closeDistance) const;
     double distanceAt(double timeFraction) const;
-    Vec3 eyeOnWayPastArm(const Orbit& orbit, Vec3 closeEye, double distance) const;
+    Vec3 eyeOnWayAroundArm(const Orbit& orbit, Vec3 eyeNearArm, double distance) const;
     CameraPose shortStepAt(double timeFraction) const;
     CameraPose circlingAt(double timeFraction, double distance) const;
 

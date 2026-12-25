@@ -28,7 +28,7 @@ private:
     void readOutput();
     void endLine();
     void finish(int status);
-    void letGo();
+    void closePipesAndForget();
 
     int pid_ = -1, output_ = -1, input_ = -1, exitCode_ = 0;
     bool finishesWhenInputCloses_ = false;

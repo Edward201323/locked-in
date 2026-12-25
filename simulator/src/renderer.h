@@ -21,8 +21,8 @@ public:
 
     void render(int width, int height, double seconds, const Scene& scene, const std::vector<DrawItem>& items);
     void getReady(int width, int height, const Scene& scene, const std::vector<DrawItem>& items);
-    void rest() { ready_.at(name_)->rest(); }
-    const Progress* progress() const { return ready_.at(name_)->progress(); }
+    void rest() { startedStyles_.at(name_)->rest(); }
+    const Progress* progress() const { return startedStyles_.at(name_)->progress(); }
 
     std::vector<unsigned char> readPixels(int width, int height);
 
@@ -32,8 +32,8 @@ private:
     bool prepare(const std::string& name, std::string& error);
 
     const pathtracer::Settings& tracing_;
-    std::vector<SceneMesh> meshes_;  // Declared before ready_: styles use the meshes until they are destroyed.
-    std::map<std::string, std::unique_ptr<Style>> ready_;
+    std::vector<SceneMesh> meshes_;  // Declared before startedStyles_: styles use the meshes until they are destroyed.
+    std::map<std::string, std::unique_ptr<Style>> startedStyles_;
     std::string name_;
     long frames_ = 0;
 };

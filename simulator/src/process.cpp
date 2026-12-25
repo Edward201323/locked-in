@@ -31,13 +31,25 @@ std::vector<char*> environmentWithUnbufferedPython() {
     return environment;
 }
 
-int spawn(const std::vector<std::string>& command, const int (&inputPipe)[2], const int (&outputPipe)[2], int& pid) {
+struct Pipe {
+    int readEnd;
+    int writeEnd;
+};
+
+bool makePipe(Pipe& made) {
+    int ends[2];
+    if (pipe(ends) != 0) return false;
+    made = {ends[0], ends[1]};
+    return true;
+}
+
+int spawn(const std::vector<std::string>& command, const Pipe& input, const Pipe& output, int& pid) {
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, inputPipe[0], STDIN_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, outputPipe[1], STDOUT_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, outputPipe[1], STDERR_FILENO);
-    for (int end : {outputPipe[0], outputPipe[1], inputPipe[0], inputPipe[1]}) {
+    posix_spawn_file_actions_adddup2(&actions, input.readEnd, STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, output.writeEnd, STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, output.writeEnd, STDERR_FILENO);
+    for (int end : {output.readEnd, output.writeEnd, input.readEnd, input.writeEnd}) {
         posix_spawn_file_actions_addclose(&actions, end);
     }
 
@@ -69,24 +81,24 @@ bool ChildProcess::start(const std::vector<std::string>& command, std::string& e
     lines_.clear();
     exitCode_ = 0;
 
-    int outputPipe[2], inputPipe[2];
-    if (pipe(outputPipe) != 0 || pipe(inputPipe) != 0) {
+    Pipe output, input;
+    if (!makePipe(output) || !makePipe(input)) {
         error = std::string("cannot create a pipe: ") + std::strerror(errno);
         return false;
     }
     int pid = -1;
-    const int failure = spawn(command, inputPipe, outputPipe, pid);
-    close(outputPipe[1]);
-    close(inputPipe[0]);
+    const int failure = spawn(command, input, output, pid);
+    close(output.writeEnd);
+    close(input.readEnd);
     if (failure) {
-        close(outputPipe[0]);
-        close(inputPipe[1]);
+        close(output.readEnd);
+        close(input.writeEnd);
         error = "cannot start " + command[0] + ": " + std::strerror(failure);
         return false;
     }
     pid_ = pid;
-    output_ = outputPipe[0];
-    input_ = inputPipe[1];
+    output_ = output.readEnd;
+    input_ = input.writeEnd;
     finishesWhenInputCloses_ = finishesWhenInputCloses;
     for (int end : {output_, input_}) {
         fcntl(end, F_SETFL, O_NONBLOCK);
@@ -114,7 +126,7 @@ std::vector<std::string> ChildProcess::takeLines() {
     return lines;
 }
 
-void ChildProcess::letGo() {
+void ChildProcess::closePipesAndForget() {
     closeInput();
     if (output_ >= 0) close(output_);
     output_ = -1;
@@ -147,7 +159,7 @@ void ChildProcess::readOutput() {
 void ChildProcess::finish(int status) {
     readOutput();
     endLine();
-    letGo();
+    closePipesAndForget();
     exitCode_ = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
@@ -163,7 +175,7 @@ bool ChildProcess::running() {
 void ChildProcess::stop() {
     if (pid_ < 0) return;
     if (finishesWhenInputCloses_) {
-        letGo();
+        closePipesAndForget();
         return;
     }
     int status = 0;

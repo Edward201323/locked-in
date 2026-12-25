@@ -26,4 +26,4 @@ uint64_t fingerprint(const char* data, size_t size);
 
 void smoothNormals(Mesh& mesh, double creaseDegrees);
 
-std::vector<Vec3> outermostPoints(const Mesh& mesh, int directions);
+std::vector<Vec3> outermostPoints(const Mesh& mesh, int directionCount);

@@ -5,19 +5,19 @@
 
 namespace {
 
-struct Corner {
+struct Vertex {
     Vec3 position, normal;
 };
 
-void addTriangle(Mesh& mesh, const Corner& a, const Corner& b, const Corner& c) {
-    for (const Corner* corner : {&a, &b, &c}) {
-        const Vec3& p = corner->position;
-        const Vec3& n = corner->normal;
+void addTriangle(Mesh& mesh, const Vertex& a, const Vertex& b, const Vertex& c) {
+    for (const Vertex* vertex : {&a, &b, &c}) {
+        const Vec3& p = vertex->position;
+        const Vec3& n = vertex->normal;
         for (double value : {p.x, p.y, p.z, n.x, n.y, n.z}) mesh.vertices.push_back(static_cast<float>(value));
     }
 }
 
-void addQuad(Mesh& mesh, const Corner& a, const Corner& b, const Corner& c, const Corner& d) {
+void addQuad(Mesh& mesh, const Vertex& a, const Vertex& b, const Vertex& c, const Vertex& d) {
     addTriangle(mesh, a, b, c);
     addTriangle(mesh, a, c, d);
 }
@@ -67,17 +67,17 @@ Mesh makeSlab(double width, double depth, double height, double cornerRadius, do
 
 Mesh makeSphere(double radius, int rings) {
     const int slices = 2 * rings;
-    auto corner = [&](int ring, int slice) {
+    auto vertexAt = [&](int ring, int slice) {
         const double polar = M_PI * ring / rings;
         const double around = 2 * M_PI * slice / slices;
         const Vec3 outward{std::sin(polar) * std::cos(around), std::sin(polar) * std::sin(around), std::cos(polar)};
-        return Corner{outward * radius, outward};
+        return Vertex{outward * radius, outward};
     };
     Mesh mesh;
     for (int ring = 0; ring < rings; ++ring) {
         for (int slice = 0; slice < slices; ++slice) {
-            addQuad(mesh, corner(ring, slice), corner(ring + 1, slice), corner(ring + 1, slice + 1),
-                    corner(ring, slice + 1));
+            addQuad(mesh, vertexAt(ring, slice), vertexAt(ring + 1, slice), vertexAt(ring + 1, slice + 1),
+                    vertexAt(ring, slice + 1));
         }
     }
     mesh.low = {-radius, -radius, -radius};

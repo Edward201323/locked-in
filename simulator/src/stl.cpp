@@ -146,8 +146,8 @@ std::vector<Vec3> evenlySpreadDirections(int count) {
     for (int i = 0; i < count; ++i) {
         const double z = 1 - 2 * (i + 0.5) / count;
         const double radius = std::sqrt(1 - z * z);
-        const double goldenAngleTurns = i * M_PI * (3 - std::sqrt(5.0));
-        directions.push_back({radius * std::cos(goldenAngleTurns), radius * std::sin(goldenAngleTurns), z});
+        const double azimuth = i * M_PI * (3 - std::sqrt(5.0));
+        directions.push_back({radius * std::cos(azimuth), radius * std::sin(azimuth), z});
     }
     return directions;
 }
@@ -211,11 +211,11 @@ uint64_t fingerprint(const char* data, size_t size) {
     return sum ^ sum >> 29;
 }
 
-std::vector<Vec3> outermostPoints(const Mesh& mesh, int directions) {
+std::vector<Vec3> outermostPoints(const Mesh& mesh, int directionCount) {
     const size_t vertexCount = mesh.vertices.size() / kFloatsPerVertex;
     if (vertexCount == 0) return {};
 
-    const std::vector<Vec3> ways = evenlySpreadDirections(directions);
+    const std::vector<Vec3> ways = evenlySpreadDirections(directionCount);
     std::vector<size_t> furthestVertex(ways.size(), 0);
     std::vector<double> furthestDistance(ways.size(), -1e300);
     for (size_t v = 0; v < vertexCount; ++v) {

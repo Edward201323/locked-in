@@ -67,7 +67,8 @@ bool writePng(const std::string& path, int width, int height, const std::vector<
     std::string header;
     appendBigEndian(header, static_cast<uint32_t>(width));
     appendBigEndian(header, static_cast<uint32_t>(height));
-    header += std::string("\x08\x02\x00\x00\x00", 5);
+    const char kBitsPerChannel = 8, kRgb = 2, kDeflate = 0, kStandardFilters = 0, kNotInterlaced = 0;
+    header += {kBitsPerChannel, kRgb, kDeflate, kStandardFilters, kNotInterlaced};
 
     std::string png = "\x89PNG\r\n\x1a\n";
     appendChunk(png, "IHDR", header);

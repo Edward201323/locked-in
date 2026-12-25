@@ -18,8 +18,8 @@ Vec3 readVec3(const XMLElement* element, const char* attribute, Vec3 fallback) {
     return value;
 }
 
-Mat4 readOrigin(const XMLElement* parent) {
-    const XMLElement* origin = parent->FirstChildElement("origin");
+Mat4 readOrigin(const XMLElement& element) {
+    const XMLElement* origin = element.FirstChildElement("origin");
     Vec3 xyz = readVec3(origin, "xyz", {0, 0, 0});
     Vec3 rpy = readVec3(origin, "rpy", {0, 0, 0});
     return translation(xyz) * rotationFromRpy(rpy.x, rpy.y, rpy.z);
@@ -41,7 +41,7 @@ bool readVisual(const XMLElement& element, const std::string& folder, Visual& vi
     if (!mesh || !mesh->Attribute("filename")) return false;
     const std::string file = mesh->Attribute("filename");
     visual.meshPath = file[0] == '/' ? file : folder + file;
-    visual.origin = readOrigin(&element) * scaling(readVec3(mesh, "scale", {1, 1, 1}));
+    visual.origin = readOrigin(element) * scaling(readVec3(mesh, "scale", {1, 1, 1}));
     if (const XMLElement* material = element.FirstChildElement("material")) {
         visual.material = attributeOrEmpty(*material, "name");
     }
@@ -95,7 +95,7 @@ bool readJoint(const XMLElement& element, const std::map<std::string, int>& link
     joint.parent = parent->second;
     joint.child = child->second;
 
-    joint.origin = readOrigin(&element);
+    joint.origin = readOrigin(element);
     joint.axis = readVec3(element.FirstChildElement("axis"), "xyz", {1, 0, 0});
     if (const XMLElement* limit = element.FirstChildElement("limit")) {
         joint.lower = limit->DoubleAttribute("lower", 0);
@@ -105,26 +105,24 @@ bool readJoint(const XMLElement& element, const std::map<std::string, int>& link
 }
 
 bool readJoints(const XMLElement& root, const std::vector<Link>& links, const std::map<std::string, int>& linkIndex,
-                std::vector<Joint>& joints, std::string& error) {
-    std::vector<bool> isChild(links.size(), false);
+                std::vector<Joint>& joints, std::vector<bool>& hasParent, std::string& error) {
+    hasParent.assign(links.size(), false);
     for (const XMLElement* j = root.FirstChildElement("joint"); j; j = j->NextSiblingElement("joint")) {
         Joint joint;
         if (!readJoint(*j, linkIndex, joint, error)) return false;
-        if (isChild[joint.child]) {
+        if (hasParent[joint.child]) {
             error = "link '" + links[joint.child].name + "' is the child of two joints";
             return false;
         }
-        isChild[joint.child] = true;
+        hasParent[joint.child] = true;
         joints.push_back(joint);
     }
     return true;
 }
 
-bool findRoot(const std::vector<Joint>& joints, Robot& robot, std::string& error) {
-    std::vector<bool> isChild(robot.links.size(), false);
-    for (const Joint& joint : joints) isChild[joint.child] = true;
+bool findRoot(const std::vector<bool>& hasParent, Robot& robot, std::string& error) {
     for (size_t i = 0; i < robot.links.size(); ++i) {
-        if (isChild[i]) continue;
+        if (hasParent[i]) continue;
         if (robot.root != -1) {
             error = "links '" + robot.links[robot.root].name + "' and '" + robot.links[i].name +
                     "' are both roots; a robot needs exactly one";
@@ -183,8 +181,9 @@ bool loadUrdf(const std::string& path, Robot& robot, std::string& error) {
     }
 
     std::vector<Joint> joints;
-    if (!readJoints(*root, robot.links, linkIndex, joints, error)) return false;
-    if (!findRoot(joints, robot, error)) return false;
+    std::vector<bool> hasParent;
+    if (!readJoints(*root, robot.links, linkIndex, joints, hasParent, error)) return false;
+    if (!findRoot(hasParent, robot, error)) return false;
     robot.joints = parentsBeforeChildren(joints, robot.root);
     if (robot.joints.size() != joints.size()) {
         error = "some joints are not connected to the root link '" + robot.links[robot.root].name + "'";
