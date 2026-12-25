@@ -47,7 +47,7 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const ArmC
     platform.widthMetres = kPlatformWidth;
     platform.depthMetres = kPlatformDepth;
     platform.heightMetres = kPlatformHeight;
-    platform.cornerRadiusMetres = 0.03;
+    platform.cornerRadiusMetres = kTableCornerRadiusMetres;
     platform.bevelMetres = 0.003;
     items.platform.meshIndex = renderer.addMesh(makeSlab(platform));
     items.platform.model = translation({kPlatformCentreX, 0, collision.platformTopZ});

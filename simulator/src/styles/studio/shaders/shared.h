@@ -8,14 +8,12 @@ const char* const kCommon = R"(
 const float PI = 3.14159265;
 const float kGoldenAngle = 2.39996323;
 
-const vec3 kPaperColor = vec3(0.385, 0.385, 0.394);
 const vec3 kTableColor = vec3(0.115, 0.118, 0.122);
 
 uniform float uTableTop;
 uniform float uPaperHeight;
 uniform vec2 uTableCentre;
 uniform vec2 uTableHalf;
-const float kTableCornerRadius = 0.03;
 const float kTableToleranceMetres = 0.001;
 const float kNoArmHeight = 0.0;
 
@@ -24,8 +22,8 @@ float square(float x) {
 }
 
 float distanceOutsideTable(vec2 fromCentre) {
-    vec2 q = abs(fromCentre) - uTableHalf + kTableCornerRadius;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - kTableCornerRadius;
+    vec2 q = abs(fromCentre) - uTableHalf + kTableCornerRadiusMetres;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - kTableCornerRadiusMetres;
 }
 
 vec2 pointOnDisc(int i, int count, float radius) {
@@ -44,8 +42,6 @@ int indexIn4x4(ivec2 pixel) {
     return (pixel.x & 3) + 4 * (pixel.y & 3);
 }
 
-const float kPaperFlatRadiusMetres = 0.9;
-const float kPaperCurveRadiusMetres = 2.8;
 const float kPaperFineRadiusMetres = 0.35;
 
 vec2 paperToTexture(vec2 unrolled) {

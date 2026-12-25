@@ -13,6 +13,8 @@ enum class Role {
     Object,
 };
 
+constexpr double kTableCornerRadiusMetres = 0.03;
+
 struct Material {
     Vec3 color{0.7, 0.7, 0.7};
     double roughness = 0.5;

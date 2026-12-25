@@ -8,6 +8,7 @@
 #include "hardware.h"
 #include "parallel.h"
 #include "plastic.h"
+#include "surfaces.h"
 
 namespace pathtracer {
 
@@ -18,6 +19,8 @@ const float kMeanFreePathInPlasticMetres = 0.0002f;
 const Look kZincPlatedSteel{vec3(0.74f, 0.745f, 0.765f), vec3(0), 0.14f, 1, kPlain};
 const Look kDullCrossRecess{vec3(0.14f, 0.14f, 0.145f), vec3(0), 0.50f, 1, kPlain};
 const Look kLinoleumTable{vec3(0), vec3(0), 0.27f, 0, kTable};
+
+static_assert(kTableCornerRadiusOnChipMetres == static_cast<float>(kTableCornerRadiusMetres));
 
 std::shared_ptr<const Shape> shapeFrom(const studio::MeshData& mesh) {
     if (mesh.indices.empty()) return nullptr;
@@ -49,13 +52,13 @@ void addPaperAroundTable(Room& room, const DrawItem& table, const Mesh& tableMes
     const Vec3 low = transformPoint(table.model, tableMesh.low);
     const Vec3 high = transformPoint(table.model, tableMesh.high);
     room.hasPaper = true;
-    room.paperColor = vec3(0.385f, 0.385f, 0.394f);
+    room.paperColor = toFloat(studio::kPaperColor);
     room.tableCentreMetres = toFloat((low + high) * 0.5).xy;
     room.tableHalfSizeMetres = toFloat((high - low) * 0.5).xy;
     room.paperFloorZMetres = static_cast<float>(low.z);
     room.tableTopZMetres = static_cast<float>(high.z);
-    room.paperFlatRadiusMetres = 0.9f;
-    room.paperCurveRadiusMetres = 2.8f;
+    room.paperFlatRadiusMetres = static_cast<float>(studio::kPaperFlatRadiusMetres);
+    room.paperCurveRadiusMetres = static_cast<float>(studio::kPaperCurveRadiusMetres);
     room.paperWallHeightMetres = 2.8f;
     room.wallLampBrightness = 0.60f;
 }
@@ -83,7 +86,6 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
 }
 
 void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const std::vector<Mesh>& meshes) {
-    const double kTableCornerRadiusMetres = 0.03;
     std::vector<int> newMeshes;
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {

@@ -30,10 +30,11 @@ inline float smoothBlotches(float2 at, float size) {
     return mix(below, above, part.y) * 2.0f - 1.0f;
 }
 
+SHARED_CONSTANT float kTableCornerRadiusOnChipMetres = 0.03f;
+
 inline float distanceOutsideTable(METAL_CONSTANT const Room& room, float2 fromCentre) {
-    const float kCornerRadius = 0.03f;
-    const float2 q = abs(fromCentre) - room.tableHalfSizeMetres + kCornerRadius;
-    return length(max(q, vec2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - kCornerRadius;
+    const float2 q = abs(fromCentre) - room.tableHalfSizeMetres + kTableCornerRadiusOnChipMetres;
+    return length(max(q, vec2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - kTableCornerRadiusOnChipMetres;
 }
 
 inline bool isOnGridLine(METAL_CONSTANT const Room& room, float2 at) {

@@ -251,12 +251,25 @@ std::string glslConstant(const std::string& name, int value) {
     return "const int " + name + " = " + std::to_string(value) + ";\n";
 }
 
+std::string glslConstant(const std::string& name, double value) {
+    return "const float " + name + " = " + std::to_string(value) + ";\n";
+}
+
+std::string glslConstant(const std::string& name, Vec3 value) {
+    return "const vec3 " + name + " = vec3(" + std::to_string(value.x) + ", " + std::to_string(value.y) + ", " +
+           std::to_string(value.z) + ");\n";
+}
+
 std::string constantsSharedWithShaders() {
     return glslConstant("kSoftboxPoints", kSoftboxPoints) + glslConstant("kFirstPointBelow", kFirstPointBelow) +
            glslConstant("kLightPoints", kLightPoints) + glslConstant("kSoftboxTilesX", kSoftboxTilesX) +
            glslConstant("kSoftboxTilesY", kSoftboxTilesY) + glslConstant("kDomeTilesX", kDomeTilesX) +
            glslConstant("kDomeTilesY", kDomeTilesY) + glslConstant("kEnvironmentLevels", kEnvironmentLevels) +
-           glslConstant("kMostReflectionBoxes", kMostReflectionBoxes);
+           glslConstant("kMostReflectionBoxes", kMostReflectionBoxes) +
+           glslConstant("kTableCornerRadiusMetres", kTableCornerRadiusMetres) +
+           glslConstant("kPaperColor", kPaperColor) +
+           glslConstant("kPaperFlatRadiusMetres", kPaperFlatRadiusMetres) +
+           glslConstant("kPaperCurveRadiusMetres", kPaperCurveRadiusMetres);
 }
 
 bool StudioStyle::makePrograms(std::string& error) {
@@ -367,7 +380,6 @@ void StudioStyle::prepareNewMeshes(const Frame& frame) {
 }
 
 void StudioStyle::placeTable(const Frame& frame) {
-    const double kTableCornerRadiusMetres = 0.03;
     for (const DrawItem& item : frame.items) {
         if (!isTable(item)) continue;
         const Mesh& shape = frame.meshes[item.meshIndex];
