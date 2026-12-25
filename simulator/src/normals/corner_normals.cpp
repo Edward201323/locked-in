@@ -50,7 +50,7 @@ private:
 
     bool isCoplanarWithNext(size_t i) const;
     size_t startOfACoplanarGroup() const;
-    void setNormalsOfGroups();
+    void setNormalsOfGroups(Vec3f fanAverage);
     Vec3f normalOfGroup(size_t begin, size_t end, Vec3f fanAverage) const;
     float widestSquaredChordAtGroup(size_t begin, size_t end) const;
     std::optional<Vec3f> nearestNormalToSnapTo(Vec3f normal, float limitSquaredChord) const;
@@ -87,7 +87,13 @@ void CornerNormals::setAll() {
 void CornerNormals::setNormalsAround(uint32_t corner) {
     collectFan(firstCornerOfFan(corner));
     listNormalsToSnapTo();
-    setNormalsOfGroups();
+    const Vec3f fanAverage = averageNormalByMaxWeights();
+    const bool isAverageUsable = dot(fanAverage, fanAverage) > 0;
+    if (isAverageUsable && normalsToSnapTo_.empty()) {
+        for (const FanTriangle& triangle : fan_) setNormal(triangle.corner, fanAverage);
+    } else {
+        setNormalsOfGroups(fanAverage);
+    }
 }
 
 void CornerNormals::setNormal(uint32_t corner, Vec3f normal) {
@@ -233,8 +239,7 @@ size_t CornerNormals::startOfACoplanarGroup() const {
     return start;
 }
 
-void CornerNormals::setNormalsOfGroups() {
-    const Vec3f fanAverage = averageNormalByMaxWeights();
+void CornerNormals::setNormalsOfGroups(Vec3f fanAverage) {
     const size_t start = startOfACoplanarGroup();
     const size_t stop = start + fan_.size();
     size_t begin = start;
