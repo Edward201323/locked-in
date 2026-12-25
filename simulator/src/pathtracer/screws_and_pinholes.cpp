@@ -1,4 +1,4 @@
-#include "hardware.h"
+#include "screws_and_pinholes.h"
 
 #include <algorithm>
 #include <array>
@@ -11,8 +11,6 @@
 namespace pathtracer {
 
 namespace {
-
-const double kPi = 3.14159265358979323846;
 
 namespace TrianglesOfPart {
 const size_t kBase = 9430;
@@ -251,12 +249,12 @@ Vec3 rotatedAboutZ(Vec3 p, double angle) {
 std::vector<double> spokeAnglesOf(const ScrewProfileMm& profile) {
     const int kEvenSpokes = 40;
     std::vector<double> angles;
-    for (int i = 0; i < kEvenSpokes; ++i) angles.push_back(2 * kPi * i / kEvenSpokes);
+    for (int i = 0; i < kEvenSpokes; ++i) angles.push_back(2 * M_PI * i / kEvenSpokes);
     const double outerCorner = std::atan2(profile.crossArmWidth / 2, profile.crossArmLength);
-    const double innerCorner = kPi / 4;
+    const double innerCorner = M_PI / 4;
     for (int quarter = 0; quarter < 4; ++quarter) {
         for (double corner : {-outerCorner, outerCorner, innerCorner}) {
-            angles.push_back(std::fmod(quarter * kPi / 2 + corner + 2 * kPi, 2 * kPi));
+            angles.push_back(std::fmod(quarter * M_PI / 2 + corner + 2 * M_PI, 2 * M_PI));
         }
     }
     std::sort(angles.begin(), angles.end());
@@ -345,8 +343,8 @@ void addDimpledLid(Mesh& mesh, const std::vector<Vec3>& rim) {
         const double partOfDimple = std::min(partOfRadius / kDimplePartOfRadius, 1.0);
         const double radius = length(rimPoint - centre);
         const double slope =
-            0.5 * kDimpleDepthMetres * kPi / (kDimplePartOfRadius * radius) * std::sin(kPi * partOfDimple);
-        const double depth = 0.5 * kDimpleDepthMetres * (1 + std::cos(kPi * partOfDimple));
+            0.5 * kDimpleDepthMetres * M_PI / (kDimplePartOfRadius * radius) * std::sin(M_PI * partOfDimple);
+        const double depth = 0.5 * kDimpleDepthMetres * (1 + std::cos(M_PI * partOfDimple));
         const Vec3 normal = normalize(outOfHole - normalize(rimPoint - centre) * slope);
         const Vec3 position = ring == 0 ? rimPoint : centre + (rimPoint - centre) * partOfRadius - outOfHole * depth;
         for (double value : {position.x, position.y, position.z, normal.x, normal.y, normal.z}) {

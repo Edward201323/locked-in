@@ -5,7 +5,7 @@
 #include "engine_tests.h"
 #include "job_tests.h"
 #include "normals.h"
-#include "pathtracer/hardware.h"
+#include "pathtracer/screws_and_pinholes.h"
 #include "pathtracer_testing.h"
 
 namespace {

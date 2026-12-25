@@ -5,9 +5,9 @@
 #include "../styles/studio/geometry.h"
 #include "../styles/studio/light_rig.h"
 #include "../styles/studio/materials.h"
-#include "hardware.h"
 #include "parallel.h"
 #include "plastic.h"
+#include "screws_and_pinholes.h"
 #include "surfaces.h"
 
 namespace pathtracer {
