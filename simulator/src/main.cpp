@@ -31,7 +31,9 @@
 #include "app/overlay.h"
 #include "app/recording_list.h"
 #include "app/scene_items.h"
+#include "app/state_file.h"
 #include "app/status_text.h"
+#include "app/test_script.h"
 #include "app/trace_to_file.h"
 #include "app/user_input.h"
 #include "app/view_camera.h"
@@ -140,7 +142,6 @@ int main(int argc, char** argv) {
     if (menuShown && !options.followLiveArm && !options.playRecording.empty()) session.start(Source::PlayOnScreen, options.playRecording);
     bool tableGrid = options.tableGrid;
     ViewControls viewControls{camera, renderer, captures, tableGrid, toast, collision, armOnScreen};
-    const auto viewNow = [&]() { return viewSize(menuShown, menu.open, windowSize(window)); };
     std::vector<DrawItem> items;
 
     FrameStats stats(glfwGetTime());
@@ -151,120 +152,14 @@ int main(int argc, char** argv) {
     bool saved = false;
     const double framePeriod = displayFramePeriodSeconds();
 
-    std::vector<std::pair<std::string, std::string>> steps;
-    {
-        std::istringstream in(options.testInput.script);
-        std::string step;
-        while (std::getline(in, step, ';')) {
-            const size_t from = step.find_first_not_of(" \t\n");
-            if (from == std::string::npos) continue;
-            step = step.substr(from, step.find_last_not_of(" \t\n") - from + 1);
-            const size_t space = step.find(' ');
-            steps.push_back({step.substr(0, space), space == std::string::npos ? "" : step.substr(space + 1)});
-        }
-    }
-    size_t stepsDone = 0;
-    double nextStepAt = 0.5;
-    bool scriptQuit = false, scriptFailed = false;
-    std::string shotPath;
-    struct ScriptDrag {
-        double from[2], to[2], startedAt = -10;
-    } scriptDrag;
-    bool scriptClick = false;
-    double scriptClickAt[2] = {};
-    bool scriptWheel = false;
-    double scriptWheelAt[2] = {0, 0}, scriptNotches = 0, scriptWheelsUntil = 0;
-    int scriptHolds = 0;
-    double scriptHoldsUntil = 0;
+    bool quitRequested = false;
+    const StateSources stateSources{window, menuShown, ui, renderer, arm, collision, armOnScreen, receiver, session,
+                                    target, menu, recordings, camera, tableGrid, captures, toast, input, stats,
+                                    tracedViews};
+    TestScript testScript(options.testInput, {window, ui, input, arm, armOnScreen, menu.listScrollNotches,
+                                              quitRequested, stateSources});
 
-    const char* const kPageNames[] = {"Main", "Recording", "NewRecording", "ConfirmEdit", "ConfirmArmPlayback", "ConfirmDelete"};
-    const char* const kSourceNames[] = {"None", "Live", "Recording", "Record", "Compose", "Pose", "Edit", "ArmPlayback"};
-    std::string waitingFor;  // a line of the state, and until when
-    double waitUntil = 0, waitCheckedAt = 0;
-    auto ballOnScreen = [&]() { return targetOnScreen(target, camera, viewNow()); };
-    auto describe = [&](std::ostream& out) {
-        out.precision(9);
-        auto six = [&](const char* name, const double* values) {
-            out << name << "=";
-            for (int k = 0; k < 6; ++k) out << (k ? " " : "") << values[k];
-            out << "\n";
-        };
-        const double now = glfwGetTime();
-        out << "time=" << now - stats.startedAt << "\n";
-        out << "page=" << kPageNames[static_cast<int>(menu.page)] << "\n";
-        out << "source=" << kSourceNames[static_cast<int>(session.source)] << "\n";
-        out << "status=" << menu.shownStatus.text << "\n";
-        out << "status_is_warning=" << menu.shownStatus.isWarning << "\n";
-        out << "following=" << menu.shownActivity << "\n";
-        out << "toast=" << (now < toast.until ? toast.text : "") << "\n";
-        out << "controls=";
-        for (size_t i = 0; i < ui.drawn().size(); ++i) out << (i ? "|" : "") << ui.drawn()[i];
-        out << "\n";
-        out << "recordings=";
-        for (size_t i = 0; i < recordings.names.size(); ++i) {
-            out << (i ? "|" : "") << recordings.names[i] << ":" << recordings.secondsOf(recordings.names[i]);
-        }
-        out << "\n";
-        out << "first_shown=" << menu.firstVisibleRow << "\n";
-        out << "chosen=" << menu.selectedRecording << "\nplaying=" << session.recordingName << "\nname_typed=" << menu.nameField << "\n";
-        out << "editing=" << input.textFieldFocused << "\n";
-        out << "with_real_arm=" << menu.playOnRealArm << "\nrecord_real_arm=" << menu.recordFromRealArm << "\nedit_real_arm=" << menu.driveRealArm << "\n";
-        out << "play_at=" << session.playback.positionSeconds << "\nplay_total=" << session.playback.totalSeconds << "\nplay_paused=" << session.playback.paused << "\n";
-        out << "play_speed=" << session.playback.speed << "\nplay_loop=" << session.playback.loop << "\n";
-        out << "countdown_left=" << (session.countingDown() ? session.recording.countdownEndsAt - now : 0.0) << "\n";
-        out << "rec_live=" << (session.recording.phase == RecordingPhase::Recording) << "\nrec_seconds=" << ((session.recording.phase == RecordingPhase::Recording) ? now - session.recording.startedAt : 0.0) << "\nfinishing=" << (session.returnToRest == ReturnToRest::ScreenArmReturning || session.returnToRest == ReturnToRest::ToldToQuit) << "\n";
-        out << "have_ranges=" << session.sliders.ready << "\n";
-        six("slider_goal", session.sliders.goal.data());
-        six("slider_low", session.sliders.low.data());
-        six("slider_high", session.sliders.high.data());
-        six("led_pose", session.screenArm.arm.pose.data());
-        six("rest_pose", session.screenArm.restPose.data());
-        out << "ik_shown=" << target.shown << "\nik_grabbed=" << target.grabbed << "\nik_miss=" << target.missDistance << "\n";
-        out << "ik_target=" << target.position.x << " " << target.position.y << " " << target.position.z << "\n";
-        const std::optional<ScreenPoint> ball = ballOnScreen();
-        const Point ballAt = ball ? Point{ball->x, ball->y} : Point{-1, -1};
-        out << "ik_ball_at=" << ballAt.x << " " << ballAt.y << "\n";
-        const std::vector<Mat4> placed = forwardKinematics(arm.robot, armOnScreen.jointValues);
-        out << "arm_depth=" << collision.tableDepth(placed) << "\n";
-        out << "self_depth=" << -collision.nearestParts(placed).distance << "\n";
-        out << "supply_now=" << session.motors.supplyVolts << "\nsupply_lowest=" << session.motors.lowestSupplyVolts << "\n";
-        out << "motors_on=" << session.motorsOn() << "\nasked_to_finish=" << (session.returnToRest == ReturnToRest::RealArmReturning) << "\nback_at_rest=" << session.motors.backAtRest << "\n";
-        out << "style=" << renderer.style() << "\n";
-        const char* const sectionNames[] = {"Arm", "Recordings", "View", "Keys"};
-        static_assert(sizeof sectionNames / sizeof *sectionNames == kSectionCount, "every page has a name");
-        out << "menu_open=" << menu.open << "\nshown=" << sectionNames[static_cast<int>(menu.section)] << "\nview_width=" << viewNow().width << "\n";
-        out << "table_grid=" << tableGrid << "\n";
-        out << "eye=" << camera.pose.eye.x << " " << camera.pose.eye.y << " " << camera.pose.eye.z << "\n";
-        out << "heading_deg=" << camera.pose.heading / kDegrees << "\npitch_deg=" << camera.pose.pitch / kDegrees << "\ngliding=" << camera.gliding() << "\n";
-        out << "samples_received=" << receiver.received << "\nsamples_lost=" << receiver.lost << "\nsamples_malformed=" << receiver.malformed << "\n";
-        out << "samples_per_second=" << stats.readings.samplesPerSecond << "\nfps=" << stats.readings.framesPerSecond << "\nlatency_ms=" << stats.readings.latencyMs << "\n";
-        six("last_sample", armOnScreen.sample.values);
-        out << "frames=" << stats.frames << "\nwindow=" << windowSize(window).width << " " << windowSize(window).height << "\n";
-        out << "filming=" << captures.video.filming() << "\nvideo_pictures=" << captures.video.frames() << "\n";
-        // How far tracing has got, and then what the traced picture on screen shows: nothing after the "=" if there is none.
-        const char* const tracedNames[] = {"waiting", "moving", "refining", "done", "failed"};
-        const Progress* const progress = renderer.progress();
-        const TracedView* const traced = tracedViews.onScreen(progress);
-        out << "traced=" << (progress ? tracedNames[static_cast<int>(progress->state)] : "off") << "\n";
-        out << "traced_trouble=" << (progress ? progress->trouble : "") << "\ntraces_started=" << tracedViews.requestsSeen << "\n";
-        if (traced) {
-            out << "traced_moment=" << traced->number << "\ntraced_samples=" << progress->samples << "\ntraced_ms=" << progress->ms << "\n";
-            out << "traced_eye=" << traced->camera.eye.x << " " << traced->camera.eye.y << " " << traced->camera.eye.z << "\n";
-            out << "traced_heading_deg=" << traced->camera.heading / kDegrees << "\ntraced_pitch_deg=" << traced->camera.pitch / kDegrees << "\n";
-            six("traced_joints", traced->joints);
-            out << "traced_grid=" << traced->tableGrid << "\ntraced_size=" << traced->width << " " << traced->height << "\n";
-        } else {
-            for (const char* key : {"moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "joints", "grid", "size"}) out << "traced_" << key << "=\n";
-        }
-    };
-    auto writeState = [&](const std::string& path) {
-        std::ofstream out(path);
-        if (out) describe(out);
-        return static_cast<bool>(out);
-    };
-
-    while (true) {
-        if (scriptQuit) break;
+    while (!quitRequested) {
         if (glfwWindowShouldClose(window)) {
             // Not while the motors are on, nor in the middle of a recording that has to end at rest.
             if (session.mayQuitNow()) break;
@@ -277,167 +172,20 @@ int main(int argc, char** argv) {
 
         std::vector<Shortcut> shortcuts;
         shortcuts.swap(input.shortcuts);
-        static size_t pressesDone = 0;
-        if (pressesDone < options.testInput.pressKeys.size() &&
-            frameStart - stats.startedAt >= 1.0 + 1.5 * (options.testInput.clicks.size() + pressesDone) + 2.0 * options.testInput.drags.size()) {
-            const char c = options.testInput.pressKeys[pressesDone++];
-            const std::optional<Shortcut> shortcut = shortcutForTestCharacter(c);
-            if (shortcut) shortcuts.push_back(*shortcut);
-        }
-        if (!waitingFor.empty() && frameStart - waitCheckedAt > 0.03) {
-            waitCheckedAt = frameStart;
-            std::ostringstream now;
-            describe(now);
-            const bool there = ("\n" + now.str()).find("\n" + waitingFor + "\n") != std::string::npos;
-            if (!there && frameStart > waitUntil) {
-                std::fprintf(stderr, "[do] waited in vain for %s\n", waitingFor.c_str());
-                scriptFailed = true;
-            }
-            if (there || frameStart > waitUntil) waitingFor.clear();
-        }
-        if (stepsDone < steps.size() && frameStart - stats.startedAt >= nextStepAt && waitingFor.empty()) {
-            const std::string& verb = steps[stepsDone].first;
-            const std::string& rest = steps[stepsDone].second;
-            ++stepsDone;
-            nextStepAt = frameStart - stats.startedAt + 0.25;
-            std::istringstream numbers(rest);
-            double a = 0, b = 0, c = 0, d = 0;
-            bool understood = true;
-            if (verb == "wait") {
-                understood = static_cast<bool>(numbers >> a);
-                nextStepAt = frameStart - stats.startedAt + a;
-            } else if (verb == "wait-for") {
-                const size_t first = rest.find(' '), last = rest.rfind(' ');
-                understood = first != std::string::npos && last > first;
-                if (understood) {
-                    waitingFor = rest.substr(0, first) + "=" + rest.substr(first + 1, last - first - 1);
-                    waitUntil = frameStart + std::atof(rest.c_str() + last);
-                }
-            } else if (verb == "pose") {
-                Pose typed;
-                for (double& value : typed) understood = understood && numbers >> value;
-                if (understood) {
-                    setPose(arm, poseFromDegrees(typed), armOnScreen);
-                }
-            } else if (verb == "resize") {
-                understood = static_cast<bool>(numbers >> a >> b);
-                if (understood) glfwSetWindowSize(window, std::max(400, static_cast<int>(a)), std::max(300, static_cast<int>(b)));
-            } else if (verb == "minimize") {
-                glfwIconifyWindow(window);
-            } else if (verb == "restore") {
-                glfwRestoreWindow(window);
-            } else if (verb == "click-on") {
-                ui.pretendClick(rest);
-            } else if (verb == "slide") {
-                const size_t space = rest.find_last_of(' ');
-                understood = space != std::string::npos;
-                if (understood) ui.pretendSlide(rest.substr(0, space), std::atof(rest.c_str() + space + 1));
-            } else if (verb == "seek") {
-                understood = static_cast<bool>(numbers >> a);
-                ui.pretendSeek(a);
-            } else if (verb == "key") {
-                const std::optional<Shortcut> shortcut = shortcutForTestName(rest);
-                understood = shortcut.has_value();
-                if (understood && input.textFieldFocused) {
-                    if (rest == "enter") input.enterPressed = true;
-                    if (rest == "esc") input.escapePressed = true;
-                } else if (understood) {
-                    shortcuts.push_back(*shortcut);
-                }
-            } else if (verb == "hold") {
-                std::string name;
-                const std::map<std::string, int> keys = {{"w", GLFW_KEY_W}, {"a", GLFW_KEY_A}, {"s", GLFW_KEY_S}, {"d", GLFW_KEY_D}};
-                understood = numbers >> name >> a && keys.count(name);
-                if (understood) scriptHolds = keys.at(name), scriptHoldsUntil = frameStart + a;
-            } else if (verb == "focus") {
-                understood = static_cast<bool>(numbers >> a);
-                ui.focus(static_cast<int>(a));
-            } else if (verb == "type") {
-                const std::vector<KeyPress> typed = textKeysFor(rest);
-                input.textKeys.insert(input.textKeys.end(), typed.begin(), typed.end());
-            } else if (verb == "click") {
-                understood = static_cast<bool>(numbers >> scriptClickAt[0] >> scriptClickAt[1]);
-                scriptClick = understood;
-            } else if (verb == "wheel") {
-                understood = static_cast<bool>(numbers >> scriptWheelAt[0] >> scriptWheelAt[1] >> scriptNotches);
-                scriptWheel = understood;
-                scriptWheelsUntil = numbers >> a ? frameStart + a : frameStart;
-            } else if (verb == "drag" || verb == "dragball") {
-                if (verb == "drag") {
-                    understood = static_cast<bool>(numbers >> a >> b >> c >> d);
-                } else {
-                    const std::optional<ScreenPoint> ball = ballOnScreen();
-                    understood = static_cast<bool>(numbers >> c >> d) && ball;
-                    if (ball) {
-                        a = ball->x;
-                        b = ball->y;
-                    }
-                    c += a;
-                    d += b;
-                }
-                if (understood) {
-                    scriptDrag.from[0] = a, scriptDrag.from[1] = b, scriptDrag.to[0] = c, scriptDrag.to[1] = d;
-                    scriptDrag.startedAt = frameStart;
-                }
-            } else if (verb == "scroll") {
-                understood = static_cast<bool>(numbers >> a);
-                menu.listScrollNotches += a;
-            } else if (verb == "state") {
-                understood = writeState(rest);
-            } else if (verb == "shot") {
-                shotPath = rest;
-            } else if (verb == "close") {
-                glfwSetWindowShouldClose(window, GLFW_TRUE);
-            } else if (verb == "quit") {
-                scriptQuit = true;
-            } else {
-                understood = false;
-            }
-            if (!understood) {
-                std::fprintf(stderr, "[do] could not do \"%s %s\"\n", verb.c_str(), rest.c_str());
-                scriptFailed = true;
-            }
-        }
+        const double sinceStart = frameStart - stats.startedAt;
+        testScript.addPressedKeys(sinceStart, shortcuts);
+        testScript.checkAwaitedState(frameStart);
+        testScript.runDueStep(frameStart, sinceStart, shortcuts);
         const FrameKeys keys = applyShortcuts(shortcuts, viewControls, menu.open);
 
-        ScriptedPointer scripted;
-        int windowWidth = 1, windowHeight = 1;
-        glfwGetWindowSize(window, &windowWidth, &windowHeight);
-        const double afterClicks = 1.0 + 1.5 * options.testInput.clicks.size();
-        for (size_t k = 0; k < options.testInput.drags.size(); ++k) {
-            const double since = frameStart - stats.startedAt - (afterClicks + 2.0 * k);
-            if (since >= 0 && since < 1.3) {
-                const PointerDrag& drag = options.testInput.drags[k];
-                const double along = std::min(since / 1.2, 1.0);
-                scripted.dragAt = Point{drag.from.x + (drag.to.x - drag.from.x) * along, drag.from.y + (drag.to.y - drag.from.y) * along};
-            }
-        }
-        if (frameStart - scriptDrag.startedAt < 1.3) {
-            const double along = std::min((frameStart - scriptDrag.startedAt) / 1.2, 1.0);
-            scripted.dragAt = Point{scriptDrag.from[0] + (scriptDrag.to[0] - scriptDrag.from[0]) * along,
-                                    scriptDrag.from[1] + (scriptDrag.to[1] - scriptDrag.from[1]) * along};
-        }
-        static size_t clicksDone = 0;
-        if (clicksDone < options.testInput.clicks.size() && frameStart - stats.startedAt >= 1.0 + 1.5 * clicksDone) {
-            scripted.clickAt = options.testInput.clicks[clicksDone];
-            ++clicksDone;
-        }
-        if (scriptClick) {
-            scripted.clickAt = Point{scriptClickAt[0], scriptClickAt[1]};
-            scriptClick = false;
-        }
-        if (scriptWheel) {
-            scripted.wheelAt = Point{scriptWheelAt[0], scriptWheelAt[1]};
-            input.addScroll(scriptNotches, glfwGetTime());
-            if (frameStart >= scriptWheelsUntil) scriptWheel = false;
-        }
-        Pointer pointer = readPointer(window, scripted, ui, pointerHistory);
+        const WindowSize windowPoints = windowSize(window);
+        Pointer pointer = readPointer(window, testScript.pointerInput(frameStart, sinceStart), ui, pointerHistory);
         const bool pointerOnMenu = ui.over(pointer.x, pointer.y);
         double wheel = std::exchange(input.scrollNotches, 0);  // what nobody has a use for in this frame is not kept for the next
         camera.followGlide(frameStart, wheel != 0 && !pointerOnMenu, input.scrollGestureBeganAt);
 
         const bool menuOpen = menu.open;
-        const ViewSize view = viewNow();
+        const ViewSize view = viewSize(menuShown, menuOpen, windowPoints);
         const bool ikOn = arm.tipLink >= 0 && session.slidersUsable();
         const TargetGrab grab =
             updateTargetGrab(target, ikOn, pointer, pointerOnMenu, pointerHistory.turningCamera, camera, view);
@@ -445,7 +193,7 @@ int main(int argc, char** argv) {
 
         auto down = [&](int letter, int arrow) {
             return glfwGetKey(window, letter) == GLFW_PRESS || glfwGetKey(window, arrow) == GLFW_PRESS ||
-                   (letter == scriptHolds && frameStart < scriptHoldsUntil);
+                   testScript.holdsKey(letter, frameStart);
         };
         MoveKeys moveKeys;
         moveKeys.forward = down(GLFW_KEY_W, GLFW_KEY_UP);
@@ -465,7 +213,7 @@ int main(int argc, char** argv) {
 
         // From when a picture is due nothing moves any more, or a traced one would never be finished. Never before the first few frames,
         // so that it is of what arrives and not of the arm before anything did.
-        const bool pictureDue = !options.screenshot.empty() && stats.frames >= 3 && frameStart - stats.startedAt >= options.screenshotAfterSeconds;
+        const bool pictureDue = !options.screenshot.empty() && stats.frames >= 3 && sinceStart >= options.screenshotAfterSeconds;
         if (menuShown && !pictureDue && receiver.drain(armOnScreen.sample) > 0) {
             armOnScreen.jointValues = jointValuesFor(arm, armOnScreen.sample.values);
             stats.sampleDrawn(armOnScreen.sample);
@@ -486,7 +234,7 @@ int main(int argc, char** argv) {
         const std::vector<Mat4> world = forwardKinematics(arm.robot, armOnScreen.jointValues);
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
         listDrawItems(sceneItems, target.shown, world, items);
-        const int viewWidth = std::max(static_cast<int>(std::lround(view.width * width / windowWidth)), 1);
+        const int viewWidth = std::max(static_cast<int>(std::lround(view.width * width / windowPoints.width)), 1);
         if (!options.traced.empty()) {
             const bool traced = traceToFile(options, scene, items, renderer.meshes(), viewWidth, height);
             glfwTerminate();
@@ -495,22 +243,22 @@ int main(int argc, char** argv) {
         if (options.benchFrames > 0) {
             glFinish();
             const double benchFrom = glfwGetTime();
-            renderer.render(viewWidth, height, frameStart - stats.startedAt, scene, items);
+            renderer.render(viewWidth, height, sinceStart, scene, items);
             // A picture taken in the background is looked for again and again until it is there.
             for (const Progress* p = renderer.progress(); p && p->state != Progress::State::Failed && p->moment != p->asked;) {
                 std::this_thread::sleep_for(std::chrono::microseconds(200));
-                renderer.render(viewWidth, height, frameStart - stats.startedAt, scene, items);
+                renderer.render(viewWidth, height, sinceStart, scene, items);
             }
             glFinish();
             stats.addBenchFrame((glfwGetTime() - benchFrom) * 1000, viewWidth, height);
             camera.pose.heading += 0.2 * kDegrees;
             for (int k = 0; k < 5; ++k) armOnScreen.jointValues[arm.jointMaps[k].joint] += (stats.benchFrames() % 100 < 50 ? 0.2 : -0.2) * kDegrees;
-            if (stats.benchDone(options.benchFrames)) scriptQuit = true;
-        } else if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) && !captures.video.filming() && captures.pictureRequest == PictureRequest::None && shotPath.empty() && options.screenshot.empty()) {
+            if (stats.benchDone(options.benchFrames)) quitRequested = true;
+        } else if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) && !captures.video.filming() && captures.pictureRequest == PictureRequest::None && !testScript.wantsShot() && options.screenshot.empty()) {
             renderer.rest();  // nobody sees a window that is put away
         } else {
-            renderer.render(viewWidth, height, frameStart - stats.startedAt, scene, items);
-            if (menuShown && !othersReady && frameStart - stats.startedAt > 0.5) {
+            renderer.render(viewWidth, height, sinceStart, scene, items);
+            if (menuShown && !othersReady && sinceStart > 0.5) {
                 renderer.getReady(viewWidth, height, scene, items);
                 othersReady = true;
             }
@@ -528,45 +276,30 @@ int main(int argc, char** argv) {
             session.updateRecordingProgress(frameStart, receiver.received);
             handleMenuKeys(keys, menu, session, window);
 
-            static bool typedYet = false;
-            if (!options.testInput.typeText.empty() && !typedYet && frameStart - stats.startedAt >= 1.0 + 1.5 * options.testInput.clicks.size()) {
-                typedYet = true;
-                const std::vector<KeyPress> typed = textKeysFor(options.testInput.typeText);
-                input.textKeys.insert(input.textKeys.end(), typed.begin(), typed.end());
-                input.enterPressed = true;
-            }
+            testScript.typeOptionText(sinceStart);
             ui.keys(input.textKeys, input.enterPressed, input.escapePressed);
             input.textKeys.clear();
             input.enterPressed = false;
             input.escapePressed = false;
-            ui.begin(width, height, static_cast<double>(width) / windowWidth, pointerHistory.turningCamera ? -1 : pointer.x,
+            ui.begin(width, height, static_cast<double>(width) / windowPoints.width, pointerHistory.turningCamera ? -1 : pointer.x,
                      pointerHistory.turningCamera ? -1 : pointer.y, pointer.clickedMenu,
                      pointerHistory.pressBeganOnMenu || pointer.scriptedClickOnMenu);
             menu.shownStatus = statusLine(menu, session, stats.readings, frameStart);
             menu.shownActivity = activityLabel(session);
-            const MenuFrame menuFrame{frameStart, keys, menuOpen, view, windowWidth, stats.readings};
+            const MenuFrame menuFrame{frameStart, keys, menuOpen, view, windowPoints.width, stats.readings};
             const Vec3 tip = target.shown ? tipPosition(arm, world) : Vec3{};
             drawOverlay(ui, menuFrame, menu, session, toast, renderer.progress(), target, tip, camera, axes);
             drawMenu(ui, menuFrame, menu, session, recordings, viewControls, target, wheel);
             ui.end();
-            if (const std::string label = ui.takeUnanswered(); !label.empty()) {
-                std::fprintf(stderr, "[do] nothing on screen is labelled \"%s\"\n", label.c_str());
-                scriptFailed = true;
-            }
+            const std::string label = ui.takeUnanswered();
+            if (!label.empty()) testScript.fail("nothing on screen is labelled \"" + label + "\"");
             if (captures.pictureRequest == PictureRequest::WholeWindow) captures.savePicture(renderer, width, height, frameStart, toast);
             input.textFieldFocused = ui.editing();
             if (const std::string copied = ui.takeCopied(); !copied.empty()) glfwSetClipboardString(window, copied.c_str());
         }
         captures.updateVideo(renderer, width, height, frameStart, toast);
         ++stats.frames;
-        if (!shotPath.empty()) {
-            if (!writePng(shotPath, width, height, renderer.readPixels(width, height))) {
-                std::fprintf(stderr, "[do] could not save %s\n", shotPath.c_str());
-                scriptFailed = true;
-            }
-            shotPath.clear();
-        }
-
+        testScript.saveShotIfAsked(renderer, width, height);
         const double now = glfwGetTime();
         if (!options.screenshot.empty() && stats.frames >= 3 && now - stats.startedAt >= options.screenshotAfterSeconds && tracingEnded(renderer.progress())) {
             saved = writePng(options.screenshot, width, height, renderer.readPixels(width, height));
@@ -592,7 +325,7 @@ int main(int argc, char** argv) {
     if (captures.video.filming()) captures.stopVideo(": the simulator was closed", toast);
     stats.printSummary(options, renderer, receiver, armOnScreen.sample);
     glfwTerminate();
-    if (scriptFailed) return 3;
+    if (testScript.failed) return 3;
     if (!options.screenshot.empty()) {
         if (!saved) {
             std::fprintf(stderr, "Could not save %s\n", options.screenshot.c_str());

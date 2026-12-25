@@ -102,7 +102,9 @@ add_executable(simulator
   src/app/overlay.cpp
   src/app/recording_list.cpp
   src/app/scene_items.cpp
+  src/app/state_file.cpp
   src/app/status_text.cpp
+  src/app/test_script.cpp
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
   src/app/view_camera.cpp
