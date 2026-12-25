@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <GLFW/glfw3.h>
@@ -98,7 +99,7 @@ const char* const kUsage =
     "Usage: simulator [options]\n"
     "  (no options)             draw the arm and move it from the socket; pick a source from the menu\n"
     "                           (W A S D or the arrow keys move the camera, dragging the mouse turns it;\n"
-    "                           R, 1, 2, 3 pick a view, G switches Studio's table grid, P saves a picture, Space plays\n"
+    "                           R, 1, 2, 3 pick a view, G switches the grid on the table, P saves a picture, Space plays\n"
     "                           or pauses, Tab hides or shows the menu, Esc quits)\n"
     "  --live                   start following the real arm at once, as the menu's Live arm button does\n"
     "  --play NAME              start playing streamer/recordings/NAME.txt at once, as clicking it does\n"
@@ -140,7 +141,8 @@ const char* const kUsage =
     "                             drag X0 Y0 X1 Y1 press there, drag to the second point, let go\n"
     "                             dragball DX DY   drag the gripper's ball that far across the window\n"
     "                             scroll N         turn the wheel N notches over the list\n"
-    "                             wheel X Y N      turn it N notches with the mouse at that point of the window\n"
+    "                             wheel X Y N [S]  turn it N notches with the mouse at that point of the window, and with S\n"
+    "                                              again in every frame for S seconds, as a flick on a trackpad does\n"
     "                             wait SECONDS     do nothing for that long\n"
     "                             wait-for KEY VALUE SECONDS  wait until \"state\" would write KEY=VALUE, at most that long\n"
     "                             pose P L E W R G put the arm on screen there, as --pose does, until a sample arrives\n"
@@ -388,8 +390,13 @@ bool traceToFile(const Options& options, const Scene& scene, const std::vector<D
 }
 
 double g_scrolled = 0;
+// After a flick on a trackpad macOS goes on sending wheel events for a second or so. Without a gap they are all of one scrolling.
+double g_scrolledAt = -1, g_scrollBeganAt = -1;
 
 void onScroll(GLFWwindow*, double, double vertical) {
+    const double now = glfwGetTime();
+    if (now - g_scrolledAt > 0.1) g_scrollBeganAt = now;
+    g_scrolledAt = now;
     g_scrolled += vertical;
 }
 
@@ -621,7 +628,6 @@ int main(int argc, char** argv) {
     {
         std::map<std::string, std::vector<Vec3>> outlines;
         for (size_t i = 0; i < robot.links.size(); ++i) {
-            if (static_cast<int>(i) == robot.root) continue;
             BodyPoints part{static_cast<int>(i), {}};
             for (const Visual& visual : robot.links[i].visuals) {
                 if (!outlines.count(visual.meshPath)) outlines[visual.meshPath] = outermostPoints(meshFiles[visual.meshPath], 160);
@@ -634,6 +640,7 @@ int main(int argc, char** argv) {
     auto tableDepthAt = [&](const std::vector<Mat4>& placed) {
         double deepest = -1e300;
         for (const BodyPoints& part : body) {
+            if (part.link == robot.root) continue;  // it stands on the table
             for (const Vec3& point : part.points) {
                 const Vec3 p = transformPoint(placed[part.link], point);
                 deepest = std::max(deepest, floorAt(p.x, p.y) + kClearance - p.z);
@@ -859,8 +866,12 @@ int main(int argc, char** argv) {
         const CameraPose from{scene.eye, heading, pitch};
         const CameraPose to = view == kHome ? home : view == kFront ? lookFrom(0, 12) : view == kSide ? lookFrom(-90, 12) : lookFrom(-90, 89);
         if (!cameraGlides) return placeCamera(to);
-        if (from == to || (glide && glide->end() == to)) return;
-        glide.emplace(from, to, cameraRoom);
+        if (glide && glide->end() == to) return;
+        if (from == to) return glide.reset();
+        std::vector<Vec3> arm;
+        const std::vector<Mat4> placed = forwardKinematics(robot, jointValues);
+        for (const BodyPoints& part : body) for (const Vec3& point : part.points) arm.push_back(transformPoint(placed[part.link], point));
+        glide.emplace(from, to, cameraRoom, arm);
         glideStartedAt = glfwGetTime();
     };
 
@@ -1261,6 +1272,7 @@ int main(int argc, char** argv) {
     bool scriptClick = false;
     double scriptClickAt[2] = {};
     bool scriptWheel = false;
+    double scriptWheelAt[2] = {0, 0}, scriptNotches = 0, scriptWheelsUntil = 0;
     int scriptHolds = 0;
     double scriptHoldsUntil = 0;
 
@@ -1484,9 +1496,9 @@ int main(int argc, char** argv) {
                 understood = static_cast<bool>(numbers >> scriptClickAt[0] >> scriptClickAt[1]);
                 scriptClick = understood;
             } else if (verb == "wheel") {
-                understood = static_cast<bool>(numbers >> scriptClickAt[0] >> scriptClickAt[1] >> a);
+                understood = static_cast<bool>(numbers >> scriptWheelAt[0] >> scriptWheelAt[1] >> scriptNotches);
                 scriptWheel = understood;
-                g_scrolled += a;
+                scriptWheelsUntil = numbers >> a ? frameStart + a : frameStart;
             } else if (verb == "drag" || verb == "dragball") {
                 if (verb == "drag") {
                     understood = static_cast<bool>(numbers >> a >> b >> c >> d);
@@ -1575,11 +1587,17 @@ int main(int argc, char** argv) {
             clicked = pretendHeld = onMenu(x, y);
             scriptClick = false;
         }
-        if (scriptWheel) x = scriptClickAt[0], y = scriptClickAt[1], scriptWheel = false;
+        if (scriptWheel) {
+            x = scriptWheelAt[0], y = scriptWheelAt[1];
+            onScroll(window, 0, scriptNotches);
+            if (frameStart >= scriptWheelsUntil) scriptWheel = false;
+        }
+        double wheel = std::exchange(g_scrolled, 0);  // what nobody has a use for in this frame is not kept for the next
 
         if (glide) {
             placeCamera(glide->at(frameStart - glideStartedAt));
-            if (frameStart - glideStartedAt >= CameraGlide::kSeconds || (g_scrolled != 0 && !onMenu(x, y))) glide.reset();
+            const bool scrolling = wheel != 0 && g_scrollBeganAt > glideStartedAt && !onMenu(x, y);
+            if (frameStart - glideStartedAt >= CameraGlide::kSeconds || scrolling) glide.reset();
         }
 
         const double viewPoints = viewAcross();
@@ -1635,8 +1653,9 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        // From when a picture is due nothing moves any more, or a traced one would never be finished.
-        const bool pictureDue = !options.screenshot.empty() && frameStart - started >= options.after;
+        // From when a picture is due nothing moves any more, or a traced one would never be finished. Never before the first few frames,
+        // so that it is of what arrives and not of the arm before anything did.
+        const bool pictureDue = !options.screenshot.empty() && frames >= 3 && frameStart - started >= options.after;
         if (!stillPicture && !pictureDue && receiver.drain(sample) > 0) {
             applySample(sample.values);
             drawnAge = unixNow() - sample.t;
@@ -1658,8 +1677,8 @@ int main(int argc, char** argv) {
                 const Vec3 ray = rayThrough(x, y, viewPoints, windowHeight);
                 const Vec3 held3d = ikTarget - ikGrabOffset;
                 ikTarget = scene.eye + ray * (dot(held3d - scene.eye, facing) / dot(ray, facing)) + ikGrabOffset;
-                ikTarget = ikTarget + facing * (g_scrolled * 0.01);
-                g_scrolled = 0;
+                ikTarget = ikTarget + facing * (wheel * 0.01);
+                wheel = 0;
                 ikTarget.z = std::max(ikTarget.z, floorAt(ikTarget.x, ikTarget.y) + 0.005);
                 ikMiss = solveIk(robot, goal, chain, tipLink, ikTarget, 20, depthOf);
                 double before[6];
@@ -1945,8 +1964,6 @@ int main(int argc, char** argv) {
                 }
             }
 
-            double wheel = g_scrolled;
-            g_scrolled = 0;
             static bool typedYet = false;
             if (!options.type.empty() && !typedYet && frameStart - started >= 1.0 + 1.5 * options.clicks.size()) {
                 typedYet = true;

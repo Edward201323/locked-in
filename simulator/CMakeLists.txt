@@ -51,6 +51,11 @@ set(SO101_STYLES
 set(STYLE_SOURCES)
 foreach(style IN LISTS SO101_STYLES)
   file(GLOB found CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/${style}/*.cpp")
+  if(NOT found)
+    # Most likely the build folder remembers the list from when there was such a style.
+    message(FATAL_ERROR "There is no graphics style called ${style} in src/styles. To build the ones there are:\n"
+      "  cmake -S \"${CMAKE_CURRENT_SOURCE_DIR}\" -B \"${CMAKE_BINARY_DIR}\" -USO101_STYLES")
+  endif()
   list(APPEND STYLE_SOURCES ${found})
 endforeach()
 
