@@ -11,67 +11,99 @@ namespace pathtracer {
 struct Box {
     float3 low = vec3(kFar), high = vec3(-kFar);
 
-    void add(float3 p) { low = simd::min(low, p), high = simd::max(high, p); }
-    void add(const Box& other) { low = simd::min(low, other.low), high = simd::max(high, other.high); }
+    void add(float3 p) {
+        low = simd::min(low, p);
+        high = simd::max(high, p);
+    }
+    void add(const Box& other) {
+        low = simd::min(low, other.low);
+        high = simd::max(high, other.high);
+    }
     float halfArea() const {
         const float3 size = simd::max(high - low, vec3(0));
         return size.x * size.y + size.y * size.z + size.z * size.x;
     }
 };
 
-// A bounding volume hierarchy: boxes in boxes, so that a ray looks only at the few things near its way.
-struct Tree {
+struct BoundingVolumeHierarchy {
     struct alignas(32) Node {
         float low[3];
-        uint32_t first;  // the first of its things in `order`, or the first of its two halves in `nodes`
+        uint32_t firstItemOrChild;
         float high[3];
-        uint32_t count;  // how many things; 0: it has two halves instead
+        uint32_t itemCount;
+
+        bool isLeaf() const { return itemCount > 0; }
     };
     std::vector<Node> nodes;
-    std::vector<uint32_t> order;  // the numbers of the things that were put in
+    std::vector<uint32_t> itemOrder;
 };
 
-// Splits where the surface area heuristic says that rays will have the least to do, looking at 16 places along each axis.
-Tree buildTree(const std::vector<Box>& things, uint32_t mostInLeaf);
+const int kMaxTreeDepth = 60;
 
-// Shows `look(first, count)` every run of `order` that the ray could hit nearer than `nearest`, the near ones first. `look`
-// makes `nearest` smaller when it finds something, and says true to end the search.
-template <class Look>
-inline bool walkTree(const Tree& tree, Ray ray, const float& nearest, Look look) {
-    if (tree.nodes.empty()) return false;
-    // A ray along a box's sides hardly moves towards the two it runs beside, but dividing by nothing would give no number.
-    float3 slope;
+BoundingVolumeHierarchy buildHierarchy(const std::vector<Box>& items, uint32_t maxItemsInLeaf);
+
+inline float3 safeInverse(float3 direction) {
+    const float kSmallestDivisor = 1e-18f;
+    float3 inverse;
     for (int axis = 0; axis < 3; ++axis) {
-        const float along = ray.direction[axis];
-        slope[axis] = 1.0f / (abs(along) > 1e-18f ? along : std::copysign(1e-18f, along));
+        const float along = direction[axis];
+        inverse[axis] = 1.0f / (abs(along) > kSmallestDivisor ? along : std::copysign(kSmallestDivisor, along));
     }
-    auto enters = [&](const Tree::Node& node) {
-        const float3 low{node.low[0], node.low[1], node.low[2]}, high{node.high[0], node.high[1], node.high[2]};
-        const float3 a = (low - ray.origin) * slope, b = (high - ray.origin) * slope;
-        const float3 in = simd_min(a, b), out = simd_max(a, b);
-        const float enter = simd_reduce_max(in), leave = simd_reduce_min(out);
-        // A little wider than exact, or rounding would lose rays that just touch a box.
-        return enter <= leave * 1.0000004f && leave >= 0 && enter < nearest ? enter : kFar;
+    return inverse;
+}
+
+inline float distanceToBox(const BoundingVolumeHierarchy::Node& node, float3 origin, float3 inverseDirection,
+                           float maxDistance) {
+    const float kRoundingSlack = 1.0000004f;
+    const float3 low{node.low[0], node.low[1], node.low[2]};
+    const float3 high{node.high[0], node.high[1], node.high[2]};
+    const float3 toLow = (low - origin) * inverseDirection;
+    const float3 toHigh = (high - origin) * inverseDirection;
+    const float enter = simd_reduce_max(simd_min(toLow, toHigh));
+    const float leave = simd_reduce_min(simd_max(toLow, toHigh));
+    return enter <= leave * kRoundingSlack && leave >= 0 && enter < maxDistance ? enter : kFar;
+}
+
+template <class VisitLeaf>
+inline bool visitLeavesNearestFirst(const BoundingVolumeHierarchy& tree, Ray ray, const float& maxDistance,
+                                    VisitLeaf visitLeafAndSayWhetherToStop) {
+    if (tree.nodes.empty()) return false;
+    const float3 inverseDirection = safeInverse(ray.direction);
+    const auto distanceTo = [&](uint32_t node) {
+        return distanceToBox(tree.nodes[node], ray.origin, inverseDirection, maxDistance);
     };
-    struct Waiting {
+    struct PendingNode {
         uint32_t node;
-        float enter;
-    } stack[64];
-    int depth = 0;
-    if (enters(tree.nodes[0]) < kFar) stack[depth++] = {0, -kFar};
-    while (depth) {
-        const Waiting here = stack[--depth];
-        if (here.enter >= nearest) continue;
-        const Tree::Node& node = tree.nodes[here.node];
-        if (node.count) {
-            if (look(node.first, node.count)) return true;
+        float distance;
+    };
+    PendingNode stack[kMaxTreeDepth + 4];
+    int pending = 0;
+    const auto push = [&](uint32_t node, float distance) {
+        if (distance >= kFar) return;
+        stack[pending] = {node, distance};
+        ++pending;
+    };
+    push(0, distanceTo(0));
+    while (pending > 0) {
+        --pending;
+        const PendingNode current = stack[pending];
+        if (current.distance >= maxDistance) continue;
+        const BoundingVolumeHierarchy::Node& node = tree.nodes[current.node];
+        if (node.isLeaf()) {
+            if (visitLeafAndSayWhetherToStop(node.firstItemOrChild, node.itemCount)) return true;
             continue;
         }
-        const float left = enters(tree.nodes[node.first]), right = enters(tree.nodes[node.first + 1]);
-        const bool leftFirst = left <= right;
-        const float nearer = leftFirst ? left : right, further = leftFirst ? right : left;
-        if (further < kFar) stack[depth++] = {node.first + (leftFirst ? 1 : 0), further};
-        if (nearer < kFar) stack[depth++] = {node.first + (leftFirst ? 0 : 1), nearer};
+        const uint32_t left = node.firstItemOrChild;
+        const uint32_t right = left + 1;
+        const float leftDistance = distanceTo(left);
+        const float rightDistance = distanceTo(right);
+        if (leftDistance <= rightDistance) {
+            push(right, rightDistance);
+            push(left, leftDistance);
+        } else {
+            push(left, leftDistance);
+            push(right, rightDistance);
+        }
     }
     return false;
 }

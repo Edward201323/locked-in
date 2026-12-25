@@ -854,7 +854,7 @@ inline bool wander(LOCAL const Tracer& tracer, SHARED const Placement& placement
     weight = vec3(1.0f);
     for (int turn = 0; turn < kMostTurns; ++turn) {
         const float far = -log(max(1.0f - next(random), 1e-12f)) * placement.look.step;
-        if (tracer.leaves(ray, far, thing, found)) return true;
+        if (tracer.nearestOnThing(ray, far, thing, found)) return true;
         weight *= placement.look.goesOn;
         u = nextPair(random);
         const float up = 1.0f - 2.0f * u.x, out = sqrt(max(1.0f - up * up, 0.0f));
@@ -862,9 +862,9 @@ inline bool wander(LOCAL const Tracer& tracer, SHARED const Placement& placement
         ray.direction = vec3(out * cos(2.0f * kPi * u.y), out * sin(2.0f * kPi * u.y), up);
     }
     Found behind;
-    const bool ahead = tracer.leaves(ray, kFar, thing, found);
+    const bool ahead = tracer.nearestOnThing(ray, kFar, thing, found);
     ray.direction = -ray.direction;
-    if (!tracer.leaves(ray, kFar, thing, behind) || !ahead) return false;
+    if (!tracer.nearestOnThing(ray, kFar, thing, behind) || !ahead) return false;
     // In steps, and a little beyond the surface, where the light would run out. 0.4: most lines run aslant, the way out is shorter.
     const float a = found.away / placement.look.step + 0.71f, b = behind.away / placement.look.step + 0.71f;
     const float3 lost = max(vec3(1.0f) - placement.look.goesOn, vec3(1e-6f));
@@ -964,7 +964,7 @@ inline Path setOut(Ray ray, Random random) {
 //
 // Tracer has   bool nearest(Ray, LOCAL Found&, SHARED const Placement* LOCAL&) const
 //              bool blocked(Ray, float distance) const
-// and          bool leaves(Ray, float distance, int thing, LOCAL Found&) const, which is nearest() for the triangles of that one thing,
+// and          bool nearestOnThing(Ray, float distance, int thing, LOCAL Found&) const, which is nearest() for the triangles of that one thing,
 //                                                          with a ray in the thing's own frame.
 // This is all it needs to know about triangles.
 template <class Tracer>

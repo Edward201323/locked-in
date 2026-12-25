@@ -48,7 +48,7 @@ struct Tracer {
         return true;
     }
 
-    bool leaves(Ray ray, float distance, int thing, thread Found& found) const {
+    bool nearestOnThing(Ray ray, float distance, int thing, thread Found& found) const {
         raytracing::intersector<raytracing::triangle_data> search;
         search.assume_geometry_type(raytracing::geometry_type::triangle);
         search.force_opacity(raytracing::forced_opacity::opaque);
