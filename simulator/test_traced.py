@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Try to break the traced view, the style the simulator starts in. Needs no arm; about two and a half minutes.
+"""Try to break the traced view, the style the simulator starts in. Needs no arm; about three minutes.
 
     python simulator/test_traced.py            # everything
     python simulator/test_traced.py close      # only the scenarios whose name contains "close"
@@ -503,6 +503,20 @@ def without_the_chip(c, root, port):
     frames = [row[2] for row in Frames(folder / "frames.csv").rows]
     first = next((n for n, picture in enumerate(frames) if picture), len(frames))
     c("... the traced preview stays on screen, and Studio is never seen again", len(frames) - first > 100 and all(frames[first:]), f"{frames[first:].count(0)} of {len(frames) - first} frames without it")
+    # With --screenshot nobody is there who could see the preview and quit. After a second try the best there is has to do.
+    began = time.time()
+    try:
+        with environment(SO101_FAIL_METAL="r1+"):
+            best = M.simulate(folder, port, [], [*size, "--screenshot", folder / "best.png"], timeout=20)
+        code, said = best.code, best.err
+    except subprocess.TimeoutExpired:
+        code, said = "none, it had to be stopped", ""
+    took = time.time() - began
+    c("... --screenshot ends all the same within a few seconds, with a picture", code == 0 and took < 10 and (folder / "best.png").exists(), f"exit {code} after {took:.1f} s")
+    c("... and says that it is not the finished one", "gave up on the finished picture" in said, said[-200:])
+    if (folder / "best.png").exists():
+        from_studio = differ(Look(folder / "best.png", failed), Look(root / "without" / "still.png", failed))
+        c("... it is a traced one, not Studio's", from_studio > 3, f"{from_studio:.1f} levels from Studio's on average")
 
 
 def odd_starts(c, root, port):
