@@ -196,9 +196,14 @@ kernel void judge(uint2 inTile [[thread_position_in_threadgroup]], uint2 group [
 // matte ground is taken without the ground's colour, so that specks and lines in that colour never meet the filter, and the
 // rest, which is mostly reflections, goes separately. A neighbour counts less the more its normal, its place and its
 // brightness differ, and the brightness is measured against the noise both have: with more samples the noise goes down, ever
-// smaller differences are taken for real, and in the end every pixel stands for itself alone. So the picture still
-// converges to the true one (Dammertz et al., "Edge-Avoiding A-Trous Wavelet Transform"; Schied et al., "Spatiotemporal
+// smaller differences are taken for real, and in the end only those pixels share that are the same to the eye. So the picture still
+// comes to within a step of 255 of the true one (Dammertz et al., "Edge-Avoiding A-Trous Wavelet Transform"; Schied et al., "Spatiotemporal
 // Variance-Guided Filtering").
+
+// Two pixels that differ by less than this part of their brightness may always share, whatever their noise. A step of the finished picture's
+// 255 is about as much. The noise is reckoned as if neighbours had nothing to do with each other, but after a round or two they have been
+// averaged with the same others; it comes out too low, and patches of noise would be kept as if they were clouds in the plastic.
+FIXED float kAlike = 0.01f;
 
 inline float2 square(float2 v) { return v * v; }
 
@@ -253,7 +258,7 @@ kernel void smooth(uint2 at [[thread_position_in_grid]], constant Filter& filter
         }
     }
     const float2 bright = float2(luminance(matteGuide.read(at).xyz), luminance(restGuide.read(at).xyz));
-    const float2 allowed = 1.0f / (filter.strictness * sqrt(noise) + 1e-6f);
+    const float2 allowed = 1.0f / (filter.strictness * sqrt(noise) + kAlike * bright + 1e-6f);
     const auto along = [&](int2 p) {
         return view.forward + view.right * ((float(p.x) + 0.5f) / float(filter.width) * 2.0f - 1.0f) + view.up * (1.0f - (float(p.y) + 0.5f) / float(filter.height) * 2.0f);
     };
@@ -308,6 +313,7 @@ kernel void joinLight(uint2 at [[thread_position_in_grid]], constant Shot& shot 
 // in blocks of a few each, so that the chip's threads all have about the same to do.
 FIXED uint kArea = 32, kPart = 8;
 FIXED float kUnknown = 1e9f;
+FIXED float kUnseen = 2.0f;  // the true square of the error over the seen one: what the filter gets wrong in both pictures alike does not show in their difference
 FIXED float kLone = 6.0f;  // so many times more noise than allowed between areas may be left in one pixel
 
 struct Asking {
@@ -350,7 +356,7 @@ kernel void measureError(uint2 at [[thread_position_in_grid]], constant Asking& 
     } else {
         const float expected = area.error * old / samples;
         if (fresh > 0.2f * old) {
-            const float seen = max(fine / 4.0f, coarse) / square(asking.allowed) * old / fresh;
+            const float seen = kUnseen * max(fine / 4.0f, coarse) / square(asking.allowed) * old / fresh;
             // One look at an area is itself a rough guess, and where it happened to come out high there were more samples than needed.
             area.error = area.error < kUnknown ? 0.5f * (seen + expected) : seen;
         } else {
