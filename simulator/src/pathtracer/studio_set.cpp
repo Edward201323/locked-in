@@ -95,9 +95,10 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
             if (mesh.shape && mesh.shape->closed()) look.step = kStepInPlastic, look.goesOn = goesOnFor(look.color);
         }
         if (item.role == Role::Servo) {
-            // Lighter than Studio's black, which comes out near 20 of 255 here on the side away from the lamps, like cut-out paper, where a
-            // photograph of the arm has 44. And duller: the smoother the case, the more it looks like a grey plate where it mirrors a lamp.
-            look.kind = kServo, look.color = vec3(0.052f, 0.055f, 0.061f), look.roughness = 0.80f;
+            // Not Studio's black, which looks like cut-out paper here on the side away from the lamps. The base is the same on every face; it is the
+            // broad, weak sheen that differs from one to the next and gives the case its shape. With more of it, a face that mirrors a lamp
+            // looks like a grey plate, and with a lighter base instead all faces look painted grey.
+            look.kind = kServo, look.color = vec3(0.031f, 0.033f, 0.0365f), look.roughness = 0.50f;
         }
         if (mesh.shape) place(mesh.shape, item.model, look);
         if (item.role == Role::Printed && mesh.screws) {
