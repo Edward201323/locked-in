@@ -30,7 +30,7 @@ uniform bool uGrid;
 out vec4 fragColor;
 
 const float kRoughness = 0.27;
-const float kLinoleumThickness = 0.0021;
+const float kLinoleumThicknessMetres = 0.0021;
 
 float hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -38,8 +38,8 @@ float hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
-float blots(vec2 at, float size) {
-    vec2 p = at / size;
+float blots(vec2 at, float sizeMetres) {
+    vec2 p = at / sizeMetres;
     vec2 whole = floor(p);
     vec2 blend = p - whole;
     blend *= blend * (3.0 - 2.0 * blend);
@@ -50,20 +50,21 @@ float blots(vec2 at, float size) {
 }
 
 vec3 linoleumColor(vec2 at) {
-    const float kSpeckCell = 0.012;
+    const float kSpeckCellMetres = 0.012;
     float mottled = 0.045 * blots(at, 0.0009) + 0.035 * blots(at + 0.3, 0.0027) + 0.02 * blots(at + 0.7, 0.06);
     vec3 color = kTableColor * (1.0 + mottled);
-    vec2 cell = floor(at / kSpeckCell);
-    vec2 inCell = at / kSpeckCell - cell;
+    vec2 cell = floor(at / kSpeckCellMetres);
+    vec2 inCell = at / kSpeckCellMetres - cell;
     float chance = hash(cell);
     float pixel = fwidth(at.x) + fwidth(at.y);
     bool cellHasSpeck = chance > 0.62;
     if (cellHasSpeck) {
         vec2 speck = 0.15 + 0.7 * vec2(hash(cell + 17.0), hash(cell + 31.0));
-        float size = mix(0.00012, 0.00030, fract(chance * 37.0));
-        float shownSize = max(size, 0.9 * pixel);
-        float away = length(inCell - speck) * kSpeckCell;
-        color += 0.30 * square(size / shownSize) * (1.0 - smoothstep(0.6 * shownSize, 1.2 * shownSize, away));
+        float sizeMetres = mix(0.00012, 0.00030, fract(chance * 37.0));
+        float shownSizeMetres = max(sizeMetres, 0.9 * pixel);
+        float away = length(inCell - speck) * kSpeckCellMetres;
+        color += 0.30 * square(sizeMetres / shownSizeMetres) *
+                 (1.0 - smoothstep(0.6 * shownSizeMetres, 1.2 * shownSizeMetres, away));
     }
     return color;
 }
@@ -80,13 +81,13 @@ vec2 coveredByLine(vec2 toLine, float halfLine, vec2 pixel) {
 }
 
 float printedGrid(vec2 at) {
-    const float kCell = 0.1;
-    const float kLine = 0.0007;
-    const float kMargin = 0.012;
+    const float kCellMetres = 0.1;
+    const float kLineMetres = 0.0007;
+    const float kMarginMetres = 0.012;
     vec2 pixel = 1.3 * vec2(length(vec2(dFdx(at.x), dFdy(at.x))), length(vec2(dFdx(at.y), dFdy(at.y)))) + 1e-7;
-    vec2 toLine = abs(fract(at / kCell - 0.5) - 0.5) * kCell;
-    vec2 covered = coveredByLine(toLine, 0.5 * kLine, pixel);
-    float inside = smoothstep(0.0, max(pixel.x, pixel.y), -distanceOutsideTable(at - uTableCentre) - kMargin);
+    vec2 toLine = abs(fract(at / kCellMetres - 0.5) - 0.5) * kCellMetres;
+    vec2 covered = coveredByLine(toLine, 0.5 * kLineMetres, pixel);
+    float inside = smoothstep(0.0, max(pixel.x, pixel.y), -distanceOutsideTable(at - uTableCentre) - kMarginMetres);
     return max(covered.x, covered.y) * inside * (0.9 + 0.1 * blots(at + 2.3, 0.004));
 }
 
@@ -104,10 +105,10 @@ vec3 plywoodLayer(float index, float edgeRunsAlongX, float alongEdge) {
 }
 
 vec3 plywoodColor(vec3 normal) {
-    const float kLayer = 0.00139;
+    const float kLayerMetres = 0.00139;
     float alongEdge = vPosition.x + vPosition.y;
     float height = vPosition.z - uPaperHeight + 0.00012 * blots(vec2(alongEdge, vPosition.z * 0.5), 0.02);
-    float layer = height / kLayer;
+    float layer = height / kLayerMetres;
     float pixel = fwidth(layer) + 1e-4;
     float joint = round(layer);
     float fromJoint = layer - joint;
@@ -136,34 +137,42 @@ vec3 lightOnTop() {
 }
 
 vec2 offsetOnScreen(int i, float radius) {
+    const float kVerticalStretchOfReflection = 1.6;
     float angle = float(i) * kGoldenAngle;
-    return vec2(cos(angle) * uPictureSize.y / uPictureSize.x, sin(angle) * 1.6) * radius;
+    return vec2(cos(angle) * uPictureSize.y / uPictureSize.x, sin(angle) * kVerticalStretchOfReflection) * radius;
 }
 
-float meanReflectedHeight(vec2 screen, float screenHeightPerMetre) {
+float meanReflectedHeight(vec2 screen, float screenHeightsPerMetreOfBlur) {
     const int kTaps = 6;
-    const float kSearchRadius = 0.05;
+    const float kSearchRadiusMetres = 0.05;
     float sum = 0.0;
     float hits = 0.0;
     for (int i = 0; i < kTaps; ++i) {
-        float radius = sqrt((float(i) + 0.5) / float(kTaps)) * kSearchRadius * screenHeightPerMetre;
+        float radius = sqrt((float(i) + 0.5) / float(kTaps)) * kSearchRadiusMetres * screenHeightsPerMetreOfBlur;
         vec2 tap = screen + offsetOnScreen(i, radius);
         float height = textureLod(uReflectionAndHeight, tap, 0.0).a;
-        if (height > 0.0) {
+        if (height > kNoArmHeight) {
             sum += height;
             hits += 1.0;
         }
     }
-    return hits > 0.0 ? sum / hits : 0.0;
+    return hits > 0.0 ? sum / hits : kNoArmHeight;
 }
 
 vec3 withArmReflection(vec3 reflected) {
     const int kTaps = 10;
+    const float kScreenHeightsPerMetreOfBlurAtOneMetre = 0.55;
+    const float kNearestMetres = 0.05;
+    const float kBlurRadiusPerHeight = 0.20;
+    const float kLeastBlurRadiusMetres = 0.0015;
+    const float kMostBlurRadiusMetres = 0.05;
     vec2 screen = gl_FragCoord.xy / uPictureSize;
-    float screenHeightPerMetre = 0.55 / max(dot(vPosition - uEye, uForward), 0.05);
-    float height = meanReflectedHeight(screen, screenHeightPerMetre);
-    if (height == 0.0) return reflected;
-    float blurRadius = clamp(height * 0.20, 0.0015, 0.05) * screenHeightPerMetre;
+    float distanceAhead = max(dot(vPosition - uEye, uForward), kNearestMetres);
+    float screenHeightsPerMetreOfBlur = kScreenHeightsPerMetreOfBlurAtOneMetre / distanceAhead;
+    float height = meanReflectedHeight(screen, screenHeightsPerMetreOfBlur);
+    if (height == kNoArmHeight) return reflected;
+    float blurRadiusMetres = clamp(height * kBlurRadiusPerHeight, kLeastBlurRadiusMetres, kMostBlurRadiusMetres);
+    float blurRadius = blurRadiusMetres * screenHeightsPerMetreOfBlur;
     vec2 size = vec2(textureSize(uReflectionAndHeight, 0));
     vec4 colorAndCover = vec4(0.0);
     for (int i = 0; i < kTaps; ++i) {
@@ -171,7 +180,7 @@ vec3 withArmReflection(vec3 reflected) {
         vec2 tap = screen + offsetOnScreen(i, radius);
         vec2 betweenFourPixels = round(tap * size) / size;
         vec4 heights = textureGather(uReflectionAndHeight, betweenFourPixels, 3);
-        float cover = dot(vec4(greaterThan(heights, vec4(0.0))), vec4(0.25));
+        float cover = dot(vec4(greaterThan(heights, vec4(kNoArmHeight))), vec4(0.25));
         colorAndCover += vec4(textureLod(uReflectionAndHeight, betweenFourPixels, 0.0).rgb, cover);
     }
     colorAndCover /= float(kTaps);
@@ -189,7 +198,7 @@ void main() {
     if (isTop) reflected = withArmReflection(reflected);
     vec3 matte;
     float shiny;
-    if (uTableTop - vPosition.z < kLinoleumThickness) {
+    if (uTableTop - vPosition.z < kLinoleumThicknessMetres) {
         matte = linoleumColor(vPosition.xy);
         shiny = linoleumShine(vPosition.xy);
         if (uGrid && isTop) matte = mix(matte, kInkColor, kInkOpacity * printedGrid(vPosition.xy));

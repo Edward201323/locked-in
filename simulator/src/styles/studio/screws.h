@@ -4,8 +4,6 @@
 
 namespace studio {
 
-const int kFloatsPerScrewVertex = 9;
-
 MeshData makeScrews(const Mesh& part);
 
 }
