@@ -79,15 +79,6 @@ bool isIntact(const PartEntry& part, const char* data, size_t size) {
     return fingerprint(data + part.dataOffset, part.dataBytes) == part.dataFingerprint;
 }
 
-template <typename Index>
-void copyNormals(const char* normals, const char* indexData, std::vector<float>& vertices) {
-    const Index* indices = reinterpret_cast<const Index*>(indexData);
-    const size_t cornerCount = vertices.size() / 6;
-    for (size_t corner = 0; corner < cornerCount; ++corner) {
-        std::memcpy(&vertices[corner * 6 + 3], normals + indices[corner] * kNormalBytes, kNormalBytes);
-    }
-}
-
 std::string packNormals(const Mesh& mesh, PartEntry& part) {
     std::unordered_map<NormalBits, uint32_t, NormalBitsHash> indexOf;
     std::vector<uint32_t> cornerIndices;
@@ -143,22 +134,24 @@ NormalStore::~NormalStore() {
     if (data_) munmap(const_cast<char*>(data_), size_);
 }
 
-bool NormalStore::applyTo(Mesh& mesh) const {
+StoredNormals NormalStore::find(uint64_t stlFingerprint, size_t triangleCount) const {
     for (size_t i = 0; i < partCount_; ++i) {
         PartEntry part;
         std::memcpy(&part, data_ + sizeof(FileHeader) + i * sizeof part, sizeof part);
-        if (part.stlFingerprint != mesh.fingerprint || part.cornerCount != mesh.vertices.size() / 6) continue;
-        if (!isIntact(part, data_, size_)) return false;
-        const char* normals = data_ + part.dataOffset;
-        const char* indices = normals + part.normalCount * kNormalBytes;
+        if (part.stlFingerprint != stlFingerprint || part.cornerCount != triangleCount * 3) continue;
+        if (!isIntact(part, data_, size_)) return {};
+        const char* const normals = data_ + part.dataOffset;
+        const char* const indices = normals + part.normalCount * kNormalBytes;
+        StoredNormals found;
+        found.normals = reinterpret_cast<const float*>(normals);
         if (bytesPerIndex(part.normalCount) == sizeof(uint16_t)) {
-            copyNormals<uint16_t>(normals, indices, mesh.vertices);
+            found.shortIndices = reinterpret_cast<const uint16_t*>(indices);
         } else {
-            copyNormals<uint32_t>(normals, indices, mesh.vertices);
+            found.longIndices = reinterpret_cast<const uint32_t*>(indices);
         }
-        return true;
+        return found;
     }
-    return false;
+    return {};
 }
 
 bool NormalStore::write(const std::string& path, const std::map<std::string, Mesh>& meshes, std::string& error) {
@@ -215,7 +208,8 @@ bool loadParts(std::map<std::string, Mesh>& meshes, const NormalStore& store, in
             const size_t i = nextJob++;
             if (i >= largestFirst.size()) return;
             Job& job = *largestFirst[i];
-            if (!loadStl(*job.path, *job.mesh, job.error) || store.applyTo(*job.mesh)) continue;
+            bool usedStore = false;
+            if (!loadStl(*job.path, *job.mesh, store, usedStore, job.error) || usedStore) continue;
             smoothNormals(*job.mesh, kCreaseDegrees);
             ++smoothedHere;
         }

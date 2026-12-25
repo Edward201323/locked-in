@@ -1,12 +1,30 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <map>
 #include <string>
 
 #include "stl.h"
 
 const double kCreaseDegrees = 35;
+
+struct StoredNormals {
+    const float* normals = nullptr;
+    const uint16_t* shortIndices = nullptr;
+    const uint32_t* longIndices = nullptr;
+
+    bool wereFound() const { return normals != nullptr; }
+
+    void copyToTriangle(size_t triangle, float* triangleVertices) const {
+        for (size_t i = 0; i < 3; ++i) {
+            const size_t corner = triangle * 3 + i;
+            const size_t index = shortIndices ? shortIndices[corner] : longIndices[corner];
+            std::memcpy(triangleVertices + i * kFloatsPerVertex + 3, normals + index * 3, 3 * sizeof(float));
+        }
+    }
+};
 
 class NormalStore {
 public:
@@ -15,7 +33,7 @@ public:
     NormalStore(const NormalStore&) = delete;
     NormalStore& operator=(const NormalStore&) = delete;
 
-    bool applyTo(Mesh& mesh) const;
+    StoredNormals find(uint64_t stlFingerprint, size_t triangleCount) const;
 
     static bool write(const std::string& path, const std::map<std::string, Mesh>& meshes, std::string& error);
 

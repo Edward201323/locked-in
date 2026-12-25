@@ -38,15 +38,13 @@ Vec3 solveByCramersRule(const double a[3][3], Vec3 b) {
     return {x / det, y / det, z / det};
 }
 
-std::vector<Vec3> tipVelocityPerJoint(const Robot& robot, const std::vector<Mat4>& world,
-                                      const std::vector<IkJoint>& chain, Vec3 tip) {
-    std::vector<Vec3> jacobian(chain.size());
+void findTipVelocityPerJoint(const Robot& robot, const std::vector<Mat4>& world, const std::vector<IkJoint>& chain,
+                             Vec3 tip, std::vector<Vec3>& jacobian) {
     for (size_t c = 0; c < chain.size(); ++c) {
         const Joint& joint = robot.joints[chain[c].joint];
         const Mat4& frame = world[joint.child];
         jacobian[c] = cross(rotate(frame, normalize(joint.axis)), tip - positionOf(frame));
     }
-    return jacobian;
 }
 
 double turnTowardMiddle(const IkJoint& joint, const std::vector<double>& jointValues) {
@@ -62,10 +60,10 @@ struct IkStep {
     std::vector<bool> heldAtLimit;
 };
 
-IkStep dampedLeastSquaresStep(const std::vector<IkJoint>& chain, const std::vector<double>& jointValues,
-                              const std::vector<Vec3>& jacobian, Vec3 pull) {
+void findDampedLeastSquaresStep(const std::vector<IkJoint>& chain, const std::vector<double>& jointValues,
+                                const std::vector<Vec3>& jacobian, Vec3 pull, IkStep& step) {
     const size_t n = chain.size();
-    IkStep step{std::vector<double>(n), std::vector<bool>(n)};
+    std::fill(step.heldAtLimit.begin(), step.heldAtLimit.end(), false);
     for (int pass = 0; pass < 2; ++pass) {
         double normalMatrix[3][3] = {
             {kDamping * kDamping, 0, 0},
@@ -99,7 +97,6 @@ IkStep dampedLeastSquaresStep(const std::vector<IkJoint>& chain, const std::vect
         }
         if (!newlyHeld) break;
     }
-    return step;
 }
 
 double largestTurn(const std::vector<double>& turns) {
@@ -119,20 +116,20 @@ std::vector<double> valuesAfter(const IkStep& step, double fraction, const std::
     return next;
 }
 
-std::vector<double> withoutGoingDeeper(const std::vector<double>& next, const std::vector<double>& jointValues,
-                                       double depthNow, const std::vector<IkJoint>& chain, const IkDepth& depth) {
-    auto isAllowed = [&](const std::vector<double>& values) {
-        const double newDepth = depth(values);
-        return newDepth <= 0 || newDepth <= depthNow;
-    };
-    if (isAllowed(next)) return next;
-    std::vector<double> kept = jointValues;
+bool isAllowed(const std::vector<double>& jointValues, double depthNow, const IkDepth& depth) {
+    const double newDepth = depth(jointValues);
+    return newDepth <= 0 || newDepth <= depthNow;
+}
+
+std::vector<double> movedJointByJoint(const std::vector<double>& jointValues, const std::vector<double>& next,
+                                      double depthNow, const std::vector<IkJoint>& chain, const IkDepth& depth) {
+    std::vector<double> moved = jointValues;
     for (const IkJoint& chainJoint : chain) {
         const int joint = chainJoint.joint;
-        kept[joint] = next[joint];
-        if (!isAllowed(kept)) kept[joint] = jointValues[joint];
+        moved[joint] = next[joint];
+        if (!isAllowed(moved, depthNow, depth)) moved[joint] = jointValues[joint];
     }
-    return kept;
+    return moved;
 }
 
 }
@@ -142,6 +139,8 @@ double solveIk(const Robot& robot, std::vector<double>& jointValues, const std::
     auto missOf = [&](const std::vector<double>& values) {
         return length(target - positionOf(forwardKinematics(robot, values)[tipLink]));
     };
+    std::vector<Vec3> jacobian(chain.size());
+    IkStep step{std::vector<double>(chain.size()), std::vector<bool>(chain.size())};
     for (int iteration = 0; iteration < iterations; ++iteration) {
         const std::vector<Mat4> world = forwardKinematics(robot, jointValues);
         const Vec3 tip = positionOf(world[tipLink]);
@@ -150,8 +149,8 @@ double solveIk(const Robot& robot, std::vector<double>& jointValues, const std::
         if (miss < kCloseEnoughMetres) return miss;
         if (miss > kLongestPullMetres) pull = pull * (kLongestPullMetres / miss);
 
-        const std::vector<Vec3> jacobian = tipVelocityPerJoint(robot, world, chain, tip);
-        const IkStep step = dampedLeastSquaresStep(chain, jointValues, jacobian, pull);
+        findTipVelocityPerJoint(robot, world, chain, tip, jacobian);
+        findDampedLeastSquaresStep(chain, jointValues, jacobian, pull, step);
         const double largest = largestTurn(step.turns);
         const double wholeStep = largest > kBiggestTurnRadians ? kBiggestTurnRadians / largest : 1;
         const double depthNow = depth ? depth(jointValues) : 0;
@@ -159,7 +158,9 @@ double solveIk(const Robot& robot, std::vector<double>& jointValues, const std::
         bool stepped = false;
         for (double fraction = wholeStep; fraction > wholeStep / 10 && !stepped; fraction /= 2) {
             std::vector<double> next = valuesAfter(step, fraction, chain, jointValues);
-            if (depth) next = withoutGoingDeeper(next, jointValues, depthNow, chain, depth);
+            if (depth && !isAllowed(next, depthNow, depth)) {
+                next = movedJointByJoint(jointValues, next, depthNow, chain, depth);
+            }
             if (missOf(next) <= miss) {
                 jointValues = next;
                 stepped = true;

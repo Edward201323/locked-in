@@ -204,7 +204,8 @@ void limitSmoothMeetings(Surfaces& surfaces) {
         bool hasSteps = false;
         surfaces.forEachBorderEdge(f, [&](uint32_t, uint32_t other) {
             const float turn = surfaces.turnBetween(f, other);
-            if (surfaces.hasExactNormals(other) || turn > surfaces.creaseTurn) return;
+            const bool meetsSmoothly = !surfaces.hasExactNormals(other) && turn <= surfaces.creaseTurn;
+            if (!meetsSmoothly) return;
             largestStep = std::max(largestStep, turn);
             hasSteps = true;
         });
