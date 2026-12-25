@@ -320,14 +320,14 @@ void testTrouble() {
         until(asked + 2.5, moment);
         CHECK_MSG(best.forScreen == sharp, "what was on screen has changed");
         comesBack(asked, 2.6, moment, 5.5, 7.5, "after two failures in a row");
-        // What was asked for anew is not kept waiting, nor does what came before make its own first wait longer.
+        // For something else that is asked for the chip is left alone just as long, but not longer because it had failed twice.
         setenv("SO101_FAIL_METAL", "r1+", 1);
         asked = seconds(), best = {};
         moment = job.ask([&] { return world; }, onTheWay(0.3));
         until(asked + 2.6, moment);
         asked = seconds(), best = {};
         moment = job.ask([&] { return world; }, onTheWay(0.6));
-        comesBack(asked, 0.5, moment, 1.8, 3.5, "after one failure");
+        comesBack(asked, 0, moment, 1.4, 2.6, "asked for half a second after a failure");
         // Half way it is begun again from nothing, and nobody is to see that.
         double samples = print.samples;
         for (const double end = seconds() + 0.5; seconds() < end; pause(0.001)) if (job.take(print)) samples = print.samples;

@@ -216,7 +216,8 @@ Job::Clock::time_point Job::nextTry() const {
 
 void Job::giveUp(const Wish& wish, const std::string& why) {
     const std::lock_guard<std::mutex> lock(mutex_);
-    gaveUpAt_ = Clock::now(), ++failures_;
+    gaveUpAt_ = Clock::now();
+    if (!moved_) ++failures_;  // else it says nothing about what is wanted now
     if (shown_ == wish.moment) return;  // there is a picture of it, and finish() sees to a better one
     trouble_ = why;
     fresh_ = false;
@@ -273,11 +274,13 @@ void Job::finish(const Wish& wish, const std::shared_ptr<const World>& world) {
     double samples = 0;
     while (true) {
         if (!sharp) sharp = takePreview(wish, world, false);
-        if (sharp && (moved_ || refine(wish, world, samples))) return;
-        // Stopped, or the chip gave up on it. Then what is on screen stays there until this has come further.
-        std::unique_lock<std::mutex> lock(mutex_);
-        while (!moved_ && !wish_ && Clock::now() < nextTry()) news_.wait_until(lock, nextTry());
-        if (moved_ || wish_) return;
+        {
+            // Stopped, or the chip gave up a moment ago, on this or on what was wanted before. Then it is left alone, and what is on screen stays.
+            std::unique_lock<std::mutex> lock(mutex_);
+            while (!moved_ && !wish_ && Clock::now() < nextTry()) news_.wait_until(lock, nextTry());
+            if (moved_ || wish_) return;
+        }
+        if (sharp && refine(wish, world, samples)) return;
     }
 }
 
@@ -302,7 +305,7 @@ bool Job::refine(const Wish& wish, const std::shared_ptr<const World>& world, do
     Clock::time_point shownAt = began;
     while (!moved_) {
         const bool more = engine.expose(16, &moved_);
-        if (moved_) return true;
+        if (moved_ && engine.failure().empty()) return true;
         // Developing takes time as well, so prints come ever less often. One that was begun afresh first has to be as far as it was.
         const Clock::time_point now = Clock::now();
         if (more && (engine.samplesPerPixel() <= shown || now - shownAt < std::chrono::milliseconds(120) + 0.05 * (now - began))) continue;
