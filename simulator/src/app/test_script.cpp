@@ -37,16 +37,22 @@ std::vector<double> numbersIn(const std::string& text) {
     return numbers;
 }
 
-std::optional<double> firstNumberIn(const std::string& text) {
-    const std::vector<double> numbers = numbersIn(text);
-    if (numbers.empty()) return std::nullopt;
-    return numbers[0];
+struct ParsedNumber {
+    double value = 0;
+    bool isValid = false;
+};
+
+ParsedNumber firstNumberIn(const std::string& text) {
+    std::istringstream in(text);
+    ParsedNumber number;
+    number.isValid = static_cast<bool>(in >> number.value);
+    return number;
 }
 
 bool waitSeconds(StepRun& run, const std::string& arguments) {
-    const std::optional<double> seconds = firstNumberIn(arguments);
-    run.scripted.nextStepAtSinceStart = run.sinceStart + seconds.value_or(0);
-    return seconds.has_value();
+    const ParsedNumber seconds = firstNumberIn(arguments);
+    run.scripted.nextStepAtSinceStart = run.sinceStart + seconds.value;
+    return seconds.isValid;
 }
 
 bool waitFor(StepRun& run, const std::string& arguments) {
@@ -102,9 +108,9 @@ bool slide(StepRun& run, const std::string& arguments) {
 }
 
 bool seek(StepRun& run, const std::string& arguments) {
-    const std::optional<double> fraction = firstNumberIn(arguments);
-    run.handles.ui.scriptedSeek(fraction.value_or(0));
-    return fraction.has_value();
+    const ParsedNumber fraction = firstNumberIn(arguments);
+    run.handles.ui.scriptedSeek(fraction.value);
+    return fraction.isValid;
 }
 
 bool pressKey(StepRun& run, const std::string& name) {
@@ -133,9 +139,9 @@ bool holdKey(StepRun& run, const std::string& arguments) {
 }
 
 bool focusField(StepRun& run, const std::string& arguments) {
-    const std::optional<double> field = firstNumberIn(arguments);
-    run.handles.ui.focus(static_cast<int>(field.value_or(0)));
-    return field.has_value();
+    const ParsedNumber field = firstNumberIn(arguments);
+    run.handles.ui.focus(static_cast<int>(field.value));
+    return field.isValid;
 }
 
 bool typeText(StepRun& run, const std::string& text) {
@@ -180,9 +186,9 @@ bool dragGripperTarget(StepRun& run, const std::string& arguments) {
 }
 
 bool scrollList(StepRun& run, const std::string& arguments) {
-    const std::optional<double> notches = firstNumberIn(arguments);
-    run.handles.listScrollNotches += notches.value_or(0);
-    return notches.has_value();
+    const ParsedNumber notches = firstNumberIn(arguments);
+    run.handles.listScrollNotches += notches.value;
+    return notches.isValid;
 }
 
 bool saveState(StepRun& run, const std::string& path) {

@@ -125,7 +125,7 @@ bool ViewCamera::gliding() const {
 void ViewCamera::turn(double pointsRight, double pointsDown) {
     pose.headingRadians -= pointsRight * kTurnPerPoint;
     pose.pitchRadians -= pointsDown * kTurnPerPoint;
-    pose.pitchRadians = std::clamp(pose.pitchRadians, -kSteepestPitch, kSteepestPitch);
+    pose.pitchRadians = std::max(-kSteepestPitch, std::min(kSteepestPitch, pose.pitchRadians));
 }
 
 void ViewCamera::moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart) {
