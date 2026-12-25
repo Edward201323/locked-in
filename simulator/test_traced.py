@@ -214,8 +214,10 @@ def while_the_view_moves(c, root, port):
               f"turned by {turned(name):.1f} degrees, the picture is of {turned(name, 'traced_heading_deg'):.1f}")
     pictures = [turned(f"drag{n}", "traced_heading_deg") for n in range(4) if run[f"drag{n}"]["traced_heading_deg"]]
     c("... each time of another", len(pictures) == 4 and all(b > a + 1 for a, b in zip(pictures, pictures[1:])), pictures)
-    for name, began, lasted in (("dragged", float(run["drag0"]["time"]) - 0.25, 1.2), ("walked", float(run["walking"]["time"]) - 0.25, 0.6), ("gliding to Top", float(run["gliding"]["time"]) - 0.25, 0.5)):
-        many = frames.changes(began, began + lasted)
+    # Each began a quarter of a second or more after the look before it and before the look after it. In the time from the latest it can have begun
+    # to the soonest it can have ended it was under way for certain.
+    for name, before, after, lasted in (("dragged", "before", "drag0", 1.2), ("walked", "dragged", "walking", 0.6), ("gliding to Top", "walked", "gliding", 0.5)):
+        many = frames.changes(float(run[after]["time"]) - 0.25, float(run[before]["time"]) + 0.25 + lasted)
         c(f"while the view is {name}, the traced picture keeps changing", many >= FEWEST, f"{many:.0f} pictures a second")
     for name in ("dragged", "walked", "top", "taken_done"): finished(c, run[name], name)
     c("walking takes the camera along", apart({"a": run["walked"]["traced_eye"], "b": run["dragged"]["traced_eye"]}, "a", "b") > 0.1, run["walked"]["traced_eye"])
