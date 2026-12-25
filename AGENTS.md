@@ -71,7 +71,7 @@ No arm:
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
-| `streamer/test_*.py` | the script each is named after, on pretend servos |
+| `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 
 ## Too big to read whole: search in them
 `simulator/src/main.cpp`, `simulator/tests/unit_tests.cpp`, `simulator/test_menu.py`, `simulator/src/styles/studio/shaders.h`,
