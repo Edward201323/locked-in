@@ -38,20 +38,29 @@ private:
         Scene scene;
         int width, height;
     };
-    enum class Shown { Nothing, Preview, Unfinished, Clean };
+    struct ShownPicture {
+        enum class Quality { None, Preview, Unfinished, Clean };
+        Quality quality = Quality::None;
+        Moment moment{};
+        double samplesPerPixel = 0;
+        double millisecondsUntilShown = 0;
+    };
 
     pathtracer::Job& job(const Frame& frame);
     pathtracer::Job::Setup setupOf(const Frame& frame);
     bool differsFromLastRequest(const Frame& frame) const;
     bool itemsDifferFromLastRequest(const Frame& frame) const;
+    bool hasNewerRequestThanShown() const { return requestedMoments_.back().number > shown_.moment.number; }
+    void requestIfChanged(const Frame& frame);
     void request(const Frame& frame);
     void showAgainAfterRest(const Frame& frame, bool changed);
     void fetchPicture();
     void takeNewestPicture();
     bool isWorseThanShown(const Moment& moment) const;
     void showUploadedPicture();
-    bool fitsWindow(const Frame& frame) const;
-    Progress::State stateOf(const Frame& frame, bool fits) const;
+    bool showsPictureWideEnoughFor(const Frame& frame) const;
+    Progress::State stateOf(const Frame& frame) const;
+    void updateProgress(const Frame& frame);
     void drawPicture(const Frame& frame) const;
     void drawBall(const Frame& frame, const DrawItem& ball) const;
 
@@ -61,10 +70,10 @@ private:
     PictureTexture shownTexture_;
     PictureTexture uploadTexture_;
 
-    std::deque<Moment> shownAndRequestedMoments_;
+    std::deque<Moment> requestedMoments_;
     std::vector<DrawItem> lastRequestedItems_;
     double lastRequestSeconds_ = 0;
-    Shown shown_ = Shown::Nothing;
+    ShownPicture shown_;
     bool rested_ = false;
     Progress progress_;
 
@@ -140,8 +149,8 @@ void TracedStyle::rest() {
 }
 
 bool TracedStyle::differsFromLastRequest(const Frame& frame) const {
-    if (shownAndRequestedMoments_.empty()) return true;
-    const Moment& last = shownAndRequestedMoments_.back();
+    if (requestedMoments_.empty()) return true;
+    const Moment& last = requestedMoments_.back();
     if (frame.width != last.width || frame.height != last.height) return true;
     return !isSameView(frame.scene, last.scene) || itemsDifferFromLastRequest(frame);
 }
@@ -167,25 +176,22 @@ void TracedStyle::request(const Frame& frame) {
     progress_.asked = job(frame).ask(setupOf(frame), view);
     copyTracedItems(frame, lastRequestedItems_);
     lastRequestSeconds_ = frame.seconds;
-    std::deque<Moment>& moments = shownAndRequestedMoments_;
-    moments.push_back({progress_.asked, scene, frame.width, frame.height});
-    const auto oldestNotShown = moments.begin() + 1;
-    if (moments.size() > kMaxMoments) moments.erase(oldestNotShown);
+    requestedMoments_.push_back({progress_.asked, scene, frame.width, frame.height});
+    if (requestedMoments_.size() > kMaxMoments) requestedMoments_.pop_front();
 }
 
 bool TracedStyle::isWorseThanShown(const Moment& moment) const {
-    const bool showsRefined = shown_ == Shown::Unfinished || shown_ == Shown::Clean;
-    const bool isOfShownMoment = moment.number == shownAndRequestedMoments_.front().number;
-    return showsRefined && isOfShownMoment && uploadedPrint_.samples < progress_.samples && !uploadedPrint_.clean;
+    using Quality = ShownPicture::Quality;
+    const bool showsRefined = shown_.quality == Quality::Unfinished || shown_.quality == Quality::Clean;
+    const bool isOfShownMoment = moment.number == shown_.moment.number;
+    return showsRefined && isOfShownMoment && uploadedPrint_.samples < shown_.samplesPerPixel && !uploadedPrint_.clean;
 }
 
 void TracedStyle::takeNewestPicture() {
     if (!job_->take(uploadedPrint_)) return;
-    const std::deque<Moment>& moments = shownAndRequestedMoments_;
-    const auto moment = std::find_if(moments.begin(), moments.end(), [&](const Moment& candidate) {
-        return candidate.number == uploadedPrint_.moment;
-    });
-    if (moment == moments.end() || isWorseThanShown(*moment)) return;
+    const auto isOfPrint = [&](const Moment& moment) { return moment.number == uploadedPrint_.moment; };
+    const auto moment = std::find_if(requestedMoments_.begin(), requestedMoments_.end(), isOfPrint);
+    if (moment == requestedMoments_.end() || isWorseThanShown(*moment)) return;
     uploadedMoment_ = *moment;
     uploading_ = true;
     uploadTexture_.startPicture(uploadedPrint_.width, uploadedPrint_.height, uploadedMoment_.width,
@@ -202,60 +208,71 @@ void TracedStyle::fetchPicture() {
 void TracedStyle::showUploadedPicture() {
     uploading_ = false;
     std::swap(shownTexture_, uploadTexture_);
-    std::deque<Moment>& moments = shownAndRequestedMoments_;
-    while (!moments.empty() && moments.front().number <= uploadedMoment_.number) moments.pop_front();
-    moments.push_front(uploadedMoment_);
     if (uploadedPrint_.preview) {
-        shown_ = Shown::Preview;
+        shown_.quality = ShownPicture::Quality::Preview;
     } else {
-        shown_ = uploadedPrint_.clean ? Shown::Clean : Shown::Unfinished;
+        shown_.quality = uploadedPrint_.clean ? ShownPicture::Quality::Clean : ShownPicture::Quality::Unfinished;
     }
-    progress_.samples = uploadedPrint_.samples;
-    progress_.ms = uploadedPrint_.secondsSinceAsked * 1000;
+    shown_.moment = uploadedMoment_;
+    shown_.samplesPerPixel = uploadedPrint_.samples;
+    shown_.millisecondsUntilShown = uploadedPrint_.secondsSinceAsked * 1000;
+    while (requestedMoments_.front().number < shown_.moment.number) requestedMoments_.pop_front();
 }
 
 void TracedStyle::showAgainAfterRest(const Frame& frame, bool changed) {
+    using Quality = ShownPicture::Quality;
     rested_ = false;
-    if (changed || shownAndRequestedMoments_.size() > 1) shown_ = Shown::Nothing;
-    if (changed || shown_ == Shown::Clean) return;
+    if (changed || hasNewerRequestThanShown()) shown_.quality = Quality::None;
+    if (changed || shown_.quality == Quality::Clean) return;
     request(frame);
-    if (shown_ != Shown::Nothing) shownAndRequestedMoments_.pop_front();
+    if (shown_.quality == Quality::None) return;
+    shown_.moment = requestedMoments_.back();
+    requestedMoments_.pop_front();
 }
 
-bool TracedStyle::fitsWindow(const Frame& frame) const {
-    if (shown_ == Shown::Nothing) return false;
-    const Moment& moment = shownAndRequestedMoments_.front();
+bool TracedStyle::showsPictureWideEnoughFor(const Frame& frame) const {
+    if (shown_.quality == ShownPicture::Quality::None) return false;
+    const Moment& moment = shown_.moment;
     return static_cast<double>(frame.width) * moment.height <= static_cast<double>(frame.height) * moment.width;
 }
 
-Progress::State TracedStyle::stateOf(const Frame& frame, bool fits) const {
+Progress::State TracedStyle::stateOf(const Frame& frame) const {
+    using Quality = ShownPicture::Quality;
     if (!progress_.trouble.empty()) return Progress::State::Failed;
-    if (!fits) return Progress::State::Waiting;
+    if (!showsPictureWideEnoughFor(frame)) return Progress::State::Waiting;
+    if (hasNewerRequestThanShown()) return Progress::State::Moving;
     const bool requestedLately = frame.seconds - lastRequestSeconds_ < kStillAfterSeconds;
-    if (shownAndRequestedMoments_.size() > 1) return Progress::State::Moving;
-    if (shown_ == Shown::Preview && requestedLately) return Progress::State::Moving;
-    return shown_ == Shown::Clean ? Progress::State::Done : Progress::State::Refining;
+    if (shown_.quality == Quality::Preview && requestedLately) return Progress::State::Moving;
+    return shown_.quality == Quality::Clean ? Progress::State::Done : Progress::State::Refining;
+}
+
+void TracedStyle::updateProgress(const Frame& frame) {
+    const bool showsPicture = showsPictureWideEnoughFor(frame);
+    progress_.state = stateOf(frame);
+    progress_.moment = showsPicture ? shown_.moment.number : 0;
+    progress_.width = showsPicture ? shownTexture_.width() : 0;
+    progress_.samples = shown_.samplesPerPixel;
+    progress_.ms = shown_.millisecondsUntilShown;
+    progress_.stuck = progress_.state == Progress::State::Refining && !uploading_ && job_->stuck();
+}
+
+void TracedStyle::requestIfChanged(const Frame& frame) {
+    const bool changed = differsFromLastRequest(frame);
+    if (rested_) showAgainAfterRest(frame, changed);
+    if (!changed) return;
+    const bool startsMoving = frame.seconds - lastRequestSeconds_ > kStillAfterSeconds;
+    const bool sizeChanged = frame.width != uploadedMoment_.width || frame.height != uploadedMoment_.height;
+    if (startsMoving || sizeChanged) uploading_ = false;
+    request(frame);
 }
 
 bool TracedStyle::ready(const Frame& frame) {
-    const bool changed = differsFromLastRequest(frame);
-    if (rested_) showAgainAfterRest(frame, changed);
-    if (changed) {
-        const bool startsMoving = frame.seconds - lastRequestSeconds_ > kStillAfterSeconds;
-        const bool sizeChanged = frame.width != uploadedMoment_.width || frame.height != uploadedMoment_.height;
-        if (startsMoving || sizeChanged) uploading_ = false;
-        request(frame);
-    }
+    requestIfChanged(frame);
     fetchPicture();
-
     progress_.trouble = job_->trouble();
-    if (!progress_.trouble.empty()) shown_ = Shown::Nothing;
-    const bool fits = fitsWindow(frame);
-    progress_.state = stateOf(frame, fits);
-    progress_.moment = fits ? shownAndRequestedMoments_.front().number : 0;
-    progress_.width = fits ? shownTexture_.width() : 0;
-    progress_.stuck = progress_.state == Progress::State::Refining && !uploading_ && job_->stuck();
-    return fits;
+    if (!progress_.trouble.empty()) shown_.quality = ShownPicture::Quality::None;
+    updateProgress(frame);
+    return showsPictureWideEnoughFor(frame);
 }
 
 void TracedStyle::render(const Frame& frame) {
@@ -270,7 +287,7 @@ void TracedStyle::render(const Frame& frame) {
 }
 
 void TracedStyle::drawPicture(const Frame& frame) const {
-    const Moment& moment = shownAndRequestedMoments_.front();
+    const Moment& moment = shown_.moment;
     const double windowAspect = static_cast<double>(frame.width) / frame.height;
     const double pictureAspect = static_cast<double>(moment.width) / moment.height;
     glUseProgram(pictureProgram_);
@@ -283,7 +300,7 @@ void TracedStyle::drawPicture(const Frame& frame) const {
 }
 
 void TracedStyle::drawBall(const Frame& frame, const DrawItem& ball) const {
-    const Scene& scene = shownAndRequestedMoments_.front().scene;
+    const Scene& scene = shown_.moment.scene;
     const Camera camera = cameraOf(scene, frame.width, frame.height, 0.03, 30);
     const Vec3 centre = transformPoint(ball.model, {0, 0, 0});
     const Vec3 toBall = centre - scene.eye;
