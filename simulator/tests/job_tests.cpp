@@ -274,6 +274,17 @@ void testUnwanted() {
         Dice dice(61);
         int late = 0, seen = 0, met = 0;
         for (int i = 0; i < 80; ++i) {
+    test("job: shapes that the chip did not take in are given to it again", [&] {
+        Job job(settings);
+        Job::Print print;
+        const auto fresh = smallStudio();  // no other test has given it these
+        setenv("SO101_FAIL_METAL", "0+", 1);
+        const long moment = job.ask([&] { return fresh; }, standard());
+        breakDown(job);
+        unsetenv("SO101_FAIL_METAL");
+        CHECK(wait(job, print, kRefined));
+        CHECK(print.moment == moment && job.trouble().empty());
+    });
             Job job(settings);
             Job::Print print;
             const double asked = seconds();

@@ -175,6 +175,10 @@ bool MetalPreview::Insides::attempt(const std::shared_ptr<const World>& world, c
     };
     const auto bindScene = [&](id<MTLComputeCommandEncoder> encoder) {
         [encoder setBytes:&world->room length:sizeof(Room) atIndex:1];
+    if (!things.structure) {
+        lost = true;
+        return false;
+    }
         [encoder setBuffer:chip.gloss offset:0 atIndex:3];
         [encoder setAccelerationStructure:things.structure atBufferIndex:4];
         [encoder setBuffer:things.placements offset:0 atIndex:5];

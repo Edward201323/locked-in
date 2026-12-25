@@ -343,8 +343,10 @@ MetalExposure::MetalExposure(std::shared_ptr<const World> world, const View& vie
         in.things = chip.arrange(*in.world);
         in.tilesAcross = (view.width + kTile - 1) / kTile, in.tilesDown = (view.height + kTile - 1) / kTile;
         in.canvas = Canvases::instance().fetch(view.width, view.height);
-        if (chip.why.empty() && in.canvas.pixels && in.canvas.list && in.canvas.print && in.canvas.light) in.begin();
-        else in.done = true, in.failure = chip.why.empty() ? "the graphics chip has no room for the picture" : chip.why;
+        const bool room = in.canvas.pixels && in.canvas.list && in.canvas.print && in.canvas.light;
+        in.failure = !chip.why.empty() ? chip.why : !in.things.structure ? "the graphics chip did not take in the arm's shapes" : room ? "" : "the graphics chip has no room for the picture";
+        if (in.failure.empty()) in.begin();
+        else in.done = true;
     }
 }
 
