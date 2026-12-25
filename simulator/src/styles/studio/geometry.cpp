@@ -11,14 +11,22 @@ namespace studio {
 
 namespace {
 
+const int kFloatsPerVertex = 6;
+
+size_t cornerCount(const Mesh& mesh) {
+    return mesh.vertices.size() / kFloatsPerVertex;
+}
+
 Vec3 cornerPosition(const Mesh& mesh, size_t corner) {
-    const float* vertex = &mesh.vertices[corner * 6];
+    const float* vertex = &mesh.vertices[corner * kFloatsPerVertex];
     return {vertex[0], vertex[1], vertex[2]};
 }
 
+using Vertex = std::array<float, kFloatsPerVertex>;
+
 struct VertexHash {
-    size_t operator()(const std::array<float, 6>& vertex) const {
-        uint32_t bits[6];
+    size_t operator()(const Vertex& vertex) const {
+        uint32_t bits[kFloatsPerVertex];
         std::memcpy(bits, vertex.data(), sizeof bits);
         uint64_t hash = 0;
         for (uint32_t b : bits) {
@@ -32,30 +40,30 @@ struct VertexHash {
 }
 
 MeshData makeWelded(const Mesh& mesh) {
-    const size_t corners = mesh.vertices.size() / 6;
-    std::unordered_map<std::array<float, 6>, uint32_t, VertexHash> indexOfVertex;
+    const size_t corners = cornerCount(mesh);
+    std::unordered_map<Vertex, uint32_t, VertexHash> indexOfVertex;
     indexOfVertex.reserve(corners / 3);
     std::vector<float> vertices;
     std::vector<uint32_t> indices(corners);
     for (size_t i = 0; i < corners; ++i) {
-        std::array<float, 6> vertex;
-        std::copy_n(&mesh.vertices[i * 6], 6, vertex.begin());
+        Vertex vertex;
+        std::copy_n(&mesh.vertices[i * kFloatsPerVertex], kFloatsPerVertex, vertex.begin());
         const uint32_t nextIndex = static_cast<uint32_t>(indexOfVertex.size());
         const auto [entry, isNew] = indexOfVertex.try_emplace(vertex, nextIndex);
         if (isNew) vertices.insert(vertices.end(), vertex.begin(), vertex.end());
         indices[i] = entry->second;
     }
-    return {std::move(vertices), 6, std::move(indices)};
+    return {std::move(vertices), kFloatsPerVertex, std::move(indices)};
 }
 
-MeshData makeShadowMesh(const Mesh& mesh, double cellMetres) {
+MeshData makeSimplified(const Mesh& mesh, double cellMetres) {
     struct Cluster {
         Vec3 sum;
         int count = 0;
         uint32_t index = 0;
     };
     auto cellAlong = [&](double metres) { return static_cast<uint64_t>(metres / cellMetres + 0.5); };
-    const size_t corners = mesh.vertices.size() / 6;
+    const size_t corners = cornerCount(mesh);
     std::unordered_map<uint64_t, Cluster> clusters;
     std::vector<uint64_t> cellOfCorner(corners);
     for (size_t i = 0; i < corners; ++i) {
@@ -74,25 +82,28 @@ MeshData makeShadowMesh(const Mesh& mesh, double cellMetres) {
         for (double value : {p.x, p.y, p.z}) vertices.push_back(static_cast<float>(value));
     }
 
-    std::vector<std::array<uint32_t, 3>> triangles;
+    std::vector<std::array<uint32_t, 3>> trianglesWithoutWinding;
     for (size_t i = 0; i < corners; i += 3) {
         std::array<uint32_t, 3> triangle;
         for (size_t k = 0; k < 3; ++k) triangle[k] = clusters[cellOfCorner[i + k]].index;
         std::sort(triangle.begin(), triangle.end());
         const bool isCollapsed = triangle[0] == triangle[1] || triangle[1] == triangle[2];
-        if (!isCollapsed) triangles.push_back(triangle);
+        if (!isCollapsed) trianglesWithoutWinding.push_back(triangle);
     }
-    std::sort(triangles.begin(), triangles.end());
-    triangles.erase(std::unique(triangles.begin(), triangles.end()), triangles.end());
+    std::sort(trianglesWithoutWinding.begin(), trianglesWithoutWinding.end());
+    const auto endOfUnique = std::unique(trianglesWithoutWinding.begin(), trianglesWithoutWinding.end());
+    trianglesWithoutWinding.erase(endOfUnique, trianglesWithoutWinding.end());
     std::vector<uint32_t> indices;
-    for (const auto& triangle : triangles) indices.insert(indices.end(), triangle.begin(), triangle.end());
+    for (const auto& triangle : trianglesWithoutWinding) {
+        indices.insert(indices.end(), triangle.begin(), triangle.end());
+    }
     return {std::move(vertices), 3, std::move(indices)};
 }
 
 namespace {
 
 struct ProfilePoint {
-    double inset, height, outward, up;
+    double inset, height, normalOutward, normalUp;
 };
 
 std::vector<ProfilePoint> plinthProfile(double top, double bottom) {
@@ -167,7 +178,7 @@ MeshData makePlinth(const Mesh& platform, double cornerRadiusMetres) {
     for (const ProfilePoint& p : profile) {
         for (const OutlinePoint& o : outline) {
             const Vec3 position = o.position - o.outward * p.inset + Vec3{0, 0, p.height};
-            addVertex(position, o.outward * p.outward + Vec3{0, 0, p.up});
+            addVertex(position, o.outward * p.normalOutward + Vec3{0, 0, p.normalUp});
         }
     }
     const Vec3 middle = (platform.low + platform.high) * 0.5;
@@ -187,16 +198,16 @@ MeshData makePlinth(const Mesh& platform, double cornerRadiusMetres) {
     }
     const uint32_t topCentre = rings * around;
     for (uint32_t i = 0; i < around; ++i) indices.insert(indices.end(), {topCentre, i, (i + 1) % around});
-    return {std::move(vertices), 6, std::move(indices)};
+    return {std::move(vertices), kFloatsPerVertex, std::move(indices)};
 }
 
 Vec3 printDirection(const Mesh& mesh) {
     const double kPlaneStepMetres = 0.0002;
     const Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    std::unordered_map<int, double> doubledAreaOfPlane;
+    std::unordered_map<long, double> doubledAreaOfPlane[3];
     double largest = 0;
     Vec3 best{0, 0, 1};
-    for (size_t i = 0; i + 2 < mesh.vertices.size() / 6; i += 3) {
+    for (size_t i = 0; i + 2 < cornerCount(mesh); i += 3) {
         const Vec3 a = cornerPosition(mesh, i);
         const Vec3 b = cornerPosition(mesh, i + 1);
         const Vec3 c = cornerPosition(mesh, i + 2);
@@ -206,8 +217,7 @@ Vec3 printDirection(const Mesh& mesh) {
         const double position[3] = {a.x, a.y, a.z};
         for (int axis = 0; axis < 3; ++axis) {
             if (alignment[axis] < 0.999) continue;
-            const int plane = static_cast<int>(std::lround(position[axis] / kPlaneStepMetres)) * 3 + axis;
-            double& planeArea = doubledAreaOfPlane[plane];
+            double& planeArea = doubledAreaOfPlane[axis][std::lround(position[axis] / kPlaneStepMetres)];
             planeArea += length(doubledArea);
             if (planeArea > largest) {
                 largest = planeArea;

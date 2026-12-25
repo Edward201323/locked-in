@@ -254,29 +254,30 @@ const char* const kEnvironmentFragment = R"(
 in vec2 vTexCoord;
 out vec4 fragColor;
 
-const int kBoxes = 2;
-uniform vec3 uBoxCentre[kBoxes];
-uniform vec3 uBoxAcross[kBoxes];
-uniform vec3 uBoxUp[kBoxes];
-uniform vec3 uBoxRadiance[kBoxes];
+const int kSoftboxes = 2;
+uniform vec3 uBoxCentre[kSoftboxes];
+uniform vec3 uBoxHalfAcross[kSoftboxes];
+uniform vec3 uBoxHalfUp[kSoftboxes];
+uniform vec3 uBoxRadiance[kSoftboxes];
 uniform float uRoughness;
 
 const vec3 kSoftboxAim = vec3(0.08, 0.0, 0.12);
 
+const vec3 kFloorRadiance = vec3(0.27, 0.27, 0.275);
+
 vec3 domeRadiance(vec3 direction) {
-    if (direction.z > 0.0) return vec3(0.98, 0.99, 1.00) * (0.17 + 0.17 * direction.z);
-    return vec3(0.27, 0.27, 0.275);
+    return vec3(0.98, 0.99, 1.00) * (0.17 + 0.17 * direction.z);
 }
 
 vec3 environmentRadiance(vec3 direction) {
-    vec3 radiance = domeRadiance(direction);
-    for (int i = 0; i < kBoxes; ++i) {
-        vec3 normal = normalize(cross(uBoxAcross[i], uBoxUp[i]));
+    vec3 radiance = direction.z > 0.0 ? domeRadiance(direction) : kFloorRadiance;
+    for (int i = 0; i < kSoftboxes; ++i) {
+        vec3 normal = normalize(cross(uBoxHalfAcross[i], uBoxHalfUp[i]));
         float distance = dot(uBoxCentre[i] - kSoftboxAim, normal) / dot(direction, normal);
         if (distance <= 0.0) continue;
         vec3 fromBoxCentre = kSoftboxAim + direction * distance - uBoxCentre[i];
-        vec2 onBox = vec2(dot(fromBoxCentre, uBoxAcross[i]) / dot(uBoxAcross[i], uBoxAcross[i]),
-                          dot(fromBoxCentre, uBoxUp[i]) / dot(uBoxUp[i], uBoxUp[i]));
+        vec2 onBox = vec2(dot(fromBoxCentre, uBoxHalfAcross[i]) / dot(uBoxHalfAcross[i], uBoxHalfAcross[i]),
+                          dot(fromBoxCentre, uBoxHalfUp[i]) / dot(uBoxHalfUp[i], uBoxHalfUp[i]));
         float inside = (1.0 - smoothstep(0.96, 1.0, abs(onBox.x))) * (1.0 - smoothstep(0.96, 1.0, abs(onBox.y)));
         float brighterInMiddle = 1.25 - 0.45 * dot(onBox, onBox);
         radiance += uBoxRadiance[i] * inside * brighterInMiddle;

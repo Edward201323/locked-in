@@ -14,7 +14,7 @@ struct MeshData {
 };
 
 MeshData makeWelded(const Mesh& mesh);
-MeshData makeShadowMesh(const Mesh& mesh, double cellMetres);
+MeshData makeSimplified(const Mesh& mesh, double cellMetres);
 MeshData makePlinth(const Mesh& platform, double cornerRadiusMetres);
 Vec3 printDirection(const Mesh& mesh);
 

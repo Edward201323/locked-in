@@ -73,7 +73,7 @@ struct Programs {
     unsigned int develop = 0;
 };
 
-struct ArmView {
+struct ArmBuffers {
     bool isReflection;
     Target shape{};
     unsigned int normalAndOpenness = 0;
@@ -123,9 +123,9 @@ private:
     void placeTable(const Frame& frame);
 
     void resize(int width, int height);
-    void deletePictures();
-    void makeArmView(ArmView& view, int width, int height);
-    void makePicture(int width, int height);
+    void deleteSizedBuffers();
+    void makeArmBuffers(ArmBuffers& buffers, int width, int height);
+    void makeMultisampledPicture(int width, int height);
 
     void useScene(unsigned int program);
     void drawFullScreen();
@@ -142,8 +142,8 @@ private:
     void makePatchTargets();
     void lightPatch();
 
-    void drawArmShape(const Frame& frame, const ArmView& view, const ViewPoint& from);
-    void lightArm(const ArmView& view, const ViewPoint& from);
+    void drawArmShape(const Frame& frame, const ArmBuffers& buffers, const ViewPoint& from);
+    void lightArm(const ArmBuffers& buffers, const ViewPoint& from);
 
     void useCamera(unsigned int program, const Camera& camera, const ViewPoint& from);
     void drawArm(const Frame& frame, const Camera& camera, const ViewPoint& from);
@@ -164,7 +164,7 @@ private:
     std::vector<LightPoint> lightPoints_;
     OpennessBaker openness_;
 
-    std::vector<IndexedMesh> weldedMeshes_, fineShadowMeshes_, coarseShadowMeshes_, screwMeshes_;
+    std::vector<IndexedMesh> weldedMeshes_, fineSimplifiedMeshes_, coarseSimplifiedMeshes_, screwMeshes_;
     std::vector<Vec3> printDirections_;
     IndexedMesh tableMesh_;
 
@@ -178,11 +178,11 @@ private:
 
     int width_ = 0;
     int height_ = 0;
-    ArmView direct_{false}, reflected_{true};
-    Target picture_;
+    ArmBuffers direct_{false}, reflected_{true};
+    Target multisampledPicture_;
     unsigned int pictureColorBuffer_ = 0;
     unsigned int pictureDepthBuffer_ = 0;
-    TextureTarget photo_, glow_;
+    TextureTarget resolvedPicture_, glow_;
 };
 
 Mat4 inverse(const Mat4& m) {
@@ -212,6 +212,13 @@ Mat4 inverse(const Mat4& m) {
         for (int column = 0; column < 4; ++column) out.at(row, column) = rows[row][column + 4];
     }
     return out;
+}
+
+void setDefaultsOfMissingAttributes() {
+    const int kHeadPositionAndIsScrewAttribute = 2;
+    const float kFullyOpen = 1;
+    glVertexAttrib3f(kHeadPositionAndIsScrewAttribute, 0, 0, 0);
+    glVertexAttrib1f(kOpennessAttribute, kFullyOpen);
 }
 
 void drawIndexed(const IndexedMesh& mesh) {
@@ -345,8 +352,8 @@ void StudioStyle::drawEnvironment() {
     for (size_t i = 0; i < boxes.size(); ++i) {
         const std::string index = "[" + std::to_string(i) + "]";
         setVector(programs_.environment, ("uBoxCentre" + index).c_str(), boxes[i].centre);
-        setVector(programs_.environment, ("uBoxAcross" + index).c_str(), boxes[i].across);
-        setVector(programs_.environment, ("uBoxUp" + index).c_str(), boxes[i].up);
+        setVector(programs_.environment, ("uBoxHalfAcross" + index).c_str(), boxes[i].across);
+        setVector(programs_.environment, ("uBoxHalfUp" + index).c_str(), boxes[i].up);
         setVector(programs_.environment, ("uBoxRadiance" + index).c_str(), boxes[i].radiance);
     }
     unsigned int framebuffer;
@@ -369,61 +376,61 @@ void StudioStyle::prepareNewMeshes(const Frame& frame) {
         const Mesh& shape = frame.meshes[i].shape;
         weldedMeshes_.push_back(uploadMesh(makeWelded(shape)));
         openness_.bakeIntoAttribute(weldedMeshes_.back(), shape.low, shape.high);
-        fineShadowMeshes_.push_back(uploadMesh(makeShadowMesh(shape, kFineCellMetres)));
-        coarseShadowMeshes_.push_back(uploadMesh(makeShadowMesh(shape, kCoarseCellMetres)));
+        fineSimplifiedMeshes_.push_back(uploadMesh(makeSimplified(shape, kFineCellMetres)));
+        coarseSimplifiedMeshes_.push_back(uploadMesh(makeSimplified(shape, kCoarseCellMetres)));
         screwMeshes_.push_back(uploadMesh(makeScrews(shape)));
         printDirections_.push_back(printDirection(shape));
     }
 }
 
 void StudioStyle::placeTable(const Frame& frame) {
-    const double kCornerRadiusMetres = 0.03;
+    const double kTableCornerRadiusMetres = 0.03;
     for (const DrawItem& item : frame.items) {
         if (!isTable(item)) continue;
         const Mesh& shape = frame.meshes[item.mesh].shape;
-        if (!tableMesh_.vertexArray) tableMesh_ = uploadMesh(makePlinth(shape, kCornerRadiusMetres));
+        if (!tableMesh_.vertexArray) tableMesh_ = uploadMesh(makePlinth(shape, kTableCornerRadiusMetres));
         table_.low = transformPoint(item.model, shape.low);
         table_.high = transformPoint(item.model, shape.high);
     }
 }
 
-void StudioStyle::deletePictures() {
-    for (ArmView* view : {&direct_, &reflected_}) {
-        glDeleteFramebuffers(1, &view->shape.framebuffer);
-        for (unsigned int texture : {view->normalAndOpenness, view->colorAndMetallic, view->depth}) {
+void StudioStyle::deleteSizedBuffers() {
+    for (ArmBuffers* buffers : {&direct_, &reflected_}) {
+        glDeleteFramebuffers(1, &buffers->shape.framebuffer);
+        for (unsigned int texture : {buffers->normalAndOpenness, buffers->colorAndMetallic, buffers->depth}) {
             glDeleteTextures(1, &texture);
         }
-        deleteTextureTarget(view->light);
+        deleteTextureTarget(buffers->light);
     }
-    glDeleteFramebuffers(1, &picture_.framebuffer);
+    glDeleteFramebuffers(1, &multisampledPicture_.framebuffer);
     glDeleteRenderbuffers(1, &pictureColorBuffer_);
     glDeleteRenderbuffers(1, &pictureDepthBuffer_);
-    deleteTextureTarget(photo_);
+    deleteTextureTarget(resolvedPicture_);
     deleteTextureTarget(glow_);
 }
 
-void StudioStyle::makeArmView(ArmView& view, int width, int height) {
-    view.normalAndOpenness = makeTexture(width, height, kPackedNormal, GL_NEAREST);
-    view.depth = makeTexture(width, height, kExactDepth, GL_NEAREST);
-    std::vector<unsigned int> colorTextures = {view.normalAndOpenness};
-    if (view.isReflection) {
-        view.colorAndMetallic = makeTexture(width, height, kByteColor, GL_NEAREST);
-        colorTextures.push_back(view.colorAndMetallic);
+void StudioStyle::makeArmBuffers(ArmBuffers& buffers, int width, int height) {
+    buffers.normalAndOpenness = makeTexture(width, height, kPackedNormal, GL_NEAREST);
+    buffers.depth = makeTexture(width, height, kExactDepth, GL_NEAREST);
+    std::vector<unsigned int> colorTextures = {buffers.normalAndOpenness};
+    if (buffers.isReflection) {
+        buffers.colorAndMetallic = makeTexture(width, height, kByteColor, GL_NEAREST);
+        colorTextures.push_back(buffers.colorAndMetallic);
     }
-    view.shape = makeTarget(width, height, colorTextures, view.depth);
-    view.light = makeColorTarget(width, height, kHdrColor, view.isReflection ? GL_LINEAR : GL_NEAREST);
+    buffers.shape = makeTarget(width, height, colorTextures, buffers.depth);
+    buffers.light = makeColorTarget(width, height, kHdrColor, buffers.isReflection ? GL_LINEAR : GL_NEAREST);
 }
 
-void StudioStyle::makePicture(int width, int height) {
+void StudioStyle::makeMultisampledPicture(int width, int height) {
     glGenRenderbuffers(1, &pictureColorBuffer_);
     glBindRenderbuffer(GL_RENDERBUFFER, pictureColorBuffer_);
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, kSamplesPerPixel, GL_RGBA16F, width, height);
     glGenRenderbuffers(1, &pictureDepthBuffer_);
     glBindRenderbuffer(GL_RENDERBUFFER, pictureDepthBuffer_);
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, kSamplesPerPixel, GL_DEPTH_COMPONENT24, width, height);
-    picture_ = {0, width, height};
-    glGenFramebuffers(1, &picture_.framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, picture_.framebuffer);
+    multisampledPicture_ = {0, width, height};
+    glGenFramebuffers(1, &multisampledPicture_.framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, multisampledPicture_.framebuffer);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, pictureColorBuffer_);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, pictureDepthBuffer_);
 }
@@ -432,15 +439,15 @@ void StudioStyle::resize(int width, int height) {
     if (width == width_ && height == height_) return;
     width_ = width;
     height_ = height;
-    deletePictures();
+    deleteSizedBuffers();
     const int scale = static_cast<long>(width) * height <= kMostPixelsDrawnAtTwiceTheSize ? 2 : 1;
     const int drawnWidth = width * scale;
     const int drawnHeight = height * scale;
-    makeArmView(direct_, drawnWidth, drawnHeight);
-    makeArmView(reflected_, std::max(drawnWidth / kReflectionDivisor, 1),
-                std::max(drawnHeight / kReflectionDivisor, 1));
-    makePicture(drawnWidth, drawnHeight);
-    photo_ = makeColorTarget(drawnWidth, drawnHeight, kHdrColor, GL_LINEAR);
+    makeArmBuffers(direct_, drawnWidth, drawnHeight);
+    makeArmBuffers(reflected_, std::max(drawnWidth / kReflectionDivisor, 1),
+                   std::max(drawnHeight / kReflectionDivisor, 1));
+    makeMultisampledPicture(drawnWidth, drawnHeight);
+    resolvedPicture_ = makeColorTarget(drawnWidth, drawnHeight, kHdrColor, GL_LINEAR);
     glow_ = makeColorTarget(std::max(drawnWidth / kGlowDivisor, 1), std::max(drawnHeight / kGlowDivisor, 1), kHdrColor,
                             GL_LINEAR_MIPMAP_LINEAR);
 }
@@ -477,9 +484,7 @@ void StudioStyle::drawStage(unsigned int program, int stage, const Target& into)
 }
 
 void StudioStyle::drawPart(const DrawItem& item) {
-    const int kScrewTagAttribute = 2;
-    glVertexAttrib3f(kScrewTagAttribute, 0, 0, 0);
-    glVertexAttrib1f(kOpennessAttribute, 1);
+    setDefaultsOfMissingAttributes();
     drawIndexed(weldedMeshes_[item.mesh]);
     const IndexedMesh& screws = screwMeshes_[item.mesh];
     if (item.role == Role::Printed && screws.indexCount) drawIndexed(screws);
@@ -508,9 +513,9 @@ void StudioStyle::castShadows(const Frame& frame, const ShadowMaps& maps, const 
     glUseProgram(programs_.shadow);
     const int tiles = glGetUniformLocation(programs_.shadow, "uTiles");
     glUniform2i(tiles, kSoftboxTilesX, kSoftboxTilesY);
-    drawCasters(maps.softboxes.target, 0, kSoftboxPoints, casters, fineShadowMeshes_);
+    drawCasters(maps.softboxes.target, 0, kSoftboxPoints, casters, fineSimplifiedMeshes_);
     glUniform2i(tiles, kDomeTilesX, kDomeTilesY);
-    drawCasters(maps.dome.target, kSoftboxPoints, kDomePoints + kBelowPoints, casters, coarseShadowMeshes_);
+    drawCasters(maps.dome.target, kSoftboxPoints, kDomePoints + kBelowPoints, casters, coarseSimplifiedMeshes_);
 }
 
 void StudioStyle::lightTable() {
@@ -615,39 +620,41 @@ void StudioStyle::updateLight(const Frame& frame) {
     updatePatch(frame);
 }
 
-void StudioStyle::drawArmShape(const Frame& frame, const ArmView& view, const ViewPoint& from) {
+void StudioStyle::drawArmShape(const Frame& frame, const ArmBuffers& buffers, const ViewPoint& from) {
     const unsigned int program = programs_.armShape;
-    drawInto(view.shape);
+    drawInto(buffers.shape);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     useScene(program);
     setMatrix(program, "uViewProjection", from.viewProjection);
     setVector(program, "uEye", from.eye);
-    setInteger(program, "uIsReflection", view.isReflection);
+    setInteger(program, "uIsReflection", buffers.isReflection);
     for (const DrawItem& item : frame.items) {
         if (isTable(item)) continue;
         const Material material = photographed(item);
         setMatrix(program, "uModel", item.model);
         setVector(program, "uColor", material.color);
         setNumber(program, "uMetallic", material.metallic);
-        if (view.isReflection) {
-            drawIndexed(fineShadowMeshes_[item.mesh]);
+        if (buffers.isReflection) {
+            drawIndexed(fineSimplifiedMeshes_[item.mesh]);
         } else {
             drawPart(item);
         }
     }
 }
 
-void StudioStyle::lightArm(const ArmView& view, const ViewPoint& from) {
+void StudioStyle::lightArm(const ArmBuffers& buffers, const ViewPoint& from) {
     const unsigned int program = programs_.armLight;
     glDisable(GL_DEPTH_TEST);
-    drawInto(view.light.target);
+    drawInto(buffers.light.target);
     useScene(program);
-    useTexture(program, "uShapeNormalAndOpenness", kFirstScratchUnit, view.normalAndOpenness);
-    if (view.isReflection) useTexture(program, "uShapeColorAndMetallic", kSecondScratchUnit, view.colorAndMetallic);
-    useTexture(program, "uShapeDepth", kThirdScratchUnit, view.depth);
+    useTexture(program, "uShapeNormalAndOpenness", kFirstScratchUnit, buffers.normalAndOpenness);
+    if (buffers.isReflection) {
+        useTexture(program, "uShapeColorAndMetallic", kSecondScratchUnit, buffers.colorAndMetallic);
+    }
+    useTexture(program, "uShapeDepth", kThirdScratchUnit, buffers.depth);
     setMatrix(program, "uUnproject", inverse(from.viewProjection));
     setVector(program, "uEye", from.eye);
-    setInteger(program, "uIsReflection", view.isReflection);
+    setInteger(program, "uIsReflection", buffers.isReflection);
     drawFullScreen();
     glEnable(GL_DEPTH_TEST);
 }
@@ -680,8 +687,8 @@ std::vector<int> StudioStyle::showReflectionBoxes(const Frame& frame) {
         if (count == kMostReflectionBoxes) return;
         const DrawItem& item = frame.items[i];
         const Box box = boxAround(boxCorners(frame, {item}));
-        const bool isAboveArmFoot = !isObject(item) && !isTable(item) && box.low.z > tableTop() + kArmFootHeightMetres;
-        if (isAboveArmFoot) return;
+        const bool isArm = !isObject(item) && !isTable(item);
+        if (isArm && box.low.z > tableTop() + kArmFootHeightMetres) return;
         showReflectionBox(frame, item, box, towardLight, count);
         boxOfItem[i] = count;
         ++count;
@@ -701,7 +708,7 @@ void StudioStyle::useCamera(unsigned int program, const Camera& camera, const Vi
     setVector(program, "uEye", from.eye);
     setVector(program, "uForward", camera.forward);
     setMatrix(program, "uViewProjection", from.viewProjection);
-    setPair(program, "uPictureSize", picture_.width, picture_.height);
+    setPair(program, "uPictureSize", multisampledPicture_.width, multisampledPicture_.height);
 }
 
 void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPoint& from) {
@@ -765,17 +772,20 @@ void copyPicture(const Target& from, const Target& to, GLenum filter) {
 }
 
 void StudioStyle::developPicture(const Frame& frame) {
-    copyPicture(picture_, photo_.target, GL_NEAREST);
-    copyPicture(photo_.target, glow_.target, GL_LINEAR);
+    const unsigned int program = programs_.develop;
+    const int kPictureUnit = 0;
+    const int kGlowUnit = 1;
+    copyPicture(multisampledPicture_, resolvedPicture_.target, GL_NEAREST);
+    copyPicture(resolvedPicture_.target, glow_.target, GL_LINEAR);
 
     glBindFramebuffer(GL_FRAMEBUFFER, frame.output);
     glViewport(0, 0, frame.width, frame.height);
     glDisable(GL_DEPTH_TEST);
     generateMipmaps(glow_.texture);
-    glUseProgram(programs_.develop);
-    useTexture(programs_.develop, "uResolvedPicture", 0, photo_.texture);
-    useTexture(programs_.develop, "uGlow", 1, glow_.texture);
-    setPair(programs_.develop, "uPictureSize", frame.width, frame.height);
+    glUseProgram(program);
+    useTexture(program, "uResolvedPicture", kPictureUnit, resolvedPicture_.texture);
+    useTexture(program, "uGlow", kGlowUnit, glow_.texture);
+    setPair(program, "uPictureSize", frame.width, frame.height);
     drawFullScreen();
 }
 
@@ -794,7 +804,7 @@ void StudioStyle::render(const Frame& frame) {
     drawArmShape(frame, reflected_, reflected);
     lightArm(reflected_, reflected);
 
-    drawInto(picture_);
+    drawInto(multisampledPicture_);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     drawArm(frame, camera, direct);
     drawTable(frame, camera, direct);

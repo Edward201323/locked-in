@@ -27,6 +27,7 @@ double fraction(double x) {
 }
 
 void addPointsSpreadByR2Sequence(std::vector<LightPoint>& points, const Softbox& box, int count, double usedShare) {
+    const double kNoSolidAngle = 0;
     const Vec3 normal = normalize(cross(box.across, box.up));
     const double areaPerPoint = 4 * length(box.across) * length(box.up) / count;
     for (int i = 0; i < count; ++i) {
@@ -36,7 +37,7 @@ void addPointsSpreadByR2Sequence(std::vector<LightPoint>& points, const Softbox&
         const double y = usedShare * (2 * fraction(v) - 1);
         const Vec3 position = box.centre + box.across * x + box.up * y;
         const double cosine = std::fabs(dot(normal, normalize(kSoftboxAim - position)));
-        points.push_back({position, box.radiance * (areaPerPoint * cosine), 0});
+        points.push_back({position, box.radiance * (areaPerPoint * cosine), kNoSolidAngle});
     }
 }
 
@@ -44,6 +45,7 @@ enum class Hemisphere { Above, Below };
 
 void addDome(std::vector<LightPoint>& points, int count, Hemisphere hemisphere) {
     const double kDistance = 4;
+    const Vec3 kNoRadianceOfItsOwn{};
     const double kGoldenAngle = M_PI * (3 - std::sqrt(5.0));
     const double solidAngle = 2 * M_PI / count;
     const bool isAbove = hemisphere == Hemisphere::Above;
@@ -53,7 +55,7 @@ void addDome(std::vector<LightPoint>& points, int count, Hemisphere hemisphere) 
         const double turn = i * kGoldenAngle;
         const Vec3 direction{radius * std::cos(turn), radius * std::sin(turn), isAbove ? z : -z};
         const Vec3 position = kSoftboxAim + direction * kDistance;
-        const Vec3 radiance = isAbove ? domeRadiance(direction) : Vec3{};
+        const Vec3 radiance = isAbove ? domeRadiance(direction) : kNoRadianceOfItsOwn;
         points.push_back({position, radiance * (solidAngle * kDistance * kDistance), solidAngle});
     }
 }

@@ -12,34 +12,8 @@ namespace {
 
 const double kMetresPerMillimetre = 0.001;
 
-struct Screw {
-    Vec3 seatMm, out;
-    double radiusMm;
-};
-
-class ScrewList {
-public:
-    void addCaseScrew(double xMm, double yMm, double zMm, Vec3 out) {
-        const double kRadiusMm = 1.75;
-        screws_.push_back({{xMm, yMm, zMm}, out, kRadiusMm});
-    }
-
-    void addServoHorn(Vec3 centreMm, Vec3 out) {
-        const double kRadiusMm = 2.45;
-        const double kHalfSpacingMm = 4.95;
-        const Vec3 a = std::fabs(out.x) > 0.5 ? Vec3{0, 1, 0} : Vec3{1, 0, 0};
-        const Vec3 b = cross(out, a);
-        for (double u : {-kHalfSpacingMm, kHalfSpacingMm}) {
-            for (double v : {-kHalfSpacingMm, kHalfSpacingMm}) {
-                screws_.push_back({centreMm + a * u + b * v, out, kRadiusMm});
-            }
-        }
-    }
-
-    const std::vector<Screw>& screws() const { return screws_; }
-
-private:
-    std::vector<Screw> screws_;
+struct ScrewPlace {
+    Vec3 centreMm, outward;
 };
 
 enum TriangleCount : size_t {
@@ -55,68 +29,77 @@ enum TriangleCount : size_t {
     kWristRollPitch = 53994,
 };
 
-std::vector<Screw> screwsOfPartWith(size_t triangleCount) {
-    const Vec3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
-    ScrewList list;
-    switch (triangleCount) {
-    case kBaseMotorHolder:
-        list.addCaseScrew(-20.6, 48.1, -4.5, x * -1);
-        list.addCaseScrew(20.5, 48.1, -4.5, x);
-        break;
-    case kBase:
-        list.addCaseScrew(10.5, 64.2, 16.0, y);
-        list.addCaseScrew(-10.5, 64.2, 16.0, y);
-        break;
-    case kMotorHolderBase:
-    case kMotorHolderWrist:
-        list.addCaseScrew(-37.3, -47.45, -18.6, z * -1);
-        list.addCaseScrew(-41.1, -47.45, 17.6, z);
-        break;
-    case kMovingJaw:
-        list.addServoHorn({0, 0, -22.65}, z * -1);
-        list.addServoHorn({0, 0, 20.85}, z);
-        break;
-    case kRotationPitch:
-        list.addServoHorn({-12, 6.55, 0}, y * -1);
-        list.addServoHorn({-12, 50.05, 0}, y);
-        list.addCaseScrew(-52.85, 71.6, -17.8, z * -1);
-        list.addCaseScrew(-52.85, 67.8, 18.45, z);
-        break;
-    case kUnderArm:
-        list.addServoHorn({64.85, -32.05, -21.88}, z * -1);
-        list.addServoHorn({64.85, -32.05, 21.72}, z);
-        list.addCaseScrew(-37.25, -27.0, -18.7, z * -1);
-        list.addCaseScrew(-41.05, -27.0, 17.7, z);
-        break;
-    case kUpperArm:
-        list.addServoHorn({65.08, 12.06, -21.66}, z * -1);
-        list.addServoHorn({65.08, 12.06, 21.56}, z);
-        list.addCaseScrew(-57.7, 7.24, -18.5, z * -1);
-        list.addCaseScrew(-37.2, 7.24, -18.5, z * -1);
-        list.addCaseScrew(-57.65, 11.04, 17.6, z);
-        list.addCaseScrew(-37.15, 11.04, 17.6, z);
-        break;
-    case kWristRollFollower:
-        list.addServoHorn({0.45, -0.25, 3.85}, z);
-        list.addCaseScrew(-8.76, -18.4, 14.1, y * -1);
-        list.addCaseScrew(-8.76, -18.4, 34.6, y * -1);
-        list.addCaseScrew(-12.56, 18.1, 14.1, y);
-        list.addCaseScrew(-12.56, 18.1, 34.6, y);
-        break;
-    case kWristRollPitch:
-        list.addServoHorn({-21.25, 0, 28.0}, x * -1);
-        list.addServoHorn({21.25, 0, 28.0}, x);
-        list.addCaseScrew(28.96, -10.25, -32.95, z * -1);
-        list.addCaseScrew(28.96, 10.25, -32.95, z * -1);
-        break;
-    default:
-        break;
+struct PartScrews {
+    TriangleCount triangleCount;
+    std::vector<ScrewPlace> servoHorns, caseScrews;
+};
+
+const Vec3 kX{1, 0, 0}, kY{0, 1, 0}, kZ{0, 0, 1};
+const Vec3 kMinusX = kX * -1, kMinusY = kY * -1, kMinusZ = kZ * -1;
+
+const PartScrews kScrewsOfParts[] = {
+    {kBaseMotorHolder, {}, {{{-20.6, 48.1, -4.5}, kMinusX}, {{20.5, 48.1, -4.5}, kX}}},
+    {kBase, {}, {{{10.5, 64.2, 16.0}, kY}, {{-10.5, 64.2, 16.0}, kY}}},
+    {kMotorHolderBase, {}, {{{-37.3, -47.45, -18.6}, kMinusZ}, {{-41.1, -47.45, 17.6}, kZ}}},
+    {kMotorHolderWrist, {}, {{{-37.3, -47.45, -18.6}, kMinusZ}, {{-41.1, -47.45, 17.6}, kZ}}},
+    {kMovingJaw, {{{0, 0, -22.65}, kMinusZ}, {{0, 0, 20.85}, kZ}}, {}},
+    {kRotationPitch,
+     {{{-12, 6.55, 0}, kMinusY}, {{-12, 50.05, 0}, kY}},
+     {{{-52.85, 71.6, -17.8}, kMinusZ}, {{-52.85, 67.8, 18.45}, kZ}}},
+    {kUnderArm,
+     {{{64.85, -32.05, -21.88}, kMinusZ}, {{64.85, -32.05, 21.72}, kZ}},
+     {{{-37.25, -27.0, -18.7}, kMinusZ}, {{-41.05, -27.0, 17.7}, kZ}}},
+    {kUpperArm,
+     {{{65.08, 12.06, -21.66}, kMinusZ}, {{65.08, 12.06, 21.56}, kZ}},
+     {{{-57.7, 7.24, -18.5}, kMinusZ},
+      {{-37.2, 7.24, -18.5}, kMinusZ},
+      {{-57.65, 11.04, 17.6}, kZ},
+      {{-37.15, 11.04, 17.6}, kZ}}},
+    {kWristRollFollower,
+     {{{0.45, -0.25, 3.85}, kZ}},
+     {{{-8.76, -18.4, 14.1}, kMinusY},
+      {{-8.76, -18.4, 34.6}, kMinusY},
+      {{-12.56, 18.1, 14.1}, kY},
+      {{-12.56, 18.1, 34.6}, kY}}},
+    {kWristRollPitch,
+     {{{-21.25, 0, 28.0}, kMinusX}, {{21.25, 0, 28.0}, kX}},
+     {{{28.96, -10.25, -32.95}, kMinusZ}, {{28.96, 10.25, -32.95}, kMinusZ}}},
+};
+
+struct Screw {
+    Vec3 centreMm, outward;
+    double radiusMm;
+};
+
+std::vector<Screw> screwsOf(const PartScrews& part) {
+    const double kCaseScrewRadiusMm = 1.75;
+    const double kHornScrewRadiusMm = 2.45;
+    const double kHornHalfSpacingMm = 4.95;
+    std::vector<Screw> screws;
+    for (const ScrewPlace& horn : part.servoHorns) {
+        const Vec3 a = std::fabs(horn.outward.x) > 0.5 ? kY : kX;
+        const Vec3 b = cross(horn.outward, a);
+        for (double u : {-kHornHalfSpacingMm, kHornHalfSpacingMm}) {
+            for (double v : {-kHornHalfSpacingMm, kHornHalfSpacingMm}) {
+                screws.push_back({horn.centreMm + a * u + b * v, horn.outward, kHornScrewRadiusMm});
+            }
+        }
     }
-    return list.screws();
+    for (const ScrewPlace& place : part.caseScrews) {
+        screws.push_back({place.centreMm, place.outward, kCaseScrewRadiusMm});
+    }
+    return screws;
+}
+
+std::vector<Screw> screwsOfPartWith(size_t triangleCount) {
+    for (const PartScrews& part : kScrewsOfParts) {
+        if (part.triangleCount == triangleCount) return screwsOf(part);
+    }
+    return {};
 }
 
 struct HeadRing {
-    double radius, height, slopeRadians;
+    double radiusShare, heightShare, slopeRadians;
 };
 
 const HeadRing kHeadProfile[] = {{0, 0.62, 0},       {0.45, 0.58, 0.15}, {0.75, 0.48, 0.45},
@@ -125,16 +108,18 @@ const uint32_t kRings = std::size(kHeadProfile);
 const uint32_t kPointsAround = 20;
 
 void addHeadVertices(const Screw& screw, double slotAngle, std::vector<float>& vertices) {
-    const Vec3 side = std::fabs(screw.out.z) > 0.5 ? Vec3{1, 0, 0} : Vec3{0, 0, 1};
-    const Vec3 over = cross(screw.out, side);
+    const Vec3 side = std::fabs(screw.outward.z) > 0.5 ? kX : kZ;
+    const Vec3 over = cross(screw.outward, side);
     for (const HeadRing& ring : kHeadProfile) {
         for (uint32_t i = 0; i < kPointsAround; ++i) {
             const double angle = 2 * M_PI * i / kPointsAround;
-            const Vec3 outward = side * std::cos(angle) + over * std::sin(angle);
-            const Vec3 onHeadMm = (outward * ring.radius + screw.out * ring.height) * screw.radiusMm;
-            const Vec3 p = (screw.seatMm + onHeadMm) * kMetresPerMillimetre;
-            const Vec3 n = outward * std::sin(ring.slopeRadians) + screw.out * std::cos(ring.slopeRadians);
-            const Vec3 headPositionAndIsScrew{ring.radius * std::cos(angle - slotAngle), ring.radius * std::sin(angle - slotAngle), 1};
+            const Vec3 sideways = side * std::cos(angle) + over * std::sin(angle);
+            const Vec3 onHeadMm = (sideways * ring.radiusShare + screw.outward * ring.heightShare) * screw.radiusMm;
+            const Vec3 p = (screw.centreMm + onHeadMm) * kMetresPerMillimetre;
+            const Vec3 n = sideways * std::sin(ring.slopeRadians) + screw.outward * std::cos(ring.slopeRadians);
+            const double fromSlot = angle - slotAngle;
+            const Vec3 headPositionAndIsScrew{ring.radiusShare * std::cos(fromSlot),
+                                              ring.radiusShare * std::sin(fromSlot), 1};
             for (Vec3 v : {p, n, headPositionAndIsScrew}) {
                 for (double value : {v.x, v.y, v.z}) vertices.push_back(static_cast<float>(value));
             }
