@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the simulator's menu from end to end. Needs no arm; takes about three minutes.
+"""Check the simulator's menu from end to end. Needs no arm; takes about three and a half minutes.
 
     python simulator/test_menu.py            # everything
     python simulator/test_menu.py playback   # only the scenarios whose name contains "playback"
@@ -1286,7 +1286,7 @@ def tabs(c, root, port):
         "click-on Move the real arm", "click-on Edit servos / move gripper", "wait 1.5", "state posing", "dragball 60 -90", "wait 1.6", "state dropped",
         "click-on View", "wait 0.1", "state posing_view", "click-on Recordings", "wait 0.1", "state posing_elsewhere",
         "key tab", "wait 0.1", "state posing_hidden", "dragball -60 60", "wait 1.6", "state dropped_hidden", "click-on Done", "wait 4", "state done", "quit",
-    ])
+    ], STUDIO)
     c.ran_clean(run)
     is_open = lambda state: state["menu_open"] == "1"
     start, hidden = run["start"], run["hidden"]
@@ -1365,9 +1365,9 @@ def tabs(c, root, port):
     c("... and back, no further than the top", shots["up"] == shots["top"], "")
     c("... and not when the mouse is over the view", shots["elsewhere"] == shots["top"], "")
 
-    run = simulate(folder, port, ["wait 0.3", "state s", "quit"], ["--hide-menu"])
+    run = simulate(folder, port, ["wait 0.3", "state s", "quit"], STUDIO + ["--hide-menu"])
     c("--hide-menu starts with it hidden", run.code == 0 and run["s"]["menu_open"] == "0", f"exit {run.code}: {run.err[-200:]}")
-    run = simulate(folder, port, ["wait 2.5", "state s", "quit"], ["--press", "|"])
+    run = simulate(folder, port, ["wait 2.5", "state s", "quit"], STUDIO + ["--press", "|"])
     c("--press | presses Tab", run.code == 0 and run["s"]["menu_open"] == "0", f"exit {run.code}: {run.err[-200:]}")
 
 
@@ -1536,9 +1536,12 @@ SCENARIOS = [
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]
-# Three others that start and stop beside them hold a window up for up to half a second. One of these holds the window to its frame rate, and
-# the other looks at the camera in the middle of a movement that lasts no longer than that.
-ALONE = (video, gliding)
+# All of them share one graphics chip, so they are run in turns. First those that trace, together: beside them a window in Studio gets 15 to 27
+# frames a second, and under 30 the pretend arm falls behind the clock. Then all that are in Studio throughout, four at a time.
+TRACING = (idle_views_pictures, command_line)
+# And at last, each by itself: one that holds the window to its frame rate, one that looks at the camera in the middle of half a second's movement,
+# and those that compare pictures pixel by pixel. With three others drawing, Studio's own picture comes out a level off in a few pixels now and then.
+ALONE = (video, gliding, rendering, styles, table_grid)
 
 
 def main() -> int:
@@ -1560,11 +1563,12 @@ def main() -> int:
             checks("the scenario ran to its end", False, traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split("\n")[-3].strip())
         return checks
 
-    together = [job for job in enumerate(wanted) if job[1] not in ALONE]
-    print(f"Running {len(wanted)} scenarios, four at a time" + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows."))
+    jobs = list(enumerate(wanted))
+    turns = [[job for job in jobs if job[1] in TRACING], [job for job in jobs if job[1] not in TRACING + ALONE], *([job] for job in jobs if job[1] in ALONE)]
+    print(f"Running {len(wanted)} scenarios, up to four at a time" + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows."))
+    finished = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        finished = list(pool.map(run, together))
-    finished += [run(job) for job in enumerate(wanted) if job[1] in ALONE]
+        for turn in turns: finished += pool.map(run, turn)
 
     failed = total = 0
     for checks in finished:
