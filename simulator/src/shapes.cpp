@@ -25,7 +25,6 @@ void addQuad(Mesh& mesh, const Corner& a, const Corner& b, const Corner& c, cons
 }
 
 Mesh makeSlab(double width, double depth, double height, double cornerRadius, double bevel) {
-    const double kPi = 3.14159265358979323846;
     const int kSegments = 16;
 
     struct OutlinePoint {
@@ -34,10 +33,11 @@ Mesh makeSlab(double width, double depth, double height, double cornerRadius, do
     std::vector<OutlinePoint> outline;
     const double signs[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
     for (int corner = 0; corner < 4; ++corner) {
-        const Vec3 centre{signs[corner][0] * (width / 2 - cornerRadius), signs[corner][1] * (depth / 2 - cornerRadius), 0};
+        const double centreX = signs[corner][0] * (width / 2 - cornerRadius);
+        const double centreY = signs[corner][1] * (depth / 2 - cornerRadius);
         for (int i = 0; i <= kSegments; ++i) {
-            const double angle = (corner + static_cast<double>(i) / kSegments) * kPi / 2;
-            outline.push_back({centre, {std::cos(angle), std::sin(angle), 0}});
+            const double angle = (corner + static_cast<double>(i) / kSegments) * M_PI / 2;
+            outline.push_back({{centreX, centreY, 0}, {std::cos(angle), std::sin(angle), 0}});
         }
     }
 
@@ -66,17 +66,18 @@ Mesh makeSlab(double width, double depth, double height, double cornerRadius, do
 }
 
 Mesh makeSphere(double radius, int rings) {
-    const double kPi = 3.14159265358979323846;
-    const int kRings = rings, kSlices = 2 * rings;
+    const int slices = 2 * rings;
     auto corner = [&](int ring, int slice) {
-        const double polar = kPi * ring / kRings, around = 2 * kPi * slice / kSlices;
+        const double polar = M_PI * ring / rings;
+        const double around = 2 * M_PI * slice / slices;
         const Vec3 outward{std::sin(polar) * std::cos(around), std::sin(polar) * std::sin(around), std::cos(polar)};
         return Corner{outward * radius, outward};
     };
     Mesh mesh;
-    for (int ring = 0; ring < kRings; ++ring) {
-        for (int slice = 0; slice < kSlices; ++slice) {
-            addQuad(mesh, corner(ring, slice), corner(ring + 1, slice), corner(ring + 1, slice + 1), corner(ring, slice + 1));
+    for (int ring = 0; ring < rings; ++ring) {
+        for (int slice = 0; slice < slices; ++slice) {
+            addQuad(mesh, corner(ring, slice), corner(ring + 1, slice), corner(ring + 1, slice + 1),
+                    corner(ring, slice + 1));
         }
     }
     mesh.low = {-radius, -radius, -radius};

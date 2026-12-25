@@ -3,8 +3,10 @@
 #include <fstream>
 #include <sstream>
 
+#include "math3d.h"
+
 bool loadJointMap(const std::string& path, const char* const names[6], JointMap maps[6], std::string& error) {
-    const double kDegrees = 3.14159265358979323846 / 180;
+    const int kGripper = 5;
     std::ifstream file(path);
     if (!file) {
         error = "cannot open the joint map " + path;
@@ -23,8 +25,8 @@ bool loadJointMap(const std::string& path, const char* const names[6], JointMap 
             error = path + ":" + std::to_string(number) + ": expected a joint name, a scale and an offset";
             return false;
         }
-        maps[k].scale = k == 5 ? scale * kDegrees : scale;
-        maps[k].offset = offset * kDegrees;
+        maps[k].scale = k == kGripper ? scale * kRadiansPerDegree : scale;
+        maps[k].offset = offset * kRadiansPerDegree;
         found[k] = true;
     }
     for (int k = 0; k < 6; ++k) {
