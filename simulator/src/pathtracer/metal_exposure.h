@@ -27,6 +27,9 @@ public:
     bool done() const override;
     Picture picture() const override;  // unless the settings say raw, without most of its noise; see "Taking out the noise" in trace.metal
     std::vector<unsigned char> print() override;
+    // The same into memory that is there already, and once more in the order the screen has its colours: blue, green, red and one byte more.
+    // False if there is no picture, see failure().
+    bool print(std::vector<unsigned char>& pixels, std::vector<unsigned char>& forScreen);
     double samplesPerPixel() const override;
     std::string failure() const override;
     float noise() const override;
