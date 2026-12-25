@@ -10,11 +10,11 @@ const float kSineOfLargestStep = std::sin(radians(kLargestStepDegrees));
 
 struct SegmentEnd {
     float borderLength = 0;
-    float borderLengthWithSimilar = 0;
+    float borderLengthWithPossibleSegments = 0;
     float widestSquaredChord = 0;
 
-    bool goesOnIntoSimilarSegment() const {
-        return borderLengthWithSimilar > 0.3f * borderLength && widestSquaredChord < kLargestStepSquaredChord;
+    bool goesOnIntoPossibleSegment() const {
+        return borderLengthWithPossibleSegments > 0.3f * borderLength && widestSquaredChord < kLargestStepSquaredChord;
     }
 };
 
@@ -24,20 +24,20 @@ struct Segment {
 
     float length() const { return high - low; }
     bool goesOnAtBothEnds() const {
-        return ends[0].goesOnIntoSimilarSegment() && ends[1].goesOnIntoSimilarSegment();
+        return ends[0].goesOnIntoPossibleSegment() && ends[1].goesOnIntoPossibleSegment();
     }
 };
 
 struct Connection {
-    uint32_t segment, end, nextSegment;
+    uint32_t cylinder, end, nextCylinder;
 };
 
 class BendFinder {
 public:
     explicit BendFinder(const Surfaces& surfaces)
-        : surfaces_(surfaces), mesh_(surfaces.mesh), segments_(surfaces.cylinders.size()) {}
+        : surfaces_(surfaces), mesh_(surfaces.mesh), segmentOfCylinder_(surfaces.cylinders.size()) {}
 
-    std::vector<char> findSegmentsOfBends();
+    std::vector<char> findCylindersInBends();
 
 private:
     const Cylinder& cylinderOf(uint32_t face) const { return surfaces_.cylinders[surfaces_.faces[face].cylinder]; }
@@ -50,28 +50,28 @@ private:
 
     const Surfaces& surfaces_;
     const WeldedMesh& mesh_;
-    std::vector<Segment> segments_;
+    std::vector<Segment> segmentOfCylinder_;
     std::vector<Connection> connections_;
 };
 
-std::vector<char> BendFinder::findSegmentsOfBends() {
+std::vector<char> BendFinder::findCylindersInBends() {
     const float kMostTimesAsLong = 3;
     const std::vector<uint32_t> faces = facesOfPossibleSegments();
     for (uint32_t face : faces) measureLength(face);
     for (uint32_t face : faces) examineEnds(face);
 
-    std::vector<char> isInsideBend(segments_.size());
-    for (size_t i = 0; i < segments_.size(); ++i) isInsideBend[i] = segments_[i].goesOnAtBothEnds();
+    std::vector<char> isMiddleOfBend(segmentOfCylinder_.size());
+    for (size_t i = 0; i < segmentOfCylinder_.size(); ++i) isMiddleOfBend[i] = segmentOfCylinder_[i].goesOnAtBothEnds();
 
-    std::vector<char> isInBend = isInsideBend;
+    std::vector<char> isPartOfBend = isMiddleOfBend;
     for (const Connection& connection : connections_) {
-        const Segment& segment = segments_[connection.segment];
-        const float lengthRatio = segment.length() / segments_[connection.nextSegment].length();
+        const Segment& segment = segmentOfCylinder_[connection.cylinder];
+        const float lengthRatio = segment.length() / segmentOfCylinder_[connection.nextCylinder].length();
         const bool isFirstOrLastOfBend =
-            isInsideBend[connection.nextSegment] && segment.ends[connection.end].goesOnIntoSimilarSegment();
-        if (isFirstOrLastOfBend && lengthRatio < kMostTimesAsLong) isInBend[connection.segment] = true;
+            isMiddleOfBend[connection.nextCylinder] && segment.ends[connection.end].goesOnIntoPossibleSegment();
+        if (isFirstOrLastOfBend && lengthRatio < kMostTimesAsLong) isPartOfBend[connection.cylinder] = true;
     }
-    return isInBend;
+    return isPartOfBend;
 }
 
 bool BendFinder::isBesideFaceTurnedByOneStep(uint32_t face) const {
@@ -87,7 +87,7 @@ bool BendFinder::isBesideFaceTurnedByOneStep(uint32_t face) const {
 
 std::vector<uint32_t> BendFinder::facesOfPossibleSegments() const {
     std::vector<uint32_t> faces;
-    std::vector<char> isPossible(segments_.size());
+    std::vector<char> isPossible(segmentOfCylinder_.size());
     for (uint32_t f = 0; f < surfaces_.faceCount(); ++f) {
         const uint32_t cylinder = surfaces_.faces[f].cylinder;
         if (cylinder == kNone) continue;
@@ -102,7 +102,7 @@ std::vector<uint32_t> BendFinder::facesOfPossibleSegments() const {
 
 void BendFinder::measureLength(uint32_t face) {
     const Cylinder& cylinder = cylinderOf(face);
-    Segment& segment = segments_[surfaces_.faces[face].cylinder];
+    Segment& segment = segmentOfCylinder_[surfaces_.faces[face].cylinder];
     for (Vec3f position : surfaces_.positionsOf(face)) {
         const float alongAxis = dot(position - cylinder.pointOnAxis, cylinder.axis);
         segment.low = std::min(segment.low, alongAxis);
@@ -117,10 +117,10 @@ void BendFinder::examineEnds(uint32_t face) {
 }
 
 void BendFinder::examineEndEdge(uint32_t face, uint32_t edge, uint32_t other) {
-    const uint32_t id = surfaces_.faces[face].cylinder;
-    const uint32_t otherId = surfaces_.faces[other].cylinder;
-    const Cylinder& cylinder = surfaces_.cylinders[id];
-    Segment& segment = segments_[id];
+    const uint32_t cylinderIndex = surfaces_.faces[face].cylinder;
+    const uint32_t nextCylinderIndex = surfaces_.faces[other].cylinder;
+    const Cylinder& cylinder = surfaces_.cylinders[cylinderIndex];
+    Segment& segment = segmentOfCylinder_[cylinderIndex];
 
     const Vec3f from = mesh_.position(edge);
     const Vec3f to = mesh_.position(nextCorner(edge));
@@ -149,12 +149,13 @@ void BendFinder::examineEndEdge(uint32_t face, uint32_t edge, uint32_t other) {
 
     const Vec3f direction = (to - from) * (1 / edgeLength);
     if (!reachesFromEdge(other, from, direction, segment.length() / 3)) return;
-    end.borderLengthWithSimilar += edgeLength;
+    end.borderLengthWithPossibleSegments += edgeLength;
 
     const float kLeastCosineBetweenAxes = 0.9f;
-    if (otherId == kNone) return;
-    const float cosineBetweenAxes = std::fabs(dot(cylinder.axis, surfaces_.cylinders[otherId].axis));
-    if (cosineBetweenAxes > kLeastCosineBetweenAxes) connections_.push_back({id, endIndex, otherId});
+    if (nextCylinderIndex == kNone) return;
+    const float cosineBetweenAxes = std::fabs(dot(cylinder.axis, surfaces_.cylinders[nextCylinderIndex].axis));
+    const bool isNearlyInLine = cosineBetweenAxes > kLeastCosineBetweenAxes;
+    if (isNearlyInLine) connections_.push_back({cylinderIndex, endIndex, nextCylinderIndex});
 }
 
 bool BendFinder::reachesFromEdge(uint32_t face, Vec3f from, Vec3f direction, float distance) const {
@@ -168,9 +169,9 @@ bool BendFinder::reachesFromEdge(uint32_t face, Vec3f from, Vec3f direction, flo
 }
 
 void releaseSegmentsOfBentPipes(Surfaces& surfaces) {
-    const std::vector<char> isInBend = BendFinder(surfaces).findSegmentsOfBends();
+    const std::vector<char> isPartOfBend = BendFinder(surfaces).findCylindersInBends();
     for (Face& face : surfaces.faces) {
-        if (face.cylinder != kNone && isInBend[face.cylinder]) face.cylinder = kNone;
+        if (face.cylinder != kNone && isPartOfBend[face.cylinder]) face.cylinder = kNone;
     }
 }
 
