@@ -9,17 +9,16 @@
 
 void smoothNormals(Mesh& mesh, double creaseDegrees) {
     using namespace normals;
-    const double kMostCreaseDegreesBeforeBoxesLookRound = 45;
-    const size_t kFloatsPerTriangle = 18;
-    if (mesh.vertices.size() < kFloatsPerTriangle) return;
+    const double kBoxSafeCreaseDegrees = 45;
+    if (mesh.triangleCount() == 0) return;
 
     const WeldedMesh welded(mesh.vertices);
-    Surfaces surfaces(welded, static_cast<float>(std::min(creaseDegrees, kMostCreaseDegreesBeforeBoxesLookRound)));
-    const int kPassesForSliversFoldedOntoEachOther = 2;
-    for (int pass = 0; pass < kPassesForSliversFoldedOntoEachOther; ++pass) straightenFoldedSlivers(surfaces);
+    Surfaces surfaces(welded, static_cast<float>(std::min(creaseDegrees, kBoxSafeCreaseDegrees)));
+    const int kStraighteningPasses = 2;
+    for (int pass = 0; pass < kStraighteningPasses; ++pass) straightenFoldedNarrowFaces(surfaces);
     findCylinders(surfaces);
-    dropPiecesOfBentPipes(surfaces);
+    releaseSegmentsOfBentPipes(surfaces);
     markFlatFaces(surfaces);
-    limitSmoothMeetings(surfaces);
+    setBlendLimits(surfaces);
     setCornerNormals(surfaces, mesh.vertices);
 }

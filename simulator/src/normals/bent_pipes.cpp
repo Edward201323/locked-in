@@ -4,171 +4,175 @@ namespace normals {
 
 namespace {
 
-const float kLargestRingStepDegrees = 16;
-const float kLargestRingStep = squaredChordOfDegrees(kLargestRingStepDegrees);
-const float kSineOfLargestRingStep = std::sin(radians(kLargestRingStepDegrees));
+const float kLargestStepDegrees = 16;
+const float kLargestStepSquaredChord = squaredChordOfDegrees(kLargestStepDegrees);
+const float kSineOfLargestStep = std::sin(radians(kLargestStepDegrees));
 
-struct PieceEnd {
+struct SegmentEnd {
     float borderLength = 0;
-    float similarBorderLength = 0;
-    float widestTurn = 0;
+    float borderLengthWithPossibleSegments = 0;
+    float widestSquaredChord = 0;
 
-    bool goesOnIntoSimilarPiece() const {
-        return similarBorderLength > 0.3f * borderLength && widestTurn < kLargestRingStep;
+    bool goesOnIntoPossibleSegment() const {
+        return borderLengthWithPossibleSegments > 0.3f * borderLength && widestSquaredChord < kLargestStepSquaredChord;
     }
 };
 
-struct Piece {
+struct Segment {
     float low = 1e9f, high = -1e9f;
-    PieceEnd ends[2];
+    SegmentEnd ends[2];
 
     float length() const { return high - low; }
-    bool goesOnAtBothEnds() const { return ends[0].goesOnIntoSimilarPiece() && ends[1].goesOnIntoSimilarPiece(); }
-};
-
-struct Joint {
-    uint32_t piece, end, otherPiece;
-};
-
-class BentPipes {
-public:
-    explicit BentPipes(Surfaces& surfaces)
-        : surfaces_(surfaces), mesh_(surfaces.mesh), pieces_(surfaces.cylinders.size()) {}
-
-    void drop() {
-        listStripsOfPossiblePieces();
-        for (uint32_t strip : strips_) measureLength(strip);
-        for (uint32_t strip : strips_) examineEnds(strip);
-        const std::vector<char> isPieceOfRing = findPiecesOfRings();
-        for (Face& face : surfaces_.faces) {
-            if (face.cylinder != kNone && isPieceOfRing[face.cylinder]) face.cylinder = kNone;
-        }
+    bool goesOnAtBothEnds() const {
+        return ends[0].goesOnIntoPossibleSegment() && ends[1].goesOnIntoPossibleSegment();
     }
+};
+
+struct Connection {
+    uint32_t cylinder, end, nextCylinder;
+};
+
+class BendFinder {
+public:
+    explicit BendFinder(const Surfaces& surfaces)
+        : surfaces_(surfaces), mesh_(surfaces.mesh), segmentOfCylinder_(surfaces.cylinders.size()) {}
+
+    std::vector<char> findCylindersInBends();
 
 private:
     const Cylinder& cylinderOf(uint32_t face) const { return surfaces_.cylinders[surfaces_.faces[face].cylinder]; }
-    bool turnsSlightlyAtEnd(uint32_t strip) const;
-    void listStripsOfPossiblePieces();
-    void measureLength(uint32_t strip);
-    void examineEnds(uint32_t strip);
-    void examineEndEdge(uint32_t strip, uint32_t edge, uint32_t other);
+    bool isBesideFaceTurnedByOneStep(uint32_t face) const;
+    std::vector<uint32_t> facesOfPossibleSegments() const;
+    void measureLength(uint32_t face);
+    void examineEnds(uint32_t face);
+    void examineEndEdge(uint32_t face, uint32_t edge, uint32_t other);
     bool reachesFromEdge(uint32_t face, Vec3f from, Vec3f direction, float distance) const;
-    std::vector<char> findPiecesOfRings() const;
 
-    Surfaces& surfaces_;
+    const Surfaces& surfaces_;
     const WeldedMesh& mesh_;
-    std::vector<uint32_t> strips_;
-    std::vector<Piece> pieces_;
-    std::vector<Joint> joints_;
+    std::vector<Segment> segmentOfCylinder_;
+    std::vector<Connection> connections_;
 };
 
-bool BentPipes::turnsSlightlyAtEnd(uint32_t strip) const {
-    const Vec3f axis = cylinderOf(strip).axis;
-    bool turnsSlightly = false;
-    surfaces_.forEachBorderEdge(strip, [&](uint32_t, uint32_t other) {
-        const Face& face = surfaces_.faces[other];
-        if (face.cylinder != surfaces_.faces[strip].cylinder &&
-            std::fabs(dot(axis, face.normal)) < kSineOfLargestRingStep &&
-            surfaces_.turnBetween(strip, other) < kLargestRingStep) {
-            turnsSlightly = true;
-        }
-    });
-    return turnsSlightly;
+std::vector<char> BendFinder::findCylindersInBends() {
+    const float kMostTimesAsLong = 3;
+    const std::vector<uint32_t> faces = facesOfPossibleSegments();
+    for (uint32_t face : faces) measureLength(face);
+    for (uint32_t face : faces) examineEnds(face);
+
+    std::vector<char> isMiddleOfBend(segmentOfCylinder_.size());
+    for (size_t i = 0; i < segmentOfCylinder_.size(); ++i) isMiddleOfBend[i] = segmentOfCylinder_[i].goesOnAtBothEnds();
+
+    std::vector<char> isPartOfBend = isMiddleOfBend;
+    for (const Connection& connection : connections_) {
+        const Segment& segment = segmentOfCylinder_[connection.cylinder];
+        const float lengthRatio = segment.length() / segmentOfCylinder_[connection.nextCylinder].length();
+        const bool isFirstOrLastOfBend =
+            isMiddleOfBend[connection.nextCylinder] && segment.ends[connection.end].goesOnIntoPossibleSegment();
+        if (isFirstOrLastOfBend && lengthRatio < kMostTimesAsLong) isPartOfBend[connection.cylinder] = true;
+    }
+    return isPartOfBend;
 }
 
-void BentPipes::listStripsOfPossiblePieces() {
-    std::vector<char> isPossible(pieces_.size());
+bool BendFinder::isBesideFaceTurnedByOneStep(uint32_t face) const {
+    const Vec3f axis = cylinderOf(face).axis;
+    bool isBeside = false;
+    surfaces_.forEachBorderEdge(face, [&](uint32_t, uint32_t other) {
+        if (surfaces_.faces[other].cylinder == surfaces_.faces[face].cylinder) return;
+        const bool leansLittle = std::fabs(dot(axis, surfaces_.faces[other].normal)) < kSineOfLargestStep;
+        if (leansLittle && surfaces_.squaredChordBetween(face, other) < kLargestStepSquaredChord) isBeside = true;
+    });
+    return isBeside;
+}
+
+std::vector<uint32_t> BendFinder::facesOfPossibleSegments() const {
+    std::vector<uint32_t> faces;
+    std::vector<char> isPossible(segmentOfCylinder_.size());
     for (uint32_t f = 0; f < surfaces_.faceCount(); ++f) {
         const uint32_t cylinder = surfaces_.faces[f].cylinder;
-        if (cylinder != kNone && !isPossible[cylinder]) isPossible[cylinder] = turnsSlightlyAtEnd(f);
+        if (cylinder == kNone) continue;
+        faces.push_back(f);
+        if (!isPossible[cylinder]) isPossible[cylinder] = isBesideFaceTurnedByOneStep(f);
     }
-    for (uint32_t f = 0; f < surfaces_.faceCount(); ++f) {
-        const uint32_t cylinder = surfaces_.faces[f].cylinder;
-        if (cylinder != kNone && isPossible[cylinder]) strips_.push_back(f);
+    const auto impossible = std::remove_if(faces.begin(), faces.end(),
+                                           [&](uint32_t face) { return !isPossible[surfaces_.faces[face].cylinder]; });
+    faces.erase(impossible, faces.end());
+    return faces;
+}
+
+void BendFinder::measureLength(uint32_t face) {
+    const Cylinder& cylinder = cylinderOf(face);
+    Segment& segment = segmentOfCylinder_[surfaces_.faces[face].cylinder];
+    for (Vec3f position : surfaces_.positionsOf(face)) {
+        const float alongAxis = dot(position - cylinder.pointOnAxis, cylinder.axis);
+        segment.low = std::min(segment.low, alongAxis);
+        segment.high = std::max(segment.high, alongAxis);
     }
 }
 
-void BentPipes::measureLength(uint32_t strip) {
-    const Cylinder& cylinder = cylinderOf(strip);
-    Piece& piece = pieces_[surfaces_.faces[strip].cylinder];
-    const Range& places = surfaces_.faces[strip].places;
-    for (uint32_t i = places.begin; i < places.end; ++i) {
-        const float alongAxis = dot(surfaces_.facePlaces[i] - cylinder.pointOnAxis, cylinder.axis);
-        piece.low = std::min(piece.low, alongAxis);
-        piece.high = std::max(piece.high, alongAxis);
-    }
-}
-
-void BentPipes::examineEnds(uint32_t strip) {
-    surfaces_.forEachBorderEdge(strip, [&](uint32_t edge, uint32_t other) {
-        if (surfaces_.faces[other].cylinder != surfaces_.faces[strip].cylinder) examineEndEdge(strip, edge, other);
+void BendFinder::examineEnds(uint32_t face) {
+    surfaces_.forEachBorderEdge(face, [&](uint32_t edge, uint32_t other) {
+        if (surfaces_.faces[other].cylinder != surfaces_.faces[face].cylinder) examineEndEdge(face, edge, other);
     });
 }
 
-void BentPipes::examineEndEdge(uint32_t strip, uint32_t edge, uint32_t other) {
-    const uint32_t id = surfaces_.faces[strip].cylinder;
-    const uint32_t otherId = surfaces_.faces[other].cylinder;
-    const Cylinder& cylinder = surfaces_.cylinders[id];
-    Piece& piece = pieces_[id];
+void BendFinder::examineEndEdge(uint32_t face, uint32_t edge, uint32_t other) {
+    const uint32_t cylinderIndex = surfaces_.faces[face].cylinder;
+    const uint32_t nextCylinderIndex = surfaces_.faces[other].cylinder;
+    const Cylinder& cylinder = surfaces_.cylinders[cylinderIndex];
+    Segment& segment = segmentOfCylinder_[cylinderIndex];
 
-    const Vec3f from = mesh_.place(edge);
-    const Vec3f to = mesh_.place(nextCorner(edge));
+    const Vec3f from = mesh_.position(edge);
+    const Vec3f to = mesh_.position(nextCorner(edge));
     const float edgeLength = length(to - from);
     const float lengthAlongAxis = std::fabs(dot(to - from, cylinder.axis));
-    if (lengthAlongAxis > 0.5f * edgeLength) return;
+    const bool isSideEdge = lengthAlongAxis > 0.5f * edgeLength;
+    if (isSideEdge) return;
 
     const float middle = dot((from + to) * 0.5f - cylinder.pointOnAxis, cylinder.axis);
-    const uint32_t endIndex = middle * 2 > piece.low + piece.high ? 1 : 0;
-    PieceEnd& end = piece.ends[endIndex];
+    const uint32_t endIndex = middle * 2 > segment.low + segment.high ? 1 : 0;
+    SegmentEnd& end = segment.ends[endIndex];
     end.borderLength += edgeLength;
-    const float turn = surfaces_.turnBetween(strip, other);
-    if (turn > surfaces_.creaseTurn) return;
-    end.widestTurn = std::max(end.widestTurn, turn);
+    const float squaredChordAcross = surfaces_.squaredChordBetween(face, other);
+    if (squaredChordAcross > surfaces_.creaseSquaredChord) return;
+    end.widestSquaredChord = std::max(end.widestSquaredChord, squaredChordAcross);
 
     const bool isSlanted = lengthAlongAxis > 0.2f * edgeLength;
-    const bool leansTooFar = std::fabs(dot(cylinder.axis, surfaces_.faces[other].normal)) > kSineOfLargestRingStep;
+    const bool leansTooFar = std::fabs(dot(cylinder.axis, surfaces_.faces[other].normal)) > kSineOfLargestStep;
     if (isSlanted || leansTooFar) return;
 
-    const float distanceFromRingCurve = piece.length() * std::sqrt(turn) / 8;
-    const float mostDistance = std::max(100 * mesh_.tolerance, 0.04f / std::fabs(cylinder.signedCurvature));
-    if (distanceFromRingCurve > mostDistance) return;
+    const float kMostSagittaOverRadius = 0.04f;
+    const float mostSagitta =
+        std::max(100 * mesh_.positionTolerance, kMostSagittaOverRadius / std::fabs(cylinder.signedCurvature));
+    const float sagittaOfBend = segment.length() * std::sqrt(squaredChordAcross) / 8;
+    if (sagittaOfBend > mostSagitta) return;
 
     const Vec3f direction = (to - from) * (1 / edgeLength);
-    if (!reachesFromEdge(other, from, direction, piece.length() / 3)) return;
-    end.similarBorderLength += edgeLength;
+    if (!reachesFromEdge(other, from, direction, segment.length() / 3)) return;
+    end.borderLengthWithPossibleSegments += edgeLength;
 
-    const bool isOnSamePipe =
-        otherId != kNone && std::fabs(dot(cylinder.axis, surfaces_.cylinders[otherId].axis)) > 0.9f;
-    if (isOnSamePipe) joints_.push_back({id, endIndex, otherId});
+    const float kLeastCosineBetweenAxes = 0.9f;
+    if (nextCylinderIndex == kNone) return;
+    const float cosineBetweenAxes = std::fabs(dot(cylinder.axis, surfaces_.cylinders[nextCylinderIndex].axis));
+    const bool isNearlyInLine = cosineBetweenAxes > kLeastCosineBetweenAxes;
+    if (isNearlyInLine) connections_.push_back({cylinderIndex, endIndex, nextCylinderIndex});
 }
 
-bool BentPipes::reachesFromEdge(uint32_t face, Vec3f from, Vec3f direction, float distance) const {
-    const Range& places = surfaces_.faces[face].places;
-    for (uint32_t i = places.begin; i < places.end; ++i) {
-        const Vec3f offset = cross(surfaces_.facePlaces[i] - from, direction);
+bool BendFinder::reachesFromEdge(uint32_t face, Vec3f from, Vec3f direction, float distance) const {
+    for (Vec3f position : surfaces_.positionsOf(face)) {
+        const Vec3f offset = cross(position - from, direction);
         if (dot(offset, offset) >= distance * distance) return true;
     }
     return false;
 }
 
-std::vector<char> BentPipes::findPiecesOfRings() const {
-    std::vector<char> isInMiddleOfRow(pieces_.size());
-    for (size_t i = 0; i < pieces_.size(); ++i) isInMiddleOfRow[i] = pieces_[i].goesOnAtBothEnds();
+}
 
-    std::vector<char> isPieceOfRing = isInMiddleOfRow;
-    for (const Joint& joint : joints_) {
-        const Piece& piece = pieces_[joint.piece];
-        const float lengthRatio = piece.length() / pieces_[joint.otherPiece].length();
-        const bool isEndOfRow = isInMiddleOfRow[joint.otherPiece] && piece.ends[joint.end].goesOnIntoSimilarPiece();
-        if (isEndOfRow && lengthRatio < 3) isPieceOfRing[joint.piece] = true;
+void releaseSegmentsOfBentPipes(Surfaces& surfaces) {
+    const std::vector<char> isPartOfBend = BendFinder(surfaces).findCylindersInBends();
+    for (Face& face : surfaces.faces) {
+        if (face.cylinder != kNone && isPartOfBend[face.cylinder]) face.cylinder = kNone;
     }
-    return isPieceOfRing;
-}
-
-}
-
-void dropPiecesOfBentPipes(Surfaces& surfaces) {
-    BentPipes(surfaces).drop();
 }
 
 }

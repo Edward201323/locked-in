@@ -4,6 +4,6 @@
 
 namespace normals {
 
-void dropPiecesOfBentPipes(Surfaces& surfaces);
+void releaseSegmentsOfBentPipes(Surfaces& surfaces);
 
 }

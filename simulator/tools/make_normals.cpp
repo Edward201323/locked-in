@@ -9,9 +9,10 @@ int main(int argc, char** argv) {
     }
     std::map<std::string, Mesh> meshes;
     for (int i = 2; i < argc; ++i) meshes.emplace(argv[i], Mesh());
+    const NormalStore nothingStored;
     int computed = 0;
     std::string error;
-    if (!loadParts(meshes, NormalStore(""), computed, error) || !NormalStore::write(argv[1], meshes, error)) {
+    if (!loadParts(meshes, nothingStored, computed, error) || !NormalStore::write(argv[1], meshes, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }

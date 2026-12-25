@@ -1,35 +1,36 @@
 #include "surfaces.h"
 
+#include <optional>
 #include <utility>
 
 namespace normals {
 
 Surfaces::Surfaces(const WeldedMesh& weldedMesh, float creaseDegrees)
     : mesh(weldedMesh),
-      creaseTurn(squaredChordOfDegrees(creaseDegrees)),
-      gentleTurn(squaredChordOfDegrees(std::min(20.0f, creaseDegrees))) {
+      creaseSquaredChord(squaredChordOfDegrees(creaseDegrees)),
+      gentleSquaredChord(squaredChordOfDegrees(std::min(20.0f, creaseDegrees))) {
     faceOfTriangle.assign(mesh.triangleCount(), kNone);
     faceTriangles.reserve(mesh.triangleCount());
-    facePlaces.reserve(mesh.cornerCount());
+    facePositions.reserve(mesh.cornerCount());
     faces.reserve(mesh.triangleCount());
     for (uint32_t triangle : roughlyLargestFirst(mesh.doubledAreas)) {
         if (faceOfTriangle[triangle] == kNone) growFace(triangle);
     }
 }
 
-void Surfaces::growFace(uint32_t largestTriangle) {
-    const float kSamePlaneTurn = squaredChordOfDegrees(0.05f);
-    const float mostOffPlane = 0.35f * mesh.tolerance;
-    const Vec3f planeNormal = mesh.triangleNormals[largestTriangle];
-    const Vec3f planePoint = mesh.place(largestTriangle * 3);
+void Surfaces::growFace(uint32_t seedTriangle) {
+    const float kSamePlaneSquaredChord = squaredChordOfDegrees(0.05f);
+    const float mostOffPlane = 0.35f * mesh.positionTolerance;
+    const Vec3f planeNormal = mesh.triangleNormals[seedTriangle];
+    const Vec3f planePoint = mesh.position(seedTriangle * 3);
     const uint32_t id = faceCount();
 
     Face face;
     face.triangles.begin = static_cast<uint32_t>(faceTriangles.size());
-    face.places.begin = static_cast<uint32_t>(facePlaces.size());
-    faceOfTriangle[largestTriangle] = id;
-    faceTriangles.push_back(largestTriangle);
-    for (uint32_t c = largestTriangle * 3; c < largestTriangle * 3 + 3; ++c) facePlaces.push_back(mesh.place(c));
+    face.positions.begin = static_cast<uint32_t>(facePositions.size());
+    faceOfTriangle[seedTriangle] = id;
+    faceTriangles.push_back(seedTriangle);
+    for (uint32_t c = seedTriangle * 3; c < seedTriangle * 3 + 3; ++c) facePositions.push_back(mesh.position(c));
 
     for (size_t i = face.triangles.begin; i < faceTriangles.size(); ++i) {
         const uint32_t firstEdge = faceTriangles[i] * 3;
@@ -38,179 +39,218 @@ void Surfaces::growFace(uint32_t largestTriangle) {
             if (twin == kNone) continue;
             const uint32_t other = twin / 3;
             if (faceOfTriangle[other] != kNone) continue;
-            if (!mesh.isSliver[other] && squaredChord(planeNormal, mesh.triangleNormals[other]) > kSamePlaneTurn) {
-                continue;
-            }
-            const Vec3f newPlace = mesh.place(previousCorner(twin));
-            if (std::fabs(dot(newPlace - planePoint, planeNormal)) > mostOffPlane) continue;
+            const bool isTilted = !mesh.isSliver[other] &&
+                                  squaredChord(planeNormal, mesh.triangleNormals[other]) > kSamePlaneSquaredChord;
+            if (isTilted) continue;
+            const Vec3f newPosition = mesh.position(oppositeCorner(twin));
+            if (std::fabs(dot(newPosition - planePoint, planeNormal)) > mostOffPlane) continue;
             faceOfTriangle[other] = id;
             faceTriangles.push_back(other);
-            facePlaces.push_back(newPlace);
+            facePositions.push_back(newPosition);
         }
     }
     face.triangles.end = static_cast<uint32_t>(faceTriangles.size());
-    face.places.end = static_cast<uint32_t>(facePlaces.size());
-    measureFace(face, largestTriangle);
+    face.positions.end = static_cast<uint32_t>(facePositions.size());
+    measureFace(face);
     faces.push_back(face);
 }
 
-void Surfaces::measureFace(Face& face, uint32_t largestTriangle) {
+void Surfaces::measureFace(Face& face) const {
+    const Span<uint32_t> triangles(faceTriangles, face.triangles);
     Vec3f weightedNormal;
     float area = 0;
-    for (uint32_t i = face.triangles.begin; i < face.triangles.end; ++i) {
-        const uint32_t triangle = faceTriangles[i];
+    for (uint32_t triangle : triangles) {
         weightedNormal = weightedNormal + mesh.triangleNormals[triangle] * mesh.doubledAreas[triangle];
         area += mesh.doubledAreas[triangle] / 2;
     }
-    face.normal = area > 0 ? normalize(weightedNormal) : mesh.triangleNormals[largestTriangle];
+    face.normal = area > 0 ? normalize(weightedNormal) : mesh.triangleNormals[triangles[0]];
 
-    Vec3f low = facePlaces[face.places.begin];
-    Vec3f high = low;
-    for (uint32_t i = face.places.begin; i < face.places.end; ++i) {
-        low = minPerAxis(low, facePlaces[i]);
-        high = maxPerAxis(high, facePlaces[i]);
+    const Span<Vec3f> positions(facePositions, face.positions);
+    Vec3f low = positions[0];
+    Vec3f high = positions[0];
+    for (Vec3f position : positions) {
+        low = minPerAxis(low, position);
+        high = maxPerAxis(high, position);
     }
     const float diagonal = length(high - low);
     face.width = diagonal > 0 ? area / diagonal : 0;
 }
 
-Vec3f Surfaces::exactNormal(uint32_t face, Vec3f at) const {
-    if (faces[face].cylinder == kNone) return faces[face].normal;
-    const Cylinder& cylinder = cylinders[faces[face].cylinder];
-    const Vec3f fromAxis = at - cylinder.pointOnAxis;
-    const Vec3f nearlyUnit =
-        (fromAxis - cylinder.axis * dot(fromAxis, cylinder.axis)) * cylinder.signedCurvature;
-    return nearlyUnit * (1.5f - 0.5f * dot(nearlyUnit, nearlyUnit));
-}
-
 namespace {
 
-bool findNormalAroundFold(const Surfaces& surfaces, uint32_t f, Vec3f& normalAround) {
-    const float kLeastFoldTurn = squaredChordOfDegrees(6);
-    const float kMostFoldTurn = squaredChordOfDegrees(50);
+std::optional<Vec3f> normalAroundIfFoldedOut(const Surfaces& surfaces, uint32_t f) {
+    const float kMostWidthInTolerances = 100;
+    const float kMostFoldHeightInTolerances = 40;
+    const float kLeastFoldSquaredChord = squaredChordOfDegrees(6);
+    const float kMostFoldSquaredChord = squaredChordOfDegrees(50);
+    const float kLeastShareWithinMostFold = 0.9f;
+    const float kLeastShareOfLongEdge = 0.1f;
     const WeldedMesh& mesh = surfaces.mesh;
     const Face& face = surfaces.faces[f];
-    if (face.width > 100 * mesh.tolerance || face.width < mesh.sliverHeight) return false;
+    if (surfaces.isSliver(f) || face.width > kMostWidthInTolerances * mesh.positionTolerance) return std::nullopt;
 
-    Vec3f sum;
+    Vec3f weightedNormal;
     float borderLength = 0;
-    float countedLength = 0;
+    float lengthWithinMostFold = 0;
     surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
-        const float edgeLength = length(mesh.edge(edge));
+        const float edgeLength = length(mesh.edgeStartingAt(edge));
         borderLength += edgeLength;
-        if (surfaces.turnBetween(f, other) > kMostFoldTurn) return;
-        countedLength += edgeLength;
-        sum = sum + surfaces.faces[other].normal * edgeLength;
+        if (surfaces.squaredChordBetween(f, other) > kMostFoldSquaredChord) return;
+        lengthWithinMostFold += edgeLength;
+        weightedNormal = weightedNormal + surfaces.faces[other].normal * edgeLength;
     });
-    normalAround = normalize(sum);
-    const float foldTurn = squaredChord(face.normal, normalAround);
-    if (countedLength < 0.9f * borderLength || foldTurn < kLeastFoldTurn) return false;
-    const float foldHeight = 2 * face.width * std::sqrt(foldTurn);
-    if (foldHeight > 40 * mesh.tolerance) return false;
+    const Vec3f normalAround = normalize(weightedNormal);
+    const float foldSquaredChord = squaredChord(face.normal, normalAround);
+    if (lengthWithinMostFold < kLeastShareWithinMostFold * borderLength) return std::nullopt;
+    if (foldSquaredChord < kLeastFoldSquaredChord) return std::nullopt;
+    const float triangleHeight = 2 * face.width;
+    const float foldHeight = triangleHeight * std::sqrt(foldSquaredChord);
+    if (foldHeight > kMostFoldHeightInTolerances * mesh.positionTolerance) return std::nullopt;
 
+    const float squaredChordOfHalfFold = foldSquaredChord / 4;
     bool neighboursAgree = true;
     surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
-        const bool isLongEdge = length(mesh.edge(edge)) > 0.1f * borderLength;
-        if (isLongEdge && squaredChord(surfaces.faces[other].normal, normalAround) > foldTurn / 4) {
-            neighboursAgree = false;
-        }
+        const bool isLongEdge = length(mesh.edgeStartingAt(edge)) > kLeastShareOfLongEdge * borderLength;
+        const float disagreement = squaredChord(surfaces.faces[other].normal, normalAround);
+        if (isLongEdge && disagreement > squaredChordOfHalfFold) neighboursAgree = false;
     });
-    return neighboursAgree;
+    if (!neighboursAgree) return std::nullopt;
+    return normalAround;
+}
+
+struct BorderLengths {
+    float whole = 0;
+    float gentle = 0;
+    float smoothIntoWide = 0;
+    float fineIntoWide = 0;
+};
+
+BorderLengths measureBorder(const Surfaces& surfaces, uint32_t f) {
+    const float kSquaredChordOf5Degrees = squaredChordOfDegrees(5);
+    BorderLengths border;
+    surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
+        const float edgeLength = length(surfaces.mesh.edgeStartingAt(edge));
+        const float squaredChordAcross = surfaces.squaredChordBetween(f, other);
+        border.whole += edgeLength;
+        if (squaredChordAcross > surfaces.creaseSquaredChord) return;
+        if (squaredChordAcross < surfaces.gentleSquaredChord) border.gentle += edgeLength;
+        const bool isIntoWide = surfaces.faces[other].width > surfaces.faces[f].width / 3;
+        if (isIntoWide) border.smoothIntoWide += edgeLength;
+        if (isIntoWide && squaredChordAcross < kSquaredChordOf5Degrees) border.fineIntoWide += edgeLength;
+    });
+    return border;
 }
 
 struct Turn {
-    Vec3f axis;
+    Vec3f axisTimesSine;
     bool isIntoSimilarWidth;
 };
 
-bool goesOnTurningOnOtherSide(const std::vector<Turn>& turns) {
+std::vector<Turn> smoothTurnsAcrossBorder(const Surfaces& surfaces, uint32_t f) {
+    const Face& face = surfaces.faces[f];
+    std::vector<Turn> turns;
+    surfaces.forEachBorderEdge(f, [&](uint32_t, uint32_t otherIndex) {
+        if (surfaces.squaredChordBetween(f, otherIndex) > surfaces.creaseSquaredChord) return;
+        const Face& other = surfaces.faces[otherIndex];
+        const bool isIntoSimilarWidth = other.width > face.width / 3 && other.width < face.width * 3;
+        turns.push_back({cross(face.normal, other.normal), isIntoSimilarWidth});
+    });
+    return turns;
+}
+
+bool isStepOfCurve(const Surfaces& surfaces, uint32_t f) {
+    const float kLeastSquaredCosine = 0.2f;
+    const float kMostSquaredSineRatio = 3 * 3;
+    const std::vector<Turn> turns = smoothTurnsAcrossBorder(surfaces, f);
     for (const Turn& a : turns) {
         if (!a.isIntoSimilarWidth) continue;
         for (const Turn& b : turns) {
-            const float aa = dot(a.axis, a.axis);
-            const float bb = dot(b.axis, b.axis);
-            const float ab = dot(a.axis, b.axis);
-            const bool areOpposite = ab < 0 && ab * ab > 0.2f * aa * bb;
-            const bool areSimilar = aa < 9 * bb && bb < 9 * aa;
+            const float aa = dot(a.axisTimesSine, a.axisTimesSine);
+            const float bb = dot(b.axisTimesSine, b.axisTimesSine);
+            const float ab = dot(a.axisTimesSine, b.axisTimesSine);
+            const bool areOpposite = ab < 0 && ab * ab > kLeastSquaredCosine * aa * bb;
+            const bool areSimilar = aa < kMostSquaredSineRatio * bb && bb < kMostSquaredSineRatio * aa;
             if (areOpposite && areSimilar) return true;
         }
     }
     return false;
 }
 
-bool isFlat(const Surfaces& surfaces, uint32_t f, std::vector<Turn>& turns) {
-    const float kFineTurn = squaredChordOfDegrees(5);
-    const float tolerance = surfaces.mesh.tolerance;
+bool isFlat(const Surfaces& surfaces, uint32_t f) {
+    const float kLeastWidthInTolerances = 50;
+    const float kMostSmallTriangleWidthInTolerances = 200;
+    const float kNearlyAllOfBorder = 0.95f;
+    const float kMuchOfBorder = 0.4f;
+    const float kLittleOfBorder = 0.1f;
     const Face& face = surfaces.faces[f];
-    if (face.cylinder != kNone || face.width < 50 * tolerance) return false;
+    const float tolerance = surfaces.mesh.positionTolerance;
+    if (face.cylinder != kNone || face.width < kLeastWidthInTolerances * tolerance) return false;
 
-    float borderLength = 0;
-    float intoWideLength = 0;
-    float finelyIntoWideLength = 0;
-    float gentleLength = 0;
-    turns.clear();
-    surfaces.forEachBorderEdge(f, [&](uint32_t edge, uint32_t other) {
-        const float edgeLength = length(surfaces.mesh.edge(edge));
-        const float turn = surfaces.turnBetween(f, other);
-        borderLength += edgeLength;
-        if (turn > surfaces.creaseTurn) return;
-        const float otherWidth = surfaces.faces[other].width;
-        const bool isWide = otherWidth > face.width / 3;
-        if (turn < surfaces.gentleTurn) gentleLength += edgeLength;
-        if (isWide) intoWideLength += edgeLength;
-        if (isWide && turn < kFineTurn) finelyIntoWideLength += edgeLength;
-        const bool isSimilarWidth = isWide && otherWidth < face.width * 3;
-        turns.push_back({cross(face.normal, surfaces.faces[other].normal), isSimilarWidth});
+    const BorderLengths border = measureBorder(surfaces, f);
+    const bool isSmallTriangle =
+        surfaces.trianglesOf(f).size() == 1 && face.width < kMostSmallTriangleWidthInTolerances * tolerance;
+    const bool isGentleAllAround = border.gentle > kNearlyAllOfBorder * border.whole;
+    if (isSmallTriangle && isGentleAllAround) return false;
+
+    const bool hasFewSmoothWideNeighbours = border.smoothIntoWide < kMuchOfBorder * border.whole;
+    if (hasFewSmoothWideNeighbours) return true;
+    const bool turnsCoarselyIntoWide = border.fineIntoWide < kLittleOfBorder * border.whole;
+    return turnsCoarselyIntoWide && !isStepOfCurve(surfaces, f);
+}
+
+bool isBesideLargerFlatFaceWithin2Degrees(const Surfaces& surfaces, uint32_t f) {
+    const float kSquaredChordOf2Degrees = squaredChordOfDegrees(2);
+    bool isBeside = false;
+    surfaces.forEachBorderEdge(f, [&](uint32_t, uint32_t other) {
+        const bool isLargerFlat = surfaces.faces[other].isFlat && surfaces.faces[other].width > surfaces.faces[f].width;
+        if (isLargerFlat && surfaces.squaredChordBetween(f, other) < kSquaredChordOf2Degrees) isBeside = true;
     });
-    const bool isSmallTriangleWithoutEdges =
-        face.triangles.size() == 1 && face.width < 200 * tolerance && gentleLength > 0.95f * borderLength;
-    if (isSmallTriangleWithoutEdges) return false;
-    if (intoWideLength < 0.4f * borderLength) return true;
-    return finelyIntoWideLength < 0.1f * borderLength && !goesOnTurningOnOtherSide(turns);
+    return isBeside;
+}
+
+void unmarkFlatFacesBesideLargerOnesInTurn(Surfaces& surfaces) {
+    for (uint32_t f = 0; f < surfaces.faceCount(); ++f) {
+        Face& face = surfaces.faces[f];
+        if (face.isFlat && isBesideLargerFlatFaceWithin2Degrees(surfaces, f)) face.isFlat = false;
+    }
 }
 
 }
 
-void straightenFoldedSlivers(Surfaces& surfaces) {
+void straightenFoldedNarrowFaces(Surfaces& surfaces) {
     std::vector<std::pair<uint32_t, Vec3f>> straightened;
     for (uint32_t f = 0; f < surfaces.faceCount(); ++f) {
-        Vec3f normalAround;
-        if (findNormalAroundFold(surfaces, f, normalAround)) straightened.push_back({f, normalAround});
+        const std::optional<Vec3f> normalAround = normalAroundIfFoldedOut(surfaces, f);
+        if (normalAround) straightened.push_back({f, *normalAround});
     }
     for (const auto& [f, normal] : straightened) surfaces.faces[f].normal = normal;
 }
 
 void markFlatFaces(Surfaces& surfaces) {
-    std::vector<Turn> turns;
-    for (uint32_t f = 0; f < surfaces.faceCount(); ++f) surfaces.faces[f].isFlat = isFlat(surfaces, f, turns);
-
-    const float kSlightTurn = squaredChordOfDegrees(2);
-    for (uint32_t f = 0; f < surfaces.faceCount(); ++f) {
-        Face& face = surfaces.faces[f];
-        if (!face.isFlat) continue;
-        surfaces.forEachBorderEdge(f, [&](uint32_t, uint32_t other) {
-            const bool isLargerFlat = surfaces.faces[other].isFlat && surfaces.faces[other].width > face.width;
-            if (isLargerFlat && surfaces.turnBetween(f, other) < kSlightTurn) face.isFlat = false;
-        });
-    }
+    for (uint32_t f = 0; f < surfaces.faceCount(); ++f) surfaces.faces[f].isFlat = isFlat(surfaces, f);
+    unmarkFlatFacesBesideLargerOnesInTurn(surfaces);
 }
 
-void limitSmoothMeetings(Surfaces& surfaces) {
-    const float kLeastLimit = squaredChordOfDegrees(8);
+void setBlendLimits(Surfaces& surfaces) {
+    const float kLeastLimitSquaredChord = squaredChordOfDegrees(8);
     const float kThreeStepsSquared = 3 * 3;
     for (uint32_t f = 0; f < surfaces.faceCount(); ++f) {
         if (surfaces.hasExactNormals(f)) continue;
-        float largestStep = 0;
+        float largestStepSquaredChord = 0;
         bool hasSteps = false;
         surfaces.forEachBorderEdge(f, [&](uint32_t, uint32_t other) {
-            const float turn = surfaces.turnBetween(f, other);
-            const bool meetsSmoothly = !surfaces.hasExactNormals(other) && turn <= surfaces.creaseTurn;
-            if (!meetsSmoothly) return;
-            largestStep = std::max(largestStep, turn);
+            const float squaredChordAcross = surfaces.squaredChordBetween(f, other);
+            const bool isSmoothIntoCurved =
+                !surfaces.hasExactNormals(other) && squaredChordAcross <= surfaces.creaseSquaredChord;
+            if (!isSmoothIntoCurved) return;
+            largestStepSquaredChord = std::max(largestStepSquaredChord, squaredChordAcross);
             hasSteps = true;
         });
-        const float limit = std::max(kThreeStepsSquared * largestStep, kLeastLimit);
-        surfaces.faces[f].smoothMeetingLimit = hasSteps ? std::min(limit, surfaces.gentleTurn) : surfaces.gentleTurn;
+        float limit = surfaces.gentleSquaredChord;
+        if (hasSteps) {
+            limit = std::min(limit, std::max(kThreeStepsSquared * largestStepSquaredChord, kLeastLimitSquaredChord));
+        }
+        surfaces.faces[f].blendLimitSquaredChord = limit;
     }
 }
 

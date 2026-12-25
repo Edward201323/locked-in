@@ -20,7 +20,7 @@ namespace {
 
 struct FileHeader {
     char magic[8];
-    uint64_t fingerprintOfRestOfHeaderAndPartList;
+    uint64_t fingerprintOfHeaderAndParts;
     uint64_t codeVersion;
     double creaseDegrees;
     uint64_t partCount;
@@ -64,7 +64,7 @@ size_t partCountIfUsable(const char* data, size_t size) {
     if (header.codeVersion != currentCodeVersion() || header.creaseDegrees != kCreaseDegrees) return 0;
     if (header.partCount > (size - sizeof header) / sizeof(PartEntry)) return 0;
     const size_t fingerprintedBytes = sizeof header - kFingerprintedFrom + header.partCount * sizeof(PartEntry);
-    if (fingerprint(data + kFingerprintedFrom, fingerprintedBytes) != header.fingerprintOfRestOfHeaderAndPartList) {
+    if (fingerprint(data + kFingerprintedFrom, fingerprintedBytes) != header.fingerprintOfHeaderAndParts) {
         return 0;
     }
     return header.partCount;
@@ -79,25 +79,38 @@ bool isIntact(const PartEntry& part, const char* data, size_t size) {
     return fingerprint(data + part.dataOffset, part.dataBytes) == part.dataFingerprint;
 }
 
-std::string packNormals(const Mesh& mesh, PartEntry& part) {
+template <typename Index>
+void appendIndices(std::string& bytes, const std::vector<uint32_t>& indices) {
+    for (uint32_t index : indices) {
+        const Index stored = static_cast<Index>(index);
+        bytes.append(reinterpret_cast<const char*>(&stored), sizeof stored);
+    }
+}
+
+struct PackedNormals {
+    std::string bytes;
+    size_t cornerCount = 0;
+    size_t normalCount = 0;
+};
+
+PackedNormals packNormals(const Mesh& mesh) {
     std::unordered_map<NormalBits, uint32_t, NormalBitsHash> indexOf;
     std::vector<uint32_t> cornerIndices;
-    std::string packed;
-    for (size_t at = 0; at < mesh.vertices.size(); at += 6) {
+    PackedNormals packed;
+    for (size_t vertex = 0; vertex < mesh.vertices.size(); vertex += kFloatsPerVertex) {
         NormalBits normal;
-        std::memcpy(normal.data(), &mesh.vertices[at + 3], kNormalBytes);
+        std::memcpy(normal.data(), &mesh.vertices[vertex + kFloatsBeforeNormal], kNormalBytes);
         const auto [found, isNew] = indexOf.insert({normal, static_cast<uint32_t>(indexOf.size())});
-        if (isNew) packed.append(reinterpret_cast<const char*>(normal.data()), kNormalBytes);
+        if (isNew) packed.bytes.append(reinterpret_cast<const char*>(normal.data()), kNormalBytes);
         cornerIndices.push_back(found->second);
     }
-    const size_t indexBytes = bytesPerIndex(indexOf.size());
-    for (uint32_t index : cornerIndices) packed.append(reinterpret_cast<const char*>(&index), indexBytes);
-
-    part.stlFingerprint = mesh.fingerprint;
-    part.dataFingerprint = fingerprint(packed.data(), packed.size());
-    part.dataBytes = packed.size();
-    part.cornerCount = cornerIndices.size();
-    part.normalCount = indexOf.size();
+    packed.cornerCount = cornerIndices.size();
+    packed.normalCount = indexOf.size();
+    if (bytesPerIndex(packed.normalCount) == sizeof(uint16_t)) {
+        appendIndices<uint16_t>(packed.bytes, cornerIndices);
+    } else {
+        appendIndices<uint32_t>(packed.bytes, cornerIndices);
+    }
     return packed;
 }
 
@@ -159,11 +172,16 @@ bool NormalStore::write(const std::string& path, const std::map<std::string, Mes
     std::vector<PartEntry> parts;
     std::string allData;
     for (const auto& [name, mesh] : meshes) {
+        const PackedNormals packed = packNormals(mesh);
         PartEntry part;
-        const std::string packed = packNormals(mesh, part);
+        part.stlFingerprint = mesh.fingerprint;
+        part.dataFingerprint = fingerprint(packed.bytes.data(), packed.bytes.size());
         part.dataOffset = dataStart + allData.size();
+        part.dataBytes = packed.bytes.size();
+        part.cornerCount = packed.cornerCount;
+        part.normalCount = packed.normalCount;
         parts.push_back(part);
-        allData += packed;
+        allData += packed.bytes;
         allData.resize((allData.size() + kDataAlignment - 1) / kDataAlignment * kDataAlignment);
     }
 
@@ -171,7 +189,7 @@ bool NormalStore::write(const std::string& path, const std::map<std::string, Mes
     std::memcpy(header.magic, kMagic, sizeof kMagic);
     std::string bytes(reinterpret_cast<const char*>(&header), sizeof header);
     bytes.append(reinterpret_cast<const char*>(parts.data()), parts.size() * sizeof(PartEntry));
-    header.fingerprintOfRestOfHeaderAndPartList =
+    header.fingerprintOfHeaderAndParts =
         fingerprint(bytes.data() + kFingerprintedFrom, bytes.size() - kFingerprintedFrom);
     std::memcpy(&bytes[0], &header, sizeof header);
     bytes += allData;
@@ -209,7 +227,8 @@ bool loadParts(std::map<std::string, Mesh>& meshes, const NormalStore& store, in
             if (i >= largestFirst.size()) return;
             Job& job = *largestFirst[i];
             bool usedStore = false;
-            if (!loadStl(*job.path, *job.mesh, store, usedStore, job.error) || usedStore) continue;
+            const bool isLoaded = loadStl(*job.path, *job.mesh, store, usedStore, job.error);
+            if (!isLoaded || usedStore) continue;
             smoothNormals(*job.mesh, kCreaseDegrees);
             ++smoothedHere;
         }

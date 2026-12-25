@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,9 +19,9 @@ struct DistanceField {
     double at(Vec3 p) const;
 };
 
-std::vector<Vec3> surfacePoints(const std::vector<Vec3>& triangles, double spacing);
+std::vector<Vec3> surfacePoints(const std::vector<Vec3>& triangles, double spacingMetres);
 
-DistanceField makeDistanceField(const std::vector<Vec3>& triangles, double cell);
+DistanceField makeDistanceField(const std::vector<Vec3>& triangles, double cellMetres);
 
 class SelfCollision {
 public:
@@ -30,40 +31,44 @@ public:
         double distance = 0;
         int linkA = -1, linkB = -1;
     };
-    Nearest nearest(const std::vector<Mat4>& world, double within = kFar) const;
+    Nearest nearest(const std::vector<Mat4>& linkPoses, double limitMetres = kFar) const;
 
     static constexpr double kFar = 0.03;
 
-    void forgive(const std::vector<Mat4>& world, double clearance);
+    void forgive(const std::vector<Mat4>& linkPoses, double clearanceMetres);
 
     void setCompared(int linkA, int linkB, bool compared);
     bool compared(int linkA, int linkB) const;
     std::vector<int> links() const;
 
 private:
-    struct Cluster {
-        Vec3 middle;
+    struct Sphere {
+        Vec3 centre;
         double radius = 0;
+    };
+    struct Cluster {
+        Sphere bounds;
         std::vector<Vec3> points;
     };
     struct Solid {
         int link = -1;
         DistanceField field;
-        Vec3 middle;
-        double radius = 0;
+        Sphere bounds;
         std::vector<Cluster> clusters;
     };
     struct Pair {
-        bool compared = true;
+        bool isCompared = true;
         double forgivenMetres = 0;
     };
 
-    static void buildSolid(const std::vector<Vec3>& triangles, Solid& solid);
-    static double distanceBetween(const Solid& points, const Solid& surface, const Mat4& pointsToSurface,
-                                  double within);
+    static Solid buildSolid(int link, const std::vector<Vec3>& triangles);
+    static std::vector<Cluster> clusterSurfacePoints(const std::vector<Vec3>& triangles, const DistanceField& field);
+    static double distanceFromPointsToSurface(const Solid& points, const Solid& surface, const Mat4& pointsToSurface,
+                                              double limitMetres);
 
-    Pair& pair(size_t a, size_t b) { return pairs_[a * solids_.size() + b]; }
-    const Pair& pair(size_t a, size_t b) const { return pairs_[a * solids_.size() + b]; }
+    std::optional<size_t> solidOfLink(int link) const;
+    Pair& pairOf(size_t a, size_t b) { return pairs_[a * solids_.size() + b]; }
+    const Pair& pairOf(size_t a, size_t b) const { return pairs_[a * solids_.size() + b]; }
 
     std::vector<Solid> solids_;
     std::vector<Pair> pairs_;

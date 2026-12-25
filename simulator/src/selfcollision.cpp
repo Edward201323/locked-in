@@ -26,94 +26,100 @@ struct Grid {
 enum class Cell : char { Unknown, Surface, Outside };
 
 template <typename Visit>
-void forEachSurfacePoint(const std::vector<Vec3>& triangles, double spacing, Visit visit) {
+void forEachSurfacePoint(const std::vector<Vec3>& triangles, double spacingMetres, Visit visit) {
     for (size_t t = 0; t + 2 < triangles.size(); t += 3) {
-        const Vec3 a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
-        const double longestSide = std::max({length(b - a), length(c - b), length(a - c)});
-        const bool isUsable = longestSide < 1e6;
+        const Vec3 a = triangles[t];
+        const Vec3 b = triangles[t + 1];
+        const Vec3 c = triangles[t + 2];
+        const double longestSideMetres = std::max({length(b - a), length(c - b), length(a - c)});
+        const bool isUsable = longestSideMetres < 1e6;
         if (!isUsable) continue;
-        const int n = std::max(1, static_cast<int>(std::ceil(longestSide / spacing)));
-        for (int i = 0; i <= n; ++i) {
-            for (int j = 0; i + j <= n; ++j) {
-                visit(a + (b - a) * (static_cast<double>(i) / n) + (c - a) * (static_cast<double>(j) / n));
+        const int steps = std::max(1, static_cast<int>(std::ceil(longestSideMetres / spacingMetres)));
+        for (int i = 0; i <= steps; ++i) {
+            for (int j = 0; i + j <= steps; ++j) {
+                visit(a + (b - a) * (static_cast<double>(i) / steps) + (c - a) * (static_cast<double>(j) / steps));
             }
         }
     }
 }
 
-class SquaredDistanceSweep {
-public:
-    explicit SquaredDistanceSweep(int longestLine)
-        : values_(longestLine), centres_(longestLine), regionStarts_(longestLine + 1) {}
+const double kPracticallyInfinite = 1e12;
 
-    void run(std::vector<float>& distances, size_t first, size_t stride, int count) {
-        for (int q = 0; q < count; ++q) values_[q] = distances[first + q * stride];
-        findLowestParabolas(count);
+class LowerEnvelopeDistanceTransform {
+public:
+    explicit LowerEnvelopeDistanceTransform(int longestLine)
+        : heights_(longestLine), envelope_(longestLine), regionStarts_(longestLine + 1) {}
+
+    void transformLine(std::vector<float>& squaredDistances, size_t first, size_t stride, int count) {
+        for (int i = 0; i < count; ++i) heights_[i] = squaredDistances[first + i * stride];
+        findLowerEnvelopeOfParabolas(count);
         int region = 0;
-        for (int q = 0; q < count; ++q) {
-            while (regionStarts_[region + 1] < q) ++region;
-            const int centre = centres_[region];
-            distances[first + q * stride] =
-                static_cast<float>(static_cast<double>(q - centre) * (q - centre) + values_[centre]);
+        for (int i = 0; i < count; ++i) {
+            while (regionStarts_[region + 1] < i) ++region;
+            const int lowest = envelope_[region];
+            squaredDistances[first + i * stride] =
+                static_cast<float>(static_cast<double>(i - lowest) * (i - lowest) + heights_[lowest]);
         }
     }
 
-    static constexpr double kNever = 1e12;
-
 private:
-    void findLowestParabolas(int count) {
+    void findLowerEnvelopeOfParabolas(int count) {
         int last = 0;
-        centres_[0] = 0;
-        regionStarts_[0] = -kNever;
-        regionStarts_[1] = kNever;
-        for (int q = 1; q < count; ++q) {
-            double crossing = crossingOfParabolas(q, centres_[last]);
+        envelope_[0] = 0;
+        regionStarts_[0] = -kPracticallyInfinite;
+        regionStarts_[1] = kPracticallyInfinite;
+        for (int i = 1; i < count; ++i) {
+            double crossing = crossingOfParabolas(i, envelope_[last]);
             while (crossing <= regionStarts_[last]) {
                 --last;
-                crossing = crossingOfParabolas(q, centres_[last]);
+                crossing = crossingOfParabolas(i, envelope_[last]);
             }
             ++last;
-            centres_[last] = q;
+            envelope_[last] = i;
             regionStarts_[last] = crossing;
-            regionStarts_[last + 1] = kNever;
+            regionStarts_[last + 1] = kPracticallyInfinite;
         }
     }
 
     double crossingOfParabolas(int right, int left) const {
-        return ((values_[right] + static_cast<double>(right) * right) -
-                (values_[left] + static_cast<double>(left) * left)) /
+        return ((heights_[right] + static_cast<double>(right) * right) -
+                (heights_[left] + static_cast<double>(left) * left)) /
                (2.0 * (right - left));
     }
 
-    std::vector<double> values_;
-    std::vector<int> centres_;
+    std::vector<double> heights_;
+    std::vector<int> envelope_;
     std::vector<double> regionStarts_;
 };
 
-std::vector<float> squaredCellDistancesTo(const std::vector<char>& isTarget, const Grid& grid) {
+std::vector<float> squaredDistancesInCells(const std::vector<char>& isTarget, const Grid& grid) {
     std::vector<float> distances(isTarget.size());
     for (size_t i = 0; i < distances.size(); ++i) {
-        distances[i] = isTarget[i] ? 0 : static_cast<float>(SquaredDistanceSweep::kNever);
+        distances[i] = isTarget[i] ? 0 : static_cast<float>(kPracticallyInfinite);
     }
-    SquaredDistanceSweep sweep(std::max({grid.nx, grid.ny, grid.nz}));
+    LowerEnvelopeDistanceTransform transform(std::max({grid.nx, grid.ny, grid.nz}));
     for (int k = 0; k < grid.nz; ++k) {
-        for (int j = 0; j < grid.ny; ++j) sweep.run(distances, grid.index(0, j, k), 1, grid.nx);
+        for (int j = 0; j < grid.ny; ++j) transform.transformLine(distances, grid.index(0, j, k), 1, grid.nx);
     }
     for (int k = 0; k < grid.nz; ++k) {
-        for (int i = 0; i < grid.nx; ++i) sweep.run(distances, grid.index(i, 0, k), grid.rowStride(), grid.ny);
+        for (int i = 0; i < grid.nx; ++i) {
+            transform.transformLine(distances, grid.index(i, 0, k), grid.rowStride(), grid.ny);
+        }
     }
     for (int j = 0; j < grid.ny; ++j) {
-        for (int i = 0; i < grid.nx; ++i) sweep.run(distances, grid.index(i, j, 0), grid.layerStride(), grid.nz);
+        for (int i = 0; i < grid.nx; ++i) {
+            transform.transformLine(distances, grid.index(i, j, 0), grid.layerStride(), grid.nz);
+        }
     }
     return distances;
 }
 
-void markSurface(const std::vector<Vec3>& triangles, Vec3 gridCorner, double cell, const Grid& grid,
+void markSurface(const std::vector<Vec3>& triangles, Vec3 gridCorner, double cellMetres, const Grid& grid,
                  std::vector<Cell>& cells) {
-    auto cellAlong = [&](double distance, int count) {
-        return std::min(std::max(static_cast<int>(distance / cell), 0), count - 1);
+    auto cellAlong = [&](double metres, int count) {
+        return std::min(std::max(static_cast<int>(metres / cellMetres), 0), count - 1);
     };
-    forEachSurfacePoint(triangles, 0.75 * cell, [&](Vec3 p) {
+    forEachSurfacePoint(triangles, 0.75 * cellMetres, [&](Vec3 p) {
         const int i = cellAlong(p.x - gridCorner.x, grid.nx);
         const int j = cellAlong(p.y - gridCorner.y, grid.ny);
         const int k = cellAlong(p.z - gridCorner.z, grid.nz);
@@ -154,45 +160,47 @@ void floodOutsideFromBorder(const Grid& grid, std::vector<Cell>& cells) {
     }
 }
 
-std::vector<float> signedDistances(const std::vector<Cell>& cells, const Grid& grid, double cell) {
+std::vector<float> signedDistancesInMetres(const std::vector<Cell>& cells, const Grid& grid, double cellMetres) {
+    const int kCellsFromOutsideToSurface = 1;
     std::vector<char> isOutside(cells.size());
     std::vector<char> isSolid(cells.size());
-    for (size_t at = 0; at < cells.size(); ++at) {
-        isOutside[at] = cells[at] == Cell::Outside;
-        isSolid[at] = !isOutside[at];
+    for (size_t i = 0; i < cells.size(); ++i) {
+        isOutside[i] = cells[i] == Cell::Outside;
+        isSolid[i] = !isOutside[i];
     }
-    const std::vector<float> toSolid = squaredCellDistancesTo(isSolid, grid);
-    const std::vector<float> toOutside = squaredCellDistancesTo(isOutside, grid);
+    const std::vector<float> squaredCellsToSolid = squaredDistancesInCells(isSolid, grid);
+    const std::vector<float> squaredCellsToOutside = squaredDistancesInCells(isOutside, grid);
     std::vector<float> distances(cells.size());
-    for (size_t at = 0; at < cells.size(); ++at) {
+    for (size_t i = 0; i < cells.size(); ++i) {
         const double distance =
-            isOutside[at] ? cell * std::sqrt(toSolid[at]) : -cell * (std::sqrt(toOutside[at]) - 1);
-        distances[at] = static_cast<float>(distance);
+            isOutside[i] ? cellMetres * std::sqrt(squaredCellsToSolid[i])
+                         : -cellMetres * (std::sqrt(squaredCellsToOutside[i]) - kCellsFromOutsideToSurface);
+        distances[i] = static_cast<float>(distance);
     }
     return distances;
 }
 
-double mix(double a, double b, double part) {
-    return a + (b - a) * part;
+double mix(double a, double b, double fraction) {
+    return a + (b - a) * fraction;
 }
 
-double interpolated(const DistanceField& field, Vec3 cellPosition) {
-    const int i = std::min(static_cast<int>(cellPosition.x), field.nx - 2);
-    const int j = std::min(static_cast<int>(cellPosition.y), field.ny - 2);
-    const int k = std::min(static_cast<int>(cellPosition.z), field.nz - 2);
-    const double partX = cellPosition.x - i;
-    const double partY = cellPosition.y - j;
-    const double partZ = cellPosition.z - k;
+double interpolated(const DistanceField& field, Vec3 positionInCells) {
+    const int i = std::min(static_cast<int>(positionInCells.x), field.nx - 2);
+    const int j = std::min(static_cast<int>(positionInCells.y), field.ny - 2);
+    const int k = std::min(static_cast<int>(positionInCells.z), field.nz - 2);
+    const double fractionX = positionInCells.x - i;
+    const double fractionY = positionInCells.y - j;
+    const double fractionZ = positionInCells.z - k;
     const Grid grid{field.nx, field.ny, field.nz};
     const size_t row = grid.rowStride();
     const size_t layer = grid.layerStride();
     const float* corner = &field.values[grid.index(i, j, k)];
     auto alongX = [&](size_t offset) {
-        return corner[offset] + (corner[offset + 1] - corner[offset]) * partX;
+        return corner[offset] + (corner[offset + 1] - corner[offset]) * fractionX;
     };
-    const double front = mix(alongX(0), alongX(row), partY);
-    const double back = mix(alongX(layer), alongX(layer + row), partY);
-    return mix(front, back, partZ);
+    const double front = mix(alongX(0), alongX(row), fractionY);
+    const double back = mix(alongX(layer), alongX(layer + row), fractionY);
+    return mix(front, back, fractionZ);
 }
 
 Mat4 inverseOfRigid(const Mat4& m) {
@@ -206,10 +214,10 @@ Mat4 inverseOfRigid(const Mat4& m) {
     return out;
 }
 
-int64_t cubeKey(Vec3 p, double cubeSize) {
+int64_t cubeKey(Vec3 p, double cubeMetres) {
     const int kBitsPerAxis = 21;
     auto cubeAlong = [&](double x) {
-        return static_cast<int64_t>(std::floor(x / cubeSize)) & ((1 << kBitsPerAxis) - 1);
+        return static_cast<int64_t>(std::floor(x / cubeMetres)) & ((1 << kBitsPerAxis) - 1);
     };
     return cubeAlong(p.x) | (cubeAlong(p.y) << kBitsPerAxis) | (cubeAlong(p.z) << (2 * kBitsPerAxis));
 }
@@ -220,26 +228,37 @@ std::vector<Vec3> trianglesOf(const Link& link, const std::map<std::string, Mesh
         const auto found = meshes.find(visual.meshPath);
         if (found == meshes.end()) continue;
         const std::vector<float>& vertices = found->second.vertices;
-        for (size_t v = 0; v + 5 < vertices.size(); v += 6) {
+        for (size_t v = 0; v < vertices.size(); v += kFloatsPerVertex) {
             triangles.push_back(transformPoint(visual.origin, {vertices[v], vertices[v + 1], vertices[v + 2]}));
         }
     }
     return triangles;
 }
 
+struct Box {
+    Vec3 low{1e300, 1e300, 1e300};
+    Vec3 high{-1e300, -1e300, -1e300};
+
+    void add(Vec3 p) {
+        low = minPerAxis(low, p);
+        high = maxPerAxis(high, p);
+    }
+    Vec3 centre() const { return (low + high) * 0.5; }
+};
+
 }
 
-std::vector<Vec3> surfacePoints(const std::vector<Vec3>& triangles, double spacing) {
+std::vector<Vec3> surfacePoints(const std::vector<Vec3>& triangles, double spacingMetres) {
     std::vector<Vec3> points;
-    if (!(spacing > 0)) return points;
-    forEachSurfacePoint(triangles, spacing, [&](Vec3 p) { points.push_back(p); });
+    if (!(spacingMetres > 0)) return points;
+    forEachSurfacePoint(triangles, spacingMetres, [&](Vec3 p) { points.push_back(p); });
     return points;
 }
 
-DistanceField makeDistanceField(const std::vector<Vec3>& triangles, double cell) {
+DistanceField makeDistanceField(const std::vector<Vec3>& triangles, double cellMetres) {
     DistanceField field;
-    field.cell = cell;
-    if (triangles.size() < 3 || !(cell > 0)) return field;
+    field.cell = cellMetres;
+    if (triangles.size() < 3 || !(cellMetres > 0)) return field;
 
     field.solidLow = triangles[0];
     field.solidHigh = triangles[0];
@@ -249,131 +268,140 @@ DistanceField makeDistanceField(const std::vector<Vec3>& triangles, double cell)
     }
     const Vec3 size = field.solidHigh - field.solidLow;
     auto cellsAcross = [&](double metres) {
-        return static_cast<int>(std::floor(metres / cell)) + 1 + 2 * kPaddingCells;
+        return static_cast<int>(std::floor(metres / cellMetres)) + 1 + 2 * kPaddingCells;
     };
     const Grid grid{cellsAcross(size.x), cellsAcross(size.y), cellsAcross(size.z)};
-    const double padding = kPaddingCells * cell;
+    const double padding = kPaddingCells * cellMetres;
     const Vec3 gridCorner = field.solidLow - Vec3{padding, padding, padding};
     field.nx = grid.nx;
     field.ny = grid.ny;
     field.nz = grid.nz;
-    field.low = gridCorner + Vec3{cell / 2, cell / 2, cell / 2};
+    field.low = gridCorner + Vec3{cellMetres / 2, cellMetres / 2, cellMetres / 2};
 
     std::vector<Cell> cells(grid.cellCount(), Cell::Unknown);
-    markSurface(triangles, gridCorner, cell, grid, cells);
+    markSurface(triangles, gridCorner, cellMetres, grid, cells);
     floodOutsideFromBorder(grid, cells);
-    field.values = signedDistances(cells, grid, cell);
+    field.values = signedDistancesInMetres(cells, grid, cellMetres);
     return field;
 }
 
 double DistanceField::at(Vec3 p) const {
     if (values.empty()) return 1e9;
     const Vec3 inCells{(p.x - low.x) / cell, (p.y - low.y) / cell, (p.z - low.z) / cell};
-    const Vec3 onGrid = minPerAxis(maxPerAxis(inCells, {0, 0, 0}), {nx - 1.0, ny - 1.0, nz - 1.0});
-    const double distanceOnGrid = interpolated(*this, onGrid);
-    const bool isInsideGrid = inCells.x == onGrid.x && inCells.y == onGrid.y && inCells.z == onGrid.z;
-    if (isInsideGrid) return distanceOnGrid;
+    const Vec3 clampedInCells = minPerAxis(maxPerAxis(inCells, {0, 0, 0}), {nx - 1.0, ny - 1.0, nz - 1.0});
+    const double fromClamped = interpolated(*this, clampedInCells);
+    const bool isInsideGrid =
+        inCells.x == clampedInCells.x && inCells.y == clampedInCells.y && inCells.z == clampedInCells.z;
+    if (isInsideGrid) return fromClamped;
 
-    const double beyondGrid = cell * length(inCells - onGrid);
-    const double acrossGridEdge =
-        distanceOnGrid > 0 ? std::sqrt(distanceOnGrid * distanceOnGrid + beyondGrid * beyondGrid) : beyondGrid;
-    const Vec3 outsideSolid = maxPerAxis(maxPerAxis(solidLow - p, p - solidHigh), {0, 0, 0});
-    return std::max(length(outsideSolid), acrossGridEdge);
+    const double toClamped = cell * length(inCells - clampedInCells);
+    const double leastByClampedPoint = std::sqrt(fromClamped * fromClamped + toClamped * toClamped);
+    const double leastByBoundingBox = length(maxPerAxis(maxPerAxis(solidLow - p, p - solidHigh), {0, 0, 0}));
+    return std::max(leastByBoundingBox, leastByClampedPoint);
 }
 
 SelfCollision::SelfCollision(const Robot& robot, const std::map<std::string, Mesh>& meshes) {
+    std::vector<int> links;
     std::vector<std::vector<Vec3>> surfaces;
     for (size_t l = 0; l < robot.links.size(); ++l) {
         std::vector<Vec3> triangles = trianglesOf(robot.links[l], meshes);
         if (triangles.size() < 3) continue;
-        solids_.emplace_back();
-        solids_.back().link = static_cast<int>(l);
+        links.push_back(static_cast<int>(l));
         surfaces.push_back(std::move(triangles));
     }
 
+    solids_.resize(links.size());
     std::vector<std::thread> builders;
     for (size_t s = 0; s < solids_.size(); ++s) {
-        builders.emplace_back([&, s] { buildSolid(surfaces[s], solids_[s]); });
+        builders.emplace_back([&, s] { solids_[s] = buildSolid(links[s], surfaces[s]); });
     }
     for (std::thread& builder : builders) builder.join();
 
     pairs_.resize(solids_.size() * solids_.size());
-    for (size_t s = 0; s < solids_.size(); ++s) pair(s, s).compared = false;
+    for (size_t s = 0; s < solids_.size(); ++s) pairOf(s, s).isCompared = false;
     for (const Joint& joint : robot.joints) setCompared(joint.parent, joint.child, false);
 }
 
-void SelfCollision::buildSolid(const std::vector<Vec3>& triangles, Solid& solid) {
+SelfCollision::Solid SelfCollision::buildSolid(int link, const std::vector<Vec3>& triangles) {
+    Solid solid;
+    solid.link = link;
     solid.field = makeDistanceField(triangles, kCellMetres);
+    solid.clusters = clusterSurfacePoints(triangles, solid.field);
 
+    Box solidBox;
+    for (Cluster& cluster : solid.clusters) {
+        Box box;
+        for (const Vec3& p : cluster.points) box.add(p);
+        cluster.bounds.centre = box.centre();
+        for (const Vec3& p : cluster.points) {
+            cluster.bounds.radius = std::max(cluster.bounds.radius, length(p - cluster.bounds.centre));
+        }
+        solidBox.add(box.low);
+        solidBox.add(box.high);
+    }
+    solid.bounds.centre = solidBox.centre();
+    for (const Cluster& cluster : solid.clusters) {
+        const double reach = length(cluster.bounds.centre - solid.bounds.centre) + cluster.bounds.radius;
+        solid.bounds.radius = std::max(solid.bounds.radius, reach);
+    }
+    return solid;
+}
+
+std::vector<SelfCollision::Cluster> SelfCollision::clusterSurfacePoints(const std::vector<Vec3>& triangles,
+                                                                        const DistanceField& field) {
+    std::vector<Cluster> clusters;
     std::unordered_set<int64_t> cubesWithPoint;
     std::unordered_map<int64_t, size_t> clusterOfCube;
     forEachSurfacePoint(triangles, kPointSpacingMetres / 2, [&](Vec3 p) {
         const bool isFirstInCube = cubesWithPoint.insert(cubeKey(p, kPointSpacingMetres)).second;
         if (!isFirstInCube) return;
-        const bool isDeepInside = solid.field.at(p) < -1.5 * kCellMetres;
+        const bool isDeepInside = field.at(p) < -1.5 * kCellMetres;
         if (isDeepInside) return;
-        const auto [cluster, isNew] = clusterOfCube.emplace(cubeKey(p, kClusterMetres), solid.clusters.size());
-        if (isNew) solid.clusters.emplace_back();
-        solid.clusters[cluster->second].points.push_back(p);
+        const auto [cluster, isNew] = clusterOfCube.emplace(cubeKey(p, kClusterMetres), clusters.size());
+        if (isNew) clusters.emplace_back();
+        clusters[cluster->second].points.push_back(p);
     });
+    return clusters;
+}
 
-    Vec3 low{1e300, 1e300, 1e300};
-    Vec3 high{-1e300, -1e300, -1e300};
-    for (Cluster& cluster : solid.clusters) {
-        Vec3 clusterLow = cluster.points[0];
-        Vec3 clusterHigh = cluster.points[0];
-        for (const Vec3& p : cluster.points) {
-            clusterLow = minPerAxis(clusterLow, p);
-            clusterHigh = maxPerAxis(clusterHigh, p);
-        }
-        cluster.middle = (clusterLow + clusterHigh) * 0.5;
-        for (const Vec3& p : cluster.points) cluster.radius = std::max(cluster.radius, length(p - cluster.middle));
-        low = minPerAxis(low, clusterLow);
-        high = maxPerAxis(high, clusterHigh);
+std::optional<size_t> SelfCollision::solidOfLink(int link) const {
+    for (size_t s = 0; s < solids_.size(); ++s) {
+        if (solids_[s].link == link) return s;
     }
-    solid.middle = (low + high) * 0.5;
-    for (const Cluster& cluster : solid.clusters) {
-        solid.radius = std::max(solid.radius, length(cluster.middle - solid.middle) + cluster.radius);
-    }
+    return std::nullopt;
 }
 
 void SelfCollision::setCompared(int linkA, int linkB, bool compared) {
-    if (linkA == linkB) return;
-    for (size_t a = 0; a < solids_.size(); ++a) {
-        for (size_t b = 0; b < solids_.size(); ++b) {
-            if (solids_[a].link != linkA || solids_[b].link != linkB) continue;
-            pair(a, b).compared = compared;
-            pair(b, a).compared = compared;
-        }
-    }
+    const std::optional<size_t> a = solidOfLink(linkA);
+    const std::optional<size_t> b = solidOfLink(linkB);
+    if (!a || !b || a == b) return;
+    pairOf(*a, *b).isCompared = compared;
+    pairOf(*b, *a).isCompared = compared;
 }
 
 bool SelfCollision::compared(int linkA, int linkB) const {
-    for (size_t a = 0; a < solids_.size(); ++a) {
-        for (size_t b = 0; b < solids_.size(); ++b) {
-            if (solids_[a].link == linkA && solids_[b].link == linkB) return pair(a, b).compared;
-        }
-    }
-    return false;
+    const std::optional<size_t> a = solidOfLink(linkA);
+    const std::optional<size_t> b = solidOfLink(linkB);
+    return a && b && pairOf(*a, *b).isCompared;
 }
 
 std::vector<int> SelfCollision::links() const {
-    std::vector<int> out;
-    for (const Solid& solid : solids_) out.push_back(solid.link);
-    return out;
+    std::vector<int> links;
+    for (const Solid& solid : solids_) links.push_back(solid.link);
+    return links;
 }
 
-double SelfCollision::distanceBetween(const Solid& points, const Solid& surface, const Mat4& pointsToSurface,
-                                      double within) {
+double SelfCollision::distanceFromPointsToSurface(const Solid& points, const Solid& surface,
+                                                  const Mat4& pointsToSurface, double limitMetres) {
     const DistanceField& field = surface.field;
     const double fieldError = 2 * field.cell;
-    auto isTooFar = [&](Vec3 middle, double radius, double nearest) {
-        return field.at(transformPoint(pointsToSurface, middle)) - radius - fieldError >= nearest;
+    double nearest = limitMetres;
+    auto isFartherThanNearest = [&](const Sphere& sphere) {
+        return field.at(transformPoint(pointsToSurface, sphere.centre)) - sphere.radius - fieldError >= nearest;
     };
-    double nearest = within;
-    if (isTooFar(points.middle, points.radius, nearest)) return nearest;
+    if (isFartherThanNearest(points.bounds)) return nearest;
     for (const Cluster& cluster : points.clusters) {
-        if (isTooFar(cluster.middle, cluster.radius, nearest)) continue;
+        if (isFartherThanNearest(cluster.bounds)) continue;
         for (const Vec3& p : cluster.points) {
             nearest = std::min(nearest, field.at(transformPoint(pointsToSurface, p)));
         }
@@ -381,38 +409,41 @@ double SelfCollision::distanceBetween(const Solid& points, const Solid& surface,
     return nearest;
 }
 
-SelfCollision::Nearest SelfCollision::nearest(const std::vector<Mat4>& world, double within) const {
+SelfCollision::Nearest SelfCollision::nearest(const std::vector<Mat4>& linkPoses, double limitMetres) const {
     Nearest best;
-    best.distance = within;
-    const size_t n = solids_.size();
-    std::vector<Mat4> fromWorld(n);
-    for (size_t s = 0; s < n; ++s) fromWorld[s] = inverseOfRigid(world[solids_[s].link]);
-    for (size_t a = 0; a < n; ++a) {
-        for (size_t b = 0; b < n; ++b) {
-            if (!pair(a, b).compared) continue;
-            const double forgiven = pair(a, b).forgivenMetres;
-            const Mat4 aToB = fromWorld[b] * world[solids_[a].link];
-            const double distance = distanceBetween(solids_[a], solids_[b], aToB, best.distance - forgiven);
-            if (distance < best.distance - forgiven) best = {distance + forgiven, solids_[a].link, solids_[b].link};
+    best.distance = limitMetres;
+    const size_t solidCount = solids_.size();
+    std::vector<Mat4> worldToSolid(solidCount);
+    for (size_t s = 0; s < solidCount; ++s) worldToSolid[s] = inverseOfRigid(linkPoses[solids_[s].link]);
+    for (size_t a = 0; a < solidCount; ++a) {
+        for (size_t b = 0; b < solidCount; ++b) {
+            const Pair& pair = pairOf(a, b);
+            if (!pair.isCompared) continue;
+            const Mat4 aToB = worldToSolid[b] * linkPoses[solids_[a].link];
+            const double limit = best.distance - pair.forgivenMetres;
+            const double distance = distanceFromPointsToSurface(solids_[a], solids_[b], aToB, limit);
+            const double distanceAfterForgiving = distance + pair.forgivenMetres;
+            if (distance < limit) best = {distanceAfterForgiving, solids_[a].link, solids_[b].link};
         }
     }
     return best;
 }
 
-void SelfCollision::forgive(const std::vector<Mat4>& world, double clearance) {
+void SelfCollision::forgive(const std::vector<Mat4>& linkPoses, double clearanceMetres) {
     const double kExtraMetres = 0.0005;
     for (Pair& pair : pairs_) pair.forgivenMetres = 0;
     for (size_t a = 0; a < solids_.size(); ++a) {
         for (size_t b = a + 1; b < solids_.size(); ++b) {
-            if (!pair(a, b).compared) continue;
-            const Mat4 aToB = inverseOfRigid(world[solids_[b].link]) * world[solids_[a].link];
-            const double aPointsToB = distanceBetween(solids_[a], solids_[b], aToB, clearance);
-            const double bPointsToA = distanceBetween(solids_[b], solids_[a], inverseOfRigid(aToB), clearance);
+            if (!pairOf(a, b).isCompared) continue;
+            const Mat4 aToB = inverseOfRigid(linkPoses[solids_[b].link]) * linkPoses[solids_[a].link];
+            const Mat4 bToA = inverseOfRigid(aToB);
+            const double aPointsToB = distanceFromPointsToSurface(solids_[a], solids_[b], aToB, clearanceMetres);
+            const double bPointsToA = distanceFromPointsToSurface(solids_[b], solids_[a], bToA, clearanceMetres);
             const double distance = std::min(aPointsToB, bPointsToA);
-            if (distance >= clearance) continue;
-            const double forgiven = clearance - distance + kExtraMetres;
-            pair(a, b).forgivenMetres = forgiven;
-            pair(b, a).forgivenMetres = forgiven;
+            if (distance >= clearanceMetres) continue;
+            const double forgiven = clearanceMetres - distance + kExtraMetres;
+            pairOf(a, b).forgivenMetres = forgiven;
+            pairOf(b, a).forgivenMetres = forgiven;
         }
     }
 }
