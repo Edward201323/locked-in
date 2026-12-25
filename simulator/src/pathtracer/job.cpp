@@ -70,8 +70,9 @@ std::vector<unsigned char> enlarged(const unsigned char* pixels, int width, int 
 }
 
 void blendInPreview(std::vector<unsigned char>& refined, const unsigned char* preview, double samplesPerPixel) {
-    const double quality = samplesPerPixel / kSamplesAsGoodAsPreview;
-    const int refinedWeight = static_cast<int>(std::lround(256 * quality * quality / (quality * quality + 1)));
+    const double timesAsGood = samplesPerPixel / kSamplesAsGoodAsPreview;
+    const int refinedWeight =
+        static_cast<int>(std::lround(256 * timesAsGood * timesAsGood / (timesAsGood * timesAsGood + 1)));
     for (size_t i = 0; i < refined.size(); ++i) {
         const int blended = refined[i] * refinedWeight + preview[i] * (256 - refinedWeight) + 128;
         refined[i] = static_cast<unsigned char>(blended >> 8);
@@ -89,7 +90,7 @@ enum class Cancelled { Nothing, Refining, RefiningAndStandstillPreview, AllPictu
 
 struct GuardedByMutex {
     bool quitting = false;
-    std::optional<Job::Setup> shapesToPrepare;
+    std::optional<Job::Setup> shapesToLoad;
     std::optional<Request> pendingRequest;
     long lastRequestNumber = 0;
     int requestedWidth = 0, requestedHeight = 0;
@@ -99,7 +100,7 @@ struct GuardedByMutex {
 
     Job::Print newestPrint;
     bool newestPrintNotTaken = false;
-    bool lastPrintStillUseful = false;
+    bool lastPrintCanStayOnScreen = false;
     std::string failureReason;
     bool chipIsUnavailable = false;
     int failuresInARow = 0;
@@ -136,10 +137,10 @@ private:
     std::optional<Task> waitForTask();
     void waitWithoutRequest(std::unique_lock<std::mutex>& lock);
     bool prepareChip();
-    void prepareShapes(const Setup& setup);
+    void loadShapes(const Setup& setup);
     void makePictures(const Task& task);
     bool makePreview(const Request& request, const std::shared_ptr<const World>& world, PreviewKind kind);
-    bool waitToSeeWhetherMovingPreviewIsNeeded();
+    bool waitAndDecideToPublishMovingPreview();
     bool waitUntilStandstill();
     bool waitUntilRetryAllowed();
     void refineUntilClean(const Request& request, const std::shared_ptr<const World>& world);
@@ -174,10 +175,10 @@ Job::~Job() {
     workerThread_.join();
 }
 
-void Job::prepareInBackground(Setup setup) {
+void Job::loadShapesInBackground(Setup setup) {
     {
         const std::lock_guard<std::mutex> lock(shared_->mutex);
-        shared_->guarded.shapesToPrepare = std::move(setup);
+        shared_->guarded.shapesToLoad = std::move(setup);
     }
     shared_->wakeWorker.notify_all();
 }
@@ -192,7 +193,8 @@ long Job::requestPicture(Setup setup, const View& view) {
         requestNumber = guarded.lastRequestNumber;
         guarded.pausedSince.reset();
         guarded.pace.addRequest(now);
-        if (guarded.newestPrint.quality != Quality::Preview) guarded.newestPrintNotTaken = false;
+        const bool newestIsRefined = guarded.newestPrint.quality != Quality::Preview;
+        if (newestIsRefined) guarded.newestPrintNotTaken = false;
         if (guarded.chipIsUnavailable) return requestNumber;
         const bool sizeChanged = view.width != guarded.requestedWidth || view.height != guarded.requestedHeight;
         guarded.requestedWidth = view.width;
@@ -200,7 +202,7 @@ long Job::requestPicture(Setup setup, const View& view) {
         if (sizeChanged) {
             shared_->setCancelledWhileLocked(Cancelled::AllPictures);
             guarded.newestPrintNotTaken = false;
-            guarded.lastPrintStillUseful = false;
+            guarded.lastPrintCanStayOnScreen = false;
         } else {
             const Cancelled atLeast = guarded.pace.requestsAreSparse() ? Cancelled::Refining
                                                                        : Cancelled::RefiningAndStandstillPreview;
@@ -222,7 +224,7 @@ void Job::pauseWhileHidden() {
         guarded.pendingRequest.reset();
         shared_->setCancelledWhileLocked(Cancelled::AllPictures);
         guarded.newestPrintNotTaken = false;
-        guarded.lastPrintStillUseful = false;
+        guarded.lastPrintCanStayOnScreen = false;
     }
     shared_->wakeWorker.notify_all();
 }
@@ -255,11 +257,11 @@ std::optional<Job::Worker::Task> Job::Worker::waitForTask() {
     std::unique_lock<std::mutex> lock(shared_.mutex);
     GuardedByMutex& guarded = shared_.guarded;
     while (!guarded.quitting) {
-        if (guarded.shapesToPrepare) {
-            const Setup setup = std::move(*guarded.shapesToPrepare);
-            guarded.shapesToPrepare.reset();
+        if (guarded.shapesToLoad) {
+            const Setup setup = std::move(*guarded.shapesToLoad);
+            guarded.shapesToLoad.reset();
             lock.unlock();
-            prepareShapes(setup);
+            loadShapes(setup);
             lock.lock();
             continue;
         }
@@ -274,7 +276,7 @@ std::optional<Job::Worker::Task> Job::Worker::waitForTask() {
             continue;
         }
         lastStart_ = Clock::now();
-        const bool needsMovingPreview = !guarded.pace.requestsAreSparse() || !guarded.lastPrintStillUseful ||
+        const bool needsMovingPreview = !guarded.pace.requestsAreSparse() || !guarded.lastPrintCanStayOnScreen ||
                                         guarded.pace.lastRequestStartedMovement();
         Task task{std::move(*guarded.pendingRequest), needsMovingPreview};
         guarded.pendingRequest.reset();
@@ -317,7 +319,7 @@ bool Job::Worker::prepareChip() {
     return false;
 }
 
-void Job::Worker::prepareShapes(const Setup& setup) {
+void Job::Worker::loadShapes(const Setup& setup) {
     if (prepareChip()) MetalExposure::loadShapes(*setup());
 }
 
@@ -335,11 +337,11 @@ bool Job::Worker::makePreview(const Request& request, const std::shared_ptr<cons
     const bool moving = kind == PreviewKind::WhileMoving;
     const double budgetMs = moving ? kMovingPreviewBudgetMs : kStandingStillPreviewBudgetMs;
     const std::atomic<bool>* const stop = moving ? nullptr : &shared_.stopStandstillPreview;
-    if (!preview_->take(world, request.view, settings_, budgetMs, kind, stop)) {
+    if (!preview_->render(world, request.view, settings_, budgetMs, kind, stop)) {
         if (!preview_->failure().empty()) reportFailure(request, preview_->failure());
         return false;
     }
-    if (moving && !waitToSeeWhetherMovingPreviewIsNeeded()) return true;
+    if (moving && !waitAndDecideToPublishMovingPreview()) return true;
     print_.width = preview_->width();
     print_.height = preview_->height();
     print_.bgra.resize(static_cast<size_t>(print_.width) * print_.height * 4);
@@ -351,10 +353,10 @@ bool Job::Worker::makePreview(const Request& request, const std::shared_ptr<cons
     return publish(request);
 }
 
-bool Job::Worker::waitToSeeWhetherMovingPreviewIsNeeded() {
+bool Job::Worker::waitAndDecideToPublishMovingPreview() {
     std::unique_lock<std::mutex> lock(shared_.mutex);
     const GuardedByMutex& guarded = shared_.guarded;
-    if (!guarded.pace.requestsAreSparse() || !guarded.lastPrintStillUseful) return true;
+    if (!guarded.pace.requestsAreSparse() || !guarded.lastPrintCanStayOnScreen) return true;
     while (guarded.cancelled == Cancelled::Nothing && Clock::now() < guarded.pace.earliestStandstill()) {
         shared_.wakeWorker.wait_until(lock, guarded.pace.earliestStandstill());
     }
@@ -387,8 +389,8 @@ void Job::Worker::refineUntilClean(const Request& request, const std::shared_ptr
     }
     double samplesShown = 0;
     while (waitUntilRetryAllowed()) {
-        const bool chipFailed = !refine(request, world, samplesShown);
-        if (!chipFailed) return;
+        const bool chipWorked = refine(request, world, samplesShown);
+        if (chipWorked) return;
     }
 }
 
@@ -452,7 +454,7 @@ bool Job::Worker::publish(const Request& request) {
     guarded.failuresInARow = 0;
     std::swap(guarded.newestPrint, print_);
     guarded.newestPrintNotTaken = true;
-    guarded.lastPrintStillUseful = true;
+    guarded.lastPrintCanStayOnScreen = true;
     lastPublishedRequestNumber_ = request.requestNumber;
     return true;
 }
@@ -466,13 +468,13 @@ void Job::Worker::reportFailure(const Request& request, const std::string& reaso
     const std::lock_guard<std::mutex> lock(shared_.mutex);
     GuardedByMutex& guarded = shared_.guarded;
     lastFailure_ = Clock::now();
-    const bool stillWanted = guarded.cancelled == Cancelled::Nothing;
-    if (stillWanted) ++guarded.failuresInARow;
-    const bool hasPictureOfThisRequest = lastPublishedRequestNumber_ == request.requestNumber;
-    if (hasPictureOfThisRequest) return;
+    const bool shouldTryAgain = guarded.cancelled == Cancelled::Nothing;
+    if (shouldTryAgain) ++guarded.failuresInARow;
+    const bool onlyRefiningFailed = lastPublishedRequestNumber_ == request.requestNumber;
+    if (onlyRefiningFailed) return;
     guarded.failureReason = reason;
-    guarded.lastPrintStillUseful = false;
-    if (stillWanted) guarded.pendingRequest = request;
+    guarded.lastPrintCanStayOnScreen = false;
+    if (shouldTryAgain) guarded.pendingRequest = request;
 }
 
 }

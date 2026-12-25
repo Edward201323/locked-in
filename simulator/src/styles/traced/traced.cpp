@@ -139,7 +139,7 @@ pathtracer::Job::Setup TracedStyle::setupOf(const Frame& frame) {
     };
 }
 
-void TracedStyle::prepareInBackground(const Frame& frame) { job(frame).prepareInBackground(setupOf(frame)); }
+void TracedStyle::prepareInBackground(const Frame& frame) { job(frame).loadShapesInBackground(setupOf(frame)); }
 
 void TracedStyle::pauseWhileHidden() {
     if (job_) job_->pauseWhileHidden();

@@ -15,8 +15,8 @@ public:
     MetalPreview();
     ~MetalPreview();
 
-    bool take(const std::shared_ptr<const World>& world, const View& view, const Settings& settings, double budgetMs,
-              PreviewKind kind, const std::atomic<bool>* stop);
+    bool render(const std::shared_ptr<const World>& world, const View& view, const Settings& settings, double budgetMs,
+                PreviewKind kind, const std::atomic<bool>* stop);
     const std::string& failure() const;
     void releaseMemory();
 

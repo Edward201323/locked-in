@@ -17,7 +17,7 @@ const int kMinNearCellPixels = 2;
 const int kMinFarCellPixels = kMinNearCellPixels * kNearCellsPerFarCell;
 const float kMaxHistoryFrames = 16;
 const double kPieceMs = 4;
-const double kPauseMs = 100;
+const double kChipFallsAsleepAfterMs = 100;
 const double kScales[] = {1,    0.9,  0.8,  0.71, 0.63, 0.56, 0.5,  0.44, 0.39,
                           0.35, 0.31, 0.27, 0.24, 0.21, 0.18, 0.15, 0.12, 0.1};
 const int kSmallestScaleIndex = static_cast<int>(std::size(kScales)) - 1;
@@ -41,7 +41,7 @@ struct PreviewMemory {
     id<MTLBuffer> nearBloom, farBloom, print;
 };
 
-struct TakenPicture {
+struct RenderedPicture {
     int fineWidth = 0, fineHeight = 0;
     std::shared_ptr<PreviewMemory> memory;
     std::shared_ptr<const World> world;
@@ -81,8 +81,8 @@ int PreviewSize::firstScaleIndexWithin(int firstIndex, double viewPixels, double
 
 double PreviewSize::scaleForMoving(double viewPixels, double budgetMs) {
     const int kPicturesBeforeGrowing = 12;
-    const bool afterPause = nowMs() - lastFinishedMs_ > kPauseMs;
-    if (afterPause) {
+    const bool chipFellAsleep = nowMs() - lastFinishedMs_ > kChipFallsAsleepAfterMs;
+    if (chipFellAsleep) {
         scaleIndex_ = firstScaleIndexWithin(0, viewPixels, budgetMs);
         picturesWithTimeForLarger_ = 0;
     } else if (expectedMs(scaleIndex_, viewPixels) > 1.12 * budgetMs) {
@@ -105,7 +105,7 @@ double PreviewSize::scaleForStandingStill(double viewPixels, double budgetMs) co
 }
 
 void PreviewSize::learnCost(double startedMs, double pixels) {
-    const bool chipHadToWakeUp = startedMs - lastFinishedMs_ >= kPauseMs;
+    const bool chipHadToWakeUp = startedMs - lastFinishedMs_ >= kChipFallsAsleepAfterMs;
     if (chipHadToWakeUp) return;
     const double cost = (nowMs() - startedMs) / pixels;
     msPerPixel_ += 0.3 * (std::min(cost, 2 * msPerPixel_) - msPerPixel_);
@@ -150,8 +150,8 @@ std::shared_ptr<PreviewMemory> allocate(int maxTracedWidth, int maxTracedHeight)
 class PreviewPasses {
 public:
     PreviewPasses(const Programs& programs, const World& world, const View& view, const Settings& settings,
-                  double scale, uint picturesTaken, std::shared_ptr<PreviewMemory> memory,
-                  const TakenPicture& last);
+                  double scale, uint picturesRendered, std::shared_ptr<PreviewMemory> memory,
+                  const RenderedPicture& last);
 
     std::vector<Chip::Work> all(double msPerPixel) const;
     const Chip::ThingsOnChip& things() const { return things_; }
@@ -187,8 +187,8 @@ void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> 
 }
 
 PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const View& view, const Settings& settings,
-                             double scale, uint picturesTaken, std::shared_ptr<PreviewMemory> memory,
-                             const TakenPicture& last)
+                             double scale, uint picturesRendered, std::shared_ptr<PreviewMemory> memory,
+                             const RenderedPicture& last)
     : programs_(programs),
       world_(world),
       view_(view),
@@ -199,7 +199,7 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
       things_(Chip::instance().arrange(world)) {
     const simd::uint2 kFinePixelsInTurn[] = {{0, 0}, {1, 1}, {1, 0}, {0, 1}};
     ReusableTextures& reusable = memory_->reusable[1 - memory_->newestReusable];
-    reusable.tracedFinePixel = kFinePixelsInTurn[picturesTaken % 4];
+    reusable.tracedFinePixel = kFinePixelsInTurn[picturesRendered % 4];
     reusable.size = simd::make_uint2(tracedWidth_, tracedHeight_);
     now_ = reusable;
     const bool reusesLast = last.memory && last.world && last.world->thingCount() == world.thingCount();
@@ -213,7 +213,7 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     preview_.tracedFinePixel = now_.tracedFinePixel;
     preview_.tracedFinePixelBefore = before_.tracedFinePixel;
     preview_.firstRow = 0;
-    preview_.firstSample = picturesTaken * kSamples;
+    preview_.firstSample = picturesRendered * kSamples;
     preview_.samples = kSamples;
     preview_.seed = settings.seed;
     preview_.mostBounces = settings.mostBounces;
@@ -355,12 +355,12 @@ Chip::Work PreviewPasses::developing(id<MTLTexture> matte, id<MTLTexture> rest) 
     };
 }
 
-enum class Outcome { Taken, Stopped, ChipFailed };
+enum class Outcome { Rendered, Stopped, ChipFailed };
 
 Outcome runAllAtOnce(const std::vector<Chip::Work>& works) {
     double ms = 0;
     const bool allCompleted = Chip::instance().runAll(works, Chip::PieceKind::Preview, ms);
-    return allCompleted ? Outcome::Taken : Outcome::ChipFailed;
+    return allCompleted ? Outcome::Rendered : Outcome::ChipFailed;
 }
 
 Outcome runTwoAtATime(const std::vector<Chip::Work>& works, const std::atomic<bool>* stop) {
@@ -382,7 +382,7 @@ Outcome runTwoAtATime(const std::vector<Chip::Work>& works, const std::atomic<bo
     }
     while (!running.empty()) finishOldest();
     if (!allCompleted) return Outcome::ChipFailed;
-    return stopped ? Outcome::Stopped : Outcome::Taken;
+    return stopped ? Outcome::Stopped : Outcome::Rendered;
 }
 
 }
@@ -390,8 +390,8 @@ Outcome runTwoAtATime(const std::vector<Chip::Work>& works, const std::atomic<bo
 struct MetalPreview::Implementation {
     Programs programs;
     PreviewSize size;
-    TakenPicture last;
-    uint picturesTaken = 0;
+    RenderedPicture last;
+    uint picturesRendered = 0;
     std::string failure;
 
     std::shared_ptr<PreviewMemory> memoryFor(const View& view) const;
@@ -417,16 +417,16 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
         failure = whyUnavailable.empty() ? "the graphics chip has no room for the picture" : whyUnavailable;
         return Outcome::ChipFailed;
     }
-    const PreviewPasses passes(programs, *world, view, settings, scale, picturesTaken, memory, last);
+    const PreviewPasses passes(programs, *world, view, settings, scale, picturesRendered, memory, last);
     const Chip::ThingsOnChip& things = passes.things();
     if (!things.structure) return Outcome::ChipFailed;
-    ++picturesTaken;
+    ++picturesRendered;
     const std::vector<Chip::Work> works = passes.all(size.msPerPixel());
     const bool isMoving = kind == PreviewKind::WhileMoving;
     const Outcome outcome = isMoving ? runAllAtOnce(works) : runTwoAtATime(works, stop);
     [things.buildCommands waitUntilCompleted];
     if (things.buildCommands.status != MTLCommandBufferStatusCompleted) return Outcome::ChipFailed;
-    if (outcome != Outcome::Taken) return outcome;
+    if (outcome != Outcome::Rendered) return outcome;
 
     if (isMoving) size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
     size.finished();
@@ -437,7 +437,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     last.world = world;
     last.view = view;
     last.placements = things.placements;
-    return Outcome::Taken;
+    return Outcome::Rendered;
 }
 
 MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>()) {
@@ -458,19 +458,19 @@ MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>(
 
 MetalPreview::~MetalPreview() = default;
 
-bool MetalPreview::take(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
-                        double budgetMs, PreviewKind kind, const std::atomic<bool>* stop) {
-    Implementation& in = *implementation_;
+bool MetalPreview::render(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
+                          double budgetMs, PreviewKind kind, const std::atomic<bool>* stop) {
     @autoreleasepool {
-        in.failure.clear();
+        implementation_->failure.clear();
         const double viewPixels = static_cast<double>(view.width) * view.height;
-        const double scale = kind == PreviewKind::WhileMoving ? in.size.scaleForMoving(viewPixels, budgetMs)
-                                                              : in.size.scaleForStandingStill(viewPixels, budgetMs);
+        PreviewSize& size = implementation_->size;
+        const double scale = kind == PreviewKind::WhileMoving ? size.scaleForMoving(viewPixels, budgetMs)
+                                                              : size.scaleForStandingStill(viewPixels, budgetMs);
         for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
-            const Outcome outcome = in.attempt(world, view, settings, scale, kind, stop);
-            if (outcome != Outcome::ChipFailed) return outcome == Outcome::Taken;
+            const Outcome outcome = implementation_->attempt(world, view, settings, scale, kind, stop);
+            if (outcome != Outcome::ChipFailed) return outcome == Outcome::Rendered;
         }
-        if (in.failure.empty()) in.failure = kGaveUpOnAllAttempts;
+        if (implementation_->failure.empty()) implementation_->failure = kGaveUpOnAllAttempts;
     }
     return false;
 }

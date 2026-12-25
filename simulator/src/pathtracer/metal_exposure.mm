@@ -600,13 +600,12 @@ MetalExposure::MetalExposure(std::shared_ptr<const World> world, const View& vie
 MetalExposure::~MetalExposure() = default;
 
 bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
-    Implementation& in = *implementation_;
-    if (in.done) return false;
+    if (implementation_->done) return false;
     @autoreleasepool {
-        const Implementation::Outcome outcome = in.expose(static_cast<uint>(samples), stop);
-        if (outcome == Implementation::Outcome::ChipFailed) in.startOverOrGiveUp();
+        const Implementation::Outcome outcome = implementation_->expose(static_cast<uint>(samples), stop);
+        if (outcome == Implementation::Outcome::ChipFailed) implementation_->startOverOrGiveUp();
     }
-    return !in.done;
+    return !implementation_->done;
 }
 
 void MetalExposure::setMaxExposeMilliseconds(double milliseconds) { implementation_->maxExposeMs = milliseconds; }
@@ -631,27 +630,27 @@ long long MetalExposure::nonFiniteSamples() const {
 }
 
 Picture MetalExposure::picture() const {
-    Implementation& in = *implementation_;
-    const size_t pixels = static_cast<size_t>(in.view.width) * in.view.height;
-    Picture picture{in.view.width, in.view.height, std::vector<float3>(pixels)};
+    const View& view = implementation_->view;
+    const size_t pixels = static_cast<size_t>(view.width) * view.height;
+    Picture picture{view.width, view.height, std::vector<float3>(pixels)};
     @autoreleasepool {
         double ms = 0;
-        if (!in.memory) return picture;
+        if (!implementation_->memory) return picture;
         bool hasLight = false;
-        for (int attempt = 0; attempt < kMaxAttempts && !hasLight; ++attempt) hasLight = in.updateLight(ms);
+        for (int attempt = 0; attempt < kMaxAttempts && !hasLight; ++attempt) hasLight = implementation_->updateLight(ms);
         if (!hasLight) return picture;
         Chip& chip = Chip::instance();
         id<MTLBuffer> copy = chip.newBuffer(pixels * sizeof(float4));
         id<MTLCommandBuffer> commands = [chip.queue() commandBuffer];
         id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
-        [encoder copyFromTexture:in.memory->light
+        [encoder copyFromTexture:implementation_->memory->light
                          sourceSlice:0
                          sourceLevel:0
                         sourceOrigin:MTLOriginMake(0, 0, 0)
-                          sourceSize:MTLSizeMake(in.view.width, in.view.height, 1)
+                          sourceSize:MTLSizeMake(view.width, view.height, 1)
                             toBuffer:copy
                    destinationOffset:0
-              destinationBytesPerRow:in.view.width * sizeof(float4)
+              destinationBytesPerRow:view.width * sizeof(float4)
             destinationBytesPerImage:0];
         [encoder endEncoding];
         [commands commit];

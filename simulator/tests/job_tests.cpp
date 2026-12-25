@@ -158,10 +158,10 @@ void testStopped() {
         MetalPreview preview;
         const std::atomic<bool> stop{true};
         for (int i = 0; i < 20; ++i) {
-            CHECK(!preview.take(world, onTheWay(0.01 * i), settings, 45, PreviewKind::StandingStill, &stop));
+            CHECK(!preview.render(world, onTheWay(0.01 * i), settings, 45, PreviewKind::StandingStill, &stop));
             CHECK_MSG(preview.failure().empty(), preview.failure());
         }
-        CHECK(preview.take(world, standard(), settings, 45, PreviewKind::StandingStill, nullptr) &&
+        CHECK(preview.render(world, standard(), settings, 45, PreviewKind::StandingStill, nullptr) &&
               preview.failure().empty());
     });
 }

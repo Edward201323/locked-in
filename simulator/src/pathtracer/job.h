@@ -26,7 +26,7 @@ public:
     explicit Job(const Settings& settings);
     ~Job();
 
-    void prepareInBackground(Setup setup);
+    void loadShapesInBackground(Setup setup);
     long requestPicture(Setup setup, const View& view);
     void pauseWhileHidden();
     bool takeNewestPicture(Print& print);
