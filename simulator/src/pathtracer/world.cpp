@@ -290,8 +290,10 @@ const std::vector<float2>& glossTable() {
 }
 
 Softbox makeSoftbox(Vec3 centre, Vec3 across, Vec3 up, Vec3 radiance, double lamp, double spread) {
+    const double inside = std::erf(1 / (spread * std::sqrt(2.0)));  // of the spot, across or up
     const Vec3 front = normalize(cross(up, across));
-    return {toFloat(centre), toFloat(across), toFloat(up), toFloat(front), toFloat(radiance), static_cast<float>(lamp), static_cast<float>(spread)};
+    return {toFloat(centre), toFloat(across), toFloat(up), toFloat(front), toFloat(radiance), static_cast<float>(lamp), static_cast<float>(spread),
+            static_cast<float>(inside * inside)};
 }
 
 }

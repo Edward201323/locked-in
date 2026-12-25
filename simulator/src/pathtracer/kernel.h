@@ -131,6 +131,7 @@ struct Softbox {
     float3 front;               // unit length, towards the scene
     float3 radiance;            // the average over the box
     float lamp, spread;
+    float spotInside;  // how much of the spot falls on the cloth; the rest of its light is not lost, the spot is that much brighter
 };
 
 FIXED int kMostBoxes = 4;
@@ -332,11 +333,12 @@ inline float3 directionFrom(LOCAL const Reflection& r, LOCAL Random& random) {
 
 // ---- Lamps ---------------------------------------------------------------------------------------------------------
 
-// How likely a point of the box is picked, u and v going from -1 to 1. The light goes by the same numbers, so that every
-// point of the box brings about the same.
-inline float softboxDensity(LOCAL const Softbox& box, float u, float v) {
+// How likely a point of the box is picked, u and v going from -1 to 1, and how bright it is there next to the box's average.
+// Both go up and down together, so that every point of the box brings about the same.
+inline float2 softboxDensity(LOCAL const Softbox& box, float u, float v) {
     const float spot = exp(-0.5f * (u * u + v * v) / square(box.spread)) / (2.0f * kPi * square(box.spread));
-    return (1.0f - box.lamp) * 0.25f + box.lamp * spot;
+    const float even = (1.0f - box.lamp) * 0.25f;
+    return vec2(even + box.lamp * spot, 4.0f * (even + box.lamp * spot / box.spotInside));
 }
 
 struct LampLight {
@@ -364,9 +366,9 @@ inline LampLight softboxSample(LOCAL const Softbox& box, float3 from, LOCAL Rand
     light.toward = to / light.distance;
     const float facing = -dot(light.toward, box.front);
     if (facing <= 0.0f) return light;
-    const float density = softboxDensity(box, u, v);
-    light.radiance = box.radiance * (4.0f * density);
-    light.chance = density / (length(box.across) * length(box.up)) * distance2 / facing;
+    const float2 density = softboxDensity(box, u, v);
+    light.radiance = box.radiance * density.y;
+    light.chance = density.x / (length(box.across) * length(box.up)) * distance2 / facing;
     return light;
 }
 
@@ -381,10 +383,10 @@ inline LampLight softboxSeen(LOCAL const Softbox& box, Ray ray) {
     const float3 at = ray.origin + ray.direction * away - box.centre;
     const float u = dot(at, box.across) / dot(box.across, box.across), v = dot(at, box.up) / dot(box.up, box.up);
     if (max(abs(u), abs(v)) > 1.0f) return light;
-    const float density = softboxDensity(box, u, v);
-    light.radiance = box.radiance * (4.0f * density);
+    const float2 density = softboxDensity(box, u, v);
+    light.radiance = box.radiance * density.y;
     light.distance = away;
-    light.chance = density / (length(box.across) * length(box.up)) * away * away / facing;
+    light.chance = density.x / (length(box.across) * length(box.up)) * away * away / facing;
     return light;
 }
 

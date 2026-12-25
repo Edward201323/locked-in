@@ -1,6 +1,7 @@
 #include "tree.h"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace pathtracer {
@@ -16,8 +17,12 @@ struct Builder {
     Tree& tree;
     std::vector<float3> middles;
 
+    // A hair wider than the box, for otherwise a ray that runs exactly in one of its faces is rounded to the outside.
     void fill(Tree::Node& node, const Box& box) const {
-        for (int axis = 0; axis < 3; ++axis) node.low[axis] = box.low[axis], node.high[axis] = box.high[axis];
+        for (int axis = 0; axis < 3; ++axis) {
+            const float hair = 2e-7f * std::max(std::fabs(box.low[axis]), std::fabs(box.high[axis]));
+            node.low[axis] = box.low[axis] - hair, node.high[axis] = box.high[axis] + hair;
+        }
     }
 
     void split(uint32_t at, uint32_t first, uint32_t count, int depth) {
