@@ -79,7 +79,7 @@ struct Reflection {
     float3 coatTransmissionToEye;
     float roughness, alpha, nv;
     float mirrorProbability;
-    bool hasCoat;
+    float coat;
     bool isTranslucent;
 };
 
@@ -90,7 +90,7 @@ inline Reflection reflectionOf(METAL_THREAD const Surface& surface, float3 toEye
     r.axes = tangentAxesByDuffsMethod(surface.normal);
     r.toEye = toEye;
     r.mirror = surface.mirror;
-    r.hasCoat = surface.hasCoat;
+    r.coat = surface.coat;
     r.roughness = surface.roughness;
     r.alpha = ggxAlpha(surface.roughness);
     r.nv = max(dot(r.normal, toEye), 1e-4f);
@@ -100,7 +100,7 @@ inline Reflection reflectionOf(METAL_THREAD const Surface& surface, float3 toEye
     r.multipleHitColor = vec3(0.0f);
     r.matteThroughCoat = surface.matte / kPi;
     r.mirrorProbability = 0.0f;
-    if (!r.hasCoat) return r;
+    if (r.coat == 0.0f) return r;
 
     const float2 mirrorScaleAndOffset = coatReflectanceAt(coatReflectance, r.nv, r.roughness);
     const float2 averageMirrorScaleAndOffset = averageCoatReflectanceAt(coatReflectance, r.roughness);
@@ -154,7 +154,7 @@ inline ReflectedLight reflectedTowardEye(METAL_THREAD const Reflection& r, float
     const float nl = dot(r.normal, toLight);
     if (nl <= 0.0f) return reflected;
     reflected.probabilityDensity = r.isTranslucent ? 0.0f : (1.0f - r.mirrorProbability) * nl / kPi;
-    if (!r.hasCoat) {
+    if (r.coat == 0.0f) {
         reflected.matte = r.matteThroughCoat * nl;
         reflected.all = reflected.matte;
         return reflected;

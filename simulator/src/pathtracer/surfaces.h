@@ -269,7 +269,7 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     surface.facetNormal = seenFromBehind ? -found.facetNormal : found.facetNormal;
     surface.normal = seenFromBehind ? -found.normal : found.normal;
     surface.glow = vec3(0.0f);
-    surface.hasCoat = true;
+    surface.coat = 1.0f;
     surface.isTranslucent = look.scatterDistanceMetres > 0.0f && isSeenSharply;
     surface.matte = look.color * (1.0f - look.metallic);
     surface.mirror = mix(vec3(0.04f), look.color, look.metallic);

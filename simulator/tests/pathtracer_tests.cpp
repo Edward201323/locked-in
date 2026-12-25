@@ -303,7 +303,7 @@ const CoatReflectance kGgxSmithReflectanceFromNumpy[] = {
     {1.00, {0.30685, 0.32751, 0.37889, 0.45069, 0.56010, 0.76021, 0.89392}},
 };
 
-Surface surfaceLike(float3 matte, float3 mirror, float roughness, bool hasCoat = true) {
+Surface surfaceLike(float3 matte, float3 mirror, float roughness, float coat = 1.0f) {
     Surface s;
     s.position = vec3(0);
     s.rayStart = vec3(0);
@@ -313,7 +313,7 @@ Surface surfaceLike(float3 matte, float3 mirror, float roughness, bool hasCoat =
     s.mirror = mirror;
     s.glow = vec3(0);
     s.roughness = roughness;
-    s.hasCoat = hasCoat;
+    s.coat = coat;
     return s;
 }
 

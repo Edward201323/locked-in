@@ -108,7 +108,7 @@ inline Surface paperSurfaceAt(METAL_CONSTANT const Room& room, float3 position) 
     surface.mirror = vec3(0.0f);
     surface.glow = room.paperColor / kPi * lightFromWallLamps(room, position, normal, distanceAlongPaper);
     surface.roughness = 1.0f;
-    surface.hasCoat = false;
+    surface.coat = 0.0f;
     return surface;
 }
 
