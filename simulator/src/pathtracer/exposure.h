@@ -5,17 +5,9 @@
 #include <memory>
 #include <vector>
 
-#include "film.h"
-#include "world.h"
+#include "engine.h"
 
 namespace pathtracer {
-
-struct Settings {
-    int samples = 0;       // for every pixel; 0: until the picture is clean, see kCleanNoise in exposure.cpp
-    uint32_t seed = 0;     // another seed makes another picture of the same scene, with other noise
-    int mostBounces = 24;  // a path ends after this many surfaces, if chance did not end it before
-    int threads = 0;       // 0: one for each processor
-};
 
 // What the camera sees first in each pixel, for a denoiser: averages over all samples, but for the thing, which is that of the
 // first sample.
@@ -25,26 +17,23 @@ struct Features {
     std::vector<int> thing;   // see Seen
 };
 
-// A picture being taken: the light of all samples so far, for as long as one likes to go on. The reference that every
-// faster way of doing this is held against: it leaves nothing out and adds nothing that is not there.
+// Takes a picture on the processor. The reference that every faster way of doing this is held against: it leaves nothing
+// out and adds nothing that is not there.
 //
 //     Exposure exposure(world, view, settings);
 //     while (exposure.expose(16)) {}
 //     writePng(path, w, h, develop(exposure.picture()));
-class Exposure {
+class Exposure : public Engine {
 public:
     Exposure(std::shared_ptr<const World> world, const View& view, const Settings& settings);
 
-    // Up to so many samples more in each pixel that still needs them. False once there is nothing left to do. When `stop` turns
-    // true it comes back early, and what it had not got to stays as it was.
-    bool expose(int samples, const std::atomic<bool>* stop = nullptr);
-
-    bool done() const { return done_; }
-    Picture picture() const;
+    bool expose(int samples, const std::atomic<bool>* stop = nullptr) override;
+    bool done() const override { return done_; }
+    Picture picture() const override;
+    double samplesPerPixel() const override;
+    float noise() const override { return noise_; }
+    long long lost() const override { return lost_; }
     Features features() const;
-    double samplesPerPixel() const;       // on average: calm parts of the picture need fewer
-    float noise() const { return noise_; }  // what is left of it in the finished picture, from 0 to 255, in the worst part not yet clean
-    long long lost() const { return lost_; }  // samples left out because they were not a number: none, if all is right
 
     int width() const { return view_.width; }
     int height() const { return view_.height; }

@@ -2,8 +2,9 @@
 //
 // This file is written in what C++ and Metal's shading language have in common, so that an engine on the graphics chip
 // runs the very same lines as the reference on the processor and cannot drift away from it. Whoever includes it brings a
-// `Tracer`, which finds what a ray hits; see tracePath() at the end. Three words stand for the memory something is in,
-// which only Metal wants to know: LOCAL for a function's own, SHARED for what all paths read, FIXED for constants.
+// `Tracer`, which finds what a ray hits; see tracePath() at the end. Four words stand for the memory something is in,
+// which only Metal wants to know: LOCAL for a function's own, SHARED for what all paths read, GIVEN for the few things that
+// are the same for a whole picture, FIXED for constants.
 //
 // Lengths are metres, colours are linear, and light is measured as in Studio (light_rig.h): in the picture a surface of
 // colour c under light E looks c / pi * E bright.
@@ -15,6 +16,7 @@
 using namespace metal;
 #define LOCAL thread
 #define SHARED device
+#define GIVEN constant
 #define FIXED constant
 #else
 #include <cmath>
@@ -23,6 +25,7 @@ using namespace metal;
 #include <simd/simd.h>
 #define LOCAL
 #define SHARED
+#define GIVEN
 #define FIXED inline constexpr
 #endif
 
@@ -47,6 +50,7 @@ using std::floor;
 using std::fmod;
 using std::isfinite;
 using std::log;
+using std::pow;
 using std::sin;
 using std::sqrt;
 
@@ -69,6 +73,13 @@ inline float2 abs(float2 v) { return simd::fabs(v); }
 inline float3 abs(float3 v) { return simd::fabs(v); }
 inline float2 max(float2 a, float2 b) { return simd::max(a, b); }
 inline float3 max(float3 a, float3 b) { return simd::max(a, b); }
+#endif
+
+// What Metal's own fast sine gets wrong in the last digits, the pattern of a printed part would multiply by 43758.
+#ifdef __METAL_VERSION__
+inline float exactSin(float x) { return precise::sin(x); }
+#else
+inline float exactSin(float x) { return sin(x); }
 #endif
 
 inline float2 vec2(float x, float y) { float2 v; v.x = x, v.y = y; return v; }
@@ -335,7 +346,7 @@ inline float3 directionFrom(LOCAL const Reflection& r, LOCAL Random& random) {
 
 // How likely a point of the box is picked, u and v going from -1 to 1, and how bright it is there next to the box's average.
 // Both go up and down together, so that every point of the box brings about the same.
-inline float2 softboxDensity(LOCAL const Softbox& box, float u, float v) {
+inline float2 softboxDensity(GIVEN const Softbox& box, float u, float v) {
     const float spot = exp(-0.5f * (u * u + v * v) / square(box.spread)) / (2.0f * kPi * square(box.spread));
     const float even = (1.0f - box.lamp) * 0.25f;
     return vec2(even + box.lamp * spot, 4.0f * (even + box.lamp * spot / box.spotInside));
@@ -348,7 +359,7 @@ struct LampLight {
     float chance;  // for each unit of solid angle, as seen from the point it lights; 0: nothing comes from there
 };
 
-inline LampLight softboxSample(LOCAL const Softbox& box, float3 from, LOCAL Random& random) {
+inline LampLight softboxSample(GIVEN const Softbox& box, float3 from, LOCAL Random& random) {
     const float pick = next(random), a = next(random), b = next(random);
     float u, v;
     if (pick < box.lamp) {
@@ -373,7 +384,7 @@ inline LampLight softboxSample(LOCAL const Softbox& box, float3 from, LOCAL Rand
 }
 
 // The box as a ray runs into it.
-inline LampLight softboxSeen(LOCAL const Softbox& box, Ray ray) {
+inline LampLight softboxSeen(GIVEN const Softbox& box, Ray ray) {
     LampLight light;
     light.chance = 0.0f, light.radiance = vec3(0.0f), light.distance = kFar, light.toward = ray.direction;
     const float facing = -dot(ray.direction, box.front);
@@ -390,7 +401,7 @@ inline LampLight softboxSeen(LOCAL const Softbox& box, Ray ray) {
     return light;
 }
 
-inline float3 domeSeen(LOCAL const Room& room, float3 direction) {
+inline float3 domeSeen(GIVEN const Room& room, float3 direction) {
     return room.domeColor * (room.domeLevel + room.domeRise * max(direction.z, 0.0f));
 }
 
@@ -404,7 +415,7 @@ inline float shareOf(float own, float other) {
 
 // How far a point is outside the bowl the paper makes, negative inside, and which way that is. `p` is from the middle of
 // the paper's flat part.
-inline float outsidePaper(LOCAL const Room& room, float3 p, LOCAL float3& outward) {
+inline float outsidePaper(GIVEN const Room& room, float3 p, LOCAL float3& outward) {
     const float across = length(p.xy);
     const float2 out = across > 1e-6f ? p.xy / across : vec2(1.0f, 0.0f);
     const float intoCurve = across - room.paperFlat, under = room.paperCurve - p.z;
@@ -424,7 +435,7 @@ inline float outsidePaper(LOCAL const Room& room, float3 p, LOCAL float3& outwar
 
 // Where a ray from inside the bowl reaches it, or kFar. The bowl is convex, so stepping back from outside by the slope of
 // the distance never steps past the surface, and is there after a few steps.
-inline float paperAlong(LOCAL const Room& room, Ray ray) {
+inline float paperAlong(GIVEN const Room& room, Ray ray) {
     const float3 from = ray.origin - vec3(room.tableCentre.x, room.tableCentre.y, room.paperHeight);
     const float radius = room.paperFlat + room.paperCurve;
     if (dot(from.xy, from.xy) > radius * radius || from.z < 0.0f) return kFar;
@@ -446,11 +457,11 @@ inline float paperAlong(LOCAL const Room& room, Ray ray) {
 
 // The light on the wall by lamps of its own, as in any studio, or it would go dark towards the top. They also make up for
 // what the softboxes do not give it: those shine forwards, and where the wall passes behind one there would be an edge.
-inline float3 wallLight(LOCAL const Room& room, float3 position, float3 normal) {
+inline float3 wallLight(GIVEN const Room& room, float3 position, float3 normal) {
     if (room.wallLamps <= 0.0f) return vec3(0.0f);
     float3 light = vec3(0.98f, 0.99f, 1.02f) * room.wallLamps;
     for (int i = 0; i < room.boxCount; ++i) {
-        const Softbox box = room.boxes[i];
+        GIVEN const Softbox& box = room.boxes[i];
         const float3 to = box.centre - position;
         const float distance2 = dot(to, to);
         const float3 toward = to / sqrt(distance2);
@@ -460,7 +471,7 @@ inline float3 wallLight(LOCAL const Room& room, float3 position, float3 normal) 
     return light;
 }
 
-inline Surface paperAt(LOCAL const Room& room, float3 position) {
+inline Surface paperAt(GIVEN const Room& room, float3 position) {
     const float3 p = position - vec3(room.tableCentre.x, room.tableCentre.y, room.paperHeight);
     float3 outward;
     outsidePaper(room, p, outward);
@@ -483,7 +494,7 @@ inline Surface paperAt(LOCAL const Room& room, float3 position) {
 // The patterns are those of Studio's shaders.h, which says more about each. Studio has to fade them out where they get
 // smaller than a pixel; here many samples share a pixel, and their average does that by itself.
 
-inline float noise1(float n) { return fract(sin(n * 12.9898f) * 43758.5453f); }
+inline float noise1(float n) { return fract(exactSin(n * 12.9898f) * 43758.5453f); }
 
 inline float smoothNoise(float x) {
     const float whole = floor(x), part = x - whole;
@@ -504,14 +515,14 @@ inline float blots(float2 at, float size) {
                mix(noise2(whole + vec2(0.0f, 1.0f)), noise2(whole + vec2(1.0f, 1.0f)), part.x), part.y) * 2.0f - 1.0f;
 }
 
-inline float outsideTable(LOCAL const Room& room, float2 fromCentre) {
+inline float outsideTable(GIVEN const Room& room, float2 fromCentre) {
     const float kCorner = 0.03f;
     const float2 q = abs(fromCentre) - room.tableHalf + kCorner;
     return length(max(q, vec2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - kCorner;
 }
 
 // The table's top: a sheet of dark grey linoleum. `shiny` is how strong its reflection is, against the average.
-inline float3 linoleum(LOCAL const Room& room, float2 at, LOCAL float& shiny) {
+inline float3 linoleum(GIVEN const Room& room, float2 at, LOCAL float& shiny) {
     const float mottled = 0.045f * blots(at, 0.0009f) + 0.035f * blots(at + 0.3f, 0.0027f) + 0.02f * blots(at + 0.7f, 0.06f);
     float3 matte = vec3(0.115f, 0.118f, 0.122f) * (1.0f + mottled);
     shiny = 1.0f + 0.16f * blots(at + 1.7f, 0.038f) + 0.10f * blots(vec2(0.8f * at.x + 0.6f * at.y, -0.6f * at.x + 0.8f * at.y), 0.011f);
@@ -532,7 +543,7 @@ inline float3 linoleum(LOCAL const Room& room, float2 at, LOCAL float& shiny) {
 }
 
 // The table's edge: birch plywood, every second layer turned.
-inline float3 plywood(LOCAL const Room& room, float3 position, float3 normal) {
+inline float3 plywood(GIVEN const Room& room, float3 position, float3 normal) {
     const float along = position.x + position.y;
     const float height = position.z - room.paperHeight + 0.00012f * blots(vec2(along, position.z * 0.5f), 0.02f);
     const float layer = height / 0.00139f, joint = round(layer), away = layer - joint, which = away > 0.0f ? joint : joint - 1.0f;
@@ -579,7 +590,7 @@ inline void foundOn(SHARED const Corner& a, SHARED const Corner& b, SHARED const
     found.normal = dot(normal, normal) > 0.0f ? normalTurned(placement.toLocal, normal) : found.facet;
 }
 
-inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& placement, LOCAL const Room& room, float3 toEye) {
+inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& placement, GIVEN const Room& room, float3 toEye) {
     SHARED const Look& look = placement.look;
     Surface s;
     s.position = found.position, s.facet = found.facet, s.normal = found.normal;
@@ -648,7 +659,7 @@ struct View {
 };
 
 // Through pixel (x, y), counted from the top left. A pixel collects light like a tent, from up to one pixel around its middle.
-inline Ray cameraRay(LOCAL const View& view, uint x, uint y, LOCAL Random& random) {
+inline Ray cameraRay(GIVEN const View& view, uint x, uint y, LOCAL Random& random) {
     const float a = next(random), b = next(random);
     const float dx = a < 0.5f ? sqrt(2.0f * a) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * a);
     const float dy = b < 0.5f ? sqrt(2.0f * b) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * b);
@@ -685,7 +696,7 @@ struct Seen {
 // Tracer has   bool nearest(Ray, LOCAL Found&, SHARED const Placement* LOCAL&) const
 // and          bool blocked(Ray, float distance) const,   and is all this needs to know about triangles.
 template <class Tracer>
-inline Seen tracePath(LOCAL const Tracer& tracer, LOCAL const Room& room, SHARED const float2* gloss, Ray ray, LOCAL Random& random, int mostBounces) {
+inline Seen tracePath(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARED const float2* gloss, Ray ray, LOCAL Random& random, int mostBounces) {
     Seen seen;
     seen.light = seen.color = seen.normal = vec3(0.0f), seen.away = kFar, seen.thing = kNothing;
     float3 carried = vec3(1.0f);
@@ -697,7 +708,7 @@ inline Seen tracePath(LOCAL const Tracer& tracer, LOCAL const Room& room, SHARED
         float away = onThing ? found.away : kFar;
         if (bounce > 0) {
             for (int i = 0; i < room.boxCount; ++i) {
-                const Softbox box = room.boxes[i];
+                GIVEN const Softbox& box = room.boxes[i];
                 const LampLight lamp = softboxSeen(box, ray);
                 if (lamp.chance > 0.0f && lamp.distance < away) seen.light += carried * lamp.radiance * shareOf(chance, lamp.chance);
             }
@@ -725,7 +736,7 @@ inline Seen tracePath(LOCAL const Tracer& tracer, LOCAL const Room& room, SHARED
 
         const Reflection reflection = reflectionOf(surface, toEye, gloss);
         for (int i = 0; i < room.boxCount; ++i) {
-            const Softbox box = room.boxes[i];
+            GIVEN const Softbox& box = room.boxes[i];
             const LampLight lamp = softboxSample(box, surface.start, random);
             if (lamp.chance <= 0.0f || dot(lamp.toward, surface.facet) <= 0.0f) continue;
             float other;
@@ -751,6 +762,41 @@ inline Seen tracePath(LOCAL const Tracer& tracer, LOCAL const Room& room, SHARED
         }
     }
     return seen;
+}
+
+// ---- The film ------------------------------------------------------------------------------------------------------
+
+// How bright this much light comes out, from 0 to 1, without glow, corners and grain.
+inline float onFilm(float light) {
+    const float bent = pow(max(light * 1.12f, 0.0f), 1.45f), print = bent / (bent + 0.60f);
+    return print > 0.0031308f ? 1.055f * pow(print, 1.0f / 2.4f) - 0.055f : 12.92f * print;
+}
+
+// How much brighter the finished picture gets there for a little more light, in steps of its 255.
+inline float filmSlope(float light) {
+    const float step = max(light * 0.01f, 1e-4f);
+    return (onFilm(light + step) - onFilm(light)) / step * 255.0f;
+}
+
+// Three independent random numbers, each the sum of two and so more often small than large.
+inline float3 grainAt(uint x, uint y) {
+    uint a = x * 1664525u + 1013904223u, b = y * 1013904223u + 1013904223u, c = 7u * 2654435761u + 1013904223u;
+    a += b * c, b += c * a, c += a * b;
+    a ^= a >> 16, b ^= b >> 16, c ^= c >> 16;
+    a += b * c, b += c * a, c += a * b;
+    const float3 coarse = vec3(float(a >> 16), float(b >> 16), float(c >> 16)), fine = vec3(float(a & 65535u), float(b & 65535u), float(c & 65535u));
+    return (coarse + fine) / 65536.0f - 1.0f;
+}
+
+// The finished photograph in one pixel, from 0 to 255: a little glow, darker corners, the film's curve and its grain, just as Studio
+// does it (kDevelopFragment in shaders.h), down to the same grain in the same pixel. `glow` is the light around it, blurred.
+inline float3 developed(float3 light, float3 glow, uint x, uint y, int width, int height) {
+    light = mix(light, glow, 0.025f);
+    const float offX = ((float(x) + 0.5f) / float(width) - 0.5f) * float(width) / float(height), offY = (float(y) + 0.5f) / float(height) - 0.5f;
+    light /= square(1.0f + 0.16f * (offX * offX + offY * offY));
+    const float3 noise = grainAt(x, uint(height) - 1u - y);
+    const float3 grain = vec3(noise.x) * 0.8f + noise.yzx * 0.45f;
+    return vec3(onFilm(light.x), onFilm(light.y), onFilm(light.z)) * 255.0f + grain * 0.9f;
 }
 
 }

@@ -1,0 +1,45 @@
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "engine.h"
+
+namespace pathtracer {
+
+// Takes a picture on the graphics chip, with its ray tracing hardware. It runs the same lines of kernel.h as Exposure and draws
+// the same random numbers, so with the same settings both come to the same picture, noise and all.
+//
+// What only depends on the machine and the arm's shapes is made once and kept: the programs, and for each shape a structure
+// that finds its triangles. For each picture there is only a small one more, of where the shapes stand.
+class MetalExposure : public Engine {
+public:
+    // Whether this Mac can do it; if not, or if SO101_NO_METAL is set, `why` says so. The first call takes a moment: it
+    // compiles the programs.
+    static bool available(std::string* why = nullptr);
+    // Makes the structures for a world's shapes ahead of time.
+    static void prepare(const World& world);
+
+    MetalExposure(std::shared_ptr<const World> world, const View& view, const Settings& settings);
+    ~MetalExposure() override;
+
+    bool expose(int samples, const std::atomic<bool>* stop = nullptr) override;
+    bool done() const override;
+    Picture picture() const override;
+    double samplesPerPixel() const override;
+    float noise() const override;
+    long long lost() const override;
+
+    // The nearest thing each ray hits, and whether it hits any, as World says it; for checking one against the other.
+    struct RayHit {
+        World::Hit hit;
+        bool blocked;
+    };
+    static std::vector<RayHit> intersect(const World& world, const std::vector<Ray>& rays);
+
+private:
+    struct Insides;
+    std::unique_ptr<Insides> insides_;
+};
+
+}

@@ -24,6 +24,7 @@
 #include "kinematics.h"
 #include "math3d.h"
 #include "pathtracer/exposure.h"
+#include "pathtracer/metal_exposure.h"
 #include "pathtracer/studio_set.h"
 #include "png.h"
 #include "pretend_arm.h"
@@ -85,7 +86,7 @@ struct Options {
     std::vector<Object> objects;
     std::string traced;
     std::string traceLinear;
-    std::string traceEngine = "cpu";
+    std::string traceEngine = "auto";
     bool traceRaw = false;
     pathtracer::Settings trace;
 };
@@ -157,7 +158,8 @@ const char* const kUsage =
     "  --trace-bounces N        the most surfaces a path may go by (default 24)\n"
     "  --trace-threads N        how many threads to trace with (default: one for each processor)\n"
     "  --trace-linear FILE.pfm  save the light itself as well: linear, before glow, film curve and grain\n"
-    "  --trace-engine NAME      which path tracer: cpu, the reference, is the only one so far\n"
+    "  --trace-engine NAME      which path tracer: metal, on the graphics chip, or cpu, the reference (default: metal, or cpu\n"
+    "                           on a Mac that cannot do it, or where SO101_NO_METAL is set)\n"
     "  --trace-raw              without a denoiser, to measure how it converges (there is none yet)\n"
     "  --size W H               the window's size in points (default 1280 800)\n"
     "  --screenshots DIR        where the P key saves its pictures (default: screenshots/ in the project folder)\n"
@@ -256,8 +258,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
             options.traceLinear = argv[++i];
         } else if (flag == "--trace-engine" && left >= 1) {
             options.traceEngine = argv[++i];
-            if (options.traceEngine != "cpu") {
-                std::fprintf(stderr, "There is no path tracer called %s. There is: cpu.\n", options.traceEngine.c_str());
+            if (options.traceEngine != "cpu" && options.traceEngine != "metal" && options.traceEngine != "auto") {
+                std::fprintf(stderr, "There is no path tracer called %s. There are: metal, cpu.\n", options.traceEngine.c_str());
                 return false;
             }
         } else if (flag == "--trace-raw") {
@@ -325,24 +327,32 @@ bool traceToFile(const Options& options, const Scene& scene, const std::vector<D
     const Clock::time_point preparing = Clock::now();
     pathtracer::glossTable();
     const double tables = msSince(preparing);
+    std::string why;
+    const bool metal = options.traceEngine != "cpu" && pathtracer::MetalExposure::available(&why);
+    if (options.traceEngine != "cpu" && !metal) std::fprintf(stderr, "Tracing on the processor instead: %s.\n", why.c_str());
+    const double shaders = msSince(preparing) - tables;
     pathtracer::StudioSet set;
-    set.arrange(items, meshes, scene.tableGrid);
-    std::printf("Prepared: meshes %.0f ms, tables %.0f ms\n", msSince(preparing) - tables, tables);
+    const std::shared_ptr<const pathtracer::World> first = set.arrange(items, meshes, scene.tableGrid);
+    if (metal) pathtracer::MetalExposure::prepare(*first);
+    std::printf("Prepared: meshes %.0f ms, tables %.0f ms, shaders %.0f ms\n", msSince(preparing) - tables - shaders, tables, shaders);
 
     const Clock::time_point started = Clock::now();
     const std::shared_ptr<const pathtracer::World> world = set.arrange(items, meshes, scene.tableGrid);
+    const pathtracer::View view = pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, width, height);
+    std::unique_ptr<pathtracer::Engine> exposure;
+    if (metal) exposure = std::make_unique<pathtracer::MetalExposure>(world, view, options.trace);
+    else exposure = std::make_unique<pathtracer::Exposure>(world, view, options.trace);
     const double built = msSince(started);
     const Clock::time_point sampling = Clock::now();
-    pathtracer::Exposure exposure(world, pathtracer::viewOf(scene.eye, scene.target, scene.verticalFov, width, height), options.trace);
-    while (exposure.expose(16)) {}
-    const pathtracer::Picture picture = exposure.picture();
+    while (exposure->expose(16)) {}
+    const pathtracer::Picture picture = exposure->picture();
     const double sampled = msSince(sampling);
     const Clock::time_point developing = Clock::now();
     const std::vector<unsigned char> print = pathtracer::develop(picture, options.trace.threads);
     const double developed = msSince(developing), total = msSince(started);
     std::printf("Traced %dx%d, %.0f samples, %s: total %.0f ms (build %.1f, sample %.0f, denoise %.0f, develop %.0f)\n", width, height,
-                exposure.samplesPerPixel(), options.traceEngine.c_str(), total, built, sampled, 0.0, developed);
-    if (exposure.lost()) std::fprintf(stderr, "%lld samples were not a number and were left out.\n", exposure.lost());
+                exposure->samplesPerPixel(), metal ? "metal" : "cpu", total, built, sampled, 0.0, developed);
+    if (exposure->lost()) std::fprintf(stderr, "%lld samples were not a number and were left out.\n", exposure->lost());
     if (!options.traceLinear.empty() && !pathtracer::writePfm(options.traceLinear, picture)) {
         std::fprintf(stderr, "Could not save %s\n", options.traceLinear.c_str());
         return false;

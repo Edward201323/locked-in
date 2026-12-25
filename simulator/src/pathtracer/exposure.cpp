@@ -68,8 +68,7 @@ float Exposure::noiseIn(const Tile& tile) const {
             const double count = pixel.samples;
             if (count < 2) return 255;
             const double mean = luminance(pixel.light) / count, variance = std::max(pixel.squares / count - mean * mean, 0.0) / (count - 1);
-            const float bright = static_cast<float>(mean), step = max(bright * 0.01f, 1e-4f);
-            const double slope = (onFilm(bright + step) - onFilm(bright)) / step * 255;
+            const double slope = filmSlope(static_cast<float>(mean));
             sum += variance * slope * slope;
         }
     }

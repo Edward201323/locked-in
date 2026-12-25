@@ -1,0 +1,6 @@
+// Made by CMakeLists.txt from kernel.h and trace.metal, which the program carries with it and hands to Metal when it starts.
+#pragma once
+
+namespace pathtracer {
+inline const char* const kShaderSource = R"metal(@SHADER_SOURCE@)metal";
+}

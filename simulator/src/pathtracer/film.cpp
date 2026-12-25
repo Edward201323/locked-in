@@ -10,8 +10,6 @@ namespace pathtracer {
 
 namespace {
 
-const float kExposure = 1.12f;
-
 // The picture made smaller: the average of each square of so many pixels.
 struct Blurred {
     int cell, width, height;
@@ -39,21 +37,6 @@ struct Blurred {
     }
 };
 
-// Three independent random numbers, each the sum of two and so more often small than large.
-float3 grainAt(uint32_t x, uint32_t y) {
-    uint32_t a = x * 1664525u + 1013904223u, b = y * 1013904223u + 1013904223u, c = 7u * 2654435761u + 1013904223u;
-    a += b * c, b += c * a, c += a * b;
-    a ^= a >> 16, b ^= b >> 16, c ^= c >> 16;
-    a += b * c, b += c * a, c += a * b;
-    auto number = [](uint32_t v) { return static_cast<float>(v >> 16) / 65536.0f + static_cast<float>(v & 65535u) / 65536.0f - 1.0f; };
-    return vec3(number(a), number(b), number(c));
-}
-
-}
-
-float onFilm(float light) {
-    const float bent = std::pow(max(light * kExposure, 0), 1.45f), print = bent / (bent + 0.60f);
-    return print > 0.0031308f ? 1.055f * std::pow(print, 1 / 2.4f) - 0.055f : 12.92f * print;
 }
 
 std::vector<unsigned char> develop(const Picture& picture, int threads) {
@@ -67,14 +50,9 @@ std::vector<unsigned char> develop(const Picture& picture, int threads) {
         for (int x = 0; x < width; ++x) {
             const size_t pixel = static_cast<size_t>(y) * width + x;
             const float3 glow = 0.5f * (near.at(x + 0.5f, y + 0.5f) + far.at(x + 0.5f, y + 0.5f));
-            float3 light = mix(picture.light[pixel], glow, 0.025f);
-            const float offX = ((x + 0.5f) / width - 0.5f) * width / height, offY = (y + 0.5f) / height - 0.5f;
-            light /= square(1 + 0.16f * (offX * offX + offY * offY));
-            const float3 noise = grainAt(static_cast<uint32_t>(x), static_cast<uint32_t>(height - 1 - y));
-            const float3 grain = vec3(noise.x) * 0.8f + noise.yzx * 0.45f;
+            const float3 done = developed(picture.light[pixel], glow, static_cast<uint>(x), static_cast<uint>(y), width, height);
             for (int channel = 0; channel < 3; ++channel) {
-                const float value = onFilm(light[channel]) * 255 + grain[channel] * 0.9f;
-                out[pixel * 3 + channel] = static_cast<unsigned char>(clamp(value + 0.5f, 0, 255));
+                out[pixel * 3 + channel] = static_cast<unsigned char>(clamp(done[channel] + 0.5f, 0, 255));
             }
         }
     });
