@@ -7,7 +7,8 @@
 #include <OpenGL/gl3.h>
 
 #include "../gl_tools.h"
-#include "shaders.h"
+#include "shaders/openness.h"
+#include "shaders/shared.h"
 
 namespace studio {
 
