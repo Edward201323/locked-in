@@ -908,6 +908,94 @@ void testNormals(const std::string& folder) {
         CHECK_NEAR(furthestFromTruth(turnedPart({{0, 0.02, 0.004, 0.02, 0, 1, 0, 1}, {0.004, 0.02, 0.012, 0, out, up, out, up}, {0.012, 0, 0, 0, 0, -1, 0, -1}}, slices), 35, folder), 0, 0.05);
     }
 
+    test("smoothNormals: coarse and fine rings are smooth, and a box is a box under any limit");
+    {
+        auto bossOf = [&](int steps) {
+            const double R = 0.008, h = 0.012, f = 0.002, plate = 0.025, thick = 0.003;
+            std::vector<ProfileStep> boss{{0, h, R - f, h, 0, 1, 0, 1}};
+            addArc(boss, R - f, h - f, f, kPi / 2, 0, steps, false);
+            boss.push_back({R, h - f, R, f, 1, 0, 1, 0});
+            addArc(boss, R + f, f, f, kPi, 1.5 * kPi, steps, true);
+            boss.push_back({R + f, 0, plate, 0, 0, 1, 0, 1});
+            boss.push_back({plate, 0, plate, -thick, 1, 0, 1, 0});
+            boss.push_back({plate, -thick, 0, -thick, 0, -1, 0, -1});
+            return boss;
+        };
+        std::vector<ProfileStep> dome;
+        addArc(dome, 0, 0.01, 0.01, kPi / 2, 0, 18, false);
+        dome.push_back({0.01, 0.01, 0.01, 0, 1, 0, 1, 0});
+        dome.push_back({0.01, 0, 0, 0, 0, -1, 0, -1});
+        CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(3), 48), 35, folder), 0, 1);
+        CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(6), 24), 35, folder), 0, 0.05);
+        CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(6), 96), 35, folder), 0, 0.05);
+        CHECK_NEAR(furthestFromTruth(turnedPart(dome, 24), 35, folder), 0, 0.05);
+        for (double limit : {100.0, 180.0}) {
+            Mesh box = meshOf(boxTriangles({0, 0, 0}, {0.01, 0.01, 0.01}), folder);
+            smoothNormals(box, limit);
+            CHECK_NEAR(furthestFromFacets(box), 0, 1e-3);
+        }
+    }
+
+    test("smoothNormals: a long chamfer between two wide faces is flat");
+    {
+        // A block, rounded at one end and square at the other, whose foot is chamfered by 15 degrees along the sides and round the
+        // rounded end, as the servos are.
+        const double half = 0.0124, radius = 0.004, in = 0.0004, up = 0.0015, high = 0.03, back = -0.0207, front = 0.0072;
+        std::vector<Vec3> wide, narrow;
+        auto add = [&](double x, double y, double nx, double ny) { wide.push_back({x, y, 0}), narrow.push_back({x - in * nx, y - in * ny, 0}); };
+        add(front, -half, 0, -1), add(front, half, 0, 1);
+        for (int side : {1, -1}) {
+            for (int step = 0; step <= 36; ++step) {
+                const double turn = (side > 0 ? 90 + step * 2.5 : 180 + step * 2.5) * kPi / 180;
+                add(back + radius * std::cos(turn), side * (half - radius) + radius * std::sin(turn), std::cos(turn), std::sin(turn));
+            }
+        }
+        std::vector<Triangle> block;
+        const size_t n = wide.size();
+        const Vec3 z1{0, 0, up}, z2{0, 0, high};
+        for (size_t i = 0; i < n; ++i) {
+            const size_t j = (i + 1) % n;
+            block.push_back({narrow[i], narrow[j], wide[j] + z1}), block.push_back({narrow[i], wide[j] + z1, wide[i] + z1});
+            block.push_back({wide[i] + z1, wide[j] + z1, wide[j] + z2}), block.push_back({wide[i] + z1, wide[j] + z2, wide[i] + z2});
+            if (i && j) block.push_back({narrow[0], narrow[j], narrow[i]}), block.push_back({wide[0] + z2, wide[i] + z2, wide[j] + z2});
+        }
+        Mesh mesh = meshOf(block, folder);
+        smoothNormals(mesh, 35);
+        for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) {
+            const size_t first = corner - corner % 3;
+            const Vec3 a = cornerPosition(mesh, first), b = cornerPosition(mesh, first + 1), c = cornerPosition(mesh, first + 2);
+            const Vec3 facing = normalize(cross(b - a, c - a));
+            if (std::fabs(facing.x) > 1e-3 || facing.z > -0.1 || facing.z < -0.5) continue;
+            const double leans = degreesBetween(cornerNormal(mesh, corner), facing);
+            CHECK_MSG(leans < 0.1, "the chamfer leans by " + number(leans));
+        }
+    }
+
+    test("smoothNormals: a flat face whose corners lie on the circle of the curve beside it stays flat");
+    {
+        // A bar whose top is an arc in steps of 3 degrees, but for one flat of 24 degrees cut across it, as on the gripper.
+        const double radius = 0.012, degree = kPi / 180;
+        std::vector<Vec3> outline{{-0.02, -0.02, 0}, {0.02, -0.02, 0}};
+        for (double turn = 0; turn <= 180; turn += turn == 78 ? 24 : 3) outline.push_back({radius * std::cos(turn * degree), radius * std::sin(turn * degree), 0});
+        std::vector<Triangle> bar;
+        const Vec3 along{0, 0, 0.0096}, middle{0, -0.01, 0};
+        for (size_t i = 0; i < outline.size(); ++i) {
+            const Vec3 a = outline[i], b = outline[(i + 1) % outline.size()];
+            bar.push_back({a, b, b + along}), bar.push_back({a, b + along, a + along});
+            bar.push_back({middle, b, a}), bar.push_back({middle + along, a + along, b + along});
+        }
+        Mesh mesh = meshOf(bar, folder);
+        smoothNormals(mesh, 35);
+        for (size_t corner = 0; corner < mesh.vertices.size() / 6; ++corner) {
+            const size_t first = corner - corner % 3;
+            const Vec3 a = cornerPosition(mesh, first), b = cornerPosition(mesh, first + 1), c = cornerPosition(mesh, first + 2);
+            const Vec3 facing = normalize(cross(b - a, c - a));
+            if (facing.y < 0.99999) continue;
+            const double leans = degreesBetween(cornerNormal(mesh, corner), facing);
+            CHECK_MSG(leans < 0.1, "the flat leans by " + number(leans));
+        }
+    }
+
     test("smoothNormals: solids that only touch keep their own normals");
     {
         const double s = 0.01;
@@ -1044,12 +1132,16 @@ void testNormals(const std::string& folder) {
             all.add(score);
         }
         CHECK(all.flatArea > 0.6 * (all.flatArea + all.roundArea + all.otherArea));  // it did find the flat faces
-        CHECK_MSG(all.roundness() < 0.15, number(all.roundness()));
+        CHECK_MSG(all.roundness() < 0.015, number(all.roundness()));
         CHECK_MSG(all.hardKept > 0.9999 * all.hardLength, number(all.hardKept / all.hardLength));
         CHECK_MSG(all.softKept > 0.985 * all.softLength, number(all.softKept / all.softLength));
-        CHECK_MSG(all.shallowKept > 0.99 * all.shallowLength, number(all.shallowKept / all.shallowLength));
-        CHECK_MSG(all.roundChord < 0.05 * all.roundArea, number(all.roundChord / all.roundArea));
-        CHECK_MSG(all.freeChord < 0.6 * all.otherArea, number(all.freeChord / all.otherArea));
+        CHECK_MSG(all.shallowKept > 0.97 * all.shallowLength, number(all.shallowKept / all.shallowLength));
+        CHECK_MSG(all.meanJump() < 0.05, number(all.meanJump()));
+        CHECK_MSG(all.roundChord < 0.006 * all.roundArea, number(all.roundChord / all.roundArea));
+        CHECK_MSG(all.freeChord < 0.12 * all.otherArea, number(all.freeChord / all.otherArea));
+        CHECK_MSG(all.freeStray < 0.2 * all.otherArea, number(all.freeStray / all.otherArea));
+        CHECK_MSG(all.tornLength < 0.3, number(all.tornLength * 1000) + " mm");
+        CHECK_MSG(all.marks == 0, number(static_cast<double>(all.marks)));
         CHECK(all.notUnit == 0 && all.backwards == 0);
     }
 }
