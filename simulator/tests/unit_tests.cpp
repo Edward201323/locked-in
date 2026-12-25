@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -10,6 +11,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -27,6 +29,7 @@
 #include "jointmap.h"
 #include "kinematics.h"
 #include "math3d.h"
+#include "normalstore.h"
 #include "png.h"
 #include "pretend_arm.h"
 #include "process.h"
@@ -996,6 +999,26 @@ void testNormals(const std::string& folder) {
         }
     }
 
+    test("smoothNormals: a corner that is not a number, as in a damaged file, harms nothing but its own triangle");
+    {
+        const Mesh box = meshOf(boxTriangles({0, 0, 0}, {0.01, 0.01, 0.01}), folder);
+        for (float odd : {std::nanf(""), -std::nanf(""), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}) {
+            Mesh mesh = box;
+            const float damaged[18] = {odd, 0.02f, 0.03f, 0, 0, 1, 0.02f, 0.02f, 0.03f, 0, 0, 1, 0.02f, 0.03f, 0.03f, 0, 0, 1};
+            mesh.vertices.insert(mesh.vertices.end(), damaged, damaged + 18);
+            smoothNormals(mesh, 35);
+            for (size_t corner = 0; corner < box.vertices.size() / 6; ++corner) CHECK_VEC(cornerNormal(mesh, corner), cornerNormal(box, corner), 1e-6);
+        }
+    }
+
+    test("smoothNormals: a triangle with no area still gets normals of length 1");
+    {
+        Mesh mesh;
+        mesh.vertices = {0.2143f, 0.2143f, 0, 0, 0, 1, 0.2143f, 0.2143f, 0, 0, 0, 1, 0.4286f, 0.2143f, 0, 0, 0, 1};
+        smoothNormals(mesh, 35);
+        for (size_t corner = 0; corner < 3; ++corner) CHECK_NEAR(length(cornerNormal(mesh, corner)), 1, 1e-3);
+    }
+
     test("smoothNormals: solids that only touch keep their own normals");
     {
         const double s = 0.01;
@@ -1143,6 +1166,155 @@ void testNormals(const std::string& folder) {
         CHECK_MSG(all.tornLength < 0.3, number(all.tornLength * 1000) + " mm");
         CHECK_MSG(all.marks == 0, number(static_cast<double>(all.marks)));
         CHECK(all.notUnit == 0 && all.backwards == 0);
+    }
+}
+
+// The store must never change a normal: whatever happens to it, the parts come out as if there were none.
+void testNormalStore(const std::string& folder) {
+    std::string error;
+    // Loads the parts with this store and compares them with `right`, bit for bit. Returns how many had to be computed, or -1.
+    auto computedWith = [&](const std::string& store, const std::map<std::string, Mesh>& right) {
+        std::map<std::string, Mesh> parts;
+        for (const auto& part : right) parts[part.first];
+        int computed = 0;
+        if (!loadParts(parts, NormalStore(store), computed, error)) return -1;
+        for (const auto& [path, mesh] : right) {
+            const std::vector<float>& got = parts[path].vertices;
+            if (got.size() != mesh.vertices.size() || std::memcmp(got.data(), mesh.vertices.data(), got.size() * sizeof(float)) != 0) return -1;
+        }
+        return computed;
+    };
+    auto withoutStore = [&](const std::vector<std::string>& paths) {
+        std::map<std::string, Mesh> parts;
+        for (const std::string& path : paths) CHECK_MSG(loadStl(path, parts[path], error), error), smoothNormals(parts[path], kCreaseDegrees);
+        return parts;
+    };
+
+    test("the stored normals of the real arm's parts are the computed ones, bit for bit");
+    {
+        Robot robot;
+        CHECK(loadUrdf(TEST_URDF, robot, error));
+        std::set<std::string> files;
+        for (const Link& link : robot.links) {
+            for (const Visual& visual : link.visuals) files.insert(visual.meshPath);
+        }
+        CHECK(computedWith(TEST_NORMALS, withoutStore({files.begin(), files.end()})) == 0);
+    }
+
+    // Three small parts, so that every byte of their store can be damaged.
+    const std::string boxFile = folder + "/stored-box.stl", rodFile = folder + "/stored-rod.stl", ballFile = folder + "/stored-ball.stl";
+    writeFile(boxFile, binaryStl(boxTriangles({0, 0, 0}, {0.01, 0.02, 0.03})));
+    writeFile(rodFile, binaryStl(cylinderTriangles(0.01, 0.05, 12)));
+    writeFile(ballFile, binaryStl(ballTriangles(0.01, 5, 7)));
+    const std::map<std::string, Mesh> parts = withoutStore({boxFile, rodFile, ballFile});
+    const std::string store = folder + "/normals.bin", damaged = folder + "/damaged.bin";
+    CHECK_MSG(NormalStore::write(store, parts, error), error);
+    const std::string good = readFile(store);
+
+    test("a store that is missing, empty, a folder or cut short is not used");
+    CHECK(computedWith(store, parts) == 0);
+    CHECK(computedWith(folder + "/no-such-file", parts) == 3);
+    CHECK(computedWith(folder, parts) == 3);
+    for (size_t size = 0; size < good.size(); size += size < 200 ? 1 : 37) {
+        writeFile(damaged, good.substr(0, size));
+        const int computed = computedWith(damaged, parts);
+        CHECK_MSG(computed > 0, "cut to " + number(static_cast<double>(size)) + " bytes: " + number(computed));
+    }
+
+    test("a store with any one of its bits changed gives the same normals");
+    {
+        int untouched = 0;
+        for (size_t at = 0; at < good.size(); ++at) {
+            std::string bytes = good;
+            bytes[at] = static_cast<char>(bytes[at] ^ 1 << at % 8);
+            writeFile(damaged, bytes);
+            const int computed = computedWith(damaged, parts);
+            CHECK_MSG(computed >= 0, "byte " + number(static_cast<double>(at)));
+            untouched += computed == 0;
+        }
+        CHECK_MSG(untouched < 3 * 8, number(untouched));  // only the few that fill up to the next part's place
+    }
+
+    test("a store made with another limit or by another version of the code is not used, though nothing in it is damaged");
+    {
+        const size_t checked = 16, listEnd = 40 + 3 * 48;  // what the check at 8 covers
+        for (size_t at : {size_t{16}, size_t{24}}) {  // the version, the limit
+            std::string bytes = good;
+            if (at == 24) {
+                const double limit = 30;
+                std::memcpy(&bytes[at], &limit, sizeof limit);
+            } else {
+                ++bytes[at];
+            }
+            const uint64_t sum = fingerprint(bytes.data() + checked, listEnd - checked);
+            std::memcpy(&bytes[8], &sum, sizeof sum);
+            writeFile(damaged, bytes);
+            CHECK(computedWith(damaged, parts) == 3);
+        }
+        // The same steps with nothing changed: this is how such a file is made.
+        std::string bytes = good;
+        const uint64_t sum = fingerprint(bytes.data() + checked, listEnd - checked);
+        std::memcpy(&bytes[8], &sum, sizeof sum);
+        CHECK(bytes == good);
+    }
+
+    test("a part that changed after the store was made gets the normals of its new shape");
+    {
+        const std::string before = readFile(rodFile);
+        std::string bytes = before;
+        bytes[84 + 50 * 7 + 12] = static_cast<char>(bytes[84 + 50 * 7 + 12] ^ 1);  // the last bit of one corner
+        writeFile(rodFile, bytes);
+        CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 1);
+        writeFile(rodFile, readFile(boxFile));  // another part under this one's name
+        CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 0);
+        writeFile(rodFile, before);
+        CHECK(computedWith(store, parts) == 0);
+    }
+
+    test("a part with more different normals than two bytes can count is stored as well");
+    {
+        const std::string file = folder + "/stored-large.stl";
+        writeFile(file, binaryStl(ballTriangles(0.05, 260, 260)));
+        const std::map<std::string, Mesh> large = withoutStore({file});
+        CHECK_MSG(NormalStore::write(damaged, large, error), error);
+        CHECK(computedWith(damaged, large) == 0);
+        CHECK(readFile(damaged).size() > 65536 * 12 + large.at(file).vertices.size() / 6 * 4);
+    }
+
+    test("a store can be replaced while others read it, and one that cannot be written leaves the old one alone");
+    {
+        const std::map<std::string, Mesh> one = withoutStore({boxFile});
+        std::atomic<bool> stop{false};
+        std::atomic<int> failed{0};
+        std::thread writer([&] {
+            std::string wrong;
+            while (!stop) failed += !NormalStore::write(store, one, wrong), failed += !NormalStore::write(store, parts, wrong);
+        });
+        int least = 3, most = 0;
+        for (int i = 0; i < 300; ++i) {
+            const int computed = computedWith(store, parts);
+            least = std::min(least, computed), most = std::max(most, computed);
+        }
+        stop = true;
+        writer.join();
+        CHECK_MSG(least == 0 && most <= 2, number(least) + " to " + number(most));
+        CHECK(failed == 0);
+
+        const std::string closed = folder + "/closed";
+        std::filesystem::create_directory(closed);
+        writeFile(closed + "/normals.bin", good);
+        std::filesystem::permissions(closed, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+        CHECK(!NormalStore::write(closed + "/normals.bin", one, error));
+        CHECK(computedWith(closed + "/normals.bin", parts) == 0);
+        std::filesystem::permissions(closed, std::filesystem::perms::owner_all);
+    }
+
+    test("a part that cannot be loaded is reported, with a store and without");
+    {
+        std::map<std::string, Mesh> some;
+        some[boxFile], some[folder + "/no-such-part.stl"];
+        int computed = 0;
+        CHECK(!loadParts(some, NormalStore(store), computed, error) && error.find("no-such-part.stl") != std::string::npos);
     }
 }
 
@@ -2892,6 +3064,7 @@ int main() {
     testMath();
     testStl(scratch);
     testNormals(scratch);
+    testNormalStore(scratch);
     testUrdf(scratch);
     testKinematics(scratch);
     testIk();
