@@ -287,12 +287,13 @@ bool Job::refine(const Wish& wish, const std::shared_ptr<const World>& world, do
     std::vector<unsigned char> larger;
     // The preview has no grain. The first refined pictures have, though their edges and all that is fine are better, and where light has
     // to find its way deep into the arm they would look like a step back. So the preview stays in them, less and less.
-    const auto mixInPreview = [&] {
-        const unsigned char* preview = preview_->forScreen();
-        if (preview_->width() != wish.view.width || preview_->height() != wish.view.height) {
-            if (larger.empty()) larger = enlarged(preview, preview_->width(), preview_->height(), wish.view.width, wish.view.height);
-            preview = larger.data();
-        }
+    const auto previewInFull = [&] {
+        const unsigned char* const preview = preview_->forScreen();
+        if (preview_->width() == wish.view.width && preview_->height() == wish.view.height) return preview;
+        if (larger.empty()) larger = enlarged(preview, preview_->width(), preview_->height(), wish.view.width, wish.view.height);
+        return static_cast<const unsigned char*>(larger.data());
+    };
+    const auto mixIn = [&](const unsigned char* preview) {
         const double samples = engine.samplesPerPixel() / kAsGood;
         const int part = static_cast<int>(std::lround(256 * samples * samples / (samples * samples + 1)));
         for (size_t i = 0; i < print_.forScreen.size(); ++i) print_.forScreen[i] = static_cast<unsigned char>((print_.forScreen[i] * part + preview[i] * (256 - part) + 128) >> 8);
@@ -309,9 +310,14 @@ bool Job::refine(const Wish& wish, const std::shared_ptr<const World>& world, do
             giveUp(wish, engine.failure());
             return false;
         }
+        if (moved_) return true;  // each of these steps takes a few milliseconds, and somebody may be waiting for the next preview
         print_.width = wish.view.width, print_.height = wish.view.height;
         print_.samples = engine.samplesPerPixel(), print_.clean = !more;
-        if (more) mixInPreview();
+        if (more) {
+            const unsigned char* const preview = previewInFull();
+            if (moved_) return true;
+            mixIn(preview);
+        }
         shown = print_.samples;
         if (!handOut(wish, false) || !more) return true;
         shownAt = Clock::now();
