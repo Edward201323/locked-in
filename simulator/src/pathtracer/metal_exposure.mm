@@ -14,7 +14,6 @@ namespace pathtracer {
 namespace {
 
 const uint32_t kTile = 16;
-const uint32_t kFewestSamples = 64, kMostSamples = 16384;  // without the filter, as in exposure.cpp
 // With the filter: so many samples for every pixel, with a look at the picture after half of them, and then more for those that ask for
 // it, until hardly any does. The caps are so many samples for one pixel, and so many rounds of asking.
 const uint32_t kFirstSamples = 16, kMostAsked = 2048;
@@ -199,7 +198,7 @@ struct MetalExposure::Insides {
 
     Shot shot(uint32_t first, uint32_t samples) const {
         return {static_cast<uint32_t>(view.width), static_cast<uint32_t>(view.height), first, samples, settings.seed, settings.mostBounces, tilesAcross,
-                settings.evenly ? static_cast<int32_t>(orderFor(settings)) : -1};
+                settings.evenly ? static_cast<int32_t>(log2SamplesPerBlock(settings)) : -1};
     }
 
     void everyPixel(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> program) const {
@@ -377,7 +376,7 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
     Insides& in = *insides_;
     Chip& chip = Chip::instance();
     const bool fixed = in.settings.samples > 0, raw = in.settings.raw, judging = !fixed && raw;
-    const uint32_t most = fixed ? static_cast<uint32_t>(in.settings.samples) : raw ? kMostSamples : kFirstSamples;
+    const uint32_t most = fixed ? static_cast<uint32_t>(in.settings.samples) : raw ? kMaxSamplesPerPixel : kFirstSamples;
     if (in.done) return false;
     @autoreleasepool {
         if (in.samples < most) {  // so many for every pixel, or for every one in the unclean tiles
@@ -424,7 +423,7 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
                 }
                 const auto* noise = static_cast<const float*>(in.canvas.noise.contents);
                 auto clean = [&](uint32_t tile) { return noise[tile] <= in.settings.noise; };
-                if (in.samples >= kFewestSamples) in.unclean.erase(std::remove_if(in.unclean.begin(), in.unclean.end(), clean), in.unclean.end());
+                if (in.samples >= kMinSamplesToEstimateNoise) in.unclean.erase(std::remove_if(in.unclean.begin(), in.unclean.end(), clean), in.unclean.end());
                 in.worst = 0;
                 for (uint32_t tile : in.unclean) in.worst = std::max(in.worst, noise[tile]);
             }
@@ -516,11 +515,10 @@ bool MetalExposure::Insides::develop() {
     if (!in.failure.empty()) return false;
     @autoreleasepool {
         Chip& chip = Chip::instance();
-        // Studio draws small windows at twice their size, and there the glow reaches half as far.
-        const uint32_t cell = static_cast<long>(in.view.width) * in.view.height <= 1500000 ? 16 : 32;
+        const uint32_t cell = nearGlowCellPixels(in.view.width, in.view.height);
         const Chip::Work developing = [&](id<MTLComputeCommandEncoder> encoder) {
             auto glowOf = [&](uint32_t size) { return Glow{simd::make_uint2((in.view.width + size - 1) / size, (in.view.height + size - 1) / size), size}; };
-            const Glow near = glowOf(cell), far = glowOf(cell * 4);
+            const Glow near = glowOf(cell), far = glowOf(cell * kNearCellsPerFarCell);
             [encoder setBytes:&near length:sizeof near atIndex:0];
             [encoder setBuffer:in.canvas.nearGlow offset:0 atIndex:1];
             [encoder setBytes:&far length:sizeof far atIndex:2];

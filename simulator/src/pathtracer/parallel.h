@@ -9,29 +9,27 @@
 
 namespace pathtracer {
 
-// As many threads as asked for, or one for each processor if that is 0.
-inline int threadsFor(int asked) {
-    return asked > 0 ? asked : std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+inline int threadCount(int requested) {
+    if (requested > 0) return requested;
+    return std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
 }
 
-// Runs work(0) to work(count - 1), each on whichever thread is free next, and waits for all of them. The threads are as urgent as
-// the one that calls this.
 template <class Work>
 void inParallel(int count, int threads, Work work) {
     std::atomic<int> next{0};
-    auto run = [&] {
-        for (int i; (i = next++) < count;) work(i);
+    const auto runRemaining = [&] {
+        for (int i = next++; i < count; i = next++) work(i);
     };
-    std::vector<std::thread> others;
-    const qos_class_t urgency = qos_class_self();
-    for (int i = 1; i < std::min(threadsFor(threads), count); ++i) {
-        others.emplace_back([&] {
-            if (urgency != QOS_CLASS_UNSPECIFIED) pthread_set_qos_class_self_np(urgency, 0);
-            run();
+    std::vector<std::thread> helpers;
+    const qos_class_t callersPriority = qos_class_self();
+    for (int i = 1; i < std::min(threadCount(threads), count); ++i) {
+        helpers.emplace_back([&] {
+            if (callersPriority != QOS_CLASS_UNSPECIFIED) pthread_set_qos_class_self_np(callersPriority, 0);
+            runRemaining();
         });
     }
-    run();
-    for (std::thread& other : others) other.join();
+    runRemaining();
+    for (std::thread& helper : helpers) helper.join();
 }
 
 }

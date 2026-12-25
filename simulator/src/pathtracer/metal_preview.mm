@@ -258,9 +258,9 @@ bool MetalPreview::Insides::attempt(const std::shared_ptr<const World>& world, c
         [encoder setTexture:paper->light atIndex:7];
         each(encoder, join, width, height);
         // As wide as in the finished picture, see MetalExposure::print().
-        const uint32_t cell = std::max(2, static_cast<int>(std::lround((static_cast<long>(view.width) * view.height <= 1500000 ? 16 : 32) * part / 2)));
+        const uint32_t cell = std::max(2, static_cast<int>(std::lround(nearGlowCellPixels(view.width, view.height) * part / 2)));
         const auto glowOf = [&](uint32_t size) { return Glow{simd::make_uint2((width + size - 1) / size, (height + size - 1) / size), size}; };
-        const Glow near = glowOf(cell), far = glowOf(cell * 4);
+        const Glow near = glowOf(cell), far = glowOf(cell * kNearCellsPerFarCell);
         [encoder setBytes:&near length:sizeof near atIndex:1];
         [encoder setBuffer:paper->nearGlow offset:0 atIndex:3];
         [encoder setBytes:&far length:sizeof far atIndex:4];
