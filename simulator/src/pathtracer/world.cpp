@@ -238,11 +238,23 @@ bool World::nearest(Ray ray, Found& found, const Placement*& placement) const {
     Hit hit;
     if (!nearest(ray, hit)) return false;
     placement = &placements_[hit.thing];
-    const Shape& shape = *shapes_[things_[hit.thing]];
-    const uint32_t* at = &shape.indices()[hit.triangle * 3];
-    found.away = hit.away, found.thing = hit.thing;
-    foundOn(shape.corners()[at[0]], shape.corners()[at[1]], shape.corners()[at[2]], hit.u, hit.v, *placement, found);
+    fill(hit.thing, hit, found);
     return true;
+}
+
+bool World::leaves(Ray ray, float distance, int thing, Found& found) const {
+    Shape::Hit hit;
+    hit.away = distance;
+    if (!shapes_[things_[thing]]->nearest(ray, hit)) return false;
+    fill(thing, hit, found);
+    return true;
+}
+
+void World::fill(int thing, const Shape::Hit& hit, Found& found) const {
+    const Shape& shape = *shapes_[things_[thing]];
+    const uint32_t* at = &shape.indices()[hit.triangle * 3];
+    found.away = hit.away, found.thing = thing;
+    foundOn(shape.corners()[at[0]], shape.corners()[at[1]], shape.corners()[at[2]], hit.u, hit.v, placements_[thing], found);
 }
 
 const std::vector<float2>& glossTable() {

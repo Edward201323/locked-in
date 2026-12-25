@@ -24,7 +24,7 @@ const uint32_t kFewestSamples = 64, kMostSamples = 16384;  // without the filter
 // With the filter: so many samples for every pixel, and then more for those that ask for it, until hardly any does. The caps are so
 // many samples for one pixel, and so many rounds of asking.
 const uint32_t kFirstSamples = 16, kMostAsked = 2048;
-const int kMostRounds = 5;
+const int kMostRounds = 12;
 const float kHonesty = 0.75f;  // what the filter says it leaves of the noise is a little less than it does leave
 const uint32_t kBlock = 8, kMostBlocks = 1 << 17;  // the first as in trace.metal; the other: in one piece of work
 // The chip draws the whole screen as well. So it gets the work in pieces of about so many milliseconds, and a little time after each.
@@ -33,6 +33,7 @@ const double kPiece = 5, kGap = 1;
 // As in trace.metal.
 struct Mesh {
     uint64_t corners, indices;
+    MTLResourceID triangles;
 };
 struct Shot {
     uint32_t width, height;
@@ -165,7 +166,7 @@ public:
             const Placement& placement = world.placement(i);
             static_cast<Placement*>(things.placements.contents)[i] = placement;
             const Made& made = of(*world.shapes()[world.shapeOf(i)]);
-            static_cast<Mesh*>(things.meshes.contents)[i] = {made.corners.gpuAddress, made.indices.gpuAddress};
+            static_cast<Mesh*>(things.meshes.contents)[i] = {made.corners.gpuAddress, made.indices.gpuAddress, made.triangles.gpuResourceID};
             descriptor[i] = {};
             for (int column = 0; column < 4; ++column) {
                 for (int row = 0; row < 3; ++row) descriptor[i].transformationMatrix.columns[column].elements[row] = placement.toWorld[row][column];
@@ -623,8 +624,11 @@ bool MetalExposure::expose(int samples, const std::atomic<bool>* stop) {
             in.listDone += count;
             in.paths += static_cast<double>(count) * kBlock;
         }
-        in.worst = in.settings.noise;
-        in.done = ++in.rounds >= kMostRounds || in.wanted < 0.1 * in.view.width * in.view.height;
+        // Each round leaves about a third of the wishes of the one before. What is wanted when they come to less than a hundredth of all
+        // samples makes no difference one could see.
+        const bool enough = in.wanted * 100 < in.paths;
+        in.worst = in.settings.noise * (enough ? 1.0f : static_cast<float>(std::sqrt(1 + in.wanted / in.paths)));
+        in.done = ++in.rounds >= kMostRounds || enough;
     }
     return !in.done;
 }

@@ -18,6 +18,11 @@ std::shared_ptr<const Shape> shapeOf(const studio::MeshData& mesh) {
     return std::make_shared<Shape>(mesh.vertices, mesh.floatsPerVertex, mesh.indices);
 }
 
+// How far light goes on average in the white plastic before it is turned aside, in metres. Photographs of the arm show holes 7 mm
+// wide at 0.62 to 0.76 of the brightness of the surface around them. With 0.5 mm it is 0.40 and 0.56 in the two holes measured,
+// with 1 mm 0.87 and 0.74.
+const float kStepInPlastic = 0.00075f;
+
 // Studio lets the main box light the scene from the middle 35% of its width and height, so that shadows have a shape, but shows
 // all of it in reflections. Here both are the same lamp: most of its power is in a round spot about as wide.
 void lightStudio(Room& room) {
@@ -77,14 +82,17 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
             room.tableCentre = toFloat((low + high) * 0.5).xy, room.tableHalf = toFloat((high - low) * 0.5).xy;
             room.paperHeight = static_cast<float>(low.z), room.tableTop = static_cast<float>(high.z);
             room.paperFlat = 0.9f, room.paperCurve = 2.8f, room.paperTop = 2.8f;
-            room.wallLamps = 0.95f;
+            room.wallLamps = 0.60f;  // Studio has 0.95, and no light going from wall to wall
             place(plinth_, item.model, {vec3(0), vec3(0), 0.27f, 0, kTable});
             continue;
         }
         const Prepared& mesh = prepared_.at(item.mesh);
         const Material material = studio::photographed(item);
         Look look{toFloat(material.color), vec3(0), static_cast<float>(material.roughness), static_cast<float>(material.metallic), kPlain};
-        if (item.role == Role::Printed) look.kind = kPrinted, look.printedAlong = toFloat(mesh.printedAlong);
+        if (item.role == Role::Printed) {
+            look.kind = kPrinted, look.printedAlong = toFloat(mesh.printedAlong);
+            if (mesh.shape && mesh.shape->closed()) look.step = kStepInPlastic, look.goesOn = goesOnFor(look.color);
+        }
         if (item.role == Role::Servo) look.kind = kServo;
         if (mesh.shape) place(mesh.shape, item.model, look);
         look.kind = kScrew;

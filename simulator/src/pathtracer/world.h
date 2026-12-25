@@ -77,6 +77,7 @@ public:
 
     // What tracePath() asks for.
     bool nearest(Ray ray, Found& found, const Placement*& placement) const;
+    bool leaves(Ray ray, float distance, int thing, Found& found) const;
 
     // The lamps, the room's own light, and the paper. Empty and dark at first.
     Room room;
@@ -89,6 +90,7 @@ public:
 
 private:
     Ray inFrameOf(size_t thing, Ray ray) const;
+    void fill(int thing, const Shape::Hit& hit, Found& found) const;
 
     std::vector<std::shared_ptr<const Shape>> shapes_;
     std::vector<int> things_;  // the shape of each

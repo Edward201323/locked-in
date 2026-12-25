@@ -590,13 +590,13 @@ void testExposure() {
         for (int samples : {4, 16, 64, 256}) {
             double squares = 0;
             Tally brightness;
-            for (uint32_t seed = 1; seed <= 8; ++seed) {
+            for (uint32_t seed = 1; seed <= 24; ++seed) {
                 settings.samples = samples, settings.seed = seed;
                 const Picture one = taken(world, view, settings);
                 squares += square(static_cast<float>(distanceOf(one, truth)));
                 brightness.add(averageOf(one));
             }
-            errors.push_back(std::log2(std::sqrt(squares / 8))), counts.push_back(std::log2(samples));
+            errors.push_back(std::log2(std::sqrt(squares / 24))), counts.push_back(std::log2(samples));
             CHECK_NEAR(brightness.mean(), averageOf(truth), 7 * brightness.error() + 0.001 * averageOf(truth), number(samples) + " samples: ");
         }
         for (size_t i = 1; i < errors.size(); ++i) {

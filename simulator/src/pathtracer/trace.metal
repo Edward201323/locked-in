@@ -6,10 +6,11 @@
 
 namespace pathtracer {
 
-// Where the triangles of a thing are. Both numbers are addresses in the chip's memory.
+// Where the triangles of a thing are: addresses in the chip's memory, and what its hardware finds them by.
 struct Mesh {
     device const Corner* corners;
     device const uint* indices;
+    raytracing::primitive_acceleration_structure triangles;
 };
 
 struct Shot {
@@ -43,12 +44,25 @@ struct Tracer {
         if (hit.type == raytracing::intersection_type::none) return false;
         const uint thing = hit.instance_id;
         placement = &placements[thing];
-        const Mesh mesh = meshes[thing];
-        device const uint* at = mesh.indices + hit.primitive_id * 3;
-        found.away = hit.distance, found.thing = int(thing);
-        foundOn(mesh.corners[at[0]], mesh.corners[at[1]], mesh.corners[at[2]], hit.triangle_barycentric_coord.x, hit.triangle_barycentric_coord.y,
-                *placement, found);
+        fill(thing, hit.distance, hit.primitive_id, hit.triangle_barycentric_coord, found);
         return true;
+    }
+
+    bool leaves(Ray ray, float distance, int thing, thread Found& found) const {
+        raytracing::intersector<raytracing::triangle_data> search;
+        search.assume_geometry_type(raytracing::geometry_type::triangle);
+        search.force_opacity(raytracing::forced_opacity::opaque);
+        const auto hit = search.intersect(raytracing::ray(ray.origin, ray.direction, 0.0f, distance), meshes[thing].triangles);
+        if (hit.type == raytracing::intersection_type::none) return false;
+        fill(uint(thing), hit.distance, hit.primitive_id, hit.triangle_barycentric_coord, found);
+        return true;
+    }
+
+    void fill(uint thing, float away, uint triangle, float2 where, thread Found& found) const {
+        device const Mesh& mesh = meshes[thing];
+        device const uint* at = mesh.indices + triangle * 3;
+        found.away = away, found.thing = int(thing);
+        foundOn(mesh.corners[at[0]], mesh.corners[at[1]], mesh.corners[at[2]], where.x, where.y, placements[thing], found);
     }
 
     bool blocked(Ray ray, float distance) const {
@@ -75,11 +89,21 @@ struct Exposed {
 inline Exposed samplesOf(uint2 at, uint first, uint samples, constant Shot& shot, constant Room& room, constant View& view, device const float2* gloss,
                          thread const Tracer& tracer) {
     Exposed all{{float4(0.0f), float4(0.0f), float4(0.0f), float4(0.0f)}, 0};
-    for (uint i = 0; i < samples; ++i) {
-        const uint sample = first + i;
-        Random random = shot.order >= 0 ? evenlyFor(at.x, at.y, sample, shot.seed, uint(shot.order)) : randomFor(at.x, at.y, sample, shot.seed);
-        const Ray ray = cameraRay(view, at.x, at.y, random);
-        const Seen seen = tracePath(tracer, room, gloss, ray, random, shot.mostBounces);
+    // The chip runs 32 threads in step. If each sample were a loop of its own, they would all wait for the longest path every time, so
+    // there is one loop over the surfaces of all samples, and a thread whose path ends sets out on the next at once.
+    Path path;
+    bool ended = true;
+    for (uint i = 0; i < samples;) {
+        if (ended) {
+            const uint sample = first + i;
+            Random random = shot.order >= 0 ? evenlyFor(at.x, at.y, sample, shot.seed, uint(shot.order)) : randomFor(at.x, at.y, sample, shot.seed);
+            const Ray ray = cameraRay(view, at.x, at.y, random);
+            path = setOut(ray, random);
+        }
+        ended = !oneFurther(tracer, room, gloss, shot.mostBounces, path);
+        if (!ended) continue;
+        ++i;
+        const Seen seen = path.seen;
         const float brightness = luminance(seen.light), matte = luminance(seen.matteLight);
         // No branch here: with one around the sums, and counting the bad ones atomically in it, now and then a whole group of 32 threads
         // ended with nothing in a sum, on an M5 Pro with macOS 26.5.
@@ -187,8 +211,9 @@ struct Filter {
 inline float3 groundOf(device const Pixel& pixel, float samples) { return max(pixel.ground.xyz / samples, 0.004f); }
 
 // To the nearest number that the filter's textures can hold. Left to itself the chip cuts off, and a part in a thousand of the light
-// is gone after a few rounds.
-inline float4 rounded(float4 v) { return float4(half4(v)); }
+// is gone after a few rounds. The largest they hold is 65504; the spread of a black pixel's few bright samples can be more, and
+// without end it would blot out everything around.
+inline float4 rounded(float4 v) { return float4(half4(min(v, 65000.0f))); }
 
 kernel void sortLight(uint2 at [[thread_position_in_grid]], constant Shot& shot [[buffer(0)]], device const Pixel* pixels [[buffer(8)]],
                       device const float* counts [[buffer(9)]], texture2d<float, access::write> matteOut [[texture(0)]],

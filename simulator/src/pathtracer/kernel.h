@@ -108,6 +108,10 @@ struct Look {
     float roughness;
     float metallic;
     int kind;
+    // For plastic that light gets into: how far it goes there on average before it is turned aside, in metres, and how much of it
+    // goes on each time. 0: it stays at the surface. Only for shapes without holes, see Shape::closed().
+    float step = 0.0f;
+    float3 goesOn = vec3(0.0f);
 };
 
 // One corner of a shape's triangles, in the shape's own frame.
@@ -304,6 +308,7 @@ struct Surface {
     float3 matte, mirror, glow;
     float roughness;
     float coat;  // 0: only the matte ground, as paper
+    bool deep = false;  // light goes into it and comes out somewhere else, see wander()
 };
 
 inline float2 glossAverage(SHARED const float2* gloss, float roughness) {
@@ -353,8 +358,10 @@ struct Reflection {
     float3 again;     // what the finish sends back after more than one hit, evenly in all directions
     float3 ground;    // what the matte ground sends back, before the way out through the coat
     float3 lostAgain; // the average colour of light hit more than once
+    float3 letIn;     // what the coat leaves of the light from inside on its way to the viewer
     float roughness, alpha, nv, coat;
     float pickMirror; // how often a path follows the mirror rather than the matte ground
+    bool deep;        // then the ground is not in here, but at the far end of wander()
 };
 
 // How a surface at `surface` looks from `toEye`.
@@ -364,6 +371,7 @@ inline Reflection reflectionOf(LOCAL const Surface& surface, float3 toEye, SHARE
     frameAround(r.normal, r.side, r.over);
     r.roughness = surface.roughness, r.alpha = alphaOf(surface.roughness);
     r.nv = max(dot(r.normal, toEye), 1e-4f);
+    r.deep = surface.deep, r.letIn = vec3(1.0f);
     r.again = r.lostAgain = vec3(0.0f);
     r.ground = surface.matte / kPi;
     r.pickMirror = 0.0f;
@@ -371,14 +379,24 @@ inline Reflection reflectionOf(LOCAL const Surface& surface, float3 toEye, SHARE
     const float2 here = glossAt(gloss, r.nv, r.roughness), all = glossAverage(gloss, r.roughness);
     const float once = here.x + here.y, onceAll = all.x + all.y;
     const float3 average = r.mirror * (20.0f / 21.0f) + 1.0f / 21.0f;
-    r.lostAgain = average * average * onceAll / (vec3(1.0f) - average * (1.0f - onceAll));
+    // For deep plastic this little goes into it instead: a path that has either the mirror or the plastic to follow would seldom find it,
+    // and then it would be a spark.
+    if (!r.deep) r.lostAgain = average * average * onceAll / (vec3(1.0f) - average * (1.0f - onceAll));
     r.again = r.lostAgain * (1.0f - once) / (kPi * max(1.0f - onceAll, 1e-6f));
     const float3 sent = r.mirror * here.x + here.y, sentInAll = sent + r.lostAgain * (1.0f - once);
     const float3 sentAverage = r.mirror * all.x + all.y + r.lostAgain * (1.0f - onceAll);
-    r.ground = surface.matte / kPi * (vec3(1.0f) - sentInAll) / max(vec3(1.0f) - sentAverage, vec3(1e-6f));
+    r.letIn = (vec3(1.0f) - sentInAll) / max(vec3(1.0f) - sentAverage, vec3(1e-6f));
+    r.ground = surface.deep ? vec3(0.0f) : surface.matte / kPi * r.letIn;
     const float byMirror = luminance(sent), evenly = luminance(r.lostAgain) * (1.0f - once) + luminance(surface.matte * (vec3(1.0f) - sentInAll));
     r.pickMirror = clamp(byMirror / max(byMirror + evenly, 1e-6f), 0.05f, 0.95f);
     return r;
+}
+
+// The part of the light arriving at an angle that gets through the coat; `once`: the part that the coat sends back at the first go.
+inline float3 through(LOCAL const Reflection& r, float cosine, SHARED const float2* gloss, LOCAL float& once) {
+    const float2 there = glossAt(gloss, cosine, r.roughness);
+    once = there.x + there.y;
+    return vec3(1.0f) - (r.mirror * there.x + there.y + r.lostAgain * (1.0f - once));
 }
 
 // The part of the light from `toLight` that goes to the viewer, times the cosine, and how likely directionFrom() is to pick
@@ -387,17 +405,15 @@ inline float3 sentBack(LOCAL const Reflection& r, float3 toLight, SHARED const f
     const float nl = dot(r.normal, toLight);
     chance = 0.0f, matte = vec3(0.0f);
     if (nl <= 0.0f) return vec3(0.0f);
-    chance = (1.0f - r.pickMirror) * nl / kPi;
+    chance = r.deep ? 0.0f : (1.0f - r.pickMirror) * nl / kPi;
     if (r.coat == 0.0f) return matte = r.ground * nl;
     const float3 halfway = normalize(toLight + r.toEye);
     const float nh = saturate(dot(r.normal, halfway)), vh = saturate(dot(r.toEye, halfway)), alpha2 = r.alpha * r.alpha;
     const float facets = ggx(nh, alpha2), away = 1.0f - vh, away2 = away * away;
     const float3 fresnel = r.mirror + (vec3(1.0f) - r.mirror) * (away2 * away2 * away);
     chance += r.pickMirror * facets * smithOne(r.nv, alpha2) / (4.0f * r.nv);
-    const float2 there = glossAt(gloss, nl, r.roughness);
-    const float once = there.x + there.y;
-    const float3 through = vec3(1.0f) - (r.mirror * there.x + there.y + r.lostAgain * (1.0f - once));
-    matte = r.ground * through * nl;
+    float once;
+    matte = r.ground * through(r, nl, gloss, once) * nl;
     return (fresnel * (facets * smithBoth(nl, r.nv, alpha2)) + r.again * (1.0f - once)) * nl + matte;
 }
 inline float3 sentBack(LOCAL const Reflection& r, float3 toLight, SHARED const float2* gloss, LOCAL float& chance) {
@@ -408,7 +424,7 @@ inline float3 sentBack(LOCAL const Reflection& r, float3 toLight, SHARED const f
 inline float3 directionFrom(LOCAL const Reflection& r, LOCAL Random& random) {
     float2 u = nextPair(random);
     float3 local;
-    if (drawn(u, r.pickMirror)) {
+    if (r.deep || drawn(u, r.pickMirror)) {
         const float3 eye = vec3(dot(r.toEye, r.side), dot(r.toEye, r.over), r.nv);
         const float3 h = visibleFacet(normalize(eye), r.alpha, u.x, u.y);
         local = h * (2.0f * dot(eye, h)) - eye;
@@ -533,16 +549,19 @@ inline float paperAlong(GIVEN const Room& room, Ray ray) {
 
 // The light on the wall by lamps of its own, as in any studio, or it would go dark towards the top. They also make up for
 // what the softboxes do not give it: those shine forwards, and where the wall passes behind one there would be an edge.
-inline float3 wallLight(GIVEN const Room& room, float3 position, float3 normal) {
+// `along` is how far the point is from the middle, on the paper.
+FIXED float kWallFrom = 1.8f;
+inline float3 wallLight(GIVEN const Room& room, float3 position, float3 normal, float along) {
     if (room.wallLamps <= 0.0f) return vec3(0.0f);
-    float3 light = vec3(0.98f, 0.99f, 1.02f) * room.wallLamps;
+    float3 light = vec3(0.98f, 0.99f, 1.02f) * (room.wallLamps * smoothstep(0.35f, 3.2f, along));
+    const float share = smoothstep(0.35f, kWallFrom, along);
     for (int i = 0; i < room.boxCount; ++i) {
         GIVEN const Softbox& box = room.boxes[i];
         const float3 to = box.centre - position;
         const float distance2 = dot(to, to);
         const float3 toward = to / sqrt(distance2);
         const float missing = 1.0f - max(-dot(toward, box.front), 0.0f);
-        light += box.radiance * (4.0f * length(box.across) * length(box.up) * missing * max(dot(normal, toward), 0.0f) / distance2);
+        light += box.radiance * (share * 4.0f * length(box.across) * length(box.up) * missing * max(dot(normal, toward), 0.0f) / distance2);
     }
     return light;
 }
@@ -561,8 +580,8 @@ inline Surface paperAt(GIVEN const Room& room, float3 position) {
     surface.start = position + surface.facet * 1e-5f;
     surface.matte = room.paperColor;
     surface.mirror = vec3(0.0f);
-    surface.glow = room.paperColor / kPi * wallLight(room, position, surface.normal) * smoothstep(0.35f, 3.2f, along);
-    surface.roughness = 1.0f, surface.coat = 0.0f;
+    surface.glow = room.paperColor / kPi * wallLight(room, position, surface.normal, along);
+    surface.roughness = 1.0f, surface.coat = 0.0f, surface.deep = false;
     return surface;
 }
 
@@ -671,6 +690,7 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
     Surface s;
     s.position = found.position, s.facet = found.facet, s.normal = found.normal;
     s.glow = vec3(0.0f), s.coat = 1.0f;
+    s.deep = look.step > 0.0f;
     s.matte = look.color * (1.0f - look.metallic);
     s.mirror = mix(vec3(0.04f), look.color, look.metallic);
     s.roughness = clamp(look.roughness, 0.03f, 1.0f);
@@ -725,6 +745,74 @@ inline Surface surfaceOf(LOCAL const Found& found, SHARED const Placement& place
     return s;
 }
 
+// ---- Inside the plastic --------------------------------------------------------------------------------------------
+
+// Light goes back and forth at random on a line and fades as it goes. How much of it comes out at the end that is `near` away, when
+// the other is `far` away: sinh(fades * far) / sinh(fades * (near + far)).
+inline float3 endOfLine(float3 fades, float near, float far) {
+    const float3 both = fades * (-2.0f * (near + far)), beyond = fades * (-2.0f * far), way = fades * (-near);
+    return vec3(exp(way.x) * (1.0f - exp(beyond.x)) / (1.0f - exp(both.x)), exp(way.y) * (1.0f - exp(beyond.y)) / (1.0f - exp(both.y)),
+                exp(way.z) * (1.0f - exp(beyond.z)) / (1.0f - exp(both.z)));
+}
+
+// White plastic is not white at its surface. Light goes in, is turned aside again and again by the pigment, and comes out where it
+// happens to meet the surface: a little further on, round an edge, or on the other side of a thin wall. This follows it. From
+// `found`, where it goes in, to where it comes out, which is then in `found`; `weight` is how much of it is left. False if nothing is.
+//
+// Going in and coming out it takes any direction, more often a steep one, as through a rough surface. A third of the light is turned
+// more than a dozen times, some of it for ever, and on the graphics chip 32 paths wait for the slowest. So after kMostTurns the rest
+// is worked out: along the line on which it is going, how much would come out at either end if it went on at random between them. In
+// flat pieces from 3 steps thick to endless, both what comes back and what comes through is then within 0.015 of all the
+// light of what going all the way gives.
+FIXED int kMostTurns = 4;
+
+template <class Tracer>
+inline bool wander(LOCAL const Tracer& tracer, SHARED const Placement& placement, LOCAL Found& found, LOCAL Random& random, LOCAL float3& weight) {
+    const int thing = found.thing;
+    const float3 in = -found.localFacet;
+    float3 side, over;
+    frameAround(in, side, over);
+    float2 u = nextPair(random);
+    const float3 way = cosineDirection(u.x, u.y);
+    Ray ray;
+    ray.origin = found.local + in * clearance(found.local);
+    ray.direction = side * way.x + over * way.y + in * way.z;
+    weight = vec3(1.0f);
+    for (int turn = 0; turn < kMostTurns; ++turn) {
+        const float far = -log(max(1.0f - next(random), 1e-12f)) * placement.look.step;
+        if (tracer.leaves(ray, far, thing, found)) return true;
+        weight *= placement.look.goesOn;
+        u = nextPair(random);
+        const float up = 1.0f - 2.0f * u.x, out = sqrt(max(1.0f - up * up, 0.0f));
+        ray.origin += ray.direction * far;
+        ray.direction = vec3(out * cos(2.0f * kPi * u.y), out * sin(2.0f * kPi * u.y), up);
+    }
+    Found behind;
+    const bool ahead = tracer.leaves(ray, kFar, thing, found);
+    ray.direction = -ray.direction;
+    if (!tracer.leaves(ray, kFar, thing, behind) || !ahead) return false;
+    // In steps, and a little beyond the surface, where the light would run out. 0.4: most lines run aslant, the way out is shorter.
+    const float a = found.away / placement.look.step + 0.71f, b = behind.away / placement.look.step + 0.71f;
+    const float3 lost = max(vec3(1.0f) - placement.look.goesOn, vec3(1e-6f));
+    const float3 fades = vec3(sqrt(lost.x), sqrt(lost.y), sqrt(lost.z)) * (0.4f * sqrt(3.0f));
+    const float3 atA = endOfLine(fades, a, b), atB = endOfLine(fades, b, a);
+    const float toA = luminance(atA) / luminance(atA + atB);
+    if (next(random) < toA) {
+        weight *= atA / toA;
+    } else {
+        found = behind;
+        weight *= atB / (1.0f - toA);
+    }
+    return true;
+}
+
+// How much has to go on at each turn for a thick piece to look as bright as `color` (Chiang and others 2016, "Practical and
+// Controllable Subsurface Scattering").
+inline float3 goesOnFor(float3 color) {
+    const float3 power = color * (-5.09406f) + color * color * 2.61188f - color * color * color * 4.31805f;
+    return vec3(1.0f - exp(power.x), 1.0f - exp(power.y), 1.0f - exp(power.z));
+}
+
 // ---- The camera ----------------------------------------------------------------------------------------------------
 
 struct View {
@@ -754,6 +842,13 @@ inline Ray cameraRay(GIVEN const View& view, uint x, uint y, LOCAL Random& rando
     return ray;
 }
 
+// Goes on with another of the pairs. The samples of a pixel lie evenly only where all of them use the same pair for the same thing,
+// so what comes after a choice, or after a walk of any length, has to start from a fixed one.
+inline Random startingAt(Random random, uint pair) {
+    random.pairs = pair, random.hasSpare = false;
+    return random;
+}
+
 // ---- One path ------------------------------------------------------------------------------------------------------
 
 FIXED int kNothing = -1, kPaper = -2;
@@ -768,84 +863,158 @@ struct Seen {
     int thing;
 };
 
-// Follows light backwards from the camera, from surface to surface, and adds up what the lamps send along that way. At each
-// surface it asks the lamps straight on, and also goes where the surface would reflect; a lamp found both ways counts once.
+FIXED int kAskAll = 1;
+
+struct Path {
+    Ray ray;  // on to the next surface
+    Random random;
+    Seen seen;                // so far
+    float3 carried, byMatte;  // how much of the light from there on arrives, and how much of that goes by the first surface's ground
+    float chance;             // how likely the last surface was to send the path this way
+    int bounce;               // how many surfaces it has met
+};
+
+inline Path setOut(Ray ray, Random random) {
+    Path path;
+    path.ray = ray, path.random = random;
+    path.seen.light = path.seen.matteLight = path.seen.matte = path.seen.mirror = path.seen.normal = vec3(0.0f);
+    path.seen.roughness = 1.0f, path.seen.away = kFar, path.seen.thing = kNothing;
+    path.carried = vec3(1.0f), path.byMatte = vec3(0.0f), path.chance = 0.0f, path.bounce = 0;
+    return path;
+}
+
+// Follows light backwards from the camera, one surface further, and adds up what the lamps send along that way. False: this was the
+// last. At each surface it asks the lamps straight on, and also goes where the surface would reflect; a lamp found both ways counts
+// once. The first surfaces ask all lamps, those after them one, picked by chance.
 //
 // Tracer has   bool nearest(Ray, LOCAL Found&, SHARED const Placement* LOCAL&) const
-// and          bool blocked(Ray, float distance) const,   and is all this needs to know about triangles.
+//              bool blocked(Ray, float distance) const
+// and          bool leaves(Ray, float distance, int thing, LOCAL Found&) const, which is nearest() for the triangles of that one thing,
+//                                                          with a ray in the thing's own frame.
+// This is all it needs to know about triangles.
 template <class Tracer>
-inline Seen tracePath(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARED const float2* gloss, Ray ray, LOCAL Random& random, int mostBounces) {
-    Seen seen;
-    seen.light = seen.matteLight = seen.matte = seen.mirror = seen.normal = vec3(0.0f);
-    seen.roughness = 1.0f, seen.away = kFar, seen.thing = kNothing;
-    float3 carried = vec3(1.0f), byMatte = vec3(0.0f);  // and how much of that goes by the first surface's ground
-    float chance = 0.0f;  // how likely the last surface was to send the path this way
-    for (int bounce = 0;; ++bounce) {
-        Found found;
-        SHARED const Placement* placement = nullptr;
-        const bool onThing = tracer.nearest(ray, found, placement);
-        float away = onThing ? found.away : kFar;
-        if (bounce > 0) {
-            for (int i = 0; i < room.boxCount; ++i) {
-                const LampLight lamp = softboxSeen(room.boxes[i], ray);
-                if (lamp.chance <= 0.0f || lamp.distance >= away) continue;
-                const float3 light = lamp.radiance * shareOf(chance, lamp.chance);
-                seen.light += carried * light, seen.matteLight += byMatte * light;
-            }
-        }
-        const float3 toEye = -ray.direction;
-        Surface surface;
-        if (onThing) {
-            surface = surfaceOf(found, *placement, room, toEye);
-        } else {
-            if (room.hasPaper) away = paperAlong(room, ray);
-            const float3 at = ray.origin + ray.direction * min(away, 1e6f);
-            if (away >= kFar || (bounce > 0 && at.z - room.paperHeight > room.paperTop)) {
-                const float3 light = domeSeen(room, ray.direction);
-                seen.light += carried * light, seen.matteLight += byMatte * light;
-                break;
-            }
-            surface = paperAt(room, at);
-        }
-        if (bounce == 0) {
-            seen.matte = surface.matte, seen.mirror = surface.coat * surface.mirror, seen.normal = surface.normal;
-            seen.roughness = surface.roughness, seen.away = away, seen.thing = onThing ? found.thing : kPaper;
-        }
-        seen.light += carried * surface.glow, seen.matteLight += byMatte * surface.glow;
-        if (bounce >= mostBounces) break;
-
-        const Reflection reflection = reflectionOf(surface, toEye, gloss);
+inline bool oneFurther(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARED const float2* gloss, int mostBounces, LOCAL Path& path) {
+    LOCAL Ray& ray = path.ray;
+    LOCAL Random& random = path.random;
+    LOCAL Seen& seen = path.seen;
+    LOCAL float3& carried = path.carried;
+    LOCAL float3& byMatte = path.byMatte;
+    LOCAL float& chance = path.chance;
+    const int bounce = path.bounce++;
+    const float asked = bounce > kAskAll ? 1.0f / float(max(room.boxCount, 1)) : 1.0f;  // how often each lamp is
+    random = startingAt(random, uint(bounce) * 64u + 4u);
+    Found found;
+    SHARED const Placement* placement = nullptr;
+    const bool onThing = tracer.nearest(ray, found, placement);
+    float away = onThing ? found.away : kFar;
+    if (bounce > 0) {
         for (int i = 0; i < room.boxCount; ++i) {
-            const LampLight lamp = softboxSample(room.boxes[i], surface.start, random);
-            if (lamp.chance <= 0.0f || dot(lamp.toward, surface.facet) <= 0.0f) continue;
-            float other;
-            float3 matte;
-            const float3 back = sentBack(reflection, lamp.toward, gloss, other, matte);
-            if (brightest(back) <= 0.0f) continue;
-            Ray shadow;
-            shadow.origin = surface.start, shadow.direction = lamp.toward;
-            if (tracer.blocked(shadow, lamp.distance * 0.9999f)) continue;
-            const float3 light = lamp.radiance * (shareOf(lamp.chance, other) / lamp.chance);
-            seen.light += carried * back * light, seen.matteLight += (bounce == 0 ? matte : byMatte * back) * light;
-        }
-
-        ray.origin = surface.start;
-        ray.direction = directionFrom(reflection, random);
-        if (dot(ray.direction, surface.facet) <= 0.0f) break;
-        float3 matte;
-        const float3 back = sentBack(reflection, ray.direction, gloss, chance, matte);
-        if (chance <= 0.0f) break;
-        carried *= back / chance;
-        byMatte = bounce == 0 ? matte / chance : byMatte * back / chance;
-        // A path that carries little is not worth its time. It ends by chance, and those that go on carry more for it.
-        const float dice = next(random);
-        if (bounce >= 3) {
-            const float goesOn = min(brightest(carried), 0.95f);
-            if (dice >= goesOn) break;
-            carried /= goesOn, byMatte /= goesOn;
+            const LampLight lamp = softboxSeen(room.boxes[i], ray);
+            if (lamp.chance <= 0.0f || lamp.distance >= away) continue;
+            const float3 light = lamp.radiance * shareOf(chance, bounce > kAskAll + 1 ? lamp.chance * asked : lamp.chance);
+            seen.light += carried * light, seen.matteLight += byMatte * light;
         }
     }
-    return seen;
+    const float3 toEye = -ray.direction;
+    Surface surface;
+    if (onThing) {
+        surface = surfaceOf(found, *placement, room, toEye);
+    } else {
+        if (room.hasPaper) away = paperAlong(room, ray);
+        const float3 at = ray.origin + ray.direction * min(away, 1e6f);
+        if (away >= kFar || (bounce > 0 && at.z - room.paperHeight > room.paperTop)) {
+            const float3 light = domeSeen(room, ray.direction);
+            seen.light += carried * light, seen.matteLight += byMatte * light;
+            return false;
+        }
+        surface = paperAt(room, at);
+    }
+    if (bounce == 0) {
+        seen.matte = surface.matte, seen.mirror = surface.coat * surface.mirror, seen.normal = surface.normal;
+        seen.roughness = surface.roughness, seen.away = away, seen.thing = onThing ? found.thing : kPaper;
+    }
+    seen.light += carried * surface.glow, seen.matteLight += byMatte * surface.glow;
+    if (bounce >= mostBounces) return false;
+
+    const Reflection reflection = reflectionOf(surface, toEye, gloss);
+    // The shine of plastic seen in something else is faint. It is enough that some paths go that way.
+    const bool ask = !(surface.deep && bounce > 0);
+    int firstLamp = 0, afterLamp = room.boxCount;
+    if (bounce > kAskAll && room.boxCount > 0) firstLamp = min(int(next(random) * float(room.boxCount)), room.boxCount - 1), afterLamp = firstLamp + 1;
+    for (int i = firstLamp; i < afterLamp && ask; ++i) {
+        LampLight lamp = softboxSample(room.boxes[i], surface.start, random);
+        lamp.chance *= asked;
+        if (lamp.chance <= 0.0f || dot(lamp.toward, surface.facet) <= 0.0f) continue;
+        float other;
+        float3 matte;
+        const float3 back = sentBack(reflection, lamp.toward, gloss, other, matte);
+        if (brightest(back) <= 0.0f) continue;
+        Ray shadow;
+        shadow.origin = surface.start, shadow.direction = lamp.toward;
+        if (tracer.blocked(shadow, lamp.distance * 0.9999f)) continue;
+        const float3 light = lamp.radiance * (shareOf(lamp.chance, other) / lamp.chance);
+        seen.light += carried * back * light, seen.matteLight += (bounce == 0 ? matte : byMatte * back) * light;
+    }
+
+    if (surface.deep && next(random) >= reflection.pickMirror) {
+        // Into the plastic. Where the light comes out again the lamps are asked as at any matte surface.
+        float3 left;
+        random = startingAt(random, uint(bounce) * 64u + 24u);
+        if (!wander(tracer, *placement, found, random, left)) return false;
+        random = startingAt(random, uint(bounce) * 64u + 48u);
+        left *= surface.matte / placement->look.color * reflection.letIn / (1.0f - reflection.pickMirror);
+        carried *= left, byMatte = bounce == 0 ? carried : byMatte * left;
+        const float3 start = found.rounded + found.facet * clearance(found.position);
+        float once;
+        for (int i = firstLamp; i < afterLamp; ++i) {
+            LampLight lamp = softboxSample(room.boxes[i], start, random);
+            lamp.chance *= asked;
+            const float cosine = dot(lamp.toward, found.normal);
+            if (lamp.chance <= 0.0f || cosine <= 0.0f || dot(lamp.toward, found.facet) <= 0.0f) continue;
+            Ray shadow;
+            shadow.origin = start, shadow.direction = lamp.toward;
+            if (tracer.blocked(shadow, lamp.distance * 0.9999f)) continue;
+            const float3 light = through(reflection, cosine, gloss, once) * lamp.radiance *
+                                 (cosine / kPi * shareOf(lamp.chance, cosine / kPi) / lamp.chance);
+            seen.light += carried * light, seen.matteLight += byMatte * light;
+        }
+        float3 side, over;
+        frameAround(found.normal, side, over);
+        const float2 u = nextPair(random);
+        const float3 way = cosineDirection(u.x, u.y);
+        ray.origin = start;
+        ray.direction = normalize(side * way.x + over * way.y + found.normal * way.z);
+        if (dot(ray.direction, found.facet) <= 0.0f) return false;
+        chance = way.z / kPi;
+        const float3 back = through(reflection, way.z, gloss, once);
+        carried *= back, byMatte *= back;
+    } else {
+        ray.origin = surface.start;
+        ray.direction = directionFrom(reflection, random);
+        if (dot(ray.direction, surface.facet) <= 0.0f) return false;
+        float3 matte;
+        const float3 back = sentBack(reflection, ray.direction, gloss, chance, matte);
+        if (chance <= 0.0f) return false;
+        // `chance` has pickMirror in it already, for deep plastic too.
+        carried *= back / chance;
+        byMatte = bounce == 0 ? matte / chance : byMatte * back / chance;
+        if (!ask) chance = 1e12f;  // no lamp was asked for this, so what the path finds counts in full
+    }
+    // A path that carries little is not worth its time. It ends by chance, and those that go on carry more for it.
+    const float dice = next(random);
+    if (bounce >= 2) {
+        const float goesOn = min(0.7f * brightest(carried), 0.95f);
+        if (dice >= goesOn) return false;
+        carried /= goesOn, byMatte /= goesOn;
+    }
+    return true;
+}
+
+template <class Tracer>
+inline Seen tracePath(LOCAL const Tracer& tracer, GIVEN const Room& room, SHARED const float2* gloss, Ray ray, Random random, int mostBounces) {
+    Path path = setOut(ray, random);
+    while (oneFurther(tracer, room, gloss, mostBounces, path)) {}
+    return path.seen;
 }
 
 // ---- The film ------------------------------------------------------------------------------------------------------
