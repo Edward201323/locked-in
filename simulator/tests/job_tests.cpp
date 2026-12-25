@@ -7,7 +7,9 @@
 
 namespace {
 
-View standard(int width = 1280, int height = 800) { return viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, width, height); }
+View standard(int width = 1280, int height = 800) {
+    return viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, width, height);
+}
 
 void pause(double seconds) { std::this_thread::sleep_for(std::chrono::duration<double>(std::max(seconds, 0.0))); }
 
@@ -26,7 +28,8 @@ View onTheWay(double turn, int width = 1280, int height = 800) {
 bool fits(const Job::Print& print, const View& view) {
     const size_t pixels = static_cast<size_t>(print.width) * print.height;
     const bool full = print.width == view.width && print.height == view.height;
-    return pixels > 0 && print.width <= view.width && print.height <= view.height && print.forScreen.size() == pixels * 4 && (full || print.preview);
+    return pixels > 0 && print.width <= view.width && print.height <= view.height &&
+           print.forScreen.size() == pixels * 4 && (full || print.preview);
 }
 
 const auto kAny = [](const Job::Print&) { return true; };
@@ -54,13 +57,22 @@ void testMoving() {
             last = job.ask(setup, onTheWay(0.01 * i));
             const bool got = job.take(print);
             longest = std::max(longest, seconds() - before);
-            if (got) previews += print.preview, back += print.moment < seen, stale += !print.preview && print.moment != last, wrong += !fits(print, standard()), seen = print.moment;
+            if (got) {
+                previews += print.preview;
+                back += print.moment < seen;
+                stale += !print.preview && print.moment != last;
+                wrong += !fits(print, standard());
+                seen = print.moment;
+            }
             troubles += !job.trouble().empty();
             pause(0.004);
         }
         CHECK_MSG(previews >= 5, "only " + number(previews) + " previews in a second");
         CHECK(wait(job, print, [&](const Job::Print& one) {
-            back += one.moment < seen, stale += !one.preview && one.moment != last, wrong += !fits(one, standard()), seen = one.moment;
+            back += one.moment < seen;
+            stale += !one.preview && one.moment != last;
+            wrong += !fits(one, standard());
+            seen = one.moment;
             return !one.preview;
         }));
         CHECK(print.moment == last);
@@ -68,7 +80,8 @@ void testMoving() {
         CHECK_MSG(stale == 0, number(stale) + " refined prints were not of the last moment");
         CHECK_MSG(wrong == 0, number(wrong) + " prints were not as large as they said, or larger than the window");
         CHECK(together == 0);
-        CHECK_MSG(troubles == 0 && job.trouble().empty(), "being stopped was taken for a chip that gives up, " + number(troubles) + " times");
+        CHECK_MSG(troubles == 0 && job.trouble().empty(),
+                  "being stopped was taken for a chip that gives up, " + number(troubles) + " times");
         CHECK_MSG(longest < 0.1, "a call took " + number(longest * 1000) + " ms");
     });
     test("job: after another size none of the old one comes", [] {
@@ -118,12 +131,17 @@ void testSlowly() {
                 for (due += apart; seconds() < due; pause(0.0005)) {
                     if (!job.take(print)) continue;
                     some = true;
-                    if (i > 2) drops += print.width < 0.75 * before, before = print.width;
+                    if (i > 2) {
+                        drops += print.width < 0.75 * before;
+                        before = print.width;
+                    }
                 }
                 seen += some && i > 2;
             }
             const std::string first = "with " + number(gaps[0]) + ", " + number(gaps[1]) + " s and so on between them ";
-            CHECK_MSG(seen >= static_cast<int>(gaps.size()) - 4, first + "only " + number(seen) + " of " + number(static_cast<int>(gaps.size()) - 2) + " were shown");
+            CHECK_MSG(seen >= static_cast<int>(gaps.size()) - 4,
+                      first + "only " + number(seen) + " of " + number(static_cast<int>(gaps.size()) - 2) +
+                      " were shown");
             CHECK_MSG(drops <= 1, first + number(drops) + " were much smaller than the one before");
         }
         CHECK(wait(job, print, kRefined));
@@ -149,7 +167,10 @@ void testLast() {
     test("job: the last print is the one that MetalExposure makes by itself, and then nothing more happens", [] {
         const auto world = smallStudio();
         std::atomic<int> setups{0};
-        const auto setup = [&] { return ++setups, world; };
+        const auto setup = [&] {
+            ++setups;
+            return world;
+        };
         const View view = standard(320, 200);
         Settings settings = fewThreads();
         settings.noise = 3;
@@ -173,7 +194,10 @@ void testLast() {
         CHECK_MSG(others == 0, "it is another picture");
         const int before = setups;
         int more = 0;
-        for (int look = 0; look < 300; ++look, pause(0.001)) more += job.take(print);
+        for (int look = 0; look < 300; ++look) {
+            more += job.take(print);
+            pause(0.001);
+        }
         CHECK(more == 0 && setups == before && job.trouble().empty());
     });
 }
@@ -188,8 +212,12 @@ void testOnTheWay() {
         int steps = 0, looks = 0;
         while (whole.expose(16)) ++steps;
         parts.comeBackAfter(1);
-        while (parts.expose(16)) ++looks, CHECK(!parts.print().empty());
-        CHECK_MSG(looks > steps + 5, "it came back " + number(looks) + " times, and " + number(steps) + " without being asked to");
+        while (parts.expose(16)) {
+            ++looks;
+            CHECK(!parts.print().empty());
+        }
+        CHECK_MSG(looks > steps + 5,
+                  "it came back " + number(looks) + " times, and " + number(steps) + " without being asked to");
         CHECK_NEAR(parts.samplesPerPixel(), whole.samplesPerPixel(), 1e-9, "samples: ");
         CHECK(parts.print() == whole.print());
     });
@@ -241,26 +269,40 @@ void testTrouble() {
     Settings settings = fewThreads();
     settings.samples = 1 << 20;
     const auto world = smallStudio();
-    test("job: a chip that gives up is reported, left alone for two seconds and then tried again with the newest wish", [&] {
-        std::atomic<int> setups{0};
-        const auto setup = [&] { return ++setups, world; };
-        Job job(settings);
-        Job::Print print;
-        job.ask(setup, standard());
-        breakDown(job);
-        const double gaveUp = seconds();
-        CHECK(!job.take(print));
-        unsetenv("SO101_FAIL_METAL");
-        const int before = setups;
-        int early = 0;
-        long last = 0;
-        for (int i = 0; seconds() < gaveUp + 1.8; ++i) last = job.ask(setup, onTheWay(0.01 * i)), pause(0.01), early += job.take(print);
-        CHECK(early == 0 && setups == before && !job.trouble().empty());
-        int others = 0;
-        CHECK(wait(job, print, [&](const Job::Print& one) { return others += one.moment != last, !one.preview; }));
-        CHECK_MSG(others == 0 && print.moment == last, "after the trouble something else was shown than what was asked for last");
-        CHECK(job.trouble().empty());
-    });
+    test(
+        "job: a chip that gives up is reported, left alone for two seconds and then tried again with the newest wish",
+        [&] {
+            std::atomic<int> setups{0};
+            const auto setup = [&] {
+                ++setups;
+                return world;
+            };
+            Job job(settings);
+            Job::Print print;
+            job.ask(setup, standard());
+            breakDown(job);
+            const double gaveUp = seconds();
+            CHECK(!job.take(print));
+            unsetenv("SO101_FAIL_METAL");
+            const int before = setups;
+            int early = 0;
+            long last = 0;
+            for (int i = 0; seconds() < gaveUp + 1.8; ++i) {
+                last = job.ask(setup, onTheWay(0.01 * i));
+                pause(0.01);
+                early += job.take(print);
+            }
+            CHECK(early == 0 && setups == before && !job.trouble().empty());
+            int others = 0;
+            const auto isRefined = [&](const Job::Print& one) {
+                others += one.moment != last;
+                return !one.preview;
+            };
+            CHECK(wait(job, print, isRefined));
+            CHECK_MSG(others == 0 && print.moment == last,
+                      "after the trouble something else was shown than what was asked for last");
+            CHECK(job.trouble().empty());
+        });
     test("job: a view that stands still comes back by itself after trouble, also if the chip needs longer", [&] {
         Job job(settings);
         Job::Print print;
@@ -273,7 +315,8 @@ void testTrouble() {
         unsetenv("SO101_FAIL_METAL");
         CHECK(wait(job, print, kRefined));
         const double after = seconds() - gaveUp;
-        CHECK_MSG(after > 5.5 && after < 7.5, "it came back after " + number(after) + " s, not after two and then four");
+        CHECK_MSG(after > 5.5 && after < 7.5,
+                  "it came back after " + number(after) + " s, not after two and then four");
         CHECK(print.moment == moment && job.trouble().empty());
     });
     test("job: shapes that the chip did not take in are given to it again", [&] {
@@ -299,36 +342,47 @@ void testTrouble() {
                 std::swap(best, print);
             }
         };
-        const auto comesBack = [&](double from, double to, long moment, double soonest, double latest, const char* what) {
+        const auto comesBack = [&](double from, double to, long moment, double soonest, double latest,
+                                   const char* what) {
             until(from + to, moment);
             unsetenv("SO101_FAIL_METAL");
             const int before = troubles;
-            CHECK(wait(job, print, [&](const Job::Print& one) { return troubles += !job.trouble().empty(), one.moment == moment && !one.preview; }, 10));
+            const auto isRefined = [&](const Job::Print& one) {
+                troubles += !job.trouble().empty();
+                return one.moment == moment && !one.preview;
+            };
+            CHECK(wait(job, print, isRefined, 10));
             const double after = seconds() - from;
-            CHECK_MSG(after > soonest && after < latest && troubles == before, std::string(what) + ": it came after " + number(after) + " s");
+            CHECK_MSG(after > soonest && after < latest && troubles == before,
+                      std::string(what) + ": it came after " + number(after) + " s");
         };
         setenv("SO101_FAIL_METAL", "r1+", 1);
         double asked = seconds();
         long moment = job.ask([&] { return world; }, standard());
         until(asked + 1, moment);
         const std::vector<unsigned char> sharp = best.forScreen;
-        CHECK_MSG(best.width == standard().width && !sharp.empty(), "the last preview is " + number(best.width) + " wide");
+        CHECK_MSG(best.width == standard().width && !sharp.empty(),
+                  "the last preview is " + number(best.width) + " wide");
         CHECK(!job.stuck());
         until(asked + 2.5, moment);
         CHECK(job.stuck());
         CHECK_MSG(best.forScreen == sharp, "what was on screen has changed");
         comesBack(asked, 2.6, moment, 5.5, 7.5, "after two failures in a row");
         setenv("SO101_FAIL_METAL", "r1+", 1);
-        asked = seconds(), best = {};
+        asked = seconds();
+        best = {};
         moment = job.ask([&] { return world; }, onTheWay(0.3));
         until(asked + 2.6, moment);
         CHECK(job.stuck());
-        asked = seconds(), best = {};
+        asked = seconds();
+        best = {};
         moment = job.ask([&] { return world; }, onTheWay(0.6));
         CHECK(!job.stuck());
         comesBack(asked, 0, moment, 1.4, 2.6, "asked for half a second after a failure");
         double samples = print.samples;
-        for (const double end = seconds() + 0.5; seconds() < end; pause(0.001)) if (job.take(print)) samples = print.samples;
+        for (const double end = seconds() + 0.5; seconds() < end; pause(0.001)) {
+            if (job.take(print)) samples = print.samples;
+        }
         setenv("SO101_FAIL_METAL", "r1+", 1);
         asked = seconds();
         int back = 0, more = 0;
@@ -336,7 +390,8 @@ void testTrouble() {
             if (seconds() > asked + 1) unsetenv("SO101_FAIL_METAL");
             troubles += !job.trouble().empty();
             if (!job.take(print)) continue;
-            back += print.preview || print.samples < samples, more += seconds() > asked + 1.5;
+            back += print.preview || print.samples < samples;
+            more += seconds() > asked + 1.5;
             samples = print.samples;
         }
         CHECK_MSG(more && !back, "after a failure half way " + number(back) + " prints were worse than the one before");
@@ -348,7 +403,11 @@ void testTrouble() {
         std::atomic<int> setups{0};
         Job job(settings);
         Job::Print print;
-        job.ask([&] { return ++setups, world; }, standard());
+        const auto setup = [&] {
+            ++setups;
+            return world;
+        };
+        job.ask(setup, standard());
         breakDown(job);
         unsetenv("SO101_FAIL_METAL");
         job.rest();
@@ -388,7 +447,10 @@ void testUnwanted() {
             met += !(job.take(print) && !print.preview);
             if (i % 2) {
                 job.rest();
-                for (int look = 0; look < 40; ++look, pause(0.001)) late += job.take(print);
+                for (int look = 0; look < 40; ++look) {
+                    late += job.take(print);
+                    pause(0.001);
+                }
             } else {
                 const long second = job.ask(setup, standard());
                 CHECK(second > first);
