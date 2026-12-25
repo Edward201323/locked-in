@@ -372,7 +372,16 @@ def sizes(c, root, port):
     dark = sum(sum(row[x:x + 3]) < 60 for row in look.middle() for x in range(0, len(row) - 3, 60))
     c("a new size does not leave part of the view black", dark < 0.05 * sum(len(row) // 60 for row in look.middle()), f"{dark} black spots")
     away = run["away"]
-    c("while the window is put away nothing is traced", away["traces_started"] == run["still_away"]["traces_started"] and of(away, "traced") == "waiting", (away["traced"], away["traces_started"], run["still_away"]["traces_started"]))
+    c("while the window is put away no picture is begun", away["traces_started"] == run["still_away"]["traces_started"] and of(away, "traced") == "waiting", (away["traced"], away["traces_started"], run["still_away"]["traces_started"]))
+
+    folder = M.make_folder(root, "put_away", {})  # one that takes many seconds, so that it is under way for certain
+    run = M.simulate(folder, port, ["wait-for traced refining 20", "state before", "minimize", "wait 0.6", "state away", "wait 0.6", "state still_away", "restore", "wait-for traced refining 20", "state back", "quit"],
+                     ["--trace-samples", 100000])
+    c.ran_clean(run)
+    before, away, still_away, back = (run[name] for name in ("before", "away", "still_away", "back"))
+    c("put away in the middle of a picture it rests", of(before, "traced") == "refining" and of(away, "traced") == of(still_away, "traced") == "waiting", (before["traced"], away["traced"], still_away["traced"]))
+    c("... without beginning another", before["traces_started"] == away["traces_started"] == still_away["traces_started"], (before["traces_started"], away["traces_started"], still_away["traces_started"]))
+    c("... and brought back it begins that picture again", int(back["traces_started"]) == int(still_away["traces_started"]) + 1, (still_away["traces_started"], back["traces_started"]))
 
 
 def grid(c, root, port):
