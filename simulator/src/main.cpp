@@ -720,9 +720,9 @@ int main(int argc, char** argv) {
     }
 
     // Without a menu, a source or a window to look at: only the arm in the pose of --pose.
-    const bool stillPicture = options.fixedPose || !options.traced.empty();
+    const bool menuShown = !options.fixedPose && options.traced.empty();
     UdpReceiver receiver;
-    if (!stillPicture) {
+    if (menuShown) {
         if (!receiver.open(options.port, error)) {
             std::fprintf(stderr, "%s\nIs another simulator or `stream_angles.py listen` running?\n", error.c_str());
             return 1;
@@ -996,7 +996,6 @@ int main(int argc, char** argv) {
     double mouseX = 0, mouseY = 0;
     bool dragging = false;
 
-    const bool menuShown = !stillPicture;
     // The menu is a rail of icons down the right edge, and beside it the page of the one that is picked, which can be hidden.
     const double kRailWidth = 68, kPageWidth = 272;
     bool menuOpen = !options.menuHidden;
@@ -1067,9 +1066,7 @@ int main(int argc, char** argv) {
     bool haveRanges = false;
     bool askedToFinish = false;
     bool quitWhenAtRest = false;
-    bool needsGoAhead = false;
     bool backAtRest = false;
-    std::vector<std::string> farJoints;
     double sliderLow[6] = {}, sliderHigh[6] = {}, sliderGoal[6] = {};
     std::string armStatus, armProblem, armVoltage;
     auto motorsOn = [&]() { return source == Source::Edit || source == Source::ArmPlayback; };
@@ -1091,7 +1088,6 @@ int main(int argc, char** argv) {
     PretendArm led;               // the arm on screen while the sliders lead it
     std::vector<Pose> wayBack;    // once it is told to finish: the poses still ahead of it, the last of them rest
     double restPose[6] = {};
-    bool ledReady = false;
     bool quitSent = false;
     double ledAt = 0, finishAskedAt = 0;
     double stuckSince = -1;
@@ -1110,7 +1106,7 @@ int main(int argc, char** argv) {
         if (finishing) return;
         finishing = true;
         finishAskedAt = glfwGetTime();
-        if (ledReady) wayBack = wayHome(led, asPose(restPose), ledDepth);
+        if (haveRanges) wayBack = wayHome(led, asPose(restPose), ledDepth);
     };
 
     Vec3 ikTarget;
@@ -1138,15 +1134,14 @@ int main(int argc, char** argv) {
     auto start = [&](Source kind, const std::string& name, const std::vector<std::string>& command) {
         notice.clear();
         noticeIsError = false;
-        haveRanges = askedToFinish = needsGoAhead = backAtRest = false;
-        farJoints.clear();
+        haveRanges = askedToFinish = backAtRest = false;
         armStatus = "Connecting to the arm...";
         armProblem.clear();
         armVoltage.clear();
         playPaused = false;
         playAt = playTotal = liveVolts = lowestVolts = 0;
         recLive = finishing = false;
-        ledReady = quitSent = false;
+        quitSent = false;
         wayBack.clear();
         stuckSince = -1;
         std::string problem;
@@ -1602,7 +1597,7 @@ int main(int argc, char** argv) {
         }
 
         const double viewPoints = viewAcross();
-        const bool ikOn = menuShown && tipLink >= 0 && haveRanges && !finishing && !askedToFinish &&
+        const bool ikOn = tipLink >= 0 && haveRanges && !finishing && !askedToFinish &&
                           (source == Source::Pose || source == Source::Compose || source == Source::Edit);
         const bool ikLetGo = ikGrabbed && (!held || !ikOn);
         if (ikLetGo) ikGrabbed = false;
@@ -1657,7 +1652,7 @@ int main(int argc, char** argv) {
         // From when a picture is due nothing moves any more, or a traced one would never be finished. Never before the first few frames,
         // so that it is of what arrives and not of the arm before anything did.
         const bool pictureDue = !options.screenshot.empty() && frames >= 3 && frameStart - started >= options.after;
-        if (!stillPicture && !pictureDue && receiver.drain(sample) > 0) {
+        if (menuShown && !pictureDue && receiver.drain(sample) > 0) {
             applySample(sample.values);
             drawnAge = unixNow() - sample.t;
             drawnSeq = sample.seq;
@@ -1699,7 +1694,7 @@ int main(int argc, char** argv) {
 
         const double sinceLed = std::min(std::max(frameStart - ledAt, 0.0), 1.0 / 30);
         ledAt = frameStart;
-        if (menuShown && ledReady && !quitSent && (source == Source::Pose || source == Source::Compose)) {
+        if (haveRanges && !quitSent && (source == Source::Pose || source == Source::Compose)) {
             if (!wayBack.empty()) std::copy(wayBack.front().begin(), wayBack.front().end(), sliderGoal);
             const ArmStep step = stepToward(led, asPose(sliderGoal), sinceLed, ledDepth);
             if (step.moved) {
@@ -1819,7 +1814,6 @@ int main(int argc, char** argv) {
                     led = {asPose(sliderGoal), {}};
                     std::copy(sliderGoal, sliderGoal + 6, restPose);
                     self.forgive(forwardKinematics(robot, asModel(sliderGoal)), kSelfClearance);
-                    ledReady = true;
                     return;
                 }
                 if (first == "SUPPLY") {
@@ -1837,12 +1831,11 @@ int main(int argc, char** argv) {
                 std::printf("[arm] %s\n", line.c_str());
                 if (first == "Supply") {
                     armVoltage = line;
-                } else if (line.find("has to turn") != std::string::npos) {
-                    farJoints.push_back(line.substr(line.find_first_not_of(' ')));
                 } else if (startsWith(line, "The arm will move there slowly first")) {
                     streamer.send("\n");
                     armStatus = "Moving slowly to where the recording starts...";
-                } else if (first != "Torque" && !startsWith(line, "The recording starts with the arm")) {
+                } else if (first != "Torque" && !startsWith(line, "The recording starts with the arm") &&
+                           line.find("has to turn") == std::string::npos) {
                     const bool routine = first == "Motors" || first == "Going" || first == "Back" || first == "Fold" ||
                                          first == "Playing" || first == "Recording:" || first == "Press" ||
                                          first == "They" ||
@@ -1940,7 +1933,7 @@ int main(int argc, char** argv) {
 
             if (keySpace && source == Source::Recording) {
                 togglePause();
-            } else if (keySpace && source == Source::ArmPlayback && !needsGoAhead) {
+            } else if (keySpace && source == Source::ArmPlayback) {
                 askToFinish();
             }
             const bool idleOnRecording = page == Page::Recording && shown == kRecordings && source == Source::None && !renaming;
@@ -2004,10 +1997,6 @@ int main(int argc, char** argv) {
             } else if (motorsOn()) {
                 if (quitWhenAtRest) {
                     status = "Going back to rest, then quitting. Close the window again to quit now.";
-                } else if (needsGoAhead && !askedToFinish) {
-                    status = "The recording does not start at rest. The arm will first move there slowly:";
-                    for (const std::string& joint : farJoints) status += " " + joint + ".";
-                    warn = true;
                 } else {
                     status = armStatus;
                 }
@@ -2245,14 +2234,8 @@ int main(int argc, char** argv) {
             // is just the buttons that stop it or answer it, for where there is no room for the rest or it is out of sight.
             auto drawTask = [&](bool answersOnly) {
                 if (motorsOn()) {
-                    if (askedToFinish) {
-                    } else if (source == Source::ArmPlayback && needsGoAhead) {
-                        if (wide("Go ahead", true)) {
-                            streamer.send("\n");
-                            needsGoAhead = false;
-                        }
-                        if (wide("Cancel")) askToFinish();
-                    } else if (source == Source::ArmPlayback) {
+                    if (askedToFinish) return;
+                    if (source == Source::ArmPlayback) {
                         if (wide("Stop: back to rest", true)) askToFinish();
                     } else if (haveRanges) {
                         if (!answersOnly) drawSliders(), drawTarget();
