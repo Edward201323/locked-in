@@ -58,7 +58,8 @@ inline float3 randomVisibleFacetNormal(float3 toEyeInTangentAxes, float alpha, f
 }
 
 struct Reflection {
-    float3 normal, side, over, toEye;
+    float3 normal, toEye;
+    TangentAxes axes;
     float3 mirror;
     float3 multipleHits;
     float3 matteThroughCoat;
@@ -70,11 +71,9 @@ struct Reflection {
 };
 
 inline Reflection reflectionOf(METAL_THREAD const Surface& surface, float3 toEye, METAL_DEVICE const float2* gloss) {
-    const TangentAxes axes = tangentAxesOf(surface.normal);
     Reflection r;
     r.normal = surface.normal;
-    r.side = axes.side;
-    r.over = axes.over;
+    r.axes = tangentAxesOf(surface.normal);
     r.toEye = toEye;
     r.mirror = surface.mirror;
     r.coat = surface.coat;
@@ -175,13 +174,13 @@ inline float3 directionFrom(METAL_THREAD const Reflection& r, METAL_THREAD Rando
     float2 pair = nextRandomPair(random);
     float3 inTangentAxes;
     if (r.deep || chooseAndReuse(pair, r.mirrorProbability)) {
-        const float3 eye = vec3(dot(r.toEye, r.side), dot(r.toEye, r.over), r.nv);
+        const float3 eye = vec3(dot(r.toEye, r.axes.side), dot(r.toEye, r.axes.over), r.nv);
         const float3 h = randomVisibleFacetNormal(normalize(eye), r.alpha, pair);
         inTangentAxes = h * (2.0f * dot(eye, h)) - eye;
     } else {
         inTangentAxes = cosineWeightedDirection(pair);
     }
-    return normalize(r.side * inTangentAxes.x + r.over * inTangentAxes.y + r.normal * inTangentAxes.z);
+    return normalize(r.axes.side * inTangentAxes.x + r.axes.over * inTangentAxes.y + r.normal * inTangentAxes.z);
 }
 
 }

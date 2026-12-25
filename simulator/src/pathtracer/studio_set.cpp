@@ -93,6 +93,7 @@ void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const std::
             newMeshes.push_back(item.mesh);
         }
     }
+    if (newMeshes.empty()) return;
     inParallel(static_cast<int>(newMeshes.size()), 0, [&](int i) {
         const Mesh& mesh = meshes[newMeshes[i]].shape;
         const ScrewHeads screws = makeScrewHeads(mesh);

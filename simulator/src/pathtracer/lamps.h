@@ -37,19 +37,17 @@ inline LampLight noLampLight(float3 toward, float distance) {
     return light;
 }
 
-inline float2 randomPointOnCloth(METAL_CONSTANT const Softbox& box, METAL_THREAD Random& random) {
+inline LampLight softboxSample(METAL_CONSTANT const Softbox& box, float3 from, METAL_THREAD Random& random) {
     float2 pair = nextRandomPair(random);
+    float u, v;
     if (chooseAndReuse(pair, box.lamp)) {
         const float r = box.spread * sqrt(-2.0f * log(max(1.0f - pair.x, 1e-12f)));
-        return vec2(r * cos(2.0f * kPi * pair.y), r * sin(2.0f * kPi * pair.y));
+        u = r * cos(2.0f * kPi * pair.y);
+        v = r * sin(2.0f * kPi * pair.y);
+    } else {
+        u = 2.0f * pair.x - 1.0f;
+        v = 2.0f * pair.y - 1.0f;
     }
-    return vec2(2.0f * pair.x - 1.0f, 2.0f * pair.y - 1.0f);
-}
-
-inline LampLight softboxSample(METAL_CONSTANT const Softbox& box, float3 from, METAL_THREAD Random& random) {
-    const float2 onCloth = randomPointOnCloth(box, random);
-    const float u = onCloth.x;
-    const float v = onCloth.y;
     LampLight light = noLampLight(box.front, 0.0f);
     if (max(abs(u), abs(v)) > 1.0f) return light;
     const float3 toLamp = box.centre + box.across * u + box.up * v - from;

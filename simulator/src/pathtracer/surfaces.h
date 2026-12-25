@@ -36,18 +36,6 @@ inline float distanceOutsideTable(METAL_CONSTANT const Room& room, float2 fromCe
     return length(max(q, vec2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - kCornerRadius;
 }
 
-inline float3 linoleumSpeckAt(float2 at) {
-    const float kCellSize = 0.012f;
-    const float2 cell = floor(at / kCellSize);
-    const float2 inCell = at / kCellSize - cell;
-    const float random = randomFromPoint(cell);
-    if (random <= 0.62f) return vec3(0.0f);
-    const float2 centre = vec2(0.15f + 0.7f * randomFromPoint(cell + 17.0f), 0.15f + 0.7f * randomFromPoint(cell + 31.0f));
-    const float size = mix(0.00035f, 0.00080f, fract(random * 37.0f));
-    const float distance = length(inCell - centre) * kCellSize;
-    return vec3(0.035f * (1.0f - smoothstep(0.5f * size, 1.2f * size, distance)));
-}
-
 inline bool isOnGridLine(METAL_CONSTANT const Room& room, float2 at) {
     const float kSpacing = 0.1f;
     const float kHalfLineWidth = 0.00035f;
@@ -57,21 +45,34 @@ inline bool isOnGridLine(METAL_CONSTANT const Room& room, float2 at) {
            -distanceOutsideTable(room, at - room.tableCentre) > kMarginAtTableEdge;
 }
 
-inline float3 linoleumColor(METAL_CONSTANT const Room& room, float2 at) {
+struct Linoleum {
+    float3 color;
+    float shine;
+};
+
+inline Linoleum linoleumAt(METAL_CONSTANT const Room& room, float2 at) {
     const float mottling = 0.045f * smoothBlotches(at, 0.0009f) + 0.035f * smoothBlotches(at + 0.3f, 0.0027f) +
                            0.02f * smoothBlotches(at + 0.7f, 0.06f);
-    float3 color = vec3(0.115f, 0.118f, 0.122f) * (1.0f + mottling);
-    color += linoleumSpeckAt(at);
+    const float2 turnedAt = vec2(0.8f * at.x + 0.6f * at.y, -0.6f * at.x + 0.8f * at.y);
+    Linoleum linoleum;
+    linoleum.shine = 1.0f + 0.16f * smoothBlotches(at + 1.7f, 0.038f) + 0.10f * smoothBlotches(turnedAt, 0.011f);
+    linoleum.color = vec3(0.115f, 0.118f, 0.122f) * (1.0f + mottling);
+    const float kCellSize = 0.012f;
+    const float2 cell = floor(at / kCellSize);
+    const float2 inCell = at / kCellSize - cell;
+    const float random = randomFromPoint(cell);
+    if (random > 0.62f) {
+        const float2 centre =
+            vec2(0.15f + 0.7f * randomFromPoint(cell + 17.0f), 0.15f + 0.7f * randomFromPoint(cell + 31.0f));
+        const float size = mix(0.00035f, 0.00080f, fract(random * 37.0f));
+        const float distance = length(inCell - centre) * kCellSize;
+        linoleum.color += 0.035f * (1.0f - smoothstep(0.5f * size, 1.2f * size, distance));
+    }
     if (room.grid && isOnGridLine(room, at)) {
         const float opacity = 0.42f * (0.9f + 0.1f * smoothBlotches(at + 2.3f, 0.004f));
-        color = mix(color, vec3(0.46f, 0.47f, 0.47f), opacity);
+        linoleum.color = mix(linoleum.color, vec3(0.46f, 0.47f, 0.47f), opacity);
     }
-    return color;
-}
-
-inline float linoleumShine(float2 at) {
-    const float2 turnedAt = vec2(0.8f * at.x + 0.6f * at.y, -0.6f * at.x + 0.8f * at.y);
-    return 1.0f + 0.16f * smoothBlotches(at + 1.7f, 0.038f) + 0.10f * smoothBlotches(turnedAt, 0.011f);
+    return linoleum;
 }
 
 inline float3 plywoodColor(METAL_CONSTANT const Room& room, float3 position, float3 normal) {
@@ -98,8 +99,9 @@ inline float3 plywoodColor(METAL_CONSTANT const Room& room, float3 position, flo
 inline void applyTable(METAL_CONSTANT const Room& room, METAL_THREAD Surface& surface) {
     const bool onTop = room.tableTop - surface.position.z < 0.0021f;
     if (onTop) {
-        surface.matte = linoleumColor(room, surface.position.xy);
-        surface.mirror = vec3(0.04f * linoleumShine(surface.position.xy));
+        const Linoleum linoleum = linoleumAt(room, surface.position.xy);
+        surface.matte = linoleum.color;
+        surface.mirror = vec3(0.04f * linoleum.shine);
         surface.roughness = 0.15f;
     } else {
         surface.matte = plywoodColor(room, surface.position, surface.normal);
@@ -262,9 +264,13 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     surface.matte = look.color * (1.0f - look.metallic);
     surface.mirror = mix(vec3(0.04f), look.color, look.metallic);
     surface.roughness = clamp(look.roughness, 0.03f, 1.0f);
-    if (look.kind == kPrinted && inSight) applyPrintLines(found, placement, surface);
-    if (look.kind == kServo) applyServo(found, seenFromBehind, placement, surface);
-    if (look.kind == kTable) applyTable(room, surface);
+    if (look.kind == kPrinted && inSight) {
+        applyPrintLines(found, placement, surface);
+    } else if (look.kind == kServo) {
+        applyServo(found, seenFromBehind, placement, surface);
+    } else if (look.kind == kTable) {
+        applyTable(room, surface);
+    }
 
     const float kMinRoughnessOutOfSight = 0.45f;
     if (!inSight) surface.roughness = max(surface.roughness, kMinRoughnessOutOfSight);

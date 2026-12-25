@@ -44,6 +44,8 @@ private:
     std::shared_ptr<const World> world_;
     View view_;
     Settings settings_;
+    uint log2SamplesPerBlock_;
+    const float2* gloss_;
     std::vector<Pixel> pixels_;
     std::vector<Tile> tiles_;
     bool done_ = false;

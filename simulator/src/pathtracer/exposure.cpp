@@ -28,6 +28,8 @@ Exposure::Exposure(std::shared_ptr<const World> world, const View& view, const S
     : world_(std::move(world)),
       view_(view),
       settings_(settings),
+      log2SamplesPerBlock_(log2SamplesPerBlock(settings)),
+      gloss_(glossTable().data()),
       pixels_(static_cast<size_t>(view.width) * view.height) {
     const int kTileSize = 16;
     for (int y = 0; y < view.height; y += kTileSize) {
@@ -41,14 +43,14 @@ Exposure::Exposure(std::shared_ptr<const World> world, const View& view, const S
 void Exposure::exposePixel(int x, int y, int samples) {
     const uint column = static_cast<uint>(x);
     const uint row = static_cast<uint>(y);
-    const uint log2Block = log2SamplesPerBlock(settings_);
-    const float2* gloss = glossTable().data();
     Pixel& pixel = pixelAt(x, y);
     for (int i = 0; i < samples; ++i) {
-        Random random = settings_.evenly ? blueNoiseRandomFor(column, row, pixel.samples, settings_.seed, log2Block)
-                                         : randomFor(column, row, pixel.samples, settings_.seed);
+        Random random =
+            settings_.evenly
+                ? blueNoiseRandomFor(column, row, pixel.samples, settings_.seed, log2SamplesPerBlock_)
+                : randomFor(column, row, pixel.samples, settings_.seed);
         const Ray ray = cameraRay(view_, column, row, random);
-        const float3 light = tracePath(*world_, world_->room, gloss, ray, random, settings_.mostBounces).light;
+        const float3 light = tracePath(*world_, world_->room, gloss_, ray, random, settings_.mostBounces).light;
         const float brightness = luminance(light);
         ++pixel.samples;
         if (!isfinite(brightness)) {

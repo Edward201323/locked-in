@@ -191,8 +191,7 @@ inline bool continuePathToNextSurface(METAL_THREAD const Tracer& tracer, METAL_C
     } else {
         if (room.hasPaper) distance = distanceToPaper(room, path.ray);
         const float3 position = path.ray.origin + path.ray.direction * min(distance, 1e6f);
-        const bool passesOverPaper = bounce > 0 && position.z - room.paperHeight > room.paperTop;
-        if (distance >= kFar || passesOverPaper) {
+        if (distance >= kFar || (bounce > 0 && position.z - room.paperHeight > room.paperTop)) {
             addLight(path, path.throughput, path.throughputViaFirstMatte,
                      domeRadianceToward(room, path.ray.direction));
             return false;
