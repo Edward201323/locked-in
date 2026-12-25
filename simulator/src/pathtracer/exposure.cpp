@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "parallel.h"
+#include "shader_types.h"
 
 namespace pathtracer {
 
@@ -26,13 +27,13 @@ Exposure::Exposure(std::shared_ptr<const World> world, const View& view, const S
     : world_(std::move(world)),
       view_(view),
       settings_(settings),
-      log2SamplesPerBlock_(log2SamplesPerBlock(settings)),
+      log2OfRandomSequenceLength_(log2OfRandomSequenceLength(settings)),
       gloss_(glossTable().data()),
       pixels_(static_cast<size_t>(view.width) * view.height) {
-    const int kTileSize = 16;
-    for (int y = 0; y < view.height; y += kTileSize) {
-        for (int x = 0; x < view.width; x += kTileSize) {
-            tiles_.push_back({x, y, std::min(kTileSize, view.width - x), std::min(kTileSize, view.height - y)});
+    const int tilePixels = kTilePixels;
+    for (int y = 0; y < view.height; y += tilePixels) {
+        for (int x = 0; x < view.width; x += tilePixels) {
+            tiles_.push_back({x, y, std::min(tilePixels, view.width - x), std::min(tilePixels, view.height - y)});
         }
     }
     done_ = tiles_.empty();
@@ -45,7 +46,7 @@ void Exposure::exposePixel(int x, int y, int samples) {
     for (int i = 0; i < samples; ++i) {
         Random random =
             settings_.evenly
-                ? blueNoiseRandomFor(column, row, pixel.samples, settings_.seed, log2SamplesPerBlock_)
+                ? blueNoiseRandomFor(column, row, pixel.samples, settings_.seed, log2OfRandomSequenceLength_)
                 : randomFor(column, row, pixel.samples, settings_.seed);
         const Ray ray = cameraRay(view_, column, row, random);
         const float3 light = tracePath(*world_, world_->room, gloss_, ray, random, settings_.mostBounces).light;

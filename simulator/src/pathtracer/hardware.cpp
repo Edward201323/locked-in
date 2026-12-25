@@ -41,22 +41,24 @@ const ScrewProfileMm kIso7045M2{
     0.95, 0.5, 1.05};
 
 struct Screw {
-    Vec3 seatMm, outward;
+    Vec3 seatMm, headDirection;
     const ScrewProfileMm* profile;
 };
 
 const Vec3 kX{1, 0, 0}, kY{0, 1, 0}, kZ{0, 0, 1};
 const Vec3 kMinusX = kX * -1, kMinusY = kY * -1, kMinusZ = kZ * -1;
 
-Screw caseScrew(double xMm, double yMm, double zMm, Vec3 outward) { return {{xMm, yMm, zMm}, outward, &kIso7045M2}; }
+Screw caseScrew(double xMm, double yMm, double zMm, Vec3 headDirection) {
+    return {{xMm, yMm, zMm}, headDirection, &kIso7045M2};
+}
 
-void addServoDiscScrews(std::vector<Screw>& screws, Vec3 discCentreMm, Vec3 outward) {
+void addServoDiscScrews(std::vector<Screw>& screws, Vec3 discCentreMm, Vec3 headDirection) {
     const double kHalfSpacingMm = 4.95;
-    const Vec3 side = std::fabs(outward.x) > 0.5 ? kY : kX;
-    const Vec3 over = cross(outward, side);
+    const Vec3 side = std::fabs(headDirection.x) > 0.5 ? kY : kX;
+    const Vec3 over = cross(headDirection, side);
     for (double u : {-kHalfSpacingMm, kHalfSpacingMm}) {
         for (double v : {-kHalfSpacingMm, kHalfSpacingMm}) {
-            screws.push_back({discCentreMm + side * u + over * v, outward, &kIso7045M3});
+            screws.push_back({discCentreMm + side * u + over * v, headDirection, &kIso7045M3});
         }
     }
 }
@@ -122,7 +124,7 @@ struct Pinhole {
 };
 struct PinholeRow {
     int count;
-    Vec3 startMm, endMm, stepMm;
+    Vec3 firstStartMm, firstEndMm, stepMm;
 };
 
 std::vector<PinholeRow> pinholeRowsOf(const Mesh& part) {
@@ -153,7 +155,7 @@ std::vector<Pinhole> pinholesOf(const Mesh& part) {
     std::vector<Pinhole> pinholes;
     for (const PinholeRow& row : pinholeRowsOf(part)) {
         for (int i = 0; i < row.count; ++i) {
-            pinholes.push_back({row.startMm + row.stepMm * i, row.endMm + row.stepMm * i});
+            pinholes.push_back({row.firstStartMm + row.stepMm * i, row.firstEndMm + row.stepMm * i});
         }
     }
     return pinholes;
@@ -165,8 +167,8 @@ public:
 
     void moveTo(const Screw& screw) {
         seatMm_ = screw.seatMm;
-        zAxis_ = screw.outward;
-        xAxis_ = std::fabs(screw.outward.z) > 0.5 ? kX : kZ;
+        zAxis_ = screw.headDirection;
+        xAxis_ = std::fabs(screw.headDirection.z) > 0.5 ? kX : kZ;
         yAxis_ = cross(zAxis_, xAxis_);
     }
 
@@ -178,7 +180,7 @@ public:
         for (double value : {position.x, position.y, position.z, direction.x, direction.y, direction.z}) {
             mesh.vertices.push_back(static_cast<float>(value));
         }
-        return static_cast<uint32_t>(mesh.vertices.size() / 6 - 1);
+        return static_cast<uint32_t>(mesh.vertices.size() / mesh.floatsPerVertex - 1);
     }
 
     void addTriangle(uint32_t a, uint32_t b, uint32_t c) { mesh.indices.insert(mesh.indices.end(), {a, b, c}); }
@@ -207,7 +209,7 @@ double headHeightAt(const ScrewProfileMm& profile, double radius) {
     return outline.back().height;
 }
 
-Vec3 headNormalAt(const ScrewProfileMm& profile, size_t outlineIndex, Vec3 outward) {
+Vec3 headNormalAt(const ScrewProfileMm& profile, size_t outlineIndex, Vec3 awayFromAxis) {
     if (outlineIndex == 0) return {0, 0, 1};
     const std::vector<OutlinePoint>& outline = profile.outlineFromTopToFoot;
     const OutlinePoint before = outline[outlineIndex - 1];
@@ -215,7 +217,7 @@ Vec3 headNormalAt(const ScrewProfileMm& profile, size_t outlineIndex, Vec3 outwa
     const double run = after.radius - before.radius;
     const double drop = before.height - after.height;
     const double slopeLength = std::hypot(run, drop);
-    return outward * (drop / slopeLength) + Vec3{0, 0, run / slopeLength};
+    return awayFromAxis * (drop / slopeLength) + Vec3{0, 0, run / slopeLength};
 }
 
 double crossRadiusAt(const ScrewProfileMm& profile, double angle) {
@@ -227,7 +229,7 @@ double crossRadiusAt(const ScrewProfileMm& profile, double angle) {
     return std::min(profile.crossArmLength / alongArm, radiusAtArmSide);
 }
 
-Vec3 crossEdgeAt(const ScrewProfileMm& profile, double angle, double extraHalfWidth, double extraLength) {
+Vec3 pointOnWidenedCross(const ScrewProfileMm& profile, double angle, double extraHalfWidth, double extraLength) {
     const double halfWidth = profile.crossArmWidth / 2;
     const double newHalfWidth = halfWidth + extraHalfWidth;
     const double newLength = profile.crossArmLength + extraLength;
@@ -279,20 +281,20 @@ Spoke addSpoke(ScrewMeshBuilder& head, const ScrewProfileMm& profile, double spo
     const double kWornEdgeWidth = 0.10;
     const double kSideWallLeanPerDepth = 0.13;
     const double kTipWallLeanPerDepth = 0.15;
-    const auto crossEdge = [&](double extraHalfWidth, double extraLength) {
-        return rotatedAboutZ(crossEdgeAt(profile, spokeAngle, extraHalfWidth, extraLength), screwAngle);
+    const auto crossPoint = [&](double extraHalfWidth, double extraLength) {
+        return rotatedAboutZ(pointOnWidenedCross(profile, spokeAngle, extraHalfWidth, extraLength), screwAngle);
     };
-    const Vec3 wornEdgeStart = crossEdge(kWornEdgeWidth, kWornEdgeWidth);
-    const Vec3 edge = crossEdge(0, 0);
+    const Vec3 wornEdgeStart = crossPoint(kWornEdgeWidth, kWornEdgeWidth);
+    const Vec3 edge = crossPoint(0, 0);
     const double innerRadius = length(wornEdgeStart);
-    const Vec3 outward = wornEdgeStart * (1 / innerRadius);
+    const Vec3 awayFromAxis = wornEdgeStart * (1 / innerRadius);
     const double innerHeight = headHeightAt(profile, innerRadius);
 
     Spoke spoke;
     for (size_t i = 0; i < profile.outlineFromTopToFoot.size(); ++i) {
         const auto [radius, height] = profile.outlineFromTopToFoot[i];
-        const Vec3 position = outward * std::max(radius, innerRadius);
-        const Vec3 normal = headNormalAt(profile, i, outward) + pressedMetalDents(position, screwAngle);
+        const Vec3 position = awayFromAxis * std::max(radius, innerRadius);
+        const Vec3 normal = headNormalAt(profile, i, awayFromAxis) + pressedMetalDents(position, screwAngle);
         const Vec3 lift{0, 0, radius < innerRadius ? innerHeight : height};
         spoke.outlineVertices.push_back(head.addVertex(position + lift, normalize(normal)));
     }
@@ -301,7 +303,7 @@ Spoke addSpoke(ScrewMeshBuilder& head, const ScrewProfileMm& profile, double spo
     spoke.wornEdgeVertex = head.addVertex(spoke.recessRim, wornEdgeNormal);
     const double top = profile.outlineFromTopToFoot.front().height;
     spoke.recessFoot =
-        crossEdge(-kSideWallLeanPerDepth * profile.crossDepth, -kTipWallLeanPerDepth * profile.crossDepth) +
+        crossPoint(-kSideWallLeanPerDepth * profile.crossDepth, -kTipWallLeanPerDepth * profile.crossDepth) +
         Vec3{0, 0, top - profile.crossDepth};
     return spoke;
 }
@@ -332,11 +334,11 @@ void addDimpledLid(Mesh& mesh, const std::vector<Vec3>& rim) {
     const int kRings = 6;
     Vec3 centre;
     for (const Vec3& p : rim) centre = centre + p * (1.0 / rim.size());
-    Vec3 outward;
+    Vec3 outOfHole;
     for (size_t i = 0; i < rim.size(); ++i) {
-        outward = outward + cross(rim[i] - centre, rim[(i + 1) % rim.size()] - centre);
+        outOfHole = outOfHole + cross(rim[i] - centre, rim[(i + 1) % rim.size()] - centre);
     }
-    outward = normalize(outward);
+    outOfHole = normalize(outOfHole);
 
     const auto addVertex = [&](Vec3 rimPoint, int ring) {
         const double partOfRadius = 1 - ring / double(kRings);
@@ -345,8 +347,8 @@ void addDimpledLid(Mesh& mesh, const std::vector<Vec3>& rim) {
         const double slope =
             0.5 * kDimpleDepthMetres * kPi / (kDimplePartOfRadius * radius) * std::sin(kPi * partOfDimple);
         const double depth = 0.5 * kDimpleDepthMetres * (1 + std::cos(kPi * partOfDimple));
-        const Vec3 normal = normalize(outward - normalize(rimPoint - centre) * slope);
-        const Vec3 position = ring == 0 ? rimPoint : centre + (rimPoint - centre) * partOfRadius - outward * depth;
+        const Vec3 normal = normalize(outOfHole - normalize(rimPoint - centre) * slope);
+        const Vec3 position = ring == 0 ? rimPoint : centre + (rimPoint - centre) * partOfRadius - outOfHole * depth;
         for (double value : {position.x, position.y, position.z, normal.x, normal.y, normal.z}) {
             mesh.vertices.push_back(static_cast<float>(value));
         }
@@ -416,16 +418,16 @@ Mesh withoutPinholeWalls(const Mesh& part, const std::vector<Pinhole>& pinholes,
 }
 
 std::vector<std::vector<Vec3>> rimsFrom(const OpenEdges& openEdges) {
-    std::map<Point, Point> nextOnRim;
-    for (const auto& [from, to] : openEdges) nextOnRim[to] = from;
+    std::map<Point, Point> nextPointOfLid;
+    for (const auto& [partsEdgeStart, partsEdgeEnd] : openEdges) nextPointOfLid[partsEdgeEnd] = partsEdgeStart;
     std::vector<std::vector<Vec3>> rims;
-    while (!nextOnRim.empty()) {
+    while (!nextPointOfLid.empty()) {
         std::vector<Vec3> rim;
-        for (auto edge = nextOnRim.begin(); edge != nextOnRim.end();) {
+        for (auto edge = nextPointOfLid.begin(); edge != nextPointOfLid.end();) {
             const Point next = edge->second;
             rim.push_back({next[0], next[1], next[2]});
-            nextOnRim.erase(edge);
-            edge = nextOnRim.find(next);
+            nextPointOfLid.erase(edge);
+            edge = nextPointOfLid.find(next);
         }
         rims.push_back(rim);
     }

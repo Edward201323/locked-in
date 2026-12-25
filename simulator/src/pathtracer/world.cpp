@@ -17,7 +17,6 @@ int largestAxis(float3 size) {
     return size.y > size.z ? 1 : 2;
 }
 
-// Woop, Benthin and Wald, "Watertight Ray/Triangle Intersection"
 struct ShearedRay {
     float3 origin;
     int xAxis, yAxis, zAxis;
@@ -35,7 +34,7 @@ struct ShearedRay {
     }
 };
 
-bool intersectTriangle(const ShearedRay& ray, float3 cornerA, float3 cornerB, float3 cornerC, Shape::Hit& hit) {
+bool intersectWatertight(const ShearedRay& ray, float3 cornerA, float3 cornerB, float3 cornerC, Shape::Hit& hit) {
     // With fused multiply-adds the two triangles at an edge would disagree about the side on which a ray passes it.
 #pragma clang fp contract(off)
     const float3 a = cornerA - ray.origin;
@@ -164,11 +163,11 @@ bool Shape::nearest(Ray ray, Hit& hit) const {
     visitLeavesNearestFirst(tree_, ray, hit.away, [&](uint32_t first, uint32_t count) {
         for (uint32_t i = first; i < first + count; ++i) {
             const Triangle& triangle = trianglesInTreeOrder_[i];
-            if (!intersectTriangle(shearedRay, triangle.a, triangle.b, triangle.c, hit)) continue;
+            if (!intersectWatertight(shearedRay, triangle.a, triangle.b, triangle.c, hit)) continue;
             hit.triangle = tree_.itemOrder[i];
             found = true;
         }
-        return false;
+        return AfterLeaf::Continue;
     });
     return found;
 }
@@ -180,9 +179,9 @@ bool Shape::blocked(Ray ray, float distance) const {
     return visitLeavesNearestFirst(tree_, ray, distance, [&](uint32_t first, uint32_t count) {
         for (uint32_t i = first; i < first + count; ++i) {
             const Triangle& triangle = trianglesInTreeOrder_[i];
-            if (intersectTriangle(shearedRay, triangle.a, triangle.b, triangle.c, hit)) return true;
+            if (intersectWatertight(shearedRay, triangle.a, triangle.b, triangle.c, hit)) return AfterLeaf::Stop;
         }
-        return false;
+        return AfterLeaf::Continue;
     });
 }
 
@@ -191,7 +190,7 @@ bool Shape::nearestOfAll(Ray ray, Hit& hit) const {
     bool found = false;
     for (size_t i = 0; i < trianglesInTreeOrder_.size(); ++i) {
         const Triangle& triangle = trianglesInTreeOrder_[i];
-        if (!intersectTriangle(shearedRay, triangle.a, triangle.b, triangle.c, hit)) continue;
+        if (!intersectWatertight(shearedRay, triangle.a, triangle.b, triangle.c, hit)) continue;
         hit.triangle = tree_.itemOrder[i];
         found = true;
     }
@@ -254,7 +253,7 @@ bool World::nearest(Ray ray, Hit& hit) const {
             hit.thing = static_cast<int>(thing);
             found = true;
         }
-        return false;
+        return AfterLeaf::Continue;
     });
     return found;
 }
@@ -273,9 +272,9 @@ bool World::blocked(Ray ray, float distance) const {
     return visitLeavesNearestFirst(tree_, ray, distance, [&](uint32_t first, uint32_t count) {
         for (uint32_t i = first; i < first + count; ++i) {
             const uint32_t thing = tree_.itemOrder[i];
-            if (shapeAt(thing).blocked(toLocalFrame(thing, ray), distance)) return true;
+            if (shapeAt(thing).blocked(toLocalFrame(thing, ray), distance)) return AfterLeaf::Stop;
         }
-        return false;
+        return AfterLeaf::Continue;
     });
 }
 

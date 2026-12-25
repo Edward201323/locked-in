@@ -64,13 +64,15 @@ inline float distanceToBox(const BoundingVolumeHierarchy::Node& node, float3 ori
     return enter <= leave * kRoundingSlack && leave >= 0 && enter < maxDistance ? enter : kFar;
 }
 
+enum class AfterLeaf { Continue, Stop };
+
 template <class VisitLeaf>
-inline bool visitLeavesNearestFirst(const BoundingVolumeHierarchy& tree, Ray ray, const float& maxDistance,
-                                    VisitLeaf visitLeafAndSayWhetherToStop) {
+inline bool visitLeavesNearestFirst(const BoundingVolumeHierarchy& tree, Ray ray,
+                                    const float& maxDistanceLoweredByVisits, VisitLeaf visitLeaf) {
     if (tree.nodes.empty()) return false;
     const float3 inverseDirection = safeInverse(ray.direction);
     const auto distanceTo = [&](uint32_t node) {
-        return distanceToBox(tree.nodes[node], ray.origin, inverseDirection, maxDistance);
+        return distanceToBox(tree.nodes[node], ray.origin, inverseDirection, maxDistanceLoweredByVisits);
     };
     struct PendingNode {
         uint32_t node;
@@ -87,10 +89,10 @@ inline bool visitLeavesNearestFirst(const BoundingVolumeHierarchy& tree, Ray ray
     while (pending > 0) {
         --pending;
         const PendingNode current = stack[pending];
-        if (current.distance >= maxDistance) continue;
+        if (current.distance >= maxDistanceLoweredByVisits) continue;
         const BoundingVolumeHierarchy::Node& node = tree.nodes[current.node];
         if (node.isLeaf()) {
-            if (visitLeafAndSayWhetherToStop(node.firstItemOrChild, node.itemCount)) return true;
+            if (visitLeaf(node.firstItemOrChild, node.itemCount) == AfterLeaf::Stop) return true;
             continue;
         }
         const uint32_t left = node.firstItemOrChild;

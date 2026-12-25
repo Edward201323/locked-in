@@ -30,7 +30,7 @@ public:
     bool done() const override;
     Picture picture() const override;
     std::vector<unsigned char> print() override;
-    bool print(std::vector<unsigned char>& forScreen);
+    bool developBgra(std::vector<unsigned char>& bgra);
     double samplesPerPixel() const override;
     std::string failure() const override;
     float noise() const override;

@@ -16,7 +16,11 @@
 
 namespace pathtracer {
 
+const int kMaxAttempts = 2;
+const char* const kGaveUpOnAllAttempts = "the graphics chip gave up twice";
+
 double chipMsOf(id<MTLCommandBuffer> commands);
+GlowGrid glowGridOver(int width, int height, int cellPixels);
 
 class SimulatedFailures {
 public:
@@ -54,6 +58,7 @@ public:
 
     Piece start(const Work& work, PieceKind kind);
     bool finish(const Piece& piece, double& ms);
+    bool runAll(const std::vector<Work>& works, PieceKind kind, double& ms);
 
     double samplesPerMs() const { return samplesPerMs_; }
     void learnSpeed(double samples, double ms);

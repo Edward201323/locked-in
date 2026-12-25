@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
 
+#include "film.h"
 #include "reflection.h"
 #include "shader_source.h"
 
@@ -47,6 +49,23 @@ id<MTLBuffer> newBufferWith(id<MTLDevice> device, const std::vector<Element>& el
     return [device newBufferWithBytes:elements.data() length:bytes options:MTLResourceStorageModeShared];
 }
 
+struct PiecesToLose {
+    bool countsOnlyRefined;
+    long first, last;
+};
+
+PiecesToLose parsePiecesToLose(const char* setting) {
+    PiecesToLose pieces;
+    pieces.countsOnlyRefined = *setting == 'r';
+    const char* const range = pieces.countsOnlyRefined ? setting + 1 : setting;
+    char* afterFirst = nullptr;
+    pieces.first = std::strtol(range, &afterFirst, 10);
+    pieces.last = pieces.first;
+    if (*afterFirst == '-') pieces.last = std::atol(afterFirst + 1);
+    if (*afterFirst == '+') pieces.last = std::numeric_limits<long>::max();
+    return pieces;
+}
+
 bool waitUntilCompleted(id<MTLCommandBuffer> commands) {
     [commands commit];
     [commands waitUntilCompleted];
@@ -57,20 +76,21 @@ bool waitUntilCompleted(id<MTLCommandBuffer> commands) {
 
 double chipMsOf(id<MTLCommandBuffer> commands) { return (commands.GPUEndTime - commands.GPUStartTime) * 1000; }
 
+GlowGrid glowGridOver(int width, int height, int cellPixels) {
+    const uint across = cellsToCover(width, cellPixels);
+    const uint down = cellsToCover(height, cellPixels);
+    return {simd::make_uint2(across, down), static_cast<uint>(cellPixels)};
+}
+
 bool SimulatedFailures::losesNextPiece(PieceKind kind) {
     const long piece = ++pieces_;
     const long refinedPiece = kind == PieceKind::Refined ? ++refinedPieces_ : 0;
     const char* setting = std::getenv("SO101_FAIL_METAL");
     if (!setting) return false;
-    const bool countsOnlyRefined = *setting == 'r';
-    if (countsOnlyRefined && kind != PieceKind::Refined) return false;
-    const long number = countsOnlyRefined ? refinedPiece : piece;
-    char* afterFirst = nullptr;
-    const long first = std::strtol(countsOnlyRefined ? setting + 1 : setting, &afterFirst, 10);
-    if (number < first) return false;
-    if (*afterFirst == '+') return true;
-    const long last = *afterFirst == '-' ? std::atol(afterFirst + 1) : first;
-    return number <= last;
+    const PiecesToLose toLose = parsePiecesToLose(setting);
+    if (toLose.countsOnlyRefined && kind != PieceKind::Refined) return false;
+    const long number = toLose.countsOnlyRefined ? refinedPiece : piece;
+    return number >= toLose.first && number <= toLose.last;
 }
 
 Chip& Chip::instance() {
@@ -150,6 +170,17 @@ bool Chip::finish(const Piece& piece, double& ms) {
     if (piece.commands.status == MTLCommandBufferStatusCompleted) return true;
     NSLog(@"The graphics chip gave up: %@", piece.commands.error);
     return false;
+}
+
+bool Chip::runAll(const std::vector<Work>& works, PieceKind kind, double& ms) {
+    std::vector<Piece> pieces;
+    for (const Work& work : works) pieces.push_back(start(work, kind));
+    bool allCompleted = true;
+    for (const Piece& piece : pieces) {
+        const bool completed = finish(piece, ms);
+        allCompleted = allCompleted && completed;
+    }
+    return allCompleted;
 }
 
 void Chip::learnSpeed(double samples, double ms) {
