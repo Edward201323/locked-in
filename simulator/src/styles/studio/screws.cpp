@@ -11,9 +11,11 @@ namespace studio {
 namespace {
 
 const double kMetresPerMillimetre = 0.001;
+const int kFloatsPerScrewVertex = 9;
 
 struct ScrewPlace {
-    Vec3 centreMm, outward;
+    Vec3 centreMm;
+    Vec3 outward;
 };
 
 enum TriangleCount : size_t {
@@ -31,7 +33,8 @@ enum TriangleCount : size_t {
 
 struct PartScrews {
     TriangleCount triangleCount;
-    std::vector<ScrewPlace> servoHorns, caseScrews;
+    std::vector<ScrewPlace> servoHorns;
+    std::vector<ScrewPlace> caseScrews;
 };
 
 const Vec3 kX{1, 0, 0}, kY{0, 1, 0}, kZ{0, 0, 1};
@@ -67,7 +70,8 @@ const PartScrews kScrewsOfParts[] = {
 };
 
 struct Screw {
-    Vec3 centreMm, outward;
+    Vec3 centreMm;
+    Vec3 outward;
     double radiusMm;
 };
 

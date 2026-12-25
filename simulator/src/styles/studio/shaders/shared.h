@@ -16,7 +16,8 @@ uniform float uPaperHeight;
 uniform vec2 uTableCentre;
 uniform vec2 uTableHalf;
 const float kTableCornerRadius = 0.03;
-const float kTableTolerance = 0.001;
+const float kTableToleranceMetres = 0.001;
+const float kNoArmHeight = 0.0;
 
 float square(float x) {
     return x * x;
@@ -43,26 +44,26 @@ int indexIn4x4(ivec2 pixel) {
     return (pixel.x & 3) + 4 * (pixel.y & 3);
 }
 
-const float kPaperFlatRadius = 0.9;
-const float kPaperCurveRadius = 2.8;
-const float kPaperFineRadius = 0.35;
+const float kPaperFlatRadiusMetres = 0.9;
+const float kPaperCurveRadiusMetres = 2.8;
+const float kPaperFineRadiusMetres = 0.35;
 
 vec2 paperToTexture(vec2 unrolled) {
-    return 0.5 + 0.5 * unrolled / (kPaperFineRadius + abs(unrolled));
+    return 0.5 + 0.5 * unrolled / (kPaperFineRadiusMetres + abs(unrolled));
 }
 
 vec2 textureToPaper(vec2 at) {
     vec2 u = at * 2.0 - 1.0;
-    return u * kPaperFineRadius / max(1.0 - abs(u), 0.02);
+    return u * kPaperFineRadiusMetres / max(1.0 - abs(u), 0.02);
 }
 
 void paperSurface(vec2 unrolled, out vec3 position, out vec3 normal) {
     float alongPaper = length(unrolled);
     vec2 outward = alongPaper > 1e-5 ? unrolled / alongPaper : vec2(1.0, 0.0);
-    float angle = clamp((alongPaper - kPaperFlatRadius) / kPaperCurveRadius, 0.0, 0.5 * PI);
-    float radius = min(alongPaper, kPaperFlatRadius) + kPaperCurveRadius * sin(angle);
-    float aboveCurve = max(alongPaper - kPaperFlatRadius - kPaperCurveRadius * 0.5 * PI, 0.0);
-    float height = kPaperCurveRadius * (1.0 - cos(angle)) + aboveCurve;
+    float angle = clamp((alongPaper - kPaperFlatRadiusMetres) / kPaperCurveRadiusMetres, 0.0, 0.5 * PI);
+    float radius = min(alongPaper, kPaperFlatRadiusMetres) + kPaperCurveRadiusMetres * sin(angle);
+    float aboveCurve = max(alongPaper - kPaperFlatRadiusMetres - kPaperCurveRadiusMetres * 0.5 * PI, 0.0);
+    float height = kPaperCurveRadiusMetres * (1.0 - cos(angle)) + aboveCurve;
     position = vec3(uTableCentre + outward * radius, uPaperHeight + height);
     normal = vec3(-outward * sin(angle), cos(angle));
 }
@@ -99,7 +100,7 @@ vec3 lightFromBelow(vec3 from, vec3 direction, float coneWidthPerMetre) {
     vec2 onPaper = from.xy + direction.xy * toPaper - uTableCentre;
     vec3 paper = kPaperColor / PI * textureLod(uPaperLight, paperToTexture(onPaper), 5.0).rgb;
     float toTable = (from.z - uTableTop) / -direction.z;
-    if (toTable < -kTableTolerance) return paper;
+    if (toTable < -kTableToleranceMetres) return paper;
     vec2 onTable = from.xy + direction.xy * toTable - uTableCentre;
     float spread = coneWidthPerMetre * max(toTable, 0.0);
     float level = log2(max(spread * float(textureSize(uTableLight, 0).x) / (2.0 * uTableHalf.x), 2.0));
@@ -134,6 +135,10 @@ uniform sampler2DShadow uDomeShadows;
 const float kBelowConeWidthPerMetre = 0.3;
 const vec3 kBlockerRadiance = vec3(0.120, 0.116, 0.108);
 
+vec3 originOfDomeDirections() {
+    return vec3(uTableCentre, uTableTop);
+}
+
 vec2 onSoftboxTiles(int i, vec2 inTile) {
     return (vec2(i % kSoftboxTilesX, i / kSoftboxTilesX) + inTile) / vec2(kSoftboxTilesX, kSoftboxTilesY);
 }
@@ -166,7 +171,7 @@ vec3 lightArriving(int i, vec3 position, vec3 toLight, float squaredDistance) {
     return lightFromBelow(position, toLight, kBelowConeWidthPerMetre) * uLightPowerAndSolidAngle[i].w;
 }
 
-vec3 collectLight(vec3 position, vec3 normal, int first, int last, float softenRadius, ivec2 pixel) {
+vec3 collectLight(vec3 position, vec3 normal, int first, int last, float softenRadiusMetres, ivec2 pixel) {
     vec3 light = vec3(0.0);
     for (int i = first; i < last; ++i) {
         vec3 toLight = uLightPosition[i].xyz - position;
@@ -176,11 +181,11 @@ vec3 collectLight(vec3 position, vec3 normal, int first, int last, float softenR
         if (cosine <= 0.0) continue;
         vec3 arriving = lightArriving(i, position, toLight, squaredDistance);
         float unblocked = 0.0;
-        if (softenRadius > 0.0) {
+        if (softenRadiusMetres > 0.0) {
             float spin = float(i) + kGoldenAngle * float(indexIn4x4(pixel));
             for (int k = 0; k < 2; ++k) {
                 float turn = spin + PI * float(k);
-                float radius = softenRadius * sqrt((float(k) + 0.5) / 2.0);
+                float radius = softenRadiusMetres * sqrt((float(k) + 0.5) / 2.0);
                 unblocked += 0.5 * unblockedInShadowMap(i, position + vec3(cos(turn), sin(turn), 0.0) * radius);
             }
         } else {
@@ -194,36 +199,40 @@ vec3 collectLight(vec3 position, vec3 normal, int first, int last, float softenR
 
 const char* const kBlockers = R"(
 uniform sampler2D uSoftboxDepths;
-uniform float uPenumbraRadiusPerHeight;
+uniform float uShadowEdgeSpacingPerHeight;
 
 float blockerHeight(int i, vec3 from) {
     mat4 rows = transpose(uToTile[i]);
+    vec4 depthRow = rows[2];
+    vec4 distanceRow = rows[3];
     vec4 projected = uToTile[i] * vec4(from, 1.0);
     vec2 inTile = projected.xy / projected.w;
-    float depth = textureLod(uSoftboxDepths, onSoftboxTiles(i, inTile), 0.0).r;
-    bool isBlocked = depth < min(projected.z / projected.w, 1.0);
+    float depthOfBlocker = textureLod(uSoftboxDepths, onSoftboxTiles(i, inTile), 0.0).r;
+    bool isBlocked = depthOfBlocker < min(projected.z / projected.w, 1.0);
     if (!isBlocked) return 0.0;
-    float depthAtInfinity = dot(rows[2].xyz, rows[3].xyz);
-    float depthPerInverseDistance = rows[2].w - depthAtInfinity * rows[3].w;
-    float blockerDistanceAlongAxis = depthPerInverseDistance / (depth - depthAtInfinity);
-    float distanceAlongAxis = projected.w;
-    return (1.0 - blockerDistanceAlongAxis / distanceAlongAxis) * (uLightPosition[i].z - from.z);
+    float depthAtInfinity = dot(depthRow.xyz, distanceRow.xyz);
+    float depthPerInverseDistance = depthRow.w - depthAtInfinity * distanceRow.w;
+    float distanceLightToBlocker = depthPerInverseDistance / (depthOfBlocker - depthAtInfinity);
+    float distanceLightToHere = projected.w;
+    float blockerShareOfWayToLight = 1.0 - distanceLightToBlocker / distanceLightToHere;
+    float heightOfLight = uLightPosition[i].z - from.z;
+    return blockerShareOfWayToLight * heightOfLight;
 }
 
-float penumbraRadius(sampler2D blockerHeights, int channel, vec2 at, vec2 areaHalf) {
+float radiusMergingShadowEdges(sampler2D blockerHeights, int heightChannel, vec2 at, vec2 areaHalf) {
     const int kTaps = 8;
-    const float kSearchRadius = 0.018;
+    const float kSearchRadiusMetres = 0.018;
     float sum = 0.0;
     float hits = 0.0;
     for (int i = 0; i < kTaps; ++i) {
-        vec2 tap = at + pointOnDisc(i, kTaps, kSearchRadius) / (2.0 * areaHalf);
-        float height = textureLod(blockerHeights, tap, 0.0)[channel];
+        vec2 tap = at + pointOnDisc(i, kTaps, kSearchRadiusMetres) / (2.0 * areaHalf);
+        float height = textureLod(blockerHeights, tap, 0.0)[heightChannel];
         if (height > 0.0) {
             sum += height;
             hits += 1.0;
         }
     }
-    return hits > 0.0 ? uPenumbraRadiusPerHeight * sum / hits : 0.0;
+    return hits > 0.0 ? uShadowEdgeSpacingPerHeight * sum / hits : 0.0;
 }
 )";
 

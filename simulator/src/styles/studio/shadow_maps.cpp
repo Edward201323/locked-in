@@ -32,12 +32,14 @@ Mat4 fromClipToTextureRange() {
 
 Mat4 worldToTile(Vec3 from, Vec3 centre, double radius) {
     const double kMostHalfAngleSine = 0.95;
-    const double kNearest = 0.05;
+    const double kRoomAroundSphere = 1.03;
+    const double kNearestMetres = 0.05;
     const Vec3 toCentre = centre - from;
     const double distance = length(toCentre);
-    const double halfAngle = std::asin(std::min(1.03 * radius / distance, kMostHalfAngleSine));
+    const double halfAngle = std::asin(std::min(kRoomAroundSphere * radius / distance, kMostHalfAngleSine));
     const Vec3 up = std::fabs(toCentre.z) > 0.9 * distance ? Vec3{1, 0, 0} : Vec3{0, 0, 1};
-    const Mat4 projection = perspective(2 * halfAngle, 1, std::max(distance - radius, kNearest), distance + radius);
+    const double nearPlane = std::max(distance - radius, kNearestMetres);
+    const Mat4 projection = perspective(2 * halfAngle, 1, nearPlane, distance + radius);
     return fromClipToTextureRange() * projection * lookAt(from, centre, up);
 }
 
@@ -55,11 +57,11 @@ ShadowMaps makeShadowMaps(int softboxTileSize, int domeTileSize) {
     return maps;
 }
 
-void bindLights(const ShadowMaps& maps) {
+void bindLightBuffer(const ShadowMaps& maps) {
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, maps.lightBuffer);
 }
 
-void aimLights(const ShadowMaps& maps, const std::vector<LightPoint>& points, Vec3 centre, double radius) {
+void aimAndBindLights(const ShadowMaps& maps, const std::vector<LightPoint>& points, Vec3 centre, double radius) {
     LightBlock block;
     for (int i = 0; i < kLightPoints; ++i) {
         const LightPoint& point = points[i];
@@ -70,7 +72,7 @@ void aimLights(const ShadowMaps& maps, const std::vector<LightPoint>& points, Ve
     }
     glBindBuffer(GL_UNIFORM_BUFFER, maps.lightBuffer);
     glBufferData(GL_UNIFORM_BUFFER, sizeof block, &block, GL_STREAM_DRAW);
-    bindLights(maps);
+    bindLightBuffer(maps);
 }
 
 }

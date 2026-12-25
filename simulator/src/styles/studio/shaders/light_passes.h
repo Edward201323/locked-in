@@ -20,7 +20,7 @@ const char* const kTableLightFragment = R"(
 in vec2 vTexCoord;
 uniform int uStage;
 uniform sampler2D uDomeOnTable;
-uniform sampler2D uSoftboxesOnTable;
+uniform sampler2D uSoftboxLightAndBlockerHeight;
 out vec4 fragColor;
 
 const int kDomeStage = 0;
@@ -41,12 +41,13 @@ vec4 softboxLightAndBlockerHeight(vec3 position, int quarter) {
 
 vec3 smoothedSoftboxLight() {
     const int kTaps = 12;
-    float radius = penumbraRadius(uSoftboxesOnTable, 3, vTexCoord, uTableHalf);
-    if (radius == 0.0) return textureLod(uSoftboxesOnTable, vTexCoord, 0.0).rgb;
+    const int kAlphaChannel = 3;
+    float radius = radiusMergingShadowEdges(uSoftboxLightAndBlockerHeight, kAlphaChannel, vTexCoord, uTableHalf);
+    if (radius == 0.0) return textureLod(uSoftboxLightAndBlockerHeight, vTexCoord, 0.0).rgb;
     vec3 sum = vec3(0.0);
     for (int i = 0; i < kTaps; ++i) {
         vec2 tap = vTexCoord + pointOnDisc(i, kTaps, radius) / (2.0 * uTableHalf);
-        sum += textureLod(uSoftboxesOnTable, tap, 0.0).rgb;
+        sum += textureLod(uSoftboxLightAndBlockerHeight, tap, 0.0).rgb;
     }
     return sum / float(kTaps);
 }
@@ -55,9 +56,9 @@ void main() {
     vec3 position = vec3(uTableCentre + (vTexCoord * 2.0 - 1.0) * uTableHalf, uTableTop);
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     if (uStage == kDomeStage) {
-        const float kSoftenRadius = 0.022;
+        const float kSoftenRadiusMetres = 0.022;
         vec3 up = vec3(0.0, 0.0, 1.0);
-        fragColor = vec4(collectLight(position, up, kSoftboxPoints, kFirstPointBelow, kSoftenRadius, pixel), 1.0);
+        fragColor = vec4(collectLight(position, up, kSoftboxPoints, kFirstPointBelow, kSoftenRadiusMetres, pixel), 1.0);
         return;
     }
     if (uStage == kSoftboxStage) {
@@ -78,8 +79,9 @@ in vec2 vTexCoord;
 uniform int uStage;
 out vec4 fragColor;
 
-const int kArmStage = 0;
-const float kJustOutsideTable = 0.001;
+const int kArmAndObjectsStage = 0;
+const float kJustOutsideTableMetres = 0.001;
+const int kDomePointStep = 2;
 
 struct PaperPoint {
     vec3 position;
@@ -95,15 +97,15 @@ struct PaperLight {
 };
 
 struct LitPaper {
-    vec3 lightWithoutArm;
-    float unblockedByArm;
+    vec3 lightWithOnlyTable;
+    float unblockedByArmAndObjects;
 };
 
 vec2 movedOutsideTable(vec2 fromCentre, float outside) {
     vec2 step = vec2(1e-4, 0.0);
     vec2 slope = vec2(distanceOutsideTable(fromCentre + step) - outside,
                       distanceOutsideTable(fromCentre + step.yx) - outside);
-    return fromCentre + normalize(slope) * (kJustOutsideTable - outside);
+    return fromCentre + normalize(slope) * (kJustOutsideTableMetres - outside);
 }
 
 vec3 wallLampLight(float fromTable) {
@@ -111,14 +113,14 @@ vec3 wallLampLight(float fromTable) {
 }
 
 int nextPointLightingPaper(int i) {
-    return i < kSoftboxPoints ? i + 1 : i + 2;
+    return i < kSoftboxPoints ? i + 1 : i + kDomePointStep;
 }
 
 PaperLight paperLightFrom(int i, PaperPoint point) {
     const vec3 kTableRadiance = kTableColor * 0.35;
     bool isDome = i >= kSoftboxPoints;
-    float pointsRepresented = isDome ? 2.0 : 1.0;
-    vec3 toLight = uLightPosition[i].xyz - (isDome ? vec3(uTableCentre, uTableTop) : point.position);
+    float pointsRepresented = isDome ? float(kDomePointStep) : 1.0;
+    vec3 toLight = uLightPosition[i].xyz - (isDome ? originOfDomeDirections() : point.position);
     float squaredDistance = dot(toLight, toLight);
     toLight *= inversesqrt(squaredDistance);
     float cosine = dot(point.normal, toLight);
@@ -132,9 +134,9 @@ PaperLight paperLightFrom(int i, PaperPoint point) {
 }
 
 LitPaper lightPaper(PaperPoint point) {
-    const float kArmShadowSpread = 0.045;
+    const float kShadowSpreadMetres = 0.045;
     int placeIn4x4 = indexIn4x4(ivec2(gl_FragCoord.xy));
-    float radius = kArmShadowSpread * sqrt((float(placeIn4x4) + 0.5) / 16.0);
+    float radius = kShadowSpreadMetres * sqrt((float(placeIn4x4) + 0.5) / 16.0);
     vec3 light = vec3(0.0);
     float unblockedLight = 0.0;
     float allLight = 1e-6;
@@ -143,7 +145,7 @@ LitPaper lightPaper(PaperPoint point) {
         if (fromPoint.cosine <= 0.0) continue;
         light += fromPoint.direct + fromPoint.fromTableEdge;
         allLight += fromPoint.direct.g;
-        if (uStage == kArmStage) {
+        if (uStage == kArmAndObjectsStage) {
             float turn = float(i) + kGoldenAngle * float(placeIn4x4);
             vec3 besidePoint = point.position + vec3(cos(turn), sin(turn), 0.0) * radius;
             unblockedLight += fromPoint.direct.g * unblockedInShadowMap(i, besidePoint);
@@ -154,24 +156,24 @@ LitPaper lightPaper(PaperPoint point) {
 }
 
 void main() {
-    const float kUnderTableEdge = -0.04;
-    const float kNearTable = 0.6;
-    bool isArmStage = uStage == kArmStage;
+    const float kUnderTableEdgeMetres = -0.04;
+    const float kNearTableMetres = 0.6;
+    bool isArmAndObjectsStage = uStage == kArmAndObjectsStage;
     vec3 position, normal;
     paperSurface(textureToPaper(vTexCoord), position, normal);
     vec2 fromCentre = position.xy - uTableCentre;
     float outside = distanceOutsideTable(fromCentre);
-    if (outside < kUnderTableEdge) {
-        fragColor = vec4(vec3(isArmStage ? 1.0 : 0.0), 1.0);
+    if (outside < kUnderTableEdgeMetres) {
+        fragColor = vec4(vec3(isArmAndObjectsStage ? 1.0 : 0.0), 1.0);
         return;
     }
-    if (outside < kJustOutsideTable) {
+    if (outside < kJustOutsideTableMetres) {
         fromCentre = movedOutsideTable(fromCentre, outside);
         position.xy = uTableCentre + fromCentre;
     }
-    PaperPoint point = PaperPoint(position, normal, fromCentre, outside < kNearTable);
+    PaperPoint point = PaperPoint(position, normal, fromCentre, outside < kNearTableMetres);
     LitPaper lit = lightPaper(point);
-    fragColor = vec4(isArmStage ? vec3(lit.unblockedByArm) : lit.lightWithoutArm, 1.0);
+    fragColor = vec4(isArmAndObjectsStage ? vec3(lit.unblockedByArmAndObjects) : lit.lightWithOnlyTable, 1.0);
 }
 )";
 
@@ -194,7 +196,7 @@ float lightWithoutObjects(int i, vec3 toLight, vec2 fromTableCentre) {
 }
 
 void measure() {
-    const float kSoftenRadius = 0.006;
+    const float kSoftenRadiusMetres = 0.006;
     vec3 position = vec3(uTableCentre + uPatchFromTableCentre + (vTexCoord * 2.0 - 1.0) * uPatchHalf, uPaperHeight);
     vec2 fromTableCentre = position.xy - uTableCentre;
     ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -209,9 +211,9 @@ void measure() {
         if (unblocked < 1.0) outBlockerHeight = max(outBlockerHeight, blockerHeight(i, position));
     }
     int placeIn4x4 = indexIn4x4(pixel);
-    float radius = kSoftenRadius * sqrt((float(placeIn4x4) + 0.5) / 16.0);
+    float radius = kSoftenRadiusMetres * sqrt((float(placeIn4x4) + 0.5) / 16.0);
     for (int i = kSoftboxPoints; i < kFirstPointBelow; ++i) {
-        float light = lightWithoutObjects(i, uLightPosition[i].xyz - vec3(uTableCentre, uTableTop), fromTableCentre);
+        float light = lightWithoutObjects(i, uLightPosition[i].xyz - originOfDomeDirections(), fromTableCentre);
         float turn = float(i) + kGoldenAngle * float(placeIn4x4);
         float unblocked = unblockedInShadowMap(i, position + vec3(cos(turn), sin(turn), 0.0) * radius);
         fromDome += vec2(unblocked, 1.0) * light / float(kLightQuarters);
@@ -221,9 +223,10 @@ void measure() {
 
 void smoothOut() {
     const int kTaps = 16;
+    const int kRedChannel = 0;
     const float kFadeAtPatchEdge = 0.08;
     vec2 pixelSize = 1.0 / vec2(textureSize(uLightWithAndWithoutObjects, 0));
-    float radius = penumbraRadius(uBlockerHeights, 0, vTexCoord, uPatchHalf);
+    float radius = radiusMergingShadowEdges(uBlockerHeights, kRedChannel, vTexCoord, uPatchHalf);
     vec2 spread = max(vec2(radius) / (2.0 * uPatchHalf), 1.5 * pixelSize);
     vec2 fromSoftboxes = vec2(0.0);
     vec2 fromDome = vec2(0.0);

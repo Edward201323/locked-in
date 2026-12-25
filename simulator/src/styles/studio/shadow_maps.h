@@ -18,7 +18,7 @@ struct ShadowMaps {
 };
 
 ShadowMaps makeShadowMaps(int softboxTileSize, int domeTileSize);
-void bindLights(const ShadowMaps& maps);
-void aimLights(const ShadowMaps& maps, const std::vector<LightPoint>& points, Vec3 centre, double radius);
+void bindLightBuffer(const ShadowMaps& maps);
+void aimAndBindLights(const ShadowMaps& maps, const std::vector<LightPoint>& points, Vec3 centre, double radius);
 
 }

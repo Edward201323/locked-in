@@ -24,7 +24,7 @@ const int kBelowPoints = 32;
 const int kFirstPointBelow = kSoftboxPoints + kDomePoints;
 const int kLightPoints = kFirstPointBelow + kBelowPoints;
 
-const double kLitShareOfMainSoftbox = 0.35;
+const double kShadowCastingShareOfMainSoftbox = 0.35;
 
 std::vector<Softbox> softboxes();
 Vec3 domeRadiance(Vec3 direction);

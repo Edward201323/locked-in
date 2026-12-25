@@ -46,10 +46,10 @@ void main() {
     light = mix(light, glow, kGlowShare);
     vec2 fromMiddle = (vTexCoord - 0.5) * vec2(uPictureSize.x / uPictureSize.y, 1.0);
     light *= 1.0 / square(1.0 + kVignetting * dot(fromMiddle, fromMiddle));
-    vec3 print = linearToSrgb(filmCurve(light * kExposure));
+    vec3 developed = linearToSrgb(filmCurve(light * kExposure));
     vec3 noise = triangularNoise(ivec2(gl_FragCoord.xy));
     vec3 grain = vec3(noise.x) * 0.8 + noise.yzx * 0.45;
-    fragColor = vec4(print + grain * kGrainLevels / 255.0, 1.0);
+    fragColor = vec4(developed + grain * kGrainLevels / 255.0, 1.0);
 }
 )";
 

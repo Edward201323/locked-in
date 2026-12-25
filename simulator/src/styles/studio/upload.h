@@ -4,6 +4,13 @@
 
 namespace studio {
 
+enum VertexAttribute {
+    kPositionAttribute,
+    kNormalAttribute,
+    kHeadPositionAndIsScrewAttribute,
+    kOpennessAttribute,
+};
+
 struct IndexedMesh {
     unsigned int vertexArray = 0;
     int indexCount = 0;

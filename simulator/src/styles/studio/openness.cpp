@@ -46,7 +46,7 @@ Mat4 viewFittingSphere(Vec3 toward, Vec3 centre, double radius) {
     return view;
 }
 
-std::vector<float> readOpenness(const IndexedMesh& mesh) {
+std::vector<float> readOpennessFromBoundTarget(const IndexedMesh& mesh) {
     const int rows = rowsFor(mesh);
     std::vector<float> seenAndTotal(static_cast<size_t>(kVerticesPerRow) * rows * 2);
     glReadPixels(0, 0, kVerticesPerRow, rows, GL_RG, GL_FLOAT, seenAndTotal.data());
@@ -59,13 +59,15 @@ std::vector<float> readOpenness(const IndexedMesh& mesh) {
     return openness;
 }
 
-void addOpennessAttribute(const std::vector<float>& openness) {
+void addOpennessAttribute(const IndexedMesh& mesh, const std::vector<float>& openness) {
+    glBindVertexArray(mesh.vertexArray);
     unsigned int buffer;
     glGenBuffers(1, &buffer);
     glBindBuffer(GL_ARRAY_BUFFER, buffer);
     glBufferData(GL_ARRAY_BUFFER, openness.size() * sizeof(float), openness.data(), GL_STATIC_DRAW);
     glEnableVertexAttribArray(kOpennessAttribute);
     glVertexAttribPointer(kOpennessAttribute, 1, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glBindVertexArray(0);
 }
 
 }
@@ -76,6 +78,8 @@ bool OpennessBaker::init(std::string& error) {
     if (!depthProgram_) return false;
     gatherProgram_ = linkProgram(version + kOpennessGatherVertex, version + kOpennessGatherFragment, error);
     if (!gatherProgram_) return false;
+    glUseProgram(gatherProgram_);
+    setInteger(gatherProgram_, "uDepth", 0);
     glGenTextures(1, &depthTexture_);
     glBindTexture(GL_TEXTURE_2D, depthTexture_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, kDepthSize, kDepthSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT,
@@ -97,11 +101,14 @@ void OpennessBaker::drawDepth(const IndexedMesh& mesh, const Mat4& view) const {
     glClear(GL_DEPTH_BUFFER_BIT);
     glUseProgram(depthProgram_);
     setMatrix(depthProgram_, "uView", view);
+    glBindVertexArray(mesh.vertexArray);
     glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
 }
 
-void OpennessBaker::addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const Mat4& view, double radius) const {
+void OpennessBaker::addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const Mat4& view, double radius,
+                                   unsigned int sumsTarget) const {
     const int rows = rowsFor(mesh);
+    glBindFramebuffer(GL_FRAMEBUFFER, sumsTarget);
     glViewport(0, 0, kVerticesPerRow, rows);
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
@@ -110,19 +117,20 @@ void OpennessBaker::addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const M
     setMatrix(gatherProgram_, "uView", view);
     setVector(gatherProgram_, "uToward", toward);
     setNumber(gatherProgram_, "uRadius", radius);
-    setInteger(gatherProgram_, "uDepth", 0);
     glUniform2i(glGetUniformLocation(gatherProgram_, "uCells"), kVerticesPerRow, rows);
+    glBindVertexArray(mesh.vertexArray);
     glDrawArrays(GL_POINTS, 0, mesh.vertexCount);
     glDisable(GL_BLEND);
 }
 
 void OpennessBaker::bakeIntoAttribute(const IndexedMesh& mesh, Vec3 low, Vec3 high) {
-    unsigned int sums, target;
+    unsigned int sums;
+    unsigned int sumsTarget;
     glGenTextures(1, &sums);
     glBindTexture(GL_TEXTURE_2D, sums);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, kVerticesPerRow, rowsFor(mesh), 0, GL_RG, GL_FLOAT, nullptr);
-    glGenFramebuffers(1, &target);
-    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glGenFramebuffers(1, &sumsTarget);
+    glBindFramebuffer(GL_FRAMEBUFFER, sumsTarget);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sums, 0);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -130,20 +138,17 @@ void OpennessBaker::bakeIntoAttribute(const IndexedMesh& mesh, Vec3 low, Vec3 hi
     const Vec3 centre = (low + high) * 0.5;
     const double kMarginMetres = 0.001;
     const double radius = length(high - low) * 0.5 + kMarginMetres;
-    glBindVertexArray(mesh.vertexArray);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, depthTexture_);
     for (int i = 0; i < kDirections; ++i) {
         const Vec3 toward = directionOnSphere(i);
         const Mat4 view = viewFittingSphere(toward, centre, radius);
         drawDepth(mesh, view);
-        glBindFramebuffer(GL_FRAMEBUFFER, target);
-        addVisibleFrom(toward, mesh, view, radius);
+        addVisibleFrom(toward, mesh, view, radius, sumsTarget);
     }
 
-    addOpennessAttribute(readOpenness(mesh));
-    glBindVertexArray(0);
-    glDeleteFramebuffers(1, &target);
+    addOpennessAttribute(mesh, readOpennessFromBoundTarget(mesh));
+    glDeleteFramebuffers(1, &sumsTarget);
     glDeleteTextures(1, &sums);
     glEnable(GL_DEPTH_TEST);
 }

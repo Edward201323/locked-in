@@ -107,27 +107,28 @@ struct ProfilePoint {
 };
 
 std::vector<ProfilePoint> plinthProfile(double top, double bottom) {
-    const double kTopRound = 0.0012;
-    const double kBottomRound = 0.0010;
+    const double kTopRoundingMetres = 0.0012;
+    const double kBottomRoundingMetres = 0.0010;
     const int kRoundSteps = 8;
     const int kWallSteps = 6;
 
+    const double wallHeight = top - bottom - kTopRoundingMetres - kBottomRoundingMetres;
     std::vector<ProfilePoint> profile;
     for (int i = 0; i <= kRoundSteps; ++i) {
         const double angle = M_PI / 2 * i / kRoundSteps;
         const double s = std::sin(angle);
         const double c = std::cos(angle);
-        profile.push_back({kTopRound * (1 - s), top - kTopRound * (1 - c), s, c});
+        profile.push_back({kTopRoundingMetres * (1 - s), top - kTopRoundingMetres * (1 - c), s, c});
     }
     for (int i = 1; i < kWallSteps; ++i) {
-        const double height = top - kTopRound - (top - bottom - kTopRound - kBottomRound) * i / kWallSteps;
+        const double height = top - kTopRoundingMetres - wallHeight * i / kWallSteps;
         profile.push_back({0, height, 1, 0});
     }
     for (int i = 0; i <= kRoundSteps; ++i) {
         const double angle = M_PI / 2 * i / kRoundSteps;
         const double s = std::sin(angle);
         const double c = std::cos(angle);
-        profile.push_back({kBottomRound * (1 - c), bottom + kBottomRound * (1 - s), c, -s});
+        profile.push_back({kBottomRoundingMetres * (1 - c), bottom + kBottomRoundingMetres * (1 - s), c, -s});
     }
     return profile;
 }

@@ -6,8 +6,6 @@
 
 namespace studio {
 
-const int kOpennessAttribute = 3;
-
 class OpennessBaker {
 public:
     bool init(std::string& error);
@@ -15,7 +13,8 @@ public:
 
 private:
     void drawDepth(const IndexedMesh& mesh, const Mat4& view) const;
-    void addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const Mat4& view, double radius) const;
+    void addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const Mat4& view, double radius,
+                        unsigned int sumsTarget) const;
 
     unsigned int depthProgram_ = 0;
     unsigned int gatherProgram_ = 0;
