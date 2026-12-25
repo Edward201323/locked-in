@@ -9,11 +9,12 @@
 
 namespace {
 
-void compareWithAll(const Shape& shape, int rays, uint64_t seed, const std::string& where, int allowed = 0) {
+void compareWithAll(const Shape& shape, int rays, uint64_t seed, const std::string& where,
+                    int allowedRoundingMistakes = 0) {
     const float size = brightest(simd::max(abs(shape.box().low), abs(shape.box().high)));
     std::atomic<int> wrong{0}, wrongBlocked{0}, hit{0};
     inParallel(64, kThreads, [&](int part) {
-        Dice dice(seed * 1000 + part);
+        IndependentDice dice(seed * 1000 + part);
         for (int i = 0; i < rays / 64 + 1; ++i) {
             const Ray ray = trickyRay(shape, dice);
             Shape::Hit fast, slow;
@@ -30,8 +31,10 @@ void compareWithAll(const Shape& shape, int rays, uint64_t seed, const std::stri
             }
         }
     });
-    CHECK_MSG(wrong <= allowed, where + number(wrong) + " of " + number(rays) + " rays found something else than asking every triangle does");
-    CHECK_MSG(wrongBlocked <= allowed, where + number(wrongBlocked) + " shadow rays disagree");
+    CHECK_MSG(wrong <= allowedRoundingMistakes,
+              where + number(wrong) + " of " + number(rays) +
+              " rays found something else than asking every triangle does");
+    CHECK_MSG(wrongBlocked <= allowedRoundingMistakes, where + number(wrongBlocked) + " shadow rays disagree");
     CHECK_MSG(hit > rays / 20, where + "only " + number(hit) + " rays hit anything, so this tested little");
 }
 
@@ -45,7 +48,7 @@ void testTrees(const std::string& meshes) {
         Soup same, line, slivers, twice, grid;
         for (int i = 0; i < 500; ++i) same.triangle(vec3(-1, -1, 0), vec3(1, -1, 0), vec3(0, 2, 0));
         for (int i = 0; i < 500; ++i) line.triangle(vec3(i, 0, 0), vec3(i + 0.5f, 0, 0), vec3(i, 1, 0));
-        Dice dice(5);
+        IndependentDice dice(5);
         for (int i = 0; i < 500; ++i) {
             const float3 from = dice.inBox(1), to = dice.inBox(1);
             slivers.triangle(from, to, from + dice.inBox(1e-5f));
@@ -77,7 +80,7 @@ void testTrees(const std::string& meshes) {
         Soup nothing, flat;
         flat.triangle(vec3(0), vec3(0), vec3(0));
         flat.triangle(vec3(-1, 0, 0), vec3(0, 0, 0), vec3(1, 0, 0));
-        Dice dice(6);
+        IndependentDice dice(6);
         for (const auto& shape : {nothing.shape(), flat.shape()}) {
             for (int i = 0; i < 1000; ++i) {
                 Shape::Hit hit;
@@ -99,7 +102,7 @@ void testTrees(const std::string& meshes) {
         const auto shape = ball(1, 40).shape();
         std::atomic<int> escaped{0};
         inParallel(64, kThreads, [&](int part) {
-            Dice dice(700 + part);
+            IndependentDice dice(700 + part);
             for (int i = 0; i < 20000; ++i) {
                 const float3 from = dice.inBox(0.5f);
                 const size_t t = 3 * static_cast<size_t>(dice.next() * shape->triangleCount());
@@ -114,7 +117,7 @@ void testTrees(const std::string& meshes) {
     test("rays: things in many places, turned and scaled", [] {
         World world;
         const int round = world.add(ball(0.2f, 6).shape()), soup = world.add(randomSoup(60, 8, 0.2f, 0.16f).shape());
-        Dice dice(9);
+        IndependentDice dice(9);
         for (int i = 0; i < 80; ++i) {
             const Mat4 where = translation({dice.between(-1, 1), dice.between(-1, 1), dice.between(-1, 1)}) *
                                rotationAboutAxis({dice.next() - 0.5, dice.next() - 0.5, dice.next() + 0.1}, dice.next() * kTurn);
@@ -167,7 +170,7 @@ int openEdges(const Mesh& mesh) {
     return static_cast<int>(std::count_if(edges.begin(), edges.end(), [](const auto& edge) { return edge.second != 0; }));
 }
 
-double volumeOf(const Mesh& mesh) {
+double cubicMillimetresOf(const Mesh& mesh) {
     double sum = 0;
     for (size_t i = 0; i < mesh.vertices.size(); i += 18) {
         const float* v = &mesh.vertices[i];
@@ -182,7 +185,7 @@ struct Pinholes {
     Vec3 from, to, step;
     bool blind = false;
 };
-const Pinholes kPinholes[] = {
+const Pinholes kPinholeRowsMm[] = {
     {"moving_jaw_so101_v1", 4, {1.81, -28.84, -10.1}, {1.81, -28.84, 10.1}, {-1.053, -9.95, 0}},
     {"moving_jaw_so101_v1", 4, {-8.3, -22.89, 0}, {7.46, -24.55, 0}, {-1.057, -9.95, 0}},
     {"moving_jaw_so101_v1", 1, {-8.3, -59.03, 0}, {1.57, -63.85, 0}, {}},
@@ -203,7 +206,7 @@ Ray rayInMillimetres(Vec3 from, Vec3 way) {
     return {vec3(float(from.x), float(from.y), float(from.z)) / 1000, vec3(float(way.x), float(way.y), float(way.z))};
 }
 
-double faceAround(const Shape& part, Vec3 from, Vec3 way) {
+double medianFaceDistanceMm(const Shape& part, Vec3 from, Vec3 way) {
     const Vec3 side = normalize(cross(way, std::fabs(way.x) < 0.7 ? Vec3{1, 0, 0} : Vec3{0, 1, 0})), other = cross(way, side);
     std::vector<double> pairs;
     for (int i = 0; i < 8; ++i) {
@@ -219,7 +222,7 @@ double faceAround(const Shape& part, Vec3 from, Vec3 way) {
 void testPinholes(const std::string& meshes) {
     test("pinholes: closed in the three parts that have them, and every part is as whole as before", [&] {
         std::set<std::string> holed, seen;
-        for (const Pinholes& row : kPinholes) holed.insert(row.part);
+        for (const Pinholes& row : kPinholeRowsMm) holed.insert(row.part);
         for (const auto& file : std::filesystem::directory_iterator(meshes)) {
             if (file.path().extension() != ".stl") continue;
             const std::string name = file.path().stem().string();
@@ -236,12 +239,13 @@ void testPinholes(const std::string& meshes) {
             seen.insert(name);
             const Shape before = shapeLike(mesh), after = shapeLike(made);
             double filled = 0;
-            for (const Pinholes& row : kPinholes) {
+            for (const Pinholes& row : kPinholeRowsMm) {
                 if (name != row.part) continue;
                 for (int i = 0; i < row.count; ++i) {
                     const Vec3 ends[2] = {row.from + row.step * i, row.to + row.step * i}, in = normalize(ends[1] - ends[0]);
                     const Vec3 ways[2] = {in, in * -1}, starts[2] = {ends[0] - in, ends[1] + in};
-                    const double faces[2] = {faceAround(before, starts[0], ways[0]), row.blind ? 1 : faceAround(before, starts[1], ways[1])};
+                    const double faces[2] = {medianFaceDistanceMm(before, starts[0], ways[0]),
+                                             row.blind ? 1 : medianFaceDistanceMm(before, starts[1], ways[1])};
                     const double deep = length(starts[1] - starts[0]) - faces[0] - faces[1];
                     filled += kTurn / 2 * 0.75 * 0.75 * deep;
                     for (int end = 0; end < (row.blind ? 1 : 2); ++end) {
@@ -256,7 +260,8 @@ void testPinholes(const std::string& meshes) {
                     }
                 }
             }
-            CHECK_NEAR(volumeOf(made) - volumeOf(mesh), filled, 0.2 * filled, name + ", mm3 of plastic more: ");
+            CHECK_NEAR(cubicMillimetresOf(made) - cubicMillimetresOf(mesh), filled, 0.2 * filled,
+                       name + ", mm3 of plastic more: ");
         }
         CHECK_MSG(seen == holed, "only " + number(seen.size()) + " of the parts with pinholes are there");
     });
@@ -266,7 +271,7 @@ struct Gloss {
     double roughness, at[7];
 };
 const double kGlossCosines[7] = {1.0, 0.9, 0.7, 0.5, 0.3, 0.1, 0.03};
-const Gloss kExactGloss[] = {
+const Gloss kGgxSmithGlossFromNumpy[] = {
     {0.10, {1.00000, 0.99999, 0.99997, 0.99981, 0.99941, 0.99418, 0.94462}}, {0.27, {0.99407, 0.99327, 0.99054, 0.98389, 0.96222, 0.88965, 0.92554}},
     {0.34, {0.98403, 0.98190, 0.97475, 0.95911, 0.92171, 0.88383, 0.94382}}, {0.42, {0.96009, 0.95514, 0.94005, 0.91367, 0.87530, 0.88980, 0.95336}},
     {0.50, {0.91581, 0.90738, 0.88534, 0.85726, 0.83791, 0.89162, 0.95510}}, {0.54, {0.88422, 0.87452, 0.85147, 0.82751, 0.82129, 0.88946, 0.95396}},
@@ -294,7 +299,7 @@ const struct {
 void testSurfaces() {
     const float2* gloss = glossTable().data();
     test("surfaces: the table of rough reflection is the exact one", [&] {
-        for (const Gloss& row : kExactGloss) {
+        for (const Gloss& row : kGgxSmithGlossFromNumpy) {
             for (int i = 0; i < 7; ++i) {
                 const float2 got = glossAt(gloss, static_cast<float>(kGlossCosines[i]), static_cast<float>(row.roughness));
                 CHECK_NEAR(got.x + got.y, row.at[i], 0.006, "roughness " + number(row.roughness) + ", cosine " + number(kGlossCosines[i]) + ": ");
@@ -321,7 +326,7 @@ void testSurfaces() {
                     if (stuff.matte.y == 1 || stuff.mirror.y == 1) {
                         CHECK_MEAN(all, 1.0, 0.015, where);
                     } else {
-                        CHECK_MSG(all.mean() <= 1 + kSure * all.error(), where + number(all.mean()));
+                        CHECK_MSG(all.mean() <= 1 + kSureStandardErrors * all.error(), where + number(all.mean()));
                         CHECK_MSG(all.mean() > 0.012, where + number(all.mean()));
                     }
                 }
@@ -329,7 +334,7 @@ void testSurfaces() {
         }
     });
     test("surfaces: the same both ways", [&] {
-        Dice dice(41);
+        IndependentDice dice(41);
         for (int i = 0; i < 20000; ++i) {
             const auto& stuff = kStuffs[i % 5];
             const Surface surface = surfaceLike(stuff.matte, stuff.mirror, dice.between(0.1, 1), i % 7 ? 1.0f : 0.0f);
@@ -363,6 +368,7 @@ void testSurfaces() {
                         turn -= std::floor(turn);
                         ++got[to.z <= 0 ? got.size() - 1 : std::min(static_cast<int>(to.z * kUp), kUp - 1) * kAround + std::min(static_cast<int>(turn * kAround), kAround - 1)];
                     }
+                    const double kChanceSumSlack = 0.005;
                     double chi = 0, spareGot = 0, spareWanted = 0;
                     int cells = 0;
                     for (size_t i = 0; i < got.size(); ++i) {
@@ -371,10 +377,10 @@ void testSurfaces() {
                             spareGot += got[i], spareWanted += expected;
                             continue;
                         }
-                        const double off = std::max(std::fabs(got[i] - expected) - 0.005 * expected, 0.0);
+                        const double off = std::max(std::fabs(got[i] - expected) - kChanceSumSlack * expected, 0.0);
                         chi += off * off / expected, ++cells;
                     }
-                    const double limit = cells + kSure * std::sqrt(2.0 * cells) + 15;
+                    const double limit = cells + kSureStandardErrors * std::sqrt(2.0 * cells) + 15;
                     const std::string where = std::string(stuff.name) + ", roughness " + number(roughness) + ", cosine " + number(cosine) + ": ";
                     CHECK_MSG(chi < limit, where + "chi squared " + number(chi) + " over " + number(cells) + " cells, at most " + number(limit));
                     CHECK_MSG(std::fabs(spareGot - spareWanted) < 0.01 * kThrows, where + number(spareGot) + " in the rare cells, wanted " + number(spareWanted));
@@ -384,7 +390,7 @@ void testSurfaces() {
         }
     });
     test("surfaces: along the surface and straight on, every number is a number", [&] {
-        Dice dice(43);
+        IndependentDice dice(43);
         int bad = 0;
         for (int i = 0; i < 300000; ++i) {
             const auto& stuff = kStuffs[i % 5];
@@ -449,7 +455,9 @@ void testLight(const std::string& meshes) {
                 const std::string where = std::string(name) + (smooth ? ", round normals: " : ", flat normals: ");
                 CHECK_MEAN(together(shot), 1.0, smooth ? 0.012 : 0.006, where);
                 double worst = 0;
-                for (const Tally& pixel : shot.pixels) worst = std::max(worst, std::fabs(pixel.mean() - 1) - kSure * pixel.error());
+                for (const Tally& pixel : shot.pixels) {
+                    worst = std::max(worst, std::fabs(pixel.mean() - 1) - kSureStandardErrors * pixel.error());
+                }
                 CHECK_MSG(worst < (smooth ? 0.10 : 0.03), where + "one pixel is off by " + number(worst));
                 CHECK(shot.lost == 0);
             }
@@ -470,7 +478,7 @@ void testLight(const std::string& meshes) {
         const struct {
             const char* name;
             Vec3 at;
-            double light;
+            double lambertPolygonLight;
         } cases[] = {{"under its middle", {0, 0, 0}, 0.4911567}, {"off to the side", {0.8, 0.2, 0}, 0.2282874}, {"far off", {4, 0, 0}, 0.0021653}};
         for (const auto& c : cases) {
             World world;
@@ -478,7 +486,8 @@ void testLight(const std::string& meshes) {
             world.room.boxes[world.room.boxCount++] = makeSoftbox({0, 0, 1}, {0.5, 0, 0}, {0, 0.3, 0}, {1, 1, 1}, 0, 0.3);
             world.finish();
             const Shot shot = shoot(world, pointView(c.at, c.at + Vec3{0.3, -0.2, 0.5}), 20000, 1);
-            CHECK_MEAN(together(shot), 0.5 / 3.14159265 * c.light, 0.004 * 0.5 / 3.14159265 * c.light, std::string(c.name) + ": ");
+            CHECK_MEAN(together(shot), 0.5 / 3.14159265 * c.lambertPolygonLight,
+                       0.004 * 0.5 / 3.14159265 * c.lambertPolygonLight, std::string(c.name) + ": ");
         }
     });
     test("light: the edge of a softbox's shadow", [] {
@@ -572,7 +581,7 @@ void testLight(const std::string& meshes) {
             CHECK_NEAR(sum, 2.0, 0.02, "lamp " + number(lamp) + " spread " + number(spread) + ": ");
             const float3 from = vec3(0.2f, 0.3f, 1.0f) * side;
             Tally picked;
-            Dice dice(51);
+            IndependentDice dice(51);
             for (int i = 0; i < 2000000; ++i) {
                 Random random = randomFor(static_cast<uint>(i), 1, 2, 3);
                 const LampLight light = softboxSample(box, from, random);
@@ -767,6 +776,13 @@ void testExposure() {
         const double fov = 38 * kTurn / 360;
         const int width = 320, height = 200;
         const Vec3 forward = normalize(target - eye), right = normalize(cross(forward, {0, 0, 1})), up = cross(right, forward);
+        const auto projectAsViewCamera = [&](Vec3 point) {
+            const Vec3 fromEye = point - eye;
+            const double depth = dot(fromEye, forward), reach = std::tan(fov / 2);
+            const double x = (dot(fromEye, right) / (depth * reach * width / height) + 1) / 2 * width;
+            const double y = (1 - dot(fromEye, up) / (depth * reach)) / 2 * height;
+            return std::pair<double, double>{x, y};
+        };
         for (const Vec3 at : {Vec3{0.1, 0, 0.12}, Vec3{0.25, 0.15, 0.2}, Vec3{-0.1, -0.1, 0.0}, Vec3{0.2, -0.25, 0.3}}) {
             World world2;
             world2.place(world2.add(ball(0.004f, 12).shape()), translation(at), {vec3(1), vec3(0), 0.5f, 0, kPlain});
@@ -778,11 +794,10 @@ void testExposure() {
                 World::Hit hit;
                 if (world2.nearest(cameraRay(camera, static_cast<uint>(x), static_cast<uint>(y), random), hit)) sum += 1, sumX += x + 0.5, sumY += y + 0.5;
             }
-            const Vec3 from = at - eye;
-            const double depth = dot(from, forward), reach = std::tan(fov / 2);
+            const auto [wantedX, wantedY] = projectAsViewCamera(at);
             CHECK(sum > 50);
-            CHECK_NEAR(sumX / sum, (dot(from, right) / (depth * reach * width / height) + 1) / 2 * width, 0.25, "across: ");
-            CHECK_NEAR(sumY / sum, (1 - dot(from, up) / (depth * reach)) / 2 * height, 0.25, "down: ");
+            CHECK_NEAR(sumX / sum, wantedX, 0.25, "across: ");
+            CHECK_NEAR(sumY / sum, wantedY, 0.25, "down: ");
         }
     });
     test("picture: looking straight down, and from inside a thing, every number is a number", [&] {

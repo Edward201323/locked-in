@@ -721,18 +721,19 @@ const char* const kTestUrdf = R"(<?xml version="1.0"?>
 </robot>
 )";
 
-std::vector<Triangle> barTriangles(const std::vector<Vec3>& outline, double length) {
+std::vector<Triangle> barTriangles(const std::vector<Vec3>& anticlockwiseOutlineXZ, double length) {
     std::vector<Triangle> triangles;
-    const size_t n = outline.size();
+    const size_t n = anticlockwiseOutlineXZ.size();
     for (size_t i = 0; i < n; ++i) {
-        const Vec3 a = asFloats(outline[i]), b = asFloats(outline[(i + 1) % n]), along = asFloats({0, length, 0});
+        const Vec3 a = asFloats(anticlockwiseOutlineXZ[i]), b = asFloats(anticlockwiseOutlineXZ[(i + 1) % n]);
+        const Vec3 along = asFloats({0, length, 0});
         if (i % 2) {
             triangles.push_back({a, b + along, b}), triangles.push_back({a, a + along, b + along});
         } else {
             triangles.push_back({a, a + along, b}), triangles.push_back({b, a + along, b + along});
         }
         if (i == 0 || i + 1 == n) continue;
-        const Vec3 first = asFloats(outline[0]);
+        const Vec3 first = asFloats(anticlockwiseOutlineXZ[0]);
         triangles.push_back({first, a, b}), triangles.push_back({first + along, b + along, a + along});
     }
     return triangles;
@@ -773,9 +774,9 @@ struct ProfileStep {
     double r0, z0, r1, z1, out0, up0, out1, up1;
 };
 
-Turned turnedPart(const std::vector<ProfileStep>& profile, int slices) {
+Turned turnedPart(const std::vector<ProfileStep>& profileTopToBottom, int slices) {
     Turned part;
-    for (const ProfileStep& s : profile) {
+    for (const ProfileStep& s : profileTopToBottom) {
         for (int slice = 0; slice < slices; ++slice) {
             Vec3 at[4], n[4];
             for (int k = 0; k < 4; ++k) {
@@ -798,12 +799,14 @@ Turned turnedPart(const std::vector<ProfileStep>& profile, int slices) {
     return part;
 }
 
-void addArc(std::vector<ProfileStep>& profile, double r, double z, double radius, double from, double to, int steps, bool hollow) {
+void addArc(std::vector<ProfileStep>& profileTopToBottom, double r, double z, double radius, double from, double to,
+            int steps, bool hollow) {
     const double sign = hollow ? -1 : 1;
     for (int i = 0; i < steps; ++i) {
         const double a = from + (to - from) * i / steps, b = from + (to - from) * (i + 1) / steps;
-        profile.push_back({r + radius * std::cos(a), z + radius * std::sin(a), r + radius * std::cos(b), z + radius * std::sin(b),
-                           sign * std::cos(a), sign * std::sin(a), sign * std::cos(b), sign * std::sin(b)});
+        profileTopToBottom.push_back({r + radius * std::cos(a), z + radius * std::sin(a),
+                                      r + radius * std::cos(b), z + radius * std::sin(b),
+                                      sign * std::cos(a), sign * std::sin(a), sign * std::cos(b), sign * std::sin(b)});
     }
 }
 
@@ -1209,14 +1212,18 @@ void testNormals(const std::string& folder) {
 
 void testNormalStore(const std::string& folder) {
     std::string error;
-    auto computedWith = [&](const std::string& store, const std::map<std::string, Mesh>& right) {
+    const int kFailedOrDifferent = -1;
+    auto partsComputedWith = [&](const std::string& store, const std::map<std::string, Mesh>& right) {
         std::map<std::string, Mesh> parts;
         for (const auto& part : right) parts[part.first];
         int computed = 0;
-        if (!loadParts(parts, NormalStore(store), computed, error)) return -1;
+        if (!loadParts(parts, NormalStore(store), computed, error)) return kFailedOrDifferent;
         for (const auto& [path, mesh] : right) {
             const std::vector<float>& got = parts[path].vertices;
-            if (got.size() != mesh.vertices.size() || std::memcmp(got.data(), mesh.vertices.data(), got.size() * sizeof(float)) != 0) return -1;
+            if (got.size() != mesh.vertices.size()) return kFailedOrDifferent;
+            if (std::memcmp(got.data(), mesh.vertices.data(), got.size() * sizeof(float)) != 0) {
+                return kFailedOrDifferent;
+            }
         }
         return computed;
     };
@@ -1234,7 +1241,7 @@ void testNormalStore(const std::string& folder) {
         for (const Link& link : robot.links) {
             for (const Visual& visual : link.visuals) files.insert(visual.meshPath);
         }
-        CHECK(computedWith(TEST_NORMALS, withoutStore({files.begin(), files.end()})) == 0);
+        CHECK(partsComputedWith(TEST_NORMALS, withoutStore({files.begin(), files.end()})) == 0);
     }
 
     const std::string boxFile = folder + "/stored-box.stl", rodFile = folder + "/stored-rod.stl", ballFile = folder + "/stored-ball.stl";
@@ -1247,12 +1254,12 @@ void testNormalStore(const std::string& folder) {
     const std::string good = readFile(store);
 
     test("a store that is missing, empty, a folder or cut short is not used");
-    CHECK(computedWith(store, parts) == 0);
-    CHECK(computedWith(folder + "/no-such-file", parts) == 3);
-    CHECK(computedWith(folder, parts) == 3);
+    CHECK(partsComputedWith(store, parts) == 0);
+    CHECK(partsComputedWith(folder + "/no-such-file", parts) == 3);
+    CHECK(partsComputedWith(folder, parts) == 3);
     for (size_t size = 0; size < good.size(); size += size < 200 ? 1 : 37) {
         writeFile(damaged, good.substr(0, size));
-        const int computed = computedWith(damaged, parts);
+        const int computed = partsComputedWith(damaged, parts);
         CHECK_MSG(computed > 0, "cut to " + number(static_cast<double>(size)) + " bytes: " + number(computed));
     }
 
@@ -1263,8 +1270,8 @@ void testNormalStore(const std::string& folder) {
             std::string bytes = good;
             bytes[at] = static_cast<char>(bytes[at] ^ 1 << at % 8);
             writeFile(damaged, bytes);
-            const int computed = computedWith(damaged, parts);
-            CHECK_MSG(computed >= 0, "byte " + number(static_cast<double>(at)));
+            const int computed = partsComputedWith(damaged, parts);
+            CHECK_MSG(computed != kFailedOrDifferent, "byte " + number(static_cast<double>(at)));
             untouched += computed == 0;
         }
         CHECK_MSG(untouched < 3 * 8, number(untouched));
@@ -1272,23 +1279,24 @@ void testNormalStore(const std::string& folder) {
 
     test("a store made with another limit or by another version of the code is not used, though nothing in it is damaged");
     {
-        const size_t checked = 16, listEnd = 40 + 3 * 48;
-        for (size_t at : {size_t{16}, size_t{24}}) {
+        const size_t kChecksumAt = 8, kVersionAt = 16, kLimitAt = 24;
+        const size_t kChecksummedFrom = kVersionAt, listEnd = 40 + 3 * 48;
+        for (size_t at : {kVersionAt, kLimitAt}) {
             std::string bytes = good;
-            if (at == 24) {
+            if (at == kLimitAt) {
                 const double limit = 30;
                 std::memcpy(&bytes[at], &limit, sizeof limit);
             } else {
                 ++bytes[at];
             }
-            const uint64_t sum = fingerprint(bytes.data() + checked, listEnd - checked);
-            std::memcpy(&bytes[8], &sum, sizeof sum);
+            const uint64_t sum = fingerprint(bytes.data() + kChecksummedFrom, listEnd - kChecksummedFrom);
+            std::memcpy(&bytes[kChecksumAt], &sum, sizeof sum);
             writeFile(damaged, bytes);
-            CHECK(computedWith(damaged, parts) == 3);
+            CHECK(partsComputedWith(damaged, parts) == 3);
         }
         std::string bytes = good;
-        const uint64_t sum = fingerprint(bytes.data() + checked, listEnd - checked);
-        std::memcpy(&bytes[8], &sum, sizeof sum);
+        const uint64_t sum = fingerprint(bytes.data() + kChecksummedFrom, listEnd - kChecksummedFrom);
+        std::memcpy(&bytes[kChecksumAt], &sum, sizeof sum);
         CHECK(bytes == good);
     }
 
@@ -1298,11 +1306,11 @@ void testNormalStore(const std::string& folder) {
         std::string bytes = before;
         bytes[84 + 50 * 7 + 12] = static_cast<char>(bytes[84 + 50 * 7 + 12] ^ 1);
         writeFile(rodFile, bytes);
-        CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 1);
+        CHECK(partsComputedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 1);
         writeFile(rodFile, readFile(boxFile));
-        CHECK(computedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 0);
+        CHECK(partsComputedWith(store, withoutStore({boxFile, rodFile, ballFile})) == 0);
         writeFile(rodFile, before);
-        CHECK(computedWith(store, parts) == 0);
+        CHECK(partsComputedWith(store, parts) == 0);
     }
 
     test("a part with more different normals than two bytes can count is stored as well");
@@ -1311,7 +1319,7 @@ void testNormalStore(const std::string& folder) {
         writeFile(file, binaryStl(ballTriangles(0.05, 260, 260)));
         const std::map<std::string, Mesh> large = withoutStore({file});
         CHECK_MSG(NormalStore::write(damaged, large, error), error);
-        CHECK(computedWith(damaged, large) == 0);
+        CHECK(partsComputedWith(damaged, large) == 0);
         CHECK(readFile(damaged).size() > 65536 * 12 + large.at(file).vertices.size() / 6 * 4);
     }
 
@@ -1326,7 +1334,7 @@ void testNormalStore(const std::string& folder) {
         });
         int least = 3, most = 0;
         for (int i = 0; i < 300; ++i) {
-            const int computed = computedWith(store, parts);
+            const int computed = partsComputedWith(store, parts);
             least = std::min(least, computed), most = std::max(most, computed);
         }
         stop = true;
@@ -1339,7 +1347,7 @@ void testNormalStore(const std::string& folder) {
         writeFile(closed + "/normals.bin", good);
         std::filesystem::permissions(closed, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
         CHECK(!NormalStore::write(closed + "/normals.bin", one, error));
-        CHECK(computedWith(closed + "/normals.bin", parts) == 0);
+        CHECK(partsComputedWith(closed + "/normals.bin", parts) == 0);
         std::filesystem::permissions(closed, std::filesystem::perms::owner_all);
     }
 
@@ -2515,7 +2523,7 @@ std::vector<Vec3> pointsAllOver(const Mesh& mesh, double apart) {
 class Cloud {
 public:
     void add(const Vec3& point) { cells_[cellOf(point)].push_back(point); }
-    double nearest(const Vec3& to) const {
+    double nearestUpToCell(const Vec3& to) const {
         double best = kCell;
         const Cell middle = cellOf(to);
         for (int i = 0; i < 27; ++i) {
@@ -2533,7 +2541,8 @@ private:
     std::map<Cell, std::vector<Vec3>> cells_;
 };
 
-std::vector<Vec3> walkAlong(const CameraPose& from, const CameraPose& to, const std::vector<Vec3>& arm = {}) {
+std::vector<Vec3> eyesAlongCheckedGlide(const CameraPose& from, const CameraPose& to,
+                                        const std::vector<Vec3>& arm = {}) {
     const std::string which = "from " + words(from) + " to " + words(to) + ": ";
     const CameraGlide glide(from, to, kAppLimits, arm);
     std::vector<Vec3> eyes{from.eye};
@@ -2610,7 +2619,7 @@ void testCamera() {
     for (const CameraPose& from : views) {
         for (const CameraPose& to : views) {
             if (from == to) continue;
-            walkAlong(from, to);
+            eyesAlongCheckedGlide(from, to);
             const CameraGlide glide(from, to, kAppLimits);
             for (double t = 0; t < CameraGlide::kDurationSeconds; t += 0.01) {
                 const CameraPose now = glide.at(t);
@@ -2630,10 +2639,10 @@ void testCamera() {
     {
         const CameraGlide glide(lookingFrom(170, 20), lookingFrom(-150, 20), kAppLimits);
         CHECK_NEAR(shorterTurn(azimuthOf(glide.at(half)), -170 * kRadiansPerDegree), 0, 1e-9);
-        walkAlong(lookingFrom(170, 20), lookingFrom(-150, 20));
+        eyesAlongCheckedGlide(lookingFrom(170, 20), lookingFrom(-150, 20));
         CameraPose dizzy = home;
         dizzy.headingRadians += 6 * M_PI;
-        walkAlong(dizzy, front);
+        eyesAlongCheckedGlide(dizzy, front);
         CHECK_NEAR(CameraGlide(dizzy, front, kAppLimits).at(half).headingRadians - dizzy.headingRadians,
                    shorterTurn(home.headingRadians, front.headingRadians) / 2, 1e-9);
     }
@@ -2641,7 +2650,7 @@ void testCamera() {
     test("camera: to Top and back the picture turns as far as it has to, and does not spin");
     for (double azimuth = -180; azimuth < 180; azimuth += 15) {
         for (const auto& [from, to] : {std::pair{lookingFrom(azimuth, 12), top}, std::pair{top, lookingFrom(azimuth, 12)}}) {
-            walkAlong(from, to);
+            eyesAlongCheckedGlide(from, to);
             const CameraGlide glide(from, to, kAppLimits);
             for (int i = 1; i <= 100; ++i) {
                 const double fastest = 1.5 * std::fabs(shorterTurn(from.headingRadians, to.headingRadians)) / 100;
@@ -2663,30 +2672,30 @@ void testCamera() {
         }
     };
     test("camera: from anywhere to a view: never under the table, clear of the arm, the shorter way and without a jump");
-    for (int i = 0; i < 4000; ++i) walkAlong(anywhere(), views[i % 4]);
+    for (int i = 0; i < 4000; ++i) eyesAlongCheckedGlide(anywhere(), views[i % 4]);
 
     test("camera: and to anywhere, as Home can be when it is a --camera");
-    for (int i = 0; i < 2000; ++i) walkAlong(i % 2 ? anywhere() : views[i / 2 % 4], anywhere());
+    for (int i = 0; i < 2000; ++i) eyesAlongCheckedGlide(i % 2 ? anywhere() : views[i / 2 % 4], anywhere());
 
     test("camera: another view chosen on the way goes there from the spot the camera is at");
     for (int i = 0; i < 2000; ++i) {
         const CameraGlide path(i % 2 ? anywhere() : views[i / 2 % 4], views[(i / 8 + 1) % 4], kAppLimits);
         const CameraPose spot = path.at(random.between(0, CameraGlide::kDurationSeconds));
-        walkAlong(spot, views[i % 4]);
+        eyesAlongCheckedGlide(spot, views[i % 4]);
     }
 
     test("camera: from exactly over, under and at the point it circles round, and from close beside it");
     for (const Vec3 off : {Vec3{0, 0, 1}, Vec3{0, 0, 0.3}, Vec3{0, 0, -0.09}, Vec3{0, 0, 0}, Vec3{1e-9, 0, 0.5}, Vec3{0, 1e-4, 0.7}, Vec3{0.03, 0, 0.02}}) {
         for (const CameraPose& to : views) {
-            walkAlong({kAppLimits.armCentre + off, 1.0, -0.4}, to);
-            walkAlong(to, {kAppLimits.armCentre + off, 1.0, -0.4});
+            eyesAlongCheckedGlide({kAppLimits.armCentre + off, 1.0, -0.4}, to);
+            eyesAlongCheckedGlide(to, {kAppLimits.armCentre + off, 1.0, -0.4});
         }
     }
 
     test("camera: a step of a few centimetres is taken straight, also beside the arm");
     {
         const CameraPose from{{0.25, 0.1, 0.2}, 0.3, -0.2}, to{{0.27, 0.12, 0.21}, 0.5, -0.1};
-        walkAlong(from, to);
+        eyesAlongCheckedGlide(from, to);
         CHECK_VEC(CameraGlide(from, to, kAppLimits).at(half).eye, (Vec3{0.26, 0.11, 0.205}), 1e-9);
     }
 
@@ -2757,27 +2766,31 @@ void testCamera() {
                                 random.between(-7, 7), random.between(-89, 89) * kRadiansPerDegree};
                 const bool behind = spots % 4;
                 if (behind) spot.eye = arm[static_cast<size_t>(random.next() * arm.size())] + random.direction() * random.between(0.02, 0.1);
-                const double toPoints = points.nearest(spot.eye), toSurface = surface.nearest(spot.eye);
+                const double toPoints = points.nearestUpToCell(spot.eye), toSurface = surface.nearestUpToCell(spot.eye);
                 if (spot.eye.z < kAppLimits.lowestEyeMetres || toSurface < 0.02) continue;
                 if (behind) {
                     const Vec3 out = spot.eye - kAppLimits.armCentre;
                     double onTheWay = 9;
                     for (double away = length(out); away < kAppLimits.clearRadiusMetres; away += 0.01) {
-                        onTheWay = std::min(onTheWay, surface.nearest(kAppLimits.armCentre + normalize(out) * away));
+                        const Vec3 eye = kAppLimits.armCentre + normalize(out) * away;
+                        onTheWay = std::min(onTheWay, surface.nearestUpToCell(eye));
                     }
                     if (onTheWay > 0.005) continue;
                 }
                 const CameraPose& view = views[spots++ / 4 % 4];
                 for (const auto& [from, to] : {std::pair(spot, view), std::pair(view, spot)}) {
                     double nearPoints = 9, nearSurface = 9, straight = 9;
-                    for (const Vec3& eye : walkAlong(from, to, arm)) nearPoints = std::min(nearPoints, points.nearest(eye)), nearSurface = std::min(nearSurface, surface.nearest(eye));
+                    for (const Vec3& eye : eyesAlongCheckedGlide(from, to, arm)) {
+                        nearPoints = std::min(nearPoints, points.nearestUpToCell(eye));
+                        nearSurface = std::min(nearSurface, surface.nearestUpToCell(eye));
+                    }
                     const std::string which = "from " + words(from) + " to " + words(to) + ": ";
                     CHECK_MSG(nearPoints > std::min(0.02, 0.989 * toPoints), which + "it passes the points it was given at " + number(nearPoints) + " m, and " + number(toPoints) + " where it starts or ends");
                     if (toSurface >= 0.03) CHECK_MSG(nearSurface >= 0.02, which + "it passes the arm at " + number(nearSurface) + " m, and is " + number(toSurface) + " away where it starts or ends");
                     const CameraGlide unknowing(from, to, kAppLimits);
                     for (int i = 0; i <= 100; ++i) {
                         const Vec3 eye = unknowing.at(i * CameraGlide::kDurationSeconds / 100).eye;
-                        straight = std::min(straight, surface.nearest(eye));
+                        straight = std::min(straight, surface.nearestUpToCell(eye));
                     }
                     inTheWay += straight < 0.01;
                 }

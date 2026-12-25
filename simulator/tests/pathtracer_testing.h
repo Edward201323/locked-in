@@ -33,7 +33,7 @@ inline Settings fewThreads() {
 }
 
 inline const double kTurn = 6.283185307179586;
-inline const double kSure = 5.5;
+inline const double kSureStandardErrors = 5.5;
 
 inline int g_checks = 0, g_failures = 0, g_testChecks = 0, g_testFailures = 0, g_tests = 0, g_testsFailed = 0;
 inline std::string g_test, g_only;
@@ -78,7 +78,7 @@ struct Tally {
 
 inline void checkMean(const Tally& tally, double wanted, double within, const char* what, int line, const std::string& where = "") {
     check(tally.error() * 3 <= within, "enough samples to tell", line, where + "standard error " + number(tally.error()) + " for a tolerance of " + number(within));
-    check(std::fabs(tally.mean() - wanted) <= within + kSure * tally.error(), what, line,
+    check(std::fabs(tally.mean() - wanted) <= within + kSureStandardErrors * tally.error(), what, line,
           where + "got " + number(tally.mean()) + " +- " + number(tally.error()) + ", wanted " + number(wanted) + " within " + number(within));
 }
 
@@ -87,9 +87,9 @@ inline void checkMean(const Tally& tally, double wanted, double within, const ch
 #define CHECK_NEAR(got, wanted, within, where) checkNear((got), (wanted), (within), #got " ~ " #wanted, __LINE__, (where))
 #define CHECK_MEAN(tally, wanted, within, where) checkMean((tally), (wanted), (within), #tally " ~ " #wanted, __LINE__, (where))
 
-struct Dice {
+struct IndependentDice {
     uint64_t state;
-    explicit Dice(uint64_t seed) : state(seed * 2862933555777941757ULL + 3037000493ULL) { next(), next(); }
+    explicit IndependentDice(uint64_t seed) : state(seed * 2862933555777941757ULL + 3037000493ULL) { next(), next(); }
     double next() {
         state = state * 6364136223846793005ULL + 1442695040888963407ULL;
         uint64_t x = state ^ (state >> 32);
@@ -152,7 +152,7 @@ inline Soup ball(float radius, int across, double opening = 0, bool flat = false
 }
 
 inline Soup randomSoup(int count, uint64_t seed, float reach, float size) {
-    Dice dice(seed);
+    IndependentDice dice(seed);
     Soup soup;
     for (int i = 0; i < count; ++i) {
         const float3 middle = dice.inBox(reach);
@@ -161,7 +161,7 @@ inline Soup randomSoup(int count, uint64_t seed, float reach, float size) {
     return soup;
 }
 
-inline Ray trickyRay(const Shape& shape, Dice& dice) {
+inline Ray trickyRay(const Shape& shape, IndependentDice& dice) {
     const Box& box = shape.box();
     const float3 middle = (box.low + box.high) * 0.5f, half = simd::max((box.high - box.low) * 0.5f, vec3(1e-6f));
     Ray ray;
@@ -196,9 +196,11 @@ inline void evenRoom(World& world, float level) {
 }
 
 inline void floorOf(World& world, float color) {
+    const float kClearOfRoundingMetres = 0.001f;
     Room& room = world.room;
     room.hasPaper = true, room.paperColor = vec3(color), room.tableCentre = room.tableHalf = vec2(0, 0);
-    room.paperHeight = 0, room.tableTop = 0, room.paperFlat = 100, room.paperCurve = 100, room.paperTop = 0.001f, room.wallLamps = 0;
+    room.paperHeight = 0, room.tableTop = 0, room.paperFlat = 100, room.paperCurve = 100;
+    room.paperTop = kClearOfRoundingMetres, room.wallLamps = 0;
 }
 
 inline View pointView(Vec3 at, Vec3 from) { return viewOf(from, at, 0.0005, 4, 4); }
