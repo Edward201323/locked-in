@@ -196,7 +196,7 @@ Mat4 inverse(const Mat4& m) {
 
 // The arm, the marker and all objects, also those beside the table: whatever Studio lights and lets cast shadows.
 bool isLit(const DrawItem& item) {
-    return item.role != Role::Ground && item.role != Role::Platform;
+    return item.role != Role::Platform;
 }
 
 void copyMatrix(const Mat4& from, float* to) {

@@ -43,9 +43,8 @@ add_custom_command(OUTPUT "${NORMALS_FILE}" COMMAND make_normals "${NORMALS_FILE
 add_custom_target(part_normals DEPENDS "${NORMALS_FILE}")
 
 # Each folder in src/styles is one graphics style, and all of its .cpp files are built. To build only some of them:
-#   cmake -S simulator -B some/folder -DSO101_STYLES="isaac"
+#   cmake -S simulator -B some/folder -DSO101_STYLES="studio"
 set(SO101_STYLES
-  isaac
   studio
   CACHE STRING "The graphics styles to build")
 set(STYLE_SOURCES)

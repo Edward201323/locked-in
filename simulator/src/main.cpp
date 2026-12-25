@@ -105,7 +105,7 @@ const char* const kUsage =
     "  --view AZIMUTH ELEVATION where the camera starts, in degrees around and above the arm (default -55 17)\n"
     "  --style NAME             how the scene is drawn; the styles in this build are listed below\n"
     "  --hide-menu              start with the menu hidden, as the Tab key hides it\n"
-    "  --grid                   start with a 10 cm grid on the table, as the G key switches on; Studio only\n"
+    "  --grid                   start with a 10 cm grid on the table, as the G key switches on\n"
     "  --object KIND X Y        put a thing next to the arm, X and Y in metres from its base: box (red plastic, 4 cm) or\n"
     "                           ball (polished steel, 4 cm); may be given several times. Only drawn: the arm goes through it\n"
     "  --screenshot FILE.png    save one frame and quit\n"
@@ -293,11 +293,6 @@ bool parseOptions(int argc, char** argv, Options& options) {
 
 double unixNow() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
-}
-
-double roughnessOf(const std::string& material) {
-    if (material == "sts3215") return 0.30;
-    return 0.52;
 }
 
 double recordingSeconds(const std::string& path) {
@@ -781,7 +776,6 @@ int main(int argc, char** argv) {
     struct Part {
         int link, mesh;
         Mat4 origin;
-        Material material;
         Role role;
     };
     std::map<std::string, int> meshIds;
@@ -789,25 +783,15 @@ int main(int argc, char** argv) {
     std::vector<Part> partsToDraw;
     for (size_t i = 0; i < robot.links.size(); ++i) {
         for (const Visual& visual : robot.links[i].visuals) {
-            Material material;
             const Role role = visual.material == "sts3215" ? Role::Servo : Role::Printed;
-            material.color = visual.color;
-            material.roughness = roughnessOf(visual.material);
-            partsToDraw.push_back({static_cast<int>(i), meshIds[visual.meshPath], visual.origin, material, role});
+            partsToDraw.push_back({static_cast<int>(i), meshIds[visual.meshPath], visual.origin, role});
         }
     }
 
-    DrawItem platform, ground;
+    DrawItem platform;
     platform.mesh = renderer.addMesh(makeSlab(kPlatformWidth, kPlatformDepth, kPlatformHeight, 0.03, 0.003));
     platform.model = translation({kPlatformX, 0, floorZ});
-    platform.material.color = {0.66, 0.67, 0.68};
-    platform.material.roughness = 0.62;
     platform.role = Role::Platform;
-    ground.mesh = renderer.addMesh(makeGround(150));
-    ground.model = translation({0, 0, floorZ - kPlatformHeight});
-    ground.material.color = {0.30, 0.33, 0.37};
-    ground.material.roughness = 0.62;
-    ground.role = Role::Ground;
 
     std::vector<DrawItem> objects;
     for (const Options::Object& wanted : options.objects) {
@@ -1191,10 +1175,7 @@ int main(int argc, char** argv) {
     double shownLatency = 0;
     if (menuShown && options.live) startSource(Source::Live, "");
     if (menuShown && !options.live && !options.play.empty()) startSource(Source::Recording, options.play);
-    scene.shadowCenter = {0.08, 0, 0.12};
-    scene.shadowRadius = 0.62;
     scene.tableGrid = options.grid;
-    auto styleHasGrid = [&]() { return findStyle(renderer.style())->tableGrid; };
     std::vector<DrawItem> items;
 
     long long frames = 0, framesAtStatus = 0, samplesAtStatus = 0, fresh = 0;
@@ -1484,7 +1465,7 @@ int main(int argc, char** argv) {
             if (key == GLFW_KEY_3) setView(kTop);
             if (key == GLFW_KEY_P) wantPicture = shift ? 2 : 1;
             if (key == GLFW_KEY_V) wantVideo = true;
-            if (key == GLFW_KEY_G && styleHasGrid()) scene.tableGrid = !scene.tableGrid;
+            if (key == GLFW_KEY_G) scene.tableGrid = !scene.tableGrid;
             if (key == GLFW_KEY_TAB) menuOpen = !menuOpen;
             keySpace = keySpace || key == GLFW_KEY_SPACE;
             keyDelete = keyDelete || key == GLFW_KEY_DELETE;
@@ -1665,7 +1646,6 @@ int main(int argc, char** argv) {
 
         const std::vector<Mat4> world = forwardKinematics(robot, jointValues);
         items.clear();
-        items.push_back(ground);
         items.push_back(platform);
         items.insert(items.end(), objects.begin(), objects.end());
         if (ikShown) {
@@ -1674,7 +1654,7 @@ int main(int argc, char** argv) {
             items.push_back(marker);
         }
         for (const Part& part : partsToDraw) {
-            items.push_back({part.mesh, world[part.link] * part.origin, part.material, part.role});
+            items.push_back({part.mesh, world[part.link] * part.origin, {}, part.role});
         }
         const int viewWidth = std::max(static_cast<int>(std::lround(viewPoints * width / windowWidth)), 1);
         if (!options.traced.empty()) {
@@ -2283,7 +2263,7 @@ int main(int argc, char** argv) {
                     }
                 }
                 at += 26 + 4;
-                ui.toggle(left, at, inner, "10 cm grid on the table (G)", scene.tableGrid, styleHasGrid());
+                ui.toggle(left, at, inner, "10 cm grid on the table (G)", scene.tableGrid);
                 at += 24 + 10;
                 caption("Save");
                 if (ui.button(left, at, half(), 26, "Picture (P)", false)) wantPicture = 1;

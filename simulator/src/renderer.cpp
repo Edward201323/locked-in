@@ -32,21 +32,7 @@ bool Renderer::prepare(const std::string& name, std::string& error) {
 }
 
 int Renderer::addMesh(const Mesh& mesh) {
-    SceneMesh gpu;
-    gpu.shape = mesh;
-    gpu.vertexCount = static_cast<int>(mesh.vertices.size() / 6);
-    glGenVertexArrays(1, &gpu.vertexArray);
-    glGenBuffers(1, &gpu.vertexBuffer);
-    glBindVertexArray(gpu.vertexArray);
-    glBindBuffer(GL_ARRAY_BUFFER, gpu.vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER, mesh.vertices.size() * sizeof(float), mesh.vertices.data(), GL_STATIC_DRAW);
-    const int stride = 6 * sizeof(float);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(3 * sizeof(float)));
-    glBindVertexArray(0);
-    meshes_.push_back(std::move(gpu));
+    meshes_.push_back({mesh});
     return static_cast<int>(meshes_.size()) - 1;
 }
 
