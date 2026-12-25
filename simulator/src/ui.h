@@ -31,6 +31,8 @@ constexpr Color edge = hex(0x000000, 0.45f);
 constexpr Color overlay = hex(0x1C1E22, 0.86f);
 }
 
+enum class FieldResult { Editing, Accepted, Cancelled };
+
 enum class Icon { Arm, Recordings, View, Keys, Hide, Show, Right };
 
 struct Tab {
@@ -89,7 +91,7 @@ public:
 
     bool toggle(double x, double y, double w, const std::string& label, bool& on, bool enabled = true);
 
-    int textField(int id, double x, double y, double w, std::string& text, size_t maxLength);
+    FieldResult textField(int id, double x, double y, double w, std::string& text, size_t maxLength);
 
     void focus(int id);
 
@@ -147,7 +149,7 @@ private:
 
     size_t cursorPositionAt(double mouseX, double textLeft, const std::string& text) const;
     void clickTextField(int id, double textLeft, const std::string& text);
-    int editTextField(double textLeft, std::string& text, size_t maxLength);
+    FieldResult editTextField(double textLeft, std::string& text, size_t maxLength);
     void drawTextField(const Box& box, double textLeft, const std::string& text, bool isFocused, bool hovered);
 
     std::vector<Vertex> vertices_;

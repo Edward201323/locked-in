@@ -182,9 +182,8 @@ void drawNewRecordingPage(Column& column, double frameStart, MenuState& menu, Ar
                           const RecordingList& recordings) {
     Ui& ui = column.ui;
     ui.textInRow(column.left, column.y, 28, "Name", 12.5, theme::label);
-    const int fieldKey = ui.textField(kNewNameField, column.left + kValueLeft, column.y, column.width - kValueLeft,
-                                      menu.nameField, kLongestName);
-    const bool enterPressed = fieldKey == 1;
+    const FieldResult nameResult = ui.textField(kNewNameField, column.left + kValueLeft, column.y,
+                                                column.width - kValueLeft, menu.nameField, kLongestName);
     column.y += 36;
     ui.toggle(column.left, column.y, column.width, "Use the real arm", menu.recordFromRealArm);
     column.y += 28;
@@ -192,7 +191,7 @@ void drawNewRecordingPage(Column& column, double frameStart, MenuState& menu, Ar
                                                          : "Move sliders on screen. The real arm is not touched.";
     ui.drawParagraph(column.left, column.y, column.width, howToMove, 11.5, theme::label);
     column.y += 2 * 11.5 * kParagraphLineHeight + 8;
-    if (column.wideButton("Start", true) || enterPressed) {
+    if (column.wideButton("Start", true) || nameResult == FieldResult::Accepted) {
         startNewRecording(trimSpaces(menu.nameField), frameStart, menu, session, recordings);
     }
 }
@@ -212,13 +211,13 @@ void renameSelectedRecording(const std::string& name, MenuState& menu, ArmSessio
 }
 
 void drawNameField(Column& column, MenuState& menu, ArmSession& session, RecordingList& recordings) {
-    const int fieldKey = column.ui.textField(kRenameField, column.left + kValueLeft, column.y,
-                                             column.width - kValueLeft, menu.nameField, kLongestName);
+    const FieldResult nameResult = column.ui.textField(kRenameField, column.left + kValueLeft, column.y,
+                                                       column.width - kValueLeft, menu.nameField, kLongestName);
     column.y += 34;
     const std::string name = trimSpaces(menu.nameField);
     menu.renaming = column.ui.typingIn(kRenameField) || name != menu.selectedRecording;
-    bool save = fieldKey == 1;
-    bool cancel = fieldKey == -1;
+    bool save = nameResult == FieldResult::Accepted;
+    bool cancel = nameResult == FieldResult::Cancelled;
     if (menu.renaming) {
         const ButtonPair saveOrCancel = column.buttonPair("Save name", "Cancel", true);
         save = save || saveOrCancel.leftPressed;

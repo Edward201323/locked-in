@@ -670,16 +670,16 @@ void Ui::clickTextField(int id, double textLeft, const std::string& text) {
     }
 }
 
-int Ui::editTextField(double textLeft, std::string& text, size_t maxLength) {
+FieldResult Ui::editTextField(double textLeft, std::string& text, size_t maxLength) {
     if (selectsAllWhenFocused_) edit_.selectAll(text);
     selectsAllWhenFocused_ = false;
     edit_.keepWithin(text);
     if (!held_) selecting_ = false;
     if (selecting_ && !clicked_) edit_.selectTo(cursorPositionAt(mouseX_, textLeft, text));
     for (const KeyPress& press : presses_) edit_.apply(press, text, maxLength, copied_);
-    if (!enter_ && !escape_) return 0;
+    if (!enter_ && !escape_) return FieldResult::Editing;
     focused_ = -1;
-    return escape_ ? -1 : 1;
+    return escape_ ? FieldResult::Cancelled : FieldResult::Accepted;
 }
 
 void Ui::drawTextField(const Box& box, double textLeft, const std::string& text, bool isFocused, bool hovered) {
@@ -698,13 +698,14 @@ void Ui::drawTextField(const Box& box, double textLeft, const std::string& text,
     if (isFocused && showsCursor) rect(positionOf(edit_.cursor()), box.y + 5, 1.5, box.h - 10, theme::strong);
 }
 
-int Ui::textField(int id, double x, double y, double w, std::string& text, size_t maxLength) {
+FieldResult Ui::textField(int id, double x, double y, double w, std::string& text, size_t maxLength) {
     const Box box{x, y, w, 28};
     const double textLeft = x + 8;
     const bool hovered = hovering(box.x, box.y, box.w, box.h);
     if (clicked_ && hovered) clickTextField(id, textLeft, text);
     const bool isFocused = focused_ == id;
-    const int result = isFocused ? editTextField(textLeft, text, maxLength) : 0;
+    FieldResult result = FieldResult::Editing;
+    if (isFocused) result = editTextField(textLeft, text, maxLength);
     drawTextField(box, textLeft, text, isFocused, hovered);
     return result;
 }
