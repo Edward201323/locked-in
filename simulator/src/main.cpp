@@ -628,7 +628,6 @@ int main(int argc, char** argv) {
     {
         std::map<std::string, std::vector<Vec3>> outlines;
         for (size_t i = 0; i < robot.links.size(); ++i) {
-            if (static_cast<int>(i) == robot.root) continue;
             BodyPoints part{static_cast<int>(i), {}};
             for (const Visual& visual : robot.links[i].visuals) {
                 if (!outlines.count(visual.meshPath)) outlines[visual.meshPath] = outermostPoints(meshFiles[visual.meshPath], 160);
@@ -641,6 +640,7 @@ int main(int argc, char** argv) {
     auto tableDepthAt = [&](const std::vector<Mat4>& placed) {
         double deepest = -1e300;
         for (const BodyPoints& part : body) {
+            if (part.link == robot.root) continue;  // it stands on the table
             for (const Vec3& point : part.points) {
                 const Vec3 p = transformPoint(placed[part.link], point);
                 deepest = std::max(deepest, floorAt(p.x, p.y) + kClearance - p.z);
@@ -868,7 +868,10 @@ int main(int argc, char** argv) {
         if (!cameraGlides) return placeCamera(to);
         if (glide && glide->end() == to) return;
         if (from == to) return glide.reset();
-        glide.emplace(from, to, cameraRoom);
+        std::vector<Vec3> arm;
+        const std::vector<Mat4> placed = forwardKinematics(robot, jointValues);
+        for (const BodyPoints& part : body) for (const Vec3& point : part.points) arm.push_back(transformPoint(placed[part.link], point));
+        glide.emplace(from, to, cameraRoom, arm);
         glideStartedAt = glfwGetTime();
     };
 
