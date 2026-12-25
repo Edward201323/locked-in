@@ -30,11 +30,11 @@ class HierarchyBuilder {
 public:
     HierarchyBuilder(const std::vector<Box>& items, uint32_t maxItemsInLeaf)
         : items_(items), maxItemsInLeaf_(maxItemsInLeaf) {
-        centres_.reserve(items.size());
-        for (const Box& box : items) centres_.push_back((box.low + box.high) * 0.5f);
         tree_.itemOrder.resize(items.size());
         std::iota(tree_.itemOrder.begin(), tree_.itemOrder.end(), 0);
         tree_.nodes.reserve(items.size() * 2);
+        centres_.reserve(items.size());
+        for (const Box& box : items) centres_.push_back((box.low + box.high) * 0.5f);
     }
 
     BoundingVolumeHierarchy build() {
