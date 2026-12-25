@@ -62,7 +62,7 @@ ChildProcess::~ChildProcess() {
     stop();
 }
 
-bool ChildProcess::start(const std::vector<std::string>& command, std::string& error, bool finishesItself) {
+bool ChildProcess::start(const std::vector<std::string>& command, std::string& error, bool finishesWhenInputCloses) {
     stop();
     lastLine_.clear();
     partial_.clear();
@@ -87,7 +87,7 @@ bool ChildProcess::start(const std::vector<std::string>& command, std::string& e
     pid_ = pid;
     output_ = outputPipe[0];
     input_ = inputPipe[1];
-    finishesItself_ = finishesItself;
+    finishesWhenInputCloses_ = finishesWhenInputCloses;
     for (int end : {output_, input_}) {
         fcntl(end, F_SETFL, O_NONBLOCK);
         fcntl(end, F_SETFD, FD_CLOEXEC);
@@ -119,7 +119,7 @@ void ChildProcess::letGo() {
     if (output_ >= 0) close(output_);
     output_ = -1;
     pid_ = -1;
-    finishesItself_ = false;
+    finishesWhenInputCloses_ = false;
 }
 
 void ChildProcess::endLine() {
@@ -162,7 +162,7 @@ bool ChildProcess::running() {
 
 void ChildProcess::stop() {
     if (pid_ < 0) return;
-    if (finishesItself_) {
+    if (finishesWhenInputCloses_) {
         letGo();
         return;
     }
