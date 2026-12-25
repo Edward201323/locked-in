@@ -123,7 +123,7 @@ struct BorderLengths {
     float whole = 0;
     float gentle = 0;
     float smoothIntoWide = 0;
-    float finelyIntoWide = 0;
+    float fineIntoWide = 0;
 };
 
 BorderLengths measureBorder(const Surfaces& surfaces, uint32_t f) {
@@ -137,7 +137,7 @@ BorderLengths measureBorder(const Surfaces& surfaces, uint32_t f) {
         if (squaredChordAcross < surfaces.gentleSquaredChord) border.gentle += edgeLength;
         const bool isIntoWide = surfaces.faces[other].width > surfaces.faces[f].width / 3;
         if (isIntoWide) border.smoothIntoWide += edgeLength;
-        if (isIntoWide && squaredChordAcross < kFineSquaredChord) border.finelyIntoWide += edgeLength;
+        if (isIntoWide && squaredChordAcross < kFineSquaredChord) border.fineIntoWide += edgeLength;
     });
     return border;
 }
@@ -189,7 +189,7 @@ bool isFlat(const Surfaces& surfaces, uint32_t f) {
 
     const bool hasFewSmoothWideNeighbours = border.smoothIntoWide < 0.4f * border.whole;
     if (hasFewSmoothWideNeighbours) return true;
-    const bool turnsCoarselyIntoWide = border.finelyIntoWide < 0.1f * border.whole;
+    const bool turnsCoarselyIntoWide = border.fineIntoWide < 0.1f * border.whole;
     return turnsCoarselyIntoWide && !isStepOfCurve(surfaces, f);
 }
 

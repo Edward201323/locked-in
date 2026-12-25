@@ -152,9 +152,9 @@ void BendFinder::examineEndEdge(uint32_t face, uint32_t edge, uint32_t other) {
     end.borderLengthWithSimilar += edgeLength;
 
     const float kLeastCosineBetweenAxes = 0.9f;
-    const bool isOnSamePipe = otherId != kNone && std::fabs(dot(cylinder.axis, surfaces_.cylinders[otherId].axis)) >
-                                                      kLeastCosineBetweenAxes;
-    if (isOnSamePipe) connections_.push_back({id, endIndex, otherId});
+    if (otherId == kNone) return;
+    const float cosineBetweenAxes = std::fabs(dot(cylinder.axis, surfaces_.cylinders[otherId].axis));
+    if (cosineBetweenAxes > kLeastCosineBetweenAxes) connections_.push_back({id, endIndex, otherId});
 }
 
 bool BendFinder::reachesFromEdge(uint32_t face, Vec3f from, Vec3f direction, float distance) const {
