@@ -9,7 +9,7 @@ namespace studio {
 
 struct MeshData {
     std::vector<float> vertices;
-    int floatsPerVertex;
+    int floatsPerVertex = 6;
     std::vector<uint32_t> indices;
 };
 
