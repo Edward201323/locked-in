@@ -10,17 +10,17 @@ bool isAllowed(char c) {
     return isLetter || isDigit || c == '-' || c == '_' || c == ' ';
 }
 
-bool areBothSpacesOrNeither(char a, char b) {
-    return (a == ' ') == (b == ' ');
+bool isWordBoundary(char before, char after) {
+    return (before == ' ') != (after == ' ');
 }
 
 size_t startOfWord(const std::string& text, size_t index) {
-    while (index > 0 && areBothSpacesOrNeither(text[index - 1], text[std::min(index, text.size() - 1)])) --index;
+    while (index > 0 && !isWordBoundary(text[index - 1], text[std::min(index, text.size() - 1)])) --index;
     return index;
 }
 
 size_t endOfWord(const std::string& text, size_t index) {
-    while (index < text.size() && areBothSpacesOrNeither(text[index], text[index > 0 ? index - 1 : 0])) ++index;
+    while (index < text.size() && !isWordBoundary(text[index > 0 ? index - 1 : 0], text[index])) ++index;
     return index;
 }
 
@@ -58,12 +58,12 @@ void TextEdit::keepWithin(const std::string& text) {
 
 size_t TextEdit::leftOfCursor(const KeyPress& press, const std::string& text) const {
     if (cursor_ == 0) return 0;
-    return press.word ? startOfWord(text, cursor_ - 1) : cursor_ - 1;
+    return press.byWord ? startOfWord(text, cursor_ - 1) : cursor_ - 1;
 }
 
 size_t TextEdit::rightOfCursor(const KeyPress& press, const std::string& text) const {
     if (cursor_ >= text.size()) return text.size();
-    return press.word ? endOfWord(text, cursor_ + 1) : cursor_ + 1;
+    return press.byWord ? endOfWord(text, cursor_ + 1) : cursor_ + 1;
 }
 
 void TextEdit::move(size_t index, bool keepsSelecting) {
@@ -79,22 +79,22 @@ bool TextEdit::removeSelection(std::string& text) {
     return true;
 }
 
-void TextEdit::type(char character, std::string& text, size_t longest) {
+void TextEdit::type(char character, std::string& text, size_t maxLength) {
     if (!isAllowed(character)) return;
     removeSelection(text);
-    if (text.size() >= longest) return;
+    if (text.size() >= maxLength) return;
     text.insert(cursor_, 1, character);
     placeCursor(cursor_ + 1);
 }
 
-void TextEdit::press(const KeyPress& press, std::string& text, size_t longest, std::string& copied) {
-    const bool endsSelection = hasSelection() && !press.shift;
+void TextEdit::apply(const KeyPress& press, std::string& text, size_t maxLength, std::string& copied) {
+    const bool collapsesSelection = hasSelection() && !press.shift;
     switch (press.key) {
     case Key::Left:
-        move(endsSelection ? selectionBegin() : leftOfCursor(press, text), press.shift);
+        move(collapsesSelection ? selectionBegin() : leftOfCursor(press, text), press.shift);
         break;
     case Key::Right:
-        move(endsSelection ? selectionEnd() : rightOfCursor(press, text), press.shift);
+        move(collapsesSelection ? selectionEnd() : rightOfCursor(press, text), press.shift);
         break;
     case Key::Home:
         move(0, press.shift);
@@ -121,7 +121,7 @@ void TextEdit::press(const KeyPress& press, std::string& text, size_t longest, s
         if (press.key == Key::Cut) removeSelection(text);
         break;
     case Key::Type:
-        type(press.character, text, longest);
+        type(press.character, text, maxLength);
         break;
     }
 }

@@ -49,15 +49,13 @@ public:
 
     std::string takeCopied();
 
-    void begin(int width, int height, double scale, double mouseX, double mouseY, bool clicked, bool held);
+    void begin(int widthPixels, int heightPixels, double pixelsPerPoint, double mouseX, double mouseY, bool clicked,
+               bool held);
 
     void rect(double x, double y, double w, double h, Color color, double radius = 0);
 
     void panel(double x, double y, double w, double h, Color color, double radius = 0);
     bool over(double x, double y) const;
-
-    void clip(double x, double y, double w, double h);
-    void unclip();
 
     double beginScroll(int id, double x, double y, double w, double h);
     void endScroll(double contentHeight, double wheel);
@@ -65,7 +63,7 @@ public:
     void line(double x0, double y0, double x1, double y1, double width, Color color);
 
     void text(double x, double y, const std::string& words, double size, Color color);
-    void textIn(double x, double y, double h, const std::string& words, double size, Color color);
+    void textIn(double x, double y, double rowHeight, const std::string& words, double size, Color color);
     double textWidth(const std::string& words, double size) const;
     void icon(Icon kind, double centreX, double centreY, double size, Color color);
 
@@ -84,14 +82,14 @@ public:
     void heading(double x, double y, double h, const std::string& label);
     void caption(double x, double y, const std::string& label);
 
-    bool slider(int id, double x, double y, double w, const std::string& label, const std::string& value,
+    bool slider(int id, double x, double y, double w, const std::string& label, const std::string& valueText,
                 double& fraction);
 
     bool progress(int id, double x, double y, double w, double& fraction, bool seekable);
 
     bool toggle(double x, double y, double w, const std::string& label, bool& on, bool enabled = true);
 
-    int textField(int id, double x, double y, double w, std::string& text, size_t longest);
+    int textField(int id, double x, double y, double w, std::string& text, size_t maxLength);
 
     void focus(int id);
 
@@ -134,17 +132,22 @@ private:
     bool loadFont(const std::string& fontFile, std::string& error);
     void makeVertexArray();
 
-    void glyph(double x, double y, unsigned char character, double size, Color color);
+    void clip(double x, double y, double w, double h);
+    void unclip();
+    const Box& clippedTo() const { return batches_.back().box; }
+
+    void glyph(double x, double y, int characterIndex, double pointsPerAtlasPixel, Color color);
+    std::vector<std::string> wrapLines(const std::string& words, double width, double size) const;
     void ring(double centreX, double centreY, double radius, double width, Color color);
     void labelWithKey(const Box& box, const std::string& label, double size, Color ink, Color keyInk, bool centred);
     void drawBatch(const Batch& batch, size_t endVertex);
 
-    bool isPretendClicked(const std::string& label);
+    bool addClickable(const std::string& label, bool hovered);
     bool isDragging(int id) const { return draggedSlider_ == id && (held_ || clicked_); }
 
     size_t cursorPositionAt(double mouseX, double textLeft, const std::string& text) const;
     void clickTextField(int id, double textLeft, const std::string& text);
-    int editTextField(double textLeft, std::string& text, size_t longest);
+    int editTextField(double textLeft, std::string& text, size_t maxLength);
     void drawTextField(const Box& box, double textLeft, const std::string& text, bool isFocused, bool hovered);
 
     std::vector<Vertex> vertices_;
@@ -156,9 +159,9 @@ private:
     unsigned int vertexArray_ = 0;
     unsigned int buffer_ = 0;
     unsigned int fontTexture_ = 0;
-    int width_ = 1;
-    int height_ = 1;
-    double scale_ = 1;
+    int widthPixels_ = 1;
+    int heightPixels_ = 1;
+    double pixelsPerPoint_ = 1;
     double mouseX_ = 0;
     double mouseY_ = 0;
     bool clicked_ = false;
@@ -167,7 +170,7 @@ private:
     long frame_ = 0;
 
     int focused_ = -1;
-    bool fieldClicked_ = false;
+    bool keepsFocusThisFrame_ = false;
     bool selectsAllWhenFocused_ = false;
     bool selecting_ = false;
     double lastClickSeconds_ = -10;
