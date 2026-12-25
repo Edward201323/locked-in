@@ -27,6 +27,7 @@ const Head kM2{{{0, 1.4}, {0.7, 1.32}, {1.1, 1.20}, {1.4, 1.02}, {1.62, 0.75}, {
 // So the cross is a narrow well that light seldom gets out of. With a floor that rises to the ends of the arms, one of them always faces the
 // camera, shines, and looks like a bar that sticks out.
 const double kLean = 0.13, kLeanAtTip = 0.49;
+const double kLip = 0.10;  // how wide the worn edge of the cross is
 
 struct Screw {
     Vec3 seat, out;
@@ -160,6 +161,11 @@ public:
     }
 };
 
+// A cheap screw is pressed, not turned: its head is a little uneven, and so are the lights in it.
+Vec3 dents(Vec3 p, double turned) {
+    return Vec3{std::sin(5.1 * p.x + 2.3 * p.y + 7 * turned) + std::sin(3.7 * p.y - 1.9 * p.x + 3 * turned), std::sin(4.3 * p.y - 2.9 * p.x + 5 * turned) + std::sin(4.9 * p.x + 1.7 * p.y + turned), 0} * 0.04;
+}
+
 void addHead(Builder& to, Builder& well, const Head& head, double turned) {
     // The directions: evenly round, and each corner of the cross.
     std::vector<double> angles;
@@ -177,32 +183,41 @@ void addHead(Builder& to, Builder& well, const Head& head, double turned) {
     std::vector<Vec3> rim, foot;                  // of the cross
     const double top = head.outline.front().second;
     for (double angle : angles) {
-        const Vec3 way{std::cos(angle + turned), std::sin(angle + turned), 0};
-        const double inner = crossAt(head, angle);
+        const double half = head.arm / 2, c = std::cos(angle) * crossAt(head, angle), s = std::sin(angle) * crossAt(head, angle);
+        const double along = std::max(std::fabs(c), std::fabs(s)), aside = std::min(std::fabs(c), std::fabs(s));
+        // The same place on a wider or narrower cross: corners stand over corners.
+        auto onCross = [&](double wider, double longer) {
+            const double half2 = half + wider, u = half2 + (along - half) * (head.tip + longer - half2) / (head.tip - half), v = aside * half2 / half;
+            const Vec3 at = std::fabs(c) >= std::fabs(s) ? Vec3{std::copysign(u, c), std::copysign(v, s), 0} : Vec3{std::copysign(v, c), std::copysign(u, s), 0};
+            return Vec3{at.x * std::cos(turned) - at.y * std::sin(turned), at.x * std::sin(turned) + at.y * std::cos(turned), 0};
+        };
+        // The edge of the cross is worn round, so it shines in places where the head around it does not.
+        const Vec3 lip = onCross(kLip, kLip), edge = onCross(0, 0);
+        const double inner = length(lip);
+        const Vec3 way = lip * (1 / inner);
         for (size_t i = 0; i < rings; ++i) {
             const auto [r, h] = head.outline[i];
             // The slope from the pieces before and after; the foot stands upright.
             const auto before = head.outline[i > 0 ? i - 1 : 0], after = head.outline[std::min(i + 1, rings - 1)];
-            const double along = after.first - before.first, down = before.second - after.second, long_ = std::hypot(along, down);
-            const Vec3 normal = i == 0 ? Vec3{0, 0, 1} : way * (down / long_) + Vec3{0, 0, along / long_};
+            const double reach = after.first - before.first, down = before.second - after.second, long_ = std::hypot(reach, down);
+            const Vec3 normal = i == 0 ? Vec3{0, 0, 1} : way * (down / long_) + Vec3{0, 0, reach / long_};
             const double out = std::max(r, inner);
-            round.push_back(to.add(way * out + Vec3{0, 0, r < inner ? heightAt(head, inner) : h}, normal));
+            const Vec3 at = way * out;
+            round.push_back(to.add(at + Vec3{0, 0, r < inner ? heightAt(head, inner) : h}, normalize(normal + dents(at, turned))));
         }
-        rim.push_back(way * inner + Vec3{0, 0, heightAt(head, inner)});
-        // The same place on the smaller cross of the floor: corners stand over corners.
-        const double half = head.arm / 2, lowHalf = half - kLean * head.depth, lowTip = head.tip - kLeanAtTip * head.depth;
-        const double c = std::cos(angle) * inner, s = std::sin(angle) * inner, along = std::max(std::fabs(c), std::fabs(s)), aside = std::min(std::fabs(c), std::fabs(s));
-        const double lowAlong = lowHalf + (along - half) * (lowTip - lowHalf) / (head.tip - half), lowAside = aside * lowHalf / half;
-        const Vec3 low = std::fabs(c) >= std::fabs(s) ? Vec3{std::copysign(lowAlong, c), std::copysign(lowAside, s), 0} : Vec3{std::copysign(lowAside, c), std::copysign(lowAlong, s), 0};
-        foot.push_back({low.x * std::cos(turned) - low.y * std::sin(turned), low.x * std::sin(turned) + low.y * std::cos(turned), top - head.depth});
+        round.push_back(to.add(edge + Vec3{0, 0, heightAt(head, inner) - kLip}, normalize(normalize(edge - lip) + Vec3{0, 0, 0.3})));
+        rim.push_back(edge + Vec3{0, 0, heightAt(head, inner) - kLip});
+        foot.push_back(onCross(-kLean * head.depth, -kLeanAtTip * head.depth) + Vec3{0, 0, top - head.depth});
     }
     const Vec3 middle{0, 0, top - head.depth - 0.15};
     for (size_t a = 0; a < count; ++a) {
         const size_t b = (a + 1) % count;
         for (size_t i = 0; i + 1 < rings; ++i) {
-            const uint32_t p = round[a * rings + i], q = round[b * rings + i];
+            const uint32_t p = round[a * (rings + 1) + i], q = round[b * (rings + 1) + i];
             to.indices.insert(to.indices.end(), {p, p + 1, q + 1, p, q + 1, q});
         }
+        const uint32_t p = round[a * (rings + 1)], q = round[b * (rings + 1)];
+        to.indices.insert(to.indices.end(), {p, q, round[b * (rings + 1) + rings], p, round[b * (rings + 1) + rings], round[a * (rings + 1) + rings]});
         well.flat(rim[a], rim[b], foot[b]), well.flat(rim[a], foot[b], foot[a]);
         well.flat(middle, foot[a], foot[b]);
     }
