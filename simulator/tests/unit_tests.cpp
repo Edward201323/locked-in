@@ -5,6 +5,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -32,6 +33,7 @@
 #include "selfcollision.h"
 #include "shapes.h"
 #include "stl.h"
+#include "surface_quality.h"
 #include "udp.h"
 #include "urdf.h"
 
@@ -519,39 +521,16 @@ void testStl(const std::string& folder) {
         CHECK_NEAR(worst, 0, 1e-6);
     }
 
-    test("smoothNormals: with the limit above 90 degrees a cube's corners are rounded off evenly, whichever way its faces are cut");
+    test("smoothNormals: a curve is smooth as long as its steps are within the limit, and keeps its facets beyond it");
     {
-        // A corner that two of a face's triangles share must not count that face twice.
-        std::vector<Triangle> cutOtherwise;
-        const std::vector<Triangle> cube = boxTriangles({-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5});
-        for (size_t t = 0; t < cube.size(); t += 2) {
-            const Vec3 a = cube[t][0], b = cube[t][1], c = cube[t][2], d = cube[t + 1][2];
-            cutOtherwise.push_back({a, b, d}), cutOtherwise.push_back({b, c, d});
+        const Mesh flat = meshOf(cylinderTriangles(0.02, 0.05, 12), folder);  // in steps of 30 degrees
+        Mesh within = flat, beyond = flat;
+        smoothNormals(within, 35), smoothNormals(beyond, 25);
+        for (size_t corner = 0; corner < flat.vertices.size() / 6; ++corner) {
+            const Vec3 p = cornerPosition(flat, corner), before = cornerNormal(flat, corner);
+            CHECK_VEC(cornerNormal(within, corner), std::fabs(before.z) > 0.5 ? before : normalize({p.x, p.y, 0}), 1e-4);
+            CHECK_VEC(cornerNormal(beyond, corner), before, 1e-6);
         }
-        for (const std::vector<Triangle>& triangles : {cube, cutOtherwise}) {
-            Mesh smoothed = meshOf(triangles, folder);
-            CHECK(smoothed.triangleCount() == 12);
-            smoothNormals(smoothed, 100);
-            for (size_t corner = 0; corner < smoothed.vertices.size() / 6; ++corner) {
-                CHECK_VEC(cornerNormal(smoothed, corner), normalize(cornerPosition(smoothed, corner)), 1e-5);
-            }
-        }
-    }
-
-    test("smoothNormals: a box of three different sides gets one normal per corner, pointing outwards");
-    {
-        Mesh smoothed = binary;
-        smoothNormals(smoothed, 100);
-        const Vec3 middle = (low + high) * 0.5;
-        std::map<std::tuple<double, double, double>, Vec3> normals;
-        for (size_t corner = 0; corner < smoothed.vertices.size() / 6; ++corner) {
-            const Vec3 p = cornerPosition(smoothed, corner), n = cornerNormal(smoothed, corner), from = p - middle;
-            CHECK_NEAR(length(n), 1, 1e-6);
-            CHECK(n.x * from.x > 0 && n.y * from.y > 0 && n.z * from.z > 0);
-            CHECK_VEC(n, normals.emplace(std::make_tuple(p.x, p.y, p.z), n).first->second, 1e-6);
-            CHECK_VEC(p, cornerPosition(binary, corner), 0);
-        }
-        CHECK(normals.size() == 8);
     }
 
     test("smoothNormals: a ball of flat triangles gets one normal per point, pointing outwards");
@@ -797,7 +776,138 @@ double furthestFromFacets(const Mesh& mesh) {
     return most;
 }
 
+// A turned part and the way its surface truly faces at each corner of each triangle. The profile goes from the axis at
+// the top, outwards and down, back to the axis at the bottom: each step runs from one ring to the next, with the true
+// facing (outwards, up) at both.
+struct Turned {
+    std::vector<Triangle> triangles;
+    std::vector<Vec3> facing;
+};
+struct ProfileStep {
+    double r0, z0, r1, z1, out0, up0, out1, up1;
+};
+
+Turned turnedPart(const std::vector<ProfileStep>& profile, int slices) {
+    Turned part;
+    for (const ProfileStep& s : profile) {
+        for (int slice = 0; slice < slices; ++slice) {
+            Vec3 at[4], n[4];
+            for (int k = 0; k < 4; ++k) {
+                const double angle = 2 * kPi * ((slice + (k == 1 || k == 2)) % slices) / slices;
+                const bool lower = k >= 2;
+                double r = lower ? s.r1 : s.r0;
+                if (std::fabs(r) < 1e-9) r = 0;  // the cosine of a quarter turn is not quite nothing
+                const double out = lower ? s.out1 : s.out0;
+                at[k] = asFloats({r * std::cos(angle), r * std::sin(angle), lower ? s.z1 : s.z0});
+                n[k] = {out * std::cos(angle), out * std::sin(angle), lower ? s.up1 : s.up0};
+            }
+            // From above and outside: 0 and 1 on the upper or inner ring, 2 and 3 on the lower or outer one.
+            const int cuts[2][2][3] = {{{0, 3, 2}, {0, 2, 1}}, {{0, 3, 1}, {1, 3, 2}}};
+            for (const auto& t : cuts[slice % 2]) {
+                if (length(cross(at[t[1]] - at[t[0]], at[t[2]] - at[t[0]])) < 1e-12) continue;  // on the axis
+                part.triangles.push_back({at[t[0]], at[t[1]], at[t[2]]});
+                for (int k : t) part.facing.push_back(n[k]);
+            }
+        }
+    }
+    return part;
+}
+
+// A quarter arc of a profile about (r, z), from one angle to another, in steps. A hollow one faces its centre.
+void addArc(std::vector<ProfileStep>& profile, double r, double z, double radius, double from, double to, int steps, bool hollow) {
+    const double sign = hollow ? -1 : 1;
+    for (int i = 0; i < steps; ++i) {
+        const double a = from + (to - from) * i / steps, b = from + (to - from) * (i + 1) / steps;
+        profile.push_back({r + radius * std::cos(a), z + radius * std::sin(a), r + radius * std::cos(b), z + radius * std::sin(b),
+                           sign * std::cos(a), sign * std::sin(a), sign * std::cos(b), sign * std::sin(b)});
+    }
+}
+
+double furthestFromTruth(const Turned& part, double limit, const std::string& folder) {
+    Mesh mesh = meshOf(part.triangles, folder);
+    CHECK(mesh.triangleCount() == part.triangles.size());
+    smoothNormals(mesh, limit);
+    double most = 0;
+    for (size_t corner = 0; corner < part.facing.size(); ++corner) most = std::max(most, degreesBetween(cornerNormal(mesh, corner), part.facing[corner]));
+    return most;
+}
+
 void testNormals(const std::string& folder) {
+    test("smoothNormals: a block with rounded edges has flat sides and round edges, exactly");
+    {
+        const double halfX = 0.03, halfZ = 0.008, radius = 0.002, bar = 0.09;
+        for (int steps : {3, 5, 9, 18}) {  // an edge in steps of 30, 18, 10 and 5 degrees
+            Mesh block = meshOf(barTriangles(roundedOutline(halfX, halfZ, radius, steps), bar), folder);
+            smoothNormals(block, 35);
+            double flatWorst = 0, roundWorst = 0, endWorst = 0;
+            for (size_t t = 0; t < block.triangleCount(); ++t) {
+                const Vec3 a = cornerPosition(block, t * 3), b = cornerPosition(block, t * 3 + 1), c = cornerPosition(block, t * 3 + 2);
+                const Vec3 facing = normalize(cross(b - a, c - a));
+                for (int k = 0; k < 3; ++k) {
+                    const Vec3 p = cornerPosition(block, t * 3 + k), n = cornerNormal(block, t * 3 + k);
+                    const Vec3 inside{std::max(-(halfX - radius), std::min(halfX - radius, p.x)), p.y,
+                                      std::max(-(halfZ - radius), std::min(halfZ - radius, p.z))};
+                    if (std::fabs(facing.y) > 0.5) endWorst = std::max(endWorst, degreesBetween(n, facing));
+                    else if (std::max(std::fabs(facing.x), std::fabs(facing.z)) > 0.99999) flatWorst = std::max(flatWorst, degreesBetween(n, facing));
+                    else roundWorst = std::max(roundWorst, degreesBetween(n, p - inside));
+                }
+            }
+            const std::string detail = std::to_string(steps) + " steps: flat " + number(flatWorst) + ", round " + number(roundWorst) + ", ends " + number(endWorst) + " degrees";
+            CHECK_MSG(flatWorst < 1e-3, detail);
+            CHECK_MSG(roundWorst < 0.1, detail);
+            CHECK_MSG(endWorst < 1e-3, detail);
+        }
+    }
+
+    test("smoothNormals: a bevel does not tilt the faces beside it, and stays inside its own turn");
+    {
+        for (double bevel : {12.0, 20.0, 30.0}) {
+            // The bevel leaves the top by `bevel` degrees and is 0.4 mm wide.
+            const double x = 0.02, z = 0.01, wide = 0.0004, c = std::cos(bevel * kDegrees), s = std::sin(bevel * kDegrees);
+            Mesh slab = meshOf(barTriangles({{-x, 0, -z}, {x, 0, -z}, {x, 0, z - wide * s}, {x - wide * c, 0, z}, {-x + wide * c, 0, z}, {-x, 0, z - wide * s}}, 0.08), folder);
+            const Mesh flat = slab;
+            smoothNormals(slab, 35);
+            for (size_t corner = 0; corner < slab.vertices.size() / 6; ++corner) {
+                const Vec3 facing = cornerNormal(flat, corner), n = cornerNormal(slab, corner);
+                const bool onBevel = std::fabs(facing.z) > 0.01 && std::fabs(facing.z) < 0.9999;
+                if (onBevel) CHECK_MSG(degreesBetween(n, facing) < bevel + 0.01, number(degreesBetween(n, facing)));
+                else CHECK_MSG(degreesBetween(n, facing) < 1e-3, "a face beside a bevel of " + number(bevel) + " degrees leans by " + number(degreesBetween(n, facing)));
+            }
+        }
+    }
+
+    test("smoothNormals: two wide flat faces that meet at a shallow angle keep their edge");
+    {
+        for (double pitch : {4.0, 7.0, 16.0}) {  // half the angle the two sides of the roof meet at
+            const double x = 0.03, rise = x * std::tan(pitch * kDegrees);
+            Mesh house = meshOf(barTriangles({{-x, 0, 0}, {x, 0, 0}, {x, 0, 0.02}, {0, 0, 0.02 + rise}, {-x, 0, 0.02}}, 0.07), folder);
+            smoothNormals(house, 35);
+            CHECK_MSG(furthestFromFacets(house) < 1e-3, "a roof of " + number(pitch) + " degrees leans by " + number(furthestFromFacets(house)));
+        }
+    }
+
+    test("smoothNormals: rings, domes and cones face the way they were turned");
+    {
+        const int slices = 48;
+        const double R = 0.008, h = 0.012, f = 0.002, plate = 0.025, thick = 0.003;
+        // A boss on a plate, with a fillet around its top and a hollow one around its foot.
+        std::vector<ProfileStep> boss{{0, h, R - f, h, 0, 1, 0, 1}};
+        addArc(boss, R - f, h - f, f, kPi / 2, 0, 6, false);
+        boss.push_back({R, h - f, R, f, 1, 0, 1, 0});
+        addArc(boss, R + f, f, f, kPi, 1.5 * kPi, 6, true);
+        boss.push_back({R + f, 0, plate, 0, 0, 1, 0, 1});
+        boss.push_back({plate, 0, plate, -thick, 1, 0, 1, 0});
+        boss.push_back({plate, -thick, 0, -thick, 0, -1, 0, -1});
+        CHECK_NEAR(furthestFromTruth(turnedPart(boss, slices), 35, folder), 0, 0.05);
+        std::vector<ProfileStep> dome;
+        addArc(dome, 0, 0.01, 0.01, kPi / 2, 0, 18, false);
+        dome.push_back({0.01, 0.01, 0.01, 0, 1, 0, 1, 0});
+        dome.push_back({0.01, 0, 0, 0, 0, -1, 0, -1});
+        CHECK_NEAR(furthestFromTruth(turnedPart(dome, slices), 35, folder), 0, 0.05);
+        const double out = std::cos(std::atan2(0.008, 0.02)), up = std::sin(std::atan2(0.008, 0.02));
+        CHECK_NEAR(furthestFromTruth(turnedPart({{0, 0.02, 0.004, 0.02, 0, 1, 0, 1}, {0.004, 0.02, 0.012, 0, out, up, out, up}, {0.012, 0, 0, 0, 0, -1, 0, -1}}, slices), 35, folder), 0, 0.05);
+    }
+
     test("smoothNormals: solids that only touch keep their own normals");
     {
         const double s = 0.01;
@@ -827,6 +937,26 @@ void testNormals(const std::string& folder) {
         }
         return most;
     };
+
+    test("smoothNormals: a place whose zero is written -0 is the same place");
+    {
+        // Half the triangles write their zeros with a minus sign, as some programs do.
+        std::string data = binaryStl(cylinder);
+        for (size_t t = 0; t < cylinder.size(); t += 2) {
+            for (int k = 0; k < 9; ++k) {
+                float value;
+                std::memcpy(&value, &data[84 + t * 50 + 12 + k * 4], 4);
+                if (value == 0) value = -0.0f;
+                std::memcpy(&data[84 + t * 50 + 12 + k * 4], &value, 4);
+            }
+        }
+        writeFile(folder + "/minus-zero.stl", data);
+        Mesh mesh;
+        std::string error;
+        CHECK_MSG(loadStl(folder + "/minus-zero.stl", mesh, error), error);
+        smoothNormals(mesh, 35);
+        CHECK_NEAR(furthestOnCylinder(mesh, mesh.triangleCount()), 0, 0.01);
+    }
 
     test("smoothNormals: triangles with no area, or next to none, do not tilt their neighbours");
     {
@@ -890,6 +1020,37 @@ void testNormals(const std::string& folder) {
         Mesh wheel = meshOf(cylinderTriangles(radius, height, 6000), folder);
         smoothNormals(wheel, 35);
         CHECK_NEAR(furthestOnCylinder(wheel, wheel.triangleCount()), 0, 0.1);
+    }
+
+    test("smoothNormals: on the real arm's parts flat faces are flat, round ones round, and edges survive");
+    {
+        // surface_quality.h says what is measured. Flat shading would be perfectly flat, so roundness and the soft edges are
+        // held as well.
+        Robot robot;
+        std::string error;
+        CHECK(loadUrdf(TEST_URDF, robot, error));
+        std::set<std::string> files;
+        for (const Link& link : robot.links) {
+            for (const Visual& visual : link.visuals) files.insert(visual.meshPath);
+        }
+        quality::Score all;
+        for (const std::string& file : files) {
+            Mesh mesh;
+            CHECK_MSG(loadStl(file, mesh, error), error);
+            const quality::Truth truth = quality::findTruth(mesh);
+            smoothNormals(mesh, 35);
+            const quality::Score score = quality::score(truth, mesh);
+            CHECK_MSG(score.flatness() < 0.005, file + ": " + number(score.flatness()) + " degrees");
+            all.add(score);
+        }
+        CHECK(all.flatArea > 0.6 * (all.flatArea + all.roundArea + all.otherArea));  // it did find the flat faces
+        CHECK_MSG(all.roundness() < 0.15, number(all.roundness()));
+        CHECK_MSG(all.hardKept > 0.9999 * all.hardLength, number(all.hardKept / all.hardLength));
+        CHECK_MSG(all.softKept > 0.985 * all.softLength, number(all.softKept / all.softLength));
+        CHECK_MSG(all.shallowKept > 0.99 * all.shallowLength, number(all.shallowKept / all.shallowLength));
+        CHECK_MSG(all.roundChord < 0.05 * all.roundArea, number(all.roundChord / all.roundArea));
+        CHECK_MSG(all.freeChord < 0.6 * all.otherArea, number(all.freeChord / all.otherArea));
+        CHECK(all.notUnit == 0 && all.backwards == 0);
     }
 }
 
