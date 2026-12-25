@@ -718,9 +718,20 @@ int main(int argc, char** argv) {
         glfwTerminate();
         return 1;
     }
-    if (placeWindow) {
+    if (placeWindow && !hidden) {
         glfwSetWindowPos(window, windowAt[0], windowAt[1]);
-        if (!hidden) glfwShowWindow(window);
+        glfwShowWindow(window);
+    } else if (hidden) {
+        // Nobody sees where it is. On the screen with the finest pixels, pictures do not get smaller when another one is plugged in.
+        int count = 0, x = 0, y = 0;
+        float finest = 0;
+        GLFWmonitor** const monitors = glfwGetMonitors(&count);
+        for (int i = 0; i < count; ++i) {
+            float scale = 0, vertical = 0;
+            glfwGetMonitorContentScale(monitors[i], &scale, &vertical);
+            if (scale > finest) finest = scale, glfwGetMonitorPos(monitors[i], &x, &y);
+        }
+        if (count > 0) glfwSetWindowPos(window, x + 40, y + 60);
     }
     glfwMakeContextCurrent(window);
     glfwSwapInterval(options.bench > 0 ? 0 : 1);
