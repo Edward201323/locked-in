@@ -134,8 +134,8 @@ void addHeadVertices(const Screw& screw, double slotAngle, std::vector<float>& v
             const Vec3 onHeadMm = (outward * ring.radius + screw.out * ring.height) * screw.radiusMm;
             const Vec3 p = (screw.seatMm + onHeadMm) * kMetresPerMillimetre;
             const Vec3 n = outward * std::sin(ring.slopeRadians) + screw.out * std::cos(ring.slopeRadians);
-            const Vec3 headTag{ring.radius * std::cos(angle - slotAngle), ring.radius * std::sin(angle - slotAngle), 1};
-            for (Vec3 v : {p, n, headTag}) {
+            const Vec3 headPositionAndIsScrew{ring.radius * std::cos(angle - slotAngle), ring.radius * std::sin(angle - slotAngle), 1};
+            for (Vec3 v : {p, n, headPositionAndIsScrew}) {
                 for (double value : {v.x, v.y, v.z}) vertices.push_back(static_cast<float>(value));
             }
         }

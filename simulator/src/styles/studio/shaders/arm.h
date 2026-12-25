@@ -6,14 +6,14 @@ namespace studio {
 const char* const kArmVertex = R"(
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec3 aScrewTag;
+layout(location = 2) in vec3 aHeadPositionAndIsScrew;
 layout(location = 3) in float aOpenness;
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
 centroid out vec3 vPosition;
 centroid out vec3 vNormal;
 centroid out vec3 vLocal;
-centroid out vec3 vScrewTag;
+centroid out vec3 vHeadPositionAndIsScrew;
 centroid out float vOpenness;
 
 void main() {
@@ -21,7 +21,7 @@ void main() {
     vPosition = world.xyz;
     vNormal = mat3(uModel) * aNormal;
     vLocal = aPosition;
-    vScrewTag = aScrewTag;
+    vHeadPositionAndIsScrew = aHeadPositionAndIsScrew;
     vOpenness = aOpenness;
     gl_Position = uViewProjection * world;
 }
@@ -151,16 +151,17 @@ float distanceToGround(vec3 from, vec3 direction) {
     return toTable;
 }
 
-float alongRayNearestToBox(vec3 start, vec3 ray, vec3 halfSize, float along, out vec3 onBox) {
+float rayDistanceNearestToBox(vec3 start, vec3 ray, vec3 halfSize, float firstGuess, out vec3 onBox) {
+    float rayDistance = firstGuess;
     onBox = vec3(0.0);
     for (int k = 0; k < 8; ++k) {
-        onBox = clamp(start + ray * along, -halfSize, halfSize);
-        along = max(dot(onBox - start, ray), 0.0);
+        onBox = clamp(start + ray * rayDistance, -halfSize, halfSize);
+        rayDistance = max(dot(onBox - start, ray), 0.0);
     }
-    return along;
+    return rayDistance;
 }
 
-float alongRayWhereItEntersBox(vec3 start, vec3 ray, vec3 halfSize, float ifItMisses) {
+float rayDistanceToBoxEntry(vec3 start, vec3 ray, vec3 halfSize, float ifItMisses) {
     vec3 slope = 1.0 / (abs(ray) + 1e-6) * sign(ray + 1e-9);
     vec3 toLowSides = (-halfSize - start) * slope;
     vec3 toHighSides = (halfSize - start) * slope;
@@ -183,10 +184,14 @@ vec3 groundLight(vec2 fromTableCentre) {
     return textureLod(uTableLight, 0.5 + 0.5 * fromTableCentre / uTableHalf, 3.0).rgb;
 }
 
+vec3 colorOfFrontOverBack(vec4 front, vec4 back) {
+    return mix(back.rgb, front.rgb, front.a / max(front.a + back.a * (1.0 - front.a), 1e-4));
+}
+
 vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 towardMainLight) {
-    float ground = distanceToGround(from, direction);
+    float groundDistance = distanceToGround(from, direction);
     vec4 all = vec4(0.0);
-    float nearest = 1e6;
+    float nearestDistance = 1e6;
     for (int i = 0; i < uReflectionBoxCount; ++i) {
         if (i == uOwnReflectionBox) continue;
         mat4 toBox = uWorldToReflectionBox[i];
@@ -195,30 +200,30 @@ vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 
         vec3 start = (toBox * vec4(from, 1.0)).xyz;
         vec3 ray = mat3(toBox) * direction;
 
-        float along = max(dot(-start, ray), 0.0);
-        float coneWidth = coneWidthPerMetre * along + 0.0004;
+        float rayDistance = max(dot(-start, ray), 0.0);
+        float coneWidth = coneWidthPerMetre * rayDistance + 0.0004;
         vec3 core = max(halfSize - coneWidth, 0.25 * halfSize);
         vec3 onCore;
-        along = alongRayNearestToBox(start, ray, core, along, onCore);
-        float covered = 1.0 - smoothstep(0.0, 2.0 * coneWidth, distance(start + ray * along, onCore));
+        rayDistance = rayDistanceNearestToBox(start, ray, core, rayDistance, onCore);
+        float covered = 1.0 - smoothstep(0.0, 2.0 * coneWidth, distance(start + ray * rayDistance, onCore));
         if (covered <= 0.0) continue;
 
-        along = alongRayWhereItEntersBox(start, ray, halfSize, along);
-        vec3 normalInBox = roundedBoxNormal(start + ray * along, halfSize);
+        rayDistance = rayDistanceToBoxEntry(start, ray, halfSize, rayDistance);
+        vec3 normalInBox = roundedBoxNormal(start + ray * rayDistance, halfSize);
         vec3 normal = normalInBox * mat3(toBox);
-        covered *= smoothstep(-coneWidth, coneWidth, ground - along + 0.001);
+        covered *= smoothstep(-coneWidth, coneWidth, groundDistance - rayDistance + 0.001);
         if (boxIsTable) covered *= from.z < uTableTop ? 1.0 - smoothstep(0.3, 0.7, abs(normal.z)) : 0.0;
 
         vec3 light = groundLight(uReflectionBoxGroundFromTableCentre[i]);
         light *= 0.16 + 0.84 * max(dot(normal, towardMainLight), 0.0) / towardMainLight.z;
-        vec3 color = uReflectionBoxColor[i] * light / PI;
-        if (along < nearest) {
-            all.rgb = mix(all.rgb, color, covered / max(covered + all.a * (1.0 - covered), 1e-4));
+        vec4 box = vec4(uReflectionBoxColor[i] * light / PI, covered);
+        if (rayDistance < nearestDistance) {
+            all.rgb = colorOfFrontOverBack(box, all);
         } else {
-            all.rgb = mix(color, all.rgb, all.a / max(all.a + covered * (1.0 - all.a), 1e-4));
+            all.rgb = colorOfFrontOverBack(all, box);
         }
         all.a += covered * (1.0 - all.a);
-        if (covered > 0.5) nearest = min(nearest, along);
+        if (covered > 0.5) nearestDistance = min(nearestDistance, rayDistance);
     }
     return all;
 }
@@ -228,7 +233,7 @@ const char* const kArmFragment = R"(
 centroid in vec3 vPosition;
 centroid in vec3 vNormal;
 centroid in vec3 vLocal;
-centroid in vec3 vScrewTag;
+centroid in vec3 vHeadPositionAndIsScrew;
 centroid in float vOpenness;
 uniform vec3 uColor;
 uniform float uRoughness;
@@ -296,7 +301,7 @@ bool isMetalOfServo() {
     return isHorn || isPlugPin;
 }
 
-void addGroovesAndLabelOfServo(inout Surface surface) {
+Surface withGroovesAndLabelOfServo(Surface surface) {
     vec3 mm = vLocal * 1000.0;
     float pixel = max(fwidth(mm.x), max(fwidth(mm.y), fwidth(mm.z)));
     float toGroove = min(abs(mm.z - 10.6), abs(mm.z + 10.2));
@@ -311,6 +316,7 @@ void addGroovesAndLabelOfServo(inout Surface surface) {
         surface.roughness = 0.30;
         surface.matte = mix(surface.matte, kRedEdge, 1.0 - smoothstep(0.7, 0.7 + pixel, insideLabel));
     }
+    return surface;
 }
 
 float hash(float n) {
@@ -335,40 +341,46 @@ vec2 slopeAndShadeOfPrintedRows(vec3 across, float rowHeight) {
     return vec2(slope, shade);
 }
 
-float addPrintedRows(inout vec3 normal, inout vec3 light) {
+struct PrintedRows {
+    vec3 normal;
+    float brightness;
+    float extraRoughness;
+};
+
+PrintedRows printedRowsHere(vec3 smoothNormal) {
     const float kNozzleStroke = 0.00042;
     const float kLayerHeight = 0.0002;
     vec3 facet = normalize(cross(dFdx(vLocal), dFdy(vLocal)));
     bool isFlatTop = abs(dot(facet, uPrintedAlong)) > 0.95;
-    vec3 acrossRows = isFlatTop ? normalize(uPrintedAlong.yzx + uPrintedAlong.zxy) : uPrintedAlong;
+    vec3 diagonalOfFlatTop = normalize(uPrintedAlong.yzx + uPrintedAlong.zxy);
+    vec3 acrossRows = isFlatTop ? diagonalOfFlatTop : uPrintedAlong;
     vec2 slopeAndShade = slopeAndShadeOfPrintedRows(acrossRows, isFlatTop ? kNozzleStroke : kLayerHeight);
     vec3 slopeDirection = mat3(uModel) * acrossRows;
-    slopeDirection -= normal * dot(slopeDirection, normal);
-    vec3 smoothNormal = normal;
-    normal = normalize(normal + slopeDirection * slopeAndShade.x * 0.16);
+    slopeDirection -= smoothNormal * dot(slopeDirection, smoothNormal);
+    vec3 normal = normalize(smoothNormal + slopeDirection * slopeAndShade.x * 0.16);
     float grazing = 1.0 - abs(dot(smoothNormal, uTowardMainLight));
-    light *= 1.0 + (0.008 + 0.030 * grazing) * slopeAndShade.y + 1.1 * dot(normal - smoothNormal, uTowardMainLight);
-    float extraRoughness = isFlatTop ? -0.08 : 0.06 * slopeAndShade.y;
-    return extraRoughness;
-}
-
-Surface surfaceHere(float extraRoughness) {
-    bool isScrew = vScrewTag.z > 0.5;
-    if (isScrew) return Surface(vec3(0.0), vec3(0.90, 0.88, 0.85), 0.42);
-    if (uIsServo && isMetalOfServo()) return Surface(vec3(0.0), vec3(0.62, 0.61, 0.59), 0.34);
-    if (uIsObject) {
-        return Surface(uColor * (1.0 - uMetallic), mix(vec3(0.04), uColor, uMetallic), clamp(uRoughness, 0.1, 1.0));
-    }
-    Surface surface = Surface(uColor, vec3(uIsServo ? 0.028 : 0.04), clamp(uRoughness + extraRoughness, 0.3, 0.7));
-    if (uIsServo) addGroovesAndLabelOfServo(surface);
-    return surface;
+    float brightness =
+        1.0 + (0.008 + 0.030 * grazing) * slopeAndShade.y + 1.1 * dot(normal - smoothNormal, uTowardMainLight);
+    return PrintedRows(normal, brightness, isFlatTop ? -0.08 : 0.06 * slopeAndShade.y);
 }
 
 float brightnessOutsideScrewSlot() {
-    float pixel = max(fwidth(vScrewTag.x), fwidth(vScrewTag.y)) + 1e-5;
-    vec2 onHead = abs(vScrewTag.xy);
+    float pixel = max(fwidth(vHeadPositionAndIsScrew.x), fwidth(vHeadPositionAndIsScrew.y)) + 1e-5;
+    vec2 onHead = abs(vHeadPositionAndIsScrew.xy);
     float outsideSlot = max(min(onHead.x, onHead.y) - 0.15, max(onHead.x, onHead.y) - 0.62);
     return mix(0.10, 1.0, smoothstep(-0.5, 0.5, outsideSlot / pixel));
+}
+
+Surface surfaceHere(bool isScrew, float extraRoughness) {
+    if (isScrew) return Surface(vec3(0.0), vec3(0.90, 0.88, 0.85) * brightnessOutsideScrewSlot(), 0.42);
+    if (uIsServo) {
+        if (isMetalOfServo()) return Surface(vec3(0.0), vec3(0.62, 0.61, 0.59), 0.34);
+        return withGroovesAndLabelOfServo(Surface(uColor, vec3(0.028), clamp(uRoughness + extraRoughness, 0.3, 0.7)));
+    }
+    if (uIsObject) {
+        return Surface(uColor * (1.0 - uMetallic), mix(vec3(0.04), uColor, uMetallic), clamp(uRoughness, 0.1, 1.0));
+    }
+    return Surface(uColor, vec3(0.04), clamp(uRoughness + extraRoughness, 0.3, 0.7));
 }
 
 vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float roughness, vec3 nearbyArmRadiance) {
@@ -390,12 +402,16 @@ void main() {
     if (!gl_FrontFacing) normal = -normal;
     vec4 light = gatherLightFromPixelsBeside(normal);
     float extraRoughness = 0.0;
-    if (uPrintedAlong != vec3(0.0)) extraRoughness = addPrintedRows(normal, light.rgb);
-    Surface surface = surfaceHere(extraRoughness);
-    if (vScrewTag.z > 0.5) {
-        light.a = 1.0;
-        surface.reflectanceHeadOn *= brightnessOutsideScrewSlot();
+    bool isPrinted = uPrintedAlong != vec3(0.0);
+    if (isPrinted) {
+        PrintedRows rows = printedRowsHere(normal);
+        normal = rows.normal;
+        light.rgb *= rows.brightness;
+        extraRoughness = rows.extraRoughness;
     }
+    bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
+    if (isScrew) light.a = 1.0;
+    Surface surface = surfaceHere(isScrew, extraRoughness);
     float open = smoothstep(0.02, 0.42, vOpenness);
     light.rgb *= mix(kLightInDeepestHoles, 1.0, open);
     light.a *= open;

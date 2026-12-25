@@ -15,7 +15,7 @@ uniform float uTableTop;
 uniform float uPaperHeight;
 uniform vec2 uTableCentre;
 uniform vec2 uTableHalf;
-const float kTableCorner = 0.03;
+const float kTableCornerRadius = 0.03;
 const float kTableTolerance = 0.001;
 
 float square(float x) {
@@ -23,8 +23,8 @@ float square(float x) {
 }
 
 float distanceOutsideTable(vec2 fromCentre) {
-    vec2 q = abs(fromCentre) - uTableHalf + kTableCorner;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - kTableCorner;
+    vec2 q = abs(fromCentre) - uTableHalf + kTableCornerRadius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - kTableCornerRadius;
 }
 
 vec2 pointOnDisc(int i, int count, float radius) {
