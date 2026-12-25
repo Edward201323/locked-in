@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "stl.h"
+
 namespace normals {
 
 namespace {
@@ -18,30 +20,38 @@ uint64_t hashOf(const Vec3f& p) {
     return hash ^ hash >> 32;
 }
 
-class EdgeTable {
+const uint32_t kExponentAndTopMantissaValues = 1 << 15;
+
+uint32_t exponentAndTopMantissaBits(float x) {
+    uint32_t bits;
+    std::memcpy(&bits, &x, sizeof bits);
+    return bits >> 16 & (kExponentAndTopMantissaValues - 1);
+}
+
+class FirstEdges {
 public:
-    explicit EdgeTable(const WeldedMesh& mesh)
+    explicit FirstEdges(const WeldedMesh& mesh)
         : mesh_(mesh), newestAtPoint_(mesh.points.size(), kNone), olderAtSamePoint_(mesh.cornerCount()) {}
 
     uint32_t findWithSameEnds(uint32_t edge) const {
-        const uint32_t wantedSum = sumOfEnds(edge);
-        uint32_t other = newestAtPoint_[laterEnd(edge)];
-        while (other != kNone && sumOfEnds(other) != wantedSum) other = olderAtSamePoint_[other];
-        return other;
+        const uint32_t smallerEnd = smallerEndOf(edge);
+        uint32_t first = newestAtPoint_[largerEndOf(edge)];
+        while (first != kNone && smallerEndOf(first) != smallerEnd) first = olderAtSamePoint_[first];
+        return first;
     }
 
     void add(uint32_t edge) {
-        uint32_t& newest = newestAtPoint_[laterEnd(edge)];
+        uint32_t& newest = newestAtPoint_[largerEndOf(edge)];
         olderAtSamePoint_[edge] = newest;
         newest = edge;
     }
 
 private:
-    uint32_t laterEnd(uint32_t edge) const {
-        return std::max(mesh_.pointOfCorner[edge], mesh_.pointOfCorner[nextCorner(edge)]);
+    uint32_t smallerEndOf(uint32_t edge) const {
+        return std::min(mesh_.pointOfCorner[edge], mesh_.pointOfCorner[nextCorner(edge)]);
     }
-    uint32_t sumOfEnds(uint32_t edge) const {
-        return mesh_.pointOfCorner[edge] + mesh_.pointOfCorner[nextCorner(edge)];
+    uint32_t largerEndOf(uint32_t edge) const {
+        return std::max(mesh_.pointOfCorner[edge], mesh_.pointOfCorner[nextCorner(edge)]);
     }
 
     const WeldedMesh& mesh_;
@@ -59,14 +69,14 @@ WeldedMesh::WeldedMesh(const std::vector<float>& vertices) {
 }
 
 void WeldedMesh::weldCorners(const std::vector<float>& vertices) {
-    const uint32_t corners = static_cast<uint32_t>(vertices.size() / 6);
+    const uint32_t corners = static_cast<uint32_t>(vertices.size() / kFloatsPerVertex);
     pointOfCorner.resize(corners);
     points.reserve(corners / 4);
     size_t tableSize = 64;
     while (tableSize < corners) tableSize *= 2;
     std::vector<uint32_t> table(tableSize, kNone);
     for (uint32_t c = 0; c < corners; ++c) {
-        const float* vertex = &vertices[static_cast<size_t>(c) * 6];
+        const float* vertex = &vertices[c * kFloatsPerVertex];
         const Vec3f p{withoutNegativeZero(vertex[0]), withoutNegativeZero(vertex[1]), withoutNegativeZero(vertex[2])};
         size_t slot = hashOf(p) & (tableSize - 1);
         while (table[slot] != kNone && std::memcmp(&points[table[slot]], &p, sizeof p) != 0) {
@@ -89,7 +99,8 @@ void WeldedMesh::setTolerances() {
         low = minPerAxis(low, p);
         high = maxPerAxis(high, p);
     }
-    positionTolerance = 1.2e-5f * length(high - low);
+    const float kPositionToleranceOverPartSize = 1.2e-5f;
+    positionTolerance = kPositionToleranceOverPartSize * length(high - low);
     sliverHeight = 0.5f * positionTolerance;
 }
 
@@ -111,21 +122,24 @@ void WeldedMesh::measureTriangles(const std::vector<float>& vertices) {
         if (doubledAreas[t] > 0) {
             triangleNormals[t] = normal * (1 / doubledAreas[t]);
         } else {
-            const float* fileNormal = &vertices[static_cast<size_t>(t) * 18 + 3];
-            triangleNormals[t] = {fileNormal[0], fileNormal[1], fileNormal[2]};
+            const float* vertex = &vertices[t * 3 * kFloatsPerVertex];
+            triangleNormals[t] = {vertex[3], vertex[4], vertex[5]};
         }
     }
 }
 
 void WeldedMesh::pairEdges() {
     twinOfEdge.assign(cornerCount(), kNone);
-    EdgeTable table(*this);
+    FirstEdges firstEdges(*this);
     std::vector<uint32_t> crowded;
     for (uint32_t edge = 0; edge < cornerCount(); ++edge) {
-        const uint32_t first = table.findWithSameEnds(edge);
+        const uint32_t first = firstEdges.findWithSameEnds(edge);
         if (first == kNone) {
-            table.add(edge);
-        } else if (twinOfEdge[first] == kNone && pointOfCorner[first] != pointOfCorner[edge]) {
+            firstEdges.add(edge);
+            continue;
+        }
+        const bool runsOppositeWay = pointOfCorner[first] != pointOfCorner[edge];
+        if (twinOfEdge[first] == kNone && runsOppositeWay) {
             twinOfEdge[first] = edge;
             twinOfEdge[edge] = first;
         } else {
@@ -136,54 +150,51 @@ void WeldedMesh::pairEdges() {
 
     std::sort(crowded.begin(), crowded.end());
     crowded.erase(std::unique(crowded.begin(), crowded.end()), crowded.end());
-    std::vector<uint32_t> firstOfEachEdge(cornerCount());
-    for (uint32_t edge = 0; edge < cornerCount(); ++edge) firstOfEachEdge[edge] = table.findWithSameEnds(edge);
-    pairCrowdedEdges(crowded, firstOfEachEdge);
+    std::vector<uint32_t> firstWithSameEnds(cornerCount());
+    for (uint32_t edge = 0; edge < cornerCount(); ++edge) firstWithSameEnds[edge] = firstEdges.findWithSameEnds(edge);
+    pairCrowdedEdges(crowded, firstWithSameEnds);
 }
 
-void WeldedMesh::pairCrowdedEdges(const std::vector<uint32_t>& firstEdges,
-                                  const std::vector<uint32_t>& firstOfEachEdge) {
+void WeldedMesh::pairCrowdedEdges(const std::vector<uint32_t>& crowdedEdges,
+                                  const std::vector<uint32_t>& firstWithSameEnds) {
     struct Crowd {
         int triangles = 0;
-        uint32_t sameWay = kNone;
-        uint32_t otherWay = kNone;
+        uint32_t edgeOneWay = kNone;
+        uint32_t edgeOtherWay = kNone;
     };
-    std::vector<Crowd> crowds(firstEdges.size());
+    std::vector<Crowd> crowds(crowdedEdges.size());
     for (uint32_t edge = 0; edge < cornerCount(); ++edge) {
-        const uint32_t first = firstOfEachEdge[edge];
-        const auto found = std::lower_bound(firstEdges.begin(), firstEdges.end(), first);
-        if (found == firstEdges.end() || *found != first) continue;
+        const uint32_t first = firstWithSameEnds[edge];
+        const auto found = std::lower_bound(crowdedEdges.begin(), crowdedEdges.end(), first);
+        const bool isCrowded = found != crowdedEdges.end() && *found == first;
+        if (!isCrowded) continue;
         twinOfEdge[edge] = kNone;
         if (isSliver[edge / 3]) continue;
-        Crowd& crowd = crowds[found - firstEdges.begin()];
+        Crowd& crowd = crowds[found - crowdedEdges.begin()];
         ++crowd.triangles;
         if (pointOfCorner[edge] == pointOfCorner[first]) {
-            crowd.sameWay = edge;
+            crowd.edgeOneWay = edge;
         } else {
-            crowd.otherWay = edge;
+            crowd.edgeOtherWay = edge;
         }
     }
     for (const Crowd& crowd : crowds) {
-        if (crowd.triangles != 2 || crowd.sameWay == kNone || crowd.otherWay == kNone) continue;
-        twinOfEdge[crowd.sameWay] = crowd.otherWay;
-        twinOfEdge[crowd.otherWay] = crowd.sameWay;
+        const bool isPair = crowd.triangles == 2 && crowd.edgeOneWay != kNone && crowd.edgeOtherWay != kNone;
+        if (!isPair) continue;
+        twinOfEdge[crowd.edgeOneWay] = crowd.edgeOtherWay;
+        twinOfEdge[crowd.edgeOtherWay] = crowd.edgeOneWay;
     }
 }
 
 std::vector<uint32_t> roughlyLargestFirst(const std::vector<float>& sizes) {
-    const uint32_t kBuckets = 0x8000;
-    auto bucketOf = [](float size) {
-        uint32_t bits;
-        std::memcpy(&bits, &size, sizeof bits);
-        const uint32_t exponentAndTopMantissaBits = bits >> 16 & (kBuckets - 1);
-        return kBuckets - 1 - exponentAndTopMantissaBits;
-    };
-    std::vector<uint32_t> bucketStarts(kBuckets + 1);
-    for (float size : sizes) ++bucketStarts[bucketOf(size) + 1];
-    for (uint32_t b = 1; b <= kBuckets; ++b) bucketStarts[b] += bucketStarts[b - 1];
+    const uint32_t kBuckets = kExponentAndTopMantissaValues;
+    auto bucketOf = [](float size) { return kBuckets - 1 - exponentAndTopMantissaBits(size); };
+    std::vector<uint32_t> nextInBucket(kBuckets + 1);
+    for (float size : sizes) ++nextInBucket[bucketOf(size) + 1];
+    for (uint32_t b = 1; b <= kBuckets; ++b) nextInBucket[b] += nextInBucket[b - 1];
     std::vector<uint32_t> order(sizes.size());
     for (uint32_t i = 0; i < sizes.size(); ++i) {
-        uint32_t& position = bucketStarts[bucketOf(sizes[i])];
+        uint32_t& position = nextInBucket[bucketOf(sizes[i])];
         order[position] = i;
         ++position;
     }

@@ -10,8 +10,7 @@
 void smoothNormals(Mesh& mesh, double creaseDegrees) {
     using namespace normals;
     const double kMostCreaseDegreesBeforeBoxesLookRound = 45;
-    const size_t kFloatsPerTriangle = 18;
-    if (mesh.vertices.size() < kFloatsPerTriangle) return;
+    if (mesh.triangleCount() == 0) return;
 
     const WeldedMesh welded(mesh.vertices);
     Surfaces surfaces(welded, static_cast<float>(std::min(creaseDegrees, kMostCreaseDegreesBeforeBoxesLookRound)));
