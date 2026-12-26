@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "hinge_tests.h"
 #include "materials.h"
 #include "physics/hull.h"
 #include "physics/mass.h"
@@ -1271,7 +1272,7 @@ int main(int argc, char** argv) {
         {"fast", testTunnelling},     {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
-        {"even hit", testEvenHits},
+        {"even hit", testEvenHits},   {"hinge", testHinges},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {

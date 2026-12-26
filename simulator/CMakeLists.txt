@@ -271,7 +271,7 @@ target_compile_options(physics PRIVATE -Wall -Wextra -ffp-contract=off)
 
 # The physics against formulas, without a window or the graphics chip.
 #   cmake --build simulator/build --target physics_tests && simulator/build/physics_tests [words of a test's name]
-add_executable(physics_tests tests/physics_tests.cpp)
+add_executable(physics_tests tests/physics_tests.cpp tests/hinge_tests.cpp)
 target_link_libraries(physics_tests PRIVATE physics)
 target_compile_options(physics_tests PRIVATE -Wall -Wextra)
 

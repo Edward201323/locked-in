@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "contact_points.h"
+#include "linkage.h"
 #include "mass.h"
 #include "material.h"
 #include "rigid.h"
@@ -17,6 +18,8 @@
 // Where it ends (physics_tests --sizes): things may be from 5 mm to 1 m. From 4 mm down tall cylinders tip a degree early,
 // from 2 mm on things slip out of a grip, and stacks of 1.5 mm fall. A thing may stand on one that weighs a tenth as much,
 // not on one that weighs a hundredth.
+//
+// Hinges hold bodies in chains and trees, from one that stands still. Not yet: from one that is loose, and in a ring.
 namespace physics {
 
 enum class Motion {
@@ -44,6 +47,16 @@ struct BodyPlan {
     Vec3 spin;      // Radians per second about each of the room's axes.
     Path path;      // Only for Motion::OnPath.
 };
+
+// Holds a free body B to a body A, which stands still or hangs on a hinge itself. B then has no other hinge above it. The
+// two never touch each other, but all others.
+struct HingePlan {
+    int bodyA = 0, bodyB = 0;
+    Pose inA, inB;  // Where it is in each. At an angle of 0 the two are one, and it turns B about their z.
+    double lowest = -std::numeric_limits<double>::infinity(), highest = std::numeric_limits<double>::infinity();  // Its end stops.
+    double angle = 0, speed = 0;  // Radians, and per second. They say where B is, not its plan.
+    std::optional<Motor> motor;   // At first its goal is where it is.
+};
 BodyPlan bodyOf(ShapePtr shape, const Pose& pose, const Material& material = {}, Motion motion = Motion::Free);
 
 struct Settings {
@@ -70,6 +83,9 @@ public:
     explicit World(const Settings& settings = {}) : settings_(settings) {}
 
     int add(const BodyPlan& plan);  // Gives the body's number: 0 for the first, then 1 and so on.
+    int addHinge(const HingePlan& plan);  // Gives the hinge's number, counted like the bodies.
+    void setGoal(int hinge, const Goal& goal);
+    void setMotor(int hinge, const Motor& motor);
     void step();
 
     double seconds() const { return steps_ * kStepSeconds; }
@@ -81,6 +97,11 @@ public:
     double massKg(int body) const { return bodies_[body].mass; }  // 0 if it is not free.
     bool isAsleep(int body) const { return bodies_[body].isAsleep; }
     std::vector<Touch> touches() const;
+    int hingeCount() const { return static_cast<int>(hinges_.size()); }
+    double angle(int hinge) const { return hinges_[hinge].angle; }
+    double turningSpeed(int hinge) const { return hinges_[hinge].speed; }
+    double motorTorque(int hinge) const { return hinges_[hinge].motorTorque; }  // N m, on B.
+    double drive(int hinge) const { return hinges_[hinge].drive; }  // The share of its voltage that the motor gets.
 
 private:
     // Its axes are the ones about which it turns most easily, with the centre of mass at the origin.
@@ -94,6 +115,8 @@ private:
         bool isRound = false;     // One cylinder whose ends are circles.
         Vec3 longAxis;            // Only if it is so long and thin that it spins far more easily about its length.
         double reach = 0, smallestSide = 0;
+        int hinge = -1;   // On which it hangs.
+        int hangsOn = -1;  // The body on the other side of that.
 
         Vec3 position, velocity, spin;
         Quat turn;
@@ -139,6 +162,8 @@ private:
         return body.motion == Motion::Free ? !body.isAsleep
                                            : dot(body.velocity, body.velocity) + dot(body.spin, body.spin) > 0;
     }
+    // It goes its way whatever a single other body does, so it cannot be put back to where it met one.
+    static bool isLed(const Body& body) { return body.motion == Motion::OnPath || body.hinge >= 0; }
     static bool isSlender(const Body& body) { return dot(body.longAxis, body.longAxis) > 0; }
     Moving moving(const PlacedPiece& piece) const;
 
@@ -148,6 +173,7 @@ private:
     bool findContact(NearPair& pair, const Contact* before, Contact& contact) const;
     static void carryOver(const Contact& before, Contact& contact);
     void wakeWhatIsTouched();
+    void wake(int body);
     void moveBodies();
     void stopAtWhatWasMissed(const std::vector<NearPair>& pairs);
     void letSleep();
@@ -157,6 +183,7 @@ private:
     std::vector<Body> bodies_;
     std::vector<PlacedPiece> pieces_;
     std::vector<Contact> contacts_;  // Sorted by pair.
+    std::vector<Hinge> hinges_;      // One comes after the one above it.
     long steps_ = 0;
 };
 

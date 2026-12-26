@@ -59,6 +59,7 @@
 | Physics of the scene that is placed: from its parts to bodies (`bodiesOf`), and the run (`ScenePhysics`: play, pause, step, stop) | `src/app/scene_physics.cpp`. It never writes into `SceneLayout`. How an STL part moves, by its hull and its own weight: `src/stl_body.cpp` (`StlBody`, kept in `ReadyMesh`) |
 | Physics: things that fall, slide, roll, stack and are pushed | `src/physics/world.h` (`World`, `BodyPlan`, `Playback`; a copy of a `World` is its saved state); the solver, sleeping, all its settings: `world.cpp`; what friction and bounce do: `material.h`, their numbers: `src/materials.h` |
 | Physics: shapes and where they touch | `src/physics/shape.cpp` (`polytope` takes any convex shape), `hull.cpp` (one with few sides around any points), `nearest.cpp` (the nearest points, when two will meet), `contact_points.cpp`; weight and inertia: `mass.cpp`; turns and poses: `rigid.h` |
+| Physics: hinges, their end stops, and motors on them | `HingePlan` in `src/physics/world.h`; `linkage.cpp` (`Linkage`: all that hangs on hinges, solved by how fast each hinge turns); what a motor can do: `motor.h` |
 | Physics: films of it | `tools/physics_film.cpp` |
 
 ## streamer/ (Python; talks to the arm through LeRobot)
