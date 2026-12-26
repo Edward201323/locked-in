@@ -2363,6 +2363,7 @@ def build_materials(c, root, port):
     c("it looks different, so the picture is traced anew", int(run["rubber"]["traces_started"]) > int(run["plastic"]["traces_started"]) and scene["rubber"] != scene["plastic"], run["rubber"]["traces_started"])
     c("with another friction it does not, so the picture stays", now("smoother").friction == 0.6 and run["smoother"]["traces_started"] == run["rubber"]["traces_started"] and run["smoother"]["traced"] == "done", run["smoother"]["traces_started"])
     c("undo brings the plastic back", run["undone"]["materials"] == run["plastic"]["materials"], run["undone"]["materials"])
+    # Every pixel, because both pictures are of one run. Between runs a finished picture differs in up to 84 pixels by 1 of 255.
     c("... and the picture it had", scene["undone"] == scene["plastic"], "another picture")
     c.near("a bigger part weighs more", bigger.mass, 1.0048, 1e-6)
     c("the menu shows the material and the mass", says(run["plastic"], "Plastic") and says(run["plastic"], "40 g") and says(run["rubber"], "Rubber") and says(run["rubber"], "0.90") and says(run["rubber"], "70 g") and says(run["bigger"], "1.00 kg"), texts(run["bigger"]))
