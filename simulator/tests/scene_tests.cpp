@@ -645,6 +645,18 @@ void testOlderSceneFiles(const std::string& folder) {
     CHECK_VEC(middleOf(4), Vec3({0.5, 0.1, top - 0.2 + 0.02}), 1e-12);
     checkUsualMaterials(opened.layout);
 
+    test("scene file: an SO-101 is anchored whatever the file says");
+    SavedScene withRobots = sceneWithEverything(folder);
+    CHECK_MSG(saveScene(path, withRobots, error), error);
+    const std::string asSaved = readFile(path + "/scene.xml");
+    const std::string loose = std::regex_replace(asSaved, std::regex(" follows_arm="), " anchored=\"false\" follows_arm=");
+    CHECK(loose != asSaved);
+    writeFile(path + "/scene.xml", loose);
+    CHECK_MSG(open(path, opened, error), error);
+    for (const Part& part : opened.layout.parts) {
+        if (part.shape == PartShape::Robot) CHECK_MSG(part.isAnchored, part.name);
+    }
+
     test("scene file: a scene saved before parts had a material opens as it was, with the materials of new parts");
     SavedScene everything = sceneWithEverything(folder);
     CHECK_MSG(saveScene(path, everything, error), error);
