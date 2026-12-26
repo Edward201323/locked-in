@@ -15,6 +15,7 @@ struct ReadyMesh {
     std::shared_ptr<const pathtracer::Shape> shape;
     std::shared_ptr<const Solid> solid;
     double volumeCubicMetres = 0;
+    uint64_t fingerprint = 0;  // Of its triangles. That of `mesh` is of the file they came from.
 };
 
 std::shared_ptr<const ReadyMesh> makeReady(Mesh mesh);

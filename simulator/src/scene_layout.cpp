@@ -24,13 +24,21 @@ auto valuesOf(Vec3 v) {
     return std::make_tuple(v.x, v.y, v.z);
 }
 
-auto valuesOf(const Part& part) {
+auto savedValuesOf(const Part& part) {
     return std::tuple_cat(
-        std::tie(part.id, part.name, part.shape, part.stl, part.robot, part.followsArm, part.joints,
-                 part.keepsProportions, part.xMetres, part.yMetres, part.upMetres, part.color.hue, part.color.strength,
-                 part.color.brightness, part.isPainted, part.isAnchored, part.densityKgPerM3, part.friction,
-                 part.bounce),
+        std::tie(part.name, part.shape, part.followsArm, part.joints, part.keepsProportions, part.xMetres, part.yMetres,
+                 part.upMetres, part.color.hue, part.color.strength, part.color.brightness, part.isPainted,
+                 part.isAnchored, part.densityKgPerM3, part.friction, part.bounce),
         valuesOf(part.sizeMetres), valuesOf(part.turnDegrees));
+}
+
+auto valuesOf(const Part& part) {
+    return std::tuple_cat(std::tie(part.id, part.stl, part.robot), savedValuesOf(part));
+}
+
+bool wouldBeSavedAlike(const Part& a, const Part& b) {
+    const auto trianglesOf = [](const Part& part) { return part.stl ? part.stl->fingerprint : 0; };
+    return savedValuesOf(a) == savedValuesOf(b) && trianglesOf(a) == trianglesOf(b);
 }
 
 Mat4 turnOf(const Part& part) {
@@ -143,6 +151,12 @@ bool operator==(const Part& a, const Part& b) {
 
 bool operator==(const SceneLayout& a, const SceneLayout& b) {
     return a.floorZ == b.floorZ && a.parts == b.parts && a.gravityMetresPerSecond2 == b.gravityMetresPerSecond2;
+}
+
+bool wouldBeSavedAlike(const SceneLayout& a, const SceneLayout& b) {
+    return a.floorZ == b.floorZ && a.gravityMetresPerSecond2 == b.gravityMetresPerSecond2 &&
+           std::equal(a.parts.begin(), a.parts.end(), b.parts.begin(), b.parts.end(),
+                      [](const Part& part, const Part& other) { return wouldBeSavedAlike(part, other); });
 }
 
 SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot) {

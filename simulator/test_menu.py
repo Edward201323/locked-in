@@ -2871,6 +2871,14 @@ def build_scenes(c, root, port):
             c(f"a scene that is broken ({name}) is not opened, and the reason is said", said["status"].startswith(f"Could not open {name}: ") and said["status"].endswith(why) and said["status_is_warning"] == "1", said["status"])
             c(f"... and the scene that was open stays ({name})", said["parts"] == run["opened"]["parts"] and said["scene"] == "my bench", said["scene"])
 
+    # What counts as saved is what the file holds.
+    open_again = lambda name: [*OPEN, f"click-on {name}", "wait 0.1", READ]
+    run = simulate(folder, port, ["wait 0.4", *open_again("my bench"), "state opened", *open_again("my bench"), "state again", "click-on Undo", "wait 0.1", "state undone", "quit"], STUDIO)
+    c.ran_clean(run)
+    c("opening the scene that is open is one step", number(run["again"], "undo_steps") == number(run["opened"], "undo_steps") + 1, run["again"]["undo_steps"])
+    undone = run["undone"]
+    c("... and after its Undo the scene still counts as saved", (undone["scene"], undone["scene_unsaved"], undone["undo_steps"], undone["parts"]) == ("my bench", "0", run["opened"]["undo_steps"], run["opened"]["parts"]), (undone["scene_unsaved"], undone["undo_steps"]))
+
 
 def build_leaving(c, root, port):
     """New and Open ask about a scene that is not saved. Undo after saving under another name does not go back to the other scene's file."""

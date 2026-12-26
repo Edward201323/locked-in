@@ -511,6 +511,18 @@ void testSceneFiles(const std::string& folder) {
     }
     CHECK(opened.layout.parts[3].stl == opened.layout.parts[6].stl);
 
+    test("scene file: a scene that is opened again counts as the one that was saved, and one with a change does not");
+    CHECK(wouldBeSavedAlike(opened.layout, saved.layout));
+    SceneLayout changed = opened.layout;
+    std::swap(changed.parts[3].stl, changed.parts[4].stl);
+    CHECK(!wouldBeSavedAlike(changed, saved.layout));
+    changed = opened.layout;
+    changed.parts[0].xMetres = std::nextafter(changed.parts[0].xMetres, 1);
+    CHECK(!wouldBeSavedAlike(changed, saved.layout));
+    changed = opened.layout;
+    changed.parts.pop_back();
+    CHECK(!wouldBeSavedAlike(changed, saved.layout));
+
     test("scene file: saving what was opened writes the same files");
     const std::map<std::string, std::string> files = filesIn(path);
     CHECK_MSG(files.size() == 4, std::to_string(files.size()));

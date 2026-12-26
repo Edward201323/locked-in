@@ -573,7 +573,7 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
 
 bool SceneEditor::hasUnsavedChanges() const {
     const auto saved = savedLayouts_.find(sceneName_);
-    return !(layout_ == (saved != savedLayouts_.end() ? saved->second : emptyScene_));
+    return !wouldBeSavedAlike(layout_, saved != savedLayouts_.end() ? saved->second : emptyScene_);
 }
 
 void SceneEditor::save(const std::string& name, const SavedView& view) {

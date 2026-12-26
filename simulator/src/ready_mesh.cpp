@@ -44,5 +44,7 @@ std::shared_ptr<const ReadyMesh> makeReady(Mesh mesh) {
                                                        ready->welded.indices);
     ready->solid = std::make_shared<const Solid>(ready->welded);
     ready->volumeCubicMetres = volumeOf(ready->mesh);
+    ready->fingerprint = fingerprint(reinterpret_cast<const char*>(ready->mesh.vertices.data()),
+                                     ready->mesh.vertices.size() * sizeof(float));
     return ready;
 }

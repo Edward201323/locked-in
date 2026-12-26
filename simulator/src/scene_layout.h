@@ -59,6 +59,8 @@ struct SceneLayout {
 
 bool operator==(const Part& a, const Part& b);
 bool operator==(const SceneLayout& a, const SceneLayout& b);
+// Whether their files would hold the same. The ids are not in it, and opening a scene gives its parts new ones.
+bool wouldBeSavedAlike(const SceneLayout& a, const SceneLayout& b);
 
 // The arm on its table, as the program starts.
 SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot);
