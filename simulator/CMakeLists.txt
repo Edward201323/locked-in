@@ -130,11 +130,17 @@ add_executable(simulator
   ${NORMALS_PARTS}
   src/normalstore.cpp
   src/part_file.cpp
+  src/part_mesh.cpp
   src/png.cpp
   src/ready_mesh.cpp
+  src/robot_model.cpp
   src/scene_file.cpp
   src/scene_layout.cpp
   src/simulated_arm.cpp
+  src/solids/part_bodies.cpp
+  src/solids/placement.cpp
+  src/solids/solid.cpp
+  src/solids/touching.cpp
   src/process.cpp
   src/renderer.cpp
   src/selfcollision.cpp
@@ -175,6 +181,8 @@ add_custom_target(app COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_app.sh" DE
 add_executable(simulator_tests
   tests/unit_tests.cpp
   tests/scene_tests.cpp
+  tests/placement_tests.cpp
+  tests/touching_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
   src/camera.cpp
@@ -186,11 +194,17 @@ add_executable(simulator_tests
   ${NORMALS_PARTS}
   src/normalstore.cpp
   src/part_file.cpp
+  src/part_mesh.cpp
   src/png.cpp
   src/ready_mesh.cpp
+  src/robot_model.cpp
   src/scene_file.cpp
   src/scene_layout.cpp
   src/simulated_arm.cpp
+  src/solids/part_bodies.cpp
+  src/solids/placement.cpp
+  src/solids/solid.cpp
+  src/solids/touching.cpp
   src/process.cpp
   src/selfcollision.cpp
   src/shapes.cpp

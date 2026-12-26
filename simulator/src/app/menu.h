@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -37,6 +38,7 @@ struct BuildPageState {
     std::string numberProblem;
     ListScroll partList;
     bool fileDialogRequested = false;
+    std::vector<std::filesystem::path> filesAskedAbout;  // Several at once: one object, or separate parts?
 };
 
 // Quitting, starting a new scene or opening another one. If the scene is not saved, that is asked about first.
@@ -52,7 +54,7 @@ struct LeavingScene {
 // Worked out while the menu asks whether to play the recording on the real arm.
 struct RecordingAndTable {
     std::string recording;
-    Table table;
+    SceneLayout surroundings;
     double intoTableMetres = 0;
 };
 
@@ -136,7 +138,7 @@ bool buildPageIsShown(const MenuState& menu, const ArmSession& session);
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
 void followLeaving(MenuState& menu, SceneEditor& editor);
 bool mayQuit(const MenuState& menu);
-void checkAskedRecording(MenuState& menu, const ArmSession& session, const Table& table);
+void checkAskedRecording(MenuState& menu, const ArmSession& session, const SceneLayout& layout);
 void playSelectedRecording(MenuState& menu, ArmSession& session);
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,

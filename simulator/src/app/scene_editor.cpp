@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
+#include <iterator>
 #include <set>
 
 const std::vector<NamedColor> kPartColors = {
@@ -16,7 +16,12 @@ namespace {
 const size_t kMostUndoSteps = 100;
 const size_t kMostTrianglesHeld = 2 * kMostTrianglesInScene;  // Undo steps keep the files of parts deleted since.
 const size_t kLongestBaseName = 18;
-const Vec3 kNearFrontCorner{0.25, -0.12, 0};
+const char* const kLockedWords = "The tables and the robot stay as they are while the arm is at work.";
+struct Place {
+    double x, y;
+};
+const Place kNearFrontCorner{0.25, -0.12};
+const Place kBesideArm{0, -0.25};
 
 bool isInName(char c) {
     const bool isLetter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -41,36 +46,6 @@ std::string tooBigTogether(const std::string& name) {
     return name + " does not fit: the STL parts in this scene are too big together.";
 }
 
-struct Rectangle {
-    double lowX, highX, lowY, highY;
-
-    bool overlaps(const Rectangle& other) const {
-        return lowX < other.highX && other.lowX < highX && lowY < other.highY && other.lowY < highY;
-    }
-    bool holds(const Rectangle& other) const {
-        return lowX <= other.lowX && other.highX <= highX && lowY <= other.lowY && other.highY <= highY;
-    }
-    bool holds(Vec3 point) const {
-        return point.x > lowX && point.x < highX && point.y > lowY && point.y < highY;
-    }
-    Rectangle movedBy(double x, double y) const { return {lowX + x, highX + x, lowY + y, highY + y}; }
-    Rectangle widenedBy(double margin) const {
-        return {lowX - margin, highX + margin, lowY - margin, highY + margin};
-    }
-};
-
-Rectangle rectangleAround(const Part& part) {
-    return Rectangle{-reachMetres(part, {-1, 0, 0}), reachMetres(part, {1, 0, 0}), -reachMetres(part, {0, -1, 0}),
-                     reachMetres(part, {0, 1, 0})}
-        .movedBy(part.xMetres, part.yMetres);
-}
-
-Rectangle rectangleOf(const Table& table) {
-    const double halfWidth = table.widthMetres / 2;
-    const double halfDepth = table.depthMetres / 2;
-    return Rectangle{-halfWidth, halfWidth, -halfDepth, halfDepth}.movedBy(table.centreXMetres, table.centreYMetres);
-}
-
 struct ShapeStart {
     const char* name;
     Vec3 sizeMetres;
@@ -84,53 +59,97 @@ ShapeStart startOf(PartShape shape) {
             return {"ball", {0.04, 0.04, 0.04}};
         case PartShape::Cylinder:
             return {"cylinder", {0.04, 0.04, 0.06}};
+        case PartShape::Table:
+            return {"table", {0.52, 0.40, 0.03}};
+        case PartShape::Robot:
+            return {"SO-101", Part().sizeMetres};
         case PartShape::Stl:
             return {"part", {}};
     }
+}
+
+double heightOf(const Part& part) {
+    return reachMetres(part, {0, 0, 1}) + reachMetres(part, {0, 0, -1});
+}
+
+double lengthOf(double x, double y, double z) {
+    return length({x, y, z});
+}
+
+Part between(const Part& from, const Part& to, double share) {
+    const auto mix = [&](Vec3 a, Vec3 b) { return a + (b - a) * share; };
+    Part part = to;
+    part.sizeMetres = mix(from.sizeMetres, to.sizeMetres);
+    part.turnDegrees = mix(from.turnDegrees, to.turnDegrees);
+    part.xMetres = from.xMetres + (to.xMetres - from.xMetres) * share;
+    part.yMetres = from.yMetres + (to.yMetres - from.yMetres) * share;
+    part.upMetres = from.upMetres + (to.upMetres - from.upMetres) * share;
+    return part;
+}
+
+std::string commonNameOf(const std::vector<std::filesystem::path>& paths) {
+    const size_t kShortestShared = 3;
+    std::string shared = paths[0].stem().string();
+    for (const std::filesystem::path& path : paths) {
+        const std::string other = path.stem().string();
+        size_t same = 0;
+        while (same < shared.size() && same < other.size() && shared[same] == other[same]) ++same;
+        shared.resize(same);
+    }
+    while (!shared.empty() && (shared.back() == '-' || shared.back() == '_' || shared.back() == ' ')) shared.pop_back();
+    return baseNameOf(shared.size() >= kShortestShared ? std::filesystem::path(shared + ".stl") : paths[0]);
 }
 
 }
 
 SceneEditor::SceneEditor(const ArmCollision& collision, const ArmOnScreen& armOnScreen,
                          const std::filesystem::path& scenesDir, SceneLayout& layout)
-    : scenes(scenesDir), collision_(collision), armOnScreen_(armOnScreen), layout_(layout), emptyScene_(layout) {}
-
-Part* SceneEditor::findPart(int id) {
-    for (Part& part : layout_.parts) {
-        if (part.id == id) return &part;
-    }
-    return nullptr;
+    : scenes(scenesDir),
+      collision_(collision),
+      armOnScreen_(armOnScreen),
+      layout_(layout),
+      emptyScene_(layout),
+      nextId_(static_cast<int>(layout.parts.size()) + 1) {
+    placement_.setArmJoints(armOnScreen.modelJoints);
 }
 
-const Part* SceneEditor::selected() const {
-    return const_cast<SceneEditor*>(this)->findPart(selectedId_);
+const SceneLayout& SceneEditor::layoutBefore(EditId edit) const {
+    const bool isGoingOn = edit != kWholeEdit && edit == openEdit_ && !undoSteps_.empty();
+    return isGoingOn ? undoSteps_.back().layout : layout_;
 }
 
 const Part& SceneEditor::selectedBefore(EditId edit) const {
-    if (edit == openEdit_ && !undoSteps_.empty()) {
-        for (const Part& part : undoSteps_.back().layout.parts) {
-            if (part.id == selectedId_) return part;
-        }
-    }
-    return *selected();
+    const Part* const before = layoutBefore(edit).find(selectedId_);
+    return before ? *before : *selected();
 }
 
-bool SceneEditor::isOnTheWayOfArm(const Table& table) const {
-    return collision_.wouldHitArm(table, armOnScreen_.modelJoints) ||
-           (armAhead_ && collision_.wouldHitArm(table, *armAhead_));
+bool SceneEditor::isLocked(const Part& part) const {
+    return surroundingsAreLocked_ && (part.followsArm || part.shape == PartShape::Table);
 }
 
-bool SceneEditor::mayUse(const Table& table) {
-    if (table == layout_.table) return true;
-    if (tableIsLocked_) {
-        notice = {"The table stays as it is while the arm is at work.", true};
-        return false;
-    }
-    if (isOnTheWayOfArm(table)) {
-        notice = {"The arm is in the way of that table. Move the arm first.", true};
-        return false;
-    }
-    return true;
+std::string SceneEditor::nameOf(int partId) const {
+    const Part* const part = layout_.find(partId);
+    return part ? part->name : "the floor";
+}
+
+std::string SceneEditor::whyArmForbids(const SceneLayout& after) const {
+    if (haveSameSurroundings(after, layout_)) return "";
+    if (surroundingsAreLocked_) return kLockedWords;
+    const bool isInTheWay = collision_.wouldHitArm(after, armOnScreen_.modelJoints) ||
+                            (armAhead_ && collision_.wouldHitArm(after, *armAhead_));
+    return isInTheWay ? "The arm would be in a table then. Move the arm first." : "";
+}
+
+bool SceneEditor::armForbids(const SceneLayout& after) {
+    const std::string why = whyArmForbids(after);
+    if (!why.empty()) notice = {why, true};
+    return !why.empty();
+}
+
+std::string SceneEditor::whyNot(const SceneLayout& before, const SceneLayout& after) {
+    const std::optional<Placement::Pair> pair = placement_.hindrance(before, after);
+    if (pair) return nameOf(pair->partId) + " does not fit there: " + nameOf(pair->otherId) + " is in the way.";
+    return whyArmForbids(after);
 }
 
 bool SceneEditor::isBusyWithSomethingElse() {
@@ -178,7 +197,7 @@ void SceneEditor::forgetScenesNoLongerReachable() {
 }
 
 void SceneEditor::undo() {
-    if (undoSteps_.empty() || isBusyWithSomethingElse() || !mayUse(undoSteps_.back().layout.table)) return;
+    if (undoSteps_.empty() || isBusyWithSomethingElse() || armForbids(undoSteps_.back().layout)) return;
     const UndoStep step = std::move(undoSteps_.back());
     undoSteps_.pop_back();
     layout_ = step.layout;
@@ -188,17 +207,148 @@ void SceneEditor::undo() {
     notice = {};
 }
 
-void SceneEditor::changeTable(const Table& table, EditId edit) {
-    if (table == layout_.table || !mayUse(table)) return;
-    rememberForUndo(edit);
-    layout_.table = table;
+void SceneEditor::editsEnded() {
+    const bool changedNothing = openEdit_ != kWholeEdit && !undoSteps_.empty() && undoSteps_.back().layout == layout_;
+    if (changedNothing) undoSteps_.pop_back();
+    openEdit_ = kWholeEdit;
 }
 
-void SceneEditor::changeSelected(const Part& changed, EditId edit) {
-    Part* const part = findPart(selectedId_);
+SceneLayout SceneEditor::layoutWith(const SceneLayout& before, const Part& changed) {
+    const Part& part = *before.find(changed.id);
+    SceneLayout after = before;
+    *after.find(changed.id) = changed;
+    const bool isTurned = lengthOf(changed.turnDegrees.x - part.turnDegrees.x, changed.turnDegrees.y - part.turnDegrees.y,
+                                   changed.turnDegrees.z - part.turnDegrees.z) > 0;
+    const double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightOf(changed) - heightOf(part);
+    const double kSmallestRiseMetres = 1e-9;
+    if (std::fabs(rise) < kSmallestRiseMetres) return after;
+    for (const int id : placement_.carriedBy(before, changed.id, rise < 0)) {
+        Part& carried = *after.find(id);
+        carried.upMetres += rise;
+        if (carried.followsArm) after.floorZ -= rise;  // The arm stays where it is, and the room goes the other way.
+    }
+    return after;
+}
+
+SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Part& changed) {
+    const double kStepMetres = 0.002;
+    const double kStepDegrees = 1;
+    const int kMostSteps = 40;
+    const int kHalvings = 7;
+    const Part from = *selected();
+    const double resized = length(changed.sizeMetres - from.sizeMetres);
+    const double turned = length(changed.turnDegrees - from.turnDegrees);
+    const int steps = std::clamp(static_cast<int>(std::ceil(std::max(resized / kStepMetres, turned / kStepDegrees))), 1,
+                                 kMostSteps);
+    const auto fits = [&](double share) { return whyNot(before, layoutWith(before, between(from, changed, share))).empty(); };
+    double fitting = 0;
+    double tooFar = 1;
+    for (int step = 1; step <= steps; ++step) {
+        const double share = static_cast<double>(step) / steps;
+        if (!fits(share)) {
+            tooFar = share;
+            break;
+        }
+        fitting = share;
+    }
+    for (int i = 0; i < kHalvings && fitting < 1; ++i) {
+        const double middle = (fitting + tooFar) / 2;
+        (fits(middle) ? fitting : tooFar) = middle;
+    }
+    return fitting > 0 ? layoutWith(before, between(from, changed, fitting)) : layout_;
+}
+
+void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar) {
+    const Part* const part = selected();
     if (!part || *part == changed) return;
+    const Vec3 way{changed.xMetres - part->xMetres, changed.yMetres - part->yMetres, changed.upMetres - part->upMetres};
+    if (howFar == HowFar::AsFarAsItFits && length(way) > 0) {
+        const std::optional<int> stoppedBy = moveSelectedStraight(way, edit);
+        if (stoppedBy) notice = {nameOf(*stoppedBy) + " is in the way.", true};
+        return;
+    }
+    const SceneLayout before = layoutBefore(edit);
+    SceneLayout after = layoutWith(before, changed);
+    const std::string why = whyNot(before, after);
+    if (!why.empty()) after = howFar == HowFar::AsFarAsItFits ? layoutAsFarAsItFits(before, changed) : before;
+    if (!(after == layout_)) {
+        rememberForUndo(edit);
+        layout_ = after;
+    }
+    notice = why.empty() ? Notice{} : Notice{why, true};
+}
+
+std::optional<int> SceneEditor::moveSelectedStraight(Vec3 way, EditId edit) {
+    const Placement::StraightWay possible = placement_.straightWay(layout_, *selected(), way);
+    SceneLayout after = layout_;
+    Part& moved = *after.find(selectedId_);
+    moved.xMetres += possible.done.x;
+    moved.yMetres += possible.done.y;
+    moved.upMetres = std::max(moved.upMetres + possible.done.z, 0.0);
+    const double kSmallestMoveMetres = 1e-6;
+    if (length(possible.done) < kSmallestMoveMetres) return possible.stoppedBy;
+    const std::string why = whyNot(layout_, after);
+    if (!why.empty()) {
+        notice = {why, true};
+        return std::nullopt;
+    }
     rememberForUndo(edit);
-    *part = changed;
+    layout_ = after;
+    return possible.stoppedBy;
+}
+
+void SceneEditor::dragSelectedTo(double xMetres, double yMetres, EditId edit) {
+    const double kSmallestMoveMetres = 0.0001;
+    const Part* const part = selected();
+    if (!part) return;
+    const Vec3 way{kPartXMetres.nearestTo(xMetres) - part->xMetres, kPartYMetres.nearestTo(yMetres) - part->yMetres, 0};
+    if (length(way) < kSmallestMoveMetres) return;
+    if (isLocked(*part)) {
+        notice = {kLockedWords, true};
+        return;
+    }
+    const Vec3 done = placement_.levelWay(layout_, *part, way);
+    if (length(done) < kSmallestMoveMetres / 10) return;
+    SceneLayout after = layout_;
+    after.find(selectedId_)->xMetres += done.x;
+    after.find(selectedId_)->yMetres += done.y;
+    if (armForbids(after)) return;
+    rememberForUndo(edit);
+    layout_ = after;
+}
+
+void SceneEditor::raiseSelectedTo(double upMetres, EditId edit) {
+    const double kSmallestMoveMetres = 0.0001;
+    if (!selected()) return;
+    const double rise = kPartUpMetres.nearestTo(upMetres) - selected()->upMetres;
+    if (std::fabs(rise) > kSmallestMoveMetres) moveSelectedStraight({0, 0, rise}, edit);
+}
+
+void SceneEditor::putSelectedDown() {
+    if (selected()) moveSelectedStraight({0, 0, -selected()->upMetres}, kWholeEdit);
+}
+
+bool SceneEditor::isInsideAnother(int partId) const {
+    return std::any_of(seen_.insideEachOther.begin(), seen_.insideEachOther.end(), [&](const Placement::Pair& pair) {
+        return pair.partId == partId || pair.otherId == partId;
+    });
+}
+
+void SceneEditor::lookAtScene(double now) {
+    const double kSecondsBetweenLooksAtMovingArm = 0.1;
+    placement_.setArmJoints(armOnScreen_.modelJoints);
+    const bool sameLayout = seen_.at >= 0 && seen_.layout == layout_;
+    const bool sameArm = seen_.armJoints == armOnScreen_.modelJoints;
+    const bool sameSelection = seen_.selectedId == selectedId_;
+    if (sameLayout && sameArm && sameSelection) return;
+    if (sameLayout && sameSelection && now - seen_.at < kSecondsBetweenLooksAtMovingArm) return;
+    if (!layout_.arm().robot->solidsAreReady()) return;
+    if (!sameLayout || !sameArm) seen_.insideEachOther = placement_.insideEachOther(layout_);
+    seen_.selectedHangs = selected() && placement_.hangsInTheAir(layout_, *selected());
+    seen_.layout = layout_;
+    seen_.armJoints = armOnScreen_.modelJoints;
+    seen_.selectedId = selectedId_;
+    seen_.at = now;
 }
 
 std::string SceneEditor::nameFor(const std::string& base) const {
@@ -212,84 +362,76 @@ std::string SceneEditor::nameFor(const std::string& base) const {
     }
 }
 
-Vec3 SceneEditor::freePlaceFor(const Part& part, Vec3 near) const {
-    const double kStepsPerMetre = 100;
-    const double kGapMetres = 0.01;
-    Part atOrigin = part;
-    atOrigin.xMetres = 0;
-    atOrigin.yMetres = 0;
-    const Rectangle needed = rectangleAround(atOrigin).widenedBy(kGapMetres);
-    std::vector<Rectangle> taken;
-    for (const Part& other : layout_.parts) taken.push_back(rectangleAround(other));
-    const std::vector<Vec3> armPoints = collision_.outlinePoints(armOnScreen_.modelJoints);
-    const Rectangle table = rectangleOf(layout_.table);
-    const auto isFree = [&](Vec3 place) {
-        const Rectangle there = needed.movedBy(place.x, place.y);
-        const bool isAcrossTableEdge = there.overlaps(table) && !table.holds(there);
-        const auto isInTheWay = [&](const Rectangle& other) { return other.overlaps(there); };
-        const auto isUnderArm = [&](Vec3 point) { return there.holds(point); };
-        return !isAcrossTableEdge && std::none_of(taken.begin(), taken.end(), isInTheWay) &&
-               std::none_of(armPoints.begin(), armPoints.end(), isUnderArm);
-    };
-
-    const PlaceRanges places = partPlacesAround(layout_.table);
-    std::vector<Vec3> candidates = {near};
-    for (double x = std::ceil(places.x.low * kStepsPerMetre); x <= places.x.high * kStepsPerMetre; ++x) {
-        for (double y = std::ceil(places.y.low * kStepsPerMetre); y <= places.y.high * kStepsPerMetre; ++y) {
-            candidates.push_back({x / kStepsPerMetre, y / kStepsPerMetre, 0});
-        }
+bool SceneEditor::addPart(Part part, double nearX, double nearY) {
+    part.id = nextId_;
+    const std::optional<Part> placed = placement_.onFreePlace(layout_, part, nearX, nearY);
+    if (!placed) {
+        notice = {"There is no free place for " + part.name + ". Move or delete something first.", true};
+        return false;
     }
-    const auto badness = [&](Vec3 place) {
-        const double kRatherOnTable = 10;
-        const bool isOnTable = layout_.table.distanceTo(place.x, place.y) <= 0;
-        return length(place - near) + (isOnTable ? 0 : kRatherOnTable);
-    };
-    std::sort(candidates.begin(), candidates.end(), [&](Vec3 a, Vec3 b) { return badness(a) < badness(b); });
-    const auto found = std::find_if(candidates.begin(), candidates.end(), isFree);
-    return found != candidates.end() ? *found : near;
-}
-
-void SceneEditor::addPart(Part part, Vec3 near) {
-    const Vec3 place = freePlaceFor(part, near);
-    part.id = nextId_++;
-    part.xMetres = place.x;
-    part.yMetres = place.y;
-    layout_.parts.push_back(part);
-    selectedId_ = part.id;
+    SceneLayout after = layout_;
+    after.parts.push_back(*placed);
+    if (armForbids(after)) return false;
+    ++nextId_;
+    rememberForUndo(kWholeEdit);
+    layout_ = after;
+    selectedId_ = placed->id;
+    return true;
 }
 
 void SceneEditor::addShape(PartShape shape) {
-    if (!hasRoomFor(1)) return;
+    if (!hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot())) return;
     const ShapeStart start = startOf(shape);
     Part part;
     part.shape = shape;
     part.sizeMetres = start.sizeMetres;
     part.keepsProportions = shape == PartShape::Ball;
     part.name = nameFor(start.name);
-    part.color = nextColor();
-    rememberForUndo(kWholeEdit);
-    addPart(part, kNearFrontCorner);
+    part.isPainted = shape != PartShape::Table;
+    if (shape == PartShape::Robot) {
+        part.robot = layout_.arm().robot;
+        part.joints = part.robot->foldedJoints;
+    }
+    const size_t colorBefore = nextColor_;
+    if (shape != PartShape::Table && shape != PartShape::Robot) part.color = nextColor();
+    const Part& arm = layout_.arm();
+    const bool isAdded = shape == PartShape::Robot ? addPart(part, arm.xMetres + kBesideArm.x, arm.yMetres + kBesideArm.y)
+                                                   : addPart(part, kNearFrontCorner.x, kNearFrontCorner.y);
+    if (!isAdded) nextColor_ = colorBefore;
 }
 
 void SceneEditor::copySelected() {
     const Part* const original = selected();
-    if (!original || !hasRoomFor(1)) return;
+    if (!original || !hasRoomFor(1) || (original->robot && !hasRoomForRobot())) return;
     if (original->stl && !hasRoomForTriangles(original->stl->mesh.triangleCount())) {
         notice = {tooBigTogether("Another " + original->name), true};
         return;
     }
     Part copy = *original;
-    copy.name = nameFor(withoutNumber(original->name));
-    rememberForUndo(kWholeEdit);
-    addPart(copy, {copy.xMetres, copy.yMetres, 0});
+    if (copy.followsArm) {
+        copy.followsArm = false;
+        copy.joints = armOnScreen_.modelJoints;
+    }
+    const std::string base = original->robot && original->name == startOf(PartShape::Robot).name
+                                 ? original->name
+                                 : withoutNumber(original->name);
+    copy.name = nameFor(base);
+    addPart(copy, copy.xMetres, copy.yMetres);
 }
 
 void SceneEditor::deleteSelected() {
     const Part* const part = selected();
     if (!part) return;
     const std::string name = part->name;
+    if (part->followsArm) {
+        notice = {name + " follows the real arm, so it stays. Robots that you add can be deleted.", true};
+        return;
+    }
+    SceneLayout after = layout_;
+    after.parts.erase(after.parts.begin() + (part - layout_.parts.data()));
+    if (armForbids(after)) return;
     rememberForUndo(kWholeEdit);
-    layout_.parts.erase(layout_.parts.begin() + (part - layout_.parts.data()));
+    layout_ = after;
     selectNothing();
     notice = {"Deleted " + name + ".", false};
 }
@@ -297,6 +439,14 @@ void SceneEditor::deleteSelected() {
 bool SceneEditor::hasRoomFor(size_t partCount) {
     if (layout_.parts.size() + partCount <= kMostPartsInScene) return true;
     notice = {"A scene can have " + std::to_string(kMostPartsInScene) + " parts at most.", true};
+    return false;
+}
+
+bool SceneEditor::hasRoomForRobot() {
+    const auto isRobot = [](const Part& part) { return part.shape == PartShape::Robot; };
+    const long robots = std::count_if(layout_.parts.begin(), layout_.parts.end(), isRobot);
+    if (robots < static_cast<long>(kMostRobotsInScene)) return true;
+    notice = {"A scene can have " + std::to_string(kMostRobotsInScene) + " robots at most.", true};
     return false;
 }
 
@@ -308,21 +458,26 @@ PartColor SceneEditor::nextColor() {
     return kPartColors[nextColor_++ % kPartColors.size()].color;
 }
 
-void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths) {
-    if (paths.empty() || isBusyWithSomethingElse() || !hasRoomFor(paths.size())) return;
+void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, FilesBecome become) {
+    const bool isOnePart = paths.size() == 1 || become == FilesBecome::OnePart;
+    if (paths.empty() || isBusyWithSomethingElse() || !hasRoomFor(isOnePart ? 1 : paths.size())) return;
     notice = {};
     const std::string what = paths.size() == 1 ? paths[0].filename().string() : std::to_string(paths.size()) + " files";
     const size_t trianglesBefore = stlTrianglesIn(layout_);
+    using Paths = std::vector<std::filesystem::path>;
+    std::vector<Paths> filesOfParts;
+    if (isOnePart) filesOfParts = {paths};
+    if (!isOnePart) std::transform(paths.begin(), paths.end(), std::back_inserter(filesOfParts), [](const auto& path) { return Paths{path}; });
     work_.start("Reading " + what + "...",
-                [this, paths, trianglesBefore](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+                [this, filesOfParts, trianglesBefore](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         size_t triangles = trianglesBefore;
-        std::vector<ReadFile> files;
+        std::vector<ReadFile> parts;
         std::vector<std::string> troubles;
-        for (const std::filesystem::path& path : paths) {
+        for (const Paths& files : filesOfParts) {
             if (cancelled) break;
-            ReadFile read{baseNameOf(path), {}};
+            ReadFile read{commonNameOf(files), {}};
             std::string trouble;
-            if (!readPartFile(path, StlUnits::Unknown, cancelled, read.file, trouble)) {
+            if (!readPartFiles(files, StlUnits::Unknown, cancelled, read.file, trouble)) {
                 troubles.push_back(trouble);
                 continue;
             }
@@ -332,15 +487,18 @@ void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths) {
                 continue;
             }
             triangles = withThis;
-            files.push_back(read);
+            parts.push_back(read);
         }
-        return [this, files, troubles] { addReadFiles(files, troubles); };
+        return [this, parts, troubles] { addReadFiles(parts, troubles); };
     });
 }
 
 void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<std::string> troubles) {
     std::string added;
     std::string remark;
+    const std::vector<UndoStep> undoStepsBefore = undoSteps_;
+    const SceneLayout before = layout_;
+    const int selectedBefore = selectedId_;
     for (const ReadFile& read : files) {
         const bool fits = hasRoomForTriangles(read.file.mesh->mesh.triangleCount());
         if (!fits) troubles.push_back(tooBigTogether(read.name));
@@ -353,10 +511,21 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
         const std::string numbered = nameFor(read.name);
         part.name = numbered == read.name + "-1" ? read.name : numbered;
         part.color = nextColor();
-        if (added.empty()) rememberForUndo(kWholeEdit);
-        addPart(part, kNearFrontCorner);
+        if (!addPart(part, kNearFrontCorner.x, kNearFrontCorner.y)) {
+            troubles.push_back(notice.text);
+            continue;
+        }
         added += (added.empty() ? "" : ", ") + part.name;
         remark = read.file.remark;
+    }
+    if (!added.empty()) {
+        // All the files of one go are one step for undo.
+        undoSteps_ = undoStepsBefore;
+        const SceneLayout after = std::exchange(layout_, before);
+        const int selectedAfter = std::exchange(selectedId_, selectedBefore);
+        rememberForUndo(kWholeEdit);
+        layout_ = after;
+        selectedId_ = selectedAfter;
     }
     if (!troubles.empty()) {
         const size_t more = troubles.size() - 1;
@@ -408,20 +577,20 @@ void SceneEditor::open(const std::string& name) {
     if (isBusyWithSomethingElse()) return;
     notice = {};
     const std::filesystem::path folder = scenes.pathOf(name);
-    const Footprint armBase = collision_.baseFootprint();
+    const std::shared_ptr<const RobotModel> robot = layout_.arm().robot;
     const int firstId = nextId_;
     nextId_ += static_cast<int>(kMostPartsInScene);
     work_.start("Opening " + name + "...",
-                [this, name, folder, armBase, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+                [this, name, folder, robot, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         SavedScene scene;
         std::string error;
-        const bool isOpened = openScene(folder, armBase, firstId, cancelled, scene, error);
+        const bool isOpened = openScene(folder, robot, firstId, cancelled, scene, error);
         return [this, name, scene, isOpened, error] {
             if (!isOpened) {
                 notice = {error, true};
                 return;
             }
-            if (!mayUse(scene.layout.table)) return;
+            if (armForbids(scene.layout)) return;
             const std::string hint = undoHint();
             rememberSceneForUndo();
             layout_ = scene.layout;
@@ -435,7 +604,7 @@ void SceneEditor::open(const std::string& name) {
 }
 
 void SceneEditor::startNewScene() {
-    if (isBusyWithSomethingElse() || !mayUse(emptyScene_.table)) return;
+    if (isBusyWithSomethingElse() || armForbids(emptyScene_)) return;
     const std::string hint = undoHint();
     rememberSceneForUndo();
     layout_ = emptyScene_;

@@ -1,0 +1,83 @@
+#include "part_mesh.h"
+
+#include <algorithm>
+#include <tuple>
+
+#include "scene.h"
+#include "shapes.h"
+
+namespace {
+
+auto valuesOf(const PartMeshKey& key) {
+    return std::tie(key.shape, key.width, key.depth, key.height, key.bevel, key.stl);
+}
+
+double bevelFor(std::initializer_list<double> sides) {
+    const double kBevelMetres = 0.001;
+    const double kShareOfSide = 0.1;
+    return std::min(kBevelMetres, kShareOfSide * std::min(sides));
+}
+
+double cornerRadiusOf(const PartMeshKey& key) {
+    switch (key.shape) {
+        case PartShape::Table:
+            return std::min({kTableCornerRadiusMetres, key.width / 2, key.depth / 2});
+        case PartShape::Cylinder:
+            return key.width / 2;
+        default:
+            return 2 * key.bevel;
+    }
+}
+
+}
+
+bool operator<(const PartMeshKey& a, const PartMeshKey& b) {
+    return valuesOf(a) < valuesOf(b);
+}
+
+bool operator==(const PartMeshKey& a, const PartMeshKey& b) {
+    return valuesOf(a) == valuesOf(b);
+}
+
+PartMeshKey meshKeyOf(const Part& part) {
+    const Vec3 size = part.sizeMetres;
+    switch (part.shape) {
+        case PartShape::Box:
+        case PartShape::Table:
+            return {part.shape, size.x, size.y, size.z, bevelFor({size.x, size.y, size.z}), nullptr};
+        case PartShape::Cylinder: {
+            const double width = std::max(size.x, size.y);
+            return {part.shape, width, width, size.z, bevelFor({width, size.z}), nullptr};
+        }
+        case PartShape::Ball:
+        case PartShape::Robot:
+            return {part.shape, 0, 0, 0, 0, nullptr};
+        case PartShape::Stl:
+            return {part.shape, 0, 0, 0, 0, part.stl.get()};
+    }
+}
+
+Vec3 stretchOfMesh(const Part& part) {
+    switch (part.shape) {
+        case PartShape::Ball:
+            return part.sizeMetres;
+        case PartShape::Cylinder: {
+            const double width = std::max(part.sizeMetres.x, part.sizeMetres.y);
+            return {part.sizeMetres.x / width, part.sizeMetres.y / width, 1};
+        }
+        case PartShape::Stl:
+            return stretchOf(part);
+        default:
+            return {1, 1, 1};
+    }
+}
+
+Mesh makeMeshFor(const PartMeshKey& key) {
+    if (key.shape == PartShape::Ball) return makeSphere(0.5, 64);
+    Mesh mesh = makeSlab({key.width, key.depth, key.height, cornerRadiusOf(key), key.bevel, key.bevel});
+    const float half = static_cast<float>(key.height / 2);
+    for (size_t v = 0; v < mesh.vertices.size(); v += kFloatsPerVertex) mesh.vertices[v + 2] += half;
+    mesh.low.z = -key.height / 2;
+    mesh.high.z = key.height / 2;
+    return mesh;
+}

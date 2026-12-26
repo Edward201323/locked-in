@@ -288,6 +288,8 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.leaving = {};
     } else if (onBuildPage && session.motorsOn() && session.returnToRest == ReturnToRest::NotAsked) {
         session.sendRealArmToRest();
+    } else if (onBuildPage && !menu.build.filesAskedAbout.empty()) {
+        menu.build.filesAskedAbout.clear();
     } else if (onBuildPage && menu.build.choosingScene) {
         menu.build.choosingScene = false;
     } else if (onBuildPage && editor.selected()) {
@@ -303,13 +305,13 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     }
 }
 
-void checkAskedRecording(MenuState& menu, const ArmSession& session, const Table& table) {
+void checkAskedRecording(MenuState& menu, const ArmSession& session, const SceneLayout& layout) {
     std::optional<RecordingAndTable>& known = menu.recordingAndTable;
     if (menu.page != Page::ConfirmPlayOnArm) {
         known.reset();
-    } else if (!known || known->recording != menu.selectedRecording || !(known->table == table)) {
+    } else if (!known || known->recording != menu.selectedRecording || !haveSameSurroundings(known->surroundings, layout)) {
         const std::string& name = menu.selectedRecording;
-        known = RecordingAndTable{name, table, session.recordingIntoTableMetres(name)};
+        known = RecordingAndTable{name, surroundingsOfArm(layout), session.recordingIntoTableMetres(name)};
     }
 }
 

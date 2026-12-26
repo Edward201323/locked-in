@@ -42,7 +42,7 @@ vec2 unrolledMeetingWithPaper(vec3 from, vec3 ray) {
 
 void main() {
     vec3 ray = normalize(uForward + uRight * (vTexCoord.x * 2.0 - 1.0) + uUp * (vTexCoord.y * 2.0 - 1.0));
-    vec2 unrolled = unrolledMeetingWithPaper(uEye - vec3(uTableCentre, uPaperHeight), ray);
+    vec2 unrolled = unrolledMeetingWithPaper(uEye - vec3(uPaperCentre, uPaperHeight), ray);
     vec2 at = paperToTexture(unrolled);
     float unblocked = min(textureLod(uUnblockedByArmAndObjects, at, 2.0).r, unblockedByObjects(unrolled));
     vec3 light = textureLod(uPaperLight, at, 0.0).rgb * unblocked;

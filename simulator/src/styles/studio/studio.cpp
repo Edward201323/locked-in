@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <vector>
 
 #include "../gl_tools.h"
@@ -105,13 +106,29 @@ struct PreparedMesh {
     IndexedMesh welded, fineSimplified, coarseSimplified, screws;
     Vec3 printDirection;
     bool canBeForgotten = false;
+    std::optional<OpennessSums> unfinishedOpenness;
+};
+
+// The table has a size of its own, and the paper has the size and the place of the room it closes off.
+struct Ground {
+    bool hasTable = false;
+    Vec3 tableCentre, tableHalf, tableAcross{1, 0, 0};
+    double tableTop = 0;
+    Box room{{0, 0, 0}, {0, 0, 0}};
+
+    double paperHeight() const { return room.low.z; }
+    bool operator==(const Ground& other) const {
+        return hasTable == other.hasTable && length(tableCentre - other.tableCentre) == 0 &&
+               length(tableHalf - other.tableHalf) == 0 && length(tableAcross - other.tableAcross) == 0 &&
+               tableTop == other.tableTop && room == other.room;
+    }
 };
 
 struct PaperPatch {
     bool anyObjects = false;
     std::vector<DrawItem> objectsWhenLit;
-    Box tableWhenLit;
-    Vec3 fromTableCentre;
+    Ground groundWhenLit;
+    Vec3 fromPaperCentre;
     Vec3 half;
     ShadowMaps shadows;
     Target measured;
@@ -131,7 +148,8 @@ private:
     void drawEnvironment();
     void forgetUnusedMeshes(const Frame& frame);
     void prepareNewMeshes(const Frame& frame);
-    void placeTable(const Frame& frame);
+    void goOnWithOpenness();
+    void placeGround(const Frame& frame);
 
     void resize(int width, int height);
     void deleteSizedBuffers();
@@ -164,9 +182,7 @@ private:
     void setReflectionBox(const Frame& frame, const DrawItem& item, const Box& box, Vec3 towardLight, int index);
     void developPicture(const Frame& frame);
 
-    Vec3 towardMainLight() const { return normalize(softboxes()[0].centre - table_.middle()); }
-    double tableTop() const { return table_.high.z; }
-    double paperHeight() const { return table_.low.z; }
+    Vec3 towardMainLight() const { return normalize(softboxes()[0].centre - ground_.room.middle()); }
     unsigned int textureNeverDrawnInto() const { return environmentTexture_; }
 
     Programs programs_;
@@ -178,8 +194,8 @@ private:
     std::map<int, PreparedMesh> prepared_;
     std::map<int, IndexedMesh> tableMeshes_;
 
-    Box table_{{0, 0, 0}, {0, 0, 0}};
-    Box tableWhenPaperWasLit_;
+    Ground ground_;
+    std::optional<Ground> groundWhenPaperWasLit_;
     std::vector<DrawItem> itemsWhenLit_;
     ShadowMaps shadows_;
     TextureTarget tableDome_;
@@ -210,8 +226,12 @@ void drawIndexed(const IndexedMesh& mesh) {
     glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
 }
 
-bool isTable(const DrawItem& item) {
+bool isPlatform(const DrawItem& item) {
     return item.role == Role::Platform;
+}
+
+bool hasTriangles(const Mesh& mesh) {
+    return !mesh.vertices.empty();
 }
 
 bool isObject(const DrawItem& item) {
@@ -394,6 +414,7 @@ void StudioStyle::forgetUnusedMeshes(const Frame& frame) {
         for (IndexedMesh* const uploaded : {&mesh.welded, &mesh.fineSimplified, &mesh.coarseSimplified}) {
             deleteMesh(*uploaded);
         }
+        if (mesh.unfinishedOpenness) deleteSums(*mesh.unfinishedOpenness);
         prepared = prepared_.erase(prepared);
     }
     for (auto table = tableMeshes_.begin(); table != tableMeshes_.end();) {
@@ -410,12 +431,12 @@ void StudioStyle::prepareNewMeshes(const Frame& frame) {
     const double kFineCellMetres = 0.0025;
     const double kCoarseCellMetres = 0.009;
     for (const DrawItem& item : frame.items) {
-        if (isTable(item) || prepared_.count(item.meshIndex) != 0) continue;
+        if (isPlatform(item) || prepared_.count(item.meshIndex) != 0) continue;
         const Mesh& shape = frame.meshes[item.meshIndex];
         PreparedMesh& prepared = prepared_[item.meshIndex];
         if (const std::shared_ptr<const ReadyMesh> ready = frame.meshes.readyIfAny(item.meshIndex)) {
             prepared.welded = uploadMesh(ready->welded);
-            openness_.bakeIntoAttribute(prepared.welded, shape.low, shape.high);
+            prepared.unfinishedOpenness = openness_.begin(prepared.welded, shape.low, shape.high);
             prepared.fineSimplified = uploadMesh(ready->fineSimplified);
             prepared.coarseSimplified = uploadMesh(ready->coarseSimplified);
             prepared.canBeForgotten = true;
@@ -431,14 +452,37 @@ void StudioStyle::prepareNewMeshes(const Frame& frame) {
     }
 }
 
-void StudioStyle::placeTable(const Frame& frame) {
+void StudioStyle::goOnWithOpenness() {
+    const double kMillisecondsAFrame = 5;
+    for (auto& [meshIndex, prepared] : prepared_) {
+        if (!prepared.unfinishedOpenness) continue;
+        if (openness_.isDoneWithin(kMillisecondsAFrame, prepared.welded, *prepared.unfinishedOpenness)) {
+            prepared.unfinishedOpenness.reset();
+        }
+        return;
+    }
+}
+
+void StudioStyle::placeGround(const Frame& frame) {
+    // Without a table every place counts as outside of it and below its top.
+    const Vec3 kNoTableHalf{-1, -1, 0};
+    const double kNoTableTop = 1000;
+    ground_ = {};
+    ground_.tableHalf = kNoTableHalf;
+    ground_.tableTop = kNoTableTop;
     for (const DrawItem& item : frame.items) {
-        if (!isTable(item)) continue;
+        if (!isPlatform(item)) continue;
         const Mesh& shape = frame.meshes[item.meshIndex];
+        ground_.room.low = transformPoint(item.model, shape.low);
+        ground_.room.high = transformPoint(item.model, shape.high);
+        if (!hasTriangles(shape)) continue;
         IndexedMesh& tableMesh = tableMeshes_[item.meshIndex];
         if (!tableMesh.vertexArray) tableMesh = uploadMesh(makeTableMesh(shape, kTableCornerRadiusMetres));
-        table_.low = transformPoint(item.model, shape.low);
-        table_.high = transformPoint(item.model, shape.high);
+        ground_.hasTable = true;
+        ground_.tableCentre = transformPoint(item.model, (shape.low + shape.high) * 0.5);
+        ground_.tableHalf = (shape.high - shape.low) * 0.5;
+        ground_.tableAcross = {item.model.at(0, 0), item.model.at(1, 0), 0};
+        ground_.tableTop = ground_.room.high.z;
     }
 }
 
@@ -501,14 +545,16 @@ void StudioStyle::resize(int width, int height) {
 }
 
 void StudioStyle::useScene(unsigned int program) {
-    const Vec3 tableCentre = table_.middle();
-    const Vec3 tableHalf = table_.half();
+    const Vec3 roomCentre = ground_.room.middle();
     glUseProgram(program);
-    setNumber(program, "uTableTop", tableTop());
-    setNumber(program, "uPaperHeight", paperHeight());
-    setPair(program, "uTableCentre", tableCentre.x, tableCentre.y);
-    setPair(program, "uTableHalf", tableHalf.x, tableHalf.y);
-    setNumber(program, "uPaperFlatRadiusMetres", paperFlatRadiusMetresAround(tableHalf));
+    setNumber(program, "uTableTop", ground_.tableTop);
+    setNumber(program, "uPaperHeight", ground_.paperHeight());
+    setPair(program, "uPaperCentre", roomCentre.x, roomCentre.y);
+    setPair(program, "uTableCentre", ground_.tableCentre.x, ground_.tableCentre.y);
+    setPair(program, "uTableHalf", ground_.tableHalf.x, ground_.tableHalf.y);
+    setPair(program, "uTableAcross", ground_.tableAcross.x, ground_.tableAcross.y);
+    setNumber(program, "uPaperFlatRadiusMetres", paperFlatRadiusMetresAround(ground_.room.half()));
+    setVector(program, "uOriginOfDomeDirections", {roomCentre.x, roomCentre.y, ground_.room.high.z});
     useTexture(program, "uSoftboxShadows", kSoftboxShadowUnit, shadows_.softboxes.texture);
     useTexture(program, "uDomeShadows", kDomeShadowUnit, shadows_.dome.texture);
     useTexture(program, "uTableLight", kTableLightUnit, tableLight_.texture);
@@ -517,7 +563,7 @@ void StudioStyle::useScene(unsigned int program) {
     setInteger(program, "uAnyObjectsOnPaper", patch_.anyObjects);
     useTexture(program, "uUnblockedOnPatch", kPatchUnit,
                patch_.anyObjects ? patch_.unblocked.texture : textureNeverDrawnInto());
-    setPair(program, "uPatchFromTableCentre", patch_.fromTableCentre.x, patch_.fromTableCentre.y);
+    setPair(program, "uPatchFromPaperCentre", patch_.fromPaperCentre.x, patch_.fromPaperCentre.y);
     setPair(program, "uPatchHalf", patch_.half.x, patch_.half.y);
 }
 
@@ -596,10 +642,10 @@ void StudioStyle::lightPaper() {
     useScene(program);
     useTexture(program, "uPaperLight", kPaperLightUnit, textureNeverDrawnInto());
     drawStage(program, kArmAndObjectsStage, unblockedByArmAndObjects_.target);
-    if (!(table_ == tableWhenPaperWasLit_)) {
+    if (!groundWhenPaperWasLit_ || !(ground_ == *groundWhenPaperWasLit_)) {
         drawStage(program, kOnlyTableStage, paperLight_.target);
         generateMipmaps(paperLight_.texture);
-        tableWhenPaperWasLit_ = table_;
+        groundWhenPaperWasLit_ = ground_;
     }
     generateMipmaps(unblockedByArmAndObjects_.texture);
     glEnable(GL_DEPTH_TEST);
@@ -616,24 +662,28 @@ void StudioStyle::makePatchTargets() {
 
 void StudioStyle::updatePatch(const Frame& frame) {
     const double kBelowTopMetres = 0.001;
+    const double kOnPaperMetres = 0.002;
     std::vector<DrawItem> objects;
     for (const DrawItem& item : frame.items) {
-        if (!isObject(item)) continue;
-        if (boxAround(boxCorners(frame, {item})).low.z < tableTop() - kBelowTopMetres) objects.push_back(item);
+        if (isPlatform(item)) continue;
+        const double lowest = boxAround(boxCorners(frame, {item})).low.z;
+        const bool standsBesideTable = isObject(item) ? lowest < ground_.tableTop - kBelowTopMetres
+                                                      : lowest < ground_.paperHeight() + kOnPaperMetres;
+        if (standsBesideTable) objects.push_back(item);
     }
     patch_.anyObjects = !objects.empty();
     if (!patch_.anyObjects) return;
-    if (table_ == patch_.tableWhenLit && areInSamePlaces(objects, patch_.objectsWhenLit)) return;
+    if (ground_ == patch_.groundWhenLit && areInSamePlaces(objects, patch_.objectsWhenLit)) return;
     patch_.objectsWhenLit = objects;
-    patch_.tableWhenLit = table_;
+    patch_.groundWhenLit = ground_;
     if (!patch_.unblocked.texture) makePatchTargets();
     castShadows(frame, patch_.shadows, objects);
 
     const double kLongestShadowPerHeight = 1.6;
     const double kMarginMetres = 0.03;
     const Box box = boxAround(boxCorners(frame, objects));
-    const double margin = kMarginMetres + kLongestShadowPerHeight * std::max(box.high.z - paperHeight(), 0.0);
-    patch_.fromTableCentre = box.middle() - table_.middle();
+    const double margin = kMarginMetres + kLongestShadowPerHeight * std::max(box.high.z - ground_.paperHeight(), 0.0);
+    patch_.fromPaperCentre = box.middle() - ground_.room.middle();
     patch_.half = box.half() + Vec3{margin, margin, 0};
     lightPatch();
     bindLightBuffer(shadows_);
@@ -665,10 +715,10 @@ void StudioStyle::updateLight(const Frame& frame) {
     itemsWhenLit_ = frame.items;
     std::vector<DrawItem> casters;
     for (const DrawItem& item : frame.items) {
-        if (!isTable(item)) casters.push_back(item);
+        if (!isPlatform(item)) casters.push_back(item);
     }
     castShadows(frame, shadows_, casters);
-    lightTable();
+    if (ground_.hasTable) lightTable();
     lightPaper();
     updatePatch(frame);
 }
@@ -682,7 +732,7 @@ void StudioStyle::drawArmShape(const Frame& frame, const ArmBuffers& buffers, co
     setVector(program, "uEye", from.eye);
     setInteger(program, "uIsReflection", buffers.isReflection);
     for (const DrawItem& item : frame.items) {
-        if (isTable(item)) continue;
+        if (isPlatform(item)) continue;
         const Material material = studioMaterial(item);
         setMatrix(program, "uModel", item.model);
         setMatrix(program, "uNormalModel", normalModelOf(item));
@@ -720,15 +770,15 @@ void StudioStyle::setReflectionBox(const Frame& frame, const DrawItem& item, con
     const double diagonal = std::hypot(box.high.x - box.low.x, box.high.y - box.low.y);
     const double kGapMetres = 0.01;
     const double distanceInFront = kGapMetres + 0.5 * diagonal / std::hypot(towardLight.x, towardLight.y);
-    const Vec3 groundLightingBox = box.middle() - table_.middle() + towardLight * distanceInFront;
+    const Vec3 groundLightingBox = box.middle() + towardLight * distanceInFront;
     const Vec3 middle = (shape.low + shape.high) * 0.5;
     const Vec3 half = (shape.high - shape.low) * 0.5;
-    const Vec3 color = isTable(item) ? kMeanPlywoodColor : studioMaterial(item).color;
+    const Vec3 color = isPlatform(item) ? kMeanPlywoodColor : studioMaterial(item).color;
 
     const std::string at = "[" + std::to_string(index) + "]";
     setMatrix(program, ("uWorldToReflectionBox" + at).c_str(), inverse(item.model * translation(middle)));
     glUniform4f(glGetUniformLocation(program, ("uReflectionBoxHalfSizeAndIsTable" + at).c_str()),
-                static_cast<float>(half.x), static_cast<float>(half.y), static_cast<float>(half.z), isTable(item));
+                static_cast<float>(half.x), static_cast<float>(half.y), static_cast<float>(half.z), isPlatform(item));
     setVector(program, ("uReflectionBoxColor" + at).c_str(), color);
     setPair(program, ("uGroundLightingReflectionBox" + at).c_str(), groundLightingBox.x, groundLightingBox.y);
 }
@@ -742,8 +792,8 @@ std::vector<int> StudioStyle::setReflectionBoxes(const Frame& frame) {
         if (count == kMostReflectionBoxes) return;
         const DrawItem& item = frame.items[i];
         const Box box = boxAround(boxCorners(frame, {item}));
-        const bool isArm = !isObject(item) && !isTable(item);
-        if (isArm && box.low.z > tableTop() + kArmFootHeightMetres) return;
+        const bool isArm = !isObject(item) && !isPlatform(item);
+        if (isArm && box.low.z > ground_.tableTop + kArmFootHeightMetres) return;
         setReflectionBox(frame, item, box, towardLight, count);
         boxOfItem[i] = count;
         ++count;
@@ -752,7 +802,9 @@ std::vector<int> StudioStyle::setReflectionBoxes(const Frame& frame) {
         if (isObject(frame.items[i])) addBoxOfItem(i);
     }
     for (size_t i = 0; i < frame.items.size(); ++i) {
-        if (!isObject(frame.items[i])) addBoxOfItem(i);
+        const DrawItem& item = frame.items[i];
+        const bool isRoom = isPlatform(item) && !hasTriangles(frame.meshes[item.meshIndex]);
+        if (!isObject(item) && !isRoom) addBoxOfItem(i);
     }
     setInteger(programs_.arm, "uReflectionBoxCount", count);
     return boxOfItem;
@@ -781,7 +833,7 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
 
     for (size_t i = 0; i < frame.items.size(); ++i) {
         const DrawItem& item = frame.items[i];
-        if (isTable(item)) continue;
+        if (isPlatform(item)) continue;
         const Material material = studioMaterial(item);
         if (isMetalObject(item)) setInteger(program, "uOwnReflectionBox", reflectionBoxOfItem[i]);
         setMatrix(program, "uModel", item.model);
@@ -802,7 +854,7 @@ void StudioStyle::drawTable(const Frame& frame, const Camera& camera, const View
     useTexture(program, "uReflectionAndHeight", kFirstScratchUnit, reflected_.litArm.texture);
     setInteger(program, "uGrid", frame.scene.tableGrid);
     for (const DrawItem& item : frame.items) {
-        if (!isTable(item)) continue;
+        if (!isPlatform(item) || !hasTriangles(frame.meshes[item.meshIndex])) continue;
         setMatrix(program, "uModel", item.model);
         drawIndexed(tableMeshes_.at(item.meshIndex));
     }
@@ -846,18 +898,21 @@ void StudioStyle::developPicture(const Frame& frame) {
 void StudioStyle::render(const Frame& frame) {
     forgetUnusedMeshes(frame);
     prepareNewMeshes(frame);
-    placeTable(frame);
+    goOnWithOpenness();
+    placeGround(frame);
     resize(frame.width, frame.height);
     updateLight(frame);
 
     const Camera camera = cameraOf(frame.scene, frame.width, frame.height, kNearMetres, kFarMetres);
     const ViewPoint direct{camera.projection * camera.view, frame.scene.eye};
-    const Mat4 mirror = translation({0, 0, 2 * tableTop()}) * scaling({1, 1, -1});
+    const Mat4 mirror = translation({0, 0, 2 * ground_.tableTop}) * scaling({1, 1, -1});
     const ViewPoint reflected{direct.viewProjection * mirror, transformPoint(mirror, direct.eye)};
     drawArmShape(frame, direct_, direct);
     lightArm(direct_, direct);
-    drawArmShape(frame, reflected_, reflected);
-    lightArm(reflected_, reflected);
+    if (ground_.hasTable) {
+        drawArmShape(frame, reflected_, reflected);
+        lightArm(reflected_, reflected);
+    }
 
     drawInto(multisampledPicture_);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

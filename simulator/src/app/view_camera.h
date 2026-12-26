@@ -35,7 +35,7 @@ struct MoveKeys {
 
 class ViewCamera {
 public:
-    ViewCamera(const Options& options, double tableTopZ, const Table& table);
+    ViewCamera(const Options& options, const SceneLayout& layout);
 
     CameraAxes axes() const;
     Vec3 rayThrough(double x, double y, ViewSize view) const;
@@ -59,10 +59,10 @@ private:
         double startedAt;
     };
 
-    CameraPose home_;
-    GlideLimits limits_;
-    double tableTopZ_;
-    const Table& table_;
+    CameraPose besideArm(CameraPose fromStartingPlace) const;
+
+    CameraPose home_;  // As if the arm stood where it does at first.
+    const SceneLayout& layout_;
     bool animatesViewChanges_;
     std::optional<Glide> glide_;
     double movedAt_;
