@@ -36,13 +36,13 @@ void grabOrReleasePart(PartGrab& grab, bool usable, const Pointer& pointer, cons
     }
     editor.select(found->partId);
     const Part* const part = editor.selected();
-    if (part) grab = {true, found->at, part->xMetres, part->yMetres, false, {}};
+    if (part) grab = {true, part->id, found->at, part->xMetres, part->yMetres, false, {}};
 }
 
 void dragPartWithMouse(const PartGrab& grab, const Pointer& pointer, const ViewCamera& camera, ViewSize view,
                        SceneEditor& editor) {
     const Part* const part = editor.selected();
-    if (!grab.isHolding || !part) return;
+    if (!grab.isHolding || !part || part->id != grab.partId) return;
     const Vec3 ray = camera.rayThrough(pointer.x, pointer.y, view);
     const std::optional<Vec3> under = onLevelPlane(camera.pose.eye, ray, grab.grabbedAt.z);
     if (!under) return;

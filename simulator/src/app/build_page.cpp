@@ -56,9 +56,11 @@ bool lengthField(Column& column, int cell, const NumberLabel& label, double& met
     const NumberField field{label.id, label.name, label.shortName,
                             std::ceil(allowed.low * kCentimetres * kShownParts - kRounding) / kShownParts,
                             std::floor(allowed.high * kCentimetres * kShownParts + kRounding) / kShownParts, 0.1};
+    // Of a side far thinner than the others, which has to keep its share of them, no other size may fit.
+    const bool canChange = enabled && field.low <= field.high;
     const Cell at = cellOf(column, cell, 3);
     double centimetres = metres * kCentimetres;
-    const bool changed = column.ui.numberField(field, at.left, column.y, at.width, centimetres, enabled);
+    const bool changed = column.ui.numberField(field, at.left, column.y, at.width, centimetres, canChange);
     if (changed) metres = centimetres / kCentimetres;
     return changed;
 }
@@ -68,8 +70,9 @@ void rightCaption(Column& column, const std::string& words) {
     column.ui.textInRow(left, column.y, 16, words, 11.5, theme::faint);
 }
 
-void drawSceneSection(Column& column, BuildPageState& page, SceneControls& sceneControls) {
+void drawSceneSection(Column& column, MenuState& menu, SceneControls& sceneControls) {
     Ui& ui = column.ui;
+    BuildPageState& page = menu.build;
     SceneEditor& editor = sceneControls.editor;
     if (page.sceneNameShown != editor.sceneName()) {
         page.sceneNameShown = editor.sceneName();
@@ -87,17 +90,18 @@ void drawSceneSection(Column& column, BuildPageState& page, SceneControls& scene
         return ui.button(at.left, column.y, at.width, kSmallButtonHeight, label, false, enabled);
     };
     const bool idle = !editor.isBusy();
+    const bool mayChangeScene = idle && !editor.tableIsLocked();
     const bool save = button(0, "Save", idle);
     if (save || result == FieldResult::Accepted) {
         editor.save(trimSpaces(page.sceneNameField), sceneControls.currentView());
     }
-    if (button(1, "Open", idle)) {
+    if (button(1, "Open", mayChangeScene)) {
         editor.scenes.rescan();
         editor.notice = {};
         page.choosingScene = true;
     }
-    if (button(2, "New", idle)) editor.startNewScene();
-    if (button(3, "Undo", editor.canUndo())) editor.undo();
+    if (button(2, "New", mayChangeScene)) leaveScene(menu, editor, LeavingScene::To::NewScene);
+    if (button(3, "Undo", idle && editor.canUndo())) editor.undo();
     column.y += kSmallButtonHeight + 10;
 }
 
@@ -136,11 +140,12 @@ Color colorOf(const PartColor& color) {
     return {static_cast<float>(rgb.x), static_cast<float>(rgb.y), static_cast<float>(rgb.z), 1};
 }
 
-void scrollToSelected(BuildPageState& page, const SceneEditor& editor) {
+void followSelection(Ui& ui, BuildPageState& page, const SceneEditor& editor) {
     const Part* const selected = editor.selected();
     const int id = selected ? selected->id : 0;
     if (page.partShown == id) return;
     page.partShown = id;
+    if (!ui.typingIn(kSceneNameField)) ui.stopEditing();  // What is typed was for the part picked before.
     if (!selected) return;
     const size_t row = static_cast<size_t>(selected - editor.layout().parts.data());
     size_t& first = page.partList.firstVisibleRow;
@@ -151,7 +156,7 @@ void scrollToSelected(BuildPageState& page, const SceneEditor& editor) {
 void drawPartList(Column& column, BuildPageState& page, SceneEditor& editor, double& wheelNotches) {
     const std::vector<Part>& parts = editor.layout().parts;
     const double kSwatchSize = 12;
-    scrollToSelected(page, editor);
+    followSelection(column.ui, page, editor);
     rightCaption(column, parts.empty() ? "" : std::to_string(parts.size()));
     column.caption("Parts");
     const VisibleRows rows = beginList(column, page.partList, parts.size(), kMostPartRows, wheelNotches);
@@ -279,11 +284,17 @@ void drawColorFields(Column& column, const Part& part, SceneEditor& editor) {
 }
 
 void drawPartName(Column& column, BuildPageState& page, const Part& part, SceneEditor& editor) {
-    if (!column.ui.typingIn(kPartNameField)) page.partNameField = part.name;
+    if (!column.ui.typingIn(kPartNameField)) {
+        page.partNameField = part.name;
+        page.partNameBefore = part.name;
+    }
+    const std::string shownBefore = page.partNameField;
     column.ui.textInRow(column.left, column.y, 28, "Name", 12.5, theme::label);
-    column.ui.textField(kPartNameField, column.left + kValueLeft, column.y, column.width - kValueLeft,
-                        page.partNameField, kLongestName);
+    const FieldResult result = column.ui.textField(kPartNameField, column.left + kValueLeft, column.y,
+                                                   column.width - kValueLeft, page.partNameField, kLongestName);
+    if (result == FieldResult::Cancelled) page.partNameField = page.partNameBefore;
     column.y += 36;
+    if (page.partNameField == shownBefore) return;
     Part renamed = part;
     renamed.name = trimSpaces(page.partNameField);
     if (!renamed.name.empty()) editor.changeSelected(renamed, kPartNameField);
@@ -303,7 +314,8 @@ void drawSelectedPart(Column& column, BuildPageState& page, SceneEditor& editor)
     if (copyOrDelete.rightPressed) editor.deleteSelected();
 }
 
-void drawSceneChoice(Column& column, BuildPageState& page, SceneEditor& editor) {
+void drawSceneChoice(Column& column, MenuState& menu, SceneEditor& editor) {
+    BuildPageState& page = menu.build;
     if (column.ui.button(column.left, column.y, 62, 24, "< Back", false)) page.choosingScene = false;
     column.ui.heading(column.left + 74, column.y, 24, "Open a scene");
     column.y += 34;
@@ -316,8 +328,8 @@ void drawSceneChoice(Column& column, BuildPageState& page, SceneEditor& editor) 
         if (!column.ui.row(column.left + 2, rows.top + i * kRowHeight, rows.width, kRowHeight, names[i], isOpen)) {
             continue;
         }
-        editor.open(names[i]);
         page.choosingScene = false;
+        leaveScene(menu, editor, LeavingScene::To::SavedScene, names[i]);
     }
 }
 
@@ -327,11 +339,11 @@ void drawBuildPage(Column& column, MenuState& menu, SceneControls& sceneControls
     BuildPageState& page = menu.build;
     SceneEditor& editor = sceneControls.editor;
     if (page.choosingScene) {
-        drawSceneChoice(column, page, editor);
+        drawSceneChoice(column, menu, editor);
         page.numberProblem.clear();
         return;
     }
-    drawSceneSection(column, page, sceneControls);
+    drawSceneSection(column, menu, sceneControls);
     drawTableSection(column, sceneControls);
     drawAddSection(column, page, editor);
     drawPartList(column, page, editor, wheelNotches);
@@ -339,15 +351,17 @@ void drawBuildPage(Column& column, MenuState& menu, SceneControls& sceneControls
     page.numberProblem = column.ui.typedNumberProblem();
 }
 
-void drawQuitQuestion(Column& column, MenuState& menu, SceneControls& sceneControls) {
-    if (menu.quitQuestion != QuitQuestion::Asked) return;
+void drawLeavingQuestion(Column& column, MenuState& menu, SceneControls& sceneControls) {
+    LeavingScene& leaving = menu.leaving;
+    if (leaving.step != LeavingScene::Step::Asked) return;
     SceneEditor& editor = sceneControls.editor;
-    if (column.wideButton("Save and quit", true)) {
+    const bool quits = leaving.to == LeavingScene::To::Quit;
+    if (column.wideButton(quits ? "Save and quit" : "Save it first", true)) {
         const std::string typed = trimSpaces(menu.build.sceneNameField);
         const std::string known = editor.sceneName().empty() ? editor.scenes.nextFreeName() : editor.sceneName();
         editor.save(typed.empty() ? known : typed, sceneControls.currentView());
-        menu.quitQuestion = QuitQuestion::SavingFirst;
+        leaving.step = LeavingScene::Step::SavingFirst;
     }
-    if (column.wideButton("Quit without saving")) menu.quitQuestion = QuitQuestion::MayQuit;
-    if (column.wideButton("Cancel")) menu.quitQuestion = QuitQuestion::NotAsked;
+    if (column.wideButton(quits ? "Quit without saving" : "Do not save")) leaving.step = LeavingScene::Step::Agreed;
+    if (column.wideButton("Cancel")) leaving = {};
 }

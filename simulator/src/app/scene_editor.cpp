@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <utility>
+#include <set>
 
 const std::vector<NamedColor> kPartColors = {
     {"Red", {0.01, 0.75, 0.85}},   {"Orange", {0.08, 0.80, 0.95}}, {"Yellow", {0.13, 0.75, 0.95}},
@@ -35,6 +35,10 @@ std::string withoutNumber(const std::string& name) {
     const size_t dash = name.find_last_not_of("0123456789");
     const bool endsInNumber = dash != std::string::npos && dash > 0 && dash + 1 < name.size() && name[dash] == '-';
     return endsInNumber ? name.substr(0, dash) : name.substr(0, kLongestBaseName);
+}
+
+std::string tooBigTogether(const std::string& name) {
+    return name + " does not fit: the STL parts in this scene are too big together.";
 }
 
 struct Rectangle {
@@ -111,13 +115,18 @@ const Part& SceneEditor::selectedBefore(EditId edit) const {
     return *selected();
 }
 
+bool SceneEditor::isOnTheWayOfArm(const Table& table) const {
+    return collision_.wouldHitArm(table, armOnScreen_.modelJoints) ||
+           (armAhead_ && collision_.wouldHitArm(table, *armAhead_));
+}
+
 bool SceneEditor::mayUse(const Table& table) {
     if (table == layout_.table) return true;
     if (tableIsLocked_) {
         notice = {"The table stays as it is while the arm is at work.", true};
         return false;
     }
-    if (collision_.wouldHitArm(table, armOnScreen_.modelJoints)) {
+    if (isOnTheWayOfArm(table)) {
         notice = {"The arm is in the way of that table. Move the arm first.", true};
         return false;
     }
@@ -133,19 +142,29 @@ void SceneEditor::rememberForUndo(EditId edit) {
     notice = {};
     if (edit != kWholeEdit && edit == openEdit_) return;
     openEdit_ = edit;
-    undoSteps_.push_back({layout_, sceneName_, selectedId_});
+    undoSteps_.push_back({layout_, selectedId_, std::nullopt});
     while (undoSteps_.size() > kMostUndoSteps || trianglesHeld() > kMostTrianglesHeld) {
         undoSteps_.erase(undoSteps_.begin());
     }
     forgetScenesNoLongerReachable();
 }
 
+void SceneEditor::rememberSceneForUndo() {
+    rememberForUndo(kWholeEdit);
+    undoSteps_.back().sceneLeft = sceneName_;
+}
+
 size_t SceneEditor::trianglesHeld() const {
-    SceneLayout all = layout_;
-    for (const UndoStep& step : undoSteps_) {
-        all.parts.insert(all.parts.end(), step.layout.parts.begin(), step.layout.parts.end());
-    }
-    return trianglesInFilesOf(all);
+    std::set<const ReadyMesh*> counted;
+    size_t triangles = 0;
+    const auto count = [&](const SceneLayout& layout) {
+        for (const Part& part : layout.parts) {
+            if (part.stl && counted.insert(part.stl.get()).second) triangles += part.stl->mesh.triangleCount();
+        }
+    };
+    count(layout_);
+    for (const UndoStep& step : undoSteps_) count(step.layout);
+    return triangles;
 }
 
 void SceneEditor::forgetScenesNoLongerReachable() {
@@ -153,17 +172,17 @@ void SceneEditor::forgetScenesNoLongerReachable() {
         const std::string& name = saved->first;
         const bool canComeBack =
             name == sceneName_ || std::any_of(undoSteps_.begin(), undoSteps_.end(),
-                                              [&](const UndoStep& step) { return step.sceneName == name; });
+                                              [&](const UndoStep& step) { return step.sceneLeft == name; });
         saved = canComeBack ? std::next(saved) : savedLayouts_.erase(saved);
     }
 }
 
 void SceneEditor::undo() {
-    if (undoSteps_.empty() || !mayUse(undoSteps_.back().layout.table)) return;
+    if (undoSteps_.empty() || isBusyWithSomethingElse() || !mayUse(undoSteps_.back().layout.table)) return;
     const UndoStep step = std::move(undoSteps_.back());
     undoSteps_.pop_back();
     layout_ = step.layout;
-    sceneName_ = step.sceneName;
+    if (step.sceneLeft) sceneName_ = *step.sceneLeft;
     selectedId_ = step.selectedId;
     openEdit_ = kWholeEdit;
     notice = {};
@@ -255,6 +274,10 @@ void SceneEditor::addShape(PartShape shape) {
 void SceneEditor::copySelected() {
     const Part* const original = selected();
     if (!original || !hasRoomFor(1)) return;
+    if (original->stl && !hasRoomForTriangles(original->stl->mesh.triangleCount())) {
+        notice = {tooBigTogether("Another " + original->name), true};
+        return;
+    }
     Part copy = *original;
     copy.name = nameFor(withoutNumber(original->name));
     rememberForUndo(kWholeEdit);
@@ -277,6 +300,10 @@ bool SceneEditor::hasRoomFor(size_t partCount) {
     return false;
 }
 
+bool SceneEditor::hasRoomForTriangles(size_t triangleCount) const {
+    return stlTrianglesIn(layout_) + triangleCount <= kMostTrianglesInScene;
+}
+
 PartColor SceneEditor::nextColor() {
     return kPartColors[nextColor_++ % kPartColors.size()].color;
 }
@@ -285,17 +312,27 @@ void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths) {
     if (paths.empty() || isBusyWithSomethingElse() || !hasRoomFor(paths.size())) return;
     notice = {};
     const std::string what = paths.size() == 1 ? paths[0].filename().string() : std::to_string(paths.size()) + " files";
-    work_.start("Reading " + what + "...", [this, paths](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+    const size_t trianglesBefore = stlTrianglesIn(layout_);
+    work_.start("Reading " + what + "...",
+                [this, paths, trianglesBefore](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+        size_t triangles = trianglesBefore;
         std::vector<ReadFile> files;
         std::vector<std::string> troubles;
         for (const std::filesystem::path& path : paths) {
+            if (cancelled) break;
             ReadFile read{baseNameOf(path), {}};
             std::string trouble;
-            if (readPartFile(path, StlUnits::Unknown, cancelled, read.file, trouble)) {
-                files.push_back(read);
-            } else {
+            if (!readPartFile(path, StlUnits::Unknown, cancelled, read.file, trouble)) {
                 troubles.push_back(trouble);
+                continue;
             }
+            const size_t withThis = triangles + read.file.mesh->mesh.triangleCount();
+            if (withThis > kMostTrianglesInScene) {
+                troubles.push_back(tooBigTogether(read.name));
+                continue;
+            }
+            triangles = withThis;
+            files.push_back(read);
         }
         return [this, files, troubles] { addReadFiles(files, troubles); };
     });
@@ -305,9 +342,8 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
     std::string added;
     std::string remark;
     for (const ReadFile& read : files) {
-        const bool fits =
-            trianglesInFilesOf(layout_) + read.file.mesh->mesh.triangleCount() <= kMostTrianglesInScene;
-        if (!fits) troubles.push_back(read.name + " does not fit: the STL files in this scene are too big together.");
+        const bool fits = hasRoomForTriangles(read.file.mesh->mesh.triangleCount());
+        if (!fits) troubles.push_back(tooBigTogether(read.name));
         if (!fits || !hasRoomFor(1)) continue;
         Part part;
         part.shape = PartShape::Stl;
@@ -387,7 +423,7 @@ void SceneEditor::open(const std::string& name) {
             }
             if (!mayUse(scene.layout.table)) return;
             const std::string hint = undoHint();
-            rememberForUndo(kWholeEdit);
+            rememberSceneForUndo();
             layout_ = scene.layout;
             sceneName_ = name;
             savedLayouts_[name] = scene.layout;
@@ -401,7 +437,7 @@ void SceneEditor::open(const std::string& name) {
 void SceneEditor::startNewScene() {
     if (isBusyWithSomethingElse() || !mayUse(emptyScene_.table)) return;
     const std::string hint = undoHint();
-    rememberForUndo(kWholeEdit);
+    rememberSceneForUndo();
     layout_ = emptyScene_;
     sceneName_.clear();
     selectNothing();

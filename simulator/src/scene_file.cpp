@@ -264,8 +264,8 @@ bool readParts(const tinyxml2::XMLElement& scene, const std::filesystem::path& f
         }
         part.id = firstId + static_cast<int>(count);
         layout.parts.push_back(part);
-        if (trianglesInFilesOf(layout) > kMostTrianglesInScene) {
-            trouble = "its STL files are too big together.";
+        if (stlTrianglesIn(layout) > kMostTrianglesInScene) {
+            trouble = "its STL parts are too big together.";
             return false;
         }
     }
@@ -292,11 +292,10 @@ bool readScene(const tinyxml2::XMLElement& scene, const std::filesystem::path& f
 
 }
 
-size_t trianglesInFilesOf(const SceneLayout& layout) {
-    std::set<const ReadyMesh*> counted;
+size_t stlTrianglesIn(const SceneLayout& layout) {
     size_t triangles = 0;
     for (const Part& part : layout.parts) {
-        if (part.stl && counted.insert(part.stl.get()).second) triangles += part.stl->mesh.triangleCount();
+        if (part.stl) triangles += part.stl->mesh.triangleCount();
     }
     return triangles;
 }

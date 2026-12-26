@@ -4,6 +4,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../part_file.h"
@@ -38,6 +39,8 @@ public:
     // The selected part as it was when the edit that is going on began.
     const Part& selectedBefore(EditId edit) const;
 
+    // The sliders have the arm there already. The arm on screen follows some frames later.
+    void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
     void lockTable(bool locked) { tableIsLocked_ = locked; }
     bool tableIsLocked() const { return tableIsLocked_; }
     void changeTable(const Table& table, EditId edit);
@@ -74,8 +77,8 @@ private:
 
     struct UndoStep {
         SceneLayout layout;
-        std::string sceneName;
         int selectedId;
+        std::optional<std::string> sceneLeft;  // Only if the step went to another scene.
     };
     struct ReadFile {
         std::string name;
@@ -85,12 +88,15 @@ private:
     Part* findPart(int id);
     bool mayUse(const Table& table);
     bool isBusyWithSomethingElse();
+    bool isOnTheWayOfArm(const Table& table) const;
     void rememberForUndo(EditId edit);
+    void rememberSceneForUndo();
     size_t trianglesHeld() const;
     void forgetScenesNoLongerReachable();
     void addPart(Part part, Vec3 near);
     void addReadFiles(const std::vector<ReadFile>& files, std::vector<std::string> troubles);
     bool hasRoomFor(size_t partCount);
+    bool hasRoomForTriangles(size_t triangleCount) const;
     PartColor nextColor();
     std::string undoHint() const;
     std::string nameFor(const std::string& base) const;
@@ -103,6 +109,7 @@ private:
     int selectedId_ = kNoPart;
     int nextId_ = 1;
     size_t nextColor_ = 0;
+    std::optional<std::vector<double>> armAhead_;
     bool tableIsLocked_ = false;
 
     std::vector<UndoStep> undoSteps_;

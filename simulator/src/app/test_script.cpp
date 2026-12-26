@@ -117,10 +117,9 @@ bool pressKey(StepRun& run, const std::string& name) {
     const std::optional<Shortcut> shortcut = shortcutForTestName(name);
     if (!shortcut) return false;
     InputQueue& input = run.handles.input;
-    if (!input.textFieldFocused) {
-        run.shortcuts.push_back(*shortcut);
-        return true;
-    }
+    const bool withCommandKey = name == "cmd-z";
+    if (withCommandKey || !input.fieldTakes(shortcut->key)) run.shortcuts.push_back(*shortcut);
+    if (!input.textFieldFocused) return true;
     if (name == "enter") input.enterPressed = true;
     if (name == "esc") input.escapePressed = true;
     if (name == "tab") input.tabPressed = true;

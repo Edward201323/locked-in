@@ -108,6 +108,7 @@ add_executable(simulator
   src/app/options.cpp
   src/app/overlay.cpp
   src/app/part_in_view.cpp
+  src/app/recording_check.cpp
   src/app/recording_list.cpp
   src/app/run_window.cpp
   src/app/scene_editor.cpp

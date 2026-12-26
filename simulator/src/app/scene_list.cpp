@@ -21,8 +21,7 @@ void SceneList::rescan() {
 }
 
 bool SceneList::isTaken(const std::string& name) const {
-    std::error_code ignored;
-    return std::filesystem::exists(pathOf(name), ignored);
+    return isScene(pathOf(name));
 }
 
 std::string SceneList::nextFreeName() const {

@@ -9,9 +9,9 @@
 #include "scene_layout.h"
 
 const size_t kMostPartsInScene = 100;
-const size_t kMostTrianglesInScene = 3000000;  // Of its STL files. Copies of a part share theirs.
+const size_t kMostTrianglesInScene = 3000000;  // Of its STL parts, copies too.
 
-size_t trianglesInFilesOf(const SceneLayout& layout);
+size_t stlTrianglesIn(const SceneLayout& layout);
 
 struct SavedView {
     CameraPose camera;

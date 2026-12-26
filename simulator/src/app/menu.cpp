@@ -144,7 +144,7 @@ void drawNoteOverView(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSessio
 }
 
 Task currentTask(const MenuState& menu, const ArmSession& session) {
-    if (menu.quitQuestion != QuitQuestion::NotAsked) return Task::ConfirmQuit;
+    if (menu.leaving.step != LeavingScene::Step::NotLeaving) return Task::ConfirmLeaving;
     if (session.motorsOn()) return Task::MotorsOn;
     if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) return Task::ConfirmMotors;
     if (menu.page == Page::ConfirmDelete) return Task::ConfirmDelete;
@@ -160,7 +160,7 @@ bool mustBeFinishedFirst(Task task) {
 }
 
 Section sectionOfTask(const MenuState& menu, const ArmSession& session) {
-    if (currentTask(menu, session) == Task::ConfirmQuit) return Section::Build;
+    if (currentTask(menu, session) == Task::ConfirmLeaving) return Section::Build;
     if (menu.page == Page::ConfirmDriveArm) return Section::Arm;
     const bool taskIsNotTheSource = session.source == Source::None || session.source == Source::LiveArm;
     return taskIsNotTheSource ? Section::Recordings : sectionOfSource(session.source);
@@ -242,16 +242,28 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
 }
 
 bool buildPageIsShown(const MenuState& menu, const ArmSession& session) {
-    return menu.open && menu.section == Section::Build && currentTask(menu, session) != Task::ConfirmQuit;
+    return menu.open && menu.section == Section::Build && currentTask(menu, session) != Task::ConfirmLeaving;
 }
 
-void askBeforeQuitting(MenuState& menu, const SceneEditor& editor) {
-    menu.quitQuestion = editor.hasUnsavedChanges() ? QuitQuestion::Asked : QuitQuestion::MayQuit;
+void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen) {
+    const bool mustAsk = editor.hasUnsavedChanges();
+    menu.leaving = {mustAsk ? LeavingScene::Step::Asked : LeavingScene::Step::Agreed, to, sceneToOpen};
+    if (mustAsk) menu.section = Section::Build;
 }
 
-void followSavingBeforeQuitting(MenuState& menu, const SceneEditor& editor) {
-    if (menu.quitQuestion != QuitQuestion::SavingFirst || editor.isBusy()) return;
-    menu.quitQuestion = editor.hasUnsavedChanges() ? QuitQuestion::NotAsked : QuitQuestion::MayQuit;
+void followLeaving(MenuState& menu, SceneEditor& editor) {
+    LeavingScene& leaving = menu.leaving;
+    if (leaving.step == LeavingScene::Step::SavingFirst && !editor.isBusy()) {
+        leaving.step = editor.hasUnsavedChanges() ? LeavingScene::Step::NotLeaving : LeavingScene::Step::Agreed;
+    }
+    if (leaving.step != LeavingScene::Step::Agreed || leaving.to == LeavingScene::To::Quit) return;
+    if (leaving.to == LeavingScene::To::NewScene) editor.startNewScene();
+    if (leaving.to == LeavingScene::To::SavedScene) editor.open(leaving.sceneToOpen);
+    leaving = {};
+}
+
+bool mayQuit(const MenuState& menu) {
+    return menu.leaving.step == LeavingScene::Step::Agreed && menu.leaving.to == LeavingScene::To::Quit;
 }
 
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, SceneEditor& editor, Ui& ui,
@@ -272,8 +284,10 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     if (keys.deleteKey && idleOnRecording && menu.open) menu.page = Page::ConfirmDelete;
 
     if (!keys.escape) return;
-    if (menu.quitQuestion == QuitQuestion::Asked) {
-        menu.quitQuestion = QuitQuestion::NotAsked;
+    if (menu.leaving.step == LeavingScene::Step::Asked) {
+        menu.leaving = {};
+    } else if (onBuildPage && session.motorsOn() && session.returnToRest == ReturnToRest::NotAsked) {
+        session.sendRealArmToRest();
     } else if (onBuildPage && menu.build.choosingScene) {
         menu.build.choosingScene = false;
     } else if (onBuildPage && editor.selected()) {
@@ -286,6 +300,16 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.page = Page::SelectedRecording;
     } else {
         glfwSetWindowShouldClose(window, GLFW_TRUE);
+    }
+}
+
+void checkAskedRecording(MenuState& menu, const ArmSession& session, const Table& table) {
+    std::optional<RecordingAndTable>& known = menu.recordingAndTable;
+    if (menu.page != Page::ConfirmPlayOnArm) {
+        known.reset();
+    } else if (!known || known->recording != menu.selectedRecording || !(known->table == table)) {
+        const std::string& name = menu.selectedRecording;
+        known = RecordingAndTable{name, table, session.recordingIntoTableMetres(name)};
     }
 }
 

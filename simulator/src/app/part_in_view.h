@@ -11,6 +11,7 @@
 // The mouse on a part in the 3D view: a click selects it, and dragging moves it along the table.
 struct PartGrab {
     bool isHolding = false;
+    int partId = 0;
     Vec3 grabbedAt;
     double partXWhenGrabbed = 0;
     double partYWhenGrabbed = 0;

@@ -32,13 +32,29 @@ struct BuildPageState {
     std::string sceneNameField;
     std::optional<std::string> sceneNameShown;
     std::string partNameField;
+    std::string partNameBefore;
     int partShown = 0;
     std::string numberProblem;
     ListScroll partList;
     bool fileDialogRequested = false;
 };
 
-enum class QuitQuestion { NotAsked, Asked, SavingFirst, MayQuit };
+// Quitting, starting a new scene or opening another one. If the scene is not saved, that is asked about first.
+struct LeavingScene {
+    enum class Step { NotLeaving, Asked, SavingFirst, Agreed };
+    enum class To { Quit, NewScene, SavedScene };
+
+    Step step = Step::NotLeaving;
+    To to = To::Quit;
+    std::string sceneToOpen;
+};
+
+// Worked out while the menu asks whether to play the recording on the real arm.
+struct RecordingAndTable {
+    std::string recording;
+    Table table;
+    double intoTableMetres = 0;
+};
 
 struct MenuState {
     bool open = true;
@@ -52,7 +68,8 @@ struct MenuState {
     bool driveRealArm = true;
     ListScroll recordingScroll;
     BuildPageState build;
-    QuitQuestion quitQuestion = QuitQuestion::NotAsked;
+    std::optional<RecordingAndTable> recordingAndTable;
+    LeavingScene leaving;
     double noteHeight = 80;
     bool wasBusy = false;
     Notice shownStatus;
@@ -61,7 +78,7 @@ struct MenuState {
 
 enum class Task {
     None,
-    ConfirmQuit,
+    ConfirmLeaving,
     MotorsOn,
     ConfirmMotors,
     ConfirmDelete,
@@ -116,9 +133,10 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
                     GLFWwindow* window);
 bool buildPageIsShown(const MenuState& menu, const ArmSession& session);
 
-// The program may quit once menu.quitQuestion is MayQuit. It asks first if the scene is not saved.
-void askBeforeQuitting(MenuState& menu, const SceneEditor& editor);
-void followSavingBeforeQuitting(MenuState& menu, const SceneEditor& editor);
+void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
+void followLeaving(MenuState& menu, SceneEditor& editor);
+bool mayQuit(const MenuState& menu);
+void checkAskedRecording(MenuState& menu, const ArmSession& session, const Table& table);
 void playSelectedRecording(MenuState& menu, ArmSession& session);
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,

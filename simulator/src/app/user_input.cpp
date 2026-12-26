@@ -97,9 +97,8 @@ void onKey(GLFWwindow* window, int pressedKey, int, int action, int modifiers) {
     if (input.textFieldFocused) {
         if (key == GLFW_KEY_ESCAPE) input.escapePressed = true;
         if (key == GLFW_KEY_TAB) input.tabPressed = true;
-        return;
     }
-    if (commandHeld(modifiers)) return;
+    if (input.fieldTakes(key) || commandHeld(modifiers)) return;
     for (const ShortcutKey& shortcut : kShortcutKeys) {
         const bool shift = modifiers & GLFW_MOD_SHIFT;
         if (key == shortcut.key) input.shortcuts.push_back({key, shift});
@@ -118,6 +117,11 @@ void InputQueue::addScroll(double notches, double now) {
     if (now - lastScrollAt > 0.1) scrollGestureBeganAt = now;
     lastScrollAt = now;
     scrollNotches += notches;
+}
+
+bool InputQueue::fieldTakes(int key) const {
+    const bool stopsTheArm = motorsOn && (key == GLFW_KEY_SPACE || key == GLFW_KEY_ESCAPE);
+    return textFieldFocused && !stopsTheArm;
 }
 
 void InputQueue::clearTextKeys() {

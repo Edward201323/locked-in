@@ -43,7 +43,7 @@ VisibleRows beginList(Column& column, ListScroll& scroll, size_t rowCount, size_
 void drawStatusBox(Column& column, const Notice& status, const ArmSession& session, bool running);
 void drawTask(Column& column, const MenuFrame& frame, TaskDetail detail, MenuState& menu, ArmSession& session,
               RecordingList& recordings, SceneControls& sceneControls, const GripperTarget& target);
-void drawQuitQuestion(Column& column, MenuState& menu, SceneControls& sceneControls);
+void drawLeavingQuestion(Column& column, MenuState& menu, SceneControls& sceneControls);
 
 void drawArmPage(Column& column, MenuState& menu, ArmSession& session);
 void drawRecordingsPage(Column& column, MenuState& menu, ArmSession& session, const RecordingList& recordings,

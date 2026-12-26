@@ -21,12 +21,16 @@ struct InputQueue {
     void addTestText(const std::string& testText);
     void clearTextKeys();
 
+    // A field that has the focus takes every key but those that stop the real arm.
+    bool fieldTakes(int key) const;
+
     std::vector<KeyPress> textKeys;
     bool enterPressed = false;
     bool escapePressed = false;
     bool tabPressed = false;
     std::vector<Shortcut> shortcuts;
     bool textFieldFocused = false;
+    bool motorsOn = false;
     std::vector<std::filesystem::path> chosenFiles;  // Dropped on the window, or picked in the Mac's panel.
 
     double scrollNotches = 0;

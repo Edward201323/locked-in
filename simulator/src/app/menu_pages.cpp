@@ -444,8 +444,8 @@ void drawTask(Column& column, const MenuFrame& frame, TaskDetail detail, MenuSta
     switch (currentTask(menu, session)) {
         case Task::None:
             break;
-        case Task::ConfirmQuit:
-            drawQuitQuestion(column, menu, sceneControls);
+        case Task::ConfirmLeaving:
+            drawLeavingQuestion(column, menu, sceneControls);
             break;
         case Task::MotorsOn:
             drawMotorControls(column, detail, session, target);

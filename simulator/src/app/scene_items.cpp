@@ -104,14 +104,21 @@ void showParts(const SceneLayout& layout, double tableTopZ, MeshList& meshes, Sc
     const double kRoughness = 0.45;
     const Ground ground{layout.table, tableTopZ};
     const std::map<PartMeshKey, MeshHandle> before = std::move(items.meshOfPart);
+    const std::vector<DrawItem> itemsBefore = std::exchange(items.parts, {});
     items.meshOfPart.clear();
-    items.parts.clear();
-    for (const Part& part : layout.parts) {
+    const bool groundIsSame = items.shown.table == layout.table;
+    for (size_t i = 0; i < layout.parts.size(); ++i) {
+        const Part& part = layout.parts[i];
         const PartMeshKey key = meshKeyOf(part);
         MeshHandle& mesh = items.meshOfPart[key];
         if (!mesh) {
             const auto known = before.find(key);
             mesh = known != before.end() ? known->second : meshes.addWhileUsed(meshOf(part, key));
+        }
+        const bool isAsBefore = groundIsSame && i < itemsBefore.size() && items.shown.parts[i] == part;
+        if (isAsBefore) {
+            items.parts.push_back(itemsBefore[i]);
+            continue;
         }
         DrawItem item;
         item.role = Role::Object;

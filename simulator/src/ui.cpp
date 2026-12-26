@@ -772,7 +772,7 @@ bool Ui::dragNumber(const NumberField& field, bool pressed, double& value) {
     if (pressed) numberPress_ = NumberPress{field.id, mouseX_, value, false};
     if (!numberPress_ || numberPress_->id != field.id) return false;
     const double pointsDragged = mouseX_ - numberPress_->mouseX;
-    if (std::fabs(pointsDragged) > kDragBeginsAfterPoints) numberPress_->isDrag = true;
+    if (isHeld() && std::fabs(pointsDragged) > kDragBeginsAfterPoints) numberPress_->isDrag = true;
     if (!isHeld()) {
         if (!numberPress_->isDrag) focus(field.id);
         numberPress_.reset();
