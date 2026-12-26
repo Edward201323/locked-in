@@ -30,7 +30,7 @@ BoxAround boxAround(const Part& part, const ViewOfScene& view) {
 }
 
 Ray rayThrough(double x, double y, const ViewCamera& camera, ViewSize view) {
-    return {camera.pose.eye, camera.rayThrough(x, y, view)};
+    return {camera.viewpoint().eye, camera.rayThrough(x, y, view)};
 }
 
 std::optional<double> nearestAlong(Vec3 from, Vec3 direction, const Ray& ray) {

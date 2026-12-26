@@ -58,7 +58,7 @@ bool canFollowMouse(const Part& part, int axis, int end, double floorRisePerMetr
 }
 
 double metresPerPoint(const ViewCamera& camera, ViewSize view, double depth) {
-    return 2 * depth * std::tan(camera.verticalFovRadians / 2) / view.height;
+    return 2 * depth * std::tan(camera.viewpoint().verticalFovRadians / 2) / view.height;
 }
 
 double pointsBetween(const ScreenPoint& a, const ScreenPoint& b) {
@@ -108,8 +108,8 @@ std::vector<SideHandle> sideHandles(const SceneEditor& editor, const ViewOfScene
         if (isFlatAlong(part, axis) || allowed.low > allowed.high) continue;
         for (const int end : {1, -1}) {
             const SideOfPart side = sideOf(part, axis, end, view.items.shown.floorZ);
-            const Vec3 look = normalize(side.middle - view.camera.pose.eye);
-            const bool isSeenEndOn = !nearestAlong(side.middle, side.outwards, {view.camera.pose.eye, look});
+            const Vec3 look = normalize(side.middle - view.camera.viewpoint().eye);
+            const bool isSeenEndOn = !nearestAlong(side.middle, side.outwards, {view.camera.viewpoint().eye, look});
             if (isSeenEndOn || !canFollowMouse(part, axis, end, editor.floorRisePerMetre(axis))) continue;
             const std::optional<ScreenPoint> onSide = view.camera.project(side.middle, view.size);
             if (!onSide) continue;
@@ -160,7 +160,7 @@ std::array<Ring, 3> ringsOf(const Part& part, const ViewOfScene& view) {
     const Vec3 middle = transformPoint(box.roomFromBox, {});
     double farthestCorner = 0;
     for (int i = 0; i < 8; ++i) farthestCorner = std::max(farthestCorner, length(box.corner(i) - middle));
-    const double depth = dot(middle - view.camera.pose.eye, view.camera.axes().forward);
+    const double depth = dot(middle - view.camera.viewpoint().eye, view.camera.axes().forward);
     const double metres = metresPerPoint(view.camera, view.size, std::max(depth, 0.01));
     const double largest = kLargestShareOfView * std::min(view.size.width, view.size.height) - 2 * kBetweenRings;
     const double innermost = std::min(std::max(farthestCorner / metres + kMargin, kSmallest), largest);
@@ -177,7 +177,7 @@ std::array<Ring, 3> ringsOf(const Part& part, const ViewOfScene& view) {
 // the half that is nearer.
 std::optional<double> degreesUnderMouse(const Ring& ring, double x, double y, const ViewCamera& camera, ViewSize view) {
     const double kFlattest = 0.2;
-    const Vec3 toEye = camera.pose.eye - ring.middle;
+    const Vec3 toEye = camera.viewpoint().eye - ring.middle;
     const Vec3 quarterOn = cross(ring.about, ring.atZero);
     if (std::fabs(dot(normalize(toEye), ring.about)) < kFlattest) {
         const Vec3 nearest = normalize(toEye - ring.about * dot(toEye, ring.about));
@@ -257,7 +257,7 @@ void drawRing(Ui& ui, const Ring& ring, int axis, bool isLit, const ViewOfScene&
         for (int i = 0; i <= kRingPieces; ++i) {
             const Vec3 point = pointOn(ring, i * 360.0 / kRingPieces);
             const std::optional<ScreenPoint> now = view.camera.project(point, view.size);
-            const bool isBehind = dot(point - ring.middle, view.camera.pose.eye - ring.middle) < 0;
+            const bool isBehind = dot(point - ring.middle, view.camera.viewpoint().eye - ring.middle) < 0;
             Color color = isShade ? kShade : theme::axes[axis];
             if (isBehind) color.a *= kHalfBehind;
             if (before && now) ui.line(before->x, before->y, now->x, now->y, isShade ? width + 2 : width, color);

@@ -25,7 +25,7 @@
 | What the menu says | `src/app/status_text.cpp` (`followMessages`): what the arm does or is asked about is pinned at the top of every page with its buttons (`drawPinned` in `menu_pages.cpp`), the rest is shown for a while over the 3D view |
 | The window's title, with the branch in it | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
 | What is drawn over the 3D view | `src/app/overlay.cpp` |
-| Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
+| Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); the camera on the wrist, its place, direction and field of view: `kWristCamera` there; gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
 | The scene: its things and their limits and places | `src/scene_layout.h` (`Part` with its `PartShape`: tables and robots are parts too; `SceneLayout`, `worldFromPart`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save; `allIsLocked` while physics is on); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
 | What parts are made of (weight, friction, bounce and look), their mass, and gravity | the table: `src/materials.h`; `makeOf`, `materialOf`, `massKg` in `src/scene_layout.cpp`; how a part is drawn with its look: `src/part_looks.cpp`. They are saved and undone. The physics takes the same numbers (`physicsOf`) |
@@ -57,7 +57,7 @@
 | Light and materials | lamps and sky, a table with one row for each preset of the View page: `src/styles/studio/light_rig.cpp`; materials: `materials.cpp` beside it; how light behaves when traced: `src/pathtracer/path.h`, `surfaces.h`, `reflection.h`, `plastic.h`, `lamps.h`, `paper.h` (each compiled as C++ and as Metal); wood grain and brushed metal: `patterns.h` there (Studio's shader has the same text) |
 | Noise filter | `src/pathtracer/denoise.metal`; how many samples go where: `sample_plan.metal`; its order: `metal_exposure.mm` |
 | Tracer on the processor (the reference) | `src/pathtracer/exposure.cpp`, `tree.cpp` |
-| Physics of the scene that is placed: from its parts to bodies (`bodiesOf`), and the run (`ScenePhysics`: play, pause, step, stop) | `src/app/scene_physics.cpp`. It never writes into `SceneLayout`. How an STL part moves, by its hull and its own weight: `src/stl_body.cpp` (`StlBody`, kept in `ReadyMesh`) |
+| Physics of the scene that is placed: from its parts to bodies (`bodiesOf`), and the run (`ScenePhysics`: play, pause, step, stop) | `src/app/scene_physics.cpp`. It never writes into `SceneLayout`. How an STL part moves, by its hull and its own weight: `src/stl_body.cpp` (`StlBody`, kept in `ReadyMesh`); a robot that stands still, by the hulls of its pieces: `RobotModel::hullOf` |
 | Physics: things that fall, slide, roll, stack and are pushed | `src/physics/world.h` (`World`, `BodyPlan`, `Playback`; a copy of a `World` is its saved state); the solver, sleeping, all its settings: `world.cpp`; what friction and bounce do: `material.h`, their numbers: `src/materials.h` |
 | Physics: shapes and where they touch | `src/physics/shape.cpp` (`polytope` takes any convex shape), `hull.cpp` (one with few sides around any points), `nearest.cpp` (the nearest points, when two will meet), `contact_points.cpp`; weight and inertia: `mass.cpp`; turns and poses: `rigid.h` |
 | Physics: hinges, their end stops, and motors on them | `HingePlan` in `src/physics/world.h`; `linkage.cpp` (`Linkage`: all that hangs on hinges, solved by how fast each hinge turns); what a motor can do: `motor.h` |
@@ -84,7 +84,7 @@ No arm:
     cmake -S simulator -B simulator/build && cmake --build simulator/build -j 4
     simulator/build/simulator                         # --help lists every option; SO101_HIDDEN=1 shows no window
     tests/turn.sh python3 tests/run_tests.py menu "traced view"    # the build and these suites; a wrong name lists them all
-    tests/turn.sh python3 tests/run_tests.py  # every suite, about thirteen minutes, no arm needed
+    tests/turn.sh python3 tests/run_tests.py  # every suite, about fifteen minutes, no arm needed
 
 | Test | Covers |
 |---|---|

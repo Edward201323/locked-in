@@ -256,7 +256,6 @@ add_executable(pathtracer_tests
   src/normalstore.cpp
   src/shapes.cpp
   src/stl.cpp
-  src/stl_body.cpp
 )
 target_link_libraries(pathtracer_tests PRIVATE pathtracer)
 target_compile_options(pathtracer_tests PRIVATE -Wall -Wextra)
@@ -307,6 +306,7 @@ add_executable(physics_film EXCLUDE_FROM_ALL
   src/png.cpp
   src/ready_mesh.cpp
   src/shapes.cpp
+  src/solids/solid.cpp
   src/stl.cpp
   src/stl_body.cpp
   src/video.mm

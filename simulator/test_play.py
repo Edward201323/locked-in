@@ -230,7 +230,7 @@ def stop_and_undo(c, root, port):
 
 def locked_while_it_runs(c, root, port):
     """While physics is on, playing or paused, no part and no gravity can be changed, and the menu says why. Camera, style, light and pictures work."""
-    why, refused = "Press Stop to change the scene.", "While physics is on, the scene cannot be changed. Press Stop first."
+    why, refused = "Stop physics to change the scene.", "While physics is on, the scene cannot be changed. Stop physics first."
     shelf = [part("shelf", "box", (0.1, 0.1, 0.02), (0.2, 0.1, 0.2), anchored=True), part("box", "box", (0.04,) * 3, (0.2, -0.1, 0.03))]
     tries = {
         "typing a place": M.typed("Part X", "3"), "Anchor": ["click-on Anchor"], "Copy": ["click-on Copy"], "Delete": ["click-on Delete"], "+ Part": ["click-on + Part"], "Undo": ["click-on Undo"],
@@ -265,6 +265,25 @@ def locked_while_it_runs(c, root, port):
         looked = run["looked"]
         c(f"{what}: the camera, the light and pictures work", looked["eye"] != start["eye"] and looked["light"] == "Daylight" != start["light"] and len(list((folder / "shots").glob("*.png"))) == 1, (looked["eye"], looked["light"]))
         c(f"{what}: after Stop all is as it was", all(run["end"][key] == start[key] for key in (*kept, "places")), run["end"]["parts"])
+
+
+def beside_a_recording(c, root, port):
+    """Physics and a recording can play at once. Then only one button just says Stop, and each stops its own."""
+    folder = M.make_folder(root, "recording", {"wave": M.wave(20)})
+    write_scene(folder, "drop", [part("box", "box", (0.04,) * 3, (0.2, 0.1, 0.4))])
+    play_on_screen = ["click-on Recordings", "click-on wave", "click-on Move the real arm", "click-on Play", "wait 0.5"]
+    for size in ((1280, 800), (900, 600)):
+        run = M.simulate(folder, port, [
+            *open_scene("drop"), "click-on Play physics", *play_on_screen, *(step for page in ("Home", "Toolbox", "World") for step in (f"click-on {page}", "wait 0.1", f"state {page}")), "click-on Pause physics", "wait 0.1", "state paused",
+            "click-on Stop", "wait 0.1", "state recording_stopped", "click-on Recordings", "click-on Play", "wait 0.5", "click-on Home", "click-on Stop physics", "wait 0.1", "state physics_stopped", "quit"], M.STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        what = f"{size[0]} x {size[1]}"
+        for page in ("Home", "Toolbox", "World", "paused"):
+            words = [text.words for text in M.texts(run[page])]
+            c(f"{what}, {page}: one button just says Stop, and another that it stops physics", (words.count("Stop"), words.count("Stop physics")) == (1, 1) and run[page]["pinned"].startswith("Playing wave"), words[:12])
+            M.is_tidy(c, f"{what}, {page}", run[page])
+        c(f"{what}: Stop ends the recording and not physics", run["recording_stopped"]["pinned"] == "" and run["recording_stopped"]["physics"] == "paused", (run["recording_stopped"]["pinned"], run["recording_stopped"]["physics"]))
+        c(f"{what}: Stop physics ends physics and not the recording", run["physics_stopped"]["physics"] == "off" and run["physics_stopped"]["pinned"].startswith("Playing wave"), (run["physics_stopped"]["pinned"], run["physics_stopped"]["physics"]))
 
 
 HEAP = [part(f"heap-{n}", shape, size, (0.14 + 0.013 * (n % 3), -0.06 + 0.011 * (n % 4), 0.06 + 0.055 * n), (11 * n, 17 * n, 23 * n), material)
@@ -410,7 +429,7 @@ def parts_inside_each_other(c, root, port):
     c("nothing gets faster than it could by falling", fastest < 1, fastest)
 
 
-SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, standing_robot,
+SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, standing_robot,
              parts_inside_each_other]
 
 

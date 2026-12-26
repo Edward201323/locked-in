@@ -14,7 +14,8 @@ const ShortcutKey kShortcutKeys[] = {
     {GLFW_KEY_ESCAPE, '~', "esc"}, {GLFW_KEY_ENTER, '!', "enter"},   {GLFW_KEY_SPACE, ' ', "space"},
     {GLFW_KEY_TAB, '|', "tab"},    {GLFW_KEY_DELETE, '<', "delete"}, {GLFW_KEY_R, 'r', "r"},
     {GLFW_KEY_1, '1', "1"},        {GLFW_KEY_2, '2', "2"},           {GLFW_KEY_3, '3', "3"},
-    {GLFW_KEY_P, 'p', "p"},        {GLFW_KEY_V, 'v', "v"},           {GLFW_KEY_G, 'g', "g"},
+    {GLFW_KEY_4, '4', "4"},        {GLFW_KEY_P, 'p', "p"},           {GLFW_KEY_V, 'v', "v"},
+    {GLFW_KEY_G, 'g', "g"},
 };
 
 KeyPress typedKey(char character) {

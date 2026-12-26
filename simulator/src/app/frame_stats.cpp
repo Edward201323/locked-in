@@ -209,12 +209,12 @@ void FrameStats::printSamples(const UdpReceiver& receiver, long long lastSampleN
     std::printf(" gripper %.0f%%\n", lastPose[kGripper] * 100);
 }
 
-void TracedViews::noteRequest(const Progress* progress, const CameraPose& camera, const Pose& pose,
+void TracedViews::noteRequest(const Progress* progress, const Viewpoint& from, const Pose& pose,
                               bool tableGrid, int lightRig, int width, int height) {
     if (!progress) return;
     if (progress->requestedPictureNumber != requestsSeen) {
         requestsSeen = progress->requestedPictureNumber;
-        requested_.push_back({requestsSeen, camera, pose, tableGrid, lightRig, width, height});
+        requested_.push_back({requestsSeen, from, pose, tableGrid, lightRig, width, height});
     }
     while (!requested_.empty() &&
            (requested_.size() > kMostTracedViews || requested_.front().number < progress->shownPictureNumber)) {

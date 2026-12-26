@@ -179,7 +179,7 @@ void drawAxes(Ui& ui, const CameraAxes& camera, double viewHeight) {
 void drawOverlay(Ui& ui, const MenuFrame& frame, const MenuState& menu, const ArmSession& session, const Toast& toast,
                  const Progress* renderProgress, const GripperTarget& target, Vec3 tip, const ViewCamera& camera,
                  const CameraAxes& cameraAxes) {
-    drawChips(ui, {"Perspective", menu.shownActivity}, session.source != Source::None);
+    drawChips(ui, {camera.looksFromWrist() ? "Wrist" : "Perspective", menu.shownActivity}, session.source != Source::None);
     drawReadings(ui, frame.readings, frame.view.width);
     if (renderProgress && !renderProgress->failureReason.empty()) {
         drawTracingFailure(ui, renderProgress->failureReason, frame.view.width);

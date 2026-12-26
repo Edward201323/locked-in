@@ -194,7 +194,7 @@ std::optional<Point> whereToGrab(const Part& part, const ViewOfScene& view) {
     const std::optional<ScreenPoint> at = view.camera.project(middle, view.size);
     if (!at) return std::nullopt;
     const auto isPartAt = [&](Point point) {
-        const Ray ray{view.camera.pose.eye, view.camera.rayThrough(point.x, point.y, view.size)};
+        const Ray ray{view.camera.viewpoint().eye, view.camera.rayThrough(point.x, point.y, view.size)};
         const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
         return found && found->partId == part.id;
     };

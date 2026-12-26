@@ -51,7 +51,9 @@ physics::BodyPlan bodyOfRobot(const Part& part, const physics::Pose& pose) {
 
 physics::BodyPlan bodyOf(const Part& part, double floorZ, HullShapes& hulls) {
     const physics::Pose pose = physics::poseOf(worldFromPart(part, floorZ));
-    const auto ofShape = [&](physics::ShapePtr shape) { return physics::bodyOf(std::move(shape), pose, physicsOf(part)); };
+    const auto ofShape = [&](physics::ShapePtr shape) {
+        return physics::bodyOf(std::move(shape), pose, physicsOf(part));
+    };
     switch (part.shape) {
         case PartShape::Box:
             return ofShape(physics::box(part.sizeMetres));
