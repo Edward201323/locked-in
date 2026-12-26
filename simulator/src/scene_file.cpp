@@ -185,7 +185,6 @@ private:
     std::string& trouble_;
 };
 
-const Range kAnyTurn{-360, 360};
 const double kRounding = 1.0001;  // A part as big as allowed can be a rounding error bigger.
 const Range kAnySide{0, kPartSideMetres.high * kRounding};
 const Range kUnit{0, 1};
@@ -254,7 +253,7 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.xMetres = attributes.number("x", kPlace);
     part.yMetres = attributes.number("y", kPlace);
     part.upMetres = attributes.number(reading.version == 1 ? "lift" : "up", kUp);
-    part.turnDegrees = attributes.vector(kTurnNames, kAnyTurn);
+    part.turnDegrees = attributes.vector(kTurnNames, kTurnDegrees);
     giveUsualMaterial(part);
     if (part.shape == PartShape::Robot) {
         part.robot = reading.robot;

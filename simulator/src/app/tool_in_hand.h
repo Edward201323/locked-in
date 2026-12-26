@@ -24,12 +24,40 @@ struct LevelDrag {
 struct LiftDrag {
     int partId;
     Vec3 grabbedAt;
-    double heightUnderMouse;  // On the vertical line through grabbedAt.
+    double heightUnderMouse;  // Above grabbedAt.
     double partUpBefore;
+};
+
+// The handle on a side of the part, with the Scale tool.
+struct SideDrag {
+    int partId;
+    int axis;  // Of the part's own: 0 is x.
+    int end;   // 1 is the side towards the axis, -1 the other one.
+    Vec3 outwards;
+    double awayFromSide;
+    Vec3 grabbedAt;
+};
+
+struct Ring {
+    Vec3 middle;
+    Vec3 about;
+    Vec3 atZero;  // From the middle to where the degrees begin.
+    double radiusMetres;
+};
+
+// A ring of the Rotate tool. It stays where it is until it is let go.
+struct RingDrag {
+    int partId;
+    int axis;  // Which number of Rotation it changes.
+    Ring ring;
+    double degreesUnderMouse;
+    double turnedDegrees = 0;
 };
 
 // The drag was given up, but the mouse is still down.
 struct GivenUp {};
+
+using Grip = std::variant<std::monostate, PressInView, LevelDrag, LiftDrag, SideDrag, RingDrag, GivenUp>;
 
 struct ToolInHand {
     void take(Tool next) { *this = {next, {}}; }
@@ -40,5 +68,5 @@ struct ToolInHand {
     }
 
     Tool tool = Tool::Move;
-    std::variant<std::monostate, PressInView, LevelDrag, LiftDrag, GivenUp> grip;
+    Grip grip;
 };

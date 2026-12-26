@@ -108,6 +108,7 @@ add_executable(simulator
   src/app/menu_pages.cpp
   src/app/options.cpp
   src/app/overlay.cpp
+  src/app/part_handles.cpp
   src/app/part_in_view.cpp
   src/app/physics_bar.cpp
   src/app/properties.cpp
@@ -124,6 +125,7 @@ add_executable(simulator
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
   src/app/view_camera.cpp
+  src/app/view_of_scene.cpp
   src/app/window.cpp
   src/app/world_page.cpp
   src/camera.cpp

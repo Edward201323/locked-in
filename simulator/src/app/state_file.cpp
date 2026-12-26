@@ -3,6 +3,7 @@
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "part_handles.h"
 #include "status_text.h"
 
 namespace {
@@ -135,6 +136,17 @@ void writePart(std::ostream& out, const Part& part, double floorZ) {
         << ":" << (part.followsArm ? "follows " : "") << (part.isPainted ? "" : "plain");
 }
 
+void writeHandles(std::ostream& out, const StateSources& from) {
+    const Part* const picked = from.editor.selected();
+    out << "handles=";
+    if (picked && scenePageIsShown(from.menu) && !from.editor.isLocked(*picked)) {
+        for (const NamedHandle& handle : handlesOnScreen(from.menu.inHand.tool, *picked, from.viewOfScene())) {
+            out << handle.name << " " << handle.at.x << " " << handle.at.y << "|";
+        }
+    }
+    out << "\n";
+}
+
 void writeMaterial(std::ostream& out, const Part& part) {
     const PartMaterial* const material = materialOf(part);
     const char* const custom = hasMaterial(part) ? "Custom" : "none";
@@ -149,6 +161,7 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "scene_unsaved=" << editor.hasUnsavedChanges() << "\n";
     out << "scene_busy=" << editor.isBusy() << "\n";
     out << "tool=" << nameOf(from.menu.inHand.tool, kTestToolNames) << "\n";
+    writeHandles(out, from);
     out << "undo_steps=" << editor.undoStepCount() << "\n";
     out << "picked=" << (editor.selected() ? editor.selected()->name : "") << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";

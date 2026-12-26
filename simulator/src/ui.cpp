@@ -461,7 +461,8 @@ std::string Ui::shortenedTo(double width, const std::string& words, double size)
 void Ui::icon(Icon kind, double centreX, double centreY, double size, Color color) {
     const double unit = size / kIconUnitsAcross;
     const IconPoint corner{centreX - size / 2, centreY - size / 2};
-    for (const IconStroke& stroke : strokesOf(kind)) strokes(moved(stroke, corner, unit), kIconStrokeUnits * unit, color);
+    const double width = kIconStrokeUnits * unit;
+    for (const IconStroke& stroke : strokesOf(kind)) strokes(moved(stroke, corner, unit), width, color);
 }
 
 void Ui::strokes(const IconStroke& points, double width, Color color) {

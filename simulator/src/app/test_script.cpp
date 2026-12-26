@@ -10,6 +10,7 @@
 #include <GLFW/glfw3.h>
 
 #include "../png.h"
+#include "part_handles.h"
 
 namespace {
 
@@ -237,6 +238,19 @@ bool liftPickedPart(StepRun& run, const std::string& arguments) {
     return handle && dragFrom(run, Point{handle->x, handle->y}, {0, -upPoints.value});
 }
 
+bool dragHandle(StepRun& run, const std::string& arguments) {
+    std::istringstream in(arguments);
+    std::string name;
+    Point move;
+    const StateSources& state = run.handles.state;
+    if (!(in >> name >> move.x >> move.y) || !state.editor.selected()) return false;
+    const Tool tool = state.menu.inHand.tool;
+    for (const NamedHandle& handle : handlesOnScreen(tool, *state.editor.selected(), state.viewOfScene())) {
+        if (handle.name == name) return dragFrom(run, Point{handle.at.x, handle.at.y}, move);
+    }
+    return false;
+}
+
 bool dropFiles(StepRun& run, const std::string& paths) {
     std::istringstream in(paths);
     std::string path;
@@ -293,6 +307,7 @@ const std::map<std::string, StepFunction> kStepFunctions = {
     {"dragball", dragGripperTarget},
     {"dragpart", dragPart},
     {"liftpart", liftPickedPart},
+    {"draghandle", dragHandle},
     {"drop", dropFiles},
     {"scroll", scrollList},
     {"state", saveState},

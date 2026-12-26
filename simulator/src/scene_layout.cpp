@@ -33,10 +33,6 @@ auto valuesOf(const Part& part) {
         valuesOf(part.sizeMetres), valuesOf(part.turnDegrees));
 }
 
-double sideAlong(Vec3 size, int axis) {
-    return axis == 0 ? size.x : axis == 1 ? size.y : size.z;
-}
-
 Mat4 turnOf(const Part& part) {
     return rotationFromRpy(part.turnDegrees.x * kRadiansPerDegree, part.turnDegrees.y * kRadiansPerDegree,
                            part.turnDegrees.z * kRadiansPerDegree);
@@ -99,6 +95,21 @@ double reachInPartsAxes(const Part& part, Vec3 direction) {
         case PartShape::Robot:
             return farthestOf(part.robot->baseOutline, direction);
     }
+}
+
+// How much bigger or smaller the part may get with all its sides within the limits. A file's part can be thinner than
+// they say, and then it can still stay as it is.
+Range scaleRangeOf(const Part& part) {
+    Range range{0, 1e9};
+    for (int axis = 0; axis < 3; ++axis) {
+        const double side = alongAxis(part.sizeMetres, axis);
+        if (side <= 0) continue;
+        const Range allowed = sideRangeOf(part, axis);
+        range.low = std::max(range.low, allowed.low / side);
+        range.high = std::min(range.high, allowed.high / side);
+    }
+    range.low = std::min(range.low, 1.0);
+    return range;
 }
 
 }
@@ -175,8 +186,23 @@ Vec3 stretchOf(const Part& part) {
             along(part.sizeMetres.z, natural.z)};
 }
 
+Range allowedSideOf(const Part& part, int axis) {
+    if (isFlatAlong(part, axis)) return {0, 0};
+    if (!part.keepsProportions) return sideRangeOf(part, axis);
+    const Range scale = scaleRangeOf(part);
+    const double side = alongAxis(part.sizeMetres, axis);
+    return {scale.low * side, scale.high * side};
+}
+
+Vec3 sizeWithSide(const Part& part, int axis, double metres) {
+    Vec3 size = part.sizeMetres;
+    if (part.keepsProportions) size = size * (metres / alongAxis(size, axis));
+    alongAxis(size, axis) = metres;
+    return size;
+}
+
 bool isFlatAlong(const Part& part, int axis) {
-    return part.shape == PartShape::Stl && sideAlong(part.stl->mesh.high - part.stl->mesh.low, axis) <= 0;
+    return part.shape == PartShape::Stl && alongAxis(part.stl->mesh.high - part.stl->mesh.low, axis) <= 0;
 }
 
 bool isTurnedOnlyAboutZ(const Part& part) {

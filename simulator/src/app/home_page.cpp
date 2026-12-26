@@ -8,7 +8,7 @@
 
 namespace {
 
-void drawTools(Column& column, ToolInHand& inHand) {
+void drawTools(Column& column, ToolInHand& inHand, SceneEditor& editor) {
     struct ToolEntry {
         Tool tool;
         const char* name;
@@ -24,6 +24,7 @@ void drawTools(Column& column, ToolInHand& inHand) {
     for (const ToolEntry& entry : tools) {
         if (column.ui.toolButton(left, column.y, width, kHeight, entry.name, entry.icon, inHand.tool == entry.tool)) {
             inHand.take(entry.tool);
+            editor.notice = {};  // What the tool does is said instead.
         }
         left += width + kGap;
     }
@@ -143,7 +144,7 @@ void drawHomePage(Column& column, PageContext& context) {
         drawSceneChoice(column, context.menu, editor);
         return;
     }
-    drawTools(column, context.menu.inHand);
+    drawTools(column, context.menu.inHand, context.sceneControls.editor);
     drawActions(column, context.menu, editor);
     followSelection(column.ui, build, editor);
     drawExplorer(column, context);

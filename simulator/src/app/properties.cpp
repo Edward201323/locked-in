@@ -14,8 +14,6 @@ const double kHeadHeight = 32;
 const double kLineHeight = 34;
 const double kSmallButtonHeight = 30;
 const double kFieldsLeft = 112;
-const Range kTurnDegrees{-360, 360};
-const Color kAxisColors[3] = {theme::hex(0xD8433B), theme::hex(0x58A83E), theme::hex(0x3F80D8)};
 const char* const kAxisNames[3] = {"X", "Y", "Z"};
 const Color kPlainTableSwatch = theme::hex(0x5A5B5C);
 
@@ -55,7 +53,7 @@ bool drawAxisField(Column& column, int axis, const AxisField& field) {
     const double width = (column.width - kFieldsLeft - 2 * kGapBetween) / 3;
     const double left = column.left + kFieldsLeft + axis * (width + kGapBetween);
     const NumberField look{field.id, field.name, kAxisNames[axis], field.low, field.high, field.perPointDragged,
-                           kAxisColors[axis]};
+                           theme::axes[axis]};
     return column.ui.numberField(look, left, column.y + (kLineHeight - kFieldRowHeight) / 2, width, field.value,
                                  field.canChange);
 }
@@ -74,26 +72,6 @@ bool drawLengthField(Column& column, int axis, int id, const char* name, double&
     return changed;
 }
 
-double& alongAxis(Vec3& of, int axis) {
-    return axis == 0 ? of.x : axis == 1 ? of.y : of.z;
-}
-
-// How much bigger or smaller the part may get with all its sides within the limits. A file's part can be thinner than
-// they say, and then it can still stay as it is.
-Range scaleRangeOf(const Part& part) {
-    Range range{0, 1e9};
-    Vec3 size = part.sizeMetres;
-    for (int axis = 0; axis < 3; ++axis) {
-        const double side = alongAxis(size, axis);
-        if (side <= 0) continue;
-        const Range allowed = sideRangeOf(part, axis);
-        range.low = std::max(range.low, allowed.low / side);
-        range.high = std::min(range.high, allowed.high / side);
-    }
-    range.low = std::min(range.low, 1.0);
-    return range;
-}
-
 HowFar howFarFor(const Ui& ui, int field) {
     return ui.typingIn(field) ? HowFar::WhollyOrNotAtAll : HowFar::AsFarAsItFits;
 }
@@ -106,22 +84,12 @@ void drawSize(Column& column, SceneEditor& editor) {
     lineLabel(column, "Size (cm)");
     for (int axis = 0; axis < 3; ++axis) {
         const int id = kPartWidth + axis;
-        const Part part = *editor.selected();
-        const Part partBefore = editor.selectedBefore(id);
-        Vec3 before = partBefore.sizeMetres;
-        const double sideBefore = alongAxis(before, axis);
-        Part changed = part;
+        Part changed = *editor.selected();
+        const Part before = editor.selectedBefore(id);
+        const bool canChange = !isFlatAlong(changed, axis) && !editor.isLocked(changed);
         double side = alongAxis(changed.sizeMetres, axis);
-        Range range = sideRangeOf(part, axis);
-        if (part.keepsProportions) {
-            const Range scale = scaleRangeOf(partBefore);
-            range = {scale.low * sideBefore, scale.high * sideBefore};
-        }
-        const bool isFlat = isFlatAlong(part, axis);
-        const bool canChange = !isFlat && !editor.isLocked(part);
-        if (!drawLengthField(column, axis, id, names[axis], side, isFlat ? Range{0, 0} : range, canChange)) continue;
-        if (part.keepsProportions) changed.sizeMetres = before * (side / sideBefore);
-        alongAxis(changed.sizeMetres, axis) = side;
+        if (!drawLengthField(column, axis, id, names[axis], side, allowedSideOf(before, axis), canChange)) continue;
+        changed.sizeMetres = sizeWithSide(before, axis, side);
         editor.changeSelected(changed, id, howFarFor(column.ui, id));
     }
     column.y += kLineHeight;

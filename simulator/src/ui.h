@@ -31,6 +31,7 @@ constexpr Color stop = hex(0xF28C28);
 constexpr Color onStop = hex(0x2A1500);
 constexpr Color warning = hex(0xFFBD4D);
 constexpr Color overlay = hex(0x1B1D21, 0.86f);
+constexpr Color axes[3] = {hex(0xD8433B), hex(0x58A83E), hex(0x3F80D8)};
 
 constexpr double textSize = 14;
 constexpr double smallTextSize = 13;

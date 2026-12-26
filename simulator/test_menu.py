@@ -1808,6 +1808,216 @@ def home_tools(c, root, port):
     c("... and a click on one shows it on Home", (run["clicked_on_toolbox"]["shown"], run["clicked_on_toolbox"]["picked"]) == ("Home", "box-1"), run["clicked_on_toolbox"]["shown"])
 
 
+def handles(state: dict) -> dict:
+    """Where the handles of the tool are on screen. "+x" is on the side towards the part's x, "x@90" is a place on the ring of the turn about x."""
+    named = (words.split() for words in state["handles"].split("|") if words)
+    return {name: (float(x), float(y)) for name, x, y in named}
+
+
+def plus(a, b, times=1): return [x + times * y for x, y in zip(a, b)]
+def along(a, b): return sum(x * y for x, y in zip(a, b))
+def across(a, b): return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+class Eye:
+    """The camera of a state, to work out by itself where a point of the room is on screen. Lengths are in centimetres."""
+
+    def __init__(self, state: dict):
+        heading, pitch = math.radians(number(state, "heading_deg")), math.radians(number(state, "pitch_deg"))
+        self.at = [100 * v for v in numbers(state, "eye")]
+        self.forward = [math.cos(pitch) * math.cos(heading), math.cos(pitch) * math.sin(heading), math.sin(pitch)]
+        self.right = [math.sin(heading), -math.cos(heading), 0]
+        self.up = across(self.right, self.forward)
+        self.width, self.height = number(state, "view_width"), numbers(state, "window")[1]
+        self.points_per_slope = self.height / 2 / math.tan(math.radians(FIELD_OF_VIEW / 2))
+
+    def on_screen(self, point) -> list[float]:
+        way = plus(point, self.at, -1)
+        each = self.points_per_slope / along(way, self.forward)
+        return [self.width / 2 + along(way, self.right) * each, self.height / 2 - along(way, self.up) * each]
+
+    def ray(self, spot) -> list[float]:
+        slopes = (spot[0] - self.width / 2) / self.points_per_slope, (self.height / 2 - spot[1]) / self.points_per_slope
+        return plus(plus(self.forward, self.right, slopes[0]), self.up, slopes[1])
+
+
+def turned_axes(turns) -> list:
+    """The axes of a part in the room, after its turns about the room's x, then y, then z."""
+    (cx, sx), (cy, sy), (cz, sz) = ((math.cos(math.radians(t)), math.sin(math.radians(t))) for t in turns)
+    return [[cz * cy, sz * cy, -sy], [cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx], [cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx]]
+
+
+def pull_side(state: dict, name: str, handle: str, longer: float) -> tuple[float, float]:
+    """How far across the screen a handle has to be dragged, straight away from its side, to make a box that many centimetres longer there. The bottom of
+    the box stays where it is, and its middle over the same spot."""
+    part, eye, axis, end = things(state)[name], Eye(state), "xyz".index(handle[1]), 1 if handle[0] == "+" else -1
+    axes = turned_axes(part.turns)
+    out = [end * v for v in axes[axis]]
+    side = plus(part.middle, out, part.size[axis] / 2)
+    away = longer / 2 * (1 + out[2] * abs(out[2]))
+    pressed = handles(state)[handle]
+    beyond = min((n / 100 for n in range(-3000, 3000)), key=lambda cm: math.dist(eye.on_screen(plus(side, out, cm)), pressed))
+    begin, to = eye.on_screen(plus(side, out, beyond)), eye.on_screen(plus(side, out, beyond + away))
+    return to[0] - begin[0], to[1] - begin[1]
+
+
+def degrees_between(state: dict, name: str, axis: int, begin, to) -> float:
+    """How far a point of a ring goes round when it is dragged from one spot of the screen to another."""
+    part, eye = things(state)[name], Eye(state)
+    about = [turned_axes([0, part.turns[1], part.turns[2]])[0], turned_axes([0, 0, part.turns[2]])[1], [0, 0, 1]][axis]
+    at = []
+    for spot in (begin, to):
+        ray = eye.ray(spot)
+        far = along(plus(part.middle, eye.at, -1), about) / along(ray, about)
+        at.append(plus(plus(eye.at, ray, far), part.middle, -1))
+    return math.degrees(math.atan2(along(across(at[0], at[1]), about), along(at[0], at[1])))
+
+
+FROM_SIDES = {"home": ["key r", THERE], "front": ["key 1", THERE], "side": ["key 2", THERE], "top": ["key 3", THERE], "turned": ["key r", THERE, "drag 400 90 365 110", "wait 1.6"]}
+
+
+def scaling(c, root, port):
+    """The Scale tool: a handle on each side of the picked part, that takes its side along with the mouse."""
+    folder = make_folder(root, "scaling", {})
+    boxes = {"upright": ["click-on + Part", *typed("Part X", "14"), *typed("Part Y", "-14"), *typed("Part width", "5"), *typed("Part depth", "4"), *typed("Part height", "3")],
+             "turned": ["click-on + Part", *typed("Part X", "14"), *typed("Part Y", "-14"), *typed("Part up", "4"), *typed("Turn about X", "20"), *typed("Turn about Y", "-35"), *typed("Turn about Z", "50")]}
+    for size, how in (((1280, 800), "upright"), ((900, 600), "turned")):
+        build = boxes[how]
+        what = f"{size[0]} x {size[1]}, {how}"
+        shown = [step for view, go in FROM_SIDES.items() for step in (*go, f"state {view}")]
+        look = simulate(folder, port, ["wait 0.3", *build, "click-on Scale", *shown, "quit"], STUDIO + ["--size", *size])
+        c.ran_clean(look)
+        tries = [(view, handle, (1, -1)[n % 2]) for view in FROM_SIDES for n, handle in enumerate(handles(look[view]))]
+        c(f"{what}: each number has a handle from all sides together, and at least two of them from every one",
+          {handle[1] for _, handle, _ in tries} == set("xyz") and all(len({handle[1] for handle in handles(look[view])}) >= 2 for view in FROM_SIDES), tries)
+        steps, last = [], None
+        for view, handle, longer in tries:
+            right, down = pull_side(look[view], "box-1", handle, longer)
+            steps += [*(FROM_SIDES[view] if view != last else []), f"draghandle {handle} {right:.2f} {down:.2f}", "wait 1.6", f"state {view}{handle}{longer}", "click-on Undo", f"state {view}{handle}{longer}_undone"]
+            last = view
+        run = simulate(folder, port, ["wait 0.3", *build, "click-on Scale", *steps, "quit"], STUDIO + ["--size", *size], timeout=300)
+        c.ran_clean(run)
+        for view, handle, longer in tries:
+            before, after, undone = look[view], run[f"{view}{handle}{longer}"], run[f"{view}{handle}{longer}_undone"]
+            was, now, axis = parts(before)["box-1"], parts(after)["box-1"], "xyz".index(handle[1])
+            wanted = [side + (longer if i == axis else 0) for i, side in enumerate(was.size)]
+            c(f"{what}, {view}: {handle} makes that side {longer} cm longer, as far as the mouse goes, and no other", close_to(now.size, wanted, 0.11), (was.size, now.size))
+            c(f"{what}, {view}: {handle} leaves the part where it stands", close_to(now.place + now.turns, was.place + was.turns, 1e-6), (was.place, now.place))
+            c(f"{what}, {view}: {handle} does not turn the camera", close_to([number(after, k) for k in ("heading_deg", "pitch_deg")], [number(before, k) for k in ("heading_deg", "pitch_deg")], 1e-4), after["heading_deg"])
+            c(f"{what}, {view}: one Undo takes back the drag of {handle}", undone["parts"] == before["parts"] and number(after, "undo_steps") == number(undone, "undo_steps") + 1, undone["parts"])
+
+
+def turning(c, root, port):
+    """The Rotate tool: three rings around the picked part, one for each number of its rotation."""
+    folder = make_folder(root, "turning", {})
+    place = ["click-on + Part", *typed("Part X", "14"), *typed("Part Y", "-14"), *typed("Part up", "6"), *typed("Part width", "5")]
+    boxes = {"upright": place, "turned": [*place, *typed("Turn about X", "20"), *typed("Turn about Y", "-35"), *typed("Turn about Z", "50")]}
+    kLeastFacing = 0.25
+    for size, how in (((1280, 800), "upright"), ((900, 600), "turned")):
+        build = boxes[how]
+        what = f"{size[0]} x {size[1]}, {how}"
+        shown = [step for view, go in FROM_SIDES.items() for step in (*go, f"state {view}")]
+        look = simulate(folder, port, ["wait 0.3", *build, "click-on Rotate", *shown, "quit"], STUDIO + ["--size", *size])
+        c.ran_clean(look)
+        tries = []
+        for view in FROM_SIDES:
+            spots = handles(look[view])
+            for axis in "xyz":
+                there = [int(name[2:]) for name in spots if name[0] == axis]
+                c(f"{what}, {view}: the ring about {axis} can be grabbed", len(there) >= 4, there)
+                part, eye = parts(look[view])["box-1"], Eye(look[view])
+                about = [turned_axes([0, part.turns[1], part.turns[2]])[0], turned_axes([0, 0, part.turns[2]])[1], [0, 0, 1]]["xyz".index(axis)]
+                to_part = plus(part.middle, eye.at, -1)
+                if abs(along(to_part, about)) / math.hypot(*to_part) < kLeastFacing: continue  # Seen from its edge. That has checks of its own.
+                pairs = [(a, b) for a in there for b in ((a + 45) % 360, (a - 90) % 360) if b in there]
+                tries += [(view, axis, *pairs[len(pairs) // 2])] if pairs else []
+        c(f"{what}: all three rings are tried", {axis for _, axis, _, _ in tries} == set("xyz"), tries)
+        steps, last = [], None
+        for view, axis, a, b in tries:
+            begin, to = handles(look[view])[f"{axis}@{a}"], handles(look[view])[f"{axis}@{b}"]
+            steps += [*(FROM_SIDES[view] if view != last else []), f"draghandle {axis}@{a} {to[0] - begin[0]:.2f} {to[1] - begin[1]:.2f}", "wait 1.6", f"state {view}{axis}{a}", "click-on Undo", f"state {view}{axis}{a}_undone"]
+            last = view
+        run = simulate(folder, port, ["wait 0.3", *build, "click-on Rotate", *steps, "quit"], STUDIO + ["--size", *size], timeout=300)
+        c.ran_clean(run)
+        for view, axis, a, b in tries:
+            before, after, undone = look[view], run[f"{view}{axis}{a}"], run[f"{view}{axis}{a}_undone"]
+            was, now, i = parts(before)["box-1"], parts(after)["box-1"], "xyz".index(axis)
+            begin, to = handles(before)[f"{axis}@{a}"], handles(before)[f"{axis}@{b}"]
+            turned = degrees_between(before, "box-1", i, begin, to)
+            wanted = [degrees + (turned if k == i else 0) for k, degrees in enumerate(was.turns)]
+            c(f"{what}, {view}: the ring about {axis} turns by {turned:.0f} degrees with the mouse, and changes no other number", abs(turned) > 40 and close_to(now.turns, wanted, 1.1), (was.turns, now.turns))
+            c(f"{what}, {view}: ... about the middle, with the lowest point as high as before", close_to(now.place + now.size, was.place + was.size, 1e-6), (was.place, now.place))
+            c(f"{what}, {view}: ... and not the camera", close_to([number(after, k) for k in ("heading_deg", "pitch_deg")], [number(before, k) for k in ("heading_deg", "pitch_deg")], 1e-4), after["heading_deg"])
+            c(f"{what}, {view}: ... in one step to undo", undone["parts"] == before["parts"] and number(after, "undo_steps") == number(undone, "undo_steps") + 1, undone["parts"])
+
+
+def handles_in_use(c, root, port):
+    """What stops the handles of Scale and Rotate, when there are none, and parts for which they are hard to place."""
+    folder = make_folder(root, "handles", {"wave": wave(8)})
+    at = lambda x, y: [*typed("Part X", str(x)), *typed("Part Y", str(y))]
+    size = lambda *sides: [step for field, side in zip(("Part width", "Part depth", "Part height"), sides) for step in typed(field, str(side))]
+    from_top = ["key 3", THERE]
+    run = simulate(folder, port, [
+        "wait 0.3", "click-on Select", "click-on + Part", *at(14, -14), "wait 0.1", "state select", "click-on Rotate", "wait 0.1", "state rotate", "click-on Scale", "wait 0.1", "state scale", "dragpart box-1 90 0", "wait 1.6", "state beside_handles",
+        *from_top, *size(6, 4, 2), "click-on Keep proportions", "state apart", "draghandle +x 60 0", "wait 1.6", "state together", "click-on Undo", "state together_undone",
+        "draghandle +x 60 0", "wait 0.7", "state pulling", "key esc", "wait 0.1", "state given_up", "wait 1.4", "state let_go",
+        "click-on Rotate", "draghandle z@0 -30 -60", "wait 0.7", "state swinging", "key esc", "wait 0.1", "state given_up_turn", "wait 1.4",
+        "draghandle y@0 40 0", "wait 1.6", "state edge_y", "click-on Undo", "draghandle x@90 0 40", "wait 1.6", "state edge_x", "click-on Undo",
+        *typed("Turn about Z", "350"), "draghandle z@0 -30 -60", "wait 1.6", "state past_a_turn",
+        "key delete", "click-on + Part", *at(14, -14), "click-on + Part", *at(20, -14), "click-on box-1", "click-on Scale", "draghandle +x 200 0", "wait 1.6", "state stopped",
+        "click-on Undo", *size(7.6), "click-on Rotate", "draghandle z@0 -15 -46", "wait 1.6", "state stopped_turn",
+        "click-on Undo", *typed("Turn about Z", "355"), "draghandle z@0 -15 -46", "wait 1.6", "state stopped_past_a_turn", "quit"], STUDIO)
+    c.ran_clean(run)
+    box = lambda name: parts(run[name])["box-1"]
+    camera = lambda name: (run[name]["heading_deg"], run[name]["pitch_deg"])
+    c("with Select there are no handles", handles(run["select"]) == {} and "Dragging turns the camera" in run["select"]["status"], (run["select"]["handles"], run["select"]["status"]))
+    c("Scale has handles, and says what they do", set(handles(run["scale"])) >= {"+x", "+y", "+z"} and "Drag a handle of box-1" in run["scale"]["status"], (run["scale"]["handles"], run["scale"]["status"]))
+    c("... but none on the side the part stands on, for that stays where it is", "-z" not in handles(run["scale"]), run["scale"]["handles"])
+    c("a drag on the part, but not on a handle, turns the camera", camera("beside_handles") != camera("scale") and box("beside_handles") == box("scale"), (camera("scale"), camera("beside_handles")))
+    c("Rotate has rings, and says what they do", {name[0] for name in handles(run["rotate"])} == set("xyz") and "Drag a ring around box-1" in run["rotate"]["status"], run["rotate"]["status"])
+    was, now = box("apart").size, box("together").size
+    c("with Keep proportions all the sides go along", now[0] > was[0] + 1 and close_to([n / w for n, w in zip(now, was)], [now[0] / was[0]] * 3, 1e-6), (was, now))
+    c("... and one Undo brings all of them back", box("together_undone").size == was, run["together_undone"]["parts"])
+    c("Esc in the middle of a drag puts the size back", box("pulling").size != was and box("given_up").size == was and box("let_go").size == was, (box("pulling").size, box("given_up").size))
+    c("... and what is left of the drag does not turn the camera", camera("let_go") == camera("apart"), camera("let_go"))
+    c("... and the turn too", box("swinging").turns != [0, 0, 0] and box("given_up_turn").turns == [0, 0, 0], (box("swinging").turns, box("given_up_turn").turns))
+    c("a ring seen from its edge turns the way the mouse goes along it", box("edge_y").turns[1] > 15 and box("edge_y").turns[::2] == [0, 0] and box("edge_x").turns[0] > 15 and box("edge_x").turns[1:] == [0, 0], (box("edge_y").turns, box("edge_x").turns))
+    c("a turn past 360 degrees goes on from 0", 5 < box("past_a_turn").turns[2] < 100 and box("past_a_turn").turns[:2] == [0, 0], box("past_a_turn").turns)
+    c("a side stops where another part begins", 7.5 < box("stopped").size[0] < 8.01 and "in the way" in run["stopped"]["status"] and not run["stopped"]["inside_each_other"], (box("stopped").size, run["stopped"]["status"]))
+    c("... and so does a turn", 2 < box("stopped_turn").turns[2] < 12 and not run["stopped_turn"]["inside_each_other"], (box("stopped_turn").turns, run["stopped_turn"]["status"]))
+    c("... on the way past 360 degrees too", 2 < box("stopped_past_a_turn").turns[2] < 12 and not run["stopped_past_a_turn"]["inside_each_other"], box("stopped_past_a_turn").turns)
+
+    write_stl(folder / "flat.stl", [((0, 0, 0), (60, 0, 0), (60, 40, 0)), ((0, 0, 0), (60, 40, 0), (0, 40, 0))])
+    both = lambda name: ["click-on Scale", "wait 0.1", f"state {name}_scale", "click-on Rotate", "wait 0.1", f"state {name}_rotate"]
+    for window in ((1280, 800), (900, 600)):
+        run = simulate(folder, port, [
+            "wait 0.3", "click-on + Part", *at(14, -14), *size(0.1, 0.1, 0.1), *both("tiny"), *from_top, *both("tiny_top"), "key 1", THERE, *both("tiny_front"), "key r", THERE, "click-on Scale", "draghandle +z 0 -40", "wait 1.6", "state tiny_grown",
+            *size(4, 4, 4), "click-on Rotate", *typed("Turn about Y", "90"), *both("same_axis"), f"drop {folder / 'flat.stl'}", "wait 0.1", READ, *both("flat"),
+            "click-on SO-101", *both("robot"), "click-on Rotate", "draghandle z@0 60 -60", "wait 1.6", "state robot_turned", "click-on Undo", "click-on SO-101", *table_with(width=150, depth=100), *both("large"), "quit"], STUDIO + ["--size", *window])
+        c.ran_clean(run)
+        what = f"{window[0]} x {window[1]}"
+        for name in ("tiny_scale", "tiny_top_scale", "tiny_front_scale", "large_scale"):
+            spots, wide = handles(run[name]), number(run[name], "view_width")
+            nearest = min(math.dist(a, b) for i, a in enumerate(spots.values()) for b in list(spots.values())[i + 1:])
+            c(f"{what}, {name}: no handle lies on another one", len(spots) >= 4 and nearest >= 20, (nearest, spots))
+            c(f"{what}, {name}: all of them are in the view", all(10 < x < wide - 10 and 10 < y < window[1] - 10 for x, y in spots.values()), spots)
+        for name in ("tiny_rotate", "tiny_top_rotate", "tiny_front_rotate", "same_axis_rotate", "robot_rotate", "large_rotate"):
+            count = {axis: sum(spot[0] == axis for spot in handles(run[name])) for axis in "xyz"}
+            c(f"{what}, {name}: each ring can be grabbed", min(count.values()) >= 4, count)
+        c(f"{what}: a tiny part grows with the mouse", parts(run["tiny_grown"])["box-1"].size[2] > 1, parts(run["tiny_grown"])["box-1"].size)
+        c(f"{what}: a flat side has no handle, and the others have", {name[1] for name in handles(run["flat_scale"])} == set("xy"), run["flat_scale"]["handles"])
+        c(f"{what}: an SO-101 has none, and it is said why", handles(run["robot_scale"]) == {} and "has one size" in run["robot_scale"]["status"], (run["robot_scale"]["handles"], run["robot_scale"]["status"]))
+        turned = things(run["robot_turned"])["SO-101"].turns
+        c(f"{what}: but it can be turned", abs(turned[2]) > 5 and turned[:2] == [0, 0], turned)
+
+    run = simulate(folder, port, [
+        "wait 0.3", "click-on + Part", *at(14, -14), "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 2", "click-on Home",
+        "click-on table", *both("locked"), "click-on SO-101", *both("locked_robot"), "click-on SO-101", "click-on box-1", "click-on Scale", "draghandle +z 0 -40", "wait 0.7", "state pulling", "key esc", "wait 0.1", "state escape", "wait 1", "state after", "quit"], STUDIO)
+    c.ran_clean(run)
+    c("the table and the robot have no handles while the arm is at work", all(handles(run[name]) == {} for name in ("locked_scale", "locked_rotate", "locked_robot_scale", "locked_robot_rotate")), run["locked_scale"]["handles"])
+    c("Esc in the middle of a drag stops the arm first", (run["pulling"]["motors_on"], run["pulling"]["asked_to_finish"], run["escape"]["asked_to_finish"]) == ("1", "0", "1") and parts(run["escape"])["box-1"].size[2] >= parts(run["pulling"])["box-1"].size[2] > 4, (run["escape"]["asked_to_finish"], run["escape"]["parts"]))
+
+
 def tree(state: dict) -> list[str]:
     """The rows of the Explorer that are in sight."""
     on_page = controls(state)
@@ -2533,7 +2743,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, home_tools, explorer, toolbox, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, home_tools, scaling, turning, handles_in_use, explorer, toolbox, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]

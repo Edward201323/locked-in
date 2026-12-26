@@ -114,6 +114,22 @@ std::string whatOverlaps(const SceneEditor& editor) {
     return first + " and " + editor.nameOf(pair.otherId) + " are inside each other. Drag one of them out." + others;
 }
 
+std::string toolHint(Tool tool, const Part& picked) {
+    const std::string& name = picked.name;
+    switch (tool) {
+        case Tool::Select:
+            return "Click a thing to pick it. Dragging turns the camera, and moves nothing.";
+        case Tool::Move:
+            return "Drag " + name + " to move it, and the arrows above it to lift it.";
+        case Tool::Scale:
+            if (picked.robot) return "An SO-101 has one size. You can scale all the other things.";
+            return "Drag a handle of " + name + " to make it bigger or smaller" +
+                   (picked.keepsProportions ? ", with all its sides." : " that way.");
+        case Tool::Rotate:
+            return "Drag a ring around " + name + " to turn it: red about X, green about Y, blue about Z.";
+    }
+}
+
 Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
     if (!menu.build.filesAskedAbout.empty() || menu.build.choosingScene) return {};
     if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
@@ -122,8 +138,7 @@ Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
     if (editor.selectedHangsInTheAir()) {
         return {name + " hangs in the air. \"Put down\" lowers it onto what is below.", false};
     }
-    if (menu.inHand.tool != Tool::Move) return {};
-    return {"Drag " + name + " to move it, and the arrows above it to lift it.", false};
+    return {toolHint(menu.inHand.tool, *editor.selected()), false};
 }
 
 // What is asked, or what the arm does. Empty when there is neither.

@@ -5,60 +5,23 @@
 #include <optional>
 #include <utility>
 
+#include "part_handles.h"
+
 namespace {
 
 const EditId kDragEdit = 1000;
 const EditId kRaiseEdit = 1001;
+const Vec3 kUp{0, 0, 1};
 const double kHandleRadiusPoints = 11;
 const double kHandleGrabRadiusPoints = 15;
 
-std::optional<Vec3> onLevelPlane(Vec3 eye, Vec3 ray, double z) {
+std::optional<Vec3> onLevelPlane(const Ray& ray, double z) {
     const double kFlattestRay = 0.02;
     const double kFarthestMetres = 10;
-    if (std::fabs(ray.z) < kFlattestRay) return std::nullopt;
-    const double distance = (z - eye.z) / ray.z;
+    if (std::fabs(ray.direction.z) < kFlattestRay) return std::nullopt;
+    const double distance = (z - ray.from.z) / ray.direction.z;
     if (distance <= 0 || distance > kFarthestMetres) return std::nullopt;
-    return eye + ray * distance;
-}
-
-// Where the ray comes nearest to the vertical line through a point.
-std::optional<double> heightOnVertical(Vec3 eye, Vec3 ray, Vec3 through) {
-    const double kSteepestRay = 0.985;
-    if (std::fabs(ray.z) > kSteepestRay) return std::nullopt;
-    const Vec3 toLine = through - eye;
-    return through.z + (ray.z * dot(ray, toLine) - toLine.z) / (1 - ray.z * ray.z);
-}
-
-struct BoxAround {
-    Mat4 roomFromBox;
-    Vec3 low, high;
-
-    Vec3 corner(int i) const {
-        return transformPoint(roomFromBox, {i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z});
-    }
-};
-
-BoxAround boxAround(const Part& part, const ViewOfScene& view) {
-    BoxAround box{worldFromPart(part, view.items.shown.floorZ), part.sizeMetres * -0.5, part.sizeMetres * 0.5};
-    if (!part.robot) return box;
-    const Mat4 robotFromRoom = inverse(box.roomFromBox);
-    box.low = {1e9, 1e9, 1e9};
-    box.high = {-1e9, -1e9, -1e9};
-    const auto add = [&](const Mat4& roomFromMesh, int meshIndex) {
-        const Mesh& mesh = view.meshes[meshIndex];
-        const BoxAround piece{robotFromRoom * roomFromMesh, mesh.low, mesh.high};
-        for (int i = 0; i < 8; ++i) {
-            box.low = minPerAxis(box.low, piece.corner(i));
-            box.high = maxPerAxis(box.high, piece.corner(i));
-        }
-    };
-    for (const ArmPart& piece : view.items.armParts) {
-        if (part.followsArm) add(view.linkPoses[piece.link] * piece.linkFromMesh, piece.meshIndex);
-    }
-    for (const ItemOfPart& piece : view.items.parts) {
-        if (piece.partId == part.id) add(piece.item.model, piece.item.meshIndex);
-    }
-    return box;
+    return ray.from + ray.direction * distance;
 }
 
 void drawBox(Ui& ui, const BoxAround& box, const ViewOfScene& view, Color light) {
@@ -133,14 +96,20 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
         return press->partId.has_value();
     }
     if (!pointer.pressedNow) return false;
-    const Ray ray{view.camera.pose.eye, view.camera.rayThrough(pointer.x, pointer.y, view.size)};
+    const Ray ray = rayThrough(pointer.x, pointer.y, view.camera, view.size);
     const bool moves = inHand.tool == Tool::Move;
     const Part* const selected = editor.selected();
     if (moves && selected && isOnHandle(pointer, upHandleOnScreen(*selected, view))) {
         const Vec3 top = topOf(*selected, boxAround(*selected, view));
-        const double height = heightOnVertical(ray.from, ray.direction, top).value_or(top.z);
-        inHand.grip = LiftDrag{selected->id, top, height, selected->upMetres};
+        inHand.grip = LiftDrag{selected->id, top, nearestAlong(top, kUp, ray).value_or(0), selected->upMetres};
         return false;
+    }
+    if (selected && !editor.isLocked(*selected)) {
+        const std::optional<Grip> onHandle = gripOnHandle(inHand.tool, pointer, *selected, view);
+        if (onHandle) {
+            inHand.grip = *onHandle;
+            return false;
+        }
     }
     const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
     if (!found || !moves) {
@@ -158,10 +127,18 @@ void dragWithTool(ToolInHand& inHand, const Pointer& pointer, const ViewCamera& 
     const double kDragBeginsAfterPoints = 2;
     const Part* const part = editor.selected();
     if (!part) return;
-    const Vec3 ray = camera.rayThrough(pointer.x, pointer.y, view);
+    const Ray ray = rayThrough(pointer.x, pointer.y, camera, view);
     if (const LiftDrag* const lift = std::get_if<LiftDrag>(&inHand.grip); lift && lift->partId == part->id) {
-        const std::optional<double> height = heightOnVertical(camera.pose.eye, ray, lift->grabbedAt);
+        const std::optional<double> height = nearestAlong(lift->grabbedAt, kUp, ray);
         if (height) editor.raiseSelectedTo(lift->partUpBefore + *height - lift->heightUnderMouse, kRaiseEdit);
+        return;
+    }
+    if (const SideDrag* const side = std::get_if<SideDrag>(&inHand.grip); side && side->partId == part->id) {
+        dragSide(*side, ray, editor);
+        return;
+    }
+    if (RingDrag* const ring = std::get_if<RingDrag>(&inHand.grip); ring && ring->partId == part->id) {
+        dragRing(*ring, pointer, camera, view, editor);
         return;
     }
     LevelDrag* const drag = std::get_if<LevelDrag>(&inHand.grip);
@@ -169,7 +146,7 @@ void dragWithTool(ToolInHand& inHand, const Pointer& pointer, const ViewCamera& 
     if (std::hypot(pointer.x - drag->pressedX, pointer.y - drag->pressedY) > kDragBeginsAfterPoints) {
         drag->isClick = false;
     }
-    const std::optional<Vec3> under = onLevelPlane(camera.pose.eye, ray, drag->grabbedAt.z);
+    const std::optional<Vec3> under = onLevelPlane(ray, drag->grabbedAt.z);
     if (drag->isClick || !under) return;
     editor.dragSelectedTo(drag->partXBefore + under->x - drag->grabbedAt.x,
                           drag->partYBefore + under->y - drag->grabbedAt.y, kDragEdit);
@@ -186,7 +163,9 @@ void drawPartMarks(Ui& ui, const SceneEditor& editor, const ViewOfScene& view, c
             drawBox(ui, boxAround(part, view), view, isInside ? kInsideAnother : kPicked);
         }
     }
-    if (inHand.tool != Tool::Move || !selected || editor.isLocked(*selected)) return;
+    if (!selected || editor.isLocked(*selected)) return;
+    drawHandles(ui, inHand, pointer, *selected, view);
+    if (inHand.tool != Tool::Move) return;
     const std::optional<ScreenPoint> handle = upHandleOnScreen(*selected, view);
     const bool isLifting = std::holds_alternative<LiftDrag>(inHand.grip);
     if (handle) drawUpHandle(ui, *handle, isLifting || isOnHandle(pointer, handle));

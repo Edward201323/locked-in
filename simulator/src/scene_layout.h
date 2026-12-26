@@ -90,11 +90,16 @@ constexpr Range kTableHeightMetres{0.01, 1};
 constexpr Range kPartUpMetres{0, 2};
 constexpr Range kPartXMetres{-1.5, 1.5};
 constexpr Range kPartYMetres{-1.5, 1.5};
+constexpr Range kTurnDegrees{-360, 360};
 constexpr Range kDensityKgPerM3{10, 12000};
 constexpr Range kFriction{0, 1};
 constexpr Range kBounce{0, 1};
 constexpr Range kGravityMetresPerSecond2{0, 25};
 Range sideRangeOf(const Part& part, int axis);
+// How long a side may get, with the others that go along if the part keeps its proportions. Of a side far thinner than
+// the others no length may fit, and then the range is empty.
+Range allowedSideOf(const Part& part, int axis);
+Vec3 sizeWithSide(const Part& part, int axis, double metres);
 
 // What a new part of its shape is made of, and whether it is anchored.
 void giveUsualMaterial(Part& part);
