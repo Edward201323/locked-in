@@ -9,6 +9,7 @@
 
 #include <mach-o/dyld.h>
 
+#include "../styles/studio/light_rig.h"
 #include "../styles/style.h"
 #include "arm_model.h"
 
@@ -26,6 +27,7 @@ const char* const kUsage = R"(Usage: simulator [options]
                            elbow flex, wrist flex, wrist roll in degrees, then gripper 0-1
   --view AZIMUTH ELEVATION where the camera starts, in degrees around and above the arm (default -55 17)
   --style NAME             how the scene is drawn; the styles in this build are listed below
+  --light NAME             what lights the scene, as the View page picks it; listed below as well
   --hide-menu              start with the menu hidden, as the Tab key hides it
   --grid                   start with a 10 cm grid on the table, as the G key switches on
   --object KIND X Y        put a thing next to the arm, X and Y in metres from its base: box (red plastic, 4 cm) or
@@ -49,7 +51,8 @@ const char* const kUsage = R"(Usage: simulator [options]
                            clicks and drags are done: r 1 2 3 p g and the space as themselves, P for Shift-P,
                            "<" for Delete, "!" for Enter, "~" for Esc, "|" for Tab. For testing the menu
   --do "STEP; STEP; ..."   work the menu from a list of steps, a quarter of a second apart, for testing:
-                             click-on LABEL   click the button, row, tick box or section with that label
+                             click-on LABEL   click the button, row, tick box or section with that label. CAPTION: LABEL
+                                              tells which is meant where two are called the same, as in Light: Studio
                              slide LABEL F    drag that slider to F, from 0 to 1
                              seek F           drag the playback bar to F, from 0 to 1
                              key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, p, P (Shift-P) or cmd-z
@@ -123,6 +126,17 @@ std::string problemWithStyle(const std::string& name) {
     return "There is no style called " + name + ". The styles are: " + styleNames() + ".";
 }
 
+std::string lightNames() {
+    std::string names;
+    for (const studio::LightRig& rig : studio::lightRigs()) names += (names.empty() ? "" : ", ") + std::string(rig.name);
+    return names;
+}
+
+std::string problemWithLight(const std::string& name) {
+    if (studio::lightRigNamed(name) >= 0) return "";
+    return "There is no light called " + name + ". There are: " + lightNames() + ".";
+}
+
 std::string problemWithObject(const std::string& kind) {
     if (kind == "box" || kind == "ball") return "";
     return "There is no object called " + kind + ". There are: box, ball.";
@@ -183,6 +197,7 @@ const OptionRule kOptionRules[] = {
     {"--do", 1, [](Options& o, char** v) { o.testInput.script = v[0]; }},
     {"--frame-log", 1, [](Options& o, char** v) { o.frameLogPath = v[0]; }},
     {"--style", 1, [](Options& o, char** v) { o.style = v[0]; }, problemWithStyle},
+    {"--light", 1, [](Options& o, char** v) { o.lightRig = studio::lightRigNamed(v[0]); }, problemWithLight},
     {"--hide-menu", 0, [](Options& o, char**) { o.menuHidden = true; }},
     {"--grid", 0, [](Options& o, char**) { o.tableGrid = true; }},
     {"--bench", 1, [](Options& o, char** v) { o.benchFrames = std::atoi(v[0]); }},
@@ -224,6 +239,7 @@ const OptionRule* findOptionRule(const std::string& name) {
 void printUsage(std::FILE* out) {
     std::fputs(kUsage, out);
     std::fprintf(out, "Styles: %s. The first is the default.\n", styleNames().c_str());
+    std::fprintf(out, "Lights: %s. The first is the default.\n", lightNames().c_str());
 }
 
 }

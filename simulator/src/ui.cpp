@@ -537,7 +537,8 @@ bool Ui::hovering(double x, double y, double w, double h) const {
 
 bool Ui::addClickable(const std::string& label, bool hovered) {
     labelsThisFrame_.push_back(label);
-    const bool isScriptedClick = !scriptedClickLabel_.empty() && scriptedClickLabel_ == label;
+    const bool isScriptedClick = !scriptedClickLabel_.empty() && (scriptedClickLabel_ == label ||
+                                                                  scriptedClickLabel_ == captionAbove_ + ": " + label);
     if (isScriptedClick) {
         scriptedClickLabel_.clear();
         scriptedClickMatched_ = true;
@@ -719,6 +720,7 @@ void Ui::title(double x, double y, double w, double h, const std::string& label)
 
 void Ui::caption(double x, double y, double h, const std::string& label) {
     labelsThisFrame_.push_back(label);
+    captionAbove_ = label;
     textInRow(x, y, h, label, theme::textSize, theme::dim);
 }
 

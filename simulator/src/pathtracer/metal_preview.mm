@@ -325,7 +325,8 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     ReusableTextures& reusable = memory_->reusableOfNextPicture;
     reusable.tracedFinePixel = kFinePixelsInTurn[picturesRendered % 4];
     reusable.size = simd::make_uint2(tracedWidth_, tracedHeight_);
-    const bool reusesLast = last.memory && last.world && haveSameParts(*last.world, world);
+    const bool reusesLast = last.memory && last.world && haveSameParts(*last.world, world) &&
+                            last.world->room.lightRig == world.room.lightRig;
     scalerKnowsLast_ = reusesLast && last.scaler == scaler_ && lookTheSame(*last.world, world);
     const bool gathersFinerDetail = scaler_ && scalerKnowsLast_;
     reusable.jitter = gathersFinerDetail ? jitterInFinePixels(picturesRendered) : simd::make_float2(0, 0);

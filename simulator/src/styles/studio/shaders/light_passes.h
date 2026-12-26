@@ -77,6 +77,7 @@ void main() {
 const char* const kPaperLightFragment = R"(
 in vec2 vTexCoord;
 uniform int uStage;
+uniform vec3 uWallLight;
 out vec4 fragColor;
 
 const int kArmAndObjectsStage = 0;
@@ -109,7 +110,7 @@ vec2 movedOutsideTable(vec2 fromCentre, float outside) {
 }
 
 vec3 wallLampLight(float fromCentre) {
-    return vec3(0.98, 0.99, 1.02) * 0.95 * smoothstep(0.35, 3.2, fromCentre);
+    return uWallLight * (vec3(0.98, 0.99, 1.02) * 0.95 * smoothstep(0.35, 3.2, fromCentre));
 }
 
 int nextPointLightingPaper(int i) {
@@ -117,7 +118,7 @@ int nextPointLightingPaper(int i) {
 }
 
 PaperLight paperLightFrom(int i, PaperPoint point) {
-    const vec3 kTableRadiance = kTableColor * 0.35;
+    vec3 tableRadiance = uLightOnMiddle * (kTableColor * 0.35);
     bool isDome = i >= kSoftboxPoints;
     float pointsRepresented = isDome ? float(kDomePointStep) : 1.0;
     vec3 toLight = uLightPosition[i].xyz - (isDome ? uOriginOfDomeDirections : point.position);
@@ -129,7 +130,7 @@ PaperLight paperLightFrom(int i, PaperPoint point) {
     vec3 arriving = uLightPowerAndSolidAngle[i].rgb / squaredDistance;
     vec3 direct = pointsRepresented * cosine * unblocked * arriving;
     vec3 fromTableEdge =
-        pointsRepresented * cosine * (1.0 - unblocked) * kTableRadiance * uLightPowerAndSolidAngle[i].w;
+        pointsRepresented * cosine * (1.0 - unblocked) * tableRadiance * uLightPowerAndSolidAngle[i].w;
     return PaperLight(cosine, direct, fromTableEdge);
 }
 
@@ -257,11 +258,17 @@ const char* const kEnvironmentFragment = R"(
 in vec2 vTexCoord;
 out vec4 fragColor;
 
-const int kSoftboxes = 2;
-uniform vec3 uBoxCentre[kSoftboxes];
-uniform vec3 uBoxHalfAcross[kSoftboxes];
-uniform vec3 uBoxHalfUp[kSoftboxes];
-uniform vec3 uBoxRadiance[kSoftboxes];
+uniform int uBoxCount;
+uniform vec3 uBoxCentre[kMostSoftboxes];
+uniform vec3 uBoxHalfAcross[kMostSoftboxes];
+uniform vec3 uBoxHalfUp[kMostSoftboxes];
+uniform vec3 uBoxRadiance[kMostSoftboxes];
+uniform bool uBoxIsAllSpot[kMostSoftboxes];
+uniform float uSpotSigma[kMostSoftboxes];
+uniform vec3 uSkyColor;
+uniform float uSkyAtHorizon;
+uniform float uSkyAddedOverhead;
+uniform vec3 uLightOnMiddle;
 uniform float uRoughness;
 
 const vec3 kSoftboxAim = vec3(0.08, 0.0, 0.12);
@@ -269,12 +276,24 @@ const vec3 kSoftboxAim = vec3(0.08, 0.0, 0.12);
 const vec3 kFloorRadiance = vec3(0.27, 0.27, 0.275);
 
 vec3 domeRadiance(vec3 direction) {
-    return vec3(0.98, 0.99, 1.00) * (0.17 + 0.17 * direction.z);
+    return uSkyColor * (uSkyAtHorizon + uSkyAddedOverhead * direction.z);
 }
 
-vec3 environmentRadiance(vec3 direction) {
-    vec3 radiance = direction.z > 0.0 ? domeRadiance(direction) : kFloorRadiance;
-    for (int i = 0; i < kSoftboxes; ++i) {
+float brightnessOfSpot(int i, vec2 onBox) {
+    float variance = square(uSpotSigma[i]);
+    return 2.0 / (PI * variance) * exp(-0.5 * dot(onBox, onBox) / variance);
+}
+
+// Few of the rays off a rough surface find a small lamp.
+bool isSummed(int i, float ggxAlpha) {
+    float halfWidth = length(uBoxHalfAcross[i]) / length(uBoxCentre[i] - kSoftboxAim);
+    return uBoxIsAllSpot[i] && halfWidth < 2.0 * ggxAlpha;
+}
+
+vec3 environmentRadiance(vec3 direction, float ggxAlpha) {
+    vec3 radiance = direction.z > 0.0 ? domeRadiance(direction) : uLightOnMiddle * kFloorRadiance;
+    for (int i = 0; i < uBoxCount; ++i) {
+        if (isSummed(i, ggxAlpha)) continue;
         vec3 normal = normalize(cross(uBoxHalfAcross[i], uBoxHalfUp[i]));
         float distance = dot(uBoxCentre[i] - kSoftboxAim, normal) / dot(direction, normal);
         if (distance <= 0.0) continue;
@@ -282,10 +301,30 @@ vec3 environmentRadiance(vec3 direction) {
         vec2 onBox = vec2(dot(fromBoxCentre, uBoxHalfAcross[i]) / dot(uBoxHalfAcross[i], uBoxHalfAcross[i]),
                           dot(fromBoxCentre, uBoxHalfUp[i]) / dot(uBoxHalfUp[i], uBoxHalfUp[i]));
         float inside = (1.0 - smoothstep(0.96, 1.0, abs(onBox.x))) * (1.0 - smoothstep(0.96, 1.0, abs(onBox.y)));
-        float brighterInMiddle = 1.25 - 0.45 * dot(onBox, onBox);
+        float brighterInMiddle =
+            uBoxIsAllSpot[i] ? brightnessOfSpot(i, onBox) : 1.25 - 0.45 * dot(onBox, onBox);
         radiance += uBoxRadiance[i] * inside * brighterInMiddle;
     }
     return radiance;
+}
+
+// What the mean of all rays would be if there were enough of them to find so small a lamp.
+vec3 summedLamp(int i, vec3 normal, float ggxAlpha) {
+    const int kAcross = 16;
+    float sum = 0.0;
+    for (int k = 0; k < kAcross * kAcross; ++k) {
+        vec2 onBox = (vec2(k % kAcross, k / kAcross) + 0.5) / float(kAcross) * 2.0 - 1.0;
+        vec3 toLamp = uBoxCentre[i] + uBoxHalfAcross[i] * onBox.x + uBoxHalfUp[i] * onBox.y - kSoftboxAim;
+        vec3 direction = normalize(toLamp);
+        float cosine = dot(normal, direction);
+        if (cosine <= 0.0) continue;
+        float halfwayCosine = dot(normal, normalize(normal + direction));
+        float ggx = square(ggxAlpha) / (PI * square(square(halfwayCosine) * (square(ggxAlpha) - 1.0) + 1.0));
+        sum += brightnessOfSpot(i, onBox) * cosine * 0.25 * ggx;
+    }
+    vec3 toCentre = uBoxCentre[i] - kSoftboxAim;
+    float solidAngle = 4.0 * length(uBoxHalfAcross[i]) * length(uBoxHalfUp[i]) / dot(toCentre, toCentre);
+    return uBoxRadiance[i] * (sum * solidAngle / float(kAcross * kAcross));
 }
 
 void main() {
@@ -307,8 +346,11 @@ void main() {
         vec3 direction = 2.0 * dot(normal, halfway) * halfway - normal;
         float weight = dot(normal, direction);
         if (weight <= 0.0) continue;
-        sum += environmentRadiance(direction) * weight;
+        sum += environmentRadiance(direction, ggxAlpha) * weight;
         weights += weight;
+    }
+    for (int i = 0; i < uBoxCount; ++i) {
+        if (isSummed(i, ggxAlpha)) sum += float(kRays) * summedLamp(i, normal, ggxAlpha);
     }
     fragColor = vec4(sum / weights, 1.0);
 }

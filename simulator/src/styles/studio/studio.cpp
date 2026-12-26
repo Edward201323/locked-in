@@ -47,8 +47,6 @@ const int kMostReflectionBoxes = 32;
 const int kNoReflectionBox = -1;
 const double kNearMetres = 0.03;
 const double kFarMetres = 30;
-const double kShadowEdgeSpacingPerHeightOfWholeSoftbox = 0.075;
-const double kShadowEdgeSpacingPerHeight = kShadowEdgeSpacingPerHeightOfWholeSoftbox * kShadowCastingShareOfMainSoftbox;
 const Vec3 kMeanPlywoodColor{0.535, 0.40, 0.265};
 
 enum TextureUnit {
@@ -146,7 +144,9 @@ public:
 private:
     bool makePrograms(std::string& error);
     void makeRawDepthSampler();
+    void makeEnvironment();
     void drawEnvironment();
+    void switchLight(const LightRig& rig);
     void forgetUnusedMeshes(const Frame& frame);
     void prepareNewMeshes(const Frame& frame);
     void goOnWithOpenness();
@@ -183,12 +183,13 @@ private:
     void setReflectionBox(const Frame& frame, const DrawItem& item, const Box& box, Vec3 towardLight, int index);
     void developPicture(const Frame& frame);
 
-    Vec3 towardMainLight() const { return normalize(softboxes()[0].centre - ground_.room.middle()); }
+    Vec3 towardMainLight() const { return normalize(rig_->softboxes[0].centre - ground_.room.middle()); }
     unsigned int textureNeverDrawnInto() const { return environmentTexture_; }
 
     Programs programs_;
     unsigned int noVertices_ = 0;
     unsigned int rawDepthSampler_ = 0;
+    const LightRig* rig_ = nullptr;
     std::vector<LightPoint> lightPoints_;
     OpennessBaker openness_;
 
@@ -298,7 +299,7 @@ std::string glslConstant(const std::string& name, Vec3 value) {
 }
 
 std::string constantsSharedWithShaders() {
-    return glslConstant("kSoftboxPoints", kSoftboxPoints) + glslConstant("kFirstPointBelow", kFirstPointBelow) +
+    return glslConstant("kMostSoftboxes", kMostSoftboxes) + glslConstant("kSoftboxPoints", kSoftboxPoints) + glslConstant("kFirstPointBelow", kFirstPointBelow) +
            glslConstant("kLightPoints", kLightPoints) + glslConstant("kSoftboxTilesX", kSoftboxTilesX) +
            glslConstant("kSoftboxTilesY", kSoftboxTilesY) + glslConstant("kDomeTilesX", kDomeTilesX) +
            glslConstant("kDomeTilesY", kDomeTilesY) + glslConstant("kEnvironmentLevels", kEnvironmentLevels) +
@@ -355,7 +356,6 @@ void StudioStyle::makeRawDepthSampler() {
 bool StudioStyle::init(std::string& error) {
     if (!makePrograms(error) || !openness_.init(error)) return false;
     glGenVertexArrays(1, &noVertices_);
-    lightPoints_ = lightPoints();
     shadows_ = makeShadowMaps(kSoftboxTileSize, kDomeTileSize);
     makeRawDepthSampler();
     tableDome_ = makeColorTarget(kTableLightWidth / kTableDomeDivisor, kTableLightHeight / kTableDomeDivisor,
@@ -372,23 +372,43 @@ bool StudioStyle::init(std::string& error) {
         error = "could not create the light textures";
         return false;
     }
-    drawEnvironment();
+    makeEnvironment();
     return true;
 }
 
-void StudioStyle::drawEnvironment() {
+void StudioStyle::makeEnvironment() {
     environmentTexture_ = makeTexture(kEnvironmentWidth, kEnvironmentHeight, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, kEnvironmentLevels - 1);
     generateMipmaps(environmentTexture_);
+}
+
+void StudioStyle::switchLight(const LightRig& rig) {
+    if (rig_ == &rig) return;
+    rig_ = &rig;
+    lightPoints_ = lightPoints(rig);
+    drawEnvironment();
+    itemsWhenLit_.clear();
+    groundWhenPaperWasLit_.reset();
+    patch_.objectsWhenLit.clear();
+}
+
+void StudioStyle::drawEnvironment() {
     glUseProgram(programs_.environment);
-    const std::vector<Softbox> boxes = softboxes();
+    setVector(programs_.environment, "uSkyColor", rig_->skyColor);
+    setNumber(programs_.environment, "uSkyAtHorizon", rig_->skyAtHorizon);
+    setNumber(programs_.environment, "uSkyAddedOverhead", rig_->skyAddedOverhead);
+    setVector(programs_.environment, "uLightOnMiddle", lightOnMiddle(*rig_));
+    const std::vector<Softbox>& boxes = rig_->softboxes;
+    setInteger(programs_.environment, "uBoxCount", static_cast<int>(boxes.size()));
     for (size_t i = 0; i < boxes.size(); ++i) {
         const std::string index = "[" + std::to_string(i) + "]";
         setVector(programs_.environment, ("uBoxCentre" + index).c_str(), boxes[i].centre);
         setVector(programs_.environment, ("uBoxHalfAcross" + index).c_str(), boxes[i].halfAcross);
         setVector(programs_.environment, ("uBoxHalfUp" + index).c_str(), boxes[i].halfUp);
         setVector(programs_.environment, ("uBoxRadiance" + index).c_str(), boxes[i].radiance);
+        setInteger(programs_.environment, ("uBoxIsAllSpot" + index).c_str(), boxes[i].spot.shareOfPower == 1);
+        setNumber(programs_.environment, ("uSpotSigma" + index).c_str(), boxes[i].spot.sigmaOverHalfSize);
     }
     unsigned int framebuffer;
     glGenFramebuffers(1, &framebuffer);
@@ -401,6 +421,7 @@ void StudioStyle::drawEnvironment() {
         drawFullScreen();
     }
     glDeleteFramebuffers(1, &framebuffer);
+    glEnable(GL_DEPTH_TEST);
 }
 
 void StudioStyle::forgetUnusedMeshes(const Frame& frame) {
@@ -558,6 +579,7 @@ void StudioStyle::useScene(unsigned int program) {
     setPair(program, "uTableAcross", ground_.tableAcross.x, ground_.tableAcross.y);
     setNumber(program, "uPaperFlatRadiusMetres", paperFlatRadiusMetresAround(ground_.room.half()));
     setVector(program, "uOriginOfDomeDirections", {roomCentre.x, roomCentre.y, ground_.room.high.z});
+    setVector(program, "uLightOnMiddle", lightOnMiddle(*rig_));
     useTexture(program, "uSoftboxShadows", kSoftboxShadowUnit, shadows_.softboxes.texture);
     useTexture(program, "uDomeShadows", kDomeShadowUnit, shadows_.dome.texture);
     useTexture(program, "uTableLight", kTableLightUnit, tableLight_.texture);
@@ -621,7 +643,7 @@ void StudioStyle::lightTable() {
     enum Stage { kDomeStage, kSoftboxStage, kSmoothStage };
     glDisable(GL_DEPTH_TEST);
     useScene(program);
-    setNumber(program, "uShadowEdgeSpacingPerHeight", kShadowEdgeSpacingPerHeight);
+    setNumber(program, "uShadowEdgeSpacingPerHeight", shadowEdgeSpacingPerHeight(*rig_));
     useTexture(program, "uTableLight", kTableLightUnit, textureNeverDrawnInto());
     useTexture(program, "uDomeOnTable", kFirstScratchUnit, textureNeverDrawnInto());
     useTexture(program, "uSoftboxLightAndBlockerHeight", kSecondScratchUnit, textureNeverDrawnInto());
@@ -643,6 +665,7 @@ void StudioStyle::lightPaper() {
     enum Stage { kArmAndObjectsStage, kOnlyTableStage };
     glDisable(GL_DEPTH_TEST);
     useScene(program);
+    setVector(program, "uWallLight", rig_->wallLight);
     useTexture(program, "uPaperLight", kPaperLightUnit, textureNeverDrawnInto());
     drawStage(program, kArmAndObjectsStage, unblockedByArmAndObjects_.target);
     if (!groundWhenPaperWasLit_ || !(ground_ == *groundWhenPaperWasLit_)) {
@@ -697,7 +720,7 @@ void StudioStyle::lightPatch() {
     enum Stage { kMeasureStage, kSmoothStage };
     glDisable(GL_DEPTH_TEST);
     useScene(program);
-    setNumber(program, "uShadowEdgeSpacingPerHeight", kShadowEdgeSpacingPerHeight);
+    setNumber(program, "uShadowEdgeSpacingPerHeight", shadowEdgeSpacingPerHeight(*rig_));
     useTexture(program, "uSoftboxShadows", kSoftboxShadowUnit, patch_.shadows.softboxes.texture);
     useTexture(program, "uDomeShadows", kDomeShadowUnit, patch_.shadows.dome.texture);
     useTexture(program, "uLightWithAndWithoutObjects", kFirstScratchUnit, textureNeverDrawnInto());
@@ -912,6 +935,7 @@ void StudioStyle::render(const Frame& frame) {
     goOnWithOpenness();
     placeGround(frame);
     resize(frame.width, frame.height);
+    switchLight(lightRigs()[frame.scene.lightRig]);
     updateLight(frame);
 
     const Camera camera = cameraOf(frame.scene, frame.width, frame.height, kNearMetres, kFarMetres);

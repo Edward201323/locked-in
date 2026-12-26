@@ -3,6 +3,7 @@
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "../styles/studio/light_rig.h"
 #include "part_handles.h"
 #include "status_text.h"
 
@@ -116,6 +117,7 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "shown=" << sectionName(from.menu.section) << "\n";
     out << "view_width=" << from.currentView().width << "\n";
     out << "table_grid=" << from.tableGrid << "\n";
+    out << "light=" << studio::lightRigs()[from.lightRig].name << "\n";
     writePoint(out, "eye", camera.eye);
     out << "heading_deg=" << camera.headingRadians / kRadiansPerDegree << "\n";
     out << "pitch_deg=" << camera.pitchRadians / kRadiansPerDegree << "\n";
@@ -211,7 +213,7 @@ void writeTracing(std::ostream& out, const Progress* progress, const TracedViews
     const TracedView* const view = tracedViews.onScreen(progress);
     if (!view) {
         const char* const keys[] = {"moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "joints", "grid",
-                                    "size"};
+                                    "light", "size"};
         for (const char* const key : keys) out << "traced_" << key << "=\n";
         return;
     }
@@ -223,6 +225,7 @@ void writeTracing(std::ostream& out, const Progress* progress, const TracedViews
     out << "traced_pitch_deg=" << view->camera.pitchRadians / kRadiansPerDegree << "\n";
     writePose(out, "traced_joints", view->pose);
     out << "traced_grid=" << view->tableGrid << "\n";
+    out << "traced_light=" << studio::lightRigs()[view->lightRig].name << "\n";
     out << "traced_size=" << view->width << " " << view->height << "\n";
 }
 

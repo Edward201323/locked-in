@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <system_error>
 
+#include "../styles/studio/light_rig.h"
+
 namespace {
 
 const size_t kMostRows = 14;
@@ -414,6 +416,13 @@ void drawStyleChoice(Column& column, SceneControls& sceneControls, double frameS
     }
 }
 
+void drawLightChoice(Column& column, int& lightRig) {
+    std::vector<std::string> names;
+    for (const studio::LightRig& rig : studio::lightRigs()) names.push_back(rig.name);
+    const int picked = column.choice(names, lightRig);
+    if (picked >= 0) lightRig = picked;
+}
+
 }
 
 bool Column::wideButton(const std::string& label, ButtonKind kind) {
@@ -607,6 +616,10 @@ void drawViewPage(Column& column, PageContext& context) {
 
     column.caption("Style");
     drawStyleChoice(column, sceneControls, context.frame.frameStart);
+    column.y += kSectionGapAfterChoice;
+
+    column.caption("Light");
+    drawLightChoice(column, sceneControls.lightRig);
     column.y += kSectionGapAfterChoice;
 
     column.caption("Save");

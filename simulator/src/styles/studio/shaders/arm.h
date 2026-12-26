@@ -102,7 +102,7 @@ vec4 lightAndUnblockedHighlight(vec3 position, vec3 normal, float spreadShare, v
         if (isBesideTable && !isBelow) {
             unblocked *= unblockedByTable(onTableFromCentre(position.xy), uTableTop - position.z, toLight);
         }
-        light += cosine * mix(kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
+        light += cosine * mix(uLightOnMiddle * kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
         if (isBelow) continue;
         float normalDotHalfway = dot(normal, normalize(toLight + toEye));
         float ggxDenominator = square(normalDotHalfway * normalDotHalfway * (squaredAlpha - 1.0) + 1.0);

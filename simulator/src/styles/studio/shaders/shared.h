@@ -179,6 +179,7 @@ const float kBelowConeWidthPerMetre = 0.3;
 const vec3 kBlockerRadiance = vec3(0.120, 0.116, 0.108);
 
 uniform vec3 uOriginOfDomeDirections;
+uniform vec3 uLightOnMiddle;  // 1 in the light that the brightness of the blockers, the table and the floor is for.
 
 vec2 onSoftboxTiles(int i, vec2 inTile) {
     return (vec2(i % kSoftboxTilesX, i / kSoftboxTilesX) + inTile) / vec2(kSoftboxTilesX, kSoftboxTilesY);
@@ -232,7 +233,7 @@ vec3 collectLight(vec3 position, vec3 normal, int first, int last, float softenR
         } else {
             unblocked = unblockedInShadowMap(i, position);
         }
-        light += cosine * mix(kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
+        light += cosine * mix(uLightOnMiddle * kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
     }
     return light;
 }
