@@ -4,7 +4,7 @@
 1. Never move the real arm and never use `--live` unless the user asks.
 2. At most two builds at once, and at most two tests or renders. Start every test or render with `tests/turn.sh COMMAND`: it waits for a free place.
    What measures speed, smoothness or sharpness runs alone: `tests/turn.sh --alone COMMAND`, and don't build beside it. Windows the user has open don't count.
-   While you work, run only the tests of the part you changed, and every suite once before merging.
+   While you work, run only the tests of the part you changed, and every suite once before merging. `run_tests.py` keeps the scenarios that need the Mac to themselves for the end and waits for that.
 3. If you add, move or delete a file, update the map in AGENTS.md.
 4. Before changing code, make your own branch and folder from main (`git worktree add -b <task> "../<task>" main`, so that it sits beside `main` in the locked-in folder),
    and work only there. Keep the `main` folder on main. Don't merge, push or delete a folder

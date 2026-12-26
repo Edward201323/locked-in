@@ -28,6 +28,6 @@ else
 fi
 exec 9>&-
 echo "turn.sh: started" >&2
-export SO101_HAS_TURN=1
+(( alone )) && export SO101_HAS_TURN=alone || export SO101_HAS_TURN=shared # run_tests.py goes by it
 # What a script starts with & ignores Ctrl-C, and so would the command. Several tests end their programs that way.
 exec perl -e '$SIG{INT} = "DEFAULT"; exec { $ARGV[0] } @ARGV; die "turn.sh: cannot run $ARGV[0]: $!\n"' -- "$@"
