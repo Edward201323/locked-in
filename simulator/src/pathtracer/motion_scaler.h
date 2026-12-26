@@ -6,8 +6,8 @@
 
 namespace pathtracer {
 
-// Makes the scaler that turns a row of small pictures into a large sharp one. That can take seconds, so it is made in the
-// background.
+// Makes the scaler that turns a row of small pictures into a large sharp one. That can take seconds, so it happens in
+// the background.
 class MotionScaler {
 public:
     static bool canEnlarge(int fromWidth, int fromHeight, int toWidth, int toHeight);

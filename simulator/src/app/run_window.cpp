@@ -208,7 +208,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         return 1;
     }
 
-    const double framePeriod = displayFramePeriodSeconds();
+    double framePeriod = displayFramePeriodSeconds(window);
     bool quitRequested = false;
     bool otherStylesPrepared = false;
     bool screenshotSaved = false;
@@ -356,6 +356,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (options.benchFrames <= 0) waitForNextFrame(frameStart, framePeriod);
         if (stats.updateReadingsEachSecond(now, receiver.received)) {
             showTitle(window, stats.windowTitle(receiver.lost, options.fixedPose.has_value()), captures, now);
+            framePeriod = displayFramePeriodSeconds(window);
         }
     }
 

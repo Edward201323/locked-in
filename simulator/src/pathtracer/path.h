@@ -16,6 +16,7 @@ SHARED_CONSTANT uint kFirstPairAtPlasticExit = 48u;
 struct FirstSurface {
     float3 matte, normal;
     float distance;
+    bool isTranslucent;
 };
 
 struct Path {
@@ -27,6 +28,7 @@ struct Path {
     float directionProbabilityDensity;
     LampChoice lamps;
     int surfacesMet;
+    float distanceToSecondSurface;
 };
 
 inline Path startPath(Ray ray, Random random) {
@@ -38,6 +40,7 @@ inline Path startPath(Ray ray, Random random) {
     path.firstSurface.matte = vec3(0.0f);
     path.firstSurface.normal = vec3(0.0f);
     path.firstSurface.distance = kNoHitDistanceMetres;
+    path.firstSurface.isTranslucent = false;
     path.throughput = vec3(1.0f);
     path.throughputViaFirstSurfaceMatte = vec3(0.0f);
     path.directionProbabilityDensity = 0.0f;
@@ -45,6 +48,7 @@ inline Path startPath(Ray ray, Random random) {
     path.lamps.end = 0;
     for (int i = 0; i < kMostSoftboxes; ++i) path.lamps.probability[i] = 1.0f;
     path.surfacesMet = 0;
+    path.distanceToSecondSurface = kNoHitDistanceMetres;
     return path;
 }
 
@@ -213,7 +217,9 @@ inline bool continuePathToNextSurface(METAL_THREAD const Tracer& tracer, METAL_C
         path.firstSurface.matte = surface.matte;
         path.firstSurface.normal = surface.normal;
         path.firstSurface.distance = distance;
+        path.firstSurface.isTranslucent = surface.isTranslucent;
     }
+    if (bounce == 1) path.distanceToSecondSurface = distance;
     addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, surface.glow);
     if (bounce >= mostBounces) return false;
 

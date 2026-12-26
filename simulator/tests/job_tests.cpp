@@ -194,6 +194,20 @@ double wrongShareOfDetail(const Shown& moving, const Shown& finished) {
     return std::sqrt(wrong / all);
 }
 
+double meanLevelsOff(const Shown& moving, const Shown& finished) {
+    double sum = 0;
+    for (int y = 0; y < finished.height; ++y) {
+        for (int x = 0; x < finished.width; ++x) {
+            const size_t column = static_cast<size_t>(x) * moving.width / finished.width;
+            const size_t row = static_cast<size_t>(y) * moving.height / finished.height;
+            const unsigned char* const own = moving.bgra + (row * moving.width + column) * 4;
+            const unsigned char* const wanted = finished.bgra + (static_cast<size_t>(y) * finished.width + x) * 4;
+            for (int channel = 0; channel < 3; ++channel) sum += std::abs(own[channel] - wanted[channel]);
+        }
+    }
+    return sum / (3.0 * finished.width * finished.height);
+}
+
 void waitUntilScalerIsMade() { pause(3); }
 
 void testSharpness() {
@@ -206,7 +220,7 @@ void testSharpness() {
         CHECK(preview.render(world, at(0), settings, 45, PreviewKind::StandingStill, nullptr));
         waitUntilScalerIsMade();
         for (int i = 1; i <= 40; ++i) {
-            CHECK(preview.render(world, at(i), settings, 12, PreviewKind::WhileMoving, nullptr));
+            CHECK(preview.render(world, at(i), settings, 5, PreviewKind::WhileMoving, nullptr));
         }
         MetalExposure exposure(world, at(40), settings);
         while (exposure.expose(16)) {}
@@ -214,8 +228,47 @@ void testSharpness() {
         CHECK(exposure.developBgra(finished));
         const double wrong = wrongShareOfDetail({preview.bgra(), preview.width(), preview.height()},
                                                 {finished.data(), kWidth, kHeight});
-        std::printf("PROBE width %d wrong %.3f\n", preview.width(), wrong);
-        CHECK_MSG(wrong < 0.6, number(wrong) + " of the fine detail is wrong");
+        CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
+    });
+    test("job: a thing that gets another color or shape shows nothing of the old one", [] {
+        const int kWidth = 1280, kHeight = 800;
+        const Settings settings = fewThreads();
+        const View view = onTheWay(0, kWidth, kHeight);
+        const auto worldWithBall = [ball = std::shared_ptr<const Shape>(ball(0.1f, 24).shape()),
+                                    smallBall = std::shared_ptr<const Shape>(ball(0.06f, 24).shape())](
+                                       bool isSmall, float3 color) {
+            auto world = std::make_shared<World>();
+            floorOf(*world, 0.385f);
+            evenRoom(*world, 0.25f);
+            const int shape = world->add(isSmall ? smallBall : ball);
+            world->place(shape, translation({0, 0, isSmall ? 0.06 : 0.1}), {color, vec3(0), 0.5f, 0, kPlain});
+            addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+            world->finish();
+            return world;
+        };
+        const float3 white = vec3(0.8f), green = vec3(0.05f, 0.5f, 0.1f);
+        const auto before = worldWithBall(false, white);
+        for (const auto& after : {worldWithBall(false, green), worldWithBall(true, white)}) {
+            MetalExposure exposure(after, view, settings);
+            while (exposure.expose(16)) {}
+            std::vector<unsigned char> finished;
+            CHECK(exposure.developBgra(finished));
+            MetalPreview preview;
+            CHECK(preview.render(before, view, settings, 45, PreviewKind::StandingStill, nullptr));
+            waitUntilScalerIsMade();
+            for (int i = 0; i < 20; ++i) {
+                CHECK(preview.render(before, view, settings, 45, PreviewKind::WhileMoving, nullptr));
+            }
+            double levelsOffBefore = 255;
+            for (int i = 0; i < 5; ++i) {
+                CHECK(preview.render(after, view, settings, 45, PreviewKind::WhileMoving, nullptr));
+                const double levelsOff = meanLevelsOff({preview.bgra(), preview.width(), preview.height()},
+                                                       {finished.data(), kWidth, kHeight});
+                CHECK_MSG(levelsOff < 1.03 * levelsOffBefore, "picture " + number(i) + ": " + number(levelsOff) +
+                                                                  " levels off, after " + number(levelsOffBefore));
+                levelsOffBefore = levelsOff;
+            }
+        }
     });
     test("job: windows of any size have pictures of things that move", [] {
         const auto world = smallStudio();

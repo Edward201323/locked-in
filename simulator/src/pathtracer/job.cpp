@@ -19,7 +19,6 @@ namespace pathtracer {
 namespace {
 
 const double kMovingPreviewBudgetMs = 12;
-const std::chrono::microseconds kMovingPreviewInterval(16500);
 const double kStandingStillPreviewBudgetMs = 45;
 const std::chrono::seconds kFirstRetryDelay(2);
 const std::chrono::seconds kLongestRetryDelay(30);
@@ -154,7 +153,6 @@ private:
 
     std::unique_ptr<MetalPreview> preview_;
     Print print_;
-    Clock::time_point lastStart_;
     Clock::time_point lastFailure_;
     long lastPublishedRequestNumber_ = 0;
     bool holdsPictureMemory_ = false;
@@ -269,13 +267,10 @@ std::optional<Job::Worker::Task> Job::Worker::waitForTask() {
             waitWithoutRequest(lock);
             continue;
         }
-        Clock::time_point start = lastStart_ + kMovingPreviewInterval;
-        if (!guarded.failureReason.empty()) start = std::max(start, nextTryWhileLocked());
-        if (Clock::now() < start) {
-            shared_.wakeWorker.wait_until(lock, start);
+        if (!guarded.failureReason.empty() && Clock::now() < nextTryWhileLocked()) {
+            shared_.wakeWorker.wait_until(lock, nextTryWhileLocked());
             continue;
         }
-        lastStart_ = Clock::now();
         const bool needsMovingPreview = !guarded.pace.requestsAreSparse() || !guarded.lastPrintCanStayOnScreen ||
                                         guarded.pace.lastRequestStartedMovement();
         Task task{std::move(*guarded.pendingRequest), needsMovingPreview};

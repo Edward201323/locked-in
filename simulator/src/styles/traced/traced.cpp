@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <iterator>
@@ -23,6 +24,29 @@ const double kNegligibleMovementMetres = 0.0006;
 const size_t kMaxMoments = 1000;
 const double kStandstillAfterSeconds = 0.05;
 
+// Some pictures of things that move are ready just before a frame of the window, others just after it.
+// Shown at once they would move unevenly, so all are shown equally long after their request.
+class SteadyDelay {
+public:
+    void startOver() { lastDelays_.fill(0); }
+    void addPicture(double secondsFromRequestUntilReady) {
+        std::rotate(lastDelays_.begin(), lastDelays_.begin() + 1, lastDelays_.end());
+        lastDelays_.back() = secondsFromRequestUntilReady;
+    }
+    bool isOver(double secondsSinceRequest) const {
+        const double kLongestSeconds = 0.04;
+        const double kFrameMayComeEarlySeconds = 0.002;
+        std::array<double, kDelays> sorted = lastDelays_;
+        std::sort(sorted.begin(), sorted.end());
+        const double longestButOne = sorted[kDelays - 2];
+        return secondsSinceRequest >= std::min(longestButOne, kLongestSeconds) - kFrameMayComeEarlySeconds;
+    }
+
+private:
+    static constexpr size_t kDelays = 8;
+    std::array<double, kDelays> lastDelays_{};
+};
+
 class TracedStyle : public Style {
 public:
     bool init(std::string& error) override;
@@ -40,6 +64,7 @@ private:
         long number;
         SceneView scene;
         int width, height;
+        double requestedSeconds;
     };
     struct ShownPicture {
         std::optional<Quality> quality;
@@ -57,7 +82,7 @@ private:
     void request(const Frame& frame);
     void dropUploadDelayingFirstPreview(const Frame& frame);
     void showAgainAfterPause(const Frame& frame, bool changed);
-    void fetchPicture();
+    void fetchPicture(const Frame& frame);
     void takeNewestPicture();
     bool isWorseThanShown(const Moment& moment) const;
     void showUploadedPicture();
@@ -81,6 +106,7 @@ private:
     Progress progress_;
 
     bool uploading_ = false;
+    SteadyDelay delayWhileMoving_;
     pathtracer::Job::Print uploadedPrint_;
     Moment uploadedMoment_{};
 
@@ -177,8 +203,10 @@ void TracedStyle::request(const Frame& frame) {
         pathtracer::viewOf(scene.eye, scene.target, scene.verticalFovRadians, frame.width, frame.height);
     progress_.requestedPictureNumber = job(frame).requestPicture(setupOf(frame), view);
     copyTracedItems(frame, lastRequestedItems_);
+    if (frame.seconds - lastRequestSeconds_ > kStandstillAfterSeconds) delayWhileMoving_.startOver();
     lastRequestSeconds_ = frame.seconds;
-    requestedMoments_.push_back({progress_.requestedPictureNumber, scene, frame.width, frame.height});
+    requestedMoments_.push_back(
+        {progress_.requestedPictureNumber, scene, frame.width, frame.height, frame.seconds});
     if (requestedMoments_.size() > kMaxMoments) {
         const auto oldestNotShown = requestedMoments_.begin() + 1;
         requestedMoments_.erase(oldestNotShown);
@@ -203,11 +231,17 @@ void TracedStyle::takeNewestPicture() {
                                 uploadedMoment_.height);
 }
 
-void TracedStyle::fetchPicture() {
+void TracedStyle::fetchPicture(const Frame& frame) {
     if (!uploading_) takeNewestPicture();
     if (!uploading_) return;
-    uploadTexture_.uploadNextRows(uploadedPrint_.bgra);
-    if (uploadTexture_.isUploaded()) showUploadedPicture();
+    const bool isPreview = uploadedPrint_.quality == Quality::Preview;
+    const double secondsSinceRequest = frame.seconds - uploadedMoment_.requestedSeconds;
+    if (!uploadTexture_.isUploaded()) {
+        uploadTexture_.uploadNextRows(uploadedPrint_.bgra);
+        if (isPreview && uploadTexture_.isUploaded()) delayWhileMoving_.addPicture(secondsSinceRequest);
+    }
+    const bool mayBeShown = !isPreview || delayWhileMoving_.isOver(secondsSinceRequest);
+    if (uploadTexture_.isUploaded() && mayBeShown) showUploadedPicture();
 }
 
 void TracedStyle::showUploadedPicture() {
@@ -275,7 +309,7 @@ void TracedStyle::dropUploadDelayingFirstPreview(const Frame& frame) {
 
 void TracedStyle::updatePicture(const Frame& frame) {
     requestIfChanged(frame);
-    fetchPicture();
+    fetchPicture(frame);
     progress_.failureReason = job_->failureReason();
     if (!progress_.failureReason.empty()) shown_.quality.reset();
     updateProgress(frame);

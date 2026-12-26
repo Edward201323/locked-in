@@ -18,6 +18,8 @@ const uint kJittersInTurn = 32;
 const int kMinNearCellPixels = 4;
 const int kMinFarCellPixels = kMinNearCellPixels * kNearCellsPerFarCell;
 const float kMaxHistoryFrames = 16;
+const double kMaxEnlargedPixels = 8 << 20;
+const double kSmallestScaleEnlargedToTwice = 0.71;
 const double kPieceMs = 4;
 const double kChipFallsAsleepAfterMs = 100;
 const double kScales[] = {1,    0.9,  0.8,  0.71, 0.63, 0.56, 0.5,  0.44, 0.39,
@@ -26,25 +28,30 @@ const int kSmallestScaleIndex = static_cast<int>(std::size(kScales)) - 1;
 
 struct Programs {
     id<MTLComputePipelineState> surfaces, expose, guide, reuseLight, smooth;
-    id<MTLComputePipelineState> compose, traceBareMetal, smoothBareMetal, follow;
+    id<MTLComputePipelineState> compose, traceSmallMetal, smoothSmallMetal, follow;
     id<MTLComputePipelineState> averageNearCells, averageFarCells, develop;
 };
 
 struct ReusableTextures {
     SplitLight light;
-    id<MTLTexture> fineSurfaces, surfaces, guide, historyFrames;
+    id<MTLTexture> fineSurfaces, surfaces, guide, history;
     simd::uint2 size{0, 0}, tracedFinePixel{0, 0};
     simd::float2 jitter{0, 0};
 };
 
 struct PreviewMemory {
-    int viewWidth = 0, viewHeight = 0;
-    id<MTLTexture> matteColor;
+    int maxPrintWidth = 0, maxPrintHeight = 0;
+    int enlargedPixelsAcrossPrintPixel = 1;
+    int maxTracedWidth = 0, maxTracedHeight = 0;
+    id<MTLTexture> matteColor, nearness;
     SplitLight exposedThenSmoothed, smoothed;
     id<MTLTexture> guide, roughGuide;
     id<MTLTexture> fineLight, fineDepth, fineMotion, fineForget, metalLightThenEnlarged;
     ReusableTextures reusableOfLastPicture, reusableOfNextPicture;
     id<MTLBuffer> nearBloom, farBloom, print;
+
+    int enlargedWidth() const { return enlargedPixelsAcrossPrintPixel * maxPrintWidth; }
+    int enlargedHeight() const { return enlargedPixelsAcrossPrintPixel * maxPrintHeight; }
 };
 
 struct RenderedPicture {
@@ -143,15 +150,28 @@ id<MTLTexture> newTextureForScaler(int width, int height) {
     return [Chip::instance().device() newTextureWithDescriptor:descriptor];
 }
 
-std::shared_ptr<PreviewMemory> allocate(int viewWidth, int viewHeight) {
+simd::int2 maxPrintSize(const View& view) {
+    const double viewPixels = static_cast<double>(view.width) * view.height;
+    const double scale = std::min(1.0, std::sqrt(kMaxEnlargedPixels / viewPixels));
+    return simd::make_int2(std::max(2, static_cast<int>(view.width * scale)),
+                           std::max(2, static_cast<int>(view.height * scale)));
+}
+
+// On screens with coarse pixels the enlarged picture is made twice as wide and shrunk again. That keeps more detail.
+bool isEnlargedToTwice(int maxPrintWidth, int maxPrintHeight) {
+    return 4.0 * maxPrintWidth * maxPrintHeight <= kMaxEnlargedPixels;
+}
+
+std::shared_ptr<PreviewMemory> allocate(int maxPrintWidth, int maxPrintHeight) {
     Chip& chip = Chip::instance();
     auto memory = std::make_shared<PreviewMemory>();
-    memory->viewWidth = viewWidth;
-    memory->viewHeight = viewHeight;
-    const int maxTracedWidth = std::max(1, viewWidth / 2);
-    const int maxTracedHeight = std::max(1, viewHeight / 2);
-    const int maxPrintWidth = std::max(viewWidth, 2 * maxTracedWidth);
-    const int maxPrintHeight = std::max(viewHeight, 2 * maxTracedHeight);
+    const int maxTracedWidth = maxPrintWidth / 2;
+    const int maxTracedHeight = maxPrintHeight / 2;
+    memory->maxPrintWidth = maxPrintWidth;
+    memory->maxPrintHeight = maxPrintHeight;
+    memory->enlargedPixelsAcrossPrintPixel = isEnlargedToTwice(maxPrintWidth, maxPrintHeight) ? 2 : 1;
+    memory->maxTracedWidth = maxTracedWidth;
+    memory->maxTracedHeight = maxTracedHeight;
     bool allAllocated = true;
     const auto texture = [&](MTLPixelFormat format, int finePixels = 1) {
         const id<MTLTexture> texture =
@@ -163,11 +183,12 @@ std::shared_ptr<PreviewMemory> allocate(int viewWidth, int viewHeight) {
         return SplitLight{texture(MTLPixelFormatRGBA16Float), texture(MTLPixelFormatRGBA16Float)};
     };
     memory->matteColor = texture(MTLPixelFormatRGBA16Float, 2);
+    memory->nearness = texture(MTLPixelFormatR16Float);
     memory->fineLight = texture(MTLPixelFormatRGBA16Float, 2);
     memory->fineDepth = texture(MTLPixelFormatR32Float, 2);
     memory->fineMotion = texture(MTLPixelFormatRG16Float, 2);
     memory->fineForget = texture(MTLPixelFormatR16Float, 2);
-    memory->metalLightThenEnlarged = newTextureForScaler(maxPrintWidth, maxPrintHeight);
+    memory->metalLightThenEnlarged = newTextureForScaler(memory->enlargedWidth(), memory->enlargedHeight());
     memory->guide = texture(MTLPixelFormatRGBA16Float);
     memory->roughGuide = texture(MTLPixelFormatRGBA16Float);
     memory->exposedThenSmoothed = splitLight();
@@ -177,7 +198,7 @@ std::shared_ptr<PreviewMemory> allocate(int viewWidth, int viewHeight) {
         reusable->guide = texture(MTLPixelFormatRGBA16Float);
         reusable->fineSurfaces = texture(MTLPixelFormatRG32Uint, 2);
         reusable->surfaces = texture(MTLPixelFormatRG32Uint);
-        reusable->historyFrames = texture(MTLPixelFormatRG16Float);
+        reusable->history = texture(MTLPixelFormatRGBA16Float);
     }
     const size_t nearCells = cellsToCover(maxPrintWidth, maxPrintHeight, kMinNearCellPixels);
     const size_t farCells = cellsToCover(maxPrintWidth, maxPrintHeight, kMinFarCellPixels);
@@ -211,7 +232,7 @@ private:
     Chip::Work reusingLight() const;
     Chip::Work smoothing(int spacing, const SplitLight& from, const SplitLight& to) const;
     Chip::Work composing(const SplitLight& smoothedLight) const;
-    Chip::Work retracingBareMetal() const;
+    Chip::Work retracingSmallMetal() const;
     Chip::Work following() const;
     Chip::Piece startEnlarging() const;
     Chip::Work developing() const;
@@ -237,26 +258,42 @@ void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> 
     [encoder dispatchThreads:MTLSizeMake(across, down, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
 }
 
+bool looksTheSame(const Look& a, const Look& b) {
+    return simd::all(a.color == b.color) && a.roughness == b.roughness && a.metallic == b.metallic && a.kind == b.kind;
+}
+
+bool haveSameThings(const World& a, const World& b) {
+    if (a.thingCount() != b.thingCount()) return false;
+    for (size_t thing = 0; thing < a.thingCount(); ++thing) {
+        const bool isSameShape = a.shapes()[a.shapeOf(thing)] == b.shapes()[b.shapeOf(thing)];
+        if (!isSameShape || !looksTheSame(a.placement(thing).look, b.placement(thing).look)) return false;
+    }
+    return true;
+}
+
 PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const View& view, const Settings& settings,
                              double scale, uint picturesRendered, std::shared_ptr<PreviewMemory> memory,
                              id<MTLFXTemporalScaler> scaler, const RenderedPicture& last)
     : programs_(programs),
       world_(world),
       view_(view),
-      tracedWidth_(std::max(1, static_cast<int>(view.width * scale / 2))),
-      tracedHeight_(std::max(1, static_cast<int>(view.height * scale / 2))),
+      tracedWidth_(std::clamp(static_cast<int>(view.width * scale / 2), 1, memory->maxTracedWidth)),
+      tracedHeight_(std::clamp(static_cast<int>(view.height * scale / 2), 1, memory->maxTracedHeight)),
       memory_(std::move(memory)),
       things_(Chip::instance().arrange(world)) {
     const simd::uint2 kFinePixelsInTurn[] = {{0, 0}, {1, 1}, {1, 0}, {0, 1}};
     const simd::uint2 fineSize = simd::make_uint2(2 * tracedWidth_, 2 * tracedHeight_);
-    scaler_ = MotionScaler::canEnlarge(fineSize.x, fineSize.y, view.width, view.height) ? scaler : nil;
+    const bool canEnlarge =
+        MotionScaler::canEnlarge(fineSize.x, fineSize.y, memory_->enlargedWidth(), memory_->enlargedHeight());
+    scaler_ = canEnlarge ? scaler : nil;
     ReusableTextures& reusable = memory_->reusableOfNextPicture;
     reusable.tracedFinePixel = kFinePixelsInTurn[picturesRendered % 4];
     reusable.size = simd::make_uint2(tracedWidth_, tracedHeight_);
-    reusable.jitter = scaler_ ? jitterInFinePixels(picturesRendered) : simd::make_float2(0, 0);
-    now_ = reusable;
     const bool reusesLast = last.memory && last.world && last.world->thingCount() == world.thingCount();
-    scalerKnowsLast_ = reusesLast && last.scaler == scaler_;
+    scalerKnowsLast_ = reusesLast && last.scaler == scaler_ && haveSameThings(*last.world, world);
+    const bool gathersFinerDetail = scaler_ && scalerKnowsLast_;
+    reusable.jitter = gathersFinerDetail ? jitterInFinePixels(picturesRendered) : simd::make_float2(0, 0);
+    now_ = reusable;
     before_ = last.memory ? last.memory->reusableOfLastPicture : reusable;
     viewBefore_ = reusesLast ? last.view : view;
     placementsBefore_ = reusesLast ? last.placements : things_.placements;
@@ -275,7 +312,8 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     preview_.maxHistoryFrames = kMaxHistoryFrames;
     preview_.jitter = now_.jitter;
     preview_.jitterBefore = before_.jitter;
-    preview_.printSize = scaler_ ? simd::make_uint2(view.width, view.height) : fineSize;
+    preview_.printSize = scaler_ ? simd::make_uint2(memory_->maxPrintWidth, memory_->maxPrintHeight) : fineSize;
+    preview_.enlargedPixelsAcrossPrintPixel = scaler_ ? memory_->enlargedPixelsAcrossPrintPixel : 1;
 }
 
 void PreviewPasses::bind(id<MTLComputeCommandEncoder> encoder, const Preview& preview) const {
@@ -311,7 +349,7 @@ std::vector<Chip::Work> PreviewPasses::tracing(double msPerPixel) const {
     }
     const SplitLight& smoothedLight = from;
     works.push_back(composing(smoothedLight));
-    works.push_back(retracingBareMetal());
+    works.push_back(retracingSmallMetal());
     if (scaler_) works.push_back(following());
     return works;
 }
@@ -335,6 +373,7 @@ Chip::Work PreviewPasses::exposing(uint firstRow, uint rows) const {
         bindScene(encoder);
         [encoder setTexture:memory_->exposedThenSmoothed.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:memory_->exposedThenSmoothed.restAndNoise atIndex:kRestOutTexture];
+        [encoder setTexture:memory_->nearness atIndex:kNearnessOutTexture];
         dispatch(encoder, programs_.expose, tracedWidth_, rows);
     };
 }
@@ -363,12 +402,13 @@ Chip::Work PreviewPasses::reusingLight() const {
         [encoder setTexture:now_.guide atIndex:kGuideOutTexture];
         [encoder setTexture:now_.light.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:now_.light.restAndNoise atIndex:kRestOutTexture];
-        [encoder setTexture:now_.historyFrames atIndex:kHistoryFramesOutTexture];
+        [encoder setTexture:now_.history atIndex:kHistoryOutTexture];
         [encoder setTexture:before_.light.matteAndNoise atIndex:kMatteLightBeforeTexture];
         [encoder setTexture:before_.light.restAndNoise atIndex:kRestBeforeTexture];
         [encoder setTexture:before_.surfaces atIndex:kSurfacesBeforeTexture];
         [encoder setTexture:before_.guide atIndex:kGuideBeforeTexture];
-        [encoder setTexture:before_.historyFrames atIndex:kHistoryFramesBeforeTexture];
+        [encoder setTexture:before_.history atIndex:kHistoryBeforeTexture];
+        [encoder setTexture:memory_->nearness atIndex:kNearnessTexture];
         dispatch(encoder, programs_.reuseLight, tracedWidth_, tracedHeight_);
     };
 }
@@ -381,6 +421,7 @@ Chip::Work PreviewPasses::smoothing(int spacing, const SplitLight& from, const S
         [encoder setTexture:from.matteAndNoise atIndex:kMatteLightTexture];
         [encoder setTexture:from.restAndNoise atIndex:kRestTexture];
         [encoder setTexture:now_.guide atIndex:kGuideTexture];
+        [encoder setTexture:now_.history atIndex:kHistoryTexture];
         [encoder setTexture:to.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:to.restAndNoise atIndex:kRestOutTexture];
         dispatch(encoder, programs_.smooth, tracedWidth_, tracedHeight_);
@@ -400,15 +441,15 @@ Chip::Work PreviewPasses::composing(const SplitLight& smoothedLight) const {
     };
 }
 
-Chip::Work PreviewPasses::retracingBareMetal() const {
+Chip::Work PreviewPasses::retracingSmallMetal() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder, preview_);
         bindScene(encoder);
         [encoder setTexture:now_.fineSurfaces atIndex:kFineSurfacesTexture];
         [encoder setTexture:memory_->metalLightThenEnlarged atIndex:kLightTexture];
         [encoder setTexture:memory_->fineLight atIndex:kFineLightTexture];
-        dispatch(encoder, programs_.traceBareMetal, 2 * tracedWidth_, 2 * tracedHeight_);
-        dispatch(encoder, programs_.smoothBareMetal, 2 * tracedWidth_, 2 * tracedHeight_);
+        dispatch(encoder, programs_.traceSmallMetal, 2 * tracedWidth_, 2 * tracedHeight_);
+        dispatch(encoder, programs_.smoothSmallMetal, 2 * tracedWidth_, 2 * tracedHeight_);
     };
 }
 
@@ -525,6 +566,7 @@ struct MetalPreview::Implementation {
     PreviewSize size;
     RenderedPicture last;
     MotionScaler scaler;
+    bool isTooSmallToEnlarge = false;
     uint picturesRendered = 0;
     double tracedSamples = 0;
     std::string failure;
@@ -536,8 +578,9 @@ struct MetalPreview::Implementation {
 
 std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const View& view) const {
     const PreviewMemory* const known = last.memory.get();
-    if (known && known->viewWidth == view.width && known->viewHeight == view.height) return last.memory;
-    return allocate(view.width, view.height);
+    const simd::int2 size = maxPrintSize(view);
+    if (known && known->maxPrintWidth == size.x && known->maxPrintHeight == size.y) return last.memory;
+    return allocate(size.x, size.y);
 }
 
 Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>& world, const View& view,
@@ -552,9 +595,19 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     }
     const bool isMoving = kind == PreviewKind::WhileMoving;
     const bool isBeingResized = isMoving && memory != last.memory;
-    if (!isBeingResized) scaler.startMaking(view.width, view.height);
-    const PreviewPasses passes(programs, *world, view, settings, scale, picturesRendered, memory,
-                               scaler.madeFor(view.width, view.height), last);
+    if (isBeingResized) {
+        scaler = {};
+    } else {
+        scaler.startMaking(memory->enlargedWidth(), memory->enlargedHeight());
+    }
+    // Once the pictures are too small, that lasts until things stand still. Else the look would change back and forth.
+    if (!isMoving) isTooSmallToEnlarge = false;
+    const id<MTLFXTemporalScaler> madeScaler =
+        isTooSmallToEnlarge || world->thingCount() > kMaxFollowedThings
+            ? nil
+            : scaler.madeFor(memory->enlargedWidth(), memory->enlargedHeight());
+    const PreviewPasses passes(programs, *world, view, settings, scale, picturesRendered, memory, madeScaler, last);
+    isTooSmallToEnlarge = isTooSmallToEnlarge || passes.usedScaler() != madeScaler;
     const Chip::ThingsOnChip& things = passes.things();
     if (!things.structure) return Outcome::ChipFailed;
     ++picturesRendered;
@@ -588,8 +641,8 @@ MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>(
         programs.reuseLight = chip.program(@"previewReuseLight");
         programs.smooth = chip.program(@"previewSmooth");
         programs.compose = chip.program(@"previewCompose");
-        programs.traceBareMetal = chip.program(@"previewTraceBareMetal");
-        programs.smoothBareMetal = chip.program(@"previewSmoothBareMetal");
+        programs.traceSmallMetal = chip.program(@"previewTraceSmallMetal");
+        programs.smoothSmallMetal = chip.program(@"previewSmoothSmallMetal");
         programs.follow = chip.program(@"previewFollow");
         programs.averageNearCells = chip.program(@"previewAverageNearCells");
         programs.averageFarCells = chip.program(@"averageFarCells");
@@ -605,8 +658,12 @@ bool MetalPreview::render(const std::shared_ptr<const World>& world, const View&
         implementation_->failure.clear();
         const double viewPixels = static_cast<double>(view.width) * view.height;
         PreviewSize& size = implementation_->size;
-        const double scale = kind == PreviewKind::WhileMoving ? size.scaleForMoving(viewPixels, budgetMs)
-                                                              : size.scaleForStandingStill(viewPixels, budgetMs);
+        const simd::int2 printSize = maxPrintSize(view);
+        const double smallestScale = isEnlargedToTwice(printSize.x, printSize.y) ? kSmallestScaleEnlargedToTwice : 0;
+        const double affordableScale = kind == PreviewKind::WhileMoving
+                                           ? size.scaleForMoving(viewPixels, budgetMs)
+                                           : size.scaleForStandingStill(viewPixels, budgetMs);
+        const double scale = std::max(affordableScale, smallestScale);
         for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
             const Outcome outcome = implementation_->attempt(world, view, settings, scale, kind, stop);
             if (outcome != Outcome::ChipFailed) return outcome == Outcome::Rendered;

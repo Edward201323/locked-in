@@ -154,30 +154,6 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
 )
 
-# Measures the traced style's pictures of things that move (tools/motion_bench.cpp). Not part of a normal build.
-add_executable(motion_bench EXCLUDE_FROM_ALL
-  tools/motion_bench.cpp
-  src/app/arm_collision.cpp
-  src/app/arm_model.cpp
-  src/jointmap.cpp
-  src/kinematics.cpp
-  src/normals.cpp
-  ${NORMALS_PARTS}
-  src/normalstore.cpp
-  src/selfcollision.cpp
-  src/shapes.cpp
-  src/stl.cpp
-  src/urdf.cpp
-)
-target_link_libraries(motion_bench PRIVATE pathtracer tinyxml2::tinyxml2)
-target_compile_options(motion_bench PRIVATE -Wall -Wextra)
-add_dependencies(motion_bench part_normals)
-target_compile_definitions(motion_bench PRIVATE
-  DEFAULT_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
-  DEFAULT_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
-  DEFAULT_NORMALS="${NORMALS_FILE}"
-)
-
 # The simulator as an app that can be double-clicked:
 #   cmake --build simulator/build --target app
 add_custom_target(app COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_app.sh" DEPENDS simulator VERBATIM)

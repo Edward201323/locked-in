@@ -12,4 +12,4 @@ struct WindowSize {
 GLFWwindow* openWindow(const Options& options);
 WindowSize windowSize(GLFWwindow* window);
 WindowSize framebufferSize(GLFWwindow* window);
-double displayFramePeriodSeconds();
+double displayFramePeriodSeconds(GLFWwindow* window);
