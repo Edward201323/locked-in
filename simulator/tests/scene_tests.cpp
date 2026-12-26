@@ -780,7 +780,7 @@ void testMaterials(const std::string& folder) {
         }
     }
     Part plank = plastic[0];
-    makeOf(plank, kPartMaterials[2]);
+    makeOf(plank, kPartMaterials[1]);
     CHECK(length(looksOf(plank)[0].material.patternAlong - Vec3{0, 0, 1}) == 0);
     plank.sizeMetres.y = 0.2;
     CHECK(length(looksOf(plank)[0].material.patternAlong - Vec3{0, 1, 0}) == 0);

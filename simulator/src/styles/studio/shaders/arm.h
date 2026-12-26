@@ -406,7 +406,8 @@ Surface surfaceHere(bool isScrew, float extraRoughness, PatternHere pattern) {
         return withGroovesAndLabelOfServo(Surface(uColor, vec3(0.028), clamp(uRoughness + extraRoughness, 0.3, 0.7)));
     }
     if (uIsObject) {
-        vec3 color = uColor * (1.0 + 0.12 * pattern.lean);
+        vec3 color = uPattern == kWoodGrain ? woodColor(uColor, pattern.place, pattern.pixelMetres) : uColor;
+        color *= 1.0 + 0.12 * pattern.lean;
         return Surface(color * (1.0 - uMetallic), mix(vec3(0.04), color, uMetallic), clamp(uRoughness, 0.1, 1.0));
     }
     return Surface(uColor, vec3(0.04), clamp(uRoughness + extraRoughness, 0.3, 0.7));

@@ -8,11 +8,11 @@ struct Ray {
     float3 origin, direction;
 };
 
-enum LookKind { kPlain, kPrinted, kServo, kTable, kBrushedMetal };
+enum LookKind { kPlain, kPrinted, kServo, kTable, kWood, kBrushedMetal };
 
 struct Look {
     float3 color;
-    float3 patternAlong;  // Across the printed layers, or along the scratches of brushed metal.
+    float3 patternAlong;  // Across the printed layers, or along the grain of wood and the scratches of brushed metal.
     float roughness;
     float metallic;
     int kind;

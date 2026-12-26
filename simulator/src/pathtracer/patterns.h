@@ -35,9 +35,29 @@ inline float seenInPixel(float pixelMetres, float sizeMetres) {
     return 1.0f - smoothstep(0.35f, 0.9f, pixelMetres / sizeMetres);
 }
 
-// Two ways across the pattern, then along it.
+// Two ways across the grain, then along it.
 inline float3 inAxesOfPattern(float3 inPartMetres, float3 along) {
     return vec3(dot(inPartMetres, along.zxy), dot(inPartMetres, along.yzx), dot(inPartMetres, along));
+}
+
+// The yearly rings of a tree, whose middle runs a little aslant beside the part, and its fibres.
+inline float3 woodColor(float3 color, float3 at, float pixelMetres) {
+    const float kRingMetres = 0.0040f;
+    const float kFibreMetres = 0.0005f;
+    const float kAverageLateWood = 0.19f;
+    const float3 kLateWoodTint = vec3(0.52f, 0.39f, 0.28f);
+    const float2 fromMiddleOfTree = vec2(at.x + 0.034f - 0.10f * at.z, at.y - 0.052f + 0.06f * at.z);
+    const float bend = 0.0032f * smoothBlotches(at / vec3(0.028f, 0.028f, 0.09f)) +
+                       0.0007f * smoothBlotches(at / vec3(0.006f, 0.006f, 0.05f));
+    const float rings = (length(fromMiddleOfTree) + bend) / kRingMetres;
+    const float ring = floor(rings);
+    const float inRing = rings - ring;
+    const float darkness = 0.55f + 0.45f * randomFromPoint(vec3(ring, 7.0f, 3.0f));
+    const float lateWood = darkness * smoothstep(0.42f, 0.90f, inRing) * (1.0f - smoothstep(0.93f, 1.0f, inRing));
+    const float fibres = smoothBlotches(at / vec3(kFibreMetres, kFibreMetres, 40.0f * kFibreMetres));
+    return color * mix(vec3(1.08f), kLateWoodTint,
+                       mix(kAverageLateWood, lateWood, seenInPixel(pixelMetres, kRingMetres))) *
+           (1.0f + 0.10f * fibres * seenInPixel(pixelMetres, kFibreMetres));
 }
 
 // The scratches of brushed metal: how far the surface leans over at a point, as a share of the most.

@@ -69,6 +69,8 @@ LookKind kindFor(Pattern pattern) {
     switch (pattern) {
     case Pattern::None:
         return kPlain;
+    case Pattern::WoodGrain:
+        return kWood;
     case Pattern::Brushed:
         return kBrushedMetal;
     }

@@ -508,11 +508,38 @@ struct PatternedBox {
 };
 
 void testPatterns() {
-    const Vec3 kUp{0, 0, 1};
+    const Vec3 kUp{0, 0, 1}, kRight{1, 0, 0}, kFront{0, -1, 0};
     const Vec3 size{0.09, 0.05, 0.04};
     const Mat4 elsewhere = translation({0.3, -0.2, 0.1}) * rotationFromRpy(0.4, 1.1, -2.3);
+    test("patterns: the grain of wood goes through a box, so it lines up at every edge", [&] {
+        for (const float3& along : {vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)}) {
+            const PatternedBox box(size, kWood, along, Mat4(), {1, 1, 1});
+            const double kAside = 1e-6;
+            double farthest = 0, least = 1, most = 0;
+            for (int i = 0; i < 2000; ++i) {
+                const double t = (i + 0.5) / 1000 - 1;
+                const struct {
+                    Vec3 one, outOfOne, other, outOfOther;
+                } edges[] = {
+                    {{t * box.half.x, kAside - box.half.y, box.half.z}, kUp,
+                     {t * box.half.x, -box.half.y, box.half.z - kAside}, kFront},
+                    {{box.half.x - kAside, t * box.half.y, box.half.z}, kUp,
+                     {box.half.x, t * box.half.y, box.half.z - kAside}, kRight},
+                    {{box.half.x - kAside, -box.half.y, t * box.half.z}, kFront,
+                     {box.half.x, kAside - box.half.y, t * box.half.z}, kRight}};
+                for (const auto& edge : edges) {
+                    const double here = box.at(edge.one, edge.outOfOne).matte.y;
+                    farthest = std::max(farthest, std::fabs(here - box.at(edge.other, edge.outOfOther).matte.y));
+                    least = std::min(least, here);
+                    most = std::max(most, here);
+                }
+            }
+            CHECK_MSG(farthest < 0.01, "at one edge it jumps by " + number(farthest));
+            CHECK_MSG(most > 1.5 * least, "from " + number(least) + " to " + number(most) + " is hardly any grain");
+        }
+    });
     test("patterns: they move and turn with the part, and are as big in a mesh that is stretched", [&] {
-        for (LookKind kind : {kBrushedMetal}) {
+        for (LookKind kind : {kWood, kBrushedMetal}) {
             const PatternedBox still(size, kind, vec3(1, 0, 0), Mat4(), {1, 1, 1});
             const PatternedBox moved(size, kind, vec3(1, 0, 0), elsewhere, {1, 1, 1});
             const PatternedBox stretched(size, kind, vec3(1, 0, 0), elsewhere, size);
@@ -531,11 +558,11 @@ void testPatterns() {
                     }
                 }
             }
-            CHECK_MSG(farthest < 0.02, "metal: " + number(farthest));
+            CHECK_MSG(farthest < 0.02, (kind == kWood ? "wood: " : "metal: ") + number(farthest));
         }
     });
     test("patterns: on the whole a part keeps its own color", [&] {
-        for (LookKind kind : {kBrushedMetal}) {
+        for (LookKind kind : {kWood, kBrushedMetal}) {
             const PatternedBox box({0.3, 0.3, 0.3}, kind, vec3(1, 0, 0), Mat4(), {1, 1, 1});
             const Look plain{vec3(0.6f, 0.4f, 0.2f), vec3(0), 0.5f, 0, kPlain};
             float3 sum = vec3(0);
@@ -544,12 +571,12 @@ void testPatterns() {
                 for (int j = 0; j < kSteps; ++j) {
                     const Vec3 p{((i + 0.5) / kSteps - 0.5) * 0.3, ((j + 0.5) / kSteps - 0.5) * 0.3, 0.15};
                     const Surface surface = box.at(p, kUp);
-                    sum += surface.mirror;
+                    sum += kind == kWood ? surface.matte : surface.mirror;
                 }
             }
             const float3 share = sum / static_cast<float>(kSteps * kSteps) / plain.color;
             for (int k = 0; k < 3; ++k) {
-                CHECK_NEAR(share[k], 1, 0.1, "metal: " + number(k) + ": ");
+                CHECK_NEAR(share[k], 1, 0.1, (kind == kWood ? "wood: " : "metal: ") + number(k) + ": ");
             }
         }
     });

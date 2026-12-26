@@ -31,7 +31,7 @@ inline constexpr PartMaterial kPlastic{"Plastic", 620, 0.4, 0.3, {}};
 inline constexpr PartMaterial kTableTop{"Table top", 700, 0.4, 0, {}, true};
 inline constexpr PartMaterial kPartMaterials[] = {
     kPlastic,
-    {"Wood", 700, 0.45, 0.4, {0.55, 0, Pattern::None, 0, {0.78, 0.58, 0.38}}},
+    {"Wood", 700, 0.45, 0.4, {0.55, 0, Pattern::WoodGrain, 0, {0.78, 0.58, 0.38}}},
     {"Metal", 7850, 0.35, 0.5, {0.3, 1, Pattern::Brushed, 0, {0.80, 0.80, 0.79}}},
     {"Rubber", 1100, 0.9, 0.75, {0.95, 0, Pattern::None, 0, {0.17, 0.17, 0.18}}},
     {"Ice", 917, 0.03, 0.05, {0.08, 0, Pattern::None, 0.55, {0.62, 0.84, 0.96}}},

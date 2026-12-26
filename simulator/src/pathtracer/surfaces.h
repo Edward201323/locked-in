@@ -290,6 +290,8 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     surface.roughness = clamp(look.roughness, 0.03f, 1.0f);
     if (look.kind == kPrinted && isSeenSharply) {
         applyPrintLines(found, placement, surface);
+    } else if (look.kind == kWood && isSeenSharply) {
+        surface.matte = woodColor(look.color, placeInPattern(found, placement), 0.0f);
     } else if (look.kind == kBrushedMetal && isSeenSharply) {
         applyScratches(found, placement, surface);
     } else if (look.kind == kServo) {
