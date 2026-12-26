@@ -140,10 +140,9 @@ inline float3 placeInPattern(METAL_THREAD const Found& found, METAL_DEVICE const
 inline void applyScratches(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
                            METAL_THREAD Surface& surface) {
     const float3 along = normalize(transformDirection(placement.toWorld, placement.look.patternAlong));
-    const float3 across = cross(surface.normal, along);
     const float lean = leanOfScratches(placeInPattern(found, placement), 0.0f);
-    surface.mirror *= 1.0f + 0.12f * lean * length(across);
-    surface.normal = normalize(surface.normal + across * (0.10f * lean));
+    surface.mirror *= brightnessOfScratches(surface.normal, along, lean);
+    surface.normal = normalOnScratches(surface.normal, along, lean);
 }
 
 struct ServoEdge {

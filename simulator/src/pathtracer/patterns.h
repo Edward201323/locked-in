@@ -70,4 +70,13 @@ inline float leanOfScratches(float3 at, float pixelMetres) {
                seenInPixel(pixelMetres, kCoarseMetres);
 }
 
+// At right angles to the scratches, at their ends, there is nothing of them.
+inline float3 normalOnScratches(float3 normal, float3 along, float lean) {
+    return normalize(normal + cross(normal, along) * (0.10f * lean));
+}
+
+inline float brightnessOfScratches(float3 normal, float3 along, float lean) {
+    return 1.0f + 0.12f * lean * length(cross(normal, along));
+}
+
 }
