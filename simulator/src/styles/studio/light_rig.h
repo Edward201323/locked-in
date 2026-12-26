@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "../../math3d.h"
@@ -12,22 +13,52 @@ struct LightPoint {
     double solidAngle;
 };
 
+// A share of a lamp's power comes from a round spot in the middle, the rest from all over its cloth. A bulb and the sun
+// are all spot.
+struct Spot {
+    double shareOfPower, sigmaOverHalfSize;
+};
+
+// Studio lights with points instead of the whole lamp. They lie on this share of its width and height.
+struct PointsOnLamp {
+    int count;
+    double shareOfSize;
+};
+
 struct Softbox {
     Vec3 centre;
     Vec3 halfAcross, halfUp;
     Vec3 radiance;
+    Spot spot;
+    PointsOnLamp points;
 };
 
+struct LightRig {
+    const char* name;
+    std::vector<Softbox> softboxes;  // One or two, the brighter first, with kSoftboxPoints points together.
+    Vec3 skyColor;
+    double skyAtHorizon, skyAddedOverhead;
+    Vec3 wallLight;  // What makes the paper glow further back, as a multiple of that in the first row.
+};
+
+// A preset of the View page is a row here and nothing else. The simulator starts in the first.
+const std::vector<LightRig>& lightRigs();
+int lightRigNamed(const std::string& name);  // -1 if there is none.
+
+const int kMostSoftboxes = 2;
 const int kSoftboxPoints = 48;
 const int kDomePoints = 96;
 const int kBelowPoints = 32;
 const int kFirstPointBelow = kSoftboxPoints + kDomePoints;
 const int kLightPoints = kFirstPointBelow + kBelowPoints;
 
-const double kShadowCastingShareOfMainSoftbox = 0.35;
+Vec3 domeRadiance(const LightRig& rig, Vec3 direction);
+std::vector<LightPoint> lightPoints(const LightRig& rig);
 
-std::vector<Softbox> softboxes();
-Vec3 domeRadiance(Vec3 direction);
-std::vector<LightPoint> lightPoints();
+// How far apart the shadows of two neighbouring points of the first softbox lie, for each metre of height.
+double shadowEdgeSpacingPerHeight(const LightRig& rig);
+
+// The light on a level surface in the middle, with nothing in the way, as a multiple of that in the first row.
+Vec3 lightOnMiddle(const LightRig& rig);
 
 }

@@ -158,14 +158,14 @@ uniform sampler2D uUnblockedOnPatch;
 uniform vec2 uPatchFromPaperCentre;
 uniform vec2 uPatchHalf;
 
-float unblockedByObjects(vec2 onPaper) {
-    if (!uAnyObjectsOnPaper) return 1.0;
+vec3 unblockedByObjects(vec2 onPaper) {
+    if (!uAnyObjectsOnPaper) return vec3(1.0);
     vec2 onPatch = (onPaper - uPatchFromPaperCentre) / uPatchHalf;
     bool isInPatch = max(abs(onPatch.x), abs(onPatch.y)) < 1.0;
-    return isInPatch ? textureLod(uUnblockedOnPatch, 0.5 + 0.5 * onPatch, 0.0).r : 1.0;
+    return isInPatch ? textureLod(uUnblockedOnPatch, 0.5 + 0.5 * onPatch, 0.0).rgb : vec3(1.0);
 }
 
-float unblockedByObjectsWhereRayMeetsPaper(vec3 from, vec3 directionDown) {
+vec3 unblockedByObjectsWhereRayMeetsPaper(vec3 from, vec3 directionDown) {
     vec2 meeting = from.xy + directionDown.xy * (from.z - uPaperHeight) / -directionDown.z;
     return unblockedByObjects(meeting - uPaperCentre);
 }
@@ -179,6 +179,7 @@ const float kBelowConeWidthPerMetre = 0.3;
 const vec3 kBlockerRadiance = vec3(0.120, 0.116, 0.108);
 
 uniform vec3 uOriginOfDomeDirections;
+uniform vec3 uLightOnMiddle;  // 1 in the light that the brightness of the blockers, the table and the floor is for.
 
 vec2 onSoftboxTiles(int i, vec2 inTile) {
     return (vec2(i % kSoftboxTilesX, i / kSoftboxTilesX) + inTile) / vec2(kSoftboxTilesX, kSoftboxTilesY);
@@ -232,7 +233,7 @@ vec3 collectLight(vec3 position, vec3 normal, int first, int last, float softenR
         } else {
             unblocked = unblockedInShadowMap(i, position);
         }
-        light += cosine * mix(kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
+        light += cosine * mix(uLightOnMiddle * kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
     }
     return light;
 }

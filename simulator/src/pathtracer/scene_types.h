@@ -65,7 +65,9 @@ struct Room {
     float paperFloorZMetres, tableTopZMetres;
     float paperFlatRadiusMetres, paperCurveRadiusMetres, paperWallHeightMetres;
     float wallLampBrightness;
+    float3 wallLight;
     int showsTableGrid;
+    int lightRig;  // Which one it is, to tell whether light worked out before is still good.
 };
 
 struct View {

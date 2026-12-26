@@ -64,6 +64,7 @@ struct Options {
     std::string style;
     bool menuHidden = false;
     bool tableGrid = false;
+    int lightRig = 0;
     int windowWidth = 1280;
     int windowHeight = 800;
     std::vector<SceneObject> objects;

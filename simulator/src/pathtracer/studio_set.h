@@ -12,8 +12,8 @@ namespace pathtracer {
 
 class StudioSet {
 public:
-    std::shared_ptr<const World> arrange(const std::vector<DrawItem>& items, const MeshList& meshes,
-                                         bool tableGrid);
+    std::shared_ptr<const World> arrange(const std::vector<DrawItem>& items, const MeshList& meshes, bool tableGrid,
+                                         int lightRig);
 
 private:
     struct PreparedMesh {

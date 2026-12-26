@@ -74,13 +74,15 @@ bool traceToFile(const Options& options, const SceneView& scene, const std::vect
 
     const Clock::time_point meshesStarted = Clock::now();
     pathtracer::StudioSet set;
-    const std::shared_ptr<const pathtracer::World> worldForPreparing = set.arrange(items, meshes, scene.tableGrid);
+    const std::shared_ptr<const pathtracer::World> worldForPreparing =
+        set.arrange(items, meshes, scene.tableGrid, scene.lightRig);
     if (useChip) pathtracer::MetalExposure::loadShapes(*worldForPreparing);
     const double meshesMs = msSince(meshesStarted);
     std::printf("Prepared: meshes %.0f ms, tables %.0f ms, shaders %.0f ms\n", meshesMs, tablesMs, shadersMs);
 
     const Clock::time_point started = Clock::now();
-    const std::shared_ptr<const pathtracer::World> world = set.arrange(items, meshes, scene.tableGrid);
+    const std::shared_ptr<const pathtracer::World> world =
+        set.arrange(items, meshes, scene.tableGrid, scene.lightRig);
     const pathtracer::View view = pathtracer::viewOf(scene.eye, scene.target, scene.verticalFovRadians, width, height);
     std::unique_ptr<pathtracer::Engine> engine;
     if (useChip) {

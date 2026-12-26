@@ -217,6 +217,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     Sample lastSample;
     ViewCamera camera(options, layout);
     bool tableGrid = options.tableGrid;
+    int lightRig = options.lightRig;
     PointerHistory pointerHistory;
     GripperTarget target;
     TracedViews tracedViews;
@@ -228,7 +229,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     menu.open = !options.menuHidden;
     menu.recordingScroll.notches = options.testInput.scrollNotches;
     SceneEditor editor(collision, armOnScreen, projectDir(options) / "scenes", layout);
-    SceneControls sceneControls{camera, renderer, captures, tableGrid, toast, arm, collision, armOnScreen, editor};
+    SceneControls sceneControls{camera, renderer, captures, tableGrid, lightRig, toast, arm, collision, armOnScreen,
+                                editor};
 
     if (interactive && options.followLiveArm) {
         session.start(Source::LiveArm);
@@ -250,8 +252,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
     std::vector<Mat4> linkPosesInRoom = inWorld(collision.worldFromArm(), linkPoses);
     const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armOnScreen, receiver, session,
-                                    target, menu, recordings, camera, tableGrid, captures, toast, input, stats,
-                                    tracedViews, editor, sceneItems, linkPosesInRoom};
+                                    target, menu, recordings, camera, tableGrid, lightRig, captures, toast, input,
+                                    stats, tracedViews, editor, sceneItems, linkPosesInRoom};
     TestScript testScript(options.testInput,
                           {ui, input, armOnScreen, menu.recordingScroll.notches, quitRequested, stateSources});
 
@@ -299,7 +301,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         camera.moveWithKeys(heldMoveKeys(window, testScript, frameStart), input.textFieldFocused, frameStart);
         const CameraAxes cameraAxes = camera.axes();
         const SceneView scene{camera.pose.eye, camera.pose.eye + cameraAxes.forward, camera.verticalFovRadians,
-                              tableGrid};
+                              tableGrid, lightRig};
 
         const WindowSize pixels = framebufferSize(window);
         if (pixels.width == 0 || pixels.height == 0) {
@@ -358,7 +360,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             }
         }
         const Progress* const renderProgress = renderer.progress();
-        tracedViews.noteRequest(renderProgress, camera.pose, armOnScreen.pose, tableGrid, viewWidth, viewHeight);
+        tracedViews.noteRequest(renderProgress, camera.pose, armOnScreen.pose, tableGrid, lightRig, viewWidth,
+                                viewHeight);
         stats.pictureDrawn(renderProgress);
         if (captures.pictureRequest == PictureRequest::ViewOnly) {
             captures.savePicture(renderer, viewWidth, viewHeight, frameStart, toast);

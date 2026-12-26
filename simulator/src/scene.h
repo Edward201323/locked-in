@@ -40,4 +40,5 @@ struct SceneView {
     Vec3 eye, target;
     double verticalFovRadians = 0.6;
     bool tableGrid = false;
+    int lightRig = 0;  // Its row in studio::lightRigs().
 };

@@ -28,22 +28,20 @@ std::shared_ptr<const Shape> shapeFrom(const studio::MeshData& mesh) {
     return std::make_shared<Shape>(mesh.vertices, mesh.floatsPerVertex, mesh.indices);
 }
 
-void addLamps(Room& room) {
-    struct Spot {
-        double shareOfPower, sigmaOverHalfSize;
-    };
-    const Spot kMainBoxSpot{0.80, 0.20};
-    const Spot kOtherBoxSpot{0.35, 0.50};
-    for (const studio::Softbox& softbox : studio::softboxes()) {
-        if (room.softboxCount == kMostSoftboxes) break;
-        const Spot& spot = room.softboxCount == 0 ? kMainBoxSpot : kOtherBoxSpot;
+static_assert(studio::kMostSoftboxes <= kMostSoftboxes);
+
+void addLight(Room& room, int lightRig) {
+    const studio::LightRig& rig = studio::lightRigs()[lightRig];
+    room.lightRig = lightRig;
+    for (const studio::Softbox& softbox : rig.softboxes) {
         room.softboxes[room.softboxCount] =
-            makeSoftbox(softbox.centre, softbox.halfAcross, softbox.halfUp, softbox.radiance, spot.shareOfPower,
-                        spot.sigmaOverHalfSize);
+            makeSoftbox(softbox.centre, softbox.halfAcross, softbox.halfUp, softbox.radiance,
+                        softbox.spot.shareOfPower, softbox.spot.sigmaOverHalfSize);
         ++room.softboxCount;
     }
-    const Vec3 horizon = studio::domeRadiance({1, 0, 0});
-    const Vec3 overhead = studio::domeRadiance({0, 0, 1});
+    room.wallLight = toFloat(rig.wallLight);
+    const Vec3 horizon = studio::domeRadiance(rig, {1, 0, 0});
+    const Vec3 overhead = studio::domeRadiance(rig, {0, 0, 1});
     room.skyColor = toFloat(horizon) / static_cast<float>(horizon.z);
     room.skyBrightnessAtHorizon = static_cast<float>(horizon.z);
     room.skyBrightnessAddedOverhead = static_cast<float>(overhead.z - horizon.z);
@@ -136,12 +134,12 @@ void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const MeshL
 }
 
 std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& items,
-                                                const MeshList& meshes, bool tableGrid) {
+                                                const MeshList& meshes, bool tableGrid, int lightRig) {
     forgetMeshesNotIn(items);
     prepareNewMeshes(items, meshes);
     auto world = std::make_shared<World>();
     world->room.showsTableGrid = tableGrid;
-    addLamps(world->room);
+    addLight(world->room, lightRig);
     std::map<const Shape*, int> shapeNumbers;
     const auto place = [&](const std::shared_ptr<const Shape>& shape, const DrawItem& item, const Look& look) {
         if (!shape) return;
