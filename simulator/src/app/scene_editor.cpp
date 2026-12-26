@@ -62,7 +62,7 @@ ShapeStart startOf(PartShape shape) {
         case PartShape::Table:
             return {"table", {0.52, 0.40, 0.03}};
         case PartShape::Robot:
-            return {"SO-101", {}};
+            return {"SO-101", Part().sizeMetres};
         case PartShape::Stl:
             return {"part", {}};
     }

@@ -70,9 +70,6 @@ struct Rectangle {
     bool overlaps(const Rectangle& other) const {
         return lowX < other.highX && other.lowX < highX && lowY < other.highY && other.lowY < highY;
     }
-    bool holds(const Rectangle& other) const {
-        return lowX <= other.lowX && other.highX <= highX && lowY <= other.lowY && other.highY <= highY;
-    }
     Rectangle movedBy(double x, double y) const { return {lowX + x, highX + x, lowY + y, highY + y}; }
     Rectangle widenedBy(double margin) const {
         return {lowX - margin, highX + margin, lowY - margin, highY + margin};
@@ -101,6 +98,13 @@ bool Placement::isInFloor(const Part& part) {
     return part.shape == PartShape::Robot && lowestOf(bodies_.bodyOf(part)) < 0;
 }
 
+bool Placement::isOnlyMeasuredInside(const Part& part, const Part& other) {
+    if (other.followsArm) return isOnlyMeasuredInside(other, part);
+    if (!part.followsArm || other.shape != PartShape::Table) return false;
+    const Body raised = bodies_.bodyOf(part).movedBy({0, 0, kArmMeasuringErrorMetres});
+    return !::areInsideEachOther(raised, bodies_.bodyOf(other));
+}
+
 std::vector<Placement::Pair> Placement::insideEachOther(const SceneLayout& layout) {
     const auto isAsChecked = [&](int id, const Part& part) {
         const auto known = std::find_if(checked_.begin(), checked_.end(),
@@ -117,11 +121,16 @@ std::vector<Placement::Pair> Placement::insideEachOther(const SceneLayout& layou
     std::vector<Pair> found;
     for (size_t i = 0; i < layout.parts.size(); ++i) {
         const Part& part = layout.parts[i];
-        if (isSame[i] ? wasFound(part.id, kFloor) : isInFloor(part)) found.push_back({part.id, kFloor});
+        const auto isDeepInFloor = [&] {
+            const double allowed = part.followsArm ? kArmMeasuringErrorMetres : 0;
+            return isInFloor(part) && lowestOf(bodies_.bodyOf(part)) < -allowed;
+        };
+        if (isSame[i] ? wasFound(part.id, kFloor) : isDeepInFloor()) found.push_back({part.id, kFloor});
         for (size_t k = i + 1; k < layout.parts.size(); ++k) {
             const Part& other = layout.parts[k];
-            const bool isInside =
-                isSame[i] && isSame[k] ? wasFound(part.id, other.id) : areInsideEachOther(part, other);
+            const bool isInside = isSame[i] && isSame[k]
+                                      ? wasFound(part.id, other.id)
+                                      : areInsideEachOther(part, other) && !isOnlyMeasuredInside(part, other);
             if (isInside) found.push_back({part.id, other.id});
         }
     }
@@ -276,7 +285,7 @@ bool Placement::standsOn(const Part& part, const Part& other) {
     if (areInsideEachOther(part, other)) return false;
     const double down = kNearEnoughMetres + (isFlat ? kFlatPartsLieAboveMetres : 0);
     const Body body = bodies_.bodyOf(part);
-    return firstContact(body, {0, 0, -down}, bodies_.bodyOf(other)).has_value();
+    return meetsOnTheWay(body, {0, 0, -down}, bodies_.bodyOf(other));
 }
 
 std::vector<int> Placement::carriedBy(const SceneLayout& layout, int partId, bool goesDown) {
@@ -355,10 +364,16 @@ std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part,
         const Rectangle wholeThere = whole.movedBy(at.x, at.y), footThere = foot.movedBy(at.x, at.y);
         const auto isInTheWay = [&](const Rectangle& other) { return other.overlaps(wholeThere); };
         if (std::any_of(taken.begin(), taken.end(), isInTheWay)) continue;
-        const bool isAcrossAnEdge = std::any_of(tables.begin(), tables.end(), [&](const Rectangle& table) {
-            return at.up > 0 ? footThere.overlaps(table) && !table.holds(footThere) : wholeThere.overlaps(table);
-        });
-        if (isAcrossAnEdge) continue;
+        const bool standsWhollyThere = [&] {
+            if (at.up == 0) return std::none_of(tables.begin(), tables.end(), isInTheWay);
+            for (const double x : {footThere.lowX, footThere.highX}) {
+                for (const double y : {footThere.lowY, footThere.highY}) {
+                    if (groundUpAt(layout, x, y) != at.up) return false;
+                }
+            }
+            return true;
+        }();
+        if (!standsWhollyThere) continue;
         part.xMetres = at.x;
         part.yMetres = at.y;
         part.upMetres = at.up;

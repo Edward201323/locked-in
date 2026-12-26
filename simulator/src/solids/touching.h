@@ -35,6 +35,7 @@ struct Contact {
 };
 // Where `moving` first meets `still` on a straight way, if it does. Only for things that are not inside each other yet.
 std::optional<Contact> firstContact(const Body& moving, Vec3 way, const Body& still);
+bool meetsOnTheWay(const Body& moving, Vec3 way, const Body& still);
 
 // How far `body` would have to go in a direction, whose length is 1, until it is out of `other` and past it.
 double metresUntilPast(const Body& body, const Body& other, Vec3 direction);

@@ -543,7 +543,7 @@ void drawKeysPage(Column& column) {
         const char* key;
         const char* action;
     };
-    const KeyHelp keys[] = {{"W A S D", "Move the camera"},   {"Drag", "Look around"},
+    const KeyHelp keys[] = {{"W A S D", "Move the camera"},   {"Drag", "Look, or move a thing"},
                             {"Space", "Play or pause"},       {"Tab", "Hide or show the menu"},
                             {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo in the scene"},
                             {"Delete", "Delete the picked part"}, {"Esc", "Quit"}};

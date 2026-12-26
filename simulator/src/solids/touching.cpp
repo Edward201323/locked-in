@@ -339,7 +339,29 @@ void meetTriangles(const Triangle& moving, Vec3 way, const Triangle& still, Meet
     }
 }
 
-void findMeeting(const PlacedSolid& moving, Vec3 wayInWorld, const PlacedSolid& still, Meeting& firstInWorld) {
+// Whether a box and a triangle miss each other however far they go this way, as they are beside each other seen along it.
+// The box around a long slanted triangle is mostly empty, and without this a whole thing would be looked at in there.
+bool passBeside(Vec3 way, const Triangle& t, Vec3 centre, const Vec3 halfAxes[3]) {
+    const double kSlackMetres = 1e-8;
+    for (int i = 0; i < 3; ++i) {
+        const Vec3 edge = t[(i + 1) % 3] - t[i];
+        const Vec3 across = cross(way, edge);
+        const double thirdCorner = dot(across, t[(i + 2) % 3] - t[i]);
+        const double middle = dot(across, centre - t[i]);
+        const double reach = std::fabs(dot(across, halfAxes[0])) + std::fabs(dot(across, halfAxes[1])) +
+                             std::fabs(dot(across, halfAxes[2])) + kSlackMetres * length(across);
+        if (middle + reach < std::min(thirdCorner, 0.0) || middle - reach > std::max(thirdCorner, 0.0)) return true;
+    }
+    return false;
+}
+
+enum class Search {
+    First,
+    Any,
+};
+
+void findMeeting(const PlacedSolid& moving, Vec3 wayInWorld, const PlacedSolid& still, Search search,
+                 Meeting& firstInWorld) {
     const Between between(moving, still, {});
     const Vec3 way = between.turnOfB.back(wayInWorld);
     double speed[6];
@@ -358,6 +380,21 @@ void findMeeting(const PlacedSolid& moving, Vec3 wayInWorld, const PlacedSolid& 
     const auto meetingOf = [&](NodePair pair) {
         return firstMeeting(between, speed, middleOf(a.boxes()[pair.a]), middleOf(b.boxes()[pair.b]), first.share);
     };
+    // One of the two nodes is a leaf, and all its triangles pass beside the box of the other.
+    const auto leafPassesBeside = [&](const Solid::Node& nodeA, const Middle& boxA, const Solid::Node& nodeB,
+                                      const Middle& boxB) {
+        const bool aIsLeaf = nodeA.triangleCount > 0;
+        const Solid::Node& leaf = aIsLeaf ? nodeA : nodeB;
+        const Vec3 axesOfA[3] = {between.turn.columns[0] * boxA.half.x, between.turn.columns[1] * boxA.half.y,
+                                 between.turn.columns[2] * boxA.half.z};
+        const Vec3 axesOfB[3] = {{boxB.half.x, 0, 0}, {0, boxB.half.y, 0}, {0, 0, boxB.half.z}};
+        for (uint32_t i = leaf.first; i < leaf.first + leaf.triangleCount; ++i) {
+            const bool passes = aIsLeaf ? passBeside(way, triangleOf(a, i, between), boxB.centre, axesOfB)
+                                        : passBeside(way, triangleOf(b, i), between(boxA.centre), axesOfA);
+            if (!passes) return false;
+        }
+        return true;
+    };
     std::vector<Candidate> toLookAt = {{meetingOf({0, 0}), {0, 0}}};
     while (!toLookAt.empty()) {
         const Candidate candidate = toLookAt.back();
@@ -373,10 +410,12 @@ void findMeeting(const PlacedSolid& moving, Vec3 wayInWorld, const PlacedSolid& 
                     meetTriangles(triangleA, way, triangleOf(b, k), first);
                 }
             }
+            if (search == Search::Any && first.share < firstInWorld.share) break;
             continue;
         }
-        const double sizeA = sizeOf(middleOf(a.boxes()[pair.a])), sizeB = sizeOf(middleOf(b.boxes()[pair.b]));
-        const bool cutsA = bIsLeaf || (!aIsLeaf && sizeA > sizeB);
+        const Middle boxA = middleOf(a.boxes()[pair.a]), boxB = middleOf(b.boxes()[pair.b]);
+        if ((aIsLeaf || bIsLeaf) && leafPassesBeside(nodeA, boxA, nodeB, boxB)) continue;
+        const bool cutsA = bIsLeaf || (!aIsLeaf && sizeOf(boxA) > sizeOf(boxB));
         Candidate halves[2];
         for (uint32_t half = 0; half < 2; ++half) {
             const NodePair next = cutsA ? NodePair{nodeA.first + half, pair.b} : NodePair{pair.a, nodeB.first + half};
@@ -388,6 +427,25 @@ void findMeeting(const PlacedSolid& moving, Vec3 wayInWorld, const PlacedSolid& 
         }
     }
     if (first.share < firstInWorld.share) firstInWorld = {first.share, between.turnOfB * first.normal};
+}
+
+std::optional<Contact> findContact(const Body& moving, Vec3 way, const Body& still, Search search) {
+    const Vec3 lowOfWay = minPerAxis(way, {}), highOfWay = maxPerAxis(way, {});
+    if (boxesAreApart(moving.low + lowOfWay, moving.high + highOfWay, still.low, still.high)) return std::nullopt;
+    const double kWholeWay = 1;
+    Meeting first{kWholeWay, {}};
+    for (const PlacedSolid& solidA : moving.solids) {
+        const Vec3 low = solidA.low + lowOfWay, high = solidA.high + highOfWay;
+        if (boxesAreApart(low, high, still.low, still.high)) continue;
+        for (const PlacedSolid& solidB : still.solids) {
+            if (boxesAreApart(low, high, solidB.low, solidB.high)) continue;
+            findMeeting(solidA, way, solidB, search, first);
+            if (search == Search::Any && first.share < kWholeWay) break;
+        }
+    }
+    if (first.share >= kWholeWay) return std::nullopt;
+    const Vec3 normal = normalize(first.normal);
+    return Contact{first.share, dot(normal, way) > 0 ? normal * -1 : normal};
 }
 
 }
@@ -437,21 +495,11 @@ bool areInsideEachOther(const Body& a, const Body& b) {
 }
 
 std::optional<Contact> firstContact(const Body& moving, Vec3 way, const Body& still) {
-    const Vec3 lowOfWay = minPerAxis(way, {}), highOfWay = maxPerAxis(way, {});
-    if (boxesAreApart(moving.low + lowOfWay, moving.high + highOfWay, still.low, still.high)) return std::nullopt;
-    const double kWholeWay = 1;
-    Meeting first{kWholeWay, {}};
-    for (const PlacedSolid& solidA : moving.solids) {
-        const Vec3 low = solidA.low + lowOfWay, high = solidA.high + highOfWay;
-        if (boxesAreApart(low, high, still.low, still.high)) continue;
-        for (const PlacedSolid& solidB : still.solids) {
-            if (boxesAreApart(low, high, solidB.low, solidB.high)) continue;
-            findMeeting(solidA, way, solidB, first);
-        }
-    }
-    if (first.share >= kWholeWay) return std::nullopt;
-    const Vec3 normal = normalize(first.normal);
-    return Contact{first.share, dot(normal, way) > 0 ? normal * -1 : normal};
+    return findContact(moving, way, still, Search::First);
+}
+
+bool meetsOnTheWay(const Body& moving, Vec3 way, const Body& still) {
+    return findContact(moving, way, still, Search::Any).has_value();
 }
 
 double metresUntilPast(const Body& body, const Body& other, Vec3 direction) {

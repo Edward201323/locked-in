@@ -62,8 +62,7 @@ std::optional<Notice> buildPageNews(const MenuState& menu, const SceneEditor& ed
 }
 
 bool isWorthSaying(double intoTableMetres) {
-    const double kMeasuringErrorMetres = 0.005;
-    return intoTableMetres > kMeasuringErrorMetres;
+    return intoTableMetres > Placement::kArmMeasuringErrorMetres;
 }
 
 std::string centimetres(double metres, int decimals) {
@@ -100,6 +99,19 @@ std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
            question;
 }
 
+// Empty if nothing is inside anything else.
+std::string whatOverlaps(const SceneEditor& editor) {
+    if (editor.insideEachOther().empty()) return "";
+    const Placement::Pair& pair = editor.insideEachOther()[0];
+    const size_t more = editor.insideEachOther().size() - 1;
+    const std::string others = more == 0   ? ""
+                               : more == 1 ? " One more pair overlaps."
+                                           : " " + std::to_string(more) + " more pairs overlap.";
+    const std::string first = editor.nameOf(pair.partId);
+    if (pair.otherId == Placement::kFloor) return first + " is in the floor. Drag it up." + others;
+    return first + " and " + editor.nameOf(pair.otherId) + " are inside each other. Drag one of them out." + others;
+}
+
 Notice buildPageHint(const MenuState& menu, const SceneEditor& editor) {
     if (!menu.build.filesAskedAbout.empty()) {
         return {"Are these " + std::to_string(menu.build.filesAskedAbout.size()) +
@@ -107,15 +119,7 @@ Notice buildPageHint(const MenuState& menu, const SceneEditor& editor) {
                 false};
     }
     if (menu.build.choosingScene) return {"Pick a scene to open.", false};
-    if (!editor.insideEachOther().empty()) {
-        const Placement::Pair& pair = editor.insideEachOther()[0];
-        const size_t more = editor.insideEachOther().size() - 1;
-        const std::string others = more ? " So are " + std::to_string(more) + " more pairs." : "";
-        const bool isInFloor = pair.otherId == Placement::kFloor;
-        return {editor.nameOf(pair.partId) + (isInFloor ? " is in the floor. Drag it up." :
-                    " and " + editor.nameOf(pair.otherId) + " are inside each other. Drag one of them out.") + others,
-                true};
-    }
+    if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
     if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
     const std::string& name = editor.selected()->name;
     if (editor.selectedHangsInTheAir()) {
@@ -144,7 +148,11 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
     const bool isInTable = samplesArriving && isWorthSaying(armIntoTableMetres);
     if (onBuildPage) {
         const std::optional<Notice> news = buildPageNews(menu, editor);
-        if (news && (news->isWarning || !isInTable)) return *news;
+        if (news && news->isWarning) return *news;
+        if (news && !isInTable) {
+            const std::string overlaps = editor.isBusy() ? "" : whatOverlaps(editor);
+            return overlaps.empty() ? *news : Notice{news->text + " " + overlaps, true};
+        }
     }
     if (session.motorsOn()) return {session.motors.status, false};
     if (session.countingDown()) return {countdownText(session, frameStart), false};

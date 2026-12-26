@@ -181,8 +181,8 @@ void drawPartList(Column& column, BuildPageState& page, SceneEditor& editor, dou
         column.ui.rect(swatchLeft, top + (kRowHeight - kSwatchSize) / 2, kSwatchSize, kSwatchSize, swatchOf(part), 3);
         const bool isInside = editor.isInsideAnother(part.id);
         const std::string remark = isInside ? "overlaps" : part.followsArm ? "follows the arm" : "";
-        column.ui.textInRow(swatchLeft - 8 - column.ui.textWidth(remark, 11.5), top, kRowHeight, remark, 11.5,
-                            isInside ? theme::warning : theme::faint);
+        const Color ink = isInside ? theme::warning : isSelected ? theme::strong : theme::faint;
+        column.ui.textInRow(swatchLeft - 8 - column.ui.textWidth(remark, 11.5), top, kRowHeight, remark, 11.5, ink);
     }
 }
 

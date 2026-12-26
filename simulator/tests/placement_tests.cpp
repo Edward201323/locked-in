@@ -244,6 +244,22 @@ void testRefusals() {
     const std::optional<Part> another =
         placement.onFreePlace(table, partOf(99, PartShape::Table, {0.52, 0.4, 0.03}, 0, 0), 0.25, -0.12);
     CHECK(another && another->upMetres == 0);
+
+    test("placing: on a turned table a new part stands on it with its whole foot");
+    SceneLayout turnedTable = layoutOf({partOf(1, PartShape::Table, {0.52, 0.4, 0.03}, 0.1, 0.06, 0, {0, 0, 20})});
+    for (int id = 2; id < 12; ++id) {
+        const std::optional<Part> placed = placement.onFreePlace(turnedTable, boxOf(id, kSize, 0, 0), 0.25, -0.12);
+        CHECK(placed && placed->upMetres == 0.03);
+        if (!placed) break;
+        for (const double x : {-0.02, 0.02}) {
+            for (const double y : {-0.02, 0.02}) {
+                CHECK_NEAR(groundUpAt(turnedTable, placed->xMetres + x, placed->yMetres + y), 0.03, 1e-12);
+            }
+        }
+        turnedTable.parts.push_back(*placed);
+    }
+
+    test("placing: where there is no room left, no place is found");
     const SceneLayout full = layoutOf({boxOf(1, {1, 1, 1}, 0, 0)});
     CHECK(!placement.onFreePlace(full, partOf(99, PartShape::Table, {2, 2, 0.03}, 0, 0), 0, 0));
     CHECK(placement.onFreePlace(full, partOf(99, PartShape::Table, {1, 1, 0.03}, 0, 0), 0, 0).has_value());
@@ -316,6 +332,18 @@ void testRobots() {
     CHECK(!placement.hangsInTheAir(layout, layout.arm()));
     CHECK(placement.carriedBy(layout, 2, false) == std::vector<int>({1}));
     CHECK(placement.carriedBy(layout, 2, true) == std::vector<int>({1}));
+
+    test("placing: the arm that is measured is only in the table if it is further in than the readings can be off");
+    const auto pairsWithRobotLowerBy = [&](double metres, bool followsArm) {
+        SceneLayout lower = layout;
+        lower.find(1)->upMetres -= metres;
+        lower.find(1)->followsArm = followsArm;
+        if (!followsArm) lower.find(1)->joints = program.folded;
+        return placement.insideEachOther(lower).size();
+    };
+    CHECK(pairsWithRobotLowerBy(0.004, true) == 0);
+    CHECK(pairsWithRobotLowerBy(0.006, true) == 1);
+    CHECK(pairsWithRobotLowerBy(0.004, false) == 1);
 
     test("placing: a second robot finds a place, and the two stop at each other");
     Part second = layout.arm();
