@@ -865,6 +865,24 @@ void testChip() {
         CHECK_MSG(std::fabs(difference / light) < 0.001,
                   "the picture is " + number(100 * difference / light) + "% brighter");
     });
+    test("metal: patterns: wood grain and brushed metal are where the reference has them", [&] {
+        const View view = viewOf({0.02, -0.16, 0.10}, {0, 0, 0.03}, 0.5, 192, 128);
+        Settings settings = fewThreads();
+        settings.samplesPerPixel = 64;
+        settings.seed = 5;
+        for (LookKind kind : {kWood, kBrushedMetal}) {
+            const auto world = studioWithPattern(kind, translation({0, 0, 0.03}) * rotationFromRpy(0.3, -0.5, 0.8));
+            const Picture one = onTheChip().unfilteredPicture(world, view, settings);
+            const Picture two = byReference(world, view, settings);
+            int differ = 0;
+            for (size_t i = 0; i < one.light.size(); ++i) {
+                differ += simd::length(one.light[i] - two.light[i]) > 0.01f * simd::length(two.light[i]) + 1e-6f;
+            }
+            CHECK_MSG(differ < static_cast<int>(one.light.size()) / 20,
+                      (kind == kWood ? "wood: " : "metal: ") + number(100.0 * differ / one.light.size()) +
+                      "% of the pixels differ by more than a hundredth");
+        }
+    });
 }
 
 }

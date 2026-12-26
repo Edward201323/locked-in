@@ -300,6 +300,19 @@ inline Softbox softboxAt(Vec3 centre, double halfWidth, double halfHeight, Vec3 
     return makeSoftbox(centre, across * halfWidth, up * halfHeight, radiance, spotShareOfPower, spotSigmaOverHalfSize);
 }
 
+inline std::shared_ptr<World> studioWithPattern(LookKind kind, const Mat4& placeOfThing) {
+    auto world = std::make_shared<World>();
+    floorOf(*world, 0.385f);
+    evenRoom(*world, 0.25f);
+    const float isMetal = kind == kBrushedMetal ? 1.0f : 0.0f;
+    const Look look{vec3(0.55f, 0.35f, 0.18f), vec3(1, 0, 0), 0.4f, isMetal, kind};
+    static const std::shared_ptr<const Shape> thing = ball(0.03f, 48).shape();
+    world->place(world->add(thing), placeOfThing, look);
+    addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+    world->finish();
+    return world;
+}
+
 inline std::shared_ptr<World> smallStudio() {
     auto world = std::make_shared<World>();
     floorOf(*world, 0.385f);

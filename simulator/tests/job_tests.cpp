@@ -230,6 +230,36 @@ void testSharpness() {
                                                 {finished.data(), kWidth, kHeight});
         CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
     });
+    test("job: patterns: the grain of a thing that is dragged is nearly as sharp as when it is let go", [] {
+        const int kWidth = 1280, kHeight = 800;
+        const View view = viewOf({0.02, -0.20, 0.12}, {0, 0, 0.03}, 0.5, kWidth, kHeight);
+        const Settings settings = fewThreads();
+        const struct {
+            LookKind kind;
+            const char* name;
+            double mostWrong;
+        } cases[] = {{kWood, "wood: ", 0.72}, {kBrushedMetal, "metal: ", 1.0}};
+        for (const auto& [kind, name, mostWrong] : cases) {
+            const auto at = [kind = kind](int i) {
+                return studioWithPattern(kind, translation({0.0008 * i - 0.03, 0, 0.03}) * rotationFromRpy(0.3, -0.5, 0.8));
+            };
+            MetalPreview preview;
+            CHECK(preview.render(at(0), view, settings, 45, PreviewKind::StandingStill, nullptr));
+            waitUntilScalerIsMade();
+            for (int i = 1; i <= 40; ++i) {
+                CHECK(preview.render(at(i), view, settings, 5, PreviewKind::WhileMoving, nullptr));
+            }
+            MetalExposure exposure(at(40), view, settings);
+            while (exposure.expose(16)) {}
+            std::vector<unsigned char> finished;
+            CHECK(exposure.developBgra(finished));
+            const Shown moving{preview.bgra(), preview.width(), preview.height()};
+            const double wrong = wrongShareOfDetail(moving, {finished.data(), kWidth, kHeight});
+            const double levelsOff = meanLevelsOff(moving, {finished.data(), kWidth, kHeight});
+            CHECK_MSG(wrong < mostWrong, name + number(wrong) + " of the fine detail is wrong");
+            CHECK_MSG(levelsOff < 2, name + number(levelsOff) + " levels off");
+        }
+    });
     test("job: a thing that gets another color or shape shows nothing of the old one", [] {
         const int kWidth = 1280, kHeight = 800;
         const Settings settings = fewThreads();
