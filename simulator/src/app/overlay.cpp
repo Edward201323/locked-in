@@ -27,14 +27,20 @@ void drawChips(Ui& ui, const std::vector<std::string>& labels, bool lastIsLit) {
 
 void drawMessage(Ui& ui, const Notice& message, double bottom, double viewWidth) {
     const double kWidest = 560;
+    const double kLeastInMiddle = 240;
+    const double kLeast = 100;
     const double kRoomForAxes = 110;
+    const double kMargin = 12;
     const double kEdgeX = 14, kEdgeY = 8;
     if (message.text.empty()) return;
-    const double widest = std::min(kWidest, viewWidth - 2 * kRoomForAxes) - 2 * kEdgeX;
-    if (widest <= 0) return;
+    const bool fitsInMiddle = viewWidth - 2 * kRoomForAxes >= kLeastInMiddle;
+    const double right = viewWidth - (fitsInMiddle ? kRoomForAxes : kMargin);
+    const double room = right - kRoomForAxes;
+    if (room < kLeast) return;
+    const double widest = std::min(kWidest, room) - 2 * kEdgeX;
     const double textWidth = std::min(widest, ui.textWidth(message.text, theme::textSize) + 1);
     const double height = ui.paragraphHeight(textWidth, message.text, theme::textSize) + 2 * kEdgeY;
-    const double left = (viewWidth - textWidth) / 2;
+    const double left = (kRoomForAxes + right - textWidth) / 2;
     ui.rect(left - kEdgeX, bottom - height, textWidth + 2 * kEdgeX, height, theme::panel, 6);
     ui.drawParagraph(left, bottom - height + kEdgeY, textWidth, message.text, theme::textSize,
                      message.isWarning ? theme::warning : theme::ink);
