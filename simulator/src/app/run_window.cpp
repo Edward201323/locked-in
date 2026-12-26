@@ -99,7 +99,7 @@ double timeOneRender(Renderer& renderer, int width, int height, double seconds, 
 }
 
 void moveForBench(const Arm& arm, size_t benchFrames, ViewCamera& camera, ArmOnScreen& armOnScreen) {
-    camera.pose.headingRadians += 0.2 * kRadiansPerDegree;
+    camera.freeView.headingRadians += 0.2 * kRadiansPerDegree;
     const double jointStepDegrees = benchFrames % 100 < 50 ? 0.2 : -0.2;
     for (int k = 0; k < kAngleCount; ++k) {
         armOnScreen.modelJoints[arm.jointMaps[k].modelJoint] += jointStepDegrees * kRadiansPerDegree;
@@ -300,8 +300,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         turnCameraUnlessHolding(window, pointer, target.grabbed || menu.inHand.holdsSomething(), pointerHistory, camera);
         camera.moveWithKeys(heldMoveKeys(window, testScript, frameStart), input.textFieldFocused, frameStart);
         const CameraAxes cameraAxes = camera.axes();
-        const SceneView scene{camera.pose.eye, camera.pose.eye + cameraAxes.forward, camera.verticalFovRadians,
-                              tableGrid, lightRig};
+        const Viewpoint from = camera.viewpoint();
+        const SceneView scene{from.eye, from.target, from.verticalFovRadians, tableGrid, lightRig, from.up};
 
         const WindowSize pixels = framebufferSize(window);
         if (pixels.width == 0 || pixels.height == 0) {
@@ -360,7 +360,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             }
         }
         const Progress* const renderProgress = renderer.progress();
-        tracedViews.noteRequest(renderProgress, camera.pose, armOnScreen.pose, tableGrid, lightRig, viewWidth,
+        tracedViews.noteRequest(renderProgress, from, armOnScreen.pose, tableGrid, lightRig, viewWidth,
                                 viewHeight);
         stats.pictureDrawn(renderProgress);
         if (captures.pictureRequest == PictureRequest::ViewOnly) {

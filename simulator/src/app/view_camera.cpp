@@ -45,42 +45,48 @@ CameraPose poseOf(ViewPreset view, const CameraPose& home) {
 
 }
 
+CameraAxes axesOf(const Viewpoint& from) {
+    const Vec3 forward = normalize(from.target - from.eye);
+    const Vec3 right = normalize(cross(forward, from.up));
+    return {forward, right, cross(right, forward)};
+}
+
 ViewCamera::ViewCamera(const Options& options, const SceneLayout& layout)
     : layout_(layout),
       animatesViewChanges_(options.screenshotPath.empty() && options.tracedPath.empty() && options.benchFrames == 0),
       movedAt_(glfwGetTime()) {
     if (options.cameraPlacement) {
-        pose = poseOf(*options.cameraPlacement);
-        verticalFovRadians = options.cameraPlacement->verticalFovDegrees * kRadiansPerDegree;
+        freeView = poseOf(*options.cameraPlacement);
+        freeVerticalFovRadians_ = options.cameraPlacement->verticalFovDegrees * kRadiansPerDegree;
     } else {
-        pose = lookAtArmFrom(options.viewAzimuthDegrees, options.viewElevationDegrees);
-        verticalFovRadians = kDefaultVerticalFovDegrees * kRadiansPerDegree;
+        freeView = lookAtArmFrom(options.viewAzimuthDegrees, options.viewElevationDegrees);
+        freeVerticalFovRadians_ = kDefaultVerticalFovDegrees * kRadiansPerDegree;
     }
-    home_ = pose;
+    home_ = freeView;
 }
 
-CameraAxes ViewCamera::axes() const {
-    const Vec3 forward{std::cos(pose.pitchRadians) * std::cos(pose.headingRadians),
-                       std::cos(pose.pitchRadians) * std::sin(pose.headingRadians),
-                       std::sin(pose.pitchRadians)};
-    const Vec3 right{std::sin(pose.headingRadians), -std::cos(pose.headingRadians), 0};
-    return {forward, right, cross(right, forward)};
+Viewpoint ViewCamera::viewpoint() const {
+    const Vec3 forward{std::cos(freeView.pitchRadians) * std::cos(freeView.headingRadians),
+                       std::cos(freeView.pitchRadians) * std::sin(freeView.headingRadians),
+                       std::sin(freeView.pitchRadians)};
+    return {freeView.eye, freeView.eye + forward, {0, 0, 1}, freeVerticalFovRadians_};
 }
 
 Vec3 ViewCamera::rayThrough(double x, double y, ViewSize view) const {
     const CameraAxes a = axes();
-    const double reach = std::tan(verticalFovRadians / 2);
+    const double reach = std::tan(viewpoint().verticalFovRadians / 2);
     const double across = (2 * x / view.width - 1) * reach * view.width / view.height;
     const double upwards = (1 - 2 * y / view.height) * reach;
     return normalize(a.forward + a.right * across + a.up * upwards);
 }
 
 std::optional<ScreenPoint> ViewCamera::project(Vec3 point, ViewSize view) const {
-    const CameraAxes a = axes();
-    const Vec3 fromEye = point - pose.eye;
+    const Viewpoint from = viewpoint();
+    const CameraAxes a = axesOf(from);
+    const Vec3 fromEye = point - from.eye;
     const double depth = dot(fromEye, a.forward);
     if (depth < kNearestProjectedMetres) return std::nullopt;
-    const double reach = std::tan(verticalFovRadians / 2);
+    const double reach = std::tan(from.verticalFovRadians / 2);
     const double x = (dot(fromEye, a.right) / (depth * reach * view.width / view.height) + 1) / 2 * view.width;
     const double y = (1 - dot(fromEye, a.up) / (depth * reach)) / 2 * view.height;
     return ScreenPoint{x, y, depth};
@@ -100,12 +106,12 @@ void ViewCamera::goToPreset(ViewPreset view, const std::vector<Vec3>& armOutline
 
 void ViewCamera::goTo(const CameraPose& target, const std::vector<Vec3>& armOutline) {
     if (!animatesViewChanges_) {
-        pose = target;
+        freeView = target;
         return;
     }
     const bool alreadyOnTheWay = glide_ && glide_->path.destination() == target;
     if (alreadyOnTheWay) return;
-    if (pose == target) {
+    if (freeView == target) {
         glide_.reset();
         return;
     }
@@ -113,14 +119,14 @@ void ViewCamera::goTo(const CameraPose& target, const std::vector<Vec3>& armOutl
     const double standsAt = layout_.floorZ + layout_.arm().upMetres;
     const GlideLimits limits{transformPoint(worldFromArm, kArmCentre), kClearOfArmMetres,
                              standsAt + kEyeAboveSurfaceMetres};
-    const CameraGlide path(pose, target, limits, armOutline);
+    const CameraGlide path(freeView, target, limits, armOutline);
     glide_ = Glide{path, glfwGetTime()};
 }
 
 void ViewCamera::followGlide(double frameStart, bool scrollingOverView, double scrollGestureBeganAt) {
     if (!glide_) return;
     const double seconds = frameStart - glide_->startedAt;
-    pose = glide_->path.at(seconds);
+    freeView = glide_->path.at(seconds);
     const bool arrived = seconds >= CameraGlide::kDurationSeconds;
     const bool userTookOver = scrollingOverView && scrollGestureBeganAt > glide_->startedAt;
     if (arrived || userTookOver) glide_.reset();
@@ -135,9 +141,9 @@ bool ViewCamera::gliding() const {
 }
 
 void ViewCamera::turn(double pointsRight, double pointsDown) {
-    pose.headingRadians -= pointsRight * kTurnPerPoint;
-    pose.pitchRadians -= pointsDown * kTurnPerPoint;
-    pose.pitchRadians = std::max(-kSteepestPitch, std::min(kSteepestPitch, pose.pitchRadians));
+    freeView.headingRadians -= pointsRight * kTurnPerPoint;
+    freeView.pitchRadians -= pointsDown * kTurnPerPoint;
+    freeView.pitchRadians = std::max(-kSteepestPitch, std::min(kSteepestPitch, freeView.pitchRadians));
 }
 
 void ViewCamera::moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart) {
@@ -148,7 +154,7 @@ void ViewCamera::moveWithKeys(const MoveKeys& held, bool textFieldFocused, doubl
         const CameraAxes a = axes();
         const int forward = held.forward - held.back;
         const int right = held.right - held.left;
-        pose.eye = pose.eye + a.forward * (step * forward) + a.right * (step * right);
+        freeView.eye = freeView.eye + a.forward * (step * forward) + a.right * (step * right);
     }
-    pose.eye.z = std::max(pose.eye.z, layout_.floorZ + kEyeAboveSurfaceMetres);
+    freeView.eye.z = std::max(freeView.eye.z, layout_.floorZ + kEyeAboveSurfaceMetres);
 }

@@ -51,6 +51,6 @@ private:
     std::atomic<long long> nonFiniteSamples_{0};
 };
 
-View viewOf(Vec3 eye, Vec3 target, double verticalFovRadians, int width, int height);
+View viewOf(Vec3 eye, Vec3 target, double verticalFovRadians, int width, int height, Vec3 up = {0, 0, 1});
 
 }

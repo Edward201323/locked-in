@@ -47,7 +47,7 @@ void setSliderGoal(const Arm& arm, const std::vector<double>& modelJoints, Slide
 }
 
 Vec3 pointUnderMouse(Vec3 pointAtSameDepth, const Pointer& pointer, const ViewCamera& camera, ViewSize view) {
-    const Vec3 eye = camera.pose.eye;
+    const Vec3 eye = camera.viewpoint().eye;
     const Vec3 forward = camera.axes().forward;
     const Vec3 ray = camera.rayThrough(pointer.x, pointer.y, view);
     return eye + ray * (dot(pointAtSameDepth - eye, forward) / dot(ray, forward));
@@ -55,7 +55,7 @@ Vec3 pointUnderMouse(Vec3 pointAtSameDepth, const Pointer& pointer, const ViewCa
 
 bool pointerOverTarget(ScreenPoint target, const Pointer& pointer, const ViewCamera& camera, ViewSize view) {
     const double radius =
-        kTargetMarkerRadius / (target.depth * std::tan(camera.verticalFovRadians / 2)) * view.height / 2;
+        kTargetMarkerRadius / (target.depth * std::tan(camera.viewpoint().verticalFovRadians / 2)) * view.height / 2;
     const double grabWithin = std::max(kSmallestGrabRadiusPoints, kGrabRadiusFactor * radius);
     const double dx = pointer.x - target.x;
     const double dy = pointer.y - target.y;

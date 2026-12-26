@@ -90,7 +90,7 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
         if (!usable) return false;
         if (const LevelDrag* const drag = std::get_if<LevelDrag>(&grip)) return drag->isClick;
         const PressInView* const press = std::get_if<PressInView>(&grip);
-        if (!press || !(view.camera.pose == press->cameraBefore)) return false;
+        if (!press || !(view.camera.freeView == press->cameraBefore)) return false;
         if (press->partId) editor.select(*press->partId);
         if (!press->partId) editor.selectNothing();
         return press->partId.has_value();
@@ -111,7 +111,7 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
     }
     const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
     if (!found || !moves) {
-        inHand.grip = PressInView{found ? std::optional<int>(found->partId) : std::nullopt, view.camera.pose};
+        inHand.grip = PressInView{found ? std::optional<int>(found->partId) : std::nullopt, view.camera.freeView};
         return false;
     }
     editor.select(found->partId);

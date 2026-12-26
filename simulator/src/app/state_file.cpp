@@ -1,5 +1,8 @@
 #include "state_file.h"
 
+#include <cmath>
+#include <string>
+
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
@@ -110,17 +113,26 @@ void writeArm(std::ostream& out, const StateSources& from) {
     out << "back_at_rest=" << session.motors.backAtRest << "\n";
 }
 
+void writeViewpoint(std::ostream& out, const std::string& prefix, const Viewpoint& from) {
+    const CameraAxes axes = axesOf(from);
+    const Vec3 ahead = axes.forward;
+    const double heading = std::atan2(ahead.y, ahead.x);
+    const double pitch = std::atan2(ahead.z, std::hypot(ahead.x, ahead.y));
+    const double roll = std::atan2(axes.right.z, axes.up.z);  // Above zero when the picture's right side is raised.
+    writePoint(out, (prefix + "eye").c_str(), from.eye);
+    out << prefix << "heading_deg=" << heading / kRadiansPerDegree << "\n";
+    out << prefix << "pitch_deg=" << pitch / kRadiansPerDegree << "\n";
+    out << prefix << "roll_deg=" << roll / kRadiansPerDegree << "\n";
+}
+
 void writeView(std::ostream& out, const StateSources& from) {
-    const CameraPose& camera = from.camera.pose;
     out << "style=" << from.renderer.style() << "\n";
     out << "menu_open=" << from.menu.open << "\n";
     out << "shown=" << sectionName(from.menu.section) << "\n";
     out << "view_width=" << from.currentView().width << "\n";
     out << "table_grid=" << from.tableGrid << "\n";
     out << "light=" << studio::lightRigs()[from.lightRig].name << "\n";
-    writePoint(out, "eye", camera.eye);
-    out << "heading_deg=" << camera.headingRadians / kRadiansPerDegree << "\n";
-    out << "pitch_deg=" << camera.pitchRadians / kRadiansPerDegree << "\n";
+    writeViewpoint(out, "", from.camera.viewpoint());
     out << "gliding=" << from.camera.gliding() << "\n";
 }
 
@@ -212,17 +224,15 @@ void writeTracing(std::ostream& out, const Progress* progress, const TracedViews
     out << "traces_started=" << tracedViews.requestsSeen << "\n";
     const TracedView* const view = tracedViews.onScreen(progress);
     if (!view) {
-        const char* const keys[] = {"moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "joints", "grid",
-                                    "light", "size"};
+        const char* const keys[] = {"moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "roll_deg", "joints",
+                                    "grid", "light", "size"};
         for (const char* const key : keys) out << "traced_" << key << "=\n";
         return;
     }
     out << "traced_moment=" << view->number << "\n";
     out << "traced_samples=" << progress->samplesPerPixel << "\n";
     out << "traced_ms=" << progress->millisecondsUntilShown << "\n";
-    writePoint(out, "traced_eye", view->camera.eye);
-    out << "traced_heading_deg=" << view->camera.headingRadians / kRadiansPerDegree << "\n";
-    out << "traced_pitch_deg=" << view->camera.pitchRadians / kRadiansPerDegree << "\n";
+    writeViewpoint(out, "traced_", view->from);
     writePose(out, "traced_joints", view->pose);
     out << "traced_grid=" << view->tableGrid << "\n";
     out << "traced_light=" << studio::lightRigs()[view->lightRig].name << "\n";

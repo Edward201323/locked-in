@@ -33,11 +33,14 @@ struct MoveKeys {
     bool left = false;
 };
 
+CameraAxes axesOf(const Viewpoint& from);
+
 class ViewCamera {
 public:
     ViewCamera(const Options& options, const SceneLayout& layout);
 
-    CameraAxes axes() const;
+    Viewpoint viewpoint() const;
+    CameraAxes axes() const { return axesOf(viewpoint()); }
     Vec3 rayThrough(double x, double y, ViewSize view) const;
     std::optional<ScreenPoint> project(Vec3 point, ViewSize view) const;
 
@@ -50,8 +53,7 @@ public:
     void turn(double pointsRight, double pointsDown);
     void moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart);
 
-    CameraPose pose;
-    double verticalFovRadians;
+    CameraPose freeView;  // What the mouse and the keys steer.
 
 private:
     struct Glide {
@@ -61,6 +63,7 @@ private:
 
     CameraPose besideArm(CameraPose fromStartingPlace) const;
 
+    double freeVerticalFovRadians_;
     CameraPose home_;  // As if the arm stood where it does at first.
     const SceneLayout& layout_;
     bool animatesViewChanges_;
