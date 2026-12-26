@@ -245,6 +245,7 @@ add_executable(pathtracer_tests
   tests/pathtracer_tests.cpp
   tests/engine_tests.cpp
   tests/job_tests.cpp
+  src/mesh_list.cpp
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp

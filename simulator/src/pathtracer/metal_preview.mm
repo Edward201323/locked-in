@@ -31,7 +31,7 @@ struct Programs {
     id<MTLComputePipelineState> surfaces, expose, traceMoreLampRays, traceSmallMetal, follow;
     id<MTLComputePipelineState> gatherLamps, spreadReach, reach;
     id<MTLComputePipelineState> guide, reuseLight, smooth, compose;
-    id<MTLComputePipelineState> reuseFineLamps, smoothFineLamps, addFineLamps, smoothSmallMetal;
+    id<MTLComputePipelineState> reuseFineLamps, smoothFineLamps, addFineLamps, smoothSmallMetal, traceThinEdges;
     id<MTLComputePipelineState> averageNearCells, averageFarCells, develop;
 };
 
@@ -264,6 +264,7 @@ private:
     Chip::Work smoothingFineLamps(int spacing, id<MTLTexture> from, id<MTLTexture> to) const;
     Chip::Work addingFineLamps(id<MTLTexture> smoothedLamp) const;
     Chip::Work smoothingSmallMetal() const;
+    Chip::Work tracingThinEdges() const;
     Chip::Work following() const;
     Chip::Piece startEnlarging() const;
     Chip::Work developing() const;
@@ -457,7 +458,7 @@ Chip::Work PreviewPasses::tracing() const {
         if (i < atHalfSize.size()) rows.back().push_back(atHalfSize[i]);
     }
     rows.push_back({addingFineLamps(fineFrom)});
-    rows.push_back({smoothingSmallMetal()});
+    rows.push_back({smoothingSmallMetal(), tracingThinEdges()});
     return [rows](id<MTLComputeCommandEncoder> encoder) {
         for (const std::vector<Chip::Work>& row : rows) {
             for (const Chip::Work& work : row) work(encoder);
@@ -597,6 +598,16 @@ Chip::Work PreviewPasses::smoothingSmallMetal() const {
         [encoder setTexture:memory_->metalLightThenEnlarged atIndex:kLightTexture];
         [encoder setTexture:memory_->fineLight atIndex:kFineLightTexture];
         dispatch(encoder, programs_.smoothSmallMetal, 2 * tracedWidth_, 2 * tracedHeight_);
+    };
+}
+
+Chip::Work PreviewPasses::tracingThinEdges() const {
+    return [this](id<MTLComputeCommandEncoder> encoder) {
+        bind(encoder);
+        bindScene(encoder);
+        [encoder setTexture:now_.fineSurfaces atIndex:kFineSurfacesTexture];
+        [encoder setTexture:memory_->fineLight atIndex:kFineLightTexture];
+        dispatch(encoder, programs_.traceThinEdges, 2 * tracedWidth_, 2 * tracedHeight_);
     };
 }
 
@@ -848,6 +859,7 @@ MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>(
         programs.smoothFineLamps = chip.program(@"previewSmoothFineLamps");
         programs.addFineLamps = chip.program(@"previewAddFineLamps");
         programs.smoothSmallMetal = chip.program(@"previewSmoothSmallMetal");
+        programs.traceThinEdges = chip.program(@"previewTraceThinEdges");
         programs.averageNearCells = chip.program(@"previewAverageNearCells");
         programs.averageFarCells = chip.program(@"averageFarCells");
         programs.develop = chip.program(@"previewDevelop");
