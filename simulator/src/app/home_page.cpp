@@ -39,14 +39,15 @@ void drawActions(Column& column, const MenuState& menu, SceneEditor& editor) {
     };
     enum { kAdd, kAnchor, kCopy, kDelete, kUndo };
     const Part* const picked = partToChange(menu, editor);
-    const bool canAnchor = picked && hasMaterial(*picked);
+    const bool canChange = !editor.allIsLocked();
+    const bool canAnchor = canChange && picked && hasMaterial(*picked);
     const bool canDelete = picked && !picked->followsArm && !editor.isLocked(*picked);
     const auto usable = [](bool enabled) { return ButtonLook{ButtonKind::Plain, enabled}; };
-    Action actions[] = {{"+ Part", {ButtonKind::Main}},
+    Action actions[] = {{"+ Part", {ButtonKind::Main, canChange}},
                         {picked && picked->isAnchored ? "Unanchor" : "Anchor", usable(canAnchor)},
-                        {"Copy", usable(picked)},
+                        {"Copy", usable(canChange && picked)},
                         {"Delete", usable(canDelete)},
-                        {"Undo", usable(editor.canUndo() && !editor.isBusy())}};
+                        {"Undo", usable(canChange && editor.canUndo() && !editor.isBusy())}};
     const int count = static_cast<int>(std::size(actions));
     double room = column.width - (count - 1) * kGap;
     for (const Action& action : actions) room -= column.ui.textWidth(action.name, theme::textSize);

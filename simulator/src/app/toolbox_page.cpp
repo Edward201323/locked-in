@@ -44,9 +44,10 @@ void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& t
     const double kBetween = 8;
     const double kHeight = 101;
     const double width = (column.width - (kInRow - 1) * kBetween) / kInRow;
+    const bool canAdd = !context.sceneControls.editor.allIsLocked();
     double left = column.left;
     for (const Thing& thing : things) {
-        if (column.ui.tile(left, column.y, width, kHeight, thing.name, thing.picture)) {
+        if (column.ui.tile(left, column.y, width, kHeight, thing.name, thing.picture, canAdd)) {
             if (thing.shape) addAndSay(*thing.shape, context);
             if (!thing.shape) context.menu.build.fileDialogRequested = true;
         }

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "math3d.h"
+#include "physics/hull.h"
 #include "solids/solid.h"
 #include "stl.h"
 #include "urdf.h"
@@ -25,6 +26,7 @@ struct RobotModel {
 
     // Waits for the solids if they are not done yet.
     const std::shared_ptr<const Solid>& solidOf(const Piece& piece) const { return solids.get().at(piece.meshPath); }
+    const physics::Hull& hullOf(const Piece& piece) const { return hulls.get().at(piece.meshPath); }
     bool solidsAreReady() const { return solids.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
     std::vector<Mat4> linkPoses(const std::vector<double>& joints) const;
 
@@ -32,7 +34,9 @@ struct RobotModel {
     std::vector<Piece> pieces;
     std::vector<Vec3> baseOutline;     // What stands on the table. In the robot's own frame, as all else here.
     std::vector<double> foldedJoints;  // At rest.
-    std::shared_future<std::map<std::string, std::shared_ptr<const Solid>>> solids;  // Worked out beside the window's thread.
+    // Worked out beside the window's thread.
+    std::shared_future<std::map<std::string, std::shared_ptr<const Solid>>> solids;
+    std::shared_future<std::map<std::string, physics::Hull>> hulls;
 };
 
 // The robot and the meshes have to outlive it.

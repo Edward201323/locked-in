@@ -81,7 +81,7 @@ private:
 
 struct TracedView {
     long number;
-    CameraPose camera;
+    Viewpoint from;
     Pose pose;
     bool tableGrid;
     int lightRig;
@@ -91,7 +91,7 @@ struct TracedView {
 
 class TracedViews {
 public:
-    void noteRequest(const Progress* progress, const CameraPose& camera, const Pose& pose, bool tableGrid, int lightRig,
+    void noteRequest(const Progress* progress, const Viewpoint& from, const Pose& pose, bool tableGrid, int lightRig,
                      int width, int height);
     const TracedView* onScreen(const Progress* progress) const;
 

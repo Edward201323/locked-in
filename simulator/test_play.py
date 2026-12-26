@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+"""Physics in the real program: Play, Pause, Step and Stop, and how the parts of a scene move then. Needs no arm; about two minutes.
+
+    python simulator/test_play.py             # everything
+    python simulator/test_play.py moon ice    # only the scenarios whose name contains one of these
+    python simulator/test_play.py -v          # list every check
+
+Works like test_menu.py, and borrows its folders and --do runner. The scenes are written here as files, so that every size is known, and opened from
+the menu. `state` tells where each part is on screen (places=, exact) next to where it was placed (parts=).
+"""
+import math
+import os
+import pathlib
+import re
+import struct
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import test_menu as M  # noqa: E402
+
+os.environ["SO101_HIDDEN"] = "1"
+FLOOR = -0.032400259705825822  # metres, as every new scene has it
+EARTH, MOON = 9.8, 1.6
+PICTURE = 1 / 60  # seconds
+STEP = 1 / 240  # seconds the physics goes on at once
+MATERIALS = {"Plastic": (620, 0.4, 0.3), "Wood": (700, 0.45, 0.4), "Metal": (7850, 0.35, 0.5), "Rubber": (1100, 0.9, 0.75), "Ice": (917, 0.03, 0.05)}
+TABLE_TOP = 0.03  # metres above the floor
+
+
+class Place:
+    """Where a part is on screen: its middle in metres and its axes in the room."""
+
+    def __init__(self, text: str):
+        self.words = text
+        middle, turn = text.split(":")
+        self.x, self.y, self.z = (float(word) / 100 for word in middle.split())
+        numbers = [float(word) for word in turn.split()]
+        self.rows = [numbers[0:3], numbers[3:6], numbers[6:9]]
+
+    def __eq__(self, other): return self.words == other.words
+
+    def __repr__(self): return f"({self.x:.4f}, {self.y:.4f}, {self.z:.4f})"
+
+    def of(self, x: float, y: float, z: float) -> tuple:
+        """Where a point of the part is in the room."""
+        return tuple(at + row[0] * x + row[1] * y + row[2] * z for at, row in zip((self.x, self.y, self.z), self.rows))
+
+    def upright(self) -> float:
+        """How many degrees its own z axis leans."""
+        return math.degrees(math.acos(max(-1, min(1, self.rows[2][2]))))
+
+    def from_(self, other) -> float:
+        return math.dist((self.x, self.y, self.z), (other.x, other.y, other.z))
+
+
+def places(state: dict) -> dict:
+    return {name: Place(rest) for name, _, rest in (text.partition(":") for text in state["places"].split("|"))}
+
+
+def seconds(state: dict) -> float:
+    return M.number(state, "physics_seconds")
+
+
+def part(name, shape, size, at, turn=(0, 0, 0), material="Plastic", anchored=False, file=None) -> str:
+    """A part of a scene file. `at` is its place on the ground and how high its lowest point is above the floor."""
+    density, friction, bounce = MATERIALS[material]
+    yes = lambda so: "true" if so else "false"
+    return (f'<part name="{name}" shape="{shape}" x="{at[0]!r}" y="{at[1]!r}" up="{at[2]!r}" turn_x="{turn[0]!r}" turn_y="{turn[1]!r}" turn_z="{turn[2]!r}" ' + (f'file="{file}" ' if file else "") +
+            f'width="{size[0]!r}" depth="{size[1]!r}" height="{size[2]!r}" keep_proportions="false" painted="true" hue="0.58" strength="0.65" brightness="0.8" '
+            f'anchored="{yes(anchored)}" density="{density}" friction="{friction}" bounce="{bounce}" look="{material}"/>')
+
+
+TABLE = part("table", "table", (0.52, 0.40, TABLE_TOP), (0.09, 0.0, 0.0), material="Wood", anchored=True)
+ARM = '<part name="SO-101" shape="so101" x="0" y="0" up="0.03" turn_x="0" turn_y="0" turn_z="0" follows_arm="true"/>'
+
+
+def write_scene(folder: pathlib.Path, name: str, parts: list, gravity=EARTH) -> pathlib.Path:
+    file = folder / "scenes" / name / "scene.xml"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f'<scene version="3" floor="{FLOOR!r}" gravity="{gravity!r}">\n<view x="0.9" y="-1.1" z="0.6" heading="126" pitch="-22" table_grid="false"/>\n' + "\n".join([ARM, TABLE, *parts]) + "\n</scene>\n")
+    return file
+
+
+def open_scene(name: str) -> list[str]:
+    return ["wait 0.2", *M.OPEN, f"click-on {name}", "wait 0.1", M.READ, "wait-for gliding 0 5"]
+
+
+def moved_parts(a: dict, b: dict) -> list:
+    """The names of the parts that are not in the same place to the last digit."""
+    return [name for name, place in places(a).items() if place != places(b)[name]]
+
+
+def buttons(c, root, port):
+    """Play, Pause, Step, Stop, the clock beside them and the speed of time."""
+    folder = M.make_folder(root, "buttons", {})
+    write_scene(folder, "drop", [part("ball", "ball", (0.04,) * 3, (0.2, 0.1, 5.0))])
+    speeds = {"¼×": 0.25, "½×": 0.5, "1×": 1, "2×": 2}
+    run = M.simulate(folder, port, [
+        *open_scene("drop"), "state start", "click-on Step", "wait 0.1", "state step_1", "wait 0.2", "state step_1_later", "click-on Step", "wait 0.1", "state step_2",
+        "click-on Play physics", "wait 0.1", "state playing", "wait 0.2", "state playing_on", "click-on Pause physics", "wait 0.1", "state paused", "wait 0.3", "state paused_later",
+        "click-on Play physics", "wait 0.1", "click-on Step", "wait 0.1", "state step_from_play", "wait 0.2", "state step_from_play_later", "click-on Stop physics", "wait 0.1", "state stopped",
+        "click-on World", *(step for name, at in speeds.items() for step in (f"click-on {name}", "click-on Play physics", "wait 0.1", f"state {at}_a", "wait 0.6", f"state {at}_b", "click-on Stop physics", "wait 0.1")),
+        "quit"], M.STUDIO)
+    c.ran_clean(run)
+    height = lambda name: places(run[name])["ball"].z
+    c("before Play nothing runs, and the clock says so", run["start"]["physics"] == "off" and M.says(run["start"], "0.00 s") and M.says(run["start"], "Play physics"), M.texts(run["start"])[:6])
+    for n in (1, 2):
+        c.near(f"Step {n} goes on by a sixtieth of a second", seconds(run[f"step_{n}"]), n * PICTURE, 1e-9)
+        c(f"... and stays paused", run[f"step_{n}"]["physics"] == "paused" and M.says(run[f"step_{n}"], "Play physics"), run[f"step_{n}"]["physics"])
+    c("... for good", not moved_parts(run["step_1"], run["step_1_later"]) and seconds(run["step_1_later"]) == seconds(run["step_1"]), (height("step_1"), height("step_1_later")))
+    c("each Step moves what falls", height("start") > height("step_1") > height("step_2"), [height(name) for name in ("start", "step_1", "step_2")])
+    c("while it runs the button says Pause", run["playing"]["physics"] == "playing" and M.says(run["playing"], "Pause") and not M.says(run["playing"], "Play physics"), M.texts(run["playing"])[:6])
+    clock = [text.words for text in M.texts(run["playing_on"]) if re.fullmatch(r"\d+\.\d\d s", text.words)]
+    c("the clock shows the seconds", len(clock) == 1 and abs(float(clock[0][:-2]) - seconds(run["playing_on"])) < 0.05, (clock, seconds(run["playing_on"])))
+    c("Pause holds it", run["paused"]["physics"] == "paused" and seconds(run["paused_later"]) == seconds(run["paused"]) >= seconds(run["playing_on"]) and not moved_parts(run["paused"], run["paused_later"]), (seconds(run["paused"]), seconds(run["paused_later"])))
+    c("Step while it runs pauses it", run["step_from_play"]["physics"] == "paused" and seconds(run["step_from_play"]) == seconds(run["step_from_play_later"]) > seconds(run["paused"]), run["step_from_play"]["physics"])
+    c("Stop puts the part back to the last digit, and the clock to zero", run["stopped"]["physics"] == "off" and seconds(run["stopped"]) == 0 and not moved_parts(run["start"], run["stopped"]), (run["start"]["places"], run["stopped"]["places"]))
+    for name, speed in speeds.items():
+        a, b = run[f"{speed}_a"], run[f"{speed}_b"]
+        c.near(f"at {name} time goes {speed} times as fast", M.between(a, b, "physics_seconds") / M.between(a, b), speed, 0.05 * speed)
+
+
+def ball_from_30_cm(c, root, port):
+    """A ball dropped from 30 cm lands when the formula says, on the Earth and on the Moon."""
+    radius, height = 0.02, 0.30
+    for name, gravity in (("Earth", EARTH), ("Moon", MOON)):
+        folder = M.make_folder(root, f"ball-{name}", {})
+        write_scene(folder, "drop", [part("ball", "ball", (2 * radius,) * 3, (0.2, 0.1, TABLE_TOP + height), material="Plastic")], gravity)
+        lands = math.sqrt(2 * height / gravity)
+        pictures = math.ceil(lands / PICTURE) + 2
+        run = M.simulate(folder, port, [*open_scene("drop"), *(step for n in range(1, pictures + 1) for step in ("click-on Step", "wait 0.05", f"state {n}")), "click-on Stop physics", "click-on Play physics", "wait 0.1",
+                                        "state played", "quit"], M.STUDIO)
+        c.ran_clean(run)
+        above = [places(run[str(n)])["ball"].z - FLOOR - TABLE_TOP - radius for n in range(1, pictures + 1)]
+        fell = [a - b for a, b in zip([height, *above], above)]
+        landed = next((n for n in range(2, pictures + 1) if fell[n - 1] < fell[n - 2]), 0)  # In free fall it falls further in each picture than in the one before.
+        c(f"{name}: it lands within one picture of {lands:.3f} s", abs(landed * PICTURE - lands) <= PICTURE, (landed * PICTURE, above))
+        falling = [(n * PICTURE, high) for n, high in enumerate(above, 1) if n * PICTURE < lands - PICTURE]
+        off = max(abs(high - (height - gravity * t * t / 2)) / (gravity * t * STEP) for t, high in falling)
+        c(f"{name}: until then it is never further from the formula than it falls in one step", off <= 1, off)
+        c(f"{name}: it does not sink into the table", min(above) > -0.0005, min(above))
+        t, high = seconds(run["played"]), places(run["played"])["ball"].z - FLOOR - TABLE_TOP - radius
+        if t < lands: c.near(f"{name}: played, it is where the formula has it at that time", high, height - gravity * t * t / 2, gravity * t * STEP)
+
+
+def ice_and_rubber(c, root, port):
+    """On the same steep anchored plate ice slides, as fast as the formula says, and rubber stays."""
+    folder = M.make_folder(root, "ice", {})
+    lean = 25
+    slope = math.radians(lean)
+    long, thick, block = 0.30, 0.02, 0.03
+    # Both lie on the plate: a block's middle is this far up along the plate's normal from the plate's middle.
+    lowest_of = lambda wide, high: wide / 2 * math.sin(slope) + high / 2 * math.cos(slope)
+    plate_up = 0.15
+    plate_middle = plate_up + lowest_of(long, thick)
+    away = thick / 2 + block / 2 + 0.0001
+    along = -0.08
+    x = 0.12 + along * math.cos(slope) + away * math.sin(slope)
+    up = plate_middle - along * math.sin(slope) + away * math.cos(slope) - lowest_of(block, block)
+    write_scene(folder, "slope", [part("plate", "box", (long, 0.2, thick), (0.12, 0.0, plate_up), (0, lean, 0), "Wood", anchored=True),
+                                  part("ice", "box", (block,) * 3, (x, -0.05, up), (0, lean, 0), "Ice"), part("rubber", "box", (block,) * 3, (x, 0.05, up), (0, lean, 0), "Rubber")])
+    run = M.simulate(folder, port, [*open_scene("slope"), "state start", *["click-on Step"] * 18, "wait 0.1", "state sliding", "click-on Play physics", "wait 1.5", "state later", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    start, sliding, later = (places(run[name]) for name in ("start", "sliding", "later"))
+    t = seconds(run["sliding"])
+    rubs = math.sqrt(MATERIALS["Ice"][1] * MATERIALS["Wood"][1])
+    wanted = EARTH * (math.sin(slope) - rubs * math.cos(slope)) * t * t / 2
+    c.near("ice slides as far as the formula says", sliding["ice"].from_(start["ice"]), wanted, 0.05 * wanted)
+    c("... and off the plate", later["ice"].z < start["ice"].z - 0.1, (start["ice"], later["ice"]))
+    c("rubber stays", later["rubber"].from_(start["rubber"]) < 0.001, (start["rubber"], later["rubber"]))
+    c("the plate has not moved at all", later["plate"] == start["plate"], later["plate"])
+
+
+def tall_box_tips(c, root, port):
+    """A tall box on a tilted plate tips over at the angle whose tangent is its width over its height."""
+    folder = M.make_folder(root, "tall", {})
+    wide, high, thick = 0.02, 0.10, 0.02
+    tips_at = math.degrees(math.atan(wide / high))
+    parts = []
+    for n, lean in enumerate((tips_at - 1, tips_at + 1)):
+        slope = math.radians(lean)
+        lowest_of = lambda across, tall: across / 2 * math.sin(slope) + tall / 2 * math.cos(slope)
+        plate_up, y = 0.1, -0.1 + 0.2 * n
+        away = thick / 2 + high / 2 + 0.0001
+        up = plate_up + lowest_of(0.1, thick) + away * math.cos(slope) - lowest_of(wide, high)
+        parts += [part(f"plate-{n}", "box", (0.1, 0.1, thick), (0.2, y, plate_up), (0, lean, 0), "Rubber", anchored=True), part(f"tall-{n}", "box", (wide, 0.04, high), (0.2 + away * math.sin(slope), y, up), (0, lean, 0), "Rubber")]
+    write_scene(folder, "tilted", parts)
+    run = M.simulate(folder, port, [*open_scene("tilted"), "state start", "click-on Play physics", "wait 2.5", "state later", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    start, later = places(run["start"]), places(run["later"])
+    c(f"one degree under {tips_at:.1f} it stands", later["tall-0"].from_(start["tall-0"]) < 0.002 and abs(later["tall-0"].upright() - start["tall-0"].upright()) < 0.5, (later["tall-0"], later["tall-0"].upright()))
+    c(f"one degree over it tips", later["tall-1"].upright() > 60, (later["tall-1"], later["tall-1"].upright()))
+
+
+def anchored_in_the_air(c, root, port):
+    """An anchored part hangs in the air and carries what falls on it."""
+    folder = M.make_folder(root, "anchored", {})
+    shelf_up, thick = 0.2, 0.02
+    write_scene(folder, "shelf", [part("shelf", "box", (0.12, 0.12, thick), (0.2, 0.0, shelf_up), anchored=True), part("box", "box", (0.04,) * 3, (0.2, 0.0, 0.3), material="Metal"),
+                                  part("can", "cylinder", (0.03, 0.03, 0.05), (0.24, 0.04, 0.3))])
+    run = M.simulate(folder, port, [*open_scene("shelf"), "state start", "click-on Play physics", "wait 2.5", "state later", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    start, later = places(run["start"]), places(run["later"])
+    c("the shelf is where it was, to the last digit", later["shelf"] == start["shelf"], later["shelf"])
+    for name, high in (("box", 0.04), ("can", 0.05)):
+        c.near(f"the {name} lies on it", later[name].z - FLOOR, shelf_up + thick + high / 2, 0.0005)
+
+
+def stop_and_undo(c, root, port):
+    """After Stop the scene and its undo steps are as if nothing had run. What is saved is the scene as it was placed, also while it runs."""
+    folder = M.make_folder(root, "undo", {})
+    run = M.simulate(folder, port, [
+        "wait 0.2", *M.from_toolbox("Box", "Ball", "Cylinder"), "click-on box-1", *M.typed("Part up", "20"), *M.made_of("Rubber"), *M.typed("Turn about Y", "30"),
+        *M.save_as("before"), "state before", "click-on Play physics", "wait 0.6", "state playing", *M.save_as("playing"), "state saved_playing", "click-on Pause physics", "wait 0.1", *M.save_as("paused"), "state paused",
+        "click-on Stop physics", "wait 0.1", "state stopped", *M.save_as("after"), "key cmd-z", "wait 0.1", "state undone", "key cmd-z", "wait 0.1", "state undone_twice", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    written = {name: (folder / "scenes" / name / "scene.xml").read_bytes() for name in ("before", "playing", "paused", "after")}
+    c("things moved while it ran", "box-1" in moved_parts(run["before"], run["playing"]), run["playing"]["places"])
+    for name in ("playing", "paused", "after"):
+        c(f"the scene saved {name} is byte for byte the one from before Play", written[name] == written["before"], len(written[name]))
+        state = run["stopped" if name == "after" else "saved_playing" if name == "playing" else name]
+        c(f"... and {name} there is nothing left to save", state["scene_unsaved"] == "0", state["scene_unsaved"])
+    c("Stop puts every part back, to the last digit", not moved_parts(run["before"], run["stopped"]) and run["stopped"]["parts"] == run["before"]["parts"], moved_parts(run["before"], run["stopped"]))
+    c("there are as many steps to undo as before", run["stopped"]["undo_steps"] == run["before"]["undo_steps"] != "0", (run["before"]["undo_steps"], run["stopped"]["undo_steps"]))
+    turned = lambda name: M.things(run[name])["box-1"].turns[1]
+    c("undo takes back the last edit", (turned("stopped"), turned("undone")) == (30, 0) and M.materials(run["undone"])["box-1"].material == "Rubber", (turned("stopped"), turned("undone")))
+    c("... and then the one before", M.materials(run["undone_twice"])["box-1"].material != "Rubber", run["undone_twice"]["materials"])
+
+
+def locked_while_it_runs(c, root, port):
+    """While physics is on, playing or paused, no part and no gravity can be changed, and the menu says why. Camera, style, light and pictures work."""
+    why, refused = "Stop physics to change the scene.", "While physics is on, the scene cannot be changed. Stop physics first."
+    shelf = [part("shelf", "box", (0.1, 0.1, 0.02), (0.2, 0.1, 0.2), anchored=True), part("box", "box", (0.04,) * 3, (0.2, -0.1, 0.03))]
+    tries = {
+        "typing a place": M.typed("Part X", "3"), "Anchor": ["click-on Anchor"], "Copy": ["click-on Copy"], "Delete": ["click-on Delete"], "+ Part": ["click-on + Part"], "Undo": ["click-on Undo"],
+        "cmd-z": ["key cmd-z"], "the delete key": ["key delete"], "a color": ["click-on Red"], "a material": ["click-on Material"], "New": M.NEW, "Open": M.OPEN,
+        "a tile of the Toolbox": ["click-on Toolbox", "wait 0.1", "click-on Ball", "click-on Home", "wait 0.1"], "gravity": ["click-on World", "wait 0.1", "click-on Moon", "click-on Home", "wait 0.1"],
+        "a drag in the view": ["click-on Move", "drag 300 420 420 380"],
+    }
+    for size in ((1280, 800), (900, 600)):
+        folder = M.make_folder(root, f"locked-{size[0]}", {})
+        write_scene(folder, "shelf", shelf)
+        steps = [*open_scene("shelf"), "click-on box", *M.typed("Part Y", "-9"), "state start"]
+        for mode in ("playing", "paused"):
+            steps += ["click-on Play physics", "wait 0.1", *(["click-on Pause physics"] if mode == "paused" else []), "wait 0.1"]
+            for name, tried in tries.items(): steps += ["click-on box", "wait 0.1", *tried, "wait 0.1", f"state {mode} {name}"]
+            steps += [step for page in ("Toolbox", "World", "Home") for step in (f"click-on {page}", "wait 0.1", f"state {mode}, page {page}")]
+            steps += ["click-on Stop physics", "wait 0.1"]
+        steps += ["click-on Play physics", "wait 0.1", "key cmd-z", "wait 0.1", "state told", "key 2", "wait 0.8", "click-on View", "click-on Daylight", "wait 0.1", "key p", "wait 0.3", "state looked", "click-on Home", "click-on Stop physics", "wait 0.1", "state end", "quit"]
+        run = M.simulate(folder, port, steps, M.STUDIO + ["--size", *size], timeout=240)
+        c.ran_clean(run)
+        what, start = f"{size[0]} x {size[1]}", run["start"]
+        kept = ("parts", "gravity", "materials", "undo_steps", "scene", "scene_unsaved")
+        for mode in ("playing", "paused"):
+            for name in tries:
+                state = run[f"{mode} {name}"]
+                c(f"{what}, {mode}: {name} changes nothing", state["physics"] == mode and all(state[key] == start[key] for key in kept), {key: (start[key], state[key]) for key in kept if state[key] != start[key]} or state["physics"])
+            for page in ("Home", "Toolbox", "World"):
+                state = run[f"{mode}, page {page}"]
+                words = " ".join(text.words for text in M.texts(state))
+                c(f"{what}, {mode}: {page} says why, and that the arm is not felt", why in words and "The parts do not feel the arm yet." in words, words[:300])
+                M.is_tidy(c, f"{what}, {mode}, {page}", state)
+        c(f"{what}: a key that would change something is answered", refused in (run["told"]["toast"], run["told"]["status"]), (run["told"]["toast"], run["told"]["status"]))
+        looked = run["looked"]
+        c(f"{what}: the camera, the light and pictures work", looked["eye"] != start["eye"] and looked["light"] == "Daylight" != start["light"] and len(list((folder / "shots").glob("*.png"))) == 1, (looked["eye"], looked["light"]))
+        c(f"{what}: after Stop all is as it was", all(run["end"][key] == start[key] for key in (*kept, "places")), run["end"]["parts"])
+
+
+def beside_a_recording(c, root, port):
+    """Physics and a recording can play at once. Then only one button just says Stop, and each stops its own."""
+    folder = M.make_folder(root, "recording", {"wave": M.wave(20)})
+    write_scene(folder, "drop", [part("box", "box", (0.04,) * 3, (0.2, 0.1, 0.4))])
+    play_on_screen = ["click-on Recordings", "click-on wave", "click-on Move the real arm", "click-on Play", "wait 0.5"]
+    for size in ((1280, 800), (900, 600)):
+        run = M.simulate(folder, port, [
+            *open_scene("drop"), "click-on Play physics", *play_on_screen, *(step for page in ("Home", "Toolbox", "World") for step in (f"click-on {page}", "wait 0.1", f"state {page}")), "click-on Pause physics", "wait 0.1", "state paused",
+            "click-on Stop", "wait 0.1", "state recording_stopped", "click-on Recordings", "click-on Play", "wait 0.5", "click-on Home", "click-on Stop physics", "wait 0.1", "state physics_stopped", "quit"], M.STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        what = f"{size[0]} x {size[1]}"
+        for page in ("Home", "Toolbox", "World", "paused"):
+            words = [text.words for text in M.texts(run[page])]
+            c(f"{what}, {page}: one button just says Stop, and another that it stops physics", (words.count("Stop"), words.count("Stop physics")) == (1, 1) and run[page]["pinned"].startswith("Playing wave"), words[:12])
+            M.is_tidy(c, f"{what}, {page}", run[page])
+        c(f"{what}: Stop ends the recording and not physics", run["recording_stopped"]["pinned"] == "" and run["recording_stopped"]["physics"] == "paused", (run["recording_stopped"]["pinned"], run["recording_stopped"]["physics"]))
+        c(f"{what}: Stop physics ends physics and not the recording", run["physics_stopped"]["physics"] == "off" and run["physics_stopped"]["pinned"].startswith("Playing wave"), (run["physics_stopped"]["pinned"], run["physics_stopped"]["physics"]))
+
+
+HEAP = [part(f"heap-{n}", shape, size, (0.14 + 0.013 * (n % 3), -0.06 + 0.011 * (n % 4), 0.06 + 0.055 * n), (11 * n, 17 * n, 23 * n), material)
+        for n, (shape, size, material) in enumerate([("box", (0.04, 0.04, 0.04), "Wood"), ("cylinder", (0.03, 0.03, 0.05), "Plastic"), ("box", (0.06, 0.03, 0.02), "Metal"), ("ball", (0.03,) * 3, "Rubber"),
+                                                     ("box", (0.03, 0.05, 0.03), "Rubber"), ("box", (0.05, 0.05, 0.02), "Wood"), ("box", (0.04, 0.04, 0.04), "Ice"), ("box", (0.05, 0.02, 0.04), "Plastic")])]
+
+
+def the_same_end(c, root, port):
+    """Runs of one scene end the same to the last digit, also at half the speed of time and after a Stop."""
+    folder = M.make_folder(root, "same", {})
+    write_scene(folder, "heap", HEAP)
+    ends = {}
+    for name, speed, first, wait in (("once", "1×", [], 9), ("again", "1×", ["click-on Play physics", "wait 1", "click-on Stop physics"], 9), ("at half the speed", "½×", [], 18)):
+        run = M.simulate(folder, port, [*open_scene("heap"), "state start", "click-on World", f"click-on {speed}", *first, "click-on Play physics", f"wait {wait}", "state a", "wait 0.3", "state b", "quit"], M.STUDIO)
+        c.ran_clean(run)
+        c(f"{name}: all has come to rest", not moved_parts(run["a"], run["b"]) and seconds(run["b"]) > seconds(run["a"]) > 8, (moved_parts(run["a"], run["b"]), seconds(run["a"])))
+        c(f"{name}: ... after it fell", len(moved_parts(run["start"], run["a"])) == len(HEAP), moved_parts(run["start"], run["a"]))
+        ends[name] = run["a"]
+    for name in ("again", "at half the speed"):
+        c(f"{name} it ends as it did once", not moved_parts(ends["once"], ends[name]), moved_parts(ends["once"], ends[name]))
+
+
+def sharp_at_rest(c, root, port):
+    """The Traced picture is a quick one while things fall, and gets finished once all has come to rest, with physics still on."""
+    folder = M.make_folder(root, "sharp", {})
+    write_scene(folder, "few", [part("a", "box", (0.05,) * 3, (0.2, 0.0, 0.8), (10, 0, 0), "Wood"), part("b", "cylinder", (0.04, 0.04, 0.05), (0.2, 0.12, 0.8))])
+    run = M.simulate(folder, port, [*open_scene("few"), "wait-for traced done 60", "click-on Play physics", "wait 0.05", "state falling", "wait 3", "wait-for traced done 60", "state rest", "wait 0.5", "state still", "quit"],
+                     ["--trace-samples", 24], timeout=200)
+    c.ran_clean(run)
+    c("while things fall the picture is of the moment", run["falling"]["traced"] == "moving", run["falling"]["traced"])
+    c("once all is at rest it gets finished", run["rest"]["traced"] == "done" == run["still"]["traced"], (run["rest"]["traced"], run["still"]["traced"]))
+    c("... and stays, while the clock goes on", run["rest"]["traces_started"] == run["still"]["traces_started"] and seconds(run["still"]) > seconds(run["rest"]) and run["still"]["physics"] == "playing", (run["rest"]["traces_started"], run["still"]["traces_started"]))
+
+
+def write_stl(file: pathlib.Path, boxes: list) -> None:
+    """Boxes, each as its lowest and its highest corner, in metres."""
+    triangles = []
+    for low, high in boxes:
+        corner = lambda n: tuple((low, high)[n >> axis & 1][axis] for axis in range(3))
+        for a, b, c, d in ((0, 4, 6, 2), (1, 3, 7, 5), (0, 1, 5, 4), (2, 6, 7, 3), (0, 2, 3, 1), (4, 5, 7, 6)):
+            triangles += [(corner(a), corner(b), corner(c)), (corner(a), corner(c), corner(d))]
+    file.write_bytes(bytes(80) + struct.pack("<I", len(triangles)) + b"".join(struct.pack("<12fH", 0, 0, 0, *(number for point in triangle for number in point), 0) for triangle in triangles))
+
+
+# An L that lies on its long arm. Its middle, in its own axes, is that of the box around it.
+L_SIZE, L_THICK = (0.08, 0.03, 0.08), 0.02
+L_BOXES = [((-0.04, -0.015, -0.04), (0.04, 0.015, -0.04 + L_THICK)), ((-0.04, -0.015, -0.04 + L_THICK), (-0.04 + L_THICK, 0.015, 0.04))]
+L_CENTRE = -0.04 + (0.0016 * 0.04 + 0.0012 * 0.01) / 0.0028  # Each arm's area times how far its middle is from the corner. It is the same in x and z.
+L_HULL_CENTRE = -0.04 + (0.0064 * 0.04 - 0.0018 * 0.06) / 0.0046  # A square without a triangle.
+
+
+def l_at_the_edge(c, root, port):
+    """An L tips over the table's edge when its own center of mass is past it, and stays when it is not, though the center of its hull says the opposite."""
+    folder = M.make_folder(root, "edge", {})
+    edge = 0.09 + 0.26
+    between = (L_CENTRE + L_HULL_CENTRE) / 2  # The table's edge is under this place of the L.
+    write_scene(folder, "edge", [part("stays", "stl", L_SIZE, (edge - between, -0.08, TABLE_TOP), material="Rubber", file="l.stl"), part("tips", "stl", L_SIZE, (edge + between, 0.08, TABLE_TOP), (0, 0, 180), "Rubber", file="l.stl")])
+    write_stl(folder / "scenes" / "edge" / "l.stl", L_BOXES)
+    run = M.simulate(folder, port, [*open_scene("edge"), "state start", "click-on Play physics", "wait 2", "state later", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    start, later = places(run["start"]), places(run["later"])
+    past = {name: tuple(start[name].of(at, 0, 0)[0] - edge for at in (L_CENTRE, L_HULL_CENTRE)) for name in ("stays", "tips")}
+    c("the two centers are on different sides of the edge", past["stays"][0] < -0.002 and past["stays"][1] > 0.002 and past["tips"][0] > 0.002 and past["tips"][1] < -0.002, past)
+    c("with its own center over the table it stays", later["stays"].from_(start["stays"]) < 0.001, (start["stays"], later["stays"]))
+    c("with its own center past the edge it falls", later["tips"].z < FLOOR + 0.05, later["tips"])
+
+
+def thrown_l(c, root, port):
+    """In free flight the own center of mass of an L goes along the formula's parabola while the L turns. The center of its hull does not."""
+    folder = M.make_folder(root, "thrown", {})
+    write_scene(folder, "thrown", [part("peg", "box", (0.02, 0.1, 0.02), (0.2, 0.0, 1.0), anchored=True), part("l", "stl", L_SIZE, (0.17, 0.0, 1.2), material="Rubber", file="l.stl")])
+    write_stl(folder / "scenes" / "thrown" / "l.stl", L_BOXES)
+    pictures = 35
+    run = M.simulate(folder, port, [*open_scene("thrown"), *(step for n in range(1, pictures + 1) for step in ("click-on Step", "wait 0.05", f"state {n}")), "quit"], M.STUDIO)
+    c.ran_clean(run)
+    flight = [places(run[str(n)])["l"] for n in range(pictures - 10, pictures + 1)]
+    c("it flies free by then, under the peg and above the table", all(FLOOR + TABLE_TOP + 0.06 < at.z < FLOOR + 1.0 - 0.06 for at in flight), flight)
+    turned = [math.dist(a.rows[0], b.rows[0]) for a, b in zip(flight, flight[1:])]
+    c("... and turns", min(turned) > 0.1, turned)
+
+    def off_the_parabola(centre: float) -> float:
+        way = [at.of(centre, 0, centre) for at in flight]
+        falls = (0, 0, -EARTH * PICTURE ** 2)
+        return max(math.dist([p - 2 * q + r for p, q, r in zip(*three)], falls) for three in zip(way, way[1:], way[2:]))
+
+    c("its own center of mass falls as a point would", off_the_parabola(L_CENTRE) < 1e-6, off_the_parabola(L_CENTRE))
+    c("... and the center of its hull swings around it", off_the_parabola(L_HULL_CENTRE) > 1e-5, off_the_parabola(L_HULL_CENTRE))
+
+
+def box_from_a_file(c, root, port):
+    """A box from an STL file weighs, falls, tips and lies as a plain box of the same size, also stretched and turned."""
+    folder = M.make_folder(root, "file-box", {})
+    looks = {"plain": ((0.04, 0.03, 0.05), (0, 0, 0), 0.03), "stretched": ((0.09, 0.02, 0.04), (0, 0, 0), 0.03), "turned": ((0.03, 0.05, 0.08), (0, 24, 10), 0.03)}
+    parts = [part(f"{name} {shape}", shape, size, (0.30 - 0.12 * n, y, up), turn, "Wood", file="box.stl" if shape == "stl" else None)
+             for n, (name, (size, turn, up)) in enumerate(looks.items()) for shape, y in (("box", -0.1), ("stl", 0.1))]
+    write_scene(folder, "boxes", parts)
+    write_stl(folder / "scenes" / "boxes" / "box.stl", [((-0.02, -0.015, -0.025), (0.02, 0.015, 0.025))])
+    run = M.simulate(folder, port, [*open_scene("boxes"), "state start", *["click-on Step"] * 12, "wait 0.1", "state falling", "click-on Play physics", "wait 2", "state later", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    weights = {name: made.mass for name, made in M.materials(run["start"]).items()}
+    for name in looks:
+        c.near(f"{name}: it weighs the same", weights[f"{name} stl"] / weights[f"{name} box"], 1, 1e-5)
+        for when in ("falling", "later"):
+            at = places(run[when])
+            plain, file = at[f"{name} box"], at[f"{name} stl"]
+            apart = math.dist((plain.x, plain.y + 0.2, plain.z), (file.x, file.y, file.z))
+            c(f"{name}, {when}: it is where the plain box is", apart < 0.001 and max(math.dist(a, b) for a, b in zip(plain.rows, file.rows)) < 0.02, (plain, file, apart))
+    c("the turned ones fell over", all(places(run["later"])[f"turned {shape}"].from_(places(run["start"])[f"turned {shape}"]) > 0.005 for shape in ("box", "stl")), places(run["later"]))
+
+
+def standing_robot(c, root, port):
+    """An SO-101 that does not follow the sliders holds still, and things land on it. The one that follows them is not felt."""
+    folder = M.make_folder(root, "robot", {})
+    robot = '<part name="other" shape="so101" x="0" y="0.6" up="0" turn_x="0" turn_y="0" turn_z="0" follows_arm="false" joints="0 0 0 0 0 0 0"/>'
+    above = lambda name, y: part(name, "box", (0.12, 0.12, 0.02), (0.0, y, 0.5), material="Wood")
+    write_scene(folder, "robot", [robot, above("on the other", 0.6), above("through the arm", 0.0)])
+    run = M.simulate(folder, port, [*open_scene("robot"), "state start", "click-on Play physics", "wait 3", "state later", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    start, later = places(run["start"]), places(run["later"])
+    c("the robot has not moved", later["other"] == start["other"], later["other"])
+    aside = {name: math.hypot(later[name].x - start[name].x, later[name].y - start[name].y) for name in ("on the other", "through the arm")}
+    c("a plate that falls on it is turned aside", aside["on the other"] > 0.1, (aside, later["on the other"]))
+    c.near("one that falls on the arm goes through it to the table", later["through the arm"].z - FLOOR, TABLE_TOP + 0.01, 0.001)
+    c("... straight down", aside["through the arm"] < 0.001, aside)
+
+
+def parts_inside_each_other(c, root, port):
+    """A scene whose parts are inside each other throws nothing about."""
+    folder = M.make_folder(root, "inside", {})
+    inside = [part("a", "box", (0.05,) * 3, (0.18, 0.0, 0.03)), part("b", "box", (0.05,) * 3, (0.20, 0.01, 0.04)), part("in the table", "box", (0.04,) * 3, (0.2, 0.12, 0.01), material="Metal"),
+              part("c", "ball", (0.05,) * 3, (0.2, -0.12, 0.03)), part("d", "ball", (0.05,) * 3, (0.2, -0.12, 0.03)), part("under the floor", "box", (0.04,) * 3, (0.6, 0.3, 0.0), (45, 0, 0))]
+    write_scene(folder, "inside", inside)
+    run = M.simulate(folder, port, [*open_scene("inside"), "state start", "click-on Play physics", *(step for n in range(8) for step in ("wait 0.05", f"state {n}")), "wait 2", "state end", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    start = places(run["start"])
+    states = [run[str(n)] for n in range(8)] + [run["end"]]
+    for name in ("a", "b", "in the table", "c", "d", "under the floor"):
+        way = [places(state)[name].from_(start[name]) for state in states]
+        highest = max(places(state)[name].z - start[name].z for state in states)
+        # Two balls in the very same place can only get apart by a whole ball.
+        c(f"{name} is not thrown", max(way) < 0.15 and highest < 0.0505, (way, highest))
+    fastest = max(places(b)[name].from_(places(a)[name]) / M.between(a, b, "physics_seconds") for a, b in zip(states, states[1:]) for name in start)
+    c("nothing gets faster than it could by falling", fastest < 1, fastest)
+
+
+SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, standing_robot,
+             parts_inside_each_other]
+
+
+if __name__ == "__main__":
+    sys.exit(M.run_in_turns([M.named_in_the_command(SCENARIOS)], "physics"))

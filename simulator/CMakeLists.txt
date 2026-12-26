@@ -123,6 +123,7 @@ add_executable(simulator
   src/app/scene_editor.cpp
   src/app/scene_items.cpp
   src/app/scene_list.cpp
+  src/app/scene_physics.cpp
   src/app/state_file.cpp
   src/app/status_text.cpp
   src/app/test_script.cpp
@@ -161,6 +162,7 @@ add_executable(simulator
   src/selfcollision.cpp
   src/shapes.cpp
   src/stl.cpp
+  src/stl_body.cpp
   src/styles/gl_tools.cpp
   src/styles/style.cpp
   src/textedit.cpp
@@ -172,7 +174,7 @@ add_executable(simulator
 )
 set_source_files_properties(src/video.mm src/app/choose_files.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_include_directories(simulator PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
-target_link_libraries(simulator PRIVATE pathtracer glfw tinyxml2::tinyxml2 OpenGL::GL
+target_link_libraries(simulator PRIVATE pathtracer physics glfw tinyxml2::tinyxml2 OpenGL::GL
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation"
   "-framework AppKit" "-framework UniformTypeIdentifiers")
 target_compile_options(simulator PRIVATE -Wall -Wextra)
@@ -197,10 +199,12 @@ add_custom_target(app COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_app.sh" DE
 add_executable(simulator_tests
   tests/unit_tests.cpp
   tests/scene_tests.cpp
+  tests/scene_physics_tests.cpp
   tests/placement_tests.cpp
   tests/touching_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
+  src/app/scene_physics.cpp
   src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp
@@ -226,11 +230,12 @@ add_executable(simulator_tests
   src/selfcollision.cpp
   src/shapes.cpp
   src/stl.cpp
+  src/stl_body.cpp
   src/udp.cpp
   src/urdf.cpp
 )
 target_include_directories(simulator_tests PRIVATE src)
-target_link_libraries(simulator_tests PRIVATE pathtracer tinyxml2::tinyxml2)
+target_link_libraries(simulator_tests PRIVATE pathtracer physics tinyxml2::tinyxml2)
 target_compile_options(simulator_tests PRIVATE -Wall -Wextra)
 add_dependencies(simulator_tests part_normals)
 target_compile_definitions(simulator_tests PRIVATE
@@ -280,7 +285,9 @@ add_executable(physics_film EXCLUDE_FROM_ALL
   src/png.cpp
   src/ready_mesh.cpp
   src/shapes.cpp
+  src/solids/solid.cpp
   src/stl.cpp
+  src/stl_body.cpp
   src/video.mm
 )
 target_link_libraries(physics_film PRIVATE physics pathtracer

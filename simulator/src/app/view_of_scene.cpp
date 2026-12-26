@@ -7,7 +7,7 @@ Vec3 BoxAround::corner(int i) const {
 }
 
 BoxAround boxAround(const Part& part, const ViewOfScene& view) {
-    BoxAround box{worldFromPart(part, view.items.shown.floorZ), part.sizeMetres * -0.5, part.sizeMetres * 0.5};
+    BoxAround box{placeOf(part, view.items), part.sizeMetres * -0.5, part.sizeMetres * 0.5};
     if (!part.robot) return box;
     const Mat4 robotFromRoom = inverse(box.roomFromBox);
     box.low = {1e9, 1e9, 1e9};
@@ -30,7 +30,7 @@ BoxAround boxAround(const Part& part, const ViewOfScene& view) {
 }
 
 Ray rayThrough(double x, double y, const ViewCamera& camera, ViewSize view) {
-    return {camera.pose.eye, camera.rayThrough(x, y, view)};
+    return {camera.viewpoint().eye, camera.rayThrough(x, y, view)};
 }
 
 std::optional<double> nearestAlong(Vec3 from, Vec3 direction, const Ray& ray) {

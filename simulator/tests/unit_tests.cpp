@@ -35,6 +35,7 @@
 #include "png.h"
 #include "process.h"
 #include "placement_tests.h"
+#include "scene_physics_tests.h"
 #include "scene_tests.h"
 #include "touching_tests.h"
 #include "selfcollision.h"
@@ -3492,6 +3493,7 @@ int main() {
     testTouching(scratch);
     testPlacement(scratch);
     testScenes(scratch);
+    testScenePhysics(scratch);
     endTest();
 
     std::filesystem::remove_all(folder, ignored);

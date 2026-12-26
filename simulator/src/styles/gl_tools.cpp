@@ -94,7 +94,7 @@ void resetState() {
 Camera cameraOf(const SceneView& scene, int width, int height, double near, double far) {
     const double aspect = static_cast<double>(width) / height;
     Camera camera;
-    camera.view = lookAt(scene.eye, scene.target, {0, 0, 1});
+    camera.view = lookAt(scene.eye, scene.target, scene.up);
     camera.projection = perspective(scene.verticalFovRadians, aspect, near, far);
     const Mat4& view = camera.view;
     camera.right = {view.at(0, 0), view.at(0, 1), view.at(0, 2)};

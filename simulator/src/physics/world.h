@@ -2,9 +2,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "contact_points.h"
+#include "mass.h"
 #include "material.h"
 #include "rigid.h"
 #include "shape.h"
@@ -36,6 +38,7 @@ using Path = std::function<Pose(double seconds)>;
 struct BodyPlan {
     Motion motion = Motion::Free;
     std::vector<Piece> pieces;
+    std::optional<Mass> mass;  // In its axes. Without it the body weighs what its pieces do.
     Pose pose;
     Vec3 velocity;  // Of its centre of mass. Only for free bodies.
     Vec3 spin;      // Radians per second about each of the room's axes.

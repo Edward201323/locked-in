@@ -112,6 +112,8 @@ bool isOfferedFor(const PartMaterial& material, const Part& part);
 void makeOf(Part& part, const PartMaterial& material);
 // The material that has the part's numbers and its look, if one does.
 const PartMaterial* materialOf(const Part& part);
+// The part's own numbers. What no part has one for, how hard it is to roll, goes with its look.
+physics::Material physicsOf(const Part& part);
 // The look that goes with the part's numbers. With numbers of its own it is that of plastic.
 MaterialLook usualLookOf(const Part& part);
 

@@ -190,11 +190,11 @@ bool dragGripperTarget(StepRun& run, const std::string& arguments) {
 std::optional<Point> whereToGrab(const Part& part, const ViewOfScene& view) {
     const double kStepPoints = 6;
     const int kMostSteps = 60;
-    const Vec3 middle = transformPoint(worldFromPart(part, view.items.shown.floorZ), {});
+    const Vec3 middle = transformPoint(placeOf(part, view.items), {});
     const std::optional<ScreenPoint> at = view.camera.project(middle, view.size);
     if (!at) return std::nullopt;
     const auto isPartAt = [&](Point point) {
-        const Ray ray{view.camera.pose.eye, view.camera.rayThrough(point.x, point.y, view.size)};
+        const Ray ray{view.camera.viewpoint().eye, view.camera.rayThrough(point.x, point.y, view.size)};
         const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
         return found && found->partId == part.id;
     };

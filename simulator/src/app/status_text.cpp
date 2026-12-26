@@ -131,7 +131,7 @@ std::string toolHint(Tool tool, const Part& picked) {
 }
 
 Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
-    if (!menu.build.filesAskedAbout.empty() || menu.build.choosingScene) return {};
+    if (!menu.build.filesAskedAbout.empty() || menu.build.choosingScene || editor.allIsLocked()) return {};
     if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
     if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
     const std::string& name = editor.selected()->name;

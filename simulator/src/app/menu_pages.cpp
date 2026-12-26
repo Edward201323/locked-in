@@ -606,12 +606,18 @@ void drawRecordingsPage(Column& column, PageContext& context) {
 
 void drawViewPage(Column& column, PageContext& context) {
     const ViewPreset presets[] = {ViewPreset::Home, ViewPreset::Front, ViewPreset::Side, ViewPreset::Top};
+    const int kWrist = 4;
     const double kSectionGapAfterChoice = kSectionGap - kGap;
     SceneControls& sceneControls = context.sceneControls;
     column.title("View");
     column.caption("Camera");
-    const int picked = column.choice({"Home (R)", "Front (1)", "Side (2)", "Top (3)"}, -1);
-    if (picked >= 0) sceneControls.goToPreset(presets[picked]);
+    const int picked = column.choice({"Home (R)", "Front (1)", "Side (2)", "Top (3)", "Wrist (4)"},
+                                     sceneControls.camera.looksFromWrist() ? kWrist : -1);
+    if (picked == kWrist) {
+        sceneControls.lookFromWrist();
+    } else if (picked >= 0) {
+        sceneControls.goToPreset(presets[picked]);
+    }
     column.y += kSectionGapAfterChoice;
 
     column.caption("Style");
@@ -646,6 +652,7 @@ void drawKeysPage(Column& column, PageContext&) {
         const char* action;
     };
     const KeyHelp keys[] = {{"W A S D", "Move the camera"},   {"Drag", "Look, or move an object"},
+                            {"R, 1 to 3", "Pick a view"},     {"4", "Look from the wrist"},
                             {"Space", "Play or pause"},       {"Tab", "Hide or show the menu"},
                             {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo"},
                             {"Delete", "Delete the picked object"}, {"Esc", "Quit"}};

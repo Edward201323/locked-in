@@ -10,6 +10,7 @@
 #include "../scene_layout.h"
 #include "arm_collision.h"
 #include "options.h"
+#include "scene_physics.h"
 
 constexpr double kTargetMarkerRadius = 0.011;
 
@@ -23,10 +24,12 @@ struct ArmPart {
 struct ItemOfPart {
     int partId;
     DrawItem item;
+    Mat4 partFromMesh;
 };
 
 struct SceneItems {
     SceneLayout shown;
+    PartPlaces moved;  // Where physics has taken the parts that can move, while it is on.
     std::vector<ItemOfPart> ownLookTable;  // The first table that is as it came and stands on the floor, or nothing.
     std::vector<ItemOfPart> parts;         // The other parts, but for the robot that follows the arm.
     DrawItem room;                         // The floor and the paper behind it. It has a size, but no triangles.
@@ -39,7 +42,10 @@ struct SceneItems {
 
 SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const SceneLayout& layout,
                           const std::vector<SceneObject>& objects, Renderer& renderer);
-void followLayout(const SceneLayout& layout, MeshList& meshes, SceneItems& items);
+void followLayout(const SceneLayout& layout, const PartPlaces& moved, MeshList& meshes, SceneItems& items);
+
+// The axes and the middle of a part in the room, as it is on screen.
+Mat4 placeOf(const Part& part, const SceneItems& items);
 
 // Link poses are in the world here.
 void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const std::vector<Mat4>& linkPoses,

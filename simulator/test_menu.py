@@ -58,7 +58,7 @@ GRID = "10 cm grid on the table (G)"
 SERVOS = "Servos|Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM = "SO-101|Follow live arm|" + SERVOS + "|Move the real arm|Edit servos / move gripper"
 SERVOS_IN_USE = "SO-101|Follow live arm|" + SERVOS + "|Gripper target"
-VIEW = "View|Camera|Home (R)|Front (1)|Side (2)|Top (3)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|" + GRID
+VIEW = "View|Camera|Home (R)|Front (1)|Side (2)|Top (3)|Wrist (4)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|" + GRID
 PHYSICS_BAR = "Play physics|Step|Stop physics"
 RAIL = "Home|Toolbox|World|Arm|Recordings|View|Keys|Hide menu"
 
@@ -480,6 +480,121 @@ def gliding(c, root, port):
     around, above, _ = circling(run["leaving"])  # 5 and 29 degrees where it begins, and 0 and 12 where it is going
     c("from the crook of the arm the camera does not leave straight through it", run["leaving"]["gliding"] == "1" and not (-1 < around < 6 and 11 < above < 30), f"at {around:.0f} degrees, {above:.0f} up")
     looks_from(c, run["gone"], "front", "... and arrives all the same")
+
+
+def links(state: dict, key: str = "last_sample") -> dict:
+    """Where every link of the arm is at that pose, worked out without the simulator."""
+    import check_fk
+    *turns, gripper = numbers(state, key)
+    return check_fk.expected([degrees(turn) for turn in turns] + [gripper])
+
+
+def on_gripper(state: dict, traced: str = "") -> list:
+    """The camera in the axes of gripper_link: its place in metres, the way it looks, and up in its picture. With "traced_", that of the
+    traced picture, on the gripper as that picture has it."""
+    import numpy as np
+    eye, gripper = Eye(state, traced), links(state, "traced_joints" if traced else "last_sample")["gripper_link"]
+    return [gripper[:3, :3].T @ (np.array(eye.at) / 100 - gripper[:3, 3])] + [gripper[:3, :3].T @ np.array(way) for way in (eye.forward, eye.up)]
+
+
+def wrist_view(c, root, port):
+    """The camera on the wrist: where the arm has it, what it sees, and what leads back to the free view."""
+    import numpy as np
+    import check_fk
+
+    def is_on_wrist(state, what):
+        at, ahead, up = on_gripper(state)
+        first = on_gripper(poses["reaching"])
+        c(f"{what}: the picture is from the wrist", state["from_wrist"] == "1", state["from_wrist"])
+        c(f"{what}: the camera sits where it sat on the gripper, and is turned as it was", max(np.abs(a - b).max() for a, b in zip((at, ahead, up), first)) < 1e-6, (at.round(6), ahead.round(6), up.round(6)))
+        tips = np.array([-0.0079, -0.000218121, -0.0981274])  # gripper_frame_link in gripper_link, from the arm's description
+        c(f"{what}: it looks at the point between the fingertips", np.linalg.norm(np.cross(tips - at, ahead)) < 1e-4 and (tips - at) @ ahead > 0.05, (tips - at).round(6))  # within a tenth of a millimetre
+
+    def is_free(state, what, like=None):
+        c(f"{what}: the picture is from the free view, and upright", state["from_wrist"] == "0" and abs(number(state, "roll_deg")) < 1e-9, (state["from_wrist"], state["roll_deg"]))
+        if like: c(f"{what}: ... from where it was", close_to(numbers(state, "eye"), numbers(like, "eye")) and abs(number(state, "pitch_deg") - number(like, "pitch_deg")) < 1e-6, (state["eye"], like["eye"]))
+
+    folder = make_folder(root, "wrist", {"wave": wave(8)})
+    shapes = {"reaching": "0 0 0 70 0 0.35", "rolled": "0 0 0 70 45 0.35", "folded": "10 -60 70 60 90 0.1", "aside": "-60 20 -30 20 -120 0.2"}
+    run = simulate(folder, port, [
+        "click-on View", "drag 300 300 400 330", "wait 1.4", "state free", "key 4", *(step for name, pose in shapes.items() for step in (f"pose {pose}", f"state {name}")),
+        # What leads back.
+        "drag 300 300 300 300", "wait 1.4", "state clicked", "drag 300 300 360 300", "wait 1.4", "state dragged", "click-on Wrist (4)", "state button", "shot button", "hold w 0.3", "wait 0.5", "state walked",
+        "key 4", "key 1", THERE, "state front", "key 4", "click-on Top (3)", THERE, "state top", "key r", THERE, "state home",
+        # A scene saved from the wrist, and opened from there.
+        "drag 300 300 380 280", "wait 1.4", "state before_saving", "key 4", "click-on Home", *save_as("from the wrist"), "state saved", "key r", THERE, "key 4", *OPEN, "click-on from the wrist", "wait 0.1", READ, THERE, "state opened",
+        # What moves the arm moves the camera.
+        "key 4", "click-on Recordings", "click-on wave", "click-on Move the real arm", "key space", "wait 1", *(f"state playing{n}" for n in range(5)), "key space", "click-on Stop",
+        "click-on Arm", "click-on Move the real arm", "click-on Edit servos / move gripper", "wait 1.5", "state sliders", "slide Wrist roll 0.8", "slide Elbow 0.6", "wait 0.3", "state sliding", "wait 1", "state slid", "key r", THERE, "state ball_again",
+        "quit"], STUDIO)
+    c.ran_clean(run)
+    poses = {name: run[name] for name in shapes}
+    at = on_gripper(poses["reaching"])[0]
+    c("the camera sits at the gripper's wrist end, beside it", abs(at[2]) < 0.03 and 0.04 < np.hypot(at[0], at[1]) < 0.09, at.round(4))
+    for name, state in poses.items(): is_on_wrist(state, name)
+    # Between these two only the wrist has rolled.
+    axis = links(poses["reaching"])["gripper_link"][:3, 2]
+    level, rolled = (np.array(Eye(poses[name]).up) for name in ("reaching", "rolled"))
+    level, rolled = (up - axis * (up @ axis) for up in (level, rolled))
+    turned = degrees(math.atan2(np.cross(level, rolled) @ axis, level @ rolled))
+    c.near("the wrist rolls by 45 degrees, and so does the picture", turned, 45, 1e-4)
+    # The farthest point of the moving jaw, with the gripper closed, in the axes of gripper_link.
+    closed = check_fk.expected([0, 0, 0, 0, 0, 0])
+    tip_on_jaw = np.linalg.inv(closed["moving_jaw_so101_v1_link"]) @ closed["gripper_link"] @ [-0.0026, -0.0001, -0.1026, 1]
+    for name in ("rolled", "aside"):
+        state, there = run[name], links(run[name])
+        for finger, tip in (("fixed", there["gripper_link"] @ [-0.0104, 0, -0.1030, 1]), ("moving", there["moving_jaw_so101_v1_link"] @ tip_on_jaw)):
+            x, y = Eye(state).on_screen(100 * tip[:3])
+            c(f"{name}: the tip of the {finger} finger is in the picture", 0 < x < number(state, "view_width") and 0 < y < numbers(state, "window")[1], (round(x), round(y)))
+
+    free = run["free"]
+    is_on_wrist(run["clicked"], "after a click in the view")
+    is_free(run["dragged"], "after a drag", free)
+    c.near("... and the drag turns it on from there", (number(run["dragged"], "heading_deg") - number(free, "heading_deg") + 180) % 360 - 180, -60 * 0.2, 0.5)
+    is_on_wrist(run["button"], "the button")
+    c("... which is lit in the menu", lit_choices(folder / "button.png", run["button"], ["Front", "Wrist"]) == ["Wrist"], lit_choices(folder / "button.png", run["button"], ["Front", "Wrist"]))
+    is_free(run["walked"], "after W")
+    steps = np.array(numbers(run["walked"], "eye")) - numbers(run["dragged"], "eye")
+    c("... half a metre a second on from where it was", 0.09 < steps @ np.array(Eye(run["dragged"]).forward) < 0.21 and np.linalg.norm(np.cross(steps, Eye(run["dragged"]).forward)) < 1e-6, steps.round(4))
+    for name in ("front", "top", "home"):
+        is_free(run[name], f"after another view is chosen, {name}")
+        looks_from(c, run[name], name, name)
+    is_on_wrist(run["saved"], "when the scene is saved")
+    is_free(run["opened"], "a scene saved from the wrist, opened", run["before_saving"])
+    for name in [f"playing{n}" for n in range(5)] + ["sliding", "slid"]: is_on_wrist(run[name], name)
+    c("the arm moved between the looks", len({run[name]["last_sample"] for name in (*(f"playing{n}" for n in range(5)), "sliders", "sliding", "slid")}) == 8, "")
+    c("the ball that the mouse drags is not in the wrist's way, and comes back with the free view", (run["slid"]["ik_shown"], run["ball_again"]["ik_shown"]) == ("0", "1"), (run["slid"]["ik_shown"], run["ball_again"]["ik_shown"]))
+
+    run = simulate(folder, port, ["wait 0.4", *OPEN, "click-on from the wrist", "wait 0.1", READ, THERE, "state opened", "click-on Arm", "key 4", "click-on Follow live arm", "wait 2.4", "state live", "quit"], STUDIO)
+    c.ran_clean(run)
+    is_free(run["opened"], "opened in a new run of the program")
+    is_on_wrist(run["live"], "following the (pretend) arm")
+
+    for size in ((1280, 800), (700, 480)):
+        run = simulate(folder, port, ["wait 0.3", "click-on View", "wait 0.1", "state row", "quit"], STUDIO + ["--size", *size])
+        words = [text.words for text in texts(run["row"])]
+        row = words[words.index("Camera") + 1:words.index("Style")]
+        c(f"{size[0]} x {size[1]}: no choice of the camera is cut off", row == ["Home", "R", "Front", "1", "Side", "2", "Top", "3", "Wrist", "4"], row)
+
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", *typed("Part X", "26"), *typed("Part Y", "-5"), f"pose {shapes['rolled']}", "key 4", "state box_seen", "dragpart box-1 40 0", "wait 1.4", "state box_dragged", "quit"], STUDIO)
+    c.ran_clean(run)
+    is_free(run["box_dragged"], "after a drag that begins on a box")
+    c("... which moves the box no more than the arm", run["box_dragged"]["parts"] == run["box_seen"]["parts"], (run["box_seen"]["parts"], run["box_dragged"]["parts"]))
+
+    # Is a box in the pictures where the camera of the state must see it? Between "reaching" and "rolled" the same box changes its place.
+    box, wide = (0.26, -0.05), 4  # its place in metres and its sides in centimetres
+    for style in ("studio", "traced"):
+        run = simulate(folder, port, [step for name in ("reaching", "rolled") for step in (f"pose {shapes[name]}", "key 4", "wait 0.2", *(["wait-for traced done 30"] if style == "traced" else []), f"state {name}", f"shot {style}-{name}")] + ["wait 0.3", "quit"],
+                       ["--style", style, "--object", "box", *box, "--hide-menu", "--size", 640, 400])
+        c.ran_clean(run)
+        for name in ("reaching", "rolled"):
+            state = run[name]
+            width, height, rows = png_pixels(folder / f"{style}-{name}.png")
+            scale, view = height / 400, int(number(state, "view_width"))
+            red = [(x, y) for y in range(400) for x in range(view) if not (x < 110 and y > 290) for r, g, b in [rows[int(y * scale)][3 * int(x * scale):3 * int(x * scale) + 3]] if r > 60 and r > 4 * max(g, b)]
+            corners = [Eye(state).on_screen([100 * box[0] + sx * wide / 2, 100 * box[1] + sy * wide / 2, top_of(state) + up]) for sx in (-1, 1) for sy in (-1, 1) for up in (0, wide)]
+            edges = lambda points: [pick(p[k] for p in points) for k in (0, 1) for pick in (min, max)]
+            c(f"{style}, {name}: the box is drawn where the wrist's camera sees it", red and close_to(edges(red), edges(corners), 6), (edges(red) if red else "no red", [round(v) for v in edges(corners)]))
 
 
 def playback_on_screen(c, root, port):
@@ -1429,7 +1544,7 @@ def tabs(c, root, port):
 
 
 def pages(c, root, port):
-    """Every page in a big and in a small window: its words have room, and physics is shown where it will be, but cannot be used yet."""
+    """Every page in a big and in a small window: its words have room, and physics can be played where a scene is built."""
     long_name = "a recording's long name"[:22]
     folder = make_folder(root, "pages", {"wave": wave(8), long_name: wave(4)})
     names = RAIL.split("|")[1:-1]
@@ -1445,7 +1560,7 @@ def pages(c, root, port):
         c(f"{size[0]} x {size[1]}: the 3D view has at least half of the window", number(run["Home"], "view_width") >= size[0] / 2, run["Home"]["view_width"])
     with_bar = [name for name in ["Home", *names] if set(PHYSICS_BAR.split("|")) <= set(controls(run[name]))]
     c("the bar for physics is on the pages where a scene is built, and nowhere else", with_bar == ["Home", "Toolbox", "World"], with_bar)
-    c("... and says that it needs physics", all(says(run[name], "Needs") and says(run[name], "physics") for name in with_bar), "")
+    c("... with its clock at zero", all(says(run[name], "0.00 s") for name in with_bar), "")
     c("Play is there for a recording alone", all("Play" not in controls(run[name]) for name in with_bar) and "Play" in controls(run["recording"]), "")
     home = run["playing_home"]
     c("on Home one sees and stops what plays", home["pinned"] == f"Playing {long_name} on screen only." and "Stop" in controls(home), (home["pinned"], home["controls"]))
@@ -1791,6 +1906,7 @@ SCENE_NAME, PART_NAME, SEARCH, TOOLBOX_SEARCH = "focus 200", "focus 201", "focus
 # The scene's own buttons show while no part is picked.
 OPEN, NEW = ["click-on Workspace", "click-on Open"], ["click-on Workspace", "click-on New"]
 FIELD_OF_VIEW = 38  # degrees, from top to bottom
+WRIST_FIELD_OF_VIEW = 60
 
 
 def typed(field: str, text: str) -> list[str]:
@@ -1932,14 +2048,16 @@ def across(a, b): return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], 
 class Eye:
     """The camera of a state, to work out by itself where a point of the room is on screen. Lengths are in centimetres."""
 
-    def __init__(self, state: dict):
-        heading, pitch = math.radians(number(state, "heading_deg")), math.radians(number(state, "pitch_deg"))
-        self.at = [100 * v for v in numbers(state, "eye")]
+    def __init__(self, state: dict, traced: str = ""):
+        heading, pitch, roll = (math.radians(number(state, f"{traced}{turn}_deg")) for turn in ("heading", "pitch", "roll"))
+        self.at = [100 * v for v in numbers(state, f"{traced}eye")]
         self.forward = [math.cos(pitch) * math.cos(heading), math.cos(pitch) * math.sin(heading), math.sin(pitch)]
-        self.right = [math.sin(heading), -math.cos(heading), 0]
-        self.up = across(self.right, self.forward)
+        level_right = [math.sin(heading), -math.cos(heading), 0]
+        level_up = across(level_right, self.forward)
+        self.right = plus([v * math.cos(roll) for v in level_right], level_up, math.sin(roll))
+        self.up = plus([v * math.cos(roll) for v in level_up], level_right, -math.sin(roll))
         self.width, self.height = number(state, "view_width"), numbers(state, "window")[1]
-        self.points_per_slope = self.height / 2 / math.tan(math.radians(FIELD_OF_VIEW / 2))
+        self.points_per_slope = self.height / 2 / math.tan(math.radians((WRIST_FIELD_OF_VIEW if state["from_wrist"] == "1" else FIELD_OF_VIEW) / 2))
 
     def on_screen(self, point) -> list[float]:
         way = plus(point, self.at, -1)
@@ -2279,14 +2397,14 @@ def lit_choices(picture: pathlib.Path, state: dict, labels) -> list[str]:
 
 
 def world(c, root, port):
-    """The World page: gravity can be set and is saved with the scene. The rest of it waits for physics."""
+    """The World page: gravity can be set and is saved with the scene. The speed of time is not a part of it, and the graph is not ready yet."""
     folder = make_folder(root, "world", {})
-    waits = ["Step", "¼×", "½×", "1×", "2×", "Speed", "Height"]
+    others = ["2×", "½×", "¼×", "Speed", "Height"]
     for size in ((1280, 800), (900, 600)):
         look = lambda name: ["wait 0.1", f"shot {name}", "wait 0.2", f"state {name}"]
         run = simulate(folder, port, [
             "wait 0.3", "click-on World", *look("start"), *(step for place in GRAVITY for step in (f"click-on {place}", *look(place))), "slide Gravity 0.5", *look("half"), "slide Gravity 0", "state least", "slide Gravity 1", "state most",
-            "key cmd-z", "state undone_1", "key cmd-z", "state undone_2", "key cmd-z", "state undone_3", *(f"click-on {label}" for label in waits), "wait 0.2", "state waited", "quit"], STUDIO + ["--size", *size])
+            "key cmd-z", "state undone_1", "key cmd-z", "state undone_2", "key cmd-z", "state undone_3", *(f"click-on {label}" for label in others), "wait 0.2", "state others", "quit"], STUDIO + ["--size", *size])
         c.ran_clean(run)
         what = f"{size[0]} x {size[1]}"
         gravity = lambda name: number(run[name], "gravity")
@@ -2299,9 +2417,10 @@ def world(c, root, port):
         c(f"{what}: the slider goes from 0 to 25 in steps of 0.1", (gravity("least"), gravity("most")) == (0, 25) and abs(gravity("half") - 12.5) < 0.6 and close_to([gravity("half") * 10], [round(gravity("half") * 10)], 1e-6), [gravity(name) for name in ("least", "half", "most")])
         c(f"{what}: with a gravity that no place has, none is lit", lit_choices(folder / "half.png", run["half"], GRAVITY) == [], lit_choices(folder / "half.png", run["half"], GRAVITY))
         c(f"{what}: each drag of the slider is one step to undo", [gravity(f"undone_{n}") for n in (1, 2, 3)] == [0, gravity("half"), 24.8], [gravity(f"undone_{n}") for n in (1, 2, 3)])
-        c(f"{what}: what needs physics is there and says so", set(waits) <= set(controls(run["start"])) and sum(text.words == "Needs physics" for text in texts(run["start"])) == 2, texts(run["start"]))
+        c(f"{what}: the graph is there and says that it is not ready", set(others) <= set(controls(run["start"])) and says(run["start"], "Not ready yet"), texts(run["start"]))
         same = [key for key in run["undone_3"] if key in ("page", "shown", "parts", "gravity", "undo_steps", "controls", "source", "status")]
-        c(f"{what}: ... and does nothing", all(run["waited"][key] == run["undone_3"][key] for key in same) and len(same) >= 7, {key: run["waited"][key] for key in same if run["waited"][key] != run["undone_3"][key]})
+        c(f"{what}: the speed of time and the graph change nothing in the scene", all(run["others"][key] == run["undone_3"][key] for key in same) and len(same) >= 7, {key: run["others"][key] for key in same if run["others"][key] != run["undone_3"][key]})
+        c(f"{what}: time goes at its usual speed until another is picked", (run["start"]["time_speed"], run["others"]["time_speed"]) == ("1", "0.25"), (run["start"]["time_speed"], run["others"]["time_speed"]))
         for name, state in run.states.items(): is_tidy(c, f"{what}, {name}", state)
 
     run = simulate(folder, port, [
@@ -3030,7 +3149,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, wrist_view, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, light, video,
     tools,
 ]
@@ -3042,20 +3161,33 @@ TRACING = (idle_views_pictures, command_line, build_materials)
 ALONE = (build_files, build_limits, video, gliding, rendering, styles, table_grid, light, build_scenes)
 
 
-def main() -> int:
+def named_in_the_command(scenarios) -> list:
+    """Those whose names contain a word of the command line, or all."""
     if not SIMULATOR.exists():
         sys.exit(f"No simulator at {SIMULATOR}. Build it first: cmake -S simulator -B simulator/build && cmake --build simulator/build")
     words = [word for word in sys.argv[1:] if not word.startswith("-")]
-    wanted = [s for s in SCENARIOS if not words or any(word in s.__name__ for word in words)]
+    wanted = [s for s in scenarios if not words or any(word in s.__name__ for word in words)]
+    if not wanted:
+        sys.exit("No scenario of that name. They are: " + ", ".join(s.__name__ for s in scenarios))
+    return wanted
+
+
+def main() -> int:
+    wanted = named_in_the_command(SCENARIOS)
     if "--alone" in sys.argv or "--shared" in sys.argv:  # those of ALONE need the Mac to themselves, the others don't: see tests/turn.sh
         wanted = [s for s in wanted if (s in ALONE) == ("--alone" in sys.argv)]
     if not wanted:
-        sys.exit("No scenario of that name. They are: " + ", ".join(s.__name__ for s in SCENARIOS))
-    root = pathlib.Path(tempfile.mkdtemp(prefix="so101-menu-test-"))
+        sys.exit("None of these scenarios " + ("needs the Mac to itself." if "--alone" in sys.argv else "can share the Mac: they need --alone."))
+    turns = [[s for s in wanted if s in TRACING], [s for s in wanted if s not in TRACING + ALONE], *([s] for s in wanted if s in ALONE)]
+    return run_in_turns(turns, "menu")
+
+
+def run_in_turns(turns: list, suite: str) -> int:
+    """Runs the scenarios of each turn, up to four at a time, and says what each of them found."""
+    root = pathlib.Path(tempfile.mkdtemp(prefix=f"so101-{suite}-test-"))
     started = time.perf_counter()
 
-    def run(job):
-        index, scenario = job
+    def run(scenario):
         checks = Checks(scenario.__name__)
         try:
             scenario(checks, root, free_port())
@@ -3063,9 +3195,7 @@ def main() -> int:
             checks("the scenario ran to its end", False, traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split("\n")[-3].strip())
         return checks
 
-    jobs = list(enumerate(wanted))
-    turns = [[job for job in jobs if job[1] in TRACING], [job for job in jobs if job[1] not in TRACING + ALONE], *([job] for job in jobs if job[1] in ALONE)]
-    print(f"Running {len(wanted)} scenarios, up to four at a time" + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows."))
+    print(f"Running {sum(map(len, turns))} scenarios, up to four at a time" + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows."))
     finished = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         for turn in turns: finished += pool.map(run, turn)
@@ -3090,7 +3220,7 @@ def main() -> int:
         print(f"\n{failed} of {total} checks FAILED in {time.perf_counter() - started:.0f} s. What each scenario wrote is kept in {root}")
         return 1
     shutil.rmtree(root, ignore_errors=True)
-    print(f"\nAll {total} menu checks passed in {time.perf_counter() - started:.0f} s.")
+    print(f"\nAll {total} {suite} checks passed in {time.perf_counter() - started:.0f} s.")
     return 0
 
 

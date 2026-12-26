@@ -132,7 +132,7 @@ public:
 
     bool button(double x, double y, double w, double h, const std::string& label, const ButtonLook& look = {});
     // A picture over its name.
-    bool tile(double x, double y, double w, double h, const std::string& label, Picture kind);
+    bool tile(double x, double y, double w, double h, const std::string& label, Picture kind, bool enabled = true);
 
     // An icon over its name.
     bool toolButton(double x, double y, double w, double h, const std::string& label, Icon kind, bool active);
@@ -150,7 +150,8 @@ public:
     RowClick treeRow(double x, double y, double w, double h, const TreeRow& row);
     bool foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen);
     // Shows `words`, and a click on it opens the list that the caller draws.
-    bool dropDown(double x, double y, double w, const std::string& label, const std::string& words, bool isOpen);
+    bool dropDown(double x, double y, double w, const std::string& label, const std::string& words, bool isOpen,
+                  bool enabled = true);
 
     void title(double x, double y, double w, double h, const std::string& label);
     void caption(double x, double y, double h, const std::string& label);
@@ -176,7 +177,8 @@ public:
     const std::string& typedNumberProblem() const { return typedNumberProblem_; }
     bool draggingNumber(int id) const { return numberPress_ && numberPress_->id == id; }
 
-    bool swatch(double x, double y, double size, const std::string& label, Color color, Color behind, bool selected);
+    bool swatch(double x, double y, double size, const std::string& label, Color color, Color behind, bool selected,
+                bool enabled = true);
 
     void focus(int id);
     void stopEditing() { focused_ = -1; }
@@ -233,6 +235,7 @@ private:
     void glyph(double x, double y, int characterIndex, double pointsPerAtlasPixel, Color color);
     std::vector<std::string> wrapLines(const std::string& words, double width, double size) const;
     void iconOverWords(const Box& box, Icon kind, const std::string& words, Color ink);
+    double widthWithKey(const std::string& label, double size) const;
     void labelWithKey(const Box& box, const std::string& label, double size, Color ink, Color keyInk, bool centred);
     void noteText(double x, double y, const std::string& words, double size);
     void drawBatch(const Batch& batch, size_t endVertex);
