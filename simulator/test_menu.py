@@ -2873,11 +2873,27 @@ def build_scenes(c, root, port):
 
     # What counts as saved is what the file holds.
     open_again = lambda name: [*OPEN, f"click-on {name}", "wait 0.1", READ]
-    run = simulate(folder, port, ["wait 0.4", *open_again("my bench"), "state opened", *open_again("my bench"), "state again", "click-on Undo", "wait 0.1", "state undone", "quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.4", *open_again("my bench"), "state opened", *open_again("my bench"), "state again", "click-on Undo", "wait 0.1", "state undone", *NEW,
+                                  "click-on + Part", *typed("Part X", "24.8"), *save_as("one box"), "quit"], STUDIO)
     c.ran_clean(run)
     c("opening the scene that is open is one step", number(run["again"], "undo_steps") == number(run["opened"], "undo_steps") + 1, run["again"]["undo_steps"])
     undone = run["undone"]
     c("... and after its Undo the scene still counts as saved", (undone["scene"], undone["scene_unsaved"], undone["undo_steps"], undone["parts"]) == ("my bench", "0", run["opened"]["undo_steps"], run["opened"]["parts"]), (undone["scene_unsaved"], undone["undo_steps"]))
+
+    file = scenes / "one box" / "scene.xml"
+    x, width = 0.2477409103746701, 0.0412345678901
+    assert all(metres * 100 / 100 != metres for metres in (x, width))
+    before, box = file.read_text().split('<part name="box-1"')
+    for side, metres in {"x": x, "width": width}.items():
+        box = re.sub(rf'\b{side}="[^"]*"', f'{side}="{metres!r}"', box, count=1)
+    file.write_text(f'{before}<part name="box-1"{box}')
+    esc = lambda field, name: [f"click-on {field}", "type ^20", "state typing", "key esc", "wait 0.1", f"state {name}"]
+    run = simulate(folder, port, ["wait 0.4", *open_again("one box"), "click-on box-1", "state opened", *esc("Part X", "place"), *esc("Part width", "size"), "quit"], STUDIO)
+    c.ran_clean(run)
+    c("typing a number makes the scene unsaved", run["typing"]["scene_unsaved"] == "1", run["typing"]["scene_unsaved"])
+    for name in ("place", "size"):
+        now = run[name]
+        c(f"Esc puts the {name} back to the last digit: the scene is saved as before, with nothing more to undo", (now["scene_unsaved"], now["undo_steps"], now["parts"]) == ("0", run["opened"]["undo_steps"], run["opened"]["parts"]), (now["scene_unsaved"], now["undo_steps"], now["parts"]))
 
 
 def build_leaving(c, root, port):

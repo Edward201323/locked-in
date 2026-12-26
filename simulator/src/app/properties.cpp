@@ -44,6 +44,7 @@ struct AxisField {
     double low, high;
     double perPointDragged;
     bool canChange = true;
+    double shownPerUnit = 1;
 };
 
 bool drawAxisField(Column& column, int axis, const AxisField& field) {
@@ -52,7 +53,7 @@ bool drawAxisField(Column& column, int axis, const AxisField& field) {
     const double width = (column.width - kFieldsLeft - 2 * kGapBetween) / 3;
     const double left = column.left + kFieldsLeft + axis * (width + kGapBetween);
     const NumberField look{field.id, field.name, kAxisNames[axis], field.low, field.high, field.perPointDragged,
-                           theme::axes[axis]};
+                           theme::axes[axis], field.shownPerUnit};
     return column.ui.numberField(look, left, column.y + (kLineHeight - kFieldRowHeight) / 2, width, field.value,
                                  field.canChange);
 }
@@ -64,15 +65,12 @@ bool drawLengthField(Column& column, int axis, int id, const char* name, double&
     const double kRounding = 1e-6;
     const double low = std::ceil(allowed.low * kCentimetres * kShownParts - kRounding) / kShownParts;
     const double high = std::floor(allowed.high * kCentimetres * kShownParts + kRounding) / kShownParts;
-    double centimetres = metres * kCentimetres;
     // Of a side far thinner than the others, which has to keep its share of them, no other size may fit.
-    const bool changed = drawAxisField(column, axis, {id, name, centimetres, low, high, 0.1, canChange && low <= high});
-    if (changed) metres = centimetres / kCentimetres;
-    return changed;
+    return drawAxisField(column, axis, {id, name, metres, low, high, 0.1, canChange && low <= high, kCentimetres});
 }
 
 HowFar howFarFor(const Ui& ui, int field) {
-    return ui.typingIn(field) ? HowFar::WhollyOrNotAtAll : HowFar::AsFarAsItFits;
+    return ui.draggingNumber(field) ? HowFar::AsFarAsItFits : HowFar::WhollyOrNotAtAll;
 }
 
 // In all that follows each field gets the part as it is by then: a field that ends its edit when another begins can

@@ -91,6 +91,7 @@ struct NumberField {
     double high;
     double perPointDragged;
     Color edge = theme::field;
+    double shownPerUnit = 1;  // What is shown, typed and given above is this many times the value.
 };
 
 class Ui {
@@ -173,6 +174,7 @@ public:
     // Typed in after a click, or changed by dragging sideways.
     bool numberField(const NumberField& field, double x, double y, double w, double& value, bool enabled = true);
     const std::string& typedNumberProblem() const { return typedNumberProblem_; }
+    bool draggingNumber(int id) const { return numberPress_ && numberPress_->id == id; }
 
     bool swatch(double x, double y, double size, const std::string& label, Color color, Color behind, bool selected);
 

@@ -938,7 +938,7 @@ bool Ui::editNumber(const NumberField& field, double textLeft, double& value) {
     const size_t kLongestNumber = 8;
     if (editedNumber_ != field.id) {
         editedNumber_ = field.id;
-        numberText_ = shortNumber(value);
+        numberText_ = shortNumber(value * field.shownPerUnit);
         numberBeforeEditing_ = value;
     }
     const std::string textBefore = numberText_;
@@ -960,7 +960,7 @@ bool Ui::editNumber(const NumberField& field, double textLeft, double& value) {
         return false;
     }
     if (numberText_ == textBefore) return false;
-    value = *typed;
+    value = *typed / field.shownPerUnit;
     return value != valueBefore;
 }
 
@@ -977,9 +977,9 @@ bool Ui::dragNumber(const NumberField& field, bool pressed, double& value) {
     }
     if (!numberPress_->isDrag) return false;
     const double steps = std::round(pointsDragged);
-    const double wanted = numberPress_->value + steps * field.perPointDragged;
+    const double wanted = numberPress_->value * field.shownPerUnit + steps * field.perPointDragged;
     const double before = value;
-    value = std::min(std::max(wanted, field.low), field.high);
+    value = std::min(std::max(wanted, field.low), field.high) / field.shownPerUnit;
     return value != before;
 }
 
@@ -1011,7 +1011,7 @@ bool Ui::numberField(const NumberField& field, double x, double y, double w, dou
     if (isFocused) {
         drawTypedText(box, textLeft, numberText_);
     } else {
-        const std::string text = shortNumber(value);
+        const std::string text = shortNumber(value * field.shownPerUnit);
         const double room = x + w - 3 - textLeft;
         const double size = theme::textSize * std::min(1.0, room / textWidth(text, theme::textSize));
         textInRow(textLeft, y, kHeight, text, size, faded(theme::ink, shown));
