@@ -268,7 +268,8 @@ void testSharpness() {
         } cases[] = {{kWood, "wood: ", 0.72}, {kBrushedMetal, "metal: ", 1.0}};
         for (const auto& [kind, name, mostWrong] : cases) {
             const auto at = [kind = kind](int i) {
-                return studioWithPattern(kind, translation({0.0008 * i - 0.03, 0, 0.03}) * rotationFromRpy(0.3, -0.5, 0.8));
+                return studioWithPattern(kind,
+                                         translation({0.0008 * i - 0.03, 0, 0.03}) * rotationFromRpy(0.3, -0.5, 0.8));
             };
             MetalPreview preview;
             CHECK(preview.render(at(0), view, settings, 45, PreviewKind::StandingStill, nullptr));
@@ -291,31 +292,38 @@ void testSharpness() {
         const int kWidth = 1280, kHeight = 800;
         const View view = viewOf({0.02, -0.30, 0.10}, {0, 0, 0.06}, 0.35, kWidth, kHeight);
         const Settings settings = fewThreads();
-        const auto at = [metal = std::shared_ptr<const Shape>(ball(0.06f, 48).shape()),
-                         dragged = std::shared_ptr<const Shape>(ball(0.02f, 24).shape())](int i) {
-            auto world = std::make_shared<World>();
-            floorOf(*world, 0.385f);
-            evenRoom(*world, 0.25f);
-            world->place(world->add(metal), translation({0, 0, 0.06}),
-                         {vec3(0.9f), vec3(1, 0, 0), 0.4f, 1, kBrushedMetal});
-            world->place(world->add(dragged), translation({0.002 * i - 0.12, -0.09, 0.02}), kGreyPlastic);
-            addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
-            world->finish();
-            return world;
-        };
-        MetalPreview preview;
-        CHECK(preview.render(at(0), view, settings, 45, PreviewKind::StandingStill, nullptr));
-        waitUntilScalerIsMade();
-        for (int i = 1; i <= 40; ++i) {
-            CHECK(preview.render(at(i), view, settings, 5, PreviewKind::WhileMoving, nullptr));
+        const struct {
+            float color;
+            double mostBlotches;
+        } cases[] = {{0.9f, 0.4}, {0.0f, 0.2}};
+        for (const auto& [color, mostBlotches] : cases) {
+            const auto at = [color = color, metal = std::shared_ptr<const Shape>(ball(0.06f, 48).shape()),
+                             dragged = std::shared_ptr<const Shape>(ball(0.02f, 24).shape())](int i) {
+                auto world = std::make_shared<World>();
+                floorOf(*world, 0.385f);
+                evenRoom(*world, 0.25f);
+                world->place(world->add(metal), translation({0, 0, 0.06}),
+                             {vec3(color), vec3(1, 0, 0), 0.4f, 1, kBrushedMetal});
+                world->place(world->add(dragged), translation({0.002 * i - 0.12, -0.09, 0.02}), kGreyPlastic);
+                addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+                world->finish();
+                return world;
+            };
+            MetalPreview preview;
+            CHECK(preview.render(at(0), view, settings, 45, PreviewKind::StandingStill, nullptr));
+            waitUntilScalerIsMade();
+            for (int i = 1; i <= 40; ++i) {
+                CHECK(preview.render(at(i), view, settings, 5, PreviewKind::WhileMoving, nullptr));
+            }
+            MetalExposure exposure(at(40), view, settings);
+            while (exposure.expose(16)) {}
+            std::vector<unsigned char> finished;
+            CHECK(exposure.developBgra(finished));
+            const double blotches =
+                blotchesIn({preview.bgra(), preview.width(), preview.height()}, {finished.data(), kWidth, kHeight});
+            CHECK_MSG(blotches < mostBlotches,
+                      "color " + number(color) + ": " + number(blotches) + " levels of blotches");
         }
-        MetalExposure exposure(at(40), view, settings);
-        while (exposure.expose(16)) {}
-        std::vector<unsigned char> finished;
-        CHECK(exposure.developBgra(finished));
-        const double blotches =
-            blotchesIn({preview.bgra(), preview.width(), preview.height()}, {finished.data(), kWidth, kHeight});
-        CHECK_MSG(blotches < 0.4, number(blotches) + " levels of blotches");
     });
     test("job: a thing that gets another color or shape shows nothing of the old one", [] {
         const int kWidth = 1280, kHeight = 800;
