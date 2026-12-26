@@ -2,6 +2,7 @@
 """Build the simulator and run every test in the project. No arm needed; takes about nine minutes.
 
     python tests/run_tests.py              # everything
+    python tests/run_tests.py menu "traced view"    # the build and only these, by the names below
     python tests/run_tests.py --no-menu    # skip the parts that run the simulator itself (about three minutes)
 
 Nothing here touches the real arm, the serial port or the project's own
@@ -25,10 +26,14 @@ What runs, in order:
     play on the arm       streamer/test_play_on_arm.py: sixteen cases on simulated servos
     drive the arm         streamer/test_drive_arm.py: seventeen cases on simulated servos
     demonstration         streamer/test_demo.py: the recording that comes with the project
-    menu                  simulator/test_menu.py: every feature of the menu, in the real simulator
+    menu                  simulator/test_menu.py: the menu, in the real simulator, but for what the suite alone has
     traced view           simulator/test_traced.py: that it shows what the window should show, whatever one does while it traces
+    turns                 tests/test_turn.py: that two jobs run at once, and a measurement alone
+    alone                 simulator/test_menu.py --alone: the scenarios that fail now and then when another program draws or is busy.
+                          Started in a shared place of tests/turn.sh, this script keeps it and the path tracer for the end, and waits for both places
 """
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -55,11 +60,22 @@ def main() -> int:
         ("play on the arm", [[PYTHON, str(ROOT / "streamer" / "test_play_on_arm.py")]]),
         ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
         ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
-        ("menu", [[PYTHON, str(SIM / "test_menu.py")]]),
+        ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),
         ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
+        ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
+        ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"]]),
     ]
+    names = [word for word in sys.argv[1:] if word != "--no-menu"]
+    unknown = [name for name in names if name not in dict(suites)]
+    if unknown:
+        sys.exit(f"No suite is called {', '.join(unknown)}. They are: " + ", ".join(name for name, _ in suites))
+    if names:
+        suites = [suite for suite in suites if suite[0] in ("build", *names)]
     if "--no-menu" in sys.argv:
-        suites = [suite for suite in suites if suite[0] not in ("menu", "traced view")]
+        suites = [suite for suite in suites if suite[0] not in ("menu", "traced view", "alone")]
+    # The path tracer's tests keep the chip so busy that the arm in the menu's tests comes late, and the moving picture, which they test, is coarser beside others.
+    for_later = [name for name, _ in suites if name in ("path tracer", "alone")] if os.environ.get("SO101_HAS_TURN") == "shared" else []
+    suites = [suite for suite in suites if suite[0] not in for_later]
 
     failed = []
     began = time.perf_counter()
@@ -78,15 +94,22 @@ def main() -> int:
         print(f"{'ok  ' if code == 0 else 'FAIL'} {time.perf_counter() - started:5.1f} s  {last[:110]}")
         if code:
             failed.append(name)
-            print("    " + "\n    ".join(lines[-25:]))
+            told = [line for n, line in enumerate(lines) if n >= len(lines) - 25 or "FAIL" in line or "FAIL" in lines[max(n - 1, 0)]]
+            print("    " + "\n    ".join(told))
             if name == "build":
                 break
 
     took = time.perf_counter() - began
     if failed:
-        print(f"\nFAILED: {', '.join(failed)}. {took:.0f} s.")
+        print(f"\nFAILED: {', '.join(failed)}. {took:.0f} s." + (f" Not run: {', '.join(for_later)}." if for_later else ""))
         return 1
     print(f"\nEverything passed: {len(suites)} suites in {took:.0f} s.")
+    if for_later:
+        print(f"Now what needs the Mac to itself: {', '.join(for_later)}. It waits until nothing else runs.", flush=True)
+        os.closerange(7, 9)  # gives back the place that turn.sh took, so as not to wait for itself
+        del os.environ["SO101_HAS_TURN"]
+        turn = str(ROOT / "tests" / "turn.sh")
+        os.execv(turn, [turn, "--alone", PYTHON, str(pathlib.Path(__file__).resolve()), *for_later])
     return 0
 
 

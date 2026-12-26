@@ -201,6 +201,13 @@ class Run:
         return sorted(p.stem for p in (self.folder / "streamer" / "recordings").glob("*.txt"))
 
 
+def free_port() -> int:
+    """A UDP port that nobody listens on, so that tests can run side by side."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
 def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout: float = 120) -> Run:
     """Run the simulator through `steps`. "state NAME" and "shot NAME" are given this folder's paths."""
     script = []
@@ -2982,7 +2989,7 @@ SCENARIOS = [
 TRACING = (idle_views_pictures, command_line, build_materials)
 # And at last, each by itself: two that look how long a file holds up the window, one that holds the window to its frame rate, one that looks at the camera in the
 # middle of half a second's movement, and those that compare pictures pixel by pixel. With three others drawing, Studio's own picture comes out a level off in a few pixels now and then.
-ALONE = (build_files, build_limits, video, gliding, rendering, styles, table_grid)
+ALONE = (build_files, build_limits, video, gliding, rendering, styles, table_grid, build_scenes)
 
 
 def main() -> int:
@@ -2990,6 +2997,8 @@ def main() -> int:
         sys.exit(f"No simulator at {SIMULATOR}. Build it first: cmake -S simulator -B simulator/build && cmake --build simulator/build")
     words = [word for word in sys.argv[1:] if not word.startswith("-")]
     wanted = [s for s in SCENARIOS if not words or any(word in s.__name__ for word in words)]
+    if "--alone" in sys.argv or "--shared" in sys.argv:  # those of ALONE need the Mac to themselves, the others don't: see tests/turn.sh
+        wanted = [s for s in wanted if (s in ALONE) == ("--alone" in sys.argv)]
     if not wanted:
         sys.exit("No scenario of that name. They are: " + ", ".join(s.__name__ for s in SCENARIOS))
     root = pathlib.Path(tempfile.mkdtemp(prefix="so101-menu-test-"))
@@ -2999,7 +3008,7 @@ def main() -> int:
         index, scenario = job
         checks = Checks(scenario.__name__)
         try:
-            scenario(checks, root, 18440 + index)
+            scenario(checks, root, free_port())
         except Exception:
             checks("the scenario ran to its end", False, traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split("\n")[-3].strip())
         return checks
