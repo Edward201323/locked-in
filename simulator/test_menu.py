@@ -1780,8 +1780,7 @@ def build_fields(c, root, port):
     """Fields with the mouse, and what is typed stays with the part it was typed for."""
     folder = make_folder(root, "build-fields", {})
     write_stl(folder / "sheet.stl", [tuple((x * 200, y * 100, z * 0.01) for x, y, z in triangle) for triangle in wedge(1, 1, 1)])
-    many = wedge() * 40000
-    write_stl(folder / "slow.stl", many)
+    write_stl(folder / "slow.stl", wedge(), times=40000)
     width_field = (992, 230)
     run = simulate(folder, port, [
         "wait 0.3", "click-on Build", "wait 0.1", f"drag {width_field[0]} {width_field[1]} {width_field[0] + 40} {width_field[1]}", "wait 1.6", "state dragged_number",
@@ -1813,17 +1812,22 @@ def build_fields(c, root, port):
     c("... and without them can be made thicker", close_to(sheet("sheet_thicker"), [20, 10, 0.5], 1e-4), sheet("sheet_thicker"))
 
 
-def write_stl(path: pathlib.Path, triangles, count=None) -> None:
-    """A binary STL file, which may say that it has another number of triangles than it has."""
-    data = bytearray(b"made by test_menu.py".ljust(80)) + struct.pack("<I", len(triangles) if count is None else count)
-    for triangle in triangles:
-        data += struct.pack("<12fH", 0, 0, 0, *(v for corner in triangle for v in corner), 0)
-    path.write_bytes(data)
+def write_stl(path: pathlib.Path, triangles, count=None, times=1) -> None:
+    """A binary STL file, with all of the triangles in it `times` over. It may say that it has another number of them than it has."""
+    head = b"made by test_menu.py".ljust(80) + struct.pack("<I", len(triangles) * times if count is None else count)
+    path.write_bytes(head + times * b"".join(struct.pack("<12fH", 0, 0, 0, *(v for corner in triangle for v in corner), 0) for triangle in triangles))
 
 
 def wedge(long=60, wide=30, high=20):
     a, b, c, d, e, f = (0, 0, 0), (long, 0, 0), (long, wide, 0), (0, wide, 0), (0, 0, high), (0, wide, high)
     return [(a, c, b), (a, d, c), (a, b, e), (d, f, c), (a, e, f), (a, f, d), (b, c, f), (b, f, e)]
+
+
+def longest_frame_ms(log: pathlib.Path) -> float:
+    """After the first second, in which the window opens. It says something only of a program that has the graphics chip to itself. The first part that a
+    new build of the program ever draws takes 250 ms, as the Mac translates the shaders for it then."""
+    rows = [line.split(",") for line in log.read_text().splitlines()[1:]]
+    return max(float(row[1]) for row in rows if float(row[0]) > 1)
 
 
 def build_files(c, root, port):
@@ -1855,26 +1859,29 @@ def build_files(c, root, port):
         c(f"{name}: ... and the scene is as it was", run[name]["parts"] == run["wedge"]["parts"], run[name]["parts"])
     c("afterwards a good file is taken as before", list(parts(run["again"])) == ["wedge", "wedge-2"], run["again"]["parts"])
     c("a file dropped on another page is added too, and the Build page opens", len(parts(run["elsewhere"])) == 3 and run["elsewhere"]["shown"] == "Build", (run["elsewhere"]["shown"], run["elsewhere"]["parts"]))
-    rows = [line.split(",") for line in log.read_text().splitlines()[1:]]
-    longest = max(float(row[2]) for row in rows if float(row[0]) > 1)
-    # Alone the longest is about 10 ms, but the four programs of this test share one graphics chip.
-    c("the window never waits for a file", longest < 500, f"{longest:.0f} ms in one frame")
+    c("the window never waits for a file", longest_frame_ms(log) < 400, f"{longest_frame_ms(log):.0f} ms in one frame")
 
 
 def build_limits(c, root, port):
     """A scene holds three million triangles, copies too. What is over that is refused, and the program goes on."""
     folder = make_folder(root, "build-limits", {})
-    write_stl(folder / "big.stl", wedge() * 112_500)  # 900,000 triangles
-    big, copy = f"drop {folder / 'big.stl'}", "click-on Copy"
-    run = simulate(folder, port, ["wait 0.3", "click-on Build", big, "wait 0.1", READ, copy, copy, "state three", copy, "state fourth_copy", big, "wait 0.1", READ, "state fourth_file",
-                                  "click-on + Box", "state box", "click-on Undo", "click-on Undo", copy, "state room_again", "quit"], STUDIO)
+    small = wedge(1.5, 1.5, 1.5)
+    field = [tuple((x + 2 * column, y + 2 * row, z) for x, y, z in triangle) for row in range(30) for column in range(30) for triangle in small]
+    write_stl(folder / "big.stl", field, times=125)  # 900,000 triangles
+    write_stl(folder / "stacked.stl", wedge(), times=112_500)  # as many, all of them in one place, which is the most work to draw
+    big, copy, log = f"drop {folder / 'big.stl'}", "click-on Copy", folder / "frames.csv"
+    run = simulate(folder, port, ["wait 1", "click-on Build", f"drop {folder / 'stacked.stl'}", "wait 0.1", READ, "wait 1", "state stacked", "click-on Delete",
+                                  big, "wait 0.1", READ, copy, copy, "state three", copy, "state fourth_copy", big, "wait 0.1", READ, "state fourth_file",
+                                  "click-on + Box", "state box", "click-on Undo", "click-on Undo", copy, "state room_again", "quit"], STUDIO + ["--frame-log", log])
     c.ran_clean(run)
+    c("a file of triangles that all lie in one place becomes a part", list(parts(run["stacked"])) == ["stacked"], run["stacked"]["parts"])
     three = parts(run["three"])
     c("a big file fits three times", len(three) == 3 and run["three"]["status_is_warning"] == "0", run["three"]["parts"])
     c("a fourth copy is refused, and why is said", len(parts(run["fourth_copy"])) == 3 and run["fourth_copy"]["status"].startswith("Another big") and "too big together" in run["fourth_copy"]["status"], run["fourth_copy"]["status"])
     c("... and so is the file once more", len(parts(run["fourth_file"])) == 3 and run["fourth_file"]["status"] == "big does not fit: the STL parts in this scene are too big together.", run["fourth_file"]["status"])
     c("a shape still fits", len(parts(run["box"])) == 4, run["box"]["parts"])
     c("with one taken away there is room for a copy again", len(parts(run["room_again"])) == 3 and run["room_again"]["status_is_warning"] == "0", (run["room_again"]["parts"], run["room_again"]["status"]))
+    c("the window does not stand still for any of it", longest_frame_ms(log) < 400, f"{longest_frame_ms(log):.0f} ms in one frame")
 
 
 def build_scenes(c, root, port):
@@ -1988,9 +1995,9 @@ SCENARIOS = [
 # All of them share one graphics chip, so they are run in turns. First those that trace, together: beside them a window in Studio gets 15 to 27
 # frames a second, and under 30 the pretend arm falls behind the clock. Then all that are in Studio throughout, four at a time.
 TRACING = (idle_views_pictures, command_line)
-# And at last, each by itself: one that draws millions of triangles, one that holds the window to its frame rate, one that looks at the camera in the
+# And at last, each by itself: two that look how long a file holds up the window, one that holds the window to its frame rate, one that looks at the camera in the
 # middle of half a second's movement, and those that compare pictures pixel by pixel. With three others drawing, Studio's own picture comes out a level off in a few pixels now and then.
-ALONE = (build_limits, video, gliding, rendering, styles, table_grid)
+ALONE = (build_files, build_limits, video, gliding, rendering, styles, table_grid)
 
 
 def main() -> int:

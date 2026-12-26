@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <vector>
 
 #include "../gl_tools.h"
@@ -105,6 +106,7 @@ struct PreparedMesh {
     IndexedMesh welded, fineSimplified, coarseSimplified, screws;
     Vec3 printDirection;
     bool canBeForgotten = false;
+    std::optional<OpennessSums> unfinishedOpenness;
 };
 
 struct PaperPatch {
@@ -131,6 +133,7 @@ private:
     void drawEnvironment();
     void forgetUnusedMeshes(const Frame& frame);
     void prepareNewMeshes(const Frame& frame);
+    void goOnWithOpenness();
     void placeTable(const Frame& frame);
 
     void resize(int width, int height);
@@ -394,6 +397,7 @@ void StudioStyle::forgetUnusedMeshes(const Frame& frame) {
         for (IndexedMesh* const uploaded : {&mesh.welded, &mesh.fineSimplified, &mesh.coarseSimplified}) {
             deleteMesh(*uploaded);
         }
+        if (mesh.unfinishedOpenness) deleteSums(*mesh.unfinishedOpenness);
         prepared = prepared_.erase(prepared);
     }
     for (auto table = tableMeshes_.begin(); table != tableMeshes_.end();) {
@@ -415,7 +419,7 @@ void StudioStyle::prepareNewMeshes(const Frame& frame) {
         PreparedMesh& prepared = prepared_[item.meshIndex];
         if (const std::shared_ptr<const ReadyMesh> ready = frame.meshes.readyIfAny(item.meshIndex)) {
             prepared.welded = uploadMesh(ready->welded);
-            openness_.bakeIntoAttribute(prepared.welded, shape.low, shape.high);
+            prepared.unfinishedOpenness = openness_.begin(prepared.welded, shape.low, shape.high);
             prepared.fineSimplified = uploadMesh(ready->fineSimplified);
             prepared.coarseSimplified = uploadMesh(ready->coarseSimplified);
             prepared.canBeForgotten = true;
@@ -428,6 +432,17 @@ void StudioStyle::prepareNewMeshes(const Frame& frame) {
         if (item.role != Role::Printed) continue;
         prepared.screws = uploadMesh(makeScrews(shape));
         prepared.printDirection = axisAcrossLargestFlatFace(shape);
+    }
+}
+
+void StudioStyle::goOnWithOpenness() {
+    const double kMillisecondsAFrame = 5;
+    for (auto& [meshIndex, prepared] : prepared_) {
+        if (!prepared.unfinishedOpenness) continue;
+        if (openness_.isDoneWithin(kMillisecondsAFrame, prepared.welded, *prepared.unfinishedOpenness)) {
+            prepared.unfinishedOpenness.reset();
+        }
+        return;
     }
 }
 
@@ -846,6 +861,7 @@ void StudioStyle::developPicture(const Frame& frame) {
 void StudioStyle::render(const Frame& frame) {
     forgetUnusedMeshes(frame);
     prepareNewMeshes(frame);
+    goOnWithOpenness();
     placeTable(frame);
     resize(frame.width, frame.height);
     updateLight(frame);
