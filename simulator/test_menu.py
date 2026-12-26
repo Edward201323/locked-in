@@ -2121,6 +2121,13 @@ def handles_in_use(c, root, port):
     c("the table and the robot have no handles while the arm is at work", all(handles(run[name]) == {} for name in ("locked_scale", "locked_rotate", "locked_robot_scale", "locked_robot_rotate")), run["locked_scale"]["handles"])
     c("Esc in the middle of a drag stops the arm first", (run["pulling"]["motors_on"], run["pulling"]["asked_to_finish"], run["escape"]["asked_to_finish"]) == ("1", "0", "1") and parts(run["escape"])["box-1"].size[2] >= parts(run["pulling"])["box-1"].size[2] > 4, (run["escape"]["asked_to_finish"], run["escape"]["parts"]))
 
+    typed_then_pressed = lambda up, handle, name: ["click-on Part up", f"type ^{up}", f"draghandle {handle}", "wait 0.4", "key esc", "wait 0.1", f"state {name}", "wait 1.2"]
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", *at(14, -14), "state before", "click-on Scale", *typed_then_pressed(3.5, "+x 0 0", "scale"), "click-on Rotate", *typed_then_pressed(4, "z@0 0 0", "rotate"), "quit"], STUDIO)
+    c.ran_clean(run)
+    for i, (name, up) in enumerate({"scale": 3.5, "rotate": 4}.items()):
+        steps = number(run[name], "undo_steps") - number(run["before"], "undo_steps")
+        c(f"{name}: Esc while a handle is pressed keeps the number that was typed before", parts(run[name])["box-1"].place[2] == up and steps == i + 1 and run[name]["picked"] == "box-1", (parts(run[name])["box-1"].place, steps, run[name]["picked"]))
+
 
 def tree(state: dict) -> list[str]:
     """The rows of the Explorer that are in sight."""
@@ -2524,6 +2531,19 @@ def build_fields(c, root, port):
     sheet = lambda name: parts(run[name])["sheet"].size
     c("a sheet too thin to keep its proportions at another height stays as it is", close_to(sheet("sheet_height"), sheet("sheet")) and sheet("sheet")[2] > 0, sheet("sheet_height"))
     c("... and without them can be made thicker", close_to(sheet("sheet_thicker"), [20, 10, 0.5], 1e-4), sheet("sheet_thicker"))
+
+    # What is typed is a step of its own, also when the next thing begins before Enter.
+    esc = lambda name: ["key esc", "wait 0.1", f"state {name}", "wait 1.2"]
+    run = simulate(folder, port, [
+        "wait 0.3", "click-on Move", "click-on + Part", *typed("Part X", "28"), "state before",
+        PART_NAME, "wait 0.1", "type ^kept", "dragpart kept 0 0", "wait 0.4", *esc("name_kept"), "click-on Part up", "type ^3.5", "dragpart kept 60 0", "wait 0.7", "state dragged", *esc("up_kept"),
+        "click-on Part up", "type ^4", "liftpart 0", "wait 0.4", *esc("up_kept_again"), "quit"], STUDIO)
+    c.ran_clean(run)
+    steps = lambda name: number(run[name], "undo_steps") - number(run["before"], "undo_steps")
+    kept = lambda name: parts(run[name])["kept"]
+    c("Esc while the part is pressed keeps the name that was typed", list(parts(run["name_kept"])) == ["kept"] and steps("name_kept") == 1 and run["name_kept"]["picked"] == "kept", (run["name_kept"]["parts"], steps("name_kept")))
+    c("Esc in a drag gives up the drag, and keeps the number that was typed", kept("dragged").place[0] > 29 and close_to(kept("up_kept").place, [28, -12, 3.5]) and steps("up_kept") == 2, (kept("dragged").place, kept("up_kept").place, steps("up_kept")))
+    c("... and so it is with the arrows above the part", close_to(kept("up_kept_again").place, [28, -12, 4]) and steps("up_kept_again") == 3 and run["up_kept_again"]["picked"] == "kept", (kept("up_kept_again").place, steps("up_kept_again")))
 
 
 def write_stl(path: pathlib.Path, triangles, count=None, times=1) -> None:

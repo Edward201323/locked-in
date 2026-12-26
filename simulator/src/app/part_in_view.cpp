@@ -96,6 +96,7 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
         return press->partId.has_value();
     }
     if (!pointer.pressedNow) return false;
+    editor.editsEnded();  // So that Esc gives up only what this press begins, and not what was typed before.
     const Ray ray = rayThrough(pointer.x, pointer.y, view.camera, view.size);
     const bool moves = inHand.tool == Tool::Move;
     const Part* const selected = editor.selected();
