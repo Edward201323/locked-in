@@ -5,7 +5,7 @@
 2. Run one build, render or test at a time, so that the user's Mac does not slow down.
 3. If you add, move or delete a file, update the map in AGENTS.md.
 4. Before changing code, make your own branch and folder from main (`git worktree add -b <task> "../<task>" main`, so that it sits beside `main` in the locked-in folder),
-   copy AGENTS.md and CLAUDE.md into it, and work only there. Keep the `main` folder on main. Don't merge, push or delete a folder
+   and work only there. Keep the `main` folder on main. Don't merge, push or delete a folder
    unless the user asks.
 
 ## How it fits together
@@ -61,11 +61,12 @@ Read the arm only, but open its serial port:
 - `stream_angles.py live`: sends its angles over UDP. `replay` (a recording) and `listen` (print samples) need no arm.
 - `record.py`: records it while it is moved by hand.
 
+Writes to the arm's servos, without moving them:
+- `calibrate_leader.py`: calibrates the arm, by hand. The other scripts need the calibration it saves.
+
 No arm:
 - `record_sliders.py`: records a pretend arm posed with the sliders.
 - `make_demo.py`: writes `recordings/demo.txt`.
-
-`tests/servo-check/`: by hand, on the real arm. `move_arm.py` moves it, `calibrate_leader.py` writes to its servos, `ping_servos.py` and `watch_positions.py` only read.
 
 ## Build, run, test (from the top folder)
     cmake -S simulator -B simulator/build && cmake --build simulator/build -j 4
