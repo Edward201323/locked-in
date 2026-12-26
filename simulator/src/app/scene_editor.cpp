@@ -234,6 +234,21 @@ SceneLayout SceneEditor::layoutWith(const SceneLayout& before, const Part& chang
     return after;
 }
 
+Vec3 SceneEditor::floorRisePerMetreOfSelected() {
+    const double kShareLonger = 0.01;
+    Vec3 rise;
+    const bool canBeUnderArm = selected() && selected()->upMetres < layout_.arm().upMetres;
+    if (!canBeUnderArm) return rise;
+    for (int axis = 0; axis < 3; ++axis) {
+        Part longer = *selected();
+        const double metres = alongAxis(longer.sizeMetres, axis);
+        if (metres <= 0) continue;
+        longer.sizeMetres = sizeWithSide(longer, axis, metres * (1 + kShareLonger));
+        alongAxis(rise, axis) = (layoutWith(layout_, longer).floorZ - layout_.floorZ) / (metres * kShareLonger);
+    }
+    return rise;
+}
+
 SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Part& changed) {
     const double kStepMetres = 0.002;
     const double kStepDegrees = 1;
@@ -356,6 +371,7 @@ void SceneEditor::lookAtScene(double now) {
     if (!layout_.arm().robot->solidsAreReady()) return;
     if (!sameLayout || !sameArm) seen_.insideEachOther = placement_.insideEachOther(layout_);
     seen_.selectedHangs = selected() && placement_.hangsInTheAir(layout_, *selected());
+    seen_.floorRisePerMetre = floorRisePerMetreOfSelected();
     seen_.layout = layout_;
     seen_.armJoints = armOnScreen_.modelJoints;
     seen_.selectedId = selectedId_;

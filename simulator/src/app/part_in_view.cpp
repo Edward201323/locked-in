@@ -104,12 +104,9 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
         inHand.grip = LiftDrag{selected->id, top, nearestAlong(top, kUp, ray).value_or(0), selected->upMetres};
         return false;
     }
-    if (selected && !editor.isLocked(*selected)) {
-        const std::optional<Grip> onHandle = gripOnHandle(inHand.tool, pointer, *selected, view);
-        if (onHandle) {
-            inHand.grip = *onHandle;
-            return false;
-        }
+    if (const std::optional<Grip> onHandle = gripOnHandle(inHand.tool, pointer, editor, view)) {
+        inHand.grip = *onHandle;
+        return false;
     }
     const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
     if (!found || !moves) {
@@ -163,9 +160,8 @@ void drawPartMarks(Ui& ui, const SceneEditor& editor, const ViewOfScene& view, c
             drawBox(ui, boxAround(part, view), view, isInside ? kInsideAnother : kPicked);
         }
     }
-    if (!selected || editor.isLocked(*selected)) return;
-    drawHandles(ui, inHand, pointer, *selected, view);
-    if (inHand.tool != Tool::Move) return;
+    drawHandles(ui, inHand, pointer, editor, view);
+    if (inHand.tool != Tool::Move || !selected || editor.isLocked(*selected)) return;
     const std::optional<ScreenPoint> handle = upHandleOnScreen(*selected, view);
     const bool isLifting = std::holds_alternative<LiftDrag>(inHand.grip);
     if (handle) drawUpHandle(ui, *handle, isLifting || isOnHandle(pointer, handle));

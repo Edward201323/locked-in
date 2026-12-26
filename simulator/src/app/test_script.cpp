@@ -243,9 +243,8 @@ bool dragHandle(StepRun& run, const std::string& arguments) {
     std::string name;
     Point move;
     const StateSources& state = run.handles.state;
-    if (!(in >> name >> move.x >> move.y) || !state.editor.selected()) return false;
-    const Tool tool = state.menu.inHand.tool;
-    for (const NamedHandle& handle : handlesOnScreen(tool, *state.editor.selected(), state.viewOfScene())) {
+    if (!(in >> name >> move.x >> move.y)) return false;
+    for (const NamedHandle& handle : handlesOnScreen(state.menu.inHand, state.editor, state.viewOfScene())) {
         if (handle.name == name) return dragFrom(run, Point{handle.at.x, handle.at.y}, move);
     }
     return false;

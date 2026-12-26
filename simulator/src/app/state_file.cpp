@@ -137,10 +137,9 @@ void writePart(std::ostream& out, const Part& part, double floorZ) {
 }
 
 void writeHandles(std::ostream& out, const StateSources& from) {
-    const Part* const picked = from.editor.selected();
     out << "handles=";
-    if (picked && scenePageIsShown(from.menu) && !from.editor.isLocked(*picked)) {
-        for (const NamedHandle& handle : handlesOnScreen(from.menu.inHand.tool, *picked, from.viewOfScene())) {
+    if (scenePageIsShown(from.menu)) {
+        for (const NamedHandle& handle : handlesOnScreen(from.menu.inHand, from.editor, from.viewOfScene())) {
             out << handle.name << " " << handle.at.x << " " << handle.at.y << "|";
         }
     }

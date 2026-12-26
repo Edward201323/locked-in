@@ -1847,14 +1847,14 @@ def turned_axes(turns) -> list:
     return [[cz * cy, sz * cy, -sy], [cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx], [cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx]]
 
 
-def pull_side(state: dict, name: str, handle: str, longer: float) -> tuple[float, float]:
+def pull_side(state: dict, name: str, handle: str, longer: float, carries_arm=False) -> tuple[float, float]:
     """How far across the screen a handle has to be dragged, straight away from its side, to make a box that many centimetres longer there. The bottom of
-    the box stays where it is, and its middle over the same spot."""
+    the box stays where it is, and its middle over the same spot. If it carries the arm, its top stays instead. Then it must not be turned."""
     part, eye, axis, end = things(state)[name], Eye(state), "xyz".index(handle[1]), 1 if handle[0] == "+" else -1
     axes = turned_axes(part.turns)
     out = [end * v for v in axes[axis]]
     side = plus(part.middle, out, part.size[axis] / 2)
-    away = longer / 2 * (1 + out[2] * abs(out[2]))
+    away = longer / 2 * (1 + out[2] * abs(out[2]) * (-1 if carries_arm else 1))
     pressed = handles(state)[handle]
     beyond = min((n / 100 for n in range(-3000, 3000)), key=lambda cm: math.dist(eye.on_screen(plus(side, out, cm)), pressed))
     begin, to = eye.on_screen(plus(side, out, beyond)), eye.on_screen(plus(side, out, beyond + away))
@@ -1905,6 +1905,51 @@ def scaling(c, root, port):
             c(f"{what}, {view}: {handle} leaves the part where it stands", close_to(now.place + now.turns, was.place + was.turns, 1e-6), (was.place, now.place))
             c(f"{what}, {view}: {handle} does not turn the camera", close_to([number(after, k) for k in ("heading_deg", "pitch_deg")], [number(before, k) for k in ("heading_deg", "pitch_deg")], 1e-4), after["heading_deg"])
             c(f"{what}, {view}: one Undo takes back the drag of {handle}", undone["parts"] == before["parts"] and number(after, "undo_steps") == number(undone, "undo_steps") + 1, undone["parts"])
+
+
+def scaling_under_arm(c, root, port):
+    """What gets higher with the arm on it goes down with the floor, for the arm stays where it is. So it is its bottom that follows the mouse, and not its top."""
+    folder = make_folder(root, "scaling-under-arm", {})
+    longer = {"table": 4, "table lower": -1, "table deeper": 1, "box under the arm": 2, "second table": 4, "box": 3}
+    grips = {"table": "-z", "table lower": "-z", "table deeper": "+y", "box under the arm": "-z", "second table": "+z", "box": "+z"}
+    names = {"box under the arm": "box-2", "second table": "table-2", "box": "box-1"}
+    under_arm = ["click-on SO-101", "click-on SO-101", *typed("Part up", "12"), "click-on + Part", *typed("Part X", "0"), *typed("Part Y", "0"), *typed("Part width", "16"), *typed("Part depth", "16"), "click-on SO-101", "click-on SO-101", "click-on Put down", "click-on box-2"]
+    picks = {"table": ["click-on table"], "table lower": [], "table deeper": [], "second table": [*from_toolbox("Table"), *typed("Part width", "14"), *typed("Part depth", "14"), *typed("Part X", "9"), *typed("Part Y", "34")], "box": ["click-on box-1"], "box under the arm": under_arm}
+    for size in ((1280, 800), (900, 600)):
+        def steps(pulls: dict) -> list[str]:
+            each = [step for name, pick in picks.items() for step in (*pick, "wait 0.2", f"state {name}", *(pulls[name] if pulls else []))]
+            return ["wait 0.3", "click-on + Part", *typed("Part X", "20"), *typed("Part Y", "-14"), "click-on Scale", *each, "quit"]
+
+        look = simulate(folder, port, steps({}), STUDIO + ["--size", *size])
+        c.ran_clean(look)
+        pulls = {}
+        for name, handle in grips.items():
+            right, down = pull_side(look[name], names.get(name, "table"), handle, longer[name], handle == "-z")
+            pulls[name] = [f"draghandle {handle} {right:.2f} {down:.2f}", "wait 0.7", f"state {name}_held", "wait 0.9", f"state {name}_after", "click-on Undo", "wait 0.2", f"state {name}_undone",
+                           f"draghandle {handle} {right:.2f} {down:.2f}", "wait 0.7", "key esc", "wait 0.9", f"state {name}_given_up"]
+        run = simulate(folder, port, steps(pulls), STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        for name, handle in grips.items():
+            what, part = f"{size[0]} x {size[1]}, {name}", names.get(name, "table")
+            before, held, after, undone = run[name], run[name + "_held"], run[name + "_after"], run[name + "_undone"]
+            was, now, spots = things(before), things(after), handles(before)
+            carries_arm, axis = handle == "-z" or name == "table deeper", "xyz".index(handle[1])
+            c(f"{what}: the handle for its height is {'below' if carries_arm else 'on top'}, and only there", {spot for spot in spots if spot[1] == "z"} == {"-z" if carries_arm else "+z"}, before["handles"])
+            wanted = [side + (longer[name] if i == axis else 0) for i, side in enumerate(was[part].size)]
+            c(f"{what}: {handle} makes it {longer[name]} cm longer there, as far as the mouse goes, and nowhere else", close_to(now[part].size, wanted, 0.11), (was[part].size, now[part].size))
+            right, down = pull_side(before, part, handle, longer[name], handle == "-z")
+            there = plus(spots[handle], (right, down))
+            c(f"{what}: the handle is where the mouse went", math.dist(handles(after)[handle], there) < 3, (handles(after)[handle], there))
+            c(f"{what}: while it is held no other handle is there", list(handles(held)) == [handle], held["handles"])
+            done = (things(held)[part].size[axis] - was[part].size[axis]) / longer[name]
+            c(f"{what}: ... and it goes along with the side", 0.2 < done < 0.95 and math.dist(handles(held)[handle], plus(spots[handle], (right * done, down * done))) < 3, (done, handles(held)[handle], spots[handle], there))
+            c(f"{what}: the arm stays where it is on the screen", close_to(now["SO-101"].middle, was["SO-101"].middle) and after["eye"] == before["eye"], (was["SO-101"].middle, now["SO-101"].middle))
+            goes_down = longer[name] if handle == "-z" else 0
+            c(f"{what}: ... and the floor {'goes the other way' if goes_down else 'stays too'}", abs(number(before, "floor_cm") - number(after, "floor_cm") - goes_down) < 0.11, (before["floor_cm"], after["floor_cm"]))
+            c(f"{what}: ... and what stands on it is not inside it", not after["inside_each_other"], after["inside_each_other"])
+            c(f"{what}: one Undo brings the size and the floor back", (undone["parts"], undone["floor_cm"]) == (before["parts"], before["floor_cm"]) and number(after, "undo_steps") == number(undone, "undo_steps") + 1, (undone["parts"], undone["floor_cm"]))
+            given_up = run[name + "_given_up"]
+            c(f"{what}: Esc in the middle of a drag does so too", all(given_up[key] == undone[key] for key in ("parts", "floor_cm", "undo_steps")), (given_up["parts"], given_up["floor_cm"], given_up["undo_steps"], undone["undo_steps"]))
 
 
 def turning(c, root, port):
@@ -2795,7 +2840,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, home_tools, scaling, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]

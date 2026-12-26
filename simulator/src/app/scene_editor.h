@@ -77,6 +77,9 @@ public:
     const std::vector<Placement::Pair>& insideEachOther() const { return seen_.insideEachOther; }
     bool isInsideAnother(int partId) const;
     bool selectedHangsInTheAir() const { return seen_.selectedHangs; }
+    // How far the floor goes up for each metre that the selected part gets longer along one of its axes. It goes down
+    // under a part that gets higher with the arm on it, because the arm stays where it is.
+    double floorRisePerMetre(int axis) const { return alongAxis(seen_.floorRisePerMetre, axis); }
     std::string nameOf(int partId) const;
 
     const std::string& sceneName() const { return sceneName_; }
@@ -115,10 +118,12 @@ private:
         double at = -1;
         std::vector<Placement::Pair> insideEachOther;
         bool selectedHangs = false;
+        Vec3 floorRisePerMetre;
     };
 
     const SceneLayout& layoutBefore(EditId edit) const;
     SceneLayout layoutWith(const SceneLayout& before, const Part& changed);
+    Vec3 floorRisePerMetreOfSelected();
     SceneLayout layoutAsFarAsItFits(const SceneLayout& before, const Part& changed);
     std::string whyNot(const SceneLayout& before, const SceneLayout& after);
     std::string whyArmForbids(const SceneLayout& after) const;
