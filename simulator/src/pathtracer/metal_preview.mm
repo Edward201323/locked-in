@@ -1,10 +1,12 @@
 #include "metal_preview.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <map>
 
 #include "motion_scaler.h"
 #include "picture_memory.h"
@@ -62,6 +64,7 @@ struct RenderedPicture {
     std::shared_ptr<PreviewMemory> memory;
     id<MTLFXTemporalScaler> scaler;
     std::shared_ptr<const World> world;
+    uint withTheseThings = 0;
     View view;
     id<MTLBuffer> placements;
 };
@@ -242,6 +245,7 @@ public:
     int printWidth() const { return preview_.printSize.x; }
     int printHeight() const { return preview_.printSize.y; }
     id<MTLFXTemporalScaler> usedScaler() const { return scaler_; }
+    uint picturesWithTheseThings() const { return preview_.picturesWithTheseThings; }
 
 private:
     Chip::Work findingSurfaces() const;
@@ -278,6 +282,7 @@ private:
     ReusableTextures now_, before_;
     View viewBefore_;
     id<MTLBuffer> placementsBefore_;
+    std::array<int, kMaxFollowedThings> thingsBefore_{};
     Preview preview_;
 };
 
@@ -291,18 +296,50 @@ bool looksTheSame(const Look& a, const Look& b) {
            a.kind == b.kind && simd::all(a.patternAlong == b.patternAlong);
 }
 
-bool haveSameParts(const World& a, const World& b) {
-    if (a.thingCount() != b.thingCount()) return false;
-    for (size_t thing = 0; thing < a.thingCount(); ++thing) {
-        if (a.partOf(thing) != b.partOf(thing)) return false;
+std::map<int, std::vector<int>> thingsOfParts(const World& world) {
+    std::map<int, std::vector<int>> things;
+    for (size_t thing = 0; thing < world.thingCount(); ++thing) {
+        things[world.partOf(thing)].push_back(static_cast<int>(thing));
     }
-    return true;
+    return things;
 }
 
-bool lookTheSame(const World& a, const World& b) {
-    for (size_t thing = 0; thing < a.thingCount(); ++thing) {
-        const bool isSameShape = a.shapes()[a.shapeOf(thing)] == b.shapes()[b.shapeOf(thing)];
-        if (!isSameShape || !looksTheSame(a.placement(thing).look, b.placement(thing).look)) return false;
+// For each thing its number in the world before, or kNotThereBefore. The things of a part always come in the same
+// order.
+std::vector<int> matchThings(const World& world, const World& worldBefore) {
+    std::vector<int> thingsBefore(world.thingCount(), kNotThereBefore);
+    const std::map<int, std::vector<int>> partsBefore = thingsOfParts(worldBefore);
+    for (const auto& [part, things] : thingsOfParts(world)) {
+        const auto before = partsBefore.find(part);
+        if (before == partsBefore.end() || before->second.size() != things.size()) continue;
+        for (size_t i = 0; i < things.size(); ++i) thingsBefore[things[i]] = before->second[i];
+    }
+    return thingsBefore;
+}
+
+// Whether some things went and others came in the same moment. That is another scene.
+bool isAnotherScene(const World& worldBefore, const std::vector<int>& thingsBefore) {
+    const auto news = std::count(thingsBefore.begin(), thingsBefore.end(), kNotThereBefore);
+    const bool someWent = thingsBefore.size() - news < worldBefore.thingCount();
+    return news > 0 && someWent;
+}
+
+// The next two are for worlds with the same things.
+bool anyMoved(const World& world, const World& worldBefore, const std::vector<int>& thingsBefore) {
+    for (size_t thing = 0; thing < world.thingCount(); ++thing) {
+        const Placement &now = world.placement(thing), &before = worldBefore.placement(thingsBefore[thing]);
+        if (std::memcmp(now.toWorld, before.toWorld, sizeof now.toWorld) != 0) return true;
+    }
+    return false;
+}
+
+bool lookTheSame(const World& world, const World& worldBefore, const std::vector<int>& thingsBefore) {
+    for (size_t thing = 0; thing < world.thingCount(); ++thing) {
+        const int before = thingsBefore[thing];
+        const bool isSameShape =
+            world.shapes()[world.shapeOf(thing)] == worldBefore.shapes()[worldBefore.shapeOf(before)];
+        const bool isSameLook = looksTheSame(world.placement(thing).look, worldBefore.placement(before).look);
+        if (!isSameShape || !isSameLook) return false;
     }
     return true;
 }
@@ -325,8 +362,13 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     ReusableTextures& reusable = memory_->reusableOfNextPicture;
     reusable.tracedFinePixel = kFinePixelsInTurn[picturesRendered % 4];
     reusable.size = simd::make_uint2(tracedWidth_, tracedHeight_);
-    const bool reusesLast = last.memory && last.world && haveSameParts(*last.world, world);
-    scalerKnowsLast_ = reusesLast && last.scaler == scaler_ && lookTheSame(*last.world, world);
+    const std::vector<int> before = last.world ? matchThings(world, *last.world) : std::vector<int>{};
+    const bool reusesLast = last.memory && last.world && !isAnotherScene(*last.world, before);
+    std::copy_n(before.begin(), std::min<size_t>(before.size(), kMaxFollowedThings), thingsBefore_.begin());
+    const bool hasSameThings = reusesLast && world.thingCount() == last.world->thingCount();
+    // The scaler starts anew when a part comes or goes. Two pictures after a part was deleted it would show a pale
+    // image of it, even where it was told to forget.
+    scalerKnowsLast_ = hasSameThings && last.scaler == scaler_ && lookTheSame(world, *last.world, before);
     const bool gathersFinerDetail = scaler_ && scalerKnowsLast_;
     reusable.jitter = gathersFinerDetail ? jitterInFinePixels(picturesRendered) : simd::make_float2(0, 0);
     now_ = reusable;
@@ -344,11 +386,8 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     preview_.seed = settings.seed;
     preview_.mostBounces = settings.mostBounces;
     preview_.hasPictureBefore = reusesLast;
-    preview_.thingsMoved = !reusesLast;
-    for (size_t thing = 0; reusesLast && thing < world.thingCount(); ++thing) {
-        const Placement &now = world.placement(thing), &before = last.world->placement(thing);
-        if (std::memcmp(now.toWorld, before.toWorld, sizeof now.toWorld) != 0) preview_.thingsMoved = true;
-    }
+    preview_.picturesWithTheseThings = hasSameThings ? last.withTheseThings + 1 : 0;
+    preview_.thingsMoved = !hasSameThings || anyMoved(world, *last.world, before);
     preview_.maxHistoryFrames = kMaxHistoryFrames;
     preview_.jitter = now_.jitter;
     preview_.jitterBefore = before_.jitter;
@@ -365,6 +404,7 @@ void PreviewPasses::bindPictureBefore(id<MTLComputeCommandEncoder> encoder) cons
     [encoder setBuffer:things_.placements offset:0 atIndex:kPlacementsBuffer];
     [encoder setBytes:&viewBefore_ length:sizeof viewBefore_ atIndex:kViewBeforeBuffer];
     [encoder setBuffer:placementsBefore_ offset:0 atIndex:kPlacementsBeforeBuffer];
+    [encoder setBytes:thingsBefore_.data() length:sizeof thingsBefore_ atIndex:kThingsBeforeBuffer];
 }
 
 void PreviewPasses::bindScene(id<MTLComputeCommandEncoder> encoder) const {
@@ -781,6 +821,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     last.memory = memory;
     last.scaler = passes.usedScaler();
     last.world = world;
+    last.withTheseThings = passes.picturesWithTheseThings();
     last.view = view;
     last.placements = things.placements;
     return Outcome::Rendered;
