@@ -34,7 +34,9 @@
 #include "normalstore.h"
 #include "png.h"
 #include "process.h"
+#include "placement_tests.h"
 #include "scene_tests.h"
+#include "touching_tests.h"
 #include "selfcollision.h"
 #include "shapes.h"
 #include "simulated_arm.h"
@@ -3435,6 +3437,8 @@ int main() {
     testPng(scratch);
     testShapes();
     testProcess(scratch);
+    testTouching(scratch);
+    testPlacement(scratch);
     testScenes(scratch);
     endTest();
 

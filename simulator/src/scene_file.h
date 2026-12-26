@@ -2,13 +2,15 @@
 
 #include <atomic>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 
 #include "camera.h"
 #include "scene_layout.h"
 
-const size_t kMostPartsInScene = 100;
+const size_t kMostPartsInScene = 120;  // With the arm and the tables.
+const size_t kMostRobotsInScene = 6;
 const size_t kMostTrianglesInScene = 3000000;  // Of its STL parts, copies too.
 
 size_t stlTrianglesIn(const SceneLayout& layout);
@@ -28,7 +30,7 @@ struct SavedScene {
 bool saveScene(const std::filesystem::path& folder, const SavedScene& scene, std::string& error);
 
 // The parts get ids from `firstId` on. If anything in the folder is wrong, nothing is opened, and `error` says what.
-bool openScene(const std::filesystem::path& folder, const Footprint& armBase, int firstId,
+bool openScene(const std::filesystem::path& folder, const std::shared_ptr<const RobotModel>& robot, int firstId,
                const std::atomic<bool>& cancelled, SavedScene& scene, std::string& error);
 
 bool isScene(const std::filesystem::path& folder);

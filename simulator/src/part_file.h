@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "ready_mesh.h"
 
@@ -19,6 +20,11 @@ struct PartFile {
     std::string remark;
 };
 
-// Takes up to some seconds for a big file. `error` says in plain words what is wrong, with the file's name.
-bool readPartFile(const std::filesystem::path& path, StlUnits units, const std::atomic<bool>& cancelled,
-                  PartFile& file, std::string& error);
+// Several files become one part, and keep the places they have to each other. Takes up to some seconds for big ones.
+// `error` says in plain words what is wrong, with the file's name.
+bool readPartFiles(const std::vector<std::filesystem::path>& paths, StlUnits units, const std::atomic<bool>& cancelled,
+                   PartFile& file, std::string& error);
+inline bool readPartFile(const std::filesystem::path& path, StlUnits units, const std::atomic<bool>& cancelled,
+                         PartFile& file, std::string& error) {
+    return readPartFiles({path}, units, cancelled, file, error);
+}

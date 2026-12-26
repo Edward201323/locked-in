@@ -6,28 +6,9 @@
 
 #include "math3d.h"
 #include "ready_mesh.h"
+#include "robot_model.h"
 
-// Lengths are in metres, in the room's frame: the arm's base is at x = y = 0, and z goes up.
-
-struct Table {
-    double widthMetres = 0.52;
-    double depthMetres = 0.40;
-    double heightMetres = 0.03;
-    double centreXMetres = 0.09;
-    double centreYMetres = 0;
-
-    // Seen from above, from its outline with the rounded corners. Negative over the table.
-    double distanceTo(double x, double y) const;
-};
-
-struct Ground {
-    Table table;
-    double tableTopZ = 0;
-
-    double floorZ() const { return tableTopZ - table.heightMetres; }
-    double heightAt(double x, double y) const { return highestWithin(x, y, 0); }
-    double highestWithin(double x, double y, double radius) const;
-};
+// Lengths are in metres, in the room's frame: z goes up, and where the arm stands at first is x = y = 0.
 
 // Each from 0 to 1, as one sees them on a screen.
 struct PartColor {
@@ -35,42 +16,58 @@ struct PartColor {
 };
 Vec3 screenRgbOf(const PartColor& color);
 
-enum class PartShape { Box, Ball, Cylinder, Stl };
+enum class PartShape { Box, Ball, Cylinder, Stl, Table, Robot };
 
+// Everything in a scene is a part, the table and the arm too.
 struct Part {
     int id = 0;  // Tells parts apart while the program runs. Not saved.
     std::string name;
     PartShape shape = PartShape::Box;
     std::shared_ptr<const ReadyMesh> stl;  // Only for PartShape::Stl. Its middle is at the origin.
 
+    // Only for PartShape::Robot, which has no size and no color of its own.
+    std::shared_ptr<const RobotModel> robot;
+    bool followsArm = false;     // One robot in the scene does: it moves as the real arm, a recording or the sliders do.
+    std::vector<double> joints;  // How any other robot stands.
+
     Vec3 sizeMetres{0.04, 0.04, 0.04};  // Along the part's own axes, before it is turned.
     bool keepsProportions = false;
     double xMetres = 0;
     double yMetres = 0;
-    double liftMetres = 0;  // From the table or the floor under it to its lowest point.
-    Vec3 turnDegrees;       // About the room's x axis first, then y, then z.
+    double upMetres = 0;  // From the floor to its lowest point. For a robot, to the lowest point of its base.
+    Vec3 turnDegrees;     // About the room's x axis first, then y, then z.
     PartColor color;
+    bool isPainted = true;  // A table that is not has its own surface: dark linoleum on plywood.
 };
 
 struct SceneLayout {
-    Table table;
+    double floorZ = 0;
     std::vector<Part> parts;
+
+    const Part* find(int id) const;
+    Part* find(int id);
+    const Part& arm() const;  // The robot that follows the arm. Every scene has it.
 };
 
-bool operator==(const Table& a, const Table& b);
 bool operator==(const Part& a, const Part& b);
 bool operator==(const SceneLayout& a, const SceneLayout& b);
+
+// The arm on its table, as the program starts.
+SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot);
+
+// What the arm must not hit, and where it stands: the same layout with only the arm, the tables and the floor.
+SceneLayout surroundingsOfArm(const SceneLayout& layout);
+bool haveSameSurroundings(const SceneLayout& a, const SceneLayout& b);
 
 // From the mesh of an STL part to the part's size.
 Vec3 stretchOf(const Part& part);
 
-// How far the part goes from its middle in a direction of the room.
+// How far the part goes from its middle in a direction of the room. A robot's middle is where its base turns, and only
+// its base counts.
 double reachMetres(const Part& part, Vec3 direction);
 
-bool standsOnTable(const Part& part, const Table& table);
-
-// The part's axes and middle in the room. Its lowest point is at liftMetres above what it stands on.
-Mat4 worldFromPart(const Part& part, const Ground& ground);
+// The part's axes and middle in the room.
+Mat4 worldFromPart(const Part& part, double floorZ);
 
 struct Range {
     double low = 0, high = 0;
@@ -79,24 +76,21 @@ struct Range {
     double nearestTo(double value) const;
 };
 
-struct Footprint {
-    double lowX = 0, highX = 0, lowY = 0, highY = 0;
-};
-
-// Within these the table is always under the whole base of the arm.
-struct TableRanges {
-    Range width, depth, height, centreX, centreY;
-
-    bool hold(const Table& table) const;
-};
-TableRanges tableRangesFor(const Table& table, const Footprint& armBase);
-
 constexpr Range kPartSideMetres{0.001, 1};
-constexpr Range kPartLiftMetres{0, 1};
-struct PlaceRanges {
-    Range x, y;
-};
-PlaceRanges partPlacesAround(const Table& table);
+constexpr Range kTableSideMetres{0.06, 2};
+constexpr Range kTableHeightMetres{0.01, 1};
+constexpr Range kPartUpMetres{0, 2};
+constexpr Range kPartXMetres{-1.5, 1.5};
+constexpr Range kPartYMetres{-1.5, 1.5};
+Range sideRangeOf(const Part& part, int axis);
 
 // A mesh from a file can be flat. Then the side it does not have is 0 and stays 0.
 bool isFlatAlong(const Part& part, int axis);
+
+bool isTurnedOnlyAboutZ(const Part& part);
+
+// Where a thing put down at a place would stand: on the highest level table there, or else on the floor.
+double groundUpAt(const SceneLayout& layout, double x, double y);
+
+// The outline of a table, whose corners are round, seen from above in the table's own axes. Negative over the table.
+double distanceFromTableOutline(Vec3 tableSize, double x, double y);

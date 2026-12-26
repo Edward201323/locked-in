@@ -10,11 +10,15 @@ uniform mat4 uViewProjection;
 centroid out vec3 vPosition;
 centroid out vec3 vNormal;
 centroid out vec3 vLight;
+centroid out vec2 vOnTable;
+centroid out vec2 vNormalOnTable;
 
 void main() {
     vPosition = (uModel * vec4(aPosition, 1.0)).xyz;
-    vNormal = aNormal;
-    vLight = collectLight(vPosition, aNormal, 0, kLightPoints, 0.0, ivec2(0));
+    vNormal = mat3(uModel) * aNormal;
+    vLight = collectLight(vPosition, vNormal, 0, kLightPoints, 0.0, ivec2(0));
+    vOnTable = aPosition.xy;
+    vNormalOnTable = aNormal.xy;
     gl_Position = uViewProjection * vec4(vPosition, 1.0);
 }
 )";
@@ -23,6 +27,8 @@ const char* const kTableFragment = R"(
 centroid in vec3 vPosition;
 centroid in vec3 vNormal;
 centroid in vec3 vLight;
+centroid in vec2 vOnTable;
+centroid in vec2 vNormalOnTable;
 uniform sampler2D uTableLight;
 uniform sampler2D uReflectionAndHeight;
 uniform vec2 uPictureSize;
@@ -31,6 +37,9 @@ out vec4 fragColor;
 
 const float kRoughness = 0.27;
 const float kLinoleumThicknessMetres = 0.0021;
+
+// The grid and the grain stay where they are on a table that is moved. On the usual one the grid goes through the arm.
+const vec2 kPatternFromTableCentre = vec2(0.09, 0.0);
 
 float hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -89,7 +98,7 @@ float printedGrid(vec2 at) {
     vec2 pixel = 1.3 * vec2(length(vec2(dFdx(at.x), dFdy(at.x))), length(vec2(dFdx(at.y), dFdy(at.y)))) + 1e-7;
     vec2 toLine = abs(fract(at / kCellMetres - 0.5) - 0.5) * kCellMetres;
     vec2 covered = coveredByLine(toLine, 0.5 * kLineMetres, pixel);
-    float inside = smoothstep(0.0, max(pixel.x, pixel.y), -distanceOutsideTable(at - uTableCentre) - kMarginMetres);
+    float inside = smoothstep(0.0, max(pixel.x, pixel.y), -distanceOutsideTable(vOnTable) - kMarginMetres);
     return max(covered.x, covered.y) * inside * (0.9 + 0.1 * blots(at + 2.3, 0.004));
 }
 
@@ -106,9 +115,9 @@ vec3 plywoodLayer(float index, float edgeRunsAlongX, float alongEdge) {
     return mix(kLongFibres, kFibreEnds, endsShown) * (1.0 + 0.10 * grain + tone + stains);
 }
 
-vec3 plywoodColor(vec3 normal) {
+vec3 plywoodColor(vec2 at) {
     const float kLayerMetres = 0.00139;
-    float alongEdge = vPosition.x + vPosition.y;
+    float alongEdge = at.x + at.y;
     float height = vPosition.z - uPaperHeight + 0.00012 * blots(vec2(alongEdge, vPosition.z * 0.5), 0.02);
     float layer = height / kLayerMetres;
     float pixel = fwidth(layer) + 1e-4;
@@ -118,7 +127,7 @@ vec3 plywoodColor(vec3 normal) {
     float halfGlue = 0.075 + 0.5 * pixel;
     float aboveJoint = clamp(fromJoint / softPixel + 0.5, 0.0, 1.0);
     float glue = coveredByLine(vec2(fromJoint), halfGlue, vec2(softPixel)).x;
-    float edgeRunsAlongX = square(normal.y) / max(dot(normal.xy, normal.xy), 1e-6);
+    float edgeRunsAlongX = square(vNormalOnTable.y) / max(dot(vNormalOnTable, vNormalOnTable), 1e-6);
     vec3 layerBelow = plywoodLayer(joint - 1.0, edgeRunsAlongX, alongEdge);
     vec3 layerAbove = plywoodLayer(joint, edgeRunsAlongX, alongEdge);
     vec3 layers = mix(layerBelow, layerAbove, aboveJoint);
@@ -128,7 +137,7 @@ vec3 plywoodColor(vec3 normal) {
 }
 
 vec3 lightOnTop() {
-    vec2 at = 0.5 + 0.5 * (vPosition.xy - uTableCentre) / uTableHalf;
+    vec2 at = 0.5 + 0.5 * vOnTable / uTableHalf;
     vec2 pixelSize = 1.0 / vec2(textureSize(uTableLight, 0));
     vec3 light = vec3(0.0);
     for (int i = 0; i < 4; ++i) {
@@ -198,15 +207,16 @@ void main() {
     vec3 light = mix(vLight, lightOnTop(), smoothstep(0.99, 0.9999, normal.z));
     vec3 reflected = environmentReflection(reflect(-toEye, normal), kRoughness);
     if (isTop) reflected = withArmReflection(reflected);
+    vec2 at = vOnTable + kPatternFromTableCentre;
     vec3 matte;
     float shiny;
     if (uTableTop - vPosition.z < kLinoleumThicknessMetres) {
-        matte = mottledLinoleumColor(vPosition.xy);
-        shiny = linoleumShine(vPosition.xy);
-        addLinoleumSpeck(vPosition.xy, matte);
-        if (uGrid && isTop) matte = mix(matte, kInkColor, kInkOpacity * printedGrid(vPosition.xy));
+        matte = mottledLinoleumColor(at);
+        shiny = linoleumShine(at);
+        addLinoleumSpeck(at, matte);
+        if (uGrid && isTop) matte = mix(matte, kInkColor, kInkOpacity * printedGrid(at));
     } else {
-        matte = plywoodColor(normal);
+        matte = plywoodColor(at);
         shiny = 0.5;
     }
     vec3 shine = shiny * fresnel(vec3(0.04), max(dot(normal, toEye), 0.0), kRoughness);

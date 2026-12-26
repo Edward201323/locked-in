@@ -1,0 +1,64 @@
+#pragma once
+
+#include <optional>
+#include <vector>
+
+#include "../scene_layout.h"
+#include "part_bodies.h"
+
+// Keeps the parts of a scene out of each other. Those that are inside each other already do not hold each other back, but
+// they cannot be moved deeper into each other.
+class Placement {
+public:
+    static constexpr int kFloor = -1;  // In place of a part's id. The floor counts for robots, whose arm can reach under it.
+
+    void setArmJoints(const std::vector<double>& joints) { bodies_.setArmJoints(joints); }
+
+    struct Pair {
+        int partId, otherId;
+    };
+    std::vector<Pair> insideEachOther(const SceneLayout& layout);
+
+    // The first part that is not the same in both layouts and would be inside another one, and which one that is.
+    std::optional<Pair> hindrance(const SceneLayout& before, const SceneLayout& after);
+
+    // How much of a level way a part can go. It slides along what it meets.
+    Vec3 levelWay(const SceneLayout& layout, const Part& part, Vec3 way);
+    struct StraightWay {
+        Vec3 done;
+        std::optional<int> stoppedBy;  // The id of a part.
+    };
+    StraightWay straightWay(const SceneLayout& layout, const Part& part, Vec3 way);
+
+    // The parts that go up or down with the top of a part, as they stand on it, or on something that does.
+    std::vector<int> carriedBy(const SceneLayout& layout, int partId, bool goesDown);
+    bool hangsInTheAir(const SceneLayout& layout, const Part& part);
+
+    // The part on the ground at the free place nearest to another, rather on a table than on the floor. Nothing if it does
+    // not fit anywhere.
+    std::optional<Part> onFreePlace(const SceneLayout& layout, Part part, double nearX, double nearY);
+
+private:
+    struct Checked {
+        Part part;
+        std::vector<double> armJoints;
+    };
+    struct Depth {
+        double metres;
+        Vec3 wayOut;
+    };
+
+    bool areInsideEachOther(const Part& a, const Part& b);
+    bool isInFloor(const Part& part);
+    bool goesDeeper(const Part& before, const Part& after, const Part& otherBefore, const Part& otherAfter);
+    Depth depthOf(const Body& body, const Body& other) const;
+    bool standsOn(const Part& part, const Part& other);
+
+    std::vector<const Part*> partsInTheWay(const SceneLayout& layout, const Part& part, bool alreadyInside);
+    Vec3 slide(const Body& body, const std::vector<const Part*>& inTheWay, Vec3 way);
+    bool isFree(const Body& body, const std::vector<const Part*>& others);
+
+    PartBodies bodies_;
+    std::vector<Checked> checked_;
+    std::vector<Pair> found_;
+};

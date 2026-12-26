@@ -72,14 +72,27 @@ std::string centimetres(double metres, int decimals) {
     return text;
 }
 
-std::string motorQuestion(const MenuState& menu, const Table& table) {
+std::string surroundingsQuestion(const SceneLayout& layout) {
+    std::vector<const Part*> tables;
+    for (const Part& part : layout.parts) {
+        if (part.shape == PartShape::Table) tables.push_back(&part);
+    }
+    if (tables.empty()) return " This scene has no table, so the arm is only kept off the floor. Is that how it stands?";
+    if (tables.size() > 1) {
+        return " The arm is kept off the " + std::to_string(tables.size()) +
+               " tables of this scene. Is that how it really stands?";
+    }
+    const Vec3 size = tables[0]->sizeMetres;
+    return " The arm is kept off the table of this scene, " + centimetres(size.x, 0) + " x " + centimetres(size.y, 0) +
+           " cm. Is that the table it stands on?";
+}
+
+std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
     const std::string question =
         "This switches the real arm's motors on, and the arm goes stiff. If it is not folded at rest it folds itself "
         "there first. Keep your hands clear.";
     if (menu.page == Page::ConfirmDriveArm) {
-        if (table == Table{}) return question;
-        return question + " The arm is kept off the table of this scene, " + centimetres(table.widthMetres, 0) + " x " +
-               centimetres(table.depthMetres, 0) + " cm. Is that the table it stands on?";
+        return editor.hasUsualSurroundings() ? question : question + surroundingsQuestion(editor.layout());
     }
     const double intoTable = menu.recordingAndTable ? menu.recordingAndTable->intoTableMetres : 0;
     if (!isWorthSaying(intoTable)) return question;
@@ -88,9 +101,27 @@ std::string motorQuestion(const MenuState& menu, const Table& table) {
 }
 
 Notice buildPageHint(const MenuState& menu, const SceneEditor& editor) {
+    if (!menu.build.filesAskedAbout.empty()) {
+        return {"Are these " + std::to_string(menu.build.filesAskedAbout.size()) +
+                    " files one object? Then they keep the positions they have to each other.",
+                false};
+    }
     if (menu.build.choosingScene) return {"Pick a scene to open.", false};
-    if (editor.selected()) return {"Drag " + editor.selected()->name + " in the view to move it.", false};
-    return {"Click a part to pick it. You can also drop STL files on this window.", false};
+    if (!editor.insideEachOther().empty()) {
+        const Placement::Pair& pair = editor.insideEachOther()[0];
+        const size_t more = editor.insideEachOther().size() - 1;
+        const std::string others = more ? " So are " + std::to_string(more) + " more pairs." : "";
+        const bool isInFloor = pair.otherId == Placement::kFloor;
+        return {editor.nameOf(pair.partId) + (isInFloor ? " is in the floor. Drag it up." :
+                    " and " + editor.nameOf(pair.otherId) + " are inside each other. Drag one of them out.") + others,
+                true};
+    }
+    if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
+    const std::string& name = editor.selected()->name;
+    if (editor.selectedHangsInTheAir()) {
+        return {name + " hangs in the air. \"Put down\" lowers it onto what is below.", false};
+    }
+    return {"Drag " + name + " to move it, and the arrows above it to lift it.", false};
 }
 
 }
@@ -100,7 +131,7 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
     if (menu.leaving.step == LeavingScene::Step::Asked) return {leavingQuestion(menu.leaving), true};
     if (menu.leaving.step == LeavingScene::Step::SavingFirst) return {editor.busyWith(), false};
     if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) {
-        return {motorQuestion(menu, editor.layout().table), true};
+        return {motorQuestion(menu, editor), true};
     }
     if (menu.page == Page::ConfirmDelete) {
         return {"Delete the recording " + menu.selectedRecording + "? This cannot be undone.", true};

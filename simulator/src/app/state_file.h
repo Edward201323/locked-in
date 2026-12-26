@@ -11,12 +11,14 @@
 #include "frame_stats.h"
 #include "gripper_target.h"
 #include "menu.h"
+#include "part_in_view.h"
 #include "recording_list.h"
 #include "user_input.h"
 #include "view_camera.h"
 
 struct StateSources {
     ViewSize currentView() const;
+    ViewOfScene viewOfScene() const { return {camera, currentView(), sceneItems, linkPosesInRoom, renderer.meshes()}; }
 
     GLFWwindow* window;
     bool interactive;
@@ -38,6 +40,8 @@ struct StateSources {
     const FrameStats& stats;
     const TracedViews& tracedViews;
     const SceneEditor& editor;
+    const SceneItems& sceneItems;
+    const std::vector<Mat4>& linkPosesInRoom;
 };
 
 void writeState(std::ostream& out, const StateSources& from);

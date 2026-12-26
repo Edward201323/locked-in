@@ -20,6 +20,7 @@ public:
 
     int addMesh(Mesh mesh) { return meshes_.add(std::move(mesh)); }
     MeshList& meshes() { return meshes_; }
+    const MeshList& meshes() const { return meshes_; }
 
     void render(int width, int height, double seconds, const SceneView& scene, const std::vector<DrawItem>& items);
     void prepareOtherStyles(int width, int height, const SceneView& scene, const std::vector<DrawItem>& items);
