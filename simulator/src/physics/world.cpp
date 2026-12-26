@@ -853,6 +853,13 @@ void World::moveBodies() {
         movers[joint.a].isNear = movers[joint.b].isNear = true;
     }
 
+    // What an arm squeezes comes nearer in each part again, because the arm is heavy and driven. That is no blow that is over.
+    std::vector<bool> isHeld(bodies_.size());
+    for (const Joint& joint : joints) {
+        if (!joint.isLinked) continue;
+        for (int body : {joint.a, joint.b}) isHeld[body] = isHeld[body] || movers[body].isFree;
+    }
+
     const auto prepareLinks = [&] {
         for (Joint& joint : joints) {
             if (joint.isLinked) prepare(joint, &rows[joint.first], movers[joint.a], movers[joint.b]);
@@ -961,6 +968,7 @@ void World::moveBodies() {
         if (linkage.count() > 0) linkage.end(anyHit);
         // A blow is over at once and must not be there again in the next part.
         for (const Joint& joint : joints) {
+            if (isHeld[joint.a] || isHeld[joint.b]) continue;
             for (int i = 0; anyHit && joint.mayHit && i < joint.count; ++i) {
                 Row& row = rows[joint.first + i];
                 if (isHit(row)) row.pushed = row.rubbed1 = row.rubbed2 = 0;

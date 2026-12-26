@@ -320,6 +320,101 @@ void testSwinging() {
     }
 }
 
+struct Grip {
+    double deepest = 0, shoved = 0;  // While it closes, in metres.
+    double slid = 0, force = 0;      // After that.
+    double canBear = 0;              // What its friction can hold up at the most, in newtons.
+    bool isBetween = false, isHeld = false;
+};
+
+// The gripper closes on a box that rests on a small plate, as fast as a slider moves it. Then the plate goes away.
+Grip gripBox(const std::vector<double>& degrees, double kg, double side, double friction, bool isArmFirm) {
+    ArmScene scene(modelAngles(degrees));
+    World& world = scene.world;
+    const int gripper = scene.body("gripper_link"), jaw = scene.body("moving_jaw_so101_v1_link"), jawHinge = scene.hinge(kGripper);
+    for (int k = 0; isArmFirm && k < kGripper; ++k) {
+        physics::Motor firm = servoMotor(kServo7Volts, kArmMotors.volts, kGearOfSeller);
+        firm.torquePerVolt *= 100;
+        world.setMotor(scene.hinge(k), firm);
+    }
+    scene.run(1);
+    const physics::Pose place{{-0.0064 + side / 2, 0, -0.085}, {}};  // In the gripper's axes, a millimetre from the still finger.
+    const Vec3 at = (world.pose(gripper) * place).position;
+    const int thing = world.add(bodyOf(physics::box({side, side, side}), world.pose(gripper) * place,
+                                       physics::Material{kg / (side * side * side), friction, 0.1, 0.01}));
+    const double kPlate = 0.012, kClosing = 3, began = world.seconds();
+    BodyPlan plate = bodyOf(physics::box({kPlate, kPlate, kPlate}), {}, {}, Motion::OnPath);
+    plate.path = [=](double seconds) {
+        const double down = 0.5 * std::max(0.0, seconds - began - kClosing);
+        return physics::Pose{{at.x, at.y, at.z - (side + kPlate) / 2 - down}, {}};
+    };
+    world.add(plate);
+
+    Grip grip;
+    const auto inGripper = [&] { return (opposite(world.pose(gripper)) * world.pose(thing)).position; };
+    const auto pressOf = [&](int finger) {
+        double sum = 0;
+        for (const Touch& touch : world.touches()) {
+            if (std::minmax(touch.bodyA, touch.bodyB) != std::minmax(finger, thing)) continue;
+            sum += touch.forceNewtons;
+            grip.deepest = std::max(grip.deepest, -touch.gapMetres);
+        }
+        return sum;
+    };
+    const double kTop = 40 * kRadiansPerDegree, kFaster = 60 * kRadiansPerDegree, kShut = -10 * kRadiansPerDegree;
+    double goal = world.angle(jawHinge), speed = 0;
+    while (world.seconds() < began + kClosing) {
+        speed = std::min(kTop, speed + kFaster * kStep);
+        goal = std::max(kShut, goal - speed * kStep);
+        world.setGoal(jawHinge, {goal, goal > kShut ? -speed : 0});
+        world.step();
+        pressOf(gripper), pressOf(jaw);
+        const Vec3 moved = inGripper() - place.position;
+        grip.shoved = std::max(grip.shoved, std::hypot(moved.y, moved.z));  // Along the fingers.
+    }
+    grip.isBetween = pressOf(gripper) > 1 && pressOf(jaw) > 1;
+    const Vec3 held = inGripper();
+    for (long i = stepsIn(10); i > 0; --i) {
+        world.step();
+        grip.slid = std::max(grip.slid, length(inGripper() - held));
+    }
+    grip.force = pressOf(jaw);
+    for (const Touch& touch : world.touches()) {
+        if (touch.bodyA != thing && touch.bodyB != thing) continue;
+        const double up = touch.normal.z * (touch.bodyB == thing ? 1 : -1);
+        grip.canBear += touch.forceNewtons * (up + std::sqrt(friction * kPlastic.friction * (1 - up * up)));
+    }
+    grip.isHeld = grip.slid < side && pressOf(gripper) > 1 && grip.force > 1;
+    return grip;
+}
+
+void testGrip() {
+    test("arm: its gripper closes on a light box without pushing it into a finger, and holds it for 10 s");
+    for (double kg : {0.02, 0.005, 0.1}) {
+        const Grip grip = gripBox({0, 0, 0, 0, 90, 45}, kg, 0.02, kPlastic.friction, false);
+        std::printf("      %3.0f g: %.2f mm deep, shoved %.2f mm, then slid %.3f mm, held with %.1f N\n", kg * 1000,
+                    grip.deepest * 1000, grip.shoved * 1000, grip.slid * 1000, grip.force);
+        CHECK(grip.isBetween && grip.isHeld);
+        CHECK_MSG(grip.deepest < 0.002, number(grip.deepest));
+        CHECK_MSG(grip.shoved < 0.005, number(grip.shoved));
+        CHECK_MSG(grip.slid < 0.0001, number(grip.slid));
+    }
+
+    test("arm: its gripper drops a box that is too heavy for its friction, and holds one that is not quite");
+    // The fingers point down. If they were level, a box that they don't hold at its middle would also turn between them.
+    const std::vector<double> down = {0, 0, 0, 90, 0, 45};
+    const double friction = 0.4, side = 0.02;
+    const Grip light = gripBox(down, 0.1, side, friction, true);
+    CHECK(light.isBetween && light.isHeld);
+    const double most = light.canBear / kGravity;
+    const Grip under = gripBox(down, 0.8 * most, side, friction, true), over = gripBox(down, 1.2 * most, side, friction, true);
+    std::printf("      pressing with %.1f N it should hold %.0f g; %.0f g slid %.2f mm, %.0f g slid %.0f mm\n", light.force,
+                most * 1000, 800 * most, under.slid * 1000, 1200 * most, over.slid * 1000);
+    CHECK(under.isBetween && over.isBetween);
+    CHECK_MSG(under.isHeld && under.slid < 0.001, number(under.slid));
+    CHECK_MSG(!over.isHeld, number(over.slid));
+}
+
 void testHits() {
     test("arm: whatever it hits, no hinge opens, nothing is thrown, and it stops there");
     const Robot& robot = armFiles().arm.robot;
@@ -441,6 +536,7 @@ void testArm() {
     testLifting();
     testRealSag();
     testSwinging();
+    testGrip();
     testHits();
     testFollowing();
 }
