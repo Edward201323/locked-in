@@ -44,39 +44,42 @@ inline float3 inAxesOfPattern(float3 inPartMetres, float3 along) {
 inline float3 woodColor(float3 color, float3 at, float pixelMetres) {
     const float kRingMetres = 0.0040f;
     const float kFibreMetres = 0.0005f;
-    const float kAverageLateWood = 0.19f;
-    const float3 kLateWoodTint = vec3(0.52f, 0.39f, 0.28f);
+    const float kAverageLateWood = 0.20f;
+    const float3 kEarlyWoodTint = vec3(1.12f, 1.14f, 1.16f);
+    const float3 kLateWoodTint = vec3(0.58f, 0.46f, 0.37f);
     const float2 fromMiddleOfTree = vec2(at.x + 0.034f - 0.10f * at.z, at.y - 0.052f + 0.06f * at.z);
     const float bend = 0.0032f * smoothBlotches(at / vec3(0.028f, 0.028f, 0.09f)) +
                        0.0007f * smoothBlotches(at / vec3(0.006f, 0.006f, 0.05f));
-    const float rings = (length(fromMiddleOfTree) + bend) / kRingMetres;
+    const float years = (length(fromMiddleOfTree) + bend) / kRingMetres;
+    const float rings = years + 0.35f * sin(1.1f * years) + 0.15f * sin(2.7f * years);
     const float ring = floor(rings);
     const float inRing = rings - ring;
-    const float darkness = 0.55f + 0.45f * randomFromPoint(vec3(ring, 7.0f, 3.0f));
-    const float lateWood = darkness * smoothstep(0.42f, 0.90f, inRing) * (1.0f - smoothstep(0.93f, 1.0f, inRing));
+    const float darkness = 0.25f + 0.75f * randomFromPoint(vec3(ring, 7.0f, 3.0f));
+    const float lateWood = darkness * smoothstep(0.35f, 0.88f, inRing) * (1.0f - smoothstep(0.88f, 1.0f, inRing));
     const float fibres = smoothBlotches(at / vec3(kFibreMetres, kFibreMetres, 40.0f * kFibreMetres));
-    return color * mix(vec3(1.08f), kLateWoodTint,
+    return color * mix(kEarlyWoodTint, kLateWoodTint,
                        mix(kAverageLateWood, lateWood, seenInPixel(pixelMetres, kRingMetres))) *
-           (1.0f + 0.10f * fibres * seenInPixel(pixelMetres, kFibreMetres));
+           (0.96f + 0.04f * fibres * seenInPixel(pixelMetres, kFibreMetres));
 }
 
 // The scratches of brushed metal: how far the surface leans over at a point, as a share of the most.
 inline float leanOfScratches(float3 at, float pixelMetres) {
-    const float kFineMetres = 0.0003f;
-    const float kCoarseMetres = 0.0012f;
-    return 0.6f * smoothBlotches(at / vec3(kFineMetres, kFineMetres, 100.0f * kFineMetres)) *
+    const float kFineMetres = 0.0004f;
+    const float kCoarseMetres = 0.0010f;
+    const float kLengthMetres = 0.09f;
+    return 0.6f * smoothBlotches(at / vec3(kFineMetres, kFineMetres, kLengthMetres)) *
                seenInPixel(pixelMetres, kFineMetres) +
-           0.4f * smoothBlotches(at / vec3(kCoarseMetres, kCoarseMetres, 60.0f * kCoarseMetres)) *
+           0.4f * smoothBlotches(at / vec3(kCoarseMetres, kCoarseMetres, kLengthMetres)) *
                seenInPixel(pixelMetres, kCoarseMetres);
 }
 
 // At right angles to the scratches, at their ends, there is nothing of them.
 inline float3 normalOnScratches(float3 normal, float3 along, float lean) {
-    return normalize(normal + cross(normal, along) * (0.10f * lean));
+    return normalize(normal + cross(normal, along) * (0.035f * lean));
 }
 
 inline float brightnessOfScratches(float3 normal, float3 along, float lean) {
-    return 1.0f + 0.12f * lean * length(cross(normal, along));
+    return 1.0f + 0.17f * lean * length(cross(normal, along));
 }
 
 }

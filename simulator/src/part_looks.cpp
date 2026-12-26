@@ -37,9 +37,9 @@ std::vector<PartLook> looksOf(const Part& part) {
     const double kWhitestPaint = 0.93;  // On the screen. It throws back 85 % of the light.
     if (hasTableTopsOwnLook(part)) return looksOfPlainTable(part);
     const MaterialLook& look = part.look;
-    const Vec3 white{1, 1, 1};
+    const Vec3 paleBlue{0.80, 0.93, 1};
     const Vec3 ownColor = part.isPainted ? screenRgbOf(part.color) : look.bareColor;
-    const Vec3 color = ownColor * (1 - look.paleness) + white * look.paleness;
+    const Vec3 color = ownColor * (1 - look.paleness) + paleBlue * look.paleness;
     return {{meshKeyOf(part), scaling(stretchOfMesh(part)),
              {color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(part.sizeMetres)}}};
 }

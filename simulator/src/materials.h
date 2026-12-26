@@ -7,7 +7,7 @@ struct MaterialLook {
     double roughness = 0.45;
     double metallic = 0;
     Pattern pattern = Pattern::None;
-    double paleness = 0;  // The share of white that is mixed into the color.
+    double paleness = 0;  // The share of a pale blue, that of ice, that is mixed into the color.
     Vec3 bareColor{};     // On the screen, of a table that is not painted. A table top has its own surface instead.
 };
 
