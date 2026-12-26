@@ -34,6 +34,16 @@ struct SeenSurface {
 inline bool isEmpty(SeenSurface surface) { return surface.inverseDepth <= 0.0f; }
 inline uint ownerOf(SeenSurface surface) { return surface.ownerAndFlag & kOwnerMask; }
 
+// What the same surface was called in the picture before, or kNoOwner. Things get other numbers when a part is added or
+// deleted.
+inline uint ownerAndFlagBefore(SeenSurface surface, constant int* thingsBefore) {
+    const uint owner = ownerOf(surface);
+    if (owner < kFirstThingOwner || owner == kOwnerOfAllFurtherThings) return surface.ownerAndFlag;
+    const int thingBefore = thingsBefore[owner - kFirstThingOwner];
+    if (thingBefore == kNotThereBefore || thingBefore >= int(kMaxFollowedThings)) return kNoOwner;
+    return (kFirstThingOwner + uint(thingBefore)) | (surface.ownerAndFlag & kBareMetalFlag);
+}
+
 inline uint2 packed(SeenSurface surface) {
     const float3 n = surface.normal / max(abs(surface.normal.x) + abs(surface.normal.y) + abs(surface.normal.z), 1e-9f);
     const float2 folded = (1.0f - abs(n.yx)) * select(float2(-1.0f), float2(1.0f), n.xy >= 0.0f);
@@ -100,29 +110,35 @@ struct ReusableLight {
 
 struct ReprojectedPlace {
     bool exists;
+    uint ownerAndFlag;
     float2 inPicture;
     float inverseDepth;
     float directionChange;
     float3 point, normal;
 };
 
-constant ReprojectedPlace kNoPlaceBefore = {false, float2(-1.0f), 0.0f, 1.0f, float3(0.0f), float3(0.0f)};
+constant ReprojectedPlace kNoPlaceBefore = {false,        kNoOwner,     float2(-1.0f), 0.0f,
+                                             1.0f, float3(0.0f), float3(0.0f)};
 
 inline ReprojectedPlace reprojectedIntoPictureBefore(SeenSurface surface, float3 direction, constant View& view,
                                                      device const Placement* placements, constant View& viewBefore,
-                                                     device const Placement* placementsBefore) {
+                                                     device const Placement* placementsBefore,
+                                                     constant int* thingsBefore) {
     ReprojectedPlace before = kNoPlaceBefore;
     const uint owner = ownerOf(surface);
     if (isEmpty(surface) || owner == kOwnerOfAllFurtherThings) return before;
+    before.ownerAndFlag = ownerAndFlagBefore(surface, thingsBefore);
+    if (before.ownerAndFlag == kNoOwner) return before;
     const bool isOnThing = owner >= kFirstThingOwner;
     const uint thing = isOnThing ? owner - kFirstThingOwner : 0u;
+    device const Placement& placementBefore = placementsBefore[isOnThing ? thingsBefore[thing] : 0];
     const float3 point = view.eye + direction / surface.inverseDepth;
     const float3 pointBefore =
-        isOnThing ? transformPoint(placementsBefore[thing].toWorld, transformPoint(placements[thing].toLocal, point))
+        isOnThing ? transformPoint(placementBefore.toWorld, transformPoint(placements[thing].toLocal, point))
                   : point;
     before.point = pointBefore;
     before.normal =
-        isOnThing ? normalize(transformDirection(placementsBefore[thing].toWorld,
+        isOnThing ? normalize(transformDirection(placementBefore.toWorld,
                                                  transformDirection(placements[thing].toLocal, surface.normal)))
                   : surface.normal;
     const float3 fromEye = pointBefore - viewBefore.eye;
@@ -135,7 +151,7 @@ inline ReprojectedPlace reprojectedIntoPictureBefore(SeenSurface surface, float3
     const float3 seenBefore = normalize(fromEye);
     const float3 seenBeforeOnThingNow =
         isOnThing ? transformDirection(placements[thing].toWorld,
-                                       transformDirection(placementsBefore[thing].toLocal, seenBefore))
+                                       transformDirection(placementBefore.toLocal, seenBefore))
                   : seenBefore;
     before.directionChange = length(seenBeforeOnThingNow - normalize(point - view.eye));
     before.exists = all(before.inPicture >= 0.0f) && all(before.inPicture <= 1.0f);
@@ -144,6 +160,7 @@ inline ReprojectedPlace reprojectedIntoPictureBefore(SeenSurface surface, float3
 
 inline bool wasThere(ReprojectedPlace place, SeenSurface other, uint2 pixelBefore, constant Preview& preview,
                      constant View& viewBefore) {
+    if (other.ownerAndFlag != place.ownerAndFlag) return false;
     if (abs(other.inverseDepth - place.inverseDepth) > 0.03f * place.inverseDepth) return false;
     const float2 finePixel = float2(pixelBefore * kFinePixelsAcrossPixel + preview.tracedFinePixelBefore);
     const float2 inPicture = (finePixel + 0.5f + preview.jitterBefore) /
@@ -155,12 +172,13 @@ inline bool wasThere(ReprojectedPlace place, SeenSurface other, uint2 pixelBefor
     return distanceFromPlane < 0.12f * length(toOther) + 0.5f * pixelWidth && dot(other.normal, place.normal) > 0.9f;
 }
 
+constant float kMaxDirectionChangeOverHistory = 0.1f;
+
 inline float2 usableHistoryFramesOfMatteAndRest(float4 guide, float4 guideBefore, float2 historyFramesBefore,
                                                 float directionChange, float maxHistoryFrames) {
     const float kToleratedShareOfBrightness = 0.03f;
     const float kSquaredChangeWithinNoise = 2.0f;
     const float kSquaredChangeBeyondNoise = 9.0f;
-    const float kMaxDirectionChangeOverHistory = 0.1f;
     const float2 brightness = brightnessOfMatteAndRest(guide);
     const float2 brightnessBefore = brightnessOfMatteAndRest(guideBefore);
     const float2 squaredNoiseBefore = squaredNoiseOfMatteAndRest(guideBefore);
@@ -397,6 +415,23 @@ inline float2 placeOfMirrorImageBefore(SeenSurface own, float3 direction, float 
                   0.5f - 0.5f * dot(fromEye, viewBefore.up) / (depth * dot(viewBefore.up, viewBefore.up)));
 }
 
+inline float3 averageShineAround(uint2 at, SeenSurface own, int2 size, texture2d<float, access::read> rest,
+                                 texture2d<uint, access::read> surfaces) {
+    float3 sum = float3(0.0f);
+    float count = 0.0f;
+    for (int y = -2; y <= 2; ++y) {
+        for (int x = -2; x <= 2; ++x) {
+            const int2 neighbour = int2(at) + 2 * int2(x, y);
+            if (any(neighbour < 0) || any(neighbour >= size)) continue;
+            const SeenSurface other = unpacked(surfaces.read(uint2(neighbour)).xy);
+            if (other.ownerAndFlag != own.ownerAndFlag || dot(other.normal, own.normal) < 0.98f) continue;
+            sum += rest.read(uint2(neighbour)).xyz;
+            count += 1.0f;
+        }
+    }
+    return sum / max(count, 1.0f);
+}
+
 }
 
 kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
@@ -405,6 +440,7 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
                               device const Placement* placements [[buffer(kPlacementsBuffer)]],
                               constant View& viewBefore [[buffer(kViewBeforeBuffer)]],
                               device const Placement* placementsBefore [[buffer(kPlacementsBeforeBuffer)]],
+                              constant int* thingsBefore [[buffer(kThingsBeforeBuffer)]],
                               texture2d<float, access::read> matteLightIn [[texture(kMatteLightTexture)]],
                               texture2d<float, access::read> restIn [[texture(kRestTexture)]],
                               texture2d<float, access::read> shineIn [[texture(kShineTexture)]],
@@ -426,6 +462,7 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
     const float kMaxHistoryFramesOfStillThings = 8.0f;
     const float kReachOverSpreadOfShine = 0.3f;
     const float kReachOverSpreadOfMetal = 1.0f;
+    const float kFewPictures = 8.0f;
     ReusableLight light = {matteLightIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
     const SeenSurface own = unpacked(surfaces.read(at).xy);
     const float alpha = shineIn.read(at).y;
@@ -443,7 +480,8 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
     const float3 direction = directionThroughPixel(preview, view, at);
     ReprojectedPlace place = kNoPlaceBefore;
     if (preview.hasPictureBefore) {
-        place = reprojectedIntoPictureBefore(own, direction, view, placements, viewBefore, placementsBefore);
+        place = reprojectedIntoPictureBefore(own, direction, view, placements, viewBefore, placementsBefore,
+                                             thingsBefore);
     }
     float2 fromAfar = shineIn.read(at).zw, fromAfarBefore = float2(0.0f);
     ReusableLight before = {float4(0.0f), float4(0.0f), float4(0.0f), float2(0.0f)};
@@ -472,8 +510,7 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
                 const bool isInside = all(neighbour >= 0) && all(neighbour < sizeBefore);
                 const uint2 pixel = uint2(clamp(neighbour, int2(0), sizeBefore - 1));
                 const SeenSurface other = unpacked(surfacesBefore.read(pixel).xy);
-                if (!isInside || other.ownerAndFlag != own.ownerAndFlag ||
-                    !wasThere(place, other, pixel, preview, viewBefore)) {
+                if (!isInside || !wasThere(place, other, pixel, preview, viewBefore)) {
                     allWereThere = false;
                     continue;
                 }
@@ -524,7 +561,7 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
                 const uint2 pixel = uint2(clamp(neighbour, int2(0), sizeBefore - 1));
                 const SeenSurface other = unpacked(surfacesBefore.read(pixel).xy);
                 bool isUsable =
-                    isInside && other.ownerAndFlag == own.ownerAndFlag && dot(other.normal, own.normal) > 0.98f;
+                    isInside && other.ownerAndFlag == place.ownerAndFlag && dot(other.normal, own.normal) > 0.98f;
                 if (isUsable) {
                     const float2 finePixel = float2(pixel * kFinePixelsAcrossPixel + preview.tracedFinePixelBefore);
                     const float2 seenAt = (finePixel + 0.5f + preview.jitterBefore) /
@@ -554,6 +591,15 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
         } else {
             before.historyFrames.y = 0.0f;
         }
+    }
+    // What a deleted part hid has no pictures before. There, a path that finds something bright by chance is a white
+    // dot. So the shine borrows from the pixels around for a few pictures. On bare metal that would blur all there is.
+    const bool isNewHere = float(preview.picturesWithTheseThings) < kFewPictures &&
+                           before.historyFrames.y < kFewPictures &&
+                           directionChange * kFewPictures < kMaxDirectionChangeOverHistory;
+    if (isNewHere && !isEmpty(own) && (own.ownerAndFlag & kBareMetalFlag) == 0u) {
+        const float3 around = averageShineAround(at, own, int2(preview.width, preview.height), restIn, surfaces);
+        light.rest.xyz = mix(around, light.rest.xyz, before.historyFrames.y / kFewPictures);
     }
     if (any(before.historyFrames > 0.0f)) {
         float2 usableHistoryFrames = usableHistoryFramesOfMatteAndRest(light.guide, before.guide, before.historyFrames,
@@ -681,6 +727,7 @@ inline SurfacePlane finePlaneOf(constant Preview& preview, constant View& view, 
 
 inline bool wasThereFine(ReprojectedPlace place, SeenSurface other, uint2 pixelBefore, constant Preview& preview,
                          constant View& viewBefore) {
+    if (other.ownerAndFlag != place.ownerAndFlag) return false;
     if (abs(other.inverseDepth - place.inverseDepth) > 0.03f * place.inverseDepth) return false;
     const float2 inPicture = (float2(pixelBefore) + 0.5f + preview.jitterBefore) /
                              float2(kFinePixelsAcrossPixel * preview.sizeBefore);
@@ -909,6 +956,7 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
                               device const Placement* placements [[buffer(kPlacementsBuffer)]],
                               constant View& viewBefore [[buffer(kViewBeforeBuffer)]],
                               device const Placement* placementsBefore [[buffer(kPlacementsBeforeBuffer)]],
+                              constant int* thingsBefore [[buffer(kThingsBeforeBuffer)]],
                               texture2d<uint, access::read> surfaces [[texture(kFineSurfacesTexture)]],
                               texture2d<float, access::read> lampIn [[texture(kLampTexture)]],
                               texture2d<float, access::read> shareIn [[texture(kLampShareTexture)]],
@@ -930,7 +978,7 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
     // specks.
     if (preview.hasPictureBefore) {
         place = reprojectedIntoPictureBefore(own, directionThroughFinePixel(preview, view, at), view, placements,
-                                             viewBefore, placementsBefore);
+                                             viewBefore, placementsBefore, thingsBefore);
     }
     if (place.exists) {
         const int2 sizeBefore = int2(kFinePixelsAcrossPixel * preview.sizeBefore);
@@ -953,8 +1001,7 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
                 const bool isInside = all(neighbour >= 0) && all(neighbour < sizeBefore);
                 const uint2 pixel = uint2(clamp(neighbour, int2(0), sizeBefore - 1));
                 const SeenSurface other = unpacked(surfacesBefore.read(pixel).xy);
-                if (!isInside || other.ownerAndFlag != own.ownerAndFlag ||
-                    !wasThereFine(place, other, pixel, preview, viewBefore)) {
+                if (!isInside || !wasThereFine(place, other, pixel, preview, viewBefore)) {
                     allWereThere = false;
                     continue;
                 }
@@ -1259,22 +1306,25 @@ kernel void previewSmoothSmallMetal(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
-inline uint ownerAndFlagOrNone(SeenSurface surface) { return isEmpty(surface) ? ~0u : surface.ownerAndFlag; }
+constant uint kOwnerOfEmptiness = ~0u;
 
+// The surfaces at and beside a pixel, and what they were called in the picture before.
 struct SurfacesAround {
-    uint ownersAndFlags[9];
+    uint ownersAndFlagsBefore[9];
     uint2 nearestPixel;
     SeenSurface nearest;
 };
 
-inline SurfacesAround surfacesAround(uint2 at, int2 size, texture2d<uint, access::read> fineSurfaces) {
+inline SurfacesAround surfacesAround(uint2 at, int2 size, constant int* thingsBefore,
+                                     texture2d<uint, access::read> fineSurfaces) {
     SurfacesAround around;
     around.nearestPixel = at;
     around.nearest = unpacked(fineSurfaces.read(at).xy);
     for (int i = 0; i < 9; ++i) {
         const uint2 pixel = uint2(clamp(int2(at) + int2(i % 3, i / 3) - 1, int2(0), size - 1));
         const SeenSurface surface = unpacked(fineSurfaces.read(pixel).xy);
-        around.ownersAndFlags[i] = ownerAndFlagOrNone(surface);
+        around.ownersAndFlagsBefore[i] =
+            isEmpty(surface) ? kOwnerOfEmptiness : ownerAndFlagBefore(surface, thingsBefore);
         if (!isEmpty(surface) && surface.inverseDepth > around.nearest.inverseDepth) {
             around.nearestPixel = pixel;
             around.nearest = surface;
@@ -1283,9 +1333,10 @@ inline SurfacesAround surfacesAround(uint2 at, int2 size, texture2d<uint, access
     return around;
 }
 
-inline bool has(thread const SurfacesAround& around, uint ownerAndFlag) {
+inline bool has(thread const SurfacesAround& around, SeenSurface before) {
+    const uint ownerAndFlag = isEmpty(before) ? kOwnerOfEmptiness : before.ownerAndFlag;
     for (int i = 0; i < 9; ++i) {
-        if (around.ownersAndFlags[i] == ownerAndFlag) return true;
+        if (around.ownersAndFlagsBefore[i] == ownerAndFlag) return true;
     }
     return false;
 }
@@ -1298,6 +1349,7 @@ kernel void previewFollow(uint2 at [[thread_position_in_grid]],
                           device const Placement* placements [[buffer(kPlacementsBuffer)]],
                           constant View& viewBefore [[buffer(kViewBeforeBuffer)]],
                           device const Placement* placementsBefore [[buffer(kPlacementsBeforeBuffer)]],
+                          constant int* thingsBefore [[buffer(kThingsBeforeBuffer)]],
                           texture2d<uint, access::read> fineSurfaces [[texture(kFineSurfacesTexture)]],
                           texture2d<uint, access::read> fineSurfacesBefore [[texture(kSurfacesBeforeTexture)]],
                           texture2d<float, access::write> depthOut [[texture(kFineDepthTexture)]],
@@ -1312,24 +1364,28 @@ kernel void previewFollow(uint2 at [[thread_position_in_grid]],
             surface.ownerAndFlag = kPaperOwner;
         }
         return reprojectedIntoPictureBefore(surface, directionThroughFinePixel(preview, view, pixel), view, placements,
-                                            viewBefore, placementsBefore).inPicture;
+                                            viewBefore, placementsBefore, thingsBefore);
     };
     float2 motion = float2(0.0f);
     bool mustForget = false;
     if (preview.hasPictureBefore) {
-        motion = placeBefore(own, at) * size - (float2(at) + 0.5f + preview.jitter);
+        const SurfacesAround around = surfacesAround(at, int2(size), thingsBefore, fineSurfaces);
+        const ReprojectedPlace ownBefore = placeBefore(own, at);
+        const ReprojectedPlace nearestBefore = placeBefore(around.nearest, around.nearestPixel);
+        const bool isNew = ownBefore.ownerAndFlag == kNoOwner || nearestBefore.ownerAndFlag == kNoOwner;
+        mustForget = isNew;
+        if (!isNew) motion = ownBefore.inPicture * size - (float2(at) + 0.5f + preview.jitter);
 
         // The scaler looks for a pixel's past where the nearest surface beside it came from. What it finds there may be
         // something that has moved away since. That would leave a trail.
-        const SurfacesAround around = surfacesAround(at, int2(size), fineSurfaces);
         const float2 sizeBefore = float2(kFinePixelsAcrossPixel * preview.sizeBefore);
-        const float2 pastOfNearest = placeBefore(around.nearest, around.nearestPixel) * sizeBefore +
-                                     float2(at) - float2(around.nearestPixel);
+        const float2 pastOfNearest =
+            nearestBefore.inPicture * sizeBefore + float2(at) - float2(around.nearestPixel);
         const int2 lowCorner = int2(floor(pastOfNearest - preview.jitterBefore - 0.5f));
         for (int i = 0; i < 4; ++i) {
             const int2 pixel = clamp(lowCorner + int2(i & 1, i >> 1), int2(0), int2(sizeBefore) - 1);
             const SeenSurface before = unpacked(fineSurfacesBefore.read(uint2(pixel)).xy);
-            mustForget = mustForget || !has(around, ownerAndFlagOrNone(before));
+            mustForget = mustForget || !has(around, before);
         }
     }
     depthOut.write(float4(min(kNearestDepth * inverseDepth, 1.0f)), at);

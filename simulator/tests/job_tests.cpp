@@ -395,6 +395,56 @@ void testSharpness() {
         const std::vector<unsigned char> afterAnother = pictureAfter(worldWithBall({-0.2, 0.1, 0.1}, 3));
         CHECK_MSG(afterABall == afterAnother, "the picture depends on the ball that is gone");
     });
+    test("job: a part that is added or deleted leaves no ghost and brings few white dots", [] {
+        const int kWidth = 1280, kHeight = 800;
+        const Settings settings = fewThreads();
+        const View view = onTheWay(0, kWidth, kHeight);
+        Soup tableTop;
+        tableTop.quad(vec3(-0.5f, -0.5f, 0), vec3(0.5f, -0.5f, 0), vec3(0.5f, 0.5f, 0), vec3(-0.5f, 0.5f, 0));
+        const auto worldWithBalls = [table = tableTop.shape(), ball = ball(0.1f, 24).shape()](
+                                        const std::vector<std::pair<int, Vec3>>& partsAndMiddles) {
+            auto world = std::make_shared<World>();
+            floorOf(*world, 0.385f);
+            evenRoom(*world, 0.05f);
+            world->place(world->add(table), translation({0, 0, 0.001}), {vec3(0.1f), vec3(0), 0.27f, 0, kPlain});
+            const int shape = world->add(ball);
+            for (const auto& [part, middle] : partsAndMiddles) {
+                world->place(shape, translation(middle), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain}, part);
+            }
+            addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+            world->finish();
+            return world;
+        };
+        const std::pair<int, Vec3> first{1, {-0.25, 0.1, 0.1}}, middle{2, {0, 0, 0.1}}, last{3, {0.22, 0.1, 0.16}};
+        const auto all = worldWithBalls({first, middle, last}), without = worldWithBalls({first, last});
+        int dots = 0;
+        for (const auto& [before, after] : {std::pair(all, without), std::pair(without, all)}) {
+            MetalExposure exposure(after, view, settings);
+            while (exposure.expose(16)) {}
+            std::vector<unsigned char> finished;
+            CHECK(exposure.developBgra(finished));
+            MetalPreview preview;
+            CHECK(preview.render(before, view, settings, 45, PreviewKind::StandingStill, nullptr));
+            waitUntilScalerIsMade();
+            for (int i = 0; i < 10; ++i) {
+                CHECK(preview.render(before, view, settings, 45, PreviewKind::WhileMoving, nullptr));
+            }
+            // The job shows none of the pictures of things that move when they changed only once.
+            CHECK(preview.render(after, view, settings, 45, PreviewKind::WhileMoving, nullptr));
+            for (int i = 0; i < 2; ++i) {
+                CHECK(preview.render(after, view, settings, 45, PreviewKind::StandingStill, nullptr));
+                int wrong = 0, tooBright = 0;
+                for (size_t green = 1; green < finished.size(); green += 4) {
+                    const int levelsOff = preview.bgra()[green] - finished[green];
+                    wrong += std::abs(levelsOff) > 12;
+                    tooBright += levelsOff > 24;
+                }
+                if (i == 0) dots += tooBright;
+                CHECK_MSG(wrong < 6000, "picture " + number(i) + ": " + number(wrong) + " pixels are wrong");
+            }
+        }
+        CHECK_MSG(dots < 60, number(dots) + " pixels are too bright in the first pictures that are shown");
+    });
     test("job: windows of any size have pictures of things that move", [] {
         const auto world = smallStudio();
         const Settings settings = fewThreads();

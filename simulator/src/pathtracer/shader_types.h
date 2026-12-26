@@ -12,6 +12,7 @@ SHARED_CONSTANT uint kPixelIndexBits = 24u;
 SHARED_CONSTANT uint kNotFiniteCounters = 4096u;
 SHARED_CONSTANT uint kNearCellsPerFarCell = 4u;
 SHARED_CONSTANT uint kMaxFollowedThings = 125u;
+SHARED_CONSTANT int kNotThereBefore = -1;
 
 enum BufferIndex {
     kShotBuffer,
@@ -44,6 +45,7 @@ enum BufferIndex {
     kSpacingBuffer,
     kViewBeforeBuffer,
     kPlacementsBeforeBuffer,
+    kThingsBeforeBuffer,
 };
 
 enum RayTestBufferIndex { kRaysBuffer = 0, kRayAnswersBuffer = 1 };
@@ -148,6 +150,7 @@ struct Preview {
     int mostBounces;
     int hasPictureBefore;
     int thingsMoved;
+    uint picturesWithTheseThings;
     float maxHistoryFrames;
     float2 jitter, jitterBefore;
     uint2 printSize;
