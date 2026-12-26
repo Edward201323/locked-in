@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 
 #include <GLFW/glfw3.h>
 
@@ -27,6 +29,31 @@ TimeSpread spreadOf(std::vector<double> times) {
     return {times[times.size() / 2], times[static_cast<size_t>(0.95 * (times.size() - 1))], times.back()};
 }
 
+std::string firstLine(const std::filesystem::path& path) {
+    std::ifstream file(path);
+    std::string line;
+    std::getline(file, line);
+    return line;
+}
+
+std::string textAfter(const std::string& start, const std::string& line) {
+    return line.compare(0, start.size(), start) == 0 ? line.substr(start.size()) : "";
+}
+
+std::string branchOf(const std::filesystem::path& project) {
+    // In a folder made by "git worktree add", .git is a file that says where git keeps its things.
+    const std::filesystem::path git = project / ".git";
+    const std::string elsewhere = textAfter("gitdir: ", firstLine(git));
+    const std::string head = firstLine((elsewhere.empty() ? git : project / elsewhere) / "HEAD");
+    const std::string branch = textAfter("ref: refs/heads/", head);
+    return branch.empty() ? project.filename().string() + " (copy)" : branch;
+}
+
+}
+
+const std::string& builtFromBranch() {
+    static const std::string branch = branchOf(std::filesystem::path(DEFAULT_STREAMER_DIR).parent_path());
+    return branch;
 }
 
 void Latency::add(double seconds) {
@@ -126,15 +153,15 @@ std::string FrameStats::windowTitle(long long samplesLost, bool fixedPose) const
     char title[200];
     const double fps = readings.framesPerSecond;
     if (fixedPose) {
-        std::snprintf(title, sizeof title, "SO-101 Simulator | fixed pose | %.0f fps", fps);
+        std::snprintf(title, sizeof title, "so-101 physics sim | fixed pose | %.0f fps", fps);
     } else if (readings.samplesPerSecond == 0) {
-        std::snprintf(title, sizeof title, "SO-101 Simulator | no samples arriving | %.0f fps", fps);
+        std::snprintf(title, sizeof title, "so-101 physics sim | no samples arriving | %.0f fps", fps);
     } else {
         std::snprintf(title, sizeof title,
-                      "SO-101 Simulator | %.0f samples/s in | %.0f fps | latency %.1f ms | lost %lld",
+                      "so-101 physics sim | %.0f samples/s in | %.0f fps | latency %.1f ms | lost %lld",
                       readings.samplesPerSecond, fps, readings.latencyMs, samplesLost);
     }
-    return title;
+    return builtFromBranch() + " | " + title;
 }
 
 void FrameStats::printSummary(const Options& options, const Renderer& renderer, const UdpReceiver& receiver,

@@ -210,7 +210,7 @@ int World::add(std::shared_ptr<const Shape> shape) {
     return static_cast<int>(shapes_.size()) - 1;
 }
 
-void World::place(int shape, const Mat4& toWorld, const Look& look) {
+void World::place(int shape, const Mat4& toWorld, const Look& look, int partId) {
     Placement placement;
     const Mat4 toLocal = inverseOf(toWorld);
     for (int row = 0; row < 3; ++row) {
@@ -221,6 +221,7 @@ void World::place(int shape, const Mat4& toWorld, const Look& look) {
     }
     placement.look = look;
     shapeOfThing_.push_back(shape);
+    partOfThing_.push_back(partId);
     placements_.push_back(placement);
 }
 

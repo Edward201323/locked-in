@@ -85,8 +85,9 @@ set(SHARED_WITH_STUDIO
 list(REMOVE_ITEM STYLE_SOURCES ${SHARED_WITH_STUDIO})
 add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO})
 target_include_directories(pathtracer PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
-target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework Foundation")
+target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework MetalFX" "-framework Foundation")
 set_source_files_properties(src/pathtracer/chip.mm src/pathtracer/picture_memory.mm src/pathtracer/metal_exposure.mm src/pathtracer/metal_preview.mm
+  src/pathtracer/motion_scaler.mm
   PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
@@ -126,6 +127,7 @@ add_executable(simulator
   src/app/user_input.cpp
   src/app/view_camera.cpp
   src/app/view_of_scene.cpp
+  src/app/refresh_clock.cpp
   src/app/window.cpp
   src/app/world_page.cpp
   src/camera.cpp
@@ -245,3 +247,34 @@ add_executable(pathtracer_tests
 target_link_libraries(pathtracer_tests PRIVATE pathtracer)
 target_compile_options(pathtracer_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(pathtracer_tests PRIVATE TEST_MESHES="${CMAKE_CURRENT_SOURCE_DIR}/model/assets")
+
+# Rigid bodies: falling, hitting, sliding, rolling and resting. It needs nothing but the standard library.
+file(GLOB PHYSICS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/*.cpp")
+add_library(physics STATIC ${PHYSICS_SOURCES})
+target_include_directories(physics PUBLIC src)
+# The same sums in the same order on every build, or the motion would not be the same to the last bit.
+target_compile_options(physics PRIVATE -Wall -Wextra -ffp-contract=off)
+
+# The physics against formulas, without a window or the graphics chip.
+#   cmake --build simulator/build --target physics_tests && simulator/build/physics_tests [words of a test's name]
+add_executable(physics_tests tests/physics_tests.cpp)
+target_link_libraries(physics_tests PRIVATE physics)
+target_compile_options(physics_tests PRIVATE -Wall -Wextra)
+
+# Films the physics with the path tracer. Not part of a normal build.
+#   cmake --build simulator/build --target physics_film && simulator/build/physics_film videos
+add_executable(physics_film EXCLUDE_FROM_ALL
+  tools/physics_film.cpp
+  src/mesh_list.cpp
+  src/normals.cpp
+  ${NORMALS_PARTS}
+  src/normalstore.cpp
+  src/png.cpp
+  src/ready_mesh.cpp
+  src/shapes.cpp
+  src/stl.cpp
+  src/video.mm
+)
+target_link_libraries(physics_film PRIVATE physics pathtracer
+  "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
+target_compile_options(physics_film PRIVATE -Wall -Wextra)

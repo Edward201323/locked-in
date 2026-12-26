@@ -552,7 +552,7 @@ def play(
     try:
         modes = bus.sync_read("Operating_Mode", normalize=False, num_retry=RETRIES)
         if any(mode != POSITION_MODE for mode in modes.values()):
-            print("The servos are not in position mode. Run tests/servo-check/calibrate_leader.py first.", file=sys.stderr)
+            print("The servos are not in position mode. Run streamer/calibrate_leader.py first.", file=sys.stderr)
             return 1
 
         print("Fold the arm into its rest position, clear the space around it, and keep your hands off.")

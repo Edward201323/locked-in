@@ -11,6 +11,7 @@ SHARED_CONSTANT uint kSamplesPerBatch = 8u;
 SHARED_CONSTANT uint kPixelIndexBits = 24u;
 SHARED_CONSTANT uint kNotFiniteCounters = 4096u;
 SHARED_CONSTANT uint kNearCellsPerFarCell = 4u;
+SHARED_CONSTANT uint kMaxFollowedThings = 125u;
 
 enum BufferIndex {
     kShotBuffer,
@@ -69,6 +70,25 @@ enum TextureIndex {
     kSurfacesBeforeTexture,
     kGuideBeforeTexture,
     kHistoryFramesBeforeTexture,
+    kFineLightTexture,
+    kFineDepthTexture,
+    kFineMotionTexture,
+    kFineForgetTexture,
+    kLampTexture,
+    kLampOutTexture,
+    kLampBeforeTexture,
+    kUnshadowedLampTexture,
+    kLampShareTexture,
+    kLampShareOutTexture,
+    kLampShareBeforeTexture,
+    kShineTexture,
+    kShineOutTexture,
+    kShineBeforeTexture,
+    kPenumbraTexture,
+    kPenumbraOutTexture,
+    kReachTexture,
+    kReachOutTexture,
+    kReachBeforeTexture,
 };
 
 struct Shot {
@@ -123,12 +143,15 @@ struct Preview {
     uint width, height;
     uint2 sizeBefore;
     uint2 tracedFinePixel, tracedFinePixelBefore;
-    uint firstRow;
     uint firstSample, samples;
     uint seed;
     int mostBounces;
     int hasPictureBefore;
+    int thingsMoved;
     float maxHistoryFrames;
+    float2 jitter, jitterBefore;
+    uint2 printSize;
+    uint enlargedPixelsAcrossPrintPixel;
 };
 
 #if defined(__METAL_VERSION__)

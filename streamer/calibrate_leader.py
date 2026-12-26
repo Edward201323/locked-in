@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Calibrate the SO-101 leader arm: capture its middle pose, then each joint's range.
 
-Unlike the other scripts here, this one WRITES to the servos. It stores a
+This one WRITES to the servos, but never moves them by itself. It stores a
 homing offset and position limits in each servo and saves the result to
 LeRobot's calibration file, replacing any earlier calibration for that id.
 
@@ -10,15 +10,15 @@ That command cannot start on Python 3.14, where its argument parser
 (draccus 0.11.6) crashes, so this calls the routine directly.
 
 Usage:
-    python calibrate_leader.py                 # auto-detect the serial port
-    python calibrate_leader.py --port /dev/tty.usbmodemXXXX --id my_leader_arm
+    python streamer/calibrate_leader.py                 # auto-detect the serial port
+    python streamer/calibrate_leader.py --port /dev/tty.usbmodemXXXX --id my_leader_arm
 """
 
 import argparse
 
 from lerobot.teleoperators.so_leader import SO101Leader, SO101LeaderConfig
 
-from ping_servos import find_port
+from stream_angles import find_port
 
 
 def main() -> None:

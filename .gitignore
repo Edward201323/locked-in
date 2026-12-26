@@ -9,6 +9,3 @@ streamer/recordings/*
 !streamer/recordings/demo.txt
 # So do the scenes saved on the Build page.
 scenes/
-# Notes for coding agents stay on this computer.
-AGENTS.md
-CLAUDE.md

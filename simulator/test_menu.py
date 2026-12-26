@@ -356,6 +356,8 @@ def idle_views_pictures(c, root, port):
     ], ["--frame-log", log])
     c.ran_clean(run)
     idle = run["idle"]
+    branch = subprocess.run(["git", "-C", str(HERE), "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
+    c("the title says which branch this is", idle["branch"] == (branch or f"{HERE.parent.name} (copy)"), idle["branch"])
     c("starts on the main page with nothing running", (idle["page"], idle["source"]) == ("Main", "None"), (idle["page"], idle["source"]))
     on_arm_page = run["arm_page"]
     c("the arm's page says nothing is arriving", on_arm_page["status"] == "Nothing is arriving. Pick a source.", on_arm_page["status"])

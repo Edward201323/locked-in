@@ -1,0 +1,1174 @@
+// The physics against formulas. What the tests measure they work out themselves, from the poses alone.
+//   physics_tests [words of a test's name]
+//   physics_tests --timing     how long a heap of 50 shapes takes
+//   physics_tests --sizes [mm ...]   from which size down it no longer keeps its promises
+//   physics_tests --mark       a number that stands for the motion of a heap, to compare runs of the program
+
+#include <algorithm>
+#include <cstring>
+
+#include "physics/mass.h"
+#include "physics/world.h"
+#include "unit_testing.h"
+
+namespace {
+
+using namespace physics;
+
+const double kGravity = 9.81;
+const double kStep = World::kStepSeconds;
+
+// With --sizes all tests run for one size after the other, instead of the ones that they usually take.
+double g_onlySize = 0;
+std::vector<double> sizes(const std::vector<double>& usual = {0.01, 0.02, 0.05, 0.1, 0.3, 1.0}) {
+    return g_onlySize > 0 ? std::vector<double>{g_onlySize} : usual;
+}
+
+Vec3 cube(double side) { return {side, side, side}; }
+Quat turnedBy(Vec3 axis, double degrees) { return turnAlong(normalize(axis) * (degrees * kRadiansPerDegree)); }
+Quat randomTurn(Random& random) { return turnAlong(random.direction() * random.between(0, M_PI)); }
+
+Material withFriction(double friction) {
+    Material material;
+    material.friction = friction;
+    return material;
+}
+Material bouncing(double restitution) {
+    Material material;
+    material.restitution = restitution;
+    return material;
+}
+
+struct Thing {
+    ShapePtr shape;
+    int body = 0;
+};
+
+// Its floor is at z = 0.
+struct Scene {
+    World world;
+    std::vector<Thing> things;  // The floor and tables too.
+
+    explicit Scene(bool letsThingsSleep = true, Vec3 gravity = {0, 0, -kGravity}, bool hasFloor = true)
+        : world(Settings{gravity, letsThingsSleep}) {
+        if (hasFloor) add(floorBelow(), {}, tableTop(), Motion::Still);
+    }
+    int add(ShapePtr shape, const Pose& pose, const Material& material = {}, Motion motion = Motion::Free,
+            Vec3 velocity = {}, Vec3 spin = {}) {
+        BodyPlan plan = bodyOf(shape, pose, material, motion);
+        plan.velocity = velocity, plan.spin = spin;
+        const int body = world.add(plan);
+        things.push_back({shape, body});
+        return body;
+    }
+    int addOnPath(ShapePtr shape, Path path, const Material& material = {}) {
+        BodyPlan plan = bodyOf(shape, {}, material, Motion::OnPath);
+        plan.path = std::move(path);
+        const int body = world.add(plan);
+        things.push_back({shape, body});
+        return body;
+    }
+    void run(double seconds) {
+        for (long i = std::lround(seconds / kStep); i > 0; --i) world.step();
+    }
+};
+
+// How deep a point is inside a shape, or 0. Worked out without the code under test.
+double depthOf(const Shape& shape, Vec3 p) {
+    switch (shape.kind) {
+        case Shape::Kind::Floor:
+            return std::max(-p.z, 0.0);
+        case Shape::Kind::Ball: {
+            const double share = length({p.x / shape.half.x, p.y / shape.half.y, p.z / shape.half.z});
+            return std::max((1 - share) * std::min({shape.half.x, shape.half.y, shape.half.z}), 0.0);
+        }
+        case Shape::Kind::Cylinder: {
+            const double share = std::hypot(p.x / shape.half.x, p.y / shape.half.y);
+            const double fromSide = (1 - share) * std::min(shape.half.x, shape.half.y);
+            return std::max(std::min(fromSide, shape.half.z - std::fabs(p.z)), 0.0);
+        }
+        default: {
+            double least = 1e300;
+            for (const Shape::Face& face : shape.faces) least = std::min(least, face.plane.offset - dot(face.plane.normal, p));
+            return std::max(least, 0.0);
+        }
+    }
+}
+
+// Points all over a shape: its corners, and dense along its edges, where the deepest points are.
+std::vector<Vec3> pointsOn(const Shape& shape) {
+    std::vector<Vec3> points;
+    const int kAlong = 24;
+    if (shape.kind == Shape::Kind::Ball) {
+        for (int i = 0; i <= 2 * kAlong; ++i) {
+            for (int k = 0; k < 4 * kAlong; ++k) {
+                const double polar = M_PI * i / (2 * kAlong), around = 2 * M_PI * k / (4 * kAlong);
+                points.push_back({shape.half.x * std::sin(polar) * std::cos(around),
+                                  shape.half.y * std::sin(polar) * std::sin(around), shape.half.z * std::cos(polar)});
+            }
+        }
+    } else if (shape.kind == Shape::Kind::Cylinder) {
+        for (int i = 0; i <= kAlong; ++i) {
+            for (int k = 0; k < 8 * kAlong; ++k) {
+                const double around = 2 * M_PI * k / (8 * kAlong);
+                points.push_back({shape.half.x * std::cos(around), shape.half.y * std::sin(around),
+                                  shape.half.z * (2.0 * i / kAlong - 1)});
+            }
+        }
+    } else {
+        for (const Shape::Face& face : shape.faces) {
+            for (int k = 0; k < face.count; ++k) {
+                const Vec3 from = shape.corners[shape.faceCorners[face.first + k]];
+                const Vec3 to = shape.corners[shape.faceCorners[face.first + (k + 1) % face.count]];
+                for (int i = 0; i < kAlong; ++i) points.push_back(from + (to - from) * (static_cast<double>(i) / kAlong));
+            }
+        }
+    }
+    return points;
+}
+
+double depthInside(const Shape& a, const Pose& poseA, const Shape& b, const Pose& poseB) {
+    const auto pointsInside = [](const Shape& of, const Pose& poseOf, const Shape& in, const Pose& poseIn) {
+        const Pose way = opposite(poseIn) * poseOf;
+        const Mat3 turn = mat3Of(way.turn);
+        double deepest = 0;
+        for (Vec3 p : pointsOn(of)) deepest = std::max(deepest, depthOf(in, way.position + turn * p));
+        return deepest;
+    };
+    double deepest = 0;
+    if (a.kind != Shape::Kind::Floor) deepest = pointsInside(a, poseA, b, poseB);
+    if (b.kind != Shape::Kind::Floor) deepest = std::max(deepest, pointsInside(b, poseB, a, poseA));
+    return deepest;
+}
+
+struct Depth {
+    double metres = 0;
+    double shareOfAllowed = 0;  // Allowed are 1 mm, or a tenth of the smallest side if that is less.
+};
+
+Depth deepestIn(const Scene& scene) {
+    Depth most;
+    for (size_t i = 0; i < scene.things.size(); ++i) {
+        for (size_t j = i + 1; j < scene.things.size(); ++j) {
+            const Thing &a = scene.things[i], &b = scene.things[j];
+            if (scene.world.massKg(a.body) == 0 && scene.world.massKg(b.body) == 0) continue;
+            const Pose poseA = scene.world.pose(a.body), poseB = scene.world.pose(b.body);
+            const auto reach = [](const Shape& shape) { return length(shape.half); };
+            const bool hasFloor = a.shape->kind == Shape::Kind::Floor;
+            if (!hasFloor && length(poseA.position - poseB.position) > reach(*a.shape) + reach(*b.shape)) continue;
+            const double depth = depthInside(*a.shape, poseA, *b.shape, poseB);
+            const double allowed = std::min(0.001, 0.1 * std::min(a.shape->smallestSide, b.shape->smallestSide));
+            most.metres = std::max(most.metres, depth);
+            most.shareOfAllowed = std::max(most.shareOfAllowed, depth / allowed);
+        }
+    }
+    return most;
+}
+
+double turnBetween(Quat a, Quat b) { return length(wayBetween(a, b)); }
+
+// The farthest any corner of the shape's bounds is from where it was.
+double movedBetween(const Shape& shape, const Pose& before, const Pose& after) {
+    double most = 0;
+    for (int corner = 0; corner < 8; ++corner) {
+        const Vec3 p = boxCorner(shape.half * -1, shape.half, corner);
+        most = std::max(most, length(before.position + mat3Of(before.turn) * p - after.position - mat3Of(after.turn) * p));
+    }
+    return most;
+}
+
+bool isSame(const Pose& a, const Pose& b) { return std::memcmp(&a, &b, sizeof a) == 0; }
+
+std::string sizeName(double size) { return number(size * 100) + " cm: "; }
+
+// ---------------------------------------------------------------------------------------------------------------- falling
+
+struct Landing {
+    double seconds = -1;
+    double bouncedTo = 0;
+    double lowest = 1e300;
+    double farthestFromFormula = 0;  // Before it landed.
+};
+
+Landing drop(double size, double height, double restitution) {
+    Scene scene;
+    const double rest = size / 2;
+    const int ballBody = scene.add(ball(cube(size)), {{0, 0, rest + height}, {}}, bouncing(restitution));
+    Landing landing;
+    const double formula = std::sqrt(2 * height / kGravity);
+    double before = 1e300;
+    bool isRising = false;
+    while (scene.world.seconds() < 4 * formula + 0.1) {
+        scene.world.step();
+        const double above = scene.world.pose(ballBody).position.z - rest, now = scene.world.seconds();
+        landing.lowest = std::min(landing.lowest, above);
+        if (now < formula) {
+            landing.farthestFromFormula =
+                std::max(landing.farthestFromFormula, std::fabs(above - height + kGravity * now * now / 2));
+        }
+        const std::vector<Touch> touches = scene.world.touches();
+        if (landing.seconds < 0 && !touches.empty()) landing.seconds = touches[0].sinceSeconds;
+        if (landing.seconds >= 0) {
+            if (above > before) isRising = true;
+            if (isRising && above < before) break;  // Only the first bounce.
+            landing.bouncedTo = std::max(landing.bouncedTo, above);
+        }
+        before = above;
+    }
+    return landing;
+}
+
+void testFalling() {
+    test("drop: a ball lands within 2 ms of the formula, from 5 cm, 30 cm and 1 m");
+    for (double size : sizes()) {
+        for (double height : {0.05, 0.3, 1.0}) {
+            const Landing landing = drop(size, height, 0.5);
+            const std::string where = sizeName(size) + number(height) + " m: ";
+            const double formula = std::sqrt(2 * height / kGravity);
+            CHECK_MSG(std::fabs(landing.seconds - formula) < 0.002,
+                      where + "landed after " + number(landing.seconds) + " s, formula " + number(formula));
+            CHECK_MSG(landing.farthestFromFormula < 1e-6, where + "off the curve by " + number(landing.farthestFromFormula));
+            CHECK_MSG(landing.lowest > -std::min(0.001, 0.1 * size), where + "went in " + number(-landing.lowest));
+        }
+    }
+    test("bounce: with restitution 0.5 a ball comes back to a quarter of the height, within 5%");
+    for (double size : sizes()) {
+        for (double height : {0.05, 0.3, 1.0}) {
+            const Landing landing = drop(size, height, 0.5);
+            CHECK_MSG(std::fabs(landing.bouncedTo / height - 0.25) < 0.0125,
+                      sizeName(size) + "from " + number(height) + " m back to " + number(landing.bouncedTo) + " m");
+        }
+    }
+    test("bounce: a full one gains no height, none at all stays down");
+    for (double size : sizes()) {
+        const Landing full = drop(size, 0.5, 1), none = drop(size, 0.5, 0);
+        CHECK_MSG(full.bouncedTo < 0.5 * 1.02 && full.bouncedTo > 0.5 * 0.97, sizeName(size) + number(full.bouncedTo));
+        CHECK_MSG(none.bouncedTo < 0.0005, sizeName(size) + number(none.bouncedTo));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------- slopes, rolling
+
+// A cube put on a slope: how far it slid and turned.
+struct OnSlope {
+    double slid = 0, turned = 0;  // Along the slope.
+};
+
+OnSlope putOnSlope(ShapePtr shape, double lowestToMiddle, double degrees, double friction, double seconds,
+                   double shapeTurnDegrees = 0) {
+    Scene scene(false, {0, 0, -kGravity}, false);
+    const double size = 2 * lowestToMiddle;
+    const Quat slope = turnedBy({0, 1, 0}, degrees);
+    const Vec3 up = mat3Of(slope).z;
+    const double slopeSize = std::max(20 * size, 6.0);
+    scene.add(box({slopeSize, slopeSize, 0.1}), {up * -0.05, slope}, withFriction(friction), Motion::Still);
+    const Pose start{up * lowestToMiddle, slope * turnedBy({0, 0, 1}, shapeTurnDegrees)};
+    const int body = scene.add(shape, start, withFriction(friction));
+    scene.run(seconds);
+    const Pose end = scene.world.pose(body);
+    const Vec3 way = end.position - start.position;
+    return {length(way - up * dot(way, up)), turnBetween(start.turn, end.turn) / kRadiansPerDegree};
+}
+
+void testSlopes() {
+    test("slope: a box starts to slide within 1 degree of the angle that its friction gives");
+    for (double size : sizes()) {
+        for (double friction : {0.2, 0.4, 0.7}) {
+            for (double turned : {0.0, 30.0, 45.0}) {
+                const double angle = std::atan(friction) / kRadiansPerDegree;
+                const std::string where =
+                    sizeName(size) + "friction " + number(friction) + ", turned by " + number(turned) + ": ";
+                const ShapePtr shape = box({size, size, size * 0.8});
+                const double below = putOnSlope(shape, size * 0.4, angle - 1, friction, 1.5, turned).slid;
+                const double above = putOnSlope(shape, size * 0.4, angle + 1, friction, 1.5, turned).slid;
+                const double steep = (angle + 1) * kRadiansPerDegree;
+                const double formula = kGravity * (std::sin(steep) - friction * std::cos(steep)) * 1.5 * 1.5 / 2;
+                CHECK_MSG(below < std::max(0.001 * size, 0.00001), where + "slid " + number(below) + " m on the slope it should stay on");
+                CHECK_MSG(std::fabs(above / formula - 1) < 0.05,
+                          where + "slid " + number(above) + " m, formula " + number(formula));
+            }
+        }
+    }
+    test("slope: a thing that holds does not creep in a minute");
+    for (double size : sizes({0.01, 0.1, 1.0})) {
+        const double angle = std::atan(0.4) / kRadiansPerDegree;
+        const double slid = putOnSlope(box(cube(size)), size / 2, angle - 1, 0.4, 60, 20).slid;
+        CHECK_MSG(slid < 0.0002, sizeName(size) + "crept " + number(slid) + " m");
+    }
+    test("tipping: tall boxes and cylinders tip where their middle leaves their foot");
+    for (double size : sizes({0.01, 0.05, 0.3})) {
+        const struct {
+            const char* name;
+            ShapePtr shape;
+        } shapes[] = {{"box", box({size, size, 3 * size})}, {"cylinder", cylinder({size, size, 3 * size})}};
+        const double angle = std::atan(1.0 / 3) / kRadiansPerDegree;
+        for (const auto& [name, shape] : shapes) {
+            for (double turned : {0.0, 22.5, 90.0}) {
+                if (shape->kind == Shape::Kind::Box && turned == 22.5) continue;
+                const std::string where = sizeName(size) + name + " turned by " + number(turned) + ": ";
+                const OnSlope below = putOnSlope(shape, 1.5 * size, angle - 1, 0.9, 3, turned);
+                const OnSlope above = putOnSlope(shape, 1.5 * size, angle + 1, 0.9, 3, turned);
+                CHECK_MSG(below.turned < 0.5, where + "leaned by " + number(below.turned) + " degrees too soon");
+                CHECK_MSG(above.turned > 45, where + "only leaned by " + number(above.turned) + " degrees");
+            }
+        }
+    }
+}
+
+void testRolling() {
+    test("rolling: a ball at 20 cm/s on a table stops by itself");
+    for (double size : sizes()) {
+        Scene scene;
+        scene.add(table({2, 1, 0.03}, 0.03), {{0, 0, 0.485}, {}}, tableTop(), Motion::Still);
+        const double radius = size / 2;
+        const Pose start{{-0.3, 0, 0.5 + radius}, {}};
+        const int body = scene.add(ball(cube(size)), start, {}, Motion::Free, {0.2, 0, 0}, {0, 0.2 / radius, 0});
+        scene.run(4);
+        const double way = scene.world.pose(body).position.x - start.position.x;
+        const double formula = 0.2 * 0.2 / (2 * 5.0 / 7 * Material().rollingResistance * kGravity);
+        CHECK_MSG(length(scene.world.velocity(body)) == 0 && scene.world.isAsleep(body),
+                  sizeName(size) + "still moves at " + number(length(scene.world.velocity(body))));
+        CHECK_MSG(std::fabs(way / formula - 1) < 0.05, sizeName(size) + "rolled " + number(way) + " m, formula " + number(formula));
+    }
+    test("rolling: a ball that is thrown along the table slides, then rolls at 5/7 of its speed");
+    for (double size : sizes({0.01, 0.1, 1.0})) {
+        Scene scene;
+        Material smooth = withFriction(0.4);
+        smooth.rollingResistance = 0;
+        const int body = scene.add(ball(cube(size)), {{0, 0, size / 2}, {}}, smooth, Motion::Free, {1, 0, 0});
+        scene.run(1);
+        CHECK_NEAR(scene.world.velocity(body).x, 5.0 / 7, 0.01);
+        CHECK_NEAR(scene.world.spin(body).y * size / 2, 5.0 / 7, 0.01);
+    }
+    test("rolling: a cylinder rolls and stops, and a ball that spins on the spot stops too");
+    for (double size : sizes({0.01, 0.1, 1.0})) {
+        Scene scene;
+        const Quat lying = turnedBy({1, 0, 0}, 90);
+        const int rolls = scene.add(cylinder({size, size, 2 * size}), {{0, 0, size / 2}, lying}, {}, Motion::Free,
+                                    {0.2, 0, 0}, {0, 0.4 / size, 0});
+        const int spins = scene.add(ball(cube(size)), {{0, 5 * size, size / 2}, {}}, {}, Motion::Free, {}, {0, 0, 0.2 / size});
+        scene.run(5);
+        CHECK_MSG(scene.world.isAsleep(rolls), sizeName(size) + "the cylinder still rolls");
+        CHECK_MSG(scene.world.isAsleep(spins), sizeName(size) + "the ball still spins");
+        CHECK_MSG(scene.world.pose(rolls).position.x > 0.15, sizeName(size) + "the cylinder stopped at once");
+    }
+    test("rolling: a rod a metre long slows down as the formula says");
+    for (double size : sizes({0.01, 0.05})) {
+        Scene scene;
+        const double speed = 0.4;
+        const int body = scene.add(cylinder({size, size, 1}), {{0, 0, size / 2}, turnedBy({1, 0, 0}, 90)}, {}, Motion::Free,
+                                   {speed, 0, 0}, {0, 2 * speed / size, 0});
+        const double slowing = Material().rollingResistance * kGravity / 1.5;
+        scene.run(3);
+        CHECK_NEAR(scene.world.velocity(body).x, speed - slowing * 3, 0.005);
+        scene.run(4);
+        CHECK_MSG(scene.world.isAsleep(body), sizeName(size) + "it still rolls");
+    }
+    test("rolling: a ball crosses from table to table without a jump");
+    for (double size : sizes({0.01, 0.04})) {
+        for (double speed : {0.3, 1.0, 3.0}) {
+            Scene scene;
+            scene.add(box({1, 1, 0.03}), {{-0.5, 0, 0.485}, {}}, tableTop(), Motion::Still);
+            scene.add(box({1, 1, 0.03}), {{0.5, 0, 0.485}, {}}, tableTop(), Motion::Still);
+            const int body = scene.add(ball(cube(size)), {{-0.05, 0, 0.5 + size / 2}, {}}, {}, Motion::Free,
+                                       {speed, 0, 0}, {0, 2 * speed / size, 0});
+            double highest = 0;
+            for (int i = 0; i < 0.1 / speed / kStep + 10; ++i) {
+                scene.world.step();
+                highest = std::max(highest, scene.world.pose(body).position.z - 0.5 - size / 2);
+            }
+            CHECK_MSG(highest < 0.0002, sizeName(size) + number(speed) + " m/s: jumped by " + number(highest) + " m");
+            CHECK(scene.world.velocity(body).x > 0.8 * speed);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------- resting
+
+void testStacks() {
+    test("stack: with sleeping off, five boxes move less than 1 mm in a minute");
+    for (double size : sizes()) {
+        Scene scene(false);
+        std::vector<Pose> starts;
+        for (int i = 0; i < 5; ++i) {
+            starts.push_back({{0, 0, (i + 0.5) * size}, {}});
+            scene.add(box(cube(size)), starts.back());
+        }
+        double most = 0;
+        for (int second = 0; second < 60; ++second) {
+            scene.run(1);
+            for (int i = 0; i < 5; ++i) {
+                most = std::max(most, movedBetween(*scene.things[i + 1].shape, starts[i], scene.world.pose(i + 1)));
+            }
+        }
+        CHECK_MSG(most < 0.001, sizeName(size) + "moved " + number(most * 1000) + " mm");
+        const Depth depth = deepestIn(scene);
+        CHECK_MSG(depth.shareOfAllowed <= 1, sizeName(size) + "inside each other by " + number(depth.metres * 1000) + " mm");
+    }
+    test("stack: it also stands if the boxes are put askew and dropped a little");
+    for (double size : sizes({0.01, 0.02, 0.04, 0.3})) {
+        const int kStacks = 16;
+        int fell = 0;
+        double most = 0;
+        for (int stack = 1; stack <= kStacks; ++stack) {
+            Scene scene(false);
+            Random random(stack);
+            for (int i = 0; i < 5; ++i) {
+                scene.add(box(cube(size)), {{random.between(-0.1, 0.1) * size, random.between(-0.1, 0.1) * size,
+                                             (i + 0.5) * size * 1.02},
+                                            turnedBy({0, 0, 1}, random.between(-40, 40))});
+            }
+            scene.run(3);
+            std::vector<Pose> settled;
+            for (int i = 1; i <= 5; ++i) settled.push_back(scene.world.pose(i));
+            scene.run(5);
+            bool stands = true;
+            for (int i = 1; i <= 5; ++i) {
+                stands &= std::fabs(scene.world.pose(i).position.z / size - (i - 0.5)) < 0.05;
+                most = std::max(most, movedBetween(*scene.things[i].shape, settled[i - 1], scene.world.pose(i)));
+            }
+            fell += !stands;
+        }
+        CHECK_MSG(fell == 0, sizeName(size) + number(fell) + " of " + number(kStacks) + " fell");
+        CHECK_MSG(most < 0.0002, sizeName(size) + "one box still moved by " + number(most * 1000) + " mm");
+    }
+    test("stack: a box carries one that is ten times as heavy");
+    for (double size : sizes()) {
+        Scene scene(false);
+        Material heavy;
+        heavy.density *= 10;
+        scene.add(box(cube(size)), {{0, 0, size / 2}, {}});
+        const int top = scene.add(box(cube(size)), {{0.1 * size, 0, 1.5 * size}, {}}, heavy);
+        scene.run(5);
+        const Pose settled = scene.world.pose(top);
+        scene.run(10);
+        CHECK_NEAR(scene.world.pose(top).position.z / size, 1.5, 0.02);
+        CHECK(movedBetween(*scene.things[top].shape, settled, scene.world.pose(top)) < 0.0002);
+        CHECK_MSG(deepestIn(scene).shareOfAllowed <= 1, sizeName(size) + number(deepestIn(scene).metres * 1000) + " mm");
+    }
+}
+
+struct Resting {
+    const char* name;
+    ShapePtr shape;
+    Pose pose;
+};
+
+std::vector<Resting> thingsAtRest(double size) {
+    const Quat lying = turnedBy({1, 0, 0}, 90);
+    return {{"cube", box(cube(size)), {{0, 0, size / 2}, {}}},
+            {"tall box", box({size, size, 2 * size}), {{0, 0, size}, {}}},
+            {"flat box", box({3 * size, 2 * size, size}), {{0, 0, size / 2}, {}}},
+            {"ball", ball(cube(size)), {{0, 0, size / 2}, {}}},
+            {"cylinder that stands", cylinder({size, size, 2 * size}), {{0, 0, size}, {}}},
+            {"cylinder that lies", cylinder({size, size, 2 * size}), {{0, 0, size / 2}, lying}},
+            {"disc", cylinder({3 * size, 3 * size, size}), {{0, 0, size / 2}, {}}},
+            {"stretched ball", ball({2 * size, 1.5 * size, size}), {{0, 0, size / 2}, {}}},
+            {"stretched cylinder that lies", cylinder({2 * size, size, 2 * size}), {{0, 0, size / 2}, lying}}};
+}
+
+void testSleep() {
+    test("sleep: things at rest fall asleep within 1 second and then do not move at all");
+    for (double size : sizes()) {
+        for (const Resting& resting : thingsAtRest(size)) {
+            Scene scene;
+            const int body = scene.add(resting.shape, resting.pose);
+            scene.run(1);
+            CHECK_MSG(scene.world.isAsleep(body), sizeName(size) + resting.name + " is awake");
+            const Pose asleep = scene.world.pose(body);
+            CHECK_MSG(movedBetween(*resting.shape, resting.pose, asleep) < 0.0005 * std::min(1.0, 100 * size),
+                      sizeName(size) + resting.name + " moved before it slept");
+            scene.run(10);
+            CHECK_MSG(isSame(asleep, scene.world.pose(body)), sizeName(size) + resting.name + " moved in its sleep");
+        }
+        Scene stack;
+        for (int i = 0; i < 5; ++i) stack.add(box(cube(size)), {{0, 0, (i + 0.5) * size}, {}});
+        stack.run(1);
+        for (int i = 1; i <= 5; ++i) CHECK_MSG(stack.world.isAsleep(i), sizeName(size) + "a box of the stack is awake");
+    }
+    test("sleep: things that were dropped come to rest and sleep");
+    Random random(3);
+    for (double size : sizes()) {
+        for (const Resting& resting : thingsAtRest(size)) {
+            Scene scene;
+            const int body =
+                scene.add(resting.shape, {{0, 0, 3 * size + random.between(0, 0.1)}, randomTurn(random)});
+            double restedFrom = -1;
+            const double enough = 10 + 40 * std::sqrt(size);  // Big round things rock for long, as they should.
+            for (int i = 0; i < enough / kStep && !scene.world.isAsleep(body); ++i) {
+                scene.world.step();
+                const double speed = length(scene.world.velocity(body)) + length(scene.world.spin(body)) * size;
+                if (speed > 0.003) restedFrom = scene.world.seconds();
+            }
+            CHECK_MSG(scene.world.isAsleep(body), sizeName(size) + resting.name + " is awake after " + number(enough) + " s");
+            CHECK_MSG(scene.world.seconds() - restedFrom < 1,
+                      sizeName(size) + resting.name + " slept only " + number(scene.world.seconds() - restedFrom) + " s later");
+        }
+    }
+    test("sleep: a hit wakes a sleeping thing and all that lean on it");
+    {
+        Scene scene;
+        for (int i = 0; i < 3; ++i) scene.add(box(cube(0.04)), {{0, 0, (i + 0.5) * 0.04}, {}});
+        const int away = scene.add(box(cube(0.04)), {{0.5, 0, 0.02}, {}});
+        scene.run(2);
+        const int thrown = scene.add(ball(cube(0.03)), {{-0.3, 0, 0.02}, {}}, steel(), Motion::Free, {2, 0, 0.7});
+        const double before = scene.world.velocity(thrown).x;
+        CHECK(scene.world.isAsleep(1) && scene.world.isAsleep(2) && scene.world.isAsleep(3));
+        while (scene.world.isAsleep(1) && scene.world.seconds() < 3) scene.world.step();
+        CHECK(!scene.world.isAsleep(1) && !scene.world.isAsleep(2) && !scene.world.isAsleep(3));
+        CHECK_MSG(scene.world.isAsleep(away), "a thing that nothing touched woke up");
+        CHECK_MSG(scene.world.velocity(1).x + scene.world.velocity(2).x + scene.world.velocity(3).x > 0,
+                  "the hit was lost; the ball had " + number(before));
+    }
+}
+
+// Shapes of all kinds, of about one size.
+ShapePtr randomShape(Random& random, double size) {
+    const auto side = [&] { return size * random.between(0.7, 1.3); };
+    const int kind = static_cast<int>(random.between(0, 4));
+    if (kind == 0) return ball(cube(side()));
+    const double across = side();
+    if (kind == 1) return cylinder({across, across, side()});
+    return box({side(), side(), side()});
+}
+
+// A box without a lid, and shapes above it that fall in.
+void fillHeap(Scene& scene, int count, double size, uint64_t seed) {
+    Random random(seed);
+    const double inner = 4.5 * size, wall = size, height = 6 * size;
+    for (int side = 0; side < 4; ++side) {
+        const Quat turn = turnedBy({0, 0, 1}, 90 * side);
+        scene.add(box({wall, inner + 2 * wall, height}), {mat3Of(turn) * Vec3{(inner + wall) / 2, 0, height / 2}, turn},
+                  tableTop(), Motion::Still);
+    }
+    for (int i = 0; i < count; ++i) {
+        const Vec3 cell{static_cast<double>(i % 2), static_cast<double>(i / 2 % 2), static_cast<double>(i / 4)};
+        scene.add(randomShape(random, size), {{(cell.x - 0.5) * 2 * size + random.between(-0.1, 0.1) * size,
+                                               (cell.y - 0.5) * 2 * size + random.between(-0.1, 0.1) * size,
+                                               (1.5 + 2 * cell.z) * size},
+                                              randomTurn(random)});
+    }
+}
+
+void testDepth() {
+    test("depth: at rest things are inside each other by at most 1 mm or a tenth of the smallest side");
+    for (double size : sizes()) {
+        for (const Resting& resting : thingsAtRest(size)) {
+            Scene scene;
+            scene.add(resting.shape, resting.pose);
+            scene.run(1);
+            const Depth depth = deepestIn(scene);
+            CHECK_MSG(depth.shareOfAllowed <= 1, sizeName(size) + resting.name + ": " + number(depth.metres * 1000) + " mm");
+        }
+    }
+    test("depth: in a heap too, and nothing gets out of its box");
+    for (double size : sizes()) {
+        Scene scene;
+        fillHeap(scene, 30, size, 11);
+        const double seconds = 6 + 6 * std::sqrt(size);
+        scene.run(seconds);
+        const Depth depth = deepestIn(scene);
+        CHECK_MSG(depth.shareOfAllowed <= 1, sizeName(size) + number(depth.metres * 1000) + " mm");
+        int awake = 0;
+        for (const Thing& thing : scene.things) {
+            if (scene.world.massKg(thing.body) == 0) continue;
+            const Vec3 at = scene.world.pose(thing.body).position;
+            CHECK_MSG(std::fabs(at.x) < 3.2 * size && std::fabs(at.y) < 3.2 * size && at.z > 0,
+                      sizeName(size) + "one is at " + words(at * (1 / size)));
+            awake += !scene.world.isAsleep(thing.body);
+        }
+        CHECK_MSG(awake == 0, sizeName(size) + number(awake) + " are awake after " + number(seconds) + " s");
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------- fast and overlapping
+
+void testTunnelling() {
+    test("fast: a 1 cm ball at 5 m/s never goes through a table 1 cm thick");
+    Random random(5);
+    for (double size : sizes({0.01})) {
+        const int kShots = 3000;
+        int wrong = 0;
+        for (int i = 0; i < kShots; ++i) {
+            Scene scene(true, {0, 0, -kGravity}, false);
+            const Vec3 tableSize{0.3, 0.3, size};
+            scene.add(i % 2 ? box(tableSize) : table(tableSize, 0.03), {{0, 0, -size / 2}, {}}, tableTop(), Motion::Still);
+            Vec3 way = random.direction();
+            way.z = -std::fabs(way.z) - 0.05;
+            way = normalize(way);
+            const Vec3 aim{random.between(-0.1, 0.1), random.between(-0.1, 0.1), size / 2};
+            const int body = scene.add(ball(cube(size)), {aim - way * random.between(0.0, 0.1), {}}, {}, Motion::Free,
+                                       way * 5, random.direction() * 100);
+            double lowest = 1;
+            for (int k = 0; k < 30; ++k) {
+                scene.world.step();
+                const Vec3 at = scene.world.pose(body).position;
+                if (std::fabs(at.x) < 0.12 && std::fabs(at.y) < 0.12) lowest = std::min(lowest, at.z);
+            }
+            wrong += lowest < 0.4 * size;
+        }
+        CHECK_MSG(wrong == 0, sizeName(size) + number(wrong) + " of " + number(kShots) + " went in or through");
+    }
+    if (g_onlySize > 0) return;
+    test("fast: nor do other shapes, nor between two tables, nor at 20 m/s");
+    int out = 0;
+    for (int i = 0; i < 300; ++i) {
+        Scene scene(false, {0, 0, 0}, false);
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int sign : {-1, 1}) {
+                const double at = sign * 0.035;
+                const Vec3 size = axis == 0 ? Vec3{0.01, 0.1, 0.1} : axis == 1 ? Vec3{0.1, 0.01, 0.1} : Vec3{0.1, 0.1, 0.01};
+                scene.add(box(size), {axis == 0 ? Vec3{at, 0, 0} : axis == 1 ? Vec3{0, at, 0} : Vec3{0, 0, at}, {}},
+                          tableTop(), Motion::Still);
+            }
+        }
+        const Material lively = bouncing(1);
+        const ShapePtr shapes[] = {ball(cube(0.01)), box(cube(0.01)), cylinder({0.01, 0.01, 0.01})};
+        std::vector<int> bodies;
+        for (int k = 0; k < 3; ++k) {
+            bodies.push_back(scene.add(shapes[(i + k) % 3], {{0.018 * (k - 1), random.between(-0.01, 0.01), 0}, randomTurn(random)},
+                                       lively, Motion::Free, random.direction() * (i % 2 ? 20 : 5)));
+        }
+        scene.run(1);
+        for (int body : bodies) {
+            const Vec3 at = scene.world.pose(body).position;
+            out += std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}) > 0.031;
+        }
+    }
+    CHECK_MSG(out == 0, number(out) + " of 900 got out of a closed box");
+}
+
+void testOverlap() {
+    test("overlap: shapes that start inside each other separate slower than 0.5 m/s and are not thrown");
+    Random random(9);
+    for (double size : sizes()) {
+        double fastest = 0, fastestAfter = 0, farthest = 0;
+        int stillInside = 0;
+        for (int i = 0; i < 60; ++i) {
+            Scene scene(false, {0, 0, 0}, false);
+            const ShapePtr shapes[] = {randomShape(random, size), randomShape(random, size)};
+            const double apart = i % 4 == 0 ? 0 : random.between(0, 0.6) * size;
+            int bodies[2];
+            for (int k = 0; k < 2; ++k) {
+                bodies[k] = scene.add(shapes[k], {random.direction() * (k * apart), i % 8 == 0 ? Quat{} : randomTurn(random)});
+            }
+            const auto between = [&] {
+                return scene.world.pose(bodies[1]).position - scene.world.pose(bodies[0]).position;
+            };
+            Vec3 before = between();
+            for (int step = 0; step < (1 + 10 * size) / kStep; ++step) {
+                scene.world.step();
+                fastest = std::max(fastest, length(between() - before) / kStep);
+                before = between();
+            }
+            for (int body : bodies) {
+                fastestAfter = std::max(fastestAfter, length(scene.world.velocity(body)) +
+                                                          length(scene.world.spin(body)) * size / 2);
+                farthest = std::max(farthest, length(scene.world.pose(body).position));
+            }
+            stillInside += deepestIn(scene).shareOfAllowed > 1;
+        }
+        CHECK_MSG(fastest < 0.5, sizeName(size) + "they separated at " + number(fastest) + " m/s");
+        CHECK_MSG(fastestAfter < 0.05, sizeName(size) + "one went on at " + number(fastestAfter) + " m/s");
+        CHECK_MSG(farthest < 2.5 * size, sizeName(size) + "one went " + number(farthest / size) + " sizes away");
+        CHECK_MSG(stillInside == 0, sizeName(size) + number(stillInside) + " of 60 pairs are still inside each other");
+    }
+    test("overlap: ten things in one place on the floor get apart, and none is thrown");
+    for (double size : sizes({0.01, 0.04, 0.3})) {
+        Scene scene;
+        for (int i = 0; i < 10; ++i) {
+            scene.add(randomShape(random, size),
+                      {{random.between(-0.3, 0.3) * size, random.between(-0.3, 0.3) * size, size}, randomTurn(random)});
+        }
+        double highest = 0;
+        for (int step = 0; step < 5 / kStep; ++step) {
+            scene.world.step();
+            for (size_t i = 1; i < scene.things.size(); ++i) {
+                highest = std::max(highest, scene.world.pose(scene.things[i].body).position.z);
+            }
+        }
+        CHECK_MSG(highest < 4.5 * size, sizeName(size) + "one flew " + number(highest / size) + " sizes high");
+        CHECK_MSG(deepestIn(scene).shareOfAllowed <= 1, sizeName(size) + "still " + number(deepestIn(scene).metres * 1000) + " mm");
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------ always the same
+
+void addLivelyScene(Scene& scene) {
+    fillHeap(scene, 20, 0.04, 21);
+    scene.addOnPath(box({0.03, 0.1, 0.03}), [](double seconds) {
+        return Pose{{0.05 * std::sin(2 * seconds), 0, 0.05 + 0.02 * std::sin(3 * seconds)}, turnAlong({0, 0, seconds})};
+    });
+}
+
+uint64_t markOf(const Scene& scene) {
+    uint64_t mark = 14695981039346656037ull;
+    for (const Thing& thing : scene.things) {
+        const Pose pose = scene.world.pose(thing.body);
+        unsigned char bytes[sizeof pose];
+        std::memcpy(bytes, &pose, sizeof pose);
+        for (unsigned char byte : bytes) mark = (mark ^ byte) * 1099511628211ull;
+    }
+    return mark;
+}
+
+uint64_t markOfLivelyScene() {
+    Scene scene;
+    addLivelyScene(scene);
+    scene.run(5);
+    return markOf(scene);
+}
+
+void testSameness(const std::string& program) {
+    test("same: drawn at 30, 60 and 180 frames a second the motion is the same to the last bit");
+    {
+        Scene scene;
+        addLivelyScene(scene);
+        Playback at30(scene.world), at60(scene.world), at180(scene.world);
+        int different = 0;
+        double farthest = 0;
+        for (int frame = 0; frame < 30 * 5; ++frame) {
+            at30.advance(1.0 / 30);
+            for (int i = 0; i < 2; ++i) at60.advance(1.0 / 60);
+            for (int i = 0; i < 6; ++i) at180.advance(1.0 / 180);
+            for (const Thing& thing : scene.things) {
+                const Pose pose = at30.shownPose(thing.body);
+                different += !isSame(pose, at60.shownPose(thing.body)) || !isSame(pose, at180.shownPose(thing.body));
+                farthest = std::max(farthest, length(pose.position - scene.world.pose(thing.body).position));
+            }
+        }
+        CHECK_MSG(different == 0, number(different) + " poses differ");
+        CHECK(farthest > 0.05);
+        CHECK_NEAR(at180.world().seconds(), 5, 1e-9);
+    }
+    test("same: pictures that come unevenly change nothing, and between steps things move smoothly");
+    {
+        Scene scene(true, {0, 0, 0}, false);
+        const int body = scene.add(ball(cube(0.04)), {}, {}, Motion::Free, {1, 0, 0});
+        Playback playback(scene.world);
+        Random random(4);
+        double sum = 0;
+        for (int i = 0; i < 2000; ++i) {
+            const double frame = random.between(0.0001, 0.03);
+            playback.advance(frame);
+            sum += frame;
+            CHECK_NEAR(playback.shownPose(body).position.x, sum, 1e-7);
+        }
+    }
+    test("same: from run to run, in this program and when it is started again");
+    {
+        const uint64_t mark = markOfLivelyScene();
+        CHECK(mark == markOfLivelyScene());
+        char printed[64]{};
+        if (FILE* const other = popen(("\"" + program + "\" --mark").c_str(), "r")) {
+            CHECK(std::fgets(printed, sizeof printed, other) != nullptr);
+            pclose(other);
+        }
+        CHECK_MSG(std::strtoull(printed, nullptr, 10) == mark, std::string("the other run said ") + printed);
+    }
+    test("same: after the state is saved and put back");
+    for (double savedAt : {0.0, 0.3, 1.0, 4.0}) {
+        Scene scene;
+        addLivelyScene(scene);
+        scene.run(savedAt);
+        const World saved = scene.world;
+        const uint64_t markThen = markOf(scene);
+        scene.run(3);
+        const uint64_t markLater = markOf(scene);
+        scene.world = saved;
+        CHECK(markOf(scene) == markThen && scene.world.seconds() == saved.seconds());
+        scene.run(3);
+        CHECK_MSG(markOf(scene) == markLater, "saved at " + number(savedAt) + " s");
+        CHECK(markLater != markThen);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ on a path
+
+void testPaths() {
+    test("path: a block that moves pushes a box along, wakes it, and stays on its path");
+    for (double size : sizes()) {
+        for (double speed : {0.05, 0.3}) {
+            Scene scene;
+            const double startsAt = 1.5;
+            const auto path = [=](double seconds) {
+                return Pose{{speed * std::max(seconds - startsAt, 0.0) - 1.2 * size, 0, size / 2}, {}};
+            };
+            const int pushed = scene.add(box(cube(size)), {{0, 0, size / 2}, {}});
+            const int pusher = scene.addOnPath(box(cube(size)), path);
+            const int ballBody = scene.add(ball(cube(size)), {{1.1 * size, 0, size / 2}, {}});
+            const std::string where = sizeName(size) + number(speed) + " m/s: ";
+            scene.run(startsAt);
+            CHECK_MSG(scene.world.isAsleep(pushed), where + "it was not asleep");
+            const double seconds = 0.4 * size / speed + 2;
+            double deepest = 0;
+            for (int i = 0; i < seconds / kStep; ++i) {
+                scene.world.step();
+                CHECK(length(scene.world.pose(pusher).position - path(scene.world.seconds()).position) == 0);
+                if (i % 24 == 0) deepest = std::max(deepest, deepestIn(scene).shareOfAllowed);
+            }
+            const double gap = scene.world.pose(pushed).position.x - scene.world.pose(pusher).position.x - size;
+            CHECK_MSG(gap > -0.0002 && gap < 0.02 * size + 0.02 * speed, where + "there is a gap of " + number(gap * 1000) + " mm");
+            CHECK_MSG(std::fabs(scene.world.pose(pushed).position.z - size / 2) < 0.02 * size, where + "it was lifted");
+            CHECK_MSG(scene.world.pose(ballBody).position.x > scene.world.pose(pushed).position.x + 0.98 * size,
+                      where + "the ball in front was run over");
+            CHECK_MSG(deepest <= 1, where + "it went in by " + number(deepest) + " of what is allowed");
+        }
+    }
+    test("path: two blocks grip a box, lift it and hold it for a minute");
+    for (double size : sizes({0.01, 0.04, 0.2})) {
+        Scene scene(false);
+        const int held = scene.add(box(cube(size)), {{0, 0, size / 2}, {}});
+        const double squeeze = 0.002 * size;
+        const auto padAt = [=](double sign) {
+            return [=](double seconds) {
+                const double closed = std::min(seconds / 0.5, 1.0), lifted = std::clamp(seconds - 0.7, 0.0, 1.0);
+                const double gap = (1 - closed) * 0.3 * size - closed * squeeze;
+                return Pose{{sign * (0.75 * size + gap), 0, size / 2 + lifted * 2 * size}, {}};
+            };
+        };
+        scene.addOnPath(box({size / 2, size, size}), padAt(-1), withFriction(0.8));
+        scene.addOnPath(box({size / 2, size, size}), padAt(1), withFriction(0.8));
+        scene.run(2);
+        const Pose start = scene.world.pose(held);
+        CHECK_NEAR(start.position.z / size, 2.5, 0.02);
+        scene.run(60);
+        const double crept = movedBetween(*scene.things[1].shape, start, scene.world.pose(held));
+        CHECK_MSG(crept < 0.001, sizeName(size) + "it slipped by " + number(crept * 1000) + " mm");
+    }
+    test("path: a turning table takes things with it, a lift lifts them");
+    {
+        Scene scene;
+        scene.addOnPath(cylinder({0.4, 0.4, 0.02}), [](double seconds) {
+            return Pose{{0, 0, 0.05 + 0.1 * std::min(seconds, 1.0)}, turnAlong({0, 0, 0.8 * seconds})};
+        });
+        const int rider = scene.add(box(cube(0.04)), {{0.1, 0, 0.08}, {}});
+        scene.run(3);
+        const Vec3 at = scene.world.pose(rider).position;
+        CHECK_NEAR(at.z, 0.18, 0.001);
+        CHECK_NEAR(std::atan2(at.y, at.x), 0.8 * 3, 0.03);
+        CHECK_NEAR(std::hypot(at.x, at.y), 0.1, 0.002);
+    }
+    test("path: a box squeezed against a wall is not thrown when it is let go");
+    for (double size : sizes({0.01, 0.04, 0.3})) {
+        Scene scene;
+        scene.add(box({size, 4 * size, 4 * size}), {{size, 0, 2 * size}, {}}, tableTop(), Motion::Still);
+        const int squeezed = scene.add(box(cube(size)), {{0, 0, size / 2}, {}});
+        scene.addOnPath(box(cube(size)), [=](double seconds) {
+            const double in = seconds < 1 ? 0.3 * seconds : std::max(0.3 - 0.6 * (seconds - 1), -0.3);
+            return Pose{{(in - 1.1) * size, 0, size / 2}, {}};
+        });
+        double fastest = 0;
+        for (int i = 0; i < 4 / kStep; ++i) {
+            scene.world.step();
+            fastest = std::max(fastest, length(scene.world.velocity(squeezed)));
+        }
+        CHECK_MSG(fastest < 0.5 + 0.6 * size, sizeName(size) + "it was thrown at " + number(fastest) + " m/s");
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------- weight, free motion
+
+void testWeight() {
+    test("weight: from size and density, for each shape");
+    Scene scene;
+    Material water;
+    water.density = 1000;
+    const Pose high{{0, 0, 5}, {}};
+    CHECK_NEAR(scene.world.massKg(scene.add(box({0.1, 0.2, 0.3}), high, water)), 6, 1e-9);
+    CHECK_NEAR(scene.world.massKg(scene.add(ball(cube(0.2)), high, water)), 1000 * 4.0 / 3 * M_PI * 0.001, 1e-9);
+    CHECK_NEAR(scene.world.massKg(scene.add(ball({0.2, 0.1, 0.4}), high, water)), 1000 * 4.0 / 3 * M_PI * 0.001, 1e-9);
+    CHECK_NEAR(scene.world.massKg(scene.add(cylinder({0.2, 0.2, 0.3}), high, water)), 1000 * M_PI * 0.01 * 0.3, 1e-9);
+    CHECK_NEAR(scene.world.massKg(scene.add(cylinder({0.2, 0.1, 0.3}), high, water)), 1000 * M_PI * 0.005 * 0.3, 1e-9);
+    CHECK_NEAR(scene.world.massKg(0), 0, 0);
+    CHECK_NEAR(scene.world.massKg(scene.add(box(cube(0.04)), high)), 0.0397, 0.0001);
+
+    test("weight: inertia against sums over many small parts of the shape");
+    for (const ShapePtr& shape : {box({0.1, 0.2, 0.3}), ball({0.2, 0.1, 0.3}), cylinder({0.2, 0.1, 0.3}),
+                                  table({0.2, 0.3, 0.1}, 0.05)}) {
+        const int kParts = 80;
+        double volume = 0, xx = 0, yy = 0, zz = 0;
+        const Vec3 part = shape->half * (2.0 / kParts);
+        for (int i = 0; i < kParts * kParts * kParts; ++i) {
+            const Vec3 at{(i % kParts + 0.5) * part.x - shape->half.x, (i / kParts % kParts + 0.5) * part.y - shape->half.y,
+                          (i / kParts / kParts + 0.5) * part.z - shape->half.z};
+            if (depthOf(*shape, at) <= 0) continue;
+            const double here = part.x * part.y * part.z;
+            volume += here, xx += here * at.x * at.x, yy += here * at.y * at.y, zz += here * at.z * at.z;
+        }
+        CHECK_NEAR(shape->volume / volume, 1, 0.01);
+        CHECK_NEAR(shape->inertiaPerDensity.x.x / (yy + zz), 1, 0.01);
+        CHECK_NEAR(shape->inertiaPerDensity.y.y / (xx + zz), 1, 0.01);
+        CHECK_NEAR(shape->inertiaPerDensity.z.z / (xx + yy), 1, 0.01);
+    }
+    test("weight: a body of several pieces weighs and moves like the same body in one piece");
+    {
+        BodyPlan halves;
+        halves.pieces = {{box({0.05, 0.04, 0.03}), {{-0.025, 0, 0}, {}}, {}}, {box({0.05, 0.04, 0.03}), {{0.025, 0, 0}, {}}, {}}};
+        halves.pose = {{0, 0, 0.2}, turnedBy({1, 2, 3}, 50)};
+        halves.spin = {3, 1, 2};
+        BodyPlan whole = halves;
+        whole.pieces = {{box({0.1, 0.04, 0.03}), {}, {}}};
+        World a, b;
+        a.add(halves), b.add(whole);
+        CHECK_NEAR(a.massKg(0), b.massKg(0), 1e-12);
+        for (int i = 0; i < 200; ++i) a.step(), b.step();
+        CHECK(movedBetween(*whole.pieces[0].shape, a.pose(0), b.pose(0)) < 1e-9);
+
+        // An L, whose middle is not where its axes meet.
+        BodyPlan bracket;
+        bracket.pieces = {{box({0.1, 0.02, 0.02}), {{0.05, 0, 0.01}, {}}, {}}, {box({0.02, 0.02, 0.06}), {{0.01, 0, 0.05}, {}}, {}}};
+        bracket.pose = {{0.2, 0.1, 0}, turnedBy({0, 0, 1}, 30)};
+        World c;
+        c.add(bodyOf(floorBelow(), {}, tableTop(), Motion::Still));
+        const int body = c.add(bracket);
+        CHECK(length(c.pose(body).position - bracket.pose.position) < 1e-12);
+        CHECK(turnBetween(c.pose(body).turn, bracket.pose.turn) < 1e-12);
+        for (int i = 0; i < 240; ++i) c.step();
+        CHECK_MSG(length(c.pose(body).position - bracket.pose.position) < 0.0003, words(c.pose(body).position));
+        CHECK(c.isAsleep(body));
+    }
+}
+
+void testFreeMotion() {
+    test("free: a tumbling box keeps its spin and its energy, a long thin one too");
+    std::vector<Vec3> boxes;
+    for (double size : sizes({0.01, 0.1, 1.0})) {
+        for (double longer : {3, 30, 1000}) boxes.push_back({size, 2 * size, longer * size});
+    }
+    for (Vec3 sides : boxes) {
+        const double size = sides.x;
+        Scene scene(false, {0, 0, 0}, false);
+        const int body = scene.add(box(sides), {{}, turnedBy({1, 1, 0}, 40)}, {}, Motion::Free, {1, 2, 3}, {0.5, 20, 1});
+        const double part = scene.world.massKg(body) / 12;
+        const Vec3 inertia{part * (sides.y * sides.y + sides.z * sides.z), part * (sides.x * sides.x + sides.z * sides.z),
+                           part * (sides.x * sides.x + sides.y * sides.y)};
+        const auto inBody = [&](Vec3 v) { return intoAxesOf(mat3Of(scene.world.pose(body).turn), v); };
+        const auto momentum = [&] {
+            const Vec3 spin = inBody(scene.world.spin(body));
+            return mat3Of(scene.world.pose(body).turn) * Vec3{spin.x * inertia.x, spin.y * inertia.y, spin.z * inertia.z};
+        };
+        const auto energy = [&] { return dot(momentum(), scene.world.spin(body)) / 2; };
+        const Vec3 momentumBefore = momentum();
+        const double energyBefore = energy();
+        const Quat turnBefore = scene.world.pose(body).turn;
+        scene.run(5);
+        CHECK_MSG(length(momentum() - momentumBefore) < 1e-6 * length(momentumBefore), sizeName(size) + "momentum");
+        CHECK_MSG(std::fabs(energy() / energyBefore - 1) < 0.02, sizeName(size) + "energy " + number(energy() / energyBefore));
+        CHECK(turnBetween(turnBefore, scene.world.pose(body).turn) > 0.1);
+        CHECK_VEC(scene.world.pose(body).position, (Vec3{5, 10, 15}), 1e-9);
+    }
+    test("free: balls that meet hand on their momentum, and equal ones swap their speeds");
+    {
+        Scene scene(false, {0, 0, 0}, false);
+        const Material lively = bouncing(1);
+        const int a = scene.add(ball(cube(0.04)), {{-0.1, 0, 0}, {}}, lively, Motion::Free, {1, 0, 0});
+        const int b = scene.add(ball(cube(0.04)), {}, lively);
+        const int heavy = scene.add(ball(cube(0.08)), {{0, 1, 0}, {}}, lively, Motion::Free, {0.5, 0, 0});
+        const int light = scene.add(ball(cube(0.04)), {{0.2, 1.01, 0}, {}}, lively, Motion::Free, {-0.5, 0, 0});
+        const auto momentum = [&] {
+            return scene.world.velocity(heavy) * scene.world.massKg(heavy) + scene.world.velocity(light) * scene.world.massKg(light);
+        };
+        const Vec3 before = momentum();
+        scene.run(1);
+        CHECK_VEC(scene.world.velocity(a), (Vec3{0, 0, 0}), 0.001);
+        CHECK_VEC(scene.world.velocity(b), (Vec3{1, 0, 0}), 0.001);
+        CHECK(length(scene.world.velocity(light) - Vec3{-0.5, 0, 0}) > 0.5);
+        CHECK_VEC(momentum(), before, 1e-9);
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------- the shapes
+
+// Their weight is almost all along one line, so the least push makes them spin fast about it.
+void testLongThinThings() {
+    test("thin: things a metre long that are thrown gain no energy, do not sink in and come to rest");
+    for (double size : sizes({0.01, 0.02, 0.05})) {
+        Random random(17);
+        const int kThrows = 32;
+        double gained = 0, deepest = 0;
+        int awake = 0;
+        for (int i = 0; i < kThrows; ++i) {
+            Scene scene;
+            scene.add(box({0.3, 0.3, 0.03}), {{0, 0, 0.285}, {}}, tableTop(), Motion::Still);
+            const bool isRound = i % 2 == 0;
+            const Vec3 sides{i % 4 < 2 ? size : 2 * size, size, 1};
+            const Pose start{{random.between(-0.3, 0.3), random.between(-0.3, 0.3), 0.85}, randomTurn(random)};
+            const int body = scene.add(isRound ? cylinder(sides) : box(sides), start, {}, Motion::Free,
+                                       random.direction() * random.between(0, 2), random.direction() * random.between(0, 15));
+            const double part = isRound ? 1.0 / 16 : 1.0 / 12;
+            const Vec3 inertia{part * sides.y * sides.y + 1.0 / 12, part * sides.x * sides.x + 1.0 / 12,
+                               part * (sides.x * sides.x + sides.y * sides.y)};
+            const auto energyPerKg = [&] {
+                const Pose pose = scene.world.pose(body);
+                const Vec3 velocity = scene.world.velocity(body), spin = intoAxesOf(mat3Of(pose.turn), scene.world.spin(body));
+                return kGravity * pose.position.z + dot(velocity, velocity) / 2 +
+                       dot(spin, {spin.x * inertia.x, spin.y * inertia.y, spin.z * inertia.z}) / 2;
+            };
+            double least = energyPerKg();
+            for (int k = 0; k < 40 / kStep && !scene.world.isAsleep(body); ++k) {
+                scene.world.step();
+                gained = std::max(gained, energyPerKg() - least);
+                least = std::min(least, energyPerKg());
+                const Pose pose = scene.world.pose(body);
+                const Vec3 toEnd = mat3Of(pose.turn) * Vec3{0, 0, 0.5};
+                deepest = std::max({deepest, -(pose.position + toEnd).z, -(pose.position - toEnd).z});
+            }
+            awake += !scene.world.isAsleep(body);
+        }
+        CHECK_MSG(gained < 0.05, sizeName(size) + "gained " + number(gained) + " J for each kg");
+        CHECK_MSG(deepest < 0.5 * size, sizeName(size) + "an end was " + number(deepest) + " m under the floor");
+        CHECK_MSG(awake == 0, sizeName(size) + number(awake) + " of " + number(kThrows) + " never came to rest");
+    }
+}
+
+void testShapes() {
+    test("shapes: the round corners of a table hold nothing up");
+    for (bool isOverCorner : {true, false}) {
+        Scene scene;
+        scene.add(table({0.5, 0.4, 0.03}, 0.03), {{0, 0, 0.3}, {}}, tableTop(), Motion::Still);
+        const double in = isOverCorner ? 0.002 : 0.02;
+        const int body = scene.add(ball(cube(0.01)), {{0.25 - in, 0.2 - in, 0.33}, {}}, bouncing(0));
+        scene.run(0.5);
+        CHECK_MSG((scene.world.pose(body).position.z < 0.2) == isOverCorner, number(scene.world.pose(body).position.z));
+    }
+    test("shapes: the nearest points of shapes that are apart, against many points on both");
+    Random random(13);
+    double farthestOff = 0;
+    for (int i = 0; i < 400; ++i) {
+        const ShapePtr a = randomShape(random, 0.05), b = i % 5 ? randomShape(random, 0.05) : table({0.2, 0.1, 0.02}, 0.03);
+        const Pose poseA{{}, randomTurn(random)}, poseB{random.direction() * random.between(0.08, 0.2), randomTurn(random)};
+        const Placed placedA{a.get(), poseA.position, mat3Of(poseA.turn)}, placedB{b.get(), poseB.position, mat3Of(poseB.turn)};
+        const Nearest found = nearest(placedA, placedB, {});
+        if (found.isDeep || found.gap < 0.001) continue;
+        CHECK_NEAR(length(found.normal), 1, 1e-9);
+        // The plane between them must leave as much room as they are apart, and no direction leaves more.
+        const double gap = gapAlong(placedA, placedB, found.normal);
+        double most = -1;
+        for (int k = 0; k < 2000; ++k) {
+            const Vec3 tried = normalize(found.normal + random.direction() * random.between(0, 0.3));
+            most = std::max(most, gapAlong(placedA, placedB, tried));
+        }
+        farthestOff = std::max({farthestOff, most - gap, gap - found.gap});
+    }
+    CHECK_MSG(farthestOff < 0.0004, "off by " + number(farthestOff * 1000) + " mm");
+    test("shapes: logs that lie side by side stay a pile");
+    for (double size : sizes({0.01, 0.05, 0.3})) {
+        Scene scene;
+        const Quat lying = turnedBy({1, 0, 0}, 90);
+        const ShapePtr log = cylinder({size, size, 4 * size});
+        for (int sign : {-1, 1}) {
+            scene.add(box({size, 4 * size, size}), {{sign * 1.5 * size, 0, size / 2}, {}}, tableTop(), Motion::Still);
+            scene.add(log, {{sign * size / 2, 0, size / 2}, lying});
+        }
+        const int top = scene.add(log, {{0, 0, size * (0.5 + std::sqrt(3) / 2)}, lying});
+        scene.run(3);
+        CHECK_NEAR(scene.world.pose(top).position.z / size, 0.5 + std::sqrt(3) / 2, 0.01);
+        CHECK(scene.world.isAsleep(top));
+    }
+    test("shapes: a stretched ball that is stood on its tip falls onto its flat side, and rocks less and less");
+    for (double size : sizes({0.01, 0.1, 1.0})) {
+        Scene scene;
+        const Vec3 sides{2 * size, 1.5 * size, size};
+        const int body = scene.add(ball(sides), {{0, 0, size}, turnedBy({0, 1, 0}, 88)});
+        const double part = scene.world.massKg(body) / 20;
+        const auto energy = [&] {
+            const Pose pose = scene.world.pose(body);
+            const Vec3 speed = scene.world.velocity(body), spin = intoAxesOf(mat3Of(pose.turn), scene.world.spin(body));
+            return scene.world.massKg(body) * (kGravity * pose.position.z + dot(speed, speed) / 2) +
+                   part / 2 * (spin.x * spin.x * (sides.y * sides.y + sides.z * sides.z) +
+                               spin.y * spin.y * (sides.x * sides.x + sides.z * sides.z) +
+                               spin.z * spin.z * (sides.x * sides.x + sides.y * sides.y));
+        };
+        const double atFirst = energy();
+        double least = atFirst, gained = 0;
+        for (int i = 0; i < 50 * std::sqrt(size) / kStep; ++i) {
+            scene.world.step();
+            gained = std::max(gained, energy() - least);
+            least = std::min(least, energy());
+        }
+        CHECK_MSG(gained < 0.001 * atFirst, sizeName(size) + "it gained " + number(gained / atFirst) + " of its energy");
+        CHECK_NEAR(scene.world.pose(body).position.z / size, 0.5, 0.02);
+        CHECK_MSG(scene.world.isAsleep(body), sizeName(size) + "awake");
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------- what is asked for
+
+int timeHeap() {
+    const int kShapes = 50, kTimes = 5;
+    std::printf("A heap of %d shapes, all awake. Milliseconds for each 1/60 second of physics. It moves the same way each\n"
+                "time, so of %d times the least counts for each moment: the rest is what else the Mac did.\n", kShapes, kTimes);
+    std::printf("%10s %10s %10s %10s %10s %14s\n", "size", "middle", "99 of 100", "slowest", "at second", "of one time");
+    bool isFast = true;
+    for (double size : sizes({0.01, 0.04, 0.2, 1.0})) {
+        std::vector<double> times(60 * 8, 1e300);
+        double slowestOfOne = 0;
+        for (int time = 0; time < kTimes; ++time) {
+            Scene scene(false);
+            fillHeap(scene, kShapes, size, 31);
+            for (double& least : times) {
+                const auto start = std::chrono::steady_clock::now();
+                scene.run(1.0 / 60);
+                const double took = secondsSince(start) * 1000;
+                least = std::min(least, took);
+                if (time == 0) slowestOfOne = std::max(slowestOfOne, took);
+            }
+        }
+        const double slowestAt = (std::max_element(times.begin(), times.end()) - times.begin()) / 60.0;
+        std::sort(times.begin(), times.end());
+        std::printf("%7g cm %10.3f %10.3f %10.3f %10.2f %14.3f\n", size * 100, times[times.size() / 2],
+                    times[times.size() * 99 / 100], times.back(), slowestAt, slowestOfOne);
+        isFast &= times.back() < 2;
+    }
+    return isFast ? 0 : 1;
+}
+
+}
+
+int main(int argc, char** argv) {
+    const std::string asked = argc > 1 ? argv[1] : "";
+    if (asked == "--mark") {
+        std::printf("%llu\n", static_cast<unsigned long long>(markOfLivelyScene()));
+        return 0;
+    }
+    if (asked == "--timing") return timeHeap();
+    const bool triesSizes = asked == "--sizes";
+    const std::pair<const char*, std::function<void()>> parts[] = {
+        {"drop bounce", testFalling}, {"slope tipping", testSlopes},   {"rolling", testRolling},
+        {"stack", testStacks},        {"sleep", testSleep},            {"depth heap", testDepth},
+        {"fast", testTunnelling},     {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
+        {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
+        {"thin", testLongThinThings}, {"shapes", testShapes},
+    };
+    const auto start = std::chrono::steady_clock::now();
+    if (triesSizes) {
+        std::vector<double> tried;
+        for (int i = 2; i < argc; ++i) tried.push_back(std::atof(argv[i]) / 1000);
+        if (tried.empty()) tried = {0.01, 0.007, 0.005, 0.004, 0.003, 0.002, 0.0015, 0.001};
+        for (double size : tried) {
+            if (!(size > 0)) continue;
+            g_onlySize = size;
+            std::printf("\n%g mm\n", size * 1000);
+            const int failedBefore = g_testsFailed;
+            for (const auto& run : {testFalling, testSlopes, testRolling, testStacks, testSleep, testDepth, testTunnelling,
+                                    testOverlap, testPaths, testLongThinThings}) {
+                run();
+            }
+            endTest();
+            std::printf("%g mm: %d tests failed\n", size * 1000, g_testsFailed - failedBefore);
+        }
+        return 0;
+    }
+    for (const auto& [names, run] : parts) {
+        if (std::string(names).find(asked) != std::string::npos) run();
+    }
+    endTest();
+    std::printf("\n%d tests, %d checks, %d failed, in %.1f s.\n", g_tests, g_checks, g_failures, secondsSince(start));
+    if (!g_tests) {
+        std::printf("There is no such test.\n");
+        return 1;
+    }
+    std::printf(g_failures ? "%d of the tests failed.\n" : "All physics tests passed.\n", g_testsFailed);
+    return g_failures ? 1 : 0;
+}

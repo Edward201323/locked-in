@@ -56,7 +56,7 @@ GLFWwindow* openWindow(const Options& options) {
     if (hidden) glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
 
     GLFWwindow* const window =
-        glfwCreateWindow(options.windowWidth, options.windowHeight, "SO-101 Simulator", nullptr, nullptr);
+        glfwCreateWindow(options.windowWidth, options.windowHeight, "so-101 physics sim", nullptr, nullptr);
     if (!window) {
         std::fprintf(stderr, "Could not open an OpenGL 4.1 window.\n");
         glfwTerminate();
@@ -85,9 +85,29 @@ WindowSize framebufferSize(GLFWwindow* window) {
     return size;
 }
 
-double displayFramePeriodSeconds() {
-    GLFWmonitor* const monitor = glfwGetPrimaryMonitor();
+double displayFramePeriodSeconds(GLFWwindow* window) {
+    GLFWmonitor* const monitor = monitorUnderCentreOf(window);
     const GLFWvidmode* const mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
     const bool rateKnown = mode && mode->refreshRate > 0;
     return 1.0 / (rateKnown ? mode->refreshRate : 60);
+}
+
+GLFWmonitor* monitorUnderCentreOf(GLFWwindow* window) {
+    const WindowSize size = windowSize(window);
+    ScreenPosition centre;
+    glfwGetWindowPos(window, &centre.x, &centre.y);
+    centre.x += size.width / 2;
+    centre.y += size.height / 2;
+    int count = 0;
+    GLFWmonitor** const monitors = glfwGetMonitors(&count);
+    for (int i = 0; i < count; ++i) {
+        ScreenPosition corner;
+        glfwGetMonitorPos(monitors[i], &corner.x, &corner.y);
+        const GLFWvidmode* const mode = glfwGetVideoMode(monitors[i]);
+        if (!mode) continue;
+        const bool isWithinWidth = centre.x >= corner.x && centre.x < corner.x + mode->width;
+        const bool isWithinHeight = centre.y >= corner.y && centre.y < corner.y + mode->height;
+        if (isWithinWidth && isWithinHeight) return monitors[i];
+    }
+    return glfwGetPrimaryMonitor();
 }

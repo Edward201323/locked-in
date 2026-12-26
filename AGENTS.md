@@ -21,6 +21,7 @@
 | Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home: `src/app/home_page.cpp` (tools, buttons, questions), `explorer.cpp` (the tree and its search), `properties.cpp` (the sections of what is picked); Toolbox: `toolbox_page.cpp` (the table of things that can be added); World: `world_page.cpp`; Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics, all grey until it is connected: `physics_bar.cpp` |
 | Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`), `src/icons.cpp` (`Icon`, and `Picture` for the Toolbox); typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
 | What the menu says | `src/app/status_text.cpp` (`followMessages`): what the arm does or is asked about is pinned at the top of every page with its buttons (`drawPinned` in `menu_pages.cpp`), the rest is shown for a while over the 3D view |
+| The window's title, with the branch in it | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
 | What is drawn over the 3D view | `src/app/overlay.cpp` |
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
@@ -48,10 +49,14 @@
 | Adding or picking a style | `src/styles/style.h` (`Style`, `RegisterStyle`), `src/renderer.cpp`, `SO101_STYLES` in `CMakeLists.txt` |
 | Studio look | `src/styles/studio/`: `studio.cpp` (passes), `shaders/`, `shadow_maps.cpp`, `geometry.cpp`, `screws.cpp`, `openness.cpp` (dark holes) |
 | Traced look | `src/pathtracer/`: `studio_set.cpp` (the scene), `world.cpp`, `screws_and_pinholes.cpp`, `film.cpp` (light to picture); in the window: `src/styles/traced/traced.cpp` |
-| Tracing speed | `src/pathtracer/job.cpp` (background work: what is traced when), `request_pace.cpp`; `metal_preview.mm` and `preview.metal` (quick pictures while things move); `metal_exposure.mm` (the finished picture: `kPieceMs`); `chip.mm` (`Chip`, shared by both) |
+| When the window shows a moving picture | `src/app/refresh_clock.cpp` (`RefreshClock`, the monitor's refreshes), `waitForRefreshAfterPicture` in `src/app/run_window.cpp`; waiting for the picture: `waitForMovingPicture` in `src/styles/traced/traced.cpp`, `Job::waitForPicture` |
+| Tracing speed | `src/pathtracer/job.cpp` (background work: what is traced when), `request_pace.cpp`; `metal_preview.mm` and `preview.metal` (quick pictures while things move), `motion_scaler.mm` (Apple's MetalFX, which makes them large and sharp); `metal_exposure.mm` (the finished picture: `kPieceMs`); `chip.mm` (`Chip`, shared by both) |
 | Light and materials | lamps: `src/styles/studio/light_rig.cpp`; materials: `materials.cpp` beside it; how light behaves when traced: `src/pathtracer/path.h`, `surfaces.h`, `reflection.h`, `plastic.h`, `lamps.h`, `paper.h` (each compiled as C++ and as Metal) |
 | Noise filter | `src/pathtracer/denoise.metal`; how many samples go where: `sample_plan.metal`; its order: `metal_exposure.mm` |
 | Tracer on the processor (the reference) | `src/pathtracer/exposure.cpp`, `tree.cpp` |
+| Physics: things that fall, slide, roll, stack and are pushed. Not in the window yet | `src/physics/world.h` (`World`, `BodyPlan`, `Playback`; a copy of a `World` is its saved state); the solver, sleeping, all its settings: `world.cpp`; weights, friction, bounce: `material.h` |
+| Physics: shapes and where they touch | `src/physics/shape.cpp` (`polytope` takes any convex shape), `nearest.cpp` (the nearest points, when two will meet), `contact_points.cpp`; weight and inertia: `mass.cpp`; turns and poses: `rigid.h` |
+| Physics: films of it | `tools/physics_film.cpp` |
 
 ## streamer/ (Python; talks to the arm through LeRobot)
 **These move the real arm:**
@@ -79,6 +84,7 @@ No arm:
 |---|---|
 | `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
+| `simulator/build/physics_tests [words]` (`physics_tests.cpp`) | the physics against formulas; `--timing` for its speed, `--sizes` for how small things may be |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, building a scene (`build_`, `home_`, `explorer`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |

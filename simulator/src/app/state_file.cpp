@@ -195,6 +195,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "samples_malformed=" << from.receiver.malformed << "\n";
     out << "samples_per_second=" << from.stats.readings.samplesPerSecond << "\n";
     out << "fps=" << from.stats.readings.framesPerSecond << "\n";
+    out << "branch=" << builtFromBranch() << "\n";
     out << "latency_ms=" << from.stats.readings.latencyMs << "\n";
     writePose(out, "last_sample", from.armOnScreen.pose);
     out << "frames=" << from.stats.frames << "\n";
