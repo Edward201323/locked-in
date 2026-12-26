@@ -1487,6 +1487,38 @@ def stop_before_sliders(c, root, port):
         c(f"{name}: ... and works", run["done"]["asked_to_finish"] == "1", run["done"]["asked_to_finish"])
 
 
+def one_stop(c, root, port):
+    """While the arm, here a pretend one, or a recording can be stopped, one thing says Stop and it does that. The bar for physics is away until then."""
+    folder = make_folder(root, "one-stop", {"wave": wave(20)})
+    bar, scene_pages = set(PHYSICS_BAR.split("|")), ("Home", "Toolbox", "World")
+    look = lambda when: [step for page in scene_pages for step in (f"click-on {page}", "wait 0.1", f"state {when}, {page}")]
+    stops = lambda state: [text.words for text in texts(state) if re.match(r"Stop\b", text.words)]
+    said = {"while it is asked about the motors": [], "while the arm plays": ["Stop: back to rest"], "while a recording plays on screen": ["Stop"], "while it follows the arm": ["Stop following"]}
+    asked, on_arm, on_screen, live = said
+    run = simulate(folder, port, [
+        "wait 0.3", "click-on Keys", *look("at first"), "click-on Recordings", "click-on wave", "click-on Play", *look(asked), "click-on Switch the motors on and play", "wait 1.5", *look(on_arm),
+        "click-on Stop: back to rest", "wait 0.1", "state returning", "wait-for motors_on 0 30", "wait 0.1", *look("with the arm at rest"),
+        "click-on Recordings", "click-on Move the real arm", "click-on Play", "wait 0.5", *look(on_screen), "click-on Stop", "wait 0.1", *look("with the recording stopped"),
+        "click-on Arm", "click-on Follow live arm", "wait 0.5", *look(live), "click-on Stop following", "quit"], STUDIO)
+    c.ran_clean(run)
+    for when, words in said.items():
+        for page in scene_pages:
+            state = run[f"{when}, {page}"]
+            c(f"{page} {when}: the bar for physics is away", not bar & set(controls(state)), state["controls"])
+            c(f"{page} {when}: ... and says Stop {len(words)} times", stops(state) == words, stops(state))
+    c("the bar is away until the arm is at rest", run["returning"]["motors_on"] == "1" and not bar & set(controls(run["returning"])), run["returning"]["controls"])
+    placed = lambda state: [(text.words, text.left, text.top) for text in texts(state)]
+    for when in ("with the arm at rest", "with the recording stopped"):
+        for page in scene_pages:
+            state = run[f"{when}, {page}"]
+            c(f"{page} {when}: the bar is back in its place", bar <= set(controls(state)) and placed(state) == placed(run[f"at first, {page}"]), texts(state)[:6])
+
+    with streaming(port, REST):
+        run = simulate(folder, port, ["wait 2.6", "state outside", "quit"], STUDIO)
+    c.ran_clean(run)
+    c("a streamer from outside the window cannot be stopped here, so the bar stays", run["outside"]["pinned"].startswith("Receiving ") and bar <= set(controls(run["outside"])), (run["outside"]["pinned"], run["outside"]["controls"]))
+
+
 def table_grid(c, root, port):
     """The grid on the table: the switch, the G key and --grid, in both styles, and that it stays on the table."""
     folder = make_folder(root, "table_grid", {"wave": wave(4)})
@@ -2893,7 +2925,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, stop_before_sliders, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]
