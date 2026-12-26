@@ -146,6 +146,7 @@ uniform int uOwnReflectionBox;
 uniform mat4 uWorldToReflectionBox[kMostReflectionBoxes];
 uniform vec4 uReflectionBoxHalfSizeAndIsTable[kMostReflectionBoxes];
 uniform vec3 uReflectionBoxColor[kMostReflectionBoxes];
+uniform float uShareFilledOfReflectionBox[kMostReflectionBoxes];
 uniform vec2 uGroundLightingReflectionBox[kMostReflectionBoxes];
 
 float distanceToGround(vec3 from, vec3 direction) {
@@ -190,15 +191,12 @@ vec3 groundLight(vec2 inRoom) {
     return textureLod(uTableLight, 0.5 + 0.5 * fromTableCentre / uTableHalf, 3.0).rgb;
 }
 
-vec3 colorOfFrontOverBack(vec4 front, vec4 back) {
-    return mix(back.rgb, front.rgb, front.a / max(front.a + back.a * (1.0 - front.a), 1e-4));
-}
-
 vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 towardMainLight) {
-    const float kLightFromAllAround = 0.5;
+    const float kLightOnSides = 0.5;
+    const float kLightOnUndersides = 0.16;
     float groundDistance = distanceToGround(from, direction);
-    vec4 all = vec4(0.0);
-    float nearestDistance = 1e6;
+    vec4 sum = vec4(0.0);
+    float past = 1.0;
     for (int i = 0; i < uReflectionBoxCount; ++i) {
         if (i == uOwnReflectionBox) continue;
         mat4 toBox = uWorldToReflectionBox[i];
@@ -219,20 +217,17 @@ vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 
         vec3 normalInBox = roundedBoxNormal(start + ray * rayDistance, halfSize);
         vec3 normal = normalInBox * mat3(toBox);
         covered *= smoothstep(-coneWidth, coneWidth, groundDistance - rayDistance + 0.001);
+        covered *= uShareFilledOfReflectionBox[i] * square(min(length(halfSize) / (2.0 * coneWidth), 1.0));
         if (boxIsTable) covered *= from.z < uTableTop ? 1.0 - smoothstep(0.3, 0.7, abs(normal.z)) : 0.0;
 
         vec3 light = groundLight(uGroundLightingReflectionBox[i]);
-        light *= mix(kLightFromAllAround, 1.0, max(dot(normal, towardMainLight), 0.0) / towardMainLight.z);
-        vec4 box = vec4(uReflectionBoxColor[i] * light / PI, covered);
-        if (rayDistance < nearestDistance) {
-            all.rgb = colorOfFrontOverBack(box, all);
-        } else {
-            all.rgb = colorOfFrontOverBack(all, box);
-        }
-        all.a += covered * (1.0 - all.a);
-        if (covered > 0.5) nearestDistance = min(nearestDistance, rayDistance);
+        float lightAwayFromLamp = mix(kLightOnSides, kLightOnUndersides, max(-normal.z, 0.0));
+        light *= mix(lightAwayFromLamp, 1.0, max(dot(normal, towardMainLight), 0.0) / towardMainLight.z);
+        float nearness = pow(rayDistance + 0.01, -3.0);
+        sum += covered * nearness * vec4(uReflectionBoxColor[i] * light / PI, 1.0);
+        past *= 1.0 - covered;
     }
-    return all;
+    return vec4(sum.rgb / max(sum.a, 1e-6), 1.0 - past);
 }
 )";
 
@@ -408,7 +403,8 @@ Surface surfaceHere(bool isScrew, float extraRoughness, vec3 colorOfObject) {
     return Surface(uColor, vec3(0.04), clamp(uRoughness + extraRoughness, 0.3, 0.7));
 }
 
-vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float roughness, vec3 nearbyArmRadiance) {
+vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float headOn, float roughness,
+                                   vec3 nearbyArmRadiance) {
     float coneWidthPerMetre = 2.0 * square(roughness);
     vec3 down = normalize(vec3(toward.xy, min(toward.z, -0.03 - 0.3 * coneWidthPerMetre)));
     vec3 below = lightFromBelow(vPosition, down, coneWidthPerMetre);
@@ -423,7 +419,8 @@ vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float roughness,
     float belowTopOfWall = 1.0 - smoothstep(-coneWidthPerMetre, coneWidthPerMetre, toward.z - towardTopOfWall);
     reflected = mix(reflected, max(reflected, wall), belowTopOfWall * uMetallic);
     reflected = mix(reflected, below, smoothstep(-coneWidthPerMetre, coneWidthPerMetre, -toward.z) * uMetallic);
-    vec4 boxes = reflectionOfBoxes(vPosition, toward, coneWidthPerMetre, uTowardMainLight);
+    float widerWhenGrazing = inversesqrt(max(headOn, 0.1));
+    vec4 boxes = reflectionOfBoxes(vPosition, toward, coneWidthPerMetre * widerWhenGrazing, uTowardMainLight);
     return mix(reflected, boxes.rgb, boxes.a * uMetallic);
 }
 
@@ -451,13 +448,14 @@ void main() {
     light *= mix(kLightInDeepestHoles, 1.0, lightReachingIn);
     unblockedHighlight *= lightReachingIn;
 
-    vec3 shine = fresnel(surface.reflectanceHeadOn, max(dot(normal, toEye), 0.0), surface.roughness);
+    float headOn = max(dot(normal, toEye), 0.0);
+    vec3 shine = fresnel(surface.reflectanceHeadOn, headOn, surface.roughness);
     vec3 color = surface.matte * (1.0 - shine) * light / PI;
     vec3 toward = reflect(-toEye, normal);
     vec3 nearbyArmRadiance = 0.5 * light / PI;
     vec3 reflected = mix(nearbyArmRadiance, environmentReflection(toward, surface.roughness), unblockedHighlight);
     if (uIsObject && uMetallic > 0.0) {
-        reflected = withSurroundingsOfMetalObject(reflected, toward, surface.roughness, nearbyArmRadiance);
+        reflected = withSurroundingsOfMetalObject(reflected, toward, headOn, surface.roughness, nearbyArmRadiance);
     }
     color += shine * reflected;
     fragColor = vec4(color, 1.0);

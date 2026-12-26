@@ -775,14 +775,20 @@ void StudioStyle::setReflectionBox(const Frame& frame, const DrawItem& item, con
     const double distanceInFront = kGapMetres + 0.5 * diagonal / std::hypot(towardLight.x, towardLight.y);
     const Vec3 groundLightingBox = box.middle() + towardLight * distanceInFront;
     const Vec3 middle = (shape.low + shape.high) * 0.5;
-    const Vec3 half = (shape.high - shape.low) * 0.5;
+    const Mat4& model = item.model;
+    const auto stretch = [&](int axis) { return length(Vec3{model.at(0, axis), model.at(1, axis), model.at(2, axis)}); };
+    const Mat4 metresFromMesh = scaling({stretch(0), stretch(1), stretch(2)});
+    const Vec3 half = transformPoint(metresFromMesh, (shape.high - shape.low) * 0.5);
     const Vec3 color = isPlatform(item) ? kMeanPlywoodColor : studioMaterial(item).color;
 
     const std::string at = "[" + std::to_string(index) + "]";
-    setMatrix(program, ("uWorldToReflectionBox" + at).c_str(), inverse(item.model * translation(middle)));
+    setMatrix(program, ("uWorldToReflectionBox" + at).c_str(), metresFromMesh * inverse(model * translation(middle)));
     glUniform4f(glGetUniformLocation(program, ("uReflectionBoxHalfSizeAndIsTable" + at).c_str()),
                 static_cast<float>(half.x), static_cast<float>(half.y), static_cast<float>(half.z), isPlatform(item));
     setVector(program, ("uReflectionBoxColor" + at).c_str(), color);
+    const double kShareFilledByArmPiece = 0.35;
+    const bool isArmPiece = !isObject(item) && !isPlatform(item);
+    setNumber(program, ("uShareFilledOfReflectionBox" + at).c_str(), isArmPiece ? kShareFilledByArmPiece : 1);
     setPair(program, ("uGroundLightingReflectionBox" + at).c_str(), groundLightingBox.x, groundLightingBox.y);
 }
 
