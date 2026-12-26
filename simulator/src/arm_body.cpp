@@ -104,7 +104,7 @@ ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& mes
 }
 
 ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pieces, const Pose& base,
-                  const std::vector<double>& jointValues, const ServoSupply& supply) {
+                  const std::vector<double>& jointValues, const ArmMotors& motors) {
     const int links = static_cast<int>(robot.links.size());
     // Each link's place in the body that it is a part of. The joints come in the order in which they hang on each other.
     std::vector<int> leader(links);
@@ -143,8 +143,7 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
         const Joint& joint = robot.joints[i];
         if (joint.type != JointType::Revolute) continue;
         addBody(joint.child);
-        const bool isGripper = joint.name == kGripperJoint;
-        const MoreTravel more = isGripper ? kMoreTravelOfGripper : kMoreTravel;
+        const MoreTravel more = joint.name == kGripperJoint ? kMoreTravelOfGripper : kMoreTravel;
         const physics::Quat turn = turnOfHinge(joint.axis);
         physics::HingePlan hinge;
         hinge.bodyA = arm.bodyOfLink[joint.parent], hinge.bodyB = arm.bodyOfLink[joint.child];
@@ -153,7 +152,9 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
         hinge.lowest = joint.lower - more.below * kRadiansPerDegree;
         hinge.highest = joint.upper + more.above * kRadiansPerDegree;
         hinge.angle = jointValues[i];
-        hinge.motor = servoMotor(supply, isGripper);
+        for (const JointGear& gear : motors.gears) {
+            if (joint.name == gear.joint) hinge.motor = servoMotor(motors.kind, motors.volts, gear.gear);
+        }
         arm.hingeOfJoint[i] = world.addHinge(hinge);
     }
     for (const ArmPieces::Pair& pair : pieces.passing) {

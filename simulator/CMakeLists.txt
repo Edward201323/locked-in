@@ -291,6 +291,7 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
+  TEST_REAL_SAG="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_sag.txt"
   TEST_ARM_TORQUES="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_torques.py"
   TEST_PYTHON="${SO101_PYTHON}"
 )

@@ -29,4 +29,4 @@ struct ArmInWorld {
 };
 // Its root stands still at `base`. `jointValues` has one angle for each joint of the robot, and the motors hold them.
 ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pieces, const physics::Pose& base,
-                  const std::vector<double>& jointValues, const ServoSupply& supply = kArmSupply);
+                  const std::vector<double>& jointValues, const ArmMotors& motors = kArmMotors);

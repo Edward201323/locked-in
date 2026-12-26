@@ -1,0 +1,22 @@
+# How far the real arm sagged while it stood still: where its six motors should have been, and where they were.
+# From the log of streamer/drive_arm.py (drive_arm.log, runs of 2026-12-06 and 07), which writes both once a second. These are
+# the 12 poses off its rest in which at most 1 tick changed for a second and no joint was more than 6 degrees behind. In four
+# others one was. In those the goal lies 40 to 120 mm below the table in the model, so the arm was probably held up.
+#
+# Ticks of 4096 a turn, pan, lift, elbow, wrist flex, wrist roll, gripper. The calibration of the arm at that time:
+least    789  861  826  790    0 2040
+most    3333 3023 3041 3133 4095 3430
+# day time     should be                      was                            volts (- if only the lowest of the run is known)
+06 00:33:43    3007 3003  846 2174 3061 2443  3010 3024  873 2183 3062 2446  -
+06 00:33:50    3007 3003  846 2139 3061 2285  3010 3024  873 2146 3062 2287  -
+06 00:46:59    2916 2122  980 1881 3128 2440  2916 2127  986 1878 3128 2440  4.8
+06 00:47:23     903 2027  980 1881 3128 2440   906 2024  975 1877 3128 2440  4.8
+06 00:51:22    1001 2035 3021 1008 3044 2235  1002 2039 3028 1010 3044 2235  4.9
+06 12:42:32    2813 1305 1336 1793 3006 2223  2811 1291 1315 1793 3007 2223  4.8
+# Here too the goal is 48 mm below the table, and the arm stood above its goal instead of below.
+06 12:42:39    1269 2501 2209 1793 3006 2223  1265 2499 2191 1783 3008 2223  4.9
+06 15:01:37    1694 1161 2324 2587 3030 2221  1694 1157 2346 2598 3025 2223  4.9
+06 17:42:15    1064 1057 2421 2272 3103 2417  1066 1055 2454 2287 3103 2417  4.8
+07 15:34:13    2391 1456 2301 2530  975 2060  2389 1461 2327 2538  975 2058  4.8
+07 15:35:40    1609 1319 2117 2331 3030 2221  1608 1318 2139 2349 3024 2212  4.8
+07 15:35:56    2141 2592 1167 1919 3030 2221  2140 2611 1197 1928 3024 2212  4.8
