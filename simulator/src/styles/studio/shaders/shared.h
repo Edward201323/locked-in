@@ -158,14 +158,14 @@ uniform sampler2D uUnblockedOnPatch;
 uniform vec2 uPatchFromPaperCentre;
 uniform vec2 uPatchHalf;
 
-float unblockedByObjects(vec2 onPaper) {
-    if (!uAnyObjectsOnPaper) return 1.0;
+vec3 unblockedByObjects(vec2 onPaper) {
+    if (!uAnyObjectsOnPaper) return vec3(1.0);
     vec2 onPatch = (onPaper - uPatchFromPaperCentre) / uPatchHalf;
     bool isInPatch = max(abs(onPatch.x), abs(onPatch.y)) < 1.0;
-    return isInPatch ? textureLod(uUnblockedOnPatch, 0.5 + 0.5 * onPatch, 0.0).r : 1.0;
+    return isInPatch ? textureLod(uUnblockedOnPatch, 0.5 + 0.5 * onPatch, 0.0).rgb : vec3(1.0);
 }
 
-float unblockedByObjectsWhereRayMeetsPaper(vec3 from, vec3 directionDown) {
+vec3 unblockedByObjectsWhereRayMeetsPaper(vec3 from, vec3 directionDown) {
     vec2 meeting = from.xy + directionDown.xy * (from.z - uPaperHeight) / -directionDown.z;
     return unblockedByObjects(meeting - uPaperCentre);
 }

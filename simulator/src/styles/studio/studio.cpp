@@ -183,6 +183,9 @@ private:
     void setReflectionBox(const Frame& frame, const DrawItem& item, const Box& box, Vec3 towardLight, int index);
     void developPicture(const Frame& frame);
 
+    // The shadows on the paper are worked out softly for the whole of it, and sharply on a patch around what stands on
+    // it. A small lamp casts sharp ones, so then everything has its shadow on the patch.
+    bool patchHoldsAllShadows() const { return rig_->softboxes[0].spot.shareOfPower == 1; }
     Vec3 towardMainLight() const { return normalize(rig_->softboxes[0].centre - ground_.room.middle()); }
     unsigned int textureNeverDrawnInto() const { return environmentTexture_; }
 
@@ -299,7 +302,8 @@ std::string glslConstant(const std::string& name, Vec3 value) {
 }
 
 std::string constantsSharedWithShaders() {
-    return glslConstant("kMostSoftboxes", kMostSoftboxes) + glslConstant("kSoftboxPoints", kSoftboxPoints) + glslConstant("kFirstPointBelow", kFirstPointBelow) +
+    return glslConstant("kMostSoftboxes", kMostSoftboxes) + glslConstant("kSoftboxPoints", kSoftboxPoints) +
+           glslConstant("kFirstPointBelow", kFirstPointBelow) +
            glslConstant("kLightPoints", kLightPoints) + glslConstant("kSoftboxTilesX", kSoftboxTilesX) +
            glslConstant("kSoftboxTilesY", kSoftboxTilesY) + glslConstant("kDomeTilesX", kDomeTilesX) +
            glslConstant("kDomeTilesY", kDomeTilesY) + glslConstant("kEnvironmentLevels", kEnvironmentLevels) +
@@ -667,7 +671,7 @@ void StudioStyle::lightPaper() {
     useScene(program);
     setVector(program, "uWallLight", rig_->wallLight);
     useTexture(program, "uPaperLight", kPaperLightUnit, textureNeverDrawnInto());
-    drawStage(program, kArmAndObjectsStage, unblockedByArmAndObjects_.target);
+    if (!patchHoldsAllShadows()) drawStage(program, kArmAndObjectsStage, unblockedByArmAndObjects_.target);
     if (!groundWhenPaperWasLit_ || !(ground_ == *groundWhenPaperWasLit_)) {
         drawStage(program, kOnlyTableStage, paperLight_.target);
         generateMipmaps(paperLight_.texture);
@@ -683,7 +687,7 @@ void StudioStyle::makePatchTargets() {
     patch_.blockerHeightTexture = makeTexture(kPatchLightSize, kPatchLightSize, kHdrGray, GL_LINEAR);
     patch_.measured =
         makeTarget(kPatchLightSize, kPatchLightSize, {patch_.lightTexture, patch_.blockerHeightTexture}, 0);
-    patch_.unblocked = makeColorTarget(kPatchLightSize, kPatchLightSize, kHdrGray, GL_LINEAR);
+    patch_.unblocked = makeColorTarget(kPatchLightSize, kPatchLightSize, kHdrColor, GL_LINEAR);
 }
 
 void StudioStyle::updatePatch(const Frame& frame) {
@@ -695,7 +699,7 @@ void StudioStyle::updatePatch(const Frame& frame) {
         const double lowest = boxAround(boxCorners(frame, {item})).low.z;
         const bool standsBesideTable = isObject(item) ? lowest < ground_.tableTop - kBelowTopMetres
                                                       : lowest < ground_.paperHeight() + kOnPaperMetres;
-        if (standsBesideTable) objects.push_back(item);
+        if (standsBesideTable || patchHoldsAllShadows()) objects.push_back(item);
     }
     patch_.anyObjects = !objects.empty();
     if (!patch_.anyObjects) return;
@@ -728,6 +732,10 @@ void StudioStyle::lightPatch() {
     useTexture(program, "uSoftboxDepths", kThirdScratchUnit, patch_.shadows.softboxes.texture);
     glBindSampler(kThirdScratchUnit, rawDepthSampler_);
     drawStage(program, kMeasureStage, patch_.measured);
+    // The light is measured in green. In the sharp shadow of a warm lamp the light of the sky shows its own color.
+    const auto tint = [&](Vec3 color) { return patchHoldsAllShadows() ? color * (1 / color.y) : Vec3{1, 1, 1}; };
+    setVector(program, "uSoftboxTint", tint(rig_->softboxes[0].radiance));
+    setVector(program, "uSkyTint", tint(rig_->skyColor));
     useTexture(program, "uLightWithAndWithoutObjects", kFirstScratchUnit, patch_.lightTexture);
     useTexture(program, "uBlockerHeights", kSecondScratchUnit, patch_.blockerHeightTexture);
     drawStage(program, kSmoothStage, patch_.unblocked.target);
@@ -898,6 +906,7 @@ void StudioStyle::drawPaper(const Camera& camera, const ViewPoint& from) {
     const unsigned int program = programs_.paper;
     useCamera(program, camera, from);
     useTexture(program, "uUnblockedByArmAndObjects", kFirstScratchUnit, unblockedByArmAndObjects_.texture);
+    setInteger(program, "uPatchHoldsAllShadows", patchHoldsAllShadows());
     setVector(program, "uRight", camera.right * camera.tanHalfWidth);
     setVector(program, "uUp", camera.up * camera.tanHalfHeight);
     glDepthFunc(GL_LEQUAL);

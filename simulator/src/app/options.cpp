@@ -128,7 +128,10 @@ std::string problemWithStyle(const std::string& name) {
 
 std::string lightNames() {
     std::string names;
-    for (const studio::LightRig& rig : studio::lightRigs()) names += (names.empty() ? "" : ", ") + std::string(rig.name);
+    for (const studio::LightRig& rig : studio::lightRigs()) {
+        if (!names.empty()) names += ", ";
+        names += rig.name;
+    }
     return names;
 }
 

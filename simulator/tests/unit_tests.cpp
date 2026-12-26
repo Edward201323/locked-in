@@ -41,6 +41,7 @@
 #include "shapes.h"
 #include "simulated_arm.h"
 #include "stl.h"
+#include "styles/studio/light_rig.h"
 #include "surface_quality.h"
 #include "udp.h"
 #include "unit_testing.h"
@@ -3164,6 +3165,56 @@ bool waitForExit(ChildProcess& child, double seconds = 4) {
     return waitUntil([&]() { return !child.pollRunning(); }, seconds);
 }
 
+void testLightRigs() {
+    using namespace studio;
+
+    test("light: the simulator starts in the Studio light, with the lamps and the sky it always had");
+    {
+        const LightRig& rig = lightRigs()[0];
+        CHECK(std::string(rig.name) == "Studio");
+        CHECK(rig.softboxes.size() == 2);
+        const Softbox &front = rig.softboxes[0], &back = rig.softboxes[1];
+        CHECK_VEC(front.centre, (Vec3{0.883484512108, 0, 1.0775555539}), 1e-10);
+        CHECK_VEC(front.halfAcross, (Vec3{0, 0.3, 0}), 1e-10);
+        CHECK_VEC(front.halfUp, (Vec3{-0.183850666349, 0, 0.154269026325}), 1e-10);
+        CHECK_VEC(front.radiance, (Vec3{36, 35.46, 34.38}), 1e-10);
+        CHECK_VEC(back.centre, (Vec3{-1.13785590128, -0.326323505246, 1.10505836052}), 1e-10);
+        CHECK_VEC(back.halfAcross, (Vec3{0.116468570296, -0.43466662183, 0}), 1e-10);
+        CHECK_VEC(back.halfUp, (Vec3{0.356809991561, 0.0956069490901, 0.472806452164}), 1e-10);
+        CHECK_VEC(back.radiance, (Vec3{5.13, 5.292, 5.4}), 1e-10);
+        CHECK_VEC(domeRadiance(rig, {0, 0, 1}), (Vec3{0.3332, 0.3366, 0.34}), 1e-10);
+        CHECK_VEC(domeRadiance(rig, {1, 0, 0}), (Vec3{0.1666, 0.1683, 0.17}), 1e-10);
+        Vec3 places{}, powers{};
+        for (const LightPoint& point : lightPoints(rig)) {
+            places = places + point.position;
+            powers = powers + point.power;
+        }
+        CHECK_VEC(places, (Vec3{40.4686206143, -0.677557888983, 195.095999806}), 1e-8);
+        CHECK_VEC(powers, (Vec3{40.835876038, 41.1064232155, 41.1652734083}), 1e-8);
+        CHECK_NEAR(shadowEdgeSpacingPerHeight(rig), 0.02625, 1e-12);
+        CHECK(lightOnMiddle(rig).x == 1 && lightOnMiddle(rig).y == 1 && lightOnMiddle(rig).z == 1);
+        CHECK(rig.wallLight.x == 1 && rig.wallLight.y == 1 && rig.wallLight.z == 1);
+    }
+
+    test("light: every preset is one that both styles can draw");
+    {
+        std::set<std::string> names;
+        for (const LightRig& rig : lightRigs()) {
+            const std::string name = rig.name;
+            CHECK_MSG(names.insert(name).second, name + " is there twice");
+            CHECK_MSG(&lightRigs()[lightRigNamed(name)] == &rig, name);
+            CHECK_MSG(!rig.softboxes.empty() && rig.softboxes.size() <= kMostSoftboxes, name);
+            CHECK_MSG(lightPoints(rig).size() == kLightPoints, name + " has " + number(lightPoints(rig).size()));
+            for (const Softbox& box : rig.softboxes) {
+                const double kLongestShadowPerHeight = 1.6;  // As far as Studio's sharp shadows on the paper reach.
+                const double shadowPerHeight = std::hypot(box.centre.x, box.centre.y) / box.centre.z;
+                CHECK_MSG(shadowPerHeight < kLongestShadowPerHeight, name + ": " + number(shadowPerHeight));
+            }
+        }
+        CHECK(lightRigNamed("Candle") == -1);
+    }
+}
+
 void testProcess(const std::string& folder) {
     std::string error;
 
@@ -3436,6 +3487,7 @@ int main() {
     testUdp();
     testPng(scratch);
     testShapes();
+    testLightRigs();
     testProcess(scratch);
     testTouching(scratch);
     testPlacement(scratch);

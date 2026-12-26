@@ -413,9 +413,9 @@ vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float headOn, fl
     float coneWidthPerMetre = 2.0 * square(roughness);
     vec3 down = normalize(vec3(toward.xy, min(toward.z, -0.03 - 0.3 * coneWidthPerMetre)));
     vec3 below = lightFromBelow(vPosition, down, coneWidthPerMetre);
-    float unblocked = unblockedByObjectsWhereRayMeetsPaper(vPosition, down);
+    vec3 unblocked = unblockedByObjectsWhereRayMeetsPaper(vPosition, down);
     float brighterThanAnyShadow = smoothstep(0.018, 0.045, below.g);
-    float outsideObjects = smoothstep(0.12, 0.40, unblocked);
+    float outsideObjects = smoothstep(0.12, 0.40, unblocked.g);
     below = mix(nearbyArmRadiance, below * unblocked, brighterThanAnyShadow * outsideObjects);
     vec2 onWall = unrolledMeetingWithPaper(vPosition - vec3(uPaperCentre, uPaperHeight), toward);
     vec3 wall = kPaperColor / PI * textureLod(uPaperLight, paperToTexture(onWall), 5.0).rgb;

@@ -185,6 +185,8 @@ uniform sampler2D uLightWithAndWithoutObjects;
 uniform sampler2D uBlockerHeights;
 uniform vec2 uPatchFromPaperCentre;
 uniform vec2 uPatchHalf;
+uniform vec3 uSoftboxTint;
+uniform vec3 uSkyTint;
 layout(location = 0) out vec4 outLightWithAndWithoutObjects;
 layout(location = 1) out float outBlockerHeight;
 
@@ -237,11 +239,12 @@ void smoothOut() {
         fromSoftboxes += textureLod(uLightWithAndWithoutObjects, softboxTap, 0.0).xy;
         fromDome += textureLod(uLightWithAndWithoutObjects, domeTap, 0.0).zw;
     }
-    vec2 withAndWithoutObjects = fromSoftboxes + fromDome;
+    vec3 withObjects = fromSoftboxes.x * uSoftboxTint + fromDome.x * uSkyTint;
+    vec3 withoutObjects = fromSoftboxes.y * uSoftboxTint + fromDome.y * uSkyTint;
     vec2 toEdge = 1.0 - abs(vTexCoord * 2.0 - 1.0);
     float inPatch = smoothstep(0.0, kFadeAtPatchEdge, min(toEdge.x, toEdge.y));
-    float unblocked = withAndWithoutObjects.x / withAndWithoutObjects.y;
-    outLightWithAndWithoutObjects = vec4(mix(1.0, unblocked, inPatch));
+    vec3 unblocked = withObjects / withoutObjects;
+    outLightWithAndWithoutObjects = vec4(mix(vec3(1.0), unblocked, inPatch), 1.0);
     outBlockerHeight = 0.0;
 }
 

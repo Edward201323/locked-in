@@ -52,12 +52,13 @@ import test_play_on_arm as T  # noqa: E402
 REST = P.to_angles(P.rest_pose(T.CAL), T.CAL)
 PAN, LIFT, ELBOW, WRIST, ROLL, GRIPPER = range(6)
 STYLES = "Traced|Studio"
+LIGHTS = "Studio|Daylight|Desk lamp"
 GRID = "10 cm grid on the table (G)"
 # What each page of the menu holds when nothing is going on. The recordings' page has the list as well.
 SERVOS = "Servos|Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM = "SO-101|Follow live arm|" + SERVOS + "|Move the real arm|Edit servos / move gripper"
 SERVOS_IN_USE = "SO-101|Follow live arm|" + SERVOS + "|Gripper target"
-VIEW = "View|Camera|Home (R)|Front (1)|Side (2)|Top (3)|Style|" + STYLES + "|Save|Picture (P)|Video (V)|" + GRID
+VIEW = "View|Camera|Home (R)|Front (1)|Side (2)|Top (3)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|" + GRID
 PHYSICS_BAR = "Play physics|Step|Stop physics"
 RAIL = "Home|Toolbox|World|Arm|Recordings|View|Keys|Hide menu"
 
@@ -1578,6 +1579,47 @@ def table_grid(c, root, port):
         c(f"{style}: ... all on the table", all(0.33 * width < x < 0.67 * width for x, _ in changed), "")
 
 
+def light(c, root, port):
+    """The presets of the light: each is one click, the first comes back as it was, and no scene keeps one."""
+    folder = make_folder(root, "light", {})
+    presets = LIGHTS.split("|")
+    pick = lambda name: f"click-on Light: {name}"  # "Studio" alone is the style, which stands above it
+    look = lambda name: ["wait 0.2", f"state {name}", f"shot {name}", "wait 0.3"]
+    run = simulate(folder, port, ["click-on View", "wait 0.4", *look("start"), *(step for name in presets[1:] for step in (pick(name), *look(name))), pick(presets[0]), *look("back"), "quit"], STUDIO)
+    c.ran_clean(run)
+    c("it starts in the Studio light", run["start"]["light"] == "Studio", run["start"]["light"])
+    c("the presets stand under a heading of their own", says(run["start"], "Light"), run["start"]["texts"])
+    view = {}
+    for name in ("start", *presets[1:], "back"):
+        width, _, rows = png_pixels(folder / f"{name}.png")
+        across = 3 * int(width * number(run[name], "view_width") / numbers(run[name], "window")[0])
+        view[name] = [row[:across] for row in rows]
+    apart = lambda a, b: sum(sum(abs(p - q) for p, q in zip(one[::7], two[::7])) for one, two in zip(view[a][::7], view[b][::7])) / sum(len(row[::7]) for row in view[a][::7])
+    for name in presets[1:]:
+        c(f"one click picks {name}", run[name]["light"] == name, run[name]["light"])
+        c(f"... which is the one that is lit in the menu", set(lit_choices(folder / f"{name}.png", run[name], presets[1:])) == {name}, lit_choices(folder / f"{name}.png", run[name], presets[1:]))
+        c(f"... and the picture is another one", apart("start", name) > 5, f"{apart('start', name):.1f} levels apart on average")
+        c(f"... of the same arm, from the same place, in the same style", all(run[name][key] == run["start"][key] for key in ("eye", "heading_deg", "last_sample", "page", "controls", "style")), "")
+    c("Daylight and Desk lamp are not the same", apart(*presets[1:]) > 5, f"{apart(*presets[1:]):.1f} levels apart on average")
+    differing = sum(one != two for one, two in zip(view["start"], view["back"]))
+    c("back in the Studio light every pixel is as it was", run["back"]["light"] == "Studio" and differing == 0, f"{differing} rows differ")
+
+    run = simulate(folder, port, [
+        "wait 0.3", "click-on View", pick("Desk lamp"), "state picked", "click-on Home", "click-on + Part", *save_as("dim"), "state saved", "click-on View", pick("Daylight"), "wait 0.1", "state changed",
+        "click-on Home", *OPEN, "click-on dim", "wait 0.1", READ, "state opened", *NEW, "state new", "quit"], STUDIO)
+    c.ran_clean(run)
+    c("another light is nothing to save or to undo", (run["picked"]["scene_unsaved"], run["picked"]["undo_steps"]) == ("0", "0") and (run["changed"]["scene_unsaved"], run["changed"]["undo_steps"]) == ("0", run["saved"]["undo_steps"]), (run["picked"]["scene_unsaved"], run["changed"]["scene_unsaved"]))
+    c("a scene does not say in which light it was saved", "light" not in (folder / "scenes" / "dim" / "scene.xml").read_text().lower(), "")
+    c("... so opened it is seen in the light that is on", (run["opened"]["scene"], run["opened"]["light"]) == ("dim", "Daylight"), (run["opened"]["scene"], run["opened"]["light"]))
+    c("... and so is a new one", run["new"]["light"] == "Daylight", run["new"]["light"])
+
+    for name in presets:
+        run = simulate(folder, port, ["wait 0.3", "state s", "quit"], STUDIO + ["--light", name])
+        c(f"--light {name!r} starts in it", run.code == 0 and run["s"]["light"] == name, f"exit {run.code}: {run.err[-200:]}")
+    run = simulate(folder, port, [], ["--light", "Candle"])
+    c("--light with a name there is none of says which there are", run.code == 2 and all(name in run.err for name in presets), f"exit {run.code}: {run.err[-200:]}")
+
+
 def video(c, root, port):
     """Recording a video of the window: V and the button, the file it leaves, and what happens to one left running."""
     folder = make_folder(root, "video", {"wave": wave(8)})
@@ -2989,7 +3031,7 @@ def build_quit(c, root, port):
 
 SCENARIOS = [
     tabs, pages, stop_keys, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
-    drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
+    drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, light, video,
     tools,
 ]
 # All of them share one graphics chip, so they are run in turns. First those that trace, together: beside them a window in Studio gets 15 to 27
@@ -2997,7 +3039,7 @@ SCENARIOS = [
 TRACING = (idle_views_pictures, command_line, build_materials)
 # And at last, each by itself: two that look how long a file holds up the window, one that holds the window to its frame rate, one that looks at the camera in the
 # middle of half a second's movement, and those that compare pictures pixel by pixel. With three others drawing, Studio's own picture comes out a level off in a few pixels now and then.
-ALONE = (build_files, build_limits, video, gliding, rendering, styles, table_grid, build_scenes)
+ALONE = (build_files, build_limits, video, gliding, rendering, styles, table_grid, light, build_scenes)
 
 
 def main() -> int:
