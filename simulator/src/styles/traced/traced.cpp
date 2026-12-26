@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <cmath>
 #include <deque>
 #include <iterator>
@@ -239,12 +238,11 @@ void TracedStyle::takeNewestPicture() {
 // While things move, the window waits for each picture. So it draws when the chip is free again, and every picture stays
 // equally long. Looking just before a picture is ready would show it a whole frame later.
 void TracedStyle::waitForMovingPicture() {
-    static const bool isOff = std::getenv("WAITS") && std::atoi(std::getenv("WAITS")) == 0;
     const int kRequestsUntilItIsAMovement = 3;
     const int kRequestsWithoutWaitingAfterALateOne = 8;
     const double kLongestWaitSeconds = 0.016;
     hasWaitedForPicture_ = false;
-    if (isOff || requestsInARow_ < kRequestsUntilItIsAMovement) return;
+    if (requestsInARow_ < kRequestsUntilItIsAMovement) return;
     if (requestsBeforeWaitingAgain_ > 0) {
         --requestsBeforeWaitingAgain_;
         return;

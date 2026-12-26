@@ -1,6 +1,5 @@
 #include "run_window.h"
 
-#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -223,7 +222,6 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     double framePeriod = displayFramePeriodSeconds(window);
     RefreshClock refreshClock;
     refreshClock.follow(monitorUnderCentreOf(window));
-    static const bool isTied = !(std::getenv("TIED") && std::atoi(std::getenv("TIED")) == 0);
     bool quitRequested = false;
     bool otherStylesPrepared = false;
     bool screenshotSaved = false;
@@ -369,7 +367,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         }
         stats.workDone((glfwGetTime() - frameStart) * 1000);
         glfwSwapBuffers(window);
-        if (isTied && options.benchFrames <= 0 && renderProgress && renderProgress->isDrawnWhenPictureCame) {
+        if (options.benchFrames <= 0 && renderProgress && renderProgress->isDrawnWhenPictureCame) {
             // Pictures that come faster than a video takes them would be left out of it unevenly.
             const double leastSeconds = captures.video.filming() ? 1 / kVideoFramesPerSecond : 0;
             waitForRefreshAfterPicture(refreshClock, refreshAtStart, frameStart, framePeriod, leastSeconds);

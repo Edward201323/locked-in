@@ -61,7 +61,7 @@ enum TextureIndex {
     kMatteLightOutTexture,
     kRestOutTexture,
     kGuideOutTexture,
-    kHistoryOutTexture,
+    kHistoryFramesOutTexture,
     kFineSurfacesTexture,
     kSurfacesTexture,
     kMatteColorTexture,
@@ -69,18 +69,26 @@ enum TextureIndex {
     kRestBeforeTexture,
     kSurfacesBeforeTexture,
     kGuideBeforeTexture,
-    kHistoryBeforeTexture,
-    kHistoryTexture,
-    kNearnessTexture,
-    kNearnessOutTexture,
+    kHistoryFramesBeforeTexture,
     kFineLightTexture,
     kFineDepthTexture,
     kFineMotionTexture,
     kFineForgetTexture,
-    kLampTexture, kLampOutTexture, kLampBeforeTexture,
-    kPenumbraTexture, kPenumbraOutTexture,
-    kReachTexture, kReachOutTexture, kReachBeforeTexture,
-    kLampFullTexture, kLampAverageTexture, kLampAverageOutTexture, kLampAverageBeforeTexture,
+    kLampTexture,
+    kLampOutTexture,
+    kLampBeforeTexture,
+    kUnshadowedLampTexture,
+    kLampShareTexture,
+    kLampShareOutTexture,
+    kLampShareBeforeTexture,
+    kShineTexture,
+    kShineOutTexture,
+    kShineBeforeTexture,
+    kPenumbraTexture,
+    kPenumbraOutTexture,
+    kReachTexture,
+    kReachOutTexture,
+    kReachBeforeTexture,
 };
 
 struct Shot {
@@ -135,7 +143,6 @@ struct Preview {
     uint width, height;
     uint2 sizeBefore;
     uint2 tracedFinePixel, tracedFinePixelBefore;
-    uint firstRow;
     uint firstSample, samples;
     uint seed;
     int mostBounces;
@@ -145,7 +152,6 @@ struct Preview {
     float2 jitter, jitterBefore;
     uint2 printSize;
     uint enlargedPixelsAcrossPrintPixel;
-    float knobs[24];
 };
 
 #if defined(__METAL_VERSION__)

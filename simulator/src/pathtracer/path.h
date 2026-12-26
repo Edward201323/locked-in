@@ -20,6 +20,9 @@ struct FirstSurface {
     float roughness;
 };
 
+// The preview traces the matte light and the shine of the surface it sees with paths of their own.
+enum class FirstReflection { Both, Matte, Shine };
+
 struct Path {
     Ray ray;
     Random random;
@@ -30,16 +33,9 @@ struct Path {
     LampChoice lamps;
     int surfacesMet;
     float distanceToSecondSurface;
-    float2 firstLampLight;
-    float3 firstLampMatte;
-    int lobe;
-    bool mirroredPlasticIsPlain;
-    bool lampGlintsAreSummed, skipsLampGlint;
-    bool skipsGlowSeenDirectly;
-    int bouncesBeforeRoulette;
-    float rouletteShare;
+    FirstReflection firstReflection;
+    bool skipsLampGlint;
     float2 lampLightFromAfar;
-    float2 blockedInverseWidth, blockedCount;
 };
 
 // Satin enough that a few points on a lamp give its glint. The preview then sums it for every pixel instead of tracing it.
@@ -67,18 +63,9 @@ inline Path startPath(Ray ray, Random random) {
     for (int i = 0; i < kMostSoftboxes; ++i) path.lamps.probability[i] = 1.0f;
     path.surfacesMet = 0;
     path.distanceToSecondSurface = kNoHitDistanceMetres;
-    path.firstLampLight = vec2(0.0f, 0.0f);
-    path.firstLampMatte = vec3(0.0f);
-    path.lobe = 0;
-    path.mirroredPlasticIsPlain = false;
-    path.lampGlintsAreSummed = false;
+    path.firstReflection = FirstReflection::Both;
     path.skipsLampGlint = false;
-    path.skipsGlowSeenDirectly = false;
-    path.bouncesBeforeRoulette = 2;
-    path.rouletteShare = 0.7f;
     path.lampLightFromAfar = vec2(0.0f, 0.0f);
-    path.blockedInverseWidth = vec2(0.0f, 0.0f);
-    path.blockedCount = vec2(0.0f, 0.0f);
     return path;
 }
 
@@ -97,15 +84,14 @@ inline bool isSeenSharply(METAL_THREAD const Path& path, int bounce) {
 }
 
 inline void addLampsHit(METAL_CONSTANT const Room& room, float distanceToSurface, METAL_THREAD Path& path) {
-    if (path.lobe == 1 && path.surfacesMet == 2) return;
-    if (path.skipsLampGlint && path.surfacesMet == 2) return;
+    const bool comesFromFirstSurface = path.surfacesMet == 2;
+    if (comesFromFirstSurface && (path.firstReflection == FirstReflection::Matte || path.skipsLampGlint)) return;
     for (int i = 0; i < room.softboxCount; ++i) {
         const LampLight lamp = softboxHitBy(room.softboxes[i], path.ray);
         if (lamp.probabilityDensity <= 0.0f || lamp.distance >= distanceToSurface) continue;
         const float share =
             powerHeuristic(path.directionProbabilityDensity, lamp.probabilityDensity * path.lamps.probability[i]);
         addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, lamp.radiance * share);
-        if (path.surfacesMet == 2) path.firstLampMatte += path.throughputViaFirstSurfaceMatte * lamp.radiance * share;
     }
 }
 
@@ -118,47 +104,22 @@ inline bool isLampVisible(METAL_THREAD const Tracer& tracer, float3 from, METAL_
 }
 
 template <class Tracer>
-inline bool isLampVisibleFromFirst(METAL_THREAD const Tracer& tracer, METAL_CONSTANT const Room& room, float3 from,
-                                   METAL_THREAD const LampLight& lamp, int i, METAL_THREAD Path& path) {
-#if defined(__METAL_VERSION__)
-    Ray ray;
-    ray.origin = from;
-    ray.direction = lamp.direction;
-    const float distance = tracer.blockerDistance(ray, lamp.distance * 0.9999f);
-    if (distance >= kNoHitDistanceMetres) return true;
-    const float lampWidth = 2.0f * sqrt(length(room.softboxes[i].halfAcross) * length(room.softboxes[i].halfUp));
-    const float width = lampWidth * distance / max(lamp.distance - distance, 0.01f);
-    path.blockedInverseWidth[i] += 1.0f / max(width, 1e-4f);
-    path.blockedCount[i] += 1.0f;
-    return false;
-#else
-    return isLampVisible(tracer, from, lamp);
-#endif
-}
-
-template <class Tracer>
 inline void addLampLightAtSurface(METAL_THREAD const Tracer& tracer, METAL_CONSTANT const Room& room,
                                   METAL_DEVICE const float2* coatReflectance, METAL_THREAD const Surface& surface,
                                   METAL_THREAD const Reflection& reflection, int bounce, METAL_THREAD Path& path) {
-    if (bounce == 0 && (path.lobe == 1 || path.skipsLampGlint)) return;
+    if (bounce == 0 && (path.firstReflection == FirstReflection::Matte || path.skipsLampGlint)) return;
     for (int i = path.lamps.first; i < path.lamps.end; ++i) {
         LampLight lamp = sampleSoftbox(room.softboxes[i], surface.rayStart, path.random);
         lamp.probabilityDensity *= path.lamps.probability[i];
         if (lamp.probabilityDensity <= 0.0f || dot(lamp.direction, surface.facetNormal) <= 0.0f) continue;
         ReflectedLight reflected = reflectedTowardEye(reflection, lamp.direction, coatReflectance);
-        if (bounce == 0 && path.lobe == 2) {
+        if (bounce == 0 && path.firstReflection == FirstReflection::Shine) {
             reflected.all = max(reflected.all - reflected.matte, vec3(0.0f));
             reflected.matte = vec3(0.0f);
         }
         if (brightest(reflected.all) <= 0.0f) continue;
-        if (bounce == 0 ? !isLampVisibleFromFirst(tracer, room, surface.rayStart, lamp, i, path)
-                        : !isLampVisible(tracer, surface.rayStart, lamp)) continue;
+        if (!isLampVisible(tracer, surface.rayStart, lamp)) continue;
         const float share = powerHeuristic(lamp.probabilityDensity, reflected.probabilityDensity);
-        if (bounce == 0) {
-            const float3 fromLamp = reflected.matte * lamp.radiance * (share / lamp.probabilityDensity);
-            path.firstLampLight[i] += luminance(fromLamp);
-            path.firstLampMatte += fromLamp;
-        }
         const float3 viaFirstSurfaceMatte =
             bounce == 0 ? reflected.matte : path.throughputViaFirstSurfaceMatte * reflected.all;
         addLight(path, path.throughput * reflected.all, viaFirstSurfaceMatte,
@@ -174,7 +135,7 @@ inline void addLampLightAtPlasticExit(METAL_THREAD const Tracer& tracer, METAL_C
                                       METAL_THREAD Path& path) {
     // The preview works out the lamps' light that leaves near where it entered at full size. Here is the rest.
     const float kNearMetres = 0.0015f;
-    const bool onlyFromAfar = path.surfacesMet == 1 && path.lobe == 1;
+    const bool onlyFromAfar = path.surfacesMet == 1 && path.firstReflection == FirstReflection::Matte;
     if (onlyFromAfar && length(entry.position - exit.position) < kNearMetres &&
         dot(entry.facetNormal, exit.facetNormal) > -0.2f) {
         return;
@@ -186,18 +147,14 @@ inline void addLampLightAtPlasticExit(METAL_THREAD const Tracer& tracer, METAL_C
         if (lamp.probabilityDensity <= 0.0f || cosine <= 0.0f || dot(lamp.direction, exit.facetNormal) <= 0.0f) {
             continue;
         }
-        if (path.surfacesMet == 1 ? !isLampVisibleFromFirst(tracer, room, rayStart, lamp, i, path)
-                                  : !isLampVisible(tracer, rayStart, lamp)) continue;
+        if (!isLampVisible(tracer, rayStart, lamp)) continue;
         const float3 transmission = passageThroughCoat(reflection, cosine, coatReflectance).transmission;
         if (onlyFromAfar) {
-            path.lampLightFromAfar[i] += luminance(path.throughput * transmission * lamp.radiance) * (cosine / kPi / lamp.probabilityDensity);
+            path.lampLightFromAfar[i] += luminance(path.throughput * transmission * lamp.radiance) *
+                                         (cosine / kPi / lamp.probabilityDensity);
             continue;
         }
         const float share = powerHeuristic(lamp.probabilityDensity, cosine / kPi);
-        if (path.surfacesMet == 1) {
-            path.firstLampMatte += path.throughputViaFirstSurfaceMatte * transmission * lamp.radiance *
-                                   (cosine / kPi * share / lamp.probabilityDensity);
-        }
         addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte,
                  transmission * lamp.radiance * (cosine / kPi * share / lamp.probabilityDensity));
     }
@@ -248,8 +205,8 @@ inline bool continueByReflection(METAL_DEVICE const float2* coatReflectance, MET
     path.ray.direction = randomReflectedDirection(reflection, path.random);
     if (dot(path.ray.direction, surface.facetNormal) <= 0.0f) return false;
     ReflectedLight reflected = reflectedTowardEye(reflection, path.ray.direction, coatReflectance);
-    if (bounce == 0 && path.lobe == 1) reflected.all = reflected.matte;
-    if (bounce == 0 && path.lobe == 2) {
+    if (bounce == 0 && path.firstReflection == FirstReflection::Matte) reflected.all = reflected.matte;
+    if (bounce == 0 && path.firstReflection == FirstReflection::Shine) {
         reflected.all = max(reflected.all - reflected.matte, vec3(0.0f));
         reflected.matte = vec3(0.0f);
     }
@@ -263,7 +220,7 @@ inline bool continueByReflection(METAL_DEVICE const float2* coatReflectance, MET
 }
 
 inline bool survivesRussianRoulette(METAL_THREAD Path& path) {
-    const float probability = min(path.rouletteShare * brightest(path.throughput), 0.95f);
+    const float probability = min(0.7f * brightest(path.throughput), 0.95f);
     if (nextRandom(path.random) >= probability) return false;
     path.throughput /= probability;
     path.throughputViaFirstSurfaceMatte /= probability;
@@ -284,8 +241,8 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
     const float3 toEye = -path.ray.direction;
     Surface surface;
     if (hitsThing) {
-        surface = surfaceOf(found, *placement, room, toEye,
-                            isSeenSharply(path, bounce) && !(bounce > 0 && path.mirroredPlasticIsPlain));
+        const bool isPreviewsMirrorImage = bounce > 0 && path.firstReflection != FirstReflection::Both;
+        surface = surfaceOf(found, *placement, room, toEye, isSeenSharply(path, bounce) && !isPreviewsMirrorImage);
     } else {
         if (room.hasPaper) distance = distanceToPaper(room, path.ray);
         const float3 position = path.ray.origin + path.ray.direction * min(distance, 1e6f);
@@ -298,7 +255,7 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
         surface = paperSurfaceAt(room, position);
     }
     if (bounce == 0) {
-        path.skipsLampGlint = path.lampGlintsAreSummed && path.lobe == 2 && hasSatinShine(surface);
+        path.skipsLampGlint = path.firstReflection == FirstReflection::Shine && hasSatinShine(surface);
         path.firstSurface.matte = surface.matte;
         path.firstSurface.normal = surface.normal;
         path.firstSurface.distance = distance;
@@ -306,12 +263,17 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
         path.firstSurface.roughness = surface.coat == 0.0f ? 1.0f : surface.roughness;
     }
     if (bounce == 1) path.distanceToSecondSurface = distance;
-    if (bounce == 0 && path.lobe == 2 && surface.coat == 0.0f) return false;
-    if (bounce > 0 || (path.lobe != 2 && !path.skipsGlowSeenDirectly)) addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, surface.glow);
+    if (bounce == 0 && path.firstReflection == FirstReflection::Shine && surface.coat == 0.0f) return false;
+    // The preview adds the glow of the surface it sees at full size.
+    if (bounce > 0 || path.firstReflection == FirstReflection::Both) {
+        addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, surface.glow);
+    }
     if (bounce >= mostBounces) return false;
 
     Reflection reflection = reflectionOf(surface, toEye, coatReflectance);
-    if (bounce == 0 && path.lobe != 0) reflection.mirrorProbability = path.lobe == 2 ? 1.0f : 0.0f;
+    if (bounce == 0 && path.firstReflection != FirstReflection::Both) {
+        reflection.mirrorProbability = path.firstReflection == FirstReflection::Shine ? 1.0f : 0.0f;
+    }
     path.lamps = chooseLamps(room, surface.rayStart, surface.normal, bounce, path.random);
     addLampLightAtSurface(tracer, room, coatReflectance, surface, reflection, bounce, path);
 
@@ -322,7 +284,7 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
                                      bounce, path)
             : continueByReflection(coatReflectance, surface, reflection, bounce, path);
     if (!continues) return false;
-    return bounce < path.bouncesBeforeRoulette || survivesRussianRoulette(path);
+    return bounce < 2 || survivesRussianRoulette(path);
 }
 
 template <class Tracer>

@@ -38,7 +38,6 @@ void moveToScreenWithFinestPixels(GLFWwindow* window) {
     glfwSetWindowPos(window, corner.x + 40, corner.y + 60);
 }
 
-
 }
 
 GLFWwindow* openWindow(const Options& options) {
