@@ -141,38 +141,68 @@ std::string troubleWithShape(const Mesh& mesh) {
     return "";
 }
 
+std::string readShape(const std::filesystem::path& path, Mesh& mesh) {
+    std::string data;
+    const std::string trouble = readTrouble(path, data);
+    if (!trouble.empty()) return trouble;
+    if (isTextWithoutItsEnd(data)) return "is cut short: its end is missing.";
+    std::string troubleParsing;
+    if (!parseStl(data, mesh, troubleParsing)) return troubleParsing + ".";
+    return troubleWithShape(mesh);
 }
 
-bool readPartFile(const std::filesystem::path& path, StlUnits units, const std::atomic<bool>& cancelled,
-                  PartFile& file, std::string& error) {
-    const std::string name = path.filename().string();
-    const auto fail = [&](const std::string& trouble) {
-        error = name + " " + trouble;
-        return false;
-    };
-    std::string data;
-    const std::string troubleReading = readTrouble(path, data);
-    if (!troubleReading.empty()) return fail(troubleReading);
-    if (isTextWithoutItsEnd(data)) return fail("is cut short: its end is missing.");
-    Mesh mesh;
-    std::string troubleParsing;
-    if (!parseStl(data, mesh, troubleParsing)) return fail(troubleParsing + ".");
-    data = std::string();
-    const std::string troubleShape = troubleWithShape(mesh);
-    if (!troubleShape.empty()) return fail(troubleShape);
-    if (cancelled) return fail("was not needed any more.");
+void addTo(Mesh& all, Mesh mesh) {
+    if (all.vertices.empty()) {
+        all = std::move(mesh);
+        return;
+    }
+    all.vertices.insert(all.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+    all.low = minPerAxis(all.low, mesh.low);
+    all.high = maxPerAxis(all.high, mesh.high);
+}
+
+}
+
+bool readPartFiles(const std::vector<std::filesystem::path>& paths, StlUnits units, const std::atomic<bool>& cancelled,
+                   PartFile& file, std::string& error) {
+    const std::string kNotNeeded = "It was not needed any more.";
+    Mesh all;
+    for (const std::filesystem::path& path : paths) {
+        Mesh mesh;
+        const std::string trouble = readShape(path, mesh);
+        if (!trouble.empty()) {
+            error = path.filename().string() + " " + trouble;
+            return false;
+        }
+        if (all.triangleCount() + mesh.triangleCount() > kMostTrianglesInPart) {
+            error = "These files are too big together: a part can have " + withThousandsApart(kMostTrianglesInPart) +
+                    " triangles at most. Add them as separate parts.";
+            return false;
+        }
+        addTo(all, std::move(mesh));
+        if (cancelled) {
+            error = kNotNeeded;
+            return false;
+        }
+    }
 
     std::string remark;
     if (units == StlUnits::Unknown) {
-        const Unit unit = unitFor(longestSideOf(mesh));
+        const Unit unit = unitFor(longestSideOf(all));
         remark = unit.remark;
-        putInMiddle(mesh, unit.metres);
+        putInMiddle(all, unit.metres);
     }
-    setFacetNormalsAndBounds(mesh);
-    smoothNormals(mesh, kCreaseDegrees);
-    if (cancelled) return fail("was not needed any more.");
-    const std::shared_ptr<const ReadyMesh> ready = makeReady(std::move(mesh));
-    if (ready->shape->triangleCount() == 0) return fail("has no surface: all its triangles are thin as a line.");
+    setFacetNormalsAndBounds(all);
+    smoothNormals(all, kCreaseDegrees);
+    if (cancelled) {
+        error = kNotNeeded;
+        return false;
+    }
+    const std::shared_ptr<const ReadyMesh> ready = makeReady(std::move(all));
+    if (ready->shape->triangleCount() == 0 || ready->solid->isEmpty()) {
+        error = paths[0].filename().string() + " has no surface: all its triangles are thin as a line.";
+        return false;
+    }
     file = {ready, remark};
     return true;
 }

@@ -1,12 +1,15 @@
 #include "scene_file.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
+#include <sstream>
 #include <system_error>
 #include <vector>
 
@@ -16,13 +19,13 @@
 
 namespace {
 
-const int kVersion = 1;
+const int kVersion = 2;  // In version 1 the table was no part, and the arm always stood at the same place.
 const char* const kSceneFile = "scene.xml";
 const char* const kMeshFileStart = "part-";
 const char* const kMeshFileEnd = ".stl";
 const size_t kMostBytesInSceneFile = 1000000;
 const size_t kLongestName = 60;
-const char* const kShapeNames[] = {"box", "ball", "cylinder", "stl"};
+const char* const kShapeNames[] = {"box", "ball", "cylinder", "stl", "table", "so101"};
 
 const char* nameOf(PartShape shape) {
     return kShapeNames[static_cast<int>(shape)];
@@ -63,17 +66,33 @@ const char* const kSizeNames[3] = {"width", "depth", "height"};
 const char* const kTurnNames[3] = {"turn_x", "turn_y", "turn_z"};
 const char* const kEyeNames[3] = {"x", "y", "z"};
 
+std::string textOf(const std::vector<double>& joints) {
+    std::string text;
+    for (const double joint : joints) {
+        char number[32];
+        std::snprintf(number, sizeof number, "%s%.17g", text.empty() ? "" : " ", joint);
+        text += number;
+    }
+    return text;
+}
+
 void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames& meshFiles) {
     tinyxml2::XMLElement* const element = scene->InsertNewChildElement("part");
     element->SetAttribute("name", part.name.c_str());
     element->SetAttribute("shape", nameOf(part.shape));
+    element->SetAttribute("x", part.xMetres);
+    element->SetAttribute("y", part.yMetres);
+    element->SetAttribute("up", part.upMetres);
+    setVector(element, kTurnNames, part.turnDegrees);
+    if (part.shape == PartShape::Robot) {
+        element->SetAttribute("follows_arm", part.followsArm);
+        if (!part.followsArm) element->SetAttribute("joints", textOf(part.joints).c_str());
+        return;
+    }
     if (part.stl) element->SetAttribute("file", meshFiles.at(part.stl.get()).c_str());
     setVector(element, kSizeNames, part.sizeMetres);
     element->SetAttribute("keep_proportions", part.keepsProportions);
-    element->SetAttribute("x", part.xMetres);
-    element->SetAttribute("y", part.yMetres);
-    element->SetAttribute("lift", part.liftMetres);
-    setVector(element, kTurnNames, part.turnDegrees);
+    element->SetAttribute("painted", part.isPainted);
     element->SetAttribute("hue", part.color.hue);
     element->SetAttribute("strength", part.color.strength);
     element->SetAttribute("brightness", part.color.brightness);
@@ -87,11 +106,7 @@ std::string textOf(const SavedScene& saved, const MeshFileNames& meshFiles) {
     document.InsertEndChild(scene);
     scene->SetAttribute("version", kVersion);
 
-    const Table& table = saved.layout.table;
-    tinyxml2::XMLElement* const tableElement = scene->InsertNewChildElement("table");
-    setVector(tableElement, kSizeNames, {table.widthMetres, table.depthMetres, table.heightMetres});
-    tableElement->SetAttribute("x", table.centreXMetres);
-    tableElement->SetAttribute("y", table.centreYMetres);
+    scene->SetAttribute("floor", saved.layout.floorZ);
 
     const CameraPose& camera = saved.view.camera;
     tinyxml2::XMLElement* const view = scene->InsertNewChildElement("view");
@@ -164,7 +179,8 @@ private:
 };
 
 const Range kAnyTurn{-360, 360};
-const Range kAnySide{0, kPartSideMetres.high * 1.0001};  // A part as big as allowed can be a rounding error bigger.
+const double kRounding = 1.0001;  // A part as big as allowed can be a rounding error bigger.
+const Range kAnySide{0, kPartSideMetres.high * kRounding};
 const Range kUnit{0, 1};
 
 std::string shownNameOf(const std::string& name, size_t number) {
@@ -180,29 +196,69 @@ bool isPlainMeshFileName(const std::string& name) {
     return !name.empty() && name[0] != '.' && !leavesTheFolder;
 }
 
-Part partFrom(const tinyxml2::XMLElement& element, size_t number, std::string& file, std::string& trouble) {
-    // Wider than what the menu lets one pick, as the table can be made smaller after a part was put far out.
-    const Range kPlace{-5, 5};
+struct Reading {
+    int version;
+    const std::filesystem::path& folder;
+    const std::shared_ptr<const RobotModel>& robot;
+    const std::atomic<bool>& cancelled;
+};
+
+std::vector<double> jointsFrom(Attributes& attributes, size_t count) {
+    std::istringstream text(attributes.text("joints"));
+    std::vector<double> joints;
+    for (double joint = 0; text >> joint;) joints.push_back(joint);
+    const bool areNumbers = std::all_of(joints.begin(), joints.end(), [](double joint) { return std::isfinite(joint); });
+    if (joints.size() != count || !text.eof() || !areNumbers) attributes.complain("joints");
+    return joints;
+}
+
+std::optional<PartShape> shapeNamed(const std::string& name) {
+    for (const PartShape shape : {PartShape::Box, PartShape::Ball, PartShape::Cylinder, PartShape::Stl, PartShape::Table,
+                                  PartShape::Robot}) {
+        if (name == nameOf(shape)) return shape;
+    }
+    return std::nullopt;
+}
+
+Vec3 sizeFrom(Attributes& attributes, const Part& part) {
+    if (part.shape != PartShape::Table) return attributes.vector(kSizeNames, kAnySide);
+    const auto side = [&](int axis) {
+        const Range allowed = sideRangeOf(part, axis);
+        return attributes.number(kSizeNames[axis], {allowed.low / kRounding, allowed.high * kRounding});
+    };
+    const double width = side(0);
+    const double depth = side(1);
+    return {width, depth, side(2)};
+}
+
+// Wider than what the menu lets one pick, as a table can be made higher or smaller after a part was put somewhere.
+const Range kPlace{-5, 5};
+const Range kUp{0, 10};
+
+Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading& reading, std::string& file,
+              std::string& trouble) {
     Part part;
     const char* const name = element.Attribute("name");
     part.name = shownNameOf(name ? name : "", number);
     Attributes attributes(element, part.name, trouble);
-    const std::string shape = attributes.text("shape");
-    bool isKnown = false;
-    for (const PartShape known : {PartShape::Box, PartShape::Ball, PartShape::Cylinder, PartShape::Stl}) {
-        if (shape != nameOf(known)) continue;
-        part.shape = known;
-        isKnown = true;
-    }
-    if (!isKnown) attributes.complain("shape");
-    if (part.shape == PartShape::Stl) file = attributes.text("file");
-    if (part.shape == PartShape::Stl && !isPlainMeshFileName(file)) attributes.complain("file");
-    part.sizeMetres = attributes.vector(kSizeNames, kAnySide);
-    part.keepsProportions = attributes.flag("keep_proportions");
+    const std::optional<PartShape> shape = shapeNamed(attributes.text("shape"));
+    if (!shape) attributes.complain("shape");
+    part.shape = shape.value_or(PartShape::Box);
     part.xMetres = attributes.number("x", kPlace);
     part.yMetres = attributes.number("y", kPlace);
-    part.liftMetres = attributes.number("lift", kPartLiftMetres);
+    part.upMetres = attributes.number(reading.version == 1 ? "lift" : "up", kUp);
     part.turnDegrees = attributes.vector(kTurnNames, kAnyTurn);
+    if (part.shape == PartShape::Robot) {
+        part.robot = reading.robot;
+        part.followsArm = attributes.flag("follows_arm");
+        if (!part.followsArm) part.joints = jointsFrom(attributes, reading.robot->foldedJoints.size());
+        return part;
+    }
+    if (part.shape == PartShape::Stl) file = attributes.text("file");
+    if (part.shape == PartShape::Stl && !isPlainMeshFileName(file)) attributes.complain("file");
+    part.sizeMetres = sizeFrom(attributes, part);
+    part.keepsProportions = attributes.flag("keep_proportions");
+    part.isPainted = reading.version == 1 || attributes.flag("painted");
     part.color = {attributes.number("hue", kUnit), attributes.number("strength", kUnit),
                   attributes.number("brightness", kUnit)};
     return part;
@@ -216,15 +272,33 @@ bool sidesFit(const Part& part) {
     return true;
 }
 
-Table tableFrom(const tinyxml2::XMLElement& element, const Footprint& armBase, std::string& trouble) {
-    const Range kAnywhere{-100, 100};
+// What a scene of version 1 has in place of the arm and its table.
+void addArmOnTable(const tinyxml2::XMLElement& element, const std::shared_ptr<const RobotModel>& robot,
+                   SceneLayout& layout, std::string& trouble) {
+    layout = startingLayout(robot);
     Attributes attributes(element, "the table", trouble);
-    const Vec3 size = attributes.vector(kSizeNames, kAnywhere);
-    const Table table{size.x, size.y, size.z, attributes.number("x", kAnywhere), attributes.number("y", kAnywhere)};
-    if (trouble.empty() && !tableRangesFor(table, armBase).hold(table)) {
-        trouble = "the size or the place of the table is wrong. It has to be under the arm.";
+    for (Part& part : layout.parts) {
+        if (part.shape != PartShape::Table) continue;
+        part.sizeMetres = sizeFrom(attributes, part);
+        part.xMetres = attributes.number("x", kPlace);
+        part.yMetres = attributes.number("y", kPlace);
+        layout.floorZ += layout.arm().upMetres - part.sizeMetres.z;
+        for (Part& arm : layout.parts) {
+            if (arm.followsArm) arm.upMetres = part.sizeMetres.z;
+        }
     }
-    return table;
+}
+
+// In version 1 a part was lifted from the table if any of it was over the table, and otherwise from the floor.
+bool wasOverTable(const Part& part, const Part& table) {
+    const int kDirections = 64;
+    const Vec3 fromTable{part.xMetres - table.xMetres, part.yMetres - table.yMetres, 0};
+    for (int i = 0; i < kDirections; ++i) {
+        const double angle = 2 * M_PI * i / kDirections;
+        const Vec3 away{std::cos(angle), std::sin(angle), 0};
+        if (dot(fromTable, away) > reachMetres(table, away) + reachMetres(part, away * -1)) return false;
+    }
+    return true;
 }
 
 SavedView viewFrom(const tinyxml2::XMLElement& element, std::string& trouble) {
@@ -238,23 +312,25 @@ SavedView viewFrom(const tinyxml2::XMLElement& element, std::string& trouble) {
     return view;
 }
 
-bool readParts(const tinyxml2::XMLElement& scene, const std::filesystem::path& folder, int firstId,
-               const std::atomic<bool>& cancelled, SceneLayout& layout, std::string& trouble) {
+bool readParts(const tinyxml2::XMLElement& scene, const Reading& reading, SceneLayout& layout, std::string& trouble) {
     std::map<std::string, std::shared_ptr<const ReadyMesh>> meshOfFile;
+    const Part tableOfVersion1 = reading.version == 1 ? layout.parts.back() : Part{};
+    size_t number = 0;
     for (const tinyxml2::XMLElement* element = scene.FirstChildElement("part"); element;
          element = element->NextSiblingElement("part")) {
-        const size_t count = layout.parts.size();
-        if (count == kMostPartsInScene) {
+        if (layout.parts.size() == kMostPartsInScene) {
             trouble = "it has more than " + std::to_string(kMostPartsInScene) + " parts.";
             return false;
         }
         std::string file;
-        Part part = partFrom(*element, count + 1, file, trouble);
+        Part part = partFrom(*element, ++number, reading, file, trouble);
         if (!trouble.empty()) return false;
         if (part.shape == PartShape::Stl) {
             std::shared_ptr<const ReadyMesh>& mesh = meshOfFile[file];
             PartFile read;
-            if (!mesh && !readPartFile(folder / file, StlUnits::Metres, cancelled, read, trouble)) return false;
+            if (!mesh && !readPartFile(reading.folder / file, StlUnits::Metres, reading.cancelled, read, trouble)) {
+                return false;
+            }
             if (!mesh) mesh = read.mesh;
             part.stl = mesh;
         }
@@ -262,7 +338,7 @@ bool readParts(const tinyxml2::XMLElement& scene, const std::filesystem::path& f
             trouble = "the size of " + part.name + " is wrong.";
             return false;
         }
-        part.id = firstId + static_cast<int>(count);
+        if (reading.version == 1 && wasOverTable(part, tableOfVersion1)) part.upMetres += tableOfVersion1.sizeMetres.z;
         layout.parts.push_back(part);
         if (stlTrianglesIn(layout) > kMostTrianglesInScene) {
             trouble = "its STL parts are too big together.";
@@ -272,22 +348,42 @@ bool readParts(const tinyxml2::XMLElement& scene, const std::filesystem::path& f
     return true;
 }
 
-bool readScene(const tinyxml2::XMLElement& scene, const std::filesystem::path& folder, const Footprint& armBase,
-               int firstId, const std::atomic<bool>& cancelled, SavedScene& saved, std::string& trouble) {
-    const int version = scene.IntAttribute("version", 0);
-    if (version > kVersion) {
+std::string troubleWithRobots(const SceneLayout& layout) {
+    const auto count = [&](auto matches) {
+        return static_cast<size_t>(std::count_if(layout.parts.begin(), layout.parts.end(), matches));
+    };
+    if (count([](const Part& part) { return part.followsArm; }) != 1) {
+        return "one of its robots has to follow the arm, and only one.";
+    }
+    if (count([](const Part& part) { return part.shape == PartShape::Robot; }) > kMostRobotsInScene) {
+        return "it has more than " + std::to_string(kMostRobotsInScene) + " robots.";
+    }
+    return "";
+}
+
+bool readScene(const tinyxml2::XMLElement& scene, const Reading& reading, int firstId, SavedScene& saved,
+               std::string& trouble) {
+    if (reading.version > kVersion) {
         trouble = "it was saved by a newer version of the simulator.";
         return false;
     }
     const tinyxml2::XMLElement* const table = scene.FirstChildElement("table");
     const tinyxml2::XMLElement* const view = scene.FirstChildElement("view");
-    if (version < 1 || !table || !view) {
+    if (reading.version < 1 || !view || (reading.version == 1 && !table)) {
         trouble = "its scene.xml is not a scene of the simulator.";
         return false;
     }
-    saved.layout.table = tableFrom(*table, armBase, trouble);
+    if (reading.version == 1) {
+        addArmOnTable(*table, reading.robot, saved.layout, trouble);
+    } else {
+        const Range kFloor{-10, 10};
+        saved.layout.floorZ = Attributes(scene, "the scene", trouble).number("floor", kFloor);
+    }
     saved.view = viewFrom(*view, trouble);
-    return trouble.empty() && readParts(scene, folder, firstId, cancelled, saved.layout, trouble);
+    if (!trouble.empty() || !readParts(scene, reading, saved.layout, trouble)) return false;
+    trouble = troubleWithRobots(saved.layout);
+    for (Part& part : saved.layout.parts) part.id = firstId++;
+    return trouble.empty();
 }
 
 }
@@ -328,7 +424,7 @@ bool saveScene(const std::filesystem::path& folder, const SavedScene& scene, std
     return true;
 }
 
-bool openScene(const std::filesystem::path& folder, const Footprint& armBase, int firstId,
+bool openScene(const std::filesystem::path& folder, const std::shared_ptr<const RobotModel>& robot, int firstId,
                const std::atomic<bool>& cancelled, SavedScene& scene, std::string& error) {
     const auto fail = [&](const std::string& why) {
         error = "Could not open " + folder.filename().string() + ": " + why;
@@ -351,7 +447,8 @@ bool openScene(const std::filesystem::path& folder, const Footprint& armBase, in
 
     std::string trouble;
     SavedScene opened;
-    if (!readScene(*root, folder, armBase, firstId, cancelled, opened, trouble)) return fail(trouble);
+    const Reading reading{root->IntAttribute("version", 0), folder, robot, cancelled};
+    if (!readScene(*root, reading, firstId, opened, trouble)) return fail(trouble);
     scene = std::move(opened);
     return true;
 }

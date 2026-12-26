@@ -60,7 +60,8 @@ const char* const kUsage = R"(Usage: simulator [options]
                              drag X0 Y0 X1 Y1 press there, drag to the second point, let go
                              dragball DX DY   drag the gripper's ball that far across the window
                              dragpart NAME DX DY  drag that part of the scene that far across the window
-                             drop PATH        drop that file on the window
+                             liftpart POINTS  drag the arrows above the picked part that far up the window
+                             drop PATH        drop that file on the window, or several with | between them
                              scroll N         turn the wheel N notches over the list
                              wheel X Y N [S]  turn it N notches with the mouse at that point of the window, and with S
                                               again in every frame for S seconds, as a flick on a trackpad does

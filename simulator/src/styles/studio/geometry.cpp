@@ -166,6 +166,7 @@ std::vector<OutlinePoint> tableOutline(const Mesh& table, double cornerRadius) {
 }
 
 MeshData makeTableMesh(const Mesh& table, double cornerRadiusMetres) {
+    if (cornerCount(table) == 0) return {{}, kFloatsPerVertex, {}};
     const double top = table.high.z;
     const std::vector<ProfilePoint> profile = tableProfile(top, table.low.z);
     const std::vector<OutlinePoint> outline = tableOutline(table, cornerRadiusMetres);

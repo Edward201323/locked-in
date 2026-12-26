@@ -23,10 +23,12 @@
 | What is drawn over the 3D view | `src/app/overlay.cpp`; the texts of the status box: `src/app/status_text.cpp` |
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
-| The scene: table and parts, their limits and places | `src/scene_layout.h` (`Table`, `Part`, `SceneLayout`, `Ground`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
-| Keeping the arm off the table | `src/app/arm_collision.cpp` (`ArmCollision` reads the `Table` of the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`; which tables are allowed: `tableRangesFor` in `src/scene_layout.cpp`. The arm goes through parts, they are only drawn |
-| Parts in the 3D view: picking, dragging, the frame around the picked one | `src/app/part_in_view.cpp`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
-| Reading a part's STL file, and what is said about a bad one | `src/part_file.cpp`; beside the window's thread: `src/app/background_work.h`; what the styles need of it: `src/ready_mesh.cpp`; the Mac's file panel: `src/app/choose_files.mm` |
+| The scene: its things and their limits and places | `src/scene_layout.h` (`Part` with its `PartShape`: tables and robots are parts too; `SceneLayout`, `worldFromPart`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
+| Keeping things out of each other | `src/solids/`: `placement.cpp` (`Placement`: how far a part can go, what is in the way, what it carries, a free place for a new one), `touching.cpp` (whether two things are inside each other, where they meet), `solid.cpp` (their real shape), `part_bodies.cpp` (from a `Part` to its solids) |
+| Robots as parts | `src/robot_model.cpp` (`RobotModel`); the one with `followsArm` is the arm, the others stand still |
+| Keeping the arm off every table and the floor | `src/app/arm_collision.cpp` (`Surfaces`, `ArmCollision` reads the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`. The arm is not stopped by other parts, they are only marked |
+| Parts in the 3D view: picking, dragging, lifting, the frames around them | `src/app/part_in_view.cpp`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/part_mesh.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
+| Reading a part's STL file, or several as one part, and what is said about a bad one | `src/part_file.cpp` (`readPartFiles`); beside the window's thread: `src/app/background_work.h`; what the styles need of it: `src/ready_mesh.cpp`; the Mac's file panel: `src/app/choose_files.mm` |
 | Saved scenes | `src/scene_file.cpp` (`saveScene`, `openScene`), a folder in `scenes/` with `scene.xml` and its STL files; the list of them: `src/app/scene_list.cpp` |
 | Meshes, and when they are forgotten | `src/mesh_list.h` (`MeshList`), `MeshHandle` in `src/scene.h`; the copies: `forgetUnusedMeshes` in `studio.cpp`, `forgetShapesLongUnused` in `src/pathtracer/chip.mm` |
 | STL loading and smooth normals | `src/stl.cpp`, `src/normals.cpp` and its steps in `src/normals/`; worked out in the build by `src/normalstore.cpp`, `tools/make_normals.cpp` |
@@ -69,11 +71,11 @@ No arm:
 ## Build, run, test (from the top folder)
     cmake -S simulator -B simulator/build && cmake --build simulator/build -j 4
     simulator/build/simulator                         # --help lists every option; SO101_HIDDEN=1 shows no window
-    python3 tests/run_tests.py                        # every suite, about nine minutes, no arm needed
+    python3 tests/run_tests.py                        # every suite, about thirteen minutes, no arm needed
 
 | Test | Covers |
 |---|---|
-| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: table and protection, part files, saved scenes; helpers: `unit_testing.h` |
+| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, the Build page (`build_`), in the real program |

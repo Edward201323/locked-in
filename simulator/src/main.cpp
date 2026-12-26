@@ -1,5 +1,6 @@
 #include <csignal>
 #include <cstdio>
+#include <memory>
 #include <string>
 
 #include "app/arm_collision.h"
@@ -7,6 +8,8 @@
 #include "app/command_checks.h"
 #include "app/options.h"
 #include "app/run_window.h"
+#include "robot_model.h"
+#include "scene_layout.h"
 
 namespace {
 
@@ -34,8 +37,10 @@ int main(int argc, char** argv) {
 
     MeshFiles meshFiles;
     if (!loadArmMeshes(arm, options.normals, meshFiles, error)) return failWith(error);
-    SceneLayout layout;
-    ArmCollision collision(arm, meshFiles, layout.table);
+    const std::shared_ptr<const RobotModel> robot =
+        makeRobotModel(arm.robot, meshFiles, modelJointsFor(arm, kFoldedPose));
+    SceneLayout layout = startingLayout(robot);
+    ArmCollision collision(arm, meshFiles, layout);
     if (!options.checkTableRecording.empty()) {
         return checkRecording(arm, collision, Obstacle::Table, options.checkTableRecording, options.streamerDir);
     }

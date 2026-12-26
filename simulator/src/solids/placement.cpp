@@ -1,0 +1,386 @@
+#include "placement.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+// Two solids are drawn in by this much together. With it between them the things themselves just touch.
+const double kTouchingMetres = 2 * Solid::kDrawnInMetres;
+
+bool isSamePlace(const Part& a, const Part& b) {
+    return a.xMetres == b.xMetres && a.yMetres == b.yMetres && a.upMetres == b.upMetres;
+}
+
+bool isSameThing(const Part& a, const Part& b) {
+    const auto isSame = [](Vec3 one, Vec3 other) { return one.x == other.x && one.y == other.y && one.z == other.z; };
+    return isSamePlace(a, b) && a.shape == b.shape && a.stl == b.stl && a.robot == b.robot && a.joints == b.joints &&
+           isSame(a.sizeMetres, b.sizeMetres) && isSame(a.turnDegrees, b.turnDegrees);
+}
+
+double lowestOf(const Body& body) {
+    double lowest = 1e300;
+    for (const PlacedSolid& placed : body.solids) {
+        if (placed.low.z >= std::min(lowest, 0.0)) continue;
+        const Mat4& m = placed.worldFromSolid;
+        for (size_t i = 0; i < placed.solid->pointCount(); ++i) {
+            const Vec3 p = placed.solid->point(static_cast<uint32_t>(i));
+            lowest = std::min(lowest, m.at(2, 0) * p.x + m.at(2, 1) * p.y + m.at(2, 2) * p.z + m.at(2, 3));
+        }
+    }
+    return lowest;
+}
+
+std::optional<Contact> nearestContact(const Body& body, Vec3 way, const std::vector<const Body*>& others) {
+    std::optional<Contact> nearest;
+    for (const Body* const other : others) {
+        const Vec3 left = nearest ? way * nearest->shareOfWay : way;
+        const std::optional<Contact> contact = firstContact(body, left, *other);
+        if (!contact) continue;
+        nearest = Contact{contact->shareOfWay * (nearest ? nearest->shareOfWay : 1), contact->away};
+    }
+    return nearest;
+}
+
+// So much of the way that the two just touch where they meet.
+double shareUntilTouching(const Contact& contact, Vec3 way) {
+    const double kFlattestMeeting = 1e-3;
+    const double towards = std::max(-dot(contact.away, way), kFlattestMeeting * length(way));
+    return std::clamp(contact.shareOfWay - kTouchingMetres / towards, 0.0, 1.0);
+}
+
+// The part of a level way that does not go into any of the walls, which are given by their level normals.
+Vec3 alongWalls(Vec3 way, const std::vector<Vec3>& walls) {
+    const auto isAllowed = [&](Vec3 v) {
+        const double slack = -1e-9 * length(way);
+        return std::all_of(walls.begin(), walls.end(), [&](Vec3 normal) { return dot(v, normal) >= slack; });
+    };
+    if (isAllowed(way)) return way;
+    Vec3 longest;
+    for (const Vec3& normal : walls) {
+        const Vec3 along = way - normal * dot(way, normal);
+        if (length(along) > length(longest) && isAllowed(along)) longest = along;
+    }
+    return longest;
+}
+
+struct Rectangle {
+    double lowX, highX, lowY, highY;
+
+    bool overlaps(const Rectangle& other) const {
+        return lowX < other.highX && other.lowX < highX && lowY < other.highY && other.lowY < highY;
+    }
+    Rectangle movedBy(double x, double y) const { return {lowX + x, highX + x, lowY + y, highY + y}; }
+    Rectangle widenedBy(double margin) const {
+        return {lowX - margin, highX + margin, lowY - margin, highY + margin};
+    }
+};
+
+Rectangle rectangleOf(Vec3 low, Vec3 high) {
+    return {low.x, high.x, low.y, high.y};
+}
+
+Rectangle footprintOf(const Part& part) {
+    return Rectangle{-reachMetres(part, {-1, 0, 0}), reachMetres(part, {1, 0, 0}), -reachMetres(part, {0, -1, 0}),
+                     reachMetres(part, {0, 1, 0})}
+        .movedBy(part.xMetres, part.yMetres);
+}
+
+}
+
+bool Placement::areInsideEachOther(const Part& a, const Part& b) {
+    const bool aIsFirst = a.id < b.id;
+    const Body first = bodies_.bodyOf(aIsFirst ? a : b);
+    return ::areInsideEachOther(first, bodies_.bodyOf(aIsFirst ? b : a));
+}
+
+bool Placement::isInFloor(const Part& part) {
+    return part.shape == PartShape::Robot && lowestOf(bodies_.bodyOf(part)) < 0;
+}
+
+bool Placement::isOnlyMeasuredInside(const Part& part, const Part& other) {
+    if (other.followsArm) return isOnlyMeasuredInside(other, part);
+    if (!part.followsArm || other.shape != PartShape::Table) return false;
+    const Body raised = bodies_.bodyOf(part).movedBy({0, 0, kArmMeasuringErrorMetres});
+    return !::areInsideEachOther(raised, bodies_.bodyOf(other));
+}
+
+std::vector<Placement::Pair> Placement::insideEachOther(const SceneLayout& layout) {
+    const auto isAsChecked = [&](int id, const Part& part) {
+        const auto known = std::find_if(checked_.begin(), checked_.end(),
+                                        [&](const Checked& checked) { return checked.part.id == id; });
+        return known != checked_.end() && isSameThing(known->part, part) &&
+               (!part.followsArm || known->armJoints == bodies_.armJoints());
+    };
+    std::vector<bool> isSame;
+    for (const Part& part : layout.parts) isSame.push_back(isAsChecked(part.id, part));
+    const auto wasFound = [&](int id, int otherId) {
+        return std::any_of(found_.begin(), found_.end(),
+                           [&](const Pair& pair) { return pair.partId == id && pair.otherId == otherId; });
+    };
+    std::vector<Pair> found;
+    for (size_t i = 0; i < layout.parts.size(); ++i) {
+        const Part& part = layout.parts[i];
+        const auto isDeepInFloor = [&] {
+            const double allowed = part.followsArm ? kArmMeasuringErrorMetres : 0;
+            return isInFloor(part) && lowestOf(bodies_.bodyOf(part)) < -allowed;
+        };
+        if (isSame[i] ? wasFound(part.id, kFloor) : isDeepInFloor()) found.push_back({part.id, kFloor});
+        for (size_t k = i + 1; k < layout.parts.size(); ++k) {
+            const Part& other = layout.parts[k];
+            const bool isInside = isSame[i] && isSame[k]
+                                      ? wasFound(part.id, other.id)
+                                      : areInsideEachOther(part, other) && !isOnlyMeasuredInside(part, other);
+            if (isInside) found.push_back({part.id, other.id});
+        }
+    }
+    checked_.clear();
+    for (const Part& part : layout.parts) {
+        checked_.push_back({part, part.followsArm ? bodies_.armJoints() : std::vector<double>{}});
+    }
+    found_ = found;
+    return found;
+}
+
+std::optional<Placement::Pair> Placement::hindrance(const SceneLayout& before, const SceneLayout& after) {
+    const auto isSame = [&](const Part& part) {
+        const Part* const known = before.find(part.id);
+        return known && isSameThing(*known, part);
+    };
+    for (const Part& part : after.parts) {
+        if (isSame(part)) continue;
+        const Part* const partBefore = before.find(part.id);
+        if (isInFloor(part)) {
+            const bool isLessDeep = partBefore && isInFloor(*partBefore) &&
+                                    lowestOf(bodies_.bodyOf(part)) >= lowestOf(bodies_.bodyOf(*partBefore));
+            if (!isLessDeep) return Pair{part.id, kFloor};
+        }
+        for (const Part& other : after.parts) {
+            if (other.id == part.id || !areInsideEachOther(part, other)) continue;
+            const Part* const otherBefore = before.find(other.id);
+            const bool wasInside = partBefore && otherBefore && areInsideEachOther(*partBefore, *otherBefore);
+            if (!wasInside || goesDeeper(*partBefore, part, *otherBefore, other)) return Pair{part.id, other.id};
+        }
+    }
+    return std::nullopt;
+}
+
+bool Placement::goesDeeper(const Part& before, const Part& after, const Part& otherBefore, const Part& otherAfter) {
+    const Body bodyBefore = bodies_.bodyOf(before), bodyAfter = bodies_.bodyOf(after);
+    const Body otherBodyBefore = bodies_.bodyOf(otherBefore);
+    const double kRoundingMetres = 1e-6;
+    return depthOf(bodyAfter, bodies_.bodyOf(otherAfter)).metres >
+           depthOf(bodyBefore, otherBodyBefore).metres + kRoundingMetres;
+}
+
+Placement::Depth Placement::depthOf(const Body& body, const Body& other) const {
+    const int kLevelDirections = 16;
+    Depth least{1e300, {}};
+    const auto look = [&](Vec3 direction) {
+        const double metres = metresUntilPast(body, other, direction);
+        if (metres < least.metres) least = {metres, direction};
+    };
+    look({0, 0, 1});
+    look({0, 0, -1});
+    for (int i = 0; i < kLevelDirections; ++i) {
+        const double angle = 2 * M_PI * i / kLevelDirections;
+        look({std::cos(angle), std::sin(angle), 0});
+    }
+    return least;
+}
+
+std::vector<const Part*> Placement::partsInTheWay(const SceneLayout& layout, const Part& part, bool alreadyInside) {
+    std::vector<const Part*> parts;
+    for (const Part& other : layout.parts) {
+        if (other.id != part.id && areInsideEachOther(part, other) == alreadyInside) parts.push_back(&other);
+    }
+    return parts;
+}
+
+bool Placement::isFree(const Body& body, const std::vector<const Part*>& others) {
+    return std::none_of(others.begin(), others.end(), [&](const Part* other) {
+        const Body& otherBody = bodies_.bodyOf(*other);
+        return ::areInsideEachOther(body, otherBody) || ::areInsideEachOther(otherBody, body);
+    });
+}
+
+Vec3 Placement::slide(const Body& body, const std::vector<const Part*>& inTheWay, Vec3 way) {
+    const int kMostRounds = 12;
+    const double kSmallestMoveMetres = 1e-6;
+    const double kStillAtTheWallMetres = 0.0001;
+    std::vector<Body> bodies;
+    for (const Part* const part : inTheWay) bodies.push_back(bodies_.bodyOf(*part));
+    std::vector<const Body*> others;
+    for (const Body& other : bodies) others.push_back(&other);
+
+    Vec3 done;
+    Vec3 next = way;
+    std::vector<Vec3> walls;
+    for (int round = 0; round < kMostRounds && length(next) > kSmallestMoveMetres; ++round) {
+        const std::optional<Contact> contact = nearestContact(body.movedBy(done), next, others);
+        if (!contact) {
+            done = done + next;
+            next = way - done;
+            walls.clear();
+            continue;
+        }
+        const Vec3 step = next * shareUntilTouching(*contact, next);
+        done = done + step;
+        if (length(step) > kStillAtTheWallMetres) walls.clear();
+        const Vec3 levelNormal{contact->away.x, contact->away.y, 0};
+        walls.push_back(length(levelNormal) > 0 ? normalize(levelNormal) : normalize(next * -1));
+        next = alongWalls(way - done, walls);
+    }
+    return isFree(body.movedBy(done), inTheWay) ? done : Vec3{};
+}
+
+Vec3 Placement::levelWay(const SceneLayout& layout, const Part& part, Vec3 way) {
+    const Body body = bodies_.bodyOf(part);
+    const std::vector<const Part*> inTheWay = partsInTheWay(layout, part, false);
+    const std::vector<const Part*> insideAlready = partsInTheWay(layout, part, true);
+    const Vec3 possible = slide(body, inTheWay, way);
+    if (insideAlready.empty()) return possible;
+
+    std::vector<Depth> depths;
+    for (const Part* const other : insideAlready) depths.push_back(depthOf(body, bodies_.bodyOf(*other)));
+    const auto goesNoDeeper = [&](Vec3 done) {
+        const double kRoundingMetres = 1e-6;
+        const Body moved = body.movedBy(done);
+        for (size_t i = 0; i < insideAlready.size(); ++i) {
+            const Body& other = bodies_.bodyOf(*insideAlready[i]);
+            const double alongTheSameWay = metresUntilPast(moved, other, depths[i].wayOut);
+            if (alongTheSameWay <= depths[i].metres + kRoundingMetres) continue;
+            if (depthOf(moved, other).metres > depths[i].metres + kRoundingMetres) return false;
+        }
+        return true;
+    };
+    if (goesNoDeeper(possible)) return possible;
+    if (isFree(body.movedBy(way), inTheWay) && isFree(body.movedBy(way), insideAlready)) return way;
+    Vec3 sideways = way;
+    for (const Depth& depth : depths) {
+        const double into = dot(sideways, depth.wayOut);
+        if (into < 0) sideways = sideways - depth.wayOut * into;
+    }
+    sideways.z = 0;
+    const Vec3 possibleSideways = slide(body, inTheWay, sideways);
+    return goesNoDeeper(possibleSideways) ? possibleSideways : Vec3{};
+}
+
+Placement::StraightWay Placement::straightWay(const SceneLayout& layout, const Part& part, Vec3 way) {
+    const Body body = bodies_.bodyOf(part);
+    StraightWay longest{way, std::nullopt};
+    for (const Part* const other : partsInTheWay(layout, part, false)) {
+        const std::optional<Contact> contact = firstContact(body, way, bodies_.bodyOf(*other));
+        if (!contact) continue;
+        const Vec3 done = way * shareUntilTouching(*contact, way);
+        if (length(done) < length(longest.done)) longest = {done, other->id};
+    }
+    return longest;
+}
+
+bool Placement::standsOn(const Part& part, const Part& other) {
+    const double kFlatPartsLieAboveMetres = 0.0003;
+    const double kNearEnoughMetres = 3 * kTouchingMetres;
+    const bool isFlat = part.stl && (isFlatAlong(part, 0) || isFlatAlong(part, 1) || isFlatAlong(part, 2));
+    if (areInsideEachOther(part, other)) return false;
+    const double down = kNearEnoughMetres + (isFlat ? kFlatPartsLieAboveMetres : 0);
+    const Body body = bodies_.bodyOf(part);
+    return meetsOnTheWay(body, {0, 0, -down}, bodies_.bodyOf(other));
+}
+
+std::vector<int> Placement::carriedBy(const SceneLayout& layout, int partId, bool goesDown) {
+    std::vector<int> carried = {partId};
+    const auto isCarried = [&](int id) { return std::find(carried.begin(), carried.end(), id) != carried.end(); };
+    for (size_t i = 0; i < carried.size(); ++i) {
+        const Part& below = *layout.find(carried[i]);
+        for (const Part& part : layout.parts) {
+            if (!isCarried(part.id) && standsOn(part, below)) carried.push_back(part.id);
+        }
+    }
+    const auto isHeldElsewhere = [&](int id) {
+        const double kOnFloorMetres = 0.00001;
+        const Part& part = *layout.find(id);
+        return part.upMetres < kOnFloorMetres ||
+               std::any_of(layout.parts.begin(), layout.parts.end(), [&](const Part& other) {
+                   return other.id != id && !isCarried(other.id) && standsOn(part, other);
+               });
+    };
+    for (bool someStay = goesDown; someStay;) {
+        const auto stays = std::find_if(carried.begin() + 1, carried.end(), isHeldElsewhere);
+        someStay = stays != carried.end();
+        if (someStay) carried.erase(stays);
+    }
+    carried.erase(carried.begin());
+    return carried;
+}
+
+bool Placement::hangsInTheAir(const SceneLayout& layout, const Part& part) {
+    const double kOnFloorMetres = 0.00005;
+    if (part.upMetres < kOnFloorMetres) return false;
+    return std::none_of(layout.parts.begin(), layout.parts.end(), [&](const Part& other) {
+        return other.id != part.id && (standsOn(part, other) || areInsideEachOther(part, other));
+    });
+}
+
+std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part, double nearX, double nearY) {
+    const int kStepsPerMetre = 100;
+    const double kGapMetres = 0.01;
+    const int kMostTries = 40;
+    part.xMetres = 0;
+    part.yMetres = 0;
+    part.upMetres = 0;
+    const Body bodyAtOrigin = bodies_.bodyOf(part);
+    const Rectangle whole = rectangleOf(bodyAtOrigin.low, bodyAtOrigin.high).widenedBy(kGapMetres);
+    const Rectangle foot = footprintOf(part).widenedBy(kGapMetres);
+
+    std::vector<Rectangle> tables;
+    std::vector<Rectangle> taken;
+    for (const Part& other : layout.parts) {
+        const Body body = bodies_.bodyOf(other);
+        const bool isGround = other.shape == PartShape::Table && isTurnedOnlyAboutZ(other);
+        std::vector<Rectangle>& list = isGround ? tables : taken;
+        for (const PlacedSolid& solid : body.solids) list.push_back(rectangleOf(solid.low, solid.high));
+    }
+
+    struct Candidate {
+        double x, y, up, badness;
+    };
+    std::vector<Candidate> candidates;
+    const auto consider = [&](double x, double y) {
+        const double kRatherOnTable = 10;
+        if (!kPartXMetres.holds(x) || !kPartYMetres.holds(y)) return;
+        const double up = part.shape == PartShape::Table ? 0 : groundUpAt(layout, x, y);
+        candidates.push_back({x, y, up, std::hypot(x - nearX, y - nearY) + (up > 0 ? 0 : kRatherOnTable)});
+    };
+    consider(nearX, nearY);
+    for (int x = -150; x <= 150; ++x) {
+        for (int y = -150; y <= 150; ++y) consider(double(x) / kStepsPerMetre, double(y) / kStepsPerMetre);
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate& a, const Candidate& b) { return a.badness < b.badness; });
+
+    int tries = 0;
+    for (const Candidate& at : candidates) {
+        const Rectangle wholeThere = whole.movedBy(at.x, at.y), footThere = foot.movedBy(at.x, at.y);
+        const auto isInTheWay = [&](const Rectangle& other) { return other.overlaps(wholeThere); };
+        if (std::any_of(taken.begin(), taken.end(), isInTheWay)) continue;
+        const bool standsWhollyThere = [&] {
+            if (at.up == 0) return std::none_of(tables.begin(), tables.end(), isInTheWay);
+            for (const double x : {footThere.lowX, footThere.highX}) {
+                for (const double y : {footThere.lowY, footThere.highY}) {
+                    if (groundUpAt(layout, x, y) != at.up) return false;
+                }
+            }
+            return true;
+        }();
+        if (!standsWhollyThere) continue;
+        part.xMetres = at.x;
+        part.yMetres = at.y;
+        part.upMetres = at.up;
+        SceneLayout with = layout;
+        with.parts.push_back(part);
+        if (!hindrance(layout, with)) return part;
+        if (++tries == kMostTries) break;
+    }
+    return std::nullopt;
+}

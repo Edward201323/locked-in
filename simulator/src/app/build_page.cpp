@@ -3,23 +3,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace {
 
 enum FieldId {
     kSceneNameField = 200,
     kPartNameField,
-    kTableWidth,
-    kTableDepth,
-    kTableHeight,
-    kTableX,
-    kTableY,
     kPartWidth,
     kPartDepth,
     kPartHeight,
     kPartX,
     kPartY,
-    kPartLift,
+    kPartUp,
     kPartTurnX,
     kPartTurnY,
     kPartTurnZ,
@@ -28,7 +27,8 @@ enum FieldId {
     kPartBrightness,
 };
 
-const size_t kMostPartRows = 5;
+const size_t kMostPartRows = 6;
+const Color kPlainTableSwatch = theme::hex(0x5A5B5C);
 const double kFieldRowHeight = 32;
 const Range kTurnDegrees{-360, 360};
 
@@ -90,7 +90,7 @@ void drawSceneSection(Column& column, MenuState& menu, SceneControls& sceneContr
         return ui.button(at.left, column.y, at.width, kSmallButtonHeight, label, false, enabled);
     };
     const bool idle = !editor.isBusy();
-    const bool mayChangeScene = idle && !editor.tableIsLocked();
+    const bool mayChangeScene = idle && !editor.surroundingsAreLocked();
     const bool save = button(0, "Save", idle);
     if (save || result == FieldResult::Accepted) {
         editor.save(trimSpaces(page.sceneNameField), sceneControls.currentView());
@@ -105,39 +105,50 @@ void drawSceneSection(Column& column, MenuState& menu, SceneControls& sceneContr
     column.y += kSmallButtonHeight + 10;
 }
 
-void drawTableSection(Column& column, SceneControls& sceneControls) {
-    SceneEditor& editor = sceneControls.editor;
-    const Table before = editor.layout().table;
-    const TableRanges ranges = tableRangesFor(before, sceneControls.collision.baseFootprint());
-    const bool enabled = !editor.tableIsLocked();
-    const auto field = [&](int cell, const NumberLabel& label, double Table::*member, const Range& range) {
-        Table table = before;
-        if (lengthField(column, cell, label, table.*member, range, enabled)) editor.changeTable(table, label.id);
-    };
-    column.caption("Table, in cm");
-    field(0, {kTableWidth, "Table width", "W"}, &Table::widthMetres, ranges.width);
-    field(1, {kTableDepth, "Table depth", "D"}, &Table::depthMetres, ranges.depth);
-    field(2, {kTableHeight, "Table height", "H"}, &Table::heightMetres, ranges.height);
-    column.y += kFieldRowHeight;
-    field(0, {kTableX, "Table X", "X"}, &Table::centreXMetres, ranges.centreX);
-    field(1, {kTableY, "Table Y", "Y"}, &Table::centreYMetres, ranges.centreY);
-    column.y += kFieldRowHeight + 4;
-}
-
 void drawAddSection(Column& column, BuildPageState& page, SceneEditor& editor) {
-    column.caption("Add a part");
+    column.caption("Add");
     const ButtonPair first = column.buttonPair("+ Box", "+ Ball");
     if (first.leftPressed) editor.addShape(PartShape::Box);
     if (first.rightPressed) editor.addShape(PartShape::Ball);
-    const ButtonPair second = column.buttonPair("+ Cylinder", "+ STL file");
+    const ButtonPair second = column.buttonPair("+ Cylinder", "+ Table");
     if (second.leftPressed) editor.addShape(PartShape::Cylinder);
-    if (second.rightPressed) page.fileDialogRequested = true;
+    if (second.rightPressed) editor.addShape(PartShape::Table);
+    const ButtonPair third = column.buttonPair("+ SO-101", "+ STL files");
+    if (third.leftPressed) editor.addShape(PartShape::Robot);
+    if (third.rightPressed) page.fileDialogRequested = true;
     column.y += 4;
+}
+
+void drawFilesQuestion(Column& column, BuildPageState& page, SceneEditor& editor) {
+    const size_t kMostNamesShown = 8;
+    std::vector<std::filesystem::path>& files = page.filesAskedAbout;
+    std::optional<FilesBecome> answer;
+    if (column.wideButton("One object", true)) answer = FilesBecome::OnePart;
+    if (column.wideButton("Separate parts")) answer = FilesBecome::SeparateParts;
+    const bool isCancelled = column.wideButton("Cancel");
+    column.y += 4;
+    for (size_t i = 0; i < std::min(files.size(), kMostNamesShown); ++i) {
+        column.ui.textInRow(column.left, column.y, 20, files[i].filename().string(), 12, theme::label);
+        column.y += 20;
+    }
+    if (files.size() > kMostNamesShown) {
+        const std::string more = "and " + std::to_string(files.size() - kMostNamesShown) + " more";
+        column.ui.textInRow(column.left, column.y, 20, more, 12, theme::faint);
+        column.y += 20;
+    }
+    if (answer) editor.addFiles(files, *answer);
+    if (answer || isCancelled) files.clear();
 }
 
 Color colorOf(const PartColor& color) {
     const Vec3 rgb = screenRgbOf(color);
     return {static_cast<float>(rgb.x), static_cast<float>(rgb.y), static_cast<float>(rgb.z), 1};
+}
+
+Color swatchOf(const Part& part) {
+    const Color kPrintedParts = theme::hex(0xE6E3DC);
+    if (part.robot) return kPrintedParts;
+    return part.isPainted ? colorOf(part.color) : kPlainTableSwatch;
 }
 
 void followSelection(Ui& ui, BuildPageState& page, const SceneEditor& editor) {
@@ -158,7 +169,7 @@ void drawPartList(Column& column, BuildPageState& page, SceneEditor& editor, dou
     const double kSwatchSize = 12;
     followSelection(column.ui, page, editor);
     rightCaption(column, parts.empty() ? "" : std::to_string(parts.size()));
-    column.caption("Parts");
+    column.caption("In this scene");
     const VisibleRows rows = beginList(column, page.partList, parts.size(), kMostPartRows, wheelNotches);
     for (size_t i = 0; i < rows.count; ++i) {
         const Part& part = parts[rows.first + i];
@@ -166,8 +177,12 @@ void drawPartList(Column& column, BuildPageState& page, SceneEditor& editor, dou
         const double top = rows.top + i * kRowHeight;
         const bool isSelected = editor.selected() == &part;
         if (column.ui.row(left, top, rows.width, kRowHeight, part.name, isSelected)) editor.select(part.id);
-        column.ui.rect(left + rows.width - kSwatchSize - 8, top + (kRowHeight - kSwatchSize) / 2, kSwatchSize,
-                       kSwatchSize, colorOf(part.color), 3);
+        const double swatchLeft = left + rows.width - kSwatchSize - 8;
+        column.ui.rect(swatchLeft, top + (kRowHeight - kSwatchSize) / 2, kSwatchSize, kSwatchSize, swatchOf(part), 3);
+        const bool isInside = editor.isInsideAnother(part.id);
+        const std::string remark = isInside ? "overlaps" : part.followsArm ? "follows the arm" : "";
+        const Color ink = isInside ? theme::warning : isSelected ? theme::strong : theme::faint;
+        column.ui.textInRow(swatchLeft - 8 - column.ui.textWidth(remark, 11.5), top, kRowHeight, remark, 11.5, ink);
     }
 }
 
@@ -177,16 +192,22 @@ double& sideOf(Vec3& size, int axis) {
 
 // How much bigger or smaller the part may get with all its sides within the limits. A file's part can be thinner than
 // they say, and then it can still stay as it is.
-Range scaleRangeOf(Vec3 size) {
+Range scaleRangeOf(const Part& part) {
     Range range{0, 1e9};
+    Vec3 size = part.sizeMetres;
     for (int axis = 0; axis < 3; ++axis) {
         const double side = sideOf(size, axis);
         if (side <= 0) continue;
-        range.low = std::max(range.low, kPartSideMetres.low / side);
-        range.high = std::min(range.high, kPartSideMetres.high / side);
+        const Range allowed = sideRangeOf(part, axis);
+        range.low = std::max(range.low, allowed.low / side);
+        range.high = std::min(range.high, allowed.high / side);
     }
     range.low = std::min(range.low, 1.0);
     return range;
+}
+
+HowFar howFarFor(const Ui& ui, int field) {
+    return ui.typingIn(field) ? HowFar::WhollyOrNotAtAll : HowFar::AsFarAsItFits;
 }
 
 void drawSizeFields(Column& column, const Part& part, SceneEditor& editor) {
@@ -195,22 +216,25 @@ void drawSizeFields(Column& column, const Part& part, SceneEditor& editor) {
                                    {kPartHeight, "Part height", "H"}};
     column.caption("Size, in cm");
     for (int axis = 0; axis < 3; ++axis) {
-        Vec3 before = editor.selectedBefore(labels[axis].id).sizeMetres;
+        const int id = labels[axis].id;
+        const Part partBefore = editor.selectedBefore(id);
+        Vec3 before = partBefore.sizeMetres;
         const double sideBefore = sideOf(before, axis);
         Part changed = part;
         double side = sideOf(changed.sizeMetres, axis);
-        Range range = kPartSideMetres;
+        Range range = sideRangeOf(part, axis);
         if (part.keepsProportions) {
-            const Range scale = scaleRangeOf(before);
+            const Range scale = scaleRangeOf(partBefore);
             range = {scale.low * sideBefore, scale.high * sideBefore};
         }
         const bool isFlat = isFlatAlong(part, axis);
-        if (!lengthField(column, axis, labels[axis], side, isFlat ? Range{0, 0} : range, !isFlat)) continue;
+        const bool canChange = !isFlat && !editor.isLocked(part);
+        if (!lengthField(column, axis, labels[axis], side, isFlat ? Range{0, 0} : range, canChange)) continue;
         if (part.keepsProportions) {
             changed.sizeMetres = before * (side / sideBefore);
         }
         sideOf(changed.sizeMetres, axis) = side;
-        editor.changeSelected(changed, labels[axis].id);
+        editor.changeSelected(changed, id, howFarFor(column.ui, id));
     }
     column.y += kFieldRowHeight - 2;
     Part toggled = part;
@@ -221,15 +245,15 @@ void drawSizeFields(Column& column, const Part& part, SceneEditor& editor) {
 }
 
 void drawPlaceFields(Column& column, const Part& part, SceneEditor& editor) {
-    const PlaceRanges places = partPlacesAround(editor.layout().table);
     const auto field = [&](int cell, const NumberLabel& label, double Part::*member, const Range& range) {
         Part changed = part;
-        if (lengthField(column, cell, label, changed.*member, range)) editor.changeSelected(changed, label.id);
+        if (!lengthField(column, cell, label, changed.*member, range, !editor.isLocked(part))) return;
+        editor.changeSelected(changed, label.id, howFarFor(column.ui, label.id));
     };
     column.caption("Place, in cm");
-    field(0, {kPartX, "Part X", "X"}, &Part::xMetres, places.x);
-    field(1, {kPartY, "Part Y", "Y"}, &Part::yMetres, places.y);
-    field(2, {kPartLift, "Part lift", "Up"}, &Part::liftMetres, kPartLiftMetres);
+    field(0, {kPartX, "Part X", "X"}, &Part::xMetres, kPartXMetres);
+    field(1, {kPartY, "Part Y", "Y"}, &Part::yMetres, kPartYMetres);
+    field(2, {kPartUp, "Part up", "Up"}, &Part::upMetres, kPartUpMetres);
     column.y += kFieldRowHeight + 2;
 }
 
@@ -242,8 +266,9 @@ void drawTurnFields(Column& column, const Part& part, SceneEditor& editor) {
                                 kTurnDegrees.high, 1};
         const Cell at = cellOf(column, axis, 3);
         Part changed = part;
-        if (column.ui.numberField(field, at.left, column.y, at.width, sideOf(changed.turnDegrees, axis))) {
-            editor.changeSelected(changed, labels[axis].id);
+        if (column.ui.numberField(field, at.left, column.y, at.width, sideOf(changed.turnDegrees, axis),
+                                  !editor.isLocked(part))) {
+            editor.changeSelected(changed, field.id, howFarFor(column.ui, field.id));
         }
     }
     column.y += kFieldRowHeight + 2;
@@ -252,17 +277,25 @@ void drawTurnFields(Column& column, const Part& part, SceneEditor& editor) {
 void drawColorFields(Column& column, const Part& part, SceneEditor& editor) {
     const double kSwatchSize = 22;
     column.caption("Color");
-    const double spacing = (column.width - kSwatchSize) / (kPartColors.size() - 1);
+    const bool canBePlain = part.shape == PartShape::Table;
+    const double spacing = (column.width - kSwatchSize) / (kPartColors.size() - 1 + canBePlain);
+    if (canBePlain && column.ui.swatch(column.left + kPartColors.size() * spacing, column.y + 2, kSwatchSize, "Plain",
+                                       kPlainTableSwatch, !part.isPainted)) {
+        Part changed = part;
+        changed.isPainted = false;
+        editor.changeSelected(changed, kWholeEdit);
+    }
     for (size_t i = 0; i < kPartColors.size(); ++i) {
         const PartColor& color = kPartColors[i].color;
-        const bool isSelected = color.hue == part.color.hue && color.strength == part.color.strength &&
-                                color.brightness == part.color.brightness;
+        const bool isSelected = part.isPainted && color.hue == part.color.hue &&
+                                color.strength == part.color.strength && color.brightness == part.color.brightness;
         if (!column.ui.swatch(column.left + i * spacing, column.y + 2, kSwatchSize, kPartColors[i].name, colorOf(color),
                               isSelected)) {
             continue;
         }
         Part changed = part;
         changed.color = color;
+        changed.isPainted = true;
         editor.changeSelected(changed, kWholeEdit);
     }
     column.y += kSwatchSize + 12;
@@ -273,6 +306,7 @@ void drawColorFields(Column& column, const Part& part, SceneEditor& editor) {
         char value[32];
         std::snprintf(value, sizeof value, "%.0f%s", changed.color.*member * shownPerUnit, unit);
         if (column.ui.slider(id, column.left, column.y, column.width, label, value, changed.color.*member)) {
+            changed.isPainted = true;
             editor.changeSelected(changed, id);
         }
         column.y += 27;
@@ -304,14 +338,23 @@ void drawPartName(Column& column, BuildPageState& page, const Part& part, SceneE
 void drawSelectedPart(Column& column, BuildPageState& page, SceneEditor& editor) {
     if (!editor.selected()) return;
     drawPartName(column, page, *editor.selected(), editor);
-    const ButtonPair copyOrDelete = column.buttonPair("Copy", "Delete");
-    column.y += 2;
-    drawSizeFields(column, *editor.selected(), editor);
+    const auto button = [&](int index, const char* label, bool enabled) {
+        const Cell at = cellOf(column, index, 3);
+        return column.ui.button(at.left, column.y, at.width, kSmallButtonHeight, label, false, enabled);
+    };
+    const bool isLocked = editor.isLocked(*editor.selected());
+    const bool copies = button(0, "Copy", true);
+    const bool putsDown = button(1, "Put down", !isLocked && editor.selectedHangsInTheAir());
+    const bool deletes = button(2, "Delete", !isLocked && !editor.selected()->followsArm);
+    column.y += kSmallButtonHeight + 8;
+    const bool isRobot = editor.selected()->shape == PartShape::Robot;
+    if (!isRobot) drawSizeFields(column, *editor.selected(), editor);
     drawPlaceFields(column, *editor.selected(), editor);
     drawTurnFields(column, *editor.selected(), editor);
-    drawColorFields(column, *editor.selected(), editor);
-    if (copyOrDelete.leftPressed) editor.copySelected();
-    if (copyOrDelete.rightPressed) editor.deleteSelected();
+    if (!isRobot) drawColorFields(column, *editor.selected(), editor);
+    if (copies) editor.copySelected();
+    if (putsDown) editor.putSelectedDown();
+    if (deletes) editor.deleteSelected();
 }
 
 void drawSceneChoice(Column& column, MenuState& menu, SceneEditor& editor) {
@@ -338,13 +381,17 @@ void drawSceneChoice(Column& column, MenuState& menu, SceneEditor& editor) {
 void drawBuildPage(Column& column, MenuState& menu, SceneControls& sceneControls, double& wheelNotches) {
     BuildPageState& page = menu.build;
     SceneEditor& editor = sceneControls.editor;
+    if (!page.filesAskedAbout.empty()) {
+        drawFilesQuestion(column, page, editor);
+        page.numberProblem.clear();
+        return;
+    }
     if (page.choosingScene) {
         drawSceneChoice(column, menu, editor);
         page.numberProblem.clear();
         return;
     }
     drawSceneSection(column, menu, sceneControls);
-    drawTableSection(column, sceneControls);
     drawAddSection(column, page, editor);
     drawPartList(column, page, editor, wheelNotches);
     drawSelectedPart(column, page, editor);

@@ -13,6 +13,7 @@ constexpr int kAngleCount = 5;
 constexpr int kGripper = kAngleCount;
 constexpr int kIkJointCount = 4;
 extern const char* const kStreamedJointNames[kJointCount];
+constexpr Pose kFoldedPose{0.02762, -1.62795, 1.66861, 1.37402, 1.50750, 0.13022};  // At rest.
 constexpr const char* kTipLinkName = "gripper_frame_link";
 
 struct Arm {

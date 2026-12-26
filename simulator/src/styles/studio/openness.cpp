@@ -1,6 +1,7 @@
 #include "openness.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <vector>
 
@@ -71,6 +72,12 @@ void addOpennessAttribute(IndexedMesh& mesh, const std::vector<float>& openness)
 
 }
 
+void deleteSums(OpennessSums& sums) {
+    glDeleteFramebuffers(1, &sums.target);
+    glDeleteTextures(1, &sums.texture);
+    sums = {};
+}
+
 bool OpennessBaker::init(std::string& error) {
     const std::string version = kVersion;
     depthProgram_ = linkProgram(version + kOpennessDepthVertex, version + kNothingFragment, error);
@@ -122,34 +129,58 @@ void OpennessBaker::addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const M
     glDisable(GL_BLEND);
 }
 
-void OpennessBaker::bakeIntoAttribute(IndexedMesh& mesh, Vec3 low, Vec3 high) {
-    unsigned int sums;
-    unsigned int sumsTarget;
-    glGenTextures(1, &sums);
-    glBindTexture(GL_TEXTURE_2D, sums);
+OpennessSums OpennessBaker::begin(const IndexedMesh& mesh, Vec3 low, Vec3 high) const {
+    OpennessSums sums;
+    glGenTextures(1, &sums.texture);
+    glBindTexture(GL_TEXTURE_2D, sums.texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, kVerticesPerRow, rowsFor(mesh), 0, GL_RG, GL_FLOAT, nullptr);
-    glGenFramebuffers(1, &sumsTarget);
-    glBindFramebuffer(GL_FRAMEBUFFER, sumsTarget);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sums, 0);
+    glGenFramebuffers(1, &sums.target);
+    glBindFramebuffer(GL_FRAMEBUFFER, sums.target);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sums.texture, 0);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    const Vec3 centre = (low + high) * 0.5;
     const double kMarginMetres = 0.001;
-    const double radius = length(high - low) * 0.5 + kMarginMetres;
+    sums.centre = (low + high) * 0.5;
+    sums.radius = length(high - low) * 0.5 + kMarginMetres;
+    return sums;
+}
+
+void OpennessBaker::addDirection(const IndexedMesh& mesh, OpennessSums& sums) const {
+    const Vec3 toward = directionOnSphere(sums.directionsDone++);
+    const Mat4 view = viewFittingSphere(toward, sums.centre, sums.radius);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, depthTexture_);
-    for (int i = 0; i < kDirections; ++i) {
-        const Vec3 toward = directionOnSphere(i);
-        const Mat4 view = viewFittingSphere(toward, centre, radius);
-        drawDepth(mesh, view);
-        addVisibleFrom(toward, mesh, view, radius, sumsTarget);
-    }
+    drawDepth(mesh, view);
+    addVisibleFrom(toward, mesh, view, sums.radius, sums.target);
+}
 
+void OpennessBaker::finish(IndexedMesh& mesh, OpennessSums& sums) const {
+    glBindFramebuffer(GL_FRAMEBUFFER, sums.target);
     addOpennessAttribute(mesh, readOpennessFromBoundTarget(mesh));
-    glDeleteFramebuffers(1, &sumsTarget);
-    glDeleteTextures(1, &sums);
+    deleteSums(sums);
+}
+
+void OpennessBaker::bakeIntoAttribute(IndexedMesh& mesh, Vec3 low, Vec3 high) const {
+    OpennessSums sums = begin(mesh, low, high);
+    while (sums.directionsDone < kDirections) addDirection(mesh, sums);
+    finish(mesh, sums);
     glEnable(GL_DEPTH_TEST);
+}
+
+bool OpennessBaker::isDoneWithin(double milliseconds, IndexedMesh& mesh, OpennessSums& sums) const {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point stopAt = Clock::now() + std::chrono::microseconds(static_cast<int>(milliseconds * 1000));
+    while (sums.directionsDone < kDirections && Clock::now() < stopAt) {
+        addDirection(mesh, sums);
+        glFinish();  // Otherwise the work only queues up, and the window waits for all of it later.
+    }
+    const bool isDone = sums.directionsDone == kDirections;
+    if (isDone) finish(mesh, sums);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glEnable(GL_DEPTH_TEST);
+    return isDone;
 }
 
 }
