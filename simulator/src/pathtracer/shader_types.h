@@ -77,6 +77,10 @@ enum TextureIndex {
     kFineDepthTexture,
     kFineMotionTexture,
     kFineForgetTexture,
+    kLampTexture, kLampOutTexture, kLampBeforeTexture,
+    kPenumbraTexture, kPenumbraOutTexture,
+    kReachTexture, kReachOutTexture, kReachBeforeTexture,
+    kLampFullTexture, kLampAverageTexture, kLampAverageOutTexture, kLampAverageBeforeTexture,
 };
 
 struct Shot {
@@ -136,10 +140,12 @@ struct Preview {
     uint seed;
     int mostBounces;
     int hasPictureBefore;
+    int thingsMoved;
     float maxHistoryFrames;
     float2 jitter, jitterBefore;
     uint2 printSize;
     uint enlargedPixelsAcrossPrintPixel;
+    float knobs[24];
 };
 
 #if defined(__METAL_VERSION__)

@@ -11,7 +11,6 @@
 
 namespace {
 
-const double kVideoFramesPerSecond = 60;
 const double kFrameMayComeEarlySeconds = 0.002;
 const double kPictureToastSeconds = 3;
 

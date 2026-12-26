@@ -153,9 +153,10 @@ id<MTLComputePipelineState> Chip::program(NSString* name) {
     return program;
 }
 
-Chip::Piece Chip::start(const Work& work, PieceKind kind) {
+Chip::Piece Chip::start(const Work& work, PieceKind kind, bool stepsMayOverlap) {
     id<MTLCommandBuffer> commands = [queue_ commandBuffer];
-    id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+    id<MTLComputeCommandEncoder> encoder =
+        [commands computeCommandEncoderWithDispatchType:stepsMayOverlap ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial];
     work(encoder);
     [encoder endEncoding];
     const bool simulatesFailure = failures_.losesNextPiece(kind);

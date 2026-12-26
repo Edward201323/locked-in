@@ -111,6 +111,7 @@ struct Job::SharedWithWorker {
     std::mutex mutex;
     GuardedByMutex guarded;
     std::condition_variable wakeWorker;
+    std::condition_variable pictureIsReady;
     std::atomic<bool> stopRefining{false};
     std::atomic<bool> stopStandstillPreview{false};
 
@@ -234,6 +235,13 @@ bool Job::takeNewestPicture(Print& print) {
     std::swap(print, guarded.newestPrint);
     guarded.newestPrintNotTaken = false;
     return true;
+}
+
+bool Job::waitForPicture(long requestNumber, double longestSeconds) {
+    std::unique_lock<std::mutex> lock(shared_->mutex);
+    const GuardedByMutex& guarded = shared_->guarded;
+    const auto isReady = [&] { return guarded.newestPrintNotTaken && guarded.newestPrint.requestNumber >= requestNumber; };
+    return shared_->pictureIsReady.wait_for(lock, std::chrono::duration<double>(longestSeconds), isReady);
 }
 
 std::string Job::failureReason() const {
@@ -451,6 +459,7 @@ bool Job::Worker::publish(const Request& request) {
     guarded.newestPrintNotTaken = true;
     guarded.lastPrintCanStayOnScreen = true;
     lastPublishedRequestNumber_ = request.requestNumber;
+    shared_.pictureIsReady.notify_all();
     return true;
 }
 

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cmath>
 #include <deque>
 #include <iterator>
@@ -79,6 +80,7 @@ private:
     bool itemsDifferFromLastRequest(const Frame& frame) const;
     bool hasNewerRequestThanShown() const { return requestedMoments_.back().number > shown_.moment.number; }
     void requestIfChanged(const Frame& frame);
+    void waitForMovingPicture();
     void request(const Frame& frame);
     void dropUploadDelayingFirstPreview(const Frame& frame);
     void showAgainAfterPause(const Frame& frame, bool changed);
@@ -107,6 +109,9 @@ private:
 
     bool uploading_ = false;
     SteadyDelay delayWhileMoving_;
+    int requestsInARow_ = 0;
+    bool hasWaitedForPicture_ = false;
+    int requestsBeforeWaitingAgain_ = 0;
     pathtracer::Job::Print uploadedPrint_;
     Moment uploadedMoment_{};
 
@@ -231,6 +236,25 @@ void TracedStyle::takeNewestPicture() {
                                 uploadedMoment_.height);
 }
 
+// While things move, the window waits for each picture. So it draws when the chip is free again, and every picture stays
+// equally long. Looking just before a picture is ready would show it a whole frame later.
+void TracedStyle::waitForMovingPicture() {
+    static const bool isOff = std::getenv("WAITS") && std::atoi(std::getenv("WAITS")) == 0;
+    const int kRequestsUntilItIsAMovement = 3;
+    const int kRequestsWithoutWaitingAfterALateOne = 8;
+    const double kLongestWaitSeconds = 0.016;
+    hasWaitedForPicture_ = false;
+    if (isOff || requestsInARow_ < kRequestsUntilItIsAMovement) return;
+    if (requestsBeforeWaitingAgain_ > 0) {
+        --requestsBeforeWaitingAgain_;
+        return;
+    }
+    const bool came = job_->waitForPicture(progress_.requestedPictureNumber, kLongestWaitSeconds);
+    if (!came) requestsBeforeWaitingAgain_ = kRequestsWithoutWaitingAfterALateOne;
+    if (came && uploading_ && uploadedPrint_.quality == Quality::Preview) uploading_ = false;
+    hasWaitedForPicture_ = came;
+}
+
 void TracedStyle::fetchPicture(const Frame& frame) {
     if (!uploading_) takeNewestPicture();
     if (!uploading_) return;
@@ -240,7 +264,7 @@ void TracedStyle::fetchPicture(const Frame& frame) {
         uploadTexture_.uploadNextRows(uploadedPrint_.bgra);
         if (isPreview && uploadTexture_.isUploaded()) delayWhileMoving_.addPicture(secondsSinceRequest);
     }
-    const bool mayBeShown = !isPreview || delayWhileMoving_.isOver(secondsSinceRequest);
+    const bool mayBeShown = !isPreview || hasWaitedForPicture_ || delayWhileMoving_.isOver(secondsSinceRequest);
     if (uploadTexture_.isUploaded() && mayBeShown) showUploadedPicture();
 }
 
@@ -308,11 +332,17 @@ void TracedStyle::dropUploadDelayingFirstPreview(const Frame& frame) {
 }
 
 void TracedStyle::updatePicture(const Frame& frame) {
+    const double lastRequestSeconds = lastRequestSeconds_;
+    const long lastRequested = progress_.requestedPictureNumber;
     requestIfChanged(frame);
+    const bool requestedNow = progress_.requestedPictureNumber != lastRequested;
+    requestsInARow_ = requestedNow && frame.seconds - lastRequestSeconds < kStandstillAfterSeconds ? requestsInARow_ + 1 : 0;
+    waitForMovingPicture();
     fetchPicture(frame);
     progress_.failureReason = job_->failureReason();
     if (!progress_.failureReason.empty()) shown_.quality.reset();
     updateProgress(frame);
+    progress_.isDrawnWhenPictureCame = hasWaitedForPicture_;
 }
 
 void TracedStyle::render(const Frame& frame) {

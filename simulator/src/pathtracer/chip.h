@@ -56,7 +56,7 @@ public:
     id<MTLTexture> newPrivateTexture(MTLPixelFormat format, int width, int height);
     id<MTLComputePipelineState> program(NSString* name);
 
-    Piece start(const Work& work, PieceKind kind);
+    Piece start(const Work& work, PieceKind kind, bool stepsMayOverlap = false);
     bool finish(const Piece& piece, double& ms);
     bool runAll(const std::vector<Work>& works, PieceKind kind, double& ms);
 

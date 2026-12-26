@@ -114,6 +114,7 @@ add_executable(simulator
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
   src/app/view_camera.cpp
+  src/app/refresh_clock.cpp
   src/app/window.cpp
   src/camera.cpp
   src/ik.cpp
