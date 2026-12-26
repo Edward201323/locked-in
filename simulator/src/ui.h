@@ -233,6 +233,7 @@ private:
     void glyph(double x, double y, int characterIndex, double pointsPerAtlasPixel, Color color);
     std::vector<std::string> wrapLines(const std::string& words, double width, double size) const;
     void iconOverWords(const Box& box, Icon kind, const std::string& words, Color ink);
+    double widthWithKey(const std::string& label, double size) const;
     void labelWithKey(const Box& box, const std::string& label, double size, Color ink, Color keyInk, bool centred);
     void noteText(double x, double y, const std::string& words, double size);
     void drawBatch(const Batch& batch, size_t endVertex);

@@ -570,6 +570,12 @@ def wrist_view(c, root, port):
     is_free(run["opened"], "opened in a new run of the program")
     is_on_wrist(run["live"], "following the (pretend) arm")
 
+    for size in ((1280, 800), (700, 480)):
+        run = simulate(folder, port, ["wait 0.3", "click-on View", "wait 0.1", "state row", "quit"], STUDIO + ["--size", *size])
+        words = [text.words for text in texts(run["row"])]
+        row = words[words.index("Camera") + 1:words.index("Style")]
+        c(f"{size[0]} x {size[1]}: no choice of the camera is cut off", row == ["Home", "R", "Front", "1", "Side", "2", "Top", "3", "Wrist", "4"], row)
+
     run = simulate(folder, port, ["wait 0.3", "click-on + Part", *typed("Part X", "26"), *typed("Part Y", "-5"), f"pose {shapes['rolled']}", "key 4", "state box_seen", "dragpart box-1 40 0", "wait 1.4", "state box_dragged", "quit"], STUDIO)
     c.ran_clean(run)
     is_free(run["box_dragged"], "after a drag that begins on a box")

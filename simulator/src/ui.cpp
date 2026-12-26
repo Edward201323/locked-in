@@ -9,6 +9,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <numeric>
 #include <sstream>
 #include <utility>
 
@@ -150,6 +151,9 @@ LabelWithKey splitKeyInBrackets(const std::string& label) {
     if (bracket == std::string::npos || label.back() != ')') return {label, ""};
     return {label.substr(0, bracket), label.substr(bracket + 2, label.size() - bracket - 3)};
 }
+
+const double kGapBeforeKey = 5;
+double keySizeBeside(double wordsSize) { return wordsSize - 1.5; }
 
 }
 
@@ -546,16 +550,20 @@ bool Ui::addClickable(const std::string& label, bool hovered) {
     return isScriptedClick || (hovered && clicked_);
 }
 
+double Ui::widthWithKey(const std::string& label, double size) const {
+    const auto [words, key] = splitKeyInBrackets(label);
+    return textWidth(words, size) + (key.empty() ? 0 : kGapBeforeKey + textWidth(key, keySizeBeside(size)));
+}
+
 void Ui::labelWithKey(const Box& box, const std::string& label, double size, Color ink, Color keyInk, bool centred) {
-    const double kGap = 5;
-    const double keySize = size - 1.5;
+    const double keySize = keySizeBeside(size);
     const auto [allWords, key] = splitKeyInBrackets(label);
-    const double keyWidth = key.empty() ? 0 : kGap + textWidth(key, keySize);
+    const double keyWidth = key.empty() ? 0 : kGapBeforeKey + textWidth(key, keySize);
     const std::string words = shortenedTo(box.w - keyWidth, allWords, size);
     const double wordsWidth = textWidth(words, size);
     const double left = centred ? box.x + (box.w - wordsWidth - keyWidth) / 2 : box.x;
     textInRow(left, box.y, box.h, words, size, ink);
-    if (!key.empty()) textInRow(left + wordsWidth + kGap, box.y + 0.4, box.h, key, keySize, keyInk);
+    if (!key.empty()) textInRow(left + wordsWidth + kGapBeforeKey, box.y + 0.4, box.h, key, keySize, keyInk);
 }
 
 bool Ui::button(double x, double y, double w, double h, const std::string& label, const ButtonLook& look) {
@@ -592,16 +600,24 @@ int Ui::segmentedChoice(double x, double y, double w, double h, const std::vecto
     const double kEdge = 3;
     const float shown = enabled ? 1 : kDisabled;
     rect(x, y, w, h, faded(theme::field, shown), 7);
-    const double each = (w - 2 * kEdge) / labels.size();
+    const double kRoomAtSides = 2;
+    std::vector<double> widths(labels.size(), (w - 2 * kEdge) / labels.size());
+    std::vector<double> needed;
+    for (const std::string& label : labels) needed.push_back(widthWithKey(label, theme::textSize) + 2 * kRoomAtSides);
+    if (*std::max_element(needed.begin(), needed.end()) > widths[0]) {  // Some would be cut: the short ones make room.
+        const double spare = w - 2 * kEdge - std::accumulate(needed.begin(), needed.end(), 0.0);
+        for (size_t i = 0; i < labels.size() && spare > 0; ++i) widths[i] = needed[i] + spare / labels.size();
+    }
     int picked = -1;
-    for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
-        const double left = x + kEdge + i * each;
+    double left = x + kEdge;
+    for (int i = 0; i < static_cast<int>(labels.size()); left += widths[i++]) {
+        const double each = widths[i];
         const bool hovered = enabled && hovering(left, y, each, h);
         const bool clicked = addClickable(labels[i], hovered) && enabled;
         const bool isCurrent = i == current;
         if (isCurrent) rect(left, y + kEdge, each, h - 2 * kEdge, faded(theme::button, shown), kCornerRadius);
         const Color ink = isCurrent || hovered ? theme::ink : theme::dim;
-        labelWithKey({left + 2, y, each - 4, h}, labels[i], theme::textSize, faded(ink, shown),
+        labelWithKey({left + kRoomAtSides, y, each - 2 * kRoomAtSides, h}, labels[i], theme::textSize, faded(ink, shown),
                      faded(theme::faint, shown), true);
         if (clicked) picked = i;
     }
