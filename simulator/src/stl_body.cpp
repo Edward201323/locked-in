@@ -9,8 +9,8 @@
 namespace {
 
 struct Surface {
-    std::vector<Vec3> points;            // Each place is there once.
-    std::vector<uint32_t> corners;       // Three for each triangle.
+    std::vector<Vec3> points;       // Each place is there once.
+    std::vector<uint32_t> corners;  // Three for each triangle.
 };
 
 // `welded` has a place once for each way its surface looks there.
@@ -48,7 +48,9 @@ std::vector<std::pair<uint32_t, uint32_t>> rimsOf(const Surface& surface) {
             if (from != to) sides.push_back({std::min(from, to), std::max(from, to), from < to ? 1 : -1});
         }
     }
-    std::sort(sides.begin(), sides.end(), [](const Side& a, const Side& b) { return a.low != b.low ? a.low < b.low : a.high < b.high; });
+    std::sort(sides.begin(), sides.end(), [](const Side& a, const Side& b) {
+        return a.low != b.low ? a.low < b.low : a.high < b.high;
+    });
     std::vector<std::pair<uint32_t, uint32_t>> rims;
     for (size_t i = 0; i < sides.size();) {
         const Side side = sides[i];
@@ -63,8 +65,8 @@ std::vector<std::pair<uint32_t, uint32_t>> rimsOf(const Surface& surface) {
 double areaOf(const Surface& surface) {
     double area = 0;
     for (size_t t = 0; t < surface.corners.size(); t += 3) {
-        const Vec3 a = surface.points[surface.corners[t]];
-        area += length(cross(surface.points[surface.corners[t + 1]] - a, surface.points[surface.corners[t + 2]] - a)) / 2;
+        const auto corner = [&](int k) { return surface.points[surface.corners[t + k]]; };
+        area += length(cross(corner(1) - corner(0), corner(2) - corner(0))) / 2;
     }
     return area;
 }
@@ -99,7 +101,9 @@ bool isInside(const physics::Hull& hull, Vec3 point) {
 physics::Mass insideOf(const Surface& surface) {
     double sixfold = 0;
     const auto corner = [&](size_t i) { return surface.points[surface.corners[i]]; };
-    for (size_t t = 0; t < surface.corners.size(); t += 3) sixfold += dot(corner(t), cross(corner(t + 1), corner(t + 2)));
+    for (size_t t = 0; t < surface.corners.size(); t += 3) {
+        sixfold += dot(corner(t), cross(corner(t + 1), corner(t + 2)));
+    }
     physics::InsideOfTriangles inside;
     for (size_t t = 0; t < surface.corners.size(); t += 3) {
         const Vec3 a = corner(t), b = corner(t + 1), c = corner(t + 2);

@@ -129,7 +129,7 @@ bool SceneEditor::isLocked(const Part& part) const {
 }
 
 bool SceneEditor::refusesAsPhysicsIsOn() {
-    if (allIsLocked()) notice = {"While physics is on, the scene cannot be changed. Press Stop first.", true};
+    if (allIsLocked()) notice = {"While physics is on, the scene cannot be changed. Stop physics first.", true};
     return allIsLocked();
 }
 
