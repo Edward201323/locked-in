@@ -2,24 +2,27 @@
 
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "../renderer.h"
 #include "../scene_layout.h"
 #include "../ui.h"
+#include "arm_model.h"
 #include "arm_session.h"
 #include "captures.h"
 #include "frame_stats.h"
 #include "gripper_target.h"
 #include "recording_list.h"
 #include "scene_editor.h"
+#include "tool_in_hand.h"
 #include "user_input.h"
 #include "view_camera.h"
 #include "window.h"
 
-enum class Section { Arm, Recordings, Build, View, Keys };
-constexpr int kSectionCount = 5;
+enum class Section { Home, Toolbox, World, Arm, Recordings, View, Keys };
+constexpr int kSectionCount = 7;
 
 enum class Page { Main, SelectedRecording, NewRecording, ConfirmDriveArm, ConfirmPlayOnArm, ConfirmDelete };
 
@@ -28,17 +31,31 @@ struct ListScroll {
     double notches = 0;
 };
 
-struct BuildPageState {
+// What the pages keep on which the scene is built.
+struct BuildState {
+    struct Joint {
+        int partId;
+        int joint;
+    };
+
     bool choosingScene = false;
     std::string sceneNameField;
     std::optional<std::string> sceneNameShown;
     std::string partNameField;
     std::string partNameBefore;
     int partShown = 0;
+    bool scrollsToPicked = false;
     std::string numberProblem;
-    ListScroll partList;
     bool fileDialogRequested = false;
     std::vector<std::filesystem::path> filesAskedAbout;  // Several at once: one object, or separate parts?
+
+    std::string search;
+    std::string toolboxSearch;
+    std::set<int> openRobots;  // Those that show their joints.
+    std::optional<Joint> pickedJoint;
+    std::set<std::string> foldedSections;
+    bool choosingMaterial = false;
+    bool showsColorSliders = false;
 };
 
 // Quitting, starting a new scene or opening another one. If the scene is not saved, that is asked about first.
@@ -60,7 +77,7 @@ struct RecordingAndTable {
 
 struct MenuState {
     bool open = true;
-    Section section = Section::Arm;
+    Section section = Section::Home;
     Page page = Page::Main;
     std::string selectedRecording;
     std::string nameField;
@@ -69,12 +86,16 @@ struct MenuState {
     bool recordFromRealArm = true;
     bool driveRealArm = true;
     ListScroll recordingScroll;
-    BuildPageState build;
+    BuildState build;
+    ToolInHand inHand;
     std::optional<RecordingAndTable> recordingAndTable;
     LeavingScene leaving;
     double noteHeight = 80;
     bool wasBusy = false;
+    Notice pinned;  // What the arm does or is asked about, if anything.
     Notice shownStatus;
+    double statusChangedAt = 0;
+    double lastHadSourceAt = 0;
     std::string shownActivity;
 };
 
@@ -92,6 +113,7 @@ enum class Task {
 
 Task currentTask(const MenuState& menu, const ArmSession& session);
 bool mustBeFinishedFirst(Task task);
+bool isQuestion(Task task);
 const char* sectionName(Section section);
 Section sectionOfTask(const MenuState& menu, const ArmSession& session);
 bool playingSelectedRecording(const MenuState& menu, const ArmSession& session);
@@ -114,6 +136,7 @@ struct SceneControls {
     Captures& captures;
     bool& tableGrid;
     Toast& toast;
+    const Arm& arm;
     const ArmCollision& collision;
     const ArmOnScreen& armOnScreen;
     SceneEditor& editor;
@@ -133,7 +156,14 @@ ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints);
 FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen);
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, SceneEditor& editor, Ui& ui,
                     GLFWwindow* window);
-bool buildPageIsShown(const MenuState& menu, const ArmSession& session);
+// A page on which the scene is built is open: its parts can be picked and dragged in the 3D view.
+bool scenePageIsShown(const MenuState& menu);
+
+// The joint whose robot is picked, if one of its joints is what is meant.
+std::optional<int> pickedJoint(const MenuState& menu, const SceneEditor& editor);
+// What Anchor, Copy and Delete are for: the picked part, but not when a joint of it is meant.
+const Part* partToChange(const MenuState& menu, const SceneEditor& editor);
+void showPartClickedInView(MenuState& menu);
 
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
 void followLeaving(MenuState& menu, SceneEditor& editor);

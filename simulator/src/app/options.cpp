@@ -19,7 +19,7 @@ const char* const kUsage = R"(Usage: simulator [options]
                            (W A S D or the arrow keys move the camera, dragging the mouse turns it;
                            R, 1, 2, 3 pick a view, G switches the grid on the table, P saves a picture, Space plays
                            or pauses, Tab hides or shows the menu, Esc quits)
-  --live                   start following the real arm at once, as the menu's Live arm button does
+  --live                   start following the real arm at once, as Follow live arm in the menu does
   --play NAME              start playing streamer/recordings/NAME.txt at once, as clicking it does
   --port N                 UDP port on 127.0.0.1 to listen on (default 18400)
   --pose P L E W R G       hold one pose and ignore the socket: shoulder pan, shoulder lift,
@@ -54,13 +54,16 @@ const char* const kUsage = R"(Usage: simulator [options]
                              seek F           drag the playback bar to F, from 0 to 1
                              key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, p, P (Shift-P) or cmd-z
                              hold KEY SECONDS  keep w, a, s or d down that long, while the other steps go on
-                             focus N          give text box N the keyboard (1 new name, 2 rename, 200 scene, 201 part)
+                             focus N          give text box N the keyboard (1 new name, 2 rename, 200 scene, 201 part,
+                                              202 the Explorer's search, 203 the Toolbox's)
                              type TEXT        type TEXT; the special characters are those of --type
                              click X Y        press the mouse at that point of the window
                              drag X0 Y0 X1 Y1 press there, drag to the second point, let go
                              dragball DX DY   drag the gripper's ball that far across the window
                              dragpart NAME DX DY  drag that part of the scene that far across the window
                              liftpart POINTS  drag the arrows above the picked part that far up the window
+                             draghandle NAME DX DY  drag that handle of the tool that far across the window.
+                                              The state file has their names
                              drop PATH        drop that file on the window, or several with | between them
                              scroll N         turn the wheel N notches over the list
                              wheel X Y N [S]  turn it N notches with the mouse at that point of the window, and with S

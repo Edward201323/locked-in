@@ -1,113 +1,99 @@
 #include "menu_pages.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <system_error>
 
 namespace {
 
-const double kButtonHeight = 28;
-const double kParagraphLineHeight = 1.35;
 const size_t kMostRows = 14;
 const double kLowSupplyVolts = 4.2;
 const int kNewNameField = 1;
 const int kRenameField = 2;
 const int kPlaybackBar = 100;
 
-double halfWidth(const Column& column) {
-    return (column.width - kGap) / 2;
-}
-
 Notice nameTakenNotice(const std::string& name) {
     return {"There is already a recording called " + name + ". Pick another name.", true};
 }
 
 void drawSupply(Column& column, const MotorRun& motors) {
+    const double kHeight = 24;
     Ui& ui = column.ui;
-    ui.textInRow(column.left, column.y, 20, "Supply", 12, theme::label);
-    if (motors.supplyVolts > 0) {
-        char present[32];
-        char lowest[48];
+    const bool isKnown = motors.supplyVolts > 0;
+    char present[32] = "-";
+    char lowest[48] = "";
+    if (isKnown) {
         std::snprintf(present, sizeof present, "%.1f V", motors.supplyVolts);
         std::snprintf(lowest, sizeof lowest, "lowest %.1f V", motors.lowestSupplyVolts);
-        const Color presentColor = motors.supplyVolts < kLowSupplyVolts ? theme::warning : theme::strong;
-        const Color lowestColor = motors.lowestSupplyVolts < kLowSupplyVolts ? theme::warning : theme::faint;
-        const double lowestLeft = column.left + column.width - ui.textWidth(lowest, 12);
-        ui.textInRow(column.left + kValueLeft, column.y, 20, present, 12, presentColor);
-        ui.textInRow(lowestLeft, column.y, 20, lowest, 12, lowestColor);
-    } else {
-        ui.textInRow(column.left + kValueLeft, column.y, 20, "-", 12, theme::faint);
     }
-    column.y += 28;
+    const auto inkFor = [&](double volts, Color usual) {
+        return isKnown && volts < kLowSupplyVolts ? theme::warning : usual;
+    };
+    ui.textInRow(column.left, column.y, kHeight, "Supply", theme::textSize, theme::dim);
+    ui.textInRow(column.left + kValueLeft, column.y, kHeight, present, theme::textSize,
+                 inkFor(motors.supplyVolts, theme::ink));
+    ui.textEndingAt(column.left + column.width, column.y, kHeight, lowest, theme::textSize,
+                    inkFor(motors.lowestSupplyVolts, theme::dim));
+    column.y += kHeight + kGap;
 }
 
-void drawSliders(Column& column, ArmSession& session) {
-    const char* const labels[kJointCount] = {"Shoulder pan", "Shoulder lift", "Elbow",
-                                             "Wrist flex",   "Wrist roll",    "Gripper"};
+// While they cannot be dragged they stand where the arm on screen is.
+void drawServos(Column& column, PageContext& context) {
+    ArmSession& session = context.session;
     Sliders& sliders = session.sliders;
-    column.heading("Servos");
+    const bool usable = session.slidersUsable();
+    const Pose& shown = usable ? sliders.goal : context.sceneControls.armOnScreen.pose;
+    column.caption("Servos");
     bool moved = false;
     for (int k = 0; k < kJointCount; ++k) {
-        const double range = sliders.high[k] - sliders.low[k];
-        double fraction = (sliders.goal[k] - sliders.low[k]) / range;
-        char value[32];
-        const bool isGripper = k == kGripper;
-        if (isGripper) {
-            std::snprintf(value, sizeof value, "%.0f%%", sliders.goal[k] * 100);
-        } else {
-            std::snprintf(value, sizeof value, "%+.0f deg", sliders.goal[k] / kRadiansPerDegree);
-        }
-        if (column.ui.slider(k, column.left, column.y, column.width, labels[k], value, fraction)) {
-            sliders.goal[k] = sliders.low[k] + fraction * range;
+        ServoShown servo = servoShown(sliders, k, shown[k]);
+        if (column.ui.slider(k, column.left, column.y, column.width, kServoNames[k], servo.words, servo.fraction,
+                             usable)) {
+            sliders.goal[k] = sliders.low[k] + servo.fraction * (sliders.high[k] - sliders.low[k]);
             moved = true;
         }
-        column.y += 27;
+        column.y += kSliderHeight;
     }
     if (moved && session.source == Source::DriveArm) session.sendPose(sliders.goal);
-    column.y += 8;
+    column.sectionGap();
 }
 
 void drawTargetReadout(Column& column, const GripperTarget& target) {
     if (!target.shown) return;
-    Ui& ui = column.ui;
-    const double valueLeft = column.left + 72;
     const bool outOfReach = target.missDistance > kReachTolerance;
     char position[64];
     char reach[48] = "on target";
     std::snprintf(position, sizeof position, "x %.1f  y %.1f  z %.1f cm", target.position.x * 100,
                   target.position.y * 100, target.position.z * 100);
     if (outOfReach) std::snprintf(reach, sizeof reach, "%.1f cm out of reach", target.missDistance * 100);
-    column.heading("Gripper target");
-    ui.textInRow(column.left, column.y, 20, "Position", 12, theme::label);
-    ui.textInRow(valueLeft, column.y, 20, position, 12, theme::strong);
-    ui.textInRow(column.left, column.y + 22, 20, "Reach", 12, theme::label);
-    ui.textInRow(valueLeft, column.y + 22, 20, reach, 12, outOfReach ? theme::warning : theme::strong);
-    column.y += 48;
-    const std::string help =
-        "Drag the orange ball at the gripper in the 3D view: the arm works out its own joint angles (inverse "
-        "kinematics). Scroll while dragging to push it away or pull it nearer.";
-    column.y += ui.drawParagraph(column.left, column.y, column.width, help, 11.5, theme::label) + 12;
+    column.caption("Gripper target");
+    const auto line = [&](const char* name, const char* value, Color ink) {
+        column.name(name);
+        column.ui.textInRow(column.left + kValueLeft, column.y, kFieldHeight, value, theme::textSize, ink);
+        column.y += 26;
+    };
+    line("Position", position, theme::ink);
+    line("Reach", reach, outOfReach ? theme::warning : theme::ink);
+    column.y += 8;
+    column.note("Drag the orange ball at the gripper in the 3D view: the arm works out its own joint angles (inverse "
+                "kinematics). Scroll while dragging to push it away or pull it nearer.");
+    column.sectionGap();
 }
 
-void drawMotorControls(Column& column, TaskDetail detail, ArmSession& session, const GripperTarget& target) {
+void drawMotorButtons(Column& column, ArmSession& session) {
     if (session.returnToRest != ReturnToRest::NotAsked) return;
-    if (session.source == Source::PlayOnArm) {
-        if (column.wideButton("Stop: back to rest", true)) session.sendRealArmToRest();
-        return;
-    }
-    if (!session.sliders.ready) return;
-    if (detail == TaskDetail::Full) {
-        drawSliders(column, session);
-        drawTargetReadout(column, target);
-    }
-    if (column.wideButton("Done", true)) session.sendRealArmToRest();
+    const bool followsSliders = session.source == Source::DriveArm && session.sliders.ready;
+    const char* const label = followsSliders ? "Done" : "Stop: back to rest";
+    if (column.wideButton(label, ButtonKind::Stop)) session.sendRealArmToRest();
 }
 
 void drawMotorQuestion(Column& column, MenuState& menu, ArmSession& session) {
     const bool driving = menu.page == Page::ConfirmDriveArm;
     const Page pageAfterwards = driving ? Page::Main : Page::SelectedRecording;
-    if (column.wideButton(driving ? "Switch the motors on" : "Switch the motors on and play", true)) {
+    if (column.wideButton(driving ? "Switch the motors on" : "Switch the motors on and play", ButtonKind::Main)) {
         menu.page = pageAfterwards;
         if (driving) {
             session.start(Source::DriveArm);
@@ -133,19 +119,14 @@ void deleteSelectedRecording(MenuState& menu, ArmSession& session, RecordingList
 
 void drawDeleteQuestion(Column& column, bool enterPressed, MenuState& menu, ArmSession& session,
                         RecordingList& recordings) {
-    if (column.wideButton("Delete", true) || enterPressed) deleteSelectedRecording(menu, session, recordings);
+    if (column.wideButton("Delete", ButtonKind::Main) || enterPressed) deleteSelectedRecording(menu, session, recordings);
     if (column.wideButton("Cancel")) menu.page = Page::SelectedRecording;
 }
 
-void drawScreenArmControls(Column& column, bool spacePressed, TaskDetail detail, ArmSession& session,
-                           const GripperTarget& target) {
+void drawScreenArmButtons(Column& column, bool spacePressed, ArmSession& session) {
     if (session.returnToRest != ReturnToRest::NotAsked) return;
-    if (detail == TaskDetail::Full) {
-        if (session.sliders.ready) drawSliders(column, session);
-        drawTargetReadout(column, target);
-    }
     const bool recording = session.source == Source::RecordWithSliders;
-    const bool finish = column.wideButton(recording ? "Stop and save (Space)" : "Done", true);
+    const bool finish = column.wideButton(recording ? "Stop and save (Space)" : "Done", ButtonKind::Stop);
     if (finish || (recording && spacePressed)) session.sendScreenArmToRest();
 }
 
@@ -167,21 +148,20 @@ void startNewRecording(const std::string& name, double frameStart, MenuState& me
     }
 }
 
-void drawNewRecordingPage(Column& column, double frameStart, MenuState& menu, ArmSession& session,
-                          const RecordingList& recordings) {
-    Ui& ui = column.ui;
-    ui.textInRow(column.left, column.y, 28, "Name", 12.5, theme::label);
-    const FieldResult nameResult = ui.textField(kNewNameField, column.left + kValueLeft, column.y,
-                                                column.width - kValueLeft, menu.nameField, kLongestName);
-    column.y += 36;
-    ui.toggle(column.left, column.y, column.width, "Use the real arm", menu.recordFromRealArm);
-    column.y += 28;
-    const char* const howToMove = menu.recordFromRealArm ? "Move the arm by hand. Its motors stay off."
-                                                         : "Move sliders on screen. The real arm is not touched.";
-    ui.drawParagraph(column.left, column.y, column.width, howToMove, 11.5, theme::label);
-    column.y += 2 * 11.5 * kParagraphLineHeight + 8;
-    if (column.wideButton("Start", true) || nameResult == FieldResult::Accepted) {
-        startNewRecording(trimSpaces(menu.nameField), frameStart, menu, session, recordings);
+void drawNewRecordingPage(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
+    column.name("Name");
+    const FieldResult nameResult = column.ui.textField(kNewNameField, column.left + kValueLeft, column.y,
+                                                       column.width - kValueLeft, menu.nameField, kLongestName);
+    column.y += kFieldHeight + kGap;
+    column.ui.toggle(column.left, column.y, column.width, "Use the real arm", menu.recordFromRealArm);
+    column.y += kToggleHeight + kGap;
+    column.note(menu.recordFromRealArm ? "Move the arm by hand. Its motors stay off."
+                                       : "Move sliders on screen. The real arm is not touched.");
+    column.sectionGap();
+    if (column.tallButton("Start", {ButtonKind::Main}) || nameResult == FieldResult::Accepted) {
+        startNewRecording(trimSpaces(menu.nameField), context.frame.frameStart, menu, context.session,
+                          context.recordings);
     }
 }
 
@@ -202,13 +182,13 @@ void renameSelectedRecording(const std::string& name, MenuState& menu, ArmSessio
 void drawNameField(Column& column, MenuState& menu, ArmSession& session, RecordingList& recordings) {
     const FieldResult nameResult = column.ui.textField(kRenameField, column.left + kValueLeft, column.y,
                                                        column.width - kValueLeft, menu.nameField, kLongestName);
-    column.y += 34;
+    column.y += kFieldHeight + kGap;
     const std::string name = trimSpaces(menu.nameField);
     menu.renaming = column.ui.typingIn(kRenameField) || name != menu.selectedRecording;
     bool save = nameResult == FieldResult::Accepted;
     bool cancel = nameResult == FieldResult::Cancelled;
     if (menu.renaming) {
-        const ButtonPair saveOrCancel = column.buttonPair("Save name", "Cancel", true);
+        const ButtonPair saveOrCancel = column.buttonPair("Save name", "Cancel", ButtonKind::Main);
         save = save || saveOrCancel.leftPressed;
         cancel = cancel || saveOrCancel.rightPressed;
     }
@@ -225,6 +205,7 @@ void drawNameField(Column& column, MenuState& menu, ArmSession& session, Recordi
 }
 
 void drawPlayer(Column& column, double frameStart, ArmSession& session) {
+    const double kTimeHeight = 20;
     Ui& ui = column.ui;
     const Playback& playback = session.playback;
     const bool lengthKnown = playback.totalSeconds > 0;
@@ -232,15 +213,22 @@ void drawPlayer(Column& column, double frameStart, ArmSession& session) {
     if (ui.progressBar(kPlaybackBar, column.left, column.y, column.width, fraction, lengthKnown)) {
         session.seekTo(fraction * playback.totalSeconds, frameStart);
     }
-    column.y += 16;
-    const std::string total = minutesAndSeconds(playback.totalSeconds);
-    const double totalLeft = column.left + column.width - ui.textWidth(total, 11.5);
-    ui.text(column.left, column.y, minutesAndSeconds(playback.positionSeconds), 11.5, theme::label);
-    ui.text(totalLeft, column.y, total, 11.5, theme::label);
-    column.y += 22;
-    const ButtonPair pauseOrStop = column.buttonPair(playback.paused ? "Resume" : "Pause", "Stop", true);
-    if (pauseOrStop.leftPressed) session.togglePause();
-    if (pauseOrStop.rightPressed) session.stop();
+    column.y += 18;
+    ui.textInRow(column.left, column.y, kTimeHeight, minutesAndSeconds(playback.positionSeconds), theme::smallTextSize,
+                 theme::dim);
+    ui.textEndingAt(column.left + column.width, column.y, kTimeHeight, minutesAndSeconds(playback.totalSeconds),
+                    theme::smallTextSize, theme::dim);
+    column.y += kTimeHeight + kGap;
+    const double half = (column.width - kGap) / 2;
+    if (ui.button(column.left, column.y, half, kTallButtonHeight, playback.paused ? "Resume" : "Pause",
+                  {ButtonKind::Main, true, theme::bigTextSize})) {
+        session.togglePause();
+    }
+    if (ui.button(column.left + half + kGap, column.y, half, kTallButtonHeight, "Stop",
+                  {ButtonKind::Stop, true, theme::bigTextSize})) {
+        session.stop();
+    }
+    column.y += kTallButtonHeight + kGap;
 }
 
 void drawSpeedAndLoop(Column& column, const MenuState& menu, ArmSession& session) {
@@ -248,50 +236,51 @@ void drawSpeedAndLoop(Column& column, const MenuState& menu, ArmSession& session
     Playback& playback = session.playback;
     const double speeds[4] = {0.25, 0.5, 1, 2};
     const std::vector<std::string> labels = {"0.25x", "0.5x", "1x", "2x"};
-    column.y += 4;
-    ui.textInRow(column.left, column.y, 26, "Speed", 12.5, theme::label);
+    column.sectionGap();
+    column.caption("Speed");
     const int current = static_cast<int>(std::find(speeds, speeds + 4, playback.speed) - speeds);
-    const int picked =
-        ui.segmentedChoice(column.left + kValueLeft, column.y, column.width - kValueLeft, 26, labels, current);
+    const int picked = column.choice(labels, current);
     if (picked >= 0 && playback.speed != speeds[picked]) {
         playback.speed = speeds[picked];
         const std::string command = "speed " + std::to_string(playback.speed) + "\n";
         if (playingSelectedRecording(menu, session)) session.armScript.send(command);
     }
-    column.y += 32;
     const bool loopChanged = ui.toggle(column.left, column.y, column.width, "Loop", playback.loop);
     if (loopChanged && playingSelectedRecording(menu, session)) {
         session.armScript.send(playback.loop ? "loop 1\n" : "loop 0\n");
     }
-    column.y += 30;
+    column.y += kToggleHeight;
 }
 
-void drawSelectedRecordingPage(Column& column, double frameStart, MenuState& menu, ArmSession& session,
-                               RecordingList& recordings) {
+void drawSelectedRecordingPage(Column& column, PageContext& context) {
     Ui& ui = column.ui;
-    ui.textInRow(column.left, column.y, 28, "Name", 12.5, theme::label);
+    MenuState& menu = context.menu;
+    ArmSession& session = context.session;
+    column.name("Name");
     const bool idle = session.source == Source::None;
     if (idle) {
-        drawNameField(column, menu, session, recordings);
+        drawNameField(column, menu, session, context.recordings);
     } else {
-        ui.textInRow(column.left + kValueLeft, column.y, 28, menu.selectedRecording, 13, theme::strong);
-        column.y += 34;
+        const double room = column.width - kValueLeft;
+        ui.textInRow(column.left + kValueLeft, column.y, kFieldHeight,
+                     ui.shortenedTo(room, menu.selectedRecording, theme::textSize), theme::textSize, theme::ink);
+        column.y += kFieldHeight + kGap;
     }
-    ui.textInRow(column.left, column.y, 24, "Length", 12.5, theme::label);
-    ui.textInRow(column.left + kValueLeft, column.y, 24, recordings.lengthOf(menu.selectedRecording), 12.5,
-                 theme::text);
-    column.y += 28;
+    column.name("Length");
+    ui.textInRow(column.left + kValueLeft, column.y, kFieldHeight, context.recordings.lengthOf(menu.selectedRecording),
+                 theme::textSize, theme::ink);
+    column.y += kFieldHeight;
     ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.playOnRealArm, idle);
-    column.y += 32;
+    column.y += kToggleHeight + 8;
     if (playingSelectedRecording(menu, session)) {
-        drawPlayer(column, frameStart, session);
-    } else if (column.wideButton("Play", true)) {
+        drawPlayer(column, context.frame.frameStart, session);
+    } else if (column.tallButton("Play", {ButtonKind::Main, true, theme::bigTextSize})) {
         playSelectedRecording(menu, session);
     }
     if (playingSelectedRecording(menu, session) || !menu.playOnRealArm) drawSpeedAndLoop(column, menu, session);
     const bool idleAfterButtons = session.source == Source::None;
     if (idleAfterButtons && !menu.renaming) {
-        column.y += 6;
+        column.y += 8;
         const ButtonPair renameOrDelete = column.buttonPair("Rename", "Delete");
         if (renameOrDelete.leftPressed) {
             session.notice = {};
@@ -301,30 +290,30 @@ void drawSelectedRecordingPage(Column& column, double frameStart, MenuState& men
     }
 }
 
-void drawRecordingPage(Column& column, double frameStart, MenuState& menu, ArmSession& session,
-                       RecordingList& recordings) {
-    if (column.ui.button(column.left, column.y, 62, 24, "< Back", false)) menu.page = Page::Main;
+void drawRecordingPage(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
     const bool isNew = menu.page != Page::SelectedRecording;
-    column.ui.heading(column.left + 74, column.y, 24, isNew ? "New recording" : "Recording");
-    column.y += 34;
+    if (column.titleWithButton(isNew ? "New recording" : "Recording", "< Back")) menu.page = Page::Main;
     if (isNew) {
-        drawNewRecordingPage(column, frameStart, menu, session, recordings);
+        drawNewRecordingPage(column, context);
     } else {
-        drawSelectedRecordingPage(column, frameStart, menu, session, recordings);
+        drawSelectedRecordingPage(column, context);
     }
 }
 
 void drawRecordingRow(Ui& ui, double left, double top, double width, const std::string& name,
                       const std::string& length, bool playing, MenuState& menu) {
-    const Color ink = playing ? theme::onAccent : theme::faint;
-    if (ui.row(left, top, width, kRowHeight, name, playing)) {
+    const Color ink = playing ? theme::onAccent : theme::dim;
+    const double lengthRight = width - 26;
+    const double nameWidth = lengthRight - ui.textWidth(length, theme::smallTextSize) - 8;
+    if (ui.row(left, top, width, kRowHeight, name, playing, true, nameWidth)) {
         menu.selectedRecording = name;
         menu.nameField = name;
         menu.renaming = false;
         menu.page = Page::SelectedRecording;
     }
-    ui.icon(Icon::Right, left + width - 11, top + kRowHeight / 2, 10, ink);
-    ui.textInRow(left + width - 24 - ui.textWidth(length, 12), top, kRowHeight, length, 12, ink);
+    ui.icon(Icon::Right, left + width - 13, top + kRowHeight / 2, 16, ink);
+    ui.textEndingAt(left + lengthRight, top, kRowHeight, length, theme::smallTextSize, ink);
 }
 
 void scrollList(ListScroll& scroll, size_t hiddenRows) {
@@ -334,16 +323,78 @@ void scrollList(ListScroll& scroll, size_t hiddenRows) {
     scroll.firstVisibleRow = std::max(0L, std::min(static_cast<long>(hiddenRows), wanted));
 }
 
-void drawRecordingList(Column& column, MenuState& menu, const ArmSession& session, const RecordingList& recordings,
-                       double& wheelNotches) {
+void drawRecordingList(Column& column, PageContext& context) {
+    const RecordingList& recordings = context.recordings;
+    const ArmSession& session = context.session;
     const VisibleRows rows =
-        beginList(column, menu.recordingScroll, recordings.names.size(), kMostRows, wheelNotches);
+        beginList(column, context.menu.recordingScroll, recordings.names.size(), kMostRows, context.wheelNotches);
     for (size_t i = 0; i < rows.count; ++i) {
         const std::string& name = recordings.names[rows.first + i];
         const bool playing = session.source == Source::PlayOnScreen && session.recordingName == name;
-        drawRecordingRow(column.ui, column.left + 2, rows.top + i * kRowHeight, rows.width, name,
-                         recordings.lengthOf(name), playing, menu);
+        drawRecordingRow(column.ui, column.left + kListEdge, rows.top + i * kRowHeight, rows.width, name,
+                         recordings.lengthOf(name), playing, context.menu);
     }
+}
+
+void drawPinnedMessage(Column& column, const Notice& message) {
+    const double kEdge = 10;
+    const double kLightSize = 8;
+    const double kTextLeft = kEdge + kLightSize + 9;
+    Ui& ui = column.ui;
+    const double textWidth = column.width - kTextLeft - kEdge;
+    const double textHeight = ui.paragraphHeight(textWidth, message.text, theme::textSize);
+    const double oneLine = ui.paragraphHeight(textWidth, "-", theme::textSize);
+    const double height = textHeight + 2 * kEdge;
+    ui.rect(column.left, column.y, column.width, height, theme::field, 6);
+    ui.rect(column.left + kEdge, column.y + kEdge + (oneLine - kLightSize) / 2, kLightSize, kLightSize,
+            message.isWarning ? theme::warning : theme::accent, kLightSize / 2);
+    ui.drawParagraph(column.left + kTextLeft, column.y + kEdge, textWidth, message.text, theme::textSize,
+                     message.isWarning ? theme::warning : theme::ink);
+    column.y += height + kGap;
+}
+
+// The Arm page has its own button to stop following, and a recording's page its player.
+bool pageItselfCanStop(const PageContext& context) {
+    const MenuState& menu = context.menu;
+    if (!context.frame.menuOpen) return false;
+    if (context.session.source == Source::LiveArm) return menu.section == Section::Arm;
+    return menu.section == Section::Recordings && menu.page == Page::SelectedRecording &&
+           playingSelectedRecording(menu, context.session);
+}
+
+void drawTaskButtons(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
+    ArmSession& session = context.session;
+    const FrameKeys& keys = context.frame.keys;
+    switch (currentTask(menu, session)) {
+        case Task::ConfirmLeaving:
+            drawLeavingQuestion(column, context);
+            return;
+        case Task::MotorsOn:
+            drawMotorButtons(column, session);
+            return;
+        case Task::ConfirmMotors:
+            drawMotorQuestion(column, menu, session);
+            return;
+        case Task::ConfirmDelete:
+            drawDeleteQuestion(column, keys.enter, menu, session, context.recordings);
+            return;
+        case Task::Countdown:
+            if (column.wideButton("Cancel")) session.cancelCountdown();
+            return;
+        case Task::RecordByHand:
+            if (column.wideButton("Stop and save (Space)", ButtonKind::Stop) || keys.space) session.armScript.stop();
+            return;
+        case Task::SlidersOnScreen:
+            drawScreenArmButtons(column, keys.space, session);
+            return;
+        case Task::RecordingPage:
+        case Task::None:
+            break;
+    }
+    const bool followsLiveArm = session.source == Source::LiveArm;
+    if (pageItselfCanStop(context) || (!followsLiveArm && session.source != Source::PlayOnScreen)) return;
+    if (column.wideButton(followsLiveArm ? "Stop following" : "Stop", ButtonKind::Stop)) session.stop();
 }
 
 void drawStyleChoice(Column& column, SceneControls& sceneControls, double frameStart) {
@@ -354,8 +405,7 @@ void drawStyleChoice(Column& column, SceneControls& sceneControls, double frameS
         if (sceneControls.renderer.style() == style.name) current = static_cast<int>(labels.size());
         labels.push_back(style.label);
     }
-    const int picked =
-        column.ui.segmentedChoice(column.left, column.y, column.width, kSmallButtonHeight, labels, current);
+    const int picked = column.choice(labels, current);
     if (picked < 0 || picked == current) return;
     std::string error;
     if (!sceneControls.renderer.setStyle(styles[picked].name, error)) {
@@ -366,29 +416,91 @@ void drawStyleChoice(Column& column, SceneControls& sceneControls, double frameS
 
 }
 
-bool Column::wideButton(const std::string& label, bool primary) {
-    const bool pressed = ui.button(left, y, width, kButtonHeight, label, primary);
+bool Column::wideButton(const std::string& label, ButtonKind kind) {
+    const bool pressed = ui.button(left, y, width, kButtonHeight, label, {kind});
     y += kButtonHeight + kGap;
     return pressed;
 }
 
-ButtonPair Column::buttonPair(const std::string& leftLabel, const std::string& rightLabel, bool leftPrimary) {
-    const double half = halfWidth(*this);
+bool Column::tallButton(const std::string& label, const ButtonLook& look) {
+    const bool pressed = ui.button(left, y, width, kTallButtonHeight, label, look);
+    y += kTallButtonHeight + kGap;
+    return pressed;
+}
+
+ButtonPair Column::buttonPair(const std::string& leftLabel, const std::string& rightLabel, ButtonKind leftKind) {
+    const double half = (width - kGap) / 2;
     ButtonPair pair;
-    pair.leftPressed = ui.button(left, y, half, kButtonHeight, leftLabel, leftPrimary);
-    pair.rightPressed = ui.button(left + half + kGap, y, half, kButtonHeight, rightLabel, false);
+    pair.leftPressed = ui.button(left, y, half, kButtonHeight, leftLabel, {leftKind});
+    pair.rightPressed = ui.button(left + half + kGap, y, half, kButtonHeight, rightLabel);
     y += kButtonHeight + kGap;
     return pair;
 }
 
-void Column::heading(const std::string& label) {
-    ui.heading(left, y, 24, label);
-    y += 28;
+int Column::choice(const std::vector<std::string>& labels, int current, bool enabled) {
+    const int picked = ui.segmentedChoice(left, y, width, kChoiceHeight, labels, current, enabled);
+    y += kChoiceHeight + kGap;
+    return picked;
 }
 
-void Column::caption(const std::string& label) {
-    ui.caption(left, y, label);
-    y += 19;
+void Column::title(const std::string& label) {
+    const double kHeight = 22;
+    ui.title(left, y, width, kHeight, label);
+    y += kHeight + kSectionGap;
+}
+
+bool Column::titleWithButton(const std::string& label, const std::string& buttonLabel, const ButtonLook& look) {
+    const double buttonWidth = ui.textWidth(buttonLabel, theme::textSize) + 22;
+    ui.title(left, y, width - buttonWidth - 8, kButtonHeight, label);
+    const bool pressed = ui.button(left + width - buttonWidth, y, buttonWidth, kButtonHeight, buttonLabel, look);
+    y += kButtonHeight + kSectionGap;
+    return pressed;
+}
+
+void Column::caption(const std::string& label, const std::string& atRight) {
+    const double kHeight = 20;
+    ui.caption(left, y, kHeight, label);
+    ui.textEndingAt(left + width, y, kHeight, atRight, theme::textSize, theme::dim);
+    y += kHeight + 5;
+}
+
+void Column::name(const std::string& label) {
+    ui.textInRow(left, y, kFieldHeight, label, theme::textSize, theme::ink);
+}
+
+void Column::note(const std::string& words) {
+    y += ui.drawParagraph(left, y, width, words, theme::textSize, theme::dim);
+}
+
+const char* const kServoNames[kJointCount] = {"Shoulder pan", "Shoulder lift", "Elbow",
+                                              "Wrist flex",   "Wrist roll",    "Gripper"};
+
+ServoShown servoShown(const Sliders& sliders, int joint, double value) {
+    const bool isGripper = joint == kGripper;
+    const double number = std::round(isGripper ? value * 100 : value / kRadiansPerDegree) + 0.0;  // No "-0".
+    char words[32];
+    std::snprintf(words, sizeof words, isGripper ? "%.0f%%" : "%.0f°", number);
+    const double range = sliders.high[joint] - sliders.low[joint];
+    return {words, std::clamp((value - sliders.low[joint]) / range, 0.0, 1.0)};
+}
+
+void Column::search(int id, std::string& words, const std::string& whenEmpty) {
+    const FieldResult result = ui.textField(id, left, y, width, words, kLongestName, whenEmpty);
+    if (result == FieldResult::Cancelled) words.clear();
+    y += kFieldHeight;
+}
+
+bool isFoundBy(const std::string& search, const std::string& name) {
+    const auto isSameLetter = [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); };
+    const std::string wanted = trimSpaces(search);
+    const auto at = std::search(name.begin(), name.end(), wanted.begin(), wanted.end(), isSameLetter);
+    return wanted.empty() || at != name.end();
+}
+
+std::string formatted(const char* format, double value) {
+    char text[32];
+    std::snprintf(text, sizeof text, format, value);
+    return text;
 }
 
 std::string trimSpaces(const std::string& text) {
@@ -402,158 +514,135 @@ VisibleRows beginList(Column& column, ListScroll& scroll, size_t rowCount, size_
     const size_t rows = std::min(mostRows, rowCount);
     const size_t hiddenRows = rowCount - rows;
     const double top = column.y;
-    const double height = std::max<size_t>(rows, 1) * kRowHeight + 4;
-    ui.rect(column.left, top, column.width, height, theme::field, 4);
+    const double height = std::max<size_t>(rows, 1) * kRowHeight + 2 * kListEdge;
+    ui.rect(column.left, top, column.width, height, theme::field, 6);
     if (hiddenRows && ui.hovering(column.left, top, column.width, height)) {
         scroll.notches += wheelNotches;
         wheelNotches = 0;
     }
     scrollList(scroll, hiddenRows);
 
-    if (rowCount == 0) ui.textInRow(column.left + 12, top + 2, kRowHeight, "None yet", 12.5, theme::faint);
+    if (rowCount == 0) {
+        ui.textInRow(column.left + kListEdge + 10, top + kListEdge, kRowHeight, "None yet", theme::textSize, theme::dim);
+    }
     if (hiddenRows) {
         const double barHeight = height - 8;
         const double thumbHeight = barHeight * mostRows / rowCount;
         const double thumbTop = top + 4 + (barHeight - thumbHeight) * scroll.firstVisibleRow / hiddenRows;
         ui.rect(column.left + column.width - 7, thumbTop, 4, thumbHeight, theme::faint, 2);
     }
-    column.y += height + 8;
-    const double scrollBarRoom = hiddenRows ? 8 : 0;
-    return {scroll.firstVisibleRow, rows, top + 2, column.width - 4 - scrollBarRoom};
+    column.y += height + kSectionGap;
+    const double scrollBarRoom = hiddenRows ? 7 : 0;
+    return {scroll.firstVisibleRow, rows, top + kListEdge, column.width - 2 * kListEdge - scrollBarRoom};
 }
 
-void drawStatusBox(Column& column, const Notice& status, const ArmSession& session, bool running) {
-    Ui& ui = column.ui;
-    const double lineHeight = 12.5 * kParagraphLineHeight;
-    const double textWidth = column.width - 38;
-    const double textHeight = ui.paragraphHeight(textWidth, status.text, 12.5);
-    const double boxHeight = std::max(2 * lineHeight, textHeight) + 16;
-    const double textTop = column.y + (boxHeight - textHeight) / 2;
-    Color light = running ? theme::accent : theme::faint;
-    if (status.isWarning) light = theme::warning;
-    ui.rect(column.left, column.y, column.width, boxHeight, theme::field, 4);
-    ui.rect(column.left + 12, textTop + lineHeight / 2 - 3, 7, 7, light, 3.5);
-    ui.drawParagraph(column.left + 27, textTop, textWidth, status.text, 12.5,
-                     status.isWarning ? theme::warning : theme::text);
-    column.y += boxHeight + 10;
-    if (session.motorsOn()) drawSupply(column, session.motors);
+void drawPinned(Column& column, PageContext& context) {
+    const Notice& pinned = context.menu.pinned;
+    if (pinned.text.empty()) return;
+    drawPinnedMessage(column, pinned);
+    if (context.session.motorsOn()) drawSupply(column, context.session.motors);
+    drawTaskButtons(column, context);
+    column.y += kSectionGap - kGap;
 }
 
-void drawTask(Column& column, const MenuFrame& frame, TaskDetail detail, MenuState& menu, ArmSession& session,
-              RecordingList& recordings, SceneControls& sceneControls, const GripperTarget& target) {
-    switch (currentTask(menu, session)) {
-        case Task::None:
-            break;
-        case Task::ConfirmLeaving:
-            drawLeavingQuestion(column, menu, sceneControls);
-            break;
-        case Task::MotorsOn:
-            drawMotorControls(column, detail, session, target);
-            break;
-        case Task::ConfirmMotors:
-            drawMotorQuestion(column, menu, session);
-            break;
-        case Task::ConfirmDelete:
-            drawDeleteQuestion(column, frame.keys.enter, menu, session, recordings);
-            break;
-        case Task::Countdown:
-            if (column.wideButton("Cancel")) session.cancelCountdown();
-            break;
-        case Task::RecordByHand:
-            if (column.wideButton("Stop and save (Space)", true) || frame.keys.space) session.armScript.stop();
-            break;
-        case Task::SlidersOnScreen:
-            drawScreenArmControls(column, frame.keys.space, detail, session, target);
-            break;
-        case Task::RecordingPage:
-            drawRecordingPage(column, frame.frameStart, menu, session, recordings);
-            break;
-    }
-}
-
-void drawArmPage(Column& column, MenuState& menu, ArmSession& session) {
-    const bool followingLiveArm = session.source == Source::LiveArm;
-    if (column.wideButton("Live arm", followingLiveArm) && !followingLiveArm) session.start(Source::LiveArm);
-    if (column.wideButton("Edit servos / move gripper")) {
-        if (menu.driveRealArm) {
-            menu.page = Page::ConfirmDriveArm;
+void drawArmPage(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
+    ArmSession& session = context.session;
+    const bool followsLiveArm = session.source == Source::LiveArm;
+    const bool usable = !mustBeFinishedFirst(currentTask(menu, session));
+    const ButtonLook look{followsLiveArm ? ButtonKind::Stop : ButtonKind::Plain, usable};
+    if (column.titleWithButton("SO-101", followsLiveArm ? "Stop following" : "Follow live arm", look)) {
+        if (followsLiveArm) {
+            session.stop();
         } else {
-            session.start(Source::PoseOnScreen);
+            session.start(Source::LiveArm);
         }
     }
+    drawServos(column, context);
+    drawTargetReadout(column, context.target);
+    if (session.slidersMoveScreenArm() || session.motorsOn()) return;
     const bool idle = session.source == Source::None;
     column.ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.driveRealArm, idle);
-    column.y += 30;
+    column.y += kToggleHeight + 8;
+    if (!column.tallButton("Edit servos / move gripper", {ButtonKind::Plain, usable})) return;
+    if (menu.driveRealArm) {
+        menu.page = Page::ConfirmDriveArm;
+    } else {
+        session.start(Source::PoseOnScreen);
+    }
 }
 
-void drawRecordingsPage(Column& column, MenuState& menu, ArmSession& session, const RecordingList& recordings,
-                        double& wheelNotches) {
-    if (column.wideButton("+ New recording")) {
-        menu.nameField = recordings.nextTakeName();
+void drawRecordingsPage(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
+    ArmSession& session = context.session;
+    const Task task = currentTask(menu, session);
+    if (task == Task::RecordingPage) {
+        drawRecordingPage(column, context);
+        return;
+    }
+    if (mustBeFinishedFirst(task)) {
+        column.title(session.countingDown() ? session.recording.name : session.recordingName);
+        if (task != Task::SlidersOnScreen) return;
+        drawServos(column, context);
+        drawTargetReadout(column, context.target);
+        return;
+    }
+    if (column.titleWithButton("Recordings", "+ New recording")) {
+        menu.nameField = context.recordings.nextTakeName();
         menu.page = Page::NewRecording;
         session.notice = {};
     }
-    drawRecordingList(column, menu, session, recordings, wheelNotches);
+    drawRecordingList(column, context);
 }
 
-void drawViewPage(Column& column, SceneControls& sceneControls, double frameStart) {
-    struct ViewButton {
-        ViewPreset preset;
-        const char* label;
-    };
-    const ViewButton buttons[] = {
-        {ViewPreset::Home, "Home (R)"},
-        {ViewPreset::Front, "Front (1)"},
-        {ViewPreset::Side, "Side (2)"},
-        {ViewPreset::Top, "Top (3)"},
-    };
+void drawViewPage(Column& column, PageContext& context) {
+    const ViewPreset presets[] = {ViewPreset::Home, ViewPreset::Front, ViewPreset::Side, ViewPreset::Top};
+    const double kSectionGapAfterChoice = kSectionGap - kGap;
+    SceneControls& sceneControls = context.sceneControls;
+    column.title("View");
     column.caption("Camera");
-    const double buttonWidth = (column.width - 3 * 4) / 4;
-    double buttonLeft = column.left;
-    for (const ViewButton& button : buttons) {
-        if (column.ui.button(buttonLeft, column.y, buttonWidth, kSmallButtonHeight, button.label, false)) {
-            sceneControls.goToPreset(button.preset);
-        }
-        buttonLeft += buttonWidth + 4;
-    }
-    column.y += kSmallButtonHeight + 10;
+    const int picked = column.choice({"Home (R)", "Front (1)", "Side (2)", "Top (3)"}, -1);
+    if (picked >= 0) sceneControls.goToPreset(presets[picked]);
+    column.y += kSectionGapAfterChoice;
 
     column.caption("Style");
-    drawStyleChoice(column, sceneControls, frameStart);
-    column.y += kSmallButtonHeight + 4;
-    column.ui.toggle(column.left, column.y, column.width, "10 cm grid on the table (G)", sceneControls.tableGrid);
-    column.y += 24 + 10;
+    drawStyleChoice(column, sceneControls, context.frame.frameStart);
+    column.y += kSectionGapAfterChoice;
 
     column.caption("Save");
-    const double half = halfWidth(column);
-    const double videoLeft = column.left + half + kGap;
+    const double half = (column.width - kGap) / 2;
     const bool filming = sceneControls.captures.video.filming();
-    if (column.ui.button(column.left, column.y, half, kSmallButtonHeight, "Picture (P)", false)) {
+    if (column.ui.button(column.left, column.y, half, kTallButtonHeight, "Picture (P)",
+                         {ButtonKind::Plain, true, theme::bigTextSize})) {
         sceneControls.captures.pictureRequest = PictureRequest::ViewOnly;
     }
-    const char* const videoLabel = filming ? "Stop video (V)" : "Video (V)";
-    if (column.ui.button(videoLeft, column.y, half, kSmallButtonHeight, videoLabel, filming)) {
+    if (column.ui.button(column.left + half + kGap, column.y, half, kTallButtonHeight,
+                         filming ? "Stop video (V)" : "Video (V)",
+                         {filming ? ButtonKind::Stop : ButtonKind::Plain, true, theme::bigTextSize})) {
         sceneControls.captures.videoToggleRequested = true;
     }
-    column.y += kSmallButtonHeight + 8;
+    column.y += kTallButtonHeight + kSectionGap;
+
+    column.ui.toggle(column.left, column.y, column.width, "10 cm grid on the table (G)", sceneControls.tableGrid);
+    column.y += kToggleHeight;
 }
 
-void drawKeysPage(Column& column) {
+void drawKeysPage(Column& column, PageContext&) {
     struct KeyHelp {
         const char* key;
         const char* action;
     };
-    const KeyHelp keys[] = {{"W A S D", "Move the camera"},   {"Drag", "Look, or move a thing"},
+    const KeyHelp keys[] = {{"W A S D", "Move the camera"},   {"Drag", "Look, or move an object"},
                             {"Space", "Play or pause"},       {"Tab", "Hide or show the menu"},
-                            {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo in the scene"},
-                            {"Delete", "Delete the picked part"}, {"Esc", "Quit"}};
+                            {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo"},
+                            {"Delete", "Delete the picked object"}, {"Esc", "Quit"}};
+    const double kLineHeight = 20;
+    const double kActionLeft = 78;
     Ui& ui = column.ui;
+    column.title("Keys");
     for (const KeyHelp& help : keys) {
-        const double keyWidth = ui.textWidth(help.key, 11.5) + 14;
-        ui.rect(column.left, column.y + 2, keyWidth, 20, theme::field, 4);
-        ui.textInRow(column.left + 7, column.y + 2, 20, help.key, 11.5, theme::text);
-        ui.textInRow(column.left + 78, column.y + 2, 20, help.action, 12, theme::label);
-        column.y += 25;
+        ui.textInRow(column.left, column.y, kLineHeight, help.key, theme::textSize, theme::ink);
+        ui.textInRow(column.left + kActionLeft, column.y, kLineHeight, help.action, theme::textSize, theme::dim);
+        column.y += kLineHeight + 9;
     }
-    column.y += 4;
 }

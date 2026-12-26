@@ -10,6 +10,9 @@ struct Vec3 {
     double x = 0, y = 0, z = 0;
 };
 
+inline double& alongAxis(Vec3& of, int axis) { return axis == 0 ? of.x : axis == 1 ? of.y : of.z; }
+inline double alongAxis(const Vec3& of, int axis) { return axis == 0 ? of.x : axis == 1 ? of.y : of.z; }
+
 inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 inline Vec3 operator*(Vec3 a, double s) { return {a.x * s, a.y * s, a.z * s}; }

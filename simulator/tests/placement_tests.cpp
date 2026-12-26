@@ -288,6 +288,9 @@ void testOverlaps() {
     CHECK(placement.insideEachOther(apart).size() == 1);
     CHECK(!placement.hindrance(layout, apart));
     CHECK(placement.hindrance(layout, with(layout, movedBy(layout.parts[1], {-0.01, 0, 0}))).has_value());
+    Part heavier = layout.parts[1];
+    heavier.densityKgPerM3 *= 2;
+    CHECK(!placement.hindrance(layout, with(layout, heavier)));
     CHECK(placement.straightWay(layout, layout.parts[1], {0, 0, 0.1}).done.z == 0.1);
 
     test("placing: a part that is dragged out of one still stops at the others");

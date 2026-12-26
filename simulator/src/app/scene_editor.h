@@ -49,7 +49,6 @@ public:
     void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
     // The tables and the robot that follows the arm stay as they are while the arm is at work.
     void lockSurroundings(bool locked) { surroundingsAreLocked_ = locked; }
-    bool surroundingsAreLocked() const { return surroundingsAreLocked_; }
     bool isLocked(const Part& part) const;
     // The arm on the table the program starts with.
     bool hasUsualSurroundings() const { return haveSameSurroundings(layout_, emptyScene_); }
@@ -59,7 +58,10 @@ public:
     void dragSelectedTo(double xMetres, double yMetres, EditId edit);
     void raiseSelectedTo(double upMetres, EditId edit);
     void putSelectedDown();
+    void changeGravity(double metresPerSecond2, EditId edit);
     void editsEnded();
+    // Takes back what has changed since the drag began that is going on.
+    void giveUpEdit();
 
     void addShape(PartShape shape);
     void addFiles(const std::vector<std::filesystem::path>& paths, FilesBecome become);
@@ -74,6 +76,9 @@ public:
     const std::vector<Placement::Pair>& insideEachOther() const { return seen_.insideEachOther; }
     bool isInsideAnother(int partId) const;
     bool selectedHangsInTheAir() const { return seen_.selectedHangs; }
+    // How far the floor goes up for each metre that the selected part gets longer along one of its axes. It goes down
+    // under a part that gets higher with the arm on it, because the arm stays where it is.
+    double floorRisePerMetre(int axis) const { return alongAxis(seen_.floorRisePerMetre, axis); }
     std::string nameOf(int partId) const;
 
     const std::string& sceneName() const { return sceneName_; }
@@ -85,6 +90,8 @@ public:
     void finishBackgroundWork();
     bool isBusy() const { return work_.isBusy(); }
     const std::string& busyWith() const { return work_.whatItDoes(); }
+    // For another scene, saved or new. While the arm is at work it goes by the tables of this one.
+    bool mayLeaveScene() const { return !isBusy() && !surroundingsAreLocked_; }
 
     // Set by opening a scene, for the camera to go there.
     std::optional<SavedView> takeOpenedView();
@@ -112,10 +119,12 @@ private:
         double at = -1;
         std::vector<Placement::Pair> insideEachOther;
         bool selectedHangs = false;
+        Vec3 floorRisePerMetre;
     };
 
     const SceneLayout& layoutBefore(EditId edit) const;
     SceneLayout layoutWith(const SceneLayout& before, const Part& changed);
+    Vec3 floorRisePerMetreOfSelected();
     SceneLayout layoutAsFarAsItFits(const SceneLayout& before, const Part& changed);
     std::string whyNot(const SceneLayout& before, const SceneLayout& after);
     std::string whyArmForbids(const SceneLayout& after) const;
@@ -125,6 +134,7 @@ private:
 
     bool isBusyWithSomethingElse();
     void rememberForUndo(EditId edit);
+    void takeLastStepBack();
     void rememberSceneForUndo();
     size_t trianglesHeld() const;
     void forgetScenesNoLongerReachable();

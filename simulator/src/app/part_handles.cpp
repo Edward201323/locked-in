@@ -1,0 +1,387 @@
+#include "part_handles.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
+
+namespace {
+
+const EditId kSideEdit = 1002;
+const EditId kTurnEdit = 1003;
+const double kGrabRadiusPoints = 13;
+const double kRingGrabPoints = 6;
+const char kAxisLetters[] = "xyz";
+
+struct SideHandle {
+    int axis;
+    int end;
+    ScreenPoint onSide;
+    ScreenPoint at;
+};
+
+struct SideOfPart {
+    Vec3 middle, outwards;
+};
+
+Vec3 column(const Mat4& matrix, int at) {
+    return {matrix.at(0, at), matrix.at(1, at), matrix.at(2, at)};
+}
+
+SideOfPart sideOf(const Part& part, int axis, int end, double floorZ) {
+    const Mat4 roomFromPart = worldFromPart(part, floorZ);
+    const Vec3 outwards = column(roomFromPart, axis) * end;
+    return {transformPoint(roomFromPart, {}) + outwards * (alongAxis(part.sizeMetres, axis) / 2), outwards};
+}
+
+Part resized(const Part& part, int axis, double metres) {
+    Part changed = part;
+    changed.sizeMetres = sizeWithSide(part, axis, metres);
+    return changed;
+}
+
+// How far the side gets outwards in the room if the part is made that long.
+double sideMoves(const Part& part, int axis, int end, double metres, double floorRisePerMetre) {
+    const double floorRise = floorRisePerMetre * (metres - alongAxis(part.sizeMetres, axis));
+    const SideOfPart before = sideOf(part, axis, end, 0);
+    return dot(sideOf(resized(part, axis, metres), axis, end, floorRise).middle - before.middle, before.outwards);
+}
+
+// A part grows from its middle, but its bottom stays on the floor. So the side it stands on does not follow the mouse,
+// unless the floor goes down. Then the one on top does not.
+bool canFollowMouse(const Part& part, int axis, int end, double floorRisePerMetre) {
+    const double kLeastShare = 0.1;
+    const double metres = alongAxis(part.sizeMetres, axis);
+    Part box = part;
+    box.shape = PartShape::Box;  // Near enough, and far quicker than a mesh.
+    return sideMoves(box, axis, end, metres * 1.01, floorRisePerMetre) > metres * 0.01 * kLeastShare;
+}
+
+double metresPerPoint(const ViewCamera& camera, ViewSize view, double depth) {
+    return 2 * depth * std::tan(camera.verticalFovRadians / 2) / view.height;
+}
+
+double pointsBetween(const ScreenPoint& a, const ScreenPoint& b) {
+    return std::hypot(a.x - b.x, a.y - b.y);
+}
+
+bool isInView(const ScreenPoint& point, ViewSize view) {
+    const double kEdge = 18;
+    return point.x > kEdge && point.y > kEdge && point.x < view.width - kEdge && point.y < view.height - kEdge;
+}
+
+// On the line that goes out of the side: a bit away from it if there is room, else farther out, else nearer to the
+// part's middle. A side of a big part can be out of sight.
+std::optional<ScreenPoint> freePlace(const ScreenPoint& onSide, const ScreenPoint& farther, double pointsToMiddle,
+                                     const std::vector<SideHandle>& taken, ViewSize view) {
+    const double kAway = 24, kStep = 6, kFarthest = 120;
+    const double kBetweenHandles = 2 * kGrabRadiusPoints;
+    const double points = pointsBetween(onSide, farther);
+    const auto placeAt = [&](double away) {
+        const double share = away / points;
+        return ScreenPoint{onSide.x + (farther.x - onSide.x) * share, onSide.y + (farther.y - onSide.y) * share,
+                           onSide.depth};
+    };
+    const auto isFree = [&](const ScreenPoint& place) {
+        return isInView(place, view) && std::none_of(taken.begin(), taken.end(), [&](const SideHandle& other) {
+            return pointsBetween(place, other.at) < kBetweenHandles;
+        });
+    };
+    for (double away = kAway; away <= kFarthest; away += kStep) {
+        if (isFree(placeAt(away))) return placeAt(away);
+    }
+    for (double away = kAway - kStep; away >= -pointsToMiddle; away -= kStep) {
+        if (isFree(placeAt(away))) return placeAt(away);
+    }
+    return std::nullopt;
+}
+
+std::vector<SideHandle> sideHandles(const SceneEditor& editor, const ViewOfScene& view) {
+    std::vector<SideHandle> handles;
+    const Part& part = *editor.selected();
+    if (part.shape == PartShape::Robot) return handles;
+    const Vec3 middleInRoom = transformPoint(worldFromPart(part, view.items.shown.floorZ), {});
+    const std::optional<ScreenPoint> middle = view.camera.project(middleInRoom, view.size);
+    if (!middle) return handles;
+    for (int axis = 0; axis < 3; ++axis) {
+        const Range allowed = allowedSideOf(part, axis);
+        if (isFlatAlong(part, axis) || allowed.low > allowed.high) continue;
+        for (const int end : {1, -1}) {
+            const SideOfPart side = sideOf(part, axis, end, view.items.shown.floorZ);
+            const Vec3 look = normalize(side.middle - view.camera.pose.eye);
+            const bool isSeenEndOn = !nearestAlong(side.middle, side.outwards, {view.camera.pose.eye, look});
+            if (isSeenEndOn || !canFollowMouse(part, axis, end, editor.floorRisePerMetre(axis))) continue;
+            const std::optional<ScreenPoint> onSide = view.camera.project(side.middle, view.size);
+            if (!onSide) continue;
+            const double kAheadPoints = 10;
+            const Vec3 ahead = side.outwards * (kAheadPoints * metresPerPoint(view.camera, view.size, onSide->depth));
+            const std::optional<ScreenPoint> farther = view.camera.project(side.middle + ahead, view.size);
+            if (!farther) continue;
+            const auto at = freePlace(*onSide, *farther, pointsBetween(*onSide, *middle), handles, view.size);
+            if (at) handles.push_back({axis, end, *onSide, *at});
+        }
+    }
+    return handles;
+}
+
+// While one is held, only that one is there, as far from its side as it was grabbed.
+std::vector<SideHandle> sideHandlesShown(const ToolInHand& inHand, const SceneEditor& editor, const ViewOfScene& view) {
+    const SideDrag* const held = std::get_if<SideDrag>(&inHand.grip);
+    if (!held) return sideHandles(editor, view);
+    const SideOfPart side = sideOf(*editor.selected(), held->axis, held->end, view.items.shown.floorZ);
+    const auto onSide = view.camera.project(side.middle, view.size);
+    const auto at = view.camera.project(side.middle + side.outwards * held->awayFromSide, view.size);
+    if (!onSide || !at) return {};
+    return {{held->axis, held->end, *onSide, *at}};
+}
+
+const SideHandle* handleUnder(const Pointer& pointer, const std::vector<SideHandle>& handles) {
+    for (const SideHandle& handle : handles) {
+        if (std::hypot(pointer.x - handle.at.x, pointer.y - handle.at.y) <= kGrabRadiusPoints) return &handle;
+    }
+    return nullptr;
+}
+
+Vec3 pointOn(const Ring& ring, double degrees) {
+    const double angle = degrees * kRadiansPerDegree;
+    const Vec3 quarterOn = cross(ring.about, ring.atZero);
+    return ring.middle + (ring.atZero * std::cos(angle) + quarterOn * std::sin(angle)) * ring.radiusMetres;
+}
+
+// Rotation's numbers are turns about the room's x first, then y, then z. So the later ones turn the axes of the
+// earlier ones with them.
+std::array<Ring, 3> ringsOf(const Part& part, const ViewOfScene& view) {
+    const double kMargin = 12, kBetweenRings = 14, kSmallest = 44, kLargestShareOfView = 0.34;
+    const Mat4 aboutZ = rotationAboutAxis({0, 0, 1}, part.turnDegrees.z * kRadiansPerDegree);
+    const Mat4 aboutYThenZ = aboutZ * rotationAboutAxis({0, 1, 0}, part.turnDegrees.y * kRadiansPerDegree);
+    const Mat4 turnedBy[3] = {aboutYThenZ, aboutZ, Mat4{}};
+
+    const BoxAround box = boxAround(part, view);
+    const Vec3 middle = transformPoint(box.roomFromBox, {});
+    double farthestCorner = 0;
+    for (int i = 0; i < 8; ++i) farthestCorner = std::max(farthestCorner, length(box.corner(i) - middle));
+    const double depth = dot(middle - view.camera.pose.eye, view.camera.axes().forward);
+    const double metres = metresPerPoint(view.camera, view.size, std::max(depth, 0.01));
+    const double largest = kLargestShareOfView * std::min(view.size.width, view.size.height) - 2 * kBetweenRings;
+    const double innermost = std::min(std::max(farthestCorner / metres + kMargin, kSmallest), largest);
+    std::array<Ring, 3> rings;
+    for (int axis = 0; axis < 3; ++axis) {
+        // Two of them can have the same axis, so none is as wide as another.
+        const double radius = (innermost + axis * kBetweenRings) * metres;
+        rings[axis] = {middle, column(turnedBy[axis], axis), column(turnedBy[axis], (axis + 1) % 3), radius};
+    }
+    return rings;
+}
+
+// Where on the ring the mouse is. Of a ring seen from its edge one can only tell how far the mouse goes along it, on
+// the half that is nearer.
+std::optional<double> degreesUnderMouse(const Ring& ring, double x, double y, const ViewCamera& camera, ViewSize view) {
+    const double kFlattest = 0.2;
+    const Vec3 toEye = camera.pose.eye - ring.middle;
+    const Vec3 quarterOn = cross(ring.about, ring.atZero);
+    if (std::fabs(dot(normalize(toEye), ring.about)) < kFlattest) {
+        const Vec3 nearest = normalize(toEye - ring.about * dot(toEye, ring.about));
+        const Vec3 onNearSide = ring.middle + nearest * ring.radiusMetres;
+        const Vec3 along = cross(ring.about, nearest) * ring.radiusMetres;
+        const std::optional<ScreenPoint> from = camera.project(onNearSide, view);
+        const std::optional<ScreenPoint> to = camera.project(onNearSide + along, view);
+        if (!from || !to) return std::nullopt;
+        const double right = to->x - from->x, down = to->y - from->y;
+        const double radians = ((x - from->x) * right + (y - from->y) * down) / (right * right + down * down);
+        return (std::atan2(dot(nearest, quarterOn), dot(nearest, ring.atZero)) + radians) / kRadiansPerDegree;
+    }
+    const Vec3 ray = camera.rayThrough(x, y, view);
+    const double distance = -dot(toEye, ring.about) / dot(ray, ring.about);
+    if (!(distance > 0)) return std::nullopt;
+    const Vec3 at = ray * distance + toEye;
+    return std::atan2(dot(at, quarterOn), dot(at, ring.atZero)) / kRadiansPerDegree;
+}
+
+double pointsFromLine(double x, double y, const ScreenPoint& a, const ScreenPoint& b) {
+    const double right = b.x - a.x, down = b.y - a.y;
+    const double squared = right * right + down * down;
+    const double share = squared > 0 ? ((x - a.x) * right + (y - a.y) * down) / squared : 0;
+    const double nearest = std::min(std::max(share, 0.0), 1.0);
+    return std::hypot(x - a.x - nearest * right, y - a.y - nearest * down);
+}
+
+const int kRingPieces = 72;
+
+double pointsFromRing(double x, double y, const Ring& ring, const ViewOfScene& view) {
+    double nearest = 1e9;
+    std::optional<ScreenPoint> before;
+    for (int i = 0; i <= kRingPieces; ++i) {
+        const std::optional<ScreenPoint> now = view.camera.project(pointOn(ring, i * 360.0 / kRingPieces), view.size);
+        if (before && now) nearest = std::min(nearest, pointsFromLine(x, y, *before, *now));
+        before = now;
+    }
+    return nearest;
+}
+
+std::optional<int> ringUnder(double x, double y, const std::array<Ring, 3>& rings, const ViewOfScene& view) {
+    std::optional<int> found;
+    double nearest = kRingGrabPoints;
+    for (int axis = 0; axis < 3; ++axis) {
+        const double points = pointsFromRing(x, y, rings[axis], view);
+        if (points > nearest) continue;
+        nearest = points;
+        found = axis;
+    }
+    return found;
+}
+
+bool hasHandles(const SceneEditor& editor) {
+    return editor.selected() && !editor.isLocked(*editor.selected());
+}
+
+void drawKnob(Ui& ui, const ScreenPoint& at, Color color, bool isLit) {
+    const double half = isLit ? 8 : 6.5;
+    ui.rect(at.x - half - 1.5, at.y - half - 1.5, 2 * half + 3, 2 * half + 3, {1, 1, 1, 0.9f}, 4);
+    ui.rect(at.x - half, at.y - half, 2 * half, 2 * half, color, 3);
+}
+
+const Color kShade{0, 0, 0, 0.35f};
+
+void drawSideHandle(Ui& ui, const SideHandle& handle, bool isLit) {
+    const Color color = theme::axes[handle.axis];
+    ui.line(handle.onSide.x, handle.onSide.y, handle.at.x, handle.at.y, 4.5, kShade);
+    ui.line(handle.onSide.x, handle.onSide.y, handle.at.x, handle.at.y, 2.5, color);
+    drawKnob(ui, handle.at, color, isLit);
+}
+
+void drawRing(Ui& ui, const Ring& ring, int axis, bool isLit, const ViewOfScene& view) {
+    const double width = isLit ? 4.5 : 2.5;
+    const double kHalfBehind = 0.45;
+    for (const bool isShade : {true, false}) {
+        std::optional<ScreenPoint> before;
+        for (int i = 0; i <= kRingPieces; ++i) {
+            const Vec3 point = pointOn(ring, i * 360.0 / kRingPieces);
+            const std::optional<ScreenPoint> now = view.camera.project(point, view.size);
+            const bool isBehind = dot(point - ring.middle, view.camera.pose.eye - ring.middle) < 0;
+            Color color = isShade ? kShade : theme::axes[axis];
+            if (isBehind) color.a *= kHalfBehind;
+            if (before && now) ui.line(before->x, before->y, now->x, now->y, isShade ? width + 2 : width, color);
+            before = now;
+        }
+    }
+}
+
+}
+
+std::optional<Grip> gripOnHandle(Tool tool, const Pointer& pointer, const SceneEditor& editor,
+                                 const ViewOfScene& view) {
+    if (!hasHandles(editor)) return std::nullopt;
+    const Part& part = *editor.selected();
+    if (tool == Tool::Scale) {
+        const std::vector<SideHandle> handles = sideHandles(editor, view);
+        const SideHandle* const handle = handleUnder(pointer, handles);
+        if (!handle) return std::nullopt;
+        const SideOfPart side = sideOf(part, handle->axis, handle->end, view.items.shown.floorZ);
+        const Ray mouse = rayThrough(pointer.x, pointer.y, view.camera, view.size);
+        const double away = nearestAlong(side.middle, side.outwards, mouse).value_or(0);
+        return SideDrag{part.id, handle->axis, handle->end, side.outwards, away, side.middle + side.outwards * away};
+    }
+    if (tool == Tool::Rotate) {
+        const std::array<Ring, 3> rings = ringsOf(part, view);
+        const std::optional<int> axis = ringUnder(pointer.x, pointer.y, rings, view);
+        if (!axis) return std::nullopt;
+        const Ring& ring = rings[*axis];
+        const auto degrees = degreesUnderMouse(ring, pointer.x, pointer.y, view.camera, view.size);
+        if (degrees) return RingDrag{part.id, *axis, ring, *degrees};
+    }
+    return std::nullopt;
+}
+
+void dragSide(const SideDrag& drag, const Ray& mouse, SceneEditor& editor) {
+    const double kStepMetres = 0.001;
+    const double kNearEnoughMetres = 0.00005;
+    const int kMostTries = 6;
+    const std::optional<double> away = nearestAlong(drag.grabbedAt, drag.outwards, mouse);
+    if (!away) return;
+    const Part& before = editor.selectedBefore(kSideEdit);
+    const Range allowed = allowedSideOf(before, drag.axis);
+    const double sideBefore = alongAxis(before.sizeMetres, drag.axis);
+    // For a turned ball or cylinder, how far its side gets is not in proportion to its size.
+    double tried = sideBefore, movedByTried = 0;
+    double side = allowed.nearestTo(sideBefore + *away);
+    for (int i = 0; i < kMostTries && side != tried; ++i) {
+        const double moved = sideMoves(before, drag.axis, drag.end, side, editor.floorRisePerMetre(drag.axis));
+        const double perMetre = (moved - movedByTried) / (side - tried);
+        tried = side;
+        movedByTried = moved;
+        if (std::fabs(*away - moved) < kNearEnoughMetres || !(perMetre > 0)) break;
+        side = allowed.nearestTo(side + (*away - moved) / perMetre);
+    }
+    const double steps = std::round((side - sideBefore) / kStepMetres);
+    side = steps == 0 ? sideBefore : allowed.nearestTo(sideBefore + steps * kStepMetres);
+    Part changed = *editor.selected();
+    changed.sizeMetres = sizeWithSide(before, drag.axis, side);
+    editor.changeSelected(changed, kSideEdit, HowFar::AsFarAsItFits);
+}
+
+void dragRing(RingDrag& drag, const Pointer& pointer, const ViewCamera& camera, ViewSize view, SceneEditor& editor) {
+    const std::optional<double> degrees = degreesUnderMouse(drag.ring, pointer.x, pointer.y, camera, view);
+    if (!degrees) return;
+    drag.turnedDegrees += std::remainder(*degrees - drag.degreesUnderMouse, 360);
+    drag.degreesUnderMouse = *degrees;
+    const double turnBefore = alongAxis(editor.selectedBefore(kTurnEdit).turnDegrees, drag.axis);
+    double wanted = turnBefore + std::round(drag.turnedDegrees);
+    Part changed = *editor.selected();
+    double& turn = alongAxis(changed.turnDegrees, drag.axis);
+    if (!kTurnDegrees.holds(wanted)) {
+        const double wholeTurnBack = std::copysign(360, -wanted);
+        if (!kTurnDegrees.holds(turn + wholeTurnBack)) return;
+        // The part gets the number of the same turn first, for it goes from there to what is wanted.
+        turn += wholeTurnBack;
+        editor.changeSelected(changed, kTurnEdit, HowFar::WhollyOrNotAtAll);
+        drag.turnedDegrees += wholeTurnBack;
+        wanted += wholeTurnBack;
+    }
+    turn = wanted;
+    editor.changeSelected(changed, kTurnEdit, HowFar::AsFarAsItFits);
+}
+
+void drawHandles(Ui& ui, const ToolInHand& inHand, const Pointer& pointer, const SceneEditor& editor,
+                 const ViewOfScene& view) {
+    if (!hasHandles(editor)) return;
+    const Part& part = *editor.selected();
+    if (const RingDrag* const held = std::get_if<RingDrag>(&inHand.grip)) {
+        drawRing(ui, held->ring, held->axis, true, view);
+        const auto mark = view.camera.project(pointOn(held->ring, held->degreesUnderMouse), view.size);
+        if (mark) drawKnob(ui, *mark, theme::axes[held->axis], false);
+        return;
+    }
+    if (inHand.tool == Tool::Scale) {
+        const std::vector<SideHandle> handles = sideHandlesShown(inHand, editor, view);
+        const bool isHeld = std::holds_alternative<SideDrag>(inHand.grip);
+        const SideHandle* const lit = handleUnder(pointer, handles);
+        for (const SideHandle& handle : handles) drawSideHandle(ui, handle, isHeld || &handle == lit);
+    }
+    if (inHand.tool == Tool::Rotate) {
+        const std::array<Ring, 3> rings = ringsOf(part, view);
+        const std::optional<int> lit = ringUnder(pointer.x, pointer.y, rings, view);
+        for (int axis = 0; axis < 3; ++axis) drawRing(ui, rings[axis], axis, lit == axis, view);
+    }
+}
+
+std::vector<NamedHandle> handlesOnScreen(const ToolInHand& inHand, const SceneEditor& editor, const ViewOfScene& view) {
+    std::vector<NamedHandle> named;
+    if (!hasHandles(editor)) return named;
+    if (inHand.tool == Tool::Scale) {
+        for (const SideHandle& handle : sideHandlesShown(inHand, editor, view)) {
+            named.push_back({std::string(handle.end > 0 ? "+" : "-") + kAxisLetters[handle.axis], handle.at});
+        }
+    }
+    if (inHand.tool == Tool::Rotate) {
+        const int kDegreesApart = 15;
+        const std::array<Ring, 3> rings = ringsOf(*editor.selected(), view);
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int degrees = 0; degrees < 360; degrees += kDegreesApart) {
+                const std::optional<ScreenPoint> at = view.camera.project(pointOn(rings[axis], degrees), view.size);
+                if (!at || !isInView(*at, view.size) || ringUnder(at->x, at->y, rings, view) != axis) continue;
+                named.push_back({std::string(1, kAxisLetters[axis]) + "@" + std::to_string(degrees), *at});
+            }
+        }
+    }
+    return named;
+}

@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "materials.h"
 #include "math3d.h"
 #include "ready_mesh.h"
 #include "robot_model.h"
@@ -38,11 +39,18 @@ struct Part {
     Vec3 turnDegrees;     // About the room's x axis first, then y, then z.
     PartColor color;
     bool isPainted = true;  // A table that is not has its own surface: dark linoleum on plywood.
+
+    // For physics. A robot is always anchored, and is not made of one material.
+    bool isAnchored = false;
+    double densityKgPerM3 = kPlastic.densityKgPerM3;
+    double friction = kPlastic.friction;
+    double bounce = kPlastic.bounce;
 };
 
 struct SceneLayout {
     double floorZ = 0;
     std::vector<Part> parts;
+    double gravityMetresPerSecond2 = kEarth.metresPerSecond2;
 
     const Part* find(int id) const;
     Part* find(int id);
@@ -51,6 +59,8 @@ struct SceneLayout {
 
 bool operator==(const Part& a, const Part& b);
 bool operator==(const SceneLayout& a, const SceneLayout& b);
+// Whether their files would hold the same. The ids are not in it, and opening a scene gives its parts new ones.
+bool wouldBeSavedAlike(const SceneLayout& a, const SceneLayout& b);
 
 // The arm on its table, as the program starts.
 SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot);
@@ -82,7 +92,27 @@ constexpr Range kTableHeightMetres{0.01, 1};
 constexpr Range kPartUpMetres{0, 2};
 constexpr Range kPartXMetres{-1.5, 1.5};
 constexpr Range kPartYMetres{-1.5, 1.5};
+constexpr Range kTurnDegrees{-360, 360};
+constexpr Range kDensityKgPerM3{10, 12000};
+constexpr Range kFriction{0, 1};
+constexpr Range kBounce{0, 1};
+constexpr Range kGravityMetresPerSecond2{0, 25};
 Range sideRangeOf(const Part& part, int axis);
+// How long a side may get, with the others that go along if the part keeps its proportions. Of a side far thinner than
+// the others no length may fit, and then the range is empty.
+Range allowedSideOf(const Part& part, int axis);
+Vec3 sizeWithSide(const Part& part, int axis, double metres);
+
+// What a new part of its shape is made of, and whether it is anchored.
+void giveUsualMaterial(Part& part);
+bool hasMaterial(const Part& part);
+bool isOfferedFor(const PartMaterial& material, const Part& part);
+void makeOf(Part& part, const PartMaterial& material);
+// The material that has the part's numbers, if one does.
+const PartMaterial* materialOf(const Part& part);
+
+double volumeCubicMetres(const Part& part);
+double massKg(const Part& part);
 
 // A mesh from a file can be flat. Then the side it does not have is 0 and stays 0.
 bool isFlatAlong(const Part& part, int axis);
