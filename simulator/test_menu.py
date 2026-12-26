@@ -1429,7 +1429,7 @@ def tabs(c, root, port):
 
 
 def pages(c, root, port):
-    """Every page in a big and in a small window: its words have room, and physics is shown where it will be, but cannot be used yet."""
+    """Every page in a big and in a small window: its words have room, and physics can be played where a scene is built."""
     long_name = "a recording's long name"[:22]
     folder = make_folder(root, "pages", {"wave": wave(8), long_name: wave(4)})
     names = RAIL.split("|")[1:-1]
@@ -1445,7 +1445,7 @@ def pages(c, root, port):
         c(f"{size[0]} x {size[1]}: the 3D view has at least half of the window", number(run["Home"], "view_width") >= size[0] / 2, run["Home"]["view_width"])
     with_bar = [name for name in ["Home", *names] if set(PHYSICS_BAR.split("|")) <= set(controls(run[name]))]
     c("the bar for physics is on the pages where a scene is built, and nowhere else", with_bar == ["Home", "Toolbox", "World"], with_bar)
-    c("... and says that it needs physics", all(says(run[name], "Needs") and says(run[name], "physics") for name in with_bar), "")
+    c("... with its clock at zero", all(says(run[name], "0.00 s") for name in with_bar), "")
     c("Play is there for a recording alone", all("Play" not in controls(run[name]) for name in with_bar) and "Play" in controls(run["recording"]), "")
     home = run["playing_home"]
     c("on Home one sees and stops what plays", home["pinned"] == f"Playing {long_name} on screen only." and "Stop" in controls(home), (home["pinned"], home["controls"]))
@@ -2279,14 +2279,14 @@ def lit_choices(picture: pathlib.Path, state: dict, labels) -> list[str]:
 
 
 def world(c, root, port):
-    """The World page: gravity can be set and is saved with the scene. The rest of it waits for physics."""
+    """The World page: gravity can be set and is saved with the scene. The speed of time is not a part of it, and the graph is not ready yet."""
     folder = make_folder(root, "world", {})
-    waits = ["Step", "¼×", "½×", "1×", "2×", "Speed", "Height"]
+    others = ["2×", "½×", "¼×", "Speed", "Height"]
     for size in ((1280, 800), (900, 600)):
         look = lambda name: ["wait 0.1", f"shot {name}", "wait 0.2", f"state {name}"]
         run = simulate(folder, port, [
             "wait 0.3", "click-on World", *look("start"), *(step for place in GRAVITY for step in (f"click-on {place}", *look(place))), "slide Gravity 0.5", *look("half"), "slide Gravity 0", "state least", "slide Gravity 1", "state most",
-            "key cmd-z", "state undone_1", "key cmd-z", "state undone_2", "key cmd-z", "state undone_3", *(f"click-on {label}" for label in waits), "wait 0.2", "state waited", "quit"], STUDIO + ["--size", *size])
+            "key cmd-z", "state undone_1", "key cmd-z", "state undone_2", "key cmd-z", "state undone_3", *(f"click-on {label}" for label in others), "wait 0.2", "state others", "quit"], STUDIO + ["--size", *size])
         c.ran_clean(run)
         what = f"{size[0]} x {size[1]}"
         gravity = lambda name: number(run[name], "gravity")
@@ -2299,9 +2299,10 @@ def world(c, root, port):
         c(f"{what}: the slider goes from 0 to 25 in steps of 0.1", (gravity("least"), gravity("most")) == (0, 25) and abs(gravity("half") - 12.5) < 0.6 and close_to([gravity("half") * 10], [round(gravity("half") * 10)], 1e-6), [gravity(name) for name in ("least", "half", "most")])
         c(f"{what}: with a gravity that no place has, none is lit", lit_choices(folder / "half.png", run["half"], GRAVITY) == [], lit_choices(folder / "half.png", run["half"], GRAVITY))
         c(f"{what}: each drag of the slider is one step to undo", [gravity(f"undone_{n}") for n in (1, 2, 3)] == [0, gravity("half"), 24.8], [gravity(f"undone_{n}") for n in (1, 2, 3)])
-        c(f"{what}: what needs physics is there and says so", set(waits) <= set(controls(run["start"])) and sum(text.words == "Needs physics" for text in texts(run["start"])) == 2, texts(run["start"]))
+        c(f"{what}: the graph is there and says that it is not ready", set(others) <= set(controls(run["start"])) and says(run["start"], "Not ready yet"), texts(run["start"]))
         same = [key for key in run["undone_3"] if key in ("page", "shown", "parts", "gravity", "undo_steps", "controls", "source", "status")]
-        c(f"{what}: ... and does nothing", all(run["waited"][key] == run["undone_3"][key] for key in same) and len(same) >= 7, {key: run["waited"][key] for key in same if run["waited"][key] != run["undone_3"][key]})
+        c(f"{what}: the speed of time and the graph change nothing in the scene", all(run["others"][key] == run["undone_3"][key] for key in same) and len(same) >= 7, {key: run["others"][key] for key in same if run["others"][key] != run["undone_3"][key]})
+        c(f"{what}: time goes at its usual speed until another is picked", (run["start"]["time_speed"], run["others"]["time_speed"]) == ("1", "0.25"), (run["start"]["time_speed"], run["others"]["time_speed"]))
         for name, state in run.states.items(): is_tidy(c, f"{what}, {name}", state)
 
     run = simulate(folder, port, [
@@ -3042,20 +3043,33 @@ TRACING = (idle_views_pictures, command_line, build_materials)
 ALONE = (build_files, build_limits, video, gliding, rendering, styles, table_grid, light, build_scenes)
 
 
-def main() -> int:
+def named_in_the_command(scenarios) -> list:
+    """Those whose names contain a word of the command line, or all."""
     if not SIMULATOR.exists():
         sys.exit(f"No simulator at {SIMULATOR}. Build it first: cmake -S simulator -B simulator/build && cmake --build simulator/build")
     words = [word for word in sys.argv[1:] if not word.startswith("-")]
-    wanted = [s for s in SCENARIOS if not words or any(word in s.__name__ for word in words)]
+    wanted = [s for s in scenarios if not words or any(word in s.__name__ for word in words)]
+    if not wanted:
+        sys.exit("No scenario of that name. They are: " + ", ".join(s.__name__ for s in scenarios))
+    return wanted
+
+
+def main() -> int:
+    wanted = named_in_the_command(SCENARIOS)
     if "--alone" in sys.argv or "--shared" in sys.argv:  # those of ALONE need the Mac to themselves, the others don't: see tests/turn.sh
         wanted = [s for s in wanted if (s in ALONE) == ("--alone" in sys.argv)]
     if not wanted:
-        sys.exit("No scenario of that name. They are: " + ", ".join(s.__name__ for s in SCENARIOS))
-    root = pathlib.Path(tempfile.mkdtemp(prefix="so101-menu-test-"))
+        sys.exit("None of these scenarios " + ("needs the Mac to itself." if "--alone" in sys.argv else "can share the Mac: they need --alone."))
+    turns = [[s for s in wanted if s in TRACING], [s for s in wanted if s not in TRACING + ALONE], *([s] for s in wanted if s in ALONE)]
+    return run_in_turns(turns, "menu")
+
+
+def run_in_turns(turns: list, suite: str) -> int:
+    """Runs the scenarios of each turn, up to four at a time, and says what each of them found."""
+    root = pathlib.Path(tempfile.mkdtemp(prefix=f"so101-{suite}-test-"))
     started = time.perf_counter()
 
-    def run(job):
-        index, scenario = job
+    def run(scenario):
         checks = Checks(scenario.__name__)
         try:
             scenario(checks, root, free_port())
@@ -3063,9 +3077,7 @@ def main() -> int:
             checks("the scenario ran to its end", False, traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split("\n")[-3].strip())
         return checks
 
-    jobs = list(enumerate(wanted))
-    turns = [[job for job in jobs if job[1] in TRACING], [job for job in jobs if job[1] not in TRACING + ALONE], *([job] for job in jobs if job[1] in ALONE)]
-    print(f"Running {len(wanted)} scenarios, up to four at a time" + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows."))
+    print(f"Running {sum(map(len, turns))} scenarios, up to four at a time" + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows."))
     finished = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         for turn in turns: finished += pool.map(run, turn)
@@ -3090,7 +3102,7 @@ def main() -> int:
         print(f"\n{failed} of {total} checks FAILED in {time.perf_counter() - started:.0f} s. What each scenario wrote is kept in {root}")
         return 1
     shutil.rmtree(root, ignore_errors=True)
-    print(f"\nAll {total} menu checks passed in {time.perf_counter() - started:.0f} s.")
+    print(f"\nAll {total} {suite} checks passed in {time.perf_counter() - started:.0f} s.")
     return 0
 
 

@@ -28,6 +28,7 @@ What runs, in order:
     demonstration         streamer/test_demo.py: the recording that comes with the project
     menu                  simulator/test_menu.py: the menu, in the real simulator, but for what the suite alone has
     traced view           simulator/test_traced.py: that it shows what the window should show, whatever one does while it traces
+    play physics          simulator/test_play.py: physics in the real simulator, played, paused and stopped, with parts of every kind
     turns                 tests/test_turn.py: that two jobs run at once, and a measurement alone
     alone                 simulator/test_menu.py --alone: the scenarios that fail now and then when another program draws or is busy.
                           Started in a shared place of tests/turn.sh, this script keeps it and the path tracer for the end, and waits for both places
@@ -62,6 +63,7 @@ def main() -> int:
         ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
         ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),
         ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
+        ("play physics", [[PYTHON, str(SIM / "test_play.py")]]),
         ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
         ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"]]),
     ]
@@ -72,7 +74,7 @@ def main() -> int:
     if names:
         suites = [suite for suite in suites if suite[0] in ("build", *names)]
     if "--no-menu" in sys.argv:
-        suites = [suite for suite in suites if suite[0] not in ("menu", "traced view", "alone")]
+        suites = [suite for suite in suites if suite[0] not in ("menu", "traced view", "play physics", "alone")]
     # The path tracer's tests keep the chip so busy that the arm in the menu's tests comes late, and the moving picture, which they test, is coarser beside others.
     for_later = [name for name, _ in suites if name in ("path tracer", "alone")] if os.environ.get("SO101_HAS_TURN") == "shared" else []
     suites = [suite for suite in suites if suite[0] not in for_later]
