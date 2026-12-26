@@ -651,14 +651,16 @@ bool Ui::toolButton(double x, double y, double w, double h, const std::string& l
     return clicked;
 }
 
-bool Ui::row(double x, double y, double w, double h, const std::string& label, bool selected, double wordsEndAt) {
+bool Ui::row(double x, double y, double w, double h, const std::string& label, bool selected, bool enabled,
+             double wordsEndAt) {
     const double kRoomAtSides = 10;
-    const bool hovered = hovering(x, y, w, h);
-    const bool clicked = addClickable(label, hovered);
-    if (selected || hovered) rect(x, y, w, h, selected ? theme::accent : theme::rowHover, 4);
+    const bool hovered = enabled && hovering(x, y, w, h);
+    const bool clicked = addClickable(label, hovered) && enabled;
+    const float shown = enabled ? 1 : kDisabled;
+    if (selected || hovered) rect(x, y, w, h, faded(selected ? theme::accent : theme::rowHover, shown), 4);
     const double end = std::min(w - kRoomAtSides, wordsEndAt);
-    const std::string shown = shortenedTo(end - kRoomAtSides, label, theme::textSize);
-    textInRow(x + kRoomAtSides, y, h, shown, theme::textSize, selected ? theme::onAccent : theme::ink);
+    const std::string words = shortenedTo(end - kRoomAtSides, label, theme::textSize);
+    textInRow(x + kRoomAtSides, y, h, words, theme::textSize, faded(selected ? theme::onAccent : theme::ink, shown));
     return clicked;
 }
 

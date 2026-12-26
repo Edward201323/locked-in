@@ -100,7 +100,9 @@ void drawSceneChoice(Column& column, MenuState& menu, SceneEditor& editor) {
     const VisibleRows rows = beginList(column, noScroll, names.size(), names.size(), noWheel);
     for (size_t i = 0; i < rows.count; ++i) {
         const bool isOpen = names[i] == editor.sceneName();
-        if (!column.ui.row(column.left + kListEdge, rows.top + i * kRowHeight, rows.width, kRowHeight, names[i], isOpen)) {
+        const double top = rows.top + i * kRowHeight;
+        if (!column.ui.row(column.left + kListEdge, top, rows.width, kRowHeight, names[i], isOpen,
+                           editor.mayLeaveScene())) {
             continue;
         }
         menu.build.choosingScene = false;

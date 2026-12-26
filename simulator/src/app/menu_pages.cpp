@@ -306,7 +306,7 @@ void drawRecordingRow(Ui& ui, double left, double top, double width, const std::
     const Color ink = playing ? theme::onAccent : theme::dim;
     const double lengthRight = width - 26;
     const double nameWidth = lengthRight - ui.textWidth(length, theme::smallTextSize) - 8;
-    if (ui.row(left, top, width, kRowHeight, name, playing, nameWidth)) {
+    if (ui.row(left, top, width, kRowHeight, name, playing, true, nameWidth)) {
         menu.selectedRecording = name;
         menu.nameField = name;
         menu.renaming = false;

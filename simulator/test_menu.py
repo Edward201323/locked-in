@@ -1691,6 +1691,10 @@ def typed(field: str, text: str) -> list[str]:
     return [f"click-on {field}", f"type ^{text}", "key enter"]
 
 
+def save_as(name: str) -> list[str]:
+    return ["click-on Workspace", SCENE_NAME, "wait 0.1", f"type ^{name}", "click-on Save", "wait 0.1", READ]
+
+
 def from_toolbox(*things: str) -> list[str]:
     return ["click-on Toolbox", *(f"click-on {thing}" for thing in things), "click-on Home"]
 
@@ -2795,7 +2799,6 @@ def build_leaving(c, root, port):
     """New and Open ask about a scene that is not saved. Undo after saving under another name does not go back to the other scene's file."""
     folder = make_folder(root, "build-leaving", {})
     scene = lambda name: (folder / "scenes" / name / "scene.xml").read_text()
-    save_as = lambda name: ["click-on Workspace", SCENE_NAME, "wait 0.1", f"type ^{name}", "click-on Save", "wait 0.1", READ]
     run = simulate(folder, port, ["wait 0.3", "click-on + Part", *save_as("first"), *from_toolbox("Ball"), *save_as("second"), "state second", "click-on Undo", "state undone",
                                   *from_toolbox("Cylinder"), "click-on Save", "wait 0.1", READ, "state saved_again", "quit"], STUDIO)
     c.ran_clean(run)
@@ -2823,6 +2826,33 @@ def build_leaving(c, root, port):
     c("with nothing unsaved New does not ask", parts(run["new"]) == {} and run["new"]["scene"] == "", run["new"]["parts"])
 
 
+def leaving_with_motors(c, root, port):
+    """While the arm is at work, here a pretend one, no scene in the list can be opened. So no question takes the place of the button that stops the arm."""
+    folder = make_folder(root, "leaving-motors", {"wave": wave(20)})
+    play = ["click-on Play", "click-on Switch the motors on and play", "wait 1.5", "click-on Home", "wait 0.1"]
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", *save_as("one"), *from_toolbox("Ball"), *save_as("two"), "click-on + Part", *OPEN, "click-on Recordings", "click-on wave", *play, "state list",
+                                  "click-on one", "wait 0.2", "state pressed", "key esc", "wait 0.1", "state escaped", "wait-for motors_on 0 30", "wait 0.1", "click-on one", "wait 0.1", "state asked", "click-on Do not save", "wait 0.1", READ, "state opened",
+                                  *OPEN, "click-on Recordings", *play, "click-on two", "wait 0.3", "state all_saved", "click-on < Back", "wait 0.1", "state back", "click-on Stop: back to rest", "wait-for motors_on 0 30", "wait 0.1",
+                                  *OPEN, "click-on two", "wait 0.1", READ, "state opened_two", "quit"], STUDIO)
+    c.ran_clean(run)
+    can_be_stopped = lambda name: (run[name]["motors_on"], run[name]["asked_to_finish"]) == ("1", "0") and "Stop: back to rest" in controls(run[name])
+    c("the list of scenes is up while the arm plays", can_be_stopped("list") and "one" in controls(run["list"]), run["list"]["controls"])
+    c("a click on a scene asks nothing then, and the button that stops the arm stays", can_be_stopped("pressed") and "Do not save" not in controls(run["pressed"]), run["pressed"]["controls"])
+    c("... and nothing is opened", (run["pressed"]["scene"], run["pressed"]["parts"]) == ("two", run["list"]["parts"]), run["pressed"]["scene"])
+    c("... and Esc sends the arm to rest", run["escaped"]["asked_to_finish"] == "1", run["escaped"]["asked_to_finish"])
+    c("with the arm at rest the same click asks", "Do not save" in controls(run["asked"]) and "open one?" in run["asked"]["status"], run["asked"]["status"])
+    c("... and opens the scene", run["opened"]["scene"] == "one" and list(parts(run["opened"])) == ["box-1"], (run["opened"]["scene"], run["opened"]["parts"]))
+    c("a scene that is all saved is not swapped either while the arm plays", can_be_stopped("all_saved") and (run["all_saved"]["scene"], run["all_saved"]["parts"]) == ("one", run["opened"]["parts"]), run["all_saved"]["scene"])
+    c("... but one can go back from the list", can_be_stopped("back") and "+ Part" in controls(run["back"]), run["back"]["controls"])
+    c("... and with the arm at rest it is", run["opened_two"]["scene"] == "two", run["opened_two"]["scene"])
+
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 3", "close", "wait 0.1", "close", "wait 0.1", "state asked",
+                                  "click-on Quit without saving", "wait 5", "state still_there"], STUDIO)
+    asked = run["asked"]
+    c("closing the window twice asks about the scene, but by then the arm was told to go to rest", (asked["motors_on"], asked["asked_to_finish"]) == ("1", "1") and "Quit without saving" in controls(asked), (asked["asked_to_finish"], asked["controls"]))
+    c("... and it can still be quit at once", run.code == 0 and "still_there" not in run.states, (run.code, list(run.states)))
+
+
 def build_quit(c, root, port):
     """Closing the program with something unsaved asks first."""
     folder = make_folder(root, "build-quit", {})
@@ -2840,7 +2870,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]

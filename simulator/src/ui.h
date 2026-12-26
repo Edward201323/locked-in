@@ -143,7 +143,8 @@ public:
     bool tab(double x, double y, double w, double h, const Tab& tab);
 
     // `wordsEndAt` leaves room at the right for what the caller draws there.
-    bool row(double x, double y, double w, double h, const std::string& label, bool selected, double wordsEndAt = 1e9);
+    bool row(double x, double y, double w, double h, const std::string& label, bool selected, bool enabled = true,
+             double wordsEndAt = 1e9);
 
     RowClick treeRow(double x, double y, double w, double h, const TreeRow& row);
     bool foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen);

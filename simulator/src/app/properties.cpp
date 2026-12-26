@@ -321,7 +321,6 @@ void drawScene(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     SceneEditor& editor = context.sceneControls.editor;
     const bool idle = !editor.isBusy();
-    const bool mayChangeScene = idle && !editor.surroundingsAreLocked();
     column.y += 2;
     const FieldResult result = column.ui.textField(kSceneNameField, column.left, column.y, column.width,
                                                    menu.build.sceneNameField, kLongestName, "Name of the scene");
@@ -333,12 +332,12 @@ void drawScene(Column& column, PageContext& context) {
                                 {ButtonKind::Plain, enabled});
     };
     if (button(0, "Save", idle) || result == FieldResult::Accepted) saveScene(context);
-    if (button(1, "Open", mayChangeScene)) {
+    if (button(1, "Open", editor.mayLeaveScene())) {
         editor.scenes.rescan();
         editor.notice = {};
         menu.build.choosingScene = true;
     }
-    if (button(2, "New", mayChangeScene)) leaveScene(menu, editor, LeavingScene::To::NewScene);
+    if (button(2, "New", editor.mayLeaveScene())) leaveScene(menu, editor, LeavingScene::To::NewScene);
     column.y += kButtonHeight + 2;
 }
 
