@@ -1591,9 +1591,9 @@ def light(c, root, port):
     c("the presets stand under a heading of their own", says(run["start"], "Light"), run["start"]["texts"])
     view = {}
     for name in ("start", *presets[1:], "back"):
-        width, _, rows = png_pixels(folder / f"{name}.png")
+        width, height, rows = png_pixels(folder / f"{name}.png")
         across = 3 * int(width * number(run[name], "view_width") / numbers(run[name], "window")[0])
-        view[name] = [row[:across] for row in rows]
+        view[name] = [row[:across] for row in rows[height * 50 // 800:]]  # below the frame rate
     apart = lambda a, b: sum(sum(abs(p - q) for p, q in zip(one[::7], two[::7])) for one, two in zip(view[a][::7], view[b][::7])) / sum(len(row[::7]) for row in view[a][::7])
     for name in presets[1:]:
         c(f"one click picks {name}", run[name]["light"] == name, run[name]["light"])
