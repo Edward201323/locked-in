@@ -128,6 +128,10 @@ private:
         int count = 0;
         Push pushes[ContactPoints::kMost];
     };
+    struct NearPair {
+        uint64_t pair = 0;
+        double gap = 0;  // As the step began.
+    };
     bool isMoving(const Body& body) const {
         return body.motion == Motion::Free ? !body.isAsleep
                                            : dot(body.velocity, body.velocity) + dot(body.spin, body.spin) > 0;
@@ -136,13 +140,13 @@ private:
     Moving moving(const PlacedPiece& piece) const;
 
     void aimAlongPaths();
-    std::vector<uint64_t> pairsThatAreNear() const;
-    void findContacts(const std::vector<uint64_t>& pairs);
-    bool findContact(uint64_t pair, const Contact* before, Contact& contact) const;
+    std::vector<NearPair> pairsThatAreNear() const;
+    void findContacts(std::vector<NearPair>& pairs);
+    bool findContact(NearPair& pair, const Contact* before, Contact& contact) const;
     static void carryOver(const Contact& before, Contact& contact);
     void wakeWhatIsTouched();
     void moveBodies();
-    void stopAtWhatWasMissed(const std::vector<uint64_t>& pairs);
+    void stopAtWhatWasMissed(const std::vector<NearPair>& pairs);
     void letSleep();
     std::vector<int> groupsThatTouch() const;
 

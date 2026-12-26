@@ -1096,23 +1096,30 @@ void testShapes() {
 // ------------------------------------------------------------------------------------------------------------- what is asked for
 
 int timeHeap() {
-    const int kShapes = 50;
-    std::printf("A heap of %d shapes, all awake. Milliseconds for each 1/60 second of physics:\n", kShapes);
-    std::printf("%10s %10s %10s %10s\n", "size", "middle", "slowest", "touching");
+    const int kShapes = 50, kTimes = 5;
+    std::printf("A heap of %d shapes, all awake. Milliseconds for each 1/60 second of physics. It moves the same way each\n"
+                "time, so of %d times the least counts for each moment: the rest is what else the Mac did.\n", kShapes, kTimes);
+    std::printf("%10s %10s %10s %10s %10s %14s\n", "size", "middle", "99 of 100", "slowest", "at second", "of one time");
     bool isFast = true;
     for (double size : sizes({0.01, 0.04, 0.2, 1.0})) {
-        Scene scene(false);
-        fillHeap(scene, kShapes, size, 31);
-        std::vector<double> times;
-        for (int frame = 0; frame < 60 * 8; ++frame) {
-            const auto start = std::chrono::steady_clock::now();
-            scene.run(1.0 / 60);
-            times.push_back(secondsSince(start) * 1000);
+        std::vector<double> times(60 * 8, 1e300);
+        double slowestOfOne = 0;
+        for (int time = 0; time < kTimes; ++time) {
+            Scene scene(false);
+            fillHeap(scene, kShapes, size, 31);
+            for (double& least : times) {
+                const auto start = std::chrono::steady_clock::now();
+                scene.run(1.0 / 60);
+                const double took = secondsSince(start) * 1000;
+                least = std::min(least, took);
+                if (time == 0) slowestOfOne = std::max(slowestOfOne, took);
+            }
         }
+        const double slowestAt = (std::max_element(times.begin(), times.end()) - times.begin()) / 60.0;
         std::sort(times.begin(), times.end());
-        std::printf("%7g cm %10.3f %10.3f %10zu\n", size * 100, times[times.size() / 2], times.back(),
-                    scene.world.touches().size());
-        isFast &= times[times.size() * 99 / 100] < 2;
+        std::printf("%7g cm %10.3f %10.3f %10.3f %10.2f %14.3f\n", size * 100, times[times.size() / 2],
+                    times[times.size() * 99 / 100], times.back(), slowestAt, slowestOfOne);
+        isFast &= times.back() < 2;
     }
     return isFast ? 0 : 1;
 }

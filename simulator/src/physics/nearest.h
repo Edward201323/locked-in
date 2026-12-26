@@ -25,8 +25,14 @@ struct Nearest {
     bool isDeep = false;  // So far inside each other that `normal` is only a short way out, maybe not the shortest.
 };
 
+// How well the nearest points must be known. Round shapes take many rounds of the search, so this is where time is saved.
+struct Wanted {
+    double farEnough = 1e300;  // If the gap is surely more than this, the search ends. Then `gap` is only the least it can be.
+    bool isRough = false;      // To a ten-thousandth of the way between the cores. `gap` is never more than the real one.
+};
+
 // `guess` is a normal to start from: the one these two had a moment ago, or {0, 0, 0}.
-Nearest nearest(const Placed& a, const Placed& b, Vec3 guess);
+Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& wanted = {});
 
 // How far apart the shapes are along a direction, with their real edges.
 double gapAlong(const Placed& a, const Placed& b, Vec3 normal);
@@ -39,6 +45,7 @@ struct Moving {
     Placed after(double seconds) const;
     // No point of the core moves faster than this about the centre.
     double turningSpeed() const;
+    double turningSpeedAlong(Vec3 direction) const;  // Nor faster than this in the direction, whose length is 1.
 };
 
 // When two shapes that move steadily come nearer to each other than `gap`, if they do within `seconds`.

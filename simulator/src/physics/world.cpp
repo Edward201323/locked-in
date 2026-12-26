@@ -218,6 +218,7 @@ void resistRolling(Joint& joint, const Row* rows, Mover& a, Mover& b) {
 }
 
 void rub(const Joint& joint, Row& row, Mover& a, Mover& b) {
+    if (row.pushed == 0 && row.rubbed1 == 0 && row.rubbed2 == 0) return;
     const Vec3 sliding = b.velocityAt(row.armB) - a.velocityAt(row.armA);
     const double along1 = dot(sliding, joint.across1), along2 = dot(sliding, joint.across2);
     double wanted1 = row.rubbed1 - row.rubbing11 * along1 - row.rubbing12 * along2;
@@ -262,7 +263,9 @@ void press(Joint& joint, Row* rows, Mover& a, Mover& b, const Spring& spring, bo
     // The points of one joint are solved together. If each were left as the first pass makes it, a box would lean towards
     // the corner that comes last.
     const int kRounds = 4;
-    for (int round = 0; round < (joint.count > 1 ? kRounds : 1); ++round) {
+    bool changes = true;
+    for (int round = 0; changes && round < (joint.count > 1 ? kRounds : 1); ++round) {
+        changes = false;
         for (int i = 0; i < joint.count; ++i) {
             const Goal& goal = goals[i];
             if (!goal.isMet) continue;
@@ -270,12 +273,16 @@ void press(Joint& joint, Row* rows, Mover& a, Mover& b, const Spring& spring, bo
             const double change =
                 -row.normalMass * goal.share * (goal.opening - goal.wantedOpening) - goal.give * row.pushed;
             const double pushed = std::max(row.pushed + change, 0.0), added = pushed - row.pushed;
+            if (added == 0) continue;
+            changes = true;
             row.pushed = pushed;
             for (int k = 0; k < joint.count; ++k) goals[k].opening += row.coupling[k] * added;
         }
     }
     for (int i = 0; i < joint.count; ++i) {
-        pushAlongNormal(joint, rows[i], a, b, rows[i].pushed - goals[i].pushedBefore);
+        if (rows[i].pushed != goals[i].pushedBefore) {
+            pushAlongNormal(joint, rows[i], a, b, rows[i].pushed - goals[i].pushedBefore);
+        }
         if (rows[i].pushed > 0) a.isPushed = b.isPushed = true;
     }
 }
@@ -293,11 +300,15 @@ void solve(Joint& joint, Row* rows, std::vector<Mover>& movers, const Spring& sp
 // When two things that already touch go much deeper into each other in this step. When one end of a long thing hits, the
 // other may slam down so fast that it is deep inside before it counts as touching.
 std::optional<double> timeUntilDeep(const Moving& a, const Moving& b, Vec3 normal) {
-    const auto gapAfter = [&](double seconds) { return nearest(a.after(seconds), b.after(seconds), normal).gap; };
     const double deep = 0.1 * std::min(a.placed.shape->smallestSide, b.placed.shape->smallestSide);
-    const double least = std::min(gapAfter(0), 0.0) - deep;
+    const auto gapAfter = [&](double seconds) {
+        return nearest(a.after(seconds), b.after(seconds), normal, {0, true}).gap;
+    };
     double early = 0, late = World::kStepSeconds;
-    if (gapAfter(late) >= least) return std::nullopt;
+    const double last = gapAfter(late);
+    if (last >= -deep) return std::nullopt;
+    const double least = std::min(gapAfter(0), 0.0) - deep;
+    if (last >= least) return std::nullopt;
     const int kHalvings = 6;
     for (int i = 0; i < kHalvings; ++i) {
         const double middle = (early + late) / 2;
@@ -416,7 +427,7 @@ std::vector<Touch> World::touches() const {
 
 void World::step() {
     aimAlongPaths();
-    const std::vector<uint64_t> near = pairsThatAreNear();
+    std::vector<NearPair> near = pairsThatAreNear();
     findContacts(near);
     wakeWhatIsTouched();
     moveBodies();
@@ -449,7 +460,7 @@ Moving World::moving(const PlacedPiece& piece) const {
             body.spin};
 }
 
-std::vector<uint64_t> World::pairsThatAreNear() const {
+std::vector<World::NearPair> World::pairsThatAreNear() const {
     struct Bounds {
         Vec3 low, high;
         int piece;
@@ -473,7 +484,7 @@ std::vector<uint64_t> World::pairsThatAreNear() const {
     std::sort(all.begin(), all.end(), [](const Bounds& a, const Bounds& b) {
         return a.low.x != b.low.x ? a.low.x < b.low.x : a.piece < b.piece;
     });
-    std::vector<uint64_t> pairs;
+    std::vector<NearPair> pairs;
     for (size_t i = 0; i < all.size(); ++i) {
         const Body& body = bodies_[pieces_[all[i].piece].body];
         for (size_t j = i + 1; j < all.size() && all[j].low.x <= all[i].high.x; ++j) {
@@ -484,28 +495,30 @@ std::vector<uint64_t> World::pairsThatAreNear() const {
             const Body& other = bodies_[pieces_[all[j].piece].body];
             if (&body == &other || (body.motion != Motion::Free && other.motion != Motion::Free)) continue;
             if (!isMoving(body) && !isMoving(other)) continue;
-            pairs.push_back(pairOf(all[i].piece, all[j].piece));
+            pairs.push_back({pairOf(all[i].piece, all[j].piece)});
         }
     }
-    std::sort(pairs.begin(), pairs.end());
+    std::sort(pairs.begin(), pairs.end(), [](const NearPair& a, const NearPair& b) { return a.pair < b.pair; });
     return pairs;
 }
 
-void World::findContacts(const std::vector<uint64_t>& pairs) {
+void World::findContacts(std::vector<NearPair>& pairs) {
     std::vector<Contact> found;
     found.reserve(contacts_.size() + 16);
     // Between things that both rest nothing changes.
     for (const Contact& contact : contacts_) {
         if (!isMoving(bodies_[contact.bodyA]) && !isMoving(bodies_[contact.bodyB])) found.push_back(contact);
     }
+    const auto resting = found.size();
     auto before = contacts_.begin();
-    for (uint64_t pair : pairs) {
-        while (before != contacts_.end() && before->pair < pair) ++before;
-        const bool isKnown = before != contacts_.end() && before->pair == pair;
-        Contact contact;
-        if (findContact(pair, isKnown ? &*before : nullptr, contact)) found.push_back(contact);
+    for (NearPair& near : pairs) {
+        while (before != contacts_.end() && before->pair < near.pair) ++before;
+        const bool isKnown = before != contacts_.end() && before->pair == near.pair;
+        found.emplace_back();
+        if (!findContact(near, isKnown ? &*before : nullptr, found.back())) found.pop_back();
     }
-    std::sort(found.begin(), found.end(), [](const Contact& a, const Contact& b) { return a.pair < b.pair; });
+    std::inplace_merge(found.begin(), found.begin() + resting, found.end(),
+                       [](const Contact& a, const Contact& b) { return a.pair < b.pair; });
     contacts_ = std::move(found);
 }
 
@@ -535,9 +548,9 @@ void World::carryOver(const Contact& before, Contact& contact) {
     }
 }
 
-bool World::findContact(uint64_t pair, const Contact* before, Contact& contact) const {
-    contact.pair = pair;
-    contact.pieceA = static_cast<int>(pair >> 32), contact.pieceB = static_cast<int>(pair & 0xffffffffu);
+bool World::findContact(NearPair& pair, const Contact* before, Contact& contact) const {
+    contact.pair = pair.pair;
+    contact.pieceA = static_cast<int>(pair.pair >> 32), contact.pieceB = static_cast<int>(pair.pair & 0xffffffffu);
     const PlacedPiece& pieceA = pieces_[contact.pieceA];
     const PlacedPiece& pieceB = pieces_[contact.pieceB];
     contact.bodyA = pieceA.body, contact.bodyB = pieceB.body;
@@ -547,18 +560,20 @@ bool World::findContact(uint64_t pair, const Contact* before, Contact& contact) 
     const double falling = length(settings_.gravity) * kStepSeconds * kStepSeconds;
     const double turning = length(a.spin) * bodies_[contact.bodyA].reach + length(b.spin) * bodies_[contact.bodyB].reach;
     const double farthestGap = 2 * touching + falling + (length(a.velocity - b.velocity) + turning) * kStepSeconds;
-    Nearest near = nearest(a.placed, b.placed, before ? before->normal : Vec3{0, 0, 0});
     // A real corner sticks out of a rounded one by this share of the margin.
     const double kCorner = std::sqrt(3) - 1;
-    if (near.gap - kCorner * (pieceA.shape->margin + pieceB.shape->margin) > farthestGap) return false;
+    const double farEnough = farthestGap + kCorner * (pieceA.shape->margin + pieceB.shape->margin);
+    const bool areTogether = before && before->presses;
+    Nearest near = nearest(a.placed, b.placed, before ? before->normal : Vec3{0, 0, 0}, {farEnough, !areTogether});
+    pair.gap = near.gap;
+    if (near.gap > farEnough) return false;
 
     // Things that are about to meet get the points where they will, or else a ball that only passes an edge would hit it.
     // If they only graze each other, it is where they are nearest: a ball that rolls on over the next table is a hair
     // deeper than its edge.
     double meetsAfter = 0;
-    const bool areTogether = before && before->presses;
-    const double closing =
-        (dot(near.normal, a.velocity - b.velocity) + a.turningSpeed() + b.turningSpeed()) * kStepSeconds;
+    const double closing = (dot(near.normal, a.velocity - b.velocity) + a.turningSpeedAlong(near.normal) +
+                            b.turningSpeedAlong(near.normal)) * kStepSeconds;
     if (!areTogether && near.gap > -touching / 2 && closing > std::max(near.gap, touching / 10)) {
         const std::optional<double> time = timeUntilNearer(a, b, -touching, kStepSeconds, near.normal);
         meetsAfter = time ? *time : timeNearest(a, b, kStepSeconds, near.normal);
@@ -569,7 +584,7 @@ bool World::findContact(uint64_t pair, const Contact* before, Contact& contact) 
         meetsAfter = kStepSeconds / 2;
     }
     const Placed placedA = a.after(meetsAfter), placedB = b.after(meetsAfter);
-    if (meetsAfter > 0) near = nearest(placedA, placedB, near.normal);
+    if (meetsAfter > 0 || !areTogether) near = nearest(placedA, placedB, near.normal);
     const ContactPoints points = contactPoints(placedA, placedB, near, farthestGap);
     if (points.count == 0) return false;
 
@@ -800,12 +815,16 @@ void World::moveBodies() {
 }
 
 // A thing that bounced or was pushed in this step may be past something that was not in its way before.
-void World::stopAtWhatWasMissed(const std::vector<uint64_t>& pairs) {
-    const auto wentFar = [&](const Body& body) {
-        if (body.motion != Motion::Free || body.isAsleep) return false;
-        const double way = length(body.position - body.positionBefore) +
-                           length(wayBetween(body.turnBefore, body.turn)) * body.reach;
-        return way > 0.2 * body.smallestSide;
+void World::stopAtWhatWasMissed(const std::vector<NearPair>& pairs) {
+    // No point of a body went farther than this.
+    std::vector<double> way(bodies_.size());
+    for (size_t i = 0; i < bodies_.size(); ++i) {
+        const Body& body = bodies_[i];
+        if (!isMoving(body)) continue;
+        way[i] = length(body.position - body.positionBefore) + length(wayBetween(body.turnBefore, body.turn)) * body.reach;
+    }
+    const auto wentFar = [&](int body) {
+        return bodies_[body].motion == Motion::Free && way[body] > 0.2 * bodies_[body].smallestSide;
     };
     const auto wayOf = [&](const PlacedPiece& piece) {
         const Body& body = bodies_[piece.body];
@@ -815,13 +834,13 @@ void World::stopAtWhatWasMissed(const std::vector<uint64_t>& pairs) {
                       (body.position - body.positionBefore) * kStepsPerSecond,
                       wayBetween(body.turnBefore, body.turn) * kStepsPerSecond};
     };
-    for (uint64_t pair : pairs) {
+    for (const auto& [pair, gap] : pairs) {
         const PlacedPiece& pieceA = pieces_[pair >> 32];
         const PlacedPiece& pieceB = pieces_[pair & 0xffffffffu];
+        if (gap > way[pieceA.body] + way[pieceB.body]) continue;
+        if (!wentFar(pieceA.body) && !wentFar(pieceB.body)) continue;
         Body& bodyA = bodies_[pieceA.body];
         Body& bodyB = bodies_[pieceB.body];
-        const bool aWent = wentFar(bodyA), bWent = wentFar(bodyB);
-        if (!aWent && !bWent) continue;
         const auto known = std::lower_bound(contacts_.begin(), contacts_.end(), pair,
                                             [](const Contact& contact, uint64_t wanted) { return contact.pair < wanted; });
         const bool isKnown = known != contacts_.end() && known->pair == pair;

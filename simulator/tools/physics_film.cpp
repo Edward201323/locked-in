@@ -112,6 +112,7 @@ void makeDrop(Film& film) {
 
 void makeSlope(Film& film) {
     film.seconds = 4;
+    film.view.eye = {0.10, -1.15, 0.46}, film.view.target = {0.06, 0, 0.06};
     const physics::Quat slope = turned({0, 1, 0}, 20);
     const Vec3 up = physics::mat3Of(slope).z, along = physics::mat3Of(slope).x, across{0, 1, 0};
     const Vec3 middle{-0.10, 0, 0.09};
@@ -133,8 +134,8 @@ void makeStack(Film& film) {
     for (int i = 0; i < 5; ++i) {
         film.add(physics::bodyOf(physics::box(cube(0.05)), {{0.02, 0, (i + 0.5) * 0.05}, {}}), colors[i]);
     }
-    physics::BodyPlan thrown = physics::bodyOf(physics::ball(cube(0.05)), {{-0.9, 0.01, 0.15}, {}}, physics::rubber());
-    thrown.velocity = {1.4, 0, 2.9};
+    physics::BodyPlan thrown = physics::bodyOf(physics::ball(cube(0.05)), {{-0.9, 0.01, 0.2}, {}}, physics::rubber());
+    thrown.velocity = {2, 0, 2.04};
     film.add(thrown, kGreen);
 }
 
