@@ -27,19 +27,29 @@ void printLoadedSummary(const Arm& arm, const MeshFiles& meshFiles) {
                 triangles);
 }
 
-double lowestPointOfBase(const Arm& arm, const MeshFiles& meshFiles) {
-    double lowest = 0;
+struct Bounds {
+    Vec3 low, high;
+};
+
+Bounds boundsOfBase(const Arm& arm, const MeshFiles& meshFiles) {
+    Bounds bounds;
     for (const Visual& visual : arm.robot.links[arm.robot.root].visuals) {
         const Mesh& mesh = meshFiles.at(visual.meshPath);
         for (const double x : {mesh.low.x, mesh.high.x}) {
             for (const double y : {mesh.low.y, mesh.high.y}) {
                 for (const double z : {mesh.low.z, mesh.high.z}) {
-                    lowest = std::min(lowest, transformPoint(visual.linkFromMesh, {x, y, z}).z);
+                    const Vec3 corner = transformPoint(visual.linkFromMesh, {x, y, z});
+                    bounds.low = minPerAxis(bounds.low, corner);
+                    bounds.high = maxPerAxis(bounds.high, corner);
                 }
             }
         }
     }
-    return lowest;
+    return bounds;
+}
+
+Footprint footprintOf(const Bounds& bounds) {
+    return {bounds.low.x, bounds.high.x, bounds.low.y, bounds.high.y};
 }
 
 }
@@ -58,8 +68,12 @@ bool loadArmMeshes(const Arm& arm, const std::string& normalsPath, MeshFiles& me
     return true;
 }
 
-ArmCollision::ArmCollision(const Arm& arm, const MeshFiles& meshFiles)
-    : platformTopZ(lowestPointOfBase(arm, meshFiles)), arm_(arm), self_(arm.robot, meshFiles) {
+ArmCollision::ArmCollision(const Arm& arm, const MeshFiles& meshFiles, const Table& table)
+    : platformTopZ(boundsOfBase(arm, meshFiles).low.z),
+      arm_(arm),
+      table_(table),
+      baseFootprint_(footprintOf(boundsOfBase(arm, meshFiles))),
+      self_(arm.robot, meshFiles) {
     std::map<std::string, std::vector<Vec3>> outlineOfMesh;
     for (const auto& [path, mesh] : meshFiles) outlineOfMesh[path] = outermostPoints(mesh, kOutlineDirections);
 
@@ -74,13 +88,14 @@ ArmCollision::ArmCollision(const Arm& arm, const MeshFiles& meshFiles)
     }
 }
 
-double ArmCollision::surfaceHeightAt(double x, double y) const {
-    const bool onPlatform = std::fabs(x - kPlatformCentreX) <= kPlatformWidth / 2 && std::fabs(y) <= kPlatformDepth / 2;
-    return onPlatform ? platformTopZ : platformTopZ - kPlatformHeight;
+double ArmCollision::surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const {
+    return deepestBelow(ground(), linkPoses);
 }
 
-double ArmCollision::surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const {
-    return surfacePenetrationWithMarginMetres(linkPoses) - kSurfaceMarginMetres;
+bool ArmCollision::wouldHitArm(const Table& table, const std::vector<double>& modelJoints) const {
+    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJoints);
+    const double deepestNow = deepestBelow(ground(), linkPoses);
+    return deepestBelow({table, platformTopZ}, linkPoses) > std::max(deepestNow, 0.0);
 }
 
 SelfCollision::Nearest ArmCollision::nearestParts(const std::vector<Mat4>& linkPoses) const {
@@ -93,16 +108,22 @@ double ArmCollision::penetrationWithMarginMetres(const std::vector<double>& mode
 }
 
 double ArmCollision::surfacePenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const {
+    return deepestBelow(ground(), linkPoses) + kSurfaceMarginMetres;
+}
+
+double ArmCollision::deepestBelow(const Ground& ground, const std::vector<Mat4>& linkPoses) const {
+    const int linkOnTable = arm_.robot.root;
     double deepest = -1e300;
     for (const LinkOutline& outline : outlines_) {
-        const bool standsOnTable = outline.link == arm_.robot.root;
-        if (standsOnTable) continue;
+        if (outline.link == linkOnTable) continue;
         for (const Vec3& point : outline.points) {
             const Vec3 p = transformPoint(linkPoses[outline.link], point);
-            deepest = std::max(deepest, surfaceHeightAt(p.x, p.y) + kSurfaceMarginMetres - p.z);
+            deepest = std::max(deepest, ground.heightAt(p.x, p.y) - p.z);
         }
     }
-    return deepest;
+    // The outline is exact where a link is lowest, but the table's edge can go into a link between two of its points.
+    const auto highestWithin = [&](double x, double y, double radius) { return ground.highestWithin(x, y, radius); };
+    return self_.deepestBelow(highestWithin, linkPoses, linkOnTable, deepest);
 }
 
 double ArmCollision::selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const {

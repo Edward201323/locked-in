@@ -89,9 +89,14 @@ void onKey(GLFWwindow* window, int pressedKey, int, int action, int modifiers) {
 
     if (action != GLFW_PRESS) return;
     const int key = shortcutKeyFor(pressedKey);
+    if (commandHeld(modifiers) && key == GLFW_KEY_Z) {
+        input.shortcuts.push_back({key, false});
+        return;
+    }
     if (key == GLFW_KEY_ENTER) input.enterPressed = true;
     if (input.textFieldFocused) {
         if (key == GLFW_KEY_ESCAPE) input.escapePressed = true;
+        if (key == GLFW_KEY_TAB) input.tabPressed = true;
         return;
     }
     if (commandHeld(modifiers)) return;
@@ -99,6 +104,11 @@ void onKey(GLFWwindow* window, int pressedKey, int, int action, int modifiers) {
         const bool shift = modifiers & GLFW_MOD_SHIFT;
         if (key == shortcut.key) input.shortcuts.push_back({key, shift});
     }
+}
+
+void onDrop(GLFWwindow* window, int count, const char** paths) {
+    std::vector<std::filesystem::path>& files = inputQueueOf(window).chosenFiles;
+    files.insert(files.end(), paths, paths + count);
 }
 
 }
@@ -114,6 +124,7 @@ void InputQueue::clearTextKeys() {
     textKeys.clear();
     enterPressed = false;
     escapePressed = false;
+    tabPressed = false;
 }
 
 void installInputCallbacks(GLFWwindow* window, InputQueue& input) {
@@ -121,6 +132,7 @@ void installInputCallbacks(GLFWwindow* window, InputQueue& input) {
     glfwSetKeyCallback(window, onKey);
     glfwSetScrollCallback(window, onScroll);
     glfwSetCharCallback(window, onCharacter);
+    glfwSetDropCallback(window, onDrop);
 }
 
 void InputQueue::addTestText(const std::string& testText) {
@@ -154,6 +166,7 @@ std::optional<Shortcut> shortcutForTestCharacter(char character) {
 
 std::optional<Shortcut> shortcutForTestName(const std::string& name) {
     if (name == "P") return Shortcut{GLFW_KEY_P, true};
+    if (name == "cmd-z") return Shortcut{GLFW_KEY_Z, false};
     for (const ShortcutKey& shortcut : kShortcutKeys) {
         if (name == shortcut.testName) return Shortcut{shortcut.key, false};
     }
@@ -192,10 +205,10 @@ Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const U
     return pointer;
 }
 
-void turnCameraUnlessTargetGrabbed(GLFWwindow* window, Pointer& pointer, bool targetGrabbed,
-                                   PointerHistory& history, ViewCamera& camera) {
-    const bool turning = pointer.down && !history.pressBeganOnMenu && !targetGrabbed;
-    if (turning || targetGrabbed) camera.stopGlide();
+void turnCameraUnlessHolding(GLFWwindow* window, Pointer& pointer, bool holdsSomething, PointerHistory& history,
+                             ViewCamera& camera) {
+    const bool turning = pointer.down && !history.pressBeganOnMenu && !holdsSomething;
+    if (turning || holdsSomething) camera.stopGlide();
     if (turning != history.turningCamera) {
         glfwSetInputMode(window, GLFW_CURSOR, turning ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
         if (!pointer.scriptedDrag) glfwGetCursorPos(window, &pointer.x, &pointer.y);

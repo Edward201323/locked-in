@@ -1,6 +1,7 @@
 #include "studio_set.h"
 
 #include <algorithm>
+#include <iterator>
 
 #include "../styles/studio/geometry.h"
 #include "../styles/studio/light_rig.h"
@@ -53,11 +54,12 @@ void addPaperAroundTable(Room& room, const DrawItem& table, const Mesh& tableMes
     const Vec3 high = transformPoint(table.model, tableMesh.high);
     room.hasPaper = true;
     room.paperColor = toFloat(studio::kPaperColor);
+    const Vec3 halfSize = (high - low) * 0.5;
     room.tableCentreMetres = toFloat((low + high) * 0.5).xy;
-    room.tableHalfSizeMetres = toFloat((high - low) * 0.5).xy;
+    room.tableHalfSizeMetres = toFloat(halfSize).xy;
     room.paperFloorZMetres = static_cast<float>(low.z);
     room.tableTopZMetres = static_cast<float>(high.z);
-    room.paperFlatRadiusMetres = static_cast<float>(studio::kPaperFlatRadiusMetres);
+    room.paperFlatRadiusMetres = static_cast<float>(studio::paperFlatRadiusMetresAround(halfSize));
     room.paperCurveRadiusMetres = static_cast<float>(studio::kPaperCurveRadiusMetres);
     room.paperWallHeightMetres = 2.8f;
     room.wallLampBrightness = 0.60f;
@@ -85,12 +87,25 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
 
 }
 
-void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const std::vector<Mesh>& meshes) {
+void StudioSet::forgetMeshesNotIn(const std::vector<DrawItem>& items) {
+    for (auto prepared = prepared_.begin(); prepared != prepared_.end();) {
+        const int meshIndex = prepared->first;
+        const bool isUsed = std::any_of(items.begin(), items.end(),
+                                        [&](const DrawItem& item) { return item.meshIndex == meshIndex; });
+        prepared = isUsed ? std::next(prepared) : prepared_.erase(prepared);
+    }
+}
+
+void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const MeshList& meshes) {
     std::vector<int> newMeshes;
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform || prepared_.count(item.meshIndex) != 0) continue;
-        prepared_[item.meshIndex] = {};
-        newMeshes.push_back(item.meshIndex);
+        PreparedMesh& prepared = prepared_[item.meshIndex];
+        if (const std::shared_ptr<const ReadyMesh> ready = meshes.readyIfAny(item.meshIndex)) {
+            prepared.shape = ready->shape;
+        } else {
+            newMeshes.push_back(item.meshIndex);
+        }
     }
     inParallel(static_cast<int>(newMeshes.size()), 0, [&](int i) {
         const Mesh& mesh = meshes[newMeshes[i]];
@@ -102,13 +117,15 @@ void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const std::
         prepared.printedAlong = studio::axisAcrossLargestFlatFace(mesh);
     });
     for (const DrawItem& item : items) {
-        if (item.role != Role::Platform || tableSlab_) continue;
-        tableSlab_ = shapeFrom(studio::makeTableMesh(meshes[item.meshIndex], kTableCornerRadiusMetres));
+        if (item.role != Role::Platform || prepared_.count(item.meshIndex) != 0) continue;
+        prepared_[item.meshIndex].shape =
+            shapeFrom(studio::makeTableMesh(meshes[item.meshIndex], kTableCornerRadiusMetres));
     }
 }
 
 std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& items,
-                                                const std::vector<Mesh>& meshes, bool tableGrid) {
+                                                const MeshList& meshes, bool tableGrid) {
+    forgetMeshesNotIn(items);
     prepareNewMeshes(items, meshes);
     auto world = std::make_shared<World>();
     world->room.showsTableGrid = tableGrid;
@@ -123,7 +140,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {
             addPaperAroundTable(world->room, item, meshes[item.meshIndex]);
-            place(tableSlab_, item.model, kLinoleumTable);
+            place(prepared_.at(item.meshIndex).shape, item.model, kLinoleumTable);
             continue;
         }
         const PreparedMesh& mesh = prepared_.at(item.meshIndex);

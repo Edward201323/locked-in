@@ -33,11 +33,6 @@ bool Renderer::prepare(const std::string& name, std::string& error) {
     return true;
 }
 
-int Renderer::addMesh(const Mesh& mesh) {
-    meshes_.push_back(mesh);
-    return static_cast<int>(meshes_.size()) - 1;
-}
-
 void Renderer::render(int width, int height, double seconds, const SceneView& scene,
                       const std::vector<DrawItem>& items) {
     const Frame frame{width, height, seconds, frames_++, scene, items, meshes_, tracing_};

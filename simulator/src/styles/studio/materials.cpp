@@ -1,5 +1,6 @@
 #include "materials.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace studio {
@@ -10,6 +11,12 @@ Vec3 toThePower(Vec3 color, double exponent) {
     return {std::pow(color.x, exponent), std::pow(color.y, exponent), std::pow(color.z, exponent)};
 }
 
+}
+
+double paperFlatRadiusMetresAround(Vec3 tableHalfSize) {
+    const double kSmallestMetres = 0.9;
+    const double kBesideTableMetres = 0.2;
+    return std::max(kSmallestMetres, std::hypot(tableHalfSize.x, tableHalfSize.y) + kBesideTableMetres);
 }
 
 Material studioMaterial(const DrawItem& item) {

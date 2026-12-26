@@ -9,6 +9,7 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aHeadPositionAndIsScrew;
 layout(location = 3) in float aOpenness;
 uniform mat4 uModel;
+uniform mat4 uNormalModel;
 uniform mat4 uViewProjection;
 centroid out vec3 vPosition;
 centroid out vec3 vNormal;
@@ -19,7 +20,7 @@ centroid out float vOpenness;
 void main() {
     vec4 world = uModel * vec4(aPosition, 1.0);
     vPosition = world.xyz;
-    vNormal = mat3(uModel) * aNormal;
+    vNormal = mat3(uNormalModel) * aNormal;
     vLocal = aPosition;
     vHeadPositionAndIsScrew = aHeadPositionAndIsScrew;
     vOpenness = aOpenness;

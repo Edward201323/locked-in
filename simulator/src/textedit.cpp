@@ -4,9 +4,10 @@
 
 namespace {
 
-bool isAllowed(char c) {
+bool isAllowed(char c, TypedText kind) {
     const bool isLetter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     const bool isDigit = c >= '0' && c <= '9';
+    if (kind == TypedText::Number) return isDigit || c == '-' || c == '.';
     return isLetter || isDigit || c == '-' || c == '_' || c == ' ';
 }
 
@@ -79,15 +80,16 @@ bool TextEdit::removeSelection(std::string& text) {
     return true;
 }
 
-void TextEdit::type(char character, std::string& text, size_t maxLength) {
-    if (!isAllowed(character)) return;
+void TextEdit::type(char character, TypedText kind, std::string& text, size_t maxLength) {
+    if (!isAllowed(character, kind)) return;
     removeSelection(text);
     if (text.size() >= maxLength) return;
     text.insert(cursor_, 1, character);
     placeCursor(cursor_ + 1);
 }
 
-void TextEdit::apply(const KeyPress& press, std::string& text, size_t maxLength, std::string& copied) {
+void TextEdit::apply(const KeyPress& press, TypedText kind, std::string& text, size_t maxLength,
+                     std::string& copied) {
     const bool collapsesSelection = hasSelection() && !press.shift;
     switch (press.key) {
     case Key::Left:
@@ -121,7 +123,7 @@ void TextEdit::apply(const KeyPress& press, std::string& text, size_t maxLength,
         if (press.key == Key::Cut) removeSelection(text);
         break;
     case Key::Type:
-        type(press.character, text, maxLength);
+        type(press.character, kind, text, maxLength);
         break;
     }
 }

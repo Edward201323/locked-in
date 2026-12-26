@@ -71,11 +71,13 @@ private:
         std::shared_ptr<const Shape> shape;
         id<MTLBuffer> corners, indices;
         id<MTLAccelerationStructure> triangles;
+        int worldsSinceUsed = 0;
     };
 
     Chip();
     bool buildStructures(const std::vector<ShapeOnChip*>& shapes);
     void keepInMemory(const std::vector<ShapeOnChip*>& shapes);
+    void forgetShapesLongUnused(const World& world);
     const ShapeOnChip& shapeOnChip(const Shape& shape);
 
     id<MTLDevice> device_;

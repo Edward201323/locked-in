@@ -9,7 +9,7 @@ namespace studio {
 class OpennessBaker {
 public:
     bool init(std::string& error);
-    void bakeIntoAttribute(const IndexedMesh& mesh, Vec3 low, Vec3 high);
+    void bakeIntoAttribute(IndexedMesh& mesh, Vec3 low, Vec3 high);
 
 private:
     void drawDepth(const IndexedMesh& mesh, const Mat4& view) const;

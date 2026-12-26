@@ -14,6 +14,7 @@ uniform float uTableTop;
 uniform float uPaperHeight;
 uniform vec2 uTableCentre;
 uniform vec2 uTableHalf;
+uniform float uPaperFlatRadiusMetres;
 const float kTableToleranceMetres = 0.001;
 const float kNoArmHeight = 0.0;
 
@@ -56,9 +57,9 @@ vec2 textureToPaper(vec2 at) {
 void paperSurface(vec2 unrolled, out vec3 position, out vec3 normal) {
     float alongPaper = length(unrolled);
     vec2 outward = alongPaper > 1e-5 ? unrolled / alongPaper : vec2(1.0, 0.0);
-    float angle = clamp((alongPaper - kPaperFlatRadiusMetres) / kPaperCurveRadiusMetres, 0.0, 0.5 * PI);
-    float radius = min(alongPaper, kPaperFlatRadiusMetres) + kPaperCurveRadiusMetres * sin(angle);
-    float aboveCurve = max(alongPaper - kPaperFlatRadiusMetres - kPaperCurveRadiusMetres * 0.5 * PI, 0.0);
+    float angle = clamp((alongPaper - uPaperFlatRadiusMetres) / kPaperCurveRadiusMetres, 0.0, 0.5 * PI);
+    float radius = min(alongPaper, uPaperFlatRadiusMetres) + kPaperCurveRadiusMetres * sin(angle);
+    float aboveCurve = max(alongPaper - uPaperFlatRadiusMetres - kPaperCurveRadiusMetres * 0.5 * PI, 0.0);
     float height = kPaperCurveRadiusMetres * (1.0 - cos(angle)) + aboveCurve;
     position = vec3(uTableCentre + outward * radius, uPaperHeight + height);
     normal = vec3(-outward * sin(angle), cos(angle));

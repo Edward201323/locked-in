@@ -9,13 +9,13 @@ IndexedMesh uploadMesh(const MeshData& mesh) {
     if (mesh.indices.empty()) return out;
     out.indexCount = static_cast<int>(mesh.indices.size());
     out.vertexCount = static_cast<int>(mesh.vertices.size()) / mesh.floatsPerVertex;
-    unsigned int buffers[2];
     glGenVertexArrays(1, &out.vertexArray);
-    glGenBuffers(2, buffers);
+    glGenBuffers(1, &out.vertexBuffer);
+    glGenBuffers(1, &out.indexBuffer);
     glBindVertexArray(out.vertexArray);
-    glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
+    glBindBuffer(GL_ARRAY_BUFFER, out.vertexBuffer);
     glBufferData(GL_ARRAY_BUFFER, mesh.vertices.size() * sizeof(float), mesh.vertices.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[1]);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, out.indexBuffer);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, mesh.indices.size() * sizeof(uint32_t), mesh.indices.data(), GL_STATIC_DRAW);
     const int stride = mesh.floatsPerVertex * static_cast<int>(sizeof(float));
     for (int i = 0; i < mesh.floatsPerVertex / 3; ++i) {
@@ -24,6 +24,14 @@ IndexedMesh uploadMesh(const MeshData& mesh) {
     }
     glBindVertexArray(0);
     return out;
+}
+
+void deleteMesh(IndexedMesh& mesh) {
+    glDeleteVertexArrays(1, &mesh.vertexArray);
+    for (const unsigned int buffer : {mesh.vertexBuffer, mesh.indexBuffer, mesh.opennessBuffer}) {
+        glDeleteBuffers(1, &buffer);
+    }
+    mesh = {};
 }
 
 }

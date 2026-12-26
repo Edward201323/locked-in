@@ -34,12 +34,13 @@ int main(int argc, char** argv) {
 
     MeshFiles meshFiles;
     if (!loadArmMeshes(arm, options.normals, meshFiles, error)) return failWith(error);
-    ArmCollision collision(arm, meshFiles);
+    SceneLayout layout;
+    ArmCollision collision(arm, meshFiles, layout.table);
     if (!options.checkTableRecording.empty()) {
         return checkRecording(arm, collision, Obstacle::Table, options.checkTableRecording, options.streamerDir);
     }
     if (!options.checkSelfRecording.empty()) {
         return checkRecording(arm, collision, Obstacle::ArmItself, options.checkSelfRecording, options.streamerDir);
     }
-    return runWindow(options, arm, meshFiles, collision);
+    return runWindow(options, arm, meshFiles, collision, layout);
 }

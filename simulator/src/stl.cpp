@@ -3,15 +3,18 @@
 #include "normalstore.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
+
+#include <strings.h>
 
 namespace {
 
-const size_t kBinaryHeaderBytes = 84;
+const size_t kBinaryHeaderBytes = kBytesBeforeBinaryTriangles;
 const size_t kBinaryCountOffset = 80;
 const size_t kBinaryTriangleBytes = 50;
 
@@ -59,9 +62,13 @@ uint32_t binaryTriangleCount(const std::string& data) {
     return count;
 }
 
+bool beginsAsAscii(const std::string& data) {
+    return strncasecmp(data.c_str(), "solid", 5) == 0;
+}
+
 bool isBinary(const std::string& data) {
-    return data.size() >= kBinaryHeaderBytes &&
-           data.size() == kBinaryHeaderBytes + binaryTriangleCount(data) * kBinaryTriangleBytes;
+    const std::optional<BinaryStl> binary = binaryStlWith(data, data.size());
+    return binary && data.size() == binary->bytesPromised;
 }
 
 void parseBinary(const std::string& data, Mesh& mesh, const StoredNormals& stored) {
@@ -85,17 +92,50 @@ void parseBinary(const std::string& data, Mesh& mesh, const StoredNormals& store
     mesh.high = high;
 }
 
+class Words {
+public:
+    explicit Words(const std::string& text) : at_(text.c_str()), end_(text.c_str() + text.size()) {}
+
+    bool next() {
+        while (at_ < end_ && isBlank(*at_)) ++at_;
+        begin_ = at_;
+        while (at_ < end_ && !isBlank(*at_)) ++at_;
+        return begin_ < at_;
+    }
+
+    bool is(const char* word) const {
+        const size_t length = static_cast<size_t>(at_ - begin_);
+        return std::strlen(word) == length && strncasecmp(begin_, word, length) == 0;
+    }
+
+    bool nextNumbers(Vec3& numbers) {
+        for (double* const number : {&numbers.x, &numbers.y, &numbers.z}) {
+            if (!next()) return false;
+            char* numberEnd = nullptr;
+            *number = std::strtod(begin_, &numberEnd);
+            if (numberEnd != at_) return false;
+        }
+        return true;
+    }
+
+private:
+    static bool isBlank(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
+    const char* begin_ = nullptr;
+    const char* at_;
+    const char* const end_;
+};
+
 bool parseAscii(const std::string& data, Mesh& mesh) {
-    if (data.compare(0, 5, "solid") != 0) return false;
-    std::istringstream in(data);
-    std::string word;
+    if (!beginsAsAscii(data)) return false;
+    Words words(data);
     Vec3 fileNormal, corners[3];
     int corner = 0;
-    while (in >> word) {
-        if (word == "normal") {
-            in >> fileNormal.x >> fileNormal.y >> fileNormal.z;
-        } else if (word == "vertex") {
-            in >> corners[corner].x >> corners[corner].y >> corners[corner].z;
+    while (words.next()) {
+        if (words.is("normal")) {
+            if (!words.nextNumbers(fileNormal)) return false;
+        } else if (words.is("vertex")) {
+            if (!words.nextNumbers(corners[corner])) return false;
             if (++corner == 3) {
                 const size_t triangle = mesh.triangleCount();
                 mesh.vertices.resize(mesh.vertices.size() + kFloatsPerTriangle);
@@ -109,9 +149,16 @@ bool parseAscii(const std::string& data, Mesh& mesh) {
                 corner = 0;
             }
         }
-        if (!in) return false;
     }
     return corner == 0;
+}
+
+bool allCornersAreNumbers(const Mesh& mesh) {
+    for (size_t v = 0; v < mesh.vertices.size(); v += kFloatsPerVertex) {
+        const float* const at = &mesh.vertices[v];
+        if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return false;
+    }
+    return true;
 }
 
 void copyToAllTriangles(const StoredNormals& stored, Mesh& mesh) {
@@ -151,12 +198,7 @@ std::vector<Vec3> evenlySpreadDirections(int count) {
     return directions;
 }
 
-bool load(const std::string& path, Mesh& mesh, const NormalStore* store, bool& usedStore, std::string& error) {
-    std::string data;
-    if (!readWholeFile(path, data)) {
-        error = "cannot open " + path;
-        return false;
-    }
+bool parse(const std::string& data, Mesh& mesh, const NormalStore* store, bool& usedStore, std::string& trouble) {
     mesh = Mesh();
     mesh.fingerprint = fingerprint(data.data(), data.size());
     StoredNormals stored;
@@ -167,15 +209,31 @@ bool load(const std::string& path, Mesh& mesh, const NormalStore* store, bool& u
         if (store) stored = store->find(mesh.fingerprint, mesh.triangleCount());
         if (stored.wereFound()) copyToAllTriangles(stored, mesh);
     } else {
-        error = path + " is not a valid STL file";
+        trouble = "is not a valid STL file";
         return false;
     }
     usedStore = stored.wereFound();
     if (mesh.vertices.empty()) {
-        error = path + " has no triangles";
+        trouble = "has no triangles";
+        return false;
+    }
+    if (!allCornersAreNumbers(mesh)) {
+        trouble = "is damaged: some of its corners are not numbers";
         return false;
     }
     return true;
+}
+
+bool load(const std::string& path, Mesh& mesh, const NormalStore* store, bool& usedStore, std::string& error) {
+    std::string data;
+    if (!readWholeFile(path, data)) {
+        error = "cannot open " + path;
+        return false;
+    }
+    std::string trouble;
+    if (parse(data, mesh, store, usedStore, trouble)) return true;
+    error = path + " " + trouble;
+    return false;
 }
 
 }
@@ -187,6 +245,49 @@ bool loadStl(const std::string& path, Mesh& mesh, std::string& error) {
 
 bool loadStl(const std::string& path, Mesh& mesh, const NormalStore& store, bool& usedStore, std::string& error) {
     return load(path, mesh, &store, usedStore, error);
+}
+
+bool parseStl(const std::string& data, Mesh& mesh, std::string& trouble) {
+    bool usedStore = false;
+    return parse(data, mesh, nullptr, usedStore, trouble);
+}
+
+std::optional<BinaryStl> binaryStlWith(const std::string& beginning, size_t fileSize) {
+    if (beginning.size() < kBinaryHeaderBytes || fileSize < kBinaryHeaderBytes) return std::nullopt;
+    const size_t promised = binaryTriangleCount(beginning);
+    const size_t present = (fileSize - kBinaryHeaderBytes) / kBinaryTriangleBytes;
+    const size_t bytesPromised = kBinaryHeaderBytes + promised * kBinaryTriangleBytes;
+    if (beginsAsAscii(beginning) && fileSize != bytesPromised) return std::nullopt;
+    return BinaryStl{promised, present, bytesPromised};
+}
+
+std::string binaryStlOf(const Mesh& mesh, const std::string& madeBy) {
+    const uint32_t count = static_cast<uint32_t>(mesh.triangleCount());
+    std::string data(kBinaryHeaderBytes + count * kBinaryTriangleBytes, '\0');
+    data.replace(0, std::min(madeBy.size(), kBinaryCountOffset), madeBy, 0, kBinaryCountOffset);
+    std::memcpy(&data[kBinaryCountOffset], &count, sizeof count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const float* const floats = &mesh.vertices[i * kFloatsPerTriangle];
+        char* const record = &data[kBinaryHeaderBytes + i * kBinaryTriangleBytes];
+        const size_t kPointBytes = 3 * sizeof(float);
+        std::memcpy(record, floats + kFloatsBeforeNormal, kPointBytes);
+        for (int corner = 0; corner < 3; ++corner) {
+            std::memcpy(record + (corner + 1) * kPointBytes, floats + corner * kFloatsPerVertex, kPointBytes);
+        }
+    }
+    return data;
+}
+
+void setFacetNormalsAndBounds(Mesh& mesh) {
+    if (mesh.vertices.empty()) return;
+    mesh.low = vertexPosition(mesh, 0);
+    mesh.high = mesh.low;
+    for (size_t i = 0; i < mesh.triangleCount(); ++i) {
+        const Vec3 corners[3] = {vertexPosition(mesh, 3 * i), vertexPosition(mesh, 3 * i + 1),
+                                 vertexPosition(mesh, 3 * i + 2)};
+        widenBounds(mesh.low, mesh.high, corners);
+        writeNormal(mesh, i, facetNormal(corners, {0, 0, 1}));
+    }
 }
 
 uint64_t fingerprint(const char* data, size_t size) {

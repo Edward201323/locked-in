@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <optional>
 
 namespace {
 
@@ -41,9 +42,25 @@ std::string sliderRecordingText(const ArmSession& session, double frameStart) {
     return "Recording " + name + length + ". The sliders move the arm on screen; the real arm is not touched.";
 }
 
+std::optional<Notice> buildPageNews(const MenuState& menu, const SceneEditor& editor) {
+    if (editor.isBusy()) return Notice{editor.busyWith(), false};
+    if (!menu.build.numberProblem.empty()) return Notice{menu.build.numberProblem, true};
+    if (!editor.notice.text.empty()) return editor.notice;
+    return std::nullopt;
 }
 
-Notice statusLine(const MenuState& menu, const ArmSession& session, const Readings& readings, double frameStart) {
+Notice buildPageHint(const MenuState& menu, const SceneEditor& editor) {
+    if (menu.build.choosingScene) return {"Pick a scene to open.", false};
+    if (editor.selected()) return {"Drag " + editor.selected()->name + " in the view to move it.", false};
+    return {"Click a part to pick it. You can also drop STL files on this window.", false};
+}
+
+}
+
+Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneEditor& editor,
+                  const Readings& readings, double frameStart) {
+    if (menu.quitQuestion == QuitQuestion::Asked) return {"The scene is not saved. Save it before you quit?", true};
+    if (menu.quitQuestion == QuitQuestion::SavingFirst) return {editor.busyWith(), false};
     if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) {
         return {"This switches the real arm's motors on, and the arm goes stiff. If it is not folded at rest it folds "
                 "itself there first. Keep your hands clear.",
@@ -52,12 +69,14 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const Readin
     if (menu.page == Page::ConfirmDelete) {
         return {"Delete the recording " + menu.selectedRecording + "? This cannot be undone.", true};
     }
-    if (session.motorsOn()) {
-        if (session.closeRequested) {
-            return {"Going back to rest, then quitting. Close the window again to quit now.", false};
-        }
-        return {session.motors.status, false};
+    if (session.motorsOn() && session.closeRequested) {
+        return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
+    const bool onBuildPage = buildPageIsShown(menu, session);
+    if (onBuildPage) {
+        if (const std::optional<Notice> news = buildPageNews(menu, editor)) return *news;
+    }
+    if (session.motorsOn()) return {session.motors.status, false};
     if (session.countingDown()) return {countdownText(session, frameStart), false};
     if (session.source == Source::RecordByHand) return {handRecordingText(session, frameStart), false};
     if (session.source == Source::RecordWithSliders) return {sliderRecordingText(session, frameStart), false};
@@ -66,6 +85,7 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const Readin
         return {"Edit servos, on screen only. Move the sliders or drag the orange ball; the real arm is not touched.",
                 false};
     }
+    if (onBuildPage) return buildPageHint(menu, editor);
     if (!session.notice.text.empty()) return session.notice;
 
     const bool samplesArriving = readings.samplesPerSecond > 0;

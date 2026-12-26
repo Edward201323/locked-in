@@ -81,7 +81,7 @@ void dragTargetWithMouse(GripperTarget& target, const Pointer& pointer, const Vi
     const Vec3 grabbedPoint = target.position - target.grabOffset;
     target.position = pointUnderMouse(grabbedPoint, pointer, camera, view) + target.grabOffset;
     target.position = target.position + camera.axes().forward * (wheelNotches * kMetresPerWheelNotch);
-    const double lowest = collision.surfaceHeightAt(target.position.x, target.position.y) + kLowestAboveSurface;
+    const double lowest = collision.ground().heightAt(target.position.x, target.position.y) + kLowestAboveSurface;
     target.position.z = std::max(target.position.z, lowest);
 }
 
