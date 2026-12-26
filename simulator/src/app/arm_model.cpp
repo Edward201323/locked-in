@@ -14,6 +14,7 @@ bool loadArm(const std::string& urdfPath, const std::string& jointMapPath, Arm& 
     }
     for (size_t i = 0; i < arm.robot.links.size(); ++i) {
         if (arm.robot.links[i].name == kTipLinkName) arm.tipLink = static_cast<int>(i);
+        if (arm.robot.links[i].name == kGripperLinkName) arm.gripperLink = static_cast<int>(i);
     }
     return loadJointMap(jointMapPath, kStreamedJointNames, arm.jointMaps, error);
 }

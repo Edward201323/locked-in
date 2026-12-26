@@ -27,7 +27,7 @@ import test_menu as M  # noqa: E402
 os.environ["SO101_HIDDEN"] = "1"
 DONE = "wait-for traced done 60"
 QUICK = ["--trace-samples", 24]  # for the scenarios that have to see a picture finished, but not how good it is
-NAMED = [f"traced_{key}" for key in ("moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "joints", "grid", "light", "size")]
+NAMED = [f"traced_{key}" for key in ("moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "roll_deg", "joints", "grid", "light", "size")]
 # Things that move are to be seen moving. With the chip to itself the traced view shows 56 pictures a second here, in small windows. When others
 # keep the chip busy it is fewer, and that is no mistake. But as many as a film has it must be: the tracer before this one made 14 to 21.
 FEWEST = 24
@@ -60,7 +60,7 @@ def honest(c, state: dict, when: str, moving=False) -> None:
         return
     # The arm may have moved on by a frame or two, and a real one trembles.
     fits = apart(state, "traced_eye", "eye") < 1e-6 and apart(state, "traced_heading_deg", "heading_deg") < 1e-6 and apart(state, "traced_pitch_deg", "pitch_deg") < 1e-6 \
-        and apart(state, "traced_joints", "last_sample") < (0.25 if moving else 0.004) and (state["traced_grid"], state["traced_light"]) == (state["table_grid"], state["light"])
+        and apart(state, "traced_roll_deg", "roll_deg") < 1e-6 and apart(state, "traced_joints", "last_sample") < (0.25 if moving else 0.004) and (state["traced_grid"], state["traced_light"]) == (state["table_grid"], state["light"])
     c(f"{when}: the picture is of what the window shows", late == 0 and fits, seen)
     ms = float(state["traced_ms"])
     c(f"{when}: the time it took makes sense", 0 < ms < 90000, f"{ms} ms")
@@ -275,6 +275,21 @@ def while_the_arm_moves(c, root, port):
     c("the live arm is followed", live["source"] == "Live" and 95 < float(live["samples_per_second"]) < 130 and live["samples_lost"] == "0", (live["source"], live["samples_per_second"], live["samples_lost"]))
     c("... by the traced picture", of(live, "traced") == "moving" and int(run["live_on"]["traced_moment"] or 0) > int(live["traced_moment"] or 0) > 0, (live["traced"], live["traced_moment"], run["live_on"]["traced_moment"]))
     honest(c, live, "live", True), finished(c, run["stopped"], "stopped")
+
+
+def from_the_wrist(c, root, port):
+    """The camera on the wrist: each traced picture has it where the arm of the same picture holds it, while a recording plays and after."""
+    folder = M.make_folder(root, "wrist", {"wave": M.wave(12)})
+    run = M.simulate(folder, port, ["key 4", DONE, "state still", "click-on Recordings", "click-on wave", "click-on Move the real arm", "key space", "wait 1.5", *[f"state moving{n}" for n in range(8)], "key space", "wait 0.5",
+                                    DONE, "state paused", "quit"], ["--size", 520, 320, *QUICK])
+    c.ran_clean(run)
+    wanted = [v for part in M.on_gripper(run["still"], "traced_") for v in part]
+    for name in [f"moving{n}" for n in range(8)] + ["paused"]:
+        got = [v for part in M.on_gripper(run[name], "traced_") for v in part]
+        c(f"{name}: the camera of the picture is on the wrist of its arm", max(abs(a - b) for a, b in zip(got, wanted)) < 1e-6, [round(v, 5) for v in got])
+        honest(c, run[name], name, name != "paused")
+    finished(c, run["still"], "still"), finished(c, run["paused"], "paused")
+    c("the wrist rolled by a good deal in between", abs(M.numbers(run["moving7"], "traced_joints")[M.ROLL] - M.numbers(run["still"], "traced_joints")[M.ROLL]) > 0.2, run["moving7"]["traced_joints"])
 
 
 def while_the_motors_are_on(c, root, port):
@@ -556,7 +571,7 @@ def odd_starts(c, root, port):
     M.looks_from(c, run["front"], "front", "its view keys work")
 
 
-SCENARIOS = [start, switching, while_the_view_moves, what_is_on_screen, while_the_arm_moves, while_the_motors_are_on, target, words_over_the_picture, close_in_the_middle, sizes, grid, light,
+SCENARIOS = [start, switching, while_the_view_moves, what_is_on_screen, while_the_arm_moves, from_the_wrist, while_the_motors_are_on, target, words_over_the_picture, close_in_the_middle, sizes, grid, light,
              pictures_and_films, work_the_chip_loses, without_the_chip, odd_starts]
 
 

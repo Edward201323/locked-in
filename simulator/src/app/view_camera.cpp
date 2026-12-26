@@ -17,6 +17,16 @@ const double kEyeAboveSurfaceMetres = 0.02;
 const double kNearestProjectedMetres = 0.03;
 const double kLongestMoveStepSeconds = 0.1;
 
+// The camera on the wrist, in the axes of gripper_link: the fingers point along -z, and the moving one opens towards +x.
+// To match a real camera, change this and nothing else.
+struct WristCamera {
+    Vec3 eyeMetres{-0.0079, -0.070, 0.010};        // On top, when the gripper is level and rolled as it is at rest.
+    Vec3 lookAtMetres{-0.0079, -0.0002, -0.0981};  // Where gripper_frame_link is, between the fingertips.
+    Vec3 upInPicture{0, -1, 0};                    // The fingers come into the picture from below.
+    double verticalFovDegrees = 60;
+};
+const WristCamera kWristCamera;
+
 CameraPose lookAtArmFrom(double azimuthDegrees, double elevationDegrees) {
     const double azimuth = azimuthDegrees * kRadiansPerDegree;
     const double elevation = elevationDegrees * kRadiansPerDegree;
@@ -66,6 +76,11 @@ ViewCamera::ViewCamera(const Options& options, const SceneLayout& layout)
 }
 
 Viewpoint ViewCamera::viewpoint() const {
+    if (looksFromWrist_) {
+        const auto inRoom = [&](Vec3 point) { return transformPoint(roomFromGripper_, point); };
+        return {inRoom(kWristCamera.eyeMetres), inRoom(kWristCamera.lookAtMetres),
+                inRoom(kWristCamera.upInPicture) - inRoom({}), kWristCamera.verticalFovDegrees * kRadiansPerDegree};
+    }
     const Vec3 forward{std::cos(freeView.pitchRadians) * std::cos(freeView.headingRadians),
                        std::cos(freeView.pitchRadians) * std::sin(freeView.headingRadians),
                        std::sin(freeView.pitchRadians)};
@@ -105,6 +120,7 @@ void ViewCamera::goToPreset(ViewPreset view, const std::vector<Vec3>& armOutline
 }
 
 void ViewCamera::goTo(const CameraPose& target, const std::vector<Vec3>& armOutline) {
+    looksFromWrist_ = false;
     if (!animatesViewChanges_) {
         freeView = target;
         return;
@@ -141,6 +157,7 @@ bool ViewCamera::gliding() const {
 }
 
 void ViewCamera::turn(double pointsRight, double pointsDown) {
+    if (pointsRight != 0 || pointsDown != 0) looksFromWrist_ = false;
     freeView.headingRadians -= pointsRight * kTurnPerPoint;
     freeView.pitchRadians -= pointsDown * kTurnPerPoint;
     freeView.pitchRadians = std::max(-kSteepestPitch, std::min(kSteepestPitch, freeView.pitchRadians));
@@ -150,7 +167,10 @@ void ViewCamera::moveWithKeys(const MoveKeys& held, bool textFieldFocused, doubl
     const double step = kMoveMetresPerSecond * std::min(frameStart - movedAt_, kLongestMoveStepSeconds);
     movedAt_ = frameStart;
     if (!textFieldFocused) {
-        if (held.forward || held.back || held.right || held.left) glide_.reset();
+        if (held.forward || held.back || held.right || held.left) {
+            glide_.reset();
+            looksFromWrist_ = false;
+        }
         const CameraAxes a = axes();
         const int forward = held.forward - held.back;
         const int right = held.right - held.left;

@@ -134,6 +134,7 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "light=" << studio::lightRigs()[from.lightRig].name << "\n";
     writeViewpoint(out, "", from.camera.viewpoint());
     out << "gliding=" << from.camera.gliding() << "\n";
+    out << "from_wrist=" << from.camera.looksFromWrist() << "\n";
 }
 
 const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};

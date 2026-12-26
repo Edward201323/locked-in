@@ -162,6 +162,10 @@ void SceneControls::goToPreset(ViewPreset view) {
     camera.goToPreset(view, collision.outlinePoints(armOnScreen.modelJoints));
 }
 
+void SceneControls::lookFromWrist() {
+    if (arm.gripperLink >= 0) camera.lookFromWrist();
+}
+
 void SceneControls::goToOpenedScene() {
     const std::optional<SavedView> opened = editor.takeOpenedView();
     if (!opened) return;
@@ -192,6 +196,9 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
                 break;
             case GLFW_KEY_3:
                 sceneControls.goToPreset(ViewPreset::Top);
+                break;
+            case GLFW_KEY_4:
+                sceneControls.lookFromWrist();
                 break;
             case GLFW_KEY_P:
                 sceneControls.captures.pictureRequest =

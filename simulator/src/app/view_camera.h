@@ -50,6 +50,11 @@ public:
     void stopGlide();
     bool gliding() const;
 
+    // Until the free view is steered or sent somewhere, which then goes on from where it was.
+    void lookFromWrist() { looksFromWrist_ = true; }
+    bool looksFromWrist() const { return looksFromWrist_; }
+    void followGripper(const Mat4& roomFromGripper) { roomFromGripper_ = roomFromGripper; }
+
     void turn(double pointsRight, double pointsDown);
     void moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart);
 
@@ -68,5 +73,7 @@ private:
     const SceneLayout& layout_;
     bool animatesViewChanges_;
     std::optional<Glide> glide_;
+    bool looksFromWrist_ = false;
+    Mat4 roomFromGripper_;
     double movedAt_;
 };

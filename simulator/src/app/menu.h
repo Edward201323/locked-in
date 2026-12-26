@@ -128,6 +128,7 @@ struct FrameKeys {
 
 struct SceneControls {
     void goToPreset(ViewPreset view);
+    void lookFromWrist();
     void goToOpenedScene();
     SavedView currentView() const { return {camera.freeView, tableGrid}; }
 
