@@ -8,6 +8,7 @@ enum FieldId {
     kPartNameField,
     kSearchField,
     kToolboxSearchField,
+    kGravity,
     kPartWidth,
     kPartDepth,
     kPartHeight,

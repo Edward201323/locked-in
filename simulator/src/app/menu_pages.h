@@ -64,6 +64,7 @@ struct ServoShown {
 extern const char* const kServoNames[kJointCount];
 ServoShown servoShown(const Sliders& sliders, int joint, double value);
 
+std::string formatted(const char* format, double value);
 std::string trimSpaces(const std::string& text);
 bool isFoundBy(const std::string& search, const std::string& name);
 

@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <functional>
 #include <optional>
 #include <string>
@@ -235,12 +234,6 @@ void drawPartSlider(Column& column, SceneEditor& editor, int id, const char* lab
         editor.changeSelected(changed, id);
     }
     column.y += kSliderHeight;
-}
-
-std::string formatted(const char* format, double value) {
-    char text[32];
-    std::snprintf(text, sizeof text, format, value);
-    return text;
 }
 
 void drawColorSliders(Column& column, SceneEditor& editor) {

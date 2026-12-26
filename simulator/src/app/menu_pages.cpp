@@ -497,6 +497,12 @@ bool isFoundBy(const std::string& search, const std::string& name) {
     return wanted.empty() || at != name.end();
 }
 
+std::string formatted(const char* format, double value) {
+    char text[32];
+    std::snprintf(text, sizeof text, format, value);
+    return text;
+}
+
 std::string trimSpaces(const std::string& text) {
     const size_t first = text.find_first_not_of(' ');
     if (first == std::string::npos) return "";
