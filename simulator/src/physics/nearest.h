@@ -1,0 +1,50 @@
+#pragma once
+
+#include <optional>
+
+#include "shape.h"
+
+namespace physics {
+
+struct Placed {
+    const Shape* shape = nullptr;
+    Vec3 position;
+    Mat3 turn;
+
+    Vec3 farthest(Vec3 direction) const { return position + turn * shape->farthest(intoAxesOf(turn, direction)); }
+    Vec3 farthestOfCore(Vec3 direction) const {
+        return position + turn * shape->farthestOfCore(intoAxesOf(turn, direction));
+    }
+};
+
+// How two shapes stand to each other. The normal goes from A to B, and its length is 1.
+struct Nearest {
+    Vec3 normal;
+    double gap = 0;     // Between the shapes with their edges rounded by their margins. Negative if inside each other.
+    Vec3 middle;        // Halfway between the nearest points.
+    bool isDeep = false;  // So far inside each other that `normal` is only a short way out, maybe not the shortest.
+};
+
+// `guess` is a normal to start from: the one these two had a moment ago, or {0, 0, 0}.
+Nearest nearest(const Placed& a, const Placed& b, Vec3 guess);
+
+// How far apart the shapes are along a direction, with their real edges.
+double gapAlong(const Placed& a, const Placed& b, Vec3 normal);
+
+struct Moving {
+    Placed placed;
+    Vec3 centre;  // What it turns about.
+    Vec3 velocity, spin;
+
+    Placed after(double seconds) const;
+    // No point of the core moves faster than this about the centre.
+    double turningSpeed() const;
+};
+
+// When two shapes that move steadily come nearer to each other than `gap`, if they do within `seconds`.
+std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, Vec3 guess);
+
+// When two shapes that come nearer to each other now will be nearest, or `seconds` if that is later.
+double timeNearest(const Moving& a, const Moving& b, double seconds, Vec3 guess);
+
+}

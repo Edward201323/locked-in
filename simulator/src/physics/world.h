@@ -1,0 +1,171 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+#include "contact_points.h"
+#include "material.h"
+#include "rigid.h"
+#include "shape.h"
+
+// Rigid bodies that fall, hit, slide, roll and come to rest. It goes on in steps that are all as long, on one thread, and
+// the same start always gives the same motion, to the last bit. It knows nothing of windows or drawing.
+//
+// Where it ends (physics_tests --sizes): things may be from 5 mm to 1 m. From 4 mm down tall cylinders tip a degree early,
+// from 2 mm on things slip out of a grip, and stacks of 1.5 mm fall. A thing may stand on one that weighs a tenth as much,
+// not on one that weighs a hundredth.
+namespace physics {
+
+enum class Motion {
+    Still,   // Tables and the floor.
+    OnPath,  // Goes where its path says, whatever is in the way, and pushes things.
+    Free,
+};
+
+// A convex part of a body. A body can have several, for a shape that is not convex.
+struct Piece {
+    ShapePtr shape;
+    Pose pose;  // In the body.
+    Material material;
+};
+
+// Where a body on a path is at a time of the world. It is asked for each step, so it can also hand on where an arm is.
+using Path = std::function<Pose(double seconds)>;
+
+struct BodyPlan {
+    Motion motion = Motion::Free;
+    std::vector<Piece> pieces;
+    Pose pose;
+    Vec3 velocity;  // Of its centre of mass. Only for free bodies.
+    Vec3 spin;      // Radians per second about each of the room's axes.
+    Path path;      // Only for Motion::OnPath.
+};
+BodyPlan bodyOf(ShapePtr shape, const Pose& pose, const Material& material = {}, Motion motion = Motion::Free);
+
+struct Settings {
+    Vec3 gravity{0, 0, -9.81};
+    bool letsThingsSleep = true;  // Things at rest are left alone until something touches them.
+};
+
+// Two bodies that touch.
+struct Touch {
+    int bodyA = 0, bodyB = 0;
+    Vec3 normal;  // From A to B.
+    Vec3 point;
+    double gapMetres = 0;  // The least one. Negative by how far they are inside each other.
+    double forceNewtons = 0;
+    double sinceSeconds = 0;  // The time of the world at which they met, exact within a step too.
+};
+
+// A copy of a world is its whole state. To go back, assign the copy: from there on all goes as it did before.
+class World {
+public:
+    static constexpr double kStepsPerSecond = 240;
+    static constexpr double kStepSeconds = 1 / kStepsPerSecond;
+
+    explicit World(const Settings& settings = {}) : settings_(settings) {}
+
+    int add(const BodyPlan& plan);  // Gives the body's number: 0 for the first, then 1 and so on.
+    void step();
+
+    double seconds() const { return steps_ * kStepSeconds; }
+    int bodyCount() const { return static_cast<int>(bodies_.size()); }
+    Pose pose(int body) const;
+    Pose poseBefore(int body) const;  // One step ago.
+    Vec3 velocity(int body) const { return bodies_[body].velocity; }
+    Vec3 spin(int body) const { return bodies_[body].spin; }
+    double massKg(int body) const { return bodies_[body].mass; }  // 0 if it is not free.
+    bool isAsleep(int body) const { return bodies_[body].isAsleep; }
+    std::vector<Touch> touches() const;
+
+private:
+    // Its axes are the ones about which it turns most easily, with the centre of mass at the origin.
+    struct Body {
+        Motion motion = Motion::Free;
+        Path path;
+        Pose givenAxes;  // The axes of its plan, in its own.
+        double mass = 0, inverseMass = 0;
+        Vec3 inertia, inverseInertia;
+        bool turnsAlike = false;  // As a ball does, about any axis.
+        bool isRound = false;     // One cylinder whose ends are circles.
+        Vec3 longAxis;            // Only if it is so long and thin that it spins far more easily about its length.
+        double reach = 0, smallestSide = 0;
+
+        Vec3 position, velocity, spin;
+        Quat turn;
+        Vec3 positionBefore;
+        Quat turnBefore;
+        double stillSeconds = 0;
+        bool isAsleep = false;
+    };
+    struct PlacedPiece {
+        int body = 0;
+        ShapePtr shape;
+        Vec3 position;  // In the body.
+        Mat3 turn;
+        Material material;
+    };
+    struct Push {
+        uint32_t feature = 0;
+        Vec3 armA, armB;  // From the centres of mass to the point.
+        double gap = 0;
+        double pushed = 0;  // Newton seconds in one part of a step.
+        Vec3 rubbed;
+    };
+    struct Contact {
+        uint64_t pair = 0;
+        int pieceA = 0, pieceB = 0;
+        int bodyA = 0, bodyB = 0;
+        Vec3 normal;
+        double friction = 0, restitution = 0;
+        double rollingLever = 0;  // The most turning moment that resists rolling, for each newton that presses.
+        Vec3 rolled;
+        bool touches = false;
+        bool presses = false;      // In the last step.
+        int stops = 0;             // How many steps in a row were cut short, as the two went too deep.
+        double sinceSeconds = -1;  // Less than 0 if they have not pressed on each other yet.
+        int count = 0;
+        Push pushes[ContactPoints::kMost];
+    };
+    bool isMoving(const Body& body) const {
+        return body.motion == Motion::Free ? !body.isAsleep
+                                           : dot(body.velocity, body.velocity) + dot(body.spin, body.spin) > 0;
+    }
+    static bool isSlender(const Body& body) { return dot(body.longAxis, body.longAxis) > 0; }
+    Moving moving(const PlacedPiece& piece) const;
+
+    void aimAlongPaths();
+    std::vector<uint64_t> pairsThatAreNear() const;
+    void findContacts(const std::vector<uint64_t>& pairs);
+    bool findContact(uint64_t pair, const Contact* before, Contact& contact) const;
+    static void carryOver(const Contact& before, Contact& contact);
+    void wakeWhatIsTouched();
+    void moveBodies();
+    void stopAtWhatWasMissed(const std::vector<uint64_t>& pairs);
+    void letSleep();
+    std::vector<int> groupsThatTouch() const;
+
+    Settings settings_;
+    std::vector<Body> bodies_;
+    std::vector<PlacedPiece> pieces_;
+    std::vector<Contact> contacts_;  // Sorted by pair.
+    long steps_ = 0;
+};
+
+// Runs a world beside pictures that come at any pace.
+class Playback {
+public:
+    explicit Playback(World world) : world_(std::move(world)) {}
+
+    void advance(double seconds);
+    // Where it is now: between the last two steps, so that motion looks smooth.
+    Pose shownPose(int body) const;
+    const World& world() const { return world_; }  // Up to a step ahead of what is shown.
+
+private:
+    World world_;
+    double shownShare_ = 1;  // Of the last step. More than 0 and at most 1.
+};
+
+}

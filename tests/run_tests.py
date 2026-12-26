@@ -15,6 +15,7 @@ What runs, in order:
                           writer, the shapes, the child process, parts from files and saved scenes
     path tracer           simulator/build/pathtracer_tests: rays, materials, light and pictures against exact answers, on the
                           processor and on the graphics chip
+    physics               simulator/build/physics_tests: falling, bouncing, sliding, rolling, stacks, rest, pushing, saved states
     forward kinematics    simulator/check_fk.py: against the same chain worked out in NumPy and SciPy
     inverse kinematics    simulator --check-ik: random targets, followed and jumped to
     stream_angles         streamer/test_stream_angles.py: the sample format, replay, listen, the recorder's file
@@ -44,6 +45,7 @@ def main() -> int:
         ("build", [["cmake", "-S", str(SIM), "-B", str(BUILD)], ["cmake", "--build", str(BUILD)]]),
         ("unit tests", [[str(BUILD / "simulator_tests")]]),
         ("path tracer", [[str(BUILD / "pathtracer_tests")]]),
+        ("physics", [[str(BUILD / "physics_tests")]]),
         ("forward kinematics", [[PYTHON, str(SIM / "check_fk.py")]]),
         ("inverse kinematics", [[str(BUILD / "simulator"), "--check-ik", "1000"]]),
         ("stream_angles", [[PYTHON, str(ROOT / "streamer" / "test_stream_angles.py")]]),
