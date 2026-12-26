@@ -34,8 +34,6 @@ struct PartColor {
     double hue = 0, strength = 0, brightness = 1;
 };
 Vec3 screenRgbOf(const PartColor& color);
-// The shares of red, green and blue light that a part of this colour throws back.
-Vec3 reflectanceOf(const PartColor& color);
 
 enum class PartShape { Box, Ball, Cylinder, Stl };
 

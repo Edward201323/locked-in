@@ -102,6 +102,7 @@ Mat4 partFromMesh(const Part& part, const PartMeshKey& key) {
 
 void showParts(const SceneLayout& layout, double tableTopZ, MeshList& meshes, SceneItems& items) {
     const double kRoughness = 0.45;
+    const double kWhitestPaint = 0.93;  // On the screen. It throws back 85 % of the light.
     const Ground ground{layout.table, tableTopZ};
     const std::map<PartMeshKey, MeshHandle> before = std::move(items.meshOfPart);
     const std::vector<DrawItem> itemsBefore = std::exchange(items.parts, {});
@@ -125,7 +126,7 @@ void showParts(const SceneLayout& layout, double tableTopZ, MeshList& meshes, Sc
         item.handleIfAny = mesh;
         item.meshIndex = *mesh;
         item.model = worldFromPart(part, ground) * partFromMesh(part, key);
-        item.material = {reflectanceOf(part.color), kRoughness, 0};
+        item.material = {screenRgbOf(part.color) * kWhitestPaint, kRoughness, 0};
         items.parts.push_back(item);
     }
 }

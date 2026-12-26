@@ -106,15 +106,6 @@ Vec3 screenRgbOf(const PartColor& color) {
     return {channel(0), channel(4), channel(2)};
 }
 
-Vec3 reflectanceOf(const PartColor& color) {
-    const double kWhitePaint = 0.85;
-    const double kScreenGamma = 2.2;
-    const Vec3 onScreen = screenRgbOf(color);
-    return Vec3{std::pow(onScreen.x, kScreenGamma), std::pow(onScreen.y, kScreenGamma),
-                std::pow(onScreen.z, kScreenGamma)} *
-           kWhitePaint;
-}
-
 bool operator==(const Table& a, const Table& b) {
     return valuesOf(a) == valuesOf(b);
 }

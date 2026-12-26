@@ -22,6 +22,7 @@ The simulators run without a window to see, so you can go on working. With --sho
 their windows open and close as they run; leave them alone then.
 """
 
+import colorsys
 import concurrent.futures
 import contextlib
 import itertools
@@ -1638,6 +1639,22 @@ def build_parts(c, root, port):
     c("on another page neither Delete nor the mouse changes a part", run["elsewhere"]["parts"] == run["dragged_elsewhere"]["parts"] == run["dragged_back"]["parts"], run["dragged_elsewhere"]["parts"])
 
 
+def build_colors(c, root, port):
+    """A part looks the colour that is picked for it."""
+    folder = make_folder(root, "build-colors", {})
+    names = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "White", "Black"]
+    on_the_top = (620, 528)
+    steps = ["wait 0.5", "click-on Build", "click-on + Box", *typed("Part width", "9"), *typed("Part depth", "9"), *typed("Part X", "20"), *typed("Part Y", "0")]
+    for name in names: steps += [f"click-on {name}", "wait 0.2", f"state {name}", f"shot {name}", "wait 0.1"]
+    run = simulate(folder, port, [*steps, "quit"], STUDIO)
+    c.ran_clean(run)
+    for name in names:
+        width, _, rows = png_pixels(folder / f"{name}.png")
+        x, y = (at * width // 1280 for at in on_the_top)
+        seen, picked = rows[y][3 * x:3 * x + 3], [255 * v for v in colorsys.hsv_to_rgb(*parts(run[name])["box-1"].color)]
+        c(f"{name}: lit from above it is that colour, near enough", max(abs(a - b) for a, b in zip(seen, picked)) < 50, (tuple(seen), picked))
+
+
 def build_table(c, root, port):
     """The table's size and place, and that the arm is kept out of the table as it is set."""
     folder = make_folder(root, "build-table", {"wave": wave(8)})
@@ -1964,7 +1981,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, build_parts, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, build_parts, build_colors, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]
