@@ -2,11 +2,12 @@
 
 #include "menu_pages.h"
 
-// The first two and kSearchField are named in the help of `--do focus`.
+// The first four are named in the help of `--do focus`.
 enum FieldId {
     kSceneNameField = 200,
     kPartNameField,
     kSearchField,
+    kToolboxSearchField,
     kPartWidth,
     kPartDepth,
     kPartHeight,

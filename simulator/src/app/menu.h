@@ -50,6 +50,7 @@ struct BuildState {
     std::vector<std::filesystem::path> filesAskedAbout;  // Several at once: one object, or separate parts?
 
     std::string search;
+    std::string toolboxSearch;
     std::set<int> openRobots;  // Those that show their joints.
     std::optional<Joint> pickedJoint;
     std::set<std::string> foldedSections;

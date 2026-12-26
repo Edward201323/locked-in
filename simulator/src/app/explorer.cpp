@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cctype>
 #include <optional>
 #include <string>
 #include <utility>
@@ -41,11 +40,6 @@ Kind kindOf(PartShape shape) {
     }
 }
 
-std::string lowerCase(std::string words) {
-    std::transform(words.begin(), words.end(), words.begin(), [](unsigned char c) { return std::tolower(c); });
-    return words;
-}
-
 std::vector<ExplorerRow> allRows(const MenuState& menu, const SceneEditor& editor, bool withClosedRobots) {
     const Part* const picked = editor.selected();
     const std::optional<int> joint = pickedJoint(menu, editor);
@@ -74,11 +68,11 @@ std::vector<ExplorerRow> allRows(const MenuState& menu, const SceneEditor& edito
 }
 
 std::vector<ExplorerRow> foundRows(const MenuState& menu, const SceneEditor& editor) {
-    const std::string wanted = lowerCase(trimSpaces(menu.build.search));
-    if (wanted.empty()) return allRows(menu, editor, false);
+    const std::string& search = menu.build.search;
+    if (trimSpaces(search).empty()) return allRows(menu, editor, false);
     std::vector<ExplorerRow> found;
     for (ExplorerRow& row : allRows(menu, editor, true)) {
-        if (lowerCase(row.look.words).find(wanted) == std::string::npos) continue;
+        if (!isFoundBy(search, row.look.words)) continue;
         // Without its robot above it a joint has to say which one it belongs to.
         if (row.joint) row.look.kind = editor.nameOf(row.partId);
         row.look.depth = 0;
@@ -126,10 +120,8 @@ void drawExplorer(Column& column, PageContext& context) {
     SceneEditor& editor = context.sceneControls.editor;
     drawCaption(column, context);
     const std::string searchBefore = build.search;
-    const FieldResult result = ui.textField(kSearchField, column.left, column.y, column.width, build.search,
-                                            kLongestName, "Search the Explorer");
-    if (result == FieldResult::Cancelled) build.search.clear();
-    column.y += kFieldHeight + kGap;
+    column.search(kSearchField, build.search, "Search the Explorer");
+    column.y += kGap;
 
     const std::vector<ExplorerRow> rows = foundRows(context.menu, editor);
     const double contentHeight = std::max<size_t>(rows.size(), 1) * kTreeRowHeight + 2 * kListEdge;

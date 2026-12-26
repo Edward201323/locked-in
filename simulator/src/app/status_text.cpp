@@ -1,5 +1,6 @@
 #include "status_text.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -206,11 +207,15 @@ void followMessages(MenuState& menu, const ArmSession& session, const SceneEdito
 
 Notice messageOverView(const MenuState& menu, const Toast& toast, double now) {
     const double kLeastSeconds = 2.5, kSecondsPerLetter = 0.05;
-    if (now < toast.until) return {toast.text, false};
     const Notice& status = menu.shownStatus;
-    if (status.text == menu.pinned.text) return {};
+    const bool isPinned = status.text == menu.pinned.text;
+    const bool changedUnderToast = menu.statusChangedAt > toast.until - kToastSeconds;
+    const bool isUrgent = status.isWarning && !isPinned && changedUnderToast;
+    if (now < toast.until && !isUrgent) return {toast.text, false};
+    if (isPinned) return {};
+    const double shownSince = changedUnderToast ? std::max(menu.statusChangedAt, toast.until) : menu.statusChangedAt;
     const double readingSeconds = kLeastSeconds + kSecondsPerLetter * status.text.size();
-    const bool isNew = now < menu.statusChangedAt + readingSeconds;
+    const bool isNew = now < shownSince + readingSeconds;
     return isNew || status.isWarning ? status : Notice{};
 }
 

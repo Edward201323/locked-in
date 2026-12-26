@@ -76,8 +76,45 @@ const std::map<Icon, std::vector<IconStroke>> kStrokes = {
     {Icon::Down, {{{6, 9}, {12, 15}, {18, 9}}}},
 };
 
+std::vector<PaintedShape> ring(unsigned int rgb, const IconStroke& outer, const IconStroke& inner) {
+    std::vector<PaintedShape> pieces;
+    for (size_t i = 0; i + 1 < outer.size(); ++i) {
+        pieces.push_back({rgb, {outer[i], outer[i + 1], inner[i + 1], inner[i]}});
+    }
+    return pieces;
+}
+
+const std::map<Picture, std::vector<PaintedShape>> kPictures = {
+    {Picture::Box,
+     {{0xEF8079, {{24, 26}, {50, 15}, {76, 26}, {50, 37}}},
+      {0xD8433B, {{24, 26}, {50, 37}, {50, 64}, {24, 53}}},
+      {0xA32B25, {{76, 26}, {50, 37}, {50, 64}, {76, 53}}}}},
+    {Picture::Ball, {{0xF28C28, circle({50, 39}, 24)}, {0xFBC98E, circle({42, 30}, 7)}}},
+    {Picture::Cylinder,
+     {{0x3A78BB, {{30, 22}, {70, 22}, {70, 58}, {30, 58}}},
+      {0x3A78BB, ellipse({50, 58}, 20, 9)},
+      {0x8CBDF0, ellipse({50, 22}, 20, 9)}}},
+    {Picture::Table,
+     {{0x72777D, {{8, 36}, {50, 18}, {92, 36}, {50, 54}}},
+      {0xD3B27F, {{8, 36}, {50, 54}, {50, 63}, {8, 45}}},
+      {0xB8935C, {{92, 36}, {50, 54}, {50, 63}, {92, 45}}}}},
+    {Picture::Robot,
+     {{0x8F9396, {{30, 66}, {64, 66}, {60, 56}, {34, 56}}},
+      {0x9A9EA1, {{46, 57}, {38, 30}, {68, 20}}, 10},
+      {0x777B7E, {{68, 20}, {85, 16}}, 6},
+      {0x777B7E, {{68, 20}, {83, 29}}, 6},
+      {0x24272A, circle({38, 30}, 4)},
+      {0x24272A, circle({68, 20}, 4)},
+      {0x24272A, circle({46, 57}, 4)}}},
+    {Picture::File, ring(0x3DA35D, ellipse({50, 38}, 26, 16), ellipse({50, 37}, 11, 6))},
+};
+
 }
 
 const std::vector<IconStroke>& strokesOf(Icon icon) {
     return kStrokes.at(icon);
+}
+
+const std::vector<PaintedShape>& shapesOf(Picture picture) {
+    return kPictures.at(picture);
 }

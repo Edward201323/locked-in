@@ -55,7 +55,7 @@ const char* const kUsage = R"(Usage: simulator [options]
                              key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, p, P (Shift-P) or cmd-z
                              hold KEY SECONDS  keep w, a, s or d down that long, while the other steps go on
                              focus N          give text box N the keyboard (1 new name, 2 rename, 200 scene, 201 part,
-                                              202 the Explorer's search)
+                                              202 the Explorer's search, 203 the Toolbox's)
                              type TEXT        type TEXT; the special characters are those of --type
                              click X Y        press the mouse at that point of the window
                              drag X0 Y0 X1 Y1 press there, drag to the second point, let go

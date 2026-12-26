@@ -1,6 +1,7 @@
 #include "menu_pages.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -481,6 +482,19 @@ ServoShown servoShown(const Sliders& sliders, int joint, double value) {
     std::snprintf(words, sizeof words, isGripper ? "%.0f%%" : "%.0f°", number);
     const double range = sliders.high[joint] - sliders.low[joint];
     return {words, std::clamp((value - sliders.low[joint]) / range, 0.0, 1.0)};
+}
+
+void Column::search(int id, std::string& words, const std::string& whenEmpty) {
+    const FieldResult result = ui.textField(id, left, y, width, words, kLongestName, whenEmpty);
+    if (result == FieldResult::Cancelled) words.clear();
+    y += kFieldHeight;
+}
+
+bool isFoundBy(const std::string& search, const std::string& name) {
+    const auto isSameLetter = [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); };
+    const std::string wanted = trimSpaces(search);
+    const auto at = std::search(name.begin(), name.end(), wanted.begin(), wanted.end(), isSameLetter);
+    return wanted.empty() || at != name.end();
 }
 
 std::string trimSpaces(const std::string& text) {

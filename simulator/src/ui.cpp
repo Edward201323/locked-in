@@ -114,6 +114,11 @@ void forEachCharacter(const std::string& words, Call call) {
     }
 }
 
+IconStroke moved(IconStroke points, IconPoint corner, double unit) {
+    for (IconPoint& point : points) point = {corner.x + point.x * unit, corner.y + point.y * unit};
+    return points;
+}
+
 double secondsNow() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -357,12 +362,15 @@ void Ui::line(double x0, double y0, double x1, double y1, double width, Color co
     if (length <= 0) return;
     const double sideX = -dy / length * width / 2;
     const double sideY = dx / length * width / 2;
-    const double corners[6][2] = {{x0 + sideX, y0 + sideY}, {x1 + sideX, y1 + sideY}, {x1 - sideX, y1 - sideY},
-                                  {x0 + sideX, y0 + sideY}, {x1 - sideX, y1 - sideY}, {x0 - sideX, y0 - sideY}};
-    for (const auto& corner : corners) {
+    triangle({x0 + sideX, y0 + sideY}, {x1 + sideX, y1 + sideY}, {x1 - sideX, y1 - sideY}, color);
+    triangle({x0 + sideX, y0 + sideY}, {x1 - sideX, y1 - sideY}, {x0 - sideX, y0 - sideY}, color);
+}
+
+void Ui::triangle(IconPoint a, IconPoint b, IconPoint c, Color color) {
+    for (const IconPoint& corner : {a, b, c}) {
         Vertex vertex{};
-        vertex.x = static_cast<float>(corner[0] * pixelsPerPoint_);
-        vertex.y = static_cast<float>(corner[1] * pixelsPerPoint_);
+        vertex.x = static_cast<float>(corner.x * pixelsPerPoint_);
+        vertex.y = static_cast<float>(corner.y * pixelsPerPoint_);
         vertex.u = kNoGlyph;
         vertex.color = color;
         vertex.cornerRadius = kSharpCorners;
@@ -452,14 +460,28 @@ std::string Ui::shortenedTo(double width, const std::string& words, double size)
 
 void Ui::icon(Icon kind, double centreX, double centreY, double size, Color color) {
     const double unit = size / kIconUnitsAcross;
-    const double width = kIconStrokeUnits * unit;
-    const auto xOf = [&](IconPoint point) { return centreX + (point.x - kIconUnitsAcross / 2) * unit; };
-    const auto yOf = [&](IconPoint point) { return centreY + (point.y - kIconUnitsAcross / 2) * unit; };
-    for (const IconStroke& stroke : strokesOf(kind)) {
-        for (size_t i = 0; i < stroke.size(); ++i) {
-            dot(xOf(stroke[i]), yOf(stroke[i]), width / 2, color);
-            if (i > 0) line(xOf(stroke[i - 1]), yOf(stroke[i - 1]), xOf(stroke[i]), yOf(stroke[i]), width, color);
+    const IconPoint corner{centreX - size / 2, centreY - size / 2};
+    for (const IconStroke& stroke : strokesOf(kind)) strokes(moved(stroke, corner, unit), kIconStrokeUnits * unit, color);
+}
+
+void Ui::strokes(const IconStroke& points, double width, Color color) {
+    for (size_t i = 0; i < points.size(); ++i) {
+        dot(points[i].x, points[i].y, width / 2, color);
+        if (i > 0) line(points[i - 1].x, points[i - 1].y, points[i].x, points[i].y, width, color);
+    }
+}
+
+void Ui::picture(Picture kind, double x, double y, double w, double h) {
+    const double unit = std::min(w / kPictureUnitsAcross, h / kPictureUnitsDown);
+    const IconPoint corner{x + (w - kPictureUnitsAcross * unit) / 2, y + (h - kPictureUnitsDown * unit) / 2};
+    for (const PaintedShape& shape : shapesOf(kind)) {
+        const IconStroke outline = moved(shape.outline, corner, unit);
+        const Color color = theme::hex(shape.rgb);
+        if (shape.strokeWidth > 0) {
+            strokes(outline, shape.strokeWidth * unit, color);
+            continue;
         }
+        for (size_t i = 2; i < outline.size(); ++i) triangle(outline[0], outline[i - 1], outline[i], color);
     }
 }
 
@@ -604,6 +626,19 @@ bool Ui::tab(double x, double y, double w, double h, const Tab& tab) {
     const Color ink = tab.current ? theme::onAccent : theme::ink;
     iconOverWords({x, y, w, h}, tab.icon, tab.label, faded(ink, tab.enabled ? 1 : kDisabled));
     if (tab.running) rect(x + w - 13, y + 7, 7, 7, tab.current ? theme::onAccent : theme::stop, 3.5);
+    return clicked;
+}
+
+bool Ui::tile(double x, double y, double w, double h, const std::string& label, Picture kind) {
+    const double kRoomAbove = 6, kRoomBelow = 8, kRoomAtSides = 3;
+    const double kWordsHeight = 17;
+    const bool hovered = hovering(x, y, w, h);
+    const bool clicked = addClickable(label, hovered);
+    rect(x, y, w, h, hovered ? theme::buttonHover : theme::field, 8);
+    const double wordsTop = y + h - kRoomBelow - kWordsHeight;
+    picture(kind, x + kRoomAtSides, y + kRoomAbove, w - 2 * kRoomAtSides, wordsTop - y - kRoomAbove);
+    textInRow(x + (w - textWidth(label, theme::smallTextSize)) / 2, wordsTop, kWordsHeight, label, theme::smallTextSize,
+              theme::ink);
     return clicked;
 }
 

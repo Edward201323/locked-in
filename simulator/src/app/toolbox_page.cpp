@@ -1,37 +1,75 @@
+#include <algorithm>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "menu_pages.h"
+#include "home_page.h"
 
 namespace {
 
 struct Thing {
     const char* name;
+    Picture picture;
     std::optional<PartShape> shape;  // None is a file that has to be picked first.
 };
 
-void drawThings(Column& column, PageContext& context, const std::string& title, const std::vector<Thing>& things) {
+struct ThingGroup {
+    const char* name;
+    std::vector<Thing> things;
+};
+
+const ThingGroup kGroups[] = {
+    {"Shapes",
+     {{"Box", Picture::Box, PartShape::Box},
+      {"Ball", Picture::Ball, PartShape::Ball},
+      {"Cylinder", Picture::Cylinder, PartShape::Cylinder}}},
+    {"Things",
+     {{"Table", Picture::Table, PartShape::Table},
+      {"SO-101", Picture::Robot, PartShape::Robot},
+      {"STL file", Picture::File, std::nullopt}}},
+};
+
+// The Explorer, where the new part can be seen, is on another page.
+void addAndSay(PartShape shape, PageContext& context) {
+    SceneEditor& editor = context.sceneControls.editor;
+    const int pickedBefore = editor.selected() ? editor.selected()->id : 0;
+    editor.addShape(shape);
+    if (!editor.selected() || editor.selected()->id == pickedBefore) return;
+    context.sceneControls.toast = {"Added " + editor.selected()->name + ".", context.frame.frameStart + kToastSeconds};
+}
+
+void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& things) {
     const int kInRow = 3;
-    const double width = (column.width - (kInRow - 1) * kGap) / kInRow;
+    const double kBetween = 8;
+    const double kHeight = 101;
+    const double width = (column.width - (kInRow - 1) * kBetween) / kInRow;
     double left = column.left;
-    column.caption(title);
     for (const Thing& thing : things) {
-        if (column.ui.button(left, column.y, width, kTallButtonHeight, thing.name)) {
-            if (thing.shape) context.sceneControls.editor.addShape(*thing.shape);
+        if (column.ui.tile(left, column.y, width, kHeight, thing.name, thing.picture)) {
+            if (thing.shape) addAndSay(*thing.shape, context);
             if (!thing.shape) context.menu.build.fileDialogRequested = true;
         }
-        left += width + kGap;
+        left += width + kBetween;
     }
-    column.y += kTallButtonHeight + kSectionGap;
+    column.y += kHeight + kSectionGap;
 }
 
 }
 
 void drawToolboxPage(Column& column, PageContext& context) {
-    column.title("Toolbox");
-    drawThings(column, context, "Shapes",
-               {{"Box", PartShape::Box}, {"Ball", PartShape::Ball}, {"Cylinder", PartShape::Cylinder}});
-    drawThings(column, context, "Things",
-               {{"Table", PartShape::Table}, {"SO-101", PartShape::Robot}, {"STL file", std::nullopt}});
+    std::string& search = context.menu.build.toolboxSearch;
+    column.search(kToolboxSearchField, search, "Search the Toolbox");
+    column.sectionGap();
+    bool hasFound = false;
+    for (const ThingGroup& group : kGroups) {
+        std::vector<Thing> found;
+        std::copy_if(group.things.begin(), group.things.end(), std::back_inserter(found),
+                     [&](const Thing& thing) { return isFoundBy(search, thing.name); });
+        if (found.empty()) continue;
+        hasFound = true;
+        column.caption(group.name);
+        drawTiles(column, context, found);
+    }
+    if (!hasFound) column.note("Nothing by that name.");
 }

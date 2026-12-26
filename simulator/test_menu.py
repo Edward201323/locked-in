@@ -1681,7 +1681,7 @@ READ = "wait-for scene_busy 0 20"  # files are read and written beside the windo
 HOME = PHYSICS_BAR + "|Select|Move|Scale|Rotate|+ Part|Anchor|Copy|Delete|Undo|Explorer|Workspace|SO-101|table|Properties|Scene|Save|Open|New"
 
 
-SCENE_NAME, PART_NAME, SEARCH = "focus 200", "focus 201", "focus 202"  # the text boxes
+SCENE_NAME, PART_NAME, SEARCH, TOOLBOX_SEARCH = "focus 200", "focus 201", "focus 202", "focus 203"  # the text boxes
 # The scene's own buttons show while no part is picked.
 OPEN, NEW = ["click-on Workspace", "click-on Open"], ["click-on Workspace", "click-on New"]
 FIELD_OF_VIEW = 38  # degrees, from top to bottom
@@ -1847,6 +1847,48 @@ def explorer(c, root, port):
     ball = lambda name: materials(run[name])["ball-1"].is_anchored
     c("Anchor holds a part where it is, and the button becomes Unanchor", ball("anchored") and "Unanchor" in controls(run["anchored"]), run["anchored"]["controls"])
     c("... and undo lets go of it", not ball("unanchored") and "Anchor" in controls(run["unanchored"]), run["unanchored"]["controls"])
+
+
+def tiles(state: dict) -> list[str]:
+    """What the Toolbox offers."""
+    offered = controls(state)[len(PHYSICS_BAR.split("|")):-len(RAIL.split("|"))]
+    return [label for label in offered if label not in ("Shapes", "Things")]
+
+
+def toolbox(c, root, port):
+    """The Toolbox: a tile for each thing that can be added, and a search."""
+    folder = make_folder(root, "toolbox", {})
+    shapes, others = ["Box", "Ball", "Cylinder"], ["Table", "SO-101", "STL file"]
+    added = {"Box": "box-1", "Ball": "ball-1", "Cylinder": "cylinder-1", "Table": "table-2", "SO-101": "SO-101-2"}
+    look = lambda words, name: [TOOLBOX_SEARCH, "wait 0.1", f"type ^{words}", f"state {name}"]
+    for size in ((1280, 800), (900, 600)):
+        run = simulate(folder, port, [
+            "wait 0.3", "click-on Toolbox", "wait 0.1", "state start", *(step for tile in added for step in (f"click-on {tile}", "wait 0.1", f"state {added[tile]}")), "key cmd-z", "state undone",
+            "click-on Home", "state home", "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "wait 0.1", "state another_ball", *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"),
+            "click-on Home", "click-on Toolbox", "wait 0.1", "state none_later", TOOLBOX_SEARCH, "key esc", "state escaped", *look("cyl", "cylinder"), *look("<", "emptied"), "quit"], STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        what = f"{size[0]} x {size[1]}"
+        start = run["start"]
+        c(f"{what}: shapes come first, then things", tiles(start) == shapes + others and says(start, "Shapes") and says(start, "Things"), start["controls"])
+        steps = [number(start, "undo_steps")] + [number(run[name], "undo_steps") for name in added.values()]
+        c(f"{what}: each tile is one undo step", [b - a for a, b in zip(steps, steps[1:])] == [1] * len(added), steps)
+        for before, name in zip([None, *added.values()], added.values()):
+            now = run[name]
+            c(f"{what}: the tile adds {name}, and picks it", set(things(now)) - set(things(run[before] if before else start)) == {name} and now["picked"] == name and now["shown"] == "Toolbox", (now["parts"], now["picked"]))
+            c(f"{what}: ... and says so", now["toast"] == f"Added {name}.", now["toast"])
+        c(f"{what}: each gets a free place", not run["SO-101-2"]["inside_each_other"], run["SO-101-2"]["inside_each_other"])
+        c(f"{what}: the last one is undone from here", set(things(run["undone"])) == set(things(run["table-2"])), run["undone"]["parts"])
+        c(f"{what}: Home shows the others", {"box-1", "ball-1", "cylinder-1", "table-2"} <= set(tree(run["home"])), tree(run["home"]))
+        c(f"{what}: the search finds a part of the name, in capitals or not and with spaces around it", tiles(run["ball"]) == ["Ball"] and says(run["ball"], "Shapes"), run["ball"]["controls"])
+        c(f"{what}: ... and hides a heading with nothing under it", not says(run["ball"], "Things"), texts(run["ball"]))
+        c(f"{what}: what it finds can be added", run["another_ball"]["picked"] == "ball-2" and tiles(run["another_ball"]) == ["Ball"], run["another_ball"]["picked"])
+        c(f"{what}: it finds in both groups", tiles(run["l"]) == ["Ball", "Cylinder", "Table", "STL file"], run["l"]["controls"])
+        c(f"{what}: ... and in the second alone", tiles(run["robot"]) == ["SO-101"] and not says(run["robot"], "Shapes"), run["robot"]["controls"])
+        for name in ("none", "none_later"):
+            c(f"{what}, {name}: where there is nothing it says so", tiles(run[name]) == [] and says(run[name], "Nothing by that name.") and not says(run[name], "Shapes"), texts(run[name]))
+        for name in ("escaped", "emptied"):
+            c(f"{what}, {name}: all of them are back", tiles(run[name]) == shapes + others and says(run[name], "Search the Toolbox"), run[name]["controls"])
+        for name, state in run.states.items(): is_tidy(c, f"{what}, {name}", state)
 
 
 def home_many_parts(c, root, port):
@@ -2042,11 +2084,12 @@ def build_stop_keys(c, root, port):
     run = simulate(folder, port, [
         *first, "click-on Part width", "state typing", "key space", "state space", "wait-for motors_on 0 20",
         "click-on Recordings", *play, PART_NAME, "wait 0.1", "key esc", "state escape", "wait-for motors_on 0 20", "state after_escape",
-        *(step for key in ("space", "esc") for step in ("click-on Recordings", *play, SEARCH, "wait 0.1", "type ^ta", f"state searching_{key}", f"key {key}", f"state {key}_in_search", "wait-for motors_on 0 20")), "quit"], STUDIO)
+        *(step for page, field in (("Home", [SEARCH]), ("Toolbox", ["click-on Toolbox", TOOLBOX_SEARCH])) for key in ("space", "esc") for step in (
+            "click-on Recordings", *play, *field, "wait 0.1", "type ^ta", f"state searching_{page}_{key}", f"key {key}", f"state {key}_in_{page}", "wait-for motors_on 0 20")), "quit"], STUDIO, timeout=180)
     c.ran_clean(run)
-    for key in ("space", "esc"):
-        before, after = run[f"searching_{key}"], run[f"{key}_in_search"]
-        c(f"{key} stops the arm while something is typed in the search", (before["editing"], before["motors_on"], before["asked_to_finish"], after["asked_to_finish"]) == ("1", "1", "0", "1"), (before["editing"], after["asked_to_finish"]))
+    for page, key in ((page, key) for page in ("Home", "Toolbox") for key in ("space", "esc")):
+        before, after = run[f"searching_{page}_{key}"], run[f"{key}_in_{page}"]
+        c(f"{key} stops the arm while something is typed in the search of {page}", before["shown"] == page and (before["editing"], before["motors_on"], before["asked_to_finish"], after["asked_to_finish"]) == ("1", "1", "0", "1"), (before["editing"], after["asked_to_finish"]))
     c("a field has the focus while the arm moves", (run["typing"]["editing"], run["typing"]["motors_on"], run["typing"]["asked_to_finish"]) == ("1", "1", "0"), run["typing"]["editing"])
     c("Space sends the arm back to rest all the same", run["space"]["asked_to_finish"] == "1", run["space"]["asked_to_finish"])
     c("... and so does Esc", run["escape"]["asked_to_finish"] == "1", run["escape"]["asked_to_finish"])
@@ -2490,7 +2533,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, home_tools, explorer, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, home_tools, explorer, toolbox, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]

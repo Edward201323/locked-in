@@ -122,11 +122,16 @@ public:
     std::string shortenedTo(double width, const std::string& words, double size) const;
     double textWidth(const std::string& words, double size) const;
     void icon(Icon kind, double centreX, double centreY, double size, Color color);
+    // As big as it fits, in the middle.
+    void picture(Picture kind, double x, double y, double w, double h);
 
     double drawParagraph(double x, double y, double width, const std::string& words, double size, Color color);
     double paragraphHeight(double width, const std::string& words, double size);
 
     bool button(double x, double y, double w, double h, const std::string& label, const ButtonLook& look = {});
+    // A picture over its name.
+    bool tile(double x, double y, double w, double h, const std::string& label, Picture kind);
+
     // An icon over its name.
     bool toolButton(double x, double y, double w, double h, const std::string& label, Icon kind, bool active);
     bool iconButton(double x, double y, double size, Icon kind, const std::string& label);
@@ -219,6 +224,8 @@ private:
 
     void quadInPixels(double left, double top, double right, double bottom, Color color, double cornerRadius);
     void dot(double centreX, double centreY, double radius, Color color);
+    void strokes(const std::vector<IconPoint>& points, double width, Color color);
+    void triangle(IconPoint a, IconPoint b, IconPoint c, Color color);
     void glyph(double x, double y, int characterIndex, double pointsPerAtlasPixel, Color color);
     std::vector<std::string> wrapLines(const std::string& words, double width, double size) const;
     void iconOverWords(const Box& box, Icon kind, const std::string& words, Color ink);

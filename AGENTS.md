@@ -18,8 +18,8 @@
 ## To change X, look in Y (paths from `simulator/`)
 | X | Y |
 |---|---|
-| Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home: `src/app/home_page.cpp` (tools, buttons, questions), `explorer.cpp` (the tree and its search), `properties.cpp` (the sections of what is picked); Toolbox: `toolbox_page.cpp`; World: `world_page.cpp`; Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics, all grey until it is connected: `physics_bar.cpp` |
-| Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`), `src/icons.cpp` (`Icon`); typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
+| Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home: `src/app/home_page.cpp` (tools, buttons, questions), `explorer.cpp` (the tree and its search), `properties.cpp` (the sections of what is picked); Toolbox: `toolbox_page.cpp` (the table of things that can be added); World: `world_page.cpp`; Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics, all grey until it is connected: `physics_bar.cpp` |
+| Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`), `src/icons.cpp` (`Icon`, and `Picture` for the Toolbox); typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
 | What the menu says | `src/app/status_text.cpp` (`followMessages`): what the arm does or is asked about is pinned at the top of every page with its buttons (`drawPinned` in `menu_pages.cpp`), the rest is shown for a while over the 3D view |
 | What is drawn over the 3D view | `src/app/overlay.cpp` |
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |

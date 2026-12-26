@@ -36,6 +36,8 @@ struct Column {
     void name(const std::string& label);
     void note(const std::string& words);
     void sectionGap() { y += kSectionGap; }
+    // A field for a part of the name that is looked for. Esc empties it.
+    void search(int id, std::string& words, const std::string& whenEmpty);
 
     Ui& ui;
     double left;
@@ -63,6 +65,7 @@ extern const char* const kServoNames[kJointCount];
 ServoShown servoShown(const Sliders& sliders, int joint, double value);
 
 std::string trimSpaces(const std::string& text);
+bool isFoundBy(const std::string& search, const std::string& name);
 
 // A list with a fixed number of rows in sight. It takes the wheel while the mouse is on it.
 struct VisibleRows {
