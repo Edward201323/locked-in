@@ -270,6 +270,36 @@ void testSharpness() {
             }
         }
     });
+    test("job: a part that comes in the same moment as another goes shows nothing of it", [] {
+        const int kWidth = 1280, kHeight = 800;
+        const Settings settings = fewThreads();
+        const auto worldWithBall = [shape = std::shared_ptr<const Shape>(ball(0.1f, 24).shape())](Vec3 middle, int partId) {
+            auto world = std::make_shared<World>();
+            floorOf(*world, 0.385f);
+            evenRoom(*world, 0.25f);
+            world->place(world->add(shape), translation(middle), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain}, partId);
+            addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+            world->finish();
+            return world;
+        };
+        const auto before = worldWithBall({0, 0, 0.1}, 1), after = worldWithBall({0.15, 0.1, 0.16}, 2);
+        const auto at = [](int i) { return onTheWay(0.004 * i, kWidth, kHeight); };
+        const auto pictureAfter = [&](const std::shared_ptr<const World>& first) {
+            MetalPreview preview;
+            CHECK(preview.render(first, at(0), settings, 45, PreviewKind::StandingStill, nullptr));
+            waitUntilScalerIsMade();
+            for (int i = 1; i <= 20; ++i) {
+                CHECK(preview.render(first, at(i), settings, 45, PreviewKind::WhileMoving, nullptr));
+            }
+            CHECK(preview.render(after, at(21), settings, 45, PreviewKind::WhileMoving, nullptr));
+            const size_t bytes = static_cast<size_t>(preview.width()) * preview.height() * 4;
+            return std::vector<unsigned char>(preview.bgra(), preview.bgra() + bytes);
+        };
+        // Pictures that remember nothing of the first world are the same, whatever was in it.
+        const std::vector<unsigned char> afterABall = pictureAfter(before);
+        const std::vector<unsigned char> afterAnother = pictureAfter(worldWithBall({-0.2, 0.1, 0.1}, 3));
+        CHECK_MSG(afterABall == afterAnother, "the picture depends on the ball that is gone");
+    });
     test("job: windows of any size have pictures of things that move", [] {
         const auto world = smallStudio();
         const Settings settings = fewThreads();

@@ -290,8 +290,15 @@ bool looksTheSame(const Look& a, const Look& b) {
     return simd::all(a.color == b.color) && a.roughness == b.roughness && a.metallic == b.metallic && a.kind == b.kind;
 }
 
-bool haveSameThings(const World& a, const World& b) {
+bool haveSameParts(const World& a, const World& b) {
     if (a.thingCount() != b.thingCount()) return false;
+    for (size_t thing = 0; thing < a.thingCount(); ++thing) {
+        if (a.partOf(thing) != b.partOf(thing)) return false;
+    }
+    return true;
+}
+
+bool lookTheSame(const World& a, const World& b) {
     for (size_t thing = 0; thing < a.thingCount(); ++thing) {
         const bool isSameShape = a.shapes()[a.shapeOf(thing)] == b.shapes()[b.shapeOf(thing)];
         if (!isSameShape || !looksTheSame(a.placement(thing).look, b.placement(thing).look)) return false;
@@ -317,8 +324,8 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     ReusableTextures& reusable = memory_->reusableOfNextPicture;
     reusable.tracedFinePixel = kFinePixelsInTurn[picturesRendered % 4];
     reusable.size = simd::make_uint2(tracedWidth_, tracedHeight_);
-    const bool reusesLast = last.memory && last.world && last.world->thingCount() == world.thingCount();
-    scalerKnowsLast_ = reusesLast && last.scaler == scaler_ && haveSameThings(*last.world, world);
+    const bool reusesLast = last.memory && last.world && haveSameParts(*last.world, world);
+    scalerKnowsLast_ = reusesLast && last.scaler == scaler_ && lookTheSame(*last.world, world);
     const bool gathersFinerDetail = scaler_ && scalerKnowsLast_;
     reusable.jitter = gathersFinerDetail ? jitterInFinePixels(picturesRendered) : simd::make_float2(0, 0);
     now_ = reusable;

@@ -280,9 +280,13 @@ void followLayout(const SceneLayout& layout, MeshList& meshes, SceneItems& items
 void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const std::vector<Mat4>& linkPoses,
                    std::vector<DrawItem>& drawItems) {
     drawItems.clear();
-    for (const ItemOfPart& table : sceneItems.ownLookTable) drawItems.push_back(table.item);
+    const auto addPart = [&](const ItemOfPart& thing) {
+        drawItems.push_back(thing.item);
+        drawItems.back().partId = thing.partId;
+    };
+    for (const ItemOfPart& table : sceneItems.ownLookTable) addPart(table);
     drawItems.insert(drawItems.end(), sceneItems.objects.begin(), sceneItems.objects.end());
-    for (const ItemOfPart& thing : sceneItems.parts) drawItems.push_back(thing.item);
+    for (const ItemOfPart& thing : sceneItems.parts) addPart(thing);
     if (showTargetMarker) drawItems.push_back(sceneItems.targetMarker);
     for (const ArmPart& part : sceneItems.armParts) {
         drawItems.push_back({part.meshIndex, linkPoses[part.link] * part.linkFromMesh, {}, part.role, nullptr});
