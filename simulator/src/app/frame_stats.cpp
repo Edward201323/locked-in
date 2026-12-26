@@ -153,12 +153,12 @@ std::string FrameStats::windowTitle(long long samplesLost, bool fixedPose) const
     char title[200];
     const double fps = readings.framesPerSecond;
     if (fixedPose) {
-        std::snprintf(title, sizeof title, "SO-101 Simulator | fixed pose | %.0f fps", fps);
+        std::snprintf(title, sizeof title, "so-101 physics sim | fixed pose | %.0f fps", fps);
     } else if (readings.samplesPerSecond == 0) {
-        std::snprintf(title, sizeof title, "SO-101 Simulator | no samples arriving | %.0f fps", fps);
+        std::snprintf(title, sizeof title, "so-101 physics sim | no samples arriving | %.0f fps", fps);
     } else {
         std::snprintf(title, sizeof title,
-                      "SO-101 Simulator | %.0f samples/s in | %.0f fps | latency %.1f ms | lost %lld",
+                      "so-101 physics sim | %.0f samples/s in | %.0f fps | latency %.1f ms | lost %lld",
                       readings.samplesPerSecond, fps, readings.latencyMs, samplesLost);
     }
     return builtFromBranch() + " | " + title;
