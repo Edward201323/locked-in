@@ -45,6 +45,8 @@ struct Part {
     double densityKgPerM3 = kPlastic.densityKgPerM3;
     double friction = kPlastic.friction;
     double bounce = kPlastic.bounce;
+
+    MaterialLook look = kPlastic.look;
 };
 
 struct SceneLayout {
@@ -108,8 +110,10 @@ void giveUsualMaterial(Part& part);
 bool hasMaterial(const Part& part);
 bool isOfferedFor(const PartMaterial& material, const Part& part);
 void makeOf(Part& part, const PartMaterial& material);
-// The material that has the part's numbers, if one does.
+// The material that has the part's numbers and its look, if one does.
 const PartMaterial* materialOf(const Part& part);
+// The look that goes with the part's numbers. With numbers of its own it is that of plastic.
+MaterialLook usualLookOf(const Part& part);
 
 double volumeCubicMetres(const Part& part);
 double massKg(const Part& part);

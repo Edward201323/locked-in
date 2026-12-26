@@ -2340,11 +2340,12 @@ def build_colors(c, root, port):
 
 
 def build_materials(c, root, port):
-    """What a part is made of: its numbers and its mass, undo, saving, and that nothing else is in the way of a change."""
+    """What a part is made of: its numbers, its mass and its look, undo, saving, and that nothing else is in the way of a change."""
     folder = make_folder(root, "build-materials", {"wave": wave(20)})
-    whole = "wait-for traced done 60"
+    whole = lambda name: ["wait 0.3", "wait-for traced done 60", f"state {name}", f"shot {name}", "wait 0.2"]
     run = simulate(folder, port, [
-        "wait 0.3", "click-on + Part", "wheel 1000 600 -400", whole, "state plastic", *made_of("Rubber"), "wait 1", "state rubber", "click-on Undo", "state undone",
+        "wait 0.3", "click-on + Part", "wheel 1000 600 -400", *whole("plastic"), *made_of("Rubber"), *whole("rubber"), "slide Friction 0.6", "wait 1", "state smoother",
+        "click-on Undo", "click-on Undo", *whole("undone"),
         *made_of("Metal"), *typed("Part width", "8"), "state bigger", "slide Friction 0.6", "state by_hand", *made_of("Ice"), "click-on Save", READ, "state saved", *NEW, "state new",
         *OPEN, "click-on scene-01", READ, "state opened", "quit"])
     c.ran_clean(run)
@@ -2355,8 +2356,15 @@ def build_materials(c, root, port):
     c("the table is a table top, and is anchored as the robot is", now("plastic", "table").material == "Table top" and now("plastic", "table").is_anchored and now("plastic", "SO-101").is_anchored, run["plastic"]["materials"])
     c("rubber has its own friction and bounce", (rubber.material, rubber.friction, rubber.bounce) == ("Rubber", 0.9, 0.75), rubber)
     c.near("... and weighs more", rubber.mass, 0.0704, 1e-7)
-    c("it does not look any different, so the picture is not traced anew", run["rubber"]["traces_started"] == run["plastic"]["traces_started"] and run["rubber"]["traced"] == "done", run["rubber"]["traces_started"])
-    c("one undo brings the plastic back", run["undone"]["materials"] == run["plastic"]["materials"], run["undone"]["materials"])
+    scene = {}
+    for name in ("plastic", "rubber", "undone"):
+        width, height, rows = png_pixels(folder / f"{name}.png")
+        scene[name] = [row[:3 * (width * 840 // 1280)] for row in rows[height * 50 // 800:height * 690 // 800]]  # between the chips and the message over the view
+    c("it looks different, so the picture is traced anew", int(run["rubber"]["traces_started"]) > int(run["plastic"]["traces_started"]) and scene["rubber"] != scene["plastic"], run["rubber"]["traces_started"])
+    c("with another friction it does not, so the picture stays", now("smoother").friction == 0.6 and run["smoother"]["traces_started"] == run["rubber"]["traces_started"] and run["smoother"]["traced"] == "done", run["smoother"]["traces_started"])
+    c("undo brings the plastic back", run["undone"]["materials"] == run["plastic"]["materials"], run["undone"]["materials"])
+    # Every pixel, because both pictures are of one run. Between runs a finished picture differs in up to 84 pixels by 1 of 255.
+    c("... and the picture it had", scene["undone"] == scene["plastic"], "another picture")
     c.near("a bigger part weighs more", bigger.mass, 1.0048, 1e-6)
     c("the menu shows the material and the mass", says(run["plastic"], "Plastic") and says(run["plastic"], "40 g") and says(run["rubber"], "Rubber") and says(run["rubber"], "0.90") and says(run["rubber"], "70 g") and says(run["bigger"], "1.00 kg"), texts(run["bigger"]))
     by_hand = now("by_hand")

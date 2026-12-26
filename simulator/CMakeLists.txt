@@ -66,8 +66,8 @@ endforeach()
 file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.mm")
 # Its shaders are compiled by Metal when it starts, so the program has their text in it. The headers are in both languages.
 set(SHADER_SOURCE "")
-foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h surfaces.h plastic.h path.h camera_ray.h film_curve.h
-    shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal)
+foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h patterns.h surfaces.h plastic.h path.h camera_ray.h
+    film_curve.h shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/${name}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
   file(READ "${path}" text)
@@ -76,6 +76,10 @@ foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h 
   string(APPEND SHADER_SOURCE "${text}")
 endforeach()
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/shader_source.h.in" "${CMAKE_CURRENT_BINARY_DIR}/made/shader_source.h" @ONLY)
+# Studio draws the patterns in materials with the same text. GLSL has no namespaces.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/patterns.h" PATTERNS)
+string(REGEX REPLACE "#pragma once\n|#include \"[^\n]*\n|namespace pathtracer {\n|\n}\n$" "" PATTERNS "${PATTERNS}")
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/shaders/patterns.h.in" "${CMAKE_CURRENT_BINARY_DIR}/made/patterns_source.h" @ONLY)
 set(SHARED_WITH_STUDIO
   "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/geometry.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/light_rig.cpp"
@@ -140,6 +144,7 @@ add_executable(simulator
   ${NORMALS_PARTS}
   src/normalstore.cpp
   src/part_file.cpp
+  src/part_looks.cpp
   src/part_mesh.cpp
   src/png.cpp
   src/ready_mesh.cpp
@@ -166,6 +171,7 @@ add_executable(simulator
   ${STYLE_SOURCES}
 )
 set_source_files_properties(src/video.mm src/app/choose_files.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+target_include_directories(simulator PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
 target_link_libraries(simulator PRIVATE pathtracer glfw tinyxml2::tinyxml2 OpenGL::GL
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation"
   "-framework AppKit" "-framework UniformTypeIdentifiers")
@@ -204,6 +210,7 @@ add_executable(simulator_tests
   ${NORMALS_PARTS}
   src/normalstore.cpp
   src/part_file.cpp
+  src/part_looks.cpp
   src/part_mesh.cpp
   src/png.cpp
   src/ready_mesh.cpp

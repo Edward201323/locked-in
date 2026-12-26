@@ -10,6 +10,7 @@
 #include "light_rig.h"
 #include "materials.h"
 #include "openness.h"
+#include "patterns_source.h"
 #include "screws.h"
 #include "shaders/arm.h"
 #include "shaders/develop.h"
@@ -304,6 +305,8 @@ std::string constantsSharedWithShaders() {
            glslConstant("kMostReflectionBoxes", kMostReflectionBoxes) +
            glslConstant("kTableCornerRadiusMetres", kTableCornerRadiusMetres) +
            glslConstant("kPaperColor", kPaperColor) +
+           glslConstant("kWoodGrain", static_cast<int>(Pattern::WoodGrain)) +
+           glslConstant("kBrushed", static_cast<int>(Pattern::Brushed)) +
            glslConstant("kPaperCurveRadiusMetres", kPaperCurveRadiusMetres);
 }
 
@@ -317,7 +320,7 @@ bool StudioStyle::makePrograms(std::string& error) {
     const std::string start = version + kCommon;
     const std::string lit = start + kLights + kLightFromBelow + kCollectLight;
     const std::string surroundings =
-        std::string(kEnvironmentReflection) + kLightFromBelow + kObjectsOnPaper + kReflectionBoxes;
+        std::string(kEnvironmentReflection) + kLightFromBelow + kMeetingWithPaper + kObjectsOnPaper + kReflectionBoxes;
     const std::string screen = version + kFullScreenVertex;
     const std::string armVertex = version + kArmVertex;
     const ProgramSource sources[] = {
@@ -328,9 +331,9 @@ bool StudioStyle::makePrograms(std::string& error) {
         {programs_.environment, screen, start + kEnvironmentFragment},
         {programs_.armShape, armVertex, start + kArmShapeFragment},
         {programs_.armLight, screen, lit + kObjectsOnPaper + kEnvironmentReflection + kArmLightFragment},
-        {programs_.arm, armVertex, start + surroundings + kCamera + kArmFragment},
+        {programs_.arm, armVertex, start + surroundings + kCamera + kPatterns + kArmFragment},
         {programs_.table, lit + kTableVertex, start + kEnvironmentReflection + kCamera + kTableFragment},
-        {programs_.paper, screen, start + kObjectsOnPaper + kCamera + kPaperFragment},
+        {programs_.paper, screen, start + kMeetingWithPaper + kObjectsOnPaper + kCamera + kPaperFragment},
         {programs_.develop, screen, start + kDevelopFragment},
     };
     for (const ProgramSource& source : sources) {
@@ -772,14 +775,20 @@ void StudioStyle::setReflectionBox(const Frame& frame, const DrawItem& item, con
     const double distanceInFront = kGapMetres + 0.5 * diagonal / std::hypot(towardLight.x, towardLight.y);
     const Vec3 groundLightingBox = box.middle() + towardLight * distanceInFront;
     const Vec3 middle = (shape.low + shape.high) * 0.5;
-    const Vec3 half = (shape.high - shape.low) * 0.5;
+    const Mat4& model = item.model;
+    const auto stretch = [&](int axis) { return length(Vec3{model.at(0, axis), model.at(1, axis), model.at(2, axis)}); };
+    const Mat4 metresFromMesh = scaling({stretch(0), stretch(1), stretch(2)});
+    const Vec3 half = transformPoint(metresFromMesh, (shape.high - shape.low) * 0.5);
     const Vec3 color = isPlatform(item) ? kMeanPlywoodColor : studioMaterial(item).color;
 
     const std::string at = "[" + std::to_string(index) + "]";
-    setMatrix(program, ("uWorldToReflectionBox" + at).c_str(), inverse(item.model * translation(middle)));
+    setMatrix(program, ("uWorldToReflectionBox" + at).c_str(), metresFromMesh * inverse(model * translation(middle)));
     glUniform4f(glGetUniformLocation(program, ("uReflectionBoxHalfSizeAndIsTable" + at).c_str()),
                 static_cast<float>(half.x), static_cast<float>(half.y), static_cast<float>(half.z), isPlatform(item));
     setVector(program, ("uReflectionBoxColor" + at).c_str(), color);
+    const double kShareFilledByArmPiece = 0.35;
+    const bool isArmPiece = !isObject(item) && !isPlatform(item);
+    setNumber(program, ("uShareFilledOfReflectionBox" + at).c_str(), isArmPiece ? kShareFilledByArmPiece : 1);
     setPair(program, ("uGroundLightingReflectionBox" + at).c_str(), groundLightingBox.x, groundLightingBox.y);
 }
 
@@ -844,6 +853,8 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
         setInteger(program, "uIsServo", item.role == Role::Servo);
         setInteger(program, "uIsObject", isObject(item));
         setNumber(program, "uMetallic", material.metallic);
+        setInteger(program, "uPattern", static_cast<int>(material.pattern));
+        setVector(program, "uPatternAlong", material.patternAlong);
         drawPart(item);
     }
 }

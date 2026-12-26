@@ -8,11 +8,11 @@ struct Ray {
     float3 origin, direction;
 };
 
-enum LookKind { kPlain, kPrinted, kServo, kTable };
+enum LookKind { kPlain, kPrinted, kServo, kTable, kWood, kBrushedMetal };
 
 struct Look {
     float3 color;
-    float3 printedAlong;
+    float3 patternAlong;  // Across the printed layers, or along the grain of wood and the scratches of brushed metal.
     float roughness;
     float metallic;
     int kind;
@@ -35,6 +35,10 @@ inline float3 transformDirection(METAL_DEVICE const float4* rows, float3 v) {
 }
 inline float3 transformPoint(METAL_DEVICE const float4* rows, float3 p) {
     return transformDirection(rows, p) + vec3(rows[0].w, rows[1].w, rows[2].w);
+}
+inline float3 stretchOf(METAL_DEVICE const float4* rows) {
+    return vec3(length(vec3(rows[0].x, rows[1].x, rows[2].x)), length(vec3(rows[0].y, rows[1].y, rows[2].y)),
+                length(vec3(rows[0].z, rows[1].z, rows[2].z)));
 }
 inline float3 turnedNormal(METAL_DEVICE const float4* inverseRows, float3 n) {
     return normalize(inverseRows[0].xyz * n.x + inverseRows[1].xyz * n.y + inverseRows[2].xyz * n.z);

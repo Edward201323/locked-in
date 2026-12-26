@@ -57,6 +57,7 @@ inline float smoothstep(float low, float high, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 inline float2 floor(float2 v) { return simd::floor(v); }
+inline float3 floor(float3 v) { return simd::floor(v); }
 inline float3 fract(float3 v) { return v - simd::floor(v); }
 inline float2 fract(float2 v) { return v - simd::floor(v); }
 inline float2 abs(float2 v) { return simd::fabs(v); }

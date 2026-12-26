@@ -10,6 +10,7 @@
 #include "kinematics.h"
 #include "mesh_list.h"
 #include "part_file.h"
+#include "part_looks.h"
 #include "robot_model.h"
 #include "scene_file.h"
 #include "scene_layout.h"
@@ -442,6 +443,7 @@ SavedScene sceneWithEverything(const std::string& folder) {
         part.densityKgPerM3 = random.between(kDensityKgPerM3.low, kDensityKgPerM3.high);
         part.friction = random.next();
         part.bounce = random.next();
+        part.look = kPartMaterials[(&part - parts.data()) % std::size(kPartMaterials)].look;
         part.isAnchored = random.next() < 0.5;
     }
     saved.layout.gravityMetresPerSecond2 = 1.0 / 3;
@@ -575,6 +577,7 @@ void testSceneFiles(const std::string& folder) {
         {replaced("density=\"", "density=\"-"), "the density of part <0> & \"more\" is missing or wrong"},
         {replaced("friction=\"0", "friction=\"3"), "the friction of part <0> & \"more\" is missing or wrong"},
         {replaced("bounce=\"0", "bounce=\"nan"), "the bounce of part <0> & \"more\" is missing or wrong"},
+        {replaced("look=\"Plastic", "look=\"Marble"), "the look of part <0> & \"more\" is missing or wrong"},
         {replaced("floor=\"-0", "floor=\"nan"), "the floor of the scene is missing or wrong"},
         {replaced("depth=\"0.6", "depth=\"0.001"), "the depth of part <7> & \"more\" is missing or wrong"},
         {replaced("painted=\"false", "painted=\"maybe"), "the painted of part <8> & \"more\" is missing or wrong"},
@@ -673,7 +676,7 @@ void testOlderSceneFiles(const std::string& folder) {
     SavedScene everything = sceneWithEverything(folder);
     CHECK_MSG(saveScene(path, everything, error), error);
     std::string text = readFile(path + "/scene.xml");
-    text = std::regex_replace(text, std::regex(" (gravity|anchored|density|friction|bounce)=\"[^\"]*\""), "");
+    text = std::regex_replace(text, std::regex(" (gravity|anchored|density|friction|bounce|look)=\"[^\"]*\""), "");
     text.replace(text.find("version=\"3\""), 11, "version=\"2\"");
     writeFile(path + "/scene.xml", text);
     CHECK_MSG(open(path, opened, error), error);
@@ -685,9 +688,34 @@ void testOlderSceneFiles(const std::string& folder) {
         again.id = original.id;
         again.stl = original.stl;
         again.isAnchored = original.isAnchored;
-        makeOf(again, {"", original.densityKgPerM3, original.friction, original.bounce});
+        makeOf(again, {"", original.densityKgPerM3, original.friction, original.bounce, original.look});
         CHECK_MSG(again == original, "part " + std::to_string(i));
     }
+
+    test("scene file: in a scene saved before materials had a look, a part looks like what it is made of");
+    SavedScene ofAll;
+    for (const PartMaterial& material : kPartMaterials) {
+        ofAll.layout.parts.push_back(tableOf({0.3, 0.2, 0.05}, 0, 0, 0));
+        makeOf(ofAll.layout.parts.back(), material);
+    }
+    ofAll.layout.parts.push_back(ofAll.layout.parts[2]);
+    ofAll.layout.parts.back().friction = 0.123;
+    Part robot = partOf(PartShape::Robot, Part{}.sizeMetres);
+    robot.robot = loaded().robot;
+    robot.followsArm = robot.isAnchored = true;
+    ofAll.layout.parts.push_back(robot);
+    CHECK_MSG(saveScene(path, ofAll, error), error);
+    text = readFile(path + "/scene.xml");
+    const std::string withoutLooks = std::regex_replace(text, std::regex(" look=\"[^\"]*\""), "");
+    CHECK(withoutLooks != text);
+    writeFile(path + "/scene.xml", withoutLooks);
+    CHECK_MSG(open(path, opened, error), error);
+    CHECK(opened.layout.parts.size() == std::size(kPartMaterials) + 2);
+    if (opened.layout.parts.size() != std::size(kPartMaterials) + 2) return;
+    for (size_t i = 0; i < std::size(kPartMaterials); ++i) {
+        CHECK_MSG(materialOf(opened.layout.parts[i]) == &kPartMaterials[i], kPartMaterials[i].name);
+    }
+    CHECK(opened.layout.parts[std::size(kPartMaterials)].look == kPlastic.look);
 }
 
 void testMaterials(const std::string& folder) {
@@ -712,7 +740,52 @@ void testMaterials(const std::string& folder) {
     for (Triangle& triangle : insideOut) std::swap(triangle[0], triangle[1]);
     CHECK_NEAR(weigh(partOf(read(insideOut, folder)), 1000), 0.024, 1e-7);
 
-    test("scene: a material is known by its numbers, and a number of one's own makes it none of them");
+    test("scene: plastic looks as parts did before materials had a look, and no other material looks like it");
+    CHECK(kPlastic.look == (MaterialLook{0.45, 0, Pattern::None, 0}) && kTableTop.look == kPlastic.look);
+    CHECK(Part{}.look == kPlastic.look);
+    for (const PartMaterial& one : kPartMaterials) {
+        for (const PartMaterial& other : kPartMaterials) {
+            const bool looksTheSame = &one == &other || (one.isOnlyForTables ? &other == &kPartMaterials[0]
+                                                         : other.isOnlyForTables && &one == &kPartMaterials[0]);
+            CHECK_MSG((one.look == other.look) == looksTheSame, std::string(one.name) + " and " + other.name);
+        }
+    }
+
+    test("scene: a part of plastic is drawn as parts were before materials had a look, whatever its shape and color");
+    std::vector<Part> plastic = {partOf(PartShape::Box, {0.04, 0.05, 0.06}), partOf(PartShape::Ball, {0.04, 0.05, 0.06}),
+                                 partOf(PartShape::Cylinder, {0.04, 0.05, 0.06}), partOf(makeReady(wedge(folder))),
+                                 tableOf({0.6, 0.4, 0.1}, 0, 0, 0)};
+    for (size_t i = 0; i < plastic.size(); ++i) {
+        plastic[i].color = {0.17 * i, 0.9 - 0.2 * i, 0.2 + 0.15 * i};
+        const std::vector<PartLook> looks = looksOf(plastic[i]);
+        CHECK(looks.size() == 1);
+        const Material& drawn = looks[0].material;
+        CHECK(length(drawn.color - screenRgbOf(plastic[i].color) * 0.93) == 0);
+        CHECK(drawn.roughness == 0.45 && drawn.metallic == 0 && drawn.pattern == Pattern::None);
+    }
+
+    test("scene: a part has the look of its material and its own color, and a table that is not painted a bare one");
+    for (const PartMaterial& material : kPartMaterials) {
+        for (Part part : plastic) {
+            const Vec3 plasticColor = looksOf(part)[0].material.color;
+            makeOf(part, material);
+            const Material drawn = looksOf(part)[0].material;
+            CHECK_MSG(drawn.roughness == material.look.roughness && drawn.metallic == material.look.metallic &&
+                      drawn.pattern == material.look.pattern, material.name);
+            CHECK_MSG((length(drawn.color - plasticColor) < 1e-12) == (material.look.paleness == 0), material.name);
+            part.isPainted = false;
+            const bool isLinoleumOnPlywood = material.look == kTableTop.look;
+            CHECK_MSG(hasTableTopsOwnLook(part) == isLinoleumOnPlywood, material.name);
+            CHECK_MSG(looksOf(part).size() == (isLinoleumOnPlywood ? 2 : 1), material.name);
+        }
+    }
+    Part plank = plastic[0];
+    makeOf(plank, kPartMaterials[1]);
+    CHECK(length(looksOf(plank)[0].material.patternAlong - Vec3{0, 0, 1}) == 0);
+    plank.sizeMetres.y = 0.2;
+    CHECK(length(looksOf(plank)[0].material.patternAlong - Vec3{0, 1, 0}) == 0);
+
+    test("scene: a material is known by its numbers and its look, and a number of one's own makes it none of them");
     Part box = partOf(PartShape::Box, {0.04, 0.04, 0.04});
     Part table = tableOf({0.6, 0.4, 0.1}, 0, 0, 0);
     for (const PartMaterial& material : kPartMaterials) {
@@ -724,7 +797,11 @@ void testMaterials(const std::string& folder) {
         CHECK_MSG(isOfferedFor(material, box) == !material.isOnlyForTables, material.name);
         table.bounce += 0.01;
         CHECK_MSG(!materialOf(table), material.name);
+        CHECK_MSG(table.look == material.look, material.name);
     }
+    makeOf(box, kPartMaterials[1]);
+    box.look = kPlastic.look;
+    CHECK(!materialOf(box));
 
     test("scene: another material is a change to undo and to save, but nothing stands anywhere else for it");
     const SceneLayout start = startingLayout(loaded().robot);
@@ -733,6 +810,9 @@ void testMaterials(const std::string& folder) {
     makeOf(rubber.parts[1], kPartMaterials[3]);
     rubber.parts[1].isAnchored = false;
     CHECK(!(rubber == start) && haveSameSurroundings(rubber, start));
+    SceneLayout onlyLooksLikeRubber = start;
+    onlyLooksLikeRubber.parts[1].look = kPartMaterials[3].look;
+    CHECK(!(onlyLooksLikeRubber == start) && !wouldBeSavedAlike(onlyLooksLikeRubber, start));
     SceneLayout onMoon = start;
     onMoon.gravityMetresPerSecond2 = 1.6;
     CHECK(!(onMoon == start) && haveSameSurroundings(onMoon, start));

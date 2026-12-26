@@ -227,6 +227,13 @@ kernel void previewGuide(uint2 at [[thread_position_in_grid]],
     guideOut.write(toNearestHalf4(withNoises(sum)), at);
 }
 
+namespace pathtracer {
+
+// The scratches of metal are divided out of its light before that is smoothed, and put back at full size.
+inline float shareMirroredBy(thread const Surface& metal) { return max(luminance(metal.mirror), 0.001f); }
+
+}
+
 // Matte light and shine of each light pixel, each with paths of its own.
 kernel void previewExpose(uint2 at [[thread_position_in_grid]],
                           constant Preview& preview [[buffer(kPreviewBuffer)]],
@@ -267,9 +274,11 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     float2 lampsFromAfar = float2(0.0f);
     float3 matteColor = float3(0.0f);
     bool isTranslucent = false;
+    // Metal has no matte light, so all its paths show what is mirrored.
+    const bool isOfMetal = hitsThing && firstPlacement->look.kind == kBrushedMetal;
     for (uint part = 0; part < 2u * samples; ++part) {
-        const bool isMatte = part % 2u == 0u;
-        const uint seed = preview.seed + (isMatte ? 0u : kSeedStepOfShine);
+        const bool isMatte = part % 2u == 0u && !isOfMetal;
+        const uint seed = preview.seed + (part % 2u == 0u ? 0u : kSeedStepOfShine);
         Path path = startPath(ray, zOrderBlueNoiseRandomFor(at.x, at.y, preview.firstSample + part / 2u, seed,
                                                             kLog2OfPathsInPicture));
         path.firstReflection = isMatte ? FirstReflection::Matte : FirstReflection::Shine;
@@ -299,20 +308,23 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
         }
     }
     const float count = float(samples);
+    const float countOfRest = isOfMetal ? 2.0f * count : count;
     // One path alone cannot tell how much it is off.
-    const auto noiseOf = [&](float3 average, float squaredSum) {
+    const auto noiseOf = [&](float3 average, float squaredSum, float paths) {
         const float brightness = luminance(average);
-        if (samples == 1u) return kNoiseOfOnePath * brightness;
-        return sqrt(max(squaredSum / count - square(brightness), 0.0f) / (count - 1.0f));
+        if (paths == 1.0f) return kNoiseOfOnePath * brightness;
+        return sqrt(max(squaredSum / paths - square(brightness), 0.0f) / (paths - 1.0f));
     };
     matteColor = max(matteColor, kMinMatteColor);
     const float3 matteLight = matteLightSum / count;
-    const float3 rest = restSum / count;
-    const float matteLightNoise = noiseOf(matteLight, squaredMatteLightSum) / luminance(matteColor);
+    const float3 rest = restSum / countOfRest;
+    const float matteLightNoise = noiseOf(matteLight, squaredMatteLightSum, count) / luminance(matteColor);
     const float2 fromAfar = lampsFromAfar / count / luminance(matteColor);
     matteLightOut.write(toNearestHalf4(float4(matteLight / matteColor, matteLightNoise)), at);
-    restOut.write(toNearestHalf4(float4(rest, noiseOf(rest, squaredRestSum))), at);
-    shineOut.write(min(float4(imageNearnessSum / count, alpha, fromAfar), kLargestInHalf), at);
+    const float mirrored =
+        isOfMetal ? shareMirroredBy(surfaceOf(first, *firstPlacement, room, -ray.direction, true)) : 1.0f;
+    restOut.write(toNearestHalf4(float4(rest, noiseOf(rest, squaredRestSum, countOfRest)) / mirrored), at);
+    shineOut.write(min(float4(imageNearnessSum / countOfRest, alpha, fromAfar), kLargestInHalf), at);
     const float nearness = min(nearnessSum / count, kLargestInHalf);
     reachOut.write(toNearestHalf4(float4(nearness, isTranslucent ? 1.0f : 0.0f, 0.0f, 0.0f)), at);
 }
@@ -413,6 +425,7 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
                               [[texture(kHistoryFramesBeforeTexture)]]) {
     const float kMaxHistoryFramesOfStillThings = 8.0f;
     const float kReachOverSpreadOfShine = 0.3f;
+    const float kReachOverSpreadOfMetal = 1.0f;
     ReusableLight light = {matteLightIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
     const SeenSurface own = unpacked(surfaces.read(at).xy);
     const float alpha = shineIn.read(at).y;
@@ -557,7 +570,11 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
     // One over how far shine may be smoothed: a share of how far its lobe spreads on the way to what is mirrored.
     // A mirror image shifts less than the surface under it when the eye is near. That narrows its blur on the surface.
     const float nearnessOfEye = own.inverseDepth / length(direction);
-    const float shineReach = (imageNearness + nearnessOfEye) / (kReachOverSpreadOfShine * alpha);
+    const uint owner = ownerOf(own);
+    const bool isOfMetal = !isEmpty(own) && owner >= kFirstThingOwner && owner < kOwnerOfAllFurtherThings &&
+                           placements[owner - kFirstThingOwner].look.kind == kBrushedMetal;
+    const float reachOverSpread = isOfMetal ? kReachOverSpreadOfMetal : kReachOverSpreadOfShine;
+    const float shineReach = (imageNearness + nearnessOfEye) / (reachOverSpread * alpha);
     matteLightOut.write(toNearestHalf4(light.matte), at);
     restOut.write(toNearestHalf4(light.rest), at);
     guideOut.write(toNearestHalf4(withNoises(light.guide)), at);
@@ -762,6 +779,7 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     ray.direction = normalize(directionThroughFinePixel(preview, view, at));
     SeenSurface surface{float3(0.0f), 0.0f, kNoOwner};
     float3 matteColor = float3(1.0f);
+    float mirrored = 1.0f;
     float distance = kNoHitDistanceMetres;
     Found found;
     Surface seen;
@@ -775,6 +793,7 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
         isBareMetal = all(matteColor < 0.002f);
         surface.ownerAndFlag = min(kFirstThingOwner + uint(found.thing), kOwnerOfAllFurtherThings);
         if (isBareMetal) surface.ownerAndFlag |= kBareMetalFlag;
+        if (placement->look.kind == kBrushedMetal) mirrored = shareMirroredBy(seen);
     } else if (room.hasPaper) {
         distance = distanceToPaper(room, ray);
         if (distance < kNoHitDistanceMetres) {
@@ -812,7 +831,7 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     if (distance < kNoHitDistanceMetres) surface.inverseDepth = 1.0f / (distance * dot(ray.direction, view.forward));
     const uint4 packedSurface = uint4(packed(surface), 0u, 0u);
     fineSurfaces.write(packedSurface, at);
-    matteColorOut.write(float4(max(matteColor, kMinMatteColor), 0.0f), at);
+    matteColorOut.write(float4(max(matteColor, kMinMatteColor), mirrored), at);
     lampOut.write(toNearestHalf4(lamps), at);
     // The sign tells whether light walks through this surface before it shows.
     const bool isTranslucent = distance < kNoHitDistanceMetres && seen.isTranslucent;
@@ -1158,7 +1177,9 @@ kernel void previewCompose(uint2 at [[thread_position_in_grid]],
     for (int i = 0; i < min(room.softboxCount, 2); ++i) {
         matteLightSum += room.softboxes[i].radiance / luminance(room.softboxes[i].radiance) * fromAfarSum[i];
     }
-    const float3 light = matteLightSum / weightSum * matteColor.read(at).xyz + restSum / weightSum;
+    const float4 matteColorAndMirrored = matteColor.read(at);
+    const float3 light = matteLightSum / weightSum * matteColorAndMirrored.xyz +
+                         restSum / weightSum * matteColorAndMirrored.w;
     lightOut.write(toNearestHalf4(float4(light, 1.0f)), at);
 }
 

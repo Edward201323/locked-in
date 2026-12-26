@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../part_looks.h"
 #include "home_page.h"
 
 namespace {
@@ -181,8 +182,7 @@ void drawMaterial(Column& column, BuildState& build, SceneEditor& editor) {
     column.y += kListEdge + kPadding;
 }
 
-Color onScreen(const PartColor& color) {
-    const Vec3 rgb = screenRgbOf(color);
+Color toColor(Vec3 rgb) {
     return {static_cast<float>(rgb.x), static_cast<float>(rgb.y), static_cast<float>(rgb.z), 1};
 }
 
@@ -205,12 +205,13 @@ void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
         Part changed = part;
         changed.color = named.color;
         changed.isPainted = true;
-        swatch(named.name, onScreen(named.color), part == changed, changed);
+        swatch(named.name, toColor(screenRgbOf(named.color)), part == changed, changed);
     }
     if (canBePlain) {
         Part changed = part;
         changed.isPainted = false;
-        swatch("Plain", kPlainTableSwatch, !part.isPainted, changed);
+        const Color bare = hasTableTopsOwnLook(changed) ? kPlainTableSwatch : toColor(part.look.bareColor);
+        swatch("Plain", bare, !part.isPainted, changed);
     }
     const Icon arrow = build.showsColorSliders ? Icon::Down : Icon::Right;
     if (column.ui.iconButton(column.left + column.width - kArrowSize, column.y + (size - kArrowSize) / 2, kArrowSize,
