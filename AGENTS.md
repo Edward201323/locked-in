@@ -18,7 +18,7 @@
 ## To change X, look in Y (paths from `simulator/`)
 | X | Y |
 |---|---|
-| Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home for now: `src/app/build_page.cpp`; Toolbox: `toolbox_page.cpp`; World: `world_page.cpp`; Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics, all grey until it is connected: `physics_bar.cpp` |
+| Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home: `src/app/home_page.cpp` (tools, buttons, questions), `explorer.cpp` (the tree and its search), `properties.cpp` (the sections of what is picked); Toolbox: `toolbox_page.cpp`; World: `world_page.cpp`; Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics, all grey until it is connected: `physics_bar.cpp` |
 | Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`), `src/icons.cpp` (`Icon`); typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
 | What the menu says | `src/app/status_text.cpp` (`followMessages`): what the arm does or is asked about is pinned at the top of every page with its buttons (`drawPinned` in `menu_pages.cpp`), the rest is shown for a while over the 3D view |
 | What is drawn over the 3D view | `src/app/overlay.cpp` |
@@ -29,7 +29,7 @@
 | Keeping things out of each other | `src/solids/`: `placement.cpp` (`Placement`: how far a part can go, what is in the way, what it carries, a free place for a new one), `touching.cpp` (whether two things are inside each other, where they meet), `solid.cpp` (their real shape), `part_bodies.cpp` (from a `Part` to its solids) |
 | Robots as parts | `src/robot_model.cpp` (`RobotModel`); the one with `followsArm` is the arm, the others stand still |
 | Keeping the arm off every table and the floor | `src/app/arm_collision.cpp` (`Surfaces`, `ArmCollision` reads the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`. The arm is not stopped by other parts, they are only marked |
-| Parts in the 3D view: picking, dragging, lifting, the frames around them | `src/app/part_in_view.cpp`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/part_mesh.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
+| Parts in the 3D view: picking, dragging, lifting, the frames around them | `src/app/part_in_view.cpp`; the tool in hand and what it holds: `src/app/tool_in_hand.h`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/part_mesh.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
 | Reading a part's STL file, or several as one part, and what is said about a bad one | `src/part_file.cpp` (`readPartFiles`); beside the window's thread: `src/app/background_work.h`; what the styles need of it: `src/ready_mesh.cpp`; the Mac's file panel: `src/app/choose_files.mm` |
 | Saved scenes | `src/scene_file.cpp` (`saveScene`, `openScene`), a folder in `scenes/` with `scene.xml` and its STL files; the list of them: `src/app/scene_list.cpp` |
 | Meshes, and when they are forgotten | `src/mesh_list.h` (`MeshList`), `MeshHandle` in `src/scene.h`; the copies: `forgetUnusedMeshes` in `studio.cpp`, `forgetShapesLongUnused` in `src/pathtracer/chip.mm` |
@@ -80,7 +80,7 @@ No arm:
 | `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
-| `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, the Build page (`build_`), in the real program |
+| `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, building a scene (`build_`, `home_`, `explorer`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 

@@ -114,18 +114,14 @@ std::string whatOverlaps(const SceneEditor& editor) {
 }
 
 Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
-    if (!menu.build.filesAskedAbout.empty()) {
-        return {"Are these " + std::to_string(menu.build.filesAskedAbout.size()) +
-                    " files one object? Then they keep the positions they have to each other.",
-                false};
-    }
-    if (menu.build.choosingScene) return {"Pick a scene to open.", false};
+    if (!menu.build.filesAskedAbout.empty() || menu.build.choosingScene) return {};
     if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
     if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
     const std::string& name = editor.selected()->name;
     if (editor.selectedHangsInTheAir()) {
         return {name + " hangs in the air. \"Put down\" lowers it onto what is below.", false};
     }
+    if (menu.inHand.tool != Tool::Move) return {};
     return {"Drag " + name + " to move it, and the arrows above it to lift it.", false};
 }
 

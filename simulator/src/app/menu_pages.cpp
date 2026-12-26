@@ -41,8 +41,6 @@ void drawSupply(Column& column, const MotorRun& motors) {
 
 // While they cannot be dragged they stand where the arm on screen is.
 void drawServos(Column& column, PageContext& context) {
-    const char* const labels[kJointCount] = {"Shoulder pan", "Shoulder lift", "Elbow",
-                                             "Wrist flex",   "Wrist roll",    "Gripper"};
     ArmSession& session = context.session;
     Sliders& sliders = session.sliders;
     const bool usable = session.slidersUsable();
@@ -50,14 +48,10 @@ void drawServos(Column& column, PageContext& context) {
     column.caption("Servos");
     bool moved = false;
     for (int k = 0; k < kJointCount; ++k) {
-        const double range = sliders.high[k] - sliders.low[k];
-        double fraction = std::clamp((shown[k] - sliders.low[k]) / range, 0.0, 1.0);
-        const bool isGripper = k == kGripper;
-        const double value = std::round(isGripper ? shown[k] * 100 : shown[k] / kRadiansPerDegree) + 0.0;  // No "-0".
-        char text[32];
-        std::snprintf(text, sizeof text, isGripper ? "%.0f%%" : "%.0f°", value);
-        if (column.ui.slider(k, column.left, column.y, column.width, labels[k], text, fraction, usable)) {
-            sliders.goal[k] = sliders.low[k] + fraction * range;
+        ServoShown servo = servoShown(sliders, k, shown[k]);
+        if (column.ui.slider(k, column.left, column.y, column.width, kServoNames[k], servo.words, servo.fraction,
+                             usable)) {
+            sliders.goal[k] = sliders.low[k] + servo.fraction * (sliders.high[k] - sliders.low[k]);
             moved = true;
         }
         column.y += kSliderHeight;
@@ -475,6 +469,18 @@ void Column::name(const std::string& label) {
 
 void Column::note(const std::string& words) {
     y += ui.drawParagraph(left, y, width, words, theme::textSize, theme::dim);
+}
+
+const char* const kServoNames[kJointCount] = {"Shoulder pan", "Shoulder lift", "Elbow",
+                                              "Wrist flex",   "Wrist roll",    "Gripper"};
+
+ServoShown servoShown(const Sliders& sliders, int joint, double value) {
+    const bool isGripper = joint == kGripper;
+    const double number = std::round(isGripper ? value * 100 : value / kRadiansPerDegree) + 0.0;  // No "-0".
+    char words[32];
+    std::snprintf(words, sizeof words, isGripper ? "%.0f%%" : "%.0f°", number);
+    const double range = sliders.high[joint] - sliders.low[joint];
+    return {words, std::clamp((value - sliders.low[joint]) / range, 0.0, 1.0)};
 }
 
 std::string trimSpaces(const std::string& text) {

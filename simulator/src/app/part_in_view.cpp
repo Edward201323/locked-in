@@ -120,59 +120,63 @@ std::optional<ScreenPoint> upHandleOnScreen(const Part& part, const ViewOfScene&
     return handle;
 }
 
-void grabOrReleasePart(PartGrab& grab, bool usable, const Pointer& pointer, const ViewOfScene& view,
-                       SceneEditor& editor) {
+bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointer, const ViewOfScene& view,
+                          SceneEditor& editor) {
     if (!usable || !pointer.down) {
-        const bool wasClick = !pointer.down && view.camera.pose == grab.cameraWhenPressed;
-        if (usable && grab.pressedBesideParts && wasClick) editor.selectNothing();
-        grab = {};
-        return;
+        const auto grip = std::exchange(inHand.grip, {});
+        if (!usable) return false;
+        if (const LevelDrag* const drag = std::get_if<LevelDrag>(&grip)) return drag->isClick;
+        const PressInView* const press = std::get_if<PressInView>(&grip);
+        if (!press || !(view.camera.pose == press->cameraBefore)) return false;
+        if (press->partId) editor.select(*press->partId);
+        if (!press->partId) editor.selectNothing();
+        return press->partId.has_value();
     }
-    if (!pointer.pressedNow) return;
+    if (!pointer.pressedNow) return false;
     const Ray ray{view.camera.pose.eye, view.camera.rayThrough(pointer.x, pointer.y, view.size)};
-    const auto hold = [&](PartGrab::Way way, const Part& part, Vec3 at) {
-        grab = {};
-        grab.way = way;
-        grab.partId = part.id;
-        grab.grabbedAt = at;
-        grab.heightUnderMouse = heightOnVertical(ray.from, ray.direction, at).value_or(at.z);
-        grab.partXWhenGrabbed = part.xMetres;
-        grab.partYWhenGrabbed = part.yMetres;
-        grab.partUpWhenGrabbed = part.upMetres;
-    };
+    const bool moves = inHand.tool == Tool::Move;
     const Part* const selected = editor.selected();
-    if (selected && isOnHandle(pointer, upHandleOnScreen(*selected, view))) {
-        hold(PartGrab::Way::Up, *selected, topOf(*selected, boxAround(*selected, view)));
-        return;
+    if (moves && selected && isOnHandle(pointer, upHandleOnScreen(*selected, view))) {
+        const Vec3 top = topOf(*selected, boxAround(*selected, view));
+        const double height = heightOnVertical(ray.from, ray.direction, top).value_or(top.z);
+        inHand.grip = LiftDrag{selected->id, top, height, selected->upMetres};
+        return false;
     }
     const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
-    if (!found) {
-        grab.pressedBesideParts = true;
-        grab.cameraWhenPressed = view.camera.pose;
-        return;
+    if (!found || !moves) {
+        inHand.grip = PressInView{found ? std::optional<int>(found->partId) : std::nullopt, view.camera.pose};
+        return false;
     }
     editor.select(found->partId);
-    if (editor.selected()) hold(PartGrab::Way::Level, *editor.selected(), found->at);
+    const Part& part = *editor.selected();
+    inHand.grip = LevelDrag{part.id, found->at, part.xMetres, part.yMetres, pointer.x, pointer.y};
+    return false;
 }
 
-void dragPartWithMouse(const PartGrab& grab, const Pointer& pointer, const ViewCamera& camera, ViewSize view,
-                       SceneEditor& editor) {
+void dragWithTool(ToolInHand& inHand, const Pointer& pointer, const ViewCamera& camera, ViewSize view,
+                  SceneEditor& editor) {
+    const double kDragBeginsAfterPoints = 2;
     const Part* const part = editor.selected();
-    if (!grab.isHolding() || !part || part->id != grab.partId) return;
+    if (!part) return;
     const Vec3 ray = camera.rayThrough(pointer.x, pointer.y, view);
-    if (grab.way == PartGrab::Way::Up) {
-        const std::optional<double> height = heightOnVertical(camera.pose.eye, ray, grab.grabbedAt);
-        if (height) editor.raiseSelectedTo(grab.partUpWhenGrabbed + *height - grab.heightUnderMouse, kRaiseEdit);
+    if (const LiftDrag* const lift = std::get_if<LiftDrag>(&inHand.grip); lift && lift->partId == part->id) {
+        const std::optional<double> height = heightOnVertical(camera.pose.eye, ray, lift->grabbedAt);
+        if (height) editor.raiseSelectedTo(lift->partUpBefore + *height - lift->heightUnderMouse, kRaiseEdit);
         return;
     }
-    const std::optional<Vec3> under = onLevelPlane(camera.pose.eye, ray, grab.grabbedAt.z);
-    if (!under) return;
-    editor.dragSelectedTo(grab.partXWhenGrabbed + under->x - grab.grabbedAt.x,
-                          grab.partYWhenGrabbed + under->y - grab.grabbedAt.y, kDragEdit);
+    LevelDrag* const drag = std::get_if<LevelDrag>(&inHand.grip);
+    if (!drag || drag->partId != part->id) return;
+    if (std::hypot(pointer.x - drag->pressedX, pointer.y - drag->pressedY) > kDragBeginsAfterPoints) {
+        drag->isClick = false;
+    }
+    const std::optional<Vec3> under = onLevelPlane(camera.pose.eye, ray, drag->grabbedAt.z);
+    if (drag->isClick || !under) return;
+    editor.dragSelectedTo(drag->partXBefore + under->x - drag->grabbedAt.x,
+                          drag->partYBefore + under->y - drag->grabbedAt.y, kDragEdit);
 }
 
 void drawPartMarks(Ui& ui, const SceneEditor& editor, const ViewOfScene& view, const Pointer& pointer,
-                   const PartGrab& grab) {
+                   const ToolInHand& inHand) {
     const Color kPicked{1, 1, 1, 0.9f};
     const Color kInsideAnother{1, 0.25f, 0.18f, 1};
     const Part* const selected = editor.selected();
@@ -182,7 +186,8 @@ void drawPartMarks(Ui& ui, const SceneEditor& editor, const ViewOfScene& view, c
             drawBox(ui, boxAround(part, view), view, isInside ? kInsideAnother : kPicked);
         }
     }
-    if (!selected || editor.isLocked(*selected)) return;
+    if (inHand.tool != Tool::Move || !selected || editor.isLocked(*selected)) return;
     const std::optional<ScreenPoint> handle = upHandleOnScreen(*selected, view);
-    if (handle) drawUpHandle(ui, *handle, grab.way == PartGrab::Way::Up || isOnHandle(pointer, handle));
+    const bool isLifting = std::holds_alternative<LiftDrag>(inHand.grip);
+    if (handle) drawUpHandle(ui, *handle, isLifting || isOnHandle(pointer, handle));
 }

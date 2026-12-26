@@ -69,6 +69,19 @@ struct WrittenText {
     double left, top, right, bottom;
 };
 
+enum class RowClick { None, Row, FoldSign };
+
+struct TreeRow {
+    std::string label;
+    std::string words;
+    std::string kind;
+    Icon icon;
+    int depth = 0;
+    std::optional<bool> isOpen = std::nullopt;  // Only of a row that has others below it.
+    bool selected = false;
+    bool warns = false;
+};
+
 struct NumberField {
     int id;
     const char* name;
@@ -98,6 +111,8 @@ public:
     // Areas can be inside each other. The innermost one that the mouse is on takes the wheel, if it has more to show.
     double beginScroll(int id, double x, double y, double w, double h);
     void endScroll(double contentHeight, double& wheel);
+    // Before beginScroll: moves what is in sight just as far as it takes to have what is from `top` to `bottom` in it.
+    void scrollTo(int id, double visibleHeight, double contentHeight, double top, double bottom);
 
     void line(double x0, double y0, double x1, double y1, double width, Color color);
 
@@ -112,6 +127,8 @@ public:
     double paragraphHeight(double width, const std::string& words, double size);
 
     bool button(double x, double y, double w, double h, const std::string& label, const ButtonLook& look = {});
+    // An icon over its name.
+    bool toolButton(double x, double y, double w, double h, const std::string& label, Icon kind, bool active);
     bool iconButton(double x, double y, double size, Icon kind, const std::string& label);
 
     int segmentedChoice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current,
@@ -122,8 +139,15 @@ public:
     // `wordsEndAt` leaves room at the right for what the caller draws there.
     bool row(double x, double y, double w, double h, const std::string& label, bool selected, double wordsEndAt = 1e9);
 
+    RowClick treeRow(double x, double y, double w, double h, const TreeRow& row);
+    bool foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen);
+    // Shows `words`, and a click on it opens the list that the caller draws.
+    bool dropDown(double x, double y, double w, const std::string& label, const std::string& words, bool isOpen);
+
     void title(double x, double y, double w, double h, const std::string& label);
     void caption(double x, double y, double h, const std::string& label);
+    // What is in brackets at its end, such as a unit, is smaller and fainter.
+    void label(double x, double y, double w, double h, const std::string& words);
 
     bool slider(int id, double x, double y, double w, const std::string& label, const std::string& valueText,
                 double& fraction, bool enabled = true);
@@ -134,6 +158,10 @@ public:
 
     FieldResult textField(int id, double x, double y, double w, std::string& text, size_t maxLength,
                           const std::string& whenEmpty = "");
+
+    // Looks like text that ends at `right`, and becomes a field under the mouse.
+    FieldResult quietTextField(int id, double right, double y, double h, double widest, std::string& text,
+                               size_t maxLength);
 
     // Typed in after a click, or changed by dragging sideways.
     bool numberField(const NumberField& field, double x, double y, double w, double& value, bool enabled = true);
@@ -193,6 +221,7 @@ private:
     void dot(double centreX, double centreY, double radius, Color color);
     void glyph(double x, double y, int characterIndex, double pointsPerAtlasPixel, Color color);
     std::vector<std::string> wrapLines(const std::string& words, double width, double size) const;
+    void iconOverWords(const Box& box, Icon kind, const std::string& words, Color ink);
     void labelWithKey(const Box& box, const std::string& label, double size, Color ink, Color keyInk, bool centred);
     void noteText(double x, double y, const std::string& words, double size);
     void drawBatch(const Batch& batch, size_t endVertex);
@@ -203,8 +232,10 @@ private:
     size_t cursorPositionAt(double mouseX, double textLeft, const std::string& text) const;
     void clickTextField(int id, double textLeft, const std::string& text);
     FieldResult editTextField(double textLeft, TypedText kind, std::string& text, size_t maxLength);
-    void drawTextField(const Box& box, double textLeft, const std::string& text, bool isFocused, bool hovered,
-                       bool enabled = true);
+    void drawTextField(const Box& box, double textLeft, const std::string& text, bool isFocused, bool hovered);
+    void drawFieldBack(const Box& box, bool isFocused, bool hovered, bool enabled);
+    void drawTypedText(const Box& box, double textLeft, const std::string& text);
+    bool isFocusedField(int id);
     void drawColoredEdge(const Box& box, Color color);
     bool editNumber(const NumberField& field, double textLeft, double& value);
     bool dragNumber(const NumberField& field, bool pressed, double& value);
@@ -231,6 +262,7 @@ private:
 
     int focused_ = -1;
     bool keepsFocusThisFrame_ = false;
+    bool focusedFieldIsShown_ = false;
     bool selectsAllWhenFocused_ = false;
     bool selecting_ = false;
     double lastClickSeconds_ = -10;

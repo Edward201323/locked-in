@@ -54,6 +54,14 @@ struct PageContext {
     double& wheelNotches;
 };
 
+// A joint's name, its place between its limits, and its angle in words.
+struct ServoShown {
+    std::string words;
+    double fraction;
+};
+extern const char* const kServoNames[kJointCount];
+ServoShown servoShown(const Sliders& sliders, int joint, double value);
+
 std::string trimSpaces(const std::string& text);
 
 // A list with a fixed number of rows in sight. It takes the wheel while the mouse is on it.
@@ -72,7 +80,7 @@ void drawLeavingQuestion(Column& column, PageContext& context);
 // Physics is not connected yet, so none of these buttons can be pressed.
 void drawPhysicsBar(Column& column);
 
-void drawBuildPage(Column& column, PageContext& context);
+void drawHomePage(Column& column, PageContext& context);
 void drawToolboxPage(Column& column, PageContext& context);
 void drawWorldPage(Column& column, PageContext& context);
 void drawArmPage(Column& column, PageContext& context);

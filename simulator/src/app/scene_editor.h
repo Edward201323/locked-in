@@ -61,6 +61,8 @@ public:
     void putSelectedDown();
     void changeGravity(double metresPerSecond2, EditId edit);
     void editsEnded();
+    // Takes back what has changed since the drag began that is going on.
+    void giveUpEdit();
 
     void addShape(PartShape shape);
     void addFiles(const std::vector<std::filesystem::path>& paths, FilesBecome become);

@@ -1678,15 +1678,25 @@ def close_to(got, wanted, within=1e-6) -> bool:
 
 
 READ = "wait-for scene_busy 0 20"  # files are read and written beside the window
-BUILD = PHYSICS_BAR + "|Scene|Save|Open|New|Undo|Add|+ Box|+ Ball|+ Cylinder|+ Table|+ SO-101|+ STL files|In this scene|SO-101|table"
+HOME = PHYSICS_BAR + "|Select|Move|Scale|Rotate|+ Part|Anchor|Copy|Delete|Undo|Explorer|Workspace|SO-101|table|Properties|Scene|Save|Open|New"
 
 
-SCENE_NAME, PART_NAME = "focus 200", "focus 201"  # the text boxes
+SCENE_NAME, PART_NAME, SEARCH = "focus 200", "focus 201", "focus 202"  # the text boxes
+# The scene's own buttons show while no part is picked.
+OPEN, NEW = ["click-on Workspace", "click-on Open"], ["click-on Workspace", "click-on New"]
 FIELD_OF_VIEW = 38  # degrees, from top to bottom
 
 
 def typed(field: str, text: str) -> list[str]:
     return [f"click-on {field}", f"type ^{text}", "key enter"]
+
+
+def from_toolbox(*things: str) -> list[str]:
+    return ["click-on Toolbox", *(f"click-on {thing}" for thing in things), "click-on Home"]
+
+
+def made_of(material: str) -> list[str]:
+    return ["click-on Material", f"click-on {material}"]
 
 
 def table_with(**fields) -> list[str]:
@@ -1701,12 +1711,12 @@ def build_parts(c, root, port):
     """The page where a scene is built: adding shapes, and moving, turning, resizing, colouring, naming, copying and deleting them."""
     folder = make_folder(root, "build-parts", {})
     run = simulate(folder, port, [
-        "wait 0.3", "wait 0.1", "state empty", "click-on + Box", "click-on + Ball", "click-on + Cylinder", "state added",
+        "wait 0.3", "wait 0.1", "state empty", "click-on + Part", *from_toolbox("Ball", "Cylinder"), "state added",
         "click-on box-1", "state chosen", *typed("Part Y", "-17"), *typed("Part width", "12"), *typed("Part height", "2.5"), "state resized",
         "click-on Keep proportions", *typed("Part width", "6"), "state in_proportion",
         *typed("Part X", "3"), *typed("Part Y", "-15.5"), *typed("Part up", "7"), "state placed", *typed("Part X", "70"), "state in_the_air", "click-on Put down", "state on_floor", "click-on Undo", "click-on Undo",
         "click-on Turn about X", "type ^90", "key tab", "type ^20", "key tab", "type ^-45", "key enter", "state turned",
-        "click-on Green", "state green", "slide Hue 0.5", "slide Strength 1", "slide Brightness 0", "state own_color",
+        "click-on Green", "state green", "click-on More colors", "slide Hue 0.5", "slide Strength 1", "slide Brightness 0", "state own_color",
         "click-on Copy", "state copied", "click-on Copy", "state copied_again", "key delete", "state deleted", "key cmd-z", "state undone",
         PART_NAME, "wait 0.1", "type ^left wall", "key enter", "state named",
         # numbers that cannot be
@@ -1719,14 +1729,14 @@ def build_parts(c, root, port):
     ], STUDIO)
     c.ran_clean(run)
     empty, added = run["empty"], run["added"]
-    c("the page begins with the arm and the table, and nothing else", empty["controls"] == menu(BUILD) and list(things(empty)) == ["SO-101", "table"], empty["controls"])
+    c("the page begins with the arm and the table, and nothing else", empty["controls"] == menu(HOME) and list(things(empty)) == ["SO-101", "table"], empty["controls"])
     c("a new scene has nothing to save or undo", (empty["scene_unsaved"], empty["undo_steps"], empty["scene"]) == ("0", "0", ""), empty["scene_unsaved"])
     now = parts(added)
-    c("each button adds its shape", [(p.name, p.shape) for p in now.values()] == [("box-1", "box"), ("ball-1", "ball"), ("cylinder-1", "cylinder")], added["parts"])
+    c("+ Part and the Toolbox add their shapes", [(p.name, p.shape) for p in now.values()] == [("box-1", "box"), ("ball-1", "ball"), ("cylinder-1", "cylinder")], added["parts"])
     c("... each in a colour and a place of its own", len({tuple(p.color) for p in now.values()}) == 3 and len({tuple(p.place) for p in now.values()}) == 3, added["parts"])
     top = top_of(added)
     c("... standing on the table", all(close_to([p.middle[2]], [top + p.size[2] / 2], 1e-4) for p in now.values()), added["parts"])
-    c("the newest is the one picked, with its own fields", added["picked"] == "cylinder-1" and {"Copy", "Delete", "Part width", "Turn about Z", "Hue"} <= set(controls(added)), added["controls"])
+    c("the newest is the one picked, with its own fields", added["picked"] == "cylinder-1" and {"Copy", "Delete", "Part width", "Turn about Z", "Material", "More colors", "Friction"} <= set(controls(added)), added["controls"])
     c("clicking a part in the list picks it", run["chosen"]["picked"] == "box-1", run["chosen"]["picked"])
 
     box = lambda name, part="box-1": parts(run[name])[part]
@@ -1771,12 +1781,130 @@ def build_parts(c, root, port):
     c("on another page neither Delete nor the mouse changes a part", run["elsewhere"]["parts"] == run["dragged_elsewhere"]["parts"] == run["dragged_back"]["parts"], run["dragged_elsewhere"]["parts"])
 
 
+def home_tools(c, root, port):
+    """The four tools in the 3D view: what a click and a drag do with each, and Esc in the middle of a drag."""
+    folder = make_folder(root, "home-tools", {})
+    drag = lambda across, name: [f"dragpart box-1 {across} 0", "wait 1.6", f"state {name}"]
+    picking = [step for tool in ("Select", "Scale", "Rotate") for step in ("key r", THERE, "click-on Workspace", f"click-on {tool}", *drag(0, tool + "_clicked"), "click-on Workspace", *drag(90, tool + "_dragged"))]
+    run = simulate(folder, port, [
+        "wait 0.3", "state start", "click-on + Part", *typed("Part X", "28"), "state built", *picking,
+        "key r", THERE, "click-on Move", "click-on Workspace", *drag(90, "moved"), "click-on Undo", "state moved_back",
+        "dragpart box-1 90 0", "wait 0.6", "state dragging", "key esc", "wait 0.1", "state given_up", "wait 1.4", "state let_go",
+        "click-on Toolbox", *drag(60, "dragged_on_toolbox"), *drag(0, "clicked_on_toolbox"), "quit"], STUDIO)
+    c.ran_clean(run)
+    built = run["built"]
+    c("Move is the tool to begin with", run["start"]["tool"] == "move", run["start"]["tool"])
+    for tool in ("Select", "Scale", "Rotate"):
+        clicked, dragged = run[tool + "_clicked"], run[tool + "_dragged"]
+        c(f"{tool}: a click on a part picks it", (clicked["tool"], clicked["picked"]) == (tool.lower(), "box-1") and clicked["heading_deg"] == built["heading_deg"], (clicked["tool"], clicked["picked"]))
+        c(f"{tool}: a drag over a part turns the camera, and picks nothing", dragged["heading_deg"] != clicked["heading_deg"] and dragged["picked"] == "", (dragged["heading_deg"], dragged["picked"]))
+        c(f"{tool}: ... and the part stays where it is", clicked["parts"] == dragged["parts"] == built["parts"], dragged["parts"])
+    moved = run["moved"]
+    c("Move: a drag takes the part along and picks it, and the camera stays", moved["parts"] != built["parts"] and moved["picked"] == "box-1" and moved["heading_deg"] == built["heading_deg"], (moved["parts"], moved["picked"]))
+    c("... in one step to undo", run["moved_back"]["parts"] == built["parts"], run["moved_back"]["parts"])
+    c("Esc in the middle of a drag puts the part back", run["dragging"]["parts"] != built["parts"] and run["given_up"]["parts"] == built["parts"] and run["given_up"]["undo_steps"] == run["moved_back"]["undo_steps"], run["given_up"]["parts"])
+    c("... and what is left of the drag moves neither it nor the camera", (run["let_go"]["parts"], run["let_go"]["heading_deg"]) == (built["parts"], built["heading_deg"]), run["let_go"]["heading_deg"])
+    c("parts are dragged with the Toolbox open too, and it stays open", run["dragged_on_toolbox"]["parts"] != built["parts"] and run["dragged_on_toolbox"]["shown"] == "Toolbox", run["dragged_on_toolbox"]["shown"])
+    c("... and a click on one shows it on Home", (run["clicked_on_toolbox"]["shown"], run["clicked_on_toolbox"]["picked"]) == ("Home", "box-1"), run["clicked_on_toolbox"]["shown"])
+
+
+def tree(state: dict) -> list[str]:
+    """The rows of the Explorer that are in sight."""
+    on_page = controls(state)
+    return [label for label in on_page[on_page.index("Explorer") + 1:on_page.index("Properties")] if label != "Save"]
+
+
+JOINTS = SERVOS.split("|")[1:]
+
+
+def explorer(c, root, port):
+    """The Explorer: the scene as a tree, with the joints of each robot, and a search. Below it are the properties of what is picked."""
+    folder = make_folder(root, "explorer", {})
+    run = simulate(folder, port, [
+        "wait 0.3", "state start", "click-on SO-101", "state robot", "click-on Elbow", "state joint", "key delete", "state joint_after_delete", "click-on SO-101", "state robot_again", "click-on SO-101", "state folded",
+        *from_toolbox("Ball", "SO-101"), "click-on SO-101-2", "click-on Elbow of SO-101-2", "state other_joint", "click-on SO-101-2", "click-on SO-101-2",
+        SEARCH, "wait 0.1", "type ^BA", "state found", "click-on ball-1", "state found_picked", SEARCH, "wait 0.1", "type ^elb", "state joints_found", "type ^no such thing", "state none", "key esc", "state cleared",
+        "click-on Transform", "state section_folded", "click-on Transform", "click-on Anchor", "state anchored", "click-on Undo", "state unanchored", "quit"], STUDIO)
+    c.ran_clean(run)
+    start, robot, joint = run["start"], run["robot"], run["joint"]
+    c("the tree begins with the scene, the robot and the table", tree(start) == ["Workspace", "SO-101", "table"], tree(start))
+    c("... and says what each of them is", says(start, "Robot") and says(start, "Table"), texts(start))
+    c("nothing is picked, so the properties are the scene's", {"Scene", "Save", "Open", "New"} <= set(controls(start)) and "Transform" not in controls(start), start["controls"])
+    c("a click on a robot picks it and opens it", robot["picked"] == "SO-101" and tree(robot) == ["Workspace", "SO-101", *JOINTS, "table"], tree(robot))
+    c("... and shows its own properties", {"Transform", "Part X", "Turn about Z", "Robot"} <= set(controls(robot)) and not {"Part width", "Appearance", "Part"} & set(controls(robot)), robot["controls"])
+    c("a joint shows its angle", {"Joint", "Angle"} <= set(controls(joint)) and "Transform" not in controls(joint) and any(re.fullmatch(r"-?\d+°", text.words) for text in texts(joint)), joint["controls"])
+    c("Delete does not take the robot away when a joint is picked", "SO-101" in things(run["joint_after_delete"]) and "cannot" not in run["joint_after_delete"]["status"], run["joint_after_delete"]["status"])
+    c("a click on the robot goes back to all of it", "Robot" in controls(run["robot_again"]) and "Elbow" in tree(run["robot_again"]), run["robot_again"]["controls"])
+    c("... and another one folds it", tree(run["folded"]) == ["Workspace", "SO-101", "table"], tree(run["folded"]))
+    c("each robot has joints of its own", run["other_joint"]["picked"] == "SO-101-2" and {"Joint", "Angle"} <= set(controls(run["other_joint"])) and "Elbow" not in tree(run["other_joint"]), tree(run["other_joint"]))
+    c("the search finds by a part of the name, in capitals or not", tree(run["found"]) == ["ball-1"], tree(run["found"]))
+    c("... and what it finds can be picked", run["found_picked"]["picked"] == "ball-1", run["found_picked"]["picked"])
+    c("it finds the joints of robots that are not open, and says whose they are", tree(run["joints_found"]) == ["Elbow", "Elbow of SO-101-2"] and says(run["joints_found"], "SO-101-2"), tree(run["joints_found"]))
+    c("where there is nothing it says so", tree(run["none"]) == [] and says(run["none"], "Nothing by that name."), tree(run["none"]))
+    c("Esc empties the search", tree(run["cleared"]) == ["Workspace", "SO-101", "table", "ball-1", "SO-101-2"], tree(run["cleared"]))
+    c("a section folds, and the others stay", "Part X" not in controls(run["section_folded"]) and {"Transform", "Material", "Friction"} <= set(controls(run["section_folded"])), run["section_folded"]["controls"])
+    c("... and opens again", "Part X" in controls(run["anchored"]), run["anchored"]["controls"])
+    ball = lambda name: materials(run[name])["ball-1"].is_anchored
+    c("Anchor holds a part where it is, and the button becomes Unanchor", ball("anchored") and "Unanchor" in controls(run["anchored"]), run["anchored"]["controls"])
+    c("... and undo lets go of it", not ball("unanchored") and "Anchor" in controls(run["unanchored"]), run["unanchored"]["controls"])
+
+
+def home_many_parts(c, root, port):
+    """A scene with as many parts as there can be, all with long names: the tree scrolls, by itself too, and every word has room."""
+    folder = make_folder(root, "home-many", {})
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", "click-on Save", "wait 0.1", READ, "state saved", "quit"], STUDIO)
+    c.ran_clean(run)
+    saved = (folder / "scenes" / "scene-01" / "scene.xml").read_text()
+    box = re.search(r'<part name="box-1".*?/>', saved, re.S).group(0)
+    names = [f"Wide wooden workbench block number {n:03d}" for n in range(1, 119)]
+    at = lambda n: (f"{-0.6 + 0.05 * (n % 12):.3f}", f"{0.3 + 0.05 * (n // 12):.3f}")
+    placed = lambda n, name: re.sub(r' up="[^"]*"', ' up="0"', re.sub(r' y="[^"]*"', f' y="{at(n)[1]}"', re.sub(r' x="[^"]*"', f' x="{at(n)[0]}"', box.replace("box-1", name))))
+    (folder / "scenes" / "many").mkdir()
+    (folder / "scenes" / "many" / "scene.xml").write_text(saved.replace(box, "\n".join(placed(n, name) for n, name in enumerate(names))))
+    for size, over_tree in (((1280, 800), "1000 400"), ((900, 600), "640 400")):
+        run = simulate(folder, port, [
+            "wait 0.3", *OPEN, "click-on many", "wait 0.1", READ, "wait 0.2", "state top", f"wheel {over_tree} -20", "wait 0.2", "state middle", f"wheel {over_tree} -400", "wait 0.2", "state bottom",
+            f"click-on {names[-1]}", "state last_picked", f"wheel {over_tree} 400", "wait 0.2", "state top_again", "click-on Copy", "state full", "key delete", "click-on Undo", "wait 0.2", "state scrolled_by_itself",
+            SEARCH, "wait 0.1", "type ^number 07", "state found", f"wheel {over_tree.split()[0]} 90 -400", "wait 0.2", "state page_end", "quit"], STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        what = f"{size[0]} x {size[1]}"
+        c(f"{what}: all 120 are there", len(things(run["top"])) == 120 and not run["top"]["inside_each_other"], (len(things(run["top"])), run["top"]["status"]))
+        c(f"{what}: the tree shows the first of them", tree(run["top"])[:4] == ["Workspace", "SO-101", "table", names[0]], tree(run["top"]))
+        c(f"{what}: the wheel over the tree goes on through them", tree(run["middle"]) and set(tree(run["middle"])) <= set(names) and names[0] not in tree(run["middle"]), tree(run["middle"]))
+        c(f"{what}: ... to the last one", tree(run["bottom"])[-1] == names[-1], tree(run["bottom"]))
+        c(f"{what}: ... and back", tree(run["top_again"]) == tree(run["top"]), tree(run["top_again"]))
+        heads = [[text.top for text in texts(run[name]) if text.words == "Explorer"] for name in ("top", "middle", "bottom")]
+        c(f"{what}: ... while the page stays", heads[0] and heads[0] == heads[1] == heads[2], heads)
+        c(f"{what}: no more than 120 can be added", len(things(run["full"])) == 120 and "120 parts at most" in run["full"]["status"], run["full"]["status"])
+        c(f"{what}: a part that is picked elsewhere comes into sight", run["scrolled_by_itself"]["picked"] == names[-1] and names[-1] in tree(run["scrolled_by_itself"]), tree(run["scrolled_by_itself"]))
+        c(f"{what}: the search finds those with 07 in their number, and shows them from the first", tree(run["found"])[:9] == names[69:78], tree(run["found"]))
+        c(f"{what}: a long name ends in dots", any(text.words.startswith("Wide wooden") and text.words.endswith("...") for text in texts(run["top"])), "")
+        c(f"{what}: the page can be scrolled down to the last property", says(run["page_end"], "Density"), texts(run["page_end"])[-6:])
+        for name, state in run.states.items(): is_tidy(c, f"{what}, {name}", state)
+
+
+def home_tidy(c, root, port):
+    """Everything that Home can show, in a big and in a small window: no word is cut off, and all of it can be scrolled to."""
+    folder = make_folder(root, "home-tidy", {})
+    for size, over_page in (((1280, 800), "1000 90"), ((900, 600), "640 90")):
+        end = lambda name: [f"wheel {over_page} -400", "wait 0.2", f"state {name}_end", f"wheel {over_page} 400", "wait 0.2"]
+        run = simulate(folder, port, [
+            "wait 0.3", "state scene", *end("scene"), "click-on + Part", "state box", *end("box"), "click-on More colors", "click-on Material", "state box_open", *end("box_open"), "key esc",
+            "click-on table", "wait 0.1", "state table", *end("table"), "click-on SO-101", "state robot", *end("robot"), "click-on Wrist flex", "state joint", *end("joint"),
+            "click-on Workspace", "click-on Open", "state choosing", "quit"], STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        what = f"{size[0]} x {size[1]}"
+        for name, state in run.states.items(): is_tidy(c, f"{what}, {name}", state)
+        for name, last in {"scene": "New", "box": "Density", "box_open": "Density", "table": "Density"}.items():
+            c(f"{what}, {name}: the end of the page can be reached", says(run[name + "_end"], last), texts(run[name + "_end"])[-4:])
+
+
 def build_colors(c, root, port):
     """A part looks the colour that is picked for it."""
     folder = make_folder(root, "build-colors", {})
     names = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "White", "Black"]
     on_the_top = (575, 528)
-    steps = ["wait 0.5", "click-on + Box", *typed("Part X", "20"), *typed("Part Y", "0"), *typed("Part width", "9"), *typed("Part depth", "9")]
+    steps = ["wait 0.5", "click-on + Part", *typed("Part X", "20"), *typed("Part Y", "0"), *typed("Part width", "9"), *typed("Part depth", "9")]
     for name in names: steps += [f"click-on {name}", "wait 0.2", f"state {name}", f"shot {name}", "wait 0.1"]
     run = simulate(folder, port, [*steps, "quit"], STUDIO)
     c.ran_clean(run)
@@ -1792,9 +1920,9 @@ def build_materials(c, root, port):
     folder = make_folder(root, "build-materials", {"wave": wave(20)})
     whole = "wait-for traced done 60"
     run = simulate(folder, port, [
-        "wait 0.3", "click-on + Box", whole, "state plastic", "click-on Rubber", "wait 1", "state rubber", "click-on Undo", "state undone",
-        "click-on Metal", *typed("Part width", "8"), "state bigger", "click-on Ice", "click-on Save", READ, "state saved", "click-on New", "state new",
-        "click-on Open", "click-on scene-01", READ, "state opened", "quit"])
+        "wait 0.3", "click-on + Part", "wheel 1000 600 -400", whole, "state plastic", *made_of("Rubber"), "wait 1", "state rubber", "click-on Undo", "state undone",
+        *made_of("Metal"), *typed("Part width", "8"), "state bigger", "slide Friction 0.6", "state by_hand", *made_of("Ice"), "click-on Save", READ, "state saved", *NEW, "state new",
+        *OPEN, "click-on scene-01", READ, "state opened", "quit"])
     c.ran_clean(run)
     now = lambda name, part="box-1": materials(run[name])[part]
     plastic, rubber, bigger = now("plastic"), now("rubber"), now("bigger")
@@ -1806,6 +1934,9 @@ def build_materials(c, root, port):
     c("it does not look any different, so the picture is not traced anew", run["rubber"]["traces_started"] == run["plastic"]["traces_started"] and run["rubber"]["traced"] == "done", run["rubber"]["traces_started"])
     c("one undo brings the plastic back", run["undone"]["materials"] == run["plastic"]["materials"], run["undone"]["materials"])
     c.near("a bigger part weighs more", bigger.mass, 1.0048, 1e-6)
+    c("the menu shows the material and the mass", says(run["plastic"], "Plastic") and says(run["plastic"], "40 g") and says(run["rubber"], "Rubber") and says(run["rubber"], "0.90") and says(run["rubber"], "70 g") and says(run["bigger"], "1.00 kg"), texts(run["bigger"]))
+    by_hand = now("by_hand")
+    c("a number of one's own makes it Custom, and changes nothing else", by_hand.material == "Custom" and says(run["by_hand"], "Custom") and (by_hand.friction, by_hand.bounce, by_hand.density) == (0.6, 0.5, 7850), by_hand)
     c("a scene is opened with the materials it was saved with", now("saved").material == "Ice" and run["opened"]["materials"] == run["saved"]["materials"] and "box-1" not in materials(run["new"]), run["opened"]["materials"])
 
     # Two boxes in each other, and a table that the arm is at work on: neither can be moved deeper or at all, but both can be of anything.
@@ -1815,8 +1946,8 @@ def build_materials(c, root, port):
     box = re.search(r'<part name="box-1".*?/>', text, re.S).group(0)
     (crossed / "scene.xml").write_text(text.replace(box, box + box.replace("box-1", "box-2")))
     run = simulate(folder, port, [
-        "click-on Open", "click-on crossed", READ, "click-on box-2", "wait 0.2", "click-on Wood", "state overlapping",
-        "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "click-on Home", "click-on table", "click-on Metal", "state at_work",
+        *OPEN, "click-on crossed", READ, "click-on box-2", "wait 0.2", *made_of("Wood"), "state overlapping",
+        "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "click-on Home", "click-on table", *made_of("Metal"), "state at_work",
         "click-on Stop: back to rest", "wait-for motors_on 0 20", "quit"], STUDIO)
     c.ran_clean(run)
     c("a part inside another one can be of another material", run["overlapping"]["inside_each_other"] == "box-1+box-2" and now("overlapping", "box-2").material == "Wood", run["overlapping"]["materials"])
@@ -1831,7 +1962,7 @@ def build_table(c, root, port):
         "wait 0.3", "state start", *table_with(width=80, depth=60, height=20, x=12, y=-5), "state typed",
         *typed("Part width", "60"), "wait 0.3", "shot square", "wait 0.2", "click-on Undo", "state before_square",
         "click-on Part depth", "type ^5", "state too_small", "key esc", "click-on Part X", "type ^95", "state away_from_arm", "key esc", "state as_before",
-        "click-on New", "click-on Do not save", "state new", "key cmd-z", "state undone", "quit",
+        *NEW, "click-on Do not save", "state new", "key cmd-z", "state undone", "quit",
     ], STUDIO)
     c.ran_clean(run)
     c("the table is today's to begin with", close_to(table("start"), [52, 40, 3, 9, 0]), table("start"))
@@ -1893,7 +2024,7 @@ def build_with_motors(c, root, port):
     run = simulate(folder, port, [
         "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "click-on Home", "wait 0.1", "state playing",
         "click-on table", "click-on Part width", "type ^70", "dragpart table 60 0", "wait 1.6", "click-on Delete", "click-on SO-101", "click-on Part X", "type ^5", "dragpart SO-101 60 0", "wait 1.6", "state refused",
-        "click-on + Box", "state added", "click-on New", "state other_scene", "click-on Stop: back to rest", "wait 10", "state stopped", *table_with(width=70), "state free_again", "quit"], STUDIO)
+        "click-on SO-101", "click-on + Part", "state added", *NEW, "state other_scene", "click-on Stop: back to rest", "wait 10", "state stopped", *table_with(width=70), "state free_again", "quit"], STUDIO)
     c.ran_clean(run)
     c("with the motors on the way to stop the arm is on Home too", run["playing"]["motors_on"] == "1" and "Stop: back to rest" in controls(run["playing"]), run["playing"]["controls"])
     c("... and the table and the arm stay as they are", run["refused"]["parts"] == run["playing"]["parts"], run["refused"]["parts"])
@@ -1906,12 +2037,16 @@ def build_with_motors(c, root, port):
 def build_stop_keys(c, root, port):
     """The keys that stop the real arm, here a pretend one, do so while something is typed on Home too. And what went wrong with it is said there."""
     folder = make_folder(root, "build-stop", {"wave": wave(8)})
-    play = ["click-on Play", "click-on Switch the motors on and play", "wait 2", "click-on Home", "click-on + Box"]
+    play = ["click-on Play", "click-on Switch the motors on and play", "wait 2", "click-on Home", "click-on + Part"]
     first = ["click-on Recordings", "click-on wave", *play]
     run = simulate(folder, port, [
         *first, "click-on Part width", "state typing", "key space", "state space", "wait-for motors_on 0 20",
-        "click-on Recordings", *play, PART_NAME, "wait 0.1", "key esc", "state escape", "wait-for motors_on 0 20", "state after_escape", "quit"], STUDIO)
+        "click-on Recordings", *play, PART_NAME, "wait 0.1", "key esc", "state escape", "wait-for motors_on 0 20", "state after_escape",
+        *(step for key in ("space", "esc") for step in ("click-on Recordings", *play, SEARCH, "wait 0.1", "type ^ta", f"state searching_{key}", f"key {key}", f"state {key}_in_search", "wait-for motors_on 0 20")), "quit"], STUDIO)
     c.ran_clean(run)
+    for key in ("space", "esc"):
+        before, after = run[f"searching_{key}"], run[f"{key}_in_search"]
+        c(f"{key} stops the arm while something is typed in the search", (before["editing"], before["motors_on"], before["asked_to_finish"], after["asked_to_finish"]) == ("1", "1", "0", "1"), (before["editing"], after["asked_to_finish"]))
     c("a field has the focus while the arm moves", (run["typing"]["editing"], run["typing"]["motors_on"], run["typing"]["asked_to_finish"]) == ("1", "1", "0"), run["typing"]["editing"])
     c("Space sends the arm back to rest all the same", run["space"]["asked_to_finish"] == "1", run["space"]["asked_to_finish"])
     c("... and so does Esc", run["escape"]["asked_to_finish"] == "1", run["escape"]["asked_to_finish"])
@@ -1919,7 +2054,7 @@ def build_stop_keys(c, root, port):
 
     fails = folder / "streamer" / "play_on_arm.py"
     fails.write_text(f"#!{sys.executable}\nimport sys, time\ntime.sleep(4)\nprint('Joint elbow_flex did not answer.', file=sys.stderr)\nsys.exit(1)\n")
-    run = simulate(folder, port, [*first, "state running", "wait-for motors_on 0 20", "wait 0.2", "state failed", "click-on + Ball", "state went_on", "quit"], STUDIO)
+    run = simulate(folder, port, [*first, "state running", "wait-for motors_on 0 20", "wait 0.2", "state failed", *from_toolbox("Ball"), "state went_on", "quit"], STUDIO)
     c("that the arm did not get back to rest is said on Home", run["running"]["motors_on"] == "1" and "NOT get back to rest" in run["failed"]["status"] and run["failed"]["status_is_warning"] == "1", run["failed"]["status"])
     c("... for as long as the page has nothing newer to say", "NOT get back to rest" in run["went_on"]["status"], run["went_on"]["status"])
 
@@ -1935,7 +2070,7 @@ def build_and_recordings(c, root, port):
     write_recording(folder / "streamer" / "recordings" / "low.txt", [(n / 100, low) for n in range(1500)])
     run = simulate(folder, port, [
         *small, "click-on Recordings", "click-on low", "click-on Play", "wait 0.1", "state asked_small", "click-on Cancel",
-        "click-on Home", "click-on New", "click-on Do not save", "click-on Recordings", "click-on Play", "wait 0.1", "state asked_wide", "click-on Cancel",
+        "click-on Home", *NEW, "click-on Do not save", "click-on Recordings", "click-on Play", "wait 0.1", "state asked_wide", "click-on Cancel",
         "click-on Move the real arm", "click-on Play", "wait 1.5", "state plays_wide", "click-on Home", "state on_build", *small, "wait 0.3", "click-on Recordings", "state plays_small", "quit"], STUDIO)
     c.ran_clean(run)
     c("beside a small table a low recording asks as ever", run["asked_small"]["status"].startswith("This switches the real arm's motors on"), run["asked_small"]["status"])
@@ -1951,11 +2086,11 @@ def build_fields(c, root, port):
     folder = make_folder(root, "build-fields", {})
     write_stl(folder / "sheet.stl", [tuple((x * 200, y * 100, z * 0.01) for x, y, z in triangle) for triangle in wedge(1, 1, 1)])
     write_stl(folder / "slow.stl", wedge(), times=40000)
-    width_field = (917, 553)
+    width_field = (1013, 583)
     run = simulate(folder, port, [
         "wait 0.3", "click-on table", "wait 0.1", f"drag {width_field[0]} {width_field[1]} {width_field[0] + 40} {width_field[1]}", "wait 1.6", "state dragged_number",
         f"click {width_field[0]} {width_field[1]}", "wait 0.2", "state clicked_number", "type ^70", "key enter", "state typed_number",
-        "click-on + Box", PART_NAME, "wait 0.1", "type ^left wall", "click-on + Ball", "wait 0.1", "state other_picked",
+        "click-on + Part", PART_NAME, "wait 0.1", "type ^left wall", *from_toolbox("Ball"), "wait 0.1", "state other_picked",
         PART_NAME, "wait 0.1", "type ^moon", "click-on Undo", "wait 0.1", "state undone", PART_NAME, "wait 0.1", "type ^moon", "key esc", "wait 0.1", "state escaped",
         "click-on Part X", "click-on left wall", "wait 0.1", "state row_picked", "click-on Part X", "dragpart ball-1 0 0", "wait 1.6", "state picked_in_view",
         "type ^3", "key esc", "wait 0.1", "state typed_nowhere", "dragpart ball-1 0 0", "wait 1.6", "key delete", "state deleted", "click-on Undo", "wait 0.1",
@@ -2054,7 +2189,7 @@ def build_touching(c, root, port):
     write_stl(folder / "ring.stl", ring())
     drag = lambda part, across, down: [f"dragpart {part} {across} {down}", "wait 1.6"]
     run = simulate(folder, port, [
-        "wait 0.3", "click-on + Box", *typed("Part X", "22"), "click-on + Box", *typed("Part X", "30"), *typed("Part Y", "-8"), *typed("Part width", "2"), *typed("Part depth", "16"), "state wall",
+        "wait 0.3", "click-on + Part", *typed("Part X", "22"), "click-on + Part", *typed("Part X", "30"), *typed("Part Y", "-8"), *typed("Part width", "2"), *typed("Part depth", "16"), "state wall",
         *drag("box-1", 200, 0), "state against", *drag("box-1", 60, 0), "state still_against", "click-on Undo", "click-on Undo", "state back",
         # on top of the wall, and what stands on something goes with it
         "liftpart 90", "wait 1.6", "state lifted", *typed("Part X", "30"), *typed("Part Y", "-8"), "click-on Put down", "state on_wall", "liftpart -150", "wait 1.6", "state pushed_down",
@@ -2064,7 +2199,7 @@ def build_touching(c, root, port):
         *typed("Part X", "26.9"), "state near", "click-on Turn about Z", "type ^45", "state no_turn", "key esc", "click-on Part width", "type ^5", "state no_size", "key esc", "click-on Copy", "state copied",
         "key delete", "click-on box-2", "key delete", "click-on box-1", "key delete", "state cleared",
         # a thin part goes through a ring
-        f"drop {folder / 'ring.stl'}", "wait 0.1", READ, *typed("Part X", "22"), *typed("Part Y", "-8"), "click-on + Cylinder", *typed("Part width", "2.5"), *typed("Part depth", "2.5"), *typed("Part up", "20"),
+        f"drop {folder / 'ring.stl'}", "wait 0.1", READ, *typed("Part X", "22"), *typed("Part Y", "-8"), *from_toolbox("Cylinder"), *typed("Part width", "2.5"), *typed("Part depth", "2.5"), *typed("Part up", "20"),
         *typed("Part X", "22"), *typed("Part Y", "-8"), "click-on Put down", "state in_ring", *drag("cylinder-1", 150, 0), "state held_by_ring",
         *typed("Part up", "20"), *typed("Part width", "4"), *typed("Part depth", "4"), "click-on Put down", "state on_ring", "quit",
     ], STUDIO)
@@ -2098,7 +2233,7 @@ def build_tables(c, root, port):
     run = simulate(folder, port, [
         "wait 0.3", "state start", "dragpart table 60 -20", "wait 1.6", "state dragged", "click-on Undo", "state dragged_back",
         "click-on table", *typed("Turn about Z", "30"), "state turned", "click-on Blue", "state blue", "click-on Plain", "state plain", "click-on Undo", "click-on Undo", "click-on Undo", "state plain_again",
-        "click-on + Table", "state added", *typed("Part up", "20"), "state raised", "click-on Copy", "state copied", "key delete", "state one_less", "click-on table", "key delete", "state without", "click-on + Box", "state box",
+        *from_toolbox("Table"), "state added", *typed("Part up", "20"), "state raised", "click-on Copy", "state copied", "key delete", "state one_less", "click-on table", "key delete", "state without", "click-on + Part", "state box",
         "click-on Undo", "click-on Undo", "state with_it", "quit",
     ], STUDIO)
     c.ran_clean(run)
@@ -2111,7 +2246,7 @@ def build_tables(c, root, port):
     c("it can be turned", close_to(now("turned").turns, [0, 0, 30]) and now("turned", "SO-101") == start["SO-101"], now("turned").turns)
     c("... painted, and made plain again", start["table"].is_plain and not now("blue").is_plain and now("plain").is_plain, [now(name).is_plain for name in ("start", "blue", "plain")])
     c("... and undo takes each of it back", run["plain_again"]["parts"] == run["start"]["parts"], run["plain_again"]["parts"])
-    c("+ Table adds another on the floor beside it", list(parts(run["added"])) == ["table-2"] and now("added", "table-2").place[2] == 0 and now("added", "table-2").is_plain, run["added"]["parts"])
+    c("the Toolbox adds another on the floor beside it", list(parts(run["added"])) == ["table-2"] and now("added", "table-2").place[2] == 0 and now("added", "table-2").is_plain, run["added"]["parts"])
     c("... that can hang on a wall", now("raised", "table-2").place[2] == 20, now("raised", "table-2").place)
     c("it can be copied and deleted", list(parts(run["copied"])) == ["table-2", "table-3"] and list(parts(run["one_less"])) == ["table-2"], run["copied"]["parts"])
     c("... also the one that the arm stands on", "table" not in things(run["without"]) and now("without", "SO-101") == start["SO-101"], run["without"]["parts"])
@@ -2124,7 +2259,7 @@ def build_tables_stop_arm(c, root, port):
     folder = make_folder(root, "build-tables-stop-arm", {})
     lower_it = ["click-on Arm", "click-on Edit servos / move gripper", "wait 1.2", "slide Elbow 0.5", "wait 2.5", "slide Shoulder lift 0.9", "wait 6"]
     for how, change in {"beside the first": [], "turned": typed("Turn about Z", "15"), "in the air": [*typed("Part height", "3"), *typed("Part up", "24")]}.items():
-        run = simulate(folder, port, ["click-on Arm", "click-on Move the real arm", "click-on Home", *table_with(**SMALL_TABLE), "click-on + Table", *typed("Part width", "30"), *typed("Part depth", "60"), *typed("Part height", "27"),
+        run = simulate(folder, port, ["click-on Arm", "click-on Move the real arm", "click-on Home", *table_with(**SMALL_TABLE), *from_toolbox("Table"), *typed("Part width", "30"), *typed("Part depth", "60"), *typed("Part height", "27"),
                                       *typed("Part X", "24"), *typed("Part Y", "0"), *change, "state set", *lower_it, "state lowered", "shot lowered", "wait 0.2", "quit"], STUDIO)
         c.ran_clean(run)
         state = run["lowered"]
@@ -2134,10 +2269,10 @@ def build_tables_stop_arm(c, root, port):
 
 
 def build_robots(c, root, port):
-    """+ SO-101 adds a whole robot that stands still. The one that is there can be moved too, and stays the one that follows the arm."""
+    """The Toolbox adds a whole robot that stands still. The one that is there can be moved too, and stays the one that follows the arm."""
     folder = make_folder(root, "build-robots", {})
     run = simulate(folder, port, [
-        "wait 0.3", "state start", "click-on + SO-101", "state added", *typed("Part X", "-60"), *typed("Part Y", "20"), *typed("Turn about Z", "40"), "state placed",
+        "wait 0.3", "state start", *from_toolbox("SO-101"), "state added", *typed("Part X", "-60"), *typed("Part Y", "20"), *typed("Turn about Z", "40"), "state placed",
         "click-on Copy", "state copied", "key delete", "state deleted", "key cmd-z", "state undone", "key delete", "dragpart SO-101-2 -20 30", "wait 1.6", "state dragged",
         "click-on SO-101", "key delete", "state not_deleted", "dragpart SO-101 40 40", "wait 1.6", "state arm_dragged", "click-on Undo", *typed("Turn about Z", "90"), *typed("Part X", "12"), "state arm_placed", "click-on Copy", "state arm_copied", "quit",
     ], STUDIO)
@@ -2145,9 +2280,9 @@ def build_robots(c, root, port):
     nothing_overlaps(c, run)
     now = lambda name, thing="SO-101-2": things(run[name])[thing]
     of = lambda name: [thing for thing, part in things(run[name]).items() if part.shape == "so101"]
-    c("+ SO-101 adds a whole robot", of("added") == ["SO-101", "SO-101-2"] and run["added"]["picked"] == "SO-101-2", run["added"]["parts"])
+    c("the Toolbox adds a whole robot", of("added") == ["SO-101", "SO-101-2"] and run["added"]["picked"] == "SO-101-2", run["added"]["parts"])
     c("... that does not follow the arm", now("added", "SO-101").follows_arm and not now("added").follows_arm, run["added"]["parts"])
-    c("... and has no size or color to change", not {"Part width", "Hue", "Red"} & set(controls(run["added"])) and {"Part X", "Turn about Z", "Copy", "Delete"} <= set(controls(run["added"])), run["added"]["controls"])
+    c("... and has no size or color to change", not {"Part width", "Material", "Red"} & set(controls(run["added"])) and {"Part X", "Turn about Z", "Copy", "Delete"} <= set(controls(run["added"])), run["added"]["controls"])
     c("it can be moved and turned", close_to(now("placed").place[:2], [-60, 20]) and close_to(now("placed").turns, [0, 0, 40]), now("placed"))
     c("... copied, deleted and brought back", of("copied") == of("undone") == ["SO-101", "SO-101-2", "SO-101-3"] and of("deleted") == ["SO-101", "SO-101-2"] and run["undone"]["parts"] == run["copied"]["parts"], run["undone"]["parts"])
     c("... and dragged", now("dragged").place[:2] != now("deleted").place[:2], now("dragged").place)
@@ -2160,7 +2295,7 @@ def build_robots(c, root, port):
     sliders = ["click-on Edit servos / move gripper", "wait 1.2", "slide Shoulder pan 0.4", "wait 2", "slide Elbow 0.4", "wait 2.5"]
     plain = simulate(folder, port, ["click-on Arm", "click-on Move the real arm", *sliders, "state posed", "quit"], STUDIO)
     run = simulate(folder, port, [
-        "click-on Arm", "click-on Move the real arm", "click-on Home", *table_with(width=120, depth=80), "click-on SO-101", *typed("Turn about Z", "90"), *typed("Part X", "15"), "click-on + SO-101", *typed("Part X", "-35"), *typed("Part Y", "0"),
+        "click-on Arm", "click-on Move the real arm", "click-on Home", *table_with(width=120, depth=80), "click-on SO-101", *typed("Turn about Z", "90"), *typed("Part X", "15"), *from_toolbox("SO-101"), *typed("Part X", "-35"), *typed("Part Y", "0"),
         "click-on Arm", "key 2", THERE, "key 1", THERE, "wait 0.5", "shot before", "wait 0.2", *sliders, "state posed", "shot after", "wait 0.2", "dragball 0 -60", "wait 3", "state ball_dragged", "quit"], STUDIO)
     c.ran_clean(plain)
     c.ran_clean(run)
@@ -2180,14 +2315,14 @@ def build_objects(c, root, port):
     together = "drop " + "|".join(str(folder / f"{name}.stl") for name in names)
     run = simulate(folder, port, [
         "wait 0.3", together, "wait 0.1", "state asked", "click-on Cancel", "state cancelled", together, "wait 0.1", "key esc", "state escaped",
-        together, "wait 0.1", "click-on One object", "wait 0.1", READ, "state one", "click-on + Box", *typed("Part width", "3"), *typed("Part depth", "3"), *typed("Part up", "30"), "state box",
+        together, "wait 0.1", "click-on One object", "wait 0.1", READ, "state one", "click-on + Part", *typed("Part width", "3"), *typed("Part depth", "3"), *typed("Part up", "30"), "state box",
         "click-on shelf", *typed("Part X", "20"), *typed("Part Y", "-10"), "click-on box-1", *typed("Part up", "3"), *typed("Part Y", "-18"), *typed("Part X", "20"), *typed("Part Y", "-10"), "state in_shelf",
         *[f"click-on Undo"] * 10, "click-on Undo", "state undone", together, "wait 0.1", "click-on Separate parts", "wait 0.1", READ, "state separate", "click-on Undo", "state none", "quit",
     ], STUDIO)
     c.ran_clean(run)
     nothing_overlaps(c, run)
-    c("several files at once: it asks what they are", run["asked"]["files_asked_about"] == "3" and {"One object", "Separate parts", "Cancel"} <= set(controls(run["asked"])) and "+ Box" not in controls(run["asked"]), run["asked"]["controls"])
-    c("Cancel and Esc add nothing", all(parts(run[name]) == {} and "+ Box" in controls(run[name]) for name in ("cancelled", "escaped")), run["escaped"]["controls"])
+    c("several files at once: it asks what they are", run["asked"]["files_asked_about"] == "3" and {"One object", "Separate parts", "Cancel"} <= set(controls(run["asked"])) and "+ Part" not in controls(run["asked"]), run["asked"]["controls"])
+    c("Cancel and Esc add nothing", all(parts(run[name]) == {} and "+ Part" in controls(run[name]) for name in ("cancelled", "escaped")), run["escaped"]["controls"])
     one = parts(run["one"])
     c("as one object they keep the positions they have to each other", list(one) == ["shelf"] and close_to(one["shelf"].size, [10, 6, 12.5], 1e-4), run["one"]["parts"])
     c("... and what is between them stays free", close_to(parts(run["in_shelf"])["box-1"].place, [20, -10, 3], 0.01), run["in_shelf"]["parts"])
@@ -2205,18 +2340,19 @@ def build_overlaps(c, root, port):
     scene.mkdir(parents=True)
     (scene / "scene.xml").write_text('<scene version="1"><table width="0.6" depth="0.5" height="0.05" x="0.09" y="0"/><view x="0.55" y="-0.65" z="0.36" heading="125" pitch="-25" table_grid="false"/>'
                                      + old("one", "box", 0.25, -0.1, 0) + old("two", "box", 0.27, -0.08, 0) + old("three", "ball", 0.2, -0.17, 0) + old("low", "box", 0.5, 0.1, 0) + old("held", "cylinder", 0, 0, 0.02) + "</scene>")
-    open_it = ["click-on Open", "click-on from before", "wait 0.1", READ, "wait 0.2"]
+    open_it = [*OPEN, "click-on from before", "wait 0.1", READ, "wait 0.2"]
     run = simulate(folder, port, [
         "wait 0.3", *open_it, "state opened", "wait 0.5", "state later", "click-on two", "state picked", "dragpart two -30 -10", "wait 1.6", "state deeper", "click-on Undo",
-        "dragpart two 80 0", "wait 1.6", "state apart", "dragpart held 10 70", "wait 1.6", "state all_apart", "click-on Save", "wait 0.1", READ, "click-on New", *open_it, "state again",
+        "dragpart two 80 0", "wait 1.6", "state apart", "dragpart held 10 70", "wait 1.6", "state all_apart", "click-on Save", "wait 0.1", READ, *NEW, *open_it, "state again",
         # the arm moves into a part
-        "click-on New", "click-on + Box", *typed("Part up", "24"), *typed("Part X", "38"), *typed("Part Y", "0"), "state before_pose", "pose 0 32 -20 0 0 0.3", "wait 0.8", "state hit",
+        *NEW, "click-on + Part", *typed("Part up", "24"), *typed("Part X", "38"), *typed("Part Y", "0"), "state before_pose", "pose 0 32 -20 0 0 0.3", "wait 0.8", "state hit",
         "dragpart box-1 0 90", "wait 1.6", "state out", "quit"], STUDIO)
     c.ran_clean(run)
     opened = run["opened"]
     c("a scene from before opens as it was", {name: part.place for name, part in things(opened).items()} == {"SO-101": [0, 0, 5], "table": [9, 0, 0], "one": [25, -10, 5], "two": [27, -8, 5], "three": [20, -17, 5],
                                                                                                            "low": [50, 10, 0], "held": [0, 0, 7]}, opened["parts"])
     c("... with what is inside each other marked", opened["inside_each_other"] == "SO-101+held|one+two", opened["inside_each_other"])
+    c("... in the tree as well", sum(text.words == "overlaps" for text in texts(opened)) == 4, texts(opened))
     c("... and nothing jumps", run["later"]["parts"] == run["picked"]["parts"] == opened["parts"], run["later"]["parts"])
     overlaps = "SO-101 and held are inside each other. Drag one of them out. One more pair overlaps."
     c("... and it is said", run["picked"]["status"] == "Opened from before. " + overlaps and run["picked"]["status_is_warning"] == "1", run["picked"]["status"])
@@ -2238,7 +2374,7 @@ def build_limits(c, root, port):
     big, copy, log = f"drop {folder / 'big.stl'}", "click-on Copy", folder / "frames.csv"
     run = simulate(folder, port, ["wait 1", f"drop {folder / 'stacked.stl'}", "wait 0.1", READ, "wait 1", "state stacked", "click-on Delete",
                                   big, "wait 0.1", READ, copy, copy, "state three", copy, "state fourth_copy", big, "wait 0.1", READ, "state fourth_file",
-                                  "click-on + Box", "state box", "click-on Undo", "click-on Undo", copy, "state room_again", "quit"], STUDIO + ["--frame-log", log])
+                                  "click-on + Part", "state box", "click-on Undo", "click-on Undo", copy, "state room_again", "quit"], STUDIO + ["--frame-log", log])
     c.ran_clean(run)
     c("a file of triangles that all lie in one place becomes a part", list(parts(run["stacked"])) == ["stacked"], run["stacked"]["parts"])
     three = parts(run["three"])
@@ -2256,13 +2392,13 @@ def build_scenes(c, root, port):
     write_stl(folder / "wedge.stl", wedge())
     of_scene = ("parts", "floor_cm", "eye", "heading_deg", "pitch_deg", "table_grid")
     seen = lambda state: [state[key] for key in of_scene]
-    build = [*table_with(width=75, height=9, x=15), "click-on + Table", *typed("Turn about Z", "20"), "click-on Orange", "click-on + SO-101", *typed("Turn about Z", "-15"), "click-on + Box", *typed("Part width", "7.77"), *typed("Turn about Z", "33"), "click-on Purple",
-             "click-on + Ball", "click-on + Cylinder", *typed("Turn about X", "90"), f"drop {folder / 'wedge.stl'}", "wait 0.1", READ, *typed("Turn about Y", "-25"), "click-on Copy"]
+    build = [*table_with(width=75, height=9, x=15), *from_toolbox("Table"), *typed("Turn about Z", "20"), "click-on Orange", *from_toolbox("SO-101"), *typed("Turn about Z", "-15"), "click-on + Part", *typed("Part width", "7.77"), *typed("Turn about Z", "33"), "click-on Purple",
+             *from_toolbox("Ball", "Cylinder"), *typed("Turn about X", "90"), f"drop {folder / 'wedge.stl'}", "wait 0.1", READ, *typed("Turn about Y", "-25"), "click-on Copy"]
     run = simulate(folder, port, [
         "wait 0.3", *build, "key g", "drag 60 400 130 380", "wait 1.6", "drag 60 400 60 400", "wait 1.6", "state built", "shot built",
-        SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "wait 0.1", READ, "state saved", "click-on + Box", "state changed", "click-on Undo", "state changed_back",
-        "click-on New", "state new", "key r", "key g", THERE, "click-on Open", "state choosing", "click-on my bench", "wait 0.1", READ, THERE, "state opened", "wait 0.3", "shot opened",
-        "click-on New", "click-on + Ball", SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "state name_taken", "click-on Undo", "click-on Undo", "state undone_to_opened", "quit"], STUDIO)
+        "click-on Workspace", SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "wait 0.1", READ, "state saved", "click-on + Part", "state changed", "click-on Undo", "state changed_back",
+        *NEW, "state new", "key r", "key g", THERE, *OPEN, "state choosing", "click-on my bench", "wait 0.1", READ, THERE, "state opened", "wait 0.3", "shot opened",
+        *NEW, *from_toolbox("Ball"), "click-on Workspace", SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "state name_taken", "click-on Undo", "click-on Undo", "state undone_to_opened", "quit"], STUDIO)
     c.ran_clean(run)
     built, saved, opened = run["built"], run["saved"], run["opened"]
     c("what was built is not saved yet", (built["scene_unsaved"], built["scene"]) == ("1", ""), built["scene_unsaved"])
@@ -2292,8 +2428,8 @@ def build_scenes(c, root, port):
         (scenes / name / "scene.xml").write_text(broken)
     words = {"cut": "its scene.xml is damaged.", "newer": "it was saved by a newer version of the simulator.", "no file": "lost.stl is not there any more.", "wrong": "is missing or wrong."}
     for style in ("studio", "traced"):
-        opened_anew = ["wait 0.5", "click-on Open", "click-on my bench", "wait 0.1", READ, THERE, "state opened"]
-        tries = [step for name in words for step in ("click-on Open", f"click-on {name}", "wait 0.1", READ, f"state {name}")]
+        opened_anew = ["wait 0.5", *OPEN, "click-on my bench", "wait 0.1", READ, THERE, "state opened"]
+        tries = [step for name in words for step in (*OPEN, f"click-on {name}", "wait 0.1", READ, f"state {name}")]
         run = simulate(folder, port, opened_anew + (tries if style == "studio" else ["wait-for traced done 20"]) + ["state end", "quit"], ["--style", style])
         c.ran_clean(run)
         c(f"{style}: opened in a new run of the program it is the same", seen(run["opened"]) == seen(built), list(zip(seen(run["opened"]), seen(built))))
@@ -2309,9 +2445,9 @@ def build_leaving(c, root, port):
     """New and Open ask about a scene that is not saved. Undo after saving under another name does not go back to the other scene's file."""
     folder = make_folder(root, "build-leaving", {})
     scene = lambda name: (folder / "scenes" / name / "scene.xml").read_text()
-    save_as = lambda name: [SCENE_NAME, "wait 0.1", f"type ^{name}", "click-on Save", "wait 0.1", READ]
-    run = simulate(folder, port, ["wait 0.3", "click-on + Box", *save_as("first"), "click-on + Ball", *save_as("second"), "state second", "click-on Undo", "state undone",
-                                  "click-on + Cylinder", "click-on Save", "wait 0.1", READ, "state saved_again", "quit"], STUDIO)
+    save_as = lambda name: ["click-on Workspace", SCENE_NAME, "wait 0.1", f"type ^{name}", "click-on Save", "wait 0.1", READ]
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", *save_as("first"), *from_toolbox("Ball"), *save_as("second"), "state second", "click-on Undo", "state undone",
+                                  *from_toolbox("Cylinder"), "click-on Save", "wait 0.1", READ, "state saved_again", "quit"], STUDIO)
     c.ran_clean(run)
     c("undo after saving under another name keeps that name", (run["undone"]["scene"], run["undone"]["scene_unsaved"], list(parts(run["undone"]))) == ("second", "1", ["box-1"]), run["undone"]["scene"])
     c("... so that the next Save goes there", run["saved_again"]["status"] == "Saved second." and "cylinder-1" in scene("second"), run["saved_again"]["status"])
@@ -2319,17 +2455,17 @@ def build_leaving(c, root, port):
 
     (folder / "scenes" / "half").mkdir()  # what a save that failed leaves behind
     (folder / "scenes" / "half" / "wedge.stl").touch()
-    run = simulate(folder, port, ["wait 0.3", "click-on + Box", "click-on Open", "state choosing", "key esc", *save_as("half"), "state saved_half", "quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", *OPEN, "state choosing", "key esc", *save_as("half"), "state saved_half", "quit"], STUDIO)
     c("a folder without a scene in it is not offered to open", "half" not in controls(run["choosing"]) and "first" in controls(run["choosing"]), run["choosing"]["controls"])
     c("... and its name can still be used", run["saved_half"]["status"] == "Saved half." and "box-1" in scene("half"), run["saved_half"]["status"])
 
-    open_first = ["click-on Open", "click-on first"]
-    run = simulate(folder, port, ["wait 0.3", "click-on + Ball", "click-on New", "state asked_new", "click-on Cancel", "state cancelled", "click-on New", "key esc", "state escaped",
+    open_first = [*OPEN, "click-on first"]
+    run = simulate(folder, port, ["wait 0.3", *from_toolbox("Ball"), *NEW, "state asked_new", "click-on Cancel", "state cancelled", *NEW, "key esc", "state escaped",
                                   *open_first, "state asked_open", "click-on Do not save", "wait 0.1", READ, "state opened", "click-on Undo", "state undone",
-                                  *open_first, "click-on Save it first", "wait 0.1", READ, "wait 0.1", READ, "state saved_and_opened", "click-on New", "state new", "quit"], STUDIO)
+                                  *open_first, "click-on Save it first", "wait 0.1", READ, "wait 0.1", READ, "state saved_and_opened", *NEW, "state new", "quit"], STUDIO)
     c.ran_clean(run)
     c("New asks first when something is not saved", {"Save it first", "Do not save", "Cancel"} <= set(controls(run["asked_new"])) and "ball-1" in parts(run["asked_new"]) and "start a new one?" in run["asked_new"]["status"], run["asked_new"]["status"])
-    c("... Cancel and Esc go on", all("ball-1" in parts(run[name]) and "+ Box" in controls(run[name]) for name in ("cancelled", "escaped")), run["escaped"]["controls"])
+    c("... Cancel and Esc go on", all("ball-1" in parts(run[name]) and "+ Part" in controls(run[name]) for name in ("cancelled", "escaped")), run["escaped"]["controls"])
     c("Open asks too", "open first?" in run["asked_open"]["status"], run["asked_open"]["status"])
     c("... without saving it opens the other one", list(parts(run["opened"])) == ["box-1"] and run["opened"]["scene"] == "first", run["opened"]["parts"])
     c("... and undo still brings the unsaved one back", list(parts(run["undone"])) == ["ball-1"] and run["undone"]["scene"] == "", (run["undone"]["parts"], run["undone"]["scene"]))
@@ -2341,20 +2477,20 @@ def build_quit(c, root, port):
     """Closing the program with something unsaved asks first."""
     folder = make_folder(root, "build-quit", {})
     scenes = folder / "scenes"
-    run = simulate(folder, port, ["wait 0.3", "click-on + Box", "click-on View", "close", "wait 0.2", "state asked", "click-on Cancel", "wait 0.2", "state stayed", "click-on Arm", "close", "wait 0.2", "state asked_on_arm", "click-on Cancel", "close", "wait 0.2",
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", "click-on View", "close", "wait 0.2", "state asked", "click-on Cancel", "wait 0.2", "state stayed", "click-on Arm", "close", "wait 0.2", "state asked_on_arm", "click-on Cancel", "close", "wait 0.2",
                                   "click-on Save and quit", "wait 5", "state still_there"], STUDIO)
     c("closing the window asks, whatever page is open", {"Save and quit", "Quit without saving", "Cancel"} <= set(controls(run["asked"])), run["asked"]["controls"])
     c("... with nothing else to press on that page", "Follow live arm" not in controls(run["asked_on_arm"]) and "Save and quit" in controls(run["asked_on_arm"]), run["asked_on_arm"]["controls"])
     c("Cancel goes on", "Save and quit" not in controls(run["stayed"]) and "box-1" in parts(run["stayed"]), run["stayed"]["controls"])
     c("Save and quit does both", run.code == 0 and "still_there" not in run.states and [p.name for p in scenes.iterdir()] == ["scene-01"], (run.code, list(run.states)))
-    run = simulate(folder, port, ["wait 0.3", "click-on + Box", "close", "wait 0.2", "click-on Quit without saving", "wait 5", "state after"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", "close", "wait 0.2", "click-on Quit without saving", "wait 5", "state after"], STUDIO)
     c("Quit without saving only quits", run.code == 0 and "after" not in run.states and [p.name for p in scenes.iterdir()] == ["scene-01"], (run.code, list(run.states)))
-    run = simulate(folder, port, ["wait 0.3", "click-on + Box", "click-on Undo", "close", "wait 5", "state after"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", "click-on Undo", "close", "wait 5", "state after"], STUDIO)
     c("with nothing unsaved it quits at once", run.code == 0 and "after" not in run.states, (run.code, list(run.states)))
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, home_tools, explorer, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]

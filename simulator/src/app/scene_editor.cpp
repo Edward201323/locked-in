@@ -213,6 +213,10 @@ void SceneEditor::editsEnded() {
     openEdit_ = kWholeEdit;
 }
 
+void SceneEditor::giveUpEdit() {
+    if (openEdit_ != kWholeEdit) undo();
+}
+
 SceneLayout SceneEditor::layoutWith(const SceneLayout& before, const Part& changed) {
     const Part& part = *before.find(changed.id);
     SceneLayout after = before;

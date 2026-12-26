@@ -97,18 +97,20 @@ add_executable(simulator
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
   src/app/background_work.cpp
-  src/app/build_page.cpp
   src/app/captures.cpp
   src/app/choose_files.mm
   src/app/command_checks.cpp
+  src/app/explorer.cpp
   src/app/frame_stats.cpp
   src/app/gripper_target.cpp
+  src/app/home_page.cpp
   src/app/menu.cpp
   src/app/menu_pages.cpp
   src/app/options.cpp
   src/app/overlay.cpp
   src/app/part_in_view.cpp
   src/app/physics_bar.cpp
+  src/app/properties.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
   src/app/run_window.cpp

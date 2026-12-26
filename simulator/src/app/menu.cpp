@@ -25,7 +25,7 @@ struct RailPage {
 };
 
 const RailPage kRailPages[kSectionCount] = {
-    {"Home", Icon::Home, true, true, drawBuildPage},
+    {"Home", Icon::Home, true, true, drawHomePage},
     {"Toolbox", Icon::Toolbox, true, true, drawToolboxPage},
     {"World", Icon::World, true, true, drawWorldPage},
     {"Arm", Icon::Arm, false, false, drawArmPage},
@@ -224,6 +224,21 @@ bool scenePageIsShown(const MenuState& menu) {
     return menu.open && railPage(menu.section).buildsScene && menu.leaving.step == LeavingScene::Step::NotLeaving;
 }
 
+std::optional<int> pickedJoint(const MenuState& menu, const SceneEditor& editor) {
+    const std::optional<BuildState::Joint>& picked = menu.build.pickedJoint;
+    const bool isOfPickedPart = picked && editor.selected() && editor.selected()->id == picked->partId;
+    return isOfPickedPart ? std::optional<int>(picked->joint) : std::nullopt;
+}
+
+const Part* partToChange(const MenuState& menu, const SceneEditor& editor) {
+    return pickedJoint(menu, editor) ? nullptr : editor.selected();
+}
+
+void showPartClickedInView(MenuState& menu) {
+    menu.section = Section::Home;
+    menu.build.pickedJoint.reset();
+}
+
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen) {
     const bool mustAsk = editor.hasUnsavedChanges();
     menu.leaving = {mustAsk ? LeavingScene::Step::Asked : LeavingScene::Step::Agreed, to, sceneToOpen};
@@ -252,7 +267,7 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         ui.stopEditing();
         editor.undo();
     }
-    if (keys.deleteKey && onScenePage) editor.deleteSelected();
+    if (keys.deleteKey && onScenePage && partToChange(menu, editor)) editor.deleteSelected();
 
     if (keys.space && session.source == Source::PlayOnScreen) session.togglePause();
     if (keys.space && session.source == Source::PlayOnArm) session.sendRealArmToRest();
@@ -267,10 +282,15 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         session.sendRealArmToRest();
     } else if (menu.leaving.step == LeavingScene::Step::Asked) {
         menu.leaving = {};
+    } else if (onScenePage && menu.inHand.holdsSomething()) {
+        editor.giveUpEdit();
+        menu.inHand.grip = GivenUp{};
     } else if (onScenePage && !menu.build.filesAskedAbout.empty()) {
         menu.build.filesAskedAbout.clear();
     } else if (onScenePage && menu.build.choosingScene) {
         menu.build.choosingScene = false;
+    } else if (onScenePage && menu.build.choosingMaterial) {
+        menu.build.choosingMaterial = false;
     } else if (onScenePage && editor.selected()) {
         editor.selectNothing();
     } else if (session.countingDown()) {

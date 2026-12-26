@@ -121,6 +121,7 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "gliding=" << from.camera.gliding() << "\n";
 }
 
+const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};
 const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "stl", "table", "so101"};
 
 void writePart(std::ostream& out, const Part& part, double floorZ) {
@@ -147,6 +148,7 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "scene=" << editor.sceneName() << "\n";
     out << "scene_unsaved=" << editor.hasUnsavedChanges() << "\n";
     out << "scene_busy=" << editor.isBusy() << "\n";
+    out << "tool=" << nameOf(from.menu.inHand.tool, kTestToolNames) << "\n";
     out << "undo_steps=" << editor.undoStepCount() << "\n";
     out << "picked=" << (editor.selected() ? editor.selected()->name : "") << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
