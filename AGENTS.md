@@ -18,17 +18,22 @@
 ## To change X, look in Y (paths from `simulator/`)
 | X | Y |
 |---|---|
-| Menu: pages and what they do | `src/app/menu_pages.cpp`: `drawArmPage`, `drawRecordingsPage`, `drawViewPage`, `drawKeysPage`; sections and layout around them: `src/app/menu.cpp` |
+| Menu: pages and what they do | `src/app/menu_pages.cpp`: `drawArmPage`, `drawRecordingsPage`, `drawViewPage`, `drawKeysPage`; `src/app/build_page.cpp`: `drawBuildPage`; sections and layout around them: `src/app/menu.cpp` |
 | Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`, `Icon`), typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
 | What is drawn over the 3D view | `src/app/overlay.cpp`; the texts of the status box: `src/app/status_text.cpp` |
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
-| Table size, and keeping the arm off it | `src/app/arm_collision.h`: `kPlatformWidth`; `arm_collision.cpp`: `surfaceHeightAt`, `surfacePenetrationMetres`; shape: `makeSlab` in `src/shapes.cpp` |
-| Objects beside the arm | `--object` in `src/app/options.cpp`, `src/app/scene_items.cpp`; `Role::Object` in `src/scene.h`. Only drawn, the arm goes through them |
+| The scene: table and parts, their limits and places | `src/scene_layout.h` (`Table`, `Part`, `SceneLayout`, `Ground`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
+| Keeping the arm off the table | `src/app/arm_collision.cpp` (`ArmCollision` reads the `Table` of the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`; which tables are allowed: `tableRangesFor` in `src/scene_layout.cpp`. The arm goes through parts, they are only drawn |
+| Parts in the 3D view: picking, dragging, the frame around the picked one | `src/app/part_in_view.cpp`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
+| Reading a part's STL file, and what is said about a bad one | `src/part_file.cpp`; beside the window's thread: `src/app/background_work.h`; what the styles need of it: `src/ready_mesh.cpp`; the Mac's file panel: `src/app/choose_files.mm` |
+| Saved scenes | `src/scene_file.cpp` (`saveScene`, `openScene`), a folder in `scenes/` with `scene.xml` and its STL files; the list of them: `src/app/scene_list.cpp` |
+| Meshes, and when they are forgotten | `src/mesh_list.h` (`MeshList`), `MeshHandle` in `src/scene.h`; the copies: `forgetUnusedMeshes` in `studio.cpp`, `forgetShapesLongUnused` in `src/pathtracer/chip.mm` |
 | STL loading and smooth normals | `src/stl.cpp`, `src/normals.cpp` and its steps in `src/normals/`; worked out in the build by `src/normalstore.cpp`, `tools/make_normals.cpp` |
 | The arm model | `model/so101_new_calib.urdf`, `model/assets/`; loader `src/urdf.cpp`; streamed joints to model joints: `joint_map.txt`, `src/jointmap.cpp`, `src/app/arm_model.cpp` |
 | Joint math | `src/kinematics.cpp` (forward), `src/ik.cpp` (inverse), `src/math3d.h`; the gripper target: `src/app/gripper_target.cpp` |
 | Self collision | `src/selfcollision.cpp`; with its margin: `selfPenetrationWithMarginMetres` in `src/app/arm_collision.cpp` |
+| Whether a recording goes into the table that is set | `src/app/recording_check.cpp`; said in `src/app/status_text.cpp` |
 | What feeds the arm: starting, stopping, recording, going back to rest | `src/app/arm_session.h` (`ArmSession`, `Source`, `ReturnToRest`), `arm_session.cpp`; the arm on screen: `arm_session_motion.cpp` |
 | The arm on screen that sliders move | `src/simulated_arm.cpp` |
 | Saving pictures and videos | `src/app/captures.cpp` (`Captures`); `src/png.cpp`, `src/video.mm` |
@@ -68,10 +73,10 @@ No arm:
 
 | Test | Covers |
 |---|---|
-| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes |
+| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: table and protection, part files, saved scenes; helpers: `unit_testing.h` |
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
-| `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, in the real program |
+| `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, the Build page (`build_`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 
