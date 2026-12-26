@@ -28,7 +28,7 @@ auto savedValuesOf(const Part& part) {
     return std::tuple_cat(
         std::tie(part.name, part.shape, part.followsArm, part.joints, part.keepsProportions, part.xMetres, part.yMetres,
                  part.upMetres, part.color.hue, part.color.strength, part.color.brightness, part.isPainted,
-                 part.isAnchored, part.densityKgPerM3, part.friction, part.bounce),
+                 part.isAnchored, part.densityKgPerM3, part.friction, part.bounce, part.look),
         valuesOf(part.sizeMetres), valuesOf(part.turnDegrees));
 }
 
@@ -118,6 +118,15 @@ Range scaleRangeOf(const Part& part) {
     }
     range.low = std::min(range.low, 1.0);
     return range;
+}
+
+const PartMaterial* materialWithNumbersOf(const Part& part) {
+    const auto isMadeOf = [&](const PartMaterial& material) {
+        return isOfferedFor(material, part) && part.densityKgPerM3 == material.densityKgPerM3 &&
+               part.friction == material.friction && part.bounce == material.bounce;
+    };
+    const auto found = std::find_if(std::begin(kPartMaterials), std::end(kPartMaterials), isMadeOf);
+    return found != std::end(kPartMaterials) ? found : nullptr;
 }
 
 }
@@ -261,15 +270,17 @@ void makeOf(Part& part, const PartMaterial& material) {
     part.densityKgPerM3 = material.densityKgPerM3;
     part.friction = material.friction;
     part.bounce = material.bounce;
+    part.look = material.look;
 }
 
 const PartMaterial* materialOf(const Part& part) {
-    const auto isMadeOf = [&](const PartMaterial& material) {
-        return isOfferedFor(material, part) && part.densityKgPerM3 == material.densityKgPerM3 &&
-               part.friction == material.friction && part.bounce == material.bounce;
-    };
-    const auto found = std::find_if(std::begin(kPartMaterials), std::end(kPartMaterials), isMadeOf);
-    return found != std::end(kPartMaterials) ? found : nullptr;
+    const PartMaterial* const material = materialWithNumbersOf(part);
+    return material && material->look == part.look ? material : nullptr;
+}
+
+MaterialLook usualLookOf(const Part& part) {
+    const PartMaterial* const material = materialWithNumbersOf(part);
+    return material ? material->look : kPlastic.look;
 }
 
 double volumeCubicMetres(const Part& part) {

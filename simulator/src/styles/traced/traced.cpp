@@ -127,6 +127,10 @@ void copyTracedItems(const Frame& frame, std::vector<DrawItem>& items) {
 
 bool isSame(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 
+bool isSame(const Material& a, const Material& b) {
+    return isSame(a.color, b.color) && a.roughness == b.roughness && a.metallic == b.metallic;
+}
+
 bool isSameView(const SceneView& a, const SceneView& b) {
     return isSame(a.eye, b.eye) && isSame(a.target, b.target) && a.verticalFovRadians == b.verticalFovRadians &&
            a.tableGrid == b.tableGrid;
@@ -195,7 +199,7 @@ bool TracedStyle::itemsDifferFromLastRequest(const Frame& frame) const {
         const DrawItem& before = lastRequestedItems_[compared];
         ++compared;
         if (item.meshIndex != before.meshIndex || item.role != before.role) return true;
-        if (!isSame(item.material.color, before.material.color)) return true;
+        if (!isSame(item.material, before.material)) return true;
         if (hasMoved(item, before, frame.meshes[item.meshIndex])) return true;
     }
     return compared != lastRequestedItems_.size();

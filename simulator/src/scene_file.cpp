@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -31,6 +32,12 @@ const char* const kShapeNames[] = {"box", "ball", "cylinder", "stl", "table", "s
 
 const char* nameOf(PartShape shape) {
     return kShapeNames[static_cast<int>(shape)];
+}
+
+const char* nameOf(const MaterialLook& look) {
+    const auto found = std::find_if(std::begin(kPartMaterials), std::end(kPartMaterials),
+                                    [&](const PartMaterial& material) { return material.look == look; });
+    return found != std::end(kPartMaterials) ? found->name : kPlastic.name;
 }
 
 using MeshFileNames = std::map<const ReadyMesh*, std::string>;
@@ -102,6 +109,7 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
     element->SetAttribute("density", part.densityKgPerM3);
     element->SetAttribute("friction", part.friction);
     element->SetAttribute("bounce", part.bounce);
+    element->SetAttribute("look", nameOf(part.look));
 }
 
 std::string textOf(const SavedScene& saved, const MeshFileNames& meshFiles) {
@@ -226,6 +234,15 @@ std::optional<PartShape> shapeNamed(const std::string& name) {
     return std::nullopt;
 }
 
+MaterialLook lookNamed(Attributes& attributes) {
+    const std::string name = attributes.text("look");
+    const auto found = std::find_if(std::begin(kPartMaterials), std::end(kPartMaterials),
+                                    [&](const PartMaterial& material) { return name == material.name; });
+    if (found != std::end(kPartMaterials)) return found->look;
+    attributes.complain("look");
+    return {};
+}
+
 Vec3 sizeFrom(Attributes& attributes, const Part& part) {
     if (part.shape != PartShape::Table) return attributes.vector(kSizeNames, kAnySide);
     const auto side = [&](int axis) {
@@ -273,6 +290,7 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.densityKgPerM3 = attributes.number("density", kDensityKgPerM3);
     part.friction = attributes.number("friction", kFriction);
     part.bounce = attributes.number("bounce", kBounce);
+    part.look = element.Attribute("look") ? lookNamed(attributes) : usualLookOf(part);
     return part;
 }
 

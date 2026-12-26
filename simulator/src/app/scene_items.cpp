@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 
+#include "../part_looks.h"
 #include "../shapes.h"
 
 namespace {
@@ -43,7 +44,7 @@ bool isOnFloor(const Part& part) {
 // Only one table can have the look with the fine grain and the mirror image of the arm.
 const Part* tableWithOwnLook(const SceneLayout& layout) {
     const auto found = std::find_if(layout.parts.begin(), layout.parts.end(), [](const Part& part) {
-        return part.shape == PartShape::Table && !part.isPainted && isOnFloor(part);
+        return part.shape == PartShape::Table && hasTableTopsOwnLook(part) && isOnFloor(part);
     });
     return found != layout.parts.end() ? &*found : nullptr;
 }
@@ -60,37 +61,6 @@ DrawItem makeTableWithOwnLook(const Part& table, double floorZ, MeshList& meshes
     }
     item.meshIndex = *item.handleIfAny;
     return item;
-}
-
-struct Look {
-    PartMeshKey mesh;
-    Mat4 partFromMesh;
-    Material material;
-};
-
-Vec3 asOnScreen(Vec3 light) {
-    const double kLinearToScreenExponent = 1 / 2.2;
-    return {std::pow(light.x, kLinearToScreenExponent), std::pow(light.y, kLinearToScreenExponent),
-            std::pow(light.z, kLinearToScreenExponent)};
-}
-
-// Linoleum on plywood, as two things of one color each.
-std::vector<Look> looksOfPlainTable(const Part& table) {
-    const double kLinoleumMetres = 0.0021;
-    const Material linoleum{asOnScreen({0.115, 0.118, 0.122}), 0.27, 0};
-    const Material plywood{asOnScreen({0.535, 0.40, 0.265}), 0.6, 0};
-    Part top = table, body = table;
-    top.sizeMetres.z = kLinoleumMetres;
-    body.sizeMetres.z = table.sizeMetres.z - kLinoleumMetres;
-    return {{meshKeyOf(top), translation({0, 0, body.sizeMetres.z / 2}), linoleum},
-            {meshKeyOf(body), translation({0, 0, -top.sizeMetres.z / 2}), plywood}};
-}
-
-std::vector<Look> looksOf(const Part& part) {
-    const double kRoughness = 0.45;
-    const double kWhitestPaint = 0.93;  // On the screen. It throws back 85 % of the light.
-    if (!part.isPainted) return looksOfPlainTable(part);
-    return {{meshKeyOf(part), scaling(stretchOfMesh(part)), {screenRgbOf(part.color) * kWhitestPaint, kRoughness, 0}}};
 }
 
 void showRobot(const Part& part, const std::vector<ArmPart>& pieces, double floorZ, std::vector<ItemOfPart>& items) {
@@ -114,8 +84,8 @@ void showParts(const SceneLayout& layout, MeshList& meshes, SceneItems& items) {
     };
     for (const Part& part : layout.parts) {
         if (part.followsArm || &part == ownLookTable) continue;
-        const std::vector<Look> looks = part.robot ? std::vector<Look>{} : looksOf(part);
-        for (const Look& look : looks) meshOf(look.mesh, part);
+        const std::vector<PartLook> looks = part.robot ? std::vector<PartLook>{} : looksOf(part);
+        for (const PartLook& look : looks) meshOf(look.mesh, part);
         const Part* const partBefore = items.shown.find(part.id);
         const bool isAsBefore = partBefore && *partBefore == part && items.shown.floorZ == layout.floorZ &&
                                 partBefore != ownLookTableBefore;
@@ -129,7 +99,7 @@ void showParts(const SceneLayout& layout, MeshList& meshes, SceneItems& items) {
             continue;
         }
         const Mat4 place = worldFromPart(part, layout.floorZ);
-        for (const Look& look : looks) {
+        for (const PartLook& look : looks) {
             const MeshHandle mesh = meshOf(look.mesh, part);
             items.parts.push_back({part.id, {*mesh, place * look.partFromMesh, look.material, Role::Object, mesh}});
         }
