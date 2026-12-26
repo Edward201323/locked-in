@@ -3,6 +3,8 @@
 namespace studio {
 
 // "centroid" keeps the values in range at a triangle's edge, where the middle of a pixel can lie outside the triangle.
+// The graphics chip does not shade the pixels on an edge between two triangles the same way in every picture. It does so
+// where a "flat" value reaches the picture. So vSteady goes into alpha, which nothing reads: without it, equal scenes differ.
 const char* const kArmVertex = R"(
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
@@ -16,8 +18,10 @@ centroid out vec3 vNormal;
 centroid out vec3 vLocal;
 centroid out vec3 vHeadPositionAndIsScrew;
 centroid out float vOpenness;
+flat out float vSteady;
 
 void main() {
+    vSteady = 1.0;
     vec4 world = uModel * vec4(aPosition, 1.0);
     vPosition = world.xyz;
     vNormal = mat3(uNormalModel) * aNormal;
@@ -253,6 +257,7 @@ uniform vec3 uTowardMainLight;
 uniform bool uIsObject;
 uniform bool uIsServo;
 uniform float uMetallic;
+flat in float vSteady;
 out vec4 fragColor;
 
 struct Surface {
@@ -435,7 +440,7 @@ void main() {
         reflected = withSurroundingsOfMetalObject(reflected, toward, surface.roughness, nearbyArmRadiance);
     }
     color += shine * reflected;
-    fragColor = vec4(color, 1.0);
+    fragColor = vec4(color, vSteady);
 }
 )";
 

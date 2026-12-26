@@ -7,33 +7,43 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
-centroid out vec3 vPosition;
-centroid out vec3 vNormal;
-centroid out vec3 vLight;
-centroid out vec2 vOnTable;
-centroid out vec2 vNormalOnTable;
+flat out float vSteady;  // As in kArmVertex.
+out vec3 cPosition;
+out vec3 cNormal;
+out vec3 cLight;
+out vec2 cOnTable;
+out vec2 cNormalOnTable;
 
 void main() {
-    vPosition = (uModel * vec4(aPosition, 1.0)).xyz;
-    vNormal = mat3(uModel) * aNormal;
-    vLight = collectLight(vPosition, vNormal, 0, kLightPoints, 0.0, ivec2(0));
-    vOnTable = aPosition.xy;
-    vNormalOnTable = aNormal.xy;
-    gl_Position = uViewProjection * vec4(vPosition, 1.0);
+    vSteady = 1.0;
+    cPosition = (uModel * vec4(aPosition, 1.0)).xyz;
+    cNormal = mat3(uModel) * aNormal;
+    cLight = collectLight(cPosition, cNormal, 0, kLightPoints, 0.0, ivec2(0));
+    cOnTable = aPosition.xy;
+    cNormalOnTable = aNormal.xy;
+    gl_Position = uViewProjection * vec4(cPosition, 1.0);
 }
 )";
 
 const char* const kTableFragment = R"(
-centroid in vec3 vPosition;
-centroid in vec3 vNormal;
-centroid in vec3 vLight;
-centroid in vec2 vOnTable;
-centroid in vec2 vNormalOnTable;
+in vec3 cPosition;
+in vec3 cNormal;
+in vec3 cLight;
+in vec2 cOnTable;
+in vec2 cNormalOnTable;
 uniform sampler2D uTableLight;
 uniform sampler2D uReflectionAndHeight;
 uniform vec2 uPictureSize;
 uniform bool uGrid;
+flat in float vSteady;
 out vec4 fragColor;
+
+// Taken at the middle of the pixel or, where that is not on the table, of the part of it that the triangle covers.
+vec3 vPosition;
+vec3 vNormal;
+vec3 vLight;
+vec2 vOnTable;
+vec2 vNormalOnTable;
 
 const float kRoughness = 0.27;
 const float kLinoleumThicknessMetres = 0.0021;
@@ -198,7 +208,19 @@ vec3 withArmReflection(vec3 reflected) {
     return reflected * (1.0 - colorAndCover.a) + colorAndCover.rgb;
 }
 
+void takeValues() {
+    const float kOnTableMetres = 1e-5;
+    bool middleIsOnTable = distanceOutsideTable(cOnTable) < kOnTableMetres &&
+                           cPosition.z < uTableTop + kOnTableMetres && cPosition.z > uPaperHeight - kOnTableMetres;
+    vPosition = middleIsOnTable ? cPosition : interpolateAtCentroid(cPosition);
+    vNormal = middleIsOnTable ? cNormal : interpolateAtCentroid(cNormal);
+    vLight = middleIsOnTable ? cLight : interpolateAtCentroid(cLight);
+    vOnTable = middleIsOnTable ? cOnTable : interpolateAtCentroid(cOnTable);
+    vNormalOnTable = middleIsOnTable ? cNormalOnTable : interpolateAtCentroid(cNormalOnTable);
+}
+
 void main() {
+    takeValues();
     const vec3 kInkColor = vec3(0.46, 0.47, 0.47);
     const float kInkOpacity = 0.42;
     vec3 normal = normalize(vNormal);
@@ -221,7 +243,7 @@ void main() {
     }
     vec3 shine = shiny * fresnel(vec3(0.04), max(dot(normal, toEye), 0.0), kRoughness);
     vec3 color = matte * (1.0 - shine) * light / PI + shine * reflected;
-    fragColor = vec4(color, 1.0);
+    fragColor = vec4(color, vSteady);
 }
 )";
 
