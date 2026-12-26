@@ -85,9 +85,9 @@ void drawTargetReadout(Column& column, const GripperTarget& target) {
 
 void drawMotorButtons(Column& column, ArmSession& session) {
     if (session.returnToRest != ReturnToRest::NotAsked) return;
-    const bool plays = session.source == Source::PlayOnArm;
-    if (!plays && !session.sliders.ready) return;
-    if (column.wideButton(plays ? "Stop: back to rest" : "Done", ButtonKind::Stop)) session.sendRealArmToRest();
+    const bool followsSliders = session.source == Source::DriveArm && session.sliders.ready;
+    const char* const label = followsSliders ? "Done" : "Stop: back to rest";
+    if (column.wideButton(label, ButtonKind::Stop)) session.sendRealArmToRest();
 }
 
 void drawMotorQuestion(Column& column, MenuState& menu, ArmSession& session) {

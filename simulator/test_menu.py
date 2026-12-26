@@ -1464,6 +1464,29 @@ def stop_keys(c, root, port):
           (motors(run[page + "_before"]), run[page]["asked_to_finish"], run.code, run.out[-200:]))
 
 
+def stop_before_sliders(c, root, port):
+    """From the click that switches the motors on there is a button that stops the arm, here a pretend one: also while it is being connected to, or folds itself first."""
+    unfolded = "[T.REST[0], T.REST[1] + 1900, T.REST[2] - 1900, *T.REST[3:]]"
+    changes = {"slow to connect": ("import argparse, sys, time\n", "import argparse, sys, time\ntime.sleep(6)\n"), "not folded": ("T.FakeBus(Now(), T.REST)", f"T.FakeBus(Now(), {unfolded})")}
+    switch_on = ["click-on Arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait 0.3"]
+    for name, (usual, changed) in changes.items():
+        folder = make_folder(root, name.replace(" ", "-"), {})
+        script = folder / "streamer" / "drive_arm.py"
+        assert usual in script.read_text()
+        script.write_text(script.read_text().replace(usual, changed))
+        run = simulate(folder, port, [
+            *switch_on, "state Arm", "click-on Home", "wait 0.1", "state Home", "key tab", "wait 0.1", "state hidden", "click-on Stop: back to rest", "wait 0.1", "state pressed", "wait-for motors_on 0 40", "wait 0.1", "state at_rest", "key tab",
+            *switch_on, "wait-for have_ranges 1 40", "wait 0.1", "state sliders", "click-on Done", "wait 0.1", "state done", "wait-for motors_on 0 40", "quit"], STUDIO, timeout=150)
+        c.ran_clean(run)
+        for where in ("Arm", "Home", "hidden"):
+            state = run[where]
+            c(f"{name}, {where}: the arm can be stopped before there are sliders", (state["motors_on"], state["have_ranges"]) == ("1", "0") and "Stop: back to rest" in controls(state), (state["have_ranges"], state["controls"]))
+        c(f"{name}: the button sends the arm to rest", run["pressed"]["asked_to_finish"] == "1" and "Stop: back to rest" not in controls(run["pressed"]), (run["pressed"]["asked_to_finish"], run["pressed"]["controls"]))
+        c(f"{name}: ... where it arrives", run["at_rest"]["status"].startswith("The arm is back at rest and its motors are off."), run["at_rest"]["status"])
+        c(f"{name}: once there are sliders the button says Done", {"Done", "Elbow"} <= set(controls(run["sliders"])) and "Stop: back to rest" not in controls(run["sliders"]), run["sliders"]["controls"])
+        c(f"{name}: ... and works", run["done"]["asked_to_finish"] == "1", run["done"]["asked_to_finish"])
+
+
 def table_grid(c, root, port):
     """The grid on the table: the switch, the G key and --grid, in both styles, and that it stays on the table."""
     folder = make_folder(root, "table_grid", {"wave": wave(4)})
@@ -2870,7 +2893,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, stop_before_sliders, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]
