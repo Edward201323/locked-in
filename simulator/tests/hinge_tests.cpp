@@ -363,6 +363,203 @@ void testHingesInTheWorld() {
     CHECK(isSame(one.world, again));
 }
 
+// ------------------------------------------------------------------------------------------------------------------ motors
+
+Motor someMotor() {
+    Motor motor;
+    motor.volts = 6, motor.torquePerVolt = 0.25, motor.speedPerVolt = 0.7;
+    motor.rotorInertia = 0.03;
+    motor.drivePerRadian = 25, motor.drivePerRadianPerSecond = 1.5;
+    return motor;
+}
+
+// A rod on one hinge with a motor, that lies level at an angle of 0. Its weight then turns the hinge the positive way.
+struct Lever {
+    World world;
+    Mass mass;
+    int rod = 0, hinge = 0;
+
+    Lever(const Motor& motor, double kg, double angle = 0, bool hasWeight = true, bool letsThingsSleep = false)
+        : world(Settings{{0, 0, hasWeight ? -kGravity : 0}, letsThingsSleep}), mass(massOfBox(kg, {0.2, 0.02, 0.02}, {0.1, 0, 0})) {
+        BodyPlan post = bodyOf(box({0.01, 0.01, 0.01}), {}, {}, Motion::Still), plan;
+        plan.pieces = {{box({0.2, 0.02, 0.02}), {mass.centre, {}}, {}}};
+        plan.mass = mass;
+        HingePlan own;
+        own.bodyA = world.add(post);
+        own.bodyB = rod = world.add(plan);
+        own.inA.turn = own.inB.turn = kAboutY;
+        own.angle = angle, own.motor = motor;
+        hinge = world.addHinge(own);
+    }
+    double inertia(const Motor& motor) const { return inertiaAbout(mass, {0, 1, 0}) + motor.rotorInertia; }
+    double angle() const {  // From how the rod lies.
+        const Vec3 along = mat3Of(world.pose(rod).turn).x;
+        return std::atan2(-along.z, along.x);
+    }
+    double weightTorque() const { return mass.kg * -world.settings().gravity.z * mass.centre.x * std::cos(angle()); }
+    void run(double seconds) {
+        for (long i = stepsIn(seconds); i > 0; --i) world.step();
+    }
+};
+
+void testMotorPower() {
+    test("motor: without load it speeds up as the formula says, to the speed of its voltage");
+    for (double volts : {3.0, 6.0, 12.0}) {
+        Motor motor = someMotor();
+        motor.volts = volts;
+        Lever lever(motor, 0.2, 0, false);
+        lever.world.setGoal(lever.hinge, {1000, 0});
+        const double lag = lever.inertia(motor) / motor.torqueLostPerSpeed(), full = volts * motor.speedPerVolt;
+        double before = 0, turned = 0, off = 0;
+        for (long i = 1; i <= stepsIn(8 * lag); ++i) {
+            lever.world.step();
+            const double now = lever.angle(), step = std::remainder(now - before, 2 * M_PI);
+            before = now, turned += step;
+            const double middle = (i - 0.5) * kStep;
+            off = std::max(off, std::fabs(step / kStep - full * (1 - std::exp(-middle / lag))) / full);
+        }
+        CHECK_MSG(off < 0.01, number(volts) + " V: off by " + number(off * 100) + " %");
+        CHECK_NEAR(lever.world.turningSpeed(lever.hinge) / full, 1, 0.001);
+    }
+
+    test("motor: while it lifts all it can, its torque falls with its speed in a straight line");
+    for (double most : {1.0, 0.5}) {
+        for (double kg : {0.05, 0.5}) {
+            Motor motor = someMotor();
+            motor.mostDrive = most;
+            Lever lever(motor, kg, M_PI / 2);
+            lever.world.setGoal(lever.hinge, {-1000, 0});
+            const double stall = 6 * 0.25, full = 6 * 0.7;
+            double angles[3]{M_PI / 2, M_PI / 2, M_PI / 2}, off = 0, fastest = 0;
+            for (long i = 1; i <= stepsIn(3); ++i) {
+                const double weight = lever.weightTorque();
+                lever.world.step();
+                angles[0] = angles[1], angles[1] = angles[2];
+                angles[2] = angles[1] + std::remainder(lever.angle() - angles[1], 2 * M_PI);
+                if (i < 3) continue;
+                const double speed = (angles[2] - angles[0]) / (2 * kStep);
+                const double faster = (angles[2] - 2 * angles[1] + angles[0]) / (kStep * kStep);
+                const double torque = -(lever.inertia(motor) * faster - weight);  // The way it lifts.
+                off = std::max(off, std::fabs(torque - stall * (most + speed / full)) / stall);
+                fastest = std::max(fastest, -speed);
+            }
+            CHECK_MSG(off < 0.01, "off by " + number(off * 100) + " % of the stall torque");
+            CHECK_MSG(fastest > 0.3 * most * full, "it only turned with " + number(fastest));
+        }
+    }
+}
+
+void testMotorLoads() {
+    test("motor: under a load it sags by the load through its stiffness, and says what it bears");
+    for (double kg : {0.1, 0.4, 0.7}) {
+        const Motor motor = someMotor();
+        Lever lever(motor, kg);
+        lever.run(3);
+        const double load = lever.weightTorque();
+        CHECK_NEAR(lever.angle() / (load / (motor.stallTorque() * motor.drivePerRadian)), 1, 0.001);
+        CHECK_NEAR(-lever.world.motorTorque(lever.hinge) / load, 1, 0.001);
+        CHECK_NEAR(-lever.world.drive(lever.hinge) / (load / 1.5), 1, 0.001);
+        CHECK_NEAR(lever.world.turningSpeed(lever.hinge), 0, 1e-6);
+    }
+
+    test("motor: a load above its stall torque makes it give way slowly, until it can hold it again");
+    for (double most : {1.0, 0.5}) {
+        for (double times : {1.1, 1.5, 3.0}) {
+            Motor motor = someMotor();
+            motor.mostDrive = most;
+            const double stall = 1.5 * most, full = 4.2;
+            Lever lever(motor, times * stall / (kGravity * 0.1));
+            lever.world.setGoal(lever.hinge, {-1, 0});  // So that it does all it can from the start.
+            double fastest = 0, before = 0;
+            for (long i = stepsIn(20); i > 0; --i) {
+                lever.world.step();
+                fastest = std::max(fastest, (lever.angle() - before) / kStep), before = lever.angle();
+            }
+            // Where nothing speeds it up any more. It can only be slower.
+            const double limit = full * most * (times - 1);
+            CHECK_MSG(fastest < limit && fastest > 0.2 * limit, number(fastest) + " of " + number(limit));
+            CHECK_NEAR(lever.angle(), std::acos(1 / times), 0.02);
+            CHECK_NEAR(std::fabs(lever.world.drive(lever.hinge)), most, 0.02);
+        }
+    }
+
+    test("motor: without power the rod sinks until it hangs, no faster than the motor lets it");
+    Motor dead = someMotor();
+    dead.volts = 0;
+    Lever sinking(dead, 0.4);
+    double fastest = 0, before = 0;
+    for (long i = stepsIn(6); i > 0; --i) {
+        sinking.world.step();
+        fastest = std::max(fastest, (sinking.angle() - before) / kStep), before = sinking.angle();
+    }
+    const double limit = 0.4 * kGravity * 0.1 / dead.torqueLostPerSpeed();
+    CHECK_MSG(fastest < limit && fastest > 0.4 * limit, number(fastest) + " of " + number(limit));
+    CHECK_NEAR(sinking.angle(), M_PI / 2, 0.01);
+    CHECK_NEAR(sinking.world.motorTorque(sinking.hinge), 0, 0.01);
+
+    test("motor: it presses with its torque on what it cannot move, and stands still there");
+    for (double most : {1.0, 0.5}) {
+        Motor motor = someMotor();
+        motor.mostDrive = most;
+        Lever lever(motor, 0.2, 0, false);
+        Material smooth;
+        smooth.friction = 0;  // It would bear a part.
+        const int wall = lever.world.add(bodyOf(box({0.04, 0.1, 0.04}), {{0.15, 0, -0.05}, {}}, smooth, Motion::Still));
+        lever.world.setGoal(lever.hinge, {1, 0});
+        lever.run(2);
+        CHECK(doTouch(lever.world, lever.rod, wall));
+        double turning = 0;
+        for (const Touch& touch : lever.world.touches()) {
+            turning += touch.forceNewtons * std::fabs(cross(touch.point, touch.normal).y);
+        }
+        CHECK_NEAR(turning / (1.5 * most), 1, 0.01);
+        CHECK_NEAR(lever.world.turningSpeed(lever.hinge), 0, 1e-4);
+        // The rod's lower side lies on the wall's upper one.
+        CHECK_NEAR(lever.world.pose(lever.rod).position.z, 0, 1e-9);
+        CHECK_MSG(lever.angle() > 0 && lever.angle() < 0.2, number(lever.angle()));
+    }
+}
+
+void testMotorGoals() {
+    test("motor: it goes to a new goal without swinging, and stays there");
+    for (double kg : {0.01, 0.2, 0.5}) {
+        const Motor motor = someMotor();
+        Lever lever(motor, kg, 0, false);
+        lever.world.setGoal(lever.hinge, {0.8, 0});
+        double farthest = 0;
+        for (long i = stepsIn(3); i > 0; --i) lever.world.step(), farthest = std::max(farthest, lever.angle());
+        CHECK_MSG(farthest < 0.8 + 0.02, "it went to " + number(farthest));
+        CHECK_NEAR(lever.angle(), 0.8, 0.001);
+    }
+
+    test("motor: a goal that moves evenly is behind by no more than the speed needs");
+    const Motor motor = someMotor();
+    Lever lever(motor, 0.2, 0, false);
+    const double speed = 1.5;
+    lever.world.setGoal(lever.hinge, {0, speed});
+    lever.run(1.5);
+    CHECK_NEAR((speed * 1.5 - lever.angle()) / (speed / 4.2 / motor.drivePerRadian), 1, 0.02);
+
+    test("motor: an arm that has come to rest sleeps, and a new goal or motor wakes it");
+    Lever sleepy(motor, 0.2, 0, true, true);
+    sleepy.run(3);
+    CHECK(sleepy.world.isAsleep(sleepy.rod));
+    const double rested = sleepy.angle();
+    sleepy.world.setGoal(sleepy.hinge, {0, 0});  // As before.
+    CHECK(sleepy.world.isAsleep(sleepy.rod));
+    sleepy.run(1);
+    CHECK_NEAR(sleepy.angle(), rested, 1e-12);
+    sleepy.world.setGoal(sleepy.hinge, {0.5, 0});
+    sleepy.run(2);
+    CHECK_NEAR(sleepy.angle(), 0.5 + rested, 0.01);
+    CHECK(sleepy.world.isAsleep(sleepy.rod));
+    Motor dead = motor;
+    dead.volts = 0;
+    sleepy.world.setMotor(sleepy.hinge, dead);
+    sleepy.run(6);
+    CHECK_NEAR(sleepy.angle(), M_PI / 2, 0.05);  // It falls asleep while it sinks the last bit.
+}
+
 }
 
 void testHinges() {
@@ -371,4 +568,10 @@ void testHinges() {
     testHitChains();
     testEndStops();
     testHingesInTheWorld();
+}
+
+void testMotors() {
+    testMotorPower();
+    testMotorLoads();
+    testMotorGoals();
 }

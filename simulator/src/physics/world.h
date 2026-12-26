@@ -88,6 +88,7 @@ public:
     void setMotor(int hinge, const Motor& motor);
     void step();
 
+    const Settings& settings() const { return settings_; }
     double seconds() const { return steps_ * kStepSeconds; }
     int bodyCount() const { return static_cast<int>(bodies_.size()); }
     Pose pose(int body) const;

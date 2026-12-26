@@ -190,6 +190,9 @@ Gain gainOf(const Mover& a, const Mover& b, Vec3 newtonSeconds, Vec3 turningA, V
     return gain;
 }
 
+// How fast a push must move something to count, for each newton second. A hinge does not give way along its axis.
+const double kLeastGain = 1e-9;
+
 void setRubbing(Row& row, double k11, double k12, double k22) {
     const double determinant = k11 * k22 - k12 * k12;
     row.rubbing11 = k22 / determinant, row.rubbing22 = k11 / determinant, row.rubbing12 = -k12 / determinant;
@@ -221,10 +224,12 @@ void prepareLinked(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
         for (int k = 0; k < joint.count; ++k) {
             row.coupling[k] = dot(joint.normal, pressed.opening(rows[k].armA, rows[k].armB));
         }
-        row.normalMass = 1 / row.coupling[i];
+        row.normalMass = row.coupling[i] > kLeastGain ? 1 / row.coupling[i] : 0;
         const Vec3 rubbed1 = along(row, joint.across1).opening(row.armA, row.armB);
         const Vec3 rubbed2 = along(row, joint.across2).opening(row.armA, row.armB);
-        setRubbing(row, dot(joint.across1, rubbed1), dot(joint.across1, rubbed2), dot(joint.across2, rubbed2));
+        const double k11 = dot(joint.across1, rubbed1), k22 = dot(joint.across2, rubbed2);
+        const double least = kLeastGain + 1e-6 * (k11 + k22);  // It may be able to go one way only.
+        setRubbing(row, k11 + least, dot(joint.across1, rubbed2), k22 + least);
     }
     if (joint.rollingLever > 0) {
         Mat3 spun;

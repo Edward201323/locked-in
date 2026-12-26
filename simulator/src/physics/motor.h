@@ -20,6 +20,7 @@ struct Motor {
     double torqueLostPerSpeed() const { return torquePerVolt / speedPerVolt; }
 };
 
+// It goes on at its speed by itself, until there is a new one.
 struct Goal {
     double angle = 0, speed = 0;  // Radians, and per second.
 };

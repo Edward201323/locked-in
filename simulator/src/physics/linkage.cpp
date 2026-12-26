@@ -163,8 +163,9 @@ void Linkage::begin() {
 // The share of its voltage that a motor would give if there was no limit, by where its hinge is at the end of the part.
 double Linkage::wantedDrive(int link) const {
     const Hinge& own = hinge(link);
-    return own.motor->drivePerRadian * (own.goal.angle - anglesBefore_[link] - speeds_[link] * seconds_) +
-           own.motor->drivePerRadianPerSecond * (own.goal.speed - speeds_[link]);
+    const double faster = own.goal.speed - speeds_[link];
+    return own.motor->drivePerRadian * (own.goal.angle - anglesBefore_[link] + faster * seconds_) +
+           own.motor->drivePerRadianPerSecond * faster;
 }
 
 bool Linkage::settle() {
@@ -183,9 +184,9 @@ bool Linkage::settle() {
             if (own.atMostDrive) {
                 driven[i] = own.atMostDrive * motor.mostDrive * most;
             } else {
-                driven[i] = most * (motor.drivePerRadian * (own.goal.angle - anglesBefore_[i]) +
-                                    motor.drivePerRadianPerSecond * own.goal.speed);
-                against += most * (motor.drivePerRadian * seconds_ + motor.drivePerRadianPerSecond);
+                const double perSpeed = motor.drivePerRadian * seconds_ + motor.drivePerRadianPerSecond;
+                driven[i] = most * (motor.drivePerRadian * (own.goal.angle - anglesBefore_[i]) + perSpeed * own.goal.speed);
+                against += most * perSpeed;
             }
             if (!hasGains_) gains_.at(i, i) += against;
         }
@@ -276,6 +277,7 @@ void Linkage::end(bool wasBlow) {
         if (!own.motor) continue;
         own.drive = std::clamp(wantedDrive(i), -own.motor->mostDrive, own.motor->mostDrive);
         own.motorTorque = own.motor->stallTorque() * own.drive - own.motor->torqueLostPerSpeed() * speeds_[i];
+        own.goal.angle += own.goal.speed * seconds_;
     }
     std::swap(now_, next_);
 }

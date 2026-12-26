@@ -1273,6 +1273,7 @@ int main(int argc, char** argv) {
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
         {"even hit", testEvenHits},   {"hinge", testHinges},
+        {"motor", testMotors},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {
