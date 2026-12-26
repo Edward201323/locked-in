@@ -113,34 +113,60 @@ void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& mes
     }
 }
 
-double farthestFrom(Vec3 centre, const std::vector<ItemOfPart>& items, const MeshList& meshes) {
+double farthestCorner(Vec3 centre, const Mat4& model, const Mesh& mesh) {
     double farthest = 0;
-    for (const ItemOfPart& thing : items) {
-        const Mesh& mesh = meshes[thing.item.meshIndex];
-        for (const double x : {mesh.low.x, mesh.high.x}) {
-            for (const double y : {mesh.low.y, mesh.high.y}) {
-                for (const double z : {mesh.low.z, mesh.high.z}) {
-                    const Vec3 corner = transformPoint(thing.item.model, {x, y, z}) - centre;
-                    farthest = std::max(farthest, std::hypot(corner.x, corner.y));
-                }
+    for (const double x : {mesh.low.x, mesh.high.x}) {
+        for (const double y : {mesh.low.y, mesh.high.y}) {
+            for (const double z : {mesh.low.z, mesh.high.z}) {
+                const Vec3 corner = transformPoint(model, {x, y, z}) - centre;
+                farthest = std::max(farthest, std::hypot(corner.x, corner.y));
             }
         }
     }
     return farthest;
 }
 
-// The flat part of the paper reaches a little further than this. It does not move with the table, and gets bigger in
-// steps, as all of it is lit anew then.
+double farthestAsPlaced(Vec3 centre, const SceneLayout& layout, const std::vector<ItemOfPart>& items,
+                        const PartPlaces& moved, const MeshList& meshes) {
+    double farthest = 0;
+    for (const ItemOfPart& thing : items) {
+        const Mat4 model = moved.count(thing.partId)
+                               ? worldFromPart(*layout.find(thing.partId), layout.floorZ) * thing.partFromMesh
+                               : thing.item.model;
+        farthest = std::max(farthest, farthestCorner(centre, model, meshes[thing.item.meshIndex]));
+    }
+    return farthest;
+}
+
+double farthestMoved(Vec3 centre, const std::vector<ItemOfPart>& items, const PartPlaces& moved,
+                     const MeshList& meshes) {
+    double farthest = 0;
+    for (const ItemOfPart& thing : items) {
+        if (!moved.count(thing.partId)) continue;
+        farthest = std::max(farthest, farthestCorner(centre, thing.item.model, meshes[thing.item.meshIndex]));
+    }
+    return farthest;
+}
+
+// The flat part of the paper reaches a little further than this. It does not move with the table. Around what is placed
+// it gets bigger in steps, as all of it is lit anew then. The bigger it is, the darker it looks, so behind what physics
+// moves it grows evenly, and no more once that is far away.
 DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& meshes, const DrawItem* before) {
     const Vec3 kCentre{0.09, 0, 0};
     const Vec3 kUsualHalf{0.26, 0.20, 0};
     const double kUsuallyAllWithinMetres = 0.7;
     const double kStepMetres = 0.25;
+    const double kFarthestMovedMetres = 2;
     const double kArmReachesMetres = 0.45;
     const Part& arm = layout.arm();
-    const double all = std::max({farthestFrom(kCentre, items.ownLookTable, meshes), farthestFrom(kCentre, items.parts, meshes),
-                                 std::hypot(arm.xMetres - kCentre.x, arm.yMetres - kCentre.y) + kArmReachesMetres});
-    const double halfOfSquare = std::ceil(all / kStepMetres) * kStepMetres / std::sqrt(2.0);
+    const double placed = std::max({farthestAsPlaced(kCentre, layout, items.ownLookTable, items.moved, meshes),
+                                    farthestAsPlaced(kCentre, layout, items.parts, items.moved, meshes),
+                                    std::hypot(arm.xMetres - kCentre.x, arm.yMetres - kCentre.y) + kArmReachesMetres});
+    const double aroundPlaced =
+        placed <= kUsuallyAllWithinMetres ? kUsuallyAllWithinMetres : std::ceil(placed / kStepMetres) * kStepMetres;
+    const double moved = std::min(farthestMoved(kCentre, items.parts, items.moved, meshes), kFarthestMovedMetres);
+    const double all = std::max(aroundPlaced, moved);
+    const double halfOfSquare = all / std::sqrt(2.0);
     const Vec3 half = all <= kUsuallyAllWithinMetres ? kUsualHalf : Vec3{halfOfSquare, halfOfSquare, 0};
     const Part* const table = tableWithOwnLook(layout, items.moved);
     Mesh sizeOnly;
