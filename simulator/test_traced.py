@@ -25,7 +25,6 @@ sys.path.insert(0, str(HERE))
 import test_menu as M  # noqa: E402
 
 os.environ["SO101_HIDDEN"] = "1"
-FIRST_PORT = 18470
 DONE = "wait-for traced done 60"
 QUICK = ["--trace-samples", 24]  # for the scenarios that have to see a picture finished, but not how good it is
 NAMED = [f"traced_{key}" for key in ("moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "joints", "grid", "size")]
@@ -551,11 +550,11 @@ def main() -> int:
     started = time.perf_counter()
 
     failed = total = 0
-    for index, scenario in enumerate(wanted):  # one after the other: they share one graphics chip with whoever sits at the computer
+    for scenario in wanted:  # one after the other: they share one graphics chip with whoever sits at the computer
         began = time.perf_counter()
         checks = M.Checks(scenario.__name__)
         try:
-            scenario(checks, root, FIRST_PORT + index)
+            scenario(checks, root, M.free_port())
         except Missing as missing:
             checks(f"`state` has the line {missing}=", False, "it is not there")
         except Exception:

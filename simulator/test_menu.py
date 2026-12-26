@@ -191,6 +191,13 @@ class Run:
         return sorted(p.stem for p in (self.folder / "streamer" / "recordings").glob("*.txt"))
 
 
+def free_port() -> int:
+    """A UDP port that nobody listens on, so that tests can run side by side."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
 def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout: float = 120) -> Run:
     """Run the simulator through `steps`. "state NAME" and "shot NAME" are given this folder's paths."""
     script = []
@@ -2240,7 +2247,7 @@ def main() -> int:
         index, scenario = job
         checks = Checks(scenario.__name__)
         try:
-            scenario(checks, root, 18440 + index)
+            scenario(checks, root, free_port())
         except Exception:
             checks("the scenario ran to its end", False, traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split("\n")[-3].strip())
         return checks
