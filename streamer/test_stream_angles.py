@@ -168,7 +168,7 @@ def main() -> int:
         second = subprocess.run([sys.executable, SCRIPT, "--udp-port", str(listen_port), "listen"], capture_output=True, text=True)
         check("a second listener on the same port says why it cannot", second.returncode != 0 and "Cannot listen" in second.stderr, second.stderr.strip()[:70])
         out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        seq = 0
+        seq = sent = 0
         began = time.perf_counter()
         while time.perf_counter() - began < 2.3:
             if seq == 50:
@@ -176,7 +176,8 @@ def main() -> int:
                 out.sendto(b"not a sample", (S.HOST, listen_port))
             out.sendto(S.format_sample(seq, time.time(), [0.5, 0, 0, 0, 0, 0.25]).encode(), (S.HOST, listen_port))
             seq += 1
-            time.sleep(0.01)
+            sent += 1
+            time.sleep(max(0, began + sent * 0.01 - time.perf_counter()))  # a sleep of 0.01 s can take 0.014 s
         listener.send_signal(signal.SIGINT)
         lines = listener.stdout.read().strip().split("\n")
         listener.wait(timeout=5)
