@@ -13,9 +13,9 @@ repository. Needs Pillow.
 The file is a plain greyscale image (binary PGM). Its first row holds numbers
 instead of pixels:
 
-    bytes 0-94   how far to move right after each of the characters 32 to 126,
-                 in quarter pixels
-    byte 95-99   cell width, cell height, left padding, font size, ascent
+    first        how far to move right after each of the characters 32 to 126
+                 and then each of EXTRA, in quarter pixels
+    then         cell width, cell height, left padding, font size, ascent
 
 Below that row are the characters themselves, 16 to a row, each in its own
 cell, with 255 where there is ink.
@@ -27,12 +27,13 @@ from PIL import Image, ImageDraw, ImageFont
 
 SIZE = 32
 COLUMNS, FIRST, LAST = 16, 32, 126
+EXTRA = "°²³×¼½−"  # in the order of kExtraCharacters in src/ui.cpp
 PAD = 4
 
 ASSETS = pathlib.Path(__file__).resolve().parent.parent / "assets"
 font = ImageFont.truetype(str(ASSETS / "OpenSans-SemiBold.ttf"), SIZE)
 ascent, descent = font.getmetrics()
-characters = [chr(code) for code in range(FIRST, LAST + 1)]
+characters = [chr(code) for code in range(FIRST, LAST + 1)] + list(EXTRA)
 cell_width = PAD * 2 + max(max(font.getbbox(c)[2], round(font.getlength(c))) for c in characters)
 cell_height = ascent + descent + 2
 rows = -(-len(characters) // COLUMNS)

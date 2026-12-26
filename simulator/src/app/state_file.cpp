@@ -3,6 +3,7 @@
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "status_text.h"
 
 namespace {
 
@@ -31,14 +32,21 @@ void writeMenu(std::ostream& out, const StateSources& from, double now) {
     const MenuState& menu = from.menu;
     out << "page=" << nameOf(menu.page, kTestPageNames) << "\n";
     out << "source=" << nameOf(from.session.source, kTestSourceNames) << "\n";
+    out << "pinned=" << menu.pinned.text << "\n";
     out << "status=" << menu.shownStatus.text << "\n";
     out << "status_is_warning=" << menu.shownStatus.isWarning << "\n";
     out << "following=" << menu.shownActivity << "\n";
-    out << "toast=" << (now < from.toast.until ? from.toast.text : "") << "\n";
+    out << "toast=" << messageOverView(menu, from.toast, now).text << "\n";
     out << "controls=";
     const char* separator = "";
     for (const std::string& control : from.ui.labelsOnScreen()) {
         out << separator << control;
+        separator = "|";
+    }
+    out << "\ntexts=";
+    separator = "";
+    for (const WrittenText& text : from.ui.textsOnScreen()) {
+        out << separator << text.left << " " << text.top << " " << text.right << " " << text.bottom << " " << text.words;
         separator = "|";
     }
     out << "\nrecordings=";

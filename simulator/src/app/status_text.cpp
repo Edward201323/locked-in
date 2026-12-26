@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <optional>
+#include <utility>
 
 namespace {
 
@@ -54,7 +55,7 @@ std::string leavingQuestion(const LeavingScene& leaving) {
     }
 }
 
-std::optional<Notice> buildPageNews(const MenuState& menu, const SceneEditor& editor) {
+std::optional<Notice> scenePageNews(const MenuState& menu, const SceneEditor& editor) {
     if (editor.isBusy()) return Notice{editor.busyWith(), false};
     if (!menu.build.numberProblem.empty()) return Notice{menu.build.numberProblem, true};
     if (!editor.notice.text.empty()) return editor.notice;
@@ -112,7 +113,7 @@ std::string whatOverlaps(const SceneEditor& editor) {
     return first + " and " + editor.nameOf(pair.otherId) + " are inside each other. Drag one of them out." + others;
 }
 
-Notice buildPageHint(const MenuState& menu, const SceneEditor& editor) {
+Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
     if (!menu.build.filesAskedAbout.empty()) {
         return {"Are these " + std::to_string(menu.build.filesAskedAbout.size()) +
                     " files one object? Then they keep the positions they have to each other.",
@@ -128,10 +129,9 @@ Notice buildPageHint(const MenuState& menu, const SceneEditor& editor) {
     return {"Drag " + name + " to move it, and the arrows above it to lift it.", false};
 }
 
-}
-
-Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneEditor& editor,
-                  const Readings& readings, double armIntoTableMetres, double frameStart) {
+// What is asked, or what the arm does. Empty when there is neither.
+Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const SceneEditor& editor,
+                     const Readings& readings, double armIntoTableMetres, double frameStart) {
     if (menu.leaving.step == LeavingScene::Step::Asked) return {leavingQuestion(menu.leaving), true};
     if (menu.leaving.step == LeavingScene::Step::SavingFirst) return {editor.busyWith(), false};
     if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) {
@@ -143,17 +143,6 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
     if (session.motorsOn() && session.closeRequested) {
         return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
-    const bool onBuildPage = buildPageIsShown(menu, session);
-    const bool samplesArriving = readings.samplesPerSecond > 0;
-    const bool isInTable = samplesArriving && isWorthSaying(armIntoTableMetres);
-    if (onBuildPage) {
-        const std::optional<Notice> news = buildPageNews(menu, editor);
-        if (news && news->isWarning) return *news;
-        if (news && !isInTable) {
-            const std::string overlaps = editor.isBusy() ? "" : whatOverlaps(editor);
-            return overlaps.empty() ? *news : Notice{news->text + " " + overlaps, true};
-        }
-    }
     if (session.motorsOn()) return {session.motors.status, false};
     if (session.countingDown()) return {countdownText(session, frameStart), false};
     if (session.source == Source::RecordByHand) return {handRecordingText(session, frameStart), false};
@@ -163,10 +152,8 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
         return {"Edit servos, on screen only. Move the sliders or drag the orange ball; the real arm is not touched.",
                 false};
     }
-    if (session.notice.isWarning) return session.notice;
-    if (onBuildPage && !isInTable) return buildPageHint(menu, editor);
-    if (!session.notice.text.empty()) return session.notice;
-
+    const bool samplesArriving = readings.samplesPerSecond > 0;
+    const bool isInTable = samplesArriving && isWorthSaying(armIntoTableMetres);
     const std::string inTable =
         isInTable ? " Here it is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this scene." : "";
     if (session.source == Source::LiveArm) {
@@ -177,11 +164,58 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
         const char* const verb = session.playback.paused ? "Paused " : "Playing ";
         return {verb + session.recordingName + " on screen only." + inTable, isInTable};
     }
-    if (samplesArriving) {
+    const double kSecondsUntilItsSamplesAreForgotten = 2.2;
+    if (samplesArriving && frameStart > menu.lastHadSourceAt + kSecondsUntilItsSamplesAreForgotten) {
         return {"Receiving " + rateText(readings) + " from a streamer started outside this window." + inTable,
                 isInTable};
     }
-    return {"Nothing is arriving. Pick a source.", false};
+    return {};
+}
+
+// The one thing that matters most: the pinned message, or news and hints about the scene.
+Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneEditor& editor) {
+    const Notice& pinned = menu.pinned;
+    const Task task = currentTask(menu, session);
+    if (isQuestion(task) || (session.motorsOn() && session.closeRequested)) return pinned;
+    const bool onScenePage = scenePageIsShown(menu);
+    const bool armWarns = !pinned.text.empty() && pinned.isWarning;
+    if (onScenePage) {
+        const std::optional<Notice> news = scenePageNews(menu, editor);
+        if (news && news->isWarning) return *news;
+        if (news && !armWarns) {
+            const std::string overlaps = editor.isBusy() ? "" : whatOverlaps(editor);
+            return overlaps.empty() ? *news : Notice{news->text + " " + overlaps, true};
+        }
+    }
+    if (mustBeFinishedFirst(task)) return pinned;
+    if (session.notice.isWarning) return session.notice;
+    if (onScenePage && !armWarns) return scenePageHint(menu, editor);
+    if (!session.notice.text.empty()) return session.notice;
+    const bool hasSourcesToPick = menu.open && (menu.section == Section::Arm || menu.section == Section::Recordings);
+    if (pinned.text.empty() && hasSourcesToPick) return {"Nothing is arriving. Pick a source.", false};
+    return pinned;
+}
+
+}
+
+void followMessages(MenuState& menu, const ArmSession& session, const SceneEditor& editor, const Readings& readings,
+                    double armIntoTableMetres, double frameStart) {
+    if (session.source != Source::None) menu.lastHadSourceAt = frameStart;
+    menu.pinned = pinnedMessage(menu, session, editor, readings, armIntoTableMetres, frameStart);
+    Notice status = statusLine(menu, session, editor);
+    if (status.text != menu.shownStatus.text) menu.statusChangedAt = frameStart;
+    menu.shownStatus = std::move(status);
+    menu.shownActivity = activityLabel(session);
+}
+
+Notice messageOverView(const MenuState& menu, const Toast& toast, double now) {
+    const double kLeastSeconds = 2.5, kSecondsPerLetter = 0.05;
+    if (now < toast.until) return {toast.text, false};
+    const Notice& status = menu.shownStatus;
+    if (status.text == menu.pinned.text) return {};
+    const double readingSeconds = kLeastSeconds + kSecondsPerLetter * status.text.size();
+    const bool isNew = now < menu.statusChangedAt + readingSeconds;
+    return isNew || status.isWarning ? status : Notice{};
 }
 
 std::string activityLabel(const ArmSession& session) {

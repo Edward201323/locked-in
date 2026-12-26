@@ -18,8 +18,8 @@
 #include "view_camera.h"
 #include "window.h"
 
-enum class Section { Arm, Recordings, Build, View, Keys };
-constexpr int kSectionCount = 5;
+enum class Section { Home, Toolbox, World, Arm, Recordings, View, Keys };
+constexpr int kSectionCount = 7;
 
 enum class Page { Main, SelectedRecording, NewRecording, ConfirmDriveArm, ConfirmPlayOnArm, ConfirmDelete };
 
@@ -60,7 +60,7 @@ struct RecordingAndTable {
 
 struct MenuState {
     bool open = true;
-    Section section = Section::Arm;
+    Section section = Section::Home;
     Page page = Page::Main;
     std::string selectedRecording;
     std::string nameField;
@@ -74,7 +74,10 @@ struct MenuState {
     LeavingScene leaving;
     double noteHeight = 80;
     bool wasBusy = false;
+    Notice pinned;  // What the arm does or is asked about, if anything.
     Notice shownStatus;
+    double statusChangedAt = 0;
+    double lastHadSourceAt = 0;
     std::string shownActivity;
 };
 
@@ -92,6 +95,7 @@ enum class Task {
 
 Task currentTask(const MenuState& menu, const ArmSession& session);
 bool mustBeFinishedFirst(Task task);
+bool isQuestion(Task task);
 const char* sectionName(Section section);
 Section sectionOfTask(const MenuState& menu, const ArmSession& session);
 bool playingSelectedRecording(const MenuState& menu, const ArmSession& session);
@@ -133,7 +137,8 @@ ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints);
 FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen);
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, SceneEditor& editor, Ui& ui,
                     GLFWwindow* window);
-bool buildPageIsShown(const MenuState& menu, const ArmSession& session);
+// A page on which the scene is built is open: its parts can be picked and dragged in the 3D view.
+bool scenePageIsShown(const MenuState& menu);
 
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
 void followLeaving(MenuState& menu, SceneEditor& editor);

@@ -108,6 +108,7 @@ add_executable(simulator
   src/app/options.cpp
   src/app/overlay.cpp
   src/app/part_in_view.cpp
+  src/app/physics_bar.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
   src/app/run_window.cpp
@@ -117,11 +118,14 @@ add_executable(simulator
   src/app/state_file.cpp
   src/app/status_text.cpp
   src/app/test_script.cpp
+  src/app/toolbox_page.cpp
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
   src/app/view_camera.cpp
   src/app/window.cpp
+  src/app/world_page.cpp
   src/camera.cpp
+  src/icons.cpp
   src/ik.cpp
   src/jointmap.cpp
   src/kinematics.cpp

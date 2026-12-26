@@ -29,7 +29,9 @@ enum FieldId {
 
 const size_t kMostPartRows = 6;
 const Color kPlainTableSwatch = theme::hex(0x5A5B5C);
-const double kFieldRowHeight = 32;
+const double kFieldRowHeight = 36;
+const double kSmallButtonHeight = 30;
+const double kNameLeft = 60;
 const Range kTurnDegrees{-360, 360};
 
 struct Cell {
@@ -65,12 +67,9 @@ bool lengthField(Column& column, int cell, const NumberLabel& label, double& met
     return changed;
 }
 
-void rightCaption(Column& column, const std::string& words) {
-    const double left = column.left + column.width - column.ui.textWidth(words, 11.5);
-    column.ui.textInRow(left, column.y, 16, words, 11.5, theme::faint);
-}
-
-void drawSceneSection(Column& column, MenuState& menu, SceneControls& sceneControls) {
+void drawSceneSection(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
+    SceneControls& sceneControls = context.sceneControls;
     Ui& ui = column.ui;
     BuildPageState& page = menu.build;
     SceneEditor& editor = sceneControls.editor;
@@ -78,16 +77,15 @@ void drawSceneSection(Column& column, MenuState& menu, SceneControls& sceneContr
         page.sceneNameShown = editor.sceneName();
         page.sceneNameField = editor.sceneName().empty() ? editor.scenes.nextFreeName() : editor.sceneName();
     }
-    rightCaption(column, editor.hasUnsavedChanges() ? "Not saved" : editor.sceneName().empty() ? "" : "Saved");
-    column.caption("Scene");
+    column.caption("Scene", editor.hasUnsavedChanges() ? "Not saved" : editor.sceneName().empty() ? "" : "Saved");
     const FieldResult result =
         ui.textField(kSceneNameField, column.left, column.y, column.width, page.sceneNameField, kLongestName);
-    column.y += 34;
+    column.y += kFieldHeight + kGap;
 
     const int kButtons = 4;
     const auto button = [&](int index, const char* label, bool enabled) {
         const Cell at = cellOf(column, index, kButtons);
-        return ui.button(at.left, column.y, at.width, kSmallButtonHeight, label, false, enabled);
+        return ui.button(at.left, column.y, at.width, kSmallButtonHeight, label, {ButtonKind::Plain, enabled});
     };
     const bool idle = !editor.isBusy();
     const bool mayChangeScene = idle && !editor.surroundingsAreLocked();
@@ -123,17 +121,17 @@ void drawFilesQuestion(Column& column, BuildPageState& page, SceneEditor& editor
     const size_t kMostNamesShown = 8;
     std::vector<std::filesystem::path>& files = page.filesAskedAbout;
     std::optional<FilesBecome> answer;
-    if (column.wideButton("One object", true)) answer = FilesBecome::OnePart;
+    if (column.wideButton("One object", ButtonKind::Main)) answer = FilesBecome::OnePart;
     if (column.wideButton("Separate parts")) answer = FilesBecome::SeparateParts;
     const bool isCancelled = column.wideButton("Cancel");
     column.y += 4;
     for (size_t i = 0; i < std::min(files.size(), kMostNamesShown); ++i) {
-        column.ui.textInRow(column.left, column.y, 20, files[i].filename().string(), 12, theme::label);
+        column.ui.textInRow(column.left, column.y, 20, files[i].filename().string(), theme::textSize, theme::dim);
         column.y += 20;
     }
     if (files.size() > kMostNamesShown) {
         const std::string more = "and " + std::to_string(files.size() - kMostNamesShown) + " more";
-        column.ui.textInRow(column.left, column.y, 20, more, 12, theme::faint);
+        column.ui.textInRow(column.left, column.y, 20, more, theme::textSize, theme::dim);
         column.y += 20;
     }
     if (answer) editor.addFiles(files, *answer);
@@ -168,12 +166,11 @@ void drawPartList(Column& column, BuildPageState& page, SceneEditor& editor, dou
     const std::vector<Part>& parts = editor.layout().parts;
     const double kSwatchSize = 12;
     followSelection(column.ui, page, editor);
-    rightCaption(column, parts.empty() ? "" : std::to_string(parts.size()));
-    column.caption("In this scene");
+    column.caption("In this scene", parts.empty() ? "" : std::to_string(parts.size()));
     const VisibleRows rows = beginList(column, page.partList, parts.size(), kMostPartRows, wheelNotches);
     for (size_t i = 0; i < rows.count; ++i) {
         const Part& part = parts[rows.first + i];
-        const double left = column.left + 2;
+        const double left = column.left + kListEdge;
         const double top = rows.top + i * kRowHeight;
         const bool isSelected = editor.selected() == &part;
         if (column.ui.row(left, top, rows.width, kRowHeight, part.name, isSelected)) editor.select(part.id);
@@ -181,8 +178,8 @@ void drawPartList(Column& column, BuildPageState& page, SceneEditor& editor, dou
         column.ui.rect(swatchLeft, top + (kRowHeight - kSwatchSize) / 2, kSwatchSize, kSwatchSize, swatchOf(part), 3);
         const bool isInside = editor.isInsideAnother(part.id);
         const std::string remark = isInside ? "overlaps" : part.followsArm ? "follows the arm" : "";
-        const Color ink = isInside ? theme::warning : isSelected ? theme::strong : theme::faint;
-        column.ui.textInRow(swatchLeft - 8 - column.ui.textWidth(remark, 11.5), top, kRowHeight, remark, 11.5, ink);
+        const Color ink = isInside ? theme::warning : isSelected ? theme::onAccent : theme::dim;
+        column.ui.textEndingAt(swatchLeft - 8, top, kRowHeight, remark, theme::smallTextSize, ink);
     }
 }
 
@@ -275,12 +272,12 @@ void drawTurnFields(Column& column, const Part& part, SceneEditor& editor) {
 }
 
 void drawColorFields(Column& column, const Part& part, SceneEditor& editor) {
-    const double kSwatchSize = 22;
+    const double kSwatchSize = 26;
     column.caption("Color");
     const bool canBePlain = part.shape == PartShape::Table;
     const double spacing = (column.width - kSwatchSize) / (kPartColors.size() - 1 + canBePlain);
     if (canBePlain && column.ui.swatch(column.left + kPartColors.size() * spacing, column.y + 2, kSwatchSize, "Plain",
-                                       kPlainTableSwatch, !part.isPainted)) {
+                                       kPlainTableSwatch, theme::panel, !part.isPainted)) {
         Part changed = part;
         changed.isPainted = false;
         editor.changeSelected(changed, kWholeEdit);
@@ -290,7 +287,7 @@ void drawColorFields(Column& column, const Part& part, SceneEditor& editor) {
         const bool isSelected = part.isPainted && color.hue == part.color.hue &&
                                 color.strength == part.color.strength && color.brightness == part.color.brightness;
         if (!column.ui.swatch(column.left + i * spacing, column.y + 2, kSwatchSize, kPartColors[i].name, colorOf(color),
-                              isSelected)) {
+                              theme::panel, isSelected)) {
             continue;
         }
         Part changed = part;
@@ -309,7 +306,7 @@ void drawColorFields(Column& column, const Part& part, SceneEditor& editor) {
             changed.isPainted = true;
             editor.changeSelected(changed, id);
         }
-        column.y += 27;
+        column.y += kSliderHeight;
     };
     slider(kPartHue, "Hue", &PartColor::hue, 360, " deg");
     slider(kPartStrength, "Strength", &PartColor::strength, 100, "%");
@@ -326,7 +323,8 @@ void drawMaterialChoice(Column& column, const Part& part, SceneEditor& editor) {
         const Cell at = cellOf(column, index % kButtonsInRow, kButtonsInRow);
         const double top = column.y + index / kButtonsInRow * (kSmallButtonHeight + kGap);
         ++index;
-        if (!column.ui.button(at.left, top, at.width, kSmallButtonHeight, material.name, materialOf(part) == &material)) {
+        if (!column.ui.button(at.left, top, at.width, kSmallButtonHeight, material.name,
+                              {materialOf(part) == &material ? ButtonKind::Main : ButtonKind::Plain})) {
             continue;
         }
         Part changed = part;
@@ -342,11 +340,11 @@ void drawPartName(Column& column, BuildPageState& page, const Part& part, SceneE
         page.partNameBefore = part.name;
     }
     const std::string shownBefore = page.partNameField;
-    column.ui.textInRow(column.left, column.y, 28, "Name", 12.5, theme::label);
-    const FieldResult result = column.ui.textField(kPartNameField, column.left + kValueLeft, column.y,
-                                                   column.width - kValueLeft, page.partNameField, kLongestName);
+    column.name("Name");
+    const FieldResult result = column.ui.textField(kPartNameField, column.left + kNameLeft, column.y,
+                                                   column.width - kNameLeft, page.partNameField, kLongestName);
     if (result == FieldResult::Cancelled) page.partNameField = page.partNameBefore;
-    column.y += 36;
+    column.y += kFieldHeight + kGap;
     if (page.partNameField == shownBefore) return;
     Part renamed = part;
     renamed.name = trimSpaces(page.partNameField);
@@ -359,7 +357,7 @@ void drawSelectedPart(Column& column, BuildPageState& page, SceneEditor& editor)
     drawPartName(column, page, *editor.selected(), editor);
     const auto button = [&](int index, const char* label, bool enabled) {
         const Cell at = cellOf(column, index, 3);
-        return column.ui.button(at.left, column.y, at.width, kSmallButtonHeight, label, false, enabled);
+        return column.ui.button(at.left, column.y, at.width, kSmallButtonHeight, label, {ButtonKind::Plain, enabled});
     };
     const bool isLocked = editor.isLocked(*editor.selected());
     const bool copies = button(0, "Copy", true);
@@ -379,16 +377,14 @@ void drawSelectedPart(Column& column, BuildPageState& page, SceneEditor& editor)
 
 void drawSceneChoice(Column& column, MenuState& menu, SceneEditor& editor) {
     BuildPageState& page = menu.build;
-    if (column.ui.button(column.left, column.y, 62, 24, "< Back", false)) page.choosingScene = false;
-    column.ui.heading(column.left + 74, column.y, 24, "Open a scene");
-    column.y += 34;
+    if (column.titleWithButton("Open a scene", "< Back")) page.choosingScene = false;
     double noWheel = 0;
     ListScroll noScroll;
     const std::vector<std::string>& names = editor.scenes.names;
     const VisibleRows rows = beginList(column, noScroll, names.size(), names.size(), noWheel);
     for (size_t i = 0; i < rows.count; ++i) {
         const bool isOpen = names[i] == editor.sceneName();
-        if (!column.ui.row(column.left + 2, rows.top + i * kRowHeight, rows.width, kRowHeight, names[i], isOpen)) {
+        if (!column.ui.row(column.left + kListEdge, rows.top + i * kRowHeight, rows.width, kRowHeight, names[i], isOpen)) {
             continue;
         }
         page.choosingScene = false;
@@ -398,9 +394,10 @@ void drawSceneChoice(Column& column, MenuState& menu, SceneEditor& editor) {
 
 }
 
-void drawBuildPage(Column& column, MenuState& menu, SceneControls& sceneControls, double& wheelNotches) {
+void drawBuildPage(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
     BuildPageState& page = menu.build;
-    SceneEditor& editor = sceneControls.editor;
+    SceneEditor& editor = context.sceneControls.editor;
     if (!page.filesAskedAbout.empty()) {
         drawFilesQuestion(column, page, editor);
         page.numberProblem.clear();
@@ -411,22 +408,22 @@ void drawBuildPage(Column& column, MenuState& menu, SceneControls& sceneControls
         page.numberProblem.clear();
         return;
     }
-    drawSceneSection(column, menu, sceneControls);
+    drawSceneSection(column, context);
     drawAddSection(column, page, editor);
-    drawPartList(column, page, editor, wheelNotches);
+    drawPartList(column, page, editor, context.wheelNotches);
     drawSelectedPart(column, page, editor);
     page.numberProblem = column.ui.typedNumberProblem();
 }
 
-void drawLeavingQuestion(Column& column, MenuState& menu, SceneControls& sceneControls) {
-    LeavingScene& leaving = menu.leaving;
+void drawLeavingQuestion(Column& column, PageContext& context) {
+    LeavingScene& leaving = context.menu.leaving;
     if (leaving.step != LeavingScene::Step::Asked) return;
-    SceneEditor& editor = sceneControls.editor;
+    SceneEditor& editor = context.sceneControls.editor;
     const bool quits = leaving.to == LeavingScene::To::Quit;
-    if (column.wideButton(quits ? "Save and quit" : "Save it first", true)) {
-        const std::string typed = trimSpaces(menu.build.sceneNameField);
+    if (column.wideButton(quits ? "Save and quit" : "Save it first", ButtonKind::Main)) {
+        const std::string typed = trimSpaces(context.menu.build.sceneNameField);
         const std::string known = editor.sceneName().empty() ? editor.scenes.nextFreeName() : editor.sceneName();
-        editor.save(typed.empty() ? known : typed, sceneControls.currentView());
+        editor.save(typed.empty() ? known : typed, context.sceneControls.currentView());
         leaving.step = LeavingScene::Step::SavingFirst;
     }
     if (column.wideButton(quits ? "Quit without saving" : "Do not save")) leaving.step = LeavingScene::Step::Agreed;

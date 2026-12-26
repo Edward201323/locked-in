@@ -19,7 +19,7 @@ const char* const kUsage = R"(Usage: simulator [options]
                            (W A S D or the arrow keys move the camera, dragging the mouse turns it;
                            R, 1, 2, 3 pick a view, G switches the grid on the table, P saves a picture, Space plays
                            or pauses, Tab hides or shows the menu, Esc quits)
-  --live                   start following the real arm at once, as the menu's Live arm button does
+  --live                   start following the real arm at once, as Follow live arm in the menu does
   --play NAME              start playing streamer/recordings/NAME.txt at once, as clicking it does
   --port N                 UDP port on 127.0.0.1 to listen on (default 18400)
   --pose P L E W R G       hold one pose and ignore the socket: shoulder pan, shoulder lift,

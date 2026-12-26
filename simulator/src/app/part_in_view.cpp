@@ -92,10 +92,10 @@ void drawUpHandle(Ui& ui, ScreenPoint at, bool isLit) {
     ui.rect(at.x - radius - 1, at.y - radius - 1, 2 * radius + 2, 2 * radius + 2, {1, 1, 1, 0.85f}, radius + 1);
     ui.rect(at.x - radius, at.y - radius, 2 * radius, 2 * radius, back, radius);
     const double kTip = 6.5, kHead = 3.2;
-    ui.line(at.x, at.y - kTip, at.x, at.y + kTip, 1.6, theme::strong);
+    ui.line(at.x, at.y - kTip, at.x, at.y + kTip, 1.6, theme::ink);
     for (const int up : {-1, 1}) {
         for (const int side : {-1, 1}) {
-            ui.line(at.x, at.y + up * kTip, at.x + side * kHead, at.y + up * (kTip - kHead), 1.6, theme::strong);
+            ui.line(at.x, at.y + up * kTip, at.x + side * kHead, at.y + up * (kTip - kHead), 1.6, theme::ink);
         }
     }
 }

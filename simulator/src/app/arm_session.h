@@ -23,8 +23,9 @@ struct Notice {
 
 struct Sliders {
     bool ready = false;
-    Pose low{};
-    Pose high{};
+    // Those of the arm in general, until the script tells those of this one.
+    Pose low{-1.92, -1.75, -1.69, -1.66, -2.74, 0};
+    Pose high{1.92, 1.75, 1.69, 1.66, 2.84, 1};
     Pose goal{};
 };
 
