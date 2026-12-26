@@ -320,7 +320,7 @@ bool StudioStyle::makePrograms(std::string& error) {
     const std::string start = version + kCommon;
     const std::string lit = start + kLights + kLightFromBelow + kCollectLight;
     const std::string surroundings =
-        std::string(kEnvironmentReflection) + kLightFromBelow + kObjectsOnPaper + kReflectionBoxes;
+        std::string(kEnvironmentReflection) + kLightFromBelow + kMeetingWithPaper + kObjectsOnPaper + kReflectionBoxes;
     const std::string screen = version + kFullScreenVertex;
     const std::string armVertex = version + kArmVertex;
     const ProgramSource sources[] = {
@@ -333,7 +333,7 @@ bool StudioStyle::makePrograms(std::string& error) {
         {programs_.armLight, screen, lit + kObjectsOnPaper + kEnvironmentReflection + kArmLightFragment},
         {programs_.arm, armVertex, start + surroundings + kCamera + kPatterns + kArmFragment},
         {programs_.table, lit + kTableVertex, start + kEnvironmentReflection + kCamera + kTableFragment},
-        {programs_.paper, screen, start + kObjectsOnPaper + kCamera + kPaperFragment},
+        {programs_.paper, screen, start + kMeetingWithPaper + kObjectsOnPaper + kCamera + kPaperFragment},
         {programs_.develop, screen, start + kDevelopFragment},
     };
     for (const ProgramSource& source : sources) {

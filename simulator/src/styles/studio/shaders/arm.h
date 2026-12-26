@@ -195,6 +195,7 @@ vec3 colorOfFrontOverBack(vec4 front, vec4 back) {
 }
 
 vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 towardMainLight) {
+    const float kLightFromAllAround = 0.5;
     float groundDistance = distanceToGround(from, direction);
     vec4 all = vec4(0.0);
     float nearestDistance = 1e6;
@@ -221,7 +222,7 @@ vec4 reflectionOfBoxes(vec3 from, vec3 direction, float coneWidthPerMetre, vec3 
         if (boxIsTable) covered *= from.z < uTableTop ? 1.0 - smoothstep(0.3, 0.7, abs(normal.z)) : 0.0;
 
         vec3 light = groundLight(uGroundLightingReflectionBox[i]);
-        light *= 0.16 + 0.84 * max(dot(normal, towardMainLight), 0.0) / towardMainLight.z;
+        light *= mix(kLightFromAllAround, 1.0, max(dot(normal, towardMainLight), 0.0) / towardMainLight.z);
         vec4 box = vec4(uReflectionBoxColor[i] * light / PI, covered);
         if (rayDistance < nearestDistance) {
             all.rgb = colorOfFrontOverBack(box, all);
@@ -415,8 +416,14 @@ vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float roughness,
     float brighterThanAnyShadow = smoothstep(0.018, 0.045, below.g);
     float outsideObjects = smoothstep(0.12, 0.40, unblocked);
     below = mix(nearbyArmRadiance, below * unblocked, brighterThanAnyShadow * outsideObjects);
+    vec2 onWall = unrolledMeetingWithPaper(vPosition - vec3(uPaperCentre, uPaperHeight), toward);
+    vec3 wall = kPaperColor / PI * textureLod(uPaperLight, paperToTexture(onWall), 5.0).rgb;
+    float radiusOfWall = uPaperFlatRadiusMetres + kPaperCurveRadiusMetres;
+    float towardTopOfWall = kPaperCurveRadiusMetres / length(vec2(radiusOfWall, kPaperCurveRadiusMetres));
+    float belowTopOfWall = 1.0 - smoothstep(-coneWidthPerMetre, coneWidthPerMetre, toward.z - towardTopOfWall);
+    reflected = mix(reflected, max(reflected, wall), belowTopOfWall * uMetallic);
     reflected = mix(reflected, below, smoothstep(-coneWidthPerMetre, coneWidthPerMetre, -toward.z) * uMetallic);
-    vec4 boxes = reflectionOfBoxes(vPosition, toward, 0.5 * coneWidthPerMetre, uTowardMainLight);
+    vec4 boxes = reflectionOfBoxes(vPosition, toward, coneWidthPerMetre, uTowardMainLight);
     return mix(reflected, boxes.rgb, boxes.a * uMetallic);
 }
 
