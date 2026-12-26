@@ -163,7 +163,9 @@ bool trace(const std::vector<DrawItem>& items, const Film& film, pathtracer::Stu
            bool usesChip, std::vector<unsigned char>& rgb) {
     pathtracer::Settings settings;
     settings.samplesPerPixel = options.samples;
-    const auto world = set.arrange(items, film.meshes, false);
+    const bool kTableGrid = false;
+    const int kStudioLight = 0;
+    const auto world = set.arrange(items, film.meshes, kTableGrid, kStudioLight);
     const auto view = pathtracer::viewOf(film.view.eye, film.view.target, film.view.verticalFovRadians, options.width, options.height);
     std::unique_ptr<pathtracer::Engine> engine;
     if (usesChip) engine = std::make_unique<pathtracer::MetalExposure>(world, view, settings);
