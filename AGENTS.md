@@ -20,6 +20,7 @@
 |---|---|
 | Menu: pages and what they do | `src/app/menu_pages.cpp`: `drawArmPage`, `drawRecordingsPage`, `drawViewPage`, `drawKeysPage`; `src/app/build_page.cpp`: `drawBuildPage`; sections and layout around them: `src/app/menu.cpp` |
 | Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`, `Icon`), typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
+| The window's title, with the branch in it | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
 | What is drawn over the 3D view | `src/app/overlay.cpp`; the texts of the status box: `src/app/status_text.cpp` |
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
