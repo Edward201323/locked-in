@@ -29,6 +29,7 @@ struct Progress {
     int shownWidthPixels = 0;
     double samplesPerPixel = 0;
     double millisecondsUntilShown = 0;
+    bool isDrawnWhenPictureCame = false;
     std::string failureReason;
 };
 

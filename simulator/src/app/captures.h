@@ -17,6 +17,8 @@ struct Toast {
 
 enum class PictureRequest { None, ViewOnly, WholeWindow };
 
+inline constexpr double kVideoFramesPerSecond = 60;
+
 class Captures {
 public:
     explicit Captures(const Options& options);

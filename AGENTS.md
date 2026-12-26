@@ -47,7 +47,8 @@
 | Adding or picking a style | `src/styles/style.h` (`Style`, `RegisterStyle`), `src/renderer.cpp`, `SO101_STYLES` in `CMakeLists.txt` |
 | Studio look | `src/styles/studio/`: `studio.cpp` (passes), `shaders/`, `shadow_maps.cpp`, `geometry.cpp`, `screws.cpp`, `openness.cpp` (dark holes) |
 | Traced look | `src/pathtracer/`: `studio_set.cpp` (the scene), `world.cpp`, `screws_and_pinholes.cpp`, `film.cpp` (light to picture); in the window: `src/styles/traced/traced.cpp` |
-| Tracing speed | `src/pathtracer/job.cpp` (background work: what is traced when), `request_pace.cpp`; `metal_preview.mm` and `preview.metal` (quick pictures while things move); `metal_exposure.mm` (the finished picture: `kPieceMs`); `chip.mm` (`Chip`, shared by both) |
+| When the window shows a moving picture | `src/app/refresh_clock.cpp` (`RefreshClock`, the monitor's refreshes), `waitForRefreshAfterPicture` in `src/app/run_window.cpp`; waiting for the picture: `waitForMovingPicture` in `src/styles/traced/traced.cpp`, `Job::waitForPicture` |
+| Tracing speed | `src/pathtracer/job.cpp` (background work: what is traced when), `request_pace.cpp`; `metal_preview.mm` and `preview.metal` (quick pictures while things move), `motion_scaler.mm` (Apple's MetalFX, which makes them large and sharp); `metal_exposure.mm` (the finished picture: `kPieceMs`); `chip.mm` (`Chip`, shared by both) |
 | Light and materials | lamps: `src/styles/studio/light_rig.cpp`; materials: `materials.cpp` beside it; how light behaves when traced: `src/pathtracer/path.h`, `surfaces.h`, `reflection.h`, `plastic.h`, `lamps.h`, `paper.h` (each compiled as C++ and as Metal) |
 | Noise filter | `src/pathtracer/denoise.metal`; how many samples go where: `sample_plan.metal`; its order: `metal_exposure.mm` |
 | Tracer on the processor (the reference) | `src/pathtracer/exposure.cpp`, `tree.cpp` |

@@ -85,8 +85,9 @@ set(SHARED_WITH_STUDIO
 list(REMOVE_ITEM STYLE_SOURCES ${SHARED_WITH_STUDIO})
 add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO})
 target_include_directories(pathtracer PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
-target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework Foundation")
+target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework MetalFX" "-framework Foundation")
 set_source_files_properties(src/pathtracer/chip.mm src/pathtracer/picture_memory.mm src/pathtracer/metal_exposure.mm src/pathtracer/metal_preview.mm
+  src/pathtracer/motion_scaler.mm
   PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
@@ -120,6 +121,7 @@ add_executable(simulator
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
   src/app/view_camera.cpp
+  src/app/refresh_clock.cpp
   src/app/window.cpp
   src/camera.cpp
   src/ik.cpp

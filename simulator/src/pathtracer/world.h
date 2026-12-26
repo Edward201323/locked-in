@@ -48,7 +48,7 @@ public:
     World();
 
     int add(std::shared_ptr<const Shape> shape);
-    void place(int shape, const Mat4& toWorld, const Look& look);
+    void place(int shape, const Mat4& toWorld, const Look& look, int partId = 0);
     void finish();
 
     struct Hit : Shape::Hit {
@@ -68,6 +68,7 @@ public:
     size_t thingCount() const { return shapeOfThing_.size(); }
     const Placement& placement(size_t thing) const { return placements_[thing]; }
     int shapeOf(size_t thing) const { return shapeOfThing_[thing]; }
+    int partOf(size_t thing) const { return partOfThing_[thing]; }
     size_t triangleCount() const;
 
 private:
@@ -76,7 +77,7 @@ private:
     void describeHit(int thing, const Shape::Hit& hit, Found& found) const;
 
     std::vector<std::shared_ptr<const Shape>> shapes_;
-    std::vector<int> shapeOfThing_;
+    std::vector<int> shapeOfThing_, partOfThing_;
     std::vector<Placement> placements_;
     BoundingVolumeHierarchy tree_;
 };

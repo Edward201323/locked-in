@@ -490,7 +490,7 @@ def without_the_chip(c, root, port):
 
     # The first picture and the first try to take it again are lost, and the next try, two seconds later, is not. Nothing in the view changes meanwhile.
     folder = M.make_folder(root, "comes_round", {})
-    with environment(SO101_FAIL_METAL="2-12"):
+    with environment(SO101_FAIL_METAL="2-16"):
         run = M.simulate(folder, port, ["wait-for traced failed 20", "state failed", "wait-for traced done 30", "state done", "quit"], [*size, *QUICK])
     c("a chip that comes round, with nobody touching anything: the traced picture comes back by itself", run.code == 0 and "done" in run.states and run["done"]["traced"] == "done", f"exit {run.code}: {run.err.strip()[-200:]}")
     if "done" in run.states: honest(c, run["done"], "a chip that comes round"), c("... without the note", not run["done"]["traced_trouble"], run["done"]["traced_trouble"])

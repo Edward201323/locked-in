@@ -131,23 +131,23 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     world->room.showsTableGrid = tableGrid;
     addLamps(world->room);
     std::map<const Shape*, int> shapeNumbers;
-    const auto place = [&](const std::shared_ptr<const Shape>& shape, const Mat4& toWorld, const Look& look) {
+    const auto place = [&](const std::shared_ptr<const Shape>& shape, const DrawItem& item, const Look& look) {
         if (!shape) return;
         const auto [known, isNew] = shapeNumbers.try_emplace(shape.get(), 0);
         if (isNew) known->second = world->add(shape);
-        world->place(known->second, toWorld, look);
+        world->place(known->second, item.model, look, item.partId);
     };
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {
             addPaperAroundTable(world->room, item, meshes[item.meshIndex]);
-            place(prepared_.at(item.meshIndex).shape, item.model, kLinoleumTable);
+            place(prepared_.at(item.meshIndex).shape, item, kLinoleumTable);
             continue;
         }
         const PreparedMesh& mesh = prepared_.at(item.meshIndex);
-        place(mesh.shape, item.model, lookOf(item, mesh.shape.get(), mesh.printedAlong));
+        place(mesh.shape, item, lookOf(item, mesh.shape.get(), mesh.printedAlong));
         if (item.role == Role::Printed) {
-            place(mesh.screwHeadsIfAny, item.model, kZincPlatedSteel);
-            place(mesh.crossRecessesIfAny, item.model, kDullCrossRecess);
+            place(mesh.screwHeadsIfAny, item, kZincPlatedSteel);
+            place(mesh.crossRecessesIfAny, item, kDullCrossRecess);
         }
     }
     world->finish();

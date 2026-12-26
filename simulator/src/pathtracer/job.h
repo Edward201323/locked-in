@@ -30,6 +30,7 @@ public:
     long requestPicture(Setup setup, const View& view);
     void pauseWhileHidden();
     bool takeNewestPicture(Print& print);
+    bool waitForPicture(long requestNumber, double longestSeconds);
     std::string failureReason() const;
     bool refiningFailed() const;
 

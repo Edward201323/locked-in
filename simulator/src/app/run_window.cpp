@@ -27,6 +27,7 @@
 #include "overlay.h"
 #include "part_in_view.h"
 #include "recording_list.h"
+#include "refresh_clock.h"
 #include "scene_editor.h"
 #include "scene_items.h"
 #include "state_file.h"
@@ -138,6 +139,16 @@ bool saveScreenshot(const std::string& path, Renderer& renderer, int width, int 
     return saved;
 }
 
+// A window that draws each picture as it comes would show some for one refresh and some for two. So the next frame, and with
+// it the next picture, begins with a refresh of the monitor.
+void waitForRefreshAfterPicture(RefreshClock& clock, long refreshAtStart, double frameStart, double framePeriod,
+                                double leastSeconds) {
+    const double kMayBeLateByRefreshes = 0.15;
+    const double refreshesUsed = std::max(glfwGetTime() - frameStart, leastSeconds) / framePeriod;
+    const long whole = std::max(1L, static_cast<long>(std::ceil(refreshesUsed - kMayBeLateByRefreshes)));
+    clock.waitForRefresh(refreshAtStart + whole, framePeriod + leastSeconds);
+}
+
 void waitForNextFrame(double frameStart, double framePeriod) {
     if (glfwGetTime() - frameStart >= 0.9 * framePeriod) return;
     std::this_thread::sleep_for(std::chrono::duration<double>(frameStart + framePeriod - glfwGetTime()));
@@ -231,7 +242,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         return 1;
     }
 
-    const double framePeriod = displayFramePeriodSeconds();
+    double framePeriod = displayFramePeriodSeconds(window);
+    RefreshClock refreshClock;
+    refreshClock.follow(monitorUnderCentreOf(window));
     bool quitRequested = false;
     bool otherStylesPrepared = false;
     bool screenshotSaved = false;
@@ -255,6 +268,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         }
         const double frameStart = glfwGetTime();
         const double sinceStart = frameStart - stats.startedAt;
+        const long refreshAtStart = refreshClock.refreshes();
         stats.beginFrame(frameStart);
         glfwPollEvents();
 
@@ -410,9 +424,17 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         }
         stats.workDone((glfwGetTime() - frameStart) * 1000);
         glfwSwapBuffers(window);
-        if (options.benchFrames <= 0) waitForNextFrame(frameStart, framePeriod);
+        if (options.benchFrames <= 0 && renderProgress && renderProgress->isDrawnWhenPictureCame) {
+            // Pictures that come faster than a video takes them would be left out of it unevenly.
+            const double leastSeconds = captures.video.filming() ? 1 / kVideoFramesPerSecond : 0;
+            waitForRefreshAfterPicture(refreshClock, refreshAtStart, frameStart, framePeriod, leastSeconds);
+        } else if (options.benchFrames <= 0) {
+            waitForNextFrame(frameStart, framePeriod);
+        }
         if (stats.updateReadingsEachSecond(now, receiver.received)) {
             showTitle(window, stats.windowTitle(receiver.lost, options.fixedPose.has_value()), captures, now);
+            framePeriod = displayFramePeriodSeconds(window);
+            refreshClock.follow(monitorUnderCentreOf(window));
         }
     }
 
