@@ -631,16 +631,17 @@ bool Ui::tab(double x, double y, double w, double h, const Tab& tab) {
     return clicked;
 }
 
-bool Ui::tile(double x, double y, double w, double h, const std::string& label, Picture kind) {
+bool Ui::tile(double x, double y, double w, double h, const std::string& label, Picture kind, bool enabled) {
     const double kRoomAbove = 6, kRoomBelow = 8, kRoomAtSides = 3;
     const double kWordsHeight = 17;
-    const bool hovered = hovering(x, y, w, h);
-    const bool clicked = addClickable(label, hovered);
+    const bool hovered = enabled && hovering(x, y, w, h);
+    const bool clicked = addClickable(label, hovered) && enabled;
     rect(x, y, w, h, hovered ? theme::buttonHover : theme::field, 8);
     const double wordsTop = y + h - kRoomBelow - kWordsHeight;
     picture(kind, x + kRoomAtSides, y + kRoomAbove, w - 2 * kRoomAtSides, wordsTop - y - kRoomAbove);
     textInRow(x + (w - textWidth(label, theme::smallTextSize)) / 2, wordsTop, kWordsHeight, label, theme::smallTextSize,
               theme::ink);
+    if (!enabled) rect(x, y, w, h, faded(theme::panel, 1 - kDisabled), 8);
     return clicked;
 }
 
@@ -698,14 +699,15 @@ bool Ui::foldingHead(double x, double y, double w, double h, const std::string& 
     return clicked;
 }
 
-bool Ui::dropDown(double x, double y, double w, const std::string& label, const std::string& words, bool isOpen) {
+bool Ui::dropDown(double x, double y, double w, const std::string& label, const std::string& words, bool isOpen,
+                  bool enabled) {
     const double kHeight = 34, kEdge = 9, kArrowRoom = 24;
-    const bool hovered = hovering(x, y, w, kHeight);
-    const bool clicked = addClickable(label, hovered);
-    drawFieldBack({x, y, w, kHeight}, isOpen, hovered, true);
-    textInRow(x + kEdge, y, kHeight, shortenedTo(w - kEdge - kArrowRoom, words, theme::textSize), theme::textSize,
-              theme::ink);
-    icon(Icon::Down, x + w - kArrowRoom / 2, y + kHeight / 2, 16, theme::ink);
+    const bool hovered = enabled && hovering(x, y, w, kHeight);
+    const bool clicked = addClickable(label, hovered) && enabled;
+    const Color ink = faded(theme::ink, enabled ? 1 : kDisabled);
+    drawFieldBack({x, y, w, kHeight}, isOpen, hovered, enabled);
+    textInRow(x + kEdge, y, kHeight, shortenedTo(w - kEdge - kArrowRoom, words, theme::textSize), theme::textSize, ink);
+    icon(Icon::Down, x + w - kArrowRoom / 2, y + kHeight / 2, 16, ink);
     return clicked;
 }
 
@@ -1031,19 +1033,21 @@ void Ui::drawColoredEdge(const Box& box, Color color) {
     unclip();
 }
 
-bool Ui::swatch(double x, double y, double size, const std::string& label, Color color, Color behind, bool selected) {
+bool Ui::swatch(double x, double y, double size, const std::string& label, Color color, Color behind, bool selected,
+                bool enabled) {
     const double kGap = 2, kRing = 3;
     const double kRadius = 6;
-    const bool hovered = hovering(x, y, size, size);
-    const bool clicked = addClickable(label, hovered);
+    const bool hovered = enabled && hovering(x, y, size, size);
+    const bool clicked = addClickable(label, hovered) && enabled;
+    const float shown = enabled ? 1 : kDisabled;
     const auto square = [&](double beyond, Color inColor) {
         rect(x - beyond, y - beyond, size + 2 * beyond, size + 2 * beyond, inColor, kRadius + beyond);
     };
     if (selected || hovered) {
-        square(kGap + (selected ? kRing : 1), selected ? theme::ink : theme::dim);
+        square(kGap + (selected ? kRing : 1), selected ? faded(theme::ink, shown) : theme::dim);
         square(kGap, behind);
     }
-    square(0, color);
+    square(0, faded(color, shown));
     return clicked;
 }
 

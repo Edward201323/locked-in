@@ -190,6 +190,23 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "\nfiles_asked_about=" << from.menu.build.filesAskedAbout.size() << "\n";
 }
 
+// The places are in centimetres and exact, each with the three rows of its turn.
+void writePhysics(std::ostream& out, const StateSources& from) {
+    const ScenePhysics& physics = from.physics;
+    out << "physics=" << (physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
+    out << "physics_seconds=" << physics.seconds() << "\ntime_speed=" << physics.timeSpeed << "\nplaces=";
+    const std::streamsize usual = out.precision(17);
+    const char* separator = "";
+    for (const Part& part : from.sceneItems.shown.parts) {
+        const Mat4 place = placeOf(part, from.sceneItems);
+        out << separator << part.name << ":" << place.at(0, 3) * 100 << " " << place.at(1, 3) * 100 << " " << place.at(2, 3) * 100 << ":";
+        for (int i = 0; i < 9; ++i) out << (i ? " " : "") << place.at(i / 3, i % 3);
+        separator = "|";
+    }
+    out.precision(usual);
+    out << "\n";
+}
+
 void writeStats(std::ostream& out, const StateSources& from) {
     const WindowSize window = windowSize(from.window);
     out << "samples_received=" << from.receiver.received << "\n";
@@ -244,6 +261,7 @@ void writeState(std::ostream& out, const StateSources& from) {
     writeArm(out, from);
     writeView(out, from);
     writeScene(out, from);
+    writePhysics(out, from);
     writeStats(out, from);
     writeTracing(out, from.renderer.progress(), from.tracedViews);
 }

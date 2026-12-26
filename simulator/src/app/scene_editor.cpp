@@ -102,11 +102,12 @@ std::string commonNameOf(const std::vector<std::filesystem::path>& paths) {
 
 }
 
-SceneEditor::SceneEditor(const ArmCollision& collision, const ArmOnScreen& armOnScreen,
+SceneEditor::SceneEditor(const ArmCollision& collision, const ArmOnScreen& armOnScreen, const ScenePhysics& physics,
                          const std::filesystem::path& scenesDir, SceneLayout& layout)
     : scenes(scenesDir),
       collision_(collision),
       armOnScreen_(armOnScreen),
+      physics_(physics),
       layout_(layout),
       emptyScene_(layout),
       nextId_(static_cast<int>(layout.parts.size()) + 1) {
@@ -124,7 +125,12 @@ const Part& SceneEditor::selectedBefore(EditId edit) const {
 }
 
 bool SceneEditor::isLocked(const Part& part) const {
-    return surroundingsAreLocked_ && (part.followsArm || part.shape == PartShape::Table);
+    return allIsLocked() || (surroundingsAreLocked_ && (part.followsArm || part.shape == PartShape::Table));
+}
+
+bool SceneEditor::refusesAsPhysicsIsOn() {
+    if (allIsLocked()) notice = {"While physics is on, the scene cannot be changed. Press Stop first.", true};
+    return allIsLocked();
 }
 
 std::string SceneEditor::nameOf(int partId) const {
@@ -198,6 +204,7 @@ void SceneEditor::forgetScenesNoLongerReachable() {
 }
 
 void SceneEditor::undo() {
+    if (refusesAsPhysicsIsOn()) return;
     editsEnded();
     takeLastStepBack();
 }
@@ -285,7 +292,7 @@ SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Pa
 
 void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar) {
     const Part* const part = selected();
-    if (!part || *part == changed) return;
+    if (!part || *part == changed || refusesAsPhysicsIsOn()) return;
     const Vec3 way{changed.xMetres - part->xMetres, changed.yMetres - part->yMetres, changed.upMetres - part->upMetres};
     if (howFar == HowFar::AsFarAsItFits && length(way) > 0) {
         const std::optional<int> stoppedBy = moveSelectedStraight(way, edit);
@@ -325,7 +332,7 @@ std::optional<int> SceneEditor::moveSelectedStraight(Vec3 way, EditId edit) {
 void SceneEditor::dragSelectedTo(double xMetres, double yMetres, EditId edit) {
     const double kSmallestMoveMetres = 0.0001;
     const Part* const part = selected();
-    if (!part) return;
+    if (!part || refusesAsPhysicsIsOn()) return;
     const Vec3 way{kPartXMetres.nearestTo(xMetres) - part->xMetres, kPartYMetres.nearestTo(yMetres) - part->yMetres, 0};
     if (length(way) < kSmallestMoveMetres) return;
     if (isLocked(*part)) {
@@ -344,18 +351,18 @@ void SceneEditor::dragSelectedTo(double xMetres, double yMetres, EditId edit) {
 
 void SceneEditor::raiseSelectedTo(double upMetres, EditId edit) {
     const double kSmallestMoveMetres = 0.0001;
-    if (!selected()) return;
+    if (!selected() || refusesAsPhysicsIsOn()) return;
     const double rise = kPartUpMetres.nearestTo(upMetres) - selected()->upMetres;
     if (std::fabs(rise) > kSmallestMoveMetres) moveSelectedStraight({0, 0, rise}, edit);
 }
 
 void SceneEditor::putSelectedDown() {
-    if (selected()) moveSelectedStraight({0, 0, -selected()->upMetres}, kWholeEdit);
+    if (selected() && !refusesAsPhysicsIsOn()) moveSelectedStraight({0, 0, -selected()->upMetres}, kWholeEdit);
 }
 
 void SceneEditor::changeGravity(double metresPerSecond2, EditId edit) {
     const double wanted = kGravityMetresPerSecond2.nearestTo(metresPerSecond2);
-    if (wanted == layout_.gravityMetresPerSecond2) return;
+    if (wanted == layout_.gravityMetresPerSecond2 || refusesAsPhysicsIsOn()) return;
     rememberForUndo(edit);
     layout_.gravityMetresPerSecond2 = wanted;
 }
@@ -368,6 +375,10 @@ bool SceneEditor::isInsideAnother(int partId) const {
 
 void SceneEditor::lookAtScene(double now) {
     const double kSecondsBetweenLooksAtMovingArm = 0.1;
+    if (allIsLocked()) {
+        seen_ = {};  // The parts are somewhere else. When they are back all is looked at anew.
+        return;
+    }
     placement_.setArmJoints(armOnScreen_.modelJoints);
     const bool sameLayout = seen_.at >= 0 && seen_.layout == layout_;
     const bool sameArm = seen_.armJoints == armOnScreen_.modelJoints;
@@ -413,7 +424,7 @@ bool SceneEditor::addPart(Part part, double nearX, double nearY) {
 }
 
 void SceneEditor::addShape(PartShape shape) {
-    if (!hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot())) return;
+    if (refusesAsPhysicsIsOn() || !hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot())) return;
     const ShapeStart start = startOf(shape);
     Part part;
     part.shape = shape;
@@ -436,7 +447,7 @@ void SceneEditor::addShape(PartShape shape) {
 
 void SceneEditor::copySelected() {
     const Part* const original = selected();
-    if (!original || !hasRoomFor(1) || (original->robot && !hasRoomForRobot())) return;
+    if (!original || refusesAsPhysicsIsOn() || !hasRoomFor(1) || (original->robot && !hasRoomForRobot())) return;
     if (original->stl && !hasRoomForTriangles(original->stl->mesh.triangleCount())) {
         notice = {tooBigTogether("Another " + original->name), true};
         return;
@@ -455,7 +466,7 @@ void SceneEditor::copySelected() {
 
 void SceneEditor::deleteSelected() {
     const Part* const part = selected();
-    if (!part) return;
+    if (!part || refusesAsPhysicsIsOn()) return;
     const std::string name = part->name;
     if (part->followsArm) {
         notice = {name + " follows the real arm, so it stays. Robots that you add can be deleted.", true};
@@ -494,7 +505,7 @@ PartColor SceneEditor::nextColor() {
 
 void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, FilesBecome become) {
     const bool isOnePart = paths.size() == 1 || become == FilesBecome::OnePart;
-    if (paths.empty() || isBusyWithSomethingElse() || !hasRoomFor(isOnePart ? 1 : paths.size())) return;
+    if (paths.empty() || refusesAsPhysicsIsOn() || isBusyWithSomethingElse() || !hasRoomFor(isOnePart ? 1 : paths.size())) return;
     notice = {};
     const std::string what = paths.size() == 1 ? paths[0].filename().string() : std::to_string(paths.size()) + " files";
     const size_t trianglesBefore = stlTrianglesIn(layout_);
@@ -610,7 +621,7 @@ std::string SceneEditor::undoHint() const {
 }
 
 void SceneEditor::open(const std::string& name) {
-    if (isBusyWithSomethingElse()) return;
+    if (refusesAsPhysicsIsOn() || isBusyWithSomethingElse()) return;
     notice = {};
     const std::filesystem::path folder = scenes.pathOf(name);
     const std::shared_ptr<const RobotModel> robot = layout_.arm().robot;
@@ -640,7 +651,7 @@ void SceneEditor::open(const std::string& name) {
 }
 
 void SceneEditor::startNewScene() {
-    if (isBusyWithSomethingElse() || armForbids(emptyScene_)) return;
+    if (refusesAsPhysicsIsOn() || isBusyWithSomethingElse() || armForbids(emptyScene_)) return;
     const std::string hint = undoHint();
     rememberSceneForUndo();
     layout_ = emptyScene_;

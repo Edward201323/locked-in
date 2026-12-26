@@ -58,13 +58,14 @@ void drawPage(Ui& ui, PageContext& context) {
     const MenuFrame& frame = context.frame;
     const Section section = context.menu.section;
     const RailPage& page = railPage(section);
-    const bool hasPhysicsBar = page.buildsScene && !somethingIsToBeEnded(context.menu, context.session);
+    const bool hasPhysicsBar = page.buildsScene && (context.sceneControls.physics.isOn() ||
+                                                    !somethingIsToBeEnded(context.menu, context.session));
     const double left = frame.view.width;
     const double width = frame.windowWidth - kRailWidth - left;
     ui.panel(left, 0, width, frame.view.height, theme::panel);
     Column column{ui, left + kPageMargin, width - 2 * kPageMargin, kPageMargin};
     drawPinned(column, context);
-    if (hasPhysicsBar) drawPhysicsBar(column);
+    if (hasPhysicsBar) drawPhysicsBar(column, context);
 
     const bool hasPartsAbove = column.y > kPageMargin;
     const double scrollTop = hasPartsAbove ? column.y : 0;

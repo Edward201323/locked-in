@@ -16,6 +16,7 @@
 #include "gripper_target.h"
 #include "recording_list.h"
 #include "scene_editor.h"
+#include "scene_physics.h"
 #include "tool_in_hand.h"
 #include "user_input.h"
 #include "view_camera.h"
@@ -141,6 +142,7 @@ struct SceneControls {
     const ArmCollision& collision;
     const ArmOnScreen& armOnScreen;
     SceneEditor& editor;
+    ScenePhysics& physics;
 };
 
 struct MenuFrame {

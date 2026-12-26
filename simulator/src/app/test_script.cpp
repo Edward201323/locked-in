@@ -190,7 +190,7 @@ bool dragGripperTarget(StepRun& run, const std::string& arguments) {
 std::optional<Point> whereToGrab(const Part& part, const ViewOfScene& view) {
     const double kStepPoints = 6;
     const int kMostSteps = 60;
-    const Vec3 middle = transformPoint(worldFromPart(part, view.items.shown.floorZ), {});
+    const Vec3 middle = transformPoint(placeOf(part, view.items), {});
     const std::optional<ScreenPoint> at = view.camera.project(middle, view.size);
     if (!at) return std::nullopt;
     const auto isPartAt = [&](Point point) {

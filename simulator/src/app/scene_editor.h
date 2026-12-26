@@ -15,6 +15,7 @@
 #include "arm_session.h"
 #include "background_work.h"
 #include "scene_list.h"
+#include "scene_physics.h"
 
 // The colours a new part gets, one after the other. The menu shows them as swatches.
 struct NamedColor {
@@ -34,8 +35,8 @@ enum class FilesBecome { OnePart, SeparateParts };
 
 class SceneEditor {
 public:
-    SceneEditor(const ArmCollision& collision, const ArmOnScreen& armOnScreen, const std::filesystem::path& scenesDir,
-                SceneLayout& layout);
+    SceneEditor(const ArmCollision& collision, const ArmOnScreen& armOnScreen, const ScenePhysics& physics,
+                const std::filesystem::path& scenesDir, SceneLayout& layout);
 
     const SceneLayout& layout() const { return layout_; }
     const Part* selected() const { return layout_.find(selectedId_); }
@@ -49,6 +50,9 @@ public:
     void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
     // The tables and the robot that follows the arm stay as they are while the arm is at work.
     void lockSurroundings(bool locked) { surroundingsAreLocked_ = locked; }
+    // While physics is on, playing or paused, nothing can be changed. Whatever would change something says so then.
+    bool allIsLocked() const { return physics_.isOn(); }
+    bool refusesAsPhysicsIsOn();
     bool isLocked(const Part& part) const;
     // The arm on the table the program starts with.
     bool hasUsualSurroundings() const { return haveSameSurroundings(layout_, emptyScene_); }
@@ -91,7 +95,7 @@ public:
     bool isBusy() const { return work_.isBusy(); }
     const std::string& busyWith() const { return work_.whatItDoes(); }
     // For another scene, saved or new. While the arm is at work it goes by the tables of this one.
-    bool mayLeaveScene() const { return !isBusy() && !surroundingsAreLocked_; }
+    bool mayLeaveScene() const { return !isBusy() && !surroundingsAreLocked_ && !allIsLocked(); }
 
     // Set by opening a scene, for the camera to go there.
     std::optional<SavedView> takeOpenedView();
@@ -149,6 +153,7 @@ private:
 
     const ArmCollision& collision_;
     const ArmOnScreen& armOnScreen_;
+    const ScenePhysics& physics_;
     SceneLayout& layout_;
     const SceneLayout emptyScene_;
     Placement placement_;

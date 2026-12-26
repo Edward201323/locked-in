@@ -32,6 +32,7 @@ public:
     void step(const SceneLayout& placed);  // Goes on by one picture and stays paused there.
     void stop();
     void letTimePass(double realSeconds);
+    void followClock(double now);  // Once a frame, with the time in seconds.
 
 private:
     struct Run {
@@ -44,6 +45,7 @@ private:
     void goOn(double seconds);
     void noteWhereAllIs();
 
+    double clock_ = 0;
     std::optional<Run> run_;
     PartPlaces moved_;
 };

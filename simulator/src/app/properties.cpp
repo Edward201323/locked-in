@@ -138,7 +138,8 @@ void drawTransform(Column& column, SceneEditor& editor) {
     Part toggled = *editor.selected();
     const double toggleWidth = column.width - kPutDownWidth - 2 * kGap;
     if (!isRobot &&
-        column.ui.toggle(column.left, column.y, toggleWidth, "Keep proportions", toggled.keepsProportions)) {
+        column.ui.toggle(column.left, column.y, toggleWidth, "Keep proportions", toggled.keepsProportions,
+                         !editor.allIsLocked())) {
         editor.changeSelected(toggled, kWholeEdit);
     }
     const bool canPutDown = !editor.isLocked(toggled) && editor.selectedHangsInTheAir();
@@ -157,9 +158,11 @@ void drawMaterial(Column& column, BuildState& build, SceneEditor& editor) {
     column.y += kPadding;
     const double left = column.left + kFieldsLeft;
     const double width = column.width - kFieldsLeft;
-    if (column.ui.dropDown(left, column.y, width, "Material", now ? now->name : "Custom", build.choosingMaterial)) {
+    if (column.ui.dropDown(left, column.y, width, "Material", now ? now->name : "Custom", build.choosingMaterial,
+                           !editor.allIsLocked())) {
         build.choosingMaterial = !build.choosingMaterial;
     }
+    if (editor.allIsLocked()) build.choosingMaterial = false;
     column.y += kFieldHeight + kPadding;
     if (!build.choosingMaterial) return;
 
@@ -196,7 +199,7 @@ void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
     column.y += 6;
     double left = column.left;
     const auto swatch = [&](const char* name, Color color, bool selected, const Part& changed) {
-        if (column.ui.swatch(left, column.y, size, name, color, theme::panel, selected)) {
+        if (column.ui.swatch(left, column.y, size, name, color, theme::panel, selected, !editor.allIsLocked())) {
             editor.changeSelected(changed, kWholeEdit);
         }
         left += size + kGap;
@@ -228,7 +231,8 @@ void drawPartSlider(Column& column, SceneEditor& editor, int id, const char* lab
                     const std::function<std::string(const Part&)>& words) {
     Part changed = *editor.selected();
     double fraction = fractionOf(changed);
-    if (column.ui.slider(id, column.left, column.y, column.width, label, words(changed), fraction)) {
+    if (column.ui.slider(id, column.left, column.y, column.width, label, words(changed), fraction,
+                         !editor.allIsLocked())) {
         setFraction(changed, fraction);
         editor.changeSelected(changed, id);
     }
@@ -274,7 +278,7 @@ double densityAt(double fraction) {
 
 void drawPhysics(Column& column, SceneEditor& editor) {
     Part anchored = *editor.selected();
-    if (column.ui.toggle(column.left, column.y, column.width, "Anchored", anchored.isAnchored)) {
+    if (column.ui.toggle(column.left, column.y, column.width, "Anchored", anchored.isAnchored, !editor.allIsLocked())) {
         editor.changeSelected(anchored, kWholeEdit);
     }
     column.y += kToggleHeight;
@@ -345,6 +349,11 @@ void drawPartName(Column& column, double top, BuildState& build, SceneEditor& ed
     const double kHeight = 24;
     const double kCaptionRoom = 90;
     const Part& part = *editor.selected();
+    if (editor.allIsLocked()) {
+        const std::string shown = column.ui.shortenedTo(column.width - kCaptionRoom, part.name, theme::textSize);
+        column.ui.textEndingAt(column.left + column.width, top - 2, kHeight, shown, theme::textSize, theme::dim);
+        return;
+    }
     if (!column.ui.typingIn(kPartNameField)) {
         build.partNameField = part.name;
         build.partNameBefore = part.name;

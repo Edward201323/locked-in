@@ -81,8 +81,8 @@ VisibleRows beginList(Column& column, ListScroll& scroll, size_t rowCount, size_
 void drawPinned(Column& column, PageContext& context);
 void drawLeavingQuestion(Column& column, PageContext& context);
 
-// Physics is not connected yet, so none of these buttons can be pressed.
-void drawPhysicsBar(Column& column);
+// What runs the physics, with its clock, and while it is on what goes with that.
+void drawPhysicsBar(Column& column, PageContext& context);
 
 void drawHomePage(Column& column, PageContext& context);
 void drawToolboxPage(Column& column, PageContext& context);

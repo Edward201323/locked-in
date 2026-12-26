@@ -41,10 +41,10 @@ bool isOnFloor(const Part& part) {
     return isTurnedOnlyAboutZ(part) && part.upMetres < kOnFloorMetres;
 }
 
-// Only one table can have the look with the fine grain and the mirror image of the arm.
-const Part* tableWithOwnLook(const SceneLayout& layout) {
-    const auto found = std::find_if(layout.parts.begin(), layout.parts.end(), [](const Part& part) {
-        return part.shape == PartShape::Table && hasTableTopsOwnLook(part) && isOnFloor(part);
+// Only one table can have the look with the fine grain and the mirror image of the arm, and only while it stays level.
+const Part* tableWithOwnLook(const SceneLayout& layout, const PartPlaces& moved) {
+    const auto found = std::find_if(layout.parts.begin(), layout.parts.end(), [&](const Part& part) {
+        return part.shape == PartShape::Table && hasTableTopsOwnLook(part) && isOnFloor(part) && !moved.count(part.id);
     });
     return found != layout.parts.end() ? &*found : nullptr;
 }
@@ -63,18 +63,24 @@ DrawItem makeTableWithOwnLook(const Part& table, double floorZ, MeshList& meshes
     return item;
 }
 
-void showRobot(const Part& part, const std::vector<ArmPart>& pieces, double floorZ, std::vector<ItemOfPart>& items) {
-    const std::vector<Mat4> links = inWorld(worldFromPart(part, floorZ), part.robot->linkPoses(part.joints));
+void showRobot(const Part& part, const Mat4& place, const std::vector<ArmPart>& pieces, std::vector<ItemOfPart>& items) {
+    const std::vector<Mat4> links = part.robot->linkPoses(part.joints);
     for (const ArmPart& piece : pieces) {
-        items.push_back({part.id, {piece.meshIndex, links[piece.link] * piece.linkFromMesh, {}, piece.role, nullptr}});
+        const Mat4 partFromMesh = links[piece.link] * piece.linkFromMesh;
+        items.push_back({part.id, {piece.meshIndex, place * partFromMesh, {}, piece.role, nullptr}, partFromMesh});
     }
 }
 
-void showParts(const SceneLayout& layout, MeshList& meshes, SceneItems& items) {
+Mat4 placeOf(const Part& part, double floorZ, const PartPlaces& moved) {
+    const auto place = moved.find(part.id);
+    return place != moved.end() ? place->second : worldFromPart(part, floorZ);
+}
+
+void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& meshes, SceneItems& items) {
     const std::map<PartMeshKey, MeshHandle> before = std::exchange(items.meshOfPart, {});
     const std::vector<ItemOfPart> itemsBefore = std::exchange(items.parts, {});
-    const Part* const ownLookTable = tableWithOwnLook(layout);
-    const Part* const ownLookTableBefore = tableWithOwnLook(items.shown);
+    const Part* const ownLookTable = tableWithOwnLook(layout, moved);
+    const Part* const ownLookTableBefore = tableWithOwnLook(items.shown, items.moved);
     const auto meshOf = [&](const PartMeshKey& key, const Part& part) {
         MeshHandle& mesh = items.meshOfPart[key];
         if (mesh) return mesh;
@@ -88,20 +94,21 @@ void showParts(const SceneLayout& layout, MeshList& meshes, SceneItems& items) {
         for (const PartLook& look : looks) meshOf(look.mesh, part);
         const Part* const partBefore = items.shown.find(part.id);
         const bool isAsBefore = partBefore && *partBefore == part && items.shown.floorZ == layout.floorZ &&
-                                partBefore != ownLookTableBefore;
+                                partBefore != ownLookTableBefore && !items.moved.count(part.id) && !moved.count(part.id);
         if (isAsBefore) {
             std::copy_if(itemsBefore.begin(), itemsBefore.end(), std::back_inserter(items.parts),
                          [&](const ItemOfPart& known) { return known.partId == part.id; });
             continue;
         }
+        const Mat4 place = placeOf(part, layout.floorZ, moved);
         if (part.robot) {
-            showRobot(part, items.armParts, layout.floorZ, items.parts);
+            showRobot(part, place, items.armParts, items.parts);
             continue;
         }
-        const Mat4 place = worldFromPart(part, layout.floorZ);
         for (const PartLook& look : looks) {
             const MeshHandle mesh = meshOf(look.mesh, part);
-            items.parts.push_back({part.id, {*mesh, place * look.partFromMesh, look.material, Role::Object, mesh}});
+            items.parts.push_back(
+                {part.id, {*mesh, place * look.partFromMesh, look.material, Role::Object, mesh}, look.partFromMesh});
         }
     }
 }
@@ -135,7 +142,7 @@ DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& 
                                  std::hypot(arm.xMetres - kCentre.x, arm.yMetres - kCentre.y) + kArmReachesMetres});
     const double halfOfSquare = std::ceil(all / kStepMetres) * kStepMetres / std::sqrt(2.0);
     const Vec3 half = all <= kUsuallyAllWithinMetres ? kUsualHalf : Vec3{halfOfSquare, halfOfSquare, 0};
-    const Part* const table = tableWithOwnLook(layout);
+    const Part* const table = tableWithOwnLook(layout, items.moved);
     Mesh sizeOnly;
     sizeOnly.low = kCentre - half + Vec3{0, 0, layout.floorZ};
     sizeOnly.high = kCentre + half + Vec3{0, 0, layout.floorZ + (table ? table->upMetres + table->sizeMetres.z : 0)};
@@ -150,15 +157,30 @@ DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& 
     return room;
 }
 
-void showLayout(const SceneLayout& layout, MeshList& meshes, SceneItems& items) {
-    showParts(layout, meshes, items);
+void showLayout(const SceneLayout& layout, const PartPlaces& moved, MeshList& meshes, SceneItems& items) {
+    showParts(layout, moved, meshes, items);
     const std::vector<ItemOfPart> tableBefore = std::exchange(items.ownLookTable, {});
-    if (const Part* const table = tableWithOwnLook(layout)) {
+    if (const Part* const table = tableWithOwnLook(layout, moved)) {
         const DrawItem* const before = tableBefore.empty() ? nullptr : &tableBefore[0].item;
-        items.ownLookTable = {{table->id, makeTableWithOwnLook(*table, layout.floorZ, meshes, before)}};
+        items.ownLookTable = {{table->id, makeTableWithOwnLook(*table, layout.floorZ, meshes, before), {}}};
     }
+    items.moved = moved;
     items.room = makeRoom(layout, items, meshes, items.room.handleIfAny ? &items.room : nullptr);
     items.shown = layout;
+}
+
+bool haveSameParts(const PartPlaces& a, const PartPlaces& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const auto& one, const auto& other) { return one.first == other.first; });
+}
+
+void moveParts(const PartPlaces& moved, MeshList& meshes, SceneItems& items) {
+    items.moved = moved;
+    for (ItemOfPart& thing : items.parts) {
+        const auto place = moved.find(thing.partId);
+        if (place != moved.end()) thing.item.model = place->second * thing.partFromMesh;
+    }
+    items.room = makeRoom(items.shown, items, meshes, &items.room);
 }
 
 bool rayMeetsBox(Vec3 from, Vec3 direction, Vec3 low, Vec3 high) {
@@ -228,7 +250,7 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const Scen
             items.armParts.push_back({static_cast<int>(link), meshOfFile[visual.meshPath], visual.linkFromMesh, role});
         }
     }
-    showLayout(layout, renderer.meshes(), items);
+    showLayout(layout, {}, renderer.meshes(), items);
 
     for (const SceneObject& object : objects) {
         const double surfaceHeight = layout.floorZ + groundUpAt(layout, object.xMetres, object.yMetres);
@@ -243,8 +265,16 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const Scen
     return items;
 }
 
-void followLayout(const SceneLayout& layout, MeshList& meshes, SceneItems& items) {
-    if (!(items.shown == layout)) showLayout(layout, meshes, items);
+void followLayout(const SceneLayout& layout, const PartPlaces& moved, MeshList& meshes, SceneItems& items) {
+    if (!(items.shown == layout) || !haveSameParts(items.moved, moved)) {
+        showLayout(layout, moved, meshes, items);
+    } else if (!moved.empty()) {
+        moveParts(moved, meshes, items);
+    }
+}
+
+Mat4 placeOf(const Part& part, const SceneItems& items) {
+    return placeOf(part, items.shown.floorZ, items.moved);
 }
 
 void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const std::vector<Mat4>& linkPoses,

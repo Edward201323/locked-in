@@ -1,6 +1,7 @@
 #include "scene_physics.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -61,6 +62,10 @@ void ScenePhysics::stop() {
 void ScenePhysics::letTimePass(double realSeconds) {
     const double kLongestPictureSeconds = 0.1;  // After a hitch things go on from where they are, and don't leap.
     if (isPlaying()) goOn(std::min(realSeconds, kLongestPictureSeconds) * timeSpeed);
+}
+
+void ScenePhysics::followClock(double now) {
+    letTimePass(now - std::exchange(clock_, now));
 }
 
 void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {

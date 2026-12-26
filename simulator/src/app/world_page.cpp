@@ -19,26 +19,28 @@ void drawGravity(Column& column, SceneEditor& editor) {
     const auto now = std::find_if(std::begin(kGravityOfPlaces), std::end(kGravityOfPlaces), isNow);
     const bool isLikeAPlace = now != std::end(kGravityOfPlaces);
     const int current = isLikeAPlace ? static_cast<int>(now - std::begin(kGravityOfPlaces)) : -1;
-    const int picked = column.choice(names, current);
+    const bool canChange = !editor.allIsLocked();
+    const int picked = column.choice(names, current, canChange);
     if (picked >= 0) editor.changeGravity(kGravityOfPlaces[picked].metresPerSecond2, kWholeEdit);
 
     double fraction = gravity / allowed.high;
     if (column.ui.slider(kGravity, column.left, column.y, column.width, "Gravity", formatted("%.1f m/s²", gravity),
-                         fraction)) {
+                         fraction, canChange)) {
         editor.changeGravity(std::round(fraction * allowed.high * kStepsPerUnit) / kStepsPerUnit, kGravity);
     }
     column.y += kSliderHeight + kSectionGap;
 }
 
-// Physics is not connected yet, so what follows shows how it will look and cannot be used.
-
-void drawTimeSpeed(Column& column) {
-    const int kUsual = 2;
-    column.caption("Time speed", "Needs physics");
-    column.choice({"¼×", "½×", "1×", "2×"}, kUsual, false);
+void drawTimeSpeed(Column& column, ScenePhysics& physics) {
+    const double kSpeeds[] = {0.25, 0.5, 1, 2};
+    const int now = static_cast<int>(std::find(std::begin(kSpeeds), std::end(kSpeeds), physics.timeSpeed) - std::begin(kSpeeds));
+    column.caption("Time speed");
+    const int picked = column.choice({"¼×", "½×", "1×", "2×"}, now);
+    if (picked >= 0) physics.timeSpeed = kSpeeds[picked];
     column.y += kSectionGap - kGap;
 }
 
+// The graph is not connected yet, so this shows how it will look and cannot be used.
 void drawGraph(Column& column) {
     const double kChoiceWidth = 170;
     const double kHeight = 118;
@@ -59,7 +61,7 @@ void drawGraph(Column& column) {
         const double x = column.left + i * column.width / kColumns;
         ui.line(x, column.y, x, bottom, 1, kGridLine);
     }
-    const std::string words = "Needs physics";
+    const std::string words = "Not ready yet";
     const double kRoomAround = 7, kWordsHeight = 22;
     const double wide = ui.textWidth(words, theme::textSize);
     const double wordsLeft = column.left + (column.width - wide) / 2, wordsTop = column.y + (kHeight - kWordsHeight) / 2;
@@ -73,6 +75,6 @@ void drawGraph(Column& column) {
 void drawWorldPage(Column& column, PageContext& context) {
     column.title("World");
     drawGravity(column, context.sceneControls.editor);
-    drawTimeSpeed(column);
+    drawTimeSpeed(column, context.sceneControls.physics);
     drawGraph(column);
 }

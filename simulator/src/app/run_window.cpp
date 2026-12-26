@@ -163,6 +163,7 @@ void showTitle(GLFWwindow* window, std::string title, const Captures& captures, 
 
 void takeChosenFiles(InputQueue& input, MenuState& menu, const ArmSession& session, SceneEditor& editor) {
     if (input.chosenFiles.empty()) return;
+    if (editor.refusesAsPhysicsIsOn()) input.chosenFiles.clear();
     std::vector<std::filesystem::path>& asked = menu.build.filesAskedAbout;
     asked.insert(asked.end(), input.chosenFiles.begin(), input.chosenFiles.end());
     input.chosenFiles.clear();
@@ -228,9 +229,10 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     MenuState menu;
     menu.open = !options.menuHidden;
     menu.recordingScroll.notches = options.testInput.scrollNotches;
-    SceneEditor editor(collision, armOnScreen, projectDir(options) / "scenes", layout);
+    ScenePhysics physics;
+    SceneEditor editor(collision, armOnScreen, physics, projectDir(options) / "scenes", layout);
     SceneControls sceneControls{camera, renderer, captures, tableGrid, lightRig, toast, arm, collision, armOnScreen,
-                                editor};
+                                editor, physics};
 
     if (interactive && options.followLiveArm) {
         session.start(Source::LiveArm);
@@ -253,7 +255,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     std::vector<Mat4> linkPosesInRoom = inWorld(collision.worldFromArm(), linkPoses);
     const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armOnScreen, receiver, session,
                                     target, menu, recordings, camera, tableGrid, lightRig, captures, toast, input,
-                                    stats, tracedViews, editor, sceneItems, linkPosesInRoom};
+                                    stats, tracedViews, editor, sceneItems, linkPosesInRoom, physics};
     TestScript testScript(options.testInput,
                           {ui, input, armOnScreen, menu.recordingScroll.notches, quitRequested, stateSources});
 
@@ -336,7 +338,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
         linkPosesInRoom = inWorld(collision.worldFromArm(), linkPoses);
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
-        followLayout(layout, renderer.meshes(), sceneItems);
+        physics.followClock(frameStart);
+        followLayout(layout, physics.moved(), renderer.meshes(), sceneItems);
         listDrawItems(sceneItems, target.shown, linkPosesInRoom, drawItems);
         const int viewWidth = viewWidthPixels(view, pixels, windowPoints);
         const int viewHeight = pixels.height;

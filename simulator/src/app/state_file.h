@@ -43,6 +43,7 @@ struct StateSources {
     const SceneEditor& editor;
     const SceneItems& sceneItems;
     const std::vector<Mat4>& linkPosesInRoom;
+    const ScenePhysics& physics;
 };
 
 void writeState(std::ostream& out, const StateSources& from);
