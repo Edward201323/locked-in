@@ -162,6 +162,7 @@ add_executable(simulator
   src/selfcollision.cpp
   src/shapes.cpp
   src/stl.cpp
+  src/stl_body.cpp
   src/styles/gl_tools.cpp
   src/styles/style.cpp
   src/textedit.cpp
@@ -229,6 +230,7 @@ add_executable(simulator_tests
   src/selfcollision.cpp
   src/shapes.cpp
   src/stl.cpp
+  src/stl_body.cpp
   src/udp.cpp
   src/urdf.cpp
 )
@@ -254,6 +256,7 @@ add_executable(pathtracer_tests
   src/normalstore.cpp
   src/shapes.cpp
   src/stl.cpp
+  src/stl_body.cpp
 )
 target_link_libraries(pathtracer_tests PRIVATE pathtracer)
 target_compile_options(pathtracer_tests PRIVATE -Wall -Wextra)
@@ -284,6 +287,7 @@ add_executable(physics_film EXCLUDE_FROM_ALL
   src/ready_mesh.cpp
   src/shapes.cpp
   src/stl.cpp
+  src/stl_body.cpp
   src/video.mm
 )
 target_link_libraries(physics_film PRIVATE physics pathtracer

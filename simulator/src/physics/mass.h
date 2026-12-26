@@ -10,6 +10,7 @@ struct Mass {
     Mat3 inertia;  // About the centre, in kg m2.
 };
 
+Mass ofDensity(double kgPerCubicMetre, const Mass& massPerDensity);
 Mass together(const Mass& a, const Mass& b);
 Mass movedBy(const Mass& mass, const Pose& pose);
 // Of the same stuff, but so many times as long along each axis. So it weighs more or less as well.

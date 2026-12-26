@@ -335,9 +335,8 @@ void bounce(Joint& joint, Row* rows, std::vector<Mover>& movers) {
 Mass massOf(const std::vector<Piece>& pieces) {
     Mass mass;
     for (const Piece& piece : pieces) {
-        const double density = piece.material.density;
-        const Mass own{density * piece.shape->volume, piece.shape->centreOfMass,
-                       scaledColumns(piece.shape->inertiaPerDensity, {density, density, density})};
+        const Shape& shape = *piece.shape;
+        const Mass own = ofDensity(piece.material.density, {shape.volume, shape.centreOfMass, shape.inertiaPerDensity});
         mass = together(mass, movedBy(own, piece.pose));
     }
     return mass;

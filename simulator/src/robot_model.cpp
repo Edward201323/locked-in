@@ -6,21 +6,33 @@
 
 namespace {
 
-using Solids = std::map<std::string, std::shared_ptr<const Solid>>;
-
 const int kOutlineDirections = 160;
 
-Solids makeSolids(const MeshFiles& meshes) {
-    std::vector<const MeshFiles::value_type*> files;
-    for (const MeshFiles::value_type& file : meshes) files.push_back(&file);
-    std::vector<std::shared_ptr<const Solid>> solids(files.size());
-    const int kLeaveRoomForTheWindow = 4;
-    pathtracer::inParallel(static_cast<int>(files.size()), kLeaveRoomForTheWindow, [&](int i) {
-        solids[i] = std::make_shared<const Solid>(studio::makeWelded(files[i]->second));
-    });
-    Solids solidOfFile;
-    for (size_t i = 0; i < files.size(); ++i) solidOfFile[files[i]->first] = solids[i];
-    return solidOfFile;
+template <typename Made>
+std::shared_future<std::map<std::string, Made>> madeOfEach(const MeshFiles& meshes, Made (*make)(const Mesh&)) {
+    return std::async(std::launch::async, [&meshes, make] {
+        std::vector<const MeshFiles::value_type*> files;
+        for (const MeshFiles::value_type& file : meshes) files.push_back(&file);
+        std::vector<Made> made(files.size());
+        const int kLeaveRoomForTheWindow = 4;
+        pathtracer::inParallel(static_cast<int>(files.size()), kLeaveRoomForTheWindow,
+                               [&](int i) { made[i] = make(files[i]->second); });
+        std::map<std::string, Made> madeOfFile;
+        for (size_t i = 0; i < files.size(); ++i) madeOfFile[files[i]->first] = std::move(made[i]);
+        return madeOfFile;
+    }).share();
+}
+
+std::shared_ptr<const Solid> solidOf(const Mesh& mesh) {
+    return std::make_shared<const Solid>(studio::makeWelded(mesh));
+}
+
+physics::Hull hullOf(const Mesh& mesh) {
+    std::vector<Vec3> points;
+    for (size_t v = 0; v < mesh.vertices.size(); v += kFloatsPerVertex) {
+        points.push_back({mesh.vertices[v], mesh.vertices[v + 1], mesh.vertices[v + 2]});
+    }
+    return physics::hullAround(std::move(points));
 }
 
 }
@@ -44,7 +56,8 @@ std::shared_ptr<const RobotModel> makeRobotModel(const Robot& robot, const MeshF
             }
         }
     }
-    model->solids = std::async(std::launch::async, [&meshes] { return makeSolids(meshes); }).share();
+    model->solids = madeOfEach(meshes, solidOf);
+    model->hulls = madeOfEach(meshes, hullOf);
     return model;
 }
 

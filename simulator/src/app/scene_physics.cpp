@@ -1,23 +1,70 @@
 #include "scene_physics.h"
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
+
+#include "ready_mesh.h"
+#include "robot_model.h"
 
 namespace {
 
-physics::ShapePtr shapeIfAny(const Part& part) {
+// Copies of a part share the shape of their hull, as it takes a moment to make.
+class HullShapes {
+public:
+    physics::ShapePtr shapeOf(const Part& part) {
+        const Vec3 size = part.sizeMetres;
+        physics::ShapePtr& shape = known_[{part.stl.get(), size.x, size.y, size.z}];
+        if (!shape) shape = physics::shapeOf(part.stl->body.get().hull, stretchOf(part));
+        return shape;
+    }
+
+private:
+    std::map<std::tuple<const ReadyMesh*, double, double, double>, physics::ShapePtr> known_;
+};
+
+Vec3 stretchedBy(Vec3 stretch, Vec3 at) { return {at.x * stretch.x, at.y * stretch.y, at.z * stretch.z}; }
+
+// It touches with the hull of its mesh, and weighs, tips and turns as the mesh itself.
+physics::BodyPlan bodyOfStl(const Part& part, const physics::Pose& pose, HullShapes& hulls) {
+    const StlBody& body = part.stl->body.get();
+    const Vec3 stretch = stretchOf(part);
+    physics::BodyPlan plan;
+    plan.pieces = {{hulls.shapeOf(part), {stretchedBy(stretch, body.hull.middle), {}}, physicsOf(part)}};
+    plan.mass = physics::ofDensity(part.densityKgPerM3, physics::stretched(body.massPerDensity, stretch));
+    plan.pose = pose;
+    return plan;
+}
+
+physics::BodyPlan bodyOfRobot(const Part& part, const physics::Pose& pose) {
+    const RobotModel& model = *part.robot;
+    const std::vector<Mat4> links = model.linkPoses(part.joints);
+    physics::BodyPlan plan;
+    for (const RobotModel::Piece& piece : model.pieces) {
+        const physics::Hull& hull = model.hullOf(piece);
+        const Mat4 partFromHull = links[piece.link] * piece.linkFromMesh * translation(hull.middle);
+        plan.pieces.push_back({physics::shapeOf(hull), physics::poseOf(partFromHull), physicsOf(kPlastic)});
+    }
+    plan.pose = pose;
+    return plan;
+}
+
+physics::BodyPlan bodyOf(const Part& part, double floorZ, HullShapes& hulls) {
+    const physics::Pose pose = physics::poseOf(worldFromPart(part, floorZ));
+    const auto ofShape = [&](physics::ShapePtr shape) { return physics::bodyOf(std::move(shape), pose, physicsOf(part)); };
     switch (part.shape) {
         case PartShape::Box:
-            return physics::box(part.sizeMetres);
+            return ofShape(physics::box(part.sizeMetres));
         case PartShape::Ball:
-            return physics::ball(part.sizeMetres);
+            return ofShape(physics::ball(part.sizeMetres));
         case PartShape::Cylinder:
-            return physics::cylinder(part.sizeMetres);
+            return ofShape(physics::cylinder(part.sizeMetres));
         case PartShape::Table:
-            return physics::table(part.sizeMetres, kTableCornerRadiusMetres);
+            return ofShape(physics::table(part.sizeMetres, kTableCornerRadiusMetres));
         case PartShape::Stl:
+            return bodyOfStl(part, pose, hulls);
         case PartShape::Robot:
-            return nullptr;
+            return bodyOfRobot(part, pose);
     }
 }
 
@@ -27,13 +74,14 @@ SceneBodies bodiesOf(const SceneLayout& placed) {
     SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}};
     bodies.world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, placed.floorZ}, {}}, physicsOf(kTableTop),
                                      physics::Motion::Still));
+    HullShapes hulls;
     for (const Part& part : placed.parts) {
-        const physics::ShapePtr shape = shapeIfAny(part);
-        if (!shape) continue;
-        const physics::Pose pose = physics::poseOf(worldFromPart(part, placed.floorZ));
-        const physics::Motion motion = part.isAnchored ? physics::Motion::Still : physics::Motion::Free;
-        const int body = bodies.world.add(physics::bodyOf(shape, pose, physicsOf(part), motion));
-        if (!part.isAnchored) bodies.bodyOfPart[part.id] = body;
+        if (part.followsArm) continue;
+        const bool canMove = !part.isAnchored && !part.robot;
+        physics::BodyPlan plan = bodyOf(part, placed.floorZ, hulls);
+        plan.motion = canMove ? physics::Motion::Free : physics::Motion::Still;
+        const int body = bodies.world.add(plan);
+        if (canMove) bodies.bodyOfPart[part.id] = body;
     }
     return bodies;
 }

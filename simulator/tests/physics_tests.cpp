@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "materials.h"
+#include "physics/hull.h"
 #include "physics/mass.h"
 #include "physics/world.h"
 #include "unit_testing.h"
@@ -976,6 +977,90 @@ void testWeight() {
     }
 }
 
+double howFarOutside(const Hull& hull, const std::vector<Vec3>& points) {
+    double most = -1e300;
+    for (Vec3 point : points) {
+        for (const Plane& side : hull.sides) most = std::max(most, dot(side.normal, point - hull.middle) - side.offset);
+    }
+    return most;
+}
+
+// A fault that is known: the points where two things touch are worked out one after the other, so the first ones get more
+// than their share.
+void testEvenHits() {
+    test("even hit: a box that lands evenly across a bar goes off to the side by up to 7% of its speed, where it should by none");
+    const double kFalls = 0.2, speed = std::sqrt(2 * 9.81 * kFalls);
+    for (const double across : {0.02, 0.1, 0.4}) {
+        for (const double bounce : {0.0, 0.75}) {
+            World world;
+            const Material material{1100, 0.9, bounce, 0.02};
+            world.add(bodyOf(box({0.02, across, 0.02}), {{0.03, 0, 0}, {}}, material, Motion::Still));
+            const int thrown = world.add(bodyOf(box({0.08, 0.03, 0.08}), {{0, 0, 0.05 + kFalls}, {}}, material));
+            while (world.seconds() < 0.3) world.step();
+            const double sideways = std::fabs(world.velocity(thrown).y) / speed;
+            CHECK_MSG(sideways < 0.07, number(across) + " m, bounce " + number(bounce) + ": " + number(sideways));
+        }
+    }
+}
+
+void testHulls() {
+    test("hull: that of a box, however it is turned, has its six sides, its weight, its middle and its inertia");
+    Random random(23);
+    for (int i = 0; i < 50; ++i) {
+        const Vec3 size{random.between(0.005, 0.5), random.between(0.005, 0.5), random.between(0.005, 0.5)};
+        const Mat3 turn = mat3Of(randomTurn(random));
+        const Vec3 at = random.direction() * random.between(0, 0.3);
+        std::vector<Vec3> points;
+        for (int k = 0; k < 400; ++k) {
+            const auto along = [&](double side) { return random.between(-0.5, 0.5) * side; };
+            points.push_back(at + turn * Vec3{along(size.x), along(size.y), along(size.z)});
+        }
+        for (int k = 0; k < 8; ++k) {
+            points.push_back(at + turn * Vec3{(k & 1 ? 0.5 : -0.5) * size.x, (k & 2 ? 0.5 : -0.5) * size.y, (k & 4 ? 0.5 : -0.5) * size.z});
+        }
+        const Hull hull = hullAround(points);
+        CHECK_MSG(hull.sides.size() == 6, std::to_string(hull.sides.size()));
+        CHECK(length(hull.middle - at) < 1e-9);
+        const ShapePtr plain = box(size);
+        const Mass wanted = movedBy({plain->volume, {}, plain->inertiaPerDensity}, {at, quatOf(turn)});
+        CHECK_NEAR(hull.massPerDensity.kg / wanted.kg, 1, 1e-9);
+        CHECK(length(hull.massPerDensity.inertia.x - wanted.inertia.x) < 1e-9 * length(wanted.inertia.x));
+        CHECK_NEAR(shapeOf(hull)->volume / wanted.kg, 1, 1e-9);
+        const Vec3 stretch{random.between(0.3, 3), random.between(0.3, 3), random.between(0.3, 3)};
+        CHECK_NEAR(shapeOf(hull, stretch)->volume / (wanted.kg * stretch.x * stretch.y * stretch.z), 1, 1e-9);
+    }
+
+    test("hull: every point is in it, and it stands out little with few sides");
+    for (int i = 0; i < 300; ++i) {
+        const int count = 4 + i * 7;
+        const bool isRound = i % 3 == 0, isOnLattice = i % 3 == 1;
+        std::vector<Vec3> points;
+        for (int k = 0; k < count; ++k) {
+            const Vec3 any{random.between(-0.05, 0.05), random.between(-0.05, 0.05), random.between(-0.05, 0.05)};
+            const auto onLattice = [](double x) { return std::round(x * 60) / 60; };
+            points.push_back(isRound ? random.direction() * 0.05 : isOnLattice ? Vec3{onLattice(any.x), onLattice(any.y), onLattice(any.z)} : any);
+        }
+        const Hull hull = hullAround(points);
+        const ShapePtr shape = shapeOf(hull);
+        const std::string which = std::to_string(count) + " points";
+        CHECK_MSG(howFarOutside(hull, points) < 1e-12, which + ": " + number(howFarOutside(hull, points)));
+        CHECK_MSG(hull.sides.size() >= 4 && hull.sides.size() <= 40, which + ": " + std::to_string(hull.sides.size()) + " sides");
+        for (const Plane& side : hull.sides) CHECK_MSG(side.offset > 0, which);
+        const double bigger = shape->volume / hull.massPerDensity.kg;
+        CHECK_MSG(bigger > 1 - 1e-9 && bigger < 1.12, which + ": " + number(bigger));
+    }
+
+    test("hull: what is flat, or thin as a line, is a millimetre thick");
+    std::vector<Vec3> flat, line;
+    for (int k = 0; k < 100; ++k) {
+        flat.push_back({(k % 10) * 0.01, 0.02, (k / 10) * 0.005});
+        line.push_back(Vec3{0.6, 0, 0.8} * (k * 0.001));
+    }
+    CHECK_NEAR(hullAround(flat).massPerDensity.kg, 0.09 * 0.045 * 0.001, 1e-12);
+    CHECK_NEAR(hullAround(line).massPerDensity.kg, 0.099 * 0.001 * 0.001, 1e-12);
+    CHECK_NEAR(hullAround({Vec3{0.1, 0.2, 0.3}}).massPerDensity.kg, 1e-9, 1e-15);
+}
+
 void testFreeMotion() {
     test("free: a tumbling box keeps its spin and its energy, a long thin one too");
     std::vector<Vec3> boxes;
@@ -1185,7 +1270,8 @@ int main(int argc, char** argv) {
         {"stack", testStacks},        {"sleep", testSleep},            {"depth heap", testDepth},
         {"fast", testTunnelling},     {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
-        {"thin", testLongThinThings}, {"shapes", testShapes},
+        {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
+        {"even hit", testEvenHits},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {

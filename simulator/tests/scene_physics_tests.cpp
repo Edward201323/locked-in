@@ -1,6 +1,8 @@
 #include "scene_physics_tests.h"
 
 #include "app/scene_physics.h"
+#include "part_file.h"
+#include "ready_mesh.h"
 #include "scene_layout.h"
 #include "unit_testing.h"
 
@@ -249,11 +251,106 @@ void testRuns() {
     for (const auto& [id, place] : apart.moved()) CHECK_MSG(std::hypot(middleOf(place).x, middleOf(place).y) < 0.35, words(middleOf(place)));
 }
 
+// The triangles are in millimetres.
+Part partOfFile(int id, const std::vector<Triangle>& triangles, const std::string& folder) {
+    const std::string path = folder + "/physics.stl";
+    writeFile(path, binaryStl(triangles));
+    PartFile file;
+    std::string error;
+    const std::atomic<bool> isCancelled{false};
+    CHECK_MSG(readPartFile(path, StlUnits::Unknown, isCancelled, file, error), error);
+    Part part = partOf(id, PartShape::Stl, file.mesh->mesh.high - file.mesh->mesh.low, 0, 0, 0);
+    part.stl = file.mesh;
+    return part;
 }
 
-void testScenePhysics(const std::string&) {
+std::vector<Triangle> together(std::vector<Triangle> a, const std::vector<Triangle>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+double howFarApart(const physics::Mat3& a, const physics::Mat3& b) {
+    return length(a.x - b.x) + length(a.y - b.y) + length(a.z - b.z);
+}
+
+double shareOfHull(const Part& part) {
+    const StlBody& body = part.stl->body.get();
+    return body.massPerDensity.kg / body.hull.massPerDensity.kg;
+}
+
+void testStlParts(const std::string& folder) {
+    test("scene physics: a box from a file has the weight, the middle and the inertia of a plain box, also stretched");
+    Part fromFile = partOfFile(1, boxTriangles({10, 20, 30}, {50, 50, 80}), folder);
+    for (const Vec3 stretch : {Vec3{1, 1, 1}, Vec3{2, 0.5, 1.3}}) {
+        Part stretched = fromFile;
+        stretched.sizeMetres = {0.04 * stretch.x, 0.03 * stretch.y, 0.05 * stretch.z};
+        const physics::Mass mass = physics::stretched(stretched.stl->body.get().massPerDensity, stretchOf(stretched));
+        const physics::ShapePtr plain = physics::box(stretched.sizeMetres);
+        CHECK_NEAR(mass.kg / plain->volume, 1, 1e-6);
+        CHECK_MSG(length(mass.centre) < 1e-8, words(mass.centre));
+        const double off = howFarApart(mass.inertia, plain->inertiaPerDensity) / length(plain->inertiaPerDensity.x);
+        CHECK_MSG(off < 1e-5, number(off));
+        CHECK_NEAR(massKg(stretched) / (plain->volume * kPlastic.densityKgPerM3), 1, 1e-6);
+    }
+
+    test("scene physics: a box from a file falls, turned and stretched, as a plain box does");
+    Part plain = partOf(2, PartShape::Box, {0.08, 0.015, 0.065}, 0, 0.3, 0.2);
+    Part same = fromFile;
+    same.sizeMetres = plain.sizeMetres;
+    same.upMetres = plain.upMetres;
+    plain.turnDegrees = same.turnDegrees = {20, 35, 50};
+    const Fallen both = letFall({0, {same, plain}, 9.8}, 0.25);
+    const Vec3 apart = middleOf(both.physics.moved().at(2)) - middleOf(both.physics.moved().at(1));
+    CHECK_MSG(length(apart - Vec3{0, 0.3, 0}) < 1e-4, words(apart));
+    CHECK(degreesBetween(both.physics.moved().at(1), both.physics.moved().at(2)) < 0.1);
+    CHECK(both.turnedDegrees(2) > 5);
+
+    test("scene physics: an L weighs and balances as its two arms do, not as its hull");
+    const std::vector<Triangle> lying = boxTriangles({0, 0, 0}, {80, 30, 20}), standing = boxTriangles({0, 0, 20}, {20, 30, 80});
+    const Part l = partOfFile(1, together(lying, standing), folder);
+    const auto armOf = [](Vec3 low, Vec3 high) {
+        const physics::ShapePtr arm = physics::box(high - low);
+        const Vec3 middleOfL{0.04, 0.015, 0.04};
+        return physics::movedBy({arm->volume, {}, arm->inertiaPerDensity}, {(low + high) * 0.5 - middleOfL, {}});
+    };
+    const physics::Mass wanted = physics::together(armOf({0, 0, 0}, {0.08, 0.03, 0.02}), armOf({0, 0, 0.02}, {0.02, 0.03, 0.08}));
+    const StlBody& body = l.stl->body.get();
+    CHECK_NEAR(body.massPerDensity.kg / wanted.kg, 1, 1e-6);
+    CHECK_MSG(length(body.massPerDensity.centre - wanted.centre) < 1e-8, words(body.massPerDensity.centre));
+    CHECK(howFarApart(body.massPerDensity.inertia, wanted.inertia) < 1e-5 * length(wanted.inertia.x));
+    CHECK(length(body.hull.massPerDensity.centre - wanted.centre) > 0.005);
+
+    test("scene physics: a file with its faces inside out weighs the same, and one with a hollow inside weighs less");
+    const std::vector<Triangle> outer = boxTriangles({0, 0, 0}, {40, 40, 40});
+    std::vector<Triangle> insideOut = outer, hollow = boxTriangles({10, 10, 10}, {30, 30, 30});
+    for (Triangle& triangle : insideOut) std::swap(triangle[0], triangle[1]);
+    for (Triangle& triangle : hollow) std::swap(triangle[0], triangle[1]);
+    CHECK_NEAR(shareOfHull(partOfFile(1, insideOut, folder)), 1, 1e-6);
+    CHECK_NEAR(shareOfHull(partOfFile(1, together(outer, hollow), folder)), 1 - 0.125, 1e-6);
+
+    test("scene physics: a file with a hairline crack keeps its own weight, and one that is open or flat has that of its hull");
+    std::vector<Triangle> cracked = together(lying, standing);
+    const Triangle whole = cracked[0];
+    const Vec3 onSide = (whole[0] + whole[1]) * 0.5;
+    cracked[0] = {whole[0], onSide, whole[2]};
+    cracked.push_back({onSide, whole[1], whole[2]});
+    CHECK_NEAR(shareOfHull(partOfFile(1, cracked, folder)), 0.0028 / 0.0046, 1e-6);
+    std::vector<Triangle> tube = boxTriangles({0, 0, 0}, {40, 40, 40});
+    tube.erase(tube.begin(), tube.begin() + 4);  // Two sides that are across from each other.
+    CHECK_NEAR(shareOfHull(partOfFile(1, tube, folder)), 1, 1e-12);
+    const std::vector<Triangle> sheet = {{Vec3{0, 0, 0}, Vec3{50, 0, 0}, Vec3{50, 50, 0}}, {Vec3{0, 0, 0}, Vec3{50, 50, 0}, Vec3{0, 50, 0}}};
+    const Part flat = partOfFile(1, sheet, folder);
+    CHECK_NEAR(massKg(flat), 0.05 * 0.05 * 0.001 * kPlastic.densityKgPerM3, 1e-9);
+    const Fallen landed = letFall({0, {flat}, 9.8}, 2);
+    CHECK_MSG(landed.movedMetres(1) < 0.001 && landed.turnedDegrees(1) < 0.5, words(middleOf(landed.physics.moved().at(1))));
+}
+
+}
+
+void testScenePhysics(const std::string& folder) {
     testFalling();
     testMaterials();
     testTipping();
     testRuns();
+    testStlParts(folder);
 }

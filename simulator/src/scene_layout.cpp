@@ -306,7 +306,7 @@ double volumeCubicMetres(const Part& part) {
             return box * M_PI / 4;
         case PartShape::Stl: {
             const Vec3 stretch = stretchOf(part);
-            return part.stl->volumeCubicMetres * stretch.x * stretch.y * stretch.z;
+            return part.stl->body.get().massPerDensity.kg * stretch.x * stretch.y * stretch.z;
         }
         case PartShape::Table: {
             const double radius = tableCornerRadius(size);
