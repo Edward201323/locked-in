@@ -2,7 +2,7 @@
 
 ## Rules
 1. Never move the real arm and never use `--live` unless the user asks.
-2. At most two builds at once, and only one test or render at a time; a build may run beside it. Windows the user has open don't count. While speed or sharpness is being measured, nothing else runs.
+2. At most two builds at once. While speed or sharpness is being measured, nothing else runs.
 3. If you add, move or delete a file, update the map in AGENTS.md.
 4. Before changing code, make your own branch and folder from main (`git worktree add -b <task> "../<task>" main`, so that it sits beside `main` in the locked-in folder),
    and work only there. Keep the `main` folder on main. Don't merge, push or delete a folder
