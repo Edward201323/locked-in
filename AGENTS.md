@@ -25,7 +25,7 @@
 | What the menu says | `src/app/status_text.cpp` (`followMessages`): what the arm does or is asked about is pinned at the top of every page with its buttons (`drawPinned` in `menu_pages.cpp`), the rest is shown for a while over the 3D view |
 | The window's title, with the branch in it | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
 | What is drawn over the 3D view | `src/app/overlay.cpp` |
-| Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
+| Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); the camera on the wrist, its place, direction and field of view: `kWristCamera` there; gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
 | The scene: its things and their limits and places | `src/scene_layout.h` (`Part` with its `PartShape`: tables and robots are parts too; `SceneLayout`, `worldFromPart`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save; `allIsLocked` while physics is on); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
 | What parts are made of (weight, friction, bounce and look), their mass, and gravity | the table: `src/materials.h`; `makeOf`, `materialOf`, `massKg` in `src/scene_layout.cpp`; how a part is drawn with its look: `src/part_looks.cpp`. They are saved and undone. The physics takes the same numbers (`physicsOf`) |

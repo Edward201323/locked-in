@@ -14,6 +14,13 @@ inline bool operator==(const CameraPose& a, const CameraPose& b) {
     return length(a.eye - b.eye) == 0 && a.headingRadians == b.headingRadians && a.pitchRadians == b.pitchRadians;
 }
 
+// From where and how a picture is taken. A CameraPose always stands upright, this may lean to a side.
+struct Viewpoint {
+    Vec3 eye, target;
+    Vec3 up;  // What stands upright in the picture. It need not be square to the line of sight.
+    double verticalFovRadians;
+};
+
 struct GlideLimits {
     Vec3 armCentre;
     double clearRadiusMetres;

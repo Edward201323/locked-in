@@ -1020,39 +1020,44 @@ void testExposure() {
         const double fov = 38 * kTurn / 360;
         const int width = 320, height = 200;
         const Vec3 forward = normalize(target - eye);
-        const Vec3 right = normalize(cross(forward, {0, 0, 1}));
-        const Vec3 up = cross(right, forward);
-        const auto projectAsViewCamera = [&](Vec3 point) {
-            const Vec3 fromEye = point - eye;
-            const double depth = dot(fromEye, forward), reach = std::tan(fov / 2);
-            const double x = (dot(fromEye, right) / (depth * reach * width / height) + 1) / 2 * width;
-            const double y = (1 - dot(fromEye, up) / (depth * reach)) / 2 * height;
-            return std::pair<double, double>{x, y};
-        };
-        const View camera = viewOf(eye, target, fov, width, height);
-        for (const Vec3 at :
-             {Vec3{0.1, 0, 0.12}, Vec3{0.25, 0.15, 0.2}, Vec3{-0.1, -0.1, 0.0}, Vec3{0.2, -0.25, 0.3}}) {
-            World onlyABall;
-            const int small = onlyABall.add(ball(0.004f, 12).shape());
-            onlyABall.place(small, translation(at), {vec3(1), vec3(0), 0.5f, 0, kPlain});
-            onlyABall.finish();
-            double hits = 0, sumX = 0, sumY = 0;
-            for (uint y = 0; y < static_cast<uint>(height); ++y) {
-                for (uint x = 0; x < static_cast<uint>(width); ++x) {
-                    for (uint i = 0; i < 16; ++i) {
-                        Random random = randomFor(x, y, i, 1);
-                        World::Hit hit;
-                        if (!onlyABall.nearest(cameraRay(camera, x, y, random), hit)) continue;
-                        hits += 1;
-                        sumX += x + 0.5;
-                        sumY += y + 0.5;
+        const Vec3 levelRight = normalize(cross(forward, {0, 0, 1}));
+        const Vec3 levelUp = cross(levelRight, forward);
+        for (const double leans : {0.0, 45 * kTurn / 360, -110 * kTurn / 360}) {
+            const Vec3 right = levelRight * std::cos(leans) + levelUp * std::sin(leans);
+            const Vec3 up = levelUp * std::cos(leans) - levelRight * std::sin(leans);
+            const auto projectAsViewCamera = [&](Vec3 point) {
+                const Vec3 fromEye = point - eye;
+                const double depth = dot(fromEye, forward), reach = std::tan(fov / 2);
+                const double x = (dot(fromEye, right) / (depth * reach * width / height) + 1) / 2 * width;
+                const double y = (1 - dot(fromEye, up) / (depth * reach)) / 2 * height;
+                return std::pair<double, double>{x, y};
+            };
+            const View camera = leans == 0 ? viewOf(eye, target, fov, width, height)
+                                           : viewOf(eye, target, fov, width, height, up);
+            for (const Vec3 at :
+                 {Vec3{0.1, 0, 0.12}, Vec3{0.25, 0.15, 0.2}, Vec3{-0.1, -0.1, 0.0}, Vec3{0.2, -0.25, 0.3}}) {
+                World onlyABall;
+                const int small = onlyABall.add(ball(0.004f, 12).shape());
+                onlyABall.place(small, translation(at), {vec3(1), vec3(0), 0.5f, 0, kPlain});
+                onlyABall.finish();
+                double hits = 0, sumX = 0, sumY = 0;
+                for (uint y = 0; y < static_cast<uint>(height); ++y) {
+                    for (uint x = 0; x < static_cast<uint>(width); ++x) {
+                        for (uint i = 0; i < 16; ++i) {
+                            Random random = randomFor(x, y, i, 1);
+                            World::Hit hit;
+                            if (!onlyABall.nearest(cameraRay(camera, x, y, random), hit)) continue;
+                            hits += 1;
+                            sumX += x + 0.5;
+                            sumY += y + 0.5;
+                        }
                     }
                 }
+                const auto [wantedX, wantedY] = projectAsViewCamera(at);
+                CHECK(hits > 50);
+                CHECK_NEAR(sumX / hits, wantedX, 0.25, "across: ");
+                CHECK_NEAR(sumY / hits, wantedY, 0.25, "down: ");
             }
-            const auto [wantedX, wantedY] = projectAsViewCamera(at);
-            CHECK(hits > 50);
-            CHECK_NEAR(sumX / hits, wantedX, 0.25, "across: ");
-            CHECK_NEAR(sumY / hits, wantedY, 0.25, "down: ");
         }
     });
     test("picture: looking straight down, and from inside a thing, every number is a number", [&] {

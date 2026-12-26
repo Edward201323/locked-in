@@ -133,8 +133,8 @@ bool isSame(const Material& a, const Material& b) {
 }
 
 bool isSameView(const SceneView& a, const SceneView& b) {
-    return isSame(a.eye, b.eye) && isSame(a.target, b.target) && a.verticalFovRadians == b.verticalFovRadians &&
-           a.tableGrid == b.tableGrid && a.lightRig == b.lightRig;
+    return isSame(a.eye, b.eye) && isSame(a.target, b.target) && isSame(a.up, b.up) &&
+           a.verticalFovRadians == b.verticalFovRadians && a.tableGrid == b.tableGrid && a.lightRig == b.lightRig;
 }
 
 bool hasMoved(const DrawItem& item, const DrawItem& before, const Mesh& mesh) {
@@ -210,7 +210,7 @@ bool TracedStyle::itemsDifferFromLastRequest(const Frame& frame) const {
 void TracedStyle::request(const Frame& frame) {
     const SceneView& scene = frame.scene;
     const pathtracer::View view =
-        pathtracer::viewOf(scene.eye, scene.target, scene.verticalFovRadians, frame.width, frame.height);
+        pathtracer::viewOf(scene.eye, scene.target, scene.verticalFovRadians, frame.width, frame.height, scene.up);
     progress_.requestedPictureNumber = job(frame).requestPicture(setupOf(frame), view);
     copyTracedItems(frame, lastRequestedItems_);
     if (frame.seconds - lastRequestSeconds_ > kStandstillAfterSeconds) delayWhileMoving_.startOver();
