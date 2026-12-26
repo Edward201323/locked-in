@@ -1,0 +1,18 @@
+#pragma once
+
+namespace studio {
+
+// In GLSL 4.1 what is called const has to be known when it is compiled.
+const char* const kPatterns = R"(
+#define const
+#define inline
+#define float2 vec2
+#define float3 vec3
+@PATTERNS@
+#undef const
+#undef inline
+#undef float2
+#undef float3
+)";
+
+}

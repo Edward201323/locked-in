@@ -22,6 +22,11 @@ std::vector<PartLook> looksOfPlainTable(const Part& table) {
             {meshKeyOf(body), translation({0, 0, -top.sizeMetres.z / 2}), plywood}};
 }
 
+Vec3 alongLongestSide(Vec3 size) {
+    if (size.x >= size.y && size.x >= size.z) return {1, 0, 0};
+    return size.y >= size.z ? Vec3{0, 1, 0} : Vec3{0, 0, 1};
+}
+
 }
 
 bool hasTableTopsOwnLook(const Part& part) {
@@ -35,5 +40,6 @@ std::vector<PartLook> looksOf(const Part& part) {
     const Vec3 white{1, 1, 1};
     const Vec3 ownColor = part.isPainted ? screenRgbOf(part.color) : look.bareColor;
     const Vec3 color = ownColor * (1 - look.paleness) + white * look.paleness;
-    return {{meshKeyOf(part), scaling(stretchOfMesh(part)), {color * kWhitestPaint, look.roughness, look.metallic}}};
+    return {{meshKeyOf(part), scaling(stretchOfMesh(part)),
+             {color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(part.sizeMetres)}}};
 }

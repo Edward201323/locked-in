@@ -128,7 +128,8 @@ void copyTracedItems(const Frame& frame, std::vector<DrawItem>& items) {
 bool isSame(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 
 bool isSame(const Material& a, const Material& b) {
-    return isSame(a.color, b.color) && a.roughness == b.roughness && a.metallic == b.metallic;
+    return isSame(a.color, b.color) && a.roughness == b.roughness && a.metallic == b.metallic &&
+           a.pattern == b.pattern && isSame(a.patternAlong, b.patternAlong);
 }
 
 bool isSameView(const SceneView& a, const SceneView& b) {

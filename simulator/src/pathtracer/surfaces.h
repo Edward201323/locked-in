@@ -1,5 +1,6 @@
 #pragma once
 
+#include "patterns.h"
 #include "scene_types.h"
 
 namespace pathtracer {
@@ -117,7 +118,7 @@ inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const 
                             METAL_THREAD Surface& surface) {
     const float kLayerHeightMetres = 0.0002f;
     const float kNozzleStrokeWidthMetres = 0.00042f;
-    const float3 up = placement.look.printedAlong;
+    const float3 up = placement.look.patternAlong;
     const bool onFlatTop = abs(dot(found.localFacetNormal, up)) > 0.95f;
     const float3 acrossLines = onFlatTop ? diagonalAcrossFlatTop(up) : up;
     const float lines =
@@ -130,6 +131,19 @@ inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const 
         normalize(surface.normal + tilt * (0.16f * sin(2.0f * kPi * fract(lines)) + 0.03f * unevenness));
     surface.matte *= 1.0f + 0.008f * unevenness;
     surface.roughness = clamp(surface.roughness + (onFlatTop ? -0.08f : 0.06f * unevenness), 0.3f, 0.7f);
+}
+
+inline float3 placeInPattern(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement) {
+    return inAxesOfPattern(found.localPosition * stretchOf(placement.toWorld), placement.look.patternAlong);
+}
+
+inline void applyScratches(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
+                           METAL_THREAD Surface& surface) {
+    const float3 along = normalize(transformDirection(placement.toWorld, placement.look.patternAlong));
+    const float3 across = cross(surface.normal, along);
+    const float lean = leanOfScratches(placeInPattern(found, placement), 0.0f);
+    surface.mirror *= 1.0f + 0.12f * lean * length(across);
+    surface.normal = normalize(surface.normal + across * (0.10f * lean));
 }
 
 struct ServoEdge {
@@ -276,6 +290,8 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     surface.roughness = clamp(look.roughness, 0.03f, 1.0f);
     if (look.kind == kPrinted && isSeenSharply) {
         applyPrintLines(found, placement, surface);
+    } else if (look.kind == kBrushedMetal && isSeenSharply) {
+        applyScratches(found, placement, surface);
     } else if (look.kind == kServo) {
         applyServo(found, seenFromBehind, placement, surface);
     } else if (look.kind == kTable) {

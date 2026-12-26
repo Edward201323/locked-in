@@ -14,10 +14,15 @@ enum class Role {
 
 constexpr double kTableCornerRadiusMetres = 0.03;
 
+// Worked out at each point of a thing from where the point is in it, so it goes through and moves with the thing.
+enum class Pattern { None, Brushed };
+
 struct Material {
     Vec3 color{0.7, 0.7, 0.7};
     double roughness = 0.5;
     double metallic = 0;
+    Pattern pattern = Pattern::None;
+    Vec3 patternAlong{};  // The axis of the mesh along which the scratches run.
 };
 
 using MeshHandle = std::shared_ptr<const int>;

@@ -65,13 +65,23 @@ void addPaperAroundTable(Room& room, const DrawItem& table, const Mesh& tableMes
     room.wallLampBrightness = 0.60f;
 }
 
+LookKind kindFor(Pattern pattern) {
+    switch (pattern) {
+    case Pattern::None:
+        return kPlain;
+    case Pattern::Brushed:
+        return kBrushedMetal;
+    }
+}
+
 Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
     const Material material = studio::studioMaterial(item);
     Look look{toFloat(material.color), vec3(0), static_cast<float>(material.roughness),
-              static_cast<float>(material.metallic), kPlain};
+              static_cast<float>(material.metallic), kindFor(material.pattern)};
+    look.patternAlong = toFloat(material.patternAlong);
     if (item.role == Role::Printed) {
         look.kind = kPrinted;
-        look.printedAlong = toFloat(printedAlong);
+        look.patternAlong = toFloat(printedAlong);
         if (shape && shape->closed()) {
             look.scatterDistanceMetres = kMeanFreePathInPlasticMetres;
             look.scatterAlbedo = scatterAlbedoFor(look.color);

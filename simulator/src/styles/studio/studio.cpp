@@ -10,6 +10,7 @@
 #include "light_rig.h"
 #include "materials.h"
 #include "openness.h"
+#include "patterns_source.h"
 #include "screws.h"
 #include "shaders/arm.h"
 #include "shaders/develop.h"
@@ -304,6 +305,7 @@ std::string constantsSharedWithShaders() {
            glslConstant("kMostReflectionBoxes", kMostReflectionBoxes) +
            glslConstant("kTableCornerRadiusMetres", kTableCornerRadiusMetres) +
            glslConstant("kPaperColor", kPaperColor) +
+           glslConstant("kBrushed", static_cast<int>(Pattern::Brushed)) +
            glslConstant("kPaperCurveRadiusMetres", kPaperCurveRadiusMetres);
 }
 
@@ -328,7 +330,7 @@ bool StudioStyle::makePrograms(std::string& error) {
         {programs_.environment, screen, start + kEnvironmentFragment},
         {programs_.armShape, armVertex, start + kArmShapeFragment},
         {programs_.armLight, screen, lit + kObjectsOnPaper + kEnvironmentReflection + kArmLightFragment},
-        {programs_.arm, armVertex, start + surroundings + kCamera + kArmFragment},
+        {programs_.arm, armVertex, start + surroundings + kCamera + kPatterns + kArmFragment},
         {programs_.table, lit + kTableVertex, start + kEnvironmentReflection + kCamera + kTableFragment},
         {programs_.paper, screen, start + kObjectsOnPaper + kCamera + kPaperFragment},
         {programs_.develop, screen, start + kDevelopFragment},
@@ -844,6 +846,8 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
         setInteger(program, "uIsServo", item.role == Role::Servo);
         setInteger(program, "uIsObject", isObject(item));
         setNumber(program, "uMetallic", material.metallic);
+        setInteger(program, "uPattern", static_cast<int>(material.pattern));
+        setVector(program, "uPatternAlong", material.patternAlong);
         drawPart(item);
     }
 }

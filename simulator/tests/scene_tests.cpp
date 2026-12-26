@@ -741,7 +741,7 @@ void testMaterials(const std::string& folder) {
     CHECK_NEAR(weigh(partOf(read(insideOut, folder)), 1000), 0.024, 1e-7);
 
     test("scene: plastic looks as parts did before materials had a look, and no other material looks like it");
-    CHECK(kPlastic.look == (MaterialLook{0.45, 0, 0, {}}) && kTableTop.look == kPlastic.look);
+    CHECK(kPlastic.look == (MaterialLook{0.45, 0, Pattern::None, 0}) && kTableTop.look == kPlastic.look);
     CHECK(Part{}.look == kPlastic.look);
     for (const PartMaterial& one : kPartMaterials) {
         for (const PartMaterial& other : kPartMaterials) {
@@ -761,7 +761,7 @@ void testMaterials(const std::string& folder) {
         CHECK(looks.size() == 1);
         const Material& drawn = looks[0].material;
         CHECK(length(drawn.color - screenRgbOf(plastic[i].color) * 0.93) == 0);
-        CHECK(drawn.roughness == 0.45 && drawn.metallic == 0);
+        CHECK(drawn.roughness == 0.45 && drawn.metallic == 0 && drawn.pattern == Pattern::None);
     }
 
     test("scene: a part has the look of its material and its own color, and a table that is not painted a bare one");
@@ -770,8 +770,8 @@ void testMaterials(const std::string& folder) {
             const Vec3 plasticColor = looksOf(part)[0].material.color;
             makeOf(part, material);
             const Material drawn = looksOf(part)[0].material;
-            CHECK_MSG(drawn.roughness == material.look.roughness && drawn.metallic == material.look.metallic,
-                      material.name);
+            CHECK_MSG(drawn.roughness == material.look.roughness && drawn.metallic == material.look.metallic &&
+                      drawn.pattern == material.look.pattern, material.name);
             CHECK_MSG((length(drawn.color - plasticColor) < 1e-12) == (material.look.paleness == 0), material.name);
             part.isPainted = false;
             const bool isLinoleumOnPlywood = material.look == kTableTop.look;
@@ -779,6 +779,11 @@ void testMaterials(const std::string& folder) {
             CHECK_MSG(looksOf(part).size() == (isLinoleumOnPlywood ? 2 : 1), material.name);
         }
     }
+    Part plank = plastic[0];
+    makeOf(plank, kPartMaterials[2]);
+    CHECK(length(looksOf(plank)[0].material.patternAlong - Vec3{0, 0, 1}) == 0);
+    plank.sizeMetres.y = 0.2;
+    CHECK(length(looksOf(plank)[0].material.patternAlong - Vec3{0, 1, 0}) == 0);
 
     test("scene: a material is known by its numbers and its look, and a number of one's own makes it none of them");
     Part box = partOf(PartShape::Box, {0.04, 0.04, 0.04});

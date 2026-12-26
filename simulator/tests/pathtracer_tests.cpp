@@ -475,6 +475,86 @@ void testSurfaces() {
     });
 }
 
+// What is seen of a box of that size, whose middle is at the origin of its mesh, straight above points of its surface.
+struct PatternedBox {
+    World world;
+    Vec3 half;
+    Mat4 worldFromPart;
+
+    PatternedBox(Vec3 size, LookKind kind, float3 along, const Mat4& worldFromPart, Vec3 stretch)
+        : half(size * 0.5), worldFromPart(worldFromPart) {
+        const Vec3 h{half.x / stretch.x, half.y / stretch.y, half.z / stretch.z};
+        const auto at = [&](int x, int y, int z) { return toFloat({x * h.x, y * h.y, z * h.z}); };
+        Soup box;
+        box.quad(at(-1, -1, 1), at(1, -1, 1), at(1, 1, 1), at(-1, 1, 1));
+        box.quad(at(-1, 1, -1), at(1, 1, -1), at(1, -1, -1), at(-1, -1, -1));
+        box.quad(at(-1, -1, -1), at(1, -1, -1), at(1, -1, 1), at(-1, -1, 1));
+        box.quad(at(1, 1, -1), at(-1, 1, -1), at(-1, 1, 1), at(1, 1, 1));
+        box.quad(at(1, -1, -1), at(1, 1, -1), at(1, 1, 1), at(1, -1, 1));
+        box.quad(at(-1, 1, -1), at(-1, -1, -1), at(-1, -1, 1), at(-1, 1, 1));
+        const bool isMetal = kind == kBrushedMetal;
+        world.place(world.add(box.shape()), worldFromPart * scaling(stretch),
+                    {vec3(0.6f, 0.4f, 0.2f), along, 0.5f, isMetal ? 1.0f : 0.0f, kind});
+        world.finish();
+    }
+    Surface at(Vec3 onSurface, Vec3 outward) const {
+        const Vec3 from = transformPoint(worldFromPart, onSurface + outward * 0.05);
+        const float3 toEye = toFloat(normalize(from - transformPoint(worldFromPart, onSurface)));
+        Found found;
+        const Placement* placement = nullptr;
+        CHECK(world.nearestPoint({toFloat(from), -toEye}, found, placement));
+        return placement ? surfaceOf(found, *placement, world.room, toEye, true) : Surface();
+    }
+};
+
+void testPatterns() {
+    const Vec3 kUp{0, 0, 1};
+    const Vec3 size{0.09, 0.05, 0.04};
+    const Mat4 elsewhere = translation({0.3, -0.2, 0.1}) * rotationFromRpy(0.4, 1.1, -2.3);
+    test("patterns: they move and turn with the part, and are as big in a mesh that is stretched", [&] {
+        for (LookKind kind : {kBrushedMetal}) {
+            const PatternedBox still(size, kind, vec3(1, 0, 0), Mat4(), {1, 1, 1});
+            const PatternedBox moved(size, kind, vec3(1, 0, 0), elsewhere, {1, 1, 1});
+            const PatternedBox stretched(size, kind, vec3(1, 0, 0), elsewhere, size);
+            double farthest = 0;
+            for (int i = 0; i < 40; ++i) {
+                for (int j = 0; j < 40; ++j) {
+                    const Vec3 p{((i + 0.5) / 20 - 1) * still.half.x, ((j + 0.5) / 20 - 1) * still.half.y, still.half.z};
+                    const Surface here = still.at(p, kUp);
+                    for (const PatternedBox* box : {&moved, &stretched}) {
+                        const Surface there = box->at(p, kUp);
+                        const Vec3 normal{here.normal.x, here.normal.y, here.normal.z};
+                        const float3 leaning = toFloat(transformPoint(elsewhere, normal) - transformPoint(elsewhere, {0, 0, 0}));
+                        farthest = std::max<double>(farthest, brightest(abs(here.matte + here.mirror - there.matte -
+                                                                            there.mirror)));
+                        farthest = std::max<double>(farthest, brightest(abs(leaning - there.normal)));
+                    }
+                }
+            }
+            CHECK_MSG(farthest < 0.02, "metal: " + number(farthest));
+        }
+    });
+    test("patterns: on the whole a part keeps its own color", [&] {
+        for (LookKind kind : {kBrushedMetal}) {
+            const PatternedBox box({0.3, 0.3, 0.3}, kind, vec3(1, 0, 0), Mat4(), {1, 1, 1});
+            const Look plain{vec3(0.6f, 0.4f, 0.2f), vec3(0), 0.5f, 0, kPlain};
+            float3 sum = vec3(0);
+            const int kSteps = 200;
+            for (int i = 0; i < kSteps; ++i) {
+                for (int j = 0; j < kSteps; ++j) {
+                    const Vec3 p{((i + 0.5) / kSteps - 0.5) * 0.3, ((j + 0.5) / kSteps - 0.5) * 0.3, 0.15};
+                    const Surface surface = box.at(p, kUp);
+                    sum += surface.mirror;
+                }
+            }
+            const float3 share = sum / static_cast<float>(kSteps * kSteps) / plain.color;
+            for (int k = 0; k < 3; ++k) {
+                CHECK_NEAR(share[k], 1, 0.1, "metal: " + number(k) + ": ");
+            }
+        }
+    });
+}
+
 struct Shot {
     std::vector<Tally> pixels;
     long long nonFiniteSamples = 0;
@@ -979,6 +1059,7 @@ int main(int argc, char** argv) {
         testTrees(meshes);
         testPinholes(meshes);
         testSurfaces();
+        testPatterns();
         testLight(meshes);
         testExposure();
     }

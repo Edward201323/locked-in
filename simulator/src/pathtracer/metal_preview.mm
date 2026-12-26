@@ -287,7 +287,8 @@ void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> 
 }
 
 bool looksTheSame(const Look& a, const Look& b) {
-    return simd::all(a.color == b.color) && a.roughness == b.roughness && a.metallic == b.metallic && a.kind == b.kind;
+    return simd::all(a.color == b.color) && a.roughness == b.roughness && a.metallic == b.metallic &&
+           a.kind == b.kind && simd::all(a.patternAlong == b.patternAlong);
 }
 
 bool haveSameParts(const World& a, const World& b) {

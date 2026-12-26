@@ -253,6 +253,8 @@ uniform vec3 uTowardMainLight;
 uniform bool uIsObject;
 uniform bool uIsServo;
 uniform float uMetallic;
+uniform int uPattern;
+uniform vec3 uPatternAlong;
 out vec4 fragColor;
 
 struct Surface {
@@ -378,14 +380,34 @@ float brightnessOutsideScrewSlot() {
     return mix(0.10, 1.0, smoothstep(-0.5, 0.5, outsideSlot / pixel));
 }
 
-Surface surfaceHere(bool isScrew, float extraRoughness) {
+struct PatternHere {
+    vec3 place;
+    float pixelMetres;
+    float lean;
+};
+
+PatternHere patternHere(inout vec3 normal) {
+    vec3 stretch = vec3(length(uModel[0].xyz), length(uModel[1].xyz), length(uModel[2].xyz));
+    vec3 place = inAxesOfPattern(vLocal * stretch, uPatternAlong);
+    PatternHere pattern = PatternHere(place, length(fwidth(place.xy)), 0.0);
+    if (uPattern == kBrushed) {
+        vec3 across = cross(normal, normalize(mat3(uModel) * uPatternAlong));
+        float lean = leanOfScratches(place, pattern.pixelMetres);
+        normal = normalize(normal + across * (0.10 * lean));
+        pattern.lean = lean * length(across);
+    }
+    return pattern;
+}
+
+Surface surfaceHere(bool isScrew, float extraRoughness, PatternHere pattern) {
     if (isScrew) return Surface(vec3(0.0), vec3(0.90, 0.88, 0.85) * brightnessOutsideScrewSlot(), 0.42);
     if (uIsServo) {
         if (isMetalOfServo()) return Surface(vec3(0.0), vec3(0.62, 0.61, 0.59), 0.34);
         return withGroovesAndLabelOfServo(Surface(uColor, vec3(0.028), clamp(uRoughness + extraRoughness, 0.3, 0.7)));
     }
     if (uIsObject) {
-        return Surface(uColor * (1.0 - uMetallic), mix(vec3(0.04), uColor, uMetallic), clamp(uRoughness, 0.1, 1.0));
+        vec3 color = uColor * (1.0 + 0.12 * pattern.lean);
+        return Surface(color * (1.0 - uMetallic), mix(vec3(0.04), color, uMetallic), clamp(uRoughness, 0.1, 1.0));
     }
     return Surface(uColor, vec3(0.04), clamp(uRoughness + extraRoughness, 0.3, 0.7));
 }
@@ -421,7 +443,8 @@ void main() {
     }
     bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
     if (isScrew) unblockedHighlight = 1.0;
-    Surface surface = surfaceHere(isScrew, extraRoughness);
+    PatternHere pattern = patternHere(normal);
+    Surface surface = surfaceHere(isScrew, extraRoughness, pattern);
     float lightReachingIn = smoothstep(0.02, 0.42, vOpenness);
     light *= mix(kLightInDeepestHoles, 1.0, lightReachingIn);
     unblockedHighlight *= lightReachingIn;
