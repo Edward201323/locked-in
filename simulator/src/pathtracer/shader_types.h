@@ -69,6 +69,10 @@ enum TextureIndex {
     kSurfacesBeforeTexture,
     kGuideBeforeTexture,
     kHistoryFramesBeforeTexture,
+    kFineLightTexture,
+    kFineDepthTexture,
+    kFineMotionTexture,
+    kFineForgetTexture,
 };
 
 struct Shot {
@@ -129,6 +133,8 @@ struct Preview {
     int mostBounces;
     int hasPictureBefore;
     float maxHistoryFrames;
+    float2 jitter, jitterBefore;
+    uint2 printSize;
 };
 
 #if defined(__METAL_VERSION__)

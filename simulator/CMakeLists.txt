@@ -85,8 +85,9 @@ set(SHARED_WITH_STUDIO
 list(REMOVE_ITEM STYLE_SOURCES ${SHARED_WITH_STUDIO})
 add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO})
 target_include_directories(pathtracer PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
-target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework Foundation")
+target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework MetalFX" "-framework Foundation")
 set_source_files_properties(src/pathtracer/chip.mm src/pathtracer/picture_memory.mm src/pathtracer/metal_exposure.mm src/pathtracer/metal_preview.mm
+  src/pathtracer/motion_scaler.mm
   PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
@@ -151,6 +152,30 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_NORMALS="${NORMALS_FILE}"
   DEFAULT_STREAMER_DIR="${STREAMER_DIR}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
+)
+
+# Measures the traced style's pictures of things that move (tools/motion_bench.cpp). Not part of a normal build.
+add_executable(motion_bench EXCLUDE_FROM_ALL
+  tools/motion_bench.cpp
+  src/app/arm_collision.cpp
+  src/app/arm_model.cpp
+  src/jointmap.cpp
+  src/kinematics.cpp
+  src/normals.cpp
+  ${NORMALS_PARTS}
+  src/normalstore.cpp
+  src/selfcollision.cpp
+  src/shapes.cpp
+  src/stl.cpp
+  src/urdf.cpp
+)
+target_link_libraries(motion_bench PRIVATE pathtracer tinyxml2::tinyxml2)
+target_compile_options(motion_bench PRIVATE -Wall -Wextra)
+add_dependencies(motion_bench part_normals)
+target_compile_definitions(motion_bench PRIVATE
+  DEFAULT_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
+  DEFAULT_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  DEFAULT_NORMALS="${NORMALS_FILE}"
 )
 
 # The simulator as an app that can be double-clicked:

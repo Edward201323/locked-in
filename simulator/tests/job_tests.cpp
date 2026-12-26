@@ -166,6 +166,82 @@ void testStopped() {
     });
 }
 
+struct Shown {
+    const unsigned char* bgra;
+    int width, height;
+};
+
+double wrongShareOfDetail(const Shown& moving, const Shown& finished) {
+    const double kDetailBeyondGrain = 12;
+    const auto detailAt = [&](const Shown& picture, int x, int y) {
+        const auto green = [&](int column, int row) {
+            const size_t ownColumn = static_cast<size_t>(column) * picture.width / finished.width;
+            const size_t ownRow = static_cast<size_t>(row) * picture.height / finished.height;
+            return static_cast<double>(picture.bgra[(ownRow * picture.width + ownColumn) * 4 + 1]);
+        };
+        return green(x, y) - (green(x - 2, y) + green(x + 2, y) + green(x, y - 2) + green(x, y + 2)) / 4;
+    };
+    double wrong = 0, all = 0;
+    for (int y = 2; y < finished.height - 2; ++y) {
+        for (int x = 2; x < finished.width - 2; ++x) {
+            const double detail = detailAt(moving, x, y);
+            const double wanted = detailAt(finished, x, y);
+            if (std::max(std::fabs(detail), std::fabs(wanted)) < kDetailBeyondGrain) continue;
+            wrong += (detail - wanted) * (detail - wanted);
+            all += wanted * wanted;
+        }
+    }
+    return std::sqrt(wrong / all);
+}
+
+void waitUntilScalerIsMade() { pause(3); }
+
+void testSharpness() {
+    test("job: things that move are nearly as sharp as in the finished picture", [] {
+        const int kWidth = 2560, kHeight = 1600;
+        const auto world = smallStudio();
+        const Settings settings = fewThreads();
+        const auto at = [](int i) { return onTheWay(0.004 * i, kWidth, kHeight); };
+        MetalPreview preview;
+        CHECK(preview.render(world, at(0), settings, 45, PreviewKind::StandingStill, nullptr));
+        waitUntilScalerIsMade();
+        for (int i = 1; i <= 40; ++i) {
+            CHECK(preview.render(world, at(i), settings, 12, PreviewKind::WhileMoving, nullptr));
+        }
+        MetalExposure exposure(world, at(40), settings);
+        while (exposure.expose(16)) {}
+        std::vector<unsigned char> finished;
+        CHECK(exposure.developBgra(finished));
+        const double wrong = wrongShareOfDetail({preview.bgra(), preview.width(), preview.height()},
+                                                {finished.data(), kWidth, kHeight});
+        std::printf("PROBE width %d wrong %.3f\n", preview.width(), wrong);
+        CHECK_MSG(wrong < 0.6, number(wrong) + " of the fine detail is wrong");
+    });
+    test("job: windows of any size have pictures of things that move", [] {
+        const auto world = smallStudio();
+        const Settings settings = fewThreads();
+        const std::pair<int, int> sizes[] = {{1279, 801}, {333, 200}, {900, 33}, {32, 31}, {7, 5}, {2, 2}};
+        std::map<std::pair<int, int>, MetalPreview> previews;
+        const auto fitsAndWorks = [&](std::pair<int, int> size, int i, PreviewKind kind) {
+            const auto [width, height] = size;
+            const std::string named = number(width) + " x " + number(height) + ": ";
+            MetalPreview& preview = previews[size];
+            const bool rendered = preview.render(world, onTheWay(0.01 * i, width, height), settings, 45, kind, nullptr);
+            CHECK_MSG(rendered, named + preview.failure());
+            if (!rendered) return;
+            CHECK_MSG(preview.width() <= width && preview.height() <= height, named + number(preview.width()));
+            const size_t bytes = static_cast<size_t>(preview.width()) * preview.height() * 4;
+            CHECK_MSG(std::any_of(preview.bgra(), preview.bgra() + bytes, [](int c) { return c != 0 && c != 255; }),
+                      named + "it is empty");
+        };
+        for (const auto& size : sizes) fitsAndWorks(size, 0, PreviewKind::StandingStill);
+        waitUntilScalerIsMade();
+        for (int i = 1; i < 4; ++i) {
+            for (const auto& size : sizes) fitsAndWorks(size, i, PreviewKind::WhileMoving);
+        }
+    });
+}
+
 void testLast() {
     test("job: the last print is the one that MetalExposure makes by itself, and then nothing more happens", [] {
         const auto world = smallStudio();
@@ -480,6 +556,7 @@ void testJob() {
     testMoving();
     testSlowly();
     testStopped();
+    testSharpness();
     testLast();
     testOnTheWay();
     testUnwanted();
