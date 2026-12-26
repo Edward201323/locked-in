@@ -37,6 +37,7 @@ struct StateSources {
     const InputQueue& input;
     const FrameStats& stats;
     const TracedViews& tracedViews;
+    const SceneEditor& editor;
 };
 
 void writeState(std::ostream& out, const StateSources& from);

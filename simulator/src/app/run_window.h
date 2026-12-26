@@ -4,4 +4,5 @@
 #include "arm_model.h"
 #include "options.h"
 
-int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collision);
+int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collision,
+              SceneLayout& layout);

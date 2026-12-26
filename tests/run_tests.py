@@ -11,8 +11,8 @@ What runs, in order:
 
     build                 cmake, for the simulator and its unit tests
     unit tests            simulator/build/simulator_tests: the loaders, the mathematics, forward and inverse
-                          kinematics, the arm against itself, the gliding camera, the socket, the PNG writer, the
-                          shapes and the child process
+                          kinematics, the arm against itself and the table, the gliding camera, the socket, the PNG
+                          writer, the shapes, the child process, parts from files and saved scenes
     path tracer           simulator/build/pathtracer_tests: rays, materials, light and pictures against exact answers, on the
                           processor and on the graphics chip
     forward kinematics    simulator/check_fk.py: against the same chain worked out in NumPy and SciPy

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,7 +34,7 @@ constexpr Color overlay = hex(0x1C1E22, 0.86f);
 
 enum class FieldResult { Editing, Accepted, Cancelled };
 
-enum class Icon { Arm, Recordings, View, Keys, Hide, Show, Right };
+enum class Icon { Arm, Recordings, Build, View, Keys, Hide, Show, Right };
 
 struct Tab {
     std::string label;
@@ -43,11 +44,27 @@ struct Tab {
     bool enabled = true;
 };
 
+struct TypedKeys {
+    std::vector<KeyPress> presses;
+    bool enter = false;
+    bool escape = false;
+    bool tab = false;
+};
+
+struct NumberField {
+    int id;
+    const char* name;
+    const char* shortName;
+    double low;
+    double high;
+    double perPointDragged;
+};
+
 class Ui {
 public:
     bool init(const std::string& fontFile, std::string& error);
 
-    void setKeyPresses(const std::vector<KeyPress>& presses, bool enter, bool escape);
+    void setKeyPresses(const TypedKeys& keys) { keys_ = keys; }
 
     std::string takeCopied();
 
@@ -72,7 +89,7 @@ public:
     double drawParagraph(double x, double y, double width, const std::string& words, double size, Color color);
     double paragraphHeight(double width, const std::string& words, double size);
 
-    bool button(double x, double y, double w, double h, const std::string& label, bool active);
+    bool button(double x, double y, double w, double h, const std::string& label, bool active, bool enabled = true);
     bool iconButton(double x, double y, double size, Icon kind, const std::string& label);
 
     int segmentedChoice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current);
@@ -93,9 +110,17 @@ public:
 
     FieldResult textField(int id, double x, double y, double w, std::string& text, size_t maxLength);
 
+    // Typed in after a click, or changed by dragging sideways.
+    bool numberField(const NumberField& field, double x, double y, double w, double& value, bool enabled = true);
+    const std::string& typedNumberProblem() const { return typedNumberProblem_; }
+
+    bool swatch(double x, double y, double size, const std::string& label, Color color, bool selected);
+
     void focus(int id);
+    void stopEditing() { focused_ = -1; }
 
     bool editing() const { return focused_ >= 0; }
+    bool isHeld() const { return held_ || clicked_; }
 
     bool typingIn(int id) const { return focused_ == id; }
 
@@ -149,8 +174,11 @@ private:
 
     size_t cursorPositionAt(double mouseX, double textLeft, const std::string& text) const;
     void clickTextField(int id, double textLeft, const std::string& text);
-    FieldResult editTextField(double textLeft, std::string& text, size_t maxLength);
-    void drawTextField(const Box& box, double textLeft, const std::string& text, bool isFocused, bool hovered);
+    FieldResult editTextField(double textLeft, TypedText kind, std::string& text, size_t maxLength);
+    void drawTextField(const Box& box, double textLeft, const std::string& text, bool isFocused, bool hovered,
+                       bool enabled = true);
+    bool editNumber(const NumberField& field, double textLeft, double& value);
+    bool dragNumber(const NumberField& field, bool pressed, double& value);
 
     std::vector<Vertex> vertices_;
     std::vector<Batch> batches_;
@@ -178,9 +206,20 @@ private:
     double lastClickSeconds_ = -10;
     TextEdit edit_;
     std::string copied_;
-    std::vector<KeyPress> presses_;
-    bool enter_ = false;
-    bool escape_ = false;
+    TypedKeys keys_;
+
+    struct NumberPress {
+        int id;
+        double mouseX;
+        double value;
+        bool isDrag;
+    };
+    std::optional<NumberPress> numberPress_;
+    int editedNumber_ = -1;
+    std::string numberText_;
+    double numberBeforeEditing_ = 0;
+    bool focusesNextNumber_ = false;
+    std::string typedNumberProblem_;
 
     std::string scriptedClickLabel_, scriptedSliderLabel_, unmatchedScriptLabel_;
     double scriptedSliderFraction_ = 0;

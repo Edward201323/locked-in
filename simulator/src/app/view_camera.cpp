@@ -5,8 +5,6 @@
 
 #include <GLFW/glfw3.h>
 
-#include "arm_collision.h"
-
 namespace {
 
 const Vec3 kArmCentre{0.07, 0, 0.12};
@@ -47,9 +45,10 @@ CameraPose poseOf(ViewPreset view, const CameraPose& home) {
 
 }
 
-ViewCamera::ViewCamera(const Options& options, double platformTopZ)
-    : limits_{kArmCentre, kClearOfArmMetres, platformTopZ + kEyeAboveSurfaceMetres},
-      lowestEyeZ_(platformTopZ - kPlatformHeight + kEyeAboveSurfaceMetres),
+ViewCamera::ViewCamera(const Options& options, double tableTopZ, const Table& table)
+    : limits_{kArmCentre, kClearOfArmMetres, tableTopZ + kEyeAboveSurfaceMetres},
+      tableTopZ_(tableTopZ),
+      table_(table),
       animatesViewChanges_(options.screenshotPath.empty() && options.tracedPath.empty() && options.benchFrames == 0),
       movedAt_(glfwGetTime()) {
     if (options.cameraPlacement) {
@@ -90,7 +89,10 @@ std::optional<ScreenPoint> ViewCamera::project(Vec3 point, ViewSize view) const 
 }
 
 void ViewCamera::goToPreset(ViewPreset view, const std::vector<Vec3>& armOutline) {
-    const CameraPose target = poseOf(view, home_);
+    goTo(poseOf(view, home_), armOutline);
+}
+
+void ViewCamera::goTo(const CameraPose& target, const std::vector<Vec3>& armOutline) {
     if (!animatesViewChanges_) {
         pose = target;
         return;
@@ -138,5 +140,6 @@ void ViewCamera::moveWithKeys(const MoveKeys& held, bool textFieldFocused, doubl
         const int right = held.right - held.left;
         pose.eye = pose.eye + a.forward * (step * forward) + a.right * (step * right);
     }
-    pose.eye.z = std::max(pose.eye.z, lowestEyeZ_);
+    const double floorZ = tableTopZ_ - table_.heightMetres;
+    pose.eye.z = std::max(pose.eye.z, floorZ + kEyeAboveSurfaceMetres);
 }

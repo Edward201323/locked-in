@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "../mesh_list.h"
 #include "../scene.h"
 
 namespace pathtracer {
@@ -16,7 +17,7 @@ struct Frame {
     long number;
     const SceneView& scene;
     const std::vector<DrawItem>& items;
-    const std::vector<Mesh>& meshes;
+    const MeshList& meshes;
     const pathtracer::Settings& tracing;
 };
 

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <optional>
 
 namespace {
 
@@ -41,23 +42,80 @@ std::string sliderRecordingText(const ArmSession& session, double frameStart) {
     return "Recording " + name + length + ". The sliders move the arm on screen; the real arm is not touched.";
 }
 
+std::string leavingQuestion(const LeavingScene& leaving) {
+    const std::string question = "The scene is not saved. Save it before you ";
+    switch (leaving.to) {
+        case LeavingScene::To::Quit:
+            return question + "quit?";
+        case LeavingScene::To::NewScene:
+            return question + "start a new one?";
+        case LeavingScene::To::SavedScene:
+            return question + "open " + leaving.sceneToOpen + "?";
+    }
 }
 
-Notice statusLine(const MenuState& menu, const ArmSession& session, const Readings& readings, double frameStart) {
+std::optional<Notice> buildPageNews(const MenuState& menu, const SceneEditor& editor) {
+    if (editor.isBusy()) return Notice{editor.busyWith(), false};
+    if (!menu.build.numberProblem.empty()) return Notice{menu.build.numberProblem, true};
+    if (!editor.notice.text.empty()) return editor.notice;
+    return std::nullopt;
+}
+
+bool isWorthSaying(double intoTableMetres) {
+    const double kMeasuringErrorMetres = 0.005;
+    return intoTableMetres > kMeasuringErrorMetres;
+}
+
+std::string centimetres(double metres, int decimals) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.*f", decimals, metres * 100);
+    return text;
+}
+
+std::string motorQuestion(const MenuState& menu, const Table& table) {
+    const std::string question =
+        "This switches the real arm's motors on, and the arm goes stiff. If it is not folded at rest it folds itself "
+        "there first. Keep your hands clear.";
+    if (menu.page == Page::ConfirmDriveArm) {
+        if (table == Table{}) return question;
+        return question + " The arm is kept off the table of this scene, " + centimetres(table.widthMetres, 0) + " x " +
+               centimetres(table.depthMetres, 0) + " cm. Is that the table it stands on?";
+    }
+    const double intoTable = menu.recordingAndTable ? menu.recordingAndTable->intoTableMetres : 0;
+    if (!isWorthSaying(intoTable)) return question;
+    return "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this scene. " +
+           question;
+}
+
+Notice buildPageHint(const MenuState& menu, const SceneEditor& editor) {
+    if (menu.build.choosingScene) return {"Pick a scene to open.", false};
+    if (editor.selected()) return {"Drag " + editor.selected()->name + " in the view to move it.", false};
+    return {"Click a part to pick it. You can also drop STL files on this window.", false};
+}
+
+}
+
+Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneEditor& editor,
+                  const Readings& readings, double armIntoTableMetres, double frameStart) {
+    if (menu.leaving.step == LeavingScene::Step::Asked) return {leavingQuestion(menu.leaving), true};
+    if (menu.leaving.step == LeavingScene::Step::SavingFirst) return {editor.busyWith(), false};
     if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) {
-        return {"This switches the real arm's motors on, and the arm goes stiff. If it is not folded at rest it folds "
-                "itself there first. Keep your hands clear.",
-                true};
+        return {motorQuestion(menu, editor.layout().table), true};
     }
     if (menu.page == Page::ConfirmDelete) {
         return {"Delete the recording " + menu.selectedRecording + "? This cannot be undone.", true};
     }
-    if (session.motorsOn()) {
-        if (session.closeRequested) {
-            return {"Going back to rest, then quitting. Close the window again to quit now.", false};
-        }
-        return {session.motors.status, false};
+    if (session.motorsOn() && session.closeRequested) {
+        return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
+    const bool onBuildPage = buildPageIsShown(menu, session);
+    const bool samplesArriving = readings.samplesPerSecond > 0;
+    const bool isInTable = samplesArriving && isWorthSaying(armIntoTableMetres);
+    if (onBuildPage) {
+        const std::optional<Notice> news = buildPageNews(menu, editor);
+        if (news && (news->isWarning || !isInTable)) return *news;
+    }
+    if (session.motorsOn()) return {session.motors.status, false};
     if (session.countingDown()) return {countdownText(session, frameStart), false};
     if (session.source == Source::RecordByHand) return {handRecordingText(session, frameStart), false};
     if (session.source == Source::RecordWithSliders) return {sliderRecordingText(session, frameStart), false};
@@ -66,19 +124,23 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const Readin
         return {"Edit servos, on screen only. Move the sliders or drag the orange ball; the real arm is not touched.",
                 false};
     }
+    if (session.notice.isWarning) return session.notice;
+    if (onBuildPage && !isInTable) return buildPageHint(menu, editor);
     if (!session.notice.text.empty()) return session.notice;
 
-    const bool samplesArriving = readings.samplesPerSecond > 0;
+    const std::string inTable =
+        isInTable ? " Here it is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this scene." : "";
     if (session.source == Source::LiveArm) {
         if (!samplesArriving) return {"Live: connecting to the arm...", false};
-        return {"Live: following the real arm, " + rateText(readings) + ".", false};
+        return {"Live: following the real arm, " + rateText(readings) + "." + inTable, isInTable};
     }
     if (session.source == Source::PlayOnScreen) {
         const char* const verb = session.playback.paused ? "Paused " : "Playing ";
-        return {verb + session.recordingName + " on screen only.", false};
+        return {verb + session.recordingName + " on screen only." + inTable, isInTable};
     }
     if (samplesArriving) {
-        return {"Receiving " + rateText(readings) + " from a streamer started outside this window.", false};
+        return {"Receiving " + rateText(readings) + " from a streamer started outside this window." + inTable,
+                isInTable};
     }
     return {"Nothing is arriving. Pick a source.", false};
 }

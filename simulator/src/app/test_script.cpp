@@ -117,12 +117,12 @@ bool pressKey(StepRun& run, const std::string& name) {
     const std::optional<Shortcut> shortcut = shortcutForTestName(name);
     if (!shortcut) return false;
     InputQueue& input = run.handles.input;
-    if (!input.textFieldFocused) {
-        run.shortcuts.push_back(*shortcut);
-        return true;
-    }
+    const bool withCommandKey = name == "cmd-z";
+    if (withCommandKey || !input.fieldTakes(shortcut->key)) run.shortcuts.push_back(*shortcut);
+    if (!input.textFieldFocused) return true;
     if (name == "enter") input.enterPressed = true;
     if (name == "esc") input.escapePressed = true;
+    if (name == "tab") input.tabPressed = true;
     return true;
 }
 
@@ -185,6 +185,28 @@ bool dragGripperTarget(StepRun& run, const std::string& arguments) {
     return true;
 }
 
+bool dragPart(StepRun& run, const std::string& arguments) {
+    std::istringstream in(arguments);
+    std::string name;
+    Point move;
+    if (!(in >> name >> move.x >> move.y)) return false;
+    const StateSources& state = run.handles.state;
+    for (const Part& part : state.editor.layout().parts) {
+        const Vec3 middle = transformPoint(worldFromPart(part, state.collision.ground()), {});
+        const std::optional<ScreenPoint> at = state.camera.project(middle, state.currentView());
+        if (part.name != name || !at) continue;
+        run.scripted.drag = PointerDrag{{at->x, at->y}, {at->x + move.x, at->y + move.y}};
+        run.scripted.dragStartedAt = run.frameStart;
+        return true;
+    }
+    return false;
+}
+
+bool dropFile(StepRun& run, const std::string& path) {
+    run.handles.input.chosenFiles.push_back(path);
+    return true;
+}
+
 bool scrollList(StepRun& run, const std::string& arguments) {
     const ParsedNumber notches = firstNumberIn(arguments);
     run.handles.listScrollNotches += notches.value;
@@ -232,6 +254,8 @@ const std::map<std::string, StepFunction> kStepFunctions = {
     {"wheel", turnWheel},
     {"drag", dragBetween},
     {"dragball", dragGripperTarget},
+    {"dragpart", dragPart},
+    {"drop", dropFile},
     {"scroll", scrollList},
     {"state", saveState},
     {"shot", requestShot},

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <vector>
 
 #include "../gl_tools.h"
@@ -100,9 +101,16 @@ private:
     static bool equal(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 };
 
+struct PreparedMesh {
+    IndexedMesh welded, fineSimplified, coarseSimplified, screws;
+    Vec3 printDirection;
+    bool canBeForgotten = false;
+};
+
 struct PaperPatch {
     bool anyObjects = false;
     std::vector<DrawItem> objectsWhenLit;
+    Box tableWhenLit;
     Vec3 fromTableCentre;
     Vec3 half;
     ShadowMaps shadows;
@@ -121,6 +129,7 @@ private:
     bool makePrograms(std::string& error);
     void makeRawDepthSampler();
     void drawEnvironment();
+    void forgetUnusedMeshes(const Frame& frame);
     void prepareNewMeshes(const Frame& frame);
     void placeTable(const Frame& frame);
 
@@ -137,7 +146,7 @@ private:
     void updateLight(const Frame& frame);
     void castShadows(const Frame& frame, const ShadowMaps& maps, const std::vector<DrawItem>& casters);
     void drawCasters(const Target& tiles, int firstLight, int lightCount, const std::vector<DrawItem>& casters,
-                     const std::vector<IndexedMesh>& meshes);
+                     IndexedMesh PreparedMesh::* simplified);
     void lightTable();
     void lightPaper();
     void updatePatch(const Frame& frame);
@@ -166,12 +175,8 @@ private:
     std::vector<LightPoint> lightPoints_;
     OpennessBaker openness_;
 
-    std::vector<IndexedMesh> weldedMeshes_;
-    std::vector<IndexedMesh> fineSimplifiedMeshes_;
-    std::vector<IndexedMesh> coarseSimplifiedMeshes_;
-    std::vector<IndexedMesh> screwMeshes_;
-    std::vector<Vec3> printDirections_;
-    IndexedMesh tableMesh_;
+    std::map<int, PreparedMesh> prepared_;
+    std::map<int, IndexedMesh> tableMeshes_;
 
     Box table_{{0, 0, 0}, {0, 0, 0}};
     Box tableWhenPaperWasLit_;
@@ -224,6 +229,17 @@ bool areInSamePlaces(const std::vector<DrawItem>& a, const std::vector<DrawItem>
     });
 }
 
+// A stretched mesh needs its normals turned another way than its points.
+Mat4 normalModelOf(const DrawItem& item) {
+    if (!isObject(item)) return item.model;
+    const Mat4 inverted = inverse(item.model);
+    Mat4 transposed;
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) transposed.at(row, column) = inverted.at(column, row);
+    }
+    return transposed;
+}
+
 std::vector<Vec3> boxCorners(const Frame& frame, const std::vector<DrawItem>& items) {
     std::vector<Vec3> corners;
     corners.reserve(8 * items.size());
@@ -268,7 +284,6 @@ std::string constantsSharedWithShaders() {
            glslConstant("kMostReflectionBoxes", kMostReflectionBoxes) +
            glslConstant("kTableCornerRadiusMetres", kTableCornerRadiusMetres) +
            glslConstant("kPaperColor", kPaperColor) +
-           glslConstant("kPaperFlatRadiusMetres", kPaperFlatRadiusMetres) +
            glslConstant("kPaperCurveRadiusMetres", kPaperCurveRadiusMetres);
 }
 
@@ -365,17 +380,54 @@ void StudioStyle::drawEnvironment() {
     glDeleteFramebuffers(1, &framebuffer);
 }
 
+void StudioStyle::forgetUnusedMeshes(const Frame& frame) {
+    const auto isUsed = [&](int meshIndex) {
+        return std::any_of(frame.items.begin(), frame.items.end(),
+                           [&](const DrawItem& item) { return item.meshIndex == meshIndex; });
+    };
+    for (auto prepared = prepared_.begin(); prepared != prepared_.end();) {
+        if (!prepared->second.canBeForgotten || isUsed(prepared->first)) {
+            ++prepared;
+            continue;
+        }
+        PreparedMesh& mesh = prepared->second;
+        for (IndexedMesh* const uploaded : {&mesh.welded, &mesh.fineSimplified, &mesh.coarseSimplified}) {
+            deleteMesh(*uploaded);
+        }
+        prepared = prepared_.erase(prepared);
+    }
+    for (auto table = tableMeshes_.begin(); table != tableMeshes_.end();) {
+        if (isUsed(table->first)) {
+            ++table;
+            continue;
+        }
+        deleteMesh(table->second);
+        table = tableMeshes_.erase(table);
+    }
+}
+
 void StudioStyle::prepareNewMeshes(const Frame& frame) {
     const double kFineCellMetres = 0.0025;
     const double kCoarseCellMetres = 0.009;
-    for (size_t i = weldedMeshes_.size(); i < frame.meshes.size(); ++i) {
-        const Mesh& shape = frame.meshes[i];
-        weldedMeshes_.push_back(uploadMesh(makeWelded(shape)));
-        openness_.bakeIntoAttribute(weldedMeshes_.back(), shape.low, shape.high);
-        fineSimplifiedMeshes_.push_back(uploadMesh(makeSimplified(shape, kFineCellMetres)));
-        coarseSimplifiedMeshes_.push_back(uploadMesh(makeSimplified(shape, kCoarseCellMetres)));
-        screwMeshes_.push_back(uploadMesh(makeScrews(shape)));
-        printDirections_.push_back(axisAcrossLargestFlatFace(shape));
+    for (const DrawItem& item : frame.items) {
+        if (isTable(item) || prepared_.count(item.meshIndex) != 0) continue;
+        const Mesh& shape = frame.meshes[item.meshIndex];
+        PreparedMesh& prepared = prepared_[item.meshIndex];
+        if (const std::shared_ptr<const ReadyMesh> ready = frame.meshes.readyIfAny(item.meshIndex)) {
+            prepared.welded = uploadMesh(ready->welded);
+            openness_.bakeIntoAttribute(prepared.welded, shape.low, shape.high);
+            prepared.fineSimplified = uploadMesh(ready->fineSimplified);
+            prepared.coarseSimplified = uploadMesh(ready->coarseSimplified);
+            prepared.canBeForgotten = true;
+            continue;
+        }
+        prepared.welded = uploadMesh(makeWelded(shape));
+        openness_.bakeIntoAttribute(prepared.welded, shape.low, shape.high);
+        prepared.fineSimplified = uploadMesh(makeSimplified(shape, kFineCellMetres));
+        prepared.coarseSimplified = uploadMesh(makeSimplified(shape, kCoarseCellMetres));
+        if (item.role != Role::Printed) continue;
+        prepared.screws = uploadMesh(makeScrews(shape));
+        prepared.printDirection = axisAcrossLargestFlatFace(shape);
     }
 }
 
@@ -383,7 +435,8 @@ void StudioStyle::placeTable(const Frame& frame) {
     for (const DrawItem& item : frame.items) {
         if (!isTable(item)) continue;
         const Mesh& shape = frame.meshes[item.meshIndex];
-        if (!tableMesh_.vertexArray) tableMesh_ = uploadMesh(makeTableMesh(shape, kTableCornerRadiusMetres));
+        IndexedMesh& tableMesh = tableMeshes_[item.meshIndex];
+        if (!tableMesh.vertexArray) tableMesh = uploadMesh(makeTableMesh(shape, kTableCornerRadiusMetres));
         table_.low = transformPoint(item.model, shape.low);
         table_.high = transformPoint(item.model, shape.high);
     }
@@ -455,6 +508,7 @@ void StudioStyle::useScene(unsigned int program) {
     setNumber(program, "uPaperHeight", paperHeight());
     setPair(program, "uTableCentre", tableCentre.x, tableCentre.y);
     setPair(program, "uTableHalf", tableHalf.x, tableHalf.y);
+    setNumber(program, "uPaperFlatRadiusMetres", paperFlatRadiusMetresAround(tableHalf));
     useTexture(program, "uSoftboxShadows", kSoftboxShadowUnit, shadows_.softboxes.texture);
     useTexture(program, "uDomeShadows", kDomeShadowUnit, shadows_.dome.texture);
     useTexture(program, "uTableLight", kTableLightUnit, tableLight_.texture);
@@ -480,18 +534,18 @@ void StudioStyle::drawStage(unsigned int program, int stage, const Target& into)
 
 void StudioStyle::drawPart(const DrawItem& item) {
     setDefaultsOfMissingAttributes();
-    drawIndexed(weldedMeshes_[item.meshIndex]);
-    const IndexedMesh& screws = screwMeshes_[item.meshIndex];
-    if (item.role == Role::Printed && screws.indexCount) drawIndexed(screws);
+    const PreparedMesh& prepared = prepared_.at(item.meshIndex);
+    drawIndexed(prepared.welded);
+    if (prepared.screws.indexCount) drawIndexed(prepared.screws);
 }
 
 void StudioStyle::drawCasters(const Target& tiles, int firstLight, int lightCount, const std::vector<DrawItem>& casters,
-                              const std::vector<IndexedMesh>& meshes) {
+                              IndexedMesh PreparedMesh::* simplified) {
     drawInto(tiles);
     glClear(GL_DEPTH_BUFFER_BIT);
     setInteger(programs_.shadow, "uFirst", firstLight);
     for (const DrawItem& item : casters) {
-        const IndexedMesh& mesh = meshes[item.meshIndex];
+        const IndexedMesh& mesh = prepared_.at(item.meshIndex).*simplified;
         setMatrix(programs_.shadow, "uModel", item.model);
         glBindVertexArray(mesh.vertexArray);
         glDrawElementsInstanced(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr, lightCount);
@@ -508,9 +562,9 @@ void StudioStyle::castShadows(const Frame& frame, const ShadowMaps& maps, const 
     glUseProgram(programs_.shadow);
     const int tiles = glGetUniformLocation(programs_.shadow, "uTiles");
     glUniform2i(tiles, kSoftboxTilesX, kSoftboxTilesY);
-    drawCasters(maps.softboxes.target, 0, kSoftboxPoints, casters, fineSimplifiedMeshes_);
+    drawCasters(maps.softboxes.target, 0, kSoftboxPoints, casters, &PreparedMesh::fineSimplified);
     glUniform2i(tiles, kDomeTilesX, kDomeTilesY);
-    drawCasters(maps.dome.target, kSoftboxPoints, kDomePoints + kBelowPoints, casters, coarseSimplifiedMeshes_);
+    drawCasters(maps.dome.target, kSoftboxPoints, kDomePoints + kBelowPoints, casters, &PreparedMesh::coarseSimplified);
 }
 
 void StudioStyle::lightTable() {
@@ -568,8 +622,10 @@ void StudioStyle::updatePatch(const Frame& frame) {
         if (boxAround(boxCorners(frame, {item})).low.z < tableTop() - kBelowTopMetres) objects.push_back(item);
     }
     patch_.anyObjects = !objects.empty();
-    if (!patch_.anyObjects || areInSamePlaces(objects, patch_.objectsWhenLit)) return;
+    if (!patch_.anyObjects) return;
+    if (table_ == patch_.tableWhenLit && areInSamePlaces(objects, patch_.objectsWhenLit)) return;
     patch_.objectsWhenLit = objects;
+    patch_.tableWhenLit = table_;
     if (!patch_.unblocked.texture) makePatchTargets();
     castShadows(frame, patch_.shadows, objects);
 
@@ -629,10 +685,11 @@ void StudioStyle::drawArmShape(const Frame& frame, const ArmBuffers& buffers, co
         if (isTable(item)) continue;
         const Material material = studioMaterial(item);
         setMatrix(program, "uModel", item.model);
+        setMatrix(program, "uNormalModel", normalModelOf(item));
         setVector(program, "uColor", material.color);
         setNumber(program, "uMetallic", material.metallic);
         if (buffers.isReflection) {
-            drawIndexed(fineSimplifiedMeshes_[item.meshIndex]);
+            drawIndexed(prepared_.at(item.meshIndex).fineSimplified);
         } else {
             drawPart(item);
         }
@@ -728,9 +785,9 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
         const Material material = studioMaterial(item);
         if (isMetalObject(item)) setInteger(program, "uOwnReflectionBox", reflectionBoxOfItem[i]);
         setMatrix(program, "uModel", item.model);
+        setMatrix(program, "uNormalModel", normalModelOf(item));
         setVector(program, "uColor", material.color);
-        setVector(program, "uPrintedAlong",
-                  item.role == Role::Printed ? printDirections_[item.meshIndex] : Vec3{0, 0, 0});
+        setVector(program, "uPrintedAlong", prepared_.at(item.meshIndex).printDirection);
         setNumber(program, "uRoughness", material.roughness);
         setInteger(program, "uIsServo", item.role == Role::Servo);
         setInteger(program, "uIsObject", isObject(item));
@@ -747,7 +804,7 @@ void StudioStyle::drawTable(const Frame& frame, const Camera& camera, const View
     for (const DrawItem& item : frame.items) {
         if (!isTable(item)) continue;
         setMatrix(program, "uModel", item.model);
-        drawIndexed(tableMesh_);
+        drawIndexed(tableMeshes_.at(item.meshIndex));
     }
 }
 
@@ -787,6 +844,7 @@ void StudioStyle::developPicture(const Frame& frame) {
 }
 
 void StudioStyle::render(const Frame& frame) {
+    forgetUnusedMeshes(frame);
     prepareNewMeshes(frame);
     placeTable(frame);
     resize(frame.width, frame.height);

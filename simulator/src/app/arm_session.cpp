@@ -7,6 +7,7 @@
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "recording_check.h"
 
 namespace {
 
@@ -118,6 +119,10 @@ std::vector<std::string> ArmSession::commandFor(Source kind, const std::string& 
         case Source::PlayOnArm:
             return {scriptsDir_ + "/play_on_arm.py", name, "--udp-port", port_, "--from-anywhere"};
     }
+}
+
+double ArmSession::recordingIntoTableMetres(const std::string& name) const {
+    return deepestInTableMetres(scriptsDir_ + "/recordings/" + name + ".txt", arm_, collision_);
 }
 
 void ArmSession::start(Source kind, const std::string& name) {

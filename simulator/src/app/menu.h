@@ -1,23 +1,60 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "../renderer.h"
+#include "../scene_layout.h"
 #include "../ui.h"
 #include "arm_session.h"
 #include "captures.h"
 #include "frame_stats.h"
 #include "gripper_target.h"
 #include "recording_list.h"
+#include "scene_editor.h"
 #include "user_input.h"
 #include "view_camera.h"
 #include "window.h"
 
-enum class Section { Arm, Recordings, View, Keys };
-constexpr int kSectionCount = 4;
+enum class Section { Arm, Recordings, Build, View, Keys };
+constexpr int kSectionCount = 5;
 
 enum class Page { Main, SelectedRecording, NewRecording, ConfirmDriveArm, ConfirmPlayOnArm, ConfirmDelete };
+
+struct ListScroll {
+    size_t firstVisibleRow = 0;
+    double notches = 0;
+};
+
+struct BuildPageState {
+    bool choosingScene = false;
+    std::string sceneNameField;
+    std::optional<std::string> sceneNameShown;
+    std::string partNameField;
+    std::string partNameBefore;
+    int partShown = 0;
+    std::string numberProblem;
+    ListScroll partList;
+    bool fileDialogRequested = false;
+};
+
+// Quitting, starting a new scene or opening another one. If the scene is not saved, that is asked about first.
+struct LeavingScene {
+    enum class Step { NotLeaving, Asked, SavingFirst, Agreed };
+    enum class To { Quit, NewScene, SavedScene };
+
+    Step step = Step::NotLeaving;
+    To to = To::Quit;
+    std::string sceneToOpen;
+};
+
+// Worked out while the menu asks whether to play the recording on the real arm.
+struct RecordingAndTable {
+    std::string recording;
+    Table table;
+    double intoTableMetres = 0;
+};
 
 struct MenuState {
     bool open = true;
@@ -29,8 +66,10 @@ struct MenuState {
     bool playOnRealArm = true;
     bool recordFromRealArm = true;
     bool driveRealArm = true;
-    size_t firstVisibleRow = 0;
-    double listScrollNotches = 0;
+    ListScroll recordingScroll;
+    BuildPageState build;
+    std::optional<RecordingAndTable> recordingAndTable;
+    LeavingScene leaving;
     double noteHeight = 80;
     bool wasBusy = false;
     Notice shownStatus;
@@ -39,6 +78,7 @@ struct MenuState {
 
 enum class Task {
     None,
+    ConfirmLeaving,
     MotorsOn,
     ConfirmMotors,
     ConfirmDelete,
@@ -56,6 +96,7 @@ bool playingSelectedRecording(const MenuState& menu, const ArmSession& session);
 
 struct FrameKeys {
     bool space = false;
+    bool undo = false;
     bool deleteKey = false;
     bool enter = false;
     bool escape = false;
@@ -63,6 +104,8 @@ struct FrameKeys {
 
 struct SceneControls {
     void goToPreset(ViewPreset view);
+    void goToOpenedScene();
+    SavedView currentView() const { return {camera.pose, tableGrid}; }
 
     ViewCamera& camera;
     Renderer& renderer;
@@ -71,6 +114,7 @@ struct SceneControls {
     Toast& toast;
     const ArmCollision& collision;
     const ArmOnScreen& armOnScreen;
+    SceneEditor& editor;
 };
 
 struct MenuFrame {
@@ -85,7 +129,14 @@ struct MenuFrame {
 ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints);
 
 FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen);
-void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, GLFWwindow* window);
+void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, SceneEditor& editor, Ui& ui,
+                    GLFWwindow* window);
+bool buildPageIsShown(const MenuState& menu, const ArmSession& session);
+
+void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
+void followLeaving(MenuState& menu, SceneEditor& editor);
+bool mayQuit(const MenuState& menu);
+void checkAskedRecording(MenuState& menu, const ArmSession& session, const Table& table);
 void playSelectedRecording(MenuState& menu, ArmSession& session);
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,

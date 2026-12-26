@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -42,6 +43,12 @@ public:
     Nearest nearest(const std::vector<Mat4>& linkPoses, double limitMetres = kSearchLimitMetres) const;
 
     static constexpr double kSearchLimitMetres = 0.03;
+
+    // The highest thing the links stand over, within `radius` of a place seen from above.
+    using HighestWithin = std::function<double(double x, double y, double radius)>;
+    // How far the links' surfaces go below that at the worst, or `atLeast` if it is no more than that.
+    double deepestBelow(const HighestWithin& highestWithin, const std::vector<Mat4>& linkPoses, int linkLeftOut,
+                        double atLeast) const;
 
     void ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses, double clearanceMetres);
 

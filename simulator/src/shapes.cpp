@@ -27,6 +27,7 @@ void addQuad(Mesh& mesh, const Vertex& a, const Vertex& b, const Vertex& c, cons
 Mesh makeSlab(const Slab& slab) {
     const double cornerRadius = slab.cornerRadiusMetres;
     const double bevel = slab.bevelMetres;
+    const double bottomBevel = slab.bottomBevelMetres;
     const double height = slab.heightMetres;
     const int kSegments = 16;
 
@@ -55,12 +56,19 @@ Mesh makeSlab(const Slab& slab) {
         };
         const Vec3 pTop = ring(p, cornerRadius - bevel, 0), qTop = ring(q, cornerRadius - bevel, 0);
         const Vec3 pSide = ring(p, cornerRadius, -bevel), qSide = ring(q, cornerRadius, -bevel);
-        const Vec3 pBottom = ring(p, cornerRadius, -height), qBottom = ring(q, cornerRadius, -height);
+        const Vec3 pLow = ring(p, cornerRadius, bottomBevel - height);
+        const Vec3 qLow = ring(q, cornerRadius, bottomBevel - height);
+        const Vec3 pBottom = ring(p, cornerRadius - bottomBevel, -height);
+        const Vec3 qBottom = ring(q, cornerRadius - bottomBevel, -height);
         const Vec3 pSlope = normalize(p.outward + up), qSlope = normalize(q.outward + up);
+        const Vec3 pLowSlope = normalize(p.outward + down), qLowSlope = normalize(q.outward + down);
 
         addTriangle(mesh, {{0, 0, 0}, up}, {pTop, up}, {qTop, up});
         addQuad(mesh, {pSide, pSlope}, {qSide, qSlope}, {qTop, qSlope}, {pTop, pSlope});
-        addQuad(mesh, {pBottom, p.outward}, {qBottom, q.outward}, {qSide, q.outward}, {pSide, p.outward});
+        addQuad(mesh, {pLow, p.outward}, {qLow, q.outward}, {qSide, q.outward}, {pSide, p.outward});
+        if (bottomBevel > 0) {
+            addQuad(mesh, {pBottom, pLowSlope}, {qBottom, qLowSlope}, {qLow, qLowSlope}, {pLow, pLowSlope});
+        }
         addTriangle(mesh, {{0, 0, -height}, down}, {qBottom, down}, {pBottom, down});
     }
     mesh.low = {-slab.widthMetres / 2, -slab.depthMetres / 2, -height};

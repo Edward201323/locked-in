@@ -59,11 +59,10 @@ std::vector<float> readOpennessFromBoundTarget(const IndexedMesh& mesh) {
     return openness;
 }
 
-void addOpennessAttribute(const IndexedMesh& mesh, const std::vector<float>& openness) {
+void addOpennessAttribute(IndexedMesh& mesh, const std::vector<float>& openness) {
     glBindVertexArray(mesh.vertexArray);
-    unsigned int buffer;
-    glGenBuffers(1, &buffer);
-    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    glGenBuffers(1, &mesh.opennessBuffer);
+    glBindBuffer(GL_ARRAY_BUFFER, mesh.opennessBuffer);
     glBufferData(GL_ARRAY_BUFFER, openness.size() * sizeof(float), openness.data(), GL_STATIC_DRAW);
     glEnableVertexAttribArray(kOpennessAttribute);
     glVertexAttribPointer(kOpennessAttribute, 1, GL_FLOAT, GL_FALSE, 0, nullptr);
@@ -123,7 +122,7 @@ void OpennessBaker::addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const M
     glDisable(GL_BLEND);
 }
 
-void OpennessBaker::bakeIntoAttribute(const IndexedMesh& mesh, Vec3 low, Vec3 high) {
+void OpennessBaker::bakeIntoAttribute(IndexedMesh& mesh, Vec3 low, Vec3 high) {
     unsigned int sums;
     unsigned int sumsTarget;
     glGenTextures(1, &sums);

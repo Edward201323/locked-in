@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -84,5 +85,6 @@ struct Options {
 };
 
 void useBundledFilesWhereDefaultsAreMissing(Options& options);
+std::filesystem::path projectDir(const Options& options);
 void putPythonOnPath();
 bool parseOptions(int argc, char** argv, Options& options);

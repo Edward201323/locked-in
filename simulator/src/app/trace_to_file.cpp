@@ -63,7 +63,7 @@ bool saveTracedFiles(const Options& options, const pathtracer::Engine& engine, c
 }
 
 bool traceToFile(const Options& options, const SceneView& scene, const std::vector<DrawItem>& items,
-                 const std::vector<Mesh>& meshes, int width, int height) {
+                 const MeshList& meshes, int width, int height) {
     const Clock::time_point tablesStarted = Clock::now();
     pathtracer::coatReflectanceTable();
     const double tablesMs = msSince(tablesStarted);

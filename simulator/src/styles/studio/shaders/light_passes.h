@@ -102,10 +102,10 @@ struct LitPaper {
 };
 
 vec2 movedOutsideTable(vec2 fromCentre, float outside) {
-    vec2 step = vec2(1e-4, 0.0);
-    vec2 slope = vec2(distanceOutsideTable(fromCentre + step) - outside,
-                      distanceOutsideTable(fromCentre + step.yx) - outside);
-    return fromCentre + normalize(slope) * (kJustOutsideTableMetres - outside);
+    vec2 q = abs(fromCentre) - uTableHalf + kTableCornerRadiusMetres;
+    vec2 towardNearestSide = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    vec2 outward = max(q.x, q.y) > 0.0 ? normalize(max(q, 0.0)) : towardNearestSide;
+    return fromCentre + sign(fromCentre) * outward * (kJustOutsideTableMetres - outside);
 }
 
 vec3 wallLampLight(float fromTable) {
