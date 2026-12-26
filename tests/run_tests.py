@@ -2,6 +2,7 @@
 """Build the simulator and run every test in the project. No arm needed; takes about nine minutes.
 
     python tests/run_tests.py              # everything
+    python tests/run_tests.py menu "traced view"    # the build and only these, by the names below
     python tests/run_tests.py --no-menu    # skip the parts that run the simulator itself (about three minutes)
 
 Nothing here touches the real arm, the serial port or the project's own
@@ -27,6 +28,7 @@ What runs, in order:
     demonstration         streamer/test_demo.py: the recording that comes with the project
     menu                  simulator/test_menu.py: every feature of the menu, in the real simulator
     traced view           simulator/test_traced.py: that it shows what the window should show, whatever one does while it traces
+    turns                 tests/test_turn.py: that two jobs run at once, and a measurement alone
 """
 
 import pathlib
@@ -57,7 +59,14 @@ def main() -> int:
         ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
         ("menu", [[PYTHON, str(SIM / "test_menu.py")]]),
         ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
+        ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
     ]
+    names = [word for word in sys.argv[1:] if word != "--no-menu"]
+    unknown = [name for name in names if name not in dict(suites)]
+    if unknown:
+        sys.exit(f"No suite is called {', '.join(unknown)}. They are: " + ", ".join(name for name, _ in suites))
+    if names:
+        suites = [suite for suite in suites if suite[0] in ("build", *names)]
     if "--no-menu" in sys.argv:
         suites = [suite for suite in suites if suite[0] not in ("menu", "traced view")]
 

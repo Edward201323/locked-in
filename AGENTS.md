@@ -2,7 +2,9 @@
 
 ## Rules
 1. Never move the real arm and never use `--live` unless the user asks.
-2. At most two builds at once. While speed or sharpness is being measured, nothing else runs.
+2. At most two builds at once, and at most two tests or renders. Start every test or render with `tests/turn.sh COMMAND`: it waits for a free place.
+   What measures speed, smoothness or sharpness runs alone: `tests/turn.sh --alone COMMAND`, and don't build beside it. Windows the user has open don't count.
+   While you work, run only the tests of the part you changed, and every suite once before merging.
 3. If you add, move or delete a file, update the map in AGENTS.md.
 4. Before changing code, make your own branch and folder from main (`git worktree add -b <task> "../<task>" main`, so that it sits beside `main` in the locked-in folder),
    and work only there. Keep the `main` folder on main. Don't merge, push or delete a folder
@@ -75,7 +77,8 @@ No arm:
 ## Build, run, test (from the top folder)
     cmake -S simulator -B simulator/build && cmake --build simulator/build -j 4
     simulator/build/simulator                         # --help lists every option; SO101_HIDDEN=1 shows no window
-    python3 tests/run_tests.py                        # every suite, about thirteen minutes, no arm needed
+    tests/turn.sh python3 tests/run_tests.py menu "traced view"    # the build and these suites; a wrong name lists them all
+    tests/turn.sh python3 tests/run_tests.py  # every suite, about thirteen minutes, no arm needed
 
 | Test | Covers |
 |---|---|
@@ -86,6 +89,7 @@ No arm:
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, the Build page (`build_`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
+| `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |
 
 ## Too big to read whole: search in them
 `simulator/tests/unit_tests.cpp`, `simulator/test_menu.py`, `simulator/src/styles/studio/studio.cpp`, `streamer/recordings/demo.txt`.
