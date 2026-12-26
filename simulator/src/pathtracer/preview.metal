@@ -1306,6 +1306,81 @@ kernel void previewSmoothSmallMetal(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
+// Whether a surface turns so fast here that the mirror image of a lamp may be narrower than a pixel.
+inline bool mirrorsLampInThinLine(uint2 at, constant Preview& preview, constant View& view, constant Room& room,
+                                  texture2d<uint, access::read> fineSurfaces) {
+    const int2 kBeside[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+    const float kLeastTurn = 0.05f, kSpreadOfShine = 0.05f;
+    const int2 size = int2(sizeInFinePixels(preview));
+    const SeenSurface own = unpacked(fineSurfaces.read(at).xy);
+    if (isEmpty(own) || ownerOf(own) == kPaperOwner || (own.ownerAndFlag & kBareMetalFlag) != 0u) return false;
+    float turn = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        const uint2 pixel = uint2(clamp(int2(at) + kBeside[i], int2(0), size - 1));
+        const SeenSurface other = unpacked(fineSurfaces.read(pixel).xy);
+        if (other.ownerAndFlag == own.ownerAndFlag) turn = max(turn, length(other.normal - own.normal));
+    }
+    if (turn < kLeastTurn) return false;
+    const float3 toPoint = directionThroughFinePixel(preview, view, at) / own.inverseDepth;
+    const float3 mirrored = reflect(normalize(toPoint), own.normal);
+    for (int i = 0; i < room.softboxCount; ++i) {
+        const float3 toLamp = room.softboxes[i].centre - view.eye - toPoint;
+        const float distance = length(toLamp);
+        const float halfWidth = length(room.softboxes[i].halfAcross) + length(room.softboxes[i].halfUp);
+        const float mostAngle = atan(halfWidth / distance) + 2.0f * turn + kSpreadOfShine;
+        if (acos(clamp(dot(mirrored, toLamp / distance), -1.0f, 1.0f)) < mostAngle) return true;
+    }
+    return false;
+}
+
+inline bool isPolished(thread const Surface& surface) {
+    const float kMostAlpha = 0.1f;
+    return surface.coat > 0.0f && !surface.isTranslucent && ggxAlpha(surface.roughness) < kMostAlpha;
+}
+
+}
+
+// A polished edge that mirrors a lamp may be narrower than a pixel. With one path for four pixels it breaks up into
+// dots, so it gets four in each.
+kernel void previewTraceThinEdges(uint2 at [[thread_position_in_grid]],
+                                  constant Preview& preview [[buffer(kPreviewBuffer)]],
+                                  constant Room& room [[buffer(kRoomBuffer)]],
+                                  constant View& view [[buffer(kViewBuffer)]],
+                                  device const float2* coatReflectance [[buffer(kCoatReflectanceBuffer)]],
+                                  raytracing::instance_acceleration_structure things [[buffer(kThingsBuffer)]],
+                                  device const Placement* placements [[buffer(kPlacementsBuffer)]],
+                                  device const MeshOnChip* meshes [[buffer(kMeshesBuffer)]],
+                                  texture2d<uint, access::read> fineSurfaces [[texture(kFineSurfacesTexture)]],
+                                  texture2d<float, access::write> lightOut [[texture(kFineLightTexture)]]) {
+    const uint kSamples = 4;
+    const float2 kPlaces[kSamples] = {float2(0.375f, 0.125f), float2(0.875f, 0.375f), float2(0.125f, 0.625f),
+                                      float2(0.625f, 0.875f)};
+    const float kBrightestSample = 8.0f;
+    const uint2 size = sizeInFinePixels(preview);
+    if (!mirrorsLampInThinLine(at, preview, view, room, fineSurfaces)) return;
+    const HardwareTracer tracer{things, placements, meshes};
+    Ray ray;
+    ray.origin = view.eye;
+    ray.direction = normalize(directionThroughFinePixel(preview, view, at));
+    Found found;
+    device const Placement* placement = nullptr;
+    if (!tracer.nearestPoint(ray, found, placement)) return;
+    if (!isPolished(surfaceOf(found, *placement, room, -ray.direction, true))) return;
+    const uint firstSample = preview.firstSample / preview.samples * kSamples;
+    float3 sum = float3(0.0f);
+    for (uint i = 0; i < kSamples; ++i) {
+        ray.direction = normalize(directionThrough(view, (float2(at) + kPlaces[i] + preview.jitter) / float2(size)));
+        const Random random = zOrderBlueNoiseRandomFor(at.x, at.y, firstSample + i, preview.seed,
+                                                       kLog2OfOpenEndedSequenceLength);
+        const float3 light = tracePath(tracer, room, coatReflectance, ray, random, preview.mostBounces).light;
+        const float brightness = luminance(light);
+        if (isfinite(brightness)) sum += light * min(1.0f, kBrightestSample / max(brightness, 1e-6f));
+    }
+    lightOut.write(toNearestHalf4(float4(sum / float(kSamples), 1.0f)), at);
+}
+
+namespace pathtracer {
+
 constant uint kOwnerOfEmptiness = ~0u;
 
 // The surfaces at and beside a pixel, and what they were called in the picture before.
