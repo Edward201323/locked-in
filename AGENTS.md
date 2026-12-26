@@ -56,7 +56,7 @@
 | Light and materials | lamps and sky, a table with one row for each preset of the View page: `src/styles/studio/light_rig.cpp`; materials: `materials.cpp` beside it; how light behaves when traced: `src/pathtracer/path.h`, `surfaces.h`, `reflection.h`, `plastic.h`, `lamps.h`, `paper.h` (each compiled as C++ and as Metal); wood grain and brushed metal: `patterns.h` there (Studio's shader has the same text) |
 | Noise filter | `src/pathtracer/denoise.metal`; how many samples go where: `sample_plan.metal`; its order: `metal_exposure.mm` |
 | Tracer on the processor (the reference) | `src/pathtracer/exposure.cpp`, `tree.cpp` |
-| Physics of the scene that is placed: from its parts to bodies (`bodiesOf`), and the run (`ScenePhysics`: play, pause, step, stop) | `src/app/scene_physics.cpp`. It never writes into `SceneLayout`. How an STL part moves, by its hull and its own weight: `src/stl_body.cpp` (`StlBody`, kept in `ReadyMesh`) |
+| Physics of the scene that is placed: from its parts to bodies (`bodiesOf`), and the run (`ScenePhysics`: play, pause, step, stop) | `src/app/scene_physics.cpp`. It never writes into `SceneLayout`. How an STL part moves, by its hull and its own weight: `src/stl_body.cpp` (`StlBody`, kept in `ReadyMesh`); a robot that stands still, by the hulls of its pieces: `RobotModel::hullOf` |
 | Physics: things that fall, slide, roll, stack and are pushed | `src/physics/world.h` (`World`, `BodyPlan`, `Playback`; a copy of a `World` is its saved state); the solver, sleeping, all its settings: `world.cpp`; what friction and bounce do: `material.h`, their numbers: `src/materials.h` |
 | Physics: shapes and where they touch | `src/physics/shape.cpp` (`polytope` takes any convex shape), `hull.cpp` (one with few sides around any points), `nearest.cpp` (the nearest points, when two will meet), `contact_points.cpp`; weight and inertia: `mass.cpp`; turns and poses: `rigid.h` |
 | Physics: films of it | `tools/physics_film.cpp` |
@@ -82,7 +82,7 @@ No arm:
     cmake -S simulator -B simulator/build && cmake --build simulator/build -j 4
     simulator/build/simulator                         # --help lists every option; SO101_HIDDEN=1 shows no window
     tests/turn.sh python3 tests/run_tests.py menu "traced view"    # the build and these suites; a wrong name lists them all
-    tests/turn.sh python3 tests/run_tests.py  # every suite, about thirteen minutes, no arm needed
+    tests/turn.sh python3 tests/run_tests.py  # every suite, about fifteen minutes, no arm needed
 
 | Test | Covers |
 |---|---|
