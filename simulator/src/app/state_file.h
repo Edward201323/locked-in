@@ -34,6 +34,7 @@ struct StateSources {
     const RecordingList& recordings;
     const ViewCamera& camera;
     const bool& tableGrid;
+    const int& lightRig;
     const Captures& captures;
     const Toast& toast;
     const InputQueue& input;

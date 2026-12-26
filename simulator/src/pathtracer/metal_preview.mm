@@ -363,7 +363,8 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     reusable.tracedFinePixel = kFinePixelsInTurn[picturesRendered % 4];
     reusable.size = simd::make_uint2(tracedWidth_, tracedHeight_);
     const std::vector<int> before = last.world ? matchThings(world, *last.world) : std::vector<int>{};
-    const bool reusesLast = last.memory && last.world && !isAnotherScene(*last.world, before);
+    const bool reusesLast = last.memory && last.world && !isAnotherScene(*last.world, before) &&
+                            last.world->room.lightRig == world.room.lightRig;
     std::copy_n(before.begin(), std::min<size_t>(before.size(), kMaxFollowedThings), thingsBefore_.begin());
     const bool hasSameThings = reusesLast && world.thingCount() == last.world->thingCount();
     // The scaler starts anew when a part comes or goes. Two pictures after a part was deleted it would show a pale

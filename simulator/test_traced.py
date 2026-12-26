@@ -27,7 +27,7 @@ import test_menu as M  # noqa: E402
 os.environ["SO101_HIDDEN"] = "1"
 DONE = "wait-for traced done 60"
 QUICK = ["--trace-samples", 24]  # for the scenarios that have to see a picture finished, but not how good it is
-NAMED = [f"traced_{key}" for key in ("moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "joints", "grid", "size")]
+NAMED = [f"traced_{key}" for key in ("moment", "samples", "ms", "eye", "heading_deg", "pitch_deg", "joints", "grid", "light", "size")]
 # Things that move are to be seen moving. With the chip to itself the traced view shows 56 pictures a second here, in small windows. When others
 # keep the chip busy it is fewer, and that is no mistake. But as many as a film has it must be: the tracer before this one made 14 to 21.
 FEWEST = 24
@@ -47,20 +47,20 @@ def apart(state: dict, a: str, b: str) -> float:
 
 
 def honest(c, state: dict, when: str, moving=False) -> None:
-    """No picture of another pose, camera, size or grid is shown as if it were this one."""
+    """No picture of another pose, camera, size, grid or light is shown as if it were this one."""
     phase = of(state, "traced")
     if phase in ("off", "waiting", "failed"):
         c(f"{when}: with Studio on screen, no traced picture is named", not any(of(state, key) for key in NAMED), {key: state[key] for key in NAMED})
         return
     late = int(of(state, "traces_started")) - int(state["traced_moment"])
-    seen = {key: state[key] for key in ("traced", "traced_eye", "eye", "traced_heading_deg", "heading_deg", "traced_joints", "last_sample", "traced_grid", "table_grid")} | {"late": late}
+    seen = {key: state[key] for key in ("traced", "traced_eye", "eye", "traced_heading_deg", "heading_deg", "traced_joints", "last_sample", "traced_grid", "table_grid", "traced_light", "light")} | {"late": late}
     if phase == "moving" and late > 0:
         # Then it may be behind, but not by much.
         c(f"{when}: the picture is only just behind what moves", moving and apart(state, "traced_joints", "last_sample") < 0.25, seen)
         return
     # The arm may have moved on by a frame or two, and a real one trembles.
     fits = apart(state, "traced_eye", "eye") < 1e-6 and apart(state, "traced_heading_deg", "heading_deg") < 1e-6 and apart(state, "traced_pitch_deg", "pitch_deg") < 1e-6 \
-        and apart(state, "traced_joints", "last_sample") < (0.25 if moving else 0.004) and state["traced_grid"] == state["table_grid"]
+        and apart(state, "traced_joints", "last_sample") < (0.25 if moving else 0.004) and (state["traced_grid"], state["traced_light"]) == (state["table_grid"], state["light"])
     c(f"{when}: the picture is of what the window shows", late == 0 and fits, seen)
     ms = float(state["traced_ms"])
     c(f"{when}: the time it took makes sense", 0 < ms < 90000, f"{ms} ms")
@@ -402,6 +402,27 @@ def grid(c, root, port):
     c("... and gone again", lines("gone") == 0, f"{lines('gone')} pixels are lighter")
 
 
+def light(c, root, port):
+    """Another light in the middle of a picture and after it: the traced view and Studio follow the same choice, and the first light comes back as it was."""
+    folder = M.make_folder(root, "light", {})
+    presets = M.LIGHTS.split("|")
+    pick = lambda name: f"click-on Light: {name}"
+    steps = ["click-on View", DONE, "state start_done", "shot traced-start"]
+    for name in presets[1:]:
+        steps += [pick(name), f"state {name}", "wait 0.3", f"state {name}_refining", DONE, f"state {name}_done", f"shot traced-{name}", "wait 0.2", "click-on Studio", "wait 0.3", f"shot studio-{name}", "wait 0.2", "click-on Traced", DONE]
+    steps += [pick(presets[0]), "state back", DONE, "state back_done", "shot traced-back", "wait 0.2", "click-on Studio", "wait 0.3", f"shot studio-{presets[0]}", "wait 0.2", "quit"]
+    run = M.simulate(folder, port, steps, ["--size", 800, 500, *QUICK])
+    c.ran_clean(run)
+    for name, state in run.states.items(): finished(c, state, name) if name.endswith("_done") else honest(c, state, name)
+    c("each light is the one that was picked", [run[f"{name}_done"]["traced_light"] for name in ("start", *presets[1:], "back")] == [*presets, presets[0]], [run[f"{name}_done"]["traced_light"] for name in ("start", *presets[1:], "back")])
+    look = {name: Look(folder / f"{name}.png", run["start_done"]) for name in ("traced-start", "traced-back", *(f"traced-{name}" for name in presets[1:]), *(f"studio-{name}" for name in presets))}
+    c("back in the first light the finished picture is as it was", rows_apart(look["traced-start"], look["traced-back"]) == 0, f"{rows_apart(look['traced-start'], look['traced-back']):.0%} of the rows differ")
+    for name in presets:
+        traced = look["traced-start" if name == presets[0] else f"traced-{name}"]
+        far = {other: differ(traced, look[f"studio-{other}"]) for other in presets}
+        c(f"{name}: of Studio's pictures the one in the same light is the nearest", min(far, key=far.get) == name, {other: f"{levels:.1f} levels" for other, levels in far.items()})
+
+
 def pictures_and_films(c, root, port):
     """Pictures and a film saved while it traces, and --screenshot, which waits for the finished picture."""
     folder = M.make_folder(root, "at_once", {})
@@ -535,7 +556,7 @@ def odd_starts(c, root, port):
     M.looks_from(c, run["front"], "front", "its view keys work")
 
 
-SCENARIOS = [start, switching, while_the_view_moves, what_is_on_screen, while_the_arm_moves, while_the_motors_are_on, target, words_over_the_picture, close_in_the_middle, sizes, grid,
+SCENARIOS = [start, switching, while_the_view_moves, what_is_on_screen, while_the_arm_moves, while_the_motors_are_on, target, words_over_the_picture, close_in_the_middle, sizes, grid, light,
              pictures_and_films, work_the_chip_loses, without_the_chip, odd_starts]
 
 

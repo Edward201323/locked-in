@@ -79,7 +79,7 @@ inline float3 lightFromWallLamps(METAL_CONSTANT const Room& room, float3 positio
     const float kFadeStartMetres = 0.35f;
     const float kFullWallLampsMetres = 3.2f;
     const float kFullFillLightMetres = 1.8f;
-    const float3 wallLampColor = vec3(0.98f, 0.99f, 1.02f);
+    const float3 wallLampColor = vec3(0.98f, 0.99f, 1.02f) * room.wallLight;
     float3 light = wallLampColor *
                    (room.wallLampBrightness * smoothstep(kFadeStartMetres, kFullWallLampsMetres, distanceAlongPaper));
     const float fillLightShare = smoothstep(kFadeStartMetres, kFullFillLightMetres, distanceAlongPaper);

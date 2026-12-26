@@ -294,7 +294,7 @@ private:
     bool focusesNextNumber_ = false;
     std::string typedNumberProblem_;
 
-    std::string scriptedClickLabel_, scriptedSliderLabel_, unmatchedScriptLabel_;
+    std::string scriptedClickLabel_, scriptedSliderLabel_, unmatchedScriptLabel_, captionAbove_;
     double scriptedSliderFraction_ = 0;
     double scriptedSeekFraction_ = -1;
     bool scriptedClickMatched_ = false;
