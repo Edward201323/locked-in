@@ -338,6 +338,21 @@ void testHingesInTheWorld() {
         CHECK_NEAR(world.pose(load).position.x, 0.2, 0.0005);
     }
 
+    test("hinge: one that it cannot hold yet is refused, and the bodies fall as before");
+    World loose;
+    HingePlan lid;
+    lid.bodyA = loose.add(bodyOf(box({0.1, 0.1, 0.1}), {{0, 0, 1}, {}}));
+    lid.bodyB = loose.add(bodyOf(box({0.1, 0.1, 0.01}), {{0, 0, 2}, {}}));
+    CHECK(loose.addHinge(lid) == -1);
+    std::swap(lid.bodyA, lid.bodyB);
+    const int still = loose.add(bodyOf(box({0.1, 0.1, 0.1}), {{1, 0, 1}, {}}, {}, Motion::Still));
+    lid.bodyA = still;
+    CHECK(loose.addHinge(lid) == 0);
+    CHECK(loose.addHinge(lid) == -1);  // It hangs already.
+    const double before = loose.pose(1).position.z;
+    loose.step();
+    CHECK(loose.pose(1).position.z < before && loose.hingeCount() == 1);
+
     test("hinge: what hangs on hinges moves the same to the last bit, also from a saved state");
     const auto lively = [] {
         Chain chain = rodsInARow({0.1, 0.103, 0.104, 0.079}, 0.06, true, 0);

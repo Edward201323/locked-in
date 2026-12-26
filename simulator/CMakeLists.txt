@@ -271,9 +271,29 @@ target_compile_options(physics PRIVATE -Wall -Wextra -ffp-contract=off)
 
 # The physics against formulas, without a window or the graphics chip.
 #   cmake --build simulator/build --target physics_tests && simulator/build/physics_tests [words of a test's name]
-add_executable(physics_tests tests/physics_tests.cpp tests/hinge_tests.cpp)
-target_link_libraries(physics_tests PRIVATE physics)
+add_executable(physics_tests
+  tests/physics_tests.cpp
+  tests/arm_tests.cpp
+  tests/hinge_tests.cpp
+  src/app/arm_model.cpp
+  src/arm_body.cpp
+  src/jointmap.cpp
+  src/kinematics.cpp
+  src/normals.cpp
+  ${NORMALS_PARTS}
+  src/normalstore.cpp
+  src/stl.cpp
+  src/urdf.cpp
+)
+target_link_libraries(physics_tests PRIVATE physics tinyxml2::tinyxml2)
 target_compile_options(physics_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(physics_tests PRIVATE
+  TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
+  TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
+  TEST_ARM_TORQUES="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_torques.py"
+  TEST_PYTHON="${SO101_PYTHON}"
+)
 
 # Films the physics with the path tracer. Not part of a normal build.
 #   cmake --build simulator/build --target physics_film && simulator/build/physics_film videos

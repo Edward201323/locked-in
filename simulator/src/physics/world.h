@@ -48,8 +48,8 @@ struct BodyPlan {
     Path path;      // Only for Motion::OnPath.
 };
 
-// Holds a free body B to a body A, which stands still or hangs on a hinge itself. B then has no other hinge above it. The
-// two never touch each other, but all others.
+// Holds a free body B to a body A. The two never touch each other, but all others. As yet A must stand still or hang on a
+// hinge itself, and B must not hang on one yet.
 struct HingePlan {
     int bodyA = 0, bodyB = 0;
     Pose inA, inB;  // Where it is in each. At an angle of 0 the two are one, and it turns B about their z.
@@ -83,7 +83,9 @@ public:
     explicit World(const Settings& settings = {}) : settings_(settings) {}
 
     int add(const BodyPlan& plan);  // Gives the body's number: 0 for the first, then 1 and so on.
-    int addHinge(const HingePlan& plan);  // Gives the hinge's number, counted like the bodies.
+    int addHinge(const HingePlan& plan);  // Gives the hinge's number, counted like the bodies, or -1 if it cannot hold these.
+    // These two pieces, counted as in the plans of their bodies, never touch each other.
+    void letPass(int bodyA, int pieceA, int bodyB, int pieceB);
     void setGoal(int hinge, const Goal& goal);
     void setMotor(int hinge, const Motor& motor);
     void step();
@@ -118,6 +120,7 @@ private:
         double reach = 0, smallestSide = 0;
         int hinge = -1;   // On which it hangs.
         int hangsOn = -1;  // The body on the other side of that.
+        int firstPiece = 0;
 
         Vec3 position, velocity, spin;
         Quat turn;
@@ -184,6 +187,7 @@ private:
     std::vector<Body> bodies_;
     std::vector<PlacedPiece> pieces_;
     std::vector<Contact> contacts_;  // Sorted by pair.
+    std::vector<uint64_t> passing_;  // Pairs that never touch, sorted.
     std::vector<Hinge> hinges_;      // One comes after the one above it.
     long steps_ = 0;
 };

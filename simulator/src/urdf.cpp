@@ -48,6 +48,18 @@ bool readVisual(const XMLElement& element, const std::string& folder, Visual& vi
     return true;
 }
 
+physics::Mass readMass(const XMLElement& link) {
+    const XMLElement* inertial = link.FirstChildElement("inertial");
+    const XMLElement* mass = inertial ? inertial->FirstChildElement("mass") : nullptr;
+    const XMLElement* inertia = inertial ? inertial->FirstChildElement("inertia") : nullptr;
+    if (!mass || !inertia) return {};
+    const auto about = [&](const char* name) { return inertia->DoubleAttribute(name, 0); };
+    const double xy = about("ixy"), xz = about("ixz"), yz = about("iyz");
+    const physics::Mass own{mass->DoubleAttribute("value", 0), {},
+                            {{about("ixx"), xy, xz}, {xy, about("iyy"), yz}, {xz, yz, about("izz")}}};
+    return physics::movedBy(own, physics::poseOf(readOrigin(*inertial)));
+}
+
 bool readLinks(const XMLElement& root, const std::string& folder, std::vector<Link>& links,
                std::map<std::string, int>& linkIndex, std::string& error) {
     for (const XMLElement* l = root.FirstChildElement("link"); l; l = l->NextSiblingElement("link")) {
@@ -61,6 +73,7 @@ bool readLinks(const XMLElement& root, const std::string& folder, std::vector<Li
             Visual visual;
             if (readVisual(*v, folder, visual)) link.visuals.push_back(visual);
         }
+        link.mass = readMass(*l);
         linkIndex[link.name] = static_cast<int>(links.size());
         links.push_back(link);
     }

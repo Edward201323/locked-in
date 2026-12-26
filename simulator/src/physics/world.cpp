@@ -464,6 +464,7 @@ int World::add(const BodyPlan& plan) {
     body.turn = body.turnBefore = own.turn;
 
     const int number = bodyCount();
+    body.firstPiece = static_cast<int>(pieces_.size());
     body.smallestSide = 1e300;
     for (const Piece& piece : plan.pieces) {
         const Pose inBody = body.givenAxes * piece.pose;
@@ -478,6 +479,7 @@ int World::add(const BodyPlan& plan) {
 int World::addHinge(const HingePlan& plan) {
     const Body& a = bodies_[plan.bodyA];
     Body& b = bodies_[plan.bodyB];
+    if ((a.motion != Motion::Still && a.hinge < 0) || b.motion != Motion::Free || b.hinge >= 0) return -1;
     Hinge hinge;
     hinge.body = plan.bodyB, hinge.above = a.hinge;
     hinge.inAbove = a.hinge < 0 ? pose(plan.bodyA) * plan.inA : a.givenAxes * plan.inA;
@@ -499,6 +501,11 @@ int World::addHinge(const HingePlan& plan) {
     b.turn = b.turnBefore = linkage.pose(link).turn;
     b.velocity = linkage.twist(link).velocity, b.spin = linkage.twist(link).spin;
     return b.hinge;
+}
+
+void World::letPass(int bodyA, int pieceA, int bodyB, int pieceB) {
+    const uint64_t pair = pairOf(bodies_[bodyA].firstPiece + pieceA, bodies_[bodyB].firstPiece + pieceB);
+    passing_.insert(std::lower_bound(passing_.begin(), passing_.end(), pair), pair);
 }
 
 void World::wake(int body) {
@@ -622,7 +629,9 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
             if (body.hangsOn == pieces_[all[j].piece].body || other.hangsOn == pieces_[all[i].piece].body) continue;
             if (&body == &other || (body.motion != Motion::Free && other.motion != Motion::Free)) continue;
             if (!isMoving(body) && !isMoving(other)) continue;
-            pairs.push_back({pairOf(all[i].piece, all[j].piece)});
+            const uint64_t pair = pairOf(all[i].piece, all[j].piece);
+            if (std::binary_search(passing_.begin(), passing_.end(), pair)) continue;
+            pairs.push_back({pair});
         }
     }
     std::sort(pairs.begin(), pairs.end(), [](const NearPair& a, const NearPair& b) { return a.pair < b.pair; });
