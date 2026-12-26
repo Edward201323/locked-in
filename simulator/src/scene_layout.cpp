@@ -16,6 +16,7 @@ const Part kFirstTable = [] {
     table.sizeMetres = {0.52, 0.40, 0.03};
     table.xMetres = 0.09;
     table.isPainted = false;
+    giveUsualMaterial(table);
     return table;
 }();
 
@@ -27,7 +28,8 @@ auto valuesOf(const Part& part) {
     return std::tuple_cat(
         std::tie(part.id, part.name, part.shape, part.stl, part.robot, part.followsArm, part.joints,
                  part.keepsProportions, part.xMetres, part.yMetres, part.upMetres, part.color.hue, part.color.strength,
-                 part.color.brightness, part.isPainted),
+                 part.color.brightness, part.isPainted, part.isAnchored, part.densityKgPerM3, part.friction,
+                 part.bounce),
         valuesOf(part.sizeMetres), valuesOf(part.turnDegrees));
 }
 
@@ -129,7 +131,7 @@ bool operator==(const Part& a, const Part& b) {
 }
 
 bool operator==(const SceneLayout& a, const SceneLayout& b) {
-    return a.floorZ == b.floorZ && a.parts == b.parts;
+    return a.floorZ == b.floorZ && a.parts == b.parts && a.gravityMetresPerSecond2 == b.gravityMetresPerSecond2;
 }
 
 SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot) {
@@ -140,6 +142,7 @@ SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot) {
     arm.robot = robot;
     arm.followsArm = true;
     arm.upMetres = kFirstTable.sizeMetres.z;
+    giveUsualMaterial(arm);
     Part table = kFirstTable;
     table.id = 2;
     const double baseLowZ = -reachMetres(arm, {0, 0, -1});
@@ -198,6 +201,62 @@ double Range::nearestTo(double value) const {
 Range sideRangeOf(const Part& part, int axis) {
     if (part.shape != PartShape::Table) return kPartSideMetres;
     return axis == 2 ? kTableHeightMetres : kTableSideMetres;
+}
+
+void giveUsualMaterial(Part& part) {
+    const bool isTable = part.shape == PartShape::Table;
+    part.isAnchored = isTable || !hasMaterial(part);
+    makeOf(part, isTable ? kTableTop : kPlastic);
+}
+
+bool hasMaterial(const Part& part) {
+    return part.shape != PartShape::Robot;
+}
+
+bool isOfferedFor(const PartMaterial& material, const Part& part) {
+    return hasMaterial(part) && (part.shape == PartShape::Table || !material.isOnlyForTables);
+}
+
+void makeOf(Part& part, const PartMaterial& material) {
+    part.densityKgPerM3 = material.densityKgPerM3;
+    part.friction = material.friction;
+    part.bounce = material.bounce;
+}
+
+const PartMaterial* materialOf(const Part& part) {
+    const auto isMadeOf = [&](const PartMaterial& material) {
+        return isOfferedFor(material, part) && part.densityKgPerM3 == material.densityKgPerM3 &&
+               part.friction == material.friction && part.bounce == material.bounce;
+    };
+    const auto found = std::find_if(std::begin(kPartMaterials), std::end(kPartMaterials), isMadeOf);
+    return found != std::end(kPartMaterials) ? found : nullptr;
+}
+
+double volumeCubicMetres(const Part& part) {
+    const Vec3 size = part.sizeMetres;
+    const double box = size.x * size.y * size.z;
+    switch (part.shape) {
+        case PartShape::Box:
+            return box;
+        case PartShape::Ball:
+            return box * M_PI / 6;
+        case PartShape::Cylinder:
+            return box * M_PI / 4;
+        case PartShape::Stl: {
+            const Vec3 stretch = stretchOf(part);
+            return part.stl->volumeCubicMetres * stretch.x * stretch.y * stretch.z;
+        }
+        case PartShape::Table: {
+            const double radius = tableCornerRadius(size);
+            return box - (4 - M_PI) * radius * radius * size.z;
+        }
+        case PartShape::Robot:
+            return 0;
+    }
+}
+
+double massKg(const Part& part) {
+    return volumeCubicMetres(part) * part.densityKgPerM3;
 }
 
 double groundUpAt(const SceneLayout& layout, double x, double y) {

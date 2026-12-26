@@ -126,6 +126,13 @@ void writePart(std::ostream& out, const Part& part, double floorZ) {
         << ":" << (part.followsArm ? "follows " : "") << (part.isPainted ? "" : "plain");
 }
 
+void writeMaterial(std::ostream& out, const Part& part) {
+    const PartMaterial* const material = materialOf(part);
+    const char* const custom = hasMaterial(part) ? "Custom" : "none";
+    out << part.name << ":" << (material ? material->name : custom) << ":" << part.friction << " " << part.bounce << " "
+        << part.densityKgPerM3 << ":" << massKg(part) << ":" << part.isAnchored;
+}
+
 void writeScene(std::ostream& out, const StateSources& from) {
     const SceneEditor& editor = from.editor;
     const SceneLayout& layout = editor.layout();
@@ -141,6 +148,13 @@ void writeScene(std::ostream& out, const StateSources& from) {
     for (const Part& part : layout.parts) {
         out << separator;
         writePart(out, part, layout.floorZ);
+        separator = "|";
+    }
+    out << "\ngravity=" << layout.gravityMetresPerSecond2 << "\nmaterials=";
+    separator = "";
+    for (const Part& part : layout.parts) {
+        out << separator;
+        writeMaterial(out, part);
         separator = "|";
     }
     out << "\ninside_each_other=";

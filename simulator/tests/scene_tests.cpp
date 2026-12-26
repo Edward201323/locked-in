@@ -3,6 +3,7 @@
 #include <atomic>
 #include <filesystem>
 #include <limits>
+#include <regex>
 #include <utility>
 
 #include "app/arm_collision.h"
@@ -437,10 +438,18 @@ SavedScene sceneWithEverything(const std::string& folder) {
     parts.push_back(tableOf({0.8123456789, 0.61, 0.123}, 0, 0, 0));
     parts.push_back(tableOf({0.3, 0.2, 0.05}, 0, 0, 0));
     parts[8].isPainted = false;
+    for (Part& part : parts) {
+        part.densityKgPerM3 = random.between(kDensityKgPerM3.low, kDensityKgPerM3.high);
+        part.friction = random.next();
+        part.bounce = random.next();
+        part.isAnchored = random.next() < 0.5;
+    }
+    saved.layout.gravityMetresPerSecond2 = 1.0 / 3;
     Part robot = partOf(PartShape::Robot, Part{}.sizeMetres);
     robot.robot = loaded().robot;
     robot.joints = loaded().robot->foldedJoints;
     robot.joints[2] = 1.0 / 3;
+    robot.isAnchored = true;
     parts.push_back(robot);
     robot.joints.clear();
     robot.followsArm = true;
@@ -481,6 +490,7 @@ void testSceneFiles(const std::string& folder) {
     SavedScene opened;
     CHECK_MSG(open(path, opened, error), error);
     CHECK(opened.layout.floorZ == saved.layout.floorZ);
+    CHECK(opened.layout.gravityMetresPerSecond2 == saved.layout.gravityMetresPerSecond2);
     CHECK(length(opened.view.camera.eye - saved.view.camera.eye) == 0);
     CHECK_NEAR(opened.view.camera.headingRadians, saved.view.camera.headingRadians, 1e-14);
     CHECK_NEAR(opened.view.camera.pitchRadians, saved.view.camera.pitchRadians, 1e-14);
@@ -546,8 +556,13 @@ void testSceneFiles(const std::string& folder) {
         {"<other/>", "damaged"},
         {"<scene/>", "not a scene"},
         {std::string(2000000, ' '), "too big"},
-        {replaced("version=\"2\"", "version=\"3\""), "newer version"},
-        {replaced("version=\"2\"", "version=\"0\""), "not a scene"},
+        {replaced("version=\"3\"", "version=\"4\""), "newer version"},
+        {replaced("version=\"3\"", "version=\"0\""), "not a scene"},
+        {replaced("gravity=\"0.3", "gravity=\"-0.3"), "the gravity of the scene is missing or wrong"},
+        {replaced("anchored=", "ankered="), "the anchored of part <0> & \"more\" is missing or wrong"},
+        {replaced("density=\"", "density=\"-"), "the density of part <0> & \"more\" is missing or wrong"},
+        {replaced("friction=\"0", "friction=\"3"), "the friction of part <0> & \"more\" is missing or wrong"},
+        {replaced("bounce=\"0", "bounce=\"nan"), "the bounce of part <0> & \"more\" is missing or wrong"},
         {replaced("floor=\"-0", "floor=\"nan"), "the floor of the scene is missing or wrong"},
         {replaced("depth=\"0.6", "depth=\"0.001"), "the depth of part <7> & \"more\" is missing or wrong"},
         {replaced("painted=\"false", "painted=\"maybe"), "the painted of part <8> & \"more\" is missing or wrong"},
@@ -586,6 +601,17 @@ void testSceneFiles(const std::string& folder) {
     CHECK_MSG(contains(error, "its scene.xml is missing"), error);
 }
 
+void checkUsualMaterials(const SceneLayout& layout) {
+    CHECK(layout.gravityMetresPerSecond2 == 9.8);
+    for (const Part& part : layout.parts) {
+        const bool isTable = part.shape == PartShape::Table;
+        CHECK_MSG(part.isAnchored == (isTable || part.shape == PartShape::Robot), part.name);
+        if (part.shape == PartShape::Robot) continue;
+        const PartMaterial* const material = materialOf(part);
+        CHECK_MSG(material && std::string(material->name) == (isTable ? "Table top" : "Plastic"), part.name);
+    }
+}
+
 void testOlderSceneFiles(const std::string& folder) {
     test("scene file: a scene saved before tables were parts looks the same");
     const std::string path = folder + "/older-scene";
@@ -617,6 +643,75 @@ void testOlderSceneFiles(const std::string& folder) {
     CHECK_VEC(middleOf(2), Vec3({0.2, 0.1, top + 0.03 + 0.02}), 1e-12);
     CHECK_VEC(middleOf(3), Vec3({0.36, 0.1, top + 0.02}), 1e-12);
     CHECK_VEC(middleOf(4), Vec3({0.5, 0.1, top - 0.2 + 0.02}), 1e-12);
+    checkUsualMaterials(opened.layout);
+
+    test("scene file: a scene saved before parts had a material opens as it was, with the materials of new parts");
+    SavedScene everything = sceneWithEverything(folder);
+    CHECK_MSG(saveScene(path, everything, error), error);
+    std::string text = readFile(path + "/scene.xml");
+    text = std::regex_replace(text, std::regex(" (gravity|anchored|density|friction|bounce)=\"[^\"]*\""), "");
+    text.replace(text.find("version=\"3\""), 11, "version=\"2\"");
+    writeFile(path + "/scene.xml", text);
+    CHECK_MSG(open(path, opened, error), error);
+    CHECK(opened.layout.parts.size() == everything.layout.parts.size());
+    checkUsualMaterials(opened.layout);
+    for (size_t i = 0; i < std::min(opened.layout.parts.size(), everything.layout.parts.size()); ++i) {
+        Part again = opened.layout.parts[i];
+        const Part& original = everything.layout.parts[i];
+        again.id = original.id;
+        again.stl = original.stl;
+        again.isAnchored = original.isAnchored;
+        makeOf(again, {"", original.densityKgPerM3, original.friction, original.bounce});
+        CHECK_MSG(again == original, "part " + std::to_string(i));
+    }
+}
+
+void testMaterials(const std::string& folder) {
+    test("scene: a part weighs its volume times its density");
+    const auto weigh = [](Part part, double density) {
+        part.densityKgPerM3 = density;
+        return massKg(part);
+    };
+    CHECK_NEAR(weigh(partOf(PartShape::Box, {0.1, 0.2, 0.3}), 620), 3.72, 1e-12);
+    CHECK_NEAR(weigh(partOf(PartShape::Ball, {0.1, 0.1, 0.1}), 1100), M_PI * 0.1 * 0.1 * 0.1 / 6 * 1100, 1e-12);
+    CHECK_NEAR(weigh(partOf(PartShape::Cylinder, {0.1, 0.1, 0.2}), 7850), M_PI * 0.05 * 0.05 * 0.2 * 7850, 1e-12);
+    const double kRoundedOffOneCorner = 0.03 * 0.03 - M_PI * 0.03 * 0.03 / 4;
+    CHECK_NEAR(weigh(partOf(PartShape::Table, {0.6, 0.4, 0.1}), 700), 70 * (0.24 - 4 * kRoundedOffOneCorner), 1e-12);
+
+    test("scene: a part from a file weighs what its mesh holds, also stretched, turned or with its faces inside out");
+    Part tetrahedron = partOf(makeReady(wedge(folder)));
+    CHECK_NEAR(weigh(tetrahedron, 1000), 0.008, 1e-8);
+    tetrahedron.sizeMetres.x *= 2;
+    tetrahedron.turnDegrees = {30, 40, 50};
+    CHECK_NEAR(weigh(tetrahedron, 1000), 0.016, 1e-8);
+    std::vector<Triangle> insideOut = boxTriangles({5, 5, 5}, {25, 35, 45});
+    for (Triangle& triangle : insideOut) std::swap(triangle[0], triangle[1]);
+    CHECK_NEAR(weigh(partOf(read(insideOut, folder)), 1000), 0.024, 1e-7);
+
+    test("scene: a material is known by its numbers, and a number of one's own makes it none of them");
+    Part box = partOf(PartShape::Box, {0.04, 0.04, 0.04});
+    Part table = tableOf({0.6, 0.4, 0.1}, 0, 0, 0);
+    for (const PartMaterial& material : kPartMaterials) {
+        makeOf(box, material);
+        makeOf(table, material);
+        CHECK_MSG(materialOf(table) == &material, material.name);
+        CHECK_MSG(materialOf(box) == (material.isOnlyForTables ? nullptr : &material), material.name);
+        CHECK_MSG(isOfferedFor(material, table), material.name);
+        CHECK_MSG(isOfferedFor(material, box) == !material.isOnlyForTables, material.name);
+        table.bounce += 0.01;
+        CHECK_MSG(!materialOf(table), material.name);
+    }
+
+    test("scene: another material is a change to undo and to save, but nothing stands anywhere else for it");
+    const SceneLayout start = startingLayout(loaded().robot);
+    checkUsualMaterials(start);
+    SceneLayout rubber = start;
+    makeOf(rubber.parts[1], kPartMaterials[3]);
+    rubber.parts[1].isAnchored = false;
+    CHECK(!(rubber == start) && haveSameSurroundings(rubber, start));
+    SceneLayout onMoon = start;
+    onMoon.gravityMetresPerSecond2 = 1.6;
+    CHECK(!(onMoon == start) && haveSameSurroundings(onMoon, start));
 }
 
 void testSeveralFilesAsOnePart(const std::string& folder) {
@@ -676,6 +771,7 @@ void testMeshList(const std::string& folder) {
 void testScenes(const std::string& folder) {
     testTable();
     testParts(folder);
+    testMaterials(folder);
     testProtection();
     testPartFiles(folder);
     testSeveralFilesAsOnePart(folder);

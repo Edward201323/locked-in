@@ -24,6 +24,7 @@
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
 | The scene: its things and their limits and places | `src/scene_layout.h` (`Part` with its `PartShape`: tables and robots are parts too; `SceneLayout`, `worldFromPart`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
+| What parts are made of, their mass, and gravity | the numbers: `src/materials.h`; `makeOf`, `materialOf`, `massKg` in `src/scene_layout.cpp`. They are saved and undone, but move nothing yet |
 | Keeping things out of each other | `src/solids/`: `placement.cpp` (`Placement`: how far a part can go, what is in the way, what it carries, a free place for a new one), `touching.cpp` (whether two things are inside each other, where they meet), `solid.cpp` (their real shape), `part_bodies.cpp` (from a `Part` to its solids) |
 | Robots as parts | `src/robot_model.cpp` (`RobotModel`); the one with `followsArm` is the arm, the others stand still |
 | Keeping the arm off every table and the floor | `src/app/arm_collision.cpp` (`Surfaces`, `ArmCollision` reads the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`. The arm is not stopped by other parts, they are only marked |

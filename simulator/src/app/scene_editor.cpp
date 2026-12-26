@@ -328,6 +328,13 @@ void SceneEditor::putSelectedDown() {
     if (selected()) moveSelectedStraight({0, 0, -selected()->upMetres}, kWholeEdit);
 }
 
+void SceneEditor::changeGravity(double metresPerSecond2, EditId edit) {
+    const double wanted = kGravityMetresPerSecond2.nearestTo(metresPerSecond2);
+    if (wanted == layout_.gravityMetresPerSecond2) return;
+    rememberForUndo(edit);
+    layout_.gravityMetresPerSecond2 = wanted;
+}
+
 bool SceneEditor::isInsideAnother(int partId) const {
     return std::any_of(seen_.insideEachOther.begin(), seen_.insideEachOther.end(), [&](const Placement::Pair& pair) {
         return pair.partId == partId || pair.otherId == partId;
@@ -388,6 +395,7 @@ void SceneEditor::addShape(PartShape shape) {
     part.keepsProportions = shape == PartShape::Ball;
     part.name = nameFor(start.name);
     part.isPainted = shape != PartShape::Table;
+    giveUsualMaterial(part);
     if (shape == PartShape::Robot) {
         part.robot = layout_.arm().robot;
         part.joints = part.robot->foldedJoints;

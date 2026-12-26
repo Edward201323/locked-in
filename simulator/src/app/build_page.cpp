@@ -317,6 +317,25 @@ void drawColorFields(Column& column, const Part& part, SceneEditor& editor) {
     column.y += 6;
 }
 
+void drawMaterialChoice(Column& column, const Part& part, SceneEditor& editor) {
+    const int kButtonsInRow = 3;
+    column.caption("Material");
+    int index = 0;
+    for (const PartMaterial& material : kPartMaterials) {
+        if (!isOfferedFor(material, part)) continue;
+        const Cell at = cellOf(column, index % kButtonsInRow, kButtonsInRow);
+        const double top = column.y + index / kButtonsInRow * (kSmallButtonHeight + kGap);
+        ++index;
+        if (!column.ui.button(at.left, top, at.width, kSmallButtonHeight, material.name, materialOf(part) == &material)) {
+            continue;
+        }
+        Part changed = part;
+        makeOf(changed, material);
+        editor.changeSelected(changed, kWholeEdit);
+    }
+    column.y += 2 * (kSmallButtonHeight + kGap) + 6;
+}
+
 void drawPartName(Column& column, BuildPageState& page, const Part& part, SceneEditor& editor) {
     if (!column.ui.typingIn(kPartNameField)) {
         page.partNameField = part.name;
@@ -352,6 +371,7 @@ void drawSelectedPart(Column& column, BuildPageState& page, SceneEditor& editor)
     drawPlaceFields(column, *editor.selected(), editor);
     drawTurnFields(column, *editor.selected(), editor);
     if (!isRobot) drawColorFields(column, *editor.selected(), editor);
+    if (!isRobot) drawMaterialChoice(column, *editor.selected(), editor);
     if (copies) editor.copySelected();
     if (putsDown) editor.putSelectedDown();
     if (deletes) editor.deleteSelected();

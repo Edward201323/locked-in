@@ -14,6 +14,7 @@ struct ReadyMesh {
     studio::MeshData welded, fineSimplified, coarseSimplified;
     std::shared_ptr<const pathtracer::Shape> shape;
     std::shared_ptr<const Solid> solid;
+    double volumeCubicMetres = 0;
 };
 
 std::shared_ptr<const ReadyMesh> makeReady(Mesh mesh);

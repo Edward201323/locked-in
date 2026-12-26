@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "materials.h"
 #include "math3d.h"
 #include "ready_mesh.h"
 #include "robot_model.h"
@@ -38,11 +39,18 @@ struct Part {
     Vec3 turnDegrees;     // About the room's x axis first, then y, then z.
     PartColor color;
     bool isPainted = true;  // A table that is not has its own surface: dark linoleum on plywood.
+
+    // For physics. A robot is always anchored, and is not made of one material.
+    bool isAnchored = false;
+    double densityKgPerM3 = kPlastic.densityKgPerM3;
+    double friction = kPlastic.friction;
+    double bounce = kPlastic.bounce;
 };
 
 struct SceneLayout {
     double floorZ = 0;
     std::vector<Part> parts;
+    double gravityMetresPerSecond2 = kEarth.metresPerSecond2;
 
     const Part* find(int id) const;
     Part* find(int id);
@@ -82,7 +90,22 @@ constexpr Range kTableHeightMetres{0.01, 1};
 constexpr Range kPartUpMetres{0, 2};
 constexpr Range kPartXMetres{-1.5, 1.5};
 constexpr Range kPartYMetres{-1.5, 1.5};
+constexpr Range kDensityKgPerM3{10, 12000};
+constexpr Range kFriction{0, 1};
+constexpr Range kBounce{0, 1};
+constexpr Range kGravityMetresPerSecond2{0, 25};
 Range sideRangeOf(const Part& part, int axis);
+
+// What a new part of its shape is made of, and whether it is anchored.
+void giveUsualMaterial(Part& part);
+bool hasMaterial(const Part& part);
+bool isOfferedFor(const PartMaterial& material, const Part& part);
+void makeOf(Part& part, const PartMaterial& material);
+// The material that has the part's numbers, if one does.
+const PartMaterial* materialOf(const Part& part);
+
+double volumeCubicMetres(const Part& part);
+double massKg(const Part& part);
 
 // A mesh from a file can be flat. Then the side it does not have is 0 and stays 0.
 bool isFlatAlong(const Part& part, int axis);

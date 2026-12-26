@@ -59,6 +59,7 @@ public:
     void dragSelectedTo(double xMetres, double yMetres, EditId edit);
     void raiseSelectedTo(double upMetres, EditId edit);
     void putSelectedDown();
+    void changeGravity(double metresPerSecond2, EditId edit);
     void editsEnded();
 
     void addShape(PartShape shape);

@@ -1550,6 +1550,21 @@ def things(state: dict) -> dict:
     return {part.name: part for part in (PartNow(text) for text in state["parts"].split("|") if text)}
 
 
+class MaterialNow:
+    """What one part is made of as the state file has it. Its mass is in kilograms."""
+
+    def __init__(self, text: str):
+        self.name, self.material, values, mass, anchored = text.split(":")
+        self.friction, self.bounce, self.density = (float(v) for v in values.split())
+        self.mass, self.is_anchored = float(mass), anchored == "1"
+
+    def __repr__(self): return str(vars(self))
+
+
+def materials(state: dict) -> dict:
+    return {part.name: part for part in (MaterialNow(text) for text in state["materials"].split("|") if text)}
+
+
 def parts(state: dict) -> dict:
     """The things that were added to those a new scene has."""
     return {name: part for name, part in things(state).items() if name not in ("SO-101", "table")}
@@ -1679,6 +1694,42 @@ def build_colors(c, root, port):
         x, y = (at * width // 1280 for at in on_the_top)
         seen, picked = rows[y][3 * x:3 * x + 3], [255 * v for v in colorsys.hsv_to_rgb(*parts(run[name])["box-1"].color)]
         c(f"{name}: lit from above it is that colour, near enough", max(abs(a - b) for a, b in zip(seen, picked)) < 50, (tuple(seen), picked))
+
+
+def build_materials(c, root, port):
+    """What a part is made of: its numbers and its mass, undo, saving, and that nothing else is in the way of a change."""
+    folder = make_folder(root, "build-materials", {"wave": wave(20)})
+    whole = "wait-for traced done 60"
+    run = simulate(folder, port, [
+        "wait 0.3", "click-on Build", "click-on + Box", whole, "state plastic", "click-on Rubber", "wait 1", "state rubber", "click-on Undo", "state undone",
+        "click-on Metal", *typed("Part width", "8"), "state bigger", "click-on Ice", "click-on Save", READ, "state saved", "click-on New", "state new",
+        "click-on Open", "click-on scene-01", READ, "state opened", "quit"])
+    c.ran_clean(run)
+    now = lambda name, part="box-1": materials(run[name])[part]
+    plastic, rubber, bigger = now("plastic"), now("rubber"), now("bigger")
+    c("a new part is of plastic, and is not anchored", (plastic.material, plastic.friction, plastic.bounce, plastic.density, plastic.is_anchored) == ("Plastic", 0.4, 0.3, 620, False), plastic)
+    c.near("... and weighs what 4 x 4 x 4 cm of it do", plastic.mass, 0.03968, 1e-7)
+    c("the table is a table top, and is anchored as the robot is", now("plastic", "table").material == "Table top" and now("plastic", "table").is_anchored and now("plastic", "SO-101").is_anchored, run["plastic"]["materials"])
+    c("rubber has its own friction and bounce", (rubber.material, rubber.friction, rubber.bounce) == ("Rubber", 0.9, 0.75), rubber)
+    c.near("... and weighs more", rubber.mass, 0.0704, 1e-7)
+    c("it does not look any different, so the picture is not traced anew", run["rubber"]["traces_started"] == run["plastic"]["traces_started"] and run["rubber"]["traced"] == "done", run["rubber"]["traces_started"])
+    c("one undo brings the plastic back", run["undone"]["materials"] == run["plastic"]["materials"], run["undone"]["materials"])
+    c.near("a bigger part weighs more", bigger.mass, 1.0048, 1e-6)
+    c("a scene is opened with the materials it was saved with", now("saved").material == "Ice" and run["opened"]["materials"] == run["saved"]["materials"] and "box-1" not in materials(run["new"]), run["opened"]["materials"])
+
+    # Two boxes in each other, and a table that the arm is at work on: neither can be moved deeper or at all, but both can be of anything.
+    crossed = folder / "scenes" / "crossed"
+    shutil.copytree(folder / "scenes" / "scene-01", crossed)
+    text = (crossed / "scene.xml").read_text()
+    box = re.search(r'<part name="box-1".*?/>', text, re.S).group(0)
+    (crossed / "scene.xml").write_text(text.replace(box, box + box.replace("box-1", "box-2")))
+    run = simulate(folder, port, [
+        "click-on Build", "click-on Open", "click-on crossed", READ, "click-on box-2", "wait 0.2", "click-on Wood", "state overlapping",
+        "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "click-on Build", "click-on table", "click-on Metal", "state at_work",
+        "click-on Stop: back to rest", "wait-for motors_on 0 20", "quit"], STUDIO)
+    c.ran_clean(run)
+    c("a part inside another one can be of another material", run["overlapping"]["inside_each_other"] == "box-1+box-2" and now("overlapping", "box-2").material == "Wood", run["overlapping"]["materials"])
+    c("... and so can the table while the arm is at work", run["at_work"]["motors_on"] == "1" and now("at_work", "table").material == "Metal", run["at_work"]["status"])
 
 
 def build_table(c, root, port):
@@ -2145,7 +2196,7 @@ def build_scenes(c, root, port):
     # In another run of the program, in both styles, and scenes with something wrong.
     scenes = folder / "scenes"
     text = (scenes / "my bench" / "scene.xml").read_text()
-    for name, broken in {"cut": text[:400], "newer": text.replace('version="2"', 'version="7"'), "no file": text.replace(files[0], "lost.stl"), "wrong": text.replace('hue="0.', 'hue="-0.')}.items():
+    for name, broken in {"cut": text[:400], "newer": text.replace('version="3"', 'version="7"'), "no file": text.replace(files[0], "lost.stl"), "wrong": text.replace('hue="0.', 'hue="-0.')}.items():
         (scenes / name).mkdir()
         (scenes / name / "scene.xml").write_text(broken)
     words = {"cut": "its scene.xml is damaged.", "newer": "it was saved by a newer version of the simulator.", "no file": "lost.stl is not there any more.", "wrong": "is missing or wrong."}
@@ -2212,13 +2263,13 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, build_parts, build_colors, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, build_quit, fold_home, idle_views_pictures, gliding, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, video,
     tools,
 ]
 # All of them share one graphics chip, so they are run in turns. First those that trace, together: beside them a window in Studio gets 15 to 27
 # frames a second, and under 30 the pretend arm falls behind the clock. Then all that are in Studio throughout, four at a time.
-TRACING = (idle_views_pictures, command_line)
+TRACING = (idle_views_pictures, command_line, build_materials)
 # And at last, each by itself: two that look how long a file holds up the window, one that holds the window to its frame rate, one that looks at the camera in the
 # middle of half a second's movement, and those that compare pictures pixel by pixel. With three others drawing, Studio's own picture comes out a level off in a few pixels now and then.
 ALONE = (build_files, build_limits, video, gliding, rendering, styles, table_grid)
