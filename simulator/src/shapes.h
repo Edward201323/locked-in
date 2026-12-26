@@ -5,6 +5,7 @@
 struct Slab {
     double widthMetres = 0, depthMetres = 0, heightMetres = 0;
     double cornerRadiusMetres = 0, bevelMetres = 0;
+    double bottomBevelMetres = 0;
 };
 
 Mesh makeSlab(const Slab& slab);

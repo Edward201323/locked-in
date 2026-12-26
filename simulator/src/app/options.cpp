@@ -52,13 +52,16 @@ const char* const kUsage = R"(Usage: simulator [options]
                              click-on LABEL   click the button, row, tick box or section with that label
                              slide LABEL F    drag that slider to F, from 0 to 1
                              seek F           drag the playback bar to F, from 0 to 1
-                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, p or P (Shift-P)
+                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, g, p, P (Shift-P) or cmd-z
                              hold KEY SECONDS  keep w, a, s or d down that long, while the other steps go on
-                             focus N          give text box N the keyboard (1 new name, 2 rename)
+                             focus N          give text box N the keyboard (1 new name, 2 rename, 200 scene, 201 part)
                              type TEXT        type TEXT; the special characters are those of --type
                              click X Y        press the mouse at that point of the window
                              drag X0 Y0 X1 Y1 press there, drag to the second point, let go
                              dragball DX DY   drag the gripper's ball that far across the window
+                             dragpart NAME DX DY  drag that part of the scene that far across the window
+                             liftpart POINTS  drag the arrows above the picked part that far up the window
+                             drop PATH        drop that file on the window, or several with | between them
                              scroll N         turn the wheel N notches over the list
                              wheel X Y N [S]  turn it N notches with the mouse at that point of the window, and with S
                                               again in every frame for S seconds, as a flick on a trackpad does
@@ -239,6 +242,12 @@ void useBundledFilesWhereDefaultsAreMissing(Options& options) {
     useBundledIfMissing(options.jointMap, "joint_map.txt");
     useBundledIfMissing(options.font, "assets/font.pgm");
     useBundledIfMissing(options.normals, "normals.bin");
+}
+
+std::filesystem::path projectDir(const Options& options) {
+    std::filesystem::path streamerDir = options.streamerDir;
+    if (!streamerDir.has_filename()) streamerDir = streamerDir.parent_path();
+    return streamerDir.parent_path();
 }
 
 void putPythonOnPath() {

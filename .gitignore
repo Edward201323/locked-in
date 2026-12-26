@@ -7,6 +7,5 @@ videos/
 # Recordings stay on this computer, all but the demonstration made by streamer/make_demo.py.
 streamer/recordings/*
 !streamer/recordings/demo.txt
-# Notes for coding agents stay on this computer.
-AGENTS.md
-CLAUDE.md
+# So do the scenes saved on the Build page.
+scenes/

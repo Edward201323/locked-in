@@ -9,6 +9,7 @@
 
 #include "../ik.h"
 #include "../kinematics.h"
+#include "recording_check.h"
 
 namespace {
 
@@ -99,22 +100,6 @@ private:
 int failOutsideLimits() {
     std::fprintf(stderr, "A joint was left outside its limits.\n");
     return 1;
-}
-
-struct RecordedSample {
-    double seconds;
-    Pose pose;
-};
-
-std::optional<RecordedSample> parseRecordedSample(const std::string& line) {
-    if (line.empty() || line[0] == '#') return std::nullopt;
-    long long sequence = 0;
-    RecordedSample sample;
-    Pose& pose = sample.pose;
-    const int found = std::sscanf(line.c_str(), "%lld %lf %lf %lf %lf %lf %lf %lf", &sequence, &sample.seconds,
-                                  &pose[0], &pose[1], &pose[2], &pose[3], &pose[4], &pose[5]);
-    if (found != 8) return std::nullopt;
-    return sample;
 }
 
 struct Contact {

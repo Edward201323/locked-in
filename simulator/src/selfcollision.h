@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -42,6 +43,12 @@ public:
     Nearest nearest(const std::vector<Mat4>& linkPoses, double limitMetres = kSearchLimitMetres) const;
 
     static constexpr double kSearchLimitMetres = 0.03;
+
+    // How deep a point is in the things around the arm, or minus how far it is from them.
+    using DepthAt = std::function<double(Vec3 point)>;
+    // How far the links' surfaces go into them at the worst, or `atLeast` if it is no more than that.
+    double deepestInto(const DepthAt& depthAt, const std::vector<Mat4>& linkPoses, int linkLeftOut,
+                       double atLeast) const;
 
     void ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses, double clearanceMetres);
 

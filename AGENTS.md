@@ -1,0 +1,93 @@
+# Map of the SO-101 simulator
+
+## Rules
+1. Never move the real arm and never use `--live` unless the user asks.
+2. At most two builds at once, and only one test or render at a time; a build may run beside it. Windows the user has open don't count. While speed or sharpness is being measured, nothing else runs.
+3. If you add, move or delete a file, update the map in AGENTS.md.
+4. Before changing code, make your own branch and folder from main (`git worktree add -b <task> "../<task>" main`, so that it sits beside `main` in the locked-in folder),
+   and work only there. Keep the `main` folder on main. Don't merge, push or delete a folder
+   unless the user asks.
+
+## How it fits together
+- The real arm (serial port) or a recording (`streamer/recordings/*.txt`) -> `streamer/stream_angles.py` -> UDP on 127.0.0.1:18400, one line of text a sample
+  -> `UdpReceiver` in `udp.cpp` -> `runWindow` in `app/run_window.cpp` -> `forwardKinematics` -> a list of `DrawItem` (`scene.h`) -> `Renderer` -> the picked `Style`.
+- `simulator/src/main.cpp` reads the options, loads the arm and picks what to do. The program itself is in `simulator/src/app/`: `run_window.cpp` has the frame loop,
+  the files around it the menu, the camera and what feeds the arm. It starts the Python scripts as child processes.
+- Styles draw the scene: `src/styles/traced` (the default, path-traced) and `src/styles/studio`. The path tracer in `src/pathtracer` takes its shapes, lamps and materials from Studio.
+
+## To change X, look in Y (paths from `simulator/`)
+| X | Y |
+|---|---|
+| Menu: pages and what they do | `src/app/menu_pages.cpp`: `drawArmPage`, `drawRecordingsPage`, `drawViewPage`, `drawKeysPage`; `src/app/build_page.cpp`: `drawBuildPage`; sections and layout around them: `src/app/menu.cpp` |
+| Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`, `Icon`), typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
+| The window's title, with the branch in it | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
+| What is drawn over the 3D view | `src/app/overlay.cpp`; the texts of the status box: `src/app/status_text.cpp` |
+| Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
+| Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
+| The scene: its things and their limits and places | `src/scene_layout.h` (`Part` with its `PartShape`: tables and robots are parts too; `SceneLayout`, `worldFromPart`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
+| Keeping things out of each other | `src/solids/`: `placement.cpp` (`Placement`: how far a part can go, what is in the way, what it carries, a free place for a new one), `touching.cpp` (whether two things are inside each other, where they meet), `solid.cpp` (their real shape), `part_bodies.cpp` (from a `Part` to its solids) |
+| Robots as parts | `src/robot_model.cpp` (`RobotModel`); the one with `followsArm` is the arm, the others stand still |
+| Keeping the arm off every table and the floor | `src/app/arm_collision.cpp` (`Surfaces`, `ArmCollision` reads the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`. The arm is not stopped by other parts, they are only marked |
+| Parts in the 3D view: picking, dragging, lifting, the frames around them | `src/app/part_in_view.cpp`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/part_mesh.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
+| Reading a part's STL file, or several as one part, and what is said about a bad one | `src/part_file.cpp` (`readPartFiles`); beside the window's thread: `src/app/background_work.h`; what the styles need of it: `src/ready_mesh.cpp`; the Mac's file panel: `src/app/choose_files.mm` |
+| Saved scenes | `src/scene_file.cpp` (`saveScene`, `openScene`), a folder in `scenes/` with `scene.xml` and its STL files; the list of them: `src/app/scene_list.cpp` |
+| Meshes, and when they are forgotten | `src/mesh_list.h` (`MeshList`), `MeshHandle` in `src/scene.h`; the copies: `forgetUnusedMeshes` in `studio.cpp`, `forgetShapesLongUnused` in `src/pathtracer/chip.mm` |
+| STL loading and smooth normals | `src/stl.cpp`, `src/normals.cpp` and its steps in `src/normals/`; worked out in the build by `src/normalstore.cpp`, `tools/make_normals.cpp` |
+| The arm model | `model/so101_new_calib.urdf`, `model/assets/`; loader `src/urdf.cpp`; streamed joints to model joints: `joint_map.txt`, `src/jointmap.cpp`, `src/app/arm_model.cpp` |
+| Joint math | `src/kinematics.cpp` (forward), `src/ik.cpp` (inverse), `src/math3d.h`; the gripper target: `src/app/gripper_target.cpp` |
+| Self collision | `src/selfcollision.cpp`; with its margin: `selfPenetrationWithMarginMetres` in `src/app/arm_collision.cpp` |
+| Whether a recording goes into the table that is set | `src/app/recording_check.cpp`; said in `src/app/status_text.cpp` |
+| What feeds the arm: starting, stopping, recording, going back to rest | `src/app/arm_session.h` (`ArmSession`, `Source`, `ReturnToRest`), `arm_session.cpp`; the arm on screen: `arm_session_motion.cpp` |
+| The arm on screen that sliders move | `src/simulated_arm.cpp` |
+| Saving pictures and videos | `src/app/captures.cpp` (`Captures`); `src/png.cpp`, `src/video.mm` |
+| Starting the Python scripts | `src/app/arm_session.cpp`: `commandFor`, `start`; `src/process.cpp` (`ChildProcess`) |
+| Command-line options | `src/app/options.cpp`: `kUsage`, `parseOptions`; `--traced`: `src/app/trace_to_file.cpp`; `--dump-fk`, `--check-ik`, `--check-self`, `--check-table`: `src/app/command_checks.cpp` |
+| `--do` and its `state` step (for tests) | `src/app/test_script.cpp`, `src/app/state_file.cpp` |
+| The Mac app and its icon | `tools/make_app.sh`, `tools/make_icon.py` |
+| Adding or picking a style | `src/styles/style.h` (`Style`, `RegisterStyle`), `src/renderer.cpp`, `SO101_STYLES` in `CMakeLists.txt` |
+| Studio look | `src/styles/studio/`: `studio.cpp` (passes), `shaders/`, `shadow_maps.cpp`, `geometry.cpp`, `screws.cpp`, `openness.cpp` (dark holes) |
+| Traced look | `src/pathtracer/`: `studio_set.cpp` (the scene), `world.cpp`, `screws_and_pinholes.cpp`, `film.cpp` (light to picture); in the window: `src/styles/traced/traced.cpp` |
+| When the window shows a moving picture | `src/app/refresh_clock.cpp` (`RefreshClock`, the monitor's refreshes), `waitForRefreshAfterPicture` in `src/app/run_window.cpp`; waiting for the picture: `waitForMovingPicture` in `src/styles/traced/traced.cpp`, `Job::waitForPicture` |
+| Tracing speed | `src/pathtracer/job.cpp` (background work: what is traced when), `request_pace.cpp`; `metal_preview.mm` and `preview.metal` (quick pictures while things move), `motion_scaler.mm` (Apple's MetalFX, which makes them large and sharp); `metal_exposure.mm` (the finished picture: `kPieceMs`); `chip.mm` (`Chip`, shared by both) |
+| Light and materials | lamps: `src/styles/studio/light_rig.cpp`; materials: `materials.cpp` beside it; how light behaves when traced: `src/pathtracer/path.h`, `surfaces.h`, `reflection.h`, `plastic.h`, `lamps.h`, `paper.h` (each compiled as C++ and as Metal) |
+| Noise filter | `src/pathtracer/denoise.metal`; how many samples go where: `sample_plan.metal`; its order: `metal_exposure.mm` |
+| Tracer on the processor (the reference) | `src/pathtracer/exposure.cpp`, `tree.cpp` |
+| Physics: things that fall, slide, roll, stack and are pushed. Not in the window yet | `src/physics/world.h` (`World`, `BodyPlan`, `Playback`; a copy of a `World` is its saved state); the solver, sleeping, all its settings: `world.cpp`; weights, friction, bounce: `material.h` |
+| Physics: shapes and where they touch | `src/physics/shape.cpp` (`polytope` takes any convex shape), `nearest.cpp` (the nearest points, when two will meet), `contact_points.cpp`; weight and inertia: `mass.cpp`; turns and poses: `rigid.h` |
+| Physics: films of it | `tools/physics_film.cpp` |
+
+## streamer/ (Python; talks to the arm through LeRobot)
+**These move the real arm:**
+- `play_on_arm.py`: plays a recording on it, then folds it to rest.
+- `drive_arm.py`: follows the simulator's sliders ("Edit servos").
+The menu starts them too: its boxes "Move the real arm" are ticked from the start.
+
+Read the arm only, but open its serial port:
+- `stream_angles.py live`: sends its angles over UDP. `replay` (a recording) and `listen` (print samples) need no arm.
+- `record.py`: records it while it is moved by hand.
+
+Writes to the arm's servos, without moving them:
+- `calibrate_leader.py`: calibrates the arm, by hand. The other scripts need the calibration it saves.
+
+No arm:
+- `record_sliders.py`: records a pretend arm posed with the sliders.
+- `make_demo.py`: writes `recordings/demo.txt`.
+
+## Build, run, test (from the top folder)
+    cmake -S simulator -B simulator/build && cmake --build simulator/build -j 4
+    simulator/build/simulator                         # --help lists every option; SO101_HIDDEN=1 shows no window
+    python3 tests/run_tests.py                        # every suite, about thirteen minutes, no arm needed
+
+| Test | Covers |
+|---|---|
+| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
+| `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
+| `simulator/build/physics_tests [words]` (`physics_tests.cpp`) | the physics against formulas; `--timing` for its speed, `--sizes` for how small things may be |
+| `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
+| `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, the Build page (`build_`), in the real program |
+| `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
+| `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
+
+## Too big to read whole: search in them
+`simulator/tests/unit_tests.cpp`, `simulator/test_menu.py`, `simulator/src/styles/studio/studio.cpp`, `streamer/recordings/demo.txt`.
+Nothing to read in `simulator/assets/` or `simulator/model/assets/`: fonts, icon and STL files.

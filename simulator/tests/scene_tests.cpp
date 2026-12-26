@@ -1,0 +1,685 @@
+#include "scene_tests.h"
+
+#include <atomic>
+#include <filesystem>
+#include <limits>
+#include <utility>
+
+#include "app/arm_collision.h"
+#include "kinematics.h"
+#include "mesh_list.h"
+#include "part_file.h"
+#include "robot_model.h"
+#include "scene_file.h"
+#include "scene_layout.h"
+#include "unit_testing.h"
+
+namespace {
+
+const std::atomic<bool> kNotCancelled{false};
+
+Part partOf(PartShape shape, Vec3 sizeMetres) {
+    Part part;
+    part.name = "part";
+    part.shape = shape;
+    part.sizeMetres = sizeMetres;
+    return part;
+}
+
+Part partOf(const std::shared_ptr<const ReadyMesh>& stl) {
+    Part part = partOf(PartShape::Stl, stl->mesh.high - stl->mesh.low);
+    part.stl = stl;
+    return part;
+}
+
+// The arm as the program loads it.
+struct Loaded {
+    Loaded() {
+        std::string error;
+        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error), error);
+        meshes = loadMeshesOf(arm.robot);
+        robot = makeRobotModel(arm.robot, meshes, modelJointsFor(arm, kFoldedPose));
+    }
+
+    Arm arm;
+    MeshFiles meshes;
+    std::shared_ptr<const RobotModel> robot;
+};
+const Loaded& loaded() {
+    static const Loaded once;
+    return once;
+}
+
+Part tableOf(Vec3 sizeMetres, double x, double y, double up, Vec3 turnDegrees = {}) {
+    Part table = partOf(PartShape::Table, sizeMetres);
+    table.xMetres = x;
+    table.yMetres = y;
+    table.upMetres = up;
+    table.turnDegrees = turnDegrees;
+    return table;
+}
+
+Mesh wedge(const std::string& folder) {
+    const std::vector<Triangle> triangles = {
+        {Vec3{-0.03, -0.02, -0.01}, Vec3{-0.03, 0.02, -0.01}, Vec3{0.03, 0, -0.01}},
+        {Vec3{-0.03, -0.02, -0.01}, Vec3{0.03, 0, -0.01}, Vec3{0, 0.005, 0.01}},
+        {Vec3{0.03, 0, -0.01}, Vec3{-0.03, 0.02, -0.01}, Vec3{0, 0.005, 0.01}},
+        {Vec3{-0.03, 0.02, -0.01}, Vec3{-0.03, -0.02, -0.01}, Vec3{0, 0.005, 0.01}}};
+    return meshOf(triangles, folder);
+}
+
+// Points all over a part, in its own axes. The corners of its hull are among them.
+std::vector<Vec3> pointsOf(const Part& part) {
+    std::vector<Vec3> points;
+    const Vec3 half = part.sizeMetres * 0.5;
+    const auto add = [&](double x, double y, double z) { points.push_back({x * half.x, y * half.y, z * half.z}); };
+    if (part.shape == PartShape::Box) {
+        for (int i = 0; i < 8; ++i) add(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1);
+    } else if (part.shape == PartShape::Cylinder) {
+        for (int i = 0; i < 720; ++i) {
+            for (const double z : {-1.0, 1.0}) add(std::cos(i * M_PI / 360), std::sin(i * M_PI / 360), z);
+        }
+    } else if (part.shape == PartShape::Ball) {
+        for (int ring = 0; ring <= 180; ++ring) {
+            const double z = std::cos(ring * M_PI / 180), radius = std::sin(ring * M_PI / 180);
+            for (int i = 0; i < 360; ++i) add(radius * std::cos(i * M_PI / 180), radius * std::sin(i * M_PI / 180), z);
+        }
+    } else {
+        const Vec3 stretch = stretchOf(part);
+        for (const Vec3& p : allCorners(part.stl->mesh)) {
+            points.push_back({p.x * stretch.x, p.y * stretch.y, p.z * stretch.z});
+        }
+    }
+    return points;
+}
+
+double lowestOf(const Part& part, const Mat4& pose) {
+    double lowest = 1e9;
+    for (const Vec3& point : pointsOf(part)) lowest = std::min(lowest, transformPoint(pose, point).z);
+    return lowest;
+}
+
+void testTable() {
+    test("scene: how far a place is from a table's outline, with its rounded corners");
+    const Vec3 size{0.6, 0.4, 0.1};
+    CHECK_NEAR(distanceFromTableOutline(size, 0, 0), -0.2, 1e-12);
+    CHECK_NEAR(distanceFromTableOutline(size, 0.3, 0), 0, 1e-12);
+    CHECK_NEAR(distanceFromTableOutline(size, 0.5, 0), 0.2, 1e-12);
+    CHECK_NEAR(distanceFromTableOutline(size, 0, -0.2 - 0.07), 0.07, 1e-12);
+    CHECK_NEAR(distanceFromTableOutline(size, 0.3, 0.2), std::hypot(0.03, 0.03) - 0.03, 1e-12);
+
+    test("scene: a thing is put down on the highest level table there, or else on the floor");
+    SceneLayout layout;
+    layout.parts = {tableOf(size, 0.05, -0.02, 0, {0, 0, 90}), tableOf({0.2, 0.2, 0.05}, 0.05, 0.1, 0.1),
+                    tableOf({0.5, 0.5, 0.05}, 1, 0, 0.3, {10, 0, 0})};
+    CHECK_NEAR(groundUpAt(layout, 0.05 + 0.199, -0.02), 0.1, 1e-12);
+    CHECK_NEAR(groundUpAt(layout, 0.05 + 0.201, -0.02), 0, 0);
+    CHECK_NEAR(groundUpAt(layout, 0.05, -0.02 - 0.299), 0.1, 1e-12);
+    CHECK_NEAR(groundUpAt(layout, 0.05, 0.1), 0.15, 1e-12);
+    CHECK_NEAR(groundUpAt(layout, 1, 0), 0, 0);
+
+    test("scene: at the start the arm is where it always was, on its table");
+    const SceneLayout start = startingLayout(loaded().robot);
+    const Mat4 worldFromArm = worldFromPart(start.arm(), start.floorZ);
+    for (int i = 0; i < 16; ++i) CHECK_NEAR(worldFromArm.m[i], Mat4().m[i], 1e-12);
+    CHECK(start.parts.size() == 2 && start.arm().followsArm);
+    CHECK(haveSameSurroundings(start, surroundingsOfArm(start)));
+    SceneLayout other = start;
+    other.parts.push_back(partOf(PartShape::Box, {0.04, 0.04, 0.04}));
+    CHECK(haveSameSurroundings(start, other));
+    other.parts[1].color.hue = 0.5;
+    other.parts[1].isPainted = true;
+    CHECK(haveSameSurroundings(start, other));
+    other.parts[1].turnDegrees.z = 1;
+    CHECK(!haveSameSurroundings(start, other));
+}
+
+void testParts(const std::string& folder) {
+    const double floorZ = -0.21;
+    const std::vector<Part> parts = {partOf(PartShape::Box, {0.04, 0.06, 0.02}),
+                                     partOf(PartShape::Ball, {0.05, 0.03, 0.08}),
+                                     partOf(PartShape::Cylinder, {0.05, 0.03, 0.08}),
+                                     partOf(makeReady(wedge(folder)))};
+
+    test("scene: however a part is turned, its lowest point is as far up from the floor as it says");
+    Random random(72);
+    for (const Part& shape : parts) {
+        for (int trial = 0; trial < 40; ++trial) {
+            Part part = shape;
+            part.sizeMetres = part.sizeMetres * random.between(0.5, 2);
+            part.sizeMetres.x *= random.between(0.5, 2);
+            part.xMetres = random.between(-0.1, 0.1);
+            part.yMetres = random.between(-0.1, 0.1);
+            part.upMetres = trial % 2 ? 0 : random.between(0, 0.3);
+            part.turnDegrees = {random.between(-360, 360), random.between(-360, 360), random.between(-360, 360)};
+            const Mat4 pose = worldFromPart(part, floorZ);
+            CHECK(isRigid(pose));
+            CHECK_NEAR(positionOf(pose).x, part.xMetres, 0);
+            CHECK_NEAR(positionOf(pose).y, part.yMetres, 0);
+            CHECK_NEAR(lowestOf(part, pose), floorZ + part.upMetres, 2e-5);
+        }
+    }
+
+    test("scene: turns go about the room's x axis first, then y, then z");
+    Part box = parts[0];
+    box.turnDegrees = {90, 0, 90};
+    CHECK_VEC(turned(worldFromPart(box, floorZ), {0, 1, 0}), Vec3({0, 0, 1}), 1e-12);
+    CHECK_VEC(turned(worldFromPart(box, floorZ), {1, 0, 0}), Vec3({0, 1, 0}), 1e-12);
+
+    test("scene: a flat part lies a hair above what it is on, so that it does not flicker");
+    const std::vector<Triangle> sheet = {{Vec3{-0.02, -0.01, 0}, Vec3{0.02, -0.01, 0}, Vec3{0.02, 0.01, 0}},
+                                         {Vec3{-0.02, -0.01, 0}, Vec3{0.02, 0.01, 0}, Vec3{-0.02, 0.01, 0}}};
+    const Part flat = partOf(makeReady(meshOf(sheet, folder)));
+    CHECK(isFlatAlong(flat, 2) && !isFlatAlong(flat, 0) && !isFlatAlong(flat, 1));
+    const double above = lowestOf(flat, worldFromPart(flat, floorZ)) - floorZ;
+    CHECK_MSG(above > 1e-4 && above < 1e-3, number(above));
+
+    test("scene: a part's colour on the screen");
+    CHECK_VEC(screenRgbOf({0, 1, 1}), Vec3({1, 0, 0}), 1e-12);
+    CHECK_VEC(screenRgbOf({1.0 / 6, 1, 1}), Vec3({1, 1, 0}), 1e-12);
+    CHECK_VEC(screenRgbOf({1.0 / 3, 1, 1}), Vec3({0, 1, 0}), 1e-12);
+    CHECK_VEC(screenRgbOf({2.0 / 3, 1, 0.5}), Vec3({0, 0, 0.5}), 1e-12);
+    CHECK_VEC(screenRgbOf({0.4, 0, 0.7}), Vec3({0.7, 0.7, 0.7}), 1e-12);
+    CHECK_VEC(screenRgbOf({1, 1, 1}), Vec3({1, 0, 0}), 1e-12);
+    for (int trial = 0; trial < 100; ++trial) {
+        const Vec3 rgb = screenRgbOf({random.next(), random.next(), random.next()});
+        CHECK(std::min({rgb.x, rgb.y, rgb.z}) >= 0 && std::max({rgb.x, rgb.y, rgb.z}) <= 1);
+    }
+}
+
+struct LinkSurface {
+    int link;
+    std::vector<Vec3> points;
+};
+
+// How deep a place in the room is in a table, whose outline is moved out by some metres. Under one that stands on the
+// floor nothing can be. Minus how far it is from it if it is outside.
+double depthInTable(const Part& table, double floorZ, Vec3 place, double movedOutBy) {
+    const Vec3 p = transformPoint(inverse(worldFromPart(table, floorZ)), place);
+    const double beside = distanceFromTableOutline(table.sizeMetres, p.x, p.y) - movedOutBy;
+    const bool standsOnFloor = isTurnedOnlyAboutZ(table) && table.upMetres == 0;
+    const double over = (standsOnFloor ? p.z : std::fabs(p.z)) - table.sizeMetres.z / 2 - movedOutBy;
+    if (beside <= 0 && over <= 0) return std::min(-beside, -over);
+    return -std::hypot(std::max(beside, 0.0), std::max(over, 0.0));
+}
+
+double deepestOf(const std::vector<LinkSurface>& surfaces, const std::vector<Mat4>& linkPoses,
+                 const std::function<double(Vec3)>& depthAt) {
+    double deepest = -1e9;
+    for (const LinkSurface& surface : surfaces) {
+        for (const Vec3& point : surface.points) {
+            deepest = std::max(deepest, depthAt(transformPoint(linkPoses[surface.link], point)));
+        }
+    }
+    return deepest;
+}
+
+void testProtection() {
+    test("scene: the arm is kept out of every table, wherever they are and wherever it stands");
+    const Arm& arm = loaded().arm;
+    SceneLayout layout = startingLayout(loaded().robot);
+    const ArmCollision collision(arm, loaded().meshes, layout);
+
+    const double kSpacing = 0.003;
+    std::vector<LinkSurface> surfaces;
+    for (size_t i = 0; i < arm.robot.links.size(); ++i) {
+        std::vector<Vec3> corners;
+        for (const Visual& visual : arm.robot.links[i].visuals) {
+            for (const Vec3& p : allCorners(loaded().meshes.at(visual.meshPath))) {
+                corners.push_back(transformPoint(visual.linkFromMesh, p));
+            }
+        }
+        const bool isBase = static_cast<int>(i) == arm.robot.root;
+        if (!corners.empty() && !isBase) surfaces.push_back({static_cast<int>(i), surfacePoints(corners, kSpacing)});
+    }
+
+    Random random(73);
+    const Part armAtStart = layout.arm();
+    int inTable = 0, clear = 0, inTiltedOrHanging = 0, refused = 0;
+    for (int trial = 0; trial < 80; ++trial) {
+        Part robot = armAtStart;
+        robot.xMetres = random.between(-0.5, 0.5);
+        robot.yMetres = random.between(-0.5, 0.5);
+        robot.upMetres = random.between(0, 0.4);
+        robot.turnDegrees.z = random.between(-180, 180);
+        if (trial % 4 == 0) robot.turnDegrees.x = random.between(-30, 30);
+        layout.parts = {robot};
+        const int tables = trial % 4;
+        for (int i = 0; i < tables; ++i) {
+            const double nearRobot = 0.3;
+            Part table = tableOf({random.between(0.1, 0.5), random.between(0.1, 0.5), random.between(0.01, 0.3)},
+                                 robot.xMetres + random.between(-nearRobot, nearRobot),
+                                 robot.yMetres + random.between(-nearRobot, nearRobot), 0,
+                                 {0, 0, random.between(-180, 180)});
+            if (i > 0) table.upMetres = random.between(0.05, 0.5);
+            if (i > 1) table.turnDegrees = {random.between(-90, 90), random.between(-90, 90), 0};
+            table.id = 10 + i;
+            layout.parts.push_back(table);
+        }
+
+        Pose pose{};
+        const double lows[kJointCount] = {-1.9, -0.5, -1.0, -1.6, -1.5, 0};
+        const double highs[kJointCount] = {1.9, 1.7, 1.5, 1.6, 1.5, 1.5};
+        for (int joint = 0; joint < kJointCount; ++joint) pose[joint] = random.between(lows[joint], highs[joint]);
+        const std::vector<double> modelJoints = modelJointsFor(arm, pose);
+        const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, modelJoints);
+        const std::vector<Mat4> inRoom = inWorld(worldFromPart(robot, layout.floorZ), linkPoses);
+
+        const double got = collision.surfacePenetrationMetres(linkPoses);
+        const auto deepestWith = [&](double movedOutBy, size_t tablesFrom) {
+            return deepestOf(surfaces, inRoom, [&](Vec3 place) {
+                double depth = tablesFrom == 1 ? layout.floorZ - place.z + movedOutBy : -1e9;
+                for (size_t i = tablesFrom; i < layout.parts.size(); ++i) {
+                    depth = std::max(depth, depthInTable(layout.parts[i], layout.floorZ, place, movedOutBy));
+                }
+                return depth;
+            });
+        };
+        const double least = deepestWith(-kSpacing, 1), most = deepestWith(kSpacing, 1);
+        CHECK_MSG(got >= least && got <= most, "got " + number(got * 1000) + " mm, and it has to be from " +
+                                                   number(least * 1000) + " to " + number(most * 1000));
+        ++(got > 0 ? inTable : clear);
+        if (tables > 1 && deepestWith(-kSpacing, 2) > 0) ++inTiltedOrHanging;
+        CHECK(!collision.wouldHitArm(layout, modelJoints));
+
+        if (got > 0) continue;
+        const Vec3 tip = transformPoint(worldFromPart(robot, layout.floorZ), tipPosition(arm, linkPoses));
+        SceneLayout withTableInArm = layout;
+        withTableInArm.parts.push_back(tableOf({0.2, 0.2, 0.05}, tip.x, tip.y, std::max(tip.z - layout.floorZ - 0.03, 0.0)));
+        CHECK(collision.wouldHitArm(withTableInArm, modelJoints));
+        ++refused;
+    }
+    CHECK_MSG(inTable > 10 && clear > 10, std::to_string(inTable) + " in one, " + std::to_string(clear) + " clear");
+    CHECK_MSG(inTiltedOrHanging > 3 && refused > 10,
+              std::to_string(inTiltedOrHanging) + " in one that hangs or leans, " + std::to_string(refused) + " refused");
+
+    test("scene: the gripper's target is pushed out of tables and the floor");
+    layout = startingLayout(loaded().robot);
+    layout.parts.push_back(tableOf({0.3, 0.3, 0.04}, 0.2, 0.2, 0.2, {0, 0, 30}));
+    layout.parts.push_back(tableOf({0.3, 0.3, 0.04}, -0.3, 0.1, 0.3, {40, 20, 0}));
+    const double kClearance = 0.005;
+    for (int trial = 0; trial < 300; ++trial) {
+        const Vec3 place{random.between(-0.6, 0.6), random.between(-0.5, 0.5), random.between(-0.2, 0.5)};
+        const auto depthAt = [&](Vec3 at) {
+            double depth = layout.floorZ - at.z;
+            for (const Part& part : layout.parts) {
+                if (part.shape == PartShape::Table) depth = std::max(depth, depthInTable(part, layout.floorZ, at, 0));
+            }
+            return depth;
+        };
+        const Vec3 pushed = collision.pushedOutOfSurfaces(place, kClearance);
+        CHECK_MSG(depthAt(pushed) <= -0.9 * kClearance, words(place) + " goes to " + words(pushed));
+        if (depthAt(place) < -kClearance - 1e-6) CHECK_VEC(pushed, place, 1e-9);
+    }
+}
+
+bool contains(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+void testPartFiles(const std::string& folder) {
+    const std::string path = folder + "/part-file.stl";
+    const std::vector<Triangle> box = boxTriangles({10, 20, 30}, {50, 40, 40});
+    PartFile file;
+    std::string error;
+
+    test("part file: a file in millimetres comes out in metres, with its middle at the origin");
+    writeFile(path, binaryStl(box));
+    CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
+    CHECK_VEC(file.mesh->mesh.low, Vec3({-0.02, -0.01, -0.005}), 1e-8);
+    CHECK_VEC(file.mesh->mesh.high, Vec3({0.02, 0.01, 0.005}), 1e-8);
+    CHECK(file.remark.empty());
+    CHECK(file.mesh->shape->triangleCount() == 12);
+
+    test("part file: text files are read too, also untidy ones");
+    std::string untidy = asciiStl(box);
+    for (char& c : untidy) c = c == '\n' ? '\r' : static_cast<char>(std::toupper(c));
+    for (const std::string& text : {asciiStl(box), untidy}) {
+        writeFile(path, text);
+        CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
+        CHECK(file.mesh->mesh.triangleCount() == 12);
+        CHECK_VEC(file.mesh->mesh.high, Vec3({0.02, 0.01, 0.005}), 1e-8);
+    }
+
+    test("part file: what a program wrote after the triangles of a binary file is passed over");
+    writeFile(path, binaryStl(box) + "some notes of the program");
+    CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
+    CHECK(file.mesh->mesh.triangleCount() == 12);
+
+    test("part file: a file in metres is known by its size, and one of an impossible size is made to fit");
+    writeFile(path, binaryStl(boxTriangles({0, 0, 0}, {0.3, 0.1, 0.2})));
+    CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
+    CHECK_VEC(file.mesh->mesh.high, Vec3({0.15, 0.05, 0.1}), 1e-7);
+    CHECK(file.remark.empty());
+    writeFile(path, binaryStl(boxTriangles({0, 0, 0}, {30000, 10000, 20000})));
+    CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
+    CHECK_VEC(file.mesh->mesh.high, Vec3({0.1, 0.1 / 3, 0.2 / 3}), 1e-7);
+    CHECK_MSG(contains(file.remark, "3000 cm long") && contains(file.remark, "20 cm"), file.remark);
+
+    test("part file: what is wrong with a file is said in words, with its name");
+    const float notANumber = std::numeric_limits<float>::quiet_NaN();
+    const float farAway = 1e30f;
+    const std::string whole = binaryStl(box);
+    const auto withCorner = [&](float value) {
+        std::string data = whole;
+        std::memcpy(&data[kBytesBeforeBinaryTriangles + 12], &value, sizeof value);
+        return data;
+    };
+    const std::vector<std::pair<std::string, std::string>> broken = {
+        {"", "is empty"},
+        {"hello", "is not a valid STL file"},
+        {std::string(500, 'x'), "is not an STL file, or it is damaged"},
+        {whole.substr(0, 400), "is cut short: it should have 12 triangles, but only 6 are there"},
+        {asciiStl(box).substr(0, 900), "is cut short: its end is missing"},
+        {asciiStl(box).substr(0, asciiStl(box).find("endsolid")), "is cut short: its end is missing"},
+        {asciiStl(box).replace(asciiStl(box).find("vertex") + 7, 2, "a "), "is not a valid STL file"},
+        {binaryStl({}), "has no triangles"},
+        {withCorner(notANumber), "some of its corners are not numbers"},
+        {withCorner(farAway), "some of its corners are impossibly far away"},
+        {binaryStl({{Vec3{1, 1, 1}, Vec3{1, 1, 1}, Vec3{1, 1, 1}}}), "has no size"},
+        {binaryStl({{Vec3{1, 1, 1}, Vec3{5, 1, 1}, Vec3{9, 1, 1}}}), "has no surface"},
+    };
+    const std::shared_ptr<const ReadyMesh> before = file.mesh;
+    for (const auto& [data, words] : broken) {
+        writeFile(path, data);
+        CHECK_MSG(!readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), "it took one that " + words);
+        CHECK_MSG(contains(error, "part-file.stl " + words) || contains(error, words), error);
+        CHECK_MSG(contains(error, "part-file.stl"), error);
+        CHECK(file.mesh == before);
+    }
+    CHECK(!readPartFile(folder + "/nowhere.stl", StlUnits::Unknown, kNotCancelled, file, error));
+    CHECK_MSG(contains(error, "nowhere.stl is not there"), error);
+    CHECK(!readPartFile(folder, StlUnits::Unknown, kNotCancelled, file, error));
+    CHECK_MSG(contains(error, "is not a file"), error);
+
+    test("part file: a huge file is refused at once, without reading it");
+    const auto started = std::chrono::steady_clock::now();
+    std::string header(80, '\0');
+    const uint32_t triangles = 60000000;
+    header.append(reinterpret_cast<const char*>(&triangles), 4);
+    writeFile(path, header);
+    std::filesystem::resize_file(path, kBytesBeforeBinaryTriangles + size_t(50) * triangles);
+    CHECK(!readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error));
+    CHECK_MSG(contains(error, "is too big: it has 60,000,000 triangles"), error);
+    writeFile(path, "solid huge\n" + std::string(100, ' '));
+    std::filesystem::resize_file(path, 3000000000);
+    CHECK(!readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error));
+    CHECK_MSG(contains(error, "is too big: it has 3,000 MB") || contains(error, "is not an STL file"), error);
+    CHECK_MSG(secondsSince(started) < 1, number(secondsSince(started)) + " s");
+    std::filesystem::remove(path);
+
+    test("part file: reading stops when it is not needed any more");
+    writeFile(path, whole);
+    const std::atomic<bool> cancelled{true};
+    CHECK(!readPartFile(path, StlUnits::Unknown, cancelled, file, error));
+}
+
+std::shared_ptr<const ReadyMesh> read(const std::vector<Triangle>& triangles, const std::string& folder) {
+    const std::string path = folder + "/for-a-scene.stl";
+    writeFile(path, binaryStl(triangles));
+    PartFile file;
+    std::string error;
+    CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
+    return file.mesh;
+}
+
+SavedScene sceneWithEverything(const std::string& folder) {
+    SavedScene saved;
+    saved.layout.floorZ = -0.123456789012;
+    saved.view = {{{0.1 + 0.2, -1.0 / 3, 0.4}, 2.123456789, -0.3}, true};
+    Random random(74);
+    std::vector<Part>& parts = saved.layout.parts;
+    parts = {partOf(PartShape::Box, {0.04, 1.0 / 30, 0.02}), partOf(PartShape::Ball, {0.05, 0.03, 0.08}),
+             partOf(PartShape::Cylinder, {0.05, 0.05, 0.08}), partOf(read(ballTriangles(17.3, 12, 24), folder)),
+             partOf(read(boxTriangles({0.3, 7, 1}, {31, 27.7, 1.4}), folder)),
+             partOf(read(boxTriangles({0.1, 0, 0}, {1000.1, 20, 30}), folder))};
+    parts.push_back(parts[3]);
+    parts.push_back(tableOf({0.8123456789, 0.61, 0.123}, 0, 0, 0));
+    parts.push_back(tableOf({0.3, 0.2, 0.05}, 0, 0, 0));
+    parts[8].isPainted = false;
+    Part robot = partOf(PartShape::Robot, Part{}.sizeMetres);
+    robot.robot = loaded().robot;
+    robot.joints = loaded().robot->foldedJoints;
+    robot.joints[2] = 1.0 / 3;
+    parts.push_back(robot);
+    robot.joints.clear();
+    robot.followsArm = true;
+    parts.push_back(robot);
+    for (size_t i = 0; i < parts.size(); ++i) {
+        parts[i].id = static_cast<int>(i) + 1;
+        parts[i].name = "part <" + std::to_string(i) + "> & \"more\"";
+        parts[i].keepsProportions = i % 2 && !parts[i].robot;
+        parts[i].xMetres = random.between(-0.5, 0.5);
+        parts[i].yMetres = random.between(-0.5, 0.5);
+        parts[i].upMetres = random.next();
+        parts[i].turnDegrees = {random.between(-360, 360), random.between(-360, 360), random.between(-360, 360)};
+        if (!parts[i].robot) parts[i].color = {random.next(), random.next(), random.next()};
+    }
+    return saved;
+}
+
+std::map<std::string, std::string> filesIn(const std::string& folder) {
+    std::map<std::string, std::string> files;
+    for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+        files[entry.path().filename().string()] = readFile(entry.path().string());
+    }
+    return files;
+}
+
+bool open(const std::string& folder, SavedScene& scene, std::string& error) {
+    return openScene(folder, loaded().robot, 100, kNotCancelled, scene, error);
+}
+
+void testSceneFiles(const std::string& folder) {
+    test("scene file: a scene is the same when it is opened again, to the last digit");
+    const std::string path = folder + "/scene";
+    const SavedScene saved = sceneWithEverything(folder);
+    std::string error;
+    CHECK(!isScene(path));
+    CHECK_MSG(saveScene(path, saved, error), error);
+    CHECK(isScene(path));
+    SavedScene opened;
+    CHECK_MSG(open(path, opened, error), error);
+    CHECK(opened.layout.floorZ == saved.layout.floorZ);
+    CHECK(length(opened.view.camera.eye - saved.view.camera.eye) == 0);
+    CHECK_NEAR(opened.view.camera.headingRadians, saved.view.camera.headingRadians, 1e-14);
+    CHECK_NEAR(opened.view.camera.pitchRadians, saved.view.camera.pitchRadians, 1e-14);
+    CHECK(opened.view.tableGrid);
+    CHECK(opened.layout.parts.size() == saved.layout.parts.size());
+    for (size_t i = 0; i < std::min(opened.layout.parts.size(), saved.layout.parts.size()); ++i) {
+        const Part& original = saved.layout.parts[i];
+        Part again = opened.layout.parts[i];
+        CHECK(again.id == 100 + static_cast<int>(i));
+        CHECK((again.stl != nullptr) == (original.stl != nullptr));
+        if (original.stl && again.stl) {
+            CHECK(again.stl->mesh.vertices == original.stl->mesh.vertices);
+            CHECK(again.stl->welded.vertices == original.stl->welded.vertices);
+        }
+        again.id = original.id;
+        again.stl = original.stl;
+        CHECK_MSG(again == original, "part " + std::to_string(i));
+    }
+    CHECK(opened.layout.parts[3].stl == opened.layout.parts[6].stl);
+
+    test("scene file: saving what was opened writes the same files");
+    const std::map<std::string, std::string> files = filesIn(path);
+    CHECK_MSG(files.size() == 4, std::to_string(files.size()));
+    CHECK_MSG(saveScene(path, opened, error), error);
+    CHECK(filesIn(path) == files);
+
+    test("scene file: saving again takes away the STL files that are not used any more, and no others");
+    SavedScene smaller = saved;
+    smaller.layout.parts.erase(smaller.layout.parts.begin() + 4, smaller.layout.parts.end() - 4);
+    writeFile(path + "/mine.stl", "somebody's");
+    writeFile(path + "/part-of-something.stl", "somebody's");
+    CHECK_MSG(saveScene(path, smaller, error), error);
+    CHECK_MSG(filesIn(path).size() == 4, std::to_string(filesIn(path).size()));
+    CHECK(filesIn(path).count("mine.stl") == 1 && filesIn(path).count("part-of-something.stl") == 1);
+    CHECK_MSG(open(path, opened, error), error);
+    CHECK(opened.layout.parts.size() == 8);
+
+    test("scene file: a scene that cannot be saved leaves the one that was there as it was");
+    const std::map<std::string, std::string> before = filesIn(path);
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+    CHECK(!saveScene(path, saved, error));
+    std::filesystem::permissions(path, std::filesystem::perms::owner_all);
+    CHECK_MSG(contains(error, "Could not save scene"), error);
+    CHECK(filesIn(path) == before);
+
+    test("scene file: a scene with anything wrong is not opened, and the reason is given");
+    const std::string good = readFile(path + "/scene.xml");
+    std::string meshFile;
+    for (const auto& [name, data] : before) {
+        if (name.size() > 20 && contains(good, name)) meshFile = name;
+    }
+    CHECK(!meshFile.empty());
+    const auto replaced = [&](const std::string& from, const std::string& to) {
+        std::string text = good;
+        const size_t at = text.find(from);
+        CHECK_MSG(at != std::string::npos, from);
+        return at == std::string::npos ? text : text.replace(at, from.size(), to);
+    };
+    const std::vector<std::pair<std::string, std::string>> broken = {
+        {"", "damaged"},
+        {"not xml", "damaged"},
+        {good.substr(0, good.size() / 2), "damaged"},
+        {"<other/>", "damaged"},
+        {"<scene/>", "not a scene"},
+        {std::string(2000000, ' '), "too big"},
+        {replaced("version=\"2\"", "version=\"3\""), "newer version"},
+        {replaced("version=\"2\"", "version=\"0\""), "not a scene"},
+        {replaced("floor=\"-0", "floor=\"nan"), "the floor of the scene is missing or wrong"},
+        {replaced("depth=\"0.6", "depth=\"0.001"), "the depth of part <7> & \"more\" is missing or wrong"},
+        {replaced("painted=\"false", "painted=\"maybe"), "the painted of part <8> & \"more\" is missing or wrong"},
+        {replaced("follows_arm=\"true", "follows_arm=\"false\" joints=\"1 2"), "the joints of part <10>"},
+        {replaced("follows_arm=\"false", "follows_arm=\"true"), "one of its robots has to follow the arm, and only one"},
+        {replaced("shape=\"ball\"", "shape=\"banana\""), "the shape of part <1> & \"more\" is missing or wrong"},
+        {replaced("up=\"0", "up=\"-3"), "the up of part <0> & \"more\" is missing or wrong"},
+        {replaced("up=\"0", "up=\"1e400\" was=\"0"), "the up of part <0> & \"more\" is missing or wrong"},
+        {replaced("width=\"0.040", "width=\"7.040"), "the width of part <0> & \"more\" is missing or wrong"},
+        {replaced(meshFile, "../" + meshFile), "the file of part <3> & \"more\" is missing or wrong"},
+        {replaced(meshFile, "gone.stl"), "gone.stl is not there"},
+        {replaced(meshFile, "mine.stl"), "mine.stl"},
+    };
+    for (const auto& [text, words] : broken) {
+        writeFile(path + "/scene.xml", text);
+        SavedScene untouched = saved;
+        CHECK_MSG(!open(path, untouched, error), "it opened one with: " + words);
+        CHECK_MSG(contains(error, "Could not open scene: ") && contains(error, words), error);
+        CHECK(untouched.layout == saved.layout);
+    }
+    std::string crowd = good.substr(0, good.find("<part"));
+    const std::string part = good.substr(good.find("<part"), good.find("/>", good.find("<part")) + 2 - good.find("<part"));
+    for (size_t i = 0; i <= kMostPartsInScene; ++i) crowd += part;
+    writeFile(path + "/scene.xml", crowd + "</scene>");
+    CHECK(!open(path, opened, error));
+    CHECK_MSG(contains(error, "more than " + std::to_string(kMostPartsInScene) + " parts"), error);
+    std::string robots = good.substr(0, good.find("</scene>"));
+    const size_t oneAt = robots.find("<part", robots.find("shape=\"so101\"") - 60);
+    const std::string one = robots.substr(oneAt, robots.find("/>", oneAt) + 2 - oneAt);
+    for (size_t i = 0; i < kMostRobotsInScene - 1; ++i) robots += one;
+    writeFile(path + "/scene.xml", robots + "</scene>");
+    CHECK(!open(path, opened, error));
+    CHECK_MSG(contains(error, "more than " + std::to_string(kMostRobotsInScene) + " robots"), error);
+    std::filesystem::remove(path + "/scene.xml");
+    CHECK(!open(path, opened, error));
+    CHECK_MSG(contains(error, "its scene.xml is missing"), error);
+}
+
+void testOlderSceneFiles(const std::string& folder) {
+    test("scene file: a scene saved before tables were parts looks the same");
+    const std::string path = folder + "/older-scene";
+    std::filesystem::create_directories(path);
+    const auto part = [](const std::string& name, const std::string& place) {
+        return "<part name=\"" + name + "\" shape=\"box\" width=\"0.04\" depth=\"0.04\" height=\"0.04\" "
+               "keep_proportions=\"false\" " + place + " turn_x=\"0\" turn_y=\"0\" turn_z=\"0\" hue=\"0.01\" "
+               "strength=\"0.75\" brightness=\"0.85\"/>";
+    };
+    writeFile(path + "/scene.xml",
+              "<scene version=\"1\"><table width=\"0.6\" depth=\"0.5\" height=\"0.2\" x=\"0.05\" y=\"-0.02\"/>"
+              "<view x=\"1\" y=\"2\" z=\"3\" heading=\"90\" pitch=\"-30\" table_grid=\"true\"/>" +
+                  part("on-table", "x=\"0.2\" y=\"0.1\" lift=\"0.03\"") +
+                  part("on-its-edge", "x=\"0.36\" y=\"0.1\" lift=\"0\"") +
+                  part("on-floor", "x=\"0.5\" y=\"0.1\" lift=\"0\"") + "</scene>");
+    SavedScene opened;
+    std::string error;
+    CHECK_MSG(open(path, opened, error), error);
+    CHECK(opened.layout.parts.size() == 5);
+    if (opened.layout.parts.size() != 5) return;
+    const SceneLayout start = startingLayout(loaded().robot);
+    const double top = start.floorZ + start.arm().upMetres;
+    const Mat4 worldFromArm = worldFromPart(opened.layout.arm(), opened.layout.floorZ);
+    for (int i = 0; i < 16; ++i) CHECK_NEAR(worldFromArm.m[i], Mat4().m[i], 1e-12);
+    CHECK_NEAR(opened.layout.floorZ, top - 0.2, 1e-12);
+    const auto middleOf = [&](size_t i) { return positionOf(worldFromPart(opened.layout.parts[i], opened.layout.floorZ)); };
+    CHECK(opened.layout.parts[1].shape == PartShape::Table && !opened.layout.parts[1].isPainted);
+    CHECK_VEC(middleOf(1), Vec3({0.05, -0.02, top - 0.1}), 1e-12);
+    CHECK_VEC(middleOf(2), Vec3({0.2, 0.1, top + 0.03 + 0.02}), 1e-12);
+    CHECK_VEC(middleOf(3), Vec3({0.36, 0.1, top + 0.02}), 1e-12);
+    CHECK_VEC(middleOf(4), Vec3({0.5, 0.1, top - 0.2 + 0.02}), 1e-12);
+}
+
+void testSeveralFilesAsOnePart(const std::string& folder) {
+    test("part file: several files become one part, and keep the places they have to each other");
+    const std::string left = folder + "/left.stl", right = folder + "/right.stl", tiny = folder + "/tiny.stl";
+    writeFile(left, binaryStl(boxTriangles({10, 20, 30}, {50, 40, 40})));
+    writeFile(right, asciiStl(boxTriangles({70, 0, 30}, {90, 40, 80})));
+    PartFile both;
+    std::string error;
+    CHECK_MSG(readPartFiles({left, right}, StlUnits::Unknown, kNotCancelled, both, error), error);
+    CHECK_VEC(both.mesh->mesh.low, Vec3({-0.04, -0.02, -0.025}), 1e-7);
+    CHECK_VEC(both.mesh->mesh.high, Vec3({0.04, 0.02, 0.025}), 1e-7);
+    CHECK(both.mesh->mesh.triangleCount() == 24);
+    CHECK(both.mesh->solid->triangleCount() == 24);
+    Vec3 lowOfRight{1, 1, 1};
+    for (const Vec3& corner : allCorners(both.mesh->mesh)) {
+        if (corner.x > 0.01) lowOfRight = minPerAxis(lowOfRight, corner);
+    }
+    CHECK_VEC(lowOfRight, Vec3({0.02, -0.02, -0.025}), 1e-7);
+
+    test("part file: files that belong together share one unit, also one that would be tiny by itself");
+    writeFile(tiny, binaryStl(boxTriangles({60, 20, 30}, {60.4, 20.4, 30.4})));
+    CHECK_MSG(readPartFiles({left, tiny}, StlUnits::Unknown, kNotCancelled, both, error), error);
+    CHECK_NEAR(both.mesh->mesh.high.x - both.mesh->mesh.low.x, 0.0504, 1e-7);
+
+    test("part file: if one of several files is bad, its name is said and nothing comes of it");
+    writeFile(right, "hello");
+    const std::shared_ptr<const ReadyMesh> before = both.mesh;
+    CHECK(!readPartFiles({left, right, tiny}, StlUnits::Unknown, kNotCancelled, both, error));
+    CHECK_MSG(contains(error, "right.stl is not a valid STL file"), error);
+    CHECK(both.mesh == before);
+}
+
+void testMeshList(const std::string& folder) {
+    test("mesh list: a mesh stays as long as somebody uses it, and no other gets its index");
+    MeshList list;
+    const Mesh mesh = wedge(folder);
+    const int fixed = list.add(mesh);
+    MeshHandle first = list.addWhileUsed(makeReady(mesh));
+    const int firstIndex = *first;
+    const MeshHandle second = list.addWhileUsed(mesh);
+    CHECK(fixed != firstIndex && firstIndex != *second);
+    CHECK(list[firstIndex].vertices == mesh.vertices);
+    CHECK(list.readyIfAny(firstIndex) != nullptr);
+    CHECK(list.readyIfAny(*second) == nullptr);
+    MeshHandle copy = first;
+    first.reset();
+    CHECK(list[firstIndex].vertices == mesh.vertices);
+    copy.reset();
+    CHECK(list.readyIfAny(firstIndex) == nullptr);
+    CHECK(*list.addWhileUsed(mesh) != firstIndex);
+    CHECK(list[fixed].vertices == mesh.vertices);
+}
+
+}
+
+void testScenes(const std::string& folder) {
+    testTable();
+    testParts(folder);
+    testProtection();
+    testPartFiles(folder);
+    testSeveralFilesAsOnePart(folder);
+    testSceneFiles(folder);
+    testOlderSceneFiles(folder);
+    testMeshList(folder);
+}

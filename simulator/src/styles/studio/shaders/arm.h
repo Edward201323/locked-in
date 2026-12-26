@@ -9,6 +9,7 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aHeadPositionAndIsScrew;
 layout(location = 3) in float aOpenness;
 uniform mat4 uModel;
+uniform mat4 uNormalModel;
 uniform mat4 uViewProjection;
 centroid out vec3 vPosition;
 centroid out vec3 vNormal;
@@ -19,7 +20,7 @@ centroid out float vOpenness;
 void main() {
     vec4 world = uModel * vec4(aPosition, 1.0);
     vPosition = world.xyz;
-    vNormal = mat3(uModel) * aNormal;
+    vNormal = mat3(uNormalModel) * aNormal;
     vLocal = aPosition;
     vHeadPositionAndIsScrew = aHeadPositionAndIsScrew;
     vOpenness = aOpenness;
@@ -40,7 +41,7 @@ layout(location = 1) out vec4 outColorAndMetallic;
 
 void main() {
     bool isBelowTop = vPosition.z < uTableTop - kTableToleranceMetres;
-    bool isUnderTable = isBelowTop && distanceOutsideTable(vPosition.xy - uTableCentre) < -kTableToleranceMetres;
+    bool isUnderTable = isBelowTop && distanceOutsideTable(onTableFromCentre(vPosition.xy)) < -kTableToleranceMetres;
     if (isUnderTable || (uIsReflection && isBelowTop)) discard;
     vec3 facet = normalize(cross(dFdx(vPosition), dFdy(vPosition)));
     if (dot(facet, uEye - vPosition) < 0.0) facet = -facet;
@@ -95,7 +96,7 @@ vec4 lightAndUnblockedHighlight(vec3 position, vec3 normal, float spreadShare, v
                                              : unblockedInShadowMap(i, from);
         if (isBesideTable && isBelow) arriving *= unblockedByObjectsWhereRayMeetsPaper(position, toLight);
         if (isBesideTable && !isBelow) {
-            unblocked *= unblockedByTable(position.xy - uTableCentre, uTableTop - position.z, toLight);
+            unblocked *= unblockedByTable(onTableFromCentre(position.xy), uTableTop - position.z, toLight);
         }
         light += cosine * mix(kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
         if (isBelow) continue;
@@ -150,7 +151,7 @@ uniform vec2 uGroundLightingReflectionBox[kMostReflectionBoxes];
 float distanceToGround(vec3 from, vec3 direction) {
     if (direction.z >= 0.0) return 1e6;
     float toTable = (from.z - uTableTop) / -direction.z;
-    bool missesTable = distanceOutsideTable(from.xy + direction.xy * toTable - uTableCentre) > 0.0;
+    bool missesTable = distanceOutsideTable(onTableFromCentre(from.xy + direction.xy * toTable)) > 0.0;
     if (toTable < 0.0 || missesTable) return (from.z - uPaperHeight) / -direction.z;
     return toTable;
 }
@@ -181,9 +182,10 @@ vec3 roundedBoxNormal(vec3 onBox, vec3 halfSize) {
     return normalize(pow(abs(side), vec3(12.0)) * sign(side) + 1e-6);
 }
 
-vec3 groundLight(vec2 fromTableCentre) {
+vec3 groundLight(vec2 inRoom) {
+    vec2 fromTableCentre = onTableFromCentre(inRoom);
     if (distanceOutsideTable(fromTableCentre) > 0.0) {
-        return textureLod(uPaperLight, paperToTexture(fromTableCentre), 5.0).rgb;
+        return textureLod(uPaperLight, paperToTexture(inRoom - uPaperCentre), 5.0).rgb;
     }
     return textureLod(uTableLight, 0.5 + 0.5 * fromTableCentre / uTableHalf, 3.0).rgb;
 }

@@ -117,12 +117,12 @@ bool pressKey(StepRun& run, const std::string& name) {
     const std::optional<Shortcut> shortcut = shortcutForTestName(name);
     if (!shortcut) return false;
     InputQueue& input = run.handles.input;
-    if (!input.textFieldFocused) {
-        run.shortcuts.push_back(*shortcut);
-        return true;
-    }
+    const bool withCommandKey = name == "cmd-z";
+    if (withCommandKey || !input.fieldTakes(shortcut->key)) run.shortcuts.push_back(*shortcut);
+    if (!input.textFieldFocused) return true;
     if (name == "enter") input.enterPressed = true;
     if (name == "esc") input.escapePressed = true;
+    if (name == "tab") input.tabPressed = true;
     return true;
 }
 
@@ -185,6 +185,65 @@ bool dragGripperTarget(StepRun& run, const std::string& arguments) {
     return true;
 }
 
+// The place nearest to the part's middle where nothing hides it.
+std::optional<Point> whereToGrab(const Part& part, const ViewOfScene& view) {
+    const double kStepPoints = 6;
+    const int kMostSteps = 60;
+    const Vec3 middle = transformPoint(worldFromPart(part, view.items.shown.floorZ), {});
+    const std::optional<ScreenPoint> at = view.camera.project(middle, view.size);
+    if (!at) return std::nullopt;
+    const auto isPartAt = [&](Point point) {
+        const Ray ray{view.camera.pose.eye, view.camera.rayThrough(point.x, point.y, view.size)};
+        const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
+        return found && found->partId == part.id;
+    };
+    for (int around = 0; around <= kMostSteps; ++around) {
+        for (int across = -around; across <= around; ++across) {
+            for (int down = -around; down <= around; ++down) {
+                if (std::max(std::abs(across), std::abs(down)) != around) continue;
+                const Point point{at->x + across * kStepPoints, at->y + down * kStepPoints};
+                const bool isInView = point.x > 0 && point.y > 0 && point.x < view.size.width && point.y < view.size.height;
+                if (isInView && isPartAt(point)) return point;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+bool dragFrom(StepRun& run, const std::optional<Point>& from, Point move) {
+    if (!from) return false;
+    run.scripted.drag = PointerDrag{*from, {from->x + move.x, from->y + move.y}};
+    run.scripted.dragStartedAt = run.frameStart;
+    return true;
+}
+
+bool dragPart(StepRun& run, const std::string& arguments) {
+    std::istringstream in(arguments);
+    std::string name;
+    Point move;
+    if (!(in >> name >> move.x >> move.y)) return false;
+    const StateSources& state = run.handles.state;
+    const std::vector<Part>& parts = state.editor.layout().parts;
+    const auto part = std::find_if(parts.begin(), parts.end(), [&](const Part& known) { return known.name == name; });
+    return part != parts.end() && dragFrom(run, whereToGrab(*part, state.viewOfScene()), move);
+}
+
+bool liftPickedPart(StepRun& run, const std::string& arguments) {
+    const ParsedNumber upPoints = firstNumberIn(arguments);
+    const StateSources& state = run.handles.state;
+    const Part* const picked = state.editor.selected();
+    if (!upPoints.isValid || !picked) return false;
+    const std::optional<ScreenPoint> handle = upHandleOnScreen(*picked, state.viewOfScene());
+    return handle && dragFrom(run, Point{handle->x, handle->y}, {0, -upPoints.value});
+}
+
+bool dropFiles(StepRun& run, const std::string& paths) {
+    std::istringstream in(paths);
+    std::string path;
+    while (std::getline(in, path, '|')) run.handles.input.chosenFiles.push_back(path);
+    return !paths.empty();
+}
+
 bool scrollList(StepRun& run, const std::string& arguments) {
     const ParsedNumber notches = firstNumberIn(arguments);
     run.handles.listScrollNotches += notches.value;
@@ -232,6 +291,9 @@ const std::map<std::string, StepFunction> kStepFunctions = {
     {"wheel", turnWheel},
     {"drag", dragBetween},
     {"dragball", dragGripperTarget},
+    {"dragpart", dragPart},
+    {"liftpart", liftPickedPart},
+    {"drop", dropFiles},
     {"scroll", scrollList},
     {"state", saveState},
     {"shot", requestShot},

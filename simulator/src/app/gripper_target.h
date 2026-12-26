@@ -11,7 +11,7 @@
 constexpr double kReachTolerance = 0.003;
 
 struct GripperTarget {
-    Vec3 position;
+    Vec3 position;  // In the room.
     Vec3 grabOffset;
     bool shown = false;
     bool grabbed = false;
@@ -31,7 +31,7 @@ void dragTargetWithMouse(GripperTarget& target, const Pointer& pointer, const Vi
 bool pullArmToTarget(GripperTarget& target, const Arm& arm, const ArmCollision& collision, Sliders& sliders);
 void reachTargetFromAnotherPose(const GripperTarget& target, const Arm& arm, const ArmCollision& collision,
                                 Sliders& sliders);
-void moveTargetToTip(GripperTarget& target, const Arm& arm, const Pose& goal);
+void moveTargetToTip(GripperTarget& target, const Arm& arm, const ArmCollision& collision, const Pose& goal);
 
 void updateTargetMarker(const GripperTarget& target, bool hovered, DrawItem& marker);
 std::optional<ScreenPoint> targetOnScreen(const GripperTarget& target, const ViewCamera& camera, ViewSize view);

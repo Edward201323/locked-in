@@ -1,11 +1,17 @@
 #include "scene_items.h"
 
-#include <map>
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <limits>
 #include <string>
+#include <utility>
 
 #include "../shapes.h"
 
 namespace {
+
+const double kNothingMet = std::numeric_limits<double>::infinity();
 
 DrawItem makeBox(double x, double y, double surfaceHeight, Renderer& renderer) {
     const double size = 0.04;
@@ -29,9 +35,219 @@ DrawItem makeBall(double x, double y, double surfaceHeight, Renderer& renderer) 
     return ball;
 }
 
+bool isOnFloor(const Part& part) {
+    const double kOnFloorMetres = 0.0001;
+    return isTurnedOnlyAboutZ(part) && part.upMetres < kOnFloorMetres;
 }
 
-SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const ArmCollision& collision,
+// Only one table can have the look with the fine grain and the mirror image of the arm.
+const Part* tableWithOwnLook(const SceneLayout& layout) {
+    const auto found = std::find_if(layout.parts.begin(), layout.parts.end(), [](const Part& part) {
+        return part.shape == PartShape::Table && !part.isPainted && isOnFloor(part);
+    });
+    return found != layout.parts.end() ? &*found : nullptr;
+}
+
+DrawItem makeTableWithOwnLook(const Part& table, double floorZ, MeshList& meshes, const DrawItem* before) {
+    const Vec3 half = table.sizeMetres * 0.5;
+    DrawItem item;
+    item.role = Role::Platform;
+    item.model = worldFromPart(table, floorZ);
+    if (before && length(meshes[before->meshIndex].high - half) == 0) {
+        item.handleIfAny = before->handleIfAny;
+    } else {
+        item.handleIfAny = meshes.addWhileUsed(makeMeshFor(meshKeyOf(table)));
+    }
+    item.meshIndex = *item.handleIfAny;
+    return item;
+}
+
+struct Look {
+    PartMeshKey mesh;
+    Mat4 partFromMesh;
+    Material material;
+};
+
+Vec3 asOnScreen(Vec3 light) {
+    const double kLinearToScreenExponent = 1 / 2.2;
+    return {std::pow(light.x, kLinearToScreenExponent), std::pow(light.y, kLinearToScreenExponent),
+            std::pow(light.z, kLinearToScreenExponent)};
+}
+
+// Linoleum on plywood, as two things of one color each.
+std::vector<Look> looksOfPlainTable(const Part& table) {
+    const double kLinoleumMetres = 0.0021;
+    const Material linoleum{asOnScreen({0.115, 0.118, 0.122}), 0.27, 0};
+    const Material plywood{asOnScreen({0.535, 0.40, 0.265}), 0.6, 0};
+    Part top = table, body = table;
+    top.sizeMetres.z = kLinoleumMetres;
+    body.sizeMetres.z = table.sizeMetres.z - kLinoleumMetres;
+    return {{meshKeyOf(top), translation({0, 0, body.sizeMetres.z / 2}), linoleum},
+            {meshKeyOf(body), translation({0, 0, -top.sizeMetres.z / 2}), plywood}};
+}
+
+std::vector<Look> looksOf(const Part& part) {
+    const double kRoughness = 0.45;
+    const double kWhitestPaint = 0.93;  // On the screen. It throws back 85 % of the light.
+    if (!part.isPainted) return looksOfPlainTable(part);
+    return {{meshKeyOf(part), scaling(stretchOfMesh(part)), {screenRgbOf(part.color) * kWhitestPaint, kRoughness, 0}}};
+}
+
+void showRobot(const Part& part, const std::vector<ArmPart>& pieces, double floorZ, std::vector<ItemOfPart>& items) {
+    const std::vector<Mat4> links = inWorld(worldFromPart(part, floorZ), part.robot->linkPoses(part.joints));
+    for (const ArmPart& piece : pieces) {
+        items.push_back({part.id, {piece.meshIndex, links[piece.link] * piece.linkFromMesh, {}, piece.role, nullptr}});
+    }
+}
+
+void showParts(const SceneLayout& layout, MeshList& meshes, SceneItems& items) {
+    const std::map<PartMeshKey, MeshHandle> before = std::exchange(items.meshOfPart, {});
+    const std::vector<ItemOfPart> itemsBefore = std::exchange(items.parts, {});
+    const Part* const ownLookTable = tableWithOwnLook(layout);
+    const Part* const ownLookTableBefore = tableWithOwnLook(items.shown);
+    const auto meshOf = [&](const PartMeshKey& key, const Part& part) {
+        MeshHandle& mesh = items.meshOfPart[key];
+        if (mesh) return mesh;
+        const auto known = before.find(key);
+        if (known != before.end()) return mesh = known->second;
+        return mesh = meshes.addWhileUsed(part.stl ? part.stl : makeReady(makeMeshFor(key)));
+    };
+    for (const Part& part : layout.parts) {
+        if (part.followsArm || &part == ownLookTable) continue;
+        const std::vector<Look> looks = part.robot ? std::vector<Look>{} : looksOf(part);
+        for (const Look& look : looks) meshOf(look.mesh, part);
+        const Part* const partBefore = items.shown.find(part.id);
+        const bool isAsBefore = partBefore && *partBefore == part && items.shown.floorZ == layout.floorZ &&
+                                partBefore != ownLookTableBefore;
+        if (isAsBefore) {
+            std::copy_if(itemsBefore.begin(), itemsBefore.end(), std::back_inserter(items.parts),
+                         [&](const ItemOfPart& known) { return known.partId == part.id; });
+            continue;
+        }
+        if (part.robot) {
+            showRobot(part, items.armParts, layout.floorZ, items.parts);
+            continue;
+        }
+        const Mat4 place = worldFromPart(part, layout.floorZ);
+        for (const Look& look : looks) {
+            const MeshHandle mesh = meshOf(look.mesh, part);
+            items.parts.push_back({part.id, {*mesh, place * look.partFromMesh, look.material, Role::Object, mesh}});
+        }
+    }
+}
+
+double farthestFrom(Vec3 centre, const std::vector<ItemOfPart>& items, const MeshList& meshes) {
+    double farthest = 0;
+    for (const ItemOfPart& thing : items) {
+        const Mesh& mesh = meshes[thing.item.meshIndex];
+        for (const double x : {mesh.low.x, mesh.high.x}) {
+            for (const double y : {mesh.low.y, mesh.high.y}) {
+                for (const double z : {mesh.low.z, mesh.high.z}) {
+                    const Vec3 corner = transformPoint(thing.item.model, {x, y, z}) - centre;
+                    farthest = std::max(farthest, std::hypot(corner.x, corner.y));
+                }
+            }
+        }
+    }
+    return farthest;
+}
+
+// The flat part of the paper reaches a little further than this. It does not move with the table, and gets bigger in
+// steps, as all of it is lit anew then.
+DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& meshes, const DrawItem* before) {
+    const Vec3 kCentre{0.09, 0, 0};
+    const Vec3 kUsualHalf{0.26, 0.20, 0};
+    const double kUsuallyAllWithinMetres = 0.7;
+    const double kStepMetres = 0.25;
+    const double kArmReachesMetres = 0.45;
+    const Part& arm = layout.arm();
+    const double all = std::max({farthestFrom(kCentre, items.ownLookTable, meshes), farthestFrom(kCentre, items.parts, meshes),
+                                 std::hypot(arm.xMetres - kCentre.x, arm.yMetres - kCentre.y) + kArmReachesMetres});
+    const double halfOfSquare = std::ceil(all / kStepMetres) * kStepMetres / std::sqrt(2.0);
+    const Vec3 half = all <= kUsuallyAllWithinMetres ? kUsualHalf : Vec3{halfOfSquare, halfOfSquare, 0};
+    const Part* const table = tableWithOwnLook(layout);
+    Mesh sizeOnly;
+    sizeOnly.low = kCentre - half + Vec3{0, 0, layout.floorZ};
+    sizeOnly.high = kCentre + half + Vec3{0, 0, layout.floorZ + (table ? table->upMetres + table->sizeMetres.z : 0)};
+    if (before) {
+        const Mesh& known = meshes[before->meshIndex];
+        if (length(known.low - sizeOnly.low) == 0 && length(known.high - sizeOnly.high) == 0) return *before;
+    }
+    DrawItem room;
+    room.role = Role::Platform;
+    room.handleIfAny = meshes.addWhileUsed(std::move(sizeOnly));
+    room.meshIndex = *room.handleIfAny;
+    return room;
+}
+
+void showLayout(const SceneLayout& layout, MeshList& meshes, SceneItems& items) {
+    showParts(layout, meshes, items);
+    const std::vector<ItemOfPart> tableBefore = std::exchange(items.ownLookTable, {});
+    if (const Part* const table = tableWithOwnLook(layout)) {
+        const DrawItem* const before = tableBefore.empty() ? nullptr : &tableBefore[0].item;
+        items.ownLookTable = {{table->id, makeTableWithOwnLook(*table, layout.floorZ, meshes, before)}};
+    }
+    items.room = makeRoom(layout, items, meshes, items.room.handleIfAny ? &items.room : nullptr);
+    items.shown = layout;
+}
+
+bool rayMeetsBox(Vec3 from, Vec3 direction, Vec3 low, Vec3 high) {
+    double enters = 0;
+    double leaves = kNothingMet;
+    const double from3[3] = {from.x, from.y, from.z};
+    const double direction3[3] = {direction.x, direction.y, direction.z};
+    const double low3[3] = {low.x, low.y, low.z};
+    const double high3[3] = {high.x, high.y, high.z};
+    for (int axis = 0; axis < 3; ++axis) {
+        if (direction3[axis] == 0) {
+            if (from3[axis] < low3[axis] || from3[axis] > high3[axis]) return false;
+            continue;
+        }
+        const double a = (low3[axis] - from3[axis]) / direction3[axis];
+        const double b = (high3[axis] - from3[axis]) / direction3[axis];
+        enters = std::max(enters, std::min(a, b));
+        leaves = std::min(leaves, std::max(a, b));
+    }
+    return enters <= leaves;
+}
+
+double distanceToTriangle(Vec3 from, Vec3 direction, const float* vertices) {
+    const auto corner = [&](int i) {
+        const float* const at = vertices + i * kFloatsPerVertex;
+        return Vec3{at[0], at[1], at[2]};
+    };
+    const Vec3 a = corner(0);
+    const Vec3 alongAb = corner(1) - a;
+    const Vec3 alongAc = corner(2) - a;
+    const Vec3 p = cross(direction, alongAc);
+    const double determinant = dot(alongAb, p);
+    if (determinant == 0) return kNothingMet;
+    const Vec3 fromA = from - a;
+    const double u = dot(fromA, p) / determinant;
+    if (u < 0 || u > 1) return kNothingMet;
+    const Vec3 q = cross(fromA, alongAb);
+    const double v = dot(direction, q) / determinant;
+    if (v < 0 || u + v > 1) return kNothingMet;
+    const double distance = dot(alongAc, q) / determinant;
+    return distance > 0 ? distance : kNothingMet;
+}
+
+// In lengths of the ray's direction, which the model matrix leaves as they are.
+double distanceTo(const Mat4& model, const Mesh& mesh, const Ray& ray) {
+    const Mat4 meshFromWorld = inverse(model);
+    const Vec3 from = transformPoint(meshFromWorld, ray.from);
+    const Vec3 direction = transformPoint(meshFromWorld, ray.from + ray.direction) - from;
+    double nearest = kNothingMet;
+    if (!rayMeetsBox(from, direction, mesh.low, mesh.high)) return nearest;
+    for (size_t v = 0; v < mesh.vertices.size(); v += kFloatsPerTriangle) {
+        nearest = std::min(nearest, distanceToTriangle(from, direction, &mesh.vertices[v]));
+    }
+    return nearest;
+}
+
+}
+
+SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const SceneLayout& layout,
                           const std::vector<SceneObject>& objects, Renderer& renderer) {
     SceneItems items;
     std::map<std::string, int> meshOfFile;
@@ -42,19 +258,10 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const ArmC
             items.armParts.push_back({static_cast<int>(link), meshOfFile[visual.meshPath], visual.linkFromMesh, role});
         }
     }
-
-    Slab platform;
-    platform.widthMetres = kPlatformWidth;
-    platform.depthMetres = kPlatformDepth;
-    platform.heightMetres = kPlatformHeight;
-    platform.cornerRadiusMetres = kTableCornerRadiusMetres;
-    platform.bevelMetres = 0.003;
-    items.platform.meshIndex = renderer.addMesh(makeSlab(platform));
-    items.platform.model = translation({kPlatformCentreX, 0, collision.platformTopZ});
-    items.platform.role = Role::Platform;
+    showLayout(layout, renderer.meshes(), items);
 
     for (const SceneObject& object : objects) {
-        const double surfaceHeight = collision.surfaceHeightAt(object.xMetres, object.yMetres);
+        const double surfaceHeight = layout.floorZ + groundUpAt(layout, object.xMetres, object.yMetres);
         const bool isBox = object.kind == ObjectKind::Box;
         items.objects.push_back(isBox ? makeBox(object.xMetres, object.yMetres, surfaceHeight, renderer)
                                       : makeBall(object.xMetres, object.yMetres, surfaceHeight, renderer));
@@ -66,13 +273,39 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const ArmC
     return items;
 }
 
+void followLayout(const SceneLayout& layout, MeshList& meshes, SceneItems& items) {
+    if (!(items.shown == layout)) showLayout(layout, meshes, items);
+}
+
 void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const std::vector<Mat4>& linkPoses,
                    std::vector<DrawItem>& drawItems) {
     drawItems.clear();
-    drawItems.push_back(sceneItems.platform);
+    for (const ItemOfPart& table : sceneItems.ownLookTable) drawItems.push_back(table.item);
     drawItems.insert(drawItems.end(), sceneItems.objects.begin(), sceneItems.objects.end());
+    for (const ItemOfPart& thing : sceneItems.parts) drawItems.push_back(thing.item);
     if (showTargetMarker) drawItems.push_back(sceneItems.targetMarker);
     for (const ArmPart& part : sceneItems.armParts) {
-        drawItems.push_back({part.meshIndex, linkPoses[part.link] * part.linkFromMesh, {}, part.role});
+        drawItems.push_back({part.meshIndex, linkPoses[part.link] * part.linkFromMesh, {}, part.role, nullptr});
     }
+    drawItems.push_back(sceneItems.room);  // Last: the tracer takes the room from the last one.
+}
+
+std::optional<PartUnderRay> partUnderRay(const Ray& ray, const SceneItems& sceneItems,
+                                         const std::vector<Mat4>& linkPoses, const MeshList& meshes) {
+    double nearest = kNothingMet;
+    int found = 0;
+    const auto look = [&](int partId, const Mat4& model, int meshIndex) {
+        const double distance = distanceTo(model, meshes[meshIndex], ray);
+        if (distance >= nearest) return;
+        nearest = distance;
+        found = partId;
+    };
+    for (const ArmPart& part : sceneItems.armParts) {
+        look(sceneItems.shown.arm().id, linkPoses[part.link] * part.linkFromMesh, part.meshIndex);
+    }
+    for (const std::vector<ItemOfPart>* const items : {&sceneItems.ownLookTable, &sceneItems.parts}) {
+        for (const ItemOfPart& thing : *items) look(thing.partId, thing.item.model, thing.item.meshIndex);
+    }
+    if (nearest == kNothingMet) return std::nullopt;
+    return PartUnderRay{found, ray.from + ray.direction * nearest};
 }

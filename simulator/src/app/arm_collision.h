@@ -1,40 +1,62 @@
 #pragma once
 
-#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "../robot_model.h"
+#include "../scene_layout.h"
 #include "../selfcollision.h"
-#include "../stl.h"
 #include "arm_model.h"
-
-constexpr double kPlatformWidth = 0.52;
-constexpr double kPlatformDepth = 0.40;
-constexpr double kPlatformHeight = 0.03;
-constexpr double kPlatformCentreX = 0.09;
-
-using MeshFiles = std::map<std::string, Mesh>;
 
 bool loadArmMeshes(const Arm& arm, const std::string& normalsPath, MeshFiles& meshFiles, std::string& error);
 
+// The tables of a scene and its floor, as the arm that stands in it meets them. The other parts do not stop it.
+class Surfaces {
+public:
+    explicit Surfaces(const SceneLayout& layout);
+
+    // Of a point in the arm's frame. Minus how far it is from them if it is outside.
+    double depthAt(Vec3 point) const;
+    // The nearest point in the arm's frame that is so far away from them, or almost.
+    Vec3 pushedOut(Vec3 point, double clearance) const;
+    const Mat4& worldFromArm() const { return worldFromArm_; }
+
+private:
+    struct TableNearArm {
+        Mat4 tableFromArm;
+        Vec3 size;
+        bool reachesToFloor;  // Then nothing can be under it.
+    };
+    double depthInTable(const TableNearArm& table, Vec3 point) const;
+
+    std::vector<TableNearArm> tables_;
+    Mat4 worldFromArm_;
+    double floorZ_;
+};
+
+// Link poses are in the arm's own frame, as forwardKinematics gives them.
 class ArmCollision {
 public:
-    ArmCollision(const Arm& arm, const MeshFiles& meshFiles);
+    ArmCollision(const Arm& arm, const MeshFiles& meshFiles, const SceneLayout& layout);
 
-    double surfaceHeightAt(double x, double y) const;
+    const Mat4& worldFromArm() const { return surfacesNow().worldFromArm(); }
+    const SceneLayout& layout() const { return layout_; }
 
     double surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const;
+    bool wouldHitArm(const SceneLayout& layout, const std::vector<double>& modelJoints) const;
+    // In the world, and so is what it gives.
+    Vec3 pushedOutOfSurfaces(Vec3 point, double clearance) const;
     SelfCollision::Nearest nearestParts(const std::vector<Mat4>& linkPoses) const;
 
     double penetrationWithMarginMetres(const std::vector<double>& modelJoints) const;
     double surfacePenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const;
     double selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const;
 
+    // In the world.
     std::vector<Vec3> outlinePoints(const std::vector<double>& modelJoints) const;
 
     void ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses);
-
-    const double platformTopZ;
 
 private:
     struct LinkOutline {
@@ -42,7 +64,13 @@ private:
         std::vector<Vec3> points;
     };
 
+    double deepestIn(const Surfaces& surfaces, const std::vector<Mat4>& linkPoses) const;
+    const Surfaces& surfacesNow() const;
+
     const Arm& arm_;
+    const SceneLayout& layout_;
+    mutable SceneLayout surfacesAreOf_;
+    mutable std::optional<Surfaces> surfaces_;
     std::vector<LinkOutline> outlines_;
     SelfCollision self_;
 };

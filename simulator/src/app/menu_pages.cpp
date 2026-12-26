@@ -8,13 +8,8 @@
 namespace {
 
 const double kButtonHeight = 28;
-const double kSmallButtonHeight = 26;
-const double kRowHeight = 26;
-const double kGap = 6;
-const double kValueLeft = 60;
 const double kParagraphLineHeight = 1.35;
 const size_t kMostRows = 14;
-const size_t kLongestName = 22;
 const double kLowSupplyVolts = 4.2;
 const int kNewNameField = 1;
 const int kRenameField = 2;
@@ -22,12 +17,6 @@ const int kPlaybackBar = 100;
 
 double halfWidth(const Column& column) {
     return (column.width - kGap) / 2;
-}
-
-std::string trimSpaces(const std::string& text) {
-    const size_t first = text.find_first_not_of(' ');
-    if (first == std::string::npos) return "";
-    return text.substr(first, text.find_last_not_of(' ') - first + 1);
 }
 
 Notice nameTakenNotice(const std::string& name) {
@@ -338,43 +327,23 @@ void drawRecordingRow(Ui& ui, double left, double top, double width, const std::
     ui.textInRow(left + width - 24 - ui.textWidth(length, 12), top, kRowHeight, length, 12, ink);
 }
 
-void scrollList(MenuState& menu, size_t hiddenRows) {
-    const int notches = static_cast<int>(menu.listScrollNotches);
-    menu.listScrollNotches -= notches;
-    const long wanted = static_cast<long>(menu.firstVisibleRow) - notches;
-    menu.firstVisibleRow = std::max(0L, std::min(static_cast<long>(hiddenRows), wanted));
+void scrollList(ListScroll& scroll, size_t hiddenRows) {
+    const int notches = static_cast<int>(scroll.notches);
+    scroll.notches -= notches;
+    const long wanted = static_cast<long>(scroll.firstVisibleRow) - notches;
+    scroll.firstVisibleRow = std::max(0L, std::min(static_cast<long>(hiddenRows), wanted));
 }
 
 void drawRecordingList(Column& column, MenuState& menu, const ArmSession& session, const RecordingList& recordings,
                        double& wheelNotches) {
-    Ui& ui = column.ui;
-    const size_t count = recordings.names.size();
-    const size_t rows = std::min(kMostRows, count);
-    const size_t hiddenRows = count - rows;
-    const double top = column.y;
-    const double height = std::max<size_t>(rows, 1) * kRowHeight + 4;
-    ui.rect(column.left, top, column.width, height, theme::field, 4);
-    if (hiddenRows && ui.hovering(column.left, top, column.width, height)) {
-        menu.listScrollNotches += wheelNotches;
-        wheelNotches = 0;
-    }
-    scrollList(menu, hiddenRows);
-
-    if (count == 0) ui.textInRow(column.left + 12, top + 2, kRowHeight, "None yet", 12.5, theme::faint);
-    const double scrollBarRoom = hiddenRows ? 8 : 0;
-    for (size_t i = 0; i < rows; ++i) {
-        const std::string& name = recordings.names[menu.firstVisibleRow + i];
+    const VisibleRows rows =
+        beginList(column, menu.recordingScroll, recordings.names.size(), kMostRows, wheelNotches);
+    for (size_t i = 0; i < rows.count; ++i) {
+        const std::string& name = recordings.names[rows.first + i];
         const bool playing = session.source == Source::PlayOnScreen && session.recordingName == name;
-        drawRecordingRow(ui, column.left + 2, top + 2 + i * kRowHeight, column.width - 4 - scrollBarRoom, name,
+        drawRecordingRow(column.ui, column.left + 2, rows.top + i * kRowHeight, rows.width, name,
                          recordings.lengthOf(name), playing, menu);
     }
-    if (hiddenRows) {
-        const double barHeight = height - 8;
-        const double thumbHeight = barHeight * kMostRows / count;
-        const double thumbTop = top + 4 + (barHeight - thumbHeight) * menu.firstVisibleRow / hiddenRows;
-        ui.rect(column.left + column.width - 7, thumbTop, 4, thumbHeight, theme::faint, 2);
-    }
-    column.y += height + 8;
 }
 
 void drawStyleChoice(Column& column, SceneControls& sceneControls, double frameStart) {
@@ -422,6 +391,37 @@ void Column::caption(const std::string& label) {
     y += 19;
 }
 
+std::string trimSpaces(const std::string& text) {
+    const size_t first = text.find_first_not_of(' ');
+    if (first == std::string::npos) return "";
+    return text.substr(first, text.find_last_not_of(' ') - first + 1);
+}
+
+VisibleRows beginList(Column& column, ListScroll& scroll, size_t rowCount, size_t mostRows, double& wheelNotches) {
+    Ui& ui = column.ui;
+    const size_t rows = std::min(mostRows, rowCount);
+    const size_t hiddenRows = rowCount - rows;
+    const double top = column.y;
+    const double height = std::max<size_t>(rows, 1) * kRowHeight + 4;
+    ui.rect(column.left, top, column.width, height, theme::field, 4);
+    if (hiddenRows && ui.hovering(column.left, top, column.width, height)) {
+        scroll.notches += wheelNotches;
+        wheelNotches = 0;
+    }
+    scrollList(scroll, hiddenRows);
+
+    if (rowCount == 0) ui.textInRow(column.left + 12, top + 2, kRowHeight, "None yet", 12.5, theme::faint);
+    if (hiddenRows) {
+        const double barHeight = height - 8;
+        const double thumbHeight = barHeight * mostRows / rowCount;
+        const double thumbTop = top + 4 + (barHeight - thumbHeight) * scroll.firstVisibleRow / hiddenRows;
+        ui.rect(column.left + column.width - 7, thumbTop, 4, thumbHeight, theme::faint, 2);
+    }
+    column.y += height + 8;
+    const double scrollBarRoom = hiddenRows ? 8 : 0;
+    return {scroll.firstVisibleRow, rows, top + 2, column.width - 4 - scrollBarRoom};
+}
+
 void drawStatusBox(Column& column, const Notice& status, const ArmSession& session, bool running) {
     Ui& ui = column.ui;
     const double lineHeight = 12.5 * kParagraphLineHeight;
@@ -440,9 +440,12 @@ void drawStatusBox(Column& column, const Notice& status, const ArmSession& sessi
 }
 
 void drawTask(Column& column, const MenuFrame& frame, TaskDetail detail, MenuState& menu, ArmSession& session,
-              RecordingList& recordings, const GripperTarget& target) {
+              RecordingList& recordings, SceneControls& sceneControls, const GripperTarget& target) {
     switch (currentTask(menu, session)) {
         case Task::None:
+            break;
+        case Task::ConfirmLeaving:
+            drawLeavingQuestion(column, menu, sceneControls);
             break;
         case Task::MotorsOn:
             drawMotorControls(column, detail, session, target);
@@ -540,9 +543,10 @@ void drawKeysPage(Column& column) {
         const char* key;
         const char* action;
     };
-    const KeyHelp keys[] = {{"W A S D", "Move the camera"},   {"Drag", "Look around"},
+    const KeyHelp keys[] = {{"W A S D", "Move the camera"},   {"Drag", "Look, or move a thing"},
                             {"Space", "Play or pause"},       {"Tab", "Hide or show the menu"},
-                            {"Shift P", "Save the whole window"}, {"Esc", "Quit"}};
+                            {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo in the scene"},
+                            {"Delete", "Delete the picked part"}, {"Esc", "Quit"}};
     Ui& ui = column.ui;
     for (const KeyHelp& help : keys) {
         const double keyWidth = ui.textWidth(help.key, 11.5) + 14;

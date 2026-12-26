@@ -97,7 +97,10 @@ add_executable(simulator
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
+  src/app/background_work.cpp
+  src/app/build_page.cpp
   src/app/captures.cpp
+  src/app/choose_files.mm
   src/app/command_checks.cpp
   src/app/frame_stats.cpp
   src/app/gripper_target.cpp
@@ -105,9 +108,13 @@ add_executable(simulator
   src/app/menu_pages.cpp
   src/app/options.cpp
   src/app/overlay.cpp
+  src/app/part_in_view.cpp
+  src/app/recording_check.cpp
   src/app/recording_list.cpp
   src/app/run_window.cpp
+  src/app/scene_editor.cpp
   src/app/scene_items.cpp
+  src/app/scene_list.cpp
   src/app/state_file.cpp
   src/app/status_text.cpp
   src/app/test_script.cpp
@@ -120,11 +127,22 @@ add_executable(simulator
   src/ik.cpp
   src/jointmap.cpp
   src/kinematics.cpp
+  src/mesh_list.cpp
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/part_file.cpp
+  src/part_mesh.cpp
   src/png.cpp
+  src/ready_mesh.cpp
+  src/robot_model.cpp
+  src/scene_file.cpp
+  src/scene_layout.cpp
   src/simulated_arm.cpp
+  src/solids/part_bodies.cpp
+  src/solids/placement.cpp
+  src/solids/solid.cpp
+  src/solids/touching.cpp
   src/process.cpp
   src/renderer.cpp
   src/selfcollision.cpp
@@ -139,9 +157,10 @@ add_executable(simulator
   src/video.mm
   ${STYLE_SOURCES}
 )
-set_source_files_properties(src/video.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(src/video.mm src/app/choose_files.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_link_libraries(simulator PRIVATE pathtracer glfw tinyxml2::tinyxml2 OpenGL::GL
-  "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
+  "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation"
+  "-framework AppKit" "-framework UniformTypeIdentifiers")
 target_compile_options(simulator PRIVATE -Wall -Wextra)
 add_dependencies(simulator part_normals)
 target_compile_definitions(simulator PRIVATE
@@ -163,15 +182,31 @@ add_custom_target(app COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_app.sh" DE
 #   cmake --build simulator/build --target simulator_tests && simulator/build/simulator_tests
 add_executable(simulator_tests
   tests/unit_tests.cpp
+  tests/scene_tests.cpp
+  tests/placement_tests.cpp
+  tests/touching_tests.cpp
+  src/app/arm_collision.cpp
+  src/app/arm_model.cpp
   src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp
   src/kinematics.cpp
+  src/mesh_list.cpp
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/part_file.cpp
+  src/part_mesh.cpp
   src/png.cpp
+  src/ready_mesh.cpp
+  src/robot_model.cpp
+  src/scene_file.cpp
+  src/scene_layout.cpp
   src/simulated_arm.cpp
+  src/solids/part_bodies.cpp
+  src/solids/placement.cpp
+  src/solids/solid.cpp
+  src/solids/touching.cpp
   src/process.cpp
   src/selfcollision.cpp
   src/shapes.cpp
@@ -180,7 +215,7 @@ add_executable(simulator_tests
   src/urdf.cpp
 )
 target_include_directories(simulator_tests PRIVATE src)
-target_link_libraries(simulator_tests PRIVATE tinyxml2::tinyxml2)
+target_link_libraries(simulator_tests PRIVATE pathtracer tinyxml2::tinyxml2)
 target_compile_options(simulator_tests PRIVATE -Wall -Wextra)
 add_dependencies(simulator_tests part_normals)
 target_compile_definitions(simulator_tests PRIVATE
@@ -204,3 +239,34 @@ add_executable(pathtracer_tests
 target_link_libraries(pathtracer_tests PRIVATE pathtracer)
 target_compile_options(pathtracer_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(pathtracer_tests PRIVATE TEST_MESHES="${CMAKE_CURRENT_SOURCE_DIR}/model/assets")
+
+# Rigid bodies: falling, hitting, sliding, rolling and resting. It needs nothing but the standard library.
+file(GLOB PHYSICS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/*.cpp")
+add_library(physics STATIC ${PHYSICS_SOURCES})
+target_include_directories(physics PUBLIC src)
+# The same sums in the same order on every build, or the motion would not be the same to the last bit.
+target_compile_options(physics PRIVATE -Wall -Wextra -ffp-contract=off)
+
+# The physics against formulas, without a window or the graphics chip.
+#   cmake --build simulator/build --target physics_tests && simulator/build/physics_tests [words of a test's name]
+add_executable(physics_tests tests/physics_tests.cpp)
+target_link_libraries(physics_tests PRIVATE physics)
+target_compile_options(physics_tests PRIVATE -Wall -Wextra)
+
+# Films the physics with the path tracer. Not part of a normal build.
+#   cmake --build simulator/build --target physics_film && simulator/build/physics_film videos
+add_executable(physics_film EXCLUDE_FROM_ALL
+  tools/physics_film.cpp
+  src/mesh_list.cpp
+  src/normals.cpp
+  ${NORMALS_PARTS}
+  src/normalstore.cpp
+  src/png.cpp
+  src/ready_mesh.cpp
+  src/shapes.cpp
+  src/stl.cpp
+  src/video.mm
+)
+target_link_libraries(physics_film PRIVATE physics pathtracer
+  "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
+target_compile_options(physics_film PRIVATE -Wall -Wextra)

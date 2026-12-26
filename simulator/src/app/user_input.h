@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -20,11 +21,17 @@ struct InputQueue {
     void addTestText(const std::string& testText);
     void clearTextKeys();
 
+    // A field that has the focus takes every key but those that stop the real arm.
+    bool fieldTakes(int key) const;
+
     std::vector<KeyPress> textKeys;
     bool enterPressed = false;
     bool escapePressed = false;
+    bool tabPressed = false;
     std::vector<Shortcut> shortcuts;
     bool textFieldFocused = false;
+    bool motorsOn = false;
+    std::vector<std::filesystem::path> chosenFiles;  // Dropped on the window, or picked in the Mac's panel.
 
     double scrollNotches = 0;
     double lastScrollAt = -1;
@@ -61,5 +68,5 @@ std::optional<Shortcut> shortcutForTestCharacter(char character);
 std::optional<Shortcut> shortcutForTestName(const std::string& name);
 
 Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const Ui& ui, PointerHistory& history);
-void turnCameraUnlessTargetGrabbed(GLFWwindow* window, Pointer& pointer, bool targetGrabbed,
-                                   PointerHistory& history, ViewCamera& camera);
+void turnCameraUnlessHolding(GLFWwindow* window, Pointer& pointer, bool holdsSomething, PointerHistory& history,
+                             ViewCamera& camera);

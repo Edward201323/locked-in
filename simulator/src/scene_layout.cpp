@@ -1,0 +1,220 @@
+#include "scene_layout.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <tuple>
+
+#include "scene.h"
+
+namespace {
+
+const Part kFirstTable = [] {
+    Part table;
+    table.name = "table";
+    table.shape = PartShape::Table;
+    table.sizeMetres = {0.52, 0.40, 0.03};
+    table.xMetres = 0.09;
+    table.isPainted = false;
+    return table;
+}();
+
+auto valuesOf(Vec3 v) {
+    return std::make_tuple(v.x, v.y, v.z);
+}
+
+auto valuesOf(const Part& part) {
+    return std::tuple_cat(
+        std::tie(part.id, part.name, part.shape, part.stl, part.robot, part.followsArm, part.joints,
+                 part.keepsProportions, part.xMetres, part.yMetres, part.upMetres, part.color.hue, part.color.strength,
+                 part.color.brightness, part.isPainted),
+        valuesOf(part.sizeMetres), valuesOf(part.turnDegrees));
+}
+
+double sideAlong(Vec3 size, int axis) {
+    return axis == 0 ? size.x : axis == 1 ? size.y : size.z;
+}
+
+Mat4 turnOf(const Part& part) {
+    return rotationFromRpy(part.turnDegrees.x * kRadiansPerDegree, part.turnDegrees.y * kRadiansPerDegree,
+                           part.turnDegrees.z * kRadiansPerDegree);
+}
+
+Vec3 inPartsAxes(const Mat4& turn, Vec3 direction) {
+    return {turn.at(0, 0) * direction.x + turn.at(1, 0) * direction.y + turn.at(2, 0) * direction.z,
+            turn.at(0, 1) * direction.x + turn.at(1, 1) * direction.y + turn.at(2, 1) * direction.z,
+            turn.at(0, 2) * direction.x + turn.at(1, 2) * direction.y + turn.at(2, 2) * direction.z};
+}
+
+double farthestOf(const std::vector<Vec3>& points, Vec3 direction) {
+    double farthest = -1e300;
+    for (const Vec3& point : points) farthest = std::max(farthest, dot(point, direction));
+    return farthest;
+}
+
+double farthestOf(const studio::MeshData& mesh, Vec3 stretch, Vec3 direction) {
+    const float x = static_cast<float>(direction.x * stretch.x);
+    const float y = static_cast<float>(direction.y * stretch.y);
+    const float z = static_cast<float>(direction.z * stretch.z);
+    float farthest = 0;
+    for (size_t v = 0; v < mesh.vertices.size(); v += mesh.floatsPerVertex) {
+        const float* const at = &mesh.vertices[v];
+        farthest = std::max(farthest, at[0] * x + at[1] * y + at[2] * z);
+    }
+    return farthest;
+}
+
+bool surroundsArm(const Part& part) {
+    return part.followsArm || part.shape == PartShape::Table;
+}
+
+bool isAtSamePlace(const Part& a, const Part& b) {
+    return a.shape == b.shape && a.xMetres == b.xMetres && a.yMetres == b.yMetres && a.upMetres == b.upMetres &&
+           valuesOf(a.sizeMetres) == valuesOf(b.sizeMetres) && valuesOf(a.turnDegrees) == valuesOf(b.turnDegrees);
+}
+
+double tableCornerRadius(Vec3 size) {
+    return std::min({kTableCornerRadiusMetres, size.x / 2, size.y / 2});
+}
+
+double reachInPartsAxes(const Part& part, Vec3 direction) {
+    const Vec3 half = part.sizeMetres * 0.5;
+    const Vec3 along{half.x * direction.x, half.y * direction.y, half.z * direction.z};
+    switch (part.shape) {
+        case PartShape::Box:
+            return std::fabs(along.x) + std::fabs(along.y) + std::fabs(along.z);
+        case PartShape::Ball:
+            return length(along);
+        case PartShape::Cylinder:
+            return std::hypot(along.x, along.y) + std::fabs(along.z);
+        case PartShape::Stl:
+            return farthestOf(part.stl->welded, stretchOf(part), direction);
+        case PartShape::Table: {
+            const double radius = tableCornerRadius(part.sizeMetres);
+            return std::fabs(direction.x) * (half.x - radius) + std::fabs(direction.y) * (half.y - radius) +
+                   radius * std::hypot(direction.x, direction.y) + std::fabs(along.z);
+        }
+        case PartShape::Robot:
+            return farthestOf(part.robot->baseOutline, direction);
+    }
+}
+
+}
+
+Vec3 screenRgbOf(const PartColor& color) {
+    const double sixth = (color.hue - std::floor(color.hue)) * 6;
+    const auto channel = [&](double offset) {
+        const double fromPeak = std::fabs(std::fmod(sixth + offset, 6.0) - 3);
+        const double pure = std::clamp(fromPeak - 1, 0.0, 1.0);
+        return color.brightness * (1 - color.strength * (1 - pure));
+    };
+    return {channel(0), channel(4), channel(2)};
+}
+
+const Part* SceneLayout::find(int id) const {
+    const auto found = std::find_if(parts.begin(), parts.end(), [&](const Part& part) { return part.id == id; });
+    return found != parts.end() ? &*found : nullptr;
+}
+
+Part* SceneLayout::find(int id) {
+    return const_cast<Part*>(std::as_const(*this).find(id));
+}
+
+const Part& SceneLayout::arm() const {
+    return *std::find_if(parts.begin(), parts.end(), [](const Part& part) { return part.followsArm; });
+}
+
+bool operator==(const Part& a, const Part& b) {
+    return valuesOf(a) == valuesOf(b);
+}
+
+bool operator==(const SceneLayout& a, const SceneLayout& b) {
+    return a.floorZ == b.floorZ && a.parts == b.parts;
+}
+
+SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot) {
+    Part arm;
+    arm.id = 1;
+    arm.name = "SO-101";
+    arm.shape = PartShape::Robot;
+    arm.robot = robot;
+    arm.followsArm = true;
+    arm.upMetres = kFirstTable.sizeMetres.z;
+    Part table = kFirstTable;
+    table.id = 2;
+    const double baseLowZ = -reachMetres(arm, {0, 0, -1});
+    return {baseLowZ - arm.upMetres, {arm, table}};
+}
+
+SceneLayout surroundingsOfArm(const SceneLayout& layout) {
+    SceneLayout surroundings{layout.floorZ, {}};
+    std::copy_if(layout.parts.begin(), layout.parts.end(), std::back_inserter(surroundings.parts), surroundsArm);
+    return surroundings;
+}
+
+bool haveSameSurroundings(const SceneLayout& a, const SceneLayout& b) {
+    if (a.floorZ != b.floorZ) return false;
+    auto other = b.parts.begin();
+    for (const Part& part : a.parts) {
+        if (!surroundsArm(part)) continue;
+        other = std::find_if(other, b.parts.end(), surroundsArm);
+        if (other == b.parts.end() || !isAtSamePlace(part, *other)) return false;
+        ++other;
+    }
+    return std::none_of(other, b.parts.end(), surroundsArm);
+}
+
+Vec3 stretchOf(const Part& part) {
+    if (part.shape != PartShape::Stl) return {1, 1, 1};
+    const Vec3 natural = part.stl->mesh.high - part.stl->mesh.low;
+    const auto along = [](double size, double naturalSize) { return naturalSize > 0 ? size / naturalSize : 1; };
+    return {along(part.sizeMetres.x, natural.x), along(part.sizeMetres.y, natural.y),
+            along(part.sizeMetres.z, natural.z)};
+}
+
+bool isFlatAlong(const Part& part, int axis) {
+    return part.shape == PartShape::Stl && sideAlong(part.stl->mesh.high - part.stl->mesh.low, axis) <= 0;
+}
+
+bool isTurnedOnlyAboutZ(const Part& part) {
+    return std::fmod(part.turnDegrees.x, 360) == 0 && std::fmod(part.turnDegrees.y, 360) == 0;
+}
+
+double reachMetres(const Part& part, Vec3 direction) {
+    return reachInPartsAxes(part, inPartsAxes(turnOf(part), direction));
+}
+
+Mat4 worldFromPart(const Part& part, double floorZ) {
+    const double kThinnestMetres = 0.0003;  // A flat part would lie in the surface itself, and flicker.
+    double middleAboveLowest = reachMetres(part, {0, 0, -1});
+    if (part.shape == PartShape::Stl) middleAboveLowest = std::max(middleAboveLowest, kThinnestMetres);
+    return translation({part.xMetres, part.yMetres, floorZ + part.upMetres + middleAboveLowest}) * turnOf(part);
+}
+
+double Range::nearestTo(double value) const {
+    return std::min(std::max(value, low), high);
+}
+
+Range sideRangeOf(const Part& part, int axis) {
+    if (part.shape != PartShape::Table) return kPartSideMetres;
+    return axis == 2 ? kTableHeightMetres : kTableSideMetres;
+}
+
+double groundUpAt(const SceneLayout& layout, double x, double y) {
+    double highest = 0;
+    for (const Part& part : layout.parts) {
+        if (part.shape != PartShape::Table || !isTurnedOnlyAboutZ(part)) continue;
+        const Vec3 onTable = inPartsAxes(turnOf(part), {x - part.xMetres, y - part.yMetres, 0});
+        if (distanceFromTableOutline(part.sizeMetres, onTable.x, onTable.y) > 0) continue;
+        highest = std::max(highest, part.upMetres + part.sizeMetres.z);
+    }
+    return highest;
+}
+
+double distanceFromTableOutline(Vec3 tableSize, double x, double y) {
+    const double radius = tableCornerRadius(tableSize);
+    const double beyondX = std::fabs(x) - tableSize.x / 2 + radius;
+    const double beyondY = std::fabs(y) - tableSize.y / 2 + radius;
+    return std::hypot(std::max(beyondX, 0.0), std::max(beyondY, 0.0)) + std::min(std::max(beyondX, beyondY), 0.0) -
+           radius;
+}

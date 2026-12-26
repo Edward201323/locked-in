@@ -12,13 +12,28 @@ const vec3 kTableColor = vec3(0.115, 0.118, 0.122);
 
 uniform float uTableTop;
 uniform float uPaperHeight;
+uniform vec2 uPaperCentre;
 uniform vec2 uTableCentre;
 uniform vec2 uTableHalf;
+uniform vec2 uTableAcross;
+uniform float uPaperFlatRadiusMetres;
 const float kTableToleranceMetres = 0.001;
 const float kNoArmHeight = 0.0;
 
 float square(float x) {
     return x * x;
+}
+
+vec2 alongTable(vec2 way) {
+    return vec2(dot(way, uTableAcross), dot(way, vec2(-uTableAcross.y, uTableAcross.x)));
+}
+
+vec2 fromTableToRoom(vec2 way) {
+    return way.x * uTableAcross + way.y * vec2(-uTableAcross.y, uTableAcross.x);
+}
+
+vec2 onTableFromCentre(vec2 inRoom) {
+    return alongTable(inRoom - uTableCentre);
 }
 
 float distanceOutsideTable(vec2 fromCentre) {
@@ -56,11 +71,11 @@ vec2 textureToPaper(vec2 at) {
 void paperSurface(vec2 unrolled, out vec3 position, out vec3 normal) {
     float alongPaper = length(unrolled);
     vec2 outward = alongPaper > 1e-5 ? unrolled / alongPaper : vec2(1.0, 0.0);
-    float angle = clamp((alongPaper - kPaperFlatRadiusMetres) / kPaperCurveRadiusMetres, 0.0, 0.5 * PI);
-    float radius = min(alongPaper, kPaperFlatRadiusMetres) + kPaperCurveRadiusMetres * sin(angle);
-    float aboveCurve = max(alongPaper - kPaperFlatRadiusMetres - kPaperCurveRadiusMetres * 0.5 * PI, 0.0);
+    float angle = clamp((alongPaper - uPaperFlatRadiusMetres) / kPaperCurveRadiusMetres, 0.0, 0.5 * PI);
+    float radius = min(alongPaper, uPaperFlatRadiusMetres) + kPaperCurveRadiusMetres * sin(angle);
+    float aboveCurve = max(alongPaper - uPaperFlatRadiusMetres - kPaperCurveRadiusMetres * 0.5 * PI, 0.0);
     float height = kPaperCurveRadiusMetres * (1.0 - cos(angle)) + aboveCurve;
-    position = vec3(uTableCentre + outward * radius, uPaperHeight + height);
+    position = vec3(uPaperCentre + outward * radius, uPaperHeight + height);
     normal = vec3(-outward * sin(angle), cos(angle));
 }
 )";
@@ -93,11 +108,11 @@ uniform sampler2D uPaperLight;
 
 vec3 lightFromBelow(vec3 from, vec3 direction, float coneWidthPerMetre) {
     float toPaper = (from.z - uPaperHeight) / -direction.z;
-    vec2 onPaper = from.xy + direction.xy * toPaper - uTableCentre;
+    vec2 onPaper = from.xy + direction.xy * toPaper - uPaperCentre;
     vec3 paper = kPaperColor / PI * textureLod(uPaperLight, paperToTexture(onPaper), 5.0).rgb;
     float toTable = (from.z - uTableTop) / -direction.z;
     if (toTable < -kTableToleranceMetres) return paper;
-    vec2 onTable = from.xy + direction.xy * toTable - uTableCentre;
+    vec2 onTable = onTableFromCentre(from.xy + direction.xy * toTable);
     float spread = coneWidthPerMetre * max(toTable, 0.0);
     float level = log2(max(spread * float(textureSize(uTableLight, 0).x) / (2.0 * uTableHalf.x), 2.0));
     vec3 table = kTableColor / PI * textureLod(uTableLight, 0.5 + 0.5 * onTable / uTableHalf, level).rgb;
@@ -108,19 +123,19 @@ vec3 lightFromBelow(vec3 from, vec3 direction, float coneWidthPerMetre) {
 const char* const kObjectsOnPaper = R"(
 uniform bool uAnyObjectsOnPaper;
 uniform sampler2D uUnblockedOnPatch;
-uniform vec2 uPatchFromTableCentre;
+uniform vec2 uPatchFromPaperCentre;
 uniform vec2 uPatchHalf;
 
 float unblockedByObjects(vec2 onPaper) {
     if (!uAnyObjectsOnPaper) return 1.0;
-    vec2 onPatch = (onPaper - uPatchFromTableCentre) / uPatchHalf;
+    vec2 onPatch = (onPaper - uPatchFromPaperCentre) / uPatchHalf;
     bool isInPatch = max(abs(onPatch.x), abs(onPatch.y)) < 1.0;
     return isInPatch ? textureLod(uUnblockedOnPatch, 0.5 + 0.5 * onPatch, 0.0).r : 1.0;
 }
 
 float unblockedByObjectsWhereRayMeetsPaper(vec3 from, vec3 directionDown) {
     vec2 meeting = from.xy + directionDown.xy * (from.z - uPaperHeight) / -directionDown.z;
-    return unblockedByObjects(meeting - uTableCentre);
+    return unblockedByObjects(meeting - uPaperCentre);
 }
 )";
 
@@ -131,9 +146,7 @@ uniform sampler2DShadow uDomeShadows;
 const float kBelowConeWidthPerMetre = 0.3;
 const vec3 kBlockerRadiance = vec3(0.120, 0.116, 0.108);
 
-vec3 originOfDomeDirections() {
-    return vec3(uTableCentre, uTableTop);
-}
+uniform vec3 uOriginOfDomeDirections;
 
 vec2 onSoftboxTiles(int i, vec2 inTile) {
     return (vec2(i % kSoftboxTilesX, i / kSoftboxTilesX) + inTile) / vec2(kSoftboxTilesX, kSoftboxTilesY);
@@ -145,7 +158,7 @@ vec2 onDomeTiles(int i, vec2 inTile) {
 
 float unblockedByTable(vec2 fromCentre, float depthBelowTop, vec3 toLight) {
     const int kSteps = 4;
-    vec2 acrossTopLayer = toLight.xy / max(toLight.z, 1e-3) * depthBelowTop;
+    vec2 acrossTopLayer = alongTable(toLight.xy) / max(toLight.z, 1e-3) * depthBelowTop;
     float nearest = 1.0;
     for (int i = 0; i <= kSteps; ++i) {
         nearest = min(nearest, distanceOutsideTable(fromCentre + acrossTopLayer * float(i) / float(kSteps)));

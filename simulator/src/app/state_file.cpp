@@ -48,7 +48,7 @@ void writeMenu(std::ostream& out, const StateSources& from, double now) {
         separator = "|";
     }
     out << "\n";
-    out << "first_shown=" << menu.firstVisibleRow << "\n";
+    out << "first_shown=" << menu.recordingScroll.firstVisibleRow << "\n";
     out << "chosen=" << menu.selectedRecording << "\n";
     out << "playing=" << from.session.recordingName << "\n";
     out << "name_typed=" << menu.nameField << "\n";
@@ -113,6 +113,45 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "gliding=" << from.camera.gliding() << "\n";
 }
 
+const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "stl", "table", "so101"};
+
+void writePart(std::ostream& out, const Part& part, double floorZ) {
+    const Vec3 size = part.sizeMetres * 100;
+    const Vec3 middle = transformPoint(worldFromPart(part, floorZ), {}) * 100;
+    const PartColor& color = part.color;
+    out << part.name << ":" << nameOf(part.shape, kTestShapeNames) << ":" << size.x << " " << size.y << " " << size.z
+        << ":" << part.xMetres * 100 << " " << part.yMetres * 100 << " " << part.upMetres * 100 << ":"
+        << part.turnDegrees.x << " " << part.turnDegrees.y << " " << part.turnDegrees.z << ":" << color.hue << " "
+        << color.strength << " " << color.brightness << ":" << middle.x << " " << middle.y << " " << middle.z
+        << ":" << (part.followsArm ? "follows " : "") << (part.isPainted ? "" : "plain");
+}
+
+void writeScene(std::ostream& out, const StateSources& from) {
+    const SceneEditor& editor = from.editor;
+    const SceneLayout& layout = editor.layout();
+    out << "scene=" << editor.sceneName() << "\n";
+    out << "scene_unsaved=" << editor.hasUnsavedChanges() << "\n";
+    out << "scene_busy=" << editor.isBusy() << "\n";
+    out << "undo_steps=" << editor.undoStepCount() << "\n";
+    out << "picked=" << (editor.selected() ? editor.selected()->name : "") << "\n";
+    out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
+    out << "floor_cm=" << layout.floorZ * 100 << "\n";
+    out << "parts=";
+    const char* separator = "";
+    for (const Part& part : layout.parts) {
+        out << separator;
+        writePart(out, part, layout.floorZ);
+        separator = "|";
+    }
+    out << "\ninside_each_other=";
+    separator = "";
+    for (const Placement::Pair& pair : editor.insideEachOther()) {
+        out << separator << editor.nameOf(pair.partId) << "+" << editor.nameOf(pair.otherId);
+        separator = "|";
+    }
+    out << "\nfiles_asked_about=" << from.menu.build.filesAskedAbout.size() << "\n";
+}
+
 void writeStats(std::ostream& out, const StateSources& from) {
     const WindowSize window = windowSize(from.window);
     out << "samples_received=" << from.receiver.received << "\n";
@@ -120,6 +159,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "samples_malformed=" << from.receiver.malformed << "\n";
     out << "samples_per_second=" << from.stats.readings.samplesPerSecond << "\n";
     out << "fps=" << from.stats.readings.framesPerSecond << "\n";
+    out << "branch=" << builtFromBranch() << "\n";
     out << "latency_ms=" << from.stats.readings.latencyMs << "\n";
     writePose(out, "last_sample", from.armOnScreen.pose);
     out << "frames=" << from.stats.frames << "\n";
@@ -164,6 +204,7 @@ void writeState(std::ostream& out, const StateSources& from) {
     writePlaybackAndRecording(out, from.session, now);
     writeArm(out, from);
     writeView(out, from);
+    writeScene(out, from);
     writeStats(out, from);
     writeTracing(out, from.renderer.progress(), from.tracedViews);
 }

@@ -56,7 +56,7 @@ GLFWwindow* openWindow(const Options& options) {
     if (hidden) glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
 
     GLFWwindow* const window =
-        glfwCreateWindow(options.windowWidth, options.windowHeight, "SO-101 Simulator", nullptr, nullptr);
+        glfwCreateWindow(options.windowWidth, options.windowHeight, "so-101 physics sim", nullptr, nullptr);
     if (!window) {
         std::fprintf(stderr, "Could not open an OpenGL 4.1 window.\n");
         glfwTerminate();

@@ -397,6 +397,25 @@ SelfCollision::Nearest SelfCollision::nearest(const std::vector<Mat4>& linkPoses
     return best;
 }
 
+double SelfCollision::deepestInto(const DepthAt& depthAt, const std::vector<Mat4>& linkPoses, int linkLeftOut,
+                                  double atLeast) const {
+    double deepest = atLeast;
+    const auto deepestInSphere = [&](Vec3 centre, double radius) { return depthAt(centre) + radius; };
+    for (const Solid& solid : solids_) {
+        if (solid.link == linkLeftOut) continue;
+        const Mat4& pose = linkPoses[solid.link];
+        if (deepestInSphere(transformPoint(pose, solid.bounds.centre), solid.bounds.radius) <= deepest) continue;
+        for (const Cluster& cluster : solid.clusters) {
+            const Vec3 centre = transformPoint(pose, cluster.bounds.centre);
+            if (deepestInSphere(centre, cluster.bounds.radius) <= deepest) continue;
+            for (const Vec3& p : cluster.points) {
+                deepest = std::max(deepest, depthAt(transformPoint(pose, p)));
+            }
+        }
+    }
+    return deepest;
+}
+
 void SelfCollision::ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses, double clearanceMetres) {
     const double kExtraMetres = 0.0005;
     for (Pair& pair : pairs_) pair.ignoredMetres = 0;

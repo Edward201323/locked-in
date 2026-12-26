@@ -195,8 +195,32 @@ const Chip::ShapeOnChip& Chip::shapeOnChip(const Shape& shape) {
     return shapes_.at(&shape);
 }
 
+void Chip::forgetShapesLongUnused(const World& world) {
+    const int kWorldsKept = 200;  // By then the chip has long finished the last picture with the shape in it.
+    for (auto& [shape, onChip] : shapes_) ++onChip.worldsSinceUsed;
+    for (const std::shared_ptr<const Shape>& shape : world.shapes()) {
+        const auto onChip = shapes_.find(shape.get());
+        if (onChip != shapes_.end()) onChip->second.worldsSinceUsed = 0;
+    }
+    bool anyForgotten = false;
+    for (auto entry = shapes_.begin(); entry != shapes_.end();) {
+        const ShapeOnChip& onChip = entry->second;
+        if (onChip.worldsSinceUsed <= kWorldsKept) {
+            ++entry;
+            continue;
+        }
+        [shapesInMemory_ removeAllocation:onChip.triangles];
+        [shapesInMemory_ removeAllocation:onChip.corners];
+        [shapesInMemory_ removeAllocation:onChip.indices];
+        entry = shapes_.erase(entry);
+        anyForgotten = true;
+    }
+    if (anyForgotten) [shapesInMemory_ commit];
+}
+
 bool Chip::addNewShapes(const World& world) {
     const std::lock_guard<std::mutex> lock(shapesMutex_);
+    forgetShapesLongUnused(world);
     std::vector<ShapeOnChip*> newShapes;
     for (const std::shared_ptr<const Shape>& shape : world.shapes()) {
         const auto [position, isNew] = shapes_.try_emplace(shape.get());

@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 
+#include "../mesh_list.h"
 #include "../scene.h"
 #include "world.h"
 
@@ -11,7 +12,7 @@ namespace pathtracer {
 
 class StudioSet {
 public:
-    std::shared_ptr<const World> arrange(const std::vector<DrawItem>& items, const std::vector<Mesh>& meshes,
+    std::shared_ptr<const World> arrange(const std::vector<DrawItem>& items, const MeshList& meshes,
                                          bool tableGrid);
 
 private:
@@ -21,10 +22,10 @@ private:
         Vec3 printedAlong;
     };
 
-    void prepareNewMeshes(const std::vector<DrawItem>& items, const std::vector<Mesh>& meshes);
+    void forgetMeshesNotIn(const std::vector<DrawItem>& items);
+    void prepareNewMeshes(const std::vector<DrawItem>& items, const MeshList& meshes);
 
     std::map<int, PreparedMesh> prepared_;
-    std::shared_ptr<const Shape> tableSlab_;
 };
 
 }

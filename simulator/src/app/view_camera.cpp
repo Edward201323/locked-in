@@ -5,8 +5,6 @@
 
 #include <GLFW/glfw3.h>
 
-#include "arm_collision.h"
-
 namespace {
 
 const Vec3 kArmCentre{0.07, 0, 0.12};
@@ -47,9 +45,8 @@ CameraPose poseOf(ViewPreset view, const CameraPose& home) {
 
 }
 
-ViewCamera::ViewCamera(const Options& options, double platformTopZ)
-    : limits_{kArmCentre, kClearOfArmMetres, platformTopZ + kEyeAboveSurfaceMetres},
-      lowestEyeZ_(platformTopZ - kPlatformHeight + kEyeAboveSurfaceMetres),
+ViewCamera::ViewCamera(const Options& options, const SceneLayout& layout)
+    : layout_(layout),
       animatesViewChanges_(options.screenshotPath.empty() && options.tracedPath.empty() && options.benchFrames == 0),
       movedAt_(glfwGetTime()) {
     if (options.cameraPlacement) {
@@ -89,8 +86,19 @@ std::optional<ScreenPoint> ViewCamera::project(Vec3 point, ViewSize view) const 
     return ScreenPoint{x, y, depth};
 }
 
+CameraPose ViewCamera::besideArm(CameraPose fromStartingPlace) const {
+    const Mat4 worldFromArm = worldFromPart(layout_.arm(), layout_.floorZ);
+    const double turned = std::atan2(worldFromArm.at(1, 0), worldFromArm.at(0, 0));
+    const Mat4 withoutLean = translation(transformPoint(worldFromArm, {})) * rotationAboutAxis({0, 0, 1}, turned);
+    return {transformPoint(withoutLean, fromStartingPlace.eye), fromStartingPlace.headingRadians + turned,
+            fromStartingPlace.pitchRadians};
+}
+
 void ViewCamera::goToPreset(ViewPreset view, const std::vector<Vec3>& armOutline) {
-    const CameraPose target = poseOf(view, home_);
+    goTo(besideArm(poseOf(view, home_)), armOutline);
+}
+
+void ViewCamera::goTo(const CameraPose& target, const std::vector<Vec3>& armOutline) {
     if (!animatesViewChanges_) {
         pose = target;
         return;
@@ -101,7 +109,11 @@ void ViewCamera::goToPreset(ViewPreset view, const std::vector<Vec3>& armOutline
         glide_.reset();
         return;
     }
-    const CameraGlide path(pose, target, limits_, armOutline);
+    const Mat4 worldFromArm = worldFromPart(layout_.arm(), layout_.floorZ);
+    const double standsAt = layout_.floorZ + layout_.arm().upMetres;
+    const GlideLimits limits{transformPoint(worldFromArm, kArmCentre), kClearOfArmMetres,
+                             standsAt + kEyeAboveSurfaceMetres};
+    const CameraGlide path(pose, target, limits, armOutline);
     glide_ = Glide{path, glfwGetTime()};
 }
 
@@ -138,5 +150,5 @@ void ViewCamera::moveWithKeys(const MoveKeys& held, bool textFieldFocused, doubl
         const int right = held.right - held.left;
         pose.eye = pose.eye + a.forward * (step * forward) + a.right * (step * right);
     }
-    pose.eye.z = std::max(pose.eye.z, lowestEyeZ_);
+    pose.eye.z = std::max(pose.eye.z, layout_.floorZ + kEyeAboveSurfaceMetres);
 }

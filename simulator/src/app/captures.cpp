@@ -14,12 +14,6 @@ namespace {
 const double kFrameMayComeEarlySeconds = 0.002;
 const double kPictureToastSeconds = 3;
 
-std::filesystem::path projectDir(const Options& options) {
-    std::filesystem::path streamerDir = options.streamerDir;
-    if (!streamerDir.has_filename()) streamerDir = streamerDir.parent_path();
-    return streamerDir.parent_path();
-}
-
 std::filesystem::path newStampedPath(const std::filesystem::path& folder, const std::string& extension) {
     std::error_code ignored;
     std::filesystem::create_directories(folder, ignored);

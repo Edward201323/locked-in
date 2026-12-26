@@ -3,8 +3,10 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "mesh_list.h"
 #include "scene.h"
 #include "styles/style.h"
 
@@ -16,8 +18,9 @@ public:
 
     const std::string& style() const { return name_; }
 
-    int addMesh(const Mesh& mesh);
-    const std::vector<Mesh>& meshes() const { return meshes_; }
+    int addMesh(Mesh mesh) { return meshes_.add(std::move(mesh)); }
+    MeshList& meshes() { return meshes_; }
+    const MeshList& meshes() const { return meshes_; }
 
     void render(int width, int height, double seconds, const SceneView& scene, const std::vector<DrawItem>& items);
     void prepareOtherStyles(int width, int height, const SceneView& scene, const std::vector<DrawItem>& items);
@@ -32,7 +35,7 @@ private:
     bool prepare(const std::string& name, std::string& error);
 
     const pathtracer::Settings& tracing_;
-    std::vector<Mesh> meshes_;  // Declared before startedStyles_: styles use the meshes until they are destroyed.
+    MeshList meshes_;  // Declared before startedStyles_: styles use the meshes and hold handles until they are destroyed.
     std::map<std::string, std::unique_ptr<Style>> startedStyles_;
     std::string name_;
     long frames_ = 0;

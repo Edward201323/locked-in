@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -64,6 +66,7 @@ const int kLastCharacter = 126;
 const double kTextHeightPerSize = 1.36;
 const double kParagraphSpacingPerSize = 1.35;
 const double kFieldTextSize = 13;
+const double kNumberNameSize = 12;
 
 Color faded(Color color, float by) {
     color.a *= by;
@@ -86,6 +89,23 @@ int indexInFont(unsigned char character) {
 
 double secondsNow() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::string shortNumber(double value) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.2f", value);
+    std::string number = text;
+    number.erase(number.find_last_not_of('0') + 1);
+    if (number.back() == '.') number.pop_back();
+    return number == "-0" ? "0" : number;
+}
+
+std::optional<double> numberIn(const std::string& text) {
+    if (text.empty()) return std::nullopt;
+    char* end = nullptr;
+    const double number = std::strtod(text.c_str(), &end);
+    if (*end != '\0') return std::nullopt;
+    return number;
 }
 
 struct LabelWithKey {
@@ -166,12 +186,6 @@ void Ui::makeVertexArray() {
     glBindVertexArray(0);
 }
 
-void Ui::setKeyPresses(const std::vector<KeyPress>& presses, bool enter, bool escape) {
-    presses_ = presses;
-    enter_ = enter;
-    escape_ = escape;
-}
-
 std::string Ui::takeCopied() {
     std::string copied;
     copied.swap(copied_);
@@ -187,8 +201,9 @@ void Ui::begin(int widthPixels, int heightPixels, double pixelsPerPoint, double 
     mouseY_ = mouseY;
     clicked_ = clicked;
     held_ = held;
-    if (!held && !clicked) draggedSlider_ = -1;
+    if (!isHeld()) draggedSlider_ = -1;
     keepsFocusThisFrame_ = false;
+    typedNumberProblem_.clear();
     ++frame_;
     vertices_.clear();
     batches_.assign(1, {0, false, {}});
@@ -396,6 +411,11 @@ void Ui::icon(Icon kind, double centreX, double centreY, double size, Color colo
         ring(centreX, centreY, 6.6 * unit, stroke, color);
         dot(0, 0, 3.2);
         break;
+    case Icon::Build:
+        lines({{0, -7}, {6.5, -3.5}, {6.5, 3.5}, {0, 7}, {-6.5, 3.5}, {-6.5, -3.5}, {0, -7}});
+        lines({{-6.5, -3.5}, {0, 0}, {6.5, -3.5}});
+        lines({{0, 0}, {0, 7}});
+        break;
     case Icon::View:
         lines({{-7, -3.5}, {-3.5, -3.5}, {-2, -6}, {2, -6}, {3.5, -3.5}, {7, -3.5}, {7, 6}, {-7, 6}, {-7, -3.5}});
         ring(centreX, centreY + 1 * unit, 2.7 * unit, stroke, color);
@@ -487,9 +507,15 @@ void Ui::labelWithKey(const Box& box, const std::string& label, double size, Col
     if (!key.empty()) textInRow(left + wordsWidth + kGap, box.y + 0.4, box.h, key, keySize, keyInk);
 }
 
-bool Ui::button(double x, double y, double w, double h, const std::string& label, bool active) {
-    const bool hovered = hovering(x, y, w, h);
-    const bool clicked = addClickable(label, hovered);
+bool Ui::button(double x, double y, double w, double h, const std::string& label, bool active, bool enabled) {
+    const bool hovered = enabled && hovering(x, y, w, h);
+    const bool clicked = addClickable(label, hovered) && enabled;
+    if (!enabled) {
+        const float kFade = 0.4f;
+        rect(x, y, w, h, faded(theme::button, kFade), 4);
+        labelWithKey({x, y, w, h}, label, 12.5, faded(theme::text, kFade), faded(theme::faint, kFade), true);
+        return false;
+    }
     if (active) {
         rect(x, y, w, h, theme::accent, 4);
         if (hovered) rect(x, y, w, h, {1, 1, 1, 0.10f}, 4);
@@ -670,19 +696,20 @@ void Ui::clickTextField(int id, double textLeft, const std::string& text) {
     }
 }
 
-FieldResult Ui::editTextField(double textLeft, std::string& text, size_t maxLength) {
+FieldResult Ui::editTextField(double textLeft, TypedText kind, std::string& text, size_t maxLength) {
     if (selectsAllWhenFocused_) edit_.selectAll(text);
     selectsAllWhenFocused_ = false;
     edit_.keepWithin(text);
     if (!held_) selecting_ = false;
     if (selecting_ && !clicked_) edit_.selectTo(cursorPositionAt(mouseX_, textLeft, text));
-    for (const KeyPress& press : presses_) edit_.apply(press, text, maxLength, copied_);
-    if (!enter_ && !escape_) return FieldResult::Editing;
+    for (const KeyPress& press : keys_.presses) edit_.apply(press, kind, text, maxLength, copied_);
+    if (!keys_.enter && !keys_.escape) return FieldResult::Editing;
     focused_ = -1;
-    return escape_ ? FieldResult::Cancelled : FieldResult::Accepted;
+    return keys_.escape ? FieldResult::Cancelled : FieldResult::Accepted;
 }
 
-void Ui::drawTextField(const Box& box, double textLeft, const std::string& text, bool isFocused, bool hovered) {
+void Ui::drawTextField(const Box& box, double textLeft, const std::string& text, bool isFocused, bool hovered,
+                       bool enabled) {
     const int kFramesPerBlink = 30;
     auto positionOf = [&](size_t index) { return textLeft + textWidth(text.substr(0, index), kFieldTextSize); };
     Color border = hovered ? theme::faint : theme::field;
@@ -693,7 +720,7 @@ void Ui::drawTextField(const Box& box, double textLeft, const std::string& text,
         const double left = positionOf(edit_.selectionBegin());
         rect(left, box.y + 4, positionOf(edit_.selectionEnd()) - left, box.h - 8, theme::accent, 1);
     }
-    textInRow(textLeft, box.y, box.h, text, kFieldTextSize, theme::strong);
+    textInRow(textLeft, box.y, box.h, text, kFieldTextSize, faded(theme::strong, enabled ? 1.0f : 0.4f));
     const bool showsCursor = selecting_ || frame_ / kFramesPerBlink % 2 == 0;
     if (isFocused && showsCursor) rect(positionOf(edit_.cursor()), box.y + 5, 1.5, box.h - 10, theme::strong);
 }
@@ -705,9 +732,96 @@ FieldResult Ui::textField(int id, double x, double y, double w, std::string& tex
     if (clicked_ && hovered) clickTextField(id, textLeft, text);
     const bool isFocused = focused_ == id;
     FieldResult result = FieldResult::Editing;
-    if (isFocused) result = editTextField(textLeft, text, maxLength);
+    if (isFocused) result = editTextField(textLeft, TypedText::Name, text, maxLength);
     drawTextField(box, textLeft, text, isFocused, hovered);
     return result;
+}
+
+bool Ui::editNumber(const NumberField& field, double textLeft, double& value) {
+    const size_t kLongestNumber = 8;
+    if (editedNumber_ != field.id) {
+        editedNumber_ = field.id;
+        numberText_ = shortNumber(value);
+        numberBeforeEditing_ = value;
+    }
+    const std::string textBefore = numberText_;
+    const double valueBefore = value;
+    const FieldResult result = editTextField(textLeft, TypedText::Number, numberText_, kLongestNumber);
+    if (result == FieldResult::Cancelled) {
+        value = numberBeforeEditing_;
+        return value != valueBefore;
+    }
+    if (keys_.tab) {
+        focused_ = -1;
+        focusesNextNumber_ = true;
+    }
+    const std::optional<double> typed = numberIn(numberText_);
+    const bool fits = typed && *typed >= field.low && *typed <= field.high;
+    if (!fits) {
+        typedNumberProblem_ =
+            std::string(field.name) + " can be " + shortNumber(field.low) + " to " + shortNumber(field.high) + ".";
+        return false;
+    }
+    if (numberText_ == textBefore) return false;
+    value = *typed;
+    return value != valueBefore;
+}
+
+bool Ui::dragNumber(const NumberField& field, bool pressed, double& value) {
+    const double kDragBeginsAfterPoints = 3;
+    if (pressed) numberPress_ = NumberPress{field.id, mouseX_, value, false};
+    if (!numberPress_ || numberPress_->id != field.id) return false;
+    const double pointsDragged = mouseX_ - numberPress_->mouseX;
+    if (isHeld() && std::fabs(pointsDragged) > kDragBeginsAfterPoints) numberPress_->isDrag = true;
+    if (!isHeld()) {
+        if (!numberPress_->isDrag) focus(field.id);
+        numberPress_.reset();
+        return false;
+    }
+    if (!numberPress_->isDrag) return false;
+    const double steps = std::round(pointsDragged);
+    const double wanted = numberPress_->value + steps * field.perPointDragged;
+    const double before = value;
+    value = std::min(std::max(wanted, field.low), field.high);
+    return value != before;
+}
+
+bool Ui::numberField(const NumberField& field, double x, double y, double w, double& value, bool enabled) {
+    const double kHeight = 26;
+    const Box box{x, y, w, kHeight};
+    const double textLeft = x + 8 + textWidth(field.shortName, kNumberNameSize) + 6;
+    const bool hovered = enabled && hovering(box.x, box.y, box.w, box.h);
+    const bool clicked = addClickable(field.name, hovered) && enabled;
+    const bool clickedByMouse = clicked && hovered && clicked_;
+    const bool reachedWithTab = enabled && focusesNextNumber_;
+    if (reachedWithTab) focusesNextNumber_ = false;
+    if (clicked && focused_ == field.id) {
+        clickTextField(field.id, textLeft, numberText_);
+    } else if ((clicked && !clickedByMouse) || reachedWithTab) {
+        focus(field.id);
+    }
+    if (reachedWithTab) keys_ = {};
+
+    const bool startsPress = clickedByMouse && focused_ != field.id;
+    const bool dragged = enabled && dragNumber(field, startsPress, value);
+    const bool wasFocused = focused_ == field.id;
+    const bool typed = wasFocused && editNumber(field, textLeft, value);
+    const bool isFocused = focused_ == field.id;
+    const std::string text = isFocused ? numberText_ : shortNumber(value);
+    const bool isBeingDragged = numberPress_ && numberPress_->id == field.id;
+    drawTextField(box, textLeft, text, isFocused, hovered || isBeingDragged, enabled);
+    const float fade = enabled ? 1.0f : 0.4f;
+    textInRow(x + 8, y, kHeight, field.shortName, kNumberNameSize, faded(theme::label, fade));
+    return dragged || typed;
+}
+
+bool Ui::swatch(double x, double y, double size, const std::string& label, Color color, bool selected) {
+    const bool hovered = hovering(x, y, size, size);
+    const bool clicked = addClickable(label, hovered);
+    if (selected || hovered) rect(x - 2, y - 2, size + 4, size + 4, selected ? theme::strong : theme::faint, 5);
+    if (selected) rect(x - 0.5, y - 0.5, size + 1, size + 1, theme::panel, 4);
+    rect(x, y, size, size, color, 3);
+    return clicked;
 }
 
 void Ui::drawBatch(const Batch& batch, size_t endVertex) {
@@ -734,9 +848,10 @@ void Ui::end() {
     panelsLast_ = panels_;
     if ((clicked_ || scriptedClickMatched_) && !keepsFocusThisFrame_) focused_ = -1;
     scriptedClickMatched_ = false;
-    presses_.clear();
-    enter_ = false;
-    escape_ = false;
+    if (focused_ != editedNumber_) editedNumber_ = -1;
+    focusesNextNumber_ = false;
+    if (!isHeld()) numberPress_.reset();
+    keys_ = {};
     if (vertices_.empty()) return;
     glViewport(0, 0, widthPixels_, heightPixels_);
     glDisable(GL_DEPTH_TEST);

@@ -53,7 +53,7 @@ vec3 smoothedSoftboxLight() {
 }
 
 void main() {
-    vec3 position = vec3(uTableCentre + (vTexCoord * 2.0 - 1.0) * uTableHalf, uTableTop);
+    vec3 position = vec3(uTableCentre + fromTableToRoom((vTexCoord * 2.0 - 1.0) * uTableHalf), uTableTop);
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     if (uStage == kDomeStage) {
         const float kSoftenRadiusMetres = 0.022;
@@ -102,14 +102,14 @@ struct LitPaper {
 };
 
 vec2 movedOutsideTable(vec2 fromCentre, float outside) {
-    vec2 step = vec2(1e-4, 0.0);
-    vec2 slope = vec2(distanceOutsideTable(fromCentre + step) - outside,
-                      distanceOutsideTable(fromCentre + step.yx) - outside);
-    return fromCentre + normalize(slope) * (kJustOutsideTableMetres - outside);
+    vec2 q = abs(fromCentre) - uTableHalf + kTableCornerRadiusMetres;
+    vec2 towardNearestSide = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    vec2 outward = max(q.x, q.y) > 0.0 ? normalize(max(q, 0.0)) : towardNearestSide;
+    return fromCentre + sign(fromCentre) * outward * (kJustOutsideTableMetres - outside);
 }
 
-vec3 wallLampLight(float fromTable) {
-    return vec3(0.98, 0.99, 1.02) * 0.95 * smoothstep(0.35, 3.2, fromTable);
+vec3 wallLampLight(float fromCentre) {
+    return vec3(0.98, 0.99, 1.02) * 0.95 * smoothstep(0.35, 3.2, fromCentre);
 }
 
 int nextPointLightingPaper(int i) {
@@ -120,7 +120,7 @@ PaperLight paperLightFrom(int i, PaperPoint point) {
     const vec3 kTableRadiance = kTableColor * 0.35;
     bool isDome = i >= kSoftboxPoints;
     float pointsRepresented = isDome ? float(kDomePointStep) : 1.0;
-    vec3 toLight = uLightPosition[i].xyz - (isDome ? originOfDomeDirections() : point.position);
+    vec3 toLight = uLightPosition[i].xyz - (isDome ? uOriginOfDomeDirections : point.position);
     float squaredDistance = dot(toLight, toLight);
     toLight *= inversesqrt(squaredDistance);
     float cosine = dot(point.normal, toLight);
@@ -161,7 +161,7 @@ void main() {
     bool isArmAndObjectsStage = uStage == kArmAndObjectsStage;
     vec3 position, normal;
     paperSurface(textureToPaper(vTexCoord), position, normal);
-    vec2 fromCentre = position.xy - uTableCentre;
+    vec2 fromCentre = onTableFromCentre(position.xy);
     float outside = distanceOutsideTable(fromCentre);
     if (outside < kUnderTableEdgeMetres) {
         fragColor = vec4(vec3(isArmAndObjectsStage ? 1.0 : 0.0), 1.0);
@@ -169,7 +169,7 @@ void main() {
     }
     if (outside < kJustOutsideTableMetres) {
         fromCentre = movedOutsideTable(fromCentre, outside);
-        position.xy = uTableCentre + fromCentre;
+        position.xy = uTableCentre + fromTableToRoom(fromCentre);
     }
     PaperPoint point = PaperPoint(position, normal, fromCentre, outside < kNearTableMetres);
     LitPaper lit = lightPaper(point);
@@ -182,7 +182,7 @@ in vec2 vTexCoord;
 uniform int uStage;
 uniform sampler2D uLightWithAndWithoutObjects;
 uniform sampler2D uBlockerHeights;
-uniform vec2 uPatchFromTableCentre;
+uniform vec2 uPatchFromPaperCentre;
 uniform vec2 uPatchHalf;
 layout(location = 0) out vec4 outLightWithAndWithoutObjects;
 layout(location = 1) out float outBlockerHeight;
@@ -197,8 +197,8 @@ float lightWithoutObjects(int i, vec3 toLight, vec2 fromTableCentre) {
 
 void measure() {
     const float kSoftenRadiusMetres = 0.006;
-    vec3 position = vec3(uTableCentre + uPatchFromTableCentre + (vTexCoord * 2.0 - 1.0) * uPatchHalf, uPaperHeight);
-    vec2 fromTableCentre = position.xy - uTableCentre;
+    vec3 position = vec3(uPaperCentre + uPatchFromPaperCentre + (vTexCoord * 2.0 - 1.0) * uPatchHalf, uPaperHeight);
+    vec2 fromTableCentre = onTableFromCentre(position.xy);
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec2 fromSoftboxes = vec2(0.0, 1e-6);
     vec2 fromDome = vec2(0.0, 1e-6);
@@ -213,7 +213,7 @@ void measure() {
     int placeIn4x4 = indexIn4x4(pixel);
     float radius = kSoftenRadiusMetres * sqrt((float(placeIn4x4) + 0.5) / 16.0);
     for (int i = kSoftboxPoints; i < kFirstPointBelow; ++i) {
-        float light = lightWithoutObjects(i, uLightPosition[i].xyz - originOfDomeDirections(), fromTableCentre);
+        float light = lightWithoutObjects(i, uLightPosition[i].xyz - uOriginOfDomeDirections, fromTableCentre);
         float turn = float(i) + kGoldenAngle * float(placeIn4x4);
         float unblocked = unblockedInShadowMap(i, position + vec3(cos(turn), sin(turn), 0.0) * radius);
         fromDome += vec2(unblocked, 1.0) * light / float(kLightQuarters);

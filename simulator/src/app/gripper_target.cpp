@@ -12,7 +12,7 @@ namespace {
 
 const double kSmallestGrabRadiusPoints = 14;
 const double kMetresPerWheelNotch = 0.01;
-const double kLowestAboveSurface = 0.005;
+const double kLeastFromSurfaces = 0.005;
 const double kGrabRadiusFactor = 1.6;
 const int kIterationsPerFrame = 20;
 const int kIterationsPerStartingPose = 16;
@@ -21,6 +21,10 @@ JointsPenetrationMetres penetrationOf(const ArmCollision& collision) {
     return [&collision](const std::vector<double>& modelJoints) {
         return collision.penetrationWithMarginMetres(modelJoints);
     };
+}
+
+Vec3 inArmFrame(const ArmCollision& collision, Vec3 inRoom) {
+    return transformPoint(inverse(collision.worldFromArm()), inRoom);
 }
 
 std::vector<IkJoint> ikChainWithin(const Arm& arm, const Sliders& sliders) {
@@ -81,14 +85,13 @@ void dragTargetWithMouse(GripperTarget& target, const Pointer& pointer, const Vi
     const Vec3 grabbedPoint = target.position - target.grabOffset;
     target.position = pointUnderMouse(grabbedPoint, pointer, camera, view) + target.grabOffset;
     target.position = target.position + camera.axes().forward * (wheelNotches * kMetresPerWheelNotch);
-    const double lowest = collision.surfaceHeightAt(target.position.x, target.position.y) + kLowestAboveSurface;
-    target.position.z = std::max(target.position.z, lowest);
+    target.position = collision.pushedOutOfSurfaces(target.position, kLeastFromSurfaces);
 }
 
 bool pullArmToTarget(GripperTarget& target, const Arm& arm, const ArmCollision& collision, Sliders& sliders) {
     std::vector<double> modelJoints = modelJointsFor(arm, sliders.goal);
-    target.missDistance = solveIk(arm.robot, modelJoints, ikChainWithin(arm, sliders), arm.tipLink, target.position,
-                                  kIterationsPerFrame, penetrationOf(collision));
+    target.missDistance = solveIk(arm.robot, modelJoints, ikChainWithin(arm, sliders), arm.tipLink,
+                                  inArmFrame(collision, target.position), kIterationsPerFrame, penetrationOf(collision));
     const Pose goalBefore = sliders.goal;
     setSliderGoal(arm, modelJoints, sliders);
     return sliders.goal != goalBefore;
@@ -100,12 +103,14 @@ void reachTargetFromAnotherPose(const GripperTarget& target, const Arm& arm, con
     const JointsPenetrationMetres penetration = penetrationOf(collision);
     std::vector<double> modelJoints = modelJointsFor(arm, sliders.goal);
     const double miss = solveIkAnywhere(arm.robot, modelJoints, ikChainWithin(arm, sliders), arm.tipLink,
-                                        target.position, kIterationsPerStartingPose, penetration);
+                                        inArmFrame(collision, target.position), kIterationsPerStartingPose,
+                                        penetration);
     if (miss < kReachTolerance && penetration(modelJoints) <= 0) setSliderGoal(arm, modelJoints, sliders);
 }
 
-void moveTargetToTip(GripperTarget& target, const Arm& arm, const Pose& goal) {
-    target.position = tipPosition(arm, forwardKinematics(arm.robot, modelJointsFor(arm, goal)));
+void moveTargetToTip(GripperTarget& target, const Arm& arm, const ArmCollision& collision, const Pose& goal) {
+    const Vec3 tip = tipPosition(arm, forwardKinematics(arm.robot, modelJointsFor(arm, goal)));
+    target.position = transformPoint(collision.worldFromArm(), tip);
     target.missDistance = 0;
 }
 

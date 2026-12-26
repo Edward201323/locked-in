@@ -1,9 +1,8 @@
 #pragma once
 
-#include <vector>
+#include <memory>
 
 #include "math3d.h"
-#include "stl.h"
 
 enum class Role {
     Platform,
@@ -21,11 +20,14 @@ struct Material {
     double metallic = 0;
 };
 
+using MeshHandle = std::shared_ptr<const int>;
+
 struct DrawItem {
     int meshIndex = 0;
     Mat4 model;
     Material material;
     Role role = Role::Printed;
+    MeshHandle handleIfAny;
 };
 
 struct SceneView {

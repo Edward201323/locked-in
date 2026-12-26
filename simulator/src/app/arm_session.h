@@ -73,6 +73,7 @@ public:
     bool slidersMoveScreenArm() const;
     bool slidersUsable() const;
     bool countingDown() const;
+    double recordingIntoTableMetres(const std::string& name) const;
 
     void start(Source kind, const std::string& recordingName = "");
     void stop();
