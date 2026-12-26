@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <numeric>
 
-#include "mass.h"
-
 namespace physics {
 
 namespace {
@@ -334,6 +332,17 @@ void bounce(Joint& joint, Row* rows, std::vector<Mover>& movers) {
     }
 }
 
+Mass massOf(const std::vector<Piece>& pieces) {
+    Mass mass;
+    for (const Piece& piece : pieces) {
+        const double density = piece.material.density;
+        const Mass own{density * piece.shape->volume, piece.shape->centreOfMass,
+                       scaledColumns(piece.shape->inertiaPerDensity, {density, density, density})};
+        mass = together(mass, movedBy(own, piece.pose));
+    }
+    return mass;
+}
+
 }
 
 BodyPlan bodyOf(ShapePtr shape, const Pose& pose, const Material& material, Motion motion) {
@@ -350,13 +359,7 @@ int World::add(const BodyPlan& plan) {
     if (plan.motion == Motion::OnPath) body.path = plan.path;
     const Pose start = body.path ? body.path(seconds()) : plan.pose;
     if (plan.motion == Motion::Free) {
-        Mass mass;
-        for (const Piece& piece : plan.pieces) {
-            const double density = piece.material.density;
-            const Mass own{density * piece.shape->volume, piece.shape->centreOfMass,
-                           scaledColumns(piece.shape->inertiaPerDensity, {density, density, density})};
-            mass = together(mass, movedBy(own, piece.pose));
-        }
+        const Mass mass = plan.mass ? *plan.mass : massOf(plan.pieces);
         const MainAxes axes = mainAxesOf(mass.inertia);
         body.givenAxes = opposite(Pose{mass.centre, axes.turn});
         body.mass = mass.kg;

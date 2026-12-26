@@ -28,7 +28,7 @@
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
 | The scene: its things and their limits and places | `src/scene_layout.h` (`Part` with its `PartShape`: tables and robots are parts too; `SceneLayout`, `worldFromPart`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
-| What parts are made of (weight, friction, bounce and look), their mass, and gravity | the table: `src/materials.h`; `makeOf`, `materialOf`, `massKg` in `src/scene_layout.cpp`; how a part is drawn with its look: `src/part_looks.cpp`. They are saved and undone. The numbers move nothing yet |
+| What parts are made of (weight, friction, bounce and look), their mass, and gravity | the table: `src/materials.h`; `makeOf`, `materialOf`, `massKg` in `src/scene_layout.cpp`; how a part is drawn with its look: `src/part_looks.cpp`. They are saved and undone. The physics takes the same numbers (`physicsOf`) |
 | Keeping things out of each other | `src/solids/`: `placement.cpp` (`Placement`: how far a part can go, what is in the way, what it carries, a free place for a new one), `touching.cpp` (whether two things are inside each other, where they meet), `solid.cpp` (their real shape), `part_bodies.cpp` (from a `Part` to its solids) |
 | Robots as parts | `src/robot_model.cpp` (`RobotModel`); the one with `followsArm` is the arm, the others stand still |
 | Keeping the arm off every table and the floor | `src/app/arm_collision.cpp` (`Surfaces`, `ArmCollision` reads the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`. The arm is not stopped by other parts, they are only marked |
@@ -56,7 +56,8 @@
 | Light and materials | lamps and sky, a table with one row for each preset of the View page: `src/styles/studio/light_rig.cpp`; materials: `materials.cpp` beside it; how light behaves when traced: `src/pathtracer/path.h`, `surfaces.h`, `reflection.h`, `plastic.h`, `lamps.h`, `paper.h` (each compiled as C++ and as Metal); wood grain and brushed metal: `patterns.h` there (Studio's shader has the same text) |
 | Noise filter | `src/pathtracer/denoise.metal`; how many samples go where: `sample_plan.metal`; its order: `metal_exposure.mm` |
 | Tracer on the processor (the reference) | `src/pathtracer/exposure.cpp`, `tree.cpp` |
-| Physics: things that fall, slide, roll, stack and are pushed. Not in the window yet | `src/physics/world.h` (`World`, `BodyPlan`, `Playback`; a copy of a `World` is its saved state); the solver, sleeping, all its settings: `world.cpp`; weights, friction, bounce: `material.h` |
+| Physics of the scene that is placed: from its parts to bodies (`bodiesOf`), and the run (`ScenePhysics`: play, pause, step, stop) | `src/app/scene_physics.cpp`. It never writes into `SceneLayout` |
+| Physics: things that fall, slide, roll, stack and are pushed | `src/physics/world.h` (`World`, `BodyPlan`, `Playback`; a copy of a `World` is its saved state); the solver, sleeping, all its settings: `world.cpp`; what friction and bounce do: `material.h`, their numbers: `src/materials.h` |
 | Physics: shapes and where they touch | `src/physics/shape.cpp` (`polytope` takes any convex shape), `nearest.cpp` (the nearest points, when two will meet), `contact_points.cpp`; weight and inertia: `mass.cpp`; turns and poses: `rigid.h` |
 | Physics: films of it | `tools/physics_film.cpp` |
 
@@ -85,7 +86,7 @@ No arm:
 
 | Test | Covers |
 |---|---|
-| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
+| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `scene_physics_tests.cpp`: a placed scene that falls; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/build/physics_tests [words]` (`physics_tests.cpp`) | the physics against formulas; `--timing` for its speed, `--sizes` for how small things may be |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |

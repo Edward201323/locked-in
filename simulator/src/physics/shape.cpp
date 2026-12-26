@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "mass.h"
+
 namespace physics {
 
 namespace {
@@ -68,35 +70,15 @@ void addFace(Shape& shape, const Plane& plane, double tolerance) {
 }
 
 void weigh(Shape& shape) {
-    double volume = 0;
-    Vec3 first;            // Volume times centre.
-    double squares[3][3]{};  // The sums of x*x, x*y and so on over the volume.
+    InsideOfTriangles inside;
     for (const Shape::Face& face : shape.faces) {
         const auto corner = [&](int k) { return shape.corners[shape.faceCorners[face.first + k]]; };
-        for (int k = 1; k + 1 < face.count; ++k) {
-            const Vec3 a = corner(0), b = corner(k), c = corner(k + 1), sum = a + b + c;
-            const double determinant = dot(a, cross(b, c));
-            volume += determinant / 6;
-            first = first + sum * (determinant / 24);
-            for (Vec3 v : {a, b, c, sum}) {
-                const double along[3] = {v.x, v.y, v.z};
-                for (int i = 0; i < 3; ++i) {
-                    for (int j = 0; j < 3; ++j) squares[i][j] += determinant / 120 * along[i] * along[j];
-                }
-            }
-        }
+        for (int k = 1; k + 1 < face.count; ++k) inside.add(corner(0), corner(k), corner(k + 1));
     }
-    const Vec3 centre = first * (1 / volume);
-    const double at[3] = {centre.x, centre.y, centre.z};
-    for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) squares[i][j] -= volume * at[i] * at[j];
-    }
-    const double trace = squares[0][0] + squares[1][1] + squares[2][2];
-    shape.volume = volume;
-    shape.centreOfMass = centre;
-    shape.inertiaPerDensity = {{trace - squares[0][0], -squares[0][1], -squares[0][2]},
-                               {-squares[1][0], trace - squares[1][1], -squares[1][2]},
-                               {-squares[2][0], -squares[2][1], trace - squares[2][2]}};
+    const Mass mass = inside.massPerDensity();
+    shape.volume = mass.kg;
+    shape.centreOfMass = mass.centre;
+    shape.inertiaPerDensity = mass.inertia;
 }
 
 Mat3 diagonal(double x, double y, double z) { return {{x, 0, 0}, {0, y, 0}, {0, 0, z}}; }

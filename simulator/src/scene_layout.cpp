@@ -278,6 +278,17 @@ const PartMaterial* materialOf(const Part& part) {
     return material && material->look == part.look ? material : nullptr;
 }
 
+physics::Material physicsOf(const Part& part) {
+    const auto looksLike = [&](const PartMaterial& material) {
+        return isOfferedFor(material, part) && material.look == part.look;
+    };
+    const PartMaterial* material = materialOf(part);
+    if (!material && part.shape == PartShape::Table && looksLike(kTableTop)) material = &kTableTop;
+    if (!material) material = std::find_if(std::begin(kPartMaterials), std::end(kPartMaterials), looksLike);
+    if (material == std::end(kPartMaterials)) material = &kPlastic;
+    return {part.densityKgPerM3, part.friction, part.bounce, material->rollingResistance};
+}
+
 MaterialLook usualLookOf(const Part& part) {
     const PartMaterial* const material = materialWithNumbersOf(part);
     return material ? material->look : kPlastic.look;

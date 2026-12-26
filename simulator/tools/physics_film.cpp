@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <thread>
 
+#include "materials.h"
 #include "mesh_list.h"
 #include "pathtracer/exposure.h"
 #include "pathtracer/metal_exposure.h"
@@ -51,10 +52,10 @@ struct Film {
     std::vector<Shown> shown;
 
     Film() {
-        world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, -kTableSize.z}, {}}, physics::tableTop(), Motion::Still));
+        world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, -kTableSize.z}, {}}, physicsOf(kTableTop), Motion::Still));
         const Pose tablePose{{0, 0, -kTableSize.z / 2}, {}};
         const int body = world.add(physics::bodyOf(physics::table(kTableSize, kTableCornerRadiusMetres), tablePose,
-                                                   physics::tableTop(), Motion::Still));
+                                                   physicsOf(kTableTop), Motion::Still));
         Shown table;
         table.body = body;
         table.item.role = Role::Platform;
@@ -134,7 +135,7 @@ void makeStack(Film& film) {
     for (int i = 0; i < 5; ++i) {
         film.add(physics::bodyOf(physics::box(cube(0.05)), {{0.02, 0, (i + 0.5) * 0.05}, {}}), colors[i]);
     }
-    physics::BodyPlan thrown = physics::bodyOf(physics::ball(cube(0.05)), {{-0.9, 0.01, 0.2}, {}}, physics::rubber());
+    physics::BodyPlan thrown = physics::bodyOf(physics::ball(cube(0.05)), {{-0.9, 0.01, 0.2}, {}}, physicsOf(kRubber));
     thrown.velocity = {2, 0, 2.04};
     film.add(thrown, kGreen);
 }

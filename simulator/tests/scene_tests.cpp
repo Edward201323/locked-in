@@ -688,7 +688,7 @@ void testOlderSceneFiles(const std::string& folder) {
         again.id = original.id;
         again.stl = original.stl;
         again.isAnchored = original.isAnchored;
-        makeOf(again, {"", original.densityKgPerM3, original.friction, original.bounce, original.look});
+        makeOf(again, {"", original.densityKgPerM3, original.friction, original.bounce, 0, original.look});
         CHECK_MSG(again == original, "part " + std::to_string(i));
     }
 

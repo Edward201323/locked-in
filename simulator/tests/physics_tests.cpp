@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "materials.h"
 #include "physics/mass.h"
 #include "physics/world.h"
 #include "unit_testing.h"
@@ -14,6 +15,7 @@
 namespace {
 
 using namespace physics;
+using physics::Material;
 
 const double kGravity = 9.81;
 const double kStep = World::kStepSeconds;
@@ -28,6 +30,7 @@ Vec3 cube(double side) { return {side, side, side}; }
 Quat turnedBy(Vec3 axis, double degrees) { return turnAlong(normalize(axis) * (degrees * kRadiansPerDegree)); }
 Quat randomTurn(Random& random) { return turnAlong(random.direction() * random.between(0, M_PI)); }
 
+Material tableTop() { return physicsOf(kTableTop); }
 Material withFriction(double friction) {
     Material material;
     material.friction = friction;
@@ -511,7 +514,7 @@ void testSleep() {
         for (int i = 0; i < 3; ++i) scene.add(box(cube(0.04)), {{0, 0, (i + 0.5) * 0.04}, {}});
         const int away = scene.add(box(cube(0.04)), {{0.5, 0, 0.02}, {}});
         scene.run(2);
-        const int thrown = scene.add(ball(cube(0.03)), {{-0.3, 0, 0.02}, {}}, steel(), Motion::Free, {2, 0, 0.7});
+        const int thrown = scene.add(ball(cube(0.03)), {{-0.3, 0, 0.02}, {}}, physicsOf(kMetal), Motion::Free, {2, 0, 0.7});
         const double before = scene.world.velocity(thrown).x;
         CHECK(scene.world.isAsleep(1) && scene.world.isAsleep(2) && scene.world.isAsleep(3));
         while (scene.world.isAsleep(1) && scene.world.seconds() < 3) scene.world.step();
@@ -927,6 +930,49 @@ void testWeight() {
         for (int i = 0; i < 240; ++i) c.step();
         CHECK_MSG(length(c.pose(body).position - bracket.pose.position) < 0.0003, words(c.pose(body).position));
         CHECK(c.isAsleep(body));
+    }
+    test("weight: a body that is given its own mass moves by that and not by its pieces");
+    {
+        // One solid box, but as heavy as if it were steel in its right half and nothing in its left.
+        BodyPlan loaded = bodyOf(box({0.1, 0.04, 0.04}), {});
+        const double kg = 7850 * 0.05 * 0.04 * 0.04;
+        loaded.mass = Mass{kg, {0.025, 0, 0}, {{kg / 12 * 0.0032, 0, 0}, {0, kg / 12 * 0.0041, 0}, {0, 0, kg / 12 * 0.0041}}};
+        World space(Settings{{0, 0, 0}});
+        BodyPlan thrown = loaded;
+        thrown.spin = {0, 0, 7}, thrown.velocity = {0.2, 0, 0};
+        CHECK(space.massKg(space.add(thrown)) == kg);
+        for (int i = 0; i < 240; ++i) space.step();
+        const Pose flown = space.pose(0);
+        CHECK(length(flown.position + mat3Of(flown.turn) * Vec3{0.025, 0, 0} - Vec3{0.225, 0, 0}) < 1e-6);
+        CHECK(length(flown.position - Vec3{0.225 - 0.025 * std::cos(7), -0.025 * std::sin(7), 0}) < 1e-6);
+
+        for (double over : {-0.003, 0.003}) {
+            World edge;
+            edge.add(bodyOf(box({0.2, 0.2, 0.2}), {{-0.1, 0, -0.1}, {}}, tableTop(), Motion::Still));
+            loaded.pose = {{over - 0.025, 0, 0.02}, {}};
+            const int body = edge.add(loaded);
+            for (int i = 0; i < 480; ++i) edge.step();
+            CHECK_MSG((edge.pose(body).position.z < 0) == (over > 0), number(over) + ": " + words(edge.pose(body).position));
+        }
+    }
+    test("weight: a stretched mass is that of the stretched shape");
+    Random random(17);
+    for (int i = 0; i < 200; ++i) {
+        std::vector<Plane> planes = {{{1, 0, 0}, 1}, {{-1, 0, 0}, 1}, {{0, 1, 0}, 1}, {{0, -1, 0}, 1}, {{0, 0, 1}, 1}, {{0, 0, -1}, 1}};
+        for (int k = 0; k < 6; ++k) planes.push_back({random.direction(), random.between(0.3, 0.9)});
+        const Vec3 stretch{random.between(0.3, 3), random.between(0.3, 3), random.between(0.3, 3)};
+        std::vector<Plane> wider;
+        for (const Plane& plane : planes) {
+            const Vec3 normal{plane.normal.x / stretch.x, plane.normal.y / stretch.y, plane.normal.z / stretch.z};
+            wider.push_back({normalize(normal), plane.offset / length(normal)});
+        }
+        const ShapePtr shape = polytope(planes), whole = polytope(wider);
+        const Mass mass = stretched({shape->volume, shape->centreOfMass, shape->inertiaPerDensity}, stretch);
+        CHECK_NEAR(mass.kg / whole->volume, 1, 1e-9);
+        CHECK(length(mass.centre - whole->centreOfMass) < 1e-9);
+        const Mat3& inertia = whole->inertiaPerDensity;
+        const double off = length(mass.inertia.x - inertia.x) + length(mass.inertia.y - inertia.y) + length(mass.inertia.z - inertia.z);
+        CHECK_MSG(off < 1e-9 * length(inertia.x), number(off / length(inertia.x)));
     }
 }
 
