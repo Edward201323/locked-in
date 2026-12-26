@@ -134,6 +134,7 @@ private:
 
     bool isBusyWithSomethingElse();
     void rememberForUndo(EditId edit);
+    void takeLastStepBack();
     void rememberSceneForUndo();
     size_t trianglesHeld() const;
     void forgetScenesNoLongerReachable();

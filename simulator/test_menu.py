@@ -2537,13 +2537,15 @@ def build_fields(c, root, port):
     run = simulate(folder, port, [
         "wait 0.3", "click-on Move", "click-on + Part", *typed("Part X", "28"), "state before",
         PART_NAME, "wait 0.1", "type ^kept", "dragpart kept 0 0", "wait 0.4", *esc("name_kept"), "click-on Part up", "type ^3.5", "dragpart kept 60 0", "wait 0.7", "state dragged", *esc("up_kept"),
-        "click-on Part up", "type ^4", "liftpart 0", "wait 0.4", *esc("up_kept_again"), "quit"], STUDIO)
+        "click-on Part up", "type ^4", "liftpart 0", "wait 0.4", *esc("up_kept_again"), "click-on Turn about Y", "type ^4", "type ^0", "key tab", "type ^45", "key enter", "state turned", "click-on Undo", "wait 0.1", "state turned_back", "quit"], STUDIO)
     c.ran_clean(run)
     steps = lambda name: number(run[name], "undo_steps") - number(run["before"], "undo_steps")
     kept = lambda name: parts(run[name])["kept"]
     c("Esc while the part is pressed keeps the name that was typed", list(parts(run["name_kept"])) == ["kept"] and steps("name_kept") == 1 and run["name_kept"]["picked"] == "kept", (run["name_kept"]["parts"], steps("name_kept")))
     c("Esc in a drag gives up the drag, and keeps the number that was typed", kept("dragged").place[0] > 29 and close_to(kept("up_kept").place, [28, -12, 3.5]) and steps("up_kept") == 2, (kept("dragged").place, kept("up_kept").place, steps("up_kept")))
     c("... and so it is with the arrows above the part", close_to(kept("up_kept_again").place, [28, -12, 4]) and steps("up_kept_again") == 3 and run["up_kept_again"]["picked"] == "kept", (kept("up_kept_again").place, steps("up_kept_again")))
+    c("a number typed and typed back is no step to undo", kept("turned").turns == [0, 0, 45] and steps("turned") == 4, (kept("turned").turns, steps("turned")))
+    c("... so one Undo takes back what was typed after it", kept("turned_back").turns == [0, 0, 0] and steps("turned_back") == 3, (kept("turned_back").turns, steps("turned_back")))
 
 
 def write_stl(path: pathlib.Path, triangles, count=None, times=1) -> None:

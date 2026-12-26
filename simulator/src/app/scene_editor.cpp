@@ -160,6 +160,7 @@ bool SceneEditor::isBusyWithSomethingElse() {
 void SceneEditor::rememberForUndo(EditId edit) {
     notice = {};
     if (edit != kWholeEdit && edit == openEdit_) return;
+    editsEnded();
     openEdit_ = edit;
     undoSteps_.push_back({layout_, selectedId_, std::nullopt});
     while (undoSteps_.size() > kMostUndoSteps || trianglesHeld() > kMostTrianglesHeld) {
@@ -197,6 +198,11 @@ void SceneEditor::forgetScenesNoLongerReachable() {
 }
 
 void SceneEditor::undo() {
+    editsEnded();
+    takeLastStepBack();
+}
+
+void SceneEditor::takeLastStepBack() {
     if (undoSteps_.empty() || isBusyWithSomethingElse() || armForbids(undoSteps_.back().layout)) return;
     const UndoStep step = std::move(undoSteps_.back());
     undoSteps_.pop_back();
@@ -214,7 +220,7 @@ void SceneEditor::editsEnded() {
 }
 
 void SceneEditor::giveUpEdit() {
-    if (openEdit_ != kWholeEdit) undo();
+    if (openEdit_ != kWholeEdit) takeLastStepBack();
 }
 
 SceneLayout SceneEditor::layoutWith(const SceneLayout& before, const Part& changed) {
@@ -525,6 +531,7 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
     std::string added;
     std::string remark;
     const std::vector<UndoStep> undoStepsBefore = undoSteps_;
+    const EditId openEditBefore = openEdit_;
     const SceneLayout before = layout_;
     const int selectedBefore = selectedId_;
     for (const ReadFile& read : files) {
@@ -549,6 +556,7 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
     if (!added.empty()) {
         // All the files of one go are one step for undo.
         undoSteps_ = undoStepsBefore;
+        openEdit_ = openEditBefore;
         const SceneLayout after = std::exchange(layout_, before);
         const int selectedAfter = std::exchange(selectedId_, selectedBefore);
         rememberForUndo(kWholeEdit);
