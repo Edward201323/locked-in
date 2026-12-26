@@ -3,6 +3,8 @@
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "part_handles.h"
+#include "status_text.h"
 
 namespace {
 
@@ -31,14 +33,21 @@ void writeMenu(std::ostream& out, const StateSources& from, double now) {
     const MenuState& menu = from.menu;
     out << "page=" << nameOf(menu.page, kTestPageNames) << "\n";
     out << "source=" << nameOf(from.session.source, kTestSourceNames) << "\n";
+    out << "pinned=" << menu.pinned.text << "\n";
     out << "status=" << menu.shownStatus.text << "\n";
     out << "status_is_warning=" << menu.shownStatus.isWarning << "\n";
     out << "following=" << menu.shownActivity << "\n";
-    out << "toast=" << (now < from.toast.until ? from.toast.text : "") << "\n";
+    out << "toast=" << messageOverView(menu, from.toast, now).text << "\n";
     out << "controls=";
     const char* separator = "";
     for (const std::string& control : from.ui.labelsOnScreen()) {
         out << separator << control;
+        separator = "|";
+    }
+    out << "\ntexts=";
+    separator = "";
+    for (const WrittenText& text : from.ui.textsOnScreen()) {
+        out << separator << text.left << " " << text.top << " " << text.right << " " << text.bottom << " " << text.words;
         separator = "|";
     }
     out << "\nrecordings=";
@@ -113,6 +122,7 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "gliding=" << from.camera.gliding() << "\n";
 }
 
+const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};
 const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "stl", "table", "so101"};
 
 void writePart(std::ostream& out, const Part& part, double floorZ) {
@@ -126,12 +136,31 @@ void writePart(std::ostream& out, const Part& part, double floorZ) {
         << ":" << (part.followsArm ? "follows " : "") << (part.isPainted ? "" : "plain");
 }
 
+void writeHandles(std::ostream& out, const StateSources& from) {
+    out << "handles=";
+    if (scenePageIsShown(from.menu)) {
+        for (const NamedHandle& handle : handlesOnScreen(from.menu.inHand, from.editor, from.viewOfScene())) {
+            out << handle.name << " " << handle.at.x << " " << handle.at.y << "|";
+        }
+    }
+    out << "\n";
+}
+
+void writeMaterial(std::ostream& out, const Part& part) {
+    const PartMaterial* const material = materialOf(part);
+    const char* const custom = hasMaterial(part) ? "Custom" : "none";
+    out << part.name << ":" << (material ? material->name : custom) << ":" << part.friction << " " << part.bounce << " "
+        << part.densityKgPerM3 << ":" << massKg(part) << ":" << part.isAnchored;
+}
+
 void writeScene(std::ostream& out, const StateSources& from) {
     const SceneEditor& editor = from.editor;
     const SceneLayout& layout = editor.layout();
     out << "scene=" << editor.sceneName() << "\n";
     out << "scene_unsaved=" << editor.hasUnsavedChanges() << "\n";
     out << "scene_busy=" << editor.isBusy() << "\n";
+    out << "tool=" << nameOf(from.menu.inHand.tool, kTestToolNames) << "\n";
+    writeHandles(out, from);
     out << "undo_steps=" << editor.undoStepCount() << "\n";
     out << "picked=" << (editor.selected() ? editor.selected()->name : "") << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
@@ -141,6 +170,13 @@ void writeScene(std::ostream& out, const StateSources& from) {
     for (const Part& part : layout.parts) {
         out << separator;
         writePart(out, part, layout.floorZ);
+        separator = "|";
+    }
+    out << "\ngravity=" << layout.gravityMetresPerSecond2 << "\nmaterials=";
+    separator = "";
+    for (const Part& part : layout.parts) {
+        out << separator;
+        writeMaterial(out, part);
         separator = "|";
     }
     out << "\ninside_each_other=";

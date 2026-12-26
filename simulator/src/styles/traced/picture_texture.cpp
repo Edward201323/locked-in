@@ -6,7 +6,7 @@
 
 namespace {
 
-const int kMaxBytesUploadedPerFrame = 12 << 20;
+const int kMaxBytesUploadedPerFrame = 32 << 20;
 const GLenum kDriversOwnPixelType = GL_UNSIGNED_INT_8_8_8_8_REV;
 
 }

@@ -166,6 +166,165 @@ void testStopped() {
     });
 }
 
+struct Shown {
+    const unsigned char* bgra;
+    int width, height;
+};
+
+double wrongShareOfDetail(const Shown& moving, const Shown& finished) {
+    const double kDetailBeyondGrain = 12;
+    const auto detailAt = [&](const Shown& picture, int x, int y) {
+        const auto green = [&](int column, int row) {
+            const size_t ownColumn = static_cast<size_t>(column) * picture.width / finished.width;
+            const size_t ownRow = static_cast<size_t>(row) * picture.height / finished.height;
+            return static_cast<double>(picture.bgra[(ownRow * picture.width + ownColumn) * 4 + 1]);
+        };
+        return green(x, y) - (green(x - 2, y) + green(x + 2, y) + green(x, y - 2) + green(x, y + 2)) / 4;
+    };
+    double wrong = 0, all = 0;
+    for (int y = 2; y < finished.height - 2; ++y) {
+        for (int x = 2; x < finished.width - 2; ++x) {
+            const double detail = detailAt(moving, x, y);
+            const double wanted = detailAt(finished, x, y);
+            if (std::max(std::fabs(detail), std::fabs(wanted)) < kDetailBeyondGrain) continue;
+            wrong += (detail - wanted) * (detail - wanted);
+            all += wanted * wanted;
+        }
+    }
+    return std::sqrt(wrong / all);
+}
+
+double meanLevelsOff(const Shown& moving, const Shown& finished) {
+    double sum = 0;
+    for (int y = 0; y < finished.height; ++y) {
+        for (int x = 0; x < finished.width; ++x) {
+            const size_t column = static_cast<size_t>(x) * moving.width / finished.width;
+            const size_t row = static_cast<size_t>(y) * moving.height / finished.height;
+            const unsigned char* const own = moving.bgra + (row * moving.width + column) * 4;
+            const unsigned char* const wanted = finished.bgra + (static_cast<size_t>(y) * finished.width + x) * 4;
+            for (int channel = 0; channel < 3; ++channel) sum += std::abs(own[channel] - wanted[channel]);
+        }
+    }
+    return sum / (3.0 * finished.width * finished.height);
+}
+
+void waitUntilScalerIsMade() { pause(3); }
+
+void testSharpness() {
+    test("job: things that move are nearly as sharp as in the finished picture", [] {
+        const int kWidth = 2560, kHeight = 1600;
+        const auto world = smallStudio();
+        const Settings settings = fewThreads();
+        const auto at = [](int i) { return onTheWay(0.004 * i, kWidth, kHeight); };
+        MetalPreview preview;
+        CHECK(preview.render(world, at(0), settings, 45, PreviewKind::StandingStill, nullptr));
+        waitUntilScalerIsMade();
+        for (int i = 1; i <= 40; ++i) {
+            CHECK(preview.render(world, at(i), settings, 5, PreviewKind::WhileMoving, nullptr));
+        }
+        MetalExposure exposure(world, at(40), settings);
+        while (exposure.expose(16)) {}
+        std::vector<unsigned char> finished;
+        CHECK(exposure.developBgra(finished));
+        const double wrong = wrongShareOfDetail({preview.bgra(), preview.width(), preview.height()},
+                                                {finished.data(), kWidth, kHeight});
+        CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
+    });
+    test("job: a thing that gets another color or shape shows nothing of the old one", [] {
+        const int kWidth = 1280, kHeight = 800;
+        const Settings settings = fewThreads();
+        const View view = onTheWay(0, kWidth, kHeight);
+        const auto worldWithBall = [ball = std::shared_ptr<const Shape>(ball(0.1f, 24).shape()),
+                                    smallBall = std::shared_ptr<const Shape>(ball(0.06f, 24).shape())](
+                                       bool isSmall, float3 color) {
+            auto world = std::make_shared<World>();
+            floorOf(*world, 0.385f);
+            evenRoom(*world, 0.25f);
+            const int shape = world->add(isSmall ? smallBall : ball);
+            world->place(shape, translation({0, 0, isSmall ? 0.06 : 0.1}), {color, vec3(0), 0.5f, 0, kPlain});
+            addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+            world->finish();
+            return world;
+        };
+        const float3 white = vec3(0.8f), green = vec3(0.05f, 0.5f, 0.1f);
+        const auto before = worldWithBall(false, white);
+        for (const auto& after : {worldWithBall(false, green), worldWithBall(true, white)}) {
+            MetalExposure exposure(after, view, settings);
+            while (exposure.expose(16)) {}
+            std::vector<unsigned char> finished;
+            CHECK(exposure.developBgra(finished));
+            MetalPreview preview;
+            CHECK(preview.render(before, view, settings, 45, PreviewKind::StandingStill, nullptr));
+            waitUntilScalerIsMade();
+            for (int i = 0; i < 20; ++i) {
+                CHECK(preview.render(before, view, settings, 45, PreviewKind::WhileMoving, nullptr));
+            }
+            double levelsOffBefore = 255;
+            for (int i = 0; i < 5; ++i) {
+                CHECK(preview.render(after, view, settings, 45, PreviewKind::WhileMoving, nullptr));
+                const double levelsOff = meanLevelsOff({preview.bgra(), preview.width(), preview.height()},
+                                                       {finished.data(), kWidth, kHeight});
+                CHECK_MSG(levelsOff < 1.03 * levelsOffBefore, "picture " + number(i) + ": " + number(levelsOff) +
+                                                                  " levels off, after " + number(levelsOffBefore));
+                levelsOffBefore = levelsOff;
+            }
+        }
+    });
+    test("job: a part that comes in the same moment as another goes shows nothing of it", [] {
+        const int kWidth = 1280, kHeight = 800;
+        const Settings settings = fewThreads();
+        const auto worldWithBall = [shape = std::shared_ptr<const Shape>(ball(0.1f, 24).shape())](Vec3 middle, int partId) {
+            auto world = std::make_shared<World>();
+            floorOf(*world, 0.385f);
+            evenRoom(*world, 0.25f);
+            world->place(world->add(shape), translation(middle), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain}, partId);
+            addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+            world->finish();
+            return world;
+        };
+        const auto before = worldWithBall({0, 0, 0.1}, 1), after = worldWithBall({0.15, 0.1, 0.16}, 2);
+        const auto at = [](int i) { return onTheWay(0.004 * i, kWidth, kHeight); };
+        const auto pictureAfter = [&](const std::shared_ptr<const World>& first) {
+            MetalPreview preview;
+            CHECK(preview.render(first, at(0), settings, 45, PreviewKind::StandingStill, nullptr));
+            waitUntilScalerIsMade();
+            for (int i = 1; i <= 20; ++i) {
+                CHECK(preview.render(first, at(i), settings, 45, PreviewKind::WhileMoving, nullptr));
+            }
+            CHECK(preview.render(after, at(21), settings, 45, PreviewKind::WhileMoving, nullptr));
+            const size_t bytes = static_cast<size_t>(preview.width()) * preview.height() * 4;
+            return std::vector<unsigned char>(preview.bgra(), preview.bgra() + bytes);
+        };
+        // Pictures that remember nothing of the first world are the same, whatever was in it.
+        const std::vector<unsigned char> afterABall = pictureAfter(before);
+        const std::vector<unsigned char> afterAnother = pictureAfter(worldWithBall({-0.2, 0.1, 0.1}, 3));
+        CHECK_MSG(afterABall == afterAnother, "the picture depends on the ball that is gone");
+    });
+    test("job: windows of any size have pictures of things that move", [] {
+        const auto world = smallStudio();
+        const Settings settings = fewThreads();
+        const std::pair<int, int> sizes[] = {{1279, 801}, {333, 200}, {900, 33}, {32, 31}, {7, 5}, {2, 2}};
+        std::map<std::pair<int, int>, MetalPreview> previews;
+        const auto fitsAndWorks = [&](std::pair<int, int> size, int i, PreviewKind kind) {
+            const auto [width, height] = size;
+            const std::string named = number(width) + " x " + number(height) + ": ";
+            MetalPreview& preview = previews[size];
+            const bool rendered = preview.render(world, onTheWay(0.01 * i, width, height), settings, 45, kind, nullptr);
+            CHECK_MSG(rendered, named + preview.failure());
+            if (!rendered) return;
+            CHECK_MSG(preview.width() <= width && preview.height() <= height, named + number(preview.width()));
+            const size_t bytes = static_cast<size_t>(preview.width()) * preview.height() * 4;
+            CHECK_MSG(std::any_of(preview.bgra(), preview.bgra() + bytes, [](int c) { return c != 0 && c != 255; }),
+                      named + "it is empty");
+        };
+        for (const auto& size : sizes) fitsAndWorks(size, 0, PreviewKind::StandingStill);
+        waitUntilScalerIsMade();
+        for (int i = 1; i < 4; ++i) {
+            for (const auto& size : sizes) fitsAndWorks(size, i, PreviewKind::WhileMoving);
+        }
+    });
+}
+
 void testLast() {
     test("job: the last print is the one that MetalExposure makes by itself, and then nothing more happens", [] {
         const auto world = smallStudio();
@@ -480,6 +639,7 @@ void testJob() {
     testMoving();
     testSlowly();
     testStopped();
+    testSharpness();
     testLast();
     testOnTheWay();
     testUnwanted();

@@ -19,7 +19,6 @@ namespace pathtracer {
 namespace {
 
 const double kMovingPreviewBudgetMs = 12;
-const std::chrono::microseconds kMovingPreviewInterval(16500);
 const double kStandingStillPreviewBudgetMs = 45;
 const std::chrono::seconds kFirstRetryDelay(2);
 const std::chrono::seconds kLongestRetryDelay(30);
@@ -112,6 +111,7 @@ struct Job::SharedWithWorker {
     std::mutex mutex;
     GuardedByMutex guarded;
     std::condition_variable wakeWorker;
+    std::condition_variable pictureIsReady;
     std::atomic<bool> stopRefining{false};
     std::atomic<bool> stopStandstillPreview{false};
 
@@ -154,7 +154,6 @@ private:
 
     std::unique_ptr<MetalPreview> preview_;
     Print print_;
-    Clock::time_point lastStart_;
     Clock::time_point lastFailure_;
     long lastPublishedRequestNumber_ = 0;
     bool holdsPictureMemory_ = false;
@@ -238,6 +237,13 @@ bool Job::takeNewestPicture(Print& print) {
     return true;
 }
 
+bool Job::waitForPicture(long requestNumber, double longestSeconds) {
+    std::unique_lock<std::mutex> lock(shared_->mutex);
+    const GuardedByMutex& guarded = shared_->guarded;
+    const auto isReady = [&] { return guarded.newestPrintNotTaken && guarded.newestPrint.requestNumber >= requestNumber; };
+    return shared_->pictureIsReady.wait_for(lock, std::chrono::duration<double>(longestSeconds), isReady);
+}
+
 std::string Job::failureReason() const {
     const std::lock_guard<std::mutex> lock(shared_->mutex);
     return shared_->guarded.failureReason;
@@ -269,13 +275,10 @@ std::optional<Job::Worker::Task> Job::Worker::waitForTask() {
             waitWithoutRequest(lock);
             continue;
         }
-        Clock::time_point start = lastStart_ + kMovingPreviewInterval;
-        if (!guarded.failureReason.empty()) start = std::max(start, nextTryWhileLocked());
-        if (Clock::now() < start) {
-            shared_.wakeWorker.wait_until(lock, start);
+        if (!guarded.failureReason.empty() && Clock::now() < nextTryWhileLocked()) {
+            shared_.wakeWorker.wait_until(lock, nextTryWhileLocked());
             continue;
         }
-        lastStart_ = Clock::now();
         const bool needsMovingPreview = !guarded.pace.requestsAreSparse() || !guarded.lastPrintCanStayOnScreen ||
                                         guarded.pace.lastRequestStartedMovement();
         Task task{std::move(*guarded.pendingRequest), needsMovingPreview};
@@ -456,6 +459,7 @@ bool Job::Worker::publish(const Request& request) {
     guarded.newestPrintNotTaken = true;
     guarded.lastPrintCanStayOnScreen = true;
     lastPublishedRequestNumber_ = request.requestNumber;
+    shared_.pictureIsReady.notify_all();
     return true;
 }
 

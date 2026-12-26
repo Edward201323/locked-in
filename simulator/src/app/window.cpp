@@ -85,9 +85,29 @@ WindowSize framebufferSize(GLFWwindow* window) {
     return size;
 }
 
-double displayFramePeriodSeconds() {
-    GLFWmonitor* const monitor = glfwGetPrimaryMonitor();
+double displayFramePeriodSeconds(GLFWwindow* window) {
+    GLFWmonitor* const monitor = monitorUnderCentreOf(window);
     const GLFWvidmode* const mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
     const bool rateKnown = mode && mode->refreshRate > 0;
     return 1.0 / (rateKnown ? mode->refreshRate : 60);
+}
+
+GLFWmonitor* monitorUnderCentreOf(GLFWwindow* window) {
+    const WindowSize size = windowSize(window);
+    ScreenPosition centre;
+    glfwGetWindowPos(window, &centre.x, &centre.y);
+    centre.x += size.width / 2;
+    centre.y += size.height / 2;
+    int count = 0;
+    GLFWmonitor** const monitors = glfwGetMonitors(&count);
+    for (int i = 0; i < count; ++i) {
+        ScreenPosition corner;
+        glfwGetMonitorPos(monitors[i], &corner.x, &corner.y);
+        const GLFWvidmode* const mode = glfwGetVideoMode(monitors[i]);
+        if (!mode) continue;
+        const bool isWithinWidth = centre.x >= corner.x && centre.x < corner.x + mode->width;
+        const bool isWithinHeight = centre.y >= corner.y && centre.y < corner.y + mode->height;
+        if (isWithinWidth && isWithinHeight) return monitors[i];
+    }
+    return glfwGetPrimaryMonitor();
 }

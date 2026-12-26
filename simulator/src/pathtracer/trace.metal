@@ -36,6 +36,15 @@ struct HardwareTracer {
         return true;
     }
 
+    float blockerDistance(Ray ray, float maxDistance) const {
+        raytracing::intersector<raytracing::instancing> intersector;
+        expectOpaqueTriangles(intersector);
+        intersector.accept_any_intersection(true);
+        const auto hit =
+            intersector.intersect(raytracing::ray(ray.origin, ray.direction, 0.0f, maxDistance), things, 0xFF);
+        return hit.type == raytracing::intersection_type::none ? kNoHitDistanceMetres : hit.distance;
+    }
+
     bool blocked(Ray ray, float maxDistance) const {
         raytracing::intersector<raytracing::instancing> intersector;
         expectOpaqueTriangles(intersector);

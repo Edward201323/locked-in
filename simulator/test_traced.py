@@ -269,7 +269,7 @@ def while_the_arm_moves(c, root, port):
     c("... and the window does not stand still", longest < 500, f"{longest:.0f} ms")
 
     folder = M.make_folder(root, "live", {})
-    run = M.simulate(folder, port, ["click-on Live arm", "wait 2.4", "state live", "wait 0.3", "state live_on", "click-on Stop", "wait 0.3", DONE, "state stopped", "quit"], ["--size", 520, 320, *QUICK])
+    run = M.simulate(folder, port, ["click-on Arm", "click-on Follow live arm", "wait 2.4", "state live", "wait 0.3", "state live_on", "click-on Stop following", "wait 0.3", DONE, "state stopped", "quit"], ["--size", 520, 320, *QUICK])
     c.ran_clean(run)
     live = run["live"]
     c("the live arm is followed", live["source"] == "Live" and 95 < float(live["samples_per_second"]) < 130 and live["samples_lost"] == "0", (live["source"], live["samples_per_second"], live["samples_lost"]))
@@ -280,7 +280,7 @@ def while_the_arm_moves(c, root, port):
 def while_the_motors_are_on(c, root, port):
     """With the (pretend) motors on, a freeze would leave the arm without its driver. The goals and the picture must keep their pace."""
     folder = M.make_folder(root, "motors", {})
-    run = M.simulate(folder, port, ["click-on Edit servos / move gripper", "click-on Switch the motors on", "wait 2.5", "state driving", "dragball -40 -80", "state pressed", "wait 2", "state on",
+    run = M.simulate(folder, port, ["click-on Arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait 2.5", "state driving", "dragball -40 -80", "state pressed", "wait 2", "state on",
                                     "close", "wait 20"], ["--size", 900, 600, "--frame-log", folder / "frames.csv"])
     longest = Frames(folder / "frames.csv").longest(float(run["driving"]["time"]))
     c("no frame takes longer than a second with the motors on", longest < 1000, f"{longest:.0f} ms")
@@ -293,7 +293,7 @@ def while_the_motors_are_on(c, root, port):
 def target(c, root, port):
     """The gripper's ball, which is drawn over the traced picture: where it belongs, lighter while it is held, and no new picture for its sake."""
     folder = M.make_folder(root, "target", {})
-    size, opened = ["--size", 900, 600, *QUICK], ["click-on Move the real arm", "click-on Edit servos / move gripper", "wait 1.5"]
+    size, opened = ["--size", 900, 600, *QUICK], ["click-on Arm", "click-on Move the real arm", "click-on Edit servos / move gripper", "wait 1.5"]
     at = M.simulate(folder, port, [*opened, "state found", "quit"], M.STUDIO + size)["found"]["ik_ball_at"]
     run = M.simulate(folder, port, [*opened, DONE, "state shown", "shot shown", *[f"wheel {at} 0"] * 3, "state hovered", "dragball 0 0", "state held", "shot held", "wait 1.2", "state let_go",
                                     "dragball 60 -90", "wait 0.4", "state dragging", "wait 3", DONE, "state dragged", "shot dragged", "wait 0.3", "quit"], size)
@@ -454,7 +454,7 @@ def without_the_chip(c, root, port):
     """A Mac that cannot trace, a chip that gives up for good, and one that comes round: live Studio with a note why, for as long as it has to be."""
     folder = M.make_folder(root, "without", {})
     size = ["--size", 800, 500]
-    steps = ["wait 1", "state failed", "shot failed", "pose 60 -20 30 40 0 0.5", "wait 0.3", "state moved", "shot moved", "pose 0 0 0 0 0 0", "click-on View", "click-on Studio", "wait 0.4",
+    steps = ["click-on View", "wait 1", "state failed", "shot failed", "pose 60 -20 30 40 0 0.5", "wait 0.3", "state moved", "shot moved", "pose 0 0 0 0 0 0", "click-on Studio", "wait 0.4",
              "state studio", "shot studio", "click-on Traced", "wait 0.4", "state again", "quit"]
     with environment(SO101_NO_METAL="1"):
         run = M.simulate(folder, port, steps, size)
@@ -489,7 +489,7 @@ def without_the_chip(c, root, port):
 
     # The first picture and the first try to take it again are lost, and the next try, two seconds later, is not. Nothing in the view changes meanwhile.
     folder = M.make_folder(root, "comes_round", {})
-    with environment(SO101_FAIL_METAL="2-12"):
+    with environment(SO101_FAIL_METAL="2-16"):
         run = M.simulate(folder, port, ["wait-for traced failed 20", "state failed", "wait-for traced done 30", "state done", "quit"], [*size, *QUICK])
     c("a chip that comes round, with nobody touching anything: the traced picture comes back by itself", run.code == 0 and "done" in run.states and run["done"]["traced"] == "done", f"exit {run.code}: {run.err.strip()[-200:]}")
     if "done" in run.states: honest(c, run["done"], "a chip that comes round"), c("... without the note", not run["done"]["traced_trouble"], run["done"]["traced_trouble"])

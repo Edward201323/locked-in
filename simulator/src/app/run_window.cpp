@@ -27,6 +27,7 @@
 #include "overlay.h"
 #include "part_in_view.h"
 #include "recording_list.h"
+#include "refresh_clock.h"
 #include "scene_editor.h"
 #include "scene_items.h"
 #include "state_file.h"
@@ -138,6 +139,16 @@ bool saveScreenshot(const std::string& path, Renderer& renderer, int width, int 
     return saved;
 }
 
+// A window that draws each picture as it comes would show some for one refresh and some for two. So the next frame, and with
+// it the next picture, begins with a refresh of the monitor.
+void waitForRefreshAfterPicture(RefreshClock& clock, long refreshAtStart, double frameStart, double framePeriod,
+                                double leastSeconds) {
+    const double kMayBeLateByRefreshes = 0.15;
+    const double refreshesUsed = std::max(glfwGetTime() - frameStart, leastSeconds) / framePeriod;
+    const long whole = std::max(1L, static_cast<long>(std::ceil(refreshesUsed - kMayBeLateByRefreshes)));
+    clock.waitForRefresh(refreshAtStart + whole, framePeriod + leastSeconds);
+}
+
 void waitForNextFrame(double frameStart, double framePeriod) {
     if (glfwGetTime() - frameStart >= 0.9 * framePeriod) return;
     std::this_thread::sleep_for(std::chrono::duration<double>(frameStart + framePeriod - glfwGetTime()));
@@ -158,7 +169,7 @@ void takeChosenFiles(InputQueue& input, MenuState& menu, const ArmSession& sessi
     if (asked.size() == 1) editor.addFiles(std::exchange(asked, {}), FilesBecome::OnePart);
     if (mustBeFinishedFirst(currentTask(menu, session))) return;
     menu.open = true;
-    menu.section = Section::Build;
+    menu.section = Section::Home;
     menu.build.choosingScene = false;
 }
 
@@ -208,7 +219,6 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     bool tableGrid = options.tableGrid;
     PointerHistory pointerHistory;
     GripperTarget target;
-    PartGrab partGrab;
     TracedViews tracedViews;
     Toast toast;
     Captures captures(options);
@@ -218,7 +228,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     menu.open = !options.menuHidden;
     menu.recordingScroll.notches = options.testInput.scrollNotches;
     SceneEditor editor(collision, armOnScreen, projectDir(options) / "scenes", layout);
-    SceneControls sceneControls{camera, renderer, captures, tableGrid, toast, collision, armOnScreen, editor};
+    SceneControls sceneControls{camera, renderer, captures, tableGrid, toast, arm, collision, armOnScreen, editor};
 
     if (interactive && options.followLiveArm) {
         session.start(Source::LiveArm);
@@ -231,7 +241,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         return 1;
     }
 
-    const double framePeriod = displayFramePeriodSeconds();
+    double framePeriod = displayFramePeriodSeconds(window);
+    RefreshClock refreshClock;
+    refreshClock.follow(monitorUnderCentreOf(window));
     bool quitRequested = false;
     bool otherStylesPrepared = false;
     bool screenshotSaved = false;
@@ -255,6 +267,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         }
         const double frameStart = glfwGetTime();
         const double sinceStart = frameStart - stats.startedAt;
+        const long refreshAtStart = refreshClock.refreshes();
         stats.beginFrame(frameStart);
         glfwPollEvents();
 
@@ -277,11 +290,12 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const bool targetActive = arm.tipLink >= 0 && session.slidersUsable();
         const TargetGrab grab = grabOrReleaseTarget(target, targetActive, pointer, pointerOnMenu,
                                                     pointerHistory.turningCamera, camera, view);
-        const bool partsUsable = interactive && buildPageIsShown(menu, session) && !target.grabbed &&
+        const bool partsUsable = interactive && scenePageIsShown(menu) && !target.grabbed &&
                                  !pointerHistory.pressBeganOnMenu;
         const ViewOfScene viewOfScene{camera, view, sceneItems, linkPosesInRoom, renderer.meshes()};
-        grabOrReleasePart(partGrab, partsUsable, pointer, viewOfScene, editor);
-        turnCameraUnlessHolding(window, pointer, target.grabbed || partGrab.isHolding(), pointerHistory, camera);
+        const bool partClicked = pressOrReleaseInView(menu.inHand, partsUsable, pointer, viewOfScene, editor);
+        if (partClicked) showPartClickedInView(menu);
+        turnCameraUnlessHolding(window, pointer, target.grabbed || menu.inHand.holdsSomething(), pointerHistory, camera);
         camera.moveWithKeys(heldMoveKeys(window, testScript, frameStart), input.textFieldFocused, frameStart);
         const CameraAxes cameraAxes = camera.axes();
         const SceneView scene{camera.pose.eye, camera.pose.eye + cameraAxes.forward, camera.verticalFovRadians,
@@ -313,7 +327,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             moveTargetToTip(target, arm, collision, session.sliders.goal);
         }
         target.shown = targetActive;
-        dragPartWithMouse(partGrab, pointer, camera, view, editor);
+        dragWithTool(menu.inHand, pointer, camera, view, editor);
         if (!pointer.down && !ui.editing()) editor.editsEnded();
         session.stepScreenArm(frameStart, target.grabbed, toast);
 
@@ -369,20 +383,19 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             editor.finishBackgroundWork();
             sceneControls.goToOpenedScene();
             takeChosenFiles(input, menu, session, editor);
-            if (buildPageIsShown(menu, session)) editor.lookAtScene(frameStart);
+            if (scenePageIsShown(menu)) editor.lookAtScene(frameStart);
 
             testScript.typeOptionText(sinceStart);
             ui.setKeyPresses({input.textKeys, input.enterPressed, input.escapePressed, input.tabPressed});
             input.clearTextKeys();
             beginUi(ui, pixels, windowPoints, pointer, pointerHistory);
             checkAskedRecording(menu, session, layout);
-            menu.shownStatus = statusLine(menu, session, editor, stats.readings,
-                                          collision.surfacePenetrationMetres(linkPoses), frameStart);
-            menu.shownActivity = activityLabel(session);
+            followMessages(menu, session, editor, stats.readings, collision.surfacePenetrationMetres(linkPoses),
+                           frameStart);
             const MenuFrame menuFrame{frameStart, keys, menuOpenThisFrame, view, windowPoints.width, stats.readings};
             const Vec3 tip = target.shown ? tipPosition(arm, linkPosesInRoom) : Vec3{};
             drawOverlay(ui, menuFrame, menu, session, toast, renderProgress, target, tip, camera, cameraAxes);
-            if (buildPageIsShown(menu, session)) drawPartMarks(ui, editor, viewOfScene, pointer, partGrab);
+            if (scenePageIsShown(menu)) drawPartMarks(ui, editor, viewOfScene, pointer, menu.inHand);
             drawMenu(ui, menuFrame, menu, session, recordings, sceneControls, target, wheelNotches);
             ui.end();
             followLeaving(menu, editor);
@@ -410,9 +423,17 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         }
         stats.workDone((glfwGetTime() - frameStart) * 1000);
         glfwSwapBuffers(window);
-        if (options.benchFrames <= 0) waitForNextFrame(frameStart, framePeriod);
+        if (options.benchFrames <= 0 && renderProgress && renderProgress->isDrawnWhenPictureCame) {
+            // Pictures that come faster than a video takes them would be left out of it unevenly.
+            const double leastSeconds = captures.video.filming() ? 1 / kVideoFramesPerSecond : 0;
+            waitForRefreshAfterPicture(refreshClock, refreshAtStart, frameStart, framePeriod, leastSeconds);
+        } else if (options.benchFrames <= 0) {
+            waitForNextFrame(frameStart, framePeriod);
+        }
         if (stats.updateReadingsEachSecond(now, receiver.received)) {
             showTitle(window, stats.windowTitle(receiver.lost, options.fixedPose.has_value()), captures, now);
+            framePeriod = displayFramePeriodSeconds(window);
+            refreshClock.follow(monitorUnderCentreOf(window));
         }
     }
 

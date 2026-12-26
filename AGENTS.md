@@ -20,17 +20,19 @@
 ## To change X, look in Y (paths from `simulator/`)
 | X | Y |
 |---|---|
-| Menu: pages and what they do | `src/app/menu_pages.cpp`: `drawArmPage`, `drawRecordingsPage`, `drawViewPage`, `drawKeysPage`; `src/app/build_page.cpp`: `drawBuildPage`; sections and layout around them: `src/app/menu.cpp` |
-| Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`, `Icon`), typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
+| Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home: `src/app/home_page.cpp` (tools, buttons, questions), `explorer.cpp` (the tree and its search), `properties.cpp` (the sections of what is picked); Toolbox: `toolbox_page.cpp` (the table of things that can be added); World: `world_page.cpp`; Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics, all grey until it is connected: `physics_bar.cpp` |
+| Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`), `src/icons.cpp` (`Icon`, and `Picture` for the Toolbox); typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
+| What the menu says | `src/app/status_text.cpp` (`followMessages`): what the arm does or is asked about is pinned at the top of every page with its buttons (`drawPinned` in `menu_pages.cpp`), the rest is shown for a while over the 3D view |
 | The window's title, with the branch in it | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
-| What is drawn over the 3D view | `src/app/overlay.cpp`; the texts of the status box: `src/app/status_text.cpp` |
+| What is drawn over the 3D view | `src/app/overlay.cpp` |
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
 | The scene: its things and their limits and places | `src/scene_layout.h` (`Part` with its `PartShape`: tables and robots are parts too; `SceneLayout`, `worldFromPart`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
+| What parts are made of, their mass, and gravity | the numbers: `src/materials.h`; `makeOf`, `materialOf`, `massKg` in `src/scene_layout.cpp`. They are saved and undone, but move nothing yet |
 | Keeping things out of each other | `src/solids/`: `placement.cpp` (`Placement`: how far a part can go, what is in the way, what it carries, a free place for a new one), `touching.cpp` (whether two things are inside each other, where they meet), `solid.cpp` (their real shape), `part_bodies.cpp` (from a `Part` to its solids) |
 | Robots as parts | `src/robot_model.cpp` (`RobotModel`); the one with `followsArm` is the arm, the others stand still |
 | Keeping the arm off every table and the floor | `src/app/arm_collision.cpp` (`Surfaces`, `ArmCollision` reads the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`. The arm is not stopped by other parts, they are only marked |
-| Parts in the 3D view: picking, dragging, lifting, the frames around them | `src/app/part_in_view.cpp`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/part_mesh.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
+| Parts in the 3D view: picking, dragging, lifting, the frames around them | `src/app/part_in_view.cpp`; the handles of Scale and Rotate: `src/app/part_handles.cpp`; from the mouse to the room and the box around a part: `src/app/view_of_scene.cpp`; the tool in hand and what it holds: `src/app/tool_in_hand.h`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/part_mesh.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
 | Reading a part's STL file, or several as one part, and what is said about a bad one | `src/part_file.cpp` (`readPartFiles`); beside the window's thread: `src/app/background_work.h`; what the styles need of it: `src/ready_mesh.cpp`; the Mac's file panel: `src/app/choose_files.mm` |
 | Saved scenes | `src/scene_file.cpp` (`saveScene`, `openScene`), a folder in `scenes/` with `scene.xml` and its STL files; the list of them: `src/app/scene_list.cpp` |
 | Meshes, and when they are forgotten | `src/mesh_list.h` (`MeshList`), `MeshHandle` in `src/scene.h`; the copies: `forgetUnusedMeshes` in `studio.cpp`, `forgetShapesLongUnused` in `src/pathtracer/chip.mm` |
@@ -49,7 +51,8 @@
 | Adding or picking a style | `src/styles/style.h` (`Style`, `RegisterStyle`), `src/renderer.cpp`, `SO101_STYLES` in `CMakeLists.txt` |
 | Studio look | `src/styles/studio/`: `studio.cpp` (passes), `shaders/`, `shadow_maps.cpp`, `geometry.cpp`, `screws.cpp`, `openness.cpp` (dark holes) |
 | Traced look | `src/pathtracer/`: `studio_set.cpp` (the scene), `world.cpp`, `screws_and_pinholes.cpp`, `film.cpp` (light to picture); in the window: `src/styles/traced/traced.cpp` |
-| Tracing speed | `src/pathtracer/job.cpp` (background work: what is traced when), `request_pace.cpp`; `metal_preview.mm` and `preview.metal` (quick pictures while things move); `metal_exposure.mm` (the finished picture: `kPieceMs`); `chip.mm` (`Chip`, shared by both) |
+| When the window shows a moving picture | `src/app/refresh_clock.cpp` (`RefreshClock`, the monitor's refreshes), `waitForRefreshAfterPicture` in `src/app/run_window.cpp`; waiting for the picture: `waitForMovingPicture` in `src/styles/traced/traced.cpp`, `Job::waitForPicture` |
+| Tracing speed | `src/pathtracer/job.cpp` (background work: what is traced when), `request_pace.cpp`; `metal_preview.mm` and `preview.metal` (quick pictures while things move), `motion_scaler.mm` (Apple's MetalFX, which makes them large and sharp); `metal_exposure.mm` (the finished picture: `kPieceMs`); `chip.mm` (`Chip`, shared by both) |
 | Light and materials | lamps: `src/styles/studio/light_rig.cpp`; materials: `materials.cpp` beside it; how light behaves when traced: `src/pathtracer/path.h`, `surfaces.h`, `reflection.h`, `plastic.h`, `lamps.h`, `paper.h` (each compiled as C++ and as Metal) |
 | Noise filter | `src/pathtracer/denoise.metal`; how many samples go where: `sample_plan.metal`; its order: `metal_exposure.mm` |
 | Tracer on the processor (the reference) | `src/pathtracer/exposure.cpp`, `tree.cpp` |
@@ -86,7 +89,7 @@ No arm:
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/build/physics_tests [words]` (`physics_tests.cpp`) | the physics against formulas; `--timing` for its speed, `--sizes` for how small things may be |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
-| `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, the Build page (`build_`), in the real program |
+| `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, building a scene (`build_`, `home_`, `explorer`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 | `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |

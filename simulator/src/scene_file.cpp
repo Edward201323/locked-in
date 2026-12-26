@@ -19,7 +19,9 @@
 
 namespace {
 
-const int kVersion = 2;  // In version 1 the table was no part, and the arm always stood at the same place.
+// In version 1 the table was no part, and the arm always stood at the same place. In version 2 nothing had a material.
+const int kVersion = 3;
+const int kFirstVersionWithMaterials = 3;
 const char* const kSceneFile = "scene.xml";
 const char* const kMeshFileStart = "part-";
 const char* const kMeshFileEnd = ".stl";
@@ -96,17 +98,22 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
     element->SetAttribute("hue", part.color.hue);
     element->SetAttribute("strength", part.color.strength);
     element->SetAttribute("brightness", part.color.brightness);
+    element->SetAttribute("anchored", part.isAnchored);
+    element->SetAttribute("density", part.densityKgPerM3);
+    element->SetAttribute("friction", part.friction);
+    element->SetAttribute("bounce", part.bounce);
 }
 
 std::string textOf(const SavedScene& saved, const MeshFileNames& meshFiles) {
     tinyxml2::XMLDocument document;
     document.InsertEndChild(document.NewComment(
-        " A scene of the SO-101 simulator. Lengths are in metres, turns in degrees, colours from 0 to 1. "));
+        " A scene of the SO-101 simulator. Lengths are in metres, turns in degrees, densities in kg/m3, colours from 0 to 1. "));
     tinyxml2::XMLElement* const scene = document.NewElement("scene");
     document.InsertEndChild(scene);
     scene->SetAttribute("version", kVersion);
 
     scene->SetAttribute("floor", saved.layout.floorZ);
+    scene->SetAttribute("gravity", saved.layout.gravityMetresPerSecond2);
 
     const CameraPose& camera = saved.view.camera;
     tinyxml2::XMLElement* const view = scene->InsertNewChildElement("view");
@@ -178,7 +185,6 @@ private:
     std::string& trouble_;
 };
 
-const Range kAnyTurn{-360, 360};
 const double kRounding = 1.0001;  // A part as big as allowed can be a rounding error bigger.
 const Range kAnySide{0, kPartSideMetres.high * kRounding};
 const Range kUnit{0, 1};
@@ -247,7 +253,8 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.xMetres = attributes.number("x", kPlace);
     part.yMetres = attributes.number("y", kPlace);
     part.upMetres = attributes.number(reading.version == 1 ? "lift" : "up", kUp);
-    part.turnDegrees = attributes.vector(kTurnNames, kAnyTurn);
+    part.turnDegrees = attributes.vector(kTurnNames, kTurnDegrees);
+    giveUsualMaterial(part);
     if (part.shape == PartShape::Robot) {
         part.robot = reading.robot;
         part.followsArm = attributes.flag("follows_arm");
@@ -261,6 +268,11 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.isPainted = reading.version == 1 || attributes.flag("painted");
     part.color = {attributes.number("hue", kUnit), attributes.number("strength", kUnit),
                   attributes.number("brightness", kUnit)};
+    if (reading.version < kFirstVersionWithMaterials) return part;
+    part.isAnchored = attributes.flag("anchored");
+    part.densityKgPerM3 = attributes.number("density", kDensityKgPerM3);
+    part.friction = attributes.number("friction", kFriction);
+    part.bounce = attributes.number("bounce", kBounce);
     return part;
 }
 
@@ -378,6 +390,10 @@ bool readScene(const tinyxml2::XMLElement& scene, const Reading& reading, int fi
     } else {
         const Range kFloor{-10, 10};
         saved.layout.floorZ = Attributes(scene, "the scene", trouble).number("floor", kFloor);
+    }
+    if (reading.version >= kFirstVersionWithMaterials) {
+        saved.layout.gravityMetresPerSecond2 =
+            Attributes(scene, "the scene", trouble).number("gravity", kGravityMetresPerSecond2);
     }
     saved.view = viewFrom(*view, trouble);
     if (!trouble.empty() || !readParts(scene, reading, saved.layout, trouble)) return false;

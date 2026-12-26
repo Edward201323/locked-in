@@ -28,6 +28,7 @@ struct DrawItem {
     Material material;
     Role role = Role::Printed;
     MeshHandle handleIfAny;
+    int partId = 0;  // Of a part on the Build page. What is always there has none.
 };
 
 struct SceneView {

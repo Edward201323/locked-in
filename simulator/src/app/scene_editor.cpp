@@ -160,6 +160,7 @@ bool SceneEditor::isBusyWithSomethingElse() {
 void SceneEditor::rememberForUndo(EditId edit) {
     notice = {};
     if (edit != kWholeEdit && edit == openEdit_) return;
+    editsEnded();
     openEdit_ = edit;
     undoSteps_.push_back({layout_, selectedId_, std::nullopt});
     while (undoSteps_.size() > kMostUndoSteps || trianglesHeld() > kMostTrianglesHeld) {
@@ -197,6 +198,11 @@ void SceneEditor::forgetScenesNoLongerReachable() {
 }
 
 void SceneEditor::undo() {
+    editsEnded();
+    takeLastStepBack();
+}
+
+void SceneEditor::takeLastStepBack() {
     if (undoSteps_.empty() || isBusyWithSomethingElse() || armForbids(undoSteps_.back().layout)) return;
     const UndoStep step = std::move(undoSteps_.back());
     undoSteps_.pop_back();
@@ -211,6 +217,10 @@ void SceneEditor::editsEnded() {
     const bool changedNothing = openEdit_ != kWholeEdit && !undoSteps_.empty() && undoSteps_.back().layout == layout_;
     if (changedNothing) undoSteps_.pop_back();
     openEdit_ = kWholeEdit;
+}
+
+void SceneEditor::giveUpEdit() {
+    if (openEdit_ != kWholeEdit) takeLastStepBack();
 }
 
 SceneLayout SceneEditor::layoutWith(const SceneLayout& before, const Part& changed) {
@@ -228,6 +238,21 @@ SceneLayout SceneEditor::layoutWith(const SceneLayout& before, const Part& chang
         if (carried.followsArm) after.floorZ -= rise;  // The arm stays where it is, and the room goes the other way.
     }
     return after;
+}
+
+Vec3 SceneEditor::floorRisePerMetreOfSelected() {
+    const double kShareLonger = 0.01;
+    Vec3 rise;
+    const bool canBeUnderArm = selected() && selected()->upMetres < layout_.arm().upMetres;
+    if (!canBeUnderArm) return rise;
+    for (int axis = 0; axis < 3; ++axis) {
+        Part longer = *selected();
+        const double metres = alongAxis(longer.sizeMetres, axis);
+        if (metres <= 0) continue;
+        longer.sizeMetres = sizeWithSide(longer, axis, metres * (1 + kShareLonger));
+        alongAxis(rise, axis) = (layoutWith(layout_, longer).floorZ - layout_.floorZ) / (metres * kShareLonger);
+    }
+    return rise;
 }
 
 SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Part& changed) {
@@ -328,6 +353,13 @@ void SceneEditor::putSelectedDown() {
     if (selected()) moveSelectedStraight({0, 0, -selected()->upMetres}, kWholeEdit);
 }
 
+void SceneEditor::changeGravity(double metresPerSecond2, EditId edit) {
+    const double wanted = kGravityMetresPerSecond2.nearestTo(metresPerSecond2);
+    if (wanted == layout_.gravityMetresPerSecond2) return;
+    rememberForUndo(edit);
+    layout_.gravityMetresPerSecond2 = wanted;
+}
+
 bool SceneEditor::isInsideAnother(int partId) const {
     return std::any_of(seen_.insideEachOther.begin(), seen_.insideEachOther.end(), [&](const Placement::Pair& pair) {
         return pair.partId == partId || pair.otherId == partId;
@@ -345,6 +377,7 @@ void SceneEditor::lookAtScene(double now) {
     if (!layout_.arm().robot->solidsAreReady()) return;
     if (!sameLayout || !sameArm) seen_.insideEachOther = placement_.insideEachOther(layout_);
     seen_.selectedHangs = selected() && placement_.hangsInTheAir(layout_, *selected());
+    seen_.floorRisePerMetre = floorRisePerMetreOfSelected();
     seen_.layout = layout_;
     seen_.armJoints = armOnScreen_.modelJoints;
     seen_.selectedId = selectedId_;
@@ -388,6 +421,7 @@ void SceneEditor::addShape(PartShape shape) {
     part.keepsProportions = shape == PartShape::Ball;
     part.name = nameFor(start.name);
     part.isPainted = shape != PartShape::Table;
+    giveUsualMaterial(part);
     if (shape == PartShape::Robot) {
         part.robot = layout_.arm().robot;
         part.joints = part.robot->foldedJoints;
@@ -497,6 +531,7 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
     std::string added;
     std::string remark;
     const std::vector<UndoStep> undoStepsBefore = undoSteps_;
+    const EditId openEditBefore = openEdit_;
     const SceneLayout before = layout_;
     const int selectedBefore = selectedId_;
     for (const ReadFile& read : files) {
@@ -521,6 +556,7 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
     if (!added.empty()) {
         // All the files of one go are one step for undo.
         undoSteps_ = undoStepsBefore;
+        openEdit_ = openEditBefore;
         const SceneLayout after = std::exchange(layout_, before);
         const int selectedAfter = std::exchange(selectedId_, selectedBefore);
         rememberForUndo(kWholeEdit);
@@ -537,7 +573,7 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
 
 bool SceneEditor::hasUnsavedChanges() const {
     const auto saved = savedLayouts_.find(sceneName_);
-    return !(layout_ == (saved != savedLayouts_.end() ? saved->second : emptyScene_));
+    return !wouldBeSavedAlike(layout_, saved != savedLayouts_.end() ? saved->second : emptyScene_);
 }
 
 void SceneEditor::save(const std::string& name, const SavedView& view) {
