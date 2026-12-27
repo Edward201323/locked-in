@@ -300,6 +300,7 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   TEST_REAL_SAG="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_sag.txt"
   TEST_ARM_TORQUES="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_torques.py"
+  TEST_ARM_TIPPING="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_tipping.py"
   TEST_PYTHON="${SO101_PYTHON}"
 )
 

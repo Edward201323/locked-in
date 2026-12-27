@@ -67,6 +67,10 @@ physics::Quat turnOfHinge(Vec3 axis) {
 
 }
 
+// All of the arm is printed plastic, and so has the friction of every other plastic part: 0.4 on a table top. That is an
+// estimate, and it decides when a loose arm slides. Printed on printed plastic was measured at 0.12 to 0.38, by how it lay
+// (doi.org/10.1177/1464420720978997), and nothing was found for printed plastic on a table. To measure this arm's: tilt a board
+// under it, folded, until it slides. The tangent of that angle is the friction.
 ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& meshes, const std::vector<double>& foldedJoints) {
     ArmPieces pieces;
     pieces.ofLink.resize(robot.links.size());

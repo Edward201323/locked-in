@@ -65,7 +65,8 @@ public:
     // again, end.
     void begin();
     bool settle();  // Which motors do all they can. True if others than before: then a push has another effect.
-    void push(int link, Vec3 newtonSeconds, Vec3 turning);  // At its centre of mass, and about it.
+    // At its centre of mass, and about it. If another body of the same tree pushes, that is pushed the other way as hard.
+    void push(int link, Vec3 newtonSeconds, Vec3 turning, bool isFromInside);
     void stopAtEnds();
     void move(bool isPushed);
     void end(bool wasBlow);
@@ -121,6 +122,7 @@ private:
     std::vector<double> angles_, anglesBefore_;  // Of a loose base: how far it went since the part began.
     std::vector<double> speeds_, speedsBefore_, stoppedBefore_;
     std::vector<double> momentum_, pushed_;
+    std::vector<double> pushedFromOutside_;  // Only along the ways of a loose base.
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
     bool hasGains_ = false, hasMoved_ = false;
 };

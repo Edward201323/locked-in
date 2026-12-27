@@ -1355,7 +1355,7 @@ int main(int argc, char** argv) {
         std::printf("%llu\n", static_cast<unsigned long long>(markOfLivelyScene()));
         return 0;
     }
-    if (asked == "--timing") return std::max(timeHeap(), timeArm());
+    if (asked == "--timing") return std::max({timeHeap(), timeArm(), timeLooseArms()});
     const bool triesSizes = asked == "--sizes";
     const std::pair<const char*, std::function<void()>> parts[] = {
         {"drop bounce", testFalling}, {"slope tipping", testSlopes},   {"rolling", testRolling},

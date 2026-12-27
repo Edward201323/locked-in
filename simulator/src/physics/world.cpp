@@ -116,13 +116,15 @@ struct Mover {
         velocity = twist.velocity, spin = twist.spin;
     }
     // At its centre of mass, and about it.
-    void pushAndTurn(Vec3 newtonSeconds, Vec3 newtonMetreSeconds) {
-        if (linkage) return linkage->push(link, newtonSeconds, newtonMetreSeconds), refresh();
+    void pushAndTurn(Vec3 newtonSeconds, Vec3 newtonMetreSeconds, const Mover& by) {
+        if (linkage) return linkage->push(link, newtonSeconds, newtonMetreSeconds, by.linkage == linkage), refresh();
         velocity = velocity + newtonSeconds * inverseMass;
         spin = spin + inverseInertia * newtonMetreSeconds;
     }
-    void turnBy(Vec3 newtonMetreSeconds) { pushAndTurn({}, newtonMetreSeconds); }
-    void push(Vec3 newtonSeconds, Vec3 arm, double sign) { pushAndTurn(newtonSeconds * sign, cross(arm, newtonSeconds) * sign); }
+    void turnBy(Vec3 newtonMetreSeconds, const Mover& by) { pushAndTurn({}, newtonMetreSeconds, by); }
+    void push(Vec3 newtonSeconds, Vec3 arm, double sign, const Mover& by) {
+        pushAndTurn(newtonSeconds * sign, cross(arm, newtonSeconds) * sign, by);
+    }
 };
 
 void limitTwist(Mover& mover) {
@@ -281,8 +283,8 @@ void resistRolling(Joint& joint, const Row* rows, Mover& a, Mover& b) {
     if (size > most) wanted = wanted * (most / size);
     const Vec3 change = wanted - joint.rolled;
     joint.rolled = wanted;
-    a.turnBy(change * -1);
-    b.turnBy(change);
+    a.turnBy(change * -1, b);
+    b.turnBy(change, a);
     if (joint.isLinked) a.refresh();
 }
 
@@ -311,8 +313,8 @@ struct Sum {
         turningA = turningA + cross(row.armA, push), turningB = turningB + cross(row.armB, push);
     }
     void give(const Group& group, double share) const {
-        group.a.pushAndTurn(newtonSeconds * -share, turningA * -share);
-        group.b.pushAndTurn(newtonSeconds * share, turningB * share);
+        group.a.pushAndTurn(newtonSeconds * -share, turningA * -share, group.b);
+        group.b.pushAndTurn(newtonSeconds * share, turningB * share, group.a);
         if (group.isLinked()) group.a.refresh();  // Both may be links of one arm.
     }
 };
@@ -405,8 +407,8 @@ bool pushTogether(const Joint& joint, Row* rows, Mover& a, Mover& b, int rounds,
         push += added;
         turningA = turningA + rows[i].turnA * added, turningB = turningB + rows[i].turnB * added;
     }
-    a.pushAndTurn(joint.normal * -push, turningA * -1);
-    b.pushAndTurn(joint.normal * push, turningB);
+    a.pushAndTurn(joint.normal * -push, turningA * -1, b);
+    b.pushAndTurn(joint.normal * push, turningB, a);
     if (joint.isLinked) a.refresh();  // Both may be links of one arm.
     return hasChanged;
 }
@@ -1089,14 +1091,14 @@ void World::moveBodies() {
         for (Joint& joint : joints) {
             Mover& a = movers[joint.a];
             Mover& b = movers[joint.b];
-            a.turnBy(joint.rolled * -1);
-            b.turnBy(joint.rolled);
+            a.turnBy(joint.rolled * -1, b);
+            b.turnBy(joint.rolled, a);
             for (int i = 0; i < joint.count; ++i) {
                 const Row& row = rows[joint.first + i];
                 const Vec3 total =
                     joint.normal * row.pushed + joint.across1 * row.rubbed1 + joint.across2 * row.rubbed2;
-                a.push(total, row.armA, -1);
-                b.push(total, row.armB, 1);
+                a.push(total, row.armA, -1, b);
+                b.push(total, row.armB, 1, a);
             }
         }
         settle([](Linkage& linkage) { return linkage.settle(); });

@@ -178,6 +178,7 @@ void Linkage::begin() {
 
     hasGains_ = false;
     momentum_.assign(links, 0), pushed_.assign(links, 0), stoppedBefore_.assign(links, 0);
+    pushedFromOutside_.assign(ways_, 0);
     for (int i = 0; i < links; ++i) {
         for (int k = 0; k < links; ++k) momentum_[i] += inertia_.at(i, k) * (speeds_[k] + middle[k] * seconds_);
         if (i >= ways_) pushed_[i] = stoppedBefore_[i] = hinge(i).stopped;
@@ -242,11 +243,12 @@ bool Linkage::settle() {
     return isOther;
 }
 
-void Linkage::push(int link, Vec3 newtonSeconds, Vec3 turning) {
+void Linkage::push(int link, Vec3 newtonSeconds, Vec3 turning, bool isFromInside) {
     const int links = count();
     for (int k = link; k >= 0; k = above_[k]) {
         const double along = dot(now_.levers[link * links + k], newtonSeconds) + dot(now_.axes[k], turning);
         pushed_[k] += along;
+        if (k < ways_ && !isFromInside) pushedFromOutside_[k] += along;
         for (int i = 0; i < links; ++i) speeds_[i] += gains_.at(i, k) * along;
     }
 }
@@ -297,7 +299,8 @@ void Linkage::move(bool isPushed) {
         angles_[i] += seconds_ * (isAsAtItsEnd ? speeds_[i] : (speedsBefore_[i] + speeds_[i]) / 2);
     }
     place(angles_, next_);
-    if (isLoose() && !isPushed) flyFreely();
+    const auto isNothing = [](double push) { return push == 0; };
+    if (isLoose() && std::all_of(pushedFromOutside_.begin(), pushedFromOutside_.end(), isNothing)) flyFreely();
     hasMoved_ = true;
 }
 
@@ -315,8 +318,8 @@ Vec3 Linkage::fromBaseToCentre(const Matrix& inertia) {
     return Vec3{inertia.at(1, 5), inertia.at(2, 3), inertia.at(0, 4)} * (1 / inertia.at(0, 0));
 }
 
-// Whatever the motors do, the centre of a tree that nothing touches goes its way like a stone. Each body went straight on for
-// this part, and so all together a hair beside it.
+// Whatever the motors do, the centre of a tree that nothing else touches goes its way like a stone. Each body went straight on
+// for this part, and so all together a hair beside it.
 void Linkage::flyFreely() {
     const auto centreOf = [&](const Places& places) {
         Vec3 sum;
@@ -334,13 +337,14 @@ void Linkage::flyFreely() {
 }
 
 // Only its weight and what pushes it from outside change the momentum of a loose tree, and only the pushes how it turns about
-// its centre. Now that its bodies are elsewhere the same speeds make a hair more or less of both. As if it was stiff, the whole
-// takes that back.
+// its centre. Now that its bodies are elsewhere the same speeds make a hair more or less of both, and two of its bodies that press
+// on each other do so a hair apart. As if it was stiff, the whole takes that back.
 void Linkage::keepMomentum() {
     const Vec3 toCentreBefore = fromBaseToCentre(inertia_);
     Momentum wanted = momentumOf(inertia_, speedsBefore_);
-    wanted.along = wanted.along + Vec3{pushed_[0], pushed_[1], pushed_[2]};
-    wanted.turning = wanted.turning + Vec3{pushed_[3], pushed_[4], pushed_[5]} - cross(toCentreBefore, wanted.along);
+    const std::vector<double>& pushed = pushedFromOutside_;
+    wanted.along = wanted.along + Vec3{pushed[0], pushed[1], pushed[2]};
+    wanted.turning = wanted.turning + Vec3{pushed[3], pushed[4], pushed[5]} - cross(toCentreBefore, wanted.along);
     wanted.along = wanted.along + gravity_ * (inertia_.at(0, 0) * seconds_);
     const Matrix inertia = inertiaAt(next_);
     wanted.turning = wanted.turning + cross(fromBaseToCentre(inertia), wanted.along);

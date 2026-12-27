@@ -189,6 +189,389 @@ void testLooseFormulas() {
     }
 }
 
+// ----------------------------------------------------------------------------------------------------------------- the arm
+
+const std::vector<double> kFolded;  // As the real arm rests.
+
+std::vector<double> anglesOf(const std::vector<double>& degrees) {
+    return degrees.empty() ? modelJointsFor(armFiles().arm, kFoldedPose) : modelAngles(degrees);
+}
+
+ArmScene looseArm(const std::vector<double>& degrees, bool letsThingsSleep = false, const Robot& robot = armFiles().arm.robot,
+                  bool hasFloor = true) {
+    return ArmScene(anglesOf(degrees), kArmMotors, letsThingsSleep, robot, hasFloor, Motion::Free);
+}
+
+// How far its base went, and by how much it leans.
+double wentBy(const ArmScene& scene) {
+    const Vec3 way = scene.world.pose(scene.arm.base).position - armFiles().onFloor.position;
+    return length(way);
+}
+double leanDegrees(const ArmScene& scene) {
+    return std::acos(std::min(mat3Of(scene.world.pose(scene.arm.base).turn).z.z, 1.0)) / kRadiansPerDegree;
+}
+
+std::vector<Weighed> weighedLinks(const ArmInWorld& arm) {
+    const Robot& robot = armFiles().arm.robot;
+    std::vector<Pose> inBody(robot.links.size());  // What is fixed to another link has no body of its own.
+    for (const Joint& joint : robot.joints) {
+        if (joint.type == JointType::Fixed) inBody[joint.child] = inBody[joint.parent] * poseOf(joint.origin);
+    }
+    std::vector<Weighed> all;
+    for (size_t link = 0; link < robot.links.size(); ++link) {
+        if (robot.links[link].mass.kg > 0) all.push_back({arm.bodyOfLink[link], movedBy(robot.links[link].mass, inBody[link])});
+    }
+    return all;
+}
+
+// What arm_tipping.py says of the arm as it is now.
+struct Tipping {
+    double inside = 0, below = 0, above = 0;  // In metres, and the angles of a hinge nearest to where it is.
+};
+Tipping tippingOf(const ArmScene& scene, double load, int hinge) {
+    std::string command = "\"" TEST_PYTHON "\" \"" TEST_ARM_TIPPING "\" \"" TEST_URDF "\" " + number(load) + " " + number(hinge);
+    for (int i = 0; i < 6; ++i) command += " " + number(scene.world.angle(i));
+    Tipping said;
+    FILE* const script = popen(command.c_str(), "r");
+    CHECK(script && std::fscanf(script, "%lf %lf %lf", &said.inside, &said.below, &said.above) == 3);
+    if (script) CHECK(pclose(script) == 0);
+    return said;
+}
+
+void testLooseArmInAir() {
+    test("loose arm: in the air it falls as a stone does, and its motors push it nowhere, also when its links hit each other");
+    const struct {
+        double gravity, seconds;
+    } falls[] = {{kGravity, 3}, {0, 20}};
+    for (const auto& [gravity, seconds] : falls) {
+        World world(Settings{{0, 0, -gravity}, false});
+        const ArmInWorld arm = addArm(world, armFiles().arm.robot, armFiles().pieces, {}, modelAngles({0, -60, 0, 30, 0, 0}), kArmMotors, Motion::Free);
+        const std::vector<Weighed> weighed = weighedLinks(arm);
+        const Sums first = sumsOf(world, weighed);
+        Random random(3);
+        double farthest = 0, turned = 0, fastest = 0;
+        int touches = 0;
+        for (long i = 0; i < stepsIn(seconds); ++i) {
+            for (int hinge = 0; i % 120 == 0 && hinge < world.hingeCount(); ++hinge) world.setGoal(hinge, {random.between(-1.8, 1.8), 0});
+            world.step();
+            const double t = world.seconds();
+            const Sums now = sumsOf(world, weighed);
+            touches += !world.touches().empty();
+            farthest = std::max(farthest, length(now.centre - first.centre - Vec3{0, 0, -gravity * t * t / 2}));
+            turned = std::max(turned, length(now.turning));
+            for (int hinge = 0; hinge < world.hingeCount(); ++hinge) fastest = std::max(fastest, std::fabs(world.turningSpeed(hinge)));
+        }
+        CHECK_MSG(farthest < 1e-9, "its middle is " + number(farthest) + " m off");
+        CHECK_MSG(turned < 1e-11, "it turns with " + number(turned) + " kg m2/s");
+        CHECK_MSG(fastest > 2, "its motors only turned with " + number(fastest));
+        CHECK_MSG(touches > 20, "its links hit each other in " + number(touches) + " steps");
+        std::printf("      after %.0f s its middle is %.1e m off, its turning momentum %.1e kg m2/s; its links hit each other in %d steps\n",
+                    seconds, farthest, turned, touches);
+    }
+}
+
+const std::vector<std::vector<double>> kPosesThatStand = {
+    kFolded, {0, -30, -75, -5, 0, 0}, {-100, -60, 0, 30, 0, 0}, {100, -90, 80, 40, 0, 0}, {-80, -60, 20, 60, 45, 60}};
+
+void testStanding() {
+    test("loose arm: folded and in four other poses it stands a minute without creeping, shaking or tipping, and falls asleep");
+    for (const std::vector<double>& degrees : kPosesThatStand) {
+        for (bool sleeps : {false, true}) {
+            ArmScene scene = looseArm(degrees, sleeps);
+            scene.run(2);  // Its motors sag first.
+            const physics::Pose settled = scene.world.pose(scene.arm.base);
+            std::vector<double> angles;
+            for (int hinge = 0; hinge < 6; ++hinge) angles.push_back(scene.world.angle(hinge));
+            const Tipping said = tippingOf(scene, 0, 1);
+            CHECK_MSG(said.inside > 0.005, "the script says that it stands with " + number(said.inside * 1000) + " mm to spare");
+            double fastest = 0, turned = 0, asleepAt = -1;
+            for (long i = stepsIn(58); i > 0; --i) {
+                scene.world.step();
+                for (int body : scene.arm.bodyOfLink) {
+                    if (body >= 0) fastest = std::max(fastest, length(scene.world.velocity(body)) + 0.1 * length(scene.world.spin(body)));
+                }
+                if (asleepAt < 0 && scene.world.isAsleep(scene.arm.base)) asleepAt = scene.world.seconds();
+            }
+            for (int hinge = 0; hinge < 6; ++hinge) turned = std::max(turned, std::fabs(scene.world.angle(hinge) - angles[hinge]));
+            const physics::Pose end = scene.world.pose(scene.arm.base);
+            const double crept = length(end.position - settled.position), leaned = length(wayBetween(settled.turn, end.turn));
+            std::printf("      %.0f mm to spare: went %.4f mm at first, crept %.6f mm, %.1e rad, joints %.1e rad, at most %.1e m/s, asleep at %.1f s\n",
+                        said.inside * 1000, length(settled.position - armFiles().onFloor.position) * 1000, crept * 1000, leaned, turned, fastest, asleepAt);
+            CHECK_MSG(wentBy(scene) < 0.0005, "it went " + number(wentBy(scene) * 1000) + " mm");
+            CHECK_MSG(crept < 0.00001 && leaned < 0.0001, "it crept " + number(crept * 1000) + " mm");
+            CHECK_MSG(leanDegrees(scene) < 0.1, number(leanDegrees(scene)));
+            CHECK_MSG(fastest < 0.001, "it shook with " + number(fastest) + " m/s");
+            CHECK(!sleeps || (asleepAt > 0 && asleepAt < 5));
+        }
+    }
+}
+
+void testTipping() {
+    test("loose arm: reaching out slowly it tips within 1 degree of where the script says that its middle leaves its base");
+    const double kDegreesPerSecond = 1, kTipped = 0.1;
+    double mostOff = 0;
+    for (double load : {0.0, 0.05, 0.15}) {
+        for (double pan : {0.0, 90.0, -35.0}) {
+            for (int way : {1, -1}) {
+                Robot robot = armFiles().arm.robot;
+                const double inertia = load * 0.02 * 0.02 / 6;  // As a cube of 2 cm.
+                if (load > 0) robot.links[armFiles().arm.tipLink].mass = {load, {}, {{inertia, 0, 0}, {0, inertia, 0}, {0, 0, inertia}}};
+                const std::vector<double> start{pan, -22, -75, -5, 0, 0};
+                ArmScene scene = looseArm(start, false, robot);
+                scene.run(2);
+                const int lift = scene.hinge(1);
+                const std::string where = number(load * 1000) + " g, turned by " + number(pan) + (way > 0 ? ", forward: " : ", back: ");
+                CHECK_MSG(leanDegrees(scene) < kTipped / 10, where + "it leans before it reaches out");
+                const double from = start[1] * kRadiansPerDegree, speed = way * kDegreesPerSecond * kRadiansPerDegree;
+                const double began = scene.world.seconds();
+                while (leanDegrees(scene) < kTipped && scene.world.seconds() < began + 80 / kDegreesPerSecond) {
+                    scene.world.setGoal(lift, {from + speed * (scene.world.seconds() - began), speed});
+                    scene.world.step();
+                }
+                const Tipping said = tippingOf(scene, load, lift);
+                const double now = scene.world.angle(lift), edge = now - said.below < said.above - now ? said.below : said.above;
+                const double late = (now - edge) * way / kRadiansPerDegree;
+                CHECK_MSG(leanDegrees(scene) >= kTipped, where + "it did not tip");
+                CHECK_MSG(std::fabs(late) < 1, where + "it tipped " + number(late) + " degrees late");
+                mostOff = std::max(mostOff, std::fabs(late));
+                std::printf("      %stips at %.2f degrees, the script says %.2f\n", where.c_str(), now / kRadiansPerDegree, edge / kRadiansPerDegree);
+                scene.world.setGoal(lift, {now, 0});
+                scene.run(3);
+                CHECK_MSG(leanDegrees(scene) > 45, where + "it only leans by " + number(leanDegrees(scene)));
+            }
+        }
+    }
+    std::printf("      off by at most %.2f degrees\n", mostOff);
+}
+
+void testArmOnSlope() {
+    test("loose arm: on a slope it slides within 1 degree of the angle that its friction gives");
+    for (const PartMaterial& material : {kTableTop, kWood, kIce}) {
+        for (double turned : {180.0, 90.0}) {  // Uphill and across. Folded and facing down it would tip first.
+            const double friction = frictionBetween(physicsOf(kPlastic), physicsOf(material));
+            const auto slidOn = [&](double degrees, double fromSecond, double toSecond) {
+                World world(Settings{{0, 0, -kGravity}, false});
+                const Quat slope = turnAlong(Vec3{0, 1, 0} * (degrees * kRadiansPerDegree));
+                const Mat3 axes = mat3Of(slope);
+                world.add(bodyOf(box({6, 6, 0.1}), {axes.z * -0.05, slope}, physicsOf(material), Motion::Still));
+                const Pose start{axes.z * armFiles().onFloor.position.z, slope * turnAlong({0, 0, turned * kRadiansPerDegree})};
+                const ArmInWorld arm = addArm(world, armFiles().arm.robot, armFiles().pieces, start, anglesOf(kFolded),
+                                              kArmMotors, Motion::Free);
+                const auto runTo = [&](double seconds) {
+                    while (world.seconds() < seconds - kStep / 2) world.step();
+                    return world.pose(arm.base);
+                };
+                const Pose from = runTo(fromSecond), to = runTo(toSecond);
+                CHECK_MSG(std::acos(std::min(dot(mat3Of(to.turn).z, axes.z), 1.0)) < 0.02, "it tipped on " + std::string(material.name));
+                return dot(to.position - from.position, axes.x);
+            };
+            const double angle = std::atan(friction) / kRadiansPerDegree, steep = (angle + 1) * kRadiansPerDegree;
+            // As its motors sag at first, the jolt moves it by a hair.
+            const double jolt = slidOn(angle - 1, 0, 1), below = slidOn(angle - 1, 1, 20), above = slidOn(angle + 1, 0, 1.5);
+            const double formula = kGravity * (std::sin(steep) - friction * std::cos(steep)) * 1.5 * 1.5 / 2;
+            const std::string where = std::string(material.name) + ", turned by " + number(turned) + ": ";
+            std::printf("      %sslides at %.1f degrees: a degree below it %.2f mm at first and then %.4f mm in 19 s, a degree above it"
+                        " %.1f mm where the formula says %.1f\n",
+                        where.c_str(), angle, jolt * 1000, below * 1000, above * 1000, formula * 1000);
+            CHECK_MSG(std::fabs(jolt) < 0.002 && std::fabs(below) < 0.0001, where + "it slid " + number(below * 1000) + " mm where it should stay");
+            CHECK_MSG(std::fabs(above / formula - 1) < 0.1, where + "slid " + number(above) + " m, formula " + number(formula));
+        }
+    }
+}
+
+void testQuickMoves() {
+    test("loose arm: a quick move makes its base slide or rock, a slow one of the same way does not");
+    const struct {
+        const char* what;
+        std::vector<double> from, to;
+    } moves[] = {{"turning", {-80, -60, 0, 30, 0, 0}, {80, -60, 0, 30, 0, 0}},
+                 {"unfolding", {0, -90, 60, 30, 0, 0}, {0, -30, -75, -5, 0, 0}}};
+    for (const auto& [what, from, to] : moves) {
+        const std::vector<double> start = modelAngles(from), end = modelAngles(to);
+        const auto movedBase = [&, &from = from](double seconds, double& lean) {
+            ArmScene scene = looseArm(from);
+            scene.run(2);
+            const Pose before = scene.world.pose(scene.arm.base);
+            double farthest = 0;
+            lean = 0;
+            for (long i = stepsIn(seconds + 2); i > 0; --i) {
+                const double t = scene.world.seconds() - 2, share = seconds > 0 ? std::clamp(t / seconds, 0.0, 1.0) : 1;
+                const double smooth = share * share * (3 - 2 * share), faster = seconds > 0 ? 6 * share * (1 - share) / seconds : 0;
+                for (int k = 0; k < kJointCount; ++k) {
+                    const int joint = armFiles().arm.jointMaps[k].modelJoint;
+                    const double way = end[joint] - start[joint];
+                    scene.world.setGoal(scene.hinge(k), {start[joint] + way * smooth, way * faster});
+                }
+                scene.world.step();
+                const Pose now = scene.world.pose(scene.arm.base);
+                farthest = std::max(farthest, length(now.position - before.position) + 0.05 * length(wayBetween(before.turn, now.turn)));
+                lean = std::max(lean, leanDegrees(scene));
+            }
+            return farthest;
+        };
+        double quickLean = 0, slowLean = 0;
+        const double quick = movedBase(0, quickLean), slow = movedBase(6, slowLean);
+        std::printf("      %s at once moves the base by %.1f mm and leans it by %.1f degrees, in 6 s by %.3f mm and %.3f degrees\n",
+                    what, quick * 1000, quickLean, slow * 1000, slowLean);
+        CHECK_MSG(quick > 0.002, std::string(what) + ": " + number(quick * 1000) + " mm");
+        CHECK_MSG(slow < 0.0001 && slowLean < 0.05, std::string(what) + ": " + number(slow * 1000) + " mm");
+    }
+}
+
+void testDropping() {
+    test("loose arm: thrown down in any way it is not thrown back up, sinks into nothing and comes to rest");
+    Random random(11);
+    double highest = 0, deepest = 0, latest = 0, fastest = 0;
+    for (int i = 0; i < 12; ++i) {
+        World world;
+        world.add(bodyOf(physics::floorBelow(), {}, physicsOf(kTableTop), Motion::Still));
+        const Pose start{{0, 0, 0.6}, i ? turnAlong(random.direction() * random.between(0, M_PI)) : Quat{}};
+        const ArmInWorld arm = addArm(world, armFiles().arm.robot, armFiles().pieces, start,
+                                      anglesOf(i % 2 ? std::vector<double>{30, 40, -30, 20, 0, 30} : kFolded), kArmMotors, Motion::Free);
+        const std::vector<Weighed> weighed = weighedLinks(arm);
+        const double from = sumsOf(world, weighed).centre.z;
+        double lowest = from;
+        while (!world.isAsleep(arm.base) && world.seconds() < 30) {
+            world.step();
+            const Sums now = sumsOf(world, weighed);
+            lowest = std::min(lowest, now.centre.z);
+            highest = std::max(highest, now.centre.z - lowest);  // How far it came up again.
+            for (const Touch& touch : world.touches()) deepest = std::max(deepest, -touch.gapMetres);
+            for (int hinge = 0; hinge < 6; ++hinge) fastest = std::max(fastest, std::fabs(world.turningSpeed(hinge)));
+        }
+        CHECK_MSG(world.isAsleep(arm.base), "throw " + number(i) + " is still awake after 30 s");
+        latest = std::max(latest, world.seconds());
+    }
+    std::printf("      its middle came up again by at most %.0f mm, %.2f mm deep, joints at most %.1f rad/s, at rest after %.1f s\n",
+                highest * 1000, deepest * 1000, fastest, latest);
+    CHECK_MSG(highest < 0.3, number(highest));
+    CHECK_MSG(deepest < 0.003, number(deepest));
+    CHECK_MSG(fastest < 30, number(fastest));
+}
+
+void testArmsTogether() {
+    test("loose arm: one falls onto another, they push each other, sink into nothing and come to rest");
+    World world;
+    world.add(bodyOf(physics::floorBelow(), {}, physicsOf(kTableTop), Motion::Still));
+    const auto put = [&](Vec3 at, double turned, const std::vector<double>& degrees) {
+        const Pose base{at + armFiles().onFloor.position, turnAlong({0, 0, turned * kRadiansPerDegree})};
+        return addArm(world, armFiles().arm.robot, armFiles().pieces, base, modelAngles(degrees), kArmMotors, Motion::Free);
+    };
+    const ArmInWorld standing = put({}, 0, {0, -30, -75, -5, 0, 0}), swinging = put({-0.3, 0.02, 0}, 0, {0, -25, -75, -5, 0, 0});
+    for (long i = stepsIn(2); i > 0; --i) world.step();
+    const Pose before = world.pose(standing.base);
+    const auto leanOf = [&](int body) { return std::acos(std::min(mat3Of(world.pose(body).turn).z.z, 1.0)) / kRadiansPerDegree; };
+    CHECK(leanOf(standing.base) < 0.1 && leanOf(swinging.base) < 0.1);
+    const Arm& model = armFiles().arm;
+    world.setGoal(swinging.hingeOfJoint[model.jointMaps[1].modelJoint], {60 * kRadiansPerDegree, 0});
+    bool haveMet = false;
+    double deepest = 0;
+    while (world.seconds() < 25 && !(world.seconds() > 5 && world.isAsleep(standing.base) && world.isAsleep(swinging.base))) {
+        world.step();
+        const auto isOf = [](const ArmInWorld& arm, int body) {
+            return std::find(arm.bodyOfLink.begin(), arm.bodyOfLink.end(), body) != arm.bodyOfLink.end();
+        };
+        for (const Touch& touch : world.touches()) {
+            haveMet |= (isOf(standing, touch.bodyA) && isOf(swinging, touch.bodyB)) || (isOf(standing, touch.bodyB) && isOf(swinging, touch.bodyA));
+            deepest = std::max(deepest, -touch.gapMetres);
+        }
+    }
+    CHECK(haveMet);
+    CHECK_MSG(deepest < 0.003, number(deepest));
+    CHECK(world.isAsleep(standing.base) && world.isAsleep(swinging.base));
+    std::printf("      the one that was hit leans by %.0f degrees and went %.0f mm, the other leans by %.0f; at rest after %.1f s\n",
+                leanOf(standing.base), length(world.pose(standing.base).position - before.position) * 1000, leanOf(swinging.base),
+                world.seconds());
+}
+
+void testHolding() {
+    test("loose arm: held it stands still in its place whatever its joints do, and let go it is loose again");
+    ArmScene scene = looseArm({0, 0, 0, 0, 0, 0}, true);
+    scene.run(1);
+    CHECK_MSG(leanDegrees(scene) > 5, "it falls at once");
+    scene.world.holdAt(scene.arm.base, armFiles().onFloor);
+    const auto isInPlace = [&] {
+        const Pose now = scene.world.pose(scene.arm.base);
+        return length(now.position - armFiles().onFloor.position) < 1e-12 && length(wayBetween(now.turn, {})) < 1e-12;
+    };
+    CHECK(isInPlace());
+    for (int k = 0; k < kGripper; ++k) scene.world.setOnPath(scene.hinge(k), true);
+    for (long i = stepsIn(2); i > 0; --i) {
+        const double t = scene.world.seconds();
+        scene.world.setGoal(scene.hinge(0), {std::sin(8 * t), 8 * std::cos(8 * t)});
+        scene.world.step();
+    }
+    CHECK(isInPlace());
+    CHECK(scene.world.velocity(scene.arm.base).x == 0 && scene.world.massKg(scene.arm.base) == 0);
+    const ArmScene anchored(modelAngles({0, 0, 0, 0, 0, 0}));
+    const std::vector<Mat4> expected = [&] {
+        std::vector<double> angles(armFiles().arm.robot.joints.size());
+        for (size_t joint = 0; joint < angles.size(); ++joint) {
+            if (anchored.arm.hingeOfJoint[joint] >= 0) angles[joint] = scene.world.angle(anchored.arm.hingeOfJoint[joint]);
+        }
+        return forwardKinematics(armFiles().arm.robot, angles);
+    }();
+    const Mat4 tip = matrixOf(armFiles().onFloor) * expected[armFiles().arm.gripperLink];
+    const Mat4 found = matrixOf(scene.world.pose(scene.body("gripper_link")));
+    for (int n = 0; n < 12; ++n) CHECK_NEAR(found.at(n / 4, n % 4), tip.at(n / 4, n % 4), 1e-9);
+    scene.world.letGo(scene.arm.base);
+    for (int k = 0; k < kGripper; ++k) scene.world.setOnPath(scene.hinge(k), false);
+    scene.run(2);
+    CHECK_MSG(leanDegrees(scene) > 5, "let go it falls again");
+}
+
+void testSamenessOfLoose() {
+    test("loose arm: the same start gives the same motion to the last bit, also from a saved state");
+    const auto lively = [] {
+        ArmScene scene = looseArm({-40, 45, -30, 30, 0, 45}, true);
+        for (int i = 0; i < 4; ++i) scene.world.add(bodyOf(box({0.04, 0.04, 0.04}), {{0.36, -0.1 + 0.045 * i, 0.02}, {}}, physicsOf(kWood)));
+        scene.world.setGoal(scene.hinge(0), {40 * kRadiansPerDegree, 0});
+        return scene;
+    };
+    const auto isSame = [](const World& a, const World& b) {
+        for (int body = 0; body < a.bodyCount(); ++body) {
+            const Pose poseA = a.pose(body), poseB = b.pose(body);
+            if (std::memcmp(&poseA, &poseB, sizeof poseA) != 0) return false;
+        }
+        return true;
+    };
+    ArmScene one = lively(), two = lively();
+    one.run(0.7), two.run(0.7);
+    World again = one.world;
+    one.run(1.5), two.run(1.5);
+    for (long i = stepsIn(1.5); i > 0; --i) again.step();
+    CHECK(isSame(one.world, two.world) && isSame(one.world, again));
+}
+
+void testDemoOnLooseArm() {
+    test("loose arm: the demo recording played on it throws nothing about");
+    const std::vector<Sample> samples = samplesOf(TEST_DEMO);
+    CHECK(samples.size() > 5000);
+    ArmScene scene(samples[0].angles, kArmMotors, true, armFiles().arm.robot, true, Motion::Free);
+    size_t next = 1;
+    double tippedAt = -1, fastest = 0, atTip = 0, went = 0, slid = 0;
+    while (scene.world.seconds() < samples.back().seconds) {
+        const double now = scene.world.seconds();
+        while (next + 1 < samples.size() && samples[next].seconds < now) ++next;
+        const Sample &a = samples[next - 1], &b = samples[next];
+        for (int k = 0; k < kJointCount; ++k) {
+            const int joint = armFiles().arm.jointMaps[k].modelJoint;
+            const double speed = (b.angles[joint] - a.angles[joint]) / (b.seconds - a.seconds);
+            scene.world.setGoal(scene.hinge(k), {a.angles[joint] + speed * (now - a.seconds), speed});
+        }
+        scene.world.step();
+        if (leanDegrees(scene) < 1 && tippedAt < 0) went = wentBy(scene);
+        if (tippedAt < 0 && leanDegrees(scene) > 30) {
+            tippedAt = scene.world.seconds(), atTip = scene.world.angle(scene.hinge(1)) / kRadiansPerDegree, slid = went;
+        }
+        fastest = std::max(fastest, length(scene.world.velocity(scene.arm.base)));
+    }
+    std::printf("      it tipped at %.1f of %.1f s with the shoulder at %.0f degrees, having slid %.1f mm; at the end it leans by %.0f degrees,"
+                " %.0f mm from its place; its base went at most %.1f m/s\n", tippedAt, samples.back().seconds, atTip, slid * 1000,
+                leanDegrees(scene), wentBy(scene) * 1000, fastest);
+    CHECK_MSG(fastest < 3, number(fastest));
+}
+
 }
 
 void testLooseHinges() {
@@ -196,4 +579,61 @@ void testLooseHinges() {
     testLooseFormulas();
 }
 
-void testLooseArm() {}
+void testLooseArm() {
+    testLooseArmInAir();
+    testStanding();
+    testTipping();
+    testArmOnSlope();
+    testQuickMoves();
+    testDropping();
+    testArmsTogether();
+    testHolding();
+    testSamenessOfLoose();
+    testDemoOnLooseArm();
+}
+
+int timeLooseArms() {
+    const int kArms = 3, kBoxes = 10, kTimes = 5;
+    std::printf("\nThree loose arms among %d boxes, all awake, as above.\n", kBoxes);
+    const Arm& model = armFiles().arm;
+    const auto timeOne = [&](const char* what, const std::vector<double>& degrees, const std::vector<double>& sweep) {
+        std::vector<double> times(60 * 8, 1e300);
+        double slowestOfOne = 0;
+        int touches = 0;
+        for (int time = 0; time < kTimes; ++time) {
+            World world(Settings{{0, 0, -kGravity}, false});
+            world.add(bodyOf(physics::floorBelow(), {}, physicsOf(kTableTop), Motion::Still));
+            std::vector<ArmInWorld> arms;
+            for (int i = 0; i < kArms; ++i) {
+                const Quat turn = turnAlong({0, 0, 2 * M_PI * i / kArms});
+                const physics::Pose base{mat3Of(turn) * Vec3{-0.3, 0, 0} + armFiles().onFloor.position, turn};
+                arms.push_back(addArm(world, model.robot, armFiles().pieces, base, modelAngles(degrees), kArmMotors, Motion::Free));
+            }
+            for (int i = 0; i < kBoxes; ++i) {
+                const Vec3 at{0.045 * (i % 3) - 0.045, 0.045 * (i / 3 % 3) - 0.045, 0.02 + 0.041 * (i / 9)};
+                world.add(bodyOf(box({0.04, 0.04, 0.04}), {at, {}}, physicsOf(kWood)));
+            }
+            for (size_t frame = 0; frame < times.size(); ++frame) {
+                const auto start = std::chrono::steady_clock::now();
+                for (const ArmInWorld& arm : arms) {
+                    for (int k = 0; k < kJointCount; ++k) {
+                        const double goal = degrees[k] + sweep[k] * std::sin(frame / 60.0 * M_PI / 2);
+                        world.setGoal(arm.hingeOfJoint[model.jointMaps[k].modelJoint], {goal * kRadiansPerDegree, 0});
+                    }
+                }
+                for (long i = stepsIn(1.0 / 60); i > 0; --i) world.step();
+                const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                times[frame] = std::min(times[frame], took);
+                if (time == 0) slowestOfOne = std::max(slowestOfOne, took), touches = std::max<int>(touches, world.touches().size());
+            }
+        }
+        const double slowestAt = (std::max_element(times.begin(), times.end()) - times.begin()) / 60.0;
+        std::sort(times.begin(), times.end());
+        std::printf("%34s %10.3f %10.3f %10.3f %10.2f %14.3f   (up to %d touches)\n", what, times[times.size() / 2],
+                    times[times.size() * 99 / 100], times.back(), slowestAt, slowestOfOne, touches);
+        return times.back() < 2;
+    };
+    const bool areFast[] = {timeOne("they stand and turn", {0, -60, 0, 30, 0, 0}, {60, 0, 0, 0, 0, 0}),
+                            timeOne("they fall over onto the boxes", {0, 10, -30, 20, 0, 30}, {30, 40, 0, 30, 0, 30})};
+    return areFast[0] && areFast[1] ? 0 : 1;
+}
