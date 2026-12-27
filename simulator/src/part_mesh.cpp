@@ -3,13 +3,16 @@
 #include <algorithm>
 #include <tuple>
 
+#include "openable_mesh.h"
+#include "openable_part.h"
 #include "scene.h"
 #include "shapes.h"
 
 namespace {
 
 auto valuesOf(const PartMeshKey& key) {
-    return std::tie(key.shape, key.width, key.depth, key.height, key.bevel, key.stl, key.wall);
+    return std::tie(key.shape, key.width, key.depth, key.height, key.bevel, key.stl, key.wall, key.piece,
+                    key.hingeSide);
 }
 
 double bevelFor(std::initializer_list<double> sides) {
@@ -39,7 +42,7 @@ bool operator==(const PartMeshKey& a, const PartMeshKey& b) {
     return valuesOf(a) == valuesOf(b);
 }
 
-PartMeshKey meshKeyOf(const Part& part) {
+PartMeshKey meshKeyOf(const Part& part, PieceOfPart piece) {
     const Vec3 size = part.sizeMetres;
     switch (part.shape) {
         case PartShape::Box:
@@ -48,6 +51,12 @@ PartMeshKey meshKeyOf(const Part& part) {
         case PartShape::Cup:
         case PartShape::Bin:
             return {part.shape, size.x, size.y, size.z, bevelFor({size.x, size.y, size.z}), nullptr, wallMetres(part)};
+        case PartShape::BoxWithLid:
+        case PartShape::CabinetWithDoor:
+        case PartShape::CabinetWithDrawer: {
+            const auto side = piece == PieceOfPart::Moving ? part.opening.hingeSide : physics::HingeSide::Right;
+            return {part.shape, size.x, size.y, size.z, 0, nullptr, wallMetres(part), piece, side};
+        }
         case PartShape::Cylinder: {
             const double width = std::max(size.x, size.y);
             return {part.shape, width, width, size.z, bevelFor({width, size.z}), nullptr};
@@ -80,6 +89,10 @@ Mesh makeMeshFor(const PartMeshKey& key) {
     if (key.shape == PartShape::Ball) return makeSphere(0.5, 64);
     if (key.shape == PartShape::Cup) return makeCup(size, key.wall);
     if (key.shape == PartShape::Bin) return makeBin(size, key.wall, cornerRadiusOf(key));
+    if (const auto kind = openableKindOf(key.shape)) {
+        const physics::OpenableForm form = formOf(*kind, size, key.wall, key.hingeSide);
+        return key.piece == PieceOfPart::Main ? makeFrame(form) : makeMovingPiece(form);
+    }
     Mesh mesh = makeSlab({key.width, key.depth, key.height, cornerRadiusOf(key), key.bevel, key.bevel});
     const float half = static_cast<float>(key.height / 2);
     for (size_t v = 0; v < mesh.vertices.size(); v += kFloatsPerVertex) mesh.vertices[v + 2] += half;

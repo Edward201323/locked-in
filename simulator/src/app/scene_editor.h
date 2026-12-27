@@ -140,7 +140,6 @@ private:
     // The tables and the robot that follows the arm stay as they are while the arm is at work.
     bool surroundingsAreLocked() const;
     const SceneLayout& layoutBefore(EditId edit) const;
-    SceneLayout layoutWith(const SceneLayout& before, const Part& changed);
     Vec3 floorRisePerMetreOfSelected();
     SceneLayout layoutAsFarAsItFits(const SceneLayout& before, const Part& changed);
     std::string whyNot(const SceneLayout& before, const SceneLayout& after);
@@ -160,7 +159,9 @@ private:
     size_t trianglesHeld() const;
     void forgetScenesNoLongerReachable();
     std::optional<Part> whereItStandsAtStart(Part arm);
+    std::optional<Part> inReachOf(const Part& arm, Part part);
     bool addPart(Part part, double nearX, double nearY);
+    bool addPlaced(const std::string& name, const std::optional<Part>& placed);
     void addReadFiles(const std::vector<ReadFile>& files, std::vector<std::string> troubles);
     bool hasRoomFor(size_t partCount);
     bool hasRoomForRobot();

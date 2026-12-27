@@ -22,7 +22,7 @@ struct BoxAround {
     Vec3 corner(int i) const;
 };
 
-// Along the part's own axes. A robot's holds all of the arm as it stands.
+// Along the part's own axes. A robot's holds all of the arm as it stands, and that of a part that opens all that is open.
 BoxAround boxAround(const Part& part, const ViewOfScene& view);
 
 Ray rayThrough(double x, double y, const ViewCamera& camera, ViewSize view);

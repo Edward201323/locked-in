@@ -19,6 +19,9 @@ enum class Icon {
     Cylinder,
     Cup,
     Bin,
+    BoxWithLid,
+    CabinetWithDoor,
+    CabinetWithDrawer,
     Table,
     Mesh,
     Joint,
@@ -39,7 +42,7 @@ constexpr double kIconStrokeUnits = 1.6;
 const std::vector<IconStroke>& strokesOf(Icon icon);
 
 // What a thing in the Toolbox looks like, in colours.
-enum class Picture { Box, Ball, Cylinder, Cup, Bin, Table, Robot, File };
+enum class Picture { Box, Ball, Cylinder, Cup, Bin, BoxWithLid, CabinetWithDoor, CabinetWithDrawer, Table, Robot, File };
 
 struct PaintedShape {
     unsigned int rgb;

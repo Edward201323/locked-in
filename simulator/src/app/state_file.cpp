@@ -6,6 +6,7 @@
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "../openable_part.h"
 #include "../styles/studio/light_rig.h"
 #include "part_handles.h"
 #include "status_text.h"
@@ -141,7 +142,7 @@ void writeView(std::ostream& out, const StateSources& from) {
 }
 
 const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};
-const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "stl", "table", "so101"};
+const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "box_with_lid", "cabinet_with_door", "cabinet_with_drawer", "stl", "table", "so101"};
 
 void writePart(std::ostream& out, const Part& part, double floorZ) {
     const Vec3 size = part.sizeMetres * 100;
@@ -183,6 +184,12 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "undo_steps=" << editor.undoStepCount() << "\n";
     out << "picked=" << (editor.selected() ? editor.selected()->name : "") << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
+    if (editor.selected()) {
+        // Along the axes of the part: the lowest and the highest corner of the frame that is drawn around it.
+        const BoxAround box = boxAround(*editor.selected(), from.viewOfScene());
+        out << "picked_frame=" << box.low.x * 100 << " " << box.low.y * 100 << " " << box.low.z * 100 << " " << box.high.x * 100 << " "
+            << box.high.y * 100 << " " << box.high.z * 100 << "\n";
+    }
     out << "floor_cm=" << layout.floorZ * 100 << "\n";
     out << "parts=";
     const char* separator = "";
@@ -226,6 +233,21 @@ void writePhysics(std::ostream& out, const StateSources& from) {
         const Mat4 place = placeOf(part, from.sceneItems);
         out << separator << part.name << ":" << place.at(0, 3) * 100 << " " << place.at(1, 3) * 100 << " " << place.at(2, 3) * 100 << ":";
         for (int i = 0; i < 9; ++i) out << (i ? " " : "") << place.at(i / 3, i % 3);
+        separator = "|";
+    }
+    // What opens: how far, how hard, the side of its hinge and its color as it was set, then how far it is open now and where it is.
+    out << "\nopenings=";
+    separator = "";
+    for (const Part& part : from.sceneItems.shown.parts) {
+        if (!isOpenable(part)) continue;
+        const char* const kMoves[] = {"light", "normal", "stiff"};
+        const Opening& set = part.opening;
+        const Opened now = openedOf(part, from.sceneItems);
+        out << separator << part.name << ":" << set.share << ":" << nameOf(set.moves, kMoves) << ":"
+            << (set.hingeSide == physics::HingeSide::Left ? "left" : "right") << ":" << set.color.hue << " " << set.color.strength << " "
+            << set.color.brightness << ":" << now.share << ":" << now.place.at(0, 3) * 100 << " " << now.place.at(1, 3) * 100 << " "
+            << now.place.at(2, 3) * 100 << ":";
+        for (int i = 0; i < 9; ++i) out << (i ? " " : "") << now.place.at(i / 3, i % 3);
         separator = "|";
     }
     out << "\n";

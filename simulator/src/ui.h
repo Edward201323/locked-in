@@ -36,6 +36,7 @@ constexpr Color axes[3] = {hex(0xD8433B), hex(0x58A83E), hex(0x3F80D8)};
 
 constexpr double textSize = 14;
 constexpr double smallTextSize = 13;
+constexpr double tileLineHeight = 18;  // From one line of a tile's words to the next.
 constexpr double bigTextSize = 16;
 }
 
@@ -145,6 +146,9 @@ public:
     bool iconButton(double x, double y, double size, Icon kind, const std::string& label);
 
     // The faint one looks as if it could not be picked. A click on it counts all the same, for the caller to say why.
+    // How many lines the words of a tile take that is so wide: one or two.
+    int linesOnTile(const std::string& label, double w) const;
+
     int segmentedChoice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current,
                         bool enabled = true, int faint = -1);
 

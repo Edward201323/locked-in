@@ -150,6 +150,8 @@ add_executable(simulator
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/openable_mesh.cpp
+  src/openable_part.cpp
   src/part_file.cpp
   src/part_looks.cpp
   src/part_mesh.cpp
@@ -209,6 +211,7 @@ add_executable(simulator_tests
   tests/scene_tests.cpp
   tests/scene_physics_tests.cpp
   tests/loose_scene_tests.cpp
+  tests/openable_part_tests.cpp
   tests/placement_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp
@@ -232,6 +235,8 @@ add_executable(simulator_tests
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/openable_mesh.cpp
+  src/openable_part.cpp
   src/part_file.cpp
   src/part_looks.cpp
   src/part_mesh.cpp

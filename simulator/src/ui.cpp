@@ -648,16 +648,25 @@ bool Ui::tab(double x, double y, double w, double h, const Tab& tab) {
     return clicked;
 }
 
+int Ui::linesOnTile(const std::string& label, double w) const {
+    const double kRoomAtSides = 3;
+    return textWidth(label, theme::smallTextSize) <= w - 2 * kRoomAtSides || label.find(' ') == std::string::npos ? 1 : 2;
+}
+
 bool Ui::tile(double x, double y, double w, double h, const std::string& label, Picture kind, bool enabled) {
     const double kRoomAbove = 6, kRoomBelow = 8, kRoomAtSides = 3;
     const double kWordsHeight = 17;
+    std::vector<std::string> lines = {label};
+    if (linesOnTile(label, w) == 2) lines = {label.substr(0, label.rfind(' ')), label.substr(label.rfind(' ') + 1)};
     const bool hovered = enabled && hovering(x, y, w, h);
     const bool clicked = addClickable(label, hovered) && enabled;
     rect(x, y, w, h, hovered ? theme::buttonHover : theme::field, 8);
-    const double wordsTop = y + h - kRoomBelow - kWordsHeight;
+    const double wordsTop = y + h - kRoomBelow - kWordsHeight - (lines.size() - 1) * theme::tileLineHeight;
     picture(kind, x + kRoomAtSides, y + kRoomAbove, w - 2 * kRoomAtSides, wordsTop - y - kRoomAbove);
-    textInRow(x + (w - textWidth(label, theme::smallTextSize)) / 2, wordsTop, kWordsHeight, label, theme::smallTextSize,
-              theme::ink);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const double left = x + (w - textWidth(lines[i], theme::smallTextSize)) / 2;
+        textInRow(left, wordsTop + i * theme::tileLineHeight, kWordsHeight, lines[i], theme::smallTextSize, theme::ink);
+    }
     if (!enabled) rect(x, y, w, h, faded(theme::panel, 1 - kDisabled), 8);
     return clicked;
 }
