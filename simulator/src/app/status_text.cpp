@@ -45,20 +45,25 @@ std::string sliderRecordingText(const ArmSession& session, double frameStart) {
 }
 
 std::string leavingQuestion(const LeavingScene& leaving) {
-    const std::string question = "The world is not saved. Save it before you ";
-    switch (leaving.to) {
-        case LeavingScene::To::Quit:
-            return question + "quit?";
-        case LeavingScene::To::NewScene:
-            return question + "start a new one?";
-        case LeavingScene::To::SavedScene:
-            return question + "open " + leaving.sceneToOpen + "?";
-    }
+    const auto whatNext = [&]() -> std::string {
+        switch (leaving.to) {
+            case LeavingScene::To::Quit:
+                return "quit";
+            case LeavingScene::To::NewScene:
+                return "start a new one";
+            case LeavingScene::To::SavedScene:
+                return "open " + leaving.sceneToOpen;
+        }
+    };
+    const std::string kept = " It has " + recordingsInWords(leaving.recordingCount) + ", kept either way.";
+    return "The world is not saved. Save it before you " + whatNext() + "?" + (leaving.recordingCount ? kept : "");
 }
 
-std::string deletingWorldQuestion(const std::string& name, const SceneEditor& editor) {
-    const std::string whichOne = name == editor.sceneName() ? " It is the one that is open." : "";
-    return "Delete the world " + name + "?" + whichOne + " It goes into the Trash, so you can get it back.";
+std::string deletingWorldQuestion(const WorldsState& worlds, const SceneEditor& editor) {
+    const std::string whichOne = worlds.picked == editor.sceneName() ? " It is the one that is open." : "";
+    const std::string with = worlds.recordingCount ? " with its " + recordingsInWords(worlds.recordingCount) : "";
+    return "Delete the world " + worlds.picked + "?" + whichOne + " It goes into the Trash" + with +
+           ", so you can get it back.";
 }
 
 std::optional<Notice> scenePageNews(const MenuState& menu, const SceneEditor& editor) {
@@ -155,9 +160,9 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
         return {motorQuestion(menu, editor), true};
     }
     if (menu.page == Page::ConfirmDelete) {
-        return {"Delete the recording " + menu.selectedRecording + "? This cannot be undone.", true};
+        return {"Delete the recording " + menu.selectedRecording + "? It goes into the Trash, so you can get it back.", true};
     }
-    if (menu.worlds.asksToDelete) return {deletingWorldQuestion(menu.worlds.picked, editor), true};
+    if (menu.worlds.asksToDelete) return {deletingWorldQuestion(menu.worlds, editor), true};
     if (session.motorsOn() && session.closeRequested) {
         return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }

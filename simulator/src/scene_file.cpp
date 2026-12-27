@@ -25,7 +25,6 @@ namespace {
 // In version 1 the table was no part, and the arm always stood at the same place. In version 2 nothing had a material.
 const int kVersion = 3;
 const int kFirstVersionWithMaterials = 3;
-const char* const kSceneFile = "scene.xml";
 const char* const kMeshFileStart = "part-";
 const char* const kMeshFileEnd = ".stl";
 const size_t kMostBytesInSceneFile = 1000000;

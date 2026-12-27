@@ -39,6 +39,7 @@ bool openScene(const std::filesystem::path& folder, const std::shared_ptr<const 
                const std::atomic<bool>& cancelled, SavedScene& scene, std::string& error);
 
 bool isScene(const std::filesystem::path& folder);
+const char* const kSceneFile = "scene.xml";
 std::filesystem::file_time_type savedAt(const std::filesystem::path& folder);
 
 // What is being written has a name that starts or ends like this until it is whole.

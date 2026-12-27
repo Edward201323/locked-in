@@ -271,6 +271,7 @@ def beside_a_recording(c, root, port):
     """Physics and a recording can play at once. Then only one button just says Stop, and each stops its own."""
     folder = M.make_folder(root, "recording", {"wave": M.wave(20)})
     write_scene(folder, "drop", [part("box", "box", (0.04,) * 3, (0.2, 0.1, 0.4))])
+    M.give_recordings_to(folder, "drop")
     play_on_screen = ["click-on Recordings", "click-on wave", "click-on Move the real arm", "click-on Play", "wait 0.5"]
     for size in ((1280, 800), (900, 600)):
         run = M.simulate(folder, port, [

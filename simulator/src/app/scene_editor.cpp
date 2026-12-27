@@ -107,8 +107,8 @@ std::string commonNameOf(const std::vector<std::filesystem::path>& paths) {
 }
 
 SceneEditor::SceneEditor(const ArmCollision& collision, const ArmOnScreen& armOnScreen, const ScenePhysics& physics,
-                         const std::filesystem::path& scenesDir, SceneLayout& layout)
-    : scenes(scenesDir),
+                         const SceneList& saved, SceneLayout& layout)
+    : scenes(saved),
       collision_(collision),
       armOnScreen_(armOnScreen),
       physics_(physics),
@@ -167,6 +167,11 @@ bool SceneEditor::isBusyWithSomethingElse() {
     return work_.isBusy();
 }
 
+bool SceneEditor::refusesAsRecordingIsGoingOn() {
+    if (recordingIsGoingOn()) notice = {"Stop the recording first. It belongs to this world.", true};
+    return recordingIsGoingOn();
+}
+
 void SceneEditor::rememberForUndo(EditId edit) {
     notice = {};
     if (edit != kWholeEdit && edit == openEdit_) return;
@@ -215,6 +220,7 @@ void SceneEditor::undo() {
 
 void SceneEditor::takeLastStepBack() {
     if (undoSteps_.empty() || isBusyWithSomethingElse() || armForbids(undoSteps_.back().layout)) return;
+    if (undoSteps_.back().sceneLeft && refusesAsRecordingIsGoingOn()) return;
     const UndoStep step = std::move(undoSteps_.back());
     undoSteps_.pop_back();
     layout_ = step.layout;
@@ -517,6 +523,7 @@ void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, File
     std::vector<Paths> filesOfParts;
     if (isOnePart) filesOfParts = {paths};
     if (!isOnePart) std::transform(paths.begin(), paths.end(), std::back_inserter(filesOfParts), [](const auto& path) { return Paths{path}; });
+    workChangesWorld_ = false;
     work_.start("Reading " + what + "...",
                 [this, filesOfParts, trianglesBefore](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         size_t triangles = trianglesBefore;
@@ -597,21 +604,28 @@ void SceneEditor::save(const std::string& name, const SavedView& view) {
         notice = {"Give the world a name first.", true};
         return;
     }
-    if (name != sceneName_ && refusesTakenName(name)) return;
+    const bool isAnotherWorld = name != sceneName_;
+    if (isAnotherWorld && (refusesAsRecordingIsGoingOn() || refusesTakenName(name))) return;
     notice = {};
     const SavedScene scene{layout_, view};
     const std::filesystem::path folder = scenes.pathOf(name);
-    work_.start("Saving " + name + "...", [this, name, scene, folder](const std::atomic<bool>&) -> BackgroundWork::Finish {
-        std::string error;
+    // Those of a world that had no name go with it. One that is saved under another name stays as it is, with all it has.
+    const auto takeRecordings = !isAnotherWorld ? nullptr : sceneName_.empty() ? moveRecordings : copyRecordings;
+    const std::filesystem::path recordings = scenes.recordingsOf(sceneName_);
+    workChangesWorld_ = isAnotherWorld;
+    work_.start("Saving " + name + "...", [=](const std::atomic<bool>&) -> BackgroundWork::Finish {
+        std::string error, trouble;
         const bool isSaved = saveScene(folder, scene, error);
-        return [this, name, scene, isSaved, error] {
+        const bool isWhole = !isSaved || !takeRecordings || takeRecordings(recordings, recordingsOf(folder), trouble);
+        return [=] {
             if (!isSaved) {
                 notice = {error, true};
                 return;
             }
             sceneName_ = name;
             savedLayouts_[name] = scene.layout;
-            notice = {"Saved " + name + ".", false};
+            notice = isWhole ? Notice{"Saved " + name + ".", false}
+                             : Notice{"Saved " + name + ", but not all of its recordings: " + trouble, true};
             scenes.rescan();
         };
     });
@@ -622,8 +636,9 @@ std::string SceneEditor::undoHint() const {
 }
 
 void SceneEditor::open(const std::string& name) {
-    if (refusesAsPhysicsIsOn() || isBusyWithSomethingElse()) return;
+    if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
     notice = {};
+    workChangesWorld_ = true;
     const std::filesystem::path folder = scenes.pathOf(name);
     const std::shared_ptr<const RobotModel> robot = layout_.arm().robot;
     const int firstId = nextId_;
@@ -659,7 +674,8 @@ void SceneEditor::clearScene() {
 }
 
 void SceneEditor::startNewScene() {
-    if (refusesAsPhysicsIsOn() || isBusyWithSomethingElse() || armForbids(emptyScene_)) return;
+    if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
+    if (armForbids(emptyScene_)) return;
     const std::string hint = undoHint();
     clearScene();
     notice = {"This is a new world." + hint, false};

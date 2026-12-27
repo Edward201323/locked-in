@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <thread>
@@ -226,20 +227,27 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     TracedViews tracedViews;
     Toast toast;
     Captures captures(options);
-    RecordingList recordings(options.streamerDir + "/recordings");
+    const std::filesystem::path looseRecordings = std::filesystem::path(options.streamerDir) / "recordings";
+    RecordingList recordings(looseRecordings);
     ArmSession session(options, arm, collision);
     MenuState menu;
     menu.open = !options.menuHidden;
     menu.recordingScroll.notches = options.testInput.scrollNotches;
     ScenePhysics physics;
-    SceneEditor editor(collision, armOnScreen, physics, projectDir(options) / "scenes", layout);
+    SceneEditor editor(collision, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings}, layout);
+    editor.recordingIsGoingOn = [&] { return session.recordingIsGoingOn(); };
+    session.worldIsChanging = [&] { return editor.isChangingWorld(); };
+    const auto showRecordingsOfWorld = [&](double now) {
+        if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()))) leaveRecordingPages(menu);
+        recordings.rescanIfDue(now);
+    };
     SceneControls sceneControls{camera, renderer, captures, tableGrid, lightRig, toast, arm, collision, armOnScreen,
                                 editor, physics};
 
     if (interactive && options.followLiveArm) {
         session.start(Source::LiveArm);
     } else if (interactive && !options.playRecordingName.empty()) {
-        session.start(Source::PlayOnScreen, options.playRecordingName);
+        session.start(Source::PlayOnScreen, recordings.pathOf(options.playRecordingName));
     }
     FrameStats stats(glfwGetTime());
     if (!stats.openFrameLog(options.frameLogPath)) {
@@ -389,9 +397,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             if (runEnded && std::exchange(session.closeRequested, false)) {
                 leaveScene(menu, editor, LeavingScene::To::Quit);
             }
-            recordings.rescanIfDue(frameStart);
+            showRecordingsOfWorld(frameStart);
             session.updateRecording(frameStart, receiver.received);
-            handleMenuKeys(keys, menu, session, editor, ui, window);
+            handleMenuKeys(keys, menu, session, recordings, editor, ui, window);
             if (keys.save && !isQuestion(currentTask(menu, session))) {
                 saveScene(menu, sceneControls);
                 savingByKey = true;
@@ -407,6 +415,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
                 savingByKey = false;
             }
             sceneControls.goToOpenedScene();
+            showRecordingsOfWorld(frameStart);
             takeChosenFiles(input, menu, session, editor);
             if (scenePageIsShown(menu)) editor.lookAtScene(frameStart);
 
@@ -414,7 +423,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             ui.setKeyPresses({input.textKeys, input.enterPressed, input.escapePressed, input.tabPressed});
             input.clearTextKeys();
             beginUi(ui, pixels, windowPoints, pointer, pointerHistory);
-            checkAskedRecording(menu, session, layout);
+            checkAskedRecording(menu, session, recordings, layout);
             followMessages(menu, session, editor, stats.readings, collision.surfacePenetrationMetres(linkPoses),
                            frameStart);
             const MenuFrame menuFrame{frameStart, keys, menuOpenThisFrame, view, windowPoints.width, stats.readings};

@@ -36,7 +36,7 @@ void drawList(Column& column, WorldsState& worlds, const SceneEditor& editor, do
 
 void drawNewName(Column& column, WorldsState& worlds, SceneEditor& editor, const std::string& name) {
     const FieldResult result = column.ui.textField(kWorldNewNameField, column.left, column.y, column.width,
-                                                   worlds.nameField, kLongestWorldName);
+                                                   worlds.nameField, kLongestSavedName);
     column.y += kFieldHeight + kGap;
     const ButtonPair saveOrCancel = column.buttonPair("Save name", "Cancel", ButtonKind::Main);
     if (saveOrCancel.leftPressed || result == FieldResult::Accepted) {
@@ -53,8 +53,10 @@ void drawActions(Column& column, MenuState& menu, SceneEditor& editor, const std
     enum { kOpen, kCopy, kRename, kDelete, kCount };
     const char* const labels[kCount] = {"Open", "Copy", "Rename", "Delete"};
     const bool isIdle = !name.empty() && !editor.isBusy();
-    const bool mayBeTakenAway = name != editor.sceneName() || editor.mayLeaveScene();
-    const bool usable[kCount] = {isIdle && editor.mayLeaveScene(), isIdle, isIdle, isIdle && mayBeTakenAway};
+    const bool isOpen = name == editor.sceneName();
+    const bool holdsStill = isIdle && !(isOpen && editor.recordingIsGoingOn());
+    const bool mayBeTakenAway = isIdle && (!isOpen || editor.mayLeaveScene());
+    const bool usable[kCount] = {isIdle && editor.mayLeaveScene(), holdsStill, holdsStill, mayBeTakenAway};
     const double width = (column.width - (kCount - 1) * kGap) / kCount;
     int pressed = -1;
     for (int i = 0; i < kCount; ++i) {
@@ -77,6 +79,7 @@ void drawActions(Column& column, MenuState& menu, SceneEditor& editor, const std
     if (pressed == kDelete) {
         worlds.picked = name;
         worlds.asksToDelete = true;
+        worlds.recordingCount = editor.scenes.recordingCount(name);
     }
 }
 
@@ -91,7 +94,7 @@ void drawSavingWorld(Column& column, PageContext& context, bool hasOpen) {
     SceneEditor& editor = context.sceneControls.editor;
     column.y += 2;
     const FieldResult result = column.ui.textField(kSceneNameField, column.left, column.y, column.width,
-                                                   menu.build.sceneNameField, kLongestWorldName, "Name of the world");
+                                                   menu.build.sceneNameField, kLongestSavedName, "Name of the world");
     column.y += kFieldHeight + kGap;
     const int count = hasOpen ? 3 : 2;
     const double width = (column.width - (count - 1) * kGap) / count;

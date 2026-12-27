@@ -96,7 +96,7 @@ parser.add_argument("name")
 parser.add_argument("--udp-port", type=int)
 parser.add_argument("--armed", action="store_true")
 args = parser.parse_args()
-path = pathlib.Path(__file__).resolve().parent / "recordings" / (args.name + ".txt")
+path = pathlib.Path(__file__).resolve().parent / "recordings" / (args.name.removesuffix(".txt") + ".txt")
 sys.exit(R.recorder(str(path), args.udp_port, args.armed))
 """,
     "record_sliders.py": """
@@ -133,7 +133,8 @@ parser.add_argument("--from-anywhere", action="store_true")
 args = parser.parse_args()
 sys.stdout, sys.stderr = P.Quiet(sys.stdout), P.Quiet(sys.stderr)
 P.LIVE = True
-samples = load_session(pathlib.Path(__file__).resolve().parent / "recordings" / (args.session + ".txt"))
+P.RECORDINGS = pathlib.Path(__file__).resolve().parent / "recordings"
+samples = load_session(P.recording_file(args.session))
 print("Recording: " + args.session)
 sys.exit(P.play(SaggingBus(Now(), T.REST), T.CAL, samples, 1, args.udp_port, args.from_anywhere))
 """,
@@ -166,6 +167,31 @@ def write_recording(path: pathlib.Path, samples) -> None:
     path.write_text("\n".join(lines) + "\n")
 
 
+class OwnDisk:
+    """A small disk in a file, so that what is moved to the Trash goes to that of this disk."""
+
+    def __init__(self, folder: pathlib.Path):
+        self.image, self.place = folder / "disk.dmg", folder / "disk"
+
+    def __enter__(self):
+        self.place.mkdir()
+        subprocess.run(["hdiutil", "create", "-size", "24m", "-fs", "APFS", "-volname", "so101 test", str(self.image), "-quiet"], check=True)
+        subprocess.run(["hdiutil", "attach", str(self.image), "-nobrowse", "-mountpoint", str(self.place), "-quiet"], check=True)
+        return self
+
+    def __exit__(self, *_):
+        for _ in range(10):
+            if subprocess.run(["hdiutil", "detach", str(self.place), "-quiet"]).returncode == 0: return
+            time.sleep(0.5)
+        subprocess.run(["hdiutil", "detach", str(self.place), "-force", "-quiet"])
+
+    def trash(self) -> pathlib.Path:
+        return self.place / ".Trashes" / str(os.getuid())
+
+    def in_trash(self) -> list[str]:
+        return sorted(path.name for path in self.trash().iterdir() if path.name != ".DS_Store") if self.trash().exists() else []
+
+
 def wave(seconds: float = 8.0):
     """A recording that leaves rest, moves every joint and comes back: what the tests play."""
     return T.recording(T.REST, seconds=seconds, come_back=True)
@@ -186,6 +212,11 @@ def make_folder(root: pathlib.Path, name: str, recordings: dict) -> pathlib.Path
         written = time.time() - 100 * (age + 1)
         os.utime(path, (written, written))
     return folder
+
+
+def give_recordings_to(folder: pathlib.Path, world: str) -> None:
+    """A world that is saved has its recordings in its own folder."""
+    (folder / "streamer" / "recordings").rename(folder / "scenes" / world / "recordings")
 
 
 class Run:
@@ -699,7 +730,7 @@ def playback_on_screen(c, root, port):
     c("... and the page back to Play, Rename and Delete", "Play" in controls(ended) and "Rename" in controls(ended), ended["controls"])
     c("Play plays it again", run["again"]["source"] == "Recording", run["again"]["source"])
     main = run["main_while_playing"]
-    c("Back returns to the list, with Stop above it", main["page"] == "Main" and main["controls"] == menu("Stop|Recordings|+ New recording|wave|other"), main["controls"])
+    c("Back returns to the list, with Stop above it", main["page"] == "Main" and main["controls"] == menu("Stop|Recordings|+ New recording|Of this world, which is not saved yet|wave|other"), main["controls"])
     c("Stop stops it", run["stopped"]["source"] == "None", run["stopped"]["source"])
 
     frames = [line.split(",") for line in log.read_text().splitlines()[1:]]
@@ -711,7 +742,13 @@ def playback_on_screen(c, root, port):
 
 def rename_and_delete(c, root, port):
     """The name box: renaming, the editing keys, the names it refuses; deleting with the button and with the keys."""
-    folder = make_folder(root, "names", {"gone": wave(4), "beta": wave(4), "alpha": wave(4)})
+    (root / "names").mkdir()
+    with OwnDisk(root / "names") as disk:
+        renamed_and_deleted(c, make_folder(disk.place, "names", {"gone": wave(4), "beta": wave(4), "alpha": wave(4)}), port)
+        c("what was deleted is in the Trash", disk.in_trash() == ["delta.txt", "gone.txt"], disk.in_trash())
+
+
+def renamed_and_deleted(c, folder, port):
     run = simulate(folder, port, [
         "click-on Recordings", "click-on alpha", "click-on Rename", "state renaming",
         "type gamma", "key enter", "wait 0.4", "state renamed",
@@ -757,7 +794,7 @@ def rename_and_delete(c, root, port):
 
     asks = run["asks"]
     c("the Delete key asks first, in amber",
-      asks["page"] == "ConfirmDelete" and asks["status"] == "Delete the recording delta? This cannot be undone." and asks["status_is_warning"] == "1",
+      asks["page"] == "ConfirmDelete" and asks["status"] == "Delete the recording delta? It goes into the Trash, so you can get it back." and asks["status_is_warning"] == "1",
       (asks["page"], asks["status"]))
     c("the question offers Delete and Cancel", asks["controls"] == menu("Delete|Cancel"), asks["controls"])
     c("Esc keeps the recording, and does not quit", run["kept"]["page"] == "Recording", run["kept"]["page"])
@@ -3140,7 +3177,7 @@ def leaving_with_motors(c, root, port):
     play = ["click-on Play", "click-on Switch the motors on and play", "wait 1.5", "click-on Home", "wait 0.1"]
     run = simulate(folder, port, ["wait 0.3", "click-on + Part", *save_as("one"), *from_toolbox("Ball"), *save_as("two"), "click-on + Part", "click-on Recordings", "click-on wave", *play, "click-on World", "click-on one", "state list",
                                   "click-on Open", "wait 0.2", "state pressed", "key esc", "wait 0.1", "state escaped", "wait-for motors_on 0 30", "wait 0.1", "click-on Open", "wait 0.1", "state asked", "click-on Do not save", "wait 0.1", READ, "state opened",
-                                  "click-on Recordings", *play, "click-on World", "click-on two", "click-on Open", "wait 0.3", "state all_saved", "click-on Home", "wait 0.1", "state back", "click-on Stop: back to rest", "wait-for motors_on 0 30", "wait 0.1",
+                                  "click-on Recordings", "click-on wave", *play, "click-on World", "click-on two", "click-on Open", "wait 0.3", "state all_saved", "click-on Home", "wait 0.1", "state back", "click-on Stop: back to rest", "wait-for motors_on 0 30", "wait 0.1",
                                   *open_world("two"), "state opened_two", "quit"], STUDIO)
     c.ran_clean(run)
     can_be_stopped = lambda name: (run[name]["motors_on"], run[name]["asked_to_finish"]) == ("1", "0") and "Stop: back to rest" in controls(run[name])
@@ -3154,6 +3191,7 @@ def leaving_with_motors(c, root, port):
     c("... but one can go back from the list", can_be_stopped("back") and "+ Part" in controls(run["back"]), run["back"]["controls"])
     c("... and with the arm at rest it is", run["opened_two"]["scene"] == "two", run["opened_two"]["scene"])
 
+    write_recording(folder / "streamer" / "recordings" / "wave.txt", wave(20))  # The first one is in the worlds now.
     run = simulate(folder, port, ["wait 0.3", "click-on + Part", "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 3", "close", "wait 0.1", "close", "wait 0.1", "state asked",
                                   "click-on Quit without saving", "wait 5", "state still_there"], STUDIO)
     asked = run["asked"]

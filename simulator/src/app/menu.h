@@ -66,11 +66,12 @@ struct LeavingScene {
     Step step = Step::NotLeaving;
     To to = To::Quit;
     std::string sceneToOpen;
+    size_t recordingCount = 0;
 };
 
 // Worked out while the menu asks whether to play the recording on the real arm.
 struct RecordingAndTable {
-    std::string recording;
+    std::string recordingFile;  // The one that is played if the answer is yes.
     SceneLayout surroundings;
     double intoTableMetres = 0;
 };
@@ -82,6 +83,7 @@ struct WorldsState {
     bool renaming = false;
     std::string nameField;
     bool asksToDelete = false;
+    size_t recordingCount = 0;  // Of the one that is asked about.
 };
 
 struct MenuState {
@@ -169,8 +171,8 @@ struct MenuFrame {
 ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints);
 
 FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen);
-void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, SceneEditor& editor, Ui& ui,
-                    GLFWwindow* window);
+void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
+                    SceneEditor& editor, Ui& ui, GLFWwindow* window);
 // A page on which the scene is built is open: its parts can be picked and dragged in the 3D view.
 bool scenePageIsShown(const MenuState& menu);
 
@@ -184,8 +186,11 @@ void saveScene(const MenuState& menu, SceneControls& sceneControls);
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
 void followLeaving(MenuState& menu, SceneEditor& editor);
 bool mayQuit(const MenuState& menu);
-void checkAskedRecording(MenuState& menu, const ArmSession& session, const SceneLayout& layout);
-void playSelectedRecording(MenuState& menu, ArmSession& session);
+// Another world is open now, and what is on these pages is of the one before.
+void leaveRecordingPages(MenuState& menu);
+void checkAskedRecording(MenuState& menu, const ArmSession& session, const RecordingList& recordings,
+                         const SceneLayout& layout);
+void playSelectedRecording(MenuState& menu, ArmSession& session, const RecordingList& recordings);
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
               SceneControls& sceneControls, const GripperTarget& target, double& wheelNotches);

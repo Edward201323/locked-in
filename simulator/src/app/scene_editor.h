@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -36,7 +37,7 @@ enum class FilesBecome { OnePart, SeparateParts };
 class SceneEditor {
 public:
     SceneEditor(const ArmCollision& collision, const ArmOnScreen& armOnScreen, const ScenePhysics& physics,
-                const std::filesystem::path& scenesDir, SceneLayout& layout);
+                const SceneList& saved, SceneLayout& layout);
 
     const SceneLayout& layout() const { return layout_; }
     const Part* selected() const { return layout_.find(selectedId_); }
@@ -102,7 +103,13 @@ public:
     bool isBusy() const { return work_.isBusy(); }
     const std::string& busyWith() const { return work_.whatItDoes(); }
     // For another scene, saved or new. While the arm is at work it goes by the tables of this one.
-    bool mayLeaveScene() const { return !isBusy() && !surroundingsAreLocked_ && !allIsLocked(); }
+    bool mayLeaveScene() const {
+        return !isBusy() && !surroundingsAreLocked_ && !allIsLocked() && !recordingIsGoingOn();
+    }
+    // It is about to be another world or to get another name, or its recordings are being copied.
+    bool isChangingWorld() const { return isBusy() && workChangesWorld_; }
+    // A recording that is played or made belongs to the world that is open.
+    std::function<bool()> recordingIsGoingOn = [] { return false; };
 
     // Set by opening a scene, for the camera to go there.
     std::optional<SavedView> takeOpenedView();
@@ -144,6 +151,7 @@ private:
     std::optional<int> moveSelectedStraight(Vec3 way, EditId edit);
 
     bool isBusyWithSomethingElse();
+    bool refusesAsRecordingIsGoingOn();
     bool refusesTakenName(const std::string& name);
     void worldIsCalled(const std::string& from, const std::string& to);
     void clearScene();
@@ -180,5 +188,6 @@ private:
     std::string sceneName_;  // Empty until it is saved.
     std::map<std::string, SceneLayout> savedLayouts_;
     std::optional<SavedView> openedView_;
+    bool workChangesWorld_ = false;
     BackgroundWork work_;
 };

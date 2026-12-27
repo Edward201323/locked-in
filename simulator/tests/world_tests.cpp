@@ -130,7 +130,7 @@ void testListing(const fs::path& worlds) {
     fs::last_write_time(worlds / "older" / "scene.xml", now - std::chrono::hours(3));
     fs::last_write_time(worlds / "old" / "scene.xml", now - std::chrono::hours(2));
     writeFile((worlds / "older" / "something new").string(), "in its folder");  // That is not saving it.
-    SceneList list(worlds);
+    SceneList list(worlds, worlds / "loose");
     list.rescan();
     CHECK(list.names.size() == 5);
     CHECK_MSG(list.names[3] == "old" && list.names[4] == "older", list.names[3] + ", " + list.names[4]);
@@ -164,7 +164,7 @@ void testBreakingOff(const std::string& folder) {
         kill(child, SIGKILL);
         waitpid(child, nullptr, 0);
 
-        SceneList list(worlds);
+        SceneList list(worlds, worlds / "loose");
         list.rescan();
         CHECK(std::count(list.names.begin(), list.names.end(), "bench") == 1);
         for (const std::string& name : list.names) {
@@ -184,6 +184,100 @@ void testBreakingOff(const std::string& folder) {
     CHECK_MSG(copiesSeen > 20 && inTheMiddle > 5, std::to_string(copiesSeen) + " copies, " + std::to_string(inTheMiddle) + " unfinished");
     CHECK_MSG(copyWorld(worlds / "bench", worlds / "copy", kNotCancelled, error), error);
     for (const auto& [name, text] : everythingIn(worlds / "copy")) CHECK_MSG(name.find("unfinished") == std::string::npos, name);
+}
+
+void testMovingRecordings(const std::string& folder) {
+    test("recordings: they move into the folder of a world, and none takes the place of another");
+    const fs::path loose = fs::path(folder) / "loose", world = fs::path(folder) / "with recordings";
+    const std::string longName = "a name of 22 characters";
+    fs::create_directories(loose);
+    for (const std::string name : {"wave", "lift", "demo"}) writeFile((loose / (name + ".txt")).string(), "loose " + name);
+    writeFile((loose / (longName.substr(0, 22) + ".txt")).string(), "loose long");
+    writeFile((loose / "notes.md").string(), "somebody's");
+    std::string error;
+    CHECK(recordingsIn(loose).size() == 3 && recordingsIn(world).empty());
+    CHECK_MSG(moveRecordings(loose, recordingsOf(world), error), error);
+    using Files = std::map<std::string, std::string>;
+    CHECK(everythingIn(loose) == Files({{"demo.txt", "loose demo"}, {"notes.md", "somebody's"}}));
+    CHECK(everythingIn(recordingsOf(world)).size() == 3 && everythingIn(recordingsOf(world))["wave.txt"] == "loose wave");
+
+    for (const std::string& name : std::vector<std::string>{"wave", longName.substr(0, 22)}) writeFile((loose / (name + ".txt")).string(), "second " + name);
+    CHECK_MSG(moveRecordings(loose, recordingsOf(world), error), error);
+    writeFile((loose / "wave.txt").string(), "third wave");
+    CHECK_MSG(moveRecordings(loose, recordingsOf(world), error), error);
+    Files now = everythingIn(recordingsOf(world));
+    CHECK(now["wave.txt"] == "loose wave" && now["wave 2.txt"] == "second wave" && now["wave 3.txt"] == "third wave");
+    CHECK_MSG(now.size() == 6 && now[longName.substr(0, 20) + " 2.txt"].rfind("second a name", 0) == 0, std::to_string(now.size()));
+    CHECK_MSG(moveRecordings(fs::path(folder) / "no such folder", recordingsOf(world), error), error);
+
+    test("recordings: a copy leaves those of the first world where they are");
+    const fs::path other = fs::path(folder) / "other world";
+    CHECK_MSG(copyRecordings(recordingsOf(world), recordingsOf(other), error), error);
+    CHECK(everythingIn(recordingsOf(other)) == now && everythingIn(recordingsOf(world)) == now);
+
+    test("recordings: a copy is as old as the first, so the list has the same order, but a copied world is the one saved last");
+    const fs::path first = recordingsOf(world) / "wave.txt";
+    const auto longAgo = fs::file_time_type::clock::now() - std::chrono::hours(50);
+    fs::last_write_time(first, longAgo);
+    writeWorld(fs::path(folder) / "aged", "<scene/>");
+    fs::last_write_time(fs::path(folder) / "aged" / "scene.xml", longAgo);
+    CHECK_MSG(copyRecordings(recordingsOf(world), recordingsOf(fs::path(folder) / "aged copy"), error), error);
+    CHECK(fs::last_write_time(recordingsOf(fs::path(folder) / "aged copy") / "wave.txt") == fs::last_write_time(first));
+    fs::last_write_time(recordingsOf(fs::path(folder) / "aged") / "wave.txt", longAgo);
+    CHECK_MSG(copyWorld(fs::path(folder) / "aged", fs::path(folder) / "aged twice", kNotCancelled, error), error);
+    CHECK(fs::last_write_time(recordingsOf(fs::path(folder) / "aged twice") / "wave.txt") == fs::last_write_time(recordingsOf(fs::path(folder) / "aged") / "wave.txt"));
+    CHECK(fs::last_write_time(fs::path(folder) / "aged twice" / "scene.xml") > longAgo + std::chrono::hours(49));
+
+    test("recordings: what cannot be moved stays, and the reason is given");
+    writeFile((loose / "stuck.txt").string(), "stuck");
+    const fs::path locked = recordingsOf(fs::path(folder) / "locked");
+    fs::create_directories(locked);
+    fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
+    error.clear();
+    CHECK(!moveRecordings(loose, locked, error) && !error.empty());
+    error.clear();
+    CHECK(!copyRecordings(loose, locked, error) && !error.empty());
+    fs::permissions(locked, fs::perms::owner_all);
+    CHECK(everythingIn(loose).count("stuck.txt") == 1 && everythingIn(locked).empty());
+}
+
+void testRecordingsWhenKilled(const std::string& folder) {
+    test("recordings: whenever the program is killed while they move, each is there once and whole");
+    const fs::path loose = fs::path(folder) / "killed loose", world = recordingsOf(fs::path(folder) / "killed world");
+    const fs::path copies = recordingsOf(fs::path(folder) / "killed copies");
+    const int kCount = 12;
+    const std::string body(200000, 'x');
+    fs::create_directories(loose);
+    for (int i = 0; i < kCount; ++i) writeFile((loose / ("take-" + std::to_string(i) + ".txt")).string(), std::to_string(i) + body);
+    Random random(43);
+    int inTheMiddle = 0;
+    for (int round = 0; round < 60; ++round) {
+        std::fflush(stdout);
+        const pid_t child = fork();
+        if (child == 0) {
+            std::string ignored;
+            while (true) {
+                moveRecordings(loose, world, ignored);
+                copyRecordings(world, copies, ignored);
+                fs::remove_all(copies);
+                moveRecordings(world, loose, ignored);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int>(random.between(300, 12000))));
+        kill(child, SIGKILL);
+        waitpid(child, nullptr, 0);
+        const auto inLoose = everythingIn(loose), inWorld = everythingIn(world);
+        std::set<std::string> found;
+        for (const auto& files : {inLoose, inWorld}) {
+            for (const auto& [name, text] : files) found.insert(text);
+        }
+        CHECK_MSG(inLoose.size() + inWorld.size() == kCount && found.size() == kCount, std::to_string(found.size()));
+        for (const std::string& text : found) CHECK(text.size() > body.size() && text.substr(text.size() - body.size()) == body);
+        for (const fs::path& copy : recordingsIn(copies)) CHECK(fs::file_size(copy) > body.size());
+        if (!inLoose.empty() && !inWorld.empty()) ++inTheMiddle;
+        fs::remove_all(copies);
+    }
+    CHECK_MSG(inTheMiddle > 2, std::to_string(inTheMiddle));
 }
 
 void testLightAndTime(const std::string& folder) {
@@ -225,5 +319,7 @@ void testWorlds(const std::string& folder) {
     testRenaming(worlds);
     testListing(worlds);
     testBreakingOff(folder);
+    testMovingRecordings(folder);
+    testRecordingsWhenKilled(folder);
     testLightAndTime(folder);
 }

@@ -35,7 +35,7 @@ void SceneEditor::worldIsCalled(const std::string& from, const std::string& to) 
 }
 
 bool SceneEditor::renameWorld(const std::string& from, const std::string& to) {
-    if (isBusyWithSomethingElse()) return false;
+    if (isBusyWithSomethingElse() || (from == sceneName_ && refusesAsRecordingIsGoingOn())) return false;
     if (to.empty()) {
         notice = {"A world needs a name.", true};
         return false;
@@ -53,8 +53,9 @@ bool SceneEditor::renameWorld(const std::string& from, const std::string& to) {
 }
 
 std::string SceneEditor::copyWorld(const std::string& name) {
-    if (isBusyWithSomethingElse()) return name;
+    if (isBusyWithSomethingElse() || (name == sceneName_ && refusesAsRecordingIsGoingOn())) return name;
     notice = {};
+    workChangesWorld_ = name == sceneName_;
     const std::string copy = scenes.nameForCopyOf(name);
     const std::filesystem::path from = scenes.pathOf(name), to = scenes.pathOf(copy);
     work_.start("Copying " + name + "...",
@@ -72,7 +73,8 @@ std::string SceneEditor::copyWorld(const std::string& name) {
 
 void SceneEditor::deleteWorld(const std::string& name) {
     const bool isOpen = name == sceneName_;
-    if (isBusyWithSomethingElse() || (isOpen && (refusesAsPhysicsIsOn() || armForbids(emptyScene_)))) return;
+    if (isBusyWithSomethingElse()) return;
+    if (isOpen && (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || armForbids(emptyScene_))) return;
     std::string error;
     if (!moveToTrash(scenes.pathOf(name), error)) {
         notice = {"Could not delete " + name + ": " + error, true};
@@ -80,5 +82,5 @@ void SceneEditor::deleteWorld(const std::string& name) {
     }
     if (isOpen) clearScene();
     worldIsCalled(name, "");
-    notice = {"Put " + name + " into the Trash." + (isOpen ? " Undo brings back what was in it." : ""), false};
+    notice = {"Put " + name + " into the Trash." + (isOpen ? " Undo brings its parts back." : ""), false};
 }

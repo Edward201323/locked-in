@@ -27,6 +27,10 @@ void SceneList::rescanIfDue(double now) {
     rescan();
 }
 
+std::filesystem::path SceneList::recordingsOf(const std::string& name) const {
+    return name.empty() ? looseRecordings_ : ::recordingsOf(pathOf(name));
+}
+
 bool SceneList::isListed(const std::string& name) const {
     return std::find(names.begin(), names.end(), name) != names.end();
 }
@@ -50,7 +54,7 @@ std::string SceneList::nameForCopyOf(const std::string& name) const {
     const std::string original = isCopyItself ? name.substr(0, at) : name;
     for (int number = 1;; ++number) {
         const std::string ending = number == 1 ? kCopy : kCopy + " " + std::to_string(number);
-        const std::string copy = original.substr(0, kLongestWorldName - ending.size()) + ending;
+        const std::string copy = original.substr(0, kLongestSavedName - ending.size()) + ending;
         if (!std::filesystem::exists(pathOf(copy))) return copy;
     }
 }

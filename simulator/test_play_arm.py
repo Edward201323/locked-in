@@ -257,7 +257,8 @@ P.LIVE = True
 P.time = clock = Clock()
 servos = Servos(clock, T.REST)
 if args.session:
-    samples = load_session(here / "recordings" / (args.session + ".txt"))
+    P.RECORDINGS = here / "recordings"
+    samples = load_session(P.recording_file(args.session))
     code = P.play(servos, T.CAL, samples, 1, args.udp_port, args.from_anywhere)
 else:
     code = D.drive(servos, T.CAL, D.Goals(), args.udp_port)
@@ -276,6 +277,7 @@ def the_arm_is_sent_the_same(c, root, port):
         # In the way: a tower, a box that the arm cannot move, and one under the gripper.
         Y.write_scene(folder, "full", [*(box(f"tower-{n}", (0.03,) * 3, (0.2, 0.1)).replace(f'up="{TOP!r}"', f'up="{TOP + 0.03 * n!r}"') for n in range(5)), box("under it", (0.05,) * 3, (0.12, 0.0)),
                                        Y.part("in the way", "box", (0.04, 0.04, 0.3), (0.2, -0.1, TOP), anchored=True)])
+        M.give_recordings_to(folder, "full")
         run = M.simulate(folder, port, [*Y.open_scene("full"), *(["click-on Play physics", "wait 0.2"] if physics else []), "state start", *steps(physics), "quit"], M.STUDIO, timeout=150)
         c.ran_clean(run)
         c(f"{name}: physics was " + ("on, and the arm pushed things about" if physics else "off"), bool(Y.moved_parts(run["start"], run["end"])) == physics == (run["end"]["physics"] != "off"), run["end"]["places"])
@@ -318,9 +320,9 @@ def a_recording_is_saved_the_same(c, root, port):
     c.ran_clean(run)
     blocked = run["blocked"]
     c("physics had the arm somewhere else", behind(blocked)[M.PAN] > 20 and behind(blocked)[M.ELBOW] > 0.3, behind(blocked))
-    names = run.recordings()
-    c("one recording was saved", len(names) == 1, names)
-    samples = [[float(word) for word in line.split()[2:8]] for line in (folder / "streamer" / "recordings" / f"{names[0]}.txt").read_text().splitlines() if not line.startswith("#")]
+    files = list((folder / "scenes" / "post" / "recordings").glob("*.txt"))
+    c("one recording was saved, in the folder of the world that is open", len(files) == 1 and not run.recordings(), files)
+    samples = [[float(word) for word in line.split()[2:8]] for line in files[0].read_text().splitlines() if not line.startswith("#")]
     goal = M.numbers(blocked, "slider_goal")
     c("the recording goes to just where the sliders were", min(max(abs(a - b) for a, b in zip(sample, goal)) for sample in samples) < 2e-5, goal)
     c("... and ends at rest", max(abs(a - b) for a, b in zip(samples[-1], M.REST)) < 1e-4, samples[-1])

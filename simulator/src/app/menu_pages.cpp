@@ -4,10 +4,10 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
-#include <system_error>
 
 #include "../styles/studio/light_rig.h"
+#include "../trash.h"
+#include "../world_files.h"
 
 namespace {
 
@@ -108,18 +108,18 @@ void drawMotorQuestion(Column& column, MenuState& menu, ArmSession& session) {
         if (driving) {
             session.start(Source::DriveArm);
         } else {
-            session.start(Source::PlayOnArm, menu.selectedRecording);
+            session.start(Source::PlayOnArm, menu.recordingAndTable->recordingFile);
         }
     }
     if (column.wideButton("Cancel")) menu.page = pageAfterwards;
 }
 
 void deleteSelectedRecording(MenuState& menu, ArmSession& session, RecordingList& recordings) {
+    if (session.refusesAsWorldIsChanging()) return;
     if (playingSelectedRecording(menu, session)) session.stop();
-    std::error_code error;
-    std::filesystem::remove(recordings.pathOf(menu.selectedRecording), error);
-    if (error) {
-        session.notice = {"Could not delete " + menu.selectedRecording + ": " + error.message(), true};
+    std::string error;
+    if (!moveToTrash(recordings.pathOf(menu.selectedRecording), error)) {
+        session.notice = {"Could not delete " + menu.selectedRecording + ": " + error, true};
     } else {
         session.notice = {"Deleted " + menu.selectedRecording + ".", false};
     }
@@ -146,15 +146,15 @@ void startNewRecording(const std::string& name, double frameStart, MenuState& me
         session.notice = {"Give the recording a name first.", true};
         return;
     }
-    if (recordings.fileExists(name)) {
+    if (recordings.isTaken(name)) {
         session.notice = nameTakenNotice(name);
         return;
     }
     menu.page = Page::Main;
     if (menu.recordFromRealArm) {
-        session.startHandRecording(name, frameStart);
+        session.startHandRecording(recordings.pathOf(name), frameStart);
     } else {
-        session.startSliderRecording(name, frameStart);
+        session.startSliderRecording(recordings.pathOf(name), frameStart);
     }
 }
 
@@ -162,7 +162,7 @@ void drawNewRecordingPage(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     column.name("Name");
     const FieldResult nameResult = column.ui.textField(kNewNameField, column.left + kValueLeft, column.y,
-                                                       column.width - kValueLeft, menu.nameField, kLongestName);
+                                                       column.width - kValueLeft, menu.nameField, kLongestSavedName);
     column.y += kFieldHeight + kGap;
     column.ui.toggle(column.left, column.y, column.width, "Use the real arm", menu.recordFromRealArm);
     column.y += kToggleHeight + kGap;
@@ -177,10 +177,10 @@ void drawNewRecordingPage(Column& column, PageContext& context) {
 
 void renameSelectedRecording(const std::string& name, MenuState& menu, ArmSession& session,
                              RecordingList& recordings) {
-    std::error_code error;
-    std::filesystem::rename(recordings.pathOf(menu.selectedRecording), recordings.pathOf(name), error);
-    if (error) {
-        session.notice = {"Could not rename " + menu.selectedRecording + ": " + error.message(), true};
+    if (session.refusesAsWorldIsChanging()) return;
+    std::string error;
+    if (!renameWithoutReplacing(recordings.pathOf(menu.selectedRecording), recordings.pathOf(name), error)) {
+        session.notice = {"Could not rename " + menu.selectedRecording + ": " + error, true};
     } else {
         session.notice = {"Renamed " + menu.selectedRecording + " to " + name + ".", false};
         menu.selectedRecording = name;
@@ -191,7 +191,7 @@ void renameSelectedRecording(const std::string& name, MenuState& menu, ArmSessio
 
 void drawNameField(Column& column, MenuState& menu, ArmSession& session, RecordingList& recordings) {
     const FieldResult nameResult = column.ui.textField(kRenameField, column.left + kValueLeft, column.y,
-                                                       column.width - kValueLeft, menu.nameField, kLongestName);
+                                                       column.width - kValueLeft, menu.nameField, kLongestSavedName);
     column.y += kFieldHeight + kGap;
     const std::string name = trimSpaces(menu.nameField);
     menu.renaming = column.ui.typingIn(kRenameField) || name != menu.selectedRecording;
@@ -207,7 +207,7 @@ void drawNameField(Column& column, MenuState& menu, ArmSession& session, Recordi
         menu.nameField = menu.selectedRecording;
     } else if (save && name.empty()) {
         session.notice = {"A recording needs a name.", true};
-    } else if (save && recordings.fileExists(name)) {
+    } else if (save && recordings.isTaken(name)) {
         session.notice = nameTakenNotice(name);
     } else if (save) {
         renameSelectedRecording(name, menu, session, recordings);
@@ -268,7 +268,8 @@ void drawSelectedRecordingPage(Column& column, PageContext& context) {
     ArmSession& session = context.session;
     column.name("Name");
     const bool idle = session.source == Source::None;
-    if (idle) {
+    const bool comesWithProgram = context.recordings.comesWithProgram(menu.selectedRecording);
+    if (idle && !comesWithProgram) {
         drawNameField(column, menu, session, context.recordings);
     } else {
         const double room = column.width - kValueLeft;
@@ -285,11 +286,14 @@ void drawSelectedRecordingPage(Column& column, PageContext& context) {
     if (playingSelectedRecording(menu, session)) {
         drawPlayer(column, context.frame.frameStart, session);
     } else if (column.tallButton("Play", {ButtonKind::Main, true, theme::bigTextSize})) {
-        playSelectedRecording(menu, session);
+        playSelectedRecording(menu, session, context.recordings);
     }
     if (playingSelectedRecording(menu, session) || !menu.playOnRealArm) drawSpeedAndLoop(column, menu, session);
     const bool idleAfterButtons = session.source == Source::None;
-    if (idleAfterButtons && !menu.renaming) {
+    if (comesWithProgram) {
+        column.y += 8;
+        column.note("This one comes with the program. It is in every world, and cannot be renamed or deleted.");
+    } else if (idleAfterButtons && !menu.renaming) {
         column.y += 8;
         const ButtonPair renameOrDelete = column.buttonPair("Rename", "Delete");
         if (renameOrDelete.leftPressed) {
@@ -341,8 +345,27 @@ void drawRecordingList(Column& column, PageContext& context) {
     for (size_t i = 0; i < rows.count; ++i) {
         const std::string& name = recordings.names[rows.first + i];
         const bool playing = session.source == Source::PlayOnScreen && session.recordingName == name;
+        const std::string origin = recordings.comesWithProgram(name) ? "comes with the program   " : "";
         drawRecordingRow(column.ui, column.left + kListEdge, rows.top + i * kRowHeight, rows.width, name,
-                         recordings.lengthOf(name), playing, context.menu);
+                         origin + recordings.lengthOf(name), playing, context.menu);
+    }
+}
+
+void drawThoseOfNoWorld(Column& column, PageContext& context) {
+    RecordingList& recordings = context.recordings;
+    ArmSession& session = context.session;
+    const SceneEditor& editor = context.sceneControls.editor;
+    const size_t count = recordings.countOfNoWorld;
+    if (count == 0) return;
+    column.note(recordingsInWords(count) + (count == 1 ? " belongs" : " belong") + " to no world yet");
+    column.y += kGap;
+    const bool canMove = !session.recordingIsGoingOn() && !editor.isBusy();
+    if (!column.wideButton(count == 1 ? "Add it to this world" : "Add them to this world", ButtonKind::Plain, canMove)) return;
+    std::string error;
+    if (recordings.addThoseOfNoWorld(error)) {
+        session.notice = {"Added " + recordingsInWords(count) + " to " + editor.sceneName() + ".", false};
+    } else {
+        session.notice = {"Could not add all of them: " + error, true};
     }
 }
 
@@ -436,8 +459,8 @@ void drawLightChoice(Column& column, int& lightRig) {
 
 }
 
-bool Column::wideButton(const std::string& label, ButtonKind kind) {
-    const bool pressed = ui.button(left, y, width, kButtonHeight, label, {kind});
+bool Column::wideButton(const std::string& label, ButtonKind kind, bool enabled) {
+    const bool pressed = ui.button(left, y, width, kButtonHeight, label, {kind, enabled});
     y += kButtonHeight + kGap;
     return pressed;
 }
@@ -612,7 +635,10 @@ void drawRecordingsPage(Column& column, PageContext& context) {
         menu.page = Page::NewRecording;
         session.notice = {};
     }
+    const std::string& world = context.sceneControls.editor.sceneName();
+    column.caption(world.empty() ? "Of this world, which is not saved yet" : "Of the world " + world);
     drawRecordingList(column, context);
+    drawThoseOfNoWorld(column, context);
 }
 
 void drawViewPage(Column& column, PageContext& context) {

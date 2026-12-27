@@ -281,7 +281,8 @@ void saveScene(const MenuState& menu, SceneControls& sceneControls) {
 
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen) {
     const bool mustAsk = editor.hasUnsavedChanges();
-    menu.leaving = {mustAsk ? LeavingScene::Step::Asked : LeavingScene::Step::Agreed, to, sceneToOpen};
+    menu.leaving = {mustAsk ? LeavingScene::Step::Asked : LeavingScene::Step::Agreed, to, sceneToOpen,
+                    editor.scenes.recordingCount(editor.sceneName())};
     if (mustAsk) menu.section = sectionForLeaving(menu);
 }
 
@@ -300,8 +301,8 @@ bool mayQuit(const MenuState& menu) {
     return menu.leaving.step == LeavingScene::Step::Agreed && menu.leaving.to == LeavingScene::To::Quit;
 }
 
-void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, SceneEditor& editor, Ui& ui,
-                    GLFWwindow* window) {
+void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
+                    SceneEditor& editor, Ui& ui, GLFWwindow* window) {
     const bool onScenePage = scenePageIsShown(menu);
     if (keys.undo && onScenePage) {
         ui.stopEditing();
@@ -314,8 +315,9 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
 
     const bool idleOnRecording = menu.page == Page::SelectedRecording && menu.section == Section::Recordings &&
                                  session.source == Source::None && !menu.renaming;
-    if (keys.space && idleOnRecording) playSelectedRecording(menu, session);
-    if (keys.deleteKey && idleOnRecording && menu.open) menu.page = Page::ConfirmDelete;
+    if (keys.space && idleOnRecording) playSelectedRecording(menu, session, recordings);
+    const bool mayDelete = idleOnRecording && menu.open && !recordings.comesWithProgram(menu.selectedRecording);
+    if (keys.deleteKey && mayDelete) menu.page = Page::ConfirmDelete;
 
     if (!keys.escape) return;
     if (onScenePage && session.motorsOn() && session.returnToRest == ReturnToRest::NotAsked) {
@@ -346,21 +348,27 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     }
 }
 
-void checkAskedRecording(MenuState& menu, const ArmSession& session, const SceneLayout& layout) {
+void leaveRecordingPages(MenuState& menu) {
+    if (menu.page != Page::ConfirmDriveArm) menu.page = Page::Main;
+    menu.renaming = false;
+}
+
+void checkAskedRecording(MenuState& menu, const ArmSession& session, const RecordingList& recordings,
+                         const SceneLayout& layout) {
     std::optional<RecordingAndTable>& known = menu.recordingAndTable;
+    const std::string file = recordings.pathOf(menu.selectedRecording);
     if (menu.page != Page::ConfirmPlayOnArm) {
         known.reset();
-    } else if (!known || known->recording != menu.selectedRecording || !haveSameSurroundings(known->surroundings, layout)) {
-        const std::string& name = menu.selectedRecording;
-        known = RecordingAndTable{name, surroundingsOfArm(layout), session.recordingIntoTableMetres(name)};
+    } else if (!known || known->recordingFile != file || !haveSameSurroundings(known->surroundings, layout)) {
+        known = RecordingAndTable{file, surroundingsOfArm(layout), session.recordingIntoTableMetres(file)};
     }
 }
 
-void playSelectedRecording(MenuState& menu, ArmSession& session) {
+void playSelectedRecording(MenuState& menu, ArmSession& session, const RecordingList& recordings) {
     if (menu.playOnRealArm) {
         menu.page = Page::ConfirmPlayOnArm;
     } else {
-        session.start(Source::PlayOnScreen, menu.selectedRecording);
+        session.start(Source::PlayOnScreen, recordings.pathOf(menu.selectedRecording));
     }
 }
 

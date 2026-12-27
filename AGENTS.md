@@ -11,7 +11,7 @@
    unless the user asks.
 
 ## How it fits together
-- The real arm (serial port) or a recording (`streamer/recordings/*.txt`) -> `streamer/stream_angles.py` -> UDP on 127.0.0.1:18400, one line of text a sample
+- The real arm (serial port) or a recording (`scenes/NAME/recordings/*.txt`; of a world that is not saved `streamer/recordings/*.txt`) -> `streamer/stream_angles.py` -> UDP on 127.0.0.1:18400, one line of text a sample
   -> `UdpReceiver` in `udp.cpp` -> `runWindow` in `app/run_window.cpp` -> `forwardKinematics` -> a list of `DrawItem` (`scene.h`) -> `Renderer` -> the picked `Style`.
 - `simulator/src/main.cpp` reads the options, loads the arm and picks what to do. The program itself is in `simulator/src/app/`: `run_window.cpp` has the frame loop,
   the files around it the menu, the camera and what feeds the arm. It starts the Python scripts as child processes.
@@ -42,6 +42,7 @@
 | Joint math | `src/kinematics.cpp` (forward), `src/ik.cpp` (inverse), `src/math3d.h`; the gripper target: `src/app/gripper_target.cpp` |
 | Self collision | `src/selfcollision.cpp`; with its margin: `selfPenetrationWithMarginMetres` in `src/app/arm_collision.cpp` |
 | Whether a recording goes into the table that is set | `src/app/recording_check.cpp`; said in `src/app/status_text.cpp` |
+| The recordings of the world that is open, and `demo`, which is in every world | `src/app/recording_list.cpp` (`RecordingList::pathOf`: only whole paths go to the scripts, as two worlds can have one of the same name), `SceneList::recordingsOf`; those of no world are added with the button of `drawThoseOfNoWorld` in `menu_pages.cpp`; brought along when a world is saved: `moveRecordings` and `copyRecordings` in `src/world_files.cpp`; no world is left while one runs: `recordingIsGoingOn` |
 | What feeds the arm: starting, stopping, recording, going back to rest | `src/app/arm_session.h` (`ArmSession`, `Source`, `ReturnToRest`), `arm_session.cpp`; the arm on screen: `arm_session_motion.cpp` |
 | The arm on screen that sliders move | `src/simulated_arm.cpp` |
 | Saving pictures and videos | `src/app/captures.cpp` (`Captures`); `src/png.cpp`, `src/video.mm` |
@@ -89,14 +90,14 @@ No arm:
 
 | Test | Covers |
 |---|---|
-| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `world_tests.cpp`: worlds copied, renamed, listed, and killed in the middle of that; `placement_tests.cpp`: dragging, stacking, overlaps; `scene_physics_tests.cpp`: a placed scene that falls; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
+| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `world_tests.cpp`: worlds copied, renamed, listed, their recordings moved, and killed in the middle of that; `placement_tests.cpp`: dragging, stacking, overlaps; `scene_physics_tests.cpp`: a placed scene that falls; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/build/physics_tests [words]` (`physics_tests.cpp`) | the physics against formulas; `--timing` for its speed, also with the arm, `--sizes` for how small things may be; `hinge_tests.cpp`: hinges and motors (`hinge`, `motor`); `hollow_tests.cpp`: what is hollow (`pieces`: cutting a mesh, `hollow`: cups and bins); `arm_tests.cpp`: the arm with its motors (`arm`), against `arm_torques.py`, which adds up weight times lever from the URDF, and `real_sag.txt`, how far the real arm sagged |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, building a scene (`build_`, `home_`, `explorer`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
 | `simulator/test_play_arm.py [words]` | the arm in it: it sags, pushes, is stopped, grips and lets slip, shows its motors' loads, and what the real arm is sent is the same byte for byte with physics on and off |
-| `simulator/test_worlds.py [words]` | worlds in the real program: saving, opening, copying, renaming, deleting them |
+| `simulator/test_worlds.py [words]` | worlds in the real program: saving, opening, copying, renaming, deleting them, and the recordings of each |
 | `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Stop, what is locked meanwhile, saving, and parts that fall, slide, tip and come to rest |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 | `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |

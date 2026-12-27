@@ -24,7 +24,7 @@ constexpr double kValueLeft = 112;
 constexpr size_t kLongestName = 22;
 
 struct Column {
-    bool wideButton(const std::string& label, ButtonKind kind = ButtonKind::Plain);
+    bool wideButton(const std::string& label, ButtonKind kind = ButtonKind::Plain, bool enabled = true);
     bool tallButton(const std::string& label, const ButtonLook& look = {});
     ButtonPair buttonPair(const std::string& leftLabel, const std::string& rightLabel,
                           ButtonKind leftKind = ButtonKind::Plain);
