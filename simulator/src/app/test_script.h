@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -35,8 +36,7 @@ struct ScriptedInput {
     double wheelNotches = 0;
     double wheelTurnsUntil = 0;
 
-    int heldKey = 0;
-    double heldKeyUntil = 0;
+    std::map<int, double> heldKeysUntil;
 
     std::string shotPath;
 };
