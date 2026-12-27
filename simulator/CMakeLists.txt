@@ -281,6 +281,7 @@ add_executable(physics_tests
   tests/arm_tests.cpp
   tests/hinge_tests.cpp
   tests/hollow_tests.cpp
+  tests/loose_tests.cpp
   src/app/arm_model.cpp
   src/arm_body.cpp
   src/jointmap.cpp

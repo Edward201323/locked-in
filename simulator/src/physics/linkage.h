@@ -12,8 +12,10 @@ namespace physics {
 // A hinge, with the body that hangs on it.
 struct Hinge {
     int body = 0;
-    int above = -1;   // The hinge on which its other body hangs, or -1 if that stands still.
-    Pose inAbove;     // Where it is in that body, or in the room. It turns about its z.
+    int above = -1;   // The hinge on which its other body hangs, or -1 if that hangs on none.
+    int base = -1;    // The body off which all of its tree hangs, or -1 if that always stands still.
+    int tree = 0;     // The first hinge of all that move each other.
+    Pose inAbove;     // Where it is in its other body, or in the room if that always stands still. It turns about its z.
     Pose bodyInside;  // Where the body is in it.
     double mass = 0;
     Vec3 inertia;  // Of the body, about its axes.
@@ -33,14 +35,31 @@ struct Twist {
     Vec3 velocity, spin;
 };
 
-// All bodies that hang on hinges, while a step is worked out. What is solved for is how fast each hinge turns, not how each
-// body moves. So no hinge can open, and a push on one body moves all others at once as it must.
+// The body off which a tree hangs, if that is not one that always stands still.
+struct TreeBase {
+    int body = 0;
+    Pose pose;
+    bool isHeld = false;  // It stands still there for now. What follows counts only if it does not.
+    Twist twist;
+    double mass = 0;
+    Vec3 inertia;
+};
+
+// The bodies of one tree of hinges, while a step is worked out. What is solved for is how fast each hinge turns, not how
+// each body moves. So no hinge can open, and a push on one body moves all others at once as it must.
+//
+// A base that nothing holds has six ways to go: along each of the room's axes and about each of them. They come first, one
+// after the other, as if they were hinges without a body, but for the last, on which the base hangs. So a link is a hinge or
+// one of these ways.
 class Linkage {
 public:
-    Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, Vec3 gravity, double partSeconds);
+    Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, const std::optional<TreeBase>& base, Vec3 gravity,
+            double partSeconds);
 
-    int count() const { return static_cast<int>(awake_.size()); }
-    int bodyOf(int link) const { return hinge(link).body; }
+    int count() const { return ways_ + static_cast<int>(awake_.size()); }
+    int firstWithBody() const { return isLoose() ? ways_ - 1 : 0; }  // All from there on have one.
+    int firstHinge() const { return ways_; }
+    int bodyOf(int link) const { return link < ways_ ? base_->body : hinge(link).body; }
 
     // One part of a step: begin, push as much as in the part before, settle, push until all is right, move, settle, push
     // again, end.
@@ -71,22 +90,36 @@ private:
         double& at(int row, int column) { return cells[row * size + column]; }
         double at(int row, int column) const { return cells[row * size + column]; }
     };
-    Hinge& hinge(int link) { return hinges_[awake_[link]]; }
-    const Hinge& hinge(int link) const { return hinges_[awake_[link]]; }
+    // Of all bodies together.
+    struct Momentum {
+        Vec3 along, turning;  // The last about the centre of the base.
+    };
+    bool isLoose() const { return ways_ > 0; }
+    Hinge& hinge(int link) { return hinges_[awake_[link - ways_]]; }
+    const Hinge& hinge(int link) const { return hinges_[awake_[link - ways_]]; }
+    double massOf(int link) const { return link < ways_ ? base_->mass : hinge(link).mass; }
+    Vec3 inertiaOf(int link) const { return link < ways_ ? base_->inertia : hinge(link).inertia; }
     void place(const std::vector<double>& angles, Places& places) const;
     Matrix inertiaAt(const Places& places) const;
     std::vector<double> torquesAgainst(const Places& places, const std::vector<double>& speeds) const;
-    std::vector<double> accelerations(const Places& places, const std::vector<double>& speeds) const;
+    std::vector<double> accelerations(const Places& places, const Matrix& inertia, const std::vector<double>& speeds) const;
     Matrix inverseOf(const Matrix& matrix) const;
     double wantedDrive(int link) const;
+    static Momentum momentumOf(const Matrix& inertia, const std::vector<double>& speeds);
+    static Vec3 fromBaseToCentre(const Matrix& inertia);
+    void flyFreely();
+    void keepMomentum();
 
     std::vector<Hinge>& hinges_;
     std::vector<int> awake_, above_;  // The link above each, or -1.
+    std::optional<TreeBase> base_;    // Its pose is the one at which the part began.
+    int ways_ = 0;                    // Six if the base is loose, or none. The first hinge comes after them.
     Vec3 gravity_;
     double seconds_;
 
     Places now_, next_;  // Pushes act on the bodies where they were when the part began.
-    std::vector<double> angles_, anglesBefore_, speeds_, speedsBefore_, stoppedBefore_;
+    std::vector<double> angles_, anglesBefore_;  // Of a loose base: how far it went since the part began.
+    std::vector<double> speeds_, speedsBefore_, stoppedBefore_;
     std::vector<double> momentum_, pushed_;
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
     bool hasGains_ = false, hasMoved_ = false;

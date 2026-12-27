@@ -1,6 +1,7 @@
 #include "world.h"
 
 #include <algorithm>
+#include <map>
 #include <numeric>
 
 namespace physics {
@@ -185,7 +186,7 @@ Gain gainOf(const Mover& a, const Mover& b, Vec3 newtonSeconds, Vec3 turningA, V
         return mover.linkage->twistFor(mover.link, mover.linkage->speedsGained(mover.link, push, turning));
     };
     Gain gain{alone(a, newtonSeconds * -1, turningA * -1), alone(b, newtonSeconds, turningB)};
-    if (!a.linkage || !b.linkage) return gain;
+    if (!a.linkage || a.linkage != b.linkage) return gain;
     // What pushes one link moves the other.
     const Twist more = a.linkage->twistFor(a.link, a.linkage->speedsGained(b.link, newtonSeconds, turningB));
     const Twist less = b.linkage->twistFor(b.link, b.linkage->speedsGained(a.link, newtonSeconds * -1, turningA * -1));
@@ -572,12 +573,22 @@ int World::add(const BodyPlan& plan) {
 }
 
 int World::addHinge(const HingePlan& plan) {
-    const Body& a = bodies_[plan.bodyA];
+    Body& a = bodies_[plan.bodyA];
     Body& b = bodies_[plan.bodyB];
-    if ((a.motion != Motion::Still && a.hinge < 0) || b.motion != Motion::Free || b.hinge >= 0) return -1;
+    if (plan.bodyA == plan.bodyB || a.motion == Motion::OnPath || b.motion != Motion::Free || isInTree(b)) return -1;
+    const bool isFirstOnBase = (a.motion == Motion::Free || a.isHeld) && !isInTree(a);
+    if (isFirstOnBase) a.isTreeBase = true;
     Hinge hinge;
-    hinge.body = plan.bodyB, hinge.above = a.hinge;
-    hinge.inAbove = a.hinge < 0 ? pose(plan.bodyA) * plan.inA : a.givenAxes * plan.inA;
+    hinge.body = plan.bodyB, hinge.above = a.hinge, hinge.tree = hingeCount();
+    if (a.hinge >= 0) {
+        hinge.base = hinges_[a.hinge].base, hinge.tree = hinges_[a.hinge].tree;
+    } else if (a.isTreeBase) {
+        hinge.base = plan.bodyA;
+        for (const Hinge& other : hinges_) {
+            if (other.base == hinge.base) hinge.tree = other.tree;
+        }
+    }
+    hinge.inAbove = isInTree(a) ? a.givenAxes * plan.inA : pose(plan.bodyA) * plan.inA;
     hinge.bodyInside = opposite(b.givenAxes * plan.inB);
     hinge.mass = b.mass, hinge.inertia = b.inertia;
     hinge.lowest = plan.lowest, hinge.highest = plan.highest;
@@ -594,13 +605,31 @@ int World::addHinge(const HingePlan& plan) {
     return b.hinge;
 }
 
-void World::placeOnHinges(const std::vector<int>& chain) {
-    const Linkage linkage(hinges_, chain, settings_.gravity, kPartSeconds);
-    for (int link = 0; link < linkage.count(); ++link) {
-        Body& body = bodies_[linkage.bodyOf(link)];
-        body.position = body.positionBefore = linkage.pose(link).position;
-        body.turn = body.turnBefore = linkage.pose(link).turn;
-        body.velocity = linkage.twist(link).velocity, body.spin = linkage.twist(link).spin;
+std::vector<Linkage> World::linkagesOf(const std::vector<int>& hinges) {
+    std::map<int, std::vector<int>> trees;
+    for (int hinge : hinges) trees[hinges_[hinge].tree].push_back(hinge);
+    std::vector<Linkage> linkages;
+    linkages.reserve(trees.size());
+    for (auto& [tree, own] : trees) {
+        std::optional<TreeBase> base;
+        if (const int number = hinges_[tree].base; number >= 0) {
+            const Body& body = bodies_[number];
+            base = {number, {body.position, body.turn}, body.motion == Motion::Still, {body.velocity, body.spin}, body.mass, body.inertia};
+        }
+        linkages.emplace_back(hinges_, std::move(own), base, settings_.gravity, kPartSeconds);
+    }
+    return linkages;
+}
+
+// Their bases stay where they are.
+void World::placeOnHinges(const std::vector<int>& hinges) {
+    for (const Linkage& linkage : linkagesOf(hinges)) {
+        for (int link = linkage.firstHinge(); link < linkage.count(); ++link) {
+            Body& body = bodies_[linkage.bodyOf(link)];
+            body.position = body.positionBefore = linkage.pose(link).position;
+            body.turn = body.turnBefore = linkage.pose(link).turn;
+            body.velocity = linkage.twist(link).velocity, body.spin = linkage.twist(link).spin;
+        }
     }
 }
 
@@ -628,10 +657,44 @@ void World::setMotor(int hinge, const Motor& motor) {
 void World::setOnPath(int hinge, bool isOnPath) {
     if (hinges_[hinge].isOnPath == isOnPath) return;
     hinges_[hinge].isOnPath = isOnPath;
-    for (const Hinge& each : hinges_) {
-        bodies_[each.body].isOnPath = each.isOnPath && (each.above < 0 || bodies_[hinges_[each.above].body].isOnPath);
-    }
+    noteWhatIsOnPath();
     wake(hinges_[hinge].body);
+}
+
+void World::noteWhatIsOnPath() {
+    for (const Hinge& each : hinges_) {
+        const bool isAboveOnPath = each.above >= 0 ? bodies_[hinges_[each.above].body].isOnPath
+                                                   : each.base < 0 || bodies_[each.base].motion == Motion::Still;
+        bodies_[each.body].isOnPath = each.isOnPath && isAboveOnPath;
+    }
+}
+
+void World::holdAt(int body, const Pose& pose) {
+    Body& own = bodies_[body];
+    if ((own.motion != Motion::Free && !own.isHeld) || own.hinge >= 0) return;
+    const Pose there = pose * opposite(own.givenAxes);
+    own.motion = Motion::Still, own.isHeld = true, own.isAsleep = false;
+    own.position = own.positionBefore = there.position;
+    own.turn = own.turnBefore = there.turn;
+    own.velocity = own.spin = {};
+    wakeTreeOn(body);
+}
+
+void World::letGo(int body) {
+    Body& own = bodies_[body];
+    if (!own.isHeld) return;
+    own.motion = Motion::Free, own.isHeld = false;
+    wake(body);
+    wakeTreeOn(body);
+}
+
+void World::wakeTreeOn(int base) {
+    std::vector<int> own;
+    for (int i = 0; i < hingeCount(); ++i) {
+        if (hinges_[i].base == base) own.push_back(i), wake(hinges_[i].body);
+    }
+    placeOnHinges(own);
+    noteWhatIsOnPath();
 }
 
 void World::putAt(int hinge, double angle) {
@@ -886,7 +949,8 @@ std::vector<int> World::groupsThatTouch() const {
         if (contact.touches && bothFree) join(contact.bodyA, contact.bodyB);
     }
     for (const Hinge& hinge : hinges_) {
-        if (hinge.above >= 0) join(hinge.body, hinges_[hinge.above].body);
+        const int above = hinge.above >= 0 ? hinges_[hinge.above].body : hinge.base;
+        if (above >= 0 && bodies_[above].motion == Motion::Free) join(hinge.body, above);
     }
     for (int body = 0; body < bodyCount(); ++body) group[body] = leaderOf(body);
     return group;
@@ -924,7 +988,7 @@ void World::moveBodies() {
         if (!mover.isFree) continue;
         mover.inverseMass = body.inverseMass;
         mover.inverseInertia = inRoom(mat3Of(body.turn), body.inverseInertia);
-        if (body.hinge >= 0) continue;
+        if (isInTree(body)) continue;
         mover.isSlender = isSlender(body) && dot(body.spin, body.spin) > 0;
         if (mover.isSlender) mover.along = mat3Of(body.turn) * body.longAxis;
         mover.isRound = body.isRound;
@@ -933,10 +997,12 @@ void World::moveBodies() {
     for (int i = 0; i < hingeCount(); ++i) {
         if (movers[hinges_[i].body].isFree) awake.push_back(i);
     }
-    Linkage linkage(hinges_, awake, settings_.gravity, kPartSeconds);
-    for (int link = 0; link < linkage.count(); ++link) {
-        movers[linkage.bodyOf(link)].linkage = &linkage;
-        movers[linkage.bodyOf(link)].link = link;
+    std::vector<Linkage> linkages = linkagesOf(awake);
+    for (Linkage& linkage : linkages) {
+        for (int link = linkage.firstWithBody(); link < linkage.count(); ++link) {
+            movers[linkage.bodyOf(link)].linkage = &linkage;
+            movers[linkage.bodyOf(link)].link = link;
+        }
     }
     std::vector<Joint> joints;
     std::vector<Row> rows;
@@ -990,9 +1056,18 @@ void World::moveBodies() {
         for (int body : {joint.a, joint.b}) isHeld[body] = isHeld[body] || movers[body].isFree;
     }
 
-    const auto prepareLinks = [&] {
+    // Again after each change of what the motors of a tree do, as a push on it then has another effect.
+    const auto settle = [&](auto&& changes) {
+        std::vector<const Linkage*> others;
+        for (Linkage& linkage : linkages) {
+            if (changes(linkage)) others.push_back(&linkage);
+        }
+        const auto isOther = [&](const Mover& mover) {
+            return mover.linkage && std::find(others.begin(), others.end(), mover.linkage) != others.end();
+        };
         for (Joint& joint : joints) {
-            if (joint.isLinked) prepare(joint, &rows[joint.first], movers[joint.a], movers[joint.b]);
+            Mover &a = movers[joint.a], &b = movers[joint.b];
+            if (isOther(a) || isOther(b)) prepare(joint, &rows[joint.first], a, b);
         }
     };
 
@@ -1002,10 +1077,7 @@ void World::moveBodies() {
             mover.isPushed = false;
             if (mover.isFree && !mover.linkage) mover.velocity = mover.velocity + settings_.gravity * kPartSeconds;
         }
-        if (linkage.count() > 0) {
-            linkage.begin();
-            prepareLinks();
-        }
+        settle([](Linkage& linkage) { return linkage.begin(), true; });
         for (Joint& joint : joints) {
             if (!joint.mayHit) continue;
             movers[joint.a].refresh(), movers[joint.b].refresh();
@@ -1027,15 +1099,17 @@ void World::moveBodies() {
                 b.push(total, row.armB, 1);
             }
         }
-        if (linkage.count() > 0 && linkage.settle()) prepareLinks();
+        settle([](Linkage& linkage) { return linkage.settle(); });
         const double partBegan = part * kPartSeconds;
         for (const Group& group : groups) solve(group, spring, true, partBegan);
-        if (linkage.count() > 0) {
+        for (Linkage& linkage : linkages) {
             linkage.stopAtEnds();
             bool isPushed = false;
-            for (int link = 0; link < linkage.count(); ++link) isPushed |= movers[linkage.bodyOf(link)].isPushed;
+            for (int link = linkage.firstWithBody(); link < linkage.count(); ++link) {
+                isPushed |= movers[linkage.bodyOf(link)].isPushed;
+            }
             linkage.move(isPushed);
-            for (int link = 0; link < linkage.count(); ++link) {
+            for (int link = linkage.firstWithBody(); link < linkage.count(); ++link) {
                 Body& body = bodies_[linkage.bodyOf(link)];
                 Mover& mover = movers[linkage.bodyOf(link)];
                 const Pose there = linkage.pose(link);
@@ -1076,10 +1150,10 @@ void World::moveBodies() {
                 prepare(joint, &rows[joint.first], movers[joint.a], movers[joint.b]);
             }
         }
-        if (linkage.count() > 0 && linkage.settle()) prepareLinks();
+        settle([](Linkage& linkage) { return linkage.settle(); });
         for (int round = 0; round < kQuietRounds; ++round) {
             for (const Group& group : groups) solve(group, spring, false, partBegan);
-            linkage.stopAtEnds();
+            for (Linkage& linkage : linkages) linkage.stopAtEnds();
         }
 
         std::vector<const Group*> hits;
@@ -1091,9 +1165,9 @@ void World::moveBodies() {
         for (int round = 0; changes && round < kBounceRounds; ++round) {
             changes = false;
             for (const Group* group : hits) changes |= bounce(*group);
-            linkage.stopAtEnds();
+            for (Linkage& linkage : linkages) linkage.stopAtEnds();
         }
-        if (linkage.count() > 0) linkage.end(!hits.empty());
+        for (Linkage& linkage : linkages) linkage.end(!hits.empty());
         // A blow is over at once and must not be there again in the next part.
         for (const Group* group : hits) {
             if (isHeld[group->first->a] || isHeld[group->first->b]) continue;
@@ -1142,7 +1216,7 @@ void World::stopAtWhatWasMissed(const std::vector<NearPair>& pairs) {
         way[i] = length(body.position - body.positionBefore) + length(wayBetween(body.turnBefore, body.turn)) * body.reach;
     }
     const auto wentFar = [&](int body) {
-        return bodies_[body].motion == Motion::Free && bodies_[body].hinge < 0 && way[body] > 0.2 * bodies_[body].smallestSide;
+        return bodies_[body].motion == Motion::Free && !isInTree(bodies_[body]) && way[body] > 0.2 * bodies_[body].smallestSide;
     };
     const auto wayOf = [&](const PlacedPiece& piece) {
         const Body& body = bodies_[piece.body];
@@ -1173,7 +1247,7 @@ void World::stopAtWhatWasMissed(const std::vector<NearPair>& pairs) {
         }
         if (!time) continue;
         for (Body* body : {&bodyA, &bodyB}) {
-            if (body->motion != Motion::Free || body->isAsleep || body->hinge >= 0) continue;
+            if (body->motion != Motion::Free || body->isAsleep || isInTree(*body)) continue;
             const Pose there = between({body->positionBefore, body->turnBefore}, {body->position, body->turn},
                                        *time * kStepsPerSecond);
             // The spin turns back with it. A rod that spins fast about its length would else begin to tumble.

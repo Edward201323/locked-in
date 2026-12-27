@@ -338,20 +338,28 @@ void testHingesInTheWorld() {
         CHECK_NEAR(world.pose(load).position.x, 0.2, 0.0005);
     }
 
-    test("hinge: one that it cannot hold yet is refused, and the bodies fall as before");
+    test("hinge: one that it cannot hold is refused, and the bodies fall as before");
     World loose;
-    HingePlan lid;
-    lid.bodyA = loose.add(bodyOf(box({0.1, 0.1, 0.1}), {{0, 0, 1}, {}}));
-    lid.bodyB = loose.add(bodyOf(box({0.1, 0.1, 0.01}), {{0, 0, 2}, {}}));
-    CHECK(loose.addHinge(lid) == -1);
-    std::swap(lid.bodyA, lid.bodyB);
-    const int still = loose.add(bodyOf(box({0.1, 0.1, 0.1}), {{1, 0, 1}, {}}, {}, Motion::Still));
-    lid.bodyA = still;
-    CHECK(loose.addHinge(lid) == 0);
-    CHECK(loose.addHinge(lid) == -1);  // It hangs already.
-    const double before = loose.pose(1).position.z;
-    loose.step();
-    CHECK(loose.pose(1).position.z < before && loose.hingeCount() == 1);
+    const ShapePtr shape = box({0.1, 0.1, 0.1});
+    const int lid = loose.add(bodyOf(shape, {{0, 0, 2}, {}})), still = loose.add(bodyOf(shape, {{1, 0, 1}, {}}, {}, Motion::Still));
+    BodyPlan led = bodyOf(shape, {}, {}, Motion::OnPath);
+    led.path = [](double) { return Pose{{3, 0, 1}, {}}; };
+    const int onPath = loose.add(led), free = loose.add(bodyOf(shape, {{0, 0, 1}, {}}));
+    const auto hang = [&](int bodyA, int bodyB) {
+        HingePlan plan;
+        plan.bodyA = bodyA, plan.bodyB = bodyB;
+        return loose.addHinge(plan);
+    };
+    CHECK(hang(onPath, lid) == -1 && hang(lid, onPath) == -1 && hang(lid, still) == -1 && hang(lid, lid) == -1);
+    CHECK(hang(still, lid) == 0);
+    CHECK(hang(still, lid) == -1 && hang(free, lid) == -1);  // It hangs already.
+    const int below = loose.add(bodyOf(shape, {}));
+    CHECK(hang(free, below) == 1);
+    CHECK(hang(below, free) == -1 && hang(lid, free) == -1);  // A ring, and one that already carries another.
+    CHECK(loose.hingeCount() == 2);
+    for (int i = 0; i < 24; ++i) loose.step();
+    CHECK_VEC(loose.pose(lid).position, (Vec3{1, 0, 1}), 1e-9);
+    CHECK_NEAR(loose.pose(free).position.z, 1 - kGravity * 0.1 * 0.1 / 2, 1e-9);
 
     test("hinge: what hangs on hinges moves the same to the last bit, also from a saved state");
     const auto lively = [] {

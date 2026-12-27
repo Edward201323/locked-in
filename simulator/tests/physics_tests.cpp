@@ -11,6 +11,7 @@
 #include "arm_tests.h"
 #include "hinge_tests.h"
 #include "hollow_tests.h"
+#include "loose_tests.h"
 #include "materials.h"
 #include "physics/hollow.h"
 #include "physics/hull.h"
@@ -1364,6 +1365,7 @@ int main(int argc, char** argv) {
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
         {"even hit", testEvenHits},   {"hinge", testHinges},
         {"motor", testMotors},        {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
+        {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {
