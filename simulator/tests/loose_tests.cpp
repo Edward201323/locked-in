@@ -213,14 +213,17 @@ double leanDegrees(const ArmScene& scene) {
 
 std::vector<Weighed> weighedLinks(const ArmInWorld& arm) {
     const Robot& robot = armFiles().arm.robot;
-    std::vector<Pose> inBody(robot.links.size());  // What is fixed to another link has no body of its own.
+    std::vector<Pose> inBody(robot.links.size());  // Links that are fixed to each other are one body.
     for (const Joint& joint : robot.joints) {
         if (joint.type == JointType::Fixed) inBody[joint.child] = inBody[joint.parent] * poseOf(joint.origin);
     }
-    std::vector<Weighed> all;
+    std::map<int, Mass> masses;
     for (size_t link = 0; link < robot.links.size(); ++link) {
-        if (robot.links[link].mass.kg > 0) all.push_back({arm.bodyOfLink[link], movedBy(robot.links[link].mass, inBody[link])});
+        Mass& mass = masses[arm.bodyOfLink[link]];
+        if (robot.links[link].mass.kg > 0) mass = together(mass, movedBy(robot.links[link].mass, inBody[link]));
     }
+    std::vector<Weighed> all;
+    for (const auto& [body, mass] : masses) all.push_back({body, mass});
     return all;
 }
 
@@ -596,7 +599,7 @@ int timeLooseArms() {
     const int kArms = 3, kBoxes = 10, kTimes = 5;
     std::printf("\nThree loose arms among %d boxes, all awake, as above.\n", kBoxes);
     const Arm& model = armFiles().arm;
-    const auto timeOne = [&](const char* what, const std::vector<double>& degrees, const std::vector<double>& sweep) {
+    const auto timeOne = [&](const char* what, double fromMiddle, const std::vector<double>& degrees, const std::vector<double>& sweep) {
         std::vector<double> times(60 * 8, 1e300);
         double slowestOfOne = 0;
         int touches = 0;
@@ -606,12 +609,18 @@ int timeLooseArms() {
             std::vector<ArmInWorld> arms;
             for (int i = 0; i < kArms; ++i) {
                 const Quat turn = turnAlong({0, 0, 2 * M_PI * i / kArms});
-                const physics::Pose base{mat3Of(turn) * Vec3{-0.3, 0, 0} + armFiles().onFloor.position, turn};
+                const physics::Pose base{mat3Of(turn) * Vec3{-fromMiddle, 0, 0} + armFiles().onFloor.position, turn};
                 arms.push_back(addArm(world, model.robot, armFiles().pieces, base, modelAngles(degrees), kArmMotors, Motion::Free));
             }
             for (int i = 0; i < kBoxes; ++i) {
                 const Vec3 at{0.045 * (i % 3) - 0.045, 0.045 * (i / 3 % 3) - 0.045, 0.02 + 0.041 * (i / 9)};
                 world.add(bodyOf(box({0.04, 0.04, 0.04}), {at, {}}, physicsOf(kWood)));
+            }
+            World atStart = world;
+            atStart.step();
+            if (atStart.touches().size() > 3 + 10 + 12) {
+                std::printf("%34s: they start inside each other, so this measures nothing\n", what);
+                return false;
             }
             for (size_t frame = 0; frame < times.size(); ++frame) {
                 const auto start = std::chrono::steady_clock::now();
@@ -633,7 +642,7 @@ int timeLooseArms() {
                     times[times.size() * 99 / 100], times.back(), slowestAt, slowestOfOne, touches);
         return times.back() < 2;
     };
-    const bool areFast[] = {timeOne("they stand and turn", {0, -60, 0, 30, 0, 0}, {60, 0, 0, 0, 0, 0}),
-                            timeOne("they fall over onto the boxes", {0, 10, -30, 20, 0, 30}, {30, 40, 0, 30, 0, 30})};
+    const bool areFast[] = {timeOne("they stand and turn", 0.3, {0, -60, 0, 30, 0, 0}, {60, 0, 0, 0, 0, 0}),
+                            timeOne("they fall onto them and each other", 0.35, {0, -30, -75, -5, 0, 30}, {30, 90, 30, 30, 40, 30})};
     return areFast[0] && areFast[1] ? 0 : 1;
 }
