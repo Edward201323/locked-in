@@ -99,6 +99,8 @@ def come_from_the_toolbox(c, root, port):
             c(f"{what}, {name}: it has room to open all the way", openings(wide_open)[name].now == 1 and wide_open["status_is_warning"] == "0" and wide_open["inside_each_other"] == "", (openings(wide_open)[name], wide_open["status"]))
             said = M.controls(run[f"{name}-picked"])
             c(f"{what}, {name}: Properties say how it opens, and where the hinge of a door is", {"Frame", WHAT_OPENS[name], "Open", "Light", "Normal", "Stiff"} <= set(said) and ({"Left", "Right"} <= set(said)) == (name == DOOR), said)
+        ways = sorted(math.degrees(math.atan2(part.place[1], part.place[0])) for name, part in M.things(run[DRAWER]).items() if name in SHAPES)
+        c(f"{what}: from the arm they are 45 degrees apart, so that it reaches over none to get at the next", len(ways) == 3 and min(b - a for a, b in zip(ways, ways[1:])) >= 44, ways)
         c(f"{what}: three have three colors", len({tuple(opening.color) for opening in openings(run[DRAWER]).values()}) == 3, run[DRAWER]["openings"])
         c(f"{what}: each opening was undone in one step", everything(run["undone"]) == everything(run[DRAWER]), run["undone"]["openings"])
         for name, state in run.states.items(): M.is_tidy(c, f"{what}, {name}", state)
