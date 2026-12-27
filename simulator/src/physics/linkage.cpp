@@ -33,7 +33,8 @@ Linkage::Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, const std::
         above_.push_back(found == awake_.end() ? ways_ - 1 : ways_ + static_cast<int>(found - awake_.begin()));
         angles_.push_back(hinge(link).angle);
         speeds_.push_back(hinge(link).speed);
-        hasDryFriction_ |= hinge(link).friction.dry > 0 && !hinge(link).isOnPath;
+        const HingeFriction& friction = hinge(link).friction;
+        hasDryFriction_ |= (friction.dry > 0 || friction.perLoad > 0) && !hinge(link).isOnPath;
     }
     place(angles_, now_);
     next_ = now_;
@@ -184,7 +185,14 @@ void Linkage::begin() {
         for (int k = 0; k < links; ++k) momentum_[i] += inertia_.at(i, k) * (speeds_[k] + middle[k] * seconds_);
         if (i < ways_) continue;
         pushed_[i] = stoppedBefore_[i] = hinge(i).stopped;
-        if (hinge(i).friction.dry > 0) pushed_[i] += hinge(i).rubbed;
+    }
+    mostRubbed_.assign(links, 0);
+    for (int i = ways_; hasDryFriction_ && i < links; ++i) {
+        const Hinge& own = hinge(i);
+        if (own.isOnPath) continue;
+        const double borne = std::fabs(own.motorTorque) + std::fabs(own.motorTorque + own.frictionTorque);
+        mostRubbed_[i] = (own.friction.dry + own.friction.perLoad * borne) * seconds_;
+        pushed_[i] += own.rubbed;
     }
     settle();
 }
@@ -309,8 +317,8 @@ void Linkage::rub() {
         changes = false;
         for (int i = ways_; i < count(); ++i) {
             Hinge& own = hinge(i);
-            if (own.friction.dry <= 0 || own.isOnPath) continue;
-            const double most = own.friction.dry * seconds_;
+            const double most = mostRubbed_[i];
+            if (most <= 0) continue;
             const double added = std::clamp(own.rubbed - speeds_[i] / gains_.at(i, i), -most, most) - own.rubbed;
             if (added == 0) continue;
             changes |= std::fabs(added) * gains_.at(i, i) > kStill;

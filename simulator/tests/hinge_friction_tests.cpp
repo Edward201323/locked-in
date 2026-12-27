@@ -124,6 +124,53 @@ void testHoldingStill() {
     }
 }
 
+void testLoadedGears() {
+    test("hinge friction: with a share for the load, a motor lifts, holds and lowers what the formulas say");
+    const double kg = 0.5, weight = kg * kGravity * Planks::kLength / 2, dry = 0.02, perLoad = 0.2;
+    Motor motor;
+    motor.volts = 5, motor.torquePerVolt = 1, motor.speedPerVolt = 0.5, motor.rotorInertia = 0.02;
+    motor.drivePerRadian = 4, motor.drivePerRadianPerSecond = 0.4;
+    HingeFriction friction;
+    friction.dry = dry, friction.perLoad = perLoad;
+    for (double way : {-1.0, 1.0}) {  // Up, then down.
+        Planks scene;
+        const int hinge = scene.hang(kg, friction, -way * 0.4);
+        scene.world.setMotor(hinge, motor);
+        const double speed = 0.2 * way;
+        double steps = 0, torque = 0;
+        for (long i = 0; i < stepsIn(4); ++i) {
+            const double at = scene.world.seconds();
+            scene.world.setGoal(hinge, {-way * 0.4 + speed * std::min(at, 3.0), at < 3 ? speed : 0});
+            scene.world.step();
+            if (at < 1 || at > 2.9) continue;
+            // It turns evenly, so the motor gives what the weight and the friction ask for.
+            const double load = weight * std::cos(scene.angle());
+            const double motors = scene.world.motorTorque(hinge), rubs = dry + perLoad * (load + std::fabs(motors));
+            torque = std::max(torque, std::fabs(motors + load - way * rubs)), ++steps;
+        }
+        CHECK_MSG(steps > 400 && torque < 0.002 * weight, "off by " + number(torque) + " N m of " + number(weight));
+
+        scene.run(8);  // It nears its place like something in oil, 0.2 s for each factor of e.
+        const double held = scene.angle(), load = weight * std::cos(held);
+        CHECK_NEAR(scene.world.motorTorque(hinge) + scene.world.frictionTorque(hinge), -load, 1e-6);
+        const double rubs = std::fabs(scene.world.frictionTorque(hinge)), most = dry + perLoad * (load + std::fabs(scene.world.motorTorque(hinge)));
+        CHECK_MSG(rubs <= most + 1e-9, number(rubs) + " N m and at most " + number(most));
+        scene.run(20);
+        CHECK_NEAR(scene.angle(), held, 1e-12);
+    }
+
+    test("hinge friction: under a load on its gears a motor without power gives way only if the weight is more than both hold");
+    for (double share : {0.9, 1.1}) {
+        Planks scene;
+        HingeFriction own;
+        own.dry = share * (1 - perLoad) * weight, own.perLoad = perLoad;
+        const int hinge = scene.hang(kg, own);
+        scene.run(2);
+        if (share > 1) CHECK_NEAR(scene.world.angle(hinge), 0, 1e-3);
+        if (share < 1) CHECK_MSG(scene.world.angle(hinge) > 0.05, number(scene.world.angle(hinge)));
+    }
+}
+
 void testRunningDown() {
     test("hinge friction: what turns without weight slows down as the formula says, stops, and does not turn back");
     for (const HingeFriction& friction : {HingeFriction{0.004, 0}, HingeFriction{0, 0.002}, HingeFriction{0.004, 0.002}}) {
@@ -323,6 +370,7 @@ void testSameness() {
 
 void testHingeFriction() {
     testHoldingStill();
+    testLoadedGears();
     testRunningDown();
     testEnergy();
     testUnderThings();

@@ -129,6 +129,7 @@ private:
     std::vector<double> angles_, anglesBefore_;  // Of a loose base: how far it went since the part began.
     std::vector<double> speeds_, speedsBefore_, stoppedBefore_;
     std::vector<double> momentum_, pushed_;
+    std::vector<double> mostRubbed_;  // By the dry friction of each hinge.
     std::vector<double> pushedFromOutside_;  // Only along the ways of a loose base.
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
     bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false;
