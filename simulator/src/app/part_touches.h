@@ -25,7 +25,9 @@ struct PartTouch {
     Vec3 at;                       // The middle of the push: there a single one would do the same.
     double pressNewtons = 0;       // Along the normal.
     Vec3 pushNewtons;              // On what is pressed, with the friction.
-    double nearSliding = 0;        // The share that it needs of the friction it could have, from 0 to 1.
+    // The share that the two parts need of the friction they could have, from 0 to 1, at all the places where they touch. A block slides
+    // out of a gripper only if it does so at both fingers, and those may strain against each other for as long as they like.
+    double nearSliding = 0;
     Hold hold = Hold::Holds;
     bool isBehind = false;         // Something else is between it and the eye.
 };

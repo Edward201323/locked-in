@@ -9,17 +9,64 @@ namespace {
 
 using Points = std::vector<physics::PressedPoint>::iterator;
 
-Hold holdOf(double nearSliding, double metresPerSecond) {
-    const double kSlides = 0.002;  // Things that settle or give way creep more slowly than this.
-    const double kNearly = 0.8;
-    if (metresPerSecond > kSlides && nearSliding > kNearly) return Hold::Slides;
-    return nearSliding > kNearly ? Hold::NearlySlides : Hold::Holds;
+struct Range {
+    Points first, last;  // Those of one touch.
+};
+
+// What friction has to do between two things, as a share of what it could do at most. They can slide away from each other and turn on
+// the spot, and each takes a share. The two shares add up nearly as the sides of a right angle do.
+class Friction {
+public:
+    // `sign` is -1 where the points push the first of the two things and not the second.
+    void add(Range touch, double sign) { parts_.push_back({touch, sign}); }
+    double share() const {
+        Vec3 middle, rubs;
+        double pushes = 0, most = 0, hardest = 0;
+        Vec3 axis;
+        forEach([&](const physics::PressedPoint& point, double sign) {
+            middle = middle + point.point * point.pushNewtons;
+            rubs = rubs + point.rubNewtons * sign;
+            pushes += point.pushNewtons, most += point.friction * point.pushNewtons;
+            if (point.pushNewtons > hardest) hardest = point.pushNewtons, axis = point.normal;
+        });
+        middle = middle * (1 / pushes);
+        double turning = 0, mostTurning = 0;
+        forEach([&](const physics::PressedPoint& point, double sign) {
+            const Vec3 arm = cross(axis, point.point - middle);  // As long as the way from the axis.
+            turning += dot(arm, point.rubNewtons) * sign;
+            mostTurning += length(arm) * point.friction * point.pushNewtons;
+        });
+        return std::min(std::hypot(most > 0 ? length(rubs) / most : 1, mostTurning > 0 ? turning / mostTurning : 0), 1.0);
+    }
+
+private:
+    template <typename Do>
+    void forEach(const Do& what) const {
+        for (const auto& [touch, sign] : parts_) {
+            for (Points point = touch.first; point != touch.last; ++point) what(*point, sign);
+        }
+    }
+    std::vector<std::pair<Range, double>> parts_;
+};
+
+const double kNearly = 0.8;
+
+bool isSliding(Range touch) {
+    const double kMetresPerSecond = 0.002;  // Things that settle or give way creep more slowly than this.
+    double way = 0, pushes = 0;
+    for (Points point = touch.first; point != touch.last; ++point) {
+        way += length(point->slides) * point->pushNewtons, pushes += point->pushNewtons;
+    }
+    Friction own;
+    own.add(touch, 1);
+    return way > kMetresPerSecond * pushes && own.share() > kNearly;
 }
 
-// A touch can slide away and it can turn on the spot, and each takes a share of its friction. The two shares add up nearly as the
-// sides of a right angle do.
-double shareOf(double friction, double most, double turning, double mostTurning) {
-    return std::min(std::hypot(most > 0 ? friction / most : 1, mostTurning > 0 ? turning / mostTurning : 0), 1.0);
+// Whether two parts slide along each other everywhere or nowhere. A robot has joints: on a table one of its fingers can slide while its
+// base stands. What it holds slides out of its gripper as a whole.
+bool slideAsOne(const BodyOwner& a, const BodyOwner& b) {
+    using Kind = BodyOwner::Kind;
+    return (a.kind != Kind::Robot || b.kind == Kind::Loose) && (b.kind != Kind::Robot || a.kind == Kind::Loose);
 }
 
 bool isPresser(const BodyOwner& one, const BodyOwner& other, Vec3 pushOnOther) {
@@ -29,34 +76,19 @@ bool isPresser(const BodyOwner& one, const BodyOwner& other, Vec3 pushOnOther) {
     return pushOnOther.z < kSideways * length(pushOnOther);
 }
 
-PartTouch oneOf(Points first, Points last, const std::vector<BodyOwner>& ownerOfBody) {
+PartTouch oneOf(Range range, const std::vector<BodyOwner>& ownerOfBody) {
     PartTouch touch;
-    Vec3 middle, rubs, pushes;
-    double most = 0, slides = 0;
-    for (Points point = first; point != last; ++point) {
+    Vec3 middle, push;
+    for (Points point = range.first; point != range.last; ++point) {
         touch.pressNewtons += point->pushNewtons;
         middle = middle + point->point * point->pushNewtons;
-        pushes = pushes + point->normal * point->pushNewtons;
-        rubs = rubs + point->rubNewtons;
-        most += point->friction * point->pushNewtons;
-        slides += length(point->slides) * point->pushNewtons;
+        push = push + point->normal * point->pushNewtons + point->rubNewtons;
     }
     touch.at = middle * (1 / touch.pressNewtons);
-    const BodyOwner &a = ownerOfBody[first->bodyA], &b = ownerOfBody[first->bodyB];
-    touch.presser = a.partId, touch.pressed = b.partId;
-    touch.pushNewtons = pushes + rubs;
-    if (!isPresser(a, b, touch.pushNewtons)) {
-        std::swap(touch.presser, touch.pressed);
-        touch.pushNewtons = touch.pushNewtons * -1;
-    }
-    double turning = 0, mostTurning = 0;
-    for (Points point = first; point != last; ++point) {
-        const Vec3 arm = point->point - touch.at;
-        turning += dot(cross(arm, point->rubNewtons), point->normal);
-        mostTurning += length(arm) * point->friction * point->pushNewtons;
-    }
-    touch.nearSliding = shareOf(length(rubs), most, std::fabs(turning), mostTurning);
-    touch.hold = holdOf(touch.nearSliding, slides / touch.pressNewtons);
+    const BodyOwner &a = ownerOfBody[range.first->bodyA], &b = ownerOfBody[range.first->bodyB];
+    const bool isByA = isPresser(a, b, push);
+    touch.presser = isByA ? a.partId : b.partId, touch.pressed = isByA ? b.partId : a.partId;
+    touch.pushNewtons = push * (isByA ? 1 : -1);
     return touch;
 }
 
@@ -68,14 +100,28 @@ std::vector<PartTouch> touchesOf(const physics::World& world, const std::vector<
     const auto bodies = [](const physics::PressedPoint& point) { return std::tie(point.bodyA, point.bodyB); };
     std::stable_sort(points.begin(), points.end(), [&](const auto& a, const auto& b) { return bodies(a) < bodies(b); });
     std::vector<PartTouch> touches;
+    std::vector<Range> ranges;
     for (Points first = points.begin(); first != points.end();) {
         const Points lastOfBodies = std::find_if(first, points.end(), [&](const auto& point) { return bodies(point) != bodies(*first); });
         const Points last = std::stable_partition(first, lastOfBodies, [&, normal = first->normal](const auto& point) {
             return dot(point.normal, normal) > kSameWay;
         });
-        touches.push_back(oneOf(first, last, ownerOfBody));
+        ranges.push_back({first, last});
+        touches.push_back(oneOf(ranges.back(), ownerOfBody));
         touches.back().isBehind = sight.isHidden(touches.back().at, first->bodyA, first->bodyB);
         first = last;
+    }
+    const auto owners = [&](size_t i) { return std::pair(ownerOfBody[ranges[i].first->bodyA], ownerOfBody[ranges[i].first->bodyB]); };
+    for (size_t i = 0; i < touches.size(); ++i) {
+        const auto [a, b] = owners(i);
+        Friction friction;
+        for (size_t k = 0; k < touches.size(); ++k) {
+            const auto [c, d] = owners(k);
+            const bool isSamePair = std::minmax(a.partId, b.partId) == std::minmax(c.partId, d.partId);
+            if (k == i || (isSamePair && slideAsOne(a, b))) friction.add(ranges[k], c.partId == a.partId ? 1 : -1);
+        }
+        touches[i].nearSliding = friction.share();
+        touches[i].hold = isSliding(ranges[i]) ? Hold::Slides : touches[i].nearSliding > kNearly ? Hold::NearlySlides : Hold::Holds;
     }
     return touches;
 }

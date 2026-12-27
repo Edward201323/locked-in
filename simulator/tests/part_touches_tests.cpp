@@ -128,7 +128,7 @@ void testWeights() {
         }
     }
 
-    test("touches: in a tower each thing is pressed by all that is on it");
+    test("touches: in a tower each thing is pressed by all that is on it, and each presses the one below it");
     SceneLayout tower{0, {}, kGravity};
     const PartMaterial materials[] = {kMetal, kWood, kPlastic, kRubber};
     double weights[4], above = 0;
@@ -140,6 +140,7 @@ void testWeights() {
     physics.play(tower);
     letTimePass(physics, 3);
     const std::vector<PartTouch> touches = physics.touchesSeenFrom(kFromAbove);
+    for (const PartTouch& touch : touches) CHECK_MSG(touch.pressed == touch.presser - 1 && touch.pushNewtons.z < 0, words(touches));
     for (int i = 3; i >= 0; --i) {
         CHECK_NEAR(pressedInAll(i + 1, touches) / (weights[i] + 2 * above), 1, 0.01);
         above += weights[i];
@@ -297,10 +298,42 @@ void testGrip() {
             CHECK_MSG(ofBlock[0].pressNewtons > 5 * weight, which + words(ofBlock));
             CHECK_MSG(length(newtonsOn(Grip::kBlock, touches) - Vec3{0, 0, weight}) < 0.01 * weight, which + number(weight) + " N, " + words(newtonsOn(Grip::kBlock, touches)));
             CHECK_MSG(length(ofBlock[0].at - ofBlock[1].at) > 0.8 * side && length((ofBlock[0].at + ofBlock[1].at) * 0.5 - held) < 0.5 * side, which + words(ofBlock));
+            const Vec3 middle = (ofBlock[0].at + ofBlock[1].at) * 0.5;
+            for (const PartTouch& touch : ofBlock) {
+                CHECK_MSG(touch.pressed == Grip::kBlock && dot(touch.pushNewtons, middle - touch.at) > 0, which + "each finger presses inwards " + words(ofBlock));
+            }
             const std::vector<Presser> pressers = pressersOf(Grip::kBlock, touches);
             CHECK(pressers.size() == 1 && pressers[0].partId == grip.layout.parts[0].id && pressers[0].hold != Hold::Slides);
         }
     }
+}
+
+void testSlippingOut() {
+    test("touches: a grip nears slipping as the weight of what it holds over what friction at both fingers could bear, and slips where that is 1");
+    const double side = 0.03, slippery = 0.02;
+    int held = 0, slipped = 0;
+    double most = 0;  // The hardest that both fingers together pressed.
+    for (const double grams : {20.0, 60.0, 120.0, 180.0, 240.0, 330.0, 450.0}) {
+        const PartMaterial material{"slippery", grams / 1000 / (side * side * side), slippery, 0.1, 0.01};
+        Grip grip(side, material);
+        const std::vector<PartTouch> touches = grip.physics.touchesSeenFrom(kFromAbove);
+        double presses = 0, near = 0;
+        for (const PartTouch& touch : touches) {
+            if (touch.presser == 1 && touch.pressed == Grip::kBlock) presses += touch.pressNewtons, near = touch.nearSliding;
+        }
+        const std::string which = number(grams) + " g: " + words(touches);
+        const double friction = std::sqrt(slippery * kPlastic.friction), share = grams / 1000 * kGravity / (friction * presses);
+        if (presses == 0) {
+            ++slipped;
+            CHECK_MSG(grams / 1000 * kGravity / (friction * most) > 0.99, which + number(most));
+            continue;
+        }
+        ++held;
+        most = std::max(most, presses);
+        // The fingers are never quite parallel, and what they push the block outwards by is for friction to bear as well.
+        CHECK_MSG(near > share - 0.005 && near < share + 0.1, which + number(share));
+    }
+    CHECK_MSG(held == 5 && slipped == 2, number(held) + " held, " + number(slipped) + " slipped");
 }
 
 void testLooseArm() {
@@ -491,6 +524,7 @@ void testPartTouches() {
     testHeap();
     testSliding();
     testGrip();
+    testSlippingOut();
     testLooseArm();
     testPlayingAndStopping();
     testOnlyReads();
