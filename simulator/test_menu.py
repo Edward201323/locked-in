@@ -1032,7 +1032,7 @@ def pose_on_screen(c, root, port):
         "click-on Arm", "click-on Move the real arm", "state unticked", "click-on Edit servos / move gripper", "wait 1.5", "state on",
         "slide Shoulder lift 0.9", "wait 0.25", "state refused_at_once", "wait 0.7", "state refused",
         "slide Elbow 0.25", "wait 7.5", "state opened", "slide Shoulder lift 0.45", "wait 5", "state lifted",
-        "slide Elbow 1", "wait 3.6", "state folded_at_once", "wait 3.3", "state folded", "slide Elbow 0.25", "wait 6", "state reopened",
+        "slide Elbow 1", "wait-for toast The arm is in its own way 10", "state folded_at_once", "wait 3.3", "state folded", "slide Elbow 0.25", "wait 6", "state reopened",
         "slide Shoulder pan 0.2", "slide Wrist flex 0.6", "wait 5", "state panned",
         "dragball 50 -40", "wait 4.5", "state followed",
         "dragball 0 900", "wait 0.7", "state down_dragging", "wait 6.5", "state down",
