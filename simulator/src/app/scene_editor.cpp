@@ -106,14 +106,16 @@ std::string commonNameOf(const std::vector<std::filesystem::path>& paths) {
 
 }
 
-SceneEditor::SceneEditor(const ArmCollision& collision, const ArmOnScreen& armOnScreen, const ScenePhysics& physics,
-                         const SceneList& saved, SceneLayout& layout)
+SceneEditor::SceneEditor(const ArmSession& session, const ArmCollision& collision, const ArmOnScreen& armOnScreen,
+                         const ScenePhysics& physics, const SceneList& saved, SceneLayout& layout)
     : scenes(saved),
+      session_(session),
       collision_(collision),
       armOnScreen_(armOnScreen),
       physics_(physics),
       layout_(layout),
       emptyScene_(layout),
+      robot_(layout.arm()->robot),
       nextId_(static_cast<int>(layout.parts.size()) + 1) {
     placement_.setArmJoints(armOnScreen.modelJoints);
 }
@@ -128,8 +130,12 @@ const Part& SceneEditor::selectedBefore(EditId edit) const {
     return before ? *before : *selected();
 }
 
+bool SceneEditor::surroundingsAreLocked() const {
+    return session_.motorsOn() || session_.returningToRest();
+}
+
 bool SceneEditor::isLocked(const Part& part) const {
-    return allIsLocked() || (surroundingsAreLocked_ && (part.followsArm || part.shape == PartShape::Table));
+    return allIsLocked() || (surroundingsAreLocked() && (part.followsArm || part.shape == PartShape::Table));
 }
 
 bool SceneEditor::refusesAsPhysicsIsOn() {
@@ -144,7 +150,10 @@ std::string SceneEditor::nameOf(int partId) const {
 
 std::string SceneEditor::whyArmForbids(const SceneLayout& after) const {
     if (haveSameSurroundings(after, layout_)) return "";
-    if (surroundingsAreLocked_) return kLockedWords;
+    const Part* const arm = layout_.arm();
+    const std::string howToFreeArm = arm && !after.arm() ? session_.howToFreeArm() : "";
+    if (!howToFreeArm.empty()) return arm->name + " is in use, so it has to stay. " + howToFreeArm;
+    if (surroundingsAreLocked()) return kLockedWords;
     const bool isInTheWay = collision_.wouldHitArm(after, armOnScreen_.modelJoints) ||
                             (armAhead_ && collision_.wouldHitArm(after, *armAhead_));
     return isInTheWay ? "The arm would be in a table then. Move the arm first." : "";
@@ -168,8 +177,8 @@ bool SceneEditor::isBusyWithSomethingElse() {
 }
 
 bool SceneEditor::refusesAsRecordingIsGoingOn() {
-    if (recordingIsGoingOn()) notice = {"Stop the recording first. It belongs to this world.", true};
-    return recordingIsGoingOn();
+    if (session_.recordingIsGoingOn()) notice = {"Stop the recording first. It belongs to this world.", true};
+    return session_.recordingIsGoingOn();
 }
 
 void SceneEditor::rememberForUndo(EditId edit) {
@@ -260,7 +269,8 @@ SceneLayout SceneEditor::layoutWith(const SceneLayout& before, const Part& chang
 Vec3 SceneEditor::floorRisePerMetreOfSelected() {
     const double kShareLonger = 0.01;
     Vec3 rise;
-    const bool canBeUnderArm = selected() && selected()->upMetres < layout_.arm().upMetres;
+    const Part* const arm = layout_.arm();
+    const bool canBeUnderArm = arm && selected() && selected()->upMetres < arm->upMetres;
     if (!canBeUnderArm) return rise;
     for (int axis = 0; axis < 3; ++axis) {
         Part longer = *selected();
@@ -395,7 +405,7 @@ void SceneEditor::lookAtScene(double now) {
     const bool sameSelection = seen_.selectedId == selectedId_;
     if (sameLayout && sameArm && sameSelection) return;
     if (sameLayout && sameSelection && now - seen_.at < kSecondsBetweenLooksAtMovingArm) return;
-    if (!layout_.arm().robot->solidsAreReady()) return;
+    if (!robot_->solidsAreReady()) return;
     if (!sameLayout || !sameArm) seen_.insideEachOther = placement_.insideEachOther(layout_);
     seen_.selectedHangs = selected() && placement_.hangsInTheAir(layout_, *selected());
     seen_.floorRisePerMetre = floorRisePerMetreOfSelected();
@@ -405,20 +415,31 @@ void SceneEditor::lookAtScene(double now) {
     seen_.at = now;
 }
 
+bool SceneEditor::isTaken(const std::string& name) const {
+    return std::any_of(layout_.parts.begin(), layout_.parts.end(), [&](const Part& part) { return part.name == name; });
+}
+
 std::string SceneEditor::nameFor(const std::string& base) const {
-    const auto isTaken = [&](const std::string& name) {
-        return std::any_of(layout_.parts.begin(), layout_.parts.end(),
-                           [&](const Part& part) { return part.name == name; });
-    };
     for (int number = isTaken(base) ? 2 : 1;; ++number) {
         const std::string name = base + "-" + std::to_string(number);
         if (!isTaken(name)) return name;
     }
 }
 
+std::optional<Part> SceneEditor::whereItStandsAtStart(Part arm) {
+    arm.xMetres = emptyScene_.arm()->xMetres;
+    arm.yMetres = emptyScene_.arm()->yMetres;
+    arm.upMetres = groundUpAt(layout_, arm.xMetres, arm.yMetres);
+    SceneLayout with = layout_;
+    with.parts.push_back(arm);
+    if (placement_.hindrance(layout_, with)) return std::nullopt;
+    return arm;
+}
+
 bool SceneEditor::addPart(Part part, double nearX, double nearY) {
     part.id = nextId_;
-    const std::optional<Part> placed = placement_.onFreePlace(layout_, part, nearX, nearY);
+    std::optional<Part> placed = part.followsArm ? whereItStandsAtStart(part) : std::nullopt;
+    if (!placed) placed = placement_.onFreePlace(layout_, part, nearX, nearY);
     if (!placed) {
         notice = {"There is no free place for " + part.name + ". Move or delete something first.", true};
         return false;
@@ -444,15 +465,20 @@ void SceneEditor::addShape(PartShape shape) {
     part.isPainted = shape != PartShape::Table;
     giveUsualMaterial(part);
     if (shape == PartShape::Robot) {
-        part.robot = layout_.arm().robot;
-        part.joints = part.robot->foldedJoints;
+        part.robot = robot_;
+        part.followsArm = !layout_.arm();
+        if (!part.followsArm) part.joints = robot_->foldedJoints;
+        if (part.followsArm && !isTaken(start.name)) part.name = start.name;
+        placement_.setArmJoints(armOnScreen_.modelJoints);
     }
     const size_t colorBefore = nextColor_;
     if (shape != PartShape::Table && shape != PartShape::Robot) part.color = nextColor();
-    const Part& arm = layout_.arm();
-    const bool isAdded = shape == PartShape::Robot ? addPart(part, arm.xMetres + kBesideArm.x, arm.yMetres + kBesideArm.y)
-                                                   : addPart(part, kNearFrontCorner.x, kNearFrontCorner.y);
-    if (!isAdded) nextColor_ = colorBefore;
+    const Part* const arm = layout_.arm();
+    const Part& armAtStart = *emptyScene_.arm();
+    Place near = kNearFrontCorner;
+    if (part.followsArm) near = {armAtStart.xMetres, armAtStart.yMetres};
+    if (part.robot && arm) near = {arm->xMetres + kBesideArm.x, arm->yMetres + kBesideArm.y};
+    if (!addPart(part, near.x, near.y)) nextColor_ = colorBefore;
 }
 
 void SceneEditor::copySelected() {
@@ -478,17 +504,14 @@ void SceneEditor::deleteSelected() {
     const Part* const part = selected();
     if (!part || refusesAsPhysicsIsOn()) return;
     const std::string name = part->name;
-    if (part->followsArm) {
-        notice = {name + " follows the real arm, so it stays. Robots that you add can be deleted.", true};
-        return;
-    }
+    const bool followedArm = part->followsArm;
     SceneLayout after = layout_;
     after.parts.erase(after.parts.begin() + (part - layout_.parts.data()));
     if (armForbids(after)) return;
     rememberForUndo(kWholeEdit);
     layout_ = after;
     selectNothing();
-    notice = {"Deleted " + name + ".", false};
+    notice = {"Deleted " + name + "." + (followedArm ? " The next one that you add follows the arm." : ""), false};
 }
 
 bool SceneEditor::hasRoomFor(size_t partCount) {
@@ -640,11 +663,10 @@ void SceneEditor::open(const std::string& name) {
     notice = {};
     workChangesWorld_ = true;
     const std::filesystem::path folder = scenes.pathOf(name);
-    const std::shared_ptr<const RobotModel> robot = layout_.arm().robot;
     const int firstId = nextId_;
     nextId_ += static_cast<int>(kMostPartsInScene);
     work_.start("Opening " + name + "...",
-                [this, name, folder, robot, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+                [this, name, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         SavedScene scene;
         std::string error;
         const bool isOpened = openScene(folder, robot, firstId, cancelled, scene, error);

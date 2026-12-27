@@ -482,7 +482,7 @@ void testArmInScene() {
     // Its fingertips are 27 cm from its axis and close to the table.
     const auto sweep = [&](bool hasBox, bool isAnchored) {
         SceneLayout layout = scene.layout;
-        Part box = partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm().upMetres);
+        Part box = partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm()->upMetres);
         box.densityKgPerM3 = 0.05 / 8e-5;
         box.isAnchored = isAnchored;
         if (hasBox) layout.parts.push_back(box);
@@ -527,10 +527,10 @@ void testArmInScene() {
         {1.2, poseOf(-14.55, -10.11, 20.18, 84.84, kShut)}, {2, poseOf(-54.01, -6.29, 16.51, 84.68, kShut)}, {1.2, putDown(kShut)}, {0.5, putDown(kOpen)}, {1, putDown(kOpen)}};
     const size_t kPickedUp = 4, kDropped = 7, kLifted = 12, kCarried = 13;
     SceneLayout withCup = scene.layout;
-    const Part ball = partOf(77, PartShape::Ball, cube(0.03), 0.2, -0.1, withCup.arm().upMetres);
-    const Part cup = partOf(78, PartShape::Cup, cube(0.07), 0.24, 0.05, withCup.arm().upMetres);
+    const Part ball = partOf(77, PartShape::Ball, cube(0.03), 0.2, -0.1, withCup.arm()->upMetres);
+    const Part cup = partOf(78, PartShape::Cup, cube(0.07), 0.24, 0.05, withCup.arm()->upMetres);
     withCup.parts.push_back(ball), withCup.parts.push_back(cup);
-    const double tableZ = withCup.floorZ + withCup.arm().upMetres;
+    const double tableZ = withCup.floorZ + withCup.arm()->upMetres;
     ScenePhysics hand;
     hand.leadArm({scene.joints(keys[0].degrees), false});
     hand.play(withCup);
@@ -563,8 +563,8 @@ void testArmInScene() {
 
     test("scene physics: an arm that is measured is where it is measured, has no loads, and pushes all the same");
     SceneLayout layout = scene.layout;
-    layout.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm().upMetres));
-    layout.parts.push_back(anchored(partOf(78, PartShape::Box, {0.04, 0.04, 0.05}, 0.27, 0.05, layout.arm().upMetres)));
+    layout.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm()->upMetres));
+    layout.parts.push_back(anchored(partOf(78, PartShape::Box, {0.04, 0.04, 0.05}, 0.27, 0.05, layout.arm()->upMetres)));
     ScenePhysics real;
     real.leadArm({swept(0), true});
     real.play(layout);
@@ -589,7 +589,7 @@ void testArmInScene() {
     ScenePhysics cut;
     cut.leadArm({swept(2), false});
     SceneLayout between = scene.layout;
-    between.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, between.arm().upMetres));
+    between.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, between.arm()->upMetres));
     cut.play(between);
     for (int i = 0; i < 60; ++i) cut.letTimePass(kPicture);
     const Mat4 before = cut.moved().at(77);

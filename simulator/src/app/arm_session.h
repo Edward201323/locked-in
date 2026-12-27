@@ -68,10 +68,15 @@ struct Playback {
     std::optional<double> commandSentAt;
 };
 
+// In a scene without the arm nothing moves the real one or its picture, whoever asks: no script is started and no goal is sent.
+extern const char* const kNoArmWords;
+extern const char* const kAddArmFirstWords;
+
 class ArmSession {
 public:
     ArmSession(const Options& options, const Arm& arm, ArmCollision& collision);
 
+    bool hasArm() const { return collision_.layout().arm(); }
     bool motorsOn() const;
     bool followsRealArm() const;
     bool slidersMoveScreenArm() const;
@@ -81,6 +86,9 @@ public:
     bool recordingIsGoingOn() const;
     // While the world is swapped or gets another name, its recordings are on their way.
     bool refusesAsWorldIsChanging();
+    bool returningToRest() const;
+    // What to press before the arm can leave the scene, or nothing if it is not in use.
+    std::string howToFreeArm() const;
     double recordingIntoTableMetres(const std::string& file) const;
 
     // `recordingFile` is the whole path: two worlds can have a recording of the same name.
@@ -120,6 +128,7 @@ public:
     Playback playback;
 
 private:
+    bool refusesWithoutArm();
     std::vector<std::string> commandFor(Source kind, const std::string& file) const;
 
     void handleScriptLine(const std::string& line, double frameStart);

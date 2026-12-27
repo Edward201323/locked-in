@@ -140,6 +140,19 @@ void drawScreenArmButtons(Column& column, bool spacePressed, ArmSession& session
     if (finish || (recording && spacePressed)) session.sendScreenArmToRest();
 }
 
+void offerArmIfMissing(Column& column, PageContext& context) {
+    if (context.session.hasArm()) return;
+    SceneControls& sceneControls = context.sceneControls;
+    SceneEditor& editor = sceneControls.editor;
+    column.note(kNoArmWords + std::string(" Without one nothing can be moved, recorded or played."));
+    column.y += 8;
+    if (column.tallButton("Add SO-101", {ButtonKind::Main})) editor.addShape(PartShape::Robot);
+    if (const Part* const added = editor.layout().arm()) {
+        sceneControls.toast = {"Added " + added->name + ".", context.frame.frameStart + kToastSeconds};
+    }
+    column.y += kSectionGap - kGap;
+}
+
 void startNewRecording(const std::string& name, double frameStart, MenuState& menu, ArmSession& session,
                        const RecordingList& recordings) {
     if (name.empty()) {
@@ -169,7 +182,10 @@ void drawNewRecordingPage(Column& column, PageContext& context) {
     column.note(menu.recordFromRealArm ? "Move the arm by hand. Its motors stay off."
                                        : "Move sliders on screen. The real arm is not touched.");
     column.sectionGap();
-    if (column.tallButton("Start", {ButtonKind::Main}) || nameResult == FieldResult::Accepted) {
+    offerArmIfMissing(column, context);
+    const bool usable = context.session.hasArm();
+    const bool startPressed = column.tallButton("Start", {ButtonKind::Main, usable});
+    if (usable && (startPressed || nameResult == FieldResult::Accepted)) {
         startNewRecording(trimSpaces(menu.nameField), context.frame.frameStart, menu, context.session,
                           context.recordings);
     }
@@ -281,11 +297,12 @@ void drawSelectedRecordingPage(Column& column, PageContext& context) {
     ui.textInRow(column.left + kValueLeft, column.y, kFieldHeight, context.recordings.lengthOf(menu.selectedRecording),
                  theme::textSize, theme::ink);
     column.y += kFieldHeight;
-    ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.playOnRealArm, idle);
+    ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.playOnRealArm, idle && session.hasArm());
     column.y += kToggleHeight + 8;
+    offerArmIfMissing(column, context);
     if (playingSelectedRecording(menu, session)) {
         drawPlayer(column, context.frame.frameStart, session);
-    } else if (column.tallButton("Play", {ButtonKind::Main, true, theme::bigTextSize})) {
+    } else if (column.tallButton("Play", {ButtonKind::Main, session.hasArm(), theme::bigTextSize})) {
         playSelectedRecording(menu, session, context.recordings);
     }
     if (playingSelectedRecording(menu, session) || !menu.playOnRealArm) drawSpeedAndLoop(column, menu, session);
@@ -480,8 +497,8 @@ ButtonPair Column::buttonPair(const std::string& leftLabel, const std::string& r
     return pair;
 }
 
-int Column::choice(const std::vector<std::string>& labels, int current, bool enabled) {
-    const int picked = ui.segmentedChoice(left, y, width, kChoiceHeight, labels, current, enabled);
+int Column::choice(const std::vector<std::string>& labels, int current, bool enabled, int faint) {
+    const int picked = ui.segmentedChoice(left, y, width, kChoiceHeight, labels, current, enabled, faint);
     y += kChoiceHeight + kGap;
     return picked;
 }
@@ -592,7 +609,8 @@ void drawArmPage(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     ArmSession& session = context.session;
     const bool followsLiveArm = session.source == Source::LiveArm;
-    const bool usable = !mustBeFinishedFirst(currentTask(menu, session));
+    const bool hasArm = session.hasArm();
+    const bool usable = hasArm && !mustBeFinishedFirst(currentTask(menu, session));
     const ButtonLook look{followsLiveArm ? ButtonKind::Stop : ButtonKind::Plain, usable};
     if (column.titleWithButton("SO-101", followsLiveArm ? "Stop following" : "Follow live arm", look)) {
         if (followsLiveArm) {
@@ -601,10 +619,11 @@ void drawArmPage(Column& column, PageContext& context) {
             session.start(Source::LiveArm);
         }
     }
-    drawServos(column, context);
+    offerArmIfMissing(column, context);
+    if (hasArm) drawServos(column, context);
     drawTargetReadout(column, context.target);
     if (session.slidersMoveScreenArm() || session.motorsOn()) return;
-    const bool idle = session.source == Source::None;
+    const bool idle = hasArm && session.source == Source::None;
     column.ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.driveRealArm, idle);
     column.y += kToggleHeight + 8;
     if (!column.tallButton("Edit servos / move gripper", {ButtonKind::Plain, usable})) return;
@@ -630,11 +649,12 @@ void drawRecordingsPage(Column& column, PageContext& context) {
         drawTargetReadout(column, context.target);
         return;
     }
-    if (column.titleWithButton("Recordings", "+ New recording")) {
+    if (column.titleWithButton("Recordings", "+ New recording", {ButtonKind::Plain, session.hasArm()})) {
         menu.nameField = context.recordings.nextTakeName();
         menu.page = Page::NewRecording;
         session.notice = {};
     }
+    offerArmIfMissing(column, context);
     const std::string& world = context.sceneControls.editor.sceneName();
     column.caption(world.empty() ? "Of this world, which is not saved yet" : "Of the world " + world);
     drawRecordingList(column, context);
@@ -648,8 +668,10 @@ void drawViewPage(Column& column, PageContext& context) {
     SceneControls& sceneControls = context.sceneControls;
     column.title("View");
     column.caption("Camera");
+    const bool hasWrist = context.session.hasArm();
     const int picked = column.choice({"Home (R)", "Front (1)", "Side (2)", "Top (3)", "Wrist (4)"},
-                                     sceneControls.camera.looksFromWrist() ? kWrist : -1);
+                                     sceneControls.camera.looksFromWrist() ? kWrist : -1, true, hasWrist ? -1 : kWrist);
+    if (!hasWrist) column.note(kNoWristWords);
     if (picked == kWrist) {
         sceneControls.lookFromWrist();
     } else if (picked >= 0) {

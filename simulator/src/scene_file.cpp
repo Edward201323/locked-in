@@ -324,9 +324,10 @@ void addArmOnTable(const tinyxml2::XMLElement& element, const std::shared_ptr<co
         part.sizeMetres = sizeFrom(attributes, part);
         part.xMetres = attributes.number("x", kPlace);
         part.yMetres = attributes.number("y", kPlace);
-        layout.floorZ += layout.arm().upMetres - part.sizeMetres.z;
         for (Part& arm : layout.parts) {
-            if (arm.followsArm) arm.upMetres = part.sizeMetres.z;
+            if (!arm.followsArm) continue;
+            layout.floorZ += arm.upMetres - part.sizeMetres.z;
+            arm.upMetres = part.sizeMetres.z;
         }
     }
 }
@@ -396,8 +397,8 @@ std::string troubleWithRobots(const SceneLayout& layout) {
     const auto count = [&](auto matches) {
         return static_cast<size_t>(std::count_if(layout.parts.begin(), layout.parts.end(), matches));
     };
-    if (count([](const Part& part) { return part.followsArm; }) != 1) {
-        return "one of its robots has to follow the arm, and only one.";
+    if (count([](const Part& part) { return part.followsArm; }) > 1) {
+        return "more than one of its robots follows the arm.";
     }
     if (count([](const Part& part) { return part.shape == PartShape::Robot; }) > kMostRobotsInScene) {
         return "it has more than " + std::to_string(kMostRobotsInScene) + " robots.";

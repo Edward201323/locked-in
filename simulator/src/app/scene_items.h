@@ -47,7 +47,7 @@ void followLayout(const SceneLayout& layout, const PartPlaces& moved, MeshList& 
 // The axes and the middle of a part in the room, as it is on screen.
 Mat4 placeOf(const Part& part, const SceneItems& items);
 
-// Link poses are in the world here.
+// Link poses are in the world here, and only there if the scene has the arm.
 void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const std::vector<Mat4>& linkPoses,
                    std::vector<DrawItem>& drawItems);
 

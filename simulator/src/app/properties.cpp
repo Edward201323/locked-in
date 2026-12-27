@@ -317,7 +317,7 @@ void drawPhysics(Column& column, SceneEditor& editor) {
 void drawRobot(Column& column, const Part& robot) {
     column.y += 2;
     column.note(robot.followsArm ? "This one follows the arm: it moves as the real arm, a recording or the servos on the "
-                                   "Arm page do. The program needs it, so it cannot be deleted."
+                                   "Arm page do."
                                  : "This one stands still, in the pose it was added or copied in.");
     column.y += 2;
 }

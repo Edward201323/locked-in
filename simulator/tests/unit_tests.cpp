@@ -37,6 +37,7 @@
 #include "placement_tests.h"
 #include "scene_physics_tests.h"
 #include "scene_tests.h"
+#include "session_tests.h"
 #include "touching_tests.h"
 #include "selfcollision.h"
 #include "shapes.h"
@@ -3537,6 +3538,7 @@ int main() {
     testScenes(scratch);
     testWorlds(scratch);
     testScenePhysics(scratch);
+    testSession(scratch);
     endTest();
 
     std::filesystem::remove_all(folder, ignored);

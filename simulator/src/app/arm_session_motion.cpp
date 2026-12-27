@@ -81,6 +81,7 @@ std::string ArmSession::blockedMessage(const Pose& blockedPose) const {
 }
 
 void ArmSession::sendPose(const Pose& pose) {
+    if (!hasArm()) return;
     char line[160];
     std::snprintf(line, sizeof line, "%.5f %.5f %.5f %.5f %.5f %.5f\n", pose[0], pose[1], pose[2], pose[3], pose[4],
                   pose[5]);

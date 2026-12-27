@@ -48,13 +48,14 @@ void drawNewName(Column& column, WorldsState& worlds, SceneEditor& editor, const
     if (saveOrCancel.rightPressed || result == FieldResult::Cancelled) worlds.renaming = false;
 }
 
-void drawActions(Column& column, MenuState& menu, SceneEditor& editor, const std::string& name) {
-    WorldsState& worlds = menu.worlds;
+void drawActions(Column& column, PageContext& context, const std::string& name) {
+    WorldsState& worlds = context.menu.worlds;
+    SceneEditor& editor = context.sceneControls.editor;
     enum { kOpen, kCopy, kRename, kDelete, kCount };
     const char* const labels[kCount] = {"Open", "Copy", "Rename", "Delete"};
     const bool isIdle = !name.empty() && !editor.isBusy();
     const bool isOpen = name == editor.sceneName();
-    const bool holdsStill = isIdle && !(isOpen && editor.recordingIsGoingOn());
+    const bool holdsStill = isIdle && !(isOpen && context.session.recordingIsGoingOn());
     const bool mayBeTakenAway = isIdle && (!isOpen || editor.mayLeaveScene());
     const bool usable[kCount] = {isIdle && editor.mayLeaveScene(), holdsStill, holdsStill, mayBeTakenAway};
     const double width = (column.width - (kCount - 1) * kGap) / kCount;
@@ -64,7 +65,7 @@ void drawActions(Column& column, MenuState& menu, SceneEditor& editor, const std
         if (column.ui.button(column.left + i * (width + kGap), column.y, width, kButtonHeight, labels[i], look)) pressed = i;
     }
     column.y += kButtonHeight + kGap;
-    if (pressed == kOpen) leaveScene(menu, editor, LeavingScene::To::SavedScene, name);
+    if (pressed == kOpen) leaveScene(context.menu, editor, LeavingScene::To::SavedScene, name);
     if (pressed == kCopy) {
         worlds.picked = editor.copyWorld(name);
         worlds.scroll = {};
@@ -129,7 +130,7 @@ void drawWorlds(Column& column, PageContext& context) {
     if (worlds.renaming) {
         drawNewName(column, worlds, editor, picked);
     } else {
-        drawActions(column, context.menu, editor, picked);
+        drawActions(column, context, picked);
     }
     column.y += kSectionGap - kGap;
 }

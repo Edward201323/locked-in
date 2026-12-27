@@ -596,7 +596,7 @@ bool Ui::iconButton(double x, double y, double size, Icon kind, const std::strin
 }
 
 int Ui::segmentedChoice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current,
-                        bool enabled) {
+                        bool enabled, int faint) {
     const double kEdge = 3;
     const float shown = enabled ? 1 : kDisabled;
     rect(x, y, w, h, faded(theme::field, shown), 7);
@@ -616,9 +616,10 @@ int Ui::segmentedChoice(double x, double y, double w, double h, const std::vecto
         const bool clicked = addClickable(labels[i], hovered) && enabled;
         const bool isCurrent = i == current;
         if (isCurrent) rect(left, y + kEdge, each, h - 2 * kEdge, faded(theme::button, shown), kCornerRadius);
-        const Color ink = isCurrent || hovered ? theme::ink : theme::dim;
-        labelWithKey({left + kRoomAtSides, y, each - 2 * kRoomAtSides, h}, labels[i], theme::textSize, faded(ink, shown),
-                     faded(theme::faint, shown), true);
+        const Color ink = isCurrent || (hovered && i != faint) ? theme::ink : theme::dim;
+        const float inkShown = i == faint ? kDisabled : shown;
+        labelWithKey({left + kRoomAtSides, y, each - 2 * kRoomAtSides, h}, labels[i], theme::textSize,
+                     faded(ink, inkShown), faded(theme::faint, inkShown), true);
         if (clicked) picked = i;
     }
     return picked;

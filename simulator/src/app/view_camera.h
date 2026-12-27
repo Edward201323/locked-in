@@ -55,6 +55,8 @@ public:
     void lookFromWrist() { looksFromWrist_ = true; }
     bool looksFromWrist() const { return looksFromWrist_; }
     void followGripper(const Mat4& roomFromGripper) { roomFromGripper_ = roomFromGripper; }
+    // Once a frame. When the arm goes, whoever looks from its wrist glides to Home.
+    void followArm();
 
     void turn(double pointsRight, double pointsDown);
     void moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart);
@@ -67,11 +69,14 @@ private:
         double startedAt;
     };
 
+    const Part& armOrWhereItStood() const;
+    Mat4 worldFromArm() const;
     CameraPose besideArm(CameraPose fromStartingPlace) const;
 
     double freeVerticalFovRadians_;
     CameraPose home_;  // As if the arm stood where it does at first.
     const SceneLayout& layout_;
+    Part armLastSeen_;  // Without the arm the views look there still.
     bool animatesViewChanges_;
     std::optional<Glide> glide_;
     bool looksFromWrist_ = false;

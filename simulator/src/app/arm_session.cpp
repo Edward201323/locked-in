@@ -10,6 +10,9 @@
 #include "../kinematics.h"
 #include "recording_check.h"
 
+const char* const kNoArmWords = "There is no SO-101 here that follows the arm.";
+const char* const kAddArmFirstWords = "There is no SO-101 here that follows the arm. Add one first.";
+
 namespace {
 
 const double kCountdownSeconds = 3;
@@ -109,6 +112,39 @@ bool ArmSession::recordingIsGoingOn() const {
            source == Source::RecordByHand || source == Source::RecordWithSliders;
 }
 
+bool ArmSession::returningToRest() const {
+    return source != Source::None && returnToRest != ReturnToRest::NotAsked;
+}
+
+std::string ArmSession::howToFreeArm() const {
+    if (countingDown()) return "Press \"Cancel\" first.";
+    if (returningToRest()) return "It is going back to rest. Wait until it is there.";
+    switch (source) {
+        case Source::None:
+            return "";
+        case Source::LiveArm:
+            return "Press \"Stop following\" first.";
+        case Source::PlayOnScreen:
+            return "Press \"Stop\" first.";
+        case Source::RecordByHand:
+        case Source::RecordWithSliders:
+            return "Press \"Stop and save\" first.";
+        case Source::PoseOnScreen:
+            return "Press \"Done\" first.";
+        case Source::DriveArm:
+            return sliders.ready ? "Press \"Done\" first." : "Press \"Stop: back to rest\" first.";
+        case Source::PlayOnArm:
+            return "Press \"Stop: back to rest\" first.";
+    }
+}
+
+bool ArmSession::refusesWithoutArm() {
+    if (hasArm()) return false;
+    recording.phase = RecordingPhase::NotRecording;
+    notice = {kAddArmFirstWords, true};
+    return true;
+}
+
 std::vector<std::string> ArmSession::commandFor(Source kind, const std::string& file) const {
     switch (kind) {
         case Source::None:
@@ -145,6 +181,7 @@ bool ArmSession::refusesAsWorldIsChanging() {
 }
 
 void ArmSession::start(Source kind, const std::string& file) {
+    if (refusesWithoutArm()) return;
     if (!file.empty() && refusesAsWorldIsChanging()) return;
     notice = {};
     returnToRest = ReturnToRest::NotAsked;
@@ -216,6 +253,7 @@ void ArmSession::startHandRecording(const std::string& file, double now) {
 }
 
 void ArmSession::startSliderRecording(const std::string& file, double now) {
+    if (refusesWithoutArm()) return;
     if (refusesAsWorldIsChanging()) return;
     notice = {};
     startCountdown(Source::RecordWithSliders, file, now);
