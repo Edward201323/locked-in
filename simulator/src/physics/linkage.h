@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 
+#include "hinge_friction.h"
 #include "motor.h"
 #include "rigid.h"
 
@@ -21,6 +22,7 @@ struct Hinge {
     Vec3 inertia;  // Of the body, about its axes.
     double lowest = 0, highest = 0;
     std::optional<Motor> motor;
+    HingeFriction friction;
     Goal goal;
     bool isOnPath = false;  // It turns as its goal does, whatever is in the way, and past its end stops.
 
@@ -28,7 +30,8 @@ struct Hinge {
     double angleBefore = 0;  // One step ago.
     int atMostDrive = 0;   // 1 or -1 while the motor does all it can.
     double stopped = 0;    // Newton metre seconds from the end stops in one part of a step.
-    double drive = 0, motorTorque = 0;
+    double rubbed = 0;     // The same from its dry friction.
+    double drive = 0, motorTorque = 0, frictionTorque = 0;
 };
 
 struct Twist {
@@ -67,7 +70,7 @@ public:
     bool settle();  // Which motors do all they can. True if others than before: then a push has another effect.
     // At its centre of mass, and about it. If another body of the same tree pushes, that is pushed the other way as hard.
     void push(int link, Vec3 newtonSeconds, Vec3 turning, bool isFromInside);
-    void stopAtEnds();
+    void resist();  // By the end stops and by dry friction.
     void move(bool isPushed);
     void end(bool wasBlow);
 
@@ -106,6 +109,9 @@ private:
     std::vector<double> accelerations(const Places& places, const Matrix& inertia, const std::vector<double>& speeds) const;
     Matrix inverseOf(const Matrix& matrix) const;
     double wantedDrive(int link) const;
+    void addAt(int link, double newtonMetreSeconds);
+    void stopAtEnds();
+    void rub();
     static Momentum momentumOf(const Matrix& inertia, const std::vector<double>& speeds);
     static Vec3 fromBaseToCentre(const Matrix& inertia);
     void flyFreely();
@@ -124,7 +130,7 @@ private:
     std::vector<double> momentum_, pushed_;
     std::vector<double> pushedFromOutside_;  // Only along the ways of a loose base.
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
-    bool hasGains_ = false, hasMoved_ = false;
+    bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false;
 };
 
 }
