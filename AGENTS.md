@@ -98,7 +98,7 @@ No arm:
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
 | `simulator/test_play_arm.py [words]` | the arm in it: it sags, pushes, is stopped, grips and lets slip, shows its motors' loads, and what the real arm is sent is the same byte for byte with physics on and off. Without the arm nothing that could reach the real one is started |
 | `simulator/test_worlds.py [words]` | worlds in the real program: saving, opening, copying, renaming, deleting them, and the recordings of each |
-| `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Stop, what is locked meanwhile, saving, and parts that fall, slide, tip and come to rest |
+| `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Stop, what is locked meanwhile, saving, and parts that fall, slide, tip and come to rest. With `--alone` only what measures speed, with `--shared` the rest, as `test_menu.py` |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 | `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |
 

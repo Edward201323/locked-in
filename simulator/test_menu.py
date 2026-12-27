@@ -2299,8 +2299,8 @@ def handles_in_use(c, root, port):
     run = simulate(folder, port, [
         "wait 0.3", "click-on Select", "click-on + Part", *at(14, -14), "wait 0.1", "state select", "click-on Rotate", "wait 0.1", "state rotate", "click-on Scale", "wait 0.1", "state scale", "dragpart box-1 90 0", "wait 1.6", "state beside_handles",
         *from_top, *size(6, 4, 2), "click-on Keep proportions", "state apart", "draghandle +x 60 0", "wait 1.6", "state together", "click-on Undo", "state together_undone",
-        "draghandle +x 60 0", "wait 0.7", "state pulling", "key esc", "wait 0.1", "state given_up", "wait 1.4", "state let_go",
-        "click-on Rotate", "draghandle z@0 -30 -60", "wait 0.7", "state swinging", "key esc", "wait 0.1", "state given_up_turn", "wait 1.4",
+        "draghandle +x 60 0", "wait 0.4", "state pulling", "key esc", "wait 0.1", "state given_up", "wait 1.4", "state let_go",
+        "click-on Rotate", "draghandle z@0 -30 -60", "wait 0.4", "state swinging", "key esc", "wait 0.1", "state given_up_turn", "wait 1.4",
         "draghandle y@0 40 0", "wait 1.6", "state edge_y", "click-on Undo", "draghandle x@90 0 40", "wait 1.6", "state edge_x", "click-on Undo",
         *typed("Turn about Z", "350"), "draghandle z@0 -30 -60", "wait 1.6", "state past_a_turn",
         "key delete", "click-on + Part", *at(14, -14), "click-on + Part", *at(20, -14), "click-on box-1", "click-on Scale", "draghandle +x 200 0", "wait 1.6", "state stopped",
@@ -2351,7 +2351,7 @@ def handles_in_use(c, root, port):
 
     run = simulate(folder, port, [
         "wait 0.3", "click-on + Part", *at(14, -14), "click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 2", "click-on Home",
-        "click-on table", *both("locked"), "click-on SO-101", *both("locked_robot"), "click-on SO-101", "click-on box-1", "click-on Scale", "draghandle +z 0 -40", "wait 0.7", "state pulling", "key esc", "wait 0.1", "state escape", "wait 1", "state after", "quit"], STUDIO)
+        "click-on table", *both("locked"), "click-on SO-101", *both("locked_robot"), "click-on SO-101", "click-on box-1", "click-on Scale", "draghandle +z 0 -40", "wait 0.4", "state pulling", "key esc", "wait 0.1", "state escape", "wait 1", "state after", "quit"], STUDIO)
     c.ran_clean(run)
     c("the table and the robot have no handles while the arm is at work", all(handles(run[name]) == {} for name in ("locked_scale", "locked_rotate", "locked_robot_scale", "locked_robot_rotate")), run["locked_scale"]["handles"])
     c("Esc in the middle of a drag stops the arm first", (run["pulling"]["motors_on"], run["pulling"]["asked_to_finish"], run["escape"]["asked_to_finish"]) == ("1", "0", "1") and parts(run["escape"])["box-1"].size[2] >= parts(run["pulling"])["box-1"].size[2] > 4, (run["escape"]["asked_to_finish"], run["escape"]["parts"]))
@@ -2782,7 +2782,7 @@ def build_fields(c, root, port):
     esc = lambda name: ["key esc", "wait 0.1", f"state {name}", "wait 1.2"]
     run = simulate(folder, port, [
         "wait 0.3", "click-on Move", "click-on + Part", *typed("Part X", "28"), "state before",
-        PART_NAME, "wait 0.1", "type ^kept", "dragpart kept 0 0", "wait 0.4", *esc("name_kept"), "click-on Part up", "type ^3.5", "dragpart kept 60 0", "wait 0.7", "state dragged", *esc("up_kept"),
+        PART_NAME, "wait 0.1", "type ^kept", "dragpart kept 0 0", "wait 0.4", *esc("name_kept"), "click-on Part up", "type ^3.5", "dragpart kept 60 0", "wait 0.5", "state dragged", *esc("up_kept"),
         "click-on Part up", "type ^4", "liftpart 0", "wait 0.4", *esc("up_kept_again"), "click-on Turn about Y", "type ^4", "type ^0", "key tab", "type ^45", "key enter", "state turned", "click-on Undo", "wait 0.1", "state turned_back", "quit"], STUDIO)
     c.ran_clean(run)
     steps = lambda name: number(run[name], "undo_steps") - number(run["before"], "undo_steps")
@@ -3431,12 +3431,17 @@ def named_in_the_command(scenarios) -> list:
     return wanted
 
 
-def main() -> int:
-    wanted = named_in_the_command(SCENARIOS)
-    if "--alone" in sys.argv or "--shared" in sys.argv:  # those of ALONE need the Mac to themselves, the others don't: see tests/turn.sh
-        wanted = [s for s in wanted if (s in ALONE) == ("--alone" in sys.argv)]
+def for_this_turn(wanted: list, alone: tuple) -> list:
+    """With --alone those that need the Mac to themselves, with --shared the others: see tests/turn.sh. Without either all of them."""
+    if "--alone" in sys.argv or "--shared" in sys.argv:
+        wanted = [s for s in wanted if (s in alone) == ("--alone" in sys.argv)]
     if not wanted:
         sys.exit("None of these scenarios " + ("needs the Mac to itself." if "--alone" in sys.argv else "can share the Mac: they need --alone."))
+    return wanted
+
+
+def main() -> int:
+    wanted = for_this_turn(named_in_the_command(SCENARIOS), ALONE)
     turns = [[s for s in wanted if s in TRACING], [s for s in wanted if s not in TRACING + ALONE], *([s] for s in wanted if s in ALONE)]
     return run_in_turns(turns, "menu")
 
