@@ -118,7 +118,7 @@ bool pressKey(StepRun& run, const std::string& name) {
     const std::optional<Shortcut> shortcut = shortcutForTestName(name);
     if (!shortcut) return false;
     InputQueue& input = run.handles.input;
-    const bool withCommandKey = name == "cmd-z";
+    const bool withCommandKey = name == "cmd-z" || name == "cmd-s";
     if (withCommandKey || !input.fieldTakes(shortcut->key)) run.shortcuts.push_back(*shortcut);
     if (!input.textFieldFocused) return true;
     if (name == "enter") input.enterPressed = true;
@@ -132,7 +132,7 @@ bool holdKey(StepRun& run, const std::string& arguments) {
         {"w", GLFW_KEY_W},       {"a", GLFW_KEY_A},           {"s", GLFW_KEY_S},
         {"d", GLFW_KEY_D},       {"up", GLFW_KEY_UP},         {"left", GLFW_KEY_LEFT},
         {"down", GLFW_KEY_DOWN}, {"right", GLFW_KEY_RIGHT},   {"shift", GLFW_KEY_LEFT_SHIFT},
-        {"right-shift", GLFW_KEY_RIGHT_SHIFT}};
+        {"right-shift", GLFW_KEY_RIGHT_SHIFT}, {"cmd", GLFW_KEY_LEFT_SUPER}};
     std::istringstream in(arguments);
     std::string name;
     double seconds = 0;

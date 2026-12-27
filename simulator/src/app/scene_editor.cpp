@@ -43,7 +43,7 @@ std::string withoutNumber(const std::string& name) {
 }
 
 std::string tooBigTogether(const std::string& name) {
-    return name + " does not fit: the STL parts in this scene are too big together.";
+    return name + " does not fit: the STL parts in this world are too big together.";
 }
 
 struct ShapeStart {
@@ -133,7 +133,7 @@ bool SceneEditor::isLocked(const Part& part) const {
 }
 
 bool SceneEditor::refusesAsPhysicsIsOn() {
-    if (allIsLocked()) notice = {"While physics is on, the scene cannot be changed. Stop physics first.", true};
+    if (allIsLocked()) notice = {"While physics is on, the world cannot be changed. Stop physics first.", true};
     return allIsLocked();
 }
 
@@ -487,7 +487,7 @@ void SceneEditor::deleteSelected() {
 
 bool SceneEditor::hasRoomFor(size_t partCount) {
     if (layout_.parts.size() + partCount <= kMostPartsInScene) return true;
-    notice = {"A scene can have " + std::to_string(kMostPartsInScene) + " parts at most.", true};
+    notice = {"A world can have " + std::to_string(kMostPartsInScene) + " parts at most.", true};
     return false;
 }
 
@@ -495,7 +495,7 @@ bool SceneEditor::hasRoomForRobot() {
     const auto isRobot = [](const Part& part) { return part.shape == PartShape::Robot; };
     const long robots = std::count_if(layout_.parts.begin(), layout_.parts.end(), isRobot);
     if (robots < static_cast<long>(kMostRobotsInScene)) return true;
-    notice = {"A scene can have " + std::to_string(kMostRobotsInScene) + " robots at most.", true};
+    notice = {"A world can have " + std::to_string(kMostRobotsInScene) + " robots at most.", true};
     return false;
 }
 
@@ -594,13 +594,10 @@ bool SceneEditor::hasUnsavedChanges() const {
 void SceneEditor::save(const std::string& name, const SavedView& view) {
     if (isBusyWithSomethingElse()) return;
     if (name.empty()) {
-        notice = {"Give the scene a name first.", true};
+        notice = {"Give the world a name first.", true};
         return;
     }
-    if (name != sceneName_ && scenes.isTaken(name)) {
-        notice = {"There is already a scene called " + name + ". Pick another name.", true};
-        return;
-    }
+    if (name != sceneName_ && refusesTakenName(name)) return;
     notice = {};
     const SavedScene scene{layout_, view};
     const std::filesystem::path folder = scenes.pathOf(name);
@@ -654,14 +651,18 @@ void SceneEditor::open(const std::string& name) {
     });
 }
 
-void SceneEditor::startNewScene() {
-    if (refusesAsPhysicsIsOn() || isBusyWithSomethingElse() || armForbids(emptyScene_)) return;
-    const std::string hint = undoHint();
+void SceneEditor::clearScene() {
     rememberSceneForUndo();
     layout_ = emptyScene_;
     sceneName_.clear();
     selectNothing();
-    notice = {"This is a new scene." + hint, false};
+}
+
+void SceneEditor::startNewScene() {
+    if (refusesAsPhysicsIsOn() || isBusyWithSomethingElse() || armForbids(emptyScene_)) return;
+    const std::string hint = undoHint();
+    clearScene();
+    notice = {"This is a new world." + hint, false};
 }
 
 void SceneEditor::finishBackgroundWork() {

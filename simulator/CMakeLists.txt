@@ -123,6 +123,7 @@ add_executable(simulator
   src/app/recording_list.cpp
   src/app/run_window.cpp
   src/app/scene_editor.cpp
+  src/app/scene_editor_worlds.cpp
   src/app/scene_items.cpp
   src/app/scene_list.cpp
   src/app/scene_physics.cpp
@@ -136,6 +137,7 @@ add_executable(simulator
   src/app/view_of_scene.cpp
   src/app/refresh_clock.cpp
   src/app/window.cpp
+  src/app/world_list.cpp
   src/app/world_page.cpp
   src/arm_body.cpp
   src/camera.cpp

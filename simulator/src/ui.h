@@ -154,7 +154,9 @@ public:
              double wordsEndAt = 1e9);
 
     RowClick treeRow(double x, double y, double w, double h, const TreeRow& row);
-    bool foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen);
+    // Tests click on it by `nameInTests`, if something else on screen has the same label.
+    bool foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen,
+                     const std::string& nameInTests = "");
     // Shows `words`, and a click on it opens the list that the caller draws.
     bool dropDown(double x, double y, double w, const std::string& label, const std::string& words, bool isOpen,
                   bool enabled = true);

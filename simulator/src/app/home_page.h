@@ -25,9 +25,14 @@ enum FieldId {
     kPartBounce,
     kPartDensity,
     kJointAngle,
+    kWorldNewNameField,
 };
 
 void drawExplorer(Column& column, PageContext& context);
 void drawProperties(Column& column, PageContext& context);
 
-void saveScene(PageContext& context);
+const char* savedOrNot(const SceneEditor& editor);
+// The name of the world that is open, Save and New, and Open for the pages without the list of worlds.
+void drawSavingWorld(Column& column, PageContext& context, bool hasOpen);
+// All that are saved, and what can be done with the one that is picked. In world_list.cpp.
+void drawWorlds(Column& column, PageContext& context);

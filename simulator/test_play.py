@@ -83,7 +83,7 @@ def write_scene(folder: pathlib.Path, name: str, parts: list, gravity=EARTH) -> 
 
 
 def open_scene(name: str) -> list[str]:
-    return ["wait 0.2", *M.OPEN, f"click-on {name}", "wait 0.1", M.READ, "wait-for gliding 0 5"]
+    return ["wait 0.2", *M.open_world(name), "wait-for gliding 0 5"]
 
 
 def moved_parts(a: dict, b: dict) -> list:
@@ -230,7 +230,7 @@ def stop_and_undo(c, root, port):
 
 def locked_while_it_runs(c, root, port):
     """While physics is on, playing or paused, no part and no gravity can be changed, and the menu says why. Camera, style, light and pictures work."""
-    why, refused = "Stop physics to change the scene.", "While physics is on, the scene cannot be changed. Stop physics first."
+    why, refused = "Stop physics to change the world.", "While physics is on, the world cannot be changed. Stop physics first."
     shelf = [part("shelf", "box", (0.1, 0.1, 0.02), (0.2, 0.1, 0.2), anchored=True), part("box", "box", (0.04,) * 3, (0.2, -0.1, 0.03))]
     tries = {
         "typing a place": M.typed("Part X", "3"), "Anchor": ["click-on Anchor"], "Copy": ["click-on Copy"], "Delete": ["click-on Delete"], "+ Part": ["click-on + Part"], "Undo": ["click-on Undo"],

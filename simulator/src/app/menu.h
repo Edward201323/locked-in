@@ -39,7 +39,6 @@ struct BuildState {
         int joint;
     };
 
-    bool choosingScene = false;
     std::string sceneNameField;
     std::optional<std::string> sceneNameShown;
     std::string partNameField;
@@ -76,6 +75,15 @@ struct RecordingAndTable {
     double intoTableMetres = 0;
 };
 
+// The list of the worlds that are saved, and what one does with the one that is picked in it.
+struct WorldsState {
+    std::string picked;
+    ListScroll scroll;
+    bool renaming = false;
+    std::string nameField;
+    bool asksToDelete = false;
+};
+
 struct MenuState {
     bool open = true;
     Section section = Section::Home;
@@ -91,6 +99,7 @@ struct MenuState {
     ToolInHand inHand;
     std::optional<RecordingAndTable> recordingAndTable;
     LeavingScene leaving;
+    WorldsState worlds;
     double noteHeight = 80;
     bool wasBusy = false;
     Notice pinned;  // What the arm does or is asked about, if anything.
@@ -106,6 +115,7 @@ enum class Task {
     MotorsOn,
     ConfirmMotors,
     ConfirmDelete,
+    ConfirmDeleteWorld,
     Countdown,
     RecordByHand,
     SlidersOnScreen,
@@ -122,6 +132,7 @@ bool playingSelectedRecording(const MenuState& menu, const ArmSession& session);
 struct FrameKeys {
     bool space = false;
     bool undo = false;
+    bool save = false;
     bool deleteKey = false;
     bool enter = false;
     bool escape = false;
@@ -131,7 +142,7 @@ struct SceneControls {
     void goToPreset(ViewPreset view);
     void lookFromWrist();
     void goToOpenedScene();
-    SavedView currentView() const { return {camera.freeView, tableGrid}; }
+    SavedView currentView() const;
 
     ViewCamera& camera;
     Renderer& renderer;
@@ -169,6 +180,7 @@ std::optional<int> pickedJoint(const MenuState& menu, const SceneEditor& editor)
 const Part* partToChange(const MenuState& menu, const SceneEditor& editor);
 void showPartClickedInView(MenuState& menu);
 
+void saveScene(const MenuState& menu, SceneControls& sceneControls);
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
 void followLeaving(MenuState& menu, SceneEditor& editor);
 bool mayQuit(const MenuState& menu);

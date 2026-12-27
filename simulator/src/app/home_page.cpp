@@ -93,24 +93,6 @@ void drawFilesQuestion(Column& column, BuildState& build, SceneEditor& editor) {
     if (answer || isCancelled) files.clear();
 }
 
-void drawSceneChoice(Column& column, MenuState& menu, SceneEditor& editor) {
-    if (column.titleWithButton("Open a scene", "< Back")) menu.build.choosingScene = false;
-    double noWheel = 0;
-    ListScroll noScroll;
-    const std::vector<std::string>& names = editor.scenes.names;
-    const VisibleRows rows = beginList(column, noScroll, names.size(), names.size(), noWheel);
-    for (size_t i = 0; i < rows.count; ++i) {
-        const bool isOpen = names[i] == editor.sceneName();
-        const double top = rows.top + i * kRowHeight;
-        if (!column.ui.row(column.left + kListEdge, top, rows.width, kRowHeight, names[i], isOpen,
-                           editor.mayLeaveScene())) {
-            continue;
-        }
-        menu.build.choosingScene = false;
-        leaveScene(menu, editor, LeavingScene::To::SavedScene, names[i]);
-    }
-}
-
 // What is typed was for what was picked before.
 void followSelection(Ui& ui, BuildState& build, const SceneEditor& editor) {
     const int id = editor.selected() ? editor.selected()->id : 0;
@@ -121,30 +103,20 @@ void followSelection(Ui& ui, BuildState& build, const SceneEditor& editor) {
     ui.stopEditing();
 }
 
+}
+
 void followSceneName(BuildState& build, const SceneEditor& editor) {
     if (build.sceneNameShown == editor.sceneName()) return;
     build.sceneNameShown = editor.sceneName();
     build.sceneNameField = editor.sceneName().empty() ? editor.scenes.nextFreeName() : editor.sceneName();
 }
 
-}
-
-void saveScene(PageContext& context) {
-    context.sceneControls.editor.save(trimSpaces(context.menu.build.sceneNameField),
-                                      context.sceneControls.currentView());
-}
-
 void drawHomePage(Column& column, PageContext& context) {
     BuildState& build = context.menu.build;
     SceneEditor& editor = context.sceneControls.editor;
     build.numberProblem.clear();
-    followSceneName(build, editor);
     if (!build.filesAskedAbout.empty()) {
         drawFilesQuestion(column, build, editor);
-        return;
-    }
-    if (build.choosingScene) {
-        drawSceneChoice(column, context.menu, editor);
         return;
     }
     drawTools(column, context.menu.inHand, context.sceneControls.editor);

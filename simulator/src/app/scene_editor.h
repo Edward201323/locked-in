@@ -92,6 +92,12 @@ public:
     void open(const std::string& name);
     void startNewScene();
 
+    // Of any world that is saved, also the one that is open. In scene_editor_worlds.cpp.
+    bool renameWorld(const std::string& from, const std::string& to);
+    // Returns the name that the copy will have.
+    std::string copyWorld(const std::string& name);
+    void deleteWorld(const std::string& name);
+
     void finishBackgroundWork();
     bool isBusy() const { return work_.isBusy(); }
     const std::string& busyWith() const { return work_.whatItDoes(); }
@@ -138,6 +144,9 @@ private:
     std::optional<int> moveSelectedStraight(Vec3 way, EditId edit);
 
     bool isBusyWithSomethingElse();
+    bool refusesTakenName(const std::string& name);
+    void worldIsCalled(const std::string& from, const std::string& to);
+    void clearScene();
     void rememberForUndo(EditId edit);
     void takeLastStepBack();
     void rememberSceneForUndo();

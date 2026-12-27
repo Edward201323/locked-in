@@ -20,7 +20,7 @@
 ## To change X, look in Y (paths from `simulator/`)
 | X | Y |
 |---|---|
-| Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home: `src/app/home_page.cpp` (tools, buttons, questions), `explorer.cpp` (the tree and its search), `properties.cpp` (the sections of what is picked); Toolbox: `toolbox_page.cpp` (the table of things that can be added); World: `world_page.cpp`; Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics: `physics_bar.cpp` |
+| Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home: `src/app/home_page.cpp` (tools, buttons, questions), `explorer.cpp` (the tree and its search), `properties.cpp` (the sections of what is picked); Toolbox: `toolbox_page.cpp` (the table of things that can be added); World: `world_page.cpp`, with the list of worlds from `world_list.cpp` (Home's section "World" is in it too); Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics: `physics_bar.cpp` |
 | Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`), `src/icons.cpp` (`Icon`, and `Picture` for the Toolbox); typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
 | What the menu says | `src/app/status_text.cpp` (`followMessages`): what the arm does or is asked about is pinned at the top of every page with its buttons (`drawPinned` in `menu_pages.cpp`), the rest is shown for a while over the 3D view |
 | The window's title, with the branch in it | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
@@ -34,7 +34,7 @@
 | Keeping the arm off every table and the floor | `src/app/arm_collision.cpp` (`Surfaces`, `ArmCollision` reads the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`. The arm is not stopped by other parts, they are only marked |
 | Parts in the 3D view: picking, dragging, lifting, the frames around them | `src/app/part_in_view.cpp`; the handles of Scale and Rotate: `src/app/part_handles.cpp`; from the mouse to the room and the box around a part: `src/app/view_of_scene.cpp`; the tool in hand and what it holds: `src/app/tool_in_hand.h`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/part_mesh.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
 | Reading a part's STL file, or several as one part, and what is said about a bad one | `src/part_file.cpp` (`readPartFiles`); beside the window's thread: `src/app/background_work.h`; what the styles need of it: `src/ready_mesh.cpp`; the Mac's file panel: `src/app/choose_files.mm` |
-| Saved scenes | `src/scene_file.cpp` (`saveScene`, `openScene`), a folder in `scenes/` with `scene.xml` and its STL files; the list of them: `src/app/scene_list.cpp` |
+| Worlds (on screen a scene is called a world) | saved in `src/scene_file.cpp` (`saveScene`, `openScene`), each a folder in `scenes/` with `scene.xml` and its STL files; its view, light and time speed: `SavedView`; the list of them: `src/app/scene_list.cpp`; copying, renaming, deleting: `src/app/scene_editor_worlds.cpp`, on the disk `src/world_files.cpp` and `src/trash.mm` (the Mac's Trash) |
 | Meshes, and when they are forgotten | `src/mesh_list.h` (`MeshList`), `MeshHandle` in `src/scene.h`; the copies: `forgetUnusedMeshes` in `studio.cpp`, `forgetShapesLongUnused` in `src/pathtracer/chip.mm` |
 | STL loading and smooth normals | `src/stl.cpp`, `src/normals.cpp` and its steps in `src/normals/`; worked out in the build by `src/normalstore.cpp`, `tools/make_normals.cpp` |
 | The arm model | `model/so101_new_calib.urdf`, `model/assets/`; loader `src/urdf.cpp`; streamed joints to model joints: `joint_map.txt`, `src/jointmap.cpp`, `src/app/arm_model.cpp` |
@@ -89,13 +89,14 @@ No arm:
 
 | Test | Covers |
 |---|---|
-| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `scene_physics_tests.cpp`: a placed scene that falls; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
+| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `world_tests.cpp`: worlds copied, renamed, listed, and killed in the middle of that; `placement_tests.cpp`: dragging, stacking, overlaps; `scene_physics_tests.cpp`: a placed scene that falls; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/build/physics_tests [words]` (`physics_tests.cpp`) | the physics against formulas; `--timing` for its speed, also with the arm, `--sizes` for how small things may be; `hinge_tests.cpp`: hinges and motors (`hinge`, `motor`); `hollow_tests.cpp`: what is hollow (`pieces`: cutting a mesh, `hollow`: cups and bins); `arm_tests.cpp`: the arm with its motors (`arm`), against `arm_torques.py`, which adds up weight times lever from the URDF, and `real_sag.txt`, how far the real arm sagged |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, building a scene (`build_`, `home_`, `explorer`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
 | `simulator/test_play_arm.py [words]` | the arm in it: it sags, pushes, is stopped, grips and lets slip, shows its motors' loads, and what the real arm is sent is the same byte for byte with physics on and off |
+| `simulator/test_worlds.py [words]` | worlds in the real program: saving, opening, copying, renaming, deleting them |
 | `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Stop, what is locked meanwhile, saving, and parts that fall, slide, tip and come to rest |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 | `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |

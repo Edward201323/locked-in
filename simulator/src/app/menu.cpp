@@ -4,6 +4,7 @@
 
 #include <GLFW/glfw3.h>
 
+#include "../styles/studio/light_rig.h"
 #include "menu_pages.h"
 #include "status_text.h"
 
@@ -41,6 +42,11 @@ const RailPage& railPage(Section section) {
 Section sectionOfSource(Source source) {
     const bool onArmPage = source == Source::LiveArm || source == Source::PoseOnScreen || source == Source::DriveArm;
     return onArmPage ? Section::Arm : Section::Recordings;
+}
+
+// Where the list of worlds is, its question can be asked too.
+Section sectionForLeaving(const MenuState& menu) {
+    return menu.section == Section::World ? Section::World : Section::Home;
 }
 
 bool sectionRunning(Section section, const ArmSession& session, bool filming) {
@@ -130,6 +136,7 @@ Task currentTask(const MenuState& menu, const ArmSession& session) {
     if (session.motorsOn()) return Task::MotorsOn;
     if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) return Task::ConfirmMotors;
     if (menu.page == Page::ConfirmDelete) return Task::ConfirmDelete;
+    if (menu.worlds.asksToDelete) return Task::ConfirmDeleteWorld;
     if (session.countingDown()) return Task::Countdown;
     if (session.source == Source::RecordByHand) return Task::RecordByHand;
     if (session.slidersMoveScreenArm()) return Task::SlidersOnScreen;
@@ -142,11 +149,14 @@ bool mustBeFinishedFirst(Task task) {
 }
 
 bool isQuestion(Task task) {
-    return task == Task::ConfirmLeaving || task == Task::ConfirmMotors || task == Task::ConfirmDelete;
+    return task == Task::ConfirmLeaving || task == Task::ConfirmMotors || task == Task::ConfirmDelete ||
+           task == Task::ConfirmDeleteWorld;
 }
 
 Section sectionOfTask(const MenuState& menu, const ArmSession& session) {
-    if (currentTask(menu, session) == Task::ConfirmLeaving) return Section::Home;
+    const Task task = currentTask(menu, session);
+    if (task == Task::ConfirmLeaving) return sectionForLeaving(menu);
+    if (task == Task::ConfirmDeleteWorld) return Section::World;
     if (menu.page == Page::ConfirmDriveArm) return Section::Arm;
     const bool taskIsNotTheSource = session.source == Source::None || session.source == Source::LiveArm;
     return taskIsNotTheSource ? Section::Recordings : sectionOfSource(session.source);
@@ -173,6 +183,13 @@ void SceneControls::goToOpenedScene() {
     if (!opened) return;
     camera.goTo(opened->camera, collision.outlinePoints(armOnScreen.modelJoints));
     tableGrid = opened->tableGrid;
+    const int light = opened->light ? studio::lightRigNamed(*opened->light) : -1;
+    if (light >= 0) lightRig = light;
+    physics.timeSpeed = opened->timeSpeed.value_or(physics.timeSpeed);
+}
+
+SavedView SceneControls::currentView() const {
+    return {camera.freeView, tableGrid, studio::lightRigs()[lightRig].name, physics.timeSpeed};
 }
 
 ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints) {
@@ -224,6 +241,9 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
             case GLFW_KEY_Z:
                 keys.undo = true;
                 break;
+            case GLFW_KEY_S:
+                keys.save = true;
+                break;
             case GLFW_KEY_ENTER:
                 keys.enter = true;
                 break;
@@ -236,7 +256,8 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
 }
 
 bool scenePageIsShown(const MenuState& menu) {
-    return menu.open && railPage(menu.section).buildsScene && menu.leaving.step == LeavingScene::Step::NotLeaving;
+    return menu.open && railPage(menu.section).buildsScene && menu.leaving.step == LeavingScene::Step::NotLeaving &&
+           !menu.worlds.asksToDelete;
 }
 
 std::optional<int> pickedJoint(const MenuState& menu, const SceneEditor& editor) {
@@ -254,10 +275,14 @@ void showPartClickedInView(MenuState& menu) {
     menu.build.pickedJoint.reset();
 }
 
+void saveScene(const MenuState& menu, SceneControls& sceneControls) {
+    sceneControls.editor.save(trimSpaces(menu.build.sceneNameField), sceneControls.currentView());
+}
+
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen) {
     const bool mustAsk = editor.hasUnsavedChanges();
     menu.leaving = {mustAsk ? LeavingScene::Step::Asked : LeavingScene::Step::Agreed, to, sceneToOpen};
-    if (mustAsk) menu.section = Section::Home;
+    if (mustAsk) menu.section = sectionForLeaving(menu);
 }
 
 void followLeaving(MenuState& menu, SceneEditor& editor) {
@@ -297,13 +322,15 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         session.sendRealArmToRest();
     } else if (menu.leaving.step == LeavingScene::Step::Asked) {
         menu.leaving = {};
+    } else if (menu.worlds.asksToDelete) {
+        menu.worlds.asksToDelete = false;
     } else if (onScenePage && menu.inHand.holdsSomething()) {
         editor.giveUpEdit();
         menu.inHand.grip = GivenUp{};
     } else if (onScenePage && !menu.build.filesAskedAbout.empty()) {
         menu.build.filesAskedAbout.clear();
-    } else if (onScenePage && menu.build.choosingScene) {
-        menu.build.choosingScene = false;
+    } else if (onScenePage && menu.section == Section::World && menu.worlds.renaming) {
+        menu.worlds.renaming = false;
     } else if (onScenePage && menu.build.choosingMaterial) {
         menu.build.choosingMaterial = false;
     } else if (onScenePage && editor.selected()) {
@@ -343,6 +370,7 @@ void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& sessi
     if (busy && !menu.wasBusy) menu.section = sectionOfTask(menu, session);
     menu.wasBusy = busy;
 
+    followSceneName(menu.build, sceneControls.editor);
     PageContext context{frame, menu, session, recordings, sceneControls, target, wheelNotches};
     if (frame.menuOpen) drawPage(ui, context);
     drawRail(ui, context);

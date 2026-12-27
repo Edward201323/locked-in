@@ -64,6 +64,7 @@ MoveKeys heldMoveKeys(GLFWwindow* window, const TestScript& testScript, double f
     };
     const auto held = [&](int key, int otherKey) { return isDown(key) || isDown(otherKey); };
     MoveKeys keys;
+    if (held(GLFW_KEY_LEFT_SUPER, GLFW_KEY_RIGHT_SUPER) || held(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_RIGHT_CONTROL)) return keys;
     keys.forward = held(GLFW_KEY_W, GLFW_KEY_UP);
     keys.back = held(GLFW_KEY_S, GLFW_KEY_DOWN);
     keys.right = held(GLFW_KEY_D, GLFW_KEY_RIGHT);
@@ -172,7 +173,6 @@ void takeChosenFiles(InputQueue& input, MenuState& menu, const ArmSession& sessi
     if (mustBeFinishedFirst(currentTask(menu, session))) return;
     menu.open = true;
     menu.section = Section::Home;
-    menu.build.choosingScene = false;
 }
 
 std::optional<std::vector<double>> armSlidersMoved(const ArmSession& session, const Arm& arm) {
@@ -253,6 +253,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     bool quitRequested = false;
     bool otherStylesPrepared = false;
     bool screenshotSaved = false;
+    bool savingByKey = false;
     std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
     std::vector<Mat4> linkPosesInRoom = inWorld(collision.worldFromArm(), linkPoses);
     const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armFromSamples, armOnScreen,
@@ -391,11 +392,20 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             recordings.rescanIfDue(frameStart);
             session.updateRecording(frameStart, receiver.received);
             handleMenuKeys(keys, menu, session, editor, ui, window);
+            if (keys.save && !isQuestion(currentTask(menu, session))) {
+                saveScene(menu, sceneControls);
+                savingByKey = true;
+            }
             const bool returningToRest =
                 session.source != Source::None && session.returnToRest != ReturnToRest::NotAsked;
             editor.lockSurroundings(session.motorsOn() || returningToRest);
             editor.setArmAhead(armSlidersMoved(session, arm));
             editor.finishBackgroundWork();
+            if (savingByKey && !editor.isBusy()) {
+                // What the editor says is only on the pages where the world is built.
+                if (!scenePageIsShown(menu)) toast = {editor.notice.text, frameStart + kToastSeconds};
+                savingByKey = false;
+            }
             sceneControls.goToOpenedScene();
             takeChosenFiles(input, menu, session, editor);
             if (scenePageIsShown(menu)) editor.lookAtScene(frameStart);

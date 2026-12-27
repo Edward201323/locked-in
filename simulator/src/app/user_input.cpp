@@ -90,7 +90,7 @@ void onKey(GLFWwindow* window, int pressedKey, int, int action, int modifiers) {
 
     if (action != GLFW_PRESS) return;
     const int key = shortcutKeyFor(pressedKey);
-    if (commandHeld(modifiers) && key == GLFW_KEY_Z) {
+    if (commandHeld(modifiers) && (key == GLFW_KEY_Z || key == GLFW_KEY_S)) {
         input.shortcuts.push_back({key, false});
         return;
     }
@@ -172,6 +172,7 @@ std::optional<Shortcut> shortcutForTestCharacter(char character) {
 std::optional<Shortcut> shortcutForTestName(const std::string& name) {
     if (name == "P") return Shortcut{GLFW_KEY_P, true};
     if (name == "cmd-z") return Shortcut{GLFW_KEY_Z, false};
+    if (name == "cmd-s") return Shortcut{GLFW_KEY_S, false};
     for (const ShortcutKey& shortcut : kShortcutKeys) {
         if (name == shortcut.testName) return Shortcut{shortcut.key, false};
     }

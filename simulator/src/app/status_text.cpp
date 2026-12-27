@@ -45,7 +45,7 @@ std::string sliderRecordingText(const ArmSession& session, double frameStart) {
 }
 
 std::string leavingQuestion(const LeavingScene& leaving) {
-    const std::string question = "The scene is not saved. Save it before you ";
+    const std::string question = "The world is not saved. Save it before you ";
     switch (leaving.to) {
         case LeavingScene::To::Quit:
             return question + "quit?";
@@ -54,6 +54,11 @@ std::string leavingQuestion(const LeavingScene& leaving) {
         case LeavingScene::To::SavedScene:
             return question + "open " + leaving.sceneToOpen + "?";
     }
+}
+
+std::string deletingWorldQuestion(const std::string& name, const SceneEditor& editor) {
+    const std::string whichOne = name == editor.sceneName() ? " It is the one that is open." : "";
+    return "Delete the world " + name + "?" + whichOne + " It goes into the Trash, so you can get it back.";
 }
 
 std::optional<Notice> scenePageNews(const MenuState& menu, const SceneEditor& editor) {
@@ -78,13 +83,13 @@ std::string surroundingsQuestion(const SceneLayout& layout) {
     for (const Part& part : layout.parts) {
         if (part.shape == PartShape::Table) tables.push_back(&part);
     }
-    if (tables.empty()) return " This scene has no table, so the arm is only kept off the floor. Is that how it stands?";
+    if (tables.empty()) return " This world has no table, so the arm is only kept off the floor. Is that how it stands?";
     if (tables.size() > 1) {
         return " The arm is kept off the " + std::to_string(tables.size()) +
-               " tables of this scene. Is that how it really stands?";
+               " tables of this world. Is that how it really stands?";
     }
     const Vec3 size = tables[0]->sizeMetres;
-    return " The arm is kept off the table of this scene, " + centimetres(size.x, 0) + " x " + centimetres(size.y, 0) +
+    return " The arm is kept off the table of this world, " + centimetres(size.x, 0) + " x " + centimetres(size.y, 0) +
            " cm. Is that the table it stands on?";
 }
 
@@ -97,7 +102,7 @@ std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
     }
     const double intoTable = menu.recordingAndTable ? menu.recordingAndTable->intoTableMetres : 0;
     if (!isWorthSaying(intoTable)) return question;
-    return "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this scene. " +
+    return "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
            question;
 }
 
@@ -131,7 +136,7 @@ std::string toolHint(Tool tool, const Part& picked) {
 }
 
 Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
-    if (!menu.build.filesAskedAbout.empty() || menu.build.choosingScene || editor.allIsLocked()) return {};
+    if (!menu.build.filesAskedAbout.empty() || editor.allIsLocked()) return {};
     if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
     if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
     const std::string& name = editor.selected()->name;
@@ -152,6 +157,7 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
     if (menu.page == Page::ConfirmDelete) {
         return {"Delete the recording " + menu.selectedRecording + "? This cannot be undone.", true};
     }
+    if (menu.worlds.asksToDelete) return {deletingWorldQuestion(menu.worlds.picked, editor), true};
     if (session.motorsOn() && session.closeRequested) {
         return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
@@ -167,7 +173,7 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
     const bool samplesArriving = readings.samplesPerSecond > 0;
     const bool isInTable = samplesArriving && isWorthSaying(armIntoTableMetres);
     const std::string inTable =
-        isInTable ? " Here it is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this scene." : "";
+        isInTable ? " Here it is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this world." : "";
     if (session.source == Source::LiveArm) {
         if (!samplesArriving) return {"Live: connecting to the arm...", false};
         return {"Live: following the real arm, " + rateText(readings) + "." + inTable, isInTable};

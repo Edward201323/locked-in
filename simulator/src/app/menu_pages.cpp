@@ -389,6 +389,9 @@ void drawTaskButtons(Column& column, PageContext& context) {
         case Task::ConfirmDelete:
             drawDeleteQuestion(column, keys.enter, menu, session, context.recordings);
             return;
+        case Task::ConfirmDeleteWorld:
+            drawDeleteWorldQuestion(column, context);
+            return;
         case Task::Countdown:
             if (column.wideButton("Cancel")) session.cancelCountdown();
             return;
@@ -663,8 +666,8 @@ void drawKeysPage(Column& column, PageContext&) {
                             {"Drag", "Look, or move an object"},  {"R, 1 to 3", "Pick a view"},
                             {"4", "Look from the wrist"},         {"Space", "Play or pause"},
                             {"Tab", "Hide or show the menu"},     {"Shift P", "Save the whole window"},
-                            {"Cmd Z", "Undo"},                    {"Delete", "Delete the picked object"},
-                            {"Esc", "Quit"}};
+                            {"Cmd Z", "Undo"},                    {"Cmd S", "Save the world"},
+                            {"Delete", "Delete the picked object"}, {"Esc", "Quit"}};
     const double kLineHeight = 20;
     const double kActionLeft = 78;
     Ui& ui = column.ui;

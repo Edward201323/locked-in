@@ -706,9 +706,10 @@ RowClick Ui::treeRow(double x, double y, double w, double h, const TreeRow& row)
     return isOnSign ? RowClick::FoldSign : RowClick::Row;
 }
 
-bool Ui::foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen) {
+bool Ui::foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen,
+                     const std::string& nameInTests) {
     const bool hovered = hovering(x, y, w, h);
-    const bool clicked = addClickable(label, hovered);
+    const bool clicked = addClickable(nameInTests.empty() ? label : nameInTests, hovered);
     rect(x, y, w, h, hovered ? theme::buttonHover : theme::button, kCornerRadius);
     icon(isOpen ? Icon::Down : Icon::Right, x + 14.5, y + h / 2, 20, theme::ink);
     textInRow(x + 29, y, h, label, theme::textSize, theme::ink);
