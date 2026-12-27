@@ -227,6 +227,75 @@ void testSlideFormulas() {
     }
 }
 
+// The rails hold what hangs on a slide. What they rub is a share of that force, whatever it comes from.
+void testRailsRub() {
+    test("slide: friction by the load holds up to the angle whose tangent it is, and what runs out stops where the formula says");
+    for (double share : {0.1, 0.36}) {
+        for (double kg : {0.05, 2.0}) {
+            for (bool carries : {false, true}) {  // Another body, on a hinge of its own.
+                const auto start = [&](double degrees, double speed) {
+                    Machine machine({0, 0, -kGravity});
+                    const int post = machine.addStill({{}, about({0, 1, 0}, degrees)});
+                    const int drawer = machine.add(ghost(massOfBox(kg, kDrawer)));
+                    HingePlan plan = slideOf(post, drawer, {{}, kAlongX}, {{}, kAlongX});
+                    plan.friction.perLoad = share, plan.speed = speed;
+                    machine.hang(plan);
+                    HingePlan flap;
+                    flap.bodyA = drawer, flap.friction.dry = 1000;
+                    if (carries) {
+                        flap.bodyB = machine.add(ghost(massOfBox(3 * kg, kDrawer)));
+                        machine.hang(flap);
+                    }
+                    return machine;
+                };
+                const double steepest = std::atan(share) / kRadiansPerDegree, weight = kg * (carries ? 4 : 1) * kGravity;
+                Machine held = start(0.999 * steepest, 0), slides = start(1.5 * steepest, 0), level = start(0, 0.5);
+                held.run(2), slides.run(0.5), level.run(0.1);
+                CHECK_NEAR(held.world.angle(0), 0, 1e-12);
+                const double angle = 1.5 * steepest * kRadiansPerDegree;
+                CHECK_NEAR(slides.world.angle(0) / (kGravity * (std::sin(angle) - share * std::cos(angle)) * 0.25 / 2), 1, 0.01);
+                CHECK_NEAR(level.world.frictionTorque(0) / (-share * weight), 1, 1e-6);
+                level.run(2);
+                CHECK_NEAR(level.world.angle(0) / (0.25 / (2 * share * kGravity)), 1, 0.01);
+                CHECK_NEAR(level.world.turningSpeed(0), 0, 1e-12);
+            }
+        }
+    }
+
+    test("slide: along an upright rail, and where nothing weighs, friction by the load holds nothing");
+    for (double gravity : {kGravity, 0.0}) {
+        Machine machine({0, 0, -gravity});
+        HingePlan plan = slideOf(machine.addStill(), machine.add(ghost(massOfBox(0.3, kDrawer))), {{}, about({1, 0, 0}, 180)});
+        plan.friction.perLoad = 0.5, plan.speed = 0.2;
+        const int slide = machine.hang(plan);
+        machine.run(0.5);
+        CHECK_NEAR(machine.world.angle(slide), 0.1 + gravity * 0.125, 1e-6);
+    }
+
+    test("slide: a bead that rubs on a rod that turns evenly goes outwards as the formula says, since only its way loads the rod");
+    for (double share : {0.2, 0.6}) {
+        Machine machine({});
+        const int post = machine.addStill(), rod = machine.add(ghost(massOfBox(0.1, {0.2, 0.02, 0.02})));
+        const int bead = machine.add(ghost(massOfBox(0.05, {0.01, 0.01, 0.01})));
+        HingePlan axle;
+        axle.bodyA = post, axle.bodyB = rod;
+        const int turning = machine.hang(axle);
+        HingePlan plan = slideOf(rod, bead, {{}, kAlongX}, {{}, kAlongX});
+        plan.angle = 0.02, plan.friction.perLoad = share;
+        const int slide = machine.hang(plan);
+        const double spin = 2 * M_PI;
+        machine.world.setOnPath(turning, true);
+        machine.world.setGoal(turning, {0, spin});
+        machine.run(4 * kStep);  // Now it turns at that speed.
+        const double from = machine.world.angle(slide), speed = machine.world.turningSpeed(slide), seconds = 2 / spin;
+        machine.run(seconds);
+        // It is pressed on the rod with 2 m spin r', so r'' = spin^2 r - 2 share spin r'.
+        const double root = std::sqrt(1 + share * share), fast = spin * (root - share), slow = -spin * (root + share);
+        const double first = (speed - slow * from) / (fast - slow), second = from - first, t = stepsIn(seconds) * kStep;
+        CHECK_NEAR(machine.world.angle(slide) / (first * std::exp(fast * t) + second * std::exp(slow * t)), 1, 0.01);
+    }
+}
+
 void testSlideEnds() {
     test("slide: at its end stop a drawer stops, comes no farther and gains no energy");
     for (double kg : {0.02, 1.0}) {
@@ -709,9 +778,9 @@ void testDrawerOnSlope() {
         for (double perSpeed : {0.0, 2.0}) {
             Openable plan = made(kKinds[2], physicsOf(material));
             plan.hinge.friction.perSpeed = perSpeed;
-            const double kg = massOf(plan.moving.pieces).kg, dry = plan.hinge.friction.dry, weight = kg * kGravity;
-            const double begins = std::asin(dry / weight);
-            CHECK_NEAR(dry / weight, 0.3, 1e-9);
+            const double kg = massOf(plan.moving.pieces).kg, share = plan.hinge.friction.perLoad, weight = kg * kGravity;
+            const double begins = std::atan(share);
+            CHECK(share == 0.36 && plan.hinge.friction.dry == 0);
             const auto lean = [&](double angle, double seconds, World& world) {
                 const OpenableInWorld thing = addOpenable(world, plan, {{}, turnAlong({0, -angle, 0})}, Motion::Still);
                 for (long i = stepsIn(seconds); i > 0; --i) world.step();
@@ -722,7 +791,7 @@ void testDrawerOnSlope() {
             CHECK_MSG(std::fabs(below.angle(held.hinge)) < 1e-9, number(below.angle(held.hinge)));
             CHECK_NEAR(below.frictionTorque(held.hinge), -weight * std::sin(0.999 * begins), 1e-6 * weight);
             for (double angle : {1.02 * begins, 1.5 * begins}) {
-                const double pull = weight * std::sin(angle) - dry, settles = kg / std::max(perSpeed, 1e-12);
+                const double pull = weight * (std::sin(angle) - share * std::cos(angle)), settles = kg / std::max(perSpeed, 1e-12);
                 const auto wayAfter = [&](double t) {
                     if (perSpeed == 0) return pull / kg * t * t / 2;
                     return pull / perSpeed * (t - settles * (1 - std::exp(-t / settles)));
@@ -740,6 +809,47 @@ void testDrawerOnSlope() {
         }
     }
     std::printf("      the way it went was off by at most %.3f %%\n", farthestOff * 100);
+}
+
+// It is pulled with an even force, let go, and runs out.
+void testFullDrawer() {
+    test("open: a full drawer takes more force than an empty one, by its weight times the friction, and runs out just as far");
+    const double kFrom = 0.01;  // Away from its end stop, against which the friction could hold it too.
+    for (double kg : {0.0, 0.1, 0.5}) {
+        const Openable plan = made(kKinds[2]);
+        const double all = kg + massOf(plan.moving.pieces).kg, share = plan.hinge.friction.perLoad, needed = share * all * kGravity;
+        const auto pulledBy = [&](double newtons) {
+            World world(Settings{{0, 0, -kGravity}, false});
+            const OpenableInWorld thing = addOpenable(world, plan, {}, Motion::Still, kFrom);
+            BodyPlan load = bodyOf(box({0.04, 0.04, 0.04}), {{-kFrom, 0, -kCabinet.z / 2 + 2 * kWall + 0.001 + 0.02}, {}}, physicsOf(kRubber));
+            load.mass = massOfBox(kg, {0.04, 0.04, 0.04});
+            if (kg > 0) world.add(load);
+            for (long i = stepsIn(0.5); i > 0; --i) world.step();
+            Motor motor;  // As strong at any speed, and it always wants to go farther.
+            motor.volts = 1, motor.torquePerVolt = newtons, motor.speedPerVolt = 1e9, motor.drivePerRadian = 1e3;
+            world.setMotor(thing.hinge, motor);
+            world.setGoal(thing.hinge, {10, 0});
+            return std::pair(world, thing.hinge);
+        };
+        auto [held, hinge] = pulledBy(0.98 * needed);
+        const double before = held.angle(hinge);
+        for (long i = stepsIn(2); i > 0; --i) held.step();
+        CHECK_MSG(std::fabs(held.angle(hinge) - before) < 1e-6, number(kg) + " kg: it went " + number(held.angle(hinge) - before));
+        CHECK_NEAR(held.frictionTorque(hinge) / (-0.98 * needed), 1, 1e-6);
+
+        World world = pulledBy(1.5 * needed).first;
+        const double from = world.angle(hinge);
+        for (long i = stepsIn(0.2); i > 0; --i) world.step();
+        CHECK_NEAR((world.angle(hinge) - from) / (0.5 * share * kGravity * 0.04 / 2), 1, 0.02);
+        CHECK_NEAR(world.frictionTorque(hinge) / -needed, 1, 0.02);
+        const double at = world.angle(hinge), speed = world.turningSpeed(hinge);
+        world.setMotor(hinge, {});
+        for (long i = stepsIn(1); i > 0; --i) world.step();
+        const double ranOut = world.angle(hinge) - at;
+        CHECK_NEAR(ranOut / (speed * speed / (2 * share * kGravity)), 1, 0.02);
+        CHECK_NEAR(world.turningSpeed(hinge), 0, 1e-9);
+        std::printf("      with %.1f kg in it: %.2f N to pull it, and from %.2f m/s it ran out %.1f mm\n", kg, needed, speed, ranOut * 1000);
+    }
 }
 
 // What lies in the frame or in the drawer, on its floor.
@@ -836,6 +946,7 @@ void testArmOpens() {
 
 void testSlides() {
     testSlideFormulas();
+    testRailsRub();
     testSlideEnds();
     testSlidesInAir();
 }
@@ -848,6 +959,7 @@ void testThingsThatOpen() {
     testCabinetTips();
     testOpenableInAir();
     testDrawerOnSlope();
+    testFullDrawer();
     testOpenablesRest();
     testArmOpens();
 }

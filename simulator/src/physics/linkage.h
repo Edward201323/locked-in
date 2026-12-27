@@ -35,6 +35,7 @@ struct Hinge {
     double stopped = 0;    // Newton metre seconds from the end stops in one part of a step.
     double rubbed = 0;     // The same from its dry friction.
     double drive = 0, motorTorque = 0, frictionTorque = 0;
+    std::optional<double> onRails;  // N, if it slides and that is what its friction goes by. None before its first step.
 };
 
 struct Twist {
@@ -113,6 +114,8 @@ private:
     Matrix inverseOf(const Matrix& matrix) const;
     double wantedDrive(int link) const;
     void addAt(int link, double newtonMetreSeconds);
+    bool rubsOnRails(int link) const { return hinge(link).slides && hinge(link).friction.perLoad > 0; }
+    double forceOnRails(int slide) const;
     void addGains(int link, double newtonMetreSeconds, std::vector<double>& speeds) const;
     void stopAtEnds();
     void rub();
@@ -134,9 +137,10 @@ private:
     std::vector<double> momentum_, pushed_;
     std::vector<double> mostRubbed_;  // By the dry friction of each hinge.
     std::vector<double> pushedFromOutside_;  // Only along the ways of a loose base.
+    std::vector<Vec3> pushedBodies_;         // Each of them, in this part. Only if something rubs on rails.
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
     mutable std::vector<double> gained_;
-    bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false;
+    bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false, hasRails_ = false;
 };
 
 }

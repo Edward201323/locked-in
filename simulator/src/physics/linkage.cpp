@@ -36,6 +36,7 @@ Linkage::Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, const std::
         speeds_.push_back(hinge(link).speed);
         const HingeFriction& friction = hinge(link).friction;
         hasDryFriction_ |= (friction.dry > 0 || friction.perLoad > 0) && !hinge(link).isOnPath;
+        hasRails_ |= rubsOnRails(link);
     }
     place(angles_, now_);
     next_ = now_;
@@ -181,6 +182,11 @@ void Linkage::begin() {
     const int links = count();
     speedsBefore_ = speeds_, anglesBefore_ = angles_;
     hasMoved_ = false;
+    if (hasRails_) pushedBodies_.assign(links, {});
+    for (int i = ways_; hasRails_ && i < links; ++i) {
+        // Nothing has moved or been pushed yet, so this is what weighs on them.
+        if (rubsOnRails(i) && !hinge(i).onRails) hinge(i).onRails = forceOnRails(i);
+    }
     inertia_ = inertiaAt(now_);
     // What the weight and the turning do is taken from the middle of the part. Else a pendulum would gain energy.
     const std::vector<double> first = accelerations(now_, inertia_, speeds_);
@@ -204,7 +210,8 @@ void Linkage::begin() {
     for (int i = ways_; hasDryFriction_ && i < links; ++i) {
         const Hinge& own = hinge(i);
         if (own.isOnPath) continue;
-        const double borne = std::fabs(own.motorTorque) + std::fabs(own.motorTorque + own.frictionTorque);
+        const double onGears = std::fabs(own.motorTorque) + std::fabs(own.motorTorque + own.frictionTorque);
+        const double borne = own.slides ? own.onRails.value_or(0) : onGears;
         mostRubbed_[i] = (own.friction.dry + own.friction.perLoad * borne) * seconds_;
         pushed_[i] += own.rubbed;
     }
@@ -272,6 +279,7 @@ bool Linkage::settle() {
 
 void Linkage::push(int link, Vec3 newtonSeconds, Vec3 turning, bool isFromInside) {
     const int links = count();
+    if (hasRails_) pushedBodies_[link] = pushedBodies_[link] + newtonSeconds;
     for (int k = link; k >= 0; k = above_[k]) {
         const double along = dot(now_.levers[link * links + k], newtonSeconds) + dot(now_.axes[k], turning);
         pushed_[k] += along;
@@ -349,6 +357,26 @@ void Linkage::rub() {
             addAt(i, added);
         }
     }
+}
+
+// What the rails did to all that hangs on a slide, across its way, by how its momentum changed beyond its weight and the pushes on it.
+double Linkage::forceOnRails(int slide) const {
+    const int links = count();
+    const auto velocity = [&](int link, const Places& places, const std::vector<double>& speeds) {
+        Vec3 sum;
+        for (int k = link; k >= 0; k = above_[k]) sum = sum + places.levers[link * links + k] * speeds[k];
+        return sum;
+    };
+    std::vector<bool> hangs(links);
+    Vec3 given;
+    for (int link = slide; link < links; ++link) {
+        hangs[link] = link == slide || (above_[link] >= 0 && hangs[above_[link]]);
+        if (!hangs[link]) continue;
+        const Vec3 faster = velocity(link, next_, speeds_) - velocity(link, now_, speedsBefore_) - gravity_ * seconds_;
+        given = given + faster * massOf(link) - pushedBodies_[link];
+    }
+    const Vec3 along = next_.levers[slide * links + slide];
+    return length(given - along * dot(given, along)) / seconds_;
 }
 
 void Linkage::resist() {
@@ -446,6 +474,7 @@ void Linkage::end(bool wasBlow) {
             own.drive = std::clamp(wantedDrive(i), -own.motor->mostDrive, own.motor->mostDrive);
             own.motorTorque = own.motor->stallTorque() * own.drive - own.motor->torqueLostPerSpeed() * speeds_[i];
         }
+        if (rubsOnRails(i)) own.onRails = forceOnRails(i);
         own.goal.angle += own.goal.speed * seconds_;
     }
     std::swap(now_, next_);
