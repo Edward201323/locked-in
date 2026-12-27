@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "openable_part.h"
+
 namespace {
 
 Vec3 asOnScreen(Vec3 light) {
@@ -36,10 +38,14 @@ bool hasTableTopsOwnLook(const Part& part) {
 std::vector<PartLook> looksOf(const Part& part) {
     const double kWhitestPaint = 0.93;  // On the screen. It throws back 85 % of the light.
     if (hasTableTopsOwnLook(part)) return looksOfPlainTable(part);
-    const MaterialLook& look = part.look;
-    const Vec3 paleBlue{0.80, 0.93, 1};
-    const Vec3 ownColor = part.isPainted ? screenRgbOf(part.color) : look.bareColor;
-    const Vec3 color = ownColor * (1 - look.paleness) + paleBlue * look.paleness;
-    return {{meshKeyOf(part), scaling(stretchOfMesh(part)),
-             {color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(part.sizeMetres)}}};
+    const auto drawn = [&](const PartColor& ownColor, Vec3 size) {
+        const MaterialLook& look = part.look;
+        const Vec3 paleBlue{0.80, 0.93, 1};
+        const Vec3 bright = part.isPainted ? screenRgbOf(ownColor) : look.bareColor;
+        const Vec3 color = bright * (1 - look.paleness) + paleBlue * look.paleness;
+        return Material{color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(size)};
+    };
+    PartLook main{meshKeyOf(part), scaling(stretchOfMesh(part)), drawn(part.color, part.sizeMetres)};
+    if (!isOpenable(part)) return {main};
+    return {main, {meshKeyOf(part, PieceOfPart::Moving), matrixOf(movingPoseOf(part)), drawn(part.opening.color, formOf(part).front.size)}};
 }

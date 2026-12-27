@@ -141,7 +141,7 @@ void writeView(std::ostream& out, const StateSources& from) {
 }
 
 const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};
-const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "stl", "table", "so101"};
+const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "box_with_lid", "cabinet_with_door", "cabinet_with_drawer", "stl", "table", "so101"};
 
 void writePart(std::ostream& out, const Part& part, double floorZ) {
     const Vec3 size = part.sizeMetres * 100;

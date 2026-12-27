@@ -63,6 +63,12 @@ ShapeStart startOf(PartShape shape) {
             return {"cup", {0.07, 0.07, 0.07}};
         case PartShape::Bin:
             return {"bin", {0.12, 0.09, 0.05}};
+        case PartShape::BoxWithLid:
+            return {"box-with-lid", {0.12, 0.12, 0.08}};
+        case PartShape::CabinetWithDoor:
+            return {"door-cabinet", {0.12, 0.12, 0.10}};
+        case PartShape::CabinetWithDrawer:
+            return {"drawer-cabinet", {0.12, 0.12, 0.10}};
         case PartShape::Table:
             return {"table", {0.52, 0.40, 0.03}};
         case PartShape::Robot:

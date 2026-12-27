@@ -43,7 +43,7 @@ physics::BodyPlan bodyOfStl(const Part& part, const physics::Pose& pose, StlShap
     return plan;
 }
 
-// Of all but a robot, which is several.
+// Of all but a robot and what opens, which are several.
 physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) {
     const physics::Pose pose = physics::poseOf(worldFromPart(part, floorZ));
     const auto placed = [&](physics::BodyPlan plan) {
@@ -68,6 +68,9 @@ physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) 
             return ofShape(physics::table(part.sizeMetres, kTableCornerRadiusMetres));
         case PartShape::Stl:
             return bodyOfStl(part, pose, stlShapes);
+        case PartShape::BoxWithLid:
+        case PartShape::CabinetWithDoor:
+        case PartShape::CabinetWithDrawer:
         case PartShape::Robot:
             return {};
     }

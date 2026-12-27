@@ -150,6 +150,7 @@ add_executable(simulator
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/openable_mesh.cpp
   src/openable_part.cpp
   src/part_file.cpp
   src/part_looks.cpp
@@ -234,6 +235,7 @@ add_executable(simulator_tests
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/openable_mesh.cpp
   src/openable_part.cpp
   src/part_file.cpp
   src/part_looks.cpp

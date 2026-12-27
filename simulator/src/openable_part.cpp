@@ -1,10 +1,6 @@
 #include "openable_part.h"
 
-#include <optional>
-
-namespace {
-
-std::optional<physics::OpenableKind> kindOf(PartShape shape) {
+std::optional<physics::OpenableKind> openableKindOf(PartShape shape) {
     switch (shape) {
         case PartShape::BoxWithLid:
             return physics::OpenableKind::BoxWithLid;
@@ -17,18 +13,16 @@ std::optional<physics::OpenableKind> kindOf(PartShape shape) {
     }
 }
 
-}
-
 bool isOpenable(const Part& part) {
-    return kindOf(part.shape).has_value();
+    return openableKindOf(part.shape).has_value();
 }
 
 physics::OpenableForm formOf(const Part& part) {
-    return physics::formOf(*kindOf(part.shape), part.sizeMetres, wallMetres(part), part.opening.hingeSide);
+    return physics::formOf(*openableKindOf(part.shape), part.sizeMetres, wallMetres(part), part.opening.hingeSide);
 }
 
 Vec3 smallestSizeOf(const Part& part) {
-    return physics::smallestSizeOf(*kindOf(part.shape), wallMetres(part));
+    return physics::smallestSizeOf(*openableKindOf(part.shape), wallMetres(part));
 }
 
 physics::Pose movingPoseOf(const Part& part) {

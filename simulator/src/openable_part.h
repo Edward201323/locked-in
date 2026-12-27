@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "physics/openable_form.h"
@@ -8,6 +9,7 @@
 // The parts that open: a box with a lid, a cabinet with a door and one with a drawer. Their front looks along their own -x.
 // Only `isOpenable` may be asked of others.
 
+std::optional<physics::OpenableKind> openableKindOf(PartShape shape);
 bool isOpenable(const Part& part);
 
 physics::OpenableForm formOf(const Part& part);

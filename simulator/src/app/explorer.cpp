@@ -35,6 +35,12 @@ Kind kindOf(PartShape shape) {
             return {"Cup", Icon::Cup};
         case PartShape::Bin:
             return {"Bin", Icon::Bin};
+        case PartShape::BoxWithLid:
+            return {"Box with lid", Icon::BoxWithLid};
+        case PartShape::CabinetWithDoor:
+            return {"Cabinet", Icon::CabinetWithDoor};
+        case PartShape::CabinetWithDrawer:
+            return {"Cabinet", Icon::CabinetWithDrawer};
         case PartShape::Stl:
             return {"Mesh", Icon::Mesh};
         case PartShape::Table:
