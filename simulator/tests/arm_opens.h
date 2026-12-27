@@ -76,6 +76,8 @@ public:
         return thing.stands * hinge.inA * way * opposite(hinge.inB) * thing.plan.handle;
     }
 
+    const std::vector<double>& goals() const { return goals_; }  // Where its joints should be now, without what they sag.
+
 private:
     // Of the gripper. Its fingers meet the bar at -5 degrees, and how far it wants to go on is how hard they press: here with 2 N,
     // and the drawer needs 0.6 N. As hard as it can, turning the bar between them would cost as much as opening the lid.
@@ -159,6 +161,7 @@ private:
         return joints;
     }
 
+public:
     // Brings the place between the fingers to the bar, or some way back from it, with the bar across them.
     static void solve(std::vector<double>& joints, const physics::Pose& handle, double back, double tilt) {
         const Vec3 kBetween{-0.003, 0, -0.092};  // In the gripper's axes: the bar's middle when its fingers hold it by their tips.

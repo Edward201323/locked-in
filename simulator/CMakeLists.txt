@@ -311,8 +311,10 @@ add_executable(physics_tests
   tests/loose_tests.cpp
   tests/opening_tests.cpp
   tests/power_supply_tests.cpp
+  tests/real_grip_tests.cpp
   tests/real_run_tests.cpp
   src/app/arm_model.cpp
+  src/app/led_arm.cpp
   src/arm_body.cpp
   src/jointmap.cpp
   src/kinematics.cpp
