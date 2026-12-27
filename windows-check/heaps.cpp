@@ -4,6 +4,7 @@
 //   heaps --replay FILE [SHIFT [SECONDS]]  runs a file; SHIFT moves all by so many metres, SECONDS is how long it may take to rest (60)
 //   heaps --look FIRST COUNT THREADS KIND  as --run, and looks at every step of the first 3 seconds
 //   heaps --frames FIRST COUNT KIND        the slowest 1/60 s of each heap, on one core
+//   heaps --fall FIRST COUNT THREADS KIND  only the first 6 seconds, with the seeds of --look: for faults that are rare and come early
 //   heaps --nudge FILE COUNT THREADS MM    runs a file COUNT times, each time with every thing moved by up to MM and turned by up to 1 degree
 //   heaps --walls SEED KIND SECONDS         when a wall first went through another for good, and how fast they were
 //   heaps --detail FILE [SECONDS]          looks at every step: the deepest that two were in each other, for how long, and the largest
@@ -468,8 +469,8 @@ int main(int argc, char** argv) {
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);  // Whoever uses the computer goes first.
 #endif
     const std::string asked = argc > 1 ? argv[1] : "";
-    if ((asked == "--run" || asked == "--look") && argc == 6) {
-        const bool looksClosely = asked == "--look";
+    if ((asked == "--run" || asked == "--look" || asked == "--fall") && argc == 6) {
+        const bool looksClosely = asked == "--look", isShort = asked == "--fall";
         const unsigned long long first = std::strtoull(argv[2], nullptr, 10), count = std::strtoull(argv[3], nullptr, 10);
         const bool isMixed = std::string(argv[5]) == "mixed";
         std::printf("%s", kHeader);
@@ -479,9 +480,9 @@ int main(int argc, char** argv) {
         for (int t = 0; t < std::atoi(argv[4]); ++t) {
             threads.emplace_back([&] {
                 for (unsigned long long seed; (seed = next++) < first + count;) {
-                    if (looksClosely) seed = scattered(seed);
+                    if (looksClosely || isShort) seed = scattered(seed);
                     const HeapScene heap = heapOf(seed, isMixed);
-                    Outcome out = watch(heap, 60, looksClosely);
+                    Outcome out = watch(heap, isShort ? 6 : 60, looksClosely);
                     out.seed = seed;
                     std::lock_guard<std::mutex> lock(printing);
                     print(out, heap);

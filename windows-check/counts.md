@@ -2,6 +2,16 @@
 
 Unfinished: the laptop restarted at 04:28 on 27 December 2026 in the middle of a run. All numbers are per 10,000 heaps. Few events lie behind the small ones: 10 per 10,000 in 4,000 heaps is 4 heaps.
 
+**Correction, 27 December, 05:35: the rows "a wall sticks out through another" below are wrong.** They mostly counted edges that lie less than 1 mm too deep across a rim. Every counted heap was replayed with a stricter measure: in on one side of a wall and out on the opposite one. It finds the known stuck cases (all 135 of 05, 18 of 22 of 06) and flags none of the others. What is left:
+
+| Choice | alike | mixed |
+|---|---|---|
+| 240 | 5 of 10,000 heaps | 3 of 4,000 |
+| finer where needed, up to 4 | 2 of 4,000 | 4 of 4,000 |
+| the same, up to 2 | 1 of 4,000 | to do |
+
+That is far too few to compare the choices. 20,000 short heaps for each choice (`heaps --fall`) are running.
+
 ## What is done
 `heaps --look FIRST COUNT THREADS KIND`, always FIRST = 1. The seeds are scattered, so number k is seed `scattered(k)` in `heaps.cpp`, and every choice gets the same heaps.
 
