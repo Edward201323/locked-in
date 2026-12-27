@@ -1,15 +1,14 @@
 # The simulator's physics, checked on a Windows laptop
 
-**Unfinished.** Part 3 is still being counted, see `counts.md`.
-
-Checked: main at `a7627ae`. Compared with MuJoCo 4.2.0 and with formulas. Nothing in the physics was changed.
+Checked: main at `a7627ae`. Compared with MuJoCo 4.2.0 and with formulas. Then the physics was changed so that things that fall hard onto each other no longer sink into each other. What that brought is in `counts.md`. Parts 1 to 3 below are from before it.
 
 ## In short
 - All 95 physics tests pass on Windows.
 - In the plain scenes the simulator is right. Its numbers are within 5 % of the formulas, and mostly far closer.
 - The torques that hold the arm are the same in the simulator, in MuJoCo and in `arm_torques.py`, to 0.000001 N m.
 - MuJoCo and a hand calculation agree on when the loose arm tips, to 0.28 degrees.
-- **Fast falls in random heaps go wrong.** Things sink into each other by up to several centimetres for a moment. A few stay stuck in each other, and a few wobble for ever. Thin walls of cups and bins sometimes go right through each other and stay so. Finer steps cure most of the first kind. So far they do not cure the walls.
+- **Fast falls in random heaps go wrong.** Things sink into each other by up to several centimetres for a moment. A few stay stuck in each other, and a few wobble for ever. Thin walls of cups and bins sometimes go right through each other and stay so.
+- **Since the change** that is mostly gone: heaps with two things over 5 mm in each other went from 920 to 32 per 10,000 (alike) and from 3635 to 208 (mixed). What stays: cups that wobble for ever, and light things pressed into the floor by ones hundreds of times as heavy.
 
 ## 1. The tests on Windows
 95 tests in 21 groups, 0 failed. `--mark` is 3164999402083346149 here, the same in two runs. It need not be the Mac's number, as the two computers round the last digit differently.
@@ -110,27 +109,27 @@ The step is too long for fast spins. This was tried in a copy, not in the simula
 | 08, 09: at rest | never | after 10 s, 32 s |
 | 10: deepest | 7.0 mm | 4.2 mm |
 
-These ten were picked because they go wrong, so any change may seem to cure them. The counts over 4,000 heaps say more (`counts.md`). Finer steps only where something spins fast cut the deep moments from 920 to 28 per 10,000 (alike) and from 3635 to 1455 (mixed). Walls that stick out through others went from 142 to 112 and from 130 to 168, which may be chance.
+These ten were picked because they go wrong, so any change may seem to cure them. The counts over 4,000 heaps say more (`counts.md`).
 
-Letting things out of each other ten times as fast (`kFastestWayOut` 2 instead of 0.2) hardly helped. More steps cost time, so the Mac should decide whether to use shorter steps always, or only for things that spin fast.
+Letting things out of each other ten times as fast (`kFastestWayOut` 2 instead of 0.2) hardly helped.
 
 ### The ten bad runs
 The Mac replayed them and reports that they go wrong there too. 04 gets free there after 1.6 s.
 
 In `bad/`, each as few things as still show the fault, and as the whole heap (`-whole`). The number at the end of the name is the starting number (seed). The Mac may round differently, so load the file rather than the seed.
 
-| File | Fault |
-|---|---|
-| `01-deep-alike-4261` | 2 things, 10.8 mm in each other; 49 mm in the whole heap |
-| `02-deep-alike-2643` | 2 things, 12.9 mm |
-| `03-deep-alike-6263` | 6 things, 21.5 mm |
-| `04-stuck-mixed-863` | 4 things, 17 mm at the end |
-| `05-stuck-alike-10344` | 3 things, 1.25 mm at the end |
-| `06-stuck-alike-189` | 4 things, 1.23 mm at the end |
-| `07-energy-alike-1732` | 10 things, one gains 1.04 J |
-| `08-restless-alike-4097` | 5 things, never at rest |
-| `09-restless-alike-488` | 6 things, never at rest |
-| `10-squeezed-mixed-175` | 3 things, 7 mm into the floor |
+| File | Fault | Deepest in 5 s since the change |
+|---|---|---|
+| `01-deep-alike-4261` | 2 things, 10.8 mm in each other; 49 mm in the whole heap | 3.4 mm, into the floor; 19 mm in the whole heap |
+| `02-deep-alike-2643` | 2 things, 12.9 mm | 1.3 mm |
+| `03-deep-alike-6263` | 6 things, 21.5 mm | 0.2 mm |
+| `04-stuck-mixed-863` | 4 things, 17 mm at the end | 4.5 mm for 8 ms; 0.7 mm at the end |
+| `05-stuck-alike-10344` | 3 things, 1.25 mm at the end | 0.7 mm, no longer stuck |
+| `06-stuck-alike-189` | 4 things, 1.23 mm at the end | 0.4 mm, no longer stuck |
+| `07-energy-alike-1732` | 10 things, one gains 1.04 J | 2.7 mm, no energy gained |
+| `08-restless-alike-4097` | 5 things, never at rest | 0.2 mm, still never at rest |
+| `09-restless-alike-488` | 6 things, never at rest | 0.5 mm, at rest after 14 s |
+| `10-squeezed-mixed-175` | 3 things, 7 mm into the floor | 1.3 mm |
 
 These were picked to show each kind of fault, so they are not strictly the ten largest numbers.
 
@@ -140,11 +139,9 @@ These were picked to show each kind of fault, so they are not strictly the ten l
 `heap_scene.h` reads these files into the simulator's own `World`.
 
 ## What was not checked
-- The loose arm with working hinges, in the simulator. It is not in main.
 - The window, the graphics, and how fast the physics runs. They need the Mac.
 - A real arm. None was connected, and `--live` was never used.
 - The random heaps in MuJoCo. They were judged by shape, energy and rest alone.
-- The measure for walls that stick out: it still needs a look at some of the heaps that it counts.
 
 ## Run it again
     cmake -S windows-check -B build -G Ninja -DTINYXML2=path/to/tinyxml2

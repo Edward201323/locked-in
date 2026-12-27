@@ -1,6 +1,68 @@
-# Counts so far, and where to go on
+# Counts of what goes wrong in random heaps
 
-Unfinished: the laptop restarted at 04:28 on 27 December 2026 in the middle of a run. All numbers are per 10,000 heaps. Few events lie behind the small ones: 10 per 10,000 in 4,000 heaps is 4 heaps.
+All numbers are per 10,000 heaps. Few events lie behind the small ones: 10 per 10,000 in 4,000 heaps is 4 heaps.
+
+## The change that was built, 27 December
+What a step does more, and only where it is needed: it looks up to four times for what touches where something spins fast, it works out up to 16 times what squeezes a light thing under a heavy one, and its last check also finds what was not near when it began. The same 4,000 scattered heaps of each kind (`heaps --look`), before and after:
+
+| Fault | alike before | after | mixed before | after |
+|---|---|---|---|---|
+| over 5 mm deep for a moment | 920 | 32 | 3635 | 208 |
+| over 10 % of its size deep | 1215 | 30 | 3820 | 400 |
+| stuck at the end, over 2 x the allowed depth | 12 | 10 | 138 | 78 |
+| sticks through a wall at the end | 0 | 0 | 8 | 2 |
+| sticks through a wall for a moment | 165 | 18 | 552 | 22 |
+| the middle of a thing passed a wall of a cup or bin | 2 | 0 | 2 | 0 |
+| wobbles for ever | 105 | 115 | 198 | 208 |
+| gained over 1 % energy | 0 | 0 | 32 | 0 |
+| centre below the floor | 0 | 0 | 192 | 5 |
+| ms over 5 mm deep: middle, 90 %, most | 17, 54, 229 | 17, 38, 71 | 71, 300, 2350 | 38, 133, 346 |
+
+No fault comes more often beyond chance: for the wobbles p = 0.7 (alike) and 0.8 (mixed), counting only the heaps in which the two differ.
+
+**Walls.** "Through" here means in on one side of a wall and out on the opposite one, near the middle of the wall. One heap of 8,000 ends so after the change, 422228809809809 mixed: two bins hit each other at 3.4 m/s, 0.45 s after the start, and stay in each other. It ends so before the change too. Started 200 times with every thing moved by up to 1 mm, it ends so 88 times before and 47 times after.
+
+**Wobbles.** Nearly always a cup that leans on something and rocks on its round rim. Watched for 10 s after a minute, in mixed heaps, before and after: a corner goes 13 and 12 mm (middle of all such heaps), 83 and 73 mm (90 %), at up to 0.10 and 0.11 m/s (middle). One sees that. The change neither causes nor cures it.
+
+**What is left: a light thing under one that is hundreds of times as heavy.** Two heaps, 342868508938759 and 459600699747451 mixed, go below the floor in all of 200 slightly moved starts, and did so in 52 and 23 of them before. In the first a ball of 41 g lies under a metal ball of 24 kg. It comes out again within 0.4 s. In the second a ball of 0.3 g stays under a metal cup of 360 g for good. Before, it mostly got out.
+
+A 5 cm plastic thing on the floor and a box that falls on it from 0.1, 0.3 or 1 m, the deepest of the three:
+
+| The box is so many times as heavy | 17 | 58 | 138 | 193 | 342 | 653 | 1,548 |
+|---|---|---|---|---|---|---|---|
+| mm before | 8.3 | 50 | 49 | 49 | 49 | 37 | 50 |
+| mm after | 1.5 | 4.0 | 6.6 | 9.1 | 23 | 36 | 44 |
+
+## Time
+On this laptop, one core, nothing else running, five runs, middle (least to most). ms for the slowest 1/60 s of each of 120 heaps of each kind, first 3 s:
+
+| | alike before | after | mixed before | after |
+|---|---|---|---|---|
+| middle heap | 0.81 (0.81 to 0.82) | 1.42 (1.40 to 1.45) | 0.94 (0.93 to 0.94) | 1.55 (1.54 to 1.57) |
+| 90 of 100 | 2.12 (2.08 to 2.15) | 4.50 (4.46 to 4.58) | 2.19 (2.17 to 2.19) | 4.76 (4.72 to 4.84) |
+| slowest heap | 6.45 (6.43 to 6.61) | 8.73 (8.61 to 8.79) | 4.24 (4.16 to 4.27) | 9.55 (9.25 to 9.83) |
+| all steps together | 1 | 1.22 | 1 | 1.19 |
+
+A calm scene of 48 things, all awake, takes 0.645 ms before and 0.654 after, 1.4 % more (middle of 60 runs each; 0.633 to 0.671 and 0.639 to 0.669). It ends the same to the last bit.
+
+`physics_tests --timing`, the slowest 1/60 s in ms. The limit is 2. Lines that changed by more than 0.1 or are over the limit:
+
+| | before | after |
+|---|---|---|
+| heap of 1 cm shapes | **2.33** | **4.07** |
+| heap of 4 cm shapes | 1.74 | **3.00** |
+| heap of 20 cm shapes | 1.55 | **3.01** |
+| heap of 100 cm shapes | 1.63 | **2.79** |
+| arm sweeps a cup of ten balls away | 1.02 | 1.46 |
+| arm presses on a cup of ten balls | 1.00 | 1.35 |
+| three arms, inside each other at first | **14.5** | **14.2** |
+| the demo on top of another arm | **2.24** | **2.26** |
+| arms fall over onto things that open | **2.54** | **2.53** |
+| arms sweep those about | **2.03** | **2.02** |
+
+# Counts from before the change
+
+These helped to choose it. "Finer" stands for a copy of the simulator that cuts the step of the whole world (`finer_steps.py`), not for what was built.
 
 **Correction, 27 December, 05:35: the rows "a wall sticks out through another" below are wrong.** They mostly counted edges that lie less than 1 mm too deep across a rim. Every counted heap was replayed with a stricter measure: in on one side of a wall and out on the opposite one. It finds the known stuck cases (all 135 of 05, 18 of 22 of 06) and flags none of the others. What is left:
 
@@ -10,21 +72,16 @@ Unfinished: the laptop restarted at 04:28 on 27 December 2026 in the middle of a
 | finer where needed, up to 4 | 2 of 4,000 | 4 of 4,000 |
 | the same, up to 2 | 1 of 4,000 | to do |
 
-That is far too few to compare the choices. 20,000 short heaps for each choice (`heaps --fall`) are running.
+That is far too few to compare the choices.
 
-## What is done
+## What was counted
 `heaps --look FIRST COUNT THREADS KIND`, always FIRST = 1. The seeds are scattered, so number k is seed `scattered(k)` in `heaps.cpp`, and every choice gets the same heaps.
 
 | Choice | Environment | alike | mixed |
 |---|---|---|---|
 | 240 (as the simulator is) | FINER=1 | done, 1 to 10000 | done, 1 to 4000 |
 | finer where needed, up to 4 | FINER=redo | done, 1 to 4000 | done, 1 to 4000 |
-| the same, up to 2 | FINER=redo FINER_MOST=2 | done, 1 to 4000 | cut off after 481 heaps, do again |
-| up to 4, with the wall rule | FINER=redo FINER_WALLS=0.5 | to do | to do |
-| up to 8, with the wall rule | FINER=redo FINER_WALLS=0.5 FINER_MOST=8 | to do | to do |
-| 960 everywhere | FINER=4 | to do | to do |
-| 480 everywhere | FINER=2 | to do | to do |
-| finer where needed, nothing taken back | FINER=needed | to do | to do |
+| the same, up to 2 | FINER=redo FINER_MOST=2 | done, 1 to 4000 | cut off after 481 heaps |
 
 The program is `heaps.cpp` built with the copy that `finer_steps.py FOLDER` makes. The raw lines are only on the Windows laptop, in `tools/out/L_*.tsv`. `rates.py` makes these tables.
 
@@ -65,8 +122,6 @@ The program is `heaps.cpp` built with the copy that `finer_steps.py FOLDER` make
 
 **Finer steps where something spins fast do not cure the walls.** 142 to 112 is 57 heaps against 45, and 130 to 168 is 52 against 67. That may be chance both ways. In the two shrunk cases 05 and 06 finer steps did nearly cure it, but those were picked because the fault was there.
 
-To check first after the restart: replay some heaps where a wall sticks out, to see that this measure is right. It has only been seen at work in 05 and 06.
-
 ## Cost on one core next to 240, 60 scattered heaps of each kind, first 3 s
 | Choice | all together, alike / mixed | slowest 1/60 s of each heap: middle, 90 %, most, alike | mixed |
 |---|---|---|---|
@@ -90,7 +145,3 @@ In ms on this laptop, 13 heaps of each kind with up to 14 things, middle and slo
 | where needed, up to 2 | 45 | 4 |
 | up to 4, with the wall rule | 0 | 1 |
 | up to 8, with the wall rule | 0 | 0 |
-
-## Not tried
-- Cutting only the few things that spin fastest. The copy cuts the step of the whole world.
-- Anything with the arm in it.
