@@ -64,6 +64,7 @@ CameraAxes axesOf(const Viewpoint& from) {
 
 ViewCamera::ViewCamera(const Options& options, const SceneLayout& layout)
     : layout_(layout),
+      armLastSeen_(*layout.arm()),
       animatesViewChanges_(options.screenshotPath.empty() && options.tracedPath.empty() && options.benchFrames == 0),
       movedAt_(glfwGetTime()) {
     if (options.cameraPlacement) {
@@ -108,8 +109,26 @@ std::optional<ScreenPoint> ViewCamera::project(Vec3 point, ViewSize view) const 
     return ScreenPoint{x, y, depth};
 }
 
+void ViewCamera::followArm() {
+    const Part* const arm = layout_.arm();
+    if (arm) armLastSeen_ = *arm;
+    if (arm || !looksFromWrist_) return;
+    const Viewpoint onWrist = viewpoint();
+    freeView = poseOf({onWrist.eye, onWrist.target, 0});
+    goToPreset(ViewPreset::Home, {});
+}
+
+const Part& ViewCamera::armOrWhereItStood() const {
+    const Part* const arm = layout_.arm();
+    return arm ? *arm : armLastSeen_;
+}
+
+Mat4 ViewCamera::worldFromArm() const {
+    return worldFromPart(armOrWhereItStood(), layout_.floorZ);
+}
+
 CameraPose ViewCamera::besideArm(CameraPose fromStartingPlace) const {
-    const Mat4 worldFromArm = worldFromPart(layout_.arm(), layout_.floorZ);
+    const Mat4 worldFromArm = this->worldFromArm();
     const double turned = std::atan2(worldFromArm.at(1, 0), worldFromArm.at(0, 0));
     const Mat4 withoutLean = translation(transformPoint(worldFromArm, {})) * rotationAboutAxis({0, 0, 1}, turned);
     return {transformPoint(withoutLean, fromStartingPlace.eye), fromStartingPlace.headingRadians + turned,
@@ -132,9 +151,8 @@ void ViewCamera::goTo(const CameraPose& target, const std::vector<Vec3>& armOutl
         glide_.reset();
         return;
     }
-    const Mat4 worldFromArm = worldFromPart(layout_.arm(), layout_.floorZ);
-    const double standsAt = layout_.floorZ + layout_.arm().upMetres;
-    const GlideLimits limits{transformPoint(worldFromArm, kArmCentre), kClearOfArmMetres,
+    const double standsAt = layout_.floorZ + armOrWhereItStood().upMetres;
+    const GlideLimits limits{transformPoint(worldFromArm(), kArmCentre), kClearOfArmMetres,
                              standsAt + kEyeAboveSurfaceMetres};
     const CameraGlide path(freeView, target, limits, armOutline);
     glide_ = Glide{path, glfwGetTime()};

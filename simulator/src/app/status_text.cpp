@@ -45,15 +45,25 @@ std::string sliderRecordingText(const ArmSession& session, double frameStart) {
 }
 
 std::string leavingQuestion(const LeavingScene& leaving) {
-    const std::string question = "The scene is not saved. Save it before you ";
-    switch (leaving.to) {
-        case LeavingScene::To::Quit:
-            return question + "quit?";
-        case LeavingScene::To::NewScene:
-            return question + "start a new one?";
-        case LeavingScene::To::SavedScene:
-            return question + "open " + leaving.sceneToOpen + "?";
-    }
+    const auto whatNext = [&]() -> std::string {
+        switch (leaving.to) {
+            case LeavingScene::To::Quit:
+                return "quit";
+            case LeavingScene::To::NewScene:
+                return "start a new one";
+            case LeavingScene::To::SavedScene:
+                return "open " + leaving.sceneToOpen;
+        }
+    };
+    const std::string kept = " It has " + recordingsInWords(leaving.recordingCount) + ", kept either way.";
+    return "The world is not saved. Save it before you " + whatNext() + "?" + (leaving.recordingCount ? kept : "");
+}
+
+std::string deletingWorldQuestion(const WorldsState& worlds, const SceneEditor& editor) {
+    const std::string whichOne = worlds.picked == editor.sceneName() ? " It is the one that is open." : "";
+    const std::string with = worlds.recordingCount ? " with its " + recordingsInWords(worlds.recordingCount) : "";
+    return "Delete the world " + worlds.picked + "?" + whichOne + " It goes into the Trash" + with +
+           ", so you can get it back.";
 }
 
 std::optional<Notice> scenePageNews(const MenuState& menu, const SceneEditor& editor) {
@@ -78,13 +88,13 @@ std::string surroundingsQuestion(const SceneLayout& layout) {
     for (const Part& part : layout.parts) {
         if (part.shape == PartShape::Table) tables.push_back(&part);
     }
-    if (tables.empty()) return " This scene has no table, so the arm is only kept off the floor. Is that how it stands?";
+    if (tables.empty()) return " This world has no table, so the arm is only kept off the floor. Is that how it stands?";
     if (tables.size() > 1) {
         return " The arm is kept off the " + std::to_string(tables.size()) +
-               " tables of this scene. Is that how it really stands?";
+               " tables of this world. Is that how it really stands?";
     }
     const Vec3 size = tables[0]->sizeMetres;
-    return " The arm is kept off the table of this scene, " + centimetres(size.x, 0) + " x " + centimetres(size.y, 0) +
+    return " The arm is kept off the table of this world, " + centimetres(size.x, 0) + " x " + centimetres(size.y, 0) +
            " cm. Is that the table it stands on?";
 }
 
@@ -97,7 +107,7 @@ std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
     }
     const double intoTable = menu.recordingAndTable ? menu.recordingAndTable->intoTableMetres : 0;
     if (!isWorthSaying(intoTable)) return question;
-    return "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this scene. " +
+    return "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
            question;
 }
 
@@ -131,7 +141,7 @@ std::string toolHint(Tool tool, const Part& picked) {
 }
 
 Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
-    if (!menu.build.filesAskedAbout.empty() || menu.build.choosingScene || editor.allIsLocked()) return {};
+    if (!menu.build.filesAskedAbout.empty() || editor.allIsLocked()) return {};
     if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
     if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
     const std::string& name = editor.selected()->name;
@@ -150,8 +160,9 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
         return {motorQuestion(menu, editor), true};
     }
     if (menu.page == Page::ConfirmDelete) {
-        return {"Delete the recording " + menu.selectedRecording + "? This cannot be undone.", true};
+        return {"Delete the recording " + menu.selectedRecording + "? It goes into the Trash, so you can get it back.", true};
     }
+    if (menu.worlds.asksToDelete) return {deletingWorldQuestion(menu.worlds, editor), true};
     if (session.motorsOn() && session.closeRequested) {
         return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
@@ -167,7 +178,7 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
     const bool samplesArriving = readings.samplesPerSecond > 0;
     const bool isInTable = samplesArriving && isWorthSaying(armIntoTableMetres);
     const std::string inTable =
-        isInTable ? " Here it is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this scene." : "";
+        isInTable ? " Here it is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this world." : "";
     if (session.source == Source::LiveArm) {
         if (!samplesArriving) return {"Live: connecting to the arm...", false};
         return {"Live: following the real arm, " + rateText(readings) + "." + inTable, isInTable};
@@ -200,11 +211,13 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
         }
     }
     if (mustBeFinishedFirst(task)) return pinned;
+    const bool isWhereArmIsUsed = menu.open && (menu.section == Section::Arm || menu.section == Section::Recordings);
+    const bool hasArm = editor.layout().arm();
+    if (isWhereArmIsUsed && !hasArm && editor.notice.isWarning) return editor.notice;  // Why it cannot be added.
     if (session.notice.isWarning) return session.notice;
     if (onScenePage && !armWarns) return scenePageHint(menu, editor);
     if (!session.notice.text.empty()) return session.notice;
-    const bool hasSourcesToPick = menu.open && (menu.section == Section::Arm || menu.section == Section::Recordings);
-    if (pinned.text.empty() && hasSourcesToPick) return {"Nothing is arriving. Pick a source.", false};
+    if (pinned.text.empty() && isWhereArmIsUsed && hasArm) return {"Nothing is arriving. Pick a source.", false};
     return pinned;
 }
 

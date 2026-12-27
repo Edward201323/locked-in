@@ -152,8 +152,9 @@ Part* SceneLayout::find(int id) {
     return const_cast<Part*>(std::as_const(*this).find(id));
 }
 
-const Part& SceneLayout::arm() const {
-    return *std::find_if(parts.begin(), parts.end(), [](const Part& part) { return part.followsArm; });
+const Part* SceneLayout::arm() const {
+    const auto found = std::find_if(parts.begin(), parts.end(), [](const Part& part) { return part.followsArm; });
+    return found != parts.end() ? &*found : nullptr;
 }
 
 bool operator==(const Part& a, const Part& b) {
@@ -261,7 +262,7 @@ Range sideRangeOf(const Part& part, int axis) {
 
 void giveUsualMaterial(Part& part) {
     const bool isTable = part.shape == PartShape::Table;
-    part.isAnchored = isTable || !hasMaterial(part);
+    part.isAnchored = isTable;
     makeOf(part, isTable ? kTableTop : kPlastic);
 }
 

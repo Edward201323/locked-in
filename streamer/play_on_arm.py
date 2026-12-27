@@ -669,6 +669,20 @@ def play(
         signal.signal(signal.SIGINT, old_handler)
 
 
+def recording_file(session: str | None) -> pathlib.Path:
+    """The recording that is meant: a file as it is, else a name in RECORDINGS, or without either the newest there.
+
+    The simulator gives a whole path, as two of its worlds can each have a recording of the same name.
+    """
+    if session is None:
+        recordings = sorted(RECORDINGS.glob("*.txt"), key=lambda path: path.stat().st_mtime)
+        if not recordings:
+            sys.exit(f"No recordings in {RECORDINGS}. Make one with streamer/record.py first.")
+        return recordings[-1]
+    path = pathlib.Path(session)
+    return path if path.is_file() else RECORDINGS / f"{session.removesuffix('.txt')}.txt"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Play a recording back on the real SO-101 leader arm.")
     parser.add_argument("session", nargs="?", help="recording name or file (default: the newest one)")
@@ -688,15 +702,7 @@ def main() -> int:
         sys.stdout, sys.stderr = Quiet(sys.stdout), Quiet(sys.stderr)
         LIVE = True
 
-    if args.session is None:
-        recordings = sorted(RECORDINGS.glob("*.txt"), key=lambda path: path.stat().st_mtime)
-        if not recordings:
-            sys.exit(f"No recordings in {RECORDINGS}. Make one with streamer/record.py first.")
-        path = recordings[-1]
-    else:
-        path = pathlib.Path(args.session)
-        if not path.is_file():
-            path = RECORDINGS / f"{args.session.removesuffix('.txt')}.txt"
+    path = recording_file(args.session)
     samples = load_session(path)
     print(f"Recording: {path}")
 

@@ -75,15 +75,15 @@ TABLE = part("table", "table", (0.52, 0.40, TABLE_TOP), (0.09, 0.0, 0.0), materi
 ARM = '<part name="SO-101" shape="so101" x="0" y="0" up="0.03" turn_x="0" turn_y="0" turn_z="0" follows_arm="true"/>'
 
 
-def write_scene(folder: pathlib.Path, name: str, parts: list, gravity=EARTH) -> pathlib.Path:
+def write_scene(folder: pathlib.Path, name: str, parts: list, gravity=EARTH, usual=(ARM, TABLE)) -> pathlib.Path:
     file = folder / "scenes" / name / "scene.xml"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f'<scene version="3" floor="{FLOOR!r}" gravity="{gravity!r}">\n<view x="0.9" y="-1.1" z="0.6" heading="126" pitch="-22" table_grid="false"/>\n' + "\n".join([ARM, TABLE, *parts]) + "\n</scene>\n")
+    file.write_text(f'<scene version="3" floor="{FLOOR!r}" gravity="{gravity!r}">\n<view x="0.9" y="-1.1" z="0.6" heading="126" pitch="-22" table_grid="false"/>\n' + "\n".join([*usual, *parts]) + "\n</scene>\n")
     return file
 
 
 def open_scene(name: str) -> list[str]:
-    return ["wait 0.2", *M.OPEN, f"click-on {name}", "wait 0.1", M.READ, "wait-for gliding 0 5"]
+    return ["wait 0.2", *M.open_world(name), "wait-for gliding 0 5"]
 
 
 def moved_parts(a: dict, b: dict) -> list:
@@ -230,7 +230,7 @@ def stop_and_undo(c, root, port):
 
 def locked_while_it_runs(c, root, port):
     """While physics is on, playing or paused, no part and no gravity can be changed, and the menu says why. Camera, style, light and pictures work."""
-    why, refused = "Stop physics to change the scene.", "While physics is on, the scene cannot be changed. Stop physics first."
+    why, refused = "Stop physics to change the world.", "While physics is on, the world cannot be changed. Stop physics first."
     shelf = [part("shelf", "box", (0.1, 0.1, 0.02), (0.2, 0.1, 0.2), anchored=True), part("box", "box", (0.04,) * 3, (0.2, -0.1, 0.03))]
     tries = {
         "typing a place": M.typed("Part X", "3"), "Anchor": ["click-on Anchor"], "Copy": ["click-on Copy"], "Delete": ["click-on Delete"], "+ Part": ["click-on + Part"], "Undo": ["click-on Undo"],
@@ -271,6 +271,7 @@ def beside_a_recording(c, root, port):
     """Physics and a recording can play at once. Then only one button just says Stop, and each stops its own."""
     folder = M.make_folder(root, "recording", {"wave": M.wave(20)})
     write_scene(folder, "drop", [part("box", "box", (0.04,) * 3, (0.2, 0.1, 0.4))])
+    M.give_recordings_to(folder, "drop")
     play_on_screen = ["click-on Recordings", "click-on wave", "click-on Move the real arm", "click-on Play", "wait 0.5"]
     for size in ((1280, 800), (900, 600)):
         run = M.simulate(folder, port, [
@@ -296,7 +297,8 @@ def the_same_end(c, root, port):
     folder = M.make_folder(root, "same", {})
     write_scene(folder, "heap", HEAP)
     ends = {}
-    for name, speed, first, wait in (("once", "1×", [], 9), ("again", "1×", ["click-on Play physics", "wait 1", "click-on Stop physics"], 9), ("at half the speed", "½×", [], 18)):
+    # The arm gives way a little where the heap hits it, and the cylinder rolls off the table and 4 m across the floor. It stands after 12 s.
+    for name, speed, first, wait in (("once", "1×", [], 14), ("again", "1×", ["click-on Play physics", "wait 1", "click-on Stop physics"], 14), ("at half the speed", "½×", [], 28)):
         run = M.simulate(folder, port, [*open_scene("heap"), "state start", "click-on World", f"click-on {speed}", *first, "click-on Play physics", f"wait {wait}", "state a", "wait 0.3", "state b", "quit"], M.STUDIO)
         c.ran_clean(run)
         c(f"{name}: all has come to rest", not moved_parts(run["a"], run["b"]) and seconds(run["b"]) > seconds(run["a"]) > 8, (moved_parts(run["a"], run["b"]), seconds(run["a"])))
@@ -484,6 +486,32 @@ def standing_robot(c, root, port):
     c("... which stays up", 0.3 < max(sag) < 3, sag)
 
 
+def without_the_arm(c, root, port):
+    """Physics plays in a scene without the arm, whether it is opened so or the arm is deleted, and also with nothing left at all. Where the arm stood nothing is in the way."""
+    folder = M.make_folder(root, "no-arm", {})
+    radius = 0.02
+    ball = part("ball", "ball", (2 * radius,) * 3, (0.0, 0.0, 0.3))
+    heap = [part(f"box-{n}", "box", (0.04,) * 3, (0.2 + 0.005 * n, -0.1, 0.03 + 0.05 * n), material="Wood") for n in range(3)]
+    write_scene(folder, "with", [*heap])
+    write_scene(folder, "without", [ball, *heap], usual=(TABLE,))
+    write_scene(folder, "nothing", [], usual=())
+    play = ["click-on Play physics", "wait 2"]
+    run = M.simulate(folder, port, [
+        *open_scene("without"), "state start", *play, "state later", "click-on Arm", "wait 0.1", "click-on Add SO-101", "wait 0.1", "state not_added", "click-on Home", "click-on Stop physics", "wait 0.1", "state stopped",
+        *open_scene("with"), *M.DELETE_ARM, "state deleted", *play, "state deleted_later", "key cmd-z", "wait 0.1", "state not_undone", "click-on Stop physics", "wait 0.1", "key cmd-z", "wait 0.1", "state undone", *play, "state undone_later", "click-on Stop physics",
+        *open_scene("nothing"), "state empty", *play, "state empty_later", "click-on Stop physics", "wait 0.1", "state empty_stopped", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    start, later = places(run["start"]), places(run["later"])
+    c.near("a ball that is let go where the arm stood lands on the table", later["ball"].z - FLOOR, TABLE_TOP + radius, 0.001)
+    c("... and the boxes on the table, one on the other", all(TABLE_TOP < later[f"box-{n}"].z - FLOOR < start[f"box-{n}"].z - FLOOR + 0.001 for n in range(3)), later)
+    c("Stop puts all back", places(run["stopped"]) == start, run["stopped"]["places"])
+    c("while it plays the arm cannot be added, and that is said", M.followers(run["not_added"]) == [] and "Stop physics first" in run["not_added"]["status"], run["not_added"]["status"])
+    c("after the arm is deleted physics plays as well", run["deleted_later"]["physics"] == "playing" and seconds(run["deleted_later"]) > 1 and "SO-101" not in places(run["deleted_later"]), run["deleted_later"]["places"])
+    c("while it plays Undo does not bring it back", M.followers(run["not_undone"]) == [], run["not_undone"]["status"])
+    c("once it is back its motors hold it again", M.followers(run["undone"]) == ["SO-101"] and max(abs(load) for load in M.numbers(run["undone_later"], "motor_loads")) > 1 and not M.numbers(run["deleted_later"], "motor_loads"), run["undone_later"]["motor_loads"])
+    c("with nothing in the scene the clock goes all the same", run["empty"]["parts"] == "" and seconds(run["empty_later"]) > 1 and run["empty_stopped"]["physics"] == "off", (run["empty"]["parts"], run["empty_later"]["physics_seconds"]))
+
+
 def parts_inside_each_other(c, root, port):
     """A scene whose parts are inside each other throws nothing about."""
     folder = M.make_folder(root, "inside", {})
@@ -504,8 +532,9 @@ def parts_inside_each_other(c, root, port):
 
 
 SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, ball_into_a_cup, waits_for_big_files,
-             standing_robot, parts_inside_each_other]
+             standing_robot, without_the_arm, parts_inside_each_other]
+ALONE = (buttons, waits_for_big_files)  # They measure how fast time goes and how many pictures there are in a second.
 
 
 if __name__ == "__main__":
-    sys.exit(M.run_in_turns([M.named_in_the_command(SCENARIOS)], "physics"))
+    sys.exit(M.run_in_turns([M.for_this_turn(M.named_in_the_command(SCENARIOS), ALONE)], "physics"))

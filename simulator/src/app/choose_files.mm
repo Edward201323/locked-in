@@ -13,7 +13,7 @@ void askForStlFiles(GLFWwindow* window, std::vector<std::filesystem::path>& chos
     NSOpenPanel* const panel = [NSOpenPanel openPanel];
     panel.allowsMultipleSelection = YES;
     panel.canChooseDirectories = NO;
-    panel.message = @"Pick STL files to add to the scene";
+    panel.message = @"Pick STL files to add to the world";
     panel.prompt = @"Add";
     UTType* const stl = [UTType typeWithFilenameExtension:@"stl"];
     if (stl) panel.allowedContentTypes = @[ stl ];

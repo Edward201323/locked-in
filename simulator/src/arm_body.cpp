@@ -67,6 +67,10 @@ physics::Quat turnOfHinge(Vec3 axis) {
 
 }
 
+// All of the arm is printed plastic, and so has the friction of every other plastic part: 0.4 on a table top. That is an
+// estimate, and it decides when a loose arm slides. Printed on printed plastic was measured at 0.12 to 0.38, by how it lay
+// (doi.org/10.1177/1464420720978997), and nothing was found for printed plastic on a table. To measure this arm's: tilt a board
+// under it, folded, until it slides. The tangent of that angle is the friction.
 ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& meshes, const std::vector<double>& foldedJoints) {
     ArmPieces pieces;
     pieces.ofLink.resize(robot.links.size());
@@ -104,7 +108,7 @@ ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& mes
 }
 
 ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pieces, const Pose& base,
-                  const std::vector<double>& jointValues, const ArmMotors& motors) {
+                  const std::vector<double>& jointValues, const ArmMotors& motors, physics::Motion motionOfBase) {
     const int links = static_cast<int>(robot.links.size());
     // Each link's place in the body that it is a part of. The joints come in the order in which they hang on each other.
     std::vector<int> leader(links);
@@ -128,7 +132,8 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
         if (own.kg > 0) masses[leader[link]] = physics::together(masses[leader[link]], physics::movedBy(own, inBody[link]));
     }
 
-    ArmInWorld arm{std::vector<int>(links, -1), std::vector<int>(robot.joints.size(), -1)};
+    ArmInWorld arm{-1, std::vector<int>(links, -1), std::vector<int>(robot.joints.size(), -1)};
+    arm.supply = world.addSupply({motors.volts, motors.supplyOhms});
     const auto addBody = [&](int link) {
         if (masses[link].kg > 0) plans[link].mass = masses[link];
         const int body = world.add(plans[link]);
@@ -136,9 +141,10 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
             if (leader[k] == link) arm.bodyOfLink[k] = body;
         }
     };
-    plans[robot.root].motion = physics::Motion::Still;
+    plans[robot.root].motion = motionOfBase;
     plans[robot.root].pose = base;
     addBody(robot.root);
+    arm.base = arm.bodyOfLink[robot.root];
     for (size_t i = 0; i < robot.joints.size(); ++i) {
         const Joint& joint = robot.joints[i];
         if (joint.type != JointType::Revolute) continue;
@@ -153,7 +159,9 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
         hinge.highest = joint.upper + more.above * kRadiansPerDegree;
         hinge.angle = jointValues[i];
         for (const JointGear& gear : motors.gears) {
-            if (joint.name == gear.joint) hinge.motor = servoMotor(motors.kind, motors.volts, gear.gear);
+            if (joint.name != gear.joint) continue;
+            const Servo servo = servoOf(motors.kind, motors.volts, gear.gear);
+            hinge.motor = servo.motor, hinge.friction = servo.friction, hinge.supply = arm.supply;
         }
         arm.hingeOfJoint[i] = world.addHinge(hinge);
     }

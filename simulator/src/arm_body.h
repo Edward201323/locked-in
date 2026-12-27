@@ -24,9 +24,13 @@ struct ArmPieces {
 ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& meshes, const std::vector<double>& foldedJoints);
 
 struct ArmInWorld {
+    int base = -1;                  // The body of its root.
     std::vector<int> bodyOfLink;    // Links that are fixed to each other are one body.
     std::vector<int> hingeOfJoint;  // -1 for a joint that is fixed.
+    int supply = -1;                // That feeds all of its motors.
 };
-// Its root stands still at `base`. `jointValues` has one angle for each joint of the robot, and the motors hold them.
+// Its root is at `base`, where it stands still or is free. `jointValues` has one angle for each joint of the robot, and the
+// motors hold them.
 ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pieces, const physics::Pose& base,
-                  const std::vector<double>& jointValues, const ArmMotors& motors = kArmMotors);
+                  const std::vector<double>& jointValues, const ArmMotors& motors = kArmMotors,
+                  physics::Motion motionOfBase = physics::Motion::Still);

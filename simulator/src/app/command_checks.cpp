@@ -109,7 +109,7 @@ struct Contact {
 
 Contact contactWith(Obstacle obstacle, const Arm& arm, const ArmCollision& collision,
                     const std::vector<Mat4>& linkPoses) {
-    if (obstacle == Obstacle::Table) return {collision.surfacePenetrationMetres(linkPoses), ""};
+    if (obstacle == Obstacle::Table) return {collision.surfacePenetrationMetres(linkPoses).value(), ""};
     const SelfCollision::Nearest nearest = collision.nearestParts(linkPoses);
     if (nearest.linkA < 0) return {-nearest.distanceMetres, ""};
     const std::string& partA = arm.robot.links[nearest.linkA].name;

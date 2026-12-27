@@ -9,7 +9,8 @@ Works like test_play.py. The arm is moved by the sliders and by recordings made 
 `last_sample` where the sliders, the recording or the real arm have it.
 
 `the_arm_is_sent_the_same` is the one that keeps the real arm safe: whatever physics does, not one byte that goes to it may differ. It runs the
-real scripts against pretend servos.
+real scripts against pretend servos. So does `without_it_nothing_reaches_the_real_arm`: with no arm in the scene no script that could reach the real
+one is started.
 """
 import math
 import pathlib
@@ -25,7 +26,7 @@ import check_fk  # noqa: E402
 import test_menu as M  # noqa: E402
 import test_play as Y  # noqa: E402
 
-FULL = 3  # degrees behind its goal at which a motor does all it can
+FULL = 10  # degrees behind its goal at which a motor does all it can
 TOP = Y.TABLE_TOP  # metres above the floor, on which the arm stands
 OPEN, SHUT = 0.35, 0.0
 REST = [*(math.degrees(turn) for turn in M.REST[:5]), M.REST[5]]
@@ -157,7 +158,8 @@ def pushes_and_is_stopped(c, root, port):
     for anchored in (False, True):
         folder = M.make_folder(root, f"push-{anchored}", {"sweep": sweep})
         Y.write_scene(folder, "box", [box("box", (0.04, 0.04, 0.05), (0.24, 0.0), 50, anchored=anchored)])
-        run = M.simulate(folder, port, [*on_screen_only("sweep"), *Y.open_scene("box"), "state start", "click-on Play physics", *PLAY, f"wait {lasts(sweep) - 2}", "state swept", "quit"], M.STUDIO)
+        M.give_recordings_to(folder, "box")
+        run = M.simulate(folder, port, [*Y.open_scene("box"), *on_screen_only("sweep"), "state start", "click-on Play physics", *PLAY, f"wait {lasts(sweep) - 2}", "state swept", "quit"], M.STUDIO)
         c.ran_clean(run)
         start, swept = Y.places(run["start"])["box"], Y.places(run["swept"])["box"]
         gap, load = behind(run["swept"])[M.PAN], loads(run["swept"])[M.PAN]
@@ -171,14 +173,15 @@ def pushes_and_is_stopped(c, root, port):
 
 
 def grips_and_lets_slip(c, root, port):
-    """The gripper lifts a box of 20 g and holds it for 10 s. The same box nine times as heavy slips out of it: it is slippery."""
-    at, side, slippery = (0.24, 0.0), 0.03, 0.015
+    """The gripper lifts a box of 20 g and holds it for 10 s. The same box fifteen times as heavy slips out of it: it is slippery."""
+    at, side, slippery = (0.24, 0.0), 0.03, 0.008
     low, high = beside(*at, side, 0.012), beside(*at, side, 0.075, 10)
     lift = motion((2, high), (1.2, low), (0.3, low), (1, with_gripper(low, SHUT)), (0.4, with_gripper(low, SHUT)), (1.5, with_gripper(high, SHUT)), (13, with_gripper(high, SHUT)))
-    for grams in (20, 180):
+    for grams in (20, 300):  # By what its motor and its gears hold, it could bear 230 g.
         folder = M.make_folder(root, f"grip-{grams}", {"lift": lift})
         Y.write_scene(folder, "box", [box("box", (side,) * 3, at, grams, slippery)])
-        run = M.simulate(folder, port, [*on_screen_only("lift"), *Y.open_scene("box"), "state start", "click-on Play physics", *PLAY, "click-on Arm", "wait 6.9", "state lifted", "shot lifted", "wait 10", "state later", "quit"], M.STUDIO)
+        M.give_recordings_to(folder, "box")
+        run = M.simulate(folder, port, [*Y.open_scene("box"), *on_screen_only("lift"), "state start", "click-on Play physics", *PLAY, "click-on Arm", "wait 6.9", "state lifted", "shot lifted", "wait 10", "state later", "quit"], M.STUDIO)
         c.ran_clean(run)
         start, lifted, later = (Y.places(run[name])["box"] for name in ("start", "lifted", "later"))
         if grams == 20:
@@ -257,7 +260,8 @@ P.LIVE = True
 P.time = clock = Clock()
 servos = Servos(clock, T.REST)
 if args.session:
-    samples = load_session(here / "recordings" / (args.session + ".txt"))
+    P.RECORDINGS = here / "recordings"
+    samples = load_session(P.recording_file(args.session))
     code = P.play(servos, T.CAL, samples, 1, args.udp_port, args.from_anywhere)
 else:
     code = D.drive(servos, T.CAL, D.Goals(), args.udp_port)
@@ -268,16 +272,28 @@ sys.exit(code)
 
 def the_arm_is_sent_the_same(c, root, port):
     """On pretend servos: what the program sends to the scripts that move the real arm, and what those send to its motors, is the same byte for byte with
-    physics on and off."""
-    def told(name, physics, steps):
-        folder = M.make_folder(root, f"{name}-{physics}", {"wave": M.wave(5)})
+    physics on and off, with the arm on screen anchored and loose, where a loose one had tipped over before, and wherever the one on screen stood until
+    then."""
+    # On screen only it reaches out until it falls over, and goes back to rest where it lies.
+    tips_over = ["click-on Arm", "click-on Move the real arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5", "slide Shoulder lift 0.9", "slide Elbow 0.2", "slide Wrist flex 0.5", "wait 5", "click-on Done",
+                 "wait-for source None 20", "click-on Move the real arm", "click-on Home"]
+
+    stretched = ["pose 0 0 0 0 0 0", "wait 0.1"]  # As the arm on screen began before it began folded.
+
+    def told(name, physics, steps, loose=False, first=()):
+        folder = M.make_folder(root, f"{name}-{physics}-{loose}-{len(first)}", {"wave": M.wave(5)})
         for script in ("drive_arm.py", "play_on_arm.py"):
             (folder / "streamer" / script).write_text(f"#!{sys.executable}\n" + PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
         # In the way: a tower, a box that the arm cannot move, and one under the gripper.
         Y.write_scene(folder, "full", [*(box(f"tower-{n}", (0.03,) * 3, (0.2, 0.1)).replace(f'up="{TOP!r}"', f'up="{TOP + 0.03 * n!r}"') for n in range(5)), box("under it", (0.05,) * 3, (0.12, 0.0)),
-                                       Y.part("in the way", "box", (0.04, 0.04, 0.3), (0.2, -0.1, TOP), anchored=True)])
-        run = M.simulate(folder, port, [*Y.open_scene("full"), *(["click-on Play physics", "wait 0.2"] if physics else []), "state start", *steps(physics), "quit"], M.STUDIO, timeout=150)
+                                       Y.part("in the way", "box", (0.04, 0.04, 0.3), (0.2, -0.1, TOP), anchored=True)],
+                      usual=(Y.ARM.replace("/>", ' anchored="false"/>') if loose else Y.ARM, Y.TABLE))
+        M.give_recordings_to(folder, "full")
+        run = M.simulate(folder, port, [*Y.open_scene("full"), "state placed", *(["click-on Play physics", "wait 0.2"] if physics else []), *(tips_over if loose else []), *first, "state start", *steps(physics), "quit"], M.STUDIO, timeout=200)
         c.ran_clean(run)
+        placed, start, end = (Y.places(run[state])["SO-101"] for state in ("placed", "start", "end"))
+        if loose: c(f"{name}: the loose arm had fallen over", start.upright() > 45, start.upright())
+        c(f"{name}: the arm on screen stood where it was placed, to the last digit" + (", though it is loose" if loose else ""), end == placed, (placed, end))
         c(f"{name}: physics was " + ("on, and the arm pushed things about" if physics else "off"), bool(Y.moved_parts(run["start"], run["end"])) == physics == (run["end"]["physics"] != "off"), run["end"]["places"])
         return run, *((folder / "streamer" / log).read_bytes() for log in ("heard.log", "sent.log"))
 
@@ -288,24 +304,32 @@ def the_arm_is_sent_the_same(c, root, port):
     on_arm = lambda physics: ["click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 6", "state end", "wait-for source None 30"]
 
     once = lambda log: b"\n".join(line for line, before in zip(log.split(b"\n"), [None, *log.split(b"\n")]) if line != before)
-    (without, heard, sent), (with_it, heard_on, sent_on) = told("sliders", False, drive), told("sliders", True, drive)
+    (without, heard, sent), (with_it, heard_on, sent_on), (with_loose, heard_loose, sent_loose) = told("sliders", False, drive), told("sliders", True, drive), told("sliders", True, drive, loose=True)
+    before, heard_before, sent_before = told("sliders", False, drive, first=stretched)
     c("sliders: the script was told a pose for each slide, and to finish", heard.count(b"\n") == len(slides) + 1 and heard.endswith(b"q\n"), heard)
     c("sliders: with physics on it was told the same, byte for byte", heard_on == heard, (heard, heard_on))
+    c("sliders: ... and with a loose arm on screen", heard_loose == heard, (heard, heard_loose))
+    c("sliders: ... and with one that did not begin folded", heard_before == heard and math.dist(pose(before["start"]), pose(without["start"])) > 50, (heard, heard_before))
     # Else the moment of the next slide, which no two runs share, would decide which goals are sent. The script keeps each joint within its slider's
     # ends, and the arm at rest is a degree past one.
     def still_to_go(state):
         asked = [min(max(goal, low), high) for goal, low, high in zip(*(M.numbers(state, key) for key in ("slider_goal", "slider_low", "slider_high")))]
         return max(math.degrees(abs(a - b)) for a, b in zip(asked[:5], M.numbers(state, "last_sample")))
-    left = [still_to_go(run[f"slid_{n}"]) for run in (without, with_it) for n in range(len(slides))]
+    left = [still_to_go(run[f"slid_{n}"]) for run in (without, with_it, with_loose, before) for n in range(len(slides))]
     c("sliders: each slide had arrived before the next", max(left) < 0.2, left)
     # While it waits it sends the last goal again and again, for as long as the program takes to the next slide.
     c("sliders: the motors were sent many goals", once(sent).count(b"Goal_Position") > 300, once(sent).count(b"Goal_Position"))
     c("sliders: with physics on they were sent the same, byte for byte", once(sent_on) == once(sent), (len(once(sent)), len(once(sent_on))))
+    c("sliders: ... and with a loose arm on screen", once(sent_loose) == once(sent), (len(once(sent)), len(once(sent_loose))))
+    c("sliders: ... and with one that did not begin folded", once(sent_before) == once(sent), (len(once(sent)), len(once(sent_before))))
     c("sliders: the arm on screen was where it was measured, with physics on too", max(behind(with_it["end"])) < 0.01 and with_it["end"]["last_sample"] == without["end"]["last_sample"], (with_it["end"]["arm_pose"], without["end"]["last_sample"]))
 
-    (_, heard, sent), (_, heard_on, sent_on) = told("recording", False, on_arm), told("recording", True, on_arm)
+    (_, heard, sent), (_, heard_on, sent_on), (_, heard_loose, sent_loose) = told("recording", False, on_arm), told("recording", True, on_arm), told("recording", True, on_arm, loose=True)
+    _, heard_before, sent_before = told("recording", False, on_arm, first=stretched)
     c("recording: the motors were sent many goals", sent.count(b"Goal_Position") > 300, sent.count(b"Goal_Position"))
     c("recording: with physics on all was the same, byte for byte", (heard_on, sent_on) == (heard, sent), (len(heard), len(heard_on), len(sent), len(sent_on)))
+    c("recording: ... and with a loose arm on screen", (heard_loose, sent_loose) == (heard, sent), (len(heard), len(heard_loose), len(sent), len(sent_loose)))
+    c("recording: ... and with one that did not begin folded", (heard_before, sent_before) == (heard, sent), (len(heard), len(heard_before), len(sent), len(sent_before)))
 
 
 def a_recording_is_saved_the_same(c, root, port):
@@ -318,15 +342,75 @@ def a_recording_is_saved_the_same(c, root, port):
     c.ran_clean(run)
     blocked = run["blocked"]
     c("physics had the arm somewhere else", behind(blocked)[M.PAN] > 20 and behind(blocked)[M.ELBOW] > 0.3, behind(blocked))
-    names = run.recordings()
-    c("one recording was saved", len(names) == 1, names)
-    samples = [[float(word) for word in line.split()[2:8]] for line in (folder / "streamer" / "recordings" / f"{names[0]}.txt").read_text().splitlines() if not line.startswith("#")]
+    files = list((folder / "scenes" / "post" / "recordings").glob("*.txt"))
+    c("one recording was saved, in the folder of the world that is open", len(files) == 1 and not run.recordings(), files)
+    samples = [[float(word) for word in line.split()[2:8]] for line in files[0].read_text().splitlines() if not line.startswith("#")]
     goal = M.numbers(blocked, "slider_goal")
     c("the recording goes to just where the sliders were", min(max(abs(a - b) for a, b in zip(sample, goal)) for sample in samples) < 2e-5, goal)
     c("... and ends at rest", max(abs(a - b) for a, b in zip(samples[-1], M.REST)) < 1e-4, samples[-1])
 
 
-SCENARIOS = [sags_and_is_put_back, shows_who_cannot, pushes_and_is_stopped, grips_and_lets_slip, follows_the_real_arm, the_arm_is_sent_the_same, a_recording_is_saved_the_same]
+def stays_while_its_motors_are_on(c, root, port):
+    """While the sliders or a recording drive the real arm, here a pretend one, the one on screen cannot be taken away."""
+    M.stays_while_in_use(c, root, port, {
+        "driven": (["click-on Arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait-for have_ranges 1 5", "slide Elbow 0.2"], "wait 1.5", "Done", 'Press "Done" first.', ("button", "key", "undo")),
+        "played on": (["click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play"], "wait 1.5", "Stop: back to rest", 'Press "Stop: back to rest" first.', ("button", "key", "undo")),
+    })
+
+
+def without_it_nothing_reaches_the_real_arm(c, root, port):
+    """With no arm in the scene no script is started that could reach the real one, and no goal is sent: not by a button, not by a key, and not where
+    `--play` began. Every script here is a stand-in with pretend servos, and writes down that it was started."""
+    def folder_that_tells(name):
+        folder = M.make_folder(root, name, {"wave": M.wave(5)})
+        for script in M.STAND_INS:
+            file = folder / "streamer" / script
+            body = PRETEND_SERVOS.format(streamer=str(M.STREAMER)) if script in ("drive_arm.py", "play_on_arm.py") else M.STAND_INS[script].format(streamer=str(M.STREAMER))
+            file.write_text(f"#!{sys.executable}\nwith open({str(folder / 'started')!r}, 'a') as started: print({script!r}, file=started)\n" + body)
+        return folder
+    started = lambda folder: (folder / "started").read_text().split() if (folder / "started").exists() else []
+    logs = lambda folder: [log.name for log in (folder / "streamer").glob("*.log") if log.stat().st_size]
+    drive, play_on_arm = ["click-on Arm", "click-on Edit servos / move gripper"], ["click-on Recordings", "click-on wave", "click-on Play"]
+    record = ["click-on Recordings", "click-on + New recording", "wait 0.1"]
+
+    # First that these stand-ins do tell.
+    folder = folder_that_tells("with the arm")
+    run = M.simulate(folder, port, [*drive, "click-on Switch the motors on", "wait-for have_ranges 1 5", "slide Elbow 0.4", "wait 0.5", "state driven", "click-on Done", "wait-for source None 30", "click-on Follow live arm", "wait-for source Live 5", "wait 0.5", "click-on Stop following", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("with the arm the same buttons start the scripts and send goals", started(folder) == ["drive_arm.py", "stream_angles.py"] and set(logs(folder)) == {"heard.log", "sent.log"}, (started(folder), logs(folder)))
+
+    ways = {  # What is open when the arm is deleted, and what is pressed then.
+        "the buttons of the Arm page": ([], ["click-on Arm", *(step for button in ("Follow live arm", "Edit servos / move gripper", "Move the real arm") for step in (f"click-on {button}", "wait 0.3"))]),
+        "the question before the motors go on": ([*drive, "wait 0.1", "state asked"], ["click-on Arm", "wait 0.2"]),
+        "the question before a recording is played on the arm": ([*play_on_arm, "wait 0.1", "state asked"], ["click-on Recordings", "wait 0.2", "click-on Play", "key space", "key enter", "wait 0.2"]),
+        "the buttons and keys of a recording": ([], [*play_on_arm, "wait 0.2", "key space", "wait 0.2", "key enter", "click-on Move the real arm", "click-on Play", "key space", "wait 0.3"]),
+        "a recording on screen only": (["click-on Recordings", "click-on wave", "click-on Move the real arm"], ["click-on Recordings", "click-on Play", "wait 0.2", "key space", "wait 0.3"]),
+        "a new recording by hand": ([*record], ["click-on Recordings", "click-on Start", "focus 1", "key enter", "wait 0.3", "key space", "wait 3.5"]),
+        "a new recording with the sliders": ([*record, "click-on Use the real arm"], ["click-on Recordings", "click-on Start", "focus 1", "key enter", "wait 0.3", "key space", "wait 3.5"]),
+        "a scene without it that is opened": ([*M.DELETE_ARM, *M.save_as("no arm"), "click-on Undo", *drive, "wait 0.1", "state asked", "click-on Home", *M.OPEN, "click-on no arm", "click-on Open", "click-on Do not save", "wait 0.1", M.READ, "wait 0.2"], ["click-on Arm", "wait 0.2", "click-on Follow live arm", "wait 0.3"]),
+    }
+    for n, (way, (before, then)) in enumerate(ways.items()):
+        folder = folder_that_tells(f"way {n}")
+        is_opened = "opened" in way
+        run = M.simulate(folder, port, ["wait 0.3", *before, *([] if is_opened else M.DELETE_ARM), "state gone", *then, "state tried", "wait 0.5", "quit"], M.STUDIO)
+        c.ran_clean(run)
+        gone, tried = run["gone"], run["tried"]
+        c(f"{way}: the arm was not there", M.followers(gone) == [] and M.followers(tried) == [], tried["parts"])
+        if "asked" in run.states: c(f"{way}: ... and the question had been asked", "Switch the motors on" in run["asked"]["controls"], run["asked"]["controls"])
+        c(f"{way}: no script was started", started(folder) == [], started(folder))
+        c(f"{way}: ... so no motor heard anything", logs(folder) == [], logs(folder))
+        c(f"{way}: nothing runs, and nothing asks to switch motors on", (tried["source"], tried["motors_on"], tried["countdown_left"]) == ("None", "0", "0") and "Switch the motors on" not in tried["controls"], (tried["source"], tried["controls"]))
+
+    folder = folder_that_tells("begun with --play")
+    run = M.simulate(folder, port, ["wait-for source Recording 5", *M.DELETE_ARM, "state not_deleted", "click-on Stop", "wait 0.2", *M.DELETE_ARM, "state gone", "key space", "click-on Recordings", "click-on wave", "click-on Play", "key space", "wait 0.5", "state tried", "quit"], M.STUDIO + ["--play", "wave"])
+    c.ran_clean(run)
+    c("--play: while it plays the arm stays", M.followers(run["not_deleted"]) == ["SO-101"] and run["not_deleted"]["source"] == "Recording" and 'Press "Stop" first.' in run["not_deleted"]["status"], run["not_deleted"]["status"])
+    c("--play: once it is stopped the arm can go, and nothing is played any more", M.followers(run["gone"]) == [] and run["tried"]["source"] == "None", run["tried"]["source"])
+    c("--play: the one script that ever ran was the replay on screen", started(folder) == ["stream_angles.py"] and logs(folder) == [], (started(folder), logs(folder)))
+
+
+SCENARIOS = [sags_and_is_put_back, shows_who_cannot, pushes_and_is_stopped, grips_and_lets_slip, follows_the_real_arm, the_arm_is_sent_the_same, a_recording_is_saved_the_same, stays_while_its_motors_are_on,
+             without_it_nothing_reaches_the_real_arm]
 
 
 if __name__ == "__main__":

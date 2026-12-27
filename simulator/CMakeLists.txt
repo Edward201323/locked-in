@@ -123,12 +123,14 @@ add_executable(simulator
   src/app/recording_list.cpp
   src/app/run_window.cpp
   src/app/scene_editor.cpp
+  src/app/scene_editor_worlds.cpp
   src/app/scene_items.cpp
   src/app/scene_list.cpp
   src/app/scene_physics.cpp
   src/app/state_file.cpp
   src/app/status_text.cpp
   src/app/test_script.cpp
+  src/app/tipping_news.cpp
   src/app/toolbox_page.cpp
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
@@ -136,6 +138,7 @@ add_executable(simulator
   src/app/view_of_scene.cpp
   src/app/refresh_clock.cpp
   src/app/window.cpp
+  src/app/world_list.cpp
   src/app/world_page.cpp
   src/arm_body.cpp
   src/camera.cpp
@@ -169,13 +172,15 @@ add_executable(simulator
   src/styles/gl_tools.cpp
   src/styles/style.cpp
   src/textedit.cpp
+  src/trash.mm
   src/udp.cpp
   src/ui.cpp
   src/urdf.cpp
   src/video.mm
+  src/world_files.cpp
   ${STYLE_SOURCES}
 )
-set_source_files_properties(src/video.mm src/app/choose_files.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(src/video.mm src/trash.mm src/app/choose_files.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_include_directories(simulator PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
 target_link_libraries(simulator PRIVATE pathtracer physics glfw tinyxml2::tinyxml2 OpenGL::GL
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation"
@@ -203,12 +208,20 @@ add_executable(simulator_tests
   tests/unit_tests.cpp
   tests/scene_tests.cpp
   tests/scene_physics_tests.cpp
+  tests/loose_scene_tests.cpp
   tests/placement_tests.cpp
+  tests/session_tests.cpp
   tests/touching_tests.cpp
+  tests/world_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
+  src/app/arm_session.cpp
+  src/app/arm_session_motion.cpp
   src/app/led_arm.cpp
   src/app/piece_work.cpp
+  src/app/recording_check.cpp
+  src/app/recording_list.cpp
+  src/app/scene_list.cpp
   src/app/scene_physics.cpp
   src/arm_body.cpp
   src/camera.cpp
@@ -239,15 +252,23 @@ add_executable(simulator_tests
   src/stl_body.cpp
   src/udp.cpp
   src/urdf.cpp
+  src/world_files.cpp
 )
 target_include_directories(simulator_tests PRIVATE src)
-target_link_libraries(simulator_tests PRIVATE pathtracer physics tinyxml2::tinyxml2)
+target_link_libraries(simulator_tests PRIVATE pathtracer physics glfw tinyxml2::tinyxml2)
 target_compile_options(simulator_tests PRIVATE -Wall -Wextra)
 add_dependencies(simulator_tests part_normals)
+# No test finds the scripts that reach the arm by itself: the session's tests have stand-ins of their own.
 target_compile_definitions(simulator_tests PRIVATE
+  GLFW_INCLUDE_NONE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   TEST_NORMALS="${NORMALS_FILE}"
+  DEFAULT_URDF=""
+  DEFAULT_JOINT_MAP=""
+  DEFAULT_FONT=""
+  DEFAULT_NORMALS=""
+  DEFAULT_STREAMER_DIR="/nowhere"
 )
 
 # The path tracer held against exact answers, on the processor and on the graphics chip.
@@ -279,8 +300,13 @@ target_compile_options(physics PRIVATE -Wall -Wextra -ffp-contract=off)
 add_executable(physics_tests
   tests/physics_tests.cpp
   tests/arm_tests.cpp
+  tests/hinge_friction_tests.cpp
   tests/hinge_tests.cpp
   tests/hollow_tests.cpp
+  tests/loose_tests.cpp
+  tests/opening_tests.cpp
+  tests/power_supply_tests.cpp
+  tests/real_run_tests.cpp
   src/app/arm_model.cpp
   src/arm_body.cpp
   src/jointmap.cpp
@@ -298,8 +324,11 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   TEST_REAL_SAG="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_sag.txt"
+  TEST_REAL_RUNS="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_runs.txt"
   TEST_ARM_TORQUES="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_torques.py"
+  TEST_ARM_TIPPING="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_tipping.py"
   TEST_ARM_WEIGHTS="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_weights.py"
+  TEST_DRAWER_TIPPING="${CMAKE_CURRENT_SOURCE_DIR}/tests/drawer_tipping.py"
   TEST_PYTHON="${SO101_PYTHON}"
 )
 
@@ -307,6 +336,10 @@ target_compile_definitions(physics_tests PRIVATE
 #   cmake --build simulator/build --target physics_film && simulator/build/physics_film videos
 add_executable(physics_film EXCLUDE_FROM_ALL
   tools/physics_film.cpp
+  src/app/arm_model.cpp
+  src/arm_body.cpp
+  src/jointmap.cpp
+  src/kinematics.cpp
   src/mesh_list.cpp
   src/normals.cpp
   ${NORMALS_PARTS}
@@ -317,8 +350,14 @@ add_executable(physics_film EXCLUDE_FROM_ALL
   src/solids/solid.cpp
   src/stl.cpp
   src/stl_body.cpp
+  src/urdf.cpp
   src/video.mm
 )
-target_link_libraries(physics_film PRIVATE physics pathtracer
+target_include_directories(physics_film PRIVATE tests)  # The arm's motion in "open" is one that the tests check.
+target_compile_definitions(physics_film PRIVATE
+  TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
+  TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+)
+target_link_libraries(physics_film PRIVATE physics pathtracer tinyxml2::tinyxml2
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
 target_compile_options(physics_film PRIVATE -Wall -Wextra)

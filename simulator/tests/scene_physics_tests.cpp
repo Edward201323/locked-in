@@ -2,12 +2,11 @@
 
 #include <cstring>
 
-#include "app/arm_collision.h"
-#include "app/arm_model.h"
 #include "app/scene_physics.h"
 #include "part_file.h"
 #include "ready_mesh.h"
 #include "scene_layout.h"
+#include "scene_with_arm.h"
 #include "unit_testing.h"
 
 namespace {
@@ -424,20 +423,6 @@ void testHollowParts(const std::string& folder) {
     }
 }
 
-struct SceneWithArm {
-    Arm arm;
-    MeshFiles meshes;
-    SceneLayout layout;
-
-    SceneWithArm() {
-        std::string error;
-        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error), error);
-        CHECK_MSG(loadArmMeshes(arm, TEST_NORMALS, meshes, error), error);
-        layout = startingLayout(makeRobotModel(arm.robot, meshes, modelJointsFor(arm, kFoldedPose)));
-    }
-    std::vector<double> joints(const Pose& degrees) const { return modelJointsFor(arm, poseFromDegrees(degrees)); }
-};
-
 // By how many degrees two poses differ, in the joint where it is most.
 double apart(const std::vector<double>& a, const std::vector<double>& b) {
     double most = 0;
@@ -450,7 +435,7 @@ bool isSame(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 void testArmInScene() {
-    static const SceneWithArm scene;
+    static const SceneWithArm scene(true);  // Loose ones have tests of their own, in loose_scene_tests.cpp.
     const Pose ahead{0, 20, 10, 60, 0, 0.3};
     const auto swept = [&](double seconds) {  // Across the table to the left at up to 47 degrees a second, and there it stays.
         Pose degrees = ahead;
@@ -482,7 +467,7 @@ void testArmInScene() {
     // Its fingertips are 27 cm from its axis and close to the table.
     const auto sweep = [&](bool hasBox, bool isAnchored) {
         SceneLayout layout = scene.layout;
-        Part box = partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm().upMetres);
+        Part box = partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm()->upMetres);
         box.densityKgPerM3 = 0.05 / 8e-5;
         box.isAnchored = isAnchored;
         if (hasBox) layout.parts.push_back(box);
@@ -514,7 +499,9 @@ void testArmInScene() {
         double seconds;
         Pose degrees;  // The last one is how far the gripper is open.
     };
-    const double kOpen = 0.35, kShut = 0;
+    // The cup's wall is so thin that a jaw which only wants to be closed is a degree away from that, and presses with next to nothing. So it
+    // wants to be 6 degrees past it.
+    const double kOpen = 0.35, kShut = 0, kPressed = -0.05;
     const auto poseOf = [](double pan, double lift, double elbow, double flex, double gripper) { return Pose{pan, lift, elbow, flex, -13, gripper}; };
     const auto atBall = [&](double gripper) { return poseOf(32.27, 8.63, 34.8, 59.46, gripper); };
     const auto overCup = [&](double gripper) { return poseOf(-14.25, -0.31, -0.28, 93.5, gripper); };
@@ -523,14 +510,14 @@ void testArmInScene() {
     const std::vector<Key> keys = {
         {0, poseOf(32.27, -5.29, 21.67, 81.52, kOpen)}, {1.2, atBall(kOpen)}, {1, atBall(kShut)}, {0.2, atBall(kShut)},
         {1.2, poseOf(32.27, -5.29, 21.67, 81.52, kShut)}, {1.6, overCup(kShut)}, {0.5, overCup(kOpen)}, {0.8, overCup(kOpen)},
-        {1, poseOf(-14.55, -15.61, 25.65, 80.86, kOpen)}, {1, atWall(kOpen)}, {1, atWall(kShut)}, {0.2, atWall(kShut)},
-        {1.2, poseOf(-14.55, -10.11, 20.18, 84.84, kShut)}, {2, poseOf(-54.01, -6.29, 16.51, 84.68, kShut)}, {1.2, putDown(kShut)}, {0.5, putDown(kOpen)}, {1, putDown(kOpen)}};
+        {1, poseOf(-14.55, -15.61, 25.65, 80.86, kOpen)}, {1, atWall(kOpen)}, {1, atWall(kPressed)}, {0.2, atWall(kPressed)},
+        {1.2, poseOf(-14.55, -10.11, 20.18, 84.84, kPressed)}, {2, poseOf(-54.01, -6.29, 16.51, 84.68, kPressed)}, {1.2, putDown(kPressed)}, {0.5, putDown(kOpen)}, {1, putDown(kOpen)}};
     const size_t kPickedUp = 4, kDropped = 7, kLifted = 12, kCarried = 13;
     SceneLayout withCup = scene.layout;
-    const Part ball = partOf(77, PartShape::Ball, cube(0.03), 0.2, -0.1, withCup.arm().upMetres);
-    const Part cup = partOf(78, PartShape::Cup, cube(0.07), 0.24, 0.05, withCup.arm().upMetres);
+    const Part ball = partOf(77, PartShape::Ball, cube(0.03), 0.2, -0.1, withCup.arm()->upMetres);
+    const Part cup = partOf(78, PartShape::Cup, cube(0.07), 0.24, 0.05, withCup.arm()->upMetres);
     withCup.parts.push_back(ball), withCup.parts.push_back(cup);
-    const double tableZ = withCup.floorZ + withCup.arm().upMetres;
+    const double tableZ = withCup.floorZ + withCup.arm()->upMetres;
     ScenePhysics hand;
     hand.leadArm({scene.joints(keys[0].degrees), false});
     hand.play(withCup);
@@ -563,8 +550,8 @@ void testArmInScene() {
 
     test("scene physics: an arm that is measured is where it is measured, has no loads, and pushes all the same");
     SceneLayout layout = scene.layout;
-    layout.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm().upMetres));
-    layout.parts.push_back(anchored(partOf(78, PartShape::Box, {0.04, 0.04, 0.05}, 0.27, 0.05, layout.arm().upMetres)));
+    layout.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm()->upMetres));
+    layout.parts.push_back(anchored(partOf(78, PartShape::Box, {0.04, 0.04, 0.05}, 0.27, 0.05, layout.arm()->upMetres)));
     ScenePhysics real;
     real.leadArm({swept(0), true});
     real.play(layout);
@@ -589,7 +576,7 @@ void testArmInScene() {
     ScenePhysics cut;
     cut.leadArm({swept(2), false});
     SceneLayout between = scene.layout;
-    between.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, between.arm().upMetres));
+    between.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, between.arm()->upMetres));
     cut.play(between);
     for (int i = 0; i < 60; ++i) cut.letTimePass(kPicture);
     const Mat4 before = cut.moved().at(77);

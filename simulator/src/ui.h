@@ -144,8 +144,9 @@ public:
     bool toolButton(double x, double y, double w, double h, const std::string& label, Icon kind, bool active);
     bool iconButton(double x, double y, double size, Icon kind, const std::string& label);
 
+    // The faint one looks as if it could not be picked. A click on it counts all the same, for the caller to say why.
     int segmentedChoice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current,
-                        bool enabled = true);
+                        bool enabled = true, int faint = -1);
 
     bool tab(double x, double y, double w, double h, const Tab& tab);
 
@@ -154,7 +155,9 @@ public:
              double wordsEndAt = 1e9);
 
     RowClick treeRow(double x, double y, double w, double h, const TreeRow& row);
-    bool foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen);
+    // Tests click on it by `nameInTests`, if something else on screen has the same label.
+    bool foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen,
+                     const std::string& nameInTests = "");
     // Shows `words`, and a click on it opens the list that the caller draws.
     bool dropDown(double x, double y, double w, const std::string& label, const std::string& words, bool isOpen,
                   bool enabled = true);

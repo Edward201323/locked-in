@@ -25,7 +25,7 @@ double deepestInTableMetres(const std::string& recordingPath, const Arm& arm, co
         const std::optional<RecordedSample> sample = parseRecordedSample(line);
         if (!sample) continue;
         const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, modelJointsFor(arm, sample->pose));
-        deepest = std::max(deepest, collision.surfacePenetrationMetres(linkPoses));
+        deepest = std::max(deepest, collision.surfacePenetrationMetres(linkPoses).value_or(0));
     }
     return deepest;
 }

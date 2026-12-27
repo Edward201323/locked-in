@@ -3,19 +3,25 @@
 //   physics_tests --timing     how long a heap of 50 shapes takes
 //   physics_tests --sizes [mm ...]   from which size down it no longer keeps its promises
 //   physics_tests --mark       a number that stands for the motion of a heap, to compare runs of the program
+//   physics_tests --mark hinges    the same for what moves on hinges
 
 #include <algorithm>
 #include <cstring>
 #include <tuple>
 
 #include "arm_tests.h"
+#include "hinge_friction_tests.h"
 #include "hinge_tests.h"
 #include "hollow_tests.h"
+#include "loose_tests.h"
+#include "opening_tests.h"
 #include "materials.h"
 #include "physics/hollow.h"
 #include "physics/hull.h"
 #include "physics/mass.h"
 #include "physics/world.h"
+#include "power_supply_tests.h"
+#include "real_run_tests.h"
 #include "unit_testing.h"
 
 namespace {
@@ -1351,10 +1357,11 @@ int timeHeap() {
 int main(int argc, char** argv) {
     const std::string asked = argc > 1 ? argv[1] : "";
     if (asked == "--mark") {
-        std::printf("%llu\n", static_cast<unsigned long long>(markOfLivelyScene()));
+        const bool isOfHinges = argc > 2 && std::string(argv[2]) == "hinges";
+        std::printf("%llu\n", static_cast<unsigned long long>(isOfHinges ? markOfHinges() : markOfLivelyScene()));
         return 0;
     }
-    if (asked == "--timing") return std::max(timeHeap(), timeArm());
+    if (asked == "--timing") return std::max({timeHeap(), timeArm(), timeLooseArms(), timeThingsThatOpen()});
     const bool triesSizes = asked == "--sizes";
     const std::pair<const char*, std::function<void()>> parts[] = {
         {"drop bounce", testFalling}, {"slope tipping", testSlopes},   {"rolling", testRolling},
@@ -1363,7 +1370,12 @@ int main(int argc, char** argv) {
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
         {"even hit", testEvenHits},   {"hinge", testHinges},
-        {"motor", testMotors},        {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
+        {"hinge friction", testHingeFriction},
+        {"motor", testMotors},        {"supply", testPowerSupply},
+        {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
+        {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
+        {"slide", testSlides},        {"open", testThingsThatOpen},
+        {"real arm", testRealRuns},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {

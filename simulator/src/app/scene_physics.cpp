@@ -43,19 +43,7 @@ physics::BodyPlan bodyOfStl(const Part& part, const physics::Pose& pose, StlShap
     return plan;
 }
 
-physics::BodyPlan bodyOfRobot(const Part& part, const physics::Pose& pose) {
-    const RobotModel& model = *part.robot;
-    const std::vector<Mat4> links = model.linkPoses(part.joints);
-    physics::BodyPlan plan;
-    for (const RobotModel::Piece& piece : model.pieces) {
-        const physics::Hull& hull = model.hullOf(piece);
-        const Mat4 partFromHull = links[piece.link] * piece.linkFromMesh * translation(hull.middle);
-        plan.pieces.push_back({physics::shapeOf(hull), physics::poseOf(partFromHull), physicsOf(kPlastic)});
-    }
-    plan.pose = pose;
-    return plan;
-}
-
+// Of all but a robot, which is several.
 physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) {
     const physics::Pose pose = physics::poseOf(worldFromPart(part, floorZ));
     const auto placed = [&](physics::BodyPlan plan) {
@@ -81,8 +69,22 @@ physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) 
         case PartShape::Stl:
             return bodyOfStl(part, pose, stlShapes);
         case PartShape::Robot:
-            return bodyOfRobot(part, pose);
+            return {};
     }
+}
+
+physics::Motion motionOf(const Part& part) {
+    return part.isAnchored ? physics::Motion::Still : physics::Motion::Free;
+}
+
+void addRobot(const Part& part, double floorZ, const std::vector<double>& joints, SceneBodies& bodies) {
+    const RobotModel& model = *part.robot;
+    const physics::Pose placed = physics::poseOf(worldFromPart(part, floorZ));
+    const ArmInWorld arm =
+        addArm(bodies.world, *model.robot, model.armPieces.get(), placed, joints, kArmMotors, motionOf(part));
+    if (!part.isAnchored) bodies.bodyOfPart[part.id] = arm.base;
+    const std::optional<ArmLead> holds = part.followsArm ? std::nullopt : std::optional<ArmLead>({joints, false});
+    bodies.robots.insert({part.id, {LedArm(arm, placed, joints), holds}});
 }
 
 }
@@ -94,17 +96,18 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
     StlShapes stlShapes;
     for (const Part& part : placed.parts) {
         if (part.followsArm) continue;
-        const bool canMove = !part.isAnchored && !part.robot;
+        if (part.robot) {
+            addRobot(part, placed.floorZ, part.joints, bodies);
+            continue;
+        }
         physics::BodyPlan plan = bodyOf(part, placed.floorZ, stlShapes);
-        plan.motion = canMove ? physics::Motion::Free : physics::Motion::Still;
+        plan.motion = motionOf(part);
         const int body = bodies.world.add(plan);
-        if (canMove) bodies.bodyOfPart[part.id] = body;
+        if (!part.isAnchored) bodies.bodyOfPart[part.id] = body;
     }
-    if (!armJoints.empty()) {
-        const RobotModel& model = *placed.arm().robot;
-        const physics::Pose base = physics::poseOf(worldFromPart(placed.arm(), placed.floorZ));
-        bodies.arm = addArm(bodies.world, *model.robot, model.armPieces.get(), base, armJoints);
-    }
+    if (const Part* const arm = placed.arm(); arm && !armJoints.empty()) addRobot(*arm, placed.floorZ, armJoints, bodies);
+    // The editor keeps them apart as they are placed, but then the arm follows a recording, and may do so into another one.
+    for (const auto& [part, robot] : bodies.robots) robot.arm.letPassUntilApart(bodies.world);
     return bodies;
 }
 
@@ -136,6 +139,8 @@ void ScenePhysics::stop() {
     waitingFor_ = WaitingFor::Nothing;
     run_.reset();
     moved_.clear();
+    robotJoints_.clear();
+    tippedOver_.clear();
 }
 
 void ScenePhysics::letTimePass(double realSeconds) {
@@ -147,35 +152,66 @@ void ScenePhysics::followClock(double now) {
     letTimePass(now - std::exchange(clock_, now));
 }
 
+void ScenePhysics::leadArm(ArmLead lead) {
+    const bool isOtherLead = lead.isMeasured != armLead_.isMeasured;
+    armLead_ = std::move(lead);
+    if (run_ && isOtherLead) noteWhereAllIs();
+}
+
+const LedArm* ScenePhysics::follower() const {
+    if (!run_) return nullptr;
+    for (const auto& [part, robot] : run_->robots) {
+        if (!robot.holds) return &robot.arm;
+    }
+    return nullptr;
+}
+
 std::optional<std::vector<double>> ScenePhysics::armJoints() const {
-    if (!run_ || !run_->arm || (armLead_.isMeasured && !run_->isPlaying)) return std::nullopt;
-    return run_->arm->jointsShown(run_->playback);
+    if (!follower() || (armLead_.isMeasured && !run_->isPlaying)) return std::nullopt;
+    return follower()->jointsShown(run_->playback);
 }
 
 std::vector<double> ScenePhysics::motorLoads() const {
-    return run_ && run_->arm ? run_->arm->loads() : std::vector<double>{};
+    return follower() ? follower()->loads() : std::vector<double>{};
 }
 
 void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     if (run_) return;
     SceneBodies bodies = bodiesOf(placed, armLead_.joints);
-    run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), {}};
-    if (bodies.arm) run_->arm.emplace(std::move(*bodies.arm), armLead_.joints);
+    run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.robots)};
     noteWhereAllIs();
 }
 
 void ScenePhysics::goOn(double seconds) {
     run_->playback.advance(seconds, [this](physics::World& world) {
-        if (run_->arm) run_->arm->beforeStep(world, armLead_);
+        for (auto& [part, robot] : run_->robots) robot.arm.beforeStep(world, robot.holds ? *robot.holds : armLead_);
     });
     run_->seconds += seconds;
     noteWhereAllIs();
+    noteWhoTippedOver();
 }
 
 void ScenePhysics::noteWhereAllIs() {
     const physics::World& world = run_->playback.world();
+    moved_.clear();
+    for (const auto& [part, robot] : run_->robots) {
+        if (robot.holds) robotJoints_[part] = robot.arm.jointsShown(run_->playback);
+    }
     for (const auto& [part, body] : run_->bodyOfPart) {
+        const auto robot = run_->robots.find(part);
+        const bool isHeld = robot != run_->robots.end() && !robot->second.holds && armLead_.isMeasured;
+        if (isHeld) continue;  // Where it was placed, also while physics is paused and has not put it back yet.
         // What is at rest is where it is. Worked out as between two steps it would change by its last bits.
         moved_[part] = physics::matrixOf(world.isAsleep(body) ? world.pose(body) : run_->playback.shownPose(body));
+    }
+}
+
+void ScenePhysics::noteWhoTippedOver() {
+    // An arm that tips comes to lie on its side, or leans on its gripper by 15 degrees and more. One that is only rocked by its
+    // own quick moves leans by a degree or two.
+    const double kTippedRadians = 10 * kRadiansPerDegree;
+    for (const auto& [part, robot] : run_->robots) {
+        const bool isKnown = std::count(tippedOver_.begin(), tippedOver_.end(), part) > 0;
+        if (!isKnown && robot.arm.leaning(run_->playback.world()) > kTippedRadians) tippedOver_.push_back(part);
     }
 }

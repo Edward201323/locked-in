@@ -19,6 +19,7 @@ struct Readings {
 
 // The branch this program was built from. For a copy that is on no branch: the name of its folder and "(copy)".
 const std::string& builtFromBranch();
+std::string windowTitle();
 
 struct Latency {
     double sumSeconds = 0;
@@ -45,7 +46,6 @@ public:
     size_t benchFrames() const;
 
     bool updateReadingsEachSecond(double now, long long samplesReceived);
-    std::string windowTitle(long long samplesLost, bool fixedPose) const;
     void printSummary(const Options& options, const Renderer& renderer, const UdpReceiver& receiver,
                       long long lastSampleNumber, const Pose& lastPose);
 
