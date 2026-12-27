@@ -681,11 +681,12 @@ void drawKeysPage(Column& column, PageContext&) {
         const char* key;
         const char* action;
     };
-    const KeyHelp keys[] = {{"W A S D", "Move the camera"},   {"Drag", "Look, or move an object"},
-                            {"R, 1 to 3", "Pick a view"},     {"4", "Look from the wrist"},
-                            {"Space", "Play or pause"},       {"Tab", "Hide or show the menu"},
-                            {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo"},
-                            {"Delete", "Delete the picked object"}, {"Esc", "Quit"}};
+    const KeyHelp keys[] = {{"W A S D", "Move the camera"},       {"Shift", "Hold it to move twice as fast"},
+                            {"Drag", "Look, or move an object"},  {"R, 1 to 3", "Pick a view"},
+                            {"4", "Look from the wrist"},         {"Space", "Play or pause"},
+                            {"Tab", "Hide or show the menu"},     {"Shift P", "Save the whole window"},
+                            {"Cmd Z", "Undo"},                    {"Delete", "Delete the picked object"},
+                            {"Esc", "Quit"}};
     const double kLineHeight = 20;
     const double kActionLeft = 78;
     Ui& ui = column.ui;

@@ -31,6 +31,7 @@ struct MoveKeys {
     bool back = false;
     bool right = false;
     bool left = false;
+    bool faster = false;
 };
 
 CameraAxes axesOf(const Viewpoint& from);
