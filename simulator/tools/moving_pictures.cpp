@@ -1,9 +1,9 @@
 // Saves the traced view's pictures of a moving arm, and the finished picture of each of the same moments. No window.
 // tools/moving_report.py compares them.
 //   moving_pictures moving|finished|surfaces <folder> <scene> [--light 0] [--size 2560x1600] [--keep 45+3,75+3]
-//                   [--scale 0.5 | --budget 12] [--rate 60] [--seed 0]
+//                   [--scale 0.5 | --budget 12] [--rate 60] [--seed 0] [--table new|small]
 // With --scale each picture is traced at that size, so that the result does not hang on how busy the Mac is. With
-// --budget the tracer picks the size itself, as it does in the window.
+// --budget the tracer picks the size itself, as it does in the window. The table is that of a new world, or the small dark one.
 
 #include <algorithm>
 #include <array>
@@ -25,13 +25,16 @@
 #include "materials.h"
 #include "mesh_list.h"
 #include "normalstore.h"
+#include "part_looks.h"
 #include "pathtracer/exposure.h"
 #include "pathtracer/metal_exposure.h"
 #include "pathtracer/metal_preview.h"
 #include "pathtracer/parallel.h"
 #include "pathtracer/studio_set.h"
 #include "robot_model.h"
+#include "scene_layout.h"
 #include "shapes.h"
+#include "table_form.h"
 
 namespace {
 
@@ -45,6 +48,7 @@ struct Options {
     std::vector<int> kept;
     double scale = 0, budgetMs = 12, rate = 60;
     int seed = 0;
+    bool hasSmallTable = false;
 };
 
 struct Camera {
@@ -96,9 +100,25 @@ std::vector<std::array<double, 1 + kJointCount>> readDemo() {
     return rows;
 }
 
+Part tableOf(const Options& options) {
+    Part table;
+    table.shape = PartShape::Table;
+    table.isPainted = false;
+    giveUsualMaterial(table);
+    table.sizeMetres = kNewTableMetres;
+    table.xMetres = 0.20;  // As kFirstTable in src/scene_layout.cpp.
+    if (options.hasSmallTable) {
+        table.sizeMetres = {0.52, 0.40, 0.03};
+        table.xMetres = 0.09;
+        makeOf(table, kTableTop);
+    }
+    return table;
+}
+
 class Stage {
 public:
-    Stage(const Arm& arm, const MeshFiles& files, const Scene& scene, int light) : arm_(arm), light_(light), demo_(readDemo()) {
+    Stage(const Arm& arm, const MeshFiles& files, const Scene& scene, const Options& options)
+        : arm_(arm), light_(options.light), demo_(readDemo()) {
         std::map<std::string, int> meshOfFile;
         for (const auto& [path, mesh] : files) meshOfFile[path] = meshes_.add(mesh);
         const std::vector<Mat4> links = forwardKinematics(arm.robot, modelJointsFor(arm, kFoldedPose));
@@ -116,15 +136,29 @@ public:
                 }
             }
         }
-        const Vec3 size{0.52, 0.40, 0.03};
-        DrawItem table;
-        table.role = Role::Platform;
-        table.meshIndex = meshes_.add(makeSlab({size.x, size.y, size.z, kTableCornerRadiusMetres, 0.003, 0}));
-        table.model = translation({0.09, 0, lowest});
-        still_.push_back(table);
+        // As src/app/scene_items.cpp draws a table (makeGroundTable, standOf) and the paper around it (makeRoom).
+        const Part table = tableOf(options);
+        const double floorZ = lowest - table.sizeMetres.z;
+        const Mat4 place = worldFromPart(table, floorZ);
+        DrawItem top;
+        top.role = Role::Platform;
+        top.meshIndex = meshes_.add(makeMeshFor(meshKeyOf(table)));
+        top.model = place * translation(tableFormOf(table.sizeMetres).top.middle);
+        top.material = materialOfGround(table);
+        still_.push_back(top);
+        for (const PartLook& look : looksOf(table)) {
+            if (look.mesh.piece != PieceOfPart::Stand) continue;
+            DrawItem legs;
+            legs.role = Role::TableStand;
+            legs.meshIndex = meshes_.add(makeMeshFor(look.mesh));
+            legs.model = place * look.partFromMesh;
+            legs.material = look.material;
+            still_.push_back(legs);
+        }
+        const Vec3 half = options.hasSmallTable ? Vec3{0.26, 0.20, 0} : Vec3{std::sqrt(0.5), std::sqrt(0.5), 0};
         Mesh room;
-        room.low = Vec3{0.09, 0, lowest - size.z} - Vec3{0.26, 0.20, 0};
-        room.high = Vec3{0.09, 0, lowest} + Vec3{0.26, 0.20, 0};
+        room.low = Vec3{0.09, 0, floorZ} - half;
+        room.high = Vec3{0.09, 0, lowest} + half;
         DrawItem paper;
         paper.role = Role::Platform;
         paper.meshIndex = meshes_.add(room);
@@ -321,6 +355,7 @@ bool parse(int argc, char** argv, Options& options) {
         else if (name == "--budget") options.budgetMs = std::stod(value);
         else if (name == "--rate") options.rate = std::stod(value);
         else if (name == "--seed") options.seed = std::stoi(value);
+        else if (name == "--table" && (value == "new" || value == "small")) options.hasSmallTable = value == "small";
         else return false;
     }
     std::istringstream list(kept);
@@ -363,7 +398,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     const Scene& scene = kScenes.at(options.scene);
-    Stage stage(arm, files, scene, options.light);
+    Stage stage(arm, files, scene, options);
     pathtracer::MetalExposure::loadShapes(*stage.at(scene, 0));
     const auto work = options.what == "moving" ? saveMoving : options.what == "finished" ? saveFinished : saveSurfaces;
     return work(options, scene, stage) ? 0 : 1;

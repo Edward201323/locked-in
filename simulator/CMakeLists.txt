@@ -388,11 +388,18 @@ add_executable(moving_pictures EXCLUDE_FROM_ALL
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/openable_mesh.cpp
+  src/openable_part.cpp
+  src/part_looks.cpp
+  src/part_mesh.cpp
   src/ready_mesh.cpp
+  src/scene_layout.cpp
   src/shapes.cpp
   src/solids/solid.cpp
   src/stl.cpp
   src/stl_body.cpp
+  src/table_form.cpp
+  src/table_mesh.cpp
   src/urdf.cpp
 )
 add_dependencies(moving_pictures part_normals)
