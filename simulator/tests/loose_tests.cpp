@@ -2,7 +2,10 @@
 
 #include "loose_tests.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstring>
+#include <functional>
 
 #include "arm_scene.h"
 
@@ -618,58 +621,125 @@ void testLooseArm() {
     testDemoOnLooseArm();
 }
 
+// The slowest picture of each, in ms. Before: what a push does to an arm was worked out for all that is near it. After: only where
+// something pushes. Both move the same to the last bit.
+//                                            before    after
+//   stand and turn around ten boxes            0.66     0.64
+//   fall over, inside each other at first     17.35    14.72   This came first. The arms begin up to 40 mm inside each other.
+//   fall over onto the boxes                   1.69     1.68   The same poses, moved apart until the editor finds nothing inside.
+//   fall onto them and each other              1.74     1.69
+//   stand side by side on a table              0.82     0.81
+//   the same, one plays the demo               1.00     0.87
+//   the demo with two arms in the way          1.34     1.30
+//   the demo on top of another arm             2.65     1.50
 int timeLooseArms() {
-    const int kArms = 3, kBoxes = 10, kTimes = 5;
-    std::printf("\nThree loose arms among %d boxes, all awake, as above.\n", kBoxes);
-    const Arm& model = armFiles().arm;
-    const auto timeOne = [&](const char* what, double fromMiddle, const std::vector<double>& degrees, const std::vector<double>& sweep) {
-        std::vector<double> times(60 * 8, 1e300);
+    const int kTimes = 5;
+    const double kFast = 2;
+    std::printf("\nThree loose arms, all awake, as above.\n");
+    struct Standing {
+        double x, y, up, turnDegrees;
+    };
+    struct Scene {
+        const char* name;
+        double seconds, gravity;
+        std::vector<Standing> arms;
+        std::function<std::vector<double>(int arm, double seconds)> angles;
+        double tableHeight = 0;
+        bool hasBoxes = false;
+        bool beginsInside = false;  // Then it is only shown, as the editor keeps things out of each other.
+    };
+    const std::vector<Sample> demo = samplesOf(TEST_DEMO);
+    const std::vector<double> folded = modelJointsFor(armFiles().arm, kFoldedPose);
+    const auto swinging = [](std::vector<double> degrees, std::vector<double> sweep) {
+        return [degrees, sweep](int, double seconds) {
+            std::vector<double> now = degrees;
+            for (int k = 0; k < kJointCount; ++k) now[k] += sweep[k] * std::sin(seconds * M_PI / 2);
+            return modelAngles(now);
+        };
+    };
+    const auto firstPlaysDemo = [&demo](std::vector<double> others) {
+        return [&demo, others](int arm, double seconds) { return arm == 0 ? anglesAt(demo, seconds) : others; };
+    };
+    const auto around = [](double fromMiddle) {
+        std::vector<Standing> arms;
+        for (int i = 0; i < 3; ++i) {
+            const double turn = 2 * M_PI * i / 3;
+            arms.push_back({-fromMiddle * std::cos(turn), -fromMiddle * std::sin(turn), 0, 120.0 * i});
+        }
+        return arms;
+    };
+    const auto fallingOver = swinging({0, 10, -30, 20, 0, 30}, {30, 40, 0, 30, 0, 30});
+    const std::vector<Standing> sideBySide{{-0.1, 0, 0.2, 0}, {-0.1, 0.16, 0.2, 0}, {-0.1, -0.16, 0.2, 0}};
+    const std::vector<Standing> oneBehind{{-0.2, 0, 0.2, 0}, {0.08, 0.075, 0.2, 0}, {0.08, -0.075, 0.2, 0}};
+    // As in a scene that Edward saved.
+    const std::vector<Standing> oneOverAnother{{-0.21756, -0.04949, 0.23534, 0}, {-0.25, -0.37, 0, 0}, {-0.23, -0.07, 0, 0}};
+    const std::vector<double> asSaved{0.02762, -1.776303, 1.556909, 1.408927, 1.769299, 0, 0.103199};
+    const Scene scenes[] = {
+        {"stand and turn around ten boxes", 8, kGravity, around(0.3), swinging({0, -60, 0, 30, 0, 0}, {60, 0, 0, 0, 0, 0}), 0, true},
+        {"fall over, inside each other at first", 8, kGravity, around(0.3), fallingOver, 0, true, true},
+        {"fall over onto the boxes", 8, kGravity, around(0.41), fallingOver, 0, true},
+        {"fall onto them and each other", 8, kGravity, around(0.35), swinging({0, -30, -75, -5, 0, 30}, {30, 90, 30, 30, 40, 30}), 0, true},
+        {"stand side by side on a table", 8, kGravity, sideBySide, [&](int, double) { return folded; }, 0.2},
+        {"the same, one plays the demo", 45, kGravity, sideBySide, firstPlaysDemo(folded), 0.2},
+        {"the demo with two arms in the way", 45, kGravity, oneBehind, firstPlaysDemo(folded), 0.2},
+        {"the demo on top of another arm", 45, 24.8, oneOverAnother, firstPlaysDemo(asSaved)},
+    };
+    bool areFast = true;
+    for (const Scene& scene : scenes) {
+        std::vector<double> times(std::lround(scene.seconds * 60), 1e300);
         double slowestOfOne = 0;
-        int touches = 0;
+        size_t touches = 0;
+        bool isInside = false, meetsBox = false, meetsArm = false;
         for (int time = 0; time < kTimes; ++time) {
-            World world(Settings{{0, 0, -kGravity}, false});
+            World world(Settings{{0, 0, -scene.gravity}, false});
             world.add(bodyOf(physics::floorBelow(), {}, physicsOf(kTableTop), Motion::Still));
+            if (scene.tableHeight > 0) {
+                world.add(bodyOf(box({0.8, 0.8, scene.tableHeight}), {{0, 0, scene.tableHeight / 2}, {}}, physicsOf(kTableTop), Motion::Still));
+            }
+            std::vector<int> armOf(world.bodyCount(), -1);  // By body.
             std::vector<ArmInWorld> arms;
-            for (int i = 0; i < kArms; ++i) {
-                const Quat turn = turnAlong({0, 0, 2 * M_PI * i / kArms});
-                const physics::Pose base{mat3Of(turn) * Vec3{-fromMiddle, 0, 0} + armFiles().onFloor.position, turn};
-                arms.push_back(addArm(world, model.robot, armFiles().pieces, base, modelAngles(degrees), kArmMotors, Motion::Free));
+            for (const Standing& at : scene.arms) {
+                const int arm = static_cast<int>(arms.size());
+                const physics::Pose base{Vec3{at.x, at.y, at.up} + armFiles().onFloor.position, turnAlong({0, 0, at.turnDegrees * kRadiansPerDegree})};
+                arms.push_back(addArm(world, armFiles().arm.robot, armFiles().pieces, base, scene.angles(arm, 0), kArmMotors, Motion::Free));
+                armOf.resize(world.bodyCount(), arm);
             }
             const int firstBox = world.bodyCount();
-            for (int i = 0; i < kBoxes; ++i) {
+            for (int i = 0; scene.hasBoxes && i < 10; ++i) {
                 const Vec3 at{0.045 * (i % 3) - 0.045, 0.045 * (i / 3 % 3) - 0.045, 0.02 + 0.041 * (i / 9)};
                 world.add(bodyOf(box({0.04, 0.04, 0.04}), {at, {}}, physicsOf(kWood)));
             }
-            World atStart = world;
-            atStart.step();
-            const std::vector<Touch> touching = atStart.touches();
-            if (std::any_of(touching.begin(), touching.end(), [&](const Touch& touch) {
-                    return touch.bodyA > 0 && std::min(touch.bodyA, touch.bodyB) < firstBox;  // The floor is body 0.
-                })) {
-                std::printf("%34s: they start inside each other, so this measures nothing\n", what);
-                return false;
-            }
+            armOf.resize(world.bodyCount(), -1);
             for (size_t frame = 0; frame < times.size(); ++frame) {
                 const auto start = std::chrono::steady_clock::now();
-                for (const ArmInWorld& arm : arms) {
-                    for (int k = 0; k < kJointCount; ++k) {
-                        const double goal = degrees[k] + sweep[k] * std::sin(frame / 60.0 * M_PI / 2);
-                        world.setGoal(arm.hingeOfJoint[model.jointMaps[k].modelJoint], {goal * kRadiansPerDegree, 0});
+                for (size_t arm = 0; arm < arms.size(); ++arm) {
+                    const std::vector<double> goals = scene.angles(static_cast<int>(arm), frame / 60.0);
+                    for (size_t joint = 0; joint < goals.size(); ++joint) {
+                        if (arms[arm].hingeOfJoint[joint] >= 0) world.setGoal(arms[arm].hingeOfJoint[joint], {goals[joint], 0});
                     }
                 }
                 for (long i = stepsIn(1.0 / 60); i > 0; --i) world.step();
                 const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
                 times[frame] = std::min(times[frame], took);
-                if (time == 0) slowestOfOne = std::max(slowestOfOne, took), touches = std::max<int>(touches, world.touches().size());
+                if (time > 0) continue;
+                slowestOfOne = std::max(slowestOfOne, took), touches = std::max(touches, world.touches().size());
+                for (const Touch& touch : world.touches()) {
+                    const int armA = armOf[touch.bodyA], armB = armOf[touch.bodyB];
+                    const bool areArms = armA >= 0 && armB >= 0 && armA != armB;
+                    const bool areArmAndBox = (armA >= 0 && touch.bodyB >= firstBox) || (armB >= 0 && touch.bodyA >= firstBox);
+                    meetsArm |= areArms, meetsBox |= areArmAndBox;
+                    isInside |= frame == 0 && (areArms || areArmAndBox) && touch.gapMetres < -0.002;
+                }
             }
         }
         const double slowestAt = (std::max_element(times.begin(), times.end()) - times.begin()) / 60.0;
+        const auto over = std::count_if(times.begin(), times.end(), [&](double took) { return took >= kFast; });
         std::sort(times.begin(), times.end());
-        std::printf("%34s %10.3f %10.3f %10.3f %10.2f %14.3f   (up to %d touches)\n", what, times[times.size() / 2],
-                    times[times.size() * 99 / 100], times.back(), slowestAt, slowestOfOne, touches);
-        return times.back() < 2;
-    };
-    const bool areFast[] = {timeOne("they stand and turn", 0.3, {0, -60, 0, 30, 0, 0}, {60, 0, 0, 0, 0, 0}),
-                            timeOne("they fall onto them and each other", 0.35, {0, -30, -75, -5, 0, 30}, {30, 90, 30, 30, 40, 30})};
-    return areFast[0] && areFast[1] ? 0 : 1;
+        std::printf("%38s %6.3f %10.3f %10.3f %10.2f %14.3f   (%zu touches%s%s; %d of %zu over %.0f ms)\n", scene.name,
+                    times[times.size() / 2], times[times.size() * 99 / 100], times.back(), slowestAt, slowestOfOne, touches,
+                    meetsArm ? ", arm on arm" : "", meetsBox ? ", arm on box" : "", static_cast<int>(over), times.size(), kFast);
+        if (isInside != scene.beginsInside) std::printf("%38s begins inside another thing, or does no longer\n", ""), areFast = false;
+        if (!scene.beginsInside) areFast &= times.back() < kFast;
+    }
+    return areFast ? 0 : 1;
 }

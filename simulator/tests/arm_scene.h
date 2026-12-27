@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -115,4 +116,18 @@ inline std::vector<Sample> samplesOf(const std::string& path) {
         samples.push_back({seconds - first, modelJointsFor(armFiles().arm, pose)});
     }
     return samples;
+}
+
+// Between two samples it goes evenly.
+inline std::vector<double> anglesAt(const std::vector<Sample>& samples, double seconds) {
+    const auto next = std::upper_bound(samples.begin(), samples.end(), seconds,
+                                       [](double wanted, const Sample& sample) { return wanted < sample.seconds; });
+    if (next == samples.begin()) return next->angles;
+    if (next == samples.end()) return samples.back().angles;
+    const Sample &a = *(next - 1), &b = *next;
+    std::vector<double> angles = a.angles;
+    for (size_t joint = 0; joint < angles.size(); ++joint) {
+        angles[joint] += (b.angles[joint] - a.angles[joint]) * (seconds - a.seconds) / (b.seconds - a.seconds);
+    }
+    return angles;
 }

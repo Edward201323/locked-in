@@ -162,6 +162,7 @@ struct Joint {
     Vec3 rolled;
     bool mayHit = false;
     bool isLinked = false;  // One of the two hangs on a hinge.
+    bool isPrepared = false;  // Only for one that is linked: see prepareLinked.
     double pressesFrom = -1;  // Seconds since the step began.
 
     double gapNow(const Row& row, const Mover& moverA, const Mover& moverB) const {
@@ -222,8 +223,11 @@ void setArms(Row& row, const Joint& joint, const Mover& a, const Mover& b, Vec3 
     setRubbing(row, k11, k12, k22);
 }
 
-// The same for a joint of which one side, or both, hang on hinges.
+// The same for a joint of which one side, or both, hang on hinges. It takes long, and most of what is near an arm never pushes
+// it. So it waits until something does.
 void prepareLinked(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
+    if (joint.isPrepared) return;
+    joint.isPrepared = true;
     const auto along = [&](const Row& row, Vec3 way) { return gainOf(a, b, way, cross(row.armA, way), cross(row.armB, way)); };
     for (int i = 0; i < joint.count; ++i) {
         Row& row = rows[i];
@@ -262,7 +266,8 @@ void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
             row.gapAtStart = row.firstGap;
         }
     }
-    if (joint.isLinked) return prepareLinked(joint, rows, a, b);
+    joint.isPrepared = !joint.isLinked;
+    if (joint.isLinked) return;
     for (int i = 0; i < joint.count; ++i) {
         Row& row = rows[i];
         for (int k = 0; k < joint.count; ++k) {
@@ -275,9 +280,10 @@ void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
     }
 }
 
-void resistRolling(Joint& joint, const Row* rows, Mover& a, Mover& b) {
+void resistRolling(Joint& joint, Row* rows, Mover& a, Mover& b) {
     double load = 0;
     for (int i = 0; i < joint.count; ++i) load += rows[i].pushed;
+    if (load > 0) prepareLinked(joint, rows, a, b);
     Vec3 wanted = joint.rolled - joint.rollingMass * (b.spin - a.spin);
     const double most = joint.rollingLever * load, size = length(wanted);
     if (size > most) wanted = wanted * (most / size);
@@ -327,11 +333,12 @@ void rub(const Group& group) {
     double stopped = 0;
     bool anyLost = false;
     Sum all, lost;
-    for (const Joint& joint : group) {
+    for (Joint& joint : group) {
         for (int i = 0; i < joint.count; ++i) {
             Row& row = group.rows[joint.first + i];
             row.by1 = row.by2 = 0;
             if (row.pushed == 0 && row.rubbed1 == 0 && row.rubbed2 == 0) continue;
+            prepareLinked(joint, group.rows + joint.first, a, b);
             ++rubbing;
             const Vec3 sliding = b.velocityAt(row.armB) - a.velocityAt(row.armA);
             const double along1 = dot(sliding, joint.across1), along2 = dot(sliding, joint.across2);
@@ -377,12 +384,16 @@ void rub(const Group& group) {
 // Pushes at the points of one joint until each opens as fast as it should, or no longer pushes. They are solved together: if
 // each were left as the first round makes it, a box would lean towards the corner that comes last. A change that makes no
 // point open faster or slower by more than `fine` ends it. False if there was none but such.
-bool pushTogether(const Joint& joint, Row* rows, Mover& a, Mover& b, int rounds, double fine) {
+bool pushTogether(Joint& joint, Row* rows, Mover& a, Mover& b, int rounds, double fine) {
     double opening[ContactPoints::kMost]{}, pushedBefore[ContactPoints::kMost];
+    bool mayPush = false;
     for (int i = 0; i < joint.count; ++i) {
         if (rows[i].counts) opening[i] = joint.openingSpeed(rows[i], a, b);
         pushedBefore[i] = rows[i].pushed;
+        mayPush |= rows[i].counts && (rows[i].pushed > 0 || opening[i] < rows[i].opening);
     }
+    if (!mayPush) return false;
+    prepareLinked(joint, rows, a, b);
     bool changes = true, hasChanged = false, isPushed = false;
     for (int round = 0; changes && round < (joint.count > 1 ? rounds : 1); ++round) {
         changes = false;
@@ -420,7 +431,7 @@ bool pushTogether(const Group& group, int rounds, double fine) {
     bool changes = true, hasChanged = false;
     for (int round = 0; changes && round < rounds; ++round) {
         changes = false;
-        for (const Joint& joint : group) changes |= pushTogether(joint, group.rows + joint.first, group.a, group.b, 1, fine);
+        for (Joint& joint : group) changes |= pushTogether(joint, group.rows + joint.first, group.a, group.b, 1, fine);
         hasChanged |= changes;
     }
     return hasChanged;
