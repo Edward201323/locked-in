@@ -104,7 +104,7 @@ public:
     Pose poseBefore(int body) const;  // One step ago.
     Vec3 velocity(int body) const { return bodies_[body].velocity; }
     Vec3 spin(int body) const { return bodies_[body].spin; }
-    double massKg(int body) const { return bodies_[body].motion == Motion::Free ? bodies_[body].mass : 0; }  // 0 if it is not free.
+    double massKg(int body) const { return bodies_[body].motion == Motion::Free ? bodies_[body].mass : 0; }
     bool isAsleep(int body) const { return bodies_[body].isAsleep; }
     std::vector<Touch> touches() const;
     int hingeCount() const { return static_cast<int>(hinges_.size()); }

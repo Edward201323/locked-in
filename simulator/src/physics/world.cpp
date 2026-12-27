@@ -680,6 +680,10 @@ void World::holdAt(int body, const Pose& pose) {
     own.turn = own.turnBefore = there.turn;
     own.velocity = own.spin = {};
     wakeTreeOn(body);
+    for (const Contact& contact : contacts_) {  // What lay on it.
+        if (contact.bodyA == body) wake(contact.bodyB);
+        if (contact.bodyB == body) wake(contact.bodyA);
+    }
 }
 
 void World::letGo(int body) {

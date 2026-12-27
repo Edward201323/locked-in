@@ -187,6 +187,29 @@ void testLooseFormulas() {
         CHECK_NEAR(world.pose(pin.bodyA).position.z, 0.02, 0.0001);
         std::printf("      %.1f kg: %.4f s and not %.4f s\n", cartKg, (last - first) / (rises - 1), period);
     }
+
+    test("loose: what lay asleep on a base falls when that is held somewhere else, and all goes on when it is let go");
+    World world;
+    world.add(bodyOf(floorBelow(), {}, {}, Motion::Still));
+    HingePlan pin;
+    pin.bodyA = world.add(bodyOf(box({0.2, 0.2, 0.1}), {{0, 0, 0.05}, {}})), pin.bodyB = world.add(bodyOf(box({0.02, 0.02, 0.1}), {}));
+    pin.inA = {{0.15, 0, 0.1}, kAboutY}, pin.inB = {{0, 0, 0.05}, kAboutY};
+    world.addHinge(pin);
+    const int lying = world.add(bodyOf(box({0.05, 0.05, 0.05}), {{0, 0, 0.125}, {}}));
+    const auto run = [&](double seconds) {
+        for (long i = stepsIn(seconds); i > 0; --i) world.step();
+    };
+    run(20);
+    CHECK(world.isAsleep(lying) && world.isAsleep(pin.bodyA) && world.isAsleep(pin.bodyB));
+    CHECK_NEAR(world.pose(lying).position.z, 0.125, 1e-4);
+    world.holdAt(pin.bodyA, {{1, 0, 0.5}, {}});
+    run(1);
+    CHECK_NEAR(world.pose(lying).position.z, 0.025, 1e-4);
+    CHECK_VEC(world.pose(pin.bodyA).position, (Vec3{1, 0, 0.5}), 1e-12);
+    CHECK_NEAR(world.pose(pin.bodyB).position.x, 1.15, 0.06);
+    world.letGo(pin.bodyA);
+    run(1);
+    CHECK_MSG(world.pose(pin.bodyA).position.z < 0.2, number(world.pose(pin.bodyA).position.z));
 }
 
 // ----------------------------------------------------------------------------------------------------------------- the arm
@@ -612,13 +635,17 @@ int timeLooseArms() {
                 const physics::Pose base{mat3Of(turn) * Vec3{-fromMiddle, 0, 0} + armFiles().onFloor.position, turn};
                 arms.push_back(addArm(world, model.robot, armFiles().pieces, base, modelAngles(degrees), kArmMotors, Motion::Free));
             }
+            const int firstBox = world.bodyCount();
             for (int i = 0; i < kBoxes; ++i) {
                 const Vec3 at{0.045 * (i % 3) - 0.045, 0.045 * (i / 3 % 3) - 0.045, 0.02 + 0.041 * (i / 9)};
                 world.add(bodyOf(box({0.04, 0.04, 0.04}), {at, {}}, physicsOf(kWood)));
             }
             World atStart = world;
             atStart.step();
-            if (atStart.touches().size() > 3 + 10 + 12) {
+            const std::vector<Touch> touching = atStart.touches();
+            if (std::any_of(touching.begin(), touching.end(), [&](const Touch& touch) {
+                    return touch.bodyA > 0 && std::min(touch.bodyA, touch.bodyB) < firstBox;  // The floor is body 0.
+                })) {
                 std::printf("%34s: they start inside each other, so this measures nothing\n", what);
                 return false;
             }
