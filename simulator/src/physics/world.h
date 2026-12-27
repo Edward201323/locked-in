@@ -174,7 +174,7 @@ private:
         double rollingLever = 0;  // The most turning moment that resists rolling, for each newton that presses.
         Vec3 rolled;
         bool touches = false;
-        bool presses = false;      // In the last step.
+        bool presses = false;      // In the last step, or so far in this one.
         int stops = 0;             // How many steps in a row were cut short, as the two went too deep.
         double sinceSeconds = -1;  // Less than 0 if they have not pressed on each other yet.
         int count = 0;
@@ -186,7 +186,13 @@ private:
     };
     struct NearPair {
         uint64_t pair = 0;
-        double gap = 0;  // As the step began.
+        double gap = 0;          // When it was last looked for.
+        bool hasParted = false;  // They were about to touch earlier in this step, and no longer are.
+    };
+    // What a body touches is looked for as a step begins, and again within it once it has turned far.
+    struct Look {
+        bool isDue = true;
+        double turned = 0;  // Radians, since the last one.
     };
     bool isMoving(const Body& body) const {
         return body.motion == Motion::Free ? !body.isAsleep
@@ -212,13 +218,15 @@ private:
     void aimAlongPaths();
     void feedMotors();
     std::vector<NearPair> pairsThatAreNear() const;
-    void findContacts(std::vector<NearPair>& pairs);
-    bool findContact(NearPair& pair, const Contact* before, Contact& contact) const;
+    double wayAhead(const Body& body) const;  // No point of it goes farther in a step, unless something pushes it.
+    void findContacts(std::vector<NearPair>& pairs, std::vector<Look>& looks, int part);
+    bool findContact(NearPair& pair, const Contact* before, double seconds, Contact& contact) const;
     static void carryOver(const Contact& before, Contact& contact);
     void wakeWhatIsTouched();
     void wake(int body);
-    void moveBodies();
-    void stopAtWhatWasMissed(const std::vector<NearPair>& pairs);
+    // From that part of the step on, until a look is due or the step is over. Gives the part that comes next.
+    int moveBodies(int part, std::vector<Look>& looks);
+    void stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<double>& waysAhead);
     void letSleep();
     std::vector<int> groupsThatTouch() const;
 
