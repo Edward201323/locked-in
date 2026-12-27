@@ -585,6 +585,33 @@ int World::add(const BodyPlan& plan) {
     return number;
 }
 
+int World::addSupply(const PowerSupply& supply) {
+    supplies_.push_back({supply, supply.volts});
+    return static_cast<int>(supplies_.size()) - 1;
+}
+
+// By what the motors did at the end of the part before. A motor that gets a share d of the voltage V has the current
+// (d V - what it makes itself by turning) / ohms, and takes d of that from the supply. So for all together the amps are
+// amps = perVolt V - byTurning, and V = volts - ohms amps. What motors give back while they are turned from outside goes to the
+// others, but the supply takes none of it.
+void World::feedMotors() {
+    if (supplies_.empty()) return;
+    std::vector<double> perVolt(supplies_.size()), byTurning(supplies_.size());
+    for (const Hinge& hinge : hinges_) {
+        if (hinge.supply < 0 || !hinge.motor) continue;
+        const double share = hinge.drive * hinge.motor->ampsPerVolt();
+        perVolt[hinge.supply] += share * hinge.drive;
+        byTurning[hinge.supply] += share * hinge.speed / hinge.motor->speedPerVolt;
+    }
+    for (size_t i = 0; i < supplies_.size(); ++i) {
+        const PowerSupply& plan = supplies_[i].plan;
+        supplies_[i].volts = std::clamp((plan.volts + plan.ohms * byTurning[i]) / (1 + plan.ohms * perVolt[i]), 0.0, plan.volts);
+    }
+    for (Hinge& hinge : hinges_) {
+        if (hinge.supply >= 0 && hinge.motor) hinge.motor->volts = supplies_[hinge.supply].volts;
+    }
+}
+
 int World::addHinge(const HingePlan& plan) {
     Body& a = bodies_[plan.bodyA];
     Body& b = bodies_[plan.bodyB];
@@ -606,6 +633,7 @@ int World::addHinge(const HingePlan& plan) {
     hinge.mass = b.mass, hinge.inertia = b.inertia;
     hinge.lowest = plan.lowest, hinge.highest = plan.highest;
     hinge.motor = plan.motor;
+    hinge.supply = plan.supply;
     hinge.friction = plan.friction;
     hinge.angle = hinge.angleBefore = plan.angle, hinge.speed = plan.speed;
     hinge.goal.angle = plan.angle;
@@ -1095,6 +1123,7 @@ void World::moveBodies() {
             mover.isPushed = false;
             if (mover.isFree && !mover.linkage) mover.velocity = mover.velocity + settings_.gravity * kPartSeconds;
         }
+        feedMotors();
         settle([](Linkage& linkage) { return linkage.begin(), true; });
         for (Joint& joint : joints) {
             if (!joint.mayHit) continue;

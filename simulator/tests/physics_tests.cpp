@@ -18,6 +18,7 @@
 #include "physics/hull.h"
 #include "physics/mass.h"
 #include "physics/world.h"
+#include "power_supply_tests.h"
 #include "unit_testing.h"
 
 namespace {
@@ -1366,7 +1367,8 @@ int main(int argc, char** argv) {
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
         {"even hit", testEvenHits},   {"hinge", testHinges},
         {"hinge friction", testHingeFriction},
-        {"motor", testMotors},        {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
+        {"motor", testMotors},        {"supply", testPowerSupply},
+        {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
         {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
     };
     const auto start = std::chrono::steady_clock::now();

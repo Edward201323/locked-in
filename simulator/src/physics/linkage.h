@@ -22,6 +22,7 @@ struct Hinge {
     Vec3 inertia;  // Of the body, about its axes.
     double lowest = 0, highest = 0;
     std::optional<Motor> motor;
+    int supply = -1;  // Which one feeds the motor, or -1 if it has its volts for itself.
     HingeFriction friction;
     Goal goal;
     bool isOnPath = false;  // It turns as its goal does, whatever is in the way, and past its end stops.
