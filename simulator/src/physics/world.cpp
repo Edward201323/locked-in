@@ -693,12 +693,15 @@ void World::letPassUntilApart(int baseOfTree) {
 }
 
 // An arm that goes where it likes pushes others away. One that cannot get out of its way would be pressed through its own end
-// stops, so once it is that deep in it, they go through each other.
+// stops, so once it is that deep in it, they go through each other. A tree on a base that can still be pushed does get out of
+// the way, so it is pushed along however deep one moment between them is, as a free body is: a cabinet that nobody anchored
+// must not turn into a ghost for being caught once.
 void World::letPassWhatIsCrushed() {
     for (const Contact& contact : contacts_) {
         const Body& a = bodies_[contact.bodyA];
         const Body& b = bodies_[contact.bodyB];
         if (a.isOnPath == b.isOnPath || !isInTree(a) || !isInTree(b)) continue;
+        if (canBePushed(bodies_[treeOf(a.isOnPath ? contact.bodyB : contact.bodyA)])) continue;
         const bool isDeep = std::any_of(contact.pushes, contact.pushes + contact.count,
                                         [](const Push& push) { return push.gap < -kTangledMetres; });
         if (isDeep) tangle(treeOf(contact.bodyA), treeOf(contact.bodyB));
