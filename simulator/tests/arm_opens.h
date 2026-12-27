@@ -75,8 +75,8 @@ public:
     }
 
 private:
-    // Of the gripper. Its fingers meet the bar at -5 degrees, and how far it wants to go on is how hard they press: as hard as
-    // it can, turning the bar between them would cost as much as opening the lid.
+    // Of the gripper. Its fingers meet the bar at -5 degrees, and how far it wants to go on is how hard they press: here with 2 N,
+    // and the drawer needs 0.7 N. As hard as it can, turning the bar between them would cost as much as opening the lid.
     const double kOpen = 14 * kRadiansPerDegree, kShut = -7 * kRadiansPerDegree;
     static constexpr double kBeforeHandle = 0.05;  // Metres that it waits in front of the bar.
 
@@ -137,7 +137,9 @@ private:
         } else {
             stand(thing.opens, kBeforeHandle * smooth(shareOf(kBack)));
         }
-        const double kLearning = 0.3;  // Seconds.
+        // Seconds. The motors are soft, so it also learns how far they lag while it pulls. Slower, it would still go on by that
+        // when the thing is open, and push the drawer to its end.
+        const double kLearning = 0.1;
         for (int k = 0; k < kJointCount; ++k) {
             const int joint = armFiles().arm.jointMaps[k].modelJoint;
             const double behind = before[joint] - world.angle(scene.hinge(k));
