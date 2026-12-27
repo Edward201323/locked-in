@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "led_arm.h"
+#include "part_touches.h"
 #include "physics/openable.h"
 #include "physics/world.h"
 #include "piece_work.h"
@@ -37,6 +38,7 @@ struct SceneBodies {
     std::map<int, int> bodyOfPart;  // Only of the parts that can move. Of a robot, its base, and of what opens, its frame.
     std::map<int, SceneOpenable> openables;  // Also those that are anchored.
     std::map<int, SceneRobot> robots;
+    std::vector<BodyOwner> ownerOfBody;
 };
 // `armJoints` has an angle for each joint of the robot that follows the arm. Without them that one is left out.
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints = {});
@@ -67,6 +69,8 @@ public:
     // arm, which goes on.
     std::optional<std::vector<double>> armJoints() const;
     std::vector<double> motorLoads() const;  // By joint, from 0 to 1. None if physics has no motors to move.
+    // Where things press on each other now. It is worked out for each call and changes nothing. None while it is off.
+    std::vector<PartTouch> touchesSeenFrom(Vec3 eye) const;
 
     // Both wait first if a part is not ready.
     void play(const SceneLayout& placed);  // Goes on if it was paused.
@@ -82,6 +86,7 @@ private:
         std::map<int, int> bodyOfPart;
         std::map<int, SceneOpenable> openables;
         std::map<int, SceneRobot> robots;
+        std::vector<BodyOwner> ownerOfBody;
         double seconds = 0;
         bool isPlaying = false;
     };

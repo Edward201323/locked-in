@@ -114,26 +114,35 @@ void addOpenable(const Part& part, double floorZ, SceneBodies& bodies) {
 }
 
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints) {
-    SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}, {}};
+    SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}, {}, {}};
     bodies.world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, placed.floorZ}, {}}, physicsOf(kTableTop),
                                      physics::Motion::Still));
+    using Kind = BodyOwner::Kind;
+    const auto lastAreOf = [&](int partId, Kind kind) { bodies.ownerOfBody.resize(bodies.world.bodyCount(), {partId, kind}); };
+    lastAreOf(0, Kind::Still);
     StlShapes stlShapes;
     for (const Part& part : placed.parts) {
         if (part.followsArm) continue;
         if (part.robot) {
             addRobot(part, placed.floorZ, part.joints, bodies);
+            lastAreOf(part.id, Kind::Robot);
             continue;
         }
         if (isOpenable(part)) {
             addOpenable(part, placed.floorZ, bodies);
+            lastAreOf(part.id, part.isAnchored ? Kind::Still : Kind::Loose);
             continue;
         }
         physics::BodyPlan plan = bodyOf(part, placed.floorZ, stlShapes);
         plan.motion = motionOf(part);
         const int body = bodies.world.add(plan);
         if (!part.isAnchored) bodies.bodyOfPart[part.id] = body;
+        lastAreOf(part.id, part.isAnchored ? Kind::Still : Kind::Loose);
     }
-    if (const Part* const arm = placed.arm(); arm && !armJoints.empty()) addRobot(*arm, placed.floorZ, armJoints, bodies);
+    if (const Part* const arm = placed.arm(); arm && !armJoints.empty()) {
+        addRobot(*arm, placed.floorZ, armJoints, bodies);
+        lastAreOf(arm->id, Kind::Robot);
+    }
     // The editor keeps them apart as they are placed, but then the arm follows a recording, and may do so into another one.
     for (const auto& [part, robot] : bodies.robots) robot.arm.letPassUntilApart(bodies.world);
     return bodies;
@@ -204,11 +213,27 @@ std::vector<double> ScenePhysics::motorLoads() const {
     return follower() ? follower()->loads() : std::vector<double>{};
 }
 
+std::vector<PartTouch> ScenePhysics::touchesSeenFrom(Vec3 eye) const {
+    if (!run_) return {};
+    const physics::World& world = run_->playback.world();
+    std::vector<PartTouch> touches = touchesOf(world, run_->ownerOfBody, {world, eye});
+    if (run_->isPlaying || !armLead_.isMeasured) return touches;
+    // Beside the real arm the one on screen goes on while physics is paused, and leaves what it touched.
+    const auto isOfFollower = [&](int part) {
+        const auto robot = run_->robots.find(part);
+        return robot != run_->robots.end() && !robot->second.holds;
+    };
+    touches.erase(std::remove_if(touches.begin(), touches.end(), [&](const PartTouch& touch) {
+        return isOfFollower(touch.presser) || isOfFollower(touch.pressed);
+    }), touches.end());
+    return touches;
+}
+
 void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     if (run_) return;
     SceneBodies bodies = bodiesOf(placed, armLead_.joints);
     run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.openables),
-               std::move(bodies.robots)};
+               std::move(bodies.robots), std::move(bodies.ownerOfBody)};
     noteWhereAllIs();
 }
 

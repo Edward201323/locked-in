@@ -41,7 +41,8 @@ struct Path {
 // Satin enough that a few points on a lamp give its glint. The preview then sums it for every pixel instead of tracing it.
 inline bool hasSatinShine(METAL_THREAD const Surface& surface) {
     const float kLeastAlpha = 0.16f, kLeastMatte = 0.002f;
-    return surface.coat > 0.0f && ggxAlpha(surface.roughness) >= kLeastAlpha && brightest(surface.matte) >= kLeastMatte;
+    const bool isSatin = surface.isTranslucent || ggxAlpha(surface.roughness) >= kLeastAlpha;
+    return surface.coat > 0.0f && isSatin && brightest(surface.matte) >= kLeastMatte;
 }
 
 inline Path startPath(Ray ray, Random random) {

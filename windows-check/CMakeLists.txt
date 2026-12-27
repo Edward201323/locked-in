@@ -27,6 +27,7 @@ file(GLOB NORMALS_PARTS CONFIGURE_DEPENDS "${SIMULATOR}/src/normals/*.cpp")
 add_library(arm STATIC
   ${SIMULATOR}/src/app/arm_model.cpp
   ${SIMULATOR}/src/app/led_arm.cpp
+  ${SIMULATOR}/src/app/part_touches.cpp
   ${SIMULATOR}/src/arm_body.cpp
   ${SIMULATOR}/src/jointmap.cpp
   ${SIMULATOR}/src/kinematics.cpp

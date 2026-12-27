@@ -58,7 +58,7 @@ GRID = "10 cm grid on the table (G)"
 SERVOS = "Servos|Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM = "SO-101|Follow live arm|" + SERVOS + "|Move the real arm|Edit servos / move gripper"
 SERVOS_IN_USE = "SO-101|Follow live arm|" + SERVOS + "|Gripper target"
-VIEW = "View|Camera|Home (R)|Front (1)|Side (2)|Top (3)|Wrist (4)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|" + GRID
+VIEW = "View|Camera|Home (R)|Front (1)|Side (2)|Top (3)|Wrist (4)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|" + GRID + "|Show touches"
 PHYSICS_BAR = "Play physics|Step|Stop physics"
 RAIL = "Home|Toolbox|World|Arm|Recordings|View|Keys|Hide menu"
 

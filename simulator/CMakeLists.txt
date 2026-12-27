@@ -117,6 +117,7 @@ add_executable(simulator
   src/app/overlay.cpp
   src/app/part_handles.cpp
   src/app/part_in_view.cpp
+  src/app/part_touches.cpp
   src/app/physics_bar.cpp
   src/app/piece_work.cpp
   src/app/properties.cpp
@@ -133,6 +134,7 @@ add_executable(simulator
   src/app/test_script.cpp
   src/app/tipping_news.cpp
   src/app/toolbox_page.cpp
+  src/app/touches_in_view.cpp
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
   src/app/view_camera.cpp
@@ -216,6 +218,7 @@ add_executable(simulator_tests
   tests/scene_physics_tests.cpp
   tests/loose_scene_tests.cpp
   tests/openable_part_tests.cpp
+  tests/part_touches_tests.cpp
   tests/placement_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp
@@ -227,6 +230,7 @@ add_executable(simulator_tests
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
   src/app/led_arm.cpp
+  src/app/part_touches.cpp
   src/app/piece_work.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
@@ -325,6 +329,7 @@ add_executable(physics_tests
   tests/real_run_tests.cpp
   src/app/arm_model.cpp
   src/app/led_arm.cpp
+  src/app/part_touches.cpp
   src/arm_body.cpp
   src/jointmap.cpp
   src/kinematics.cpp
@@ -378,3 +383,39 @@ target_compile_definitions(physics_film PRIVATE
 target_link_libraries(physics_film PRIVATE physics pathtracer tinyxml2::tinyxml2
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
 target_compile_options(physics_film PRIVATE -Wall -Wextra)
+
+# Saves the traced view's pictures of a moving arm beside the finished ones of the same moments. Not part of a normal build.
+#   cmake --build simulator/build --target moving_pictures && python3 simulator/tools/moving_report.py --help
+add_executable(moving_pictures EXCLUDE_FROM_ALL
+  tools/moving_pictures.cpp
+  src/app/arm_model.cpp
+  src/jointmap.cpp
+  src/kinematics.cpp
+  src/mesh_list.cpp
+  src/normals.cpp
+  ${NORMALS_PARTS}
+  src/normalstore.cpp
+  src/openable_mesh.cpp
+  src/openable_part.cpp
+  src/part_looks.cpp
+  src/part_mesh.cpp
+  src/ready_mesh.cpp
+  src/scene_layout.cpp
+  src/shapes.cpp
+  src/solids/solid.cpp
+  src/stl.cpp
+  src/stl_body.cpp
+  src/table_form.cpp
+  src/table_mesh.cpp
+  src/urdf.cpp
+)
+add_dependencies(moving_pictures part_normals)
+target_include_directories(moving_pictures PRIVATE src)
+target_compile_definitions(moving_pictures PRIVATE
+  TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
+  TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  NORMALS="${NORMALS_FILE}"
+  DEMO_RECORDING="${STREAMER_DIR}/recordings/demo.txt"
+)
+target_link_libraries(moving_pictures PRIVATE physics pathtracer tinyxml2::tinyxml2)
+target_compile_options(moving_pictures PRIVATE -Wall -Wextra)

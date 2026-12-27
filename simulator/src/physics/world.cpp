@@ -900,6 +900,21 @@ std::vector<Touch> World::touches() const {
     return found;
 }
 
+std::vector<PressedPoint> World::pressedPoints() const {
+    std::vector<PressedPoint> found;
+    for (const Contact& contact : contacts_) {
+        const Body &a = bodies_[contact.bodyA], &b = bodies_[contact.bodyB];
+        for (const Push* push = contact.pushes; push < contact.pushes + contact.count; ++push) {
+            if (push->pushed <= 0) continue;
+            const Vec3 apart = b.velocity + cross(b.spin, push->armB) - a.velocity - cross(a.spin, push->armA);
+            found.push_back({contact.bodyA, contact.bodyB, (a.position + push->armA + b.position + push->armB) * 0.5, contact.normal,
+                             push->pushed / kPartSeconds, push->rubbed * (1 / kPartSeconds), contact.friction,
+                             apart - contact.normal * dot(apart, contact.normal)});
+        }
+    }
+    return found;
+}
+
 void World::step() {
     aimAlongPaths();
     touchAgainOnceApart();
