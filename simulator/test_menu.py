@@ -2757,7 +2757,7 @@ def build_fields(c, root, port):
         PART_NAME, "wait 0.1", "type ^moon", "click-on Undo", "wait 0.1", "state undone", PART_NAME, "wait 0.1", "type ^moon", "key esc", "wait 0.1", "state escaped",
         "click-on Part X", "click-on left wall", "wait 0.1", "state row_picked", "click-on Part X", "dragpart ball-1 0 0", "wait 1.6", "state picked_in_view",
         "type ^3", "key esc", "wait 0.1", "state typed_nowhere", "dragpart ball-1 0 0", "wait 1.6", "key delete", "state deleted", "click-on Undo", "wait 0.1",
-        f"drop {folder / 'slow.stl'}", "dragpart ball-1 60 0", "wait 1.6", READ, "wait 0.1", "state dragged_while_reading",
+        "dragpart ball-1 60 0", "wait 0.3", f"drop {folder / 'slow.stl'}", "wait 1.6", READ, "wait 0.1", "state dragged_while_reading",
         f"drop {folder / 'sheet.stl'}", "wait 0.1", READ, "state sheet", *typed("Part height", "0.5"), "state sheet_height", "click-on Keep proportions", *typed("Part height", "0.5"), "state sheet_thicker", "quit",
     ], STUDIO)
     c.ran_clean(run)
