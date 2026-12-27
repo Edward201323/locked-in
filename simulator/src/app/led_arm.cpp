@@ -14,6 +14,8 @@ const double kThere = 1e-6;  // Radians, and per second. Then it stops, and the 
 // A lead that is farther ahead than any motion takes it has not moved there: the sliders have just taken over, or someone jumped
 // to another place in a recording. Then the arm is put there, as without physics.
 const double kCut = 30 * kRadiansPerDegree;
+// What the jaw holds may leave it for a step or two. Only then is it free.
+const int kStepsUntilFree = 5;
 
 physics::Goal nearer(physics::Goal goal, double lead) {
     const double away = lead - goal.angle;
@@ -37,17 +39,36 @@ void LedArm::setOnPath(physics::World& world, bool isOnPath) {
     for (size_t joint = 0; joint < joints_.size(); ++joint) {
         const int hinge = arm_.hingeOfJoint[joint];
         if (hinge < 0) continue;
+        if (isJaw(joint)) {
+            world.setGivesWay(hinge, isOnPath);
+            untouchedSteps_ = kStepsUntilFree;
+            if (isOnPath) continue;  // What it holds already, it goes on holding.
+        }
         world.setOnPath(hinge, isOnPath);
         if (isOnPath) goals_[joint] = {world.angle(hinge), world.turningSpeed(hinge)};
     }
     letPassUntilApart(world);  // On its path it went where it liked, also into another arm.
 }
 
+void LedArm::putJawBackOnPath(physics::World& world) {
+    if (arm_.jawJoint < 0) return;
+    const int hinge = arm_.hingeOfJoint[arm_.jawJoint];
+    if (world.isOnPath(hinge)) return;
+    untouchedSteps_ = world.isTouched(hinge) ? 0 : untouchedSteps_ + 1;
+    if (untouchedSteps_ < kStepsUntilFree) return;
+    world.setOnPath(hinge, true);
+    goals_[arm_.jawJoint] = {world.angle(hinge), world.turningSpeed(hinge)};
+}
+
 void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
     const double kLoadSeconds = 0.1;  // Nobody can read a number that changes faster.
     if (lead.isMeasured != isOnPath_) setOnPath(world, lead.isMeasured);
+    if (isOnPath_) putJawBackOnPath(world);
     bool isCut = false;
-    for (size_t joint = 0; joint < joints_.size(); ++joint) isCut |= std::fabs(lead.joints[joint] - goals_[joint].angle) > kCut;
+    for (size_t joint = 0; joint < joints_.size(); ++joint) {
+        if (isOnPath_ && isJaw(joint)) continue;  // A hand can snap it shut as fast as that.
+        isCut |= std::fabs(lead.joints[joint] - goals_[joint].angle) > kCut;
+    }
     for (size_t joint = 0; joint < joints_.size(); ++joint) {
         const int hinge = arm_.hingeOfJoint[joint];
         if (hinge < 0) continue;

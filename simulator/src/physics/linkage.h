@@ -28,6 +28,7 @@ struct Hinge {
     HingeFriction friction;
     Goal goal;
     bool isOnPath = false;  // It turns as its goal does, whatever is in the way, and past its end stops.
+    bool givesWay = false;  // It leaves its path in the step in which something touches its body.
 
     double angle = 0, speed = 0;
     double angleBefore = 0;  // One step ago.

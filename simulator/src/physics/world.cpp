@@ -17,6 +17,10 @@ const double kSpringHertz = 210;
 const double kSpringDamping = 20;
 const double kFastestWayOut = 0.2;  // m/s
 const double kTangledMetres = 0.002;  // Arms that are less deep in each other than this are pushed apart.
+// Newtons at one point, from an arm on its path against hinges on something that stands still, and from its jaw. What cannot get out of
+// the way, as a door along its hinge or a thing between the jaw and the ground, would else be pressed twice as hard in each step until
+// it flew off. So the arm goes in.
+const double kMostOfAnArm = 100;
 const int kQuietRounds = 2;         // With one alone a stack that stands askew goes on swaying.
 
 // Radians per second about its length, for something long and thin that is not round, while it is near something. The least
@@ -159,6 +163,7 @@ struct Joint {
     int first = 0, count = 0;
     Vec3 normal, across1, across2;
     double friction = 0, restitution = 0, rollingLever = 0;
+    double mostPushed = INFINITY;  // Newton seconds in one part of a step, at each point.
     Mat3 rollingMass;
     Vec3 rolled;
     bool mayHit = false;
@@ -402,7 +407,7 @@ bool pushTogether(Joint& joint, Row* rows, Mover& a, Mover& b, int rounds, doubl
             Row& row = rows[i];
             if (!row.counts) continue;
             const double change = -row.normalMass * row.share * (opening[i] - row.opening) - row.give * row.pushed;
-            const double pushed = std::max(row.pushed + change, 0.0), added = pushed - row.pushed;
+            const double pushed = std::clamp(row.pushed + change, 0.0, joint.mostPushed), added = pushed - row.pushed;
             if (added == 0) continue;
             isPushed = true;
             changes |= std::fabs(added) * row.coupling[i] > fine;
@@ -692,16 +697,29 @@ void World::letPassUntilApart(int baseOfTree) {
     }
 }
 
+int World::inWayOfArmOnPath(int bodyA, int bodyB) const {
+    const Body &a = bodies_[bodyA], &b = bodies_[bodyB];
+    const bool isLedA = a.isOnPath || givesWay(a), isLedB = b.isOnPath || givesWay(b);
+    if (isLedA == isLedB || !isInTree(a) || !isInTree(b)) return -1;
+    return isLedA ? bodyB : bodyA;
+}
+
 // An arm that goes where it likes pushes others away. One that cannot get out of its way would be pressed through its own end
 // stops, so once it is that deep in it, they go through each other.
 void World::letPassWhatIsCrushed() {
     for (const Contact& contact : contacts_) {
-        const Body& a = bodies_[contact.bodyA];
-        const Body& b = bodies_[contact.bodyB];
-        if (a.isOnPath == b.isOnPath || !isInTree(a) || !isInTree(b)) continue;
+        if (inWayOfArmOnPath(contact.bodyA, contact.bodyB) < 0) continue;
         const bool isDeep = std::any_of(contact.pushes, contact.pushes + contact.count,
                                         [](const Push& push) { return push.gap < -kTangledMetres; });
         if (isDeep) tangle(treeOf(contact.bodyA), treeOf(contact.bodyB));
+    }
+}
+
+void World::giveWayToWhatTouches() {
+    for (const Contact& contact : contacts_) {
+        for (const int body : {contact.bodyA, contact.bodyB}) {
+            if (contact.touches && givesWay(bodies_[body])) hinges_[bodies_[body].hinge].isOnPath = false;
+        }
     }
 }
 
@@ -762,11 +780,23 @@ void World::setOnPath(int hinge, bool isOnPath) {
     wake(hinges_[hinge].body);
 }
 
+void World::setGivesWay(int hinge, bool givesWay) {
+    hinges_[hinge].givesWay = givesWay;
+    noteWhatIsOnPath();
+}
+
+bool World::isTouched(int hinge) const {
+    const int body = hinges_[hinge].body;
+    return std::any_of(contacts_.begin(), contacts_.end(), [&](const Contact& contact) {
+        return contact.touches && (contact.bodyA == body || contact.bodyB == body);
+    });
+}
+
 void World::noteWhatIsOnPath() {
     for (const Hinge& each : hinges_) {
         const bool isAboveOnPath = each.above >= 0 ? bodies_[hinges_[each.above].body].isOnPath
                                                    : each.base < 0 || bodies_[each.base].motion == Motion::Still;
-        bodies_[each.body].isOnPath = each.isOnPath && isAboveOnPath;
+        bodies_[each.body].isOnPath = each.isOnPath && !each.givesWay && isAboveOnPath;
     }
 }
 
@@ -852,6 +882,7 @@ void World::step() {
     std::vector<NearPair> near = pairsThatAreNear();
     findContacts(near);
     letPassWhatIsCrushed();
+    giveWayToWhatTouches();
     wakeWhatIsTouched();
     moveBodies();
     stopAtWhatWasMissed(near);
@@ -923,6 +954,12 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
             const Body& other = bodies_[pieces_[all[j].piece].body];
             if (body.hangsOn == pieces_[all[j].piece].body || other.hangsOn == pieces_[all[i].piece].body) continue;
             if (&body == &other || (!canBePushed(body) && !canBePushed(other))) continue;
+            // As the rest of its arm, a jaw that gives way goes through what stands still, and no link of its own arm is in its way.
+            if ((givesWay(body) || givesWay(other)) &&
+                (body.motion == Motion::Still || other.motion == Motion::Still ||
+                 treeOf(pieces_[all[i].piece].body) == treeOf(pieces_[all[j].piece].body))) {
+                continue;
+            }
             if (!isMoving(body) && !isMoving(other)) continue;
             const uint64_t pair = pairOf(all[i].piece, all[j].piece);
             if (std::binary_search(passing_.begin(), passing_.end(), pair)) continue;
@@ -1134,6 +1171,9 @@ void World::moveBodies() {
         joint.friction = contact.friction, joint.restitution = contact.restitution;
         joint.rollingLever = contact.rollingLever;
         joint.isLinked = a.linkage || b.linkage;
+        const int inWay = inWayOfArmOnPath(joint.a, joint.b);
+        const bool isStuck = inWay >= 0 && bodies_[treeOf(inWay)].motion == Motion::Still;
+        if (isStuck || givesWay(bodies_[joint.a]) || givesWay(bodies_[joint.b])) joint.mostPushed = kMostOfAnArm * kPartSeconds;
         if (joint.rollingLever > 0) joint.rolled = contact.rolled;
         const double speed = length(a.velocity - b.velocity) + length(a.spin) * bodies_[joint.a].reach +
                              length(b.spin) * bodies_[joint.b].reach;
