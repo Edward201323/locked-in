@@ -1,0 +1,415 @@
+// Drops random heaps and looks for things that sink into each other, are thrown, gain energy or never come to rest.
+//   heaps --run FIRST COUNT THREADS KIND   one line for each heap; KIND is alike (one material, like sizes) or mixed
+//   heaps --write SEED KIND FILE           the start of a heap as a file
+//   heaps --replay FILE [SHIFT [SECONDS]]  runs a file; SHIFT moves all by so many metres, SECONDS is how long it may take to rest (60)
+//   heaps --detail FILE [SECONDS]          looks at every step: the deepest that two were in each other, for how long, and the largest
+//                                          gain of energy in one step
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+#include "heap_scene.h"
+
+#ifdef _WIN32
+#include <windows.h>  // After the others: it takes the names near and far for itself.
+#endif
+
+namespace {
+
+using namespace physics;
+
+struct Random {  // The same as in simulator/tests/unit_testing.h.
+    unsigned long long state;
+    double next() {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(state >> 11) / 9007199254740992.0;
+    }
+    double between(double low, double high) { return low + next() * (high - low); }
+    int below(int count) { return std::min(count - 1, static_cast<int>(next() * count)); }
+    Vec3 direction() {
+        const double z = between(-1, 1), turn = between(0, 2 * M_PI), r = std::sqrt(1 - z * z);
+        return {r * std::cos(turn), r * std::sin(turn), z};
+    }
+};
+
+const char* const kMaterials[] = {"Plastic", "Wood", "Metal", "Rubber", "Ice"};
+
+HeapScene heapOf(unsigned long long seed, bool isMixed) {
+    Random random{seed * 7919 + 13};
+    for (int i = 0; i < 8; ++i) random.next();
+    const double size = 0.012 * std::pow(0.12 / 0.012, random.next());  // From 12 to 120 mm.
+    const int count = 5 + random.below(31);
+    const char* const oneMaterial = kMaterials[random.below(5)];
+    const bool hasWalls = random.next() < 0.5, isMoving = random.next() < 0.3;
+    HeapScene heap;
+    double reach = 0;
+    for (int i = 0; i < count; ++i) {
+        HeapThing thing;
+        const auto side = [&] { return size * (isMixed ? random.between(0.45, 1.8) : random.between(0.7, 1.3)); };
+        const int kind = random.below(10);
+        thing.kind = kind < 3 ? "box" : kind < 5 ? "ball" : kind < 8 ? "cylinder" : kind < 9 ? "cup" : "bin";
+        const double across = side();
+        thing.size = {across, across, side()};
+        if (kind < 3 || kind == 9) thing.size.y = side();
+        if (kind == 3 || kind == 4) thing.size.z = across;
+        if (kind >= 8) {
+            thing.size = thing.size * 2;
+            thing.wall = std::min(0.0025, 0.2 * std::min({thing.size.x, thing.size.y, thing.size.z}));  // As wallMetres in scene_layout.cpp.
+        }
+        thing.material = isMixed ? kMaterials[random.below(5)] : oneMaterial;
+        thing.pose.turn = turnAlong(random.direction() * random.between(0, M_PI));
+        if (isMoving) thing.velocity = random.direction() * random.between(0, 1.5), thing.spin = random.direction() * random.between(0, 15);
+        reach = std::max(reach, length(thing.size) / 2);
+        heap.things.push_back(thing);
+    }
+    // Each in a cell of its own, so none starts inside another.
+    const int side = count > 16 ? 3 : 2;
+    const double cell = 2.1 * reach;
+    for (int i = 0; i < count; ++i) {
+        const auto jitter = [&] { return random.between(-0.04, 0.04) * reach; };
+        heap.things[i].pose.position = {(i % side - (side - 1) / 2.0) * cell + jitter(), (i / side % side - (side - 1) / 2.0) * cell + jitter(),
+                                        (i / (side * side) + 0.55) * cell + jitter()};
+    }
+    if (hasWalls) {
+        const double inner = side * cell, wall = size, height = 1.5 * cell;
+        for (int k = 0; k < 4; ++k) {
+            HeapThing thing;
+            thing.kind = "wall", thing.material = "Table top";
+            thing.size = {wall, inner + 2 * wall, height};
+            thing.pose.turn = turnAlong({0, 0, k * M_PI / 2});
+            thing.pose.position = mat3Of(thing.pose.turn) * Vec3{(inner + wall) / 2, 0, height / 2};
+            heap.things.push_back(thing);
+        }
+    }
+    return heap;
+}
+
+// ---- How deep things are inside each other, worked out from the shapes alone, without the code under test.
+
+double depthOf(const Shape& shape, Vec3 p) {
+    if (shape.kind == Shape::Kind::Floor) return std::max(-p.z, 0.0);
+    if (shape.kind == Shape::Kind::Ball) return std::max(shape.half.x - length(p), 0.0);
+    if (shape.kind == Shape::Kind::Cylinder) return std::max(std::min(shape.half.x - std::hypot(p.x, p.y), shape.half.z - std::fabs(p.z)), 0.0);
+    double least = 1e300;
+    for (const Shape::Face& face : shape.faces) least = std::min(least, face.plane.offset - dot(face.plane.normal, p));
+    return std::max(least, 0.0);
+}
+
+std::vector<Vec3> pointsOn(const Shape& shape) {
+    std::vector<Vec3> points;
+    if (shape.kind == Shape::Kind::Ball) {
+        for (int i = 0; i <= 24; ++i) {
+            for (int k = 0; k < 48; ++k) {
+                const double polar = M_PI * i / 24, around = 2 * M_PI * k / 48;
+                points.push_back(Vec3{std::sin(polar) * std::cos(around), std::sin(polar) * std::sin(around), std::cos(polar)} * shape.half.x);
+            }
+        }
+    } else if (shape.kind == Shape::Kind::Cylinder) {
+        for (int i = 0; i <= 12; ++i) {
+            for (int k = 0; k < 72; ++k) {
+                const double around = 2 * M_PI * k / 72;
+                points.push_back({shape.half.x * std::cos(around), shape.half.y * std::sin(around), shape.half.z * (i / 6.0 - 1)});
+            }
+        }
+        for (double share : {0.0, 0.5}) {
+            for (int k = 0; k < 24; ++k) {
+                for (int end : {-1, 1}) {
+                    const double around = 2 * M_PI * k / 24;
+                    points.push_back({share * shape.half.x * std::cos(around), share * shape.half.y * std::sin(around), end * shape.half.z});
+                }
+            }
+        }
+    } else {
+        for (const Shape::Face& face : shape.faces) {
+            for (int k = 0; k < face.count; ++k) {
+                const Vec3 from = shape.corners[shape.faceCorners[face.first + k]], to = shape.corners[shape.faceCorners[face.first + (k + 1) % face.count]];
+                for (int i = 0; i < 12; ++i) points.push_back(from + (to - from) * (i / 12.0));
+            }
+        }
+    }
+    return points;
+}
+
+struct Depth {
+    double metres = 0, share = 0;  // Of what the simulator's own tests allow: 1 mm, or a tenth of the smallest side if that is less.
+    int a = 0, b = 0;
+};
+
+// Heights, masses and so on of one body, kept beside the world.
+struct Known {
+    BodyPlan plan;
+    Mass mass;
+    std::vector<std::vector<Vec3>> points;  // Of each piece.
+    double reach = 0, smallest = 1e300, size = 0;
+    bool isFree = false;
+};
+
+std::vector<Known> knownOf(const HeapScene& heap) {
+    std::vector<Known> all;
+    Known floor;
+    floor.plan = bodyOf(floorBelow(), {}, physicsOf(kTableTop), Motion::Still);
+    floor.points = {{}};
+    all.push_back(floor);
+    for (const HeapThing& thing : heap.things) {
+        Known known;
+        known.plan = planOf(thing);
+        known.isFree = known.plan.motion == Motion::Free;
+        for (const Piece& piece : known.plan.pieces) {
+            known.points.push_back(pointsOn(*piece.shape));
+            known.smallest = std::min(known.smallest, piece.shape->smallestSide);
+            if (!known.plan.mass) known.mass = together(known.mass, movedBy(ofDensity(piece.material.density, {piece.shape->volume, piece.shape->centreOfMass, piece.shape->inertiaPerDensity}), piece.pose));
+        }
+        if (known.plan.mass) known.mass = *known.plan.mass;
+        known.reach = length(thing.size) / 2;
+        known.size = std::max({thing.size.x, thing.size.y, thing.size.z});
+        all.push_back(known);
+    }
+    return all;
+}
+
+double depthInside(const Shape& of, const std::vector<Vec3>& points, const Pose& poseOf, const Shape& in, const Pose& poseIn) {
+    const Pose way = opposite(poseIn) * poseOf;
+    const Mat3 turn = mat3Of(way.turn);
+    if (in.kind != Shape::Kind::Floor && length(way.position) > length(of.half) + length(in.half)) return 0;
+    double deepest = 0;
+    for (Vec3 p : points) deepest = std::max(deepest, depthOf(in, way.position + turn * p));
+    return deepest;
+}
+
+Depth deepestIn(const World& world, const std::vector<Known>& all) {
+    Depth most;
+    for (size_t i = 0; i < all.size(); ++i) {
+        for (size_t j = i + 1; j < all.size(); ++j) {
+            const Known &a = all[i], &b = all[j];
+            if (!a.isFree && !b.isFree) continue;
+            const Pose poseA = world.pose(static_cast<int>(i)), poseB = world.pose(static_cast<int>(j));
+            if (i > 0 && length(poseA.position - poseB.position) > a.reach + b.reach) continue;
+            if (i == 0 && poseB.position.z > b.reach) continue;
+            for (size_t m = 0; m < a.plan.pieces.size(); ++m) {
+                for (size_t n = 0; n < b.plan.pieces.size(); ++n) {
+                    const Shape &shapeA = *a.plan.pieces[m].shape, &shapeB = *b.plan.pieces[n].shape;
+                    const Pose atA = poseA * a.plan.pieces[m].pose, atB = poseB * b.plan.pieces[n].pose;
+                    const double depth = std::max(depthInside(shapeA, a.points[m], atA, shapeB, atB), depthInside(shapeB, b.points[n], atB, shapeA, atA));
+                    const double sides = std::min(i == 0 ? 1e300 : shapeA.smallestSide, shapeB.smallestSide);
+                    const double share = depth / std::min(0.001, 0.1 * sides);
+                    if (share > most.share) most = {depth, share, static_cast<int>(i), static_cast<int>(j)};
+                }
+            }
+        }
+    }
+    return most;
+}
+
+double energyOf(const World& world, const std::vector<Known>& all, int body) {
+    const Known& known = all[body];
+    if (!known.isFree) return 0;
+    const Pose pose = world.pose(body);
+    const Mat3 turn = mat3Of(pose.turn);
+    const Vec3 v = world.velocity(body), spin = intoAxesOf(turn, world.spin(body));
+    const double height = pose.position.z + (turn * known.mass.centre).z;
+    return known.mass.kg * (9.81 * height + dot(v, v) / 2) + dot(spin, known.mass.inertia * spin) / 2;
+}
+
+struct Outcome {
+    unsigned long long seed = 0;
+    int things = 0;
+    double smallest = 1e300, heaviestToLightest = 1;
+    double kg = 0, startJoules = 0;
+    double gained = 0;     // J: the most that the whole energy rose above the least before it.
+    double gainedAt = 0;
+    double hop = 0;        // How high the most that was gained within 0.1 s would lift what got faster most, in its own sizes.
+    double hopMetres = 0, hopAt = 0, hopSpeed = 0;
+    int hopBody = 0;
+    double deepestMoving = 0, deepestMovingShare = 0, deepestMovingAt = 0;
+    Depth atEnd;
+    double restedAt = -1;  // -1 if something was awake at the end.
+    int awake = 0;
+    double awakeSpeed = 0;
+    int awakeBody = 0;
+    bool isBroken = false;  // Not a number, or below the floor.
+};
+
+Outcome watch(const HeapScene& heap, double longest = 60) {
+    World world = worldOf(heap);
+    const std::vector<Known> all = knownOf(heap);
+    Outcome out;
+    double lightest = 1e300, heaviest = 0;
+    for (const Known& known : all) {
+        if (!known.isFree) continue;
+        ++out.things;
+        out.smallest = std::min(out.smallest, known.smallest);
+        lightest = std::min(lightest, known.mass.kg), heaviest = std::max(heaviest, known.mass.kg);
+        out.kg += known.mass.kg;
+    }
+    out.heaviestToLightest = heaviest / lightest;
+    const int bodies = static_cast<int>(all.size());
+    const int kWindow = 24;  // 0.1 s.
+    std::vector<double> total;  // Of each step.
+    std::vector<std::vector<double>> of(kWindow, std::vector<double>(bodies));
+    double least = 1e300;
+    for (long step = 0;; ++step) {
+        double sum = 0;
+        std::vector<double>& now = of[step % kWindow];
+        const std::vector<double> before = now;  // A window ago.
+        for (int body = 0; body < bodies; ++body) sum += now[body] = energyOf(world, all, body);
+        if (!std::isfinite(sum)) {
+            out.isBroken = true;
+            break;
+        }
+        if (step == 0) out.startJoules = sum;
+        if (sum - least > out.gained) out.gained = sum - least, out.gainedAt = world.seconds();
+        least = std::min(least, sum);
+        if (step >= kWindow) {
+            const double rise = sum - total[step - kWindow];
+            if (rise > 0) {
+                int body = 0;
+                double most = 0;
+                for (int k = 0; k < bodies; ++k) {
+                    if (all[k].isFree && now[k] - before[k] > most) most = now[k] - before[k], body = k;
+                }
+                const double metres = body ? std::min(rise, most) / (9.81 * all[body].mass.kg) : 0;
+                if (body && metres / all[body].size > out.hop) {
+                    out.hop = metres / all[body].size, out.hopMetres = metres, out.hopAt = world.seconds(), out.hopBody = body;
+                    out.hopSpeed = length(world.velocity(body));
+                }
+            }
+        }
+        total.push_back(sum);
+        if (step % 60 == 0 && step > 0) {
+            const Depth depth = deepestIn(world, all);
+            if (depth.share > out.deepestMovingShare) out.deepestMovingShare = depth.share, out.deepestMoving = depth.metres, out.deepestMovingAt = world.seconds();
+            bool allRest = true;
+            for (int body = 0; body < bodies; ++body) {
+                if (!all[body].isFree) continue;
+                allRest &= world.isAsleep(body);
+                out.isBroken |= world.pose(body).position.z < 0;
+            }
+            if (allRest) {
+                out.restedAt = world.seconds();
+                break;
+            }
+            if (world.seconds() >= longest) break;
+        }
+        world.step();
+    }
+    if (std::isfinite(out.gained)) out.atEnd = deepestIn(world, all);
+    for (int body = 0; body < bodies; ++body) {
+        if (!all[body].isFree || world.isAsleep(body)) continue;
+        ++out.awake;
+        const double speed = length(world.velocity(body)) + length(world.spin(body)) * all[body].reach;
+        if (speed >= out.awakeSpeed) out.awakeSpeed = speed, out.awakeBody = body;
+    }
+    return out;
+}
+
+void print(const Outcome& o, const HeapScene& heap) {
+    const auto name = [&](int body) { return body == 0 ? std::string("floor") : heap.things[body - 1].kind; };
+    std::printf("%llu\t%d\t%.2f\t%.0f\t%.4f\t%.4g\t%.4g\t%.4f\t%.2f\t%.4f\t%.2f\t%.3f\t%.2f\t%s\t%.4f\t%.2f\t%.2f\t%.4f\t%.2f\t%s\t%s\t%.2f\t%d\t%.4g\t%s\t%d\n", o.seed, o.things,
+                o.smallest * 1000, o.heaviestToLightest, o.kg, o.startJoules, o.gained, o.gained / o.startJoules, o.gainedAt, o.hop, o.hopMetres * 1000,
+                o.hopSpeed, o.hopAt, name(o.hopBody).c_str(), o.deepestMoving * 1000, o.deepestMovingShare, o.deepestMovingAt, o.atEnd.metres * 1000,
+                o.atEnd.share, name(o.atEnd.a).c_str(), name(o.atEnd.b).c_str(), o.restedAt, o.awake, o.awakeSpeed, name(o.awakeBody).c_str(), o.isBroken);
+    std::fflush(stdout);
+}
+// Looks at every step, which takes longer.
+void detail(const HeapScene& heap, double seconds) {
+    World world = worldOf(heap);
+    const std::vector<Known> all = knownOf(heap);
+    const auto name = [&](int body) { return body == 0 ? std::string("floor") : heap.things[body - 1].kind + " " + std::to_string(body) + " (" + heap.things[body - 1].material + ")"; };
+    const int bodies = static_cast<int>(all.size());
+    Depth worst;
+    double worstAt = 0, worstOwnGap = 0, rise = 0, riseAt = 0, before = 0, speedBefore = 0, speedAfter = 0;
+    int risen = 0;
+    std::vector<double> depths, last(bodies), lastSpeed(bodies);
+    for (long step = 0; world.seconds() < seconds; ++step) {
+        const Depth depth = deepestIn(world, all);
+        depths.push_back(depth.metres);
+        if (depth.metres > worst.metres) {
+            worst = depth, worstAt = world.seconds(), worstOwnGap = 1;
+            for (const Touch& touch : world.touches()) {
+                if (std::min(touch.bodyA, touch.bodyB) == depth.a && std::max(touch.bodyA, touch.bodyB) == depth.b) worstOwnGap = std::min(worstOwnGap, touch.gapMetres);
+            }
+        }
+        double sum = 0, most = 0;
+        int faster = 0;
+        std::vector<double> now(bodies);
+        for (int body = 0; body < bodies; ++body) {
+            sum += now[body] = energyOf(world, all, body);
+            if (step > 0 && now[body] - last[body] > most) most = now[body] - last[body], faster = body;
+        }
+        if (step > 0 && sum - before > rise) {
+            rise = sum - before, riseAt = world.seconds(), risen = faster;
+            speedBefore = lastSpeed[faster], speedAfter = length(world.velocity(faster));
+        }
+        for (int body = 0; body < bodies; ++body) lastSpeed[body] = length(world.velocity(body));
+        before = sum, last = now;
+        world.step();
+    }
+    const long at = std::lround(worstAt * World::kStepsPerSecond);
+    long from = at, to = at;
+    while (from > 0 && depths[from - 1] > 0.001) --from;
+    while (to + 1 < static_cast<long>(depths.size()) && depths[to + 1] > 0.001) ++to;
+    std::printf("deepest: %s and %s, %.2f mm at %.3f s, over 1 mm for %.0f ms; ", name(worst.a).c_str(), name(worst.b).c_str(), worst.metres * 1000, worstAt,
+                (to - from + 1) * World::kStepSeconds * 1000);
+    if (worstOwnGap < 1) std::printf("the simulator itself says %.2f mm\n", -worstOwnGap * 1000);
+    else std::printf("the simulator does not list them as touching\n");
+    std::printf("energy: rose by %.4g J in one step at %.3f s; %s went from %.2f to %.2f m/s\n", rise, riseAt, name(risen).c_str(), speedBefore, speedAfter);
+}
+
+const char* const kHeader =
+    "seed\tthings\tthinnest_mm\tmass_ratio\tkg\tstart_J\tgained_J\tgained_share\tgained_at\thop_sizes\thop_mm\thop_speed\thop_at\thop_of\tmoving_mm\tmoving_share\tmoving_at\t"
+    "end_mm\tend_share\tend_a\tend_b\trested_at\tawake\tawake_speed\tawake_of\tbroken\n";
+
+}
+
+int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);  // Whoever uses the computer goes first.
+#endif
+    const std::string asked = argc > 1 ? argv[1] : "";
+    if (asked == "--run" && argc == 6) {
+        const unsigned long long first = std::strtoull(argv[2], nullptr, 10), count = std::strtoull(argv[3], nullptr, 10);
+        const bool isMixed = std::string(argv[5]) == "mixed";
+        std::printf("%s", kHeader);
+        std::atomic<unsigned long long> next{first};
+        std::mutex printing;
+        std::vector<std::thread> threads;
+        for (int t = 0; t < std::atoi(argv[4]); ++t) {
+            threads.emplace_back([&] {
+                for (unsigned long long seed; (seed = next++) < first + count;) {
+                    const HeapScene heap = heapOf(seed, isMixed);
+                    Outcome out = watch(heap);
+                    out.seed = seed;
+                    std::lock_guard<std::mutex> lock(printing);
+                    print(out, heap);
+                }
+            });
+        }
+        for (std::thread& thread : threads) thread.join();
+        return 0;
+    }
+    if (asked == "--write" && argc == 5) {
+        return writeHeap(argv[4], heapOf(std::strtoull(argv[2], nullptr, 10), std::string(argv[3]) == "mixed"),
+                         std::string("heap ") + argv[2] + " " + argv[3]) ? 0 : 1;
+    }
+    if (asked == "--replay" && argc >= 3) {
+        HeapScene heap = readHeap(argv[2]);
+        const double shift = argc > 3 ? std::atof(argv[3]) : 0;
+        for (HeapThing& thing : heap.things) {
+            if (thing.kind != "wall") thing.pose.position.x += shift;
+        }
+        std::printf("%s", kHeader);
+        print(watch(heap, argc > 4 ? std::atof(argv[4]) : 60), heap);
+        return 0;
+    }
+    if (asked == "--detail" && argc >= 3) {
+        detail(readHeap(argv[2]), argc > 3 ? std::atof(argv[3]) : 5);
+        return 0;
+    }
+    std::printf("heaps --run FIRST COUNT THREADS alike|mixed\nheaps --write SEED alike|mixed FILE\nheaps --replay FILE [SHIFT [SECONDS]]\nheaps --detail FILE [SECONDS]\n");
+    return 2;
+}

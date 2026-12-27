@@ -52,3 +52,16 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_ARM_TORQUES="${SIMULATOR}/tests/arm_torques.py"
   TEST_ARM_WEIGHTS="${SIMULATOR}/tests/arm_weights.py"
   TEST_PYTHON="${SO101_PYTHON}")
+
+add_executable(heaps heaps.cpp)
+target_link_libraries(heaps PRIVATE physics)
+target_link_options(heaps PRIVATE -static)
+target_compile_options(heaps PRIVATE -Wall -Wextra)
+
+add_executable(scenes scenes.cpp)
+target_link_libraries(scenes PRIVATE arm)
+target_link_options(scenes PRIVATE -static)
+target_compile_options(scenes PRIVATE -Wall -Wextra)
+target_compile_definitions(scenes PRIVATE
+  TEST_URDF="${SIMULATOR}/model/so101_new_calib.urdf"
+  TEST_JOINT_MAP="${SIMULATOR}/joint_map.txt")
