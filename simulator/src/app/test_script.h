@@ -14,7 +14,7 @@
 struct ScriptHandles {
     Ui& ui;
     InputQueue& input;
-    ArmOnScreen& armOnScreen;
+    ArmOnScreen& armFromSamples;
     double& listScrollNotches;
     bool& quitRequested;
     const StateSources& state;

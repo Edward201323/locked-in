@@ -82,6 +82,10 @@ bool ArmSession::motorsOn() const {
     return source == Source::DriveArm || source == Source::PlayOnArm;
 }
 
+bool ArmSession::followsRealArm() const {
+    return motorsOn() || source == Source::LiveArm || source == Source::RecordByHand;
+}
+
 bool ArmSession::slidersMoveScreenArm() const {
     return source == Source::PoseOnScreen || source == Source::RecordWithSliders;
 }

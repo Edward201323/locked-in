@@ -30,6 +30,7 @@ constexpr Color onAccent = hex(0xFFFFFF);
 constexpr Color stop = hex(0xF28C28);
 constexpr Color onStop = hex(0x2A1500);
 constexpr Color warning = hex(0xFFBD4D);
+constexpr Color alarm = hex(0xFF6F61);
 constexpr Color overlay = hex(0x1B1D21, 0.86f);
 constexpr Color axes[3] = {hex(0xD8433B), hex(0x58A83E), hex(0x3F80D8)};
 
@@ -55,6 +56,11 @@ struct ButtonLook {
     bool enabled = true;
     double textSize = theme::textSize;
     const char* words = nullptr;  // What it says, if that is not its label.
+};
+
+struct SliderNote {
+    std::string words;
+    bool isAlarm = false;
 };
 
 struct TypedKeys {
@@ -158,8 +164,9 @@ public:
     // What is in brackets at its end, such as a unit, is smaller and fainter.
     void label(double x, double y, double w, double h, const std::string& words);
 
+    // `atEnd` stands behind the value.
     bool slider(int id, double x, double y, double w, const std::string& label, const std::string& valueText,
-                double& fraction, bool enabled = true);
+                double& fraction, bool enabled = true, const SliderNote& atEnd = {});
 
     bool progressBar(int id, double x, double y, double w, double& fraction, bool seekable);
 

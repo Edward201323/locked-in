@@ -102,10 +102,23 @@ struct Mover {
     bool isSlender = false, isRound = false, isNear = false;  // Near something that it may touch.
     Vec3 along;
     Mat3 swung;
+    // Only for one that hangs on a hinge. What pushes it moves all others too, so its speeds are asked for before each use.
+    Linkage* linkage = nullptr;
+    int link = 0;
 
     Vec3 velocityAt(Vec3 arm) const { return velocity + cross(spin, arm); }
     Vec3 swing() const { return isSlender ? turned - along * dot(turned, along) : Vec3{}; }
+    void refresh() {
+        if (!linkage) return;
+        const Twist twist = linkage->twist(link);
+        velocity = twist.velocity, spin = twist.spin;
+    }
+    void turnBy(Vec3 newtonMetreSeconds) {
+        if (linkage) return linkage->push(link, {}, newtonMetreSeconds), refresh();
+        spin = spin + inverseInertia * newtonMetreSeconds;
+    }
     void push(Vec3 newtonSeconds, Vec3 arm, double sign) {
+        if (linkage) return linkage->push(link, newtonSeconds * sign, cross(arm, newtonSeconds) * sign), refresh();
         velocity = velocity + newtonSeconds * (sign * inverseMass);
         spin = spin + inverseInertia * cross(arm, newtonSeconds) * sign;
     }
@@ -141,6 +154,7 @@ struct Joint {
     Mat3 rollingMass;
     Vec3 rolled;
     bool mayHit = false;
+    bool isLinked = false;  // One of the two hangs on a hinge.
     double pressesFrom = -1;  // Seconds since the step began.
 
     double gapNow(const Row& row, const Mover& moverA, const Mover& moverB) const {
@@ -151,6 +165,39 @@ struct Joint {
         return dot(normal, moverB.velocity - moverA.velocity) + dot(row.turnB, moverB.spin) - dot(row.turnA, moverA.spin);
     }
 };
+
+// How two movers go faster for a push on b, and the same against a.
+struct Gain {
+    Twist a, b;
+
+    Vec3 opening(Vec3 armA, Vec3 armB) const {
+        return b.velocity + cross(b.spin, armB) - a.velocity - cross(a.spin, armA);
+    }
+};
+
+Gain gainOf(const Mover& a, const Mover& b, Vec3 newtonSeconds, Vec3 turningA, Vec3 turningB) {
+    const auto alone = [](const Mover& mover, Vec3 push, Vec3 turning) {
+        if (!mover.linkage) return Twist{push * mover.inverseMass, mover.inverseInertia * turning};
+        return mover.linkage->twistFor(mover.link, mover.linkage->speedsGained(mover.link, push, turning));
+    };
+    Gain gain{alone(a, newtonSeconds * -1, turningA * -1), alone(b, newtonSeconds, turningB)};
+    if (!a.linkage || !b.linkage) return gain;
+    // What pushes one link moves the other.
+    const Twist more = a.linkage->twistFor(a.link, a.linkage->speedsGained(b.link, newtonSeconds, turningB));
+    const Twist less = b.linkage->twistFor(b.link, b.linkage->speedsGained(a.link, newtonSeconds * -1, turningA * -1));
+    gain.a = {gain.a.velocity + more.velocity, gain.a.spin + more.spin};
+    gain.b = {gain.b.velocity + less.velocity, gain.b.spin + less.spin};
+    return gain;
+}
+
+// How fast a push must move something to count, for each newton second. A hinge does not give way along its axis.
+const double kLeastGain = 1e-9;
+
+void setRubbing(Row& row, double k11, double k12, double k22) {
+    const double determinant = k11 * k22 - k12 * k12;
+    row.rubbing11 = k22 / determinant, row.rubbing22 = k11 / determinant, row.rubbing12 = -k12 / determinant;
+    row.rubbingLeast = 1 / ((k11 + k22) / 2 + std::hypot((k11 - k22) / 2, k12));
+}
 
 void setArms(Row& row, const Joint& joint, const Mover& a, const Mover& b, Vec3 armA, Vec3 armB) {
     row.armA = armA, row.armB = armB;
@@ -165,9 +212,33 @@ void setArms(Row& row, const Joint& joint, const Mover& a, const Mover& b, Vec3 
     const double k11 = masses + coupling(joint.across1, joint.across1);
     const double k22 = masses + coupling(joint.across2, joint.across2);
     const double k12 = coupling(joint.across1, joint.across2);
-    const double determinant = k11 * k22 - k12 * k12;
-    row.rubbing11 = k22 / determinant, row.rubbing22 = k11 / determinant, row.rubbing12 = -k12 / determinant;
-    row.rubbingLeast = 1 / ((k11 + k22) / 2 + std::hypot((k11 - k22) / 2, k12));
+    setRubbing(row, k11, k12, k22);
+}
+
+// The same for a joint of which one side, or both, hang on hinges.
+void prepareLinked(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
+    const auto along = [&](const Row& row, Vec3 way) { return gainOf(a, b, way, cross(row.armA, way), cross(row.armB, way)); };
+    for (int i = 0; i < joint.count; ++i) {
+        Row& row = rows[i];
+        const Gain pressed = along(row, joint.normal);
+        for (int k = 0; k < joint.count; ++k) {
+            row.coupling[k] = dot(joint.normal, pressed.opening(rows[k].armA, rows[k].armB));
+        }
+        row.normalMass = row.coupling[i] > kLeastGain ? 1 / row.coupling[i] : 0;
+        const Vec3 rubbed1 = along(row, joint.across1).opening(row.armA, row.armB);
+        const Vec3 rubbed2 = along(row, joint.across2).opening(row.armA, row.armB);
+        const double k11 = dot(joint.across1, rubbed1), k22 = dot(joint.across2, rubbed2);
+        const double least = kLeastGain + 1e-6 * (k11 + k22);  // It may be able to go one way only.
+        setRubbing(row, k11 + least, dot(joint.across1, rubbed2), k22 + least);
+    }
+    if (joint.rollingLever > 0) {
+        Mat3 spun;
+        for (Vec3* column : {&spun.x, &spun.y, &spun.z}) {
+            const Gain gain = gainOf(a, b, {}, *column, *column);
+            *column = gain.b.spin - gain.a.spin;
+        }
+        joint.rollingMass = inverseOf(spun);
+    }
 }
 
 // What follows from the arms and from how the two bodies stand.
@@ -184,6 +255,7 @@ void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
             row.gapAtStart = row.firstGap;
         }
     }
+    if (joint.isLinked) return prepareLinked(joint, rows, a, b);
     for (int i = 0; i < joint.count; ++i) {
         Row& row = rows[i];
         for (int k = 0; k < joint.count; ++k) {
@@ -196,7 +268,15 @@ void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
     }
 }
 
+// Pushes b, and a the other way.
+void push(const Joint& joint, const Row& row, Mover& a, Mover& b, Vec3 newtonSeconds) {
+    a.push(newtonSeconds, row.armA, -1);
+    b.push(newtonSeconds, row.armB, 1);
+    if (joint.isLinked) a.refresh();  // Both may be links of one arm.
+}
+
 void pushAlongNormal(const Joint& joint, const Row& row, Mover& a, Mover& b, double newtonSeconds) {
+    if (joint.isLinked) return push(joint, row, a, b, joint.normal * newtonSeconds);
     a.velocity = a.velocity - joint.normal * (newtonSeconds * a.inverseMass);
     b.velocity = b.velocity + joint.normal * (newtonSeconds * b.inverseMass);
     a.spin = a.spin - row.spunA * newtonSeconds;
@@ -211,8 +291,9 @@ void resistRolling(Joint& joint, const Row* rows, Mover& a, Mover& b) {
     if (size > most) wanted = wanted * (most / size);
     const Vec3 change = wanted - joint.rolled;
     joint.rolled = wanted;
-    a.spin = a.spin - a.inverseInertia * change;
-    b.spin = b.spin + b.inverseInertia * change;
+    a.turnBy(change * -1);
+    b.turnBy(change);
+    if (joint.isLinked) a.refresh();
 }
 
 void rub(const Joint& joint, Row& row, Mover& a, Mover& b) {
@@ -230,8 +311,7 @@ void rub(const Joint& joint, Row& row, Mover& a, Mover& b) {
     }
     const Vec3 change = joint.across1 * (wanted1 - row.rubbed1) + joint.across2 * (wanted2 - row.rubbed2);
     row.rubbed1 = wanted1, row.rubbed2 = wanted2;
-    a.push(change, row.armA, -1);
-    b.push(change, row.armB, 1);
+    push(joint, row, a, b, change);
 }
 
 // `pushesApart` is off the second time round. What the spring added to the speed is taken out again then, so that things
@@ -289,6 +369,7 @@ void solve(Joint& joint, Row* rows, std::vector<Mover>& movers, const Spring& sp
            double partBegan) {
     Mover& a = movers[joint.a];
     Mover& b = movers[joint.b];
+    a.refresh(), b.refresh();
     if (joint.rollingLever > 0) resistRolling(joint, rows, a, b);
     press(joint, rows, a, b, spring, pushesApart, partBegan);
     if (joint.friction <= 0) return;
@@ -320,6 +401,7 @@ bool isHit(const Row& row) { return row.approach < -kSlowestBounce; }
 void bounce(Joint& joint, Row* rows, std::vector<Mover>& movers) {
     Mover& a = movers[joint.a];
     Mover& b = movers[joint.b];
+    a.refresh(), b.refresh();
     for (int i = 0; i < joint.count; ++i) {
         Row& row = rows[i];
         if (!isHit(row) || row.pushed <= 0) continue;
@@ -382,6 +464,7 @@ int World::add(const BodyPlan& plan) {
     body.turn = body.turnBefore = own.turn;
 
     const int number = bodyCount();
+    body.firstPiece = static_cast<int>(pieces_.size());
     body.smallestSide = 1e300;
     for (const Piece& piece : plan.pieces) {
         const Pose inBody = body.givenAxes * piece.pose;
@@ -391,6 +474,79 @@ int World::add(const BodyPlan& plan) {
     }
     bodies_.push_back(std::move(body));
     return number;
+}
+
+int World::addHinge(const HingePlan& plan) {
+    const Body& a = bodies_[plan.bodyA];
+    Body& b = bodies_[plan.bodyB];
+    if ((a.motion != Motion::Still && a.hinge < 0) || b.motion != Motion::Free || b.hinge >= 0) return -1;
+    Hinge hinge;
+    hinge.body = plan.bodyB, hinge.above = a.hinge;
+    hinge.inAbove = a.hinge < 0 ? pose(plan.bodyA) * plan.inA : a.givenAxes * plan.inA;
+    hinge.bodyInside = opposite(b.givenAxes * plan.inB);
+    hinge.mass = b.mass, hinge.inertia = b.inertia;
+    hinge.lowest = plan.lowest, hinge.highest = plan.highest;
+    hinge.motor = plan.motor;
+    hinge.angle = hinge.angleBefore = plan.angle, hinge.speed = plan.speed;
+    hinge.goal.angle = plan.angle;
+    b.hinge = hingeCount(), b.hangsOn = plan.bodyA;
+    hinges_.push_back(hinge);
+
+    // Those above it need not be in order in the world, but they are in this list.
+    std::vector<int> above;
+    for (int i = b.hinge; i >= 0; i = hinges_[i].above) above.insert(above.begin(), i);
+    placeOnHinges(above);
+    return b.hinge;
+}
+
+void World::placeOnHinges(const std::vector<int>& chain) {
+    const Linkage linkage(hinges_, chain, settings_.gravity, kPartSeconds);
+    for (int link = 0; link < linkage.count(); ++link) {
+        Body& body = bodies_[linkage.bodyOf(link)];
+        body.position = body.positionBefore = linkage.pose(link).position;
+        body.turn = body.turnBefore = linkage.pose(link).turn;
+        body.velocity = linkage.twist(link).velocity, body.spin = linkage.twist(link).spin;
+    }
+}
+
+void World::letPass(int bodyA, int pieceA, int bodyB, int pieceB) {
+    const uint64_t pair = pairOf(bodies_[bodyA].firstPiece + pieceA, bodies_[bodyB].firstPiece + pieceB);
+    passing_.insert(std::lower_bound(passing_.begin(), passing_.end(), pair), pair);
+}
+
+void World::wake(int body) {
+    bodies_[body].isAsleep = false;
+    bodies_[body].stillSeconds = 0;
+}
+
+void World::setGoal(int hinge, const Goal& goal) {
+    Hinge& own = hinges_[hinge];
+    if (goal.angle != own.goal.angle || goal.speed != own.goal.speed) wake(own.body);
+    own.goal = goal;
+}
+
+void World::setMotor(int hinge, const Motor& motor) {
+    hinges_[hinge].motor = motor;
+    wake(hinges_[hinge].body);
+}
+
+void World::setOnPath(int hinge, bool isOnPath) {
+    if (hinges_[hinge].isOnPath == isOnPath) return;
+    hinges_[hinge].isOnPath = isOnPath;
+    for (const Hinge& each : hinges_) {
+        bodies_[each.body].isOnPath = each.isOnPath && (each.above < 0 || bodies_[hinges_[each.above].body].isOnPath);
+    }
+    wake(hinges_[hinge].body);
+}
+
+void World::putAt(int hinge, double angle) {
+    Hinge& own = hinges_[hinge];
+    own.angle = own.angleBefore = own.goal.angle = angle;
+    own.speed = own.goal.speed = own.stopped = 0;
+    std::vector<int> all(hinges_.size());
+    std::iota(all.begin(), all.end(), 0);
+    placeOnHinges(all);
+    wake(own.body);
 }
 
 Pose World::pose(int body) const {
@@ -445,6 +601,7 @@ void World::step() {
 }
 
 void World::aimAlongPaths() {
+    for (Hinge& hinge : hinges_) hinge.angleBefore = hinge.angle;
     for (Body& body : bodies_) {
         body.positionBefore = body.position;
         body.turnBefore = body.turn;
@@ -495,9 +652,12 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
                 continue;
             }
             const Body& other = bodies_[pieces_[all[j].piece].body];
-            if (&body == &other || (body.motion != Motion::Free && other.motion != Motion::Free)) continue;
+            if (body.hangsOn == pieces_[all[j].piece].body || other.hangsOn == pieces_[all[i].piece].body) continue;
+            if (&body == &other || (!canBePushed(body) && !canBePushed(other))) continue;
             if (!isMoving(body) && !isMoving(other)) continue;
-            pairs.push_back({pairOf(all[i].piece, all[j].piece)});
+            const uint64_t pair = pairOf(all[i].piece, all[j].piece);
+            if (std::binary_search(passing_.begin(), passing_.end(), pair)) continue;
+            pairs.push_back({pair});
         }
     }
     std::sort(pairs.begin(), pairs.end(), [](const NearPair& a, const NearPair& b) { return a.pair < b.pair; });
@@ -621,12 +781,17 @@ std::vector<int> World::groupsThatTouch() const {
         while (group[body] != body) body = group[body] = group[group[body]];
         return body;
     };
+    const auto join = [&](int bodyA, int bodyB) {
+        const int a = leaderOf(bodyA), b = leaderOf(bodyB);
+        group[std::max(a, b)] = std::min(a, b);
+    };
     for (const Contact& contact : contacts_) {
         const bool bothFree =
             bodies_[contact.bodyA].motion == Motion::Free && bodies_[contact.bodyB].motion == Motion::Free;
-        if (!contact.touches || !bothFree) continue;
-        const int a = leaderOf(contact.bodyA), b = leaderOf(contact.bodyB);
-        group[std::max(a, b)] = std::min(a, b);
+        if (contact.touches && bothFree) join(contact.bodyA, contact.bodyB);
+    }
+    for (const Hinge& hinge : hinges_) {
+        if (hinge.above >= 0) join(hinge.body, hinges_[hinge.above].body);
     }
     for (int body = 0; body < bodyCount(); ++body) group[body] = leaderOf(body);
     return group;
@@ -649,9 +814,7 @@ void World::wakeWhatIsTouched() {
         }
     }
     for (int body = 0; body < bodyCount(); ++body) {
-        if (!bodies_[body].isAsleep || !isAwake[group[body]]) continue;
-        bodies_[body].isAsleep = false;
-        bodies_[body].stillSeconds = 0;
+        if (bodies_[body].isAsleep && isAwake[group[body]]) wake(body);
     }
 }
 
@@ -666,9 +829,19 @@ void World::moveBodies() {
         if (!mover.isFree) continue;
         mover.inverseMass = body.inverseMass;
         mover.inverseInertia = inRoom(mat3Of(body.turn), body.inverseInertia);
+        if (body.hinge >= 0) continue;
         mover.isSlender = isSlender(body) && dot(body.spin, body.spin) > 0;
         if (mover.isSlender) mover.along = mat3Of(body.turn) * body.longAxis;
         mover.isRound = body.isRound;
+    }
+    std::vector<int> awake;
+    for (int i = 0; i < hingeCount(); ++i) {
+        if (movers[hinges_[i].body].isFree) awake.push_back(i);
+    }
+    Linkage linkage(hinges_, awake, settings_.gravity, kPartSeconds);
+    for (int link = 0; link < linkage.count(); ++link) {
+        movers[linkage.bodyOf(link)].linkage = &linkage;
+        movers[linkage.bodyOf(link)].link = link;
     }
     std::vector<Joint> joints;
     std::vector<Row> rows;
@@ -687,6 +860,7 @@ void World::moveBodies() {
         joint.across2 = cross(joint.normal, joint.across1);
         joint.friction = contact.friction, joint.restitution = contact.restitution;
         joint.rollingLever = contact.rollingLever;
+        joint.isLinked = a.linkage || b.linkage;
         if (joint.rollingLever > 0) joint.rolled = contact.rolled;
         const double speed = length(a.velocity - b.velocity) + length(a.spin) * bodies_[joint.a].reach +
                              length(b.spin) * bodies_[joint.b].reach;
@@ -700,19 +874,37 @@ void World::moveBodies() {
             row.rubbed1 = dot(push.rubbed, joint.across1), row.rubbed2 = dot(push.rubbed, joint.across2);
             rows.push_back(row);
         }
-        prepare(joint, &rows[joint.first], a, b);
+        if (!joint.isLinked) prepare(joint, &rows[joint.first], a, b);
         joints.push_back(joint);
         movers[joint.a].isNear = movers[joint.b].isNear = true;
     }
+
+    // What an arm squeezes comes nearer in each part again, because the arm is heavy and driven. That is no blow that is over.
+    std::vector<bool> isHeld(bodies_.size());
+    for (const Joint& joint : joints) {
+        if (!joint.isLinked) continue;
+        for (int body : {joint.a, joint.b}) isHeld[body] = isHeld[body] || movers[body].isFree;
+    }
+
+    const auto prepareLinks = [&] {
+        for (Joint& joint : joints) {
+            if (joint.isLinked) prepare(joint, &rows[joint.first], movers[joint.a], movers[joint.b]);
+        }
+    };
 
     for (int part = 0; part < kParts; ++part) {
         for (Mover& mover : movers) {
             limitTwist(mover);
             mover.isPushed = false;
-            if (mover.isFree) mover.velocity = mover.velocity + settings_.gravity * kPartSeconds;
+            if (mover.isFree && !mover.linkage) mover.velocity = mover.velocity + settings_.gravity * kPartSeconds;
+        }
+        if (linkage.count() > 0) {
+            linkage.begin();
+            prepareLinks();
         }
         for (Joint& joint : joints) {
             if (!joint.mayHit) continue;
+            movers[joint.a].refresh(), movers[joint.b].refresh();
             for (int i = 0; i < joint.count; ++i) {
                 Row& row = rows[joint.first + i];
                 row.approach = joint.openingSpeed(row, movers[joint.a], movers[joint.b]);
@@ -721,8 +913,8 @@ void World::moveBodies() {
         for (Joint& joint : joints) {
             Mover& a = movers[joint.a];
             Mover& b = movers[joint.b];
-            a.spin = a.spin - a.inverseInertia * joint.rolled;
-            b.spin = b.spin + b.inverseInertia * joint.rolled;
+            a.turnBy(joint.rolled * -1);
+            b.turnBy(joint.rolled);
             for (int i = 0; i < joint.count; ++i) {
                 const Row& row = rows[joint.first + i];
                 const Vec3 total =
@@ -731,12 +923,27 @@ void World::moveBodies() {
                 b.push(total, row.armB, 1);
             }
         }
+        if (linkage.count() > 0 && linkage.settle()) prepareLinks();
         const double partBegan = part * kPartSeconds;
         for (Joint& joint : joints) solve(joint, &rows[joint.first], movers, spring, true, partBegan);
+        if (linkage.count() > 0) {
+            linkage.stopAtEnds();
+            bool isPushed = false;
+            for (int link = 0; link < linkage.count(); ++link) isPushed |= movers[linkage.bodyOf(link)].isPushed;
+            linkage.move(isPushed);
+            for (int link = 0; link < linkage.count(); ++link) {
+                Body& body = bodies_[linkage.bodyOf(link)];
+                Mover& mover = movers[linkage.bodyOf(link)];
+                const Pose there = linkage.pose(link);
+                mover.moved = mover.moved + there.position - body.position;
+                mover.turned = mover.turned + wayBetween(body.turn, there.turn);
+                body.position = there.position, body.turn = there.turn;
+            }
+        }
         for (size_t i = 0; i < movers.size(); ++i) {
             Mover& mover = movers[i];
             Body& body = bodies_[i];
-            if (!mover.isFree && body.motion != Motion::OnPath) continue;
+            if ((!mover.isFree && body.motion != Motion::OnPath) || mover.linkage) continue;
             Vec3 way = mover.velocity * kPartSeconds;
             // The speed at the end of the part is a little more than on the way, for a thing that falls freely.
             if (mover.isFree && !mover.isPushed) way = way - settings_.gravity * (kPartSeconds * kPartSeconds / 2);
@@ -765,8 +972,10 @@ void World::moveBodies() {
                 prepare(joint, &rows[joint.first], movers[joint.a], movers[joint.b]);
             }
         }
+        if (linkage.count() > 0 && linkage.settle()) prepareLinks();
         for (int round = 0; round < kQuietRounds; ++round) {
             for (Joint& joint : joints) solve(joint, &rows[joint.first], movers, spring, false, partBegan);
+            linkage.stopAtEnds();
         }
 
         bool anyHit = false;
@@ -775,16 +984,18 @@ void World::moveBodies() {
                 anyHit |= isHit(rows[joint.first + i]) && rows[joint.first + i].pushed > 0;
             }
         }
-        if (!anyHit) continue;
         const int kBounceRounds = 8;
-        for (int round = 0; round < kBounceRounds; ++round) {
+        for (int round = 0; anyHit && round < kBounceRounds; ++round) {
             for (Joint& joint : joints) {
                 if (joint.mayHit) bounce(joint, &rows[joint.first], movers);
             }
+            linkage.stopAtEnds();
         }
+        if (linkage.count() > 0) linkage.end(anyHit);
         // A blow is over at once and must not be there again in the next part.
         for (const Joint& joint : joints) {
-            for (int i = 0; joint.mayHit && i < joint.count; ++i) {
+            if (isHeld[joint.a] || isHeld[joint.b]) continue;
+            for (int i = 0; anyHit && joint.mayHit && i < joint.count; ++i) {
                 Row& row = rows[joint.first + i];
                 if (isHit(row)) row.pushed = row.rubbed1 = row.rubbed2 = 0;
             }
@@ -793,6 +1004,7 @@ void World::moveBodies() {
 
     for (size_t i = 0; i < bodies_.size(); ++i) {
         if (!movers[i].isFree) continue;
+        movers[i].refresh();
         limitTwist(movers[i]);
         bodies_[i].velocity = movers[i].velocity;
         bodies_[i].spin = movers[i].spin;
@@ -826,7 +1038,7 @@ void World::stopAtWhatWasMissed(const std::vector<NearPair>& pairs) {
         way[i] = length(body.position - body.positionBefore) + length(wayBetween(body.turnBefore, body.turn)) * body.reach;
     }
     const auto wentFar = [&](int body) {
-        return bodies_[body].motion == Motion::Free && way[body] > 0.2 * bodies_[body].smallestSide;
+        return bodies_[body].motion == Motion::Free && bodies_[body].hinge < 0 && way[body] > 0.2 * bodies_[body].smallestSide;
     };
     const auto wayOf = [&](const PlacedPiece& piece) {
         const Body& body = bodies_[piece.body];
@@ -850,14 +1062,14 @@ void World::stopAtWhatWasMissed(const std::vector<NearPair>& pairs) {
         std::optional<double> time;
         if (!isKnown) {
             time = timeUntilNearer(a, b, -touchingGap(*pieceA.shape, *pieceB.shape), kStepSeconds, {});
-        } else if (bodyA.motion != Motion::OnPath && bodyB.motion != Motion::OnPath) {
+        } else if (!isLed(bodyA) && !isLed(bodyB)) {
             const int kMostStops = 8;  // In a row, or it could hang there for ever.
             if (known->stops < kMostStops) time = timeUntilDeep(a, b, known->normal);
             known->stops = time ? known->stops + 1 : 0;
         }
         if (!time) continue;
         for (Body* body : {&bodyA, &bodyB}) {
-            if (body->motion != Motion::Free || body->isAsleep) continue;
+            if (body->motion != Motion::Free || body->isAsleep || body->hinge >= 0) continue;
             const Pose there = between({body->positionBefore, body->turnBefore}, {body->position, body->turn},
                                        *time * kStepsPerSecond);
             // The spin turns back with it. A rod that spins fast about its length would else begin to tumble.
@@ -884,13 +1096,15 @@ void World::letSleep() {
         if (body.motion != Motion::Free || body.isAsleep || least[group[i]] < kStillSecondsUntilAsleep) continue;
         body.isAsleep = true;
         body.velocity = body.spin = {};
+        if (body.hinge >= 0) hinges_[body.hinge].speed = 0;
     }
 }
 
-void Playback::advance(double seconds) {
+void Playback::advance(double seconds, const std::function<void(World&)>& beforeStep) {
     const double kRounding = 1e-6;  // Of a step. Sums of frame times are never exact.
     shownShare_ += seconds * World::kStepsPerSecond;
     while (shownShare_ > 1 + kRounding) {
+        if (beforeStep) beforeStep(world_);
         world_.step();
         shownShare_ -= 1;
     }
@@ -899,6 +1113,11 @@ void Playback::advance(double seconds) {
 
 Pose Playback::shownPose(int body) const {
     return between(world_.poseBefore(body), world_.pose(body), shownShare_);
+}
+
+double Playback::shownAngle(int hinge) const {
+    const double before = world_.angleBefore(hinge);
+    return before + (world_.angle(hinge) - before) * shownShare_;
 }
 
 }

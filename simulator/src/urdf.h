@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "math3d.h"
+#include "physics/mass.h"
 
 struct Visual {
     Mat4 linkFromMesh;
@@ -14,6 +15,7 @@ struct Visual {
 struct Link {
     std::string name;
     std::vector<Visual> visuals;
+    physics::Mass mass;  // In the link's axes. 0 kg if the file does not say.
 };
 
 enum class JointType { Fixed, Revolute, Prismatic };

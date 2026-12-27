@@ -1,0 +1,68 @@
+#include "led_arm.h"
+
+#include <cmath>
+
+namespace {
+
+const double kStep = physics::World::kStepSeconds;
+
+// The lead comes in jumps, one for each picture. The goal follows it like a weight on a damped spring, 2 / kPull seconds behind,
+// so that its speed has no jumps.
+const double kPull = 60;     // Per second.
+const double kThere = 1e-6;  // Radians, and per second. Then it stops, and the arm can come to rest.
+// A lead that is farther ahead than any motion takes it has not moved there: the sliders have just taken over, or someone jumped
+// to another place in a recording. Then the arm is put there, as without physics.
+const double kCut = 30 * kRadiansPerDegree;
+
+physics::Goal nearer(physics::Goal goal, double lead) {
+    const double away = lead - goal.angle;
+    if (std::fabs(away) < kThere && std::fabs(goal.speed) < kThere * kPull) return {lead, 0};
+    goal.speed += (away * kPull - goal.speed * 2) * kPull * kStep;
+    return goal;
+}
+
+}
+
+LedArm::LedArm(ArmInWorld arm, const std::vector<double>& joints)
+    : arm_(std::move(arm)), joints_(joints), loads_(joints.size()) {
+    for (double angle : joints) goals_.push_back({angle, 0});
+}
+
+void LedArm::setOnPath(physics::World& world, bool isOnPath) {
+    isOnPath_ = isOnPath;
+    loads_.assign(isOnPath ? 0 : joints_.size(), 0.0);
+    for (size_t joint = 0; joint < joints_.size(); ++joint) {
+        const int hinge = arm_.hingeOfJoint[joint];
+        if (hinge < 0) continue;
+        world.setOnPath(hinge, isOnPath);
+        if (isOnPath) goals_[joint] = {world.angle(hinge), world.turningSpeed(hinge)};
+    }
+}
+
+void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
+    const double kLoadSeconds = 0.1;  // Nobody can read a number that changes faster.
+    if (lead.isMeasured != isOnPath_) setOnPath(world, lead.isMeasured);
+    bool isCut = false;
+    for (size_t joint = 0; joint < joints_.size(); ++joint) isCut |= std::fabs(lead.joints[joint] - goals_[joint].angle) > kCut;
+    for (size_t joint = 0; joint < joints_.size(); ++joint) {
+        const int hinge = arm_.hingeOfJoint[joint];
+        if (hinge < 0) continue;
+        physics::Goal& goal = goals_[joint];
+        if (isCut) {
+            goal = {lead.joints[joint], 0};
+            world.putAt(hinge, goal.angle);
+        }
+        goal = nearer(goal, lead.joints[joint]);
+        world.setGoal(hinge, goal);
+        goal.angle += goal.speed * kStep;
+        if (!isOnPath_) loads_[joint] += (std::fabs(world.drive(hinge)) - loads_[joint]) * kStep / kLoadSeconds;
+    }
+}
+
+std::vector<double> LedArm::jointsShown(const physics::Playback& playback) const {
+    std::vector<double> shown = joints_;
+    for (size_t joint = 0; joint < shown.size(); ++joint) {
+        if (arm_.hingeOfJoint[joint] >= 0) shown[joint] = playback.shownAngle(arm_.hingeOfJoint[joint]);
+    }
+    return shown;
+}

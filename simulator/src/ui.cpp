@@ -743,13 +743,14 @@ void Ui::caption(double x, double y, double h, const std::string& label) {
 }
 
 bool Ui::slider(int id, double x, double y, double w, const std::string& label, const std::string& valueText,
-                double& fraction, bool enabled) {
+                double& fraction, bool enabled, const SliderNote& atEnd) {
     const double kHeight = 34;
-    const double kLabelWidth = 92, kValueWidth = 70, kGap = 8;
-    const double kLongestValue = kValueWidth + kGap - 2;
+    const double kLabelWidth = 92, kGap = 8;
+    const double noteWidth = atEnd.words.empty() ? 0 : 46, valueWidth = atEnd.words.empty() ? 70 : 42;
+    const double longestValue = valueWidth + kGap - 2;
     const double kTrackHeight = 6, kKnobSize = 16;
     const double trackLeft = x + kLabelWidth + kGap;
-    const double trackWidth = std::max(w - kLabelWidth - kValueWidth - 2 * kGap, kKnobSize + 1);
+    const double trackWidth = std::max(w - kLabelWidth - valueWidth - noteWidth - 2 * kGap, kKnobSize + 1);
     const double knobTravel = trackWidth - kKnobSize;
     const float shown = enabled ? 1 : kDisabled;
 
@@ -775,8 +776,9 @@ bool Ui::slider(int id, double x, double y, double w, const std::string& label, 
     rect(trackLeft, trackTop, knobMiddle - trackLeft, kTrackHeight,
          faded(lit ? lighter(theme::accent) : theme::accent, shown), kTrackHeight / 2);
     dot(knobMiddle, y + kHeight / 2, kKnobSize / 2, enabled ? theme::ink : theme::faint);
-    const double valueSize = theme::textSize * std::min(1.0, kLongestValue / textWidth(valueText, theme::textSize));
-    textEndingAt(x + w, y, kHeight, valueText, valueSize, faded(theme::ink, shown));
+    const double valueSize = theme::textSize * std::min(1.0, longestValue / textWidth(valueText, theme::textSize));
+    textEndingAt(x + w - noteWidth, y, kHeight, valueText, valueSize, faded(theme::ink, shown));
+    if (noteWidth > 0) textEndingAt(x + w, y, kHeight, atEnd.words, theme::textSize, atEnd.isAlarm ? theme::alarm : theme::dim);
     return changed;
 }
 

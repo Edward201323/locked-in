@@ -216,7 +216,14 @@ void writePhysics(std::ostream& out, const StateSources& from) {
         for (int i = 0; i < 9; ++i) out << (i ? " " : "") << place.at(i / 3, i % 3);
         separator = "|";
     }
+    out << "\n";
+    writePose(out, "arm_pose", from.armOnScreen.pose);  // Where physics has it, if it is on.
     out.precision(usual);
+    out << "motor_loads=";
+    const std::vector<double> loads = physics.motorLoads();
+    for (const ArmToModelJoint& map : from.arm.jointMaps) {
+        if (!loads.empty()) out << loads[map.modelJoint] * 100 << " ";
+    }
     out << "\n";
 }
 
@@ -229,7 +236,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "fps=" << from.stats.readings.framesPerSecond << "\n";
     out << "branch=" << builtFromBranch() << "\n";
     out << "latency_ms=" << from.stats.readings.latencyMs << "\n";
-    writePose(out, "last_sample", from.armOnScreen.pose);
+    writePose(out, "last_sample", from.armFromSamples.pose);
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
     out << "filming=" << from.captures.video.filming() << "\n";

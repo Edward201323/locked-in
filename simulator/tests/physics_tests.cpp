@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "arm_tests.h"
+#include "hinge_tests.h"
 #include "materials.h"
 #include "physics/hull.h"
 #include "physics/mass.h"
@@ -1263,7 +1265,7 @@ int main(int argc, char** argv) {
         std::printf("%llu\n", static_cast<unsigned long long>(markOfLivelyScene()));
         return 0;
     }
-    if (asked == "--timing") return timeHeap();
+    if (asked == "--timing") return std::max(timeHeap(), timeArm());
     const bool triesSizes = asked == "--sizes";
     const std::pair<const char*, std::function<void()>> parts[] = {
         {"drop bounce", testFalling}, {"slope tipping", testSlopes},   {"rolling", testRolling},
@@ -1271,7 +1273,8 @@ int main(int argc, char** argv) {
         {"fast", testTunnelling},     {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
-        {"even hit", testEvenHits},
+        {"even hit", testEvenHits},   {"hinge", testHinges},
+        {"motor", testMotors},        {"arm", testArm},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {

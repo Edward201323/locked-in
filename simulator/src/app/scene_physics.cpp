@@ -72,8 +72,8 @@ physics::BodyPlan bodyOf(const Part& part, double floorZ, HullShapes& hulls) {
 
 }
 
-SceneBodies bodiesOf(const SceneLayout& placed) {
-    SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}};
+SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints) {
+    SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}};
     bodies.world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, placed.floorZ}, {}}, physicsOf(kTableTop),
                                      physics::Motion::Still));
     HullShapes hulls;
@@ -84,6 +84,11 @@ SceneBodies bodiesOf(const SceneLayout& placed) {
         plan.motion = canMove ? physics::Motion::Free : physics::Motion::Still;
         const int body = bodies.world.add(plan);
         if (canMove) bodies.bodyOfPart[part.id] = body;
+    }
+    if (!armJoints.empty()) {
+        const RobotModel& model = *placed.arm().robot;
+        const physics::Pose base = physics::poseOf(worldFromPart(placed.arm(), placed.floorZ));
+        bodies.arm = addArm(bodies.world, *model.robot, model.armPieces.get(), base, armJoints);
     }
     return bodies;
 }
@@ -118,15 +123,27 @@ void ScenePhysics::followClock(double now) {
     letTimePass(now - std::exchange(clock_, now));
 }
 
+std::optional<std::vector<double>> ScenePhysics::armJoints() const {
+    if (!run_ || !run_->arm || (armLead_.isMeasured && !run_->isPlaying)) return std::nullopt;
+    return run_->arm->jointsShown(run_->playback);
+}
+
+std::vector<double> ScenePhysics::motorLoads() const {
+    return run_ && run_->arm ? run_->arm->loads() : std::vector<double>{};
+}
+
 void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     if (run_) return;
-    SceneBodies bodies = bodiesOf(placed);
-    run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart)};
+    SceneBodies bodies = bodiesOf(placed, armLead_.joints);
+    run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), {}};
+    if (bodies.arm) run_->arm.emplace(std::move(*bodies.arm), armLead_.joints);
     noteWhereAllIs();
 }
 
 void ScenePhysics::goOn(double seconds) {
-    run_->playback.advance(seconds);
+    run_->playback.advance(seconds, [this](physics::World& world) {
+        if (run_->arm) run_->arm->beforeStep(world, armLead_);
+    });
     run_->seconds += seconds;
     noteWhereAllIs();
 }
