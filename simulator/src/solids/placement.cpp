@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 #include "../openable_part.h"
 
@@ -72,18 +73,6 @@ Vec3 alongWalls(Vec3 way, const std::vector<Vec3>& walls) {
     }
     return longest;
 }
-
-struct Rectangle {
-    double lowX, highX, lowY, highY;
-
-    bool overlaps(const Rectangle& other) const {
-        return lowX < other.highX && other.lowX < highX && lowY < other.highY && other.lowY < highY;
-    }
-    Rectangle movedBy(double x, double y) const { return {lowX + x, highX + x, lowY + y, highY + y}; }
-    Rectangle widenedBy(double margin) const {
-        return {lowX - margin, highX + margin, lowY - margin, highY + margin};
-    }
-};
 
 Rectangle rectangleOf(Vec3 low, Vec3 high) {
     return {low.x, high.x, low.y, high.y};
@@ -328,7 +317,7 @@ void Placement::openAndTakeAlong(const Part& before, const SceneLayout& layoutBe
     Part& part = *after.find(before.id);
     // The frame stays where it is, although the lowest point may be another one now.
     const Vec3 down{0, 0, -1};
-    part.upMetres += reachMetres(before, down) - reachMetres(part, down);
+    part.upMetres = before.upMetres + reachMetres(before, down) - reachMetres(part, down);
     if (std::fabs(part.upMetres) < Solid::kDrawnInMetres) part.upMetres = 0;
     if (part.shape != PartShape::CabinetWithDrawer) return;
     const Mat4 place = worldFromPart(before, 0);
@@ -380,16 +369,35 @@ bool Placement::hangsInTheAir(const SceneLayout& layout, const Part& part) {
     });
 }
 
-std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part, double nearX, double nearY) {
+// Seen from above, with all that its lid, its door or its drawer gets to.
+Rectangle Placement::roomFor(const Part& part) {
+    const Body& body = bodies_.bodyOf(part);
+    Rectangle room = rectangleOf(body.low, body.high);
+    for (const double share : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+        if (!isOpenable(part)) break;
+        Part opened = part;
+        opened.opening.share = share;
+        const Body& there = bodies_.bodyOf(opened);
+        room = {std::min(room.lowX, there.low.x), std::max(room.highX, there.high.x), std::min(room.lowY, there.low.y),
+                std::max(room.highY, there.high.y)};
+    }
+    return room;
+}
+
+std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part, double nearX, double nearY, const Wishes& wishes) {
     const int kStepsPerMetre = 100;
     const double kGapMetres = 0.01;
     const int kMostTries = 40;
-    part.xMetres = 0;
-    part.yMetres = 0;
-    part.upMetres = 0;
-    const Body bodyAtOrigin = bodies_.bodyOf(part);
-    const Rectangle whole = rectangleOf(bodyAtOrigin.low, bodyAtOrigin.high).widenedBy(kGapMetres);
-    const Rectangle foot = footprintOf(part).widenedBy(kGapMetres);
+    struct Room {
+        Rectangle whole, foot;
+    };
+    std::map<double, Room> roomWhenTurned;
+    const auto roomNeeded = [&]() -> const Room& {
+        const auto known = roomWhenTurned.find(part.turnDegrees.z);
+        if (known != roomWhenTurned.end()) return known->second;
+        const Room room{roomFor(part).widenedBy(kGapMetres), footprintOf(part).widenedBy(kGapMetres)};
+        return roomWhenTurned.insert({part.turnDegrees.z, room}).first->second;
+    };
 
     std::vector<Rectangle> tables;
     std::vector<Rectangle> taken;
@@ -405,10 +413,11 @@ std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part,
     };
     std::vector<Candidate> candidates;
     const auto consider = [&](double x, double y) {
-        const double kRatherOnTable = 10;
+        const double kRatherOnTable = 10, kRatherGood = 100;
         if (!kPartXMetres.holds(x) || !kPartYMetres.holds(y)) return;
         const double up = part.shape == PartShape::Table ? 0 : groundUpAt(layout, x, y);
-        candidates.push_back({x, y, up, std::hypot(x - nearX, y - nearY) + (up > 0 ? 0 : kRatherOnTable)});
+        const double badness = (up > 0 ? 0 : kRatherOnTable) + (!wishes.isGood || wishes.isGood(x, y) ? 0 : kRatherGood);
+        candidates.push_back({x, y, up, std::hypot(x - nearX, y - nearY) + badness});
     };
     consider(nearX, nearY);
     for (int x = -150; x <= 150; ++x) {
@@ -419,7 +428,10 @@ std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part,
 
     int tries = 0;
     for (const Candidate& at : candidates) {
-        const Rectangle wholeThere = whole.movedBy(at.x, at.y), footThere = foot.movedBy(at.x, at.y);
+        part.xMetres = part.yMetres = part.upMetres = 0;
+        if (wishes.turnAt) part.turnDegrees.z = wishes.turnAt(at.x, at.y);
+        const Room& needed = roomNeeded();
+        const Rectangle wholeThere = needed.whole.movedBy(at.x, at.y), footThere = needed.foot.movedBy(at.x, at.y);
         const auto isInTheWay = [&](const Rectangle& other) { return other.overlaps(wholeThere); };
         if (std::any_of(taken.begin(), taken.end(), isInTheWay)) continue;
         const bool standsWhollyThere = [&] {

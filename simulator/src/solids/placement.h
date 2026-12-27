@@ -7,6 +7,18 @@
 #include "../scene_layout.h"
 #include "part_bodies.h"
 
+struct Rectangle {  // Seen from above.
+    double lowX, highX, lowY, highY;
+
+    bool overlaps(const Rectangle& other) const {
+        return lowX < other.highX && other.lowX < highX && lowY < other.highY && other.lowY < highY;
+    }
+    Rectangle movedBy(double x, double y) const { return {lowX + x, highX + x, lowY + y, highY + y}; }
+    Rectangle widenedBy(double margin) const {
+        return {lowX - margin, highX + margin, lowY - margin, highY + margin};
+    }
+};
+
 // Keeps the parts of a scene out of each other. Those that are inside each other already do not hold each other back, but
 // they cannot be moved deeper into each other.
 class Placement {
@@ -41,8 +53,15 @@ public:
     bool hangsInTheAir(const SceneLayout& layout, const Part& part);
 
     // The part on the ground at the free place nearest to another, rather on a table than on the floor. Nothing if it does
-    // not fit anywhere.
-    std::optional<Part> onFreePlace(const SceneLayout& layout, Part part, double nearX, double nearY);
+    // not fit anywhere. One that opens gets the room for that too.
+    struct Wishes {
+        std::function<bool(double x, double y)> isGood;    // Elsewhere it only goes if no such place is free.
+        std::function<double(double x, double y)> turnAt;  // Its turn about z at each place, in whole degrees.
+    };
+    std::optional<Part> onFreePlace(const SceneLayout& layout, Part part, double nearX, double nearY, const Wishes& wishes);
+    std::optional<Part> onFreePlace(const SceneLayout& layout, const Part& part, double nearX, double nearY) {
+        return onFreePlace(layout, part, nearX, nearY, {});
+    }
 
 private:
     struct Checked {
@@ -64,6 +83,8 @@ private:
     using StandsOnIt = std::function<bool(const Part& part)>;
     std::vector<int> carriedBy(const SceneLayout& layout, int partId, bool goesDown, const StandsOnIt& standsOnIt);
     void openAndTakeAlong(const Part& before, const SceneLayout& layoutBefore, SceneLayout& after);
+
+    Rectangle roomFor(const Part& part);
 
     std::vector<const Part*> partsInTheWay(const SceneLayout& layout, const Part& part, bool alreadyInside);
     Vec3 slide(const Body& body, const std::vector<const Part*>& inTheWay, Vec3 way);

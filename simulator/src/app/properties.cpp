@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../openable_part.h"
 #include "../part_looks.h"
 #include "home_page.h"
 
@@ -190,6 +191,30 @@ Color toColor(Vec3 rgb) {
     return {static_cast<float>(rgb.x), static_cast<float>(rgb.y), static_cast<float>(rgb.z), 1};
 }
 
+// Returns which one was picked, or -1.
+int drawChoice(Column& column, const std::string& label, const std::vector<std::string>& choices, int now, bool canChange) {
+    const double kChoiceHeight = 30;
+    lineLabel(column, label);
+    const int picked = column.ui.segmentedChoice(column.left + kFieldsLeft, column.y + (kLineHeight - kChoiceHeight) / 2,
+                                                 column.width - kFieldsLeft, kChoiceHeight, choices, now, canChange);
+    column.y += kLineHeight;
+    return picked;
+}
+
+const char* nameOfWhatOpens(const Part& part) {
+    return part.shape == PartShape::BoxWithLid ? "Lid" : part.shape == PartShape::CabinetWithDoor ? "Door" : "Drawer";
+}
+
+// One that opens has two colors. The swatches and the sliders change that of the piece that is picked above them.
+PartColor& colorToChange(const BuildState& build, Part& part) {
+    return isOpenable(part) && build.colorsWhatOpens ? part.opening.color : part.color;
+}
+
+void drawColoredPiece(Column& column, BuildState& build, const Part& part) {
+    const int picked = drawChoice(column, "Color of", {"Frame", nameOfWhatOpens(part)}, build.colorsWhatOpens, true);
+    if (picked >= 0) build.colorsWhatOpens = picked == 1;
+}
+
 void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
     const double kLargestSwatch = 32;
     const double kArrowSize = 24;
@@ -207,7 +232,7 @@ void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
     };
     for (const NamedColor& named : kPartColors) {
         Part changed = part;
-        changed.color = named.color;
+        colorToChange(build, changed) = named.color;
         changed.isPainted = true;
         swatch(named.name, toColor(screenRgbOf(named.color)), part == changed, changed);
     }
@@ -229,27 +254,27 @@ void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
 void drawPartSlider(Column& column, SceneEditor& editor, int id, const char* label,
                     const std::function<double(const Part&)>& fractionOf,
                     const std::function<void(Part&, double)>& setFraction,
-                    const std::function<std::string(const Part&)>& words) {
+                    const std::function<std::string(const Part&)>& words, HowFar howFar = HowFar::WhollyOrNotAtAll) {
     Part changed = *editor.selected();
     double fraction = fractionOf(changed);
     if (column.ui.slider(id, column.left, column.y, column.width, label, words(changed), fraction,
                          !editor.allIsLocked())) {
         setFraction(changed, fraction);
-        editor.changeSelected(changed, id);
+        editor.changeSelected(changed, id, howFar);
     }
     column.y += kSliderHeight;
 }
 
-void drawColorSliders(Column& column, SceneEditor& editor) {
+void drawColorSliders(Column& column, const BuildState& build, SceneEditor& editor) {
     const auto slider = [&](int id, const char* label, double PartColor::*member, double shownPerUnit,
                             const char* format) {
         drawPartSlider(
-            column, editor, id, label, [&](const Part& part) { return part.color.*member; },
+            column, editor, id, label, [&](Part part) { return colorToChange(build, part).*member; },
             [&](Part& part, double fraction) {
-                part.color.*member = fraction;
+                colorToChange(build, part).*member = fraction;
                 part.isPainted = true;
             },
-            [&](const Part& part) { return formatted(format, part.color.*member * shownPerUnit); });
+            [&](Part part) { return formatted(format, colorToChange(build, part).*member * shownPerUnit); });
     };
     slider(kPartHue, "Hue", &PartColor::hue, 360, "%.0f°");
     slider(kPartStrength, "Strength", &PartColor::strength, 100, "%.0f%%");
@@ -258,6 +283,28 @@ void drawColorSliders(Column& column, SceneEditor& editor) {
 
 double roundedTo(double value, double step) {
     return std::round(value / step) * step;
+}
+
+void drawOpening(Column& column, SceneEditor& editor) {
+    drawPartSlider(
+        column, editor, kPartOpen, "Open", [](const Part& part) { return part.opening.share; },
+        [](Part& part, double fraction) { part.opening.share = roundedTo(fraction, 0.01); },
+        [](const Part& part) { return formatted("%.0f%%", part.opening.share * 100); }, HowFar::AsFarAsItFits);
+    const bool canChange = !editor.allIsLocked();
+    const int moves = drawChoice(column, "Moves", {"Light", "Normal", "Stiff"}, static_cast<int>(editor.selected()->opening.moves), canChange);
+    if (moves >= 0) {
+        Part changed = *editor.selected();
+        changed.opening.moves = static_cast<physics::Moves>(moves);
+        editor.changeSelected(changed, kWholeEdit);
+    }
+    if (editor.selected()->shape != PartShape::CabinetWithDoor) return;
+    const bool isLeft = editor.selected()->opening.hingeSide == physics::HingeSide::Left;
+    const int side = drawChoice(column, "Hinge", {"Left", "Right"}, isLeft ? 0 : 1, canChange);
+    if (side >= 0) {
+        Part changed = *editor.selected();
+        changed.opening.hingeSide = side == 0 ? physics::HingeSide::Left : physics::HingeSide::Right;
+        editor.changeSelected(changed, kWholeEdit);
+    }
 }
 
 std::string massWords(double kilograms) {
@@ -394,9 +441,13 @@ void drawProperties(Column& column, PageContext& context) {
     if (hasMaterial(*editor.selected())) {
         section("Appearance", [&](Column& lines) {
             drawMaterial(lines, build, editor);
+            if (isOpenable(*editor.selected())) drawColoredPiece(lines, build, *editor.selected());
             drawSwatches(lines, build, editor);
-            if (build.showsColorSliders) drawColorSliders(lines, editor);
+            if (build.showsColorSliders) drawColorSliders(lines, build, editor);
         });
+    }
+    if (isOpenable(*editor.selected())) {
+        section("Opening", [&](Column& lines) { drawOpening(lines, editor); });
     }
     section("Transform", [&](Column& lines) { drawTransform(lines, editor); });
     if (hasMaterial(*editor.selected())) {

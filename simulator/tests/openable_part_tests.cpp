@@ -561,6 +561,9 @@ void testPlacing() {
     CHECK(length(transformPoint(worldFromPart(open.parts[0], 0), {}) - transformPoint(worldFromPart(lying, 0), {})) < 1e-12);
     CHECK(open.parts[0].upMetres < lying.upMetres - 0.05);
     CHECK(!placement.hindrance(layout, open));
+    // The slider goes on from there while the edit is still the one that began with it shut.
+    const SceneLayout wider = placement.withChanged(layout, opened(open.parts[0], 1));
+    CHECK(length(transformPoint(worldFromPart(wider.parts[0], 0), {}) - transformPoint(worldFromPart(lying, 0), {})) < 1e-12);
     Part low = layout.parts[0];
     low.upMetres = 0;
     const SceneLayout lowLayout = layoutOf({low});
@@ -568,7 +571,7 @@ void testPlacing() {
     const std::optional<Placement::Pair> pair = placement.hindrance(lowLayout, intoFloor);
     CHECK(pair && pair->otherId == Placement::kFloor);
 
-    test("openable: a new one, open or not, finds a place where no part of it is in anything");
+    test("openable: a new one, open or not, finds a place where it is in nothing and can open");
     for (const PartShape shape : kOpenables) {
         SceneLayout scene = layoutOf({at(partOf(PartShape::Table, {0.52, 0.4, 0.03}), {0.09, 0, 0.015}), boxOf({0.05, 0.05, 0.05}, {0.2, -0.05, 0.055})});
         for (int i = 0; i < 4; ++i) {
@@ -576,7 +579,9 @@ void testPlacing() {
             part.id = 10 + i;
             const std::optional<Part> placed = placement.onFreePlace(scene, part, 0.25, -0.12);
             CHECK(placed.has_value());
-            if (placed) scene.parts.push_back(*placed);
+            if (!placed) continue;
+            scene.parts.push_back(*placed);
+            for (const double share : {0.0, 0.2, 0.5, 0.8, 1.0}) CHECK(!placement.hindrance(scene, placement.withChanged(scene, opened(*placed, share))));
         }
         CHECK(placement.insideEachOther(scene).empty());
     }

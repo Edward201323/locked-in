@@ -56,6 +56,7 @@ struct BuildState {
     std::set<std::string> foldedSections;
     bool choosingMaterial = false;
     bool showsColorSliders = false;
+    bool colorsWhatOpens = false;  // Of a part that opens, its lid, door or drawer, and not its frame.
 };
 
 // Quitting, starting a new scene or opening another one. If the scene is not saved, that is asked about first.

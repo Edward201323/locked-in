@@ -5,6 +5,8 @@
 #include <iterator>
 #include <set>
 
+#include "../openable_part.h"
+
 const std::vector<NamedColor> kPartColors = {
     {"Red", {0.01, 0.75, 0.85}},   {"Orange", {0.08, 0.80, 0.95}}, {"Yellow", {0.13, 0.75, 0.95}},
     {"Green", {0.38, 0.55, 0.65}}, {"Blue", {0.58, 0.65, 0.80}},   {"Purple", {0.76, 0.40, 0.70}},
@@ -22,6 +24,11 @@ struct Place {
 };
 const Place kNearFrontCorner{0.25, -0.12};
 const Place kBesideArm{0, -0.25};
+const PartColor kColorOfFrame{0.10, 0.03, 0.95};  // White, as one of those above.
+
+bool isSameColor(const PartColor& a, const PartColor& b) {
+    return a.hue == b.hue && a.strength == b.strength && a.brightness == b.brightness;
+}
 
 bool isInName(char c) {
     const bool isLetter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -166,7 +173,11 @@ bool SceneEditor::armForbids(const SceneLayout& after) {
 
 std::string SceneEditor::whyNot(const SceneLayout& before, const SceneLayout& after) {
     const std::optional<Placement::Pair> pair = placement_.hindrance(before, after);
-    if (pair) return nameOf(pair->partId) + " does not fit there: " + nameOf(pair->otherId) + " is in the way.";
+    if (pair) {
+        const Part *const from = before.find(pair->partId), *const to = after.find(pair->partId);
+        const bool opens = from && to && from->opening.share != to->opening.share;
+        return nameOf(pair->partId) + (opens ? " goes no further: " : " does not fit there: ") + nameOf(pair->otherId) + " is in the way.";
+    }
     return whyArmForbids(after);
 }
 
@@ -424,18 +435,32 @@ bool SceneEditor::addPart(Part part, double nearX, double nearY) {
     part.id = nextId_;
     std::optional<Part> placed = part.followsArm ? whereItStandsAtStart(part) : std::nullopt;
     if (!placed) placed = placement_.onFreePlace(layout_, part, nearX, nearY);
+    return addPlaced(part.name, placed);
+}
+
+bool SceneEditor::addPlaced(const std::string& name, const std::optional<Part>& placed) {
     if (!placed) {
-        notice = {"There is no free place for " + part.name + ". Move or delete something first.", true};
+        notice = {"There is no free place for " + name + ". Move or delete something first.", true};
         return false;
     }
     SceneLayout after = layout_;
     after.parts.push_back(*placed);
     if (armForbids(after)) return false;
-    ++nextId_;
     rememberForUndo(kWholeEdit);
     layout_ = after;
     selectedId_ = placed->id;
+    ++nextId_;
     return true;
+}
+
+// Its front looks at the arm, and stands where that can reach the handle and has room to pull.
+std::optional<Part> SceneEditor::inReachOf(const Part& arm, Part part) {
+    const Range kReachMetres{0.40, 0.48};  // From where the arm stands to the middle of a thing 12 cm deep.
+    Placement::Wishes wishes;
+    wishes.isGood = [&](double x, double y) { return kReachMetres.holds(std::hypot(x - arm.xMetres, y - arm.yMetres)); };
+    wishes.turnAt = [&](double x, double y) { return std::round(std::atan2(y - arm.yMetres, x - arm.xMetres) / kRadiansPerDegree); };
+    part.id = nextId_;
+    return placement_.onFreePlace(layout_, part, kNearFrontCorner.x, kNearFrontCorner.y, wishes);
 }
 
 void SceneEditor::addShape(PartShape shape) {
@@ -457,12 +482,17 @@ void SceneEditor::addShape(PartShape shape) {
     }
     const size_t colorBefore = nextColor_;
     if (shape != PartShape::Table && shape != PartShape::Robot) part.color = nextColor();
+    if (isOpenable(part)) {
+        while (isSameColor(part.color, kColorOfFrame)) part.color = nextColor();
+        part.opening.color = std::exchange(part.color, kColorOfFrame);
+    }
     const Part* const arm = layout_.arm();
     const Part& armAtStart = *emptyScene_.arm();
     Place near = kNearFrontCorner;
     if (part.followsArm) near = {armAtStart.xMetres, armAtStart.yMetres};
     if (part.robot && arm) near = {arm->xMetres + kBesideArm.x, arm->yMetres + kBesideArm.y};
-    if (!addPart(part, near.x, near.y)) nextColor_ = colorBefore;
+    const bool isAdded = isOpenable(part) ? addPlaced(part.name, inReachOf(arm ? *arm : armAtStart, part)) : addPart(part, near.x, near.y);
+    if (!isAdded) nextColor_ = colorBefore;
 }
 
 void SceneEditor::copySelected() {
