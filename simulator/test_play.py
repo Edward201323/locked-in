@@ -75,10 +75,10 @@ TABLE = part("table", "table", (0.52, 0.40, TABLE_TOP), (0.09, 0.0, 0.0), materi
 ARM = '<part name="SO-101" shape="so101" x="0" y="0" up="0.03" turn_x="0" turn_y="0" turn_z="0" follows_arm="true"/>'
 
 
-def write_scene(folder: pathlib.Path, name: str, parts: list, gravity=EARTH) -> pathlib.Path:
+def write_scene(folder: pathlib.Path, name: str, parts: list, gravity=EARTH, usual=(ARM, TABLE)) -> pathlib.Path:
     file = folder / "scenes" / name / "scene.xml"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f'<scene version="3" floor="{FLOOR!r}" gravity="{gravity!r}">\n<view x="0.9" y="-1.1" z="0.6" heading="126" pitch="-22" table_grid="false"/>\n' + "\n".join([ARM, TABLE, *parts]) + "\n</scene>\n")
+    file.write_text(f'<scene version="3" floor="{FLOOR!r}" gravity="{gravity!r}">\n<view x="0.9" y="-1.1" z="0.6" heading="126" pitch="-22" table_grid="false"/>\n' + "\n".join([*usual, *parts]) + "\n</scene>\n")
     return file
 
 
@@ -484,6 +484,32 @@ def standing_robot(c, root, port):
     c("... which stays up", 0.3 < max(sag) < 3, sag)
 
 
+def without_the_arm(c, root, port):
+    """Physics plays in a scene without the arm, whether it is opened so or the arm is deleted, and also with nothing left at all. Where the arm stood nothing is in the way."""
+    folder = M.make_folder(root, "no-arm", {})
+    radius = 0.02
+    ball = part("ball", "ball", (2 * radius,) * 3, (0.0, 0.0, 0.3))
+    heap = [part(f"box-{n}", "box", (0.04,) * 3, (0.2 + 0.005 * n, -0.1, 0.03 + 0.05 * n), material="Wood") for n in range(3)]
+    write_scene(folder, "with", [*heap])
+    write_scene(folder, "without", [ball, *heap], usual=(TABLE,))
+    write_scene(folder, "nothing", [], usual=())
+    play = ["click-on Play physics", "wait 2"]
+    run = M.simulate(folder, port, [
+        *open_scene("without"), "state start", *play, "state later", "click-on Arm", "wait 0.1", "click-on Add SO-101", "wait 0.1", "state not_added", "click-on Home", "click-on Stop physics", "wait 0.1", "state stopped",
+        *open_scene("with"), *M.DELETE_ARM, "state deleted", *play, "state deleted_later", "key cmd-z", "wait 0.1", "state not_undone", "click-on Stop physics", "wait 0.1", "key cmd-z", "wait 0.1", "state undone", *play, "state undone_later", "click-on Stop physics",
+        *open_scene("nothing"), "state empty", *play, "state empty_later", "click-on Stop physics", "wait 0.1", "state empty_stopped", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    start, later = places(run["start"]), places(run["later"])
+    c.near("a ball that is let go where the arm stood lands on the table", later["ball"].z - FLOOR, TABLE_TOP + radius, 0.001)
+    c("... and the boxes on the table, one on the other", all(TABLE_TOP < later[f"box-{n}"].z - FLOOR < start[f"box-{n}"].z - FLOOR + 0.001 for n in range(3)), later)
+    c("Stop puts all back", places(run["stopped"]) == start, run["stopped"]["places"])
+    c("while it plays the arm cannot be added, and that is said", M.followers(run["not_added"]) == [] and "Stop physics first" in run["not_added"]["status"], run["not_added"]["status"])
+    c("after the arm is deleted physics plays as well", run["deleted_later"]["physics"] == "playing" and seconds(run["deleted_later"]) > 1 and "SO-101" not in places(run["deleted_later"]), run["deleted_later"]["places"])
+    c("while it plays Undo does not bring it back", M.followers(run["not_undone"]) == [], run["not_undone"]["status"])
+    c("once it is back its motors hold it again", M.followers(run["undone"]) == ["SO-101"] and max(abs(load) for load in M.numbers(run["undone_later"], "motor_loads")) > 1 and not M.numbers(run["deleted_later"], "motor_loads"), run["undone_later"]["motor_loads"])
+    c("with nothing in the scene the clock goes all the same", run["empty"]["parts"] == "" and seconds(run["empty_later"]) > 1 and run["empty_stopped"]["physics"] == "off", (run["empty"]["parts"], run["empty_later"]["physics_seconds"]))
+
+
 def parts_inside_each_other(c, root, port):
     """A scene whose parts are inside each other throws nothing about."""
     folder = M.make_folder(root, "inside", {})
@@ -504,7 +530,7 @@ def parts_inside_each_other(c, root, port):
 
 
 SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, ball_into_a_cup, waits_for_big_files,
-             standing_robot, parts_inside_each_other]
+             standing_robot, without_the_arm, parts_inside_each_other]
 
 
 if __name__ == "__main__":
