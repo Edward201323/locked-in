@@ -134,6 +134,7 @@ add_executable(simulator
   src/app/test_script.cpp
   src/app/tipping_news.cpp
   src/app/toolbox_page.cpp
+  src/app/touches_in_view.cpp
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
   src/app/view_camera.cpp

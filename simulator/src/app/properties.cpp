@@ -391,6 +391,29 @@ void drawJoint(Column& column, const Part& robot, int joint, PageContext& contex
     column.y += 2;
 }
 
+void drawPressers(Column& column, const Part& part, const TouchesShown& touches, const SceneEditor& editor) {
+    const size_t kMostShown = 4;
+    const double kLineHeight = 24;
+    const std::vector<Presser> pressers = pressersOf(part.id, touches.now);
+    if (pressers.empty()) return column.note("Nothing touches it.");
+    double all = 0;
+    for (const Presser& presser : pressers) all += presser.newtons;
+    const auto line = [&](const std::string& name, const std::string& words, Color ink) {
+        const double wordsWidth = column.ui.textWidth(words, theme::textSize);
+        column.ui.textInRow(column.left, column.y, kLineHeight,
+                            column.ui.shortenedTo(column.width - wordsWidth - kGap, name, theme::textSize), theme::textSize, theme::dim);
+        column.ui.textEndingAt(column.left + column.width, column.y, kLineHeight, words, theme::textSize, ink);
+        column.y += kLineHeight;
+    };
+    line("Pressed in all", newtonWords(all), theme::ink);
+    for (size_t i = 0; i < std::min(pressers.size(), kMostShown); ++i) {
+        const Presser& by = pressers[i];
+        const std::string name = by.partId == part.id ? "itself" : by.partId == 0 ? "the floor" : editor.nameOf(by.partId);
+        line("by " + name, newtonWords(by.newtons) + ", " + wordsFor(by.hold), by.hold == Hold::Slides ? theme::alarm : theme::ink);
+    }
+    if (pressers.size() > kMostShown) column.note("and by " + std::to_string(pressers.size() - kMostShown) + " more");
+}
+
 // The part's name stands at the right of the caption, and can be changed there.
 void drawPartName(Column& column, double top, BuildState& build, SceneEditor& editor) {
     const double kHeight = 24;
@@ -438,6 +461,9 @@ void drawProperties(Column& column, PageContext& context) {
         return;
     }
     drawPartName(column, captionTop, build, editor);
+    if (const TouchesShown& touches = context.sceneControls.touches; touches.wanted && context.sceneControls.physics.isOn()) {
+        section("Touches", [&](Column& lines) { drawPressers(lines, *editor.selected(), touches, editor); });
+    }
     if (hasMaterial(*editor.selected())) {
         section("Appearance", [&](Column& lines) {
             drawMaterial(lines, build, editor);

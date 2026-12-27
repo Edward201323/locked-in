@@ -474,6 +474,24 @@ void drawLightChoice(Column& column, int& lightRig) {
     if (picked >= 0) lightRig = picked;
 }
 
+void drawTouchKey(Column& column, bool isPhysicsOn) {
+    const double kHigh = 8, kLineHeight = 24, slidesFrom = column.width - 52, holds = slidesFrom - kGap;
+    const int kSteps = 60;
+    Ui& ui = column.ui;
+    for (int i = 0; i < kSteps; ++i) {
+        const double x = column.left + holds * i / kSteps;
+        ui.rect(x, column.y, holds / kSteps, kHigh, colorOfTouch(Hold::Holds, static_cast<double>(i) / (kSteps - 1)));
+    }
+    ui.rect(column.left + slidesFrom, column.y, column.width - slidesFrom, kHigh, colorOfTouch(Hold::Slides, 1));
+    column.y += kHigh;
+    ui.textInRow(column.left, column.y, kLineHeight, "Holds", theme::textSize, theme::dim);
+    ui.textEndingAt(column.left + holds, column.y, kLineHeight, "Nearly slides", theme::textSize, theme::dim);
+    ui.textEndingAt(column.left + column.width, column.y, kLineHeight, "Slides", theme::textSize, theme::dim);
+    column.y += kLineHeight + kGap;
+    column.note(isPhysicsOn ? "The longer the line, the harder the push. A touch behind something is faint."
+                            : "You see where things touch once physics is on.");
+}
+
 }
 
 bool Column::wideButton(const std::string& label, ButtonKind kind, bool enabled) {
@@ -703,6 +721,9 @@ void drawViewPage(Column& column, PageContext& context) {
 
     column.ui.toggle(column.left, column.y, column.width, "10 cm grid on the table (G)", sceneControls.tableGrid);
     column.y += kToggleHeight;
+    column.ui.toggle(column.left, column.y, column.width, "Show touches", sceneControls.touches.wanted);
+    column.y += kToggleHeight;
+    if (sceneControls.touches.wanted) drawTouchKey(column, sceneControls.physics.isOn());
 }
 
 void drawKeysPage(Column& column, PageContext&) {

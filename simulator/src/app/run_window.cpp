@@ -236,6 +236,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     menu.open = !options.menuHidden;
     menu.recordingScroll.notches = options.testInput.scrollNotches;
     ScenePhysics physics;
+    TouchesShown touches;
     TippingNews tippingNews;
     SceneEditor editor(session, collision, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings, options.defaultWorlds}, layout);
     session.worldIsChanging = [&] { return editor.isChangingWorld(); };
@@ -244,7 +245,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         recordings.rescanIfDue(now);
     };
     SceneControls sceneControls{camera, renderer, captures, tableGrid, lightRig, toast, arm, collision, armOnScreen,
-                                editor, physics};
+                                editor, physics, touches};
 
     if (interactive && options.followLiveArm) {
         session.start(Source::LiveArm);
@@ -292,7 +293,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armFromSamples, armOnScreen,
                                     receiver, session, target, menu, recordings, camera, tableGrid, lightRig,
                                     captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
-                                    physics};
+                                    physics, touches};
     TestScript testScript(options.testInput,
                           {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, stateSources});
 
@@ -385,6 +386,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (arm.gripperLink >= 0 && !linkPosesInRoom.empty()) camera.followGripper(linkPosesInRoom[arm.gripperLink]);
         camera.followArm();
         const Viewpoint from = camera.viewpoint();
+        touches.now = touches.wanted ? physics.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
         const SceneView scene{from.eye, from.target, from.verticalFovRadians, tableGrid, lightRig, from.up};
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
         followLayout(layout, physics, renderer.meshes(), sceneItems);
@@ -456,6 +458,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
                            collision.surfacePenetrationMetres(linkPoses).value_or(0), frameStart);
             const MenuFrame menuFrame{frameStart, keys, menuOpenThisFrame, view, windowPoints.width, stats.readings};
             const Vec3 tip = target.shown ? tipPosition(arm, linkPosesInRoom) : Vec3{};
+            const bool isPickShown = scenePageIsShown(menu) && editor.selected();
+            drawTouches(ui, touches.now, isPickShown ? editor.selected()->id : 0, camera, view);
             drawOverlay(ui, menuFrame, menu, session, toast, renderProgress, target, tip, camera, camera.axes());
             const bool partMarksWanted = scenePageIsShown(menu) && !camera.looksFromWrist();
             if (partMarksWanted) drawPartMarks(ui, editor, viewOfScene, pointer, menu.inHand);

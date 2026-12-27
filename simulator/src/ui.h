@@ -124,6 +124,7 @@ public:
     void scrollTo(int id, double visibleHeight, double contentHeight, double top, double bottom);
 
     void line(double x0, double y0, double x1, double y1, double width, Color color);
+    void dot(double centreX, double centreY, double radius, Color color);
 
     void text(double x, double y, const std::string& words, double size, Color color);
     void textInRow(double x, double y, double rowHeight, const std::string& words, double size, Color color);
@@ -243,7 +244,6 @@ private:
     void unclip();
 
     void quadInPixels(double left, double top, double right, double bottom, Color color, double cornerRadius);
-    void dot(double centreX, double centreY, double radius, Color color);
     void strokes(const std::vector<IconPoint>& points, double width, Color color);
     void triangle(IconPoint a, IconPoint b, IconPoint c, Color color);
     void glyph(double x, double y, int characterIndex, double pointsPerAtlasPixel, Color color);
