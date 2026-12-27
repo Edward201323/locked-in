@@ -189,7 +189,9 @@ def held_while_it_shows_the_real_arm(c, root, port):
         c(f"{name}: its base is back where it was placed, to the last digit", Y.places(run[name])["SO-101"] == start, run[name]["places"])
         c(f"{name}: that is said where Anchored is", is_noted(run[name], HELD) and "Anchored" in M.controls(run[name]), M.texts(run[name]))
     c("it is still loose", not is_anchored(run["live"]), run["live"]["materials"])
-    c("once it follows no more it falls again", Y.places(run["let_go"])["SO-101"].from_(start) > 0.005 and not is_noted(run["let_go"], HELD), run["let_go"]["places"])
+    # Stretched out as the pretend arm is, it tips over. How far its base gets by that is no measure: it may turn about a point near its middle.
+    c("once it follows no more it falls again", leaning(run["live_again"]) == 0 and leaning(run["let_go"]) > 10, run["let_go"]["places"])
+    c("... and the note is gone", not is_noted(run["let_go"], HELD), M.texts(run["let_go"]))
     M.is_tidy(c, "live", run["live"])
 
 
