@@ -383,3 +383,39 @@ target_compile_definitions(physics_film PRIVATE
 target_link_libraries(physics_film PRIVATE physics pathtracer tinyxml2::tinyxml2
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
 target_compile_options(physics_film PRIVATE -Wall -Wextra)
+
+# Saves the traced view's pictures of a moving arm beside the finished ones of the same moments. Not part of a normal build.
+#   cmake --build simulator/build --target moving_pictures && python3 simulator/tools/moving_report.py --help
+add_executable(moving_pictures EXCLUDE_FROM_ALL
+  tools/moving_pictures.cpp
+  src/app/arm_model.cpp
+  src/jointmap.cpp
+  src/kinematics.cpp
+  src/mesh_list.cpp
+  src/normals.cpp
+  ${NORMALS_PARTS}
+  src/normalstore.cpp
+  src/openable_mesh.cpp
+  src/openable_part.cpp
+  src/part_looks.cpp
+  src/part_mesh.cpp
+  src/ready_mesh.cpp
+  src/scene_layout.cpp
+  src/shapes.cpp
+  src/solids/solid.cpp
+  src/stl.cpp
+  src/stl_body.cpp
+  src/table_form.cpp
+  src/table_mesh.cpp
+  src/urdf.cpp
+)
+add_dependencies(moving_pictures part_normals)
+target_include_directories(moving_pictures PRIVATE src)
+target_compile_definitions(moving_pictures PRIVATE
+  TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
+  TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  NORMALS="${NORMALS_FILE}"
+  DEMO_RECORDING="${STREAMER_DIR}/recordings/demo.txt"
+)
+target_link_libraries(moving_pictures PRIVATE physics pathtracer tinyxml2::tinyxml2)
+target_compile_options(moving_pictures PRIVATE -Wall -Wextra)
