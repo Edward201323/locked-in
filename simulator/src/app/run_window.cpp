@@ -447,7 +447,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             waitForNextFrame(frameStart, framePeriod);
         }
         if (stats.updateReadingsEachSecond(now, receiver.received)) {
-            showTitle(window, stats.windowTitle(receiver.lost, options.fixedPose.has_value()), captures, now);
+            showTitle(window, windowTitle(), captures, now);
             framePeriod = displayFramePeriodSeconds(window);
             refreshClock.follow(monitorUnderCentreOf(window));
         }
