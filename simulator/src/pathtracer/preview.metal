@@ -1122,6 +1122,9 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
         const float3 point = directionThroughFinePixel(preview, view, at) / own.inverseDepth;
         const float pixelWidthOverDepth = length(view.up) / float(preview.height);
         const float kMostThatSpreads = 0.85f;
+        const float kWayInPlasticMetres = 0.0015f, kPixelsAround = 9.4f;
+        const float stretch =
+            max(kWayInPlasticMetres * own.inverseDepth / (kPixelsAround * pixelWidthOverDepth), 1.0f);
         float2 sum = float2(0.0f);
         float weightSum = 0.0f;
         for (int ring = 0; ring < 3; ++ring) {
@@ -1129,7 +1132,7 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
             for (int i = 0; i < 8; ++i) {
                 const int2 kSteps[3] = {kNeighbours[i], kNeighbours[i] * (all(kNeighbours[i] != 0) ? 2 : 3),
                                         kNeighbours[i] * (all(kNeighbours[i] != 0) ? 5 : 7)};
-                const int2 neighbour = int2(at) + kSteps[ring];
+                const int2 neighbour = int2(at) + int2(round(float2(kSteps[ring]) * stretch));
                 if (any(neighbour < 0) || any(neighbour >= int2(sizeInFinePixels(preview)))) continue;
                 const SeenSurface other = unpacked(surfaces.read(uint2(neighbour)).xy);
                 if (other.ownerAndFlag != own.ownerAndFlag) continue;
@@ -1138,8 +1141,8 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
                 const float3 otherPoint = direction / other.inverseDepth;
                 const float cosine = max(abs(dot(normalize(direction), other.normal)), 0.2f);
                 const float width = pixelWidthOverDepth / other.inverseDepth;
-                const float weight =
-                    leavingPlasticPerArea(length(otherPoint - point)) * kPixelsForEach[ring] * width * width / cosine;
+                const float area = kPixelsForEach[ring] * stretch * stretch * width * width / cosine;
+                const float weight = leavingPlasticPerArea(length(otherPoint - point)) * area;
                 sum += lampLightAt(lampIn, otherUnshadowed, uint2(neighbour)) * weight;
                 weightSum += weight;
             }
