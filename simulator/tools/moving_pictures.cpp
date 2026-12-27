@@ -22,6 +22,7 @@
 
 #include "app/arm_model.h"
 #include "kinematics.h"
+#include "materials.h"
 #include "mesh_list.h"
 #include "normalstore.h"
 #include "pathtracer/exposure.h"
@@ -57,6 +58,7 @@ struct Scene {
     double azimuth = -55, elevation = 17, distance = 1.0;   // Of the camera, where it is not on the wrist.
     double cameraTurnDegrees = 0;                           // To and fro.
     bool armStands = false;
+    bool hasMetalParts = false;
 };
 
 // The parts of the demo in which the wrist looks along the table, swings, rolls fast and looks down at it.
@@ -71,6 +73,7 @@ const std::map<std::string, Scene> kScenes = {
     {"home-swing", {false, 12.2}},
     {"side-swing", {false, 15.4, -90, 12}},
     {"near-turn", {false, 24.6, -35, 24, 0.5, 9, true}},
+    {"metal-work", {false, 5.0, -35, 24, 0.6, 0, false, true}},
 };
 
 double msSince(Clock::time_point from) {
@@ -94,7 +97,7 @@ std::vector<std::array<double, 1 + kJointCount>> readDemo() {
 
 class Stage {
 public:
-    Stage(const Arm& arm, const MeshFiles& files, int light) : arm_(arm), light_(light), demo_(readDemo()) {
+    Stage(const Arm& arm, const MeshFiles& files, const Scene& scene, int light) : arm_(arm), light_(light), demo_(readDemo()) {
         std::map<std::string, int> meshOfFile;
         for (const auto& [path, mesh] : files) meshOfFile[path] = meshes_.add(mesh);
         const std::vector<Mat4> links = forwardKinematics(arm.robot, modelJointsFor(arm, kFoldedPose));
@@ -125,12 +128,22 @@ public:
         paper.role = Role::Platform;
         paper.meshIndex = meshes_.add(room);
         still_.push_back(paper);
-        DrawItem box;
-        box.role = Role::Object;
-        box.meshIndex = meshes_.add(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}));
-        box.model = translation({0.24, 0.03, lowest + 0.04});
-        box.material = {{0.75, 0.13, 0.10}, 0.45, 0};
-        still_.push_back(box);
+        const auto addObject = [&](Mesh mesh, Vec3 place, Material material) {
+            DrawItem object;
+            object.role = Role::Object;
+            object.meshIndex = meshes_.add(std::move(mesh));
+            object.model = translation(place);
+            object.material = material;
+            still_.push_back(object);
+        };
+        if (!scene.hasMetalParts) {
+            addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, lowest + 0.04}, {{0.75, 0.13, 0.10}, 0.45, 0});
+            return;
+        }
+        const Material steel{kMetal.look.bareColor, kMetal.look.roughness, kMetal.look.metallic, kMetal.look.pattern, {1, 0, 0}};
+        addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, lowest + 0.04}, steel);
+        addObject(makeSlab({0.008, 0.12, 0.008, 0.001, 0.001, 0}), {0.19, -0.04, lowest + 0.008}, steel);
+        addObject(makeSphere(0.02), {0.13, -0.10, lowest + 0.02}, steel);
     }
 
     std::shared_ptr<const pathtracer::World> at(const Scene& scene, double t) {
@@ -349,7 +362,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     const Scene& scene = kScenes.at(options.scene);
-    Stage stage(arm, files, options.light);
+    Stage stage(arm, files, scene, options.light);
     pathtracer::MetalExposure::loadShapes(*stage.at(scene, 0));
     const auto work = options.what == "moving" ? saveMoving : options.what == "finished" ? saveFinished : saveSurfaces;
     return work(options, scene, stage) ? 0 : 1;
