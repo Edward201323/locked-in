@@ -2,23 +2,36 @@
 
 #include <cmath>
 
+#include "../openable_part.h"
+
 Vec3 BoxAround::corner(int i) const {
     return transformPoint(roomFromBox, {i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z});
 }
 
 BoxAround boxAround(const Part& part, const ViewOfScene& view) {
     BoxAround box{placeOf(part, view.items), part.sizeMetres * -0.5, part.sizeMetres * 0.5};
-    if (!part.robot) return box;
-    const Mat4 robotFromRoom = inverse(box.roomFromBox);
+    if (!part.robot && !isOpenable(part)) return box;
+    const Mat4 boxFromRoom = inverse(box.roomFromBox);
     box.low = {1e9, 1e9, 1e9};
     box.high = {-1e9, -1e9, -1e9};
+    const auto addPoint = [&](Vec3 inRoom) {
+        const Vec3 point = transformPoint(boxFromRoom, inRoom);
+        box.low = minPerAxis(box.low, point);
+        box.high = maxPerAxis(box.high, point);
+    };
+    if (isOpenable(part)) {
+        const physics::OpenableForm form = formOf(part);
+        for (const ItemOfPart& piece : view.items.parts) {
+            if (piece.partId != part.id) continue;
+            const bool opens = piece.piece == PieceOfPart::Moving;
+            for (const Vec3& corner : opens ? cornersOfMoving(form) : cornersOfFrame(form)) addPoint(transformPoint(piece.item.model, corner));
+        }
+        return box;
+    }
     const auto add = [&](const Mat4& roomFromMesh, int meshIndex) {
         const Mesh& mesh = view.meshes[meshIndex];
-        const BoxAround piece{robotFromRoom * roomFromMesh, mesh.low, mesh.high};
-        for (int i = 0; i < 8; ++i) {
-            box.low = minPerAxis(box.low, piece.corner(i));
-            box.high = maxPerAxis(box.high, piece.corner(i));
-        }
+        const BoxAround piece{roomFromMesh, mesh.low, mesh.high};
+        for (int i = 0; i < 8; ++i) addPoint(piece.corner(i));
     };
     for (const ArmPart& piece : view.items.armParts) {
         if (part.followsArm) add(view.linkPoses[piece.link] * piece.linkFromMesh, piece.meshIndex);

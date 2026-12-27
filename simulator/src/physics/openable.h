@@ -12,8 +12,7 @@ struct Openable {
     Pose handle;      // The middle of its bar, in the moving body. The bar goes along y, and z points away from what it is on.
 };
 
-// `timesFriction` makes it harder or easier to move than usual.
-Openable openable(const OpenableForm& form, const Material& material, double timesFriction = 1);
+Openable openable(const OpenableForm& form, const Material& material, Moves moves = Moves::Normal);
 
 Openable boxWithLid(Vec3 size, double wall, const Material& material);
 Openable cabinetWithDoor(Vec3 size, double wall, const Material& material);  // Its hinge is on the right.

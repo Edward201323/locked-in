@@ -16,6 +16,21 @@ const double kFrictionOfLid = 1.25, kFrictionOfDoor = 0.25;
 // to 0.38 before they slide (doi.org/10.1177/1464420720978997).
 const double kFrictionOfDrawer = 0.36;
 
+// Light and stiff, measured with the SO-101 that opens each of the three by its handle, 12 cm wide and of plastic. With half the
+// friction a lid still stays where the arm lets go of it, 55 degrees up, and falls shut from below 51; with a quarter it fell.
+// With five times the friction a lid and a door stay at any angle, however the thing leans, and so with 25 % to spare. The arm
+// opens those as well, but only while they are anchored: loose ones it tips or drags along.
+double timesFriction(Moves moves) {
+    switch (moves) {
+        case Moves::Light:
+            return 0.5;
+        case Moves::Normal:
+            return 1;
+        case Moves::Stiff:
+            return 5;
+    }
+}
+
 const Quat kZToY = turnAlong({-M_PI / 2, 0, 0});
 
 void join(BodyPlan& plan, const std::vector<Piece>& pieces, const Pose& at) {
@@ -46,7 +61,7 @@ double mostOfItsWeightAt(const Pose& hinge, const std::vector<Piece>& turning) {
 
 }
 
-Openable openable(const OpenableForm& form, const Material& material, double timesFriction) {
+Openable openable(const OpenableForm& form, const Material& material, Moves moves) {
     Openable plan;
     join(plan.frame, bin(form.frame.size, form.wall, material).pieces, form.frame.at);
     plan.moving.pieces = {{box(form.front.size), form.front.at, material}};
@@ -56,10 +71,10 @@ Openable openable(const OpenableForm& form, const Material& material, double tim
     plan.hinge.slides = form.slides;
     plan.hinge.lowest = 0, plan.hinge.highest = form.highest;
     if (form.slides) {
-        plan.hinge.friction.perLoad = kFrictionOfDrawer * timesFriction;
+        plan.hinge.friction.perLoad = kFrictionOfDrawer * timesFriction(moves);
     } else {
         const double share = form.kind == OpenableKind::BoxWithLid ? kFrictionOfLid : kFrictionOfDoor;
-        plan.hinge.friction.dry = share * mostOfItsWeightAt(form.hinge, plan.moving.pieces) * timesFriction;
+        plan.hinge.friction.dry = share * mostOfItsWeightAt(form.hinge, plan.moving.pieces) * timesFriction(moves);
     }
     return plan;
 }

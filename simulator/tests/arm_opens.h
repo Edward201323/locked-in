@@ -33,23 +33,25 @@ public:
     std::vector<std::pair<int, physics::BodyPlan>> loads;  // What is in them, by the numbers of their bodies.
 
     // The arm is anchored: on its loose base it tips over as soon as it reaches out this far.
-    explicit ArmOpens(const physics::Material& material = physicsOf(kPlastic))
+    explicit ArmOpens(const physics::Material& material = physicsOf(kPlastic), physics::Moves moves = physics::Moves::Normal,
+                      physics::Motion motionOfFrames = physics::Motion::Free)
         : scene(modelAngles({0, -60, 60, 40, 0, 20}), kArmMotors, true),
           goals_(modelAngles({0, -60, 60, 40, 0, 20})), sag_(goals_.size()) {
         const double kWall = 0.004;
         const Vec3 cabinet{0.12, 0.12, 0.10}, box{0.12, 0.12, 0.08};
         const double kDegrees = kRadiansPerDegree;
         // The fingers end up nearly along a door or a lid that turns under them, so these stand where that leaves them room.
-        things = {{"drawer", cabinetWithDrawer(cabinet, kWall, material), cabinet, 0, 0.31, 0, 0, 0.08, {-25, -40}, 3, {}, {}},
-                  {"door", cabinetWithDoor(cabinet, kWall, material), cabinet, 40, 0.32, 0.15, 0, 70 * kDegrees, {-25, -40}, 93, {}, {}},
-                  {"lid", boxWithLid(box, kWall, material), box, -30, 0.18, -0.18, 90, 55 * kDegrees, {-50, -40}, -34, {}, {}}};
+        const auto made = [&](physics::OpenableKind kind, Vec3 size) { return openable(formOf(kind, size, kWall), material, moves); };
+        things = {{"drawer", made(physics::OpenableKind::CabinetWithDrawer, cabinet), cabinet, 0, 0.31, 0, 0, 0.08, {-25, -40}, 3, {}, {}},
+                  {"door", made(physics::OpenableKind::CabinetWithDoor, cabinet), cabinet, 40, 0.32, 0.15, 0, 70 * kDegrees, {-25, -40}, 93, {}, {}},
+                  {"lid", made(physics::OpenableKind::BoxWithLid, box), box, -30, 0.18, -0.18, 90, 55 * kDegrees, {-50, -40}, -34, {}, {}}};
         double seconds = kBefore;
         for (Thing& thing : things) {
             const physics::Quat line = physics::turnAlong({0, 0, thing.turnedDegrees * kDegrees});
             const physics::Quat turn = line * physics::turnAlong({0, 0, thing.frontDegrees * kDegrees});
             const Vec3 handle = shoulder() + mat3Of(line) * Vec3{thing.away, thing.aside, 0} - mat3Of(turn) * thing.plan.handle.position;
             thing.stands = {{handle.x, handle.y, thing.size.z / 2}, turn};
-            thing.inWorld = addOpenable(scene.world, thing.plan, thing.stands);
+            thing.inWorld = addOpenable(scene.world, thing.plan, thing.stands, motionOfFrames);
             fill(thing);
             thing.began = seconds + kGo + kReach, thing.ended = thing.began + kClose + kPull + kLetGo;
             seconds = thing.ended + kBack;

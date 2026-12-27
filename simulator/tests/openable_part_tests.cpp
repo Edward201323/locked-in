@@ -6,6 +6,7 @@
 #include <atomic>
 #include <filesystem>
 
+#include "app/scene_physics.h"
 #include "openable_part.h"
 #include "part_looks.h"
 #include "part_mesh.h"
@@ -581,6 +582,105 @@ void testPlacing() {
     }
 }
 
+// -------------------------------------------------------------------------------------------------------------- physics
+
+Part anchored(Part part) {
+    part.isAnchored = true;
+    return part;
+}
+
+struct Played {
+    ScenePhysics physics;
+
+    Played(const SceneLayout& layout, double seconds) {
+        const double kPicture = 1.0 / 60;
+        physics.play(layout);
+        for (double time = 0; time < seconds; time += kPicture) physics.letTimePass(kPicture);
+    }
+    Vec3 middleOf(int id) const { return transformPoint(physics.moved().at(id), {}); }
+    // Where a part is in the axes of the lid, the door or the drawer of another.
+    Vec3 inMoving(int id, int openable) const { return transformPoint(inverse(physics.opened().at(openable).place), middleOf(id)); }
+};
+
+double farthestApart(const Mat4& a, const Mat4& b) {
+    double most = 0;
+    for (int i = 0; i < 16; ++i) most = std::max(most, std::fabs(a.m[i] - b.m[i]));
+    return most;
+}
+
+void testPhysics() {
+    test("openable: the physics begins with it as far open as it was placed, and Stop leaves nothing of the run");
+    for (const PartShape shape : kOpenables) {
+        for (const physics::HingeSide side : {physics::HingeSide::Right, physics::HingeSide::Left}) {
+            Part part = at(turned(partOf(shape, 0.7), {5, 10, 40}), {0.1, 0.2, 0.4});
+            part.opening.hingeSide = side;
+            for (const bool isAnchored : {false, true}) {
+                part.isAnchored = isAnchored;
+                const SceneLayout layout = layoutOf({part});
+                const SceneBodies bodies = bodiesOf(layout);
+                const Mat4 placed = worldFromPart(part, layout.floorZ);
+                const SceneOpenable& openable = bodies.openables.at(1);
+                CHECK_NEAR(bodies.world.angle(openable.bodies.hinge), 0.7 * formOf(part).highest, 1e-12);
+                CHECK(farthestApart(physics::matrixOf(bodies.world.pose(openable.bodies.frame)), placed) < 1e-9);
+                CHECK(farthestApart(physics::matrixOf(bodies.world.pose(openable.bodies.moving)), placed * physics::matrixOf(movingPoseOf(part))) < 1e-9);
+                CHECK(bodies.bodyOfPart.count(1) == (isAnchored ? 0 : 1));
+
+                ScenePhysics physics;
+                physics.play(layout);
+                CHECK(physics.moved().size() == (isAnchored ? 0 : 1) && physics.opened().size() == 1);
+                CHECK_NEAR(physics.opened().at(1).share, 0.7, 1e-12);
+                physics.letTimePass(0.1);
+                physics.stop();
+                CHECK(physics.moved().empty() && physics.opened().empty() && layout == layoutOf({part}));
+            }
+        }
+    }
+
+    test("openable: left alone on a table, anchored or not, it stays as far open as it was placed");
+    for (const PartShape shape : kOpenables) {
+        for (const double share : {0.0, 0.3, 0.6}) {
+            for (const physics::Moves moves : {physics::Moves::Normal, physics::Moves::Stiff}) {
+                Part part = at(partOf(shape, share), {0, 0, usualSizeOf(shape).z / 2});
+                part.opening.moves = moves;
+                for (const Part& one : {part, anchored(part)}) {
+                    const SceneLayout layout = layoutOf({one});
+                    const Played played(layout, 2);
+                    CHECK_MSG(std::fabs(played.physics.opened().at(1).share - share) < 0.002, nameOf(shape) + ": " + number(played.physics.opened().at(1).share));
+                    if (!one.isAnchored) CHECK(farthestApart(played.physics.moved().at(1), worldFromPart(one, layout.floorZ)) < 0.0005);
+                }
+            }
+        }
+    }
+
+    test("openable: a light lid that is placed low falls shut, and a normal one stays");
+    for (const physics::Moves moves : {physics::Moves::Light, physics::Moves::Normal}) {
+        Part part = at(partOf(PartShape::BoxWithLid, 0.35), {0, 0, 0.04});
+        part.opening.moves = moves;
+        const double left = Played(layoutOf({part}), 2).physics.opened().at(1).share;
+        CHECK_MSG(moves == physics::Moves::Light ? left < 0.01 : std::fabs(left - 0.35) < 0.002, number(left));
+    }
+
+    test("openable: what was put into an open box or drawer lies in it, and what one was shut over stays in it, also when it is dropped");
+    for (const PartShape shape : {PartShape::BoxWithLid, PartShape::CabinetWithDrawer}) {
+        for (const double share : {1.0, 0.0}) {
+            // Open it stands on the floor, and shut it is dropped onto one edge.
+            const Part part = at(turned(partOf(shape, share), {share == 0 ? 25.0 : 0, 0, 20}), {0, 0, share == 0 ? 0.3 : usualSizeOf(shape).z / 2});
+            const physics::OpenableForm form = formOf(part);
+            const auto& bin = form.drawer ? *form.drawer : form.frame;
+            const Vec3 hollow = middleOfHollow(part);
+            SceneLayout layout = layoutOf({part, ballOf(0.03, hollow + Vec3{0.02, 0.02, 0}), boxOf({0.02, 0.02, 0.02}, hollow + Vec3{-0.02, -0.02, 0})});
+            const Played played(layout, 3);
+            for (const int id : {2, 3}) {
+                const Mat4 bin3 = form.drawer ? played.physics.opened().at(1).place : played.physics.moved().at(1);
+                const Vec3 inside = transformPoint(inverse(bin3 * physics::matrixOf(bin.at)), played.middleOf(id));
+                const bool isIn = std::fabs(inside.x) < bin.size.x / 2 && std::fabs(inside.y) < bin.size.y / 2 && std::fabs(inside.z) < bin.size.z / 2;
+                CHECK_MSG(isIn, nameOf(shape) + " " + number(share) + ": " + words(inside));
+                if (share == 1) CHECK_NEAR(inside.z, -bin.size.z / 2 + kWall + (id == 2 ? 0.015 : 0.01), 0.0005);
+            }
+        }
+    }
+}
+
 }
 
 void testOpenableParts(const std::string& folder) {
@@ -588,4 +688,5 @@ void testOpenableParts(const std::string& folder) {
     testSaving(folder);
     testDrawing();
     testPlacing();
+    testPhysics();
 }

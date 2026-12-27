@@ -4,6 +4,7 @@
 #include <tuple>
 #include <utility>
 
+#include "openable_part.h"
 #include "physics/hollow.h"
 #include "ready_mesh.h"
 #include "robot_model.h"
@@ -90,10 +91,20 @@ void addRobot(const Part& part, double floorZ, const std::vector<double>& joints
     bodies.robots.insert({part.id, {LedArm(arm, placed, joints), holds}});
 }
 
+void addOpenable(const Part& part, double floorZ, SceneBodies& bodies) {
+    const physics::OpenableForm form = formOf(part);
+    const physics::Openable plan = physics::openable(form, physicsOf(part), part.opening.moves);
+    const physics::Pose placed = physics::poseOf(worldFromPart(part, floorZ));
+    const physics::OpenableInWorld added =
+        physics::addOpenable(bodies.world, plan, placed, motionOf(part), part.opening.share * form.highest);
+    if (!part.isAnchored) bodies.bodyOfPart[part.id] = added.frame;
+    bodies.openables[part.id] = {added, form.highest};
+}
+
 }
 
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints) {
-    SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}};
+    SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}, {}};
     bodies.world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, placed.floorZ}, {}}, physicsOf(kTableTop),
                                      physics::Motion::Still));
     StlShapes stlShapes;
@@ -101,6 +112,10 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
         if (part.followsArm) continue;
         if (part.robot) {
             addRobot(part, placed.floorZ, part.joints, bodies);
+            continue;
+        }
+        if (isOpenable(part)) {
+            addOpenable(part, placed.floorZ, bodies);
             continue;
         }
         physics::BodyPlan plan = bodyOf(part, placed.floorZ, stlShapes);
@@ -142,6 +157,7 @@ void ScenePhysics::stop() {
     waitingFor_ = WaitingFor::Nothing;
     run_.reset();
     moved_.clear();
+    opened_.clear();
     robotJoints_.clear();
     tippedOver_.clear();
 }
@@ -181,7 +197,8 @@ std::vector<double> ScenePhysics::motorLoads() const {
 void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     if (run_) return;
     SceneBodies bodies = bodiesOf(placed, armLead_.joints);
-    run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.robots)};
+    run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.openables),
+               std::move(bodies.robots)};
     noteWhereAllIs();
 }
 
@@ -194,8 +211,13 @@ void ScenePhysics::goOn(double seconds) {
     noteWhoTippedOver();
 }
 
-void ScenePhysics::noteWhereAllIs() {
+// What is at rest is where it is. Worked out as between two steps it would change by its last bits.
+Mat4 ScenePhysics::placeOfBody(int body) const {
     const physics::World& world = run_->playback.world();
+    return physics::matrixOf(world.isAsleep(body) ? world.pose(body) : run_->playback.shownPose(body));
+}
+
+void ScenePhysics::noteWhereAllIs() {
     moved_.clear();
     for (const auto& [part, robot] : run_->robots) {
         if (robot.holds) robotJoints_[part] = robot.arm.jointsShown(run_->playback);
@@ -204,8 +226,11 @@ void ScenePhysics::noteWhereAllIs() {
         const auto robot = run_->robots.find(part);
         const bool isHeld = robot != run_->robots.end() && !robot->second.holds && armLead_.isMeasured;
         if (isHeld) continue;  // Where it was placed, also while physics is paused and has not put it back yet.
-        // What is at rest is where it is. Worked out as between two steps it would change by its last bits.
-        moved_[part] = physics::matrixOf(world.isAsleep(body) ? world.pose(body) : run_->playback.shownPose(body));
+        moved_[part] = placeOfBody(body);
+    }
+    for (const auto& [part, openable] : run_->openables) {
+        const double angle = run_->playback.world().angle(openable.bodies.hinge);
+        opened_[part] = {placeOfBody(openable.bodies.moving), angle / openable.highest};
     }
 }
 

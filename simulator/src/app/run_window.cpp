@@ -387,7 +387,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const Viewpoint from = camera.viewpoint();
         const SceneView scene{from.eye, from.target, from.verticalFovRadians, tableGrid, lightRig, from.up};
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
-        followLayout(layout, physics.moved(), physics.robotJoints(), renderer.meshes(), sceneItems);
+        followLayout(layout, physics, renderer.meshes(), sceneItems);
         listDrawItems(sceneItems, target.shown, linkPosesInRoom, drawItems);
         const int viewWidth = viewWidthPixels(view, pixels, windowPoints);
         const int viewHeight = pixels.height;

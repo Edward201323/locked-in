@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 
+#include "../openable_part.h"
 #include "../part_looks.h"
 #include "../shapes.h"
 
@@ -91,7 +92,7 @@ void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& mes
         const std::vector<PartLook> looks = part.robot ? std::vector<PartLook>{} : looksOf(part);
         for (const PartLook& look : looks) meshOf(look.mesh, part);
         const Part* const partBefore = items.shown.find(part.id);
-        const bool wasMoved = items.moved.count(part.id) || items.robotJoints.count(part.id);
+        const bool wasMoved = items.moved.count(part.id) || items.opened.count(part.id) || items.robotJoints.count(part.id);
         const bool isAsBefore = partBefore && *partBefore == part && items.shown.floorZ == layout.floorZ &&
                                 partBefore != ownLookTableBefore && !wasMoved;
         if (isAsBefore) {
@@ -108,7 +109,7 @@ void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& mes
             const MeshHandle mesh = meshOf(look.mesh, part);
             const Mat4 asPlaced = place * look.partFromMesh;
             items.parts.push_back(
-                {part.id, {*mesh, asPlaced, look.material, Role::Object, mesh}, look.partFromMesh, asPlaced});
+                {part.id, {*mesh, asPlaced, look.material, Role::Object, mesh}, look.partFromMesh, asPlaced, -1, look.mesh.piece});
         }
     }
 }
@@ -134,11 +135,10 @@ double farthestAsPlaced(Vec3 centre, const std::vector<ItemOfPart>& items, const
     return farthest;
 }
 
-double farthestMoved(Vec3 centre, const std::vector<ItemOfPart>& items, const PartPlaces& moved,
-                     const MeshList& meshes) {
+double farthestMoved(Vec3 centre, const SceneItems& items, const MeshList& meshes) {
     double farthest = 0;
-    for (const ItemOfPart& thing : items) {
-        if (!moved.count(thing.partId)) continue;
+    for (const ItemOfPart& thing : items.parts) {
+        if (!items.moved.count(thing.partId) && !items.opened.count(thing.partId)) continue;
         farthest = std::max(farthest, farthestCorner(centre, thing.item.model, meshes[thing.item.meshIndex]));
     }
     return farthest;
@@ -165,7 +165,7 @@ DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& 
         placed <= kUsuallyAllWithinMetres ? kUsuallyAllWithinMetres : std::ceil(placed / kStepMetres) * kStepMetres;
     const double movedArm = arm && items.moved.count(arm->id) ? armReaches(items.moved.at(arm->id)) : 0;
     const double moved =
-        std::min(std::max(farthestMoved(kCentre, items.parts, items.moved, meshes), movedArm), kFarthestMovedMetres);
+        std::min(std::max(farthestMoved(kCentre, items, meshes), movedArm), kFarthestMovedMetres);
     const double all = std::max(aroundPlaced, moved);
     const double halfOfSquare = all / std::sqrt(2.0);
     const Vec3 half = all <= kUsuallyAllWithinMetres ? kUsualHalf : Vec3{halfOfSquare, halfOfSquare, 0};
@@ -185,14 +185,20 @@ DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& 
 }
 
 // Takes the parts that physics moves to where it has them.
-void moveParts(const PartPlaces& moved, const RobotJoints& robotJoints, MeshList& meshes, SceneItems& items) {
+void moveParts(const ScenePhysics& physics, MeshList& meshes, SceneItems& items) {
     std::map<int, std::vector<Mat4>> linksOfRobot;
-    for (const auto& [id, joints] : robotJoints) linksOfRobot[id] = items.shown.find(id)->robot->linkPoses(joints);
-    items.moved = moved;
-    items.robotJoints = robotJoints;
+    for (const auto& [id, joints] : physics.robotJoints()) linksOfRobot[id] = items.shown.find(id)->robot->linkPoses(joints);
+    items.moved = physics.moved();
+    items.opened = physics.opened();
+    items.robotJoints = physics.robotJoints();
     for (ItemOfPart& thing : items.parts) {
+        const auto opened = items.opened.find(thing.partId);
+        if (thing.piece == PieceOfPart::Moving && opened != items.opened.end()) {
+            thing.item.model = opened->second.place;
+            continue;
+        }
         const auto links = linksOfRobot.find(thing.partId);
-        if (links == linksOfRobot.end() && !moved.count(thing.partId)) continue;
+        if (links == linksOfRobot.end() && !items.moved.count(thing.partId)) continue;
         if (links != linksOfRobot.end()) {
             const ArmPart& piece = items.armParts[thing.armPart];
             thing.partFromMesh = links->second[piece.link] * piece.linkFromMesh;
@@ -202,17 +208,16 @@ void moveParts(const PartPlaces& moved, const RobotJoints& robotJoints, MeshList
     items.room = makeRoom(items.shown, items, meshes, items.room.handleIfAny ? &items.room : nullptr);
 }
 
-void showLayout(const SceneLayout& layout, const PartPlaces& moved, const RobotJoints& robotJoints, MeshList& meshes,
-                SceneItems& items) {
-    showParts(layout, moved, meshes, items);
+void showLayout(const SceneLayout& layout, const ScenePhysics& physics, MeshList& meshes, SceneItems& items) {
+    showParts(layout, physics.moved(), meshes, items);
     const std::vector<ItemOfPart> tableBefore = std::exchange(items.ownLookTable, {});
-    if (const Part* const table = tableWithOwnLook(layout, moved)) {
+    if (const Part* const table = tableWithOwnLook(layout, physics.moved())) {
         const DrawItem* const before = tableBefore.empty() ? nullptr : &tableBefore[0].item;
         const DrawItem item = makeTableWithOwnLook(*table, layout.floorZ, meshes, before);
         items.ownLookTable = {{table->id, item, {}, item.model}};
     }
     items.shown = layout;
-    moveParts(moved, robotJoints, meshes, items);
+    moveParts(physics, meshes, items);
 }
 
 template <typename OfPart>
@@ -288,7 +293,7 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const Scen
             items.armParts.push_back({static_cast<int>(link), meshOfFile[visual.meshPath], visual.linkFromMesh, role});
         }
     }
-    showLayout(layout, {}, {}, renderer.meshes(), items);
+    showLayout(layout, {}, renderer.meshes(), items);
 
     for (const SceneObject& object : objects) {
         const double surfaceHeight = layout.floorZ + groundUpAt(layout, object.xMetres, object.yMetres);
@@ -303,20 +308,27 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const Scen
     return items;
 }
 
-void followLayout(const SceneLayout& layout, const PartPlaces& moved, const RobotJoints& robotJoints, MeshList& meshes,
-                  SceneItems& items) {
-    const bool showsTheSame = items.shown == layout && haveSameParts(items.moved, moved) &&
-                              haveSameParts(items.robotJoints, robotJoints);
+void followLayout(const SceneLayout& layout, const ScenePhysics& physics, MeshList& meshes, SceneItems& items) {
+    const bool showsTheSame = items.shown == layout && haveSameParts(items.moved, physics.moved()) &&
+                              haveSameParts(items.opened, physics.opened()) &&
+                              haveSameParts(items.robotJoints, physics.robotJoints());
+    const bool someAreMoved = !physics.moved().empty() || !physics.opened().empty() || !physics.robotJoints().empty();
     if (!showsTheSame) {
-        showLayout(layout, moved, robotJoints, meshes, items);
-    } else if (!moved.empty() || !robotJoints.empty()) {
-        moveParts(moved, robotJoints, meshes, items);
+        showLayout(layout, physics, meshes, items);
+    } else if (someAreMoved) {
+        moveParts(physics, meshes, items);
     }
 }
 
 Mat4 placeOf(const Part& part, const SceneItems& items) {
     const auto place = items.moved.find(part.id);
     return place != items.moved.end() ? place->second : worldFromPart(part, items.shown.floorZ);
+}
+
+Opened openedOf(const Part& part, const SceneItems& items) {
+    const auto opened = items.opened.find(part.id);
+    if (opened != items.opened.end()) return opened->second;
+    return {placeOf(part, items) * physics::matrixOf(movingPoseOf(part)), part.opening.share};
 }
 
 void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const std::vector<Mat4>& linkPoses,

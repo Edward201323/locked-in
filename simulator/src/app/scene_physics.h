@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "led_arm.h"
+#include "physics/openable.h"
 #include "physics/world.h"
 #include "piece_work.h"
 #include "scene_layout.h"
@@ -14,14 +15,27 @@ using PartPlaces = std::map<int, Mat4>;
 // An angle for each joint, by the parts' ids.
 using RobotJoints = std::map<int, std::vector<double>>;
 
+// A lid, a door or a drawer: from its own axes to the room, and from 0 to 1 how far it is open.
+struct Opened {
+    Mat4 place;
+    double share = 0;
+};
+// By the ids of the parts that open.
+using OpenedPlaces = std::map<int, Opened>;
+
 // A scene as the physics takes it. This is the one place where things become bodies.
 struct SceneRobot {
     LedArm arm;
     std::optional<ArmLead> holds;  // How it was placed. The robot that follows the arm holds nothing: it goes where that leads.
 };
+struct SceneOpenable {
+    physics::OpenableInWorld bodies;
+    double highest = 0;  // The angle or the way of its hinge when it is wide open.
+};
 struct SceneBodies {
     physics::World world;
-    std::map<int, int> bodyOfPart;  // Only of the parts that can move. Of a robot, its base.
+    std::map<int, int> bodyOfPart;  // Only of the parts that can move. Of a robot, its base, and of what opens, its frame.
+    std::map<int, SceneOpenable> openables;  // Also those that are anchored.
     std::map<int, SceneRobot> robots;
 };
 // `armJoints` has an angle for each joint of the robot that follows the arm. Without them that one is left out.
@@ -39,6 +53,7 @@ public:
     bool isWaiting() const { return waitingFor_ != WaitingFor::Nothing; }
     double seconds() const { return run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }  // The parts that can move, while it is on.
+    const OpenedPlaces& opened() const { return opened_; }  // Also of parts that are anchored, while it is on.
     const RobotJoints& robotJoints() const { return robotJoints_; }  // Of the robots that don't follow the arm, while it is on.
     // The robots that have fallen over since it began, in the order in which they did.
     const std::vector<int>& tippedOver() const { return tippedOver_; }
@@ -65,6 +80,7 @@ private:
     struct Run {
         physics::Playback playback;
         std::map<int, int> bodyOfPart;
+        std::map<int, SceneOpenable> openables;
         std::map<int, SceneRobot> robots;
         double seconds = 0;
         bool isPlaying = false;
@@ -73,6 +89,7 @@ private:
     void beginUnlessOn(const SceneLayout& placed);
     void goOn(double seconds);
     void noteWhereAllIs();
+    Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
     const LedArm* follower() const;  // If physics is on and has it.
 
@@ -81,6 +98,7 @@ private:
     WaitingFor waitingFor_ = WaitingFor::Nothing;
     std::optional<Run> run_;
     PartPlaces moved_;
+    OpenedPlaces opened_;
     RobotJoints robotJoints_;
     std::vector<int> tippedOver_;
     ArmLead armLead_;
