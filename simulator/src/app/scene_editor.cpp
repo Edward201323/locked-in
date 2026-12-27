@@ -691,6 +691,7 @@ void SceneEditor::open(const std::string& name) {
 void SceneEditor::clearScene() {
     rememberSceneForUndo();
     layout_ = emptyScene_;
+    for (Part& part : layout_.parts) part.id = nextId_++;  // They are others than those of the scene before.
     sceneName_.clear();
     selectNothing();
 }

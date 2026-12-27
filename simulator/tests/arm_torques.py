@@ -47,14 +47,14 @@ def origin(element):
     return times(times(about([0, 0, 1], yaw), about([0, 1, 0], pitch)), about([1, 0, 0], roll)), read("xyz")
 
 
-def main() -> int:
-    robot = ElementTree.parse(sys.argv[1]).getroot()
-    angles = [float(x) for x in sys.argv[2:]]
-    joints = robot.findall("joint")
-    children = {joint.find("child").get("link") for joint in joints}
-    base = next(link.get("name") for link in robot.findall("link") if link.get("name") not in children)
+def base_of(robot):
+    children = {joint.find("child").get("link") for joint in robot.findall("joint")}
+    return next(link.get("name") for link in robot.findall("link") if link.get("name") not in children)
 
-    # Where each link is, and the hinges between it and the base.
+
+def stand(robot, angles):
+    """Where each link is, with the numbers of the hinges between it and the base, and where each hinge is, with its axis."""
+    joints, base = robot.findall("joint"), base_of(robot)
     where = {base: (about([1, 0, 0], 0), [0, 0, 0], [])}
     hinges, reached = [], [base]
     for parent in reached:
@@ -72,7 +72,12 @@ def main() -> int:
             child = joint.find("child").get("link")
             where[child] = (turn, place, above)
             reached.append(child)
+    return where, hinges
 
+
+def main() -> int:
+    robot = ElementTree.parse(sys.argv[1]).getroot()
+    where, hinges = stand(robot, [float(x) for x in sys.argv[2:]])
     torques = [0.0] * len(hinges)
     for link in robot.findall("link"):
         inertial = link.find("inertial")

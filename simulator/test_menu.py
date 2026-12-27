@@ -2582,7 +2582,7 @@ def build_materials(c, root, port):
     plastic, rubber, bigger = now("plastic"), now("rubber"), now("bigger")
     c("a new part is of plastic, and is not anchored", (plastic.material, plastic.friction, plastic.bounce, plastic.density, plastic.is_anchored) == ("Plastic", 0.4, 0.3, 620, False), plastic)
     c.near("... and weighs what 4 x 4 x 4 cm of it do", plastic.mass, 0.03968, 1e-7)
-    c("the table is a table top, and is anchored as the robot is", now("plastic", "table").material == "Table top" and now("plastic", "table").is_anchored and now("plastic", "SO-101").is_anchored, run["plastic"]["materials"])
+    c("the table is a table top, and is anchored, but the robot is not", now("plastic", "table").material == "Table top" and now("plastic", "table").is_anchored and not now("plastic", "SO-101").is_anchored, run["plastic"]["materials"])
     c("rubber has its own friction and bounce", (rubber.material, rubber.friction, rubber.bounce) == ("Rubber", 0.9, 0.75), rubber)
     c.near("... and weighs more", rubber.mass, 0.0704, 1e-7)
     scene = {}
@@ -3182,7 +3182,7 @@ def build_objects(c, root, port):
     for name, triangles in names.items(): write_stl(folder / f"{name}.stl", triangles)
     together = "drop " + "|".join(str(folder / f"{name}.stl") for name in names)
     run = simulate(folder, port, [
-        "wait 0.3", together, "wait 0.1", "state asked", "click-on Cancel", "state cancelled", together, "wait 0.1", "key esc", "state escaped",
+        "wait 0.3", "pose 0 0 0 0 0 0", together, "wait 0.1", "state asked", "click-on Cancel", "state cancelled", together, "wait 0.1", "key esc", "state escaped",
         together, "wait 0.1", "click-on One object", "wait 0.1", READ, "state one", "click-on + Part", *typed("Part width", "3"), *typed("Part depth", "3"), *typed("Part up", "30"), "state box",
         "click-on shelf", *typed("Part X", "20"), *typed("Part Y", "-10"), "click-on box-1", *typed("Part up", "3"), *typed("Part Y", "-18"), *typed("Part X", "20"), *typed("Part Y", "-10"), "state in_shelf",
         *[f"click-on Undo"] * 10, "click-on Undo", "state undone", together, "wait 0.1", "click-on Separate parts", "wait 0.1", READ, "state separate", "click-on Undo", "state none", "quit",

@@ -2,6 +2,7 @@
 
 #include <map>
 #include <optional>
+#include <vector>
 
 #include "led_arm.h"
 #include "physics/world.h"
@@ -10,14 +11,20 @@
 
 // From the axes of parts to the room, by the parts' ids.
 using PartPlaces = std::map<int, Mat4>;
+// An angle for each joint, by the parts' ids.
+using RobotJoints = std::map<int, std::vector<double>>;
 
 // A scene as the physics takes it. This is the one place where things become bodies.
+struct SceneRobot {
+    LedArm arm;
+    std::optional<ArmLead> holds;  // How it was placed. The robot that follows the arm holds nothing: it goes where that leads.
+};
 struct SceneBodies {
     physics::World world;
-    std::map<int, int> bodyOfPart;  // Only of the parts that can move.
-    std::optional<ArmInWorld> arm;
+    std::map<int, int> bodyOfPart;  // Only of the parts that can move. Of a robot, its base.
+    std::map<int, SceneRobot> robots;
 };
-// `armJoints` has an angle for each joint of the arm. Without them there is no arm.
+// `armJoints` has an angle for each joint of the robot that follows the arm. Without them that one is left out.
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints = {});
 
 // Runs the physics of a scene. Where the parts and the arm have gone is in here alone and the layout stays as it was placed, so
@@ -32,12 +39,15 @@ public:
     bool isWaiting() const { return waitingFor_ != WaitingFor::Nothing; }
     double seconds() const { return run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }  // The parts that can move, while it is on.
+    const RobotJoints& robotJoints() const { return robotJoints_; }  // Of the robots that don't follow the arm, while it is on.
+    // The robots that have fallen over since it began, in the order in which they did.
+    const std::vector<int>& tippedOver() const { return tippedOver_; }
 
     // Once a frame, and before anything plays: works out beside the window's thread how the STL parts touch.
     void prepare(const SceneLayout& placed);
     // Once a frame: where the arm is without physics. Nothing goes the other way. What is sent to the arm, streamed or recorded
     // comes from the lead and never from here.
-    void leadArm(ArmLead lead) { armLead_ = std::move(lead); }
+    void leadArm(ArmLead lead);
     // Where physics has the arm: an angle for each of its joints. None while it is off, and while it is paused beside the real
     // arm, which goes on.
     std::optional<std::vector<double>> armJoints() const;
@@ -55,7 +65,7 @@ private:
     struct Run {
         physics::Playback playback;
         std::map<int, int> bodyOfPart;
-        std::optional<LedArm> arm;
+        std::map<int, SceneRobot> robots;
         double seconds = 0;
         bool isPlaying = false;
     };
@@ -63,11 +73,15 @@ private:
     void beginUnlessOn(const SceneLayout& placed);
     void goOn(double seconds);
     void noteWhereAllIs();
+    void noteWhoTippedOver();
+    const LedArm* follower() const;  // If physics is on and has it.
 
     double clock_ = 0;
     PieceWork pieceWork_;
     WaitingFor waitingFor_ = WaitingFor::Nothing;
     std::optional<Run> run_;
     PartPlaces moved_;
+    RobotJoints robotJoints_;
+    std::vector<int> tippedOver_;
     ArmLead armLead_;
 };

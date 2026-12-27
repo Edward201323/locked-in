@@ -130,6 +130,7 @@ add_executable(simulator
   src/app/state_file.cpp
   src/app/status_text.cpp
   src/app/test_script.cpp
+  src/app/tipping_news.cpp
   src/app/toolbox_page.cpp
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
@@ -207,6 +208,7 @@ add_executable(simulator_tests
   tests/unit_tests.cpp
   tests/scene_tests.cpp
   tests/scene_physics_tests.cpp
+  tests/loose_scene_tests.cpp
   tests/placement_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp
@@ -300,6 +302,7 @@ add_executable(physics_tests
   tests/arm_tests.cpp
   tests/hinge_tests.cpp
   tests/hollow_tests.cpp
+  tests/loose_tests.cpp
   src/app/arm_model.cpp
   src/arm_body.cpp
   src/jointmap.cpp
@@ -318,6 +321,7 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   TEST_REAL_SAG="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_sag.txt"
   TEST_ARM_TORQUES="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_torques.py"
+  TEST_ARM_TIPPING="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_tipping.py"
   TEST_ARM_WEIGHTS="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_weights.py"
   TEST_PYTHON="${SO101_PYTHON}"
 )

@@ -19,7 +19,7 @@
 // from 2 mm on things slip out of a grip, and stacks of 1.5 mm fall. A thing may stand on one that weighs a tenth as much,
 // not on one that weighs a hundredth.
 //
-// Hinges hold bodies in chains and trees, from one that stands still. Not yet: from one that is loose, and in a ring.
+// Hinges hold bodies in chains and trees, from one that stands still or a free one. Not yet: in a ring.
 namespace physics {
 
 enum class Motion {
@@ -48,8 +48,8 @@ struct BodyPlan {
     Path path;      // Only for Motion::OnPath.
 };
 
-// Holds a free body B to a body A. The two never touch each other, but all others. As yet A must stand still or hang on a
-// hinge itself, and B must not hang on one yet.
+// Holds a free body B to a body A. The two never touch each other, but all others. A stands still or is free, and may hang on
+// a hinge itself. B must not hang on one yet, and nothing on it.
 struct HingePlan {
     int bodyA = 0, bodyB = 0;
     Pose inA, inB;  // Where it is in each. At an angle of 0 the two are one, and it turns B about their z.
@@ -86,12 +86,18 @@ public:
     int addHinge(const HingePlan& plan);  // Gives the hinge's number, counted like the bodies, or -1 if it cannot hold these.
     // These two pieces, counted as in the plans of their bodies, never touch each other.
     void letPass(int bodyA, int pieceA, int bodyB, int pieceB);
+    // For an arm that was just put where it may be inside another one. If it is, those two go through each other until they are
+    // apart. To push them apart could throw them, as what the pieces of one are pushed to does not agree.
+    void letPassUntilApart(int baseOfTree);
     void setGoal(int hinge, const Goal& goal);
     void setMotor(int hinge, const Motor& motor);
     // For an arm that is only shown here, as Motion::OnPath for a body: from its goal's place on it turns just as its goal,
     // whatever is in the way. It pushes free things and goes through all others.
     void setOnPath(int hinge, bool isOnPath);
     void putAt(int hinge, double angle);  // At once, without passing what is between, and at rest. So is its goal.
+    // A free body that hangs on no hinge is put there and stands still, as if it was made so, until it is let go.
+    void holdAt(int body, const Pose& pose);
+    void letGo(int body);
     void step();
 
     const Settings& settings() const { return settings_; }
@@ -101,7 +107,7 @@ public:
     Pose poseBefore(int body) const;  // One step ago.
     Vec3 velocity(int body) const { return bodies_[body].velocity; }
     Vec3 spin(int body) const { return bodies_[body].spin; }
-    double massKg(int body) const { return bodies_[body].mass; }  // 0 if it is not free.
+    double massKg(int body) const { return bodies_[body].motion == Motion::Free ? bodies_[body].mass : 0; }
     bool isAsleep(int body) const { return bodies_[body].isAsleep; }
     std::vector<Touch> touches() const;
     int hingeCount() const { return static_cast<int>(hinges_.size()); }
@@ -125,7 +131,9 @@ private:
         double reach = 0, smallestSide = 0;
         int hinge = -1;   // On which it hangs.
         int hangsOn = -1;  // The body on the other side of that.
-        bool isOnPath = false;  // Because all hinges from there up are.
+        bool isTreeBase = false;  // Hinges hang on it, and it on none, and it is free unless it is held.
+        bool isHeld = false;      // It stands still only until it is let go.
+        bool isOnPath = false;    // Because all hinges from there up are, and the base stands still.
         int firstPiece = 0;
 
         Vec3 position, velocity, spin;
@@ -172,13 +180,23 @@ private:
         return body.motion == Motion::Free ? !body.isAsleep
                                            : dot(body.velocity, body.velocity) + dot(body.spin, body.spin) > 0;
     }
+    static bool isInTree(const Body& body) { return body.hinge >= 0 || body.isTreeBase; }
     // It goes its way whatever a single other body does, so it cannot be put back to where it met one.
-    static bool isLed(const Body& body) { return body.motion == Motion::OnPath || body.hinge >= 0; }
+    static bool isLed(const Body& body) { return body.motion == Motion::OnPath || isInTree(body); }
     static bool canBePushed(const Body& body) { return body.motion == Motion::Free && !body.isOnPath; }
     static bool isSlender(const Body& body) { return dot(body.longAxis, body.longAxis) > 0; }
     Moving moving(const PlacedPiece& piece) const;
 
-    void placeOnHinges(const std::vector<int>& chain);
+    // Of the hinges for which it is asked, those of each tree together.
+    std::vector<Linkage> linkagesOf(const std::vector<int>& hinges);
+    void placeOnHinges(const std::vector<int>& hinges);
+    void noteWhatIsOnPath();
+    void wakeTreeOn(int base);
+    int treeOf(int body) const;  // By its base, which may stand still. A body without hinges is one of its own.
+    bool areInsideEachOther(const std::pair<int, int>& trees, double metres) const;  // Deeper than that.
+    void tangle(int treeA, int treeB);
+    void letPassWhatIsCrushed();
+    void touchAgainOnceApart();
     void aimAlongPaths();
     std::vector<NearPair> pairsThatAreNear() const;
     void findContacts(std::vector<NearPair>& pairs);
@@ -196,6 +214,7 @@ private:
     std::vector<PlacedPiece> pieces_;
     std::vector<Contact> contacts_;  // Sorted by pair.
     std::vector<uint64_t> passing_;  // Pairs that never touch, sorted.
+    std::vector<std::pair<int, int>> tangled_;  // Trees that don't touch until they are apart.
     std::vector<Hinge> hinges_;      // One comes after the one above it.
     long steps_ = 0;
 };

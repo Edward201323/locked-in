@@ -106,6 +106,7 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
     if (part.shape == PartShape::Robot) {
         element->SetAttribute("follows_arm", part.followsArm);
         if (!part.followsArm) element->SetAttribute("joints", textOf(part.joints).c_str());
+        element->SetAttribute("anchored", part.isAnchored);
         return;
     }
     if (part.stl) element->SetAttribute("file", meshFiles.at(part.stl.get()).c_str());
@@ -288,6 +289,8 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
         part.robot = reading.robot;
         part.followsArm = attributes.flag("follows_arm");
         if (!part.followsArm) part.joints = jointsFrom(attributes, reading.robot->foldedJoints.size());
+        const bool isFromBeforeLooseRobots = !element.Attribute("anchored");
+        part.isAnchored = isFromBeforeLooseRobots || attributes.flag("anchored");
         return part;
     }
     if (part.shape == PartShape::Stl) file = attributes.text("file");
@@ -328,6 +331,7 @@ void addArmOnTable(const tinyxml2::XMLElement& element, const std::shared_ptr<co
             if (!arm.followsArm) continue;
             layout.floorZ += arm.upMetres - part.sizeMetres.z;
             arm.upMetres = part.sizeMetres.z;
+            arm.isAnchored = true;
         }
     }
 }

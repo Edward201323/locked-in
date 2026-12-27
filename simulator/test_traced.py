@@ -490,7 +490,7 @@ def without_the_chip(c, root, port):
     """A Mac that cannot trace, a chip that gives up for good, and one that comes round: live Studio with a note why, for as long as it has to be."""
     folder = M.make_folder(root, "without", {})
     size = ["--size", 800, 500]
-    steps = ["click-on View", "wait 1", "state failed", "shot failed", "pose 60 -20 30 40 0 0.5", "wait 0.3", "state moved", "shot moved", "pose 0 0 0 0 0 0", "click-on Studio", "wait 0.4",
+    steps = ["pose 0 0 0 0 0 0", "click-on View", "wait 1", "state failed", "shot failed", "pose 60 -20 30 40 0 0.5", "wait 0.3", "state moved", "shot moved", "pose 0 0 0 0 0 0", "click-on Studio", "wait 0.4",
              "state studio", "shot studio", "click-on Traced", "wait 0.4", "state again", "quit"]
     with environment(SO101_NO_METAL="1"):
         run = M.simulate(folder, port, steps, size)
