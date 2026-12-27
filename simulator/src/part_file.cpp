@@ -203,7 +203,7 @@ bool readPartFiles(const std::vector<std::filesystem::path>& paths, StlUnits uni
         error = paths[0].filename().string() + " has no surface: all its triangles are thin as a line.";
         return false;
     }
-    ready->body.wait();
+    if (!ready->body.get().isInsideKnown) remark += (remark.empty() ? "" : " ") + std::string(kInsideUnknownWords);
     file = {ready, remark};
     return true;
 }

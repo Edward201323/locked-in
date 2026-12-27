@@ -280,14 +280,12 @@ double densityAt(double fraction) {
 std::string hollowsWords(const Part& part) {
     if (!part.stl) return "";
     if (!part.stl->hasPiecesReady()) return "Where it is hollow is still being worked out.";
-    if (!part.stl->body.get().isInsideKnown) {
-        return "Its surface has holes, or faces that look the wrong way. So for physics, what is hollow counts as full.";
-    }
+    if (!part.stl->body.get().isInsideKnown) return kInsideUnknownWords;
     const Vec3 stretch = stretchOf(part);
     const double millimetres = part.stl->pieces.get().farthestOff * std::max({stretch.x, stretch.y, stretch.z}) * 1000;
     const double kNotWorthSaying = 0.25;
     if (millimetres < kNotWorthSaying) return "";
-    return formatted("Where it is hollow, it touches up to %.1f mm beside what you see.", millimetres);
+    return "Where it is hollow, it touches up to " + formatted("%.1f mm", millimetres) + " beside what you see.";
 }
 
 void drawPhysics(Column& column, SceneEditor& editor) {

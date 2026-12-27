@@ -13,5 +13,8 @@ struct StlBody {
 };
 StlBody stlBodyOf(const studio::MeshData& welded);
 
+const char* const kInsideUnknownWords =
+    "Its surface has holes, or faces that look the wrong way. So for physics, what is hollow counts as full.";
+
 // Its hull alone, if the inside is not known.
 physics::ConvexPieces piecesOf(const studio::MeshData& welded, const StlBody& body, const std::atomic<bool>& isCalledOff);
