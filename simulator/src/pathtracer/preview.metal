@@ -1233,8 +1233,8 @@ kernel void previewCompose(uint2 at [[thread_position_in_grid]],
 namespace pathtracer {
 
 inline bool isSmallBitOfBareMetal(uint2 at, int2 size, texture2d<uint, access::read> fineSurfaces) {
-    const int kDistance = 16;
-    const int kMostOfTheSame = 2;
+    const int kDistance = 48;
+    const int kMostOfTheSame = 3;
     const SeenSurface own = unpacked(fineSurfaces.read(at).xy);
     if (isEmpty(own) || (own.ownerAndFlag & kBareMetalFlag) == 0u) return false;
     int same = 0;
