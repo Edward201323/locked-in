@@ -1238,17 +1238,46 @@ kernel void previewCompose(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
-inline bool isSmallBitOfBareMetal(uint2 at, int2 size, texture2d<uint, access::read> fineSurfaces) {
-    const int kDistance = 48;
-    const int kMostOfTheSame = 3;
+// The arm's screws and pins, also where they are seen from near, and the thin bits and corners of what else is of metal.
+inline bool isSmallBitOfBareMetal(uint2 at, int2 size, device const Placement* placements,
+                                  texture2d<uint, access::read> fineSurfaces) {
     const SeenSurface own = unpacked(fineSurfaces.read(at).xy);
     if (isEmpty(own) || (own.ownerAndFlag & kBareMetalFlag) == 0u) return false;
+    const uint owner = ownerOf(own);
+    const bool isOfArm = owner != kOwnerOfAllFurtherThings &&
+                         placements[owner - kFirstThingOwner].look.kind != kBrushedMetal;
+    const int distance = isOfArm ? 48 : 16;
+    const int mostOfTheSame = isOfArm ? 3 : 2;
     int same = 0;
     for (int i = 0; i < 8; ++i) {
-        const int2 pixel = clamp(int2(at) + kNeighbours[i] * kDistance, int2(0), size - 1);
+        const int2 pixel = clamp(int2(at) + kNeighbours[i] * distance, int2(0), size - 1);
         same += unpacked(fineSurfaces.read(uint2(pixel)).xy).ownerAndFlag == own.ownerAndFlag;
     }
-    return same <= kMostOfTheSame;
+    return same <= mostOfTheSame;
+}
+
+// The light of small metal where the last picture had this place, and in w how many pictures it is the average of.
+inline float4 smallMetalLightBefore(ReprojectedPlace place, constant Preview& preview, constant View& viewBefore,
+                                    device const Placement* placementsBefore,
+                                    texture2d<uint, access::read> surfacesBefore,
+                                    texture2d<float, access::read> lightBefore) {
+    if (!place.exists) return float4(0.0f);
+    const int2 sizeBefore = int2(kFinePixelsAcrossPixel * preview.sizeBefore);
+    const float2 pixelBefore = place.inPicture * float2(sizeBefore) - 0.5f - preview.jitter;
+    const float2 lowCorner = floor(pixelBefore);
+    float4 sum = float4(0.0f);
+    float weightSum = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        const int2 corner = int2(i & 1, i >> 1), neighbour = int2(lowCorner) + corner;
+        if (any(neighbour < 0) || any(neighbour >= sizeBefore)) continue;
+        const uint2 pixel = uint2(neighbour);
+        if (!wasThereFine(place, unpacked(surfacesBefore.read(pixel).xy), pixel, preview, viewBefore)) continue;
+        if (!isSmallBitOfBareMetal(pixel, sizeBefore, placementsBefore, surfacesBefore)) continue;
+        const float weight = bilinearWeight(corner, pixelBefore - lowCorner);
+        sum += lightBefore.read(pixel) * weight;
+        weightSum += weight;
+    }
+    return weightSum > 0.01f ? sum / weightSum : float4(0.0f);
 }
 
 }
@@ -1265,7 +1294,7 @@ kernel void previewTraceSmallMetal(uint2 at [[thread_position_in_grid]],
                                    texture2d<float, access::write> metalLightOut [[texture(kLightTexture)]]) {
     const uint kSamples = 2;
     const float kBrightestSample = 8.0f;
-    if (!isSmallBitOfBareMetal(at, int2(sizeInFinePixels(preview)), fineSurfaces)) return;
+    if (!isSmallBitOfBareMetal(at, int2(sizeInFinePixels(preview)), placements, fineSurfaces)) return;
     const HardwareTracer tracer{things, placements, meshes};
     Ray ray;
     ray.origin = view.eye;
@@ -1284,14 +1313,25 @@ kernel void previewTraceSmallMetal(uint2 at [[thread_position_in_grid]],
 
 kernel void previewSmoothSmallMetal(uint2 at [[thread_position_in_grid]],
                                     constant Preview& preview [[buffer(kPreviewBuffer)]],
+                                    constant View& view [[buffer(kViewBuffer)]],
+                                    device const Placement* placements [[buffer(kPlacementsBuffer)]],
+                                    constant View& viewBefore [[buffer(kViewBeforeBuffer)]],
+                                    device const Placement* placementsBefore [[buffer(kPlacementsBeforeBuffer)]],
+                                    constant int* thingsBefore [[buffer(kThingsBeforeBuffer)]],
                                     texture2d<uint, access::read> fineSurfaces [[texture(kFineSurfacesTexture)]],
+                                    texture2d<uint, access::read> surfacesBefore [[texture(kSurfacesBeforeTexture)]],
                                     texture2d<float, access::read> metalLight [[texture(kLightTexture)]],
+                                    texture2d<float, access::read> reusableBefore [[texture(kLampBeforeTexture)]],
+                                    texture2d<float, access::write> reusableOut [[texture(kLampOutTexture)]],
                                     texture2d<float, access::write> lightOut [[texture(kFineLightTexture)]]) {
     const int kReach = 2;
+    const float kMostFrames = 8.0f;
+    const float kMostTurn = 0.02f;
+    const float kMostPixelsMoved = 1.0f;
     const int2 size = int2(sizeInFinePixels(preview));
-    if (!isSmallBitOfBareMetal(at, size, fineSurfaces)) return;
+    if (!isSmallBitOfBareMetal(at, size, placements, fineSurfaces)) return;
     const SeenSurface own = unpacked(fineSurfaces.read(at).xy);
-    float3 sum = float3(0.0f);
+    float3 sum = float3(0.0f), squares = float3(0.0f);
     float weightSum = 0.0f;
     for (int y = -kReach; y <= kReach; ++y) {
         for (int x = -kReach; x <= kReach; ++x) {
@@ -1299,15 +1339,36 @@ kernel void previewSmoothSmallMetal(uint2 at [[thread_position_in_grid]],
             if (any(neighbour < 0) || any(neighbour >= size)) continue;
             const SeenSurface other = unpacked(fineSurfaces.read(uint2(neighbour)).xy);
             if (other.ownerAndFlag != own.ownerAndFlag) continue;
-            if (!isSmallBitOfBareMetal(uint2(neighbour), size, fineSurfaces)) continue;
+            if (!isSmallBitOfBareMetal(uint2(neighbour), size, placements, fineSurfaces)) continue;
             const float3 light = metalLight.read(uint2(neighbour)).xyz;
             const float weight = exp(-float(x * x + y * y) / 4.5f) *
                                  pow(max(dot(own.normal, other.normal), 0.0f), 24.0f) / (2.0f + luminance(light));
             sum += light * weight;
+            squares += light * light * weight;
             weightSum += weight;
         }
     }
-    lightOut.write(toNearestHalf4(float4(sum / max(weightSum, 1e-6f), 1.0f)), at);
+    float3 light = sum / max(weightSum, 1e-6f);
+    float frames = 0.0f;
+    if (preview.hasPictureBefore) {
+        const ReprojectedPlace place =
+            reprojectedIntoPictureBefore(own, directionThroughFinePixel(preview, view, at), view, placements, viewBefore,
+                                         placementsBefore, thingsBefore);
+        const float4 before =
+            smallMetalLightBefore(place, preview, viewBefore, placementsBefore, surfacesBefore, reusableBefore);
+        // What the metal mirrors moves over it when it turns, or when it is seen from elsewhere. And each time that a
+        // picture is shifted, it gets a little blurred.
+        const float turn = place.directionChange + length(place.normal - own.normal);
+        const float2 placeBefore = place.inPicture * float2(kFinePixelsAcrossPixel * preview.sizeBefore);
+        const float pixelsMoved = length(placeBefore - (float2(at) + 0.5f));
+        frames = min(before.w, kMostFrames);
+        frames = min(frames, kMostTurn / max(turn, 1e-5f));
+        frames = min(frames, kMostPixelsMoved / max(pixelsMoved, 1e-3f));
+        const float3 spread = sqrt(max(squares / max(weightSum, 1e-6f) - light * light, 0.0f));
+        light = mix(clamp(before.xyz, light - spread, light + spread), light, 1.0f / (frames + 1.0f));
+    }
+    reusableOut.write(toNearestHalf4(float4(light, frames + 1.0f)), at);
+    lightOut.write(toNearestHalf4(float4(light, 1.0f)), at);
 }
 
 namespace pathtracer {

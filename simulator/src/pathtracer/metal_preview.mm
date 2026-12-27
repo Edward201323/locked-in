@@ -37,7 +37,8 @@ struct Programs {
 
 struct ReusableTextures {
     SplitLight light;
-    id<MTLTexture> fineSurfaces, surfaces, guide, historyFrames, shine, fineLamp, fineLampShare;
+    id<MTLTexture> fineSurfaces, surfaces, guide, historyFrames, shine, fineLampShare;
+    id<MTLTexture> fineLamp;  // On small bits of metal, which need no lamps, all their light.
     simd::uint2 size{0, 0}, tracedFinePixel{0, 0};
     simd::float2 jitter{0, 0};
 };
@@ -597,6 +598,10 @@ Chip::Work PreviewPasses::smoothingSmallMetal() const {
         [encoder setTexture:now_.fineSurfaces atIndex:kFineSurfacesTexture];
         [encoder setTexture:memory_->metalLightThenEnlarged atIndex:kLightTexture];
         [encoder setTexture:memory_->fineLight atIndex:kFineLightTexture];
+        bindPictureBefore(encoder);
+        [encoder setTexture:before_.fineSurfaces atIndex:kSurfacesBeforeTexture];
+        [encoder setTexture:before_.fineLamp atIndex:kLampBeforeTexture];
+        [encoder setTexture:now_.fineLamp atIndex:kLampOutTexture];
         dispatch(encoder, programs_.smoothSmallMetal, 2 * tracedWidth_, 2 * tracedHeight_);
     };
 }
