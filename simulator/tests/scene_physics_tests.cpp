@@ -1,5 +1,9 @@
 #include "scene_physics_tests.h"
 
+#include <cstring>
+
+#include "app/arm_collision.h"
+#include "app/arm_model.h"
 #include "app/scene_physics.h"
 #include "part_file.h"
 #include "ready_mesh.h"
@@ -345,9 +349,139 @@ void testStlParts(const std::string& folder) {
     CHECK_MSG(landed.movedMetres(1) < 0.001 && landed.turnedDegrees(1) < 0.5, words(middleOf(landed.physics.moved().at(1))));
 }
 
+struct SceneWithArm {
+    Arm arm;
+    MeshFiles meshes;
+    SceneLayout layout;
+
+    SceneWithArm() {
+        std::string error;
+        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error), error);
+        CHECK_MSG(loadArmMeshes(arm, TEST_NORMALS, meshes, error), error);
+        layout = startingLayout(makeRobotModel(arm.robot, meshes, modelJointsFor(arm, kFoldedPose)));
+    }
+    std::vector<double> joints(const Pose& degrees) const { return modelJointsFor(arm, poseFromDegrees(degrees)); }
+};
+
+// By how many degrees two poses differ, in the joint where it is most.
+double apart(const std::vector<double>& a, const std::vector<double>& b) {
+    double most = 0;
+    for (size_t i = 0; i < a.size(); ++i) most = std::max(most, std::fabs(a[i] - b[i]) / kRadiansPerDegree);
+    return most;
+}
+
+bool isSame(const std::vector<double>& a, const std::vector<double>& b) {
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
+}
+
+void testArmInScene() {
+    static const SceneWithArm scene;
+    const Pose ahead{0, 20, 10, 60, 0, 0.3};
+    const auto swept = [&](double seconds) {  // Across the table to the left at up to 47 degrees a second, and there it stays.
+        Pose degrees = ahead;
+        degrees[0] = -30 * (1 - std::cos(M_PI * std::min(seconds, 2.0) / 2));
+        return scene.joints(degrees);
+    };
+
+    test("scene physics: without a lead there is no arm, and with one the motors hold it a little below that");
+    ScenePhysics physics;
+    physics.play(scene.layout);
+    CHECK(!physics.armJoints() && physics.motorLoads().empty());
+    physics.stop();
+    const std::vector<double> held = scene.joints(ahead);
+    physics.leadArm({held, false});
+    CHECK(!physics.armJoints());
+    physics.play(scene.layout);
+    CHECK(isSame(*physics.armJoints(), held));
+    for (int i = 0; i < 120; ++i) physics.letTimePass(kPicture);
+    const double sag = apart(*physics.armJoints(), held);
+    CHECK_MSG(sag > 0.3 && sag < 3, number(sag));
+    CHECK(physics.motorLoads().size() == held.size());
+    const std::vector<double> atRest = *physics.armJoints();
+    for (int i = 0; i < 60; ++i) physics.letTimePass(0.0123);
+    CHECK(isSame(*physics.armJoints(), atRest));
+    physics.stop();
+    CHECK(!physics.armJoints() && physics.motorLoads().empty());
+
+    test("scene physics: the arm goes where its lead goes, pushes a free box and is stopped by an anchored one");
+    // Its fingertips are 27 cm from its axis and close to the table.
+    const auto sweep = [&](bool hasBox, bool isAnchored) {
+        SceneLayout layout = scene.layout;
+        Part box = partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm().upMetres);
+        box.densityKgPerM3 = 0.05 / 8e-5;
+        box.isAnchored = isAnchored;
+        if (hasBox) layout.parts.push_back(box);
+        ScenePhysics run;
+        run.leadArm({swept(0), false});
+        run.play(layout);
+        double farthestBehind = 0;
+        for (int i = 1; i <= 180; ++i) {
+            run.leadArm({swept(i * kPicture), false});
+            run.letTimePass(kPicture);
+            farthestBehind = std::max(farthestBehind, apart(*run.armJoints(), swept(i * kPicture)));
+        }
+        const double boxMoved = hasBox && !isAnchored ? length(middleOf(run.moved().at(77)) - middleOf(worldFromPart(box, layout.floorZ))) : 0;
+        return std::tuple(run, farthestBehind, boxMoved);
+    };
+    const auto [alone, behind, none] = sweep(false, false);
+    CHECK_MSG(behind < 4, number(behind));
+    const auto [pushing, behindBox, boxMoved] = sweep(true, false);
+    CHECK_MSG(boxMoved > 0.05, number(boxMoved));
+    CHECK_MSG(behindBox < 5, number(behindBox));
+    const auto [stopped, behindWall, wallMoved] = sweep(true, true);
+    CHECK_MSG(behindWall > 15, number(behindWall));
+    const int pan = scene.arm.jointMaps[0].modelJoint;
+    CHECK_NEAR(stopped.motorLoads()[pan], 1, 0.005);
+    CHECK(pushing.motorLoads()[pan] < 0.5);
+
+    test("scene physics: the same start and the same lead give the arm and the box the same motion, to the last bit");
+    const auto [again, behindAgain, movedAgain] = sweep(true, false);
+    CHECK(isSame(*again.armJoints(), *pushing.armJoints()));
+    CHECK(isSamePlace(again.moved().at(77), pushing.moved().at(77)) && movedAgain == boxMoved);
+
+    test("scene physics: an arm that is measured is where it is measured, has no loads, and pushes all the same");
+    SceneLayout layout = scene.layout;
+    layout.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, layout.arm().upMetres));
+    layout.parts.push_back(anchored(partOf(78, PartShape::Box, {0.04, 0.04, 0.05}, 0.27, 0.05, layout.arm().upMetres)));
+    ScenePhysics real;
+    real.leadArm({swept(0), true});
+    real.play(layout);
+    double farthest = 0;
+    for (int i = 1; i <= 180; ++i) {
+        real.leadArm({swept(i * kPicture), true});
+        real.letTimePass(kPicture);
+        farthest = std::max(farthest, apart(*real.armJoints(), swept(i * kPicture)));
+    }
+    CHECK_MSG(farthest < 47.0 / 30 + 0.5, number(farthest));  // The goal is a thirtieth of a second behind.
+    CHECK_MSG(apart(*real.armJoints(), swept(3)) < 1e-4, number(apart(*real.armJoints(), swept(3))));
+    CHECK(real.motorLoads().empty());
+    CHECK(length(middleOf(real.moved().at(77)) - middleOf(worldFromPart(layout.parts[layout.parts.size() - 2], layout.floorZ))) > 0.05);
+
+    test("scene physics: while it is paused a measured arm goes on, and one with motors stands still");
+    real.pause();
+    CHECK(!real.armJoints());
+    real.leadArm({held, false});
+    CHECK(real.armJoints() && apart(*real.armJoints(), swept(3)) < 1e-4);
+
+    test("scene physics: when the lead is suddenly somewhere else, the arm is put there and touches nothing on its way");
+    ScenePhysics cut;
+    cut.leadArm({swept(2), false});
+    SceneLayout between = scene.layout;
+    between.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, between.arm().upMetres));
+    cut.play(between);
+    for (int i = 0; i < 60; ++i) cut.letTimePass(kPicture);
+    const Mat4 before = cut.moved().at(77);
+    cut.leadArm({held, false});
+    cut.letTimePass(kPicture);
+    CHECK_MSG(apart(*cut.armJoints(), held) < 1, number(apart(*cut.armJoints(), held)));
+    for (int i = 0; i < 60; ++i) cut.letTimePass(kPicture);
+    CHECK(isSamePlace(cut.moved().at(77), before));
+}
+
 }
 
 void testScenePhysics(const std::string& folder) {
+    testArmInScene();
     testFalling();
     testMaterials();
     testTipping();

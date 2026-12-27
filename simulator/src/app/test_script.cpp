@@ -72,7 +72,7 @@ bool poseArm(StepRun& run, const std::string& arguments) {
     if (numbers.size() < kJointCount) return false;
     Pose typed;
     std::copy(numbers.begin(), numbers.begin() + kJointCount, typed.begin());
-    setPose(run.handles.state.arm, poseFromDegrees(typed), run.handles.armOnScreen);
+    setPose(run.handles.state.arm, poseFromDegrees(typed), run.handles.armFromSamples);
     return true;
 }
 

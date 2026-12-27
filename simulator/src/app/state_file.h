@@ -26,6 +26,7 @@ struct StateSources {
     const Renderer& renderer;
     const Arm& arm;
     const ArmCollision& collision;
+    const ArmOnScreen& armFromSamples;
     const ArmOnScreen& armOnScreen;
     const UdpReceiver& receiver;
     const ArmSession& session;

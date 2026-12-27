@@ -29,6 +29,12 @@ void setPose(const Arm& arm, const Pose& pose, ArmOnScreen& armOnScreen) {
     armOnScreen.modelJoints = modelJointsFor(arm, pose);
 }
 
+ArmOnScreen armWith(const Arm& arm, const std::vector<double>& modelJoints) {
+    ArmOnScreen armOnScreen{{}, modelJoints};
+    for (int k = 0; k < kJointCount; ++k) armOnScreen.pose[k] = poseValueFor(arm, k, modelJoints);
+    return armOnScreen;
+}
+
 std::vector<double> modelJointsFor(const Arm& arm, const Pose& pose) {
     std::vector<double> modelJoints(arm.robot.joints.size(), 0.0);
     for (int k = 0; k < kJointCount; ++k) {

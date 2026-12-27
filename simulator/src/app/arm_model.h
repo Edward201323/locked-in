@@ -33,6 +33,7 @@ bool loadArm(const std::string& urdfPath, const std::string& jointMapPath, Arm& 
 
 Pose poseFromDegrees(Pose pose);
 void setPose(const Arm& arm, const Pose& pose, ArmOnScreen& armOnScreen);
+ArmOnScreen armWith(const Arm& arm, const std::vector<double>& modelJoints);
 
 std::vector<double> modelJointsFor(const Arm& arm, const Pose& pose);
 double poseValueFor(const Arm& arm, int joint, const std::vector<double>& modelJoints);

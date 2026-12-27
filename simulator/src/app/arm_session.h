@@ -71,6 +71,7 @@ public:
     ArmSession(const Options& options, const Arm& arm, ArmCollision& collision);
 
     bool motorsOn() const;
+    bool followsRealArm() const;
     bool slidersMoveScreenArm() const;
     bool slidersUsable() const;
     bool countingDown() const;

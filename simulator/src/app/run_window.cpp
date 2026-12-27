@@ -211,8 +211,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         return 1;
     }
 
-    ArmOnScreen armOnScreen;
-    setPose(arm, options.fixedPose.value_or(Pose{}), armOnScreen);
+    ArmOnScreen armFromSamples;  // As the sliders, a recording or the real arm have it.
+    setPose(arm, options.fixedPose.value_or(Pose{}), armFromSamples);
+    ArmOnScreen armOnScreen = armFromSamples;  // While physics is on, where it has the arm.
     SceneItems sceneItems = makeSceneItems(arm, meshFiles, layout, options.objects, renderer);
     std::vector<DrawItem> drawItems;
     Sample lastSample;
@@ -253,11 +254,12 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     bool screenshotSaved = false;
     std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
     std::vector<Mat4> linkPosesInRoom = inWorld(collision.worldFromArm(), linkPoses);
-    const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armOnScreen, receiver, session,
-                                    target, menu, recordings, camera, tableGrid, lightRig, captures, toast, input,
-                                    stats, tracedViews, editor, sceneItems, linkPosesInRoom, physics};
+    const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armFromSamples, armOnScreen,
+                                    receiver, session, target, menu, recordings, camera, tableGrid, lightRig,
+                                    captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
+                                    physics};
     TestScript testScript(options.testInput,
-                          {ui, input, armOnScreen, menu.recordingScroll.notches, quitRequested, stateSources});
+                          {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, stateSources});
 
     while (!quitRequested && !mayQuit(menu)) {
         if (glfwWindowShouldClose(window)) {
@@ -314,7 +316,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const bool armHeldForScreenshot = screenshotDue(options, stats, frameStart);
         const bool newSampleArrived = interactive && !armHeldForScreenshot && receiver.drain(lastSample) > 0;
         if (newSampleArrived) {
-            setPose(arm, lastSample.measured, armOnScreen);
+            setPose(arm, lastSample.measured, armFromSamples);
             stats.sampleDrawn(lastSample);
         }
         if (targetActive && target.grabbed) {
@@ -334,13 +336,16 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (!pointer.down && !ui.editing()) editor.editsEnded();
         session.stepScreenArm(frameStart, target.grabbed, toast);
 
+        physics.leadArm({armFromSamples.modelJoints, session.followsRealArm()});
+        physics.followClock(frameStart);
+        const std::optional<std::vector<double>> physicalJoints = physics.armJoints();
+        armOnScreen = physicalJoints ? armWith(arm, *physicalJoints) : armFromSamples;
         linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
         linkPosesInRoom = inWorld(collision.worldFromArm(), linkPoses);
         if (arm.gripperLink >= 0) camera.followGripper(linkPosesInRoom[arm.gripperLink]);
         const Viewpoint from = camera.viewpoint();
         const SceneView scene{from.eye, from.target, from.verticalFovRadians, tableGrid, lightRig, from.up};
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
-        physics.followClock(frameStart);
         followLayout(layout, physics.moved(), renderer.meshes(), sceneItems);
         listDrawItems(sceneItems, target.shown, linkPosesInRoom, drawItems);
         const int viewWidth = viewWidthPixels(view, pixels, windowPoints);
@@ -353,7 +358,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (options.benchFrames > 0) {
             const double renderMs = timeOneRender(renderer, viewWidth, viewHeight, sinceStart, scene, drawItems);
             stats.addBenchFrame(renderMs, viewWidth, viewHeight);
-            moveForBench(arm, stats.benchFrames(), camera, armOnScreen);
+            moveForBench(arm, stats.benchFrames(), camera, armFromSamples);
             if (stats.benchDone(options.benchFrames)) quitRequested = true;
         } else if (nobodySeesThePicture(window, captures, testScript, options)) {
             renderer.pauseWhileHidden();
@@ -447,7 +452,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     }
 
     if (captures.video.filming()) captures.stopVideo(": the simulator was closed", toast);
-    stats.printSummary(options, renderer, receiver, lastSample.seq, armOnScreen.pose);
+    stats.printSummary(options, renderer, receiver, lastSample.seq, armFromSamples.pose);
     glfwTerminate();
     if (testScript.failed) return kTestScriptFailedExitCode;
     return reportScreenshot(options.screenshotPath, screenshotSaved);

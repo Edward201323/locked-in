@@ -108,6 +108,7 @@ add_executable(simulator
   src/app/explorer.cpp
   src/app/frame_stats.cpp
   src/app/gripper_target.cpp
+  src/app/led_arm.cpp
   src/app/home_page.cpp
   src/app/menu.cpp
   src/app/menu_pages.cpp
@@ -135,6 +136,7 @@ add_executable(simulator
   src/app/refresh_clock.cpp
   src/app/window.cpp
   src/app/world_page.cpp
+  src/arm_body.cpp
   src/camera.cpp
   src/icons.cpp
   src/ik.cpp
@@ -204,7 +206,9 @@ add_executable(simulator_tests
   tests/touching_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
+  src/app/led_arm.cpp
   src/app/scene_physics.cpp
+  src/arm_body.cpp
   src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp

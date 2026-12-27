@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "arm_body.h"
 #include "math3d.h"
 #include "physics/hull.h"
 #include "solids/solid.h"
@@ -37,6 +38,7 @@ struct RobotModel {
     // Worked out beside the window's thread.
     std::shared_future<std::map<std::string, std::shared_ptr<const Solid>>> solids;
     std::shared_future<std::map<std::string, physics::Hull>> hulls;
+    std::shared_future<ArmPieces> armPieces;  // For the one that moves.
 };
 
 // The robot and the meshes have to outlive it.

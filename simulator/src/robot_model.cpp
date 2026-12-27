@@ -58,6 +58,9 @@ std::shared_ptr<const RobotModel> makeRobotModel(const Robot& robot, const MeshF
     }
     model->solids = madeOfEach(meshes, solidOf);
     model->hulls = madeOfEach(meshes, hullOf);
+    model->armPieces = std::async(std::launch::async, [&robot, &meshes, foldedJoints] {
+        return armPiecesOf(robot, meshes, foldedJoints);
+    }).share();
     return model;
 }
 
