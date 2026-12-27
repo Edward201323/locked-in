@@ -30,7 +30,7 @@
 | The scene: its things and their limits and places | `src/scene_layout.h` (`Part` with its `PartShape`: tables and robots are parts too; `SceneLayout`, `worldFromPart`); every change goes through `src/app/scene_editor.cpp` (`SceneEditor`: add, copy, delete, undo, new, open, save; `allIsLocked` while physics is on); asking before unsaved work is left: `leaveScene`, `followLeaving` in `src/app/menu.cpp` |
 | What parts are made of (weight, friction, bounce and look), their mass, and gravity | the table: `src/materials.h`; `makeOf`, `materialOf`, `massKg` in `src/scene_layout.cpp`; how a part is drawn with its look: `src/part_looks.cpp`. They are saved and undone. The physics takes the same numbers (`physicsOf`) |
 | Keeping things out of each other | `src/solids/`: `placement.cpp` (`Placement`: how far a part can go, what is in the way, what it carries, a free place for a new one), `touching.cpp` (whether two things are inside each other, where they meet), `solid.cpp` (their real shape), `part_bodies.cpp` (from a `Part` to its solids) |
-| Robots as parts | `src/robot_model.cpp` (`RobotModel`); the one with `followsArm` is the arm, the others stand still |
+| Robots as parts | `src/robot_model.cpp` (`RobotModel`); the one with `followsArm` is the arm, the others stand still. It can be deleted: `SceneLayout::arm()` is null then, and the next SO-101 that is added follows. While the arm is in use it stays (`howToFreeArm` in `src/app/arm_session.cpp`) |
 | Keeping the arm off every table and the floor | `src/app/arm_collision.cpp` (`Surfaces`, `ArmCollision` reads the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`. The arm is not stopped by other parts, they are only marked |
 | Parts in the 3D view: picking, dragging, lifting, the frames around them | `src/app/part_in_view.cpp`; the handles of Scale and Rotate: `src/app/part_handles.cpp`; from the mouse to the room and the box around a part: `src/app/view_of_scene.cpp`; the tool in hand and what it holds: `src/app/tool_in_hand.h`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/part_mesh.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
 | Reading a part's STL file, or several as one part, and what is said about a bad one | `src/part_file.cpp` (`readPartFiles`); beside the window's thread: `src/app/background_work.h`; what the styles need of it: `src/ready_mesh.cpp`; the Mac's file panel: `src/app/choose_files.mm` |
@@ -42,7 +42,7 @@
 | Joint math | `src/kinematics.cpp` (forward), `src/ik.cpp` (inverse), `src/math3d.h`; the gripper target: `src/app/gripper_target.cpp` |
 | Self collision | `src/selfcollision.cpp`; with its margin: `selfPenetrationWithMarginMetres` in `src/app/arm_collision.cpp` |
 | Whether a recording goes into the table that is set | `src/app/recording_check.cpp`; said in `src/app/status_text.cpp` |
-| What feeds the arm: starting, stopping, recording, going back to rest | `src/app/arm_session.h` (`ArmSession`, `Source`, `ReturnToRest`), `arm_session.cpp`; the arm on screen: `arm_session_motion.cpp` |
+| What feeds the arm: starting, stopping, recording, going back to rest | `src/app/arm_session.h` (`ArmSession`, `Source`, `ReturnToRest`), `arm_session.cpp`; the arm on screen: `arm_session_motion.cpp`. **With no arm in the scene `start` begins nothing and `sendPose` sends nothing**, whoever asks |
 | The arm on screen that sliders move | `src/simulated_arm.cpp` |
 | Saving pictures and videos | `src/app/captures.cpp` (`Captures`); `src/png.cpp`, `src/video.mm` |
 | Starting the Python scripts | `src/app/arm_session.cpp`: `commandFor`, `start`; `src/process.cpp` (`ChildProcess`) |
@@ -89,13 +89,13 @@ No arm:
 
 | Test | Covers |
 |---|---|
-| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `scene_physics_tests.cpp`: a placed scene that falls; `touching_tests.cpp`: whether solids are inside each other; helpers: `unit_testing.h` |
+| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `scene_physics_tests.cpp`: a placed scene that falls; `touching_tests.cpp`: whether solids are inside each other; `session_tests.cpp`: which scripts `ArmSession` starts and what it sends them, with stand-ins; helpers: `unit_testing.h` |
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/build/physics_tests [words]` (`physics_tests.cpp`) | the physics against formulas; `--timing` for its speed, also with the arm, `--sizes` for how small things may be; `hinge_tests.cpp`: hinges and motors (`hinge`, `motor`); `hollow_tests.cpp`: what is hollow (`pieces`: cutting a mesh, `hollow`: cups and bins); `arm_tests.cpp`: the arm with its motors (`arm`), against `arm_torques.py`, which adds up weight times lever from the URDF, and `real_sag.txt`, how far the real arm sagged |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, building a scene (`build_`, `home_`, `explorer`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
-| `simulator/test_play_arm.py [words]` | the arm in it: it sags, pushes, is stopped, grips and lets slip, shows its motors' loads, and what the real arm is sent is the same byte for byte with physics on and off |
+| `simulator/test_play_arm.py [words]` | the arm in it: it sags, pushes, is stopped, grips and lets slip, shows its motors' loads, and what the real arm is sent is the same byte for byte with physics on and off. Without the arm nothing that could reach the real one is started |
 | `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Stop, what is locked meanwhile, saving, and parts that fall, slide, tip and come to rest |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 | `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |

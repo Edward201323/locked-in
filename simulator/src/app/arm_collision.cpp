@@ -12,6 +12,7 @@ namespace {
 const double kSurfaceMarginMetres = 0.001;
 const double kSelfMarginMetres = 0.0015;
 const int kOutlineDirections = 160;
+const double kNoPoseIsSafe = 1e300;
 
 void printLoadedSummary(const Arm& arm, const MeshFiles& meshFiles) {
     size_t triangles = 0;
@@ -43,8 +44,8 @@ bool loadArmMeshes(const Arm& arm, const std::string& normalsPath, MeshFiles& me
     return true;
 }
 
-Surfaces::Surfaces(const SceneLayout& layout)
-    : worldFromArm_(worldFromPart(layout.arm(), layout.floorZ)), floorZ_(layout.floorZ) {
+Surfaces::Surfaces(const Part& arm, const SceneLayout& layout)
+    : worldFromArm_(worldFromPart(arm, layout.floorZ)), floorZ_(layout.floorZ) {
     const double kOnFloorMetres = 0.0001;
     for (const Part& part : layout.parts) {
         if (part.shape != PartShape::Table) continue;
@@ -106,28 +107,42 @@ ArmCollision::ArmCollision(const Arm& arm, const MeshFiles& meshFiles, const Sce
     }
 }
 
-const Surfaces& ArmCollision::surfacesNow() const {
+const Surfaces* ArmCollision::surfacesNow() const {
+    const Part* const arm = layout_.arm();
+    if (!arm) return nullptr;
     if (!surfaces_ || !haveSameSurroundings(layout_, surfacesAreOf_)) {
-        surfaces_.emplace(layout_);
+        surfaces_.emplace(*arm, layout_);
         surfacesAreOf_ = surroundingsOfArm(layout_);
     }
-    return *surfaces_;
+    return &*surfaces_;
 }
 
-double ArmCollision::surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const {
-    return deepestIn(surfacesNow(), linkPoses);
+std::optional<Mat4> ArmCollision::worldFromArm() const {
+    const Surfaces* const surfaces = surfacesNow();
+    if (!surfaces) return std::nullopt;
+    return surfaces->worldFromArm();
+}
+
+std::optional<double> ArmCollision::surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const {
+    const Surfaces* const surfaces = surfacesNow();
+    if (!surfaces) return std::nullopt;
+    return deepestIn(*surfaces, linkPoses);
 }
 
 bool ArmCollision::wouldHitArm(const SceneLayout& layout, const std::vector<double>& modelJoints) const {
+    const Surfaces* const surfaces = surfacesNow();
+    const Part* const arm = layout.arm();
+    if (!surfaces || !arm) return false;
     const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJoints);
-    const double deepestNow = deepestIn(surfacesNow(), linkPoses);
-    return deepestIn(Surfaces(layout), linkPoses) > std::max(deepestNow, 0.0);
+    const double deepestNow = deepestIn(*surfaces, linkPoses);
+    return deepestIn(Surfaces(*arm, layout), linkPoses) > std::max(deepestNow, 0.0);
 }
 
 Vec3 ArmCollision::pushedOutOfSurfaces(Vec3 point, double clearance) const {
-    const Surfaces& surfaces = surfacesNow();
-    const Vec3 inArm = transformPoint(inverse(surfaces.worldFromArm()), point);
-    return transformPoint(surfaces.worldFromArm(), surfaces.pushedOut(inArm, clearance));
+    const Surfaces* const surfaces = surfacesNow();
+    if (!surfaces) return point;
+    const Vec3 inArm = transformPoint(inverse(surfaces->worldFromArm()), point);
+    return transformPoint(surfaces->worldFromArm(), surfaces->pushedOut(inArm, clearance));
 }
 
 SelfCollision::Nearest ArmCollision::nearestParts(const std::vector<Mat4>& linkPoses) const {
@@ -140,7 +155,9 @@ double ArmCollision::penetrationWithMarginMetres(const std::vector<double>& mode
 }
 
 double ArmCollision::surfacePenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const {
-    return deepestIn(surfacesNow(), linkPoses) + kSurfaceMarginMetres;
+    const Surfaces* const surfaces = surfacesNow();
+    if (!surfaces) return kNoPoseIsSafe;
+    return deepestIn(*surfaces, linkPoses) + kSurfaceMarginMetres;
 }
 
 double ArmCollision::deepestIn(const Surfaces& surfaces, const std::vector<Mat4>& linkPoses) const {
@@ -162,10 +179,12 @@ double ArmCollision::selfPenetrationWithMarginMetres(const std::vector<Mat4>& li
 }
 
 std::vector<Vec3> ArmCollision::outlinePoints(const std::vector<double>& modelJoints) const {
+    const std::optional<Mat4> fromArm = worldFromArm();
+    if (!fromArm) return {};
     const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJoints);
     std::vector<Vec3> points;
     for (const LinkOutline& outline : outlines_) {
-        const Mat4 worldFromLink = worldFromArm() * linkPoses[outline.link];
+        const Mat4 worldFromLink = *fromArm * linkPoses[outline.link];
         for (const Vec3& point : outline.points) points.push_back(transformPoint(worldFromLink, point));
     }
     return points;

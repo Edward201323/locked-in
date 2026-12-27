@@ -7,6 +7,9 @@
 #include "menu_pages.h"
 #include "status_text.h"
 
+const char* const kNoWristWords =
+    "The wrist camera is on the SO-101 that follows the arm, and this scene has none.";
+
 namespace {
 
 const double kRailWidth = 72;
@@ -165,7 +168,11 @@ void SceneControls::goToPreset(ViewPreset view) {
 }
 
 void SceneControls::lookFromWrist() {
-    if (arm.gripperLink >= 0) camera.lookFromWrist();
+    if (!editor.layout().arm()) {
+        toast = {kNoWristWords, glfwGetTime() + kToastSeconds};
+    } else if (arm.gripperLink >= 0) {
+        camera.lookFromWrist();
+    }
 }
 
 void SceneControls::goToOpenedScene() {
@@ -319,7 +326,13 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     }
 }
 
-void checkAskedRecording(MenuState& menu, const ArmSession& session, const SceneLayout& layout) {
+void followArmInMenu(MenuState& menu, ArmSession& session, const SceneLayout& layout) {
+    if (!session.hasArm()) {
+        if (menu.page == Page::ConfirmDriveArm) menu.page = Page::Main;
+        if (menu.page == Page::ConfirmPlayOnArm) menu.page = Page::SelectedRecording;
+    } else if (session.notice.text == kAddArmFirstWords) {
+        session.notice = {};
+    }
     std::optional<RecordingAndTable>& known = menu.recordingAndTable;
     if (menu.page != Page::ConfirmPlayOnArm) {
         known.reset();
@@ -330,7 +343,7 @@ void checkAskedRecording(MenuState& menu, const ArmSession& session, const Scene
 }
 
 void playSelectedRecording(MenuState& menu, ArmSession& session) {
-    if (menu.playOnRealArm) {
+    if (menu.playOnRealArm && session.hasArm()) {
         menu.page = Page::ConfirmPlayOnArm;
     } else {
         session.start(Source::PlayOnScreen, menu.selectedRecording);

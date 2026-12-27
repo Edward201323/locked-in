@@ -127,6 +127,8 @@ struct FrameKeys {
     bool escape = false;
 };
 
+extern const char* const kNoWristWords;
+
 struct SceneControls {
     void goToPreset(ViewPreset view);
     void lookFromWrist();
@@ -172,7 +174,8 @@ void showPartClickedInView(MenuState& menu);
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
 void followLeaving(MenuState& menu, SceneEditor& editor);
 bool mayQuit(const MenuState& menu);
-void checkAskedRecording(MenuState& menu, const ArmSession& session, const SceneLayout& layout);
+// Once a frame: what was said or asked while the arm was there or not, or stood elsewhere.
+void followArmInMenu(MenuState& menu, ArmSession& session, const SceneLayout& layout);
 void playSelectedRecording(MenuState& menu, ArmSession& session);
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
