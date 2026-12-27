@@ -43,5 +43,5 @@ void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseSays
 
     if (!physics.isOn()) return;
     column.y += kGap;
-    column.note("Stop physics to change the scene. The parts do not feel the arm yet.");
+    column.note("Stop physics to change the scene.");
 }

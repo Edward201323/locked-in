@@ -42,18 +42,26 @@ void drawSupply(Column& column, const MotorRun& motors) {
     column.y += kHeight + kGap;
 }
 
+// While physics moves the arm. A joint at its limit cannot reach its goal. For the gripper that only means that it holds something.
+SliderNote loadOf(const std::vector<double>& motorLoads, const Arm& arm, int joint) {
+    if (motorLoads.empty()) return {};
+    const double percent = std::round(motorLoads[arm.jointMaps[joint].modelJoint] * 100);
+    return {formatted("%.0f %%", percent), percent >= 100 && joint != kGripper};
+}
+
 // While they cannot be dragged they stand where the arm on screen is.
 void drawServos(Column& column, PageContext& context) {
     ArmSession& session = context.session;
     Sliders& sliders = session.sliders;
+    const std::vector<double> motorLoads = context.sceneControls.physics.motorLoads();
     const bool usable = session.slidersUsable();
     const Pose& shown = usable ? sliders.goal : context.sceneControls.armOnScreen.pose;
-    column.caption("Servos");
+    column.caption("Servos", motorLoads.empty() ? "" : "Load");
     bool moved = false;
     for (int k = 0; k < kJointCount; ++k) {
         ServoShown servo = servoShown(sliders, k, shown[k]);
         if (column.ui.slider(k, column.left, column.y, column.width, kServoNames[k], servo.words, servo.fraction,
-                             usable)) {
+                             usable, loadOf(motorLoads, context.sceneControls.arm, k))) {
             sliders.goal[k] = sliders.low[k] + servo.fraction * (sliders.high[k] - sliders.low[k]);
             moved = true;
         }

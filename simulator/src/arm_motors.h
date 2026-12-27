@@ -28,8 +28,10 @@ struct ArmMotors {
 
 // Everything to change for another arm.
 // - The voltage is measured: this arm's motors said 4.8 V while they held it, 4.9 V when idle, less while they moved.
-// - The gears are those that LeRobot's documents give a leader arm, as which this one is calibrated. Nobody has read the labels
-//   on its motors, but how far each joint sags fits them (tests/real_sag.txt). A follower arm has 345 in all six.
+// - The gears are those of a leader arm, as which this one is calibrated, from the shop it came from
+//   (wiki.seeedstudio.com/lerobot_so100m_new: C044, C001, C044 and three C046, for 7.4 V on a 5 V supply). LeRobot's documents
+//   say the same, and how far each joint sags fits (tests/real_sag.txt). Nobody has read the labels on the motors. A follower
+//   arm has 345 in all six.
 inline constexpr ArmMotors kArmMotors{kServo7Volts,
                                       4.8,
                                       {{{"shoulder_pan", 191},
