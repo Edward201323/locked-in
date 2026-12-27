@@ -407,6 +407,61 @@ void testLetsGo() {
     CHECK_MSG(back - letGo < 0.15, number(back - letGo) + " s");
 }
 
+// A hand that looks at the real arm runs it into whatever is only on screen.
+void testRunsIntoThings() {
+    test("real grip: whatever the arm runs into, its jaw stays between its end stops, and is where the real one is once nothing touches it");
+    const Joint& hinge = armFiles().arm.robot.joints[jointOf(kGripper)];
+    const double lowest = hinge.lower, highest = hinge.upper + 12.5 * kRadiansPerDegree;  // As addArm sets them.
+    double beyond = 0, apart = 0;
+    int touched = 0;
+    for (int run = 0; run < 24; ++run) {
+        std::mt19937 random(run);
+        const auto between = [&](double low, double high) { return low + (high - low) * (random() / 4294967296.0); };
+        const auto anyPose = [&] {
+            return modelAngles({between(-60, 60), between(-30, 60), between(-40, 60), between(-60, 90), between(-90, 90), between(0, 90)});
+        };
+        std::vector<double> from = modelAngles({0, -100, 90, 60, 0, 10}), to = anyPose();
+        ArmScene scene(from);
+        World& world = scene.world;
+        const auto place = [&] { return Vec3{between(0.15, 0.35), between(-0.25, 0.25), 0}; };
+        for (int i = 0; i < 12; ++i) {
+            const double side = between(0.03, 0.06);
+            const Vec3 at = place();
+            world.add(bodyOf(i % 3 ? physics::box({side, side, side}) : physics::ball({side, side, side}), {{at.x, at.y, side / 2 + 0.07 * i}, {}}, physicsOf(kPlastic)));
+        }
+        BodyPlan wall = bodyOf(physics::box({0.02, 0.1, 0.25}), {{0.3, between(-0.2, 0.2), 0.125}, {}}, physicsOf(kPlastic));
+        wall.motion = physics::Motion::Still;
+        world.add(wall);
+        const Vec3 cabinet{0.12, 0.12, 0.10};
+        for (const auto motion : {physics::Motion::Still, physics::Motion::Free}) {
+            const Vec3 at = place();
+            addOpenable(world, openable(formOf(physics::OpenableKind::CabinetWithDoor, cabinet, 0.004), physicsOf(kPlastic), physics::Moves::Normal),
+                        {{at.x + (motion == physics::Motion::Still ? 0 : 0.2), at.y, cabinet.z / 2}, physics::turnAlong({0, 0, between(-3, 3)})}, motion);
+        }
+        FollowingArm arm(scene, from);
+        // Every 0.7 seconds it is somewhere else.
+        const double kGoes = 0.7;
+        for (long i = 0; i < stepsIn(8); ++i) {
+            const double now = i * kStep, share = smooth(std::fmod(now, kGoes) / kGoes);
+            if (i > 0 && std::fmod(now, kGoes) < kStep) from = to, to = anyPose();
+            std::vector<double> measured = from;
+            for (size_t k = 0; k < measured.size(); ++k) measured[k] += (to[k] - from[k]) * share;
+            arm.step(measured);
+            const double jaw = world.angle(scene.hinge(kGripper));
+            touched += world.isTouched(scene.hinge(kGripper));
+            beyond = std::max({beyond, lowest - jaw, jaw - highest, std::isfinite(jaw) ? 0 : 1e300});
+        }
+        std::vector<double> away = modelAngles({0, -100, 90, 60, 0, 10});
+        for (long i = 0; i < stepsIn(1); ++i) arm.step(away);
+        if (!world.isTouched(scene.hinge(kGripper))) apart = std::max(apart, std::fabs(arm.jawDegrees() - away[jointOf(kGripper)] / kRadiansPerDegree));
+    }
+    std::printf("      in 24 runs its jaw was touched in %d steps, went at most %.3f degrees past an end stop and ended %.4f degrees from the real one\n",
+                touched, beyond / kRadiansPerDegree, apart);
+    CHECK_MSG(touched > 1000, "only touched in " + std::to_string(touched) + " steps");
+    CHECK_MSG(beyond < 1 * kRadiansPerDegree, number(beyond / kRadiansPerDegree) + " degrees past an end stop");
+    CHECK_MSG(apart < 0.5, number(apart) + " degrees from the real one in the end");
+}
+
 // What the jaw does to a thing: how hard it presses once it is shut, and how high that is when the arm has gone up by 50 mm.
 struct Held {
     double newtons = 0, millimetresUp = 0, jawDegrees = 0, deepest = 0, fastest = 0;
@@ -537,6 +592,7 @@ void testRealGrip() {
     testClosesOnThings();
     testJawFollows();
     testLetsGo();
+    testRunsIntoThings();
     testHoldsAsFirmly();
 }
 

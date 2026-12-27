@@ -51,7 +51,7 @@ void LedArm::setOnPath(physics::World& world, bool isOnPath) {
 }
 
 void LedArm::putJawBackOnPath(physics::World& world) {
-    if (world.isOnPath(arm_.jawHinge)) return;
+    if (arm_.jawHinge < 0 || world.isOnPath(arm_.jawHinge)) return;
     untouchedSteps_ = world.isTouched(arm_.jawHinge) ? 0 : untouchedSteps_ + 1;
     if (untouchedSteps_ < kStepsUntilFree) return;
     world.setOnPath(arm_.jawHinge, true);

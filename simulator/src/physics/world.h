@@ -101,8 +101,8 @@ public:
     // whatever is in the way. It pushes free things and goes through all others.
     void setOnPath(int hinge, bool isOnPath);
     bool isOnPath(int hinge) const { return hinges_[hinge].isOnPath; }
-    // For a jaw that is only shown here: it leaves its path as soon as anything but its own tree touches its body, and its motor leads
-    // it, until it is set on its path again.
+    // For a jaw that is only shown here: it leaves its path as soon as a thing that can move touches its body, and its motor leads it,
+    // until it is set on its path again. Through its own tree and what stands still it goes.
     void setGivesWay(int hinge, bool givesWay);
     bool isTouched(int hinge) const;  // The body that hangs on it.
     void putAt(int hinge, double angle);  // At once, without passing what is between, and at rest. So is its goal.

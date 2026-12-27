@@ -27,7 +27,7 @@ struct ArmInWorld {
     int base = -1;                  // The body of its root.
     std::vector<int> bodyOfLink;    // Links that are fixed to each other are one body.
     std::vector<int> hingeOfJoint;  // -1 for a joint that is fixed.
-    int jawHinge = -1;              // The one that opens and closes its fingers.
+    int jawHinge = -1;              // The one that opens and closes its fingers, if it has any.
     int supply = -1;                // That feeds all of its motors.
 };
 // Its root is at `base`, where it stands still or is free. `jointValues` has one angle for each joint of the robot, and the

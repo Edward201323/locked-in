@@ -17,9 +17,9 @@ const double kSpringHertz = 210;
 const double kSpringDamping = 20;
 const double kFastestWayOut = 0.2;  // m/s
 const double kTangledMetres = 0.002;  // Arms that are less deep in each other than this are pushed apart.
-// Newtons at one point, from an arm on its path against hinges on something that stands still. Neither gives way where the hinge does
-// not turn, and the push would double in each step until a door flew off. So the arm goes in, and past the depth above right through.
-const double kMostAgainstHinges = 100;
+// Newtons at one point, where an arm on its path presses on what cannot get out of its way: hinges on something that stands still, or a
+// thing between its jaw and the ground. The push would double in each step until a door flew off, or the jaw. So the arm goes in.
+const double kMostOfAnArm = 100;
 const int kQuietRounds = 2;         // With one alone a stack that stands askew goes on swaying.
 
 // Radians per second about its length, for something long and thin that is not round, while it is near something. The least
@@ -953,8 +953,12 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
             const Body& other = bodies_[pieces_[all[j].piece].body];
             if (body.hangsOn == pieces_[all[j].piece].body || other.hangsOn == pieces_[all[i].piece].body) continue;
             if (&body == &other || (!canBePushed(body) && !canBePushed(other))) continue;
-            // The real arm is where it is measured, so none of its links is in the way of its jaw.
-            if ((givesWay(body) || givesWay(other)) && treeOf(pieces_[all[i].piece].body) == treeOf(pieces_[all[j].piece].body)) continue;
+            // As the rest of its arm, a jaw that gives way goes through what stands still, and no link of its own arm is in its way.
+            if ((givesWay(body) || givesWay(other)) &&
+                (body.motion == Motion::Still || other.motion == Motion::Still ||
+                 treeOf(pieces_[all[i].piece].body) == treeOf(pieces_[all[j].piece].body))) {
+                continue;
+            }
             if (!isMoving(body) && !isMoving(other)) continue;
             const uint64_t pair = pairOf(all[i].piece, all[j].piece);
             if (std::binary_search(passing_.begin(), passing_.end(), pair)) continue;
@@ -1167,7 +1171,8 @@ void World::moveBodies() {
         joint.rollingLever = contact.rollingLever;
         joint.isLinked = a.linkage || b.linkage;
         const int inWay = inWayOfArmOnPath(joint.a, joint.b);
-        if (inWay >= 0 && bodies_[treeOf(inWay)].motion == Motion::Still) joint.mostPushed = kMostAgainstHinges * kPartSeconds;
+        const bool isStuck = inWay >= 0 && bodies_[treeOf(inWay)].motion == Motion::Still;
+        if (isStuck || givesWay(bodies_[joint.a]) || givesWay(bodies_[joint.b])) joint.mostPushed = kMostOfAnArm * kPartSeconds;
         if (joint.rollingLever > 0) joint.rolled = contact.rolled;
         const double speed = length(a.velocity - b.velocity) + length(a.spin) * bodies_[joint.a].reach +
                              length(b.spin) * bodies_[joint.b].reach;
