@@ -20,8 +20,10 @@ void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseSays
     const double playTextSize = somethingElseSaysStop ? theme::textSize : theme::bigTextSize;
     const bool canBegin = physics.isOn() || !editor.isBusy();
     const bool isWaiting = physics.isWaiting();
-    const bool callOffPressed = isWaiting && ui.button(column.left, column.y, playWidth, kTallButtonHeight, "Don't wait",
-                                                       {ButtonKind::Main, true, playTextSize});
+    const bool somethingElseSaysCancel = somethingElseSaysStop || !context.menu.build.filesAskedAbout.empty();
+    const bool cancelPressed = isWaiting && ui.button(column.left, column.y, playWidth, kTallButtonHeight, "Cancel Play",
+                                                      {ButtonKind::Main, true, playTextSize,
+                                                       somethingElseSaysCancel ? "Cancel Play" : "Cancel"});
     const bool pausePressed = physics.isPlaying() &&
                               ui.button(column.left, column.y, playWidth, kTallButtonHeight, "Pause physics",
                                         {ButtonKind::Main, true, theme::bigTextSize, "Pause"});
@@ -38,11 +40,11 @@ void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseSays
     column.y += kTallButtonHeight;
 
     if (playPressed || stepPressed) editor.editsEnded();
-    if (playPressed || stepPressed || stopPressed || callOffPressed) editor.notice = {};
+    if (playPressed || stepPressed || stopPressed || cancelPressed) editor.notice = {};
     if (playPressed) physics.play(editor.layout());
     if (pausePressed) physics.pause();
     if (stepPressed) physics.step(editor.layout());
-    if (stopPressed || callOffPressed) physics.stop();
+    if (stopPressed || cancelPressed) physics.stop();
 
     if (const Part* const part = physics.isWaiting() ? partWithoutPieces(editor.layout()) : nullptr) {
         column.y += kGap;

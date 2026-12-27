@@ -440,16 +440,22 @@ def waits_for_big_files(c, root, port):
     sizes = [put_in_the_middle(HERE / "model" / "assets" / f"{name}.stl", scene / f"{n}.stl") for n, name in enumerate(names)]
     write_scene(folder, "files", [part(f"file-{n}", "stl", size, (0.3 - 0.15 * n, 0.45, 0.2), file=f"{n}.stl") for n, size in enumerate(sizes)])
     run = M.simulate(folder, port, [
-        *open_scene("files"), "click-on file-0", "wait 0.1", "click-on Appearance", "click-on Transform", "wait 0.1", "state opened", "click-on Play physics", "wait 0.1", "state waiting", "wait 1", "state waiting_on", "click-on Delete", "wait 0.1", "state refused",
-        "click-on Don't wait", "wait 0.1", "state called_off", "wait 0.3", "click-on Play physics", "wait-for physics playing 90", "state begun", "wait 1", "state later", "click-on Stop physics", "wait 0.1", "state ready",
+        *open_scene("files"), "click-on + Part", "click-on file-0", "wait 0.1", "click-on Appearance", "click-on Transform", "wait 0.1", "state opened", "click-on Play physics", "wait 0.1", "state waiting", "wait 1", "state waiting_on", "click-on Delete", "wait 0.1", "state refused",
+        "close", "wait 0.2", "state leaving", "click-on Cancel", "wait 0.1", "state stays",
+        "click-on Cancel Play", "wait 0.1", "state called_off", f"drop {scene / '0.stl'}|{scene / '1.stl'}", "wait 0.1", "click-on Play physics", "wait 0.1", "state files", "click-on Cancel", "wait 0.1", "state no_files", "click-on Cancel Play", "wait 0.3", "click-on Play physics", "wait-for physics playing 90", "state begun", "wait 1", "state later", "click-on Stop physics", "wait 0.1", "state ready",
         "wait 1", "state ready_on", "click-on Play physics", "wait 0.05", "state again", "quit"], M.STUDIO, timeout=200)
     c.ran_clean(run)
     opened, waiting, begun = run["opened"], run["waiting"], run["begun"]
     says = lambda name, words: words in " ".join(text.words for text in M.texts(run[name]))
     c("right after opening the pieces are not there yet, and the part says so", opened["pieces"].count("|") < 4 and says("opened", "Where it is hollow is still being worked out."), (opened["pieces"], M.texts(opened)[-12:]))
-    c("Play waits, says for what, and its button calls that off", waiting["physics"] == "waiting" and says("waiting", "is hollow. Physics begins by itself then.") and says("waiting", "Don't wait") and not moved_parts(opened, waiting), (waiting["physics"], M.texts(waiting)[:8]))
+    cancels = lambda name: sorted(text.words for text in M.texts(run[name]) if "Cancel" in text.words)
+    c("Play waits, says for what, and its button calls that off", waiting["physics"] == "waiting" and says("waiting", "is hollow. Physics begins by itself then.") and cancels("waiting") == ["Cancel"] and not moved_parts(opened, waiting), (waiting["physics"], M.texts(waiting)[:8]))
     M.is_tidy(c, "while it waits", waiting)
     c("... the scene cannot be changed meanwhile", run["refused"]["parts"] == opened["parts"], run["refused"]["parts"])
+    for name, after, what in (("leaving", "stays", "whether to leave"), ("files", "no_files", "what files are")):
+        c(f"while it asks {what} too, the two that cancel have names of their own", run[name]["physics"] == "waiting" and cancels(name) == ["Cancel", "Cancel Play"], cancels(name))
+        M.is_tidy(c, f"while it asks {what} too", run[name])
+        c("... and Cancel is for the question", run[after]["physics"] == "waiting" and cancels(after) == ["Cancel"], (run[after]["physics"], cancels(after)))
     c("called off, all is as before", run["called_off"]["physics"] == "off" and run["called_off"]["parts"] == opened["parts"] and not moved_parts(opened, run["called_off"]), run["called_off"]["physics"])
     c("once the pieces are there it begins by itself", begun["pieces"].count("|") == 4 and seconds(begun) < 0.3, (begun["pieces"], seconds(begun)))
     counts = [int(text.split(":")[1]) for text in begun["pieces"].split("|")]
