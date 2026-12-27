@@ -394,26 +394,27 @@ void testLetsGo() {
     holding.world.add(plan);
     FollowingArm arm(holding, open), free(empty, open);
     const double kOpens = 1.5;
-    double held = 0, letGo = 0, back = 0;
+    double held = 0, shut = 0, letGo = 0, back = 0;
     for (double now = 0; now < 3; now += kStep) {
         std::vector<double> measured = open;
         measured[jointOf(kGripper)] += (shutOnAir() - open[jointOf(kGripper)]) * (smooth((now - 0.3) / 0.6) - smooth((now - kOpens) / 0.15));
         arm.step(measured), free.step(measured);
-        if (now < kOpens) held = arm.jawDegrees();
+        if (now < kOpens) held = arm.jawDegrees(), shut = free.jawDegrees();
         if (now > kOpens && letGo == 0 && free.jawDegrees() > held) letGo = now;  // From here on nothing is between the fingers.
         if (std::fabs(arm.jawDegrees() - free.jawDegrees()) > 0.5) back = now;
     }
     std::printf("      it held at %.1f degrees; opened again in 0.15 seconds, it was with the empty one %.0f ms after that had come so far\n", held, (back - letGo) * 1000);
+    CHECK_MSG(held > shut + 10, "it held at " + number(held) + " degrees, and the empty one was at " + number(shut));
     CHECK_MSG(back - letGo < 0.15, number(back - letGo) + " s");
 }
 
 // A hand that looks at the real arm runs it into whatever is only on screen.
 void testRunsIntoThings() {
-    test("real grip: whatever the arm runs into, its jaw stays between its end stops, and is where the real one is once nothing touches it");
+    test("real grip: whatever the arm runs into, nothing flies off, its jaw stays between its end stops, and is where the real one is once nothing touches it");
     const Joint& hinge = armFiles().arm.robot.joints[jointOf(kGripper)];
     const double lowest = hinge.lower, highest = hinge.upper + 12.5 * kRadiansPerDegree;  // As addArm sets them.
-    double beyond = 0, apart = 0;
-    int touched = 0;
+    double beyond = 0, apart = 0, fastest = 0;
+    int touched = 0, free = 0;
     for (int run = 0; run < 24; ++run) {
         std::mt19937 random(run);
         const auto between = [&](double low, double high) { return low + (high - low) * (random() / 4294967296.0); };
@@ -423,20 +424,20 @@ void testRunsIntoThings() {
         std::vector<double> from = modelAngles({0, -100, 90, 60, 0, 10}), to = anyPose();
         ArmScene scene(from);
         World& world = scene.world;
-        const auto place = [&] { return Vec3{between(0.15, 0.35), between(-0.25, 0.25), 0}; };
+        // Nothing is inside anything else at first, or that would throw it.
+        std::vector<int> things;
         for (int i = 0; i < 12; ++i) {
-            const double side = between(0.03, 0.06);
-            const Vec3 at = place();
-            world.add(bodyOf(i % 3 ? physics::box({side, side, side}) : physics::ball({side, side, side}), {{at.x, at.y, side / 2 + 0.07 * i}, {}}, physicsOf(kPlastic)));
+            const double side = between(0.03, 0.06), x = between(0.15, 0.35), y = between(-0.25, 0.25);
+            things.push_back(world.add(bodyOf(i % 3 ? physics::box({side, side, side}) : physics::ball({side, side, side}), {{x, y, 0.3 + 0.07 * i}, {}}, physicsOf(kPlastic))));
         }
-        BodyPlan wall = bodyOf(physics::box({0.02, 0.1, 0.25}), {{0.3, between(-0.2, 0.2), 0.125}, {}}, physicsOf(kPlastic));
+        BodyPlan wall = bodyOf(physics::box({0.02, 0.1, 0.25}), {{0.3, between(0.12, 0.2), 0.125}, {}}, physicsOf(kPlastic));
         wall.motion = physics::Motion::Still;
         world.add(wall);
         const Vec3 cabinet{0.12, 0.12, 0.10};
         for (const auto motion : {physics::Motion::Still, physics::Motion::Free}) {
-            const Vec3 at = place();
+            const Vec3 at = motion == physics::Motion::Still ? Vec3{0.28, between(-0.25, -0.15), 0} : Vec3{0.45, between(-0.05, 0.05), 0};
             addOpenable(world, openable(formOf(physics::OpenableKind::CabinetWithDoor, cabinet, 0.004), physicsOf(kPlastic), physics::Moves::Normal),
-                        {{at.x + (motion == physics::Motion::Still ? 0 : 0.2), at.y, cabinet.z / 2}, physics::turnAlong({0, 0, between(-3, 3)})}, motion);
+                        {{at.x, at.y, cabinet.z / 2}, physics::turnAlong({0, 0, between(-3, 3)})}, motion);
         }
         FollowingArm arm(scene, from);
         // Every 0.7 seconds it is somewhere else.
@@ -450,15 +451,19 @@ void testRunsIntoThings() {
             const double jaw = world.angle(scene.hinge(kGripper));
             touched += world.isTouched(scene.hinge(kGripper));
             beyond = std::max({beyond, lowest - jaw, jaw - highest, std::isfinite(jaw) ? 0 : 1e300});
+            for (const int thing : things) fastest = std::max(fastest, length(world.velocity(thing)));
         }
         std::vector<double> away = modelAngles({0, -100, 90, 60, 0, 10});
         for (long i = 0; i < stepsIn(1); ++i) arm.step(away);
-        if (!world.isTouched(scene.hinge(kGripper))) apart = std::max(apart, std::fabs(arm.jawDegrees() - away[jointOf(kGripper)] / kRadiansPerDegree));
+        if (world.isTouched(scene.hinge(kGripper))) continue;
+        ++free, apart = std::max(apart, std::fabs(arm.jawDegrees() - away[jointOf(kGripper)] / kRadiansPerDegree));
     }
-    std::printf("      in 24 runs its jaw was touched in %d steps, went at most %.3f degrees past an end stop and ended %.4f degrees from the real one\n",
-                touched, beyond / kRadiansPerDegree, apart);
+    std::printf("      in 24 runs its jaw was touched in %d steps and went at most %.3f degrees past an end stop; in %d nothing touched it in the end, and it "
+                "was at most %.4f degrees from the real one. The fastest thing went %.1f m/s\n", touched, beyond / kRadiansPerDegree, free, apart, fastest);
     CHECK_MSG(touched > 1000, "only touched in " + std::to_string(touched) + " steps");
     CHECK_MSG(beyond < 1 * kRadiansPerDegree, number(beyond / kRadiansPerDegree) + " degrees past an end stop");
+    CHECK_MSG(fastest < 20, "a thing flew off at " + number(fastest) + " m/s");
+    CHECK_MSG(free > 12, "it was free in the end in only " + std::to_string(free) + " runs");
     CHECK_MSG(apart < 0.5, number(apart) + " degrees from the real one in the end");
 }
 

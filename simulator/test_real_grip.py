@@ -98,8 +98,8 @@ FOLLOW = ["click-on Arm", "click-on Follow live arm", "wait-for source Live 5"]
 
 
 def looked_at(seconds: float) -> list[str]:
-    """The state again and again. To write one takes up to 0.4 seconds, so they are at no moment that was chosen."""
-    return [step for n in range(round(seconds / 0.25)) for step in ("wait 0.02", f"state at_{n}")]
+    """The state again and again, for at least so long if to write one takes 0.1 seconds. It takes up to 0.4, so they are at no moment that was chosen."""
+    return [step for n in range(round(seconds / 0.2)) for step in ("wait 0.1", f"state at_{n}")]
 
 
 def at_moments(run, samples: list, moments: dict) -> dict:
@@ -107,7 +107,8 @@ def at_moments(run, samples: list, moments: dict) -> dict:
     states = [state for name, state in run.states.items() if name.startswith("at_")]
     clock = lambda state: M.number(state, "time")
     sampled = lambda state: min(samples, key=lambda sample: math.dist(sample[1], M.numbers(state, "last_sample")))[0] - samples[0][0]
-    begun = statistics.median(clock(state) - sampled(state) for state in states)
+    begun = statistics.median(clock(state) - at for state, at in ((state, sampled(state)) for state in states) if at < samples[-1][0] - samples[0][0])
+    if max(map(clock, states)) - begun < max(moments.values()): raise ValueError("the last state was written before the hand was done")
     return {name: min(states, key=lambda state: abs(clock(state) - begun - at)) for name, at in moments.items()}
 
 

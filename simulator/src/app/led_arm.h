@@ -32,6 +32,7 @@ public:
 private:
     void setOnPath(physics::World& world, bool isOnPath);
     void putJawBackOnPath(physics::World& world);
+    bool isJaw(size_t joint) const { return static_cast<int>(joint) == arm_.jawJoint; }
 
     ArmInWorld arm_;
     physics::Pose placed_;

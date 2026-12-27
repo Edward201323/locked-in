@@ -39,7 +39,7 @@ void LedArm::setOnPath(physics::World& world, bool isOnPath) {
     for (size_t joint = 0; joint < joints_.size(); ++joint) {
         const int hinge = arm_.hingeOfJoint[joint];
         if (hinge < 0) continue;
-        if (hinge == arm_.jawHinge) {
+        if (isJaw(joint)) {
             world.setGivesWay(hinge, isOnPath);
             untouchedSteps_ = kStepsUntilFree;
             if (isOnPath) continue;  // What it holds already, it goes on holding.
@@ -51,12 +51,13 @@ void LedArm::setOnPath(physics::World& world, bool isOnPath) {
 }
 
 void LedArm::putJawBackOnPath(physics::World& world) {
-    if (arm_.jawHinge < 0 || world.isOnPath(arm_.jawHinge)) return;
-    untouchedSteps_ = world.isTouched(arm_.jawHinge) ? 0 : untouchedSteps_ + 1;
+    if (arm_.jawJoint < 0) return;
+    const int hinge = arm_.hingeOfJoint[arm_.jawJoint];
+    if (world.isOnPath(hinge)) return;
+    untouchedSteps_ = world.isTouched(hinge) ? 0 : untouchedSteps_ + 1;
     if (untouchedSteps_ < kStepsUntilFree) return;
-    world.setOnPath(arm_.jawHinge, true);
-    const auto joint = std::find(arm_.hingeOfJoint.begin(), arm_.hingeOfJoint.end(), arm_.jawHinge) - arm_.hingeOfJoint.begin();
-    goals_[joint] = {world.angle(arm_.jawHinge), world.turningSpeed(arm_.jawHinge)};
+    world.setOnPath(hinge, true);
+    goals_[arm_.jawJoint] = {world.angle(hinge), world.turningSpeed(hinge)};
 }
 
 void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
@@ -65,7 +66,7 @@ void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
     if (isOnPath_) putJawBackOnPath(world);
     bool isCut = false;
     for (size_t joint = 0; joint < joints_.size(); ++joint) {
-        if (isOnPath_ && arm_.hingeOfJoint[joint] == arm_.jawHinge) continue;  // A hand can snap it shut as fast as that.
+        if (isOnPath_ && isJaw(joint)) continue;  // A hand can snap it shut as fast as that.
         isCut |= std::fabs(lead.joints[joint] - goals_[joint].angle) > kCut;
     }
     for (size_t joint = 0; joint < joints_.size(); ++joint) {

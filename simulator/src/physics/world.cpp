@@ -17,8 +17,9 @@ const double kSpringHertz = 210;
 const double kSpringDamping = 20;
 const double kFastestWayOut = 0.2;  // m/s
 const double kTangledMetres = 0.002;  // Arms that are less deep in each other than this are pushed apart.
-// Newtons at one point, where an arm on its path presses on what cannot get out of its way: hinges on something that stands still, or a
-// thing between its jaw and the ground. The push would double in each step until a door flew off, or the jaw. So the arm goes in.
+// Newtons at one point, from an arm on its path against hinges on something that stands still, and from its jaw. What cannot get out of
+// the way, as a door along its hinge or a thing between the jaw and the ground, would else be pressed twice as hard in each step until
+// it flew off. So the arm goes in.
 const double kMostOfAnArm = 100;
 const int kQuietRounds = 2;         // With one alone a stack that stands askew goes on swaying.
 
@@ -696,8 +697,6 @@ void World::letPassUntilApart(int baseOfTree) {
     }
 }
 
-// An arm that goes where it likes pushes others away. One that cannot get out of its way would be pressed through its own end
-// stops, so once it is that deep in it, they go through each other.
 int World::inWayOfArmOnPath(int bodyA, int bodyB) const {
     const Body &a = bodies_[bodyA], &b = bodies_[bodyB];
     const bool isLedA = a.isOnPath || givesWay(a), isLedB = b.isOnPath || givesWay(b);
@@ -705,6 +704,8 @@ int World::inWayOfArmOnPath(int bodyA, int bodyB) const {
     return isLedA ? bodyB : bodyA;
 }
 
+// An arm that goes where it likes pushes others away. One that cannot get out of its way would be pressed through its own end
+// stops, so once it is that deep in it, they go through each other.
 void World::letPassWhatIsCrushed() {
     for (const Contact& contact : contacts_) {
         if (inWayOfArmOnPath(contact.bodyA, contact.bodyB) < 0) continue;
