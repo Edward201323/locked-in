@@ -237,7 +237,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     menu.recordingScroll.notches = options.testInput.scrollNotches;
     ScenePhysics physics;
     TippingNews tippingNews;
-    SceneEditor editor(session, collision, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings}, layout);
+    SceneEditor editor(session, collision, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings, options.defaultWorlds}, layout);
     session.worldIsChanging = [&] { return editor.isChangingWorld(); };
     const auto showRecordingsOfWorld = [&](double now) {
         if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()))) leaveRecordingPages(menu);

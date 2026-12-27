@@ -42,26 +42,37 @@ bool isOnFloor(const Part& part) {
     return isTurnedOnlyAboutZ(part) && part.upMetres < kOnFloorMetres;
 }
 
-// Only one table can have the look with the fine grain and the mirror image of the arm, and only while it stays level.
-const Part* tableWithOwnLook(const SceneLayout& layout, const PartPlaces& moved) {
+// Only one table can be what all stands on, with the finest light and the mirror image of the arm, and only while it stays level.
+const Part* groundTableOf(const SceneLayout& layout, const PartPlaces& moved) {
     const auto found = std::find_if(layout.parts.begin(), layout.parts.end(), [&](const Part& part) {
-        return part.shape == PartShape::Table && hasTableTopsOwnLook(part) && isOnFloor(part) && !moved.count(part.id);
+        return part.shape == PartShape::Table && canBeDrawnAsGround(part) && isOnFloor(part) && !moved.count(part.id);
     });
     return found != layout.parts.end() ? &*found : nullptr;
 }
 
-DrawItem makeTableWithOwnLook(const Part& table, double floorZ, MeshList& meshes, const DrawItem* before) {
-    const Vec3 half = table.sizeMetres * 0.5;
-    DrawItem item;
-    item.role = Role::Platform;
-    item.model = worldFromPart(table, floorZ);
-    if (before && length(meshes[before->meshIndex].high - half) == 0) {
-        item.handleIfAny = before->handleIfAny;
-    } else {
-        item.handleIfAny = meshes.addWhileUsed(makeMeshFor(meshKeyOf(table)));
-    }
-    item.meshIndex = *item.handleIfAny;
-    return item;
+ItemOfPart makeGroundTable(const Part& table, double floorZ, MeshList& meshes, const ItemOfPart* before) {
+    const TableForm form = tableFormOf(table.sizeMetres);
+    const auto isLinoleum = [](const DrawItem& item) { return item.material.pattern == Pattern::Linoleum; };
+    ItemOfPart top;
+    top.partId = table.id;
+    top.partFromMesh = translation(form.top.middle);
+    top.item.role = Role::Platform;
+    top.item.model = top.asPlaced = worldFromPart(table, floorZ) * top.partFromMesh;
+    top.item.material = materialOfGround(table);
+    // The styles round the edges of a board more than those of linoleum, and one that is open below also has an underside.
+    const bool isSameMesh = before && isLinoleum(before->item) == isLinoleum(top.item) &&
+                            length(transformPoint(before->partFromMesh, {}) - form.top.middle) == 0 &&
+                            length(meshes[before->item.meshIndex].high - form.top.size * 0.5) == 0;
+    top.item.handleIfAny = isSameMesh ? before->item.handleIfAny : meshes.addWhileUsed(makeMeshFor(meshKeyOf(table)));
+    top.item.meshIndex = *top.item.handleIfAny;
+    return top;
+}
+
+std::vector<PartLook> standOf(const Part& table) {
+    std::vector<PartLook> looks = looksOf(table);
+    looks.erase(std::remove_if(looks.begin(), looks.end(), [](const PartLook& look) { return look.mesh.piece != PieceOfPart::Stand; }),
+                looks.end());
+    return looks;
 }
 
 void showRobot(const Part& part, double floorZ, const std::vector<ArmPart>& pieces, std::vector<ItemOfPart>& items) {
@@ -78,8 +89,8 @@ void showRobot(const Part& part, double floorZ, const std::vector<ArmPart>& piec
 void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& meshes, SceneItems& items) {
     const std::map<PartMeshKey, MeshHandle> before = std::exchange(items.meshOfPart, {});
     const std::vector<ItemOfPart> itemsBefore = std::exchange(items.parts, {});
-    const Part* const ownLookTable = tableWithOwnLook(layout, moved);
-    const Part* const ownLookTableBefore = tableWithOwnLook(items.shown, items.moved);
+    const Part* const groundTable = groundTableOf(layout, moved);
+    const Part* const groundTableBefore = groundTableOf(items.shown, items.moved);
     const auto meshOf = [&](const PartMeshKey& key, const Part& part) {
         MeshHandle& mesh = items.meshOfPart[key];
         if (mesh) return mesh;
@@ -88,13 +99,14 @@ void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& mes
         return mesh = meshes.addWhileUsed(part.stl ? part.stl : makeReady(makeMeshFor(key)));
     };
     for (const Part& part : layout.parts) {
-        if (part.followsArm || &part == ownLookTable) continue;
-        const std::vector<PartLook> looks = part.robot ? std::vector<PartLook>{} : looksOf(part);
+        if (part.followsArm) continue;
+        const bool isGround = &part == groundTable;
+        const std::vector<PartLook> looks = part.robot ? std::vector<PartLook>{} : isGround ? standOf(part) : looksOf(part);
         for (const PartLook& look : looks) meshOf(look.mesh, part);
         const Part* const partBefore = items.shown.find(part.id);
         const bool wasMoved = items.moved.count(part.id) || items.opened.count(part.id) || items.robotJoints.count(part.id);
         const bool isAsBefore = partBefore && *partBefore == part && items.shown.floorZ == layout.floorZ &&
-                                partBefore != ownLookTableBefore && !wasMoved;
+                                (partBefore == groundTableBefore) == isGround && !wasMoved;
         if (isAsBefore) {
             std::copy_if(itemsBefore.begin(), itemsBefore.end(), std::back_inserter(items.parts),
                          [&](const ItemOfPart& known) { return known.partId == part.id; });
@@ -109,7 +121,7 @@ void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& mes
             const MeshHandle mesh = meshOf(look.mesh, part);
             const Mat4 asPlaced = place * look.partFromMesh;
             items.parts.push_back(
-                {part.id, {*mesh, asPlaced, look.material, Role::Object, mesh}, look.partFromMesh, asPlaced, -1, look.mesh.piece});
+                {part.id, {*mesh, asPlaced, look.material, isGround ? Role::TableStand : Role::Object, mesh}, look.partFromMesh, asPlaced, -1, look.mesh.piece});
         }
     }
 }
@@ -158,7 +170,7 @@ DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& 
     const auto armReaches = [&](const Mat4& place) {
         return std::hypot(place.at(0, 3) - kCentre.x, place.at(1, 3) - kCentre.y) + kArmReachesMetres;
     };
-    const double placed = std::max({farthestAsPlaced(kCentre, items.ownLookTable, meshes),
+    const double placed = std::max({farthestAsPlaced(kCentre, items.groundTable, meshes),
                                     farthestAsPlaced(kCentre, items.parts, meshes),
                                     arm ? armReaches(worldFromPart(*arm, layout.floorZ)) : 0});
     const double aroundPlaced =
@@ -169,7 +181,7 @@ DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& 
     const double all = std::max(aroundPlaced, moved);
     const double halfOfSquare = all / std::sqrt(2.0);
     const Vec3 half = all <= kUsuallyAllWithinMetres ? kUsualHalf : Vec3{halfOfSquare, halfOfSquare, 0};
-    const Part* const table = tableWithOwnLook(layout, items.moved);
+    const Part* const table = groundTableOf(layout, items.moved);
     Mesh sizeOnly;
     sizeOnly.low = kCentre - half + Vec3{0, 0, layout.floorZ};
     sizeOnly.high = kCentre + half + Vec3{0, 0, layout.floorZ + (table ? table->upMetres + table->sizeMetres.z : 0)};
@@ -210,11 +222,10 @@ void moveParts(const ScenePhysics& physics, MeshList& meshes, SceneItems& items)
 
 void showLayout(const SceneLayout& layout, const ScenePhysics& physics, MeshList& meshes, SceneItems& items) {
     showParts(layout, physics.moved(), meshes, items);
-    const std::vector<ItemOfPart> tableBefore = std::exchange(items.ownLookTable, {});
-    if (const Part* const table = tableWithOwnLook(layout, physics.moved())) {
-        const DrawItem* const before = tableBefore.empty() ? nullptr : &tableBefore[0].item;
-        const DrawItem item = makeTableWithOwnLook(*table, layout.floorZ, meshes, before);
-        items.ownLookTable = {{table->id, item, {}, item.model}};
+    const std::vector<ItemOfPart> tableBefore = std::exchange(items.groundTable, {});
+    if (const Part* const table = groundTableOf(layout, physics.moved())) {
+        const ItemOfPart* const before = tableBefore.empty() ? nullptr : &tableBefore[0];
+        items.groundTable = {makeGroundTable(*table, layout.floorZ, meshes, before)};
     }
     items.shown = layout;
     moveParts(physics, meshes, items);
@@ -338,7 +349,7 @@ void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const st
         drawItems.push_back(thing.item);
         drawItems.back().partId = thing.partId;
     };
-    for (const ItemOfPart& table : sceneItems.ownLookTable) addPart(table);
+    for (const ItemOfPart& table : sceneItems.groundTable) addPart(table);
     drawItems.insert(drawItems.end(), sceneItems.objects.begin(), sceneItems.objects.end());
     for (const ItemOfPart& thing : sceneItems.parts) addPart(thing);
     if (showTargetMarker) drawItems.push_back(sceneItems.targetMarker);
@@ -365,7 +376,7 @@ std::optional<PartUnderRay> partUnderRay(const Ray& ray, const SceneItems& scene
             look(arm->id, linkPoses[part.link] * part.linkFromMesh, part.meshIndex);
         }
     }
-    for (const std::vector<ItemOfPart>* const items : {&sceneItems.ownLookTable, &sceneItems.parts}) {
+    for (const std::vector<ItemOfPart>* const items : {&sceneItems.groundTable, &sceneItems.parts}) {
         for (const ItemOfPart& thing : *items) look(thing.partId, thing.item.model, thing.item.meshIndex);
     }
     if (nearest == kNothingMet) return std::nullopt;

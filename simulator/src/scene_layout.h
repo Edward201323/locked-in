@@ -9,6 +9,7 @@
 #include "physics/openable_form.h"
 #include "ready_mesh.h"
 #include "robot_model.h"
+#include "table_form.h"
 
 // Lengths are in metres, in the room's frame: z goes up, and where the arm stands at first is x = y = 0.
 
@@ -48,7 +49,7 @@ struct Part {
     double upMetres = 0;  // From the floor to its lowest point. For a robot, to the lowest point of its base.
     Vec3 turnDegrees;     // About the room's x axis first, then y, then z.
     PartColor color;
-    bool isPainted = true;  // A table that is not has its own surface: dark linoleum on plywood.
+    bool isPainted = true;  // A table that is not shows what it is made of.
 
     // For physics. A robot is not made of one material. The base of one that is anchored is held, and its motors hold its pose.
     bool isAnchored = false;
@@ -75,6 +76,9 @@ bool operator==(const Part& a, const Part& b);
 bool operator==(const SceneLayout& a, const SceneLayout& b);
 // Whether their files would hold the same. The ids are not in it, and opening a scene gives its parts new ones.
 bool wouldBeSavedAlike(const SceneLayout& a, const SceneLayout& b);
+
+// Of a new one, in a new world and from the Toolbox. The arm looks across the short side.
+constexpr Vec3 kNewTableMetres{0.60, 1.40, 0.73};
 
 // The arm on its table, as the program starts.
 SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot);
@@ -143,6 +147,3 @@ bool isTurnedOnlyAboutZ(const Part& part);
 
 // Where a thing put down at a place would stand: on the highest level table there, or else on the floor.
 double groundUpAt(const SceneLayout& layout, double x, double y);
-
-// The outline of a table, whose corners are round, seen from above in the table's own axes. Negative over the table.
-double distanceFromTableOutline(Vec3 tableSize, double x, double y);

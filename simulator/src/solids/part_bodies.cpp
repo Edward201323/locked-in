@@ -63,7 +63,9 @@ Body PartBodies::makeBody(const Part& part) {
     }
     Body body;
     if (part.shape != PartShape::Robot) {
-        body.add(PlacedSolid(solidOf(part), place));
+        const bool hasStand = part.shape == PartShape::Table && tableFormOf(part.sizeMetres).isOpenBelow();
+        body.add(PlacedSolid(solidOf(part), place * translation(middleOfMesh(part))));
+        if (hasStand) body.add(PlacedSolid(solidOf(part, PieceOfPart::Stand), place));
         return body;
     }
     const RobotModel& robot = *part.robot;

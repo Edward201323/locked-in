@@ -52,6 +52,7 @@ std::string leavingQuestion(const LeavingScene& leaving) {
             case LeavingScene::To::NewScene:
                 return "start a new one";
             case LeavingScene::To::SavedScene:
+            case LeavingScene::To::DefaultWorld:
                 return "open " + leaving.sceneToOpen;
         }
     };

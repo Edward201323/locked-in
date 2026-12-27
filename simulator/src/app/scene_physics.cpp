@@ -44,6 +44,16 @@ physics::BodyPlan bodyOfStl(const Part& part, const physics::Pose& pose, StlShap
     return plan;
 }
 
+// Its legs and the sides of its frame touch too.
+physics::BodyPlan bodyOfTable(const Part& part) {
+    const TableForm form = tableFormOf(part.sizeMetres);
+    physics::BodyPlan plan;
+    const auto add = [&](physics::ShapePtr shape, Vec3 middle) { plan.pieces.push_back({std::move(shape), {middle, {}}, physicsOf(part)}); };
+    add(physics::table(form.top.size, kTableCornerRadiusMetres), form.top.middle);
+    for (const TableForm::Block& block : form.stand) add(physics::box(block.size), block.middle);
+    return plan;
+}
+
 // Of all but a robot and what opens, which are several.
 physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) {
     const physics::Pose pose = physics::poseOf(worldFromPart(part, floorZ));
@@ -66,7 +76,7 @@ physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) 
         case PartShape::Bin:
             return placed(physics::bin(part.sizeMetres, wallMetres(part), physicsOf(part)));
         case PartShape::Table:
-            return ofShape(physics::table(part.sizeMetres, kTableCornerRadiusMetres));
+            return placed(bodyOfTable(part));
         case PartShape::Stl:
             return bodyOfStl(part, pose, stlShapes);
         case PartShape::BoxWithLid:

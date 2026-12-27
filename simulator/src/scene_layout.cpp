@@ -14,8 +14,8 @@ const Part kFirstTable = [] {
     Part table;
     table.name = "table";
     table.shape = PartShape::Table;
-    table.sizeMetres = {0.52, 0.40, 0.03};
-    table.xMetres = 0.09;
+    table.sizeMetres = kNewTableMetres;
+    table.xMetres = 0.20;  // The arm stands near the edge, and what it reaches in front of it is on the table.
     table.isPainted = false;
     giveUsualMaterial(table);
     return table;
@@ -82,10 +82,6 @@ bool isAtSamePlace(const Part& a, const Part& b) {
            valuesOf(a.sizeMetres) == valuesOf(b.sizeMetres) && valuesOf(a.turnDegrees) == valuesOf(b.turnDegrees);
 }
 
-double tableCornerRadius(Vec3 size) {
-    return std::min({kTableCornerRadiusMetres, size.x / 2, size.y / 2});
-}
-
 double reachInPartsAxes(const Part& part, Vec3 direction) {
     const Vec3 half = part.sizeMetres * 0.5;
     const Vec3 along{half.x * direction.x, half.y * direction.y, half.z * direction.z};
@@ -105,7 +101,7 @@ double reachInPartsAxes(const Part& part, Vec3 direction) {
         case PartShape::Stl:
             return farthestOf(part.stl->welded, stretchOf(part), direction);
         case PartShape::Table: {
-            const double radius = tableCornerRadius(part.sizeMetres);
+            const double radius = tableCornerRadiusMetres(part.sizeMetres);
             return std::fabs(direction.x) * (half.x - radius) + std::fabs(direction.y) * (half.y - radius) +
                    radius * std::hypot(direction.x, direction.y) + std::fabs(along.z);
         }
@@ -271,7 +267,7 @@ Range sideRangeOf(const Part& part, int axis) {
 void giveUsualMaterial(Part& part) {
     const bool isTable = part.shape == PartShape::Table;
     part.isAnchored = isTable;
-    makeOf(part, isTable ? kTableTop : kPlastic);
+    makeOf(part, isTable ? kOak : kPlastic);
 }
 
 bool hasMaterial(const Part& part) {
@@ -336,10 +332,8 @@ double volumeCubicMetres(const Part& part) {
             const Vec3 stretch = stretchOf(part);
             return part.stl->body.get().massPerDensity.kg * stretch.x * stretch.y * stretch.z;
         }
-        case PartShape::Table: {
-            const double radius = tableCornerRadius(size);
-            return box - (4 - M_PI) * radius * radius * size.z;
-        }
+        case PartShape::Table:
+            return volumeOf(tableFormOf(size));
         case PartShape::Robot:
             return 0;
     }
@@ -358,12 +352,4 @@ double groundUpAt(const SceneLayout& layout, double x, double y) {
         highest = std::max(highest, part.upMetres + part.sizeMetres.z);
     }
     return highest;
-}
-
-double distanceFromTableOutline(Vec3 tableSize, double x, double y) {
-    const double radius = tableCornerRadius(tableSize);
-    const double beyondX = std::fabs(x) - tableSize.x / 2 + radius;
-    const double beyondY = std::fabs(y) - tableSize.y / 2 + radius;
-    return std::hypot(std::max(beyondX, 0.0), std::max(beyondY, 0.0)) + std::min(std::max(beyondX, beyondY), 0.0) -
-           radius;
 }

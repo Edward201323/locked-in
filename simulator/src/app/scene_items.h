@@ -35,9 +35,9 @@ struct SceneItems {
     PartPlaces moved;         // Where physics has taken the parts that can move, while it is on.
     OpenedPlaces opened;      // And the lids, doors and drawers, also of parts that are anchored.
     RobotJoints robotJoints;  // How it has the robots stand that don't follow the arm.
-    std::vector<ItemOfPart> ownLookTable;  // The first table that is as it came and stands on the floor, or nothing.
-    std::vector<ItemOfPart> parts;         // The other parts, but for the robot that follows the arm.
-    DrawItem room;                         // The floor and the paper behind it. It has a size, but no triangles.
+    std::vector<ItemOfPart> groundTable;  // The top of the first table that stands on the floor, or nothing.
+    std::vector<ItemOfPart> parts;        // The other parts, but for the robot that follows the arm, and the stand of that table.
+    DrawItem room;                        // The floor and the paper behind it. It has a size, but no triangles.
     std::map<PartMeshKey, MeshHandle> meshOfPart;
 
     std::vector<DrawItem> objects;
