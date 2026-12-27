@@ -38,6 +38,7 @@ Linkage::Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, const std::
         hasDryFriction_ |= (friction.dry > 0 || friction.perLoad > 0) && !hinge(link).isOnPath;
         hasRails_ |= rubsOnRails(link);
     }
+    along_.resize(count());
     place(angles_, now_);
     next_ = now_;
 }
@@ -282,13 +283,34 @@ void Linkage::push(int link, Vec3 newtonSeconds, Vec3 turning, bool isFromInside
     if (hasRails_) pushedBodies_[link] = pushedBodies_[link] + newtonSeconds;
     for (int k = link; k >= 0; k = above_[k]) {
         const double along = dot(now_.levers[link * links + k], newtonSeconds) + dot(now_.axes[k], turning);
+        along_[k] = along;
         pushed_[k] += along;
         if (k < ways_ && !isFromInside) pushedFromOutside_[k] += along;
-        addGains(k, along, speeds_);
+    }
+    addGainsUpFrom(link, speeds_);
+}
+
+// What `along_` does on this link and on all above it. Most of the time goes here, so four speeds at once are summed up before they
+// are written.
+void Linkage::addGainsUpFrom(int link, std::vector<double>& speeds) const {
+    const int links = count();
+    double* const to = speeds.data();
+    int i = 0;
+    for (; i + 4 <= links; i += 4) {
+        double sums[]{to[i], to[i + 1], to[i + 2], to[i + 3]};
+        for (int k = link; k >= 0; k = above_[k]) {
+            const double* const gains = &gains_.cells[k * links + i];
+            const double along = along_[k];
+            for (int each = 0; each < 4; ++each) sums[each] += gains[each] * along;
+        }
+        std::copy_n(sums, 4, to + i);
+    }
+    for (; i < links; ++i) {
+        for (int k = link; k >= 0; k = above_[k]) to[i] += gains_.at(k, i) * along_[k];
     }
 }
 
-// Most of the time goes here. The gains are the same mirrored, and those of one link lie side by side.
+// The gains are the same mirrored, and those of one link lie side by side.
 void Linkage::addGains(int link, double newtonMetreSeconds, std::vector<double>& speeds) const {
     const int links = count();
     const double* const gains = &gains_.cells[link * links];
@@ -300,9 +322,9 @@ const std::vector<double>& Linkage::speedsGained(int link, Vec3 newtonSeconds, V
     const int links = count();
     gained_.assign(links, 0);
     for (int k = link; k >= 0; k = above_[k]) {
-        const double along = dot(now_.levers[link * links + k], newtonSeconds) + dot(now_.axes[k], turning);
-        addGains(k, along, gained_);
+        along_[k] = dot(now_.levers[link * links + k], newtonSeconds) + dot(now_.axes[k], turning);
     }
+    addGainsUpFrom(link, gained_);
     return gained_;
 }
 

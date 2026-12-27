@@ -117,6 +117,7 @@ private:
     bool rubsOnRails(int link) const { return hinge(link).slides && hinge(link).friction.perLoad > 0; }
     double forceOnRails(int slide) const;
     void addGains(int link, double newtonMetreSeconds, std::vector<double>& speeds) const;
+    void addGainsUpFrom(int link, std::vector<double>& speeds) const;
     void stopAtEnds();
     void rub();
     static Momentum momentumOf(const Matrix& inertia, const std::vector<double>& speeds);
@@ -139,7 +140,7 @@ private:
     std::vector<double> pushedFromOutside_;  // Only along the ways of a loose base.
     std::vector<Vec3> pushedBodies_;         // Each of them, in this part. Only if something rubs on rails.
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
-    mutable std::vector<double> gained_;
+    mutable std::vector<double> gained_, along_;  // The last is what a push does along the way of each link.
     bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false, hasRails_ = false;
 };
 
