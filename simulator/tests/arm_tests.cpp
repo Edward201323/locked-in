@@ -584,7 +584,7 @@ int timeArm() {
             scene.world.setGoal(scene.arm.hingeOfJoint[joint], {angles[joint], 0});
         }
     };
-    const bool sweepsFast = timeOne("sweeps through them, there and back", false, [&](ArmScene& scene, double seconds) {
+    const bool sweepsFast = timeOne("sweeps into rows of them", false, [&](ArmScene& scene, double seconds) {
         std::vector<double> degrees = low;
         degrees[0] = -70 * std::sin(seconds * M_PI / 4);
         goTo(scene, degrees);
