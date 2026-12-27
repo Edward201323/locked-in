@@ -1070,8 +1070,10 @@ void noteThing(Pressed& pressed, const LedArmScene& arm, const Kind& kind, const
 void testPushesALooseCabinet() {
     test("open: an arm on its path pushes a loose cabinet as far as a loose box of the same size and weight, at every speed the "
          "real arm can manage");
-    const double kFrom = -10, kStands = 15, kTo = 45;  // Degrees of pan: where the sweep begins, where the thing is, and the end.
-    // Grazing its near side, and driven right through its middle, where it is caught deeply for as long as the sweep lasts.
+    // Degrees of pan: where the sweep begins, where the thing is, and the end. It begins well beside the thing. An arm that begins
+    // inside one goes through it, which is another test.
+    const double kFrom = -40, kStands = 15, kTo = 45;
+    // Grazing its near side, and swept through where its middle is.
     for (const double overlap : {0.02, kCabinet.x / 2}) {
         // Degrees a second: slow, the pace of nearly all of the real arm's log, and the fastest any joint of it was measured at
         // (tests/real_runs.txt; streamer/ drives it once a second, so these are means over a second).
@@ -1107,10 +1109,11 @@ void testPushesALooseCabinet() {
                 went[isCabinet] = std::hypot(moved.x, moved.y);
             }
             std::printf("      %-7s at %3.0f degrees a second: the box went %6.1f mm and the cabinet %6.1f mm; they were %.2f and "
-                        "%.2f mm inside the arm, and ghosts in %ld and %ld of %ld steps\n", overlap < 0.05 ? "grazed" : "driven at",
+                        "%.2f mm inside the arm, and ghosts in %ld and %ld of %ld steps\n", overlap < 0.05 ? "grazed" : "driven",
                         degreesPerSecond, went[0] * 1000, went[1] * 1000, pressed[0].deepest * -1000, pressed[1].deepest * -1000,
                         pressed[0].ghostSteps, pressed[1].ghostSteps, pressed[1].steps);
             const std::string where = number(overlap) + " m in at " + number(degreesPerSecond) + " degrees a second: ";
+            CHECK_MSG(pressed[1].deepest > -0.002, where + "they were " + number(pressed[1].deepest) + " m deep, so they did not begin apart");
             CHECK_MSG(went[0] > 0.02, where + "the box went only " + number(went[0]) + " m");
             CHECK_MSG(went[1] > 0.6 * went[0], where + "the cabinet went " + number(went[1]) + " m and the box " + number(went[0]));
             CHECK_MSG(pressed[1].ghostSteps == 0, where + "the cabinet was a ghost in " + number(pressed[1].ghostSteps) + " steps");
