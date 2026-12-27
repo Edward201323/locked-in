@@ -987,20 +987,23 @@ double howFarOutside(const Hull& hull, const std::vector<Vec3>& points) {
     return most;
 }
 
-// A fault that is known: the points where two things touch are worked out one after the other, so the first ones get more
-// than their share.
+// Each point where two things touch must get its share of a hit, whichever is worked out first.
 void testEvenHits() {
-    test("even hit: a box that lands evenly across a bar goes off to the side by up to 7% of its speed, where it should by none");
+    test("even hit: a box that lands evenly across a bar does not go off to the side, whichever way the two are turned");
     const double kFalls = 0.2, speed = std::sqrt(2 * 9.81 * kFalls);
-    for (const double across : {0.02, 0.1, 0.4}) {
-        for (const double bounce : {0.0, 0.75}) {
-            World world;
-            const Material material{1100, 0.9, bounce, 0.02};
-            world.add(bodyOf(box({0.02, across, 0.02}), {{0.03, 0, 0}, {}}, material, Motion::Still));
-            const int thrown = world.add(bodyOf(box({0.08, 0.03, 0.08}), {{0, 0, 0.05 + kFalls}, {}}, material));
-            while (world.seconds() < 0.3) world.step();
-            const double sideways = std::fabs(world.velocity(thrown).y) / speed;
-            CHECK_MSG(sideways < 0.07, number(across) + " m, bounce " + number(bounce) + ": " + number(sideways));
+    for (const double degrees : {0.0, 30.0, 90.0}) {
+        for (const double across : {0.02, 0.1, 0.4}) {
+            for (const double bounce : {0.0, 0.75}) {
+                World world;
+                const Material material{1100, 0.9, bounce, 0.02};
+                const Quat turned = turnedBy({0, 0, 1}, degrees);
+                const Mat3 turn = mat3Of(turned);
+                world.add(bodyOf(box({0.02, across, 0.02}), {turn * Vec3{0.03, 0, 0}, turned}, material, Motion::Still));
+                const int thrown = world.add(bodyOf(box({0.08, 0.03, 0.08}), {{0, 0, 0.05 + kFalls}, turned}, material));
+                while (world.seconds() < 0.3) world.step();
+                const double sideways = std::fabs(dot(world.velocity(thrown), turn.y)) / speed;
+                CHECK_MSG(sideways < 0.01, number(degrees) + " degrees, " + number(across) + " m, bounce " + number(bounce) + ": " + number(sideways));
+            }
         }
     }
 }
