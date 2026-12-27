@@ -404,7 +404,7 @@ def idle_views_pictures(c, root, port):
     c("the chip over the view says Idle", idle["following"] == "Idle", idle["following"])
     c("it opens on Home", idle["shown"] == "Home", idle["shown"])
     c("the arm's page has exactly its controls", on_arm_page["controls"] == menu(ARM), on_arm_page["controls"])
-    c("the recordings' page has its own", run["recordings_page"]["controls"] == menu("Recordings|+ New recording|newer|older"), run["recordings_page"]["controls"])
+    c("the recordings' page has its own", run["recordings_page"]["controls"] == menu("Recordings|+ New recording|Of this world, which is not saved yet|newer|older"), run["recordings_page"]["controls"])
     c("... and the view's", run["view_page"]["controls"] == menu(VIEW), run["view_page"]["controls"])
     c("the keys' page is only to be read", run["keys_page"]["controls"] == menu("Keys"), run["keys_page"]["controls"])
     listed = [entry.split(":") for entry in idle["recordings"].split("|")]

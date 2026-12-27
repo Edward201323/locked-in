@@ -157,7 +157,8 @@ def pushes_and_is_stopped(c, root, port):
     for anchored in (False, True):
         folder = M.make_folder(root, f"push-{anchored}", {"sweep": sweep})
         Y.write_scene(folder, "box", [box("box", (0.04, 0.04, 0.05), (0.24, 0.0), 50, anchored=anchored)])
-        run = M.simulate(folder, port, [*on_screen_only("sweep"), *Y.open_scene("box"), "state start", "click-on Play physics", *PLAY, f"wait {lasts(sweep) - 2}", "state swept", "quit"], M.STUDIO)
+        M.give_recordings_to(folder, "box")
+        run = M.simulate(folder, port, [*Y.open_scene("box"), *on_screen_only("sweep"), "state start", "click-on Play physics", *PLAY, f"wait {lasts(sweep) - 2}", "state swept", "quit"], M.STUDIO)
         c.ran_clean(run)
         start, swept = Y.places(run["start"])["box"], Y.places(run["swept"])["box"]
         gap, load = behind(run["swept"])[M.PAN], loads(run["swept"])[M.PAN]
@@ -178,7 +179,8 @@ def grips_and_lets_slip(c, root, port):
     for grams in (20, 180):
         folder = M.make_folder(root, f"grip-{grams}", {"lift": lift})
         Y.write_scene(folder, "box", [box("box", (side,) * 3, at, grams, slippery)])
-        run = M.simulate(folder, port, [*on_screen_only("lift"), *Y.open_scene("box"), "state start", "click-on Play physics", *PLAY, "click-on Arm", "wait 6.9", "state lifted", "shot lifted", "wait 10", "state later", "quit"], M.STUDIO)
+        M.give_recordings_to(folder, "box")
+        run = M.simulate(folder, port, [*Y.open_scene("box"), *on_screen_only("lift"), "state start", "click-on Play physics", *PLAY, "click-on Arm", "wait 6.9", "state lifted", "shot lifted", "wait 10", "state later", "quit"], M.STUDIO)
         c.ran_clean(run)
         start, lifted, later = (Y.places(run[name])["box"] for name in ("start", "lifted", "later"))
         if grams == 20:
