@@ -28,7 +28,7 @@ struct Column {
     bool tallButton(const std::string& label, const ButtonLook& look = {});
     ButtonPair buttonPair(const std::string& leftLabel, const std::string& rightLabel,
                           ButtonKind leftKind = ButtonKind::Plain);
-    int choice(const std::vector<std::string>& labels, int current, bool enabled = true);
+    int choice(const std::vector<std::string>& labels, int current, bool enabled = true, int faint = -1);
     void title(const std::string& label);
     bool titleWithButton(const std::string& label, const std::string& buttonLabel, const ButtonLook& look = {});
     void caption(const std::string& label, const std::string& atRight = "");

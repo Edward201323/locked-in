@@ -35,8 +35,9 @@ enum class FilesBecome { OnePart, SeparateParts };
 
 class SceneEditor {
 public:
-    SceneEditor(const ArmCollision& collision, const ArmOnScreen& armOnScreen, const ScenePhysics& physics,
-                const std::filesystem::path& scenesDir, SceneLayout& layout);
+    // The program starts with the arm in the scene. Without it none could be added.
+    SceneEditor(const ArmSession& session, const ArmCollision& collision, const ArmOnScreen& armOnScreen,
+                const ScenePhysics& physics, const std::filesystem::path& scenesDir, SceneLayout& layout);
 
     const SceneLayout& layout() const { return layout_; }
     const Part* selected() const { return layout_.find(selectedId_); }
@@ -48,8 +49,6 @@ public:
 
     // The sliders have the arm there already. The arm on screen follows some frames later.
     void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
-    // The tables and the robot that follows the arm stay as they are while the arm is at work.
-    void lockSurroundings(bool locked) { surroundingsAreLocked_ = locked; }
     // While physics is on, playing or paused, or about to begin, nothing can be changed. Whatever would change something says
     // so then.
     bool allIsLocked() const { return physics_.isOn() || physics_.isWaiting(); }
@@ -96,7 +95,7 @@ public:
     bool isBusy() const { return work_.isBusy(); }
     const std::string& busyWith() const { return work_.whatItDoes(); }
     // For another scene, saved or new. While the arm is at work it goes by the tables of this one.
-    bool mayLeaveScene() const { return !isBusy() && !surroundingsAreLocked_ && !allIsLocked(); }
+    bool mayLeaveScene() const { return !isBusy() && !surroundingsAreLocked() && !allIsLocked(); }
 
     // Set by opening a scene, for the camera to go there.
     std::optional<SavedView> takeOpenedView();
@@ -127,6 +126,8 @@ private:
         Vec3 floorRisePerMetre;
     };
 
+    // The tables and the robot that follows the arm stay as they are while the arm is at work.
+    bool surroundingsAreLocked() const;
     const SceneLayout& layoutBefore(EditId edit) const;
     SceneLayout layoutWith(const SceneLayout& before, const Part& changed);
     Vec3 floorRisePerMetreOfSelected();
@@ -143,6 +144,7 @@ private:
     void rememberSceneForUndo();
     size_t trianglesHeld() const;
     void forgetScenesNoLongerReachable();
+    std::optional<Part> whereItStandsAtStart(Part arm);
     bool addPart(Part part, double nearX, double nearY);
     void addReadFiles(const std::vector<ReadFile>& files, std::vector<std::string> troubles);
     bool hasRoomFor(size_t partCount);
@@ -150,19 +152,21 @@ private:
     bool hasRoomForTriangles(size_t triangleCount) const;
     PartColor nextColor();
     std::string undoHint() const;
+    bool isTaken(const std::string& name) const;
     std::string nameFor(const std::string& base) const;
 
+    const ArmSession& session_;
     const ArmCollision& collision_;
     const ArmOnScreen& armOnScreen_;
     const ScenePhysics& physics_;
     SceneLayout& layout_;
     const SceneLayout emptyScene_;
+    const std::shared_ptr<const RobotModel> robot_;
     Placement placement_;
     int selectedId_ = kNoPart;
     int nextId_;
     size_t nextColor_ = 0;
     std::optional<std::vector<double>> armAhead_;
-    bool surroundingsAreLocked_ = false;
     Seen seen_;
 
     std::vector<UndoStep> undoSteps_;

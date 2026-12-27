@@ -41,7 +41,8 @@ void drawActions(Column& column, const MenuState& menu, SceneEditor& editor) {
     const Part* const picked = partToChange(menu, editor);
     const bool canChange = !editor.allIsLocked();
     const bool canAnchor = canChange && picked && hasMaterial(*picked);
-    const bool canDelete = picked && !picked->followsArm && !editor.isLocked(*picked);
+    // Of the arm in use, Delete says how to free it.
+    const bool canDelete = picked && (picked->followsArm ? canChange : !editor.isLocked(*picked));
     const auto usable = [](bool enabled) { return ButtonLook{ButtonKind::Plain, enabled}; };
     Action actions[] = {{"+ Part", {ButtonKind::Main, canChange}},
                         {picked && picked->isAnchored ? "Unanchor" : "Anchor", usable(canAnchor)},

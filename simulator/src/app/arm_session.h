@@ -66,15 +66,23 @@ struct Playback {
     std::optional<double> commandSentAt;
 };
 
+// In a scene without the arm nothing moves the real one or its picture, whoever asks: no script is started and no goal is sent.
+extern const char* const kNoArmWords;
+extern const char* const kAddArmFirstWords;
+
 class ArmSession {
 public:
     ArmSession(const Options& options, const Arm& arm, ArmCollision& collision);
 
+    bool hasArm() const { return collision_.layout().arm(); }
     bool motorsOn() const;
     bool followsRealArm() const;
     bool slidersMoveScreenArm() const;
     bool slidersUsable() const;
     bool countingDown() const;
+    bool returningToRest() const;
+    // What to press before the arm can leave the scene, or nothing if it is not in use.
+    std::string howToFreeArm() const;
     double recordingIntoTableMetres(const std::string& name) const;
 
     void start(Source kind, const std::string& recordingName = "");
@@ -110,6 +118,7 @@ public:
     Playback playback;
 
 private:
+    bool refusesWithoutArm();
     std::vector<std::string> commandFor(Source kind, const std::string& name) const;
 
     void handleScriptLine(const std::string& line, double frameStart);

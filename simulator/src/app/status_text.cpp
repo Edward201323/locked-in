@@ -200,11 +200,13 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
         }
     }
     if (mustBeFinishedFirst(task)) return pinned;
+    const bool isWhereArmIsUsed = menu.open && (menu.section == Section::Arm || menu.section == Section::Recordings);
+    const bool hasArm = editor.layout().arm();
+    if (isWhereArmIsUsed && !hasArm && editor.notice.isWarning) return editor.notice;  // Why it cannot be added.
     if (session.notice.isWarning) return session.notice;
     if (onScenePage && !armWarns) return scenePageHint(menu, editor);
     if (!session.notice.text.empty()) return session.notice;
-    const bool hasSourcesToPick = menu.open && (menu.section == Section::Arm || menu.section == Section::Recordings);
-    if (pinned.text.empty() && hasSourcesToPick) return {"Nothing is arriving. Pick a source.", false};
+    if (pinned.text.empty() && isWhereArmIsUsed && hasArm) return {"Nothing is arriving. Pick a source.", false};
     return pinned;
 }
 

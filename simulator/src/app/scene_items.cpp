@@ -158,10 +158,11 @@ DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& 
     const double kStepMetres = 0.25;
     const double kFarthestMovedMetres = 2;
     const double kArmReachesMetres = 0.45;
-    const Part& arm = layout.arm();
+    const Part* const arm = layout.arm();
+    const double armReaches =
+        arm ? std::hypot(arm->xMetres - kCentre.x, arm->yMetres - kCentre.y) + kArmReachesMetres : 0;
     const double placed = std::max({farthestAsPlaced(kCentre, layout, items.ownLookTable, items.moved, meshes),
-                                    farthestAsPlaced(kCentre, layout, items.parts, items.moved, meshes),
-                                    std::hypot(arm.xMetres - kCentre.x, arm.yMetres - kCentre.y) + kArmReachesMetres});
+                                    farthestAsPlaced(kCentre, layout, items.parts, items.moved, meshes), armReaches});
     const double aroundPlaced =
         placed <= kUsuallyAllWithinMetres ? kUsuallyAllWithinMetres : std::ceil(placed / kStepMetres) * kStepMetres;
     const double moved = std::min(farthestMoved(kCentre, items.parts, items.moved, meshes), kFarthestMovedMetres);
@@ -314,8 +315,10 @@ void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const st
     drawItems.insert(drawItems.end(), sceneItems.objects.begin(), sceneItems.objects.end());
     for (const ItemOfPart& thing : sceneItems.parts) addPart(thing);
     if (showTargetMarker) drawItems.push_back(sceneItems.targetMarker);
-    for (const ArmPart& part : sceneItems.armParts) {
-        drawItems.push_back({part.meshIndex, linkPoses[part.link] * part.linkFromMesh, {}, part.role, nullptr});
+    if (sceneItems.shown.arm()) {
+        for (const ArmPart& part : sceneItems.armParts) {
+            drawItems.push_back({part.meshIndex, linkPoses[part.link] * part.linkFromMesh, {}, part.role, nullptr});
+        }
     }
     drawItems.push_back(sceneItems.room);  // Last: the tracer takes the room from the last one.
 }
@@ -330,8 +333,10 @@ std::optional<PartUnderRay> partUnderRay(const Ray& ray, const SceneItems& scene
         nearest = distance;
         found = partId;
     };
-    for (const ArmPart& part : sceneItems.armParts) {
-        look(sceneItems.shown.arm().id, linkPoses[part.link] * part.linkFromMesh, part.meshIndex);
+    if (const Part* const arm = sceneItems.shown.arm()) {
+        for (const ArmPart& part : sceneItems.armParts) {
+            look(arm->id, linkPoses[part.link] * part.linkFromMesh, part.meshIndex);
+        }
     }
     for (const std::vector<ItemOfPart>* const items : {&sceneItems.ownLookTable, &sceneItems.parts}) {
         for (const ItemOfPart& thing : *items) look(thing.partId, thing.item.model, thing.item.meshIndex);
