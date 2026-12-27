@@ -482,6 +482,30 @@ def gliding(c, root, port):
     looks_from(c, run["gone"], "front", "... and arrives all the same")
 
 
+def camera_faster_with_shift(c, root, port):
+    """Shift, either one, doubles how fast the keys move the camera, at once when it goes down and until it comes up. It does nothing by itself or while one types."""
+    folder = make_folder(root, "shift", {})
+    timed = lambda name, seconds=0.8: [f"state {name}", f"wait {seconds}", f"state {name}_end"]
+    run = simulate(folder, port, [
+        "wait 0.3", *(step for key in ("d", "a", "right", "left") for step in (f"hold {key} 7", "wait 0.2", *timed(f"{key}_before"), f"hold {'shift' if key in 'da' else 'right-shift'} 2", *timed(f"{key}_with"), "wait 1.2", *timed(f"{key}_after"), "wait 2")),
+        "hold shift 2", "wait 0.2", *timed("alone"), "key P", "wait 1.5",
+        "hold shift 3", "click-on Recordings", "click-on + New recording", "focus 1", "wait 0.1", "hold d 2", "wait 0.1", *timed("typing"), "click-on Keys", "wait 0.1", "state keys", "quit"], STUDIO)
+    c.ran_clean(run)
+    def speed(name):
+        start, end = run[name], run[name + "_end"]
+        return math.dist(numbers(start, "eye"), numbers(end, "eye")) / between(start, end)
+    for key in ("d", "a", "right", "left"):
+        c.near(f"{key}: the camera moves half a metre a second", speed(f"{key}_before"), 0.5, 0.04)
+        c.near(f"{key}: with Shift held, a metre", speed(f"{key}_with"), 1.0, 0.08)
+        c.near(f"{key}: ... and half a metre again after that", speed(f"{key}_after"), 0.5, 0.04)
+    c("Shift alone moves nothing", speed("alone") == 0, speed("alone"))
+    (wide, high), shots = numbers(run["alone"], "window"), [png_size(p) for p in (folder / "shots").glob("*.png")]
+    c("Shift P still saves the whole window", len(shots) == 1 and shots[0][0] / shots[0][1] == wide / high, shots)
+    c("while a name is typed nothing moves the camera", run["typing"]["editing"] == "1" and speed("typing") == 0, speed("typing"))
+    c("the Keys page tells of it", says(run["keys"], "Shift") and says(run["keys"], "Hold it to move twice as fast"), texts(run["keys"]))
+    is_tidy(c, "the Keys page", run["keys"])
+
+
 def links(state: dict, key: str = "last_sample") -> dict:
     """Where every link of the arm is at that pose, worked out without the simulator."""
     import check_fk
@@ -3152,6 +3176,7 @@ SCENARIOS = [
     tabs, pages, stop_keys, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, wrist_view, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, light, video,
     tools,
+    camera_faster_with_shift,
 ]
 # All of them share one graphics chip, so they are run in turns. First those that trace, together: beside them a window in Studio gets 15 to 27
 # frames a second, and under 30 the pretend arm falls behind the clock. Then all that are in Studio throughout, four at a time.

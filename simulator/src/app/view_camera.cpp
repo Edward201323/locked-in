@@ -11,6 +11,7 @@ const Vec3 kArmCentre{0.07, 0, 0.12};
 const double kClearOfArmMetres = 0.6;
 const double kDefaultVerticalFovDegrees = 38;
 const double kMoveMetresPerSecond = 0.5;
+const double kFasterMoveMetresPerSecond = 1.0;
 const double kTurnPerPoint = 0.2 * kRadiansPerDegree;
 const double kSteepestPitch = 89 * kRadiansPerDegree;
 const double kEyeAboveSurfaceMetres = 0.02;
@@ -164,7 +165,8 @@ void ViewCamera::turn(double pointsRight, double pointsDown) {
 }
 
 void ViewCamera::moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart) {
-    const double step = kMoveMetresPerSecond * std::min(frameStart - movedAt_, kLongestMoveStepSeconds);
+    const double speed = held.faster ? kFasterMoveMetresPerSecond : kMoveMetresPerSecond;
+    const double step = speed * std::min(frameStart - movedAt_, kLongestMoveStepSeconds);
     movedAt_ = frameStart;
     if (!textFieldFocused) {
         if (held.forward || held.back || held.right || held.left) {

@@ -13,17 +13,35 @@ namespace {
 
 void testArmModel() {
     const Robot& robot = armFiles().arm.robot;
-    test("arm: each link has the weight of the URDF, and all together 632 g");
+    test("arm: each link has the weight of the URDF, and all together 685 g");
     ArmScene scene(modelAngles({0, 0, 0, 0, 0, 0}));
     double sum = 0;
     for (const Link& link : robot.links) sum += link.mass.kg;
-    CHECK_NEAR(sum, 0.632, 1e-4);
+    CHECK_NEAR(sum, 0.68503, 1e-4);
     double moving = 0;
     for (int body = 0; body < scene.world.bodyCount(); ++body) moving += scene.world.massKg(body);
-    CHECK_NEAR(moving, 0.632 - 0.147, 1e-4);  // The base stands still.
-    CHECK_NEAR(scene.world.massKg(scene.body("lower_arm_link")), 0.104, 1e-9);
-    CHECK_VEC(robot.links[1].mass.centre, (Vec3{-0.0307604, -1.66727e-05, -0.0252713}), 1e-9);
+    CHECK_NEAR(moving, 0.68503 - 0.16438, 1e-4);  // The base stands still.
+    CHECK_NEAR(scene.world.massKg(scene.body("lower_arm_link")), 0.11059, 1e-9);
+    CHECK_VEC(robot.links[1].mass.centre, (Vec3{-0.0291212, -1.1565e-05, -0.0230619}), 1e-9);
     CHECK(scene.world.hingeCount() == 6);
+
+    test("arm: each link of the URDF weighs what its parts and screws add up to, in the right place");
+    FILE* const script = popen("\"" TEST_PYTHON "\" \"" TEST_ARM_WEIGHTS "\" \"" TEST_URDF "\"", "r");
+    for (const Link& link : robot.links) {
+        if (link.visuals.empty()) continue;
+        char name[64] = "";
+        double kg = 0, xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+        Vec3 centre;
+        CHECK(script && std::fscanf(script, "%63s %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", name, &kg, &centre.x, &centre.y, &centre.z,
+                                    &xx, &xy, &xz, &yy, &yz, &zz) == 11);
+        CHECK_MSG(link.name == name, link.name + " and not " + name);
+        CHECK_MSG(std::fabs(link.mass.kg - kg) < 1e-6, link.name + " has " + number(link.mass.kg) + " kg and not " + number(kg));
+        CHECK_VEC(link.mass.centre, centre, 1e-6);
+        CHECK_VEC(link.mass.inertia.x, (Vec3{xx, xy, xz}), 1e-9);
+        CHECK_VEC(link.mass.inertia.y, (Vec3{xy, yy, yz}), 1e-9);
+        CHECK_VEC(link.mass.inertia.z, (Vec3{xz, yz, zz}), 1e-9);
+    }
+    if (script) CHECK(pclose(script) == 0);
 
     test("arm: its links are where the forward kinematics puts them");
     Random random(5);

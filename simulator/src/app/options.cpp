@@ -17,7 +17,7 @@ namespace {
 
 const char* const kUsage = R"(Usage: simulator [options]
   (no options)             draw the arm and move it from the socket; pick a source from the menu
-                           (W A S D or the arrow keys move the camera, dragging the mouse turns it;
+                           (W A S D or the arrow keys move the camera, with Shift twice as fast, dragging the mouse turns it;
                            R, 1, 2, 3, 4 pick a view, G switches the grid on the table, P saves a picture, Space
                            plays or pauses, Tab hides or shows the menu, Esc quits)
   --live                   start following the real arm at once, as Follow live arm in the menu does
@@ -56,7 +56,8 @@ const char* const kUsage = R"(Usage: simulator [options]
                              slide LABEL F    drag that slider to F, from 0 to 1
                              seek F           drag the playback bar to F, from 0 to 1
                              key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, 4, g, p, P (Shift-P) or cmd-z
-                             hold KEY SECONDS  keep w, a, s or d down that long, while the other steps go on
+                             hold KEY SECONDS  keep w, a, s, d, up, left, down, right, shift or right-shift down that long,
+                                              while the other steps go on. Several can be held at once
                              focus N          give text box N the keyboard (1 new name, 2 rename, 200 scene, 201 part,
                                               202 the Explorer's search, 203 the Toolbox's)
                              type TEXT        type TEXT; the special characters are those of --type
