@@ -129,6 +129,7 @@ add_executable(simulator
   src/app/state_file.cpp
   src/app/status_text.cpp
   src/app/test_script.cpp
+  src/app/tipping_news.cpp
   src/app/toolbox_page.cpp
   src/app/trace_to_file.cpp
   src/app/user_input.cpp
@@ -203,6 +204,7 @@ add_executable(simulator_tests
   tests/unit_tests.cpp
   tests/scene_tests.cpp
   tests/scene_physics_tests.cpp
+  tests/loose_scene_tests.cpp
   tests/placement_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp

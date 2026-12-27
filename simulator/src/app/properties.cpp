@@ -288,12 +288,16 @@ std::string hollowsWords(const Part& part) {
     return "Where it is hollow, it touches up to " + formatted("%.1f mm", millimetres) + " beside what you see.";
 }
 
-void drawPhysics(Column& column, SceneEditor& editor) {
+void drawAnchored(Column& column, SceneEditor& editor) {
     Part anchored = *editor.selected();
     if (column.ui.toggle(column.left, column.y, column.width, "Anchored", anchored.isAnchored, !editor.allIsLocked())) {
         editor.changeSelected(anchored, kWholeEdit);
     }
     column.y += kToggleHeight;
+}
+
+void drawPhysics(Column& column, SceneEditor& editor) {
+    drawAnchored(column, editor);
     lineLabel(column, "Mass");
     column.ui.textEndingAt(column.left + column.width, column.y, kLineHeight, massWords(massKg(*editor.selected())),
                            theme::textSize, theme::ink);
@@ -313,11 +317,17 @@ void drawPhysics(Column& column, SceneEditor& editor) {
         [](const Part& part) { return formatted("%.0f kg/m³", part.densityKgPerM3); });
 }
 
-void drawRobot(Column& column, const Part& robot) {
+void drawRobot(Column& column, SceneEditor& editor, const ArmSession& session) {
+    drawAnchored(column, editor);
     column.y += 2;
-    column.note(robot.followsArm ? "This one follows the arm: it moves as the real arm, a recording or the servos on the "
-                                   "Arm page do."
-                                 : "This one stands still, in the pose it was added or copied in.");
+    const bool followsArm = editor.selected()->followsArm;
+    if (followsArm && session.followsRealArm()) {
+        column.note("While it shows the real arm, its base stays where you placed it, anchored or not.");
+        column.y += kGap;
+    }
+    column.note(followsArm ? "This one follows the arm: it moves as the real arm, a recording or the servos on the "
+                             "Arm page do."
+                           : "This one holds the pose it was added or copied in.");
     column.y += 2;
 }
 
@@ -414,6 +424,6 @@ void drawProperties(Column& column, PageContext& context) {
     if (hasMaterial(*editor.selected())) {
         section("Part", [&](Column& lines) { drawPhysics(lines, editor); });
     } else {
-        section("Robot", [&](Column& lines) { drawRobot(lines, *editor.selected()); });
+        section("Robot", [&](Column& lines) { drawRobot(lines, editor, context.session); });
     }
 }

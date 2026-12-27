@@ -2,12 +2,11 @@
 
 #include <cstring>
 
-#include "app/arm_collision.h"
-#include "app/arm_model.h"
 #include "app/scene_physics.h"
 #include "part_file.h"
 #include "ready_mesh.h"
 #include "scene_layout.h"
+#include "scene_with_arm.h"
 #include "unit_testing.h"
 
 namespace {
@@ -424,20 +423,6 @@ void testHollowParts(const std::string& folder) {
     }
 }
 
-struct SceneWithArm {
-    Arm arm;
-    MeshFiles meshes;
-    SceneLayout layout;
-
-    SceneWithArm() {
-        std::string error;
-        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error), error);
-        CHECK_MSG(loadArmMeshes(arm, TEST_NORMALS, meshes, error), error);
-        layout = startingLayout(makeRobotModel(arm.robot, meshes, modelJointsFor(arm, kFoldedPose)));
-    }
-    std::vector<double> joints(const Pose& degrees) const { return modelJointsFor(arm, poseFromDegrees(degrees)); }
-};
-
 // By how many degrees two poses differ, in the joint where it is most.
 double apart(const std::vector<double>& a, const std::vector<double>& b) {
     double most = 0;
@@ -450,7 +435,7 @@ bool isSame(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 void testArmInScene() {
-    static const SceneWithArm scene;
+    static const SceneWithArm scene(true);  // Loose ones have tests of their own, in loose_scene_tests.cpp.
     const Pose ahead{0, 20, 10, 60, 0, 0.3};
     const auto swept = [&](double seconds) {  // Across the table to the left at up to 47 degrees a second, and there it stays.
         Pose degrees = ahead;

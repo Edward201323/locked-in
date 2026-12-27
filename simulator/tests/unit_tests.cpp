@@ -29,6 +29,7 @@
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
+#include "loose_scene_tests.h"
 #include "math3d.h"
 #include "normals.h"
 #include "normalstore.h"
@@ -3536,6 +3537,7 @@ int main() {
     testPlacement(scratch);
     testScenes(scratch);
     testScenePhysics(scratch);
+    testLooseScenes();
     testSession(scratch);
     endTest();
 

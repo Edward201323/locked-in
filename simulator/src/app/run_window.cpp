@@ -33,6 +33,7 @@
 #include "state_file.h"
 #include "status_text.h"
 #include "test_script.h"
+#include "tipping_news.h"
 #include "trace_to_file.h"
 #include "user_input.h"
 #include "view_camera.h"
@@ -232,6 +233,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     menu.open = !options.menuHidden;
     menu.recordingScroll.notches = options.testInput.scrollNotches;
     ScenePhysics physics;
+    TippingNews tippingNews;
     SceneEditor editor(session, collision, armOnScreen, physics, projectDir(options) / "scenes", layout);
     SceneControls sceneControls{camera, renderer, captures, tableGrid, lightRig, toast, arm, collision, armOnScreen,
                                 editor, physics};
@@ -254,9 +256,19 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     bool otherStylesPrepared = false;
     bool screenshotSaved = false;
     std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
+    // Where the arm stands on screen. `collision`, which keeps the real one off the tables, goes by where it was placed.
+    const auto roomFromArm = [&]() -> std::optional<Mat4> {
+        const Part* const standing = layout.arm();
+        if (!standing) return std::nullopt;
+        const auto moved = physics.moved().find(standing->id);
+        return moved != physics.moved().end() ? moved->second : worldFromPart(*standing, layout.floorZ);
+    };
     const auto inRoom = [&](const std::vector<Mat4>& links) {
-        const std::optional<Mat4> worldFromArm = collision.worldFromArm();
-        return worldFromArm ? inWorld(*worldFromArm, links) : std::vector<Mat4>{};
+        const std::optional<Mat4> base = roomFromArm();
+        return base ? inWorld(*base, links) : std::vector<Mat4>{};
+    };
+    const auto takeTargetAlong = [&] {
+        if (const std::optional<Mat4> base = roomFromArm()) followBase(target, *base);
     };
     std::vector<Mat4> linkPosesInRoom = inRoom(linkPoses);
     const auto placeArmThatCameBack = [&] {
@@ -301,6 +313,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const ViewSize view = viewSize(interactive, menuOpenThisFrame, windowPoints);
 
         camera.followGlide(frameStart, wheelNotches != 0 && !pointerOnMenu, input.scrollGestureBeganAt);
+        takeTargetAlong();
         const bool targetActive = arm.tipLink >= 0 && session.slidersUsable() && layout.arm();
         // From the wrist the mouse holds nothing: what is dragged could move the arm, and with it the camera, and so run away.
         const bool mouseMayHold = !camera.looksFromWrist();
@@ -337,7 +350,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             if (grab.releasedNow && mayChangePose) {
                 reachTargetFromAnotherPose(target, arm, collision, session.sliders);
             }
-            moveTargetToTip(target, arm, collision, session.sliders.goal);
+            moveTargetToTip(target, arm, session.sliders.goal);
         }
         target.shown = targetActive && !camera.looksFromWrist();
         dragWithTool(menu.inHand, pointer, camera, view, editor);
@@ -351,12 +364,14 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         armOnScreen = physicalJoints ? armWith(arm, *physicalJoints) : armFromSamples;
         linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
         linkPosesInRoom = inRoom(linkPoses);
+        takeTargetAlong();
+        tippingNews.follow(physics, layout, frameStart, toast);
         if (arm.gripperLink >= 0 && !linkPosesInRoom.empty()) camera.followGripper(linkPosesInRoom[arm.gripperLink]);
         camera.followArm();
         const Viewpoint from = camera.viewpoint();
         const SceneView scene{from.eye, from.target, from.verticalFovRadians, tableGrid, lightRig, from.up};
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
-        followLayout(layout, physics.moved(), renderer.meshes(), sceneItems);
+        followLayout(layout, physics.moved(), physics.robotJoints(), renderer.meshes(), sceneItems);
         listDrawItems(sceneItems, target.shown, linkPosesInRoom, drawItems);
         const int viewWidth = viewWidthPixels(view, pixels, windowPoints);
         const int viewHeight = pixels.height;

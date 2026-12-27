@@ -11,20 +11,26 @@ struct ArmLead {
     bool isMeasured = false;     // On the real arm. Then it is there, whatever the physics says.
 };
 
-// An arm in the physics that follows a lead.
+// An arm in the physics that follows a lead. A loose one stands by its own weight, but not while its lead is measured: the real
+// arm tells its angles and not where it stands. Then its base is held where it was placed.
 class LedArm {
 public:
-    LedArm(ArmInWorld arm, const std::vector<double>& joints);
+    LedArm(ArmInWorld arm, const physics::Pose& placed, const std::vector<double>& joints);
 
     void beforeStep(physics::World& world, const ArmLead& lead);
+    void letPassUntilApart(physics::World& world) const { world.letPassUntilApart(arm_.base); }
     std::vector<double> jointsShown(const physics::Playback& playback) const;
     // The share of its voltage that each joint's motor needed in the last moments, from 0 to 1. Without motors there is none.
     const std::vector<double>& loads() const { return loads_; }
+    // By how many radians its base leans more than it was placed. Below 0 it stands straighter. More than on its side it cannot
+    // lean, so one that was placed there never does.
+    double leaning(const physics::World& world) const;
 
 private:
     void setOnPath(physics::World& world, bool isOnPath);
 
     ArmInWorld arm_;
+    physics::Pose placed_;
     std::vector<double> joints_;  // As it began. A fixed joint stays so.
     std::vector<physics::Goal> goals_;
     std::vector<double> loads_;

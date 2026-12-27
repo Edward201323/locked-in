@@ -262,7 +262,7 @@ Range sideRangeOf(const Part& part, int axis) {
 
 void giveUsualMaterial(Part& part) {
     const bool isTable = part.shape == PartShape::Table;
-    part.isAnchored = isTable || !hasMaterial(part);
+    part.isAnchored = isTable;
     makeOf(part, isTable ? kTableTop : kPlastic);
 }
 
