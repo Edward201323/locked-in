@@ -531,7 +531,8 @@ def parts_inside_each_other(c, root, port):
 
 SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, ball_into_a_cup, waits_for_big_files,
              standing_robot, without_the_arm, parts_inside_each_other]
+ALONE = (buttons, waits_for_big_files)  # They measure how fast time goes and how many pictures there are in a second.
 
 
 if __name__ == "__main__":
-    sys.exit(M.run_in_turns([M.named_in_the_command(SCENARIOS)], "physics"))
+    sys.exit(M.run_in_turns([M.for_this_turn(M.named_in_the_command(SCENARIOS), ALONE)], "physics"))

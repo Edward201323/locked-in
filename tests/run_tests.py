@@ -28,10 +28,10 @@ What runs, in order:
     demonstration         streamer/test_demo.py: the recording that comes with the project
     menu                  simulator/test_menu.py: the menu, in the real simulator, but for what the suite alone has
     traced view           simulator/test_traced.py: that it shows what the window should show, whatever one does while it traces
-    play physics          simulator/test_play.py: physics in the real simulator, played, paused and stopped, with parts of every kind
+    play physics          simulator/test_play.py: physics in the real simulator, played, paused and stopped, with parts of every kind, but for what the suite alone has
     arm physics           simulator/test_play_arm.py: the arm with its motors in that physics, and that the real one is sent the same with it on and off
     turns                 tests/test_turn.py: that two jobs run at once, and a measurement alone
-    alone                 simulator/test_menu.py --alone: the scenarios that fail now and then when another program draws or is busy.
+    alone                 simulator/test_menu.py --alone and simulator/test_play.py --alone: the scenarios that fail now and then when another program draws or is busy.
                           Started in a shared place of tests/turn.sh, this script keeps it and the path tracer for the end, and waits for both places
 """
 
@@ -64,10 +64,10 @@ def main() -> int:
         ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
         ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),
         ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
-        ("play physics", [[PYTHON, str(SIM / "test_play.py")]]),
+        ("play physics", [[PYTHON, str(SIM / "test_play.py"), "--shared"]]),
         ("arm physics", [[PYTHON, str(SIM / "test_play_arm.py")]]),
         ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
-        ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"]]),
+        ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
     ]
     names = [word for word in sys.argv[1:] if word != "--no-menu"]
     unknown = [name for name in names if name not in dict(suites)]
