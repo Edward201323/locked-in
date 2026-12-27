@@ -337,6 +337,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         session.stepScreenArm(frameStart, target.grabbed, toast);
 
         physics.leadArm({armFromSamples.modelJoints, session.followsRealArm()});
+        physics.prepare(layout);
         physics.followClock(frameStart);
         const std::optional<std::vector<double>> physicalJoints = physics.armJoints();
         armOnScreen = physicalJoints ? armWith(arm, *physicalJoints) : armFromSamples;

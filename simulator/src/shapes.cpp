@@ -1,6 +1,8 @@
 #include "shapes.h"
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -20,6 +22,60 @@ void addTriangle(Mesh& mesh, const Vertex& a, const Vertex& b, const Vertex& c) 
 void addQuad(Mesh& mesh, const Vertex& a, const Vertex& b, const Vertex& c, const Vertex& d) {
     addTriangle(mesh, a, b, c);
     addTriangle(mesh, a, c, d);
+}
+
+// One of so many places around, `inwards` from the outline, with its normal. They go round to the left when seen from above.
+using Outline = std::function<Vertex(double inwards, int place)>;
+
+// The surface goes from the middle of the bottom outwards, up the wall, over the rim, down inside and back to the middle.
+Mesh makeOpenAtTheTop(const Outline& outline, int places, Vec3 size, double wall) {
+    struct Step {
+        double inwards, z;
+        double outward, up;  // Where the surface looks.
+    };
+    const double rounding = 0.3 * wall, bottom = -size.z / 2, top = size.z / 2;
+    std::vector<std::vector<Step>> strips = {{{0, bottom + rounding, 1, 0}, {0, top - rounding, 1, 0}},
+                                             {{rounding, top, 0, 1}, {wall - rounding, top, 0, 1}},
+                                             {{wall, top - rounding, -1, 0}, {wall, bottom + wall, -1, 0}}};
+    const auto addRound = [&](double inwards, double z, double fromAngle) {
+        const int kSteps = 4;
+        std::vector<Step> strip;
+        for (int i = 0; i <= kSteps; ++i) {
+            const double angle = fromAngle + M_PI / 2 * i / kSteps, outward = std::cos(angle), up = std::sin(angle);
+            strip.push_back({inwards - rounding * outward, z + rounding * up, outward, up});
+        }
+        strips.push_back(strip);
+    };
+    addRound(rounding, bottom + rounding, -M_PI / 2);
+    addRound(rounding, top - rounding, 0);
+    addRound(wall - rounding, top - rounding, M_PI / 2);
+
+    const auto at = [&](const Step& step, int place) {
+        Vertex vertex = outline(step.inwards, place);
+        vertex.position.z = step.z;
+        vertex.normal = vertex.normal * step.outward + Vec3{0, 0, step.up};
+        return vertex;
+    };
+    Mesh mesh;
+    const auto add = [&](const Vertex& a, const Vertex& b, const Vertex& c) {
+        const bool isNothing = length(cross(b.position - a.position, c.position - a.position)) == 0;  // At a sharp corner.
+        if (!isNothing) addTriangle(mesh, a, b, c);
+    };
+    for (int place = 0; place < places; ++place) {
+        for (const std::vector<Step>& strip : strips) {
+            for (size_t i = 0; i + 1 < strip.size(); ++i) {
+                const Vertex above = at(strip[i + 1], place + 1);
+                add(at(strip[i], place), at(strip[i], place + 1), above);
+                add(at(strip[i], place), above, at(strip[i + 1], place));
+            }
+        }
+        const Step below{rounding, bottom, 0, -1}, inside{wall, bottom + wall, 0, 1};
+        add({{0, 0, bottom}, {0, 0, -1}}, at(below, place + 1), at(below, place));
+        add({{0, 0, bottom + wall}, {0, 0, 1}}, at(inside, place), at(inside, place + 1));
+    }
+    mesh.low = size * -0.5;
+    mesh.high = size * 0.5;
+    return mesh;
 }
 
 }
@@ -94,4 +150,27 @@ Mesh makeSphere(double radius, int rings) {
     mesh.low = {-radius, -radius, -radius};
     mesh.high = {radius, radius, radius};
     return mesh;
+}
+
+Mesh makeCup(Vec3 size, double wall) {
+    const int kPlaces = 128;
+    const auto outline = [&](double inwards, int place) {
+        const double angle = 2 * M_PI * (place % kPlaces) / kPlaces, x = std::cos(angle), y = std::sin(angle);
+        const double wide = size.x / 2 - inwards, deep = size.y / 2 - inwards;
+        return Vertex{{wide * x, deep * y, 0}, normalize({deep * x, wide * y, 0})};
+    };
+    return makeOpenAtTheTop(outline, kPlaces, size, wall);
+}
+
+Mesh makeBin(Vec3 size, double wall, double cornerRadius) {
+    const int kSteps = 6, kPlaces = 4 * (kSteps + 1);
+    const auto outline = [&](double inwards, int place) {
+        const int corner = place / (kSteps + 1) % 4;
+        const double angle = (corner + static_cast<double>(place % (kSteps + 1)) / kSteps) * M_PI / 2;
+        const Vec3 outward{std::cos(angle), std::sin(angle), 0};
+        const double left = std::max(inwards, cornerRadius), radius = std::max(cornerRadius - inwards, 0.0);
+        const double x = corner == 0 || corner == 3 ? 1 : -1, y = corner < 2 ? 1 : -1;
+        return Vertex{Vec3{x * (size.x / 2 - left), y * (size.y / 2 - left), 0} + outward * radius, outward};
+    };
+    return makeOpenAtTheTop(outline, kPlaces, size, wall);
 }

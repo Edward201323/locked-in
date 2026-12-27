@@ -48,8 +48,9 @@ struct Moving {
     double turningSpeedAlong(Vec3 direction) const;  // Nor faster than this in the direction, whose length is 1.
 };
 
-// When two shapes that move steadily come nearer to each other than `gap`, if they do within `seconds`.
-std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, Vec3 guess);
+// When two shapes that move steadily come nearer to each other than `gap`, if they do within `seconds`. `now` is how they
+// stand at first, if that is known.
+std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, const Nearest* now);
 
 // When two shapes that come nearer to each other now will be nearest, or `seconds` if that is later.
 double timeNearest(const Moving& a, const Moving& b, double seconds, Vec3 guess);

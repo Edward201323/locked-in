@@ -241,25 +241,26 @@ bool addAlongEdges(const Placed& a, const Placed& b, double rounding, double far
     return found.count > 0;
 }
 
-// The deepest one and those farthest from the ones already picked.
-void keepMostTelling(const ContactPoint* all, int count, ContactPoints& found) {
-    bool isTaken[Outline::kMost]{};
-    int next = 0;
-    for (int i = 1; i < count; ++i) {
-        if (all[i].gap < all[next].gap) next = i;
+// They go round a side. One after the other the corner goes that takes the least area with it, but never the deepest one.
+void keepMostTelling(ContactPoint* all, int count, ContactPoints& found) {
+    int around[Outline::kMost], deepest = 0;
+    for (int i = 0; i < count; ++i) {
+        around[i] = i;
+        if (all[i].gap < all[deepest].gap) deepest = i;
     }
-    while (true) {
-        isTaken[next] = true;
-        found.points[found.count++] = all[next];
-        if (found.count == ContactPoints::kMost) return;
-        double farthest = -1;
+    while (count > ContactPoints::kMost) {
+        int dropped = 0;
+        double least = 1e300;
         for (int i = 0; i < count; ++i) {
-            if (isTaken[i]) continue;
-            double least = 1e300;
-            for (int k = 0; k < found.count; ++k) least = std::min(least, length(all[i].onA - found.points[k].onA));
-            if (least > farthest) farthest = least, next = i;
+            const Vec3 at = all[around[i]].onA, before = all[around[(i + count - 1) % count]].onA;
+            const Vec3 taken = cross(at - before, all[around[(i + 1) % count]].onA - at);
+            const double lost = dot(taken, taken);
+            if (lost < least && around[i] != deepest) least = lost, dropped = i;
         }
+        std::copy(around + dropped + 1, around + count--, around + dropped);
     }
+    for (int i = 0; i < count; ++i) found.points[i] = all[around[i]];
+    found.count = count;
 }
 
 // Corners of `other` against a flat side of `flat`. `sign` is 1 if `flat` is A.
@@ -291,9 +292,7 @@ void addOnFlatSide(const Placed& flat, const Placed& other, double sign, double 
         const Vec3 onFlat = onOther - outward * gap;
         all[count++] = {outline.corners[i].feature, sign > 0 ? onFlat : onOther, sign > 0 ? onOther : onFlat, gap};
     }
-    if (count > ContactPoints::kMost) return keepMostTelling(all, count, found);
-    std::copy(all, all + count, found.points);
-    found.count = count;
+    keepMostTelling(all, count, found);
 }
 
 Vec3 normalOfFlatSide(const Placed& placed, Vec3 direction) {

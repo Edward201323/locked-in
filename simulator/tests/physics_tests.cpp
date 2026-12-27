@@ -6,10 +6,13 @@
 
 #include <algorithm>
 #include <cstring>
+#include <tuple>
 
 #include "arm_tests.h"
 #include "hinge_tests.h"
+#include "hollow_tests.h"
 #include "materials.h"
+#include "physics/hollow.h"
 #include "physics/hull.h"
 #include "physics/mass.h"
 #include "physics/world.h"
@@ -987,20 +990,106 @@ double howFarOutside(const Hull& hull, const std::vector<Vec3>& points) {
     return most;
 }
 
-// A fault that is known: the points where two things touch are worked out one after the other, so the first ones get more
-// than their share.
+// Things with a hollow, of several convex pieces. Their middle is at the origin. All pieces go down to the ground, so that
+// they touch it one by one.
+BodyPlan cupOf(double across, double high, double wall, const Material& material) {
+    const int kSides = 24;
+    const double outside = across / 2, inside = outside - wall;
+    BodyPlan plan;
+    const auto addAround = [&](const std::vector<Vec3>& points) {
+        const Hull hull = hullAround(points);
+        plan.pieces.push_back({shapeOf(hull), {hull.middle, {}}, material});
+    };
+    std::vector<Vec3> floor;
+    for (int side = 0; side < kSides; ++side) {
+        std::vector<Vec3> wallPiece;
+        for (const double end : {side - 0.5, side + 0.5}) {
+            const double angle = 2 * M_PI * end / kSides;
+            const Vec3 outward{std::cos(angle), std::sin(angle), 0};
+            for (const double z : {-high / 2, high / 2}) {
+                wallPiece.push_back(outward * inside + Vec3{0, 0, z});
+                wallPiece.push_back(outward * outside + Vec3{0, 0, z});
+            }
+            for (const double z : {-high / 2, -high / 2 + wall}) floor.push_back(outward * inside + Vec3{0, 0, z});
+        }
+        addAround(wallPiece);
+    }
+    addAround(floor);
+    return plan;
+}
+
+BodyPlan binOf(Vec3 size, double wall, const Material& material) {
+    const Vec3 half = size * 0.5;
+    BodyPlan plan;
+    const auto add = [&](Vec3 low, Vec3 high) {
+        plan.pieces.push_back({box(high - low), {(low + high) * 0.5, {}}, material});
+    };
+    for (const int sign : {-1, 1}) {
+        const double y = sign * (half.y - wall / 2), x = sign * (half.x - wall / 2);
+        add({-half.x, y - wall / 2, -half.z}, {half.x, y + wall / 2, half.z});
+        add({x - wall / 2, -half.y + wall, -half.z}, {x + wall / 2, half.y - wall, half.z});
+    }
+    add({-half.x + wall, -half.y + wall, -half.z}, {half.x - wall, half.y - wall, -half.z + wall});
+    return plan;
+}
+
+// Each point where two things touch must get its share of a hit, whichever is worked out first.
 void testEvenHits() {
-    test("even hit: a box that lands evenly across a bar goes off to the side by up to 7% of its speed, where it should by none");
     const double kFalls = 0.2, speed = std::sqrt(2 * 9.81 * kFalls);
-    for (const double across : {0.02, 0.1, 0.4}) {
+    test("even hit: a box that lands evenly across a bar does not go off to the side, whichever way the two are turned");
+    for (const double degrees : {0.0, 30.0, 90.0}) {
+        for (const double across : {0.02, 0.1, 0.4}) {
+            for (const double bounce : {0.0, 0.75}) {
+                World world;
+                const Material material{1100, 0.9, bounce, 0.02};
+                const Quat turned = turnedBy({0, 0, 1}, degrees);
+                const Mat3 turn = mat3Of(turned);
+                world.add(bodyOf(box({0.02, across, 0.02}), {turn * Vec3{0.03, 0, 0}, turned}, material, Motion::Still));
+                const int thrown = world.add(bodyOf(box({0.08, 0.03, 0.08}), {{0, 0, 0.05 + kFalls}, turned}, material));
+                while (world.seconds() < 0.3) world.step();
+                const double sideways = std::fabs(dot(world.velocity(thrown), turn.y)) / speed;
+                CHECK_MSG(sideways < 0.01, number(degrees) + " degrees, " + number(across) + " m, bounce " + number(bounce) + ": " + number(sideways));
+            }
+        }
+    }
+
+    test("even hit: nor do a cup and a bin of many pieces, on a bar or on a table, and they don't start to turn");
+    for (const double degrees : {0.0, 30.0, 90.0}) {
         for (const double bounce : {0.0, 0.75}) {
-            World world;
-            const Material material{1100, 0.9, bounce, 0.02};
-            world.add(bodyOf(box({0.02, across, 0.02}), {{0.03, 0, 0}, {}}, material, Motion::Still));
-            const int thrown = world.add(bodyOf(box({0.08, 0.03, 0.08}), {{0, 0, 0.05 + kFalls}, {}}, material));
-            while (world.seconds() < 0.3) world.step();
-            const double sideways = std::fabs(world.velocity(thrown).y) / speed;
-            CHECK_MSG(sideways < 0.07, number(across) + " m, bounce " + number(bounce) + ": " + number(sideways));
+            const Material material{620, 0.9, bounce, 0.02};
+            const double kCupHigh = 0.08, kBinHigh = 0.06;
+            const std::tuple<const char*, double, BodyPlan> cups[] = {
+                {"cup", kCupHigh, cupOf(0.07, kCupHigh, 0.0025, material)},
+                {"bin", kBinHigh, binOf({0.12, 0.09, kBinHigh}, 0.003, material)},
+                {"cup of the Toolbox", kCupHigh, cup({0.07, 0.07, kCupHigh}, 0.0025, material)},
+                {"bin of the Toolbox", kBinHigh, bin({0.12, 0.09, kBinHigh}, 0.0025, material)}};
+            for (const auto& [name, high, plan] : cups) {
+                for (const bool isUpsideDown : {false, true}) {
+                    for (const double barAt : {0.01, 0.025, 0.0}) {
+                        const bool isOnBar = barAt > 0;
+                        World world;
+                        const Quat turned = turnedBy({0, 0, 1}, degrees);
+                        const Mat3 turn = mat3Of(turned);
+                        const Vec3 below = isOnBar ? Vec3{0.03, 0.4, 0.02} : Vec3{0.5, 0.5, 0.02};
+                        world.add(bodyOf(box(below), {turn * Vec3{barAt, 0, -0.01}, turned}, material, Motion::Still));
+                        BodyPlan thrown = plan;
+                        thrown.pose = {{0, 0, high / 2 + kFalls},
+                                       isUpsideDown ? turned * turnedBy({1, 0, 0}, 180) : turned};
+                        const int body = world.add(thrown);
+                        while (world.seconds() < 0.26) world.step();
+                        // On the bar, which is not below its middle, it tips over the bar and goes away from it. That is right.
+                        const Vec3 velocity = intoAxesOf(turn, world.velocity(body)), spin = intoAxesOf(turn, world.spin(body));
+                        const double sideways = std::hypot(velocity.y, isOnBar ? 0 : velocity.x) / speed;
+                        const double kReach = 0.05;
+                        const double turning = std::hypot(std::hypot(spin.x, spin.z), isOnBar ? 0 : spin.y) * kReach / speed;
+                        const std::string which = std::string(name) + (isUpsideDown ? " upside down" : "") +
+                                                  (isOnBar ? " on a bar at " + number(barAt) : " on a table") + ", " + number(degrees) + " degrees, bounce " +
+                                                  number(bounce) + ": ";
+                        CHECK_MSG(sideways < 0.01, which + "goes sideways by " + number(sideways));
+                        CHECK_MSG(turning < 0.01, which + "turns by " + number(turning));
+                    }
+                }
+            }
         }
     }
 }
@@ -1274,7 +1363,7 @@ int main(int argc, char** argv) {
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
         {"even hit", testEvenHits},   {"hinge", testHinges},
-        {"motor", testMotors},        {"arm", testArm},
+        {"motor", testMotors},        {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {

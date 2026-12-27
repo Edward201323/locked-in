@@ -207,6 +207,8 @@ Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& want
     Vec3 direction = dot(guess, guess) > 0.5 ? guess * -1 : there.position * -1;
     if (!(length(direction) > 0)) direction = {0, 0, 1};
     const double margins = a.shape->margin + b.shape->margin;
+    const double betweenBalls = length(there.position) - a.shape->coreReach - b.shape->coreReach - margins;
+    if (betweenBalls > wanted.farEnough) return {normalize(there.position), betweenBalls, {}, false};
     const Cores cores = nearestOfCores(here, there, direction, wanted.farEnough + margins, wanted.isRough);
     if (!cores.areApart) {
         Nearest deep = nearestDeep(here, there, guess);
@@ -234,14 +236,15 @@ double Moving::turningSpeedAlong(Vec3 direction) const {
     return length(cross(spin, direction)) * (length(placed.position - centre) + placed.shape->coreReach);
 }
 
-std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, Vec3 guess) {
+std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, const Nearest* now) {
     const int kMostRounds = 40;
     const double closeEnough = 0.1 * std::fabs(gap);
     const double fastest = length(a.velocity - b.velocity) + a.turningSpeed() + b.turningSpeed();
     double time = 0;
+    Vec3 guess;
     for (int round = 0; round < kMostRounds; ++round) {
         const double tooFar = gap + closeEnough + fastest * (seconds - time);
-        const Nearest found = nearest(a.after(time), b.after(time), guess, {tooFar, true});
+        const Nearest found = round == 0 && now ? *now : nearest(a.after(time), b.after(time), guess, {tooFar, true});
         if (found.gap > tooFar) return std::nullopt;
         const double left = found.gap - gap;
         if (left <= closeEnough) return time;

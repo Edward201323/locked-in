@@ -30,6 +30,9 @@ std::shared_ptr<const ReadyMesh> makeReady(Mesh mesh) {
                                                        ready->welded.indices);
     ready->solid = std::make_shared<const Solid>(ready->welded);
     ready->body = std::async(std::launch::deferred, [&welded = ready->welded] { return stlBodyOf(welded); }).share();
+    ready->pieces = std::async(std::launch::deferred, [&of = *ready] {
+        return piecesOf(of.welded, of.body.get(), of.piecesAreCalledOff);
+    }).share();
     ready->fingerprint = fingerprint(reinterpret_cast<const char*>(ready->mesh.vertices.data()),
                                      ready->mesh.vertices.size() * sizeof(float));
     return ready;

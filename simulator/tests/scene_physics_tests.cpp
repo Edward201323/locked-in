@@ -70,6 +70,9 @@ struct Fallen {
 
 Fallen letFall(const SceneLayout& layout, double seconds) {
     Fallen fallen;
+    for (const Part& part : layout.parts) {
+        if (part.stl) part.stl->pieces.wait();
+    }
     fallen.physics.play(layout);
     for (const Part& part : layout.parts) fallen.placed[part.id] = worldFromPart(part, layout.floorZ);
     for (long picture = std::lround(seconds / kPicture); picture > 0; --picture) fallen.physics.letTimePass(kPicture);
@@ -349,6 +352,78 @@ void testStlParts(const std::string& folder) {
     CHECK_MSG(landed.movedMetres(1) < 0.001 && landed.turnedDegrees(1) < 0.5, words(middleOf(landed.physics.moved().at(1))));
 }
 
+// 7 cm across and 8 cm high, with a floor of 3 mm and a wall of 2.5 mm. In millimetres.
+std::vector<Triangle> cupTriangles() {
+    return turnedRound({{0, 0}, {35, 0}, {35, 80}, {32.5, 80}, {32.5, 3}, {0, 3}}, 64);
+}
+
+void testHollowParts(const std::string& folder) {
+    test("scene physics: a ball that is dropped into a cup from a file comes to rest on the cup's inner floor and stays there");
+    const Part cup = partOfFile(1, cupTriangles(), folder), ball = partOf(2, PartShape::Ball, cube(0.03), 0.004, 0.003, 0.12);
+    for (const double stretch : {1.0, 1.5}) {
+        Part sized = cup;
+        sized.sizeMetres = cup.sizeMetres * stretch;
+        Fallen dropped = letFall({0, {sized, ball}, 9.8}, 3);
+        const Vec3 inCup = middleOf(dropped.physics.moved().at(2));
+        CHECK_NEAR(inCup.z, 0.003 * stretch + 0.015, 0.0005);
+        CHECK_MSG(std::hypot(inCup.x, inCup.y) < 0.0325 * stretch - 0.015 + 0.0005, words(inCup));
+        while (dropped.physics.seconds() < 13) dropped.physics.letTimePass(kPicture);
+        CHECK_MSG(length(middleOf(dropped.physics.moved().at(2)) - inCup) < 0.0005, words(middleOf(dropped.physics.moved().at(2))));
+        CHECK_MSG(dropped.movedMetres(1) < 0.0005, number(dropped.movedMetres(1)));
+    }
+
+    test("scene physics: a ball that is dropped into a cup or a bin rests on its inner floor, however large it is");
+    for (const PartShape shape : {PartShape::Cup, PartShape::Bin}) {
+        for (const Vec3 size : {Vec3{0.07, 0.07, 0.07}, Vec3{0.12, 0.09, 0.05}, Vec3{0.05, 0.05, 0.2}}) {
+            const Part container = partOf(1, shape, size, 0.1, -0.05, 0);
+            const Fallen dropped = letFall({-0.2, {container, partOf(2, PartShape::Ball, cube(0.03), 0.104, -0.047, size.z + 0.05)}, 9.8}, 3);
+            const Vec3 inside = middleOf(dropped.physics.moved().at(2)) - Vec3{0.1, -0.05, -0.2};
+            CHECK_NEAR(inside.z, wallMetres(container) + 0.015, 0.0005);
+            CHECK_MSG(std::fabs(inside.x) < size.x / 2 - 0.017 && std::fabs(inside.y) < size.y / 2 - 0.017, words(inside));
+            CHECK_MSG(dropped.movedMetres(1) < 0.0005, number(dropped.movedMetres(1)));
+        }
+    }
+
+    test("scene physics: a ring from a file falls over a peg to the ground");
+    const Part ring = partOfFile(1, turnedRound({{10, 0}, {20, 0}, {20, 10}, {10, 10}}, 48), folder);
+    Part above = ring;
+    above.xMetres = 0.001, above.upMetres = 0.08;
+    const Fallen onPeg = letFall({0, {above, anchored(partOf(2, PartShape::Cylinder, {0.016, 0.016, 0.06}, 0, 0, 0))}, 9.8}, 2);
+    CHECK_VEC(middleOf(onPeg.physics.moved().at(1)), (Vec3{0, 0, 0.005}), 0.0025);
+    CHECK_MSG(onPeg.turnedDegrees(1) < 200 && middleOf(onPeg.physics.moved().at(1)).z < 0.0055, words(middleOf(onPeg.physics.moved().at(1))));
+
+    test("scene physics: a box fits into the notch of an L without touching the hull that used to fill it");
+    const Part l = anchored(partOfFile(1, together(boxTriangles({0, 0, 0}, {80, 30, 20}), boxTriangles({0, 0, 20}, {20, 30, 80})), folder));
+    const double kGap = 0.001;
+    const Part inNotch = partOf(2, PartShape::Box, {0.04, 0.03, 0.04}, -0.02 + kGap + 0.02, 0, 0.02);
+    const Fallen rests = letFall({0, {l, inNotch}, 9.8}, 1);
+    CHECK_MSG(rests.movedMetres(2) < 0.0001 && rests.turnedDegrees(2) < 0.05, number(rests.movedMetres(2)));
+
+    test("scene physics: a file with a hole or with faces that look the wrong way is as full as its hull, and says so");
+    std::vector<Triangle> open = cupTriangles(), muddled = cupTriangles();
+    open.erase(open.begin(), open.begin() + 64);  // The outside of its bottom.
+    for (size_t i = 0; i < muddled.size() / 2; ++i) std::swap(muddled[i][0], muddled[i][1]);
+    for (const std::vector<Triangle>& triangles : {open, muddled}) {
+        const Part part = partOfFile(1, triangles, folder);
+        CHECK(!part.stl->body.get().isInsideKnown && part.stl->pieces.get().hulls.size() == 1);
+    }
+    CHECK(cup.stl->body.get().isInsideKnown);
+
+    test("scene physics: Play and Step wait for the pieces of a part and begin by themselves, and Stop calls that off");
+    for (const bool isStep : {false, true}) {
+        const SceneLayout layout{0, {partOfFile(1, cupTriangles(), folder), ball}, 9.8};
+        ScenePhysics physics;
+        isStep ? physics.step(layout) : physics.play(layout);
+        CHECK(physics.isWaiting() && !physics.isOn() && physics.moved().empty());
+        physics.stop();
+        CHECK(!physics.isWaiting());
+        isStep ? physics.step(layout) : physics.play(layout);
+        CHECK(waitUntil([&] { return physics.prepare(layout), physics.isOn(); }, 20));
+        CHECK(!physics.isWaiting() && physics.isPlaying() == !isStep && physics.moved().size() == 2);
+        CHECK_NEAR(physics.seconds(), isStep ? kPicture : 0, 1e-12);
+    }
+}
+
 struct SceneWithArm {
     Arm arm;
     MeshFiles meshes;
@@ -421,7 +496,7 @@ void testArmInScene() {
             farthestBehind = std::max(farthestBehind, apart(*run.armJoints(), swept(i * kPicture)));
         }
         const double boxMoved = hasBox && !isAnchored ? length(middleOf(run.moved().at(77)) - middleOf(worldFromPart(box, layout.floorZ))) : 0;
-        return std::tuple(run, farthestBehind, boxMoved);
+        return std::tuple(std::move(run), farthestBehind, boxMoved);
     };
     const auto [alone, behind, none] = sweep(false, false);
     CHECK_MSG(behind < 4, number(behind));
@@ -433,6 +508,53 @@ void testArmInScene() {
     const int pan = scene.arm.jointMaps[0].modelJoint;
     CHECK_NEAR(stopped.motorLoads()[pan], 1, 0.005);
     CHECK(pushing.motorLoads()[pan] < 0.5);
+
+    test("scene physics: the arm picks up a ball, drops it into a cup, lifts the cup by its wall and puts it down elsewhere with the ball in it");
+    struct Key {
+        double seconds;
+        Pose degrees;  // The last one is how far the gripper is open.
+    };
+    const double kOpen = 0.35, kShut = 0;
+    const auto poseOf = [](double pan, double lift, double elbow, double flex, double gripper) { return Pose{pan, lift, elbow, flex, -13, gripper}; };
+    const auto atBall = [&](double gripper) { return poseOf(32.27, 8.63, 34.8, 59.46, gripper); };
+    const auto overCup = [&](double gripper) { return poseOf(-14.25, -0.31, -0.28, 93.5, gripper); };
+    const auto atWall = [&](double gripper) { return poseOf(-14.55, 1.33, 25.4, 76.17, gripper); };
+    const auto putDown = [&](double gripper) { return poseOf(-54.01, 0.88, 24.95, 74.07, gripper); };
+    const std::vector<Key> keys = {
+        {0, poseOf(32.27, -5.29, 21.67, 81.52, kOpen)}, {1.2, atBall(kOpen)}, {1, atBall(kShut)}, {0.2, atBall(kShut)},
+        {1.2, poseOf(32.27, -5.29, 21.67, 81.52, kShut)}, {1.6, overCup(kShut)}, {0.5, overCup(kOpen)}, {0.8, overCup(kOpen)},
+        {1, poseOf(-14.55, -15.61, 25.65, 80.86, kOpen)}, {1, atWall(kOpen)}, {1, atWall(kShut)}, {0.2, atWall(kShut)},
+        {1.2, poseOf(-14.55, -10.11, 20.18, 84.84, kShut)}, {2, poseOf(-54.01, -6.29, 16.51, 84.68, kShut)}, {1.2, putDown(kShut)}, {0.5, putDown(kOpen)}, {1, putDown(kOpen)}};
+    const size_t kPickedUp = 4, kDropped = 7, kLifted = 12, kCarried = 13;
+    SceneLayout withCup = scene.layout;
+    const Part ball = partOf(77, PartShape::Ball, cube(0.03), 0.2, -0.1, withCup.arm().upMetres);
+    const Part cup = partOf(78, PartShape::Cup, cube(0.07), 0.24, 0.05, withCup.arm().upMetres);
+    withCup.parts.push_back(ball), withCup.parts.push_back(cup);
+    const double tableZ = withCup.floorZ + withCup.arm().upMetres;
+    ScenePhysics hand;
+    hand.leadArm({scene.joints(keys[0].degrees), false});
+    hand.play(withCup);
+    const auto ballInCup = [&] { return transformPoint(inverse(hand.moved().at(78)), middleOf(hand.moved().at(77))); };
+    const auto isInCup = [&] { return std::hypot(ballInCup().x, ballInCup().y) < 0.035 - 0.0025 - 0.015 + 0.0005 && std::fabs(ballInCup().z + 0.035 - 0.0025 - 0.015) < 0.001; };
+    for (size_t key = 1; key < keys.size(); ++key) {
+        const long pictures = std::lround(keys[key].seconds / kPicture);
+        for (long i = 1; i <= pictures; ++i) {
+            const double share = (1 - std::cos(M_PI * i / pictures)) / 2;
+            Pose degrees;
+            for (size_t k = 0; k < degrees.size(); ++k) degrees[k] = keys[key - 1].degrees[k] * (1 - share) + keys[key].degrees[k] * share;
+            hand.leadArm({scene.joints(degrees), false});
+            hand.letTimePass(kPicture);
+            if (key > kDropped) CHECK_MSG(isInCup(), "key " + number(key) + ": " + words(ballInCup()));
+        }
+        const double ballUp = middleOf(hand.moved().at(77)).z - tableZ, cupUp = middleOf(hand.moved().at(78)).z - tableZ - 0.035;
+        if (key == kPickedUp) CHECK_MSG(ballUp > 0.06, number(ballUp));
+        if (key == kDropped) CHECK_MSG(isInCup() && cupUp < 0.0005, words(ballInCup()));
+        if (key == kLifted || key == kCarried) CHECK_MSG(cupUp > 0.03, number(cupUp));
+    }
+    const Vec3 end = middleOf(hand.moved().at(78));
+    CHECK_NEAR(end.z - tableZ, 0.035, 0.0005);
+    CHECK_MSG(length(end - Vec3{0.17, 0.17, end.z}) < 0.02, words(end));
+    CHECK_NEAR(turned(hand.moved().at(78), {0, 0, 1}).z, 1, 1e-5);
 
     test("scene physics: the same start and the same lead give the arm and the box the same motion, to the last bit");
     const auto [again, behindAgain, movedAgain] = sweep(true, false);
@@ -487,4 +609,5 @@ void testScenePhysics(const std::string& folder) {
     testTipping();
     testRuns();
     testStlParts(folder);
+    testHollowParts(folder);
 }

@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "math3d.h"
@@ -197,6 +198,26 @@ inline std::vector<Triangle> cylinderTriangles(double radius, double height, int
         triangles.push_back({b0, t1, t0});
         triangles.push_back({Vec3{0, 0, height}, t0, t1});
         triangles.push_back({Vec3{0, 0, 0}, b1, b0});
+    }
+    return triangles;
+}
+
+// What a line of points, each at a distance from the z axis and a height, leaves behind when it goes round. The line has to
+// come back to the axis or to where it began, with the solid on its left.
+inline std::vector<Triangle> turnedRound(const std::vector<std::pair<double, double>>& line, int sides) {
+    std::vector<Triangle> triangles;
+    for (size_t i = 0; i < line.size(); ++i) {
+        const auto [fromAxis, low] = line[i];
+        const auto [toAxis, high] = line[(i + 1) % line.size()];
+        for (int side = 0; side < sides; ++side) {
+            const auto at = [&](double far, double z, int corner) {
+                const double angle = 2 * M_PI * (corner % sides) / sides;
+                return Vec3{far * std::cos(angle), far * std::sin(angle), z};
+            };
+            const Vec3 a = at(fromAxis, low, side), b = at(fromAxis, low, side + 1), c = at(toAxis, high, side + 1), d = at(toAxis, high, side);
+            if (fromAxis > 0) triangles.push_back({a, b, c});
+            if (toAxis > 0) triangles.push_back({a, c, d});
+        }
     }
     return triangles;
 }

@@ -50,8 +50,9 @@ public:
     void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
     // The tables and the robot that follows the arm stay as they are while the arm is at work.
     void lockSurroundings(bool locked) { surroundingsAreLocked_ = locked; }
-    // While physics is on, playing or paused, nothing can be changed. Whatever would change something says so then.
-    bool allIsLocked() const { return physics_.isOn(); }
+    // While physics is on, playing or paused, or about to begin, nothing can be changed. Whatever would change something says
+    // so then.
+    bool allIsLocked() const { return physics_.isOn() || physics_.isWaiting(); }
     bool refusesAsPhysicsIsOn();
     bool isLocked(const Part& part) const;
     // The arm on the table the program starts with.

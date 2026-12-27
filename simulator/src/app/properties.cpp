@@ -276,6 +276,18 @@ double densityAt(double fraction) {
     return kDensityKgPerM3.nearestTo(roundedTo(density, twoDigits));
 }
 
+// How it touches, where that is not as it looks. Nothing if there is nothing to say.
+std::string hollowsWords(const Part& part) {
+    if (!part.stl) return "";
+    if (!part.stl->hasPiecesReady()) return "Where it is hollow is still being worked out.";
+    if (!part.stl->body.get().isInsideKnown) return kInsideUnknownWords;
+    const Vec3 stretch = stretchOf(part);
+    const double millimetres = part.stl->pieces.get().farthestOff * std::max({stretch.x, stretch.y, stretch.z}) * 1000;
+    const double kNotWorthSaying = 0.25;
+    if (millimetres < kNotWorthSaying) return "";
+    return "Where it is hollow, it touches up to " + formatted("%.1f mm", millimetres) + " beside what you see.";
+}
+
 void drawPhysics(Column& column, SceneEditor& editor) {
     Part anchored = *editor.selected();
     if (column.ui.toggle(column.left, column.y, column.width, "Anchored", anchored.isAnchored, !editor.allIsLocked())) {
@@ -286,6 +298,7 @@ void drawPhysics(Column& column, SceneEditor& editor) {
     column.ui.textEndingAt(column.left + column.width, column.y, kLineHeight, massWords(massKg(*editor.selected())),
                            theme::textSize, theme::ink);
     column.y += kLineHeight;
+    if (const std::string words = hollowsWords(*editor.selected()); !words.empty()) column.note(words);
     const auto slider = [&](int id, const char* label, double Part::*member) {
         drawPartSlider(
             column, editor, id, label, [&](const Part& part) { return part.*member; },

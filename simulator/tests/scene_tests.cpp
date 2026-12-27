@@ -75,9 +75,9 @@ std::vector<Vec3> pointsOf(const Part& part) {
     std::vector<Vec3> points;
     const Vec3 half = part.sizeMetres * 0.5;
     const auto add = [&](double x, double y, double z) { points.push_back({x * half.x, y * half.y, z * half.z}); };
-    if (part.shape == PartShape::Box) {
+    if (part.shape == PartShape::Box || part.shape == PartShape::Bin) {
         for (int i = 0; i < 8; ++i) add(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1);
-    } else if (part.shape == PartShape::Cylinder) {
+    } else if (part.shape == PartShape::Cylinder || part.shape == PartShape::Cup) {
         for (int i = 0; i < 720; ++i) {
             for (const double z : {-1.0, 1.0}) add(std::cos(i * M_PI / 360), std::sin(i * M_PI / 360), z);
         }
@@ -141,6 +141,8 @@ void testParts(const std::string& folder) {
     const std::vector<Part> parts = {partOf(PartShape::Box, {0.04, 0.06, 0.02}),
                                      partOf(PartShape::Ball, {0.05, 0.03, 0.08}),
                                      partOf(PartShape::Cylinder, {0.05, 0.03, 0.08}),
+                                     partOf(PartShape::Cup, {0.05, 0.03, 0.08}),
+                                     partOf(PartShape::Bin, {0.05, 0.03, 0.08}),
                                      partOf(makeReady(wedge(folder)))};
 
     test("scene: however a part is turned, its lowest point is as far up from the floor as it says");
@@ -456,6 +458,8 @@ SavedScene sceneWithEverything(const std::string& folder) {
     robot.joints.clear();
     robot.followsArm = true;
     parts.push_back(robot);
+    parts.push_back(partOf(PartShape::Cup, {0.07, 1.0 / 15, 0.08}));
+    parts.push_back(partOf(PartShape::Bin, {1.0 / 7, 0.09, 0.05}));
     for (size_t i = 0; i < parts.size(); ++i) {
         parts[i].id = static_cast<int>(i) + 1;
         parts[i].name = "part <" + std::to_string(i) + "> & \"more\"";
@@ -533,6 +537,7 @@ void testSceneFiles(const std::string& folder) {
 
     test("scene file: saving again takes away the STL files that are not used any more, and no others");
     SavedScene smaller = saved;
+    smaller.layout.parts.resize(smaller.layout.parts.size() - 2);  // Without the cup and the bin.
     smaller.layout.parts.erase(smaller.layout.parts.begin() + 4, smaller.layout.parts.end() - 4);
     writeFile(path + "/mine.stl", "somebody's");
     writeFile(path + "/part-of-something.stl", "somebody's");
@@ -728,6 +733,12 @@ void testMaterials(const std::string& folder) {
     CHECK_NEAR(weigh(partOf(PartShape::Ball, {0.1, 0.1, 0.1}), 1100), M_PI * 0.1 * 0.1 * 0.1 / 6 * 1100, 1e-12);
     CHECK_NEAR(weigh(partOf(PartShape::Cylinder, {0.1, 0.1, 0.2}), 7850), M_PI * 0.05 * 0.05 * 0.2 * 7850, 1e-12);
     const double kRoundedOffOneCorner = 0.03 * 0.03 - M_PI * 0.03 * 0.03 / 4;
+    const Vec3 size{0.07, 0.06, 0.05};
+    const double wall = wallMetres(partOf(PartShape::Cup, size)), whole = size.x * size.y * size.z;
+    const double hollow = (size.x - 2 * wall) * (size.y - 2 * wall) * (size.z - wall);
+    CHECK_NEAR(wall, 0.0025, 0);
+    CHECK_NEAR(weigh(partOf(PartShape::Cup, size), 620), M_PI / 4 * (whole - hollow) * 620, 1e-12);
+    CHECK_NEAR(weigh(partOf(PartShape::Bin, size), 620), (whole - hollow) * 620, 1e-12);
     CHECK_NEAR(weigh(partOf(PartShape::Table, {0.6, 0.4, 0.1}), 700), 70 * (0.24 - 4 * kRoundedOffOneCorner), 1e-12);
 
     test("scene: a part from a file weighs what its mesh holds, also stretched, turned or with its faces inside out");
@@ -754,6 +765,7 @@ void testMaterials(const std::string& folder) {
     test("scene: a part of plastic is drawn as parts were before materials had a look, whatever its shape and color");
     std::vector<Part> plastic = {partOf(PartShape::Box, {0.04, 0.05, 0.06}), partOf(PartShape::Ball, {0.04, 0.05, 0.06}),
                                  partOf(PartShape::Cylinder, {0.04, 0.05, 0.06}), partOf(makeReady(wedge(folder))),
+                                 partOf(PartShape::Cup, {0.04, 0.05, 0.06}), partOf(PartShape::Bin, {0.04, 0.05, 0.06}),
                                  tableOf({0.6, 0.4, 0.1}, 0, 0, 0)};
     for (size_t i = 0; i < plastic.size(); ++i) {
         plastic[i].color = {0.17 * i, 0.9 - 0.2 * i, 0.2 + 0.15 * i};

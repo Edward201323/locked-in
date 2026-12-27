@@ -9,7 +9,7 @@
 namespace {
 
 auto valuesOf(const PartMeshKey& key) {
-    return std::tie(key.shape, key.width, key.depth, key.height, key.bevel, key.stl);
+    return std::tie(key.shape, key.width, key.depth, key.height, key.bevel, key.stl, key.wall);
 }
 
 double bevelFor(std::initializer_list<double> sides) {
@@ -45,6 +45,9 @@ PartMeshKey meshKeyOf(const Part& part) {
         case PartShape::Box:
         case PartShape::Table:
             return {part.shape, size.x, size.y, size.z, bevelFor({size.x, size.y, size.z}), nullptr};
+        case PartShape::Cup:
+        case PartShape::Bin:
+            return {part.shape, size.x, size.y, size.z, bevelFor({size.x, size.y, size.z}), nullptr, wallMetres(part)};
         case PartShape::Cylinder: {
             const double width = std::max(size.x, size.y);
             return {part.shape, width, width, size.z, bevelFor({width, size.z}), nullptr};
@@ -73,7 +76,10 @@ Vec3 stretchOfMesh(const Part& part) {
 }
 
 Mesh makeMeshFor(const PartMeshKey& key) {
+    const Vec3 size{key.width, key.depth, key.height};
     if (key.shape == PartShape::Ball) return makeSphere(0.5, 64);
+    if (key.shape == PartShape::Cup) return makeCup(size, key.wall);
+    if (key.shape == PartShape::Bin) return makeBin(size, key.wall, cornerRadiusOf(key));
     Mesh mesh = makeSlab({key.width, key.depth, key.height, cornerRadiusOf(key), key.bevel, key.bevel});
     const float half = static_cast<float>(key.height / 2);
     for (size_t v = 0; v < mesh.vertices.size(); v += kFloatsPerVertex) mesh.vertices[v + 2] += half;

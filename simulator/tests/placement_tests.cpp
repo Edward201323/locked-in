@@ -185,6 +185,23 @@ void testUpAndDown(const std::string& folder) {
     const Vec3 inside = placement.levelWay(inHole, inHole.parts[1], {0.1, 0, 0});
     CHECK_MSG(inside.x > 0.0003 && inside.x < 0.0006, "it can go " + number(inside.x) + " in the hole");
 
+    test("placing: a ball can be let down into a cup or a bin, and be moved in it as far as the wall");
+    for (const PartShape shape : {PartShape::Cup, PartShape::Bin}) {
+        const Part container = partOf(1, shape, {0.07, 0.07, 0.07}, 0, 0);
+        const double wall = wallMetres(container);
+        const SceneLayout above = layoutOf({container, partOf(2, PartShape::Ball, {0.03, 0.03, 0.03}, 0.005, 0, 0.1)});
+        const Placement::StraightWay let = placement.straightWay(above, above.parts[1], {0, 0, -0.1});
+        CHECK_NEAR(let.done.z, wall - 0.1, kTouching);
+        CHECK(let.stoppedBy == 1);
+        const SceneLayout in = with(above, movedBy(above.parts[1], let.done));
+        CHECK(placement.insideEachOther(in).empty() && !placement.hindrance(above, in) && !placement.hangsInTheAir(in, in.parts[1]));
+        const Vec3 toWall = placement.levelWay(in, in.parts[1], {0.1, 0, 0});
+        CHECK_NEAR(toWall.x, 0.035 - wall - 0.015 - 0.005, 0.0001);
+        CHECK(!placement.insideEachOther(with(in, movedBy(in.parts[1], {0, 0, -0.0002}))).empty());
+        CHECK(!placement.insideEachOther(with(in, movedBy(in.parts[1], {0.0127, 0, 0}))).empty());
+        CHECK(placement.carriedBy(in, 1, true) == std::vector<int>({2}));
+    }
+
     test("placing: what stands on a part goes along when its top goes up, and what stands on that too");
     const SceneLayout tower = layoutOf({boxOf(1, {0.2, 0.2, 0.05}, 0, 0), boxOf(2, kSize, 0.05, 0, 0.05),
                                         boxOf(3, kSize, 0.05, 0, 0.09), boxOf(4, kSize, -0.05, 0, 0.06),

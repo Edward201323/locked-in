@@ -5,6 +5,7 @@
 
 #include "led_arm.h"
 #include "physics/world.h"
+#include "piece_work.h"
 #include "scene_layout.h"
 
 // From the axes of parts to the room, by the parts' ids.
@@ -27,9 +28,13 @@ public:
 
     bool isOn() const { return run_.has_value(); }
     bool isPlaying() const { return run_ && run_->isPlaying; }
+    // For the pieces of an STL part. It goes on by itself once they are ready, and stop calls it off.
+    bool isWaiting() const { return waitingFor_ != WaitingFor::Nothing; }
     double seconds() const { return run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }  // The parts that can move, while it is on.
 
+    // Once a frame, and before anything plays: works out beside the window's thread how the STL parts touch.
+    void prepare(const SceneLayout& placed);
     // Once a frame: where the arm is without physics. Nothing goes the other way. What is sent to the arm, streamed or recorded
     // comes from the lead and never from here.
     void leadArm(ArmLead lead) { armLead_ = std::move(lead); }
@@ -38,9 +43,10 @@ public:
     std::optional<std::vector<double>> armJoints() const;
     std::vector<double> motorLoads() const;  // By joint, from 0 to 1. None if physics has no motors to move.
 
+    // Both wait first if a part is not ready.
     void play(const SceneLayout& placed);  // Goes on if it was paused.
-    void pause();
     void step(const SceneLayout& placed);  // Goes on by one picture and stays paused there.
+    void pause();
     void stop();
     void letTimePass(double realSeconds);
     void followClock(double now);  // Once a frame, with the time in seconds.
@@ -53,11 +59,14 @@ private:
         double seconds = 0;
         bool isPlaying = false;
     };
+    enum class WaitingFor { Nothing, Play, Step };
     void beginUnlessOn(const SceneLayout& placed);
     void goOn(double seconds);
     void noteWhereAllIs();
 
     double clock_ = 0;
+    PieceWork pieceWork_;
+    WaitingFor waitingFor_ = WaitingFor::Nothing;
     std::optional<Run> run_;
     PartPlaces moved_;
     ArmLead armLead_;

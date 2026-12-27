@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <vector>
 
 #include "mass.h"
@@ -18,6 +19,11 @@ struct Hull {
 // large ones, and where it is round its hull stands out a little. Points in one plane or on one line get a millimetre of
 // thickness.
 Hull hullAround(std::vector<Vec3> points);
+
+// The film itself, as triangles that go round to the left when seen from outside. What stands out by less than 0.02 % of
+// the size is left out.
+using Triangle = std::array<Vec3, 3>;
+std::vector<Triangle> filmAround(std::vector<Vec3> points);
 
 // Around the middle of the hull, which moves to middle times stretch.
 ShapePtr shapeOf(const Hull& hull, Vec3 stretch = {1, 1, 1});

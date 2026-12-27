@@ -394,6 +394,79 @@ def box_from_a_file(c, root, port):
     c("the turned ones fell over", all(places(run["later"])[f"turned {shape}"].from_(places(run["start"])[f"turned {shape}"]) > 0.005 for shape in ("box", "stl")), places(run["later"]))
 
 
+def ball_into_a_cup(c, root, port):
+    """A cup and a bin from the Toolbox hold what falls into them. A ball can also be put into them before Play, and a saved scene has them again."""
+    folder = M.make_folder(root, "cup", {})
+    wall, radius = 0.0025, 0.02
+    run = M.simulate(folder, port, [
+        "wait 0.2", *M.from_toolbox("Cup", "Ball", "Bin", "Ball"), "click-on cup-1", *M.typed("Part X", "25"), *M.typed("Part Y", "-12"), "click-on bin-1", *M.typed("Part X", "10"), *M.typed("Part Y", "-14"), *M.typed("Part height", "7"), *M.made_of("Wood"),
+        *(step for ball, x, y in (("ball-1", "25.5", "-12.3"), ("ball-2", "12", "-13")) for step in (f"click-on {ball}", *M.typed("Part up", "20"), *M.typed("Part X", x), *M.typed("Part Y", y))),
+        "wait 0.1", "state above", "click-on Play physics", "wait 0.05", "state begun", "wait 2", "state fallen", "shot fallen", "click-on Stop physics", "wait 0.1", "state stopped",
+        "click-on ball-1", "click-on Put down", "click-on ball-2", "click-on Put down", "wait 0.1", "state put_in", *M.save_as("cups"), "click-on Play physics", "wait 1", "state at_rest", "click-on Stop physics", "wait 0.1",
+        *M.NEW, "wait 0.2", "state new", *open_scene("cups"), "state opened", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    shapes = {name: thing.shape for name, thing in M.things(run["above"]).items()}
+    c("the Toolbox gives a cup and a bin", (shapes["cup-1"], shapes["bin-1"]) == ("cup", "bin"), shapes)
+    c("Play begins at once", run["begun"]["physics"] == "playing", run["begun"]["physics"])
+    for ball, vessel in (("ball-1", "cup-1"), ("ball-2", "bin-1")):
+        size = [side / 100 for side in M.things(run["above"])[vessel].size]
+        for name in ("fallen", "put_in", "at_rest"):
+            now, around = places(run[name])[ball], places(run[name])[vessel]
+            c.near(f"{name}: {ball} is on the floor of {vessel}", now.z - (around.z - size[2] / 2), wall + radius, 0.0005)
+            c(f"... and between its walls", abs(now.x - around.x) < size[0] / 2 - wall - radius + 0.0005 and abs(now.y - around.y) < size[1] / 2 - wall - radius + 0.0005, (now, around))
+        c(f"{vessel} does not go anywhere", places(run["fallen"])[vessel].from_(places(run["above"])[vessel]) < 0.0005, (places(run["above"])[vessel], places(run["fallen"])[vessel]))
+        c(f"what was put into {vessel} stays as it was put", places(run["at_rest"])[ball].from_(places(run["put_in"])[ball]) < 0.0005, (places(run["put_in"])[ball], places(run["at_rest"])[ball]))
+    c("Stop puts all of them back, to the last digit", not moved_parts(run["above"], run["stopped"]) and run["stopped"]["parts"] == run["above"]["parts"], moved_parts(run["above"], run["stopped"]))
+    c("nothing is said to be inside something else", not any(run[name]["inside_each_other"] for name in ("above", "put_in", "opened")) and run["put_in"]["status_is_warning"] == "0", (run["put_in"]["inside_each_other"], run["put_in"]["status"]))
+    c("a saved scene has them again", "cup-1" not in M.things(run["new"]) and all(run["opened"][key] == run["put_in"][key] for key in ("parts", "materials", "places")), (run["opened"]["parts"], run["put_in"]["parts"]))
+
+
+def put_in_the_middle(source: pathlib.Path, target: pathlib.Path) -> tuple:
+    """Copies an STL file so that its middle is at the origin, as the files of scenes have it. Returns its size in metres."""
+    data = source.read_bytes()
+    triangles = list(struct.iter_unpack("<12fH", data[84:]))
+    ends = [(min(t[k] for t in triangles for k in (3 + axis, 6 + axis, 9 + axis)), max(t[k] for t in triangles for k in (3 + axis, 6 + axis, 9 + axis))) for axis in range(3)]
+    middle = [(low + high) / 2 for low, high in ends] * 3
+    target.write_bytes(data[:84] + b"".join(struct.pack("<12fH", *t[:3], *(at - off for at, off in zip(t[3:12], middle)), 0) for t in triangles))
+    return tuple(high - low for low, high in ends)
+
+
+def waits_for_big_files(c, root, port):
+    """Files with many triangles take seconds until it is known where they are hollow. The window goes on meanwhile, and Play begins by itself then."""
+    folder = M.make_folder(root, "waits", {})
+    scene = folder / "scenes" / "files"
+    scene.mkdir(parents=True)
+    names = ("under_arm_so101_v1", "upper_arm_so101_v1", "moving_jaw_so101_v1", "base_so101_v2", "wrist_roll_pitch_so101_v2")
+    sizes = [put_in_the_middle(HERE / "model" / "assets" / f"{name}.stl", scene / f"{n}.stl") for n, name in enumerate(names)]
+    write_scene(folder, "files", [part(f"file-{n}", "stl", size, (0.3 - 0.15 * n, 0.45, 0.2), file=f"{n}.stl") for n, size in enumerate(sizes)])
+    run = M.simulate(folder, port, [
+        *open_scene("files"), "click-on + Part", "click-on file-0", "wait 0.1", "click-on Appearance", "click-on Transform", "wait 0.1", "state opened", "click-on Play physics", "wait 0.1", "state waiting", "wait 1", "state waiting_on", "click-on Delete", "wait 0.1", "state refused",
+        "close", "wait 0.2", "state leaving", "click-on Cancel", "wait 0.1", "state stays",
+        "click-on Cancel Play", "wait 0.1", "state called_off", f"drop {scene / '0.stl'}|{scene / '1.stl'}", "wait 0.1", "click-on Play physics", "wait 0.1", "state files", "click-on Cancel", "wait 0.1", "state no_files", "click-on Cancel Play", "wait 0.3", "click-on Play physics", "wait-for physics playing 90", "state begun", "wait 1", "state later", "click-on Stop physics", "wait 0.1", "state ready",
+        "wait 1", "state ready_on", "click-on Play physics", "wait 0.05", "state again", "quit"], M.STUDIO, timeout=200)
+    c.ran_clean(run)
+    opened, waiting, begun = run["opened"], run["waiting"], run["begun"]
+    says = lambda name, words: words in " ".join(text.words for text in M.texts(run[name]))
+    c("right after opening the pieces are not there yet, and the part says so", opened["pieces"].count("|") < 4 and says("opened", "Where it is hollow is still being worked out."), (opened["pieces"], M.texts(opened)[-12:]))
+    cancels = lambda name: sorted(text.words for text in M.texts(run[name]) if "Cancel" in text.words)
+    c("Play waits, says for what, and its button calls that off", waiting["physics"] == "waiting" and says("waiting", "is hollow. Physics begins by itself then.") and cancels("waiting") == ["Cancel"] and not moved_parts(opened, waiting), (waiting["physics"], M.texts(waiting)[:8]))
+    M.is_tidy(c, "while it waits", waiting)
+    c("... the scene cannot be changed meanwhile", run["refused"]["parts"] == opened["parts"], run["refused"]["parts"])
+    for name, after, what in (("leaving", "stays", "whether to leave"), ("files", "no_files", "what files are")):
+        c(f"while it asks {what} too, the two that cancel have names of their own", run[name]["physics"] == "waiting" and cancels(name) == ["Cancel", "Cancel Play"], cancels(name))
+        M.is_tidy(c, f"while it asks {what} too", run[name])
+        c("... and Cancel is for the question", run[after]["physics"] == "waiting" and cancels(after) == ["Cancel"], (run[after]["physics"], cancels(after)))
+    c("called off, all is as before", run["called_off"]["physics"] == "off" and run["called_off"]["parts"] == opened["parts"] and not moved_parts(opened, run["called_off"]), run["called_off"]["physics"])
+    c("once the pieces are there it begins by itself", begun["pieces"].count("|") == 4 and seconds(begun) < 0.3, (begun["pieces"], seconds(begun)))
+    counts = [int(text.split(":")[1]) for text in begun["pieces"].split("|")]
+    c("... with 40 pieces at most", max(counts) <= 40 and min(counts) > 1, counts)
+    c("... and all fall", len(moved_parts(opened, run["later"])) >= 5, moved_parts(opened, run["later"]))
+    c("a part says how far its hollows are off", says("ready", "mm beside what you see."), M.texts(run["ready"])[-12:])
+    c("the next time it begins at once", run["again"]["physics"] == "playing", run["again"]["physics"])
+    pictures = {name: M.between(run[a], run[b], "frames") / M.between(run[a], run[b]) for name, a, b in (("while it waits", "waiting", "waiting_on"), ("later", "ready", "ready_on"))}
+    c("the window does not stand still while it waits", pictures["while it waits"] > 0.5 * pictures["later"], pictures)  # Alone on the Mac it is 0.97.
+
+
 def standing_robot(c, root, port):
     """An SO-101 that does not follow the sliders holds still, and things land on it. The one that follows them gives way a little and stays up."""
     folder = M.make_folder(root, "robot", {})
@@ -430,8 +503,8 @@ def parts_inside_each_other(c, root, port):
     c("nothing gets faster than it could by falling", fastest < 1, fastest)
 
 
-SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, standing_robot,
-             parts_inside_each_other]
+SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, ball_into_a_cup, waits_for_big_files,
+             standing_robot, parts_inside_each_other]
 
 
 if __name__ == "__main__":

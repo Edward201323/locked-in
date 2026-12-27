@@ -24,6 +24,7 @@ const ThingGroup kGroups[] = {
      {{"Box", Picture::Box, PartShape::Box},
       {"Ball", Picture::Ball, PartShape::Ball},
       {"Cylinder", Picture::Cylinder, PartShape::Cylinder}}},
+    {"Containers", {{"Cup", Picture::Cup, PartShape::Cup}, {"Bin", Picture::Bin, PartShape::Bin}}},
     {"Things",
      {{"Table", Picture::Table, PartShape::Table},
       {"SO-101", Picture::Robot, PartShape::Robot},

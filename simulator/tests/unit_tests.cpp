@@ -3154,6 +3154,47 @@ void testShapes() {
         const double whole = 4.0 / 3 * M_PI * radius * radius * radius;
         CHECK(volumeOf(ball) > 0.97 * whole && volumeOf(ball) < whole);
     }
+
+    test("shapes: a cup and a bin are closed, open at the top, as large as asked and as thick as their wall");
+    for (const Vec3 size : {Vec3{0.07, 0.07, 0.07}, Vec3{0.12, 0.09, 0.05}, Vec3{0.01, 0.04, 0.02}, Vec3{1, 0.3, 0.6}}) {
+        const double wall = 0.05 * std::min({size.x, size.y, size.z}), corner = 1.5 * wall;
+        const Vec3 inside{size.x - 2 * wall, size.y - 2 * wall, size.z - wall};
+        const auto holds = [](Vec3 sides) { return sides.x * sides.y * sides.z; };
+        for (const bool isCup : {true, false}) {
+            const Mesh mesh = isCup ? makeCup(size, wall) : makeBin(size, wall, corner);
+            CHECK_VEC(mesh.low, size * -0.5, 0);
+            CHECK_VEC(mesh.high, size * 0.5, 0);
+            Vec3 low{1e9, 1e9, 1e9}, high = low * -1;
+            std::map<std::array<std::array<float, 3>, 2>, int> edges;
+            int inwards = 0, notUnit = 0, topsInside = 0;
+            for (size_t t = 0; t < mesh.triangleCount(); ++t) {
+                const Triangle corners = triangleAt(mesh, t);
+                const Vec3 wound = cross(corners[1] - corners[0], corners[2] - corners[0]);
+                for (int k = 0; k < 3; ++k) {
+                    const Vec3 p = corners[k], next = corners[(k + 1) % 3], normal = cornerNormal(mesh, t * 3 + k);
+                    low = minPerAxis(low, p), high = maxPerAxis(high, p);
+                    inwards += dot(wound, normal) <= 0;
+                    notUnit += std::fabs(length(normal) - 1) > 1e-6;
+                    const auto keyOf = [](Vec3 at) {
+                        return std::array<float, 3>{static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
+                    };
+                    ++edges[{keyOf(p), keyOf(next)}];
+                    --edges[{keyOf(next), keyOf(p)}];
+                }
+                const Vec3 middle = (corners[0] + corners[1] + corners[2]) * (1.0 / 3);
+                const bool isAboveTheFloor = middle.z > -size.z / 2 + 1.01 * wall;
+                topsInside += isAboveTheFloor && std::fabs(middle.x) < 0.3 * inside.x && std::fabs(middle.y) < 0.3 * inside.y;
+            }
+            CHECK_VEC(low, mesh.low, 1e-6);
+            CHECK_VEC(high, mesh.high, 1e-6);
+            CHECK_MSG(inwards == 0 && notUnit == 0, std::to_string(inwards) + " " + std::to_string(notUnit));
+            CHECK(topsInside == 0);
+            const auto open = std::count_if(edges.begin(), edges.end(), [](const auto& edge) { return edge.second != 0; });
+            CHECK_MSG(open == 0, std::to_string(open));
+            const double solid = (holds(size) - holds(inside)) * (isCup ? M_PI / 4 : 1);
+            CHECK_MSG(volumeOf(mesh) > 0.96 * solid && volumeOf(mesh) < solid, number(volumeOf(mesh) / solid));
+        }
+    }
 }
 
 std::vector<std::string> shell(const std::string& script, const std::string& argument = "") {
