@@ -2,12 +2,15 @@
 
 #include <atomic>
 
+#include "materials.h"
 #include "physics/convex_pieces.h"
+#include "physics/hollow.h"
 #include "unit_testing.h"
 
 namespace {
 
 using namespace physics;
+using physics::Material;
 
 struct Block {
     Vec3 low, high;
@@ -195,4 +198,179 @@ void testPieces() {
     const auto start = std::chrono::steady_clock::now();
     convexPiecesOf(mesh.points, mesh.corners, isCalledOff);
     CHECK_MSG(secondsSince(start) < 0.05, number(secondsSince(start)));
+}
+
+namespace {
+
+// A cup or a bin, and what is in it by formula.
+struct Vessel {
+    bool isCup;
+    Vec3 size;
+    double wall;
+
+    BodyPlan plan(const Material& material) const { return isCup ? cup(size, wall, material) : bin(size, wall, material); }
+    std::string name() const { return std::string(isCup ? "cup" : "bin") + " of " + words(size); }
+    bool holds(Vec3 p, Vec3 sides) const {
+        const Vec3 share{2 * p.x / sides.x, 2 * p.y / sides.y, 0};
+        return (isCup ? length(share) : std::max(std::fabs(share.x), std::fabs(share.y))) < 1 && std::fabs(p.z) < sides.z / 2;
+    }
+    Vec3 inside() const { return {size.x - 2 * wall, size.y - 2 * wall, size.z - wall}; }
+    bool isInHollow(Vec3 p) const { return holds(p - Vec3{0, 0, wall / 2}, inside()); }
+    bool isSolid(Vec3 p) const { return holds(p, size) && !isInHollow(p); }
+};
+
+const Vessel kCup{true, {0.07, 0.07, 0.07}, 0.0025}, kBin{false, {0.12, 0.09, 0.05}, 0.0025};
+
+int addFloor(World& world) { return world.add(bodyOf(floorBelow(), {}, physicsOf(kTableTop), Motion::Still)); }
+
+int addBall(World& world, double across, Vec3 at, Vec3 velocity = {}, const PartMaterial& material = kPlastic) {
+    BodyPlan plan = bodyOf(ball({across, across, across}), {at, {}}, physicsOf(material));
+    plan.velocity = velocity;
+    return world.add(plan);
+}
+
+Vec3 placeIn(const World& world, int vessel, int thing) { return (opposite(world.pose(vessel)) * world.pose(thing)).position; }
+
+}
+
+void testHollowThings() {
+    test("hollow: a cup and a bin have the pieces, the weight, the middle and the inertia of what they look like");
+    for (const Vessel& vessel : {kCup, kBin, Vessel{true, {0.05, 0.03, 0.08}, 0.0025}, Vessel{false, {0.3, 0.2, 0.4}, 0.0025},
+                                 Vessel{true, {0.01, 0.01, 0.01}, 0.002}}) {
+        const BodyPlan plan = vessel.plan(physicsOf(kPlastic));
+        CHECK_MSG(plan.pieces.size() <= 40, number(plan.pieces.size()));
+        // The walls of a cup are flat between 33 places around it.
+        const double kFlatness = vessel.isCup ? std::max(vessel.size.x, vessel.size.y) / 2 * (1 - std::cos(M_PI / 32)) + 1e-9 : 1e-9;
+        Random random(11);
+        int solid = 0, wrong = 0;
+        Vec3 middle, squares;
+        const int kPoints = 300000;
+        for (int i = 0; i < kPoints; ++i) {
+            const Vec3 p{random.between(-0.5, 0.5) * vessel.size.x, random.between(-0.5, 0.5) * vessel.size.y, random.between(-0.5, 0.5) * vessel.size.z};
+            const bool isHeld = std::any_of(plan.pieces.begin(), plan.pieces.end(), [&](const Piece& piece) {
+                const Vec3 at = p - piece.pose.position;
+                const Shape& shape = *piece.shape;
+                if (shape.kind == Shape::Kind::Cylinder) {
+                    return std::hypot(at.x / shape.half.x, at.y / shape.half.y) < 1 && std::fabs(at.z) < shape.half.z;
+                }
+                return std::all_of(shape.faces.begin(), shape.faces.end(), [&](const Shape::Face& face) {
+                    return dot(face.plane.normal, at) <= face.plane.offset;
+                });
+            });
+            const auto isSolidNearby = [&](double way) {
+                const Vec3 outward = normalize({p.x, p.y, 0});
+                return vessel.isSolid(p + outward * way);
+            };
+            wrong += isHeld != vessel.isSolid(p) && isHeld != isSolidNearby(kFlatness) && isHeld != isSolidNearby(-kFlatness);
+            if (!vessel.isSolid(p)) continue;
+            ++solid;
+            middle = middle + p;
+            squares = squares + Vec3{p.x * p.x, p.y * p.y, p.z * p.z};
+        }
+        CHECK_MSG(wrong == 0, vessel.name() + ": " + number(wrong));
+        const double kg = kPlastic.densityKgPerM3 * vessel.size.x * vessel.size.y * vessel.size.z * solid / kPoints;
+        middle = middle * (1.0 / solid);
+        const Vec3 spread = squares * (kg / solid) - Vec3{0, 0, middle.z * middle.z * kg};
+        const double kShare = 0.02;  // By which a sample of so many points can be off.
+        CHECK_NEAR(plan.mass->kg, kg, kShare * kg);
+        CHECK_VEC(plan.mass->centre, middle, 0.01 * vessel.size.z);
+        const Mat3& inertia = plan.mass->inertia;
+        CHECK_NEAR(inertia.x.x, spread.y + spread.z, kShare * inertia.x.x);
+        CHECK_NEAR(inertia.y.y, spread.x + spread.z, kShare * inertia.y.y);
+        CHECK_NEAR(inertia.z.z, spread.x + spread.y, kShare * inertia.z.z);
+    }
+
+    test("hollow: a ball that is dropped into a cup or a bin comes to rest on its inner floor and stays there");
+    for (const Vessel& vessel : {kCup, kBin}) {
+        World world;
+        addFloor(world);
+        BodyPlan plan = vessel.plan(physicsOf(kPlastic));
+        plan.pose.position.z = vessel.size.z / 2;
+        const int held = world.add(plan), dropped = addBall(world, 0.03, {0.006, 0.004, 0.2});
+        while (world.seconds() < 3) world.step();
+        const Vec3 rests = world.pose(dropped).position;
+        while (world.seconds() < 13) world.step();
+        CHECK_NEAR(rests.z, vessel.wall + 0.015, 0.0005);
+        CHECK_MSG(vessel.isInHollow(placeIn(world, held, dropped)), words(placeIn(world, held, dropped)));
+        CHECK_MSG(length(world.pose(dropped).position - rests) < 0.0005, words(world.pose(dropped).position));
+        CHECK_MSG(length(world.pose(held).position - plan.pose.position) < 0.0005, words(world.pose(held).position));
+    }
+
+    test("hollow: a ball stays in a cup that is carried in a curve, and rolls out when the cup is tipped past the level");
+    const double kUp = 2, kTurned = 5;
+    for (const double tipped : {85.0, 95.0}) {
+        World world;
+        addFloor(world);
+        BodyPlan plan = kCup.plan(physicsOf(kPlastic));
+        plan.motion = Motion::OnPath;
+        // Around a base 25 cm away and 15 cm up at up to 47 degrees a second, then it tips over at up to as much.
+        const auto eased = [](double seconds, double whole) { return (1 - std::cos(M_PI * std::clamp(seconds / whole, 0.0, 1.0))) / 2; };
+        plan.path = [=](double seconds) {
+            const double around = 60 * kRadiansPerDegree * eased(seconds - 1, kUp), over = tipped * kRadiansPerDegree * eased(seconds - kTurned, 3);
+            const Vec3 at{0.25 * std::cos(around), 0.25 * std::sin(around), kCup.size.z / 2 + 0.15 * eased(seconds - 1, kUp)};
+            return Pose{at, turnAlong({0, 0, around}) * turnAlong({0, over, 0})};
+        };
+        const int held = world.add(plan), carried = addBall(world, 0.03, {0.25, 0, 0.0025 + 0.0151});
+        double highest = -1;
+        while (world.seconds() < kTurned) {
+            world.step();
+            const Vec3 at = placeIn(world, held, carried);
+            CHECK(kCup.isInHollow(at));
+            highest = std::max(highest, at.z);
+        }
+        CHECK_MSG(highest < -0.035 + 0.0025 + 0.015 + 0.001, "it left the floor of the cup: " + number(highest));
+        while (world.seconds() < kTurned + 6) world.step();
+        const bool isStillIn = kCup.isInHollow(placeIn(world, held, carried));
+        CHECK_MSG(isStillIn == (tipped < 90), number(tipped) + " degrees: " + words(placeIn(world, held, carried)));
+    }
+
+    test("hollow: a ball of 2 cm that is thrown at a wall of 1.5 mm at 3 m/s does not go through, from inside and from outside");
+    const double kAcross = 0.02, kFast = 3;
+    int throws = 0;
+    for (const bool isFree : {false, true}) {
+        for (const Vessel& vessel : {Vessel{true, {0.07, 0.07, 0.08}, 0.0015}, Vessel{false, {0.12, 0.09, 0.08}, 0.0015}}) {
+            for (const bool isInside : {true, false}) {
+                Random random(8);
+                for (int i = 0; i < 60; ++i) {
+                    World world(Settings{{}, false});
+                    BodyPlan plan = vessel.plan(physicsOf(kPlastic));
+                    plan.motion = isFree ? Motion::Free : Motion::Still;
+                    const int held = world.add(plan);
+                    const double around = 2 * M_PI * (i + random.next()) / 60;
+                    const Vec3 outward{std::cos(around), std::sin(around), 0}, across{-outward.y, outward.x, 0};
+                    const Vec3 at{0, 0, random.between(-0.02, 0.005)};
+                    const Vec3 from = isInside ? at : at + outward * 0.11 + across * random.between(-0.02, 0.02);
+                    const int thrown = addBall(world, kAcross, from, outward * (isInside ? kFast : -kFast));
+                    // As it has no weight it stays as low as it is, unless the cup is thrown about.
+                    bool hasHit = false, wentThrough = false;
+                    while (world.seconds() < (isFree ? 0.06 : 0.2)) {
+                        world.step();
+                        hasHit |= !world.touches().empty();
+                        const Vec3 now = placeIn(world, held, thrown);
+                        const bool isBelowRim = now.z < vessel.size.z / 2;
+                        wentThrough |= isBelowRim && vessel.isInHollow(now) != isInside;
+                    }
+                    CHECK_MSG(hasHit && !wentThrough, vessel.name() + (isInside ? " from inside " : " from outside ") + number(i));
+                    ++throws;
+                }
+            }
+        }
+    }
+    CHECK(throws == 480);
+
+    test("hollow: ten balls in a bin come to rest and fall asleep");
+    World world;
+    addFloor(world);
+    BodyPlan plan = kBin.plan(physicsOf(kPlastic));
+    plan.pose.position.z = kBin.size.z / 2;
+    const int held = world.add(plan);
+    std::vector<int> balls;
+    for (int i = 0; i < 10; ++i) {
+        balls.push_back(addBall(world, 0.02, {0.022 * (i % 5) - 0.043, 0.024 * (i / 5) - 0.011 + 0.001 * (i % 3), 0.08 + 0.015 * (i % 4)}));
+    }
+    const auto allSleep = [&] { return std::all_of(balls.begin(), balls.end(), [&](int one) { return world.isAsleep(one); }); };
+    while (world.seconds() < 20 && !allSleep()) world.step();
+    std::printf("      asleep after %.1f s\n", world.seconds());
+    CHECK(allSleep() && world.isAsleep(held));
+    for (const int one : balls) CHECK_MSG(kBin.isInHollow(placeIn(world, held, one)), words(placeIn(world, held, one)));
 }

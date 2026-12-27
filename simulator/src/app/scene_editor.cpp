@@ -59,6 +59,10 @@ ShapeStart startOf(PartShape shape) {
             return {"ball", {0.04, 0.04, 0.04}};
         case PartShape::Cylinder:
             return {"cylinder", {0.04, 0.04, 0.06}};
+        case PartShape::Cup:
+            return {"cup", {0.07, 0.07, 0.07}};
+        case PartShape::Bin:
+            return {"bin", {0.12, 0.09, 0.05}};
         case PartShape::Table:
             return {"table", {0.52, 0.40, 0.03}};
         case PartShape::Robot:

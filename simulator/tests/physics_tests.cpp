@@ -6,11 +6,13 @@
 
 #include <algorithm>
 #include <cstring>
+#include <tuple>
 
 #include "arm_tests.h"
 #include "hinge_tests.h"
 #include "hollow_tests.h"
 #include "materials.h"
+#include "physics/hollow.h"
 #include "physics/hull.h"
 #include "physics/mass.h"
 #include "physics/world.h"
@@ -1056,8 +1058,12 @@ void testEvenHits() {
         for (const double bounce : {0.0, 0.75}) {
             const Material material{620, 0.9, bounce, 0.02};
             const double kCupHigh = 0.08, kBinHigh = 0.06;
-            const BodyPlan cup = cupOf(0.07, kCupHigh, 0.0025, material), bin = binOf({0.12, 0.09, kBinHigh}, 0.003, material);
-            for (const bool isCup : {true, false}) {
+            const std::tuple<const char*, double, BodyPlan> cups[] = {
+                {"cup", kCupHigh, cupOf(0.07, kCupHigh, 0.0025, material)},
+                {"bin", kBinHigh, binOf({0.12, 0.09, kBinHigh}, 0.003, material)},
+                {"cup of the Toolbox", kCupHigh, cup({0.07, 0.07, kCupHigh}, 0.0025, material)},
+                {"bin of the Toolbox", kBinHigh, bin({0.12, 0.09, kBinHigh}, 0.0025, material)}};
+            for (const auto& [name, high, plan] : cups) {
                 for (const bool isUpsideDown : {false, true}) {
                     for (const double barAt : {0.01, 0.025, 0.0}) {
                         const bool isOnBar = barAt > 0;
@@ -1066,8 +1072,8 @@ void testEvenHits() {
                         const Mat3 turn = mat3Of(turned);
                         const Vec3 below = isOnBar ? Vec3{0.03, 0.4, 0.02} : Vec3{0.5, 0.5, 0.02};
                         world.add(bodyOf(box(below), {turn * Vec3{barAt, 0, -0.01}, turned}, material, Motion::Still));
-                        BodyPlan thrown = isCup ? cup : bin;
-                        thrown.pose = {{0, 0, (isCup ? kCupHigh : kBinHigh) / 2 + kFalls},
+                        BodyPlan thrown = plan;
+                        thrown.pose = {{0, 0, high / 2 + kFalls},
                                        isUpsideDown ? turned * turnedBy({1, 0, 0}, 180) : turned};
                         const int body = world.add(thrown);
                         while (world.seconds() < 0.26) world.step();
@@ -1076,7 +1082,7 @@ void testEvenHits() {
                         const double sideways = std::hypot(velocity.y, isOnBar ? 0 : velocity.x) / speed;
                         const double kReach = 0.05;
                         const double turning = std::hypot(std::hypot(spin.x, spin.z), isOnBar ? 0 : spin.y) * kReach / speed;
-                        const std::string which = std::string(isCup ? "cup" : "bin") + (isUpsideDown ? " upside down" : "") +
+                        const std::string which = std::string(name) + (isUpsideDown ? " upside down" : "") +
                                                   (isOnBar ? " on a bar at " + number(barAt) : " on a table") + ", " + number(degrees) + " degrees, bounce " +
                                                   number(bounce) + ": ";
                         CHECK_MSG(sideways < 0.01, which + "goes sideways by " + number(sideways));
@@ -1357,7 +1363,7 @@ int main(int argc, char** argv) {
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
         {"even hit", testEvenHits},   {"hinge", testHinges},
-        {"motor", testMotors},        {"pieces", testPieces},        {"arm", testArm},
+        {"motor", testMotors},        {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {

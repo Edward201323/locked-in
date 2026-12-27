@@ -28,7 +28,7 @@ const char* const kMeshFileStart = "part-";
 const char* const kMeshFileEnd = ".stl";
 const size_t kMostBytesInSceneFile = 1000000;
 const size_t kLongestName = 60;
-const char* const kShapeNames[] = {"box", "ball", "cylinder", "stl", "table", "so101"};
+const char* const kShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "stl", "table", "so101"};
 
 const char* nameOf(PartShape shape) {
     return kShapeNames[static_cast<int>(shape)];
@@ -227,8 +227,8 @@ std::vector<double> jointsFrom(Attributes& attributes, size_t count) {
 }
 
 std::optional<PartShape> shapeNamed(const std::string& name) {
-    for (const PartShape shape : {PartShape::Box, PartShape::Ball, PartShape::Cylinder, PartShape::Stl, PartShape::Table,
-                                  PartShape::Robot}) {
+    for (const PartShape shape : {PartShape::Box, PartShape::Ball, PartShape::Cylinder, PartShape::Cup, PartShape::Bin,
+                                  PartShape::Stl, PartShape::Table, PartShape::Robot}) {
         if (name == nameOf(shape)) return shape;
     }
     return std::nullopt;

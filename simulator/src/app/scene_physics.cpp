@@ -4,6 +4,7 @@
 #include <tuple>
 #include <utility>
 
+#include "physics/hollow.h"
 #include "ready_mesh.h"
 #include "robot_model.h"
 
@@ -57,6 +58,10 @@ physics::BodyPlan bodyOfRobot(const Part& part, const physics::Pose& pose) {
 
 physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) {
     const physics::Pose pose = physics::poseOf(worldFromPart(part, floorZ));
+    const auto placed = [&](physics::BodyPlan plan) {
+        plan.pose = pose;
+        return plan;
+    };
     const auto ofShape = [&](physics::ShapePtr shape) {
         return physics::bodyOf(std::move(shape), pose, physicsOf(part));
     };
@@ -67,6 +72,10 @@ physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) 
             return ofShape(physics::ball(part.sizeMetres));
         case PartShape::Cylinder:
             return ofShape(physics::cylinder(part.sizeMetres));
+        case PartShape::Cup:
+            return placed(physics::cup(part.sizeMetres, wallMetres(part), physicsOf(part)));
+        case PartShape::Bin:
+            return placed(physics::bin(part.sizeMetres, wallMetres(part), physicsOf(part)));
         case PartShape::Table:
             return ofShape(physics::table(part.sizeMetres, kTableCornerRadiusMetres));
         case PartShape::Stl:

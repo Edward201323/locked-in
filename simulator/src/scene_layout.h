@@ -17,7 +17,7 @@ struct PartColor {
 };
 Vec3 screenRgbOf(const PartColor& color);
 
-enum class PartShape { Box, Ball, Cylinder, Stl, Table, Robot };
+enum class PartShape { Box, Ball, Cylinder, Cup, Bin, Stl, Table, Robot };
 
 // Everything in a scene is a part, the table and the arm too.
 struct Part {
@@ -71,6 +71,9 @@ SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot);
 SceneLayout surroundingsOfArm(const SceneLayout& layout);
 bool haveSameSurroundings(const SceneLayout& a, const SceneLayout& b);
 
+// Of a cup or a bin, whose floor is as thick. It stays the same when one is made larger.
+double wallMetres(const Part& part);
+
 // From the mesh of an STL part to the part's size.
 Vec3 stretchOf(const Part& part);
 
@@ -90,6 +93,7 @@ struct Range {
 
 constexpr Range kPartSideMetres{0.001, 1};
 constexpr Range kTableSideMetres{0.06, 2};
+constexpr Range kContainerSideMetres{0.01, 1};
 constexpr Range kTableHeightMetres{0.01, 1};
 constexpr Range kPartUpMetres{0, 2};
 constexpr Range kPartXMetres{-1.5, 1.5};

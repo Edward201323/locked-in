@@ -2342,14 +2342,14 @@ def explorer(c, root, port):
 def tiles(state: dict) -> list[str]:
     """What the Toolbox offers."""
     offered = controls(state)[len(PHYSICS_BAR.split("|")):-len(RAIL.split("|"))]
-    return [label for label in offered if label not in ("Shapes", "Things")]
+    return [label for label in offered if label not in ("Shapes", "Containers", "Things")]
 
 
 def toolbox(c, root, port):
     """The Toolbox: a tile for each thing that can be added, and a search."""
     folder = make_folder(root, "toolbox", {})
-    shapes, others = ["Box", "Ball", "Cylinder"], ["Table", "SO-101", "STL file"]
-    added = {"Box": "box-1", "Ball": "ball-1", "Cylinder": "cylinder-1", "Table": "table-2", "SO-101": "SO-101-2"}
+    shapes, containers, others = ["Box", "Ball", "Cylinder"], ["Cup", "Bin"], ["Table", "SO-101", "STL file"]
+    added = {"Box": "box-1", "Ball": "ball-1", "Cylinder": "cylinder-1", "Cup": "cup-1", "Bin": "bin-1", "Table": "table-2", "SO-101": "SO-101-2"}
     look = lambda words, name: [TOOLBOX_SEARCH, "wait 0.1", f"type ^{words}", f"state {name}"]
     for size in ((1280, 800), (900, 600)):
         run = simulate(folder, port, [
@@ -2359,7 +2359,7 @@ def toolbox(c, root, port):
         c.ran_clean(run)
         what = f"{size[0]} x {size[1]}"
         start = run["start"]
-        c(f"{what}: shapes come first, then things", tiles(start) == shapes + others and says(start, "Shapes") and says(start, "Things"), start["controls"])
+        c(f"{what}: shapes come first, then containers, then things", tiles(start) == shapes + containers + others and all(says(start, heading) for heading in ("Shapes", "Containers", "Things")), start["controls"])
         steps = [number(start, "undo_steps")] + [number(run[name], "undo_steps") for name in added.values()]
         c(f"{what}: each tile is one undo step", [b - a for a, b in zip(steps, steps[1:])] == [1] * len(added), steps)
         for before, name in zip([None, *added.values()], added.values()):
@@ -2368,16 +2368,16 @@ def toolbox(c, root, port):
             c(f"{what}: ... and says so", now["toast"] == f"Added {name}.", now["toast"])
         c(f"{what}: each gets a free place", not run["SO-101-2"]["inside_each_other"], run["SO-101-2"]["inside_each_other"])
         c(f"{what}: the last one is undone from here", set(things(run["undone"])) == set(things(run["table-2"])), run["undone"]["parts"])
-        c(f"{what}: Home shows the others", {"box-1", "ball-1", "cylinder-1", "table-2"} <= set(tree(run["home"])), tree(run["home"]))
+        c(f"{what}: Home shows the others", {"box-1", "ball-1", "cylinder-1", "cup-1", "bin-1", "table-2"} <= set(tree(run["home"])), tree(run["home"]))
         c(f"{what}: the search finds a part of the name, in capitals or not and with spaces around it", tiles(run["ball"]) == ["Ball"] and says(run["ball"], "Shapes"), run["ball"]["controls"])
-        c(f"{what}: ... and hides a heading with nothing under it", not says(run["ball"], "Things"), texts(run["ball"]))
+        c(f"{what}: ... and hides a heading with nothing under it", not says(run["ball"], "Containers") and not says(run["ball"], "Things"), texts(run["ball"]))
         c(f"{what}: what it finds can be added", run["another_ball"]["picked"] == "ball-2" and tiles(run["another_ball"]) == ["Ball"], run["another_ball"]["picked"])
-        c(f"{what}: it finds in both groups", tiles(run["l"]) == ["Ball", "Cylinder", "Table", "STL file"], run["l"]["controls"])
-        c(f"{what}: ... and in the second alone", tiles(run["robot"]) == ["SO-101"] and not says(run["robot"], "Shapes"), run["robot"]["controls"])
+        c(f"{what}: it finds in several groups", tiles(run["l"]) == ["Ball", "Cylinder", "Table", "STL file"], run["l"]["controls"])
+        c(f"{what}: ... and in the last alone", tiles(run["robot"]) == ["SO-101"] and not says(run["robot"], "Shapes"), run["robot"]["controls"])
         for name in ("none", "none_later"):
             c(f"{what}, {name}: where there is nothing it says so", tiles(run[name]) == [] and says(run[name], "Nothing by that name.") and not says(run[name], "Shapes"), texts(run[name]))
         for name in ("escaped", "emptied"):
-            c(f"{what}, {name}: all of them are back", tiles(run[name]) == shapes + others and says(run[name], "Search the Toolbox"), run[name]["controls"])
+            c(f"{what}, {name}: all of them are back", tiles(run[name]) == shapes + containers + others and says(run[name], "Search the Toolbox"), run[name]["controls"])
         for name, state in run.states.items(): is_tidy(c, f"{what}, {name}", state)
 
 

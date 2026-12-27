@@ -394,6 +394,33 @@ def box_from_a_file(c, root, port):
     c("the turned ones fell over", all(places(run["later"])[f"turned {shape}"].from_(places(run["start"])[f"turned {shape}"]) > 0.005 for shape in ("box", "stl")), places(run["later"]))
 
 
+def ball_into_a_cup(c, root, port):
+    """A cup and a bin from the Toolbox hold what falls into them. A ball can also be put into them before Play, and a saved scene has them again."""
+    folder = M.make_folder(root, "cup", {})
+    wall, radius = 0.0025, 0.02
+    run = M.simulate(folder, port, [
+        "wait 0.2", *M.from_toolbox("Cup", "Ball", "Bin", "Ball"), "click-on cup-1", *M.typed("Part X", "25"), *M.typed("Part Y", "-12"), "click-on bin-1", *M.typed("Part X", "10"), *M.typed("Part Y", "-14"), *M.typed("Part height", "7"), *M.made_of("Wood"),
+        *(step for ball, x, y in (("ball-1", "25.5", "-12.3"), ("ball-2", "12", "-13")) for step in (f"click-on {ball}", *M.typed("Part up", "20"), *M.typed("Part X", x), *M.typed("Part Y", y))),
+        "wait 0.1", "state above", "click-on Play physics", "wait 0.05", "state begun", "wait 2", "state fallen", "shot fallen", "click-on Stop physics", "wait 0.1", "state stopped",
+        "click-on ball-1", "click-on Put down", "click-on ball-2", "click-on Put down", "wait 0.1", "state put_in", *M.save_as("cups"), "click-on Play physics", "wait 1", "state at_rest", "click-on Stop physics", "wait 0.1",
+        *M.NEW, "wait 0.2", "state new", *open_scene("cups"), "state opened", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    shapes = {name: thing.shape for name, thing in M.things(run["above"]).items()}
+    c("the Toolbox gives a cup and a bin", (shapes["cup-1"], shapes["bin-1"]) == ("cup", "bin"), shapes)
+    c("Play begins at once", run["begun"]["physics"] == "playing", run["begun"]["physics"])
+    for ball, vessel in (("ball-1", "cup-1"), ("ball-2", "bin-1")):
+        size = [side / 100 for side in M.things(run["above"])[vessel].size]
+        for name in ("fallen", "put_in", "at_rest"):
+            now, around = places(run[name])[ball], places(run[name])[vessel]
+            c.near(f"{name}: {ball} is on the floor of {vessel}", now.z - (around.z - size[2] / 2), wall + radius, 0.0005)
+            c(f"... and between its walls", abs(now.x - around.x) < size[0] / 2 - wall - radius + 0.0005 and abs(now.y - around.y) < size[1] / 2 - wall - radius + 0.0005, (now, around))
+        c(f"{vessel} does not go anywhere", places(run["fallen"])[vessel].from_(places(run["above"])[vessel]) < 0.0005, (places(run["above"])[vessel], places(run["fallen"])[vessel]))
+        c(f"what was put into {vessel} stays as it was put", places(run["at_rest"])[ball].from_(places(run["put_in"])[ball]) < 0.0005, (places(run["put_in"])[ball], places(run["at_rest"])[ball]))
+    c("Stop puts all of them back, to the last digit", not moved_parts(run["above"], run["stopped"]) and run["stopped"]["parts"] == run["above"]["parts"], moved_parts(run["above"], run["stopped"]))
+    c("nothing is said to be inside something else", not any(run[name]["inside_each_other"] for name in ("above", "put_in", "opened")) and run["put_in"]["status_is_warning"] == "0", (run["put_in"]["inside_each_other"], run["put_in"]["status"]))
+    c("a saved scene has them again", "cup-1" not in M.things(run["new"]) and all(run["opened"][key] == run["put_in"][key] for key in ("parts", "materials", "places")), (run["opened"]["parts"], run["put_in"]["parts"]))
+
+
 def put_in_the_middle(source: pathlib.Path, target: pathlib.Path) -> tuple:
     """Copies an STL file so that its middle is at the origin, as the files of scenes have it. Returns its size in metres."""
     data = source.read_bytes()
@@ -470,7 +497,7 @@ def parts_inside_each_other(c, root, port):
     c("nothing gets faster than it could by falling", fastest < 1, fastest)
 
 
-SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, waits_for_big_files,
+SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, ball_into_a_cup, waits_for_big_files,
              standing_robot, parts_inside_each_other]
 
 

@@ -88,10 +88,12 @@ double reachInPartsAxes(const Part& part, Vec3 direction) {
     const Vec3 along{half.x * direction.x, half.y * direction.y, half.z * direction.z};
     switch (part.shape) {
         case PartShape::Box:
+        case PartShape::Bin:
             return std::fabs(along.x) + std::fabs(along.y) + std::fabs(along.z);
         case PartShape::Ball:
             return length(along);
         case PartShape::Cylinder:
+        case PartShape::Cup:
             return std::hypot(along.x, along.y) + std::fabs(along.z);
         case PartShape::Stl:
             return farthestOf(part.stl->welded, stretchOf(part), direction);
@@ -201,6 +203,11 @@ bool haveSameSurroundings(const SceneLayout& a, const SceneLayout& b) {
     return std::none_of(other, b.parts.end(), surroundsArm);
 }
 
+double wallMetres(const Part& part) {
+    const double kUsual = 0.0025, kMostOfSide = 0.2;
+    return std::min(kUsual, kMostOfSide * std::min({part.sizeMetres.x, part.sizeMetres.y, part.sizeMetres.z}));
+}
+
 Vec3 stretchOf(const Part& part) {
     if (part.shape != PartShape::Stl) return {1, 1, 1};
     const Vec3 natural = part.stl->mesh.high - part.stl->mesh.low;
@@ -248,8 +255,8 @@ double Range::nearestTo(double value) const {
 }
 
 Range sideRangeOf(const Part& part, int axis) {
-    if (part.shape != PartShape::Table) return kPartSideMetres;
-    return axis == 2 ? kTableHeightMetres : kTableSideMetres;
+    if (part.shape == PartShape::Table) return axis == 2 ? kTableHeightMetres : kTableSideMetres;
+    return part.shape == PartShape::Cup || part.shape == PartShape::Bin ? kContainerSideMetres : kPartSideMetres;
 }
 
 void giveUsualMaterial(Part& part) {
@@ -297,6 +304,10 @@ MaterialLook usualLookOf(const Part& part) {
 double volumeCubicMetres(const Part& part) {
     const Vec3 size = part.sizeMetres;
     const double box = size.x * size.y * size.z;
+    const auto boxInside = [&] {
+        const double wall = wallMetres(part);
+        return (size.x - 2 * wall) * (size.y - 2 * wall) * (size.z - wall);
+    };
     switch (part.shape) {
         case PartShape::Box:
             return box;
@@ -304,6 +315,10 @@ double volumeCubicMetres(const Part& part) {
             return box * M_PI / 6;
         case PartShape::Cylinder:
             return box * M_PI / 4;
+        case PartShape::Cup:
+            return (box - boxInside()) * M_PI / 4;
+        case PartShape::Bin:
+            return box - boxInside();
         case PartShape::Stl: {
             const Vec3 stretch = stretchOf(part);
             return part.stl->body.get().massPerDensity.kg * stretch.x * stretch.y * stretch.z;
