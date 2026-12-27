@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../openable_part.h"
+
 namespace {
 
 // Two solids are drawn in by this much together. With it between them the things themselves just touch.
@@ -15,7 +17,14 @@ bool isSamePlace(const Part& a, const Part& b) {
 bool isSameThing(const Part& a, const Part& b) {
     const auto isSame = [](Vec3 one, Vec3 other) { return one.x == other.x && one.y == other.y && one.z == other.z; };
     return isSamePlace(a, b) && a.shape == b.shape && a.stl == b.stl && a.robot == b.robot && a.joints == b.joints &&
-           isSame(a.sizeMetres, b.sizeMetres) && isSame(a.turnDegrees, b.turnDegrees);
+           isSame(a.sizeMetres, b.sizeMetres) && isSame(a.turnDegrees, b.turnDegrees) && isOpenAlike(a, b);
+}
+
+// How far its top goes up when it is made higher. What is open does not count, as nothing stands on that.
+double heightOf(const Part& part) {
+    Part shut = part;
+    shut.opening.share = 0;
+    return reachMetres(shut, {0, 0, 1}) + reachMetres(part, {0, 0, -1});
 }
 
 double lowestOf(const Body& body) {
@@ -95,7 +104,8 @@ bool Placement::areInsideEachOther(const Part& a, const Part& b) {
 }
 
 bool Placement::isInFloor(const Part& part) {
-    return part.shape == PartShape::Robot && lowestOf(bodies_.bodyOf(part)) < 0;
+    const bool canReachIn = part.shape == PartShape::Robot || isOpenable(part);
+    return canReachIn && lowestOf(bodies_.bodyOf(part)) < 0;
 }
 
 bool Placement::isOnlyMeasuredInside(const Part& part, const Part& other) {
@@ -279,22 +289,70 @@ Placement::StraightWay Placement::straightWay(const SceneLayout& layout, const P
 }
 
 bool Placement::standsOn(const Part& part, const Part& other) {
+    return !areInsideEachOther(part, other) && standsOn(part, Body(bodies_.bodyOf(other)));
+}
+
+bool Placement::standsOn(const Part& part, const Body& other) {
     const double kFlatPartsLieAboveMetres = 0.0003;
     const double kNearEnoughMetres = 3 * kTouchingMetres;
     const bool isFlat = part.stl && (isFlatAlong(part, 0) || isFlatAlong(part, 1) || isFlatAlong(part, 2));
-    if (areInsideEachOther(part, other)) return false;
     const double down = kNearEnoughMetres + (isFlat ? kFlatPartsLieAboveMetres : 0);
     const Body body = bodies_.bodyOf(part);
-    return meetsOnTheWay(body, {0, 0, -down}, bodies_.bodyOf(other));
+    return !::areInsideEachOther(body, other) && meetsOnTheWay(body, {0, 0, -down}, other);
+}
+
+SceneLayout Placement::withChanged(const SceneLayout& before, const Part& changed) {
+    const Part& part = *before.find(changed.id);
+    SceneLayout after = before;
+    *after.find(changed.id) = changed;
+    if (!isOpenAlike(part, changed)) {
+        openAndTakeAlong(part, before, after);
+        return after;
+    }
+    const bool isTurned = length(changed.turnDegrees - part.turnDegrees) > 0;
+    const double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightOf(changed) - heightOf(part);
+    const double kSmallestRiseMetres = 1e-9;
+    if (std::fabs(rise) < kSmallestRiseMetres) return after;
+    // What lies in a box or a cabinet stays where it is.
+    const double topHalfUp = isOpenable(part) ? part.upMetres + heightOf(part) / 2 : 0;
+    const auto standsOnTop = [&](const Part& other) { return other.upMetres >= topHalfUp && standsOn(other, part); };
+    for (const int id : carriedBy(before, changed.id, rise < 0, standsOnTop)) {
+        Part& carried = *after.find(id);
+        carried.upMetres += rise;
+        if (carried.followsArm) after.floorZ -= rise;  // The arm stays where it is, and the room goes the other way.
+    }
+    return after;
+}
+
+void Placement::openAndTakeAlong(const Part& before, const SceneLayout& layoutBefore, SceneLayout& after) {
+    Part& part = *after.find(before.id);
+    // The frame stays where it is, although the lowest point may be another one now.
+    const Vec3 down{0, 0, -1};
+    part.upMetres += reachMetres(before, down) - reachMetres(part, down);
+    if (std::fabs(part.upMetres) < Solid::kDrawnInMetres) part.upMetres = 0;
+    if (part.shape != PartShape::CabinetWithDrawer) return;
+    const Mat4 place = worldFromPart(before, 0);
+    const Vec3 way = transformPoint(place, movingPoseOf(part).position) - transformPoint(place, movingPoseOf(before).position);
+    const Body drawer = bodies_.movingPieceOf(before);
+    const auto liesInDrawer = [&](const Part& other) { return standsOn(other, drawer); };
+    for (const int id : carriedBy(layoutBefore, part.id, false, liesInDrawer)) {
+        Part& carried = *after.find(id);
+        carried.xMetres += way.x, carried.yMetres += way.y, carried.upMetres = std::max(carried.upMetres + way.z, 0.0);
+    }
 }
 
 std::vector<int> Placement::carriedBy(const SceneLayout& layout, int partId, bool goesDown) {
+    return carriedBy(layout, partId, goesDown, [&](const Part& part) { return standsOn(part, *layout.find(partId)); });
+}
+
+std::vector<int> Placement::carriedBy(const SceneLayout& layout, int partId, bool goesDown, const StandsOnIt& standsOnIt) {
     std::vector<int> carried = {partId};
     const auto isCarried = [&](int id) { return std::find(carried.begin(), carried.end(), id) != carried.end(); };
     for (size_t i = 0; i < carried.size(); ++i) {
         const Part& below = *layout.find(carried[i]);
         for (const Part& part : layout.parts) {
-            if (!isCarried(part.id) && standsOn(part, below)) carried.push_back(part.id);
+            if (isCarried(part.id)) continue;
+            if (i == 0 ? standsOnIt(part) : standsOn(part, below)) carried.push_back(part.id);
         }
     }
     const auto isHeldElsewhere = [&](int id) {

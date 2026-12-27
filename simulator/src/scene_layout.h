@@ -20,13 +20,10 @@ Vec3 screenRgbOf(const PartColor& color);
 
 enum class PartShape { Box, Ball, Cylinder, Cup, Bin, BoxWithLid, CabinetWithDoor, CabinetWithDrawer, Stl, Table, Robot };
 
-// How hard it is to open.
-enum class Moves { Light, Normal, Stiff };
-
 // What a part that opens has besides. See openable_part.h.
 struct Opening {
     double share = 0;  // 0 is shut, 1 is as far as it goes. This is how it is placed, and what physics begins with.
-    Moves moves = Moves::Normal;
+    physics::Moves moves = physics::Moves::Normal;
     physics::HingeSide hingeSide = physics::HingeSide::Right;  // Only a door can have it on the left.
     PartColor color;  // Of the lid, the door or the drawer. The frame has the part's own.
 };

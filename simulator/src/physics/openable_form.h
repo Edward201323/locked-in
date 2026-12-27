@@ -8,6 +8,7 @@
 namespace physics {
 
 enum class OpenableKind { BoxWithLid, CabinetWithDoor, CabinetWithDrawer };
+enum class Moves { Light, Normal, Stiff };  // How hard it is to open.
 enum class HingeSide { Right, Left };  // Of a door, as whoever stands before it sees it.
 
 // A bar that is held at both ends, away from what it is on. The SO-101's fingers are 15 mm wide, they open to more than

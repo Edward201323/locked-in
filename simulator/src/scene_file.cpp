@@ -296,7 +296,7 @@ Opening openingFrom(Attributes& attributes, const Part& part) {
     opening.share = attributes.number("opening", kUnit);
     opening.color = {attributes.number("opening_hue", kUnit), attributes.number("opening_strength", kUnit),
                      attributes.number("opening_brightness", kUnit)};
-    opening.moves = attributes.oneOf<Moves>("moves", kMovesNames);
+    opening.moves = attributes.oneOf<physics::Moves>("moves", kMovesNames);
     if (part.shape == PartShape::CabinetWithDoor) opening.hingeSide = attributes.oneOf<physics::HingeSide>("hinge", kHingeSideNames);
     return opening;
 }

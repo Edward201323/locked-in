@@ -140,7 +140,6 @@ private:
     // The tables and the robot that follows the arm stay as they are while the arm is at work.
     bool surroundingsAreLocked() const;
     const SceneLayout& layoutBefore(EditId edit) const;
-    SceneLayout layoutWith(const SceneLayout& before, const Part& changed);
     Vec3 floorRisePerMetreOfSelected();
     SceneLayout layoutAsFarAsItFits(const SceneLayout& before, const Part& changed);
     std::string whyNot(const SceneLayout& before, const SceneLayout& after);

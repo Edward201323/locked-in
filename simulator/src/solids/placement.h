@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -33,6 +34,8 @@ public:
     };
     StraightWay straightWay(const SceneLayout& layout, const Part& part, Vec3 way);
 
+    // The layout with one part changed, and with it what stands on that or lies in its drawer.
+    SceneLayout withChanged(const SceneLayout& before, const Part& changed);
     // The parts that go up or down with the top of a part, as they stand on it, or on something that does.
     std::vector<int> carriedBy(const SceneLayout& layout, int partId, bool goesDown);
     bool hangsInTheAir(const SceneLayout& layout, const Part& part);
@@ -57,6 +60,10 @@ private:
     bool goesDeeper(const Part& before, const Part& after, const Part& otherBefore, const Part& otherAfter);
     Depth depthOf(const Body& body, const Body& other) const;
     bool standsOn(const Part& part, const Part& other);
+    bool standsOn(const Part& part, const Body& other);
+    using StandsOnIt = std::function<bool(const Part& part)>;
+    std::vector<int> carriedBy(const SceneLayout& layout, int partId, bool goesDown, const StandsOnIt& standsOnIt);
+    void openAndTakeAlong(const Part& before, const SceneLayout& layoutBefore, SceneLayout& after);
 
     std::vector<const Part*> partsInTheWay(const SceneLayout& layout, const Part& part, bool alreadyInside);
     Vec3 slide(const Body& body, const std::vector<const Part*>& inTheWay, Vec3 way);

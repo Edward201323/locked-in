@@ -17,6 +17,10 @@ bool isOpenable(const Part& part) {
     return openableKindOf(part.shape).has_value();
 }
 
+bool isOpenAlike(const Part& a, const Part& b) {
+    return a.opening.share == b.opening.share && a.opening.hingeSide == b.opening.hingeSide;
+}
+
 physics::OpenableForm formOf(const Part& part) {
     return physics::formOf(*openableKindOf(part.shape), part.sizeMetres, wallMetres(part), part.opening.hingeSide);
 }
@@ -37,15 +41,4 @@ std::vector<Vec3> cornersOf(const Part& part) {
     std::vector<Vec3> corners = cornersOfFrame(form);
     for (const Vec3& corner : cornersOfMoving(form)) corners.push_back(at.position + turn * corner);
     return corners;
-}
-
-double timesFriction(Moves moves) {
-    switch (moves) {
-        case Moves::Light:
-            return 0.4;
-        case Moves::Normal:
-            return 1;
-        case Moves::Stiff:
-            return 4;
-    }
 }

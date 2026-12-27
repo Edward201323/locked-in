@@ -78,14 +78,6 @@ ShapeStart startOf(PartShape shape) {
     }
 }
 
-double heightOf(const Part& part) {
-    return reachMetres(part, {0, 0, 1}) + reachMetres(part, {0, 0, -1});
-}
-
-double lengthOf(double x, double y, double z) {
-    return length({x, y, z});
-}
-
 Part between(const Part& from, const Part& to, double share) {
     const auto mix = [&](Vec3 a, Vec3 b) { return a + (b - a) * share; };
     Part part = to;
@@ -94,6 +86,7 @@ Part between(const Part& from, const Part& to, double share) {
     part.xMetres = from.xMetres + (to.xMetres - from.xMetres) * share;
     part.yMetres = from.yMetres + (to.yMetres - from.yMetres) * share;
     part.upMetres = from.upMetres + (to.upMetres - from.upMetres) * share;
+    part.opening.share = from.opening.share + (to.opening.share - from.opening.share) * share;
     return part;
 }
 
@@ -255,23 +248,6 @@ void SceneEditor::giveUpEdit() {
     if (openEdit_ != kWholeEdit) takeLastStepBack();
 }
 
-SceneLayout SceneEditor::layoutWith(const SceneLayout& before, const Part& changed) {
-    const Part& part = *before.find(changed.id);
-    SceneLayout after = before;
-    *after.find(changed.id) = changed;
-    const bool isTurned = lengthOf(changed.turnDegrees.x - part.turnDegrees.x, changed.turnDegrees.y - part.turnDegrees.y,
-                                   changed.turnDegrees.z - part.turnDegrees.z) > 0;
-    const double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightOf(changed) - heightOf(part);
-    const double kSmallestRiseMetres = 1e-9;
-    if (std::fabs(rise) < kSmallestRiseMetres) return after;
-    for (const int id : placement_.carriedBy(before, changed.id, rise < 0)) {
-        Part& carried = *after.find(id);
-        carried.upMetres += rise;
-        if (carried.followsArm) after.floorZ -= rise;  // The arm stays where it is, and the room goes the other way.
-    }
-    return after;
-}
-
 Vec3 SceneEditor::floorRisePerMetreOfSelected() {
     const double kShareLonger = 0.01;
     Vec3 rise;
@@ -283,7 +259,7 @@ Vec3 SceneEditor::floorRisePerMetreOfSelected() {
         const double metres = alongAxis(longer.sizeMetres, axis);
         if (metres <= 0) continue;
         longer.sizeMetres = sizeWithSide(longer, axis, metres * (1 + kShareLonger));
-        alongAxis(rise, axis) = (layoutWith(layout_, longer).floorZ - layout_.floorZ) / (metres * kShareLonger);
+        alongAxis(rise, axis) = (placement_.withChanged(layout_, longer).floorZ - layout_.floorZ) / (metres * kShareLonger);
     }
     return rise;
 }
@@ -296,9 +272,11 @@ SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Pa
     const Part from = *selected();
     const double resized = length(changed.sizeMetres - from.sizeMetres);
     const double turned = length(changed.turnDegrees - from.turnDegrees);
-    const int steps = std::clamp(static_cast<int>(std::ceil(std::max(resized / kStepMetres, turned / kStepDegrees))), 1,
-                                 kMostSteps);
-    const auto fits = [&](double share) { return whyNot(before, layoutWith(before, between(from, changed, share))).empty(); };
+    const double kStepOpened = 0.02;  // Two degrees of a door.
+    const double opened = std::fabs(changed.opening.share - from.opening.share);
+    const double stepsNeeded = std::max({resized / kStepMetres, turned / kStepDegrees, opened / kStepOpened});
+    const int steps = std::clamp(static_cast<int>(std::ceil(stepsNeeded)), 1, kMostSteps);
+    const auto fits = [&](double share) { return whyNot(before, placement_.withChanged(before, between(from, changed, share))).empty(); };
     double fitting = 0;
     double tooFar = 1;
     for (int step = 1; step <= steps; ++step) {
@@ -313,7 +291,7 @@ SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Pa
         const double middle = (fitting + tooFar) / 2;
         (fits(middle) ? fitting : tooFar) = middle;
     }
-    return fitting > 0 ? layoutWith(before, between(from, changed, fitting)) : layout_;
+    return fitting > 0 ? placement_.withChanged(before, between(from, changed, fitting)) : layout_;
 }
 
 void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar) {
@@ -326,7 +304,7 @@ void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar
         return;
     }
     const SceneLayout before = layoutBefore(edit);
-    SceneLayout after = layoutWith(before, changed);
+    SceneLayout after = placement_.withChanged(before, changed);
     const std::string why = whyNot(before, after);
     if (!why.empty()) after = howFar == HowFar::AsFarAsItFits ? layoutAsFarAsItFits(before, changed) : before;
     if (!(after == layout_)) {
