@@ -575,6 +575,90 @@ void testMotorGoals() {
     CHECK_NEAR(sleepy.angle(), M_PI / 2, 0.05);  // It falls asleep while it sinks the last bit.
 }
 
+// Two rods in a row that sweep over a floor, about hinges that stand upright.
+struct Sweeper {
+    Chain chain{{{0, 0, 0.0155}, {}}};
+    int floor = 0;
+
+    explicit Sweeper(bool isOnPath) {
+        for (int i = 0; i < 2; ++i) {
+            chain.hang(massOfBox(0.1, {0.2, 0.02, 0.03}, {0.1, 0, 0}), {0.19, 0.02, 0.03}, {{i ? 0.2 : 0, 0, 0}, {}}, {});
+            chain.world.setMotor(chain.hinges[i], someMotor());
+            chain.world.setOnPath(chain.hinges[i], isOnPath);
+        }
+        floor = chain.world.add(bodyOf(floorBelow(), {}, {}, Motion::Still));
+    }
+    int add(double kg, Vec3 at, Motion motion = Motion::Free) {
+        return chain.world.add(bodyOf(box({0.04, 0.04, 0.04}), {at, {}}, {kg / 6.4e-5, 0.3, 0, 0}, motion));
+    }
+    // Both turn by up to 0.6 radians and back, a whole time in 4 s.
+    static double goal(double seconds) { return 0.3 * (1 - std::cos(seconds * M_PI / 2)); }
+    double farthestOff(double seconds) {
+        double farthest = 0;
+        for (long i = stepsIn(seconds); i > 0; --i) {
+            const double now = chain.world.seconds();
+            for (int hinge : chain.hinges) chain.world.setGoal(hinge, {goal(now), (goal(now + kStep) - goal(now)) / kStep});
+            chain.world.step();
+            for (int hinge : chain.hinges) farthest = std::max(farthest, std::fabs(chain.world.angle(hinge) - goal(now + kStep)));
+        }
+        return farthest;
+    }
+};
+
+void testHingePaths() {
+    test("hinge: one on a path turns just as its goal, whatever it pushes, and no motor does anything");
+    Sweeper led(true);
+    World& world = led.chain.world;
+    const int light = led.add(0.02, {0.3, 0.06, 0.02}), heavy = led.add(5, {0.2, 0.08, 0.02});
+    const int anchored = led.add(1, {0.1, 0.08, 0.02}, Motion::Still);
+    const double off = led.farthestOff(2);
+    CHECK_MSG(off < 1e-5, number(off));
+    CHECK(world.pose(light).position.y > 0.1 && world.pose(heavy).position.y > 0.12);
+    CHECK(world.pose(anchored).position.y == 0.08);  // It went through that.
+    CHECK(world.drive(led.chain.hinges[0]) == 0 && world.motorTorque(led.chain.hinges[0]) == 0);
+    for (int i = 0; i < 2; ++i) CHECK_NEAR(led.chain.opening(i), 0, 1e-9);
+
+    test("hinge: with a motor instead, the anchored box stops it");
+    Sweeper driven(false);
+    driven.add(1, {0.1, 0.08, 0.02}, Motion::Still);
+    CHECK(driven.farthestOff(2) > 0.1);
+    CHECK_MSG(driven.chain.world.angle(driven.chain.hinges[0]) < 0.5, number(driven.chain.world.angle(driven.chain.hinges[0])));
+
+    test("hinge: what one on a path presses against a wall is not thrown");
+    Sweeper pressing(true);
+    const int pressed = pressing.add(0.05, {0.3, 0.05, 0.02});
+    pressing.chain.world.add(bodyOf(box({0.6, 0.04, 0.2}), {{0.2, 0.12, 0.1}, {}}, {}, Motion::Still));
+    double fastest = 0, farthest = 0;
+    while (pressing.chain.world.seconds() < 4) {
+        farthest = std::max(farthest, pressing.farthestOff(kStep));
+        fastest = std::max(fastest, length(pressing.chain.world.velocity(pressed)));
+    }
+    CHECK_MSG(farthest < 1e-5, number(farthest));
+    CHECK_MSG(fastest < 2, number(fastest));
+
+    test("hinge: off its path its motor has it again, from where it is");
+    Sweeper freed(true);
+    freed.add(5, {0.2, 0.08, 0.02});
+    freed.farthestOff(1.5);
+    const int shoulder = freed.chain.hinges[0];
+    const double before = freed.chain.world.angle(shoulder), speed = freed.chain.world.turningSpeed(shoulder);
+    for (int hinge : freed.chain.hinges) freed.chain.world.setOnPath(hinge, false);
+    freed.chain.world.step();
+    CHECK_NEAR(freed.chain.world.angle(shoulder), before + speed * kStep, 5e-4);
+    CHECK(freed.farthestOff(2) > 1e-3 && freed.chain.world.drive(shoulder) != 0);
+
+    test("hinge: put somewhere else it is there at once and at rest, and has touched nothing on the way");
+    Sweeper put(false);
+    const int between = put.add(0.02, {0.3, 0.1, 0.02});
+    put.chain.world.putAt(put.chain.hinges[0], 1.2);
+    const World& after = put.chain.world;
+    CHECK(after.angle(put.chain.hinges[0]) == 1.2 && after.angleBefore(put.chain.hinges[0]) == 1.2);
+    CHECK_VEC(after.pose(put.chain.links[1]).position, (Vec3{0.2 * std::cos(1.2), 0.2 * std::sin(1.2), 0.0155}), 1e-12);
+    put.chain.run(1);
+    CHECK_NEAR(after.angle(put.chain.hinges[0]), 1.2, 1e-6);
+    CHECK_VEC(after.pose(between).position, (Vec3{0.3, 0.1, 0.02}), 1e-4);
+}
+
 }
 
 void testHinges() {
@@ -589,4 +673,5 @@ void testMotors() {
     testMotorPower();
     testMotorLoads();
     testMotorGoals();
+    testHingePaths();
 }

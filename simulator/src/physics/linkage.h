@@ -20,8 +20,10 @@ struct Hinge {
     double lowest = 0, highest = 0;
     std::optional<Motor> motor;
     Goal goal;
+    bool isOnPath = false;  // It turns as its goal does, whatever is in the way, and past its end stops.
 
     double angle = 0, speed = 0;
+    double angleBefore = 0;  // One step ago.
     int atMostDrive = 0;   // 1 or -1 while the motor does all it can.
     double stopped = 0;    // Newton metre seconds from the end stops in one part of a step.
     double drive = 0, motorTorque = 0;

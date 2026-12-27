@@ -7,6 +7,8 @@ namespace physics {
 namespace {
 
 const double kFastestWayBack = 1;  // Radians per second, for a hinge that is past its end stop.
+// kg m2. As if a hinge on its path had that on it: no push can be seen in how it turns.
+const double kUnstoppable = 1e6;
 
 Vec3 inertiaTimes(const Mat3& turn, Vec3 inertia, Vec3 spin) {
     const Vec3 own = intoAxesOf(turn, spin);
@@ -177,6 +179,11 @@ bool Linkage::settle() {
         if (!hasGains_) gains_ = inertia_;
         for (int i = 0; i < links; ++i) {
             const Hinge& own = hinge(i);
+            if (own.isOnPath) {
+                driven[i] = kUnstoppable * (own.goal.speed + (own.goal.angle - anglesBefore_[i]) / seconds_);
+                if (!hasGains_) gains_.at(i, i) += kUnstoppable;
+                continue;
+            }
             if (!own.motor) continue;
             const Motor& motor = *own.motor;
             const double most = motor.stallTorque() * seconds_;
@@ -199,7 +206,7 @@ bool Linkage::settle() {
         if (round + 1 == kMostRounds) break;
         for (int i = 0; i < links; ++i) {
             Hinge& own = hinge(i);
-            if (!own.motor) continue;
+            if (!own.motor || own.isOnPath) continue;
             const double wanted = wantedDrive(i);
             const int atMost = wanted > own.motor->mostDrive ? 1 : wanted < -own.motor->mostDrive ? -1 : 0;
             if (atMost == own.atMostDrive) continue;
@@ -245,7 +252,7 @@ void Linkage::stopAtEnds() {
         Hinge& own = hinge(i);
         const double aboveLowest = angles_[i] - own.lowest, belowHighest = own.highest - angles_[i];
         const double sign = aboveLowest < belowHighest ? 1 : -1, gap = std::min(aboveLowest, belowHighest);
-        if (std::isinf(gap)) continue;
+        if (std::isinf(gap) || own.isOnPath) continue;
         const double wanted = gap > 0 ? -gap / seconds_ : hasMoved_ ? 0 : std::min(-gap / seconds_, kFastestWayBack);
         const double before = own.stopped * sign;
         const double added =
@@ -262,7 +269,8 @@ void Linkage::move(bool isPushed) {
     for (int i = 0; i < count(); ++i) {
         // Between the speeds before and after is where it is right for what changes evenly, and what is pushed must not go
         // farther than the push allows.
-        angles_[i] += seconds_ * (isPushed ? speeds_[i] : (speedsBefore_[i] + speeds_[i]) / 2);
+        const bool isAsAtItsEnd = isPushed || hinge(i).isOnPath;
+        angles_[i] += seconds_ * (isAsAtItsEnd ? speeds_[i] : (speedsBefore_[i] + speeds_[i]) / 2);
     }
     place(angles_, next_);
     hasMoved_ = true;
@@ -274,9 +282,11 @@ void Linkage::end(bool wasBlow) {
         Hinge& own = hinge(i);
         own.angle = angles_[i], own.speed = speeds_[i];
         if (wasBlow) own.stopped = stoppedBefore_[i];
-        if (!own.motor) continue;
-        own.drive = std::clamp(wantedDrive(i), -own.motor->mostDrive, own.motor->mostDrive);
-        own.motorTorque = own.motor->stallTorque() * own.drive - own.motor->torqueLostPerSpeed() * speeds_[i];
+        own.drive = own.motorTorque = 0;
+        if (own.motor && !own.isOnPath) {
+            own.drive = std::clamp(wantedDrive(i), -own.motor->mostDrive, own.motor->mostDrive);
+            own.motorTorque = own.motor->stallTorque() * own.drive - own.motor->torqueLostPerSpeed() * speeds_[i];
+        }
         own.goal.angle += own.goal.speed * seconds_;
     }
     std::swap(now_, next_);

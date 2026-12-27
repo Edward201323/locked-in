@@ -487,7 +487,7 @@ int World::addHinge(const HingePlan& plan) {
     hinge.mass = b.mass, hinge.inertia = b.inertia;
     hinge.lowest = plan.lowest, hinge.highest = plan.highest;
     hinge.motor = plan.motor;
-    hinge.angle = plan.angle, hinge.speed = plan.speed;
+    hinge.angle = hinge.angleBefore = plan.angle, hinge.speed = plan.speed;
     hinge.goal.angle = plan.angle;
     b.hinge = hingeCount(), b.hangsOn = plan.bodyA;
     hinges_.push_back(hinge);
@@ -495,12 +495,18 @@ int World::addHinge(const HingePlan& plan) {
     // Those above it need not be in order in the world, but they are in this list.
     std::vector<int> above;
     for (int i = b.hinge; i >= 0; i = hinges_[i].above) above.insert(above.begin(), i);
-    const Linkage linkage(hinges_, above, settings_.gravity, kPartSeconds);
-    const int link = linkage.count() - 1;
-    b.position = b.positionBefore = linkage.pose(link).position;
-    b.turn = b.turnBefore = linkage.pose(link).turn;
-    b.velocity = linkage.twist(link).velocity, b.spin = linkage.twist(link).spin;
+    placeOnHinges(above);
     return b.hinge;
+}
+
+void World::placeOnHinges(const std::vector<int>& chain) {
+    const Linkage linkage(hinges_, chain, settings_.gravity, kPartSeconds);
+    for (int link = 0; link < linkage.count(); ++link) {
+        Body& body = bodies_[linkage.bodyOf(link)];
+        body.position = body.positionBefore = linkage.pose(link).position;
+        body.turn = body.turnBefore = linkage.pose(link).turn;
+        body.velocity = linkage.twist(link).velocity, body.spin = linkage.twist(link).spin;
+    }
 }
 
 void World::letPass(int bodyA, int pieceA, int bodyB, int pieceB) {
@@ -522,6 +528,25 @@ void World::setGoal(int hinge, const Goal& goal) {
 void World::setMotor(int hinge, const Motor& motor) {
     hinges_[hinge].motor = motor;
     wake(hinges_[hinge].body);
+}
+
+void World::setOnPath(int hinge, bool isOnPath) {
+    if (hinges_[hinge].isOnPath == isOnPath) return;
+    hinges_[hinge].isOnPath = isOnPath;
+    for (const Hinge& each : hinges_) {
+        bodies_[each.body].isOnPath = each.isOnPath && (each.above < 0 || bodies_[hinges_[each.above].body].isOnPath);
+    }
+    wake(hinges_[hinge].body);
+}
+
+void World::putAt(int hinge, double angle) {
+    Hinge& own = hinges_[hinge];
+    own.angle = own.angleBefore = own.goal.angle = angle;
+    own.speed = own.goal.speed = own.stopped = 0;
+    std::vector<int> all(hinges_.size());
+    std::iota(all.begin(), all.end(), 0);
+    placeOnHinges(all);
+    wake(own.body);
 }
 
 Pose World::pose(int body) const {
@@ -576,6 +601,7 @@ void World::step() {
 }
 
 void World::aimAlongPaths() {
+    for (Hinge& hinge : hinges_) hinge.angleBefore = hinge.angle;
     for (Body& body : bodies_) {
         body.positionBefore = body.position;
         body.turnBefore = body.turn;
@@ -627,7 +653,7 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
             }
             const Body& other = bodies_[pieces_[all[j].piece].body];
             if (body.hangsOn == pieces_[all[j].piece].body || other.hangsOn == pieces_[all[i].piece].body) continue;
-            if (&body == &other || (body.motion != Motion::Free && other.motion != Motion::Free)) continue;
+            if (&body == &other || (!canBePushed(body) && !canBePushed(other))) continue;
             if (!isMoving(body) && !isMoving(other)) continue;
             const uint64_t pair = pairOf(all[i].piece, all[j].piece);
             if (std::binary_search(passing_.begin(), passing_.end(), pair)) continue;
@@ -1074,10 +1100,11 @@ void World::letSleep() {
     }
 }
 
-void Playback::advance(double seconds) {
+void Playback::advance(double seconds, const std::function<void(World&)>& beforeStep) {
     const double kRounding = 1e-6;  // Of a step. Sums of frame times are never exact.
     shownShare_ += seconds * World::kStepsPerSecond;
     while (shownShare_ > 1 + kRounding) {
+        if (beforeStep) beforeStep(world_);
         world_.step();
         shownShare_ -= 1;
     }
@@ -1086,6 +1113,11 @@ void Playback::advance(double seconds) {
 
 Pose Playback::shownPose(int body) const {
     return between(world_.poseBefore(body), world_.pose(body), shownShare_);
+}
+
+double Playback::shownAngle(int hinge) const {
+    const double before = world_.angleBefore(hinge);
+    return before + (world_.angle(hinge) - before) * shownShare_;
 }
 
 }

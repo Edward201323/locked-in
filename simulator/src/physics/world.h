@@ -88,6 +88,10 @@ public:
     void letPass(int bodyA, int pieceA, int bodyB, int pieceB);
     void setGoal(int hinge, const Goal& goal);
     void setMotor(int hinge, const Motor& motor);
+    // For an arm that is only shown here, as Motion::OnPath for a body: from its goal's place on it turns just as its goal,
+    // whatever is in the way. It pushes free things and goes through all others.
+    void setOnPath(int hinge, bool isOnPath);
+    void putAt(int hinge, double angle);  // At once, without passing what is between, and at rest. So is its goal.
     void step();
 
     const Settings& settings() const { return settings_; }
@@ -102,6 +106,7 @@ public:
     std::vector<Touch> touches() const;
     int hingeCount() const { return static_cast<int>(hinges_.size()); }
     double angle(int hinge) const { return hinges_[hinge].angle; }
+    double angleBefore(int hinge) const { return hinges_[hinge].angleBefore; }  // One step ago.
     double turningSpeed(int hinge) const { return hinges_[hinge].speed; }
     double motorTorque(int hinge) const { return hinges_[hinge].motorTorque; }  // N m, on B.
     double drive(int hinge) const { return hinges_[hinge].drive; }  // The share of its voltage that the motor gets.
@@ -120,6 +125,7 @@ private:
         double reach = 0, smallestSide = 0;
         int hinge = -1;   // On which it hangs.
         int hangsOn = -1;  // The body on the other side of that.
+        bool isOnPath = false;  // Because all hinges from there up are.
         int firstPiece = 0;
 
         Vec3 position, velocity, spin;
@@ -168,9 +174,11 @@ private:
     }
     // It goes its way whatever a single other body does, so it cannot be put back to where it met one.
     static bool isLed(const Body& body) { return body.motion == Motion::OnPath || body.hinge >= 0; }
+    static bool canBePushed(const Body& body) { return body.motion == Motion::Free && !body.isOnPath; }
     static bool isSlender(const Body& body) { return dot(body.longAxis, body.longAxis) > 0; }
     Moving moving(const PlacedPiece& piece) const;
 
+    void placeOnHinges(const std::vector<int>& chain);
     void aimAlongPaths();
     std::vector<NearPair> pairsThatAreNear() const;
     void findContacts(std::vector<NearPair>& pairs);
@@ -197,9 +205,11 @@ class Playback {
 public:
     explicit Playback(World world) : world_(std::move(world)) {}
 
-    void advance(double seconds);
+    // `beforeStep` is called before each step, to set goals.
+    void advance(double seconds, const std::function<void(World&)>& beforeStep = {});
     // Where it is now: between the last two steps, so that motion looks smooth.
     Pose shownPose(int body) const;
+    double shownAngle(int hinge) const;
     const World& world() const { return world_; }  // Up to a step ahead of what is shown.
 
 private:
