@@ -164,6 +164,7 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
             hinge.motor = servo.motor, hinge.friction = servo.friction, hinge.supply = arm.supply;
         }
         arm.hingeOfJoint[i] = world.addHinge(hinge);
+        if (joint.name == kGripperJoint) arm.jawJoint = static_cast<int>(i);
     }
     for (const ArmPieces::Pair& pair : pieces.passing) {
         world.letPass(arm.bodyOfLink[pair.linkA], firstPiece[pair.linkA] + pair.pieceA, arm.bodyOfLink[pair.linkB],
