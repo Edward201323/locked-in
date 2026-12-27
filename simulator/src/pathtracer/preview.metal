@@ -69,6 +69,10 @@ inline float3 directionThroughPixel(constant Preview& preview, constant View& vi
     return directionThroughFinePixel(preview, view, pixel * kFinePixelsAcrossPixel + preview.tracedFinePixel);
 }
 
+inline float finePixelWidthAt(constant Preview& preview, constant View& view, float distance) {
+    return 2.0f * length(view.up) / float(sizeInFinePixels(preview).y) * distance;
+}
+
 inline SurfacePlane planeOf(constant Preview& preview, constant View& view, SeenSurface surface, float3 direction) {
     return {surface.normal, direction / surface.inverseDepth,
             2.0f * length(view.up) / float(preview.height) / surface.inverseDepth};
@@ -838,7 +842,7 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     if (tracer.nearestPoint(ray, found, placement)) {
         distance = found.distance;
         surface.normal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
-        seen = surfaceOf(found, *placement, room, -ray.direction, true);
+        seen = surfaceOf(found, *placement, room, -ray.direction, true, finePixelWidthAt(preview, view, found.distance));
         matteColor = seen.matte;
         isBareMetal = all(matteColor < 0.002f);
         surface.ownerAndFlag = min(kFirstThingOwner + uint(found.thing), kOwnerOfAllFurtherThings);
@@ -944,7 +948,7 @@ kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
     Surface seen;
     device const Placement* placement = nullptr;
     if (ownerOf(own) != kPaperOwner && tracer.nearestPoint(ray, found, placement)) {
-        seen = surfaceOf(found, *placement, room, -ray.direction, true);
+        seen = surfaceOf(found, *placement, room, -ray.direction, true, finePixelWidthAt(preview, view, found.distance));
     } else {
         seen = paperSurfaceAt(room, ray.origin + ray.direction * distanceToPaper(room, ray));
     }

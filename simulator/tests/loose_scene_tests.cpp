@@ -17,7 +17,9 @@ const Pose kAhead{0, 20, 10, 60, 0, 0.3};       // The gripper is close to the t
 const Pose kStretched{0, 75, -60, 0, 0, 0.3};   // Far out. Nothing but an anchor keeps it from tipping over.
 
 const SceneWithArm& start() {
-    static const SceneWithArm scene(false);
+    static SceneWithArm scene(false);
+    static const bool isOnSlab = (scene.layout = onSlab(scene.layout), true);
+    static_cast<void>(isOnSlab);
     return scene;
 }
 

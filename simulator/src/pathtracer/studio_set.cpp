@@ -19,7 +19,7 @@ const float kMeanFreePathInPlasticMetres = 0.0002f;
 
 const Look kZincPlatedSteel{vec3(0.74f, 0.745f, 0.765f), vec3(0), 0.14f, 1, kPlain};
 const Look kDullCrossRecess{vec3(0.14f, 0.14f, 0.145f), vec3(0), 0.50f, 1, kPlain};
-const Look kLinoleumTable{vec3(0), vec3(0), 0.27f, 0, kTable};
+const Look kLinoleumTable{vec3(0), vec3(0), 0.27f, 0, kLinoleumOnPlywood};
 
 static_assert(kTableCornerRadiusOnChipMetres == static_cast<float>(kTableCornerRadiusMetres));
 
@@ -71,6 +71,10 @@ LookKind kindFor(Pattern pattern) {
         return kWood;
     case Pattern::Brushed:
         return kBrushedMetal;
+    case Pattern::Oak:
+        return kOakBoard;
+    case Pattern::Linoleum:
+        return kLinoleumOnPlywood;
     }
 }
 
@@ -92,6 +96,13 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
         look.color = vec3(0.031f, 0.033f, 0.0365f);
         look.roughness = 0.50f;
     }
+    return look;
+}
+
+Look lookOfTable(const DrawItem& table, const Mesh& mesh) {
+    if (table.material.pattern == Pattern::Linoleum) return kLinoleumTable;
+    Look look = lookOf(table, nullptr, {});
+    look.halfOfGridMetres = toFloat((mesh.high - mesh.low) * 0.5).xy;
     return look;
 }
 
@@ -129,7 +140,8 @@ void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const MeshL
     for (const DrawItem& item : items) {
         if (item.role != Role::Platform || prepared_.count(item.meshIndex) != 0) continue;
         prepared_[item.meshIndex].shape =
-            shapeFrom(studio::makeTableMesh(meshes[item.meshIndex], kTableCornerRadiusMetres));
+            shapeFrom(studio::makeTableMesh(meshes[item.meshIndex], kTableCornerRadiusMetres,
+                                            studio::edgesOf(item, meshes[item.meshIndex], items)));
     }
 }
 
@@ -150,7 +162,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {
             addPaperAroundTable(world->room, item, meshes[item.meshIndex]);
-            place(prepared_.at(item.meshIndex).shape, item, kLinoleumTable);
+            place(prepared_.at(item.meshIndex).shape, item, lookOfTable(item, meshes[item.meshIndex]));
             continue;
         }
         const PreparedMesh& mesh = prepared_.at(item.meshIndex);

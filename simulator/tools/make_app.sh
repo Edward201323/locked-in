@@ -14,6 +14,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/assets"
 cp "$BUILD/simulator" "$APP/Contents/MacOS/simulator"
 cp -R "$HERE/model" "$APP/Contents/Resources/model"
+cp -R "$HERE/default_worlds" "$APP/Contents/Resources/default_worlds"
 cp "$HERE/joint_map.txt" "$APP/Contents/Resources/joint_map.txt"
 cp "$HERE/assets/font.pgm" "$APP/Contents/Resources/assets/font.pgm"
 # Without it the app works the normals out itself, a little slower.

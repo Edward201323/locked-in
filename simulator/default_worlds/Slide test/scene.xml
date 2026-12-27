@@ -1,0 +1,11 @@
+<!-- A scene of the SO-101 simulator. Lengths are in metres, turns in degrees, densities in kg/m3, colours from 0 to 1. -->
+<scene version="3" floor="-0.7324002597058258" gravity="9.8">
+    <view x="0.98" y="-0.6" z="0.52" heading="133.861822993" pitch="-24.202136175" table_grid="false"/>
+    <part name="SO-101" shape="so101" x="0" y="0" up="0.73" turn_x="0" turn_y="0" turn_z="0" follows_arm="true" anchored="true"/>
+    <part name="table" shape="table" x="0.2" y="0.0" up="0.0" turn_x="0" turn_y="0" turn_z="0" width="0.6" depth="1.4" height="0.73" keep_proportions="false" painted="false" hue="0.1" strength="0.03" brightness="0.95" anchored="true" density="720" friction="0.4" bounce="0" look="Oak"/>
+    <part name="board" shape="box" x="0.33" y="0.414783187" up="0.73" turn_x="28" turn_y="0" turn_z="0" width="0.26" depth="0.26" height="0.012" keep_proportions="false" painted="true" hue="0.1" strength="0.03" brightness="0.95" anchored="true" density="620" friction="0.4" bounce="0.3" look="Plastic"/>
+    <part name="rubber block" shape="box" x="0.24" y="0.487489785" up="0.838275605" turn_x="28" turn_y="0" turn_z="0" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.6" strength="0.1" brightness="0.22" anchored="false" density="1100" friction="0.9" bounce="0.75" look="Rubber"/>
+    <part name="wood block" shape="box" x="0.3" y="0.487489785" up="0.838275605" turn_x="28" turn_y="0" turn_z="0" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.09" strength="0.45" brightness="0.8" anchored="false" density="700" friction="0.45" bounce="0.4" look="Wood"/>
+    <part name="plastic block" shape="box" x="0.36" y="0.487489785" up="0.838275605" turn_x="28" turn_y="0" turn_z="0" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.01" strength="0.75" brightness="0.85" anchored="false" density="620" friction="0.4" bounce="0.3" look="Plastic"/>
+    <part name="ice block" shape="box" x="0.42" y="0.487489785" up="0.838275605" turn_x="28" turn_y="0" turn_z="0" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.1" strength="0.03" brightness="0.95" anchored="false" density="917" friction="0.03" bounce="0.05" look="Ice"/>
+</scene>

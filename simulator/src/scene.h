@@ -5,7 +5,8 @@
 #include "math3d.h"
 
 enum class Role {
-    Platform,
+    Platform,    // The top of the table that stands on the floor, and last of all the room, which has a size and no triangles.
+    TableStand,  // The legs under that top and their frame. They are there only if the table is open below.
     Printed,
     Servo,
     Marker,
@@ -13,9 +14,10 @@ enum class Role {
 };
 
 constexpr double kTableCornerRadiusMetres = 0.03;
+constexpr double kTableEdgeRadiusMetres = 0.004;  // Of the top of one that is open below.
 
 // Worked out at each point of a thing from where the point is in it, so it goes through and moves with the thing.
-enum class Pattern { None, WoodGrain, Brushed };
+enum class Pattern { None, WoodGrain, Brushed, Oak, Linoleum };
 
 struct Material {
     Vec3 color{0.7, 0.7, 0.7};

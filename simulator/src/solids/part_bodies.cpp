@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../openable_part.h"
 #include "../styles/studio/geometry.h"
 
 namespace {
@@ -44,14 +45,27 @@ bool PartBodies::isAsKept(const KeptBody& kept, const Part& part) const {
     const Part& known = kept.part;
     return known.shape == part.shape && known.stl == part.stl && known.robot == part.robot &&
            known.followsArm == part.followsArm && known.joints == part.joints && isSame(known.sizeMetres, part.sizeMetres) &&
-           isSame(known.turnDegrees, part.turnDegrees) && (!part.followsArm || kept.armJoints == armJoints_);
+           isSame(known.turnDegrees, part.turnDegrees) && isOpenAlike(known, part) && (!part.followsArm || kept.armJoints == armJoints_);
+}
+
+Body PartBodies::movingPieceOf(const Part& part) {
+    Body body;
+    body.add(PlacedSolid(solidOf(part, PieceOfPart::Moving), worldFromPart(part, 0) * physics::matrixOf(movingPoseOf(part))));
+    return body;
 }
 
 Body PartBodies::makeBody(const Part& part) {
     const Mat4 place = worldFromPart(part, 0);
+    if (isOpenable(part)) {
+        Body body = movingPieceOf(part);
+        body.add(PlacedSolid(solidOf(part), place));
+        return body;
+    }
     Body body;
     if (part.shape != PartShape::Robot) {
-        body.add(PlacedSolid(solidOf(part), place));
+        const bool hasStand = part.shape == PartShape::Table && tableFormOf(part.sizeMetres).isOpenBelow();
+        body.add(PlacedSolid(solidOf(part), place * translation(middleOfMesh(part))));
+        if (hasStand) body.add(PlacedSolid(solidOf(part, PieceOfPart::Stand), place));
         return body;
     }
     const RobotModel& robot = *part.robot;
@@ -62,9 +76,9 @@ Body PartBodies::makeBody(const Part& part) {
     return body;
 }
 
-std::shared_ptr<const Solid> PartBodies::solidOf(const Part& part) {
+std::shared_ptr<const Solid> PartBodies::solidOf(const Part& part, PieceOfPart piece) {
     const size_t kMostKept = 256;
-    const PartMeshKey key = meshKeyOf(part);
+    const PartMeshKey key = meshKeyOf(part, piece);
     const Vec3 stretch = stretchOfMesh(part);
     const auto known = std::find_if(solids_.begin(), solids_.end(), [&](const KeptSolid& kept) {
         return kept.key == key && isSame(kept.stretch, stretch);

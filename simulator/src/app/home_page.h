@@ -24,6 +24,7 @@ enum FieldId {
     kPartFriction,
     kPartBounce,
     kPartDensity,
+    kPartOpen,
     kJointAngle,
     kWorldNewNameField,
 };
@@ -36,3 +37,5 @@ const char* savedOrNot(const SceneEditor& editor);
 void drawSavingWorld(Column& column, PageContext& context, bool hasOpen);
 // All that are saved, and what can be done with the one that is picked. In world_list.cpp.
 void drawWorlds(Column& column, PageContext& context);
+// Those that come with the program. A click opens a copy of one. In default_worlds.cpp.
+void drawDefaultWorlds(Column& column, PageContext& context);

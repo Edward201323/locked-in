@@ -100,6 +100,7 @@ void followSelection(Ui& ui, BuildState& build, const SceneEditor& editor) {
     build.partShown = id;
     build.scrollsToPicked = true;
     build.choosingMaterial = false;
+    build.colorsWhatOpens = false;
     ui.stopEditing();
 }
 

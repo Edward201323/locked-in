@@ -237,7 +237,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     menu.recordingScroll.notches = options.testInput.scrollNotches;
     ScenePhysics physics;
     TippingNews tippingNews;
-    SceneEditor editor(session, collision, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings}, layout);
+    SceneEditor editor(session, collision, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings, options.defaultWorlds}, layout);
     session.worldIsChanging = [&] { return editor.isChangingWorld(); };
     const auto showRecordingsOfWorld = [&](double now) {
         if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()))) leaveRecordingPages(menu);
@@ -387,7 +387,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const Viewpoint from = camera.viewpoint();
         const SceneView scene{from.eye, from.target, from.verticalFovRadians, tableGrid, lightRig, from.up};
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
-        followLayout(layout, physics.moved(), physics.robotJoints(), renderer.meshes(), sceneItems);
+        followLayout(layout, physics, renderer.meshes(), sceneItems);
         listDrawItems(sceneItems, target.shown, linkPosesInRoom, drawItems);
         const int viewWidth = viewWidthPixels(view, pixels, windowPoints);
         const int viewHeight = pixels.height;

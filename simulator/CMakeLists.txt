@@ -105,6 +105,7 @@ add_executable(simulator
   src/app/captures.cpp
   src/app/choose_files.mm
   src/app/command_checks.cpp
+  src/app/default_worlds.cpp
   src/app/explorer.cpp
   src/app/frame_stats.cpp
   src/app/gripper_target.cpp
@@ -150,6 +151,8 @@ add_executable(simulator
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/openable_mesh.cpp
+  src/openable_part.cpp
   src/part_file.cpp
   src/part_looks.cpp
   src/part_mesh.cpp
@@ -158,6 +161,8 @@ add_executable(simulator
   src/robot_model.cpp
   src/scene_file.cpp
   src/scene_layout.cpp
+  src/table_form.cpp
+  src/table_mesh.cpp
   src/simulated_arm.cpp
   src/solids/part_bodies.cpp
   src/solids/placement.cpp
@@ -194,6 +199,7 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   DEFAULT_FONT="${CMAKE_CURRENT_SOURCE_DIR}/assets/font.pgm"
   DEFAULT_NORMALS="${NORMALS_FILE}"
+  DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
   DEFAULT_STREAMER_DIR="${STREAMER_DIR}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
 )
@@ -209,10 +215,13 @@ add_executable(simulator_tests
   tests/scene_tests.cpp
   tests/scene_physics_tests.cpp
   tests/loose_scene_tests.cpp
+  tests/openable_part_tests.cpp
   tests/placement_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp
   tests/world_tests.cpp
+  tests/table_tests.cpp
+  tests/default_world_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
@@ -232,6 +241,8 @@ add_executable(simulator_tests
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/openable_mesh.cpp
+  src/openable_part.cpp
   src/part_file.cpp
   src/part_looks.cpp
   src/part_mesh.cpp
@@ -240,6 +251,8 @@ add_executable(simulator_tests
   src/robot_model.cpp
   src/scene_file.cpp
   src/scene_layout.cpp
+  src/table_form.cpp
+  src/table_mesh.cpp
   src/simulated_arm.cpp
   src/solids/part_bodies.cpp
   src/solids/placement.cpp
@@ -264,10 +277,12 @@ target_compile_definitions(simulator_tests PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   TEST_NORMALS="${NORMALS_FILE}"
+  TEST_DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
   DEFAULT_URDF=""
   DEFAULT_JOINT_MAP=""
   DEFAULT_FONT=""
   DEFAULT_NORMALS=""
+  DEFAULT_WORLDS=""
   DEFAULT_STREAMER_DIR="/nowhere"
 )
 

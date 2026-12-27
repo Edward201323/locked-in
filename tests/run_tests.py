@@ -28,10 +28,12 @@ What runs, in order:
     demonstration         streamer/test_demo.py: the recording that comes with the project
     menu                  simulator/test_menu.py: the menu, in the real simulator, but for what the suite alone has
     worlds                simulator/test_worlds.py: worlds saved, opened, copied, renamed and deleted in the real simulator
+    default worlds        simulator/test_default_worlds.py: those that come with the program, opened, played, saved as one's own and handled by the arm
     traced view           simulator/test_traced.py: that it shows what the window should show, whatever one does while it traces
     play physics          simulator/test_play.py: physics in the real simulator, played, paused and stopped, with parts of every kind, but for what the suite alone has
     arm physics           simulator/test_play_arm.py: the arm with its motors in that physics, and that the real one is sent the same with it on and off
     loose arms            simulator/test_play_loose.py: SO-101s that nobody anchored: they stand, tip over, and are shown where they lie
+    things that open      simulator/test_openables.py: a box with a lid, a cabinet with a door and one with a drawer, added, changed, saved, and opened by the arm
     turns                 tests/test_turn.py: that two jobs run at once, and a measurement alone
     alone                 simulator/test_menu.py --alone and simulator/test_play.py --alone: the scenarios that fail now and then when another program draws or is busy.
                           Started in a shared place of tests/turn.sh, this script keeps it and the path tracer for the end, and waits for both places
@@ -66,10 +68,12 @@ def main() -> int:
         ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
         ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),
         ("worlds", [[PYTHON, str(SIM / "test_worlds.py")]]),
+        ("default worlds", [[PYTHON, str(SIM / "test_default_worlds.py")]]),
         ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
         ("play physics", [[PYTHON, str(SIM / "test_play.py"), "--shared"]]),
         ("arm physics", [[PYTHON, str(SIM / "test_play_arm.py")]]),
         ("loose arms", [[PYTHON, str(SIM / "test_play_loose.py")]]),
+        ("things that open", [[PYTHON, str(SIM / "test_openables.py")]]),
         ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
         ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
     ]
@@ -80,7 +84,7 @@ def main() -> int:
     if names:
         suites = [suite for suite in suites if suite[0] in ("build", *names)]
     if "--no-menu" in sys.argv:
-        suites = [suite for suite in suites if suite[0] not in ("menu", "worlds", "traced view", "play physics", "arm physics", "loose arms", "alone")]
+        suites = [suite for suite in suites if suite[0] not in ("menu", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms", "things that open", "alone")]
     # The path tracer's tests keep the chip so busy that the arm in the menu's tests comes late, and the moving picture, which they test, is coarser beside others.
     for_later = [name for name, _ in suites if name in ("path tracer", "alone")] if os.environ.get("SO101_HAS_TURN") == "shared" else []
     suites = [suite for suite in suites if suite[0] not in for_later]

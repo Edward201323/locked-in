@@ -211,7 +211,7 @@ def stop_and_undo(c, root, port):
     """After Stop the scene and its undo steps are as if nothing had run. What is saved is the scene as it was placed, also while it runs."""
     folder = M.make_folder(root, "undo", {})
     run = M.simulate(folder, port, [
-        "wait 0.2", *M.from_toolbox("Box", "Ball", "Cylinder"), "click-on box-1", *M.typed("Part up", "20"), *M.made_of("Rubber"), *M.typed("Turn about Y", "30"),
+        "wait 0.2", *M.table_with(**M.SLAB), *M.from_toolbox("Box", "Ball", "Cylinder"), "click-on box-1", *M.typed("Part up", "20"), *M.made_of("Rubber"), *M.typed("Turn about Y", "30"),
         *M.save_as("before"), "state before", "click-on Play physics", "wait 0.6", "state playing", *M.save_as("playing"), "state saved_playing", "click-on Pause physics", "wait 0.1", *M.save_as("paused"), "state paused",
         "click-on Stop physics", "wait 0.1", "state stopped", *M.save_as("after"), "key cmd-z", "wait 0.1", "state undone", "key cmd-z", "wait 0.1", "state undone_twice", "quit"], M.STUDIO)
     c.ran_clean(run)
@@ -401,7 +401,7 @@ def ball_into_a_cup(c, root, port):
     folder = M.make_folder(root, "cup", {})
     wall, radius = 0.0025, 0.02
     run = M.simulate(folder, port, [
-        "wait 0.2", *M.from_toolbox("Cup", "Ball", "Bin", "Ball"), "click-on cup-1", *M.typed("Part X", "25"), *M.typed("Part Y", "-12"), "click-on bin-1", *M.typed("Part X", "10"), *M.typed("Part Y", "-14"), *M.typed("Part height", "7"), *M.made_of("Wood"),
+        "wait 0.2", *M.table_with(**M.SLAB), *M.from_toolbox("Cup", "Ball", "Bin", "Ball"), "click-on cup-1", *M.typed("Part X", "25"), *M.typed("Part Y", "-12"), "click-on bin-1", *M.typed("Part X", "10"), *M.typed("Part Y", "-14"), *M.typed("Part height", "7"), *M.made_of("Wood"),
         *(step for ball, x, y in (("ball-1", "25.5", "-12.3"), ("ball-2", "12", "-13")) for step in (f"click-on {ball}", *M.typed("Part up", "20"), *M.typed("Part X", x), *M.typed("Part Y", y))),
         "wait 0.1", "state above", "click-on Play physics", "wait 0.05", "state begun", "wait 2", "state fallen", "shot fallen", "click-on Stop physics", "wait 0.1", "state stopped",
         "click-on ball-1", "click-on Put down", "click-on ball-2", "click-on Put down", "wait 0.1", "state put_in", *M.save_as("cups"), "click-on Play physics", "wait 1", "state at_rest", "click-on Stop physics", "wait 0.1",

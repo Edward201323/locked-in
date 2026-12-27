@@ -17,6 +17,8 @@ public:
     const std::vector<double>& armJoints() const { return armJoints_; }
 
     const Body& bodyOf(const Part& part);
+    // Of a part that opens: its lid, door or drawer.
+    Body movingPieceOf(const Part& part);
 
 private:
     struct KeptSolid {
@@ -33,7 +35,7 @@ private:
         long usedAt;
     };
 
-    std::shared_ptr<const Solid> solidOf(const Part& part);
+    std::shared_ptr<const Solid> solidOf(const Part& part, PieceOfPart piece = PieceOfPart::Main);
     Body makeBody(const Part& part);
     bool isAsKept(const KeptBody& kept, const Part& part) const;
 

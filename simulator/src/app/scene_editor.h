@@ -89,6 +89,8 @@ public:
     bool hasUnsavedChanges() const;
     void save(const std::string& name, const SavedView& view);
     void open(const std::string& name);
+    // It has no name then, as a new world.
+    void openCopyOfDefault(const std::string& name);
     void startNewScene();
 
     // Of any world that is saved, also the one that is open. In scene_editor_worlds.cpp.
@@ -140,7 +142,6 @@ private:
     // The tables and the robot that follows the arm stay as they are while the arm is at work.
     bool surroundingsAreLocked() const;
     const SceneLayout& layoutBefore(EditId edit) const;
-    SceneLayout layoutWith(const SceneLayout& before, const Part& changed);
     Vec3 floorRisePerMetreOfSelected();
     SceneLayout layoutAsFarAsItFits(const SceneLayout& before, const Part& changed);
     std::string whyNot(const SceneLayout& before, const SceneLayout& after);
@@ -154,13 +155,16 @@ private:
     bool refusesTakenName(const std::string& name);
     void worldIsCalled(const std::string& from, const std::string& to);
     void clearScene();
+    void openFrom(const std::filesystem::path& folder, const std::string& nameThen, const std::string& news);
     void rememberForUndo(EditId edit);
     void takeLastStepBack();
     void rememberSceneForUndo();
     size_t trianglesHeld() const;
     void forgetScenesNoLongerReachable();
     std::optional<Part> whereItStandsAtStart(Part arm);
+    std::optional<Part> inReachOf(const Part& arm, Part part);
     bool addPart(Part part, double nearX, double nearY);
+    bool addPlaced(const std::string& name, const std::optional<Part>& placed);
     void addReadFiles(const std::vector<ReadFile>& files, std::vector<std::string> troubles);
     bool hasRoomFor(size_t partCount);
     bool hasRoomForRobot();
@@ -188,7 +192,7 @@ private:
     EditId openEdit_ = kWholeEdit;
 
     std::string sceneName_;  // Empty until it is saved.
-    std::map<std::string, SceneLayout> savedLayouts_;
+    std::map<std::string, SceneLayout> savedLayouts_;  // Without a name, the default world that was opened last.
     std::optional<SavedView> openedView_;
     bool workChangesWorld_ = false;
     BackgroundWork work_;
