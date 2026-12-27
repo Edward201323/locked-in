@@ -1,6 +1,6 @@
 """Takes things out of a heap as long as its fault stays, so that what is left shows the cause.
 
-    python shrink.py heaps.exe HEAP.txt deep|energy|restless OUT.txt
+    python shrink.py heaps.exe HEAP.txt deep|energy|restless|broken|stuck OUT.txt
 """
 import os
 import re
@@ -19,8 +19,12 @@ def has_fault(kept):
     os.write(handle, "\n".join(note + kept + [""]).encode())
     os.close(handle)
     try:
-        if fault == "restless":
-            row = subprocess.run([heaps, "--replay", path, "0", "90"], capture_output=True, text=True).stdout.splitlines()[-1].split("\t")
+        if fault in ("restless", "broken", "stuck"):
+            row = subprocess.run([heaps, "--replay", path, "0", "90" if fault == "restless" else "8"], capture_output=True, text=True).stdout.splitlines()[-1].split("\t")
+            if fault == "broken":
+                return row[25] == "1"
+            if fault == "stuck":
+                return float(row[18]) > 2  # Still in each other at the end, by more than twice what is allowed.
             return float(row[21]) < 0 and float(row[23]) < 0.1  # Awake, and not because something still rolls.
         said = subprocess.run([heaps, "--detail", path, "1.5"], capture_output=True, text=True).stdout
         if fault == "deep":
