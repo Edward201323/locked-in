@@ -76,7 +76,7 @@ public:
 
 private:
     // Of the gripper. Its fingers meet the bar at -5 degrees, and how far it wants to go on is how hard they press: here with 2 N,
-    // and the drawer needs 0.7 N. As hard as it can, turning the bar between them would cost as much as opening the lid.
+    // and the drawer needs 0.6 N. As hard as it can, turning the bar between them would cost as much as opening the lid.
     const double kOpen = 14 * kRadiansPerDegree, kShut = -7 * kRadiansPerDegree;
     static constexpr double kBeforeHandle = 0.05;  // Metres that it waits in front of the bar.
 
