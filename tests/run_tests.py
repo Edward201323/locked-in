@@ -33,6 +33,7 @@ What runs, in order:
     arm physics           simulator/test_play_arm.py: the arm with its motors in that physics, and that the real one is sent the same with it on and off
     loose arms            simulator/test_play_loose.py: SO-101s that nobody anchored: they stand, tip over, and are shown where they lie
     things that open      simulator/test_openables.py: a box with a lid, a cabinet with a door and one with a drawer, added, changed, saved, and opened by the arm
+    real grip             simulator/test_real_grip.py: the gripper on screen holds things while it follows the real arm, here a pretend one, which closes on air
     turns                 tests/test_turn.py: that two jobs run at once, and a measurement alone
     alone                 simulator/test_menu.py --alone and simulator/test_play.py --alone: the scenarios that fail now and then when another program draws or is busy.
                           Started in a shared place of tests/turn.sh, this script keeps it and the path tracer for the end, and waits for both places
@@ -72,6 +73,7 @@ def main() -> int:
         ("arm physics", [[PYTHON, str(SIM / "test_play_arm.py")]]),
         ("loose arms", [[PYTHON, str(SIM / "test_play_loose.py")]]),
         ("things that open", [[PYTHON, str(SIM / "test_openables.py")]]),
+        ("real grip", [[PYTHON, str(SIM / "test_real_grip.py")]]),
         ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
         ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
     ]

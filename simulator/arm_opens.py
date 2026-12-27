@@ -100,8 +100,10 @@ def with_sag(pose, gripper: float, pull=None) -> list[float]:
 def smooth(share: float) -> float: return share * share * (3 - 2 * share)
 
 
-def opening(things: list, rest: list[float], before: float = 0.5, takes: dict = SECONDS) -> tuple[list, list]:
-    """The samples of a recording that opens them one after the other, and for each the second at which it has let go."""
+def opening(things: list, rest: list[float], before: float = 0.5, takes: dict = SECONDS, by_hand: bool = False) -> tuple[list, list]:
+    """The samples of a recording that opens them one after the other, and for each the second at which it has let go. By hand they are the angles of
+    the arm that is moved there, whose gripper shuts on air, and not goals for its motors."""
+    aim = (lambda pose, gripper, pull=None: [*pose, OPEN * (gripper - SHUT) / (OPEN - SHUT)]) if by_hand else with_sag
     kRate = 50
     poses, let_go = [list(rest)] * round(before * kRate), []
 
@@ -113,7 +115,7 @@ def opening(things: list, rest: list[float], before: float = 0.5, takes: dict = 
         (bar, _), begin = thing.handle(0), poses[-1]
         pan = -math.degrees(math.atan2(bar[1], bar[0] - SHOULDER))
         at = reaching(thing, 0, BEFORE_HANDLE, OPEN, [pan, 0, 20, 20, thing.roll])
-        there = with_sag(at, OPEN)
+        there = aim(at, OPEN)
         # Drawn in and up on the way, so as not to touch what it has opened before.
         raised = [(begin[0] + there[0]) / 2, *RAISED, there[4], OPEN]
         go(takes["go"] / 2, lambda share: [a + (b - a) * share for a, b in zip(begin, raised)])
@@ -122,7 +124,7 @@ def opening(things: list, rest: list[float], before: float = 0.5, takes: dict = 
         def follow(opened, back, gripper, pull=None):
             nonlocal at
             at = reaching(thing, opened, back, gripper, at)
-            return with_sag(at, gripper, pull)
+            return aim(at, gripper, pull)
 
         def pulled(share):
             here, further = thing.handle(thing.opens * share)[0], thing.handle(thing.opens * share + thing.opens * 1e-3)[0]
@@ -138,6 +140,6 @@ def opening(things: list, rest: list[float], before: float = 0.5, takes: dict = 
     samples = []
     for n, pose in enumerate(poses):
         earlier, later = poses[max(n - 1, 0)], poses[min(n + 1, len(poses) - 1)]
-        led = [value + lag * (b - a) * kRate / 2 for value, a, b, lag in zip(pose, earlier, later, LAGS_BY)]
+        led = pose[:5] if by_hand else [value + lag * (b - a) * kRate / 2 for value, a, b, lag in zip(pose, earlier, later, LAGS_BY)]
         samples.append((1000 + n / kRate, [*(math.radians(turn) for turn in led), pose[5]]))
     return samples, let_go
