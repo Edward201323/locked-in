@@ -506,6 +506,32 @@ void testOpenableShapes() {
     }
 }
 
+void testSizesOfOpenables() {
+    test("open: also the smallest, the largest and a door with its hinge on the left have no part inside another, however far open");
+    for (OpenableKind kind : {OpenableKind::BoxWithLid, OpenableKind::CabinetWithDoor, OpenableKind::CabinetWithDrawer}) {
+        const Vec3 smallest = smallestSizeOf(kind, kWall);
+        for (Vec3 size : {smallest, Vec3{1, 1, 1}, Vec3{smallest.x, 1, smallest.z}, Vec3{0.3, smallest.y, 0.2}}) {
+            for (HingeSide side : {HingeSide::Right, HingeSide::Left}) {
+                const OpenableForm form = formOf(kind, size, kWall, side);
+                const Openable plan = openable(form, physicsOf(kPlastic));
+                double least = 1;
+                for (size_t i = 0; i < plan.moving.pieces.size(); ++i) {
+                    for (size_t k = 0; k < i; ++k) least = std::min(least, gapBetween(plan.moving.pieces[i], {}, plan.moving.pieces[k], {}));
+                }
+                for (int step = 0; step <= 20; ++step) {
+                    const Pose at = openedBy(form, form.highest * step / 20), byHinge = openedBy(plan, form.highest * step / 20);
+                    CHECK(length(at.position - byHinge.position) < 1e-12 && length(wayBetween(at.turn, byHinge.turn)) < 1e-9);
+                    for (const Piece& a : plan.frame.pieces) {
+                        for (const Piece& b : plan.moving.pieces) least = std::min(least, gapBetween(a, {}, b, at));
+                    }
+                }
+                CHECK_MSG(least > -1e-6, words(size) + ": " + number(least * 1000) + " mm");
+                CHECK_NEAR(massOf(plan.frame.pieces).kg + massOf(plan.moving.pieces).kg, volumeOf(form) * kPlastic.densityKgPerM3, 1e-9);
+            }
+        }
+    }
+}
+
 // The time of a whole swing with the ends at this angle from where it hangs, from the arithmetic-geometric mean.
 double swingSeconds(double inertia, double weightTimesLever, double endAngle) {
     double a = 1, b = std::cos(endAngle / 2);
@@ -1328,6 +1354,7 @@ void testSlides() {
 
 void testThingsThatOpen() {
     testOpenableShapes();
+    testSizesOfOpenables();
     testLidSwings();
     testDrawerCarries();
     testShakenBox();

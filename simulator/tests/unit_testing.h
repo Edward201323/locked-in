@@ -61,6 +61,8 @@ inline std::string number(double value) {
     return text;
 }
 
+inline bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
 inline std::string words(Vec3 v) {
     return "(" + number(v.x) + ", " + number(v.y) + ", " + number(v.z) + ")";
 }

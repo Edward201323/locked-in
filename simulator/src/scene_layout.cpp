@@ -5,6 +5,7 @@
 #include <iterator>
 #include <tuple>
 
+#include "openable_part.h"
 #include "scene.h"
 
 namespace {
@@ -28,7 +29,9 @@ auto savedValuesOf(const Part& part) {
     return std::tuple_cat(
         std::tie(part.name, part.shape, part.followsArm, part.joints, part.keepsProportions, part.xMetres, part.yMetres,
                  part.upMetres, part.color.hue, part.color.strength, part.color.brightness, part.isPainted,
-                 part.isAnchored, part.densityKgPerM3, part.friction, part.bounce, part.look),
+                 part.isAnchored, part.densityKgPerM3, part.friction, part.bounce, part.look, part.opening.share,
+                 part.opening.moves, part.opening.hingeSide, part.opening.color.hue, part.opening.color.strength,
+                 part.opening.color.brightness),
         valuesOf(part.sizeMetres), valuesOf(part.turnDegrees));
 }
 
@@ -95,6 +98,10 @@ double reachInPartsAxes(const Part& part, Vec3 direction) {
         case PartShape::Cylinder:
         case PartShape::Cup:
             return std::hypot(along.x, along.y) + std::fabs(along.z);
+        case PartShape::BoxWithLid:
+        case PartShape::CabinetWithDoor:
+        case PartShape::CabinetWithDrawer:
+            return farthestOf(cornersOf(part), direction);
         case PartShape::Stl:
             return farthestOf(part.stl->welded, stretchOf(part), direction);
         case PartShape::Table: {
@@ -205,8 +212,8 @@ bool haveSameSurroundings(const SceneLayout& a, const SceneLayout& b) {
 }
 
 double wallMetres(const Part& part) {
-    const double kUsual = 0.0025, kMostOfSide = 0.2;
-    return std::min(kUsual, kMostOfSide * std::min({part.sizeMetres.x, part.sizeMetres.y, part.sizeMetres.z}));
+    const double usual = isOpenable(part) ? 0.004 : 0.0025, kMostOfSide = 0.2;
+    return std::min(usual, kMostOfSide * std::min({part.sizeMetres.x, part.sizeMetres.y, part.sizeMetres.z}));
 }
 
 Vec3 stretchOf(const Part& part) {
@@ -257,6 +264,7 @@ double Range::nearestTo(double value) const {
 
 Range sideRangeOf(const Part& part, int axis) {
     if (part.shape == PartShape::Table) return axis == 2 ? kTableHeightMetres : kTableSideMetres;
+    if (isOpenable(part)) return {alongAxis(smallestSizeOf(part), axis), kContainerSideMetres.high};
     return part.shape == PartShape::Cup || part.shape == PartShape::Bin ? kContainerSideMetres : kPartSideMetres;
 }
 
@@ -320,6 +328,10 @@ double volumeCubicMetres(const Part& part) {
             return (box - boxInside()) * M_PI / 4;
         case PartShape::Bin:
             return box - boxInside();
+        case PartShape::BoxWithLid:
+        case PartShape::CabinetWithDoor:
+        case PartShape::CabinetWithDrawer:
+            return volumeOf(formOf(part));
         case PartShape::Stl: {
             const Vec3 stretch = stretchOf(part);
             return part.stl->body.get().massPerDensity.kg * stretch.x * stretch.y * stretch.z;

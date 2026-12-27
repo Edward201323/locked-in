@@ -18,6 +18,7 @@
 #include <tinyxml2.h>
 #include <unistd.h>
 
+#include "openable_part.h"
 #include "part_file.h"
 
 namespace {
@@ -29,7 +30,10 @@ const char* const kMeshFileStart = "part-";
 const char* const kMeshFileEnd = ".stl";
 const size_t kMostBytesInSceneFile = 1000000;
 const size_t kLongestName = 60;
-const char* const kShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "stl", "table", "so101"};
+const char* const kShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "box_with_lid", "cabinet_with_door", "cabinet_with_drawer",
+                                   "stl", "table", "so101"};
+const char* const kMovesNames[] = {"light", "normal", "stiff"};
+const char* const kHingeSideNames[] = {"right", "left"};
 
 const char* nameOf(PartShape shape) {
     return kShapeNames[static_cast<int>(shape)];
@@ -95,6 +99,18 @@ std::string textOf(const std::vector<double>& joints) {
     return text;
 }
 
+void addOpening(tinyxml2::XMLElement* element, const Part& part) {
+    const Opening& opening = part.opening;
+    element->SetAttribute("opening", opening.share);
+    element->SetAttribute("opening_hue", opening.color.hue);
+    element->SetAttribute("opening_strength", opening.color.strength);
+    element->SetAttribute("opening_brightness", opening.color.brightness);
+    element->SetAttribute("moves", kMovesNames[static_cast<int>(opening.moves)]);
+    if (part.shape == PartShape::CabinetWithDoor) {
+        element->SetAttribute("hinge", kHingeSideNames[static_cast<int>(opening.hingeSide)]);
+    }
+}
+
 void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames& meshFiles) {
     tinyxml2::XMLElement* const element = scene->InsertNewChildElement("part");
     element->SetAttribute("name", part.name.c_str());
@@ -121,6 +137,7 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
     element->SetAttribute("friction", part.friction);
     element->SetAttribute("bounce", part.bounce);
     element->SetAttribute("look", nameOf(part.look));
+    if (isOpenable(part)) addOpening(element, part);
 }
 
 std::string textOf(const SavedScene& saved, const MeshFileNames& meshFiles) {
@@ -190,6 +207,15 @@ public:
         return "";
     }
 
+    template <typename Choice, size_t count>
+    Choice oneOf(const char* name, const char* const (&choices)[count]) {
+        const std::string value = text(name);
+        const auto found = std::find(std::begin(choices), std::end(choices), value);
+        if (found != std::end(choices)) return static_cast<Choice>(found - std::begin(choices));
+        complain(name);
+        return {};
+    }
+
     Vec3 vector(const char* const names[3], Range range) {
         const double x = number(names[0], range);
         const double y = number(names[1], range);
@@ -240,11 +266,9 @@ std::vector<double> jointsFrom(Attributes& attributes, size_t count) {
 }
 
 std::optional<PartShape> shapeNamed(const std::string& name) {
-    for (const PartShape shape : {PartShape::Box, PartShape::Ball, PartShape::Cylinder, PartShape::Cup, PartShape::Bin,
-                                  PartShape::Stl, PartShape::Table, PartShape::Robot}) {
-        if (name == nameOf(shape)) return shape;
-    }
-    return std::nullopt;
+    const auto found = std::find(std::begin(kShapeNames), std::end(kShapeNames), name);
+    if (found == std::end(kShapeNames)) return std::nullopt;
+    return static_cast<PartShape>(found - std::begin(kShapeNames));
 }
 
 MaterialLook lookNamed(Attributes& attributes) {
@@ -257,7 +281,7 @@ MaterialLook lookNamed(Attributes& attributes) {
 }
 
 Vec3 sizeFrom(Attributes& attributes, const Part& part) {
-    if (part.shape != PartShape::Table) return attributes.vector(kSizeNames, kAnySide);
+    if (part.shape != PartShape::Table && !isOpenable(part)) return attributes.vector(kSizeNames, kAnySide);
     const auto side = [&](int axis) {
         const Range allowed = sideRangeOf(part, axis);
         return attributes.number(kSizeNames[axis], {allowed.low / kRounding, allowed.high * kRounding});
@@ -265,6 +289,16 @@ Vec3 sizeFrom(Attributes& attributes, const Part& part) {
     const double width = side(0);
     const double depth = side(1);
     return {width, depth, side(2)};
+}
+
+Opening openingFrom(Attributes& attributes, const Part& part) {
+    Opening opening;
+    opening.share = attributes.number("opening", kUnit);
+    opening.color = {attributes.number("opening_hue", kUnit), attributes.number("opening_strength", kUnit),
+                     attributes.number("opening_brightness", kUnit)};
+    opening.moves = attributes.oneOf<Moves>("moves", kMovesNames);
+    if (part.shape == PartShape::CabinetWithDoor) opening.hingeSide = attributes.oneOf<physics::HingeSide>("hinge", kHingeSideNames);
+    return opening;
 }
 
 // Wider than what the menu lets one pick, as a table can be made higher or smaller after a part was put somewhere.
@@ -306,6 +340,7 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.friction = attributes.number("friction", kFriction);
     part.bounce = attributes.number("bounce", kBounce);
     part.look = element.Attribute("look") ? lookNamed(attributes) : usualLookOf(part);
+    if (isOpenable(part)) part.opening = openingFrom(attributes, part);
     return part;
 }
 

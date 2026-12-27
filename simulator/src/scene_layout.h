@@ -6,6 +6,7 @@
 
 #include "materials.h"
 #include "math3d.h"
+#include "physics/openable_form.h"
 #include "ready_mesh.h"
 #include "robot_model.h"
 
@@ -17,7 +18,18 @@ struct PartColor {
 };
 Vec3 screenRgbOf(const PartColor& color);
 
-enum class PartShape { Box, Ball, Cylinder, Cup, Bin, Stl, Table, Robot };
+enum class PartShape { Box, Ball, Cylinder, Cup, Bin, BoxWithLid, CabinetWithDoor, CabinetWithDrawer, Stl, Table, Robot };
+
+// How hard it is to open.
+enum class Moves { Light, Normal, Stiff };
+
+// What a part that opens has besides. See openable_part.h.
+struct Opening {
+    double share = 0;  // 0 is shut, 1 is as far as it goes. This is how it is placed, and what physics begins with.
+    Moves moves = Moves::Normal;
+    physics::HingeSide hingeSide = physics::HingeSide::Right;  // Only a door can have it on the left.
+    PartColor color;  // Of the lid, the door or the drawer. The frame has the part's own.
+};
 
 // Everything in a scene is a part, the table and the arm too.
 struct Part {
@@ -31,7 +43,8 @@ struct Part {
     bool followsArm = false;     // At most one robot in the scene does: it moves as the real arm, a recording or the sliders do.
     std::vector<double> joints;  // How any other robot stands.
 
-    Vec3 sizeMetres{0.04, 0.04, 0.04};  // Along the part's own axes, before it is turned.
+    // Along the part's own axes, before it is turned. Of a part that opens: while it is shut, and without its handle.
+    Vec3 sizeMetres{0.04, 0.04, 0.04};
     bool keepsProportions = false;
     double xMetres = 0;
     double yMetres = 0;
@@ -47,6 +60,8 @@ struct Part {
     double bounce = kPlastic.bounce;
 
     MaterialLook look = kPlastic.look;
+
+    Opening opening;
 };
 
 struct SceneLayout {
@@ -71,14 +86,14 @@ SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot);
 SceneLayout surroundingsOfArm(const SceneLayout& layout);
 bool haveSameSurroundings(const SceneLayout& a, const SceneLayout& b);
 
-// Of a cup or a bin, whose floor is as thick. It stays the same when one is made larger.
+// Of a cup, a bin or a part that opens, whose floor is as thick. It stays the same when one is made larger.
 double wallMetres(const Part& part);
 
 // From the mesh of an STL part to the part's size.
 Vec3 stretchOf(const Part& part);
 
 // How far the part goes from its middle in a direction of the room. A robot's middle is where its base turns, and only
-// its base counts.
+// its base counts. What opens counts as it stands, with its handle.
 double reachMetres(const Part& part, Vec3 direction);
 
 // The part's axes and middle in the room.

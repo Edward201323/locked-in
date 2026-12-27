@@ -318,10 +318,6 @@ void testProtection() {
     }
 }
 
-bool contains(const std::string& text, const std::string& part) {
-    return text.find(part) != std::string::npos;
-}
-
 void testPartFiles(const std::string& folder) {
     const std::string path = folder + "/part-file.stl";
     const std::vector<Triangle> box = boxTriangles({10, 20, 30}, {50, 40, 40});
