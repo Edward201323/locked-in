@@ -22,6 +22,7 @@ const int kQuietRounds = 2;         // With one alone a stack that stands askew 
 const double kFastestTwist = 80;
 
 const double kSlowestBounce = 0.05;  // m/s. Slower than that a thing stays down.
+const double kFineBounce = 0.001;    // m/s. A hit that is worked out to this is done.
 const double kStillSpeed = 0.003;    // m/s, of the fastest point.
 const double kStillSecondsUntilAsleep = 0.5;
 
@@ -113,15 +114,14 @@ struct Mover {
         const Twist twist = linkage->twist(link);
         velocity = twist.velocity, spin = twist.spin;
     }
-    void turnBy(Vec3 newtonMetreSeconds) {
-        if (linkage) return linkage->push(link, {}, newtonMetreSeconds), refresh();
+    // At its centre of mass, and about it.
+    void pushAndTurn(Vec3 newtonSeconds, Vec3 newtonMetreSeconds) {
+        if (linkage) return linkage->push(link, newtonSeconds, newtonMetreSeconds), refresh();
+        velocity = velocity + newtonSeconds * inverseMass;
         spin = spin + inverseInertia * newtonMetreSeconds;
     }
-    void push(Vec3 newtonSeconds, Vec3 arm, double sign) {
-        if (linkage) return linkage->push(link, newtonSeconds * sign, cross(arm, newtonSeconds) * sign), refresh();
-        velocity = velocity + newtonSeconds * (sign * inverseMass);
-        spin = spin + inverseInertia * cross(arm, newtonSeconds) * sign;
-    }
+    void turnBy(Vec3 newtonMetreSeconds) { pushAndTurn({}, newtonMetreSeconds); }
+    void push(Vec3 newtonSeconds, Vec3 arm, double sign) { pushAndTurn(newtonSeconds * sign, cross(arm, newtonSeconds) * sign); }
 };
 
 void limitTwist(Mover& mover) {
@@ -269,14 +269,12 @@ void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
 }
 
 // Pushes b, and a the other way.
-void push(const Joint& joint, const Row& row, Mover& a, Mover& b, Vec3 newtonSeconds) {
-    a.push(newtonSeconds, row.armA, -1);
-    b.push(newtonSeconds, row.armB, 1);
-    if (joint.isLinked) a.refresh();  // Both may be links of one arm.
-}
-
 void pushAlongNormal(const Joint& joint, const Row& row, Mover& a, Mover& b, double newtonSeconds) {
-    if (joint.isLinked) return push(joint, row, a, b, joint.normal * newtonSeconds);
+    if (joint.isLinked) {
+        a.push(joint.normal * newtonSeconds, row.armA, -1);
+        b.push(joint.normal * newtonSeconds, row.armB, 1);
+        return a.refresh();  // Both may be links of one arm.
+    }
     a.velocity = a.velocity - joint.normal * (newtonSeconds * a.inverseMass);
     b.velocity = b.velocity + joint.normal * (newtonSeconds * b.inverseMass);
     a.spin = a.spin - row.spunA * newtonSeconds;
@@ -296,71 +294,133 @@ void resistRolling(Joint& joint, const Row* rows, Mover& a, Mover& b) {
     if (joint.isLinked) a.refresh();
 }
 
-void rub(const Joint& joint, Row& row, Mover& a, Mover& b) {
-    if (row.pushed == 0 && row.rubbed1 == 0 && row.rubbed2 == 0) return;
-    const Vec3 sliding = b.velocityAt(row.armB) - a.velocityAt(row.armA);
-    const double along1 = dot(sliding, joint.across1), along2 = dot(sliding, joint.across2);
-    double wanted1 = row.rubbed1 - row.rubbing11 * along1 - row.rubbing12 * along2;
-    double wanted2 = row.rubbed2 - row.rubbing12 * along1 - row.rubbing22 * along2;
-    const double most = joint.friction * row.pushed;
-    if (wanted1 * wanted1 + wanted2 * wanted2 > most * most) {
-        // It slides. What would stop this point does not go straight against the way it slides, but friction must.
-        wanted1 = row.rubbed1 - row.rubbingLeast * along1, wanted2 = row.rubbed2 - row.rubbingLeast * along2;
-        const double size = std::sqrt(wanted1 * wanted1 + wanted2 * wanted2);
-        if (size > most) wanted1 *= most / size, wanted2 *= most / size;
+// Pushes on b, and against a, that are summed up to be given at once.
+struct Sum {
+    Vec3 newtonSeconds, turningA, turningB;
+
+    void add(const Row& row, Vec3 push) {
+        newtonSeconds = newtonSeconds + push;
+        turningA = turningA + cross(row.armA, push), turningB = turningB + cross(row.armB, push);
     }
-    const Vec3 change = joint.across1 * (wanted1 - row.rubbed1) + joint.across2 * (wanted2 - row.rubbed2);
-    row.rubbed1 = wanted1, row.rubbed2 = wanted2;
-    push(joint, row, a, b, change);
+    void give(const Joint& joint, Mover& a, Mover& b, double share) const {
+        a.pushAndTurn(newtonSeconds * -share, turningA * -share);
+        b.pushAndTurn(newtonSeconds * share, turningB * share);
+        if (joint.isLinked) a.refresh();  // Both may be links of one arm.
+    }
+};
+
+// Each point is asked, at the same moment as the others, what would stop it if it were alone. Of that each gets the same
+// share, the one that stops them best together. One after the other, the first would do most of it, and a box that lands
+// evenly would go off to the side.
+void rub(const Joint& joint, Row* rows, Mover& a, Mover& b) {
+    struct {
+        double by1 = 0, by2 = 0;
+    } changes[ContactPoints::kMost];
+    int rubbing = 0;
+    double stopped = 0;
+    bool anyLost = false;
+    Sum all, lost;
+    for (int i = 0; i < joint.count; ++i) {
+        Row& row = rows[i];
+        if (row.pushed == 0 && row.rubbed1 == 0 && row.rubbed2 == 0) continue;
+        ++rubbing;
+        const Vec3 sliding = b.velocityAt(row.armB) - a.velocityAt(row.armA);
+        const double along1 = dot(sliding, joint.across1), along2 = dot(sliding, joint.across2);
+        double wanted1 = row.rubbed1 - row.rubbing11 * along1 - row.rubbing12 * along2;
+        double wanted2 = row.rubbed2 - row.rubbing12 * along1 - row.rubbing22 * along2;
+        const double most = joint.friction * row.pushed;
+        if (wanted1 * wanted1 + wanted2 * wanted2 > most * most) {
+            // It slides. What would stop this point does not go straight against the way it slides, but friction must.
+            wanted1 = row.rubbed1 - row.rubbingLeast * along1, wanted2 = row.rubbed2 - row.rubbingLeast * along2;
+            const double size = std::sqrt(wanted1 * wanted1 + wanted2 * wanted2);
+            if (size > most) wanted1 *= most / size, wanted2 *= most / size;
+            // What it can no longer hold, because less presses on it, is gone whatever the share is.
+            const double held = std::sqrt(row.rubbed1 * row.rubbed1 + row.rubbed2 * row.rubbed2);
+            if (held > most) {
+                const double kept = most / held;
+                anyLost = true;
+                lost.add(row, joint.across1 * (row.rubbed1 * (kept - 1)) + joint.across2 * (row.rubbed2 * (kept - 1)));
+                row.rubbed1 *= kept, row.rubbed2 *= kept;
+            }
+        }
+        changes[i] = {wanted1 - row.rubbed1, wanted2 - row.rubbed2};
+        all.add(row, joint.across1 * changes[i].by1 + joint.across2 * changes[i].by2);
+        stopped -= along1 * changes[i].by1 + along2 * changes[i].by2;
+    }
+    if (rubbing == 0) return;
+    double share = 1;
+    if (rubbing > 1) {
+        const Gain gain = gainOf(a, b, all.newtonSeconds, all.turningA, all.turningB);
+        const double gained = dot(all.newtonSeconds, gain.b.velocity - gain.a.velocity) + dot(all.turningB, gain.b.spin) -
+                              dot(all.turningA, gain.a.spin);
+        if (gained > 0) share = std::clamp(stopped / gained, 1.0 / rubbing, 1.0);
+    }
+    for (int i = 0; i < joint.count; ++i) {
+        rows[i].rubbed1 += share * changes[i].by1, rows[i].rubbed2 += share * changes[i].by2;
+    }
+    if (anyLost) lost.give(joint, a, b, 1);
+    all.give(joint, a, b, share);
+}
+
+// How fast a point should open.
+struct Aim {
+    double opening = 0, share = 1, give = 0;
+    bool counts = true;  // Or else its push stays as it is.
+};
+
+// Pushes at the points of one joint until each opens as fast as it should, or no longer pushes. They are solved together: if
+// each were left as the first round makes it, a box would lean towards the corner that comes last. A change that makes no
+// point open faster or slower by more than `fine` ends it. False if there was none but such.
+bool pushTogether(const Joint& joint, Row* rows, Mover& a, Mover& b, const Aim* aims, int rounds, double fine) {
+    double opening[ContactPoints::kMost], pushedBefore[ContactPoints::kMost];
+    for (int i = 0; i < joint.count; ++i) {
+        opening[i] = joint.openingSpeed(rows[i], a, b);
+        pushedBefore[i] = rows[i].pushed;
+    }
+    bool changes = true, hasChanged = false;
+    for (int round = 0; changes && round < (joint.count > 1 ? rounds : 1); ++round) {
+        changes = false;
+        for (int i = 0; i < joint.count; ++i) {
+            const Aim& aim = aims[i];
+            if (!aim.counts) continue;
+            Row& row = rows[i];
+            const double change = -row.normalMass * aim.share * (opening[i] - aim.opening) - aim.give * row.pushed;
+            const double pushed = std::max(row.pushed + change, 0.0), added = pushed - row.pushed;
+            if (added == 0) continue;
+            changes |= std::fabs(added) * row.coupling[i] > fine;
+            hasChanged |= changes;
+            row.pushed = pushed;
+            for (int k = 0; k < joint.count; ++k) opening[k] += row.coupling[k] * added;
+        }
+    }
+    for (int i = 0; i < joint.count; ++i) {
+        if (rows[i].pushed != pushedBefore[i]) pushAlongNormal(joint, rows[i], a, b, rows[i].pushed - pushedBefore[i]);
+    }
+    return hasChanged;
 }
 
 // `pushesApart` is off the second time round. What the spring added to the speed is taken out again then, so that things
 // that were inside each other are not thrown.
 void press(Joint& joint, Row* rows, Mover& a, Mover& b, const Spring& spring, bool pushesApart, double partBegan) {
-    struct Goal {
-        double opening, wantedOpening = 0, share = 1, give = 0, pushedBefore = 0;
-        bool isMet = true;
-    } goals[ContactPoints::kMost];
+    Aim aims[ContactPoints::kMost];
     for (int i = 0; i < joint.count; ++i) {
         const Row& row = rows[i];
-        Goal& goal = goals[i];
-        const double gap = joint.gapNow(row, a, b);
-        goal.opening = joint.openingSpeed(row, a, b);
-        goal.pushedBefore = row.pushed;
+        Aim& aim = aims[i];
+        const double gap = joint.gapNow(row, a, b), opening = joint.openingSpeed(row, a, b);
         if (gap > 0) {
-            goal.wantedOpening = -gap / kPartSeconds;  // It may close, but no more than that.
-            goal.isMet = pushesApart || row.pushed > 0;  // If they have not met yet, that is for the next part.
+            aim.opening = -gap / kPartSeconds;           // It may close, but no more than that.
+            aim.counts = pushesApart || row.pushed > 0;  // If they have not met yet, that is for the next part.
         } else if (pushesApart) {
-            goal.wantedOpening = std::min(-gap * spring.speedPerMetre, kFastestWayOut);
-            goal.share = spring.share, goal.give = spring.give;
+            aim.opening = std::min(-gap * spring.speedPerMetre, kFastestWayOut);
+            aim.share = spring.share, aim.give = spring.give;
         }
-        if (joint.pressesFrom < 0 && goal.isMet && goal.opening < goal.wantedOpening) {
-            joint.pressesFrom = partBegan + (gap > 0 ? std::min(gap / -goal.opening, kPartSeconds) : 0);
+        if (joint.pressesFrom < 0 && aim.counts && opening < aim.opening) {
+            joint.pressesFrom = partBegan + (gap > 0 ? std::min(gap / -opening, kPartSeconds) : 0);
         }
     }
-    // The points of one joint are solved together. If each were left as the first pass makes it, a box would lean towards
-    // the corner that comes last.
     const int kRounds = 4;
-    bool changes = true;
-    for (int round = 0; changes && round < (joint.count > 1 ? kRounds : 1); ++round) {
-        changes = false;
-        for (int i = 0; i < joint.count; ++i) {
-            const Goal& goal = goals[i];
-            if (!goal.isMet) continue;
-            Row& row = rows[i];
-            const double change =
-                -row.normalMass * goal.share * (goal.opening - goal.wantedOpening) - goal.give * row.pushed;
-            const double pushed = std::max(row.pushed + change, 0.0), added = pushed - row.pushed;
-            if (added == 0) continue;
-            changes = true;
-            row.pushed = pushed;
-            for (int k = 0; k < joint.count; ++k) goals[k].opening += row.coupling[k] * added;
-        }
-    }
+    pushTogether(joint, rows, a, b, aims, kRounds, 0);
     for (int i = 0; i < joint.count; ++i) {
-        if (rows[i].pushed != goals[i].pushedBefore) {
-            pushAlongNormal(joint, rows[i], a, b, rows[i].pushed - goals[i].pushedBefore);
-        }
         if (rows[i].pushed > 0) a.isPushed = b.isPushed = true;
     }
 }
@@ -372,8 +432,7 @@ void solve(Joint& joint, Row* rows, std::vector<Mover>& movers, const Spring& sp
     a.refresh(), b.refresh();
     if (joint.rollingLever > 0) resistRolling(joint, rows, a, b);
     press(joint, rows, a, b, spring, pushesApart, partBegan);
-    if (joint.friction <= 0) return;
-    for (int i = 0; i < joint.count; ++i) rub(joint, rows[i], a, b);
+    if (joint.friction > 0) rub(joint, rows, a, b);
 }
 
 // When two things that already touch go much deeper into each other in this step. When one end of a long thing hits, the
@@ -398,20 +457,22 @@ std::optional<double> timeUntilDeep(const Moving& a, const Moving& b, Vec3 norma
 
 bool isHit(const Row& row) { return row.approach < -kSlowestBounce; }
 
-void bounce(Joint& joint, Row* rows, std::vector<Mover>& movers) {
+// False if it is done.
+bool bounce(Joint& joint, Row* rows, std::vector<Mover>& movers) {
+    Aim aims[ContactPoints::kMost];
+    bool anyHit = false;
+    for (int i = 0; i < joint.count; ++i) {
+        anyHit |= aims[i].counts = isHit(rows[i]) && rows[i].pushed > 0;
+        aims[i].opening = -joint.restitution * rows[i].approach;
+    }
+    if (!anyHit) return false;
     Mover& a = movers[joint.a];
     Mover& b = movers[joint.b];
     a.refresh(), b.refresh();
-    for (int i = 0; i < joint.count; ++i) {
-        Row& row = rows[i];
-        if (!isHit(row) || row.pushed <= 0) continue;
-        const double wantedOpening = -joint.restitution * row.approach;
-        const double change = -row.normalMass * (joint.openingSpeed(row, a, b) - wantedOpening);
-        const double pushed = std::max(row.pushed + change, 0.0);
-        pushAlongNormal(joint, row, a, b, pushed - row.pushed);
-        row.pushed = pushed;
-        if (joint.friction > 0) rub(joint, row, a, b);
-    }
+    const int kRounds = 16;  // More than to press. A hit is over at once and nothing sets it right later.
+    const bool changes = pushTogether(joint, rows, a, b, aims, kRounds, kFineBounce);
+    if (joint.friction > 0) rub(joint, rows, a, b);
+    return changes;
 }
 
 Mass massOf(const std::vector<Piece>& pieces) {
@@ -985,9 +1046,11 @@ void World::moveBodies() {
             }
         }
         const int kBounceRounds = 8;
-        for (int round = 0; anyHit && round < kBounceRounds; ++round) {
+        bool changes = anyHit;
+        for (int round = 0; changes && round < kBounceRounds; ++round) {
+            changes = false;
             for (Joint& joint : joints) {
-                if (joint.mayHit) bounce(joint, &rows[joint.first], movers);
+                if (joint.mayHit) changes |= bounce(joint, &rows[joint.first], movers);
             }
             linkage.stopAtEnds();
         }
