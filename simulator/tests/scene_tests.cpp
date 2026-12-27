@@ -573,17 +573,17 @@ void testSceneFiles(const std::string& folder) {
         {"not xml", "damaged"},
         {good.substr(0, good.size() / 2), "damaged"},
         {"<other/>", "damaged"},
-        {"<scene/>", "not a scene"},
+        {"<scene/>", "not a world"},
         {std::string(2000000, ' '), "too big"},
         {replaced("version=\"3\"", "version=\"4\""), "newer version"},
-        {replaced("version=\"3\"", "version=\"0\""), "not a scene"},
-        {replaced("gravity=\"0.3", "gravity=\"-0.3"), "the gravity of the scene is missing or wrong"},
+        {replaced("version=\"3\"", "version=\"0\""), "not a world"},
+        {replaced("gravity=\"0.3", "gravity=\"-0.3"), "the gravity of the world is missing or wrong"},
         {replaced("anchored=", "ankered="), "the anchored of part <0> & \"more\" is missing or wrong"},
         {replaced("density=\"", "density=\"-"), "the density of part <0> & \"more\" is missing or wrong"},
         {replaced("friction=\"0", "friction=\"3"), "the friction of part <0> & \"more\" is missing or wrong"},
         {replaced("bounce=\"0", "bounce=\"nan"), "the bounce of part <0> & \"more\" is missing or wrong"},
         {replaced("look=\"Plastic", "look=\"Marble"), "the look of part <0> & \"more\" is missing or wrong"},
-        {replaced("floor=\"-0", "floor=\"nan"), "the floor of the scene is missing or wrong"},
+        {replaced("floor=\"-0", "floor=\"nan"), "the floor of the world is missing or wrong"},
         {replaced("depth=\"0.6", "depth=\"0.001"), "the depth of part <7> & \"more\" is missing or wrong"},
         {replaced("painted=\"false", "painted=\"maybe"), "the painted of part <8> & \"more\" is missing or wrong"},
         {replaced("follows_arm=\"true", "follows_arm=\"false\" joints=\"1 2"), "the joints of part <10>"},
@@ -882,6 +882,10 @@ void testMeshList(const std::string& folder) {
     CHECK(list[fixed].vertices == mesh.vertices);
 }
 
+}
+
+std::shared_ptr<const RobotModel> robotOfTheProgram() {
+    return loaded().robot;
 }
 
 void testScenes(const std::string& folder) {

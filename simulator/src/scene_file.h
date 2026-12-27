@@ -15,9 +15,14 @@ const size_t kMostTrianglesInScene = 3000000;  // Of its STL parts, copies too.
 
 size_t stlTrianglesIn(const SceneLayout& layout);
 
+const Range kTimeSpeed{0.25, 2};
+
 struct SavedView {
     CameraPose camera;
     bool tableGrid = false;
+    // Not in the files from before these were saved.
+    std::optional<std::string> light = std::nullopt;  // The name of a LightRig.
+    std::optional<double> timeSpeed = std::nullopt;
 };
 
 struct SavedScene {
@@ -34,3 +39,9 @@ bool openScene(const std::filesystem::path& folder, const std::shared_ptr<const 
                const std::atomic<bool>& cancelled, SavedScene& scene, std::string& error);
 
 bool isScene(const std::filesystem::path& folder);
+std::filesystem::file_time_type savedAt(const std::filesystem::path& folder);
+
+// What is being written has a name that starts or ends like this until it is whole.
+const char* const kUnfinishedStart = ".unfinished ";
+const char* const kUnfinishedEnd = ".unfinished";
+bool isUnfinished(const std::filesystem::path& path);

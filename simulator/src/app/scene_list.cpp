@@ -12,12 +12,23 @@ void SceneList::rescan() {
     std::vector<std::pair<std::filesystem::file_time_type, std::string>> found;
     std::error_code ignored;
     for (const auto& entry : std::filesystem::directory_iterator(directory_, ignored)) {
-        if (!isScene(entry.path())) continue;
-        found.push_back({entry.last_write_time(ignored), entry.path().filename().string()});
+        if (isUnfinished(entry.path()) || !isScene(entry.path())) continue;
+        found.push_back({savedAt(entry.path()), entry.path().filename().string()});
     }
     std::sort(found.begin(), found.end(), std::greater<>());
     names.clear();
     for (const auto& [writtenAt, name] : found) names.push_back(name);
+}
+
+void SceneList::rescanIfDue(double now) {
+    const double kRescanEverySeconds = 2;
+    if (scannedAt_ && now - *scannedAt_ <= kRescanEverySeconds) return;
+    scannedAt_ = now;
+    rescan();
+}
+
+bool SceneList::isListed(const std::string& name) const {
+    return std::find(names.begin(), names.end(), name) != names.end();
 }
 
 bool SceneList::isTaken(const std::string& name) const {
@@ -27,7 +38,19 @@ bool SceneList::isTaken(const std::string& name) const {
 std::string SceneList::nextFreeName() const {
     for (int number = 1;; ++number) {
         char name[32];
-        std::snprintf(name, sizeof name, "scene-%02d", number);
+        std::snprintf(name, sizeof name, "world-%02d", number);
         if (!isTaken(name)) return name;
+    }
+}
+
+std::string SceneList::nameForCopyOf(const std::string& name) const {
+    const std::string kCopy = " copy";
+    const size_t at = name.rfind(kCopy);
+    const bool isCopyItself = at != std::string::npos && name.find_first_not_of(" 0123456789", at + kCopy.size()) == std::string::npos;
+    const std::string original = isCopyItself ? name.substr(0, at) : name;
+    for (int number = 1;; ++number) {
+        const std::string ending = number == 1 ? kCopy : kCopy + " " + std::to_string(number);
+        const std::string copy = original.substr(0, kLongestWorldName - ending.size()) + ending;
+        if (!std::filesystem::exists(pathOf(copy))) return copy;
     }
 }
