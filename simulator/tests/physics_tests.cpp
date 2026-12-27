@@ -1377,6 +1377,7 @@ int main(int argc, char** argv) {
         {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
         {"slide", testSlides},        {"open", testThingsThatOpen},
         {"real arm", testRealRuns},   {"real grip", testRealGrip},
+        {"pretend hand", testPretendHand}, {"far off", testHandOff},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {

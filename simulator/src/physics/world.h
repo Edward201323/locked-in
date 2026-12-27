@@ -100,6 +100,11 @@ public:
     // For an arm that is only shown here, as Motion::OnPath for a body: from its goal's place on it turns just as its goal,
     // whatever is in the way. It pushes free things and goes through all others.
     void setOnPath(int hinge, bool isOnPath);
+    bool isOnPath(int hinge) const { return hinges_[hinge].isOnPath; }
+    // For a jaw that is only shown here: it leaves its path as soon as anything but its own tree touches its body, and its motor leads
+    // it, until it is set on its path again.
+    void setGivesWay(int hinge, bool givesWay);
+    bool isTouched(int hinge) const;  // The body that hangs on it.
     void putAt(int hinge, double angle);  // At once, without passing what is between, and at rest. So is its goal.
     // A free body that hangs on no hinge is put there and stands still, as if it was made so, until it is let go.
     void holdAt(int body, const Pose& pose);
@@ -196,6 +201,7 @@ private:
     // It goes its way whatever a single other body does, so it cannot be put back to where it met one.
     static bool isLed(const Body& body) { return body.motion == Motion::OnPath || isInTree(body); }
     static bool canBePushed(const Body& body) { return body.motion == Motion::Free && !body.isOnPath; }
+    bool givesWay(const Body& body) const { return body.hinge >= 0 && hinges_[body.hinge].givesWay; }
     static bool isSlender(const Body& body) { return dot(body.longAxis, body.longAxis) > 0; }
     Moving moving(const PlacedPiece& piece) const;
 
@@ -207,6 +213,8 @@ private:
     int treeOf(int body) const;  // By its base, which may stand still. A body without hinges is one of its own.
     bool areInsideEachOther(const std::pair<int, int>& trees, double metres) const;  // Deeper than that.
     void tangle(int treeA, int treeB);
+    int inWayOfArmOnPath(int bodyA, int bodyB) const;  // The one of them that is, if it hangs on hinges as well. Or -1.
+    void giveWayToWhatTouches();
     void letPassWhatIsCrushed();
     void touchAgainOnceApart();
     void aimAlongPaths();
