@@ -598,6 +598,66 @@ void testDepth() {
 
 // ------------------------------------------------------------------------------------------------------- fast and overlapping
 
+// Two things of ice that hit each other after a fall and then spin fast. They come from heaps in which such two sank deep into each
+// other. Written to the last bit, as a little to the side they may miss.
+void addBallAndBox(Scene& scene) {
+    scene.add(ball(cube(0x1.03e540c354122p-3)),
+              {{-0x1.1e98f93e6f16bp-7, -0x1.e90200ec1b64fp-2, 0x1.36a47c9727505p+0},
+               {0x1.721eac5acd898p-3, -0x1.c29a640ed57bep-1, -0x1.98202c3f47275p-2, 0x1.794df93532a34p-3}}, physicsOf(kIce));
+    scene.add(box({0x1.1d56e558a1288p-3, 0x1.649321560094bp-4, 0x1.c715bfb586877p-4}),
+              {{-0x1.0773968601a8ep-7, -0x1.ead4eccee7803p-2, 0x1.b27119a68f028p+0},
+               {0x1.86600dd541e44p-6, 0x1.b7918e06007e9p-1, -0x1.e4e0c75ca751ep-4, -0x1.fe4c61c414f96p-2}}, physicsOf(kIce));
+}
+void addTwoCylinders(Scene& scene) {
+    scene.add(cylinder({0x1.999060ba7e833p-4, 0x1.999060ba7e833p-4, 0x1.d2282fbfc3ea5p-4}),
+              {{0x1.7662c817fbc8ep-3, -0x1.7ce767afd063cp-3, 0x1.89c880a851152p-3},
+               {0x1.2628b13791e38p-2, 0x1.5c58185bbeeeap-2, -0x1.614b944013014p-2, -0x1.a70ccfc084fdfp-1}}, physicsOf(kIce));
+    scene.add(cylinder({0x1.0c1cf1d798ee1p-4, 0x1.0c1cf1d798ee1p-4, 0x1.80c7d21c9b0ebp-4}),
+              {{0x1.6c444e6d6506ap-3, -0x1.70e6d3f7080cfp-3, 0x1.1dd69948a3a60p-1},
+               {0x1.5c26c0b1d9666p-1, -0x1.f8244d717607cp-3, 0x1.275d17e8586ecp-1, 0x1.84e557d07bfd3p-2}}, physicsOf(kIce));
+}
+
+double deepestWhile(Scene& scene, double seconds) {
+    double deepest = 0;
+    for (long i = std::lround(seconds / kStep); i > 0; --i) {
+        scene.world.step();
+        deepest = std::max(deepest, deepestIn(scene).metres);
+    }
+    return deepest;
+}
+
+void testHardHits() {
+    test("fast: what spins after a hard hit is never 5 mm deep in anything");
+    for (const auto& [name, add] : {std::pair("a box on a ball", addBallAndBox), std::pair("two cylinders", addTwoCylinders)}) {
+        Scene scene;
+        add(scene);
+        const double deepest = deepestWhile(scene, 1.5);
+        CHECK_MSG(deepest < 0.005, std::string(name) + ": " + number(deepest * 1000) + " mm");
+    }
+    test("fast: a light thing on the floor is not pressed deep into it by one 17 times as heavy that falls on it");
+    for (double height : {0.1, 0.3, 1.0}) {
+        Scene scene;
+        const int light = scene.add(ball(cube(0.05)), {{0, 0, 0.025}, {}}, physicsOf(kPlastic));
+        const int heavy = scene.add(box(cube(0.1)), {{0, 0, 0.1 + height}, {}}, physicsOf(kWood));
+        CHECK_NEAR(scene.world.massKg(heavy) / scene.world.massKg(light), 17, 1);
+        const double deepest = deepestWhile(scene, 1);
+        CHECK_MSG(deepest < 0.003, "from " + number(height) + " m: " + number(deepest * 1000) + " mm");
+    }
+    test("fast: one that stood still is not knocked into the next");
+    for (double gap : {0.002, 0.005}) {
+        Scene scene(true, {0, 0, 0}, false);
+        scene.add(ball(cube(0.1)), {{-0.11, 0, 0}, {}}, physicsOf(kMetal), Motion::Free, {2, 0, 0});
+        const Thing hit = scene.things[scene.add(ball(cube(0.1)), {}, physicsOf(kWood))];
+        const Thing next = scene.things[scene.add(ball(cube(0.1)), {{0.1 + gap, 0, 0}, {}}, physicsOf(kWood))];
+        double deepest = 0;
+        for (int i = 0; i < 24; ++i) {
+            scene.world.step();
+            deepest = std::max(deepest, depthInside(*hit.shape, scene.world.pose(hit.body), *next.shape, scene.world.pose(next.body)));
+        }
+        CHECK_MSG(deepest < 0.001, number(gap * 1000) + " mm apart: " + number(deepest * 1000) + " mm");
+    }
+}
+
 void testTunnelling() {
     test("fast: a 1 cm ball at 5 m/s never goes through a table 1 cm thick");
     Random random(5);
@@ -651,6 +711,11 @@ void testTunnelling() {
         }
     }
     CHECK_MSG(out == 0, number(out) + " of 900 got out of a closed box");
+}
+
+void testFast() {
+    testTunnelling();
+    testHardHits();
 }
 
 void testOverlap() {
@@ -780,6 +845,21 @@ void testSameness(const std::string& program) {
             pclose(other);
         }
         CHECK_MSG(std::strtoull(printed, nullptr, 10) == mark, std::string("the other run said ") + printed);
+    }
+    test("same: also if that is while things hit hard and spin");
+    for (const auto& add : {addBallAndBox, addTwoCylinders}) {
+        Scene scene;
+        add(scene);
+        std::vector<World> saved;
+        for (int i = 0; i < 240; ++i) saved.push_back(scene.world), scene.world.step();
+        const uint64_t mark = markOf(scene);
+        int different = 0;
+        for (size_t i = 60; i < saved.size(); ++i) {
+            scene.world = saved[i];
+            for (size_t k = i; k < saved.size(); ++k) scene.world.step();
+            different += markOf(scene) != mark;
+        }
+        CHECK_MSG(different == 0, number(different) + " end elsewhere");
     }
     test("same: after the state is saved and put back");
     for (double savedAt : {0.0, 0.3, 1.0, 4.0}) {
@@ -1366,7 +1446,7 @@ int main(int argc, char** argv) {
     const std::pair<const char*, std::function<void()>> parts[] = {
         {"drop bounce", testFalling}, {"slope tipping", testSlopes},   {"rolling", testRolling},
         {"stack", testStacks},        {"sleep", testSleep},            {"depth heap", testDepth},
-        {"fast", testTunnelling},     {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
+        {"fast", testFast},           {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
         {"even hit", testEvenHits},   {"hinge", testHinges},
