@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <tuple>
 
 namespace {
@@ -111,16 +112,19 @@ std::vector<PartTouch> touchesOf(const physics::World& world, const std::vector<
         touches.back().isBehind = sight.isHidden(touches.back().at, first->bodyA, first->bodyB);
         first = last;
     }
-    const auto owners = [&](size_t i) { return std::pair(ownerOfBody[ranges[i].first->bodyA], ownerOfBody[ranges[i].first->bodyB]); };
+    std::map<std::pair<int, int>, Friction> frictionOf;  // Between two parts that slide as one, by their ids, the smaller first.
+    std::vector<const Friction*> asOne(touches.size());
     for (size_t i = 0; i < touches.size(); ++i) {
-        const auto [a, b] = owners(i);
-        Friction friction;
-        for (size_t k = 0; k < touches.size(); ++k) {
-            const auto [c, d] = owners(k);
-            const bool isSamePair = std::minmax(a.partId, b.partId) == std::minmax(c.partId, d.partId);
-            if (k == i || (isSamePair && slideAsOne(a, b))) friction.add(ranges[k], c.partId == a.partId ? 1 : -1);
-        }
-        touches[i].nearSliding = friction.share();
+        const BodyOwner &a = ownerOfBody[ranges[i].first->bodyA], &b = ownerOfBody[ranges[i].first->bodyB];
+        if (!slideAsOne(a, b)) continue;
+        Friction& friction = frictionOf[std::minmax(a.partId, b.partId)];
+        friction.add(ranges[i], a.partId < b.partId ? 1 : -1);
+        asOne[i] = &friction;
+    }
+    for (size_t i = 0; i < touches.size(); ++i) {
+        Friction own;
+        own.add(ranges[i], 1);
+        touches[i].nearSliding = (asOne[i] ? *asOne[i] : own).share();
         touches[i].hold = isSliding(ranges[i]) ? Hold::Slides : touches[i].nearSliding > kNearly ? Hold::NearlySlides : Hold::Holds;
     }
     return touches;
