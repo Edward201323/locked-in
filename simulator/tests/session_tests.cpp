@@ -36,8 +36,8 @@ struct ArmAndScene {
 
 class PretendScripts {
 public:
-    explicit PretendScripts(const std::string& folder) : folder_(folder) {
-        std::filesystem::remove_all(folder_);
+    // Each has a folder that none had before it: a script that was stopped can leave a process that still writes into its own.
+    explicit PretendScripts(const std::string& folder) : folder_(folder + "-" + std::to_string(++made_)) {
         std::filesystem::create_directories(folder_ + "/recordings");
         for (const char* const name : {"stream_angles.py", "drive_arm.py", "play_on_arm.py", "record.py", "record_sliders.py"}) {
             const std::string path = folder_ + "/" + name;
@@ -55,6 +55,7 @@ public:
     }
 
 private:
+    static inline int made_ = 0;
     std::string folder_;
 };
 

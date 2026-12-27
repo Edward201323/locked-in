@@ -1266,7 +1266,7 @@ def streaming(port, values):
 def command_line(c, root, port):
     """The options: starting with a source, a fixed pose, where the camera starts, and the ways of failing."""
     folder = make_folder(root, "options", {"wave": wave(4)})
-    run = simulate(folder, port, ["wait 1.5", "state s", "quit"], ["--play", "wave"])
+    run = simulate(folder, port, ["wait-for source Recording 10", "wait 1.5", "state s", "quit"], ["--play", "wave"])
     c.ran_clean(run)
     c("--play NAME starts playing it at once", (run["s"]["source"], run["s"]["playing"]) == ("Recording", "wave") and number(run["s"], "play_at") > 0.5,
       (run["s"]["source"], run["s"]["play_at"]))
@@ -2681,10 +2681,11 @@ def build_and_recordings(c, root, port):
     """A recording that goes into the table that is set: it is said while it plays, and before the motors are switched on."""
     folder = make_folder(root, "build-recordings", {"low": wave(8)})
     small = table_with(**SMALL_TABLE)
-    lower_it = ["click-on Arm", "click-on Edit servos / move gripper", "wait 1.2", "slide Elbow 0.5", "wait 2.5", "slide Shoulder lift 0.9", "wait 3.5"]
+    lower_it = ["click-on Arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 10", "wait 1.2", "slide Elbow 0.5", "wait 2.5", "slide Shoulder lift 0.9", "wait 7"]
     run = simulate(folder, port, ["click-on Arm", "click-on Move the real arm", "click-on Home", *small, *lower_it, "state lowered", "quit"], STUDIO)
     c.ran_clean(run)
-    low = numbers(run["lowered"], "last_sample")
+    low, goal = numbers(run["lowered"], "last_sample"), numbers(run["lowered"], "slider_goal")
+    c("the arm got down to where the sliders sent it", max(abs(at - to) for at, to in zip(low, goal)) < 0.02, (low, goal))
     write_recording(folder / "streamer" / "recordings" / "low.txt", [(n / 100, low) for n in range(1500)])
     run = simulate(folder, port, [
         *small, "click-on Recordings", "click-on low", "click-on Play", "wait 0.1", "state asked_small", "click-on Cancel",
