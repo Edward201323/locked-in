@@ -57,6 +57,7 @@ struct HingePlan {
     double lowest = -std::numeric_limits<double>::infinity(), highest = std::numeric_limits<double>::infinity();  // Its end stops.
     double angle = 0, speed = 0;  // Radians, and per second. They say where B is, not its plan.
     std::optional<Motor> motor;   // At first its goal is where it is.
+    HingeFriction friction;
 };
 BodyPlan bodyOf(ShapePtr shape, const Pose& pose, const Material& material = {}, Motion motion = Motion::Free);
 
@@ -113,6 +114,7 @@ public:
     double angleBefore(int hinge) const { return hinges_[hinge].angleBefore; }  // One step ago.
     double turningSpeed(int hinge) const { return hinges_[hinge].speed; }
     double motorTorque(int hinge) const { return hinges_[hinge].motorTorque; }  // N m, on B.
+    double frictionTorque(int hinge) const { return hinges_[hinge].frictionTorque; }  // The same, also while it holds it still.
     double drive(int hinge) const { return hinges_[hinge].drive; }  // The share of its voltage that the motor gets.
 
 private:

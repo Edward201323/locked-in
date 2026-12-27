@@ -607,6 +607,7 @@ int World::addHinge(const HingePlan& plan) {
     hinge.mass = b.mass, hinge.inertia = b.inertia;
     hinge.lowest = plan.lowest, hinge.highest = plan.highest;
     hinge.motor = plan.motor;
+    hinge.friction = plan.friction;
     hinge.angle = hinge.angleBefore = plan.angle, hinge.speed = plan.speed;
     hinge.goal.angle = plan.angle;
     b.hinge = hingeCount(), b.hangsOn = plan.bodyA;
@@ -718,7 +719,7 @@ void World::wakeTreeOn(int base) {
 void World::putAt(int hinge, double angle) {
     Hinge& own = hinges_[hinge];
     own.angle = own.angleBefore = own.goal.angle = angle;
-    own.speed = own.goal.speed = own.stopped = 0;
+    own.speed = own.goal.speed = own.stopped = own.rubbed = 0;
     std::vector<int> all(hinges_.size());
     std::iota(all.begin(), all.end(), 0);
     placeOnHinges(all);
@@ -1121,7 +1122,7 @@ void World::moveBodies() {
         const double partBegan = part * kPartSeconds;
         for (const Group& group : groups) solve(group, spring, true, partBegan);
         for (Linkage& linkage : linkages) {
-            linkage.stopAtEnds();
+            linkage.resist();
             bool isPushed = false;
             for (int link = linkage.firstWithBody(); link < linkage.count(); ++link) {
                 isPushed |= movers[linkage.bodyOf(link)].isPushed;
@@ -1171,7 +1172,7 @@ void World::moveBodies() {
         settle([](Linkage& linkage) { return linkage.settle(); });
         for (int round = 0; round < kQuietRounds; ++round) {
             for (const Group& group : groups) solve(group, spring, false, partBegan);
-            for (Linkage& linkage : linkages) linkage.stopAtEnds();
+            for (Linkage& linkage : linkages) linkage.resist();
         }
 
         std::vector<const Group*> hits;
@@ -1183,7 +1184,7 @@ void World::moveBodies() {
         for (int round = 0; changes && round < kBounceRounds; ++round) {
             changes = false;
             for (const Group* group : hits) changes |= bounce(*group);
-            for (Linkage& linkage : linkages) linkage.stopAtEnds();
+            for (Linkage& linkage : linkages) linkage.resist();
         }
         for (Linkage& linkage : linkages) linkage.end(!hits.empty());
         // A blow is over at once and must not be there again in the next part.

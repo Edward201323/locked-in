@@ -34,6 +34,7 @@ Linkage::Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, const std::
         above_.push_back(found == awake_.end() ? ways_ - 1 : ways_ + static_cast<int>(found - awake_.begin()));
         angles_.push_back(hinge(link).angle);
         speeds_.push_back(hinge(link).speed);
+        hasDryFriction_ |= hinge(link).friction.dry > 0 && !hinge(link).isOnPath;
     }
     place(angles_, now_);
     next_ = now_;
@@ -195,7 +196,9 @@ void Linkage::begin() {
     pushedFromOutside_.assign(ways_, 0);
     for (int i = 0; i < links; ++i) {
         for (int k = 0; k < links; ++k) momentum_[i] += inertia_.at(i, k) * (speeds_[k] + middle[k] * seconds_);
-        if (i >= ways_) pushed_[i] = stoppedBefore_[i] = hinge(i).stopped;
+        if (i < ways_) continue;
+        pushed_[i] = stoppedBefore_[i] = hinge(i).stopped;
+        if (hinge(i).friction.dry > 0) pushed_[i] += hinge(i).rubbed;
     }
     settle();
 }
@@ -222,6 +225,7 @@ bool Linkage::settle() {
                 if (!hasGains_) gains_.at(i, i) += kUnstoppable;
                 continue;
             }
+            if (!hasGains_ && own.friction.perSpeed > 0) gains_.at(i, i) += own.friction.perSpeed * seconds_;
             if (!own.motor) continue;
             const Motor& motor = *own.motor;
             const double most = motor.stallTorque() * seconds_;
@@ -241,6 +245,7 @@ bool Linkage::settle() {
             speeds_[i] = 0;
             for (int k = 0; k < links; ++k) speeds_[i] += gains_.at(i, k) * (momentum_[k] + driven[k] + pushed_[k]);
         }
+        rub();
         if (round + 1 == kMostRounds) break;
         for (int i = ways_; i < links; ++i) {
             Hinge& own = hinge(i);
@@ -299,9 +304,40 @@ void Linkage::stopAtEnds() {
             std::max(before + (wanted - sign * speeds_[i]) / gains_.at(i, i), 0.0) * sign - own.stopped;
         if (added == 0) continue;
         own.stopped += added;
-        pushed_[i] += added;
-        for (int k = 0; k < count(); ++k) speeds_[k] += gains_.at(k, i) * added;
+        addAt(i, added);
     }
+}
+
+void Linkage::addAt(int link, double newtonMetreSeconds) {
+    pushed_[link] += newtonMetreSeconds;
+    for (int k = 0; k < count(); ++k) speeds_[k] += gains_.at(k, link) * newtonMetreSeconds;
+}
+
+// Each hinge is stopped by its dry friction, or slowed down by as much as that can. What holds one moves the others, so it goes
+// round until all agree. Then what stands still does so to the last digits, and nothing creeps.
+void Linkage::rub() {
+    if (!hasDryFriction_) return;
+    const int kMostRounds = 100;
+    const double kStill = 1e-12;  // Radians per second.
+    bool changes = true;
+    for (int round = 0; changes && round < kMostRounds; ++round) {
+        changes = false;
+        for (int i = ways_; i < count(); ++i) {
+            Hinge& own = hinge(i);
+            if (own.friction.dry <= 0 || own.isOnPath) continue;
+            const double most = own.friction.dry * seconds_;
+            const double added = std::clamp(own.rubbed - speeds_[i] / gains_.at(i, i), -most, most) - own.rubbed;
+            if (added == 0) continue;
+            changes |= std::fabs(added) * gains_.at(i, i) > kStill;
+            own.rubbed += added;
+            addAt(i, added);
+        }
+    }
+}
+
+void Linkage::resist() {
+    stopAtEnds();
+    rub();
 }
 
 void Linkage::move(bool isPushed) {
@@ -389,6 +425,7 @@ void Linkage::end(bool wasBlow) {
         own.angle = angles_[i], own.speed = speeds_[i];
         if (wasBlow) own.stopped = stoppedBefore_[i];
         own.drive = own.motorTorque = 0;
+        own.frictionTorque = own.isOnPath ? 0 : own.rubbed / seconds_ - own.friction.perSpeed * speeds_[i];
         if (own.motor && !own.isOnPath) {
             own.drive = std::clamp(wantedDrive(i), -own.motor->mostDrive, own.motor->mostDrive);
             own.motorTorque = own.motor->stallTorque() * own.drive - own.motor->torqueLostPerSpeed() * speeds_[i];
