@@ -26,6 +26,7 @@ target_compile_options(physics PRIVATE -Wall -Wextra -ffp-contract=off)
 file(GLOB NORMALS_PARTS CONFIGURE_DEPENDS "${SIMULATOR}/src/normals/*.cpp")
 add_library(arm STATIC
   ${SIMULATOR}/src/app/arm_model.cpp
+  ${SIMULATOR}/src/app/led_arm.cpp
   ${SIMULATOR}/src/arm_body.cpp
   ${SIMULATOR}/src/jointmap.cpp
   ${SIMULATOR}/src/kinematics.cpp
@@ -45,6 +46,7 @@ add_executable(physics_tests
   ${SIMULATOR}/tests/loose_tests.cpp
   ${SIMULATOR}/tests/opening_tests.cpp
   ${SIMULATOR}/tests/power_supply_tests.cpp
+  ${SIMULATOR}/tests/real_grip_tests.cpp
   ${SIMULATOR}/tests/real_run_tests.cpp)
 target_link_libraries(physics_tests PRIVATE arm)
 target_link_options(physics_tests PRIVATE -static)

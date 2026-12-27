@@ -453,16 +453,23 @@ bool SceneEditor::addPlaced(const std::string& name, const std::optional<Part>& 
     return true;
 }
 
-// Its front looks at the arm, and it stands where that can reach the handle and has room to pull.
+// Its front looks at the arm, and it stands where that can reach the handle and has room to pull, without reaching over another
+// one that opens: from the arm they are that far apart.
 std::optional<Part> SceneEditor::inReachOf(const Part& arm, Part part) {
     // From where the arm stands to the middle of a new one. Its fingers follow a door and a drawer towards itself, but a lid away.
     const Range reachMetres = part.shape == PartShape::BoxWithLid ? Range{0.33, 0.37} : Range{0.42, 0.47};
     const Range kPanDegrees{-95, 95};  // It turns by 110, and needs some of that for a handle at the side.
+    const double kApartDegrees = 45;
     const auto degreesAt = [&](double x, double y) { return std::round(std::atan2(y - arm.yMetres, x - arm.xMetres) / kRadiansPerDegree); };
+    const auto isBesideOthers = [&](double degrees) {
+        return std::none_of(layout_.parts.begin(), layout_.parts.end(), [&](const Part& other) {
+            return isOpenable(other) && std::fabs(std::remainder(degreesAt(other.xMetres, other.yMetres) - degrees, 360)) < kApartDegrees;
+        });
+    };
     Placement::Wishes wishes;
     wishes.isGood = [&](double x, double y) {
         return reachMetres.holds(std::hypot(x - arm.xMetres, y - arm.yMetres)) &&
-               kPanDegrees.holds(std::remainder(degreesAt(x, y) - arm.turnDegrees.z, 360));
+               kPanDegrees.holds(std::remainder(degreesAt(x, y) - arm.turnDegrees.z, 360)) && isBesideOthers(degreesAt(x, y));
     };
     wishes.turnAt = degreesAt;
     part.id = nextId_;

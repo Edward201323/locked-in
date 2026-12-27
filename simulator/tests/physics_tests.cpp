@@ -21,6 +21,7 @@
 #include "physics/mass.h"
 #include "physics/world.h"
 #include "power_supply_tests.h"
+#include "real_grip_tests.h"
 #include "real_run_tests.h"
 #include "unit_testing.h"
 
@@ -1455,7 +1456,8 @@ int main(int argc, char** argv) {
         {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
         {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
         {"slide", testSlides},        {"open", testThingsThatOpen},
-        {"real arm", testRealRuns},
+        {"real arm", testRealRuns},   {"real grip", testRealGrip},
+        {"pretend hand", testPretendHand}, {"far off", testHandOff},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {

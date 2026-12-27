@@ -8,11 +8,14 @@
 // Where an arm is asked to be: where the sliders or a recording have it, or where the real one is.
 struct ArmLead {
     std::vector<double> joints;  // One angle for each joint of the robot.
-    bool isMeasured = false;     // On the real arm. Then it is there, whatever the physics says.
+    bool isMeasured = false;     // On the real arm. Then it is there, whatever the physics says, but for its jaw.
 };
 
 // An arm in the physics that follows a lead. A loose one stands by its own weight, but not while its lead is measured: the real
 // arm tells its angles and not where it stands. Then its base is held where it was placed.
+//
+// Of one that is measured only the jaw gives way: the real one closes on air, and this one on what is between its fingers. What
+// touches it is held with the jaw's own motor, whose goal is the measured angle.
 class LedArm {
 public:
     LedArm(ArmInWorld arm, const physics::Pose& placed, const std::vector<double>& joints);
@@ -28,6 +31,8 @@ public:
 
 private:
     void setOnPath(physics::World& world, bool isOnPath);
+    void putJawBackOnPath(physics::World& world);
+    bool isJaw(size_t joint) const { return static_cast<int>(joint) == arm_.jawJoint; }
 
     ArmInWorld arm_;
     physics::Pose placed_;
@@ -35,4 +40,5 @@ private:
     std::vector<physics::Goal> goals_;
     std::vector<double> loads_;
     bool isOnPath_ = false;
+    int untouchedSteps_ = 0;  // Of a jaw that left its path.
 };
