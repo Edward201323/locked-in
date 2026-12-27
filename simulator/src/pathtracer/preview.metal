@@ -270,6 +270,7 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     const float kNoiseOfOnePath = 0.7f;
     const uint kLog2OfPathsInPicture = 1u;
     const uint kSeedStepOfShine = 31u;
+    const float kScatterReachPixels = 1.6f, kLeastScatterReachMetres = 0.0005f, kMostScatterReachMetres = 0.0015f;
     const HardwareTracer tracer{things, placements, meshes};
     Ray ray;
     ray.origin = view.eye;
@@ -344,7 +345,10 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     restOut.write(toNearestHalf4(float4(rest, noiseOf(rest, squaredRestSum, countOfRest)) / mirrored), at);
     shineOut.write(min(float4(imageNearnessSum / countOfRest, alpha, fromAfar), kLargestInHalf), at);
     const float nearness = min(nearnessSum / count, kLargestInHalf);
-    reachOut.write(toNearestHalf4(float4(nearness, isTranslucent ? 1.0f : 0.0f, 0.0f, 0.0f)), at);
+    // Light that left plastic is even over a millimetre or so, but not over a hollow that is seen from near.
+    const float scatterReach = clamp(kScatterReachPixels * pixelWidthOverDistance * first.distance,
+                                     kLeastScatterReachMetres, kMostScatterReachMetres);
+    reachOut.write(toNearestHalf4(float4(nearness, isTranslucent ? 1.0f / scatterReach : 0.0f, 0.0f, 0.0f)), at);
 }
 
 // Averages over the surroundings how wide the half-shadows are there, with ever wider steps. The last step turns that
@@ -390,14 +394,13 @@ kernel void previewReach(uint2 at [[thread_position_in_grid]],
                          texture2d<float, access::write> reachOut [[texture(kReachOutTexture)]]) {
     const float kReachOverWidthOfHalfShadow = 0.2f;
     const float kReachOverDistanceToNextSurface = 0.15f;
-    const float kScatterReachMetres = 0.0015f;
     const float4 penumbra = penumbraIn.read(at), reach = reachIn.read(at);
     const float2 inverseWidth = float2(penumbra.x / max(penumbra.y, 1e-3f), penumbra.z / max(penumbra.w, 1e-3f));
     const float2 forLamps = inverseWidth / kReachOverWidthOfHalfShadow;
     const float2 blocked = penumbra.yw;
     const bool needsSmoothing = any(blocked > 0.0f && blocked < 0.995f);
     float forOther = reach.x / kReachOverDistanceToNextSurface;
-    if (reach.y > 0.0f) forOther = min(forOther, 1.0f / kScatterReachMetres);
+    if (reach.y > 0.0f) forOther = min(forOther, reach.y);
     reachOut.write(toNearestHalf4(float4(forLamps, forOther, needsSmoothing ? 1.0f : 0.0f)), at);
 }
 
