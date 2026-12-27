@@ -860,11 +860,11 @@ int timeThingsThatOpen() {
     } scenes[] = {{"the arms turn beside them", 0.42, {0, -60, 0, 30, 0, 0}, {60, 0, 0, 0, 0, 0}, false},
                   {"the same, while they open and shut", 0.42, {0, -60, 0, 30, 0, 0}, {60, 0, 0, 0, 0, 0}, true},
                   {"the arms fall over onto them", 0.42, {0, 10, -30, 20, 0, 30}, {30, 40, 0, 30, 0, 30}, true},
-                  {"the arms sweep them about", 0.36, {0, 20, 40, 20, 0, 30}, {60, 20, 0, 20, 0, 30}, true}};
+                  {"the arms sweep them about", 0.38, {0, 10, 20, 20, 0, 30}, {60, 30, 20, 20, 0, 30}, true}};
     bool areFast = true;
     for (const auto& scene : scenes) {
         std::vector<double> times(60 * 8, 1e300);
-        double slowestOfOne = 0;
+        double slowestOfOne = 0, deepest = 0;
         size_t touches = 0;
         for (int time = 0; time < kTimes; ++time) {
             World world(Settings{{0, 0, -kGravity}, false});
@@ -908,6 +908,7 @@ int timeThingsThatOpen() {
                 times[frame] = std::min(times[frame], took);
                 if (time > 0) continue;
                 slowestOfOne = std::max(slowestOfOne, took), touches = std::max(touches, world.touches().size());
+                for (const Touch& touch : world.touches()) deepest = frame == 0 ? std::min(deepest, touch.gapMetres) : deepest;
             }
         }
         const double slowestAt = (std::max_element(times.begin(), times.end()) - times.begin()) / 60.0;
@@ -915,6 +916,7 @@ int timeThingsThatOpen() {
         std::printf("%38s %6.3f %10.3f %10.3f %10.2f %14.3f   (%zu touches)\n", scene.name, times[times.size() / 2],
                     times[times.size() * 99 / 100], times.back(), slowestAt, slowestOfOne, touches);
         areFast &= times.back() < kFast;
+        if (deepest < -0.002) std::printf("%38s begins with things %.0f mm inside each other\n", "", deepest * -1000), areFast = false;
     }
     return areFast ? 0 : 1;
 }

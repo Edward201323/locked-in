@@ -79,8 +79,8 @@ public:
     Twist twist(int link) const { return twistFor(link, speeds_); }
     Pose pose(int link) const { return next_.poses[link]; }  // Now. The pushes of a part act on it where it was before `move`.
 
-    // What a push would do.
-    std::vector<double> speedsGained(int link, Vec3 newtonSeconds, Vec3 turning) const;
+    // What a push would do. It holds until the next question.
+    const std::vector<double>& speedsGained(int link, Vec3 newtonSeconds, Vec3 turning) const;
     Twist twistFor(int link, const std::vector<double>& speeds) const;
 
 private:
@@ -112,6 +112,7 @@ private:
     Matrix inverseOf(const Matrix& matrix) const;
     double wantedDrive(int link) const;
     void addAt(int link, double newtonMetreSeconds);
+    void addGains(int link, double newtonMetreSeconds, std::vector<double>& speeds) const;
     void stopAtEnds();
     void rub();
     static Momentum momentumOf(const Matrix& inertia, const std::vector<double>& speeds);
@@ -132,6 +133,7 @@ private:
     std::vector<double> momentum_, pushed_;
     std::vector<double> pushedFromOutside_;  // Only along the ways of a loose base.
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
+    mutable std::vector<double> gained_;
     bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false;
 };
 

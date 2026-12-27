@@ -268,18 +268,26 @@ void Linkage::push(int link, Vec3 newtonSeconds, Vec3 turning, bool isFromInside
         const double along = dot(now_.levers[link * links + k], newtonSeconds) + dot(now_.axes[k], turning);
         pushed_[k] += along;
         if (k < ways_ && !isFromInside) pushedFromOutside_[k] += along;
-        for (int i = 0; i < links; ++i) speeds_[i] += gains_.at(i, k) * along;
+        addGains(k, along, speeds_);
     }
 }
 
-std::vector<double> Linkage::speedsGained(int link, Vec3 newtonSeconds, Vec3 turning) const {
+// Most of the time goes here. The gains are the same mirrored, and those of one link lie side by side.
+void Linkage::addGains(int link, double newtonMetreSeconds, std::vector<double>& speeds) const {
     const int links = count();
-    std::vector<double> gained(links);
+    const double* const gains = &gains_.cells[link * links];
+    double* const to = speeds.data();
+    for (int i = 0; i < links; ++i) to[i] += gains[i] * newtonMetreSeconds;
+}
+
+const std::vector<double>& Linkage::speedsGained(int link, Vec3 newtonSeconds, Vec3 turning) const {
+    const int links = count();
+    gained_.assign(links, 0);
     for (int k = link; k >= 0; k = above_[k]) {
         const double along = dot(now_.levers[link * links + k], newtonSeconds) + dot(now_.axes[k], turning);
-        for (int i = 0; i < links; ++i) gained[i] += gains_.at(i, k) * along;
+        addGains(k, along, gained_);
     }
-    return gained;
+    return gained_;
 }
 
 Twist Linkage::twistFor(int link, const std::vector<double>& speeds) const {
@@ -310,7 +318,7 @@ void Linkage::stopAtEnds() {
 
 void Linkage::addAt(int link, double newtonMetreSeconds) {
     pushed_[link] += newtonMetreSeconds;
-    for (int k = 0; k < count(); ++k) speeds_[k] += gains_.at(k, link) * newtonMetreSeconds;
+    addGains(link, newtonMetreSeconds, speeds_);
 }
 
 // Each hinge is stopped by its dry friction, or slowed down by as much as that can. What holds one moves the others, so it goes

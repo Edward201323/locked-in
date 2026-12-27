@@ -17,7 +17,7 @@ import math
 import sys
 
 GAP = 0.001  # Between the drawer and the cabinet around it, on each side and behind it.
-BAR_LENGTH, BAR_THICKNESS, BAR_MIDDLE = 0.034, 0.010, 0.023  # Of the handle, in front of the face.
+BAR_LENGTH, BAR_THICKNESS, BAR_MIDDLE = 0.034, 0.010, 0.030  # Of the handle, in front of the face.
 END_WIDTH, END_THICKNESS, END_LENGTH = 0.008, 0.010, 0.035
 
 
