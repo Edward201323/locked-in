@@ -39,8 +39,13 @@ target_link_libraries(arm PUBLIC physics tinyxml2)
 add_executable(physics_tests
   ${SIMULATOR}/tests/physics_tests.cpp
   ${SIMULATOR}/tests/arm_tests.cpp
+  ${SIMULATOR}/tests/hinge_friction_tests.cpp
   ${SIMULATOR}/tests/hinge_tests.cpp
-  ${SIMULATOR}/tests/hollow_tests.cpp)
+  ${SIMULATOR}/tests/hollow_tests.cpp
+  ${SIMULATOR}/tests/loose_tests.cpp
+  ${SIMULATOR}/tests/opening_tests.cpp
+  ${SIMULATOR}/tests/power_supply_tests.cpp
+  ${SIMULATOR}/tests/real_run_tests.cpp)
 target_link_libraries(physics_tests PRIVATE arm)
 target_link_options(physics_tests PRIVATE -static)
 target_compile_options(physics_tests PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/windows_popen.h")
@@ -49,8 +54,11 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_JOINT_MAP="${SIMULATOR}/joint_map.txt"
   TEST_DEMO="${STREAMER}/recordings/demo.txt"
   TEST_REAL_SAG="${SIMULATOR}/tests/real_sag.txt"
+  TEST_REAL_RUNS="${SIMULATOR}/tests/real_runs.txt"
   TEST_ARM_TORQUES="${SIMULATOR}/tests/arm_torques.py"
+  TEST_ARM_TIPPING="${SIMULATOR}/tests/arm_tipping.py"
   TEST_ARM_WEIGHTS="${SIMULATOR}/tests/arm_weights.py"
+  TEST_DRAWER_TIPPING="${SIMULATOR}/tests/drawer_tipping.py"
   TEST_PYTHON="${SO101_PYTHON}")
 
 add_executable(heaps heaps.cpp)
