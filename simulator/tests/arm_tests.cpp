@@ -540,3 +540,55 @@ void testArm() {
     testHits();
     testFollowing();
 }
+
+int timeArm() {
+    const int kBoxes = 20, kTimes = 5;
+    const std::vector<double> up = {0, -30, -10, 60, 0, 30}, low = {0, 30, 0.8, 72.1, 0, 30};
+    std::printf("\nThe arm and %d boxes, all awake. Milliseconds for each 1/60 second of physics, as above.\n", kBoxes);
+    std::printf("%34s %10s %10s %10s %10s %14s\n", "", "middle", "99 of 100", "slowest", "at second", "of one time");
+    const auto timeOne = [&](const char* what, bool isHeap, const std::function<void(ArmScene&, double)>& lead) {
+        std::vector<double> times(60 * 8, 1e300);
+        double slowestOfOne = 0;
+        for (int time = 0; time < kTimes; ++time) {
+            ArmScene scene(modelAngles(up));
+            for (int i = 0; i < kBoxes; ++i) {
+                const Vec3 at = isHeap ? Vec3{0.24 + 0.041 * (i % 2), 0.041 * (i / 2 % 2) - 0.02, 0.02 + 0.041 * (i / 4)}
+                                       : Vec3{0.24 + 0.045 * (i % 2), 0.06 + 0.045 * (i / 2), 0.02};
+                scene.world.add(bodyOf(physics::box({0.04, 0.04, 0.04}), {at, {}}, physicsOf(kWood)));
+            }
+            ArmScene atStart = scene;
+            atStart.world.step();
+            if (!atStart.armTouches().empty()) {
+                std::printf("%34s: the arm starts inside them, so this measures nothing\n", what);
+                return false;
+            }
+            for (size_t i = 0; i < times.size(); ++i) {
+                const auto start = std::chrono::steady_clock::now();
+                lead(scene, i / 60.0);
+                scene.run(1.0 / 60);
+                const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                times[i] = std::min(times[i], took);
+                if (time == 0) slowestOfOne = std::max(slowestOfOne, took);
+            }
+        }
+        const double slowestAt = (std::max_element(times.begin(), times.end()) - times.begin()) / 60.0;
+        std::sort(times.begin(), times.end());
+        std::printf("%34s %10.3f %10.3f %10.3f %10.2f %14.3f\n", what, times[times.size() / 2], times[times.size() * 99 / 100],
+                    times.back(), slowestAt, slowestOfOne);
+        return times.back() < 2;
+    };
+    const auto goTo = [](ArmScene& scene, const std::vector<double>& degrees) {
+        const std::vector<double> angles = modelAngles(degrees);
+        for (int k = 0; k < kJointCount; ++k) {
+            const int joint = armFiles().arm.jointMaps[k].modelJoint;
+            scene.world.setGoal(scene.arm.hingeOfJoint[joint], {angles[joint], 0});
+        }
+    };
+    const bool sweepsFast = timeOne("sweeps through them, there and back", false, [&](ArmScene& scene, double seconds) {
+        std::vector<double> degrees = low;
+        degrees[0] = -70 * std::sin(seconds * M_PI / 4);
+        goTo(scene, degrees);
+    });
+    const bool pressesFast = timeOne("presses on a heap of them", true, [&](ArmScene& scene, double) { goTo(scene, low); });
+    return sweepsFast && pressesFast ? 0 : 1;
+}
