@@ -3182,7 +3182,7 @@ def build_objects(c, root, port):
     for name, triangles in names.items(): write_stl(folder / f"{name}.stl", triangles)
     together = "drop " + "|".join(str(folder / f"{name}.stl") for name in names)
     run = simulate(folder, port, [
-        "wait 0.3", together, "wait 0.1", "state asked", "click-on Cancel", "state cancelled", together, "wait 0.1", "key esc", "state escaped",
+        "wait 0.3", "pose 0 0 0 0 0 0", together, "wait 0.1", "state asked", "click-on Cancel", "state cancelled", together, "wait 0.1", "key esc", "state escaped",
         together, "wait 0.1", "click-on One object", "wait 0.1", READ, "state one", "click-on + Part", *typed("Part width", "3"), *typed("Part depth", "3"), *typed("Part up", "30"), "state box",
         "click-on shelf", *typed("Part X", "20"), *typed("Part Y", "-10"), "click-on box-1", *typed("Part up", "3"), *typed("Part Y", "-18"), *typed("Part X", "20"), *typed("Part Y", "-10"), "state in_shelf",
         *[f"click-on Undo"] * 10, "click-on Undo", "state undone", together, "wait 0.1", "click-on Separate parts", "wait 0.1", READ, "state separate", "click-on Undo", "state none", "quit",
