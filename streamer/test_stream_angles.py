@@ -8,6 +8,8 @@ and out of a socket of this test's own. The recorder is run against pretend
 servos (the ones in test_record_armed.py). Takes about fifteen seconds.
 """
 
+import contextlib
+import io
 import math
 import pathlib
 import signal
@@ -16,10 +18,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import stream_angles as S  # noqa: E402
+import test_record_armed  # noqa: E402
 
 SCRIPT = str(HERE / "stream_angles.py")
 failures = 0
@@ -45,6 +49,30 @@ def write_recording(path: pathlib.Path, poses: list[list[float]], hz: float = 10
     lines = ["# so101-angles v1", "# a comment", ""]
     lines += [S.format_sample(n, 5000 + n / hz, pose) + " 0.250" for n, pose in enumerate(poses)]
     path.write_text("\n".join(lines) + "\n")
+
+
+def said_when_stopped_after_writing(path: pathlib.Path, samples: int, udp_port: int) -> str:
+    """What the recorder says if Ctrl-C comes when its last sample is in the file and not yet counted."""
+    open_file, left = pathlib.Path.open, samples
+
+    def opened(self, mode="r"):
+        file = open_file(self, mode)
+        write = file.write
+
+        def write_and_stop(text):
+            nonlocal left
+            write(text)
+            left -= not text.startswith("#")
+            if left == 0:
+                raise KeyboardInterrupt
+
+        if mode == "x":
+            file.write = write_and_stop
+        return file
+
+    with unittest.mock.patch.object(pathlib.Path, "open", opened), contextlib.redirect_stdout(io.StringIO()) as said:
+        test_record_armed.recorder(str(path), udp_port, armed=False)
+    return said.getvalue()
 
 
 def main() -> int:
@@ -213,6 +241,9 @@ def main() -> int:
         check("... and how long each read took", all(float(row[8]) >= 0 for row in rows))
         check("it loads as a recording", len(S.load_session(saved)) == len(rows))
         check("it reports what it saved and how the reads went", f"Saved {saved} ({len(rows)} samples)" in said and "Motor read time: median" in said, said.strip().split("\n")[-1])
+        cut = folder / "cut.txt"
+        said = said_when_stopped_after_writing(cut, 12, int(port))
+        check("... also if Ctrl-C comes between writing a sample and counting it", len(S.load_session(cut)) == 12 and f"Saved {cut} (12 samples)" in said, said.strip().split("\n")[-1])
         again = subprocess.run([sys.executable, str(HERE / "test_record_armed.py"), "--recorder", str(saved), port], capture_output=True, text=True)
         check("a name that is taken is refused, and the recording left alone", again.returncode != 0 and "already exists" in again.stderr and len(saved.read_text().splitlines()) == len(lines),
               again.stderr.strip()[-40:])
