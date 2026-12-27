@@ -360,6 +360,52 @@ void testSharpness() {
                       "color " + number(color) + ": " + number(blotches) + " levels of blotches");
         }
     });
+    test("job: a screw that is seen from near shows what it mirrors and keeps still while things move", [] {
+        const int kWidth = 1280, kHeight = 800, kMiddle = 80;
+        const Settings settings = fewThreads();
+        const View view = viewOf({0.004, -0.02, 0.016}, {0, 0, 0.001}, 0.5, kWidth, kHeight);
+        const auto at = [screw = std::shared_ptr<const Shape>(ball(0.001f, 48).shape()),
+                         dragged = std::shared_ptr<const Shape>(ball(0.002f, 24).shape())](int i) {
+            auto world = std::make_shared<World>();
+            floorOf(*world, 0.385f);
+            evenRoom(*world, 0.05f);
+            world->place(world->add(screw), translation({0, 0, 0.001}), {vec3(0.75f), vec3(0), 0.22f, 1, kPlain});
+            world->place(world->add(dragged), translation({0.0001 * i - 0.004, 0.006, 0.002}), kGreyPlastic);
+            addSoftbox(*world, softboxAt({0.4, -0.5, 0.5}, 0.15, 0.1, {30, 30, 30}, 0.8, 0.2));
+            world->finish();
+            return world;
+        };
+        const auto levelsOffInMiddle = [](const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) {
+            double sum = 0;
+            for (int y = (kHeight - kMiddle) / 2; y < (kHeight + kMiddle) / 2; ++y) {
+                for (int x = (kWidth - kMiddle) / 2; x < (kWidth + kMiddle) / 2; ++x) {
+                    const size_t green = (static_cast<size_t>(y) * kWidth + x) * 4 + 1;
+                    sum += std::abs(a[green] - b[green]);
+                }
+            }
+            return sum / (kMiddle * kMiddle);
+        };
+        MetalPreview preview;
+        CHECK(preview.render(at(0), view, settings, 45, PreviewKind::StandingStill, nullptr));
+        waitUntilScalerIsMade();
+        const int kFirstCompared = 31, kLast = 40;
+        double change = 0;
+        std::vector<unsigned char> before, now;
+        for (int i = 1; i <= kLast; ++i) {
+            CHECK(preview.render(at(i), view, settings, 45, PreviewKind::WhileMoving, nullptr));
+            CHECK(preview.width() == kWidth && preview.height() == kHeight);
+            now.assign(preview.bgra(), preview.bgra() + static_cast<size_t>(kWidth) * kHeight * 4);
+            if (i >= kFirstCompared) change += levelsOffInMiddle(now, before) / (kLast - kFirstCompared + 1);
+            before = now;
+        }
+        MetalExposure exposure(at(kLast), view, settings);
+        while (exposure.expose(16)) {}
+        std::vector<unsigned char> finished;
+        CHECK(exposure.developBgra(finished));
+        const double wrong = levelsOffInMiddle(now, finished);
+        CHECK_MSG(wrong < 24.0, number(wrong) + " levels off");
+        CHECK_MSG(change < 0.7, number(change) + " levels of change from one picture to the next");
+    });
     test("job: a thing that gets another color or shape shows nothing of the old one", [] {
         const int kWidth = 1280, kHeight = 800;
         const Settings settings = fewThreads();
