@@ -1195,6 +1195,41 @@ void testGoesThroughWhatCannotGiveWay() {
     }
 }
 
+// 3 again: a loose one that is pressed onto the floor from above has nowhere to go either. Pushed on, it would be shot out from
+// under the arm at 2 to 5 m/s.
+void testGoesThroughWhatIsPressedOntoTheFloor() {
+    test("open: an arm on its path that comes down on a loose thing that opens goes through it, and does not shoot it away");
+    for (const Kind& kind : kKinds) {
+        for (const double degreesPerSecond : {10.0, 42.0}) {
+            const double kAbove = -85, kDown = -40;  // Degrees of the shoulder. The fingers end 6 mm above the floor.
+            LedArmScene arm(liftingAt(kAbove), true);
+            const Openable plan = made(kind);
+            const Vec3 under = fingersAt(liftingAt(-55));
+            const Pose stands{{under.x, under.y, kind.size.z / 2}, {}};
+            const OpenableInWorld thing = addOpenable(arm.world(), plan, stands);
+            arm.world().letPassUntilApart(arm.scene.arm.base);  // As ScenePhysics does when physics begins.
+            Pressed pressed;
+            const auto watch = [&] { noteThing(pressed, arm, kind, plan, thing); };
+            const double seconds = (kDown - kAbove) / degreesPerSecond;
+            arm.leadTo(liftingAt(kDown), seconds, watch);
+            arm.stay(0.5, watch);
+            arm.leadTo(liftingAt(kAbove), seconds, watch);
+            arm.stay(1, watch);
+            const double went = length(arm.world().pose(thing.frame).position - stands.position);
+            std::printf("      %-6s at %2.0f degrees a second: they were at most %.2f mm in each other, it was a ghost in %ld of %ld "
+                        "steps, went at up to %.2f m/s and ended %.1f mm away\n", kind.name, degreesPerSecond, pressed.deepest * -1000,
+                        pressed.ghostSteps, pressed.steps, pressed.fastest, went * 1000);
+            const std::string where = std::string(kind.name) + " at " + number(degreesPerSecond) + " degrees a second: ";
+            CHECK_MSG(pressed.ghostSteps > 0, where + "the arm never went through it");
+            CHECK_MSG(pressed.deepest > -0.005, where + "they were pressed " + number(pressed.deepest) + " m into each other");
+            CHECK_MSG(pressed.fastest < 0.5, where + "it was shot away at " + number(pressed.fastest) + " m/s");
+            CHECK_MSG(went < 0.02, where + "it ended " + number(went) + " m away");
+            CHECK_MSG(pressed.past < (plan.hinge.slides ? 0.002 : 2 * kRadiansPerDegree),
+                      where + "it was pressed past its end stop by " + number(pressed.past));
+        }
+    }
+}
+
 // 4: an arm that begins inside one of the three goes through it calmly until it is out. After that it touches it again.
 void testBeginsInsideOne() {
     test("open: an arm that begins inside a thing that opens comes out of it calmly, and touches it again once it is out");
@@ -1305,6 +1340,7 @@ void testThingsThatOpen() {
     testPushesALooseCabinet();
     testTurnsWhatCanStillMove();
     testGoesThroughWhatCannotGiveWay();
+    testGoesThroughWhatIsPressedOntoTheFloor();
     testBeginsInsideOne();
     testMotorsNeverGoThrough();
     measureClosingThroughAHandle();
