@@ -178,7 +178,7 @@ LitPaper lightPaper(PaperPoint point) {
         if (fromPoint.cosine <= 0.0) continue;
         light += fromPoint.direct + fromPoint.fromTableEdge;
         allLight += fromPoint.direct.g;
-        if (uStage == kArmAndObjectsStage) {
+        if (uStage == kArmAndObjectsStage && fromPoint.direct.g > 0.0) {
             float turn = float(i) + kGoldenAngle * float(placeIn4x4);
             vec3 besidePoint = point.position + vec3(cos(turn), sin(turn), 0.0) * radius;
             unblockedLight += fromPoint.direct.g * unblockedInShadowMap(i, besidePoint);

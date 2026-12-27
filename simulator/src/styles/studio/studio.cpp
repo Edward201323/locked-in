@@ -400,7 +400,7 @@ void StudioStyle::makeTableLight(int width, int height) {
 
 // As fine on a big table as its shadows are sharp, but no finer than the frame rate allows.
 void StudioStyle::fitTableLight() {
-    const double kFineMetres = 0.0015, kMostPixels = 380000;
+    const double kFineMetres = 0.0015, kMostPixels = 280000;
     int width = kSlabLightWidth, height = kSlabLightHeight;
     if (ground_.isOpenBelow) {
         const double wide = 2 * ground_.tableHalf.x, deep = 2 * ground_.tableHalf.y;
