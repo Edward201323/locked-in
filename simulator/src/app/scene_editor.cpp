@@ -453,12 +453,18 @@ bool SceneEditor::addPlaced(const std::string& name, const std::optional<Part>& 
     return true;
 }
 
-// Its front looks at the arm, and stands where that can reach the handle and has room to pull.
+// Its front looks at the arm, and it stands where that can reach the handle and has room to pull.
 std::optional<Part> SceneEditor::inReachOf(const Part& arm, Part part) {
-    const Range kReachMetres{0.40, 0.48};  // From where the arm stands to the middle of a thing 12 cm deep.
+    // From where the arm stands to the middle of a new one. Its fingers follow a door and a drawer towards itself, but a lid away.
+    const Range reachMetres = part.shape == PartShape::BoxWithLid ? Range{0.33, 0.37} : Range{0.42, 0.47};
+    const Range kPanDegrees{-95, 95};  // It turns by 110, and needs some of that for a handle at the side.
+    const auto degreesAt = [&](double x, double y) { return std::round(std::atan2(y - arm.yMetres, x - arm.xMetres) / kRadiansPerDegree); };
     Placement::Wishes wishes;
-    wishes.isGood = [&](double x, double y) { return kReachMetres.holds(std::hypot(x - arm.xMetres, y - arm.yMetres)); };
-    wishes.turnAt = [&](double x, double y) { return std::round(std::atan2(y - arm.yMetres, x - arm.xMetres) / kRadiansPerDegree); };
+    wishes.isGood = [&](double x, double y) {
+        return reachMetres.holds(std::hypot(x - arm.xMetres, y - arm.yMetres)) &&
+               kPanDegrees.holds(std::remainder(degreesAt(x, y) - arm.turnDegrees.z, 360));
+    };
+    wishes.turnAt = degreesAt;
     part.id = nextId_;
     return placement_.onFreePlace(layout_, part, kNearFrontCorner.x, kNearFrontCorner.y, wishes);
 }

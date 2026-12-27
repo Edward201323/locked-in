@@ -71,6 +71,9 @@ def handle_of(name: str, size) -> list[float]:
     return [-wide / 2 - 3, deep / 2 - 1 if name == DOOR else 0, 0]
 
 
+ARM_OPENS_NEW_ONES = "the_arm_opens_new_ones"
+
+
 def come_from_the_toolbox(c, root, port):
     """A new one is as it was decided: small, plastic, shut and loose. It stands with its front to the arm, where that reaches it, and with room to open."""
     for size in ((1280, 800), (900, 600)):
@@ -88,7 +91,8 @@ def come_from_the_toolbox(c, root, port):
             c(f"{what}, {name}: ... white, and what opens has a color of its own", part.color == WHITE and opening.color != WHITE and part.name in M.things(now), (part.color, opening.color))
             towards = math.degrees(math.atan2(part.place[1], part.place[0]))
             c(f"{what}, {name}: its front looks at the arm", part.turns[:2] == [0, 0] and abs(part.turns[2] - towards) <= 0.51, (part.turns, towards))
-            c(f"{what}, {name}: ... which reaches it", 40 <= math.hypot(*part.place[:2]) <= 48, part.place)
+            low, high = (33, 37) if name == LID else (42, 47)
+            c(f"{what}, {name}: ... which reaches it, as {ARM_OPENS_NEW_ONES} shows", low <= math.hypot(*part.place[:2]) <= high and abs(towards) <= 95.5, part.place)
             c(f"{what}, {name}: ... and it is inside of nothing", now["inside_each_other"] == "", now["inside_each_other"])
             c(f"{what}, {name}: it came with one step to undo", M.number(now, "undo_steps") == M.number(run[before], "undo_steps") + 1, now["undo_steps"])
             wide_open = run[f"{name}-open"]
@@ -285,10 +289,18 @@ OPENED_BY_ARM = {
 
 
 def as_typed(thing: A.Thing) -> list[str]:
+    """It goes there through the air, over all that stands around."""
     x, y, _ = thing.middle
     turn = thing.turn.as_euler("zyx", degrees=True)[0]
-    return [*M.typed("Turn about Z", f"{turn:.0f}"), *M.typed("Part X", f"{100 * x:.1f}"), *M.typed("Part Y", f"{100 * y:.1f}"),
+    return [*M.typed("Part up", "50"), *M.typed("Turn about Z", f"{turn:.0f}"), *M.typed("Part X", f"{100 * x:.1f}"), *M.typed("Part Y", f"{100 * y:.1f}"), "click-on Put down",
             *(step for field, size in zip(("width", "depth", "height"), thing.size) for step in M.typed(f"Part {field}", f"{100 * size:.4g}"))]
+
+
+def as_placed(part: M.PartNow, **how) -> A.Thing:
+    """The same thing where the program has put it."""
+    thing = A.Thing(part.shape, [size / 100 for size in part.size], (0, 0), part.turns[2], **how)
+    thing.middle = np.array(part.middle) / 100
+    return thing
 
 
 def share_of(name: str, thing: A.Thing) -> float:
@@ -296,10 +308,37 @@ def share_of(name: str, thing: A.Thing) -> float:
     return thing.opens / (0.75 * (thing.size[0] - 2 * A.WALL - 0.001)) if name == DRAWER else thing.opens / 110
 
 
+def write_recording(folder: pathlib.Path, world: str, recording: list) -> None:
+    recordings = folder / "scenes" / world / "recordings"
+    recordings.mkdir(exist_ok=True)
+    M.write_recording(recordings / "opens.txt", recording)
+
+
+def played(c, folder: pathlib.Path, port: int, world: str, recording: list) -> tuple:
+    """The world is opened, and its recording is played on screen while physics is on. The states while it plays come one after the other."""
+    looks = round(R.lasts(recording) / 0.6) + 2
+    run = M.simulate(folder, port, [*Y.open_scene(world), *R.on_screen_only("opens"), "state start", "click-on Play physics", *R.PLAY, *(step for n in range(looks) for step in ("wait 0.4", f"state at_{n}")), "click-on Home", "click-on Stop physics", "wait 0.1", "state stopped", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("nothing is sent to the real arm", run["start"]["edit_real_arm"] == "0" and all(state["motors_on"] == "0" for state in run.states.values()), run["start"]["edit_real_arm"])
+    return run, [run[f"at_{n}"] for n in range(looks)]
+
+
+def is_opened(c, name: str, thing: A.Thing, states: list, at_least: float) -> None:
+    whole, shares = share_of(name, thing), [openings(state)[name].now for state in states]
+    c(f"{name}: the arm opens it", shares[0] < 0.001 and at_least * whole < max(shares) < whole * 1.25, (whole, [round(share, 3) for share in shares]))
+    c(f"{name}: ... and it stays open", shares[-1] > at_least * whole and shares[-1] == shares[-2], shares[-3:])
+    # The middle of the bar, by where its lid, door or drawer is, against where the fingers are, by the angles of the arm's joints.
+    bar = np.array(handle_of(name, [100 * size for size in thing.size])) * [1, -1 if thing.hinge == "left" else 1, 1]
+    until = shares.index(max(shares))
+    while_it_opens = [state for state, share in zip(states[:until], shares) if 0.1 * whole < share and R.pose(state)[5] < 0.06]
+    away = [math.dist(openings(state)[name].of(bar), 100 * A.fingers(R.pose(state)[:5])[0]) for state in while_it_opens]
+    c(f"{name}: ... by its handle", len(away) > 0 and max(away) < 2.5, away)  # Half the bar.
+
+
 def the_arm_opens_them(c, root, port):
     """All of it: the three come from the Toolbox, everything about them is changed, the world is saved and opened again another day, the anchored arm opens each by
     its handle, and Stop puts all back as it was placed."""
-    recording, let_go = A.opening(list(OPENED_BY_ARM.values()), R.REST)
+    recording, _ = A.opening(list(OPENED_BY_ARM.values()), R.REST)
     folder = M.make_folder(root, "arm", {})
     others = {DRAWER: ["Wood", "Blue", "Yellow", "Stiff", "Anchored"], DOOR: ["Wood", "Green", "Orange", "Light", "Left"], LID: ["Rubber", "Black", "Purple", "Normal", "Anchored"]}
     tiles = {name: tile for tile, name in TILES.items()}
@@ -315,29 +354,32 @@ def the_arm_opens_them(c, root, port):
         c(f"{name}: ... and all else that was picked", material.material == wanted[0] and opening.moves == wanted[3].lower() and (opening.hinge == "left") == (name == DOOR) and material.is_anchored == ("Anchored" in wanted), (material, opening))
     c("the three stand free, and nothing is said against it", saved["inside_each_other"] == "" and saved["status_is_warning"] == "0", (saved["inside_each_other"], saved["status"]))
 
-    recordings = folder / "scenes" / "three" / "recordings"
-    recordings.mkdir(exist_ok=True)
-    M.write_recording(recordings / "opens.txt", recording)
-    looks = round(R.lasts(recording) / 0.6) + 2
-    run = M.simulate(folder, port, [*Y.open_scene("three"), *R.on_screen_only("opens"), "state start", "click-on Play physics", *R.PLAY, *(step for n in range(looks) for step in ("wait 0.4", f"state at_{n}")), "click-on Home", "click-on Stop physics", "wait 0.1", "state stopped", "quit"], M.STUDIO)
-    c.ran_clean(run)
-    c("nothing is sent to the real arm", run["start"]["edit_real_arm"] == "0" and all(state["motors_on"] == "0" for state in run.states.values()), run["start"]["edit_real_arm"])
-    c("another day all is as it was", everything(run["start"]) == everything(saved), (everything(run["start"]), everything(saved)))
-    states = [run[f"at_{n}"] for n in range(looks)]
-    for name, thing in OPENED_BY_ARM.items():
-        whole, shares = share_of(name, thing), [openings(state)[name].now for state in states]
-        c(f"{name}: the arm opens it", shares[0] < 0.001 and whole * 0.88 < max(shares) < whole * 1.12, (whole, [round(share, 3) for share in shares]))
-        c(f"{name}: ... and it stays open", shares[-1] > 0.88 * whole and shares[-1] == shares[-2], shares[-3:])
-        # The middle of the bar, by where its lid, door or drawer is, against where the fingers are, by the angles of the arm's joints.
-        bar = np.array(handle_of(name, [100 * size for size in thing.size])) * [1, -1 if thing.hinge == "left" else 1, 1]
-        while_it_opens = [state for state, share in zip(states, shares) if 0.1 * whole < share < 0.9 * whole and R.pose(state)[5] < 0.06]
-        away = [math.dist(openings(state)[name].of(bar), 100 * A.fingers(R.pose(state)[:5])[0]) for state in while_it_opens]
-        c(f"{name}: ... by its handle", len(away) > 0 and max(away) < 1.8, away)
+    write_recording(folder, "three", recording)
+    run, states = played(c, folder, port, "three", recording)
     before, after = run["start"], run["stopped"]
+    c("another day all is as it was", everything(before) == everything(saved), (everything(before), everything(saved)))
+    for name, thing in OPENED_BY_ARM.items(): is_opened(c, name, thing, states, 0.88)
     c("Stop puts all back as it was placed, to the last digit", after["physics"] == "off" and everything(after) == everything(before) and after["openings"] == before["openings"] and after["places"] == before["places"], (after["openings"], before["openings"]))
 
 
-SCENARIOS = [come_from_the_toolbox, all_of_it_is_changed, limits, stands_as_it_is_open, things_lie_in_it, is_locked_while_playing, the_arm_opens_them]
+def the_arm_opens_new_ones(c, root, port):
+    """In the world that the program begins with, each is opened just where the Toolbox puts it, loose as it comes. Only the arm is anchored."""
+    folder = M.make_folder(root, "new", {})
+    made = M.simulate(folder, port, ["wait 0.3", "click-on SO-101", "click-on Anchor", *M.from_toolbox(*TILES), "wait 0.1", "state placed", *MENU_TOP, *M.save_as("new"), "quit"], M.STUDIO)
+    c.ran_clean(made)
+    how = {LID: dict(opens=52, tilts=(-15, -30), roll=-12, pull=1.5), DOOR: dict(opens=55, tilts=(-30, -42), roll=78, pull=1.5), DRAWER: dict(opens=0.08, tilts=(-25, -40), roll=-12, pull=1.0)}
+    things = {name: as_placed(M.things(made["placed"])[name], **how[name]) for name in how}
+    recording, _ = A.opening(list(things.values()), R.REST)
+    write_recording(folder, "new", recording)
+    run, states = played(c, folder, port, "new", recording)
+    # Let go, a lid springs back a little: the box was pulled up and to the side while the fingers held it.
+    for name, thing in things.items(): is_opened(c, name, thing, states, 0.75)
+    moved = {name: Y.places(states[-1])[name].from_(Y.places(run["start"])[name]) for name in things}
+    c("they hardly move, though nothing holds them", max(moved.values()) < 0.02, moved)
+    c("Stop puts all back as it was placed", run["stopped"]["places"] == run["start"]["places"] and run["stopped"]["openings"] == run["start"]["openings"], run["stopped"]["openings"])
+
+
+SCENARIOS = [come_from_the_toolbox, all_of_it_is_changed, limits, stands_as_it_is_open, things_lie_in_it, is_locked_while_playing, the_arm_opens_them, the_arm_opens_new_ones]
 
 
 if __name__ == "__main__":

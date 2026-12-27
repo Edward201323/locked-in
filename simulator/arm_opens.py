@@ -25,9 +25,11 @@ SHOULDER = 0.0388  # Ahead of that zero.
 BETWEEN_FINGERS = np.array([-0.003, 0, -0.092])  # In the gripper's axes: the bar's middle when the tips hold it.
 FULL_DEGREES = 10  # So far behind its goal a motor does all it can,
 STALLS_AT = [1.83, 2.51, 1.83, 1.23, 1.23]  # which is so many N m for each joint, at 4.87 V (src/arm_motors.h).
-OPEN, SHUT, BEFORE_HANDLE = 0.196, 0.0245, 0.05  # The gripper around the bar and on it, and how far back the arm waits.
+LAGS_BY = [0.13, 0.15, 0.13, 0.12, 0.12]  # Seconds that each comes late when it moves: 0.1 as it is damped, and the rest for its own speed.
+OPEN, SHUT, BEFORE_HANDLE = 0.245, 0.0245, 0.05  # The gripper around the bar and on it, and how far back the arm waits.
+CLEAR = 0.006  # Between the bar and where the finger that does not move will hold it, while the gripper is open.
+RAISED = (-50, 70, 30)  # Shoulder lift, elbow and wrist flex.
 SECONDS = dict(go=1.6, reach=1.0, close=0.6, pull=2.0, let_go=0.4, back=0.8)
-IN_ALL = sum(SECONDS.values())
 
 ROBOT = ET.parse(check_fk.URDF).getroot()
 MAP = [check_fk.joint_map()[joint] for joint in check_fk.JOINTS]
@@ -67,14 +69,16 @@ def fingers(pose) -> tuple:
     return link[:3, 3] + link[:3, :3] @ BETWEEN_FINGERS, -link[:3, 2], link[:3, 0]
 
 
-def reaching(thing: Thing, opened: float, back: float, begin) -> list[float]:
+def reaching(thing: Thing, opened: float, back: float, gripper: float, begin) -> list[float]:
     """The pose in which the bar is between the fingers and across them, or so far in front of them. Without what the arm sags."""
+    clear = CLEAR * (gripper - SHUT) / (OPEN - SHUT)
+
     (bar, along), share = thing.handle(opened), opened / thing.opens
     tilt = math.radians(thing.tilts[0] + (thing.tilts[1] - thing.tilts[0]) * share)
 
     def off(pose):
         between, pointing, opening = fingers(pose)
-        return [*(10 * (between + pointing * back - bar)), math.asin(max(-1, min(1, pointing[2]))) - tilt, opening @ along]
+        return [*(10 * (between + opening * clear + pointing * back - bar)), math.asin(max(-1, min(1, pointing[2]))) - tilt, opening @ along]
     found = least_squares(off, begin, x_scale=20, ftol=1e-10, xtol=1e-10)
     assert found.cost < 1e-9, (thing.shape, opened, back, found.x, found.cost)
     return list(found.x)
@@ -96,36 +100,44 @@ def with_sag(pose, gripper: float, pull=None) -> list[float]:
 def smooth(share: float) -> float: return share * share * (3 - 2 * share)
 
 
-def opening(things: list, rest: list[float], before: float = 0.5, rate: int = 50) -> tuple[list, list]:
+def opening(things: list, rest: list[float], before: float = 0.5, takes: dict = SECONDS) -> tuple[list, list]:
     """The samples of a recording that opens them one after the other, and for each the second at which it has let go."""
-    samples, let_go, now, t = [(0.0, rest)], [], list(rest), before
-    samples.append((before, rest))
+    kRate = 50
+    poses, let_go = [list(rest)] * round(before * kRate), []
 
     def go(seconds, pose_at):
-        nonlocal t, now
-        steps = round(seconds * rate)
-        for n in range(1, steps + 1): samples.append((t + n / rate, pose_at(smooth(n / steps))))
-        t, now = t + seconds, samples[-1][1]
+        steps = round(seconds * kRate)
+        poses.extend(pose_at(smooth(n / steps)) for n in range(1, steps + 1))
 
     for thing in things:
-        (bar, _), at = thing.handle(0), None
-        at = reaching(thing, 0, BEFORE_HANDLE, [-math.degrees(math.atan2(bar[1], bar[0] - SHOULDER)), 0, 20, 20, thing.roll])
-        begin, there = now, with_sag(at, OPEN)
-        go(SECONDS["go"], lambda share: [a + (b - a) * share for a, b in zip(begin, there)])
+        (bar, _), begin = thing.handle(0), poses[-1]
+        pan = -math.degrees(math.atan2(bar[1], bar[0] - SHOULDER))
+        at = reaching(thing, 0, BEFORE_HANDLE, OPEN, [pan, 0, 20, 20, thing.roll])
+        there = with_sag(at, OPEN)
+        # Drawn in and up on the way, so as not to touch what it has opened before.
+        raised = [(begin[0] + there[0]) / 2, *RAISED, there[4], OPEN]
+        go(takes["go"] / 2, lambda share: [a + (b - a) * share for a, b in zip(begin, raised)])
+        go(takes["go"] / 2, lambda share: [a + (b - a) * share for a, b in zip(raised, there)])
 
         def follow(opened, back, gripper, pull=None):
             nonlocal at
-            at = reaching(thing, opened, back, at)
+            at = reaching(thing, opened, back, gripper, at)
             return with_sag(at, gripper, pull)
 
         def pulled(share):
             here, further = thing.handle(thing.opens * share)[0], thing.handle(thing.opens * share + thing.opens * 1e-3)[0]
             way = (further - here) / np.linalg.norm(further - here)
             return follow(thing.opens * share, 0, SHUT, way * thing.pull)
-        go(SECONDS["reach"], lambda share: follow(0, BEFORE_HANDLE * (1 - share), OPEN))
-        go(SECONDS["close"], lambda share: follow(0, 0, OPEN + (SHUT - OPEN) * share))
-        go(SECONDS["pull"], pulled)
-        go(SECONDS["let_go"], lambda share: follow(thing.opens, 0, SHUT + (OPEN - SHUT) * share))
-        let_go.append(t)
-        go(SECONDS["back"], lambda share: follow(thing.opens, BEFORE_HANDLE * share, OPEN))
-    return [(1000 + at, [*(math.radians(turn) for turn in pose[:5]), pose[5]]) for at, pose in samples], let_go
+        go(takes["reach"], lambda share: follow(0, BEFORE_HANDLE * (1 - share), OPEN))
+        go(takes["close"], lambda share: follow(0, 0, OPEN + (SHUT - OPEN) * share))
+        go(takes["pull"], pulled)
+        go(takes["let_go"], lambda share: follow(thing.opens, 0, SHUT + (OPEN - SHUT) * share))
+        let_go.append(len(poses) / kRate)
+        go(takes["back"], lambda share: follow(thing.opens, BEFORE_HANDLE * share, OPEN))
+
+    samples = []
+    for n, pose in enumerate(poses):
+        earlier, later = poses[max(n - 1, 0)], poses[min(n + 1, len(poses) - 1)]
+        led = [value + lag * (b - a) * kRate / 2 for value, a, b, lag in zip(pose, earlier, later, LAGS_BY)]
+        samples.append((1000 + n / kRate, [*(math.radians(turn) for turn in led), pose[5]]))
+    return samples, let_go
