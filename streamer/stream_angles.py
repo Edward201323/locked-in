@@ -207,6 +207,10 @@ def live(args: argparse.Namespace) -> int:
     if read_times:
         print(f"Motor read time: median {statistics.median(read_times):.2f} ms, worst {max(read_times):.2f} ms.")
     if recording:
+        # Counted in the file: Ctrl-C can come after a sample is written and before `saved` counts it.
+        if saved:
+            with record_path.open() as file:
+                saved = sum(not line.startswith("#") for line in file)
         print(f"Saved {record_path} ({saved} samples)" if saved else "Nothing was recorded.")
     return code
 

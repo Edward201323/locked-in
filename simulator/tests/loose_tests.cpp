@@ -7,6 +7,7 @@
 #include <cstring>
 #include <functional>
 
+#include "app/part_touches.h"
 #include "arm_scene.h"
 
 namespace {
@@ -613,8 +614,13 @@ void testDemoOnLooseArm() {
 
 }
 
+void lookAtTouches(const World& world) {
+    static volatile size_t seen = 0;
+    seen = seen + touchesOf(world, std::vector<BodyOwner>(world.bodyCount()), {world, {0.5, -0.8, 0.6}}).size();
+}
+
 // Fixed and loose, pushing boxes, thrown down and in the air: all that hinges, end stops and motors do is in it.
-uint64_t markOfHinges() {
+uint64_t markOfHinges(bool isLookedAt) {
     uint64_t mark = 14695981039346656037ull;
     for (Motion base : {Motion::Still, Motion::Free}) {
         for (const auto& [gravity, height] : {std::pair(kGravity, 0.0), std::pair(kGravity, 0.4), std::pair(0.0, 1.0)}) {
@@ -631,6 +637,7 @@ uint64_t markOfHinges() {
                     world.setGoal(hinge, {random.between(-1.5, 1.5), 0});
                 }
                 world.step();
+                if (isLookedAt) lookAtTouches(world);
             }
             mark = markOf(world, mark);
         }

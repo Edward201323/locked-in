@@ -253,6 +253,17 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     out << "\n";
     writePose(out, "arm_pose", from.armOnScreen.pose);  // Where physics has it, if it is on.
     out.precision(usual);
+    // Who presses whom, where they touch in centimetres, how hard they press, how near they are to sliding, and if something is in front of it.
+    const auto nameOfPart = [&](int id) { return id == 0 ? std::string("floor") : from.editor.nameOf(id); };
+    out << "shows_touches=" << from.touches.wanted << "\ntouches=";
+    separator = "";
+    for (const PartTouch& touch : from.touches.now) {
+        out << separator << nameOfPart(touch.presser) << "+" << nameOfPart(touch.pressed) << ":" << touch.at.x * 100 << " " << touch.at.y * 100
+            << " " << touch.at.z * 100 << ":" << touch.pressNewtons << ":" << touch.pushNewtons.x << " " << touch.pushNewtons.y << " "
+            << touch.pushNewtons.z << ":" << touch.nearSliding << ":" << wordsFor(touch.hold) << ":" << (touch.isBehind ? "behind" : "");
+        separator = "|";
+    }
+    out << "\n";
     out << "motor_loads=";
     const std::vector<double> loads = physics.motorLoads();
     for (const ArmToModelJoint& map : from.arm.jointMaps) {

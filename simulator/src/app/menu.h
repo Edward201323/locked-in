@@ -18,6 +18,7 @@
 #include "scene_editor.h"
 #include "scene_physics.h"
 #include "tool_in_hand.h"
+#include "touches_in_view.h"
 #include "user_input.h"
 #include "view_camera.h"
 #include "window.h"
@@ -160,6 +161,7 @@ struct SceneControls {
     const ArmOnScreen& armOnScreen;
     SceneEditor& editor;
     ScenePhysics& physics;
+    TouchesShown& touches;
 };
 
 struct MenuFrame {
