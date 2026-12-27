@@ -97,18 +97,21 @@ bool isInside(const physics::Hull& hull, Vec3 point) {
     });
 }
 
-// Faces that look inwards take something away. If they are all like that, it is the same thing inside out.
-physics::Mass insideOf(const Surface& surface) {
+// If all the faces look inwards, it is the same thing inside out.
+void turnOutwards(Surface& surface) {
     double sixfold = 0;
     const auto corner = [&](size_t i) { return surface.points[surface.corners[i]]; };
     for (size_t t = 0; t < surface.corners.size(); t += 3) {
         sixfold += dot(corner(t), cross(corner(t + 1), corner(t + 2)));
     }
+    for (size_t t = 0; sixfold < 0 && t < surface.corners.size(); t += 3) std::swap(surface.corners[t + 1], surface.corners[t + 2]);
+}
+
+// Faces that look inwards take something away.
+physics::Mass insideOf(const Surface& surface) {
     physics::InsideOfTriangles inside;
-    for (size_t t = 0; t < surface.corners.size(); t += 3) {
-        const Vec3 a = corner(t), b = corner(t + 1), c = corner(t + 2);
-        sixfold < 0 ? inside.add(a, c, b) : inside.add(a, b, c);
-    }
+    const auto corner = [&](size_t i) { return surface.points[surface.corners[i]]; };
+    for (size_t t = 0; t < surface.corners.size(); t += 3) inside.add(corner(t), corner(t + 1), corner(t + 2));
     return inside.massPerDensity();
 }
 
@@ -116,15 +119,25 @@ physics::Mass insideOf(const Surface& surface) {
 
 StlBody stlBodyOf(const studio::MeshData& welded) {
     const double kLargestShareOfHoles = 0.02, kLeastShareOfHull = 1e-4;
-    const Surface surface = surfaceOf(welded);
+    Surface surface = surfaceOf(welded);
     StlBody body;
     body.hull = physics::hullAround(surface.points);
     body.massPerDensity = body.hull.massPerDensity;
     if (areaOfHoles(surface) > kLargestShareOfHoles * areaOf(surface)) return body;
+    turnOutwards(surface);
     const physics::Mass own = insideOf(surface);
     if (!(own.kg > kLeastShareOfHull * body.hull.massPerDensity.kg)) return body;
     const Vec3 inertia = physics::mainAxesOf(own.inertia).inertia;
     // With some faces inside out and others not, the sums can be of nothing that there could be.
-    if (isInside(body.hull, own.centre) && std::min({inertia.x, inertia.y, inertia.z}) > 0) body.massPerDensity = own;
+    if (!isInside(body.hull, own.centre) || !(std::min({inertia.x, inertia.y, inertia.z}) > 0)) return body;
+    body.massPerDensity = own;
+    body.isInsideKnown = true;
     return body;
+}
+
+physics::ConvexPieces piecesOf(const studio::MeshData& welded, const StlBody& body, const std::atomic<bool>& isCalledOff) {
+    if (!body.isInsideKnown) return {{body.hull}, 0};
+    Surface surface = surfaceOf(welded);
+    turnOutwards(surface);
+    return physics::convexPiecesOf(surface.points, surface.corners, isCalledOff);
 }

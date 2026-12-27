@@ -117,6 +117,7 @@ add_executable(simulator
   src/app/part_handles.cpp
   src/app/part_in_view.cpp
   src/app/physics_bar.cpp
+  src/app/piece_work.cpp
   src/app/properties.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
@@ -207,6 +208,7 @@ add_executable(simulator_tests
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
   src/app/led_arm.cpp
+  src/app/piece_work.cpp
   src/app/scene_physics.cpp
   src/arm_body.cpp
   src/camera.cpp
@@ -278,6 +280,7 @@ add_executable(physics_tests
   tests/physics_tests.cpp
   tests/arm_tests.cpp
   tests/hinge_tests.cpp
+  tests/hollow_tests.cpp
   src/app/arm_model.cpp
   src/arm_body.cpp
   src/jointmap.cpp

@@ -194,6 +194,14 @@ void writeScene(std::ostream& out, const StateSources& from) {
         writeMaterial(out, part);
         separator = "|";
     }
+    out << "\npieces=";  // How many convex ones an STL part has, and how far they are off in millimetres.
+    separator = "";
+    for (const Part& part : layout.parts) {
+        if (!part.stl || !part.stl->hasPiecesReady()) continue;
+        const physics::ConvexPieces& pieces = part.stl->pieces.get();
+        out << separator << part.name << ":" << pieces.hulls.size() << ":" << pieces.farthestOff * 1000;
+        separator = "|";
+    }
     out << "\ninside_each_other=";
     separator = "";
     for (const Placement::Pair& pair : editor.insideEachOther()) {
@@ -206,7 +214,7 @@ void writeScene(std::ostream& out, const StateSources& from) {
 // The places are in centimetres and exact, each with the three rows of its turn.
 void writePhysics(std::ostream& out, const StateSources& from) {
     const ScenePhysics& physics = from.physics;
-    out << "physics=" << (physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
+    out << "physics=" << (physics.isWaiting() ? "waiting" : physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
     out << "physics_seconds=" << physics.seconds() << "\ntime_speed=" << physics.timeSpeed << "\nplaces=";
     const std::streamsize usual = out.precision(17);
     const char* separator = "";

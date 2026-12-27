@@ -9,29 +9,35 @@
 
 namespace {
 
-// Copies of a part share the shape of their hull, as it takes a moment to make.
-class HullShapes {
+Vec3 stretchedBy(Vec3 stretch, Vec3 at) { return {at.x * stretch.x, at.y * stretch.y, at.z * stretch.z}; }
+
+// Copies of a part share the shapes of their pieces, as it takes a moment to make them.
+class StlShapes {
 public:
-    physics::ShapePtr shapeOf(const Part& part) {
-        const Vec3 size = part.sizeMetres;
-        physics::ShapePtr& shape = known_[{part.stl.get(), size.x, size.y, size.z}];
-        if (!shape) shape = physics::shapeOf(part.stl->body.get().hull, stretchOf(part));
-        return shape;
+    struct Placed {
+        physics::ShapePtr shape;
+        Vec3 middle;  // In the part's axes.
+    };
+
+    const std::vector<Placed>& of(const Part& part) {
+        const Vec3 size = part.sizeMetres, stretch = stretchOf(part);
+        std::vector<Placed>& shapes = known_[{part.stl.get(), size.x, size.y, size.z}];
+        if (!shapes.empty()) return shapes;
+        for (const physics::Hull& hull : part.stl->pieces.get().hulls) {
+            shapes.push_back({physics::shapeOf(hull, stretch), stretchedBy(stretch, hull.middle)});
+        }
+        return shapes;
     }
 
 private:
-    std::map<std::tuple<const ReadyMesh*, double, double, double>, physics::ShapePtr> known_;
+    std::map<std::tuple<const ReadyMesh*, double, double, double>, std::vector<Placed>> known_;
 };
 
-Vec3 stretchedBy(Vec3 stretch, Vec3 at) { return {at.x * stretch.x, at.y * stretch.y, at.z * stretch.z}; }
-
-// It touches with the hull of its mesh, and weighs, tips and turns as the mesh itself.
-physics::BodyPlan bodyOfStl(const Part& part, const physics::Pose& pose, HullShapes& hulls) {
-    const StlBody& body = part.stl->body.get();
-    const Vec3 stretch = stretchOf(part);
+// It touches with the convex pieces of its mesh, and weighs, tips and turns as the mesh itself.
+physics::BodyPlan bodyOfStl(const Part& part, const physics::Pose& pose, StlShapes& shapes) {
     physics::BodyPlan plan;
-    plan.pieces = {{hulls.shapeOf(part), {stretchedBy(stretch, body.hull.middle), {}}, physicsOf(part)}};
-    plan.mass = physics::ofDensity(part.densityKgPerM3, physics::stretched(body.massPerDensity, stretch));
+    for (const StlShapes::Placed& piece : shapes.of(part)) plan.pieces.push_back({piece.shape, {piece.middle, {}}, physicsOf(part)});
+    plan.mass = physics::ofDensity(part.densityKgPerM3, physics::stretched(part.stl->body.get().massPerDensity, stretchOf(part)));
     plan.pose = pose;
     return plan;
 }
@@ -49,7 +55,7 @@ physics::BodyPlan bodyOfRobot(const Part& part, const physics::Pose& pose) {
     return plan;
 }
 
-physics::BodyPlan bodyOf(const Part& part, double floorZ, HullShapes& hulls) {
+physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) {
     const physics::Pose pose = physics::poseOf(worldFromPart(part, floorZ));
     const auto ofShape = [&](physics::ShapePtr shape) {
         return physics::bodyOf(std::move(shape), pose, physicsOf(part));
@@ -64,7 +70,7 @@ physics::BodyPlan bodyOf(const Part& part, double floorZ, HullShapes& hulls) {
         case PartShape::Table:
             return ofShape(physics::table(part.sizeMetres, kTableCornerRadiusMetres));
         case PartShape::Stl:
-            return bodyOfStl(part, pose, hulls);
+            return bodyOfStl(part, pose, stlShapes);
         case PartShape::Robot:
             return bodyOfRobot(part, pose);
     }
@@ -76,11 +82,11 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
     SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}};
     bodies.world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, placed.floorZ}, {}}, physicsOf(kTableTop),
                                      physics::Motion::Still));
-    HullShapes hulls;
+    StlShapes stlShapes;
     for (const Part& part : placed.parts) {
         if (part.followsArm) continue;
         const bool canMove = !part.isAnchored && !part.robot;
-        physics::BodyPlan plan = bodyOf(part, placed.floorZ, hulls);
+        physics::BodyPlan plan = bodyOf(part, placed.floorZ, stlShapes);
         plan.motion = canMove ? physics::Motion::Free : physics::Motion::Still;
         const int body = bodies.world.add(plan);
         if (canMove) bodies.bodyOfPart[part.id] = body;
@@ -93,23 +99,32 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
     return bodies;
 }
 
-void ScenePhysics::play(const SceneLayout& placed) {
+void ScenePhysics::prepare(const SceneLayout& placed) {
+    pieceWork_.workOutAllOf(placed);
+    if (!isWaiting() || partWithoutPieces(placed)) return;
+    const bool plays = std::exchange(waitingFor_, WaitingFor::Nothing) == WaitingFor::Play;
     beginUnlessOn(placed);
-    run_->isPlaying = true;
+    run_->isPlaying = plays;
+    const double kPictureSeconds = 1.0 / 60;
+    if (!plays) goOn(kPictureSeconds);
+}
+
+void ScenePhysics::play(const SceneLayout& placed) {
+    waitingFor_ = WaitingFor::Play;
+    prepare(placed);
+}
+
+void ScenePhysics::step(const SceneLayout& placed) {
+    waitingFor_ = WaitingFor::Step;
+    prepare(placed);
 }
 
 void ScenePhysics::pause() {
     if (run_) run_->isPlaying = false;
 }
 
-void ScenePhysics::step(const SceneLayout& placed) {
-    const double kPictureSeconds = 1.0 / 60;
-    beginUnlessOn(placed);
-    run_->isPlaying = false;
-    goOn(kPictureSeconds);
-}
-
 void ScenePhysics::stop() {
+    waitingFor_ = WaitingFor::Nothing;
     run_.reset();
     moved_.clear();
 }

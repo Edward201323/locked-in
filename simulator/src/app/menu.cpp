@@ -60,7 +60,7 @@ void drawPage(Ui& ui, PageContext& context) {
     const RailPage& page = railPage(section);
     const bool somethingElseSaysStop = somethingIsToBeEnded(context.menu, context.session);
     const bool hasPhysicsBar =
-        page.buildsScene && (context.sceneControls.physics.isOn() || !somethingElseSaysStop);
+        page.buildsScene && (context.sceneControls.editor.allIsLocked() || !somethingElseSaysStop);
     const double left = frame.view.width;
     const double width = frame.windowWidth - kRailWidth - left;
     ui.panel(left, 0, width, frame.view.height, theme::panel);

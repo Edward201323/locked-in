@@ -101,11 +101,11 @@ struct Facet {
 // Quickhull: it begins with four points and takes in, one after the other, the point that is farthest outside.
 class HullOfPoints {
 public:
-    explicit HullOfPoints(const std::vector<Vec3>& points, const std::array<int, 4>& first) : points_(points) {
+    HullOfPoints(const std::vector<Vec3>& points, const std::array<int, 4>& first, double negligibleShareOfSize) : points_(points) {
         const Vec3 size{rangeAlong(points, {1, 0, 0}).size(), rangeAlong(points, {0, 1, 0}).size(),
                         rangeAlong(points, {0, 0, 1}).size()};
-        const double kShareOfSize = 2e-5, kRoundingShareOfSize = 1e-12;
-        negligible_ = kShareOfSize * length(size);
+        const double kRoundingShareOfSize = 1e-12;
+        negligible_ = negligibleShareOfSize * length(size);
         rounding_ = kRoundingShareOfSize * length(size);
         begin(first);
         while (!waiting_.empty()) {
@@ -397,13 +397,24 @@ Mass massOf(const std::vector<Facet>& facets, const std::vector<Vec3>& points) {
 
 Hull hullAround(std::vector<Vec3> points) {
     const std::array<int, 4> first = farApart(points);
-    const std::vector<Facet> facets = HullOfPoints(points, first).facets();
+    const double kNegligibleShareOfSize = 2e-5;
+    const std::vector<Facet> facets = HullOfPoints(points, first, kNegligibleShareOfSize).facets();
     Hull hull;
     hull.massPerDensity = massOf(facets, points);
     hull.middle = hull.massPerDensity.centre;
     hull.sides = fewPlanes(flatSidesOf(facets, points), points);
     for (Plane& side : hull.sides) side.offset = rangeAlong(points, side.normal).high - dot(side.normal, hull.middle);
     return hull;
+}
+
+std::vector<Triangle> filmAround(std::vector<Vec3> points) {
+    const std::array<int, 4> first = farApart(points);
+    const double kNegligibleShareOfSize = 2e-4;
+    std::vector<Triangle> film;
+    for (const Facet& facet : HullOfPoints(points, first, kNegligibleShareOfSize).facets()) {
+        film.push_back({points[facet.corners[0]], points[facet.corners[1]], points[facet.corners[2]]});
+    }
+    return film;
 }
 
 ShapePtr shapeOf(const Hull& hull, Vec3 stretch) {
