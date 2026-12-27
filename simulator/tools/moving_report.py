@@ -12,9 +12,10 @@ In grey levels of 255, lower is calmer:
     patch    the blotch that only two in a hundred blocks of 16 pixels are above
     specks   pixels in a million that stand out from those around by over 24, where the finished picture has none
     shine    the same as blotch on bare metal, which blotch leaves out
+    dark     spots of 0.6 to 12 pixels on dark parts such as the servos, which blotch leaves out too
     all      the difference of all pixels, root mean square
 
---where tells what share of the blotches lies on which surface, and how strong they are there.
+Only the moments that every version has are compared. --where tells what share of the blotches lies on which surface, and how strong they are there.
 """
 
 import argparse
@@ -27,7 +28,7 @@ import cv2
 import numpy as np
 
 PAPER, TABLE, DARK, PLASTIC, METAL, OTHER = range(1, 7)
-NAMES = ["blotch", "boil", "grain", "patch", "specks", "shine", "all"]
+NAMES = ["blotch", "boil", "grain", "patch", "specks", "shine", "dark", "all"]
 BLOCK = 16
 
 
@@ -56,7 +57,7 @@ def blur_within(picture, mask, sigma):
 
 
 def zones(finished, surfaces):
-    """Where paper, table, plastic and metal are, without their outlines and without small dark holes."""
+    """Where paper and table, plastic, metal and dark parts are, without their outlines and without small dark holes."""
     thing, kind = surfaces[..., 0], surfaces[..., 1]
     of = lambda number: (kind == number).astype(np.uint8)
     flat = np.maximum(cv2.erode(of(PAPER), disc(3)), cv2.erode(of(TABLE), disc(3))) > 0
@@ -65,7 +66,7 @@ def zones(finished, surfaces):
     holes = (cv2.morphologyEx(finished, cv2.MORPH_CLOSE, disc(9)) - finished > 25) & (around > 0.98) & (white > 0.6)
     holes = cv2.dilate(holes.astype(np.uint8), disc(5)) > 0
     inside = cv2.dilate(thing, disc(5)) == cv2.erode(thing, disc(5))
-    return flat, (kind == PLASTIC) & inside & ~holes, (kind == METAL) & inside
+    return flat, (kind == PLASTIC) & inside & ~holes, (kind == METAL) & inside, (kind == DARK) & inside
 
 
 def spots(difference, places, small, large):
@@ -103,19 +104,19 @@ def compare(job):
     kind = raw(surfaces)[..., 1]
     still = grey(finished)
     difference = grey(moving, still.shape) - still
-    flat, plastic, metal = zones(still, raw(surfaces))
+    flat, plastic, metal, dark = zones(still, raw(surfaces))
     here = flat | plastic
     blotch = spots(difference, (flat, plastic), 2, 12)
     boil = np.nan
     if following:
         moving_next, finished_next, surfaces_next = following
         still_next = grey(finished_next)
-        flat_next, plastic_next, _ = zones(still_next, raw(surfaces_next))
+        flat_next, plastic_next, *_ = zones(still_next, raw(surfaces_next))
         blotch_next = spots(grey(moving_next, still.shape) - still_next, (flat_next, plastic_next), 2, 12)
         boil = rms(blotch_next - blotch, here & (flat_next | plastic_next))
     row = [rms(blotch, here), boil, rms(spots(difference, (flat, plastic), 0.6, 2), here), worst_blocks(blotch, here),
            float(specks_in(still + difference, still).mean() * 1e6), rms(spots(difference, (metal,), 2, 12), metal),
-           rms(difference, np.ones_like(here))]
+           rms(spots(difference, (dark,), 0.6, 12), dark), rms(difference, np.ones_like(here))]
     energy = float((blotch[here] ** 2).sum())
     by_kind = []
     for number in (PAPER, TABLE, PLASTIC):
@@ -146,7 +147,9 @@ def main():
             moving = numbered(folder, "f")
             finished = numbered(options.folder / "finished" / folder.name, "f")
             surfaces = numbered(options.folder / "surfaces" / folder.name, "m")
-            for number in sorted(set(moving) & set(finished) & set(surfaces)):
+            in_all = [set(numbered(options.folder / other / folder.name, "f")) for other in options.versions
+                      if (options.folder / other / folder.name).exists()]
+            for number in sorted(set.intersection(set(finished), set(surfaces), *in_all)):
                 after = number + 1
                 has_next = after in moving and after in finished and after in surfaces
                 following = (moving[after], finished[after], surfaces[after]) if has_next else None
