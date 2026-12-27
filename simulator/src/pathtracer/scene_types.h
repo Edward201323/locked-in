@@ -8,7 +8,7 @@ struct Ray {
     float3 origin, direction;
 };
 
-enum LookKind { kPlain, kPrinted, kServo, kTable, kWood, kBrushedMetal };
+enum LookKind { kPlain, kPrinted, kServo, kLinoleumOnPlywood, kWood, kBrushedMetal, kOakBoard };
 
 struct Look {
     float3 color;
@@ -18,6 +18,7 @@ struct Look {
     int kind;
     float scatterDistanceMetres = 0.0f;
     float3 scatterAlbedo = vec3(0.0f);
+    float2 halfOfGridMetres = vec2(0.0f, 0.0f);  // Of a table top that shows the grid. It has its middle in that of the top.
 };
 
 struct Corner {

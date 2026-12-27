@@ -77,7 +77,7 @@ ShapeStart startOf(PartShape shape) {
         case PartShape::CabinetWithDrawer:
             return {"drawer-cabinet", {0.12, 0.12, 0.10}};
         case PartShape::Table:
-            return {"table", {0.52, 0.40, 0.03}};
+            return {"table", kNewTableMetres};
         case PartShape::Robot:
             return {"SO-101", Part().sizeMetres};
         case PartShape::Stl:

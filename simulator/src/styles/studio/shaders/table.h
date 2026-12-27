@@ -11,7 +11,7 @@ flat out float vSteady;  // As in kArmVertex.
 out vec3 cPosition;
 out vec3 cNormal;
 out vec3 cLight;
-out vec2 cOnTable;
+out vec3 cOnTable;
 out vec2 cNormalOnTable;
 
 void main() {
@@ -19,7 +19,7 @@ void main() {
     cPosition = (uModel * vec4(aPosition, 1.0)).xyz;
     cNormal = mat3(uModel) * aNormal;
     cLight = collectLight(cPosition, cNormal, 0, kLightPoints, 0.0, ivec2(0));
-    cOnTable = aPosition.xy;
+    cOnTable = aPosition;
     cNormalOnTable = aNormal.xy;
     gl_Position = uViewProjection * vec4(cPosition, 1.0);
 }
@@ -29,12 +29,16 @@ const char* const kTableFragment = R"(
 in vec3 cPosition;
 in vec3 cNormal;
 in vec3 cLight;
-in vec2 cOnTable;
+in vec3 cOnTable;
 in vec2 cNormalOnTable;
 uniform sampler2D uTableLight;
 uniform sampler2D uReflectionAndHeight;
 uniform vec2 uPictureSize;
 uniform bool uGrid;
+uniform int uPattern;
+uniform vec3 uPatternAlong;
+uniform float uRoughness;
+uniform vec2 uPatternFromTableCentre;
 flat in float vSteady;
 out vec4 fragColor;
 
@@ -42,14 +46,10 @@ out vec4 fragColor;
 vec3 vPosition;
 vec3 vNormal;
 vec3 vLight;
-vec2 vOnTable;
+vec3 vOnTable;
 vec2 vNormalOnTable;
 
-const float kRoughness = 0.27;
 const float kLinoleumThicknessMetres = 0.0021;
-
-// The grid and the grain stay where they are on a table that is moved. On the usual one the grid goes through the arm.
-const vec2 kPatternFromTableCentre = vec2(0.09, 0.0);
 
 float hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -70,7 +70,7 @@ float blots(vec2 at, float sizeMetres) {
 
 vec3 mottledLinoleumColor(vec2 at) {
     float mottled = 0.045 * blots(at, 0.0009) + 0.035 * blots(at + 0.3, 0.0027) + 0.02 * blots(at + 0.7, 0.06);
-    return kTableColor * (1.0 + mottled);
+    return uTableColor * (1.0 + mottled);
 }
 
 void addLinoleumSpeck(vec2 at, inout vec3 color) {
@@ -108,7 +108,7 @@ float printedGrid(vec2 at) {
     vec2 pixel = 1.3 * vec2(length(vec2(dFdx(at.x), dFdy(at.x))), length(vec2(dFdx(at.y), dFdy(at.y)))) + 1e-7;
     vec2 toLine = abs(fract(at / kCellMetres - 0.5) - 0.5) * kCellMetres;
     vec2 covered = coveredByLine(toLine, 0.5 * kLineMetres, pixel);
-    float inside = smoothstep(0.0, max(pixel.x, pixel.y), -distanceOutsideTable(vOnTable) - kMarginMetres);
+    float inside = smoothstep(0.0, max(pixel.x, pixel.y), -distanceOutsideTable(vOnTable.xy) - kMarginMetres);
     return max(covered.x, covered.y) * inside * (0.9 + 0.1 * blots(at + 2.3, 0.004));
 }
 
@@ -147,7 +147,7 @@ vec3 plywoodColor(vec2 at) {
 }
 
 vec3 lightOnTop() {
-    vec2 at = 0.5 + 0.5 * vOnTable / uTableHalf;
+    vec2 at = 0.5 + 0.5 * vOnTable.xy / uTableHalf;
     vec2 pixelSize = 1.0 / vec2(textureSize(uTableLight, 0));
     vec3 light = vec3(0.0);
     for (int i = 0; i < 4; ++i) {
@@ -184,15 +184,16 @@ vec3 withArmReflection(vec3 reflected) {
     const int kTaps = 10;
     const float kScreenHeightsPerMetreOfBlurAtOneMetre = 0.55;
     const float kNearestMetres = 0.05;
-    const float kBlurRadiusPerHeight = 0.20;
+    float wider = square(uRoughness / 0.27);
+    float blurRadiusPerHeight = 0.20 * wider;
     const float kLeastBlurRadiusMetres = 0.0015;
-    const float kMostBlurRadiusMetres = 0.05;
+    float mostBlurRadiusMetres = 0.05 * wider;
     vec2 screen = gl_FragCoord.xy / uPictureSize;
     float distanceAhead = max(dot(vPosition - uEye, uForward), kNearestMetres);
     float screenHeightsPerMetreOfBlur = kScreenHeightsPerMetreOfBlurAtOneMetre / distanceAhead;
     float height = meanReflectedHeight(screen, screenHeightsPerMetreOfBlur);
     if (height == kNoArmHeight) return reflected;
-    float blurRadiusMetres = clamp(height * kBlurRadiusPerHeight, kLeastBlurRadiusMetres, kMostBlurRadiusMetres);
+    float blurRadiusMetres = clamp(height * blurRadiusPerHeight, kLeastBlurRadiusMetres, mostBlurRadiusMetres);
     float blurRadius = blurRadiusMetres * screenHeightsPerMetreOfBlur;
     vec2 size = vec2(textureSize(uReflectionAndHeight, 0));
     vec4 colorAndCover = vec4(0.0);
@@ -210,8 +211,8 @@ vec3 withArmReflection(vec3 reflected) {
 
 void takeValues() {
     const float kOnTableMetres = 1e-5;
-    bool middleIsOnTable = distanceOutsideTable(cOnTable) < kOnTableMetres &&
-                           cPosition.z < uTableTop + kOnTableMetres && cPosition.z > uPaperHeight - kOnTableMetres;
+    bool middleIsOnTable = distanceOutsideTable(cOnTable.xy) < kOnTableMetres && cPosition.z < uTableTop + kOnTableMetres &&
+                           cPosition.z > uTableTop - uTableThickness - kOnTableMetres;
     vPosition = middleIsOnTable ? cPosition : interpolateAtCentroid(cPosition);
     vNormal = middleIsOnTable ? cNormal : interpolateAtCentroid(cNormal);
     vLight = middleIsOnTable ? cLight : interpolateAtCentroid(cLight);
@@ -219,29 +220,45 @@ void takeValues() {
     vNormalOnTable = middleIsOnTable ? cNormalOnTable : interpolateAtCentroid(cNormalOnTable);
 }
 
+vec3 withGrid(vec3 color, vec2 at) {
+    const float kInkOpacity = 0.42;
+    bool isDark = dot(uTableColor, vec3(0.2126, 0.7152, 0.0722)) < 0.2;
+    return mix(color, isDark ? vec3(0.46, 0.47, 0.47) : vec3(0.05), kInkOpacity * printedGrid(at));
+}
+
+vec3 colorOfBoard() {
+    vec3 place = inAxesOfPattern(vOnTable, uPatternAlong);
+    float pixelMetres = length(fwidth(place.xy));
+    if (uPattern == kOak) return oakColor(uTableColor, place, pixelMetres);
+    if (uPattern == kWoodGrain) return woodColor(uTableColor, place, pixelMetres);
+    return uTableColor;
+}
+
 void main() {
     takeValues();
-    const vec3 kInkColor = vec3(0.46, 0.47, 0.47);
-    const float kInkOpacity = 0.42;
     vec3 normal = normalize(vNormal);
     vec3 toEye = normalize(uEye - vPosition);
     bool isTop = normal.z > 0.99;
     vec3 light = mix(vLight, lightOnTop(), smoothstep(0.99, 0.9999, normal.z));
-    vec3 reflected = environmentReflection(reflect(-toEye, normal), kRoughness);
+    vec3 reflected = environmentReflection(reflect(-toEye, normal), uRoughness);
     if (isTop) reflected = withArmReflection(reflected);
-    vec2 at = vOnTable + kPatternFromTableCentre;
+    vec2 at = vOnTable.xy + uPatternFromTableCentre;
     vec3 matte;
     float shiny;
-    if (uTableTop - vPosition.z < kLinoleumThicknessMetres) {
+    if (uPattern != kLinoleum) {
+        matte = colorOfBoard();
+        shiny = 1.0;
+        if (uGrid && isTop) matte = withGrid(matte, at);
+    } else if (uTableTop - vPosition.z < kLinoleumThicknessMetres) {
         matte = mottledLinoleumColor(at);
         shiny = linoleumShine(at);
         addLinoleumSpeck(at, matte);
-        if (uGrid && isTop) matte = mix(matte, kInkColor, kInkOpacity * printedGrid(at));
+        if (uGrid && isTop) matte = withGrid(matte, at);
     } else {
         matte = plywoodColor(at);
         shiny = 0.5;
     }
-    vec3 shine = shiny * fresnel(vec3(0.04), max(dot(normal, toEye), 0.0), kRoughness);
+    vec3 shine = shiny * fresnel(vec3(0.04), max(dot(normal, toEye), 0.0), uRoughness);
     vec3 color = matte * (1.0 - shine) * light / PI + shine * reflected;
     fragColor = vec4(color, vSteady);
 }

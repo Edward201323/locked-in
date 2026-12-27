@@ -10,7 +10,7 @@ namespace {
 
 struct LightBlock {
     float toTile[kLightPoints][16];
-    std::array<float, 4> position[kLightPoints];
+    std::array<float, 4> positionAndHalfAngle[kLightPoints];
     std::array<float, 4> powerAndSolidAngle[kLightPoints];
 };
 
@@ -67,7 +67,7 @@ void aimAndBindLights(const ShadowMaps& maps, const std::vector<LightPoint>& poi
         const LightPoint& point = points[i];
         const Mat4 toTile = worldToTile(point.position, centre, radius);
         std::copy(toTile.m, toTile.m + 16, block.toTile[i]);
-        block.position[i] = toFloats(point.position, 1);
+        block.positionAndHalfAngle[i] = toFloats(point.position, point.halfAngle);
         block.powerAndSolidAngle[i] = toFloats(point.power, point.solidAngle);
     }
     glBindBuffer(GL_UNIFORM_BUFFER, maps.lightBuffer);

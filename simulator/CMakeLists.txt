@@ -160,6 +160,8 @@ add_executable(simulator
   src/robot_model.cpp
   src/scene_file.cpp
   src/scene_layout.cpp
+  src/table_form.cpp
+  src/table_mesh.cpp
   src/simulated_arm.cpp
   src/solids/part_bodies.cpp
   src/solids/placement.cpp
@@ -216,6 +218,7 @@ add_executable(simulator_tests
   tests/session_tests.cpp
   tests/touching_tests.cpp
   tests/world_tests.cpp
+  tests/table_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
@@ -245,6 +248,8 @@ add_executable(simulator_tests
   src/robot_model.cpp
   src/scene_file.cpp
   src/scene_layout.cpp
+  src/table_form.cpp
+  src/table_mesh.cpp
   src/simulated_arm.cpp
   src/solids/part_bodies.cpp
   src/solids/placement.cpp

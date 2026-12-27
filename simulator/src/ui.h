@@ -145,10 +145,10 @@ public:
     bool toolButton(double x, double y, double w, double h, const std::string& label, Icon kind, bool active);
     bool iconButton(double x, double y, double size, Icon kind, const std::string& label);
 
-    // The faint one looks as if it could not be picked. A click on it counts all the same, for the caller to say why.
     // How many lines the words of a tile take that is so wide: one or two.
     int linesOnTile(const std::string& label, double w) const;
 
+    // The faint one looks as if it could not be picked. A click on it counts all the same, for the caller to say why.
     int segmentedChoice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current,
                         bool enabled = true, int faint = -1);
 

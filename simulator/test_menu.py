@@ -1998,13 +1998,14 @@ def table_with(**fields) -> list[str]:
 
 
 SMALL_TABLE = dict(x=0, width=14, depth=14, height=30)
+SLAB = dict(width=52, depth=40, height=3, x=9)  # Low enough to have no legs, and small: a part beside it stands on a floor that is in the picture.
 
 
 def build_parts(c, root, port):
     """The page where a scene is built: adding shapes, and moving, turning, resizing, colouring, naming, copying and deleting them."""
     folder = make_folder(root, "build-parts", {})
     run = simulate(folder, port, [
-        "wait 0.3", "wait 0.1", "state empty", "click-on + Part", *from_toolbox("Ball", "Cylinder"), "state added",
+        "wait 0.3", "wait 0.1", "state empty", *table_with(**SLAB), "click-on + Part", *from_toolbox("Ball", "Cylinder"), "state added",
         "click-on box-1", "state chosen", *typed("Part Y", "-17"), *typed("Part width", "12"), *typed("Part height", "2.5"), "state resized",
         "click-on Keep proportions", *typed("Part width", "6"), "state in_proportion",
         *typed("Part X", "3"), *typed("Part Y", "-15.5"), *typed("Part up", "7"), "state placed", *typed("Part X", "70"), "state in_the_air", "click-on Put down", "state on_floor", "click-on Undo", "click-on Undo",
@@ -2213,7 +2214,7 @@ def scaling_under_arm(c, root, port):
     for size in ((1280, 800), (900, 600)):
         def steps(pulls: dict) -> list[str]:
             each = [step for name, pick in picks.items() for step in (*pick, "wait 0.2", f"state {name}", *(pulls[name] if pulls else []))]
-            return ["wait 0.3", "click-on + Part", *typed("Part X", "20"), *typed("Part Y", "-14"), "click-on Scale", *each, "quit"]
+            return ["wait 0.3", *table_with(**SLAB), "click-on + Part", *typed("Part X", "20"), *typed("Part Y", "-14"), "click-on Scale", *each, "quit"]
 
         look = simulate(folder, port, steps({}), STUDIO + ["--size", *size])
         c.ran_clean(look)
@@ -2627,7 +2628,7 @@ def build_table(c, root, port):
         *NEW, "click-on Do not save", "state new", "key cmd-z", "state undone", "quit",
     ], STUDIO)
     c.ran_clean(run)
-    c("the table is today's to begin with", close_to(table("start"), [52, 40, 3, 9, 0]), table("start"))
+    c("the table is today's to begin with", close_to(table("start"), [60, 140, 73, 20, 0]), table("start"))
     c("its size and place are typed in", close_to(table("typed"), [80, 60, 20, 12, -5]), table("typed"))
     width, height, rows = png_pixels(folder / "square.png")
     black = sum(1 for row in rows for x in range(0, 3 * (width * 840 // 1280), 3) if row[x:x + 3] == b"\0\0\0")

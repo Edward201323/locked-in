@@ -11,6 +11,7 @@ struct LightPoint {
     Vec3 position;
     Vec3 power;
     double solidAngle;
+    double halfAngle = 0;  // As wide as the piece of the lamp or of the sky that it stands for looks from the middle, in radians.
 };
 
 // A share of a lamp's power comes from a round spot in the middle, the rest from all over its cloth. A bulb and the sun

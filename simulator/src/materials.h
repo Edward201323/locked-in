@@ -9,7 +9,7 @@ struct MaterialLook {
     double metallic = 0;
     Pattern pattern = Pattern::None;
     double paleness = 0;  // The share of a pale blue, that of ice, that is mixed into the color.
-    Vec3 bareColor{};     // On the screen, of a table that is not painted. A table top has its own surface instead.
+    Vec3 bareColor{};     // On the screen, of a table that is not painted. Table top has its own surface instead: linoleum on plywood.
 };
 
 inline bool operator==(const MaterialLook& a, const MaterialLook& b) {
@@ -35,7 +35,8 @@ inline constexpr PartMaterial kMetal{"Metal", 7850, 0.35, 0.5, 0.003, {0.3, 1, P
 inline constexpr PartMaterial kRubber{"Rubber", 1100, 0.9, 0.75, 0.02, {0.95, 0, Pattern::None, 0, {0.17, 0.17, 0.18}}};
 inline constexpr PartMaterial kIce{"Ice", 917, 0.03, 0.05, 0.005, {0.08, 0, Pattern::None, 0.55, {0.62, 0.84, 0.96}}};
 inline constexpr PartMaterial kTableTop{"Table top", 700, 0.4, 0, 0, {}, true};
-inline constexpr PartMaterial kPartMaterials[] = {kPlastic, kWood, kMetal, kRubber, kIce, kTableTop};
+inline constexpr PartMaterial kOak{"Oak", 720, 0.4, 0, 0, {0.6, 0, Pattern::Oak, 0, {0.72, 0.60, 0.46}}, true};
+inline constexpr PartMaterial kPartMaterials[] = {kPlastic, kWood, kMetal, kRubber, kIce, kTableTop, kOak};
 
 inline physics::Material physicsOf(const PartMaterial& material) {
     return {material.densityKgPerM3, material.friction, material.bounce, material.rollingResistance};

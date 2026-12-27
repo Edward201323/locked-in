@@ -45,6 +45,7 @@
 #include "shapes.h"
 #include "simulated_arm.h"
 #include "stl.h"
+#include "table_tests.h"
 #include "styles/studio/light_rig.h"
 #include "surface_quality.h"
 #include "udp.h"
@@ -3540,6 +3541,7 @@ int main(int argc, char** argv) {
         {"placement", [&] { testPlacement(scratch); }},
         {"scenes", [&] { testScenes(scratch); }},
         {"worlds", [&] { testWorlds(scratch); }},
+        {"table", [&] { testTables(scratch); }},
         {"scene physics", [&] { testScenePhysics(scratch); }},
         {"loose", [&] { testLooseScenes(); }},
         {"openable", [&] { testOpenableParts(scratch); }},
