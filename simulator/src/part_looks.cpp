@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "openable_part.h"
+
 namespace {
 
 Vec3 asOnScreen(Vec3 light) {
@@ -10,11 +12,14 @@ Vec3 asOnScreen(Vec3 light) {
             std::pow(light.z, kLinearToScreenExponent)};
 }
 
+const Vec3 kLinoleumColor{0.115, 0.118, 0.122}, kPlywoodColor{0.535, 0.40, 0.265};  // Shares of the light.
+const Material kBlackSteel{asOnScreen({0.021, 0.021, 0.022}), 0.45, 0};  // Coated with powder.
+
 // Linoleum on plywood, as two things of one color each.
 std::vector<PartLook> looksOfPlainTable(const Part& table) {
     const double kLinoleumMetres = 0.0021;
-    const Material linoleum{asOnScreen({0.115, 0.118, 0.122}), 0.27, 0};
-    const Material plywood{asOnScreen({0.535, 0.40, 0.265}), 0.6, 0};
+    const Material linoleum{asOnScreen(kLinoleumColor), 0.27, 0};
+    const Material plywood{asOnScreen(kPlywoodColor), 0.6, 0};
     Part top = table, body = table;
     top.sizeMetres.z = kLinoleumMetres;
     body.sizeMetres.z = table.sizeMetres.z - kLinoleumMetres;
@@ -27,19 +32,39 @@ Vec3 alongLongestSide(Vec3 size) {
     return size.y >= size.z ? Vec3{0, 1, 0} : Vec3{0, 0, 1};
 }
 
+Material drawn(const Part& part, const PartColor& ownColor, Vec3 size) {
+    const double kWhitestPaint = 0.93;  // On the screen. It throws back 85 % of the light.
+    const MaterialLook& look = part.look;
+    const Vec3 paleBlue{0.80, 0.93, 1};
+    const Vec3 bright = part.isPainted ? screenRgbOf(ownColor) : look.bareColor;
+    const Vec3 color = bright * (1 - look.paleness) + paleBlue * look.paleness;
+    return {color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(size)};
+}
+
 }
 
 bool hasTableTopsOwnLook(const Part& part) {
     return !part.isPainted && part.look == kTableTop.look;
 }
 
+bool canBeDrawnAsGround(const Part& table) {
+    const bool isBoard = tableFormOf(table.sizeMetres).isOpenBelow() || table.look.pattern == Pattern::Oak;
+    return hasTableTopsOwnLook(table) || (isBoard && table.look.metallic == 0);
+}
+
+Material materialOfGround(const Part& table) {
+    if (hasTableTopsOwnLook(table)) return {asOnScreen(kLinoleumColor), 0.27, 0, Pattern::Linoleum};
+    return drawn(table, table.color, tableFormOf(table.sizeMetres).top.size);
+}
+
 std::vector<PartLook> looksOf(const Part& part) {
-    const double kWhitestPaint = 0.93;  // On the screen. It throws back 85 % of the light.
+    if (part.shape == PartShape::Table && tableFormOf(part.sizeMetres).isOpenBelow()) {
+        Material top = materialOfGround(part);
+        if (top.pattern == Pattern::Linoleum) top.pattern = Pattern::None;
+        return {{meshKeyOf(part), translation(middleOfMesh(part)), top}, {meshKeyOf(part, PieceOfPart::Stand), {}, kBlackSteel}};
+    }
     if (hasTableTopsOwnLook(part)) return looksOfPlainTable(part);
-    const MaterialLook& look = part.look;
-    const Vec3 paleBlue{0.80, 0.93, 1};
-    const Vec3 ownColor = part.isPainted ? screenRgbOf(part.color) : look.bareColor;
-    const Vec3 color = ownColor * (1 - look.paleness) + paleBlue * look.paleness;
-    return {{meshKeyOf(part), scaling(stretchOfMesh(part)),
-             {color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(part.sizeMetres)}}};
+    PartLook main{meshKeyOf(part), scaling(stretchOfMesh(part)), drawn(part, part.color, part.sizeMetres)};
+    if (!isOpenable(part)) return {main};
+    return {main, {meshKeyOf(part, PieceOfPart::Moving), matrixOf(movingPoseOf(part)), drawn(part, part.opening.color, formOf(part).front.size)}};
 }

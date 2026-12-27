@@ -102,11 +102,12 @@ namespace {
 
 struct ProfilePoint {
     double inset, height, normalOutward, normalUp;
+    double shareOfWayToMiddle = 0;
 };
 
-std::vector<ProfilePoint> tableProfile(double top, double bottom) {
-    const double kTopRoundingMetres = 0.0012;
-    const double kBottomRoundingMetres = 0.0010;
+std::vector<ProfilePoint> tableProfile(double top, double bottom, const TableEdges& edges) {
+    const double kTopRoundingMetres = edges.topRadius;
+    const double kBottomRoundingMetres = edges.bottomRadius;
     const int kRoundSteps = 8;
     const int kWallSteps = 6;
 
@@ -128,6 +129,8 @@ std::vector<ProfilePoint> tableProfile(double top, double bottom) {
         const double c = std::cos(angle);
         profile.push_back({kBottomRoundingMetres * (1 - c), bottom + kBottomRoundingMetres * (1 - s), c, -s});
     }
+    if (!edges.hasUnderside) return profile;
+    for (const double share : {0.04, 0.12, 0.3, 0.6}) profile.push_back({kBottomRoundingMetres, bottom, 0, -1, share});
     return profile;
 }
 
@@ -165,10 +168,28 @@ std::vector<OutlinePoint> tableOutline(const Mesh& table, double cornerRadius) {
 
 }
 
-MeshData makeTableMesh(const Mesh& table, double cornerRadiusMetres) {
+bool isTableStand(const DrawItem& item) {
+    return item.role == Role::TableStand;
+}
+
+bool isTableOpenBelow(const std::vector<DrawItem>& items) {
+    return std::any_of(items.begin(), items.end(), isTableStand);
+}
+
+TableEdges edgesOf(const DrawItem& table, const Mesh& mesh, const std::vector<DrawItem>& items) {
+    TableEdges edges;
+    edges.hasUnderside = isTableOpenBelow(items);
+    if (table.material.pattern == Pattern::Linoleum) return edges;
+    const double kMostOfHeight = 0.3;
+    edges.topRadius = edges.bottomRadius = std::min(kTableEdgeRadiusMetres, kMostOfHeight * (mesh.high.z - mesh.low.z));
+    return edges;
+}
+
+MeshData makeTableMesh(const Mesh& table, double cornerRadiusMetres, const TableEdges& edges) {
     if (cornerCount(table) == 0) return {{}, kFloatsPerVertex, {}};
     const double top = table.high.z;
-    const std::vector<ProfilePoint> profile = tableProfile(top, table.low.z);
+    const std::vector<ProfilePoint> profile = tableProfile(top, table.low.z, edges);
+    const Vec3 middle = (table.low + table.high) * 0.5;
     const std::vector<OutlinePoint> outline = tableOutline(table, cornerRadiusMetres);
 
     std::vector<float> vertices;
@@ -177,12 +198,13 @@ MeshData makeTableMesh(const Mesh& table, double cornerRadiusMetres) {
     };
     for (const ProfilePoint& p : profile) {
         for (const OutlinePoint& o : outline) {
-            const Vec3 position = o.position - o.outward * p.inset + Vec3{0, 0, p.height};
+            const Vec3 onRing = o.position - o.outward * p.inset;
+            const Vec3 position = onRing + (Vec3{middle.x, middle.y, 0} - onRing) * p.shareOfWayToMiddle + Vec3{0, 0, p.height};
             addVertex(position, o.outward * p.normalOutward + Vec3{0, 0, p.normalUp});
         }
     }
-    const Vec3 middle = (table.low + table.high) * 0.5;
     addVertex({middle.x, middle.y, top}, {0, 0, 1});
+    if (edges.hasUnderside) addVertex({middle.x, middle.y, table.low.z}, {0, 0, -1});
 
     std::vector<uint32_t> indices;
     const uint32_t around = static_cast<uint32_t>(outline.size());
@@ -198,6 +220,10 @@ MeshData makeTableMesh(const Mesh& table, double cornerRadiusMetres) {
     }
     const uint32_t topCentre = rings * around;
     for (uint32_t i = 0; i < around; ++i) indices.insert(indices.end(), {topCentre, i, (i + 1) % around});
+    const uint32_t lowestRing = topCentre - around;
+    for (uint32_t i = 0; edges.hasUnderside && i < around; ++i) {
+        indices.insert(indices.end(), {topCentre + 1, lowestRing + (i + 1) % around, lowestRing + i});
+    }
     return {std::move(vertices), kFloatsPerVertex, std::move(indices)};
 }
 

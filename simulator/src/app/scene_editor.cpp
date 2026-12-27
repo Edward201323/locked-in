@@ -5,6 +5,8 @@
 #include <iterator>
 #include <set>
 
+#include "../openable_part.h"
+
 const std::vector<NamedColor> kPartColors = {
     {"Red", {0.01, 0.75, 0.85}},   {"Orange", {0.08, 0.80, 0.95}}, {"Yellow", {0.13, 0.75, 0.95}},
     {"Green", {0.38, 0.55, 0.65}}, {"Blue", {0.58, 0.65, 0.80}},   {"Purple", {0.76, 0.40, 0.70}},
@@ -22,6 +24,11 @@ struct Place {
 };
 const Place kNearFrontCorner{0.25, -0.12};
 const Place kBesideArm{0, -0.25};
+const PartColor kColorOfFrame{0.10, 0.03, 0.95};  // White, as one of those above.
+
+bool isSameColor(const PartColor& a, const PartColor& b) {
+    return a.hue == b.hue && a.strength == b.strength && a.brightness == b.brightness;
+}
 
 bool isInName(char c) {
     const bool isLetter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -63,21 +70,19 @@ ShapeStart startOf(PartShape shape) {
             return {"cup", {0.07, 0.07, 0.07}};
         case PartShape::Bin:
             return {"bin", {0.12, 0.09, 0.05}};
+        case PartShape::BoxWithLid:
+            return {"box-with-lid", {0.12, 0.12, 0.08}};
+        case PartShape::CabinetWithDoor:
+            return {"door-cabinet", {0.12, 0.12, 0.10}};
+        case PartShape::CabinetWithDrawer:
+            return {"drawer-cabinet", {0.12, 0.12, 0.10}};
         case PartShape::Table:
-            return {"table", {0.52, 0.40, 0.03}};
+            return {"table", kNewTableMetres};
         case PartShape::Robot:
             return {"SO-101", Part().sizeMetres};
         case PartShape::Stl:
             return {"part", {}};
     }
-}
-
-double heightOf(const Part& part) {
-    return reachMetres(part, {0, 0, 1}) + reachMetres(part, {0, 0, -1});
-}
-
-double lengthOf(double x, double y, double z) {
-    return length({x, y, z});
 }
 
 Part between(const Part& from, const Part& to, double share) {
@@ -88,6 +93,7 @@ Part between(const Part& from, const Part& to, double share) {
     part.xMetres = from.xMetres + (to.xMetres - from.xMetres) * share;
     part.yMetres = from.yMetres + (to.yMetres - from.yMetres) * share;
     part.upMetres = from.upMetres + (to.upMetres - from.upMetres) * share;
+    part.opening.share = from.opening.share + (to.opening.share - from.opening.share) * share;
     return part;
 }
 
@@ -167,7 +173,11 @@ bool SceneEditor::armForbids(const SceneLayout& after) {
 
 std::string SceneEditor::whyNot(const SceneLayout& before, const SceneLayout& after) {
     const std::optional<Placement::Pair> pair = placement_.hindrance(before, after);
-    if (pair) return nameOf(pair->partId) + " does not fit there: " + nameOf(pair->otherId) + " is in the way.";
+    if (pair) {
+        const Part *const from = before.find(pair->partId), *const to = after.find(pair->partId);
+        const bool opens = from && to && from->opening.share != to->opening.share;
+        return nameOf(pair->partId) + (opens ? " goes no further: " : " does not fit there: ") + nameOf(pair->otherId) + " is in the way.";
+    }
     return whyArmForbids(after);
 }
 
@@ -249,23 +259,6 @@ void SceneEditor::giveUpEdit() {
     if (openEdit_ != kWholeEdit) takeLastStepBack();
 }
 
-SceneLayout SceneEditor::layoutWith(const SceneLayout& before, const Part& changed) {
-    const Part& part = *before.find(changed.id);
-    SceneLayout after = before;
-    *after.find(changed.id) = changed;
-    const bool isTurned = lengthOf(changed.turnDegrees.x - part.turnDegrees.x, changed.turnDegrees.y - part.turnDegrees.y,
-                                   changed.turnDegrees.z - part.turnDegrees.z) > 0;
-    const double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightOf(changed) - heightOf(part);
-    const double kSmallestRiseMetres = 1e-9;
-    if (std::fabs(rise) < kSmallestRiseMetres) return after;
-    for (const int id : placement_.carriedBy(before, changed.id, rise < 0)) {
-        Part& carried = *after.find(id);
-        carried.upMetres += rise;
-        if (carried.followsArm) after.floorZ -= rise;  // The arm stays where it is, and the room goes the other way.
-    }
-    return after;
-}
-
 Vec3 SceneEditor::floorRisePerMetreOfSelected() {
     const double kShareLonger = 0.01;
     Vec3 rise;
@@ -277,7 +270,7 @@ Vec3 SceneEditor::floorRisePerMetreOfSelected() {
         const double metres = alongAxis(longer.sizeMetres, axis);
         if (metres <= 0) continue;
         longer.sizeMetres = sizeWithSide(longer, axis, metres * (1 + kShareLonger));
-        alongAxis(rise, axis) = (layoutWith(layout_, longer).floorZ - layout_.floorZ) / (metres * kShareLonger);
+        alongAxis(rise, axis) = (placement_.withChanged(layout_, longer).floorZ - layout_.floorZ) / (metres * kShareLonger);
     }
     return rise;
 }
@@ -290,9 +283,11 @@ SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Pa
     const Part from = *selected();
     const double resized = length(changed.sizeMetres - from.sizeMetres);
     const double turned = length(changed.turnDegrees - from.turnDegrees);
-    const int steps = std::clamp(static_cast<int>(std::ceil(std::max(resized / kStepMetres, turned / kStepDegrees))), 1,
-                                 kMostSteps);
-    const auto fits = [&](double share) { return whyNot(before, layoutWith(before, between(from, changed, share))).empty(); };
+    const double kStepOpened = 0.02;  // Two degrees of a door.
+    const double opened = std::fabs(changed.opening.share - from.opening.share);
+    const double stepsNeeded = std::max({resized / kStepMetres, turned / kStepDegrees, opened / kStepOpened});
+    const int steps = std::clamp(static_cast<int>(std::ceil(stepsNeeded)), 1, kMostSteps);
+    const auto fits = [&](double share) { return whyNot(before, placement_.withChanged(before, between(from, changed, share))).empty(); };
     double fitting = 0;
     double tooFar = 1;
     for (int step = 1; step <= steps; ++step) {
@@ -307,7 +302,7 @@ SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Pa
         const double middle = (fitting + tooFar) / 2;
         (fits(middle) ? fitting : tooFar) = middle;
     }
-    return fitting > 0 ? layoutWith(before, between(from, changed, fitting)) : layout_;
+    return fitting > 0 ? placement_.withChanged(before, between(from, changed, fitting)) : layout_;
 }
 
 void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar) {
@@ -320,7 +315,7 @@ void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar
         return;
     }
     const SceneLayout before = layoutBefore(edit);
-    SceneLayout after = layoutWith(before, changed);
+    SceneLayout after = placement_.withChanged(before, changed);
     const std::string why = whyNot(before, after);
     if (!why.empty()) after = howFar == HowFar::AsFarAsItFits ? layoutAsFarAsItFits(before, changed) : before;
     if (!(after == layout_)) {
@@ -440,18 +435,38 @@ bool SceneEditor::addPart(Part part, double nearX, double nearY) {
     part.id = nextId_;
     std::optional<Part> placed = part.followsArm ? whereItStandsAtStart(part) : std::nullopt;
     if (!placed) placed = placement_.onFreePlace(layout_, part, nearX, nearY);
+    return addPlaced(part.name, placed);
+}
+
+bool SceneEditor::addPlaced(const std::string& name, const std::optional<Part>& placed) {
     if (!placed) {
-        notice = {"There is no free place for " + part.name + ". Move or delete something first.", true};
+        notice = {"There is no free place for " + name + ". Move or delete something first.", true};
         return false;
     }
     SceneLayout after = layout_;
     after.parts.push_back(*placed);
     if (armForbids(after)) return false;
-    ++nextId_;
     rememberForUndo(kWholeEdit);
     layout_ = after;
     selectedId_ = placed->id;
+    ++nextId_;
     return true;
+}
+
+// Its front looks at the arm, and it stands where that can reach the handle and has room to pull.
+std::optional<Part> SceneEditor::inReachOf(const Part& arm, Part part) {
+    // From where the arm stands to the middle of a new one. Its fingers follow a door and a drawer towards itself, but a lid away.
+    const Range reachMetres = part.shape == PartShape::BoxWithLid ? Range{0.33, 0.37} : Range{0.42, 0.47};
+    const Range kPanDegrees{-95, 95};  // It turns by 110, and needs some of that for a handle at the side.
+    const auto degreesAt = [&](double x, double y) { return std::round(std::atan2(y - arm.yMetres, x - arm.xMetres) / kRadiansPerDegree); };
+    Placement::Wishes wishes;
+    wishes.isGood = [&](double x, double y) {
+        return reachMetres.holds(std::hypot(x - arm.xMetres, y - arm.yMetres)) &&
+               kPanDegrees.holds(std::remainder(degreesAt(x, y) - arm.turnDegrees.z, 360));
+    };
+    wishes.turnAt = degreesAt;
+    part.id = nextId_;
+    return placement_.onFreePlace(layout_, part, kNearFrontCorner.x, kNearFrontCorner.y, wishes);
 }
 
 void SceneEditor::addShape(PartShape shape) {
@@ -473,12 +488,17 @@ void SceneEditor::addShape(PartShape shape) {
     }
     const size_t colorBefore = nextColor_;
     if (shape != PartShape::Table && shape != PartShape::Robot) part.color = nextColor();
+    if (isOpenable(part)) {
+        while (isSameColor(part.color, kColorOfFrame)) part.color = nextColor();
+        part.opening.color = std::exchange(part.color, kColorOfFrame);
+    }
     const Part* const arm = layout_.arm();
     const Part& armAtStart = *emptyScene_.arm();
     Place near = kNearFrontCorner;
     if (part.followsArm) near = {armAtStart.xMetres, armAtStart.yMetres};
     if (part.robot && arm) near = {arm->xMetres + kBesideArm.x, arm->yMetres + kBesideArm.y};
-    if (!addPart(part, near.x, near.y)) nextColor_ = colorBefore;
+    const bool isAdded = isOpenable(part) ? addPlaced(part.name, inReachOf(arm ? *arm : armAtStart, part)) : addPart(part, near.x, near.y);
+    if (!isAdded) nextColor_ = colorBefore;
 }
 
 void SceneEditor::copySelected() {
@@ -618,7 +638,9 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
 
 bool SceneEditor::hasUnsavedChanges() const {
     const auto saved = savedLayouts_.find(sceneName_);
-    return !wouldBeSavedAlike(layout_, saved != savedLayouts_.end() ? saved->second : emptyScene_);
+    if (saved != savedLayouts_.end() && wouldBeSavedAlike(layout_, saved->second)) return false;
+    const bool canBeEmpty = sceneName_.empty() || saved == savedLayouts_.end();
+    return !(canBeEmpty && wouldBeSavedAlike(layout_, emptyScene_));
 }
 
 void SceneEditor::save(const std::string& name, const SavedView& view) {
@@ -658,19 +680,18 @@ std::string SceneEditor::undoHint() const {
     return hasUnsavedChanges() ? " Undo brings back what was there." : "";
 }
 
-void SceneEditor::open(const std::string& name) {
+void SceneEditor::openFrom(const std::filesystem::path& folder, const std::string& nameThen, const std::string& news) {
     if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
     notice = {};
     workChangesWorld_ = true;
-    const std::filesystem::path folder = scenes.pathOf(name);
     const int firstId = nextId_;
     nextId_ += static_cast<int>(kMostPartsInScene);
-    work_.start("Opening " + name + "...",
-                [this, name, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+    work_.start("Opening " + folder.filename().string() + "...",
+                [this, nameThen, news, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         SavedScene scene;
         std::string error;
         const bool isOpened = openScene(folder, robot, firstId, cancelled, scene, error);
-        return [this, name, scene, isOpened, error] {
+        return [this, nameThen, news, scene, isOpened, error] {
             if (!isOpened) {
                 notice = {error, true};
                 return;
@@ -679,11 +700,11 @@ void SceneEditor::open(const std::string& name) {
             const std::string hint = undoHint();
             rememberSceneForUndo();
             layout_ = scene.layout;
-            sceneName_ = name;
-            savedLayouts_[name] = scene.layout;
+            sceneName_ = nameThen;
+            savedLayouts_[nameThen] = scene.layout;
             openedView_ = scene.view;
             selectNothing();
-            notice = {"Opened " + name + "." + hint, false};
+            notice = {news + hint, false};
         };
     });
 }

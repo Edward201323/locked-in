@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,6 +19,13 @@ public:
 
     // Of a point in the arm's frame. Minus how far it is from them if it is outside.
     double depthAt(Vec3 point) const;
+    // One can reach under a table that is open below, but what went into its top from above is as deep as it is far below
+    // the surface, also where it comes out again underneath. So these are the same with each table filled down to the floor
+    // that the arm stands on and that is in the arm somewhere, which `isInTop` tells of each.
+    using DepthAt = std::function<double(Vec3)>;
+    using IsInTop = std::function<bool(const DepthAt&)>;
+    Surfaces withEnteredTablesFilled(const IsInTop& isInTop) const;
+    bool canFillTables() const;
     // The nearest point in the arm's frame that is so far away from them, or almost.
     Vec3 pushedOut(Vec3 point, double clearance) const;
     const Mat4& worldFromArm() const { return worldFromArm_; }
@@ -26,6 +34,8 @@ private:
     struct TableNearArm {
         Mat4 tableFromArm;
         Vec3 size;
+        TableForm form;
+        bool isBelowArm;      // It stands on the floor, and its top is no higher than the arm's foot.
         bool reachesToFloor;  // Then nothing can be under it.
     };
     double depthInTable(const TableNearArm& table, Vec3 point) const;
@@ -66,6 +76,7 @@ private:
     };
 
     double deepestIn(const Surfaces& surfaces, const std::vector<Mat4>& linkPoses) const;
+    double deepestInto(const Surfaces::DepthAt& depthAt, const std::vector<Mat4>& linkPoses) const;
     const Surfaces* surfacesNow() const;
 
     const Arm& arm_;

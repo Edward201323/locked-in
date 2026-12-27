@@ -78,6 +78,9 @@ const char* const kPaperLightFragment = R"(
 in vec2 vTexCoord;
 uniform int uStage;
 uniform vec3 uWallLight;
+uniform int uStandBlockCount;
+uniform vec3 uStandMiddle[kMostStandBlocks];  // Of the legs and the frame, in the table's axes. Their heights are above the paper.
+uniform vec3 uStandHalf[kMostStandBlocks];
 out vec4 fragColor;
 
 const int kArmAndObjectsStage = 0;
@@ -117,18 +120,47 @@ int nextPointLightingPaper(int i) {
     return i < kSoftboxPoints ? i + 1 : i + kDomePointStep;
 }
 
+// Legs are too thin for the shadow maps, which hold all of the arm and what is around it.
+float unblockedByStand(vec3 from, vec3 toLight, float halfAngle) {
+    const float kSharpestMetres = 0.002;
+    float unblocked = 1.0;
+    for (int i = 0; i < uStandBlockCount; ++i) {
+        vec3 halfSize = uStandHalf[i];
+        vec3 along = halfSize.z > max(halfSize.x, halfSize.y) ? vec3(0.0, 0.0, 1.0)
+                     : halfSize.x > halfSize.y ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+        vec3 across = toLight - along * dot(toLight, along);
+        float squaredAcross = dot(across, across);
+        if (squaredAcross < 1e-4) continue;
+        vec3 toMiddle = uStandMiddle[i] - from;
+        float toBar = dot(toMiddle, across) / squaredAcross;
+        if (toBar <= 0.0) continue;
+        vec3 beside = cross(along, across) / sqrt(squaredAcross);
+        float soft = max(kSharpestMetres, 1.5 * halfAngle * toBar);
+        float covered = coveredByBar(dot(toMiddle, beside), dot(abs(beside), halfSize), soft) *
+                        coveredByBar(dot(toMiddle - toLight * toBar, along), dot(along, halfSize), soft);
+        unblocked *= 1.0 - covered;
+    }
+    return unblocked;
+}
+
 PaperLight paperLightFrom(int i, PaperPoint point) {
-    vec3 tableRadiance = uLightOnMiddle * (kTableColor * 0.35);
+    const float kUndersideOverTop = 0.2;  // It gets its light from the paper.
+    vec3 tableRadiance = uLightOnMiddle * uTableColor * (isTableOpenBelow() ? kUndersideOverTop : 0.35);
     bool isDome = i >= kSoftboxPoints;
     float pointsRepresented = isDome ? float(kDomePointStep) : 1.0;
     vec3 toLight = uLightPosition[i].xyz - (isDome ? uOriginOfDomeDirections : point.position);
     float squaredDistance = dot(toLight, toLight);
     toLight *= inversesqrt(squaredDistance);
     float cosine = dot(point.normal, toLight);
-    float unblocked = 1.0;
-    if (point.isNearTable) unblocked = unblockedByTable(point.fromTableCentre, uTableTop - uPaperHeight, toLight);
+    float unblocked = 1.0, unblockedByLegs = 1.0;
+    float halfAngle = uLightPosition[i].w * sqrt(pointsRepresented);
+    if (point.isNearTable) unblocked = unblockedByTable(point.fromTableCentre, uTableTop - point.position.z, toLight, halfAngle);
+    if (point.isNearTable && uStage != kArmAndObjectsStage) {
+        vec3 from = vec3(point.fromTableCentre, point.position.z - uPaperHeight);
+        unblockedByLegs = unblockedByStand(from, vec3(alongTable(toLight.xy), toLight.z), halfAngle);
+    }
     vec3 arriving = uLightPowerAndSolidAngle[i].rgb / squaredDistance;
-    vec3 direct = pointsRepresented * cosine * unblocked * arriving;
+    vec3 direct = pointsRepresented * cosine * unblocked * unblockedByLegs * arriving;
     vec3 fromTableEdge =
         pointsRepresented * cosine * (1.0 - unblocked) * tableRadiance * uLightPowerAndSolidAngle[i].w;
     return PaperLight(cosine, direct, fromTableEdge);
@@ -146,7 +178,7 @@ LitPaper lightPaper(PaperPoint point) {
         if (fromPoint.cosine <= 0.0) continue;
         light += fromPoint.direct + fromPoint.fromTableEdge;
         allLight += fromPoint.direct.g;
-        if (uStage == kArmAndObjectsStage) {
+        if (uStage == kArmAndObjectsStage && fromPoint.direct.g > 0.0) {
             float turn = float(i) + kGoldenAngle * float(placeIn4x4);
             vec3 besidePoint = point.position + vec3(cos(turn), sin(turn), 0.0) * radius;
             unblockedLight += fromPoint.direct.g * unblockedInShadowMap(i, besidePoint);
@@ -158,21 +190,21 @@ LitPaper lightPaper(PaperPoint point) {
 
 void main() {
     const float kUnderTableEdgeMetres = -0.04;
-    const float kNearTableMetres = 0.6;
+    const float kNearSlabMetres = 0.6;
     bool isArmAndObjectsStage = uStage == kArmAndObjectsStage;
     vec3 position, normal;
     paperSurface(textureToPaper(vTexCoord), position, normal);
     vec2 fromCentre = onTableFromCentre(position.xy);
     float outside = distanceOutsideTable(fromCentre);
-    if (outside < kUnderTableEdgeMetres) {
+    if (outside < kUnderTableEdgeMetres && !isTableOpenBelow()) {
         fragColor = vec4(vec3(isArmAndObjectsStage ? 1.0 : 0.0), 1.0);
         return;
     }
-    if (outside < kJustOutsideTableMetres) {
+    if (outside < kJustOutsideTableMetres && !isTableOpenBelow()) {
         fromCentre = movedOutsideTable(fromCentre, outside);
         position.xy = uTableCentre + fromTableToRoom(fromCentre);
     }
-    PaperPoint point = PaperPoint(position, normal, fromCentre, outside < kNearTableMetres);
+    PaperPoint point = PaperPoint(position, normal, fromCentre, isTableOpenBelow() || outside < kNearSlabMetres);
     LitPaper lit = lightPaper(point);
     fragColor = vec4(isArmAndObjectsStage ? vec3(lit.unblockedByArmAndObjects) : lit.lightWithOnlyTable, 1.0);
 }
@@ -195,7 +227,7 @@ const int kMeasureStage = 0;
 float lightWithoutObjects(int i, vec3 toLight, vec2 fromTableCentre) {
     float squaredDistance = dot(toLight, toLight);
     float light = toLight.z * inversesqrt(squaredDistance) * uLightPowerAndSolidAngle[i].g / squaredDistance;
-    return light * unblockedByTable(fromTableCentre, uTableTop - uPaperHeight, toLight);
+    return light * unblockedByTable(fromTableCentre, uTableTop - uPaperHeight, normalize(toLight), uLightPosition[i].w);
 }
 
 void measure() {

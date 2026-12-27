@@ -75,9 +75,8 @@ def stand(robot, angles):
     return where, hinges
 
 
-def main() -> int:
-    robot = ElementTree.parse(sys.argv[1]).getroot()
-    where, hinges = stand(robot, [float(x) for x in sys.argv[2:]])
+def torques_at(robot, angles):
+    where, hinges = stand(robot, angles)
     torques = [0.0] * len(hinges)
     for link in robot.findall("link"):
         inertial = link.find("inertial")
@@ -88,6 +87,11 @@ def main() -> int:
             at, axis = hinges[hinge]
             pull = cross([c - a for c, a in zip(centre, at)], weight)
             torques[hinge] -= sum(a * p for a, p in zip(axis, pull))
+    return torques
+
+
+def main() -> int:
+    torques = torques_at(ElementTree.parse(sys.argv[1]).getroot(), [float(x) for x in sys.argv[2:]])
     print(" ".join(f"{torque:.9f}" for torque in torques))
     return 0
 

@@ -74,6 +74,7 @@ void drawGraph(Column& column) {
 
 void drawWorldPage(Column& column, PageContext& context) {
     drawWorlds(column, context);
+    drawDefaultWorlds(column, context);
     drawGravity(column, context.sceneControls.editor);
     drawTimeSpeed(column, context.sceneControls.physics);
     drawGraph(column);

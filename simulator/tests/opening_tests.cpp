@@ -506,6 +506,32 @@ void testOpenableShapes() {
     }
 }
 
+void testSizesOfOpenables() {
+    test("open: also the smallest, the largest and a door with its hinge on the left have no part inside another, however far open");
+    for (OpenableKind kind : {OpenableKind::BoxWithLid, OpenableKind::CabinetWithDoor, OpenableKind::CabinetWithDrawer}) {
+        const Vec3 smallest = smallestSizeOf(kind, kWall);
+        for (Vec3 size : {smallest, Vec3{1, 1, 1}, Vec3{smallest.x, 1, smallest.z}, Vec3{0.3, smallest.y, 0.2}}) {
+            for (HingeSide side : {HingeSide::Right, HingeSide::Left}) {
+                const OpenableForm form = formOf(kind, size, kWall, side);
+                const Openable plan = openable(form, physicsOf(kPlastic));
+                double least = 1;
+                for (size_t i = 0; i < plan.moving.pieces.size(); ++i) {
+                    for (size_t k = 0; k < i; ++k) least = std::min(least, gapBetween(plan.moving.pieces[i], {}, plan.moving.pieces[k], {}));
+                }
+                for (int step = 0; step <= 20; ++step) {
+                    const Pose at = openedBy(form, form.highest * step / 20), byHinge = openedBy(plan, form.highest * step / 20);
+                    CHECK(length(at.position - byHinge.position) < 1e-12 && length(wayBetween(at.turn, byHinge.turn)) < 1e-9);
+                    for (const Piece& a : plan.frame.pieces) {
+                        for (const Piece& b : plan.moving.pieces) least = std::min(least, gapBetween(a, {}, b, at));
+                    }
+                }
+                CHECK_MSG(least > -1e-6, words(size) + ": " + number(least * 1000) + " mm");
+                CHECK_NEAR(massOf(plan.frame.pieces).kg + massOf(plan.moving.pieces).kg, volumeOf(form) * kPlastic.densityKgPerM3, 1e-9);
+            }
+        }
+    }
+}
+
 // The time of a whole swing with the ends at this angle from where it hangs, from the arithmetic-geometric mean.
 double swingSeconds(double inertia, double weightTimesLever, double endAngle) {
     double a = 1, b = std::cos(endAngle / 2);
@@ -942,6 +968,73 @@ void testArmOpens() {
     }
 }
 
+void testMoves() {
+    const Vec3 size{0.12, 0.12, 0.10};
+    const Moves all[]{Moves::Light, Moves::Normal, Moves::Stiff};
+    const char* const names[]{"light", "normal", "stiff"};
+    // How far it is open after two seconds in which it stands turned by so much about the room's y, or hangs still.
+    const auto left = [&](OpenableKind kind, Moves moves, const Quat& turn, double opened) {
+        World world(Settings{{0, 0, -kGravity}, false});
+        const Openable plan = openable(formOf(kind, size, kWall), physicsOf(kPlastic), moves);
+        const OpenableInWorld thing = addOpenable(world, plan, {{0, 0, 1}, turn}, Motion::Still, opened);
+        for (long i = stepsIn(2); i > 0; --i) world.step();
+        return world.angle(thing.hinge);
+    };
+    const double kDegree = kRadiansPerDegree;
+
+    test("open: let go half open, a light lid falls shut, and a normal and a stiff one stay");
+    for (int i = 0; i < 3; ++i) {
+        const double now = left(OpenableKind::BoxWithLid, all[i], {}, 45 * kDegree) / kDegree;
+        CHECK_MSG(i == 0 ? now < 1 : std::fabs(now - 45) < 0.1, std::string(names[i]) + ": " + number(now) + " degrees");
+    }
+    CHECK(std::fabs(left(OpenableKind::BoxWithLid, Moves::Light, {}, 55 * kDegree) / kDegree - 55) < 0.1);
+
+    test("open: a door and a drawer open by themselves once the cabinet leans forward: a light one first, a stiff one never does");
+    const struct {
+        OpenableKind kind;
+        double leans[3];  // Where none, the light one and both the light and the normal one open.
+        double unit;
+    } kinds[]{{OpenableKind::CabinetWithDoor, {5, 11, 20}, kDegree}, {OpenableKind::CabinetWithDrawer, {8, 15, 25}, 0.001}};
+    for (const auto& kind : kinds) {
+        for (int lean = 0; lean < 3; ++lean) {
+            for (int i = 0; i < 3; ++i) {
+                const double opened = left(kind.kind, all[i], about({0, 1, 0}, -kind.leans[lean]), 0) / kind.unit;
+                const bool opens = lean > i;
+                CHECK_MSG(opens ? opened > 10 : opened < 0.1, std::string(names[i]) + " at " + number(kind.leans[lean]) + ": " + number(opened));
+            }
+        }
+    }
+    for (double opened : {0.0, 30.0, 90.0}) {
+        const double now = left(OpenableKind::CabinetWithDoor, Moves::Stiff, about({0, 1, 0}, -90), opened * kDegree) / kDegree;
+        CHECK_MSG(std::fabs(now - opened) < 0.1, "stiff, with the front down: " + number(now) + " of " + number(opened));
+    }
+
+    test("open: the SO-101 opens light ones too, and stiff ones while they are anchored");
+    const struct {
+        const char* name;
+        Moves moves;
+        Motion frames;
+        bool opens;
+    } runs[]{{"light", Moves::Light, Motion::Free, true}, {"stiff and anchored", Moves::Stiff, Motion::Still, true}, {"stiff and loose", Moves::Stiff, Motion::Free, false}};
+    for (const auto& run : runs) {
+        ArmOpens arm(physicsOf(kPlastic), run.moves, run.frames);
+        World& world = arm.scene.world;
+        while (world.seconds() < arm.secondsInAll() + 0.5) {
+            arm.aim(world);
+            world.step();
+        }
+        std::printf("      %-18s:", run.name);
+        for (const ArmOpens::Thing& thing : arm.things) {
+            const double unit = thing.plan.hinge.slides ? 1000 : 1 / kDegree, opened = world.angle(thing.inWorld.hinge);
+            const double moved = length(world.pose(thing.inWorld.frame).position - thing.stands.position) * 1000;
+            std::printf(" %s %.0f of %.0f %s, frame moved %.0f mm;", thing.name, opened * unit, thing.opens * unit,
+                        thing.plan.hinge.slides ? "mm" : "degrees", moved);
+            if (run.opens) CHECK_MSG(opened > 0.9 * thing.opens && moved < 10, std::string(run.name) + " " + thing.name);
+        }
+        std::printf("\n");
+    }
+}
+
 // ------------------------------------------------------------------- the arm pressed into a thing that opens
 //
 // A cabinet with its door is a tree of hinges, as two SO-101s are, so both rules of physics/world.cpp that let tangled trees
@@ -1328,6 +1421,7 @@ void testSlides() {
 
 void testThingsThatOpen() {
     testOpenableShapes();
+    testSizesOfOpenables();
     testLidSwings();
     testDrawerCarries();
     testShakenBox();
@@ -1337,6 +1431,7 @@ void testThingsThatOpen() {
     testFullDrawer();
     testOpenablesRest();
     testArmOpens();
+    testMoves();
     testPushesALooseCabinet();
     testTurnsWhatCanStillMove();
     testGoesThroughWhatCannotGiveWay();

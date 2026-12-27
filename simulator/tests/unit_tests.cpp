@@ -26,10 +26,12 @@
 #include <unistd.h>
 
 #include "camera.h"
+#include "default_world_tests.h"
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
 #include "loose_scene_tests.h"
+#include "openable_part_tests.h"
 #include "math3d.h"
 #include "normals.h"
 #include "normalstore.h"
@@ -44,6 +46,7 @@
 #include "shapes.h"
 #include "simulated_arm.h"
 #include "stl.h"
+#include "table_tests.h"
 #include "styles/studio/light_rig.h"
 #include "surface_quality.h"
 #include "udp.h"
@@ -3506,9 +3509,14 @@ void testProcess(const std::string& folder) {
 
 }
 
-int main() {
+int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
     std::signal(SIGINT, SIG_DFL);
+
+    if (argc == 2 && std::string(argv[1]) == "--timing") {
+        printTimesOfDefaultWorlds();
+        return 0;
+    }
 
     const auto start = std::chrono::steady_clock::now();
     const std::filesystem::path folder =
@@ -3518,29 +3526,40 @@ int main() {
     std::filesystem::create_directories(folder);
     const std::string scratch = folder.string();
 
-    testMath();
-    testStl(scratch);
-    testNormals(scratch);
-    testNormalStore(scratch);
-    testUrdf(scratch);
-    testKinematics(scratch);
-    testIk();
-    testSelfCollision(scratch);
-    testSimulatedArm();
-    testJointMap(scratch);
-    testCamera();
-    testUdp();
-    testPng(scratch);
-    testShapes();
-    testLightRigs();
-    testProcess(scratch);
-    testTouching(scratch);
-    testPlacement(scratch);
-    testScenes(scratch);
-    testWorlds(scratch);
-    testScenePhysics(scratch);
-    testLooseScenes();
-    testSession(scratch);
+    const std::vector<std::pair<std::string, std::function<void()>>> all = {
+        {"math", [&] { testMath(); }},
+        {"stl", [&] { testStl(scratch); }},
+        {"normals", [&] { testNormals(scratch); }},
+        {"normal store", [&] { testNormalStore(scratch); }},
+        {"urdf", [&] { testUrdf(scratch); }},
+        {"kinematics", [&] { testKinematics(scratch); }},
+        {"ik", [&] { testIk(); }},
+        {"self collision", [&] { testSelfCollision(scratch); }},
+        {"simulated arm", [&] { testSimulatedArm(); }},
+        {"joint map", [&] { testJointMap(scratch); }},
+        {"camera", [&] { testCamera(); }},
+        {"udp", [&] { testUdp(); }},
+        {"png", [&] { testPng(scratch); }},
+        {"shapes", [&] { testShapes(); }},
+        {"light", [&] { testLightRigs(); }},
+        {"process", [&] { testProcess(scratch); }},
+        {"touching", [&] { testTouching(scratch); }},
+        {"placement", [&] { testPlacement(scratch); }},
+        {"scenes", [&] { testScenes(scratch); }},
+        {"worlds", [&] { testWorlds(scratch); }},
+        {"table", [&] { testTables(scratch); }},
+        {"default worlds", [&] { testDefaultWorlds(); }},
+        {"scene physics", [&] { testScenePhysics(scratch); }},
+        {"loose", [&] { testLooseScenes(); }},
+        {"openable", [&] { testOpenableParts(scratch); }},
+        {"session", [&] { testSession(scratch); }},
+    };
+    // Without words all of them run, and otherwise those whose name one of the words is in.
+    const std::vector<std::string> asked(argv + 1, argv + argc);
+    for (const auto& suite : all) {
+        const auto isAsked = [&](const std::string& word) { return contains(suite.first, word); };
+        if (asked.empty() || std::any_of(asked.begin(), asked.end(), isAsked)) suite.second();
+    }
     endTest();
 
     std::filesystem::remove_all(folder, ignored);

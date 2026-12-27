@@ -25,6 +25,10 @@ const ThingGroup kGroups[] = {
       {"Ball", Picture::Ball, PartShape::Ball},
       {"Cylinder", Picture::Cylinder, PartShape::Cylinder}}},
     {"Containers", {{"Cup", Picture::Cup, PartShape::Cup}, {"Bin", Picture::Bin, PartShape::Bin}}},
+    {"Things that open",
+     {{"Box with lid", Picture::BoxWithLid, PartShape::BoxWithLid},
+      {"Cabinet with door", Picture::CabinetWithDoor, PartShape::CabinetWithDoor},
+      {"Cabinet with drawer", Picture::CabinetWithDrawer, PartShape::CabinetWithDrawer}}},
     {"Things",
      {{"Table", Picture::Table, PartShape::Table},
       {"SO-101", Picture::Robot, PartShape::Robot},
@@ -43,18 +47,21 @@ void addAndSay(PartShape shape, PageContext& context) {
 void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& things) {
     const int kInRow = 3;
     const double kBetween = 8;
-    const double kHeight = 101;
+    const double kHeightWithOneLine = 101;
     const double width = (column.width - (kInRow - 1) * kBetween) / kInRow;
+    int lines = 1;
+    for (const Thing& thing : things) lines = std::max(lines, column.ui.linesOnTile(thing.name, width));
+    const double height = kHeightWithOneLine + (lines - 1) * theme::tileLineHeight;
     const bool canAdd = !context.sceneControls.editor.allIsLocked();
     double left = column.left;
     for (const Thing& thing : things) {
-        if (column.ui.tile(left, column.y, width, kHeight, thing.name, thing.picture, canAdd)) {
+        if (column.ui.tile(left, column.y, width, height, thing.name, thing.picture, canAdd)) {
             if (thing.shape) addAndSay(*thing.shape, context);
             if (!thing.shape) context.menu.build.fileDialogRequested = true;
         }
         left += width + kBetween;
     }
-    column.y += kHeight + kSectionGap;
+    column.y += height + kSectionGap;
 }
 
 }

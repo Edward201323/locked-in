@@ -65,6 +65,7 @@ struct Film {
         Shown table;
         table.body = body;
         table.item.role = Role::Platform;
+        table.item.material.pattern = Pattern::Linoleum;
         table.item.handleIfAny = meshes.addWhileUsed(makeSlab({size.x, size.y, size.z, kTableCornerRadiusMetres, 0.003, 0}));
         table.bodyFromMesh = bodyFromMesh;
         show(table);

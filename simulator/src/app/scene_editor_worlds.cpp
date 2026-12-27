@@ -34,6 +34,14 @@ void SceneEditor::worldIsCalled(const std::string& from, const std::string& to) 
     scenes.rescan();
 }
 
+void SceneEditor::open(const std::string& name) {
+    openFrom(scenes.pathOf(name), name, "Opened " + name + ".");
+}
+
+void SceneEditor::openCopyOfDefault(const std::string& name) {
+    openFrom(scenes.pathOfDefault(name), "", "This is a copy of " + name + ".");
+}
+
 bool SceneEditor::renameWorld(const std::string& from, const std::string& to) {
     if (isBusyWithSomethingElse() || (from == sceneName_ && refusesAsRecordingIsGoingOn())) return false;
     if (to.empty()) {

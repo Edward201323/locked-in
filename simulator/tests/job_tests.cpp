@@ -241,6 +241,7 @@ std::shared_ptr<const World> tableInStudioLight() {
     table.meshIndex = meshes.add(makeSlab({0.52, 0.40, 0.03, kTableCornerRadiusMetres, 0.003}));
     table.model = translation({0.09, 0, 0});
     table.role = Role::Platform;
+    table.material.pattern = Pattern::Linoleum;
     const bool kTableGrid = false;
     const int kStudioLight = 0;
     return StudioSet().arrange({table}, meshes, kTableGrid, kStudioLight);
