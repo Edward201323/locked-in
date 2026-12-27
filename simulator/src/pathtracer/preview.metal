@@ -926,10 +926,16 @@ kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
                             texture2d<float, access::read> reachIn [[texture(kReachTexture)]],
                             texture2d<uint, access::read> fineSurfaces [[texture(kFineSurfacesTexture)]],
                             texture2d<float, access::read_write> lampOut [[texture(kLampOutTexture)]]) {
-    const uint kRays = 2u, kLog2OfRays = 1u;
-    if (reachIn.read(at / kFinePixelsAcrossPixel).w <= 0.0f) return;
+    const float kNearPixelWidthMetres = 0.0002f, kNarrowReachInPixels = 4.0f;
+    const float4 reach = reachIn.read(at / kFinePixelsAcrossPixel);
+    if (reach.w <= 0.0f) return;
     const SeenSurface own = unpacked(fineSurfaces.read(at).xy);
     if (isEmpty(own) || (own.ownerAndFlag & kBareMetalFlag) != 0u) return;
+    // From near, a shadow's soft edge is many pixels wide, but the smoothing often reaches over only a few of them.
+    const float pixelWidth = length(view.up) / float(preview.height) / own.inverseDepth;
+    const bool needsMore = pixelWidth < kNearPixelWidthMetres &&
+                           max(reach.x, reach.y) * pixelWidth * kNarrowReachInPixels > 1.0f;
+    const uint rays = needsMore ? 6u : 2u, log2OfRays = needsMore ? 3u : 1u;
     const HardwareTracer tracer{things, placements, meshes};
     Ray ray;
     ray.origin = view.eye;
@@ -944,10 +950,10 @@ kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
     }
     const float3 faceNormal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
     const float3 lampNormal = seen.isTranslucent ? faceNormal : seen.normal;
-    const uint firstRay = preview.firstSample / preview.samples << kLog2OfRays;
+    const uint firstRay = preview.firstSample / preview.samples << log2OfRays;
     float4 lamps = lampOut.read(at), unused = float4(0.0f);
-    for (uint i = 0; i < kRays; ++i) {
-        Random random = zOrderBlueNoiseRandomFor(at.x, at.y, firstRay + i, preview.seed + 78u, kLog2OfRays);
+    for (uint i = 0; i < rays; ++i) {
+        Random random = zOrderBlueNoiseRandomFor(at.x, at.y, firstRay + i, preview.seed + 78u, log2OfRays);
         shootAtLamps(tracer, room, seen, lampNormal, random, lamps, unused);
     }
     lampOut.write(toNearestHalf4(lamps), at);
