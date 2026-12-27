@@ -412,9 +412,9 @@ def grid(c, root, port):
     look = {name: Look(folder / f"{name}.png", run["first"]) for name in ("without", "with", "gone")}
     wide, high = look["with"].width, look["with"].height
     table = lambda name: [row[3 * (wide // 5):3 * (wide * 5 // 6)] for row in look[name].rows[high * 55 // 100:high * 95 // 100]]
-    lines = lambda name: sum(b - a > 8 for one, two in zip(table("without"), table(name)) for a, b in zip(one[::3], two[::3]))
-    c("the lines are in the picture", 0.002 < lines("with") / (wide * high) < 0.02, f"{lines('with')} of {wide * high} pixels are lighter")
-    c("... and gone again", lines("gone") == 0, f"{lines('gone')} pixels are lighter")
+    lines = lambda name: sum(a - b > 8 for one, two in zip(table("without"), table(name)) for a, b in zip(one[::3], two[::3]))
+    c("the lines are in the picture", 0.002 < lines("with") / (wide * high) < 0.02, f"{lines('with')} of {wide * high} pixels are darker")  # Dark lines, as the top is light.
+    c("... and gone again", lines("gone") == 0, f"{lines('gone')} pixels are darker")
 
 
 def light(c, root, port):

@@ -101,13 +101,12 @@ vec2 coveredByLine(vec2 toLine, float halfLine, vec2 pixel) {
     return (upTo - from) / pixel;
 }
 
-float printedGrid(vec2 at) {
+float printedGrid(vec2 at, float lineMetres) {
     const float kCellMetres = 0.1;
-    const float kLineMetres = 0.0007;
     const float kMarginMetres = 0.012;
     vec2 pixel = 1.3 * vec2(length(vec2(dFdx(at.x), dFdy(at.x))), length(vec2(dFdx(at.y), dFdy(at.y)))) + 1e-7;
     vec2 toLine = abs(fract(at / kCellMetres - 0.5) - 0.5) * kCellMetres;
-    vec2 covered = coveredByLine(toLine, 0.5 * kLineMetres, pixel);
+    vec2 covered = coveredByLine(toLine, 0.5 * lineMetres, pixel);
     float inside = smoothstep(0.0, max(pixel.x, pixel.y), -distanceOutsideTable(vOnTable.xy) - kMarginMetres);
     return max(covered.x, covered.y) * inside * (0.9 + 0.1 * blots(at + 2.3, 0.004));
 }
@@ -221,9 +220,9 @@ void takeValues() {
 }
 
 vec3 withGrid(vec3 color, vec2 at) {
-    const float kInkOpacity = 0.42;
     bool isDark = dot(uTableColor, vec3(0.2126, 0.7152, 0.0722)) < 0.2;
-    return mix(color, isDark ? vec3(0.46, 0.47, 0.47) : vec3(0.05), kInkOpacity * printedGrid(at));
+    if (isDark) return mix(color, vec3(0.46, 0.47, 0.47), 0.42 * printedGrid(at, 0.0007));
+    return mix(color, vec3(0.05), 0.85 * printedGrid(at, 0.0010));  // Stronger, as the grain of wood has lines too.
 }
 
 vec3 colorOfBoard() {

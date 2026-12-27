@@ -1747,13 +1747,14 @@ def table_grid(c, root, port):
 
         width, height, plain = picture("plain")
         grid = picture("grid", "--grid")[2]
-        changed = [(x, y) for y, (a, b) in enumerate(zip(plain, grid)) if a != b for x in range(width) if sum(b[3 * x:3 * x + 3]) - sum(a[3 * x:3 * x + 3]) > 24]
-        c(f"{style}: the grid shows in the picture, as thin lines", 0.0005 < len(changed) / (width * height) < 0.02, f"{len(changed)} of {width * height} pixels lighter")
+        changed = [(x, y) for y, (a, b) in enumerate(zip(plain, grid)) if a != b for x in range(width) if sum(a[3 * x:3 * x + 3]) - sum(b[3 * x:3 * x + 3]) > 24]  # Dark on the light oak.
+        c(f"{style}: the grid shows in the picture, as thin lines", 0.0005 < len(changed) / (width * height) < 0.03, f"{len(changed)} of {width * height} pixels darker")
         across = sorted({x for x in range(width) if sum(1 for spot in changed if spot[0] == x) > 0.15 * height})
         lines = [x for i, x in enumerate(across) if not i or x > across[i - 1] + 2]
-        c(f"{style}: three lines run away from the base, evenly spaced and one through its middle",
-          len(lines) == 3 and abs(lines[1] - width / 2) <= 3 and abs((lines[2] - lines[1]) - (lines[1] - lines[0])) <= 3, f"at {lines} of {width}")
-        c(f"{style}: ... all on the table", all(0.33 * width < x < 0.67 * width for x, _ in changed), "")
+        apart = [b - a for a, b in zip(lines, lines[1:])]
+        c(f"{style}: thirteen lines run away from the base, 60 cm to either side, evenly spaced and one through its middle",
+          len(lines) == 13 and abs(lines[6] - width / 2) <= 3 and max(apart) - min(apart) <= 3, f"at {lines} of {width}")
+        c(f"{style}: ... all on the table", all(y > 0.285 * height for _, y in changed), min(y for _, y in changed) / height)
 
 
 def light(c, root, port):
