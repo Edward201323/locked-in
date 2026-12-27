@@ -79,6 +79,16 @@ struct Touch {
     double sinceSeconds = 0;  // The time of the world at which they met, exact within a step too.
 };
 
+// One of the points at which two bodies press on each other.
+struct PressedPoint {
+    int bodyA = 0, bodyB = 0;
+    Vec3 point, normal;     // The normal goes from A to B.
+    double pushNewtons = 0;  // On B, along the normal.
+    Vec3 rubNewtons;         // On B, across it.
+    double friction = 0;     // The most that rubs, for each newton that pushes.
+    Vec3 slides;             // How B goes over A there, in metres per second.
+};
+
 // A copy of a world is its whole state. To go back, assign the copy: from there on all goes as it did before.
 class World {
 public:
@@ -121,6 +131,11 @@ public:
     double massKg(int body) const { return bodies_[body].motion == Motion::Free ? bodies_[body].mass : 0; }
     bool isAsleep(int body) const { return bodies_[body].isAsleep; }
     std::vector<Touch> touches() const;
+    // At the end of the last step. Those of things at rest stay as they were when they came to rest.
+    std::vector<PressedPoint> pressedPoints() const;
+    int pieceCount() const { return static_cast<int>(pieces_.size()); }
+    int bodyOfPiece(int piece) const { return pieces_[piece].body; }
+    Placed placed(int piece) const { return moving(pieces_[piece]).placed; }
     int hingeCount() const { return static_cast<int>(hinges_.size()); }
     double angle(int hinge) const { return hinges_[hinge].angle; }
     double angleBefore(int hinge) const { return hinges_[hinge].angleBefore; }  // One step ago.

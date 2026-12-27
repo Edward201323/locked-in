@@ -117,6 +117,7 @@ add_executable(simulator
   src/app/overlay.cpp
   src/app/part_handles.cpp
   src/app/part_in_view.cpp
+  src/app/part_touches.cpp
   src/app/physics_bar.cpp
   src/app/piece_work.cpp
   src/app/properties.cpp
@@ -216,6 +217,7 @@ add_executable(simulator_tests
   tests/scene_physics_tests.cpp
   tests/loose_scene_tests.cpp
   tests/openable_part_tests.cpp
+  tests/part_touches_tests.cpp
   tests/placement_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp
@@ -227,6 +229,7 @@ add_executable(simulator_tests
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
   src/app/led_arm.cpp
+  src/app/part_touches.cpp
   src/app/piece_work.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
@@ -325,6 +328,7 @@ add_executable(physics_tests
   tests/real_run_tests.cpp
   src/app/arm_model.cpp
   src/app/led_arm.cpp
+  src/app/part_touches.cpp
   src/arm_body.cpp
   src/jointmap.cpp
   src/kinematics.cpp

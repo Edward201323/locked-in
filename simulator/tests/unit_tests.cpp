@@ -32,6 +32,7 @@
 #include "kinematics.h"
 #include "loose_scene_tests.h"
 #include "openable_part_tests.h"
+#include "part_touches_tests.h"
 #include "math3d.h"
 #include "normals.h"
 #include "normalstore.h"
@@ -3515,6 +3516,7 @@ int main(int argc, char** argv) {
 
     if (argc == 2 && std::string(argv[1]) == "--timing") {
         printTimesOfDefaultWorlds();
+        printTimeOfTouches();
         return 0;
     }
 
@@ -3551,6 +3553,7 @@ int main(int argc, char** argv) {
         {"default worlds", [&] { testDefaultWorlds(); }},
         {"scene physics", [&] { testScenePhysics(scratch); }},
         {"loose", [&] { testLooseScenes(); }},
+        {"touches", [&] { testPartTouches(); }},
         {"openable", [&] { testOpenableParts(scratch); }},
         {"session", [&] { testSession(scratch); }},
     };

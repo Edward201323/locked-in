@@ -4,6 +4,7 @@
 //   physics_tests --sizes [mm ...]   from which size down it no longer keeps its promises
 //   physics_tests --mark       a number that stands for the motion of a heap, to compare runs of the program
 //   physics_tests --mark hinges    the same for what moves on hinges
+//   physics_tests --mark [hinges] looked-at    the same while the touches are read after each step, as to show them
 
 #include <algorithm>
 #include <cstring>
@@ -728,10 +729,13 @@ uint64_t markOf(const Scene& scene) {
     return mark;
 }
 
-uint64_t markOfLivelyScene() {
+uint64_t markOfLivelyScene(bool isLookedAt = false) {
     Scene scene;
     addLivelyScene(scene);
-    scene.run(5);
+    for (long i = std::lround(5 / kStep); i > 0; --i) {
+        scene.world.step();
+        if (isLookedAt) lookAtTouches(scene.world);
+    }
     return markOf(scene);
 }
 
@@ -775,6 +779,7 @@ void testSameness(const std::string& program) {
     {
         const uint64_t mark = markOfLivelyScene();
         CHECK(mark == markOfLivelyScene());
+        CHECK(mark == markOfLivelyScene(true));
         char printed[64]{};
         if (FILE* const other = popen(("\"" + program + "\" --mark").c_str(), "r")) {
             CHECK(std::fgets(printed, sizeof printed, other) != nullptr);
@@ -1358,8 +1363,10 @@ int timeHeap() {
 int main(int argc, char** argv) {
     const std::string asked = argc > 1 ? argv[1] : "";
     if (asked == "--mark") {
-        const bool isOfHinges = argc > 2 && std::string(argv[2]) == "hinges";
-        std::printf("%llu\n", static_cast<unsigned long long>(isOfHinges ? markOfHinges() : markOfLivelyScene()));
+        const std::vector<std::string> how(argv + 2, argv + argc);
+        const auto isAsked = [&](const char* word) { return std::count(how.begin(), how.end(), word) > 0; };
+        const bool isLookedAt = isAsked("looked-at");
+        std::printf("%llu\n", static_cast<unsigned long long>(isAsked("hinges") ? markOfHinges(isLookedAt) : markOfLivelyScene(isLookedAt)));
         return 0;
     }
     if (asked == "--timing") return std::max({timeHeap(), timeArm(), timeLooseArms(), timeThingsThatOpen()});
