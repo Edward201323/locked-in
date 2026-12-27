@@ -920,11 +920,11 @@ def record_with_sliders(c, root, port):
     run = simulate(folder, port, [
         "click-on Recordings", "click-on + New recording", "click-on Use the real arm", "state switched",
         "click-on Start", "wait 0.6", "state counting", "wait 3.3", "state live",
-        "slide Elbow 0.3", "wait 2.5", "state elbow_moving", "wait 2.0", "state elbow_there",
-        "slide Gripper 1", "slide Wrist roll 0.3", "wait 5.5", "state two_more",
-        "dragball -40 -110", "wait 0.8", "state dragging", "wait 2.7", "state dragged",
-        "dragball 80 600", "wait 5.0", "state pushed_down",
-        "key space", "wait 0.4", "state finishing", "wait 9", "state saved",
+        "slide Elbow 0.3", "wait 2.5", "state elbow_moving", "wait 4", "state elbow_there",
+        "slide Gripper 1", "slide Wrist roll 0.3", "wait 8", "state two_more",
+        "dragball -40 -110", "wait 0.8", "state dragging", "wait 4", "state dragged",
+        "dragball 80 600", "wait 7.5", "state pushed_down",
+        "key space", "wait 0.4", "state finishing", "wait 13", "state saved",
         "quit",
     ], STUDIO)
     c.ran_clean(run)
@@ -1026,17 +1026,18 @@ def fold_home(c, root, port):
 
 def pose_on_screen(c, root, port):
     """Edit servos / move gripper with the real arm unticked: the sliders, the ball, the table, the arm itself, Done."""
+    # With fewer than 30 pictures a second the arm on screen takes longer than on a clock, so the waits leave half as much again.
     folder = make_folder(root, "pose", {"wave": wave(4)})
     run = simulate(folder, port, [
         "click-on Arm", "click-on Move the real arm", "state unticked", "click-on Edit servos / move gripper", "wait 1.5", "state on",
         "slide Shoulder lift 0.9", "wait 0.25", "state refused_at_once", "wait 0.7", "state refused",
-        "slide Elbow 0.25", "wait 5.0", "state opened", "slide Shoulder lift 0.45", "wait 3.5", "state lifted",
-        "slide Elbow 1", "wait 3.6", "state folded_at_once", "wait 1.5", "state folded", "slide Elbow 0.25", "wait 4.0", "state reopened",
-        "slide Shoulder pan 0.2", "slide Wrist flex 0.6", "wait 3.5", "state panned",
-        "dragball 50 -40", "wait 3.0", "state followed",
-        "dragball 0 900", "wait 0.7", "state down_dragging", "wait 4.5", "state down",
-        "dragball -1300 -1300", "wait 0.6", "state far_dragging", "wait 3.5", "state far_let_go",
-        "click-on Done", "wait 0.3", "state finishing", "wait 9", "state done",
+        "slide Elbow 0.25", "wait 7.5", "state opened", "slide Shoulder lift 0.45", "wait 5", "state lifted",
+        "slide Elbow 1", "wait 3.6", "state folded_at_once", "wait 3.3", "state folded", "slide Elbow 0.25", "wait 6", "state reopened",
+        "slide Shoulder pan 0.2", "slide Wrist flex 0.6", "wait 5", "state panned",
+        "dragball 50 -40", "wait 4.5", "state followed",
+        "dragball 0 900", "wait 0.7", "state down_dragging", "wait 6.5", "state down",
+        "dragball -1300 -1300", "wait 0.6", "state far_dragging", "wait 5", "state far_let_go",
+        "click-on Done", "wait 0.3", "state finishing", "wait 13", "state done",
         "quit",
     ], STUDIO)
     c.ran_clean(run)
