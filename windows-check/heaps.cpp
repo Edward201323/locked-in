@@ -5,6 +5,7 @@
 //   heaps --look FIRST COUNT THREADS KIND  as --run, and looks at every step of the first 3 seconds
 //   heaps --frames FIRST COUNT KIND        the slowest 1/60 s of each heap, on one core
 //   heaps --nudge FILE COUNT THREADS MM    runs a file COUNT times, each time with every thing moved by up to MM and turned by up to 1 degree
+//   heaps --walls SEED KIND SECONDS         when a wall first went through another for good, and how fast they were
 //   heaps --detail FILE [SECONDS]          looks at every step: the deepest that two were in each other, for how long, and the largest
 //                                          gain of energy in one step
 
@@ -255,12 +256,15 @@ struct Outcome {
     bool isBroken = false;  // Not a number, or below the floor.
     double longestDeep = 0, longestVeryDeep = 0;  // s: how long without a break something was over 1 mm, and over 5 mm, inside another.
     double deepestOfSize = 0;                     // The deepest, as a share of the smaller one's largest side.
-    double pokes = 0;                             // m, at the end.
+    double pokes = 0;                             // m, at the end. An edge that lies too deep across a rim counts too.
+    double through = 0;                           // m, at the end, only what goes in on one side of a wall and out on the other.
     double stepping = 0;                          // s that World::step took.
 };
 
 // How far an edge of one comes out on both sides of the other, the shorter of the two ends. 0 if none goes right through.
-double pokesThrough(const Shape& edges, const Pose& atEdges, const Shape& wall, const Pose& atWall) {
+// With `onlyThrough` it must go in on one side and out on the opposite one. An edge that lies across a rim and is a little too deep
+// there goes in and out on sides that meet, which nobody would call through.
+double pokesThrough(const Shape& edges, const Pose& atEdges, const Shape& wall, const Pose& atWall, bool onlyThrough = false) {
     if (edges.faces.empty() || wall.faces.empty()) return 0;
     const Pose way = opposite(atWall) * atEdges;
     const Mat3 turn = mat3Of(way.turn);
@@ -270,14 +274,15 @@ double pokesThrough(const Shape& edges, const Pose& atEdges, const Shape& wall, 
             const Vec3 from = way.position + turn * edges.corners[edges.faceCorners[face.first + k]];
             const Vec3 to = way.position + turn * edges.corners[edges.faceCorners[face.first + (k + 1) % face.count]];
             double in = 0, out = 1;
+            Vec3 inSide, outSide;
             for (const Shape::Face& side : wall.faces) {
                 const double a = dot(side.plane.normal, from) - side.plane.offset, b = dot(side.plane.normal, to) - side.plane.offset;
                 if (a > 0 && b > 0) in = 1, out = 0;
-                else if (a > 0) in = std::max(in, a / (a - b));
-                else if (b > 0) out = std::min(out, a / (a - b));
+                else if (a > 0) { if (a / (a - b) > in) in = a / (a - b), inSide = side.plane.normal; }
+                else if (b > 0) { if (a / (a - b) < out) out = a / (a - b), outSide = side.plane.normal; }
             }
             // Only if it is really inside there, not along a side.
-            if (out - in > 0.0) {
+            if (out - in > 0.0 && (!onlyThrough || dot(inSide, outSide) < -0.7)) {
                 const Vec3 middle = from + (to - from) * ((in + out) / 2);
                 if (depthOf(wall, middle) > 0.0003) most = std::max(most, std::min(in, 1 - out) * length(to - from));
             }
@@ -286,15 +291,23 @@ double pokesThrough(const Shape& edges, const Pose& atEdges, const Shape& wall, 
     return most;
 }
 
-double mostPokedThrough(const World& world, const std::vector<Known>& all) {
-    double most = 0;
+struct Poke {
+    double metres = 0;
+    int edges = 0, wall = 0;
+};
+
+Poke mostPokedThrough(const World& world, const std::vector<Known>& all, bool onlyThrough = false) {
+    Poke most;
     for (size_t i = 1; i < all.size(); ++i) {
         for (size_t j = 1; j < all.size(); ++j) {
             if (i == j || (!all[i].isFree && !all[j].isFree)) continue;
             const Pose a = world.pose(static_cast<int>(i)), b = world.pose(static_cast<int>(j));
             if (length(a.position - b.position) > all[i].reach + all[j].reach) continue;
             for (const Piece& one : all[i].plan.pieces) {
-                for (const Piece& other : all[j].plan.pieces) most = std::max(most, pokesThrough(*one.shape, a * one.pose, *other.shape, b * other.pose));
+                for (const Piece& other : all[j].plan.pieces) {
+                    const double metres = pokesThrough(*one.shape, a * one.pose, *other.shape, b * other.pose, onlyThrough);
+                    if (metres > most.metres) most = {metres, static_cast<int>(i), static_cast<int>(j)};
+                }
             }
         }
     }
@@ -377,7 +390,7 @@ Outcome watch(const HeapScene& heap, double longest = 60, bool looksClosely = fa
         world.step();
         out.stepping += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     }
-    if (std::isfinite(out.gained)) out.atEnd = deepestIn(world, all), out.pokes = mostPokedThrough(world, all);
+    if (std::isfinite(out.gained)) out.atEnd = deepestIn(world, all), out.pokes = mostPokedThrough(world, all).metres, out.through = mostPokedThrough(world, all, true).metres;
     for (int body = 0; body < bodies; ++body) {
         if (!all[body].isFree || world.isAsleep(body)) continue;
         ++out.awake;
@@ -391,11 +404,11 @@ void print(const Outcome& o, const HeapScene& heap) {
     const auto name = [&](int body) { return body == 0 ? std::string("floor") : heap.things[body - 1].kind; };
     bool isOne = true, isMoving = false;
     for (const HeapThing& thing : heap.things) isOne &= thing.kind == "wall" || thing.material == heap.things[0].material, isMoving |= length(thing.velocity) > 0;
-    std::printf("%llu\t%d\t%.2f\t%.0f\t%.4f\t%.4g\t%.4g\t%.4f\t%.2f\t%.4f\t%.2f\t%.3f\t%.2f\t%s\t%.4f\t%.2f\t%.2f\t%.4f\t%.2f\t%s\t%s\t%.2f\t%d\t%.4g\t%s\t%d\t%s\t%d\t%.0f\t%.0f\t%.3f\t%.2f\t%.3f\n", o.seed, o.things,
+    std::printf("%llu\t%d\t%.2f\t%.0f\t%.4f\t%.4g\t%.4g\t%.4f\t%.2f\t%.4f\t%.2f\t%.3f\t%.2f\t%s\t%.4f\t%.2f\t%.2f\t%.4f\t%.2f\t%s\t%s\t%.2f\t%d\t%.4g\t%s\t%d\t%s\t%d\t%.0f\t%.0f\t%.3f\t%.2f\t%.3f\t%.2f\n", o.seed, o.things,
                 o.smallest * 1000, o.heaviestToLightest, o.kg, o.startJoules, o.gained, o.gained / o.startJoules, o.gainedAt, o.hop, o.hopMetres * 1000,
                 o.hopSpeed, o.hopAt, name(o.hopBody).c_str(), o.deepestMoving * 1000, o.deepestMovingShare, o.deepestMovingAt, o.atEnd.metres * 1000,
                 o.atEnd.share, name(o.atEnd.a).c_str(), name(o.atEnd.b).c_str(), o.restedAt, o.awake, o.awakeSpeed, name(o.awakeBody).c_str(), o.isBroken,
-                isOne ? heap.things[0].material.c_str() : "mixed", isMoving, o.longestDeep * 1000, o.longestVeryDeep * 1000, o.deepestOfSize, o.pokes * 1000, o.stepping * 1000);
+                isOne ? heap.things[0].material.c_str() : "mixed", isMoving, o.longestDeep * 1000, o.longestVeryDeep * 1000, o.deepestOfSize, o.pokes * 1000, o.stepping * 1000, o.through * 1000);
     std::fflush(stdout);
 }
 // Looks at every step, which takes longer.
@@ -446,7 +459,7 @@ void detail(const HeapScene& heap, double seconds) {
 const char* const kHeader =
     "seed\tthings\tthinnest_mm\tmass_ratio\tkg\tstart_J\tgained_J\tgained_share\tgained_at\thop_sizes\thop_mm\thop_speed\thop_at\thop_of\tmoving_mm\tmoving_share\tmoving_at\t"
     "end_mm\tend_share\tend_a\tend_b\trested_at\tawake\tawake_speed\tawake_of\tbroken\t"
-    "made_of\tmoving_start\tdeep_ms\tvery_deep_ms\tdeep_of_size\tpokes_mm\tstep_ms\n";
+    "made_of\tmoving_start\tdeep_ms\tvery_deep_ms\tdeep_of_size\tpokes_mm\tstep_ms\tthrough_mm\n";
 
 }
 
@@ -542,6 +555,41 @@ int main(int argc, char** argv) {
             });
         }
         for (std::thread& thread : threads) thread.join();
+        return 0;
+    }
+    if (asked == "--walls" && argc == 5) {
+        // When something first goes through a wall for good: what, how fast, and how it was the step before.
+        const HeapScene heap = heapOf(std::strtoull(argv[2], nullptr, 10), std::string(argv[3]) == "mixed");
+        World world = worldOf(heap);
+        const std::vector<Known> all = knownOf(heap);
+        const auto pairNow = [&](int i, int j) {
+            double most = 0;
+            for (const Piece& one : all[i].plan.pieces) {
+                for (const Piece& other : all[j].plan.pieces) most = std::max(most, pokesThrough(*one.shape, world.pose(i) * one.pose, *other.shape, world.pose(j) * other.pose, true));
+            }
+            return most;
+        };
+        const double until = std::atof(argv[4]);
+        while (world.seconds() < until) world.step();
+        const Poke last = mostPokedThrough(world, all, true);
+        if (last.metres <= 0.002) {
+            std::printf("%s nothing through\n", argv[2]);
+            return 0;
+        }
+        world = worldOf(heap);
+        double since = 0, way = 0, spin = 0, speed = 0, onset = 0;
+        bool touchedBefore = false, touches = false;
+        while (world.seconds() < until) {
+            const Vec3 v = world.velocity(last.edges) - world.velocity(last.wall);
+            const double turning = length(world.spin(last.edges)) * all[last.edges].reach + length(world.spin(last.wall)) * all[last.wall].reach;
+            touches = false;
+            for (const Touch& touch : world.touches()) touches |= std::min(touch.bodyA, touch.bodyB) == std::min(last.edges, last.wall) && std::max(touch.bodyA, touch.bodyB) == std::max(last.edges, last.wall);
+            world.step();
+            const double now = pairNow(last.edges, last.wall);
+            if (now > 0 && since == 0) since = world.seconds(), way = (length(v) + turning) / 240, spin = turning, speed = length(v), touchedBefore = touches, onset = now;
+            if (now == 0) since = 0;
+        }
+        std::printf("%s\t%s\t%s\t%.1f\t%.3f\t%.2f\t%.2f\t%.1f\t%.1f\t%d\n", argv[2], heap.things[last.edges - 1].kind.c_str(), heap.things[last.wall - 1].kind.c_str(), last.metres * 1000, since, speed, spin, way * 1000, onset * 1000, touchedBefore);
         return 0;
     }
     if (asked == "--detail" && argc >= 3) {
