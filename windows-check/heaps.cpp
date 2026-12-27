@@ -2,11 +2,15 @@
 //   heaps --run FIRST COUNT THREADS KIND   one line for each heap; KIND is alike (one material, like sizes) or mixed
 //   heaps --write SEED KIND FILE           the start of a heap as a file
 //   heaps --replay FILE [SHIFT [SECONDS]]  runs a file; SHIFT moves all by so many metres, SECONDS is how long it may take to rest (60)
+//   heaps --look FIRST COUNT THREADS KIND  as --run, and looks at every step of the first 3 seconds
+//   heaps --frames FIRST COUNT KIND        the slowest 1/60 s of each heap, on one core
+//   heaps --nudge FILE COUNT THREADS MM    runs a file COUNT times, each time with every thing moved by up to MM and turned by up to 1 degree
 //   heaps --detail FILE [SECONDS]          looks at every step: the deepest that two were in each other, for how long, and the largest
 //                                          gain of energy in one step
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +42,15 @@ struct Random {  // The same as in simulator/tests/unit_testing.h.
 };
 
 const char* const kMaterials[] = {"Plastic", "Wood", "Metal", "Rubber", "Ice"};
+
+// Seeds next to each other give heaps that are alike in how many things they have. --look and --frames take these instead, far
+// from each other. They are what is printed, and what --write takes.
+unsigned long long scattered(unsigned long long k) {
+    k += 0x9e3779b97f4a7c15ULL * (k + 1);
+    k = (k ^ (k >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    k = (k ^ (k >> 27)) * 0x94d049bb133111ebULL;
+    return (k ^ (k >> 31)) >> 14;
+}
 
 HeapScene heapOf(unsigned long long seed, bool isMixed) {
     Random random{seed * 7919 + 13};
@@ -176,6 +189,14 @@ double depthInside(const Shape& of, const std::vector<Vec3>& points, const Pose&
     const Pose way = opposite(poseIn) * poseOf;
     const Mat3 turn = mat3Of(way.turn);
     if (in.kind != Shape::Kind::Floor && length(way.position) > length(of.half) + length(in.half)) return 0;
+    // Quickly past what cannot touch: all of it is on the far side of the floor, of a flat side, or of a round one.
+    if (of.kind != Shape::Kind::Floor) {
+        const double reach = of.kind == Shape::Kind::Ball ? of.half.x : length(of.half);
+        if (in.kind == Shape::Kind::Floor && way.position.z > reach) return 0;
+        for (const Shape::Face& face : in.faces) {
+            if (dot(face.plane.normal, way.position) - face.plane.offset > reach) return 0;
+        }
+    }
     double deepest = 0;
     for (Vec3 p : points) deepest = std::max(deepest, depthOf(in, way.position + turn * p));
     return deepest;
@@ -232,9 +253,56 @@ struct Outcome {
     double awakeSpeed = 0;
     int awakeBody = 0;
     bool isBroken = false;  // Not a number, or below the floor.
+    double longestDeep = 0, longestVeryDeep = 0;  // s: how long without a break something was over 1 mm, and over 5 mm, inside another.
+    double deepestOfSize = 0;                     // The deepest, as a share of the smaller one's largest side.
+    double pokes = 0;                             // m, at the end.
+    double stepping = 0;                          // s that World::step took.
 };
 
-Outcome watch(const HeapScene& heap, double longest = 60) {
+// How far an edge of one comes out on both sides of the other, the shorter of the two ends. 0 if none goes right through.
+double pokesThrough(const Shape& edges, const Pose& atEdges, const Shape& wall, const Pose& atWall) {
+    if (edges.faces.empty() || wall.faces.empty()) return 0;
+    const Pose way = opposite(atWall) * atEdges;
+    const Mat3 turn = mat3Of(way.turn);
+    double most = 0;
+    for (const Shape::Face& face : edges.faces) {
+        for (int k = 0; k < face.count; ++k) {
+            const Vec3 from = way.position + turn * edges.corners[edges.faceCorners[face.first + k]];
+            const Vec3 to = way.position + turn * edges.corners[edges.faceCorners[face.first + (k + 1) % face.count]];
+            double in = 0, out = 1;
+            for (const Shape::Face& side : wall.faces) {
+                const double a = dot(side.plane.normal, from) - side.plane.offset, b = dot(side.plane.normal, to) - side.plane.offset;
+                if (a > 0 && b > 0) in = 1, out = 0;
+                else if (a > 0) in = std::max(in, a / (a - b));
+                else if (b > 0) out = std::min(out, a / (a - b));
+            }
+            // Only if it is really inside there, not along a side.
+            if (out - in > 0.0) {
+                const Vec3 middle = from + (to - from) * ((in + out) / 2);
+                if (depthOf(wall, middle) > 0.0003) most = std::max(most, std::min(in, 1 - out) * length(to - from));
+            }
+        }
+    }
+    return most;
+}
+
+double mostPokedThrough(const World& world, const std::vector<Known>& all) {
+    double most = 0;
+    for (size_t i = 1; i < all.size(); ++i) {
+        for (size_t j = 1; j < all.size(); ++j) {
+            if (i == j || (!all[i].isFree && !all[j].isFree)) continue;
+            const Pose a = world.pose(static_cast<int>(i)), b = world.pose(static_cast<int>(j));
+            if (length(a.position - b.position) > all[i].reach + all[j].reach) continue;
+            for (const Piece& one : all[i].plan.pieces) {
+                for (const Piece& other : all[j].plan.pieces) most = std::max(most, pokesThrough(*one.shape, a * one.pose, *other.shape, b * other.pose));
+            }
+        }
+    }
+    return most;
+}
+
+// With `looksClosely` it looks at every step of the first three seconds, not only four times a second.
+Outcome watch(const HeapScene& heap, double longest = 60, bool looksClosely = false) {
     World world = worldOf(heap);
     const std::vector<Known> all = knownOf(heap);
     Outcome out;
@@ -252,6 +320,7 @@ Outcome watch(const HeapScene& heap, double longest = 60) {
     std::vector<double> total;  // Of each step.
     std::vector<std::vector<double>> of(kWindow, std::vector<double>(bodies));
     double least = 1e300;
+    int deep = 0, veryDeep = 0;
     for (long step = 0;; ++step) {
         double sum = 0;
         std::vector<double>& now = of[step % kWindow];
@@ -280,6 +349,15 @@ Outcome watch(const HeapScene& heap, double longest = 60) {
             }
         }
         total.push_back(sum);
+        if (looksClosely && step > 0 && step <= 720) {
+            const Depth depth = deepestIn(world, all);
+            deep = depth.metres > 0.001 ? deep + 1 : 0, veryDeep = depth.metres > 0.005 ? veryDeep + 1 : 0;
+            out.longestDeep = std::max(out.longestDeep, deep * World::kStepSeconds), out.longestVeryDeep = std::max(out.longestVeryDeep, veryDeep * World::kStepSeconds);
+            if (depth.share > out.deepestMovingShare) {
+                out.deepestMovingShare = depth.share, out.deepestMoving = depth.metres, out.deepestMovingAt = world.seconds();
+                out.deepestOfSize = depth.metres / std::min(depth.a ? all[depth.a].size : 1e300, all[depth.b].size);
+            }
+        }
         if (step % 60 == 0 && step > 0) {
             const Depth depth = deepestIn(world, all);
             if (depth.share > out.deepestMovingShare) out.deepestMovingShare = depth.share, out.deepestMoving = depth.metres, out.deepestMovingAt = world.seconds();
@@ -295,9 +373,11 @@ Outcome watch(const HeapScene& heap, double longest = 60) {
             }
             if (world.seconds() >= longest) break;
         }
+        const auto began = std::chrono::steady_clock::now();
         world.step();
+        out.stepping += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     }
-    if (std::isfinite(out.gained)) out.atEnd = deepestIn(world, all);
+    if (std::isfinite(out.gained)) out.atEnd = deepestIn(world, all), out.pokes = mostPokedThrough(world, all);
     for (int body = 0; body < bodies; ++body) {
         if (!all[body].isFree || world.isAsleep(body)) continue;
         ++out.awake;
@@ -309,10 +389,13 @@ Outcome watch(const HeapScene& heap, double longest = 60) {
 
 void print(const Outcome& o, const HeapScene& heap) {
     const auto name = [&](int body) { return body == 0 ? std::string("floor") : heap.things[body - 1].kind; };
-    std::printf("%llu\t%d\t%.2f\t%.0f\t%.4f\t%.4g\t%.4g\t%.4f\t%.2f\t%.4f\t%.2f\t%.3f\t%.2f\t%s\t%.4f\t%.2f\t%.2f\t%.4f\t%.2f\t%s\t%s\t%.2f\t%d\t%.4g\t%s\t%d\n", o.seed, o.things,
+    bool isOne = true, isMoving = false;
+    for (const HeapThing& thing : heap.things) isOne &= thing.kind == "wall" || thing.material == heap.things[0].material, isMoving |= length(thing.velocity) > 0;
+    std::printf("%llu\t%d\t%.2f\t%.0f\t%.4f\t%.4g\t%.4g\t%.4f\t%.2f\t%.4f\t%.2f\t%.3f\t%.2f\t%s\t%.4f\t%.2f\t%.2f\t%.4f\t%.2f\t%s\t%s\t%.2f\t%d\t%.4g\t%s\t%d\t%s\t%d\t%.0f\t%.0f\t%.3f\t%.2f\t%.3f\n", o.seed, o.things,
                 o.smallest * 1000, o.heaviestToLightest, o.kg, o.startJoules, o.gained, o.gained / o.startJoules, o.gainedAt, o.hop, o.hopMetres * 1000,
                 o.hopSpeed, o.hopAt, name(o.hopBody).c_str(), o.deepestMoving * 1000, o.deepestMovingShare, o.deepestMovingAt, o.atEnd.metres * 1000,
-                o.atEnd.share, name(o.atEnd.a).c_str(), name(o.atEnd.b).c_str(), o.restedAt, o.awake, o.awakeSpeed, name(o.awakeBody).c_str(), o.isBroken);
+                o.atEnd.share, name(o.atEnd.a).c_str(), name(o.atEnd.b).c_str(), o.restedAt, o.awake, o.awakeSpeed, name(o.awakeBody).c_str(), o.isBroken,
+                isOne ? heap.things[0].material.c_str() : "mixed", isMoving, o.longestDeep * 1000, o.longestVeryDeep * 1000, o.deepestOfSize, o.pokes * 1000, o.stepping * 1000);
     std::fflush(stdout);
 }
 // Looks at every step, which takes longer.
@@ -362,7 +445,8 @@ void detail(const HeapScene& heap, double seconds) {
 
 const char* const kHeader =
     "seed\tthings\tthinnest_mm\tmass_ratio\tkg\tstart_J\tgained_J\tgained_share\tgained_at\thop_sizes\thop_mm\thop_speed\thop_at\thop_of\tmoving_mm\tmoving_share\tmoving_at\t"
-    "end_mm\tend_share\tend_a\tend_b\trested_at\tawake\tawake_speed\tawake_of\tbroken\n";
+    "end_mm\tend_share\tend_a\tend_b\trested_at\tawake\tawake_speed\tawake_of\tbroken\t"
+    "made_of\tmoving_start\tdeep_ms\tvery_deep_ms\tdeep_of_size\tpokes_mm\tstep_ms\n";
 
 }
 
@@ -371,7 +455,8 @@ int main(int argc, char** argv) {
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);  // Whoever uses the computer goes first.
 #endif
     const std::string asked = argc > 1 ? argv[1] : "";
-    if (asked == "--run" && argc == 6) {
+    if ((asked == "--run" || asked == "--look") && argc == 6) {
+        const bool looksClosely = asked == "--look";
         const unsigned long long first = std::strtoull(argv[2], nullptr, 10), count = std::strtoull(argv[3], nullptr, 10);
         const bool isMixed = std::string(argv[5]) == "mixed";
         std::printf("%s", kHeader);
@@ -381,8 +466,9 @@ int main(int argc, char** argv) {
         for (int t = 0; t < std::atoi(argv[4]); ++t) {
             threads.emplace_back([&] {
                 for (unsigned long long seed; (seed = next++) < first + count;) {
+                    if (looksClosely) seed = scattered(seed);
                     const HeapScene heap = heapOf(seed, isMixed);
-                    Outcome out = watch(heap);
+                    Outcome out = watch(heap, 60, looksClosely);
                     out.seed = seed;
                     std::lock_guard<std::mutex> lock(printing);
                     print(out, heap);
@@ -406,10 +492,62 @@ int main(int argc, char** argv) {
         print(watch(heap, argc > 4 ? std::atof(argv[4]) : 60), heap);
         return 0;
     }
+    if (asked == "--frames" && argc == 5) {
+        // The slowest 1/60 s of the first three seconds. Each run is made five times, and of each 1/60 s the quickest counts,
+        // so that what else the computer does falls out.
+        std::printf("seed\tthings\tworst_ms\tall_ms\n");
+        const unsigned long long first = std::strtoull(argv[2], nullptr, 10), count = std::strtoull(argv[3], nullptr, 10);
+        for (unsigned long long k = first; k < first + count; ++k) {
+            const unsigned long long seed = scattered(k);
+            const HeapScene heap = heapOf(seed, std::string(argv[4]) == "mixed");
+            std::vector<double> quickest(180, 1e300);
+            for (int again = 0; again < 5; ++again) {
+                World world = worldOf(heap);
+                for (double& frame : quickest) {
+                    const auto began = std::chrono::steady_clock::now();
+                    for (int i = 0; i < 4; ++i) world.step();
+                    frame = std::min(frame, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+                }
+            }
+            double sum = 0;
+            for (double frame : quickest) sum += frame;
+            std::printf("%llu\t%d\t%.4f\t%.3f\n", seed, static_cast<int>(heap.things.size()), *std::max_element(quickest.begin(), quickest.end()), sum);
+        }
+        return 0;
+    }
+    if (asked == "--nudge" && argc == 6) {
+        const HeapScene start = readHeap(argv[2]);
+        const unsigned long long count = std::strtoull(argv[3], nullptr, 10);
+        const double most = std::atof(argv[5]) / 1000;
+        std::printf("%s", kHeader);
+        std::atomic<unsigned long long> next{1};
+        std::mutex printing;
+        std::vector<std::thread> threads;
+        for (int t = 0; t < std::atoi(argv[4]); ++t) {
+            threads.emplace_back([&] {
+                for (unsigned long long seed; (seed = next++) <= count;) {
+                    Random random{seed * 7919 + 13};
+                    for (int i = 0; i < 8; ++i) random.next();
+                    HeapScene heap = start;
+                    for (HeapThing& thing : heap.things) {
+                        if (thing.kind == "wall") continue;
+                        thing.pose.position = thing.pose.position + random.direction() * (most * random.next());
+                        thing.pose.turn = normalized(turnAlong(random.direction() * random.between(0, 0.02)) * thing.pose.turn);
+                    }
+                    Outcome out = watch(heap, 8);
+                    out.seed = seed;
+                    std::lock_guard<std::mutex> lock(printing);
+                    print(out, heap);
+                }
+            });
+        }
+        for (std::thread& thread : threads) thread.join();
+        return 0;
+    }
     if (asked == "--detail" && argc >= 3) {
         detail(readHeap(argv[2]), argc > 3 ? std::atof(argv[3]) : 5);
         return 0;
     }
-    std::printf("heaps --run FIRST COUNT THREADS alike|mixed\nheaps --write SEED alike|mixed FILE\nheaps --replay FILE [SHIFT [SECONDS]]\nheaps --detail FILE [SECONDS]\n");
+    std::printf("heaps --run FIRST COUNT THREADS alike|mixed\nheaps --look FIRST COUNT THREADS alike|mixed\nheaps --nudge FILE COUNT THREADS MM\nheaps --write SEED alike|mixed FILE\nheaps --replay FILE [SHIFT [SECONDS]]\nheaps --detail FILE [SECONDS]\n");
     return 2;
 }
