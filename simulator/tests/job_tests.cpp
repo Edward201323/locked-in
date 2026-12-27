@@ -235,13 +235,13 @@ double blotchesIn(const Shown& moving, const Shown& finished) {
     return sum / ((across - 2) * (down - 2));
 }
 
-std::shared_ptr<const World> tableInStudioLight() {
+std::shared_ptr<const World> tableInStudioLight(const Material& material) {
     MeshList meshes;
     DrawItem table;
     table.meshIndex = meshes.add(makeSlab({0.52, 0.40, 0.03, kTableCornerRadiusMetres, 0.003}));
     table.model = translation({0.09, 0, 0});
     table.role = Role::Platform;
-    table.material.pattern = Pattern::Linoleum;
+    table.material = material;
     const bool kTableGrid = false;
     const int kStudioLight = 0;
     return StudioSet().arrange({table}, meshes, kTableGrid, kStudioLight);
@@ -272,7 +272,9 @@ void testSharpness() {
     test("job: the table's edge that mirrors a lamp is a whole bright line while the camera moves", [] {
         const int kWidth = 1280, kHeight = 800;
         const double kEnoughMsForFullSize = 80;
-        const auto world = tableInStudioLight();
+        Material linoleum;
+        linoleum.pattern = Pattern::Linoleum;
+        const auto world = tableInStudioLight(linoleum);
         const Settings settings = fewThreads();
         const auto at = [](int i) {
             const Vec3 eye{-0.252, -0.511, 0.22}, look{0.03, 0.02, 0.07};
@@ -292,6 +294,29 @@ void testSharpness() {
         const double wrong = wrongShareOfDetail({preview.bgra(), preview.width(), preview.height()},
                                                 {finished.data(), kWidth, kHeight});
         CHECK_MSG(wrong < 0.41, number(wrong) + " of the detail is not as in the finished picture");
+    });
+    test("job: patterns: a table of oak shows its fine strokes from near while the camera moves", [] {
+        const int kWidth = 2560, kHeight = 1600;
+        const Vec3 kAcrossTheBoards{1, 0, 0}, kAlongTheBoards{0, 1, 0};
+        const auto world = tableInStudioLight({{0.72, 0.60, 0.46}, 0.6, 0, Pattern::Oak, kAlongTheBoards});
+        const Settings settings = fewThreads();
+        const auto at = [&](int i) {
+            const Vec3 look = Vec3{0.05, 0, 0} + kAcrossTheBoards * (0.0005 * i);
+            return viewOf(look + Vec3{0, -0.08, 0.15}, look, 0.9, kWidth, kHeight);
+        };
+        MetalPreview preview;
+        CHECK(preview.render(world, at(0), settings, 45, PreviewKind::StandingStill, nullptr));
+        waitUntilScalerIsMade();
+        for (int i = 1; i <= 40; ++i) {
+            CHECK(preview.render(world, at(i), settings, 5, PreviewKind::WhileMoving, nullptr));
+        }
+        MetalExposure exposure(world, at(40), settings);
+        while (exposure.expose(16)) {}
+        std::vector<unsigned char> finished;
+        CHECK(exposure.developBgra(finished));
+        const double wrong = wrongShareOfDetail({preview.bgra(), preview.width(), preview.height()},
+                                                {finished.data(), kWidth, kHeight});
+        CHECK_MSG(wrong < 0.65, number(wrong) + " of the fine detail is wrong");
     });
     test("job: patterns: the grain of a thing that is dragged is nearly as sharp as when it is let go", [] {
         const int kWidth = 1280, kHeight = 800;
