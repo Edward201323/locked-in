@@ -1366,7 +1366,7 @@ kernel void previewSmoothSmallMetal(uint2 at [[thread_position_in_grid]],
         // picture is shifted, it gets a little blurred.
         const float turn = place.directionChange + length(place.normal - own.normal);
         const float2 placeBefore = place.inPicture * float2(kFinePixelsAcrossPixel * preview.sizeBefore);
-        const float pixelsMoved = length(placeBefore - (float2(at) + 0.5f));
+        const float pixelsMoved = length(placeBefore - (float2(at) + 0.5f + preview.jitter));
         frames = min(before.w, kMostFrames);
         frames = min(frames, kMostTurn / max(turn, 1e-5f));
         frames = min(frames, kMostPixelsMoved / max(pixelsMoved, 1e-3f));
