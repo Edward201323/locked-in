@@ -105,6 +105,7 @@ add_executable(simulator
   src/app/captures.cpp
   src/app/choose_files.mm
   src/app/command_checks.cpp
+  src/app/default_worlds.cpp
   src/app/explorer.cpp
   src/app/frame_stats.cpp
   src/app/gripper_target.cpp
@@ -198,6 +199,7 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   DEFAULT_FONT="${CMAKE_CURRENT_SOURCE_DIR}/assets/font.pgm"
   DEFAULT_NORMALS="${NORMALS_FILE}"
+  DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
   DEFAULT_STREAMER_DIR="${STREAMER_DIR}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
 )
@@ -219,6 +221,7 @@ add_executable(simulator_tests
   tests/touching_tests.cpp
   tests/world_tests.cpp
   tests/table_tests.cpp
+  tests/default_world_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
@@ -274,10 +277,12 @@ target_compile_definitions(simulator_tests PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   TEST_NORMALS="${NORMALS_FILE}"
+  TEST_DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
   DEFAULT_URDF=""
   DEFAULT_JOINT_MAP=""
   DEFAULT_FONT=""
   DEFAULT_NORMALS=""
+  DEFAULT_WORLDS=""
   DEFAULT_STREAMER_DIR="/nowhere"
 )
 

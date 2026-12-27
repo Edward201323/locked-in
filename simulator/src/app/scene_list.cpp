@@ -3,10 +3,32 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <iterator>
 #include <system_error>
 #include <utility>
 
 #include "../scene_file.h"
+
+namespace {
+
+const char* const kDefaultWorlds[] = {"Pick and place", "Stacking",   "Open things", "Lifting test",
+                                      "Slide test",     "Sorting", "Big heap"};
+
+std::vector<std::string> defaultWorldsIn(const std::filesystem::path& folder) {
+    std::vector<std::string> names;
+    std::copy_if(std::begin(kDefaultWorlds), std::end(kDefaultWorlds), std::back_inserter(names),
+                 [&](const std::string& name) { return isScene(folder / name); });
+    return names;
+}
+
+}
+
+SceneList::SceneList(const std::filesystem::path& directory, const std::filesystem::path& looseRecordings,
+                     const std::filesystem::path& defaultWorlds)
+    : defaultNames(defaultWorldsIn(defaultWorlds)),
+      directory_(directory),
+      looseRecordings_(looseRecordings),
+      defaultWorlds_(defaultWorlds) {}
 
 void SceneList::rescan() {
     std::vector<std::pair<std::filesystem::file_time_type, std::string>> found;

@@ -638,7 +638,9 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
 
 bool SceneEditor::hasUnsavedChanges() const {
     const auto saved = savedLayouts_.find(sceneName_);
-    return !wouldBeSavedAlike(layout_, saved != savedLayouts_.end() ? saved->second : emptyScene_);
+    if (saved != savedLayouts_.end() && wouldBeSavedAlike(layout_, saved->second)) return false;
+    const bool canBeEmpty = sceneName_.empty() || saved == savedLayouts_.end();
+    return !(canBeEmpty && wouldBeSavedAlike(layout_, emptyScene_));
 }
 
 void SceneEditor::save(const std::string& name, const SavedView& view) {
@@ -678,19 +680,18 @@ std::string SceneEditor::undoHint() const {
     return hasUnsavedChanges() ? " Undo brings back what was there." : "";
 }
 
-void SceneEditor::open(const std::string& name) {
+void SceneEditor::openFrom(const std::filesystem::path& folder, const std::string& nameThen, const std::string& news) {
     if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
     notice = {};
     workChangesWorld_ = true;
-    const std::filesystem::path folder = scenes.pathOf(name);
     const int firstId = nextId_;
     nextId_ += static_cast<int>(kMostPartsInScene);
-    work_.start("Opening " + name + "...",
-                [this, name, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+    work_.start("Opening " + folder.filename().string() + "...",
+                [this, nameThen, news, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         SavedScene scene;
         std::string error;
         const bool isOpened = openScene(folder, robot, firstId, cancelled, scene, error);
-        return [this, name, scene, isOpened, error] {
+        return [this, nameThen, news, scene, isOpened, error] {
             if (!isOpened) {
                 notice = {error, true};
                 return;
@@ -699,11 +700,11 @@ void SceneEditor::open(const std::string& name) {
             const std::string hint = undoHint();
             rememberSceneForUndo();
             layout_ = scene.layout;
-            sceneName_ = name;
-            savedLayouts_[name] = scene.layout;
+            sceneName_ = nameThen;
+            savedLayouts_[nameThen] = scene.layout;
             openedView_ = scene.view;
             selectNothing();
-            notice = {"Opened " + name + "." + hint, false};
+            notice = {news + hint, false};
         };
     });
 }

@@ -301,6 +301,7 @@ void followLeaving(MenuState& menu, SceneEditor& editor) {
     if (leaving.step != LeavingScene::Step::Agreed || leaving.to == LeavingScene::To::Quit) return;
     if (leaving.to == LeavingScene::To::NewScene) editor.startNewScene();
     if (leaving.to == LeavingScene::To::SavedScene) editor.open(leaving.sceneToOpen);
+    if (leaving.to == LeavingScene::To::DefaultWorld) editor.openCopyOfDefault(leaving.sceneToOpen);
     leaving = {};
 }
 
