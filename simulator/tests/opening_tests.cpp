@@ -942,6 +942,343 @@ void testArmOpens() {
     }
 }
 
+// ------------------------------------------------------------------- the arm pressed into a thing that opens
+//
+// A cabinet with its door is a tree of hinges, as two SO-101s are, so both rules of physics/world.cpp that let tangled trees
+// pass hold for it too: `letPassUntilApart` when physics begins or the lead jumps, and `letPassWhatIsCrushed` in every step.
+// On its path the arm goes just where the real one was measured, whatever is in the way; by its motors it pushes only as hard
+// as they can. These settle what each of those two arms does to a thing that opens.
+
+// An SO-101 that is led joint by joint, on its path or by its motors.
+struct LedArmScene {
+    ArmScene scene;
+    std::vector<double> at;  // Where its joints are led, one for each of the model.
+
+    LedArmScene(const std::vector<double>& start, bool isOnPath) : scene(start, kArmMotors, false), at(start) {
+        leadOnPath(isOnPath);
+    }
+    World& world() { return scene.world; }
+    const World& world() const { return scene.world; }
+    // As LedArm does: what it was inside of while it went where it liked, it leaves calmly once its motors take over.
+    void leadOnPath(bool isOnPath) {
+        for (int k = 0; k < kJointCount; ++k) scene.world.setOnPath(scene.hinge(k), isOnPath);
+        if (!isOnPath) scene.world.letPassUntilApart(scene.arm.base);
+    }
+    // Leads every joint evenly to `to`, and calls `watch` after each step.
+    void leadTo(const std::vector<double>& to, double seconds, const std::function<void()>& watch = {}) {
+        const long steps = std::max(1L, stepsIn(seconds));
+        const std::vector<double> from = at;
+        for (long i = 1; i <= steps; ++i) {
+            const std::vector<double> before = at;
+            for (size_t j = 0; j < at.size(); ++j) at[j] = from[j] + (to[j] - from[j]) * (static_cast<double>(i) / steps);
+            for (int k = 0; k < kJointCount; ++k) {
+                const int joint = armFiles().arm.jointMaps[k].modelJoint;
+                scene.world.setGoal(scene.hinge(k), {at[joint], (at[joint] - before[joint]) / kStep});
+            }
+            scene.world.step();
+            if (watch) watch();
+        }
+    }
+    void stay(double seconds, const std::function<void()>& watch = {}) { leadTo(at, seconds, watch); }
+    // The middle between its fingers, in the room.
+    Vec3 fingers() const { return (scene.world.pose(scene.body("gripper_link")) * Pose{{-0.003, 0, -0.092}, {}}).position; }
+};
+
+// Reaching forward and down, so that the fingers sweep round at the height of a thing that stands on the floor.
+std::vector<double> reachingAt(double panDegrees) { return modelAngles({panDegrees, -50, 80, 20, 0, 0}); }
+
+// Where the fingers would be for a pose of the model, before physics has moved anything. As arm_opens.h holds a bar.
+Vec3 fingersAt(const std::vector<double>& model) {
+    const Pose gripper = armFiles().onFloor * poseOf(forwardKinematics(armFiles().arm.robot, model)[armFiles().arm.gripperLink]);
+    return (gripper * Pose{{-0.003, 0, -0.092}, {}}).position;
+}
+
+// The upright axis that the pan turns the arm about: the fingers at two pans half a turn apart are on either side of it.
+Vec3 panAxis() { return (fingersAt(reachingAt(0)) + fingersAt(reachingAt(180))) * 0.5; }
+
+// A thing that stands in the way of that sweep, with its front towards the arm. The fingers sweep `overlap` metres past its
+// near side, so `overlap` of half its depth is a graze and all of it drives them through its middle. Its middle is at `height`.
+Pose inTheWayAt(double panDegrees, Vec3 size, double overlap, double height, const Quat& extra = {}) {
+    const Vec3 fingers = fingersAt(reachingAt(panDegrees)), axis = panAxis();
+    const Vec3 out = normalize(Vec3{fingers.x - axis.x, fingers.y - axis.y, 0});
+    const Vec3 middle = Vec3{fingers.x, fingers.y, 0} + out * (size.x / 2 - overlap);
+    return {{middle.x, middle.y, height}, about({0, 0, 1}, panDegrees) * extra};
+}
+
+// Turned so that the sweep across it presses the piece on its hinge the way that hinge lets it go. A door already swings about
+// an upright axis; a drawer's front has to face across the sweep to slide along it.
+Quat turnedSoItGivesWay(const Kind& kind) { return kind.make == cabinetWithDrawer ? about({0, 0, 1}, 90) : Quat{}; }
+
+// Reaching forward and rising: the fingers go up by nearly 100 mm at the same reach, which is the way a lid opens.
+std::vector<double> liftingAt(double liftDegrees) { return modelAngles({0, liftDegrees, 80, 20, 0, 0}); }
+
+// A thing turned `turn` and so placed that its handle, where it stands while the thing is open by so much, is at `place`.
+Pose withHandleAt(const Openable& plan, double opened, const Quat& turn, Vec3 place) {
+    return {place - mat3Of(turn) * (openedBy(plan, opened) * plan.handle).position, turn};
+}
+
+// How high the piece that hangs on the hinge is in the thing: a lid lies on top, a door and a drawer front stand up its height.
+double heightOfMoving(const Kind& kind) { return kind.make == boxWithLid ? kind.size.z / 2 - kWall / 2 : 0; }
+
+// The same, anchored at the height at which the fingers meet the piece that hangs on its hinge.
+Pose inTheArmsWayAt(double panDegrees, const Kind& kind, double overlap) {
+    return inTheWayAt(panDegrees, kind.size, overlap, fingersAt(reachingAt(panDegrees)).z - heightOfMoving(kind));
+}
+
+// How far a place of the room is inside the outer sides of a thing that stands at `stands`. Less than 0 outside it.
+double insideBy(const Pose& stands, Vec3 size, Vec3 place) {
+    const Vec3 at = (opposite(stands) * Pose{place, {}}).position;
+    return std::min({size.x / 2 - std::fabs(at.x), size.y / 2 - std::fabs(at.y), size.z / 2 - std::fabs(at.z)});
+}
+
+// What the arm did to the bodies of a thing while it was watched.
+struct Pressed {
+    double deepest = 0;  // The most they were inside each other, in metres, as a number below 0.
+    double force = 0, fastest = 0;
+    double past = 0;    // How far its hinge was pressed beyond an end stop.
+    double inside = 0;  // The deepest the fingers got inside its outer sides.
+    long steps = 0, touchedSteps = 0;
+    long ghostSteps = 0;  // Steps in which the fingers were inside its outer sides and yet nothing touched: it was a ghost.
+};
+void note(Pressed& pressed, const ArmScene& scene, const std::vector<int>& bodies) {
+    const auto isIts = [&](int body) { return std::find(bodies.begin(), bodies.end(), body) != bodies.end(); };
+    bool touched = false;
+    for (const Touch& touch : scene.world.touches()) {
+        if (!(isIts(touch.bodyA) || isIts(touch.bodyB))) continue;
+        if (!(scene.isOfArm(touch.bodyA) || scene.isOfArm(touch.bodyB))) continue;
+        pressed.deepest = std::min(pressed.deepest, touch.gapMetres);
+        pressed.force = std::max(pressed.force, touch.forceNewtons);
+        touched = true;
+    }
+    for (int body : bodies) pressed.fastest = std::max(pressed.fastest, fastestOf(scene.world, body));
+    ++pressed.steps;
+    pressed.touchedSteps += touched ? 1 : 0;
+}
+// The same, with how far its hinge went past an end stop, how deep the fingers are in it, and whether it was a ghost just then.
+void noteThing(Pressed& pressed, const LedArmScene& arm, const Kind& kind, const Openable& plan, const OpenableInWorld& thing) {
+    const long touchedBefore = pressed.touchedSteps;
+    note(pressed, arm.scene, {thing.frame, thing.moving});
+    const double angle = arm.world().angle(thing.hinge);
+    pressed.past = std::max({pressed.past, plan.hinge.lowest - angle, angle - plan.hinge.highest});
+    const double inside = insideBy(arm.world().pose(thing.frame), kind.size, arm.fingers());
+    pressed.inside = std::max(pressed.inside, inside);
+    if (inside > 0 && pressed.touchedSteps == touchedBefore) ++pressed.ghostSteps;
+}
+
+// 1: an arm on its path pushes a loose cabinet along, as it pushes a loose box of the same size and weight. One deep moment
+// must not make a ghost of it.
+void testPushesALooseCabinet() {
+    test("open: an arm on its path pushes a loose cabinet as far as a loose box of the same size and weight, at every speed the "
+         "real arm can manage");
+    const double kFrom = -10, kStands = 15, kTo = 45;  // Degrees of pan: where the sweep begins, where the thing is, and the end.
+    // Grazing its near side, and driven right through its middle, where it is caught deeply for as long as the sweep lasts.
+    for (const double overlap : {0.02, kCabinet.x / 2}) {
+        // Degrees a second: slow, the pace of nearly all of the real arm's log, and the fastest any joint of it was measured at
+        // (tests/real_runs.txt; streamer/ drives it once a second, so these are means over a second).
+        for (const double degreesPerSecond : {10.0, 42.0, 46.0}) {
+            double went[2] = {0, 0};
+            Pressed pressed[2];
+            for (const int isCabinet : {0, 1}) {
+                LedArmScene arm(reachingAt(kFrom), true);
+                const Openable plan = made(kKinds[1]);  // The cabinet with its door.
+                const Pose stands = inTheWayAt(kStands, kCabinet, overlap, kCabinet.z / 2);  // Standing on the floor.
+                std::vector<Piece> all = plan.frame.pieces;
+                all.insert(all.end(), plan.moving.pieces.begin(), plan.moving.pieces.end());
+                std::vector<int> bodies;
+                if (isCabinet) {
+                    const OpenableInWorld thing = addOpenable(arm.world(), plan, stands);
+                    bodies = {thing.frame, thing.moving};
+                } else {
+                    BodyPlan only = bodyOf(box(kCabinet), stands, physicsOf(kPlastic));
+                    only.mass = massOfBox(massOf(all).kg, kCabinet);  // The same size and the same weight.
+                    bodies = {arm.world().add(only)};
+                }
+                const auto watch = [&] {
+                    Pressed& own = pressed[isCabinet];
+                    const long touchedBefore = own.touchedSteps;
+                    note(own, arm.scene, bodies);
+                    const double inside = insideBy(arm.world().pose(bodies[0]), kCabinet, arm.fingers());
+                    own.inside = std::max(own.inside, inside);
+                    if (inside > 0 && own.touchedSteps == touchedBefore) ++own.ghostSteps;
+                };
+                arm.leadTo(reachingAt(kTo), (kTo - kFrom) / degreesPerSecond, watch);
+                arm.stay(0.5, watch);
+                const Vec3 moved = arm.world().pose(bodies[0]).position - stands.position;
+                went[isCabinet] = std::hypot(moved.x, moved.y);
+            }
+            std::printf("      %-7s at %3.0f degrees a second: the box went %6.1f mm and the cabinet %6.1f mm; they were %.2f and "
+                        "%.2f mm inside the arm, and ghosts in %ld and %ld of %ld steps\n", overlap < 0.05 ? "grazed" : "driven at",
+                        degreesPerSecond, went[0] * 1000, went[1] * 1000, pressed[0].deepest * -1000, pressed[1].deepest * -1000,
+                        pressed[0].ghostSteps, pressed[1].ghostSteps, pressed[1].steps);
+            const std::string where = number(overlap) + " m in at " + number(degreesPerSecond) + " degrees a second: ";
+            CHECK_MSG(went[0] > 0.02, where + "the box went only " + number(went[0]) + " m");
+            CHECK_MSG(went[1] > 0.6 * went[0], where + "the cabinet went " + number(went[1]) + " m and the box " + number(went[0]));
+            CHECK_MSG(pressed[1].ghostSteps == 0, where + "the cabinet was a ghost in " + number(pressed[1].ghostSteps) + " steps");
+        }
+    }
+}
+
+// 2: a door, a lid or a drawer that is in the way and can still move gives way along its hinge instead of being gone through.
+void testTurnsWhatCanStillMove() {
+    test("open: an arm on its path turns a door, a lid and a drawer that are in its way and can still move");
+    for (const Kind& kind : kKinds) {
+        const Openable plan = made(kind);
+        // Only a little open, so that the piece on its hinge still stands where the arm goes, with room along the hinge both ways.
+        const double opened = 0.15 * plan.hinge.highest;
+        // A door and a drawer give way to a sweep across them. A lid opens upwards, so there the arm rises through its handle.
+        const bool isLid = kind.make == boxWithLid;
+        const std::vector<double> from = isLid ? liftingAt(-70) : reachingAt(-10);
+        const std::vector<double> to = isLid ? liftingAt(-90) : reachingAt(45);
+        // Its frame is anchored, so that only what hangs on the hinge can give way.
+        const Pose stands = isLid ? withHandleAt(plan, opened, {}, fingersAt(liftingAt(-78)))
+                                  : inTheWayAt(15, kind.size, 0.015, fingersAt(reachingAt(15)).z, turnedSoItGivesWay(kind));
+        LedArmScene arm(from, true);
+        const OpenableInWorld thing = addOpenable(arm.world(), plan, stands, Motion::Still, opened);
+        const double was = arm.world().angle(thing.hinge);
+        Pressed pressed;
+        const auto watch = [&] { noteThing(pressed, arm, kind, plan, thing); };
+        arm.leadTo(to, isLid ? 1.0 : 55 / 42.0, watch);
+        arm.stay(0.5, watch);
+        const double moved = arm.world().angle(thing.hinge) - was, unit = plan.hinge.slides ? 1000 : 1 / kRadiansPerDegree;
+        std::printf("      %-6s: the arm moved it by %6.1f %s of %5.1f, pressing with up to %6.1f N, a ghost in %ld of %ld steps\n",
+                    kind.name, moved * unit, plan.hinge.slides ? "mm" : "degrees", plan.hinge.highest * unit, pressed.force,
+                    pressed.ghostSteps, pressed.steps);
+        // Its anchored frame is gone through, as rule 3 says, so the ghost steps below only count the arm inside that. What says
+        // that the piece on the hinge was not gone through is that the arm moved it.
+        CHECK_MSG(std::fabs(moved) > 0.08 * plan.hinge.highest, std::string(kind.name) + " moved by " + number(moved));
+        CHECK_MSG(pressed.past < (plan.hinge.slides ? 0.002 : 2 * kRadiansPerDegree),
+                  std::string(kind.name) + " was pressed past its end stop by " + number(pressed.past));
+    }
+}
+
+// 3: what cannot give way is gone through, as everything else that stands still is. No hinge is pressed past its end stop, and
+// nothing is thrown when the arm leaves or its motors take over in the middle of it.
+void testGoesThroughWhatCannotGiveWay() {
+    test("open: an arm on its path goes through an anchored thing that opens, presses no hinge past its end stop, and throws "
+         "nothing when it leaves or its motors take over inside it");
+    for (const Kind& kind : kKinds) {
+        for (const double share : {0.0, 0.5, 1.0}) {  // Shut against one end stop, half open, and wide open against the other.
+            for (const bool motorsTakeOver : {false, true}) {
+                if (share != 0.0 && !motorsTakeOver) continue;  // The way out is the same for all three.
+                LedArmScene arm(reachingAt(-10), true);
+                const Openable plan = made(kind);
+                // The fingers are driven right through its middle, where nothing can get out of their way.
+                const OpenableInWorld thing = addOpenable(arm.world(), plan, inTheArmsWayAt(15, kind, kind.size.x / 2),
+                                                          Motion::Still, share * plan.hinge.highest);
+                Pressed pressed;
+                const auto watch = [&] { noteThing(pressed, arm, kind, plan, thing); };
+                arm.leadTo(reachingAt(15), 25 / 42.0, watch);  // Into it, until its fingers are at its middle.
+                Pressed after;
+                const auto watchAfter = [&] { noteThing(after, arm, kind, plan, thing); };
+                if (motorsTakeOver) {
+                    arm.leadOnPath(false);
+                    arm.stay(1.0, watchAfter);
+                } else {
+                    arm.leadTo(reachingAt(-10), 25 / 42.0, watchAfter);  // It leaves again.
+                    arm.stay(0.5, watchAfter);
+                }
+                const char* ending = motorsTakeOver ? "its motors took over inside it" : "it left again";
+                std::printf("      %-6s open by %.1f: the fingers got %4.1f mm inside it, pressed with up to %9.1f N, a ghost in "
+                            "%3ld of %3ld steps, past an end stop by %.1e; then %s and nothing went faster than %.3f m/s\n",
+                            kind.name, share, pressed.inside * 1000, pressed.force, pressed.ghostSteps, pressed.steps,
+                            pressed.past, ending, after.fastest);
+                const std::string where = std::string(kind.name) + " open by " + number(share) + ": ";
+                CHECK_MSG(pressed.ghostSteps > 0, where + "the arm never went through it");
+                CHECK_MSG(pressed.past < (plan.hinge.slides ? 0.002 : 2 * kRadiansPerDegree),
+                          where + "it was pressed past its end stop by " + number(pressed.past));
+                CHECK_MSG(after.fastest < 0.1, where + std::string(ending) + " and it went at " + number(after.fastest) + " m/s");
+            }
+        }
+    }
+}
+
+// 4: an arm that begins inside one of the three goes through it calmly until it is out. After that it touches it again.
+void testBeginsInsideOne() {
+    test("open: an arm that begins inside a thing that opens comes out of it calmly, and touches it again once it is out");
+    for (const Kind& kind : kKinds) {
+        LedArmScene arm(reachingAt(0), false);  // Its motors hold it, as they do once Play has begun.
+        const Openable plan = made(kind);
+        const Pose stands = inTheWayAt(0, kind.size, kind.size.x / 2, kind.size.z / 2);  // On the floor, right around its fingers.
+        const OpenableInWorld thing = addOpenable(arm.world(), plan, stands);
+        arm.world().letPassUntilApart(arm.scene.arm.base);  // As ScenePhysics does when physics begins.
+        Pressed leaving;
+        const auto watchLeaving = [&] { noteThing(leaving, arm, kind, plan, thing); };
+        arm.stay(0.5, watchLeaving);
+        arm.leadTo(reachingAt(-50), 50 / 42.0, watchLeaving);  // Out of it.
+        arm.stay(0.5, watchLeaving);
+        const double flung = length(arm.world().pose(thing.frame).position - stands.position);
+        Pressed again;
+        const auto watchAgain = [&] { note(again, arm.scene, {thing.frame, thing.moving}); };
+        arm.leadTo(reachingAt(0), 50 / 42.0, watchAgain);  // And into it again.
+        arm.stay(0.5, watchAgain);
+        std::printf("      %-6s: while the arm came out it went %5.1f mm at up to %.3f m/s and was pressed with %.2f N; pressing "
+                    "it again took %5.1f N\n", kind.name, flung * 1000, leaving.fastest, leaving.force, again.force);
+        CHECK_MSG(flung < 0.03, std::string(kind.name) + " was flung " + number(flung) + " m while the arm came out");
+        CHECK_MSG(leaving.fastest < 0.25, std::string(kind.name) + " went at " + number(leaving.fastest) + " m/s while the arm came out");
+        CHECK_MSG(again.force > 0.1, std::string(kind.name) + " was not touched again, only " + number(again.force) + " N");
+    }
+}
+
+// 5: an arm driven by its motors never goes through any of the three, however hard it presses, unless it began inside.
+void testMotorsNeverGoThrough() {
+    test("open: an arm driven by its motors alone never goes through a thing that opens, however hard it presses");
+    for (const Kind& kind : kKinds) {
+        LedArmScene arm(reachingAt(-10), false);
+        const Openable plan = made(kind);
+        // Anchored, so that it cannot give way at all, and the motors have only the arm to move.
+        const OpenableInWorld thing = addOpenable(arm.world(), plan, inTheArmsWayAt(15, kind, kind.size.x / 2), Motion::Still);
+        Pressed pressed;
+        const auto watch = [&] { noteThing(pressed, arm, kind, plan, thing); };
+        arm.leadTo(reachingAt(60), 70 / 42.0, watch);  // Its goal is well on the other side of it.
+        arm.stay(2.0, watch);  // And it keeps pressing there.
+        const double stoppedAt = insideBy(arm.world().pose(thing.frame), kind.size, arm.fingers());
+        std::printf("      %-6s: the fingers got %5.2f mm inside it and ended %5.2f mm inside, pressing with up to %5.1f N\n",
+                    kind.name, pressed.inside * 1000, stoppedAt * 1000, pressed.force);
+        CHECK_MSG(pressed.inside < 0.005, std::string(kind.name) + ": the fingers got " + number(pressed.inside) + " m into it");
+        CHECK_MSG(pressed.past < (plan.hinge.slides ? 0.002 : 2 * kRadiansPerDegree),
+                  std::string(kind.name) + " was pressed past its end stop by " + number(pressed.past));
+    }
+}
+
+// Measured, not decided: the real gripper closes all the way on air, where a handle is only on screen. The arm on screen goes
+// just as the real one is measured, so its fingers shut through the bar. This says what becomes of the handle.
+void measureClosingThroughAHandle() {
+    test("open: what becomes of a handle when the arm that follows the real one shuts its gripper right through it");
+    ArmOpens arm;
+    World& world = arm.scene.world;
+    for (int k = 0; k < kJointCount; ++k) world.setOnPath(arm.scene.hinge(k), true);
+    const int gripperJoint = armFiles().arm.jointMaps[kGripper].modelJoint;
+    const double shutRight = armFiles().arm.robot.joints[gripperJoint].lower;  // As far as the real gripper goes on air.
+    std::vector<Pressed> pressed(arm.things.size());
+    std::vector<double> opened(arm.things.size(), 0);
+    while (world.seconds() < arm.secondsInAll() + 2) {
+        arm.aim(world);
+        for (const ArmOpens::Thing& thing : arm.things) {  // From taking hold until it lets go, it shuts all the way.
+            if (world.seconds() >= thing.began && world.seconds() < thing.ended - ArmOpens::kLetGo) {
+                world.setGoal(arm.scene.hinge(kGripper), {shutRight, 0});
+            }
+        }
+        world.step();
+        for (size_t i = 0; i < arm.things.size(); ++i) {
+            const ArmOpens::Thing& thing = arm.things[i];
+            note(pressed[i], arm.scene, {thing.inWorld.frame, thing.inWorld.moving});
+            if (world.seconds() < thing.ended) opened[i] = world.angle(thing.inWorld.hinge);
+        }
+    }
+    for (size_t i = 0; i < arm.things.size(); ++i) {
+        const ArmOpens::Thing& thing = arm.things[i];
+        const double unit = thing.plan.hinge.slides ? 1000 : 1 / kRadiansPerDegree;
+        const double moved = length(world.pose(thing.inWorld.frame).position - thing.stands.position);
+        std::printf("      %-6s: the fingers pressed the bar with up to %9.1f N and were %5.2f mm into it; the thing ended %6.1f "
+                    "%s open of %5.1f, its frame went %6.1f mm, and nothing of it ever went faster than %.2f m/s\n", thing.name,
+                    pressed[i].force, pressed[i].deepest * -1000, opened[i] * unit, thing.plan.hinge.slides ? "mm" : "degrees",
+                    thing.opens * unit, moved * 1000, pressed[i].fastest);
+        // Nothing is decided here. It must only stay a world that can be drawn and gone on with.
+        CHECK_MSG(std::isfinite(moved) && moved < 2.0, std::string(thing.name) + " left the room: " + number(moved) + " m");
+        CHECK_MSG(std::isfinite(world.angle(thing.inWorld.hinge)), std::string(thing.name) + " has no angle any more");
+    }
+}
+
 }
 
 void testSlides() {
@@ -962,6 +1299,12 @@ void testThingsThatOpen() {
     testFullDrawer();
     testOpenablesRest();
     testArmOpens();
+    testPushesALooseCabinet();
+    testTurnsWhatCanStillMove();
+    testGoesThroughWhatCannotGiveWay();
+    testBeginsInsideOne();
+    testMotorsNeverGoThrough();
+    measureClosingThroughAHandle();
 }
 
 // The slowest picture of each, in ms.
