@@ -13,6 +13,7 @@ In grey levels of 255, lower is calmer:
     specks   pixels in a million that stand out from those around by over 24, where the finished picture has none
     shine    the same as blotch on bare metal, which blotch leaves out
     dark     spots of 0.6 to 12 pixels on dark parts such as the servos, which blotch leaves out too
+    flicker  how much shine and dark together change from one picture to the next
     all      the difference of all pixels, root mean square
 
 Only the moments that every version has are compared. --where tells what share of the blotches lies on which surface, and how strong they are there.
@@ -28,7 +29,7 @@ import cv2
 import numpy as np
 
 PAPER, TABLE, DARK, PLASTIC, METAL, OTHER = range(1, 7)
-NAMES = ["blotch", "boil", "grain", "patch", "specks", "shine", "dark", "all"]
+NAMES = ["blotch", "boil", "grain", "patch", "specks", "shine", "dark", "flicker", "all"]
 BLOCK = 16
 
 
@@ -107,16 +108,19 @@ def compare(job):
     flat, plastic, metal, dark = zones(still, raw(surfaces))
     here = flat | plastic
     blotch = spots(difference, (flat, plastic), 2, 12)
-    boil = np.nan
+    boil = flicker = np.nan
     if following:
         moving_next, finished_next, surfaces_next = following
         still_next = grey(finished_next)
-        flat_next, plastic_next, *_ = zones(still_next, raw(surfaces_next))
-        blotch_next = spots(grey(moving_next, still.shape) - still_next, (flat_next, plastic_next), 2, 12)
+        difference_next = grey(moving_next, still.shape) - still_next
+        flat_next, plastic_next, metal_next, dark_next = zones(still_next, raw(surfaces_next))
+        blotch_next = spots(difference_next, (flat_next, plastic_next), 2, 12)
         boil = rms(blotch_next - blotch, here & (flat_next | plastic_next))
+        change = spots(difference_next, (metal_next, dark_next), 0.6, 12) - spots(difference, (metal, dark), 0.6, 12)
+        flicker = rms(change, (metal & metal_next) | (dark & dark_next))
     row = [rms(blotch, here), boil, rms(spots(difference, (flat, plastic), 0.6, 2), here), worst_blocks(blotch, here),
            float(specks_in(still + difference, still).mean() * 1e6), rms(spots(difference, (metal,), 2, 12), metal),
-           rms(spots(difference, (dark,), 0.6, 12), dark), rms(difference, np.ones_like(here))]
+           rms(spots(difference, (dark,), 0.6, 12), dark), flicker, rms(difference, np.ones_like(here))]
     energy = float((blotch[here] ** 2).sum())
     by_kind = []
     for number in (PAPER, TABLE, PLASTIC):
