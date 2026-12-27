@@ -11,7 +11,7 @@
    unless the user asks.
 
 ## How it fits together
-- The real arm (serial port) or a recording (`streamer/recordings/*.txt`) -> `streamer/stream_angles.py` -> UDP on 127.0.0.1:18400, one line of text a sample
+- The real arm (serial port) or a recording (`scenes/NAME/recordings/*.txt`; of a world that is not saved `streamer/recordings/*.txt`) -> `streamer/stream_angles.py` -> UDP on 127.0.0.1:18400, one line of text a sample
   -> `UdpReceiver` in `udp.cpp` -> `runWindow` in `app/run_window.cpp` -> `forwardKinematics` -> a list of `DrawItem` (`scene.h`) -> `Renderer` -> the picked `Style`.
 - `simulator/src/main.cpp` reads the options, loads the arm and picks what to do. The program itself is in `simulator/src/app/`: `run_window.cpp` has the frame loop,
   the files around it the menu, the camera and what feeds the arm. It starts the Python scripts as child processes.
@@ -20,10 +20,10 @@
 ## To change X, look in Y (paths from `simulator/`)
 | X | Y |
 |---|---|
-| Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home: `src/app/home_page.cpp` (tools, buttons, questions), `explorer.cpp` (the tree and its search), `properties.cpp` (the sections of what is picked); Toolbox: `toolbox_page.cpp` (the table of things that can be added); World: `world_page.cpp`; Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics: `physics_bar.cpp` |
+| Menu: the rail and the pages behind it | the table `kRailPages` and the layout around the pages: `src/app/menu.cpp`; Home: `src/app/home_page.cpp` (tools, buttons, questions), `explorer.cpp` (the tree and its search), `properties.cpp` (the sections of what is picked); Toolbox: `toolbox_page.cpp` (the table of things that can be added); World: `world_page.cpp`, with the list of worlds from `world_list.cpp` (Home's section "World" is in it too); Arm, Recordings, View, Keys, and what they share (`Column`, lists): `menu_pages.cpp`; the bar of buttons for physics: `physics_bar.cpp` |
 | Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`), `src/icons.cpp` (`Icon`, and `Picture` for the Toolbox); typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
 | What the menu says | `src/app/status_text.cpp` (`followMessages`): what the arm does or is asked about is pinned at the top of every page with its buttons (`drawPinned` in `menu_pages.cpp`), the rest is shown for a while over the 3D view |
-| The window's title, with the branch in it | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
+| The window's title: only the branch and "physics sim", and the length of a video while one is recorded | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
 | What is drawn over the 3D view | `src/app/overlay.cpp` |
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); the camera on the wrist, its place, direction and field of view: `kWristCamera` there; gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `onKey`, `readPointer`; what a key does: `src/app/run_window.cpp`; the list in the menu: `drawKeysPage` |
@@ -34,7 +34,7 @@
 | Keeping the arm off every table and the floor | `src/app/arm_collision.cpp` (`Surfaces`, `ArmCollision` reads the scene itself, there is no copy): `surfacePenetrationMetres`, `wouldHitArm`. The arm is not stopped by other parts, they are only marked |
 | Parts in the 3D view: picking, dragging, lifting, the frames around them | `src/app/part_in_view.cpp`; the handles of Scale and Rotate: `src/app/part_handles.cpp`; from the mouse to the room and the box around a part: `src/app/view_of_scene.cpp`; the tool in hand and what it holds: `src/app/tool_in_hand.h`; what is drawn of the scene: `src/app/scene_items.cpp`, `src/part_mesh.cpp`, `src/shapes.cpp`, `Role::Object` in `src/scene.h` |
 | Reading a part's STL file, or several as one part, and what is said about a bad one | `src/part_file.cpp` (`readPartFiles`); beside the window's thread: `src/app/background_work.h`; what the styles need of it: `src/ready_mesh.cpp`; the Mac's file panel: `src/app/choose_files.mm` |
-| Saved scenes | `src/scene_file.cpp` (`saveScene`, `openScene`), a folder in `scenes/` with `scene.xml` and its STL files; the list of them: `src/app/scene_list.cpp` |
+| Worlds (on screen a scene is called a world) | saved in `src/scene_file.cpp` (`saveScene`, `openScene`), each a folder in `scenes/` with `scene.xml` and its STL files; its view, light and time speed: `SavedView`; the list of them: `src/app/scene_list.cpp`; copying, renaming, deleting: `src/app/scene_editor_worlds.cpp`, on the disk `src/world_files.cpp` and `src/trash.mm` (the Mac's Trash) |
 | Meshes, and when they are forgotten | `src/mesh_list.h` (`MeshList`), `MeshHandle` in `src/scene.h`; the copies: `forgetUnusedMeshes` in `studio.cpp`, `forgetShapesLongUnused` in `src/pathtracer/chip.mm` |
 | STL loading and smooth normals | `src/stl.cpp`, `src/normals.cpp` and its steps in `src/normals/`; worked out in the build by `src/normalstore.cpp`, `tools/make_normals.cpp` |
 | The arm model | `model/so101_new_calib.urdf`, `model/assets/`; loader `src/urdf.cpp`; streamed joints to model joints: `joint_map.txt`, `src/jointmap.cpp`, `src/app/arm_model.cpp` |
@@ -42,6 +42,7 @@
 | Joint math | `src/kinematics.cpp` (forward), `src/ik.cpp` (inverse), `src/math3d.h`; the gripper target: `src/app/gripper_target.cpp` |
 | Self collision | `src/selfcollision.cpp`; with its margin: `selfPenetrationWithMarginMetres` in `src/app/arm_collision.cpp` |
 | Whether a recording goes into the table that is set | `src/app/recording_check.cpp`; said in `src/app/status_text.cpp` |
+| The recordings of the world that is open, and `demo`, which is in every world | `src/app/recording_list.cpp` (`RecordingList::pathOf`: only whole paths go to the scripts, as two worlds can have one of the same name), `SceneList::recordingsOf`; those of no world are added with the button of `drawThoseOfNoWorld` in `menu_pages.cpp`; brought along when a world is saved: `moveRecordings` and `copyRecordings` in `src/world_files.cpp`; no world is left while one runs: `recordingIsGoingOn` |
 | What feeds the arm: starting, stopping, recording, going back to rest | `src/app/arm_session.h` (`ArmSession`, `Source`, `ReturnToRest`), `arm_session.cpp`; the arm on screen: `arm_session_motion.cpp`. **With no arm in the scene `start` begins nothing and `sendPose` sends nothing**, whoever asks |
 | The arm on screen that sliders move | `src/simulated_arm.cpp` |
 | Saving pictures and videos | `src/app/captures.cpp` (`Captures`); `src/png.cpp`, `src/video.mm` |
@@ -90,15 +91,16 @@ No arm:
 
 | Test | Covers |
 |---|---|
-| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `placement_tests.cpp`: dragging, stacking, overlaps; `scene_physics_tests.cpp`: a placed scene that falls; `loose_scene_tests.cpp`: one whose SO-101s nobody anchored (the scene that both begin with: `scene_with_arm.h`); `touching_tests.cpp`: whether solids are inside each other; `session_tests.cpp`: which scripts `ArmSession` starts and what it sends them, with stand-ins; helpers: `unit_testing.h` |
+| `simulator/build/simulator_tests` (`simulator/tests/unit_tests.cpp`) | STL, URDF, math, kinematics, collisions, simulated arm, the gliding camera, UDP, PNG, child processes; `scene_tests.cpp`: tables and protection, part files, saved scenes; `world_tests.cpp`: worlds copied, renamed, listed, their recordings moved, and killed in the middle of that; `placement_tests.cpp`: dragging, stacking, overlaps; `scene_physics_tests.cpp`: a placed scene that falls; `loose_scene_tests.cpp`: one whose SO-101s nobody anchored (the scene that both begin with: `scene_with_arm.h`); `touching_tests.cpp`: whether solids are inside each other; `session_tests.cpp`: which scripts `ArmSession` starts and what it sends them, with stand-ins; helpers: `unit_testing.h` |
 | `simulator/build/pathtracer_tests [words]` (`pathtracer_tests.cpp`, `engine_tests.cpp`, `job_tests.cpp`) | rays, materials, light; processor and graphics chip against exact answers |
 | `simulator/build/physics_tests [words]` (`physics_tests.cpp`) | the physics against formulas; `--timing` for its speed, also with the arm, `--sizes` for how small things may be; `hinge_tests.cpp`: hinges and motors (`hinge`, `motor`); `hollow_tests.cpp`: what is hollow (`pieces`: cutting a mesh, `hollow`: cups and bins); `arm_tests.cpp`: the arm with its motors (`arm`), against `arm_weights.py`, which adds up what each link weighs from its parts, `arm_torques.py`, which adds up weight times lever from the URDF, and `real_sag.txt`, how far the real arm sagged; `loose_tests.cpp`: hinges on a body that nothing holds (`loose hinge`) and the arm on its loose base (`loose arm`), against `arm_tipping.py`, which works out from the weights and the base's outline when it tips; the arm that both test: `arm_scene.h` |
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, building a scene (`build_`, `home_`, `explorer`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
 | `simulator/test_play_arm.py [words]` | the arm in it: it sags, pushes, is stopped, grips and lets slip, shows its motors' loads, and what the real arm is sent is the same byte for byte with physics on and off. Without the arm nothing that could reach the real one is started |
-| `simulator/test_play_loose.py [words]` | SO-101s that nobody anchored, in the real program: Anchor, saving, that they stand, tip over (the demo too) and are shown where they lie, that the base stays put while the real arm is shown, and that older scenes open anchored |
-| `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Stop, what is locked meanwhile, saving, and parts that fall, slide, tip and come to rest |
+| `simulator/test_play_loose.py [words]` | SO-101s that nobody anchored, in the real program: Anchor, saving, that they stand, tip over (the demo too) and are shown where they lie, that the base stays put while the real arm is shown, and that older worlds open anchored |
+| `simulator/test_worlds.py [words]` | worlds in the real program: saving, opening, copying, renaming, deleting them, and the recordings of each |
+| `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Stop, what is locked meanwhile, saving, and parts that fall, slide, tip and come to rest. With `--alone` only what measures speed, with `--shared` the rest, as `test_menu.py` |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 | `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |
 

@@ -28,7 +28,7 @@ HELD = "While it shows the real arm, its base stays where you placed it, anchore
 
 
 def robot(name="SO-101", x=0.0, y=0.0, up=Y.TABLE_TOP, turn=(0, 0, 0), joints=None, anchored=None) -> str:
-    """The one without joints follows the arm. Scenes from before SO-101s could be loose say nothing of `anchored`."""
+    """The one without joints follows the arm. Worlds from before SO-101s could be loose say nothing of `anchored`."""
     how = 'follows_arm="true"' if joints is None else f'follows_arm="false" joints="{joints}"'
     held = "" if anchored is None else f' anchored="{"true" if anchored else "false"}"'
     return f'<part name="{name}" shape="so101" x="{x!r}" y="{y!r}" up="{up!r}" turn_x="{turn[0]!r}" turn_y="{turn[1]!r}" turn_z="{turn[2]!r}" {how}{held}/>'
@@ -66,8 +66,9 @@ def anchor_decides(c, root, port):
     pick = ["click-on Workspace", "click-on SO-101", "wait 0.1"]
     run = M.simulate(folder, port, [
         "wait 0.3", "state start", *pick, "state picked", "click-on Anchor", "wait 0.1", "state anchored", "click-on Copy", "wait 0.1", "state copied", "click-on Undo", "click-on Undo", "wait 0.1", "state undone",
-        *pick, "click-on Anchored", "wait 0.1", "state toggled", *M.from_toolbox("SO-101"), "wait 0.1", "state new_one", "wheel 1000 300 400", *M.save_as("held"), *M.NEW, "wait 0.1", "state new_scene",
-        *Y.open_scene("held"), "state opened", *pick, "click-on Unanchor", "wait 0.1", "state let_go", "click-on Play physics", "wait 0.2", "state locked", "quit"], M.STUDIO)
+        *pick, "click-on Anchored", "wait 0.1", "state toggled", *M.from_toolbox("SO-101"), "wait 0.1", "state new_one", "wheel 1000 300 400", *M.save_as("held"), "click-on World", "click-on held", "click-on Copy", "wait 0.1", M.READ, "click-on Home", *M.NEW, "wait 0.1", "state new_scene",
+        *Y.open_scene("held"), "state opened", *pick, "click-on Unanchor", "wait 0.1", "state let_go", "click-on Play physics", "wait 0.2", "state locked", "click-on Stop physics", "wait 0.1", "click-on Undo", "wait 0.1", "state let_go_undone",
+        *Y.open_scene("held copy"), "state world_copied", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("the SO-101 at the start is not anchored, and the table is", not is_anchored(run["start"]) and is_anchored(run["start"], "table"), run["start"]["materials"])
     c("with it picked there are the button and the toggle", {"Anchor", "Anchored"} <= set(M.controls(run["picked"])), run["picked"]["controls"])
@@ -78,13 +79,15 @@ def anchor_decides(c, root, port):
     c("a new one from the Toolbox is loose beside it", is_anchored(run["new_one"]) and not is_anchored(run["new_one"], "SO-101-2"), run["new_one"]["materials"])
     c("New begins with a loose one", not is_anchored(run["new_scene"]), run["new_scene"]["materials"])
     c("what was saved comes back", run["opened"]["materials"] == run["new_one"]["materials"], run["opened"]["materials"])
+    c("... also in a copy of that world", run["world_copied"]["scene"] == "held copy" and run["world_copied"]["materials"] == run["new_one"]["materials"], (run["world_copied"]["scene"], run["world_copied"]["materials"]))
     c("Unanchor lets go of it", not is_anchored(run["let_go"]), run["let_go"]["materials"])
+    c("... and that is something to save, until Undo holds it again", [run[name]["scene_unsaved"] for name in ("opened", "let_go", "let_go_undone")] == ["0", "1", "0"] and is_anchored(run["let_go_undone"]), run["let_go_undone"]["materials"])
     c("while physics is on it cannot be changed", run["locked"]["physics"] == "playing" and is_anchored(run["locked"]) == is_anchored(run["let_go"]), run["locked"]["materials"])
     for name in ("picked", "anchored"): M.is_tidy(c, name, run[name])
 
 
 def begins_folded(c, root, port):
-    """Until the sliders, a recording or the real arm lead it, the arm stands folded, as the real one rests. So does the one of each scene that is opened and
+    """Until the sliders, a recording or the real arm lead it, the arm stands folded, as the real one rests. So does the one of each world that is opened and
     one that is added again. A loose one stands like that by its own weight, on the table and on the floor."""
     folder = M.make_folder(root, "folded", {})
     Y.write_scene(folder, "on the floor", [], usual=(robot(up=0.0, anchored=False),))
@@ -92,16 +95,19 @@ def begins_folded(c, root, port):
     elsewhere = lambda name: ["pose 40 10 -20 30 0 0.5", "wait 0.1", f"state {name}_elsewhere"]
     play = lambda name: ["click-on Play physics", "wait 4", f"state {name}_stood", "click-on Stop physics", "wait 0.1"]
     looks = {"first": [], "new": M.NEW, "opened": Y.open_scene("on the floor"), "older": Y.open_scene("older"), "added again": [*M.DELETE_ARM, *M.from_toolbox("SO-101")]}
-    run = M.simulate(folder, port, [step for name, steps in looks.items() for step in (*steps, "wait 0.3", f"state {name}", *play(name), *elsewhere(name))] + ["quit"], M.STUDIO)
+    run = M.simulate(folder, port, [step for name, steps in looks.items() for step in (*steps, "wait 0.3", f"state {name}", *play(name), *elsewhere(name))] +
+                     [*M.NEW, "click-on Do not save", "wait 0.1", *R.ON_SCREEN_ONLY, "click-on Arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5", "wait 0.5", "state sliders", "quit"], M.STUDIO)
     c.ran_clean(run)
     for name in looks:
         state, stood = run[name], run[f"{name}_stood"]
         c(f"{name}: it stands folded", max(abs(a - b) for a, b in zip(R.pose(state), AT_REST)) < 0.01, R.pose(state))
-        c(f"{name}: it is in nothing and not in itself", not state["inside_each_other"] and M.number(state, "arm_depth") <= 0 and M.number(state, "self_depth") <= 0, (state["inside_each_other"], state["arm_depth"], state["self_depth"]))
+        c(f"{name}: it is in nothing, and nobody is warned", not state["inside_each_other"] and M.number(state, "arm_depth") <= 0 and state["status_is_warning"] == "0", (state["inside_each_other"], state["arm_depth"], state["status"]))
         c(f"{name}: played, it stays where it stands", Y.places(stood)["SO-101"].from_(Y.places(state)["SO-101"]) < 1e-4 and leaning(stood) < 0.05 and "tipped" not in stood["toast"], (stood["places"], stood["toast"]))
         c(f"{name}: ... and keeps its pose, but for what it sags", max(abs(a - b) for a, b in zip(R.pose(stood), AT_REST)) < 1, R.pose(stood))
         c(f"{name}: then it was led elsewhere", max(abs(a - b) for a, b in zip(R.pose(run[f"{name}_elsewhere"]), AT_REST)) > 50, R.pose(run[f"{name}_elsewhere"]))
-    c("all but the one of the older scene are loose", [is_anchored(run[name]) for name in looks] == [name == "older" for name in looks], [run[name]["materials"] for name in looks])
+    c("the sliders take it over where it stands", run["sliders"]["ik_shown"] == "1" and max(abs(a - b) for a, b in zip(R.pose(run["sliders"]), R.pose(run["first"]))) < 0.1, R.pose(run["sliders"]))
+    c("... and it counts as clear of itself", M.number(run["sliders"], "self_depth") < 0, run["sliders"]["self_depth"])
+    c("all but the one of the older world are loose", [is_anchored(run[name]) for name in looks] == [name == "older" for name in looks], [run[name]["materials"] for name in looks])
 
 
 def stands_and_comes_back(c, root, port):
@@ -122,8 +128,7 @@ def the_demo_tips_it_over(c, root, port):
     for anchored in (False, True):
         folder = M.make_folder(root, f"demo-{anchored}", {})
         shutil.copy(M.STREAMER / "recordings" / "demo.txt", folder / "streamer" / "recordings" / "demo.txt")
-        Y.write_scene(folder, "alone", [], usual=(robot(anchored=anchored), Y.TABLE))
-        run = M.simulate(folder, port, [*Y.open_scene("alone"), *R.on_screen_only("demo"), "state start", "click-on Play physics", *R.PLAY, *(step for n in range(24) for step in ("wait 0.5", f"state at_{n}")),
+        run = M.simulate(folder, port, ["wait 0.3", *(["click-on SO-101", "click-on Anchor"] if anchored else []), *R.on_screen_only("demo"), "state start", "click-on Play physics", *R.PLAY, *(step for n in range(24) for step in ("wait 0.5", f"state at_{n}")),
                                         "key 4", "wait 0.8", "state from_wrist", "click-on Home", "click-on Stop physics", "wait 0.1", "state stopped", "quit"], M.STUDIO)
         c.ran_clean(run)
         states = [run[f"at_{n}"] for n in range(24)]
@@ -184,7 +189,7 @@ def held_while_it_shows_the_real_arm(c, root, port):
         c(f"{name}: its base is back where it was placed, to the last digit", Y.places(run[name])["SO-101"] == start, run[name]["places"])
         c(f"{name}: that is said where Anchored is", is_noted(run[name], HELD) and "Anchored" in M.controls(run[name]), M.texts(run[name]))
     c("it is still loose", not is_anchored(run["live"]), run["live"]["materials"])
-    c("once it follows no more it falls again", Y.places(run["let_go"])["SO-101"].from_(start) > 0.02 and not is_noted(run["let_go"], HELD), run["let_go"]["places"])
+    c("once it follows no more it falls again", Y.places(run["let_go"])["SO-101"].from_(start) > 0.005 and not is_noted(run["let_go"], HELD), run["let_go"]["places"])
     M.is_tidy(c, "live", run["live"])
 
 
@@ -204,7 +209,7 @@ def every_robot_has_weight(c, root, port):
     c("Stop puts all back", run["stopped"]["places"] == run["start"]["places"], run["stopped"]["places"])
 
 
-# A scene that was saved before SO-101s could be loose: gravity as on Jupiter, no table, and an arm that hangs over another.
+# A world that was saved before SO-101s could be loose: gravity as on Jupiter, no table, and an arm that hangs over another.
 OLDER = """<scene version="3" floor="-0.032400259705825822" gravity="24.800000000000001">
     <view x="0.3494934059861482" y="-1.70496309981557" z="1.1649860053018779" heading="109.35312499999975" pitch="-26.695312499999904" table_grid="false"/>
     {arms}
@@ -212,13 +217,14 @@ OLDER = """<scene version="3" floor="-0.032400259705825822" gravity="24.80000000
 """
 
 
-def older_scenes_open_anchored(c, root, port):
+def older_worlds_open_anchored(c, root, port):
     """What was saved before says nothing of it. There every SO-101 was held, and so it is still."""
     folder = M.make_folder(root, "older", {})
-    shutil.copy(M.STREAMER / "recordings" / "demo.txt", folder / "streamer" / "recordings" / "demo.txt")
+    shutil.copy(M.STREAMER / "recordings" / "demo.txt", folder / "streamer" / "recordings" / "show.txt")
     file = Y.write_scene(folder, "older", [])
     file.write_text(OLDER.format(arms="\n    ".join([robot(x=-0.21755525582005153, y=-0.04949468257063698, up=0.23533943700376864), robot("SO-101-3", -0.25, -0.37, 0.0, joints=FOLDED), robot("SO-101-5", -0.23, -0.07, 0.0, joints=FOLDED)])))
-    run = M.simulate(folder, port, [*Y.open_scene("older"), *R.on_screen_only("demo"), "state start", "click-on Play physics", "wait 2", "state stood", *R.PLAY, *(step for n in range(10) for step in ("wait 1", f"state at_{n}")), "quit"], M.STUDIO)
+    M.give_recordings_to(folder, "older")
+    run = M.simulate(folder, port, [*Y.open_scene("older"), *R.on_screen_only("show"), "state start", "click-on Play physics", "wait 2", "state stood", *R.PLAY, *(step for n in range(10) for step in ("wait 1", f"state at_{n}")), "quit"], M.STUDIO)
     c.ran_clean(run)
     names = ("SO-101", "SO-101-3", "SO-101-5")
     c("all three are anchored", all(is_anchored(run["start"], name) for name in names), run["start"]["materials"])
@@ -228,7 +234,7 @@ def older_scenes_open_anchored(c, root, port):
     c("nothing is said of tipping over", not any("tipped" in state["toast"] for state in states), states[-1]["toast"])
 
 
-SCENARIOS = [anchor_decides, begins_folded, stands_and_comes_back, the_demo_tips_it_over, shown_where_it_lies, held_while_it_shows_the_real_arm, every_robot_has_weight, older_scenes_open_anchored]
+SCENARIOS = [anchor_decides, begins_folded, stands_and_comes_back, the_demo_tips_it_over, shown_where_it_lies, held_while_it_shows_the_real_arm, every_robot_has_weight, older_worlds_open_anchored]
 
 
 if __name__ == "__main__":

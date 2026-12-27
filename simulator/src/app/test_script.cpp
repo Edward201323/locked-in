@@ -50,6 +50,12 @@ ParsedNumber firstNumberIn(const std::string& text) {
     return number;
 }
 
+void startDrag(StepRun& run, const PointerDrag& drag) {
+    run.scripted.drag = drag;
+    run.scripted.dragStartedAt = run.frameStart;
+    run.scripted.dragWasAtItsEnd = false;
+}
+
 bool waitSeconds(StepRun& run, const std::string& arguments) {
     const ParsedNumber seconds = firstNumberIn(arguments);
     run.scripted.nextStepAtSinceStart = run.sinceStart + seconds.value;
@@ -118,7 +124,7 @@ bool pressKey(StepRun& run, const std::string& name) {
     const std::optional<Shortcut> shortcut = shortcutForTestName(name);
     if (!shortcut) return false;
     InputQueue& input = run.handles.input;
-    const bool withCommandKey = name == "cmd-z";
+    const bool withCommandKey = name == "cmd-z" || name == "cmd-s";
     if (withCommandKey || !input.fieldTakes(shortcut->key)) run.shortcuts.push_back(*shortcut);
     if (!input.textFieldFocused) return true;
     if (name == "enter") input.enterPressed = true;
@@ -132,7 +138,7 @@ bool holdKey(StepRun& run, const std::string& arguments) {
         {"w", GLFW_KEY_W},       {"a", GLFW_KEY_A},           {"s", GLFW_KEY_S},
         {"d", GLFW_KEY_D},       {"up", GLFW_KEY_UP},         {"left", GLFW_KEY_LEFT},
         {"down", GLFW_KEY_DOWN}, {"right", GLFW_KEY_RIGHT},   {"shift", GLFW_KEY_LEFT_SHIFT},
-        {"right-shift", GLFW_KEY_RIGHT_SHIFT}};
+        {"right-shift", GLFW_KEY_RIGHT_SHIFT}, {"cmd", GLFW_KEY_LEFT_SUPER}};
     std::istringstream in(arguments);
     std::string name;
     double seconds = 0;
@@ -173,8 +179,7 @@ bool turnWheel(StepRun& run, const std::string& arguments) {
 bool dragBetween(StepRun& run, const std::string& arguments) {
     const std::vector<double> numbers = numbersIn(arguments);
     if (numbers.size() < 4) return false;
-    run.scripted.drag = PointerDrag{{numbers[0], numbers[1]}, {numbers[2], numbers[3]}};
-    run.scripted.dragStartedAt = run.frameStart;
+    startDrag(run, {{numbers[0], numbers[1]}, {numbers[2], numbers[3]}});
     return true;
 }
 
@@ -183,8 +188,7 @@ bool dragGripperTarget(StepRun& run, const std::string& arguments) {
     const StateSources& state = run.handles.state;
     const std::optional<ScreenPoint> targetAt = targetOnScreen(state.target, state.camera, state.currentView());
     if (numbers.size() < 2 || !targetAt) return false;
-    run.scripted.drag = PointerDrag{{targetAt->x, targetAt->y}, {targetAt->x + numbers[0], targetAt->y + numbers[1]}};
-    run.scripted.dragStartedAt = run.frameStart;
+    startDrag(run, {{targetAt->x, targetAt->y}, {targetAt->x + numbers[0], targetAt->y + numbers[1]}});
     return true;
 }
 
@@ -215,8 +219,7 @@ std::optional<Point> whereToGrab(const Part& part, const ViewOfScene& view) {
 
 bool dragFrom(StepRun& run, const std::optional<Point>& from, Point move) {
     if (!from) return false;
-    run.scripted.drag = PointerDrag{*from, {from->x + move.x, from->y + move.y}};
-    run.scripted.dragStartedAt = run.frameStart;
+    startDrag(run, {*from, {from->x + move.x, from->y + move.y}});
     return true;
 }
 
@@ -396,8 +399,12 @@ ScriptedPointer TestScript::takeScriptedPointer(double frameStart, double sinceS
         if (dragAt) pointer.dragAt = dragAt;
     }
     if (scripted_.drag) {
-        const std::optional<Point> dragAt = dragPointAfter(*scripted_.drag, frameStart - scripted_.dragStartedAt);
-        if (dragAt) pointer.dragAt = dragAt;
+        const double seconds = frameStart - scripted_.dragStartedAt;
+        pointer.dragAt = dragPointAfter(*scripted_.drag, seconds);
+        // It gets to its end, however long a picture took.
+        if (!pointer.dragAt && !scripted_.dragWasAtItsEnd) pointer.dragAt = scripted_.drag->to;
+        scripted_.dragWasAtItsEnd = seconds >= kDragMovesSeconds;
+        if (!pointer.dragAt) scripted_.drag.reset();
     }
 
     const bool optionClickDue = optionClicksDone_ < options_.clicks.size() &&

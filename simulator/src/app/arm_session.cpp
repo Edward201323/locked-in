@@ -1,6 +1,7 @@
 #include "arm_session.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <map>
 #include <sstream>
 
@@ -44,6 +45,10 @@ const std::map<std::string, MotorMessage> kMeaningByFirstWord = {
 
 bool startsWith(const std::string& line, const std::string& prefix) {
     return line.rfind(prefix, 0) == 0;
+}
+
+std::string nameOf(const std::string& recordingFile) {
+    return std::filesystem::path(recordingFile).stem().string();
 }
 
 std::string firstWordOf(const std::string& line) {
@@ -102,6 +107,11 @@ bool ArmSession::countingDown() const {
     return recording.phase == RecordingPhase::CountingDown;
 }
 
+bool ArmSession::recordingIsGoingOn() const {
+    return countingDown() || source == Source::PlayOnScreen || source == Source::PlayOnArm ||
+           source == Source::RecordByHand || source == Source::RecordWithSliders;
+}
+
 bool ArmSession::returningToRest() const {
     return source != Source::None && returnToRest != ReturnToRest::NotAsked;
 }
@@ -135,38 +145,44 @@ bool ArmSession::refusesWithoutArm() {
     return true;
 }
 
-std::vector<std::string> ArmSession::commandFor(Source kind, const std::string& name) const {
+std::vector<std::string> ArmSession::commandFor(Source kind, const std::string& file) const {
     switch (kind) {
         case Source::None:
             return {};
         case Source::LiveArm:
             return {scriptsDir_ + "/stream_angles.py", "--udp-port", port_, "live"};
         case Source::PlayOnScreen: {
-            const std::string file = scriptsDir_ + "/recordings/" + name + ".txt";
             std::vector<std::string> command = {scriptsDir_ + "/stream_angles.py", "--udp-port", port_, "replay", file,
                                                 "--controls", "--speed", std::to_string(playback.speed)};
             if (playback.loop) command.push_back("--loop");
             return command;
         }
         case Source::RecordByHand:
-            return {scriptsDir_ + "/record.py", name, "--udp-port", port_, "--armed"};
+            return {scriptsDir_ + "/record.py", file, "--udp-port", port_, "--armed"};
         case Source::RecordWithSliders:
-            return {scriptsDir_ + "/record_sliders.py", name, "--udp-port", port_, "--exact"};
+            return {scriptsDir_ + "/record_sliders.py", file, "--udp-port", port_, "--exact"};
         case Source::PoseOnScreen:
             return {scriptsDir_ + "/record_sliders.py", "--no-save", "--udp-port", port_, "--exact"};
         case Source::DriveArm:
             return {scriptsDir_ + "/drive_arm.py", "--udp-port", port_};
         case Source::PlayOnArm:
-            return {scriptsDir_ + "/play_on_arm.py", name, "--udp-port", port_, "--from-anywhere"};
+            return {scriptsDir_ + "/play_on_arm.py", file, "--udp-port", port_, "--from-anywhere"};
     }
 }
 
-double ArmSession::recordingIntoTableMetres(const std::string& name) const {
-    return deepestInTableMetres(scriptsDir_ + "/recordings/" + name + ".txt", arm_, collision_);
+double ArmSession::recordingIntoTableMetres(const std::string& file) const {
+    return deepestInTableMetres(file, arm_, collision_);
 }
 
-void ArmSession::start(Source kind, const std::string& name) {
+bool ArmSession::refusesAsWorldIsChanging() {
+    const bool refuses = worldIsChanging();
+    if (refuses) notice = {"Wait a moment: the world is being saved or opened.", true};
+    return refuses;
+}
+
+void ArmSession::start(Source kind, const std::string& file) {
     if (refusesWithoutArm()) return;
+    if (!file.empty() && refusesAsWorldIsChanging()) return;
     notice = {};
     returnToRest = ReturnToRest::NotAsked;
     motors = {};
@@ -181,13 +197,14 @@ void ArmSession::start(Source kind, const std::string& name) {
     std::string error;
     const bool movesRealArm = kind == Source::DriveArm || kind == Source::PlayOnArm;
     const OnStop onStop = movesRealArm ? OnStop::LetFinish : OnStop::Interrupt;
-    if (!armScript.start(commandFor(kind, name), error, onStop)) {
+    if (!armScript.start(commandFor(kind, file), error, onStop)) {
         source = Source::None;
         notice = {error, true};
         return;
     }
     source = kind;
-    recordingName = name;
+    recordingFile = file;
+    recordingName = nameOf(file);
     if (kind == Source::PlayOnArm) answerEnterPrompt();
 }
 
@@ -230,21 +247,23 @@ void ArmSession::sendRealArmToRest() {
     motors.status = "Going back to rest...";
 }
 
-void ArmSession::startHandRecording(const std::string& name, double now) {
-    start(Source::RecordByHand, name);
-    if (source == Source::RecordByHand) startCountdown(Source::RecordByHand, name, now);
+void ArmSession::startHandRecording(const std::string& file, double now) {
+    start(Source::RecordByHand, file);
+    if (source == Source::RecordByHand) startCountdown(Source::RecordByHand, file, now);
 }
 
-void ArmSession::startSliderRecording(const std::string& name, double now) {
+void ArmSession::startSliderRecording(const std::string& file, double now) {
     if (refusesWithoutArm()) return;
+    if (refusesAsWorldIsChanging()) return;
     notice = {};
-    startCountdown(Source::RecordWithSliders, name, now);
+    startCountdown(Source::RecordWithSliders, file, now);
 }
 
-void ArmSession::startCountdown(Source kind, const std::string& name, double now) {
+void ArmSession::startCountdown(Source kind, const std::string& file, double now) {
     recording.phase = RecordingPhase::CountingDown;
     recording.kind = kind;
-    recording.name = name;
+    recording.file = file;
+    recording.name = nameOf(file);
     recording.countdownEndsAt = now + kCountdownSeconds;
 }
 
@@ -262,7 +281,7 @@ void ArmSession::finishCountdown(long long samplesReceived) {
         armScript.send("go\n");
         recording.samplesBeforeRecording = samplesReceived;
     } else {
-        start(Source::RecordWithSliders, recording.name);
+        start(Source::RecordWithSliders, recording.file);
         if (source == Source::None) return;
     }
     recording.phase = RecordingPhase::WaitingForFirstSample;
@@ -397,11 +416,11 @@ void ArmSession::endRecording(bool failed, double frameStart, RecordingList& rec
         notice = {"Could not record: " + armScript.lastLine(), true};
         return;
     }
-    if (!recordings.fileExists(recordingName)) {
+    if (!std::filesystem::exists(recordingFile)) {
         notice = {"Cancelled. Nothing was recorded.", false};
         return;
     }
-    const std::string length = minutesAndSeconds(recordingSeconds(recordings.pathOf(recordingName)));
+    const std::string length = minutesAndSeconds(recordingSeconds(recordingFile));
     toast = {"Stopped: saved " + recordingName + " (" + length + ")", frameStart + kToastSeconds};
     notice = {"Recording stopped. Saved " + recordingName + ", " + length + " long.", false};
     const bool endsAwayFromRest = source == Source::RecordWithSliders && screenArm.arm.pose != screenArm.restPose;

@@ -158,7 +158,8 @@ def pushes_and_is_stopped(c, root, port):
     for anchored in (False, True):
         folder = M.make_folder(root, f"push-{anchored}", {"sweep": sweep})
         Y.write_scene(folder, "box", [box("box", (0.04, 0.04, 0.05), (0.24, 0.0), 50, anchored=anchored)])
-        run = M.simulate(folder, port, [*on_screen_only("sweep"), *Y.open_scene("box"), "state start", "click-on Play physics", *PLAY, f"wait {lasts(sweep) - 2}", "state swept", "quit"], M.STUDIO)
+        M.give_recordings_to(folder, "box")
+        run = M.simulate(folder, port, [*Y.open_scene("box"), *on_screen_only("sweep"), "state start", "click-on Play physics", *PLAY, f"wait {lasts(sweep) - 2}", "state swept", "quit"], M.STUDIO)
         c.ran_clean(run)
         start, swept = Y.places(run["start"])["box"], Y.places(run["swept"])["box"]
         gap, load = behind(run["swept"])[M.PAN], loads(run["swept"])[M.PAN]
@@ -179,7 +180,8 @@ def grips_and_lets_slip(c, root, port):
     for grams in (20, 180):
         folder = M.make_folder(root, f"grip-{grams}", {"lift": lift})
         Y.write_scene(folder, "box", [box("box", (side,) * 3, at, grams, slippery)])
-        run = M.simulate(folder, port, [*on_screen_only("lift"), *Y.open_scene("box"), "state start", "click-on Play physics", *PLAY, "click-on Arm", "wait 6.9", "state lifted", "shot lifted", "wait 10", "state later", "quit"], M.STUDIO)
+        M.give_recordings_to(folder, "box")
+        run = M.simulate(folder, port, [*Y.open_scene("box"), *on_screen_only("lift"), "state start", "click-on Play physics", *PLAY, "click-on Arm", "wait 6.9", "state lifted", "shot lifted", "wait 10", "state later", "quit"], M.STUDIO)
         c.ran_clean(run)
         start, lifted, later = (Y.places(run[name])["box"] for name in ("start", "lifted", "later"))
         if grams == 20:
@@ -258,7 +260,8 @@ P.LIVE = True
 P.time = clock = Clock()
 servos = Servos(clock, T.REST)
 if args.session:
-    samples = load_session(here / "recordings" / (args.session + ".txt"))
+    P.RECORDINGS = here / "recordings"
+    samples = load_session(P.recording_file(args.session))
     code = P.play(servos, T.CAL, samples, 1, args.udp_port, args.from_anywhere)
 else:
     code = D.drive(servos, T.CAL, D.Goals(), args.udp_port)
@@ -285,6 +288,7 @@ def the_arm_is_sent_the_same(c, root, port):
         Y.write_scene(folder, "full", [*(box(f"tower-{n}", (0.03,) * 3, (0.2, 0.1)).replace(f'up="{TOP!r}"', f'up="{TOP + 0.03 * n!r}"') for n in range(5)), box("under it", (0.05,) * 3, (0.12, 0.0)),
                                        Y.part("in the way", "box", (0.04, 0.04, 0.3), (0.2, -0.1, TOP), anchored=True)],
                       usual=(Y.ARM.replace("/>", ' anchored="false"/>') if loose else Y.ARM, Y.TABLE))
+        M.give_recordings_to(folder, "full")
         run = M.simulate(folder, port, [*Y.open_scene("full"), "state placed", *(["click-on Play physics", "wait 0.2"] if physics else []), *(tips_over if loose else []), *first, "state start", *steps(physics), "quit"], M.STUDIO, timeout=200)
         c.ran_clean(run)
         placed, start, end = (Y.places(run[state])["SO-101"] for state in ("placed", "start", "end"))
@@ -338,9 +342,9 @@ def a_recording_is_saved_the_same(c, root, port):
     c.ran_clean(run)
     blocked = run["blocked"]
     c("physics had the arm somewhere else", behind(blocked)[M.PAN] > 20 and behind(blocked)[M.ELBOW] > 0.3, behind(blocked))
-    names = run.recordings()
-    c("one recording was saved", len(names) == 1, names)
-    samples = [[float(word) for word in line.split()[2:8]] for line in (folder / "streamer" / "recordings" / f"{names[0]}.txt").read_text().splitlines() if not line.startswith("#")]
+    files = list((folder / "scenes" / "post" / "recordings").glob("*.txt"))
+    c("one recording was saved, in the folder of the world that is open", len(files) == 1 and not run.recordings(), files)
+    samples = [[float(word) for word in line.split()[2:8]] for line in files[0].read_text().splitlines() if not line.startswith("#")]
     goal = M.numbers(blocked, "slider_goal")
     c("the recording goes to just where the sliders were", min(max(abs(a - b) for a, b in zip(sample, goal)) for sample in samples) < 2e-5, goal)
     c("... and ends at rest", max(abs(a - b) for a, b in zip(samples[-1], M.REST)) < 1e-4, samples[-1])
@@ -383,7 +387,7 @@ def without_it_nothing_reaches_the_real_arm(c, root, port):
         "a recording on screen only": (["click-on Recordings", "click-on wave", "click-on Move the real arm"], ["click-on Recordings", "click-on Play", "wait 0.2", "key space", "wait 0.3"]),
         "a new recording by hand": ([*record], ["click-on Recordings", "click-on Start", "focus 1", "key enter", "wait 0.3", "key space", "wait 3.5"]),
         "a new recording with the sliders": ([*record, "click-on Use the real arm"], ["click-on Recordings", "click-on Start", "focus 1", "key enter", "wait 0.3", "key space", "wait 3.5"]),
-        "a scene without it that is opened": ([*M.DELETE_ARM, *M.save_as("no arm"), "click-on Undo", *drive, "wait 0.1", "state asked", "click-on Home", *M.OPEN, "click-on no arm", "click-on Do not save", "wait 0.1", M.READ, "wait 0.2"], ["click-on Arm", "wait 0.2", "click-on Follow live arm", "wait 0.3"]),
+        "a scene without it that is opened": ([*M.DELETE_ARM, *M.save_as("no arm"), "click-on Undo", *drive, "wait 0.1", "state asked", "click-on Home", *M.OPEN, "click-on no arm", "click-on Open", "click-on Do not save", "wait 0.1", M.READ, "wait 0.2"], ["click-on Arm", "wait 0.2", "click-on Follow live arm", "wait 0.3"]),
     }
     for n, (way, (before, then)) in enumerate(ways.items()):
         folder = folder_that_tells(f"way {n}")

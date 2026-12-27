@@ -51,6 +51,6 @@ void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseSays
         column.note("Working out where " + part->name + " is hollow. Physics begins by itself then.");
     } else if (physics.isOn()) {
         column.y += kGap;
-        column.note("Stop physics to change the scene.");
+        column.note("Stop physics to change the world.");
     }
 }

@@ -14,7 +14,9 @@
 #include <system_error>
 #include <vector>
 
+#include <fcntl.h>
 #include <tinyxml2.h>
+#include <unistd.h>
 
 #include "part_file.h"
 
@@ -23,7 +25,6 @@ namespace {
 // In version 1 the table was no part, and the arm always stood at the same place. In version 2 nothing had a material.
 const int kVersion = 3;
 const int kFirstVersionWithMaterials = 3;
-const char* const kSceneFile = "scene.xml";
 const char* const kMeshFileStart = "part-";
 const char* const kMeshFileEnd = ".stl";
 const size_t kMostBytesInSceneFile = 1000000;
@@ -48,8 +49,16 @@ std::string meshFileNameFor(const std::string& data) {
     return kMeshFileStart + std::string(hash) + kMeshFileEnd;
 }
 
+// Without it a file could have its new name after a power cut, but not what was written into it.
+void writeBeforeWhatFollows(const std::filesystem::path& path) {
+    const int file = open(path.c_str(), O_RDONLY);
+    if (file < 0) return;
+    fcntl(file, F_BARRIERFSYNC);
+    close(file);
+}
+
 bool replaceFile(const std::filesystem::path& path, const std::string& data, std::string& error) {
-    const std::filesystem::path unfinished = path.string() + ".unfinished";
+    const std::filesystem::path unfinished = path.string() + kUnfinishedEnd;
     errno = 0;
     std::ofstream file(unfinished, std::ios::binary | std::ios::trunc);
     file.write(data.data(), static_cast<std::streamsize>(data.size()));
@@ -60,6 +69,7 @@ bool replaceFile(const std::filesystem::path& path, const std::string& data, std
         std::filesystem::remove(unfinished, failed);
         return false;
     }
+    writeBeforeWhatFollows(unfinished);
     std::filesystem::rename(unfinished, path, failed);
     if (failed) error = failed.message();
     return !failed;
@@ -130,6 +140,8 @@ std::string textOf(const SavedScene& saved, const MeshFileNames& meshFiles) {
     view->SetAttribute("heading", camera.headingRadians / kRadiansPerDegree);
     view->SetAttribute("pitch", camera.pitchRadians / kRadiansPerDegree);
     view->SetAttribute("table_grid", saved.view.tableGrid);
+    if (saved.view.light) view->SetAttribute("light", saved.view.light->c_str());
+    if (saved.view.timeSpeed) view->SetAttribute("time_speed", *saved.view.timeSpeed);
 
     for (const Part& part : saved.layout.parts) addPart(scene, part, meshFiles);
     tinyxml2::XMLPrinter printer;
@@ -344,6 +356,8 @@ SavedView viewFrom(const tinyxml2::XMLElement& element, std::string& trouble) {
     view.camera.headingRadians = attributes.number("heading", kHoweverFar) * kRadiansPerDegree;
     view.camera.pitchRadians = attributes.number("pitch", {-90, 90}) * kRadiansPerDegree;
     view.tableGrid = attributes.flag("table_grid");
+    if (element.Attribute("light")) view.light = attributes.text("light");
+    if (element.Attribute("time_speed")) view.timeSpeed = attributes.number("time_speed", kTimeSpeed);
     return view;
 }
 
@@ -405,18 +419,18 @@ bool readScene(const tinyxml2::XMLElement& scene, const Reading& reading, int fi
     const tinyxml2::XMLElement* const table = scene.FirstChildElement("table");
     const tinyxml2::XMLElement* const view = scene.FirstChildElement("view");
     if (reading.version < 1 || !view || (reading.version == 1 && !table)) {
-        trouble = "its scene.xml is not a scene of the simulator.";
+        trouble = "its scene.xml is not a world of the simulator.";
         return false;
     }
     if (reading.version == 1) {
         addArmOnTable(*table, reading.robot, saved.layout, trouble);
     } else {
         const Range kFloor{-10, 10};
-        saved.layout.floorZ = Attributes(scene, "the scene", trouble).number("floor", kFloor);
+        saved.layout.floorZ = Attributes(scene, "the world", trouble).number("floor", kFloor);
     }
     if (reading.version >= kFirstVersionWithMaterials) {
         saved.layout.gravityMetresPerSecond2 =
-            Attributes(scene, "the scene", trouble).number("gravity", kGravityMetresPerSecond2);
+            Attributes(scene, "the world", trouble).number("gravity", kGravityMetresPerSecond2);
     }
     saved.view = viewFrom(*view, trouble);
     if (!trouble.empty() || !readParts(scene, reading, saved.layout, trouble)) return false;
@@ -438,6 +452,16 @@ size_t stlTrianglesIn(const SceneLayout& layout) {
 bool isScene(const std::filesystem::path& folder) {
     std::error_code ignored;
     return std::filesystem::is_regular_file(folder / kSceneFile, ignored);
+}
+
+std::filesystem::file_time_type savedAt(const std::filesystem::path& folder) {
+    std::error_code ignored;
+    return std::filesystem::last_write_time(folder / kSceneFile, ignored);
+}
+
+bool isUnfinished(const std::filesystem::path& path) {
+    const std::string name = path.filename().string();
+    return name.rfind(kUnfinishedStart, 0) == 0 || path.extension() == kUnfinishedEnd;
 }
 
 bool saveScene(const std::filesystem::path& folder, const SavedScene& scene, std::string& error) {
@@ -473,7 +497,7 @@ bool openScene(const std::filesystem::path& folder, const std::shared_ptr<const 
     std::error_code failed;
     const size_t bytes = static_cast<size_t>(std::filesystem::file_size(path, failed));
     if (failed) return fail("its scene.xml is missing.");
-    if (bytes > kMostBytesInSceneFile) return fail("its scene.xml is too big to be a scene of the simulator.");
+    if (bytes > kMostBytesInSceneFile) return fail("its scene.xml is too big to be a world of the simulator.");
 
     std::ifstream file(path, std::ios::binary);
     std::string text(bytes, '\0');

@@ -123,6 +123,7 @@ add_executable(simulator
   src/app/recording_list.cpp
   src/app/run_window.cpp
   src/app/scene_editor.cpp
+  src/app/scene_editor_worlds.cpp
   src/app/scene_items.cpp
   src/app/scene_list.cpp
   src/app/scene_physics.cpp
@@ -137,6 +138,7 @@ add_executable(simulator
   src/app/view_of_scene.cpp
   src/app/refresh_clock.cpp
   src/app/window.cpp
+  src/app/world_list.cpp
   src/app/world_page.cpp
   src/arm_body.cpp
   src/camera.cpp
@@ -170,13 +172,15 @@ add_executable(simulator
   src/styles/gl_tools.cpp
   src/styles/style.cpp
   src/textedit.cpp
+  src/trash.mm
   src/udp.cpp
   src/ui.cpp
   src/urdf.cpp
   src/video.mm
+  src/world_files.cpp
   ${STYLE_SOURCES}
 )
-set_source_files_properties(src/video.mm src/app/choose_files.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(src/video.mm src/trash.mm src/app/choose_files.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_include_directories(simulator PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
 target_link_libraries(simulator PRIVATE pathtracer physics glfw tinyxml2::tinyxml2 OpenGL::GL
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation"
@@ -208,6 +212,7 @@ add_executable(simulator_tests
   tests/placement_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp
+  tests/world_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
@@ -216,6 +221,7 @@ add_executable(simulator_tests
   src/app/piece_work.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
+  src/app/scene_list.cpp
   src/app/scene_physics.cpp
   src/arm_body.cpp
   src/camera.cpp
@@ -246,6 +252,7 @@ add_executable(simulator_tests
   src/stl_body.cpp
   src/udp.cpp
   src/urdf.cpp
+  src/world_files.cpp
 )
 target_include_directories(simulator_tests PRIVATE src)
 target_link_libraries(simulator_tests PRIVATE pathtracer physics glfw tinyxml2::tinyxml2)

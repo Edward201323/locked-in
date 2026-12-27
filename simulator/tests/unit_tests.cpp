@@ -49,6 +49,7 @@
 #include "udp.h"
 #include "unit_testing.h"
 #include "urdf.h"
+#include "world_tests.h"
 
 namespace {
 
@@ -3536,6 +3537,7 @@ int main() {
     testTouching(scratch);
     testPlacement(scratch);
     testScenes(scratch);
+    testWorlds(scratch);
     testScenePhysics(scratch);
     testLooseScenes();
     testSession(scratch);

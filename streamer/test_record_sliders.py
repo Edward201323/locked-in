@@ -89,6 +89,18 @@ def main():
         assert child.returncode == 0 and output.strip().split("\n")[-1] == "Finished.", output
         assert sorted(f.name for f in (scratch / "recordings").iterdir()) == before, "--no-save wrote a file"
         print("--no-save: moved the pretend arm, went back to rest, wrote nothing.")
+
+        taken = scratch / "a world" / "recordings" / "made-up.txt"
+        for code, words in ((0, f"Saved {taken}"), (1, "already exists")):
+            child = subprocess.Popen(
+                [sys.executable, str(scratch / "record_sliders.py"), str(taken), "--udp-port", "18499"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+            time.sleep(0.4)
+            output, _ = child.communicate("q\n", timeout=30)
+            assert child.returncode == code and words in output, output
+        assert A.load_session(taken) and sorted(f.name for f in (scratch / "recordings").iterdir()) == before
+        print("a whole path: saved there and nowhere else, and not over what is there.")
         child = subprocess.Popen(
             [sys.executable, str(scratch / "record_sliders.py"), "exactly", "--exact", "--udp-port", "18499"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
