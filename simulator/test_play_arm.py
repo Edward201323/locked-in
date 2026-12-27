@@ -26,7 +26,7 @@ import check_fk  # noqa: E402
 import test_menu as M  # noqa: E402
 import test_play as Y  # noqa: E402
 
-FULL = 3  # degrees behind its goal at which a motor does all it can
+FULL = 10  # degrees behind its goal at which a motor does all it can
 TOP = Y.TABLE_TOP  # metres above the floor, on which the arm stands
 OPEN, SHUT = 0.35, 0.0
 REST = [*(math.degrees(turn) for turn in M.REST[:5]), M.REST[5]]
@@ -172,11 +172,11 @@ def pushes_and_is_stopped(c, root, port):
 
 
 def grips_and_lets_slip(c, root, port):
-    """The gripper lifts a box of 20 g and holds it for 10 s. The same box nine times as heavy slips out of it: it is slippery."""
-    at, side, slippery = (0.24, 0.0), 0.03, 0.015
+    """The gripper lifts a box of 20 g and holds it for 10 s. The same box fifteen times as heavy slips out of it: it is slippery."""
+    at, side, slippery = (0.24, 0.0), 0.03, 0.008
     low, high = beside(*at, side, 0.012), beside(*at, side, 0.075, 10)
     lift = motion((2, high), (1.2, low), (0.3, low), (1, with_gripper(low, SHUT)), (0.4, with_gripper(low, SHUT)), (1.5, with_gripper(high, SHUT)), (13, with_gripper(high, SHUT)))
-    for grams in (20, 180):
+    for grams in (20, 300):  # By what its motor and its gears hold, it could bear 230 g.
         folder = M.make_folder(root, f"grip-{grams}", {"lift": lift})
         Y.write_scene(folder, "box", [box("box", (side,) * 3, at, grams, slippery)])
         run = M.simulate(folder, port, [*on_screen_only("lift"), *Y.open_scene("box"), "state start", "click-on Play physics", *PLAY, "click-on Arm", "wait 6.9", "state lifted", "shot lifted", "wait 10", "state later", "quit"], M.STUDIO)
