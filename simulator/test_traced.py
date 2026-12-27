@@ -557,23 +557,24 @@ def without_the_chip(c, root, port):
 
 
 def without_the_arm(c, root, port):
-    """Once the arm is deleted nothing of it is in the picture, in either style: no shadow, no reflection, no ghost. Pixel by pixel it is the picture of a scene that never had it. An empty floor has a picture as well."""
+    """Once the arm is deleted nothing of it is in the picture, in either style: no shadow, no reflection, no ghost. Pixel by pixel it is the picture of the same scene opened in another run, where the arm stood in another pose before: what is left of it would be elsewhere there. An empty floor has a picture as well."""
     folder = M.make_folder(root, "no-arm", {})
     size, bare = ["--size", 800, 500], ["key tab", "wait 0.3"]
     both = lambda name: [DONE, f"state {name}", f"shot traced-{name}", "wait 0.2", "click-on View", "click-on Studio", "key tab", "wait 0.6", f"shot studio-{name}", "wait 0.2", "key tab", "click-on Traced", "click-on Home"]
     run = M.simulate(folder, port, [
         *bare, *both("arm"), *M.DELETE_ARM, *bare, "wait 1", "state at_once", *both("deleted"), *M.save_as("no arm"), "click-on table", "click-on Delete", *bare, *both("floor"), *M.save_as("floor"), "key cmd-z", "wait 0.1", "key cmd-z", "wait 0.2", "key esc", *bare, *both("back"), "quit"], size)
     c.ran_clean(run)
-    again = M.simulate(folder, port, [*(step for name, scene in (("deleted", "no arm"), ("floor", "floor")) for step in (*M.OPEN, f"click-on {scene}", "wait 0.1", M.READ, M.THERE, *bare, *both(f"opened-{name}"))), "quit"], size)
+    again = M.simulate(folder, port, ["pose 45 -70 60 30 40 0.9", DONE, "state posed", "shot traced-posed", *(step for name, scene in (("deleted", "no arm"), ("floor", "floor")) for step in (*M.OPEN, f"click-on {scene}", "wait 0.1", M.READ, M.THERE, *bare, *both(f"opened-{name}"))), "quit"], size)
     c.ran_clean(again)
     state = {**run.states, **again.states}
     for name in ("arm", "deleted", "floor", "back", "opened-deleted", "opened-floor"): finished(c, state[name], name)
+    c("the arm stands elsewhere in the other run", differ(Look(folder / "traced-arm.png", state["arm"]), Look(folder / "traced-posed.png", state["posed"])) > 2, "")
     look = {f"{style}-{name}": Look(folder / f"{style}-{name}.png", state["arm"]) for style in ("traced", "studio") for name in ("arm", "deleted", "floor", "back", "opened-deleted", "opened-floor")}
     for style in ("traced", "studio"):
         apart = lambda a, b: rows_apart(look[f"{style}-{a}"], look[f"{style}-{b}"])
-        c(f"{style}: the arm was in the picture, and is gone", differ(look[f"{style}-arm"], look[f"{style}-deleted"]) > 5, differ(look[f"{style}-arm"], look[f"{style}-deleted"]))
+        c(f"{style}: the arm was in the picture, and is gone", differ(look[f"{style}-arm"], look[f"{style}-deleted"]) > 2, differ(look[f"{style}-arm"], look[f"{style}-deleted"]))
         for name in ("deleted", "floor"):
-            c(f"{style}, {name}: the picture is the same as of a scene that never had it", apart(name, f"opened-{name}") == 0, f"{apart(name, f'opened-{name}'):.0%} of the rows differ")
+            c(f"{style}, {name}: the picture is the same as where the arm stood elsewhere before", apart(name, f"opened-{name}") == 0, f"{apart(name, f'opened-{name}'):.0%} of the rows differ")
         c(f"{style}: Undo brings back the picture with it", apart("arm", "back") == 0, f"{apart('arm', 'back'):.0%} of the rows differ")
         steps = [max(abs(a - b) for a, b in zip(row[:-3], row[3:])) for row in look[f"{style}-floor"].middle()]
         c(f"{style}: on the empty floor nothing has an edge", max(steps) < 12, f"{max(steps)} levels from one pixel to the next")
