@@ -129,13 +129,15 @@ bool pressKey(StepRun& run, const std::string& name) {
 
 bool holdKey(StepRun& run, const std::string& arguments) {
     const std::map<std::string, int> keys = {
-        {"w", GLFW_KEY_W}, {"a", GLFW_KEY_A}, {"s", GLFW_KEY_S}, {"d", GLFW_KEY_D}};
+        {"w", GLFW_KEY_W},       {"a", GLFW_KEY_A},           {"s", GLFW_KEY_S},
+        {"d", GLFW_KEY_D},       {"up", GLFW_KEY_UP},         {"left", GLFW_KEY_LEFT},
+        {"down", GLFW_KEY_DOWN}, {"right", GLFW_KEY_RIGHT},   {"shift", GLFW_KEY_LEFT_SHIFT},
+        {"right-shift", GLFW_KEY_RIGHT_SHIFT}};
     std::istringstream in(arguments);
     std::string name;
     double seconds = 0;
     if (!(in >> name >> seconds) || !keys.count(name)) return false;
-    run.scripted.heldKey = keys.at(name);
-    run.scripted.heldKeyUntil = run.frameStart + seconds;
+    run.scripted.heldKeysUntil[keys.at(name)] = run.frameStart + seconds;
     return true;
 }
 
@@ -416,7 +418,8 @@ ScriptedPointer TestScript::takeScriptedPointer(double frameStart, double sinceS
 }
 
 bool TestScript::holdsKey(int key, double frameStart) const {
-    return key == scripted_.heldKey && frameStart < scripted_.heldKeyUntil;
+    const auto held = scripted_.heldKeysUntil.find(key);
+    return held != scripted_.heldKeysUntil.end() && frameStart < held->second;
 }
 
 bool TestScript::shotRequested() const {

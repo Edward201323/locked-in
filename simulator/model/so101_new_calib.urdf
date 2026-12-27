@@ -2,8 +2,13 @@
 <!-- Generated using onshape-to-robot -->
 <!-- Onshape https://cad.onshape.com/documents/7715cc284bb430fe6dab4ffd/w/4fd0791b683777b02f8d975a/e/826c553ede3b7592eb9ca800 -->
 <!-- From https://github.com/TheRobotStudio/SO-ARM100 (Simulation/SO101, commit 141aea7bcac2), Apache 2.0.
-     Changed from the original: the colours below (white printed parts, black servos), and the moving
-     jaw has its own material. Nothing else. -->
+     Changed from the original: the colours below (white printed parts, black servos), the moving jaw
+     has its own material, and the mass, centre and inertia of every link. Nothing else.
+     The original has only the printed parts and the servos in them, 632 g. Added are the screws, 37 g,
+     and the controller board on the base, 16 g. tests/arm_weights.py works them out from the parts and
+     says where each weight comes from.
+     Open: whether the 58 g of a servo have its horns and its cable in them. If they do, a servo is 3 g
+     too heavy here, if not, up to 5 g too light: the whole arm by -18 to +30 g. -->
 <robot name="so101_new_calib">
 
   <!-- Materials -->
@@ -20,9 +25,9 @@
   <!-- Link base -->
   <link name="base_link">
     <inertial>
-      <origin xyz="0.0137179 -5.19711e-05 0.0334843" rpy="0 0 0"/>
-      <mass value="0.147"/>
-      <inertia ixx="0.000114686" ixy="-4.59787e-07" ixz="4.97151e-06" iyy="0.000136117" iyz="9.75275e-08" izz="0.000130364"/>
+      <origin xyz="0.00882711 -4.66331e-05 0.0349385" rpy="0 0 0"/>
+      <mass value="0.16438"/>
+      <inertia ixx="0.000118212" ixy="-4.22861e-07" ixz="1.49444e-05" iyy="0.000175004" iyz="8.6857e-08" izz="0.000166336"/>
     </inertial>
     <!-- Part base_motor_holder_so101_v1 -->
     <visual>
@@ -85,9 +90,9 @@
   <!-- Link shoulder -->
   <link name="shoulder_link">
     <inertial>
-      <origin xyz="-0.0307604 -1.66727e-05 -0.0252713" rpy="0 0 0"/>
-      <mass value="0.100006"/>
-      <inertia ixx="8.3759e-05" ixy="7.55525e-08" ixz="-1.16342e-06" iyy="8.10403e-05" iyz="1.54663e-07" izz="2.39783e-05"/>
+      <origin xyz="-0.0291212 -1.1565e-05 -0.0230619" rpy="0 0 0"/>
+      <mass value="0.10659"/>
+      <inertia ixx="9.56906e-05" ixy="7.30668e-08" ixz="-7.97424e-06" iyy="9.78776e-05" iyz="1.202e-07" izz="2.96546e-05"/>
     </inertial>
     <!-- Part sts3215_03a_v1_2 -->
     <visual>
@@ -136,9 +141,9 @@
   <!-- Link upper_arm -->
   <link name="upper_arm_link">
     <inertial>
-      <origin xyz="-0.0898471 -0.00838224 0.0184089" rpy="0 0 0"/>
-      <mass value="0.103"/>
-      <inertia ixx="4.08002e-05" ixy="-1.97819e-05" ixz="-4.03016e-08" iyy="0.000147318" iyz="8.97326e-09" izz="0.000142487"/>
+      <origin xyz="-0.0853911 -0.00785697 0.0182868" rpy="0 0 0"/>
+      <mass value="0.10959"/>
+      <inertia ixx="4.41022e-05" ixy="-2.35657e-05" ixz="1.13329e-06" iyy="0.00019428" iyz="8.2318e-08" izz="0.000187353"/>
     </inertial>
     <!-- Part sts3215_03a_v1_3 -->
     <visual>
@@ -173,9 +178,9 @@
   <!-- Link lower_arm -->
   <link name="lower_arm_link">
     <inertial>
-      <origin xyz="-0.0980701 0.00324376 0.0182831" rpy="0 0 0"/>
-      <mass value="0.104"/>
-      <inertia ixx="2.87438e-05" ixy="7.41152e-06" ixz="1.26409e-06" iyy="0.000159844" iyz="-4.90188e-08" izz="0.00014529"/>
+      <origin xyz="-0.0930951 0.00309371 0.0181698" rpy="0 0 0"/>
+      <mass value="0.11059"/>
+      <inertia ixx="3.1715e-05" ixy="9.14379e-06" ixz="2.44034e-06" iyy="0.000214485" iyz="-8.98712e-08" izz="0.000197511"/>
     </inertial>
     <!-- Part under_arm_so101_v1 -->
     <visual>
@@ -224,9 +229,9 @@
   <!-- Link wrist -->
   <link name="wrist_link">
     <inertial>
-      <origin xyz="-0.000103312 -0.0386143 0.0281156" rpy="0 0 0"/>
-      <mass value="0.079"/>
-      <inertia ixx="3.68263e-05" ixy="1.7893e-08" ixz="-5.28128e-08" iyy="2.5391e-05" iyz="3.6412e-06" izz="2.1e-05"/>
+      <origin xyz="-9.62271e-05 -0.0361529 0.0274101" rpy="0 0 0"/>
+      <mass value="0.08513"/>
+      <inertia ixx="4.84378e-05" ixy="-2.69336e-09" ixz="-4.72465e-08" iyy="2.89102e-05" iyz="6.32395e-06" izz="2.94285e-05"/>
     </inertial>
     <!-- Part sts3215_03a_no_horn_v1 -->
     <visual>
@@ -261,9 +266,9 @@
   <!-- Link gripper -->
   <link name="gripper_link">
     <inertial>
-      <origin xyz="0.000213627 0.000245138 -0.025187" rpy="0 0 0"/>
-      <mass value="0.087"/>
-      <inertia ixx="2.75087e-05" ixy="-3.35241e-07" ixz="-5.7352e-06" iyy="4.33657e-05" iyz="-5.17847e-08" izz="3.45059e-05"/>
+      <origin xyz="9.88951e-05 0.00023573 -0.0243804" rpy="0 0 0"/>
+      <mass value="0.09107"/>
+      <inertia ixx="2.95008e-05" ixy="-3.67678e-07" ixz="-5.71054e-06" iyy="4.51955e-05" iyz="-3.38418e-08" izz="3.49995e-05"/>
     </inertial>
     <!-- Part sts3215_03a_v1_5 -->
     <visual>
@@ -315,9 +320,9 @@
   <!-- Link moving_jaw_so101_v1 -->
   <link name="moving_jaw_so101_v1_link">
     <inertial>
-      <origin xyz="-0.00157495 -0.0300244 0.0192755" rpy="0 0 0"/>
-      <mass value="0.012"/>
-      <inertia ixx="6.61427e-06" ixy="-3.19807e-07" ixz="-5.90717e-09" iyy="1.89032e-06" iyz="-1.09945e-07" izz="5.28738e-06"/>
+      <origin xyz="-0.00106848 -0.0203859 0.0182235" rpy="0 0 0"/>
+      <mass value="0.01767"/>
+      <inertia ixx="1.26457e-05" ixy="-5.00915e-07" ixz="1.39198e-08" iyy="4.46847e-06" iyz="2.68339e-07" izz="9.00648e-06"/>
     </inertial>
     <!-- Part moving_jaw_so101_v1 -->
     <visual>

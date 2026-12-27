@@ -42,6 +42,7 @@ inline constexpr ArmMotors kArmMotors{kServo7Volts,
                                         {"gripper", 147}}}};
 
 // Fitted to how far the real arm sags while it stands still, the friction in its gears included (tests/real_sag.txt).
+// Least squares give 3.0, give or take 0.3. This goes with the arm's weight: if that is 10 % more, so is the stiffness.
 inline constexpr double kFullVoltageDegrees = 3;
 
 // For other gears than the seller's this is worked out: less gear gives less torque and more speed, both in proportion.

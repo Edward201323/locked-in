@@ -54,20 +54,21 @@ bool listenForSamples(UdpReceiver& receiver, int port) {
 }
 
 void printKeysHelp() {
-    std::printf("W A S D or the arrow keys move the camera; drag with the mouse to turn it. R, 1, 2, 3, 4 pick a view,\n"
+    std::printf("W A S D or the arrow keys move the camera, with Shift twice as fast; drag with the mouse to turn it. R, 1, 2, 3, 4 pick a view,\n"
                 "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc quits.\n");
 }
 
 MoveKeys heldMoveKeys(GLFWwindow* window, const TestScript& testScript, double frameStart) {
-    const auto held = [&](int letter, int arrow) {
-        return glfwGetKey(window, letter) == GLFW_PRESS || glfwGetKey(window, arrow) == GLFW_PRESS ||
-               testScript.holdsKey(letter, frameStart);
+    const auto isDown = [&](int key) {
+        return glfwGetKey(window, key) == GLFW_PRESS || testScript.holdsKey(key, frameStart);
     };
+    const auto held = [&](int key, int otherKey) { return isDown(key) || isDown(otherKey); };
     MoveKeys keys;
     keys.forward = held(GLFW_KEY_W, GLFW_KEY_UP);
     keys.back = held(GLFW_KEY_S, GLFW_KEY_DOWN);
     keys.right = held(GLFW_KEY_D, GLFW_KEY_RIGHT);
     keys.left = held(GLFW_KEY_A, GLFW_KEY_LEFT);
+    keys.faster = held(GLFW_KEY_LEFT_SHIFT, GLFW_KEY_RIGHT_SHIFT);
     return keys;
 }
 
