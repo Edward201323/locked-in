@@ -18,10 +18,11 @@ const char* const kAxisNames[3] = {"X", "Y", "Z"};
 const Color kPlainTableSwatch = theme::hex(0x5A5B5C);
 
 void drawSection(Column& column, BuildState& build, const std::string& name,
-                 const std::function<void(Column&)>& drawLines) {
+                 const std::function<void(Column&)>& drawLines, const std::string& nameInTests = "") {
     const double kEdge = 4;
     const bool wasFolded = build.foldedSections.count(name) > 0;
-    if (column.ui.foldingHead(column.left, column.y, column.width, kHeadHeight, name, !wasFolded)) {
+    if (column.ui.foldingHead(column.left, column.y, column.width, kHeadHeight, name, !wasFolded,
+                              nameInTests)) {
         if (wasFolded) build.foldedSections.erase(name);
         if (!wasFolded) build.foldedSections.insert(name);
     }
@@ -288,12 +289,16 @@ std::string hollowsWords(const Part& part) {
     return "Where it is hollow, it touches up to " + formatted("%.1f mm", millimetres) + " beside what you see.";
 }
 
-void drawPhysics(Column& column, SceneEditor& editor) {
+void drawAnchored(Column& column, SceneEditor& editor) {
     Part anchored = *editor.selected();
     if (column.ui.toggle(column.left, column.y, column.width, "Anchored", anchored.isAnchored, !editor.allIsLocked())) {
         editor.changeSelected(anchored, kWholeEdit);
     }
     column.y += kToggleHeight;
+}
+
+void drawPhysics(Column& column, SceneEditor& editor) {
+    drawAnchored(column, editor);
     lineLabel(column, "Mass");
     column.ui.textEndingAt(column.left + column.width, column.y, kLineHeight, massWords(massKg(*editor.selected())),
                            theme::textSize, theme::ink);
@@ -313,11 +318,17 @@ void drawPhysics(Column& column, SceneEditor& editor) {
         [](const Part& part) { return formatted("%.0f kg/m³", part.densityKgPerM3); });
 }
 
-void drawRobot(Column& column, const Part& robot) {
+void drawRobot(Column& column, SceneEditor& editor, const ArmSession& session) {
+    drawAnchored(column, editor);
     column.y += 2;
-    column.note(robot.followsArm ? "This one follows the arm: it moves as the real arm, a recording or the servos on the "
-                                   "Arm page do."
-                                 : "This one stands still, in the pose it was added or copied in.");
+    const bool followsArm = editor.selected()->followsArm;
+    if (followsArm && session.followsRealArm()) {
+        column.note("While it shows the real arm, its base stays where you placed it, anchored or not.");
+        column.y += kGap;
+    }
+    column.note(followsArm ? "This one follows the arm: it moves as the real arm, a recording or the servos on the "
+                             "Arm page do."
+                           : "This one holds the pose it was added or copied in.");
     column.y += 2;
 }
 
@@ -331,30 +342,6 @@ void drawJoint(Column& column, const Part& robot, int joint, PageContext& contex
     column.note(robot.followsArm ? "To turn it, use \"Edit servos / move gripper\" on the Arm page."
                                  : "Only the SO-101 that follows the arm can move its joints.");
     column.y += 2;
-}
-
-void drawScene(Column& column, PageContext& context) {
-    MenuState& menu = context.menu;
-    SceneEditor& editor = context.sceneControls.editor;
-    const bool idle = !editor.isBusy();
-    column.y += 2;
-    const FieldResult result = column.ui.textField(kSceneNameField, column.left, column.y, column.width,
-                                                   menu.build.sceneNameField, kLongestName, "Name of the scene");
-    column.y += kFieldHeight + kGap;
-    const int kButtons = 3;
-    const double width = (column.width - (kButtons - 1) * kGap) / kButtons;
-    const auto button = [&](int index, const char* label, bool enabled) {
-        return column.ui.button(column.left + index * (width + kGap), column.y, width, kButtonHeight, label,
-                                {ButtonKind::Plain, enabled});
-    };
-    if (button(0, "Save", idle) || result == FieldResult::Accepted) saveScene(context);
-    if (button(1, "Open", editor.mayLeaveScene())) {
-        editor.scenes.rescan();
-        editor.notice = {};
-        menu.build.choosingScene = true;
-    }
-    if (button(2, "New", editor.mayLeaveScene())) leaveScene(menu, editor, LeavingScene::To::NewScene);
-    column.y += kButtonHeight + 2;
 }
 
 // The part's name stands at the right of the caption, and can be changed there.
@@ -399,7 +386,8 @@ void drawProperties(Column& column, PageContext& context) {
         return;
     }
     if (!editor.selected()) {
-        section("Scene", [&](Column& lines) { drawScene(lines, context); });
+        const auto drawLines = [&](Column& lines) { drawSavingWorld(lines, context, true); };
+        drawSection(column, build, "World", drawLines, "World section");  // The page has that name too.
         return;
     }
     drawPartName(column, captionTop, build, editor);
@@ -414,6 +402,6 @@ void drawProperties(Column& column, PageContext& context) {
     if (hasMaterial(*editor.selected())) {
         section("Part", [&](Column& lines) { drawPhysics(lines, editor); });
     } else {
-        section("Robot", [&](Column& lines) { drawRobot(lines, *editor.selected()); });
+        section("Robot", [&](Column& lines) { drawRobot(lines, editor, context.session); });
     }
 }

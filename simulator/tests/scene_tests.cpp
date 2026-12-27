@@ -125,6 +125,7 @@ void testTable() {
     const Mat4 worldFromArm = worldFromPart(*start.arm(), start.floorZ);
     for (int i = 0; i < 16; ++i) CHECK_NEAR(worldFromArm.m[i], Mat4().m[i], 1e-12);
     CHECK(start.parts.size() == 2 && start.arm()->followsArm);
+    CHECK(!start.arm()->isAnchored && start.parts[1].isAnchored);
     CHECK(haveSameSurroundings(start, surroundingsOfArm(start)));
     SceneLayout other = start;
     other.parts.push_back(partOf(PartShape::Box, {0.04, 0.04, 0.04}));
@@ -456,6 +457,7 @@ SavedScene sceneWithEverything(const std::string& folder) {
     robot.isAnchored = true;
     parts.push_back(robot);
     robot.joints.clear();
+    robot.isAnchored = false;
     robot.followsArm = true;
     parts.push_back(robot);
     parts.push_back(partOf(PartShape::Cup, {0.07, 1.0 / 15, 0.08}));
@@ -573,17 +575,17 @@ void testSceneFiles(const std::string& folder) {
         {"not xml", "damaged"},
         {good.substr(0, good.size() / 2), "damaged"},
         {"<other/>", "damaged"},
-        {"<scene/>", "not a scene"},
+        {"<scene/>", "not a world"},
         {std::string(2000000, ' '), "too big"},
         {replaced("version=\"3\"", "version=\"4\""), "newer version"},
-        {replaced("version=\"3\"", "version=\"0\""), "not a scene"},
-        {replaced("gravity=\"0.3", "gravity=\"-0.3"), "the gravity of the scene is missing or wrong"},
+        {replaced("version=\"3\"", "version=\"0\""), "not a world"},
+        {replaced("gravity=\"0.3", "gravity=\"-0.3"), "the gravity of the world is missing or wrong"},
         {replaced("anchored=", "ankered="), "the anchored of part <0> & \"more\" is missing or wrong"},
         {replaced("density=\"", "density=\"-"), "the density of part <0> & \"more\" is missing or wrong"},
         {replaced("friction=\"0", "friction=\"3"), "the friction of part <0> & \"more\" is missing or wrong"},
         {replaced("bounce=\"0", "bounce=\"nan"), "the bounce of part <0> & \"more\" is missing or wrong"},
         {replaced("look=\"Plastic", "look=\"Marble"), "the look of part <0> & \"more\" is missing or wrong"},
-        {replaced("floor=\"-0", "floor=\"nan"), "the floor of the scene is missing or wrong"},
+        {replaced("floor=\"-0", "floor=\"nan"), "the floor of the world is missing or wrong"},
         {replaced("depth=\"0.6", "depth=\"0.001"), "the depth of part <7> & \"more\" is missing or wrong"},
         {replaced("painted=\"false", "painted=\"maybe"), "the painted of part <8> & \"more\" is missing or wrong"},
         {replaced("follows_arm=\"true", "follows_arm=\"false\" joints=\"1 2"), "the joints of part <10>"},
@@ -621,11 +623,12 @@ void testSceneFiles(const std::string& folder) {
     CHECK_MSG(contains(error, "its scene.xml is missing"), error);
 }
 
-void checkUsualMaterials(const SceneLayout& layout) {
+// The robots of a scene that was saved before anything could be anchored were held.
+void checkUsualMaterials(const SceneLayout& layout, bool areRobotsAnchored) {
     CHECK(layout.gravityMetresPerSecond2 == 9.8);
     for (const Part& part : layout.parts) {
         const bool isTable = part.shape == PartShape::Table;
-        CHECK_MSG(part.isAnchored == (isTable || part.shape == PartShape::Robot), part.name);
+        CHECK_MSG(part.isAnchored == (part.shape == PartShape::Robot ? areRobotsAnchored : isTable), part.name);
         if (part.shape == PartShape::Robot) continue;
         const PartMaterial* const material = materialOf(part);
         CHECK_MSG(material && std::string(material->name) == (isTable ? "Table top" : "Plastic"), part.name);
@@ -681,19 +684,31 @@ void testOlderSceneFiles(const std::string& folder) {
     CHECK_VEC(middleOf(2), Vec3({0.2, 0.1, top + 0.03 + 0.02}), 1e-12);
     CHECK_VEC(middleOf(3), Vec3({0.36, 0.1, top + 0.02}), 1e-12);
     CHECK_VEC(middleOf(4), Vec3({0.5, 0.1, top - 0.2 + 0.02}), 1e-12);
-    checkUsualMaterials(opened.layout);
+    checkUsualMaterials(opened.layout, true);
 
-    test("scene file: an SO-101 is anchored whatever the file says");
-    SavedScene withRobots = sceneWithEverything(folder);
+    test("scene file: an SO-101 of a scene that says nothing of it is anchored, and else as the scene says");
+    const SavedScene withRobots = sceneWithEverything(folder);
+    const auto robotsOf = [](const SceneLayout& layout) {
+        std::vector<Part> robots;
+        for (const Part& part : layout.parts) {
+            if (part.robot) robots.push_back(part);
+        }
+        return robots;
+    };
     CHECK_MSG(saveScene(path, withRobots, error), error);
-    const std::string asSaved = readFile(path + "/scene.xml");
-    const std::string loose = std::regex_replace(asSaved, std::regex(" follows_arm="), " anchored=\"false\" follows_arm=");
-    CHECK(loose != asSaved);
-    writeFile(path + "/scene.xml", loose);
     CHECK_MSG(open(path, opened, error), error);
-    for (const Part& part : opened.layout.parts) {
-        if (part.shape == PartShape::Robot) CHECK_MSG(part.isAnchored, part.name);
-    }
+    CHECK(robotsOf(opened.layout).size() == 2 && robotsOf(withRobots.layout)[0].isAnchored != robotsOf(withRobots.layout)[1].isAnchored);
+    CHECK(wouldBeSavedAlike(opened.layout, withRobots.layout));
+    const std::string asSaved = readFile(path + "/scene.xml");
+    const std::regex anchoredOfRobot("(shape=\"so101\"[^>]*) anchored=\"[a-z]*\"");
+    const std::string silent = std::regex_replace(asSaved, anchoredOfRobot, "$1");
+    CHECK(silent != asSaved);
+    writeFile(path + "/scene.xml", silent);
+    CHECK_MSG(open(path, opened, error), error);
+    for (const Part& robot : robotsOf(opened.layout)) CHECK_MSG(robot.isAnchored, robot.name);
+    writeFile(path + "/scene.xml", std::regex_replace(asSaved, anchoredOfRobot, "$1 anchored=\"perhaps\""));
+    CHECK(!open(path, opened, error));
+    CHECK_MSG(contains(error, "the anchored of part <9> & \"more\" is missing or wrong"), error);
 
     test("scene file: a scene saved before parts had a material opens as it was, with the materials of new parts");
     SavedScene everything = sceneWithEverything(folder);
@@ -704,7 +719,7 @@ void testOlderSceneFiles(const std::string& folder) {
     writeFile(path + "/scene.xml", text);
     CHECK_MSG(open(path, opened, error), error);
     CHECK(opened.layout.parts.size() == everything.layout.parts.size());
-    checkUsualMaterials(opened.layout);
+    checkUsualMaterials(opened.layout, true);
     for (size_t i = 0; i < std::min(opened.layout.parts.size(), everything.layout.parts.size()); ++i) {
         Part again = opened.layout.parts[i];
         const Part& original = everything.layout.parts[i];
@@ -835,7 +850,7 @@ void testMaterials(const std::string& folder) {
 
     test("scene: another material is a change to undo and to save, but nothing stands anywhere else for it");
     const SceneLayout start = startingLayout(loaded().robot);
-    checkUsualMaterials(start);
+    checkUsualMaterials(start, false);
     SceneLayout rubber = start;
     makeOf(rubber.parts[1], kPartMaterials[3]);
     rubber.parts[1].isAnchored = false;
@@ -900,6 +915,10 @@ void testMeshList(const std::string& folder) {
     CHECK(list[fixed].vertices == mesh.vertices);
 }
 
+}
+
+std::shared_ptr<const RobotModel> robotOfTheProgram() {
+    return loaded().robot;
 }
 
 void testScenes(const std::string& folder) {

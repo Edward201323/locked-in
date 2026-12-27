@@ -490,7 +490,7 @@ def without_the_chip(c, root, port):
     """A Mac that cannot trace, a chip that gives up for good, and one that comes round: live Studio with a note why, for as long as it has to be."""
     folder = M.make_folder(root, "without", {})
     size = ["--size", 800, 500]
-    steps = ["click-on View", "wait 1", "state failed", "shot failed", "pose 60 -20 30 40 0 0.5", "wait 0.3", "state moved", "shot moved", "pose 0 0 0 0 0 0", "click-on Studio", "wait 0.4",
+    steps = ["pose 0 0 0 0 0 0", "click-on View", "wait 1", "state failed", "shot failed", "pose 60 -20 30 40 0 0.5", "wait 0.3", "state moved", "shot moved", "pose 0 0 0 0 0 0", "click-on Studio", "wait 0.4",
              "state studio", "shot studio", "click-on Traced", "wait 0.4", "state again", "quit"]
     with environment(SO101_NO_METAL="1"):
         run = M.simulate(folder, port, steps, size)
@@ -564,7 +564,7 @@ def without_the_arm(c, root, port):
     run = M.simulate(folder, port, [
         *bare, *both("arm"), *M.DELETE_ARM, *bare, "wait 1", "state at_once", *both("deleted"), *M.save_as("no arm"), "click-on table", "click-on Delete", *bare, *both("floor"), *M.save_as("floor"), "key cmd-z", "wait 0.1", "key cmd-z", "wait 0.2", "key esc", *bare, *both("back"), "quit"], size)
     c.ran_clean(run)
-    again = M.simulate(folder, port, ["pose 45 -70 60 30 40 0.9", DONE, "state posed", "shot traced-posed", *(step for name, scene in (("deleted", "no arm"), ("floor", "floor")) for step in (*M.OPEN, f"click-on {scene}", "wait 0.1", M.READ, M.THERE, *bare, *both(f"opened-{name}"))), "quit"], size)
+    again = M.simulate(folder, port, ["pose 45 -70 60 30 40 0.9", DONE, "state posed", "shot traced-posed", *(step for name, scene in (("deleted", "no arm"), ("floor", "floor")) for step in (*M.open_world(scene), M.THERE, *bare, *both(f"opened-{name}"))), "quit"], size)
     c.ran_clean(again)
     state = {**run.states, **again.states}
     for name in ("arm", "deleted", "floor", "back", "opened-deleted", "opened-floor"): finished(c, state[name], name)

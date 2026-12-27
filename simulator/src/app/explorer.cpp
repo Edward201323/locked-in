@@ -101,19 +101,20 @@ void click(const ExplorerRow& row, RowClick where, BuildState& build, SceneEdito
     if (!*row.look.isOpen) build.openRobots.insert(row.partId);
 }
 
-// The scene can be saved from here while a part is picked. Its own section has the button otherwise.
+// The world can be saved from here while a part is picked. Its own section has the button otherwise.
 void drawCaption(Column& column, PageContext& context) {
     const double kSaveWidth = 52, kSaveHeight = 24;
     const SceneEditor& editor = context.sceneControls.editor;
     const bool isUnsaved = editor.hasUnsavedChanges();
     const bool showsButton = isUnsaved && editor.selected();
     const double top = column.y;
-    const char* const state = isUnsaved ? "Not saved" : editor.sceneName().empty() ? "" : "Saved";
-    column.caption("Explorer", showsButton ? "" : state);
+    column.caption("Explorer", showsButton ? "" : savedOrNot(editor));
     if (!showsButton) return;
     const double left = column.left + column.width - kSaveWidth;
     const ButtonLook look{ButtonKind::Plain, !editor.isBusy(), theme::smallTextSize};
-    if (column.ui.button(left, top - 2, kSaveWidth, kSaveHeight, "Save", look)) saveScene(context);
+    if (column.ui.button(left, top - 2, kSaveWidth, kSaveHeight, "Save", look)) {
+        saveScene(context.menu, context.sceneControls);
+    }
 }
 
 }

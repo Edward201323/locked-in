@@ -149,19 +149,8 @@ bool FrameStats::updateReadingsEachSecond(double now, long long samplesReceived)
     return true;
 }
 
-std::string FrameStats::windowTitle(long long samplesLost, bool fixedPose) const {
-    char title[200];
-    const double fps = readings.framesPerSecond;
-    if (fixedPose) {
-        std::snprintf(title, sizeof title, "so-101 physics sim | fixed pose | %.0f fps", fps);
-    } else if (readings.samplesPerSecond == 0) {
-        std::snprintf(title, sizeof title, "so-101 physics sim | no samples arriving | %.0f fps", fps);
-    } else {
-        std::snprintf(title, sizeof title,
-                      "so-101 physics sim | %.0f samples/s in | %.0f fps | latency %.1f ms | lost %lld",
-                      readings.samplesPerSecond, fps, readings.latencyMs, samplesLost);
-    }
-    return builtFromBranch() + " | " + title;
+std::string windowTitle() {
+    return builtFromBranch() + " | physics sim";
 }
 
 void FrameStats::printSummary(const Options& options, const Renderer& renderer, const UdpReceiver& receiver,

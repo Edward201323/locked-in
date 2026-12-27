@@ -13,8 +13,8 @@ The pretend arm starts folded at rest and moves towards the pose asked for
 gently: every joint speeds up and slows down at no more than SLIDER_ACCEL and
 never goes faster than SLIDER_SPEED, however far or fast a slider is dragged,
 so the recording is something the real arm can follow. Its pose is sent to the
-streamer's socket and written to streamer/recordings/NAME.txt in the
-recorder's own format. When it is told to finish it goes back to rest in the
+streamer's socket and written to streamer/recordings/NAME.txt, or to the whole
+path it is given, in the recorder's own format. When it is told to finish it goes back to rest in the
 same gentle way, so that the recording starts and ends there, as a recording
 made by hand should.
 
@@ -155,7 +155,7 @@ def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Make a recording from the simulator's sliders, without the arm.")
-    parser.add_argument("name", nargs="?", help="name for the recording")
+    parser.add_argument("name", nargs="?", help="name for the recording, or a whole path")
     parser.add_argument("--no-save", action="store_true", help="only move the pretend arm; write no recording")
     parser.add_argument("--exact", action="store_true", help="put the arm straight in each pose sent, with no easing of its own")
     parser.add_argument("--hz", type=float, default=120, help="samples per second (default: 120)")

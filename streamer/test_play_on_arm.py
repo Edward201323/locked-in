@@ -9,10 +9,14 @@ import contextlib
 import io
 import json
 import math
+import os
+import pathlib
 import random
 import signal
+import tempfile
 
 import play_on_arm as P
+import stream_angles as A
 from stream_angles import CALIBRATION, HOST, JOINTS, PORT, parse_sample
 
 CAL = json.loads(CALIBRATION.read_text())
@@ -246,7 +250,34 @@ def speed_of(step):
     return step / DEG * P.CONTROL_HZ
 
 
+def check_which_recording():
+    """Two worlds can have a recording of the same name: a whole path means that file, and never another in its place."""
+    before = P.RECORDINGS
+    with tempfile.TemporaryDirectory() as folder:
+        P.RECORDINGS, world = pathlib.Path(folder) / "recordings", pathlib.Path(folder) / "a world" / "recordings"
+        for place in (P.RECORDINGS, world):
+            place.mkdir(parents=True)
+            (place / "wave.txt").write_text(str(place))
+        assert P.recording_file("wave") == P.recording_file("wave.txt") == P.RECORDINGS / "wave.txt"
+        assert P.recording_file(str(world / "wave.txt")) == world / "wave.txt"
+        (world / "wave.txt").unlink()
+        gone = P.recording_file(str(world / "wave.txt"))
+        assert gone == world / "wave.txt", f"played {gone} in place of one that is gone"
+        try:
+            A.load_session(gone)
+        except SystemExit as stopped:
+            assert "No session file" in str(stopped)
+        else:
+            raise AssertionError("a recording that is gone was read")
+        os.utime(P.RECORDINGS / "wave.txt", (1, 1))
+        (P.RECORDINGS / "newest.txt").write_text("")
+        assert P.recording_file(None) == P.RECORDINGS / "newest.txt"
+    P.RECORDINGS = before
+    print("A whole path means that recording and no other; a name means one in streamer/recordings.")
+
+
 def main():
+    check_which_recording()
     rec = recording(REST, flick=True)
     targets = [P.to_ticks(values, CAL) for _, values in rec]
     track = P.build_track(REST, targets, [t - rec[0][0] for t, _ in rec], 1)

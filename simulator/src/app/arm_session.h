@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,6 +51,7 @@ struct ScreenArm {
 struct RecordingProgress {
     RecordingPhase phase = RecordingPhase::NotRecording;
     Source kind = Source::RecordByHand;
+    std::string file;
     std::string name;
     double countdownEndsAt = 0;
     double startedAt = 0;
@@ -80,12 +82,17 @@ public:
     bool slidersMoveScreenArm() const;
     bool slidersUsable() const;
     bool countingDown() const;
+    // One is played or made. It belongs to the world that is open, which cannot be left until then.
+    bool recordingIsGoingOn() const;
+    // While the world is swapped or gets another name, its recordings are on their way.
+    bool refusesAsWorldIsChanging();
     bool returningToRest() const;
     // What to press before the arm can leave the scene, or nothing if it is not in use.
     std::string howToFreeArm() const;
-    double recordingIntoTableMetres(const std::string& name) const;
+    double recordingIntoTableMetres(const std::string& file) const;
 
-    void start(Source kind, const std::string& recordingName = "");
+    // `recordingFile` is the whole path: two worlds can have a recording of the same name.
+    void start(Source kind, const std::string& recordingFile = "");
     void stop();
 
     bool mayQuitNow() const;
@@ -93,8 +100,8 @@ public:
     void sendRealArmToRest();
     void sendScreenArmToRest();
 
-    void startHandRecording(const std::string& name, double now);
-    void startSliderRecording(const std::string& name, double now);
+    void startHandRecording(const std::string& file, double now);
+    void startSliderRecording(const std::string& file, double now);
     void cancelCountdown();
     void togglePause();
     void seekTo(double seconds, double now);
@@ -105,7 +112,10 @@ public:
     bool endRunIfScriptExited(double frameStart, RecordingList& recordings, Toast& toast);
     void updateRecording(double frameStart, long long samplesReceived);
 
+    std::function<bool()> worldIsChanging = [] { return false; };
+
     Source source = Source::None;
+    std::string recordingFile;
     std::string recordingName;
     ChildProcess armScript;
     Notice notice;
@@ -119,7 +129,7 @@ public:
 
 private:
     bool refusesWithoutArm();
-    std::vector<std::string> commandFor(Source kind, const std::string& name) const;
+    std::vector<std::string> commandFor(Source kind, const std::string& file) const;
 
     void handleScriptLine(const std::string& line, double frameStart);
     bool readDataLine(const std::string& line, double frameStart);
@@ -128,7 +138,7 @@ private:
     void answerEnterPrompt();
     void forgetPlaybackLength();
 
-    void startCountdown(Source kind, const std::string& name, double now);
+    void startCountdown(Source kind, const std::string& file, double now);
     void finishCountdown(long long samplesReceived);
 
     Notice motorRunNotice(bool failed) const;

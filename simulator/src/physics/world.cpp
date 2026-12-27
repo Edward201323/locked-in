@@ -16,6 +16,7 @@ const double kPartSeconds = World::kStepSeconds / kParts;
 const double kSpringHertz = 210;
 const double kSpringDamping = 20;
 const double kFastestWayOut = 0.2;  // m/s
+const double kTangledMetres = 0.002;  // Arms that are less deep in each other than this are pushed apart.
 const int kQuietRounds = 2;         // With one alone a stack that stands askew goes on swaying.
 
 // Radians per second about its length, for something long and thin that is not round, while it is near something. The least
@@ -681,6 +682,63 @@ void World::letPass(int bodyA, int pieceA, int bodyB, int pieceB) {
     passing_.insert(std::lower_bound(passing_.begin(), passing_.end(), pair), pair);
 }
 
+void World::letPassUntilApart(int baseOfTree) {
+    std::vector<int> others;
+    for (int i = 0; i < hingeCount(); ++i) others.push_back(treeOf(hinges_[i].body));
+    std::sort(others.begin(), others.end());
+    others.erase(std::unique(others.begin(), others.end()), others.end());
+    for (int other : others) {
+        if (other != baseOfTree && areInsideEachOther({baseOfTree, other}, kTangledMetres)) tangle(baseOfTree, other);
+    }
+}
+
+// An arm that goes where it likes pushes others away. One that cannot get out of its way would be pressed through its own end
+// stops, so once it is that deep in it, they go through each other.
+void World::letPassWhatIsCrushed() {
+    for (const Contact& contact : contacts_) {
+        const Body& a = bodies_[contact.bodyA];
+        const Body& b = bodies_[contact.bodyB];
+        if (a.isOnPath == b.isOnPath || !isInTree(a) || !isInTree(b)) continue;
+        const bool isDeep = std::any_of(contact.pushes, contact.pushes + contact.count,
+                                        [](const Push& push) { return push.gap < -kTangledMetres; });
+        if (isDeep) tangle(treeOf(contact.bodyA), treeOf(contact.bodyB));
+    }
+}
+
+void World::tangle(int treeA, int treeB) {
+    const std::pair<int, int> both = std::minmax({treeA, treeB});
+    if (std::count(tangled_.begin(), tangled_.end(), both) == 0) tangled_.push_back(both);
+}
+
+int World::treeOf(int body) const {
+    while (bodies_[body].hangsOn >= 0) body = bodies_[body].hangsOn;
+    return body;
+}
+
+bool World::areInsideEachOther(const std::pair<int, int>& trees, double metres) const {
+    std::vector<const PlacedPiece*> ofA, ofB;
+    for (const PlacedPiece& piece : pieces_) {
+        const int tree = treeOf(piece.body);
+        if (tree == trees.first) ofA.push_back(&piece);
+        if (tree == trees.second) ofB.push_back(&piece);
+    }
+    const auto reachOf = [](const Shape& shape) { return shape.coreReach + 2 * shape.margin; };
+    for (const PlacedPiece* a : ofA) {
+        const Placed placedA = moving(*a).placed;
+        for (const PlacedPiece* b : ofB) {
+            const Placed placedB = moving(*b).placed;
+            if (length(placedA.position - placedB.position) > reachOf(*a->shape) + reachOf(*b->shape)) continue;
+            if (nearest(placedA, placedB, {}, {0, true}).gap < -metres) return true;
+        }
+    }
+    return false;
+}
+
+void World::touchAgainOnceApart() {
+    const auto areApart = [this](const std::pair<int, int>& both) { return !areInsideEachOther(both, 0); };
+    tangled_.erase(std::remove_if(tangled_.begin(), tangled_.end(), areApart), tangled_.end());
+}
+
 void World::wake(int body) {
     bodies_[body].isAsleep = false;
     bodies_[body].stillSeconds = 0;
@@ -790,8 +848,10 @@ std::vector<Touch> World::touches() const {
 
 void World::step() {
     aimAlongPaths();
+    touchAgainOnceApart();
     std::vector<NearPair> near = pairsThatAreNear();
     findContacts(near);
+    letPassWhatIsCrushed();
     wakeWhatIsTouched();
     moveBodies();
     stopAtWhatWasMissed(near);
@@ -848,6 +908,10 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
     std::sort(all.begin(), all.end(), [](const Bounds& a, const Bounds& b) {
         return a.low.x != b.low.x ? a.low.x < b.low.x : a.piece < b.piece;
     });
+    const auto areTangled = [this](int bodyA, int bodyB) {
+        const std::pair<int, int> trees = std::minmax({treeOf(bodyA), treeOf(bodyB)});
+        return std::count(tangled_.begin(), tangled_.end(), trees) > 0;
+    };
     std::vector<NearPair> pairs;
     for (size_t i = 0; i < all.size(); ++i) {
         const Body& body = bodies_[pieces_[all[i].piece].body];
@@ -862,6 +926,7 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
             if (!isMoving(body) && !isMoving(other)) continue;
             const uint64_t pair = pairOf(all[i].piece, all[j].piece);
             if (std::binary_search(passing_.begin(), passing_.end(), pair)) continue;
+            if (!tangled_.empty() && areTangled(pieces_[all[i].piece].body, pieces_[all[j].piece].body)) continue;
             pairs.push_back({pair});
         }
     }

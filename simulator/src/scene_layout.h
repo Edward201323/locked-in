@@ -40,7 +40,7 @@ struct Part {
     PartColor color;
     bool isPainted = true;  // A table that is not has its own surface: dark linoleum on plywood.
 
-    // For physics. A robot is always anchored, and is not made of one material.
+    // For physics. A robot is not made of one material. The base of one that is anchored is held, and its motors hold its pose.
     bool isAnchored = false;
     double densityKgPerM3 = kPlastic.densityKgPerM3;
     double friction = kPlastic.friction;

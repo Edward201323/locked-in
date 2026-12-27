@@ -43,7 +43,7 @@ std::string withoutNumber(const std::string& name) {
 }
 
 std::string tooBigTogether(const std::string& name) {
-    return name + " does not fit: the STL parts in this scene are too big together.";
+    return name + " does not fit: the STL parts in this world are too big together.";
 }
 
 struct ShapeStart {
@@ -107,8 +107,8 @@ std::string commonNameOf(const std::vector<std::filesystem::path>& paths) {
 }
 
 SceneEditor::SceneEditor(const ArmSession& session, const ArmCollision& collision, const ArmOnScreen& armOnScreen,
-                         const ScenePhysics& physics, const std::filesystem::path& scenesDir, SceneLayout& layout)
-    : scenes(scenesDir),
+                         const ScenePhysics& physics, const SceneList& saved, SceneLayout& layout)
+    : scenes(saved),
       session_(session),
       collision_(collision),
       armOnScreen_(armOnScreen),
@@ -139,7 +139,7 @@ bool SceneEditor::isLocked(const Part& part) const {
 }
 
 bool SceneEditor::refusesAsPhysicsIsOn() {
-    if (allIsLocked()) notice = {"While physics is on, the scene cannot be changed. Stop physics first.", true};
+    if (allIsLocked()) notice = {"While physics is on, the world cannot be changed. Stop physics first.", true};
     return allIsLocked();
 }
 
@@ -174,6 +174,11 @@ std::string SceneEditor::whyNot(const SceneLayout& before, const SceneLayout& af
 bool SceneEditor::isBusyWithSomethingElse() {
     if (work_.isBusy()) notice = {"Wait a moment: " + busyWith(), true};
     return work_.isBusy();
+}
+
+bool SceneEditor::refusesAsRecordingIsGoingOn() {
+    if (session_.recordingIsGoingOn()) notice = {"Stop the recording first. It belongs to this world.", true};
+    return session_.recordingIsGoingOn();
 }
 
 void SceneEditor::rememberForUndo(EditId edit) {
@@ -224,6 +229,7 @@ void SceneEditor::undo() {
 
 void SceneEditor::takeLastStepBack() {
     if (undoSteps_.empty() || isBusyWithSomethingElse() || armForbids(undoSteps_.back().layout)) return;
+    if (undoSteps_.back().sceneLeft && refusesAsRecordingIsGoingOn()) return;
     const UndoStep step = std::move(undoSteps_.back());
     undoSteps_.pop_back();
     layout_ = step.layout;
@@ -510,7 +516,7 @@ void SceneEditor::deleteSelected() {
 
 bool SceneEditor::hasRoomFor(size_t partCount) {
     if (layout_.parts.size() + partCount <= kMostPartsInScene) return true;
-    notice = {"A scene can have " + std::to_string(kMostPartsInScene) + " parts at most.", true};
+    notice = {"A world can have " + std::to_string(kMostPartsInScene) + " parts at most.", true};
     return false;
 }
 
@@ -518,7 +524,7 @@ bool SceneEditor::hasRoomForRobot() {
     const auto isRobot = [](const Part& part) { return part.shape == PartShape::Robot; };
     const long robots = std::count_if(layout_.parts.begin(), layout_.parts.end(), isRobot);
     if (robots < static_cast<long>(kMostRobotsInScene)) return true;
-    notice = {"A scene can have " + std::to_string(kMostRobotsInScene) + " robots at most.", true};
+    notice = {"A world can have " + std::to_string(kMostRobotsInScene) + " robots at most.", true};
     return false;
 }
 
@@ -540,6 +546,7 @@ void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, File
     std::vector<Paths> filesOfParts;
     if (isOnePart) filesOfParts = {paths};
     if (!isOnePart) std::transform(paths.begin(), paths.end(), std::back_inserter(filesOfParts), [](const auto& path) { return Paths{path}; });
+    workChangesWorld_ = false;
     work_.start("Reading " + what + "...",
                 [this, filesOfParts, trianglesBefore](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         size_t triangles = trianglesBefore;
@@ -617,27 +624,31 @@ bool SceneEditor::hasUnsavedChanges() const {
 void SceneEditor::save(const std::string& name, const SavedView& view) {
     if (isBusyWithSomethingElse()) return;
     if (name.empty()) {
-        notice = {"Give the scene a name first.", true};
+        notice = {"Give the world a name first.", true};
         return;
     }
-    if (name != sceneName_ && scenes.isTaken(name)) {
-        notice = {"There is already a scene called " + name + ". Pick another name.", true};
-        return;
-    }
+    const bool isAnotherWorld = name != sceneName_;
+    if (isAnotherWorld && (refusesAsRecordingIsGoingOn() || refusesTakenName(name))) return;
     notice = {};
     const SavedScene scene{layout_, view};
     const std::filesystem::path folder = scenes.pathOf(name);
-    work_.start("Saving " + name + "...", [this, name, scene, folder](const std::atomic<bool>&) -> BackgroundWork::Finish {
-        std::string error;
+    // Those of a world that had no name go with it. One that is saved under another name stays as it is, with all it has.
+    const auto takeRecordings = !isAnotherWorld ? nullptr : sceneName_.empty() ? moveRecordings : copyRecordings;
+    const std::filesystem::path recordings = scenes.recordingsOf(sceneName_);
+    workChangesWorld_ = isAnotherWorld;
+    work_.start("Saving " + name + "...", [=](const std::atomic<bool>&) -> BackgroundWork::Finish {
+        std::string error, trouble;
         const bool isSaved = saveScene(folder, scene, error);
-        return [this, name, scene, isSaved, error] {
+        const bool isWhole = !isSaved || !takeRecordings || takeRecordings(recordings, recordingsOf(folder), trouble);
+        return [=] {
             if (!isSaved) {
                 notice = {error, true};
                 return;
             }
             sceneName_ = name;
             savedLayouts_[name] = scene.layout;
-            notice = {"Saved " + name + ".", false};
+            notice = isWhole ? Notice{"Saved " + name + ".", false}
+                             : Notice{"Saved " + name + ", but not all of its recordings: " + trouble, true};
             scenes.rescan();
         };
     });
@@ -648,8 +659,9 @@ std::string SceneEditor::undoHint() const {
 }
 
 void SceneEditor::open(const std::string& name) {
-    if (refusesAsPhysicsIsOn() || isBusyWithSomethingElse()) return;
+    if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
     notice = {};
+    workChangesWorld_ = true;
     const std::filesystem::path folder = scenes.pathOf(name);
     const int firstId = nextId_;
     nextId_ += static_cast<int>(kMostPartsInScene);
@@ -676,14 +688,20 @@ void SceneEditor::open(const std::string& name) {
     });
 }
 
-void SceneEditor::startNewScene() {
-    if (refusesAsPhysicsIsOn() || isBusyWithSomethingElse() || armForbids(emptyScene_)) return;
-    const std::string hint = undoHint();
+void SceneEditor::clearScene() {
     rememberSceneForUndo();
     layout_ = emptyScene_;
+    for (Part& part : layout_.parts) part.id = nextId_++;  // They are others than those of the scene before.
     sceneName_.clear();
     selectNothing();
-    notice = {"This is a new scene." + hint, false};
+}
+
+void SceneEditor::startNewScene() {
+    if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
+    if (armForbids(emptyScene_)) return;
+    const std::string hint = undoHint();
+    clearScene();
+    notice = {"This is a new world." + hint, false};
 }
 
 void SceneEditor::finishBackgroundWork() {

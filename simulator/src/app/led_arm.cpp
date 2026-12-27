@@ -1,5 +1,6 @@
 #include "led_arm.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -23,20 +24,23 @@ physics::Goal nearer(physics::Goal goal, double lead) {
 
 }
 
-LedArm::LedArm(ArmInWorld arm, const std::vector<double>& joints)
-    : arm_(std::move(arm)), joints_(joints), loads_(joints.size()) {
+LedArm::LedArm(ArmInWorld arm, const physics::Pose& placed, const std::vector<double>& joints)
+    : arm_(std::move(arm)), placed_(placed), joints_(joints), loads_(joints.size()) {
     for (double angle : joints) goals_.push_back({angle, 0});
 }
 
 void LedArm::setOnPath(physics::World& world, bool isOnPath) {
     isOnPath_ = isOnPath;
     loads_.assign(isOnPath ? 0 : joints_.size(), 0.0);
+    if (isOnPath) world.holdAt(arm_.base, placed_);
+    if (!isOnPath) world.letGo(arm_.base);
     for (size_t joint = 0; joint < joints_.size(); ++joint) {
         const int hinge = arm_.hingeOfJoint[joint];
         if (hinge < 0) continue;
         world.setOnPath(hinge, isOnPath);
         if (isOnPath) goals_[joint] = {world.angle(hinge), world.turningSpeed(hinge)};
     }
+    letPassUntilApart(world);  // On its path it went where it liked, also into another arm.
 }
 
 void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
@@ -57,6 +61,7 @@ void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
         goal.angle += goal.speed * kStep;
         if (!isOnPath_) loads_[joint] += (std::fabs(world.drive(hinge)) - loads_[joint]) * kStep / kLoadSeconds;
     }
+    if (isCut) letPassUntilApart(world);
 }
 
 std::vector<double> LedArm::jointsShown(const physics::Playback& playback) const {
@@ -65,4 +70,9 @@ std::vector<double> LedArm::jointsShown(const physics::Playback& playback) const
         if (arm_.hingeOfJoint[joint] >= 0) shown[joint] = playback.shownAngle(arm_.hingeOfJoint[joint]);
     }
     return shown;
+}
+
+double LedArm::leaning(const physics::World& world) const {
+    const auto fromUpright = [](const physics::Quat& turn) { return std::acos(std::clamp(mat3Of(turn).z.z, 0.0, 1.0)); };
+    return fromUpright(world.pose(arm_.base).turn) - fromUpright(placed_.turn);
 }

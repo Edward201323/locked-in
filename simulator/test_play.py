@@ -83,7 +83,7 @@ def write_scene(folder: pathlib.Path, name: str, parts: list, gravity=EARTH, usu
 
 
 def open_scene(name: str) -> list[str]:
-    return ["wait 0.2", *M.OPEN, f"click-on {name}", "wait 0.1", M.READ, "wait-for gliding 0 5"]
+    return ["wait 0.2", *M.open_world(name), "wait-for gliding 0 5"]
 
 
 def moved_parts(a: dict, b: dict) -> list:
@@ -230,7 +230,7 @@ def stop_and_undo(c, root, port):
 
 def locked_while_it_runs(c, root, port):
     """While physics is on, playing or paused, no part and no gravity can be changed, and the menu says why. Camera, style, light and pictures work."""
-    why, refused = "Stop physics to change the scene.", "While physics is on, the scene cannot be changed. Stop physics first."
+    why, refused = "Stop physics to change the world.", "While physics is on, the world cannot be changed. Stop physics first."
     shelf = [part("shelf", "box", (0.1, 0.1, 0.02), (0.2, 0.1, 0.2), anchored=True), part("box", "box", (0.04,) * 3, (0.2, -0.1, 0.03))]
     tries = {
         "typing a place": M.typed("Part X", "3"), "Anchor": ["click-on Anchor"], "Copy": ["click-on Copy"], "Delete": ["click-on Delete"], "+ Part": ["click-on + Part"], "Undo": ["click-on Undo"],
@@ -271,6 +271,7 @@ def beside_a_recording(c, root, port):
     """Physics and a recording can play at once. Then only one button just says Stop, and each stops its own."""
     folder = M.make_folder(root, "recording", {"wave": M.wave(20)})
     write_scene(folder, "drop", [part("box", "box", (0.04,) * 3, (0.2, 0.1, 0.4))])
+    M.give_recordings_to(folder, "drop")
     play_on_screen = ["click-on Recordings", "click-on wave", "click-on Move the real arm", "click-on Play", "wait 0.5"]
     for size in ((1280, 800), (900, 600)):
         run = M.simulate(folder, port, [
@@ -531,7 +532,8 @@ def parts_inside_each_other(c, root, port):
 
 SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, ball_into_a_cup, waits_for_big_files,
              standing_robot, without_the_arm, parts_inside_each_other]
+ALONE = (buttons, waits_for_big_files)  # They measure how fast time goes and how many pictures there are in a second.
 
 
 if __name__ == "__main__":
-    sys.exit(M.run_in_turns([M.named_in_the_command(SCENARIOS)], "physics"))
+    sys.exit(M.run_in_turns([M.for_this_turn(M.named_in_the_command(SCENARIOS), ALONE)], "physics"))

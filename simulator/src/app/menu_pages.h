@@ -24,7 +24,7 @@ constexpr double kValueLeft = 112;
 constexpr size_t kLongestName = 22;
 
 struct Column {
-    bool wideButton(const std::string& label, ButtonKind kind = ButtonKind::Plain);
+    bool wideButton(const std::string& label, ButtonKind kind = ButtonKind::Plain, bool enabled = true);
     bool tallButton(const std::string& label, const ButtonLook& look = {});
     ButtonPair buttonPair(const std::string& leftLabel, const std::string& rightLabel,
                           ButtonKind leftKind = ButtonKind::Plain);
@@ -66,6 +66,8 @@ ServoShown servoShown(const Sliders& sliders, int joint, double value);
 
 std::string formatted(const char* format, double value);
 std::string trimSpaces(const std::string& text);
+// The field for the world's name has that of the world that is open, until something else is typed.
+void followSceneName(BuildState& build, const SceneEditor& editor);
 bool isFoundBy(const std::string& search, const std::string& name);
 
 // A list with a fixed number of rows in sight. It takes the wheel while the mouse is on it.
@@ -80,6 +82,7 @@ VisibleRows beginList(Column& column, ListScroll& scroll, size_t rowCount, size_
 // What the arm does or is asked about, and what ends it: at the top of every page for as long as that lasts.
 void drawPinned(Column& column, PageContext& context);
 void drawLeavingQuestion(Column& column, PageContext& context);
+void drawDeleteWorldQuestion(Column& column, PageContext& context);
 
 // What runs the physics, with its clock, and while it is on what goes with that. If something else says "Stop" just then, it says
 // that it stops physics.

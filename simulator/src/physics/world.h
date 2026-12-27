@@ -92,6 +92,9 @@ public:
     int addHinge(const HingePlan& plan);  // Gives the hinge's number, counted like the bodies, or -1 if it cannot hold these.
     // These two pieces, counted as in the plans of their bodies, never touch each other.
     void letPass(int bodyA, int pieceA, int bodyB, int pieceB);
+    // For an arm that was just put where it may be inside another one. If it is, those two go through each other until they are
+    // apart. To push them apart could throw them, as what the pieces of one are pushed to does not agree.
+    void letPassUntilApart(int baseOfTree);
     void setGoal(int hinge, const Goal& goal);
     void setMotor(int hinge, const Motor& motor);
     // For an arm that is only shown here, as Motion::OnPath for a body: from its goal's place on it turns just as its goal,
@@ -201,6 +204,11 @@ private:
     void placeOnHinges(const std::vector<int>& hinges);
     void noteWhatIsOnPath();
     void wakeTreeOn(int base);
+    int treeOf(int body) const;  // By its base, which may stand still. A body without hinges is one of its own.
+    bool areInsideEachOther(const std::pair<int, int>& trees, double metres) const;  // Deeper than that.
+    void tangle(int treeA, int treeB);
+    void letPassWhatIsCrushed();
+    void touchAgainOnceApart();
     void aimAlongPaths();
     void feedMotors();
     std::vector<NearPair> pairsThatAreNear() const;
@@ -219,6 +227,7 @@ private:
     std::vector<PlacedPiece> pieces_;
     std::vector<Contact> contacts_;  // Sorted by pair.
     std::vector<uint64_t> passing_;  // Pairs that never touch, sorted.
+    std::vector<std::pair<int, int>> tangled_;  // Trees that don't touch until they are apart.
     std::vector<Hinge> hinges_;      // One comes after the one above it.
     std::vector<Supply> supplies_;
     long steps_ = 0;

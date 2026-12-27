@@ -29,6 +29,7 @@
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
+#include "loose_scene_tests.h"
 #include "math3d.h"
 #include "normals.h"
 #include "normalstore.h"
@@ -48,6 +49,7 @@
 #include "udp.h"
 #include "unit_testing.h"
 #include "urdf.h"
+#include "world_tests.h"
 
 namespace {
 
@@ -3535,7 +3537,9 @@ int main() {
     testTouching(scratch);
     testPlacement(scratch);
     testScenes(scratch);
+    testWorlds(scratch);
     testScenePhysics(scratch);
+    testLooseScenes();
     testSession(scratch);
     endTest();
 
