@@ -297,7 +297,8 @@ def the_same_end(c, root, port):
     folder = M.make_folder(root, "same", {})
     write_scene(folder, "heap", HEAP)
     ends = {}
-    for name, speed, first, wait in (("once", "1×", [], 9), ("again", "1×", ["click-on Play physics", "wait 1", "click-on Stop physics"], 9), ("at half the speed", "½×", [], 18)):
+    # The arm gives way a little where the heap hits it, and the cylinder rolls off the table and 4 m across the floor. It stands after 12 s.
+    for name, speed, first, wait in (("once", "1×", [], 14), ("again", "1×", ["click-on Play physics", "wait 1", "click-on Stop physics"], 14), ("at half the speed", "½×", [], 28)):
         run = M.simulate(folder, port, [*open_scene("heap"), "state start", "click-on World", f"click-on {speed}", *first, "click-on Play physics", f"wait {wait}", "state a", "wait 0.3", "state b", "quit"], M.STUDIO)
         c.ran_clean(run)
         c(f"{name}: all has come to rest", not moved_parts(run["a"], run["b"]) and seconds(run["b"]) > seconds(run["a"]) > 8, (moved_parts(run["a"], run["b"]), seconds(run["a"])))

@@ -499,7 +499,9 @@ void testArmInScene() {
         double seconds;
         Pose degrees;  // The last one is how far the gripper is open.
     };
-    const double kOpen = 0.35, kShut = 0;
+    // The cup's wall is so thin that a jaw which only wants to be closed is a degree away from that, and presses with next to nothing. So it
+    // wants to be 6 degrees past it.
+    const double kOpen = 0.35, kShut = 0, kPressed = -0.05;
     const auto poseOf = [](double pan, double lift, double elbow, double flex, double gripper) { return Pose{pan, lift, elbow, flex, -13, gripper}; };
     const auto atBall = [&](double gripper) { return poseOf(32.27, 8.63, 34.8, 59.46, gripper); };
     const auto overCup = [&](double gripper) { return poseOf(-14.25, -0.31, -0.28, 93.5, gripper); };
@@ -508,8 +510,8 @@ void testArmInScene() {
     const std::vector<Key> keys = {
         {0, poseOf(32.27, -5.29, 21.67, 81.52, kOpen)}, {1.2, atBall(kOpen)}, {1, atBall(kShut)}, {0.2, atBall(kShut)},
         {1.2, poseOf(32.27, -5.29, 21.67, 81.52, kShut)}, {1.6, overCup(kShut)}, {0.5, overCup(kOpen)}, {0.8, overCup(kOpen)},
-        {1, poseOf(-14.55, -15.61, 25.65, 80.86, kOpen)}, {1, atWall(kOpen)}, {1, atWall(kShut)}, {0.2, atWall(kShut)},
-        {1.2, poseOf(-14.55, -10.11, 20.18, 84.84, kShut)}, {2, poseOf(-54.01, -6.29, 16.51, 84.68, kShut)}, {1.2, putDown(kShut)}, {0.5, putDown(kOpen)}, {1, putDown(kOpen)}};
+        {1, poseOf(-14.55, -15.61, 25.65, 80.86, kOpen)}, {1, atWall(kOpen)}, {1, atWall(kPressed)}, {0.2, atWall(kPressed)},
+        {1.2, poseOf(-14.55, -10.11, 20.18, 84.84, kPressed)}, {2, poseOf(-54.01, -6.29, 16.51, 84.68, kPressed)}, {1.2, putDown(kPressed)}, {0.5, putDown(kOpen)}, {1, putDown(kOpen)}};
     const size_t kPickedUp = 4, kDropped = 7, kLifted = 12, kCarried = 13;
     SceneLayout withCup = scene.layout;
     const Part ball = partOf(77, PartShape::Ball, cube(0.03), 0.2, -0.1, withCup.arm()->upMetres);

@@ -8,6 +8,7 @@
 #include "arm_scene.h"
 #include "kinematics.h"
 #include "physics/hollow.h"
+#include "real_runs.h"
 
 namespace {
 
@@ -64,29 +65,42 @@ void testArmModel() {
 const std::vector<std::vector<double>> kFivePoses = {
     {0, 90, -90, 0, 0, 0}, {40, 60, -30, 20, 0, 30}, {-70, 20, 30, 40, 90, 0}, {0, -40, 60, -50, 45, 60}, {110, 75, -75, 60, -120, 10}};
 
+constexpr int kLiftingJoints[] = {1, 2, 3};  // The others turn about upright axes or along the arm.
 const std::vector<double> kStretched = {0, 75, -75, -5, 0, 0};  // The fingertips are as far from the base as they can be.
 
+// What each hinge must bear by the script, in newton metres.
+std::vector<double> weightTorques(const std::vector<double>& angles) {
+    std::string command = std::string("\"" TEST_PYTHON "\" \"" TEST_ARM_TORQUES "\" \"" TEST_URDF "\"");
+    for (double angle : angles) command += " " + number(angle);
+    std::vector<double> torques(angles.size());
+    FILE* const script = popen(command.c_str(), "r");
+    for (double& torque : torques) CHECK(script && std::fscanf(script, "%lf", &torque) == 1);
+    if (script) CHECK(pclose(script) == 0);
+    return torques;
+}
+std::vector<double> weightTorques(const ArmScene& scene) {
+    std::vector<double> angles;
+    for (int hinge = 0; hinge < kJointCount; ++hinge) angles.push_back(scene.world.angle(hinge));
+    return weightTorques(angles);
+}
+
 void testHolding() {
-    test("arm: in five poses the motors hold just what the script says, weight times lever");
+    test("arm: in five poses the motors and the friction in their gears hold just what the script says, weight times lever");
     double farthestOff = 0;
     for (const std::vector<double>& degrees : kFivePoses) {
         ArmScene scene(modelAngles(degrees), kArmMotors, false, armFiles().arm.robot, false);  // No floor holds it.
         scene.run(3);
         CHECK_MSG(scene.armTouches().empty(), scene.armTouches());
-        std::string command = std::string("\"" TEST_PYTHON "\" \"" TEST_ARM_TORQUES "\" \"" TEST_URDF "\"");
-        for (int hinge = 0; hinge < 6; ++hinge) command += " " + number(scene.world.angle(hinge));
-        std::vector<double> expected(6);
-        FILE* const script = popen(command.c_str(), "r");
-        for (double& torque : expected) CHECK(script && std::fscanf(script, "%lf", &torque) == 1);
-        if (script) CHECK(pclose(script) == 0);
+        const std::vector<double> expected = weightTorques(scene);
         double most = 0;
         for (double torque : expected) most = std::max(most, std::fabs(torque));
         CHECK_MSG(most > 0.05, "a pose that needs no torque shows nothing");
         for (int hinge = 0; hinge < 6; ++hinge) {
             // Where next to nothing is to be held, against a thousandth of what the pose needs at the most.
-            const double off = std::fabs(scene.world.motorTorque(hinge) - expected[hinge]);
+            const double held = scene.world.motorTorque(hinge) + scene.world.frictionTorque(hinge);
+            const double off = std::fabs(held - expected[hinge]);
             const double allowed = std::max(0.02 * std::fabs(expected[hinge]), 0.001 * most);
-            CHECK_MSG(off < allowed, "hinge " + number(hinge) + " holds " + number(scene.world.motorTorque(hinge)) +
+            CHECK_MSG(off < allowed, "hinge " + number(hinge) + " holds " + number(held) +
                                          " and not " + number(expected[hinge]));
             if (std::fabs(expected[hinge]) > 0.01) farthestOff = std::max(farthestOff, off / std::fabs(expected[hinge]));
         }
@@ -95,102 +109,155 @@ void testHolding() {
 }
 
 void testFalling() {
-    test("arm: without power it sinks, is not thrown about, and comes to rest");
+    test("arm: without power it sinks unless its friction bears it, is not thrown about, and comes to rest");
+    int sank = 0;
     ArmMotors off = kArmMotors;
     off.volts = 0;
     for (const std::vector<double>& degrees : std::vector<std::vector<double>>{
              kStretched, {0, 0, -90, 0, 0, 0}, {40, -45, 0, 0, 30, 30}, {-70, 0, -45, 20, 60, 0}}) {
         ArmScene scene(modelAngles(degrees), off, true);
         const double before = scene.world.pose(scene.body("gripper_link")).position.z;
+        const std::vector<double> loads = weightTorques(scene);
+        bool isBorne = true;  // Or all but a tenth: then it need not go far until it is.
+        for (int k = 0; k < kJointCount; ++k) {
+            const physics::HingeFriction friction = servoOf(off.kind, off.volts, off.gears[k].gear).friction;
+            const double load = std::fabs(loads[scene.hinge(k)]);
+            isBorne &= load < 1.1 * (friction.dry + friction.perLoad * load);
+        }
         double fastest = 0;
         for (long i = stepsIn(40); i > 0; --i) {
             scene.world.step();
             for (int hinge = 0; hinge < 6; ++hinge) fastest = std::max(fastest, std::fabs(scene.world.turningSpeed(hinge)));
         }
         const double after = scene.world.pose(scene.body("gripper_link")).position.z;
-        CHECK_MSG(after < before - 0.05, "from " + number(before) + " to " + number(after) + " m");
+        CHECK_MSG(isBorne ? std::fabs(after - before) < 0.001 : after < before - 0.05,
+                  std::string(isBorne ? "borne, " : "") + "from " + number(before) + " to " + number(after) + " m");
+        sank += !isBorne;
         CHECK_MSG(fastest < 5, number(fastest) + " radians per second");
         CHECK(scene.world.isAsleep(scene.body("gripper_link")));
     }
+    CHECK_MSG(sank >= 3, number(sank) + " poses");
 }
 
-void testLifting() {
-    test("arm: at full stretch it holds just under what its weakest joint can bear, and gives way under just more");
+// What the arm can bear at full stretch by formula: how much at the fingertips until the first of its joints can do no more. The friction
+// of the gears is against what it lifts, and helps with what it only holds.
+struct Bearing {
+    double kg = 0;
+    int joint = -1;
+    double volts = 0;                   // Left of the supply then.
+    std::vector<double> drives;         // Of each joint then, positive along its axis.
+};
+Bearing mostBorne(const ArmMotors& motors, bool isLifted) {
     const Arm& arm = armFiles().arm;
     const std::vector<double> angles = modelAngles(kStretched);
     const std::vector<Mat4> poses = forwardKinematics(arm.robot, angles);
-    const auto loaded = [&](double kg) {
+    const std::vector<double> own = weightTorques(ArmScene(angles, motors));
+    const ArmScene scene(angles, motors);
+    const auto leverOf = [&](int k) {
+        return tipPosition(arm, poses).x - poses[arm.robot.joints[arm.jointMaps[k].modelJoint].child].at(0, 3);
+    };
+    const double way = isLifted ? 1 : -1;
+    Bearing most;
+    most.volts = motors.volts, most.drives.resize(kJointCount);
+    for (int round = 0; round < 30; ++round) {  // The voltage depends on the load, and the load on the voltage.
+        most.kg = 1e300;
+        for (int k : kLiftingJoints) {
+            const Servo servo = servoOf(motors.kind, most.volts, motors.gears[k].gear);
+            const double share = way * servo.friction.perLoad, dry = way * servo.friction.dry;
+            const double bears = (servo.motor.stallTorque() * (1 - share) - dry) / (1 + share);
+            const double kg = (bears - std::fabs(own[scene.hinge(k)])) / (kGravity * leverOf(k));
+            if (kg < most.kg) most.kg = kg, most.joint = k;
+        }
+        double ampsPerVolt = 0;  // The joints that lift nothing draw next to nothing.
+        for (int k : kLiftingJoints) {
+            const Servo servo = servoOf(motors.kind, most.volts, motors.gears[k].gear);
+            const double share = way * servo.friction.perLoad, dry = way * servo.friction.dry;
+            const double bears = std::fabs(own[scene.hinge(k)]) + most.kg * kGravity * leverOf(k);
+            const double drive = std::clamp((bears * (1 + share) + dry) / (1 - share) / servo.motor.stallTorque(), 0.0, 1.0);
+            most.drives[k] = std::copysign(drive, own[scene.hinge(k)]);
+            ampsPerVolt += drive * drive * servo.motor.ampsPerVolt();
+        }
+        most.volts = motors.volts / (1 + motors.supplyOhms * ampsPerVolt);
+    }
+    return most;
+}
+
+void testLifting() {
+    const Arm& arm = armFiles().arm;
+    // At full stretch with something at the fingertips. The weakest joint gives all it can, from some degrees lower. The others give just
+    // what they need by the formula.
+    const auto sceneWith = [&](const Bearing& most, const ArmMotors& motors, double kg, double degreesLower) {
         Robot robot = arm.robot;
         const double inertia = kg * 0.02 * 0.02 / 6;  // As a cube of 2 cm.
         robot.links[arm.tipLink].mass = {kg, {}, {{inertia, 0, 0}, {0, inertia, 0}, {0, 0, inertia}}};
-        return robot;
+        std::vector<double> angles = modelAngles(kStretched), goals = angles;
+        for (int k : kLiftingJoints) {
+            const int joint = arm.jointMaps[k].modelJoint;
+            goals[joint] += most.drives[k] * (k == most.joint ? 1 : kFullVoltageDegrees * kRadiansPerDegree);
+            if (k == most.joint) angles[joint] -= std::copysign(degreesLower * kRadiansPerDegree, most.drives[k]);
+        }
+        ArmScene scene(angles, motors, false, robot, false);
+        for (int k : kLiftingJoints) scene.world.setGoal(scene.hinge(k), {goals[arm.jointMaps[k].modelJoint], 0});
+        return scene;
     };
     ArmMotors all345 = kArmMotors, strong = kArmMotors, strongest;
     for (JointGear& gear : all345.gears) gear.gear = kGearOfSeller;
     strong.volts = kServo7Volts.volts;
     strongest = all345, strongest.kind = kServo12Volts, strongest.volts = kServo12Volts.volts;
-    const std::pair<const char*, ArmMotors> kinds[] = {{"4.8 V", kArmMotors},
+    const std::pair<const char*, ArmMotors> kinds[] = {{"its own supply", kArmMotors},
                                                        {"7.4 V", strong},
-                                                       {"4.8 V and 1:345 in all six", all345},
+                                                       {"its own supply and 1:345 in all six", all345},
                                                        {"the 12 V kind and 1:345 in all six", strongest}};
-    for (const auto& [name, motors] : kinds) {
-        ArmScene empty(angles, motors);
-        empty.run(2);
-        double most = 1e300;
-        int weakest = -1;
-        for (int k : {1, 2, 3}) {  // The others turn about upright axes or along the arm.
-            const double lever = tipPosition(arm, poses).x - poses[arm.robot.joints[arm.jointMaps[k].modelJoint].child].at(0, 3);
-            const double stall = servoMotor(motors.kind, motors.volts, motors.gears[k].gear).stallTorque();
-            const double kg = (stall - std::fabs(empty.world.motorTorque(empty.hinge(k)))) / (kGravity * lever);
-            if (kg < most) most = kg, weakest = k;
-        }
-        const int joint = arm.jointMaps[weakest].modelJoint;
-        for (bool isTooMuch : {false, true}) {
-            ArmScene scene(angles, motors, false, loaded(most * (isTooMuch ? 1.07 : 0.93)));
-            scene.run(4);
-            const double sagged = std::fabs(scene.world.angle(scene.hinge(weakest)) - angles[joint]) / kRadiansPerDegree;
-            CHECK_MSG(isTooMuch ? sagged > 2 * kFullVoltageDegrees : sagged < kFullVoltageDegrees,
-                      std::string(name) + ": it sagged by " + number(sagged) + " degrees");
-        }
-        std::printf("      with %s: %.0f g, then %s gives way\n", name, most * 1000, kStreamedJointNames[weakest]);
-    }
-}
 
-// Lines of a file without what comes after a #.
-std::vector<std::istringstream> linesOf(const std::string& path) {
-    std::vector<std::istringstream> lines;
-    std::ifstream file(path);
-    for (std::string line; std::getline(file, line);) {
-        if (!line.empty() && line[0] != '#') lines.emplace_back(line);
+    test("arm: at full stretch it holds just under what its weakest joint can bear, and gives way under just more");
+    for (const auto& [name, motors] : kinds) {
+        const Bearing most = mostBorne(motors, false);
+        const double up = std::copysign(1.0, most.drives[most.joint]);
+        for (bool isTooMuch : {false, true}) {
+            ArmScene scene = sceneWith(most, motors, most.kg * (isTooMuch ? 1.07 : 0.93), 0);
+            const double before = scene.world.angle(scene.hinge(most.joint));
+            scene.run(0.2);
+            const double volts = scene.world.volts(scene.arm.supply);
+            scene.run(3.8);
+            const double sagged = up * (before - scene.world.angle(scene.hinge(most.joint))) / kRadiansPerDegree;
+            CHECK_MSG(isTooMuch ? sagged > 2 * kFullVoltageDegrees : std::fabs(sagged) < 0.5,
+                      std::string(name) + ", " + (isTooMuch ? "over" : "under") + ": it sagged by " + number(sagged) + " degrees");
+            CHECK_MSG(std::fabs(volts - most.volts) < 0.02 * most.volts, number(volts) + " V and not " + number(most.volts));
+        }
+        std::printf("      with %s: %.0f g at %.2f V, then %s gives way\n", name, most.kg * 1000, most.volts, kStreamedJointNames[most.joint]);
     }
-    return lines;
+
+    test("arm: at full stretch it lifts just under what its weakest joint can, and not just more");
+    for (const auto& [name, motors] : kinds) {
+        const Bearing most = mostBorne(motors, true);
+        const double up = std::copysign(1.0, most.drives[most.joint]);
+        for (bool isTooMuch : {false, true}) {
+            ArmScene scene = sceneWith(most, motors, most.kg * (isTooMuch ? 1.07 : 0.93), 3);
+            scene.run(1);
+            const double before = scene.world.angle(scene.hinge(most.joint));
+            scene.run(1);
+            const double risen = up * (scene.world.angle(scene.hinge(most.joint)) - before) / kRadiansPerDegree;
+            CHECK_MSG(isTooMuch ? std::fabs(risen) < 0.01 : risen > 1,
+                      std::string(name) + ", " + (isTooMuch ? "over" : "under") + ": it rose by " + number(risen) + " degrees");
+        }
+        std::printf("      with %s: %.0f g at %.2f V, as much as %s can\n", name, most.kg * 1000, most.volts, kStreamedJointNames[most.joint]);
+    }
 }
 
 void testRealSag() {
     test("arm: standing still it sags as far as the real one did");
-    using Ticks = std::array<double, kJointCount>;
-    const auto read = [](std::istringstream& in) {
-        Ticks ticks{};
-        for (double& tick : ticks) in >> tick;
-        return ticks;
-    };
     std::vector<std::istringstream> lines = linesOf(TEST_REAL_SAG);
     CHECK(lines.size() == 14);
     if (lines.size() != 14) return;
     std::string word;
     lines[0] >> word, lines[1] >> word;
-    const Ticks least = read(lines[0]), most = read(lines[1]);
-    const auto modelJoints = [&](const Ticks& ticks) {  // As streamer/stream_angles.py makes angles of them.
-        ::Pose pose{};
-        for (int k = 0; k < kAngleCount; ++k) pose[k] = (ticks[k] - (least[k] + most[k]) / 2) * 2 * M_PI / 4096;
-        pose[kGripper] = (ticks[kGripper] - least[kGripper]) / (most[kGripper] - least[kGripper]);
-        return modelJointsFor(armFiles().arm, pose);
-    };
+    Calibration calibration;
+    calibration.least = readTicks(lines[0]), calibration.most = readTicks(lines[1]);
     std::vector<double> misses;
     for (size_t i = 2; i < lines.size(); ++i) {
         std::string day, time;
         lines[i] >> day >> time;
-        const std::vector<double> goal = modelJoints(read(lines[i])), was = modelJoints(read(lines[i]));
+        const std::vector<double> goal = calibration.modelJoints(readTicks(lines[i])), was = calibration.modelJoints(readTicks(lines[i]));
         CHECK(!lines[i].fail());
         ArmScene scene(goal, kArmMotors, false, armFiles().arm.robot, false);
         scene.run(3);
@@ -206,7 +273,9 @@ void testRealSag() {
     }
     std::sort(misses.begin(), misses.end());
     const double typical = (misses[misses.size() / 2 - 1] + misses[misses.size() / 2]) / 2;
-    std::printf("      off by %.2f degrees in the middle, %.2f at most\n", typical, misses.back());
+    double squares = 0;
+    for (double miss : misses) squares += miss * miss;
+    std::printf("      off by %.2f degrees in the middle, %.2f rms, %.2f at most\n", typical, std::sqrt(squares / misses.size()), misses.back());
     CHECK_MSG(typical < 0.7, number(typical));
     CHECK_MSG(misses.back() < 3.2, number(misses.back()));
 }
@@ -234,6 +303,7 @@ void testSwinging() {
 struct Grip {
     double deepest = 0, shoved = 0;  // While it closes, in metres.
     double slid = 0, force = 0;      // After that.
+    double crept = 0;                // The part of it after the first second.
     double canBear = 0;              // What its friction can hold up at the most, in newtons.
     bool isBetween = false, isHeld = false;
 };
@@ -285,9 +355,12 @@ Grip gripBox(const std::vector<double>& degrees, double kg, double side, double 
     }
     grip.isBetween = pressOf(gripper) > 1 && pressOf(jaw) > 1;
     const Vec3 held = inGripper();
-    for (long i = stepsIn(10); i > 0; --i) {
+    Vec3 later;
+    for (long i = 0; i < stepsIn(10); ++i) {
         world.step();
         grip.slid = std::max(grip.slid, length(inGripper() - held));
+        if (i == stepsIn(1)) later = inGripper();
+        if (i > stepsIn(1)) grip.crept = std::max(grip.crept, length(inGripper() - later));
     }
     grip.force = pressOf(jaw);
     for (const Touch& touch : world.touches()) {
@@ -308,7 +381,8 @@ void testGrip() {
         CHECK(grip.isBetween && grip.isHeld);
         CHECK_MSG(grip.deepest < 0.002, number(grip.deepest));
         CHECK_MSG(grip.shoved < 0.005, number(grip.shoved));
-        CHECK_MSG(grip.slid < 0.0001, number(grip.slid));
+        CHECK_MSG(grip.slid < 0.00015, number(grip.slid));  // All of it when the plate leaves it.
+        CHECK_MSG(grip.crept < 0.000002, number(grip.crept));
     }
 
     test("arm: its gripper drops a box that is too heavy for its friction, and holds one that is not quite");
@@ -318,9 +392,13 @@ void testGrip() {
     const Grip light = gripBox(down, 0.1, side, friction, true);
     CHECK(light.isBetween && light.isHeld);
     const double most = light.canBear / kGravity;
-    const Grip under = gripBox(down, 0.8 * most, side, friction, true), over = gripBox(down, 1.2 * most, side, friction, true);
-    std::printf("      pressing with %.1f N it should hold %.0f g; %.0f g slid %.2f mm, %.0f g slid %.0f mm\n", light.force,
-                most * 1000, 800 * most, under.slid * 1000, 1200 * most, over.slid * 1000);
+    // The friction in its gears is against the gripper while it closes. A heavy box pushes it open, and then that friction helps to hold.
+    const Servo servo = servoOf(kArmMotors.kind, kArmMotors.volts, kArmMotors.gears[kGripper].gear);
+    const double motor = servo.motor.stallTorque(), dry = servo.friction.dry, perLoad = servo.friction.perLoad;
+    const double withGears = most * (motor * (1 + perLoad) + dry) / (1 - perLoad) / ((motor * (1 - perLoad) - dry) / (1 + perLoad));
+    const Grip under = gripBox(down, 0.8 * most, side, friction, true), over = gripBox(down, 1.2 * withGears, side, friction, true);
+    std::printf("      pressing with %.1f N it should hold %.0f g, and by its gears at most %.0f g; %.0f g slid %.2f mm, %.0f g slid %.0f mm\n",
+                light.force, most * 1000, withGears * 1000, 800 * most, under.slid * 1000, 1200 * withGears, over.slid * 1000);
     CHECK(under.isBetween && over.isBetween);
     CHECK_MSG(under.isHeld && under.slid < 0.001, number(under.slid));
     CHECK_MSG(!over.isHeld, number(over.slid));
@@ -395,13 +473,13 @@ void testHits() {
 }
 
 void testFollowing() {
-    test("arm: it follows the demo recording within 3 degrees, and touches nothing but where it rests");
+    test("arm: it follows the demo recording no farther behind than the real arm would be, and touches nothing but where it rests");
     const std::vector<Sample> samples = samplesOf(TEST_DEMO);
     CHECK_MSG(samples.size() > 5000, number(samples.size()) + " samples");
     if (samples.size() < 2) return;
     const Arm& arm = armFiles().arm;
     ArmScene scene(samples[0].angles);
-    double largest[kJointCount]{}, hardest[kJointCount]{};
+    double largest[kJointCount]{}, hardest[kJointCount]{}, sum[kJointCount]{};
     std::string touched;
     size_t next = 1;
     for (long i = 0; i < stepsIn(samples.back().seconds); ++i) {
@@ -421,6 +499,7 @@ void testFollowing() {
         for (int k = 0; k < kJointCount; ++k) {
             const double gap = scene.world.angle(scene.hinge(k)) - wanted(scene.world.seconds(), k, speed);
             largest[k] = std::max(largest[k], std::fabs(gap) / kRadiansPerDegree);
+            sum[k] += std::fabs(gap) / kRadiansPerDegree;
             hardest[k] = std::max(hardest[k], std::fabs(scene.world.drive(scene.hinge(k))));
         }
         // Folded up it sags onto the floor, which is a few millimetres below it.
@@ -431,9 +510,12 @@ void testFollowing() {
         }
     }
     for (int k = 0; k < kJointCount; ++k) {
-        CHECK_MSG(largest[k] < 3, std::string(kStreamedJointNames[k]) + " was " + number(largest[k]) + " degrees off");
-        std::printf("      %-14s at most %.2f degrees off, with at most %.0f %% of its voltage\n", kStreamedJointNames[k],
-                    largest[k], hardest[k] * 100);
+        // In the log the real shoulder is up to 6.5 degrees behind. Then streamer/ stops the goal until it has caught up.
+        const double usual = sum[k] / static_cast<double>(stepsIn(samples.back().seconds));
+        CHECK_MSG(largest[k] < 7, std::string(kStreamedJointNames[k]) + " was " + number(largest[k]) + " degrees off");
+        CHECK_MSG(usual < 3, std::string(kStreamedJointNames[k]) + " was " + number(usual) + " degrees off on average");
+        std::printf("      %-14s at most %.2f degrees off and usually %.2f, with at most %.0f %% of its voltage\n", kStreamedJointNames[k],
+                    largest[k], usual, hardest[k] * 100);
     }
     CHECK_MSG(touched.empty(), touched);
 }
