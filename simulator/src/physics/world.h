@@ -34,6 +34,7 @@ struct Piece {
     Pose pose;  // In the body.
     Material material;
 };
+Mass massOf(const std::vector<Piece>& pieces);
 
 // Where a body on a path is at a time of the world. It is asked for each step, so it can also hand on where an arm is.
 using Path = std::function<Pose(double seconds)>;

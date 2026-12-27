@@ -523,6 +523,8 @@ bool bounce(const Group& group) {
     return changes;
 }
 
+}
+
 Mass massOf(const std::vector<Piece>& pieces) {
     Mass mass;
     for (const Piece& piece : pieces) {
@@ -531,8 +533,6 @@ Mass massOf(const std::vector<Piece>& pieces) {
         mass = together(mass, movedBy(own, piece.pose));
     }
     return mass;
-}
-
 }
 
 BodyPlan bodyOf(ShapePtr shape, const Pose& pose, const Material& material, Motion motion) {

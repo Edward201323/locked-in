@@ -1359,7 +1359,7 @@ int main(int argc, char** argv) {
         std::printf("%llu\n", static_cast<unsigned long long>(isOfHinges ? markOfHinges() : markOfLivelyScene()));
         return 0;
     }
-    if (asked == "--timing") return std::max({timeHeap(), timeArm(), timeLooseArms()});
+    if (asked == "--timing") return std::max({timeHeap(), timeArm(), timeLooseArms(), timeThingsThatOpen()});
     const bool triesSizes = asked == "--sizes";
     const std::pair<const char*, std::function<void()>> parts[] = {
         {"drop bounce", testFalling}, {"slope tipping", testSlopes},   {"rolling", testRolling},
@@ -1371,7 +1371,7 @@ int main(int argc, char** argv) {
         {"hinge friction", testHingeFriction},
         {"motor", testMotors},        {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
         {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
-        {"slide", testSlides},
+        {"slide", testSlides},        {"open", testThingsThatOpen},
     };
     const auto start = std::chrono::steady_clock::now();
     if (triesSizes) {

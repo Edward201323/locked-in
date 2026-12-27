@@ -316,6 +316,7 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_ARM_TORQUES="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_torques.py"
   TEST_ARM_TIPPING="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_tipping.py"
   TEST_ARM_WEIGHTS="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_weights.py"
+  TEST_DRAWER_TIPPING="${CMAKE_CURRENT_SOURCE_DIR}/tests/drawer_tipping.py"
   TEST_PYTHON="${SO101_PYTHON}"
 )
 
@@ -323,6 +324,10 @@ target_compile_definitions(physics_tests PRIVATE
 #   cmake --build simulator/build --target physics_film && simulator/build/physics_film videos
 add_executable(physics_film EXCLUDE_FROM_ALL
   tools/physics_film.cpp
+  src/app/arm_model.cpp
+  src/arm_body.cpp
+  src/jointmap.cpp
+  src/kinematics.cpp
   src/mesh_list.cpp
   src/normals.cpp
   ${NORMALS_PARTS}
@@ -333,8 +338,14 @@ add_executable(physics_film EXCLUDE_FROM_ALL
   src/solids/solid.cpp
   src/stl.cpp
   src/stl_body.cpp
+  src/urdf.cpp
   src/video.mm
 )
-target_link_libraries(physics_film PRIVATE physics pathtracer
+target_include_directories(physics_film PRIVATE tests)  # The arm's motion in "open" is one that the tests check.
+target_compile_definitions(physics_film PRIVATE
+  TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
+  TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+)
+target_link_libraries(physics_film PRIVATE physics pathtracer tinyxml2::tinyxml2
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
 target_compile_options(physics_film PRIVATE -Wall -Wextra)
