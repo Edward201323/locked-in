@@ -197,8 +197,8 @@ def anchored_in_the_air(c, root, port):
     """An anchored part hangs in the air and carries what falls on it."""
     folder = M.make_folder(root, "anchored", {})
     shelf_up, thick = 0.2, 0.02
-    write_scene(folder, "shelf", [part("shelf", "box", (0.12, 0.12, thick), (0.2, 0.0, shelf_up), anchored=True), part("box", "box", (0.04,) * 3, (0.2, 0.0, 0.3), material="Metal"),
-                                  part("can", "cylinder", (0.03, 0.03, 0.05), (0.24, 0.04, 0.3))])
+    write_scene(folder, "shelf", [part("shelf", "box", (0.12, 0.12, thick), (0.2, 0.18, shelf_up), anchored=True), part("box", "box", (0.04,) * 3, (0.2, 0.18, 0.3), material="Metal"),
+                                  part("can", "cylinder", (0.03, 0.03, 0.05), (0.24, 0.22, 0.3))])  # Beside the arm.
     run = M.simulate(folder, port, [*open_scene("shelf"), "state start", "click-on Play physics", "wait 2.5", "state later", "quit"], M.STUDIO)
     c.ran_clean(run)
     start, later = places(run["start"]), places(run["later"])
@@ -259,7 +259,7 @@ def locked_while_it_runs(c, root, port):
             for page in ("Home", "Toolbox", "World"):
                 state = run[f"{mode}, page {page}"]
                 words = " ".join(text.words for text in M.texts(state))
-                c(f"{what}, {mode}: {page} says why, and that the arm is not felt", why in words and "The parts do not feel the arm yet." in words, words[:300])
+                c(f"{what}, {mode}: {page} says why", why in words, words[:300])
                 M.is_tidy(c, f"{what}, {mode}, {page}", state)
         c(f"{what}: a key that would change something is answered", refused in (run["told"]["toast"], run["told"]["status"]), (run["told"]["toast"], run["told"]["status"]))
         looked = run["looked"]
@@ -395,19 +395,20 @@ def box_from_a_file(c, root, port):
 
 
 def standing_robot(c, root, port):
-    """An SO-101 that does not follow the sliders holds still, and things land on it. The one that follows them is not felt."""
+    """An SO-101 that does not follow the sliders holds still, and things land on it. The one that follows them gives way a little and stays up."""
     folder = M.make_folder(root, "robot", {})
     robot = '<part name="other" shape="so101" x="0" y="0.6" up="0" turn_x="0" turn_y="0" turn_z="0" follows_arm="false" joints="0 0 0 0 0 0 0"/>'
     above = lambda name, y: part(name, "box", (0.12, 0.12, 0.02), (0.0, y, 0.5), material="Wood")
-    write_scene(folder, "robot", [robot, above("on the other", 0.6), above("through the arm", 0.0)])
+    write_scene(folder, "robot", [robot, above("on the other", 0.6), above("on the arm", 0.0)])
     run = M.simulate(folder, port, [*open_scene("robot"), "state start", "click-on Play physics", "wait 3", "state later", "quit"], M.STUDIO)
     c.ran_clean(run)
     start, later = places(run["start"]), places(run["later"])
     c("the robot has not moved", later["other"] == start["other"], later["other"])
-    aside = {name: math.hypot(later[name].x - start[name].x, later[name].y - start[name].y) for name in ("on the other", "through the arm")}
+    aside = {name: math.hypot(later[name].x - start[name].x, later[name].y - start[name].y) for name in ("on the other", "on the arm")}
     c("a plate that falls on it is turned aside", aside["on the other"] > 0.1, (aside, later["on the other"]))
-    c.near("one that falls on the arm goes through it to the table", later["through the arm"].z - FLOOR, TABLE_TOP + 0.01, 0.001)
-    c("... straight down", aside["through the arm"] < 0.001, aside)
+    c("so is one that falls on the arm", aside["on the arm"] > 0.05, (aside, later["on the arm"]))
+    sag = [abs(math.degrees(a - b)) for a, b in zip(M.numbers(run["later"], "arm_pose")[:5], M.numbers(run["later"], "last_sample"))]
+    c("... which stays up", 0.3 < max(sag) < 3, sag)
 
 
 def parts_inside_each_other(c, root, port):

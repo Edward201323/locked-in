@@ -38,7 +38,7 @@
 | Meshes, and when they are forgotten | `src/mesh_list.h` (`MeshList`), `MeshHandle` in `src/scene.h`; the copies: `forgetUnusedMeshes` in `studio.cpp`, `forgetShapesLongUnused` in `src/pathtracer/chip.mm` |
 | STL loading and smooth normals | `src/stl.cpp`, `src/normals.cpp` and its steps in `src/normals/`; worked out in the build by `src/normalstore.cpp`, `tools/make_normals.cpp` |
 | The arm model | `model/so101_new_calib.urdf`, `model/assets/`; loader `src/urdf.cpp`; streamed joints to model joints: `joint_map.txt`, `src/jointmap.cpp`, `src/app/arm_model.cpp` |
-| The arm as bodies with motors, for the physics. Not in the window yet | `src/arm_body.cpp` (`addArm`: weights from the URDF, convex pieces, end stops); what its motors can do, their kind, voltage and gears in one place: `src/arm_motors.h` |
+| The arm as bodies with motors, for the physics | `src/arm_body.cpp` (`addArm`: weights from the URDF, convex pieces, end stops); what its motors can do, their kind, voltage and gears in one place: `src/arm_motors.h` |
 | Joint math | `src/kinematics.cpp` (forward), `src/ik.cpp` (inverse), `src/math3d.h`; the gripper target: `src/app/gripper_target.cpp` |
 | Self collision | `src/selfcollision.cpp`; with its margin: `selfPenetrationWithMarginMetres` in `src/app/arm_collision.cpp` |
 | Whether a recording goes into the table that is set | `src/app/recording_check.cpp`; said in `src/app/status_text.cpp` |
@@ -60,6 +60,7 @@
 | Physics of the scene that is placed: from its parts to bodies (`bodiesOf`), and the run (`ScenePhysics`: play, pause, step, stop) | `src/app/scene_physics.cpp`. It never writes into `SceneLayout`. How an STL part moves, by its hull and its own weight: `src/stl_body.cpp` (`StlBody`, kept in `ReadyMesh`); a robot that stands still, by the hulls of its pieces: `RobotModel::hullOf` |
 | Physics: things that fall, slide, roll, stack and are pushed | `src/physics/world.h` (`World`, `BodyPlan`, `Playback`; a copy of a `World` is its saved state); the solver, sleeping, all its settings: `world.cpp`; what friction and bounce do: `material.h`, their numbers: `src/materials.h` |
 | Physics: shapes and where they touch | `src/physics/shape.cpp` (`polytope` takes any convex shape), `hull.cpp` (one with few sides around any points), `nearest.cpp` (the nearest points, when two will meet), `contact_points.cpp`; weight and inertia: `mass.cpp`; turns and poses: `rigid.h` |
+| The arm while physics is on: its motors follow the sliders or a recording, or it goes just as the real arm is measured | `src/app/led_arm.cpp` (`LedArm`, led by an `ArmLead`). In `run_window.cpp`, `armFromSamples` is where the sliders, the recording or the real arm have it, and `armOnScreen` where physics has it. **Nothing that is sent to the real arm may come from `armOnScreen`**; `simulator/test_play_arm.py` proves that on pretend servos |
 | Physics: hinges, their end stops, and motors on them | `HingePlan` in `src/physics/world.h`; `linkage.cpp` (`Linkage`: all that hangs on hinges, solved by how fast each hinge turns); what a motor can do: `motor.h` |
 | Physics: films of it | `tools/physics_film.cpp` |
 
@@ -94,6 +95,7 @@ No arm:
 | `simulator/check_fk.py`, `simulator/build/simulator --check-ik N` | forward and inverse kinematics |
 | `simulator/test_menu.py [words]` | the menu, keys, camera, recordings, pictures and videos, building a scene (`build_`, `home_`, `explorer`), in the real program |
 | `simulator/test_traced.py [words]` | the traced view in the real program: is the picture of what the window shows; moving, resizing, switching styles, closing, no chip |
+| `simulator/test_play_arm.py [words]` | the arm in it: it sags, pushes, is stopped, grips and lets slip, shows its motors' loads, and what the real arm is sent is the same byte for byte with physics on and off |
 | `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Stop, what is locked meanwhile, saving, and parts that fall, slide, tip and come to rest |
 | `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
 | `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |
