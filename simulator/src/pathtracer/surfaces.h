@@ -33,18 +33,33 @@ inline float smoothBlotches(float2 at, float size) {
 
 SHARED_CONSTANT float kTableCornerRadiusOnChipMetres = 0.03f;
 
-inline float distanceOutsideTable(METAL_CONSTANT const Room& room, float2 fromCentre) {
-    const float2 q = abs(fromCentre) - room.tableHalfSizeMetres + kTableCornerRadiusOnChipMetres;
+inline float distanceOutsideTable(float2 halfSize, float2 fromCentre) {
+    const float2 q = abs(fromCentre) - halfSize + kTableCornerRadiusOnChipMetres;
     return length(max(q, vec2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - kTableCornerRadiusOnChipMetres;
 }
 
-inline bool isOnGridLine(METAL_CONSTANT const Room& room, float2 at) {
+inline bool isOnGridLine(float2 at, float2 fromCentre, float2 halfSize, float halfLineWidth) {
     const float kSpacing = 0.1f;
-    const float kHalfLineWidth = 0.00035f;
     const float kMarginAtTableEdge = 0.012f;
     const float2 toLine = abs(fract(at / kSpacing - 0.5f) - 0.5f) * kSpacing;
-    return min(toLine.x, toLine.y) < kHalfLineWidth &&
-           -distanceOutsideTable(room, at - room.tableCentreMetres) > kMarginAtTableEdge;
+    return min(toLine.x, toLine.y) < halfLineWidth &&
+           -distanceOutsideTable(halfSize, fromCentre) > kMarginAtTableEdge;
+}
+
+// The lines are light and thin on a dark top. On a light one they are dark, wider and stronger, as the grain of wood has lines too.
+struct GridInk {
+    float3 color;
+    float opacity;
+    float halfLineWidth;
+};
+
+inline GridInk gridInkOn(float3 colorOfTop) {
+    if (luminance(colorOfTop) < 0.2f) return GridInk{vec3(0.46f, 0.47f, 0.47f), 0.42f, 0.00035f};
+    return GridInk{vec3(0.05f, 0.05f, 0.05f), 0.85f, 0.0005f};
+}
+
+inline float3 withGridInk(float3 color, GridInk ink, float2 at) {
+    return mix(color, ink.color, ink.opacity * (0.9f + 0.1f * smoothBlotches(at + 2.3f, 0.004f)));
 }
 
 struct Linoleum {
@@ -70,9 +85,9 @@ inline Linoleum linoleumAt(METAL_CONSTANT const Room& room, float2 at) {
         const float distance = length(inCell - centre) * kCellSize;
         linoleum.color += 0.035f * (1.0f - smoothstep(0.5f * size, 1.2f * size, distance));
     }
-    if (room.showsTableGrid && isOnGridLine(room, at)) {
-        const float opacity = 0.42f * (0.9f + 0.1f * smoothBlotches(at + 2.3f, 0.004f));
-        linoleum.color = mix(linoleum.color, vec3(0.46f, 0.47f, 0.47f), opacity);
+    const GridInk ink = gridInkOn(linoleum.color);
+    if (room.showsTableGrid && isOnGridLine(at, at - room.tableCentreMetres, room.tableHalfSizeMetres, ink.halfLineWidth)) {
+        linoleum.color = withGridInk(linoleum.color, ink, at);
     }
     return linoleum;
 }
@@ -98,7 +113,7 @@ inline float3 plywoodColor(METAL_CONSTANT const Room& room, float3 position, flo
     return isGlueLine ? wood * 0.55f : wood;
 }
 
-inline void applyTable(METAL_CONSTANT const Room& room, METAL_THREAD Surface& surface) {
+inline void applyLinoleumOnPlywood(METAL_CONSTANT const Room& room, METAL_THREAD Surface& surface) {
     const bool onTop = room.tableTopZMetres - surface.position.z < 0.0021f;
     if (onTop) {
         const Linoleum linoleum = linoleumAt(room, surface.position.xy);
@@ -273,8 +288,9 @@ inline void applyServo(METAL_THREAD const Found& found, bool seenFromBehind, MET
     }
 }
 
+// How wide a pixel is there tells how much of a fine pattern it can show. It is 0 where many rays in each pixel find that out.
 inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
-                         METAL_CONSTANT const Room& room, float3 toEye, bool isSeenSharply) {
+                         METAL_CONSTANT const Room& room, float3 toEye, bool isSeenSharply, float pixelMetres = 0.0f) {
     METAL_DEVICE const Look& look = placement.look;
     const bool seenFromBehind = dot(found.facetNormal, toEye) < 0.0f;
     Surface surface;
@@ -291,12 +307,19 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
         applyPrintLines(found, placement, surface);
     } else if (look.kind == kServo) {
         applyServo(found, seenFromBehind, placement, surface);
-    } else if (look.kind == kTable) {
-        applyTable(room, surface);
+    } else if (look.kind == kLinoleumOnPlywood) {
+        applyLinoleumOnPlywood(room, surface);
     } else if (look.kind == kWood && isSeenSharply) {
         surface.matte = woodColor(look.color, placeInPattern(found, placement), 0.0f);
     } else if (look.kind == kBrushedMetal && isSeenSharply) {
         applyScratches(found, placement, surface);
+    } else if (look.kind == kOakBoard && isSeenSharply) {
+        surface.matte = oakColor(look.color, placeInPattern(found, placement), pixelMetres);
+    }
+    if (room.showsTableGrid && look.halfOfGridMetres.x > 0.0f && found.localFacetNormal.z > 0.99f && isSeenSharply) {
+        const GridInk ink = gridInkOn(look.color);
+        const float2 at = found.localPosition.xy;
+        if (isOnGridLine(at, at, look.halfOfGridMetres, ink.halfLineWidth)) surface.matte = withGridInk(surface.matte, ink, at);
     }
 
     const float kMinRoughnessWhenBlurred = 0.45f;

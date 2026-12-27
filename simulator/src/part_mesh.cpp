@@ -7,6 +7,7 @@
 #include "openable_part.h"
 #include "scene.h"
 #include "shapes.h"
+#include "table_mesh.h"
 
 namespace {
 
@@ -24,7 +25,7 @@ double bevelFor(std::initializer_list<double> sides) {
 double cornerRadiusOf(const PartMeshKey& key) {
     switch (key.shape) {
         case PartShape::Table:
-            return std::min({kTableCornerRadiusMetres, key.width / 2, key.depth / 2});
+            return tableCornerRadiusMetres({key.width, key.depth, key.height});
         case PartShape::Cylinder:
             return key.width / 2;
         default:
@@ -46,8 +47,9 @@ PartMeshKey meshKeyOf(const Part& part, PieceOfPart piece) {
     const Vec3 size = part.sizeMetres;
     switch (part.shape) {
         case PartShape::Box:
-        case PartShape::Table:
             return {part.shape, size.x, size.y, size.z, bevelFor({size.x, size.y, size.z}), nullptr};
+        case PartShape::Table:
+            return {part.shape, size.x, size.y, size.z, bevelFor({size.x, size.y, size.z}), nullptr, 0, piece};
         case PartShape::Cup:
         case PartShape::Bin:
             return {part.shape, size.x, size.y, size.z, bevelFor({size.x, size.y, size.z}), nullptr, wallMetres(part)};
@@ -84,6 +86,10 @@ Vec3 stretchOfMesh(const Part& part) {
     }
 }
 
+Vec3 middleOfMesh(const Part& part) {
+    return part.shape == PartShape::Table ? tableFormOf(part.sizeMetres).top.middle : Vec3{};
+}
+
 Mesh makeMeshFor(const PartMeshKey& key) {
     const Vec3 size{key.width, key.depth, key.height};
     if (key.shape == PartShape::Ball) return makeSphere(0.5, 64);
@@ -92,6 +98,9 @@ Mesh makeMeshFor(const PartMeshKey& key) {
     if (const auto kind = openableKindOf(key.shape)) {
         const physics::OpenableForm form = formOf(*kind, size, key.wall, key.hingeSide);
         return key.piece == PieceOfPart::Main ? makeFrame(form) : makeMovingPiece(form);
+    }
+    if (const TableForm form = tableFormOf(size); key.shape == PartShape::Table && form.isOpenBelow()) {
+        return key.piece == PieceOfPart::Stand ? makeTableStand(form) : makeTableTop(form);
     }
     Mesh mesh = makeSlab({key.width, key.depth, key.height, cornerRadiusOf(key), key.bevel, key.bevel});
     const float half = static_cast<float>(key.height / 2);

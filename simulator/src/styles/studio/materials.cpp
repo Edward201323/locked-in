@@ -29,9 +29,10 @@ Material studioMaterial(const DrawItem& item) {
     case Role::Servo:
         return {{0.017, 0.0185, 0.022}, 0.54, 0};
     case Role::Object:
+    case Role::Platform:
+    case Role::TableStand:
         return {toThePower(material.color, kScreenToLinearExponent), material.roughness, material.metallic,
                 material.pattern, material.patternAlong};
-    case Role::Platform:
     case Role::Marker:
         break;
     }

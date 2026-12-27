@@ -620,14 +620,14 @@ void testSceneFiles(const std::string& folder) {
 }
 
 // The robots of a scene that was saved before anything could be anchored were held.
-void checkUsualMaterials(const SceneLayout& layout, bool areRobotsAnchored) {
+void checkUsualMaterials(const SceneLayout& layout, bool areRobotsAnchored, const std::string& ofTables = "Table top") {
     CHECK(layout.gravityMetresPerSecond2 == 9.8);
     for (const Part& part : layout.parts) {
         const bool isTable = part.shape == PartShape::Table;
         CHECK_MSG(part.isAnchored == (part.shape == PartShape::Robot ? areRobotsAnchored : isTable), part.name);
         if (part.shape == PartShape::Robot) continue;
         const PartMaterial* const material = materialOf(part);
-        CHECK_MSG(material && std::string(material->name) == (isTable ? "Table top" : "Plastic"), part.name);
+        CHECK_MSG(material && std::string(material->name) == (isTable ? ofTables : "Plastic"), part.name);
     }
 }
 
@@ -785,8 +785,10 @@ void testMaterials(const std::string& folder) {
     CHECK(Part{}.look == kPlastic.look);
     for (const PartMaterial& one : kPartMaterials) {
         for (const PartMaterial& other : kPartMaterials) {
-            const bool looksTheSame = &one == &other || (one.isOnlyForTables ? &other == &kPartMaterials[0]
-                                                         : other.isOnlyForTables && &one == &kPartMaterials[0]);
+            const auto isPlasticOrTableTop = [](const PartMaterial& material) {
+                return std::string(material.name) == "Plastic" || std::string(material.name) == "Table top";
+            };
+            const bool looksTheSame = &one == &other || (isPlasticOrTableTop(one) && isPlasticOrTableTop(other));
             CHECK_MSG((one.look == other.look) == looksTheSame, std::string(one.name) + " and " + other.name);
         }
     }
@@ -846,7 +848,7 @@ void testMaterials(const std::string& folder) {
 
     test("scene: another material is a change to undo and to save, but nothing stands anywhere else for it");
     const SceneLayout start = startingLayout(loaded().robot);
-    checkUsualMaterials(start, false);
+    checkUsualMaterials(start, false, "Oak");
     SceneLayout rubber = start;
     makeOf(rubber.parts[1], kPartMaterials[3]);
     rubber.parts[1].isAnchored = false;

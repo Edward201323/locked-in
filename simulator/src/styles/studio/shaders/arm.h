@@ -45,8 +45,9 @@ layout(location = 1) out vec4 outColorAndMetallic;
 
 void main() {
     bool isBelowTop = vPosition.z < uTableTop - kTableToleranceMetres;
-    bool isUnderTable = isBelowTop && distanceOutsideTable(onTableFromCentre(vPosition.xy)) < -kTableToleranceMetres;
-    if (isUnderTable || (uIsReflection && isBelowTop)) discard;
+    bool isBelowTable = isTableOpenBelow() && vPosition.z < uTableTop - uTableThickness + kTableToleranceMetres;
+    bool isInTable = isBelowTop && !isBelowTable && distanceOutsideTable(onTableFromCentre(vPosition.xy)) < -kTableToleranceMetres;
+    if (isInTable || (uIsReflection && isBelowTop)) discard;
     vec3 facet = normalize(cross(dFdx(vPosition), dFdy(vPosition)));
     if (dot(facet, uEye - vPosition) < 0.0) facet = -facet;
     vec3 normal = uIsReflection ? facet : normalize(vNormal);
@@ -100,7 +101,7 @@ vec4 lightAndUnblockedHighlight(vec3 position, vec3 normal, float spreadShare, v
                                              : unblockedInShadowMap(i, from);
         if (isBesideTable && isBelow) arriving *= unblockedByObjectsWhereRayMeetsPaper(position, toLight);
         if (isBesideTable && !isBelow) {
-            unblocked *= unblockedByTable(onTableFromCentre(position.xy), uTableTop - position.z, toLight);
+            unblocked *= unblockedByTable(onTableFromCentre(position.xy), uTableTop - position.z, toLight, uLightPosition[i].w);
         }
         light += cosine * mix(uLightOnMiddle * kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
         if (isBelow) continue;
@@ -387,6 +388,7 @@ vec3 colorOfPattern(inout vec3 normal) {
     vec3 place = inAxesOfPattern(vLocal * stretch, uPatternAlong);
     float pixelMetres = length(fwidth(place.xy));
     if (uPattern == kWoodGrain) return woodColor(uColor, place, pixelMetres);
+    if (uPattern == kOak) return oakColor(uColor, place, pixelMetres);
     if (uPattern != kBrushed) return uColor;
     vec3 along = normalize(mat3(uModel) * uPatternAlong);
     float lean = leanOfScratches(place, pixelMetres);

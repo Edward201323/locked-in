@@ -344,7 +344,7 @@ def the_arm_opens_them(c, root, port):
     tiles = {name: tile for tile, name in TILES.items()}
     change = lambda name, thing: [*M.from_toolbox(tiles[name]), *as_typed(thing), *M.made_of(others[name][0]), "click-on Frame", f"click-on {others[name][1]}", f"click-on {WHAT_OPENS[name]}", f"click-on {others[name][2]}",
                                   *(f"click-on {words}" for words in others[name][3:]), "wait 0.1", f"state {name}"]
-    made = M.simulate(folder, port, ["wait 0.3", *M.table_with(width=120, depth=120, x=20), *MENU_TOP, "click-on SO-101", "click-on Anchor", *(step for name, thing in OPENED_BY_ARM.items() for step in change(name, thing)), *MENU_TOP, *M.save_as("three"), "state saved", "quit"], M.STUDIO)
+    made = M.simulate(folder, port, ["wait 0.3", *M.table_with(width=120, depth=120, height=3, x=20), *MENU_TOP, "click-on SO-101", "click-on Anchor", *(step for name, thing in OPENED_BY_ARM.items() for step in change(name, thing)), *MENU_TOP, *M.save_as("three"), "state saved", "quit"], M.STUDIO)
     c.ran_clean(made)
     saved = made["saved"]
     for name, thing in OPENED_BY_ARM.items():

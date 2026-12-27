@@ -8,9 +8,9 @@ const char* const kCommon = R"(
 const float PI = 3.14159265;
 const float kGoldenAngle = 2.39996323;
 
-const vec3 kTableColor = vec3(0.115, 0.118, 0.122);
-
+uniform vec3 uTableColor;
 uniform float uTableTop;
+uniform float uTableThickness;  // Of its top, if it is open below. A slab reaches down to the paper.
 uniform float uPaperHeight;
 uniform vec2 uPaperCentre;
 uniform vec2 uTableCentre;
@@ -22,6 +22,10 @@ const float kNoArmHeight = 0.0;
 
 float square(float x) {
     return x * x;
+}
+
+bool isTableOpenBelow() {
+    return uTableTop - uTableThickness > uPaperHeight + 0.01;
 }
 
 vec2 alongTable(vec2 way) {
@@ -97,7 +101,7 @@ void main() {}
 const char* const kLights = R"(
 layout(std140) uniform Lights {
     mat4 uToTile[kLightPoints];
-    vec4 uLightPosition[kLightPoints];
+    vec4 uLightPosition[kLightPoints];  // And in w half the angle that each point stands for.
     vec4 uLightPowerAndSolidAngle[kLightPoints];
 };
 )";
@@ -115,7 +119,7 @@ vec3 lightFromBelow(vec3 from, vec3 direction, float coneWidthPerMetre) {
     vec2 onTable = onTableFromCentre(from.xy + direction.xy * toTable);
     float spread = coneWidthPerMetre * max(toTable, 0.0);
     float level = log2(max(spread * float(textureSize(uTableLight, 0).x) / (2.0 * uTableHalf.x), 2.0));
-    vec3 table = kTableColor / PI * textureLod(uTableLight, 0.5 + 0.5 * onTable / uTableHalf, level).rgb;
+    vec3 table = uTableColor / PI * textureLod(uTableLight, 0.5 + 0.5 * onTable / uTableHalf, level).rgb;
     return mix(table, paper, smoothstep(-0.5 * spread - 1e-4, 0.5 * spread + 1e-4, distanceOutsideTable(onTable)));
 }
 )";
@@ -189,14 +193,35 @@ vec2 onDomeTiles(int i, vec2 inTile) {
     return (vec2(i % kDomeTilesX, i / kDomeTilesX) + inTile) / vec2(kDomeTilesX, kDomeTilesY);
 }
 
-float unblockedByTable(vec2 fromCentre, float depthBelowTop, vec3 toLight) {
+// How much of a strip that is 2 * soft wide a bar covers.
+float coveredByBar(float fromMiddle, float halfBar, float soft) {
+    return clamp((min(fromMiddle + soft, halfBar) - max(fromMiddle - soft, -halfBar)) / (2.0 * soft), 0.0, 1.0);
+}
+
+// A point of light stands for a patch of it. Seen from below the table's top, that patch is a spot on the top, longer the
+// lower the light, and the top covers a share of it. So the shadow of one point runs into that of the next.
+float unblockedByTopAbove(vec2 fromCentre, float depthBelowTop, vec3 toLight, float halfAngle) {
+    const float kSharpestMetres = 0.003;
+    float z = max(toLight.z, 1e-3);
+    vec2 way = alongTable(toLight.xy) / z;
+    float depthBelowBottom = depthBelowTop - uTableThickness;
+    if (depthBelowBottom <= 0.0) return 1.0;
+    vec2 middle = fromCentre + way * (depthBelowTop - 0.5 * uTableThickness);
+    vec2 halfTop = uTableHalf + 0.5 * uTableThickness * abs(way);
+    vec2 soft = kSharpestMetres + 1.5 * halfAngle * depthBelowBottom / z * sqrt(1.0 + way * way);
+    return 1.0 - coveredByBar(middle.x, halfTop.x, soft.x) * coveredByBar(middle.y, halfTop.y, soft.y);
+}
+
+float unblockedByTable(vec2 fromCentre, float depthBelowTop, vec3 toLight, float halfAngle) {
+    if (isTableOpenBelow()) return unblockedByTopAbove(fromCentre, depthBelowTop, toLight, halfAngle);
     const int kSteps = 4;
+    const float kSoftMetres = 0.003;
     vec2 acrossTopLayer = alongTable(toLight.xy) / max(toLight.z, 1e-3) * depthBelowTop;
     float nearest = 1.0;
     for (int i = 0; i <= kSteps; ++i) {
         nearest = min(nearest, distanceOutsideTable(fromCentre + acrossTopLayer * float(i) / float(kSteps)));
     }
-    return smoothstep(-0.003, 0.003, nearest);
+    return smoothstep(-kSoftMetres, kSoftMetres, nearest);
 }
 
 float unblockedInShadowMap(int i, vec3 from) {

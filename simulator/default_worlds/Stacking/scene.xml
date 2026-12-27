@@ -1,0 +1,12 @@
+<!-- A scene of the SO-101 simulator. Lengths are in metres, turns in degrees, densities in kg/m3, colours from 0 to 1. -->
+<scene version="3" floor="-0.7324002597058258" gravity="9.8">
+    <view x="0.8" y="-0.62" z="0.42" heading="137.219655553" pitch="-22.063834535" table_grid="false"/>
+    <part name="SO-101" shape="so101" x="0" y="0" up="0.73" turn_x="0" turn_y="0" turn_z="0" follows_arm="true" anchored="true"/>
+    <part name="table" shape="table" x="0.2" y="0.0" up="0.0" turn_x="0" turn_y="0" turn_z="0" width="0.6" depth="1.4" height="0.73" keep_proportions="false" painted="false" hue="0.1" strength="0.03" brightness="0.95" anchored="true" density="720" friction="0.4" bounce="0" look="Oak"/>
+    <part name="block-1" shape="box" x="0.186024319" y="-0.085" up="0.73" turn_x="0" turn_y="0" turn_z="-30" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.01" strength="0.75" brightness="0.85" anchored="false" density="700" friction="0.45" bounce="0.4" look="Wood"/>
+    <part name="block-2" shape="box" x="0.267053564" y="-0.074164079" up="0.73" turn_x="0" turn_y="0" turn_z="-18" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.08" strength="0.8" brightness="0.95" anchored="false" density="700" friction="0.45" bounce="0.4" look="Wood"/>
+    <part name="block-3" shape="box" x="0.2088" y="0.0" up="0.73" turn_x="0" turn_y="0" turn_z="0" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.58" strength="0.65" brightness="0.8" anchored="false" density="700" friction="0.45" bounce="0.4" look="Wood"/>
+    <part name="block-4" shape="box" x="0.2788" y="0.0" up="0.73" turn_x="0" turn_y="0" turn_z="0" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.13" strength="0.75" brightness="0.95" anchored="false" density="700" friction="0.45" bounce="0.4" look="Wood"/>
+    <part name="block-5" shape="box" x="0.186024319" y="0.085" up="0.73" turn_x="0" turn_y="0" turn_z="30" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.76" strength="0.4" brightness="0.7" anchored="false" density="700" friction="0.45" bounce="0.4" look="Wood"/>
+    <part name="block-6" shape="box" x="0.267053564" y="0.074164079" up="0.73" turn_x="0" turn_y="0" turn_z="18" width="0.035" depth="0.035" height="0.035" keep_proportions="false" painted="true" hue="0.38" strength="0.55" brightness="0.65" anchored="false" density="700" friction="0.45" bounce="0.4" look="Wood"/>
+</scene>

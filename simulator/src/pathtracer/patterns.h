@@ -62,6 +62,45 @@ inline float3 woodColor(float3 color, float3 at, float pixelMetres) {
            (0.96f + 0.04f * fibres * seenInPixel(pixelMetres, kFibreMetres));
 }
 
+// A board glued together from staves, each from a tree of its own. The yearly rings are cut lengthwise: most staves show
+// them as lines, and those from near the middle of the tree as long arches. The wood that grows in spring is a little
+// darker, and in it are the pores: short fine strokes. On the whole it has the color that it is given.
+inline float3 oakColor(float3 color, float3 at, float pixelMetres) {
+    const float kStaveMetres = 0.10f;
+    const float kRingMetres = 0.0034f;
+    const float kPoreMetres = 0.0005f;
+    const float kThinnestRingMetres = 0.6f * kRingMetres;
+    const float kAverageSpringWood = 0.35f, kAveragePores = 0.16f;
+    const float3 kSpringWoodTint = vec3(0.89f, 0.86f, 0.82f);
+    const float3 kSummerWoodTint = vec3(1.060f, 1.076f, 1.097f);
+    const float2 stave = floor(at.xy / kStaveMetres + 0.5f);
+    const float2 inStave = at.xy - stave * kStaveMetres;
+    const float chance = randomFromPoint(vec3(stave.x, stave.y, 5.0f)), other = randomFromPoint(vec3(stave.x, stave.y, 11.0f));
+    const float third = randomFromPoint(vec3(stave.x, stave.y, 23.0f));
+    const float3 inTree = vec3(inStave.x, inStave.y, at.z + 3.0f * chance);
+
+    const float aslant = (0.012f + 0.03f * chance) * at.z;
+    const float2 fromMiddleOfTree = vec2(inStave.x - 0.045f - 0.05f * chance - 0.5f * aslant,
+                                         inStave.y + (third < 0.5f ? -1.0f : 1.0f) * (0.03f + 0.13f * other) + aslant);
+    const float bend = 0.0034f * smoothBlotches(inTree / vec3(0.05f, 0.05f, 0.30f)) +
+                       0.0008f * smoothBlotches(inTree / vec3(0.010f, 0.010f, 0.08f));
+    const float years = (length(fromMiddleOfTree) + bend) / kRingMetres;
+    const float rings = years + 0.45f * sin(0.9f * years) + 0.2f * sin(2.3f * years);
+    const float ring = floor(rings);
+    const float inRing = rings - ring;
+    const float strength = 0.35f + 1.3f * randomFromPoint(vec3(ring, 7.0f, 3.0f + stave.x + 5.0f * stave.y));
+    const float springWood = strength * smoothstep(0.0f, 0.18f, inRing) * (1.0f - smoothstep(0.18f, 0.55f, inRing));
+
+    const float strokes = smoothBlotches(inTree / vec3(kPoreMetres, kPoreMetres, 0.012f));
+    const float pores = smoothstep(0.10f, 0.60f, strokes) * (0.30f + 0.70f * springWood);
+    const float clouds = smoothBlotches(inTree / vec3(0.035f, 0.035f, 0.40f));
+    const float tone = 1.0f + 0.12f * (third - 0.5f) + 0.03f * clouds;
+    const float3 warmth = vec3(1.0f + 0.01f * (other - 0.5f), 1.0f, 1.0f - 0.03f * (other - 0.5f));
+    return color * warmth * tone *
+           mix(kSummerWoodTint, kSpringWoodTint, mix(kAverageSpringWood, springWood, seenInPixel(pixelMetres, kThinnestRingMetres))) *
+           (1.0f + 0.22f * kAveragePores - 0.22f * mix(kAveragePores, pores, seenInPixel(pixelMetres, kPoreMetres)));
+}
+
 // The scratches of brushed metal: how far the surface leans over at a point, as a share of the most.
 inline float leanOfScratches(float3 at, float pixelMetres) {
     const float kFineMetres = 0.0004f;

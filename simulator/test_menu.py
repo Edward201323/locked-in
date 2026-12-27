@@ -646,7 +646,7 @@ def wrist_view(c, root, port):
             state = run[name]
             width, height, rows = png_pixels(folder / f"{style}-{name}.png")
             scale, view = height / 400, int(number(state, "view_width"))
-            red = [(x, y) for y in range(400) for x in range(view) if not (x < 110 and y > 290) for r, g, b in [rows[int(y * scale)][3 * int(x * scale):3 * int(x * scale) + 3]] if r > 60 and r > 4 * max(g, b)]
+            red = [(x, y) for y in range(400) for x in range(view) if not (x < 110 and y > 290) for r, g, b in [rows[int(y * scale)][3 * int(x * scale):3 * int(x * scale) + 3]] if r > 60 and r > 2.5 * max(g, b)]  # Its lit top too: with the oak below it that is less red than its edges.
             corners = [Eye(state).on_screen([100 * box[0] + sx * wide / 2, 100 * box[1] + sy * wide / 2, top_of(state) + up]) for sx in (-1, 1) for sy in (-1, 1) for up in (0, wide)]
             edges = lambda points: [pick(p[k] for p in points) for k in (0, 1) for pick in (min, max)]
             c(f"{style}, {name}: the box is drawn where the wrist's camera sees it", red and close_to(edges(red), edges(corners), 6), (edges(red) if red else "no red", [round(v) for v in edges(corners)]))
@@ -1350,7 +1350,7 @@ def command_line(c, root, port):
 
     apart = lambda a, b: sum(abs(x - y) for x, y in zip(a[::7], b[::7])) / len(a[::7])
     nothing = middle("nothing")
-    with streaming(port, [0, -1.6, 1.7, 1.4, 1.5, 0.13]):
+    with streaming(port, [0.5, 0.0, 0.0, 1.0, 0.0, 0.5]):  # Stretched out, far from how it is folded before the first sample.
         at_once, later = middle("streamed"), middle("streamed_later", "--after", 0.8)
     c("--screenshot with samples arriving is of the pose they give, not of the arm before the first", apart(at_once, nothing) > 2, f"{apart(at_once, nothing):.2f} levels apart on average")
     c("... the same as after a while", apart(at_once, later) < 0.5, f"{apart(at_once, later):.2f} levels apart on average")
@@ -1385,7 +1385,7 @@ def command_line(c, root, port):
 
 
 def rendering(c, root, port):
-    """The picture itself, in Studio: that the arm, the platform and the paper behind them are drawn, and drawn the same every time."""
+    """The picture itself, in Studio: that the arm, the table and the paper behind them are drawn, and drawn the same every time."""
     folder = make_folder(root, "rendering", {"wave": wave(4)})
 
     def picture(name, *pose, view=(-55, 17)):
@@ -1416,7 +1416,7 @@ def rendering(c, root, port):
 
     far, near = pixel(0.5, 0.02), pixel(0.5, 0.97)
     c("the top of the picture is the paper further back: grey, without a colour", 100 < min(far) and max(far) - min(far) < 8, far)
-    c("the bottom is the paper in front: lighter, and just as grey", sum(near) > sum(far) + 90 and max(near) - min(near) < 8, near)
+    c("the bottom is the table in front: lighter, and warm like wood", sum(near) > sum(far) + 60 and near[0] - near[2] > 40, near)
     colours = {pixel(x / 20, y / 20) for x in range(20) for y in range(20)}
     c("the picture is not one flat colour", len(colours) > 40, f"{len(colours)} different colours at 400 spots")
     middle = [pixel(0.3 + 0.4 * x / 80, 0.15 + 0.6 * y / 80) for x in range(80) for y in range(80)]
@@ -1440,13 +1440,14 @@ def rendering(c, root, port):
     top = picture("top", *up, view=(-90, 89))
     width, height, rows = top
     def patch(left, across, top, down):
-        """The middle one of many spots on a part of the platform where the arm is not, and whether they are all grey."""
+        """The middle one of many spots where the arm is not, and how much more red than blue there is, at least and at most."""
         spots = [pixel(left + across * x / 40, top + down * y / 40) for x in range(40) for y in range(40)]
-        return sorted(sum(p) for p in spots)[len(spots) // 2], all(max(p) - min(p) < 25 for p in spots)
+        warmth = [p[0] - p[2] for p in spots]
+        return sorted(sum(p) for p in spots)[len(spots) // 2], min(warmth), max(warmth)
 
-    lit, shade, paper = patch(0.45, 0.25, 0.62, 0.1), patch(0.32, 0.08, 0.46, 0.1), patch(0.8, 0.15, 0.62, 0.1)
-    c("seen from above, the platform has lit parts and parts in the arm's shadow", lit[0] - shade[0] > 60 and lit[1] and shade[1], f"{lit[0]} and {shade[0]} in brightness")
-    c("... and is darker than the paper it stands on", paper[0] - lit[0] > 60, f"{lit[0]} and {paper[0]}")
+    lit, shade, paper = patch(0.45, 0.25, 0.62, 0.1), patch(0.37, 0.035, 0.47, 0.06), patch(0.87, 0.1, 0.62, 0.1)
+    c("seen from above, the table is all of warm wood, with lit parts and parts in the arm's shadow", lit[0] - shade[0] > 60 and min(lit[1], shade[1]) > 30, f"{lit} and {shade}")
+    c("... and is lighter than the paper it stands on, which is grey", lit[0] - paper[0] > 40 and max(map(abs, paper[1:])) < 8, f"{lit} and {paper}")
 
     run = simulate(folder, port, ["shot menu", "wait 0.3", "quit"])
     c.ran_clean(run)
@@ -1747,13 +1748,14 @@ def table_grid(c, root, port):
 
         width, height, plain = picture("plain")
         grid = picture("grid", "--grid")[2]
-        changed = [(x, y) for y, (a, b) in enumerate(zip(plain, grid)) if a != b for x in range(width) if sum(b[3 * x:3 * x + 3]) - sum(a[3 * x:3 * x + 3]) > 24]
-        c(f"{style}: the grid shows in the picture, as thin lines", 0.0005 < len(changed) / (width * height) < 0.02, f"{len(changed)} of {width * height} pixels lighter")
+        changed = [(x, y) for y, (a, b) in enumerate(zip(plain, grid)) if a != b for x in range(width) if sum(a[3 * x:3 * x + 3]) - sum(b[3 * x:3 * x + 3]) > 24]  # Dark on the light oak.
+        c(f"{style}: the grid shows in the picture, as thin lines", 0.0005 < len(changed) / (width * height) < 0.03, f"{len(changed)} of {width * height} pixels darker")
         across = sorted({x for x in range(width) if sum(1 for spot in changed if spot[0] == x) > 0.15 * height})
         lines = [x for i, x in enumerate(across) if not i or x > across[i - 1] + 2]
-        c(f"{style}: three lines run away from the base, evenly spaced and one through its middle",
-          len(lines) == 3 and abs(lines[1] - width / 2) <= 3 and abs((lines[2] - lines[1]) - (lines[1] - lines[0])) <= 3, f"at {lines} of {width}")
-        c(f"{style}: ... all on the table", all(0.33 * width < x < 0.67 * width for x, _ in changed), "")
+        apart = [b - a for a, b in zip(lines, lines[1:])]
+        c(f"{style}: thirteen lines run away from the base, 60 cm to either side, evenly spaced and one through its middle",
+          len(lines) == 13 and abs(lines[6] - width / 2) <= 3 and max(apart) - min(apart) <= 3, f"at {lines} of {width}")
+        c(f"{style}: ... all on the table", all(y > 0.285 * height for _, y in changed), min(y for _, y in changed) / height)
 
 
 def light(c, root, port):
@@ -1998,13 +2000,14 @@ def table_with(**fields) -> list[str]:
 
 
 SMALL_TABLE = dict(x=0, width=14, depth=14, height=30)
+SLAB = dict(width=52, depth=40, height=3, x=9)  # Low enough to have no legs, and small: a part beside it stands on a floor that is in the picture.
 
 
 def build_parts(c, root, port):
     """The page where a scene is built: adding shapes, and moving, turning, resizing, colouring, naming, copying and deleting them."""
     folder = make_folder(root, "build-parts", {})
     run = simulate(folder, port, [
-        "wait 0.3", "wait 0.1", "state empty", "click-on + Part", *from_toolbox("Ball", "Cylinder"), "state added",
+        "wait 0.3", "wait 0.1", "state empty", *table_with(**SLAB), "click-on + Part", *from_toolbox("Ball", "Cylinder"), "state added",
         "click-on box-1", "state chosen", *typed("Part Y", "-17"), *typed("Part width", "12"), *typed("Part height", "2.5"), "state resized",
         "click-on Keep proportions", *typed("Part width", "6"), "state in_proportion",
         *typed("Part X", "3"), *typed("Part Y", "-15.5"), *typed("Part up", "7"), "state placed", *typed("Part X", "70"), "state in_the_air", "click-on Put down", "state on_floor", "click-on Undo", "click-on Undo",
@@ -2180,7 +2183,7 @@ def scaling(c, root, port):
         build = boxes[how]
         what = f"{size[0]} x {size[1]}, {how}"
         shown = [step for view, go in FROM_SIDES.items() for step in (*go, f"state {view}")]
-        look = simulate(folder, port, ["wait 0.3", *build, "click-on Scale", *shown, "quit"], STUDIO + ["--size", *size])
+        look = simulate(folder, port, ["wait 0.3", *table_with(**SLAB), *build, "click-on Scale", *shown, "quit"], STUDIO + ["--size", *size])
         c.ran_clean(look)
         tries = [(view, handle, (1, -1)[n % 2]) for view in FROM_SIDES for n, handle in enumerate(handles(look[view]))]
         c(f"{what}: each number has a handle from all sides together, and at least two of them from every one",
@@ -2190,7 +2193,7 @@ def scaling(c, root, port):
             right, down = pull_side(look[view], "box-1", handle, longer)
             steps += [*(FROM_SIDES[view] if view != last else []), f"draghandle {handle} {right:.2f} {down:.2f}", "wait 1.6", f"state {view}{handle}{longer}", "click-on Undo", f"state {view}{handle}{longer}_undone"]
             last = view
-        run = simulate(folder, port, ["wait 0.3", *build, "click-on Scale", *steps, "quit"], STUDIO + ["--size", *size], timeout=300)
+        run = simulate(folder, port, ["wait 0.3", *table_with(**SLAB), *build, "click-on Scale", *steps, "quit"], STUDIO + ["--size", *size], timeout=300)
         c.ran_clean(run)
         for view, handle, longer in tries:
             before, after, undone = look[view], run[f"{view}{handle}{longer}"], run[f"{view}{handle}{longer}_undone"]
@@ -2209,11 +2212,11 @@ def scaling_under_arm(c, root, port):
     grips = {"table": "-z", "table lower": "-z", "table deeper": "+y", "box under the arm": "-z", "second table": "+z", "box": "+z"}
     names = {"box under the arm": "box-2", "second table": "table-2", "box": "box-1"}
     under_arm = ["click-on SO-101", "click-on SO-101", *typed("Part up", "12"), "click-on + Part", *typed("Part X", "0"), *typed("Part Y", "0"), *typed("Part width", "16"), *typed("Part depth", "16"), "click-on SO-101", "click-on SO-101", "click-on Put down", "click-on box-2"]
-    picks = {"table": ["click-on table"], "table lower": [], "table deeper": [], "second table": [*from_toolbox("Table"), *typed("Part width", "14"), *typed("Part depth", "14"), *typed("Part X", "9"), *typed("Part Y", "34")], "box": ["click-on box-1"], "box under the arm": under_arm}
+    picks = {"table": ["click-on table"], "table lower": [], "table deeper": [], "second table": [*from_toolbox("Table"), *typed("Part height", "3"), *typed("Part width", "14"), *typed("Part depth", "14"), *typed("Part Y", "34"), *typed("Part X", "9")], "box": ["click-on box-1"], "box under the arm": under_arm}
     for size in ((1280, 800), (900, 600)):
         def steps(pulls: dict) -> list[str]:
             each = [step for name, pick in picks.items() for step in (*pick, "wait 0.2", f"state {name}", *(pulls[name] if pulls else []))]
-            return ["wait 0.3", "click-on + Part", *typed("Part X", "20"), *typed("Part Y", "-14"), "click-on Scale", *each, "quit"]
+            return ["wait 0.3", *table_with(**SLAB), "click-on + Part", *typed("Part X", "20"), *typed("Part Y", "-14"), "click-on Scale", *each, "quit"]
 
         look = simulate(folder, port, steps({}), STUDIO + ["--size", *size])
         c.ran_clean(look)
@@ -2257,7 +2260,7 @@ def turning(c, root, port):
         build = boxes[how]
         what = f"{size[0]} x {size[1]}, {how}"
         shown = [step for view, go in FROM_SIDES.items() for step in (*go, f"state {view}")]
-        look = simulate(folder, port, ["wait 0.3", *build, "click-on Rotate", *shown, "quit"], STUDIO + ["--size", *size])
+        look = simulate(folder, port, ["wait 0.3", *table_with(**SLAB), *build, "click-on Rotate", *shown, "quit"], STUDIO + ["--size", *size])
         c.ran_clean(look)
         tries = []
         for view in FROM_SIDES:
@@ -2277,7 +2280,7 @@ def turning(c, root, port):
             begin, to = handles(look[view])[f"{axis}@{a}"], handles(look[view])[f"{axis}@{b}"]
             steps += [*(FROM_SIDES[view] if view != last else []), f"draghandle {axis}@{a} {to[0] - begin[0]:.2f} {to[1] - begin[1]:.2f}", "wait 1.6", f"state {view}{axis}{a}", "click-on Undo", f"state {view}{axis}{a}_undone"]
             last = view
-        run = simulate(folder, port, ["wait 0.3", *build, "click-on Rotate", *steps, "quit"], STUDIO + ["--size", *size], timeout=300)
+        run = simulate(folder, port, ["wait 0.3", *table_with(**SLAB), *build, "click-on Rotate", *steps, "quit"], STUDIO + ["--size", *size], timeout=300)
         c.ran_clean(run)
         for view, axis, a, b in tries:
             before, after, undone = look[view], run[f"{view}{axis}{a}"], run[f"{view}{axis}{a}_undone"]
@@ -2333,7 +2336,7 @@ def handles_in_use(c, root, port):
         run = simulate(folder, port, [
             "wait 0.3", "click-on + Part", *at(14, -14), *size(0.1, 0.1, 0.1), *both("tiny"), *from_top, *both("tiny_top"), "key 1", THERE, *both("tiny_front"), "key r", THERE, "click-on Scale", "draghandle +z 0 -40", "wait 1.6", "state tiny_grown",
             *size(4, 4, 4), "click-on Rotate", *typed("Turn about Y", "90"), *both("same_axis"), f"drop {folder / 'flat.stl'}", "wait 0.1", READ, *both("flat"),
-            "click-on SO-101", *both("robot"), "click-on Rotate", "draghandle z@0 60 -60", "wait 1.6", "state robot_turned", "click-on Undo", "click-on SO-101", *table_with(width=150, depth=100), *both("large"), "quit"], STUDIO + ["--size", *window])
+            "click-on SO-101", *both("robot"), "click-on Rotate", "draghandle z@0 60 -60", "wait 1.6", "state robot_turned", "click-on Undo", "click-on SO-101", *table_with(width=150, depth=100, height=3), *both("large"), "quit"], STUDIO + ["--size", *window])
         c.ran_clean(run)
         what = f"{window[0]} x {window[1]}"
         for name in ("tiny_scale", "tiny_top_scale", "tiny_front_scale", "large_scale"):
@@ -2358,7 +2361,7 @@ def handles_in_use(c, root, port):
     c("Esc in the middle of a drag stops the arm first", (run["pulling"]["motors_on"], run["pulling"]["asked_to_finish"], run["escape"]["asked_to_finish"]) == ("1", "0", "1") and parts(run["escape"])["box-1"].size[2] >= parts(run["pulling"])["box-1"].size[2] > 4, (run["escape"]["asked_to_finish"], run["escape"]["parts"]))
 
     typed_then_pressed = lambda up, handle, name: ["click-on Part up", f"type ^{up}", f"draghandle {handle}", "wait 0.4", "key esc", "wait 0.1", f"state {name}", "wait 1.2"]
-    run = simulate(folder, port, ["wait 0.3", "click-on + Part", *at(14, -14), "state before", "click-on Scale", *typed_then_pressed(3.5, "+x 0 0", "scale"), "click-on Rotate", *typed_then_pressed(4, "z@0 0 0", "rotate"), "quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", *table_with(**SLAB), "click-on + Part", *at(14, -14), "state before", "click-on Scale", *typed_then_pressed(3.5, "+x 0 0", "scale"), "click-on Rotate", *typed_then_pressed(4, "z@0 0 0", "rotate"), "quit"], STUDIO)
     c.ran_clean(run)
     for i, (name, up) in enumerate({"scale": 3.5, "rotate": 4}.items()):
         steps = number(run[name], "undo_steps") - number(run["before"], "undo_steps")
@@ -2469,10 +2472,11 @@ def world(c, root, port):
     folder = make_folder(root, "world", {})
     others = ["2×", "½×", "¼×", "Speed", "Height"]
     for size in ((1280, 800), (900, 600)):
+        to_the_end = [f"wheel {size[0] - 260} 400 -40", "wait 0.2"]  # The worlds are above gravity and the graph, so one scrolls to them.
         look = lambda name: ["wait 0.1", f"shot {name}", "wait 0.2", f"state {name}"]
         run = simulate(folder, port, [
-            "wait 0.3", "click-on World", *look("start"), *(step for place in GRAVITY for step in (f"click-on {place}", *look(place))), "slide Gravity 0.5", *look("half"), "slide Gravity 0", "state least", "slide Gravity 1", "state most",
-            "key cmd-z", "state undone_1", "key cmd-z", "state undone_2", "key cmd-z", "state undone_3", *(f"click-on {label}" for label in others), "wait 0.2", "state others", f"wheel {size[0] - 260} 400 -40", "wait 0.2", "state page_end", "quit"], STUDIO + ["--size", *size])
+            "wait 0.3", "click-on World", "wait 0.1", "state page_top", *to_the_end, *look("start"), *(step for place in GRAVITY for step in (f"click-on {place}", *look(place))), "slide Gravity 0.5", *look("half"), "slide Gravity 0", "state least", "slide Gravity 1", "state most",
+            "key cmd-z", "state undone_1", "key cmd-z", "state undone_2", "key cmd-z", "state undone_3", *(f"click-on {label}" for label in others), "wait 0.2", "state others", "quit"], STUDIO + ["--size", *size])
         c.ran_clean(run)
         what = f"{size[0]} x {size[1]}"
         gravity = lambda name: number(run[name], "gravity")
@@ -2485,8 +2489,7 @@ def world(c, root, port):
         c(f"{what}: the slider goes from 0 to 25 in steps of 0.1", (gravity("least"), gravity("most")) == (0, 25) and abs(gravity("half") - 12.5) < 0.6 and close_to([gravity("half") * 10], [round(gravity("half") * 10)], 1e-6), [gravity(name) for name in ("least", "half", "most")])
         c(f"{what}: with a gravity that no place has, none is lit", lit_choices(folder / "half.png", run["half"], GRAVITY) == [], lit_choices(folder / "half.png", run["half"], GRAVITY))
         c(f"{what}: each drag of the slider is one step to undo", [gravity(f"undone_{n}") for n in (1, 2, 3)] == [0, gravity("half"), 24.8], [gravity(f"undone_{n}") for n in (1, 2, 3)])
-        with_graph = run["start" if size[1] == 800 else "page_end"]  # The worlds are above it, so in a small window one scrolls to it.
-        c(f"{what}: the graph is there and says that it is not ready", set(others) <= set(controls(run["start"])) and says(with_graph, "Not ready yet"), texts(with_graph))
+        c(f"{what}: the graph is there and says that it is not ready", set(others) <= set(controls(run["page_top"])) and says(run["start"], "Not ready yet"), texts(run["start"]))
         same = [key for key in run["undone_3"] if key in ("page", "shown", "parts", "gravity", "undo_steps", "controls", "source", "status")]
         c(f"{what}: the speed of time and the graph change nothing in the scene", all(run["others"][key] == run["undone_3"][key] for key in same) and len(same) >= 7, {key: run["others"][key] for key in same if run["others"][key] != run["undone_3"][key]})
         c(f"{what}: time goes at its usual speed until another is picked", (run["start"]["time_speed"], run["others"]["time_speed"]) == ("1", "0.25"), (run["start"]["time_speed"], run["others"]["time_speed"]))
@@ -2506,7 +2509,7 @@ def world(c, root, port):
 def home_many_parts(c, root, port):
     """A scene with as many parts as there can be, all with long names: the tree scrolls, by itself too, and every word has room."""
     folder = make_folder(root, "home-many", {})
-    run = simulate(folder, port, ["wait 0.3", "click-on + Part", "click-on Save", "wait 0.1", READ, "state saved", "quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", *table_with(**SLAB), "click-on + Part", "click-on Save", "wait 0.1", READ, "state saved", "quit"], STUDIO)
     c.ran_clean(run)
     saved = (folder / "scenes" / "world-01" / "scene.xml").read_text()
     box = re.search(r'<part name="box-1".*?/>', saved, re.S).group(0)
@@ -2583,7 +2586,7 @@ def build_materials(c, root, port):
     plastic, rubber, bigger = now("plastic"), now("rubber"), now("bigger")
     c("a new part is of plastic, and is not anchored", (plastic.material, plastic.friction, plastic.bounce, plastic.density, plastic.is_anchored) == ("Plastic", 0.4, 0.3, 620, False), plastic)
     c.near("... and weighs what 4 x 4 x 4 cm of it do", plastic.mass, 0.03968, 1e-7)
-    c("the table is a table top, and is anchored, but the robot is not", now("plastic", "table").material == "Table top" and now("plastic", "table").is_anchored and not now("plastic", "SO-101").is_anchored, run["plastic"]["materials"])
+    c("the table is of oak, and is anchored, but the robot is not", now("plastic", "table").material == "Oak" and now("plastic", "table").is_anchored and not now("plastic", "SO-101").is_anchored, run["plastic"]["materials"])
     c("rubber has its own friction and bounce", (rubber.material, rubber.friction, rubber.bounce) == ("Rubber", 0.9, 0.75), rubber)
     c.near("... and weighs more", rubber.mass, 0.0704, 1e-7)
     scene = {}
@@ -2627,7 +2630,7 @@ def build_table(c, root, port):
         *NEW, "click-on Do not save", "state new", "key cmd-z", "state undone", "quit",
     ], STUDIO)
     c.ran_clean(run)
-    c("the table is today's to begin with", close_to(table("start"), [52, 40, 3, 9, 0]), table("start"))
+    c("the table is today's to begin with", close_to(table("start"), [60, 140, 73, 20, 0]), table("start"))
     c("its size and place are typed in", close_to(table("typed"), [80, 60, 20, 12, -5]), table("typed"))
     width, height, rows = png_pixels(folder / "square.png")
     black = sum(1 for row in rows for x in range(0, 3 * (width * 840 // 1280), 3) if row[x:x + 3] == b"\0\0\0")
@@ -2763,7 +2766,7 @@ def build_fields(c, root, port):
     ], STUDIO)
     c.ran_clean(run)
     table = lambda name: table_of(run[name])
-    c("dragging a number sideways changes it by a millimetre a point", close_to(table("dragged_number"), [56, 40, 3, 9, 0], 0.11) and table("dragged_number")[0] > 55, table("dragged_number"))
+    c("dragging a number sideways changes it by a millimetre a point", close_to(table("dragged_number"), [64, 140, 73, 20, 0], 0.11) and table("dragged_number")[0] > 63, table("dragged_number"))
     c("... in one step to undo", run["dragged_number"]["undo_steps"] == "1", run["dragged_number"]["undo_steps"])
     c("a click on it begins typing", run["clicked_number"]["editing"] == "1" and close_to(table("clicked_number"), table("dragged_number")) and close_to(table("typed_number")[:1], [70]), table("typed_number"))
     c("the name typed for one part stays with it when another is picked", list(parts(run["other_picked"])) == ["left wall", "ball-1"], run["other_picked"]["parts"])
@@ -2783,7 +2786,7 @@ def build_fields(c, root, port):
     # What is typed is a step of its own, also when the next thing begins before Enter.
     esc = lambda name: ["key esc", "wait 0.1", f"state {name}", "wait 1.2"]
     run = simulate(folder, port, [
-        "wait 0.3", "click-on Move", "click-on + Part", *typed("Part X", "28"), "state before",
+        "wait 0.3", *table_with(**SLAB), "click-on Move", "click-on + Part", *typed("Part X", "28"), "state before",
         PART_NAME, "wait 0.1", "type ^kept", "dragpart kept 0 0", "wait 0.4", *esc("name_kept"), "click-on Part up", "type ^3.5", "dragpart kept 60 0", "wait 0.5", "state dragged", *esc("up_kept"),
         "click-on Part up", "type ^4", "liftpart 0", "wait 0.4", *esc("up_kept_again"), "click-on Turn about Y", "type ^4", "type ^0", "key tab", "type ^45", "key enter", "state turned", "click-on Undo", "wait 0.1", "state turned_back", "quit"], STUDIO)
     c.ran_clean(run)
@@ -2868,7 +2871,7 @@ def build_touching(c, root, port):
     write_stl(folder / "ring.stl", ring())
     drag = lambda part, across, down: [f"dragpart {part} {across} {down}", "wait 1.6"]
     run = simulate(folder, port, [
-        "wait 0.3", "click-on + Part", *typed("Part X", "22"), "click-on + Part", *typed("Part X", "30"), *typed("Part Y", "-8"), *typed("Part width", "2"), *typed("Part depth", "16"), "state wall",
+        "wait 0.3", *table_with(**SLAB), "click-on + Part", *typed("Part X", "22"), "click-on + Part", *typed("Part X", "30"), *typed("Part Y", "-8"), *typed("Part width", "2"), *typed("Part depth", "16"), "state wall",
         *drag("box-1", 200, 0), "state against", *drag("box-1", 60, 0), "state still_against", "click-on Undo", "click-on Undo", "state back",
         # on top of the wall, and what stands on something goes with it
         "liftpart 90", "wait 1.6", "state lifted", *typed("Part X", "30"), *typed("Part Y", "-8"), "click-on Put down", "state on_wall", "liftpart -150", "wait 1.6", "state pushed_down",
@@ -2929,7 +2932,7 @@ def build_tables(c, root, port):
     c("... that can hang on a wall", now("raised", "table-2").place[2] == 20, now("raised", "table-2").place)
     c("it can be copied and deleted", list(parts(run["copied"])) == ["table-2", "table-3"] and list(parts(run["one_less"])) == ["table-2"], run["copied"]["parts"])
     c("... also the one that the arm stands on", "table" not in things(run["without"]) and now("without", "SO-101") == start["SO-101"], run["without"]["parts"])
-    c("then a new part goes on the table that is left", now("box", "box-1").place[2] == 23, now("box", "box-1").place)
+    c("then a new part goes on the table that is left", now("box", "box-1").place[2] == 93, now("box", "box-1").place)
     c("... and undo brings the table back", run["with_it"]["parts"] == run["one_less"]["parts"], run["with_it"]["parts"])
 
 
@@ -2998,7 +3001,7 @@ def build_without_arm(c, root, port):
     folder = make_folder(root, "build-without-arm", {})
     run = simulate(folder, port, [
         "wait 0.3", *ON_SCREEN_ONLY, "state start", *DELETE_ARM, "state deleted", "click-on Undo", "state undone", "key delete", "state by_key", "click-on table", "click-on Delete", "wait 0.2", "state empty", "key cmd-z", "key cmd-z", "wait 0.2", "state back",
-        *DELETE_ARM, *from_toolbox("SO-101"), "state again", *from_toolbox("SO-101"), "state second", *DELETE_ARM, "state one_still", "click-on SO-101-2", "click-on Copy", "state copied", *from_toolbox("SO-101"), "state follows_again",
+        *DELETE_ARM, *from_toolbox("SO-101"), "state again", *table_with(**SLAB), *from_toolbox("SO-101"), "state second", *DELETE_ARM, "state one_still", "click-on SO-101-2", "click-on Copy", "state copied", *from_toolbox("SO-101"), "state follows_again",
         # The sliders move the new one.
         "click-on Arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5", "slide Shoulder pan 0.4", "wait 2", "state moved", "click-on Done", "wait-for source None 10",
         *DELETE_ARM, "state taken", *from_toolbox("SO-101"), "wait 0.2", "state elsewhere",
@@ -3214,7 +3217,7 @@ def build_overlaps(c, root, port):
         "wait 0.3", *open_it, "state opened", "wait 0.5", "state later", "click-on two", "state picked", "dragpart two -30 -10", "wait 1.6", "state deeper", "click-on Undo",
         "dragpart two 80 0", "wait 1.6", "state apart", "dragpart held 10 70", "wait 1.6", "state all_apart", "click-on Save", "wait 0.1", READ, *NEW, *open_it, "state again",
         # the arm moves into a part
-        *NEW, "click-on + Part", *typed("Part up", "24"), *typed("Part X", "38"), *typed("Part Y", "0"), "state before_pose", "pose 0 32 -20 0 0 0.3", "wait 0.8", "state hit",
+        *NEW, *table_with(**SLAB), "click-on + Part", *typed("Part up", "24"), *typed("Part X", "38"), *typed("Part Y", "0"), "state before_pose", "pose 0 32 -20 0 0 0.3", "wait 0.8", "state hit",
         "dragpart box-1 0 90", "wait 1.6", "state out", "quit"], STUDIO)
     c.ran_clean(run)
     opened = run["opened"]
@@ -3261,7 +3264,7 @@ def build_scenes(c, root, port):
     write_stl(folder / "wedge.stl", wedge())
     of_scene = ("parts", "floor_cm", "eye", "heading_deg", "pitch_deg", "table_grid")
     seen = lambda state: [state[key] for key in of_scene]
-    build = [*table_with(width=75, height=9, x=15), *from_toolbox("Table"), *typed("Turn about Z", "20"), "click-on Orange", *from_toolbox("SO-101"), *typed("Turn about Z", "-15"), "click-on + Part", *typed("Part width", "7.77"), *typed("Turn about Z", "33"), "click-on Purple",
+    build = [*table_with(width=75, depth=40, height=9, x=15), *from_toolbox("Table"), *(step for field, value in (("height", 3), ("width", 52), ("depth", 40)) for step in typed(f"Part {field}", str(value))), *typed("Turn about Z", "20"), "click-on Orange", *from_toolbox("SO-101"), *typed("Turn about Z", "-15"), "click-on + Part", *typed("Part width", "7.77"), *typed("Turn about Z", "33"), "click-on Purple",
              *from_toolbox("Ball", "Cylinder"), *typed("Turn about X", "90"), f"drop {folder / 'wedge.stl'}", "wait 0.1", READ, *typed("Turn about Y", "-25"), "click-on Copy"]
     run = simulate(folder, port, [
         "wait 0.3", *build, "key g", "drag 60 400 130 380", "wait 1.6", "drag 60 400 60 400", "wait 1.6", "state built", "shot built",

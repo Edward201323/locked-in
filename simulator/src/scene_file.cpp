@@ -319,6 +319,7 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.upMetres = attributes.number(reading.version == 1 ? "lift" : "up", kUp);
     part.turnDegrees = attributes.vector(kTurnNames, kTurnDegrees);
     giveUsualMaterial(part);
+    if (part.shape == PartShape::Table) makeOf(part, kTableTop);  // As all tables were before files said so.
     if (part.shape == PartShape::Robot) {
         part.robot = reading.robot;
         part.followsArm = attributes.flag("follows_arm");
@@ -359,6 +360,7 @@ void addArmOnTable(const tinyxml2::XMLElement& element, const std::shared_ptr<co
     Attributes attributes(element, "the table", trouble);
     for (Part& part : layout.parts) {
         if (part.shape != PartShape::Table) continue;
+        makeOf(part, kTableTop);
         part.sizeMetres = sizeFrom(attributes, part);
         part.xMetres = attributes.number("x", kPlace);
         part.yMetres = attributes.number("y", kPlace);

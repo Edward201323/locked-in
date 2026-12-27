@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include "camera.h"
+#include "default_world_tests.h"
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
@@ -45,6 +46,7 @@
 #include "shapes.h"
 #include "simulated_arm.h"
 #include "stl.h"
+#include "table_tests.h"
 #include "styles/studio/light_rig.h"
 #include "surface_quality.h"
 #include "udp.h"
@@ -3511,6 +3513,11 @@ int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
     std::signal(SIGINT, SIG_DFL);
 
+    if (argc == 2 && std::string(argv[1]) == "--timing") {
+        printTimesOfDefaultWorlds();
+        return 0;
+    }
+
     const auto start = std::chrono::steady_clock::now();
     const std::filesystem::path folder =
         std::filesystem::temp_directory_path() / ("so101-unit-tests-" + std::to_string(getpid()));
@@ -3540,6 +3547,8 @@ int main(int argc, char** argv) {
         {"placement", [&] { testPlacement(scratch); }},
         {"scenes", [&] { testScenes(scratch); }},
         {"worlds", [&] { testWorlds(scratch); }},
+        {"table", [&] { testTables(scratch); }},
+        {"default worlds", [&] { testDefaultWorlds(); }},
         {"scene physics", [&] { testScenePhysics(scratch); }},
         {"loose", [&] { testLooseScenes(); }},
         {"openable", [&] { testOpenableParts(scratch); }},
