@@ -1385,7 +1385,7 @@ def command_line(c, root, port):
 
 
 def rendering(c, root, port):
-    """The picture itself, in Studio: that the arm, the platform and the paper behind them are drawn, and drawn the same every time."""
+    """The picture itself, in Studio: that the arm, the table and the paper behind them are drawn, and drawn the same every time."""
     folder = make_folder(root, "rendering", {"wave": wave(4)})
 
     def picture(name, *pose, view=(-55, 17)):
@@ -1416,7 +1416,7 @@ def rendering(c, root, port):
 
     far, near = pixel(0.5, 0.02), pixel(0.5, 0.97)
     c("the top of the picture is the paper further back: grey, without a colour", 100 < min(far) and max(far) - min(far) < 8, far)
-    c("the bottom is the paper in front: lighter, and just as grey", sum(near) > sum(far) + 90 and max(near) - min(near) < 8, near)
+    c("the bottom is the table in front: lighter, and warm like wood", sum(near) > sum(far) + 60 and near[0] - near[2] > 40, near)
     colours = {pixel(x / 20, y / 20) for x in range(20) for y in range(20)}
     c("the picture is not one flat colour", len(colours) > 40, f"{len(colours)} different colours at 400 spots")
     middle = [pixel(0.3 + 0.4 * x / 80, 0.15 + 0.6 * y / 80) for x in range(80) for y in range(80)]
@@ -1440,13 +1440,14 @@ def rendering(c, root, port):
     top = picture("top", *up, view=(-90, 89))
     width, height, rows = top
     def patch(left, across, top, down):
-        """The middle one of many spots on a part of the platform where the arm is not, and whether they are all grey."""
+        """The middle one of many spots where the arm is not, and how much more red than blue there is, at least and at most."""
         spots = [pixel(left + across * x / 40, top + down * y / 40) for x in range(40) for y in range(40)]
-        return sorted(sum(p) for p in spots)[len(spots) // 2], all(max(p) - min(p) < 25 for p in spots)
+        warmth = [p[0] - p[2] for p in spots]
+        return sorted(sum(p) for p in spots)[len(spots) // 2], min(warmth), max(warmth)
 
-    lit, shade, paper = patch(0.45, 0.25, 0.62, 0.1), patch(0.32, 0.08, 0.46, 0.1), patch(0.8, 0.15, 0.62, 0.1)
-    c("seen from above, the platform has lit parts and parts in the arm's shadow", lit[0] - shade[0] > 60 and lit[1] and shade[1], f"{lit[0]} and {shade[0]} in brightness")
-    c("... and is darker than the paper it stands on", paper[0] - lit[0] > 60, f"{lit[0]} and {paper[0]}")
+    lit, shade, paper = patch(0.45, 0.25, 0.62, 0.1), patch(0.37, 0.035, 0.47, 0.06), patch(0.87, 0.1, 0.62, 0.1)
+    c("seen from above, the table is all of warm wood, with lit parts and parts in the arm's shadow", lit[0] - shade[0] > 60 and min(lit[1], shade[1]) > 30, f"{lit} and {shade}")
+    c("... and is lighter than the paper it stands on, which is grey", lit[0] - paper[0] > 40 and max(map(abs, paper[1:])) < 8, f"{lit} and {paper}")
 
     run = simulate(folder, port, ["shot menu", "wait 0.3", "quit"])
     c.ran_clean(run)
@@ -3263,7 +3264,7 @@ def build_scenes(c, root, port):
     write_stl(folder / "wedge.stl", wedge())
     of_scene = ("parts", "floor_cm", "eye", "heading_deg", "pitch_deg", "table_grid")
     seen = lambda state: [state[key] for key in of_scene]
-    build = [*table_with(width=75, height=9, x=15), *from_toolbox("Table"), *typed("Turn about Z", "20"), "click-on Orange", *from_toolbox("SO-101"), *typed("Turn about Z", "-15"), "click-on + Part", *typed("Part width", "7.77"), *typed("Turn about Z", "33"), "click-on Purple",
+    build = [*table_with(width=75, depth=40, height=9, x=15), *from_toolbox("Table"), *(step for field, value in (("height", 3), ("width", 52), ("depth", 40)) for step in typed(f"Part {field}", str(value))), *typed("Turn about Z", "20"), "click-on Orange", *from_toolbox("SO-101"), *typed("Turn about Z", "-15"), "click-on + Part", *typed("Part width", "7.77"), *typed("Turn about Z", "33"), "click-on Purple",
              *from_toolbox("Ball", "Cylinder"), *typed("Turn about X", "90"), f"drop {folder / 'wedge.stl'}", "wait 0.1", READ, *typed("Turn about Y", "-25"), "click-on Copy"]
     run = simulate(folder, port, [
         "wait 0.3", *build, "key g", "drag 60 400 130 380", "wait 1.6", "drag 60 400 60 400", "wait 1.6", "state built", "shot built",
