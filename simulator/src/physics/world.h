@@ -9,6 +9,7 @@
 #include "linkage.h"
 #include "mass.h"
 #include "material.h"
+#include "power_supply.h"
 #include "rigid.h"
 #include "shape.h"
 
@@ -58,6 +59,7 @@ struct HingePlan {
     double lowest = -std::numeric_limits<double>::infinity(), highest = std::numeric_limits<double>::infinity();  // Its end stops.
     double angle = 0, speed = 0;  // Radians, and per second. They say where B is, not its plan.
     std::optional<Motor> motor;   // At first its goal is where it is.
+    int supply = -1;  // The number of the one that feeds the motor, whose volts then count and not the motor's own.
     HingeFriction friction;
 };
 BodyPlan bodyOf(ShapePtr shape, const Pose& pose, const Material& material = {}, Motion motion = Motion::Free);
@@ -86,6 +88,7 @@ public:
     explicit World(const Settings& settings = {}) : settings_(settings) {}
 
     int add(const BodyPlan& plan);  // Gives the body's number: 0 for the first, then 1 and so on.
+    int addSupply(const PowerSupply& supply);  // Gives its number, counted like the bodies.
     int addHinge(const HingePlan& plan);  // Gives the hinge's number, counted like the bodies, or -1 if it cannot hold these.
     // These two pieces, counted as in the plans of their bodies, never touch each other.
     void letPass(int bodyA, int pieceA, int bodyB, int pieceB);
@@ -116,6 +119,7 @@ public:
     double turningSpeed(int hinge) const { return hinges_[hinge].speed; }
     double motorTorque(int hinge) const { return hinges_[hinge].motorTorque; }  // N m, on B.
     double frictionTorque(int hinge) const { return hinges_[hinge].frictionTorque; }  // The same, also while it holds it still.
+    double volts(int supply) const { return supplies_[supply].volts; }  // Now, with what its motors draw.
     double drive(int hinge) const { return hinges_[hinge].drive; }  // The share of its voltage that the motor gets.
 
 private:
@@ -173,6 +177,10 @@ private:
         int count = 0;
         Push pushes[ContactPoints::kMost];
     };
+    struct Supply {
+        PowerSupply plan;
+        double volts = 0;
+    };
     struct NearPair {
         uint64_t pair = 0;
         double gap = 0;  // As the step began.
@@ -194,6 +202,7 @@ private:
     void noteWhatIsOnPath();
     void wakeTreeOn(int base);
     void aimAlongPaths();
+    void feedMotors();
     std::vector<NearPair> pairsThatAreNear() const;
     void findContacts(std::vector<NearPair>& pairs);
     bool findContact(NearPair& pair, const Contact* before, Contact& contact) const;
@@ -211,6 +220,7 @@ private:
     std::vector<Contact> contacts_;  // Sorted by pair.
     std::vector<uint64_t> passing_;  // Pairs that never touch, sorted.
     std::vector<Hinge> hinges_;      // One comes after the one above it.
+    std::vector<Supply> supplies_;
     long steps_ = 0;
 };
 

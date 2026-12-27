@@ -296,6 +296,8 @@ add_executable(physics_tests
   tests/hollow_tests.cpp
   tests/loose_tests.cpp
   tests/opening_tests.cpp
+  tests/power_supply_tests.cpp
+  tests/real_run_tests.cpp
   src/app/arm_model.cpp
   src/arm_body.cpp
   src/jointmap.cpp
@@ -313,6 +315,7 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   TEST_REAL_SAG="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_sag.txt"
+  TEST_REAL_RUNS="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_runs.txt"
   TEST_ARM_TORQUES="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_torques.py"
   TEST_ARM_TIPPING="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_tipping.py"
   TEST_ARM_WEIGHTS="${CMAKE_CURRENT_SOURCE_DIR}/tests/arm_weights.py"

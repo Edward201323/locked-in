@@ -24,6 +24,7 @@ struct Hinge {
     Vec3 inertia;  // Of the body, about its axes.
     double lowest = 0, highest = 0;
     std::optional<Motor> motor;
+    int supply = -1;  // Which one feeds the motor, or -1 if it has its volts for itself.
     HingeFriction friction;
     Goal goal;
     bool isOnPath = false;  // It turns as its goal does, whatever is in the way, and past its end stops.
@@ -131,6 +132,7 @@ private:
     std::vector<double> angles_, anglesBefore_;  // Of a loose base: how far it went since the part began.
     std::vector<double> speeds_, speedsBefore_, stoppedBefore_;
     std::vector<double> momentum_, pushed_;
+    std::vector<double> mostRubbed_;  // By the dry friction of each hinge.
     std::vector<double> pushedFromOutside_;  // Only along the ways of a loose base.
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
     mutable std::vector<double> gained_;

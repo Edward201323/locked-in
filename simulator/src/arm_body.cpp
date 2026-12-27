@@ -133,6 +133,7 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
     }
 
     ArmInWorld arm{-1, std::vector<int>(links, -1), std::vector<int>(robot.joints.size(), -1)};
+    arm.supply = world.addSupply({motors.volts, motors.supplyOhms});
     const auto addBody = [&](int link) {
         if (masses[link].kg > 0) plans[link].mass = masses[link];
         const int body = world.add(plans[link]);
@@ -158,7 +159,9 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
         hinge.highest = joint.upper + more.above * kRadiansPerDegree;
         hinge.angle = jointValues[i];
         for (const JointGear& gear : motors.gears) {
-            if (joint.name == gear.joint) hinge.motor = servoMotor(motors.kind, motors.volts, gear.gear);
+            if (joint.name != gear.joint) continue;
+            const Servo servo = servoOf(motors.kind, motors.volts, gear.gear);
+            hinge.motor = servo.motor, hinge.friction = servo.friction, hinge.supply = arm.supply;
         }
         arm.hingeOfJoint[i] = world.addHinge(hinge);
     }

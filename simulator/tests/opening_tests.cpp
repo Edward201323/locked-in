@@ -110,6 +110,14 @@ HingePlan slideOf(int bodyA, int bodyB, const Pose& inA, const Pose& inB = {}) {
 
 const Vec3 kDrawer{0.1, 0.1, 0.05};
 
+// 3 N, and 0.3 m/s without load.
+Motor pusher() {
+    Motor motor;
+    motor.volts = 6, motor.torquePerVolt = 0.5, motor.speedPerVolt = 0.05;
+    motor.drivePerRadian = 100, motor.drivePerRadianPerSecond = 5;
+    return motor;
+}
+
 void testSlideFormulas() {
     test("slide: without friction a drawer goes down a slope as fast as the formula says, and does not turn");
     for (double degrees : {0.0, 5.0, 30.0, 90.0}) {
@@ -203,13 +211,10 @@ void testSlideFormulas() {
     }
 
     test("slide: a motor on it holds what the formula says, and pushes with all it can");
-    Motor motor;
-    motor.volts = 6, motor.torquePerVolt = 0.5, motor.speedPerVolt = 0.05;  // 3 N, 0.3 m/s.
-    motor.drivePerRadian = 100, motor.drivePerRadianPerSecond = 5;
     for (double kg : {0.1, 0.25, 0.5}) {
         Machine lift({0, 0, -kGravity});
         HingePlan plan = slideOf(lift.addStill(), lift.add(ghost(massOfBox(kg, kDrawer))), {});
-        plan.motor = motor;
+        plan.motor = pusher();
         const int slide = lift.hang(plan);
         lift.run(3);
         const double weight = kg * kGravity;
@@ -324,7 +329,7 @@ void testSlidesInAir() {
         Machine machine({});
         const int frame = machine.add(ghost(massOfBox(0.2, {0.1, 0.1, 0.1})));
         HingePlan plan = slideOf(frame, machine.add(ghost(massOfBox(kg, kDrawer))), {{}, kAlongX}, {{}, kAlongX});
-        plan.motor = Motor{6, 0.5, 0.05, 0, 100, 5, 1};
+        plan.motor = pusher();
         const int slide = machine.hang(plan);
         machine.world.setGoal(slide, {0.1, 0});
         machine.run(3);
