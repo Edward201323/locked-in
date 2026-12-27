@@ -53,6 +53,7 @@ struct BodyPlan {
 struct HingePlan {
     int bodyA = 0, bodyB = 0;
     Pose inA, inB;  // Where it is in each. At an angle of 0 the two are one, and it turns B about their z.
+    bool slides = false;  // B goes along that z instead, as a drawer does: then each angle is in metres and each torque in newtons.
     double lowest = -std::numeric_limits<double>::infinity(), highest = std::numeric_limits<double>::infinity();  // Its end stops.
     double angle = 0, speed = 0;  // Radians, and per second. They say where B is, not its plan.
     std::optional<Motor> motor;   // At first its goal is where it is.

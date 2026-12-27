@@ -593,6 +593,7 @@ int World::addHinge(const HingePlan& plan) {
     if (isFirstOnBase) a.isTreeBase = true;
     Hinge hinge;
     hinge.body = plan.bodyB, hinge.above = a.hinge, hinge.tree = hingeCount();
+    hinge.slides = plan.slides;
     if (a.hinge >= 0) {
         hinge.base = hinges_[a.hinge].base, hinge.tree = hinges_[a.hinge].tree;
     } else if (a.isTreeBase) {

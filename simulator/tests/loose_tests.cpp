@@ -572,6 +572,16 @@ void testSamenessOfLoose() {
     CHECK(isSame(one.world, two.world) && isSame(one.world, again));
 }
 
+uint64_t markOf(const World& world, uint64_t mark) {
+    for (int body = 0; body < world.bodyCount(); ++body) {
+        const Pose pose = world.pose(body);
+        unsigned char bytes[sizeof pose];
+        std::memcpy(bytes, &pose, sizeof pose);
+        for (unsigned char byte : bytes) mark = (mark ^ byte) * 1099511628211ull;
+    }
+    return mark;
+}
+
 void testDemoOnLooseArm() {
     test("loose arm: the demo recording played on it throws nothing about");
     const std::vector<Sample> samples = samplesOf(TEST_DEMO);
@@ -601,6 +611,31 @@ void testDemoOnLooseArm() {
     CHECK_MSG(fastest < 3, number(fastest));
 }
 
+}
+
+// Fixed and loose, pushing boxes, thrown down and in the air: all that hinges, end stops and motors do is in it.
+uint64_t markOfHinges() {
+    uint64_t mark = 14695981039346656037ull;
+    for (Motion base : {Motion::Still, Motion::Free}) {
+        for (const auto& [gravity, height] : {std::pair(kGravity, 0.0), std::pair(kGravity, 0.4), std::pair(0.0, 1.0)}) {
+            World world(Settings{{0, 0, -gravity}, true});
+            world.add(bodyOf(physics::floorBelow(), {}, physicsOf(kTableTop), Motion::Still));
+            const physics::Pose at{Vec3{0, 0, height} + armFiles().onFloor.position, height > 0 ? turnAlong({0.7, 0.3, 0.2}) : Quat{}};
+            addArm(world, armFiles().arm.robot, armFiles().pieces, at, modelAngles({-40, 45, -30, 30, 0, 45}), kArmMotors, base);
+            for (int i = 0; i < 6; ++i) {
+                world.add(bodyOf(box({0.04, 0.04, 0.04}), {{0.36, -0.1 + 0.045 * i, 0.02 + height}, {}}, physicsOf(kWood)));
+            }
+            Random random(5);
+            for (long i = 0; i < stepsIn(4); ++i) {
+                for (int hinge = 0; i % 160 == 0 && hinge < world.hingeCount(); ++hinge) {
+                    world.setGoal(hinge, {random.between(-1.5, 1.5), 0});
+                }
+                world.step();
+            }
+            mark = markOf(world, mark);
+        }
+    }
+    return mark;
 }
 
 void testLooseHinges() {

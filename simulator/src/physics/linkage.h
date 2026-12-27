@@ -9,13 +9,15 @@
 
 namespace physics {
 
-// A hinge, with the body that hangs on it.
+// A hinge, with the body that hangs on it. Or a slide: then its angles are metres, its torques newtons and its spins speeds.
 struct Hinge {
     int body = 0;
+    bool slides = false;
     int above = -1;   // The hinge on which its other body hangs, or -1 if that hangs on none.
     int base = -1;    // The body off which all of its tree hangs, or -1 if that always stands still.
     int tree = 0;     // The first hinge of all that move each other.
-    Pose inAbove;     // Where it is in its other body, or in the room if that always stands still. It turns about its z.
+    Pose inAbove;     // Where it is in its other body, or in the room if that always stands still. It turns about its z, or
+                      // slides along that.
     Pose bodyInside;  // Where the body is in it.
     double mass = 0;
     Vec3 inertia;  // Of the body, about its axes.
@@ -81,7 +83,7 @@ public:
 private:
     struct Places {
         std::vector<Pose> poses;
-        std::vector<Vec3> axes, points;  // Of the hinges.
+        std::vector<Vec3> axes, points;  // Of the hinges. The axis is the spin that its speed gives, so a slide has none.
         std::vector<Vec3> levers;        // How fast body i moves for the speed of hinge k, at i * count + k.
     };
     // Square and symmetric.

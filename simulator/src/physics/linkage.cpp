@@ -7,7 +7,8 @@ namespace physics {
 namespace {
 
 const double kFastestWayBack = 1;  // Radians per second, for a hinge that is past its end stop.
-// kg m2. As if a hinge on its path had that on it: no push can be seen in how it turns.
+const double kFastestSlideBack = 0.2;  // m/s, for a slide.
+// kg m2, or kg for a slide. As if a hinge on its path had that on it: no push can be seen in how it turns.
 const double kUnstoppable = 1e6;
 const int kWaysOfLoose = 6;  // Along x, y and z, and then about them.
 
@@ -55,12 +56,22 @@ void Linkage::place(const std::vector<double>& angles, Places& places) const {
         const Pose at = above_[link] >= 0 ? places.poses[above_[link]] * own.inAbove
                         : base_           ? base_->pose * own.inAbove
                                           : own.inAbove;
-        places.axes[link] = mat3Of(at.turn).z;
+        const Vec3 along = mat3Of(at.turn).z;
         places.points[link] = at.position;
-        places.poses[link] = at * Pose{{}, turnAlong({0, 0, angles[link]})} * own.bodyInside;
+        if (own.slides) {
+            places.levers[link * links + link] = along;
+            places.poses[link] = at * Pose{{0, 0, angles[link]}, {}} * own.bodyInside;
+        } else {
+            places.axes[link] = along;
+            places.poses[link] = at * Pose{{}, turnAlong({0, 0, angles[link]})} * own.bodyInside;
+        }
         const int firstThatTurns = isLoose() ? 3 : 0;
         for (int k = link; k >= firstThatTurns; k = above_[k]) {
-            places.levers[link * links + k] = cross(places.axes[k], places.poses[link].position - places.points[k]);
+            if (k >= ways_ && hinge(k).slides) {
+                places.levers[link * links + k] = places.levers[k * links + k];
+            } else {
+                places.levers[link * links + k] = cross(places.axes[k], places.poses[link].position - places.points[k]);
+            }
         }
     }
 }
@@ -110,6 +121,9 @@ std::vector<double> Linkage::torquesAgainst(const Places& places, const std::vec
             going.spin = from.spin + turning;
             going.faster = from.faster + cross(from.spin, turning);
             going.accelerated = going.accelerated + cross(going.faster, arm) + cross(going.spin, cross(going.spin, arm));
+            if (hinge(link).slides) {
+                going.accelerated = going.accelerated + cross(from.spin, places.levers[link * links + link] * (2 * speeds[link]));
+            }
         }
 
         const Mat3 turn = mat3Of(places.poses[link].turn);
@@ -278,7 +292,8 @@ void Linkage::stopAtEnds() {
         const double aboveLowest = angles_[i] - own.lowest, belowHighest = own.highest - angles_[i];
         const double sign = aboveLowest < belowHighest ? 1 : -1, gap = std::min(aboveLowest, belowHighest);
         if (std::isinf(gap) || own.isOnPath) continue;
-        const double wanted = gap > 0 ? -gap / seconds_ : hasMoved_ ? 0 : std::min(-gap / seconds_, kFastestWayBack);
+        const double fastestBack = own.slides ? kFastestSlideBack : kFastestWayBack;
+        const double wanted = gap > 0 ? -gap / seconds_ : hasMoved_ ? 0 : std::min(-gap / seconds_, fastestBack);
         const double before = own.stopped * sign;
         const double added =
             std::max(before + (wanted - sign * speeds_[i]) / gains_.at(i, i), 0.0) * sign - own.stopped;
