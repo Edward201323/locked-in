@@ -55,8 +55,8 @@ const char* const kUsage = R"(Usage: simulator [options]
                                               tells which is meant where two are called the same, as in Light: Studio
                              slide LABEL F    drag that slider to F, from 0 to 1
                              seek F           drag the playback bar to F, from 0 to 1
-                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, 4, g, p, P (Shift-P) or cmd-z
-                             hold KEY SECONDS  keep w, a, s, d, up, left, down, right, shift or right-shift down that long,
+                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, 4, g, p, P (Shift-P), cmd-z or cmd-s
+                             hold KEY SECONDS  keep w, a, s, d, up, left, down, right, shift, right-shift or cmd down that long,
                                               while the other steps go on. Several can be held at once
                              focus N          give text box N the keyboard (1 new name, 2 rename, 200 scene, 201 part,
                                               202 the Explorer's search, 203 the Toolbox's)

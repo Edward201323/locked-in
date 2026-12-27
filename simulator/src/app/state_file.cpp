@@ -104,7 +104,10 @@ void writeArm(std::ostream& out, const StateSources& from) {
     writePoint(out, "ik_target", from.target.position);
     out << "ik_ball_at=" << targetAt.x << " " << targetAt.y << "\n";
     const std::vector<Mat4> linkPoses = forwardKinematics(from.arm.robot, from.armOnScreen.modelJoints);
-    out << "arm_depth=" << from.collision.surfacePenetrationMetres(linkPoses) << "\n";
+    const std::optional<double> depth = from.collision.surfacePenetrationMetres(linkPoses);
+    out << "arm_depth=";
+    if (depth) out << *depth;
+    out << "\n";
     out << "self_depth=" << -from.collision.nearestParts(linkPoses).distanceMetres << "\n";
     out << "supply_now=" << session.motors.supplyVolts << "\n";
     out << "supply_lowest=" << session.motors.lowestSupplyVolts << "\n";
@@ -174,6 +177,7 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "scene=" << editor.sceneName() << "\n";
     out << "scene_unsaved=" << editor.hasUnsavedChanges() << "\n";
     out << "scene_busy=" << editor.isBusy() << "\n";
+    out << "picked_world=" << from.menu.worlds.picked << "\n";
     out << "tool=" << nameOf(from.menu.inHand.tool, kTestToolNames) << "\n";
     writeHandles(out, from);
     out << "undo_steps=" << editor.undoStepCount() << "\n";

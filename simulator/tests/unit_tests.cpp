@@ -37,6 +37,7 @@
 #include "placement_tests.h"
 #include "scene_physics_tests.h"
 #include "scene_tests.h"
+#include "session_tests.h"
 #include "touching_tests.h"
 #include "selfcollision.h"
 #include "shapes.h"
@@ -47,6 +48,7 @@
 #include "udp.h"
 #include "unit_testing.h"
 #include "urdf.h"
+#include "world_tests.h"
 
 namespace {
 
@@ -3534,7 +3536,9 @@ int main() {
     testTouching(scratch);
     testPlacement(scratch);
     testScenes(scratch);
+    testWorlds(scratch);
     testScenePhysics(scratch);
+    testSession(scratch);
     endTest();
 
     std::filesystem::remove_all(folder, ignored);

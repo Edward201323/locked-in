@@ -28,7 +28,7 @@ struct Part {
 
     // Only for PartShape::Robot, which has no size and no color of its own.
     std::shared_ptr<const RobotModel> robot;
-    bool followsArm = false;     // One robot in the scene does: it moves as the real arm, a recording or the sliders do.
+    bool followsArm = false;     // At most one robot in the scene does: it moves as the real arm, a recording or the sliders do.
     std::vector<double> joints;  // How any other robot stands.
 
     Vec3 sizeMetres{0.04, 0.04, 0.04};  // Along the part's own axes, before it is turned.
@@ -56,7 +56,7 @@ struct SceneLayout {
 
     const Part* find(int id) const;
     Part* find(int id);
-    const Part& arm() const;  // The robot that follows the arm. Every scene has it.
+    const Part* arm() const;  // The robot that follows the arm, or null in a scene without one.
 };
 
 bool operator==(const Part& a, const Part& b);

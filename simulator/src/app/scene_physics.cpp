@@ -100,9 +100,9 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
         const int body = bodies.world.add(plan);
         if (canMove) bodies.bodyOfPart[part.id] = body;
     }
-    if (!armJoints.empty()) {
-        const RobotModel& model = *placed.arm().robot;
-        const physics::Pose base = physics::poseOf(worldFromPart(placed.arm(), placed.floorZ));
+    if (const Part* const arm = placed.arm(); arm && !armJoints.empty()) {
+        const RobotModel& model = *arm->robot;
+        const physics::Pose base = physics::poseOf(worldFromPart(*arm, placed.floorZ));
         bodies.arm = addArm(bodies.world, *model.robot, model.armPieces.get(), base, armJoints);
     }
     return bodies;

@@ -18,10 +18,11 @@ const char* const kAxisNames[3] = {"X", "Y", "Z"};
 const Color kPlainTableSwatch = theme::hex(0x5A5B5C);
 
 void drawSection(Column& column, BuildState& build, const std::string& name,
-                 const std::function<void(Column&)>& drawLines) {
+                 const std::function<void(Column&)>& drawLines, const std::string& nameInTests = "") {
     const double kEdge = 4;
     const bool wasFolded = build.foldedSections.count(name) > 0;
-    if (column.ui.foldingHead(column.left, column.y, column.width, kHeadHeight, name, !wasFolded)) {
+    if (column.ui.foldingHead(column.left, column.y, column.width, kHeadHeight, name, !wasFolded,
+                              nameInTests)) {
         if (wasFolded) build.foldedSections.erase(name);
         if (!wasFolded) build.foldedSections.insert(name);
     }
@@ -316,7 +317,7 @@ void drawPhysics(Column& column, SceneEditor& editor) {
 void drawRobot(Column& column, const Part& robot) {
     column.y += 2;
     column.note(robot.followsArm ? "This one follows the arm: it moves as the real arm, a recording or the servos on the "
-                                   "Arm page do. The program needs it, so it cannot be deleted."
+                                   "Arm page do."
                                  : "This one stands still, in the pose it was added or copied in.");
     column.y += 2;
 }
@@ -331,30 +332,6 @@ void drawJoint(Column& column, const Part& robot, int joint, PageContext& contex
     column.note(robot.followsArm ? "To turn it, use \"Edit servos / move gripper\" on the Arm page."
                                  : "Only the SO-101 that follows the arm can move its joints.");
     column.y += 2;
-}
-
-void drawScene(Column& column, PageContext& context) {
-    MenuState& menu = context.menu;
-    SceneEditor& editor = context.sceneControls.editor;
-    const bool idle = !editor.isBusy();
-    column.y += 2;
-    const FieldResult result = column.ui.textField(kSceneNameField, column.left, column.y, column.width,
-                                                   menu.build.sceneNameField, kLongestName, "Name of the scene");
-    column.y += kFieldHeight + kGap;
-    const int kButtons = 3;
-    const double width = (column.width - (kButtons - 1) * kGap) / kButtons;
-    const auto button = [&](int index, const char* label, bool enabled) {
-        return column.ui.button(column.left + index * (width + kGap), column.y, width, kButtonHeight, label,
-                                {ButtonKind::Plain, enabled});
-    };
-    if (button(0, "Save", idle) || result == FieldResult::Accepted) saveScene(context);
-    if (button(1, "Open", editor.mayLeaveScene())) {
-        editor.scenes.rescan();
-        editor.notice = {};
-        menu.build.choosingScene = true;
-    }
-    if (button(2, "New", editor.mayLeaveScene())) leaveScene(menu, editor, LeavingScene::To::NewScene);
-    column.y += kButtonHeight + 2;
 }
 
 // The part's name stands at the right of the caption, and can be changed there.
@@ -399,7 +376,8 @@ void drawProperties(Column& column, PageContext& context) {
         return;
     }
     if (!editor.selected()) {
-        section("Scene", [&](Column& lines) { drawScene(lines, context); });
+        const auto drawLines = [&](Column& lines) { drawSavingWorld(lines, context, true); };
+        drawSection(column, build, "World", drawLines, "World section");  // The page has that name too.
         return;
     }
     drawPartName(column, captionTop, build, editor);

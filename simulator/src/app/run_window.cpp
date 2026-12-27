@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <thread>
@@ -64,6 +65,7 @@ MoveKeys heldMoveKeys(GLFWwindow* window, const TestScript& testScript, double f
     };
     const auto held = [&](int key, int otherKey) { return isDown(key) || isDown(otherKey); };
     MoveKeys keys;
+    if (held(GLFW_KEY_LEFT_SUPER, GLFW_KEY_RIGHT_SUPER) || held(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_RIGHT_CONTROL)) return keys;
     keys.forward = held(GLFW_KEY_W, GLFW_KEY_UP);
     keys.back = held(GLFW_KEY_S, GLFW_KEY_DOWN);
     keys.right = held(GLFW_KEY_D, GLFW_KEY_RIGHT);
@@ -172,7 +174,6 @@ void takeChosenFiles(InputQueue& input, MenuState& menu, const ArmSession& sessi
     if (mustBeFinishedFirst(currentTask(menu, session))) return;
     menu.open = true;
     menu.section = Section::Home;
-    menu.build.choosingScene = false;
 }
 
 std::optional<std::vector<double>> armSlidersMoved(const ArmSession& session, const Arm& arm) {
@@ -226,20 +227,26 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     TracedViews tracedViews;
     Toast toast;
     Captures captures(options);
-    RecordingList recordings(options.streamerDir + "/recordings");
+    const std::filesystem::path looseRecordings = std::filesystem::path(options.streamerDir) / "recordings";
+    RecordingList recordings(looseRecordings);
     ArmSession session(options, arm, collision);
     MenuState menu;
     menu.open = !options.menuHidden;
     menu.recordingScroll.notches = options.testInput.scrollNotches;
     ScenePhysics physics;
-    SceneEditor editor(collision, armOnScreen, physics, projectDir(options) / "scenes", layout);
+    SceneEditor editor(session, collision, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings}, layout);
+    session.worldIsChanging = [&] { return editor.isChangingWorld(); };
+    const auto showRecordingsOfWorld = [&](double now) {
+        if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()))) leaveRecordingPages(menu);
+        recordings.rescanIfDue(now);
+    };
     SceneControls sceneControls{camera, renderer, captures, tableGrid, lightRig, toast, arm, collision, armOnScreen,
                                 editor, physics};
 
     if (interactive && options.followLiveArm) {
         session.start(Source::LiveArm);
     } else if (interactive && !options.playRecordingName.empty()) {
-        session.start(Source::PlayOnScreen, options.playRecordingName);
+        session.start(Source::PlayOnScreen, recordings.pathOf(options.playRecordingName));
     }
     FrameStats stats(glfwGetTime());
     if (!stats.openFrameLog(options.frameLogPath)) {
@@ -253,8 +260,16 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     bool quitRequested = false;
     bool otherStylesPrepared = false;
     bool screenshotSaved = false;
+    bool savingByKey = false;
     std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
-    std::vector<Mat4> linkPosesInRoom = inWorld(collision.worldFromArm(), linkPoses);
+    const auto inRoom = [&](const std::vector<Mat4>& links) {
+        const std::optional<Mat4> worldFromArm = collision.worldFromArm();
+        return worldFromArm ? inWorld(*worldFromArm, links) : std::vector<Mat4>{};
+    };
+    std::vector<Mat4> linkPosesInRoom = inRoom(linkPoses);
+    const auto placeArmThatCameBack = [&] {
+        if (linkPosesInRoom.empty()) linkPosesInRoom = inRoom(linkPoses);
+    };
     const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armFromSamples, armOnScreen,
                                     receiver, session, target, menu, recordings, camera, tableGrid, lightRig,
                                     captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
@@ -294,7 +309,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const ViewSize view = viewSize(interactive, menuOpenThisFrame, windowPoints);
 
         camera.followGlide(frameStart, wheelNotches != 0 && !pointerOnMenu, input.scrollGestureBeganAt);
-        const bool targetActive = arm.tipLink >= 0 && session.slidersUsable();
+        const bool targetActive = arm.tipLink >= 0 && session.slidersUsable() && layout.arm();
         // From the wrist the mouse holds nothing: what is dragged could move the arm, and with it the camera, and so run away.
         const bool mouseMayHold = !camera.looksFromWrist();
         const TargetGrab grab = grabOrReleaseTarget(target, targetActive && mouseMayHold, pointer, pointerOnMenu,
@@ -343,8 +358,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const std::optional<std::vector<double>> physicalJoints = physics.armJoints();
         armOnScreen = physicalJoints ? armWith(arm, *physicalJoints) : armFromSamples;
         linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
-        linkPosesInRoom = inWorld(collision.worldFromArm(), linkPoses);
-        if (arm.gripperLink >= 0) camera.followGripper(linkPosesInRoom[arm.gripperLink]);
+        linkPosesInRoom = inRoom(linkPoses);
+        if (arm.gripperLink >= 0 && !linkPosesInRoom.empty()) camera.followGripper(linkPosesInRoom[arm.gripperLink]);
+        camera.followArm();
         const Viewpoint from = camera.viewpoint();
         const SceneView scene{from.eye, from.target, from.verticalFovRadians, tableGrid, lightRig, from.up};
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
@@ -388,15 +404,22 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             if (runEnded && std::exchange(session.closeRequested, false)) {
                 leaveScene(menu, editor, LeavingScene::To::Quit);
             }
-            recordings.rescanIfDue(frameStart);
+            showRecordingsOfWorld(frameStart);
             session.updateRecording(frameStart, receiver.received);
-            handleMenuKeys(keys, menu, session, editor, ui, window);
-            const bool returningToRest =
-                session.source != Source::None && session.returnToRest != ReturnToRest::NotAsked;
-            editor.lockSurroundings(session.motorsOn() || returningToRest);
+            handleMenuKeys(keys, menu, session, recordings, editor, ui, window);
+            if (keys.save && !isQuestion(currentTask(menu, session))) {
+                saveScene(menu, sceneControls);
+                savingByKey = true;
+            }
             editor.setArmAhead(armSlidersMoved(session, arm));
             editor.finishBackgroundWork();
+            if (savingByKey && !editor.isBusy()) {
+                // What the editor says is only on the pages where the world is built.
+                if (!scenePageIsShown(menu)) toast = {editor.notice.text, frameStart + kToastSeconds};
+                savingByKey = false;
+            }
             sceneControls.goToOpenedScene();
+            showRecordingsOfWorld(frameStart);
             takeChosenFiles(input, menu, session, editor);
             if (scenePageIsShown(menu)) editor.lookAtScene(frameStart);
 
@@ -404,9 +427,10 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             ui.setKeyPresses({input.textKeys, input.enterPressed, input.escapePressed, input.tabPressed});
             input.clearTextKeys();
             beginUi(ui, pixels, windowPoints, pointer, pointerHistory);
-            checkAskedRecording(menu, session, layout);
-            followMessages(menu, session, editor, stats.readings, collision.surfacePenetrationMetres(linkPoses),
-                           frameStart);
+            placeArmThatCameBack();
+            followArmInMenu(menu, session, recordings, layout);
+            followMessages(menu, session, editor, stats.readings,
+                           collision.surfacePenetrationMetres(linkPoses).value_or(0), frameStart);
             const MenuFrame menuFrame{frameStart, keys, menuOpenThisFrame, view, windowPoints.width, stats.readings};
             const Vec3 tip = target.shown ? tipPosition(arm, linkPosesInRoom) : Vec3{};
             drawOverlay(ui, menuFrame, menu, session, toast, renderProgress, target, tip, camera, camera.axes());
@@ -414,6 +438,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             if (partMarksWanted) drawPartMarks(ui, editor, viewOfScene, pointer, menu.inHand);
             drawMenu(ui, menuFrame, menu, session, recordings, sceneControls, target, wheelNotches);
             ui.end();
+            placeArmThatCameBack();
             followLeaving(menu, editor);
             if (menu.leaving.step == LeavingScene::Step::Asked) ui.stopEditing();
             if (std::exchange(menu.build.fileDialogRequested, false)) askForStlFiles(window, input.chosenFiles);

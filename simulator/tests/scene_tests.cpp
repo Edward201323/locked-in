@@ -122,9 +122,9 @@ void testTable() {
 
     test("scene: at the start the arm is where it always was, on its table");
     const SceneLayout start = startingLayout(loaded().robot);
-    const Mat4 worldFromArm = worldFromPart(start.arm(), start.floorZ);
+    const Mat4 worldFromArm = worldFromPart(*start.arm(), start.floorZ);
     for (int i = 0; i < 16; ++i) CHECK_NEAR(worldFromArm.m[i], Mat4().m[i], 1e-12);
-    CHECK(start.parts.size() == 2 && start.arm().followsArm);
+    CHECK(start.parts.size() == 2 && start.arm()->followsArm);
     CHECK(haveSameSurroundings(start, surroundingsOfArm(start)));
     SceneLayout other = start;
     other.parts.push_back(partOf(PartShape::Box, {0.04, 0.04, 0.04}));
@@ -238,7 +238,7 @@ void testProtection() {
     }
 
     Random random(73);
-    const Part armAtStart = layout.arm();
+    const Part armAtStart = *layout.arm();
     int inTable = 0, clear = 0, inTiltedOrHanging = 0, refused = 0;
     for (int trial = 0; trial < 80; ++trial) {
         Part robot = armAtStart;
@@ -269,7 +269,7 @@ void testProtection() {
         const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, modelJoints);
         const std::vector<Mat4> inRoom = inWorld(worldFromPart(robot, layout.floorZ), linkPoses);
 
-        const double got = collision.surfacePenetrationMetres(linkPoses);
+        const double got = collision.surfacePenetrationMetres(linkPoses).value();
         const auto deepestWith = [&](double movedOutBy, size_t tablesFrom) {
             return deepestOf(surfaces, inRoom, [&](Vec3 place) {
                 double depth = tablesFrom == 1 ? layout.floorZ - place.z + movedOutBy : -1e9;
@@ -573,21 +573,21 @@ void testSceneFiles(const std::string& folder) {
         {"not xml", "damaged"},
         {good.substr(0, good.size() / 2), "damaged"},
         {"<other/>", "damaged"},
-        {"<scene/>", "not a scene"},
+        {"<scene/>", "not a world"},
         {std::string(2000000, ' '), "too big"},
         {replaced("version=\"3\"", "version=\"4\""), "newer version"},
-        {replaced("version=\"3\"", "version=\"0\""), "not a scene"},
-        {replaced("gravity=\"0.3", "gravity=\"-0.3"), "the gravity of the scene is missing or wrong"},
+        {replaced("version=\"3\"", "version=\"0\""), "not a world"},
+        {replaced("gravity=\"0.3", "gravity=\"-0.3"), "the gravity of the world is missing or wrong"},
         {replaced("anchored=", "ankered="), "the anchored of part <0> & \"more\" is missing or wrong"},
         {replaced("density=\"", "density=\"-"), "the density of part <0> & \"more\" is missing or wrong"},
         {replaced("friction=\"0", "friction=\"3"), "the friction of part <0> & \"more\" is missing or wrong"},
         {replaced("bounce=\"0", "bounce=\"nan"), "the bounce of part <0> & \"more\" is missing or wrong"},
         {replaced("look=\"Plastic", "look=\"Marble"), "the look of part <0> & \"more\" is missing or wrong"},
-        {replaced("floor=\"-0", "floor=\"nan"), "the floor of the scene is missing or wrong"},
+        {replaced("floor=\"-0", "floor=\"nan"), "the floor of the world is missing or wrong"},
         {replaced("depth=\"0.6", "depth=\"0.001"), "the depth of part <7> & \"more\" is missing or wrong"},
         {replaced("painted=\"false", "painted=\"maybe"), "the painted of part <8> & \"more\" is missing or wrong"},
         {replaced("follows_arm=\"true", "follows_arm=\"false\" joints=\"1 2"), "the joints of part <10>"},
-        {replaced("follows_arm=\"false", "follows_arm=\"true"), "one of its robots has to follow the arm, and only one"},
+        {replaced("follows_arm=\"false", "follows_arm=\"true"), "more than one of its robots follows the arm"},
         {replaced("shape=\"ball\"", "shape=\"banana\""), "the shape of part <1> & \"more\" is missing or wrong"},
         {replaced("up=\"0", "up=\"-3"), "the up of part <0> & \"more\" is missing or wrong"},
         {replaced("up=\"0", "up=\"1e400\" was=\"0"), "the up of part <0> & \"more\" is missing or wrong"},
@@ -632,6 +632,24 @@ void checkUsualMaterials(const SceneLayout& layout) {
     }
 }
 
+void testSceneFilesWithoutArm(const std::string& folder) {
+    test("scene file: a scene without the robot that follows the arm opens as it was saved, and so does an empty floor");
+    const std::string path = folder + "/scene-without-arm";
+    SavedScene withoutArm = sceneWithEverything(folder);
+    std::vector<Part>& parts = withoutArm.layout.parts;
+    parts.erase(std::remove_if(parts.begin(), parts.end(), [](const Part& part) { return part.followsArm; }), parts.end());
+    CHECK(std::count_if(parts.begin(), parts.end(), [](const Part& part) { return part.shape == PartShape::Robot; }) == 1);
+    const SavedScene emptyFloor{{-0.0657, {}, 9.8}, withoutArm.view};
+    for (const SavedScene& saved : {withoutArm, emptyFloor}) {
+        SavedScene opened;
+        std::string error;
+        CHECK_MSG(saveScene(path, saved, error), error);
+        CHECK_MSG(open(path, opened, error), error);
+        CHECK(opened.layout.parts.size() == saved.layout.parts.size() && wouldBeSavedAlike(opened.layout, saved.layout));
+        CHECK(std::none_of(opened.layout.parts.begin(), opened.layout.parts.end(), [](const Part& part) { return part.followsArm; }));
+    }
+}
+
 void testOlderSceneFiles(const std::string& folder) {
     test("scene file: a scene saved before tables were parts looks the same");
     const std::string path = folder + "/older-scene";
@@ -653,8 +671,8 @@ void testOlderSceneFiles(const std::string& folder) {
     CHECK(opened.layout.parts.size() == 5);
     if (opened.layout.parts.size() != 5) return;
     const SceneLayout start = startingLayout(loaded().robot);
-    const double top = start.floorZ + start.arm().upMetres;
-    const Mat4 worldFromArm = worldFromPart(opened.layout.arm(), opened.layout.floorZ);
+    const double top = start.floorZ + start.arm()->upMetres;
+    const Mat4 worldFromArm = worldFromPart(*opened.layout.arm(), opened.layout.floorZ);
     for (int i = 0; i < 16; ++i) CHECK_NEAR(worldFromArm.m[i], Mat4().m[i], 1e-12);
     CHECK_NEAR(opened.layout.floorZ, top - 0.2, 1e-12);
     const auto middleOf = [&](size_t i) { return positionOf(worldFromPart(opened.layout.parts[i], opened.layout.floorZ)); };
@@ -884,6 +902,10 @@ void testMeshList(const std::string& folder) {
 
 }
 
+std::shared_ptr<const RobotModel> robotOfTheProgram() {
+    return loaded().robot;
+}
+
 void testScenes(const std::string& folder) {
     testTable();
     testParts(folder);
@@ -892,6 +914,7 @@ void testScenes(const std::string& folder) {
     testPartFiles(folder);
     testSeveralFilesAsOnePart(folder);
     testSceneFiles(folder);
+    testSceneFilesWithoutArm(folder);
     testOlderSceneFiles(folder);
     testMeshList(folder);
 }

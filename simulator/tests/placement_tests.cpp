@@ -349,7 +349,7 @@ void testRobots() {
     test("placing: a robot folded at rest is clear of the table it stands on");
     SceneLayout layout = startingLayout(program.robot);
     CHECK(placement.insideEachOther(layout).empty());
-    CHECK(!placement.hangsInTheAir(layout, layout.arm()));
+    CHECK(!placement.hangsInTheAir(layout, *layout.arm()));
     CHECK(placement.carriedBy(layout, 2, false) == std::vector<int>({1}));
     CHECK(placement.carriedBy(layout, 2, true) == std::vector<int>({1}));
 
@@ -366,7 +366,7 @@ void testRobots() {
     CHECK(pairsWithRobotLowerBy(0.004, false) == 1);
 
     test("placing: a second robot finds a place, and the two stop at each other");
-    Part second = layout.arm();
+    Part second = *layout.arm();
     second.id = 3;
     second.followsArm = false;
     second.joints = program.folded;
@@ -375,9 +375,9 @@ void testRobots() {
     if (!placed) return;
     layout.parts.push_back(*placed);
     CHECK(placement.insideEachOther(layout).empty());
-    const Vec3 toFirst{layout.arm().xMetres - placed->xMetres, layout.arm().yMetres - placed->yMetres, 0};
+    const Vec3 toFirst{layout.arm()->xMetres - placed->xMetres, layout.arm()->yMetres - placed->yMetres, 0};
     SceneLayout onAir = layout;
-    onAir.find(3)->upMetres = onAir.arm().upMetres;
+    onAir.find(3)->upMetres = onAir.arm()->upMetres;
     const Vec3 way = placement.levelWay(onAir, *onAir.find(3), toFirst);
     CHECK_MSG(length(way) < length(toFirst) - 0.03, "it went " + number(length(way)) + " of " + number(length(toFirst)));
     CHECK(placement.insideEachOther(with(onAir, movedBy(*onAir.find(3), way))).empty());
@@ -389,7 +389,7 @@ void testRobots() {
     raised[3] = 0;
     placement.setArmJoints(modelJointsFor(program.arm, raised));
     layout = startingLayout(program.robot);
-    const Vec3 forearm = transformPoint(worldFromPart(layout.arm(), 0),
+    const Vec3 forearm = transformPoint(worldFromPart(*layout.arm(), 0),
                                         tipPosition(program.arm, program.robot->linkPoses(modelJointsFor(program.arm, raised))));
     const Vec3 kSmall{0.03, 0.03, 0.03};
     layout.parts.push_back(boxOf(5, kSmall, forearm.x - 0.03, forearm.y + 0.2, 0.03));
@@ -411,7 +411,7 @@ void testRobots() {
     CHECK_NEAR(out.y, 0.2, 1e-9);
 
     test("placing: a robot's arm cannot reach into the floor");
-    Part low = layout.arm();
+    Part low = *layout.arm();
     low.upMetres = 0;
     low.turnDegrees = {0, 60, 0};
     SceneLayout leaning = with(layout, low);

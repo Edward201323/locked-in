@@ -31,6 +31,7 @@ struct ScriptedInput {
     std::optional<Point> click;
     std::optional<PointerDrag> drag;
     double dragStartedAt = 0;
+    bool dragWasAtItsEnd = false;
 
     std::optional<Point> wheelAt;
     double wheelNotches = 0;

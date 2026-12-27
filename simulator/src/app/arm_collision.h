@@ -14,7 +14,7 @@ bool loadArmMeshes(const Arm& arm, const std::string& normalsPath, MeshFiles& me
 // The tables of a scene and its floor, as the arm that stands in it meets them. The other parts do not stop it.
 class Surfaces {
 public:
-    explicit Surfaces(const SceneLayout& layout);
+    Surfaces(const Part& arm, const SceneLayout& layout);
 
     // Of a point in the arm's frame. Minus how far it is from them if it is outside.
     double depthAt(Vec3 point) const;
@@ -35,15 +35,16 @@ private:
     double floorZ_;
 };
 
-// Link poses are in the arm's own frame, as forwardKinematics gives them.
+// Link poses are in the arm's own frame, as forwardKinematics gives them. In a scene without the arm nobody knows where the real one stands among
+// the tables, so nothing is measured to them, and with a margin every pose is as deep as can be: none is safe.
 class ArmCollision {
 public:
     ArmCollision(const Arm& arm, const MeshFiles& meshFiles, const SceneLayout& layout);
 
-    const Mat4& worldFromArm() const { return surfacesNow().worldFromArm(); }
+    std::optional<Mat4> worldFromArm() const;
     const SceneLayout& layout() const { return layout_; }
 
-    double surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const;
+    std::optional<double> surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const;
     bool wouldHitArm(const SceneLayout& layout, const std::vector<double>& modelJoints) const;
     // In the world, and so is what it gives.
     Vec3 pushedOutOfSurfaces(Vec3 point, double clearance) const;
@@ -65,7 +66,7 @@ private:
     };
 
     double deepestIn(const Surfaces& surfaces, const std::vector<Mat4>& linkPoses) const;
-    const Surfaces& surfacesNow() const;
+    const Surfaces* surfacesNow() const;
 
     const Arm& arm_;
     const SceneLayout& layout_;

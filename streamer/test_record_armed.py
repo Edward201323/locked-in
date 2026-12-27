@@ -21,6 +21,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import record  # noqa: E402
 import stream_angles as S  # noqa: E402
 
 HZ = 100
@@ -120,6 +121,14 @@ def main() -> int:
         recorder_.send_signal(signal.SIGINT)
         recorder_.wait(timeout=3)
         check("not armed: it saves from the start", len(saved(path)) > 30, f"{len(saved(path))} samples")
+
+    asked = []
+    record.live = lambda args: asked.append(args.record) or 0
+    for name in ("wave", "wave.txt", "/a world/recordings/wave.txt"):
+        sys.argv = ["record.py", name]
+        record.main()
+    loose = str(S.RECORDINGS / "wave.txt")
+    check("record.py: a name is one in streamer/recordings, a whole path that file", asked == [loose, loose, "/a world/recordings/wave.txt"], str(asked))
 
     print("\nAll armed-recording checks passed.")
     return 0
