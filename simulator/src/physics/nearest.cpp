@@ -86,6 +86,147 @@ struct Cores {
     Vec3 onA, onB;
 };
 
+bool isRoundCylinder(const Shape& shape) { return shape.kind == Shape::Kind::Cylinder && shape.half.x == shape.half.y; }
+// Its core is a point or has flat sides.
+bool isCornered(const Shape& shape) {
+    return shape.kind == Shape::Kind::Box || shape.kind == Shape::Kind::Polytope || shape.isRoundBall();
+}
+bool isSame(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+// The point of a cylinder's core that is nearest to a point.
+Vec3 onCylinder(const Placed& placed, Vec3 point) {
+    const Vec3 half = placed.shape->coreHalf, local = intoAxesOf(placed.turn, point - placed.position);
+    const double around = std::sqrt(local.x * local.x + local.y * local.y), share = around > half.x ? half.x / around : 1;
+    return placed.position + placed.turn * Vec3{local.x * share, local.y * share, std::clamp(local.z, -half.z, half.z)};
+}
+
+// The point of a cylinder's core that is nearest to a straight edge, which is nearest to it at about `share` of its length.
+Vec3 onCylinderBesideEdge(const Placed& cylinder, Vec3 from, Vec3 to, double share, double fine) {
+    const double around = cylinder.shape->coreHalf.x, end = cylinder.shape->coreHalf.z;
+    const Vec3 first = intoAxesOf(cylinder.turn, from - cylinder.position), along = intoAxesOf(cylinder.turn, to - from);
+    const double across = along.x * along.x + along.y * along.y;
+    double low = 0, high = 1, at = std::clamp(share, 0.0, 1.0);
+    Vec3 on;
+    const int kMost = 12;
+    for (int i = 0; i < kMost; ++i) {
+        const Vec3 point = first + along * at;
+        const double out = std::sqrt(point.x * point.x + point.y * point.y);
+        // The slope of half the squared distance, and how fast that grows. It only ever does.
+        double slope = 0, growth = 0;
+        on = point;
+        if (out > around) {
+            const double kept = around / out, outward = (point.x * along.x + point.y * along.y) / out;
+            on.x *= kept, on.y *= kept;
+            slope += (1 - kept) * out * outward, growth += (1 - kept) * across + kept * outward * outward;
+        }
+        if (std::fabs(point.z) > end) {
+            on.z = std::copysign(end, point.z);
+            slope += (point.z - on.z) * along.z, growth += along.z * along.z;
+        }
+        const Vec3 apart = point - on;
+        if (slope * slope <= fine * growth * dot(apart, apart)) break;
+        if ((slope < 0 && at == 1) || (slope > 0 && at == 0)) break;
+        (slope < 0 ? low : high) = at;
+        const double next = at - slope / growth;
+        const bool isPastEnd = next <= low || next >= high;
+        at = !isPastEnd ? next : slope < 0 ? (high == 1 ? 1 : (low + high) / 2) : (low == 0 ? 0 : (low + high) / 2);
+    }
+    return cylinder.position + cylinder.turn * on;
+}
+
+// Where the rim of one cylinder's core is nearest to the core of another, from the point of the rim beside `near` on. It may
+// be nearest there only among its neighbours. False if `near` is not beside the rim.
+bool onRimBesideCylinder(const Placed& rim, const Placed& other, Vec3 near, double fine, Vec3& onRim, Vec3& onOther) {
+    const double radius = rim.shape->coreHalf.x, top = rim.shape->coreHalf.z;
+    const Vec3 local = intoAxesOf(rim.turn, near - rim.position);
+    const double out = std::sqrt(local.x * local.x + local.y * local.y);
+    if (!(out > 0.9 * radius) || std::fabs(local.z) < top) return false;
+    // In the axes of the other one.
+    const Vec3 middle = intoAxesOf(other.turn, rim.position + rim.turn.z * std::copysign(top, local.z) - other.position);
+    const Vec3 axisX = intoAxesOf(other.turn, rim.turn.x * radius), axisY = intoAxesOf(other.turn, rim.turn.y * radius);
+    const double around = other.shape->coreHalf.x, end = other.shape->coreHalf.z;
+    double cosine = local.x / out, sine = local.y / out;
+    Vec3 point, on;
+    const int kMost = 10;
+    for (int i = 0; i < kMost; ++i) {
+        const Vec3 fromMiddle = axisX * cosine + axisY * sine, along = axisY * cosine - axisX * sine;
+        point = middle + fromMiddle, on = point;
+        const double beside = std::sqrt(point.x * point.x + point.y * point.y);
+        double growth = 0;
+        if (beside > around) {
+            const double kept = around / beside, outward = (point.x * along.x + point.y * along.y) / beside;
+            on.x *= kept, on.y *= kept;
+            growth += (1 - kept) * (along.x * along.x + along.y * along.y) + kept * outward * outward;
+        }
+        if (std::fabs(point.z) > end) on.z = std::copysign(end, point.z), growth += along.z * along.z;
+        const Vec3 apart = point - on;
+        const double slope = dot(apart, along);
+        growth -= dot(apart, fromMiddle);
+        const double kFarthest = 0.4;
+        double step = growth > 0 ? -slope / growth : -std::copysign(kFarthest, slope);
+        if (growth > 0 && slope * slope <= fine * growth * dot(apart, apart)) break;
+        step = std::clamp(step, -kFarthest, kFarthest);
+        const double x = cosine - sine * step, y = sine + cosine * step, size = std::sqrt(x * x + y * y);
+        cosine = x / size, sine = y / size;
+    }
+    onRim = other.position + other.turn * point, onOther = other.position + other.turn * on;
+    return true;
+}
+
+// Between the round sides of two, if they are nearest there.
+bool besideEachOther(const Placed& a, const Placed& b, Vec3& onA, Vec3& onB) {
+    const Vec3 between = b.position - a.position;
+    const double alike = dot(a.turn.z, b.turn.z), across = 1 - alike * alike;
+    if (across < 1e-6) return false;
+    const double alongA = dot(between, a.turn.z), alongB = dot(between, b.turn.z);
+    const double atA = (alongA - alike * alongB) / across, atB = (alike * alongA - alongB) / across;
+    if (std::fabs(atA) > a.shape->coreHalf.z || std::fabs(atB) > b.shape->coreHalf.z) return false;
+    const Vec3 way = between + b.turn.z * atB - a.turn.z * atA;
+    const double size = length(way);
+    if (!(size > a.shape->coreHalf.x + b.shape->coreHalf.x)) return false;
+    onA = a.position + a.turn.z * atA + way * (a.shape->coreHalf.x / size);
+    onB = b.position + b.turn.z * atB - way * (b.shape->coreHalf.x / size);
+    return true;
+}
+
+// The search closes in on something round corner by corner, which takes many rounds. But once it knows which corner, edge or side of
+// the other shape is in play, the nearest point of a cylinder follows from a formula. These offer the search such corners instead of
+// its own. It takes them only if they are nearer, and its end test is the same, so they cannot make it wrong.
+
+// The corners of one of the two that the search has, each once, with its share.
+struct InPlay {
+    Vec3 ends[3];
+    double shares[3]{};
+    int count = 0;
+};
+InPlay inPlay(const Corner* corners, const Mix& mix, bool ofB) {
+    InPlay found;
+    for (int i = 0; i < mix.count; ++i) {
+        const Vec3 end = ofB ? corners[i].onB : corners[i].onA;
+        int k = 0;
+        while (k < found.count && !isSame(found.ends[k], end)) ++k;
+        if (k == found.count) found.ends[found.count++] = end;
+        found.shares[k] += mix.share[i];
+    }
+    return found;
+}
+Vec3 onCylinderBeside(const Placed& cylinder, const InPlay& other, double fine) {
+    if (other.count == 1) return onCylinder(cylinder, other.ends[0]);
+    if (other.count == 2) return onCylinderBesideEdge(cylinder, other.ends[0], other.ends[1], other.shares[1], fine);
+    const Vec3 normal = cross(other.ends[1] - other.ends[0], other.ends[2] - other.ends[0]);
+    return cylinder.farthestOfCore(dot(normal, cylinder.position - other.ends[0]) > 0 ? normal * -1 : normal);
+}
+
+// Between two round cylinders, from about the points `nearA` and `nearB` on. False if it has nothing to offer.
+bool betweenCylinders(const Placed& a, const Placed& b, Vec3 nearA, Vec3 nearB, double fine, Corner& found) {
+    if (!besideEachOther(a, b, found.onA, found.onB) && !onRimBesideCylinder(a, b, nearB, fine, found.onA, found.onB) &&
+        !onRimBesideCylinder(b, a, nearA, fine, found.onB, found.onA)) {
+        return false;
+    }
+    found.difference = found.onA - found.onB;
+    return true;
+}
+
 // The search of Gilbert, Johnson and Keerthi. It ends once no point can be much nearer. If it gets stuck before that and began
 // with `known` corners, it starts again from nothing.
 Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double farEnough, bool isRough, Corners* known) {
@@ -115,7 +256,42 @@ Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double fa
         if (isFromKnown) keepOnly(next), nearestPoint = found, squared = dot(found, found);
         known->count = 0;
     }
+    const auto takeIfNearer = [&](const Corner* offered, int count) {
+        const Mix next = nearestOfUpToThree(offered, count);
+        const Vec3 nearer = pointOf(offered, next);
+        const double nearerSquared = dot(nearer, nearer);
+        if (!(nearerSquared < squared) || nearerSquared <= kTouchingMetres * kTouchingMetres) return;
+        std::copy(offered, offered + count, corners);
+        keepOnly(next);
+        nearestPoint = nearer;
+        squared = nearerSquared;
+    };
+    const bool aIsRound = isRoundCylinder(*a.shape), bIsRound = isRoundCylinder(*b.shape);
+    const bool isOneRound = (aIsRound && isCornered(*b.shape)) || (bIsRound && isCornered(*a.shape));
+    const double fineOnRound = (isRough ? kRough : kFine) / 10;
+    const int kRoundsForTwoRound = 4;
+    InPlay last;
+    const auto useWhatIsRound = [&] {
+        const InPlay now = inPlay(corners, mix, aIsRound);
+        if (now.count == last.count && std::equal(now.ends, now.ends + now.count, last.ends, isSame)) return;
+        last = now;
+        const Vec3 on = onCylinderBeside(aIsRound ? a : b, now, fineOnRound);
+        Corner offered[3];
+        for (int i = 0; i < now.count; ++i) {
+            const Vec3 onA = aIsRound ? on : now.ends[i], onB = aIsRound ? now.ends[i] : on;
+            offered[i] = {onA - onB, onA, onB};
+        }
+        takeIfNearer(offered, now.count);
+    };
+    const auto useThatBothAreRound = [&] {
+        const Vec3 onA = mixed(corners, mix, [](const Corner& corner) { return corner.onA; });
+        const Vec3 onB = mixed(corners, mix, [](const Corner& corner) { return corner.onB; });
+        Corner offered;
+        if (betweenCylinders(a, b, onA, onB, fineOnRound, offered)) takeIfNearer(&offered, 1);
+    };
     for (int round = 0; round < kMostRounds; ++round) {
+        if (mix.count > 0 && isOneRound) useWhatIsRound();
+        if (mix.count > 0 && aIsRound && bIsRound && round < kRoundsForTwoRound) useThatBothAreRound();
         Corner& corner = corners[mix.count];
         corner.onA = a.farthestOfCore(nearestPoint * -1);
         corner.onB = b.farthestOfCore(nearestPoint);
@@ -127,10 +303,7 @@ Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double fa
             isSettled = atLeast > farEnough || squared - along <= (isRough ? kRough : kFine) * squared;
             if (isSettled) break;
             bool isKnown = false;
-            for (int i = 0; i < mix.count; ++i) {
-                const Vec3 between = corners[i].difference - corner.difference;
-                isKnown |= dot(between, between) == 0;
-            }
+            for (int i = 0; i < mix.count; ++i) isKnown |= isSame(corners[i].difference, corner.difference);
             if (isKnown) break;
         }
         const Mix next = mix.count == 3 ? nearestOfTetrahedron(corners) : nearestOfUpToThree(corners, mix.count + 1);
