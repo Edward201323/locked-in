@@ -269,8 +269,8 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed, bool t
 
 void testGrab() {
     test("grab: it takes hold of things that lie around it, and says no to those it can't take");
-    const auto [held, refused] = runAll(24, 8, 1, false);
-    CHECK_MSG(held.right >= 23, std::to_string(held.right) + " of " + std::to_string(held.of));
+    const auto [held, refused] = runAll(200, 50, 1, false);
+    CHECK_MSG(held.right * 100 >= held.of * 95, std::to_string(held.right) + " of " + std::to_string(held.of));
     CHECK_MSG(refused.right == refused.of, std::to_string(refused.right) + " of " + std::to_string(refused.of));
 }
 
