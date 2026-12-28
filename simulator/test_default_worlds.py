@@ -40,10 +40,13 @@ def open_default(name: str) -> list[str]:
     return [*WORLD_PAGE, f"click-on {name}", "wait 0.1", M.READ, "click-on Home", M.THERE]
 
 
+def all_of(name: str) -> dict:
+    return {part.get("name"): part for part in ET.parse(FOLDER / name / "scene.xml").getroot().iter("part")}
+
+
 def parts_of(name: str) -> dict:
-    """What the file has of each part but the arm and the table."""
-    found = {part.get("name"): part for part in ET.parse(FOLDER / name / "scene.xml").getroot().iter("part")}
-    return {part: values for part, values in found.items() if part not in ("SO-101", TWO, "table")}
+    """What the file has of each part but the arms and the table."""
+    return {part: values for part, values in all_of(name).items() if part not in ("SO-101", TWO, "table")}
 
 
 def page(c, root, port):
@@ -83,14 +86,15 @@ def played_and_saved(c, root, port, names=NAMES[:7]):
     for name in names:
         folder = M.make_folder(root, f"defaults-{NAMES.index(name)}", {})
         run = M.simulate(folder, port, [
-            "wait 0.3", *open_default(name), "state opened", "click-on Play physics", "wait 5", "state played", "click-on Reset", "wait 0.1", "state reset", *M.save_as("mine"), "state saved",
+            "wait 0.3", *open_default(name), "state opened", "click-on Play physics", "wait 12" if name == "Two arms" else "wait 5", "state played", "click-on Reset", "wait 0.1", "state reset", *M.save_as("mine"), "state saved",
             "click-on Workspace", *M.NEW, "wait 0.1", *M.open_world("mine"), "state again", "quit"], M.STUDIO)
         c.ran_clean(run)
         opened, wanted, table = run["opened"], parts_of(name), M.things(run["opened"])["table"]
-        c(f"{name}: all that is in its file is there", set(M.parts(opened)) == set(wanted) and len(wanted) >= 1, sorted(M.parts(opened)))
-        c(f"{name}: ... each in its place and of its size", all(M.close_to([*part.size, *part.place], [100 * float(wanted[which].get(key)) for key in ("width", "depth", "height", "x", "y", "up")], 1e-3) for which, part in M.parts(opened).items()), opened["parts"])
+        shown, arms = {which: part for which, part in M.parts(opened).items() if which != TWO}, [which for which in all_of(name) if which in ("SO-101", TWO)]
+        c(f"{name}: all that is in its file is there", set(M.things(opened)) == set(all_of(name)) and set(shown) == set(wanted) and len(wanted) >= 1, sorted(M.things(opened)))
+        c(f"{name}: ... each in its place and of its size", all(M.close_to([*part.size, *part.place], [100 * float(wanted[which].get(key)) for key in ("width", "depth", "height", "x", "y", "up")], 1e-3) for which, part in shown.items()), opened["parts"])
         c(f"{name}: the table is 60 by 140 cm and 73 cm high", table.size == [60, 140, 73], table.size)
-        c(f"{name}: the arm is anchored on it, and nothing is in anything else", M.materials(opened)["SO-101"].is_anchored and M.things(opened)["SO-101"].place[2] == TABLE_TOP and opened["inside_each_other"] == "", opened["inside_each_other"])
+        c(f"{name}: each arm is anchored on it, and nothing is in anything else", all(M.materials(opened)[which].is_anchored and M.things(opened)[which].place[2] == TABLE_TOP for which in arms) and opened["inside_each_other"] == "", opened["inside_each_other"])
         c(f"{name}: its gravity is that of Earth", M.number(opened, "gravity") == 9.8, opened["gravity"])
         start, played = Y.places(opened), Y.places(run["played"])
         moved = {which: played[which].from_(start[which]) for which in wanted}
