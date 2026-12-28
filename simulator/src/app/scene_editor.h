@@ -127,6 +127,7 @@ public:
     std::string nameOf(int partId) const;
 
     const std::string& sceneName() const { return sceneName_; }
+    std::filesystem::path recordingsThatCameAlong() const;
     bool hasUnsavedChanges() const;
     void save(const std::string& name, const SavedView& view);
     void open(const std::string& name);
@@ -161,10 +162,14 @@ public:
 private:
     static constexpr int kNoPart = 0;
 
+    struct WhichWorld {
+        std::string name;
+        std::string copyOf;
+    };
     struct UndoStep {
         SceneLayout layout;
         int selectedId;
-        std::optional<std::string> sceneLeft;  // Only if the step went to another scene.
+        std::optional<WhichWorld> sceneLeft;  // Only if the step went to another scene.
     };
     struct Own {
         SceneLayout layout;
@@ -200,7 +205,7 @@ private:
     bool refusesTakenName(const std::string& name);
     void worldIsCalled(const std::string& from, const std::string& to);
     void clearScene();
-    void openFrom(const std::filesystem::path& folder, const std::string& nameThen, const std::string& news);
+    void openFrom(const std::filesystem::path& folder, const WhichWorld& then, const std::string& news);
     void rememberForUndo(EditId edit);
     void takeLastStepBack();
     void rememberSceneForUndo();
@@ -247,6 +252,7 @@ private:
     EditId openEdit_ = kWholeEdit;
 
     std::string sceneName_;  // Empty until it is saved.
+    std::string copyOf_;
     std::map<std::string, SceneLayout> savedLayouts_;  // Without a name, the default world that was opened last.
     std::optional<SavedView> openedView_;
     bool workChangesWorld_ = false;

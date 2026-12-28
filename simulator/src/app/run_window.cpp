@@ -260,7 +260,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     session.worldIsChanging = [&] { return editor.isChangingWorld(); };
     session.recordedWorldIsShown = [&] { return editor.isBorrowed(); };
     const auto showRecordingsOfWorld = [&](double now) {
-        if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()))) leaveRecordingPages(menu);
+        if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()), editor.recordingsThatCameAlong())) leaveRecordingPages(menu);
         recordings.rescanIfDue(now);
     };
     ArmInHand hand(arm, meshFiles, armOnScreen, session, collision, editor, physics);

@@ -49,9 +49,8 @@ public:
     void lead(int part, const std::vector<double>& joints);
     bool followerIsPlaying() const { return isPlaying(follower_); }
     void leadFrom(const Part& robot, const std::vector<double>& joints);
-    void advance(double seconds) { seconds_ += seconds; }
+    void advance(double seconds);
     double seconds() const { return seconds_; }
-    double secondsUntilAllHaveEnded() const;
 
     std::optional<std::vector<double>> jointsOf(int part) const;
     std::optional<std::vector<double>> jointsOfFollower() const { return jointsOf(follower_); }

@@ -229,7 +229,7 @@ void SceneEditor::rememberForUndo(EditId edit) {
 
 void SceneEditor::rememberSceneForUndo() {
     rememberForUndo(kWholeEdit);
-    undoSteps_.back().sceneLeft = sceneName_;
+    undoSteps_.back().sceneLeft = WhichWorld{sceneName_, copyOf_};
 }
 
 size_t SceneEditor::trianglesHeld() const {
@@ -250,7 +250,7 @@ void SceneEditor::forgetScenesNoLongerReachable() {
         const std::string& name = saved->first;
         const bool canComeBack =
             name == sceneName_ || std::any_of(undoSteps_.begin(), undoSteps_.end(),
-                                              [&](const UndoStep& step) { return step.sceneLeft == name; });
+                                              [&](const UndoStep& step) { return step.sceneLeft && step.sceneLeft->name == name; });
         saved = canComeBack ? std::next(saved) : savedLayouts_.erase(saved);
     }
 }
@@ -268,7 +268,10 @@ void SceneEditor::takeLastStepBack() {
     const UndoStep step = std::move(undoSteps_.back());
     undoSteps_.pop_back();
     layout_ = step.layout;
-    if (step.sceneLeft) sceneName_ = *step.sceneLeft;
+    if (step.sceneLeft) {
+        sceneName_ = step.sceneLeft->name;
+        copyOf_ = step.sceneLeft->copyOf;
+    }
     selectedId_ = step.selectedId;
     openEdit_ = kWholeEdit;
     notice = {};
@@ -769,18 +772,21 @@ void SceneEditor::save(const std::string& name, const SavedView& view) {
     const std::filesystem::path folder = scenes.pathOf(name);
     // Those of a world that had no name go with it. One that is saved under another name stays as it is, with all it has.
     const auto takeRecordings = !isAnotherWorld ? nullptr : sceneName_.empty() ? moveRecordings : copyRecordings;
-    const std::filesystem::path recordings = scenes.recordingsOf(sceneName_);
+    const std::filesystem::path recordings = scenes.recordingsOf(sceneName_), cameAlong = recordingsThatCameAlong();
     workChangesWorld_ = isAnotherWorld;
     work_.start("Saving " + name + "...", [=](const std::atomic<bool>&) -> BackgroundWork::Finish {
         std::string error, trouble;
         const bool isSaved = saveScene(folder, scene, error);
-        const bool isWhole = !isSaved || !takeRecordings || takeRecordings(recordings, recordingsOf(folder), trouble);
+        const bool hasThoseThatCameAlong = !isSaved || cameAlong.empty() || copyRecordings(cameAlong, recordingsOf(folder), trouble);
+        const bool hasOwn = !isSaved || !takeRecordings || takeRecordings(recordings, recordingsOf(folder), trouble);
+        const bool isWhole = hasThoseThatCameAlong && hasOwn;
         return [=] {
             if (!isSaved) {
                 notice = {error, true};
                 return;
             }
             sceneName_ = name;
+            copyOf_.clear();
             savedLayouts_[name] = scene.layout;
             notice = isWhole ? Notice{"Saved " + name + ".", false}
                              : Notice{"Saved " + name + ", but not all of its recordings: " + trouble, true};
@@ -789,21 +795,25 @@ void SceneEditor::save(const std::string& name, const SavedView& view) {
     });
 }
 
+std::filesystem::path SceneEditor::recordingsThatCameAlong() const {
+    return copyOf_.empty() ? std::filesystem::path() : recordingsOf(scenes.pathOfDefault(copyOf_));
+}
+
 std::string SceneEditor::undoHint() const {
     return hasUnsavedChanges() ? " Undo brings back what was there." : "";
 }
 
-void SceneEditor::openFrom(const std::filesystem::path& folder, const std::string& nameThen, const std::string& news) {
+void SceneEditor::openFrom(const std::filesystem::path& folder, const WhichWorld& then, const std::string& news) {
     if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
     notice = {};
     workChangesWorld_ = true;
     const int firstId = takeIdsForWorld();
     work_.start("Opening " + folder.filename().string() + "...",
-                [this, nameThen, news, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+                [this, then, news, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         SavedScene scene;
         std::string error;
         const bool isOpened = openScene(folder, robot, firstId, cancelled, scene, error);
-        return [this, nameThen, news, scene, isOpened, error] {
+        return [this, then, news, scene, isOpened, error] {
             if (!isOpened) {
                 notice = {error, true};
                 return;
@@ -812,8 +822,9 @@ void SceneEditor::openFrom(const std::filesystem::path& folder, const std::strin
             const std::string hint = undoHint();
             rememberSceneForUndo();
             layout_ = scene.layout;
-            sceneName_ = nameThen;
-            savedLayouts_[nameThen] = scene.layout;
+            sceneName_ = then.name;
+            copyOf_ = then.copyOf;
+            savedLayouts_[then.name] = scene.layout;
             openedView_ = scene.view;
             selectNothing();
             notice = {news + hint, false};
@@ -826,6 +837,7 @@ void SceneEditor::clearScene() {
     layout_ = emptyScene_;
     for (Part& part : layout_.parts) part.id = nextId_++;  // They are others than those of the scene before.
     sceneName_.clear();
+    copyOf_.clear();
     selectNothing();
 }
 

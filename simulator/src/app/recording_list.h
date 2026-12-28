@@ -16,7 +16,7 @@ public:
     explicit RecordingList(const std::filesystem::path& programFolder);
 
     // Returns whether it is another folder than before.
-    bool showFolder(const std::filesystem::path& folder);
+    bool showFolder(const std::filesystem::path& folder, const std::filesystem::path& cameAlong = {});
     void rescanIfDue(double now);
     void rescanNextFrame();
     // Those of no world, into the one that is open.
@@ -25,6 +25,7 @@ public:
     std::string pathOf(const std::string& name) const;
     std::string pathToPlay(const std::string& name) const;
     bool comesWithProgram(const std::string& name) const;
+    bool cameAlongWithWorld(const std::string& name) const { return cameAlong_.count(name) > 0; }
     bool isTaken(const std::string& name) const;
     std::string nextTakeName() const;
     std::string lengthOf(const std::string& name) const;
@@ -50,6 +51,8 @@ private:
     std::filesystem::path ofNoWorld_;
     std::filesystem::path builtIn_;
     std::filesystem::path folder_;
+    std::filesystem::path folderThatCameAlong_;
+    std::map<std::string, std::filesystem::path> cameAlong_;
     mutable std::map<std::string, Known> known_;
     std::optional<double> scannedAt_;
 };

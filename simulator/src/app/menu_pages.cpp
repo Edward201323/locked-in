@@ -371,7 +371,9 @@ void drawSelectedRecordingPage(Column& column, PageContext& context) {
     const bool idleAfterButtons = session.source == Source::None;
     if (comesWithProgram) {
         column.y += 8;
-        column.note("This one comes with the program. It is in every world, and cannot be renamed or deleted.");
+        column.note(context.recordings.cameAlongWithWorld(menu.selectedRecording)
+                        ? "This one comes with this world. Save the world to rename or delete it."
+                        : "This one comes with the program. It is in every world, and cannot be renamed or deleted.");
     } else if (idleAfterButtons && !menu.renaming) {
         column.y += 8;
         const ButtonPair renameOrDelete = column.buttonPair("Rename", "Delete");
@@ -425,7 +427,7 @@ void drawRecordingList(Column& column, PageContext& context) {
         const std::string& name = recordings.names[rows.first + i];
         const bool playing = (session.source == Source::PlayOnScreen && session.recordingName == name) ||
                              context.sceneControls.player.shows(recordings.pathOf(name));
-        const std::string origin = recordings.comesWithProgram(name) ? "comes with the program   " : "";
+        const std::string origin = recordings.cameAlongWithWorld(name) ? "comes with this world   " : recordings.comesWithProgram(name) ? "comes with the program   " : "";
         drawRecordingRow(column.ui, column.left + kListEdge, rows.top + i * kRowHeight, rows.width, name,
                          origin + recordings.lengthOf(name), playing, context.menu);
     }

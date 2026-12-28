@@ -111,12 +111,11 @@ void ArmJobs::leadFrom(const Part& robot, const std::vector<double>& joints) {
     atWork_[robot.id] = {joints, nullptr};
 }
 
-double ArmJobs::secondsUntilAllHaveEnded() const {
-    double longest = 0;
-    for (const auto& [part, arm] : atWork_) {
-        if (arm.plays) longest = std::max(longest, recordingsBeginAt_ + arm.plays->seconds());
+void ArmJobs::advance(double seconds) {
+    seconds_ += seconds;
+    for (auto& [part, arm] : atWork_) {
+        if (arm.plays && seconds_ >= recordingsBeginAt_ + arm.plays->seconds()) arm = {arm.plays->jointsAt(arm.plays->seconds()), nullptr};
     }
-    return longest;
 }
 
 std::vector<double> ArmJobs::jointsNow(const AtWork& arm) const {

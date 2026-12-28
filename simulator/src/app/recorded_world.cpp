@@ -134,7 +134,7 @@ bool RecordedWorld::isIn(const fs::path& file) {
     std::ifstream in(file);
     std::string line;
     while (std::getline(in, line)) {
-        if (isLineOfWorld(line)) return true;
+        if (line.rfind(kMark + "scene", 0) == 0) return true;
     }
     return false;
 }

@@ -19,7 +19,7 @@ void drawDefaultWorlds(Column& column, PageContext& context) {
         return;
     }
     const size_t kAcross = 2, down = (names.size() + kAcross - 1) / kAcross;
-    const VisibleRows rows = beginList(column, context.menu.worlds.defaultScroll, down, kMostWorldRows, context.wheelNotches);
+    const VisibleRows rows = beginList(column, context.menu.worlds.defaultScroll, down, kMostDefaultRows, context.wheelNotches);
     const double width = rows.width / kAcross;
     const size_t first = rows.first * kAcross, end = std::min(names.size(), first + rows.count * kAcross);
     for (size_t i = first; i < end; ++i) {

@@ -73,9 +73,12 @@ std::string recordingsInWords(size_t count) {
 RecordingList::RecordingList(const std::filesystem::path& programFolder)
     : ofNoWorld_(programFolder), builtIn_(programFolder / (std::string(kBuiltInRecording) + ".txt")), folder_(programFolder) {}
 
-bool RecordingList::showFolder(const std::filesystem::path& folder) {
-    if (folder == folder_) return false;
+bool RecordingList::showFolder(const std::filesystem::path& folder, const std::filesystem::path& cameAlong) {
+    if (folder == folder_ && cameAlong == folderThatCameAlong_) return false;
     folder_ = folder;
+    folderThatCameAlong_ = cameAlong;
+    cameAlong_.clear();
+    for (const std::filesystem::path& file : recordingsIn(cameAlong)) cameAlong_[file.stem().string()] = file;
     known_.clear();
     rescanNextFrame();
     return true;
@@ -91,7 +94,10 @@ void RecordingList::rescanIfDue(double now) {
     }
     std::sort(found.begin(), found.end(), std::greater<>());
     names.clear();
-    for (const auto& [writtenAt, name] : found) add(name);
+    for (const auto& [writtenAt, name] : found) {
+        if (!cameAlongWithWorld(name)) add(name);
+    }
+    for (const auto& [name, file] : cameAlong_) add(name);
     if (std::filesystem::exists(builtIn_)) add(kBuiltInRecording);
     // One whose folder was taken away meanwhile would hide them.
     const bool isSavedWorld = folder_ != ofNoWorld_ && isScene(folder_.parent_path());
@@ -122,11 +128,12 @@ bool RecordingList::addThoseOfNoWorld(std::string& error) {
 }
 
 bool RecordingList::comesWithProgram(const std::string& name) const {
-    return name == kBuiltInRecording;
+    return name == kBuiltInRecording || cameAlongWithWorld(name);
 }
 
 std::string RecordingList::pathOf(const std::string& name) const {
-    const std::filesystem::path path = comesWithProgram(name) ? builtIn_ : folder_ / (name + ".txt");
+    const auto along = cameAlong_.find(name);
+    const std::filesystem::path path = along != cameAlong_.end() ? along->second : name == kBuiltInRecording ? builtIn_ : folder_ / (name + ".txt");
     return std::filesystem::absolute(path).string();
 }
 

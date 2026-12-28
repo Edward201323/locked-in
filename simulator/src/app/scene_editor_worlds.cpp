@@ -29,17 +29,17 @@ void SceneEditor::worldIsCalled(const std::string& from, const std::string& to) 
     }
     if (sceneName_ == from) sceneName_ = to;
     for (UndoStep& step : undoSteps_) {
-        if (step.sceneLeft == from) step.sceneLeft = to;
+        if (step.sceneLeft && step.sceneLeft->name == from) step.sceneLeft->name = to;
     }
     scenes.rescan();
 }
 
 void SceneEditor::open(const std::string& name) {
-    openFrom(scenes.pathOf(name), name, "Opened " + name + ".");
+    openFrom(scenes.pathOf(name), {name, ""}, "Opened " + name + ".");
 }
 
 void SceneEditor::openCopyOfDefault(const std::string& name) {
-    openFrom(scenes.pathOfDefault(name), "", "This is a copy of " + name + ".");
+    openFrom(scenes.pathOfDefault(name), {"", name}, "This is a copy of " + name + ".");
 }
 
 bool SceneEditor::renameWorld(const std::string& from, const std::string& to) {

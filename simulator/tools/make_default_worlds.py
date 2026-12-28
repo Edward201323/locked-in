@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the worlds that come with the program: simulator/default_worlds/NAME/scene.xml.
+"""Writes the worlds that come with the program: simulator/default_worlds/NAME/scene.xml, and the recordings of the one with two arms.
 
     python simulator/tools/make_default_worlds.py            # all of them
     python simulator/tools/make_default_worlds.py DIR        # into another folder
@@ -14,6 +14,9 @@ import sys
 from xml.sax.saxutils import quoteattr
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import make_two_arms  # noqa: E402
+
 TABLE = (0.60, 1.40, 0.73)
 TABLE_AT = (0.20, 0.0)
 ARM_ABOVE_ITS_ZERO = -0.0024002597058258218  # Where the lowest point of the arm's base is in its own model.
@@ -55,9 +58,10 @@ def opens(name, shape, size, at, turn, color, **more) -> str:
 def cube(name, side, at, color, turn=0.0, **more) -> str: return part(name, "box", (side,) * 3, at, turn=(0, 0, turn), color=color, **more)
 
 
-def arm(joints=None) -> str:
+def arm(joints=None, name="SO-101", at=(0, 0), turn=0, recording="") -> str:
     led = {"follows_arm": True} if joints is None else {"follows_arm": False, "joints": " ".join(repr(angle) for angle in joints)}
-    return words(name="SO-101", shape="so101", x=0, y=0, up=TABLE[2], turn_x=0, turn_y=0, turn_z=0, **led, anchored=True)
+    job = {"job": "recording", "recording": recording} if recording else {}
+    return words(name=name, shape="so101", x=at[0], y=at[1], up=TABLE[2], turn_x=0, turn_y=0, turn_z=turn, **led, anchored=True, **job)
 
 
 def view(eye, looks_at) -> str:
@@ -65,9 +69,9 @@ def view(eye, looks_at) -> str:
     return words(x=eye[0], y=eye[1], z=eye[2], heading=math.degrees(math.atan2(way[1], way[0])), pitch=math.degrees(math.atan2(way[2], math.hypot(*way[:2]))), table_grid=False)
 
 
-def world(eye, looks_at, things, joints=None) -> str:
+def world(eye, looks_at, things, joints=None, recording="") -> str:
     table = part("table", "table", TABLE, TABLE_AT, on_table=-TABLE[2], material="Oak", anchored=True)
-    parts = "\n".join(f"    <part {text}/>" for text in [arm(joints), table, *things])
+    parts = "\n".join(f"    <part {text}/>" for text in [arm(joints, recording=recording), table, *things])
     return f'''<!-- A scene of the SO-101 simulator. Lengths are in metres, turns in degrees, densities in kg/m3, colours from 0 to 1. -->
 <scene version="3" floor="{ARM_ABOVE_ITS_ZERO - TABLE[2]!r}" gravity="9.8">
     <view {view(eye, looks_at)}/>
@@ -231,8 +235,17 @@ def tight_spots() -> str:
         *(part(name, "box", size, placed(*at, outwards, aside), turn=(0, 0, at[1]), color=WHITE, anchored=True) for name, at, outwards, aside, size in walls)])
 
 
+def two_arms() -> str:
+    """The second arm faces the first, and between them is the place where one puts the block down and the other takes it. Both ways are from make_two_arms.py."""
+    first = around(0.215, -52)
+    opposite = (2 * make_two_arms.MIDDLE[0], 0.0)
+    second = arm(make_two_arms.FOLDED, "SO-101-2", opposite, 180, "takes")
+    return world((0.20, -0.95, 0.60), (0.20, 0.0, 0.216), [
+        second, part("goal", "box", (0.12, 0.12, 0.004), (opposite[0] - first[0], -first[1]), turn=(0, 0, -52), color=GREEN, anchored=True), cube("block", 0.03, first, RED, -52)], recording="brings")
+
+
 WORLDS = {"Pick and place": pick_and_place, "Stacking": stacking, "Open things": open_things, "Lifting test": lifting_test, "Slide test": slide_test, "Sorting": sorting, "Big heap": big_heap,
-          "Clear the table": clear_the_table, "Cup and balls": cup_and_balls, "Dominoes": dominoes, "Over the wall": over_the_wall, "Tight spots": tight_spots}
+          "Clear the table": clear_the_table, "Cup and balls": cup_and_balls, "Dominoes": dominoes, "Over the wall": over_the_wall, "Tight spots": tight_spots, "Two arms": two_arms}
 
 
 def main() -> int:
@@ -241,6 +254,7 @@ def main() -> int:
         (into / name).mkdir(parents=True, exist_ok=True)
         (into / name / "scene.xml").write_text(made())
         print(into / name / "scene.xml")
+    make_two_arms.write_beside(into / "Two arms" / "scene.xml")
     return 0
 
 
