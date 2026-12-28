@@ -688,6 +688,36 @@ std::string whyItIsNotYours(const Part& robot, const ArmJobs& jobs) {
 
 }
 
+void drawGrabButton(Column& column, PageContext& context, bool alsoWithoutThing) {
+    const double kRoomBeside = 24;
+    Grabber& grabber = context.sceneControls.grabber;
+    const SceneEditor& editor = context.sceneControls.editor;
+    const Part* const held = grabber.thingHeld();
+    const Part* const wanted = grabber.thingWanted();
+    const bool isShown = grabber.isAtWork() || held || wanted || alsoWithoutThing;
+    if (!context.sceneControls.hand.chosen() || !isShown) return;
+    const auto isPressed = [&](const std::string& words, ButtonKind kind, bool enabled, const char* nameInTests) {
+        const std::string shown = column.ui.shortenedTo(column.width - kRoomBeside, words, theme::textSize);
+        const bool pressed = column.ui.button(column.left, column.y, column.width, kButtonHeight, nameInTests, {kind, enabled, theme::textSize, shown.c_str()});
+        column.y += kButtonHeight + kGap;
+        return pressed;
+    };
+    if (grabber.isAtWork()) {
+        if (isPressed("Stop", ButtonKind::Stop, true, "Stop grabbing")) grabber.stop();
+    } else if (held) {
+        if (isPressed("Let go of " + held->name, ButtonKind::Main, true, "Let go")) grabber.letGo();
+    } else {
+        const std::string whyNot = wanted ? grabber.whyNot(context.menu.driveRealArm) : "To grab a thing, click it on the Home page first.";
+        const bool canBegin = context.sceneControls.physics.isOn() || !editor.isBusy();
+        if (isPressed(wanted ? "Grab " + wanted->name : "Grab", ButtonKind::Plain, whyNot.empty() && canBegin, "Grab")) {
+            beginJobs(context);
+            grabber.grab(*wanted);
+        }
+        if (!whyNot.empty()) column.note(whyNot);
+    }
+    column.sectionGap();
+}
+
 void drawArmPage(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     ArmSession& session = context.session;
@@ -699,6 +729,7 @@ void drawArmPage(Column& column, PageContext& context) {
         drawArmsAtWork(column, context);
         if (const Part* const now = hand.chosen(); now->followsArm) return;
         drawServos(column, context);
+        drawGrabButton(column, context, true);
         if (!hand.slidersUsable()) column.note(whyItIsNotYours(*hand.chosen(), jobs));
         drawTargetReadout(column, context.target);
         if (const Part* const follower = context.sceneControls.editor.layout().arm()) {
@@ -722,6 +753,7 @@ void drawArmPage(Column& column, PageContext& context) {
     const Part* const now = hand.chosen();
     if (now && !now->followsArm) return;
     if (now) drawServos(column, context);
+    drawGrabButton(column, context, true);
     if (now && jobs.isPlaying(now->id)) column.note(whyItIsNotYours(*now, jobs));
     drawTargetReadout(column, context.target);
     if (session.slidersMoveScreenArm() || session.motorsOn()) return;

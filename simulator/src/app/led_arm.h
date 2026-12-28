@@ -22,6 +22,7 @@ public:
 
     void beforeStep(physics::World& world, const ArmLead& lead);
     void letPassUntilApart(physics::World& world) const { world.letPassUntilApart(arm_.base); }
+    const ArmInWorld& inWorld() const { return arm_; }
     std::vector<double> jointsShown(const physics::Playback& playback) const;
     // The share of its voltage that each joint's motor needed in the last moments, from 0 to 1. Without motors there is none.
     const std::vector<double>& loads() const { return loads_; }

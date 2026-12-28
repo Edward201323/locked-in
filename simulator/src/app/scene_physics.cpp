@@ -175,6 +175,7 @@ void ScenePhysics::pause() {
 void ScenePhysics::reset() {
     waitingFor_ = WaitingFor::Nothing;
     jobs.end();
+    grabs_.clear();
     run_.reset();
     moved_.clear();
     opened_.clear();
@@ -242,6 +243,54 @@ std::vector<PartTouch> ScenePhysics::touchesSeenFrom(Vec3 eye) const {
     return touches;
 }
 
+std::optional<GrabScene> ScenePhysics::grabScene(int robot, int thing) const {
+    if (!run_) return std::nullopt;
+    const auto arm = run_->robots.find(robot);
+    const auto body = run_->bodyOfPart.find(thing);
+    if (arm == run_->robots.end() || body == run_->bodyOfPart.end()) return std::nullopt;
+    return GrabScene{run_->playback.world(), arm->second.arm.inWorld(), body->second};
+}
+
+std::string ScenePhysics::grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth) {
+    const std::optional<GrabScene> scene = grabScene(robot.id, thing);
+    if (!scene) return "can't be moved.";
+    if (jobs.isPlaying(robot.id)) return "has to wait: " + robot.name + " plays " + robot.job.recording + ".";
+    const std::vector<double> joints = leadOf(robot.id, run_->robots.at(robot.id)).joints;
+    Grabbing grabbing{Grab(arm, robot.robot->armPieces.get(), std::move(selfDepth)), thing};
+    const std::string why = grabbing.grab.take(*scene, joints);
+    if (!why.empty()) return why;
+    grabs_.erase(robot.id);
+    grabs_.emplace(robot.id, std::move(grabbing));
+    jobs.leadFrom(robot, joints);
+    return "";
+}
+
+std::string ScenePhysics::letGo(int robot) {
+    const auto grabbing = grabs_.find(robot);
+    if (grabbing == grabs_.end()) return "is not held.";
+    const std::optional<GrabScene> scene = grabScene(robot, grabbing->second.thing);
+    return scene ? grabbing->second.grab.letGo(*scene, leadOf(robot, run_->robots.at(robot)).joints) : "is not held.";
+}
+
+void ScenePhysics::stopGrabbing(int robot) {
+    const auto grabbing = grabs_.find(robot);
+    if (grabbing == grabs_.end()) return;
+    if (const std::optional<GrabScene> scene = grabScene(robot, grabbing->second.thing)) grabbing->second.grab.stop(*scene);
+}
+
+const Grabbing* ScenePhysics::grabbingOf(int robot) const {
+    const auto grabbing = grabs_.find(robot);
+    return grabbing != grabs_.end() ? &grabbing->second : nullptr;
+}
+
+void ScenePhysics::stepGrabs() {
+    for (auto each = grabs_.begin(); each != grabs_.end();) each = jobs.isLed(each->first) ? std::next(each) : grabs_.erase(each);
+    for (auto& [robot, grabbing] : grabs_) {
+        if (const std::optional<GrabScene> scene = grabScene(robot, grabbing.thing)) grabbing.grab.step(*scene);
+        if (grabbing.grab.isMoving()) jobs.lead(robot, grabbing.grab.joints());
+    }
+}
+
 void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     if (run_) return;
     SceneLayout atWork = placed;
@@ -255,6 +304,7 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
 void ScenePhysics::goOn(double seconds) {
     run_->playback.advance(seconds, [this](physics::World& world) {
         jobs.advance(physics::World::kStepSeconds);
+        stepGrabs();
         for (auto& [part, robot] : run_->robots) robot.arm.beforeStep(world, leadOf(part, robot));
     });
     run_->seconds += seconds;

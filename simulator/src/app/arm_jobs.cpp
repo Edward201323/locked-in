@@ -93,6 +93,11 @@ void ArmJobs::lead(int part, const std::vector<double>& joints) {
     if (isLed(part)) atWork_[part].joints = joints;
 }
 
+void ArmJobs::leadFrom(const Part& robot, const std::vector<double>& joints) {
+    if (robot.followsArm) follower_ = robot.id;
+    atWork_[robot.id] = {joints, nullptr};
+}
+
 double ArmJobs::secondsUntilAllHaveEnded() const {
     double longest = 0;
     for (const auto& [part, arm] : atWork_) {

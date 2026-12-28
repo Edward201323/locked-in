@@ -39,6 +39,7 @@ public:
     bool isPlaying(int part) const;
     bool isLed(int part) const;
     void lead(int part, const std::vector<double>& joints);
+    void leadFrom(const Part& robot, const std::vector<double>& joints);
     void advance(double seconds) { seconds_ += seconds; }
     double seconds() const { return seconds_; }
     double secondsUntilAllHaveEnded() const;

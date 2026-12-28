@@ -261,8 +261,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         recordings.rescanIfDue(now);
     };
     ArmInHand hand(arm, meshFiles, armOnScreen, session, collision, editor, physics);
+    Grabber grabber(arm, session, editor, physics, hand);
     SceneControls sceneControls{camera, renderer, captures, lightRig, toast, arm, collision, armOnScreen,
-                                editor, physics, touches, hand};
+                                editor, physics, touches, hand, grabber};
 
     if (interactive && options.followLiveArm) {
         session.start(Source::LiveArm);
@@ -310,7 +311,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armFromSamples, armOnScreen,
                                     receiver, session, target, menu, recordings, camera, lightRig,
                                     captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
-                                    physics, touches, hand};
+                                    physics, touches, hand, grabber};
     TestScript testScript(options.testInput,
                           {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, physics, stateSources});
 
@@ -400,6 +401,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         target.shown = targetActive && !camera.looksFromWrist();
         dragWithTool(menu.inHand, pointer, camera, view, editor);
         session.stepScreenArm(frameStart, followsHere && target.grabbed, toast);
+        hand.followGrab();
         hand.step(frameStart, target.grabbed, toast);
         if (!pointer.down && !ui.editing() && !hand.isMoving()) editor.editsEnded();
 
@@ -407,6 +409,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         physics.leadArm({armFromSamples.modelJoints, session.followsRealArm()});
         physics.prepare(layout);
         physics.followClock(frameStart);
+        grabber.follow();
         const std::optional<std::vector<double>> physicalJoints = physics.armJoints();
         armOnScreen = physicalJoints ? armWith(arm, *physicalJoints) : armFromSamples;
         linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);

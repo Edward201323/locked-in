@@ -86,6 +86,7 @@ def main() -> int:
         ("placing", [[PYTHON, str(SIM / "test_placing.py")]]),
         ("grid", [[PYTHON, str(SIM / "test_grid.py")]]),
         ("several arms", [[PYTHON, str(SIM / "test_arms.py")]]),
+        ("grab", [[PYTHON, str(SIM / "test_grab.py")]]),
         ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
         ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
     ]
@@ -96,7 +97,7 @@ def main() -> int:
     if names:
         suites = [suite for suite in suites if suite[0] in ("build", *names)]
     if "--no-menu" in sys.argv:
-        suites = [suite for suite in suites if suite[0] not in ("menu", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms", "things that open", "touches", "color and mass", "several arms", "alone")]
+        suites = [suite for suite in suites if suite[0] not in ("menu", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms", "things that open", "touches", "color and mass", "several arms", "grab", "alone")]
     # The path tracer's tests keep the chip so busy that the arm in the menu's tests comes late, and the moving picture, which they test, is coarser beside others.
     for_later = [name for name, _ in suites if name in ("path tracer", "alone")] if os.environ.get("SO101_HAS_TURN") == "shared" else []
     suites = [suite for suite in suites if suite[0] not in for_later]

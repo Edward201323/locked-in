@@ -47,6 +47,7 @@ struct StateSources {
     const ScenePhysics& physics;
     const TouchesShown& touches;
     const ArmInHand& hand;
+    const Grabber& grabber;
 };
 
 void writeState(std::ostream& out, const StateSources& from);

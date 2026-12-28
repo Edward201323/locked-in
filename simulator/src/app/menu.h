@@ -10,6 +10,7 @@
 #include "../scene_layout.h"
 #include "../ui.h"
 #include "arm_in_hand.h"
+#include "grabber.h"
 #include "arm_model.h"
 #include "arm_session.h"
 #include "captures.h"
@@ -171,6 +172,7 @@ struct SceneControls {
     ScenePhysics& physics;
     TouchesShown& touches;
     ArmInHand& hand;
+    Grabber& grabber;
 };
 
 struct MenuFrame {

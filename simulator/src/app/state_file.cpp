@@ -312,6 +312,16 @@ void writeJobs(std::ostream& out, const StateSources& from) {
     out << "\n";
 }
 
+void writeGrab(std::ostream& out, const StateSources& from) {
+    const Part* const chosen = from.hand.chosen();
+    const Grabbing* const grabbing = chosen ? from.physics.grabbingOf(chosen->id) : nullptr;
+    const Part* const thing = grabbing ? from.editor.layout().find(grabbing->thing) : nullptr;
+    out << "grab=" << wordsFor(grabbing ? grabbing->grab.doing() : Grab::Doing::Nothing) << "\n";
+    out << "grab_thing=" << (thing ? thing->name : "") << "\n";
+    out << "grab_at_work=" << from.grabber.isAtWork() << "\n";
+    out << "grab_why_not=" << from.grabber.whyNot(from.menu.driveRealArm) << "\n";
+}
+
 void writeStats(std::ostream& out, const StateSources& from) {
     const WindowSize window = windowSize(from.window);
     out << "samples_received=" << from.receiver.received << "\n";
@@ -366,6 +376,7 @@ void writeState(std::ostream& out, const StateSources& from) {
     writeScene(out, from);
     writePhysics(out, from);
     writeJobs(out, from);
+    writeGrab(out, from);
     writeStats(out, from);
     writeTracing(out, from.renderer.progress(), from.tracedViews);
 }

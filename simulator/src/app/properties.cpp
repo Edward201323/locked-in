@@ -575,6 +575,7 @@ void drawProperties(Column& column, PageContext& context) {
         drawSection(column, build, name, drawLines);
     };
     const std::optional<int> joint = pickedJoint(context.menu, editor);
+    if (!joint) drawGrabButton(column, context, false);
     const double captionTop = column.y;
     column.caption("Properties", joint ? kServoNames[*joint] : editor.selected() ? "" : "Workspace");
     column.y += kGap;

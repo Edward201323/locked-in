@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "arm_jobs.h"
+#include "grab.h"
 #include "led_arm.h"
 #include "part_touches.h"
 #include "physics/openable.h"
@@ -42,6 +43,11 @@ struct SceneBodies {
 // `armJoints` has an angle for each joint of the robot that follows the arm. Without them that one is left out.
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints = {});
 
+struct Grabbing {
+    Grab grab;
+    int thing = 0;
+};
+
 // Runs the physics of a scene. Where the parts and the arm have gone is in here alone and the layout stays as it was placed, so
 // with the end of the run every part is back.
 class ScenePhysics {
@@ -73,6 +79,11 @@ public:
     // Where things press on each other now. It is worked out for each call and changes nothing. None while it is off.
     std::vector<PartTouch> touchesSeenFrom(Vec3 eye) const;
 
+    std::string grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth);
+    std::string letGo(int robot);
+    void stopGrabbing(int robot);
+    const Grabbing* grabbingOf(int robot) const;
+
     // Both wait first if a part is not ready.
     void play(const SceneLayout& placed);  // Goes on if it was paused.
     void step(const SceneLayout& placed);  // Goes on by one picture and stays paused there.
@@ -97,6 +108,8 @@ private:
     void noteWhereAllIs();
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
+    std::optional<GrabScene> grabScene(int robot, int thing) const;
+    void stepGrabs();
     ArmLead leadOf(int part, const SceneRobot& robot) const;
     const LedArm* follower() const;  // If physics is on and has it.
 
@@ -108,5 +121,6 @@ private:
     OpenedPlaces opened_;
     RobotJoints robotJoints_;
     std::vector<int> tippedOver_;
+    std::map<int, Grabbing> grabs_;
     ArmLead armLead_;
 };

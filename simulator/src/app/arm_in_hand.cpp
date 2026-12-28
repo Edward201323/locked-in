@@ -96,6 +96,20 @@ bool ArmInHand::slidersUsable() const {
     return by == MovedBy::Session ? session_.slidersUsable() : by != MovedBy::Nothing;
 }
 
+void ArmInHand::followGrab() {
+    const Grabbing* const grabbing = physics_.grabbingOf(id_);
+    const bool isLed = movedBy() == MovedBy::Job && takenAs_ == MovedBy::Job && takenId_ == id_;
+    const bool wasTouched = followsGrab_ && isLed && sliders_.goal != moved_.pose;
+    if (wasTouched) physics_.stopGrabbing(id_);
+    const bool isGrabbing = isLed && grabbing && grabbing->grab.isMoving();
+    if (!wasTouched && isLed && (isGrabbing || followsGrab_)) {
+        jointsPut_ = physics_.jobs.jointsOf(id_).value_or(jointsPut_);
+        moved_ = {poseOf(jointsPut_), {}};
+        sliders_.goal = moved_.pose;
+    }
+    followsGrab_ = isGrabbing;
+}
+
 void ArmInHand::step(double frameStart, bool targetGrabbed, Toast& toast) {
     const double seconds = std::clamp(frameStart - steppedAt_, 0.0, kLongestStepSeconds);
     steppedAt_ = frameStart;
