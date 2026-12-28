@@ -108,12 +108,15 @@ Quat turnedFreely(const Quat& turn, Vec3 angularMomentum, Vec3 inverseInertia, d
         const double angle = (axis == 0 ? own.x : axis == 1 ? own.y : own.z) * (inverse[axis] - inverse[first]) * time;
         now = now * turnAlong({axis == 0 ? angle : 0, axis == 1 ? angle : 0, axis == 2 ? angle : 0});
     };
-    const double farthest = length(angularMomentum) * std::fabs(inverse[third] - inverse[first]) * seconds;
-    const int times = least > 0 ? static_cast<int>(std::clamp(std::ceil(farthest / kFarthestTurn), 1.0, 100.0)) : 1;
+    const double perSecond = inverse[third] - inverse[first];
+    const double farthest = dot(angularMomentum, angularMomentum) * perSecond * perSecond * seconds * seconds;
+    const bool isFar = least > 0 && farthest > kFarthestTurn * kFarthestTurn;
+    const int times = isFar ? static_cast<int>(std::min(std::ceil(std::sqrt(farthest) / kFarthestTurn), 100.0)) : 1;
+    const double each = isFar ? seconds / times : seconds;
     for (int i = 0; i < times; ++i) {
-        turnAbout(second, seconds / times / 2);
-        turnAbout(third, seconds / times);
-        turnAbout(second, seconds / times / 2);
+        if (least > 0) turnAbout(second, each / 2);
+        turnAbout(third, each);
+        if (least > 0) turnAbout(second, each / 2);
     }
     return normalized(turnAlong(angularMomentum * (inverse[first] * seconds)) * now);
 }
@@ -134,8 +137,6 @@ struct Mover {
     Linkage* linkage = nullptr;
     int link = 0;
     int timesPushed = 0;  // Only for one that hangs on none.
-    Vec3 velocityBefore, spinBefore;
-    Quat turnBefore;
 
     Vec3 velocityAt(Vec3 arm) const { return velocity + cross(spin, arm); }
     Vec3 swing() const { return isSlender ? turned - along * dot(turned, along) : Vec3{}; }
@@ -584,7 +585,7 @@ std::optional<double> timeUntilPassing(const Moving& a, const Moving& b) {
     return time;
 }
 
-bool isHit(const Row& row) { return row.approach < -kSlowestBounce && row.pushed > 0; }
+bool isHit(const Row& row) { return row.pushed > 0 && row.approach < -kSlowestBounce; }
 
 bool isHit(const Group& group) {
     return std::any_of(group.begin(), group.end(), [&](const Joint& joint) {
@@ -607,45 +608,49 @@ bool bounce(const Group& group) {
     return changes;
 }
 
+struct Before {
+    Vec3 velocity, spin;
+    Quat turn;
+};
+
 struct Bouncing {
     int body = 0, leader = 0;
     Vec3 velocity, spin;
     bool isDriven = false;
 };
 
-std::vector<Bouncing> bouncingOf(const std::vector<const Group*>& hits, const std::vector<Mover>& movers) {
-    std::vector<Bouncing> all;
-    const auto isIn = [&](int body) { return movers[body].isFree && !movers[body].linkage; };
+void joinBouncing(const std::vector<const Group*>& hits, const std::vector<Mover>& movers, std::vector<int>& places, std::vector<Bouncing>& all) {
+    for (const Bouncing& each : all) places[each.body] = -1;
+    all.clear();
     const auto leaderOf = [&](int at) {
-        while (all[at].leader != at) at = all[at].leader;
+        while (all[at].leader != at) at = all[at].leader = all[all[at].leader].leader;
         return at;
     };
     const auto placeOf = [&](int body) {
-        for (size_t i = 0; i < all.size(); ++i) {
-            if (all[i].body == body) return static_cast<int>(i);
+        const Mover& mover = movers[body];
+        if (!mover.isFree || mover.linkage) return -1;
+        if (places[body] < 0) {
+            places[body] = static_cast<int>(all.size());
+            all.push_back({body, places[body], mover.velocity, mover.spin, false});
         }
-        all.push_back({body, static_cast<int>(all.size()), movers[body].velocity, movers[body].spin, false});
-        return static_cast<int>(all.size()) - 1;
+        return places[body];
+    };
+    const auto drives = [&](const Mover& mover) {
+        return mover.linkage || (!mover.isFree && dot(mover.velocity, mover.velocity) + dot(mover.spin, mover.spin) > 0);
     };
     for (const Group* const group : hits) {
-        const int a = group->first->a, b = group->first->b;
-        const int atA = isIn(a) ? placeOf(a) : -1, atB = isIn(b) ? placeOf(b) : -1;
-        const auto drives = [&](int body) {
-            const Mover& mover = movers[body];
-            return mover.linkage || (!mover.isFree && dot(mover.velocity, mover.velocity) + dot(mover.spin, mover.spin) > 0);
-        };
-        for (const auto& [at, other] : {std::pair(atA, b), std::pair(atB, a)}) {
-            if (at >= 0 && drives(other)) all[at].isDriven = true;
+        const int atA = placeOf(group->first->a), atB = placeOf(group->first->b);
+        if (atA >= 0 && atB >= 0) {
+            const int first = leaderOf(atA), second = leaderOf(atB);
+            all[std::max(first, second)].leader = std::min(first, second);
+        } else if (atA >= 0 || atB >= 0) {
+            if (drives(atA >= 0 ? group->b : group->a)) all[std::max(atA, atB)].isDriven = true;
         }
-        if (atA < 0 || atB < 0) continue;
-        const int first = leaderOf(atA), second = leaderOf(atB);
-        all[std::max(first, second)].leader = std::min(first, second);
     }
     for (size_t i = 0; i < all.size(); ++i) {
         all[i].leader = leaderOf(static_cast<int>(i));
         if (all[i].isDriven) all[all[i].leader].isDriven = true;
     }
-    return all;
 }
 
 }
@@ -1210,8 +1215,9 @@ std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<Moving>& 
 }
 
 void World::findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>& pieces, std::vector<Look>& looks, int part) {
-    std::vector<Contact> found;
-    found.reserve(contacts_.size() + 16);
+    thread_local std::vector<Contact> keptContacts;
+    std::vector<Contact>& found = keptContacts;
+    found.clear();
     auto before = contacts_.begin();
     // Between things that both rest nothing changes. Those that were woken in this step are not among the pairs.
     const auto keepThoseBefore = [&](uint64_t pair) {
@@ -1246,7 +1252,7 @@ void World::findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>
         if (part > 0 && known) near.hasParted = true;
     }
     keepThoseBefore(UINT64_MAX);
-    contacts_ = std::move(found);
+    contacts_.swap(found);
     for (Look& look : looks) {
         if (look.isDue) look.isDue = false, look.turned = 0;
     }
@@ -1415,7 +1421,16 @@ void World::wakeWhatIsTouched() {
 
 int World::moveBodies(int part, std::vector<Look>& looks) {
     static const Spring spring = springInParts();
-    std::vector<Mover> movers(bodies_.size());
+    thread_local std::vector<Mover> keptMovers;
+    thread_local std::vector<Joint> keptJoints;
+    thread_local std::vector<Row> keptRows;
+    thread_local std::vector<Group> keptGroups;
+    std::vector<Mover>& movers = keptMovers;
+    std::vector<Joint>& joints = keptJoints;
+    std::vector<Row>& rows = keptRows;
+    std::vector<Group>& groups = keptGroups;
+    joints.clear(), rows.clear(), groups.clear();
+    movers.assign(bodies_.size(), {});
     for (size_t i = 0; i < bodies_.size(); ++i) {
         const Body& body = bodies_[i];
         Mover& mover = movers[i];
@@ -1440,10 +1455,6 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
             movers[linkage.bodyOf(link)].link = link;
         }
     }
-    std::vector<Joint> joints;
-    std::vector<Row> rows;
-    joints.reserve(contacts_.size());
-    rows.reserve(contacts_.size() * 4);
     for (size_t i = 0; i < contacts_.size(); ++i) {
         const Contact& contact = contacts_[i];
         const Mover& a = movers[contact.bodyA];
@@ -1460,7 +1471,7 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         joint.isLinked = a.linkage || b.linkage;
         const int inWay = inWayOfArmOnPath(joint.a, joint.b);
         const bool isStuck = inWay >= 0 && bodies_[treeOf(inWay)].motion == Motion::Still;
-        const bool isWedged = std::count(wedged_.begin(), wedged_.end(), std::pair<int, int>(std::minmax({joint.a, joint.b}))) > 0;
+        const bool isWedged = !wedged_.empty() && std::count(wedged_.begin(), wedged_.end(), std::pair<int, int>(std::minmax({joint.a, joint.b}))) > 0;
         if (isStuck || givesWay(bodies_[joint.a]) || givesWay(bodies_[joint.b])) joint.mostPushed = kMostOfAnArm * kPartSeconds;
         if (isWedged) joint.mostPushed = kMostOfWedged * kPartSeconds;
         if (joint.rollingLever > 0) joint.rolled = contact.rolled;
@@ -1482,7 +1493,6 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
     // They are in order already unless a body has several pieces.
     const auto comesFirst = [](const Joint& x, const Joint& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; };
     if (!std::is_sorted(joints.begin(), joints.end(), comesFirst)) std::stable_sort(joints.begin(), joints.end(), comesFirst);
-    std::vector<Group> groups;
     for (Joint& joint : joints) {
         const bool isSame = !groups.empty() && groups.back().first->a == joint.a && groups.back().first->b == joint.b;
         if (isSame) ++groups.back().last;
@@ -1525,48 +1535,81 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         }
     };
 
-    const auto keepEnergy = [&](const std::vector<Bouncing>& bouncing) {
+    std::vector<Before> partBefore(movers.size());
+    std::vector<char> isFast(movers.size());
+    std::vector<int> places(movers.size(), -1);
+    std::vector<const Group*> hits, strong;
+    std::vector<Bouncing> bouncing;
+    std::vector<double> gains;
+    hits.reserve(groups.size()), strong.reserve(groups.size());
+    bouncing.reserve(movers.size()), gains.reserve(movers.size());
+    const auto twiceTurning = [](const Body& body, const Mat3& axes, Vec3 spin, Vec3 other) {
+        const Vec3 own = intoAxesOf(axes, spin), ownOther = intoAxesOf(axes, other);
+        return body.inertia.x * own.x * ownOther.x + body.inertia.y * own.y * ownOther.y + body.inertia.z * own.z * ownOther.z;
+    };
+    const auto twiceMoving = [&](const Body& body, const Quat& turn, Vec3 velocity, Vec3 spin) {
+        const double along = body.mass * dot(velocity, velocity);
+        return along + (body.turnsAlike ? body.inertia.x * dot(spin, spin) : twiceTurning(body, mat3Of(turn), spin, spin));
+    };
+    const auto keepEnergyOf = [&](size_t first) {
+        const auto forEach = [&](auto&& act) {
+            for (size_t i = first; i < bouncing.size(); ++i) {
+                if (bouncing[i].leader == static_cast<int>(first)) act(bouncing[i], bodies_[bouncing[i].body], movers[bouncing[i].body]);
+            }
+        };
+        double before = 0, pressed = 0, mixed = 0, gained = 0;
+        forEach([&](const Bouncing& then, const Body& body, const Mover& mover) {
+            const Before& began = partBefore[then.body];
+            const Vec3 faster = mover.velocity - then.velocity, spun = mover.spin - then.spin;
+            const Mat3 axes = mat3Of(body.turn);
+            before += twiceMoving(body, began.turn, began.velocity, began.spin);
+            pressed += body.mass * dot(then.velocity, then.velocity) + twiceTurning(body, axes, then.spin, then.spin);
+            mixed += body.mass * dot(then.velocity, faster) + twiceTurning(body, axes, then.spin, spun);
+            gained += body.mass * dot(faster, faster) + twiceTurning(body, axes, spun, spun);
+        });
+        const double root = mixed * mixed - gained * (pressed - before);
+        const double share = gained > 0 ? std::clamp((std::sqrt(std::max(root, 0.0)) - mixed) / gained, 0.0, 1.0) : 0;
+        double mass = 0, along = 0, turning = 0;
+        Vec3 momentum;
+        forEach([&](const Bouncing& then, const Body& body, Mover& mover) {
+            mover.velocity = then.velocity + (mover.velocity - then.velocity) * share;
+            mover.spin = then.spin + (mover.spin - then.spin) * share;
+            mass += body.mass, momentum = momentum + mover.velocity * body.mass;
+            along += body.mass * dot(mover.velocity, mover.velocity);
+            turning += twiceTurning(body, mat3Of(body.turn), mover.spin, mover.spin);
+        });
+        if (root >= 0 && share > 0) return;
+        const Vec3 together = momentum * (1 / mass);
+        const double shared = mass * dot(together, together), own = along + turning - shared;
+        const double kept = own > 0 ? std::sqrt(std::clamp((before - shared) / own, 0.0, 1.0)) : 1;
+        forEach([&](const Bouncing&, const Body&, Mover& mover) {
+            mover.velocity = together + (mover.velocity - together) * kept;
+            mover.spin = mover.spin * kept;
+        });
+    };
+    const auto keepEnergy = [&] {
+        gains.assign(bouncing.size(), 0);
+        for (const Bouncing& each : bouncing) {
+            if (bouncing[each.leader].isDriven) continue;
+            const Body& body = bodies_[each.body];
+            const Mover& mover = movers[each.body];
+            const Before& began = partBefore[each.body];
+            const auto [least, most] = std::minmax({body.inertia.x, body.inertia.y, body.inertia.z});
+            gains[each.leader] += body.mass * (dot(mover.velocity, mover.velocity) - dot(began.velocity, began.velocity)) +
+                                  most * dot(mover.spin, mover.spin) - least * dot(began.spin, began.spin);
+        }
+        const bool mayGain = std::any_of(gains.begin(), gains.end(), [](double gain) { return gain > 0; });
+        if (!mayGain) return;
+        for (double& gain : gains) gain = gain > 0 ? 0 : -INFINITY;
+        for (const Bouncing& each : bouncing) {
+            if (bouncing[each.leader].isDriven || gains[each.leader] == -INFINITY) continue;
+            const Body& body = bodies_[each.body];
+            const Mover& mover = movers[each.body];
+            const Before& began = partBefore[each.body];
+            gains[each.leader] += twiceMoving(body, body.turn, mover.velocity, mover.spin) - twiceMoving(body, began.turn, began.velocity, began.spin);
+        }
         for (size_t first = 0; first < bouncing.size(); ++first) {
-            if (bouncing[first].leader != static_cast<int>(first) || bouncing[first].isDriven) continue;
-            const auto forEach = [&](auto&& act) {
-                for (size_t i = first; i < bouncing.size(); ++i) {
-                    if (bouncing[i].leader == static_cast<int>(first)) act(bouncing[i], bodies_[bouncing[i].body], movers[bouncing[i].body]);
-                }
-            };
-            const auto twiceTurning = [](const Body& body, const Quat& turn, Vec3 spin, Vec3 other) {
-                const Mat3 axes = mat3Of(turn);
-                const Vec3 own = intoAxesOf(axes, spin), ownOther = intoAxesOf(axes, other);
-                return body.inertia.x * own.x * ownOther.x + body.inertia.y * own.y * ownOther.y + body.inertia.z * own.z * ownOther.z;
-            };
-            double before = 0, pressed = 0, mixed = 0, gained = 0;
-            forEach([&](const Bouncing& then, const Body& body, const Mover& mover) {
-                const Vec3 faster = mover.velocity - then.velocity, spun = mover.spin - then.spin;
-                before += body.mass * dot(mover.velocityBefore, mover.velocityBefore) +
-                          twiceTurning(body, mover.turnBefore, mover.spinBefore, mover.spinBefore);
-                pressed += body.mass * dot(then.velocity, then.velocity) + twiceTurning(body, body.turn, then.spin, then.spin);
-                mixed += body.mass * dot(then.velocity, faster) + twiceTurning(body, body.turn, then.spin, spun);
-                gained += body.mass * dot(faster, faster) + twiceTurning(body, body.turn, spun, spun);
-            });
-            if (pressed + 2 * mixed + gained <= before) continue;
-            const double root = mixed * mixed - gained * (pressed - before);
-            const double share = gained > 0 ? std::clamp((std::sqrt(std::max(root, 0.0)) - mixed) / gained, 0.0, 1.0) : 0;
-            double mass = 0, along = 0, turning = 0;
-            Vec3 momentum;
-            forEach([&](const Bouncing& then, const Body& body, Mover& mover) {
-                mover.velocity = then.velocity + (mover.velocity - then.velocity) * share;
-                mover.spin = then.spin + (mover.spin - then.spin) * share;
-                mass += body.mass, momentum = momentum + mover.velocity * body.mass;
-                along += body.mass * dot(mover.velocity, mover.velocity);
-                turning += twiceTurning(body, body.turn, mover.spin, mover.spin);
-            });
-            if (root >= 0 && share > 0) continue;
-            const Vec3 together = momentum * (1 / mass);
-            const double shared = mass * dot(together, together), own = along + turning - shared;
-            const double kept = own > 0 ? std::sqrt(std::clamp((before - shared) / own, 0.0, 1.0)) : 1;
-            forEach([&](const Bouncing&, const Body&, Mover& mover) {
-                mover.velocity = together + (mover.velocity - together) * kept;
-                mover.spin = mover.spin * kept;
-            });
+            if (gains[first] > 0) keepEnergyOf(first);
         }
     };
 
@@ -1580,9 +1623,11 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         }
         feedMotors();
         for (size_t i = 0; i < movers.size(); ++i) {
-            Mover& mover = movers[i];
+            const Mover& mover = movers[i];
+            isFast[i] = false;
             if (!mover.isFree || !mover.isNear || mover.linkage) continue;
-            mover.velocityBefore = mover.velocity, mover.spinBefore = mover.spin, mover.turnBefore = bodies_[i].turn;
+            partBefore[i] = {mover.velocity, mover.spin, bodies_[i].turn};
+            isFast[i] = dot(mover.spin, mover.spin) * kPartSeconds * kPartSeconds > kFarTurn * kFarTurn;
         }
         settle([](Linkage& linkage) { return linkage.begin(), true; });
         for (Joint& joint : joints) {
@@ -1684,21 +1729,21 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         }
         solveUntilAllAgree(false);
 
-        std::vector<const Group*> hits;
+        hits.clear(), strong.clear();
         for (const Group& group : groups) {
-            if (isHit(group)) hits.push_back(&group);
-        }
-        std::vector<const Group*> strong = hits;
-        for (const Group& group : groups) {
-            const double fastest = std::max(dot(group.a.spinBefore, group.a.spinBefore), dot(group.b.spinBefore, group.b.spinBefore));
-            if (fastest * kPartSeconds * kPartSeconds <= kFarTurn * kFarTurn || isHit(group)) continue;
-            const bool isPushed = std::any_of(group.begin(), group.end(), [&](const Joint& joint) {
+            if (isHit(group)) {
+                hits.push_back(&group);
+                continue;
+            }
+            if (!isFast[group.first->a] && !isFast[group.first->b]) continue;
+            const auto pushes = [&](const Joint& joint) {
                 const Row* const row = group.rows + joint.first;
                 return std::any_of(row, row + joint.count, [](const Row& each) { return each.pushed > 0; });
-            });
-            if (isPushed || (group.a.isPushed && group.b.isPushed)) strong.push_back(&group);
+            };
+            if ((group.a.isPushed && group.b.isPushed) || std::any_of(group.begin(), group.end(), pushes)) strong.push_back(&group);
         }
-        const std::vector<Bouncing> bouncing = bouncingOf(strong, movers);
+        strong.insert(strong.begin(), hits.begin(), hits.end());
+        joinBouncing(strong, movers, places, bouncing);
         const int kBounceRounds = 8;
         bool changes = true;
         for (int round = 0; changes && round < kBounceRounds; ++round) {
@@ -1706,7 +1751,7 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
             for (const Group* group : hits) changes |= bounce(*group);
             for (Linkage& linkage : linkages) linkage.resist();
         }
-        keepEnergy(bouncing);
+        keepEnergy();
         for (Linkage& linkage : linkages) linkage.end(!hits.empty());
         // A blow is over at once and must not be there again in the next part.
         for (const Group* group : hits) {
@@ -1844,6 +1889,8 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
                       wayOfBody * kStepsPerSecond, turned * kStepsPerSecond};
     };
     const auto mayHavePassed = [&](const PlacedPiece& pieceA, const PlacedPiece& pieceB) {
+        const double least = std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide);
+        if (way[pieceA.body] + way[pieceB.body] <= least) return false;
         double ways = 0;
         for (int number : {pieceA.body, pieceB.body}) {
             const Body& body = bodies_[number];
@@ -1851,12 +1898,13 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
             const double about = isSlender(body) ? dot(turned, went[number].turnBefore * body.longAxis) : 0;
             ways += length(went[number].way) + std::sqrt(std::max(dot(turned, turned) - about * about, 0.0)) * body.reach;
         }
-        return ways > std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide);
+        return ways > least;
     };
     for (const auto& [pair, gap, waysThen, hasParted] : pairs) {
         const PlacedPiece& pieceA = pieces_[pair >> 32];
         const PlacedPiece& pieceB = pieces_[pair & 0xffffffffu];
-        if (gap - waysThen > way[pieceA.body] + way[pieceB.body]) continue;
+        const double ways = way[pieceA.body] + way[pieceB.body];
+        if (gap - waysThen > ways || (gap > ways && !mayHavePassed(pieceA, pieceB))) continue;
         Body& bodyA = bodies_[pieceA.body];
         Body& bodyB = bodies_[pieceB.body];
         const auto known = std::lower_bound(contacts_.begin(), contacts_.end(), pair,
