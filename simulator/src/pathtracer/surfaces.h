@@ -43,7 +43,7 @@ struct Linoleum {
     float shine;
 };
 
-inline Linoleum linoleumAt(METAL_CONSTANT const Room& room, float2 at) {
+inline Linoleum linoleumAt(float2 at) {
     const float mottling = 0.045f * smoothBlotches(at, 0.0009f) + 0.035f * smoothBlotches(at + 0.3f, 0.0027f) +
                            0.02f * smoothBlotches(at + 0.7f, 0.06f);
     const float2 turnedAt = vec2(0.8f * at.x + 0.6f * at.y, -0.6f * at.x + 0.8f * at.y);
@@ -88,7 +88,7 @@ inline float3 plywoodColor(METAL_CONSTANT const Room& room, float3 position, flo
 inline void applyLinoleumOnPlywood(METAL_CONSTANT const Room& room, METAL_THREAD Surface& surface) {
     const bool onTop = room.tableTopZMetres - surface.position.z < 0.0021f;
     if (onTop) {
-        const Linoleum linoleum = linoleumAt(room, surface.position.xy);
+        const Linoleum linoleum = linoleumAt(surface.position.xy);
         surface.matte = linoleum.color;
         surface.mirror = vec3(0.04f * linoleum.shine);
         surface.roughness = 0.15f;

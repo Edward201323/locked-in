@@ -242,9 +242,8 @@ std::shared_ptr<const World> tableInStudioLight(const Material& material) {
     table.model = translation({0.09, 0, 0});
     table.role = Role::Platform;
     table.material = material;
-    const bool kTableGrid = false;
     const int kStudioLight = 0;
-    return StudioSet().arrange({table}, meshes, kTableGrid, kStudioLight);
+    return StudioSet().arrange({table}, meshes, kStudioLight);
 }
 
 void waitUntilScalerIsMade() { pause(3); }
