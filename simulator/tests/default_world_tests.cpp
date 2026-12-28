@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <optional>
 
+#include <unistd.h>
+
 #include "app/scene_list.h"
 #include "app/scene_physics.h"
 #include "openable_part.h"
@@ -106,13 +108,27 @@ void printTimesOfDefaultWorlds() {
 }
 
 void testDefaultWorlds() {
-    test("default worlds: there are seven, in the order of the page, and no folder is left out of it");
+    test("default worlds: there are twelve, in the order of the page, and no folder is left out of it");
     const std::vector<std::string> names = SceneList("/nowhere", "/nowhere", kFolder).defaultNames;
-    CHECK(names == std::vector<std::string>({"Pick and place", "Stacking", "Open things", "Lifting test", "Slide test", "Sorting", "Big heap"}));
+    CHECK(names == std::vector<std::string>({"Pick and place", "Stacking", "Open things", "Lifting test", "Slide test", "Sorting", "Big heap",
+                                             "Clear the table", "Cup and balls", "Dominoes", "Over the wall", "Tight spots"}));
     size_t folders = 0;
     for (const auto& entry : std::filesystem::directory_iterator(kFolder)) folders += entry.is_directory();
     CHECK(folders == names.size());
     CHECK(SceneList("/nowhere", "/nowhere").defaultNames.empty());
+
+    test("default worlds: a folder with a world in it is enough to be listed, after those that have their place");
+    {
+        const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("so101-default-worlds-" + std::to_string(getpid()));
+        for (const std::string name : {"Zebra", "Sorting", "A new one", "Pick and place"}) {
+            std::filesystem::create_directories(folder / name);
+            std::filesystem::copy_file(kFolder / "Sorting" / "scene.xml", folder / name / "scene.xml");
+        }
+        std::filesystem::create_directories(folder / "empty");
+        const std::vector<std::string> listed = SceneList("/nowhere", "/nowhere", folder).defaultNames;
+        CHECK(listed == std::vector<std::string>({"Pick and place", "Sorting", "A new one", "Zebra"}));
+        std::filesystem::remove_all(folder);
+    }
 
     test("default worlds: each has the new table, an anchored arm on it and the gravity of Earth, and nothing in anything else");
     for (const std::string& name : names) {
@@ -136,7 +152,7 @@ void testDefaultWorlds() {
     }
 
     test("default worlds: all stays where it is after Play, but for the slide and the heap");
-    for (const std::string name : {"Pick and place", "Stacking", "Open things", "Sorting"}) {
+    for (const std::string name : {"Pick and place", "Stacking", "Open things", "Sorting", "Clear the table", "Cup and balls", "Dominoes", "Over the wall", "Tight spots"}) {
         Playing playing(name);
         playing.run(4);
         for (const std::string& thing : playing.loose()) CHECK_MSG(playing.moved(thing) < 0.001, name + ": " + thing + " " + number(playing.moved(thing)));

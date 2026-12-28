@@ -341,6 +341,11 @@ void Ui::scrollTo(int id, double visibleHeight, double contentHeight, double top
     scroll.contentHeight = contentHeight;
 }
 
+void Ui::scrollUpTo(double y) {
+    Scroll& scroll = scrolls_[scrolling_.back()];
+    scroll.at += y - scroll.area.y;
+}
+
 void Ui::endScroll(double contentHeight, double& wheel) {
     const double kPointsPerWheelStep = 24;
     const double kLeastThumbHeight = 24;

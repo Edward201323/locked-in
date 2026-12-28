@@ -24,7 +24,7 @@ MASS = "Mass in grams"
 BARE_TABLE = O.WIDE_TABLE.replace('painted="true"', 'painted="false"')
 TWO_ARMS = (L.robot(anchored=True), L.robot(OTHER, 0.50, 0.0, turn=(0, 0, 180.0), joints=L.FOLDED, anchored=True), BARE_TABLE)
 REACHES = "pose 0 0 0 70 0 0.35"
-LOOKS = {"home": ["key r", M.THERE], "wrist": ["key 4", "wait 0.6"]}
+LOOKS = {"home": ["key 1", M.THERE], "wrist": ["key 5", "wait 0.6"]}
 
 
 def colors(state: dict) -> dict:
@@ -90,7 +90,7 @@ def weighs_what_is_typed(c, folder: pathlib.Path, port: int, world: str, things:
     Y.write_scene(folder, world, list(things.values()), usual=(L.robot(anchored=True), BARE_TABLE))
     if "file" in things: Y.write_stl(folder / "scenes" / world / "l.stl", Y.L_BOXES)
     names, first = list(things), next(iter(things))
-    pressing = lambda name: ["click-on Play physics", "wait 2", "click-on Pause physics", "wait 0.1", f"state {name}", "click-on Stop physics", "wait 0.1"]
+    pressing = lambda name: ["click-on Play physics", "wait 2", "click-on Pause physics", "wait 0.1", f"state {name}", "click-on Reset", "wait 0.1"]
     run = M.simulate(folder, port, [
         *Y.open_scene(world), *T.SHOW, "state start", *(step for name in names for step in (*O.MENU_TOP, f"click-on {name}", *M.typed(MASS, "100"))), "wait 0.1", "state typed", *pressing("pressing"),
         *O.MENU_TOP, *M.save_as("heavier"), "wait 0.1", *M.NEW, *M.open_world("heavier"), "state opened", *O.MENU_TOP, f"click-on {first}", "click-on Copy", "wait 0.1", "state copied", *pressing("copy_presses"), "key cmd-z", "wait 0.1", "state copy_undone", "quit"], M.STUDIO)
@@ -165,16 +165,15 @@ def locked_with_the_thing(c, root, port):
     folder = M.make_folder(root, "locked", {"wave": M.wave(20)})
     Y.write_scene(folder, "one", [Y.part("block", "box", (0.04,) * 3, (0.30, -0.10, Y.TABLE_TOP))], usual=(L.robot(anchored=True), BARE_TABLE))
     M.give_recordings_to(folder, "one")
-    first = M.simulate(folder, port, [*Y.open_scene("one"), "click-on block", "wheel 1000 600 -400", "wait 0.2", "state scrolled", "click-on Recordings", "click-on wave", "wait 0.1", "state recording", "quit"], M.STUDIO)
+    first = M.simulate(folder, port, [*Y.open_scene("one"), "click-on block", "wheel 1000 600 -400", "wait 0.2", "state scrolled", "quit"], M.STUDIO)
     c.ran_clean(first)
     label = next(text for text in M.texts(first["scrolled"]) if text.words.startswith("Mass"))
     row = (label.top + label.bottom) / 2
     pull = f"drag {label.left + 130:.0f} {row:.0f} {label.left + 210:.0f} {row:.0f}"
-    tick = [] if first["recording"]["with_real_arm"] == "1" else ["click-on Move the real arm"]
     run = M.simulate(folder, port, [
         *Y.open_scene("one"), "state start", "click-on Play physics", "wait 0.1", "state playing", f"click-on {ONE}", "click-on Red", f"click-on {ONE}", "click-on block", "wheel 1000 600 -400", "wait 0.2", pull, "wait 1.6", f"click-on {MASS}", "type ^55", "key enter", "wait 0.1", "state tried",
-        "click-on Stop physics", "wait 0.1", pull, "wait 1.6", "state pulled", "click-on Undo", "wait 0.1", "state again", *O.MENU_TOP,
-        "click-on Recordings", "click-on wave", *tick, "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "click-on Home", "state at_work", f"click-on {ONE}", "click-on Red", f"click-on {ONE}", "click-on table", f"click-on {MASS}", "type ^25000", "key enter", "wait 0.1", "state at_work_tried",
+        "click-on Reset", "wait 0.1", pull, "wait 1.6", "state pulled", "click-on Undo", "wait 0.1", "state again", *O.MENU_TOP,
+        "click-on Recordings", "click-on wave", "tick Move the real arm", "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "click-on Home", "state at_work", f"click-on {ONE}", "click-on Red", f"click-on {ONE}", "click-on table", f"click-on {MASS}", "type ^25000", "key enter", "wait 0.1", "state at_work_tried",
         "click-on Stop: back to rest", "wait-for motors_on 0 30", *O.MENU_TOP, f"click-on {ONE}", "click-on Red", "wait 0.1", "state free", "quit"], M.STUDIO, timeout=150)
     c.ran_clean(run)
     same = lambda a, b: run[a]["materials"] == run[b]["materials"] and colors(run[a]) == colors(run[b]) and run[a]["undo_steps"] == run[b]["undo_steps"]

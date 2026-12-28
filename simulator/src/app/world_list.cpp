@@ -1,12 +1,11 @@
 #include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "home_page.h"
 
 namespace {
-
-const size_t kMostRowsInSight = 6;
 
 // The one that is picked in the list. As long as none is, the one that is open. Empty if there is neither.
 std::string pickedWorld(const WorldsState& worlds, const SceneEditor& editor) {
@@ -18,7 +17,7 @@ void drawList(Column& column, WorldsState& worlds, const SceneEditor& editor, do
     const double kRoomForOpen = 48, kRoomAtRight = 10;
     const std::string picked = pickedWorld(worlds, editor);
     const std::vector<std::string>& names = editor.scenes.names;
-    const VisibleRows rows = beginList(column, worlds.scroll, names.size(), kMostRowsInSight, wheelNotches);
+    const VisibleRows rows = beginList(column, worlds.scroll, names.size(), kMostWorldRows, wheelNotches);
     for (size_t i = 0; i < rows.count; ++i) {
         const std::string& name = names[rows.first + i];
         const double left = column.left + kListEdge, top = rows.top + i * kRowHeight;
@@ -86,6 +85,16 @@ void drawActions(Column& column, PageContext& context, const std::string& name) 
 
 }
 
+const char* const kYourWorlds = "Your worlds";
+
+bool drawListHead(Column& column, double top, const std::string& name, size_t count, bool isOpen) {
+    const double kRoomAtRight = 10;
+    const bool pressed = column.ui.foldingHead(column.left, top, column.width, kListHeadHeight, name, isOpen);
+    column.ui.textEndingAt(column.left + column.width - kRoomAtRight, top, kListHeadHeight, std::to_string(count),
+                           theme::textSize, theme::dim);
+    return pressed;
+}
+
 const char* savedOrNot(const SceneEditor& editor) {
     return editor.hasUnsavedChanges() ? "Not saved" : editor.sceneName().empty() ? "" : "Saved";
 }
@@ -108,6 +117,7 @@ void drawSavingWorld(Column& column, PageContext& context, bool hasOpen) {
         editor.scenes.rescan();
         editor.notice = {};
         menu.section = Section::World;
+        menu.build.foldedSections.erase(kYourWorlds);
     }
     if (button(count - 1, "New", editor.mayLeaveScene())) leaveScene(menu, editor, LeavingScene::To::NewScene);
     column.y += kButtonHeight + 2;
@@ -123,7 +133,14 @@ void drawWorlds(Column& column, PageContext& context) {
     column.title("World");
     drawSavingWorld(column, context, false);
     column.y += kSectionGap;
-    column.caption("Your worlds");
+    std::set<std::string>& folded = context.menu.build.foldedSections;
+    if (drawListHead(column, column.y, kYourWorlds, editor.scenes.names.size(), !folded.count(kYourWorlds)) &&
+        !folded.erase(kYourWorlds)) {
+        folded.insert(kYourWorlds);
+        worlds.renaming = false;
+    }
+    column.y += kListHeadHeight + kGap;
+    if (folded.count(kYourWorlds)) return;
     drawList(column, worlds, editor, context.wheelNotches);
     const std::string picked = pickedWorld(worlds, editor);
     if (picked.empty()) worlds.renaming = false;

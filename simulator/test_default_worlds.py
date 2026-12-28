@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The worlds that come with the program, in the real program: opened, played, stopped, handled by the arm and saved as one's own. Needs no arm; about two minutes.
+"""The worlds that come with the program, in the real program: opened, played, stopped, handled by the arm and saved as one's own. Needs no arm; about three minutes.
 
     python simulator/test_default_worlds.py             # everything
     python simulator/test_default_worlds.py page reach  # only the scenarios whose name contains one of these
@@ -21,7 +21,7 @@ import test_play as Y  # noqa: E402
 import test_play_arm as R  # noqa: E402
 
 FOLDER = HERE / "default_worlds"
-NAMES = ["Pick and place", "Stacking", "Open things", "Lifting test", "Slide test", "Sorting", "Big heap"]
+NAMES = ["Pick and place", "Stacking", "Open things", "Lifting test", "Slide test", "Sorting", "Big heap", "Clear the table", "Cup and balls", "Dominoes", "Over the wall", "Tight spots"]
 TABLE_TOP = 73.0  # centimetres above the floor
 MOVES = {"Slide test", "Big heap"}  # All is at rest after Play in the others.
 WORLD_PAGE = ["click-on World", "wait 0.1"]
@@ -42,7 +42,7 @@ def parts_of(name: str) -> dict:
 
 
 def page(c, root, port):
-    """The World page lists the seven under a heading of their own. A click opens a copy without a name, and what is not saved is asked about first."""
+    """The World page lists all of them under a heading of their own. A click opens a copy without a name, and what is not saved is asked about first."""
     folder, before = M.make_folder(root, "defaults-page", {}), files()
     run = M.simulate(folder, port, [
         "wait 0.3", *WORLD_PAGE, "state empty", "click-on Stacking", "wait 0.1", M.READ, "state opened", "click-on Sorting", "wait 0.1", M.READ, "state other", "click-on Moon", "wait 0.1", "state changed",
@@ -52,7 +52,7 @@ def page(c, root, port):
     c.ran_clean(run)
     words = M.controls(run["empty"])
     at = words.index("Default worlds") if "Default worlds" in words else 0
-    c("they are under a heading of their own, in this order", words[at + 1:at + 8] == NAMES, words)
+    c("they are under a heading of their own, in this order", words[at + 1:at + 1 + len(NAMES)] == NAMES, words)
     c("... below one's own", words.index("Your worlds") < at < words.index("Gravity like on") and M.says(run["empty"], "None yet"), words)
     c("a click opens one", len(M.parts(run["opened"])) == 6 and run["opened"]["status"] == "This is a copy of Stacking.", (run["opened"]["status"], run["opened"]["parts"]))
     c("... which has no name yet, and offers one to save under", run["opened"]["scene"] == "" and M.says(run["opened"], "world-01"), run["opened"]["scene"])
@@ -72,10 +72,10 @@ def page(c, root, port):
     for name, state in run.states.items(): M.is_tidy(c, name, state)
 
 
-def played_and_saved(c, root, port):
+def played_and_saved(c, root, port, names=NAMES[:7]):
     """Each is as its file says. Play, a wait and Stop: all is back to the last digit. A copy that is saved has the same in it."""
     before = files()
-    for name in NAMES:
+    for name in names:
         folder = M.make_folder(root, f"defaults-{NAMES.index(name)}", {})
         run = M.simulate(folder, port, [
             "wait 0.3", *open_default(name), "state opened", "click-on Play physics", "wait 5", "state played", "click-on Reset", "wait 0.1", "state reset", *M.save_as("mine"), "state saved",
@@ -98,17 +98,20 @@ def played_and_saved(c, root, port):
     c("the files that come with the program are as they were", files() == before, "")
 
 
+def played_and_saved_too(c, root, port): played_and_saved(c, root, port, NAMES[7:])
+
+
 WIDEST_GRIP = 0.05  # metres. The fingers open further.
 
 
 def in_reach(c, root, port):
     """By the kinematics of check_fk.py, which shares no code with the program: the gripper gets from above to each thing that is to be handled, and into each bin."""
-    for name in ("Pick and place", "Stacking", "Sorting"):
+    for name in ("Pick and place", "Stacking", "Sorting", "Clear the table", "Cup and balls"):
         parts = parts_of(name)
         for which, part in parts.items():
             x, y = (float(part.get(key)) for key in ("x", "y"))
             wide, deep, high = (float(part.get(key)) for key in ("width", "depth", "height"))
-            into_bin = part.get("shape") == "bin"
+            into_bin = part.get("shape") == "bin" or which == "cup"
             for up in ((0.08,) if into_bin else (0.012, high + 0.05)):
                 try:
                     R.reaching(x, y, up, 0 if up < 0.02 else 10)
@@ -163,7 +166,180 @@ def the_arm_opens_all_three(c, root, port):
         c(f"... and the arm opens it", now[name].now > 0.4, now[name])
 
 
-SCENARIOS = [page, played_and_saved, in_reach, a_block_goes_into_the_bin, the_arm_opens_all_three]
+def both_lists(c, root, port):
+    """However many worlds there are, both headings are in sight at once, in the smallest window too. Each list folds, and one's own scrolls."""
+    mine = [f"mine-{n:02d}" for n in range(1, 41)]
+    for size in ((400, 300), (900, 600), (1280, 800)):
+        folder, what = M.make_folder(root, f"defaults-lists-{size[0]}", {}), f"{size[0]} x {size[1]}"
+        for name in mine:
+            (folder / "scenes" / name).mkdir(parents=True)
+            (folder / "scenes" / name / "scene.xml").write_bytes((FOLDER / "Stacking" / "scene.xml").read_bytes())
+        across = size[0] - 200
+        run = M.simulate(folder, port, [
+            "wait 0.3", *WORLD_PAGE, "state start", f"wheel {across} 260 -7", "wait 0.2", "state scrolled", f"wheel {across} 260 7", f"click {across} {size[1] - 16}" if size[1] < 500 else "click-on Default worlds", "wait 0.2", "state pressed", f"wheel {across} 260 90", "wait 0.2",
+            "click-on Your worlds", "wait 0.2", "state mine_folded", "click-on Your worlds", "wait 0.2", "state open_again", "click-on Play physics", "wait 0.3", "state playing", "click-on Reset", "wait 0.1",
+            "click-on Your worlds", "click-on Home", "wait 0.1", *M.OPEN, "wait 0.1", "state from_home", "quit"], M.STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        first_of = lambda state: [name for name in M.controls(run[state]) if name in mine]
+        for state in ("start", "mine_folded", "open_again", "playing"):
+            c(f"{what}, {state}: both headings are in sight", M.says(run[state], "Your worlds") and M.says(run[state], "Default worlds"), M.texts(run[state]))
+        c(f"{what}: each says how many there are", M.says(run["start"], str(len(mine))) and M.says(run["start"], str(len(NAMES))), M.texts(run["start"]))
+        c(f"{what}: one's own list shows some and scrolls to others", len(first_of("start")) == 6 and first_of("scrolled") and not set(first_of("start")) & set(first_of("scrolled")), (first_of("start"), first_of("scrolled")))
+        if size[1] < 500:
+            c(f"{what}: a press on the lower heading goes to its list", M.says(run["pressed"], "Default worlds") and M.says(run["pressed"], NAMES[0]) and M.says(run["pressed"], NAMES[-1]) and run["pressed"]["picked_world"] == "", (run["pressed"]["picked_world"], M.texts(run["pressed"])))
+        else:
+            c(f"{what}: a press on the lower heading folds its list", M.says(run["start"], NAMES[0]) and not set(NAMES) & set(M.controls(run["pressed"])), M.controls(run["pressed"]))
+        c(f"{what}: one's own fold too, with what is done to them", not first_of("mine_folded") and "Rename" not in M.controls(run["mine_folded"]), M.controls(run["mine_folded"]))
+        c(f"{what}: ... and open again", first_of("open_again") == first_of("start") and "Rename" in M.controls(run["open_again"]), M.controls(run["open_again"]))
+        c(f"{what}: Open on Home shows them, folded or not", run["from_home"]["shown"] == "World" and len(first_of("from_home")) == 6, M.controls(run["from_home"]))
+
+
+def corners(part, grown=(0, 0), aside=(0, 0)) -> list:
+    """Of a box, seen from above, or of what lies so far aside from its middle, in its own axes."""
+    turn = math.radians(float(part.get("turn_z")))
+    wide, deep = (float(part.get(key)) / 2 for key in ("width", "depth")) if grown == (0, 0) else grown
+    return [(float(part.get("x")) + x * math.cos(turn) - y * math.sin(turn), float(part.get("y")) + x * math.sin(turn) + y * math.cos(turn))
+            for x, y in ((aside[0] + a * wide, aside[1] + b * deep) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)))]
+
+
+def overlap(one: list, other: list) -> bool:
+    for shape in (one, other):
+        for (ax, ay), (bx, by) in zip(shape, shape[1:] + shape[:1]):
+            along = [[(by - ay) * x - (bx - ax) * y for x, y in corners_of] for corners_of in (one, other)]
+            if max(along[0]) <= min(along[1]) or max(along[1]) <= min(along[0]): return False
+    return True
+
+
+def ways_to_grip(which: str, parts: dict) -> list[str]:
+    """Along which of its two directions there is room for a finger on both sides: 25 mm deep and 20 mm wide."""
+    part, deep, half_wide = parts[which], 0.025, 0.010
+    others, ways = [corners(other) for name, other in parts.items() if name != which and other.get("shape") != "bin" and float(other.get("height")) > 0.01], []
+    for axis, key in enumerate(("width", "depth")):
+        away = float(part.get(key)) / 2 + deep / 2
+        fingers = [corners(part, (deep / 2, half_wide) if axis == 0 else (half_wide, deep / 2), (side * away, 0) if axis == 0 else (0, side * away)) for side in (-1, 1)]
+        if not any(overlap(finger, other) for finger in fingers for other in others): ways.append(key)
+    return ways
+
+
+def reached(x: float, y: float, up: float, lean: float) -> bool:
+    try:
+        R.reaching(x, y, up, lean)
+        return True
+    except AssertionError:
+        return False
+
+
+def in_reach_past_others(c, root, port):
+    """In the worlds with walls and rows the arm gets to each thing that is to be handled, and there is room for the fingers. In Tight spots just one way is free."""
+    for name in ("Over the wall", "Tight spots", "Dominoes"):
+        parts = parts_of(name)
+        for which, part in parts.items():
+            x, y, high = (float(part.get(key)) for key in ("x", "y", "height"))
+            if part.get("anchored") == "true" and which != "goal": continue
+            c(f"{name}: the arm gets to the {which}, and over it", reached(x, y, high / 2, 0) and reached(x, y, high + 0.05, 10), (x, y))
+            if which == "goal": continue
+            ways = ways_to_grip(which, parts)
+            c(f"{name}: ... which is narrow enough, with room for the fingers", ways and min(float(part.get(key)) for key in ways) <= WIDEST_GRIP, ways)
+            if name == "Tight spots": c(f"{name}: ... in one way and not in the other", len(ways) == 1, ways)
+    wall = parts_of("Over the wall")["wall"]
+    top = float(wall.get("height"))
+    c("Over the wall: the arm gets over the wall with a block", reached(float(wall.get("x")) - 0.03, float(wall.get("y")), top + 0.05, 20), top)
+
+
+def place_of(part) -> tuple[float, float]: return float(part.get("x")), float(part.get("y"))
+
+
+def around_sides(x: float, y: float, side: float, up: float, lean: float, turned: float) -> list[float]:
+    """The pose with a thing of that size there between the open fingers, which open along the way outwards from the shoulder, turned by so many degrees."""
+    begin = R.beside(x, y, side, up, lean)
+    way = math.radians(turned) + math.atan2(y, x - A.SHOULDER)
+
+    def off(pose):
+        links = R.check_fk.expected([*pose, R.OPEN])
+        tip, opens, ahead = links["gripper_frame_link"][:3, 3], links["gripper_link"][:3, 0], -links["gripper_link"][:3, 2]
+        beside = side / 2 + 0.003
+        leans = math.degrees(math.atan2(ahead[0] * x + ahead[1] * y, -ahead[2] * math.hypot(x, y)))
+        return [100 * (tip[0] + beside * math.cos(way) - x), 100 * (tip[1] + beside * math.sin(way) - y), 100 * (tip[2] - up), 0.05 * (leans - lean), 3 * (opens[0] * math.sin(way) - opens[1] * math.cos(way))]
+    found = R.least_squares(off, [*begin[:4], begin[4] - turned])
+    assert found.cost < 0.02, (x, y, up, lean, turned, found.x, found.cost)
+    return [*found.x, R.OPEN]
+
+
+def carrying(part, to, over: float, lean: float, down: float) -> list:
+    """The keys of a motion that takes a thing by two of its sides, lifts it so high, and lets go of it so high over another place."""
+    at, side = place_of(part), float(part.get("width"))
+    pan = math.degrees(math.atan2(at[1], at[0] - A.SHOULDER))
+    turned = 0 if part.get("shape") in ("ball", "cylinder", "cup") else (45 + float(part.get("turn_z")) - pan) % 90 - 45
+    low, above, high, there, there_low = (around_sides(*where, side, up, leans, turned) for where, up, leans in ((at, 0.012, 0), (at, float(part.get("height")) + 0.02, 5), (at, over, lean), (to, over, lean), (to, down, 0 if down < 0.05 else lean)))
+    shut = lambda pose: R.with_gripper(pose, R.SHUT)
+    return [(1.8, high), (0.7, above), (0.7, low), (0.3, low), (1, shut(low)), (0.4, shut(low)), (1.2, shut(high)), (1.5, shut(there)), (0.8, shut(there_low)), (0.3, shut(there_low)), (0.5, there_low), (0.8, there)]
+
+
+def on_screen(c, root, port, name: str, keys: list, looks_at: float = 0) -> tuple[dict, dict, dict]:
+    """Plays a motion in one of the worlds with physics on, on the arm on screen only: where all is before it, at some second of it, and after it."""
+    samples = R.motion(*keys, (1.5, keys[-1][1]))
+    folder = M.make_folder(root, "defaults-" + name.replace(" ", "-"), {"shown": samples})
+    run = M.simulate(folder, port, ["wait 0.3", *open_default(name), *R.on_screen_only("shown"), "state start", "click-on Play physics", *R.PLAY, f"wait {looks_at:.1f}", "state during", "shot during", f"wait {R.lasts(samples) - looks_at + 0.5:.1f}", "state end", "shot end", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c(f"{name}: the real arm is out of it", all(run[state][key] == "0" for state in ("start", "during", "end") for key in ("with_real_arm", "edit_real_arm", "motors_on")), [run["start"].get(key) for key in ("with_real_arm", "edit_real_arm", "motors_on")])
+    return tuple(Y.places(run[state]) for state in ("start", "during", "end"))
+
+
+def others_stay(c, name: str, start: dict, end: dict, handled) -> None:
+    moved = {which: end[which].from_(start[which]) for which in parts_of(name) if which not in handled}
+    c(f"{name}: all else is where it was", max(moved.values()) < 0.003, moved)
+
+
+def a_ball_goes_into_the_cup(c, root, port):
+    name, which = "Cup and balls", "green ball"
+    parts = parts_of(name)
+    start, _, end = on_screen(c, root, port, name, carrying(parts[which], place_of(parts["cup"]), 0.115, 10, 0.10))
+    ball, cup = end[which], end["cup"]
+    c(f"{name}: the ball is in the cup", math.hypot(ball.x - cup.x, ball.y - cup.y) < 0.05 - 0.016 and abs(ball.z - start[which].z) < 0.01, (ball, cup))
+    c(f"{name}: ... which stands", cup.upright() < 1 and cup.from_(start["cup"]) < 0.02, cup)
+    others_stay(c, name, start, end, (which, "cup"))
+
+
+def the_table_gets_cleared(c, root, port):
+    name, which = "Clear the table", "wood block"
+    parts = parts_of(name)
+    start, _, end = on_screen(c, root, port, name, carrying(parts[which], place_of(parts["bin"]), 0.12, 20, 0.11))
+    block, bin_ = end[which], place_of(parts["bin"])
+    c(f"{name}: the block is in the bin", math.hypot(block.x - bin_[0], block.y - bin_[1]) < 0.08 and block.z - start[which].z < 0.03, (start[which], block))
+    others_stay(c, name, start, end, (which,))
+
+
+def a_block_goes_over_the_wall(c, root, port):
+    name, which = "Over the wall", "blue block"
+    parts = parts_of(name)
+    start, during, end = on_screen(c, root, port, name, carrying(parts[which], place_of(parts["goal"]), 0.13, 20, 0.02), 6.8)
+    block, goal = end[which], place_of(parts["goal"])
+    c(f"{name}: the block is lifted higher than the wall", during[which].z - start[which].z > float(parts["wall"].get("height")), (start[which], during[which]))
+    c(f"{name}: ... and stands on the goal behind it", math.hypot(block.x - goal[0], block.y - goal[1]) < 0.04 and abs(block.z - start[which].z - 0.004) < 0.002, (block, goal))
+    others_stay(c, name, start, end, (which,))
+
+
+def all_dominoes_fall(c, root, port):
+    name, parts = "Dominoes", parts_of("Dominoes")
+    x, y = place_of(parts["domino-1"])
+    away, degrees = math.hypot(x - A.SHOULDER, y), math.degrees(math.atan2(y, x - A.SHOULDER))
+    at = lambda more, up, lean=0: R.reaching(A.SHOULDER + away * math.cos(math.radians(degrees + more)), away * math.sin(math.radians(degrees + more)), up, lean, 0)
+    start, _, end = on_screen(c, root, port, name, [(2, at(-18, 0.10, 10)), (1, at(-18, 0.035)), (0.3, at(-18, 0.035)), (1.2, at(1, 0.035)), (1, at(-18, 0.035))])
+    leans = {which: round(end[which].upright()) for which in parts}
+    c(f"{name}: all stand at first", max(start[which].upright() for which in parts) < 0.1, "")
+    c(f"{name}: one push, and all of them fall", min(leans.values()) > 45, leans)
+
+
+def out_of_tight_spots(c, root, port):
+    name, parts = "Tight spots", parts_of("Tight spots")
+    row, slot = (carrying(parts[which], place_of(parts[which]), 0.09, 10, 0.014) for which in ("orange block", "green block"))
+    start, during, end = on_screen(c, root, port, name, [*row, *slot], 6.3)
+    c(f"{name}: the block in the middle of the row is lifted", during["orange block"].z - start["orange block"].z > 0.04, (start["orange block"], during["orange block"]))
+    c(f"{name}: ... and those beside it stay", max(during[which].from_(start[which]) for which in ("red block", "yellow block")) < 0.003, during)
+    others_stay(c, name, start, end, ("orange block", "green block"))
+
+
+SCENARIOS = [page, both_lists, played_and_saved, played_and_saved_too, in_reach, in_reach_past_others, a_block_goes_into_the_bin, the_arm_opens_all_three, a_ball_goes_into_the_cup, the_table_gets_cleared, a_block_goes_over_the_wall, all_dominoes_fall, out_of_tight_spots]
 
 
 if __name__ == "__main__":
