@@ -302,8 +302,9 @@ void testSharpness() {
                                                 {finished.data(), kWidth, kHeight});
         CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
     });
-    test("job: as many things as four arms have are as sharp as a few while they move", [] {
+    test("job: among hundreds of things, as many as four arms have are as sharp as a few while they move", [] {
         const int kWidth = 2560, kHeight = 1600, kAcross = 16, kThingsOfFourArms = 148;
+        const int kThingsOutOfSight = 300;
         const View view = viewOf({0, -0.55, 0.45}, {0, 0.02, 0}, 0.6, kWidth, kHeight);
         const Settings settings = fewThreads();
         const auto at = [piece = std::shared_ptr<const Shape>(ball(0.012f, 24).shape())](int i) {
@@ -311,6 +312,10 @@ void testSharpness() {
             floorOf(*world, 0.385f);
             evenRoom(*world, 0.25f);
             const int shape = world->add(piece);
+            for (int thing = 0; thing < kThingsOutOfSight; ++thing) {
+                const double x = (thing % kAcross - 7.5) * 0.03, y = (thing / kAcross - 9.5) * 0.03;
+                world->place(shape, translation({x, y, -0.5}), kGreyPlastic);
+            }
             for (int thing = 0; thing < kThingsOfFourArms; ++thing) {
                 const double x = (thing % kAcross - 7.5) * 0.03, y = (thing / kAcross - 4.5) * 0.04;
                 world->place(shape, translation({x + 0.0006 * i, y, 0.012}), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain});
@@ -323,7 +328,7 @@ void testSharpness() {
         CHECK(preview.render(at(0), view, settings, 45, PreviewKind::StandingStill, nullptr));
         waitUntilScalerIsMade();
         for (int i = 1; i <= 40; ++i) {
-            CHECK(preview.render(at(i), view, settings, 5, PreviewKind::WhileMoving, nullptr));
+            CHECK(preview.render(at(i), view, settings, 12, PreviewKind::WhileMoving, nullptr));
         }
         CHECK_MSG(preview.width() == kWidth && preview.height() == kHeight,
                   "only " + number(preview.width()) + " pixels wide");
