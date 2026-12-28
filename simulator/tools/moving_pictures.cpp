@@ -77,6 +77,8 @@ const std::map<std::string, Scene> kScenes = {
     {"home-work", {false, 5.0}},
     {"home-swing", {false, 12.2}},
     {"side-swing", {false, 15.4, -90, 12}},
+    {"front-work", {false, 5.0, 0, 12}},
+    {"top-work", {false, 5.0, -90, 89}},
     {"near-turn", {false, 24.6, -35, 24, 0.5, 9, true}},
     {"close-turn", {false, 24.6, -35, 24, 0.2, 9, true}},
     {"metal-work", {false, 5.0, -35, 24, 0.6, 0, false, true}},
