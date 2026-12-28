@@ -77,3 +77,11 @@ target_compile_options(scenes PRIVATE -Wall -Wextra)
 target_compile_definitions(scenes PRIVATE
   TEST_URDF="${SIMULATOR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${SIMULATOR}/joint_map.txt")
+
+add_executable(odd_starts odd_starts.cpp)
+target_link_libraries(odd_starts PRIVATE arm)
+target_link_options(odd_starts PRIVATE -static)
+target_compile_options(odd_starts PRIVATE -Wall -Wextra)
+target_compile_definitions(odd_starts PRIVATE
+  TEST_URDF="${SIMULATOR}/model/so101_new_calib.urdf"
+  TEST_JOINT_MAP="${SIMULATOR}/joint_map.txt")
