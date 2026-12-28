@@ -192,6 +192,7 @@ private:
         Vec3 normal;
         double friction = 0, restitution = 0;
         double rollingLever = 0;  // The most turning moment that resists rolling, for each newton that presses.
+        bool isOnEdge = false;    // Or on a corner: nothing round touches.
         Vec3 rolled;
         bool touches = false;
         bool presses = false;      // In the last step, or so far in this one.

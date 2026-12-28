@@ -13,13 +13,15 @@ Checked: main at `a7627ae`. Compared with MuJoCo 4.2.0 and with formulas. Then t
 - **The faster physics** takes the time back that this cost: the slowest moments of 240 random heaps take about half as long as before it, and no fault comes more often. See the state below.
 
 ## State on 27 December 2026
-Local branch `windows-faster`, on top of main at `b01cbf6`: the change to hard hits, nine commits that make the physics faster, and one with tests. It has not been on a Mac.
+Local branch `windows-rest`, on top of `64c80aa`: heaps come to rest, and things that lean over an edge no longer sink in. Two commits with tests and two with physics. They have not been on a Mac.
 
-**Passed on this laptop:** all 28 groups of `physics_tests`; both marks with and without `looked-at`; 4,000 random heaps of each kind (`counts.md`); the 17 runs of the real arm, each off by the same in degrees and volts as before in every digit printed.
+**Passed on this laptop:** all 29 groups of `physics_tests`; both marks with and without `looked-at`; the counts in `counts.md`, "Heaps that come to rest".
+
+**Missed:** the 1 cm heap of `--timing` takes 2.80 ms, where 2.34 is allowed. The other three limits hold.
 
 **Not run:** `simulator_tests` (`touches` too), `pathtracer_tests`, the Python suites, the build with Apple's clang, and the speed on a Mac. They need the Mac's own headers, window or graphics.
 
-**What moves differently:** the five commits from `668551e` to `96a5134` keep every bit. From `a1f7ead` on lively scenes differ, and from `599fc4a` on so do an arm that hits something and the calm scene of 48 things. An arm that touches nothing moves as before to the last bit.
+**What moves differently:** all in which something stands on an edge or a corner, or leans over one. `--mark` is 10084638452081876631 here and `--mark hinges` 10070200227035428467. The second one changes too, as in 2 % of all positions the lowest corner of a piece of the arm did not count. Of the 17 runs of the real arm 15 are the same in every digit. In the other two a joint is off from before by at most 0.14 and 0.19 degrees.
 
 ## Still to do: odd starts and what else is known to go wrong
 Nothing of this is begun. In this order:
@@ -40,6 +42,8 @@ Nothing of this is begun. In this order:
 4. An arm that begins pressed into the table moves too fast at first.
 5. Two mixed heaps, 342868508938759 and 459600699747451, where a light ball goes below the floor under something several hundred times as heavy.
 6. Last: long planks in one row that hit hard gain a little energy in 9 of 200 tries, 0.067 J at most. If the cure slows every scene by more than 2 %, leave it.
+
+**A known weak point, left as it is:** about 1 heap of 1 m things in 700 never comes to rest (11 of 7,500 others and 1 of the 2,000 starts of the test's heap are awake after 50 s). Something in it shivers on the spot at 1 to 4 mm/s, and 3 mm/s counts as still. Before the cure it was 79 and 12.
 
 ## 1. The tests on Windows
 95 tests in 21 groups, 0 failed. `--mark` is 3164999402083346149 here, the same in two runs. It need not be the Mac's number, as the two computers round the last digit differently.

@@ -181,6 +181,7 @@ struct Joint {
     bool mayHit = false;
     bool isLinked = false;  // One of the two hangs on a hinge.
     bool isPrepared = false;  // See prepareToPush.
+    bool isOnEdge = false;
     int a = 0, b = 0, contact = 0;
     double mostPushed = INFINITY;  // Newton seconds in one part of a step, at each point.
     Vec3 across1, across2;
@@ -318,7 +319,9 @@ void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
 
 void resistRolling(Joint& joint, Row* rows, Mover& a, Mover& b) {
     double load = 0;
-    for (int i = 0; i < joint.count; ++i) load += rows[i].pushed;
+    int pressing = 0;
+    for (int i = 0; i < joint.count; ++i) load += rows[i].pushed, pressing += rows[i].pushed > 0;
+    if (joint.isOnEdge && pressing > 2) load = 0;  // It lies flat, and those points keep it from turning already.
     if (load == 0 && dot(joint.rolled, joint.rolled) == 0) return;
     if (load > 0) prepareToPush(joint, rows, a, b);
     Vec3 wanted = joint.rolled - joint.rollingMass * (b.spin - a.spin);
@@ -1206,7 +1209,13 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
     contact.friction = frictionBetween(pieceA.material, pieceB.material);
     contact.restitution = restitutionBetween(pieceA.material, pieceB.material);
     const double radiusA = rollingRadius(placedA, points.normal), radiusB = rollingRadius(placedB, points.normal);
-    const double radius = radiusA > 0 && radiusB > 0 ? std::min(radiusA, radiusB) : std::max(radiusA, radiusB);
+    double radius = radiusA > 0 && radiusB > 0 ? std::min(radiusA, radiusB) : std::max(radiusA, radiusB);
+    // An edge or a corner is pressed a little flat, and so resists turning too, here as much as a ball of that size. If nothing did,
+    // what stands on two of them would rock or spin for minutes. An arm has its own friction.
+    if (radius == 0 && !isInTree(bodies_[contact.bodyA]) && !isInTree(bodies_[contact.bodyB])) {
+        radius = std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide) / 2;
+        contact.isOnEdge = true;
+    }
     contact.rollingLever = radius * rollingResistanceBetween(pieceA.material, pieceB.material);
     if (before) contact.sinceSeconds = before->sinceSeconds, contact.stops = before->stops;
 
@@ -1314,7 +1323,7 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         joint.across1 = normalize(cross(joint.normal, std::fabs(joint.normal.x) < 0.6 ? Vec3{1, 0, 0} : Vec3{0, 1, 0}));
         joint.across2 = cross(joint.normal, joint.across1);
         joint.friction = contact.friction, joint.restitution = contact.restitution;
-        joint.rollingLever = contact.rollingLever;
+        joint.rollingLever = contact.rollingLever, joint.isOnEdge = contact.isOnEdge;
         joint.isLinked = a.linkage || b.linkage;
         const int inWay = inWayOfArmOnPath(joint.a, joint.b);
         const bool isStuck = inWay >= 0 && bodies_[treeOf(inWay)].motion == Motion::Still;

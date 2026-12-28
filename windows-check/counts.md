@@ -99,6 +99,56 @@ For the wobbles p = 0.90 (alike) and 0.75 (mixed), counting only the heaps in wh
 
 The limit of `--timing` is 2, which this laptop misses in the bold lines, before and after. The 1 cm heap is a matter of luck to some degree: with gravity changed by a hair it takes 2.15 to 2.89 now and 2.29 to 2.82 in the old version, 2.43 and 2.47 on average. Over 60 other random starts it takes about a fifth longer than the old version, and the change to hard hits took two thirds longer.
 
+# Heaps that come to rest, 27 December
+"Before" is `64c80aa`, "after" is `e20d7ba`. All counts here are of the number of heaps named, not per 10,000.
+
+**Two causes.** Only balls and the round side of cylinders resisted turning. What stood on two edges or corners rocked or spun for minutes and kept its whole heap awake. And where a flat side touched something, only the corners over that side counted. A cylinder that leaned over an edge, its lowest point beside it, sank in.
+
+**Awake inside the box.** 30 things in a box. Those that fell out of the overfull box and roll about on the floor are counted apart:
+
+| Heap | after | before | after the cure |
+|---|---|---|---|
+| that of the test, 1 m, 2,000 starts moved by a hair | 12 s | 42 | 11 |
+| | 20 s | 20 | 3 |
+| | 50 s | 12 | 1 |
+| 7,500 others, 1 m | 12 s | 243 | 98 |
+| | 20 s | 119 | 21 |
+| | 50 s | 79 | 11 |
+| 3,000 others, 1 / 4 / 20 cm | 6.6 / 7.2 / 8.7 s | 19 / 21 / 43 | 4 / 5 / 10 |
+
+Of the 7,500, 276 more were awake after 12 s before, and 263 are now, only because of what rolls outside. What is left is mostly a ball or a cylinder that fell late and really rolls. 11 of 7,500 never stop: something in them shivers on the spot at 1 to 4 mm/s, where 3 mm/s counts as still. The limit for "still" was not touched.
+
+**Depth at rest**, 600 heaps of each size, heaps with something deeper than allowed: 1 and 4 cm 0 before and after, 20 cm 2 and 0, 30 cm 8 and 0, 1 m 40 and 0. The deepest was 19 times the allowed depth before, and is 0.90 of it now.
+
+**The 4,000 scattered heaps of each kind:**
+
+| Fault | alike before | after | mixed before | after |
+|---|---|---|---|---|
+| over 5 mm deep for a moment | 15 | 11 | 82 | 79 |
+| stuck at the end, over 2 x the allowed depth | 5 | 1 | 36 | 29 |
+| sticks through a wall at the end | 0 | 0 | 1 | 1 |
+| sticks through a wall for a moment | 9 | 2 | 10 | 9 |
+| awake at the end | 95 | 77 | 211 | 170 |
+| gained over 1 % energy | 0 | 0 | 0 | 1 |
+
+The one that gains energy is heap 1042635547403107 mixed, in which two bins get caught in each other. Started 400 times with every thing moved by up to 1 mm, it does so 19 times before and 19 times after. So it is not from the cure.
+
+Sticks and rods get out of a closed box as often as before, within chance.
+
+**Time**, one core, nothing else running, in ms:
+
+| | limit | before | after |
+|---|---|---|---|
+| calm scene of 48 things | 0.645 | 0.603 | 0.604 |
+| the default world "Big heap", slowest 1/60 s | 5.6 | | 4.98 |
+| 120 alike heaps, middle and 90 of 100 | 0.97, 2.54 | | 0.80, 2.25 |
+| 120 mixed heaps, middle and 90 of 100 | 1.13, 2.63 | | 1.03, 2.50 |
+| 1 cm heap of `--timing` | 2.34 | 2.47 | **2.80** |
+| the same, 40 starts with gravity changed by a hair, on average | | 2.41 | 2.50 |
+| 40 other heaps of 1 cm, on average | | 2.52 | 2.51 |
+
+So the 1 cm heap of `--timing` **misses its limit**. That one heap got 0.09 ms slower (give or take 0.03), and its exact start is one of the slow ones. Other heaps did not (-0.01, give or take 0.04), and all steps together take as long as before.
+
 # Counts from before the change
 
 These helped to choose it. "Finer" stands for a copy of the simulator that cuts the step of the whole world (`finer_steps.py`), not for what was built.

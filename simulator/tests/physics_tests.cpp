@@ -273,8 +273,8 @@ struct OnSlope {
 };
 
 OnSlope putOnSlope(ShapePtr shape, double lowestToMiddle, double degrees, double friction, double seconds,
-                   double shapeTurnDegrees = 0) {
-    Scene scene(false, {0, 0, -kGravity}, false);
+                   double shapeTurnDegrees = 0, bool letsThingsSleep = false) {
+    Scene scene(letsThingsSleep, {0, 0, -kGravity}, false);
     const double size = 2 * lowestToMiddle;
     const Quat slope = turnedBy({0, 1, 0}, degrees);
     const Vec3 up = mat3Of(slope).z;
@@ -550,6 +550,76 @@ ShapePtr randomShape(Random& random, double size) {
     return box({side(), side(), side()});
 }
 
+void testSlowThings() {
+    test("sleep: a box on a slope 0.1 degrees steeper than friction holds slides on, and a ball rolls down one that hardly falls");
+    for (double size : sizes()) {
+        const double seconds = 4, friction = 0.4;
+        const double slope = std::atan(friction) + 0.1 * kRadiansPerDegree;
+        const double slid = putOnSlope(box(cube(size)), size / 2, slope / kRadiansPerDegree, friction, seconds, 0, true).slid;
+        const double slides = kGravity * (std::sin(slope) - friction * std::cos(slope)) * seconds * seconds / 2;
+        CHECK_MSG(std::fabs(slid / slides - 1) < 0.1, sizeName(size) + "the box slid " + number(slid) + " m, formula " + number(slides));
+        const double slight = std::atan(1.15 * Material().rollingResistance);
+        const double rolled = putOnSlope(ball(cube(size)), size / 2, slight / kRadiansPerDegree, 1, seconds, 0, true).slid;
+        const double rolls = 5.0 / 7 * kGravity * (std::sin(slight) - Material().rollingResistance * std::cos(slight)) * seconds * seconds / 2;
+        CHECK_MSG(std::fabs(rolled / rolls - 1) < 0.1, sizeName(size) + "the ball rolled " + number(rolled) + " m, formula " + number(rolls));
+    }
+    test("sleep: a box whose middle is a fiftieth of its side past the edge it stands on tips off, and one as far inside stays");
+    for (double size : sizes()) {
+        for (double past : {-0.02, 0.02}) {
+            Scene scene;
+            scene.add(box({2 * size, 2 * size, size}), {{-size, 0, size / 2}, {}}, tableTop(), Motion::Still);
+            const int body = scene.add(box(cube(size)), {{past * size, 0, 1.5 * size}, {}});
+            scene.run(4);
+            const bool isUp = scene.world.pose(body).position.z > 1.4 * size;
+            CHECK_MSG(isUp == (past < 0), sizeName(size) + number(past) + " of its side past it: its middle is at " +
+                                              number(scene.world.pose(body).position.z / size) + " sides");
+        }
+    }
+    test("sleep: a ball that nothing slows down rolls on at 2 mm/s");
+    for (double size : sizes()) {
+        Scene scene;
+        Material smooth;
+        smooth.rollingResistance = 0;
+        scene.add(table({3, 3, 0.1}, 0.03), {{0, 0, 0.05}, {}}, smooth, Motion::Still);
+        const double speed = 0.002;
+        const int body = scene.add(ball(cube(size)), {{0, 0, 0.1 + size / 2}, {}}, smooth, Motion::Free, {speed, 0, 0},
+                                   {0, speed / (size / 2), 0});
+        scene.run(10);
+        CHECK_MSG(std::fabs(scene.world.pose(body).position.x / (10 * speed) - 1) < 0.05,
+                  sizeName(size) + "it went " + number(scene.world.pose(body).position.x * 1000) + " mm");
+    }
+}
+
+// Four blocks of different heights fill a narrow pit, and a thing falls onto them. It comes to rest on edges and corners.
+bool comesToRestOnBlocks(double size, uint64_t seed, double seconds) {
+    Random random(seed);
+    Scene scene;
+    const double inner = 2 * size, height = 4 * size;
+    for (int side = 0; side < 4; ++side) {
+        const Quat turn = turnedBy({0, 0, 1}, 90 * side);
+        scene.add(box({size, inner + 2 * size, height}), {mat3Of(turn) * Vec3{(inner + size) / 2, 0, height / 2}, turn},
+                  tableTop(), Motion::Still);
+    }
+    for (int i = 0; i < 4; ++i) {
+        const double high = random.between(0.1, 0.9) * size;
+        scene.add(box({size, size, high}), {{(i % 2 - 0.5) * size, (i / 2 - 0.5) * size, high / 2}, {}}, tableTop(), Motion::Still);
+    }
+    const ShapePtr shape = randomShape(random, size);
+    const Quat turn = randomTurn(random);
+    const double x = random.between(-0.05, 0.05) * size, y = random.between(-0.05, 0.05) * size;
+    const int body = scene.add(shape, {{x, y, 2 * size}, turn});
+    scene.run(seconds);
+    return scene.world.isAsleep(body);
+}
+
+void testRestOnEdges() {
+    // Without anything that resists turning on an edge 19 of them still rock or spin then, and most of those for minutes.
+    test("sleep: of 2000 things of 1 m that fall onto the edges of blocks nearly all are at rest after 20 s");
+    int awake = 0;
+    for (int i = 0; i < 2000; ++i) awake += !comesToRestOnBlocks(1, 1000 + i, 20);
+    CHECK_MSG(awake <= 5, number(awake) + " are awake");
+}
+
 // A box without a lid, and shapes above it that fall in.
 void fillHeap(Scene& scene, int count, double size, uint64_t seed) {
     Random random(seed);
@@ -579,6 +649,29 @@ void testDepth() {
             CHECK_MSG(depth.shareOfAllowed <= 1, sizeName(size) + resting.name + ": " + number(depth.metres * 1000) + " mm");
         }
     }
+    test("depth: of 5000 things let down onto a box, over its edges too, the points where they touch show how deep each is");
+    Random random(17);
+    int missed = 0;
+    double mostMissed = 0;
+    for (int i = 0; i < 5000; ++i) {
+        const double size = 0.3, wanted = -0.001;
+        const ShapePtr below = box({size, size, size}), above = randomShape(random, size);
+        const Placed lies{below.get(), {}, {}};
+        const Vec3 over{random.between(-0.9, 0.9) * size, random.between(-0.9, 0.9) * size, 2 * size};
+        Placed comes{above.get(), over, mat3Of(randomTurn(random))};
+        Nearest near = nearest(lies, comes, {});
+        for (int k = 0; k < 20 && near.normal.z > 0.1 && std::fabs(near.gap - wanted) > 1e-6; ++k) {
+            comes.position.z -= (near.gap - wanted) / near.normal.z;
+            near = nearest(lies, comes, near.normal);
+        }
+        if (std::fabs(near.gap - wanted) > 1e-6) continue;  // It passes beside the box.
+        const ContactPoints points = contactPoints(lies, comes, near, 0.0001);
+        double deepest = 1;
+        for (int k = 0; k < points.count; ++k) deepest = std::min(deepest, points.points[k].gap);
+        missed += deepest > near.gap + 0.0003;
+        mostMissed = std::max(mostMissed, deepest - near.gap);
+    }
+    CHECK_MSG(missed == 0, number(missed) + " show less, by up to " + number(mostMissed * 1000) + " mm");
     test("depth: in a heap too, and nothing gets out of its box");
     for (double size : sizes()) {
         Scene scene;
@@ -1496,6 +1589,7 @@ int main(int argc, char** argv) {
     const std::pair<const char*, std::function<void()>> parts[] = {
         {"drop bounce", testFalling}, {"slope tipping", testSlopes},   {"rolling", testRolling},
         {"stack", testStacks},        {"sleep", testSleep},            {"depth heap", testDepth},
+        {"sleep slow", testSlowThings}, {"sleep edges", testRestOnEdges},
         {"fast", testFast},           {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},

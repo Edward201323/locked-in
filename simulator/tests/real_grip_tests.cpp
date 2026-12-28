@@ -472,13 +472,13 @@ struct Held {
     double newtons = 0, millimetresUp = 0, jawDegrees = 0, deepest = 0, fastest = 0;
 };
 // By the sliders the jaw has its motor from the start. The other joints are held just where they are led then too, or the arm would sag
-// and take the thing somewhere else between its fingers.
-Held holds(const Loose& thing, double grams, double shutDegrees, bool isMeasured) {
+// and take the thing somewhere else between its fingers. `beside` is how far the thing stands from where the gripper goes for it.
+Held holds(const Loose& thing, double grams, double shutDegrees, bool isMeasured, Vec3 beside = {}) {
     const Vec3 at{0.24, 0, thing.high / 2};
     const std::vector<double> open = around(at, thing.wide, 60), up = around(at + Vec3{0, 0, 0.05}, thing.wide, 60);
     ArmScene scene(open);
     BodyPlan plan = thing.plan;
-    plan.pose = {at, {}};
+    plan.pose = {at + beside, {}};
     if (grams > 0) {
         const physics::Mass own = physics::massOf(plan.pieces);
         const double heavier = grams / 1000 / own.kg;
@@ -509,6 +509,16 @@ Held holds(const Loose& thing, double grams, double shutDegrees, bool isMeasured
     return held;
 }
 
+// The heaviest that it lifts, in grams, if every lighter one is held too.
+double heaviestHeld(const Loose& thing, bool isMeasured, Vec3 beside) {
+    double low = 1, high = 3000;
+    while (high / low > 1.03) {
+        const double grams = std::sqrt(low * high);
+        (holds(thing, grams, shutOnAir() / kRadiansPerDegree, isMeasured, beside).millimetresUp > 40 ? low : high) = grams;
+    }
+    return low;
+}
+
 void testHoldsAsFirmly() {
     test("real grip: a jaw that follows the real one holds things as firmly as one that the sliders shut just as far");
     for (const Loose& thing : looseThings()) {
@@ -525,17 +535,20 @@ void testHoldsAsFirmly() {
             CHECK_MSG(byHand.deepest < 1.1 * bySliders.deepest + 5e-5, name + ": " + number(byHand.deepest) + " m deep by hand, " + number(bySliders.deepest));
             CHECK_MSG(byHand.fastest < 1.1 * bySliders.fastest + 0.02, name + ": " + number(byHand.fastest) + " m/s by hand, " + number(bySliders.fastest));
         }
-        double most[2]{};
+        // Not every lighter one is held. A cup slips now and then from two thirds of the heaviest on, and one that does ends the search
+        // too soon. So it is done from seven places, and the means count.
+        const int kPlaces = 7;
+        double mean[2]{};
         for (const bool isMeasured : {false, true}) {
-            double low = 1, high = 3000;
-            while (high / low > 1.03) {
-                const double grams = std::sqrt(low * high);
-                (holds(thing, grams, shutOnAir() / kRadiansPerDegree, isMeasured).millimetresUp > 40 ? low : high) = grams;
+            std::printf("      %-4s, shut all the way %s: it lifts up to", thing.name, isMeasured ? "by hand       " : "by the sliders");
+            for (int place = 0; place < kPlaces; ++place) {
+                const double grams = heaviestHeld(thing, isMeasured, {(place - kPlaces / 2) * 0.0001, 0, 0});
+                mean[isMeasured] += grams / kPlaces;
+                std::printf(" %.0f", grams);
             }
-            most[isMeasured] = low;
+            std::printf(" g, on average %.0f g\n", mean[isMeasured]);
         }
-        std::printf("      %-4s, shut all the way: it lifts up to %.0f g by the sliders and %.0f g by hand\n", thing.name, most[0], most[1]);
-        CHECK_MSG(most[1] > 0.9 * most[0], name + ": only " + number(most[1]) + " g by hand, " + number(most[0]) + " by the sliders");
+        CHECK_MSG(mean[1] > 0.9 * mean[0], name + ": only " + number(mean[1]) + " g by hand, " + number(mean[0]) + " by the sliders");
     }
 }
 
