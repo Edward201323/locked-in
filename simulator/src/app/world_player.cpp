@@ -65,6 +65,7 @@ void WorldPlayer::show(const fs::path& file, How how) {
     if (isOpening() || !whyNotShow().empty()) return;
     close();
     session_.notice = {};
+    editor_.notice = {};
     const std::string name = file.stem().string();
     opening_.start("Opening " + name + "...",
                    [this, file, how, name, robot = editor_.robot(), firstId = editor_.takeIdsForWorld(), around = editor_.layout(),
