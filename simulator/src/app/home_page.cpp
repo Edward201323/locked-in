@@ -96,7 +96,7 @@ void drawFilesQuestion(Column& column, BuildState& build, SceneEditor& editor) {
 
 // What is typed was for what was picked before.
 void followSelection(Ui& ui, BuildState& build, const SceneEditor& editor) {
-    const int id = editor.selected() ? editor.selected()->id : 0;
+    const int id = editor.lampIsPicked() ? SceneEditor::kLamp : editor.selected() ? editor.selected()->id : 0;
     if (build.partShown == id) return;
     build.partShown = id;
     build.scrollsToPicked = true;

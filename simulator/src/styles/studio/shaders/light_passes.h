@@ -305,6 +305,7 @@ uniform float uSkyAtHorizon;
 uniform float uSkyAddedOverhead;
 uniform vec3 uLightOnMiddle;
 uniform float uRoughness;
+uniform int uRays;
 
 const vec3 kSoftboxAim = vec3(0.08, 0.0, 0.12);
 
@@ -369,11 +370,10 @@ void main() {
     vec3 side = normalize(cross(abs(normal.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), normal));
     vec3 over = cross(normal, side);
     float ggxAlpha = max(uRoughness * uRoughness, 1e-3);
-    const int kRays = 1024;
     vec3 sum = vec3(0.0);
     float weights = 0.0;
-    for (int i = 0; i < kRays; ++i) {
-        float fraction = (float(i) + 0.5) / float(kRays);
+    for (int i = 0; i < uRays; ++i) {
+        float fraction = (float(i) + 0.5) / float(uRays);
         float around = float(i) * kGoldenAngle;
         float cosine = sqrt((1.0 - fraction) / (1.0 + (ggxAlpha * ggxAlpha - 1.0) * fraction));
         float sine = sqrt(1.0 - cosine * cosine);
@@ -385,7 +385,7 @@ void main() {
         weights += weight;
     }
     for (int i = 0; i < uBoxCount; ++i) {
-        if (isSummed(i, ggxAlpha)) sum += float(kRays) * summedLamp(i, normal, ggxAlpha);
+        if (isSummed(i, ggxAlpha)) sum += float(uRays) * summedLamp(i, normal, ggxAlpha);
     }
     fragColor = vec4(sum / weights, 1.0);
 }
