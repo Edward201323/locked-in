@@ -25,7 +25,7 @@ Material studioMaterial(const DrawItem& item) {
     const Material& material = item.material;
     switch (item.role) {
     case Role::Printed:
-        return {{0.80, 0.788, 0.755}, 0.50, 0};
+        return {item.paint ? toThePower(*item.paint, kScreenToLinearExponent) : Vec3{0.80, 0.788, 0.755}, 0.50, 0};
     case Role::Servo:
         return {{0.017, 0.0185, 0.022}, 0.54, 0};
     case Role::Object:

@@ -32,8 +32,9 @@ Vec3 alongLongestSide(Vec3 size) {
     return size.y >= size.z ? Vec3{0, 1, 0} : Vec3{0, 0, 1};
 }
 
+const double kWhitestPaint = 0.93;  // On the screen. It throws back 85 % of the light.
+
 Material drawn(const Part& part, const PartColor& ownColor, Vec3 size) {
-    const double kWhitestPaint = 0.93;  // On the screen. It throws back 85 % of the light.
     const MaterialLook& look = part.look;
     const Vec3 paleBlue{0.80, 0.93, 1};
     const Vec3 bright = part.isPainted ? screenRgbOf(ownColor) : look.bareColor;
@@ -41,6 +42,11 @@ Material drawn(const Part& part, const PartColor& ownColor, Vec3 size) {
     return {color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(size)};
 }
 
+}
+
+std::optional<Vec3> paintOfPrintedPieces(const Part& robot) {
+    if (!robot.isPainted) return std::nullopt;
+    return screenRgbOf(robot.color) * kWhitestPaint;
 }
 
 bool hasTableTopsOwnLook(const Part& part) {

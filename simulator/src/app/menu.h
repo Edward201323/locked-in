@@ -39,6 +39,10 @@ struct BuildState {
         int partId;
         int joint;
     };
+    struct RefusedMass {
+        Part whose;
+        std::string words;
+    };
 
     std::string sceneNameField;
     std::optional<std::string> sceneNameShown;
@@ -47,6 +51,7 @@ struct BuildState {
     int partShown = 0;
     bool scrollsToPicked = false;
     std::string numberProblem;
+    std::optional<RefusedMass> refusedMass;
     bool fileDialogRequested = false;
     std::vector<std::filesystem::path> filesAskedAbout;  // Several at once: one object, or separate parts?
 

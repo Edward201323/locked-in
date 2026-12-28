@@ -24,6 +24,8 @@ enum FieldId {
     kPartFriction,
     kPartBounce,
     kPartDensity,
+    kPartMass,
+    kPartMassSlider,
     kPartOpen,
     kJointAngle,
     kWorldNewNameField,

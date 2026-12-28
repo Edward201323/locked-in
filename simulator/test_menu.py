@@ -2485,7 +2485,7 @@ def explorer(c, root, port):
     c("... and says what each of them is", says(start, "Robot") and says(start, "Table"), texts(start))
     c("nothing is picked, so the properties are the scene's", {"World section", "Save", "Open", "New"} <= set(controls(start)) and "Transform" not in controls(start), start["controls"])
     c("a click on a robot picks it and opens it", robot["picked"] == "SO-101" and tree(robot) == ["Workspace", "SO-101", *JOINTS, "table"], tree(robot))
-    c("... and shows its own properties", {"Transform", "Part X", "Turn about Z", "Robot"} <= set(controls(robot)) and not {"Part width", "Appearance", "Part"} & set(controls(robot)), robot["controls"])
+    c("... and shows its own properties", {"Appearance", "Plain", "Transform", "Part X", "Turn about Z", "Robot"} <= set(controls(robot)) and not {"Part width", "Material", "Mass in grams", "Part"} & set(controls(robot)), robot["controls"])
     c("a joint shows its angle", {"Joint", "Angle"} <= set(controls(joint)) and "Transform" not in controls(joint) and any(re.fullmatch(r"-?\d+°", text.words) for text in texts(joint)), joint["controls"])
     c("Delete does not take the robot away when a joint is picked", "SO-101" in things(run["joint_after_delete"]) and "cannot" not in run["joint_after_delete"]["status"], run["joint_after_delete"]["status"])
     c("a click on the robot goes back to all of it", "Robot" in controls(run["robot_again"]) and "Elbow" in tree(run["robot_again"]), run["robot_again"]["controls"])
@@ -2693,7 +2693,7 @@ def build_materials(c, root, port):
     # Every pixel, because both pictures are of one run. Between runs a finished picture differs in up to 84 pixels by 1 of 255.
     c("... and the picture it had", scene["undone"] == scene["plastic"], "another picture")
     c.near("a bigger part weighs more", bigger.mass, 1.0048, 1e-6)
-    c("the menu shows the material and the mass", says(run["plastic"], "Plastic") and says(run["plastic"], "40 g") and says(run["rubber"], "Rubber") and says(run["rubber"], "0.90") and says(run["rubber"], "70 g") and says(run["bigger"], "1.00 kg"), texts(run["bigger"]))
+    c("the menu shows the material and the mass", says(run["plastic"], "Plastic") and says(run["plastic"], "39.68") and says(run["rubber"], "Rubber") and says(run["rubber"], "0.90") and says(run["rubber"], "70.4") and says(run["bigger"], "1004.8"), texts(run["bigger"]))
     by_hand = now("by_hand")
     c("a number of one's own makes it Custom, and changes nothing else", by_hand.material == "Custom" and says(run["by_hand"], "Custom") and (by_hand.friction, by_hand.bounce, by_hand.density) == (0.6, 0.5, 7850), by_hand)
     c("a scene is opened with the materials it was saved with", now("saved").material == "Ice" and run["opened"]["materials"] == run["saved"]["materials"] and "box-1" not in materials(run["new"]), run["opened"]["materials"])
@@ -3058,7 +3058,7 @@ def build_robots(c, root, port):
     of = lambda name: [thing for thing, part in things(run[name]).items() if part.shape == "so101"]
     c("the Toolbox adds a whole robot", of("added") == ["SO-101", "SO-101-2"] and run["added"]["picked"] == "SO-101-2", run["added"]["parts"])
     c("... that does not follow the arm", now("added", "SO-101").follows_arm and not now("added").follows_arm, run["added"]["parts"])
-    c("... and has no size or color to change", not {"Part width", "Material", "Red"} & set(controls(run["added"])) and {"Part X", "Turn about Z", "Copy", "Delete"} <= set(controls(run["added"])), run["added"]["controls"])
+    c("... and has a color, but no size and no material to change", not {"Part width", "Material"} & set(controls(run["added"])) and {"Red", "Plain", "Part X", "Turn about Z", "Copy", "Delete"} <= set(controls(run["added"])), run["added"]["controls"])
     c("it can be moved and turned", close_to(now("placed").place[:2], [-60, 20]) and close_to(now("placed").turns, [0, 0, 40]), now("placed"))
     c("... copied, deleted and brought back", of("copied") == of("undone") == ["SO-101", "SO-101-2", "SO-101-3"] and of("deleted") == ["SO-101", "SO-101-2"] and run["undone"]["parts"] == run["copied"]["parts"], run["undone"]["parts"])
     c("... and dragged", now("dragged").place[:2] != now("deleted").place[:2], now("dragged").place)

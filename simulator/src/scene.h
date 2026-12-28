@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 
 #include "math3d.h"
 
@@ -36,6 +37,7 @@ struct DrawItem {
     Role role = Role::Printed;
     MeshHandle handleIfAny;
     int partId = 0;  // Of a part on the Build page. What is always there has none.
+    std::optional<Vec3> paint = std::nullopt;
 };
 
 struct SceneView {
