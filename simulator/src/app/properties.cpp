@@ -596,7 +596,7 @@ void drawProperties(Column& column, PageContext& context) {
     if (hasMaterial(*editor.selected())) {
         section("Part", [&](Column& lines) { drawPhysics(lines, build, editor); });
     } else {
-        section("Job", [&](Column& lines) { drawJob(lines, context); });
         section("Robot", [&](Column& lines) { drawRobot(lines, editor, context.session); });
+        section("Job", [&](Column& lines) { drawJob(lines, context); });
     }
 }

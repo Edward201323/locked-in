@@ -7,7 +7,7 @@
 
 namespace {
 
-const EditId kPoseEdit = 1002;
+const EditId kPoseEdit = 1004;
 const double kLongestStepSeconds = 1.0 / 30;
 const double kStuckAfterSeconds = 0.4;
 const double kBlockedToastSeconds = 1.2;

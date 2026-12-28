@@ -69,7 +69,7 @@ public:
     // Where physics has the arm: an angle for each of its joints. None while it is off, and while it is paused beside the real
     // arm, which goes on.
     std::optional<std::vector<double>> armJoints() const;
-    std::vector<double> motorLoadsOf(int robot) const;  // By joint, from 0 to 1. None if physics has no motors to move.
+    std::vector<double> motorLoadsOf(int robot) const;
     // Where things press on each other now. It is worked out for each call and changes nothing. None while it is off.
     std::vector<PartTouch> touchesSeenFrom(Vec3 eye) const;
 

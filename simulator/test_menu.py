@@ -428,7 +428,7 @@ def idle_views_pictures(c, root, port):
     c("5 looks from the wrist, on the number pad too", (run["wrist"]["from_wrist"], run["keypad_5"]["from_wrist"]) == ("1", "1"), (run["wrist"]["from_wrist"], run["keypad_5"]["from_wrist"]))
     c("R does nothing", run["after_r"]["eye"] == run["before_r"]["eye"] == run["top"]["eye"] and run["after_r"]["shown"] == "View", (run["before_r"]["eye"], run["after_r"]["eye"]))
     listed_keys = [text.words for text in texts(run["keys_page"])]
-    for key, what in (*zip("12345", ("Home view", "Front view", "Side view", "Top view", "Wrist view")), ("Esc", "Let go, or say no to a question")):
+    for key, what in (*zip("12345", ("Home view", "Front view", "Side view", "Top view", "Wrist view, then the next arm's")), ("Esc", "Let go, or say no to a question")):
         c(f"the list of keys says what {key} does", key in listed_keys and listed_keys[listed_keys.index(key) + 1] == what, listed_keys)
     c("... and nothing of R or of quitting", not any(re.search(r"\bR\b|[Qq]uit", words) for words in listed_keys), listed_keys)
     c("the home view is where the camera started", run["home"]["eye"] == idle["eye"], run["home"]["eye"])
