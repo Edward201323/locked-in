@@ -111,6 +111,7 @@ Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double fa
         if (mix.count == 1) next = nearestOfSegment(corners, 0, 1);
         else if (mix.count == 2) next = nearestOfTriangle(corners, 0, 1, 2);
         else if (mix.count == 3) next = nearestOfTetrahedron(corners);
+        if (next.count == 0 && atLeast > kTouchingMetres) break;  // A plane is between them. It only looks so, as those four are nearly flat.
         if (next.count == 0) return {};
         const Vec3 nearer = pointOf(corners, next);
         const double nearerSquared = dot(nearer, nearer);
