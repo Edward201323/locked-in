@@ -875,7 +875,7 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
         // Light that has spread inside the plastic knows nothing of the print lines where it is seen.
         const float3 lampNormal = seen.isTranslucent ? surface.normal : seen.normal;
         const uint picture = preview.firstSample / preview.samples;
-        Random random = blueNoiseOverPicturesRandomFor(at.x, at.y, picture, 0u, 0u, preview.seed + 77u);
+        Random random = zOrderBlueNoiseRandomFor(at.x, at.y, picture, preview.seed + 77u, 0u);
         // Far from every shadow's edge one ray for four pixels tells enough.
         const bool isFarFromEdges =
             preview.hasPictureBefore && reachBefore.read(at / kFinePixelsAcrossPixel).w == 0.0f;
@@ -965,10 +965,10 @@ kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
     }
     const float3 faceNormal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
     const float3 lampNormal = seen.isTranslucent ? faceNormal : seen.normal;
-    const uint picture = preview.firstSample / preview.samples;
+    const uint firstRay = preview.firstSample / preview.samples << log2OfRays;
     float4 lamps = lampOut.read(at), unused = float4(0.0f);
     for (uint i = 0; i < rays; ++i) {
-        Random random = blueNoiseOverPicturesRandomFor(at.x, at.y, picture, i, log2OfRays, preview.seed + 78u);
+        Random random = zOrderBlueNoiseRandomFor(at.x, at.y, firstRay + i, preview.seed + 78u, log2OfRays);
         shootAtLamps(tracer, room, seen, lampNormal, random, lamps, unused);
     }
     lampOut.write(toNearestHalf4(lamps), at);
