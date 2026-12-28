@@ -239,6 +239,7 @@ private:
     Nearest nearestOf(int bodyA, int bodyB) const;
     bool carries(int body, int base) const;
     void leadApart();
+    bool isThrown(int baseOfTree, int thing, bool hasWeight) const;
     int inWayOfArmOnPath(int bodyA, int bodyB) const;  // The one of them that is, if it hangs on hinges as well. Or -1.
     void giveWayToWhatTouches();
     void letPassWhatIsCrushed();

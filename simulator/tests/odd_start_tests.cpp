@@ -9,6 +9,7 @@
 namespace {
 
 using physics::Placed;
+using physics::Pose;
 using physics::Quat;
 using physics::ShapePtr;
 
@@ -117,6 +118,47 @@ void testArmInBox() {
     CHECK_MSG(both.thrown <= 6, number(both.thrown) + " of 80 went faster than 0.5 m/s, the fastest at " + number(both.fastest) + " m/s");
 }
 
+bool holdsBlock(double side, const PartMaterial& material, double metresInJaw, double metresInFinger) {
+    const Arm& model = armFiles().arm;
+    const int jaw = model.jointMaps[kGripper].modelJoint;
+    const std::vector<double> low = modelJointsFor(model, poseFromDegrees({0, 0, 20, 70, 0, 0.35}));
+    const std::vector<double> high = modelJointsFor(model, poseFromDegrees({0, -15, 20, 85, 0, 0.35}));
+    const Pose gripper = armFiles().onFloor * physics::poseOf(forwardKinematics(model.robot, low)[model.gripperLink]);
+    const Vec3 kInnerSideOfFinger{-0.0085, 0, -0.092};
+    const Vec3 at = (gripper * Pose{kInnerSideOfFinger + Vec3{side / 2 - metresInFinger, 0, 0}, {}}).position, across = mat3Of(gripper.turn).x;
+    const Pose placed{at, physics::turnAlong({0, 0, std::atan2(across.y, across.x)})};
+    const auto addBlock = [&](ArmScene& scene) { return scene.world.add(bodyOf(physics::box({side, side, side}), placed, physicsOf(material))); };
+    std::vector<double> angles = low;
+    const auto deepInJaw = [&](double angle) {
+        angles[jaw] = angle;
+        ArmScene scene(angles);
+        addBlock(scene);
+        const Placed block = scene.world.placed(scene.world.pieceCount() - 1);
+        double least = 1;
+        for (int i = 0; i < scene.world.pieceCount() - 1; ++i) {
+            if (scene.world.bodyOfPiece(i) == scene.arm.bodyOfLink[model.robot.joints[jaw].child]) least = std::min(least, nearest(scene.world.placed(i), block, {}).gap);
+        }
+        return -least;
+    };
+    double shut = model.robot.joints[jaw].lower, open = 1.4;
+    for (int i = 0; i < 30; ++i) (deepInJaw((shut + open) / 2) > metresInJaw ? shut : open) = (shut + open) / 2;
+    angles[jaw] = open;
+    ArmScene scene(angles);
+    const double top = at.z - side / 2;
+    scene.world.add(bodyOf(physics::box({0.01, 0.01, top}), {{at.x, at.y, top / 2}, placed.turn}, physicsOf(kWood), Motion::Still));
+    const int block = addBlock(scene);
+    scene.world.letPassUntilApart(scene.arm.base);
+    for (long i = 0; i < stepsIn(4); ++i) {
+        const double seconds = i * kStep, up = std::clamp(seconds - 1.5, 0.0, 1.0), closed = std::min(seconds * 1.5, 1.0);
+        for (int joint = 0; joint < static_cast<int>(angles.size()); ++joint) {
+            const double from = joint == jaw ? open : low[joint], to = joint == jaw ? model.robot.joints[jaw].lower : high[joint];
+            if (scene.arm.hingeOfJoint[joint] >= 0) scene.world.setGoal(scene.arm.hingeOfJoint[joint], {from + (to - from) * (joint == jaw ? closed : up), 0});
+        }
+        scene.world.step();
+    }
+    return scene.world.pose(block).position.z > at.z + 0.01;
+}
+
 void testArmInTable() {
     test("began inside: an arm that begins deep in the table it stands on comes out of it slower than 0.5 m/s");
     const std::pair<bool, std::vector<double>> poses[] = {{true, {1.3791, 1.0743, 0.4786, 1.4354, -1.9215, 0, 0.1105}},
@@ -214,6 +256,21 @@ int throughLid(int count, double speed) {
     return through;
 }
 
+}
+
+void testGripOnWhatBeganInside() {
+    test("held from inside: the gripper holds and raises a block that begins up to 8 mm inside its jaw, and also inside both of its fingers");
+    for (const double side : {0.02, 0.03}) {
+        for (const PartMaterial& material : {kWood, kRubber}) {
+            for (const double millimetres : {0.0, 1.0, 2.0, 2.5, 4.0, 8.0}) {
+                for (const bool isInBoth : {false, true}) {
+                    const double deep = millimetres / 1000;
+                    CHECK_MSG(holdsBlock(side, material, deep, isInBoth ? deep : -0.001),
+                              number(side) + " m of " + material.name + ", " + number(millimetres) + " mm inside " + (isInBoth ? "both" : "the jaw"));
+                }
+            }
+        }
+    }
 }
 
 void testLidOnThings() {

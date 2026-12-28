@@ -50,18 +50,18 @@ std::vector<Outcome> runAll(int from, int count, Run run) {
 void say(const std::string& name, const std::vector<Outcome>& all, int from, double scale) {
     double sum = 0, most = 0, mostOther = 0, stillInside = 0, both = 0;
     std::string seeds;
-    int named = 0;
+    int named = 0, thingsThrown = 0;
     std::vector<double> values;
     for (size_t i = 0; i < all.size(); ++i) {
         sum += all[i].count, most = std::max(most, all[i].value), mostOther = std::max(mostOther, all[i].other);
-        stillInside += all[i].inside;
+        stillInside += all[i].inside, thingsThrown += all[i].other > kThrown;
         both += all[i].inside > 0 && all[i].count > 0;
         values.push_back(all[i].value);
         if (all[i].count > 0 && named++ < 8) seeds += " " + std::to_string(from + i);
     }
     std::sort(values.begin(), values.end());
-    std::printf("%-34s %6g of %6g   99 of 100 %8.4f  most %8.4f  other %8.4f  inside %g, of them counted %g  seeds%s\n", name.c_str(), sum,
-                all.size() * scale, values[values.size() * 99 / 100], most, mostOther, stillInside, both, seeds.c_str());
+    std::printf("%-34s %6g of %6g   99 of 100 %8.4f  most %8.4f  other %8.4f faster than 0.5: %-4d  inside %-4g of them counted %-3g seeds%s\n", name.c_str(), sum,
+                all.size() * scale, values[values.size() * 99 / 100], most, mostOther, thingsThrown, stillInside, both, seeds.c_str());
     std::fflush(stdout);
 }
 
@@ -191,7 +191,8 @@ double fastestOf(const World& world, std::vector<Watched>& all, bool isFalling) 
         double own = 0;
         if (isFalling) {
             own = length(now.position - before.position) / kStep;
-            const double fallen = std::max(one.highest - before.position.z, 0.0);
+            one.highest = std::max(one.highest, before.position.z);
+            const double fallen = one.highest - (before.position.z + now.position.z) / 2;
             own = std::sqrt(std::max(own * own - 2 * kGravity * fallen, 0.0));
         } else {
             for (Vec3 corner : one.corners) {
@@ -463,8 +464,73 @@ Outcome lidShuts(int seed, double speed, bool isFrameAnchored, const Look& look)
     }
 }
 
+Outcome gripsBlock(int seed, double metresInJaw, bool isInBoth, const Look& look) {
+    Random random(22000 + seed * 127);
+    for (int i = 0; i < 10; ++i) random.next();
+    const Arm& model = armFiles().arm;
+    const int jaw = model.jointMaps[kGripper].modelJoint;
+    const std::vector<double> held = modelJointsFor(model, poseFromDegrees({0, 0, 20, 70, 0, 0.35}));
+    const std::vector<double> raised = modelJointsFor(model, poseFromDegrees({0, -15, 20, 85, 0, 0.35}));
+    while (true) {
+        std::vector<double> joints = held;
+        const double side = random.between(0.015, 0.04), inFinger = isInBoth ? metresInJaw : -0.001;
+        const Pose gripper = armFiles().onFloor * physics::poseOf(forwardKinematics(model.robot, joints)[model.gripperLink]);
+        const Vec3 innerSideOfFinger{-0.0085, random.between(-0.003, 0.003), random.between(-0.094, -0.085)};
+        const Pose at = gripper * Pose{innerSideOfFinger + Vec3{side / 2 - inFinger, 0, 0}, {}};
+        const Vec3 across = mat3Of(gripper.turn).x;
+        const Pose placed{at.position, turnAlong({0, 0, std::atan2(across.y, across.x) + random.between(-0.05, 0.05)})};
+        const physics::Material material = physicsOf(*kMadeOf[static_cast<int>(random.between(0, 4))]);
+        const auto deepInJaw = [&](double angle) {
+            joints[jaw] = angle;
+            World world(Settings{{0, 0, -kGravity}, true});
+            const ArmInWorld arm = addArm(world, model.robot, armFiles().pieces, armFiles().onFloor, joints, kArmMotors, Motion::Still);
+            const int block = world.add(bodyOf(box({side, side, side}), placed, material));
+            return -gapBetween(world, {arm.bodyOfLink[model.robot.joints[jaw].child]}, {block});
+        };
+        double shut = model.robot.joints[jaw].lower, open = 1.4;
+        if (deepInJaw(open) > metresInJaw || deepInJaw(shut) < metresInJaw) continue;
+        for (int i = 0; i < 30; ++i) (deepInJaw((shut + open) / 2) > metresInJaw ? shut : open) = (shut + open) / 2;
+        joints[jaw] = open;
+        World world(Settings{{0, 0, -kGravity}, true});
+        addFloor(world);
+        const double top = placed.position.z - side / 2;
+        world.add(bodyOf(box({0.01, 0.01, top}), {{placed.position.x, placed.position.y, top / 2}, placed.turn}, physicsOf(kWood), Motion::Still));
+        const ArmInWorld arm = addArm(world, model.robot, armFiles().pieces, armFiles().onFloor, joints, kArmMotors, Motion::Still);
+        const int block = world.add(bodyOf(box({side, side, side}), placed, material));
+        world.letPassUntilApart(arm.base);
+        std::vector<Watched> watched = watch(world, {block});
+        Outcome outcome;
+        const std::vector<double> first = joints;
+        for (long i = 0; i < stepsIn(4); ++i) {
+            const double seconds = i * kStep, up = std::clamp(seconds - 1.5, 0.0, 1.0), closed = std::min(seconds * 1.5, 1.0);
+            for (size_t joint = 0; joint < joints.size(); ++joint) {
+                const double end = static_cast<int>(joint) == jaw ? first[joint] : raised[joint];
+                joints[joint] = first[joint] + (end - first[joint]) * up;
+            }
+            joints[jaw] = first[jaw] + (model.robot.joints[jaw].lower - first[jaw]) * closed;
+            for (size_t joint = 0; joint < joints.size(); ++joint) {
+                if (arm.hingeOfJoint[joint] >= 0) world.setGoal(arm.hingeOfJoint[joint], {joints[joint], 0});
+            }
+            world.step();
+            if (seconds < 0.5) outcome.value = std::max(outcome.value, fastestOf(world, watched, false)), outcome.other = std::max(outcome.other, fastestOf(world, watched, true));
+            if (look.prints && i % (i < 24 ? 1 : 24) == 0) {
+                const Vec3 now = world.pose(block).position;
+                std::printf("%4ld block %7.2f %7.2f %7.2f mm, jaw %7.4f, to arm %6.2f mm", i, (now.x - placed.position.x) * 1000, (now.y - placed.position.y) * 1000,
+                            (now.z - placed.position.z) * 1000, world.angle(arm.hingeOfJoint[jaw]), gapBetween(world, bodiesOf(arm), {block}) * 1000);
+                for (const Touch& touch : world.touches()) {
+                    if (touch.bodyA == block || touch.bodyB == block) std::printf("  %d-%d %.2f mm %.1f N", touch.bodyA, touch.bodyB, touch.gapMetres * 1000, touch.forceNewtons);
+                }
+                std::printf("\n");
+            }
+        }
+        outcome.count = world.pose(block).position.z < placed.position.z + 0.01;
+        outcome.inside = gapBetween(world, bodiesOf(arm), {block}) < -0.002;
+        return outcome;
+    }
+}
+
 int usage() {
-    std::printf("odd_starts box SHAPE SPEED [boxes]\nodd_starts armbox|armboxstill|armboxshallow|loosebox|looseboxstill|looseboxshallow|table|slab|loosetable|looseslab|driven|arms|loosearms|lid SPEED|looselid SPEED [count] [first] [look]\n");
+    std::printf("odd_starts box SHAPE SPEED [boxes]\nodd_starts armbox|armboxstill|armboxshallow|loosebox|looseboxstill|looseboxshallow|table|slab|loosetable|looseslab|driven|arms|loosearms|lid SPEED|looselid SPEED|grip MM|gripboth MM [count] [first] [look]\n");
     return 1;
 }
 
@@ -483,9 +549,9 @@ int main(int argc, char** argv) {
         const int count = static_cast<int>(argument(4, 250)), first = static_cast<int>(argument(5, 0));
         say(std::string("box ") + argv[2] + " " + argv[3] + " m/s", runAll(first, count, [&](int seed) { return closedBox(shape, speed, seed); }), first, 4);
     } else {
-        const bool isLid = what == "lid" || what == "looselid";
-        const int after = isLid ? 3 : 2;
-        const double speed = isLid ? argument(2, 5) : 0;
+        const bool isLid = what == "lid" || what == "looselid", isGrip = what == "grip" || what == "gripboth";
+        const int after = isLid || isGrip ? 3 : 2;
+        const double speed = isLid || isGrip ? argument(2, 5) : 0;
         const int count = static_cast<int>(argument(after, 200)), first = static_cast<int>(argument(after + 1, 0));
         Look look;
         look.prints = argc > after + 2;
@@ -501,11 +567,12 @@ int main(int argc, char** argv) {
             if (what == "slab") return armInTable(seed, true, true, look);
             if (what == "loosetable") return armInTable(seed, false, false, look);
             if (what == "driven") return drivenDown(seed);
+            if (isGrip) return gripsBlock(seed, speed / 1000, what == "gripboth", look);
             if (what == "arms") return threeArms(seed, true, look);
             if (what == "loosearms") return threeArms(seed, false, look);
             return lidShuts(seed, speed, what == "lid", look);
         };
-        say(what + (isLid ? " " + number(speed) + " m/s" : ""), runAll(first, count, run), first, 1);
+        say(what + (isLid ? " " + number(speed) + " m/s" : isGrip ? " " + number(speed) + " mm" : ""), runAll(first, count, run), first, 1);
     }
     std::printf("in %.1f s\n", secondsSince(start));
     return 0;
