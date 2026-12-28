@@ -103,6 +103,7 @@ Shape fromPlanes(const std::vector<Plane>& planes) {
         shape.half = maxPerAxis(shape.half, {std::fabs(corner.x), std::fabs(corner.y), std::fabs(corner.z)});
     }
     for (Vec3 corner : shape.coreCorners) shape.coreReach = std::max(shape.coreReach, length(corner));
+    for (Vec3 corner : shape.corners) shape.reach = std::max(shape.reach, length(corner));
     weigh(shape);
     return shape;
 }
@@ -167,6 +168,7 @@ ShapePtr ball(Vec3 size) {
     shape.margin = shape.isRoundBall() ? shape.half.x : marginFor(shape.smallestSide);
     shape.coreHalf = shape.half - Vec3{shape.margin, shape.margin, shape.margin};
     shape.coreReach = std::max({shape.coreHalf.x, shape.coreHalf.y, shape.coreHalf.z});
+    shape.reach = std::max({shape.half.x, shape.half.y, shape.half.z});
     const double xx = shape.half.x * shape.half.x, yy = shape.half.y * shape.half.y, zz = shape.half.z * shape.half.z;
     shape.volume = 4.0 / 3 * M_PI * shape.half.x * shape.half.y * shape.half.z;
     const double part = shape.volume / 5;
@@ -182,6 +184,7 @@ ShapePtr cylinder(Vec3 size) {
     shape.margin = marginFor(shape.smallestSide);
     shape.coreHalf = shape.half - Vec3{shape.margin, shape.margin, shape.margin};
     shape.coreReach = std::hypot(std::max(shape.coreHalf.x, shape.coreHalf.y), shape.coreHalf.z);
+    shape.reach = std::hypot(std::max(shape.half.x, shape.half.y), shape.half.z);
     const double xx = shape.half.x * shape.half.x, yy = shape.half.y * shape.half.y;
     shape.volume = M_PI * shape.half.x * shape.half.y * size.z;
     const double part = shape.volume / 12;

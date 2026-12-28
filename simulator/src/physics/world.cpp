@@ -8,7 +8,8 @@ namespace physics {
 
 namespace {
 
-const int kParts = 4;  // Each step is solved in this many parts, one after the other, for the same touching points.
+// Each step is solved in this many parts, one after the other. The touching points stay the same, unless something spins fast.
+const int kParts = 4;
 const double kPartSeconds = World::kStepSeconds / kParts;
 
 // How things that are inside each other get apart: like on a stiff spring that is damped so much that it never swings.
@@ -29,6 +30,14 @@ const double kFastestTwist = 80;
 
 const double kSlowestBounce = 0.05;  // m/s. Slower than that a thing stays down.
 const double kFineBounce = 0.001;    // m/s. A hit that is worked out to this is done.
+
+// A light thing between heavy ones is pushed to and fro, and it takes many rounds until all pushes on it agree. With one alone
+// it is pressed deep into what lies under it. What is no more than this many times as heavy counts as alike.
+const double kAlikeMasses = 1.5;
+const double kFineRound = 0.03;  // Of the allowed depth. Pushes that let nothing sink deeper than this in one part agree.
+const int kMostRounds = 16;
+const double kSurelyFar = 1.01;  // More than the search for the nearest points is ever off.
+const double kCorner = std::sqrt(3) - 1;  // A real corner sticks out of a rounded one by this share of the margin.
 const double kStillSpeed = 0.003;    // m/s, of the fastest point.
 const double kStillSecondsUntilAsleep = 0.5;
 
@@ -47,6 +56,9 @@ Spring springInParts() {
 double touchingGap(const Shape& a, const Shape& b) {
     return std::min(0.01 * std::min(a.smallestSide, b.smallestSide), 0.0001);
 }
+
+// How deep things may be in each other for a moment without that being seen.
+double allowedDepth(double smallestSide) { return std::min(0.001, 0.1 * smallestSide); }
 
 double rollingRadius(const Placed& placed, Vec3 normal) {
     const Vec3 half = placed.shape->half;
@@ -102,16 +114,17 @@ struct Mover {
     Vec3 velocity, spin;
     double inverseMass = 0;
     Mat3 inverseInertia{{}, {}, {}};
-    Vec3 moved, turned;  // Since the step began.
+    Vec3 moved, turned;  // Since its touching points were last looked for.
     bool isFree = false, isPushed = false;
-    // Only for one that is long and thin: which way it points now, and how it came to since the step began, without what it
+    // Only for one that is long and thin: which way it points now, and how it came to since that look, without what it
     // turned about its length. A rod that rolls touches the floor below it all the time, not at a point that goes round.
     bool isSlender = false, isRound = false, isNear = false;  // Near something that it may touch.
-    Vec3 along;
+    Vec3 along, alongAtFirst;
     Mat3 swung;
     // Only for one that hangs on a hinge. What pushes it moves all others too, so its speeds are asked for before each use.
     Linkage* linkage = nullptr;
     int link = 0;
+    int timesPushed = 0;  // Only for one that hangs on none.
 
     Vec3 velocityAt(Vec3 arm) const { return velocity + cross(spin, arm); }
     Vec3 swing() const { return isSlender ? turned - along * dot(turned, along) : Vec3{}; }
@@ -125,6 +138,7 @@ struct Mover {
         if (linkage) return linkage->push(link, newtonSeconds, newtonMetreSeconds, by.linkage == linkage), refresh();
         velocity = velocity + newtonSeconds * inverseMass;
         spin = spin + inverseInertia * newtonMetreSeconds;
+        timesPushed += isFree;
     }
     void turnBy(Vec3 newtonMetreSeconds, const Mover& by) { pushAndTurn({}, newtonMetreSeconds, by); }
     void push(Vec3 newtonSeconds, Vec3 arm, double sign, const Mover& by) {
@@ -138,38 +152,41 @@ void limitTwist(Mover& mover) {
     mover.spin = mover.spin + mover.along * (std::clamp(twist, -kFastestTwist, kFastestTwist) - twist);
 }
 
+// What each round of the solver reads comes first, as it then is in as few lines of the processor's memory as can be.
 struct Row {
-    Vec3 firstArmA, firstArmB;  // As the step began.
-    double firstGap = 0;
-    Vec3 armA, armB;
     Vec3 turnA, turnB;    // What a push along the normal turns: the arm times the normal.
-    Vec3 spunA, spunB;    // And the spin that it gives, for each newton second.
-    double coupling[ContactPoints::kMost]{};  // How much faster each point of the joint opens for a push at this one.
     double gapAtStart = 0;
-    double normalMass = 0;
-    double rubbing11 = 0, rubbing12 = 0, rubbing22 = 0;
-    double rubbingLeast = 0;
-    double pushed = 0, rubbed1 = 0, rubbed2 = 0;
-    double approach = 0;
     // While its touch is worked out: how fast the point should open, and what friction would add.
     double opening = 0, share = 1, give = 0;
-    bool counts = true;  // Or else its push stays as it is.
+    double pushed = 0, rubbed1 = 0, rubbed2 = 0;
     double by1 = 0, by2 = 0;
+    bool counts = true;  // Or else its push stays as it is.
+    double normalMass = 0;
+    Vec3 armA, armB;
+    double coupling[ContactPoints::kMost]{};  // How much faster each point of the joint opens for a push at this one.
+    double rubbing11 = 0, rubbing12 = 0, rubbing22 = 0;
+    double rubbingLeast = 0;
+    Vec3 spunA, spunB;    // The spin that a push along the normal gives, for each newton second.
+    double approach = 0;
+    Vec3 firstArmA, firstArmB;  // As the step began.
+    double firstGap = 0;
 };
 
 // Two shapes that touch or are about to.
 struct Joint {
-    int a = 0, b = 0, contact = 0;
+    Vec3 normal;
     int first = 0, count = 0;
-    Vec3 normal, across1, across2;
-    double friction = 0, restitution = 0, rollingLever = 0;
-    double mostPushed = INFINITY;  // Newton seconds in one part of a step, at each point.
-    Mat3 rollingMass;
-    Vec3 rolled;
+    double friction = 0, rollingLever = 0;
+    double pressesFrom = -1;  // Seconds since the step began.
     bool mayHit = false;
     bool isLinked = false;  // One of the two hangs on a hinge.
-    bool isPrepared = false;  // Only for one that is linked: see prepareLinked.
-    double pressesFrom = -1;  // Seconds since the step began.
+    bool isPrepared = false;  // See prepareToPush.
+    int a = 0, b = 0, contact = 0;
+    double mostPushed = INFINITY;  // Newton seconds in one part of a step, at each point.
+    Vec3 across1, across2;
+    double restitution = 0;
+    Vec3 rolled;
+    Mat3 rollingMass;
 
     double gapNow(const Row& row, const Mover& moverA, const Mover& moverB) const {
         return row.gapAtStart + dot(normal, moverB.moved - moverA.moved) + dot(row.turnB, moverB.turned) -
@@ -213,9 +230,14 @@ void setRubbing(Row& row, double k11, double k12, double k22) {
     row.rubbingLeast = 1 / ((k11 + k22) / 2 + std::hypot((k11 - k22) / 2, k12));
 }
 
-void setArms(Row& row, const Joint& joint, const Mover& a, const Mover& b, Vec3 armA, Vec3 armB) {
+void setArms(Row& row, const Joint& joint, Vec3 armA, Vec3 armB) {
     row.armA = armA, row.armB = armB;
     row.turnA = cross(armA, joint.normal), row.turnB = cross(armB, joint.normal);
+}
+
+// How fast a push at this point alone moves two that hang on no hinge.
+void setMasses(Row& row, const Joint& joint, const Mover& a, const Mover& b) {
+    const Vec3 armA = row.armA, armB = row.armB;
     row.spunA = a.inverseInertia * row.turnA, row.spunB = b.inverseInertia * row.turnB;
     const double masses = a.inverseMass + b.inverseMass;
     row.normalMass = 1 / (masses + dot(row.turnA, row.spunA) + dot(row.turnB, row.spunB));
@@ -229,11 +251,22 @@ void setArms(Row& row, const Joint& joint, const Mover& a, const Mover& b, Vec3 
     setRubbing(row, k11, k12, k22);
 }
 
-// The same for a joint of which one side, or both, hang on hinges. It takes long, and most of what is near an arm never pushes
-// it. So it waits until something does.
+void prepareFree(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
+    for (int i = 0; i < joint.count; ++i) setMasses(rows[i], joint, a, b);
+    for (int i = 0; i < joint.count; ++i) {
+        Row& row = rows[i];
+        for (int k = 0; k < joint.count; ++k) {
+            row.coupling[k] = a.inverseMass + b.inverseMass + dot(row.turnA, rows[k].spunA) + dot(row.turnB, rows[k].spunB);
+        }
+    }
+    if (joint.rollingLever > 0) {
+        const Mat3 &ofA = a.inverseInertia, &ofB = b.inverseInertia;
+        joint.rollingMass = inverseOf({ofA.x + ofB.x, ofA.y + ofB.y, ofA.z + ofB.z});
+    }
+}
+
+// The same for a joint of which one side, or both, hang on hinges.
 void prepareLinked(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
-    if (joint.isPrepared) return;
-    joint.isPrepared = true;
     const auto along = [&](const Row& row, Vec3 way) { return gainOf(a, b, way, cross(row.armA, way), cross(row.armB, way)); };
     for (int i = 0; i < joint.count; ++i) {
         Row& row = rows[i];
@@ -258,38 +291,36 @@ void prepareLinked(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
     }
 }
 
+// How a push at each point would move the two. It takes long, and most of what is near never pushes. So it waits until something
+// does.
+void prepareToPush(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
+    if (joint.isPrepared) return;
+    joint.isPrepared = true;
+    (joint.isLinked ? prepareLinked : prepareFree)(joint, rows, a, b);
+}
+
 // What follows from the arms and from how the two bodies stand.
 void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
     for (int i = 0; i < joint.count; ++i) {
         Row& row = rows[i];
         if (a.isSlender || b.isSlender) {
             const Vec3 armA = a.swung * row.firstArmA, armB = b.swung * row.firstArmB;
-            setArms(row, joint, a, b, armA, armB);
+            setArms(row, joint, armA, armB);
             row.gapAtStart = row.firstGap + dot(joint.normal, armB - row.firstArmB - armA + row.firstArmA) -
                              dot(row.turnB, b.swing()) + dot(row.turnA, a.swing());
         } else {
-            setArms(row, joint, a, b, row.firstArmA, row.firstArmB);
+            setArms(row, joint, row.firstArmA, row.firstArmB);
             row.gapAtStart = row.firstGap;
         }
     }
-    joint.isPrepared = !joint.isLinked;
-    if (joint.isLinked) return;
-    for (int i = 0; i < joint.count; ++i) {
-        Row& row = rows[i];
-        for (int k = 0; k < joint.count; ++k) {
-            row.coupling[k] = a.inverseMass + b.inverseMass + dot(row.turnA, rows[k].spunA) + dot(row.turnB, rows[k].spunB);
-        }
-    }
-    if (joint.rollingLever > 0) {
-        const Mat3 &ofA = a.inverseInertia, &ofB = b.inverseInertia;
-        joint.rollingMass = inverseOf({ofA.x + ofB.x, ofA.y + ofB.y, ofA.z + ofB.z});
-    }
+    joint.isPrepared = false;
 }
 
 void resistRolling(Joint& joint, Row* rows, Mover& a, Mover& b) {
     double load = 0;
     for (int i = 0; i < joint.count; ++i) load += rows[i].pushed;
-    if (load > 0) prepareLinked(joint, rows, a, b);
+    if (load == 0 && dot(joint.rolled, joint.rolled) == 0) return;
+    if (load > 0) prepareToPush(joint, rows, a, b);
     Vec3 wanted = joint.rolled - joint.rollingMass * (b.spin - a.spin);
     const double most = joint.rollingLever * load, size = length(wanted);
     if (size > most) wanted = wanted * (most / size);
@@ -306,6 +337,8 @@ struct Group {
     Joint *first, *last;
     Row* rows;  // Of all joints.
     Mover &a, &b;
+    double fine;  // m/s. Pushes that agree to this need no more rounds.
+    int agreedA = -1, agreedB = -1;  // How often its two had been pushed when it was last found to agree.
 
     Joint* begin() const { return first; }
     Joint* end() const { return last; }
@@ -344,7 +377,7 @@ void rub(const Group& group) {
             Row& row = group.rows[joint.first + i];
             row.by1 = row.by2 = 0;
             if (row.pushed == 0 && row.rubbed1 == 0 && row.rubbed2 == 0) continue;
-            prepareLinked(joint, group.rows + joint.first, a, b);
+            prepareToPush(joint, group.rows + joint.first, a, b);
             ++rubbing;
             const Vec3 sliding = b.velocityAt(row.armB) - a.velocityAt(row.armA);
             const double along1 = dot(sliding, joint.across1), along2 = dot(sliding, joint.across2);
@@ -399,7 +432,7 @@ bool pushTogether(Joint& joint, Row* rows, Mover& a, Mover& b, int rounds, doubl
         mayPush |= rows[i].counts && (rows[i].pushed > 0 || opening[i] < rows[i].opening);
     }
     if (!mayPush) return false;
-    prepareLinked(joint, rows, a, b);
+    prepareToPush(joint, rows, a, b);
     bool changes = true, hasChanged = false, isPushed = false;
     for (int round = 0; changes && round < (joint.count > 1 ? rounds : 1); ++round) {
         changes = false;
@@ -486,10 +519,32 @@ void solve(const Group& group, const Spring& spring, bool pushesApart, double pa
     if (group.rubs()) rub(group);
 }
 
+// Whether one more push at one of its points would still make that open or close faster by more than `fine`.
+bool disagrees(const Group& group) {
+    group.a.refresh(), group.b.refresh();
+    for (const Joint& joint : group) {
+        for (const Row* row = group.rows + joint.first; row < group.rows + joint.first + joint.count; ++row) {
+            if (!row->counts || (joint.isLinked && row->normalMass == 0)) continue;  // Or no push moves it.
+            const double held = row->pushed > 0 ? row->pushed / row->normalMass : 0;  // What taking the push away would change.
+            const double faster = -row->share * (joint.openingSpeed(*row, group.a, group.b) - row->opening) - row->give * held;
+            if (faster > group.fine || std::min(-faster, held) > group.fine) return true;
+        }
+    }
+    return false;
+}
+
+// Most groups agree soon, and then nothing pushes their two any more. Those need not be asked again.
+bool stillDisagrees(Group& group) {
+    if (group.agreedA == group.a.timesPushed && group.agreedB == group.b.timesPushed) return false;
+    if (disagrees(group)) return true;
+    if (!group.isLinked()) group.agreedA = group.a.timesPushed, group.agreedB = group.b.timesPushed;
+    return false;
+}
+
 // When two things that already touch go much deeper into each other in this step. When one end of a long thing hits, the
 // other may slam down so fast that it is deep inside before it counts as touching.
 std::optional<double> timeUntilDeep(const Moving& a, const Moving& b, Vec3 normal) {
-    const double deep = 0.1 * std::min(a.placed.shape->smallestSide, b.placed.shape->smallestSide);
+    const double deep = allowedDepth(std::min(a.placed.shape->smallestSide, b.placed.shape->smallestSide));
     const auto gapAfter = [&](double seconds) {
         return nearest(a.after(seconds), b.after(seconds), normal, {0, true}).gap;
     };
@@ -709,7 +764,7 @@ int World::inWayOfArmOnPath(int bodyA, int bodyB) const {
 void World::letPassWhatIsCrushed() {
     for (const Contact& contact : contacts_) {
         if (inWayOfArmOnPath(contact.bodyA, contact.bodyB) < 0) continue;
-        const bool isDeep = std::any_of(contact.pushes, contact.pushes + contact.count,
+        const bool isDeep = std::any_of(contact.pushes.begin(), contact.pushes.end(),
                                         [](const Push& push) { return push.gap < -kTangledMetres; });
         if (isDeep) tangle(treeOf(contact.bodyA), treeOf(contact.bodyB));
     }
@@ -863,13 +918,13 @@ std::vector<Touch> World::touches() const {
         touch.gapMetres = 1e300;
         Vec3 sum;
         double pushed = 0;
-        for (int i = 0; i < contact.count; ++i) {
+        for (int i = 0; i < contact.pushes.count; ++i) {
             const Push& push = contact.pushes[i];
             touch.gapMetres = std::min(touch.gapMetres, push.gap);
             sum = sum + bodies_[contact.bodyA].position + push.armA;
             pushed += push.pushed;
         }
-        touch.point = sum * (1.0 / contact.count);
+        touch.point = sum * (1.0 / contact.pushes.count);
         touch.forceNewtons = pushed / kPartSeconds;
         found.push_back(touch);
     }
@@ -880,11 +935,11 @@ std::vector<PressedPoint> World::pressedPoints() const {
     std::vector<PressedPoint> found;
     for (const Contact& contact : contacts_) {
         const Body &a = bodies_[contact.bodyA], &b = bodies_[contact.bodyB];
-        for (const Push* push = contact.pushes; push < contact.pushes + contact.count; ++push) {
-            if (push->pushed <= 0) continue;
-            const Vec3 apart = b.velocity + cross(b.spin, push->armB) - a.velocity - cross(a.spin, push->armA);
-            found.push_back({contact.bodyA, contact.bodyB, (a.position + push->armA + b.position + push->armB) * 0.5, contact.normal,
-                             push->pushed / kPartSeconds, push->rubbed * (1 / kPartSeconds), contact.friction,
+        for (const Push& push : contact.pushes) {
+            if (push.pushed <= 0) continue;
+            const Vec3 apart = b.velocity + cross(b.spin, push.armB) - a.velocity - cross(a.spin, push.armA);
+            found.push_back({contact.bodyA, contact.bodyB, (a.position + push.armA + b.position + push.armB) * 0.5, contact.normal,
+                             push.pushed / kPartSeconds, push.rubbed * (1 / kPartSeconds), contact.friction,
                              apart - contact.normal * dot(apart, contact.normal)});
         }
     }
@@ -894,13 +949,20 @@ std::vector<PressedPoint> World::pressedPoints() const {
 void World::step() {
     aimAlongPaths();
     touchAgainOnceApart();
-    std::vector<NearPair> near = pairsThatAreNear();
-    findContacts(near);
-    letPassWhatIsCrushed();
-    giveWayToWhatTouches();
-    wakeWhatIsTouched();
-    moveBodies();
-    stopAtWhatWasMissed(near);
+    std::vector<Moving> pieces = movingPieces();
+    std::vector<NearPair> near = pairsThatAreNear(pieces);
+    std::vector<double> waysAhead;
+    for (const Body& body : bodies_) waysAhead.push_back(wayAhead(body));
+    std::vector<Look> looks(bodies_.size());
+    for (int part = 0; part < kParts;) {
+        if (part > 0) pieces = movingPieces();
+        findContacts(near, pieces, looks, part);
+        letPassWhatIsCrushed();
+        giveWayToWhatTouches();
+        wakeWhatIsTouched();
+        part = moveBodies(part, looks);
+    }
+    stopAtWhatWasMissed(near, waysAhead);
     ++steps_;
     for (Body& body : bodies_) {
         if (!body.path) continue;
@@ -930,24 +992,50 @@ Moving World::moving(const PlacedPiece& piece) const {
             body.spin};
 }
 
-std::vector<World::NearPair> World::pairsThatAreNear() const {
-    struct Bounds {
-        Vec3 low, high;
-        int piece;
-    };
+double World::wayAhead(const Body& body) const {
     const double falling = length(settings_.gravity) * kStepSeconds * kStepSeconds;
-    std::vector<Bounds> all;
+    return (length(body.velocity) + length(body.spin) * body.reach) * kStepSeconds + falling;
+}
+
+// The pieces of a body come one after the other, so its turn is worked out once.
+std::vector<Moving> World::movingPieces() const {
+    std::vector<Moving> moving;
+    moving.reserve(pieces_.size());
+    Mat3 turn;
     for (size_t i = 0; i < pieces_.size(); ++i) {
         const PlacedPiece& piece = pieces_[i];
         const Body& body = bodies_[piece.body];
-        Bounds bounds{{-1e300, -1e300, -1e300}, {1e300, 1e300, 1e300}, static_cast<int>(i)};
+        if (i == 0 || piece.body != pieces_[i - 1].body) turn = mat3Of(body.turn);
+        moving.push_back({{piece.shape.get(), body.position + turn * piece.position, turn * piece.turn}, body.position,
+                          body.velocity, body.spin});
+    }
+    return moving;
+}
+
+std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<Moving>& pieces) const {
+    struct Bounds {
+        Vec3 low, high;
+        int piece;
+        Vec3 middle;
+        double reach;  // From there, with the way ahead.
+    };
+    std::vector<Bounds> all;
+    all.reserve(pieces_.size());
+    for (size_t i = 0; i < pieces_.size(); ++i) {
+        const PlacedPiece& piece = pieces_[i];
+        const Body& body = bodies_[piece.body];
+        Bounds bounds{{-1e300, -1e300, -1e300}, {1e300, 1e300, 1e300}, static_cast<int>(i), {}, 1e100};
         if (piece.shape->kind != Shape::Kind::Floor) {
-            const Placed at = moving(piece).placed;
-            const double room = (length(body.velocity) + length(body.spin) * body.reach) * kStepSeconds + falling +
-                                2 * touchingGap(*piece.shape, *piece.shape);
+            const Placed& at = pieces[i].placed;
+            const double room = wayAhead(body) + 2 * touchingGap(*piece.shape, *piece.shape);
             const Vec3 around{room, room, room};
-            bounds.low = Vec3{at.farthest({-1, 0, 0}).x, at.farthest({0, -1, 0}).y, at.farthest({0, 0, -1}).z} - around;
+            bounds.middle = at.position, bounds.reach = piece.shape->reach + room;
             bounds.high = Vec3{at.farthest({1, 0, 0}).x, at.farthest({0, 1, 0}).y, at.farthest({0, 0, 1}).z} + around;
+            if (piece.shape->kind == Shape::Kind::Polytope) {
+                bounds.low = Vec3{at.farthest({-1, 0, 0}).x, at.farthest({0, -1, 0}).y, at.farthest({0, 0, -1}).z} - around;
+            } else {
+                bounds.low = at.position * 2 - bounds.high;  // The others are alike on both sides of their middle.
+            }
         }
         all.push_back(bounds);
     }
@@ -958,7 +1046,8 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
         const std::pair<int, int> trees = std::minmax({treeOf(bodyA), treeOf(bodyB)});
         return std::count(tangled_.begin(), tangled_.end(), trees) > 0;
     };
-    std::vector<NearPair> pairs;
+    std::vector<uint64_t> found;
+    found.reserve(8 * all.size());
     for (size_t i = 0; i < all.size(); ++i) {
         const Body& body = bodies_[pieces_[all[i].piece].body];
         for (size_t j = i + 1; j < all.size() && all[j].low.x <= all[i].high.x; ++j) {
@@ -966,6 +1055,9 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
                 all[j].low.z > all[i].high.z) {
                 continue;
             }
+            const Vec3 between = all[j].middle - all[i].middle;
+            const double reach = all[i].reach + all[j].reach;
+            if (dot(between, between) > reach * reach) continue;
             const Body& other = bodies_[pieces_[all[j].piece].body];
             if (body.hangsOn == pieces_[all[j].piece].body || other.hangsOn == pieces_[all[i].piece].body) continue;
             if (&body == &other || (!canBePushed(body) && !canBePushed(other))) continue;
@@ -979,31 +1071,64 @@ std::vector<World::NearPair> World::pairsThatAreNear() const {
             const uint64_t pair = pairOf(all[i].piece, all[j].piece);
             if (std::binary_search(passing_.begin(), passing_.end(), pair)) continue;
             if (!tangled_.empty() && areTangled(pieces_[all[i].piece].body, pieces_[all[j].piece].body)) continue;
-            pairs.push_back({pair});
+            found.push_back(pair);
         }
     }
-    std::sort(pairs.begin(), pairs.end(), [](const NearPair& a, const NearPair& b) { return a.pair < b.pair; });
+    std::sort(found.begin(), found.end());
+    std::vector<NearPair> pairs(found.size());
+    for (size_t i = 0; i < found.size(); ++i) pairs[i].pair = found[i];
     return pairs;
 }
 
-void World::findContacts(std::vector<NearPair>& pairs) {
+void World::findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>& pieces, std::vector<Look>& looks, int part) {
     std::vector<Contact> found;
     found.reserve(contacts_.size() + 16);
-    // Between things that both rest nothing changes.
-    for (const Contact& contact : contacts_) {
-        if (!isMoving(bodies_[contact.bodyA]) && !isMoving(bodies_[contact.bodyB])) found.push_back(contact);
-    }
-    const auto resting = found.size();
     auto before = contacts_.begin();
+    // Between things that both rest nothing changes. Those that were woken in this step are not among the pairs.
+    const auto keepThoseBefore = [&](uint64_t pair) {
+        for (; before != contacts_.end() && before->pair < pair; ++before) {
+            if (part > 0 || (!isMoving(bodies_[before->bodyA]) && !isMoving(bodies_[before->bodyB]))) found.push_back(*before);
+        }
+    };
     for (NearPair& near : pairs) {
-        while (before != contacts_.end() && before->pair < near.pair) ++before;
+        keepThoseBefore(near.pair);
         const bool isKnown = before != contacts_.end() && before->pair == near.pair;
-        found.emplace_back();
-        if (!findContact(near, isKnown ? &*before : nullptr, found.back())) found.pop_back();
+        const Contact* const known = isKnown ? &*before++ : nullptr;
+        const PlacedPiece& pieceA = pieces_[near.pair >> 32];
+        const PlacedPiece& pieceB = pieces_[near.pair & 0xffffffffu];
+        const Look &lookA = looks[pieceA.body], &lookB = looks[pieceB.body];
+        if (!lookA.isDue && !lookB.isDue) {
+            if (known) found.push_back(*known);
+            continue;
+        }
+        const double seconds = (kParts - part) * kPartSeconds, ways = lookA.way + lookB.way;
+        const double farEnough = farthestToMeet(pieceA, pieceB, seconds) +
+                                 kCorner * (pieceA.shape->margin + pieceB.shape->margin);
+        const bool isStillFar = part > 0 && near.gap - (ways - near.waysThen) > kSurelyFar * farEnough;
+        if (!isStillFar) {
+            near.waysThen = ways;
+            found.emplace_back();
+            if (findContact(near, pieces[near.pair >> 32], pieces[near.pair & 0xffffffffu], known, seconds, found.back())) {
+                found.back().presses = part > 0 && known && known->presses;
+                continue;
+            }
+            found.pop_back();
+        }
+        if (part > 0 && known) near.hasParted = true;
     }
-    std::inplace_merge(found.begin(), found.begin() + resting, found.end(),
-                       [](const Contact& a, const Contact& b) { return a.pair < b.pair; });
+    keepThoseBefore(UINT64_MAX);
     contacts_ = std::move(found);
+    for (Look& look : looks) {
+        if (look.isDue) look.isDue = false, look.turned = 0;
+    }
+}
+
+// Two real surfaces that are farther apart than this cannot touch within `seconds`.
+double World::farthestToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const {
+    const Body &a = bodies_[pieceA.body], &b = bodies_[pieceB.body];
+    const double falling = length(settings_.gravity) * seconds * seconds;
+    const double turning = length(a.spin) * a.reach + length(b.spin) * b.reach;
+    return 2 * touchingGap(*pieceA.shape, *pieceB.shape) + falling + (length(a.velocity - b.velocity) + turning) * seconds;
 }
 
 // The solver starts from the pushes of the step before. A point that is new, such as when an edge cuts another corner
@@ -1016,15 +1141,15 @@ void World::carryOver(const Contact& before, Contact& contact) {
         contact.pushes[to].rubbed = before.pushes[from].rubbed;
         isUsed[from] = isKnown[to] = true;
     };
-    for (int i = 0; i < contact.count; ++i) {
-        for (int k = 0; k < before.count; ++k) {
+    for (int i = 0; i < contact.pushes.count; ++i) {
+        for (int k = 0; k < before.pushes.count; ++k) {
             if (!isUsed[k] && !isKnown[i] && before.pushes[k].feature == contact.pushes[i].feature) take(k, i);
         }
     }
-    for (int k = 0; k < before.count; ++k) {
+    for (int k = 0; k < before.pushes.count; ++k) {
         int nearest = -1;
         double least = 1e300;
-        for (int i = 0; i < contact.count; ++i) {
+        for (int i = 0; i < contact.pushes.count; ++i) {
             const double apart = length(contact.pushes[i].armA - before.pushes[k].armA);
             if (!isKnown[i] && apart < least) least = apart, nearest = i;
         }
@@ -1032,23 +1157,22 @@ void World::carryOver(const Contact& before, Contact& contact) {
     }
 }
 
-bool World::findContact(NearPair& pair, const Contact* before, Contact& contact) const {
+// `seconds` are those until the step is over.
+bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
+                        Contact& contact) const {
     contact.pair = pair.pair;
     contact.pieceA = static_cast<int>(pair.pair >> 32), contact.pieceB = static_cast<int>(pair.pair & 0xffffffffu);
     const PlacedPiece& pieceA = pieces_[contact.pieceA];
     const PlacedPiece& pieceB = pieces_[contact.pieceB];
     contact.bodyA = pieceA.body, contact.bodyB = pieceB.body;
-    const Moving a = moving(pieceA), b = moving(pieceB);
 
     const double touching = touchingGap(*pieceA.shape, *pieceB.shape);
-    const double falling = length(settings_.gravity) * kStepSeconds * kStepSeconds;
-    const double turning = length(a.spin) * bodies_[contact.bodyA].reach + length(b.spin) * bodies_[contact.bodyB].reach;
-    const double farthestGap = 2 * touching + falling + (length(a.velocity - b.velocity) + turning) * kStepSeconds;
-    // A real corner sticks out of a rounded one by this share of the margin.
-    const double kCorner = std::sqrt(3) - 1;
+    const double falling = length(settings_.gravity) * seconds * seconds;
+    const double farthestGap = farthestToMeet(pieceA, pieceB, seconds);
     const double farEnough = farthestGap + kCorner * (pieceA.shape->margin + pieceB.shape->margin);
     const bool areTogether = before && before->presses;
-    Nearest near = nearest(a.placed, b.placed, before ? before->normal : Vec3{0, 0, 0}, {farEnough, !areTogether});
+    Corners corners;
+    Nearest near = nearest(a.placed, b.placed, before ? before->normal : Vec3{0, 0, 0}, {farEnough, !areTogether}, &corners);
     pair.gap = near.gap;
     if (near.gap > farEnough) return false;
 
@@ -1057,18 +1181,24 @@ bool World::findContact(NearPair& pair, const Contact* before, Contact& contact)
     // deeper than its edge.
     double meetsAfter = 0;
     const double closing = (dot(near.normal, a.velocity - b.velocity) + a.turningSpeedAlong(near.normal) +
-                            b.turningSpeedAlong(near.normal)) * kStepSeconds;
+                            b.turningSpeedAlong(near.normal)) * seconds;
     if (!areTogether && near.gap > -touching / 2 && closing > std::max(near.gap, touching / 10)) {
-        const std::optional<double> time = timeUntilNearer(a, b, -touching, kStepSeconds, &near);
-        meetsAfter = time ? *time : timeNearest(a, b, kStepSeconds, near.normal);
+        // A corner that swings round fast may come and go while the gap as a whole falls. That needs the slower search.
+        const double angle = std::max(length(a.spin), length(b.spin)) * seconds;
+        const double reach = std::max(bodies_[contact.bodyA].reach, bodies_[contact.bodyB].reach);
+        std::optional<double> time;
+        if (reach * angle * angle / 8 > allowedDepth(std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide))) {
+            time = timeUntilNearer(a, b, -touching, seconds, &near, &corners);
+        }
+        meetsAfter = time ? *time : timeOfMeeting(a, b, -touching, seconds, near, corners);
     } else if (rollsUnevenly(*pieceA.shape) || rollsUnevenly(*pieceB.shape) || isSlender(bodies_[contact.bodyA]) ||
                isSlender(bodies_[contact.bodyB])) {
         // The point it stands on moves on while it rolls. With the one from the start of each step an egg would gain height,
         // and a stick that slides over an edge while it turns would sink into it.
-        meetsAfter = kStepSeconds / 2;
+        meetsAfter = seconds / 2;
     }
     const Placed placedA = a.after(meetsAfter), placedB = b.after(meetsAfter);
-    if (meetsAfter > 0 || !areTogether) near = nearest(placedA, placedB, near.normal);
+    if (meetsAfter > 0 || !areTogether) near = nearest(placedA, placedB, near.normal, {}, &corners);
     const ContactPoints points = contactPoints(placedA, placedB, near, farthestGap);
     if (points.count == 0) return false;
 
@@ -1081,15 +1211,15 @@ bool World::findContact(NearPair& pair, const Contact* before, Contact& contact)
     if (before) contact.sinceSeconds = before->sinceSeconds, contact.stops = before->stops;
 
     const Vec3 centreA = a.centre + a.velocity * meetsAfter, centreB = b.centre + b.velocity * meetsAfter;
-    contact.count = points.count;
     for (int i = 0; i < points.count; ++i) {
         const ContactPoint& point = points.points[i];
-        Push& push = contact.pushes[i];
+        Push push;
         push.feature = point.feature;
         push.armA = point.onA - centreA, push.armB = point.onB - centreB;
         const double opening = dot(contact.normal, b.velocity + cross(b.spin, push.armB) - a.velocity - cross(a.spin, push.armA));
         push.gap = point.gap - opening * meetsAfter;
-        contact.touches |= push.gap + std::min(opening, 0.0) * kStepSeconds - falling <= touching;
+        contact.touches |= push.gap + std::min(opening, 0.0) * seconds - falling <= touching;
+        contact.pushes.add(push);
     }
     const double kSameSide = 0.7;
     if (before && dot(before->normal, contact.normal) > kSameSide) carryOver(*before, contact);
@@ -1141,7 +1271,7 @@ void World::wakeWhatIsTouched() {
     }
 }
 
-void World::moveBodies() {
+int World::moveBodies(int part, std::vector<Look>& looks) {
     static const Spring spring = springInParts();
     std::vector<Mover> movers(bodies_.size());
     for (size_t i = 0; i < bodies_.size(); ++i) {
@@ -1154,7 +1284,7 @@ void World::moveBodies() {
         mover.inverseInertia = inRoom(mat3Of(body.turn), body.inverseInertia);
         if (isInTree(body)) continue;
         mover.isSlender = isSlender(body) && dot(body.spin, body.spin) > 0;
-        if (mover.isSlender) mover.along = mat3Of(body.turn) * body.longAxis;
+        if (mover.isSlender) mover.along = mover.alongAtFirst = mat3Of(body.turn) * body.longAxis;
         mover.isRound = body.isRound;
     }
     std::vector<int> awake;
@@ -1177,9 +1307,9 @@ void World::moveBodies() {
         const Mover& a = movers[contact.bodyA];
         const Mover& b = movers[contact.bodyB];
         if (!a.isFree && !b.isFree) continue;
-        Joint joint;
+        Joint& joint = joints.emplace_back();
         joint.a = contact.bodyA, joint.b = contact.bodyB, joint.contact = static_cast<int>(i);
-        joint.first = static_cast<int>(rows.size()), joint.count = contact.count;
+        joint.first = static_cast<int>(rows.size()), joint.count = contact.pushes.count;
         joint.normal = contact.normal;
         joint.across1 = normalize(cross(joint.normal, std::fabs(joint.normal.x) < 0.6 ? Vec3{1, 0, 0} : Vec3{0, 1, 0}));
         joint.across2 = cross(joint.normal, joint.across1);
@@ -1193,27 +1323,40 @@ void World::moveBodies() {
         const double speed = length(a.velocity - b.velocity) + length(a.spin) * bodies_[joint.a].reach +
                              length(b.spin) * bodies_[joint.b].reach;
         joint.mayHit = speed > kSlowestBounce / 2;
-        for (int k = 0; k < contact.count; ++k) {
+        for (int k = 0; k < contact.pushes.count; ++k) {
             const Push& push = contact.pushes[k];
-            Row row;
+            Row& row = rows.emplace_back();
             row.firstArmA = push.armA, row.firstArmB = push.armB;
             row.firstGap = push.gap;
             row.pushed = push.pushed;
             row.rubbed1 = dot(push.rubbed, joint.across1), row.rubbed2 = dot(push.rubbed, joint.across2);
-            rows.push_back(row);
         }
         if (!joint.isLinked) prepare(joint, &rows[joint.first], a, b);
-        joints.push_back(joint);
         movers[joint.a].isNear = movers[joint.b].isNear = true;
     }
 
-    std::stable_sort(joints.begin(), joints.end(),
-                     [](const Joint& x, const Joint& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+    // They are in order already unless a body has several pieces.
+    const auto comesFirst = [](const Joint& x, const Joint& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; };
+    if (!std::is_sorted(joints.begin(), joints.end(), comesFirst)) std::stable_sort(joints.begin(), joints.end(), comesFirst);
     std::vector<Group> groups;
     for (Joint& joint : joints) {
         const bool isSame = !groups.empty() && groups.back().first->a == joint.a && groups.back().first->b == joint.b;
         if (isSame) ++groups.back().last;
-        if (!isSame) groups.push_back({&joint, &joint + 1, rows.data(), movers[joint.a], movers[joint.b]});
+        if (isSame) continue;
+        const double smallestSide = std::min(bodies_[joint.a].smallestSide, bodies_[joint.b].smallestSide);
+        const double fine = kFineRound * allowedDepth(smallestSide) / kPartSeconds;
+        groups.push_back({&joint, &joint + 1, rows.data(), movers[joint.a], movers[joint.b], fine, -1, -1});
+    }
+
+    const auto isMuchLighter = [&](int body, int other) {
+        return movers[body].isFree && movers[other].isFree && movers[body].inverseMass > kAlikeMasses * movers[other].inverseMass;
+    };
+    std::vector<bool> isSqueezed(bodies_.size());
+    for (const Group& group : groups) {
+        const int a = group.first->a, b = group.first->b;
+        if (group.isLinked()) continue;
+        if (isMuchLighter(a, b)) isSqueezed[a] = true;
+        if (isMuchLighter(b, a)) isSqueezed[b] = true;
     }
 
     // What an arm squeezes comes nearer in each part again, because the arm is heavy and driven. That is no blow that is over.
@@ -1238,7 +1381,9 @@ void World::moveBodies() {
         }
     };
 
-    for (int part = 0; part < kParts; ++part) {
+    const int firstPart = part;
+    bool isLookDue = false;
+    for (; !isLookDue && part < kParts; ++part) {
         for (Mover& mover : movers) {
             limitTwist(mover);
             mover.isPushed = false;
@@ -1269,7 +1414,27 @@ void World::moveBodies() {
         }
         settle([](Linkage& linkage) { return linkage.settle(); });
         const double partBegan = part * kPartSeconds;
+        // One that is squeezed is what makes this worth its time. Then all that disagree are solved again, not only what
+        // touches that one: it is squeezed by what others push onto it.
+        const auto solveUntilAllAgree = [&](bool pushesApart) {
+            bool anyDisagree = std::any_of(groups.begin(), groups.end(), [&](const Group& group) {
+                const bool isUneven = isSqueezed[group.first->a] || isSqueezed[group.first->b];
+                return isUneven && !group.isLinked() && disagrees(group);
+            });
+            if (!anyDisagree) return;
+            for (Group& group : groups) group.agreedA = group.agreedB = -1;
+            for (int round = 1; anyDisagree && round < kMostRounds; ++round) {
+                anyDisagree = false;
+                for (Group& group : groups) {
+                    if (!stillDisagrees(group)) continue;
+                    solve(group, spring, pushesApart, partBegan);
+                    anyDisagree = true;
+                }
+                for (Linkage& linkage : linkages) linkage.resist();
+            }
+        };
         for (const Group& group : groups) solve(group, spring, true, partBegan);
+        solveUntilAllAgree(true);
         for (Linkage& linkage : linkages) {
             linkage.resist();
             bool isPushed = false;
@@ -1308,8 +1473,8 @@ void World::moveBodies() {
             if (!mover.isSlender) continue;
             const Mat3 turn = mat3Of(body.turn);
             mover.inverseInertia = inRoom(turn, body.inverseInertia);
-            const Vec3 before = mat3Of(body.turnBefore) * body.longAxis, across = cross(before, mover.along = turn * body.longAxis);
-            mover.swung = mat3Of(normalized({1 + dot(before, mover.along), across.x, across.y, across.z}));
+            const Vec3 across = cross(mover.alongAtFirst, mover.along = turn * body.longAxis);
+            mover.swung = mat3Of(normalized({1 + dot(mover.alongAtFirst, mover.along), across.x, across.y, across.z}));
         }
         // A long thin body spins about its length for next to nothing. With the arms and axes from the start of the step
         // a push across it would seem to do that a little too, and soon it would spin like mad.
@@ -1323,6 +1488,7 @@ void World::moveBodies() {
             for (const Group& group : groups) solve(group, spring, false, partBegan);
             for (Linkage& linkage : linkages) linkage.resist();
         }
+        solveUntilAllAgree(false);
 
         std::vector<const Group*> hits;
         for (const Group& group : groups) {
@@ -1346,6 +1512,26 @@ void World::moveBodies() {
                 }
             }
         }
+
+        // The points where something touches move as if on a straight line. On a circle they are off it by half the angle's
+        // square, times the radius. Before that shows, in the next part, another corner may be the lowest.
+        const double kOffTheLine = 0.1;  // Of the allowed depth.
+        for (size_t i = 0; i < bodies_.size(); ++i) {
+            const Mover& mover = movers[i];
+            if (!mover.isFree || !mover.isNear || mover.linkage || bodies_[i].turnsAlike) continue;
+            const double turning = length(mover.spin) * kPartSeconds;
+            looks[i].turned += turning;
+            const double angle = looks[i].turned + turning;
+            looks[i].isDue = bodies_[i].reach * angle * angle / 2 > kOffTheLine * allowedDepth(bodies_[i].smallestSide);
+            isLookDue |= looks[i].isDue;
+        }
+    }
+    if (isLookDue) {
+        for (size_t i = 0; i < bodies_.size(); ++i) {
+            // How far a long thin one has swung is only known since here.
+            looks[i].isDue = looks[i].isDue || movers[i].isSlender;
+            looks[i].way += length(movers[i].moved) + length(movers[i].turned) * bodies_[i].reach;
+        }
     }
 
     for (size_t i = 0; i < bodies_.size(); ++i) {
@@ -1367,48 +1553,75 @@ void World::moveBodies() {
             push.rubbed = joint.across1 * row.rubbed1 + joint.across2 * row.rubbed2;
             isNear |= push.gap <= touchingGap(*pieces_[contact.pieceA].shape, *pieces_[contact.pieceB].shape);
         }
-        contact.presses = joint.pressesFrom >= 0;
+        contact.presses = joint.pressesFrom >= 0 || (firstPart > 0 && contact.presses);
         contact.touches = contact.presses || isNear;
         if (!contact.touches) contact.sinceSeconds = -1;
         if (contact.presses && contact.sinceSeconds < 0) contact.sinceSeconds = seconds() + joint.pressesFrom;
     }
+    return part;
 }
 
 // A thing that bounced or was pushed in this step may be past something that was not in its way before.
-void World::stopAtWhatWasMissed(const std::vector<NearPair>& pairs) {
+void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<double>& waysAhead) {
+    // How each body went in this step, as if steadily.
+    struct Went {
+        Mat3 turnBefore;
+        Vec3 way, turned;
+    };
+    const auto wentNow = [&](const Body& body) {
+        return Went{mat3Of(body.turnBefore), body.position - body.positionBefore, wayBetween(body.turnBefore, body.turn)};
+    };
+    std::vector<Went> went;
+    went.reserve(bodies_.size());
     // No point of a body went farther than this.
     std::vector<double> way(bodies_.size());
     for (size_t i = 0; i < bodies_.size(); ++i) {
         const Body& body = bodies_[i];
-        if (!isMoving(body)) continue;
-        way[i] = length(body.position - body.positionBefore) + length(wayBetween(body.turnBefore, body.turn)) * body.reach;
+        went.push_back(wentNow(body));
+        if (isMoving(body)) way[i] = length(went[i].way) + length(went[i].turned) * body.reach;
     }
-    const auto wentFar = [&](int body) {
-        return bodies_[body].motion == Motion::Free && !isInTree(bodies_[body]) && way[body] > 0.2 * bodies_[body].smallestSide;
+    const auto canBeStopped = [&](int body) { return bodies_[body].motion == Motion::Free && !isInTree(bodies_[body]); };
+    // One that was hit may meet things that were not even near it as the step began.
+    std::vector<bool> isAstray(bodies_.size());
+    bool isAnyAstray = false;
+    for (size_t i = 0; i < bodies_.size(); ++i) {
+        isAstray[i] = canBeStopped(static_cast<int>(i)) && way[i] > std::max(waysAhead[i], allowedDepth(bodies_[i].smallestSide));
+        isAnyAstray |= isAstray[i];
+    }
+    if (isAnyAstray) {
+        const auto comesFirst = [](const NearPair& a, const NearPair& b) { return a.pair < b.pair; };
+        const auto count = static_cast<long>(pairs.size());
+        for (const NearPair& near : pairsThatAreNear(movingPieces())) {
+            if (!isAstray[pieces_[near.pair >> 32].body] && !isAstray[pieces_[near.pair & 0xffffffffu].body]) continue;
+            if (!std::binary_search(pairs.begin(), pairs.begin() + count, near, comesFirst)) pairs.push_back(near);
+        }
+        std::inplace_merge(pairs.begin(), pairs.begin() + count, pairs.end(), comesFirst);
+    }
+    const auto wentFar = [&](int body, bool isKnown) {
+        const double smallestSide = bodies_[body].smallestSide;
+        return canBeStopped(body) && way[body] > (isKnown ? 0.2 * smallestSide : allowedDepth(smallestSide));
     };
     const auto wayOf = [&](const PlacedPiece& piece) {
-        const Body& body = bodies_[piece.body];
-        const Mat3 turn = mat3Of(body.turnBefore);
-        return Moving{{piece.shape.get(), body.positionBefore + turn * piece.position, turn * piece.turn},
-                      body.positionBefore,
-                      (body.position - body.positionBefore) * kStepsPerSecond,
-                      wayBetween(body.turnBefore, body.turn) * kStepsPerSecond};
+        const Vec3 before = bodies_[piece.body].positionBefore;
+        const auto& [turn, wayOfBody, turned] = went[piece.body];
+        return Moving{{piece.shape.get(), before + turn * piece.position, turn * piece.turn}, before,
+                      wayOfBody * kStepsPerSecond, turned * kStepsPerSecond};
     };
-    for (const auto& [pair, gap] : pairs) {
+    for (const auto& [pair, gap, waysThen, hasParted] : pairs) {
         const PlacedPiece& pieceA = pieces_[pair >> 32];
         const PlacedPiece& pieceB = pieces_[pair & 0xffffffffu];
         if (gap > way[pieceA.body] + way[pieceB.body]) continue;
-        if (!wentFar(pieceA.body) && !wentFar(pieceB.body)) continue;
         Body& bodyA = bodies_[pieceA.body];
         Body& bodyB = bodies_[pieceB.body];
         const auto known = std::lower_bound(contacts_.begin(), contacts_.end(), pair,
                                             [](const Contact& contact, uint64_t wanted) { return contact.pair < wanted; });
         const bool isKnown = known != contacts_.end() && known->pair == pair;
+        if (!wentFar(pieceA.body, isKnown) && !wentFar(pieceB.body, isKnown)) continue;
         const Moving a = wayOf(pieceA), b = wayOf(pieceB);
         std::optional<double> time;
-        if (!isKnown) {
+        if (!isKnown && !hasParted) {
             time = timeUntilNearer(a, b, -touchingGap(*pieceA.shape, *pieceB.shape), kStepSeconds, nullptr);
-        } else if (!isLed(bodyA) && !isLed(bodyB)) {
+        } else if (isKnown && !isLed(bodyA) && !isLed(bodyB)) {
             const int kMostStops = 8;  // In a row, or it could hang there for ever.
             if (known->stops < kMostStops) time = timeUntilDeep(a, b, known->normal);
             known->stops = time ? known->stops + 1 : 0;
@@ -1423,6 +1636,7 @@ void World::stopAtWhatWasMissed(const std::vector<NearPair>& pairs) {
             body->velocity = body->velocity - settings_.gravity * (kStepSeconds - *time);
             body->position = there.position;
             body->turn = there.turn;
+            went[body - bodies_.data()] = wentNow(*body);
         }
     }
 }

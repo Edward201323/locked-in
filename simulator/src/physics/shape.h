@@ -29,6 +29,7 @@ struct Shape {
     double margin = 0;
     double smallestSide = 0;
     double coreReach = 0;  // How far the core goes from the origin.
+    double reach = 0;      // And how far the shape itself does.
 
     // Only for boxes and polytopes.
     std::vector<Vec3> corners, coreCorners;

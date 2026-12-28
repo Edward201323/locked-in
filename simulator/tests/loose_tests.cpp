@@ -619,6 +619,36 @@ void lookAtTouches(const World& world) {
     seen = seen + touchesOf(world, std::vector<BodyOwner>(world.bodyCount()), {world, {0.5, -0.8, 0.6}}).size();
 }
 
+namespace {
+
+// What hinges, end stops and motors do, without the search for where things touch: --mark hinges has both in it.
+void testArmThatTouchesNothing() {
+    test("loose arm: one that touches nothing, fixed or loose, falling or not, moves to the last bit as it always did");
+    uint64_t mark = 14695981039346656037ull;
+    for (Motion base : {Motion::Still, Motion::Free}) {
+        for (double gravity : {kGravity, 0.0}) {
+            World world(Settings{{0, 0, -gravity}, true});
+            addArm(world, armFiles().arm.robot, armFiles().pieces, {armFiles().onFloor.position, turnAlong({0.7, 0.3, 0.2})},
+                   modelAngles({-40, 45, -30, 30, 0, 45}), kArmMotors, base);
+            Random random(5);
+            size_t touches = 0;
+            for (long i = 0; i < stepsIn(3.5); ++i) {
+                for (int hinge = 0; i % 160 == 0 && hinge < world.hingeCount(); ++hinge) world.setGoal(hinge, {random.between(-1.5, 1.5), 0});
+                world.step();
+                touches += world.touches().size();
+            }
+            CHECK(touches == 0);
+            mark = markOf(world, mark);
+        }
+    }
+    std::printf("      its mark is %llu\n", static_cast<unsigned long long>(mark));
+#ifdef _WIN32  // Another computer rounds the last digit differently, and has a number of its own.
+    CHECK(mark == 16177187334009904512ull);
+#endif
+}
+
+}
+
 // Fixed and loose, pushing boxes, thrown down and in the air: all that hinges, end stops and motors do is in it.
 uint64_t markOfHinges(bool isLookedAt) {
     uint64_t mark = 14695981039346656037ull;
@@ -651,6 +681,7 @@ void testLooseHinges() {
 }
 
 void testLooseArm() {
+    testArmThatTouchesNothing();
     testLooseArmInAir();
     testStanding();
     testTipping();

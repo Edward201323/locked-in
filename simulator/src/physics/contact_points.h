@@ -1,10 +1,37 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 
 #include "nearest.h"
 
 namespace physics {
+
+// A list with room for a few. Only the first `count` are there: to clear and copy all would take longer than what is done with
+// them.
+template <typename T, int kRoom>
+struct Few {
+    static constexpr int kMost = kRoom;
+    union {
+        T items[kMost];
+    };
+    int count = 0;
+
+    Few() {}
+    Few(const Few& other) { *this = other; }
+    Few& operator=(const Few& other) {
+        count = other.count;
+        std::copy(other.begin(), other.end(), items);
+        return *this;
+    }
+    void add(const T& item) {
+        if (count < kMost) items[count++] = item;
+    }
+    T& operator[](int i) { return items[i]; }
+    const T& operator[](int i) const { return items[i]; }
+    const T* begin() const { return items; }
+    const T* end() const { return items + count; }
+};
 
 struct ContactPoint {
     uint32_t feature = 0;  // Which corner or edge makes it, so that it is known again in the next step.

@@ -25,14 +25,22 @@ struct Nearest {
     bool isDeep = false;  // So far inside each other that `normal` is only a short way out, maybe not the shortest.
 };
 
+// Up to three points of each core, in its own axes, between which the nearest points were found. A moment later they are
+// most likely still between the same ones.
+struct Corners {
+    int count = 0;
+    Vec3 ofA[3], ofB[3];
+};
+
 // How well the nearest points must be known. Round shapes take many rounds of the search, so this is where time is saved.
 struct Wanted {
     double farEnough = 1e300;  // If the gap is surely more than this, the search ends. Then `gap` is only the least it can be.
     bool isRough = false;      // To a ten-thousandth of the way between the cores. `gap` is never more than the real one.
 };
 
-// `guess` is a normal to start from: the one these two had a moment ago, or {0, 0, 0}.
-Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& wanted = {});
+// `guess` is a normal to start from: the one these two had a moment ago, or {0, 0, 0}. With `corners` the search starts from
+// those, if there are any, and leaves there the ones it ended with.
+Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& wanted = {}, Corners* corners = nullptr);
 
 // How far apart the shapes are along a direction, with their real edges.
 double gapAlong(const Placed& a, const Placed& b, Vec3 normal);
@@ -50,9 +58,11 @@ struct Moving {
 
 // When two shapes that move steadily come nearer to each other than `gap`, if they do within `seconds`. `now` is how they
 // stand at first, if that is known.
-std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, const Nearest* now);
+std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, const Nearest* now,
+                                      Corners* corners = nullptr);
 
-// When two shapes that come nearer to each other now will be nearest, or `seconds` if that is later.
-double timeNearest(const Moving& a, const Moving& b, double seconds, Vec3 guess);
+// When two shapes that come nearer to each other come nearer than `gap`. If they never do within `seconds`, when they are
+// nearest. `now` is how they stand at first, farther apart than `gap`. It is a little too early sooner than too late.
+double timeOfMeeting(const Moving& a, const Moving& b, double gap, double seconds, const Nearest& now, Corners& corners);
 
 }
