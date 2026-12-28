@@ -328,6 +328,7 @@ target_compile_options(physics PRIVATE -Wall -Wextra -ffp-contract=off)
 add_executable(physics_tests
   tests/physics_tests.cpp
   tests/arm_tests.cpp
+  tests/control_tests.cpp
   tests/hinge_friction_tests.cpp
   tests/hinge_tests.cpp
   tests/hollow_tests.cpp

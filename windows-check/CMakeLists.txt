@@ -41,6 +41,7 @@ target_link_libraries(arm PUBLIC physics tinyxml2)
 add_executable(physics_tests
   ${SIMULATOR}/tests/physics_tests.cpp
   ${SIMULATOR}/tests/arm_tests.cpp
+  ${SIMULATOR}/tests/control_tests.cpp
   ${SIMULATOR}/tests/hinge_friction_tests.cpp
   ${SIMULATOR}/tests/hinge_tests.cpp
   ${SIMULATOR}/tests/hollow_tests.cpp

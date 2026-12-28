@@ -11,6 +11,7 @@
 #include <tuple>
 
 #include "arm_tests.h"
+#include "control_tests.h"
 #include "hinge_friction_tests.h"
 #include "hinge_tests.h"
 #include "hollow_tests.h"
@@ -1600,6 +1601,8 @@ int main(int argc, char** argv) {
         {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
         {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
         {"slide", testSlides},        {"open", testThingsThatOpen},
+        {"control formulas", testControlFormulas}, {"control rest", testControlsAtRest}, {"control jolts", testControlsJolted},
+        {"control button", testArmPressesButtons}, {"control switch", testArmFlipsSwitches}, {"control knob", testArmTurnsKnobs},
         {"real arm", testRealRuns},   {"real grip", testRealGrip},
         {"pretend hand", testPretendHand}, {"far off", testHandOff},
     };
