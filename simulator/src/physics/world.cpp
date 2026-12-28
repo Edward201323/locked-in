@@ -124,6 +124,7 @@ struct Mover {
     // Only for one that hangs on a hinge. What pushes it moves all others too, so its speeds are asked for before each use.
     Linkage* linkage = nullptr;
     int link = 0;
+    int timesPushed = 0;  // Only for one that hangs on none.
 
     Vec3 velocityAt(Vec3 arm) const { return velocity + cross(spin, arm); }
     Vec3 swing() const { return isSlender ? turned - along * dot(turned, along) : Vec3{}; }
@@ -137,6 +138,7 @@ struct Mover {
         if (linkage) return linkage->push(link, newtonSeconds, newtonMetreSeconds, by.linkage == linkage), refresh();
         velocity = velocity + newtonSeconds * inverseMass;
         spin = spin + inverseInertia * newtonMetreSeconds;
+        timesPushed += isFree;
     }
     void turnBy(Vec3 newtonMetreSeconds, const Mover& by) { pushAndTurn({}, newtonMetreSeconds, by); }
     void push(Vec3 newtonSeconds, Vec3 arm, double sign, const Mover& by) {
@@ -318,6 +320,8 @@ struct Group {
     Joint *first, *last;
     Row* rows;  // Of all joints.
     Mover &a, &b;
+    double fine;  // m/s. Pushes that agree to this need no more rounds.
+    int agreedA = -1, agreedB = -1;  // How often its two had been pushed when it was last found to agree.
 
     Joint* begin() const { return first; }
     Joint* end() const { return last; }
@@ -499,16 +503,24 @@ void solve(const Group& group, const Spring& spring, bool pushesApart, double pa
 }
 
 // Whether one more push at one of its points would still make that open or close faster by more than `fine`.
-bool disagrees(const Group& group, double fine) {
+bool disagrees(const Group& group) {
     group.a.refresh(), group.b.refresh();
     for (const Joint& joint : group) {
         for (const Row* row = group.rows + joint.first; row < group.rows + joint.first + joint.count; ++row) {
             if (!row->counts || row->normalMass == 0) continue;  // Or no push moves it.
             const double held = row->pushed > 0 ? row->pushed / row->normalMass : 0;  // What taking the push away would change.
             const double faster = -row->share * (joint.openingSpeed(*row, group.a, group.b) - row->opening) - row->give * held;
-            if (faster > fine || std::min(-faster, held) > fine) return true;
+            if (faster > group.fine || std::min(-faster, held) > group.fine) return true;
         }
     }
+    return false;
+}
+
+// Most groups agree soon, and then nothing pushes their two any more. Those need not be asked again.
+bool stillDisagrees(Group& group) {
+    if (group.agreedA == group.a.timesPushed && group.agreedB == group.b.timesPushed) return false;
+    if (disagrees(group)) return true;
+    if (!group.isLinked()) group.agreedA = group.a.timesPushed, group.agreedB = group.b.timesPushed;
     return false;
 }
 
@@ -1305,7 +1317,10 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
     for (Joint& joint : joints) {
         const bool isSame = !groups.empty() && groups.back().first->a == joint.a && groups.back().first->b == joint.b;
         if (isSame) ++groups.back().last;
-        if (!isSame) groups.push_back({&joint, &joint + 1, rows.data(), movers[joint.a], movers[joint.b]});
+        if (isSame) continue;
+        const double smallestSide = std::min(bodies_[joint.a].smallestSide, bodies_[joint.b].smallestSide);
+        const double fine = kFineRound * allowedDepth(smallestSide) / kPartSeconds;
+        groups.push_back({&joint, &joint + 1, rows.data(), movers[joint.a], movers[joint.b], fine, -1, -1});
     }
 
     const auto isMuchLighter = [&](int body, int other) {
@@ -1318,10 +1333,6 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         if (isMuchLighter(a, b)) isSqueezed[a] = true;
         if (isMuchLighter(b, a)) isSqueezed[b] = true;
     }
-    const auto fineRound = [&](const Group& group) {
-        const double smallestSide = std::min(bodies_[group.first->a].smallestSide, bodies_[group.first->b].smallestSide);
-        return kFineRound * allowedDepth(smallestSide) / kPartSeconds;
-    };
 
     // What an arm squeezes comes nearer in each part again, because the arm is heavy and driven. That is no blow that is over.
     std::vector<bool> isHeld(bodies_.size());
@@ -1383,12 +1394,14 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         const auto solveUntilAllAgree = [&](bool pushesApart) {
             bool anyDisagree = std::any_of(groups.begin(), groups.end(), [&](const Group& group) {
                 const bool isUneven = isSqueezed[group.first->a] || isSqueezed[group.first->b];
-                return isUneven && !group.isLinked() && disagrees(group, fineRound(group));
+                return isUneven && !group.isLinked() && disagrees(group);
             });
+            if (!anyDisagree) return;
+            for (Group& group : groups) group.agreedA = group.agreedB = -1;
             for (int round = 1; anyDisagree && round < kMostRounds; ++round) {
                 anyDisagree = false;
-                for (const Group& group : groups) {
-                    if (!disagrees(group, fineRound(group))) continue;
+                for (Group& group : groups) {
+                    if (!stillDisagrees(group)) continue;
                     solve(group, spring, pushesApart, partBegan);
                     anyDisagree = true;
                 }
