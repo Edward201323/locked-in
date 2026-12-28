@@ -1182,8 +1182,14 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
     const double closing = (dot(near.normal, a.velocity - b.velocity) + a.turningSpeedAlong(near.normal) +
                             b.turningSpeedAlong(near.normal)) * seconds;
     if (!areTogether && near.gap > -touching / 2 && closing > std::max(near.gap, touching / 10)) {
-        const std::optional<double> time = timeUntilNearer(a, b, -touching, seconds, &near);
-        meetsAfter = time ? *time : timeNearest(a, b, seconds, near.normal);
+        // A corner that swings round fast may come and go while the gap as a whole falls. That needs the slower search.
+        const double angle = std::max(length(a.spin), length(b.spin)) * seconds;
+        const double reach = std::max(bodies_[contact.bodyA].reach, bodies_[contact.bodyB].reach);
+        std::optional<double> time;
+        if (reach * angle * angle / 8 > allowedDepth(std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide))) {
+            time = timeUntilNearer(a, b, -touching, seconds, &near);
+        }
+        meetsAfter = time ? *time : timeOfMeeting(a, b, -touching, seconds, near);
     } else if (rollsUnevenly(*pieceA.shape) || rollsUnevenly(*pieceB.shape) || isSlender(bodies_[contact.bodyA]) ||
                isSlender(bodies_[contact.bodyB])) {
         // The point it stands on moves on while it rolls. With the one from the start of each step an egg would gain height,

@@ -52,7 +52,8 @@ struct Moving {
 // stand at first, if that is known.
 std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, const Nearest* now);
 
-// When two shapes that come nearer to each other now will be nearest, or `seconds` if that is later.
-double timeNearest(const Moving& a, const Moving& b, double seconds, Vec3 guess);
+// When two shapes that come nearer to each other come nearer than `gap`. If they never do within `seconds`, when they are
+// nearest. `now` is how they stand at first, farther apart than `gap`. It is a little too early sooner than too late.
+double timeOfMeeting(const Moving& a, const Moving& b, double gap, double seconds, const Nearest& now);
 
 }

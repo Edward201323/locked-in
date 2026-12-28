@@ -263,21 +263,48 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
     return time;
 }
 
-double timeNearest(const Moving& a, const Moving& b, double seconds, Vec3 guess) {
-    const auto comeNearer = [&](double time) {
-        const Nearest found = nearest(a.after(time), b.after(time), guess, {1e300, true});
+// The gap of two convex shapes that move steadily falls until they are nearest, and then rises. So where it is and how fast it
+// opens at two times says a lot about what is between them.
+double timeOfMeeting(const Moving& a, const Moving& b, double gap, double seconds, const Nearest& now) {
+    struct Moment {
+        double time, gap, opening;
+        Vec3 normal;
+    };
+    const auto momentOf = [&](double time, const Nearest& found) {
         const Vec3 atA = a.velocity + cross(a.spin, found.middle - a.centre - a.velocity * time);
         const Vec3 atB = b.velocity + cross(b.spin, found.middle - b.centre - b.velocity * time);
-        return dot(found.normal, atA - atB) > 0;
+        return Moment{time, found.gap, dot(found.normal, atB - atA), found.normal};
     };
-    if (comeNearer(seconds)) return seconds;
-    const int kHalvings = 8;
-    double early = 0, late = seconds;
-    for (int i = 0; i < kHalvings; ++i) {
-        const double middle = (early + late) / 2;
-        (comeNearer(middle) ? early : late) = middle;
+    const auto look = [&](double time, Vec3 guess) {
+        return momentOf(time, nearest(a.after(time), b.after(time), guess, {1e300, true}));
+    };
+    const double closeEnough = 0.25 * std::fabs(gap), aim = gap + 0.1 * std::fabs(gap), fine = seconds / 32;
+    const int kMostRounds = 16;
+    // They have not met by `early`, and have met or are past each other by `late`.
+    Moment early = momentOf(0, now), late = look(seconds, now.normal);
+    if (late.gap >= gap && late.opening <= 0) return seconds;
+    for (int round = 0; round < kMostRounds; ++round) {
+        const bool haveMet = late.gap < gap;
+        const double between = late.time - early.time;
+        // Where the two straight lines on which the gap falls and rises would meet. It is never less than there.
+        const double steeper = late.opening - early.opening;
+        const double onLines = steeper > 0 ? (early.gap - late.gap + late.opening * between) / steeper : between / 2;
+        const bool mayMeet = haveMet || early.gap + early.opening * onLines < gap;
+        if (mayMeet ? early.gap - gap <= closeEnough : between <= fine) break;
+        double time = early.time + between / 2;
+        if (haveMet && round < kMostRounds / 2) {
+            const Moment& nearer = early.gap - aim < aim - late.gap ? early : late;
+            if (nearer.opening < 0) time = nearer.time + (aim - nearer.gap) / nearer.opening;
+        } else if (!haveMet && steeper > 0) {
+            // Something round goes by as on a parabola, and a corner that passes an edge as on those lines.
+            time = early.time + (round % 2 == 0 ? -early.opening * between / steeper : onLines);
+        }
+        const double least = mayMeet ? between / 64 : fine / 4;
+        time = std::clamp(time, early.time + least, late.time - least);
+        const Moment middle = look(time, early.normal);
+        (middle.gap >= gap && middle.opening <= 0 ? early : late) = middle;
     }
-    return (early + late) / 2;
+    return early.time;
 }
 
 }
