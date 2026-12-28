@@ -48,6 +48,7 @@ struct StateSources {
     const TouchesShown& touches;
     const ArmInHand& hand;
     const Grabber& grabber;
+    const WorldPlayer& player;
 };
 
 void writeState(std::ostream& out, const StateSources& from);

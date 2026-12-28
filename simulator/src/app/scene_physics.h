@@ -89,12 +89,15 @@ public:
     bool record(const std::filesystem::path& file, const SceneLayout& placed, const SavedView& view, std::string& error);
     bool isRecording() const { return recorder_.has_value(); }
     double recordedSeconds() const { return recorder_ ? recorder_->seconds() : 0; }
-    bool finishRecording(std::string& error);
+    void finishRecording();
+    const std::string& recordingTrouble() const { return recordingTrouble_; }
 
     void replay(std::shared_ptr<const RecordedWorld> recorded);
-    void runAgain(std::shared_ptr<const RecordedWorld> recorded);
+    void runAgain(std::shared_ptr<const RecordedWorld> recorded, const SceneLayout& start);
+    static SceneLayout startOf(const RecordedWorld& recorded);
     bool isReplaying() const { return replay_.has_value(); }
     bool isRunningAgain() const { return again_.has_value(); }
+    bool showsRecorded() const { return replay_ || again_; }
     void goTo(double seconds);
 
     // Both wait first if a part is not ready.
@@ -133,7 +136,7 @@ private:
     void recordStep(const physics::World& world);
     void recordWithoutPhysics(double seconds);
     MadeBy makerOfLead(int part, const SceneRobot& robot) const;
-    std::vector<double> startOf(int part, const std::vector<double>& usual) const;
+    std::vector<double> jointsAtStart(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
     std::optional<GrabScene> grabScene(int robot, int thing) const;
@@ -152,6 +155,7 @@ private:
     std::map<int, Grabbing> grabs_;
     ArmLead armLead_;
     std::optional<WorldRecorder> recorder_;
+    std::string recordingTrouble_;
     double notRecordedYet_ = 0;
     std::optional<Replay> replay_;
     std::optional<Again> again_;

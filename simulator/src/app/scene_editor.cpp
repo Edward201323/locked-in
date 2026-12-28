@@ -145,9 +145,30 @@ bool SceneEditor::isLocked(const Part& part) const {
     return allIsLocked() || (surroundingsAreLocked() && (part.followsArm || part.shape == PartShape::Table));
 }
 
+void SceneEditor::borrow(const SceneLayout& shown) {
+    if (!own_) own_ = Own{layout_, selectedId_};
+    layout_ = shown;
+    selectNothing();
+}
+
+void SceneEditor::giveBack() {
+    if (!own_) return;
+    layout_ = own_->layout;
+    selectedId_ = own_->selectedId;
+    own_.reset();
+}
+
+int SceneEditor::takeIdsForWorld() {
+    const int first = nextId_;
+    nextId_ += static_cast<int>(kMostPartsInScene);
+    return first;
+}
+
 bool SceneEditor::refusesAsPhysicsIsOn() {
-    const char* const whyNot = physics_.playsArmsOnly() ? "While the arms play, the world cannot be changed. Reset first."
-                                                        : "While physics is on, the world cannot be changed. Reset physics first.";
+    const char* const whyNot = isBorrowed()              ? "This is the world of a recording. Close it to change yours."
+                               : physics_.playsArmsOnly() ? "While the arms play, the world cannot be changed. Reset first."
+                               : !physicsIsInUse()        ? "While a recording is made, the world cannot be changed. Stop it first."
+                                                          : "While physics is on, the world cannot be changed. Reset physics first.";
     if (allIsLocked()) notice = {whyNot, true};
     return allIsLocked();
 }
@@ -190,8 +211,8 @@ bool SceneEditor::isBusyWithSomethingElse() {
 }
 
 bool SceneEditor::refusesAsRecordingIsGoingOn() {
-    if (session_.recordingIsGoingOn()) notice = {"Stop the recording first. It belongs to this world.", true};
-    return session_.recordingIsGoingOn();
+    if (recordingIsGoingOn()) notice = {"Stop the recording first. It belongs to this world.", true};
+    return recordingIsGoingOn();
 }
 
 void SceneEditor::rememberForUndo(EditId edit) {
@@ -256,10 +277,11 @@ void SceneEditor::takeLastStepBack() {
 void SceneEditor::recordingWasRenamed(const std::string& from, const std::string& to) {
     const auto renameIn = [&](SceneLayout& layout) {
         for (Part& part : layout.parts) {
-            if (part.job.recording == from) part.job.recording = to;
+            const NameOfMoves moves(part.job.recording);
+            if (moves.recording == from) part.job.recording = moves.arm.empty() ? to : to + "/" + moves.arm;
         }
     };
-    renameIn(layout_);
+    renameIn(own_ ? own_->layout : layout_);
     for (auto step = undoSteps_.rbegin(); step != undoSteps_.rend() && !step->sceneLeft; ++step) renameIn(step->layout);
 }
 
@@ -729,9 +751,9 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
 
 bool SceneEditor::hasUnsavedChanges() const {
     const auto saved = savedLayouts_.find(sceneName_);
-    if (saved != savedLayouts_.end() && wouldBeSavedAlike(layout_, saved->second)) return false;
+    if (saved != savedLayouts_.end() && wouldBeSavedAlike(ownLayout(), saved->second)) return false;
     const bool canBeEmpty = sceneName_.empty() || saved == savedLayouts_.end();
-    return !(canBeEmpty && wouldBeSavedAlike(layout_, emptyScene_));
+    return !(canBeEmpty && wouldBeSavedAlike(ownLayout(), emptyScene_));
 }
 
 void SceneEditor::save(const std::string& name, const SavedView& view) {
@@ -743,7 +765,7 @@ void SceneEditor::save(const std::string& name, const SavedView& view) {
     const bool isAnotherWorld = name != sceneName_;
     if (isAnotherWorld && (refusesAsRecordingIsGoingOn() || refusesTakenName(name))) return;
     notice = {};
-    const SavedScene scene{layout_, view};
+    const SavedScene scene{ownLayout(), view};
     const std::filesystem::path folder = scenes.pathOf(name);
     // Those of a world that had no name go with it. One that is saved under another name stays as it is, with all it has.
     const auto takeRecordings = !isAnotherWorld ? nullptr : sceneName_.empty() ? moveRecordings : copyRecordings;
@@ -775,8 +797,7 @@ void SceneEditor::openFrom(const std::filesystem::path& folder, const std::strin
     if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
     notice = {};
     workChangesWorld_ = true;
-    const int firstId = nextId_;
-    nextId_ += static_cast<int>(kMostPartsInScene);
+    const int firstId = takeIdsForWorld();
     work_.start("Opening " + folder.filename().string() + "...",
                 [this, nameThen, news, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         SavedScene scene;

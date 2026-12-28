@@ -13,18 +13,26 @@
 using RobotJoints = std::map<int, std::vector<double>>;
 using RecordingPaths = std::function<std::string(const std::string& name)>;
 
+struct NameOfMoves {
+    std::string recording, arm;
+
+    explicit NameOfMoves(const std::string& whole);
+};
+
 class RecordedMoves {
 public:
+    struct Moment {
+        double seconds;
+        std::vector<double> joints;
+    };
+
     static std::shared_ptr<const RecordedMoves> from(const std::string& path, const Arm& arm);
+    static std::shared_ptr<const RecordedMoves> ofArmIn(const std::string& path, const std::string& armName);
 
     double seconds() const { return moments_.back().seconds; }
     std::vector<double> jointsAt(double seconds) const;
 
 private:
-    struct Moment {
-        double seconds;
-        std::vector<double> joints;
-    };
     std::vector<Moment> moments_;
 };
 
@@ -39,6 +47,7 @@ public:
     bool isPlaying(int part) const;
     bool isLed(int part) const;
     void lead(int part, const std::vector<double>& joints);
+    bool followerIsPlaying() const { return isPlaying(follower_); }
     void leadFrom(const Part& robot, const std::vector<double>& joints);
     void advance(double seconds) { seconds_ += seconds; }
     double seconds() const { return seconds_; }

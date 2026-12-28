@@ -16,6 +16,7 @@ const double kLowSupplyVolts = 4.2;
 const int kNewNameField = 1;
 const int kRenameField = 2;
 const int kPlaybackBar = 100;
+const int kReplayBar = 101;
 
 Notice nameTakenNotice(const std::string& name) {
     return {"There is already a recording called " + name + ". Pick another name.", true};
@@ -282,12 +283,65 @@ void drawSpeedAndLoop(Column& column, const MenuState& menu, ArmSession& session
     column.y += kToggleHeight;
 }
 
+void drawReplay(Column& column, PageContext& context) {
+    const double kTimeHeight = 20;
+    Ui& ui = column.ui;
+    ScenePhysics& physics = context.sceneControls.physics;
+    WorldPlayer& player = context.sceneControls.player;
+    const double seconds = physics.seconds(), all = player.shownSeconds();
+    double fraction = all > 0 ? std::min(seconds / all, 1.0) : 0;
+    if (ui.progressBar(kReplayBar, column.left, column.y, column.width, fraction, player.how() == WorldPlayer::How::Replay && all > 0)) {
+        physics.goTo(fraction * all);
+    }
+    column.y += 18;
+    ui.textInRow(column.left, column.y, kTimeHeight, minutesAndSeconds(seconds), theme::smallTextSize, theme::dim);
+    ui.textEndingAt(column.left + column.width, column.y, kTimeHeight, minutesAndSeconds(all), theme::smallTextSize, theme::dim);
+    column.y += kTimeHeight + kGap;
+    const double half = (column.width - kGap) / 2;
+    const bool isFilm = player.wantsFilmPicture();
+    if (!isFilm && ui.button(column.left, column.y, half, kTallButtonHeight, physics.isPlaying() ? "Pause replay" : "Go on with replay",
+                             {ButtonKind::Main, true, theme::bigTextSize, physics.isPlaying() ? "Pause" : "Go on"})) {
+        player.togglePause();
+    }
+    const double left = isFilm ? 0 : half + kGap;
+    if (ui.button(column.left + left, column.y, column.width - left, kTallButtonHeight, "Close recording",
+                  {ButtonKind::Stop, true, theme::bigTextSize, isFilm ? "Cancel" : "Close"})) {
+        player.close();
+    }
+    column.y += kTallButtonHeight + kGap;
+}
+
+void drawWholeWorld(Column& column, PageContext& context) {
+    WorldPlayer& player = context.sceneControls.player;
+    const std::string& name = context.menu.selectedRecording;
+    const std::string file = context.recordings.pathOf(name);
+    const std::string whyNot = player.whyNotShow();
+    const bool usable = whyNot.empty() && !player.isOpening();
+    if (context.recordings.hasWorld(name)) {
+        column.sectionGap();
+        column.caption("With all that was in the world");
+        const double half = (column.width - kGap) / 2;
+        const auto isPressed = [&](double left, const char* label) {
+            return column.ui.button(left, column.y, half, kTallButtonHeight, label, {ButtonKind::Main, usable, theme::bigTextSize});
+        };
+        if (isPressed(column.left, "Replay")) player.show(file, WorldPlayer::How::Replay);
+        if (isPressed(column.left + half + kGap, "Run again")) player.show(file, WorldPlayer::How::RunAgain);
+        column.y += kTallButtonHeight + kGap;
+        column.note("Replay shows what happened. Run again begins the same way and lets physics do the rest.");
+    }
+    column.sectionGap();
+    if (column.wideButton("Save as video", ButtonKind::Plain, usable)) player.show(file, WorldPlayer::How::Film);
+    if (!whyNot.empty()) column.note(whyNot);
+}
+
 void drawSelectedRecordingPage(Column& column, PageContext& context) {
     Ui& ui = column.ui;
     MenuState& menu = context.menu;
     ArmSession& session = context.session;
+    const WorldPlayer& player = context.sceneControls.player;
+    const bool isShown = player.shows(context.recordings.pathOf(menu.selectedRecording));
     column.name("Name");
-    const bool idle = session.source == Source::None;
+    const bool idle = session.source == Source::None && !isShown;
     const bool comesWithProgram = context.recordings.comesWithProgram(menu.selectedRecording);
     if (idle && !comesWithProgram) {
         drawNameField(column, menu, session, context.recordings, context.sceneControls.editor);
@@ -301,15 +355,19 @@ void drawSelectedRecordingPage(Column& column, PageContext& context) {
     ui.textInRow(column.left + kValueLeft, column.y, kFieldHeight, context.recordings.lengthOf(menu.selectedRecording),
                  theme::textSize, theme::ink);
     column.y += kFieldHeight;
-    ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.playOnRealArm, idle && session.hasArm());
-    column.y += kToggleHeight + 8;
-    offerArmIfMissing(column, context);
-    if (playingSelectedRecording(menu, session)) {
-        drawPlayer(column, context.frame.frameStart, session);
-    } else if (column.tallButton("Play", {ButtonKind::Main, session.hasArm(), theme::bigTextSize})) {
-        playSelectedRecording(menu, session, context.recordings);
+    if (isShown) return drawReplay(column, context);
+    if (context.recordings.hasMoves(menu.selectedRecording)) {
+        ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.playOnRealArm, idle && session.hasArm());
+        column.y += kToggleHeight + 8;
+        offerArmIfMissing(column, context);
+        if (playingSelectedRecording(menu, session)) {
+            drawPlayer(column, context.frame.frameStart, session);
+        } else if (column.tallButton("Play", {ButtonKind::Main, session.hasArm() && !player.isShown(), theme::bigTextSize})) {
+            playSelectedRecording(menu, session, context.recordings);
+        }
+        if (playingSelectedRecording(menu, session) || !menu.playOnRealArm) drawSpeedAndLoop(column, menu, session);
     }
-    if (playingSelectedRecording(menu, session) || !menu.playOnRealArm) drawSpeedAndLoop(column, menu, session);
+    drawWholeWorld(column, context);
     const bool idleAfterButtons = session.source == Source::None;
     if (comesWithProgram) {
         column.y += 8;
@@ -365,7 +423,8 @@ void drawRecordingList(Column& column, PageContext& context) {
         beginList(column, context.menu.recordingScroll, recordings.names.size(), kMostRows, context.wheelNotches);
     for (size_t i = 0; i < rows.count; ++i) {
         const std::string& name = recordings.names[rows.first + i];
-        const bool playing = session.source == Source::PlayOnScreen && session.recordingName == name;
+        const bool playing = (session.source == Source::PlayOnScreen && session.recordingName == name) ||
+                             context.sceneControls.player.shows(recordings.pathOf(name));
         const std::string origin = recordings.comesWithProgram(name) ? "comes with the program   " : "";
         drawRecordingRow(column.ui, column.left + kListEdge, rows.top + i * kRowHeight, rows.width, name,
                          origin + recordings.lengthOf(name), playing, context.menu);
@@ -380,7 +439,7 @@ void drawThoseOfNoWorld(Column& column, PageContext& context) {
     if (count == 0) return;
     column.note(recordingsInWords(count) + (count == 1 ? " belongs" : " belong") + " to no world yet");
     column.y += kGap;
-    const bool canMove = !session.recordingIsGoingOn() && !editor.isBusy();
+    const bool canMove = !editor.recordingIsGoingOn() && !editor.isBusy();
     if (!column.wideButton(count == 1 ? "Add it to this world" : "Add them to this world", ButtonKind::Plain, canMove)) return;
     std::string error;
     if (recordings.addThoseOfNoWorld(error)) {
@@ -452,6 +511,22 @@ void drawTaskButtons(Column& column, PageContext& context) {
     const bool followsLiveArm = session.source == Source::LiveArm;
     if (pageItselfCanStop(context) || (!followsLiveArm && session.source != Source::PlayOnScreen)) return;
     if (column.wideButton(followsLiveArm ? "Stop following" : "Stop", ButtonKind::Stop)) session.stop();
+}
+
+void drawPinnedOfWorld(Column& column, PageContext& context) {
+    const MenuState& menu = context.menu;
+    WorldPlayer& player = context.sceneControls.player;
+    const bool isOnItsPage = context.frame.menuOpen && menu.section == Section::Recordings && menu.page == Page::SelectedRecording &&
+                             player.shows(context.recordings.pathOf(menu.selectedRecording));
+    drawPinnedMessage(column, {menu.pinnedOfWorld, false});
+    if (player.isRecording() && column.wideButton("Stop and save the world", ButtonKind::Stop, true)) player.stopRecording();
+    if (player.isShown() && !isOnItsPage && column.wideButton("Close recording", ButtonKind::Stop)) player.close();
+    column.y += kSectionGap - kGap;
+}
+
+void recordTheWorld(PageContext& context) {
+    beginJobs(context);
+    context.sceneControls.player.record(context.recordings.pathOf(context.recordings.nextTakeName()), context.sceneControls.currentView());
 }
 
 void drawStyleChoice(Column& column, SceneControls& sceneControls, double frameStart) {
@@ -620,6 +695,7 @@ VisibleRows beginList(Column& column, ListScroll& scroll, size_t rowCount, size_
 
 void drawPinned(Column& column, PageContext& context) {
     const Notice& pinned = context.menu.pinned;
+    if (!context.menu.pinnedOfWorld.empty()) drawPinnedOfWorld(column, context);
     if (pinned.text.empty()) return;
     drawPinnedMessage(column, pinned);
     if (context.session.motorsOn()) drawSupply(column, context.session.motors);
@@ -784,12 +860,20 @@ void drawRecordingsPage(Column& column, PageContext& context) {
         drawTargetReadout(column, context.target);
         return;
     }
-    if (column.titleWithButton("Recordings", "+ New recording", {ButtonKind::Plain, session.hasArm()})) {
+    WorldPlayer& player = context.sceneControls.player;
+    const bool isWorldInUse = player.isRecording() || player.isShown();
+    if (column.titleWithButton("Recordings", "+ New recording", {ButtonKind::Plain, session.hasArm() && !isWorldInUse})) {
         menu.nameField = context.recordings.nextTakeName();
         menu.page = Page::NewRecording;
         session.notice = {};
     }
     offerArmIfMissing(column, context);
+    if (!player.isRecording()) {
+        const std::string whyNot = player.whyNotRecord();
+        if (column.wideButton("Record the world", ButtonKind::Main, whyNot.empty())) recordTheWorld(context);
+        column.note(whyNot.empty() ? "All arms and things, on screen only. Physics begins with it." : whyNot);
+        column.sectionGap();
+    }
     const std::string& world = context.sceneControls.editor.sceneName();
     column.caption(world.empty() ? "Of this world, which is not saved yet" : "Of the world " + world);
     drawRecordingList(column, context);

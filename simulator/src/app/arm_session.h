@@ -115,6 +115,7 @@ public:
     void updateRecording(double frameStart, long long samplesReceived);
 
     std::function<bool()> worldIsChanging = [] { return false; };
+    std::function<bool()> recordedWorldIsShown = [] { return false; };
 
     Source source = Source::None;
     std::string recordingFile;
@@ -131,6 +132,7 @@ public:
 
 private:
     bool refusesWithoutArm();
+    bool refusesAsRecordedWorldIsShown();
     std::vector<std::string> commandFor(Source kind, const std::string& file) const;
 
     void handleScriptLine(const std::string& line, double frameStart);

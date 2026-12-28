@@ -194,6 +194,7 @@ void ScenePhysics::pause() {
 }
 
 void ScenePhysics::reset() {
+    finishRecording();
     waitingFor_ = WaitingFor::Nothing;
     jobs.end();
     grabs_.clear();
@@ -233,7 +234,10 @@ void ScenePhysics::leadArm(ArmLead lead) {
 }
 
 ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
-    if (again_) return again_->recorded->leadAt(again_->recorded->indexOf(part), again_->step);
+    if (again_) {
+        const std::optional<ArmLead> told = again_->recorded->leadAt(again_->recorded->indexOf(part), again_->step);
+        return told ? *told : robot.holds ? *robot.holds : armLead_;
+    }
     if (std::optional<std::vector<double>> atWork = jobs.jointsOf(part)) return {std::move(*atWork), false};
     return robot.holds ? *robot.holds : armLead_;
 }
@@ -331,7 +335,7 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     for (Part& part : atWork.parts) {
         if (!part.robot) continue;
         std::vector<double>& joints = part.followsArm ? followerJoints : part.joints;
-        joints = startOf(part.id, joints);
+        joints = jointsAtStart(part.id, joints);
         if (recorder_) recorder_->startsAt(part.id, joints);
     }
     if (recorder_) recorder_->beginsWithPlay();
@@ -402,24 +406,37 @@ MadeBy ScenePhysics::makerOfLead(int part, const SceneRobot& robot) const {
     return robot.holds || again_ ? MadeBy::Nothing : followerIsLedBy;
 }
 
-std::vector<double> ScenePhysics::startOf(int part, const std::vector<double>& usual) const {
+std::vector<double> ScenePhysics::jointsAtStart(int part, const std::vector<double>& usual) const {
     if (!again_) return usual;
-    const RecordedWorld::OfPart& of = again_->recorded->parts[again_->recorded->indexOf(part)];
-    if (!of.start.empty()) return of.start;
-    return of.told.isEmpty() ? usual : again_->recorded->leadAt(again_->recorded->indexOf(part), 0).joints;
+    const size_t i = again_->recorded->indexOf(part);
+    const std::vector<double>& start = again_->recorded->parts[i].start;
+    if (!start.empty()) return start;
+    const std::optional<ArmLead> told = again_->recorded->leadAt(i, 0);
+    return told ? told->joints : usual;
+}
+
+SceneLayout ScenePhysics::startOf(const RecordedWorld& recorded) {
+    SceneLayout start = recorded.scene.layout;
+    if (recorded.beganWithPlay) return start;
+    for (size_t i = 0; i < start.parts.size(); ++i) {
+        const RecordedWorld::OfPart& of = recorded.parts[i];
+        Part& part = start.parts[i];
+        if (!of.place.isEmpty()) part = standingAt(physics::matrixOf(recorded.placeAt(i, 0)), part, start.floorZ);
+        if (!of.opening.isEmpty()) part.opening.share = std::clamp(of.opening.between(0)[7], 0.0, 1.0);
+    }
+    return start;
 }
 
 bool ScenePhysics::record(const std::filesystem::path& file, const SceneLayout& placed, const SavedView& view, std::string& error) {
-    SavedScene scene{placed, view};
-    for (Part& part : scene.layout.parts) {
-        const auto moved = moved_.find(part.id);
-        if (moved != moved_.end()) part = standingAt(moved->second, part, placed.floorZ);
-        const auto opened = opened_.find(part.id);
-        if (opened != opened_.end()) part.opening.share = std::clamp(opened->second.share, 0.0, 1.0);
-    }
     recorder_.emplace();
+    recordingTrouble_.clear();
     notRecordedYet_ = 0;
-    if (!recorder_->begin(file, scene, error)) return recorder_.reset(), false;
+    if (!recorder_->begin(file, {placed, view}, error)) {
+        recordingTrouble_ = error;
+        recorder_.reset();
+        return false;
+    }
+    if (followerIsLedBy != MadeBy::Nothing) recorder_->followerIsMadeBy(followerIsLedBy);
     if (!run_) return true;
     for (const auto& [part, robot] : run_->robots) recorder_->startsAt(part, robot.arm.jointsIn(run_->playback.world()));
     return true;
@@ -436,30 +453,31 @@ void ScenePhysics::recordStep(const physics::World& world) {
 void ScenePhysics::recordWithoutPhysics(double seconds) {
     notRecordedYet_ += seconds;
     const std::vector<double> follower = jobs.jointsOfFollower().value_or(armLead_.joints);
+    const RobotJoints others = jobs.jointsOfOthers();
     for (; notRecordedYet_ >= physics::World::kStepSeconds; notRecordedYet_ -= physics::World::kStepSeconds) {
-        recorder_->followerIsLed(follower, armLead_.isMeasured, jobs.jointsOfFollower() ? MadeBy::Sliders : followerIsLedBy);
+        for (const auto& [part, joints] : others) recorder_->told(part, {joints, false}, jobs.isPlaying(part) ? MadeBy::Recording : MadeBy::Sliders);
+        recorder_->followerIsLed(follower, armLead_.isMeasured, !jobs.jointsOfFollower() ? followerIsLedBy : jobs.followerIsPlaying() ? MadeBy::Recording : MadeBy::Sliders);
         recorder_->stepIsDone();
     }
 }
 
-bool ScenePhysics::finishRecording(std::string& error) {
-    if (!recorder_) return true;
+void ScenePhysics::finishRecording() {
+    if (!recorder_) return;
     if (run_) recordStep(run_->playback.world());
-    const bool isWhole = recorder_->finish(error);
+    recorder_->finish(recordingTrouble_);
     recorder_.reset();
-    return isWhole;
 }
 
 void ScenePhysics::replay(std::shared_ptr<const RecordedWorld> recorded) {
     reset();
-    replay_ = Replay{std::move(recorded)};
+    replay_ = Replay{std::move(recorded), 0, true, std::nullopt};
     showReplay();
 }
 
-void ScenePhysics::runAgain(std::shared_ptr<const RecordedWorld> recorded) {
+void ScenePhysics::runAgain(std::shared_ptr<const RecordedWorld> recorded, const SceneLayout& start) {
     reset();
-    again_ = Again{recorded};
-    play(recorded->scene.layout);
+    again_ = Again{std::move(recorded)};
+    play(start);
 }
 
 void ScenePhysics::goTo(double seconds) {
@@ -478,7 +496,7 @@ void ScenePhysics::showReplay() {
         if (!of.place.isEmpty()) moved_[part.id] = physics::matrixOf(recorded.placeAt(i, step));
         if (!of.opening.isEmpty()) opened_[part.id] = {physics::matrixOf(recorded.openedAt(i, step)), of.opening.between(step)[7]};
         if (!part.robot || (of.joints.isEmpty() && of.told.isEmpty())) continue;
-        std::vector<double> joints = of.joints.isEmpty() ? recorded.leadAt(i, static_cast<long>(step)).joints : of.joints.between(step);
+        std::vector<double> joints = of.joints.isEmpty() ? recorded.leadAt(i, static_cast<long>(step))->joints : of.joints.between(step);
         if (part.followsArm) {
             replay_->followerJoints = std::move(joints);
         } else {

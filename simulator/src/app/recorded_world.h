@@ -5,11 +5,13 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "../physics/world.h"
 #include "../scene_file.h"
+#include "arm_jobs.h"
 #include "led_arm.h"
 
 enum class MadeBy { Nothing, Hand, Sliders, Grab, Recording };
@@ -40,13 +42,18 @@ public:
     };
 
     static bool isIn(const std::filesystem::path& file);
+    static bool mayMoveRealArm(const std::filesystem::path& file);
     static std::shared_ptr<const RecordedWorld> from(const std::filesystem::path& file, const std::shared_ptr<const RobotModel>& robot,
                                                      int firstId, std::string& error);
+    static std::shared_ptr<const RecordedWorld> ofMoves(const RecordedMoves& moves, const SceneLayout& around);
+    static std::vector<RecordedMoves::Moment> movesToldTo(const std::string& armName, const std::filesystem::path& file);
     static std::vector<std::string> armsLedIn(const std::filesystem::path& file);
     static double secondsIn(const std::string& line);
+    static bool isLineOfWorld(const std::string& line);
+    static bool isAtEndOf(const std::filesystem::path& file);
 
     double seconds() const { return steps / physics::World::kStepsPerSecond; }
-    ArmLead leadAt(size_t part, long step) const;
+    std::optional<ArmLead> leadAt(size_t part, long step) const;
     physics::Pose placeAt(size_t part, double step) const;
     physics::Pose openedAt(size_t part, double step) const;
     size_t indexOf(int partId) const;
@@ -63,6 +70,7 @@ public:
     void beginsWithPlay();
 
     void startsAt(int partId, const std::vector<double>& joints);
+    void followerIsMadeBy(MadeBy maker);
     void told(int partId, const ArmLead& lead, MadeBy maker);
     void followerIsLed(const std::vector<double>& joints, bool isMeasured, MadeBy maker);
     void isAt(int partId, const physics::Pose& pose);
@@ -83,7 +91,7 @@ private:
             std::vector<double> values;
         };
         void add(long step, const std::vector<double>& values, const std::vector<double>& allowed, std::vector<Key>& out);
-        void finish(std::vector<Key>& out);
+        void writeUntilNow(std::vector<Key>& out);
 
     private:
         void beginAt(const Key& key);
@@ -98,9 +106,11 @@ private:
     static const std::array<Kind, 3> kKinds;
     enum { kPlace, kOpening, kJoints };
 
+    void noteMaker(int partId, MadeBy maker);
     void note(int kind, int partId, const std::vector<double>& values);
     std::vector<double> valuesOf(int partId, const physics::Pose& pose);
     void write(int kind, int part, const std::vector<StraightLines::Key>& keys);
+    void writeUntilNow();
     void writeLine(const char* word, int part, const std::vector<double>& values, const char* format, long step);
 
     std::filesystem::path file_;

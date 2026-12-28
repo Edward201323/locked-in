@@ -54,7 +54,7 @@ void drawActions(Column& column, PageContext& context, const std::string& name) 
     const char* const labels[kCount] = {"Open", "Copy", "Rename", "Delete"};
     const bool isIdle = !name.empty() && !editor.isBusy();
     const bool isOpen = name == editor.sceneName();
-    const bool holdsStill = isIdle && !(isOpen && context.session.recordingIsGoingOn());
+    const bool holdsStill = isIdle && !(isOpen && editor.recordingIsGoingOn());
     const bool mayBeTakenAway = isIdle && (!isOpen || editor.mayLeaveScene());
     const bool usable[kCount] = {isIdle && editor.mayLeaveScene(), holdsStill, holdsStill, mayBeTakenAway};
     const double width = (column.width - (kCount - 1) * kGap) / kCount;

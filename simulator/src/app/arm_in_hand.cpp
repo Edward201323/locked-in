@@ -85,7 +85,7 @@ void ArmInHand::chooseNext() {
 
 ArmInHand::MovedBy ArmInHand::movedBy() const {
     const Part* const robot = chosen();
-    if (!robot || physics_.jobs.isPlaying(id_)) return MovedBy::Nothing;
+    if (!robot || editor_.isBorrowed() || physics_.jobs.isPlaying(id_)) return MovedBy::Nothing;
     if (physics_.jobs.isLed(id_)) return MovedBy::Job;
     if (robot->followsArm) return MovedBy::Session;
     return editor_.allIsLocked() ? MovedBy::Nothing : MovedBy::Placing;

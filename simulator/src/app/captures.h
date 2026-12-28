@@ -16,6 +16,7 @@ struct Toast {
 };
 
 enum class PictureRequest { None, ViewOnly, WholeWindow };
+enum class FilmTook { It, NothingYet, NothingAsSizeChanged };
 
 inline constexpr double kVideoFramesPerSecond = 60;
 
@@ -26,6 +27,10 @@ public:
     void savePicture(Renderer& renderer, int width, int height, double frameStart, Toast& toast);
     void updateVideo(Renderer& renderer, int width, int height, double frameStart, Toast& toast);
     void stopVideo(const std::string& messageSuffix, Toast& toast);
+
+    bool beginFilm(const std::string& name, int width, int height, Toast& toast);
+    FilmTook addToFilm(Renderer& renderer, int width, int height, double seconds);
+    void endFilm(const std::string& whyEarly, Toast& toast);
 
     PictureRequest pictureRequest = PictureRequest::None;
     bool videoToggleRequested = false;
@@ -38,6 +43,10 @@ private:
     std::filesystem::path screenshotsDir_;
     std::filesystem::path videosDir_;
     std::filesystem::path videoPath_;
+    std::filesystem::path filmPath_;
+    VideoWriter film_;
+    int filmWidth_ = 0;
+    int filmHeight_ = 0;
     double lastVideoFrameAt_ = 0;
     int videoWidth_ = 0;
     int videoHeight_ = 0;

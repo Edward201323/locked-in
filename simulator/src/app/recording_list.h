@@ -29,14 +29,20 @@ public:
     std::string nextTakeName() const;
     std::string lengthOf(const std::string& name) const;
     double secondsOf(const std::string& name) const;
+    bool hasMoves(const std::string& name) const;
+    bool hasWorld(const std::string& name) const;
+    std::vector<std::string> movesForArms() const;
 
     std::vector<std::string> names;
     size_t countOfNoWorld = 0;  // While a saved world is open. Without one they are in the list.
 
 private:
-    struct KnownLength {
+    struct Known {
         std::filesystem::file_time_type writtenAt;
-        double seconds;
+        double seconds = 0;
+        bool hasMoves = false;
+        bool hasWorld = false;
+        std::optional<std::vector<std::string>> arms;
     };
 
     void add(const std::string& name);
@@ -44,6 +50,6 @@ private:
     std::filesystem::path ofNoWorld_;
     std::filesystem::path builtIn_;
     std::filesystem::path folder_;
-    std::map<std::string, KnownLength> lengths_;
+    mutable std::map<std::string, Known> known_;
     std::optional<double> scannedAt_;
 };

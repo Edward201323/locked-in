@@ -13,6 +13,7 @@ import os
 import pathlib
 import random
 import signal
+import sys
 import tempfile
 
 import play_on_arm as P
@@ -276,8 +277,53 @@ def check_which_recording():
     print("A whole path means that recording and no other; a name means one in streamer/recordings.")
 
 
+def check_what_may_move_the_arm():
+    """The simulator marks who moved which arm: only what was made on the arm itself, by hand or with the sliders, is for it."""
+    before = "# so101-angles v1\n0 1.0 0 0 0 0 0 0 0.000\n"
+    marked = before + "#w scene 2 0123456789\n#w tied 0 3\n"
+    allowed = {
+        "from before": before,
+        "by hand": marked + "#w made_by 0 3 hand\n",
+        "with the sliders": marked + "#w made_by 0 3 sliders\n",
+        "by both": marked + "#w made_by 0 3 hand\n#w made_by 9 3 sliders\n",
+        "beside another arm that Grab moved": marked + "#w made_by 0 3 hand\n#w made_by 0 4 grab\n",
+    }
+    refused = {
+        "by Grab": marked + "#w made_by 0 3 grab\n",
+        "by Grab later on": marked + "#w made_by 0 3 hand\n#w made_by 700 3 grab\n",
+        "by a recording": marked + "#w made_by 0 3 recording\n",
+        "by nothing": marked + "#w made_by 0 3 nothing\n",
+        "by nobody": marked,
+        "on another arm": marked + "#w made_by 0 4 hand\n",
+        "on no arm that is tied": marked.replace("#w tied 0 3\n", "") + "#w made_by 0 3 hand\n",
+        "in a way that is not known": marked + "#w made_by 0 3 dance\n",
+        "with a line that is cut off": marked + "#w made_by 0 3 hand\n#w made_by 700 3\n",
+        "without the arm's own samples": marked.replace("0 1.0 0 0 0 0 0 0 0.000\n", "") + "#w made_by 0 3 hand\n",
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder) / "moves.txt"
+        for expected, recordings in ((True, allowed), (False, refused)):
+            for name, text in recordings.items():
+                path.write_text(text)
+                assert P.may_move_arm(path) == expected, f"made {name}: {'refused' if expected else 'would have moved the arm'}"
+        path.write_text(refused["by Grab"])
+        opened, P.open_bus = [], lambda *how, **more: opened.append(how)
+        arguments, sys.argv = sys.argv, ["play_on_arm.py", str(path)]
+        try:
+            P.main()
+        except SystemExit as stopped:
+            assert "stays on the screen" in str(stopped)
+        else:
+            raise AssertionError("moves that Grab made were played on the arm")
+        finally:
+            sys.argv, P.open_bus = arguments, A.open_bus
+        assert not opened, "the arm was reached for before the recording was refused"
+    print("Only moves made on the arm itself, by hand or with the sliders, are played on it.")
+
+
 def main():
     check_which_recording()
+    check_what_may_move_the_arm()
     rec = recording(REST, flick=True)
     targets = [P.to_ticks(values, CAL) for _, values in rec]
     track = P.build_track(REST, targets, [t - rec[0][0] for t, _ in rec], 1)

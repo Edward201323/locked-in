@@ -224,20 +224,24 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
     if (!session.notice.text.empty()) return session.notice;
     const bool isOtherArm = editor.selected() && editor.selected()->robot && !editor.selected()->followsArm;
     const bool needsSource = isWhereArmIsUsed && hasArm && !isOtherArm && !editor.armsAreAtWork();
-    if (pinned.text.empty() && needsSource) return {"Nothing is arriving. Pick a source.", false};
+    if (pinned.text.empty() && needsSource && menu.pinnedOfWorld.empty()) return {"Nothing is arriving. Pick a source.", false};
     return pinned;
 }
 
 }
 
-void followMessages(MenuState& menu, const ArmSession& session, const SceneEditor& editor, const Readings& readings,
+void followMessages(MenuState& menu, const ArmSession& session, const SceneEditor& editor, const WorldPlayer& player, const Readings& readings,
                     double armIntoTableMetres, double frameStart) {
     if (session.source != Source::None) menu.lastHadSourceAt = frameStart;
     menu.pinned = pinnedMessage(menu, session, editor, readings, armIntoTableMetres, frameStart);
+    menu.pinnedOfWorld = player.news();
     Notice status = statusLine(menu, session, editor);
     if (status.text != menu.shownStatus.text) menu.statusChangedAt = frameStart;
     menu.shownStatus = std::move(status);
-    menu.shownActivity = session.source == Source::None && editor.armsAreAtWork() ? "Arms at work" : activityLabel(session);
+    const bool isIdle = session.source == Source::None && !session.countingDown();
+    menu.shownActivity = isIdle && !menu.pinnedOfWorld.empty() ? player.label()
+                         : isIdle && editor.armsAreAtWork()    ? "Arms at work"
+                                                               : activityLabel(session);
 }
 
 Notice messageOverView(const MenuState& menu, const Toast& toast, double now) {

@@ -41,6 +41,7 @@
 #include "png.h"
 #include "process.h"
 #include "placement_tests.h"
+#include "recorded_tests.h"
 #include "scene_physics_tests.h"
 #include "scene_tests.h"
 #include "session_tests.h"
@@ -3566,6 +3567,7 @@ int main(int argc, char** argv) {
         {"loose", [&] { testLooseScenes(); }},
         {"arm jobs", [&] { testArmJobs(scratch); }},
         {"grab", [&] { testGrab(); }},
+        {"recorded", [&] { testRecordedWorlds(scratch); }},
         {"touches", [&] { testPartTouches(); }},
         {"openable", [&] { testOpenableParts(scratch); }},
         {"session", [&] { testSession(scratch); }},

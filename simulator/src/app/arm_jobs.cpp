@@ -4,6 +4,7 @@
 #include <cmath>
 #include <fstream>
 
+#include "recorded_world.h"
 #include "recording_check.h"
 
 namespace {
@@ -24,6 +25,10 @@ double farthestTurn(const std::vector<double>& from, const std::vector<double>& 
 
 }
 
+NameOfMoves::NameOfMoves(const std::string& whole) : recording(whole.substr(0, whole.find('/'))) {
+    if (recording.size() < whole.size()) arm = whole.substr(recording.size() + 1);
+}
+
 std::shared_ptr<const RecordedMoves> RecordedMoves::from(const std::string& path, const Arm& arm) {
     auto moves = std::make_shared<RecordedMoves>();
     std::vector<Moment>& moments = moves->moments_;
@@ -37,6 +42,12 @@ std::shared_ptr<const RecordedMoves> RecordedMoves::from(const std::string& path
         if (moments.empty() || at > moments.back().seconds) moments.push_back({at, modelJointsFor(arm, sample->pose)});
     }
     return moments.empty() ? nullptr : moves;
+}
+
+std::shared_ptr<const RecordedMoves> RecordedMoves::ofArmIn(const std::string& path, const std::string& armName) {
+    auto moves = std::make_shared<RecordedMoves>();
+    moves->moments_ = RecordedWorld::movesToldTo(armName, path);
+    return moves->moments_.empty() ? nullptr : moves;
 }
 
 std::vector<double> RecordedMoves::jointsAt(double seconds) const {
@@ -59,7 +70,9 @@ std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const
         AtWork atWork{part.followsArm ? followerJoints : part.joints, nullptr};
         if (part.job.kind == ArmJob::Kind::Recording) {
             const auto [known, isNew] = read.insert({part.job.recording, nullptr});
-            if (isNew) known->second = RecordedMoves::from(pathOf(part.job.recording), arm);
+            const NameOfMoves name(part.job.recording);
+            if (isNew && name.arm.empty()) known->second = RecordedMoves::from(pathOf(name.recording), arm);
+            if (isNew && !name.arm.empty()) known->second = RecordedMoves::ofArmIn(pathOf(name.recording), name.arm);
             atWork.plays = known->second;
             if (!atWork.plays) {
                 withoutRecording.push_back(part.name);

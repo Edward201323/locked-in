@@ -492,6 +492,7 @@ void drawJob(Column& column, PageContext& context) {
     const RecordingList& recordings = context.recordings;
     const Part& robot = *editor.selected();
     const bool canChange = !editor.isLocked(robot);
+    const std::vector<std::string> moves = recordings.movesForArms();
     const auto give = [&](const ArmJob& job) {
         Part changed = robot;
         changed.job = job;
@@ -501,15 +502,15 @@ void drawJob(Column& column, PageContext& context) {
     if (picked >= 0 && picked != static_cast<int>(robot.job.kind)) {
         const auto kind = static_cast<ArmJob::Kind>(picked);
         if (kind != ArmJob::Kind::Recording) return give({kind, ""});
-        if (!recordings.names.empty()) return give({kind, recordings.names.front()});
+        if (!moves.empty()) return give({kind, moves.front()});
     }
     if (robot.job.kind == ArmJob::Kind::HoldStill) return column.note("It holds its pose while the world plays.");
     if (robot.job.kind == ArmJob::Kind::Sliders) return column.note("While the world plays you move it on the Arm page.");
 
     std::optional<std::string> chosen;
-    const VisibleRows rows = beginList(column, context.menu.build.jobScroll, recordings.names.size(), kMostRows, context.wheelNotches);
+    const VisibleRows rows = beginList(column, context.menu.build.jobScroll, moves.size(), kMostRows, context.wheelNotches);
     for (size_t i = 0; i < rows.count; ++i) {
-        const std::string& name = recordings.names[rows.first + i];
+        const std::string& name = moves[rows.first + i];
         const double top = rows.top + i * kRowHeight;
         const std::string length = recordings.lengthOf(name);
         const bool isChosen = name == robot.job.recording;
@@ -518,7 +519,7 @@ void drawJob(Column& column, PageContext& context) {
         column.ui.textEndingAt(column.left + kListEdge + rows.width - 10, top, kRowHeight, length, theme::smallTextSize,
                                isChosen ? theme::onAccent : theme::dim);
     }
-    const bool isThere = std::count(recordings.names.begin(), recordings.names.end(), robot.job.recording) > 0;
+    const bool isThere = std::count(moves.begin(), moves.end(), robot.job.recording) > 0;
     column.note(isThere ? "It plays " + robot.job.recording + " when the world plays."
                         : robot.job.recording + " is not among the recordings of this world. Pick another one.");
     if (chosen && *chosen != robot.job.recording) give({ArmJob::Kind::Recording, *chosen});

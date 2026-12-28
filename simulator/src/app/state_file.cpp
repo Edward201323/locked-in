@@ -239,6 +239,12 @@ void writeScene(std::ostream& out, const StateSources& from) {
 void writePhysics(std::ostream& out, const StateSources& from) {
     const ScenePhysics& physics = from.physics;
     out << "physics=" << (physics.isWaiting() ? "waiting" : physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
+    const WorldPlayer& player = from.player;
+    const char* const kHow[] = {"replay", "run_again", "film"};
+    out << "recorded_world=" << (player.isOpening() ? "opening" : player.isShown() ? kHow[static_cast<int>(player.how())] : "none") << "\n";
+    out << "recorded_world_name=" << player.nameOfShown() << "\nrecorded_world_seconds=" << player.shownSeconds() << "\n";
+    out << "world_is_recorded=" << (player.isRecording() ? player.nameOfRecording() : "") << "\n";
+    out << "world_recorded_seconds=" << physics.recordedSeconds() << "\n";
     out << "physics_seconds=" << physics.seconds() << "\ntime_speed=" << physics.timeSpeed << "\nplaces=";
     const std::streamsize usual = out.precision(17);
     const char* separator = "";

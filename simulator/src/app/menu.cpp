@@ -52,10 +52,10 @@ Section sectionForLeaving(const MenuState& menu) {
     return menu.section == Section::World ? Section::World : Section::Home;
 }
 
-bool sectionRunning(Section section, const ArmSession& session, bool filming) {
+bool sectionRunning(Section section, const ArmSession& session, bool isOfWorld, bool filming) {
     if (section == Section::View) return filming;
     if (section == Section::Recordings && session.countingDown()) return true;
-    return session.source != Source::None && sectionOfSource(session.source) == section;
+    return (section == Section::Recordings && isOfWorld) || (session.source != Source::None && sectionOfSource(session.source) == section);
 }
 
 // The way to end it is pinned then.
@@ -69,7 +69,7 @@ void drawPage(Ui& ui, PageContext& context) {
     const RailPage& page = railPage(section);
     const bool somethingElseCanBeEnded = somethingCanBeEnded(context.menu, context.session);
     const bool hasPhysicsBar =
-        page.buildsScene && (context.sceneControls.editor.allIsLocked() || !somethingElseCanBeEnded);
+        page.buildsScene && !context.sceneControls.player.wantsFilmPicture() && (context.sceneControls.editor.physicsIsInUse() || !somethingElseCanBeEnded);
     const double left = frame.view.width;
     const double width = frame.windowWidth - kRailWidth - left;
     ui.panel(left, 0, width, frame.view.height, theme::panel);
@@ -107,7 +107,7 @@ void drawRail(Ui& ui, PageContext& context) {
         const RailPage& page = kRailPages[i];
         const bool enabled = page.usableWhileBusy || !busy || section == sectionOfTask(menu, session);
         const bool current = frame.menuOpen && menu.section == section;
-        const bool running = sectionRunning(section, session, context.sceneControls.captures.video.filming());
+        const bool running = sectionRunning(section, session, !menu.pinnedOfWorld.empty(), context.sceneControls.captures.video.filming());
         const Tab tab{page.name, page.icon, current, running, enabled};
         if (!ui.tab(left + (kRailWidth - kButtonWidth) / 2, kFirstTop + i * spacing, kButtonWidth, spacing - kGap, tab)) {
             continue;
@@ -318,7 +318,7 @@ bool mayQuit(const MenuState& menu) {
 }
 
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
-                    SceneEditor& editor, Ui& ui) {
+                    SceneEditor& editor, WorldPlayer& player, Ui& ui) {
     const bool onScenePage = scenePageIsShown(menu);
     if (keys.undo && onScenePage) {
         ui.stopEditing();
@@ -332,8 +332,13 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     if (keys.space && session.source == Source::PlayOnArm) session.sendRealArmToRest();
 
     const bool idleOnRecording = menu.page == Page::SelectedRecording && menu.section == Section::Recordings &&
-                                 session.source == Source::None && !menu.renaming;
-    if (keys.space && idleOnRecording) playSelectedRecording(menu, session, recordings);
+                                 session.source == Source::None && !menu.renaming && !player.isShown();
+    if (keys.space && player.isShown()) player.togglePause();
+    if (keys.space && idleOnRecording && recordings.hasMoves(menu.selectedRecording)) {
+        playSelectedRecording(menu, session, recordings);
+    } else if (keys.space && idleOnRecording) {
+        player.show(recordings.pathOf(menu.selectedRecording), WorldPlayer::How::Replay);
+    }
     const bool mayDelete = idleOnRecording && menu.open && !recordings.comesWithProgram(menu.selectedRecording);
     if (keys.deleteKey && mayDelete) menu.page = Page::ConfirmDelete;
 
@@ -363,6 +368,8 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.page = Page::Main;
     } else if (menu.page == Page::ConfirmPlayOnArm || menu.page == Page::ConfirmDelete) {
         menu.page = Page::SelectedRecording;
+    } else if (player.isShown()) {
+        player.close();
     }
 }
 
@@ -405,5 +412,5 @@ void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& sessi
     PageContext context{frame, menu, session, recordings, sceneControls, target, wheelNotches};
     if (frame.menuOpen) drawPage(ui, context);
     drawRail(ui, context);
-    if (!frame.menuOpen && !menu.pinned.text.empty()) drawNoteOverView(ui, context);
+    if (!frame.menuOpen && (!menu.pinned.text.empty() || !menu.pinnedOfWorld.empty())) drawNoteOverView(ui, context);
 }

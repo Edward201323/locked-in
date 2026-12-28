@@ -52,6 +52,12 @@ public:
                 const ScenePhysics& physics, const SceneList& saved, SceneLayout& layout);
 
     const SceneLayout& layout() const { return layout_; }
+    const SceneLayout& ownLayout() const { return own_ ? own_->layout : layout_; }
+    void borrow(const SceneLayout& shown);
+    void giveBack();
+    bool isBorrowed() const { return own_.has_value(); }
+    int takeIdsForWorld();
+    const std::shared_ptr<const RobotModel>& robot() const { return robot_; }
     const Part* selected() const { return layout_.find(selectedId_); }
     void select(int partId) { selectedId_ = partId; }
     void selectNothing() { selectedId_ = kNoPart; }
@@ -72,7 +78,9 @@ public:
     void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
     // While physics is on, playing or paused, or about to begin, nothing can be changed. Whatever would change something says
     // so then.
-    bool allIsLocked() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
+    bool allIsLocked() const { return physicsIsInUse() || physics_.isRecording() || isBorrowed(); }
+    bool physicsIsInUse() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
+    bool recordingIsGoingOn() const { return session_.recordingIsGoingOn() || physics_.isRecording(); }
     bool armsAreAtWork() const { return physics_.jobs.areOn(); }
     bool refusesAsPhysicsIsOn();
     bool isLocked(const Part& part) const;
@@ -138,7 +146,7 @@ public:
     // For another scene, saved or new. While the arm is at work it goes by the tables of this one.
     // A recording that is played or made belongs to the world that is open.
     bool mayLeaveScene() const {
-        return !isBusy() && !surroundingsAreLocked() && !allIsLocked() && !session_.recordingIsGoingOn();
+        return !isBusy() && !surroundingsAreLocked() && !allIsLocked() && !recordingIsGoingOn();
     }
     // It is about to be another world or to get another name, or its recordings are being copied.
     bool isChangingWorld() const { return isBusy() && workChangesWorld_; }
@@ -157,6 +165,10 @@ private:
         SceneLayout layout;
         int selectedId;
         std::optional<std::string> sceneLeft;  // Only if the step went to another scene.
+    };
+    struct Own {
+        SceneLayout layout;
+        int selectedId;
     };
     struct ReadFile {
         std::string name;
@@ -217,6 +229,7 @@ private:
     const ArmOnScreen& armOnScreen_;
     const ScenePhysics& physics_;
     SceneLayout& layout_;
+    std::optional<Own> own_;
     const SceneLayout emptyScene_;
     const std::shared_ptr<const RobotModel> robot_;
     Placement placement_;
