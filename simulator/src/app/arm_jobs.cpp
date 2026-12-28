@@ -1,0 +1,122 @@
+#include "arm_jobs.h"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+
+#include "recording_check.h"
+
+namespace {
+
+const double kRadiansPerSecondToStart = 60 * kRadiansPerDegree;
+
+std::vector<double> between(const std::vector<double>& from, const std::vector<double>& to, double share) {
+    std::vector<double> joints = from;
+    for (size_t i = 0; i < joints.size(); ++i) joints[i] += share * (to[i] - from[i]);
+    return joints;
+}
+
+double farthestTurn(const std::vector<double>& from, const std::vector<double>& to) {
+    double farthest = 0;
+    for (size_t i = 0; i < from.size(); ++i) farthest = std::max(farthest, std::fabs(to[i] - from[i]));
+    return farthest;
+}
+
+}
+
+std::shared_ptr<const RecordedMoves> RecordedMoves::from(const std::string& path, const Arm& arm) {
+    auto moves = std::make_shared<RecordedMoves>();
+    std::vector<Moment>& moments = moves->moments_;
+    std::ifstream file(path);
+    double first = 0;
+    for (std::string line; std::getline(file, line);) {
+        const std::optional<RecordedSample> sample = parseRecordedSample(line);
+        if (!sample) continue;
+        if (moments.empty()) first = sample->seconds;
+        const double at = sample->seconds - first;
+        if (moments.empty() || at > moments.back().seconds) moments.push_back({at, modelJointsFor(arm, sample->pose)});
+    }
+    return moments.empty() ? nullptr : moves;
+}
+
+std::vector<double> RecordedMoves::jointsAt(double seconds) const {
+    const auto next = std::upper_bound(moments_.begin(), moments_.end(), seconds,
+                                       [](double at, const Moment& moment) { return at < moment.seconds; });
+    if (next == moments_.begin()) return moments_.front().joints;
+    if (next == moments_.end()) return moments_.back().joints;
+    const Moment& before = *std::prev(next);
+    return between(before.joints, next->joints, (seconds - before.seconds) / (next->seconds - before.seconds));
+}
+
+std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const std::vector<double>& followerJoints,
+                                                const Arm& arm, const RecordingPaths& pathOf) {
+    std::vector<std::string> withoutRecording;
+    if (areOn()) return withoutRecording;
+    end();
+    std::map<std::string, std::shared_ptr<const RecordedMoves>> read;
+    for (const Part& part : placed.parts) {
+        if (!part.robot || part.job.kind == ArmJob::Kind::HoldStill) continue;
+        AtWork atWork{part.followsArm ? followerJoints : part.joints, nullptr};
+        if (part.job.kind == ArmJob::Kind::Recording) {
+            const auto [known, isNew] = read.insert({part.job.recording, nullptr});
+            if (isNew) known->second = RecordedMoves::from(pathOf(part.job.recording), arm);
+            atWork.plays = known->second;
+            if (!atWork.plays) {
+                withoutRecording.push_back(part.name);
+                continue;
+            }
+            const double turn = farthestTurn(atWork.joints, atWork.plays->jointsAt(0));
+            recordingsBeginAt_ = std::max(recordingsBeginAt_, turn / kRadiansPerSecondToStart);
+        }
+        if (part.followsArm) follower_ = part.id;
+        atWork_[part.id] = std::move(atWork);
+    }
+    return withoutRecording;
+}
+
+void ArmJobs::leaveFollowerToSession() {
+    atWork_.erase(follower_);
+    follower_ = 0;
+}
+
+bool ArmJobs::isPlaying(int part) const {
+    const auto found = atWork_.find(part);
+    return found != atWork_.end() && found->second.plays;
+}
+
+bool ArmJobs::isLed(int part) const {
+    const auto found = atWork_.find(part);
+    return found != atWork_.end() && !found->second.plays;
+}
+
+void ArmJobs::lead(int part, const std::vector<double>& joints) {
+    if (isLed(part)) atWork_[part].joints = joints;
+}
+
+double ArmJobs::secondsUntilAllHaveEnded() const {
+    double longest = 0;
+    for (const auto& [part, arm] : atWork_) {
+        if (arm.plays) longest = std::max(longest, recordingsBeginAt_ + arm.plays->seconds());
+    }
+    return longest;
+}
+
+std::vector<double> ArmJobs::jointsNow(const AtWork& arm) const {
+    if (!arm.plays) return arm.joints;
+    if (seconds_ >= recordingsBeginAt_) return arm.plays->jointsAt(seconds_ - recordingsBeginAt_);
+    return between(arm.joints, arm.plays->jointsAt(0), seconds_ / recordingsBeginAt_);
+}
+
+std::optional<std::vector<double>> ArmJobs::jointsOf(int part) const {
+    const auto found = atWork_.find(part);
+    if (found == atWork_.end()) return std::nullopt;
+    return jointsNow(found->second);
+}
+
+RobotJoints ArmJobs::jointsOfOthers() const {
+    RobotJoints joints;
+    for (const auto& [part, arm] : atWork_) {
+        if (part != follower_) joints[part] = jointsNow(arm);
+    }
+    return joints;
+}

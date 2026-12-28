@@ -20,12 +20,20 @@ constexpr double kTableEdgeRadiusMetres = 0.004;  // Of the top of one that is o
 // Worked out at each point of a thing from where the point is in it, so it goes through and moves with the thing.
 enum class Pattern { None, WoodGrain, Brushed, Oak, Linoleum };
 
+struct GridLines {
+    enum class On { Nothing, Top, AllFaces };
+    On on = On::Nothing;
+    Vec3 crossing{};
+    Vec3 half{};
+};
+
 struct Material {
     Vec3 color{0.7, 0.7, 0.7};
     double roughness = 0.5;
     double metallic = 0;
     Pattern pattern = Pattern::None;
     Vec3 patternAlong{};  // The axis of the mesh along which the grain or the scratches run.
+    GridLines grid{};
 };
 
 using MeshHandle = std::shared_ptr<const int>;
@@ -43,7 +51,6 @@ struct DrawItem {
 struct SceneView {
     Vec3 eye, target;
     double verticalFovRadians = 0.6;
-    bool tableGrid = false;
     int lightRig = 0;  // Its row in studio::lightRigs().
     Vec3 up{0, 0, 1};  // What stands upright in the picture.
 };

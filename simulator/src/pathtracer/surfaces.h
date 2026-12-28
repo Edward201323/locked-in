@@ -38,30 +38,6 @@ inline float distanceOutsideTable(float2 halfSize, float2 fromCentre) {
     return length(max(q, vec2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - kTableCornerRadiusOnChipMetres;
 }
 
-inline bool isOnGridLine(float2 at, float2 fromCentre, float2 halfSize, float halfLineWidth) {
-    const float kSpacing = 0.1f;
-    const float kMarginAtTableEdge = 0.012f;
-    const float2 toLine = abs(fract(at / kSpacing - 0.5f) - 0.5f) * kSpacing;
-    return min(toLine.x, toLine.y) < halfLineWidth &&
-           -distanceOutsideTable(halfSize, fromCentre) > kMarginAtTableEdge;
-}
-
-// The lines are light and thin on a dark top. On a light one they are dark, wider and stronger, as the grain of wood has lines too.
-struct GridInk {
-    float3 color;
-    float opacity;
-    float halfLineWidth;
-};
-
-inline GridInk gridInkOn(float3 colorOfTop) {
-    if (luminance(colorOfTop) < 0.2f) return GridInk{vec3(0.46f, 0.47f, 0.47f), 0.42f, 0.00035f};
-    return GridInk{vec3(0.05f, 0.05f, 0.05f), 0.85f, 0.0005f};
-}
-
-inline float3 withGridInk(float3 color, GridInk ink, float2 at) {
-    return mix(color, ink.color, ink.opacity * (0.9f + 0.1f * smoothBlotches(at + 2.3f, 0.004f)));
-}
-
 struct Linoleum {
     float3 color;
     float shine;
@@ -84,10 +60,6 @@ inline Linoleum linoleumAt(METAL_CONSTANT const Room& room, float2 at) {
         const float size = mix(0.00035f, 0.00080f, fract(random * 37.0f));
         const float distance = length(inCell - centre) * kCellSize;
         linoleum.color += 0.035f * (1.0f - smoothstep(0.5f * size, 1.2f * size, distance));
-    }
-    const GridInk ink = gridInkOn(linoleum.color);
-    if (room.showsTableGrid && isOnGridLine(at, at - room.tableCentreMetres, room.tableHalfSizeMetres, ink.halfLineWidth)) {
-        linoleum.color = withGridInk(linoleum.color, ink, at);
     }
     return linoleum;
 }
@@ -288,6 +260,23 @@ inline void applyServo(METAL_THREAD const Found& found, bool seenFromBehind, MET
     }
 }
 
+inline void applyGrid(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
+                      METAL_THREAD Surface& surface) {
+    const float kMarginAtTableEdge = 0.012f, kSmallestPixelMetres = 1e-7f;
+    METAL_DEVICE const Look& look = placement.look;
+    const float3 stretch = stretchOf(placement.toWorld);
+    const float3 at = found.localPosition * stretch;
+    const float3 n = found.facetNormal;
+    const float3 normal = (placement.toWorld[0].xyz * n.x + placement.toWorld[1].xyz * n.y + placement.toWorld[2].xyz * n.z) / stretch;
+    if (look.gridOn == kGridOnTop &&
+        (normal.z < 0.99f || -distanceOutsideTable(look.halfOfGridMetres, at.xy) < kMarginAtTableEdge)) return;
+    const bool isDark = isDarkUnderGrid(look.color);
+    if (shareOfPixelInGrid(at - look.gridCrossing, normal, halfOfGridLineOn(isDark), vec3(kSmallestPixelMetres)) < 0.5f) return;
+    const float strength = gridStrengthOn(isDark) * (0.9f + 0.1f * smoothBlotches(at / 0.004f));
+    surface.matte = mix(surface.matte, gridInkOn(isDark), strength);
+    surface.mirror = mix(surface.mirror, vec3(0.04f), strength);
+}
+
 // How wide a pixel is there tells how much of a fine pattern it can show. It is 0 where many rays in each pixel find that out.
 inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
                          METAL_CONSTANT const Room& room, float3 toEye, bool isSeenSharply, float pixelMetres = 0.0f) {
@@ -316,11 +305,7 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     } else if (look.kind == kOakBoard && isSeenSharply) {
         surface.matte = oakColor(look.color, placeInPattern(found, placement), pixelMetres);
     }
-    if (room.showsTableGrid && look.halfOfGridMetres.x > 0.0f && found.localFacetNormal.z > 0.99f && isSeenSharply) {
-        const GridInk ink = gridInkOn(look.color);
-        const float2 at = found.localPosition.xy;
-        if (isOnGridLine(at, at, look.halfOfGridMetres, ink.halfLineWidth)) surface.matte = withGridInk(surface.matte, ink, at);
-    }
+    if (look.gridOn != kNoGrid && isSeenSharply) applyGrid(found, placement, surface);
 
     const float kMinRoughnessWhenBlurred = 0.45f;
     if (!isSeenSharply) surface.roughness = max(surface.roughness, kMinRoughnessWhenBlurred);

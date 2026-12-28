@@ -1,0 +1,166 @@
+#include "arm_in_hand.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "../kinematics.h"
+
+namespace {
+
+const EditId kPoseEdit = 1004;
+const double kLongestStepSeconds = 1.0 / 30;
+const double kStuckAfterSeconds = 0.4;
+const double kBlockedToastSeconds = 1.2;
+
+SceneLayout asIfItFollowed(SceneLayout layout, int id) {
+    for (Part& part : layout.parts) part.followsArm = part.id == id;
+    return layout;
+}
+
+}
+
+ArmInHand::ArmInHand(const Arm& arm, const MeshFiles& meshes, const ArmOnScreen& follower, ArmSession& session,
+                     const ArmCollision& collisionOfFollower, SceneEditor& editor, ScenePhysics& physics)
+    : arm_(arm),
+      follower_(follower),
+      session_(session),
+      collisionOfFollower_(collisionOfFollower),
+      editor_(editor),
+      physics_(physics),
+      layoutBefore_(editor.layout()),
+      surroundings_(editor.layout()),
+      collision_(arm, meshes, surroundings_),
+      penetration_([this](const Pose& pose) { return collision_.penetrationWithMarginMetres(modelJointsFor(arm_, pose)); }) {
+    sliders_.ready = true;
+}
+
+void ArmInHand::beginFrame() {
+    const Part* const picked = editor_.selected();
+    const int pickedId = picked && picked->robot ? picked->id : 0;
+    if (pickedId != std::exchange(pickedBefore_, pickedId) && pickedId) id_ = pickedId;
+    if (!chosen()) {
+        const std::vector<Part>& parts = editor_.layout().parts;
+        const auto first = std::find_if(parts.begin(), parts.end(), [](const Part& part) { return part.robot != nullptr; });
+        id_ = follower() ? follower()->id : first != parts.end() ? first->id : 0;
+    }
+    const bool isOther = takenId_ != id_ || takenAs_ != movedBy();
+    const bool wasPutElsewhere = takenAs_ == MovedBy::Placing && chosen() && chosen()->joints != jointsPut_;
+    if (isOther || wasPutElsewhere || !(layoutBefore_ == editor_.layout())) take();
+}
+
+void ArmInHand::take() {
+    const bool goesOn = takenId_ == id_ && takenAs_ == movedBy() && chosen() && (takenAs_ != MovedBy::Placing || chosen()->joints == jointsPut_);
+    takenId_ = id_;
+    takenAs_ = movedBy();
+    layoutBefore_ = editor_.layout();
+    surroundings_ = asIfItFollowed(layoutBefore_, id_);
+    if (goesOn || !chosen()) return;
+    jointsPut_ = takenAs_ == MovedBy::Job ? physics_.jobs.jointsOf(id_).value_or(joints()) : joints();
+    moved_ = {poseOf(jointsPut_), {}};
+    sliders_.goal = moved_.pose;
+    isMoving_ = false;
+    blockedSince_.reset();
+    collision_.ignoreContactsAlreadyIn(forwardKinematics(arm_.robot, jointsPut_));
+}
+
+void ArmInHand::choose(int partId) {
+    id_ = partId;
+    if (editor_.selected() && editor_.selected()->robot) editor_.select(partId);
+}
+
+void ArmInHand::chooseFollower() {
+    if (follower() && id_ != follower()->id) choose(follower()->id);
+}
+
+void ArmInHand::chooseNext() {
+    std::vector<int> robots;
+    for (const Part& part : editor_.layout().parts) {
+        if (part.robot) robots.push_back(part.id);
+    }
+    if (robots.empty()) return;
+    const auto now = std::find(robots.begin(), robots.end(), id_);
+    const bool isLast = now == robots.end() || std::next(now) == robots.end();
+    choose(isLast ? robots.front() : *std::next(now));
+}
+
+ArmInHand::MovedBy ArmInHand::movedBy() const {
+    const Part* const robot = chosen();
+    if (!robot || physics_.jobs.isPlaying(id_)) return MovedBy::Nothing;
+    if (physics_.jobs.isLed(id_)) return MovedBy::Job;
+    if (robot->followsArm) return MovedBy::Session;
+    return editor_.allIsLocked() ? MovedBy::Nothing : MovedBy::Placing;
+}
+
+bool ArmInHand::slidersUsable() const {
+    const MovedBy by = movedBy();
+    return by == MovedBy::Session ? session_.slidersUsable() : by != MovedBy::Nothing;
+}
+
+void ArmInHand::step(double frameStart, bool targetGrabbed, Toast& toast) {
+    const double seconds = std::clamp(frameStart - steppedAt_, 0.0, kLongestStepSeconds);
+    steppedAt_ = frameStart;
+    isMoving_ = false;
+    const MovedBy by = movedBy();
+    const bool isTheOneTaken = takenId_ == id_ && takenAs_ == by;
+    const bool timeStands = by == MovedBy::Job && physics_.isOn() && !physics_.isPlaying();
+    if (!isTheOneTaken || timeStands || (by != MovedBy::Job && by != MovedBy::Placing)) return;
+
+    const ArmStep step = stepToward(moved_, sliders_.goal, seconds, penetration_);
+    if (step.moved) put(modelJointsFor(arm_, moved_.pose));
+    isMoving_ = !step.arrived;
+    if (step.blocked) {
+        const std::vector<Mat4> links = forwardKinematics(arm_.robot, modelJointsFor(arm_, step.blockedPose));
+        toast = {blockedWords(collision_, links), frameStart + kBlockedToastSeconds};
+    }
+    if (step.moved || !step.blocked) blockedSince_.reset();
+    if (step.blocked && !blockedSince_) blockedSince_ = frameStart;
+    if (!blockedSince_ || frameStart - *blockedSince_ <= kStuckAfterSeconds || targetGrabbed) return;
+    sliders_.goal = moved_.pose;
+    blockedSince_.reset();
+    isMoving_ = false;
+}
+
+void ArmInHand::put(const std::vector<double>& joints) {
+    if (movedBy() == MovedBy::Job) {
+        physics_.jobs.lead(id_, joints);
+        return;
+    }
+    Part posed = *chosen();
+    posed.joints = joints;
+    if (!editor_.selected() || editor_.selected()->id != id_) editor_.select(id_);
+    editor_.changeSelected(posed, kPoseEdit);
+    jointsPut_ = chosen()->joints;
+    if (jointsPut_ == joints) return;
+    moved_ = {pose(), {}};
+    sliders_.goal = moved_.pose;
+}
+
+std::vector<double> ArmInHand::joints() const {
+    const Part* const robot = chosen();
+    if (!robot || robot->followsArm) return follower_.modelJoints;
+    const auto now = physics_.robotJoints().find(id_);
+    return now != physics_.robotJoints().end() ? now->second : robot->joints;
+}
+
+Pose ArmInHand::pose() const {
+    const Part* const robot = chosen();
+    return !robot || robot->followsArm ? follower_.pose : poseOf(joints());
+}
+
+Pose ArmInHand::poseOf(const std::vector<double>& joints) const {
+    Pose pose;
+    for (int k = 0; k < kJointCount; ++k) pose[k] = poseValueFor(arm_, k, joints);
+    return pose;
+}
+
+std::optional<Mat4> ArmInHand::roomFromBase() const {
+    const Part* const robot = chosen();
+    if (!robot) return std::nullopt;
+    const auto moved = physics_.moved().find(id_);
+    return moved != physics_.moved().end() ? moved->second : worldFromPart(*robot, editor_.layout().floorZ);
+}
+
+std::vector<Mat4> ArmInHand::linksInRoom() const {
+    const std::optional<Mat4> base = roomFromBase();
+    return base ? inWorld(*base, forwardKinematics(arm_.robot, joints())) : std::vector<Mat4>{};
+}

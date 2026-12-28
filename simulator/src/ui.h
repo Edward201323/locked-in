@@ -128,6 +128,7 @@ public:
     void unclip();
 
     void line(double x0, double y0, double x1, double y1, double width, Color color);
+    void arrow(double tailX, double tailY, double tipX, double tipY, double width, double headLength, Color color);
     void dot(double centreX, double centreY, double radius, Color color);
 
     void text(double x, double y, const std::string& words, double size, Color color);

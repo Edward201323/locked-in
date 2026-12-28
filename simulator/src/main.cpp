@@ -40,6 +40,7 @@ int main(int argc, char** argv) {
     const std::shared_ptr<const RobotModel> robot =
         makeRobotModel(arm.robot, meshFiles, modelJointsFor(arm, kFoldedPose));
     SceneLayout layout = startingLayout(robot);
+    for (Part& part : layout.parts) part.hasGrid = options.tableGrid && part.shape == PartShape::Table;
     ArmCollision collision(arm, meshFiles, layout);
     if (!options.checkTableRecording.empty()) {
         return checkRecording(arm, collision, Obstacle::Table, options.checkTableRecording, options.streamerDir);

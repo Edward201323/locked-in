@@ -30,14 +30,17 @@ void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseCanB
                              ui.button(column.left, column.y, playWidth, kTallButtonHeight, "Play physics",
                                        {ButtonKind::Main, canBegin, theme::bigTextSize});
     const bool stepPressed = isPaused && ui.button(stepLeft, column.y, kStepWidth, kTallButtonHeight, "Step");
+    const bool isRunning = physics.isOn() || physics.playsArmsOnly();
     const bool resetPressed = ui.button(resetLeft, column.y, kResetWidth, kTallButtonHeight, "Reset",
-                                        {ButtonKind::Plain, physics.isOn() || isWaiting});
-    ui.textEndingAt(column.left + column.width, column.y, kTallButtonHeight, clockWords(physics.seconds()),
-                    theme::textSize, physics.isOn() ? theme::ink : theme::dim);
+                                        {ButtonKind::Plain, isRunning || isWaiting});
+    const double seconds = physics.playsArmsOnly() ? physics.jobs.seconds() : physics.seconds();
+    ui.textEndingAt(column.left + column.width, column.y, kTallButtonHeight, clockWords(seconds), theme::textSize,
+                    isRunning ? theme::ink : theme::dim);
     column.y += kTallButtonHeight;
 
     if (playPressed || stepPressed) editor.editsEnded();
     if (playPressed || stepPressed || resetPressed || cancelPressed) editor.notice = {};
+    if (playPressed) beginJobs(context);
     if (playPressed) physics.play(editor.layout());
     if (pausePressed) physics.pause();
     if (stepPressed) physics.step(editor.layout());
@@ -46,8 +49,19 @@ void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseCanB
     if (const Part* const part = physics.isWaiting() ? partWithoutPieces(editor.layout()) : nullptr) {
         column.y += kGap;
         column.note("Working out where " + part->name + " is hollow. Physics begins by itself then.");
-    } else if (physics.isOn()) {
+    } else if (isRunning) {
         column.y += kGap;
-        column.note("Reset physics to change the world.");
+        column.note(physics.isOn() ? "Reset physics to change the world." : "The arms play without physics. Reset to change the world.");
     }
+}
+
+void beginJobs(PageContext& context) {
+    SceneControls& controls = context.sceneControls;
+    if (controls.physics.isOn()) return;
+    const std::vector<std::string> without =
+        controls.physics.jobs.beginUnlessOn(controls.editor.layout(), controls.armOnScreen.modelJoints, controls.arm,
+                                            [&](const std::string& name) { return context.recordings.pathToPlay(name); });
+    if (without.empty()) return;
+    const std::string more = without.size() > 1 ? " and " + std::to_string(without.size() - 1) + " more" : "";
+    controls.editor.notice = {"The recording of " + without[0] + more + " is not there, so it holds still.", true};
 }

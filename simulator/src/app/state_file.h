@@ -6,6 +6,7 @@
 #include "../udp.h"
 #include "../ui.h"
 #include "arm_collision.h"
+#include "arm_in_hand.h"
 #include "arm_session.h"
 #include "captures.h"
 #include "frame_stats.h"
@@ -34,7 +35,6 @@ struct StateSources {
     const MenuState& menu;
     const RecordingList& recordings;
     const ViewCamera& camera;
-    const bool& tableGrid;
     const int& lightRig;
     const Captures& captures;
     const Toast& toast;
@@ -46,6 +46,7 @@ struct StateSources {
     const std::vector<Mat4>& linkPosesInRoom;
     const ScenePhysics& physics;
     const TouchesShown& touches;
+    const ArmInHand& hand;
 };
 
 void writeState(std::ostream& out, const StateSources& from);

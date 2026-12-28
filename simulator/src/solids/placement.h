@@ -46,6 +46,22 @@ public:
     };
     StraightWay straightWay(const SceneLayout& layout, const Part& part, Vec3 way);
 
+    static constexpr double kLowMetres = 0.05;
+    struct Drag {
+        double upAtStart;
+        bool climbs;
+    };
+    Drag beginDrag(const SceneLayout& layout, const Part& part);
+    Part dragged(const SceneLayout& layout, const Part& part, Vec3 way, const Drag& drag);
+
+    struct Landing {
+        Part part;
+        std::optional<int> inTheWay;
+        std::optional<int> on;
+    };
+    Landing landing(const SceneLayout& layout, Part part);
+    Landing landingInside(const SceneLayout& layout, const Part& part);
+
     // The layout with one part changed, and with it what stands on that or lies in its drawer.
     SceneLayout withChanged(const SceneLayout& before, const Part& changed);
     // The parts that go up or down with the top of a part, as they stand on it, or on something that does.
@@ -72,6 +88,8 @@ private:
         double metres;
         Vec3 wayOut;
     };
+
+    std::optional<Part> steppedTo(const SceneLayout& layout, const Part& part, double rise, Vec3 way, const Drag& drag);
 
     bool areInsideEachOther(const Part& a, const Part& b);
     bool isInFloor(const Part& part);

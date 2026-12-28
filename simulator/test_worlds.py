@@ -58,7 +58,7 @@ def page(c, root, port):
     folder = make_folder(root, "worlds-page", {})
     run = simulate(folder, port, [
         "wait 0.3", *ON_WORLD, "state empty", *save_on_page("first"), "state first", "click-on Moon", "state changed", "click-on Save", "wait 0.1", READ, "state saved_again",
-        "click-on New", "state new", "click-on Toolbox", "click-on Ball", *ON_WORLD, *save_on_page("second"), "state second", "click-on first", "state picked", "click-on Open", "wait 0.1", READ, "state opened",
+        "click-on New", "state new", "click-on Toolbox", "click-on Ball", "key enter", *ON_WORLD, *save_on_page("second"), "state second", "click-on first", "state picked", "click-on Open", "wait 0.1", READ, "state opened",
         "click-on Save", "wait 0.1", READ, "state saved_last", "click-on Home", "state home", *M.OPEN, "state from_home", "quit"], STUDIO)
     c.ran_clean(run)
     empty = controls(run["empty"])

@@ -35,15 +35,6 @@ const ThingGroup kGroups[] = {
       {"STL file", Picture::File, std::nullopt}}},
 };
 
-// The Explorer, where the new part can be seen, is on another page.
-void addAndSay(PartShape shape, PageContext& context) {
-    SceneEditor& editor = context.sceneControls.editor;
-    const int pickedBefore = editor.selected() ? editor.selected()->id : 0;
-    editor.addShape(shape);
-    if (!editor.selected() || editor.selected()->id == pickedBefore) return;
-    context.sceneControls.toast = {"Added " + editor.selected()->name + ".", context.frame.frameStart + kToastSeconds};
-}
-
 void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& things) {
     const int kInRow = 3;
     const double kBetween = 8;
@@ -56,7 +47,7 @@ void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& t
     double left = column.left;
     for (const Thing& thing : things) {
         if (column.ui.tile(left, column.y, width, height, thing.name, thing.picture, canAdd)) {
-            if (thing.shape) addAndSay(*thing.shape, context);
+            if (thing.shape) context.sceneControls.editor.takeInHand(*thing.shape);
             if (!thing.shape) context.menu.build.fileDialogRequested = true;
         }
         left += width + kBetween;

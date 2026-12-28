@@ -19,7 +19,6 @@ const Range kTimeSpeed{0.25, 2};
 
 struct SavedView {
     CameraPose camera;
-    bool tableGrid = false;
     // Not in the files from before these were saved.
     std::optional<std::string> light = std::nullopt;  // The name of a LightRig.
     std::optional<double> timeSpeed = std::nullopt;

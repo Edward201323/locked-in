@@ -9,7 +9,7 @@
 #include "status_text.h"
 
 const char* const kNoWristWords =
-    "The wrist camera is on the SO-101 that follows the arm, and this world has none.";
+    "This world has no SO-101 to look from. Add one first.";
 
 namespace {
 
@@ -178,25 +178,26 @@ void SceneControls::goToPreset(ViewPreset view) {
 }
 
 void SceneControls::lookFromWrist() {
-    if (!editor.layout().arm()) {
+    if (!hand.chosen()) {
         toast = {kNoWristWords, glfwGetTime() + kToastSeconds};
-    } else if (arm.gripperLink >= 0) {
-        camera.lookFromWrist();
+        return;
     }
+    if (arm.gripperLink < 0) return;
+    if (camera.looksFromWrist()) hand.chooseNext();
+    camera.lookFromWrist();
 }
 
 void SceneControls::goToOpenedScene() {
     const std::optional<SavedView> opened = editor.takeOpenedView();
     if (!opened) return;
     camera.goTo(opened->camera, collision.outlinePoints(armOnScreen.modelJoints));
-    tableGrid = opened->tableGrid;
     const int light = opened->light ? studio::lightRigNamed(*opened->light) : -1;
     if (light >= 0) lightRig = light;
     physics.timeSpeed = opened->timeSpeed.value_or(physics.timeSpeed);
 }
 
 SavedView SceneControls::currentView() const {
-    return {camera.freeView, tableGrid, studio::lightRigs()[lightRig].name, physics.timeSpeed};
+    return {camera.freeView, studio::lightRigs()[lightRig].name, physics.timeSpeed};
 }
 
 ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints) {
@@ -234,7 +235,7 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
                 sceneControls.captures.videoToggleRequested = true;
                 break;
             case GLFW_KEY_G:
-                sceneControls.tableGrid = !sceneControls.tableGrid;
+                sceneControls.editor.switchGrid();
                 break;
             case GLFW_KEY_TAB:
                 menuOpen = !menuOpen;
@@ -253,6 +254,9 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
                 break;
             case GLFW_KEY_ENTER:
                 keys.enter = true;
+                break;
+            case GLFW_KEY_R:
+                keys.turn = true;
                 break;
             case GLFW_KEY_ESCAPE:
                 keys.escape = true;
@@ -280,6 +284,10 @@ const Part* partToChange(const MenuState& menu, const SceneEditor& editor) {
 void showPartClickedInView(MenuState& menu) {
     menu.section = Section::Home;
     menu.build.pickedJoint.reset();
+}
+
+void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now) {
+    if (editor.selected() && editor.notice.text.empty()) toast = {"Added " + editor.selected()->name + ".", now + kToastSeconds};
 }
 
 void saveScene(const MenuState& menu, SceneControls& sceneControls) {
@@ -318,6 +326,8 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     }
     if (keys.deleteKey && onScenePage && partToChange(menu, editor)) editor.deleteSelected();
 
+    if (keys.turn) editor.turnPartToPlace();
+
     if (keys.space && session.source == Source::PlayOnScreen) session.togglePause();
     if (keys.space && session.source == Source::PlayOnArm) session.sendRealArmToRest();
 
@@ -334,6 +344,8 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.leaving = {};
     } else if (menu.worlds.asksToDelete) {
         menu.worlds.asksToDelete = false;
+    } else if (editor.partToPlace()) {
+        editor.letGoOfPartToPlace();
     } else if (onScenePage && menu.inHand.holdsSomething()) {
         editor.giveUpEdit();
         menu.inHand.grip = GivenUp{};

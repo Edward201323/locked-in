@@ -324,6 +324,14 @@ void drawOpening(Column& column, SceneEditor& editor) {
     }
 }
 
+void drawGridBox(Column& column, SceneEditor& editor) {
+    Part changed = *editor.selected();
+    if (column.ui.toggle(column.left, column.y, column.width, "10 cm grid (G)", changed.hasGrid, !editor.allIsLocked())) {
+        editor.changeSelected(changed, kWholeEdit);
+    }
+    column.y += kToggleHeight;
+}
+
 // Each step to the right is as many times denser, so that wood and steel both have room.
 double densityFraction(double density) {
     return std::log(density / kDensityKgPerM3.low) / std::log(kDensityKgPerM3.high / kDensityKgPerM3.low);
@@ -454,21 +462,59 @@ void drawRobot(Column& column, SceneEditor& editor, const ArmSession& session) {
         column.note("While it shows the real arm, its base stays where you placed it, anchored or not.");
         column.y += kGap;
     }
-    column.note(followsArm ? "This one follows the arm: it moves as the real arm, a recording or the servos on the "
-                             "Arm page do."
-                           : "This one holds the pose it was added or copied in.");
+    column.note(followsArm ? "This one can follow or move the real arm." : "This one moves on screen only.");
     column.y += 2;
 }
 
+void drawJob(Column& column, PageContext& context) {
+    const size_t kMostRows = 5;
+    SceneEditor& editor = context.sceneControls.editor;
+    const RecordingList& recordings = context.recordings;
+    const Part& robot = *editor.selected();
+    const bool canChange = !editor.isLocked(robot);
+    const auto give = [&](const ArmJob& job) {
+        Part changed = robot;
+        changed.job = job;
+        editor.changeSelected(changed, kWholeEdit);
+    };
+    const int picked = column.choice({"Hold still", "Sliders", "Recording"}, static_cast<int>(robot.job.kind), canChange);
+    if (picked >= 0 && picked != static_cast<int>(robot.job.kind)) {
+        const auto kind = static_cast<ArmJob::Kind>(picked);
+        if (kind != ArmJob::Kind::Recording) return give({kind, ""});
+        if (!recordings.names.empty()) return give({kind, recordings.names.front()});
+    }
+    if (robot.job.kind == ArmJob::Kind::HoldStill) return column.note("It holds its pose while the world plays.");
+    if (robot.job.kind == ArmJob::Kind::Sliders) return column.note("While the world plays you move it on the Arm page.");
+
+    std::optional<std::string> chosen;
+    const VisibleRows rows = beginList(column, context.menu.build.jobScroll, recordings.names.size(), kMostRows, context.wheelNotches);
+    for (size_t i = 0; i < rows.count; ++i) {
+        const std::string& name = recordings.names[rows.first + i];
+        const double top = rows.top + i * kRowHeight;
+        const std::string length = recordings.lengthOf(name);
+        const bool isChosen = name == robot.job.recording;
+        const double nameWidth = rows.width - column.ui.textWidth(length, theme::smallTextSize) - 20;
+        if (column.ui.row(column.left + kListEdge, top, rows.width, kRowHeight, name, isChosen, canChange, nameWidth)) chosen = name;
+        column.ui.textEndingAt(column.left + kListEdge + rows.width - 10, top, kRowHeight, length, theme::smallTextSize,
+                               isChosen ? theme::onAccent : theme::dim);
+    }
+    const bool isThere = std::count(recordings.names.begin(), recordings.names.end(), robot.job.recording) > 0;
+    column.note(isThere ? "It plays " + robot.job.recording + " when the world plays."
+                        : robot.job.recording + " is not among the recordings of this world. Pick another one.");
+    if (chosen && *chosen != robot.job.recording) give({ArmJob::Kind::Recording, *chosen});
+}
+
 void drawJoint(Column& column, const Part& robot, int joint, PageContext& context) {
+    const ScenePhysics& physics = context.sceneControls.physics;
     const Pose& ofArm = context.sceneControls.armOnScreen.pose;
-    const double value =
-        robot.followsArm ? ofArm[joint] : poseValueFor(context.sceneControls.arm, joint, robot.joints);
+    const auto now = physics.robotJoints().find(robot.id);
+    const std::vector<double>& joints = now != physics.robotJoints().end() ? now->second : robot.joints;
+    const double value = robot.followsArm ? ofArm[joint] : poseValueFor(context.sceneControls.arm, joint, joints);
     ServoShown servo = servoShown(context.session.sliders, joint, value);
     column.ui.slider(kJointAngle, column.left, column.y, column.width, "Angle", servo.words, servo.fraction, false);
     column.y += kSliderHeight + 2;
     column.note(robot.followsArm ? "To turn it, use \"Edit servos / move gripper\" on the Arm page."
-                                 : "Only the SO-101 that follows the arm can move its joints.");
+                                 : "To turn it, use its sliders on the Arm page.");
     column.y += 2;
 }
 
@@ -550,6 +596,7 @@ void drawProperties(Column& column, PageContext& context) {
         if (isOpenable(*editor.selected())) drawColoredPiece(lines, build, *editor.selected());
         drawSwatches(lines, build, editor);
         if (build.showsColorSliders) drawColorSliders(lines, build, editor);
+        if (hasMaterial(*editor.selected())) drawGridBox(lines, editor);
     });
     if (isOpenable(*editor.selected())) {
         section("Opening", [&](Column& lines) { drawOpening(lines, editor); });
@@ -559,5 +606,6 @@ void drawProperties(Column& column, PageContext& context) {
         section("Part", [&](Column& lines) { drawPhysics(lines, build, editor); });
     } else {
         section("Robot", [&](Column& lines) { drawRobot(lines, editor, context.session); });
+        section("Job", [&](Column& lines) { drawJob(lines, context); });
     }
 }

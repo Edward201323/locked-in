@@ -134,7 +134,11 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "menu_open=" << from.menu.open << "\n";
     out << "shown=" << sectionName(from.menu.section) << "\n";
     out << "view_width=" << from.currentView().width << "\n";
-    out << "table_grid=" << from.tableGrid << "\n";
+    const std::vector<Part>& parts = from.editor.layout().parts;
+    out << "table_grid=" << hasGridOnFirstTable(from.editor.layout()) << "\n";
+    out << "grids=";
+    for (const Part& part : parts) out << (part.hasGrid ? part.name + "|" : "");
+    out << "\n";
     out << "light=" << studio::lightRigs()[from.lightRig].name << "\n";
     writeViewpoint(out, "", from.camera.viewpoint());
     out << "gliding=" << from.camera.gliding() << "\n";
@@ -182,6 +186,12 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "tool=" << nameOf(from.menu.inHand.tool, kTestToolNames) << "\n";
     writeHandles(out, from);
     out << "undo_steps=" << editor.undoStepCount() << "\n";
+    out << "placing=";
+    if (const std::optional<PartToPlace>& held = editor.partToPlace()) {
+        out << held->part.name << ":" << (!held->pointedAt ? "hidden" : held->fits() ? "fits" : "red") << ":" << held->part.xMetres * 100 << " "
+            << held->part.yMetres * 100 << " " << held->part.upMetres * 100 << ":" << held->part.turnDegrees.z << ":" << held->whyNot;
+    }
+    out << "\n";
     out << "picked=" << (editor.selected() ? editor.selected()->name : "") << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
     if (editor.selected()) {
@@ -265,9 +275,39 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     }
     out << "\n";
     out << "motor_loads=";
-    const std::vector<double> loads = physics.motorLoads();
+    const Part* const follower = from.editor.layout().arm();
+    const std::vector<double> loads = follower ? physics.motorLoadsOf(follower->id) : std::vector<double>{};
     for (const ArmToModelJoint& map : from.arm.jointMaps) {
         if (!loads.empty()) out << loads[map.modelJoint] * 100 << " ";
+    }
+    out << "\n";
+}
+
+void writeJobs(std::ostream& out, const StateSources& from) {
+    const char* const kNames[] = {"hold_still", "sliders", "recording"};
+    const char* const kMovers[] = {"nothing", "session", "job", "placing"};
+    const ArmJobs& jobs = from.physics.jobs;
+    const Part* const chosen = from.hand.chosen();
+    out << "chosen_arm=" << (chosen ? chosen->name : "") << "\nchosen_moved_by=" << nameOf(from.hand.movedBy(), kMovers) << "\n";
+    out << "chosen_usable=" << from.hand.slidersUsable() << "\n";
+    out << "chosen_moving=" << from.hand.isMoving() << "\n";
+    writePose(out, "chosen_pose", from.hand.pose());
+    out << "jobs_on=" << jobs.areOn() << "\njobs_seconds=" << jobs.seconds() << "\njobs=";
+    const char* separator = "";
+    for (const Part& part : from.editor.layout().parts) {
+        if (!part.robot) continue;
+        out << separator << part.name << ":" << nameOf(part.job.kind, kNames) << ":" << part.job.recording;
+        separator = "|";
+    }
+    out << "\narm_poses=";
+    separator = "";
+    for (const Part& part : from.editor.layout().parts) {
+        if (!part.robot) continue;
+        const auto now = from.physics.robotJoints().find(part.id);
+        const std::vector<double>& joints = part.followsArm ? from.armOnScreen.modelJoints : now != from.physics.robotJoints().end() ? now->second : part.joints;
+        out << separator << part.name << ":";
+        for (int k = 0; k < kJointCount; ++k) out << (k ? " " : "") << poseValueFor(from.arm, k, joints);
+        separator = "|";
     }
     out << "\n";
 }
@@ -325,6 +365,7 @@ void writeState(std::ostream& out, const StateSources& from) {
     writeView(out, from);
     writeScene(out, from);
     writePhysics(out, from);
+    writeJobs(out, from);
     writeStats(out, from);
     writeTracing(out, from.renderer.progress(), from.tracedViews);
 }

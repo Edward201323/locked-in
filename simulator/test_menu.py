@@ -53,7 +53,7 @@ REST = P.to_angles(P.rest_pose(T.CAL), T.CAL)
 PAN, LIFT, ELBOW, WRIST, ROLL, GRIPPER = range(6)
 STYLES = "Traced|Studio"
 LIGHTS = "Studio|Daylight|Desk lamp"
-GRID = "10 cm grid on the table (G)"
+GRID = "10 cm grid (G)"
 # What each page of the menu holds when nothing is going on. The recordings' page has the list as well.
 SERVOS = "Servos|Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM = "SO-101|Follow live arm|" + SERVOS + "|Move the real arm|Edit servos / move gripper"
@@ -428,7 +428,7 @@ def idle_views_pictures(c, root, port):
     c("5 looks from the wrist, on the number pad too", (run["wrist"]["from_wrist"], run["keypad_5"]["from_wrist"]) == ("1", "1"), (run["wrist"]["from_wrist"], run["keypad_5"]["from_wrist"]))
     c("R does nothing", run["after_r"]["eye"] == run["before_r"]["eye"] == run["top"]["eye"] and run["after_r"]["shown"] == "View", (run["before_r"]["eye"], run["after_r"]["eye"]))
     listed_keys = [text.words for text in texts(run["keys_page"])]
-    for key, what in (*zip("12345", ("Home view", "Front view", "Side view", "Top view", "Wrist view")), ("Esc", "Let go, or say no to a question")):
+    for key, what in (*zip("12345", ("Home view", "Front view", "Side view", "Top view", "Wrist view, then the next arm's")), ("Esc", "Let go, or say no to a question")):
         c(f"the list of keys says what {key} does", key in listed_keys and listed_keys[listed_keys.index(key) + 1] == what, listed_keys)
     c("... and nothing of R or of quitting", not any(re.search(r"\bR\b|[Qq]uit", words) for words in listed_keys), listed_keys)
     c("the home view is where the camera started", run["home"]["eye"] == idle["eye"], run["home"]["eye"])
@@ -1802,23 +1802,23 @@ def one_stop(c, root, port):
 
 
 def table_grid(c, root, port):
-    """The grid on the table: the switch, the G key and --grid, in both styles, and that it stays on the table."""
+    """The grid on the table: its box, the G key and --grid, in both styles, and that it stays on the table. Other things have one too: see test_grid.py."""
     folder = make_folder(root, "table_grid", {"wave": wave(4)})
     on = lambda state: state["table_grid"] == "1"
     run = simulate(folder, port, [
         "click-on View", "wait 0.3", "state start", "key g", "state key_on", "key g", "state key_off",
-        f"click-on {GRID}", "state switch_on", "wait 0.1", "shot studio", "wait 0.2",
-        "click-on Traced", "wait 0.3", "state traced", "shot traced", "wait 0.2", "key g", "state traced_key", f"click-on {GRID}", "state traced_switch",
-        "click-on Studio", "wait 0.3", "state back", f"click-on {GRID}", "state switch_off",
+        "click-on Home", "click-on table", "wait 0.1", f"click-on {GRID}", "state switch_on", "click-on View", "wait 0.1", "shot studio", "wait 0.2",
+        "click-on Traced", "wait 0.3", "state traced", "shot traced", "wait 0.2", "key g", "state traced_key", "click-on Home", f"click-on {GRID}", "state traced_switch", "click-on View",
+        "click-on Studio", "wait 0.3", "state back", "click-on Home", f"click-on {GRID}", "state switch_off",
         "click-on Recordings", "click-on + New recording", "wait 0.2", "focus 1", "wait 0.2", "type g", "wait 0.1", "key g", "wait 0.1", "state typing", "quit",
     ], STUDIO)
     c.ran_clean(run)
     c("the grid is off to begin with", not on(run["start"]), run["start"]["table_grid"])
     c("G switches it on", on(run["key_on"]), run["key_on"]["table_grid"])
     c("... and off again", not on(run["key_off"]), run["key_off"]["table_grid"])
-    c("the switch does the same", on(run["switch_on"]) and not on(run["switch_off"]), (run["switch_on"]["table_grid"], run["switch_off"]["table_grid"]))
+    c("its box in Properties does the same", on(run["switch_on"]) and not on(run["switch_off"]), (run["switch_on"]["table_grid"], run["switch_off"]["table_grid"]))
     c("traced keeps it, and has the same page", on(run["traced"]) and controls(run["traced"]) == controls(run["start"]), run["traced"]["controls"])
-    c("... where G and the switch do what they do in studio", not on(run["traced_key"]) and on(run["traced_switch"]), (run["traced_key"]["table_grid"], run["traced_switch"]["table_grid"]))
+    c("... where G and the box do what they do in studio", not on(run["traced_key"]) and on(run["traced_switch"]), (run["traced_key"]["table_grid"], run["traced_switch"]["table_grid"]))
     c("the grid is still there back in studio", on(run["back"]), run["back"]["table_grid"])
     c("a g typed into a name is only a letter", not on(run["typing"]) and run["typing"]["editing"] == "1" and "g" in run["typing"]["name_typed"],
       (run["typing"]["table_grid"], run["typing"]["name_typed"]))
@@ -1827,7 +1827,7 @@ def table_grid(c, root, port):
         width, height, rows = png_pixels(folder / f"{name}.png")
         left = 3 * (width * (1280 - menu_width()) // 1280 + 2)
         menus.append([row[left:] for row in rows[height * 196 // 800:]])
-    c("the switch, and everything else below the styles, is in the same place in both", menus[0] == menus[1], "")
+    c("everything below the styles is in the same place in both", menus[0] == menus[1], "")
 
     run = simulate(folder, port, ["wait 0.3", "state s", "quit"], STUDIO + ["--grid"])
     c("--grid starts with it on", run.code == 0 and on(run["s"]), f"exit {run.code}: {run.err[-200:]}")
@@ -2081,7 +2081,8 @@ def open_world(name: str) -> list[str]:
 
 
 def from_toolbox(*things: str) -> list[str]:
-    return ["click-on Toolbox", *(f"click-on {thing}" for thing in things), "click-on Home"]
+    """Enter puts what was picked on a free place. A click in the view puts it where the mouse is: see test_placing.py."""
+    return ["click-on Toolbox", *(step for thing in things for step in (f"click-on {thing}", "key enter")), "click-on Home"]
 
 
 def made_of(material: str) -> list[str]:
@@ -2518,8 +2519,8 @@ def toolbox(c, root, port):
     look = lambda words, name: [TOOLBOX_SEARCH, "wait 0.1", f"type ^{words}", f"state {name}"]
     for size in ((1280, 800), (900, 600)):
         run = simulate(folder, port, [
-            "wait 0.3", "click-on Toolbox", "wait 0.1", "state start", *(step for tile in added for step in (f"click-on {tile}", "wait 0.1", f"state {added[tile]}")), "key cmd-z", "state undone",
-            "click-on Home", "state home", "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "wait 0.1", "state another_ball", *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"),
+            "wait 0.3", "click-on Toolbox", "wait 0.1", "state start", *(step for tile in added for step in (f"click-on {tile}", "key enter", "wait 0.1", f"state {added[tile]}")), "key cmd-z", "state undone",
+            "click-on Home", "state home", "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "key enter", "wait 0.1", "state another_ball", *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"),
             "click-on Home", "click-on Toolbox", "wait 0.1", "state none_later", TOOLBOX_SEARCH, "key esc", "state escaped", *look("cyl", "cylinder"), *look("<", "emptied"), "quit"], STUDIO + ["--size", *size])
         c.ran_clean(run)
         what = f"{size[0]} x {size[1]}"
@@ -2888,7 +2889,7 @@ def build_fields(c, root, port):
     kept = lambda name: parts(run[name])["kept"]
     c("Esc while the part is pressed keeps the name that was typed", list(parts(run["name_kept"])) == ["kept"] and steps("name_kept") == 1 and run["name_kept"]["picked"] == "kept", (run["name_kept"]["parts"], steps("name_kept")))
     c("Esc in a drag gives up the drag, and keeps the number that was typed", kept("dragged").place[0] > 29 and close_to(kept("up_kept").place, [28, -12, 3.5]) and steps("up_kept") == 2, (kept("dragged").place, kept("up_kept").place, steps("up_kept")))
-    c("... and so it is with the arrows above the part", close_to(kept("up_kept_again").place, [28, -12, 4]) and steps("up_kept_again") == 3 and run["up_kept_again"]["picked"] == "kept", (kept("up_kept_again").place, steps("up_kept_again")))
+    c("... and so it is with the arrow that lifts it", close_to(kept("up_kept_again").place, [28, -12, 4]) and steps("up_kept_again") == 3 and run["up_kept_again"]["picked"] == "kept", (kept("up_kept_again").place, steps("up_kept_again")))
     c("a number typed and typed back is no step to undo", kept("turned").turns == [0, 0, 45] and steps("turned") == 4, (kept("turned").turns, steps("turned")))
     c("... so one Undo takes back what was typed after it", kept("turned_back").turns == [0, 0, 0] and steps("turned_back") == 3, (kept("turned_back").turns, steps("turned_back")))
 
@@ -2986,7 +2987,7 @@ def build_touching(c, root, port):
     c("... and slides along it", box("against").place[1] > box("wall").place[1] + 2, (box("wall").place, box("against").place))
     c("... for as long as it is dragged", close_to([box("still_against").place[0]], [27], 0.01) and box("still_against").place[1] > box("against").place[1] + 1, box("still_against").place)
     c("... and each drag is one step to undo", run["back"]["parts"] == run["wall"]["parts"], run["back"]["parts"])
-    c("the arrows above a part lift it", box("lifted").place[2] > 8 and close_to(box("lifted").place[:2], box("back").place[:2]) and run["lifted"]["picked_hangs"] == "1", box("lifted").place)
+    c("the arrow up lifts a part", box("lifted").place[2] > 8 and close_to(box("lifted").place[:2], box("back").place[:2]) and run["lifted"]["picked_hangs"] == "1", box("lifted").place)
     c("it can be put on top of another", close_to(box("on_wall").place, [30, -8, 7], 0.01) and run["on_wall"]["picked_hangs"] == "0", box("on_wall").place)
     c("... and cannot be pushed down into it", close_to(box("pushed_down").place, box("on_wall").place, 0.01), box("pushed_down").place)
     c("what stands on a part goes up with it", close_to([box("higher_wall").place[2]], [10], 0.01), box("higher_wall").place)
@@ -3073,7 +3074,7 @@ def build_robots(c, root, port):
     plain = simulate(folder, port, ["click-on Arm", "untick Move the real arm", *sliders, "state posed", "quit"], STUDIO)
     run = simulate(folder, port, [
         "click-on Arm", "untick Move the real arm", "click-on Home", *table_with(width=120, depth=80), "click-on SO-101", *typed("Turn about Z", "90"), *typed("Part X", "15"), *from_toolbox("SO-101"), *typed("Part X", "-35"), *typed("Part Y", "0"),
-        "click-on Arm", "key 3", THERE, "key 2", THERE, "wait 0.5", "shot before", "wait 0.2", *sliders, "state posed", "shot after", "wait 0.2", "dragball 0 -60", "wait 3", "state ball_dragged", "quit"], STUDIO)
+        "click-on SO-101", "click-on Arm", "key 3", THERE, "key 2", THERE, "wait 0.5", "shot before", "wait 0.2", *sliders, "state posed", "shot after", "wait 0.2", "dragball 0 -60", "wait 3", "state ball_dragged", "quit"], STUDIO)
     c.ran_clean(plain)
     c.ran_clean(run)
     x, y, z = numbers(plain["posed"], "ik_target")
@@ -3226,7 +3227,7 @@ def view_without_arm(c, root, port):
     folder = make_folder(root, "view-without-arm", {})
     views = {"home": "key 1", "front": "key 2", "side": "key 3", "top": "key 4"}
     look = lambda when: [step for name, key in views.items() for step in (key, THERE, f"state {name}_{when}")]
-    why = "The wrist camera is on the SO-101 that follows the arm, and this world has none."
+    why = "This world has no SO-101 to look from. Add one first."
     run = simulate(folder, port, [
         "wait 0.3", *look("at_start"), *DELETE_ARM, *look("gone_at_start"), "key cmd-z", "click-on SO-101", *typed("Turn about Z", "90"), *typed("Part X", "12"), *look("moved"), *DELETE_ARM, *look("gone"),
         "key 5", "wait 0.1", "state wrist_key", "click-on View", "wait 0.1", "state view", "click-on Wrist (5)", "wait 0.3", "state wrist_button", "shot wrist_button", "click-on Home", "key cmd-z",
@@ -3238,7 +3239,7 @@ def view_without_arm(c, root, port):
         c(f"{name}: ... also after the arm had been moved", camera(f"{name}_gone") == camera(f"{name}_moved") != camera(f"{name}_at_start"), (camera(f"{name}_moved"), camera(f"{name}_gone")))
     c("the key for the wrist does nothing, and says why", run["wrist_key"]["from_wrist"] == "0" and run["wrist_key"]["toast"] == why and camera("wrist_key") == camera("top_gone"), (run["wrist_key"]["from_wrist"], run["wrist_key"]["toast"]))
     c("... and so does its button", run["wrist_button"]["from_wrist"] == "0" and run["wrist_button"]["toast"] == why, (run["wrist_button"]["from_wrist"], run["wrist_button"]["toast"]))
-    c("the View page says it without being asked", "wrist camera is on the SO-101" in " ".join(text.words for text in texts(run["view"])), run["view"]["texts"])
+    c("the View page says it without being asked", why in " ".join(text.words for text in texts(run["view"])), run["view"]["texts"])
     is_tidy(c, "the View page", run["view"])
     c("from the wrist, deleting the arm leads to the free view", run["on_wrist"]["from_wrist"] == "1" and run["at_once"]["from_wrist"] == "0", (run["on_wrist"]["from_wrist"], run["at_once"]["from_wrist"]))
     c("... which glides", run["at_once"]["gliding"] == "1", run["at_once"]["gliding"])
@@ -3356,14 +3357,14 @@ def build_scenes(c, root, port):
     """Saving a scene and opening it again: the same parts and the same picture. What is not saved is not lost by accident."""
     folder = make_folder(root, "build-scenes", {})
     write_stl(folder / "wedge.stl", wedge())
-    of_scene = ("parts", "floor_cm", "eye", "heading_deg", "pitch_deg", "table_grid")
+    of_scene = ("parts", "floor_cm", "eye", "heading_deg", "pitch_deg", "table_grid", "grids")
     seen = lambda state: [state[key] for key in of_scene]
     build = [*table_with(width=75, depth=40, height=9, x=15), *from_toolbox("Table"), *(step for field, value in (("height", 3), ("width", 52), ("depth", 40)) for step in typed(f"Part {field}", str(value))), *typed("Turn about Z", "20"), "click-on Orange", *from_toolbox("SO-101"), *typed("Turn about Z", "-15"), "click-on + Part", *typed("Part width", "7.77"), *typed("Turn about Z", "33"), "click-on Purple",
              *from_toolbox("Ball", "Cylinder"), *typed("Turn about X", "90"), f"drop {folder / 'wedge.stl'}", "wait 0.1", READ, *typed("Turn about Y", "-25"), "click-on Copy"]
     run = simulate(folder, port, [
         "wait 0.3", *build, "key g", "drag 60 400 130 380", "wait 1.6", "drag 60 400 60 400", "wait 1.6", "state built", "shot built",
         "click-on Workspace", SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "wait 0.1", READ, "state saved", "click-on + Part", "state changed", "click-on Undo", "state changed_back",
-        *NEW, "state new", "key 1", "key g", THERE, *OPEN, "state choosing", "click-on Home", *open_world("my bench"), THERE, "state opened", "wait 0.3", "shot opened",
+        *NEW, "state new", "key 1", THERE, *OPEN, "state choosing", "click-on Home", *open_world("my bench"), THERE, "state opened", "wait 0.3", "shot opened",
         *NEW, *from_toolbox("Ball"), "click-on Workspace", SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "state name_taken", "click-on Undo", "click-on Undo", "state undone_to_opened", "quit"], STUDIO)
     c.ran_clean(run)
     built, saved, opened = run["built"], run["saved"], run["opened"]

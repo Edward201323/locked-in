@@ -10,6 +10,8 @@ struct Ray {
 
 enum LookKind { kPlain, kPrinted, kServo, kLinoleumOnPlywood, kWood, kBrushedMetal, kOakBoard };
 
+enum GridOn { kNoGrid, kGridOnTop, kGridOnAllFaces };
+
 struct Look {
     float3 color;
     float3 patternAlong;  // Across the printed layers, or along the grain of wood and the scratches of brushed metal.
@@ -18,7 +20,9 @@ struct Look {
     int kind;
     float scatterDistanceMetres = 0.0f;
     float3 scatterAlbedo = vec3(0.0f);
-    float2 halfOfGridMetres = vec2(0.0f, 0.0f);  // Of a table top that shows the grid. It has its middle in that of the top.
+    int gridOn = kNoGrid;
+    float2 halfOfGridMetres = vec2(0.0f, 0.0f);
+    float3 gridCrossing = vec3(0.0f);
 };
 
 struct Corner {
@@ -67,7 +71,6 @@ struct Room {
     float paperFlatRadiusMetres, paperCurveRadiusMetres, paperWallHeightMetres;
     float wallLampBrightness;
     float3 wallLight;
-    int showsTableGrid;
     int lightRig;  // Which one it is, to tell whether light worked out before is still good.
 };
 

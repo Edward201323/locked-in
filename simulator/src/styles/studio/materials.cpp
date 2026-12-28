@@ -32,7 +32,7 @@ Material studioMaterial(const DrawItem& item) {
     case Role::Platform:
     case Role::TableStand:
         return {toThePower(material.color, kScreenToLinearExponent), material.roughness, material.metallic,
-                material.pattern, material.patternAlong};
+                material.pattern, material.patternAlong, material.grid};
     case Role::Marker:
         break;
     }
