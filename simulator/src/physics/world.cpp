@@ -182,7 +182,7 @@ struct Joint {
     Vec3 rolled;
     bool mayHit = false;
     bool isLinked = false;  // One of the two hangs on a hinge.
-    bool isPrepared = false;  // Only for one that is linked: see prepareLinked.
+    bool isPrepared = false;  // See prepareToPush.
     double pressesFrom = -1;  // Seconds since the step began.
 
     double gapNow(const Row& row, const Mover& moverA, const Mover& moverB) const {
@@ -227,9 +227,14 @@ void setRubbing(Row& row, double k11, double k12, double k22) {
     row.rubbingLeast = 1 / ((k11 + k22) / 2 + std::hypot((k11 - k22) / 2, k12));
 }
 
-void setArms(Row& row, const Joint& joint, const Mover& a, const Mover& b, Vec3 armA, Vec3 armB) {
+void setArms(Row& row, const Joint& joint, Vec3 armA, Vec3 armB) {
     row.armA = armA, row.armB = armB;
     row.turnA = cross(armA, joint.normal), row.turnB = cross(armB, joint.normal);
+}
+
+// How fast a push at this point alone moves two that hang on no hinge.
+void setMasses(Row& row, const Joint& joint, const Mover& a, const Mover& b) {
+    const Vec3 armA = row.armA, armB = row.armB;
     row.spunA = a.inverseInertia * row.turnA, row.spunB = b.inverseInertia * row.turnB;
     const double masses = a.inverseMass + b.inverseMass;
     row.normalMass = 1 / (masses + dot(row.turnA, row.spunA) + dot(row.turnB, row.spunB));
@@ -243,11 +248,22 @@ void setArms(Row& row, const Joint& joint, const Mover& a, const Mover& b, Vec3 
     setRubbing(row, k11, k12, k22);
 }
 
-// The same for a joint of which one side, or both, hang on hinges. It takes long, and most of what is near an arm never pushes
-// it. So it waits until something does.
+void prepareFree(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
+    for (int i = 0; i < joint.count; ++i) setMasses(rows[i], joint, a, b);
+    for (int i = 0; i < joint.count; ++i) {
+        Row& row = rows[i];
+        for (int k = 0; k < joint.count; ++k) {
+            row.coupling[k] = a.inverseMass + b.inverseMass + dot(row.turnA, rows[k].spunA) + dot(row.turnB, rows[k].spunB);
+        }
+    }
+    if (joint.rollingLever > 0) {
+        const Mat3 &ofA = a.inverseInertia, &ofB = b.inverseInertia;
+        joint.rollingMass = inverseOf({ofA.x + ofB.x, ofA.y + ofB.y, ofA.z + ofB.z});
+    }
+}
+
+// The same for a joint of which one side, or both, hang on hinges.
 void prepareLinked(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
-    if (joint.isPrepared) return;
-    joint.isPrepared = true;
     const auto along = [&](const Row& row, Vec3 way) { return gainOf(a, b, way, cross(row.armA, way), cross(row.armB, way)); };
     for (int i = 0; i < joint.count; ++i) {
         Row& row = rows[i];
@@ -272,38 +288,35 @@ void prepareLinked(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
     }
 }
 
+// How a push at each point would move the two. It takes long, and most of what is near never pushes. So it waits until something
+// does.
+void prepareToPush(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
+    if (joint.isPrepared) return;
+    joint.isPrepared = true;
+    (joint.isLinked ? prepareLinked : prepareFree)(joint, rows, a, b);
+}
+
 // What follows from the arms and from how the two bodies stand.
 void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
     for (int i = 0; i < joint.count; ++i) {
         Row& row = rows[i];
         if (a.isSlender || b.isSlender) {
             const Vec3 armA = a.swung * row.firstArmA, armB = b.swung * row.firstArmB;
-            setArms(row, joint, a, b, armA, armB);
+            setArms(row, joint, armA, armB);
             row.gapAtStart = row.firstGap + dot(joint.normal, armB - row.firstArmB - armA + row.firstArmA) -
                              dot(row.turnB, b.swing()) + dot(row.turnA, a.swing());
         } else {
-            setArms(row, joint, a, b, row.firstArmA, row.firstArmB);
+            setArms(row, joint, row.firstArmA, row.firstArmB);
             row.gapAtStart = row.firstGap;
         }
     }
-    joint.isPrepared = !joint.isLinked;
-    if (joint.isLinked) return;
-    for (int i = 0; i < joint.count; ++i) {
-        Row& row = rows[i];
-        for (int k = 0; k < joint.count; ++k) {
-            row.coupling[k] = a.inverseMass + b.inverseMass + dot(row.turnA, rows[k].spunA) + dot(row.turnB, rows[k].spunB);
-        }
-    }
-    if (joint.rollingLever > 0) {
-        const Mat3 &ofA = a.inverseInertia, &ofB = b.inverseInertia;
-        joint.rollingMass = inverseOf({ofA.x + ofB.x, ofA.y + ofB.y, ofA.z + ofB.z});
-    }
+    joint.isPrepared = false;
 }
 
 void resistRolling(Joint& joint, Row* rows, Mover& a, Mover& b) {
     double load = 0;
     for (int i = 0; i < joint.count; ++i) load += rows[i].pushed;
-    if (load > 0) prepareLinked(joint, rows, a, b);
+    if (load > 0) prepareToPush(joint, rows, a, b);
     Vec3 wanted = joint.rolled - joint.rollingMass * (b.spin - a.spin);
     const double most = joint.rollingLever * load, size = length(wanted);
     if (size > most) wanted = wanted * (most / size);
@@ -360,7 +373,7 @@ void rub(const Group& group) {
             Row& row = group.rows[joint.first + i];
             row.by1 = row.by2 = 0;
             if (row.pushed == 0 && row.rubbed1 == 0 && row.rubbed2 == 0) continue;
-            prepareLinked(joint, group.rows + joint.first, a, b);
+            prepareToPush(joint, group.rows + joint.first, a, b);
             ++rubbing;
             const Vec3 sliding = b.velocityAt(row.armB) - a.velocityAt(row.armA);
             const double along1 = dot(sliding, joint.across1), along2 = dot(sliding, joint.across2);
@@ -415,7 +428,7 @@ bool pushTogether(Joint& joint, Row* rows, Mover& a, Mover& b, int rounds, doubl
         mayPush |= rows[i].counts && (rows[i].pushed > 0 || opening[i] < rows[i].opening);
     }
     if (!mayPush) return false;
-    prepareLinked(joint, rows, a, b);
+    prepareToPush(joint, rows, a, b);
     bool changes = true, hasChanged = false, isPushed = false;
     for (int round = 0; changes && round < (joint.count > 1 ? rounds : 1); ++round) {
         changes = false;
@@ -507,7 +520,7 @@ bool disagrees(const Group& group) {
     group.a.refresh(), group.b.refresh();
     for (const Joint& joint : group) {
         for (const Row* row = group.rows + joint.first; row < group.rows + joint.first + joint.count; ++row) {
-            if (!row->counts || row->normalMass == 0) continue;  // Or no push moves it.
+            if (!row->counts || (joint.isLinked && row->normalMass == 0)) continue;  // Or no push moves it.
             const double held = row->pushed > 0 ? row->pushed / row->normalMass : 0;  // What taking the push away would change.
             const double faster = -row->share * (joint.openingSpeed(*row, group.a, group.b) - row->opening) - row->give * held;
             if (faster > group.fine || std::min(-faster, held) > group.fine) return true;
