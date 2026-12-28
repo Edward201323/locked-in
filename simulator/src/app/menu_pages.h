@@ -84,9 +84,9 @@ void drawPinned(Column& column, PageContext& context);
 void drawLeavingQuestion(Column& column, PageContext& context);
 void drawDeleteWorldQuestion(Column& column, PageContext& context);
 
-// What runs the physics, with its clock, and while it is on what goes with that. If something else says "Stop" just then, it says
-// that it stops physics.
-void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseSaysStop);
+// What runs the physics, with its clock, and while it is on what goes with that. If something else can be ended just then, its
+// button that calls off Play says so.
+void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseCanBeEnded);
 
 void drawHomePage(Column& column, PageContext& context);
 void drawToolboxPage(Column& column, PageContext& context);

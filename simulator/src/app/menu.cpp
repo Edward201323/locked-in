@@ -58,8 +58,8 @@ bool sectionRunning(Section section, const ArmSession& session, bool filming) {
     return session.source != Source::None && sectionOfSource(session.source) == section;
 }
 
-// The way to end it is pinned then, and has to be the only thing that just says "Stop".
-bool somethingIsToBeEnded(const MenuState& menu, const ArmSession& session) {
+// The way to end it is pinned then.
+bool somethingCanBeEnded(const MenuState& menu, const ArmSession& session) {
     return mustBeFinishedFirst(currentTask(menu, session)) || session.source != Source::None;
 }
 
@@ -67,15 +67,15 @@ void drawPage(Ui& ui, PageContext& context) {
     const MenuFrame& frame = context.frame;
     const Section section = context.menu.section;
     const RailPage& page = railPage(section);
-    const bool somethingElseSaysStop = somethingIsToBeEnded(context.menu, context.session);
+    const bool somethingElseCanBeEnded = somethingCanBeEnded(context.menu, context.session);
     const bool hasPhysicsBar =
-        page.buildsScene && (context.sceneControls.editor.allIsLocked() || !somethingElseSaysStop);
+        page.buildsScene && (context.sceneControls.editor.allIsLocked() || !somethingElseCanBeEnded);
     const double left = frame.view.width;
     const double width = frame.windowWidth - kRailWidth - left;
     ui.panel(left, 0, width, frame.view.height, theme::panel);
     Column column{ui, left + kPageMargin, width - 2 * kPageMargin, kPageMargin};
     drawPinned(column, context);
-    if (hasPhysicsBar) drawPhysicsBar(column, context, somethingElseSaysStop);
+    if (hasPhysicsBar) drawPhysicsBar(column, context, somethingElseCanBeEnded);
 
     const bool hasPartsAbove = column.y > kPageMargin;
     const double scrollTop = hasPartsAbove ? column.y : 0;

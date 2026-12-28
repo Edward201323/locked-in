@@ -59,6 +59,7 @@ const char* const kUsage = R"(Usage: simulator [options]
                              seek F           drag the playback bar to F, from 0 to 1
                              key NAME         space, delete, enter, esc, tab, 1 to 5, keypad-1 to keypad-5, g, p, P (Shift-P), cmd-z,
                                               cmd-s, or r, which does nothing
+                             step             go on by one picture of physics and pause there, also if it was off
                              hold KEY SECONDS  keep w, a, s, d, up, left, down, right, shift, right-shift or cmd down that long,
                                               while the other steps go on. Several can be held at once
                              focus N          give text box N the keyboard (1 new name, 2 rename, 200 scene, 201 part,

@@ -233,7 +233,7 @@ def locked(c, root, port):
     folder = make_folder(root, "worlds-locked", {})
     make_worlds(c, folder, port, ["one", "two"])
     run = simulate(folder, port, [
-        "wait 0.3", *M.open_world("two"), *ON_WORLD, "state start", "click-on Play physics", "wait 0.2", "click-on one", "click-on Open", "click-on New", "click-on two", "click-on Delete", "wait 0.1", "state refused", "click-on Copy", "wait 0.1", READ, "state copied", "click-on Stop physics", "quit"], STUDIO)
+        "wait 0.3", *M.open_world("two"), *ON_WORLD, "state start", "click-on Play physics", "wait 0.2", "click-on one", "click-on Open", "click-on New", "click-on two", "click-on Delete", "wait 0.1", "state refused", "click-on Copy", "wait 0.1", READ, "state copied", "click-on Reset", "quit"], STUDIO)
     c.ran_clean(run)
     c("Open, New and Delete do nothing", (run["refused"]["scene"], run["refused"]["physics"], run["refused"]["undo_steps"]) == ("two", "playing", run["start"]["undo_steps"]) and "Cancel" not in controls(run["refused"]), (run["refused"]["scene"], controls(run["refused"])))
     c("... but a copy can be made", run["copied"]["picked_world"] == "two copy", run["copied"]["picked_world"])

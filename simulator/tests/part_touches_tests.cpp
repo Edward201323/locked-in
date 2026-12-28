@@ -406,8 +406,8 @@ void testLooseArm() {
     CHECK_MSG(isBalanced(lies), number(weight) + " N: " + words(lies));
 }
 
-void testPlayingAndStopping() {
-    test("touches: they stay through Pause, go on with Step, and are gone after Stop");
+void testPlayingAndResetting() {
+    test("touches: they stay through Pause, go on with Step, and are gone after Reset");
     Slope slope = onSlopeOf(35, kPlastic, kPlastic);
     SceneLayout layout{0, {slope.plate, slope.block, partOf(3, PartShape::Box, cube(0.04), {0.6, 0, 0})}, kGravity};
     ScenePhysics physics;
@@ -431,7 +431,7 @@ void testPlayingAndStopping() {
     CHECK_MSG(stepped.size() == 2, words(stepped));
     CHECK_NEAR(along(stepped) - along(played), positionOf(physics.moved().at(2)).x - at, 0.001);
     CHECK(along(stepped) > along(played) + 0.005);
-    physics.stop();
+    physics.reset();
     CHECK(physics.touchesSeenFrom(kFromAbove).empty());
 
     test("touches: after a part is deleted those of the others are still told by the right ones");
@@ -527,7 +527,7 @@ void testPartTouches() {
     testGrip();
     testSlippingOut();
     testLooseArm();
-    testPlayingAndStopping();
+    testPlayingAndResetting();
     testOnlyReads();
     testSight();
 }

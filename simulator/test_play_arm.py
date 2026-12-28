@@ -106,12 +106,12 @@ def is_red(state: dict, picture: pathlib.Path, text) -> bool:
 
 
 def sags_and_is_put_back(c, root, port):
-    """The sliders give the motors their goals. The arm on screen and the camera on its wrist are where physics has it, and Stop puts it back."""
+    """The sliders give the motors their goals. The arm on screen and the camera on its wrist are where physics has it, and Reset puts it back."""
     folder = M.make_folder(root, "sliders", {})
     Y.write_scene(folder, "post", [Y.part("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, TOP), anchored=True)])
     run = M.simulate(folder, port, [
         *ON_SCREEN_ONLY, *Y.open_scene("post"), "click-on Play physics", "wait 0.1", "click-on Arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5",
-        "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state held", "wait 0.5", "state held_later", "key 5", "wait 0.8", "state wrist_on", "click-on Home", "click-on Stop physics", "wait 0.2",
+        "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state held", "wait 0.5", "state held_later", "key 5", "wait 0.8", "state wrist_on", "click-on Home", "click-on Reset", "wait 0.2",
         "state wrist_off", "key 3", "wait 0.8", "click-on Arm", "wait 0.1", "state off", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("the real arm is out of it from the start", run["unticked"]["edit_real_arm"] == "0", run["unticked"]["edit_real_arm"])
@@ -123,7 +123,7 @@ def sags_and_is_put_back(c, root, port):
     c("each motor's load goes with how far it is behind", all(abs(load - 100 * gap / FULL) < 1 for load, gap in zip(loads(held), behind(held))), (loads(held), behind(held)))
     words = [text.words for text in M.texts(held)]
     c("the Arm page shows the loads", "Load" in words and all(f"{round(load)} %" in words for load in loads(held)), (loads(held), words))
-    c("after Stop it is where the sliders have it, to the last digit", run["wrist_off"]["physics"] == "off" and max(abs(a - b) for a, b in zip(M.numbers(off, "arm_pose"), M.numbers(off, "last_sample"))) < 1e-5 and off["last_sample"] == held["last_sample"], (off["arm_pose"], off["last_sample"]))
+    c("after Reset it is where the sliders have it, to the last digit", run["wrist_off"]["physics"] == "off" and max(abs(a - b) for a, b in zip(M.numbers(off, "arm_pose"), M.numbers(off, "last_sample"))) < 1e-5 and off["last_sample"] == held["last_sample"], (off["arm_pose"], off["last_sample"]))
     c("... and there are no loads", off["motor_loads"] == "" and "Load" not in [text.words for text in M.texts(off)], off["motor_loads"])
     on, without = (M.on_gripper(dict(run[name], last_sample=run[name]["arm_pose"])) for name in ("wrist_on", "wrist_off"))
     c("the camera on the wrist sits on the gripper where physics has it, as it does without", max(np.abs(a - b).max() for a, b in zip(on, without)) < 1e-5, (on, without))

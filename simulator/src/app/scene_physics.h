@@ -51,7 +51,7 @@ public:
 
     bool isOn() const { return run_.has_value(); }
     bool isPlaying() const { return run_ && run_->isPlaying; }
-    // For the pieces of an STL part. It goes on by itself once they are ready, and stop calls it off.
+    // For the pieces of an STL part. It goes on by itself once they are ready, and reset calls it off.
     bool isWaiting() const { return waitingFor_ != WaitingFor::Nothing; }
     double seconds() const { return run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }  // The parts that can move, while it is on.
@@ -76,7 +76,7 @@ public:
     void play(const SceneLayout& placed);  // Goes on if it was paused.
     void step(const SceneLayout& placed);  // Goes on by one picture and stays paused there.
     void pause();
-    void stop();
+    void reset();
     void letTimePass(double realSeconds);
     void followClock(double now);  // Once a frame, with the time in seconds.
 

@@ -78,7 +78,7 @@ def played_and_saved(c, root, port):
     for name in NAMES:
         folder = M.make_folder(root, f"defaults-{NAMES.index(name)}", {})
         run = M.simulate(folder, port, [
-            "wait 0.3", *open_default(name), "state opened", "click-on Play physics", "wait 5", "state played", "click-on Stop physics", "wait 0.1", "state stopped", *M.save_as("mine"), "state saved",
+            "wait 0.3", *open_default(name), "state opened", "click-on Play physics", "wait 5", "state played", "click-on Reset", "wait 0.1", "state reset", *M.save_as("mine"), "state saved",
             "click-on Workspace", *M.NEW, "wait 0.1", *M.open_world("mine"), "state again", "quit"], M.STUDIO)
         c.ran_clean(run)
         opened, wanted, table = run["opened"], parts_of(name), M.things(run["opened"])["table"]
@@ -93,7 +93,7 @@ def played_and_saved(c, root, port):
             c(f"{name}: things move after Play", max(moved.values()) > 0.1, moved)
         elif name != "Lifting test":
             c(f"{name}: all stays where it is after Play", max(moved.values()) < 0.001, moved)
-        c(f"{name}: Stop puts all back to the last digit", not Y.moved_parts(opened, run["stopped"]) and run["stopped"]["parts"] == opened["parts"], "")
+        c(f"{name}: Reset puts all back to the last digit", not Y.moved_parts(opened, run["reset"]) and run["reset"]["parts"] == opened["parts"], "")
         c(f"{name}: a copy is saved, and opened again it has the same in it", run["saved"]["status"] == "Saved mine." and (run["again"]["scene"], run["again"]["parts"], run["again"]["materials"]) == ("mine", opened["parts"], opened["materials"]), (run["saved"]["status"], run["again"]["scene"]))
     c("the files that come with the program are as they were", files() == before, "")
 

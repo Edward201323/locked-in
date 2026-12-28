@@ -144,6 +144,11 @@ bool pressKey(StepRun& run, const std::string& name) {
     return true;
 }
 
+bool stepPhysics(StepRun& run, const std::string&) {
+    run.handles.physics.step(run.handles.state.editor.layout());
+    return true;
+}
+
 bool holdKey(StepRun& run, const std::string& arguments) {
     const std::map<std::string, int> keys = {
         {"w", GLFW_KEY_W},       {"a", GLFW_KEY_A},           {"s", GLFW_KEY_S},
@@ -315,6 +320,7 @@ const std::map<std::string, StepFunction> kStepFunctions = {
     {"slide", slide},
     {"seek", seek},
     {"key", pressKey},
+    {"step", stepPhysics},
     {"hold", holdKey},
     {"focus", focusField},
     {"type", typeText},

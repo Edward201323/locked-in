@@ -295,7 +295,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
                                     captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
                                     physics, touches};
     TestScript testScript(options.testInput,
-                          {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, stateSources});
+                          {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, physics, stateSources});
 
     while (!quitRequested && !mayQuit(menu)) {
         if (glfwWindowShouldClose(window)) {

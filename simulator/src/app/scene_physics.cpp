@@ -172,7 +172,7 @@ void ScenePhysics::pause() {
     if (run_) run_->isPlaying = false;
 }
 
-void ScenePhysics::stop() {
+void ScenePhysics::reset() {
     waitingFor_ = WaitingFor::Nothing;
     run_.reset();
     moved_.clear();

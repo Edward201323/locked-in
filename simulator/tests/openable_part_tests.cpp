@@ -614,7 +614,7 @@ double farthestApart(const Mat4& a, const Mat4& b) {
 }
 
 void testPhysics() {
-    test("openable: the physics begins with it as far open as it was placed, and Stop leaves nothing of the run");
+    test("openable: the physics begins with it as far open as it was placed, and Reset leaves nothing of the run");
     for (const PartShape shape : kOpenables) {
         for (const physics::HingeSide side : {physics::HingeSide::Right, physics::HingeSide::Left}) {
             Part part = at(turned(partOf(shape, 0.7), {5, 10, 40}), {0.1, 0.2, 0.4});
@@ -635,7 +635,7 @@ void testPhysics() {
                 CHECK(physics.moved().size() == (isAnchored ? 0 : 1) && physics.opened().size() == 1);
                 CHECK_NEAR(physics.opened().at(1).share, 0.7, 1e-12);
                 physics.letTimePass(0.1);
-                physics.stop();
+                physics.reset();
                 CHECK(physics.moved().empty() && physics.opened().empty() && layout == layoutOf({part}));
             }
         }
