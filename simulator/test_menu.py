@@ -1728,6 +1728,24 @@ def select_lets_go(c, root, port):
     c("so it is while physics plays", (run["playing"]["physics"], run["playing"]["picked"]) == ("playing", ""), (run["playing"]["physics"], run["playing"]["picked"]))
 
 
+def dock_says_branch(c, root, port):
+    """Started by its second name, the program is called after its branch in the Dock, and works as by its first one."""
+    folder = make_folder(root, "dock", {})
+    names = list((SIMULATOR.parent / "named").iterdir())
+    if not c("the build gave it one second name", len(names) == 1 and names[0].samefile(SIMULATOR), names): return
+    program = subprocess.Popen([str(names[0]), "--port", str(port), "--streamer", str(folder / "streamer"), "--do", f"wait 0.3; state {folder / 'states' / 'started.txt'}; wait 60; quit", *STUDIO], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        said, until = "", time.time() + 20
+        while time.time() < until and not ('"' in said and (folder / "states" / "started.txt").exists()):
+            time.sleep(0.3)
+            said = subprocess.run(["lsappinfo", "info", "-only", "name", str(program.pid)], capture_output=True, text=True).stdout
+    finally:
+        program.kill()
+        program.wait()
+    state = dict(line.split("=", 1) for line in (folder / "states" / "started.txt").read_text().splitlines() if "=" in line)
+    c("macOS calls it as the title does", said.strip().endswith(f'="{state["branch"].replace("/", "-")}"'), (said, state["branch"]))
+
+
 def stop_before_sliders(c, root, port):
     """From the click that switches the motors on there is a button that stops the arm, here a pretend one: also while it is being connected to, or folds itself first."""
     unfolded = "[T.REST[0], T.REST[1] + 1900, T.REST[2] - 1900, *T.REST[3:]]"
@@ -3488,7 +3506,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, esc_never_closes, select_lets_go, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_without_arm, pages_without_arm, build_arm_in_use, view_without_arm, build_saved_without_arm, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, wrist_view, real_arm_is_off_at_first, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, esc_never_closes, select_lets_go, dock_says_branch, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_without_arm, pages_without_arm, build_arm_in_use, view_without_arm, build_saved_without_arm, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, wrist_view, real_arm_is_off_at_first, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, light, video,
     tools,
     camera_faster_with_shift,

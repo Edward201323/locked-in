@@ -16,6 +16,7 @@ Which file does what, and which test covers what. The rules are in `AGENTS.md`. 
 | Menu: buttons, sliders, colours, icons | `src/ui.h`, `src/ui.cpp` (`Ui`, `theme`), `src/icons.cpp` (`Icon`, and `Picture` for the Toolbox); typing in a field: `src/textedit.cpp`; letters: `tools/make_font.py` |
 | What the menu says | `src/app/status_text.cpp` (`followMessages`): what the arm does or is asked about is pinned at the top of every page with its buttons (`drawPinned` in `menu_pages.cpp`), the rest is shown for a while over the 3D view |
 | The window's title: only the branch and "physics sim", and the length of a video while one is recorded | `src/app/frame_stats.cpp`: `windowTitle`, `builtFromBranch` |
+| The name in the Dock: macOS takes that of the program's file, so each build gives the program a second name, `build/named/BRANCH` (a `/` in it becomes `-`). Only what is started by that name is called so | `tools/name_after_branch.sh` |
 | What is drawn over the 3D view | `src/app/overlay.cpp` |
 | Camera and its fixed views | `src/app/view_camera.cpp` (`ViewCamera`, `goToPreset`); the camera on the wrist, its place, direction and field of view: `kWristCamera` there; gliding from view to view: `src/camera.cpp` (`CameraGlide`) |
 | Keys and the mouse | `src/app/user_input.cpp`: `kShortcutKeys`, `onKey`, `readPointer`; what a key does: `applyShortcuts` and `handleMenuKeys` in `src/app/menu.cpp` (Esc sends the real arm to rest from every page while its motors are on, and never closes the window); the list in the menu: `drawKeysPage` |
