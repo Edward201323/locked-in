@@ -24,6 +24,7 @@ public:
     void letPassUntilApart(physics::World& world) const { world.letPassUntilApart(arm_.base); }
     const ArmInWorld& inWorld() const { return arm_; }
     std::vector<double> jointsShown(const physics::Playback& playback) const;
+    std::vector<double> jointsIn(const physics::World& world) const;
     // The share of its voltage that each joint's motor needed in the last moments, from 0 to 1. Without motors there is none.
     const std::vector<double>& loads() const { return loads_; }
     // By how many radians its base leans more than it was placed. Below 0 it stands straighter. More than on its side it cannot

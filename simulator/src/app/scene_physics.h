@@ -11,6 +11,7 @@
 #include "physics/openable.h"
 #include "physics/world.h"
 #include "piece_work.h"
+#include "recorded_world.h"
 #include "scene_layout.h"
 
 // From the axes of parts to the room, by the parts' ids.
@@ -54,13 +55,14 @@ class ScenePhysics {
 public:
     double timeSpeed = 1;
     ArmJobs jobs;
+    MadeBy followerIsLedBy = MadeBy::Nothing;
 
-    bool isOn() const { return run_.has_value(); }
-    bool isPlaying() const { return run_ && run_->isPlaying; }
+    bool isOn() const { return run_ || replay_; }
+    bool isPlaying() const { return replay_ ? replay_->isPlaying : run_ && run_->isPlaying; }
     // For the pieces of an STL part. It goes on by itself once they are ready, and reset calls it off.
     bool isWaiting() const { return waitingFor_ != WaitingFor::Nothing; }
-    bool playsArmsOnly() const { return !run_ && !isWaiting() && jobs.areOn(); }
-    double seconds() const { return run_ ? run_->seconds : 0; }
+    bool playsArmsOnly() const { return !isOn() && !isWaiting() && jobs.areOn(); }
+    double seconds() const { return replay_ ? replay_->seconds : run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }  // The parts that can move, while it is on.
     const OpenedPlaces& opened() const { return opened_; }  // Also of parts that are anchored, while it is on.
     const RobotJoints& robotJoints() const { return robotJoints_; }  // Of the robots that don't follow the arm, while it is on.
@@ -84,6 +86,17 @@ public:
     void stopGrabbing(int robot);
     const Grabbing* grabbingOf(int robot) const;
 
+    bool record(const std::filesystem::path& file, const SceneLayout& placed, const SavedView& view, std::string& error);
+    bool isRecording() const { return recorder_.has_value(); }
+    double recordedSeconds() const { return recorder_ ? recorder_->seconds() : 0; }
+    bool finishRecording(std::string& error);
+
+    void replay(std::shared_ptr<const RecordedWorld> recorded);
+    void runAgain(std::shared_ptr<const RecordedWorld> recorded);
+    bool isReplaying() const { return replay_.has_value(); }
+    bool isRunningAgain() const { return again_.has_value(); }
+    void goTo(double seconds);
+
     // Both wait first if a part is not ready.
     void play(const SceneLayout& placed);  // Goes on if it was paused.
     void step(const SceneLayout& placed);  // Goes on by one picture and stays paused there.
@@ -102,10 +115,25 @@ private:
         double seconds = 0;
         bool isPlaying = false;
     };
+    struct Replay {
+        std::shared_ptr<const RecordedWorld> recorded;
+        double seconds = 0;
+        bool isPlaying = true;
+        std::optional<std::vector<double>> followerJoints;
+    };
+    struct Again {
+        std::shared_ptr<const RecordedWorld> recorded;
+        long step = 0;
+    };
     enum class WaitingFor { Nothing, Play, Step };
     void beginUnlessOn(const SceneLayout& placed);
     void goOn(double seconds);
     void noteWhereAllIs();
+    void showReplay();
+    void recordStep(const physics::World& world);
+    void recordWithoutPhysics(double seconds);
+    MadeBy makerOfLead(int part, const SceneRobot& robot) const;
+    std::vector<double> startOf(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
     std::optional<GrabScene> grabScene(int robot, int thing) const;
@@ -123,4 +151,8 @@ private:
     std::vector<int> tippedOver_;
     std::map<int, Grabbing> grabs_;
     ArmLead armLead_;
+    std::optional<WorldRecorder> recorder_;
+    double notRecordedYet_ = 0;
+    std::optional<Replay> replay_;
+    std::optional<Again> again_;
 };
