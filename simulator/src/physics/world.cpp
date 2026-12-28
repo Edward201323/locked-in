@@ -1302,7 +1302,7 @@ void World::findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>
             }
             found.pop_back();
         }
-        if (part > 0 && known) near.hasParted = true;
+        if (part > 0 && known) near.hasParted = true, near.partedAlong = known->normal;
     }
     keepThoseBefore(UINT64_MAX);
     contacts_.swap(found);
@@ -1931,9 +1931,9 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
             went[&body - bodies_.data()] = wentNow(body);
         }
     };
-    const auto wentFar = [&](int body, bool isKnown) {
+    const auto wentFar = [&](int body, bool isKnown, bool mayYield) {
         const double smallestSide = bodies_[body].smallestSide;
-        return (canBeStopped(body) || yields(body)) && way[body] > (isKnown ? 0.2 * smallestSide : allowedDepth(smallestSide));
+        return (canBeStopped(body) || (mayYield && yields(body))) && way[body] > (isKnown ? 0.2 * smallestSide : allowedDepth(smallestSide));
     };
     const auto wayOf = [&](const PlacedPiece& piece) {
         const Vec3 before = bodies_[piece.body].positionBefore;
@@ -1953,7 +1953,7 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
         }
         return ways > least;
     };
-    for (const auto& [pair, gap, waysThen, hasParted] : pairs) {
+    for (const auto& [pair, gap, waysThen, hasParted, partedAlong] : pairs) {
         const PlacedPiece& pieceA = pieces_[pair >> 32];
         const PlacedPiece& pieceB = pieces_[pair & 0xffffffffu];
         const double ways = way[pieceA.body] + way[pieceB.body];
@@ -1963,20 +1963,26 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
         const auto known = std::lower_bound(contacts_.begin(), contacts_.end(), pair,
                                             [](const Contact& contact, uint64_t wanted) { return contact.pair < wanted; });
         const bool isKnown = known != contacts_.end() && known->pair == pair;
-        if (!wentFar(pieceA.body, isKnown) && !wentFar(pieceB.body, isKnown)) continue;
+        const bool mayYield = !isInTree(bodyA) || !isInTree(bodyB);
+        if (!wentFar(pieceA.body, isKnown, mayYield) && !wentFar(pieceB.body, isKnown, mayYield)) continue;
         const Moving a = wayOf(pieceA), b = wayOf(pieceB);
         std::optional<double> time;
         if (!isKnown && !hasParted) {
             time = timeUntilNearer(a, b, -touchingGap(*pieceA.shape, *pieceB.shape), kStepSeconds, nullptr);
-        } else if ((!isLed(bodyA) || yields(pieceA.body)) && (!isLed(bodyB) || yields(pieceB.body))) {
+        } else if (mayYield && (!isLed(bodyA) || yields(pieceA.body)) && (!isLed(bodyB) || yields(pieceB.body))) {
             const int kMostStops = 8;  // In a row, or it could hang there for ever.
-            if (isKnown && known->stops < kMostStops) time = timeUntilDeep(a, b, known->normal);
+            const Vec3 along = isKnown ? known->normal : partedAlong;
+            const double deep = allowedDepth(std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide));
+            const bool endsApart = gapAlong(moving(pieceA).placed, moving(pieceB).placed, along) > -deep;
+            if (isKnown && !endsApart && known->stops < kMostStops) time = timeUntilDeep(a, b, along);
             if (isKnown) known->stops = time ? known->stops + 1 : 0;
-            if (!time && mayHavePassed(pieceA, pieceB)) time = timeUntilPassing(a, b);
+            if (!time && mayHavePassed(pieceA, pieceB) && !(endsApart && gapAlong(a.placed, b.placed, along) > -deep)) {
+                time = timeUntilPassing(a, b);
+            }
         }
         if (!time) continue;
         for (int body : {pieceA.body, pieceB.body}) {
-            if (yields(body)) putTreeBack(treeOf(body), *time * kStepsPerSecond, isKnown && known->stops > 1);
+            if (mayYield && yields(body)) putTreeBack(treeOf(body), *time * kStepsPerSecond, isKnown && known->stops > 1);
         }
         for (Body* body : {&bodyA, &bodyB}) {
             if (body->motion != Motion::Free || body->isAsleep || isInTree(*body)) continue;

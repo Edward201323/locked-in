@@ -209,6 +209,7 @@ private:
         double gap = 0;          // When it was last looked for.
         double waysThen = 0;     // How far both had gone in this step by then.
         bool hasParted = false;  // They were about to touch earlier in this step, and no longer are.
+        Vec3 partedAlong;
     };
     // What a body touches is looked for as a step begins, and again within it once it has turned far.
     struct Look {
