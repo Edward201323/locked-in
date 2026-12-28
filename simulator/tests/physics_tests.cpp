@@ -17,6 +17,7 @@
 #include "loose_tests.h"
 #include "opening_tests.h"
 #include "materials.h"
+#include "nearest_tests.h"
 #include "physics/hollow.h"
 #include "physics/hull.h"
 #include "physics/mass.h"
@@ -715,8 +716,49 @@ void testTunnelling() {
     CHECK_MSG(out == 0, number(out) + " of 900 got out of a closed box");
 }
 
+// How many of the things that fly about in closed boxes, four of one shape in each, get out within half a second.
+int gotOut(const ShapePtr& shape, int boxes, double speed) {
+    int out = 0;
+    for (int i = 0; i < boxes; ++i) {
+        Random random(1000 + i);
+        Scene scene(false, {0, 0, 0}, false);
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int sign : {-1, 1}) {
+                const double at = sign * 0.035;
+                const Vec3 size = axis == 0 ? Vec3{0.01, 0.1, 0.1} : axis == 1 ? Vec3{0.1, 0.01, 0.1} : Vec3{0.1, 0.1, 0.01};
+                scene.add(box(size), {axis == 0 ? Vec3{at, 0, 0} : axis == 1 ? Vec3{0, at, 0} : Vec3{0, 0, at}, {}}, tableTop(), Motion::Still);
+            }
+        }
+        std::vector<int> bodies;
+        for (int k = 0; k < 4; ++k) {
+            const Vec3 place{0.02 * (k % 2) - 0.01, 0.02 * (k / 2) - 0.01, random.between(-0.01, 0.01)};
+            bodies.push_back(scene.add(shape, {place, randomTurn(random)}, bouncing(1), Motion::Free, random.direction() * speed,
+                                       random.direction() * (i % 2 ? 500 : 20)));
+        }
+        scene.run(0.5);
+        for (int body : bodies) {
+            const Vec3 at = scene.world.pose(body).position;
+            out += std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}) > 0.031;
+        }
+    }
+    return out;
+}
+
+// Sticks and rods of 2 and 3 mm are not in it: at 20 m/s about half of them get out, as windows-check/report.md says.
+void testClosedBox() {
+    test("fast: things that fly about in closed boxes at 20 m/s stay in them, small ones, flat ones and fast spinning ones too");
+    const int kBoxes = 1000;
+    int out = 0;
+    for (const ShapePtr& shape : {ball(cube(0.01)), box(cube(0.01)), cylinder({0.01, 0.01, 0.01}), ball(cube(0.004))}) out += gotOut(shape, kBoxes, 20);
+    CHECK_MSG(out <= 1, number(out) + " of 16,000 got out");
+    int flatOut = 0;
+    for (const ShapePtr& shape : {box({0.012, 0.01, 0.002}), cylinder({0.012, 0.012, 0.002})}) flatOut += gotOut(shape, kBoxes, 20);
+    CHECK_MSG(flatOut <= 16, number(flatOut) + " flat ones of 8,000 got out");
+}
+
 void testFast() {
     testTunnelling();
+    testClosedBox();
     testHardHits();
 }
 
@@ -1457,6 +1499,7 @@ int main(int argc, char** argv) {
         {"fast", testFast},           {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
         {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
+        {"nearest", testNearest},
         {"even hit", testEvenHits},   {"hinge", testHinges},
         {"hinge friction", testHingeFriction},
         {"motor", testMotors},        {"supply", testPowerSupply},

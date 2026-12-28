@@ -323,6 +323,7 @@ add_executable(physics_tests
   tests/hinge_tests.cpp
   tests/hollow_tests.cpp
   tests/loose_tests.cpp
+  tests/nearest_tests.cpp
   tests/opening_tests.cpp
   tests/power_supply_tests.cpp
   tests/real_grip_tests.cpp
