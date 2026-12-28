@@ -256,6 +256,9 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
             case GLFW_KEY_ENTER:
                 keys.enter = true;
                 break;
+            case GLFW_KEY_R:
+                keys.turn = true;
+                break;
             case GLFW_KEY_ESCAPE:
                 keys.escape = true;
                 break;
@@ -282,6 +285,10 @@ const Part* partToChange(const MenuState& menu, const SceneEditor& editor) {
 void showPartClickedInView(MenuState& menu) {
     menu.section = Section::Home;
     menu.build.pickedJoint.reset();
+}
+
+void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now) {
+    if (editor.selected() && editor.notice.text.empty()) toast = {"Added " + editor.selected()->name + ".", now + kToastSeconds};
 }
 
 void saveScene(const MenuState& menu, SceneControls& sceneControls) {
@@ -320,6 +327,8 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     }
     if (keys.deleteKey && onScenePage && partToChange(menu, editor)) editor.deleteSelected();
 
+    if (keys.turn) editor.turnPartToPlace();
+
     if (keys.space && session.source == Source::PlayOnScreen) session.togglePause();
     if (keys.space && session.source == Source::PlayOnArm) session.sendRealArmToRest();
 
@@ -336,6 +345,8 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.leaving = {};
     } else if (menu.worlds.asksToDelete) {
         menu.worlds.asksToDelete = false;
+    } else if (editor.partToPlace()) {
+        editor.letGoOfPartToPlace();
     } else if (onScenePage && menu.inHand.holdsSomething()) {
         editor.giveUpEdit();
         menu.inHand.grip = GivenUp{};

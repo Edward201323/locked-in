@@ -423,10 +423,63 @@ void testRobots() {
     CHECK(placement.insideEachOther(leaning).size() == 1);
 }
 
+void testClimbing() {
+    test("placing: a dragged thing stops at a low one, climbs onto it when it is dragged on, and comes down behind it");
+    const Vec3 kBlock{0.04, 0.04, 0.04}, kStep{0.04, 0.04, 0.05}, kTooHigh{0.04, 0.04, 0.052};
+    Placement placement;
+    const auto draggedTo = [&](const SceneLayout& layout, double x, const Placement::Drag& drag) {
+        const Part& part = layout.parts[0];
+        const Part there = placement.dragged(layout, part, {x - part.xMetres, 0, 0}, drag);
+        CHECK(placement.insideEachOther(with(layout, there)).empty());
+        return there;
+    };
+    const SceneLayout two = layoutOf({boxOf(1, kBlock, 0, 0), boxOf(2, kBlock, 0.1, 0)});
+    const Placement::Drag drag = placement.beginDrag(two, two.parts[0]);
+    CHECK(drag.climbs);
+    CHECK_NEAR(draggedTo(two, 0.079, drag).xMetres, 0.06, kTouching);
+    CHECK_NEAR(draggedTo(two, 0.079, drag).upMetres, 0, 0);
+    const Part onTop = draggedTo(two, 0.1, drag);
+    CHECK_NEAR(onTop.xMetres, 0.1, 1e-9);
+    CHECK_NEAR(onTop.upMetres, 0.04, kTouching);
+    const Part behind = draggedTo(with(two, onTop), 0.2, drag);
+    CHECK_NEAR(behind.xMetres, 0.2, 1e-9);
+    CHECK_NEAR(behind.upMetres, 0, kTouching);
+    const Part inOneGo = draggedTo(two, 0.2, drag);
+    CHECK_NEAR(inOneGo.xMetres, 0.2, 1e-9);
+    CHECK_NEAR(inOneGo.upMetres, 0, kTouching);
+
+    test("placing: 5 cm are low, and what is higher stops it");
+    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kBlock, 0, 0), boxOf(2, kStep, 0.1, 0)}), 0.1, drag).upMetres, 0.05, kTouching);
+    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kBlock, 0, 0), boxOf(2, kTooHigh, 0.1, 0)}), 0.1, drag).xMetres, 0.06, kTouching);
+
+    test("placing: a thing that hangs stays as high as it is, and a table climbs onto nothing");
+    const SceneLayout hanging = layoutOf({boxOf(1, kBlock, 0, 0, 0.02), boxOf(2, kBlock, 0.1, 0)});
+    const Placement::Drag hangs = placement.beginDrag(hanging, hanging.parts[0]);
+    CHECK(!hangs.climbs);
+    CHECK_NEAR(draggedTo(hanging, 0.1, hangs).xMetres, 0.06, kTouching);
+    CHECK_NEAR(draggedTo(hanging, 0.1, hangs).upMetres, 0.02, 0);
+    const SceneLayout table = layoutOf({partOf(1, PartShape::Table, {0.2, 0.2, 0.03}, 0, 0)});
+    CHECK(!placement.beginDrag(table, table.parts[0]).climbs);
+
+    test("placing: a new thing lands on what is pointed at, and in a cup or a bin also from its wall");
+    const SceneLayout bench = layoutOf({partOf(2, PartShape::Table, {0.6, 0.4, 0.03}, 0, 0), boxOf(3, kBlock, 0.1, 0, 0.03),
+                                        partOf(4, PartShape::Bin, {0.14, 0.12, 0.05}, -0.1, 0, 0.03)});
+    const auto landed = [&](Vec3 at) { return placement.landingInside(bench, boxOf(1, kBlock, at.x, at.y, at.z)); };
+    CHECK_NEAR(landed({0, 0.1, 0.03}).part.upMetres, 0.03, 0);
+    CHECK_NEAR(landed({0.1, 0, 0.07}).part.upMetres, 0.07, kTouching);
+    CHECK_NEAR(landed({0.5, 0, 0}).part.upMetres, 0, 0);
+    for (const Vec3 at : {Vec3{-0.1, 0, 0.033}, Vec3{-0.1, -0.06, 0.05}, Vec3{-0.031, 0, 0.08}}) {
+        const Placement::Landing in = landed(at);
+        CHECK_MSG(!in.inTheWay && in.part.upMetres > 0.03 && in.part.upMetres < 0.04, words({in.part.xMetres, in.part.yMetres, in.part.upMetres}));
+        CHECK(placement.insideEachOther([&] { SceneLayout all = bench; all.parts.push_back(in.part); return all; }()).empty());
+    }
+}
+
 }
 
 void testPlacement(const std::string& folder) {
     testDragging();
+    testClimbing();
     testUpAndDown(folder);
     testRefusals();
     testOverlaps();

@@ -37,6 +37,7 @@ What runs, in order:
     real grip             simulator/test_real_grip.py: the gripper on screen holds things while it follows the real arm, here a pretend one, which closes on air
     touches               simulator/test_touches.py: where things touch and how hard they press, drawn over the picture and said in the menu
     color and mass        simulator/test_color_and_mass.py: the color of each SO-101 and the mass of each thing, set in Properties, saved, and seen or felt
+    placing               simulator/test_placing.py: a new thing shows where it would stand, a dragged one climbs onto low things, and arrows slide it along one line
     several arms          simulator/test_arms.py: SO-101s that each play a recording or go by the sliders, one after the other seen from its wrist, and that only one reaches the real arm
     turns                 tests/test_turn.py: that two jobs run at once, and a measurement alone
     alone                 simulator/test_menu.py --alone and simulator/test_play.py --alone: the scenarios that fail now and then when another program draws or is busy.
@@ -81,6 +82,7 @@ def main() -> int:
         ("real grip", [[PYTHON, str(SIM / "test_real_grip.py")]]),
         ("touches", [[PYTHON, str(SIM / "test_touches.py")]]),
         ("color and mass", [[PYTHON, str(SIM / "test_color_and_mass.py")]]),
+        ("placing", [[PYTHON, str(SIM / "test_placing.py")]]),
         ("several arms", [[PYTHON, str(SIM / "test_arms.py")]]),
         ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
         ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),

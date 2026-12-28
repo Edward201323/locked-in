@@ -820,7 +820,8 @@ void drawKeysPage(Column& column, PageContext&) {
                             {"Drag", "Look, or move an object"},  {"1", "Home view"},
                             {"2", "Front view"},                  {"3", "Side view"},
                             {"4", "Top view"},                    {"5", "Wrist view, then the next arm's"},
-                            {"Space", "Play or pause"},           {"Tab", "Hide or show the menu"},
+                            {"R", "Turn a new object by 90°"},    {"Space", "Play or pause"},
+                            {"Tab", "Hide or show the menu"},
                             {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo"},
                             {"Cmd S", "Save the world"},          {"Delete", "Delete the picked object"},
                             {"Esc", "Let go, or say no to a question"}};

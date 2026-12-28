@@ -79,7 +79,7 @@ def come_from_the_toolbox(c, root, port):
     for size in ((1280, 800), (900, 600)):
         what = f"{size[0]} x {size[1]}"
         folder = M.make_folder(root, f"toolbox-{size[0]}", {})
-        run = M.simulate(folder, port, ["wait 0.3", "state start", "click-on Toolbox", *(step for tile, name in TILES.items() for step in (f"click-on {tile}", "wait 0.1", f"state {name}")), "click-on Home",
+        run = M.simulate(folder, port, ["wait 0.3", "state start", "click-on Toolbox", *(step for tile, name in TILES.items() for step in (f"click-on {tile}", "key enter", "wait 0.1", f"state {name}")), "click-on Home",
                                         *(step for name in TILES.values() for step in (f"click-on {name}", "wait 0.1", f"state {name}-picked", "slide Open 1", "wait 0.1", f"state {name}-open", "click-on Undo")), "state undone", "quit"], M.STUDIO + ["--size", *size])
         c.ran_clean(run)
         for before, name in zip(["start", *TILES.values()], TILES.values()):

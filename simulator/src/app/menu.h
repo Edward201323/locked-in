@@ -148,6 +148,7 @@ struct FrameKeys {
     bool deleteKey = false;
     bool enter = false;
     bool escape = false;
+    bool turn = false;
 };
 
 extern const char* const kNoWristWords;
@@ -195,6 +196,7 @@ std::optional<int> pickedJoint(const MenuState& menu, const SceneEditor& editor)
 // What Anchor, Copy and Delete are for: the picked part, but not when a joint of it is meant.
 const Part* partToChange(const MenuState& menu, const SceneEditor& editor);
 void showPartClickedInView(MenuState& menu);
+void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now);
 
 void saveScene(const MenuState& menu, SceneControls& sceneControls);
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");

@@ -242,6 +242,7 @@ void SceneEditor::undo() {
 void SceneEditor::takeLastStepBack() {
     if (undoSteps_.empty() || isBusyWithSomethingElse() || armForbids(undoSteps_.back().layout)) return;
     if (undoSteps_.back().sceneLeft && refusesAsRecordingIsGoingOn()) return;
+    letGoOfPartToPlace();
     const UndoStep step = std::move(undoSteps_.back());
     undoSteps_.pop_back();
     layout_ = step.layout;
@@ -265,6 +266,7 @@ void SceneEditor::editsEnded() {
     const bool changedNothing = openEdit_ != kWholeEdit && !undoSteps_.empty() && undoSteps_.back().layout == layout_;
     if (changedNothing) undoSteps_.pop_back();
     openEdit_ = kWholeEdit;
+    levelDrag_.reset();
 }
 
 void SceneEditor::giveUpEdit() {
@@ -366,21 +368,34 @@ void SceneEditor::dragSelectedTo(double xMetres, double yMetres, EditId edit) {
         notice = {kLockedWords, true};
         return;
     }
-    const Vec3 done = placement_.levelWay(layout_, *part, way);
+    if (edit != openEdit_) editsEnded();
+    if (!levelDrag_) levelDrag_ = placement_.beginDrag(layout_, *part);
+    const Placement::Drag drag = *levelDrag_;
+    const Part there = placement_.dragged(layout_, *part, way, drag);
+    const Vec3 done{there.xMetres - part->xMetres, there.yMetres - part->yMetres, there.upMetres - part->upMetres};
     if (length(done) < kSmallestMoveMetres / 10) return;
     SceneLayout after = layout_;
-    after.find(selectedId_)->xMetres += done.x;
-    after.find(selectedId_)->yMetres += done.y;
+    *after.find(selectedId_) = there;
     if (armForbids(after)) return;
     rememberForUndo(edit);
+    levelDrag_ = drag;
     layout_ = after;
 }
 
-void SceneEditor::raiseSelectedTo(double upMetres, EditId edit) {
+void SceneEditor::slideSelectedTo(int axis, double metres, EditId edit) {
     const double kSmallestMoveMetres = 0.0001;
-    if (!selected() || refusesAsPhysicsIsOn()) return;
-    const double rise = kPartUpMetres.nearestTo(upMetres) - selected()->upMetres;
-    if (std::fabs(rise) > kSmallestMoveMetres) moveSelectedStraight({0, 0, rise}, edit);
+    const Part* const part = selected();
+    if (!part || refusesAsPhysicsIsOn()) return;
+    const Range allowed[] = {kPartXMetres, kPartYMetres, kPartUpMetres};
+    const Vec3 now{part->xMetres, part->yMetres, part->upMetres};
+    Vec3 way;
+    alongAxis(way, axis) = allowed[axis].nearestTo(metres) - alongAxis(now, axis);
+    if (length(way) < kSmallestMoveMetres) return;
+    if (isLocked(*part)) {
+        notice = {kLockedWords, true};
+        return;
+    }
+    moveSelectedStraight(way, edit);
 }
 
 void SceneEditor::putSelectedDown() {
@@ -488,8 +503,8 @@ std::optional<Part> SceneEditor::inReachOf(const Part& arm, Part part) {
     return placement_.onFreePlace(layout_, part, kNearFrontCorner.x, kNearFrontCorner.y, wishes);
 }
 
-void SceneEditor::addShape(PartShape shape) {
-    if (refusesAsPhysicsIsOn() || !hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot())) return;
+std::optional<Part> SceneEditor::newPartOf(PartShape shape) {
+    if (refusesAsPhysicsIsOn() || !hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot())) return std::nullopt;
     const ShapeStart start = startOf(shape);
     Part part;
     part.shape = shape;
@@ -506,19 +521,27 @@ void SceneEditor::addShape(PartShape shape) {
         if (part.followsArm && !isTaken(start.name)) part.name = start.name;
         placement_.setArmJoints(armOnScreen_.modelJoints);
     }
-    const size_t colorBefore = nextColor_;
     if (shape != PartShape::Table && shape != PartShape::Robot) part.color = nextColor();
     if (isOpenable(part)) {
         while (isSameColor(part.color, kColorOfFrame)) part.color = nextColor();
         part.opening.color = std::exchange(part.color, kColorOfFrame);
     }
+    return part;
+}
+
+bool SceneEditor::addWhereItIsUseful(const Part& part) {
     const Part* const arm = layout_.arm();
     const Part& armAtStart = *emptyScene_.arm();
     Place near = kNearFrontCorner;
     if (part.followsArm) near = {armAtStart.xMetres, armAtStart.yMetres};
     if (part.robot && arm) near = {arm->xMetres + kBesideArm.x, arm->yMetres + kBesideArm.y};
-    const bool isAdded = isOpenable(part) ? addPlaced(part.name, inReachOf(arm ? *arm : armAtStart, part)) : addPart(part, near.x, near.y);
-    if (!isAdded) nextColor_ = colorBefore;
+    return isOpenable(part) ? addPlaced(part.name, inReachOf(arm ? *arm : armAtStart, part)) : addPart(part, near.x, near.y);
+}
+
+void SceneEditor::addShape(PartShape shape) {
+    const size_t colorBefore = nextColor_;
+    const std::optional<Part> part = newPartOf(shape);
+    if (!part || !addWhereItIsUseful(*part)) nextColor_ = colorBefore;
 }
 
 void SceneEditor::copySelected() {
@@ -576,7 +599,7 @@ PartColor SceneEditor::nextColor() {
     return kPartColors[nextColor_++ % kPartColors.size()].color;
 }
 
-void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, FilesBecome become) {
+void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, FilesBecome become, NewPartsGo go) {
     const bool isOnePart = paths.size() == 1 || become == FilesBecome::OnePart;
     if (paths.empty() || refusesAsPhysicsIsOn() || isBusyWithSomethingElse() || !hasRoomFor(isOnePart ? 1 : paths.size())) return;
     notice = {};
@@ -588,7 +611,7 @@ void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, File
     if (!isOnePart) std::transform(paths.begin(), paths.end(), std::back_inserter(filesOfParts), [](const auto& path) { return Paths{path}; });
     workChangesWorld_ = false;
     work_.start("Reading " + what + "...",
-                [this, filesOfParts, trianglesBefore](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+                [this, filesOfParts, trianglesBefore, go](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         size_t triangles = trianglesBefore;
         std::vector<ReadFile> parts;
         std::vector<std::string> troubles;
@@ -608,8 +631,29 @@ void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, File
             triangles = withThis;
             parts.push_back(read);
         }
-        return [this, parts, troubles] { addReadFiles(parts, troubles); };
+        return [this, parts, troubles, go] {
+            const bool goesIntoTheHand = go == NewPartsGo::IntoTheHand && parts.size() == 1 && troubles.empty();
+            if (goesIntoTheHand && hasRoomFor(1) && !allIsLocked()) {
+                const size_t colorBefore = nextColor_;
+                partToPlace_ = PartToPlace{partOf(parts[0]), 0, colorBefore, parts[0].file.remark, std::nullopt, ""};
+                partToPlace_->part.id = nextId_;
+            } else {
+                addReadFiles(parts, troubles);
+            }
+        };
     });
+}
+
+Part SceneEditor::partOf(const ReadFile& read) {
+    Part part;
+    part.shape = PartShape::Stl;
+    part.stl = read.file.mesh;
+    part.sizeMetres = part.stl->mesh.high - part.stl->mesh.low;
+    part.keepsProportions = true;
+    const std::string numbered = nameFor(read.name);
+    part.name = numbered == read.name + "-1" ? read.name : numbered;
+    part.color = nextColor();
+    return part;
 }
 
 void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<std::string> troubles) {
@@ -623,14 +667,7 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
         const bool fits = hasRoomForTriangles(read.file.mesh->mesh.triangleCount());
         if (!fits) troubles.push_back(tooBigTogether(read.name));
         if (!fits || !hasRoomFor(1)) continue;
-        Part part;
-        part.shape = PartShape::Stl;
-        part.stl = read.file.mesh;
-        part.sizeMetres = part.stl->mesh.high - part.stl->mesh.low;
-        part.keepsProportions = true;
-        const std::string numbered = nameFor(read.name);
-        part.name = numbered == read.name + "-1" ? read.name : numbered;
-        part.color = nextColor();
+        const Part part = partOf(read);
         if (!addPart(part, kNearFrontCorner.x, kNearFrontCorner.y)) {
             troubles.push_back(notice.text);
             continue;

@@ -182,6 +182,12 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "tool=" << nameOf(from.menu.inHand.tool, kTestToolNames) << "\n";
     writeHandles(out, from);
     out << "undo_steps=" << editor.undoStepCount() << "\n";
+    out << "placing=";
+    if (const std::optional<PartToPlace>& held = editor.partToPlace()) {
+        out << held->part.name << ":" << (!held->pointedAt ? "hidden" : held->fits() ? "fits" : "red") << ":" << held->part.xMetres * 100 << " "
+            << held->part.yMetres * 100 << " " << held->part.upMetres * 100 << ":" << held->part.turnDegrees.z << ":" << held->whyNot;
+    }
+    out << "\n";
     out << "picked=" << (editor.selected() ? editor.selected()->name : "") << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
     if (editor.selected()) {

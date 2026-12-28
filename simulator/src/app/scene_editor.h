@@ -32,6 +32,18 @@ constexpr EditId kWholeEdit = -1;
 enum class HowFar { WhollyOrNotAtAll, AsFarAsItFits };
 
 enum class FilesBecome { OnePart, SeparateParts };
+enum class NewPartsGo { ToFreePlaces, IntoTheHand };
+
+struct PartToPlace {
+    Part part;
+    int quarterTurns = 0;
+    size_t colorBefore = 0;
+    std::string remark;
+    std::optional<Vec3> pointedAt;
+    std::string whyNot;
+
+    bool fits() const { return pointedAt && whyNot.empty(); }
+};
 
 class SceneEditor {
 public:
@@ -61,7 +73,7 @@ public:
     // Each of these keeps the parts out of each other. `notice` says what is in the way.
     void changeSelected(const Part& part, EditId edit, HowFar howFar = HowFar::WhollyOrNotAtAll);
     void dragSelectedTo(double xMetres, double yMetres, EditId edit);
-    void raiseSelectedTo(double upMetres, EditId edit);
+    void slideSelectedTo(int axis, double metres, EditId edit);
     void putSelectedDown();
     void changeGravity(double metresPerSecond2, EditId edit);
     void editsEnded();
@@ -69,7 +81,15 @@ public:
     void giveUpEdit();
 
     void addShape(PartShape shape);
-    void addFiles(const std::vector<std::filesystem::path>& paths, FilesBecome become);
+    void addFiles(const std::vector<std::filesystem::path>& paths, FilesBecome become, NewPartsGo go = NewPartsGo::ToFreePlaces);
+
+    void takeInHand(PartShape shape);
+    const std::optional<PartToPlace>& partToPlace() const { return partToPlace_; }
+    void pointPartToPlaceAt(const std::optional<Vec3>& inRoom);
+    void turnPartToPlace();
+    bool putPartToPlaceDown();
+    bool putPartToPlaceOnFreePlace();
+    void letGoOfPartToPlace();
     void copySelected();
     void deleteSelected();
     bool canUndo() const { return !undoSteps_.empty(); }
@@ -166,8 +186,13 @@ private:
     void forgetScenesNoLongerReachable();
     std::optional<Part> whereItStandsAtStart(Part arm);
     std::optional<Part> inReachOf(const Part& arm, Part part);
+    std::optional<Part> newPartOf(PartShape shape);
+    bool addWhereItIsUseful(const Part& part);
+    std::string whyItCannotStand(const Part& part);
+    void findPlaceForPartToPlace();
     bool addPart(Part part, double nearX, double nearY);
     bool addPlaced(const std::string& name, const std::optional<Part>& placed);
+    Part partOf(const ReadFile& read);
     void addReadFiles(const std::vector<ReadFile>& files, std::vector<std::string> troubles);
     bool hasRoomFor(size_t partCount);
     bool hasRoomForRobot();
@@ -190,6 +215,9 @@ private:
     size_t nextColor_ = 0;
     std::optional<std::vector<double>> armAhead_;
     Seen seen_;
+
+    std::optional<PartToPlace> partToPlace_;
+    std::optional<Placement::Drag> levelDrag_;
 
     std::vector<UndoStep> undoSteps_;
     EditId openEdit_ = kWholeEdit;

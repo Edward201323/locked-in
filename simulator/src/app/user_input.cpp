@@ -15,7 +15,7 @@ const ShortcutKey kShortcutKeys[] = {
     {GLFW_KEY_TAB, '|', "tab"},    {GLFW_KEY_DELETE, '<', "delete"}, {GLFW_KEY_1, '1', "1"},
     {GLFW_KEY_2, '2', "2"},        {GLFW_KEY_3, '3', "3"},           {GLFW_KEY_4, '4', "4"},
     {GLFW_KEY_5, '5', "5"},        {GLFW_KEY_P, 'p', "p"},           {GLFW_KEY_V, 'v', "v"},
-    {GLFW_KEY_G, 'g', "g"},
+    {GLFW_KEY_G, 'g', "g"},        {GLFW_KEY_R, 'r', "r"},
 };
 
 struct OtherTestKey {
@@ -24,7 +24,7 @@ struct OtherTestKey {
 };
 
 const OtherTestKey kOtherTestKeys[] = {
-    {GLFW_KEY_R, "r"},           {GLFW_KEY_P, "P"},           {GLFW_KEY_Z, "cmd-z"},       {GLFW_KEY_S, "cmd-s"},
+    {GLFW_KEY_P, "P"},           {GLFW_KEY_Z, "cmd-z"},       {GLFW_KEY_S, "cmd-s"},
     {GLFW_KEY_KP_1, "keypad-1"}, {GLFW_KEY_KP_2, "keypad-2"}, {GLFW_KEY_KP_3, "keypad-3"}, {GLFW_KEY_KP_4, "keypad-4"},
     {GLFW_KEY_KP_5, "keypad-5"},
 };
@@ -117,7 +117,7 @@ void onKey(GLFWwindow* window, int pressedKey, int, int action, int modifiers) {
 }
 
 void onDrop(GLFWwindow* window, int count, const char** paths) {
-    std::vector<std::filesystem::path>& files = inputQueueOf(window).chosenFiles;
+    std::vector<std::filesystem::path>& files = inputQueueOf(window).droppedFiles;
     files.insert(files.end(), paths, paths + count);
 }
 
@@ -201,6 +201,10 @@ Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const U
     Pointer pointer;
     glfwGetCursorPos(window, &pointer.x, &pointer.y);
     pointer.down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    if (scripted.restsAt) {
+        pointer.x = scripted.restsAt->x;
+        pointer.y = scripted.restsAt->y;
+    }
     if (scripted.dragAt) {
         pointer.x = scripted.dragAt->x;
         pointer.y = scripted.dragAt->y;

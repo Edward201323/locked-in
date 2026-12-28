@@ -375,6 +375,18 @@ void Ui::line(double x0, double y0, double x1, double y1, double width, Color co
     triangle({x0 + sideX, y0 + sideY}, {x1 - sideX, y1 - sideY}, {x0 - sideX, y0 - sideY}, color);
 }
 
+void Ui::arrow(double tailX, double tailY, double tipX, double tipY, double width, double headLength, Color color) {
+    const double kHeadWidthPerLength = 0.42;
+    const double length = std::hypot(tipX - tailX, tipY - tailY);
+    if (length <= 0) return;
+    const double alongX = (tipX - tailX) / length, alongY = (tipY - tailY) / length;
+    const double head = std::min(headLength, length);
+    const double neckX = tipX - alongX * head, neckY = tipY - alongY * head;
+    const double side = headLength * kHeadWidthPerLength;
+    line(tailX, tailY, neckX, neckY, width, color);
+    triangle({tipX, tipY}, {neckX - alongY * side, neckY + alongX * side}, {neckX + alongY * side, neckY - alongX * side}, color);
+}
+
 void Ui::triangle(IconPoint a, IconPoint b, IconPoint c, Color color) {
     for (const IconPoint& corner : {a, b, c}) {
         Vertex vertex{};

@@ -30,6 +30,7 @@ struct ScriptedInput {
     double awaitCheckedAt = 0;
 
     std::optional<Point> click;
+    std::optional<Point> restsAt;
     std::optional<PointerDrag> drag;
     double dragStartedAt = 0;
     bool dragWasAtItsEnd = false;

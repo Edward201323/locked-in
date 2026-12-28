@@ -32,6 +32,7 @@
 #include "refresh_clock.h"
 #include "scene_editor.h"
 #include "scene_items.h"
+#include "see_through.h"
 #include "state_file.h"
 #include "status_text.h"
 #include "test_script.h"
@@ -166,12 +167,21 @@ void showTitle(GLFWwindow* window, std::string title, const Captures& captures, 
     glfwSetWindowTitle(window, title.c_str());
 }
 
+bool isToolboxOpen(const MenuState& menu) {
+    return menu.open && menu.section == Section::Toolbox;
+}
+
 void takeChosenFiles(InputQueue& input, MenuState& menu, const ArmSession& session, SceneEditor& editor) {
-    if (input.chosenFiles.empty()) return;
-    if (editor.refusesAsPhysicsIsOn()) input.chosenFiles.clear();
+    std::vector<std::filesystem::path> dropped = std::exchange(input.droppedFiles, {});
+    std::vector<std::filesystem::path> picked = std::exchange(input.filesFromPanel, {});
+    if (dropped.empty() && picked.empty()) return;
+    if (editor.refusesAsPhysicsIsOn()) dropped.clear(), picked.clear();
+    if (picked.size() == 1 && dropped.empty() && menu.build.filesAskedAbout.empty() && isToolboxOpen(menu)) {
+        editor.addFiles(picked, FilesBecome::OnePart, NewPartsGo::IntoTheHand);
+        return;
+    }
     std::vector<std::filesystem::path>& asked = menu.build.filesAskedAbout;
-    asked.insert(asked.end(), input.chosenFiles.begin(), input.chosenFiles.end());
-    input.chosenFiles.clear();
+    for (const auto& files : {dropped, picked}) asked.insert(asked.end(), files.begin(), files.end());
     if (asked.size() == 1) editor.addFiles(std::exchange(asked, {}), FilesBecome::OnePart);
     if (mustBeFinishedFirst(currentTask(menu, session))) return;
     menu.open = true;
@@ -243,6 +253,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     menu.recordingScroll.notches = options.testInput.scrollNotches;
     ScenePhysics physics;
     TouchesShown touches;
+    SeeThrough seeThrough;
     TippingNews tippingNews;
     SceneEditor editor(session, collision, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings, options.defaultWorlds}, layout);
     session.worldIsChanging = [&] { return editor.isChangingWorld(); };
@@ -350,8 +361,14 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const bool partsUsable = interactive && scenePageIsShown(menu) && mouseMayHold && !target.grabbed &&
                                  !pointerHistory.pressBeganOnMenu;
         const ViewOfScene viewOfScene{camera, view, sceneItems, linkPosesInRoom, renderer.meshes()};
+        if (!isToolboxOpen(menu) || editor.allIsLocked()) editor.letGoOfPartToPlace();
+        if (editor.partToPlace() && !pointerHistory.turningCamera) {
+            pointPartToPlace(editor, partsUsable && !pointerOnMenu && pointer.x < view.width, pointer, viewOfScene);
+        }
+        const bool isPlacing = editor.partToPlace().has_value();
         const bool partClicked = pressOrReleaseInView(menu.inHand, partsUsable, pointer, viewOfScene, editor);
-        if (partClicked) showPartClickedInView(menu);
+        if (partClicked && !isPlacing) showPartClickedInView(menu);
+        if (partClicked && isPlacing) sayWhatWasAdded(editor, toast, frameStart);
         turnCameraUnlessHolding(window, pointer, target.grabbed || menu.inHand.holdsSomething(), pointerHistory, camera);
         camera.moveWithKeys(heldMoveKeys(window, testScript, frameStart), input.textFieldFocused, frameStart);
 
@@ -428,11 +445,22 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             }
         }
         const Progress* const renderProgress = renderer.progress();
+        const bool isPictureNew = options.benchFrames == 0 && !nobodySeesThePicture(window, captures, testScript, options);
         tracedViews.noteRequest(renderProgress, from, armOnScreen.pose, tableGrid, lightRig, viewWidth,
                                 viewHeight);
         stats.pictureDrawn(renderProgress);
         if (captures.pictureRequest == PictureRequest::ViewOnly) {
             captures.savePicture(renderer, viewWidth, viewHeight, frameStart, toast);
+        }
+
+        if (isPictureNew) {
+            const std::optional<PartToPlace>& held = editor.partToPlace();
+            if (held && held->pointedAt && !camera.looksFromWrist()) {
+                seeThrough.show(*held, sceneItems, armOnScreen.modelJoints, renderer.meshes());
+            } else {
+                seeThrough.showNothing();
+            }
+            seeThrough.draw(viewWidth, viewHeight, scene, drawItems, renderer.meshes());
         }
 
         if (interactive) {
@@ -446,6 +474,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             showRecordingsOfWorld(frameStart);
             session.updateRecording(frameStart, receiver.received);
             handleMenuKeys(keys, menu, session, recordings, editor, ui);
+            if (keys.enter && editor.putPartToPlaceOnFreePlace()) sayWhatWasAdded(editor, toast, frameStart);
             if (keys.save && !isQuestion(currentTask(menu, session))) {
                 saveScene(menu, sceneControls);
                 savingByKey = true;
@@ -476,14 +505,14 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             drawTouches(ui, touches.now, isPickShown ? editor.selected()->id : 0, camera, view);
             drawOverlay(ui, menuFrame, menu, session, toast, renderProgress, target, tip, camera, camera.axes(),
                         wristWords(layout, hand.chosen()));
-            const bool partMarksWanted = scenePageIsShown(menu) && !camera.looksFromWrist();
+            const bool partMarksWanted = scenePageIsShown(menu) && !camera.looksFromWrist() && !editor.partToPlace();
             if (partMarksWanted) drawPartMarks(ui, editor, viewOfScene, pointer, menu.inHand);
             drawMenu(ui, menuFrame, menu, session, recordings, sceneControls, target, wheelNotches);
             ui.end();
             placeArmThatCameBack();
             followLeaving(menu, editor);
             if (menu.leaving.step == LeavingScene::Step::Asked) ui.stopEditing();
-            if (std::exchange(menu.build.fileDialogRequested, false)) askForStlFiles(window, input.chosenFiles);
+            if (std::exchange(menu.build.fileDialogRequested, false)) askForStlFiles(window, input.filesFromPanel);
 
             const std::string unmatchedLabel = ui.takeUnmatchedScriptLabel();
             if (!unmatchedLabel.empty()) testScript.fail("nothing on screen is labelled \"" + unmatchedLabel + "\"");

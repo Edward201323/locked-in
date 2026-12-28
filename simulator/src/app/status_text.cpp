@@ -131,7 +131,7 @@ std::string toolHint(Tool tool, const Part& picked) {
         case Tool::Select:
             return "Click a thing to pick it. Dragging turns the camera, and moves nothing.";
         case Tool::Move:
-            return "Drag " + name + " to move it, and the arrows above it to lift it.";
+            return "Drag " + name + " to move it, or pull an arrow to slide it that way.";
         case Tool::Scale:
             if (picked.robot) return "An SO-101 has one size. You can scale all the other things.";
             return "Drag a handle of " + name + " to make it bigger or smaller" +
@@ -143,6 +143,9 @@ std::string toolHint(Tool tool, const Part& picked) {
 
 Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
     if (!menu.build.filesAskedAbout.empty() || editor.allIsLocked()) return {};
+    if (editor.partToPlace()) {
+        return {"Click where " + editor.partToPlace()->part.name + " should stand. R turns it, Esc lets go of it.", false};
+    }
     if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
     if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
     const std::string& name = editor.selected()->name;

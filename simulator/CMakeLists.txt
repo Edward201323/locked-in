@@ -127,10 +127,12 @@ add_executable(simulator
   src/app/recording_list.cpp
   src/app/run_window.cpp
   src/app/scene_editor.cpp
+  src/app/scene_editor_placing.cpp
   src/app/scene_editor_worlds.cpp
   src/app/scene_items.cpp
   src/app/scene_list.cpp
   src/app/scene_physics.cpp
+  src/app/see_through.cpp
   src/app/state_file.cpp
   src/app/status_text.cpp
   src/app/test_script.cpp

@@ -2081,7 +2081,8 @@ def open_world(name: str) -> list[str]:
 
 
 def from_toolbox(*things: str) -> list[str]:
-    return ["click-on Toolbox", *(f"click-on {thing}" for thing in things), "click-on Home"]
+    """Enter puts what was picked on a free place. A click in the view puts it where the mouse is: see test_placing.py."""
+    return ["click-on Toolbox", *(step for thing in things for step in (f"click-on {thing}", "key enter")), "click-on Home"]
 
 
 def made_of(material: str) -> list[str]:
@@ -2518,8 +2519,8 @@ def toolbox(c, root, port):
     look = lambda words, name: [TOOLBOX_SEARCH, "wait 0.1", f"type ^{words}", f"state {name}"]
     for size in ((1280, 800), (900, 600)):
         run = simulate(folder, port, [
-            "wait 0.3", "click-on Toolbox", "wait 0.1", "state start", *(step for tile in added for step in (f"click-on {tile}", "wait 0.1", f"state {added[tile]}")), "key cmd-z", "state undone",
-            "click-on Home", "state home", "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "wait 0.1", "state another_ball", *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"),
+            "wait 0.3", "click-on Toolbox", "wait 0.1", "state start", *(step for tile in added for step in (f"click-on {tile}", "key enter", "wait 0.1", f"state {added[tile]}")), "key cmd-z", "state undone",
+            "click-on Home", "state home", "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "key enter", "wait 0.1", "state another_ball", *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"),
             "click-on Home", "click-on Toolbox", "wait 0.1", "state none_later", TOOLBOX_SEARCH, "key esc", "state escaped", *look("cyl", "cylinder"), *look("<", "emptied"), "quit"], STUDIO + ["--size", *size])
         c.ran_clean(run)
         what = f"{size[0]} x {size[1]}"
@@ -2888,7 +2889,7 @@ def build_fields(c, root, port):
     kept = lambda name: parts(run[name])["kept"]
     c("Esc while the part is pressed keeps the name that was typed", list(parts(run["name_kept"])) == ["kept"] and steps("name_kept") == 1 and run["name_kept"]["picked"] == "kept", (run["name_kept"]["parts"], steps("name_kept")))
     c("Esc in a drag gives up the drag, and keeps the number that was typed", kept("dragged").place[0] > 29 and close_to(kept("up_kept").place, [28, -12, 3.5]) and steps("up_kept") == 2, (kept("dragged").place, kept("up_kept").place, steps("up_kept")))
-    c("... and so it is with the arrows above the part", close_to(kept("up_kept_again").place, [28, -12, 4]) and steps("up_kept_again") == 3 and run["up_kept_again"]["picked"] == "kept", (kept("up_kept_again").place, steps("up_kept_again")))
+    c("... and so it is with the arrow that lifts it", close_to(kept("up_kept_again").place, [28, -12, 4]) and steps("up_kept_again") == 3 and run["up_kept_again"]["picked"] == "kept", (kept("up_kept_again").place, steps("up_kept_again")))
     c("a number typed and typed back is no step to undo", kept("turned").turns == [0, 0, 45] and steps("turned") == 4, (kept("turned").turns, steps("turned")))
     c("... so one Undo takes back what was typed after it", kept("turned_back").turns == [0, 0, 0] and steps("turned_back") == 3, (kept("turned_back").turns, steps("turned_back")))
 
@@ -2986,7 +2987,7 @@ def build_touching(c, root, port):
     c("... and slides along it", box("against").place[1] > box("wall").place[1] + 2, (box("wall").place, box("against").place))
     c("... for as long as it is dragged", close_to([box("still_against").place[0]], [27], 0.01) and box("still_against").place[1] > box("against").place[1] + 1, box("still_against").place)
     c("... and each drag is one step to undo", run["back"]["parts"] == run["wall"]["parts"], run["back"]["parts"])
-    c("the arrows above a part lift it", box("lifted").place[2] > 8 and close_to(box("lifted").place[:2], box("back").place[:2]) and run["lifted"]["picked_hangs"] == "1", box("lifted").place)
+    c("the arrow up lifts a part", box("lifted").place[2] > 8 and close_to(box("lifted").place[:2], box("back").place[:2]) and run["lifted"]["picked_hangs"] == "1", box("lifted").place)
     c("it can be put on top of another", close_to(box("on_wall").place, [30, -8, 7], 0.01) and run["on_wall"]["picked_hangs"] == "0", box("on_wall").place)
     c("... and cannot be pushed down into it", close_to(box("pushed_down").place, box("on_wall").place, 0.01), box("pushed_down").place)
     c("what stands on a part goes up with it", close_to([box("higher_wall").place[2]], [10], 0.01), box("higher_wall").place)

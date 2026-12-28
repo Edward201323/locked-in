@@ -250,13 +250,51 @@ bool dragPart(StepRun& run, const std::string& arguments) {
     return part != parts.end() && dragFrom(run, whereToGrab(*part, state.viewOfScene()), move);
 }
 
+bool movePart(StepRun& run, const std::string& arguments) {
+    std::istringstream in(arguments);
+    std::string name;
+    double x = 0, y = 0;
+    if (!(in >> name >> x >> y)) return false;
+    const StateSources& state = run.handles.state;
+    const std::vector<Part>& parts = state.editor.layout().parts;
+    const auto part = std::find_if(parts.begin(), parts.end(), [&](const Part& known) { return known.name == name; });
+    if (part == parts.end()) return false;
+    const ViewOfScene view = state.viewOfScene();
+    const std::optional<Point> from = whereToGrab(*part, view);
+    if (!from) return false;
+    const std::optional<PartUnderRay> grabbed = partUnderRay(rayThrough(from->x, from->y, view.camera, view.size), view.items, view.linkPoses, view.meshes);
+    if (!grabbed) return false;
+    const std::optional<ScreenPoint> to = view.camera.project(grabbed->at + Vec3{x / 100 - part->xMetres, y / 100 - part->yMetres, 0}, view.size);
+    if (!to) return false;
+    startDrag(run, {*from, {to->x, to->y}});
+    return true;
+}
+
 bool liftPickedPart(StepRun& run, const std::string& arguments) {
     const ParsedNumber upPoints = firstNumberIn(arguments);
     const StateSources& state = run.handles.state;
     const Part* const picked = state.editor.selected();
     if (!upPoints.isValid || !picked) return false;
-    const std::optional<ScreenPoint> handle = upHandleOnScreen(*picked, state.viewOfScene());
-    return handle && dragFrom(run, Point{handle->x, handle->y}, {0, -upPoints.value});
+    for (const NamedHandle& handle : handlesOnScreen(state.menu.inHand, state.editor, state.viewOfScene())) {
+        if (handle.name == "+z") return dragFrom(run, Point{handle.at.x, handle.at.y}, {0, -upPoints.value});
+    }
+    return false;
+}
+
+bool pointAt(StepRun& run, const std::string& arguments) {
+    const std::vector<double> numbers = numbersIn(arguments);
+    run.scripted.restsAt.reset();
+    if (numbers.size() < 3) return arguments.empty();
+    const StateSources& state = run.handles.state;
+    const Vec3 inRoom{numbers[0] / 100, numbers[1] / 100, state.editor.layout().floorZ + numbers[2] / 100};
+    const std::optional<ScreenPoint> at = state.camera.project(inRoom, state.currentView());
+    if (!at) return false;
+    run.scripted.restsAt = Point{at->x, at->y};
+    return true;
+}
+
+bool pressThere(StepRun& run, const std::string&) {
+    return dragFrom(run, run.scripted.restsAt, {0, 0});
 }
 
 bool dragHandle(StepRun& run, const std::string& arguments) {
@@ -274,8 +312,13 @@ bool dragHandle(StepRun& run, const std::string& arguments) {
 bool dropFiles(StepRun& run, const std::string& paths) {
     std::istringstream in(paths);
     std::string path;
-    while (std::getline(in, path, '|')) run.handles.input.chosenFiles.push_back(path);
+    while (std::getline(in, path, '|')) run.handles.input.droppedFiles.push_back(path);
     return !paths.empty();
+}
+
+bool chooseFile(StepRun& run, const std::string& path) {
+    run.handles.input.filesFromPanel.push_back(path);
+    return !path.empty();
 }
 
 bool scrollList(StepRun& run, const std::string& arguments) {
@@ -329,9 +372,13 @@ const std::map<std::string, StepFunction> kStepFunctions = {
     {"drag", dragBetween},
     {"dragball", dragGripperTarget},
     {"dragpart", dragPart},
+    {"movepart", movePart},
     {"liftpart", liftPickedPart},
     {"draghandle", dragHandle},
+    {"point-at", pointAt},
+    {"press-there", pressThere},
     {"drop", dropFiles},
+    {"choose-file", chooseFile},
     {"scroll", scrollList},
     {"state", saveState},
     {"shot", requestShot},
@@ -411,6 +458,7 @@ void TestScript::typeOptionText(double sinceStart) {
 
 ScriptedPointer TestScript::takeScriptedPointer(double frameStart, double sinceStart) {
     ScriptedPointer pointer;
+    pointer.restsAt = scripted_.restsAt;
     const double dragsBeginAt = kFirstOptionInputAt + kSecondsPerOptionClickOrKey * options_.clicks.size();
     for (size_t k = 0; k < options_.drags.size(); ++k) {
         const double seconds = sinceStart - (dragsBeginAt + kSecondsPerOptionDrag * k);
