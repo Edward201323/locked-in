@@ -60,6 +60,45 @@ A calm scene of 48 things, all awake, takes 0.645 ms before and 0.654 after, 1.4
 | arms fall over onto things that open | **2.54** | **2.53** |
 | arms sweep those about | **2.03** | **2.02** |
 
+# The faster physics, 27 December
+The same 4,000 heaps of each kind. "Before" is the change to hard hits above, per 10,000 heaps:
+
+| Fault | alike before | after | mixed before | after |
+|---|---|---|---|---|
+| over 5 mm deep for a moment | 32 | 38 | 208 | 205 |
+| over 10 % of its size deep | 30 | 30 | 400 | 405 |
+| stuck at the end, over 2 x the allowed depth | 10 | 12 | 78 | 90 |
+| sticks through a wall at the end | 0 | 0 | 2 | 2 |
+| sticks through a wall for a moment | 18 | 22 | 22 | 22 |
+| the middle of a thing passed a wall of a cup or bin | 0 | 0 | 0 | 0 |
+| wobbles for ever | 115 | 110 | 208 | 218 |
+| gained over 1 % energy | 0 | 0 | 0 | 0 |
+| centre below the floor | 0 | 0 | 5 | 5 |
+| ms over 5 mm deep: middle, 90 %, most | 17, 38, 71 | 21, 46, 83 | 38, 133, 346 | 38, 125, 346 |
+
+For the wobbles p = 0.90 (alike) and 0.75 (mixed), counting only the heaps in which the two differ.
+
+**Time**, one core, nothing else running, five runs of each version in turn, middle (least to most), in ms. "Old" is the version before the change to hard hits:
+
+| | old | now |
+|---|---|---|
+| 1 cm heap of `--timing` | 2.376 | 2.324 (2.284 to 2.346) |
+| 4 cm heap | 1.699 | 1.703 (1.680 to 1.736) |
+| 20 cm heap | 1.540 | 1.768 (1.756 to 1.837) |
+| 100 cm heap | 1.624 | 1.322 (1.309 to 1.347) |
+| the default world "Big heap", slowest 1/60 s | 4.774 | 4.724 (4.591 to 4.950) |
+| 120 alike heaps, middle heap | 0.816 | 0.837 (0.827 to 0.847) |
+| the same, 90 of 100 | 2.261 | 2.331 (2.311 to 2.395) |
+| 120 mixed heaps, middle heap | 0.941 | 0.987 (0.982 to 0.992) |
+| the same, 90 of 100 | 2.211 | 2.495 (2.476 to 2.609) |
+| calm scene of 48 things | 0.642 | 0.604 (0.598 to 0.610) |
+| arm presses on a cup of ten balls | 1.003 | 1.375 (1.372 to 1.378) |
+| the demo on top of another arm | **2.254** | 1.504 (1.494 to 1.510) |
+| three arms, inside each other at first | **14.5** | **14.0** |
+| arms fall over onto things that open | **2.51** | **2.41** |
+
+The limit of `--timing` is 2, which this laptop misses in the bold lines, before and after. The 1 cm heap is a matter of luck to some degree: with gravity changed by a hair it takes 2.15 to 2.89 now and 2.29 to 2.82 in the old version, 2.43 and 2.47 on average. Over 60 other random starts it takes about a fifth longer than the old version, and the change to hard hits took two thirds longer.
+
 # Counts from before the change
 
 These helped to choose it. "Finer" stands for a copy of the simulator that cuts the step of the whole world (`finer_steps.py`), not for what was built.

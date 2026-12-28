@@ -10,6 +10,37 @@ Checked: main at `a7627ae`. Compared with MuJoCo 4.2.0 and with formulas. Then t
 - **Fast falls in random heaps go wrong.** Things sink into each other by up to several centimetres for a moment. A few stay stuck in each other, and a few wobble for ever. Thin walls of cups and bins sometimes go right through each other and stay so.
 - **Since the change** that is mostly gone: heaps with two things over 5 mm in each other went from 920 to 32 per 10,000 (alike) and from 3635 to 208 (mixed). What stays: cups that wobble for ever, and light things pressed into the floor by ones hundreds of times as heavy.
 
+- **The faster physics** takes the time back that this cost: the slowest moments of 240 random heaps take about half as long as before it, and no fault comes more often. See the state below.
+
+## State on 27 December 2026
+Local branch `windows-faster`, on top of main at `b01cbf6`: the change to hard hits, nine commits that make the physics faster, and one with tests. It has not been on a Mac.
+
+**Passed on this laptop:** all 28 groups of `physics_tests`; both marks with and without `looked-at`; 4,000 random heaps of each kind (`counts.md`); the 17 runs of the real arm, each off by the same in degrees and volts as before in every digit printed.
+
+**Not run:** `simulator_tests` (`touches` too), `pathtracer_tests`, the Python suites, the build with Apple's clang, and the speed on a Mac. They need the Mac's own headers, window or graphics.
+
+**What moves differently:** the five commits from `668551e` to `96a5134` keep every bit. From `a1f7ead` on lively scenes differ, and from `599fc4a` on so do an arm that hits something and the calm scene of 48 things. An arm that touches nothing moves as before to the last bit.
+
+## Still to do: odd starts and what else is known to go wrong
+Nothing of this is begun. In this order:
+1. **Thin sticks and rods get out of a closed box.** Four of one shape in a box of 6 cm inside, for half a second, bounce 1. Of 1,000, before the change to hard hits / after it / now:
+
+   | Speed | stick 2 x 2 x 14 mm | rod 3 x 14 mm |
+   |---|---|---|
+   | 1 m/s | 0 / 1 / 1 | 390 / 0 / 0 |
+   | 2 m/s | 0 / 0 / 0 | 704 / 0 / 0 |
+   | 5 m/s | 19 / 16 / 16 | 809 / 141 / 161 |
+   | 10 m/s | 113 / 130 / 118 | 828 / 442 / 490 |
+   | 20 m/s, slow spin | 132 / 396 / 380 | 812 / 600 / 625 |
+   | 20 m/s, 500 radians/s | 185 / 382 / 396 | 834 / 594 / 645 |
+
+   So for sticks at 20 m/s **the change to hard hits made it worse**. The faster physics did not. Things of 1 cm, balls of 4 mm and flat things of 2 mm stay in (at most 2 of 1,000 get out), which `physics_tests fast` checks.
+2. **A lid that swings shut on a loose thing. Unproven.** A test said that the thing goes through in 336 of 1,200 with the lid's edge at 5 m/s and in about 1,020 at 20 m/s, as often before the faster physics. Nobody has looked yet whether that test judges rightly, so it is not in the tree.
+3. An arm that begins inside a box is thrown in 1 to 2 of 60 random scenes.
+4. An arm that begins pressed into the table moves too fast at first.
+5. Two mixed heaps, 342868508938759 and 459600699747451, where a light ball goes below the floor under something several hundred times as heavy.
+6. Last: long planks in one row that hit hard gain a little energy in 9 of 200 tries, 0.067 J at most. If the cure slows every scene by more than 2 %, leave it.
+
 ## 1. The tests on Windows
 95 tests in 21 groups, 0 failed. `--mark` is 3164999402083346149 here, the same in two runs. It need not be the Mac's number, as the two computers round the last digit differently.
 
