@@ -46,6 +46,11 @@ Mix nearestOfTriangle(const Corner* corners, int i, int j, int k) {
     return {3, {i, j, k}, {shareA / sum, shareB / sum, shareC / sum}};
 }
 
+Mix nearestOfUpToThree(const Corner* corners, int count) {
+    if (count == 1) return {1, {0}, {1}};
+    return count == 2 ? nearestOfSegment(corners, 0, 1) : nearestOfTriangle(corners, 0, 1, 2);
+}
+
 template <typename Pick>
 Vec3 mixed(const Corner* corners, const Mix& mix, Pick pick) {
     Vec3 sum;
@@ -81,8 +86,9 @@ struct Cores {
     Vec3 onA, onB;
 };
 
-// The search of Gilbert, Johnson and Keerthi.
-Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double farEnough, bool isRough) {
+// The search of Gilbert, Johnson and Keerthi. It ends once no point can be much nearer. If it gets stuck before that and began
+// with `known` corners, it starts again from nothing.
+Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double farEnough, bool isRough, Corners* known) {
     const double kFine = 1e-9, kRough = 1e-4;  // Of the distance squared.
     const double kTouchingMetres = 1e-9;
     const int kMostRounds = 64;
@@ -90,6 +96,25 @@ Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double fa
     Mix mix;  // Of the corners so far. All of them are in it.
     Vec3 nearestPoint = direction;
     double squared = 1e300, atLeast = 0;
+    const auto keepOnly = [&](const Mix& next) {
+        mix = next;
+        for (int i = 0; i < mix.count; ++i) {
+            if (mix.corner[i] != i) corners[i] = corners[mix.corner[i]];
+            mix.corner[i] = i;
+        }
+    };
+    bool isFromKnown = false, isSettled = false;
+    if (known && known->count > 0) {
+        for (int i = 0; i < known->count; ++i) {
+            const Vec3 onA = a.position + a.turn * known->ofA[i], onB = b.position + b.turn * known->ofB[i];
+            corners[i] = {onA - onB, onA, onB};
+        }
+        const Mix next = nearestOfUpToThree(corners, known->count);
+        const Vec3 found = pointOf(corners, next);
+        isFromKnown = dot(found, found) > kTouchingMetres * kTouchingMetres;
+        if (isFromKnown) keepOnly(next), nearestPoint = found, squared = dot(found, found);
+        known->count = 0;
+    }
     for (int round = 0; round < kMostRounds; ++round) {
         Corner& corner = corners[mix.count];
         corner.onA = a.farthestOfCore(nearestPoint * -1);
@@ -99,7 +124,8 @@ Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double fa
             // No point of the one is nearer to any of the other than the planes through these two.
             const double along = dot(nearestPoint, corner.difference);
             atLeast = std::max(along, 0.0) / std::sqrt(squared);
-            if (atLeast > farEnough || squared - along <= (isRough ? kRough : kFine) * squared) break;
+            isSettled = atLeast > farEnough || squared - along <= (isRough ? kRough : kFine) * squared;
+            if (isSettled) break;
             bool isKnown = false;
             for (int i = 0; i < mix.count; ++i) {
                 const Vec3 between = corners[i].difference - corner.difference;
@@ -107,23 +133,24 @@ Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double fa
             }
             if (isKnown) break;
         }
-        Mix next{1, {0}, {1}};
-        if (mix.count == 1) next = nearestOfSegment(corners, 0, 1);
-        else if (mix.count == 2) next = nearestOfTriangle(corners, 0, 1, 2);
-        else if (mix.count == 3) next = nearestOfTetrahedron(corners);
+        const Mix next = mix.count == 3 ? nearestOfTetrahedron(corners) : nearestOfUpToThree(corners, mix.count + 1);
         if (next.count == 0 && atLeast > kTouchingMetres) break;  // A plane is between them. It only looks so, as those four are nearly flat.
         if (next.count == 0) return {};
         const Vec3 nearer = pointOf(corners, next);
         const double nearerSquared = dot(nearer, nearer);
         if (nearerSquared >= squared) break;  // As near as rounding lets it come.
-        mix = next;
-        for (int i = 0; i < mix.count; ++i) {
-            if (mix.corner[i] != i) corners[i] = corners[mix.corner[i]];
-            mix.corner[i] = i;
-        }
+        keepOnly(next);
         nearestPoint = nearer;
         squared = nearerSquared;
         if (squared <= kTouchingMetres * kTouchingMetres) return {};
+    }
+    if (isFromKnown && !isSettled) return nearestOfCores(a, b, direction, farEnough, isRough, known);
+    if (known) {
+        known->count = mix.count;
+        for (int i = 0; i < mix.count; ++i) {
+            known->ofA[i] = intoAxesOf(a.turn, corners[i].onA - a.position);
+            known->ofB[i] = intoAxesOf(b.turn, corners[i].onB - b.position);
+        }
     }
     const bool isOnlyBound = isRough || atLeast > farEnough;
     return {true, nearestPoint, isOnlyBound ? atLeast : std::sqrt(squared),
@@ -196,7 +223,7 @@ double gapAlong(const Placed& a, const Placed& b, Vec3 normal) {
     return dot(normal, b.farthest(normal * -1) - a.farthest(normal));
 }
 
-Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& wanted) {
+Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& wanted, Corners* corners) {
     const bool aIsFloor = a.shape->kind == Shape::Kind::Floor;
     if (aIsFloor || b.shape->kind == Shape::Kind::Floor) {
         Nearest found;
@@ -213,7 +240,7 @@ Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& want
     const double margins = a.shape->margin + b.shape->margin;
     const double betweenBalls = length(there.position) - a.shape->coreReach - b.shape->coreReach - margins;
     if (betweenBalls > wanted.farEnough) return {normalize(there.position), betweenBalls, {}, false};
-    const Cores cores = nearestOfCores(here, there, direction, wanted.farEnough + margins, wanted.isRough);
+    const Cores cores = nearestOfCores(here, there, direction, wanted.farEnough + margins, wanted.isRough, corners);
     if (!cores.areApart) {
         Nearest deep = nearestDeep(here, there, guess);
         deep.middle = deep.middle + a.position;
@@ -240,7 +267,8 @@ double Moving::turningSpeedAlong(Vec3 direction) const {
     return length(cross(spin, direction)) * (length(placed.position - centre) + placed.shape->coreReach);
 }
 
-std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, const Nearest* now) {
+std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, const Nearest* now,
+                                      Corners* corners) {
     const int kMostRounds = 40;
     const double closeEnough = 0.1 * std::fabs(gap);
     const double fastest = length(a.velocity - b.velocity) + a.turningSpeed() + b.turningSpeed();
@@ -248,7 +276,7 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
     Vec3 guess;
     for (int round = 0; round < kMostRounds; ++round) {
         const double tooFar = gap + closeEnough + fastest * (seconds - time);
-        const Nearest found = round == 0 && now ? *now : nearest(a.after(time), b.after(time), guess, {tooFar, true});
+        const Nearest found = round == 0 && now ? *now : nearest(a.after(time), b.after(time), guess, {tooFar, true}, corners);
         if (found.gap > tooFar) return std::nullopt;
         const double left = found.gap - gap;
         if (left <= closeEnough) return time;
@@ -265,7 +293,7 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
 
 // The gap of two convex shapes that move steadily falls until they are nearest, and then rises. So where it is and how fast it
 // opens at two times says a lot about what is between them.
-double timeOfMeeting(const Moving& a, const Moving& b, double gap, double seconds, const Nearest& now) {
+double timeOfMeeting(const Moving& a, const Moving& b, double gap, double seconds, const Nearest& now, Corners& corners) {
     struct Moment {
         double time, gap, opening;
         Vec3 normal;
@@ -276,7 +304,7 @@ double timeOfMeeting(const Moving& a, const Moving& b, double gap, double second
         return Moment{time, found.gap, dot(found.normal, atB - atA), found.normal};
     };
     const auto look = [&](double time, Vec3 guess) {
-        return momentOf(time, nearest(a.after(time), b.after(time), guess, {1e300, true}));
+        return momentOf(time, nearest(a.after(time), b.after(time), guess, {1e300, true}, &corners));
     };
     const double closeEnough = 0.25 * std::fabs(gap), aim = gap + 0.1 * std::fabs(gap), fine = seconds / 32;
     const int kMostRounds = 16;

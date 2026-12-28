@@ -1171,7 +1171,8 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
     const double farthestGap = farthestToMeet(pieceA, pieceB, seconds);
     const double farEnough = farthestGap + kCorner * (pieceA.shape->margin + pieceB.shape->margin);
     const bool areTogether = before && before->presses;
-    Nearest near = nearest(a.placed, b.placed, before ? before->normal : Vec3{0, 0, 0}, {farEnough, !areTogether});
+    Corners corners;
+    Nearest near = nearest(a.placed, b.placed, before ? before->normal : Vec3{0, 0, 0}, {farEnough, !areTogether}, &corners);
     pair.gap = near.gap;
     if (near.gap > farEnough) return false;
 
@@ -1187,9 +1188,9 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
         const double reach = std::max(bodies_[contact.bodyA].reach, bodies_[contact.bodyB].reach);
         std::optional<double> time;
         if (reach * angle * angle / 8 > allowedDepth(std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide))) {
-            time = timeUntilNearer(a, b, -touching, seconds, &near);
+            time = timeUntilNearer(a, b, -touching, seconds, &near, &corners);
         }
-        meetsAfter = time ? *time : timeOfMeeting(a, b, -touching, seconds, near);
+        meetsAfter = time ? *time : timeOfMeeting(a, b, -touching, seconds, near, corners);
     } else if (rollsUnevenly(*pieceA.shape) || rollsUnevenly(*pieceB.shape) || isSlender(bodies_[contact.bodyA]) ||
                isSlender(bodies_[contact.bodyB])) {
         // The point it stands on moves on while it rolls. With the one from the start of each step an egg would gain height,
@@ -1197,7 +1198,7 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
         meetsAfter = seconds / 2;
     }
     const Placed placedA = a.after(meetsAfter), placedB = b.after(meetsAfter);
-    if (meetsAfter > 0 || !areTogether) near = nearest(placedA, placedB, near.normal);
+    if (meetsAfter > 0 || !areTogether) near = nearest(placedA, placedB, near.normal, {}, &corners);
     const ContactPoints points = contactPoints(placedA, placedB, near, farthestGap);
     if (points.count == 0) return false;
 
