@@ -77,6 +77,20 @@ inline Random zOrderBlueNoiseRandomFor(uint x, uint y, uint sample, uint seed, u
     return startRandom(index, pcg4d(x >> 8u, y >> 8u, sequence, seed ^ 0x5bd1e995u).x);
 }
 
+inline Random blueNoiseOverPicturesRandomFor(uint x, uint y, uint picture, uint ray, uint log2OfRays, uint seed) {
+    const uint kLog2OfPicturesInSequence = 3u;
+    const uint square = mortonIndexInSquareOf256(x, y);
+    uint index = 0u, placed = 0u;
+    for (uint i = 0; i < kLog2OfPicturesInSequence; ++i) {
+        index |= ((square >> (2u * i)) & 3u) << placed;
+        index |= ((picture >> i) & 1u) << (placed + 2u);
+        placed += 3u;
+    }
+    index |= (square >> (2u * kLog2OfPicturesInSequence)) << placed;
+    const uint sequence = picture >> kLog2OfPicturesInSequence;
+    return startRandom((index << log2OfRays) | ray, pcg4d(x >> 8u, y >> 8u, sequence, seed ^ 0x5bd1e995u).x);
+}
+
 inline uint secondSobolDimension(uint i) {
     i ^= (i >> 16u) & 0x0000ffffu;
     i ^= (i >> 8u) & 0x00ff00ffu;
