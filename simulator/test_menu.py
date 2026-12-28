@@ -56,8 +56,8 @@ LIGHTS = "Studio|Daylight|Desk lamp"
 GRID = "10 cm grid (G)"
 # What each page of the menu holds when nothing is going on. The recordings' page has the list as well.
 SERVOS = "Servos|Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
-ARM = "SO-101|Follow live arm|" + SERVOS + "|Move the real arm|Edit servos / move gripper"
-SERVOS_IN_USE = "SO-101|Follow live arm|" + SERVOS + "|Gripper target"
+ARM = "SO-101|Follow live arm|" + SERVOS + "|Grab|Move the real arm|Edit servos / move gripper"
+SERVOS_IN_USE = "SO-101|Follow live arm|" + SERVOS + "|Grab|Gripper target"
 VIEW = "View|Camera|Home (1)|Front (2)|Side (3)|Top (4)|Wrist (5)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|Show touches"
 PHYSICS_BAR = "Play physics|Reset"
 RAIL = "Home|Toolbox|World|Arm|Recordings|View|Keys|Hide menu"
@@ -1123,7 +1123,7 @@ def pose_on_screen(c, root, port):
         c(f"{name}: the arm on screen is not in the table", number(run[name], "arm_depth") <= 2e-4, f"{number(run[name], 'arm_depth') * 1000:.2f} mm")
         c(f"{name}: ... nor in itself", number(run[name], "self_depth") <= 0, f"{number(run[name], 'self_depth') * 1000:.2f} mm")
     finishing = run["finishing"]
-    c("Done sends it back to rest", (finishing["finishing"], finishing["status"], finishing["controls"]) == ("1", "Going back to rest...", menu("SO-101|Follow live arm|" + SERVOS)),
+    c("Done sends it back to rest", (finishing["finishing"], finishing["status"], finishing["controls"]) == ("1", "Going back to rest...", menu("SO-101|Follow live arm|" + SERVOS + "|Grab")),
       (finishing["finishing"], finishing["status"]))
     done = run["done"]
     c("... and then it is over, with the arm on screen at rest", done["source"] == "None" and max(abs(a - b) for a, b in zip(numbers(done, "last_sample"), REST)) < 1e-3,
@@ -1176,7 +1176,7 @@ def drive_the_arm(c, root, port):
       (dragged["last_sample"], dragged["slider_goal"]))
     c("... so the gripper ends on the ball", number(dragged, "ik_miss") == 0, dragged["ik_miss"])
     asked = run["asked"]
-    c("Done asks the script to take the arm back to rest", (asked["asked_to_finish"], asked["status"], asked["controls"]) == ("1", "Going back to rest...", menu("SO-101|Follow live arm|" + SERVOS)),
+    c("Done asks the script to take the arm back to rest", (asked["asked_to_finish"], asked["status"], asked["controls"]) == ("1", "Going back to rest...", menu("SO-101|Follow live arm|" + SERVOS + "|Grab")),
       (asked["asked_to_finish"], asked["status"], asked["controls"]))
     c("the ball is put away while it does", asked["ik_shown"] == "0", asked["ik_shown"])
     done = run["done"]
@@ -2466,7 +2466,7 @@ def handles_in_use(c, root, port):
 def tree(state: dict) -> list[str]:
     """The rows of the Explorer that are in sight."""
     on_page = controls(state)
-    return [label for label in on_page[on_page.index("Explorer") + 1:on_page.index("Properties")] if label != "Save"]
+    return [label for label in on_page[on_page.index("Explorer") + 1:on_page.index("Properties")] if label not in ("Save", "Grab")]
 
 
 JOINTS = SERVOS.split("|")[1:]
