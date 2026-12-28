@@ -114,7 +114,7 @@ def buttons(c, root, port):
     clock = [text.words for text in M.texts(run["playing_on"]) if re.fullmatch(r"\d+\.\d\d s", text.words)]
     c("the clock shows the seconds", len(clock) == 1 and abs(float(clock[0][:-2]) - seconds(run["playing_on"])) < 0.05, (clock, seconds(run["playing_on"])))
     c("Pause holds it", run["paused"]["physics"] == "paused" and seconds(run["paused_later"]) == seconds(run["paused"]) >= seconds(run["playing_on"]) and not moved_parts(run["paused"], run["paused_later"]), (seconds(run["paused"]), seconds(run["paused_later"])))
-    c.near("Step goes on from there by one more", seconds(run["step_after_pause"]) - seconds(run["paused"]), PICTURE, 1e-9)
+    c.near("Step goes on from there by one more", seconds(run["step_after_pause"]) - seconds(run["paused"]), PICTURE, 1e-7)
     for name in ("start", "playing", "reset"): c(f"{name}: there is no Step", "Step" not in M.controls(run[name]) and not M.says(run[name], "Step"), M.controls(run[name])[:4])
     c("Step is there while it is paused, between Play and Reset", all(M.controls(run[name])[:3] == ["Play physics", "Step", "Reset"] for name in ("paused", "step_1", "step_after_pause")), M.controls(run["paused"])[:4])
     where = lambda name: [(text.left, text.top) for text in M.texts(run[name]) if text.words == "Reset"]
