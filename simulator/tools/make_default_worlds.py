@@ -179,7 +179,60 @@ def big_heap() -> str:
     return world((0.95, -0.55, 0.60), (0.17, 0.19, 0.07), things)
 
 
-WORLDS = {"Pick and place": pick_and_place, "Stacking": stacking, "Open things": open_things, "Lifting test": lifting_test, "Slide test": slide_test, "Sorting": sorting, "Big heap": big_heap}
+def cup_and_balls() -> str:
+    balls = [("red ball", RED, 0.18, -42), ("yellow ball", YELLOW, 0.24, -28), ("green ball", GREEN, 0.18, -14), ("orange ball", ORANGE, 0.24, 0), ("purple ball", PURPLE, 0.18, 14)]
+    return world((0.84, -0.50, 0.48), (0.14, 0.04, 0.04), [
+        *(part(name, "ball", (0.032,) * 3, around(away, degrees), color=color) for name, color, away, degrees in balls),
+        part("cup", "cup", (0.10, 0.10, 0.07), around(0.22, 52), color=BLUE)])
+
+
+def clear_the_table() -> str:
+    things = [
+        ("red block", "box", (0.03,) * 3, RED, "Plastic", 0.17, -56, 12), ("green can", "cylinder", (0.03, 0.03, 0.045), GREEN, "Plastic", 0.17, -30, 0), ("yellow ball", "ball", (0.034,) * 3, YELLOW, "Rubber", 0.17, -4, 0),
+        ("purple brick", "box", (0.03, 0.045, 0.025), PURPLE, "Plastic", 0.17, 22, -20), ("wood block", "box", (0.03, 0.03, 0.04), PINE, "Wood", 0.24, -64, 30), ("white cup", "cup", (0.038, 0.038, 0.036), WHITE, "Plastic", 0.24, -46, 0),
+        ("blue brick", "box", (0.028, 0.045, 0.03), BLUE, "Plastic", 0.24, -28, 25), ("orange block", "box", (0.028,) * 3, ORANGE, "Rubber", 0.24, -11, -30), ("blue can", "cylinder", (0.034, 0.034, 0.03), BLUE, "Wood", 0.24, 6, 0),
+        ("red ball", "ball", (0.03,) * 3, RED, "Plastic", 0.24, 24, 0)]
+    return world((0.90, -0.52, 0.62), (0.12, 0.01, 0.03), [
+        *(part(name, shape, size, around(away, degrees), turn=(0, 0, degrees + turn), color=color, material=material) for name, shape, size, color, material, away, degrees, turn in things),
+        part("bin", "bin", (0.16, 0.16, 0.06), around(0.22, 78), turn=(0, 0, 78), color=GRAY)])
+
+
+def dominoes() -> str:
+    count, first, last, away, size = 19, -58, 62, 0.21, (0.024, 0.008, 0.048)
+    colors = [RED, ORANGE, YELLOW, GREEN, BLUE, PURPLE]
+    turns = [first + (last - first) * n / (count - 1) for n in range(count)]
+    return world((0.80, -0.48, 0.44), (0.14, 0.02, 0.03), [
+        part(f"domino-{n + 1}", "box", size, around(away, degrees), turn=(0, 0, degrees), color=colors[n % len(colors)], material="Wood") for n, degrees in enumerate(turns)])
+
+
+def over_the_wall() -> str:
+    blocks = [("red block", RED, 0.19, -52), ("yellow block", YELLOW, 0.23, -36), ("blue block", BLUE, 0.18, -26)]
+    return world((0.92, -0.42, 0.52), (0.14, 0.0, 0.04), [
+        part("wall", "box", (0.20, 0.02, 0.08), around(0.22, 0), color=WHITE, anchored=True),
+        part("goal", "box", (0.12, 0.12, 0.004), around(0.20, 38), turn=(0, 0, 38), color=GREEN, anchored=True),
+        *(cube(name, 0.03, around(away, degrees), color, degrees) for name, color, away, degrees in blocks)])
+
+
+def tight_spots() -> str:
+    side, gap, thick, high = 0.03, 0.006, 0.015, 0.05
+
+    def placed(away, degrees, outwards, aside):
+        x, y = around(away, degrees)
+        c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+        return x + outwards * c - aside * s, y + outwards * s + aside * c
+    row, slot, corner = (0.21, -42), (0.21, 0), (0.21, 40)
+    beside = side + gap
+    wall_beside = side / 2 + gap + thick / 2
+    walls = [("slot wall 1", slot, 0, wall_beside, (0.06, thick, high)), ("slot wall 2", slot, 0, -wall_beside, (0.06, thick, high)), ("corner wall 1", corner, 0, wall_beside, (0.09, thick, high)),
+             ("corner wall 2", corner, 0.045 + thick / 2, 0, (thick, 0.09, high))]
+    return world((0.80, -0.46, 0.56), (0.15, 0.0, 0.02), [
+        *(cube(name, side, placed(*row, 0, aside), color, row[1]) for name, color, aside in (("red block", RED, -beside), ("orange block", ORANGE, 0), ("yellow block", YELLOW, beside))),
+        cube("green block", side, placed(*slot, 0, 0), GREEN, slot[1]), cube("blue block", side, placed(*corner, 0, 0), BLUE, corner[1]),
+        *(part(name, "box", size, placed(*at, outwards, aside), turn=(0, 0, at[1]), color=WHITE, anchored=True) for name, at, outwards, aside, size in walls)])
+
+
+WORLDS = {"Pick and place": pick_and_place, "Stacking": stacking, "Open things": open_things, "Lifting test": lifting_test, "Slide test": slide_test, "Sorting": sorting, "Big heap": big_heap,
+          "Clear the table": clear_the_table, "Cup and balls": cup_and_balls, "Dominoes": dominoes, "Over the wall": over_the_wall, "Tight spots": tight_spots}
 
 
 def main() -> int:
