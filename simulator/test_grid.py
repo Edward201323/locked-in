@@ -55,7 +55,7 @@ def each_thing_has_its_own(c, root, port):
     again = M.simulate(folder, port, [
         *opened, "click-on block", "wait 0.1", "key g", "click-on Copy", "wait 0.1", "state copied", "click-on SO-101", "wait 0.1", "state arm", "key g", "wait 0.1", "state arm_g", "click-on Workspace", "wait 0.1", "key g", "wait 0.1", "state no_pick",
         "click-on View", "wait 0.1", "state view_page", "click-on Home", "click-on Workspace", M.SCENE_NAME, "wait 0.1", "type ^kept", "click-on Save", "wait 0.1", M.READ, "state saved",
-        "click-on block", "click-on Play physics", "wait 0.2", "key g", "wait 0.1", "state playing", "click-on Reset", "wait 0.1", *M.NEW, "state new", *Y.open_scene("kept"), "state opened", "quit"], M.STUDIO)
+        "click-on Play physics", "wait 0.2", "key g", "wait 0.1", "state playing", "click-on Reset", "wait 0.1", *M.NEW, "state new", *Y.open_scene("kept"), "state opened", "quit"], M.STUDIO)
     c.ran_clean(again)
     c("none is on at first", not grids(run, "start"), run["start"]["grids"])
     for name in names:
@@ -64,10 +64,10 @@ def each_thing_has_its_own(c, root, port):
     c("a thing that opens and a second table have it too", grids(run, "Table") == {"box-with-lid-1", "table-2"}, grids(run, "Table"))
     c("... and one undo takes the last one off", grids(run, "undone") == {"box-with-lid-1"}, grids(run, "undone"))
     c("a copy has it as well", len(grids(again, "copied")) == 2 and "block" in grids(again, "copied"), grids(again, "copied"))
-    c("an SO-101 has no box for it, and G says so", M.GRID not in M.controls(again["arm"]) and M.says(again["arm_g"], "An SO-101 has no grid.") and grids(again, "arm_g") == grids(again, "copied"), again["arm_g"]["status"])
+    c("an SO-101 has no box for it, and G says so", M.GRID not in M.controls(again["arm"]) and again["arm_g"]["status"] == "An SO-101 has no grid." and grids(again, "arm_g") == grids(again, "copied"), again["arm_g"]["status"])
     c("with nothing picked G switches that of the first table", grids(again, "no_pick") == grids(again, "copied") | {"table"}, grids(again, "no_pick"))
     c("the View page has none any more", not any("grid" in words for words in M.controls(again["view_page"])), M.controls(again["view_page"]))
-    c("while physics is on it is locked, like the rest of the world", grids(again, "playing") == grids(again, "saved") and M.says(again["playing"], "While physics is on, the world cannot be changed. Reset physics first."), again["playing"]["status"])
+    c("while physics is on it is locked, like the rest of the world", grids(again, "playing") == grids(again, "saved") and again["playing"]["status"] == "While physics is on, the world cannot be changed. Reset physics first.", again["playing"]["status"])
     c("a new world has none", not grids(again, "new"), grids(again, "new"))
     c("saved and opened again they are as they were", grids(again, "opened") == grids(again, "saved") == grids(again, "no_pick") and again["opened"]["scene_unsaved"] == "0", (grids(again, "saved"), grids(again, "opened")))
 
@@ -109,7 +109,7 @@ def shares_changed(folder, state: dict, without: str, with_: str, spots: Spots, 
     def differs(spot, around: int) -> bool:
         x, y = int(spot[0] * per_point), int(spot[1] * per_point)
         near = [(i, k) for i in range(x - around, x + around + 1) for k in range(y - around, y + around + 1)]
-        return any(sum(abs(before[k][3 * i + rgb] - after[k][3 * i + rgb]) for rgb in range(3)) > 40 for i, k in near)
+        return any(sum(abs(before[k][3 * i + rgb] - after[k][3 * i + rgb]) for rgb in range(3)) > 24 for i, k in near)
     seen = lambda all_spots: [spot for spot in all_spots if spots.view(spot) and (area is None or area(spot))]
     on, off = seen(spots.on), seen(spots.off)
     share = lambda which, around: sum(differs(spot, around) for spot in which) / max(len(which), 1)
@@ -161,7 +161,7 @@ def an_old_world(c, root, port):
     folder = M.make_folder(root, "old", {})
     slab = Y.TABLE.replace('painted="true"', 'painted="false"').replace('look="Wood"', 'look="Table top"')
     for name, table, crossing in (("plain slab", slab, -9.0), ("wood", TABLE, 0.0)):
-        Y.write_scene(folder, name, [thing("block", "box", (5, 5, 5), (25, -12, TOP)), thing("side", "table", (30, 30, 3), (75, 60, 0))], usual=(Y.ARM, table))
+        Y.write_scene(folder, name, [thing("block", "box", (5, 5, 5), (75, 60, TOP)), thing("side", "table", (30, 30, 3), (75, 60, 0))], usual=(Y.ARM, table))
         file = folder / "scenes" / name / "scene.xml"
         old = file.read_text()
         for value in ("false", "true"):
