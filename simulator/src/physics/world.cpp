@@ -152,38 +152,41 @@ void limitTwist(Mover& mover) {
     mover.spin = mover.spin + mover.along * (std::clamp(twist, -kFastestTwist, kFastestTwist) - twist);
 }
 
+// What each round of the solver reads comes first, as it then is in as few lines of the processor's memory as can be.
 struct Row {
-    Vec3 firstArmA, firstArmB;  // As the step began.
-    double firstGap = 0;
-    Vec3 armA, armB;
     Vec3 turnA, turnB;    // What a push along the normal turns: the arm times the normal.
-    Vec3 spunA, spunB;    // And the spin that it gives, for each newton second.
-    double coupling[ContactPoints::kMost]{};  // How much faster each point of the joint opens for a push at this one.
     double gapAtStart = 0;
-    double normalMass = 0;
-    double rubbing11 = 0, rubbing12 = 0, rubbing22 = 0;
-    double rubbingLeast = 0;
-    double pushed = 0, rubbed1 = 0, rubbed2 = 0;
-    double approach = 0;
     // While its touch is worked out: how fast the point should open, and what friction would add.
     double opening = 0, share = 1, give = 0;
-    bool counts = true;  // Or else its push stays as it is.
+    double pushed = 0, rubbed1 = 0, rubbed2 = 0;
     double by1 = 0, by2 = 0;
+    bool counts = true;  // Or else its push stays as it is.
+    double normalMass = 0;
+    Vec3 armA, armB;
+    double coupling[ContactPoints::kMost]{};  // How much faster each point of the joint opens for a push at this one.
+    double rubbing11 = 0, rubbing12 = 0, rubbing22 = 0;
+    double rubbingLeast = 0;
+    Vec3 spunA, spunB;    // The spin that a push along the normal gives, for each newton second.
+    double approach = 0;
+    Vec3 firstArmA, firstArmB;  // As the step began.
+    double firstGap = 0;
 };
 
 // Two shapes that touch or are about to.
 struct Joint {
-    int a = 0, b = 0, contact = 0;
+    Vec3 normal;
     int first = 0, count = 0;
-    Vec3 normal, across1, across2;
-    double friction = 0, restitution = 0, rollingLever = 0;
-    double mostPushed = INFINITY;  // Newton seconds in one part of a step, at each point.
-    Mat3 rollingMass;
-    Vec3 rolled;
+    double friction = 0, rollingLever = 0;
+    double pressesFrom = -1;  // Seconds since the step began.
     bool mayHit = false;
     bool isLinked = false;  // One of the two hangs on a hinge.
     bool isPrepared = false;  // See prepareToPush.
-    double pressesFrom = -1;  // Seconds since the step began.
+    int a = 0, b = 0, contact = 0;
+    double mostPushed = INFINITY;  // Newton seconds in one part of a step, at each point.
+    Vec3 across1, across2;
+    double restitution = 0;
+    Vec3 rolled;
+    Mat3 rollingMass;
 
     double gapNow(const Row& row, const Mover& moverA, const Mover& moverB) const {
         return row.gapAtStart + dot(normal, moverB.moved - moverA.moved) + dot(row.turnB, moverB.turned) -
@@ -316,6 +319,7 @@ void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
 void resistRolling(Joint& joint, Row* rows, Mover& a, Mover& b) {
     double load = 0;
     for (int i = 0; i < joint.count; ++i) load += rows[i].pushed;
+    if (load == 0 && dot(joint.rolled, joint.rolled) == 0) return;
     if (load > 0) prepareToPush(joint, rows, a, b);
     Vec3 wanted = joint.rolled - joint.rollingMass * (b.spin - a.spin);
     const double most = joint.rollingLever * load, size = length(wanted);
@@ -1324,8 +1328,9 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         movers[joint.a].isNear = movers[joint.b].isNear = true;
     }
 
-    std::stable_sort(joints.begin(), joints.end(),
-                     [](const Joint& x, const Joint& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+    // They are in order already unless a body has several pieces.
+    const auto comesFirst = [](const Joint& x, const Joint& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; };
+    if (!std::is_sorted(joints.begin(), joints.end(), comesFirst)) std::stable_sort(joints.begin(), joints.end(), comesFirst);
     std::vector<Group> groups;
     for (Joint& joint : joints) {
         const bool isSame = !groups.empty() && groups.back().first->a == joint.a && groups.back().first->b == joint.b;
@@ -1551,12 +1556,22 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
 
 // A thing that bounced or was pushed in this step may be past something that was not in its way before.
 void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<double>& waysAhead) {
+    // How each body went in this step, as if steadily.
+    struct Went {
+        Mat3 turnBefore;
+        Vec3 way, turned;
+    };
+    const auto wentNow = [&](const Body& body) {
+        return Went{mat3Of(body.turnBefore), body.position - body.positionBefore, wayBetween(body.turnBefore, body.turn)};
+    };
+    std::vector<Went> went;
+    went.reserve(bodies_.size());
     // No point of a body went farther than this.
     std::vector<double> way(bodies_.size());
     for (size_t i = 0; i < bodies_.size(); ++i) {
         const Body& body = bodies_[i];
-        if (!isMoving(body)) continue;
-        way[i] = length(body.position - body.positionBefore) + length(wayBetween(body.turnBefore, body.turn)) * body.reach;
+        went.push_back(wentNow(body));
+        if (isMoving(body)) way[i] = length(went[i].way) + length(went[i].turned) * body.reach;
     }
     const auto canBeStopped = [&](int body) { return bodies_[body].motion == Motion::Free && !isInTree(bodies_[body]); };
     // One that was hit may meet things that were not even near it as the step began.
@@ -1580,12 +1595,10 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
         return canBeStopped(body) && way[body] > (isKnown ? 0.2 * smallestSide : allowedDepth(smallestSide));
     };
     const auto wayOf = [&](const PlacedPiece& piece) {
-        const Body& body = bodies_[piece.body];
-        const Mat3 turn = mat3Of(body.turnBefore);
-        return Moving{{piece.shape.get(), body.positionBefore + turn * piece.position, turn * piece.turn},
-                      body.positionBefore,
-                      (body.position - body.positionBefore) * kStepsPerSecond,
-                      wayBetween(body.turnBefore, body.turn) * kStepsPerSecond};
+        const Vec3 before = bodies_[piece.body].positionBefore;
+        const auto& [turn, wayOfBody, turned] = went[piece.body];
+        return Moving{{piece.shape.get(), before + turn * piece.position, turn * piece.turn}, before,
+                      wayOfBody * kStepsPerSecond, turned * kStepsPerSecond};
     };
     for (const auto& [pair, gap, waysThen, hasParted] : pairs) {
         const PlacedPiece& pieceA = pieces_[pair >> 32];
@@ -1616,6 +1629,7 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
             body->velocity = body->velocity - settings_.gravity * (kStepSeconds - *time);
             body->position = there.position;
             body->turn = there.turn;
+            went[body - bodies_.data()] = wentNow(*body);
         }
     }
 }
