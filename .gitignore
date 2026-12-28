@@ -9,3 +9,5 @@ streamer/recordings/*
 !streamer/recordings/demo.txt
 # So do the scenes saved on the Build page.
 scenes/
+# Each agent's notes on its task stay in its own folder.
+NOTES.md
