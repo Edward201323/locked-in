@@ -15,6 +15,7 @@
 #include "hinge_tests.h"
 #include "hollow_tests.h"
 #include "loose_tests.h"
+#include "odd_start_tests.h"
 #include "opening_tests.h"
 #include "materials.h"
 #include "nearest_tests.h"
@@ -837,7 +838,49 @@ int gotOut(const ShapePtr& shape, int boxes, double speed) {
     return out;
 }
 
-// Sticks and rods of 2 and 3 mm are not in it: at 20 m/s about half of them get out, as windows-check/report.md says.
+double mostEnergyGained(const ShapePtr& shape, int throws, double speed) {
+    const Mass mass = massOf({{shape, {}, bouncing(1)}});
+    double most = 0;
+    for (int i = 0; i < throws; ++i) {
+        Random random(5000 + i);
+        Scene scene(false, {0, 0, 0}, false);
+        for (int sign : {-1, 1}) scene.add(box({0.1, 0.1, 0.01}), {{0, 0, sign * 0.035}, {}}, tableTop(), Motion::Still);
+        const int body = scene.add(shape, {{}, randomTurn(random)}, bouncing(1), Motion::Free, normalize(Vec3{random.between(-0.1, 0.1), 0, 1}) * speed,
+                                   random.direction() * random.between(0, 500));
+        const auto energy = [&] {
+            const Vec3 velocity = scene.world.velocity(body);
+            const Vec3 spin = intoAxesOf(mat3Of(scene.world.pose(body).turn), scene.world.spin(body));
+            return mass.kg * dot(velocity, velocity) + mass.inertia.x.x * spin.x * spin.x + mass.inertia.y.y * spin.y * spin.y +
+                   mass.inertia.z.z * spin.z * spin.z;
+        };
+        const double atFirst = energy();
+        for (int step = 0; step < 24; ++step) {
+            scene.world.step();
+            most = std::max(most, energy() / atFirst - 1);
+        }
+    }
+    return most;
+}
+
+void testThinInClosedBox() {
+    const std::pair<const char*, ShapePtr> thin[] = {{"sticks", box({0.002, 0.002, 0.014})}, {"rods", cylinder({0.003, 0.003, 0.014})},
+                                                     {"needles", cylinder({0.002, 0.002, 0.03})}, {"strips", box({0.002, 0.006, 0.02})}};
+    test("fast: thin sticks, rods, needles and strips stay in closed boxes too");
+    for (const auto& [name, shape] : thin) {
+        for (double speed : {5.0, 20.0}) {
+            const int out = gotOut(shape, 250, speed);
+            CHECK_MSG(out == 0, std::string(name) + " at " + number(speed) + " m/s: " + number(out) + " of 1,000 got out");
+        }
+    }
+    test("fast: thin things that fly to and fro between two tables gain no energy");
+    for (const auto& [name, shape] : thin) {
+        for (double speed : {5.0, 20.0}) {
+            const double gained = mostEnergyGained(shape, 300, speed);
+            CHECK_MSG(gained < 0.001, std::string(name) + " at " + number(speed) + " m/s gained " + number(gained) + " of what they had");
+        }
+    }
+}
+
 void testClosedBox() {
     test("fast: things that fly about in closed boxes at 20 m/s stay in them, small ones, flat ones and fast spinning ones too");
     const int kBoxes = 1000;
@@ -852,6 +895,7 @@ void testClosedBox() {
 void testFast() {
     testTunnelling();
     testClosedBox();
+    testThinInClosedBox();
     testHardHits();
 }
 
@@ -1584,7 +1628,7 @@ int main(int argc, char** argv) {
         std::printf("%llu\n", static_cast<unsigned long long>(isAsked("hinges") ? markOfHinges(isLookedAt) : markOfLivelyScene(isLookedAt)));
         return 0;
     }
-    if (asked == "--timing") return std::max({timeHeap(), timeArm(), timeLooseArms(), timeThingsThatOpen()});
+    if (asked == "--timing") return std::max({timeHeap(), timeArm(), timeLooseArms(), timeThingsThatOpen(), timeArmsThatBeginInside()});
     const bool triesSizes = asked == "--sizes";
     const std::pair<const char*, std::function<void()>> parts[] = {
         {"drop bounce", testFalling}, {"slope tipping", testSlopes},   {"rolling", testRolling},
@@ -1599,6 +1643,7 @@ int main(int argc, char** argv) {
         {"motor", testMotors},        {"supply", testPowerSupply},
         {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
         {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
+        {"began inside", testBeganInside}, {"held from inside", testGripOnWhatBeganInside}, {"lid on things", testLidOnThings},
         {"slide", testSlides},        {"open", testThingsThatOpen},
         {"real arm", testRealRuns},   {"real grip", testRealGrip},
         {"pretend hand", testPretendHand}, {"far off", testHandOff},
