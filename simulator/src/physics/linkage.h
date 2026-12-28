@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "hinge_friction.h"
+#include "hinge_spring.h"
 #include "motor.h"
 #include "rigid.h"
 
@@ -26,6 +27,7 @@ struct Hinge {
     std::optional<Motor> motor;
     int supply = -1;  // Which one feeds the motor, or -1 if it has its volts for itself.
     HingeFriction friction;
+    HingeSpring spring;
     Goal goal;
     bool isOnPath = false;  // It turns as its goal does, whatever is in the way, and past its end stops.
     bool givesWay = false;  // It leaves its path in the step in which something touches its body.
@@ -80,6 +82,7 @@ public:
     void end(bool wasBlow);
 
     Twist twist(int link) const { return twistFor(link, speeds_); }
+    Twist approach(int link) const { return twistFor(link, hasSprings_ ? speedsBefore_ : speeds_); }
     Pose pose(int link) const { return next_.poses[link]; }  // Now. The pushes of a part act on it where it was before `move`.
 
     // What a push would do. It holds until the next question.
@@ -117,6 +120,7 @@ private:
     void addAt(int link, double newtonMetreSeconds);
     bool rubsOnRails(int link) const { return hinge(link).slides && hinge(link).friction.perLoad > 0; }
     double forceOnRails(int slide) const;
+    double springTorque(int link) const;
     void addGains(int link, double newtonMetreSeconds, std::vector<double>& speeds) const;
     void addGainsUpFrom(int link, std::vector<double>& speeds) const;
     void stopAtEnds();
@@ -142,7 +146,7 @@ private:
     std::vector<Vec3> pushedBodies_;         // Each of them, in this part. Only if something rubs on rails.
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
     mutable std::vector<double> gained_, along_;  // The last is what a push does along the way of each link.
-    bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false, hasRails_ = false;
+    bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false, hasRails_ = false, hasSprings_ = false;
 };
 
 }

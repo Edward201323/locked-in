@@ -37,6 +37,7 @@ Linkage::Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, const std::
         const HingeFriction& friction = hinge(link).friction;
         hasDryFriction_ |= (friction.dry > 0 || friction.perLoad > 0) && !hinge(link).isOnPath;
         hasRails_ |= rubsOnRails(link);
+        hasSprings_ |= hinge(link).spring.isThere();
     }
     along_.resize(count());
     place(angles_, now_);
@@ -207,6 +208,7 @@ void Linkage::begin() {
         if (i < ways_) continue;
         pushed_[i] = stoppedBefore_[i] = hinge(i).stopped;
     }
+    for (int i = ways_; hasSprings_ && i < links; ++i) momentum_[i] += springTorque(i) * seconds_;
     mostRubbed_.assign(links, 0);
     for (int i = ways_; hasDryFriction_ && i < links; ++i) {
         const Hinge& own = hinge(i);
@@ -217,6 +219,15 @@ void Linkage::begin() {
         pushed_[i] += own.rubbed;
     }
     settle();
+}
+
+double Linkage::springTorque(int link) const {
+    const Hinge& own = hinge(link);
+    if (!own.spring.isThere()) return 0;
+    const double perSpeed = own.friction.perSpeed, swings = 4 * inertia_.at(link, link) * std::fabs(own.spring.perAngle);
+    const double damped = perSpeed * perSpeed < swings ? perSpeed * perSpeed / swings : 1;
+    const double ahead = angles_[link] + speeds_[link] * seconds_ * (1 + damped) / 2;
+    return own.spring.torqueAt(std::clamp(ahead, own.lowest, own.highest));
 }
 
 // The share of its voltage that a motor would give if there was no limit, by where its hinge is at the end of the part.
