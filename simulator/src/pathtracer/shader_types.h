@@ -11,7 +11,7 @@ SHARED_CONSTANT uint kSamplesPerBatch = 8u;
 SHARED_CONSTANT uint kPixelIndexBits = 24u;
 SHARED_CONSTANT uint kNotFiniteCounters = 4096u;
 SHARED_CONSTANT uint kNearCellsPerFarCell = 4u;
-SHARED_CONSTANT uint kMaxFollowedThings = 125u;
+SHARED_CONSTANT uint kMaxFollowedThings = 1000u;
 SHARED_CONSTANT int kNotThereBefore = -1;
 
 enum BufferIndex {
