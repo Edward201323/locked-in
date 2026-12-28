@@ -27,6 +27,7 @@ const double kMostOfWedged = 50;
 const double kLeadingOut = 20;
 const double kTrialSeconds = 1.5;
 const double kCalm = 0.005;
+const int kFastSteps = 3;
 const int kCalmSteps = 24;
 const double kThingThrown = 1.1;
 const double kThrown = 0.5;
@@ -837,16 +838,53 @@ void World::letPassUntilApart(int baseOfTree) {
             if (nearestOf(body, other).gap < -kWedgedMetres) wedged_.push_back(both);
         }
     }
-    const bool hasWeight = !things.empty() && !isThrown(baseOfTree, -1, true);
-    for (int thing : things) {
+    if (things.empty()) return;
+    const auto touchAgain = [&](int thing) {
         const std::pair<int, int> both = std::minmax({baseOfTree, thing});
         tangled_.erase(std::find(tangled_.begin(), tangled_.end(), both));
-        if (isThrown(baseOfTree, thing, hasWeight)) tangle(baseOfTree, thing);
+    };
+    for (int thing : things) touchAgain(thing);
+    if (!isThrown(baseOfTree, things, true)) return;
+    for (int thing : things) tangle(baseOfTree, thing);
+    const bool fallsAnyway = isThrown(baseOfTree, {}, true);
+    for (int thing : things) {
+        touchAgain(thing);
+        const bool isAlone = things.size() == 1;
+        if ((!isAlone && !isThrown(baseOfTree, {thing}, true)) || (fallsAnyway && !isThrown(baseOfTree, {thing}, false))) continue;
+        tangle(baseOfTree, thing);
     }
 }
 
-bool World::isThrown(int baseOfTree, int thing, bool hasWeight) const {
+void World::keepOnlyWhatTouches(int baseOfTree, const std::vector<int>& things) {
+    std::vector<int> own = things;
+    for (int body = 0; body < bodyCount(); ++body) {
+        if (treeOf(body) == baseOfTree) own.push_back(body);
+    }
+    std::vector<char> stays(bodies_.size());
+    for (int body = 0; body < bodyCount(); ++body) {
+        const int tree = treeOf(body);
+        if (bodies_[body].motion != Motion::Free || stays[tree]) continue;
+        stays[tree] = std::count(own.begin(), own.end(), body) > 0 || std::any_of(own.begin(), own.end(), [&](int each) {
+            const std::pair<int, int> trees = std::minmax({tree, treeOf(each)});
+            return std::count(tangled_.begin(), tangled_.end(), trees) == 0 && nearestOf(each, body).gap < kTangledMetres;
+        });
+    }
+    const auto isOut = [&](const std::pair<int, int>& trees) {
+        const bool staysFirst = stays[trees.first], staysSecond = stays[trees.second];
+        if (staysFirst != staysSecond) bodies_[staysFirst ? trees.second : trees.first].isAside = true;
+        return !staysFirst || !staysSecond;
+    };
+    tangled_.erase(std::remove_if(tangled_.begin(), tangled_.end(), isOut), tangled_.end());
+    for (int body = 0; body < bodyCount(); ++body) {
+        const int tree = treeOf(body);
+        if (bodies_[body].motion == Motion::Free && !stays[tree]) bodies_[body].motion = Motion::Still;
+        bodies_[body].isAside = bodies_[tree].isAside;
+    }
+}
+
+bool World::isThrown(int baseOfTree, const std::vector<int>& things, bool hasWeight) const {
     World trial = *this;
+    trial.keepOnlyWhatTouches(baseOfTree, things);
     if (!hasWeight) trial.settings_.gravity = {};
     for (Hinge& hinge : trial.hinges_) hinge.goal = {hinge.angle, 0}, hinge.speed = 0;
     for (Body& body : trial.bodies_) body.velocity = body.spin = {};
@@ -854,7 +892,8 @@ bool World::isThrown(int baseOfTree, int thing, bool hasWeight) const {
         const double way = length(body.position - body.positionBefore) + length(wayBetween(body.turnBefore, body.turn)) * body.reach;
         return std::max(way * kStepsPerSecond, length(body.velocity) + length(body.spin) * body.reach);
     };
-    double highest = -INFINITY;
+    std::vector<double> highest(things.size(), -INFINITY);
+    std::vector<int> fastSteps(things.size());
     int calmSteps = 0;
     for (int step = 0; step < kTrialSeconds * kStepsPerSecond && calmSteps < kCalmSteps; ++step) {
         trial.step();
@@ -863,12 +902,14 @@ bool World::isThrown(int baseOfTree, int thing, bool hasWeight) const {
             if (treeOf(body) == baseOfTree) fastest = std::max(fastest, speedOf(trial.bodies_[body]));
         }
         if (fastest > kThrown) return true;
-        if (thing >= 0) {
-            const Body& loose = trial.bodies_[thing];
+        for (size_t i = 0; i < things.size(); ++i) {
+            const Body& loose = trial.bodies_[things[i]];
             const double speed = length(loose.position - loose.positionBefore) * kStepsPerSecond;
             const double height = -dot(trial.settings_.gravity, loose.position + loose.positionBefore) / 2;
-            highest = std::max(highest, height);
-            if (speed * speed > kThingThrown * kThingThrown + 2 * (highest - height)) return true;
+            highest[i] = std::max(highest[i], height);
+            const double pushed = speed * speed - 2 * (highest[i] - height);
+            fastSteps[i] = pushed > kThrown * kThrown ? fastSteps[i] + 1 : 0;
+            if (pushed > kThingThrown * kThingThrown || fastSteps[i] > kFastSteps) return true;
             fastest = std::max(fastest, speedOf(loose));
         }
         calmSteps = fastest < kCalm ? calmSteps + 1 : 0;
@@ -1211,6 +1252,7 @@ std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<Moving>& 
     for (size_t i = 0; i < pieces_.size(); ++i) {
         const PlacedPiece& piece = pieces_[i];
         const Body& body = bodies_[piece.body];
+        if (body.isAside) continue;
         Bounds bounds{{-1e300, -1e300, -1e300}, {1e300, 1e300, 1e300}, static_cast<int>(i), {}, 1e100};
         if (piece.shape->kind != Shape::Kind::Floor) {
             const Placed& at = pieces[i].placed;

@@ -258,6 +258,38 @@ int throughLid(int count, double speed) {
 
 }
 
+int timeArmsThatBeginInside() {
+    const double kFast = 17;
+    std::printf("\nPhysics begins with an arm inside a box, and with 60 things beside it.\n");
+    std::printf("%26s %10s %10s\n", "", "middle", "slowest");
+    std::vector<double> times;
+    Random random(4500);
+    while (times.size() < 24) {
+        const std::vector<double> angles = randomAngles(random);
+        ArmScene scene(angles);
+        if (lowestOf(scene) < 0.002) continue;
+        for (int i = 0; i < 60; ++i) {
+            const Vec3 at{-0.45 + 0.022 * (i % 4), -0.05 + 0.022 * (i / 4 % 4), 0.01 + 0.021 * (i / 16)};
+            scene.world.add(bodyOf(physics::box({0.02, 0.02, 0.02}), {at, {}}, physicsOf(kWood)));
+        }
+        const int near = static_cast<int>(random.between(1, 8));
+        const Vec3 at = scene.world.pose(scene.arm.bodyOfLink[near]).position + random.direction() * random.between(0, 0.03);
+        const int box = scene.world.add(bodyOf(physics::box({0.04, 0.04, 0.04}), {at, randomTurn(random)}, physicsOf(kPlastic)));
+        if (at.z < 0.04 || gapToArm(scene, box) > -0.003) continue;
+        double least = 1e300;
+        for (int time = 0; time < 5; ++time) {
+            World world = scene.world;
+            const auto start = std::chrono::steady_clock::now();
+            world.letPassUntilApart(scene.arm.base);
+            least = std::min(least, secondsSince(start) * 1000);
+        }
+        times.push_back(least);
+    }
+    std::sort(times.begin(), times.end());
+    std::printf("%26s %10.3f %10.3f\n", "until the first step", times[times.size() / 2], times.back());
+    return times.back() < kFast ? 0 : 1;
+}
+
 void testGripOnWhatBeganInside() {
     test("held from inside: the gripper holds and raises a block that begins up to 8 mm inside its jaw, and also inside both of its fingers");
     for (const double side : {0.02, 0.03}) {

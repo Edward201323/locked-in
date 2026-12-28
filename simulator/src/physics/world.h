@@ -170,6 +170,7 @@ private:
         Quat turnBefore;
         double stillSeconds = 0;
         bool isAsleep = false;
+        bool isAside = false;
     };
     struct PlacedPiece {
         int body = 0;
@@ -240,7 +241,8 @@ private:
     Nearest nearestOf(int bodyA, int bodyB) const;
     bool carries(int body, int base) const;
     void leadApart();
-    bool isThrown(int baseOfTree, int thing, bool hasWeight) const;
+    bool isThrown(int baseOfTree, const std::vector<int>& things, bool hasWeight) const;
+    void keepOnlyWhatTouches(int baseOfTree, const std::vector<int>& things);
     int inWayOfArmOnPath(int bodyA, int bodyB) const;  // The one of them that is, if it hangs on hinges as well. Or -1.
     void giveWayToWhatTouches();
     void letPassWhatIsCrushed();
