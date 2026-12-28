@@ -43,6 +43,8 @@ Nothing of this is begun. In this order:
 5. Two mixed heaps, 342868508938759 and 459600699747451, where a light ball goes below the floor under something several hundred times as heavy.
 6. Last: long planks in one row that hit hard gain a little energy in 9 of 200 tries, 0.067 J at most. If the cure slows every scene by more than 2 %, leave it.
 
+**A known weak point, left as it is:** about 1 heap of 1 m things in 700 never comes to rest (11 of 7,500 others and 1 of the 2,000 starts of the test's heap are awake after 50 s). Something in it shivers on the spot at 1 to 4 mm/s, and 3 mm/s counts as still. Before the cure it was 79 and 12.
+
 ## 1. The tests on Windows
 95 tests in 21 groups, 0 failed. `--mark` is 3164999402083346149 here, the same in two runs. It need not be the Mac's number, as the two computers round the last digit differently.
 
