@@ -1,7 +1,7 @@
 # SO-101 simulator
 
-1. Never move the real arm and never use `--live` unless the user asks. `streamer/play_on_arm.py` and `streamer/drive_arm.py` move it, and so does the menu: its boxes "Move the real arm" start ticked, so untick them first.
-2. Never send the real arm the pose of the arm on screen while physics is on (`armOnScreen`). With no arm in the scene, nothing is started or sent.
+1. Never move the real arm and never use `--live` unless the user asks. `streamer/play_on_arm.py` and `streamer/drive_arm.py` move it, and so does the menu: its boxes "Move the real arm" start ticked, so untick them before you play, record or drive anything.
+2. The program must never send the real arm the pose of the arm on screen (`armOnScreen`) while physics is on. Without an arm in the scene, it must start no arm script and send no pose.
 3. Never add comments to code.
 4. Work on your own branch in your own folder beside `main` (`git worktree add -b <task> "../<task>" main`), and keep the `main` folder on main. You may merge and push once every test has passed. Never force-push. Don't delete branches, folders, worlds or recordings unless the user asks.
 5. Start every test or render with `tests/turn.sh COMMAND`, and what measures speed or smoothness with `tests/turn.sh --alone COMMAND` and no build beside it. At most two builds at once. While you work, run only the tests of what you changed, and all of them once before merging: `tests/turn.sh python3 tests/run_tests.py`. Never change a test just so that your change passes.
