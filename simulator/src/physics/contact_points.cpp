@@ -290,6 +290,17 @@ void addOnFlatSide(const Placed& flat, const Placed& other, double sign, double 
     keepMostTelling(all.items, all.count, found);
 }
 
+// The corners over a flat side don't show all: a cylinder that leans over its edge, with its lowest point beside it, would sink in.
+// So the nearest point counts too if it is nearer than all of them, and from before it touches, or else it would come and go.
+void addIfNearer(const Nearest& nearest, double farthestGap, ContactPoints& found) {
+    const double kNearer = 0.00001;
+    if (found.count == ContactPoints::kMost || nearest.gap > farthestGap) return;
+    for (int i = 0; i < found.count; ++i) {
+        if (found.points[i].gap < nearest.gap + kNearer) return;
+    }
+    addPoint(found, 0, nearest.middle - found.normal * (nearest.gap / 2), nearest.gap);
+}
+
 Vec3 normalOfFlatSide(const Placed& placed, Vec3 direction) {
     const Vec3 local = intoAxesOf(placed.turn, direction);
     if (placed.shape->faces.empty()) return placed.turn.z * std::copysign(1, local.z);
@@ -323,7 +334,10 @@ ContactPoints contactPoints(const Placed& a, const Placed& b, const Nearest& nea
         const double sign = usesA ? 1 : -1;
         found.normal = normalOfFlatSide(flat, nearest.normal * sign) * sign;
         addOnFlatSide(flat, usesA ? b : a, sign, farthestGap, found);
-        if (found.count > 0) return found;
+        if (found.count > 0) {
+            addIfNearer(nearest, farthestGap, found);
+            return found;
+        }
     }
     found.normal = nearest.normal;
     if (!nearest.isDeep && addAlongEdges(a, b, nearest.gap - gapAlong(a, b, nearest.normal), farthestGap, found)) return found;
