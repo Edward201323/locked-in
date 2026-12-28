@@ -17,6 +17,7 @@
 #include "../kinematics.h"
 #include "../png.h"
 #include "../renderer.h"
+#include "../styles/studio/light_rig.h"
 #include "../udp.h"
 #include "../ui.h"
 #include "arm_in_hand.h"
@@ -335,6 +336,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         testScript.checkAwaitedState(frameStart);
         testScript.runDueStep(frameStart, sinceStart, shortcuts);
         const FrameKeys keys = applyShortcuts(shortcuts, sceneControls, menu.open);
+        editor.lampIsLit(studio::lightRigs()[lightRig].lampCanBeMoved);
 
         const ScriptedPointer scriptedPointer = testScript.takeScriptedPointer(frameStart, sinceStart);
         Pointer pointer = readPointer(window, scriptedPointer, ui, pointerHistory);
@@ -418,7 +420,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         camera.followArm();
         const Viewpoint from = camera.viewpoint();
         touches.now = touches.wanted ? physics.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
-        const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRig, from.up};
+        const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRig, from.up, layout.lampAt};
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
         followLayout(layout, physics, renderer.meshes(), sceneItems);
         listDrawItems(sceneItems, target.shown, linkPosesInRoom, drawItems);

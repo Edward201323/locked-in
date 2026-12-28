@@ -152,7 +152,7 @@ private:
     void makeTableLight(int width, int height);
     void makeEnvironment();
     void drawEnvironment();
-    void switchLight(const LightRig& rig);
+    void switchLight(const SceneView& scene);
     void forgetUnusedMeshes(const Frame& frame);
     void prepareNewMeshes(const Frame& frame);
     void goOnWithOpenness();
@@ -204,7 +204,9 @@ private:
     Programs programs_;
     unsigned int noVertices_ = 0;
     unsigned int rawDepthSampler_ = 0;
-    const LightRig* rig_ = nullptr;
+    std::optional<LightRig> rig_;
+    int rowOfRig_ = 0;
+    std::optional<Vec3> lampOfRig_;
     std::vector<LightPoint> lightPoints_;
     OpennessBaker openness_;
 
@@ -426,10 +428,14 @@ void StudioStyle::makeEnvironment() {
     generateMipmaps(environmentTexture_);
 }
 
-void StudioStyle::switchLight(const LightRig& rig) {
-    if (rig_ == &rig) return;
-    rig_ = &rig;
-    lightPoints_ = lightPoints(rig);
+void StudioStyle::switchLight(const SceneView& scene) {
+    const bool lampIsThere = scene.lampAt.has_value() == lampOfRig_.has_value() &&
+                             (!scene.lampAt || length(*scene.lampAt - *lampOfRig_) == 0);
+    if (rig_ && rowOfRig_ == scene.lightRig && lampIsThere) return;
+    rig_ = lightRigWithLampAt(scene.lightRig, scene.lampAt);
+    rowOfRig_ = scene.lightRig;
+    lampOfRig_ = scene.lampAt;
+    lightPoints_ = lightPoints(*rig_);
     drawEnvironment();
     itemsWhenLit_.clear();
     groundWhenPaperWasLit_.reset();
@@ -1021,7 +1027,7 @@ void StudioStyle::render(const Frame& frame) {
     placeGround(frame);
     fitTableLight();
     resize(frame.width, frame.height);
-    switchLight(lightRigs()[frame.scene.lightRig]);
+    switchLight(frame.scene);
     updateLight(frame);
 
     const Camera camera = cameraOf(frame.scene, frame.width, frame.height, kNearMetres, kFarMetres);

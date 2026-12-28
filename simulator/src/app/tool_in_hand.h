@@ -30,6 +30,12 @@ struct ArrowDrag {
     double partAtBefore;
 };
 
+struct LampDrag {
+    Vec3 lampBefore;
+    Vec3 grabbedAt;
+    Vec3 facing;
+};
+
 // The handle on a side of the part, with the Scale tool.
 struct SideDrag {
     int partId;
@@ -59,7 +65,7 @@ struct RingDrag {
 // The drag was given up, but the mouse is still down.
 struct GivenUp {};
 
-using Grip = std::variant<std::monostate, PressInView, LevelDrag, ArrowDrag, SideDrag, RingDrag, GivenUp>;
+using Grip = std::variant<std::monostate, PressInView, LevelDrag, ArrowDrag, LampDrag, SideDrag, RingDrag, GivenUp>;
 
 struct ToolInHand {
     void take(Tool next) { *this = {next, {}}; }

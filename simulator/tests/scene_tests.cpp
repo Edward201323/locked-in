@@ -428,6 +428,7 @@ SavedScene sceneWithEverything(const std::string& folder) {
     SavedScene saved;
     saved.layout.floorZ = -0.123456789012;
     saved.view = {{{0.1 + 0.2, -1.0 / 3, 0.4}, 2.123456789, -0.3}};
+    saved.layout.lampAt = Vec3{0.1 + 0.7, -1.0 / 7, 0.9};
     Random random(74);
     std::vector<Part>& parts = saved.layout.parts;
     parts = {partOf(PartShape::Box, {0.04, 1.0 / 30, 0.02}), partOf(PartShape::Ball, {0.05, 0.03, 0.08}),
@@ -531,6 +532,11 @@ void testSceneFiles(const std::string& folder) {
     changed = opened.layout;
     changed.parts[0].hasGrid = false;
     CHECK(!wouldBeSavedAlike(changed, saved.layout));
+    changed = opened.layout;
+    changed.lampAt->z = std::nextafter(changed.lampAt->z, 1);
+    CHECK(!wouldBeSavedAlike(changed, saved.layout));
+    changed.lampAt.reset();
+    CHECK(!wouldBeSavedAlike(changed, saved.layout) && !wouldBeSavedAlike(saved.layout, changed));
 
     test("scene file: saving what was opened writes the same files");
     const std::map<std::string, std::string> files = filesIn(path);
@@ -587,6 +593,7 @@ void testSceneFiles(const std::string& folder) {
         {replaced("bounce=\"0", "bounce=\"nan"), "the bounce of part <0> & \"more\" is missing or wrong"},
         {replaced("look=\"Plastic", "look=\"Marble"), "the look of part <0> & \"more\" is missing or wrong"},
         {replaced("floor=\"-0", "floor=\"nan"), "the floor of the world is missing or wrong"},
+        {replaced("<lamp x=\"0", "<lamp x=\"nan"), "the x of the lamp is missing or wrong"},
         {replaced("depth=\"0.6", "depth=\"0.001"), "the depth of part <7> & \"more\" is missing or wrong"},
         {replaced("painted=\"false", "painted=\"maybe"), "the painted of part <8> & \"more\" is missing or wrong"},
         {replaced("follows_arm=\"true", "follows_arm=\"false\" joints=\"1 2"), "the joints of part <10>"},

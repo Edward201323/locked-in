@@ -54,8 +54,11 @@ std::vector<ExplorerRow> allRows(const MenuState& menu, const SceneEditor& edito
     const Part* const picked = editor.selected();
     const std::optional<int> joint = pickedJoint(menu, editor);
     std::vector<ExplorerRow> rows;
-    const TreeRow scene{"Workspace", "Workspace", editor.sceneName(), Icon::World, 0, std::nullopt, !picked};
+    const TreeRow scene{"Workspace", "Workspace", editor.sceneName(), Icon::World, 0, std::nullopt, !editor.hasPicked()};
     rows.push_back({scene});
+    if (editor.canPickLamp()) {
+        rows.push_back({{"Desk lamp", "Desk lamp", "Light", Icon::Lamp, 1, std::nullopt, editor.lampIsPicked()}, SceneEditor::kLamp});
+    }
     for (const Part& part : editor.layout().parts) {
         const Kind kind = kindOf(part.shape);
         const bool isPicked = &part == picked;
@@ -112,7 +115,7 @@ void drawCaption(Column& column, PageContext& context) {
     const double kSaveWidth = 52, kSaveHeight = 24;
     const SceneEditor& editor = context.sceneControls.editor;
     const bool isUnsaved = editor.hasUnsavedChanges();
-    const bool showsButton = isUnsaved && editor.selected();
+    const bool showsButton = isUnsaved && editor.hasPicked();
     const double top = column.y;
     column.caption("Explorer", showsButton ? "" : savedOrNot(editor));
     if (!showsButton) return;

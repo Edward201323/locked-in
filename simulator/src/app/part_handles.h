@@ -15,6 +15,11 @@
 
 std::optional<Grip> gripOnHandle(Tool tool, const Pointer& pointer, const SceneEditor& editor,
                                  const ViewOfScene& view);
+
+bool isOnLamp(const Pointer& pointer, const SceneEditor& editor, const ViewOfScene& view);
+LampDrag lampDragFrom(const Pointer& pointer, const SceneEditor& editor, const ViewOfScene& view);
+void dragLamp(const LampDrag& drag, const Ray& mouse, SceneEditor& editor);
+
 void dragArrow(const ArrowDrag& drag, const Ray& mouse, SceneEditor& editor);
 void dragSide(const SideDrag& drag, const Ray& mouse, SceneEditor& editor);
 void dragRing(RingDrag& drag, const Pointer& pointer, const ViewCamera& camera, ViewSize view, SceneEditor& editor);

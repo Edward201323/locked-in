@@ -56,6 +56,15 @@ public:
     void select(int partId) { selectedId_ = partId; }
     void selectNothing() { selectedId_ = kNoPart; }
 
+    static constexpr int kLamp = -1;
+    void lampIsLit(bool isLit);
+    bool canPickLamp() const { return lampIsLit_; }
+    bool lampIsPicked() const { return selectedId_ == kLamp; }
+    bool hasPicked() const { return selected() || lampIsPicked(); }
+    Vec3 lampAt() const;
+    void moveLampTo(Vec3 wanted, EditId edit);
+    void putLampBack();
+
     // The selected part as it was when the edit that is going on began.
     const Part& selectedBefore(EditId edit) const;
 
@@ -212,6 +221,7 @@ private:
     const std::shared_ptr<const RobotModel> robot_;
     Placement placement_;
     int selectedId_ = kNoPart;
+    bool lampIsLit_ = false;
     int nextId_;
     size_t nextColor_ = 0;
     std::optional<std::vector<double>> armAhead_;

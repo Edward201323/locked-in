@@ -6,6 +6,7 @@
 #include <set>
 
 #include "../openable_part.h"
+#include "../styles/studio/light_rig.h"
 
 const std::vector<NamedColor> kPartColors = {
     {"Red", {0.01, 0.75, 0.85}},   {"Orange", {0.08, 0.80, 0.95}}, {"Yellow", {0.13, 0.75, 0.95}},
@@ -542,6 +543,26 @@ void SceneEditor::addShape(PartShape shape) {
     const size_t colorBefore = nextColor_;
     const std::optional<Part> part = newPartOf(shape);
     if (!part || !addWhereItIsUseful(*part)) nextColor_ = colorBefore;
+}
+
+void SceneEditor::lampIsLit(bool isLit) {
+    lampIsLit_ = isLit;
+    if (!isLit && lampIsPicked()) selectNothing();
+}
+
+Vec3 SceneEditor::lampAt() const { return layout_.lampAt.value_or(studio::usualLampPlace()); }
+
+void SceneEditor::moveLampTo(Vec3 wanted, EditId edit) {
+    const Vec3 to = studio::nearestLampPlace(wanted);
+    if (refusesAsPhysicsIsOn() || length(to - lampAt()) == 0) return;
+    rememberForUndo(edit);
+    layout_.lampAt = to;
+}
+
+void SceneEditor::putLampBack() {
+    if (!layout_.lampAt || refusesAsPhysicsIsOn()) return;
+    rememberForUndo(kWholeEdit);
+    layout_.lampAt.reset();
 }
 
 void SceneEditor::switchGrid() {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,11 +41,18 @@ struct LightRig {
     Vec3 skyColor;
     double skyAtHorizon, skyAddedOverhead;
     Vec3 wallLight;  // What makes the paper glow further back, as a multiple of that in the first row.
+    bool lampCanBeMoved = false;
 };
 
 // A preset of the View page is a row here and nothing else. The simulator starts in the first.
 const std::vector<LightRig>& lightRigs();
 int lightRigNamed(const std::string& name);  // -1 if there is none.
+
+LightRig lightRigWithLampAt(int row, const std::optional<Vec3>& lampAt);
+Vec3 usualLampPlace();
+Vec3 nearestLampPlace(Vec3 wanted);
+const Vec3 kLowestLampPlace{-2, -2, 0.27};
+const Vec3 kHighestLampPlace{2, 2, 2.5};
 
 const int kMostSoftboxes = 2;
 const int kSoftboxPoints = 48;
