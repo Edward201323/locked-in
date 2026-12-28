@@ -11,13 +11,21 @@
 
 namespace {
 
-const char* const kDefaultWorlds[] = {"Pick and place", "Stacking",   "Open things", "Lifting test",
-                                      "Slide test",     "Sorting", "Big heap"};
+const char* const kFirstDefaultWorlds[] = {"Pick and place", "Stacking", "Open things", "Lifting test",
+                                           "Slide test",     "Sorting",  "Big heap"};
 
 std::vector<std::string> defaultWorldsIn(const std::filesystem::path& folder) {
     std::vector<std::string> names;
-    std::copy_if(std::begin(kDefaultWorlds), std::end(kDefaultWorlds), std::back_inserter(names),
-                 [&](const std::string& name) { return isScene(folder / name); });
+    std::error_code ignored;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, ignored)) {
+        if (isScene(entry.path())) names.push_back(entry.path().filename().string());
+    }
+    const auto place = [](const std::string& name) {
+        return std::find(std::begin(kFirstDefaultWorlds), std::end(kFirstDefaultWorlds), name) - std::begin(kFirstDefaultWorlds);
+    };
+    std::sort(names.begin(), names.end(), [&](const std::string& a, const std::string& b) {
+        return std::pair(place(a), a) < std::pair(place(b), b);
+    });
     return names;
 }
 

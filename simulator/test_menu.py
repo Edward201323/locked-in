@@ -2468,11 +2468,11 @@ def lit_choices(picture: pathlib.Path, state: dict, labels) -> list[str]:
 
 
 def world(c, root, port):
-    """The World page: gravity can be set and is saved with the scene. The speed of time is saved too, but is no change to save, and the graph is not ready yet."""
+    """The World page: gravity can be set and is saved with the scene. The speed of time is saved too, but is no change to save."""
     folder = make_folder(root, "world", {})
-    others = ["2×", "½×", "¼×", "Speed", "Height"]
+    others = ["2×", "½×", "¼×"]
     for size in ((1280, 800), (900, 600)):
-        to_the_end = [f"wheel {size[0] - 260} 400 -40", "wait 0.2"]  # The worlds are above gravity and the graph, so one scrolls to them.
+        to_the_end = [f"wheel {size[0] - 260} 400 -40", "wait 0.2"]  # The worlds are above gravity, so one scrolls to it.
         look = lambda name: ["wait 0.1", f"shot {name}", "wait 0.2", f"state {name}"]
         run = simulate(folder, port, [
             "wait 0.3", "click-on World", "wait 0.1", "state page_top", *to_the_end, *look("start"), *(step for place in GRAVITY for step in (f"click-on {place}", *look(place))), "slide Gravity 0.5", *look("half"), "slide Gravity 0", "state least", "slide Gravity 1", "state most",
@@ -2489,9 +2489,9 @@ def world(c, root, port):
         c(f"{what}: the slider goes from 0 to 25 in steps of 0.1", (gravity("least"), gravity("most")) == (0, 25) and abs(gravity("half") - 12.5) < 0.6 and close_to([gravity("half") * 10], [round(gravity("half") * 10)], 1e-6), [gravity(name) for name in ("least", "half", "most")])
         c(f"{what}: with a gravity that no place has, none is lit", lit_choices(folder / "half.png", run["half"], GRAVITY) == [], lit_choices(folder / "half.png", run["half"], GRAVITY))
         c(f"{what}: each drag of the slider is one step to undo", [gravity(f"undone_{n}") for n in (1, 2, 3)] == [0, gravity("half"), 24.8], [gravity(f"undone_{n}") for n in (1, 2, 3)])
-        c(f"{what}: the graph is there and says that it is not ready", set(others) <= set(controls(run["page_top"])) and says(run["start"], "Not ready yet"), texts(run["start"]))
+        c(f"{what}: the speed of time can be picked, and there is no graph", set(others) <= set(controls(run["page_top"])) and not {"Graph", "Speed", "Height"} & set(controls(run["page_top"])) and not says(run["start"], "Not ready yet"), texts(run["start"]))
         same = [key for key in run["undone_3"] if key in ("page", "shown", "parts", "gravity", "undo_steps", "controls", "source", "status")]
-        c(f"{what}: the speed of time and the graph change nothing in the scene", all(run["others"][key] == run["undone_3"][key] for key in same) and len(same) >= 7, {key: run["others"][key] for key in same if run["others"][key] != run["undone_3"][key]})
+        c(f"{what}: the speed of time changes nothing in the scene", all(run["others"][key] == run["undone_3"][key] for key in same) and len(same) >= 7, {key: run["others"][key] for key in same if run["others"][key] != run["undone_3"][key]})
         c(f"{what}: time goes at its usual speed until another is picked", (run["start"]["time_speed"], run["others"]["time_speed"]) == ("1", "0.25"), (run["start"]["time_speed"], run["others"]["time_speed"]))
         for name, state in run.states.items(): is_tidy(c, f"{what}, {name}", state)
 

@@ -82,6 +82,7 @@ struct RecordingAndTable {
 struct WorldsState {
     std::string picked;
     ListScroll scroll;
+    ListScroll defaultScroll;
     bool renaming = false;
     std::string nameField;
     bool asksToDelete = false;

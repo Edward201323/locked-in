@@ -40,42 +40,14 @@ void drawTimeSpeed(Column& column, ScenePhysics& physics) {
     column.y += kSectionGap - kGap;
 }
 
-// The graph is not connected yet, so this shows how it will look and cannot be used.
-void drawGraph(Column& column) {
-    const double kChoiceWidth = 170;
-    const double kHeight = 118;
-    const int kRows = 3, kColumns = 5;
-    const Color kGridLine = theme::hex(0x30353C);
-    Ui& ui = column.ui;
-    ui.caption(column.left, column.y, kChoiceHeight, "Graph");
-    ui.segmentedChoice(column.left + column.width - kChoiceWidth, column.y, kChoiceWidth, kChoiceHeight,
-                       {"Speed", "Height"}, 0, false);
-    column.y += kChoiceHeight + kGap;
-    const double right = column.left + column.width, bottom = column.y + kHeight;
-    ui.rect(column.left, column.y, column.width, kHeight, theme::field, 6);
-    for (int row = 1; row < kRows; ++row) {
-        const double y = column.y + row * kHeight / kRows;
-        ui.line(column.left, y, right, y, 1, kGridLine);
-    }
-    for (int i = 1; i < kColumns; ++i) {
-        const double x = column.left + i * column.width / kColumns;
-        ui.line(x, column.y, x, bottom, 1, kGridLine);
-    }
-    const std::string words = "Not ready yet";
-    const double kRoomAround = 7, kWordsHeight = 22;
-    const double wide = ui.textWidth(words, theme::textSize);
-    const double wordsLeft = column.left + (column.width - wide) / 2, wordsTop = column.y + (kHeight - kWordsHeight) / 2;
-    ui.rect(wordsLeft - kRoomAround, wordsTop, wide + 2 * kRoomAround, kWordsHeight, theme::field);
-    ui.textInRow(wordsLeft, wordsTop, kWordsHeight, words, theme::textSize, theme::dim);
-    column.y = bottom + kSectionGap;
-}
-
 }
 
 void drawWorldPage(Column& column, PageContext& context) {
+    Ui& ui = column.ui;
+    ui.clip(0, 0, context.frame.windowWidth, context.frame.view.height - kListHeadHeight);
     drawWorlds(column, context);
+    ui.unclip();
     drawDefaultWorlds(column, context);
     drawGravity(column, context.sceneControls.editor);
     drawTimeSpeed(column, context.sceneControls.physics);
-    drawGraph(column);
 }
