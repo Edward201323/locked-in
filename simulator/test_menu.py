@@ -2964,7 +2964,7 @@ def build_robots(c, root, port):
     of = lambda name: [thing for thing, part in things(run[name]).items() if part.shape == "so101"]
     c("the Toolbox adds a whole robot", of("added") == ["SO-101", "SO-101-2"] and run["added"]["picked"] == "SO-101-2", run["added"]["parts"])
     c("... that does not follow the arm", now("added", "SO-101").follows_arm and not now("added").follows_arm, run["added"]["parts"])
-    c("... and has no size or color to change", not {"Part width", "Material", "Red"} & set(controls(run["added"])) and {"Part X", "Turn about Z", "Copy", "Delete"} <= set(controls(run["added"])), run["added"]["controls"])
+    c("... and has a color, but no size and no material to change", not {"Part width", "Material"} & set(controls(run["added"])) and {"Red", "Plain", "Part X", "Turn about Z", "Copy", "Delete"} <= set(controls(run["added"])), run["added"]["controls"])
     c("it can be moved and turned", close_to(now("placed").place[:2], [-60, 20]) and close_to(now("placed").turns, [0, 0, 40]), now("placed"))
     c("... copied, deleted and brought back", of("copied") == of("undone") == ["SO-101", "SO-101-2", "SO-101-3"] and of("deleted") == ["SO-101", "SO-101-2"] and run["undone"]["parts"] == run["copied"]["parts"], run["undone"]["parts"])
     c("... and dragged", now("dragged").place[:2] != now("deleted").place[:2], now("dragged").place)
