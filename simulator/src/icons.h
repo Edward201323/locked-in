@@ -25,6 +25,7 @@ enum class Icon {
     Table,
     Mesh,
     Joint,
+    Lamp,
     Hide,
     Show,
     Right,

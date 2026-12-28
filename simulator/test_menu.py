@@ -58,7 +58,7 @@ GRID = "10 cm grid (G)"
 SERVOS = "Servos|Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM = "SO-101|Follow live arm|" + SERVOS + "|Move the real arm|Edit servos / move gripper"
 SERVOS_IN_USE = "SO-101|Follow live arm|" + SERVOS + "|Gripper target"
-VIEW = "View|Camera|Home (1)|Front (2)|Side (3)|Top (4)|Wrist (5)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|" + GRID + "|Show touches"
+VIEW = "View|Camera|Home (1)|Front (2)|Side (3)|Top (4)|Wrist (5)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|Show touches"
 PHYSICS_BAR = "Play physics|Reset"
 RAIL = "Home|Toolbox|World|Arm|Recordings|View|Keys|Hide menu"
 
@@ -426,11 +426,11 @@ def idle_views_pictures(c, root, port):
     for n, name in enumerate(("home", "front", "side", "top"), 1):
         c(f"{n} on the number pad does so too", run[f"keypad_{n}"]["eye"] == run[name]["eye"] and run[f"keypad_{n}"]["pitch_deg"] == run[name]["pitch_deg"], run[f"keypad_{n}"]["eye"])
     c("5 looks from the wrist, on the number pad too", (run["wrist"]["from_wrist"], run["keypad_5"]["from_wrist"]) == ("1", "1"), (run["wrist"]["from_wrist"], run["keypad_5"]["from_wrist"]))
-    c("R does nothing", run["after_r"]["eye"] == run["before_r"]["eye"] == run["top"]["eye"] and run["after_r"]["shown"] == "View", (run["before_r"]["eye"], run["after_r"]["eye"]))
+    c("R does nothing without a new object", run["after_r"]["eye"] == run["before_r"]["eye"] == run["top"]["eye"] and run["after_r"]["shown"] == "View", (run["before_r"]["eye"], run["after_r"]["eye"]))
     listed_keys = [text.words for text in texts(run["keys_page"])]
-    for key, what in (*zip("12345", ("Home view", "Front view", "Side view", "Top view", "Wrist view, then the next arm's")), ("Esc", "Let go, or say no to a question")):
+    for key, what in (*zip("12345", ("Home view", "Front view", "Side view", "Top view", "Wrist view, then the next arm's")), ("R", "Turn a new object by 90°"), ("Esc", "Let go, or say no to a question")):
         c(f"the list of keys says what {key} does", key in listed_keys and listed_keys[listed_keys.index(key) + 1] == what, listed_keys)
-    c("... and nothing of R or of quitting", not any(re.search(r"\bR\b|[Qq]uit", words) for words in listed_keys), listed_keys)
+    c("... and nothing of quitting", not any(re.search(r"[Qq]uit", words) for words in listed_keys), listed_keys)
     c("the home view is where the camera started", run["home"]["eye"] == idle["eye"], run["home"]["eye"])
 
     width, height = (int(v) for v in idle["window"].split())
@@ -2848,7 +2848,7 @@ def build_fields(c, root, port):
     folder = make_folder(root, "build-fields", {})
     write_stl(folder / "sheet.stl", [tuple((x * 200, y * 100, z * 0.01) for x, y, z in triangle) for triangle in wedge(1, 1, 1)])
     write_stl(folder / "slow.stl", wedge(), times=40000)
-    width_field = (1013, 583)
+    width_field = (1013, 610)
     run = simulate(folder, port, [
         "wait 0.3", "click-on table", "wait 0.1", f"drag {width_field[0]} {width_field[1]} {width_field[0] + 40} {width_field[1]}", "wait 1.6", "state dragged_number",
         f"click {width_field[0]} {width_field[1]}", "wait 0.2", "state clicked_number", "type ^70", "key enter", "state typed_number",
@@ -2944,7 +2944,7 @@ def build_files(c, root, port):
     c("the window never waits for a file", longest_frame_ms(log) < 400, f"{longest_frame_ms(log):.0f} ms in one frame")
 
 
-def ring(outer=30, inner=15, high=10, sides=48):
+def ring(outer=30, inner=15, high=60, sides=48):
     """A flat ring with its hole along z."""
     rim = lambda i, radius, z: (radius * math.cos(2 * math.pi * i / sides), radius * math.sin(2 * math.pi * i / sides), z)
     triangles = []
@@ -2966,8 +2966,8 @@ def build_touching(c, root, port):
     write_stl(folder / "ring.stl", ring())
     drag = lambda part, across, down: [f"dragpart {part} {across} {down}", "wait 1.6"]
     run = simulate(folder, port, [
-        "wait 0.3", *table_with(**SLAB), "click-on + Part", *typed("Part X", "22"), "click-on + Part", *typed("Part X", "30"), *typed("Part Y", "-8"), *typed("Part width", "2"), *typed("Part depth", "16"), "state wall",
-        *drag("box-1", 200, 0), "state against", *drag("box-1", 60, 0), "state still_against", "click-on Undo", "click-on Undo", "state back",
+        "wait 0.3", *table_with(**SLAB), "click-on + Part", *typed("Part X", "22"), "click-on + Part", *typed("Part X", "30"), *typed("Part Y", "-8"), *typed("Part width", "2"), *typed("Part depth", "16"), *typed("Part height", "8"), "state wall",
+        *drag("box-1", 200, 0), "state against", *drag("box-1", 60, 0), "state still_against", "click-on Undo", "click-on Undo", "state back", "click-on box-2", *typed("Part height", "4"), "click-on box-1",
         # on top of the wall, and what stands on something goes with it
         "liftpart 90", "wait 1.6", "state lifted", *typed("Part X", "30"), *typed("Part Y", "-8"), "click-on Put down", "state on_wall", "liftpart -150", "wait 1.6", "state pushed_down",
         "click-on box-2", *typed("Part height", "7"), "state higher_wall", *typed("Part height", "3"), "state lower_wall", "click-on Undo", "click-on Undo", "state wall_undone",
@@ -2983,7 +2983,7 @@ def build_touching(c, root, port):
     c.ran_clean(run)
     nothing_overlaps(c, run)
     box = lambda name, part="box-1": parts(run[name])[part]
-    c("a box that is dragged against a wall stops at it", close_to([box("against").place[0]], [30 - 1 - 2], 0.01), box("against").place)
+    c("a box that is dragged against a high wall stops at it", close_to([box("against").place[0]], [30 - 1 - 2], 0.01), box("against").place)
     c("... and slides along it", box("against").place[1] > box("wall").place[1] + 2, (box("wall").place, box("against").place))
     c("... for as long as it is dragged", close_to([box("still_against").place[0]], [27], 0.01) and box("still_against").place[1] > box("against").place[1] + 1, box("still_against").place)
     c("... and each drag is one step to undo", run["back"]["parts"] == run["wall"]["parts"], run["back"]["parts"])
@@ -3001,7 +3001,7 @@ def build_touching(c, root, port):
     c("a thin part goes through the hole of a ring onto the table", close_to(box("in_ring", "cylinder-1").place, [22, -8, 3], 0.01), box("in_ring", "cylinder-1").place)
     moved = math.dist(box("held_by_ring", "cylinder-1").place[:2], [22, -8])
     c("... where it can only move as far as the hole is wide", 0.1 < moved < 0.3, moved)
-    c("... and one that is too thick stays on top of it", close_to([box("on_ring", "cylinder-1").place[2]], [4], 0.06), box("on_ring", "cylinder-1").place)
+    c("... and one that is too thick stays on top of it", close_to([box("on_ring", "cylinder-1").place[2]], [9], 0.06), box("on_ring", "cylinder-1").place)
 
 
 def build_tables(c, root, port):

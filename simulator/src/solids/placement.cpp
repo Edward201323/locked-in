@@ -287,6 +287,7 @@ Placement::Drag Placement::beginDrag(const SceneLayout& layout, const Part& part
 
 std::optional<Part> Placement::steppedTo(const SceneLayout& layout, const Part& part, double rise, Vec3 way, const Drag& drag) {
     const double kSmallestStepMetres = 0.0001;
+    const double kSunkAtAnEdgeMetres = 0.005;
     if (rise > 0 && straightWay(layout, part, {0, 0, rise}).stoppedBy) return std::nullopt;
     Part there = part;
     there.upMetres += rise;
@@ -298,7 +299,9 @@ std::optional<Part> Placement::steppedTo(const SceneLayout& layout, const Part& 
     const bool isTooHigh = landedUp > std::max(part.upMetres + kLowMetres, drag.upAtStart) + kSmallestStepMetres;
     if (rise > 0 && (landsOnRobot || isTooHigh)) return std::nullopt;
     const bool isTooDeep = landedUp < std::min(part.upMetres - kLowMetres, drag.upAtStart) - kSmallestStepMetres;
-    const double wantedUp = isTooDeep || landsOnRobot ? part.upMetres : landedUp;
+    const bool sankAtAnEdge = part.upMetres < drag.upAtStart && drag.upAtStart - part.upMetres < kSunkAtAnEdgeMetres;
+    const double keptUp = sankAtAnEdge ? drag.upAtStart : part.upMetres;
+    const double wantedUp = isTooDeep || landsOnRobot ? keptUp : landedUp;
     there.upMetres = std::fabs(wantedUp - part.upMetres) < kSmallestStepMetres ? part.upMetres : wantedUp;
     if (there.upMetres != part.upMetres && isInFloor(there)) return std::nullopt;
     return there;

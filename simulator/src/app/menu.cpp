@@ -355,7 +355,7 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.worlds.renaming = false;
     } else if (onScenePage && menu.build.choosingMaterial) {
         menu.build.choosingMaterial = false;
-    } else if (onScenePage && editor.selected()) {
+    } else if (onScenePage && editor.hasPicked()) {
         editor.selectNothing();
     } else if (session.countingDown()) {
         session.cancelCountdown();

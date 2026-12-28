@@ -53,4 +53,5 @@ struct SceneView {
     double verticalFovRadians = 0.6;
     int lightRig = 0;  // Its row in studio::lightRigs().
     Vec3 up{0, 0, 1};  // What stands upright in the picture.
+    std::optional<Vec3> lampAt = std::nullopt;
 };

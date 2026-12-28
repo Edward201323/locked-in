@@ -192,7 +192,10 @@ void writeScene(std::ostream& out, const StateSources& from) {
             << held->part.yMetres * 100 << " " << held->part.upMetres * 100 << ":" << held->part.turnDegrees.z << ":" << held->whyNot;
     }
     out << "\n";
-    out << "picked=" << (editor.selected() ? editor.selected()->name : "") << "\n";
+    out << "picked=" << (editor.lampIsPicked() ? "Desk lamp" : editor.selected() ? editor.selected()->name : "") << "\n";
+    const Vec3 lamp = editor.lampAt();
+    out << "lamp=" << lamp.x * 100 << " " << lamp.y * 100 << " " << lamp.z * 100 << "\n";
+    out << "lamp_was_moved=" << editor.layout().lampAt.has_value() << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
     if (editor.selected()) {
         // Along the axes of the part: the lowest and the highest corner of the frame that is drawn around it.

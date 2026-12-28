@@ -147,6 +147,7 @@ Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
         return {"Click where " + editor.partToPlace()->part.name + " should stand. R turns it, Esc lets go of it.", false};
     }
     if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
+    if (editor.lampIsPicked()) return {"Drag the lamp to move it, or pull an arrow to slide it that way.", false};
     if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
     const std::string& name = editor.selected()->name;
     if (editor.selectedHangsInTheAir()) {

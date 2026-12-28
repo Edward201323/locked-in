@@ -88,6 +88,7 @@ double between(std::mt19937& random, double low, double high) { return low + (hi
 bool touchesTheFoldedArm(const Part& thing) {
     const double kFreeMetres = 0.002;
     static thread_local Placement placement;
+    placement.setArmJoints(modelJointsFor(start().arm, kFoldedPose));
     SceneLayout both = start().layout;
     both.parts = {*start().layout.arm(), thing};
     Part& nearly = both.parts.back();
