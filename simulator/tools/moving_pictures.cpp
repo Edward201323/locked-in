@@ -63,6 +63,7 @@ struct Scene {
     double cameraTurnDegrees = 0;                           // To and fro.
     bool armStands = false;
     bool hasMetalParts = false;
+    int arms = 1;
 };
 
 // The parts of the demo in which the wrist looks along the table, swings, rolls fast and looks down at it.
@@ -76,9 +77,12 @@ const std::map<std::string, Scene> kScenes = {
     {"home-work", {false, 5.0}},
     {"home-swing", {false, 12.2}},
     {"side-swing", {false, 15.4, -90, 12}},
+    {"front-work", {false, 5.0, 0, 12}},
+    {"top-work", {false, 5.0, -90, 89}},
     {"near-turn", {false, 24.6, -35, 24, 0.5, 9, true}},
     {"close-turn", {false, 24.6, -35, 24, 0.2, 9, true}},
     {"metal-work", {false, 5.0, -35, 24, 0.6, 0, false, true}},
+    {"four-arms", {false, 5.0, -35, 24, 1.4, 0, false, false, 4}},
 };
 
 double msSince(Clock::time_point from) {
@@ -184,8 +188,12 @@ public:
     std::shared_ptr<const pathtracer::World> at(const Scene& scene, double t) {
         const std::vector<Mat4> links = linksAt(scene, t);
         std::vector<DrawItem> items = still_;
-        for (const Piece& piece : parts_) {
-            items.push_back({piece.mesh, links[piece.link] * piece.linkFromMesh, {}, piece.role, nullptr});
+        const double kMetresApart = 0.32;
+        for (int arm = 0; arm < scene.arms; ++arm) {
+            const Mat4 aside = translation({0, (arm - (scene.arms - 1) / 2.0) * kMetresApart, 0});
+            for (const Piece& piece : parts_) {
+                items.push_back({piece.mesh, aside * links[piece.link] * piece.linkFromMesh, {}, piece.role, nullptr});
+            }
         }
         return set_.arrange(items, meshes_, light_);
     }
