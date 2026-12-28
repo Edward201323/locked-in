@@ -36,11 +36,14 @@ const int kSlabLightHeight = 400;
 const int kMostStandBlocks = 8;
 const int kTableDomeDivisor = 4;
 const int kPaperLightSize = 1152;
+const int kCoarsePaperDivisor = 3;
 const int kArmAndObjectsShadowSize = 288;
 const int kPatchLightSize = 512;
 const int kEnvironmentWidth = 256;
 const int kEnvironmentHeight = 128;
 const int kEnvironmentLevels = 6;
+const int kEnvironmentRays = 1024;
+const int kCoarseEnvironmentRays = 128;
 const int kSamplesPerPixel = 4;
 const int kReflectionDivisor = 3;
 const int kGlowDivisor = 4;
@@ -152,7 +155,9 @@ private:
     void makeTableLight(int width, int height);
     void makeEnvironment();
     void drawEnvironment();
-    void switchLight(const SceneView& scene);
+    enum class LightDetail { Coarse, Full };
+    void followLight(const Frame& frame);
+    void switchLight(LightDetail detail);
     void forgetUnusedMeshes(const Frame& frame);
     void prepareNewMeshes(const Frame& frame);
     void goOnWithOpenness();
@@ -207,6 +212,8 @@ private:
     std::optional<LightRig> rig_;
     int rowOfRig_ = 0;
     std::optional<Vec3> lampOfRig_;
+    double lampMovedAt_ = 0;
+    bool isLightCoarse_ = false;
     std::vector<LightPoint> lightPoints_;
     OpennessBaker openness_;
 
@@ -220,7 +227,7 @@ private:
     TextureTarget tableDome_;
     TextureTarget tableSoftboxLightAndBlockerHeight_;
     TextureTarget tableLight_;
-    TextureTarget paperLight_;
+    TextureTarget paperLight_, coarsePaperLight_;
     TextureTarget unblockedByArmAndObjects_;
     PaperPatch patch_;
     unsigned int environmentTexture_ = 0;
@@ -243,6 +250,12 @@ void setDefaultsOfMissingAttributes() {
 void drawIndexed(const IndexedMesh& mesh) {
     glBindVertexArray(mesh.vertexArray);
     glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
+}
+
+void copyPicture(const Target& from, const Target& to, GLenum filter) {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, from.framebuffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to.framebuffer);
+    glBlitFramebuffer(0, 0, from.width, from.height, 0, 0, to.width, to.height, GL_COLOR_BUFFER_BIT, filter);
 }
 
 bool isPlatform(const DrawItem& item) {
@@ -383,6 +396,7 @@ bool StudioStyle::init(std::string& error) {
     makeRawDepthSampler();
     makeTableLight(kSlabLightWidth, kSlabLightHeight);
     paperLight_ = makeColorTarget(kPaperLightSize, kPaperLightSize, kHdrColor, GL_LINEAR_MIPMAP_LINEAR);
+    coarsePaperLight_ = makeColorTarget(kPaperLightSize / kCoarsePaperDivisor, kPaperLightSize / kCoarsePaperDivisor, kHdrColor, GL_LINEAR);
     unblockedByArmAndObjects_ = makeColorTarget(kArmAndObjectsShadowSize, kArmAndObjectsShadowSize, kHdrGray,
                                                 GL_LINEAR_MIPMAP_LINEAR);
     generateMipmaps(paperLight_.texture);
@@ -428,13 +442,26 @@ void StudioStyle::makeEnvironment() {
     generateMipmaps(environmentTexture_);
 }
 
-void StudioStyle::switchLight(const SceneView& scene) {
+void StudioStyle::followLight(const Frame& frame) {
+    const double kLampRestsAfterSeconds = 0.25;
+    const SceneView& scene = frame.scene;
+    const bool isSameRig = rig_ && rowOfRig_ == scene.lightRig;
     const bool lampIsThere = scene.lampAt.has_value() == lampOfRig_.has_value() &&
                              (!scene.lampAt || length(*scene.lampAt - *lampOfRig_) == 0);
-    if (rig_ && rowOfRig_ == scene.lightRig && lampIsThere) return;
+    if (isSameRig && lampIsThere) {
+        const bool lampRests = std::fabs(frame.seconds - lampMovedAt_) > kLampRestsAfterSeconds;
+        if (isLightCoarse_ && lampRests) switchLight(LightDetail::Full);
+        return;
+    }
     rig_ = lightRigWithLampAt(scene.lightRig, scene.lampAt);
     rowOfRig_ = scene.lightRig;
     lampOfRig_ = scene.lampAt;
+    lampMovedAt_ = frame.seconds;
+    switchLight(isSameRig ? LightDetail::Coarse : LightDetail::Full);
+}
+
+void StudioStyle::switchLight(LightDetail detail) {
+    isLightCoarse_ = detail == LightDetail::Coarse;
     lightPoints_ = lightPoints(*rig_);
     drawEnvironment();
     itemsWhenLit_.clear();
@@ -448,6 +475,7 @@ void StudioStyle::drawEnvironment() {
     setNumber(programs_.environment, "uSkyAtHorizon", rig_->skyAtHorizon);
     setNumber(programs_.environment, "uSkyAddedOverhead", rig_->skyAddedOverhead);
     setVector(programs_.environment, "uLightOnMiddle", lightOnMiddle(*rig_));
+    setInteger(programs_.environment, "uRays", isLightCoarse_ ? kCoarseEnvironmentRays : kEnvironmentRays);
     const std::vector<Softbox>& boxes = rig_->softboxes;
     setInteger(programs_.environment, "uBoxCount", static_cast<int>(boxes.size()));
     for (size_t i = 0; i < boxes.size(); ++i) {
@@ -742,7 +770,8 @@ void StudioStyle::lightPaper() {
     useTexture(program, "uPaperLight", kPaperLightUnit, textureNeverDrawnInto());
     if (!patchHoldsAllShadows()) drawStage(program, kArmAndObjectsStage, unblockedByArmAndObjects_.target);
     if (!groundWhenPaperWasLit_ || !(ground_ == *groundWhenPaperWasLit_)) {
-        drawStage(program, kOnlyTableStage, paperLight_.target);
+        drawStage(program, kOnlyTableStage, isLightCoarse_ ? coarsePaperLight_.target : paperLight_.target);
+        if (isLightCoarse_) copyPicture(coarsePaperLight_.target, paperLight_.target, GL_LINEAR);
         generateMipmaps(paperLight_.texture);
         groundWhenPaperWasLit_ = ground_;
     }
@@ -996,12 +1025,6 @@ void StudioStyle::drawPaper(const Camera& camera, const ViewPoint& from) {
     glDepthFunc(GL_LESS);
 }
 
-void copyPicture(const Target& from, const Target& to, GLenum filter) {
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, from.framebuffer);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to.framebuffer);
-    glBlitFramebuffer(0, 0, from.width, from.height, 0, 0, to.width, to.height, GL_COLOR_BUFFER_BIT, filter);
-}
-
 void StudioStyle::developPicture(const Frame& frame) {
     const unsigned int program = programs_.develop;
     const int kPictureUnit = 0;
@@ -1027,7 +1050,7 @@ void StudioStyle::render(const Frame& frame) {
     placeGround(frame);
     fitTableLight();
     resize(frame.width, frame.height);
-    switchLight(frame.scene);
+    followLight(frame);
     updateLight(frame);
 
     const Camera camera = cameraOf(frame.scene, frame.width, frame.height, kNearMetres, kFarMetres);

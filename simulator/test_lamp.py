@@ -171,7 +171,22 @@ def highlight_follows(c, root, port):
         c(f"{style}: the spot moves with the lamp", spots_apart > 0.25, f"{spots_apart:.2f} of its radius")
 
 
-SCENARIOS = [moved_and_saved, shadow_falls_where_it_should, highlight_follows]
+def rests_in_full(c, root, port):
+    """While the lamp moves its light is worked out more coarsely. Once it rests the picture is the one of a world that was opened with it there."""
+    folder = M.make_folder(root, "rests", {})
+    write_with_high_table(folder, "bench", [Y.part("block", "box", (0.05, 0.05, 0.05), (0.25, 0.14, HIGH_TABLE / 100))])
+    looked_at = ["click-on View", "wait 0.6"]
+    run = M.simulate(folder, port, [*Y.open_scene("bench"), *LIT, *PICKED, "draghandle lamp -120 60", "wait 2", *M.save_as("lit"), *looked_at, "shot rests", "wait 0.2", "state rests", "click-on Light: Studio", "wait 0.1", "click-on Home", *M.NEW, *Y.open_scene("lit"), *looked_at, "shot opened", "wait 0.2",
+                                    "state opened", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    rests, opened = (M.png_pixels(folder / f"{name}.png") for name in ("rests", "opened"))
+    across = int(M.number(run["rests"], "view_width") * rests[1] / M.numbers(run["rests"], "window")[1])
+    rows = range(rests[1] // 6, rests[1] * 5 // 6)
+    differing = sum(a != b for k in rows for a, b in zip(rests[2][k][:3 * across], opened[2][k][:3 * across]))
+    c("at rest it is as if the world had been opened with the lamp there", near(place(run["rests"]), place(run["opened"]), 1e-3) and differing == 0, f"{differing} values differ")
+
+
+SCENARIOS = [moved_and_saved, shadow_falls_where_it_should, highlight_follows, rests_in_full]
 
 
 if __name__ == "__main__":
