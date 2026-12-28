@@ -752,6 +752,41 @@ void testOlderSceneFiles(const std::string& folder) {
     CHECK(opened.layout.parts[std::size(kPartMaterials)].look == kPlastic.look);
 }
 
+void testColorsOfRobots(const std::string& folder) {
+    test("scene file: each robot keeps its color, and one without a color, or from before they had any, is plain");
+    const std::string path = folder + "/scene-with-colored-robots";
+    SavedScene saved{startingLayout(loaded().robot), sceneWithEverything(folder).view};
+    std::vector<Part>& parts = saved.layout.parts;
+    CHECK(!parts[0].isPainted && !paintOfPrintedPieces(parts[0]));
+    Part other = parts[0];
+    other.followsArm = false;
+    other.joints = loaded().robot->foldedJoints;
+    other.yMetres = 0.4;
+    parts.push_back(other);
+    parts.push_back(other);
+    parts[0].isPainted = parts[2].isPainted = true;
+    parts[0].color = {0.123456789, 0.7, 0.9};
+    parts[2].color = {0.6, 0.5, 0.4};
+    SavedScene opened;
+    std::string error;
+    CHECK_MSG(saveScene(path, saved, error), error);
+    CHECK_MSG(open(path, opened, error), error);
+    CHECK(wouldBeSavedAlike(opened.layout, saved.layout) && opened.layout.parts.size() == 4);
+    if (opened.layout.parts.size() != 4) return;
+    CHECK(paintOfPrintedPieces(opened.layout.parts[0]) && paintOfPrintedPieces(opened.layout.parts[2]) && !paintOfPrintedPieces(opened.layout.parts[3]));
+    CHECK(length(*paintOfPrintedPieces(opened.layout.parts[0]) - *paintOfPrintedPieces(opened.layout.parts[2])) > 0.1);
+    SceneLayout changed = opened.layout;
+    changed.parts[2].color.hue = 0.7;
+    CHECK(!wouldBeSavedAlike(changed, saved.layout) && haveSameSurroundings(changed, saved.layout));
+
+    const std::regex colorOfRobot("(<part [^>]*shape=\"so101\"[^>]*) painted=\"[^>]*\" brightness=\"[^\"]*\"");
+    const std::string withColors = readFile(path + "/scene.xml"), without = std::regex_replace(withColors, colorOfRobot, "$1");
+    CHECK(without.size() < withColors.size());
+    writeFile(path + "/scene.xml", without);
+    CHECK_MSG(open(path, opened, error), error);
+    for (const Part& part : opened.layout.parts) CHECK_MSG(!part.isPainted, part.name);
+}
+
 void testMaterials(const std::string& folder) {
     test("scene: a part weighs its volume times its density");
     const auto weigh = [](Part part, double density) {
@@ -923,6 +958,7 @@ void testScenes(const std::string& folder) {
     testTable();
     testParts(folder);
     testMaterials(folder);
+    testColorsOfRobots(folder);
     testProtection();
     testPartFiles(folder);
     testSeveralFilesAsOnePart(folder);

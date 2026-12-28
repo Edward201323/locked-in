@@ -181,6 +181,7 @@ SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot) {
     arm.shape = PartShape::Robot;
     arm.robot = robot;
     arm.followsArm = true;
+    arm.isPainted = false;
     arm.upMetres = kFirstTable.sizeMetres.z;
     giveUsualMaterial(arm);
     Part table = kFirstTable;

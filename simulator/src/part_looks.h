@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "part_mesh.h"
@@ -15,6 +16,7 @@ struct PartLook {
 };
 
 std::vector<PartLook> looksOf(const Part& part);
+std::optional<Vec3> paintOfPrintedPieces(const Part& robot);
 
 // Dark linoleum on plywood.
 bool hasTableTopsOwnLook(const Part& part);

@@ -36,7 +36,7 @@ struct Part {
     PartShape shape = PartShape::Box;
     std::shared_ptr<const ReadyMesh> stl;  // Only for PartShape::Stl. Its middle is at the origin.
 
-    // Only for PartShape::Robot, which has no size and no color of its own.
+    // Only for PartShape::Robot, which has no size of its own.
     std::shared_ptr<const RobotModel> robot;
     bool followsArm = false;     // At most one robot in the scene does: it moves as the real arm, a recording or the sliders do.
     std::vector<double> joints;  // How any other robot stands.

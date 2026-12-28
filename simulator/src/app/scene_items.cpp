@@ -78,10 +78,11 @@ std::vector<PartLook> standOf(const Part& table) {
 void showRobot(const Part& part, double floorZ, const std::vector<ArmPart>& pieces, std::vector<ItemOfPart>& items) {
     const std::vector<Mat4> links = part.robot->linkPoses(part.joints);
     const Mat4 place = worldFromPart(part, floorZ);
+    const std::optional<Vec3> paint = paintOfPrintedPieces(part);
     for (size_t i = 0; i < pieces.size(); ++i) {
         const ArmPart& piece = pieces[i];
         const Mat4 partFromMesh = links[piece.link] * piece.linkFromMesh, asPlaced = place * partFromMesh;
-        items.push_back({part.id, {piece.meshIndex, asPlaced, {}, piece.role, nullptr}, partFromMesh, asPlaced, static_cast<int>(i)});
+        items.push_back({part.id, {piece.meshIndex, asPlaced, {}, piece.role, nullptr, 0, paint}, partFromMesh, asPlaced, static_cast<int>(i)});
     }
 }
 
@@ -353,9 +354,10 @@ void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const st
     drawItems.insert(drawItems.end(), sceneItems.objects.begin(), sceneItems.objects.end());
     for (const ItemOfPart& thing : sceneItems.parts) addPart(thing);
     if (showTargetMarker) drawItems.push_back(sceneItems.targetMarker);
-    if (sceneItems.shown.arm()) {
+    if (const Part* const arm = sceneItems.shown.arm()) {
+        const std::optional<Vec3> paint = paintOfPrintedPieces(*arm);
         for (const ArmPart& part : sceneItems.armParts) {
-            drawItems.push_back({part.meshIndex, linkPoses[part.link] * part.linkFromMesh, {}, part.role, nullptr});
+            drawItems.push_back({part.meshIndex, linkPoses[part.link] * part.linkFromMesh, {}, part.role, nullptr, 0, paint});
         }
     }
     drawItems.push_back(sceneItems.room);  // Last: the tracer takes the room from the last one.

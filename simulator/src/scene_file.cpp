@@ -99,6 +99,13 @@ std::string textOf(const std::vector<double>& joints) {
     return text;
 }
 
+void addColor(tinyxml2::XMLElement* element, const Part& part) {
+    element->SetAttribute("painted", part.isPainted);
+    element->SetAttribute("hue", part.color.hue);
+    element->SetAttribute("strength", part.color.strength);
+    element->SetAttribute("brightness", part.color.brightness);
+}
+
 void addOpening(tinyxml2::XMLElement* element, const Part& part) {
     const Opening& opening = part.opening;
     element->SetAttribute("opening", opening.share);
@@ -123,15 +130,13 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
         element->SetAttribute("follows_arm", part.followsArm);
         if (!part.followsArm) element->SetAttribute("joints", textOf(part.joints).c_str());
         element->SetAttribute("anchored", part.isAnchored);
+        addColor(element, part);
         return;
     }
     if (part.stl) element->SetAttribute("file", meshFiles.at(part.stl.get()).c_str());
     setVector(element, kSizeNames, part.sizeMetres);
     element->SetAttribute("keep_proportions", part.keepsProportions);
-    element->SetAttribute("painted", part.isPainted);
-    element->SetAttribute("hue", part.color.hue);
-    element->SetAttribute("strength", part.color.strength);
-    element->SetAttribute("brightness", part.color.brightness);
+    addColor(element, part);
     element->SetAttribute("anchored", part.isAnchored);
     element->SetAttribute("density", part.densityKgPerM3);
     element->SetAttribute("friction", part.friction);
@@ -291,6 +296,10 @@ Vec3 sizeFrom(Attributes& attributes, const Part& part) {
     return {width, depth, side(2)};
 }
 
+PartColor colorFrom(Attributes& attributes) {
+    return {attributes.number("hue", kUnit), attributes.number("strength", kUnit), attributes.number("brightness", kUnit)};
+}
+
 Opening openingFrom(Attributes& attributes, const Part& part) {
     Opening opening;
     opening.share = attributes.number("opening", kUnit);
@@ -326,6 +335,9 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
         if (!part.followsArm) part.joints = jointsFrom(attributes, reading.robot->foldedJoints.size());
         const bool isFromBeforeLooseRobots = !element.Attribute("anchored");
         part.isAnchored = isFromBeforeLooseRobots || attributes.flag("anchored");
+        const bool isFromBeforeColoredRobots = !element.Attribute("painted");
+        part.isPainted = !isFromBeforeColoredRobots && attributes.flag("painted");
+        if (!isFromBeforeColoredRobots) part.color = colorFrom(attributes);
         return part;
     }
     if (part.shape == PartShape::Stl) file = attributes.text("file");
@@ -333,8 +345,7 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.sizeMetres = sizeFrom(attributes, part);
     part.keepsProportions = attributes.flag("keep_proportions");
     part.isPainted = reading.version == 1 || attributes.flag("painted");
-    part.color = {attributes.number("hue", kUnit), attributes.number("strength", kUnit),
-                  attributes.number("brightness", kUnit)};
+    part.color = colorFrom(attributes);
     if (reading.version < kFirstVersionWithMaterials) return part;
     part.isAnchored = attributes.flag("anchored");
     part.densityKgPerM3 = attributes.number("density", kDensityKgPerM3);
