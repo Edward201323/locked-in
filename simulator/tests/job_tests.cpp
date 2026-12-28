@@ -268,6 +268,39 @@ void testSharpness() {
                                                 {finished.data(), kWidth, kHeight});
         CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
     });
+    test("job: as many things as four arms have are as sharp as a few while they move", [] {
+        const int kWidth = 2560, kHeight = 1600, kAcross = 16, kThingsOfFourArms = 148;
+        const View view = viewOf({0, -0.55, 0.45}, {0, 0.02, 0}, 0.6, kWidth, kHeight);
+        const Settings settings = fewThreads();
+        const auto at = [piece = std::shared_ptr<const Shape>(ball(0.012f, 24).shape())](int i) {
+            auto world = std::make_shared<World>();
+            floorOf(*world, 0.385f);
+            evenRoom(*world, 0.25f);
+            const int shape = world->add(piece);
+            for (int thing = 0; thing < kThingsOfFourArms; ++thing) {
+                const double x = (thing % kAcross - 7.5) * 0.03, y = (thing / kAcross - 4.5) * 0.04;
+                world->place(shape, translation({x + 0.0006 * i, y, 0.012}), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain});
+            }
+            addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+            world->finish();
+            return world;
+        };
+        MetalPreview preview;
+        CHECK(preview.render(at(0), view, settings, 45, PreviewKind::StandingStill, nullptr));
+        waitUntilScalerIsMade();
+        for (int i = 1; i <= 40; ++i) {
+            CHECK(preview.render(at(i), view, settings, 5, PreviewKind::WhileMoving, nullptr));
+        }
+        CHECK_MSG(preview.width() == kWidth && preview.height() == kHeight,
+                  "only " + number(preview.width()) + " pixels wide");
+        MetalExposure exposure(at(40), view, settings);
+        while (exposure.expose(16)) {}
+        std::vector<unsigned char> finished;
+        CHECK(exposure.developBgra(finished));
+        const double wrong = wrongShareOfDetail({preview.bgra(), preview.width(), preview.height()},
+                                                {finished.data(), kWidth, kHeight});
+        CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
+    });
     test("job: the table's edge that mirrors a lamp is a whole bright line while the camera moves", [] {
         const int kWidth = 1280, kHeight = 800;
         const double kEnoughMsForFullSize = 80;
