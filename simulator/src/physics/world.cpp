@@ -1803,9 +1803,39 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
         }
         std::inplace_merge(pairs.begin(), pairs.begin() + count, pairs.end(), comesFirst);
     }
+    const auto yields = [&](int body) {
+        if (!isInTree(bodies_[body])) return false;
+        const int tree = treeOf(body);
+        return bodies_[tree].motion != Motion::OnPath && std::none_of(hinges_.begin(), hinges_.end(), [&](const Hinge& hinge) {
+            return hinge.isOnPath && treeOf(hinge.body) == tree;
+        });
+    };
+    const auto putTreeBack = [&](int tree, double share, bool isStuck) {
+        Body& base = bodies_[tree];
+        if (base.motion == Motion::Free) {
+            const Pose there = between({base.positionBefore, base.turnBefore}, {base.position, base.turn}, share);
+            base.position = there.position, base.turn = there.turn;
+            went[tree] = wentNow(base);
+        }
+        std::vector<int> own;
+        for (int i = 0; i < hingeCount(); ++i) {
+            if (treeOf(hinges_[i].body) != tree) continue;
+            hinges_[i].angle = hinges_[i].angleBefore + (hinges_[i].angle - hinges_[i].angleBefore) * share;
+            if (isStuck) hinges_[i].speed *= share;
+            own.push_back(i);
+        }
+        std::vector<Pose> before;
+        for (int hinge : own) before.push_back({bodies_[hinges_[hinge].body].positionBefore, bodies_[hinges_[hinge].body].turnBefore});
+        placeOnHinges(own);
+        for (size_t i = 0; i < own.size(); ++i) {
+            Body& body = bodies_[hinges_[own[i]].body];
+            body.positionBefore = before[i].position, body.turnBefore = before[i].turn;
+            went[&body - bodies_.data()] = wentNow(body);
+        }
+    };
     const auto wentFar = [&](int body, bool isKnown) {
         const double smallestSide = bodies_[body].smallestSide;
-        return canBeStopped(body) && way[body] > (isKnown ? 0.2 * smallestSide : allowedDepth(smallestSide));
+        return (canBeStopped(body) || yields(body)) && way[body] > (isKnown ? 0.2 * smallestSide : allowedDepth(smallestSide));
     };
     const auto wayOf = [&](const PlacedPiece& piece) {
         const Vec3 before = bodies_[piece.body].positionBefore;
@@ -1837,13 +1867,16 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
         std::optional<double> time;
         if (!isKnown && !hasParted) {
             time = timeUntilNearer(a, b, -touchingGap(*pieceA.shape, *pieceB.shape), kStepSeconds, nullptr);
-        } else if (!isLed(bodyA) && !isLed(bodyB)) {
+        } else if ((!isLed(bodyA) || yields(pieceA.body)) && (!isLed(bodyB) || yields(pieceB.body))) {
             const int kMostStops = 8;  // In a row, or it could hang there for ever.
             if (isKnown && known->stops < kMostStops) time = timeUntilDeep(a, b, known->normal);
             if (isKnown) known->stops = time ? known->stops + 1 : 0;
             if (!time && mayHavePassed(pieceA, pieceB)) time = timeUntilPassing(a, b);
         }
         if (!time) continue;
+        for (int body : {pieceA.body, pieceB.body}) {
+            if (yields(body)) putTreeBack(treeOf(body), *time * kStepsPerSecond, isKnown && known->stops > 1);
+        }
         for (Body* body : {&bodyA, &bodyB}) {
             if (body->motion != Motion::Free || body->isAsleep || isInTree(*body)) continue;
             const Pose there = between({body->positionBefore, body->turnBefore}, {body->position, body->turn},

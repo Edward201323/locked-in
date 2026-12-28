@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "arm_scene.h"
+#include "physics/openable.h"
 #include "physics/nearest.h"
 
 namespace {
@@ -167,6 +168,60 @@ void testArmDrivenDown() {
     CHECK_MSG(deep == 0, number(deep) + " of 60 are more than 2 mm deep, the deepest " + number(deepest) + " mm");
 }
 
+int throughLid(int count, double speed) {
+    Random random(4400);
+    int through = 0;
+    for (int done = 0; done < count;) {
+        const Vec3 size{random.between(0.08, 0.2), random.between(0.08, 0.2), random.between(0.05, 0.15)};
+        const double wall = random.between(0.003, 0.01);
+        const physics::OpenableForm form = physics::formOf(physics::OpenableKind::BoxWithLid, size, wall);
+        const physics::Openable plan = physics::openable(form, physicsOf(kWood));
+        World world(physics::Settings{{0, 0, -kGravity}, false});
+        BodyPlan frame = plan.frame;
+        frame.motion = Motion::Still;
+        frame.pose = {{0, 0, size.z / 2}, {}};
+        physics::HingePlan hinge = plan.hinge;
+        hinge.bodyA = world.add(frame), hinge.bodyB = world.add(plan.moving);
+        hinge.angle = random.between(0.3, 1) * form.highest, hinge.speed = -speed / size.x;
+        world.addHinge(hinge);
+        const double across = random.between(0.008, 0.03), longer = across * random.between(0.5, 2);
+        const ShapePtr shapes[] = {physics::ball({across, across, across}), physics::box({across, longer, across}),
+                                   physics::cylinder({across, across, longer})};
+        const ShapePtr shape = shapes[static_cast<int>(random.between(0, 3))];
+        const double far = random.between(0.15, 0.95) * size.x, up = random.between(-0.3, 1) * hinge.angle;
+        const Vec3 at{size.x / 2 - far * std::cos(up), random.between(-0.45, 0.45) * size.y, size.z - wall + far * std::sin(up)};
+        const int thing = world.add(bodyOf(shape, {at, randomTurn(random)}, physicsOf(kWood)));
+        const auto inLid = [&] { return (opposite(world.pose(hinge.bodyB)) * world.pose(thing)).position - form.front.at.position; };
+        double least = 1;
+        for (int i = 0; i + 1 < world.pieceCount(); ++i) {
+            least = std::min(least, nearest(world.placed(i), world.placed(world.pieceCount() - 1), {}).gap);
+        }
+        Vec3 before = inLid();
+        if (least < 0.001 || before.z > 0) continue;
+        ++done;
+        bool isThrough = false;
+        for (long i = stepsIn(0.4); i > 0; --i) {
+            world.step();
+            const Vec3 now = inLid();
+            if (before.z < 0 && now.z >= 0) {
+                const Vec3 there = before + (now - before) * (before.z / (before.z - now.z));
+                isThrough |= std::fabs(there.x) < size.x / 2 - 0.001 && std::fabs(there.y) < size.y / 2 - 0.001;
+            }
+            before = now;
+        }
+        through += isThrough;
+    }
+    return through;
+}
+
+}
+
+void testLidOnThings() {
+    test("lid on things: next to nothing goes through a lid that swings shut on it, with its edge at 5, 10 and 20 m/s");
+    for (double speed : {5.0, 10.0, 20.0}) {
+        const int through = throughLid(500, speed);
+        CHECK_MSG(through <= 1, number(through) + " of 500 went through it at " + number(speed) + " m/s");
+    }
 }
 
 void testBeganInside() {

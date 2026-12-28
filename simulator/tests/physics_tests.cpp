@@ -1643,7 +1643,7 @@ int main(int argc, char** argv) {
         {"motor", testMotors},        {"supply", testPowerSupply},
         {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
         {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
-        {"began inside", testBeganInside},
+        {"began inside", testBeganInside}, {"lid on things", testLidOnThings},
         {"slide", testSlides},        {"open", testThingsThatOpen},
         {"real arm", testRealRuns},   {"real grip", testRealGrip},
         {"pretend hand", testPretendHand}, {"far off", testHandOff},
