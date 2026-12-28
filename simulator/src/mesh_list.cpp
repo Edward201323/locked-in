@@ -35,6 +35,11 @@ void MeshList::remove(int index) {
     std::swap(freedAfterUnlocking, entries_[index]);
 }
 
+bool MeshList::has(int index) const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return entries_[index].mesh != nullptr;
+}
+
 const Mesh& MeshList::operator[](size_t index) const {
     const std::lock_guard<std::mutex> lock(mutex_);
     return *entries_[index].mesh;

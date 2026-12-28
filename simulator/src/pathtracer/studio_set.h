@@ -21,7 +21,7 @@ private:
         Vec3 printedAlong;
     };
 
-    void forgetMeshesNotIn(const std::vector<DrawItem>& items);
+    void forgetMeshesNotIn(const MeshList& meshes);
     void prepareNewMeshes(const std::vector<DrawItem>& items, const MeshList& meshes);
 
     std::map<int, PreparedMesh> prepared_;

@@ -114,12 +114,9 @@ Look lookOfTable(const DrawItem& table) {
 
 }
 
-void StudioSet::forgetMeshesNotIn(const std::vector<DrawItem>& items) {
+void StudioSet::forgetMeshesNotIn(const MeshList& meshes) {
     for (auto prepared = prepared_.begin(); prepared != prepared_.end();) {
-        const int meshIndex = prepared->first;
-        const bool isUsed = std::any_of(items.begin(), items.end(),
-                                        [&](const DrawItem& item) { return item.meshIndex == meshIndex; });
-        prepared = isUsed ? std::next(prepared) : prepared_.erase(prepared);
+        prepared = meshes.has(prepared->first) ? std::next(prepared) : prepared_.erase(prepared);
     }
 }
 
@@ -153,7 +150,7 @@ void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const MeshL
 
 std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& items,
                                                 const MeshList& meshes, int lightRig) {
-    forgetMeshesNotIn(items);
+    forgetMeshesNotIn(meshes);
     prepareNewMeshes(items, meshes);
     auto world = std::make_shared<World>();
     addLight(world->room, lightRig);
