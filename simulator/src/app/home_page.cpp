@@ -24,6 +24,7 @@ void drawTools(Column& column, ToolInHand& inHand, SceneEditor& editor) {
     for (const ToolEntry& entry : tools) {
         if (column.ui.toolButton(left, column.y, width, kHeight, entry.name, entry.icon, inHand.tool == entry.tool)) {
             inHand.take(entry.tool);
+            if (entry.tool == Tool::Select) editor.selectNothing();
             editor.notice = {};  // What the tool does is said instead.
         }
         left += width + kGap;

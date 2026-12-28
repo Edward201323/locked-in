@@ -828,7 +828,12 @@ bool Ui::toggle(double x, double y, double w, const std::string& label, bool& on
     const double kBoxSize = 18;
     const double kGap = 8;
     const bool hovered = enabled && hovering(x, y, w, kHeight);
-    const bool flipped = addClickable(label, hovered) && enabled;
+    bool flipped = addClickable(label, hovered) && enabled;
+    if (scriptedBox_ && scriptedBox_->label == label && (enabled || on == scriptedBox_->on)) {
+        flipped = on != scriptedBox_->on;
+        scriptedBox_.reset();
+        scriptedClickMatched_ = true;
+    }
     if (flipped) on = !on;
 
     const float shown = enabled ? 1 : kDisabled;
@@ -1097,8 +1102,10 @@ void Ui::drawBatch(const Batch& batch, size_t endVertex) {
 void Ui::end() {
     if (!scriptedClickLabel_.empty()) unmatchedScriptLabel_ = scriptedClickLabel_;
     if (!scriptedSliderLabel_.empty()) unmatchedScriptLabel_ = scriptedSliderLabel_;
+    if (scriptedBox_) unmatchedScriptLabel_ = scriptedBox_->label;
     scriptedClickLabel_.clear();
     scriptedSliderLabel_.clear();
+    scriptedBox_.reset();
     scriptedSeekFraction_ = -1;
     labelsLastFrame_ = labelsThisFrame_;
     textsLastFrame_ = std::move(textsThisFrame_);

@@ -687,7 +687,7 @@ void drawViewPage(Column& column, PageContext& context) {
     column.title("View");
     column.caption("Camera");
     const bool hasWrist = context.session.hasArm();
-    const int picked = column.choice({"Home (R)", "Front (1)", "Side (2)", "Top (3)", "Wrist (4)"},
+    const int picked = column.choice({"Home (1)", "Front (2)", "Side (3)", "Top (4)", "Wrist (5)"},
                                      sceneControls.camera.looksFromWrist() ? kWrist : -1, true, hasWrist ? -1 : kWrist);
     if (!hasWrist) column.note(kNoWristWords);
     if (picked == kWrist) {
@@ -732,11 +732,13 @@ void drawKeysPage(Column& column, PageContext&) {
         const char* action;
     };
     const KeyHelp keys[] = {{"W A S D", "Move the camera"},       {"Shift", "Hold it to move twice as fast"},
-                            {"Drag", "Look, or move an object"},  {"R, 1 to 3", "Pick a view"},
-                            {"4", "Look from the wrist"},         {"Space", "Play or pause"},
-                            {"Tab", "Hide or show the menu"},     {"Shift P", "Save the whole window"},
-                            {"Cmd Z", "Undo"},                    {"Cmd S", "Save the world"},
-                            {"Delete", "Delete the picked object"}, {"Esc", "Quit"}};
+                            {"Drag", "Look, or move an object"},  {"1", "Home view"},
+                            {"2", "Front view"},                  {"3", "Side view"},
+                            {"4", "Top view"},                    {"5", "Wrist view"},
+                            {"Space", "Play or pause"},           {"Tab", "Hide or show the menu"},
+                            {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo"},
+                            {"Cmd S", "Save the world"},          {"Delete", "Delete the picked object"},
+                            {"Esc", "Let go, or say no to a question"}};
     const double kLineHeight = 20;
     const double kActionLeft = 78;
     Ui& ui = column.ui;

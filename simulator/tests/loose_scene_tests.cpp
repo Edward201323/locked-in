@@ -78,7 +78,7 @@ void lead(ScenePhysics& physics, const std::vector<double>& from, const std::vec
 }
 
 void testStanding() {
-    test("loose scene: an SO-101 that nobody anchored stands where it was placed and comes to rest, and Stop puts it back");
+    test("loose scene: an SO-101 that nobody anchored stands where it was placed and comes to rest, and Reset puts it back");
     const SceneLayout& layout = start().layout;
     const SceneLayout before = layout;
     const std::vector<double> standing = start().joints(kStanding);
@@ -94,7 +94,7 @@ void testStanding() {
         CHECK(isSame(loose.moved().at(kArm), atRest) && isSame(*loose.armJoints(), joints));
     }
     CHECK(loose.tippedOver().empty());
-    loose.stop();
+    loose.reset();
     CHECK(loose.moved().empty() && loose.robotJoints().empty() && !loose.armJoints() && layout == before);
 
     test("loose scene: one that is anchored stays where it was placed, and its joints sag as those of a loose one");
@@ -207,7 +207,7 @@ void testTippingOver() {
     lead(physics, folded(), stretched, 2);
     letTimePass(physics, 2);
     CHECK(physics.tippedOver() == (std::vector<int>{kOther, kArm}));
-    physics.stop();
+    physics.reset();
     CHECK(physics.tippedOver().empty());
 
     test("loose scene: one that was placed lying on its side has not tipped over, nor has one that turned as it stood");

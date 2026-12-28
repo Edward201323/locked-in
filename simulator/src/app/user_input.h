@@ -65,7 +65,8 @@ struct PointerHistory {
 void installInputCallbacks(GLFWwindow* window, InputQueue& input);
 
 std::optional<Shortcut> shortcutForTestCharacter(char character);
-std::optional<Shortcut> shortcutForTestName(const std::string& name);
+std::optional<int> keyForTestName(const std::string& name);
+std::optional<Shortcut> shortcutFor(int pressedKey, bool shift);
 
 Pointer readPointer(GLFWwindow* window, const ScriptedPointer& scripted, const Ui& ui, PointerHistory& history);
 void turnCameraUnlessHolding(GLFWwindow* window, Pointer& pointer, bool holdsSomething, PointerHistory& history,

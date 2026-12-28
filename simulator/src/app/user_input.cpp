@@ -12,10 +12,21 @@ struct ShortcutKey {
 
 const ShortcutKey kShortcutKeys[] = {
     {GLFW_KEY_ESCAPE, '~', "esc"}, {GLFW_KEY_ENTER, '!', "enter"},   {GLFW_KEY_SPACE, ' ', "space"},
-    {GLFW_KEY_TAB, '|', "tab"},    {GLFW_KEY_DELETE, '<', "delete"}, {GLFW_KEY_R, 'r', "r"},
-    {GLFW_KEY_1, '1', "1"},        {GLFW_KEY_2, '2', "2"},           {GLFW_KEY_3, '3', "3"},
-    {GLFW_KEY_4, '4', "4"},        {GLFW_KEY_P, 'p', "p"},           {GLFW_KEY_V, 'v', "v"},
+    {GLFW_KEY_TAB, '|', "tab"},    {GLFW_KEY_DELETE, '<', "delete"}, {GLFW_KEY_1, '1', "1"},
+    {GLFW_KEY_2, '2', "2"},        {GLFW_KEY_3, '3', "3"},           {GLFW_KEY_4, '4', "4"},
+    {GLFW_KEY_5, '5', "5"},        {GLFW_KEY_P, 'p', "p"},           {GLFW_KEY_V, 'v', "v"},
     {GLFW_KEY_G, 'g', "g"},
+};
+
+struct OtherTestKey {
+    int key;
+    const char* testName;
+};
+
+const OtherTestKey kOtherTestKeys[] = {
+    {GLFW_KEY_R, "r"},           {GLFW_KEY_P, "P"},           {GLFW_KEY_Z, "cmd-z"},       {GLFW_KEY_S, "cmd-s"},
+    {GLFW_KEY_KP_1, "keypad-1"}, {GLFW_KEY_KP_2, "keypad-2"}, {GLFW_KEY_KP_3, "keypad-3"}, {GLFW_KEY_KP_4, "keypad-4"},
+    {GLFW_KEY_KP_5, "keypad-5"},
 };
 
 KeyPress typedKey(char character) {
@@ -78,6 +89,7 @@ void pasteClipboard(GLFWwindow* window, std::vector<KeyPress>& textKeys) {
 int shortcutKeyFor(int key) {
     if (key == GLFW_KEY_KP_ENTER) return GLFW_KEY_ENTER;
     if (key == GLFW_KEY_BACKSPACE) return GLFW_KEY_DELETE;
+    if (key >= GLFW_KEY_KP_1 && key <= GLFW_KEY_KP_5) return GLFW_KEY_1 + key - GLFW_KEY_KP_1;
     return key;
 }
 
@@ -100,10 +112,8 @@ void onKey(GLFWwindow* window, int pressedKey, int, int action, int modifiers) {
         if (key == GLFW_KEY_TAB) input.tabPressed = true;
     }
     if (input.fieldTakes(key) || commandHeld(modifiers)) return;
-    for (const ShortcutKey& shortcut : kShortcutKeys) {
-        const bool shift = modifiers & GLFW_MOD_SHIFT;
-        if (key == shortcut.key) input.shortcuts.push_back({key, shift});
-    }
+    const std::optional<Shortcut> shortcut = shortcutFor(pressedKey, modifiers & GLFW_MOD_SHIFT);
+    if (shortcut) input.shortcuts.push_back(*shortcut);
 }
 
 void onDrop(GLFWwindow* window, int count, const char** paths) {
@@ -169,12 +179,20 @@ std::optional<Shortcut> shortcutForTestCharacter(char character) {
     return std::nullopt;
 }
 
-std::optional<Shortcut> shortcutForTestName(const std::string& name) {
-    if (name == "P") return Shortcut{GLFW_KEY_P, true};
-    if (name == "cmd-z") return Shortcut{GLFW_KEY_Z, false};
-    if (name == "cmd-s") return Shortcut{GLFW_KEY_S, false};
+std::optional<Shortcut> shortcutFor(int pressedKey, bool shift) {
+    const int key = shortcutKeyFor(pressedKey);
     for (const ShortcutKey& shortcut : kShortcutKeys) {
-        if (name == shortcut.testName) return Shortcut{shortcut.key, false};
+        if (key == shortcut.key) return Shortcut{key, shift};
+    }
+    return std::nullopt;
+}
+
+std::optional<int> keyForTestName(const std::string& name) {
+    for (const ShortcutKey& shortcut : kShortcutKeys) {
+        if (name == shortcut.testName) return shortcut.key;
+    }
+    for (const OtherTestKey& other : kOtherTestKeys) {
+        if (name == other.testName) return other.key;
     }
     return std::nullopt;
 }

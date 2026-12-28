@@ -18,6 +18,7 @@ struct ScriptHandles {
     ArmOnScreen& armFromSamples;
     double& listScrollNotches;
     bool& quitRequested;
+    ScenePhysics& physics;
     const StateSources& state;
 };
 

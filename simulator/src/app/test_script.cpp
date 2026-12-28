@@ -106,6 +106,16 @@ bool clickOnLabel(StepRun& run, const std::string& label) {
     return true;
 }
 
+bool tickBox(StepRun& run, const std::string& label) {
+    run.handles.ui.scriptedTick(label, true);
+    return true;
+}
+
+bool untickBox(StepRun& run, const std::string& label) {
+    run.handles.ui.scriptedTick(label, false);
+    return true;
+}
+
 bool slide(StepRun& run, const std::string& arguments) {
     const size_t labelEnd = arguments.find_last_of(' ');
     if (labelEnd == std::string::npos) return false;
@@ -121,15 +131,21 @@ bool seek(StepRun& run, const std::string& arguments) {
 }
 
 bool pressKey(StepRun& run, const std::string& name) {
-    const std::optional<Shortcut> shortcut = shortcutForTestName(name);
-    if (!shortcut) return false;
+    const std::optional<int> key = keyForTestName(name);
+    if (!key) return false;
     InputQueue& input = run.handles.input;
     const bool withCommandKey = name == "cmd-z" || name == "cmd-s";
-    if (withCommandKey || !input.fieldTakes(shortcut->key)) run.shortcuts.push_back(*shortcut);
+    const std::optional<Shortcut> shortcut = withCommandKey ? Shortcut{*key, false} : shortcutFor(*key, name == "P");
+    if (shortcut && (withCommandKey || !input.fieldTakes(shortcut->key))) run.shortcuts.push_back(*shortcut);
     if (!input.textFieldFocused) return true;
     if (name == "enter") input.enterPressed = true;
     if (name == "esc") input.escapePressed = true;
     if (name == "tab") input.tabPressed = true;
+    return true;
+}
+
+bool stepPhysics(StepRun& run, const std::string&) {
+    run.handles.physics.step(run.handles.state.editor.layout());
     return true;
 }
 
@@ -299,9 +315,12 @@ const std::map<std::string, StepFunction> kStepFunctions = {
     {"minimize", minimizeWindow},
     {"restore", restoreWindow},
     {"click-on", clickOnLabel},
+    {"tick", tickBox},
+    {"untick", untickBox},
     {"slide", slide},
     {"seek", seek},
     {"key", pressKey},
+    {"step", stepPhysics},
     {"hold", holdKey},
     {"focus", focusField},
     {"type", typeText},

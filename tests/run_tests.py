@@ -30,7 +30,7 @@ What runs, in order:
     worlds                simulator/test_worlds.py: worlds saved, opened, copied, renamed and deleted in the real simulator
     default worlds        simulator/test_default_worlds.py: those that come with the program, opened, played, saved as one's own and handled by the arm
     traced view           simulator/test_traced.py: that it shows what the window should show, whatever one does while it traces
-    play physics          simulator/test_play.py: physics in the real simulator, played, paused and stopped, with parts of every kind, but for what the suite alone has
+    play physics          simulator/test_play.py: physics in the real simulator, played, paused and reset, with parts of every kind, but for what the suite alone has
     arm physics           simulator/test_play_arm.py: the arm with its motors in that physics, and that the real one is sent the same with it on and off
     loose arms            simulator/test_play_loose.py: SO-101s that nobody anchored: they stand, tip over, and are shown where they lie
     things that open      simulator/test_openables.py: a box with a lid, a cabinet with a door and one with a drawer, added, changed, saved, and opened by the arm

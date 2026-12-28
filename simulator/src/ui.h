@@ -204,6 +204,7 @@ public:
     bool typingIn(int id) const { return focused_ == id; }
 
     void scriptedClick(const std::string& label) { scriptedClickLabel_ = label; }
+    void scriptedTick(const std::string& label, bool on) { scriptedBox_ = ScriptedBox{label, on}; }
     void scriptedSlide(const std::string& label, double fraction);
     void scriptedSeek(double fraction) { scriptedSeekFraction_ = fraction; }
     std::string takeUnmatchedScriptLabel();
@@ -311,6 +312,11 @@ private:
     bool focusesNextNumber_ = false;
     std::string typedNumberProblem_;
 
+    struct ScriptedBox {
+        std::string label;
+        bool on;
+    };
+    std::optional<ScriptedBox> scriptedBox_;
     std::string scriptedClickLabel_, scriptedSliderLabel_, unmatchedScriptLabel_, captionAbove_;
     double scriptedSliderFraction_ = 0;
     double scriptedSeekFraction_ = -1;
