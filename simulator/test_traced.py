@@ -178,7 +178,7 @@ def switching(c, root, port):
     folder = M.make_folder(root, "switching", {})
     to_and_fro = [step for n in range(4) for step in ("click-on Studio", f"state studio{n}", "click-on Traced", *([f"wait {0.1 * n:.1f}"] if n else []), f"state traced{n}")]
     run = M.simulate(folder, port, ["click-on View", *to_and_fro, DONE, "state done", "click-on Studio", "state left", "wait 0.6", "state resting", "click-on Traced", "state back",
-                                    "click-on Studio", "key 1", M.THERE, "click-on Traced", "state moved", DONE, "state moved_done",
+                                    "click-on Studio", "key 2", M.THERE, "click-on Traced", "state moved", DONE, "state moved_done",
                                     "click-on Studio", "key g", "click-on Traced", "state grid", "click-on Studio", "key g", "pose 20 -20 30 40 0 0.5", "click-on Traced", "state posed", DONE,
                                     "state posed_done", "quit"], ["--size", 800, 500, "--frame-log", folder / "frames.csv", *QUICK])
     c.ran_clean(run)
@@ -199,8 +199,8 @@ def while_the_view_moves(c, root, port):
     """Dragged, walked with a key and gliding to another view: the traced picture itself goes along, and in the end it is of where the camera came to rest."""
     folder = M.make_folder(root, "view", {})
     run = M.simulate(folder, port, [DONE, "state before", "drag 300 200 440 190", *[f"state drag{n}" for n in range(4)], "wait 0.6", DONE, "state dragged",
-                                    "hold d 0.6", "state walking", "wait 0.6", DONE, "state walked", "key 3", "state gliding", M.THERE, DONE, "state top",
-                                    "key 1", "drag 300 200 330 200", "state taken", "wait 1.4", DONE, "state taken_done", "quit"],
+                                    "hold d 0.6", "state walking", "wait 0.6", DONE, "state walked", "key 4", "state gliding", M.THERE, DONE, "state top",
+                                    "key 2", "drag 300 200 330 200", "state taken", "wait 1.4", DONE, "state taken_done", "quit"],
                      ["--size", 640, 400, "--hide-menu", "--frame-log", folder / "frames.csv", *QUICK])
     c.ran_clean(run)
     frames = Frames(folder / "frames.csv")
@@ -280,7 +280,7 @@ def while_the_arm_moves(c, root, port):
 def from_the_wrist(c, root, port):
     """The camera on the wrist: each traced picture has it where the arm of the same picture holds it, while a recording plays and after."""
     folder = M.make_folder(root, "wrist", {"wave": M.wave(12)})
-    run = M.simulate(folder, port, ["key 4", DONE, "state still", "click-on Recordings", "click-on wave", "untick Move the real arm", "key space", "wait 1.5", *[f"state moving{n}" for n in range(8)], "key space", "wait 0.5",
+    run = M.simulate(folder, port, ["key 5", DONE, "state still", "click-on Recordings", "click-on wave", "untick Move the real arm", "key space", "wait 1.5", *[f"state moving{n}" for n in range(8)], "key space", "wait 0.5",
                                     DONE, "state paused", "quit"], ["--size", 520, 320, *QUICK])
     c.ran_clean(run)
     wanted = [v for part in M.on_gripper(run["still"], "traced_") for v in part]
@@ -359,7 +359,7 @@ def close_in_the_middle(c, root, port):
     for n, (how, wait) in enumerate((("close", None), ("close", 0.05), ("close", 0.6), ("quit", 0.05), ("quit", 0.6))):
         folder = M.make_folder(root, f"{how}{n}", {})
         when = f"{how} {'half a second after the start' if wait is None else f'{wait} s after a view was asked for'}"
-        run = M.simulate(folder, port, [*([] if wait is None else ["wait 0.5", "key 3", f"wait {wait}"]), "state last", *(["wait 0"] if wait is None else []), how, "wait 20"])
+        run = M.simulate(folder, port, [*([] if wait is None else ["wait 0.5", "key 4", f"wait {wait}"]), "state last", *(["wait 0"] if wait is None else []), how, "wait 20"])
         took = time.time() - (folder / "states" / "last.txt").stat().st_mtime
         c(f"{when}: it was at work", of(run["last"], "traced") in ("waiting", "moving", "refining"), run["last"]["traced"])
         c(f"{when}: a clean exit", run.code == 0 and "error" not in run.err.lower(), f"exit {run.code}: {run.err[-200:]}")
@@ -442,14 +442,14 @@ def pictures_and_films(c, root, port):
     """Pictures and a film saved while it traces, and --screenshot, which waits for the finished picture."""
     folder = M.make_folder(root, "at_once", {})
     size = ["--size", 640, 400, "--hide-menu"]
-    run = M.simulate(folder, port, ["key 1", "key v", "wait 0.5", "key P", "wait 1", "key v", "wait 0.6", "state filmed", DONE, "state done", "shot whole", "key p", "wait 0.4", "quit"], size)
+    run = M.simulate(folder, port, ["key 2", "key v", "wait 0.5", "key P", "wait 1", "key v", "wait 0.6", "state filmed", DONE, "state done", "shot whole", "key p", "wait 0.4", "quit"], size)
     c.ran_clean(run)
     finished(c, run["done"], "after a film")
     films = list((folder / "videos").glob("*.mp4"))
     c("the pictures and the film are there", len(saved(folder)) == 2 and len(films) == 1 and films[0].stat().st_size > 20000, (len(saved(folder)), [f.stat().st_size for f in films]))
     whole = Look(folder / "whole.png", run["done"])
     c("P saves the traced picture that the view shows", rows_apart(Look(saved(folder)[-1]), whole) == 0, "")
-    again = M.simulate(folder, port, ["key 1"], [*size, "--screenshot", folder / "waited.png"])
+    again = M.simulate(folder, port, ["key 2"], [*size, "--screenshot", folder / "waited.png"])
     c("--screenshot is that same finished picture, to the eye", again.code == 0 and differ(Look(folder / "waited.png", run["done"]), whole) < 0.5,
       f"exit {again.code}, {differ(Look(folder / 'waited.png', run['done']), whole):.2f} levels apart on average")
 
@@ -513,7 +513,7 @@ def without_the_chip(c, root, port):
     folder = M.make_folder(root, "gives_up", {})
     with environment(SO101_FAIL_METAL="60+"):
         # It is found out with the next change of the view: a picture that there is already stays there.
-        run = M.simulate(folder, port, ["wait-for traced refining 20", "key 1", "wait-for traced failed 20", "state failed", "wait 2.2", "key 2", M.THERE, "wait 0.3", "state later", "quit"],
+        run = M.simulate(folder, port, ["wait-for traced refining 20", "key 2", "wait-for traced failed 20", "state failed", "wait 2.2", "key 3", M.THERE, "wait 0.3", "state later", "quit"],
                          [*size, "--frame-log", folder / "frames.csv"])
     c.ran_clean(run)
     for name in ("failed", "later"):
@@ -532,7 +532,7 @@ def without_the_chip(c, root, port):
 
     folder = M.make_folder(root, "never_refined", {})
     with environment(SO101_FAIL_METAL="r1+"):
-        run = M.simulate(folder, port, ["wait-for traced refining 20", "state early", "wait 2.6", "state tried_again", "key 1", "state on_the_way", M.THERE, "wait 0.5", "state elsewhere", "wait 2.6", "state elsewhere_later", "quit"],
+        run = M.simulate(folder, port, ["wait-for traced refining 20", "state early", "wait 2.6", "state tried_again", "key 2", "state on_the_way", M.THERE, "wait 0.5", "state elsewhere", "wait 2.6", "state elsewhere_later", "quit"],
                          [*size, "--frame-log", folder / "frames.csv"])
     c.ran_clean(run)
     for name, state in run.states.items(): honest(c, state, f"a chip that cannot refine, {name}", moving=name == "on_the_way")
@@ -589,7 +589,7 @@ def odd_starts(c, root, port):
     c.ran_clean(run), honest(c, run["first"], "with the menu hidden, at first"), finished(c, run["hidden"], "with the menu hidden")
     c("--trace-samples holds for the finished picture", float(run["hidden"]["traced_samples"]) == 40, run["hidden"]["traced_samples"])
     c("--grid is in the first one", run["hidden"]["traced_grid"] == "1", run["hidden"]["traced_grid"])
-    run = M.simulate(folder, port, [DONE, "state posed", "key 1", M.THERE, DONE, "state front", "key esc", "wait 5"], ["--size", 520, 320, "--pose", 10, -20, 30, 40, 50, 0.5, *QUICK])
+    run = M.simulate(folder, port, [DONE, "state posed", "key 2", M.THERE, DONE, "state front", "key esc", "wait 5"], ["--size", 520, 320, "--pose", 10, -20, 30, 40, 50, 0.5, *QUICK])
     c("a fixed pose is traced, and Esc quits", run.code == 0, f"exit {run.code}: {run.err[-100:]}")
     finished(c, run["posed"], "a fixed pose"), finished(c, run["front"], "a fixed pose from the front")
     M.looks_from(c, run["front"], "front", "its view keys work")

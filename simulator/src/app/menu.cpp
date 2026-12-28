@@ -211,19 +211,19 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
     FrameKeys keys;
     for (const Shortcut& shortcut : shortcuts) {
         switch (shortcut.key) {
-            case GLFW_KEY_R:
+            case GLFW_KEY_1:
                 sceneControls.goToPreset(ViewPreset::Home);
                 break;
-            case GLFW_KEY_1:
+            case GLFW_KEY_2:
                 sceneControls.goToPreset(ViewPreset::Front);
                 break;
-            case GLFW_KEY_2:
+            case GLFW_KEY_3:
                 sceneControls.goToPreset(ViewPreset::Side);
                 break;
-            case GLFW_KEY_3:
+            case GLFW_KEY_4:
                 sceneControls.goToPreset(ViewPreset::Top);
                 break;
-            case GLFW_KEY_4:
+            case GLFW_KEY_5:
                 sceneControls.lookFromWrist();
                 break;
             case GLFW_KEY_P:

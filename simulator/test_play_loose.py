@@ -129,7 +129,7 @@ def the_demo_tips_it_over(c, root, port):
         folder = M.make_folder(root, f"demo-{anchored}", {})
         shutil.copy(M.STREAMER / "recordings" / "demo.txt", folder / "streamer" / "recordings" / "demo.txt")
         run = M.simulate(folder, port, ["wait 0.3", *(["click-on SO-101", "click-on Anchor"] if anchored else []), *R.on_screen_only("demo"), "state start", "click-on Play physics", *R.PLAY, *(step for n in range(24) for step in ("wait 0.5", f"state at_{n}")),
-                                        "key 4", "wait 0.8", "state from_wrist", "click-on Home", "click-on Stop physics", "wait 0.1", "state stopped", "quit"], M.STUDIO)
+                                        "key 5", "wait 0.8", "state from_wrist", "click-on Home", "click-on Stop physics", "wait 0.1", "state stopped", "quit"], M.STUDIO)
         c.ran_clean(run)
         states = [run[f"at_{n}"] for n in range(24)]
         said = [state["toast"] for state in states]
@@ -152,9 +152,9 @@ def shown_where_it_lies(c, root, port):
     folder = M.make_folder(root, "lies", {})
     Y.write_scene(folder, "leans", [], usual=(robot(up=0.1, turn=(50.0, 0.0, 20.0), anchored=False), Y.TABLE))
     run = M.simulate(folder, port, [
-        *Y.open_scene("leans"), *R.ON_SCREEN_ONLY, "click-on SO-101", "state start", "shot start", "key 4", "wait 0.8", "state wrist_placed", "key r", "wait 0.8", "click-on Play physics", "wait 3", "state lies", "shot lies",
+        *Y.open_scene("leans"), *R.ON_SCREEN_ONLY, "click-on SO-101", "state start", "shot start", "key 5", "wait 0.8", "state wrist_placed", "key 1", "wait 0.8", "click-on Play physics", "wait 3", "state lies", "shot lies",
         "dragpart SO-101 0 0", "wait 1.2", "state clicked", "click-on Arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5", "slide Elbow 0.4", "slide Shoulder lift 0.5", "wait 4", "state posed", "shot posed",
-        "dragball 30 -30", "wait 1.5", "state dragged", "wait 3", "state dragged_there", "key 4", "wait 0.8", "state wrist", "key r", "wait 0.8", "click-on Done", "wait-for source None 10", "click-on Home", "click-on Stop physics", "wait 0.2",
+        "dragball 30 -30", "wait 1.5", "state dragged", "wait 3", "state dragged_there", "key 5", "wait 0.8", "state wrist", "key 1", "wait 0.8", "click-on Done", "wait-for source None 10", "click-on Home", "click-on Stop physics", "wait 0.2",
         "state stopped", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("it has fallen on its side", Y.places(run["lies"])["SO-101"].z < Y.places(run["start"])["SO-101"].z - 0.03, (run["start"]["places"], run["lies"]["places"]))

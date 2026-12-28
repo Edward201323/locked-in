@@ -58,7 +58,7 @@ GRID = "10 cm grid on the table (G)"
 SERVOS = "Servos|Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM = "SO-101|Follow live arm|" + SERVOS + "|Move the real arm|Edit servos / move gripper"
 SERVOS_IN_USE = "SO-101|Follow live arm|" + SERVOS + "|Gripper target"
-VIEW = "View|Camera|Home (R)|Front (1)|Side (2)|Top (3)|Wrist (4)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|" + GRID + "|Show touches"
+VIEW = "View|Camera|Home (1)|Front (2)|Side (3)|Top (4)|Wrist (5)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|" + GRID + "|Show touches"
 PHYSICS_BAR = "Play physics|Step|Stop physics"
 RAIL = "Home|Toolbox|World|Arm|Recordings|View|Keys|Hide menu"
 
@@ -384,14 +384,16 @@ def idle_views_pictures(c, root, port):
     log = folder / "frames.csv"
     run = simulate(folder, port, [
         "state idle",
-        "key 1", THERE, "state front", "key 2", THERE, "state side", "key 3", THERE, "state top", "key r", THERE, "state home",
-        "click-on View", "state view_page", "click-on Front (1)", THERE, "state front_button", "click-on Top (3)", THERE, "state top_button",
-        "click-on Side (2)", THERE, "state side_button", "click-on Home (R)", THERE, "state home_button",
+        "key 2", THERE, "state front", "key 3", THERE, "state side", "key 4", THERE, "state top", "key 1", THERE, "state home",
+        "click-on View", "state view_page", "click-on Front (2)", THERE, "state front_button", "click-on Top (4)", THERE, "state top_button",
+        "click-on Side (3)", THERE, "state side_button", "click-on Home (1)", THERE, "state home_button",
         "key p", "wait 0.4", "state after_p",
         "key P", "wait 0.4", "state after_shift_p",
         "click-on Picture (P)", "wait 0.4", "state after_button",
         "click-on Recordings", "state recordings_page", "click-on Keys", "state keys_page", "click-on Arm", "state arm_page",
-        "shot whole", "wait 0.3", "quit",
+        "shot whole", "wait 0.3", "click-on View",
+        *(step for n in (4, 3, 2, 5, 1) for step in (f"key keypad-{n}", THERE, f"state keypad_{n}")), "key 5", "wait 0.1", "state wrist",
+        "key 4", THERE, "state before_r", "key r", "wait 0.8", "state after_r", "quit",
     ], ["--frame-log", log])
     c.ran_clean(run)
     idle = run["idle"]
@@ -416,11 +418,19 @@ def idle_views_pictures(c, root, port):
       (idle["edit_real_arm"], idle["with_real_arm"], idle["record_real_arm"]))
     c("no ball is shown with nothing running", idle["ik_shown"] == "0", idle["ik_shown"])
 
-    for name, key in (("home", "R"), ("front", "1"), ("side", "2"), ("top", "3")):
+    for name, key in (("home", "1"), ("front", "2"), ("side", "3"), ("top", "4")):
         looks_from(c, run[name], name, key)
     for key, button in (("home", "home_button"), ("front", "front_button"), ("side", "side_button"), ("top", "top_button")):
         c(f"the {key} button does what its key does", run[key]["eye"] == run[button]["eye"] and run[key]["pitch_deg"] == run[button]["pitch_deg"],
           run[button]["eye"])
+    for n, name in enumerate(("home", "front", "side", "top"), 1):
+        c(f"{n} on the number pad does so too", run[f"keypad_{n}"]["eye"] == run[name]["eye"] and run[f"keypad_{n}"]["pitch_deg"] == run[name]["pitch_deg"], run[f"keypad_{n}"]["eye"])
+    c("5 looks from the wrist, on the number pad too", (run["wrist"]["from_wrist"], run["keypad_5"]["from_wrist"]) == ("1", "1"), (run["wrist"]["from_wrist"], run["keypad_5"]["from_wrist"]))
+    c("R does nothing", run["after_r"]["eye"] == run["before_r"]["eye"] == run["top"]["eye"] and run["after_r"]["shown"] == "View", (run["before_r"]["eye"], run["after_r"]["eye"]))
+    listed_keys = [text.words for text in texts(run["keys_page"])]
+    for key, what in (*zip("12345", ("Home view", "Front view", "Side view", "Top view", "Wrist view")), ("Esc", "Let go, or say no to a question")):
+        c(f"the list of keys says what {key} does", key in listed_keys and listed_keys[listed_keys.index(key) + 1] == what, listed_keys)
+    c("... and nothing of R or of quitting", not any(re.search(r"\bR\b|[Qq]uit", words) for words in listed_keys), listed_keys)
     c("the home view is where the camera started", run["home"]["eye"] == idle["eye"], run["home"]["eye"])
 
     width, height = (int(v) for v in idle["window"].split())
@@ -454,14 +464,14 @@ def gliding(c, root, port):
     """The camera on its way from one view to another: half a second, round the arm, until somebody takes over."""
     folder = make_folder(root, "gliding", {"wave": wave(4)})
     run = simulate(folder, port, [
-        "click-on Arm", "state start", "key 1", "state to_front", "wait 0.05", "state front", "key 2", "state to_side", THERE, "state side", "key r", THERE,
+        "click-on Arm", "state start", "key 2", "state to_front", "wait 0.05", "state front", "key 3", "state to_side", THERE, "state side", "key 1", THERE,
         # what takes over does so where the camera is by then: half the way along
-        "key 3", "wheel 300 300 1", "state scrolled", "wait 0.6", "state scrolled_later", "key r", THERE,
-        "key 2", "drag 300 300 400 300", "state dragging", "wait 1.5", "state dragged", "key r", THERE,
-        "key 1", "hold w 0.3", "wait 0.6", "state walked", "key r", THERE,
-        "key 3", "key 1", "state turned_off", THERE, "state then_front", "key r", THERE,
-        "key 3", "key 3", "wait 0.1", "state asked_twice",
-        "click-on View", "click-on Front (1)", "state button_to_front", "quit",
+        "key 4", "wheel 300 300 1", "state scrolled", "wait 0.6", "state scrolled_later", "key 1", THERE,
+        "key 3", "drag 300 300 400 300", "state dragging", "wait 1.5", "state dragged", "key 1", THERE,
+        "key 2", "hold w 0.3", "wait 0.6", "state walked", "key 1", THERE,
+        "key 4", "key 2", "state turned_off", THERE, "state then_front", "key 1", THERE,
+        "key 4", "key 4", "wait 0.1", "state asked_twice",
+        "click-on View", "click-on Front (2)", "state button_to_front", "quit",
     ], STUDIO)
     c.ran_clean(run)
     c("a view's key lets the camera go there, and does not put it there", run["to_front"]["gliding"] == "1" and run["start"]["gliding"] == "0", run["to_front"]["gliding"])
@@ -491,13 +501,13 @@ def gliding(c, root, port):
     looks_from(c, run["asked_twice"], "top", "... it is there in the time of one")
 
     # Two keys within one frame, or from one to the next: the camera is asked to go back before it has moved at all.
-    run = simulate(folder, port, ["wait 0.5", "key r", "wait 0.8", "state end", "quit"], STUDIO + ["--press", "2"])
+    run = simulate(folder, port, ["wait 0.5", "key 1", "wait 0.8", "state end", "quit"], STUDIO + ["--press", "3"])
     c.ran_clean(run)
     looks_from(c, run["end"], "home", "sent away and back at once, it stays")
 
     # After a flick on a trackpad the wheel goes on turning for a second. It is not turned by somebody who wants to take over from a glide
     # that began only then; one that starts to turn during the glide is.
-    run = simulate(folder, port, ["key 1", THERE, "wheel 300 200 -0.3 0.9", "key 2", "state old", THERE, "state old_there", "wait 1", "key 1", "wheel 300 200 -0.3 0.3", "state new", "wait 0.6", "state new_later", "quit"], STUDIO)
+    run = simulate(folder, port, ["key 2", THERE, "wheel 300 200 -0.3 0.9", "key 3", "state old", THERE, "state old_there", "wait 1", "key 2", "wheel 300 200 -0.3 0.3", "state new", "wait 0.6", "state new_later", "quit"], STUDIO)
     c.ran_clean(run)
     old, new, later = run["old"], run["new"], run["new_later"]
     c("the rest of an earlier flick does not stop a glide", old["gliding"] == "1" and -85 < circling(old)[0] < -5, (old["gliding"], f"at {circling(old)[0]:.0f} degrees"))
@@ -506,7 +516,7 @@ def gliding(c, root, port):
     c("... half the way along", -80 < circling(later)[0] < -10, f"at {circling(later)[0]:.0f} degrees")
 
     # In the crook of the arm, straight away from the middle would be through it.
-    run = simulate(folder, port, ["wait 0.5", "key 1", "state leaving", THERE, "state gone", "quit"], STUDIO + ["--pose", 0, 0, 0, 0, 0, 0.3, "--camera", 0.18, 0.01, 0.18, 1, 0, 0.18, 38])
+    run = simulate(folder, port, ["wait 0.5", "key 2", "state leaving", THERE, "state gone", "quit"], STUDIO + ["--pose", 0, 0, 0, 0, 0, 0.3, "--camera", 0.18, 0.01, 0.18, 1, 0, 0.18, 38])
     c.ran_clean(run)
     around, above, _ = circling(run["leaving"])  # 5 and 29 degrees where it begins, and 0 and 12 where it is going
     c("from the crook of the arm the camera does not leave straight through it", run["leaving"]["gliding"] == "1" and not (-1 < around < 6 and 11 < above < 30), f"at {around:.0f} degrees, {above:.0f} up")
@@ -572,15 +582,15 @@ def wrist_view(c, root, port):
     folder = make_folder(root, "wrist", {"wave": wave(8)})
     shapes = {"reaching": "0 0 0 70 0 0.35", "rolled": "0 0 0 70 45 0.35", "folded": "10 -60 70 60 90 0.1", "aside": "-60 20 -30 20 -120 0.2"}
     run = simulate(folder, port, [
-        "click-on View", "drag 300 300 400 330", "wait 1.4", "state free", "key 4", *(step for name, pose in shapes.items() for step in (f"pose {pose}", f"state {name}")),
+        "click-on View", "drag 300 300 400 330", "wait 1.4", "state free", "key 5", *(step for name, pose in shapes.items() for step in (f"pose {pose}", f"state {name}")),
         # What leads back.
-        "drag 300 300 300 300", "wait 1.4", "state clicked", "drag 300 300 360 300", "wait 1.4", "state dragged", "click-on Wrist (4)", "state button", "shot button", "hold w 0.3", "wait 0.5", "state walked",
-        "key 4", "key 1", THERE, "state front", "key 4", "click-on Top (3)", THERE, "state top", "key r", THERE, "state home",
+        "drag 300 300 300 300", "wait 1.4", "state clicked", "drag 300 300 360 300", "wait 1.4", "state dragged", "click-on Wrist (5)", "state button", "shot button", "hold w 0.3", "wait 0.5", "state walked",
+        "key 5", "key 2", THERE, "state front", "key 5", "click-on Top (4)", THERE, "state top", "key 1", THERE, "state home",
         # A scene saved from the wrist, and opened from there.
-        "drag 300 300 380 280", "wait 1.4", "state before_saving", "key 4", "click-on Home", *save_as("from the wrist"), "state saved", "key r", THERE, "key 4", *open_world("from the wrist"), THERE, "state opened",
+        "drag 300 300 380 280", "wait 1.4", "state before_saving", "key 5", "click-on Home", *save_as("from the wrist"), "state saved", "key 1", THERE, "key 5", *open_world("from the wrist"), THERE, "state opened",
         # What moves the arm moves the camera.
-        "key 4", "click-on Recordings", "click-on wave", "untick Move the real arm", "key space", "wait 1", *(f"state playing{n}" for n in range(5)), "key space", "click-on Stop",
-        "click-on Arm", "untick Move the real arm", "click-on Edit servos / move gripper", "wait 1.5", "state sliders", "slide Wrist roll 0.8", "slide Elbow 0.6", "wait 0.3", "state sliding", "wait 1", "state slid", "key r", THERE, "state ball_again",
+        "key 5", "click-on Recordings", "click-on wave", "untick Move the real arm", "key space", "wait 1", *(f"state playing{n}" for n in range(5)), "key space", "click-on Stop",
+        "click-on Arm", "untick Move the real arm", "click-on Edit servos / move gripper", "wait 1.5", "state sliders", "slide Wrist roll 0.8", "slide Elbow 0.6", "wait 0.3", "state sliding", "wait 1", "state slid", "key 1", THERE, "state ball_again",
         "quit"], STUDIO)
     c.ran_clean(run)
     poses = {name: run[name] for name in shapes}
@@ -620,7 +630,7 @@ def wrist_view(c, root, port):
     c("the arm moved between the looks", len({run[name]["last_sample"] for name in (*(f"playing{n}" for n in range(5)), "sliders", "sliding", "slid")}) == 8, "")
     c("the ball that the mouse drags is not in the wrist's way, and comes back with the free view", (run["slid"]["ik_shown"], run["ball_again"]["ik_shown"]) == ("0", "1"), (run["slid"]["ik_shown"], run["ball_again"]["ik_shown"]))
 
-    run = simulate(folder, port, ["wait 0.4", *open_world("from the wrist"), THERE, "state opened", "click-on Arm", "key 4", "click-on Follow live arm", "wait 2.4", "state live", "quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.4", *open_world("from the wrist"), THERE, "state opened", "click-on Arm", "key 5", "click-on Follow live arm", "wait 2.4", "state live", "quit"], STUDIO)
     c.ran_clean(run)
     is_free(run["opened"], "opened in a new run of the program")
     is_on_wrist(run["live"], "following the (pretend) arm")
@@ -629,9 +639,9 @@ def wrist_view(c, root, port):
         run = simulate(folder, port, ["wait 0.3", "click-on View", "wait 0.1", "state row", "quit"], STUDIO + ["--size", *size])
         words = [text.words for text in texts(run["row"])]
         row = words[words.index("Camera") + 1:words.index("Style")]
-        c(f"{size[0]} x {size[1]}: no choice of the camera is cut off", row == ["Home", "R", "Front", "1", "Side", "2", "Top", "3", "Wrist", "4"], row)
+        c(f"{size[0]} x {size[1]}: no choice of the camera is cut off", row == ["Home", "1", "Front", "2", "Side", "3", "Top", "4", "Wrist", "5"], row)
 
-    run = simulate(folder, port, ["wait 0.3", "click-on + Part", *typed("Part X", "26"), *typed("Part Y", "-5"), f"pose {shapes['rolled']}", "key 4", "state box_seen", "dragpart box-1 40 0", "wait 1.4", "state box_dragged", "quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", "click-on + Part", *typed("Part X", "26"), *typed("Part Y", "-5"), f"pose {shapes['rolled']}", "key 5", "state box_seen", "dragpart box-1 40 0", "wait 1.4", "state box_dragged", "quit"], STUDIO)
     c.ran_clean(run)
     is_free(run["box_dragged"], "after a drag that begins on a box")
     c("... which moves the box no more than the arm", run["box_dragged"]["parts"] == run["box_seen"]["parts"], (run["box_seen"]["parts"], run["box_dragged"]["parts"]))
@@ -639,7 +649,7 @@ def wrist_view(c, root, port):
     # Is a box in the pictures where the camera of the state must see it? Between "reaching" and "rolled" the same box changes its place.
     box, wide = (0.26, -0.05), 4  # its place in metres and its sides in centimetres
     for style in ("studio", "traced"):
-        run = simulate(folder, port, [step for name in ("reaching", "rolled") for step in (f"pose {shapes[name]}", "key 4", "wait 0.2", *(["wait-for traced done 30"] if style == "traced" else []), f"state {name}", f"shot {style}-{name}")] + ["wait 0.3", "quit"],
+        run = simulate(folder, port, [step for name in ("reaching", "rolled") for step in (f"pose {shapes[name]}", "key 5", "wait 0.2", *(["wait-for traced done 30"] if style == "traced" else []), f"state {name}", f"shot {style}-{name}")] + ["wait 0.3", "quit"],
                        ["--style", style, "--object", "box", *box, "--hide-menu", "--size", 640, 400])
         c.ran_clean(run)
         for name in ("reaching", "rolled"):
@@ -1334,7 +1344,7 @@ def command_line(c, root, port):
     c.ran_clean(run)
     c("--live starts following the arm at once", run["s"]["source"] == "Live" and number(run["s"], "samples_per_second") > 90, (run["s"]["source"], run["s"]["samples_per_second"]))
 
-    run = simulate(folder, port, ["wait 0.3", "state s", "key 2", THERE, "key p", "wait 0.4", "state side", "wheel 300 300 1", "wait 0.3", "key 1", THERE, "state front", "key esc"],
+    run = simulate(folder, port, ["wait 0.3", "state s", "key 3", THERE, "key p", "wait 0.4", "state side", "wheel 300 300 1", "wait 0.3", "key 2", THERE, "state front", "key esc"],
                    ["--pose", 10, -20, 30, 40, 50, 0.5])
     c("--pose holds that pose, and Esc quits", run.code == 0, f"exit {run.code}: {run.err[-200:]}")
     wanted = [math.radians(v) for v in (10, -20, 30, 40, 50)] + [0.5]
@@ -1351,14 +1361,14 @@ def command_line(c, root, port):
     a, e = math.radians(30), math.radians(20)
     eye = [LOOKED_AT[0] + math.cos(e) * math.cos(a), LOOKED_AT[1] + math.cos(e) * math.sin(a), LOOKED_AT[2] + math.sin(e)]
     c("--view puts the camera that far round and above", max(abs(g - w) for g, w in zip(numbers(run["s"], "eye"), eye)) < 1e-9, run["s"]["eye"])
-    run = simulate(folder, port, ["state s", "key 1", THERE, "key r", THERE, "state reset", "quit"], STUDIO + ["--camera", 1, 0, 0.5, 0, 0, 0.1, 45])
+    run = simulate(folder, port, ["state s", "key 2", THERE, "key 1", THERE, "state reset", "quit"], STUDIO + ["--camera", 1, 0, 0.5, 0, 0, 0.1, 45])
     c("--camera puts it exactly", numbers(run["s"], "eye") == [1, 0, 0.5], run["s"]["eye"])
     c("... looking at the point given", abs(abs(number(run["s"], "heading_deg")) - 180) < 1e-6 and abs(number(run["s"], "pitch_deg") + degrees(math.atan2(0.4, 1))) < 1e-6,
       (run["s"]["heading_deg"], run["s"]["pitch_deg"]))
     c("... and R comes back to it", run["reset"]["eye"] == run["s"]["eye"] and run["reset"]["pitch_deg"] == run["s"]["pitch_deg"], run["reset"]["eye"])
 
     picture = folder / "one.png"
-    run = simulate(folder, port, ["key 1", "state s"], ["--size", 640, 400, "--after", 1.0, "--screenshot", picture])
+    run = simulate(folder, port, ["key 2", "state s"], ["--size", 640, 400, "--after", 1.0, "--screenshot", picture])
     size = png_size(picture) if picture.exists() else (0, 0)
     c("--screenshot saves a picture of the window and quits", run.code == 0 and size[0] >= 640 and size[0] % 640 == 0 and size[0] * 400 == size[1] * 640, f"exit {run.code}, {size}")
     c("... after waiting as long as --after says", run.out.count("Saved") == 1 and float(run.out.split(" frames in ")[1].split(" s")[0]) >= 1.0, run.out[-200:])
@@ -2103,10 +2113,10 @@ def home_tools(c, root, port):
     """The four tools in the 3D view: what a click and a drag do with each, and Esc in the middle of a drag."""
     folder = make_folder(root, "home-tools", {})
     drag = lambda across, name: [f"dragpart box-1 {across} 0", "wait 1.6", f"state {name}"]
-    picking = [step for tool in ("Select", "Scale", "Rotate") for step in ("key r", THERE, "click-on Workspace", f"click-on {tool}", *drag(0, tool + "_clicked"), "click-on Workspace", *drag(90, tool + "_dragged"))]
+    picking = [step for tool in ("Select", "Scale", "Rotate") for step in ("key 1", THERE, "click-on Workspace", f"click-on {tool}", *drag(0, tool + "_clicked"), "click-on Workspace", *drag(90, tool + "_dragged"))]
     run = simulate(folder, port, [
         "wait 0.3", "state start", "click-on + Part", *typed("Part X", "28"), "state built", *picking,
-        "key r", THERE, "click-on Move", "click-on Workspace", *drag(90, "moved"), "click-on Undo", "state moved_back",
+        "key 1", THERE, "click-on Move", "click-on Workspace", *drag(90, "moved"), "click-on Undo", "state moved_back",
         "dragpart box-1 90 0", "wait 0.6", "state dragging", "key esc", "wait 0.1", "state given_up", "wait 1.4", "state let_go",
         "click-on Toolbox", *drag(60, "dragged_on_toolbox"), *drag(0, "clicked_on_toolbox"), "quit"], STUDIO)
     c.ran_clean(run)
@@ -2193,7 +2203,7 @@ def degrees_between(state: dict, name: str, axis: int, begin, to) -> float:
     return math.degrees(math.atan2(along(across(at[0], at[1]), about), along(at[0], at[1])))
 
 
-FROM_SIDES = {"home": ["key r", THERE], "front": ["key 1", THERE], "side": ["key 2", THERE], "top": ["key 3", THERE], "turned": ["key r", THERE, "drag 400 90 365 110", "wait 1.6"]}
+FROM_SIDES = {"home": ["key 1", THERE], "front": ["key 2", THERE], "side": ["key 3", THERE], "top": ["key 4", THERE], "turned": ["key 1", THERE, "drag 400 90 365 110", "wait 1.6"]}
 
 
 def scaling(c, root, port):
@@ -2321,7 +2331,7 @@ def handles_in_use(c, root, port):
     folder = make_folder(root, "handles", {"wave": wave(8)})
     at = lambda x, y: [*typed("Part X", str(x)), *typed("Part Y", str(y))]
     size = lambda *sides: [step for field, side in zip(("Part width", "Part depth", "Part height"), sides) for step in typed(field, str(side))]
-    from_top = ["key 3", THERE]
+    from_top = ["key 4", THERE]
     run = simulate(folder, port, [
         "wait 0.3", "click-on Select", "click-on + Part", *at(14, -14), "wait 0.1", "state select", "click-on Rotate", "wait 0.1", "state rotate", "click-on Scale", "wait 0.1", "state scale", "dragpart box-1 90 0", "wait 1.6", "state beside_handles",
         *from_top, *size(6, 4, 2), "click-on Keep proportions", "state apart", "draghandle +x 60 0", "wait 1.6", "state together", "click-on Undo", "state together_undone",
@@ -2356,7 +2366,7 @@ def handles_in_use(c, root, port):
     both = lambda name: ["click-on Scale", "wait 0.1", f"state {name}_scale", "click-on Rotate", "wait 0.1", f"state {name}_rotate"]
     for window in ((1280, 800), (900, 600)):
         run = simulate(folder, port, [
-            "wait 0.3", "click-on + Part", *at(14, -14), *size(0.1, 0.1, 0.1), *both("tiny"), *from_top, *both("tiny_top"), "key 1", THERE, *both("tiny_front"), "key r", THERE, "click-on Scale", "draghandle +z 0 -40", "wait 1.6", "state tiny_grown",
+            "wait 0.3", "click-on + Part", *at(14, -14), *size(0.1, 0.1, 0.1), *both("tiny"), *from_top, *both("tiny_top"), "key 2", THERE, *both("tiny_front"), "key 1", THERE, "click-on Scale", "draghandle +z 0 -40", "wait 1.6", "state tiny_grown",
             *size(4, 4, 4), "click-on Rotate", *typed("Turn about Y", "90"), *both("same_axis"), f"drop {folder / 'flat.stl'}", "wait 0.1", READ, *both("flat"),
             "click-on SO-101", *both("robot"), "click-on Rotate", "draghandle z@0 60 -60", "wait 1.6", "state robot_turned", "click-on Undo", "click-on SO-101", *table_with(width=150, depth=100, height=3), *both("large"), "quit"], STUDIO + ["--size", *window])
         c.ran_clean(run)
@@ -3001,7 +3011,7 @@ def build_robots(c, root, port):
     plain = simulate(folder, port, ["click-on Arm", "untick Move the real arm", *sliders, "state posed", "quit"], STUDIO)
     run = simulate(folder, port, [
         "click-on Arm", "untick Move the real arm", "click-on Home", *table_with(width=120, depth=80), "click-on SO-101", *typed("Turn about Z", "90"), *typed("Part X", "15"), *from_toolbox("SO-101"), *typed("Part X", "-35"), *typed("Part Y", "0"),
-        "click-on Arm", "key 2", THERE, "key 1", THERE, "wait 0.5", "shot before", "wait 0.2", *sliders, "state posed", "shot after", "wait 0.2", "dragball 0 -60", "wait 3", "state ball_dragged", "quit"], STUDIO)
+        "click-on Arm", "key 3", THERE, "key 2", THERE, "wait 0.5", "shot before", "wait 0.2", *sliders, "state posed", "shot after", "wait 0.2", "dragball 0 -60", "wait 3", "state ball_dragged", "quit"], STUDIO)
     c.ran_clean(plain)
     c.ran_clean(run)
     x, y, z = numbers(plain["posed"], "ik_target")
@@ -3152,13 +3162,13 @@ def stays_while_in_use(c, root, port, uses: dict):
 def view_without_arm(c, root, port):
     """Home, Front, Side and Top look at the same place without the arm. From its wrist nobody can look then, and who did glides to Home."""
     folder = make_folder(root, "view-without-arm", {})
-    views = {"home": "key r", "front": "key 1", "side": "key 2", "top": "key 3"}
+    views = {"home": "key 1", "front": "key 2", "side": "key 3", "top": "key 4"}
     look = lambda when: [step for name, key in views.items() for step in (key, THERE, f"state {name}_{when}")]
     why = "The wrist camera is on the SO-101 that follows the arm, and this world has none."
     run = simulate(folder, port, [
         "wait 0.3", *look("at_start"), *DELETE_ARM, *look("gone_at_start"), "key cmd-z", "click-on SO-101", *typed("Turn about Z", "90"), *typed("Part X", "12"), *look("moved"), *DELETE_ARM, *look("gone"),
-        "key 4", "wait 0.1", "state wrist_key", "click-on View", "wait 0.1", "state view", "click-on Wrist (4)", "wait 0.3", "state wrist_button", "shot wrist_button", "click-on Home", "key cmd-z",
-        "key r", THERE, "state home", "drag 300 300 420 330", "wait 1.4", "key 4", "wait 0.2", "state on_wrist", "key delete", "state at_once", THERE, "state glided", "key cmd-z", "wait 0.2", "state undone", "quit"], STUDIO)
+        "key 5", "wait 0.1", "state wrist_key", "click-on View", "wait 0.1", "state view", "click-on Wrist (5)", "wait 0.3", "state wrist_button", "shot wrist_button", "click-on Home", "key cmd-z",
+        "key 1", THERE, "state home", "drag 300 300 420 330", "wait 1.4", "key 5", "wait 0.2", "state on_wrist", "key delete", "state at_once", THERE, "state glided", "key cmd-z", "wait 0.2", "state undone", "quit"], STUDIO)
     c.ran_clean(run)
     camera = lambda name: [*numbers(run[name], "eye"), number(run[name], "heading_deg"), number(run[name], "pitch_deg")]
     for name in views:
@@ -3291,7 +3301,7 @@ def build_scenes(c, root, port):
     run = simulate(folder, port, [
         "wait 0.3", *build, "key g", "drag 60 400 130 380", "wait 1.6", "drag 60 400 60 400", "wait 1.6", "state built", "shot built",
         "click-on Workspace", SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "wait 0.1", READ, "state saved", "click-on + Part", "state changed", "click-on Undo", "state changed_back",
-        *NEW, "state new", "key r", "key g", THERE, *OPEN, "state choosing", "click-on Home", *open_world("my bench"), THERE, "state opened", "wait 0.3", "shot opened",
+        *NEW, "state new", "key 1", "key g", THERE, *OPEN, "state choosing", "click-on Home", *open_world("my bench"), THERE, "state opened", "wait 0.3", "shot opened",
         *NEW, *from_toolbox("Ball"), "click-on Workspace", SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "state name_taken", "click-on Undo", "click-on Undo", "state undone_to_opened", "quit"], STUDIO)
     c.ran_clean(run)
     built, saved, opened = run["built"], run["saved"], run["opened"]

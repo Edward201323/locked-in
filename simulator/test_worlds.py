@@ -162,10 +162,10 @@ def delete(c, root, port):
 def as_it_was_left(c, root, port):
     """A world comes back with its light, its speed of time and its view. None of these alone is something to save."""
     folder = make_folder(root, "worlds-left", {})
-    look = ["click-on View", "click-on Desk lamp", "click-on Top (3)", THERE, *ON_WORLD, "click-on ½×"]
+    look = ["click-on View", "click-on Desk lamp", "click-on Top (4)", THERE, *ON_WORLD, "click-on ½×"]
     run = simulate(folder, port, [
-        "wait 0.3", *look, "state looked", *save_on_page("dim"), "state saved", "click-on 2×", "click-on View", "click-on Daylight", "click-on Front (1)", THERE, "state other", "click-on Home", *NEW, "state new", *M.open_world("dim"), THERE, "state opened",
-        "click-on View", "click-on Studio", "click-on Light: Studio", "click-on Home (R)", THERE, "close", "wait 3", "state still_there"], STUDIO)
+        "wait 0.3", *look, "state looked", *save_on_page("dim"), "state saved", "click-on 2×", "click-on View", "click-on Daylight", "click-on Front (2)", THERE, "state other", "click-on Home", *NEW, "state new", *M.open_world("dim"), THERE, "state opened",
+        "click-on View", "click-on Studio", "click-on Light: Studio", "click-on Home (1)", THERE, "close", "wait 3", "state still_there"], STUDIO)
     c("the program closed without asking about the light, the time and the view", run.code == 0 and "still_there" not in run.states, (run.code, list(run.states)))
     left = lambda state: [state[key] for key in ("light", "time_speed", "eye", "heading_deg", "pitch_deg")]
     c("none of them is something to save", [run[name]["scene_unsaved"] for name in ("looked", "saved", "other")] == ["0"] * 3, run["other"]["scene_unsaved"])

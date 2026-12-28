@@ -122,7 +122,7 @@ def colors_on_a_slope(c, root, port):
     y, up = middle[1] + along * cos - off * sin, slab_middle + along * sin + off * cos - side * (cos + sin) / 2
     blocks = [Y.part(name, "box", (side,) * 3, (middle[0] + dx, y, up), turn=(leans, 0, 0), material=name.capitalize()) for name, dx in (("rubber", -0.08), ("wood", 0.0), ("ice", 0.08))]
     Y.write_scene(folder, "slope", [slab, *blocks])
-    run = M.simulate(folder, port, [*Y.open_scene("slope"), *R.ON_SCREEN_ONLY, *SHOW, "key 2", "wait 0.8", *(step for _ in range(12) for step in ("click-on Step", "wait 0.05")), "state all", "shot all",
+    run = M.simulate(folder, port, [*Y.open_scene("slope"), *R.ON_SCREEN_ONLY, *SHOW, "key 3", "wait 0.8", *(step for _ in range(12) for step in ("click-on Step", "wait 0.05")), "state all", "shot all",
                                     *(step for name in ("rubber", "wood", "ice") for step in (f"click-on {name}", "wait 0.1", f"state {name}")), "quit"], M.STUDIO)
     c.ran_clean(run)
     for name, said, color in (("rubber", "holds", GREEN), ("wood", "nearly slides", AMBER), ("ice", "slides", RED)):

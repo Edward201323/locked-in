@@ -247,7 +247,7 @@ def locked_while_it_runs(c, root, port):
             for name, tried in tries.items(): steps += ["click-on box", "wait 0.1", *tried, "wait 0.1", f"state {mode} {name}"]
             steps += [step for page in ("Toolbox", "World", "Home") for step in (f"click-on {page}", "wait 0.1", f"state {mode}, page {page}")]
             steps += ["click-on Stop physics", "wait 0.1"]
-        steps += ["click-on Play physics", "wait 0.1", "key cmd-z", "wait 0.1", "state told", "key 2", "wait 0.8", "click-on View", "click-on Daylight", "wait 0.1", "key p", "wait 0.3", "state looked", "click-on Home", "click-on Stop physics", "wait 0.1", "state end", "quit"]
+        steps += ["click-on Play physics", "wait 0.1", "key cmd-z", "wait 0.1", "state told", "key 3", "wait 0.8", "click-on View", "click-on Daylight", "wait 0.1", "key p", "wait 0.3", "state looked", "click-on Home", "click-on Stop physics", "wait 0.1", "state end", "quit"]
         run = M.simulate(folder, port, steps, M.STUDIO + ["--size", *size], timeout=240)
         c.ran_clean(run)
         what, start = f"{size[0]} x {size[1]}", run["start"]

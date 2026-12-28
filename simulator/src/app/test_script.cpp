@@ -131,11 +131,12 @@ bool seek(StepRun& run, const std::string& arguments) {
 }
 
 bool pressKey(StepRun& run, const std::string& name) {
-    const std::optional<Shortcut> shortcut = shortcutForTestName(name);
-    if (!shortcut) return false;
+    const std::optional<int> key = keyForTestName(name);
+    if (!key) return false;
     InputQueue& input = run.handles.input;
     const bool withCommandKey = name == "cmd-z" || name == "cmd-s";
-    if (withCommandKey || !input.fieldTakes(shortcut->key)) run.shortcuts.push_back(*shortcut);
+    const std::optional<Shortcut> shortcut = withCommandKey ? Shortcut{*key, false} : shortcutFor(*key, name == "P");
+    if (shortcut && (withCommandKey || !input.fieldTakes(shortcut->key))) run.shortcuts.push_back(*shortcut);
     if (!input.textFieldFocused) return true;
     if (name == "enter") input.enterPressed = true;
     if (name == "esc") input.escapePressed = true;

@@ -18,8 +18,8 @@ namespace {
 const char* const kUsage = R"(Usage: simulator [options]
   (no options)             draw the arm and move it from the socket; pick a source from the menu
                            (W A S D or the arrow keys move the camera, with Shift twice as fast, dragging the mouse turns it;
-                           R, 1, 2, 3, 4 pick a view, G switches the grid on the table, P saves a picture, Space
-                           plays or pauses, Tab hides or shows the menu, Esc quits)
+                           1 to 5 pick a view, G switches the grid on the table, P saves a picture, Space
+                           plays or pauses, Tab hides or shows the menu, Esc lets go of what is picked)
   --live                   start following the real arm at once, as Follow live arm in the menu does
   --play NAME              start playing streamer/recordings/NAME.txt at once, as clicking it does
   --port N                 UDP port on 127.0.0.1 to listen on (default 18400)
@@ -48,7 +48,7 @@ const char* const kUsage = R"(Usage: simulator [options]
                            second or so, and let go; may be given several times. Comes after the pretend
                            clicks. For testing the gripper target
   --press KEYS             pretend these shortcut keys were pressed, 1.5 seconds apart, once the pretend
-                           clicks and drags are done: r 1 2 3 4 p g and the space as themselves, P for
+                           clicks and drags are done: 1 2 3 4 5 p g and the space as themselves, P for
                            Shift-P, "<" for Delete, "!" for Enter, "~" for Esc, "|" for Tab. For testing the menu
   --do "STEP; STEP; ..."   work the menu from a list of steps, a quarter of a second apart, for testing:
                              click-on LABEL   click the button, row, tick box or section with that label. CAPTION: LABEL
@@ -57,7 +57,8 @@ const char* const kUsage = R"(Usage: simulator [options]
                              untick LABEL     take the tick away. Both fail if the box cannot be changed and is the other way
                              slide LABEL F    drag that slider to F, from 0 to 1
                              seek F           drag the playback bar to F, from 0 to 1
-                             key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, 4, g, p, P (Shift-P), cmd-z or cmd-s
+                             key NAME         space, delete, enter, esc, tab, 1 to 5, keypad-1 to keypad-5, g, p, P (Shift-P), cmd-z,
+                                              cmd-s, or r, which does nothing
                              hold KEY SECONDS  keep w, a, s, d, up, left, down, right, shift, right-shift or cmd down that long,
                                               while the other steps go on. Several can be held at once
                              focus N          give text box N the keyboard (1 new name, 2 rename, 200 scene, 201 part,

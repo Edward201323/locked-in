@@ -111,8 +111,8 @@ def sags_and_is_put_back(c, root, port):
     Y.write_scene(folder, "post", [Y.part("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, TOP), anchored=True)])
     run = M.simulate(folder, port, [
         *ON_SCREEN_ONLY, *Y.open_scene("post"), "click-on Play physics", "wait 0.1", "click-on Arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5",
-        "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state held", "wait 0.5", "state held_later", "key 4", "wait 0.8", "state wrist_on", "click-on Home", "click-on Stop physics", "wait 0.2",
-        "state wrist_off", "key 2", "wait 0.8", "click-on Arm", "wait 0.1", "state off", "quit"], M.STUDIO)
+        "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state held", "wait 0.5", "state held_later", "key 5", "wait 0.8", "state wrist_on", "click-on Home", "click-on Stop physics", "wait 0.2",
+        "state wrist_off", "key 3", "wait 0.8", "click-on Arm", "wait 0.1", "state off", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("the real arm is out of it from the start", run["unticked"]["edit_real_arm"] == "0", run["unticked"]["edit_real_arm"])
     held, off = run["held"], run["off"]

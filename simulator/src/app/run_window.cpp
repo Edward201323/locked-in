@@ -56,8 +56,8 @@ bool listenForSamples(UdpReceiver& receiver, int port) {
 }
 
 void printKeysHelp() {
-    std::printf("W A S D or the arrow keys move the camera, with Shift twice as fast; drag with the mouse to turn it. R, 1, 2, 3, 4 pick a view,\n"
-                "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc quits.\n");
+    std::printf("W A S D or the arrow keys move the camera, with Shift twice as fast; drag with the mouse to turn it. 1 to 5 pick a view,\n"
+                "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc lets go of what is picked.\n");
 }
 
 MoveKeys heldMoveKeys(GLFWwindow* window, const TestScript& testScript, double frameStart) {
