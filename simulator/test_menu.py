@@ -792,7 +792,7 @@ def renamed_and_deleted(c, folder, port):
     renaming = run["renaming"]
     c("Rename gives the name box the keyboard", renaming["editing"] == "1", renaming["editing"])
     c("while the name is being changed the page offers Save name and Cancel in place of Rename and Delete",
-      renaming["controls"] == menu("Recording|< Back|Save name|Cancel|Move the real arm|Play"), renaming["controls"])
+      renaming["controls"] == menu("Recording|< Back|Save name|Cancel|Move the real arm|Play|Speed|0.25x|0.5x|1x|2x|Loop"), renaming["controls"])
     renamed = run["renamed"]
     c("Rename selects the whole name, so typing replaces it, and Enter saves", renamed["chosen"] == "gamma", renamed["chosen"])
     c("... and says so", renamed["status"] == "Renamed alpha to gamma.", renamed["status"])
