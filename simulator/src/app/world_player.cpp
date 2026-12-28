@@ -187,6 +187,7 @@ void WorldPlayer::follow(double now, const SavedView& view, RecordingList& recor
         recordings.rescanNextFrame();
         const std::string& why = physics_.recordingTrouble();
         session_.notice = why.empty() ? Notice{"Saved " + name + ", " + length + " long.", false} : Notice{"Could not save all of " + name + ": " + why, true};
+        editor_.notice = session_.notice;
         toast = {why.empty() ? "Saved " + name + " (" + length + ")" : session_.notice.text, now + kToastSeconds};
     }
     followSession(view, recordings);
