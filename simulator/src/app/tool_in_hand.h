@@ -28,6 +28,9 @@ struct ArrowDrag {
     Vec3 grabbedAt;
     double underMouseBefore;
     double partAtBefore;
+    double pressedX = 0, pressedY = 0;
+    std::optional<int> partBehind = std::nullopt;
+    bool isClick = true;
 };
 
 // The handle on a side of the part, with the Scale tool.

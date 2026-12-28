@@ -53,6 +53,10 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
             return press && isStillThere(view.camera.freeView, press->cameraBefore) && editor.putPartToPlaceDown();
         }
         if (const LevelDrag* const drag = std::get_if<LevelDrag>(&grip)) return drag->isClick;
+        if (const ArrowDrag* const arrow = std::get_if<ArrowDrag>(&grip); arrow && arrow->isClick && arrow->partBehind) {
+            editor.select(*arrow->partBehind);
+            return true;
+        }
         const PressInView* const press = std::get_if<PressInView>(&grip);
         if (!press || !(view.camera.freeView == press->cameraBefore)) return false;
         if (press->partId) editor.select(*press->partId);
@@ -69,6 +73,11 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
     const bool moves = inHand.tool == Tool::Move && !editor.allIsLocked();
     if (const std::optional<Grip> onHandle = gripOnHandle(inHand.tool, pointer, editor, view)) {
         inHand.grip = *onHandle;
+        if (ArrowDrag* const arrow = std::get_if<ArrowDrag>(&inHand.grip)) {
+            arrow->pressedX = pointer.x, arrow->pressedY = pointer.y;
+            const std::optional<PartUnderRay> behind = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
+            if (behind && behind->partId != arrow->partId) arrow->partBehind = behind->partId;
+        }
         return false;
     }
     const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
@@ -98,8 +107,9 @@ void dragWithTool(ToolInHand& inHand, const Pointer& pointer, const ViewCamera& 
     const Part* const part = editor.selected();
     if (!part) return;
     const Ray ray = rayThrough(pointer.x, pointer.y, camera, view);
-    if (const ArrowDrag* const arrow = std::get_if<ArrowDrag>(&inHand.grip); arrow && arrow->partId == part->id) {
-        dragArrow(*arrow, ray, editor);
+    if (ArrowDrag* const arrow = std::get_if<ArrowDrag>(&inHand.grip); arrow && arrow->partId == part->id) {
+        if (std::hypot(pointer.x - arrow->pressedX, pointer.y - arrow->pressedY) > kDragBeginsAfterPoints) arrow->isClick = false;
+        if (!arrow->isClick) dragArrow(*arrow, ray, editor);
         return;
     }
     if (const SideDrag* const side = std::get_if<SideDrag>(&inHand.grip); side && side->partId == part->id) {
