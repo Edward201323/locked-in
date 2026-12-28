@@ -2391,7 +2391,7 @@ def explorer(c, root, port):
     c("... and says what each of them is", says(start, "Robot") and says(start, "Table"), texts(start))
     c("nothing is picked, so the properties are the scene's", {"World section", "Save", "Open", "New"} <= set(controls(start)) and "Transform" not in controls(start), start["controls"])
     c("a click on a robot picks it and opens it", robot["picked"] == "SO-101" and tree(robot) == ["Workspace", "SO-101", *JOINTS, "table"], tree(robot))
-    c("... and shows its own properties", {"Transform", "Part X", "Turn about Z", "Robot"} <= set(controls(robot)) and not {"Part width", "Appearance", "Part"} & set(controls(robot)), robot["controls"])
+    c("... and shows its own properties", {"Appearance", "Plain", "Transform", "Part X", "Turn about Z", "Robot"} <= set(controls(robot)) and not {"Part width", "Material", "Mass in grams", "Part"} & set(controls(robot)), robot["controls"])
     c("a joint shows its angle", {"Joint", "Angle"} <= set(controls(joint)) and "Transform" not in controls(joint) and any(re.fullmatch(r"-?\d+°", text.words) for text in texts(joint)), joint["controls"])
     c("Delete does not take the robot away when a joint is picked", "SO-101" in things(run["joint_after_delete"]) and "cannot" not in run["joint_after_delete"]["status"], run["joint_after_delete"]["status"])
     c("a click on the robot goes back to all of it", "Robot" in controls(run["robot_again"]) and "Elbow" in tree(run["robot_again"]), run["robot_again"]["controls"])
@@ -2599,7 +2599,7 @@ def build_materials(c, root, port):
     # Every pixel, because both pictures are of one run. Between runs a finished picture differs in up to 84 pixels by 1 of 255.
     c("... and the picture it had", scene["undone"] == scene["plastic"], "another picture")
     c.near("a bigger part weighs more", bigger.mass, 1.0048, 1e-6)
-    c("the menu shows the material and the mass", says(run["plastic"], "Plastic") and says(run["plastic"], "40 g") and says(run["rubber"], "Rubber") and says(run["rubber"], "0.90") and says(run["rubber"], "70 g") and says(run["bigger"], "1.00 kg"), texts(run["bigger"]))
+    c("the menu shows the material and the mass", says(run["plastic"], "Plastic") and says(run["plastic"], "39.68") and says(run["rubber"], "Rubber") and says(run["rubber"], "0.90") and says(run["rubber"], "70.4") and says(run["bigger"], "1004.8"), texts(run["bigger"]))
     by_hand = now("by_hand")
     c("a number of one's own makes it Custom, and changes nothing else", by_hand.material == "Custom" and says(run["by_hand"], "Custom") and (by_hand.friction, by_hand.bounce, by_hand.density) == (0.6, 0.5, 7850), by_hand)
     c("a scene is opened with the materials it was saved with", now("saved").material == "Ice" and run["opened"]["materials"] == run["saved"]["materials"] and "box-1" not in materials(run["new"]), run["opened"]["materials"])
