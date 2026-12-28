@@ -461,6 +461,20 @@ void testClimbing() {
     const SceneLayout table = layoutOf({partOf(1, PartShape::Table, {0.2, 0.2, 0.03}, 0, 0)});
     CHECK(!placement.beginDrag(table, table.parts[0]).climbs);
 
+    test("placing: a thing that is dragged off a high table keeps the height of its top, however many steps it takes past the rounded edge");
+    for (const double step : {0.0005, 0.001, 0.003, 0.02}) {
+        SceneLayout edge = layoutOf({boxOf(1, kBlock, 0, -0.3, 0.3), partOf(2, PartShape::Table, {0.9, 0.7, 0.3}, 0, 0)});
+        const Placement::Drag offTheTable = placement.beginDrag(edge, edge.parts[0]);
+        CHECK(offTheTable.climbs);
+        while (edge.parts[0].yMetres > -0.42) {
+            const double left = edge.parts[0].yMetres + 0.42;
+            edge = with(edge, placement.dragged(edge, edge.parts[0], {0, -std::min(step, left), 0}, offTheTable));
+            if (left < 1e-6) break;
+        }
+        CHECK_NEAR(edge.parts[0].yMetres, -0.42, 1e-5);
+        CHECK_NEAR(edge.parts[0].upMetres, 0.3, kTouching);
+    }
+
     test("placing: a new thing lands on what is pointed at, and in a cup or a bin also from its wall");
     const SceneLayout bench = layoutOf({partOf(2, PartShape::Table, {0.6, 0.4, 0.03}, 0, 0), boxOf(3, kBlock, 0.1, 0, 0.03),
                                         partOf(4, PartShape::Bin, {0.14, 0.12, 0.05}, -0.1, 0, 0.03)});

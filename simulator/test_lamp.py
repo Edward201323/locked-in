@@ -19,17 +19,27 @@ import test_menu as M  # noqa: E402
 import test_play as Y  # noqa: E402
 import test_traced as T  # noqa: E402
 
+BESIDE = ["hold d 0.7", "hold s 0.7", "wait 0.4"]
 TOP = 3.0  # cm: how high the table is above the floor.
 FLOOR = 100 * Y.FLOOR  # cm: how high the floor is in the room.
 LAMP = "Desk lamp"
 LIT = ["click-on View", f"click-on Light: {LAMP}", "wait 0.1", "click-on Home"]
 PICKED = [f"click-on {LAMP}", "wait 0.1"]
-PALE = Y.part("table", "table", (1.4, 1.2, TOP / 100), (0.25, 0.0, 0.0), material="Plastic", anchored=True).replace('strength="0.65"', 'strength="0"').replace('brightness="0.8"', 'brightness="0.55"')
-FAR_ARM = Y.ARM.replace('x="0" y="0"', 'x="-0.3" y="0.35"')
+HIGH_TABLE = 45.0  # cm: one that stands on legs. Its top is where the low one has it, so the floor of its world is lower.
+LOW_FLOOR = FLOOR + TOP - HIGH_TABLE
+PALE = Y.part("table", "table", (1.4, 1.2, HIGH_TABLE / 100), (0.25, 0.0, 0.0), material="Plastic", anchored=True).replace('strength="0.65"', 'strength="0"').replace('brightness="0.8"', 'brightness="0.55"')
+FAR_ARM = Y.ARM.replace('x="0" y="0" up="0.03"', f'x="-0.2" y="0.35" up="{HIGH_TABLE / 100}"')
+
+
+def write_with_high_table(folder, name, things) -> None:
+    file = Y.write_scene(folder, name, things, usual=(FAR_ARM, PALE))
+    text = file.read_text()
+    assert text.count(str(Y.FLOOR)) == 1, text
+    file.write_text(text.replace(str(Y.FLOOR), str(LOW_FLOOR / 100)))
 
 
 def place(state: dict) -> list: return M.numbers(state, "lamp")
-def put(x, y, up) -> list: return [*M.typed("Lamp X", str(x)), *M.typed("Lamp Y", str(y)), *M.typed("Lamp up", str(round(up - FLOOR, 2))), "wait 0.1"]
+def put(x, y, up, floor=FLOOR) -> list: return [*M.typed("Lamp X", str(x)), *M.typed("Lamp Y", str(y)), *M.typed("Lamp up", str(round(up - floor, 2))), "wait 0.1"]
 def near(a, b, cm: float) -> bool: return math.dist(a, b) <= cm
 
 
@@ -70,7 +80,7 @@ def moved_and_saved(c, root, port):
     c("from the wrist nothing of it is in the picture", not M.handles(run["wrist"]), M.handles(run["wrist"]))
 
 
-BLOCK, HIGH = (25.0, 0.0), 12.0
+BLOCK, HIGH = (25.0, 14.0), 12.0
 LAMPS = {"front": (62.0, -38.0, 62.0), "left": (20.0, 62.0, 58.0), "high": (-18.0, -30.0, 88.0)}
 
 
@@ -101,14 +111,14 @@ def edge_in(lengths, light) -> float:
 def shadow_falls_where_it_should(c, root, port):
     """The far edge of a block's shadow, for three places of the lamp, in both looks and worked out."""
     folder = M.make_folder(root, "shadow", {})
-    Y.write_scene(folder, "bench", [Y.part("block", "box", (0.05, 0.05, HIGH / 100), (BLOCK[0] / 100, BLOCK[1] / 100, TOP / 100))], usual=(FAR_ARM, PALE))
+    write_with_high_table(folder, "bench", [Y.part("block", "box", (0.05, 0.05, HIGH / 100), (BLOCK[0] / 100, BLOCK[1] / 100, HIGH_TABLE / 100))])
     top = FLOOR + TOP
     edges = {}
     for style in ("studio", "traced"):
         done = [T.DONE] if style == "traced" else ["wait 0.5"]
-        steps = [step for name, at in LAMPS.items() for step in (*PICKED, *put(*at), "click-on Workspace", *done, f"state {name}", f"shot {style}_{name}", "wait 0.2")]
+        steps = [step for name, at in LAMPS.items() for step in (*PICKED, *put(*at, LOW_FLOOR), "click-on Workspace", *done, f"state {name}", f"shot {style}_{name}", "wait 0.2")]
         looks = ["click-on View", "click-on Traced", "click-on Home"] if style == "traced" else []
-        run = M.simulate(folder, port, [*Y.open_scene("bench"), *LIT, "key 4", M.THERE, *looks, *steps, "quit"], ["--style", "studio", "--size", 1200, 760], timeout=200)
+        run = M.simulate(folder, port, [*Y.open_scene("bench"), *LIT, "key 4", M.THERE, *BESIDE, *looks, *steps, "quit"], ["--style", "studio", "--size", 1200, 760], timeout=200)
         c.ran_clean(run)
         for name, lamp in LAMPS.items():
             c.near(f"{style}, {name}: the lamp is there", math.dist(place(run[name]), lamp), 0, 0.02)
@@ -131,13 +141,13 @@ def highlight_follows(c, root, port):
     """The bright spot of the lamp on a ball, in both looks."""
     folder = M.make_folder(root, "shine", {})
     middle, radius = [25.0, 0.0, FLOOR + TOP + 6], 6.0
-    Y.write_scene(folder, "bench", [Y.part("ball", "ball", (0.12,) * 3, (0.25, 0.0, TOP / 100)).replace('brightness="0.8"', 'brightness="0.25"')], usual=(FAR_ARM, PALE))
+    write_with_high_table(folder, "bench", [Y.part("ball", "ball", (0.12,) * 3, (0.25, 0.0, HIGH_TABLE / 100)).replace('brightness="0.8"', 'brightness="0.25"')])
     seen = {}
     for style in ("studio", "traced"):
         done = [T.DONE] if style == "traced" else ["wait 0.5"]
         looks = ["click-on View", "click-on Traced", "click-on Home"] if style == "traced" else []
-        steps = [step for name, at in LAMPS.items() for step in (*PICKED, *put(*at), "click-on Workspace", *done, f"state {name}", f"shot {style}_{name}", "wait 0.2")]
-        run = M.simulate(folder, port, [*Y.open_scene("bench"), *LIT, "key 4", M.THERE, *looks, *steps, "quit"], ["--style", "studio", "--size", 1200, 760], timeout=200)
+        steps = [step for name, at in LAMPS.items() for step in (*PICKED, *put(*at, LOW_FLOOR), "click-on Workspace", *done, f"state {name}", f"shot {style}_{name}", "wait 0.2")]
+        run = M.simulate(folder, port, [*Y.open_scene("bench"), *LIT, "key 4", M.THERE, *BESIDE, *looks, *steps, "quit"], ["--style", "studio", "--size", 1200, 760], timeout=200)
         c.ran_clean(run)
         for name, lamp in LAMPS.items():
             eye = M.Eye(run[name])

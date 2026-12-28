@@ -412,7 +412,8 @@ void drawRing(Ui& ui, const Ring& ring, int axis, bool isLit, const ViewOfScene&
 std::optional<Grip> gripOnHandle(Tool tool, const Pointer& pointer, const SceneEditor& editor,
                                  const ViewOfScene& view) {
     const Ray mouse = rayThrough(pointer.x, pointer.y, view.camera, view.size);
-    const std::vector<MoveArrow> ofLamp = lampArrows({tool, {}}, editor, view);
+    const bool isOnItsMiddle = editor.lampIsPicked() && isOnLamp(pointer, editor, view);
+    const std::vector<MoveArrow> ofLamp = isOnItsMiddle ? std::vector<MoveArrow>{} : lampArrows({tool, {}}, editor, view);
     if (const MoveArrow* const arrow = arrowUnder(pointer, ofLamp)) {
         const double under = nearestAlong(arrow->middleInRoom, axisOfRoom(arrow->axis), mouse).value_or(0);
         const Vec3 at = editor.lampAt();
