@@ -19,9 +19,7 @@ constant uint kOwnerMask = 2047u;
 constant uint kBareMetalFlag = 2048u;
 constant uint kOwnerBitsBesideDepth = 8u;
 constant uint kBesideDepthMask = (1u << kOwnerBitsBesideDepth) - 1u;
-constant uint kNormalBits = 14u;
-constant uint kNormalMask = (1u << kNormalBits) - 1u;
-constant float kNormalSteps = 8191.0f;
+constant uint kBesideNormalMask = 0x00030003u;
 static_assert(kOwnerOfAllFurtherThings <= kOwnerMask, "Too many things to tell apart.");
 
 constant float kNearestDepth = 0.01f;
@@ -52,20 +50,21 @@ inline uint ownerAndFlagBefore(SeenSurface surface, constant int* thingsBefore) 
 inline uint2 packed(SeenSurface surface) {
     const float3 n = surface.normal / max(abs(surface.normal.x) + abs(surface.normal.y) + abs(surface.normal.z), 1e-9f);
     const float2 folded = (1.0f - abs(n.yx)) * select(float2(-1.0f), float2(1.0f), n.xy >= 0.0f);
-    const uint2 octahedral = uint2(int2(rint((n.z < 0.0f ? folded : n.xy) * kNormalSteps))) & kNormalMask;
-    const uint besideNormal = surface.ownerAndFlag >> kOwnerBitsBesideDepth << (2u * kNormalBits);
-    return uint2(octahedral.x | octahedral.y << kNormalBits | besideNormal,
+    const uint octahedralNormal = pack_float_to_snorm2x16(n.z < 0.0f ? folded : n.xy);
+    const uint high = surface.ownerAndFlag >> kOwnerBitsBesideDepth;
+    const uint besideNormal = (high | high << 14u) & kBesideNormalMask;
+    return uint2((octahedralNormal & ~kBesideNormalMask) | besideNormal,
                  (as_type<uint>(surface.inverseDepth) & ~kBesideDepthMask) | (surface.ownerAndFlag & kBesideDepthMask));
 }
 
 inline SeenSurface unpacked(uint2 bits) {
-    const uint kUnusedBits = 32u - kNormalBits;
-    const uint2 octahedral = uint2(bits.x, bits.x >> kNormalBits) << kUnusedBits;
-    const float2 p = float2(as_type<int2>(octahedral) >> kUnusedBits) / kNormalSteps;
+    const float2 p = unpack_snorm2x16_to_float(bits.x & ~kBesideNormalMask);
     float3 n = float3(p, 1.0f - abs(p.x) - abs(p.y));
     const float folded = max(-n.z, 0.0f);
     n.xy -= select(float2(-folded), float2(folded), n.xy >= 0.0f);
-    const uint ownerAndFlag = (bits.y & kBesideDepthMask) | bits.x >> (2u * kNormalBits) << kOwnerBitsBesideDepth;
+    const uint besideNormal = bits.x & kBesideNormalMask;
+    const uint high = (besideNormal | besideNormal >> 14u) & 15u;
+    const uint ownerAndFlag = (bits.y & kBesideDepthMask) | high << kOwnerBitsBesideDepth;
     return {normalize(n), as_type<float>(bits.y & ~kBesideDepthMask), ownerAndFlag};
 }
 
