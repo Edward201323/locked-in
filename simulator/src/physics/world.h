@@ -207,12 +207,14 @@ private:
     struct NearPair {
         uint64_t pair = 0;
         double gap = 0;          // When it was last looked for.
+        double waysThen = 0;     // How far both had gone in this step by then.
         bool hasParted = false;  // They were about to touch earlier in this step, and no longer are.
     };
     // What a body touches is looked for as a step begins, and again within it once it has turned far.
     struct Look {
         bool isDue = true;
         double turned = 0;  // Radians, since the last one.
+        double way = 0;     // No point of it went farther since the step began.
     };
     bool isMoving(const Body& body) const {
         return body.motion == Motion::Free ? !body.isAsleep
@@ -243,6 +245,7 @@ private:
     std::vector<NearPair> pairsThatAreNear() const;
     double wayAhead(const Body& body) const;  // No point of it goes farther in a step, unless something pushes it.
     void findContacts(std::vector<NearPair>& pairs, std::vector<Look>& looks, int part);
+    double farthestToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const;
     bool findContact(NearPair& pair, const Contact* before, double seconds, Contact& contact) const;
     static void carryOver(const Contact& before, Contact& contact);
     void wakeWhatIsTouched();

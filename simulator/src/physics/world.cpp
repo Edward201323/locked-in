@@ -36,6 +36,8 @@ const double kFineBounce = 0.001;    // m/s. A hit that is worked out to this is
 const double kAlikeMasses = 1.5;
 const double kFineRound = 0.03;  // Of the allowed depth. Pushes that let nothing sink deeper than this in one part agree.
 const int kMostRounds = 16;
+const double kSurelyFar = 1.01;  // More than the search for the nearest points is ever off.
+const double kCorner = std::sqrt(3) - 1;  // A real corner sticks out of a rounded one by this share of the margin.
 const double kStillSpeed = 0.003;    // m/s, of the fastest point.
 const double kStillSecondsUntilAsleep = 0.5;
 
@@ -1032,23 +1034,41 @@ void World::findContacts(std::vector<NearPair>& pairs, std::vector<Look>& looks,
         keepThoseBefore(near.pair);
         const bool isKnown = before != contacts_.end() && before->pair == near.pair;
         const Contact* const known = isKnown ? &*before++ : nullptr;
-        if (!looks[pieces_[near.pair >> 32].body].isDue && !looks[pieces_[near.pair & 0xffffffffu].body].isDue) {
+        const PlacedPiece& pieceA = pieces_[near.pair >> 32];
+        const PlacedPiece& pieceB = pieces_[near.pair & 0xffffffffu];
+        const Look &lookA = looks[pieceA.body], &lookB = looks[pieceB.body];
+        if (!lookA.isDue && !lookB.isDue) {
             if (known) found.push_back(*known);
             continue;
         }
-        found.emplace_back();
-        if (findContact(near, known, (kParts - part) * kPartSeconds, found.back())) {
-            found.back().presses = part > 0 && known && known->presses;
-            continue;
+        const double seconds = (kParts - part) * kPartSeconds, ways = lookA.way + lookB.way;
+        const double farEnough = farthestToMeet(pieceA, pieceB, seconds) +
+                                 kCorner * (pieceA.shape->margin + pieceB.shape->margin);
+        const bool isStillFar = part > 0 && near.gap - (ways - near.waysThen) > kSurelyFar * farEnough;
+        if (!isStillFar) {
+            near.waysThen = ways;
+            found.emplace_back();
+            if (findContact(near, known, seconds, found.back())) {
+                found.back().presses = part > 0 && known && known->presses;
+                continue;
+            }
+            found.pop_back();
         }
-        found.pop_back();
         if (part > 0 && known) near.hasParted = true;
     }
     keepThoseBefore(UINT64_MAX);
     contacts_ = std::move(found);
     for (Look& look : looks) {
-        if (look.isDue) look = {false, 0};
+        if (look.isDue) look.isDue = false, look.turned = 0;
     }
+}
+
+// Two real surfaces that are farther apart than this cannot touch within `seconds`.
+double World::farthestToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const {
+    const Body &a = bodies_[pieceA.body], &b = bodies_[pieceB.body];
+    const double falling = length(settings_.gravity) * seconds * seconds;
+    const double turning = length(a.spin) * a.reach + length(b.spin) * b.reach;
+    return 2 * touchingGap(*pieceA.shape, *pieceB.shape) + falling + (length(a.velocity - b.velocity) + turning) * seconds;
 }
 
 // The solver starts from the pushes of the step before. A point that is new, such as when an edge cuts another corner
@@ -1088,10 +1108,7 @@ bool World::findContact(NearPair& pair, const Contact* before, double seconds, C
 
     const double touching = touchingGap(*pieceA.shape, *pieceB.shape);
     const double falling = length(settings_.gravity) * seconds * seconds;
-    const double turning = length(a.spin) * bodies_[contact.bodyA].reach + length(b.spin) * bodies_[contact.bodyB].reach;
-    const double farthestGap = 2 * touching + falling + (length(a.velocity - b.velocity) + turning) * seconds;
-    // A real corner sticks out of a rounded one by this share of the margin.
-    const double kCorner = std::sqrt(3) - 1;
+    const double farthestGap = farthestToMeet(pieceA, pieceB, seconds);
     const double farEnough = farthestGap + kCorner * (pieceA.shape->margin + pieceB.shape->margin);
     const bool areTogether = before && before->presses;
     Nearest near = nearest(a.placed, b.placed, before ? before->normal : Vec3{0, 0, 0}, {farEnough, !areTogether});
@@ -1443,8 +1460,11 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         }
     }
     if (isLookDue) {
-        // How far a long thin one has swung is only known since here.
-        for (size_t i = 0; i < bodies_.size(); ++i) looks[i].isDue = looks[i].isDue || movers[i].isSlender;
+        for (size_t i = 0; i < bodies_.size(); ++i) {
+            // How far a long thin one has swung is only known since here.
+            looks[i].isDue = looks[i].isDue || movers[i].isSlender;
+            looks[i].way += length(movers[i].moved) + length(movers[i].turned) * bodies_[i].reach;
+        }
     }
 
     for (size_t i = 0; i < bodies_.size(); ++i) {
@@ -1512,7 +1532,7 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
                       (body.position - body.positionBefore) * kStepsPerSecond,
                       wayBetween(body.turnBefore, body.turn) * kStepsPerSecond};
     };
-    for (const auto& [pair, gap, hasParted] : pairs) {
+    for (const auto& [pair, gap, waysThen, hasParted] : pairs) {
         const PlacedPiece& pieceA = pieces_[pair >> 32];
         const PlacedPiece& pieceB = pieces_[pair & 0xffffffffu];
         if (gap > way[pieceA.body] + way[pieceB.body]) continue;
