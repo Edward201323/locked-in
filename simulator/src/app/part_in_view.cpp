@@ -10,10 +10,6 @@
 namespace {
 
 const EditId kDragEdit = 1000;
-const EditId kRaiseEdit = 1001;
-const Vec3 kUp{0, 0, 1};
-const double kHandleRadiusPoints = 11;
-const double kHandleGrabRadiusPoints = 15;
 
 std::optional<Vec3> onLevelPlane(const Ray& ray, double z) {
     const double kFlattestRay = 0.02;
@@ -39,48 +35,12 @@ void drawBox(Ui& ui, const BoxAround& box, const ViewOfScene& view, Color light)
     }
 }
 
-Vec3 topOf(const Part& part, const BoxAround& box) {
-    Vec3 top{part.xMetres, part.yMetres, -1e9};
-    for (int i = 0; i < 8; ++i) top.z = std::max(top.z, box.corner(i).z);
-    return top;
+bool isStillThere(const CameraPose& now, const CameraPose& before) {
+    const double kUnsteadyHandRadians = 0.5 * kRadiansPerDegree;
+    return length(now.eye - before.eye) == 0 && std::fabs(now.headingRadians - before.headingRadians) < kUnsteadyHandRadians &&
+           std::fabs(now.pitchRadians - before.pitchRadians) < kUnsteadyHandRadians;
 }
 
-bool isOnHandle(const Pointer& pointer, const std::optional<ScreenPoint>& handle) {
-    return handle && std::hypot(pointer.x - handle->x, pointer.y - handle->y) <= kHandleGrabRadiusPoints;
-}
-
-void drawUpHandle(Ui& ui, ScreenPoint at, bool isLit) {
-    const Color back = isLit ? theme::accent : theme::overlay;
-    const double radius = kHandleRadiusPoints;
-    ui.rect(at.x - radius - 1, at.y - radius - 1, 2 * radius + 2, 2 * radius + 2, {1, 1, 1, 0.85f}, radius + 1);
-    ui.rect(at.x - radius, at.y - radius, 2 * radius, 2 * radius, back, radius);
-    const double kTip = 6.5, kHead = 3.2;
-    ui.line(at.x, at.y - kTip, at.x, at.y + kTip, 1.6, theme::ink);
-    for (const int up : {-1, 1}) {
-        for (const int side : {-1, 1}) {
-            ui.line(at.x, at.y + up * kTip, at.x + side * kHead, at.y + up * (kTip - kHead), 1.6, theme::ink);
-        }
-    }
-}
-
-}
-
-std::optional<ScreenPoint> upHandleOnScreen(const Part& part, const ViewOfScene& view) {
-    const double kPointsAbovePart = 26;
-    const double kLeastPointsForFiveCentimetres = 3;
-    const double kFromEdgePoints = 18;
-    const Vec3 top = topOf(part, boxAround(part, view));
-    const std::optional<ScreenPoint> at = view.camera.project(top, view.size);
-    const std::optional<ScreenPoint> above = view.camera.project(top + Vec3{0, 0, 0.05}, view.size);
-    if (!at || !above) return std::nullopt;
-    const double x = above->x - at->x;
-    const double y = above->y - at->y;
-    const double apart = std::hypot(x, y);
-    if (apart < kLeastPointsForFiveCentimetres) return std::nullopt;
-    ScreenPoint handle{at->x + x / apart * kPointsAbovePart, at->y + y / apart * kPointsAbovePart, at->depth};
-    handle.x = std::clamp(handle.x, kFromEdgePoints, std::max(view.size.width - kFromEdgePoints, kFromEdgePoints));
-    handle.y = std::clamp(handle.y, kFromEdgePoints, std::max(view.size.height - kFromEdgePoints, kFromEdgePoints));
-    return handle;
 }
 
 bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointer, const ViewOfScene& view,
@@ -88,7 +48,15 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
     if (!usable || !pointer.down) {
         const auto grip = std::exchange(inHand.grip, {});
         if (!usable) return false;
+        if (editor.partToPlace()) {
+            const PressInView* const press = std::get_if<PressInView>(&grip);
+            return press && isStillThere(view.camera.freeView, press->cameraBefore) && editor.putPartToPlaceDown();
+        }
         if (const LevelDrag* const drag = std::get_if<LevelDrag>(&grip)) return drag->isClick;
+        if (const ArrowDrag* const arrow = std::get_if<ArrowDrag>(&grip); arrow && arrow->isClick && arrow->partBehind) {
+            editor.select(*arrow->partBehind);
+            return true;
+        }
         const PressInView* const press = std::get_if<PressInView>(&grip);
         if (!press || !(view.camera.freeView == press->cameraBefore)) return false;
         if (press->partId) editor.select(*press->partId);
@@ -96,17 +64,20 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
         return press->partId.has_value();
     }
     if (!pointer.pressedNow) return false;
+    if (editor.partToPlace()) {
+        inHand.grip = PressInView{std::nullopt, view.camera.freeView};
+        return false;
+    }
     editor.editsEnded();  // So that Esc gives up only what this press begins, and not what was typed before.
     const Ray ray = rayThrough(pointer.x, pointer.y, view.camera, view.size);
     const bool moves = inHand.tool == Tool::Move && !editor.allIsLocked();
-    const Part* const selected = editor.selected();
-    if (moves && selected && isOnHandle(pointer, upHandleOnScreen(*selected, view))) {
-        const Vec3 top = topOf(*selected, boxAround(*selected, view));
-        inHand.grip = LiftDrag{selected->id, top, nearestAlong(top, kUp, ray).value_or(0), selected->upMetres};
-        return false;
-    }
     if (const std::optional<Grip> onHandle = gripOnHandle(inHand.tool, pointer, editor, view)) {
         inHand.grip = *onHandle;
+        if (ArrowDrag* const arrow = std::get_if<ArrowDrag>(&inHand.grip)) {
+            arrow->pressedX = pointer.x, arrow->pressedY = pointer.y;
+            const std::optional<PartUnderRay> behind = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
+            if (behind && behind->partId != arrow->partId) arrow->partBehind = behind->partId;
+        }
         return false;
     }
     const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
@@ -120,15 +91,25 @@ bool pressOrReleaseInView(ToolInHand& inHand, bool usable, const Pointer& pointe
     return false;
 }
 
+void pointPartToPlace(SceneEditor& editor, bool isInView, const Pointer& pointer, const ViewOfScene& view) {
+    if (!isInView) {
+        editor.pointPartToPlaceAt(std::nullopt);
+        return;
+    }
+    const Ray ray = rayThrough(pointer.x, pointer.y, view.camera, view.size);
+    const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
+    editor.pointPartToPlaceAt(found ? found->at : onLevelPlane(ray, view.items.shown.floorZ));
+}
+
 void dragWithTool(ToolInHand& inHand, const Pointer& pointer, const ViewCamera& camera, ViewSize view,
                   SceneEditor& editor) {
     const double kDragBeginsAfterPoints = 2;
     const Part* const part = editor.selected();
     if (!part) return;
     const Ray ray = rayThrough(pointer.x, pointer.y, camera, view);
-    if (const LiftDrag* const lift = std::get_if<LiftDrag>(&inHand.grip); lift && lift->partId == part->id) {
-        const std::optional<double> height = nearestAlong(lift->grabbedAt, kUp, ray);
-        if (height) editor.raiseSelectedTo(lift->partUpBefore + *height - lift->heightUnderMouse, kRaiseEdit);
+    if (ArrowDrag* const arrow = std::get_if<ArrowDrag>(&inHand.grip); arrow && arrow->partId == part->id) {
+        if (std::hypot(pointer.x - arrow->pressedX, pointer.y - arrow->pressedY) > kDragBeginsAfterPoints) arrow->isClick = false;
+        if (!arrow->isClick) dragArrow(*arrow, ray, editor);
         return;
     }
     if (const SideDrag* const side = std::get_if<SideDrag>(&inHand.grip); side && side->partId == part->id) {
@@ -162,8 +143,4 @@ void drawPartMarks(Ui& ui, const SceneEditor& editor, const ViewOfScene& view, c
         }
     }
     drawHandles(ui, inHand, pointer, editor, view);
-    if (inHand.tool != Tool::Move || !selected || editor.isLocked(*selected)) return;
-    const std::optional<ScreenPoint> handle = upHandleOnScreen(*selected, view);
-    const bool isLifting = std::holds_alternative<LiftDrag>(inHand.grip);
-    if (handle) drawUpHandle(ui, *handle, isLifting || isOnHandle(pointer, handle));
 }

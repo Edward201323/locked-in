@@ -9,6 +9,7 @@
 #include "../renderer.h"
 #include "../scene_layout.h"
 #include "../ui.h"
+#include "arm_in_hand.h"
 #include "arm_model.h"
 #include "arm_session.h"
 #include "captures.h"
@@ -57,6 +58,7 @@ struct BuildState {
 
     std::string search;
     std::string toolboxSearch;
+    ListScroll jobScroll;
     std::set<int> openRobots;  // Those that show their joints.
     std::optional<Joint> pickedJoint;
     std::set<std::string> foldedSections;
@@ -146,6 +148,7 @@ struct FrameKeys {
     bool deleteKey = false;
     bool enter = false;
     bool escape = false;
+    bool turn = false;
 };
 
 extern const char* const kNoWristWords;
@@ -159,7 +162,6 @@ struct SceneControls {
     ViewCamera& camera;
     Renderer& renderer;
     Captures& captures;
-    bool& tableGrid;
     int& lightRig;
     Toast& toast;
     const Arm& arm;
@@ -168,6 +170,7 @@ struct SceneControls {
     SceneEditor& editor;
     ScenePhysics& physics;
     TouchesShown& touches;
+    ArmInHand& hand;
 };
 
 struct MenuFrame {
@@ -192,6 +195,7 @@ std::optional<int> pickedJoint(const MenuState& menu, const SceneEditor& editor)
 // What Anchor, Copy and Delete are for: the picked part, but not when a joint of it is meant.
 const Part* partToChange(const MenuState& menu, const SceneEditor& editor);
 void showPartClickedInView(MenuState& menu);
+void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now);
 
 void saveScene(const MenuState& menu, SceneControls& sceneControls);
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");

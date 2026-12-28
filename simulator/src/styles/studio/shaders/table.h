@@ -35,6 +35,7 @@ uniform sampler2D uTableLight;
 uniform sampler2D uReflectionAndHeight;
 uniform vec2 uPictureSize;
 uniform bool uGrid;
+uniform vec3 uGridCrossing;
 uniform int uPattern;
 uniform vec3 uPatternAlong;
 uniform float uRoughness;
@@ -101,14 +102,12 @@ vec2 coveredByLine(vec2 toLine, float halfLine, vec2 pixel) {
     return (upTo - from) / pixel;
 }
 
-float printedGrid(vec2 at, float lineMetres) {
-    const float kCellMetres = 0.1;
+float printedGrid(vec2 at, float halfLineMetres) {
     const float kMarginMetres = 0.012;
     vec2 pixel = 1.3 * vec2(length(vec2(dFdx(at.x), dFdy(at.x))), length(vec2(dFdx(at.y), dFdy(at.y)))) + 1e-7;
-    vec2 toLine = abs(fract(at / kCellMetres - 0.5) - 0.5) * kCellMetres;
-    vec2 covered = coveredByLine(toLine, 0.5 * lineMetres, pixel);
+    float covered = shareOfPixelInGrid(vec3(at, 0.0), vec3(0.0, 0.0, 1.0), halfLineMetres, vec3(pixel, 1.0));
     float inside = smoothstep(0.0, max(pixel.x, pixel.y), -distanceOutsideTable(vOnTable.xy) - kMarginMetres);
-    return max(covered.x, covered.y) * inside * (0.9 + 0.1 * blots(at + 2.3, 0.004));
+    return covered * inside * (0.9 + 0.1 * blots(at + 2.3, 0.004));
 }
 
 const vec3 kLongFibres = vec3(0.620, 0.480, 0.325);
@@ -219,10 +218,9 @@ void takeValues() {
     vNormalOnTable = middleIsOnTable ? cNormalOnTable : interpolateAtCentroid(cNormalOnTable);
 }
 
-vec3 withGrid(vec3 color, vec2 at) {
-    bool isDark = dot(uTableColor, vec3(0.2126, 0.7152, 0.0722)) < 0.2;
-    if (isDark) return mix(color, vec3(0.46, 0.47, 0.47), 0.42 * printedGrid(at, 0.0007));
-    return mix(color, vec3(0.05), 0.85 * printedGrid(at, 0.0010));  // Stronger, as the grain of wood has lines too.
+vec3 withGrid(vec3 color) {
+    bool isDark = isDarkUnderGrid(uTableColor);
+    return mix(color, gridInkOn(isDark), gridStrengthOn(isDark) * printedGrid(vOnTable.xy - uGridCrossing.xy, halfOfGridLineOn(isDark)));
 }
 
 vec3 colorOfBoard() {
@@ -247,12 +245,12 @@ void main() {
     if (uPattern != kLinoleum) {
         matte = colorOfBoard();
         shiny = 1.0;
-        if (uGrid && isTop) matte = withGrid(matte, at);
+        if (uGrid && isTop) matte = withGrid(matte);
     } else if (uTableTop - vPosition.z < kLinoleumThicknessMetres) {
         matte = mottledLinoleumColor(at);
         shiny = linoleumShine(at);
         addLinoleumSpeck(at, matte);
-        if (uGrid && isTop) matte = withGrid(matte, at);
+        if (uGrid && isTop) matte = withGrid(matte);
     } else {
         matte = plywoodColor(at);
         shiny = 0.5;

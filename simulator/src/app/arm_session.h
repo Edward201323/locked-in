@@ -72,6 +72,8 @@ struct Playback {
 extern const char* const kNoArmWords;
 extern const char* const kAddArmFirstWords;
 
+std::string blockedWords(const ArmCollision& collision, const std::vector<Mat4>& linkPoses);
+
 class ArmSession {
 public:
     ArmSession(const Options& options, const Arm& arm, ArmCollision& collision);

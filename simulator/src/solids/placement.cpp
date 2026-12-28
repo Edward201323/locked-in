@@ -271,10 +271,104 @@ Placement::StraightWay Placement::straightWay(const SceneLayout& layout, const P
     for (const Part* const other : partsInTheWay(layout, part, false)) {
         const std::optional<Contact> contact = firstContact(body, way, bodies_.bodyOf(*other));
         if (!contact) continue;
-        const Vec3 done = way * shareUntilTouching(*contact, way);
+        Vec3 done = way * shareUntilTouching(*contact, way);
+        const Vec3 nearest = way * std::max(contact->shareOfWay - kTouchingMetres / length(way), 0.0);
+        const bool leavesGap = length(nearest - done) > kTouchingMetres;
+        if (leavesGap && isFree(body.movedBy(nearest), {other})) done = nearest;
         if (length(done) < length(longest.done)) longest = {done, other->id};
     }
     return longest;
+}
+
+Placement::Drag Placement::beginDrag(const SceneLayout& layout, const Part& part) {
+    const bool stands = !hangsInTheAir(layout, part) && partsInTheWay(layout, part, true).empty();
+    return {part.upMetres, stands && part.shape != PartShape::Table};
+}
+
+std::optional<Part> Placement::steppedTo(const SceneLayout& layout, const Part& part, double rise, Vec3 way, const Drag& drag) {
+    const double kSmallestStepMetres = 0.0001;
+    const double kSunkAtAnEdgeMetres = 0.005;
+    if (rise > 0 && straightWay(layout, part, {0, 0, rise}).stoppedBy) return std::nullopt;
+    Part there = part;
+    there.upMetres += rise;
+    const Vec3 done = levelWay(layout, there, way);
+    there.xMetres += done.x, there.yMetres += done.y;
+    const StraightWay down = straightWay(layout, there, {0, 0, -there.upMetres});
+    const double landedUp = std::max(there.upMetres + down.done.z, 0.0);
+    const bool landsOnRobot = down.stoppedBy && layout.find(*down.stoppedBy)->robot;
+    const bool isTooHigh = landedUp > std::max(part.upMetres + kLowMetres, drag.upAtStart) + kSmallestStepMetres;
+    if (rise > 0 && (landsOnRobot || isTooHigh)) return std::nullopt;
+    const bool isTooDeep = landedUp < std::min(part.upMetres - kLowMetres, drag.upAtStart) - kSmallestStepMetres;
+    const bool sankAtAnEdge = part.upMetres < drag.upAtStart && drag.upAtStart - part.upMetres < kSunkAtAnEdgeMetres;
+    const double keptUp = sankAtAnEdge ? drag.upAtStart : part.upMetres;
+    const double wantedUp = isTooDeep || landsOnRobot ? keptUp : landedUp;
+    there.upMetres = std::fabs(wantedUp - part.upMetres) < kSmallestStepMetres ? part.upMetres : wantedUp;
+    if (there.upMetres != part.upMetres && isInFloor(there)) return std::nullopt;
+    return there;
+}
+
+Part Placement::dragged(const SceneLayout& layout, const Part& part, Vec3 way, const Drag& drag) {
+    const double kDraggedOnMetres = 0.02, kClearanceMetres = 0.001;
+    const auto levelOnly = [&] {
+        const Vec3 done = levelWay(layout, part, way);
+        Part there = part;
+        there.xMetres += done.x, there.yMetres += done.y;
+        return there;
+    };
+    if (!drag.climbs) return levelOnly();
+    const auto left = [&](const Part& there) {
+        return std::hypot(part.xMetres + way.x - there.xMetres, part.yMetres + way.y - there.yMetres);
+    };
+    const std::optional<Part> stepped = steppedTo(layout, part, 0, way, drag);
+    const Part flat = stepped ? *stepped : levelOnly();
+    if (left(flat) < kDraggedOnMetres) return flat;
+    const double highest = std::max(drag.upAtStart - part.upMetres, 0.0) + kLowMetres + kClearanceMetres;
+    for (const double rise : {highest, 0.025, 0.01}) {
+        const std::optional<Part> climbed = steppedTo(layout, part, rise, way, drag);
+        if (climbed && left(*climbed) < left(flat) - kDraggedOnMetres / 2) return *climbed;
+    }
+    return flat;
+}
+
+Placement::Landing Placement::landing(const SceneLayout& layout, Part part) {
+    const double kAboveMetres = 0.0002;
+    const double pointedAtUp = part.upMetres;
+    std::optional<int> inTheWay;
+    for (const double above : {kLowMetres + 0.001, kAboveMetres}) {
+        part.upMetres = pointedAtUp + above;
+        if (const std::vector<const Part*> others = partsInTheWay(layout, part, true); !others.empty()) {
+            inTheWay = others[0]->id;
+            continue;
+        }
+        const StraightWay down = straightWay(layout, part, {0, 0, -part.upMetres});
+        const double groundUp = groundUpAt(layout, part.xMetres, part.yMetres);
+        part.upMetres = std::max(part.upMetres + down.done.z, 0.0);
+        if (std::fabs(part.upMetres - groundUp) < 2 * kTouchingMetres) part.upMetres = groundUp;
+        const bool landsOnRobot = down.stoppedBy && layout.find(*down.stoppedBy)->robot;
+        return {part, landsOnRobot ? down.stoppedBy : std::nullopt, down.stoppedBy};
+    }
+    part.upMetres = pointedAtUp;
+    return {part, inTheWay, inTheWay};
+}
+
+Placement::Landing Placement::landingInside(const SceneLayout& layout, const Part& part) {
+    const int kSteps = 10;
+    const Landing there = landing(layout, part);
+    const Part* const container = there.on ? layout.find(*there.on) : nullptr;
+    if (!container || (container->shape != PartShape::Cup && container->shape != PartShape::Bin)) return there;
+    const double halfUp = container->upMetres + heightOf(*container) / 2;
+    const auto liesInside = [&](const Landing& landed) { return !landed.inTheWay && landed.part.upMetres < halfUp; };
+    if (liesInside(there)) return there;
+    for (int step = 1; step <= kSteps; ++step) {
+        const double share = double(step) / kSteps;
+        Part nearer = part;
+        nearer.xMetres += (container->xMetres - part.xMetres) * share;
+        nearer.yMetres += (container->yMetres - part.yMetres) * share;
+        nearer.upMetres = halfUp + heightOf(*container) / 2;
+        const Landing landed = landing(layout, nearer);
+        if (liesInside(landed)) return landed;
+    }
+    return there;
 }
 
 bool Placement::standsOn(const Part& part, const Part& other) {

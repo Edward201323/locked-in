@@ -18,7 +18,7 @@ namespace {
 const char* const kUsage = R"(Usage: simulator [options]
   (no options)             draw the arm and move it from the socket; pick a source from the menu
                            (W A S D or the arrow keys move the camera, with Shift twice as fast, dragging the mouse turns it;
-                           1 to 5 pick a view, G switches the grid on the table, P saves a picture, Space
+                           1 to 5 pick a view, G switches the grid on what is picked, P saves a picture, Space
                            plays or pauses, Tab hides or shows the menu, Esc lets go of what is picked)
   --live                   start following the real arm at once, as Follow live arm in the menu does
   --play NAME              start playing streamer/recordings/NAME.txt at once, as clicking it does
@@ -89,9 +89,9 @@ const char* const kUsage = R"(Usage: simulator [options]
   --frame-log FILE.csv     write one line per frame: when it started, how long it lasted, how long the
                            program worked on it, the age of the sample it drew, and which traced picture was
                            on screen (they are numbered as they are asked for) and how many pixels wide it is
-  --bench N                draw N frames as fast as they will go, the camera and the arm turning a little each
-                           time, say how long the 3D view took on the graphics chip, and quit. In the traced style
-                           that is the time from asking for a picture to having it on screen
+  --bench N                after the steps of --do, draw N frames as fast as they will go, the camera and the arm turning a
+                           little each time, say how long the 3D view took on the graphics chip, and quit. In the
+                           traced style that is the time from asking for a picture to having it on screen
   --traced FILE.png        path-trace the view instead of drawing it, however long that takes, save the picture and
                            quit. The view is that of --pose, --camera or --view, --size and --grid
                            Most of the next ones also hold for the finished pictures of the traced style:

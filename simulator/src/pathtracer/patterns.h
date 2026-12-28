@@ -30,6 +30,46 @@ inline float smoothBlotches(float3 p) {
                2.0f - 1.0f;
 }
 
+inline float metresToPlane(float along) {
+    const float kSpacingMetres = 0.1f;
+    return abs(fract(along / kSpacingMetres - 0.5f) - 0.5f) * kSpacingMetres;
+}
+
+inline float halfWidthOnPlane(float alongNormal, float halfLineMetres) {
+    const float kLiesInPlane = 0.001f;
+    const float lean = 1.0f - alongNormal * alongNormal;
+    return lean < kLiesInPlane ? 0.0f : halfLineMetres * sqrt(lean);
+}
+
+inline float shareOfPixelInLine(float toLine, float halfLine, float pixelMetres) {
+    return halfLine == 0.0f ? 0.0f
+                            : (clamp(toLine + 0.5f * pixelMetres, -halfLine, halfLine) -
+                               clamp(toLine - 0.5f * pixelMetres, -halfLine, halfLine)) / pixelMetres;
+}
+
+inline float shareOfPixelInGrid(float3 fromCrossing, float3 normal, float halfLineMetres, float3 pixelMetres) {
+    const float x = shareOfPixelInLine(metresToPlane(fromCrossing.x), halfWidthOnPlane(normal.x, halfLineMetres), pixelMetres.x);
+    const float y = shareOfPixelInLine(metresToPlane(fromCrossing.y), halfWidthOnPlane(normal.y, halfLineMetres), pixelMetres.y);
+    const float z = shareOfPixelInLine(metresToPlane(fromCrossing.z), halfWidthOnPlane(normal.z, halfLineMetres), pixelMetres.z);
+    return max(x, max(y, z));
+}
+
+inline bool isDarkUnderGrid(float3 color) {
+    return dot(color, vec3(0.2126f, 0.7152f, 0.0722f)) < 0.2f;
+}
+
+inline float3 gridInkOn(bool isDark) {
+    return isDark ? vec3(0.46f, 0.47f, 0.47f) : vec3(0.05f, 0.05f, 0.05f);
+}
+
+inline float gridStrengthOn(bool isDark) {
+    return isDark ? 0.42f : 0.85f;
+}
+
+inline float halfOfGridLineOn(bool isDark) {
+    return isDark ? 0.00035f : 0.0005f;
+}
+
 // How much is left to see of something of that size.
 inline float seenInPixel(float pixelMetres, float sizeMetres) {
     return 1.0f - smoothstep(0.35f, 0.9f, pixelMetres / sizeMetres);

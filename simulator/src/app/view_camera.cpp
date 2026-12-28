@@ -112,7 +112,8 @@ std::optional<ScreenPoint> ViewCamera::project(Vec3 point, ViewSize view) const 
 void ViewCamera::followArm() {
     const Part* const arm = layout_.arm();
     if (arm) armLastSeen_ = *arm;
-    if (arm || !looksFromWrist_) return;
+    const bool hasWrist = std::any_of(layout_.parts.begin(), layout_.parts.end(), [](const Part& part) { return part.robot != nullptr; });
+    if (hasWrist || !looksFromWrist_) return;
     const Viewpoint onWrist = viewpoint();
     freeView = poseOf({onWrist.eye, onWrist.target, 0});
     goToPreset(ViewPreset::Home, {});

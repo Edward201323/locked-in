@@ -31,7 +31,8 @@ struct InputQueue {
     std::vector<Shortcut> shortcuts;
     bool textFieldFocused = false;
     bool motorsOn = false;
-    std::vector<std::filesystem::path> chosenFiles;  // Dropped on the window, or picked in the Mac's panel.
+    std::vector<std::filesystem::path> droppedFiles;
+    std::vector<std::filesystem::path> filesFromPanel;
 
     double scrollNotches = 0;
     double lastScrollAt = -1;
@@ -42,6 +43,7 @@ struct ScriptedPointer {
     std::optional<Point> dragAt;
     std::optional<Point> clickAt;
     std::optional<Point> wheelAt;
+    std::optional<Point> restsAt;
 };
 
 struct Pointer {

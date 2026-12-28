@@ -446,7 +446,7 @@ void testArmInScene() {
     test("scene physics: without a lead there is no arm, and with one the motors hold it a little below that");
     ScenePhysics physics;
     physics.play(scene.layout);
-    CHECK(!physics.armJoints() && physics.motorLoads().empty());
+    CHECK(!physics.armJoints() && physics.motorLoadsOf(scene.layout.arm()->id).empty());
     physics.reset();
     const std::vector<double> held = scene.joints(ahead);
     physics.leadArm({held, false});
@@ -456,12 +456,12 @@ void testArmInScene() {
     for (int i = 0; i < 120; ++i) physics.letTimePass(kPicture);
     const double sag = apart(*physics.armJoints(), held);
     CHECK_MSG(sag > 0.3 && sag < 3, number(sag));
-    CHECK(physics.motorLoads().size() == held.size());
+    CHECK(physics.motorLoadsOf(scene.layout.arm()->id).size() == held.size());
     const std::vector<double> atRest = *physics.armJoints();
     for (int i = 0; i < 60; ++i) physics.letTimePass(0.0123);
     CHECK(isSame(*physics.armJoints(), atRest));
     physics.reset();
-    CHECK(!physics.armJoints() && physics.motorLoads().empty());
+    CHECK(!physics.armJoints() && physics.motorLoadsOf(scene.layout.arm()->id).empty());
 
     test("scene physics: the arm goes where its lead goes, pushes a free box and is stopped by an anchored one");
     // Its fingertips are 27 cm from its axis and close to the table.
@@ -491,8 +491,8 @@ void testArmInScene() {
     const auto [stopped, behindWall, wallMoved] = sweep(true, true);
     CHECK_MSG(behindWall > 15, number(behindWall));
     const int pan = scene.arm.jointMaps[0].modelJoint;
-    CHECK_NEAR(stopped.motorLoads()[pan], 1, 0.005);
-    CHECK(pushing.motorLoads()[pan] < 0.5);
+    CHECK_NEAR(stopped.motorLoadsOf(scene.layout.arm()->id)[pan], 1, 0.005);
+    CHECK(pushing.motorLoadsOf(scene.layout.arm()->id)[pan] < 0.5);
 
     test("scene physics: the arm picks up a ball, drops it into a cup, lifts the cup by its wall and puts it down elsewhere with the ball in it");
     struct Key {
@@ -563,7 +563,7 @@ void testArmInScene() {
     }
     CHECK_MSG(farthest < 47.0 / 30 + 0.5, number(farthest));  // The goal is a thirtieth of a second behind.
     CHECK_MSG(apart(*real.armJoints(), swept(3)) < 1e-4, number(apart(*real.armJoints(), swept(3))));
-    CHECK(real.motorLoads().empty());
+    CHECK(real.motorLoadsOf(scene.layout.arm()->id).empty());
     CHECK(length(middleOf(real.moved().at(77)) - middleOf(worldFromPart(layout.parts[layout.parts.size() - 2], layout.floorZ))) > 0.05);
 
     test("scene physics: while it is paused a measured arm goes on, and one with motors stands still");

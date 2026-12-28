@@ -88,6 +88,9 @@ void drawDeleteWorldQuestion(Column& column, PageContext& context);
 // button that calls off Play says so.
 void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseCanBeEnded);
 
+void beginJobs(PageContext& context);
+std::string jobWords(const ArmJob& job);
+
 void drawHomePage(Column& column, PageContext& context);
 void drawToolboxPage(Column& column, PageContext& context);
 void drawWorldPage(Column& column, PageContext& context);

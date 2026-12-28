@@ -296,7 +296,8 @@ void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> 
 bool looksTheSame(const Look& a, const Look& b) {
     return simd::all(a.color == b.color) && a.roughness == b.roughness && a.metallic == b.metallic &&
            a.kind == b.kind && simd::all(a.patternAlong == b.patternAlong) &&
-           simd::all(a.halfOfGridMetres == b.halfOfGridMetres);
+           a.gridOn == b.gridOn && simd::all(a.halfOfGridMetres == b.halfOfGridMetres) &&
+           simd::all(a.gridCrossing == b.gridCrossing);
 }
 
 std::map<int, std::vector<int>> thingsOfParts(const World& world) {

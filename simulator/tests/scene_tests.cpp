@@ -427,7 +427,7 @@ std::shared_ptr<const ReadyMesh> read(const std::vector<Triangle>& triangles, co
 SavedScene sceneWithEverything(const std::string& folder) {
     SavedScene saved;
     saved.layout.floorZ = -0.123456789012;
-    saved.view = {{{0.1 + 0.2, -1.0 / 3, 0.4}, 2.123456789, -0.3}, true};
+    saved.view = {{{0.1 + 0.2, -1.0 / 3, 0.4}, 2.123456789, -0.3}};
     Random random(74);
     std::vector<Part>& parts = saved.layout.parts;
     parts = {partOf(PartShape::Box, {0.04, 1.0 / 30, 0.02}), partOf(PartShape::Ball, {0.05, 0.03, 0.08}),
@@ -438,6 +438,7 @@ SavedScene sceneWithEverything(const std::string& folder) {
     parts.push_back(tableOf({0.8123456789, 0.61, 0.123}, 0, 0, 0));
     parts.push_back(tableOf({0.3, 0.2, 0.05}, 0, 0, 0));
     parts[8].isPainted = false;
+    parts[0].hasGrid = parts[5].hasGrid = parts[8].hasGrid = true;
     for (Part& part : parts) {
         part.densityKgPerM3 = random.between(kDensityKgPerM3.low, kDensityKgPerM3.high);
         part.friction = random.next();
@@ -451,7 +452,9 @@ SavedScene sceneWithEverything(const std::string& folder) {
     robot.joints = loaded().robot->foldedJoints;
     robot.joints[2] = 1.0 / 3;
     robot.isAnchored = true;
+    robot.job = {ArmJob::Kind::Recording, "my \"first\" <take>"};
     parts.push_back(robot);
+    robot.job = {ArmJob::Kind::Sliders, ""};
     robot.joints.clear();
     robot.isAnchored = false;
     robot.followsArm = true;
@@ -498,7 +501,6 @@ void testSceneFiles(const std::string& folder) {
     CHECK(length(opened.view.camera.eye - saved.view.camera.eye) == 0);
     CHECK_NEAR(opened.view.camera.headingRadians, saved.view.camera.headingRadians, 1e-14);
     CHECK_NEAR(opened.view.camera.pitchRadians, saved.view.camera.pitchRadians, 1e-14);
-    CHECK(opened.view.tableGrid);
     CHECK(opened.layout.parts.size() == saved.layout.parts.size());
     for (size_t i = 0; i < std::min(opened.layout.parts.size(), saved.layout.parts.size()); ++i) {
         const Part& original = saved.layout.parts[i];
@@ -525,6 +527,9 @@ void testSceneFiles(const std::string& folder) {
     CHECK(!wouldBeSavedAlike(changed, saved.layout));
     changed = opened.layout;
     changed.parts.pop_back();
+    CHECK(!wouldBeSavedAlike(changed, saved.layout));
+    changed = opened.layout;
+    changed.parts[0].hasGrid = false;
     CHECK(!wouldBeSavedAlike(changed, saved.layout));
 
     test("scene file: saving what was opened writes the same files");
@@ -681,6 +686,31 @@ void testOlderSceneFiles(const std::string& folder) {
     CHECK_VEC(middleOf(3), Vec3({0.36, 0.1, top + 0.02}), 1e-12);
     CHECK_VEC(middleOf(4), Vec3({0.5, 0.1, top - 0.2 + 0.02}), 1e-12);
     checkUsualMaterials(opened.layout, true);
+
+    test("scene file: a grid from before each thing had its own is on the tables, and only there");
+    const std::string onTables = readFile(path + "/scene.xml");
+    const auto withGrid = [&](const std::string& text) {
+        writeFile(path + "/scene.xml", text);
+        CHECK_MSG(open(path, opened, error), error);
+        std::string names;
+        for (const Part& each : opened.layout.parts) names += each.hasGrid ? each.name + "|" : "";
+        return names;
+    };
+    CHECK_MSG(withGrid(onTables) == "table|", withGrid(onTables));
+    CHECK(withGrid(std::regex_replace(onTables, std::regex("table_grid=\"true\""), "table_grid=\"false\"")).empty());
+    SavedScene two = sceneWithEverything(folder);
+    for (Part& each : two.layout.parts) each.hasGrid = each.shape == PartShape::Ball;
+    CHECK_MSG(saveScene(path, two, error), error);
+    const std::string own = readFile(path + "/scene.xml");
+    const std::string before = std::regex_replace(own, std::regex(" grid=\"[a-z]*\""), "");
+    CHECK(before != own && contains(own, "table_grid=\"false\""));
+    CHECK(withGrid(before).empty());
+    std::string tables;
+    for (const Part& each : two.layout.parts) tables += each.shape == PartShape::Table ? each.name + "|" : "";
+    const std::string on = withGrid(std::regex_replace(before, std::regex("table_grid=\"false\""), "table_grid=\"true\""));
+    CHECK_MSG(on == tables && !tables.empty(), on);
+    const std::string kept = withGrid(std::regex_replace(own, std::regex("table_grid=\"false\""), "table_grid=\"true\""));
+    CHECK_MSG(!kept.empty() && kept != on, kept);
 
     test("scene file: an SO-101 of a scene that says nothing of it is anchored, and else as the scene says");
     const SavedScene withRobots = sceneWithEverything(folder);

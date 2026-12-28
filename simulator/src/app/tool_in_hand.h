@@ -21,11 +21,16 @@ struct LevelDrag {
     bool isClick = true;  // Until the mouse has moved.
 };
 
-struct LiftDrag {
+struct ArrowDrag {
     int partId;
+    int axis;
+    int end;
     Vec3 grabbedAt;
-    double heightUnderMouse;  // Above grabbedAt.
-    double partUpBefore;
+    double underMouseBefore;
+    double partAtBefore;
+    double pressedX = 0, pressedY = 0;
+    std::optional<int> partBehind = std::nullopt;
+    bool isClick = true;
 };
 
 // The handle on a side of the part, with the Scale tool.
@@ -57,7 +62,7 @@ struct RingDrag {
 // The drag was given up, but the mouse is still down.
 struct GivenUp {};
 
-using Grip = std::variant<std::monostate, PressInView, LevelDrag, LiftDrag, SideDrag, RingDrag, GivenUp>;
+using Grip = std::variant<std::monostate, PressInView, LevelDrag, ArrowDrag, SideDrag, RingDrag, GivenUp>;
 
 struct ToolInHand {
     void take(Tool next) { *this = {next, {}}; }

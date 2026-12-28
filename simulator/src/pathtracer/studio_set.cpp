@@ -78,11 +78,19 @@ LookKind kindFor(Pattern pattern) {
     }
 }
 
+Look withGrid(Look look, const GridLines& grid) {
+    look.gridOn = grid.on == GridLines::On::Nothing ? kNoGrid : grid.on == GridLines::On::Top ? kGridOnTop : kGridOnAllFaces;
+    look.gridCrossing = toFloat(grid.crossing);
+    look.halfOfGridMetres = toFloat(grid.half).xy;
+    return look;
+}
+
 Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
     const Material material = studio::studioMaterial(item);
     Look look{toFloat(material.color), vec3(0), static_cast<float>(material.roughness),
               static_cast<float>(material.metallic), kindFor(material.pattern)};
     look.patternAlong = toFloat(material.patternAlong);
+    look = withGrid(look, material.grid);
     if (item.role == Role::Printed) {
         look.kind = kPrinted;
         look.patternAlong = toFloat(printedAlong);
@@ -99,11 +107,9 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
     return look;
 }
 
-Look lookOfTable(const DrawItem& table, const Mesh& mesh) {
-    if (table.material.pattern == Pattern::Linoleum) return kLinoleumTable;
-    Look look = lookOf(table, nullptr, {});
-    look.halfOfGridMetres = toFloat((mesh.high - mesh.low) * 0.5).xy;
-    return look;
+Look lookOfTable(const DrawItem& table) {
+    if (table.material.pattern == Pattern::Linoleum) return withGrid(kLinoleumTable, table.material.grid);
+    return lookOf(table, nullptr, {});
 }
 
 }
@@ -146,11 +152,10 @@ void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const MeshL
 }
 
 std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& items,
-                                                const MeshList& meshes, bool tableGrid, int lightRig) {
+                                                const MeshList& meshes, int lightRig) {
     forgetMeshesNotIn(items);
     prepareNewMeshes(items, meshes);
     auto world = std::make_shared<World>();
-    world->room.showsTableGrid = tableGrid;
     addLight(world->room, lightRig);
     std::map<const Shape*, int> shapeNumbers;
     const auto place = [&](const std::shared_ptr<const Shape>& shape, const DrawItem& item, const Look& look) {
@@ -162,7 +167,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {
             addPaperAroundTable(world->room, item, meshes[item.meshIndex]);
-            place(prepared_.at(item.meshIndex).shape, item, lookOfTable(item, meshes[item.meshIndex]));
+            place(prepared_.at(item.meshIndex).shape, item, lookOfTable(item));
             continue;
         }
         const PreparedMesh& mesh = prepared_.at(item.meshIndex);

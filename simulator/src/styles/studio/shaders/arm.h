@@ -256,6 +256,9 @@ uniform bool uIsServo;
 uniform float uMetallic;
 uniform int uPattern;
 uniform vec3 uPatternAlong;
+uniform int uGridOn;
+uniform vec3 uGridCrossing;
+uniform vec2 uGridHalf;
 flat in float vSteady;
 out vec4 fragColor;
 
@@ -397,6 +400,26 @@ vec3 colorOfPattern(inout vec3 normal) {
     return color;
 }
 
+Surface withGrid(Surface surface, vec3 normal) {
+    const float kMarginMetres = 0.012;
+    vec3 stretch = vec3(length(uModel[0].xyz), length(uModel[1].xyz), length(uModel[2].xyz));
+    vec3 at = vLocal * stretch;
+    vec3 across = dFdx(at), down = dFdy(at);
+    vec3 pixel = 1.3 * sqrt(across * across + down * down) + 1e-7;
+    vec3 normalInThing = vec3(dot(normal, uModel[0].xyz), dot(normal, uModel[1].xyz), dot(normal, uModel[2].xyz)) / stretch;
+    bool isDark = isDarkUnderGrid(uColor);
+    float covered = shareOfPixelInGrid(at - uGridCrossing, normalInThing, halfOfGridLineOn(isDark), pixel);
+    if (uGridOn == kGridOnTop) {
+        vec2 q = abs(at.xy) - uGridHalf + kTableCornerRadiusMetres;
+        float outside = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - kTableCornerRadiusMetres;
+        covered *= normalInThing.z > 0.99 ? smoothstep(0.0, max(pixel.x, pixel.y), -outside - kMarginMetres) : 0.0;
+    }
+    float strength = covered * gridStrengthOn(isDark) * (0.9 + 0.1 * smoothBlotches(at / 0.004) * seenInPixel(max(pixel.x, max(pixel.y, pixel.z)), 0.004));
+    surface.matte = mix(surface.matte, gridInkOn(isDark), strength);
+    surface.reflectanceHeadOn = mix(surface.reflectanceHeadOn, vec3(0.04), strength);
+    return surface;
+}
+
 Surface surfaceHere(bool isScrew, float extraRoughness, vec3 colorOfObject) {
     if (isScrew) return Surface(vec3(0.0), vec3(0.90, 0.88, 0.85) * brightnessOutsideScrewSlot(), 0.42);
     if (uIsServo) {
@@ -449,8 +472,10 @@ void main() {
     }
     bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
     if (isScrew) unblockedHighlight = 1.0;
+    vec3 smoothNormal = normal;
     vec3 colorOfObject = colorOfPattern(normal);
     Surface surface = surfaceHere(isScrew, extraRoughness, colorOfObject);
+    if (uIsObject && uGridOn != kNoGrid) surface = withGrid(surface, smoothNormal);
     float lightReachingIn = smoothstep(0.02, 0.42, vOpenness);
     light *= mix(kLightInDeepestHoles, 1.0, lightReachingIn);
     unblockedHighlight *= lightReachingIn;
