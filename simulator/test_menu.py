@@ -1708,6 +1708,26 @@ def esc_never_closes(c, root, port):
         c(f"{name}: goes on as it was", run[name]["source"] == source, run[name]["source"])
 
 
+def select_lets_go(c, root, port):
+    """Select lets go of what is picked, whichever tool was in hand, also if it was Select itself. A click picks it again, and nothing of the world is changed."""
+    folder = make_folder(root, "select", {})
+    tools = ("Move", "Scale", "Rotate", "Select")
+    run = simulate(folder, port, [
+        "wait 0.3", "click-on + Part", "wait 0.1", "state built",
+        *(step for tool in tools for step in (f"click-on {tool}", "click-on box-1", "wait 0.1", f"state {tool}_picked", "click-on Select", "wait 0.1", f"state {tool}_let_go")),
+        "dragpart box-1 0 0", "wait 1.6", "state clicked", "click-on Move", "wait 0.1", "state kept",
+        "click-on Play physics", "wait 0.2", "click-on Select", "wait 0.1", "state playing", "click-on Reset", "wait 0.1", "click-on SO-101", "wait 0.1", "state arm", "click-on Select", "wait 0.1", "state arm_let_go", "quit"], STUDIO)
+    c.ran_clean(run)
+    for tool in tools:
+        before, after = run[f"{tool}_picked"], run[f"{tool}_let_go"]
+        c(f"from {tool}: what was picked is let go", (before["tool"], before["picked"], after["tool"], after["picked"]) == (tool.lower(), "box-1", "select", ""), (before["tool"], before["picked"], after["tool"], after["picked"]))
+        c(f"from {tool}: ... and the world is as it was", all(after[key] == run["built"][key] for key in ("parts", "undo_steps")), after["parts"])
+    c("a click in the view picks it again", run["clicked"]["picked"] == "box-1", run["clicked"]["picked"])
+    c("another tool keeps it", (run["kept"]["tool"], run["kept"]["picked"]) == ("move", "box-1"), (run["kept"]["tool"], run["kept"]["picked"]))
+    c("the arm is let go as well", (run["arm"]["picked"], run["arm_let_go"]["picked"]) == ("SO-101", ""), (run["arm"]["picked"], run["arm_let_go"]["picked"]))
+    c("so it is while physics plays", (run["playing"]["physics"], run["playing"]["picked"]) == ("playing", ""), (run["playing"]["physics"], run["playing"]["picked"]))
+
+
 def stop_before_sliders(c, root, port):
     """From the click that switches the motors on there is a button that stops the arm, here a pretend one: also while it is being connected to, or folds itself first."""
     unfolded = "[T.REST[0], T.REST[1] + 1900, T.REST[2] - 1900, *T.REST[3:]]"
@@ -3468,7 +3488,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, esc_never_closes, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_without_arm, pages_without_arm, build_arm_in_use, view_without_arm, build_saved_without_arm, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, wrist_view, real_arm_is_off_at_first, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, esc_never_closes, select_lets_go, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_without_arm, pages_without_arm, build_arm_in_use, view_without_arm, build_saved_without_arm, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, wrist_view, real_arm_is_off_at_first, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, light, video,
     tools,
     camera_faster_with_shift,
