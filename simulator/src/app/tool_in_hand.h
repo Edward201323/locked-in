@@ -29,7 +29,7 @@ struct ArrowDrag {
     double underMouseBefore;
     double partAtBefore;
     double pressedX = 0, pressedY = 0;
-    std::optional<int> partBehind;
+    std::optional<int> partBehind = std::nullopt;
     bool isClick = true;
 };
 
