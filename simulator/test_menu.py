@@ -53,7 +53,7 @@ REST = P.to_angles(P.rest_pose(T.CAL), T.CAL)
 PAN, LIFT, ELBOW, WRIST, ROLL, GRIPPER = range(6)
 STYLES = "Traced|Studio"
 LIGHTS = "Studio|Daylight|Desk lamp"
-GRID = "10 cm grid on the table (G)"
+GRID = "10 cm grid (G)"
 # What each page of the menu holds when nothing is going on. The recordings' page has the list as well.
 SERVOS = "Servos|Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM = "SO-101|Follow live arm|" + SERVOS + "|Move the real arm|Edit servos / move gripper"
@@ -1802,23 +1802,23 @@ def one_stop(c, root, port):
 
 
 def table_grid(c, root, port):
-    """The grid on the table: the switch, the G key and --grid, in both styles, and that it stays on the table."""
+    """The grid on the table: its box, the G key and --grid, in both styles, and that it stays on the table. Other things have one too: see test_grid.py."""
     folder = make_folder(root, "table_grid", {"wave": wave(4)})
     on = lambda state: state["table_grid"] == "1"
     run = simulate(folder, port, [
         "click-on View", "wait 0.3", "state start", "key g", "state key_on", "key g", "state key_off",
-        f"click-on {GRID}", "state switch_on", "wait 0.1", "shot studio", "wait 0.2",
-        "click-on Traced", "wait 0.3", "state traced", "shot traced", "wait 0.2", "key g", "state traced_key", f"click-on {GRID}", "state traced_switch",
-        "click-on Studio", "wait 0.3", "state back", f"click-on {GRID}", "state switch_off",
+        "click-on Home", "click-on table", "wait 0.1", f"click-on {GRID}", "state switch_on", "click-on View", "wait 0.1", "shot studio", "wait 0.2",
+        "click-on Traced", "wait 0.3", "state traced", "shot traced", "wait 0.2", "key g", "state traced_key", "click-on Home", f"click-on {GRID}", "state traced_switch", "click-on View",
+        "click-on Studio", "wait 0.3", "state back", "click-on Home", f"click-on {GRID}", "state switch_off",
         "click-on Recordings", "click-on + New recording", "wait 0.2", "focus 1", "wait 0.2", "type g", "wait 0.1", "key g", "wait 0.1", "state typing", "quit",
     ], STUDIO)
     c.ran_clean(run)
     c("the grid is off to begin with", not on(run["start"]), run["start"]["table_grid"])
     c("G switches it on", on(run["key_on"]), run["key_on"]["table_grid"])
     c("... and off again", not on(run["key_off"]), run["key_off"]["table_grid"])
-    c("the switch does the same", on(run["switch_on"]) and not on(run["switch_off"]), (run["switch_on"]["table_grid"], run["switch_off"]["table_grid"]))
+    c("its box in Properties does the same", on(run["switch_on"]) and not on(run["switch_off"]), (run["switch_on"]["table_grid"], run["switch_off"]["table_grid"]))
     c("traced keeps it, and has the same page", on(run["traced"]) and controls(run["traced"]) == controls(run["start"]), run["traced"]["controls"])
-    c("... where G and the switch do what they do in studio", not on(run["traced_key"]) and on(run["traced_switch"]), (run["traced_key"]["table_grid"], run["traced_switch"]["table_grid"]))
+    c("... where G and the box do what they do in studio", not on(run["traced_key"]) and on(run["traced_switch"]), (run["traced_key"]["table_grid"], run["traced_switch"]["table_grid"]))
     c("the grid is still there back in studio", on(run["back"]), run["back"]["table_grid"])
     c("a g typed into a name is only a letter", not on(run["typing"]) and run["typing"]["editing"] == "1" and "g" in run["typing"]["name_typed"],
       (run["typing"]["table_grid"], run["typing"]["name_typed"]))
@@ -1827,7 +1827,7 @@ def table_grid(c, root, port):
         width, height, rows = png_pixels(folder / f"{name}.png")
         left = 3 * (width * (1280 - menu_width()) // 1280 + 2)
         menus.append([row[left:] for row in rows[height * 196 // 800:]])
-    c("the switch, and everything else below the styles, is in the same place in both", menus[0] == menus[1], "")
+    c("everything below the styles is in the same place in both", menus[0] == menus[1], "")
 
     run = simulate(folder, port, ["wait 0.3", "state s", "quit"], STUDIO + ["--grid"])
     c("--grid starts with it on", run.code == 0 and on(run["s"]), f"exit {run.code}: {run.err[-200:]}")
@@ -3357,14 +3357,14 @@ def build_scenes(c, root, port):
     """Saving a scene and opening it again: the same parts and the same picture. What is not saved is not lost by accident."""
     folder = make_folder(root, "build-scenes", {})
     write_stl(folder / "wedge.stl", wedge())
-    of_scene = ("parts", "floor_cm", "eye", "heading_deg", "pitch_deg", "table_grid")
+    of_scene = ("parts", "floor_cm", "eye", "heading_deg", "pitch_deg", "table_grid", "grids")
     seen = lambda state: [state[key] for key in of_scene]
     build = [*table_with(width=75, depth=40, height=9, x=15), *from_toolbox("Table"), *(step for field, value in (("height", 3), ("width", 52), ("depth", 40)) for step in typed(f"Part {field}", str(value))), *typed("Turn about Z", "20"), "click-on Orange", *from_toolbox("SO-101"), *typed("Turn about Z", "-15"), "click-on + Part", *typed("Part width", "7.77"), *typed("Turn about Z", "33"), "click-on Purple",
              *from_toolbox("Ball", "Cylinder"), *typed("Turn about X", "90"), f"drop {folder / 'wedge.stl'}", "wait 0.1", READ, *typed("Turn about Y", "-25"), "click-on Copy"]
     run = simulate(folder, port, [
         "wait 0.3", *build, "key g", "drag 60 400 130 380", "wait 1.6", "drag 60 400 60 400", "wait 1.6", "state built", "shot built",
         "click-on Workspace", SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "wait 0.1", READ, "state saved", "click-on + Part", "state changed", "click-on Undo", "state changed_back",
-        *NEW, "state new", "key 1", "key g", THERE, *OPEN, "state choosing", "click-on Home", *open_world("my bench"), THERE, "state opened", "wait 0.3", "shot opened",
+        *NEW, "state new", "key 1", THERE, *OPEN, "state choosing", "click-on Home", *open_world("my bench"), THERE, "state opened", "wait 0.3", "shot opened",
         *NEW, *from_toolbox("Ball"), "click-on Workspace", SCENE_NAME, "wait 0.1", "type ^my bench", "click-on Save", "state name_taken", "click-on Undo", "click-on Undo", "state undone_to_opened", "quit"], STUDIO)
     c.ran_clean(run)
     built, saved, opened = run["built"], run["saved"], run["opened"]

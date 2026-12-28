@@ -157,9 +157,11 @@ Vec3 axisOfRoom(int axis) {
 }
 
 std::vector<MoveArrow> moveArrows(const Part& part, const ViewOfScene& view) {
-    const double kGapPoints = 7, kLengthPoints = 58, kShortestPoints = 12, kStepPoints = 8;
+    const double kGapPoints = 7, kLengthPoints = 58, kShortestPoints = 12;
+    const int kPlacesToTry = 40;
     const std::pair<int, int> kArrows[] = {{0, 1}, {0, -1}, {1, 1}, {1, -1}, {2, 1}};
     const BoxAround box = boxAround(part, view);
+    if (box.low.x > box.high.x) return {};
     const Vec3 middle = transformPoint(box.roomFromBox, (box.low + box.high) * 0.5);
     const double depth = dot(middle - view.camera.viewpoint().eye, view.camera.axes().forward);
     const double metres = metresPerPoint(view.camera, view.size, std::max(depth, 0.01));
@@ -168,7 +170,8 @@ std::vector<MoveArrow> moveArrows(const Part& part, const ViewOfScene& view) {
         const Vec3 along = axisOfRoom(axis) * end;
         double reach = 0;
         for (int i = 0; i < 8; ++i) reach = std::max(reach, dot(box.corner(i) - middle, along));
-        for (double begins = reach + kGapPoints * metres; begins > 0; begins -= kStepPoints * metres) {
+        for (int inwards = 0; inwards < kPlacesToTry; ++inwards) {
+            const double begins = (reach + kGapPoints * metres) * (1 - double(inwards) / kPlacesToTry);
             const Vec3 from = middle + along * begins, to = from + along * (kLengthPoints * metres);
             const std::optional<ScreenPoint> tail = view.camera.project(from, view.size), tip = view.camera.project(to, view.size);
             if (!tail || !tip || !isInView(*tail, view.size) || !isInView(*tip, view.size)) continue;

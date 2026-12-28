@@ -238,7 +238,6 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     std::vector<DrawItem> drawItems;
     Sample lastSample;
     ViewCamera camera(options, layout);
-    bool tableGrid = options.tableGrid;
     int lightRig = options.lightRig;
     PointerHistory pointerHistory;
     GripperTarget target;
@@ -262,7 +261,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         recordings.rescanIfDue(now);
     };
     ArmInHand hand(arm, meshFiles, armOnScreen, session, collision, editor, physics);
-    SceneControls sceneControls{camera, renderer, captures, tableGrid, lightRig, toast, arm, collision, armOnScreen,
+    SceneControls sceneControls{camera, renderer, captures, lightRig, toast, arm, collision, armOnScreen,
                                 editor, physics, touches, hand};
 
     if (interactive && options.followLiveArm) {
@@ -309,7 +308,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (linkPosesInRoom.empty()) linkPosesInRoom = inRoom(linkPoses);
     };
     const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armFromSamples, armOnScreen,
-                                    receiver, session, target, menu, recordings, camera, tableGrid, lightRig,
+                                    receiver, session, target, menu, recordings, camera, lightRig,
                                     captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
                                     physics, touches, hand};
     TestScript testScript(options.testInput,
@@ -419,7 +418,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         camera.followArm();
         const Viewpoint from = camera.viewpoint();
         touches.now = touches.wanted ? physics.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
-        const SceneView scene{from.eye, from.target, from.verticalFovRadians, tableGrid, lightRig, from.up};
+        const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRig, from.up};
         updateTargetMarker(target, grab.hovered, sceneItems.targetMarker);
         followLayout(layout, physics, renderer.meshes(), sceneItems);
         listDrawItems(sceneItems, target.shown, linkPosesInRoom, drawItems);
@@ -430,7 +429,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             glfwTerminate();
             return traced ? 0 : 1;
         }
-        if (options.benchFrames > 0) {
+        if (options.benchFrames > 0 && !testScript.hasStepsLeft()) {
             const double renderMs = timeOneRender(renderer, viewWidth, viewHeight, sinceStart, scene, drawItems);
             stats.addBenchFrame(renderMs, viewWidth, viewHeight);
             moveForBench(arm, stats.benchFrames(), camera, armFromSamples);
@@ -446,7 +445,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         }
         const Progress* const renderProgress = renderer.progress();
         const bool isPictureNew = options.benchFrames == 0 && !nobodySeesThePicture(window, captures, testScript, options);
-        tracedViews.noteRequest(renderProgress, from, armOnScreen.pose, tableGrid, lightRig, viewWidth,
+        tracedViews.noteRequest(renderProgress, from, armOnScreen.pose, hasGridOnFirstTable(layout), lightRig, viewWidth,
                                 viewHeight);
         stats.pictureDrawn(renderProgress);
         if (captures.pictureRequest == PictureRequest::ViewOnly) {

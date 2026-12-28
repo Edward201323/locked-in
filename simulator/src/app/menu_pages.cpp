@@ -804,8 +804,6 @@ void drawViewPage(Column& column, PageContext& context) {
     }
     column.y += kTallButtonHeight + kSectionGap;
 
-    column.ui.toggle(column.left, column.y, column.width, "10 cm grid on the table (G)", sceneControls.tableGrid);
-    column.y += kToggleHeight;
     column.ui.toggle(column.left, column.y, column.width, "Show touches", sceneControls.touches.wanted);
     column.y += kToggleHeight;
     if (sceneControls.touches.wanted) drawTouchKey(column, sceneControls.physics.isOn());
@@ -820,6 +818,7 @@ void drawKeysPage(Column& column, PageContext&) {
                             {"Drag", "Look, or move an object"},  {"1", "Home view"},
                             {"2", "Front view"},                  {"3", "Side view"},
                             {"4", "Top view"},                    {"5", "Wrist view, then the next arm's"},
+                            {"G", "10 cm grid on the picked object"},
                             {"R", "Turn a new object by 90°"},    {"Space", "Play or pause"},
                             {"Tab", "Hide or show the menu"},
                             {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo"},

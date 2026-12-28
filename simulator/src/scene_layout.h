@@ -57,6 +57,7 @@ struct Part {
     Vec3 turnDegrees;     // About the room's x axis first, then y, then z.
     PartColor color;
     bool isPainted = true;  // A table that is not shows what it is made of.
+    bool hasGrid = false;
 
     // For physics. A robot is not made of one material. The base of one that is anchored is held, and its motors hold its pose.
     bool isAnchored = false;
@@ -77,12 +78,15 @@ struct SceneLayout {
     const Part* find(int id) const;
     Part* find(int id);
     const Part* arm() const;  // The robot that follows the arm, or null in a scene without one.
+    const Part* firstTable() const;
 };
 
 bool operator==(const Part& a, const Part& b);
 bool operator==(const SceneLayout& a, const SceneLayout& b);
 // Whether their files would hold the same. The ids are not in it, and opening a scene gives its parts new ones.
 bool wouldBeSavedAlike(const SceneLayout& a, const SceneLayout& b);
+
+bool hasGridOnFirstTable(const SceneLayout& layout);
 
 // Of a new one, in a new world and from the Toolbox. The arm looks across the short side.
 constexpr Vec3 kNewTableMetres{0.60, 1.40, 0.73};

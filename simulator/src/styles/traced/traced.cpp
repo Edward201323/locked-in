@@ -129,7 +129,8 @@ bool isSame(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 
 bool isSame(const Material& a, const Material& b) {
     return isSame(a.color, b.color) && a.roughness == b.roughness && a.metallic == b.metallic &&
-           a.pattern == b.pattern && isSame(a.patternAlong, b.patternAlong);
+           a.pattern == b.pattern && isSame(a.patternAlong, b.patternAlong) && a.grid.on == b.grid.on &&
+           isSame(a.grid.crossing, b.grid.crossing) && isSame(a.grid.half, b.grid.half);
 }
 
 bool isSame(const std::optional<Vec3>& a, const std::optional<Vec3>& b) {
@@ -138,7 +139,7 @@ bool isSame(const std::optional<Vec3>& a, const std::optional<Vec3>& b) {
 
 bool isSameView(const SceneView& a, const SceneView& b) {
     return isSame(a.eye, b.eye) && isSame(a.target, b.target) && isSame(a.up, b.up) &&
-           a.verticalFovRadians == b.verticalFovRadians && a.tableGrid == b.tableGrid && a.lightRig == b.lightRig;
+           a.verticalFovRadians == b.verticalFovRadians && a.lightRig == b.lightRig;
 }
 
 bool hasMoved(const DrawItem& item, const DrawItem& before, const Mesh& mesh) {
@@ -173,9 +174,8 @@ pathtracer::Job& TracedStyle::job(const Frame& frame) {
 pathtracer::Job::Setup TracedStyle::setupOf(const Frame& frame) {
     std::vector<DrawItem> tracedItems;
     copyTracedItems(frame, tracedItems);
-    return [this, &meshes = frame.meshes, items = std::move(tracedItems), grid = frame.scene.tableGrid,
-            lightRig = frame.scene.lightRig] {
-        return studioSetOfJobsThread_.arrange(items, meshes, grid, lightRig);
+    return [this, &meshes = frame.meshes, items = std::move(tracedItems), lightRig = frame.scene.lightRig] {
+        return studioSetOfJobsThread_.arrange(items, meshes, lightRig);
     };
 }
 

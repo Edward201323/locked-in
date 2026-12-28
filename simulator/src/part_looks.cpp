@@ -15,10 +15,19 @@ Vec3 asOnScreen(Vec3 light) {
 const Vec3 kLinoleumColor{0.115, 0.118, 0.122}, kPlywoodColor{0.535, 0.40, 0.265};  // Shares of the light.
 const Material kBlackSteel{asOnScreen({0.021, 0.021, 0.022}), 0.45, 0};  // Coated with powder.
 
+GridLines gridOf(const Part& part) {
+    if (!part.hasGrid) return {};
+    if (part.shape != PartShape::Table) return {GridLines::On::AllFaces};
+    const TableForm form = tableFormOf(part.sizeMetres);
+    const double kFirstArmBehindMiddleMetres = 0.09;
+    const bool goesThroughFirstArm = hasTableTopsOwnLook(part) && !form.isOpenBelow();
+    return {GridLines::On::Top, {goesThroughFirstArm ? -kFirstArmBehindMiddleMetres : 0, 0, 0}, form.top.size * 0.5};
+}
+
 // Linoleum on plywood, as two things of one color each.
 std::vector<PartLook> looksOfPlainTable(const Part& table) {
     const double kLinoleumMetres = 0.0021;
-    const Material linoleum{asOnScreen(kLinoleumColor), 0.27, 0};
+    const Material linoleum{asOnScreen(kLinoleumColor), 0.27, 0, Pattern::None, {}, gridOf(table)};
     const Material plywood{asOnScreen(kPlywoodColor), 0.6, 0};
     Part top = table, body = table;
     top.sizeMetres.z = kLinoleumMetres;
@@ -39,7 +48,7 @@ Material drawn(const Part& part, const PartColor& ownColor, Vec3 size) {
     const Vec3 paleBlue{0.80, 0.93, 1};
     const Vec3 bright = part.isPainted ? screenRgbOf(ownColor) : look.bareColor;
     const Vec3 color = bright * (1 - look.paleness) + paleBlue * look.paleness;
-    return {color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(size)};
+    return {color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(size), gridOf(part)};
 }
 
 }
@@ -59,7 +68,7 @@ bool canBeDrawnAsGround(const Part& table) {
 }
 
 Material materialOfGround(const Part& table) {
-    if (hasTableTopsOwnLook(table)) return {asOnScreen(kLinoleumColor), 0.27, 0, Pattern::Linoleum};
+    if (hasTableTopsOwnLook(table)) return {asOnScreen(kLinoleumColor), 0.27, 0, Pattern::Linoleum, {}, gridOf(table)};
     return drawn(table, table.color, tableFormOf(table.sizeMetres).top.size);
 }
 

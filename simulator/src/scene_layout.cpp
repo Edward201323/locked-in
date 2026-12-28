@@ -28,7 +28,7 @@ auto valuesOf(Vec3 v) {
 auto savedValuesOf(const Part& part) {
     return std::tuple_cat(
         std::tie(part.name, part.shape, part.followsArm, part.joints, part.job.kind, part.job.recording, part.keepsProportions, part.xMetres, part.yMetres,
-                 part.upMetres, part.color.hue, part.color.strength, part.color.brightness, part.isPainted,
+                 part.upMetres, part.color.hue, part.color.strength, part.color.brightness, part.isPainted, part.hasGrid,
                  part.isAnchored, part.densityKgPerM3, part.friction, part.bounce, part.look, part.opening.share,
                  part.opening.moves, part.opening.hingeSide, part.opening.color.hue, part.opening.color.strength,
                  part.opening.color.brightness),
@@ -160,6 +160,11 @@ const Part* SceneLayout::arm() const {
     return found != parts.end() ? &*found : nullptr;
 }
 
+const Part* SceneLayout::firstTable() const {
+    const auto found = std::find_if(parts.begin(), parts.end(), [](const Part& part) { return part.shape == PartShape::Table; });
+    return found != parts.end() ? &*found : nullptr;
+}
+
 bool operator==(const Part& a, const Part& b) {
     return valuesOf(a) == valuesOf(b);
 }
@@ -172,6 +177,11 @@ bool wouldBeSavedAlike(const SceneLayout& a, const SceneLayout& b) {
     return a.floorZ == b.floorZ && a.gravityMetresPerSecond2 == b.gravityMetresPerSecond2 &&
            std::equal(a.parts.begin(), a.parts.end(), b.parts.begin(), b.parts.end(),
                       [](const Part& part, const Part& other) { return wouldBeSavedAlike(part, other); });
+}
+
+bool hasGridOnFirstTable(const SceneLayout& layout) {
+    const Part* const table = layout.firstTable();
+    return table && table->hasGrid;
 }
 
 SceneLayout startingLayout(const std::shared_ptr<const RobotModel>& robot) {

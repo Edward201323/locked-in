@@ -54,6 +54,7 @@ public:
     void typeOptionText(double sinceStart);
     ScriptedPointer takeScriptedPointer(double frameStart, double sinceStart);
     bool holdsKey(int key, double frameStart) const;
+    bool hasStepsLeft() const { return stepsDone_ < steps_.size(); }
 
     bool shotRequested() const;
     void saveRequestedShot(Renderer& renderer, int width, int height);

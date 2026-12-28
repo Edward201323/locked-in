@@ -140,6 +140,7 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
     setVector(element, kSizeNames, part.sizeMetres);
     element->SetAttribute("keep_proportions", part.keepsProportions);
     addColor(element, part);
+    element->SetAttribute("grid", part.hasGrid);
     element->SetAttribute("anchored", part.isAnchored);
     element->SetAttribute("density", part.densityKgPerM3);
     element->SetAttribute("friction", part.friction);
@@ -164,7 +165,7 @@ std::string textOf(const SavedScene& saved, const MeshFileNames& meshFiles) {
     setVector(view, kEyeNames, camera.eye);
     view->SetAttribute("heading", camera.headingRadians / kRadiansPerDegree);
     view->SetAttribute("pitch", camera.pitchRadians / kRadiansPerDegree);
-    view->SetAttribute("table_grid", saved.view.tableGrid);
+    view->SetAttribute("table_grid", hasGridOnFirstTable(saved.layout));
     if (saved.view.light) view->SetAttribute("light", saved.view.light->c_str());
     if (saved.view.timeSpeed) view->SetAttribute("time_speed", *saved.view.timeSpeed);
 
@@ -262,6 +263,7 @@ struct Reading {
     const std::filesystem::path& folder;
     const std::shared_ptr<const RobotModel>& robot;
     const std::atomic<bool>& cancelled;
+    bool hadGridOnTables = false;
 };
 
 std::vector<double> jointsFrom(Attributes& attributes, size_t count) {
@@ -356,6 +358,7 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.keepsProportions = attributes.flag("keep_proportions");
     part.isPainted = reading.version == 1 || attributes.flag("painted");
     part.color = colorFrom(attributes);
+    part.hasGrid = element.Attribute("grid") ? attributes.flag("grid") : reading.hadGridOnTables && part.shape == PartShape::Table;
     if (reading.version < kFirstVersionWithMaterials) return part;
     part.isAnchored = attributes.flag("anchored");
     part.densityKgPerM3 = attributes.number("density", kDensityKgPerM3);
@@ -375,13 +378,13 @@ bool sidesFit(const Part& part) {
 }
 
 // What a scene of version 1 has in place of the arm and its table.
-void addArmOnTable(const tinyxml2::XMLElement& element, const std::shared_ptr<const RobotModel>& robot,
-                   SceneLayout& layout, std::string& trouble) {
-    layout = startingLayout(robot);
+void addArmOnTable(const tinyxml2::XMLElement& element, const Reading& reading, SceneLayout& layout, std::string& trouble) {
+    layout = startingLayout(reading.robot);
     Attributes attributes(element, "the table", trouble);
     for (Part& part : layout.parts) {
         if (part.shape != PartShape::Table) continue;
         makeOf(part, kTableTop);
+        part.hasGrid = reading.hadGridOnTables;
         part.sizeMetres = sizeFrom(attributes, part);
         part.xMetres = attributes.number("x", kPlace);
         part.yMetres = attributes.number("y", kPlace);
@@ -413,7 +416,6 @@ SavedView viewFrom(const tinyxml2::XMLElement& element, std::string& trouble) {
     view.camera.eye = attributes.vector(kEyeNames, kHoweverFar);
     view.camera.headingRadians = attributes.number("heading", kHoweverFar) * kRadiansPerDegree;
     view.camera.pitchRadians = attributes.number("pitch", {-90, 90}) * kRadiansPerDegree;
-    view.tableGrid = attributes.flag("table_grid");
     if (element.Attribute("light")) view.light = attributes.text("light");
     if (element.Attribute("time_speed")) view.timeSpeed = attributes.number("time_speed", kTimeSpeed);
     return view;
@@ -468,7 +470,7 @@ std::string troubleWithRobots(const SceneLayout& layout) {
     return "";
 }
 
-bool readScene(const tinyxml2::XMLElement& scene, const Reading& reading, int firstId, SavedScene& saved,
+bool readScene(const tinyxml2::XMLElement& scene, Reading reading, int firstId, SavedScene& saved,
                std::string& trouble) {
     if (reading.version > kVersion) {
         trouble = "it was saved by a newer version of the simulator.";
@@ -480,8 +482,9 @@ bool readScene(const tinyxml2::XMLElement& scene, const Reading& reading, int fi
         trouble = "its scene.xml is not a world of the simulator.";
         return false;
     }
+    reading.hadGridOnTables = Attributes(*view, "the view", trouble).flag("table_grid");
     if (reading.version == 1) {
-        addArmOnTable(*table, reading.robot, saved.layout, trouble);
+        addArmOnTable(*table, reading, saved.layout, trouble);
     } else {
         const Range kFloor{-10, 10};
         saved.layout.floorZ = Attributes(scene, "the world", trouble).number("floor", kFloor);

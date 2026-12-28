@@ -326,6 +326,8 @@ std::string constantsSharedWithShaders() {
            glslConstant("kWoodGrain", static_cast<int>(Pattern::WoodGrain)) +
            glslConstant("kOak", static_cast<int>(Pattern::Oak)) +
            glslConstant("kLinoleum", static_cast<int>(Pattern::Linoleum)) +
+           glslConstant("kNoGrid", static_cast<int>(GridLines::On::Nothing)) +
+           glslConstant("kGridOnTop", static_cast<int>(GridLines::On::Top)) +
            glslConstant("kBrushed", static_cast<int>(Pattern::Brushed)) +
            glslConstant("kPaperCurveRadiusMetres", kPaperCurveRadiusMetres);
 }
@@ -950,6 +952,9 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
         setNumber(program, "uMetallic", material.metallic);
         setInteger(program, "uPattern", static_cast<int>(material.pattern));
         setVector(program, "uPatternAlong", material.patternAlong);
+        setInteger(program, "uGridOn", static_cast<int>(material.grid.on));
+        setVector(program, "uGridCrossing", material.grid.crossing);
+        setPair(program, "uGridHalf", material.grid.half.x, material.grid.half.y);
         drawPart(item);
     }
 }
@@ -958,13 +963,13 @@ void StudioStyle::drawTable(const Frame& frame, const Camera& camera, const View
     const unsigned int program = programs_.table;
     useCamera(program, camera, from);
     useTexture(program, "uReflectionAndHeight", kFirstScratchUnit, reflected_.litArm.texture);
-    setInteger(program, "uGrid", frame.scene.tableGrid);
     for (const DrawItem& item : frame.items) {
         if (!isPlatform(item) || !hasTriangles(frame.meshes[item.meshIndex])) continue;
-        // The grid and the grain stay where they are on a table that is moved. The grid of a new one goes through the arm, and
-        // so did that of the first slab, whose middle was 9 cm in front of it.
+        // The grain stays where it is on a table that is moved.
         const bool isLinoleum = item.material.pattern == Pattern::Linoleum;
         setPair(program, "uPatternFromTableCentre", isLinoleum && !ground_.isOpenBelow ? 0.09 : 0, 0);
+        setInteger(program, "uGrid", item.material.grid.on != GridLines::On::Nothing);
+        setVector(program, "uGridCrossing", item.material.grid.crossing);
         setInteger(program, "uPattern", static_cast<int>(item.material.pattern));
         setVector(program, "uPatternAlong", item.material.patternAlong);
         setNumber(program, "uRoughness", item.material.roughness);

@@ -271,7 +271,10 @@ Placement::StraightWay Placement::straightWay(const SceneLayout& layout, const P
     for (const Part* const other : partsInTheWay(layout, part, false)) {
         const std::optional<Contact> contact = firstContact(body, way, bodies_.bodyOf(*other));
         if (!contact) continue;
-        const Vec3 done = way * shareUntilTouching(*contact, way);
+        Vec3 done = way * shareUntilTouching(*contact, way);
+        const Vec3 nearest = way * std::max(contact->shareOfWay - kTouchingMetres / length(way), 0.0);
+        const bool leavesGap = length(nearest - done) > kTouchingMetres;
+        if (leavesGap && isFree(body.movedBy(nearest), {other})) done = nearest;
         if (length(done) < length(longest.done)) longest = {done, other->id};
     }
     return longest;

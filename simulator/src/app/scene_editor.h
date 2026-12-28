@@ -91,6 +91,7 @@ public:
     bool putPartToPlaceOnFreePlace();
     void letGoOfPartToPlace();
     void copySelected();
+    void switchGrid();
     void deleteSelected();
     bool canUndo() const { return !undoSteps_.empty(); }
     size_t undoStepCount() const { return undoSteps_.size(); }

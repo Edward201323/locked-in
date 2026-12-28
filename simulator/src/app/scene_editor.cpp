@@ -544,6 +544,19 @@ void SceneEditor::addShape(PartShape shape) {
     if (!part || !addWhereItIsUseful(*part)) nextColor_ = colorBefore;
 }
 
+void SceneEditor::switchGrid() {
+    const Part* const part = selected() ? selected() : layout_.firstTable();
+    if (!part || part->robot) {
+        notice = {part ? "An SO-101 has no grid." : "Pick a thing first. The grid lies on it.", true};
+        return;
+    }
+    if (refusesAsPhysicsIsOn()) return;
+    rememberForUndo(kWholeEdit);
+    Part& changed = *layout_.find(part->id);
+    changed.hasGrid = !changed.hasGrid;
+    notice = {};
+}
+
 void SceneEditor::copySelected() {
     const Part* const original = selected();
     if (!original || refusesAsPhysicsIsOn() || !hasRoomFor(1) || (original->robot && !hasRoomForRobot())) return;

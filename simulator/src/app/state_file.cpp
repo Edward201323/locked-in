@@ -134,7 +134,11 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "menu_open=" << from.menu.open << "\n";
     out << "shown=" << sectionName(from.menu.section) << "\n";
     out << "view_width=" << from.currentView().width << "\n";
-    out << "table_grid=" << from.tableGrid << "\n";
+    const std::vector<Part>& parts = from.editor.layout().parts;
+    out << "table_grid=" << hasGridOnFirstTable(from.editor.layout()) << "\n";
+    out << "grids=";
+    for (const Part& part : parts) out << (part.hasGrid ? part.name + "|" : "");
+    out << "\n";
     out << "light=" << studio::lightRigs()[from.lightRig].name << "\n";
     writeViewpoint(out, "", from.camera.viewpoint());
     out << "gliding=" << from.camera.gliding() << "\n";

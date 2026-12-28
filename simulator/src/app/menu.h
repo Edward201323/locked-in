@@ -162,7 +162,6 @@ struct SceneControls {
     ViewCamera& camera;
     Renderer& renderer;
     Captures& captures;
-    bool& tableGrid;
     int& lightRig;
     Toast& toast;
     const Arm& arm;

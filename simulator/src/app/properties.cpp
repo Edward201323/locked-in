@@ -324,6 +324,14 @@ void drawOpening(Column& column, SceneEditor& editor) {
     }
 }
 
+void drawGridBox(Column& column, SceneEditor& editor) {
+    Part changed = *editor.selected();
+    if (column.ui.toggle(column.left, column.y, column.width, "10 cm grid (G)", changed.hasGrid, !editor.allIsLocked())) {
+        editor.changeSelected(changed, kWholeEdit);
+    }
+    column.y += kToggleHeight;
+}
+
 // Each step to the right is as many times denser, so that wood and steel both have room.
 double densityFraction(double density) {
     return std::log(density / kDensityKgPerM3.low) / std::log(kDensityKgPerM3.high / kDensityKgPerM3.low);
@@ -588,6 +596,7 @@ void drawProperties(Column& column, PageContext& context) {
         if (isOpenable(*editor.selected())) drawColoredPiece(lines, build, *editor.selected());
         drawSwatches(lines, build, editor);
         if (build.showsColorSliders) drawColorSliders(lines, build, editor);
+        if (hasMaterial(*editor.selected())) drawGridBox(lines, editor);
     });
     if (isOpenable(*editor.selected())) {
         section("Opening", [&](Column& lines) { drawOpening(lines, editor); });

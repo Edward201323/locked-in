@@ -191,14 +191,13 @@ void SceneControls::goToOpenedScene() {
     const std::optional<SavedView> opened = editor.takeOpenedView();
     if (!opened) return;
     camera.goTo(opened->camera, collision.outlinePoints(armOnScreen.modelJoints));
-    tableGrid = opened->tableGrid;
     const int light = opened->light ? studio::lightRigNamed(*opened->light) : -1;
     if (light >= 0) lightRig = light;
     physics.timeSpeed = opened->timeSpeed.value_or(physics.timeSpeed);
 }
 
 SavedView SceneControls::currentView() const {
-    return {camera.freeView, tableGrid, studio::lightRigs()[lightRig].name, physics.timeSpeed};
+    return {camera.freeView, studio::lightRigs()[lightRig].name, physics.timeSpeed};
 }
 
 ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints) {
@@ -236,7 +235,7 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
                 sceneControls.captures.videoToggleRequested = true;
                 break;
             case GLFW_KEY_G:
-                sceneControls.tableGrid = !sceneControls.tableGrid;
+                sceneControls.editor.switchGrid();
                 break;
             case GLFW_KEY_TAB:
                 menuOpen = !menuOpen;
