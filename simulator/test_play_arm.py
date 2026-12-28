@@ -31,11 +31,11 @@ TOP = Y.TABLE_TOP  # metres above the floor, on which the arm stands
 OPEN, SHUT = 0.35, 0.0
 REST = [*(math.degrees(turn) for turn in M.REST[:5]), M.REST[5]]
 # First of all, so that nothing that follows can ever move a real arm. A recording has a box of its own to untick.
-ON_SCREEN_ONLY = ["click-on Arm", "click-on Move the real arm", "state unticked", "click-on Home", "wait 0.1"]
+ON_SCREEN_ONLY = ["click-on Arm", "untick Move the real arm", "state unticked", "click-on Home", "wait 0.1"]
 
 
 def on_screen_only(recording: str) -> list[str]:
-    return ["click-on Recordings", f"click-on {recording}", "wait 0.1", "click-on Move the real arm", "state unticked_too", *ON_SCREEN_ONLY]
+    return ["click-on Recordings", f"click-on {recording}", "wait 0.1", "untick Move the real arm", "state unticked_too", *ON_SCREEN_ONLY]
 
 
 def reaching(x: float, y: float, up: float, lean: float = 0, gripper: float = OPEN) -> list[float]:
@@ -275,8 +275,8 @@ def the_arm_is_sent_the_same(c, root, port):
     physics on and off, with the arm on screen anchored and loose, where a loose one had tipped over before, and wherever the one on screen stood until
     then."""
     # On screen only it reaches out until it falls over, and goes back to rest where it lies.
-    tips_over = ["click-on Arm", "click-on Move the real arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5", "slide Shoulder lift 0.9", "slide Elbow 0.2", "slide Wrist flex 0.5", "wait 5", "click-on Done",
-                 "wait-for source None 20", "click-on Move the real arm", "click-on Home"]
+    tips_over = ["click-on Arm", "untick Move the real arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5", "slide Shoulder lift 0.9", "slide Elbow 0.2", "slide Wrist flex 0.5", "wait 5", "click-on Done",
+                 "wait-for source None 20", "click-on Home"]
 
     stretched = ["pose 0 0 0 0 0 0", "wait 0.1"]  # As the arm on screen began before it began folded.
 
@@ -299,9 +299,9 @@ def the_arm_is_sent_the_same(c, root, port):
 
     pause = lambda physics: ["click-on Home", *(["click-on Pause physics", "wait 0.3", "click-on Step", "click-on Play physics"] if physics else ["wait 0.3"]), "click-on Arm"]
     slides = [("Elbow", 0.3), ("Shoulder lift", 0.55), ("Shoulder pan", 0.2), ("Wrist flex", 0.8), ("Gripper", 0.05), ("Shoulder pan", 0.8)]
-    drive = lambda physics: ["click-on Arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait-for have_ranges 1 5", "wait 0.5",
+    drive = lambda physics: ["click-on Arm", "tick Move the real arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait-for have_ranges 1 5", "wait 0.5",
                              *(step for n, (name, to) in enumerate(slides) for step in (f"slide {name} {to}", "wait 6.5", f"state slid_{n}", *(pause(physics) if n == 2 else []))), "state end", "click-on Done", "wait-for source None 30"]
-    on_arm = lambda physics: ["click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play", "wait 6", "state end", "wait-for source None 30"]
+    on_arm = lambda physics: ["click-on Recordings", "click-on wave", "tick Move the real arm", "click-on Play", "click-on Switch the motors on and play", "wait 6", "state end", "wait-for source None 30"]
 
     once = lambda log: b"\n".join(line for line, before in zip(log.split(b"\n"), [None, *log.split(b"\n")]) if line != before)
     (without, heard, sent), (with_it, heard_on, sent_on), (with_loose, heard_loose, sent_loose) = told("sliders", False, drive), told("sliders", True, drive), told("sliders", True, drive, loose=True)
@@ -353,8 +353,8 @@ def a_recording_is_saved_the_same(c, root, port):
 def stays_while_its_motors_are_on(c, root, port):
     """While the sliders or a recording drive the real arm, here a pretend one, the one on screen cannot be taken away."""
     M.stays_while_in_use(c, root, port, {
-        "driven": (["click-on Arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait-for have_ranges 1 5", "slide Elbow 0.2"], "wait 1.5", "Done", 'Press "Done" first.', ("button", "key", "undo")),
-        "played on": (["click-on Recordings", "click-on wave", "click-on Play", "click-on Switch the motors on and play"], "wait 1.5", "Stop: back to rest", 'Press "Stop: back to rest" first.', ("button", "key", "undo")),
+        "driven": (["click-on Arm", "tick Move the real arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait-for have_ranges 1 5", "slide Elbow 0.2"], "wait 1.5", "Done", 'Press "Done" first.', ("button", "key", "undo")),
+        "played on": (["click-on Recordings", "click-on wave", "tick Move the real arm", "click-on Play", "click-on Switch the motors on and play"], "wait 1.5", "Stop: back to rest", 'Press "Stop: back to rest" first.', ("button", "key", "undo")),
     })
 
 
@@ -370,7 +370,7 @@ def without_it_nothing_reaches_the_real_arm(c, root, port):
         return folder
     started = lambda folder: (folder / "started").read_text().split() if (folder / "started").exists() else []
     logs = lambda folder: [log.name for log in (folder / "streamer").glob("*.log") if log.stat().st_size]
-    drive, play_on_arm = ["click-on Arm", "click-on Edit servos / move gripper"], ["click-on Recordings", "click-on wave", "click-on Play"]
+    drive, choose = ["click-on Arm", "tick Move the real arm", "click-on Edit servos / move gripper"], ["click-on Recordings", "click-on wave", "tick Move the real arm"]
     record = ["click-on Recordings", "click-on + New recording", "wait 0.1"]
 
     # First that these stand-ins do tell.
@@ -380,11 +380,11 @@ def without_it_nothing_reaches_the_real_arm(c, root, port):
     c("with the arm the same buttons start the scripts and send goals", started(folder) == ["drive_arm.py", "stream_angles.py"] and set(logs(folder)) == {"heard.log", "sent.log"}, (started(folder), logs(folder)))
 
     ways = {  # What is open when the arm is deleted, and what is pressed then.
-        "the buttons of the Arm page": ([], ["click-on Arm", *(step for button in ("Follow live arm", "Edit servos / move gripper", "Move the real arm") for step in (f"click-on {button}", "wait 0.3"))]),
+        "the buttons of the Arm page": (["click-on Arm", "tick Move the real arm"], ["click-on Arm", *(step for button in ("Follow live arm", "Edit servos / move gripper", "Move the real arm") for step in (f"click-on {button}", "wait 0.3"))]),
         "the question before the motors go on": ([*drive, "wait 0.1", "state asked"], ["click-on Arm", "wait 0.2"]),
-        "the question before a recording is played on the arm": ([*play_on_arm, "wait 0.1", "state asked"], ["click-on Recordings", "wait 0.2", "click-on Play", "key space", "key enter", "wait 0.2"]),
-        "the buttons and keys of a recording": ([], [*play_on_arm, "wait 0.2", "key space", "wait 0.2", "key enter", "click-on Move the real arm", "click-on Play", "key space", "wait 0.3"]),
-        "a recording on screen only": (["click-on Recordings", "click-on wave", "click-on Move the real arm"], ["click-on Recordings", "click-on Play", "wait 0.2", "key space", "wait 0.3"]),
+        "the question before a recording is played on the arm": ([*choose, "click-on Play", "wait 0.1", "state asked"], ["click-on Recordings", "wait 0.2", "click-on Play", "key space", "key enter", "wait 0.2"]),
+        "the buttons and keys of a recording": ([*choose], ["click-on Recordings", "click-on Play", "wait 0.2", "key space", "wait 0.2", "key enter", "click-on Move the real arm", "click-on Play", "key space", "wait 0.3"]),
+        "a recording on screen only": (["click-on Recordings", "click-on wave", "untick Move the real arm"], ["click-on Recordings", "click-on Play", "wait 0.2", "key space", "wait 0.3"]),
         "a new recording by hand": ([*record], ["click-on Recordings", "click-on Start", "focus 1", "key enter", "wait 0.3", "key space", "wait 3.5"]),
         "a new recording with the sliders": ([*record, "click-on Use the real arm"], ["click-on Recordings", "click-on Start", "focus 1", "key enter", "wait 0.3", "key space", "wait 3.5"]),
         "a scene without it that is opened": ([*M.DELETE_ARM, *M.save_as("no arm"), "click-on Undo", *drive, "wait 0.1", "state asked", "click-on Home", *M.OPEN, "click-on no arm", "click-on Open", "click-on Do not save", "wait 0.1", M.READ, "wait 0.2"], ["click-on Arm", "wait 0.2", "click-on Follow live arm", "wait 0.3"]),
@@ -402,7 +402,7 @@ def without_it_nothing_reaches_the_real_arm(c, root, port):
         c(f"{way}: nothing runs, and nothing asks to switch motors on", (tried["source"], tried["motors_on"], tried["countdown_left"]) == ("None", "0", "0") and "Switch the motors on" not in tried["controls"], (tried["source"], tried["controls"]))
 
     folder = folder_that_tells("begun with --play")
-    run = M.simulate(folder, port, ["wait-for source Recording 5", *M.DELETE_ARM, "state not_deleted", "click-on Stop", "wait 0.2", *M.DELETE_ARM, "state gone", "key space", "click-on Recordings", "click-on wave", "click-on Play", "key space", "wait 0.5", "state tried", "quit"], M.STUDIO + ["--play", "wave"])
+    run = M.simulate(folder, port, ["wait-for source Recording 5", *M.DELETE_ARM, "state not_deleted", "click-on Stop", "wait 0.2", *choose, *M.DELETE_ARM, "state gone", "key space", "click-on Recordings", "click-on Play", "key space", "wait 0.5", "state tried", "quit"], M.STUDIO + ["--play", "wave"])
     c.ran_clean(run)
     c("--play: while it plays the arm stays", M.followers(run["not_deleted"]) == ["SO-101"] and run["not_deleted"]["source"] == "Recording" and 'Press "Stop" first.' in run["not_deleted"]["status"], run["not_deleted"]["status"])
     c("--play: once it is stopped the arm can go, and nothing is played any more", M.followers(run["gone"]) == [] and run["tried"]["source"] == "None", run["tried"]["source"])

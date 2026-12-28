@@ -95,9 +95,9 @@ struct MenuState {
     std::string selectedRecording;
     std::string nameField;
     bool renaming = false;
-    bool playOnRealArm = true;
+    bool playOnRealArm = false;
     bool recordFromRealArm = true;
-    bool driveRealArm = true;
+    bool driveRealArm = false;
     ListScroll recordingScroll;
     BuildState build;
     ToolInHand inHand;

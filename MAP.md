@@ -67,7 +67,7 @@ Which file does what, and which test covers what. The rules are in `AGENTS.md`. 
 **These move the real arm:**
 - `play_on_arm.py`: plays a recording on it, then folds it to rest.
 - `drive_arm.py`: follows the simulator's sliders ("Edit servos").
-The menu starts them too: its boxes "Move the real arm" are ticked from the start.
+The menu starts them too, once one ticks "Move the real arm": there is a box on the Arm page and one on each recording, both off at each start.
 
 Read the arm only, but open its serial port:
 - `stream_angles.py live`: sends its angles over UDP. `replay` (a recording) and `listen` (print samples) need no arm.

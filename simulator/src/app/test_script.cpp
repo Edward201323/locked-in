@@ -106,6 +106,16 @@ bool clickOnLabel(StepRun& run, const std::string& label) {
     return true;
 }
 
+bool tickBox(StepRun& run, const std::string& label) {
+    run.handles.ui.scriptedTick(label, true);
+    return true;
+}
+
+bool untickBox(StepRun& run, const std::string& label) {
+    run.handles.ui.scriptedTick(label, false);
+    return true;
+}
+
 bool slide(StepRun& run, const std::string& arguments) {
     const size_t labelEnd = arguments.find_last_of(' ');
     if (labelEnd == std::string::npos) return false;
@@ -299,6 +309,8 @@ const std::map<std::string, StepFunction> kStepFunctions = {
     {"minimize", minimizeWindow},
     {"restore", restoreWindow},
     {"click-on", clickOnLabel},
+    {"tick", tickBox},
+    {"untick", untickBox},
     {"slide", slide},
     {"seek", seek},
     {"key", pressKey},

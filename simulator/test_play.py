@@ -272,7 +272,7 @@ def beside_a_recording(c, root, port):
     folder = M.make_folder(root, "recording", {"wave": M.wave(20)})
     write_scene(folder, "drop", [part("box", "box", (0.04,) * 3, (0.2, 0.1, 0.4))])
     M.give_recordings_to(folder, "drop")
-    play_on_screen = ["click-on Recordings", "click-on wave", "click-on Move the real arm", "click-on Play", "wait 0.5"]
+    play_on_screen = ["click-on Recordings", "click-on wave", "untick Move the real arm", "click-on Play", "wait 0.5"]
     for size in ((1280, 800), (900, 600)):
         run = M.simulate(folder, port, [
             *open_scene("drop"), "click-on Play physics", *play_on_screen, *(step for page in ("Home", "Toolbox", "World") for step in (f"click-on {page}", "wait 0.1", f"state {page}")), "click-on Pause physics", "wait 0.1", "state paused",

@@ -165,7 +165,7 @@ def the_same_is_sent_while_it_holds(c, root, port):
         (folder / "streamer" / "play_on_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
         world(folder, "to carry")
         M.give_recordings_to(folder, "to carry")
-        run = M.simulate(folder, port, [*Y.open_scene("to carry"), *(["click-on Play physics", "wait 0.2"] if physics else []), "click-on Recordings", "click-on carry", "click-on Play", "click-on Switch the motors on and play",
+        run = M.simulate(folder, port, [*Y.open_scene("to carry"), *(["click-on Play physics", "wait 0.2"] if physics else []), "click-on Recordings", "click-on carry", "tick Move the real arm", "click-on Play", "click-on Switch the motors on and play",
                                         "wait-for source ArmPlayback 5", *(step for n in range(26) for step in ("wait 0.4", f"state at_{n}")), "wait-for source None 40", "quit"], M.STUDIO, timeout=200)
         c.ran_clean(run)
         return [run[f"at_{n}"] for n in range(26)], *((folder / "streamer" / log).read_bytes() for log in ("heard.log", "sent.log"))

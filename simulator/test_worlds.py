@@ -346,7 +346,7 @@ def those_of_no_world(c, root, port):
     c("... they are still offered, and none is lost", says(run["failed"], line) and everything_in(folder / "streamer" / "recordings") == before, loose(folder))
 
     run = simulate(folder, port, [
-        "wait 0.3", *M.open_world("bench"), *to_list, "click-on wave", "click-on Move the real arm", "click-on Play", "wait-for source Recording 10", "click-on < Back", f"click-on {button}", "wait 0.1", "state playing", "click-on wave", "click-on Stop", "wait-for source None 5", "click-on < Back",
+        "wait 0.3", *M.open_world("bench"), *to_list, "click-on wave", "untick Move the real arm", "click-on Play", "wait-for source Recording 10", "click-on < Back", f"click-on {button}", "wait 0.1", "state playing", "click-on wave", "click-on Stop", "wait-for source None 5", "click-on < Back",
         "click-on + New recording", "click-on Use the real arm", "click-on Start", "wait 0.2", "state counting", "wait-for source Compose 6", "wait-for rec_live 1 10", "wait 0.3", "key space", "wait-for source None 20", "wait 0.1",
         f"click-on {button}", "wait 0.1", "state added", "click-on wave 2", "state picked", "click-on Home", *NEW, *to_list, "state new", "quit"], STUDIO)
     c.ran_clean(run)
@@ -386,7 +386,7 @@ def without_the_arm(c, root, port):
         to_list = ["click-on Recordings", "wait 0.1"]
         run = simulate(folder, port, [
             "wait 0.3", *M.ON_SCREEN_ONLY, *M.DELETE_ARM, *M.save_as("bare"), "click-on New", "wait 0.1", *to_list, "state new",
-            "click-on Home", *M.open_world("bare"), *to_list, "state list", "click-on wave", "click-on Move the real arm", "wait 0.1", "state wave", "click-on Play", "wait 0.3", "state not_played",
+            "click-on Home", *M.open_world("bare"), *to_list, "state list", "click-on wave", "untick Move the real arm", "wait 0.1", "state wave", "click-on Play", "wait 0.3", "state not_played",
             "click-on Rename", "wait 0.1", "type ^far wave", "key enter", "wait 0.3", "click-on < Back", "click-on lift", "click-on Delete", "wait 0.1", "state asked", "click-on Delete", "wait 0.3", "state deleted", "quit"], STUDIO)
         c.ran_clean(run)
         c("its recordings went with it", run["new"]["recordings"] == "" and run["list"]["scene"] == "bare" and M.followers(run["list"]) == [] and {"wave", "lift", "Of the world bare"} <= set(controls(run["list"])), (run["new"]["recordings"], controls(run["list"])))
@@ -438,7 +438,7 @@ def the_one_that_is_checked_is_played(c, root, port):
             place = folder / "streamer" / "recordings" if name == "loose" else folder / "scenes" / name / "recordings"
             place.mkdir(exist_ok=True)
             M.write_recording(place / "wave.txt", sweep(lift, -900))
-        ask = lambda name: [*M.open_world(name), "click-on Recordings", "wait 0.1", "click-on wave", "click-on Play", "wait 0.1", f"state asked_{name}"]
+        ask = lambda name: [*M.open_world(name), "click-on Recordings", "wait 0.1", "click-on wave", "tick Move the real arm", "click-on Play", "wait 0.1", f"state asked_{name}"]
         run = simulate(folder, port, [
             "wait 0.3", *ask(other), "click-on Cancel", "click-on Home", *ask(world), "click-on Switch the motors on and play", "wait-for source ArmPlayback 5", "wait 3", "click-on World", f"click-on {other}", "click-on Open", "click-on New", "wait 0.1", "state plays", "click-on Recordings",
             "wait-for source None 40", "wait 0.1", "state end", "quit"], STUDIO)
@@ -458,7 +458,7 @@ def not_left_while_recording(c, root, port):
     make_worlds(c, folder, port, ["one", "two"])
     try_all = ["click-on World", "wait 0.1", "click-on two", "click-on Open", "click-on New", "click-on one", "click-on Copy", "click-on Rename", "click-on Delete", "wait 0.1"]
     run = simulate(folder, port, [
-        "wait 0.3", *M.open_world("one"), "click-on + Part", "click-on Recordings", "click-on wave", "click-on Move the real arm", "click-on Play", "wait-for source Recording 10", *try_all, "state playing", *save_on_page("three"), "state another_name", *save_on_page("one"), "state saved",
+        "wait 0.3", *M.open_world("one"), "click-on + Part", "click-on Recordings", "click-on wave", "untick Move the real arm", "click-on Play", "wait-for source Recording 10", *try_all, "state playing", *save_on_page("three"), "state another_name", *save_on_page("one"), "state saved",
         "click-on Home", "click-on Undo", "click-on Undo", "wait 0.1", "state undone", "click-on Recordings", "click-on Stop", "wait-for source None 20",
         "click-on < Back", "click-on + New recording", "click-on Use the real arm", "click-on Start", "wait 0.3", *try_all, "state counting", "wait-for source Compose 6", "wait-for rec_live 1 10", "click-on Recordings", *try_all, "state recording", "click-on Recordings", "key space", "wait-for source None 20",
         "wait 0.1", "click-on World", "click-on two", "click-on Open", "click-on Do not save", "wait 0.1", READ, "state left", "quit"], STUDIO)

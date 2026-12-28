@@ -53,6 +53,8 @@ const char* const kUsage = R"(Usage: simulator [options]
   --do "STEP; STEP; ..."   work the menu from a list of steps, a quarter of a second apart, for testing:
                              click-on LABEL   click the button, row, tick box or section with that label. CAPTION: LABEL
                                               tells which is meant where two are called the same, as in Light: Studio
+                             tick LABEL       tick the box with that label, whether it is on or off, and
+                             untick LABEL     take the tick away. Both fail if the box cannot be changed and is the other way
                              slide LABEL F    drag that slider to F, from 0 to 1
                              seek F           drag the playback bar to F, from 0 to 1
                              key NAME         space, delete, enter, esc, tab, r, 1, 2, 3, 4, g, p, P (Shift-P), cmd-z or cmd-s

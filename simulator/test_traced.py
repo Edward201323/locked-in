@@ -255,7 +255,7 @@ def what_is_on_screen(c, root, port):
 def while_the_arm_moves(c, root, port):
     """A recording plays, is paused and goes on; and the live arm, from pretend servos."""
     folder = M.make_folder(root, "moves", {"wave": M.wave(12)})
-    run = M.simulate(folder, port, ["click-on Recordings", "click-on wave", "click-on Move the real arm", "key space", "wait 1.5", *[f"state moving{n}" for n in range(8)], "key space", "wait 0.5",
+    run = M.simulate(folder, port, ["click-on Recordings", "click-on wave", "untick Move the real arm", "key space", "wait 1.5", *[f"state moving{n}" for n in range(8)], "key space", "wait 0.5",
                                     DONE, "state paused", "key space", "wait 1", "state resumed", "wait 0.5", "state live", "quit"],
                      ["--size", 520, 320, "--frame-log", folder / "frames.csv", *QUICK])
     c.ran_clean(run)
@@ -280,7 +280,7 @@ def while_the_arm_moves(c, root, port):
 def from_the_wrist(c, root, port):
     """The camera on the wrist: each traced picture has it where the arm of the same picture holds it, while a recording plays and after."""
     folder = M.make_folder(root, "wrist", {"wave": M.wave(12)})
-    run = M.simulate(folder, port, ["key 4", DONE, "state still", "click-on Recordings", "click-on wave", "click-on Move the real arm", "key space", "wait 1.5", *[f"state moving{n}" for n in range(8)], "key space", "wait 0.5",
+    run = M.simulate(folder, port, ["key 4", DONE, "state still", "click-on Recordings", "click-on wave", "untick Move the real arm", "key space", "wait 1.5", *[f"state moving{n}" for n in range(8)], "key space", "wait 0.5",
                                     DONE, "state paused", "quit"], ["--size", 520, 320, *QUICK])
     c.ran_clean(run)
     wanted = [v for part in M.on_gripper(run["still"], "traced_") for v in part]
@@ -295,7 +295,7 @@ def from_the_wrist(c, root, port):
 def while_the_motors_are_on(c, root, port):
     """With the (pretend) motors on, a freeze would leave the arm without its driver. The goals and the picture must keep their pace."""
     folder = M.make_folder(root, "motors", {})
-    run = M.simulate(folder, port, ["click-on Arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait 2.5", "state driving", "dragball -40 -80", "state pressed", "wait 2", "state on",
+    run = M.simulate(folder, port, ["click-on Arm", "tick Move the real arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait 2.5", "state driving", "dragball -40 -80", "state pressed", "wait 2", "state on",
                                     "close", "wait 20"], ["--size", 900, 600, "--frame-log", folder / "frames.csv"])
     longest = Frames(folder / "frames.csv").longest(float(run["driving"]["time"]))
     c("no frame takes longer than a second with the motors on", longest < 1000, f"{longest:.0f} ms")
@@ -308,7 +308,7 @@ def while_the_motors_are_on(c, root, port):
 def target(c, root, port):
     """The gripper's ball, which is drawn over the traced picture: where it belongs, lighter while it is held, and no new picture for its sake."""
     folder = M.make_folder(root, "target", {})
-    size, opened = ["--size", 900, 600, *QUICK], ["click-on Arm", "click-on Move the real arm", "click-on Edit servos / move gripper", "wait 1.5"]
+    size, opened = ["--size", 900, 600, *QUICK], ["click-on Arm", "untick Move the real arm", "click-on Edit servos / move gripper", "wait 1.5"]
     at = M.simulate(folder, port, [*opened, "state found", "quit"], M.STUDIO + size)["found"]["ik_ball_at"]
     run = M.simulate(folder, port, [*opened, DONE, "state shown", "shot shown", *[f"wheel {at} 0"] * 3, "state hovered", "dragball 0 0", "state held", "shot held", "wait 1.2", "state let_go",
                                     "dragball 60 -90", "wait 0.4", "state dragging", "wait 3", DONE, "state dragged", "shot dragged", "wait 0.3", "quit"], size)
@@ -330,7 +330,7 @@ def words_over_the_picture(c, root, port):
     folder = M.make_folder(root, "words", {"wave": M.wave(12)})
     both = [DONE, "wait 0.3", "state traced", "shot traced", "wait 0.2", "click-on Studio", "wait 0.4", "state studio", "shot studio", "wait 0.2"]
     alone = ["key p", "wait 0.4", "click-on Traced", "wait 0.4", "key p", "wait 0.4"]  # these pictures are without anything drawn over the view
-    run = M.simulate(folder, port, ["click-on Recordings", "click-on wave", "click-on Move the real arm", "key space", "wait 2.2", "state playing", "shot playing", "key space", "wait 1.2", "click-on View",
+    run = M.simulate(folder, port, ["click-on Recordings", "click-on wave", "untick Move the real arm", "key space", "wait 2.2", "state playing", "shot playing", "key space", "wait 1.2", "click-on View",
                                     *both, *alone, "quit"], ["--size", 900, 500, *QUICK])
     c.ran_clean(run)
     c("the picture is traced", (run["traced"]["traced"], run["studio"]["traced"]) == ("done", "off"), run["traced"]["traced"])
