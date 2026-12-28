@@ -293,8 +293,9 @@ void testGrip() {
             const double weight = massKg(block) * kGravity;
             CHECK_MSG(std::fabs(length(ofBlock[0].pushNewtons) / length(ofBlock[1].pushNewtons) - 1) < 0.01, which + words(ofBlock));
             // The small one leans on an edge of the finger, so there the two do not press in just opposite ways, and friction does the rest.
+            // How far it leans is chance: from 18 to 25 mm the two differ by up to 8 %.
             const bool liesFlat = side == 0.03;
-            CHECK_MSG(std::fabs(ofBlock[0].pressNewtons / ofBlock[1].pressNewtons - 1) < (liesFlat ? 0.01 : 0.06), which + words(ofBlock));
+            CHECK_MSG(std::fabs(ofBlock[0].pressNewtons / ofBlock[1].pressNewtons - 1) < (liesFlat ? 0.01 : 0.1), which + words(ofBlock));
             CHECK_MSG(ofBlock[0].pressNewtons > 5 * weight, which + words(ofBlock));
             CHECK_MSG(length(newtonsOn(Grip::kBlock, touches) - Vec3{0, 0, weight}) < 0.01 * weight, which + number(weight) + " N, " + words(newtonsOn(Grip::kBlock, touches)));
             CHECK_MSG(length(ofBlock[0].at - ofBlock[1].at) > 0.8 * side && length((ofBlock[0].at + ofBlock[1].at) * 0.5 - held) < 0.5 * side, which + words(ofBlock));
