@@ -192,7 +192,10 @@ void writeScene(std::ostream& out, const StateSources& from) {
             << held->part.yMetres * 100 << " " << held->part.upMetres * 100 << ":" << held->part.turnDegrees.z << ":" << held->whyNot;
     }
     out << "\n";
-    out << "picked=" << (editor.selected() ? editor.selected()->name : "") << "\n";
+    out << "picked=" << (editor.lampIsPicked() ? "Desk lamp" : editor.selected() ? editor.selected()->name : "") << "\n";
+    const Vec3 lamp = editor.lampAt();
+    out << "lamp=" << lamp.x * 100 << " " << lamp.y * 100 << " " << lamp.z * 100 << "\n";
+    out << "lamp_was_moved=" << editor.layout().lampAt.has_value() << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
     if (editor.selected()) {
         // Along the axes of the part: the lowest and the highest corner of the frame that is drawn around it.
@@ -236,6 +239,12 @@ void writeScene(std::ostream& out, const StateSources& from) {
 void writePhysics(std::ostream& out, const StateSources& from) {
     const ScenePhysics& physics = from.physics;
     out << "physics=" << (physics.isWaiting() ? "waiting" : physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
+    const WorldPlayer& player = from.player;
+    const char* const kHow[] = {"replay", "run_again", "film"};
+    out << "recorded_world=" << (player.isOpening() ? "opening" : player.isShown() ? kHow[static_cast<int>(player.how())] : "none") << "\n";
+    out << "recorded_world_name=" << player.nameOfShown() << "\nrecorded_world_seconds=" << player.shownSeconds() << "\n";
+    out << "world_is_recorded=" << (player.isRecording() ? player.nameOfRecording() : "") << "\n";
+    out << "world_recorded_seconds=" << physics.recordedSeconds() << "\n";
     out << "physics_seconds=" << physics.seconds() << "\ntime_speed=" << physics.timeSpeed << "\nplaces=";
     const std::streamsize usual = out.precision(17);
     const char* separator = "";
@@ -312,6 +321,16 @@ void writeJobs(std::ostream& out, const StateSources& from) {
     out << "\n";
 }
 
+void writeGrab(std::ostream& out, const StateSources& from) {
+    const Part* const chosen = from.hand.chosen();
+    const Grabbing* const grabbing = chosen ? from.physics.grabbingOf(chosen->id) : nullptr;
+    const Part* const thing = grabbing ? from.editor.layout().find(grabbing->thing) : nullptr;
+    out << "grab=" << wordsFor(grabbing ? grabbing->grab.doing() : Grab::Doing::Nothing) << "\n";
+    out << "grab_thing=" << (thing ? thing->name : "") << "\n";
+    out << "grab_at_work=" << from.grabber.isAtWork() << "\n";
+    out << "grab_why_not=" << from.grabber.whyNot(from.menu.driveRealArm) << "\n";
+}
+
 void writeStats(std::ostream& out, const StateSources& from) {
     const WindowSize window = windowSize(from.window);
     out << "samples_received=" << from.receiver.received << "\n";
@@ -366,6 +385,7 @@ void writeState(std::ostream& out, const StateSources& from) {
     writeScene(out, from);
     writePhysics(out, from);
     writeJobs(out, from);
+    writeGrab(out, from);
     writeStats(out, from);
     writeTracing(out, from.renderer.progress(), from.tracedViews);
 }

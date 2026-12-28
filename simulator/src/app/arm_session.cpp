@@ -8,6 +8,7 @@
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "recorded_world.h"
 #include "recording_check.h"
 
 const char* const kNoArmWords = "There is no SO-101 here that follows the arm.";
@@ -145,6 +146,13 @@ bool ArmSession::refusesWithoutArm() {
     return true;
 }
 
+bool ArmSession::refusesAsRecordedWorldIsShown() {
+    if (!recordedWorldIsShown()) return false;
+    recording.phase = RecordingPhase::NotRecording;
+    notice = {"Close the recording first. What you see is its world.", true};
+    return true;
+}
+
 std::vector<std::string> ArmSession::commandFor(Source kind, const std::string& file) const {
     switch (kind) {
         case Source::None:
@@ -181,8 +189,12 @@ bool ArmSession::refusesAsWorldIsChanging() {
 }
 
 void ArmSession::start(Source kind, const std::string& file) {
-    if (refusesWithoutArm()) return;
+    if (refusesWithoutArm() || refusesAsRecordedWorldIsShown()) return;
     if (!file.empty() && refusesAsWorldIsChanging()) return;
+    if (kind == Source::PlayOnArm && !RecordedWorld::mayMoveRealArm(file)) {
+        notice = {nameOf(file) + " was not made on the real arm's own SO-101 by hand or with the sliders, so it stays on the screen.", true};
+        return;
+    }
     notice = {};
     returnToRest = ReturnToRest::NotAsked;
     motors = {};
@@ -253,7 +265,7 @@ void ArmSession::startHandRecording(const std::string& file, double now) {
 }
 
 void ArmSession::startSliderRecording(const std::string& file, double now) {
-    if (refusesWithoutArm()) return;
+    if (refusesWithoutArm() || refusesAsRecordedWorldIsShown()) return;
     if (refusesAsWorldIsChanging()) return;
     notice = {};
     startCountdown(Source::RecordWithSliders, file, now);

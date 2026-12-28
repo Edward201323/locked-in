@@ -76,6 +76,34 @@ class Restarted(Exception):
     """The servos rebooted mid-move, so they are no longer holding the arm."""
 
 
+def may_move_arm(path: pathlib.Path) -> bool:
+    """Whether the moves were made on the arm itself, by hand or with the sliders.
+
+    The simulator writes all that was in its world into lines that begin with "#w", and with them who moved each arm.
+    A recording without such lines is one of an arm alone.
+    """
+    if not path.is_file():
+        return True
+    has_samples = has_world = False
+    tied, makers = None, {}
+    with path.open() as file:
+        for line in file:
+            has_samples = has_samples or bool(line.strip()) and not line.startswith("#")
+            if not line.startswith("#w "):
+                continue
+            has_world = True
+            words = line.split()
+            if len(words) < 2 or words[1] not in ("tied", "made_by"):
+                continue
+            if words[1] == "tied" and len(words) == 4:
+                tied = words[3]
+            elif words[1] == "made_by" and len(words) == 5:
+                makers.setdefault(words[3], set()).add(words[4])
+            else:
+                return False
+    return not has_world or has_samples and bool(makers.get(tied)) and makers[tied] <= {"hand", "sliders"}
+
+
 class Quiet:
     """Wraps standard output so that printing can never stop the arm being put away.
 
@@ -703,6 +731,8 @@ def main() -> int:
         LIVE = True
 
     path = recording_file(args.session)
+    if not may_move_arm(path):
+        sys.exit(f"{path.stem} stays on the screen: it was not made on this arm by hand or with the sliders.")
     samples = load_session(path)
     print(f"Recording: {path}")
 

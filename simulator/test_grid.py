@@ -18,7 +18,7 @@ import test_menu as M  # noqa: E402
 import test_play as Y  # noqa: E402
 import test_traced as T  # noqa: E402
 
-TOP = 3.0  # cm: how high the table is.
+TOP = 3.0
 TABLE = Y.part("table", "table", (0.9, 0.7, TOP / 100), (0.2, 0.0, 0.0), material="Wood", anchored=True)
 CELL = 10.0
 

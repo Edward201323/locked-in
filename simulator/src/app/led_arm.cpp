@@ -93,6 +93,14 @@ std::vector<double> LedArm::jointsShown(const physics::Playback& playback) const
     return shown;
 }
 
+std::vector<double> LedArm::jointsIn(const physics::World& world) const {
+    std::vector<double> joints = joints_;
+    for (size_t joint = 0; joint < joints.size(); ++joint) {
+        if (arm_.hingeOfJoint[joint] >= 0) joints[joint] = world.angle(arm_.hingeOfJoint[joint]);
+    }
+    return joints;
+}
+
 double LedArm::leaning(const physics::World& world) const {
     const auto fromUpright = [](const physics::Quat& turn) { return std::acos(std::clamp(mat3Of(turn).z.z, 0.0, 1.0)); };
     return fromUpright(world.pose(arm_.base).turn) - fromUpright(placed_.turn);

@@ -100,6 +100,10 @@ add_executable(simulator
   src/app/arm_collision.cpp
   src/app/arm_in_hand.cpp
   src/app/arm_jobs.cpp
+  src/app/recorded_world.cpp
+  src/app/world_player.cpp
+  src/app/grab.cpp
+  src/app/grabber.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
@@ -224,9 +228,11 @@ add_executable(simulator_tests
   tests/scene_physics_tests.cpp
   tests/loose_scene_tests.cpp
   tests/arm_jobs_tests.cpp
+  tests/grab_tests.cpp
   tests/openable_part_tests.cpp
   tests/part_touches_tests.cpp
   tests/placement_tests.cpp
+  tests/recorded_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp
   tests/world_tests.cpp
@@ -234,6 +240,8 @@ add_executable(simulator_tests
   tests/default_world_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_jobs.cpp
+  src/app/recorded_world.cpp
+  src/app/grab.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp

@@ -74,6 +74,61 @@ private:
     PartPlaces places_;
 };
 
+struct HandedOver {
+    double fromGoalMetres = 1, leansDegrees = 90, aboveGoalMetres = 1, fromMiddleMetres = 1;
+};
+
+HandedOver handOver(double xOffMetres, double yOffMetres) {
+    const std::string name = "Two arms";
+    const double kSecondsUntilInMiddle = 12.5, kSeconds = 28;
+    SceneLayout layout = opened(name).layout;
+    for (Part& part : layout.parts) {
+        if (part.name == "block") part.xMetres += xOffMetres, part.yMetres += yOffMetres;
+    }
+    const int block = partCalled("block", layout).id;
+    const Part& goal = partCalled("goal", layout);
+    const std::vector<double> folded = modelJointsFor(program().arm, kFoldedPose);
+    ScenePhysics physics;
+    physics.leadArm({folded, false});
+    physics.jobs.beginUnlessOn(layout, folded, program().arm, [&](const std::string& recording) {
+        return (kFolder / name / "recordings" / (recording + ".txt")).string();
+    });
+    physics.play(layout);
+    HandedOver end;
+    for (double at = 0; at < kSeconds; at += kPicture) {
+        physics.letTimePass(kPicture);
+        const Vec3 middle = middleOf(physics.moved().at(block));
+        if (at < kSecondsUntilInMiddle) end.fromMiddleMetres = std::hypot(middle.x - 0.2, middle.y);
+    }
+    const Mat4 place = physics.moved().at(block);
+    const Vec3 middle = middleOf(place);
+    end.fromGoalMetres = std::hypot(middle.x - goal.xMetres, middle.y - goal.yMetres);
+    end.leansDegrees = std::acos(std::min(1.0, place.at(2, 2))) / kRadiansPerDegree;
+    end.aboveGoalMetres = middle.z - layout.floorZ - goal.upMetres - goal.sizeMetres.z - 0.015;
+    return end;
+}
+
+void testTwoArms() {
+    test("default worlds: in Two arms one arm brings the block to the middle and the other to the goal, in ten runs of ten");
+    const int kRuns = 10;
+    const double kOffMetres = 0.003;
+    std::vector<HandedOver> ends(kRuns);
+    program();
+    std::vector<std::thread> threads;
+    for (int run = 0; run < kRuns; ++run) {
+        const double way = 2 * M_PI * run / (kRuns - 1), off = run ? kOffMetres : 0;
+        threads.emplace_back([&ends, run, way, off] { ends[run] = handOver(off * std::cos(way), off * std::sin(way)); });
+    }
+    for (std::thread& thread : threads) thread.join();
+    for (int run = 0; run < kRuns; ++run) {
+        const HandedOver& end = ends[run];
+        const std::string seen = std::to_string(run) + ": " + number(end.fromMiddleMetres) + " m from the middle, " + number(end.fromGoalMetres) + " m from the goal, " +
+                                 number(end.leansDegrees) + " degrees, " + number(end.aboveGoalMetres) + " m above";
+        CHECK_MSG(end.fromMiddleMetres < 0.02, seen);
+        CHECK_MSG(end.fromGoalMetres < 0.02 && end.leansDegrees < 1 && std::fabs(end.aboveGoalMetres) < 0.001, seen);
+    }
+}
+
 bool isOverTable(Vec3 at, const SceneLayout& layout) {
     const Part& table = partCalled("table", layout);
     return distanceFromTableOutline(table.sizeMetres, at.x - table.xMetres, at.y - table.yMetres) < 0;
@@ -108,10 +163,10 @@ void printTimesOfDefaultWorlds() {
 }
 
 void testDefaultWorlds() {
-    test("default worlds: there are twelve, in the order of the page, and no folder is left out of it");
+    test("default worlds: there are thirteen, in the order of the page, and no folder is left out of it");
     const std::vector<std::string> names = SceneList("/nowhere", "/nowhere", kFolder).defaultNames;
     CHECK(names == std::vector<std::string>({"Pick and place", "Stacking", "Open things", "Lifting test", "Slide test", "Sorting", "Big heap",
-                                             "Clear the table", "Cup and balls", "Dominoes", "Over the wall", "Tight spots"}));
+                                             "Clear the table", "Cup and balls", "Dominoes", "Over the wall", "Tight spots", "Two arms"}));
     size_t folders = 0;
     for (const auto& entry : std::filesystem::directory_iterator(kFolder)) folders += entry.is_directory();
     CHECK(folders == names.size());
@@ -191,6 +246,8 @@ void testDefaultWorlds() {
         }
         CHECK_MSG(playing.moved("rubber block") < 0.002, number(playing.moved("rubber block")));
     }
+
+    testTwoArms();
 
     test("default worlds: the heap comes to rest on the table");
     {

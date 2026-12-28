@@ -22,6 +22,7 @@ public:
     void choose(int partId);
     void chooseFollower();
     void chooseNext();
+    void followGrab();
     void step(double frameStart, bool targetGrabbed, Toast& toast);
 
     const Part* chosen() const { return editor_.layout().find(id_); }
@@ -62,6 +63,7 @@ private:
     Sliders sliders_;
     SimulatedArm moved_;
     bool isMoving_ = false;
+    bool followsGrab_ = false;
     double steppedAt_ = 0;
     std::optional<double> blockedSince_;
 };

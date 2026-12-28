@@ -27,6 +27,7 @@
 
 #include "camera.h"
 #include "default_world_tests.h"
+#include "grab_tests.h"
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
@@ -40,6 +41,7 @@
 #include "png.h"
 #include "process.h"
 #include "placement_tests.h"
+#include "recorded_tests.h"
 #include "scene_physics_tests.h"
 #include "scene_tests.h"
 #include "session_tests.h"
@@ -3515,6 +3517,11 @@ int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
     std::signal(SIGINT, SIG_DFL);
 
+    if (argc == 5 && std::string(argv[1]) == "--grab") return runGrabTrials(std::atoi(argv[2]), std::atoi(argv[3]), std::atoi(argv[4]));
+    if (argc == 2 && std::string(argv[1]) == "--grab-reach") {
+        printWhereGrabReaches();
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "--timing-of-arms") {
         printTimesOfArmsAtWork();
         return 0;
@@ -3559,6 +3566,8 @@ int main(int argc, char** argv) {
         {"scene physics", [&] { testScenePhysics(scratch); }},
         {"loose", [&] { testLooseScenes(); }},
         {"arm jobs", [&] { testArmJobs(scratch); }},
+        {"grab", [&] { testGrab(); }},
+        {"recorded", [&] { testRecordedWorlds(scratch); }},
         {"touches", [&] { testPartTouches(); }},
         {"openable", [&] { testOpenableParts(scratch); }},
         {"session", [&] { testSession(scratch); }},

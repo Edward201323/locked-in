@@ -1,0 +1,9 @@
+<!-- A scene of the SO-101 simulator. Lengths are in metres, turns in degrees, densities in kg/m3, colours from 0 to 1. -->
+<scene version="3" floor="-0.7324002597058258" gravity="9.8">
+    <view x="0.2" y="-0.95" z="0.6" heading="90.0" pitch="-22.009077223" table_grid="false"/>
+    <part name="SO-101" shape="so101" x="0" y="0" up="0.73" turn_x="0" turn_y="0" turn_z="0" follows_arm="true" anchored="true" job="recording" recording="brings"/>
+    <part name="table" shape="table" x="0.2" y="0.0" up="0.0" turn_x="0" turn_y="0" turn_z="0" width="0.6" depth="1.4" height="0.73" keep_proportions="false" painted="false" hue="0.1" strength="0.03" brightness="0.95" anchored="true" density="720" friction="0.4" bounce="0" look="Oak"/>
+    <part name="SO-101-2" shape="so101" x="0.4" y="0.0" up="0.73" turn_x="0" turn_y="0" turn_z="180" follows_arm="false" joints="0.02762 -1.7763029864195181 1.556908927872363 1.4089265850398867 1.7692993877991494 0 0.10319929408849242" anchored="true" job="recording" recording="takes"/>
+    <part name="goal" shape="box" x="0.228832783" y="0.169422312" up="0.73" turn_x="0" turn_y="0" turn_z="-52" width="0.12" depth="0.12" height="0.004" keep_proportions="false" painted="true" hue="0.38" strength="0.55" brightness="0.65" anchored="true" density="620" friction="0.4" bounce="0.3" look="Plastic"/>
+    <part name="block" shape="box" x="0.171167217" y="-0.169422312" up="0.73" turn_x="0" turn_y="0" turn_z="-52" width="0.03" depth="0.03" height="0.03" keep_proportions="false" painted="true" hue="0.01" strength="0.75" brightness="0.85" anchored="false" density="620" friction="0.4" bounce="0.3" look="Plastic"/>
+</scene>

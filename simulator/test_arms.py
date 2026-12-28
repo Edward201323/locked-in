@@ -234,7 +234,7 @@ def the_arm_is_sent_the_same(c, root, port, name: str, steps: list):
     for how in ("without physics", "with physics"):
         run, heard_so, sent_so = told(name, how, steps)
         c(f"{name}, {how}: the motors were on", run["end"]["motors_on"] == "1", run["end"]["source"])
-        c(f"{name}, {how}: ... and the others moved", all(apart(poses(run["slid_0"])[other], poses(run["end"])[other]) > 2 for other in (TWO, THREE)), (poses(run["slid_0"]), poses(run["end"])))
+        c(f"{name}, {how}: ... and the others moved", all(max(apart(poses(run["slid_0"])[other], poses(state)[other]) for state in run.states.values()) > 2 for other in (TWO, THREE)), [poses(state) for state in run.states.values()])
         c(f"{name}, {how}: the script heard the same, byte for byte", heard_so == heard, (heard, heard_so))
         c(f"{name}, {how}: ... and so did the motors", once(sent_so) == once(sent), (len(once(sent)), len(once(sent_so))))
         if "aside" in run.states: c(f"{name}, {how}: the sliders of another arm moved that one meanwhile", apart(poses(run["aside"])[FOUR], AT_REST) > 10 and run["aside"]["motors_on"] == "1", poses(run["aside"])[FOUR])

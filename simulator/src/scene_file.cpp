@@ -169,6 +169,7 @@ std::string textOf(const SavedScene& saved, const MeshFileNames& meshFiles) {
     if (saved.view.light) view->SetAttribute("light", saved.view.light->c_str());
     if (saved.view.timeSpeed) view->SetAttribute("time_speed", *saved.view.timeSpeed);
 
+    if (saved.layout.lampAt) setVector(scene->InsertNewChildElement("lamp"), kEyeNames, *saved.layout.lampAt);
     for (const Part& part : saved.layout.parts) addPart(scene, part, meshFiles);
     tinyxml2::XMLPrinter printer;
     document.Print(&printer);
@@ -493,6 +494,9 @@ bool readScene(const tinyxml2::XMLElement& scene, Reading reading, int firstId, 
         saved.layout.gravityMetresPerSecond2 =
             Attributes(scene, "the world", trouble).number("gravity", kGravityMetresPerSecond2);
     }
+    const Range kLampMetres{-10, 10};
+    const tinyxml2::XMLElement* const lamp = scene.FirstChildElement("lamp");
+    if (lamp) saved.layout.lampAt = Attributes(*lamp, "the lamp", trouble).vector(kEyeNames, kLampMetres);
     saved.view = viewFrom(*view, trouble);
     if (!trouble.empty() || !readParts(scene, reading, saved.layout, trouble)) return false;
     trouble = troubleWithRobots(saved.layout);

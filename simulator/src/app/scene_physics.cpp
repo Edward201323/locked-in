@@ -1,6 +1,7 @@
 #include "scene_physics.h"
 
 #include <algorithm>
+#include <cmath>
 #include <tuple>
 #include <utility>
 
@@ -87,6 +88,20 @@ physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) 
     }
 }
 
+const double kPictureSeconds = 1.0 / 60;
+const long kLongestPictureSteps = 48;
+
+Part standingAt(const Mat4& place, Part part, double floorZ) {
+    const auto turn = [&](int row, int column) { return place.at(row, column); };
+    part.turnDegrees = Vec3{std::atan2(turn(2, 1), turn(2, 2)), std::asin(std::clamp(-turn(2, 0), -1.0, 1.0)), std::atan2(turn(1, 0), turn(0, 0))} *
+                       (1 / kRadiansPerDegree);
+    const Mat4 nearly = worldFromPart(part, floorZ);
+    part.xMetres += place.at(0, 3) - nearly.at(0, 3);
+    part.yMetres += place.at(1, 3) - nearly.at(1, 3);
+    part.upMetres += place.at(2, 3) - nearly.at(2, 3);
+    return part;
+}
+
 physics::Motion motionOf(const Part& part) {
     return part.isAnchored ? physics::Motion::Still : physics::Motion::Free;
 }
@@ -154,28 +169,38 @@ void ScenePhysics::prepare(const SceneLayout& placed) {
     const bool plays = std::exchange(waitingFor_, WaitingFor::Nothing) == WaitingFor::Play;
     beginUnlessOn(placed);
     run_->isPlaying = plays;
-    const double kPictureSeconds = 1.0 / 60;
     if (!plays) goOn(kPictureSeconds);
 }
 
 void ScenePhysics::play(const SceneLayout& placed) {
+    if (replay_) {
+        if (replay_->seconds >= replay_->recorded->seconds()) replay_->seconds = 0;
+        replay_->isPlaying = true;
+        return;
+    }
     waitingFor_ = WaitingFor::Play;
     prepare(placed);
 }
 
 void ScenePhysics::step(const SceneLayout& placed) {
+    if (replay_) return goTo(replay_->seconds + kPictureSeconds);
     waitingFor_ = WaitingFor::Step;
     prepare(placed);
 }
 
 void ScenePhysics::pause() {
     if (run_) run_->isPlaying = false;
+    if (replay_) replay_->isPlaying = false;
 }
 
 void ScenePhysics::reset() {
+    finishRecording();
     waitingFor_ = WaitingFor::Nothing;
     jobs.end();
+    grabs_.clear();
     run_.reset();
+    replay_.reset();
+    again_.reset();
     moved_.clear();
     opened_.clear();
     robotJoints_.clear();
@@ -185,6 +210,13 @@ void ScenePhysics::reset() {
 void ScenePhysics::letTimePass(double realSeconds) {
     const double kLongestPictureSeconds = 0.1;  // After a hitch things go on from where they are, and don't leap.
     const double seconds = std::min(realSeconds, kLongestPictureSeconds);
+    if (replay_) {
+        if (!replay_->isPlaying) return;
+        goTo(replay_->seconds + seconds * timeSpeed);
+        replay_->isPlaying = replay_->seconds < replay_->recorded->seconds();
+        return;
+    }
+    if (recorder_ && !run_ && !isWaiting()) recordWithoutPhysics(seconds);
     if (isPlaying()) goOn(seconds * timeSpeed);
     if (!playsArmsOnly()) return;
     jobs.advance(seconds);
@@ -202,6 +234,10 @@ void ScenePhysics::leadArm(ArmLead lead) {
 }
 
 ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
+    if (again_) {
+        const std::optional<ArmLead> told = again_->recorded->leadAt(again_->recorded->indexOf(part), again_->step);
+        return told ? *told : robot.holds ? *robot.holds : armLead_;
+    }
     if (std::optional<std::vector<double>> atWork = jobs.jointsOf(part)) return {std::move(*atWork), false};
     return robot.holds ? *robot.holds : armLead_;
 }
@@ -215,6 +251,7 @@ const LedArm* ScenePhysics::follower() const {
 }
 
 std::optional<std::vector<double>> ScenePhysics::armJoints() const {
+    if (replay_) return replay_->followerJoints;
     if (!run_) return jobs.jointsOfFollower();
     if (!follower() || (armLead_.isMeasured && !run_->isPlaying)) return std::nullopt;
     return follower()->jointsShown(run_->playback);
@@ -242,11 +279,67 @@ std::vector<PartTouch> ScenePhysics::touchesSeenFrom(Vec3 eye) const {
     return touches;
 }
 
+std::optional<GrabScene> ScenePhysics::grabScene(int robot, int thing) const {
+    if (!run_) return std::nullopt;
+    const auto arm = run_->robots.find(robot);
+    const auto body = run_->bodyOfPart.find(thing);
+    if (arm == run_->robots.end() || body == run_->bodyOfPart.end()) return std::nullopt;
+    return GrabScene{run_->playback.world(), arm->second.arm.inWorld(), body->second};
+}
+
+std::string ScenePhysics::grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth) {
+    const std::optional<GrabScene> scene = grabScene(robot.id, thing);
+    if (!scene) return "can't be moved.";
+    if (jobs.isPlaying(robot.id)) return "has to wait: " + robot.name + " plays " + robot.job.recording + ".";
+    const std::vector<double> joints = leadOf(robot.id, run_->robots.at(robot.id)).joints;
+    Grabbing grabbing{Grab(arm, robot.robot->armPieces.get(), std::move(selfDepth)), thing};
+    const std::string why = grabbing.grab.take(*scene, joints);
+    if (!why.empty()) return why;
+    grabs_.erase(robot.id);
+    grabs_.emplace(robot.id, std::move(grabbing));
+    jobs.leadFrom(robot, joints);
+    return "";
+}
+
+std::string ScenePhysics::letGo(int robot) {
+    const auto grabbing = grabs_.find(robot);
+    if (grabbing == grabs_.end()) return "is not held.";
+    const std::optional<GrabScene> scene = grabScene(robot, grabbing->second.thing);
+    return scene ? grabbing->second.grab.letGo(*scene, leadOf(robot, run_->robots.at(robot)).joints) : "is not held.";
+}
+
+void ScenePhysics::stopGrabbing(int robot) {
+    const auto grabbing = grabs_.find(robot);
+    if (grabbing == grabs_.end()) return;
+    if (const std::optional<GrabScene> scene = grabScene(robot, grabbing->second.thing)) grabbing->second.grab.stop(*scene);
+}
+
+const Grabbing* ScenePhysics::grabbingOf(int robot) const {
+    const auto grabbing = grabs_.find(robot);
+    return grabbing != grabs_.end() ? &grabbing->second : nullptr;
+}
+
+void ScenePhysics::stepGrabs() {
+    for (auto each = grabs_.begin(); each != grabs_.end();) each = jobs.isLed(each->first) ? std::next(each) : grabs_.erase(each);
+    for (auto& [robot, grabbing] : grabs_) {
+        if (const std::optional<GrabScene> scene = grabScene(robot, grabbing.thing)) grabbing.grab.step(*scene);
+        if (grabbing.grab.isMoving()) jobs.lead(robot, grabbing.grab.joints());
+    }
+}
+
 void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     if (run_) return;
     SceneLayout atWork = placed;
     for (const auto& [part, joints] : jobs.jointsOfOthers()) atWork.find(part)->joints = joints;
-    SceneBodies bodies = bodiesOf(atWork, jobs.jointsOfFollower().value_or(armLead_.joints));
+    std::vector<double> followerJoints = jobs.jointsOfFollower().value_or(armLead_.joints);
+    for (Part& part : atWork.parts) {
+        if (!part.robot) continue;
+        std::vector<double>& joints = part.followsArm ? followerJoints : part.joints;
+        joints = jointsAtStart(part.id, joints);
+        if (recorder_) recorder_->startsAt(part.id, joints);
+    }
+    if (recorder_) recorder_->beginsWithPlay();
+    SceneBodies bodies = bodiesOf(atWork, followerJoints);
     run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.openables),
                std::move(bodies.robots), std::move(bodies.ownerOfBody)};
     noteWhereAllIs();
@@ -255,9 +348,19 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
 void ScenePhysics::goOn(double seconds) {
     run_->playback.advance(seconds, [this](physics::World& world) {
         jobs.advance(physics::World::kStepSeconds);
-        for (auto& [part, robot] : run_->robots) robot.arm.beforeStep(world, leadOf(part, robot));
+        stepGrabs();
+        if (recorder_) recordStep(world);
+        for (auto& [part, robot] : run_->robots) {
+            const ArmLead lead = leadOf(part, robot);
+            if (recorder_) recorder_->told(part, lead, makerOfLead(part, robot));
+            robot.arm.beforeStep(world, lead);
+        }
+        if (recorder_) recorder_->stepIsDone();
+        if (again_) ++again_->step;
     });
     run_->seconds += seconds;
+    const bool wasTold = again_ && again_->step >= again_->recorded->steps;
+    if (wasTold && again_->step - again_->recorded->steps < kLongestPictureSteps) run_->isPlaying = false;
     noteWhereAllIs();
     noteWhoTippedOver();
 }
@@ -292,5 +395,112 @@ void ScenePhysics::noteWhoTippedOver() {
     for (const auto& [part, robot] : run_->robots) {
         const bool isKnown = std::count(tippedOver_.begin(), tippedOver_.end(), part) > 0;
         if (!isKnown && robot.arm.leaning(run_->playback.world()) > kTippedRadians) tippedOver_.push_back(part);
+    }
+}
+
+MadeBy ScenePhysics::makerOfLead(int part, const SceneRobot& robot) const {
+    const Grabbing* const grabbing = grabbingOf(part);
+    if (grabbing && grabbing->grab.isMoving()) return MadeBy::Grab;
+    if (jobs.isPlaying(part)) return MadeBy::Recording;
+    if (jobs.isLed(part)) return MadeBy::Sliders;
+    return robot.holds || again_ ? MadeBy::Nothing : followerIsLedBy;
+}
+
+std::vector<double> ScenePhysics::jointsAtStart(int part, const std::vector<double>& usual) const {
+    if (!again_) return usual;
+    const size_t i = again_->recorded->indexOf(part);
+    const std::vector<double>& start = again_->recorded->parts[i].start;
+    if (!start.empty()) return start;
+    const std::optional<ArmLead> told = again_->recorded->leadAt(i, 0);
+    return told ? told->joints : usual;
+}
+
+SceneLayout ScenePhysics::startOf(const RecordedWorld& recorded) {
+    SceneLayout start = recorded.scene.layout;
+    if (recorded.beganWithPlay) return start;
+    for (size_t i = 0; i < start.parts.size(); ++i) {
+        const RecordedWorld::OfPart& of = recorded.parts[i];
+        Part& part = start.parts[i];
+        if (!of.place.isEmpty()) part = standingAt(physics::matrixOf(recorded.placeAt(i, 0)), part, start.floorZ);
+        if (!of.opening.isEmpty()) part.opening.share = std::clamp(of.opening.between(0)[7], 0.0, 1.0);
+    }
+    return start;
+}
+
+bool ScenePhysics::record(const std::filesystem::path& file, const SceneLayout& placed, const SavedView& view, std::string& error) {
+    recorder_.emplace();
+    recordingTrouble_.clear();
+    notRecordedYet_ = 0;
+    if (!recorder_->begin(file, {placed, view}, error)) {
+        recordingTrouble_ = error;
+        recorder_.reset();
+        return false;
+    }
+    if (followerIsLedBy != MadeBy::Nothing) recorder_->followerIsMadeBy(followerIsLedBy);
+    if (!run_) return true;
+    for (const auto& [part, robot] : run_->robots) recorder_->startsAt(part, robot.arm.jointsIn(run_->playback.world()));
+    return true;
+}
+
+void ScenePhysics::recordStep(const physics::World& world) {
+    for (const auto& [part, body] : run_->bodyOfPart) recorder_->isAt(part, world.pose(body));
+    for (const auto& [part, openable] : run_->openables) {
+        recorder_->isOpen(part, world.pose(openable.bodies.moving), world.angle(openable.bodies.hinge) / openable.highest);
+    }
+    for (const auto& [part, robot] : run_->robots) recorder_->hasJoints(part, robot.arm.jointsIn(world));
+}
+
+void ScenePhysics::recordWithoutPhysics(double seconds) {
+    notRecordedYet_ += seconds;
+    const std::vector<double> follower = jobs.jointsOfFollower().value_or(armLead_.joints);
+    const RobotJoints others = jobs.jointsOfOthers();
+    for (; notRecordedYet_ >= physics::World::kStepSeconds; notRecordedYet_ -= physics::World::kStepSeconds) {
+        for (const auto& [part, joints] : others) recorder_->told(part, {joints, false}, jobs.isPlaying(part) ? MadeBy::Recording : MadeBy::Sliders);
+        recorder_->followerIsLed(follower, armLead_.isMeasured, !jobs.jointsOfFollower() ? followerIsLedBy : jobs.followerIsPlaying() ? MadeBy::Recording : MadeBy::Sliders);
+        recorder_->stepIsDone();
+    }
+}
+
+void ScenePhysics::finishRecording() {
+    if (!recorder_) return;
+    if (run_) recordStep(run_->playback.world());
+    recorder_->finish(recordingTrouble_);
+    recorder_.reset();
+}
+
+void ScenePhysics::replay(std::shared_ptr<const RecordedWorld> recorded) {
+    reset();
+    replay_ = Replay{std::move(recorded), 0, true, std::nullopt};
+    showReplay();
+}
+
+void ScenePhysics::runAgain(std::shared_ptr<const RecordedWorld> recorded, const SceneLayout& start) {
+    reset();
+    again_ = Again{std::move(recorded)};
+    play(start);
+}
+
+void ScenePhysics::goTo(double seconds) {
+    if (!replay_) return;
+    replay_->seconds = std::clamp(seconds, 0.0, replay_->recorded->seconds());
+    showReplay();
+}
+
+void ScenePhysics::showReplay() {
+    const RecordedWorld& recorded = *replay_->recorded;
+    const double step = replay_->seconds * physics::World::kStepsPerSecond;
+    moved_.clear(), opened_.clear(), robotJoints_.clear();
+    for (size_t i = 0; i < recorded.parts.size(); ++i) {
+        const RecordedWorld::OfPart& of = recorded.parts[i];
+        const Part& part = recorded.scene.layout.parts[i];
+        if (!of.place.isEmpty()) moved_[part.id] = physics::matrixOf(recorded.placeAt(i, step));
+        if (!of.opening.isEmpty()) opened_[part.id] = {physics::matrixOf(recorded.openedAt(i, step)), of.opening.between(step)[7]};
+        if (!part.robot || (of.joints.isEmpty() && of.told.isEmpty())) continue;
+        std::vector<double> joints = of.joints.isEmpty() ? recorded.leadAt(i, static_cast<long>(step))->joints : of.joints.between(step);
+        if (part.followsArm) {
+            replay_->followerJoints = std::move(joints);
+        } else {
+            robotJoints_[part.id] = std::move(joints);
+        }
     }
 }

@@ -42,7 +42,7 @@ void drawActions(Column& column, const MenuState& menu, SceneEditor& editor) {
     const Part* const picked = partToChange(menu, editor);
     const bool canChange = !editor.allIsLocked();
     // Of the arm in use, Delete says how to free it.
-    const bool canDelete = picked && (picked->followsArm ? canChange : !editor.isLocked(*picked));
+    const bool canDelete = picked && (picked->followsArm ? canChange || editor.onlyRecordingLocks() : !editor.isLocked(*picked));
     const auto usable = [](bool enabled) { return ButtonLook{ButtonKind::Plain, enabled}; };
     Action actions[] = {{"+ Part", {ButtonKind::Main, canChange}},
                         {picked && picked->isAnchored ? "Unanchor" : "Anchor", usable(canChange && picked)},
@@ -96,7 +96,7 @@ void drawFilesQuestion(Column& column, BuildState& build, SceneEditor& editor) {
 
 // What is typed was for what was picked before.
 void followSelection(Ui& ui, BuildState& build, const SceneEditor& editor) {
-    const int id = editor.selected() ? editor.selected()->id : 0;
+    const int id = editor.lampIsPicked() ? SceneEditor::kLamp : editor.selected() ? editor.selected()->id : 0;
     if (build.partShown == id) return;
     build.partShown = id;
     build.scrollsToPicked = true;

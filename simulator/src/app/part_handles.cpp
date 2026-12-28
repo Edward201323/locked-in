@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <utility>
 
 namespace {
@@ -10,6 +11,7 @@ namespace {
 const EditId kArrowEdit = 1001;
 const EditId kSideEdit = 1002;
 const EditId kTurnEdit = 1003;
+const EditId kLampEdit = 1005;
 const double kGrabRadiusPoints = 13;
 const double kRingGrabPoints = 6;
 const char kAxisLetters[] = "xyz";
@@ -156,20 +158,23 @@ Vec3 axisOfRoom(int axis) {
     return along;
 }
 
-std::vector<MoveArrow> moveArrows(const Part& part, const ViewOfScene& view) {
+const std::vector<std::pair<int, int>> kArrowsOfPart = {{0, 1}, {0, -1}, {1, 1}, {1, -1}, {2, 1}};
+const std::vector<std::pair<int, int>> kArrowsOfLamp = {{0, 1}, {0, -1}, {1, 1}, {1, -1}, {2, 1}, {2, -1}};
+
+double metresPerPointAt(Vec3 place, const ViewOfScene& view) {
+    const double depth = dot(place - view.camera.viewpoint().eye, view.camera.axes().forward);
+    return metresPerPoint(view.camera, view.size, std::max(depth, 0.01));
+}
+
+std::vector<MoveArrow> arrowsAround(Vec3 middle, const std::vector<std::pair<int, int>>& wanted,
+                                    const std::function<double(Vec3)>& reachAlong, const ViewOfScene& view) {
     const double kGapPoints = 7, kLengthPoints = 58, kShortestPoints = 12;
     const int kPlacesToTry = 40;
-    const std::pair<int, int> kArrows[] = {{0, 1}, {0, -1}, {1, 1}, {1, -1}, {2, 1}};
-    const BoxAround box = boxAround(part, view);
-    if (box.low.x > box.high.x) return {};
-    const Vec3 middle = transformPoint(box.roomFromBox, (box.low + box.high) * 0.5);
-    const double depth = dot(middle - view.camera.viewpoint().eye, view.camera.axes().forward);
-    const double metres = metresPerPoint(view.camera, view.size, std::max(depth, 0.01));
+    const double metres = metresPerPointAt(middle, view);
     std::vector<MoveArrow> arrows;
-    for (const auto& [axis, end] : kArrows) {
+    for (const auto& [axis, end] : wanted) {
         const Vec3 along = axisOfRoom(axis) * end;
-        double reach = 0;
-        for (int i = 0; i < 8; ++i) reach = std::max(reach, dot(box.corner(i) - middle, along));
+        const double reach = reachAlong(along);
         for (int inwards = 0; inwards < kPlacesToTry; ++inwards) {
             const double begins = (reach + kGapPoints * metres) * (1 - double(inwards) / kPlacesToTry);
             const Vec3 from = middle + along * begins, to = from + along * (kLengthPoints * metres);
@@ -183,6 +188,54 @@ std::vector<MoveArrow> moveArrows(const Part& part, const ViewOfScene& view) {
         }
     }
     return arrows;
+}
+
+std::vector<MoveArrow> moveArrows(const Part& part, const ViewOfScene& view) {
+    const BoxAround box = boxAround(part, view);
+    if (box.low.x > box.high.x) return {};
+    const Vec3 middle = transformPoint(box.roomFromBox, (box.low + box.high) * 0.5);
+    const auto reachAlong = [&](Vec3 along) {
+        double reach = 0;
+        for (int i = 0; i < 8; ++i) reach = std::max(reach, dot(box.corner(i) - middle, along));
+        return reach;
+    };
+    return arrowsAround(middle, kArrowsOfPart, reachAlong, view);
+}
+
+const double kLampRadiusPoints = 15;
+
+bool isWithin(const ScreenPoint& at, ViewSize view, double marginPoints) {
+    return at.x >= marginPoints && at.x <= view.width - marginPoints && at.y >= marginPoints && at.y <= view.height - marginPoints;
+}
+
+Vec3 lampHandlePlace(Vec3 lampAt, const ViewOfScene& view) {
+    const double kMarginPoints = 90, kNearestMetres = 0.3;
+    const Viewpoint from = view.camera.viewpoint();
+    const CameraAxes axes = view.camera.axes();
+    const Vec3 way = lampAt - from.eye;
+    const double depth = dot(way, axes.forward);
+    const double shownDepth = std::max(depth, kNearestMetres);
+    const Vec3 ahead = lampAt + axes.forward * (shownDepth - depth);
+    const std::optional<ScreenPoint> at = view.camera.project(ahead, view.size);
+    if (!at || (depth == shownDepth && isWithin(*at, view.size, kMarginPoints))) return lampAt;
+    const Ray ray = rayThrough(std::clamp(at->x, kMarginPoints, std::max(view.size.width - kMarginPoints, kMarginPoints)),
+                               std::clamp(at->y, kMarginPoints, std::max(view.size.height - kMarginPoints, kMarginPoints)),
+                               view.camera, view.size);
+    return ray.from + ray.direction * (shownDepth / dot(ray.direction, axes.forward));
+}
+
+std::optional<ScreenPoint> lampOnScreen(const SceneEditor& editor, const ViewOfScene& view) {
+    if (!editor.canPickLamp() || view.camera.looksFromWrist()) return std::nullopt;
+    if (editor.lampIsPicked()) return view.camera.project(lampHandlePlace(editor.lampAt(), view), view.size);
+    const std::optional<ScreenPoint> at = view.camera.project(editor.lampAt(), view.size);
+    return at && isInView(*at, view.size) ? at : std::nullopt;
+}
+
+std::vector<MoveArrow> lampArrows(const ToolInHand& inHand, const SceneEditor& editor, const ViewOfScene& view) {
+    if (inHand.tool != Tool::Move || !editor.lampIsPicked() || editor.allIsLocked() || view.camera.looksFromWrist()) return {};
+    const Vec3 middle = lampHandlePlace(editor.lampAt(), view);
+    const double reach = kLampRadiusPoints * metresPerPointAt(middle, view);
+    return arrowsAround(middle, kArrowsOfLamp, [&](Vec3) { return reach; }, view);
 }
 
 Vec3 pointOn(const Ring& ring, double degrees) {
@@ -319,6 +372,24 @@ void drawMoveArrow(Ui& ui, const MoveArrow& arrow, bool isLit) {
                        arrow.tail.y + (arrow.tip.y - arrow.tail.y) * 0.5, 1.5, kOutline);
 }
 
+void drawMoveArrows(Ui& ui, const std::vector<MoveArrow>& arrows, const ToolInHand& inHand, const Pointer& pointer) {
+    const ArrowDrag* const held = std::get_if<ArrowDrag>(&inHand.grip);
+    const MoveArrow* const lit = arrowUnder(pointer, arrows);
+    for (const MoveArrow& arrow : arrows) {
+        const bool isHeld = held && held->axis == arrow.axis && held->end == arrow.end;
+        if (!held || isHeld) drawMoveArrow(ui, arrow, isHeld || &arrow == lit);
+    }
+}
+
+void drawLamp(Ui& ui, const ScreenPoint& at, bool isLit) {
+    const double kEdge = 1.5;
+    const Color kShine = theme::hex(0xFFD48A), kInk = theme::hex(0x3A2A10);
+    const double half = kLampRadiusPoints;
+    ui.rect(at.x - half - kEdge, at.y - half - kEdge, 2 * (half + kEdge), 2 * (half + kEdge), isLit ? Color{1, 1, 1, 1} : kShade, half + kEdge);
+    ui.rect(at.x - half, at.y - half, 2 * half, 2 * half, kShine, half);
+    ui.icon(Icon::Lamp, at.x, at.y, 20, kInk);
+}
+
 void drawRing(Ui& ui, const Ring& ring, int axis, bool isLit, const ViewOfScene& view) {
     const double width = isLit ? 4.5 : 2.5;
     const double kHalfBehind = 0.45;
@@ -340,13 +411,20 @@ void drawRing(Ui& ui, const Ring& ring, int axis, bool isLit, const ViewOfScene&
 
 std::optional<Grip> gripOnHandle(Tool tool, const Pointer& pointer, const SceneEditor& editor,
                                  const ViewOfScene& view) {
+    const Ray mouse = rayThrough(pointer.x, pointer.y, view.camera, view.size);
+    const bool isOnItsMiddle = editor.lampIsPicked() && isOnLamp(pointer, editor, view);
+    const std::vector<MoveArrow> ofLamp = isOnItsMiddle ? std::vector<MoveArrow>{} : lampArrows({tool, {}}, editor, view);
+    if (const MoveArrow* const arrow = arrowUnder(pointer, ofLamp)) {
+        const double under = nearestAlong(arrow->middleInRoom, axisOfRoom(arrow->axis), mouse).value_or(0);
+        const Vec3 at = editor.lampAt();
+        return ArrowDrag{SceneEditor::kLamp, arrow->axis, arrow->end, arrow->middleInRoom, under, alongAxis(at, arrow->axis)};
+    }
     if (!hasHandles(editor)) return std::nullopt;
     const Part& part = *editor.selected();
     if (tool == Tool::Move) {
         const std::vector<MoveArrow> arrows = moveArrows(part, view);
         const MoveArrow* const arrow = arrowUnder(pointer, arrows);
         if (!arrow) return std::nullopt;
-        const Ray mouse = rayThrough(pointer.x, pointer.y, view.camera, view.size);
         const double under = nearestAlong(arrow->middleInRoom, axisOfRoom(arrow->axis), mouse).value_or(0);
         const Vec3 at{part.xMetres, part.yMetres, part.upMetres};
         return ArrowDrag{part.id, arrow->axis, arrow->end, arrow->middleInRoom, under, alongAxis(at, arrow->axis)};
@@ -356,7 +434,6 @@ std::optional<Grip> gripOnHandle(Tool tool, const Pointer& pointer, const SceneE
         const SideHandle* const handle = handleUnder(pointer, handles);
         if (!handle) return std::nullopt;
         const SideOfPart side = sideOf(part, handle->axis, handle->end, view.items.shown.floorZ);
-        const Ray mouse = rayThrough(pointer.x, pointer.y, view.camera, view.size);
         const double away = nearestAlong(side.middle, side.outwards, mouse).value_or(0);
         return SideDrag{part.id, handle->axis, handle->end, side.outwards, away, side.middle + side.outwards * away};
     }
@@ -371,9 +448,37 @@ std::optional<Grip> gripOnHandle(Tool tool, const Pointer& pointer, const SceneE
     return std::nullopt;
 }
 
+bool isOnLamp(const Pointer& pointer, const SceneEditor& editor, const ViewOfScene& view) {
+    const std::optional<ScreenPoint> at = lampOnScreen(editor, view);
+    return at && std::hypot(pointer.x - at->x, pointer.y - at->y) <= kLampRadiusPoints + 2;
+}
+
+LampDrag lampDragFrom(const Pointer& pointer, const SceneEditor& editor, const ViewOfScene& view) {
+    const Vec3 forward = view.camera.axes().forward;
+    const Vec3 handle = lampHandlePlace(editor.lampAt(), view);
+    const Ray mouse = rayThrough(pointer.x, pointer.y, view.camera, view.size);
+    const double distance = dot(handle - mouse.from, forward) / dot(mouse.direction, forward);
+    return {editor.lampAt(), mouse.from + mouse.direction * distance, forward};
+}
+
+void dragLamp(const LampDrag& drag, const Ray& mouse, SceneEditor& editor) {
+    const double towards = dot(mouse.direction, drag.facing);
+    if (towards <= 0) return;
+    const double distance = dot(drag.grabbedAt - mouse.from, drag.facing) / towards;
+    editor.moveLampTo(drag.lampBefore + mouse.from + mouse.direction * distance - drag.grabbedAt, kLampEdit);
+}
+
 void dragArrow(const ArrowDrag& drag, const Ray& mouse, SceneEditor& editor) {
     const std::optional<double> under = nearestAlong(drag.grabbedAt, axisOfRoom(drag.axis), mouse);
-    if (under) editor.slideSelectedTo(drag.axis, drag.partAtBefore + *under - drag.underMouseBefore, kArrowEdit);
+    if (!under) return;
+    const double metres = drag.partAtBefore + *under - drag.underMouseBefore;
+    if (drag.partId != SceneEditor::kLamp) {
+        editor.slideSelectedTo(drag.axis, metres, kArrowEdit);
+        return;
+    }
+    Vec3 place = editor.lampAt();
+    alongAxis(place, drag.axis) = metres;
+    editor.moveLampTo(place, kArrowEdit);
 }
 
 void dragSide(const SideDrag& drag, const Ray& mouse, SceneEditor& editor) {
@@ -427,6 +532,10 @@ void dragRing(RingDrag& drag, const Pointer& pointer, const ViewCamera& camera, 
 
 void drawHandles(Ui& ui, const ToolInHand& inHand, const Pointer& pointer, const SceneEditor& editor,
                  const ViewOfScene& view) {
+    const std::vector<MoveArrow> ofLamp = lampArrows(inHand, editor, view);
+    drawMoveArrows(ui, ofLamp, inHand, pointer);
+    const bool isOn = isOnLamp(pointer, editor, view), isHeld = std::holds_alternative<LampDrag>(inHand.grip);
+    if (editor.lampIsPicked() || isOn) drawLamp(ui, *lampOnScreen(editor, view), isOn || isHeld);
     if (!hasHandles(editor)) return;
     const Part& part = *editor.selected();
     if (const RingDrag* const held = std::get_if<RingDrag>(&inHand.grip)) {
@@ -436,13 +545,7 @@ void drawHandles(Ui& ui, const ToolInHand& inHand, const Pointer& pointer, const
         return;
     }
     if (inHand.tool == Tool::Move) {
-        const std::vector<MoveArrow> arrows = moveArrows(part, view);
-        const ArrowDrag* const held = std::get_if<ArrowDrag>(&inHand.grip);
-        const MoveArrow* const lit = arrowUnder(pointer, arrows);
-        for (const MoveArrow& arrow : arrows) {
-            const bool isHeld = held && held->axis == arrow.axis && held->end == arrow.end;
-            if (!held || isHeld) drawMoveArrow(ui, arrow, isHeld || &arrow == lit);
-        }
+        drawMoveArrows(ui, moveArrows(part, view), inHand, pointer);
     }
     if (inHand.tool == Tool::Scale) {
         const std::vector<SideHandle> handles = sideHandlesShown(inHand, editor, view);
@@ -459,8 +562,10 @@ void drawHandles(Ui& ui, const ToolInHand& inHand, const Pointer& pointer, const
 
 std::vector<NamedHandle> handlesOnScreen(const ToolInHand& inHand, const SceneEditor& editor, const ViewOfScene& view) {
     std::vector<NamedHandle> named;
-    if (!hasHandles(editor)) return named;
     const auto nameOf = [](int axis, int end) { return std::string(end > 0 ? "+" : "-") + kAxisLetters[axis]; };
+    if (const std::optional<ScreenPoint> lamp = lampOnScreen(editor, view)) named.push_back({"lamp", *lamp});
+    for (const MoveArrow& arrow : lampArrows(inHand, editor, view)) named.push_back({nameOf(arrow.axis, arrow.end), arrow.tip});
+    if (!hasHandles(editor)) return named;
     if (inHand.tool == Tool::Move) {
         for (const MoveArrow& arrow : moveArrows(*editor.selected(), view)) named.push_back({nameOf(arrow.axis, arrow.end), arrow.tip});
     }

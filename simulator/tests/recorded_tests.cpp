@@ -1,0 +1,375 @@
+#include "recorded_tests.h"
+
+#include <atomic>
+#include <cstring>
+#include <filesystem>
+#include <limits>
+
+#include "app/recorded_world.h"
+#include "app/scene_physics.h"
+#include "part_file.h"
+#include "scene_with_arm.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+const std::atomic<bool> kNotCancelled{false};
+const int kFollower = 1, kSecond = 11, kThird = 12, kLoose = 13;
+const double kUneven[] = {1.0 / 60, 0.0137, 0.0211, 1.0 / 120, 0.0301};
+
+const SceneWithArm& start() {
+    static const SceneWithArm scene(true);
+    return scene;
+}
+
+std::vector<double> folded() { return modelJointsFor(start().arm, kFoldedPose); }
+
+std::vector<double> swinging(double seconds, double widest) {
+    std::vector<double> joints = folded();
+    const double share = (1 - std::cos(std::min(seconds, 1.2) / 1.2 * M_PI)) / 2;
+    const std::vector<double> low = start().joints({0, 5, 25, 50, 0, 0.6});
+    for (size_t i = 0; i < joints.size(); ++i) joints[i] += share * (low[i] - joints[i]);
+    joints[start().arm.jointMaps[0].modelJoint] += widest * std::sin(1.7 * std::max(seconds - 1.2, 0.0));
+    return joints;
+}
+
+Part armAt(int id, const std::string& name, double y, bool isAnchored, ArmJob::Kind job) {
+    Part other = *start().layout.arm();
+    other.id = id;
+    other.name = name;
+    other.followsArm = false;
+    other.isAnchored = isAnchored;
+    other.joints = folded();
+    other.yMetres += y;
+    other.job.kind = job;
+    return other;
+}
+
+Part thing(int id, const std::string& name, PartShape shape, Vec3 size, double x, double y, double above = 0) {
+    Part part;
+    part.id = id;
+    part.name = name;
+    part.shape = shape;
+    part.sizeMetres = size;
+    part.xMetres = x;
+    part.yMetres = y;
+    part.upMetres = start().layout.parts[1].sizeMetres.z + above;
+    return part;
+}
+
+Part wedgeFrom(const std::string& folder) {
+    const std::string path = folder + "/wedge.stl";
+    writeFile(path, binaryStl(boxTriangles({0, 0, 0}, {37.3, 29.1, 21.7})));
+    PartFile file;
+    std::string error;
+    CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
+    Part part = thing(40, "wedge", PartShape::Stl, file.mesh->mesh.high - file.mesh->mesh.low, 0.19, 0.09, 0.05);
+    part.stl = file.mesh;
+    part.turnDegrees = {13, 7, 31};
+    return part;
+}
+
+SceneLayout busyWorld(const std::string& folder) {
+    SceneLayout layout = start().layout;
+    for (Part& part : layout.parts) {
+        if (part.shape == PartShape::Table) part.sizeMetres.y = 2.0;
+    }
+    layout.parts.push_back(armAt(kSecond, "second arm", 0.45, true, ArmJob::Kind::Sliders));
+    layout.parts.push_back(armAt(kThird, "still", -0.45, true, ArmJob::Kind::HoldStill));
+    layout.parts.push_back(armAt(kLoose, "loose", 0.85, false, ArmJob::Kind::Sliders));
+    for (int i = 0; i < 9; ++i) {
+        layout.parts.push_back(thing(20 + i, "box-" + std::to_string(i), PartShape::Box, {0.03, 0.03, 0.03}, 0.2 + 0.001 * i, 0.035 * (i % 3) - 0.035, 0.031 * (i / 3)));
+    }
+    layout.parts.push_back(thing(30, "ball", PartShape::Ball, {0.04, 0.04, 0.04}, 0.25, 0.1, 0.1));
+    layout.parts.push_back(thing(31, "cup", PartShape::Cup, {0.07, 0.07, 0.08}, 0.21, 0.45));
+    Part drawer = thing(32, "cabinet", PartShape::CabinetWithDrawer, {0.12, 0.12, 0.08}, 0.24, -0.16);
+    drawer.opening.share = 0.6;
+    layout.parts.push_back(drawer);
+    Part lid = thing(33, "chest", PartShape::BoxWithLid, {0.1, 0.1, 0.07}, 0.22, 0.6);
+    lid.opening.share = 0.4;
+    lid.isAnchored = true;
+    layout.parts.push_back(lid);
+    layout.parts.push_back(wedgeFrom(folder));
+    return layout;
+}
+
+struct Moment {
+    double seconds;
+    PartPlaces moved;
+    OpenedPlaces opened;
+    RobotJoints joints;
+};
+
+Moment momentOf(const ScenePhysics& physics) {
+    RobotJoints joints = physics.robotJoints();
+    if (const auto follower = physics.armJoints()) joints[kFollower] = *follower;
+    return {physics.seconds(), physics.moved(), physics.opened(), joints};
+}
+
+struct Off {
+    double metres = 0, degrees = 0;
+};
+
+void compare(const Mat4& a, const Mat4& b, Off& off) {
+    off.metres = std::max(off.metres, std::hypot(a.at(0, 3) - b.at(0, 3), a.at(1, 3) - b.at(1, 3), a.at(2, 3) - b.at(2, 3)));
+    double apart = 0;
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) apart += std::pow(a.at(row, column) - b.at(row, column), 2);
+    }
+    off.degrees = std::max(off.degrees, 2 * std::asin(std::min(1.0, std::sqrt(apart / 8))) / kRadiansPerDegree);
+}
+
+Off between(const Moment& a, const Moment& b) {
+    Off off;
+    CHECK(a.moved.size() == b.moved.size() && a.opened.size() == b.opened.size() && a.joints.size() == b.joints.size());
+    auto other = b.moved.begin();
+    for (const auto& [part, place] : a.moved) compare(place, (other++)->second, off);
+    auto otherOpened = b.opened.begin();
+    for (const auto& [part, opened] : a.opened) compare(opened.place, (otherOpened++)->second.place, off);
+    auto otherJoints = b.joints.begin();
+    for (const auto& [part, joints] : a.joints) {
+        for (size_t i = 0; i < joints.size(); ++i) off.degrees = std::max(off.degrees, std::fabs(joints[i] - otherJoints->second[i]) / kRadiansPerDegree);
+        ++otherJoints;
+    }
+    return off;
+}
+
+bool isSame(const Moment& a, const Moment& b) {
+    const auto isSamePlace = [](const Mat4& one, const Mat4& other) { return std::memcmp(&one, &other, sizeof one) == 0; };
+    if (a.seconds != b.seconds || a.joints.size() != b.joints.size() || a.moved.size() != b.moved.size() || a.opened.size() != b.opened.size()) return false;
+    auto joints = b.joints.begin();
+    for (const auto& [part, mine] : a.joints) {
+        if (mine != (joints++)->second) return false;
+    }
+    auto moved = b.moved.begin();
+    for (const auto& [part, place] : a.moved) {
+        if (!isSamePlace(place, (moved++)->second)) return false;
+    }
+    auto opened = b.opened.begin();
+    for (const auto& [part, place] : a.opened) {
+        if (!isSamePlace(place.place, (opened++)->second.place)) return false;
+    }
+    return true;
+}
+
+struct Recorded {
+    std::string file;
+    std::vector<Moment> moments;
+    double recordedFrom = 0;
+};
+
+void leadAll(ScenePhysics& physics, double seconds) {
+    physics.leadArm({swinging(seconds, 0.7), false});
+    physics.jobs.lead(kSecond, swinging(seconds, 0.5));
+    physics.jobs.lead(kLoose, swinging(std::min(seconds, 1.0), 0));
+}
+
+Recorded recordRun(const SceneLayout& layout, const std::string& file, double secondsBefore, double seconds) {
+    Recorded recorded{file, {}, 0};
+    ScenePhysics physics;
+    std::string error;
+    physics.leadArm({folded(), false});
+    physics.jobs.beginUnlessOn(layout, folded(), start().arm, [](const std::string& name) { return name; });
+    physics.jobs.leaveFollowerToSession();
+    physics.followerIsLedBy = MadeBy::Sliders;
+    const auto record = [&] { CHECK_MSG(physics.record(file, layout, {}, error), error); };
+    if (secondsBefore == 0) record();
+    physics.play(layout);
+    while (!physics.isOn()) physics.prepare(layout);
+    size_t picture = 0;
+    const auto pass = [&] {
+        leadAll(physics, physics.seconds());
+        physics.letTimePass(kUneven[picture++ % std::size(kUneven)]);
+    };
+    while (physics.seconds() < secondsBefore) pass();
+    recorded.recordedFrom = std::ceil(physics.seconds() * physics::World::kStepsPerSecond - 1e-6) / physics::World::kStepsPerSecond;
+    if (secondsBefore > 0) record();
+    while (physics.seconds() < secondsBefore + seconds) {
+        pass();
+        recorded.moments.push_back(momentOf(physics));
+    }
+    physics.finishRecording();
+    CHECK_MSG(physics.recordingTrouble().empty(), physics.recordingTrouble());
+    return recorded;
+}
+
+std::shared_ptr<const RecordedWorld> opened(const std::string& file) {
+    std::string error;
+    const auto recorded = RecordedWorld::from(file, start().layout.arm()->robot, 1, error);
+    CHECK_MSG(recorded != nullptr, error);
+    return recorded;
+}
+
+Off farthestOff(const Recorded& recorded, const std::shared_ptr<const RecordedWorld>& world, double until) {
+    ScenePhysics physics;
+    physics.replay(world);
+    physics.pause();
+    Off most;
+    for (const Moment& moment : recorded.moments) {
+        const double at = moment.seconds - recorded.recordedFrom;
+        if (at < 0 || at > until) continue;
+        physics.goTo(at);
+        const Off off = between(moment, momentOf(physics));
+        most.metres = std::max(most.metres, off.metres);
+        most.degrees = std::max(most.degrees, off.degrees);
+    }
+    return most;
+}
+
+void checkIsClose(const Off& off) {
+    CHECK_MSG(off.metres < 1e-4, number(off.metres * 1000) + " mm");
+    CHECK_MSG(off.degrees < 0.1, number(off.degrees) + " degrees");
+    std::printf("      at most %.4f mm and %.4f degrees off\n", off.metres * 1000, off.degrees);
+}
+
+std::vector<Moment> runAgain(const std::shared_ptr<const RecordedWorld>& world, size_t pictures) {
+    ScenePhysics physics;
+    const SceneLayout layout = ScenePhysics::startOf(*world);
+    physics.leadArm({folded(), false});
+    physics.runAgain(world, layout);
+    while (!physics.isOn()) physics.prepare(layout);
+    std::vector<Moment> moments;
+    for (size_t i = 0; i < pictures; ++i) {
+        physics.letTimePass(kUneven[i % std::size(kUneven)]);
+        moments.push_back(momentOf(physics));
+    }
+    return moments;
+}
+
+size_t howManySame(const std::vector<Moment>& a, const std::vector<Moment>& b) {
+    size_t same = 0;
+    while (same < std::min(a.size(), b.size()) && isSame(a[same], b[same])) ++same;
+    return same;
+}
+
+void testFromPlay(const std::string& folder) {
+    const double kSeconds = 6;
+    const Recorded recorded = recordRun(busyWorld(folder), folder + "/busy.txt", 0, kSeconds);
+    const auto world = opened(recorded.file);
+    if (!world) return;
+
+    test("recorded: a replay shows all arms, things, drawers and lids where they were, also between two stored moments");
+    CHECK(world->beganWithPlay && std::fabs(world->seconds() - recorded.moments.back().seconds) < 0.01);
+    checkIsClose(farthestOff(recorded, world, kSeconds));
+    const Moment &first = recorded.moments.front(), &last = recorded.moments.back();
+    CHECK(between(first, last).metres > 0.05);
+
+    test("recorded: run again is the recorded run to the last digit, if that began with Play");
+    const std::vector<Moment> again = runAgain(world, recorded.moments.size() - 3);
+    CHECK_MSG(howManySame(again, recorded.moments) == again.size(), std::to_string(howManySame(again, recorded.moments)) + " of " + std::to_string(again.size()));
+
+    test("recorded: a recording that was cut off in the middle replays up to there");
+    const std::string whole = readFile(recorded.file);
+    const std::string cut = folder + "/cut.txt";
+    writeFile(cut, whole.substr(0, whole.size() * 7 / 10));
+    const auto part = opened(cut);
+    if (!part) return;
+    CHECK_MSG(part->seconds() > 1 && part->seconds() < kSeconds - 0.5, number(part->seconds()));
+    checkIsClose(farthestOff(recorded, part, std::floor(part->seconds())));
+
+    test("recorded: one arm's moves can be given to another arm");
+    CHECK(RecordedWorld::armsLedIn(recorded.file) == std::vector<std::string>({"SO-101", "second arm", "loose"}));
+    const auto moves = RecordedMoves::ofArmIn(recorded.file, "second arm");
+    CHECK(moves && std::fabs(moves->seconds() - world->seconds()) < 0.02);
+    double off = 0;
+    for (double at = 0.1; at < kSeconds; at += 0.317) {
+        const std::vector<double> told = moves->jointsAt(at), wanted = world->leadAt(world->indexOf(3), std::lround(at * 240))->joints;
+        for (size_t i = 0; i < told.size(); ++i) off = std::max(off, std::fabs(told[i] - wanted[i]) / kRadiansPerDegree);
+    }
+    CHECK_MSG(off < 1, number(off) + " degrees");
+    CHECK(!RecordedMoves::ofArmIn(recorded.file, "nobody"));
+}
+
+void testFromTheMiddle(const std::string& folder) {
+    const Recorded recorded = recordRun(busyWorld(folder), folder + "/later.txt", 1.5, 3);
+    const auto world = opened(recorded.file);
+    if (!world) return;
+    test("recorded: one that began while physics was on replays as well");
+    CHECK(!world->beganWithPlay);
+    checkIsClose(farthestOff(recorded, world, 3));
+
+    test("recorded: it runs again from where all was then, and the same way each time");
+    const std::vector<Moment> once = runAgain(world, 120), twice = runAgain(world, 120);
+    CHECK_MSG(howManySame(once, twice) == once.size(), std::to_string(howManySame(once, twice)));
+    ScenePhysics physics;
+    physics.replay(world);
+    physics.pause();
+    const Off off = between(momentOf(physics), once.front());
+    CHECK_MSG(off.metres < 0.012, number(off.metres * 1000) + " mm");
+}
+
+void testSize(const std::string& folder) {
+    test("recorded: a minute with 40 things that are stirred takes at most 20 MB");
+    SceneLayout layout = busyWorld(folder);
+    for (int i = 0; i < 26; ++i) {
+        layout.parts.push_back(thing(60 + i, "more-" + std::to_string(i), i % 2 ? PartShape::Ball : PartShape::Cylinder, {0.03, 0.03, 0.03}, 0.17 + 0.035 * (i % 4), 0.4 + 0.035 * (i / 4 % 4), 0.05 + 0.035 * (i / 16)));
+    }
+    const Recorded recorded = recordRun(layout, folder + "/minute.txt", 0, 60);
+    const double megabytes = fs::file_size(recorded.file) / 1e6;
+    CHECK_MSG(megabytes < 20, number(megabytes));
+    const auto world = opened(recorded.file);
+    std::printf("      %.1f MB for %zu parts\n", megabytes, layout.parts.size());
+    if (world) checkIsClose(farthestOff(recorded, world, 60));
+}
+
+void testWithoutPhysics(const std::string& folder) {
+    test("recorded: the moves of an arm without physics, which run again with it");
+    const SceneLayout layout = busyWorld(folder);
+    const std::string file = folder + "/moves.txt";
+    ScenePhysics physics;
+    std::string error;
+    physics.followerIsLedBy = MadeBy::Hand;
+    physics.leadArm({folded(), false});
+    CHECK_MSG(physics.record(file, layout, {}, error), error);
+    for (int picture = 0; picture < 180; ++picture) {
+        physics.leadArm({swinging(picture / 60.0, 0.7), false});
+        physics.letTimePass(1.0 / 60);
+    }
+    physics.finishRecording();
+    const auto world = opened(file);
+    if (!world) return;
+    CHECK(!world->beganWithPlay && std::fabs(world->seconds() - 3) < 0.02);
+    ScenePhysics replay;
+    replay.replay(world);
+    replay.pause();
+    replay.goTo(2);
+    CHECK(replay.armJoints() && replay.moved().empty());
+    if (replay.armJoints()) CHECK(std::fabs((*replay.armJoints())[start().arm.jointMaps[0].modelJoint] - swinging(2, 0.7)[start().arm.jointMaps[0].modelJoint]) < 0.03);
+    const std::vector<Moment> again = runAgain(world, 100);
+    CHECK(between(again.front(), again.back()).metres > 0.02);
+}
+
+void testWhatMayMoveTheRealArm(const std::string& folder) {
+    test("recorded: only moves made on the tied arm by hand or with the sliders may go to the real arm");
+    const std::string samples = "# so101-angles v1\n0 1796500000.0 0 0 0 0 0 0 0.000\n1 1796500000.1 0 0 0 0 0 0 0.000\n";
+    const std::string tied = "#w tied 0 0\n";
+    const auto may = [&](const std::string& text) {
+        writeFile(folder + "/marked.txt", text);
+        return RecordedWorld::mayMoveRealArm(folder + "/marked.txt");
+    };
+    CHECK(may(samples));
+    CHECK(may(samples + tied + "#w made_by 0 0 hand\n"));
+    CHECK(may(samples + tied + "#w made_by 0 0 sliders\n#w made_by 0 2 grab\n"));
+    CHECK(!may(samples + tied + "#w made_by 0 0 grab\n"));
+    CHECK(!may(samples + tied + "#w made_by 0 0 sliders\n#w made_by 500 0 grab\n"));
+    CHECK(!may(samples + tied + "#w made_by 0 0 recording\n"));
+    CHECK(!may(samples + tied + "#w made_by 0 0 nothing\n"));
+    CHECK(!may(samples + tied + "#w made_by 0 0 a_new_way\n"));
+    CHECK(!may(samples + tied + "#w made_by 0 1 hand\n"));
+    CHECK(!may(samples + "#w made_by 0 0 hand\n"));
+    CHECK(!may(samples + tied));
+    CHECK(!may(tied + "#w made_by 0 0 hand\n"));
+}
+
+}
+
+void testRecordedWorlds(const std::string& scratch) {
+    const std::string folder = scratch + "/recorded";
+    fs::create_directories(folder);
+    testFromPlay(folder);
+    testFromTheMiddle(folder);
+    testWithoutPhysics(folder);
+    testSize(folder);
+    testWhatMayMoveTheRealArm(folder);
+}

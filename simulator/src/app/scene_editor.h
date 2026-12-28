@@ -52,9 +52,24 @@ public:
                 const ScenePhysics& physics, const SceneList& saved, SceneLayout& layout);
 
     const SceneLayout& layout() const { return layout_; }
+    const SceneLayout& ownLayout() const { return own_ ? own_->layout : layout_; }
+    void borrow(const SceneLayout& shown);
+    void giveBack();
+    bool isBorrowed() const { return own_.has_value(); }
+    int takeIdsForWorld();
+    const std::shared_ptr<const RobotModel>& robot() const { return robot_; }
     const Part* selected() const { return layout_.find(selectedId_); }
     void select(int partId) { selectedId_ = partId; }
     void selectNothing() { selectedId_ = kNoPart; }
+
+    static constexpr int kLamp = -1;
+    void lampIsLit(bool isLit);
+    bool canPickLamp() const { return lampIsLit_; }
+    bool lampIsPicked() const { return selectedId_ == kLamp; }
+    bool hasPicked() const { return selected() || lampIsPicked(); }
+    Vec3 lampAt() const;
+    void moveLampTo(Vec3 wanted, EditId edit);
+    void putLampBack();
 
     // The selected part as it was when the edit that is going on began.
     const Part& selectedBefore(EditId edit) const;
@@ -63,9 +78,13 @@ public:
     void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
     // While physics is on, playing or paused, or about to begin, nothing can be changed. Whatever would change something says
     // so then.
-    bool allIsLocked() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
+    bool allIsLocked() const { return physicsIsInUse() || physics_.isRecording() || isBorrowed(); }
+    bool physicsIsInUse() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
+    bool recordingIsGoingOn() const { return session_.recordingIsGoingOn() || physics_.isRecording(); }
+    bool onlyRecordingLocks() const { return allIsLocked() && !physicsIsInUse() && !isBorrowed(); }
     bool armsAreAtWork() const { return physics_.jobs.areOn(); }
     bool refusesAsPhysicsIsOn();
+    bool refusesAsRecordedArmHasToStay(const SceneLayout& after);
     bool isLocked(const Part& part) const;
     // The arm on the table the program starts with.
     bool hasUsualSurroundings() const { return haveSameSurroundings(layout_, emptyScene_); }
@@ -110,6 +129,7 @@ public:
     std::string nameOf(int partId) const;
 
     const std::string& sceneName() const { return sceneName_; }
+    std::filesystem::path recordingsThatCameAlong() const;
     bool hasUnsavedChanges() const;
     void save(const std::string& name, const SavedView& view);
     void open(const std::string& name);
@@ -129,7 +149,7 @@ public:
     // For another scene, saved or new. While the arm is at work it goes by the tables of this one.
     // A recording that is played or made belongs to the world that is open.
     bool mayLeaveScene() const {
-        return !isBusy() && !surroundingsAreLocked() && !allIsLocked() && !session_.recordingIsGoingOn();
+        return !isBusy() && !surroundingsAreLocked() && !allIsLocked() && !recordingIsGoingOn();
     }
     // It is about to be another world or to get another name, or its recordings are being copied.
     bool isChangingWorld() const { return isBusy() && workChangesWorld_; }
@@ -144,10 +164,18 @@ public:
 private:
     static constexpr int kNoPart = 0;
 
+    struct WhichWorld {
+        std::string name;
+        std::string copyOf;
+    };
     struct UndoStep {
         SceneLayout layout;
         int selectedId;
-        std::optional<std::string> sceneLeft;  // Only if the step went to another scene.
+        std::optional<WhichWorld> sceneLeft;  // Only if the step went to another scene.
+    };
+    struct Own {
+        SceneLayout layout;
+        int selectedId;
     };
     struct ReadFile {
         std::string name;
@@ -179,7 +207,7 @@ private:
     bool refusesTakenName(const std::string& name);
     void worldIsCalled(const std::string& from, const std::string& to);
     void clearScene();
-    void openFrom(const std::filesystem::path& folder, const std::string& nameThen, const std::string& news);
+    void openFrom(const std::filesystem::path& folder, const WhichWorld& then, const std::string& news);
     void rememberForUndo(EditId edit);
     void takeLastStepBack();
     void rememberSceneForUndo();
@@ -208,10 +236,12 @@ private:
     const ArmOnScreen& armOnScreen_;
     const ScenePhysics& physics_;
     SceneLayout& layout_;
+    std::optional<Own> own_;
     const SceneLayout emptyScene_;
     const std::shared_ptr<const RobotModel> robot_;
     Placement placement_;
     int selectedId_ = kNoPart;
+    bool lampIsLit_ = false;
     int nextId_;
     size_t nextColor_ = 0;
     std::optional<std::vector<double>> armAhead_;
@@ -224,6 +254,7 @@ private:
     EditId openEdit_ = kWholeEdit;
 
     std::string sceneName_;  // Empty until it is saved.
+    std::string copyOf_;
     std::map<std::string, SceneLayout> savedLayouts_;  // Without a name, the default world that was opened last.
     std::optional<SavedView> openedView_;
     bool workChangesWorld_ = false;

@@ -85,7 +85,7 @@ void ArmInHand::chooseNext() {
 
 ArmInHand::MovedBy ArmInHand::movedBy() const {
     const Part* const robot = chosen();
-    if (!robot || physics_.jobs.isPlaying(id_)) return MovedBy::Nothing;
+    if (!robot || editor_.isBorrowed() || physics_.jobs.isPlaying(id_)) return MovedBy::Nothing;
     if (physics_.jobs.isLed(id_)) return MovedBy::Job;
     if (robot->followsArm) return MovedBy::Session;
     return editor_.allIsLocked() ? MovedBy::Nothing : MovedBy::Placing;
@@ -94,6 +94,20 @@ ArmInHand::MovedBy ArmInHand::movedBy() const {
 bool ArmInHand::slidersUsable() const {
     const MovedBy by = movedBy();
     return by == MovedBy::Session ? session_.slidersUsable() : by != MovedBy::Nothing;
+}
+
+void ArmInHand::followGrab() {
+    const Grabbing* const grabbing = physics_.grabbingOf(id_);
+    const bool isLed = movedBy() == MovedBy::Job && takenAs_ == MovedBy::Job && takenId_ == id_;
+    const bool wasTouched = followsGrab_ && isLed && sliders_.goal != moved_.pose;
+    if (wasTouched) physics_.stopGrabbing(id_);
+    const bool isGrabbing = isLed && grabbing && grabbing->grab.isMoving();
+    if (!wasTouched && isLed && (isGrabbing || followsGrab_)) {
+        jointsPut_ = physics_.jobs.jointsOf(id_).value_or(jointsPut_);
+        moved_ = {poseOf(jointsPut_), {}};
+        sliders_.goal = moved_.pose;
+    }
+    followsGrab_ = isGrabbing;
 }
 
 void ArmInHand::step(double frameStart, bool targetGrabbed, Toast& toast) {

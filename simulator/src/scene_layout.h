@@ -74,6 +74,7 @@ struct SceneLayout {
     double floorZ = 0;
     std::vector<Part> parts;
     double gravityMetresPerSecond2 = kEarth.metresPerSecond2;
+    std::optional<Vec3> lampAt = std::nullopt;
 
     const Part* find(int id) const;
     Part* find(int id);

@@ -56,8 +56,8 @@ LIGHTS = "Studio|Daylight|Desk lamp"
 GRID = "10 cm grid (G)"
 # What each page of the menu holds when nothing is going on. The recordings' page has the list as well.
 SERVOS = "Servos|Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
-ARM = "SO-101|Follow live arm|" + SERVOS + "|Move the real arm|Edit servos / move gripper"
-SERVOS_IN_USE = "SO-101|Follow live arm|" + SERVOS + "|Gripper target"
+ARM = "SO-101|Follow live arm|" + SERVOS + "|Grab|Move the real arm|Edit servos / move gripper"
+SERVOS_IN_USE = "SO-101|Follow live arm|" + SERVOS + "|Grab|Gripper target"
 VIEW = "View|Camera|Home (1)|Front (2)|Side (3)|Top (4)|Wrist (5)|Style|" + STYLES + "|Light|" + LIGHTS + "|Save|Picture (P)|Video (V)|Show touches"
 PHYSICS_BAR = "Play physics|Reset"
 RAIL = "Home|Toolbox|World|Arm|Recordings|View|Keys|Hide menu"
@@ -406,7 +406,7 @@ def idle_views_pictures(c, root, port):
     c("the chip over the view says Idle", idle["following"] == "Idle", idle["following"])
     c("it opens on Home", idle["shown"] == "Home", idle["shown"])
     c("the arm's page has exactly its controls", on_arm_page["controls"] == menu(ARM), on_arm_page["controls"])
-    c("the recordings' page has its own", run["recordings_page"]["controls"] == menu("Recordings|+ New recording|Of this world, which is not saved yet|newer|older"), run["recordings_page"]["controls"])
+    c("the recordings' page has its own", run["recordings_page"]["controls"] == menu("Recordings|+ New recording|Record the world|Of this world, which is not saved yet|newer|older"), run["recordings_page"]["controls"])
     c("... and the view's", run["view_page"]["controls"] == menu(VIEW), run["view_page"]["controls"])
     c("the keys' page is only to be read", run["keys_page"]["controls"] == menu("Keys"), run["keys_page"]["controls"])
     listed = [entry.split(":") for entry in idle["recordings"].split("|")]
@@ -710,11 +710,11 @@ def playback_on_screen(c, root, port):
     page = run["page"]
     c("clicking a recording opens its page", (page["page"], page["chosen"]) == ("Recording", "wave"), (page["page"], page["chosen"]))
     c("... with the real arm not ticked", page["with_real_arm"] == "0", page["with_real_arm"])
-    c("with it ticked the page offers Play, Rename and Delete only", run["ticked"]["with_real_arm"] == "1" and
-      run["ticked"]["controls"] == menu("Recording|< Back|Move the real arm|Play|Rename|Delete"), run["ticked"]["controls"])
+    c("with it ticked the page offers Play, Save as video, Rename and Delete only", run["ticked"]["with_real_arm"] == "1" and
+      run["ticked"]["controls"] == menu("Recording|< Back|Move the real arm|Play|Save as video|Rename|Delete"), run["ticked"]["controls"])
     c("its name box holds its name", page["name_typed"] == "wave", page["name_typed"])
     c("without it there are speed and loop too", page["controls"] == run["unticked"]["controls"] and
-      run["unticked"]["controls"] == menu("Recording|< Back|Move the real arm|Play|Speed|0.25x|0.5x|1x|2x|Loop|Rename|Delete"),
+      run["unticked"]["controls"] == menu("Recording|< Back|Move the real arm|Play|Speed|0.25x|0.5x|1x|2x|Loop|Save as video|Rename|Delete"),
       run["unticked"]["controls"])
     c("speed and loop can be set before playing", (run["settings"]["play_speed"], run["settings"]["play_loop"]) == ("2", "1"),
       (run["settings"]["play_speed"], run["settings"]["play_loop"]))
@@ -724,7 +724,7 @@ def playback_on_screen(c, root, port):
     c("the message box and the chip say so", playing["status"] == "Playing wave on screen only." and playing["following"] == "Playing wave",
       (playing["status"], playing["following"]))
     c("while it plays the page offers Pause and Stop, and not Rename or Delete",
-      playing["controls"] == menu("Recording|< Back|Move the real arm|Pause|Stop|Speed|0.25x|0.5x|1x|2x|Loop"), playing["controls"])
+      playing["controls"] == menu("Recording|< Back|Move the real arm|Pause|Stop|Speed|0.25x|0.5x|1x|2x|Loop|Save as video"), playing["controls"])
     c.near("the player says how long the recording is", number(playing, "play_total"), whole, 0.02)
     ago = between(run["settings"], playing) - 0.75  # the key came three steps after the settings
     c("about a second and a half in, it is about that far through", 0.9 < number(playing, "play_at") < ago - 0.05, f"at {playing['play_at']} s, {ago:.2f} s after the key")
@@ -762,7 +762,7 @@ def playback_on_screen(c, root, port):
     c("... and the page back to Play, Rename and Delete", "Play" in controls(ended) and "Rename" in controls(ended), ended["controls"])
     c("Play plays it again", run["again"]["source"] == "Recording", run["again"]["source"])
     main = run["main_while_playing"]
-    c("Back returns to the list, with Stop above it", main["page"] == "Main" and main["controls"] == menu("Stop|Recordings|+ New recording|Of this world, which is not saved yet|wave|other"), main["controls"])
+    c("Back returns to the list, with Stop above it", main["page"] == "Main" and main["controls"] == menu("Stop|Recordings|+ New recording|Record the world|Of this world, which is not saved yet|wave|other"), main["controls"])
     c("Stop stops it", run["stopped"]["source"] == "None", run["stopped"]["source"])
 
     frames = [line.split(",") for line in log.read_text().splitlines()[1:]]
@@ -802,7 +802,7 @@ def renamed_and_deleted(c, folder, port):
     renaming = run["renaming"]
     c("Rename gives the name box the keyboard", renaming["editing"] == "1", renaming["editing"])
     c("while the name is being changed the page offers Save name and Cancel in place of Rename and Delete",
-      renaming["controls"] == menu("Recording|< Back|Save name|Cancel|Move the real arm|Play|Speed|0.25x|0.5x|1x|2x|Loop"), renaming["controls"])
+      renaming["controls"] == menu("Recording|< Back|Save name|Cancel|Move the real arm|Play|Speed|0.25x|0.5x|1x|2x|Loop|Save as video"), renaming["controls"])
     renamed = run["renamed"]
     c("Rename selects the whole name, so typing replaces it, and Enter saves", renamed["chosen"] == "gamma", renamed["chosen"])
     c("... and says so", renamed["status"] == "Renamed alpha to gamma.", renamed["status"])
@@ -1123,7 +1123,7 @@ def pose_on_screen(c, root, port):
         c(f"{name}: the arm on screen is not in the table", number(run[name], "arm_depth") <= 2e-4, f"{number(run[name], 'arm_depth') * 1000:.2f} mm")
         c(f"{name}: ... nor in itself", number(run[name], "self_depth") <= 0, f"{number(run[name], 'self_depth') * 1000:.2f} mm")
     finishing = run["finishing"]
-    c("Done sends it back to rest", (finishing["finishing"], finishing["status"], finishing["controls"]) == ("1", "Going back to rest...", menu("SO-101|Follow live arm|" + SERVOS)),
+    c("Done sends it back to rest", (finishing["finishing"], finishing["status"], finishing["controls"]) == ("1", "Going back to rest...", menu("SO-101|Follow live arm|" + SERVOS + "|Grab")),
       (finishing["finishing"], finishing["status"]))
     done = run["done"]
     c("... and then it is over, with the arm on screen at rest", done["source"] == "None" and max(abs(a - b) for a, b in zip(numbers(done, "last_sample"), REST)) < 1e-3,
@@ -1176,7 +1176,7 @@ def drive_the_arm(c, root, port):
       (dragged["last_sample"], dragged["slider_goal"]))
     c("... so the gripper ends on the ball", number(dragged, "ik_miss") == 0, dragged["ik_miss"])
     asked = run["asked"]
-    c("Done asks the script to take the arm back to rest", (asked["asked_to_finish"], asked["status"], asked["controls"]) == ("1", "Going back to rest...", menu("SO-101|Follow live arm|" + SERVOS)),
+    c("Done asks the script to take the arm back to rest", (asked["asked_to_finish"], asked["status"], asked["controls"]) == ("1", "Going back to rest...", menu("SO-101|Follow live arm|" + SERVOS + "|Grab")),
       (asked["asked_to_finish"], asked["status"], asked["controls"]))
     c("the ball is put away while it does", asked["ik_shown"] == "0", asked["ik_shown"])
     done = run["done"]
@@ -2466,7 +2466,7 @@ def handles_in_use(c, root, port):
 def tree(state: dict) -> list[str]:
     """The rows of the Explorer that are in sight."""
     on_page = controls(state)
-    return [label for label in on_page[on_page.index("Explorer") + 1:on_page.index("Properties")] if label != "Save"]
+    return [label for label in on_page[on_page.index("Explorer") + 1:on_page.index("Properties")] if label not in ("Save", "Grab")]
 
 
 JOINTS = SERVOS.split("|")[1:]
