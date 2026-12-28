@@ -165,12 +165,19 @@ int SceneEditor::takeIdsForWorld() {
 }
 
 bool SceneEditor::refusesAsPhysicsIsOn() {
-    const char* const whyNot = isBorrowed()              ? "This is the world of a recording. Close it to change yours."
-                               : physics_.playsArmsOnly() ? "While the arms play, the world cannot be changed. Reset first."
-                               : !physicsIsInUse()        ? "While a recording is made, the world cannot be changed. Stop it first."
-                                                          : "While physics is on, the world cannot be changed. Reset physics first.";
-    if (allIsLocked()) notice = {whyNot, true};
-    return allIsLocked();
+    if (!allIsLocked()) return false;
+    const std::string howToFreeArm = session_.howToFreeArm();
+    const std::string howToEndRecording = howToFreeArm.empty() ? "Press \"Stop and save the world\" first." : howToFreeArm;
+    notice = {isBorrowed()              ? "This is the world of a recording. Close it to change yours."
+              : onlyRecordingLocks()    ? "While a recording is made, the world cannot be changed. " + howToEndRecording
+              : physics_.playsArmsOnly() ? "While the arms play, the world cannot be changed. Reset first."
+                                         : "While physics is on, the world cannot be changed. Reset physics first.",
+              true};
+    return true;
+}
+
+bool SceneEditor::refusesAsRecordedArmHasToStay(const SceneLayout& after) {
+    return onlyRecordingLocks() && layout_.arm() && !after.arm() && armForbids(after);
 }
 
 std::string SceneEditor::nameOf(int partId) const {
@@ -256,6 +263,7 @@ void SceneEditor::forgetScenesNoLongerReachable() {
 }
 
 void SceneEditor::undo() {
+    if (!undoSteps_.empty() && refusesAsRecordedArmHasToStay(undoSteps_.back().layout)) return;
     if (refusesAsPhysicsIsOn()) return;
     editsEnded();
     takeLastStepBack();
@@ -624,12 +632,12 @@ void SceneEditor::copySelected() {
 
 void SceneEditor::deleteSelected() {
     const Part* const part = selected();
-    if (!part || refusesAsPhysicsIsOn()) return;
+    if (!part) return;
     const std::string name = part->name;
     const bool followedArm = part->followsArm;
     SceneLayout after = layout_;
     after.parts.erase(after.parts.begin() + (part - layout_.parts.data()));
-    if (armForbids(after)) return;
+    if (refusesAsRecordedArmHasToStay(after) || refusesAsPhysicsIsOn() || armForbids(after)) return;
     rememberForUndo(kWholeEdit);
     layout_ = after;
     selectNothing();

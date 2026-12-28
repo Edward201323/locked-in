@@ -81,8 +81,10 @@ public:
     bool allIsLocked() const { return physicsIsInUse() || physics_.isRecording() || isBorrowed(); }
     bool physicsIsInUse() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
     bool recordingIsGoingOn() const { return session_.recordingIsGoingOn() || physics_.isRecording(); }
+    bool onlyRecordingLocks() const { return allIsLocked() && !physicsIsInUse() && !isBorrowed(); }
     bool armsAreAtWork() const { return physics_.jobs.areOn(); }
     bool refusesAsPhysicsIsOn();
+    bool refusesAsRecordedArmHasToStay(const SceneLayout& after);
     bool isLocked(const Part& part) const;
     // The arm on the table the program starts with.
     bool hasUsualSurroundings() const { return haveSameSurroundings(layout_, emptyScene_); }

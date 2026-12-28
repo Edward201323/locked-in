@@ -110,6 +110,15 @@ def is_locked_meanwhile(c, root, port):
     c("Space holds a replay", run["held"]["physics"] == "paused" and seconds(run["held"]) == seconds(run["held_later"]), (run["held"]["physics"], seconds(run["held"]), seconds(run["held_later"])))
     c("Esc closes it, and the world is back", run["escaped"]["recorded_world"] == "none" and run["escaped"]["parts"] == run["start"]["parts"], run["escaped"]["recorded_world"])
     on_screen(c, run)
+    folder, opened = busy(root, "locked-sliders")
+    run = M.simulate(folder, port, [
+        *opened, "state start", *TO_LIST, "click-on + New recording", "wait 0.1", "click-on Use the real arm", "click-on Start", "wait-for rec_live 1 10", "click-on Home", *try_all, "state box",
+        "click-on SO-101", "wait 0.1", "click-on Delete", "wait 0.1", "state arm", "key space", "wait-for source None 30", "wait 0.6", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    kept = all(set(Y.places(run[state])) == set(Y.places(run["start"])) for state in ("box", "arm"))
+    c("with the sliders: all stays, and it says which button ends the recording", kept and run["box"]["status"] == "While a recording is made, the world cannot be changed. Press \"Stop and save\" first.", run["box"]["status"])
+    c("... also of the arm that is recorded", run["arm"]["status"] == "SO-101 is in use, so it has to stay. Press \"Stop and save\" first.", run["arm"]["status"])
+    on_screen(c, run)
 
 
 def one_that_was_cut_off(c, root, port):
