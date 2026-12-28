@@ -449,11 +449,15 @@ def waits_for_big_files(c, root, port):
     run = M.simulate(folder, port, [
         *open_scene("files"), "click-on + Part", "click-on file-0", "wait 0.1", "click-on Appearance", "click-on Transform", "wait 0.1", "state opened", "click-on Play physics", "wait 0.1", "state waiting", "wait 1", "state waiting_on", "click-on Delete", "wait 0.1", "state refused",
         "close", "wait 0.2", "state leaving", "click-on Cancel", "wait 0.1", "state stays",
-        "click-on Cancel Play", "wait 0.1", "state called_off", f"drop {scene / '0.stl'}|{scene / '1.stl'}", "wait 0.1", "click-on Play physics", "wait 0.1", "state files", "click-on Cancel", "wait 0.1", "state no_files", "click-on Cancel Play", "wait 0.3", "click-on Play physics", "wait-for physics playing 90", "state begun", "wait 1", "state later", "click-on Reset", "wait 0.1", "state ready",
-        "wait 1", "state ready_on", "click-on Play physics", "wait 0.05", "state again", "quit"], M.STUDIO, timeout=200)
+        "click-on Cancel Play", "wait 0.1", "state called_off", f"drop {scene / '0.stl'}|{scene / '1.stl'}", "wait 0.1", "click-on Play physics", "wait 0.1", "state files", "click-on Cancel", "wait 0.1", "state no_files", "quit"], M.STUDIO, timeout=200)
     c.ran_clean(run)
-    opened, waiting, begun = run["opened"], run["waiting"], run["begun"]
-    says = lambda name, words: words in " ".join(text.words for text in M.texts(run[name]))
+    # A new start knows of no pieces, so Play waits for them again. On a quiet Mac they would be there before the questions above are through.
+    waited = M.simulate(folder, port, [
+        *open_scene("files"), "click-on Play physics", "wait 0.05", "state waiting_again", "wait-for physics playing 90", "state begun", "wait 1", "state later", "click-on Reset", "wait 0.1",
+        "click-on file-0", "wait 0.1", "wheel 1000 600 -400", "wait 0.2", "state ready", "wait 1", "state ready_on", "click-on Play physics", "wait 0.05", "state again", "quit"], M.STUDIO, timeout=200)
+    c.ran_clean(waited)
+    opened, waiting, begun = run["opened"], run["waiting"], waited["begun"]
+    says = lambda name, words, of=run: words in " ".join(text.words for text in M.texts(of[name]))
     c("right after opening the pieces are not there yet, and the part says so", opened["pieces"].count("|") < 4 and says("opened", "Where it is hollow is still being worked out."), (opened["pieces"], M.texts(opened)[-12:]))
     cancels = lambda name: sorted(text.words for text in M.texts(run[name]) if "Cancel" in text.words)
     c("Play waits, says for what, and its button calls that off", waiting["physics"] == "waiting" and says("waiting", "is hollow. Physics begins by itself then.") and cancels("waiting") == ["Cancel"] and not moved_parts(opened, waiting), (waiting["physics"], M.texts(waiting)[:8]))
@@ -464,13 +468,13 @@ def waits_for_big_files(c, root, port):
         M.is_tidy(c, f"while it asks {what} too", run[name])
         c("... and Cancel is for the question", run[after]["physics"] == "waiting" and cancels(after) == ["Cancel"], (run[after]["physics"], cancels(after)))
     c("called off, all is as before", run["called_off"]["physics"] == "off" and run["called_off"]["parts"] == opened["parts"] and not moved_parts(opened, run["called_off"]), run["called_off"]["physics"])
-    c("once the pieces are there it begins by itself", begun["pieces"].count("|") == 4 and seconds(begun) < 0.3, (begun["pieces"], seconds(begun)))
+    c("once the pieces are there it begins by itself", waited["waiting_again"]["physics"] == "waiting" and begun["pieces"].count("|") == 4 and seconds(begun) < 0.3, (waited["waiting_again"]["physics"], begun["pieces"], seconds(begun)))
     counts = [int(text.split(":")[1]) for text in begun["pieces"].split("|")]
     c("... with 40 pieces at most", max(counts) <= 40 and min(counts) > 1, counts)
-    c("... and all fall", len(moved_parts(opened, run["later"])) >= 5, moved_parts(opened, run["later"]))
-    c("a part says how far its hollows are off", says("ready", "mm beside what you see."), M.texts(run["ready"])[-12:])
-    c("the next time it begins at once", run["again"]["physics"] == "playing", run["again"]["physics"])
-    pictures = {name: M.between(run[a], run[b], "frames") / M.between(run[a], run[b]) for name, a, b in (("while it waits", "waiting", "waiting_on"), ("later", "ready", "ready_on"))}
+    c("... and all fall", len(moved_parts(waited["waiting_again"], waited["later"])) >= 5, moved_parts(waited["waiting_again"], waited["later"]))
+    c("a part says how far its hollows are off", says("ready", "mm beside what you see.", waited), M.texts(waited["ready"])[-12:])
+    c("the next time it begins at once", waited["again"]["physics"] == "playing", waited["again"]["physics"])
+    pictures = {name: M.between(of[a], of[b], "frames") / M.between(of[a], of[b]) for name, of, a, b in (("while it waits", run, "waiting", "waiting_on"), ("later", waited, "ready", "ready_on"))}
     c("the window does not stand still while it waits", pictures["while it waits"] > 0.5 * pictures["later"], pictures)  # Alone on the Mac it is 0.97.
 
 
