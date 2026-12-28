@@ -1344,9 +1344,9 @@ def command_line(c, root, port):
     c.ran_clean(run)
     c("--live starts following the arm at once", run["s"]["source"] == "Live" and number(run["s"], "samples_per_second") > 90, (run["s"]["source"], run["s"]["samples_per_second"]))
 
-    run = simulate(folder, port, ["wait 0.3", "state s", "key 3", THERE, "key p", "wait 0.4", "state side", "wheel 300 300 1", "wait 0.3", "key 2", THERE, "state front", "key esc"],
+    run = simulate(folder, port, ["wait 0.3", "state s", "key 3", THERE, "key p", "wait 0.4", "state side", "wheel 300 300 1", "wait 0.3", "key 2", THERE, "state front", "key esc", "wait 0.5", "state escaped", "quit"],
                    ["--pose", 10, -20, 30, 40, 50, 0.5])
-    c("--pose holds that pose, and Esc quits", run.code == 0, f"exit {run.code}: {run.err[-200:]}")
+    c("--pose holds that pose, and Esc does not close it", run.code == 0 and "escaped" in run.states, f"exit {run.code}: {run.err[-200:]}")
     wanted = [math.radians(v) for v in (10, -20, 30, 40, 50)] + [0.5]
     c("... the pose given, in degrees", max(abs(a - b) for a, b in zip(numbers(run["s"], "last_sample"), wanted)) < 1e-9, run["s"]["last_sample"])
     c("... with no menu", run["s"]["controls"] == "", run["s"]["controls"])
@@ -1387,8 +1387,6 @@ def command_line(c, root, port):
     c("--screenshot with samples arriving is of the pose they give, not of the arm before the first", apart(at_once, nothing) > 2, f"{apart(at_once, nothing):.2f} levels apart on average")
     c("... the same as after a while", apart(at_once, later) < 0.5, f"{apart(at_once, later):.2f} levels apart on average")
 
-    run = simulate(folder, port, ["wait 0.5", "key esc"])
-    c("Esc on the main page quits", run.code == 0, f"exit {run.code}")
     run = simulate(folder, port, ["wait 0.5", "close"], STUDIO)
     c("closing the window quits", run.code == 0, f"exit {run.code}")
     c("the rates are printed on the way out", "Drew " in run.out and "Received 0 samples" in run.out, run.out[-200:])
@@ -1663,7 +1661,8 @@ def pages(c, root, port):
 
 
 def stop_keys(c, root, port):
-    """Space and Esc send the real arm, here a pretend one, back to rest from every page of the menu."""
+    """Space and Esc send the real arm, here a pretend one, back to rest from every page of the menu, and the window stays open, also
+    if a recording drives it or the sliders do, and when Esc is pressed again on the way."""
     folder = make_folder(root, "stop-keys", {"wave": wave(8)})
     motors = lambda state: (state["shown"], state["motors_on"], state["asked_to_finish"])
 
@@ -1672,16 +1671,41 @@ def stop_keys(c, root, port):
         return ["click-on Recordings", "tick Move the real arm", "click-on Play", "click-on Switch the motors on and play", "wait 1.5", *go, f"state {page}_before", f"key {key}", "wait 0.1", f"state {page}"]
 
     begin, at_rest = ["click-on Recordings", "click-on wave", "click-on Home"], ["wait-for motors_on 0 20", "wait 0.2"]
-    for key, pages_there in (("space", ("Home", "Toolbox", "World", "View", "Keys", "Recordings")), ("esc", ("Home", "Toolbox", "World"))):
+    for key, pages_there in (("space", ("Home", "Toolbox", "World", "View", "Keys", "Recordings")), ("esc", ("Home", "Toolbox", "World", "View", "Keys", "Recordings"))):
         run = simulate(folder, port, [*begin, *(step for page in pages_there for step in (*press_on(page, key), *at_rest)), "state still_here", "quit"], STUDIO, timeout=240)
         c.ran_clean(run)
+        c(f"{key}: the window is still open after the last one", run.states.get("still_here", {}).get("motors_on") == "0" and run.out.count("[arm] Back at rest.") == len(pages_there), run.out[-200:])
         for page in pages_there:
             before, after = run[page + "_before"], run[page]
             c(f"{key} on {page} sends the arm back to rest", motors(before) == (page, "1", "0") and after["asked_to_finish"] == "1", (motors(before), motors(after)))
-    for page in ("View", "Keys", "Recordings"):
-        run = simulate(folder, port, [*begin, *press_on(page, "esc"), "wait 20"], STUDIO, timeout=60)
-        c(f"Esc on {page} closes the program, and folds the arm away first", motors(run[page + "_before"]) == (page, "1", "0") and run[page]["asked_to_finish"] == "1" and "[arm] Back at rest." in run.out and run.code == 0,
-          (motors(run[page + "_before"]), run[page]["asked_to_finish"], run.code, run.out[-200:]))
+    drive = ["click-on Arm", "tick Move the real arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait-for have_ranges 1 5", "slide Elbow 0.4", "wait 0.8"]
+    places = {**{page: [f"click-on {page}"] for page in ("Home", "Toolbox", "World", "View", "Keys")}, "Arm": [], "hidden": ["key tab"]}
+    run = simulate(folder, port, [*(step for name, go in places.items() for step in (*drive, *go, "wait 0.1", f"state {name}_before", "key esc", "wait 0.1", f"state {name}", "key esc", "wait 0.1", f"state {name}_again", *at_rest, *(go if name == "hidden" else ["click-on Keys"]))),
+                                  "state still_here", "quit"], STUDIO, timeout=240)
+    c.ran_clean(run)
+    asks = lambda state: (state["source"], state["motors_on"], state["asked_to_finish"])
+    for name in places:
+        seen = [asks(run[state]) for state in (f"{name}_before", name, f"{name}_again")]
+        c(f"sliders, {name}: Esc sends the arm back to rest, and the window stays open", seen == [("Edit", "1", "0"), ("Edit", "1", "1"), ("Edit", "1", "1")], seen)
+    c("sliders: it got there each time", run.out.count("[arm] Back at rest.") == len(places) and run["still_here"]["motors_on"] == "0", run.out[-200:])
+
+
+def esc_never_closes(c, root, port):
+    """With nothing to let go of Esc does nothing: on no page, with the menu hidden, and while the arm on screen or a recording is at work."""
+    folder = make_folder(root, "esc", {"wave": wave(20)})
+    names = RAIL.split("|")[:-1]
+    twice = lambda name: ["key esc", "key esc", "wait 0.1", f"state {name}"]
+    run = simulate(folder, port, [
+        "wait 0.3", *(step for name in names[1:] + names[:1] for step in (f"click-on {name}", "wait 0.1", *twice(name))), "key tab", *twice("hidden"), "key tab",
+        "click-on + Part", "wait 0.1", "state picked", *twice("let_go"),
+        "click-on Arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5", *twice("sliders"), "click-on Done", "wait-for source None 10", "click-on Follow live arm", "wait-for source Live 5", *twice("live"), "click-on Stop following",
+        "click-on Recordings", "click-on wave", "click-on Play", "wait-for source Recording 5", *twice("recording"), "click-on Stop", "wait-for source None 5", *twice("page"), "quit"], STUDIO)
+    c.ran_clean(run)
+    for name in names: c(f"{name}: it stays open, on that page", run.states.get(name, {}).get("shown") == name, run.states.get(name, {}).get("shown"))
+    c("with the menu hidden too", run["hidden"]["menu_open"] == "0", run["hidden"]["menu_open"])
+    c("what is picked is let go, and stays", run["picked"]["picked"] == "box-1" and run["let_go"]["picked"] == "" and "box-1" in parts(run["let_go"]), (run["picked"]["picked"], run["let_go"]["picked"]))
+    for name, source in (("sliders", "Pose"), ("live", "Live"), ("recording", "Recording"), ("page", "None")):
+        c(f"{name}: goes on as it was", run[name]["source"] == source, run[name]["source"])
 
 
 def stop_before_sliders(c, root, port):
@@ -3444,7 +3468,7 @@ def build_quit(c, root, port):
 
 
 SCENARIOS = [
-    tabs, pages, stop_keys, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_without_arm, pages_without_arm, build_arm_in_use, view_without_arm, build_saved_without_arm, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, wrist_view, real_arm_is_off_at_first, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
+    tabs, pages, stop_keys, esc_never_closes, stop_before_sliders, one_stop, home_tools, scaling, scaling_under_arm, turning, handles_in_use, explorer, toolbox, world, home_many_parts, home_tidy, build_parts, build_colors, build_materials, build_table, build_while_moving, build_with_motors, build_stop_keys, build_and_recordings, build_fields, build_touching, build_tables, build_tables_stop_arm, build_robots, build_without_arm, pages_without_arm, build_arm_in_use, view_without_arm, build_saved_without_arm, build_objects, build_overlaps, build_files, build_limits, build_scenes, build_leaving, leaving_with_motors, build_quit, fold_home, idle_views_pictures, gliding, wrist_view, real_arm_is_off_at_first, playback_on_screen, rename_and_delete, long_list, record_by_hand, record_with_sliders, pose_on_screen,
     drive_the_arm, close_while_driving, play_on_the_arm, play_on_the_arm_to_the_end, live_arm, command_line, rendering, styles, table_grid, light, video,
     tools,
     camera_faster_with_shift,

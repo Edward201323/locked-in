@@ -589,8 +589,8 @@ def odd_starts(c, root, port):
     c.ran_clean(run), honest(c, run["first"], "with the menu hidden, at first"), finished(c, run["hidden"], "with the menu hidden")
     c("--trace-samples holds for the finished picture", float(run["hidden"]["traced_samples"]) == 40, run["hidden"]["traced_samples"])
     c("--grid is in the first one", run["hidden"]["traced_grid"] == "1", run["hidden"]["traced_grid"])
-    run = M.simulate(folder, port, [DONE, "state posed", "key 2", M.THERE, DONE, "state front", "key esc", "wait 5"], ["--size", 520, 320, "--pose", 10, -20, 30, 40, 50, 0.5, *QUICK])
-    c("a fixed pose is traced, and Esc quits", run.code == 0, f"exit {run.code}: {run.err[-100:]}")
+    run = M.simulate(folder, port, [DONE, "state posed", "key 2", M.THERE, DONE, "state front", "key esc", "wait 0.5", "state escaped", "quit"], ["--size", 520, 320, "--pose", 10, -20, 30, 40, 50, 0.5, *QUICK])
+    c("a fixed pose is traced, and Esc does not close it", run.code == 0 and "escaped" in run.states, f"exit {run.code}: {run.err[-100:]}")
     finished(c, run["posed"], "a fixed pose"), finished(c, run["front"], "a fixed pose from the front")
     M.looks_from(c, run["front"], "front", "its view keys work")
 

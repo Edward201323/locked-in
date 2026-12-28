@@ -419,7 +419,6 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (captures.pictureRequest == PictureRequest::ViewOnly) {
             captures.savePicture(renderer, viewWidth, viewHeight, frameStart, toast);
         }
-        if (keys.escape && !interactive) glfwSetWindowShouldClose(window, GLFW_TRUE);
 
         if (interactive) {
             const std::string armSaidBefore = session.motors.status + session.notice.text;
@@ -431,7 +430,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             }
             showRecordingsOfWorld(frameStart);
             session.updateRecording(frameStart, receiver.received);
-            handleMenuKeys(keys, menu, session, recordings, editor, ui, window);
+            handleMenuKeys(keys, menu, session, recordings, editor, ui);
             if (keys.save && !isQuestion(currentTask(menu, session))) {
                 saveScene(menu, sceneControls);
                 savingByKey = true;

@@ -310,7 +310,7 @@ bool mayQuit(const MenuState& menu) {
 }
 
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
-                    SceneEditor& editor, Ui& ui, GLFWwindow* window) {
+                    SceneEditor& editor, Ui& ui) {
     const bool onScenePage = scenePageIsShown(menu);
     if (keys.undo && onScenePage) {
         ui.stopEditing();
@@ -328,7 +328,7 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     if (keys.deleteKey && mayDelete) menu.page = Page::ConfirmDelete;
 
     if (!keys.escape) return;
-    if (onScenePage && session.motorsOn() && session.returnToRest == ReturnToRest::NotAsked) {
+    if (session.motorsOn() && session.returnToRest == ReturnToRest::NotAsked) {
         session.sendRealArmToRest();
     } else if (menu.leaving.step == LeavingScene::Step::Asked) {
         menu.leaving = {};
@@ -351,8 +351,6 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.page = Page::Main;
     } else if (menu.page == Page::ConfirmPlayOnArm || menu.page == Page::ConfirmDelete) {
         menu.page = Page::SelectedRecording;
-    } else {
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
     }
 }
 

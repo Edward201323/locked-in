@@ -177,7 +177,7 @@ ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints);
 
 FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen);
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
-                    SceneEditor& editor, Ui& ui, GLFWwindow* window);
+                    SceneEditor& editor, Ui& ui);
 // A page on which the scene is built is open: its parts can be picked and dragged in the 3D view.
 bool scenePageIsShown(const MenuState& menu);
 
