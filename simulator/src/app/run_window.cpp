@@ -56,8 +56,8 @@ bool listenForSamples(UdpReceiver& receiver, int port) {
 }
 
 void printKeysHelp() {
-    std::printf("W A S D or the arrow keys move the camera, with Shift twice as fast; drag with the mouse to turn it. R, 1, 2, 3, 4 pick a view,\n"
-                "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc quits.\n");
+    std::printf("W A S D or the arrow keys move the camera, with Shift twice as fast; drag with the mouse to turn it. 1 to 5 pick a view,\n"
+                "P saves a picture, Space plays or pauses, Tab hides or shows the menu. Esc lets go of what is picked.\n");
 }
 
 MoveKeys heldMoveKeys(GLFWwindow* window, const TestScript& testScript, double frameStart) {
@@ -295,7 +295,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
                                     captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
                                     physics, touches};
     TestScript testScript(options.testInput,
-                          {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, stateSources});
+                          {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, physics, stateSources});
 
     while (!quitRequested && !mayQuit(menu)) {
         if (glfwWindowShouldClose(window)) {
@@ -419,7 +419,6 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (captures.pictureRequest == PictureRequest::ViewOnly) {
             captures.savePicture(renderer, viewWidth, viewHeight, frameStart, toast);
         }
-        if (keys.escape && !interactive) glfwSetWindowShouldClose(window, GLFW_TRUE);
 
         if (interactive) {
             const std::string armSaidBefore = session.motors.status + session.notice.text;
@@ -431,7 +430,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             }
             showRecordingsOfWorld(frameStart);
             session.updateRecording(frameStart, receiver.received);
-            handleMenuKeys(keys, menu, session, recordings, editor, ui, window);
+            handleMenuKeys(keys, menu, session, recordings, editor, ui);
             if (keys.save && !isQuestion(currentTask(menu, session))) {
                 saveScene(menu, sceneControls);
                 savingByKey = true;

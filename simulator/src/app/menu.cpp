@@ -58,8 +58,8 @@ bool sectionRunning(Section section, const ArmSession& session, bool filming) {
     return session.source != Source::None && sectionOfSource(session.source) == section;
 }
 
-// The way to end it is pinned then, and has to be the only thing that just says "Stop".
-bool somethingIsToBeEnded(const MenuState& menu, const ArmSession& session) {
+// The way to end it is pinned then.
+bool somethingCanBeEnded(const MenuState& menu, const ArmSession& session) {
     return mustBeFinishedFirst(currentTask(menu, session)) || session.source != Source::None;
 }
 
@@ -67,15 +67,15 @@ void drawPage(Ui& ui, PageContext& context) {
     const MenuFrame& frame = context.frame;
     const Section section = context.menu.section;
     const RailPage& page = railPage(section);
-    const bool somethingElseSaysStop = somethingIsToBeEnded(context.menu, context.session);
+    const bool somethingElseCanBeEnded = somethingCanBeEnded(context.menu, context.session);
     const bool hasPhysicsBar =
-        page.buildsScene && (context.sceneControls.editor.allIsLocked() || !somethingElseSaysStop);
+        page.buildsScene && (context.sceneControls.editor.allIsLocked() || !somethingElseCanBeEnded);
     const double left = frame.view.width;
     const double width = frame.windowWidth - kRailWidth - left;
     ui.panel(left, 0, width, frame.view.height, theme::panel);
     Column column{ui, left + kPageMargin, width - 2 * kPageMargin, kPageMargin};
     drawPinned(column, context);
-    if (hasPhysicsBar) drawPhysicsBar(column, context, somethingElseSaysStop);
+    if (hasPhysicsBar) drawPhysicsBar(column, context, somethingElseCanBeEnded);
 
     const bool hasPartsAbove = column.y > kPageMargin;
     const double scrollTop = hasPartsAbove ? column.y : 0;
@@ -211,19 +211,19 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
     FrameKeys keys;
     for (const Shortcut& shortcut : shortcuts) {
         switch (shortcut.key) {
-            case GLFW_KEY_R:
+            case GLFW_KEY_1:
                 sceneControls.goToPreset(ViewPreset::Home);
                 break;
-            case GLFW_KEY_1:
+            case GLFW_KEY_2:
                 sceneControls.goToPreset(ViewPreset::Front);
                 break;
-            case GLFW_KEY_2:
+            case GLFW_KEY_3:
                 sceneControls.goToPreset(ViewPreset::Side);
                 break;
-            case GLFW_KEY_3:
+            case GLFW_KEY_4:
                 sceneControls.goToPreset(ViewPreset::Top);
                 break;
-            case GLFW_KEY_4:
+            case GLFW_KEY_5:
                 sceneControls.lookFromWrist();
                 break;
             case GLFW_KEY_P:
@@ -310,7 +310,7 @@ bool mayQuit(const MenuState& menu) {
 }
 
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
-                    SceneEditor& editor, Ui& ui, GLFWwindow* window) {
+                    SceneEditor& editor, Ui& ui) {
     const bool onScenePage = scenePageIsShown(menu);
     if (keys.undo && onScenePage) {
         ui.stopEditing();
@@ -328,7 +328,7 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     if (keys.deleteKey && mayDelete) menu.page = Page::ConfirmDelete;
 
     if (!keys.escape) return;
-    if (onScenePage && session.motorsOn() && session.returnToRest == ReturnToRest::NotAsked) {
+    if (session.motorsOn() && session.returnToRest == ReturnToRest::NotAsked) {
         session.sendRealArmToRest();
     } else if (menu.leaving.step == LeavingScene::Step::Asked) {
         menu.leaving = {};
@@ -351,8 +351,6 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.page = Page::Main;
     } else if (menu.page == Page::ConfirmPlayOnArm || menu.page == Page::ConfirmDelete) {
         menu.page = Page::SelectedRecording;
-    } else {
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
     }
 }
 

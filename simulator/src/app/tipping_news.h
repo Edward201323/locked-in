@@ -6,7 +6,7 @@
 #include "captures.h"
 #include "scene_physics.h"
 
-// Says of each SO-101 that tips over how to hold it, once until physics is stopped.
+// Says of each SO-101 that tips over how to hold it, once until physics is reset.
 class TippingNews {
 public:
     void follow(const ScenePhysics& physics, const SceneLayout& layout, double now, Toast& toast);

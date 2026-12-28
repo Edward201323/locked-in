@@ -84,7 +84,7 @@ def off_until_asked(c, root, port):
 
 
 def said_of_what_is_picked(c, root, port):
-    """The menu says how hard the picked part is pressed in all, by what, and if it slides. After Pause that stays, and after Stop it is gone."""
+    """The menu says how hard the picked part is pressed in all, by what, and if it slides. After Pause that stays, and after Reset it is gone."""
     folder = M.make_folder(root, "picked", {})
     plate, block = (0.08, 0.08, 0.02), (SIDE,) * 3
     Y.write_scene(folder, "two", [Y.part("plate", "box", plate, (0.28, -0.08, Y.TABLE_TOP), material="Metal"), Y.part("block", "box", block, (0.28, -0.08, Y.TABLE_TOP + 0.02), material="Metal"),
@@ -92,7 +92,7 @@ def said_of_what_is_picked(c, root, port):
     pick = lambda name: ["click-on World", "wait 0.1", "click-on Home", f"click-on {name}", "wait 0.1"]
     run = M.simulate(folder, port, [
         *Y.open_scene("two"), *R.ON_SCREEN_ONLY, *SHOW, "click-on plate", "wait 0.1", "state before", "click-on Play physics", "click-on shelf", "wait 0.1", "state shelf", "wait 4", "click-on plate", "wait 0.1", "state plate", "click-on block", "wait 0.1", "state block", "click-on Pause physics", "wait 0.1", "state paused", "wait 0.5", "state paused_later",
-        "click-on Step", "wait 0.1", "state stepped", "click-on Stop physics", "wait 0.1", "state stopped",
+        "click-on Step", "wait 0.1", "state stepped", "click-on Reset", "wait 0.1", "state reset",
         "click-on block", "click-on Delete", "wait 0.1", "click-on Play physics", "wait 1.5", "click-on plate", "wait 0.1", "state without_block", "quit"], M.STUDIO)
     c.ran_clean(run)
     of_plate, of_block = weight(plate, "Metal"), weight(block, "Metal")
@@ -105,7 +105,7 @@ def said_of_what_is_picked(c, root, port):
     c("the block by just its weight", is_said(run["block"], "Pressed in all", words(of_block), "by plate", words(of_block) + ", holds"), M.texts(run["block"]))
     c("while paused nothing of that changes", run["paused"]["touches"] == run["paused_later"]["touches"] != "" and is_said(run["paused_later"], "Pressed in all", words(of_block)), run["paused_later"]["touches"])
     c("nor after a step, as all rests", is_said(run["stepped"], "Pressed in all", words(of_block)) and run["stepped"]["physics_seconds"] != run["paused"]["physics_seconds"], run["stepped"]["touches"])
-    c("Stop ends it", not touches(run["stopped"]) and not is_said(run["stopped"], "Pressed in all"), run["stopped"]["touches"])
+    c("Reset ends it", not touches(run["reset"]) and not is_said(run["reset"], "Pressed in all"), run["reset"]["touches"])
     left = run["without_block"]
     c("with the block deleted the plate is pressed by its own weight alone", is_said(left, "Pressed in all", words(of_plate), "by table") and not of(left, "block") and len(of(left, "plate")) == 1, left["touches"])
 
@@ -122,7 +122,7 @@ def colors_on_a_slope(c, root, port):
     y, up = middle[1] + along * cos - off * sin, slab_middle + along * sin + off * cos - side * (cos + sin) / 2
     blocks = [Y.part(name, "box", (side,) * 3, (middle[0] + dx, y, up), turn=(leans, 0, 0), material=name.capitalize()) for name, dx in (("rubber", -0.08), ("wood", 0.0), ("ice", 0.08))]
     Y.write_scene(folder, "slope", [slab, *blocks])
-    run = M.simulate(folder, port, [*Y.open_scene("slope"), *R.ON_SCREEN_ONLY, *SHOW, "key 2", "wait 0.8", *(step for _ in range(12) for step in ("click-on Step", "wait 0.05")), "state all", "shot all",
+    run = M.simulate(folder, port, [*Y.open_scene("slope"), *R.ON_SCREEN_ONLY, *SHOW, "key 3", "wait 0.8", *(step for _ in range(12) for step in ("step", "wait 0.05")), "state all", "shot all",
                                     *(step for name in ("rubber", "wood", "ice") for step in (f"click-on {name}", "wait 0.1", f"state {name}")), "quit"], M.STUDIO)
     c.ran_clean(run)
     for name, said, color in (("rubber", "holds", GREEN), ("wood", "nearly slides", AMBER), ("ice", "slides", RED)):
@@ -140,7 +140,7 @@ def an_arm_that_tips(c, root, port):
     folder = M.make_folder(root, "tips", {})
     Y.write_scene(folder, "stretched", [], usual=(L.robot(up=Y.TABLE_TOP, anchored=False), Y.TABLE, L.robot("stretched", 0.0, 0.5, 0.0, joints=L.STRETCHED, anchored=False)))
     run = M.simulate(folder, port, [*Y.open_scene("stretched"), *R.ON_SCREEN_ONLY, *SHOW, "click-on Play physics", "wait 0.2", "state begins", "wait 5", "state lies", "shot lies",
-                                    "click-on Stop physics", "wait 0.1", "state stopped", "quit"], M.STUDIO)
+                                    "click-on Reset", "wait 0.1", "state reset", "quit"], M.STUDIO)
     c.ran_clean(run)
     stands, lies = of(run["lies"], "SO-101"), of(run["lies"], "stretched")
     c("the stretched one stands on its own at first", any(set(touch.parts) == {"floor", "stretched"} for touch in touches(run["begins"])), run["begins"]["touches"])
@@ -149,7 +149,7 @@ def an_arm_that_tips(c, root, port):
     on_floor = [touch for touch in lies if "floor" in touch.parts]
     c("the stretched one fell over and touches the floor where it lies", L.leaning(run["lies"], "stretched") > 30 and len(on_floor) > 1, (L.leaning(run["lies"], "stretched"), lies))
     c.near("... with its weight", -sum(touch.push[2] for touch in on_floor), weighs, 0.01 * weighs)
-    c("after Stop there are none", not touches(run["stopped"]), run["stopped"]["touches"])
+    c("after Reset there are none", not touches(run["reset"]), run["reset"]["touches"])
 
 
 def tidy_in_every_window(c, root, port):

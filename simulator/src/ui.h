@@ -123,6 +123,10 @@ public:
     // Before beginScroll: moves what is in sight just as far as it takes to have what is from `top` to `bottom` in it.
     void scrollTo(int id, double visibleHeight, double contentHeight, double top, double bottom);
 
+    void scrollUpTo(double y);
+    void clip(double x, double y, double w, double h);
+    void unclip();
+
     void line(double x0, double y0, double x1, double y1, double width, Color color);
     void dot(double centreX, double centreY, double radius, Color color);
 
@@ -204,6 +208,7 @@ public:
     bool typingIn(int id) const { return focused_ == id; }
 
     void scriptedClick(const std::string& label) { scriptedClickLabel_ = label; }
+    void scriptedTick(const std::string& label, bool on) { scriptedBox_ = ScriptedBox{label, on}; }
     void scriptedSlide(const std::string& label, double fraction);
     void scriptedSeek(double fraction) { scriptedSeekFraction_ = fraction; }
     std::string takeUnmatchedScriptLabel();
@@ -239,9 +244,6 @@ private:
 
     bool loadFont(const std::string& fontFile, std::string& error);
     void makeVertexArray();
-
-    void clip(double x, double y, double w, double h);
-    void unclip();
 
     void quadInPixels(double left, double top, double right, double bottom, Color color, double cornerRadius);
     void strokes(const std::vector<IconPoint>& points, double width, Color color);
@@ -311,6 +313,11 @@ private:
     bool focusesNextNumber_ = false;
     std::string typedNumberProblem_;
 
+    struct ScriptedBox {
+        std::string label;
+        bool on;
+    };
+    std::optional<ScriptedBox> scriptedBox_;
     std::string scriptedClickLabel_, scriptedSliderLabel_, unmatchedScriptLabel_, captionAbove_;
     double scriptedSliderFraction_ = 0;
     double scriptedSeekFraction_ = -1;

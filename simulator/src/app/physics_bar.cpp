@@ -8,49 +8,46 @@ std::string clockWords(double seconds) {
 
 }
 
-void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseSaysStop) {
-    const double kStepWidth = 52, kClockWidth = 58;
-    const double stopWidth = somethingElseSaysStop ? 98 : 53;
+void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseCanBeEnded) {
+    const double kStepWidth = 52, kResetWidth = 54, kClockWidth = 58;
     Ui& ui = column.ui;
     SceneEditor& editor = context.sceneControls.editor;
     ScenePhysics& physics = context.sceneControls.physics;
-    const double playWidth = column.width - kStepWidth - stopWidth - kClockWidth - 3 * kGap;
-    const double stepLeft = column.left + playWidth + kGap;
-    const double stopLeft = stepLeft + kStepWidth + kGap;
-    const double playTextSize = somethingElseSaysStop ? theme::textSize : theme::bigTextSize;
     const bool canBegin = physics.isOn() || !editor.isBusy();
     const bool isWaiting = physics.isWaiting();
-    const bool somethingElseSaysCancel = somethingElseSaysStop || !context.menu.build.filesAskedAbout.empty();
+    const bool isPaused = physics.isOn() && !physics.isPlaying() && !isWaiting;
+    const double resetLeft = column.left + column.width - kClockWidth - kGap - kResetWidth;
+    const double stepLeft = resetLeft - kGap - kStepWidth;
+    const double playWidth = (isPaused ? stepLeft : resetLeft) - kGap - column.left;
+    const bool somethingElseSaysCancel = somethingElseCanBeEnded || !context.menu.build.filesAskedAbout.empty();
     const bool cancelPressed = isWaiting && ui.button(column.left, column.y, playWidth, kTallButtonHeight, "Cancel Play",
-                                                      {ButtonKind::Main, true, playTextSize,
+                                                      {ButtonKind::Main, true, theme::bigTextSize,
                                                        somethingElseSaysCancel ? "Cancel Play" : "Cancel"});
     const bool pausePressed = physics.isPlaying() &&
                               ui.button(column.left, column.y, playWidth, kTallButtonHeight, "Pause physics",
                                         {ButtonKind::Main, true, theme::bigTextSize, "Pause"});
     const bool playPressed = !physics.isPlaying() && !isWaiting &&
                              ui.button(column.left, column.y, playWidth, kTallButtonHeight, "Play physics",
-                                       {ButtonKind::Main, canBegin, playTextSize});
-    const bool stepPressed =
-        ui.button(stepLeft, column.y, kStepWidth, kTallButtonHeight, "Step", {ButtonKind::Plain, canBegin && !isWaiting});
-    const bool stopPressed = ui.button(stopLeft, column.y, stopWidth, kTallButtonHeight, "Stop physics",
-                                       {ButtonKind::Plain, physics.isOn() || isWaiting, theme::textSize,
-                                        somethingElseSaysStop ? "Stop physics" : "Stop"});
+                                       {ButtonKind::Main, canBegin, theme::bigTextSize});
+    const bool stepPressed = isPaused && ui.button(stepLeft, column.y, kStepWidth, kTallButtonHeight, "Step");
+    const bool resetPressed = ui.button(resetLeft, column.y, kResetWidth, kTallButtonHeight, "Reset",
+                                        {ButtonKind::Plain, physics.isOn() || isWaiting});
     ui.textEndingAt(column.left + column.width, column.y, kTallButtonHeight, clockWords(physics.seconds()),
                     theme::textSize, physics.isOn() ? theme::ink : theme::dim);
     column.y += kTallButtonHeight;
 
     if (playPressed || stepPressed) editor.editsEnded();
-    if (playPressed || stepPressed || stopPressed || cancelPressed) editor.notice = {};
+    if (playPressed || stepPressed || resetPressed || cancelPressed) editor.notice = {};
     if (playPressed) physics.play(editor.layout());
     if (pausePressed) physics.pause();
     if (stepPressed) physics.step(editor.layout());
-    if (stopPressed || cancelPressed) physics.stop();
+    if (resetPressed || cancelPressed) physics.reset();
 
     if (const Part* const part = physics.isWaiting() ? partWithoutPieces(editor.layout()) : nullptr) {
         column.y += kGap;
         column.note("Working out where " + part->name + " is hollow. Physics begins by itself then.");
     } else if (physics.isOn()) {
         column.y += kGap;
-        column.note("Stop physics to change the world.");
+        column.note("Reset physics to change the world.");
     }
 }

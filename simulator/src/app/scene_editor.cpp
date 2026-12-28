@@ -145,7 +145,7 @@ bool SceneEditor::isLocked(const Part& part) const {
 }
 
 bool SceneEditor::refusesAsPhysicsIsOn() {
-    if (allIsLocked()) notice = {"While physics is on, the world cannot be changed. Stop physics first.", true};
+    if (allIsLocked()) notice = {"While physics is on, the world cannot be changed. Reset physics first.", true};
     return allIsLocked();
 }
 
@@ -484,7 +484,7 @@ void SceneEditor::addShape(PartShape shape) {
     part.sizeMetres = start.sizeMetres;
     part.keepsProportions = shape == PartShape::Ball;
     part.name = nameFor(start.name);
-    part.isPainted = shape != PartShape::Table;
+    part.isPainted = shape != PartShape::Table && shape != PartShape::Robot;
     giveUsualMaterial(part);
     if (shape == PartShape::Robot) {
         part.robot = robot_;

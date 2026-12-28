@@ -132,6 +132,10 @@ bool isSame(const Material& a, const Material& b) {
            a.pattern == b.pattern && isSame(a.patternAlong, b.patternAlong);
 }
 
+bool isSame(const std::optional<Vec3>& a, const std::optional<Vec3>& b) {
+    return a && b ? isSame(*a, *b) : a.has_value() == b.has_value();
+}
+
 bool isSameView(const SceneView& a, const SceneView& b) {
     return isSame(a.eye, b.eye) && isSame(a.target, b.target) && isSame(a.up, b.up) &&
            a.verticalFovRadians == b.verticalFovRadians && a.tableGrid == b.tableGrid && a.lightRig == b.lightRig;
@@ -201,7 +205,7 @@ bool TracedStyle::itemsDifferFromLastRequest(const Frame& frame) const {
         const DrawItem& before = lastRequestedItems_[compared];
         ++compared;
         if (item.meshIndex != before.meshIndex || item.role != before.role) return true;
-        if (!isSame(item.material, before.material)) return true;
+        if (!isSame(item.material, before.material) || !isSame(item.paint, before.paint)) return true;
         if (hasMoved(item, before, frame.meshes[item.meshIndex])) return true;
     }
     return compared != lastRequestedItems_.size();

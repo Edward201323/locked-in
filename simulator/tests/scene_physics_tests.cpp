@@ -228,8 +228,8 @@ void testRuns() {
     }
     for (const auto& [id, place] : stepped.moved()) CHECK_VEC(middleOf(place), middleOf(quarter.physics.moved().at(id)), 1e-9);
 
-    test("scene physics: after Stop nothing of the run is left, and the layout is as it was placed");
-    stepped.stop();
+    test("scene physics: after Reset nothing of the run is left, and the layout is as it was placed");
+    stepped.reset();
     CHECK(!stepped.isOn() && !stepped.isPlaying() && stepped.seconds() == 0 && stepped.moved().empty());
     CHECK(layout == before);
 
@@ -408,13 +408,13 @@ void testHollowParts(const std::string& folder) {
     }
     CHECK(cup.stl->body.get().isInsideKnown);
 
-    test("scene physics: Play and Step wait for the pieces of a part and begin by themselves, and Stop calls that off");
+    test("scene physics: Play and Step wait for the pieces of a part and begin by themselves, and Reset calls that off");
     for (const bool isStep : {false, true}) {
         const SceneLayout layout{0, {partOfFile(1, cupTriangles(), folder), ball}, 9.8};
         ScenePhysics physics;
         isStep ? physics.step(layout) : physics.play(layout);
         CHECK(physics.isWaiting() && !physics.isOn() && physics.moved().empty());
-        physics.stop();
+        physics.reset();
         CHECK(!physics.isWaiting());
         isStep ? physics.step(layout) : physics.play(layout);
         CHECK(waitUntil([&] { return physics.prepare(layout), physics.isOn(); }, 20));
@@ -447,7 +447,7 @@ void testArmInScene() {
     ScenePhysics physics;
     physics.play(scene.layout);
     CHECK(!physics.armJoints() && physics.motorLoads().empty());
-    physics.stop();
+    physics.reset();
     const std::vector<double> held = scene.joints(ahead);
     physics.leadArm({held, false});
     CHECK(!physics.armJoints());
@@ -460,7 +460,7 @@ void testArmInScene() {
     const std::vector<double> atRest = *physics.armJoints();
     for (int i = 0; i < 60; ++i) physics.letTimePass(0.0123);
     CHECK(isSame(*physics.armJoints(), atRest));
-    physics.stop();
+    physics.reset();
     CHECK(!physics.armJoints() && physics.motorLoads().empty());
 
     test("scene physics: the arm goes where its lead goes, pushes a free box and is stopped by an anchored one");

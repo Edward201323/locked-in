@@ -17,6 +17,7 @@ const double kSmallButtonHeight = 30;
 const double kFieldsLeft = 112;
 const char* const kAxisNames[3] = {"X", "Y", "Z"};
 const Color kPlainTableSwatch = theme::hex(0x5A5B5C);
+const Color kPlainRobotSwatch = theme::hex(0xE7E5E1);
 
 void drawSection(Column& column, BuildState& build, const std::string& name,
                  const std::function<void(Column&)>& drawLines, const std::string& nameInTests = "") {
@@ -191,6 +192,16 @@ Color toColor(Vec3 rgb) {
     return {static_cast<float>(rgb.x), static_cast<float>(rgb.y), static_cast<float>(rgb.z), 1};
 }
 
+bool canBeColored(const SceneEditor& editor) {
+    const Part& part = *editor.selected();
+    return part.robot ? !editor.isLocked(part) : !editor.allIsLocked();
+}
+
+Color swatchOfPlain(const Part& part) {
+    if (part.robot) return kPlainRobotSwatch;
+    return hasTableTopsOwnLook(part) ? kPlainTableSwatch : toColor(part.look.bareColor);
+}
+
 // Returns which one was picked, or -1.
 int drawChoice(Column& column, const std::string& label, const std::vector<std::string>& choices, int now, bool canChange) {
     const double kChoiceHeight = 30;
@@ -219,13 +230,13 @@ void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
     const double kLargestSwatch = 32;
     const double kArrowSize = 24;
     const Part part = *editor.selected();
-    const bool canBePlain = part.shape == PartShape::Table;
+    const bool canBePlain = part.shape == PartShape::Table || part.robot;
     const size_t count = kPartColors.size() + canBePlain;
     const double size = std::min(kLargestSwatch, (column.width - kArrowSize - (count - 1) * kGap) / count);
     column.y += 6;
     double left = column.left;
     const auto swatch = [&](const char* name, Color color, bool selected, const Part& changed) {
-        if (column.ui.swatch(left, column.y, size, name, color, theme::panel, selected, !editor.allIsLocked())) {
+        if (column.ui.swatch(left, column.y, size, name, color, theme::panel, selected, canBeColored(editor))) {
             editor.changeSelected(changed, kWholeEdit);
         }
         left += size + kGap;
@@ -239,8 +250,7 @@ void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
     if (canBePlain) {
         Part changed = part;
         changed.isPainted = false;
-        const Color bare = hasTableTopsOwnLook(changed) ? kPlainTableSwatch : toColor(part.look.bareColor);
-        swatch("Plain", bare, !part.isPainted, changed);
+        swatch("Plain", swatchOfPlain(changed), !part.isPainted, changed);
     }
     const Icon arrow = build.showsColorSliders ? Icon::Down : Icon::Right;
     if (column.ui.iconButton(column.left + column.width - kArrowSize, column.y + (size - kArrowSize) / 2, kArrowSize,
@@ -254,15 +264,21 @@ void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
 void drawPartSlider(Column& column, SceneEditor& editor, int id, const char* label,
                     const std::function<double(const Part&)>& fractionOf,
                     const std::function<void(Part&, double)>& setFraction,
-                    const std::function<std::string(const Part&)>& words, HowFar howFar = HowFar::WhollyOrNotAtAll) {
+                    const std::function<std::string(const Part&)>& words, HowFar howFar, bool canChange) {
     Part changed = *editor.selected();
     double fraction = fractionOf(changed);
-    if (column.ui.slider(id, column.left, column.y, column.width, label, words(changed), fraction,
-                         !editor.allIsLocked())) {
+    if (column.ui.slider(id, column.left, column.y, column.width, label, words(changed), fraction, canChange)) {
         setFraction(changed, fraction);
         editor.changeSelected(changed, id, howFar);
     }
     column.y += kSliderHeight;
+}
+
+void drawPartSlider(Column& column, SceneEditor& editor, int id, const char* label,
+                    const std::function<double(const Part&)>& fractionOf,
+                    const std::function<void(Part&, double)>& setFraction,
+                    const std::function<std::string(const Part&)>& words, HowFar howFar = HowFar::WhollyOrNotAtAll) {
+    drawPartSlider(column, editor, id, label, fractionOf, setFraction, words, howFar, !editor.allIsLocked());
 }
 
 void drawColorSliders(Column& column, const BuildState& build, SceneEditor& editor) {
@@ -274,7 +290,8 @@ void drawColorSliders(Column& column, const BuildState& build, SceneEditor& edit
                 colorToChange(build, part).*member = fraction;
                 part.isPainted = true;
             },
-            [&](Part part) { return formatted(format, colorToChange(build, part).*member * shownPerUnit); });
+            [&](Part part) { return formatted(format, colorToChange(build, part).*member * shownPerUnit); },
+            HowFar::WhollyOrNotAtAll, canBeColored(editor));
     };
     slider(kPartHue, "Hue", &PartColor::hue, 360, "%.0f°");
     slider(kPartStrength, "Strength", &PartColor::strength, 100, "%.0f%%");
@@ -307,21 +324,50 @@ void drawOpening(Column& column, SceneEditor& editor) {
     }
 }
 
-std::string massWords(double kilograms) {
-    const double grams = kilograms * 1000;
-    if (grams >= 1000) return formatted("%.2f kg", kilograms);
-    return formatted(grams < 10 ? "%.1f g" : "%.0f g", grams);
-}
-
 // Each step to the right is as many times denser, so that wood and steel both have room.
 double densityFraction(double density) {
     return std::log(density / kDensityKgPerM3.low) / std::log(kDensityKgPerM3.high / kDensityKgPerM3.low);
 }
 
+double toTwoDigits(double value) {
+    return roundedTo(value, std::pow(10, std::floor(std::log10(value)) - 1));
+}
+
+double densityBeforeRounding(double fraction) {
+    return kDensityKgPerM3.low * std::pow(kDensityKgPerM3.high / kDensityKgPerM3.low, fraction);
+}
+
 double densityAt(double fraction) {
-    const double density = kDensityKgPerM3.low * std::pow(kDensityKgPerM3.high / kDensityKgPerM3.low, fraction);
-    const double twoDigits = std::pow(10, std::floor(std::log10(density)) - 1);
-    return kDensityKgPerM3.nearestTo(roundedTo(density, twoDigits));
+    return kDensityKgPerM3.nearestTo(toTwoDigits(densityBeforeRounding(fraction)));
+}
+
+const double kSmallestShownGrams = 0.01;
+
+double shownStepOf(double grams) {
+    return grams >= 10000 ? 1 : grams >= 1000 ? 0.1 : kSmallestShownGrams;
+}
+
+double gramsOfDensity(const Part& part, double densityKgPerM3) {
+    return volumeCubicMetres(part) * densityKgPerM3 * 1000;
+}
+
+Range possibleGramsOf(const Part& part) {
+    const double kRounding = 1e-6;
+    const double lightest = gramsOfDensity(part, kDensityKgPerM3.low), heaviest = gramsOfDensity(part, kDensityKgPerM3.high);
+    return {std::max(std::ceil(lightest / shownStepOf(lightest) - kRounding) * shownStepOf(lightest), kSmallestShownGrams),
+            std::floor(heaviest / shownStepOf(heaviest) + kRounding) * shownStepOf(heaviest)};
+}
+
+double shownGramsOf(const Part& part) {
+    const double grams = gramsOfDensity(part, part.densityKgPerM3);
+    const double rounded = roundedTo(grams, shownStepOf(grams));
+    const Range possible = possibleGramsOf(part);
+    return rounded > 0 && possible.low <= possible.high ? possible.nearestTo(rounded) : rounded;
+}
+
+void makeWeigh(Part& part, double grams, const Part& before) {
+    const bool isAsBefore = grams == shownGramsOf(before);
+    part.densityKgPerM3 = isAsBefore ? before.densityKgPerM3 : kDensityKgPerM3.nearestTo(grams / gramsOfDensity(part, 1));
 }
 
 // How it touches, where that is not as it looks. Nothing if there is nothing to say.
@@ -344,12 +390,47 @@ void drawAnchored(Column& column, SceneEditor& editor) {
     column.y += kToggleHeight;
 }
 
-void drawPhysics(Column& column, SceneEditor& editor) {
+void drawMassField(Column& column, double top, BuildState& build, SceneEditor& editor, const Range& possible, bool canChange) {
+    const double kWidth = 72, kFieldRowHeight = 30, kSharePerPoint = 0.01;
+    Part changed = *editor.selected();
+    const Part before = editor.selectedBefore(kPartMass);
+    double grams = shownGramsOf(changed);
+    const double perPoint = std::max(toTwoDigits(std::max(shownGramsOf(before), kSmallestShownGrams)) * kSharePerPoint, kSmallestShownGrams);
+    const NumberField look{kPartMass, "Mass in grams", "", possible.low, possible.high, perPoint};
+    const std::string problemBefore = column.ui.typedNumberProblem();
+    const bool isChanged = column.ui.numberField(look, column.left + column.width - kWidth, top + (kSliderHeight - kFieldRowHeight) / 2,
+                                                 kWidth, grams, canChange);
+    const bool isRefused = column.ui.typedNumberProblem() != problemBefore;
+    if (!isChanged && !isRefused) return;
+    makeWeigh(changed, isRefused ? shownGramsOf(before) : grams, before);
+    editor.changeSelected(changed, kPartMass);
+    build.refusedMass.reset();
+    if (isRefused) {
+        build.refusedMass = {*editor.selected(), "At this size it can weigh " + formatted("%.10g", possible.low) + " to " +
+                                                     formatted("%.10g", possible.high) + " g."};
+    }
+}
+
+void drawMass(Column& column, BuildState& build, SceneEditor& editor) {
+    const Range possible = possibleGramsOf(*editor.selected());
+    const bool isPossible = possible.low <= possible.high;
+    const bool canChange = isPossible && !editor.isLocked(*editor.selected());
+    const double top = column.y;
+    drawPartSlider(
+        column, editor, kPartMassSlider, "Mass (g)", [](const Part& part) { return densityFraction(part.densityKgPerM3); },
+        [&](Part& part, double fraction) {
+            const double grams = toTwoDigits(gramsOfDensity(part, densityBeforeRounding(fraction)));
+            makeWeigh(part, possible.nearestTo(grams), editor.selectedBefore(kPartMassSlider));
+        },
+        [](const Part&) { return ""; }, HowFar::WhollyOrNotAtAll, canChange);
+    drawMassField(column, top, build, editor, possible, canChange);
+    if (!isPossible) column.note("It is too small to be given a mass in grams.");
+    if (build.refusedMass && build.refusedMass->whose == *editor.selected()) column.note(build.refusedMass->words);
+}
+
+void drawPhysics(Column& column, BuildState& build, SceneEditor& editor) {
     drawAnchored(column, editor);
-    lineLabel(column, "Mass");
-    column.ui.textEndingAt(column.left + column.width, column.y, kLineHeight, massWords(massKg(*editor.selected())),
-                           theme::textSize, theme::ink);
-    column.y += kLineHeight;
+    drawMass(column, build, editor);
     if (const std::string words = hollowsWords(*editor.selected()); !words.empty()) column.note(words);
     const auto slider = [&](int id, const char* label, double Part::*member) {
         drawPartSlider(
@@ -464,20 +545,18 @@ void drawProperties(Column& column, PageContext& context) {
     if (const TouchesShown& touches = context.sceneControls.touches; touches.wanted && context.sceneControls.physics.isOn()) {
         section("Touches", [&](Column& lines) { drawPressers(lines, *editor.selected(), touches, editor); });
     }
-    if (hasMaterial(*editor.selected())) {
-        section("Appearance", [&](Column& lines) {
-            drawMaterial(lines, build, editor);
-            if (isOpenable(*editor.selected())) drawColoredPiece(lines, build, *editor.selected());
-            drawSwatches(lines, build, editor);
-            if (build.showsColorSliders) drawColorSliders(lines, build, editor);
-        });
-    }
+    section("Appearance", [&](Column& lines) {
+        if (hasMaterial(*editor.selected())) drawMaterial(lines, build, editor);
+        if (isOpenable(*editor.selected())) drawColoredPiece(lines, build, *editor.selected());
+        drawSwatches(lines, build, editor);
+        if (build.showsColorSliders) drawColorSliders(lines, build, editor);
+    });
     if (isOpenable(*editor.selected())) {
         section("Opening", [&](Column& lines) { drawOpening(lines, editor); });
     }
     section("Transform", [&](Column& lines) { drawTransform(lines, editor); });
     if (hasMaterial(*editor.selected())) {
-        section("Part", [&](Column& lines) { drawPhysics(lines, editor); });
+        section("Part", [&](Column& lines) { drawPhysics(lines, build, editor); });
     } else {
         section("Robot", [&](Column& lines) { drawRobot(lines, editor, context.session); });
     }

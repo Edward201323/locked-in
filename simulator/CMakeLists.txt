@@ -205,6 +205,8 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_STREAMER_DIR="${STREAMER_DIR}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
 )
+add_custom_command(TARGET simulator POST_BUILD
+  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/name_after_branch.sh" "$<TARGET_FILE:simulator>" VERBATIM)
 
 # The simulator as an app that can be double-clicked:
 #   cmake --build simulator/build --target app

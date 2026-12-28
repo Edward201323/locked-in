@@ -119,7 +119,7 @@ def carries_a_box_and_opens_a_door(c, root, port):
     pretend(folder, samples)
     world(folder, "box and door")
     run = M.simulate(folder, port, [*R.ON_SCREEN_ONLY, *Y.open_scene("box and door"), "state start", "click-on Play physics", *FOLLOW, *looked_at(moments["door let go"] + 0.5),
-                                    "click-on Home", "click-on Stop physics", "wait 0.2", "state stopped", "quit"], M.STUDIO)
+                                    "click-on Home", "click-on Reset", "wait 0.2", "state stopped", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("nothing is sent to the real arm", all(state["motors_on"] == "0" for state in run.states.values()), run["start"]["edit_real_arm"])
     states = {"start": run["start"], **at_moments(run, samples, moments)}
@@ -139,7 +139,7 @@ def carries_a_box_and_opens_a_door(c, root, port):
     c("... and stays open", left > 2 / 3 * whole, (left, whole))
     c("no motor's load is shown", all(state["motor_loads"] == "" for state in run.states.values()), states["held"]["motor_loads"])
     stopped = run["stopped"]
-    c("after Stop the jaw is where it is measured, to the last digit", stopped["physics"] == "off" and M.numbers(stopped, "arm_pose") == M.numbers(stopped, "last_sample"), (stopped["arm_pose"], stopped["last_sample"]))
+    c("after Reset the jaw is where it is measured, to the last digit", stopped["physics"] == "off" and M.numbers(stopped, "arm_pose") == M.numbers(stopped, "last_sample"), (stopped["arm_pose"], stopped["last_sample"]))
 
 
 def without_physics_nothing_changes(c, root, port):
@@ -165,7 +165,7 @@ def the_same_is_sent_while_it_holds(c, root, port):
         (folder / "streamer" / "play_on_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
         world(folder, "to carry")
         M.give_recordings_to(folder, "to carry")
-        run = M.simulate(folder, port, [*Y.open_scene("to carry"), *(["click-on Play physics", "wait 0.2"] if physics else []), "click-on Recordings", "click-on carry", "click-on Play", "click-on Switch the motors on and play",
+        run = M.simulate(folder, port, [*Y.open_scene("to carry"), *(["click-on Play physics", "wait 0.2"] if physics else []), "click-on Recordings", "click-on carry", "tick Move the real arm", "click-on Play", "click-on Switch the motors on and play",
                                         "wait-for source ArmPlayback 5", *(step for n in range(26) for step in ("wait 0.4", f"state at_{n}")), "wait-for source None 40", "quit"], M.STUDIO, timeout=200)
         c.ran_clean(run)
         return [run[f"at_{n}"] for n in range(26)], *((folder / "streamer" / log).read_bytes() for log in ("heard.log", "sent.log"))
