@@ -15,6 +15,7 @@
 #include "hinge_tests.h"
 #include "hollow_tests.h"
 #include "loose_tests.h"
+#include "odd_start_tests.h"
 #include "opening_tests.h"
 #include "materials.h"
 #include "nearest_tests.h"
@@ -1642,6 +1643,7 @@ int main(int argc, char** argv) {
         {"motor", testMotors},        {"supply", testPowerSupply},
         {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
         {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
+        {"began inside", testBeganInside},
         {"slide", testSlides},        {"open", testThingsThatOpen},
         {"real arm", testRealRuns},   {"real grip", testRealGrip},
         {"pretend hand", testPretendHand}, {"far off", testHandOff},

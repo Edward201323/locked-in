@@ -46,6 +46,7 @@ add_executable(physics_tests
   ${SIMULATOR}/tests/hollow_tests.cpp
   ${SIMULATOR}/tests/loose_tests.cpp
   ${SIMULATOR}/tests/nearest_tests.cpp
+  ${SIMULATOR}/tests/odd_start_tests.cpp
   ${SIMULATOR}/tests/opening_tests.cpp
   ${SIMULATOR}/tests/power_supply_tests.cpp
   ${SIMULATOR}/tests/real_grip_tests.cpp

@@ -236,6 +236,9 @@ private:
     int treeOf(int body) const;  // By its base, which may stand still. A body without hinges is one of its own.
     bool areInsideEachOther(const std::pair<int, int>& trees, double metres) const;  // Deeper than that.
     void tangle(int treeA, int treeB);
+    Nearest nearestOf(int bodyA, int bodyB) const;
+    bool carries(int body, int base) const;
+    void leadApart();
     int inWayOfArmOnPath(int bodyA, int bodyB) const;  // The one of them that is, if it hangs on hinges as well. Or -1.
     void giveWayToWhatTouches();
     void letPassWhatIsCrushed();
@@ -264,6 +267,7 @@ private:
     std::vector<Contact> contacts_;  // Sorted by pair.
     std::vector<uint64_t> passing_;  // Pairs that never touch, sorted.
     std::vector<std::pair<int, int>> tangled_;  // Trees that don't touch until they are apart.
+    std::vector<std::pair<int, int>> wedged_;
     std::vector<Hinge> hinges_;      // One comes after the one above it.
     std::vector<Supply> supplies_;
     long steps_ = 0;

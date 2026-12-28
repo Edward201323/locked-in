@@ -22,6 +22,9 @@ const double kTangledMetres = 0.002;  // Arms that are less deep in each other t
 // the way, as a door along its hinge or a thing between the jaw and the ground, would else be pressed twice as hard in each step until
 // it flew off. So the arm goes in.
 const double kMostOfAnArm = 100;
+const double kWedgedMetres = 0.0001;
+const double kMostOfWedged = 50;
+const double kLeadingOut = 20;
 const int kQuietRounds = 2;         // With one alone a stack that stands askew goes on swaying.
 
 // Radians per second about its length, for something long and thin that is not round, while it is near something. The least
@@ -804,12 +807,74 @@ void World::letPass(int bodyA, int pieceA, int bodyB, int pieceB) {
 }
 
 void World::letPassUntilApart(int baseOfTree) {
-    std::vector<int> others;
-    for (int i = 0; i < hingeCount(); ++i) others.push_back(treeOf(hinges_[i].body));
-    std::sort(others.begin(), others.end());
-    others.erase(std::unique(others.begin(), others.end()), others.end());
-    for (int other : others) {
-        if (other != baseOfTree && areInsideEachOther({baseOfTree, other}, kTangledMetres)) tangle(baseOfTree, other);
+    const int count = static_cast<int>(bodies_.size());
+    for (int other = 0; other < count; ++other) {
+        if (other == baseOfTree || bodies_[other].hangsOn >= 0 || carries(other, baseOfTree)) continue;
+        if (areInsideEachOther({baseOfTree, other}, kTangledMetres)) tangle(baseOfTree, other);
+    }
+    for (int body = 0; body < count; ++body) {
+        if (treeOf(body) != baseOfTree) continue;
+        for (int other = 0; other < count; ++other) {
+            const Body &link = bodies_[body], &thing = bodies_[other];
+            const bool isLoose = thing.motion == Motion::Free && !isInTree(thing);
+            const std::pair<int, int> both = std::minmax({body, other});
+            if (isLoose || body == other || link.hangsOn == other || thing.hangsOn == body) continue;
+            if (std::count(wedged_.begin(), wedged_.end(), both) > 0) continue;
+            if (nearestOf(body, other).gap < -kWedgedMetres) wedged_.push_back(both);
+        }
+    }
+}
+
+Nearest World::nearestOf(int bodyA, int bodyB) const {
+    Nearest least;
+    least.gap = INFINITY;
+    const auto reachOf = [](const Shape& shape) { return shape.kind == Shape::Kind::Floor ? INFINITY : shape.coreReach + 2 * shape.margin; };
+    for (int a = bodies_[bodyA].firstPiece; a < pieceCount() && pieces_[a].body == bodyA; ++a) {
+        const Placed placedA = moving(pieces_[a]).placed;
+        for (int b = bodies_[bodyB].firstPiece; b < pieceCount() && pieces_[b].body == bodyB; ++b) {
+            if (std::binary_search(passing_.begin(), passing_.end(), pairOf(std::min(a, b), std::max(a, b)))) continue;
+            const Placed placedB = moving(pieces_[b]).placed;
+            const double reach = reachOf(*placedA.shape) + reachOf(*placedB.shape) + kTangledMetres;
+            if (length(placedA.position - placedB.position) > reach) continue;
+            const Nearest now = nearest(placedA, placedB, {}, {kTangledMetres, true});
+            if (now.gap < least.gap) least = now;
+        }
+    }
+    return least;
+}
+
+bool World::carries(int body, int base) const {
+    const bool isLoose = bodies_[body].motion == Motion::Free;
+    if (isInTree(bodies_[body]) || (isLoose && bodies_[base].motion != Motion::Free)) return false;
+    const Nearest near = nearestOf(body, base);
+    if (isLoose && near.gap < -kTangledMetres) return false;
+    return near.gap < kTangledMetres && dot(near.normal, settings_.gravity) < -0.7 * length(settings_.gravity);
+}
+
+void World::leadApart() {
+    for (const auto& [first, second] : tangled_) {
+        const auto isLoose = [this](int body) { return bodies_[body].motion == Motion::Free && !isInTree(bodies_[body]); };
+        if (!isLoose(first) && !isLoose(second)) continue;
+        const int body = isLoose(first) ? first : second, tree = body == first ? second : first;
+        Body& thing = bodies_[body];
+        Vec3 out, away;
+        double deep = 0;
+        for (const PlacedPiece& piece : pieces_) {
+            if (treeOf(piece.body) != tree) continue;
+            const Placed inWay = moving(piece).placed;
+            for (int own = thing.firstPiece; own < pieceCount() && pieces_[own].body == body; ++own) {
+                const Nearest near = nearest(inWay, moving(pieces_[own]).placed, {}, {0, true});
+                if (near.gap >= 0) continue;
+                deep -= near.gap, out = out - near.normal * near.gap, away = away - (thing.position - inWay.position) * near.gap;
+            }
+        }
+        if (length(out) < deep / 2) out = away;
+        const Vec3 up = normalize(settings_.gravity * -1);
+        out = normalize(out - up * std::min(dot(out, up), 0.0));
+        const double faster = std::min(kFastestWayOut - dot(thing.velocity, out), kLeadingOut * kStepSeconds);
+        if (deep == 0 || dot(out, out) == 0 || faster <= 0) continue;
+        wake(body);
+        thing.velocity = thing.velocity + out * faster;
     }
 }
 
@@ -871,6 +936,8 @@ bool World::areInsideEachOther(const std::pair<int, int>& trees, double metres) 
 void World::touchAgainOnceApart() {
     const auto areApart = [this](const std::pair<int, int>& both) { return !areInsideEachOther(both, 0); };
     tangled_.erase(std::remove_if(tangled_.begin(), tangled_.end(), areApart), tangled_.end());
+    const auto isOut = [this](const std::pair<int, int>& both) { return nearestOf(both.first, both.second).gap >= 0; };
+    wedged_.erase(std::remove_if(wedged_.begin(), wedged_.end(), isOut), wedged_.end());
 }
 
 void World::wake(int body) {
@@ -1010,6 +1077,7 @@ std::vector<PressedPoint> World::pressedPoints() const {
 void World::step() {
     aimAlongPaths();
     touchAgainOnceApart();
+    leadApart();
     std::vector<Moving> pieces = movingPieces();
     std::vector<NearPair> near = pairsThatAreNear(pieces);
     std::vector<double> waysAhead;
@@ -1392,7 +1460,9 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         joint.isLinked = a.linkage || b.linkage;
         const int inWay = inWayOfArmOnPath(joint.a, joint.b);
         const bool isStuck = inWay >= 0 && bodies_[treeOf(inWay)].motion == Motion::Still;
+        const bool isWedged = std::count(wedged_.begin(), wedged_.end(), std::pair<int, int>(std::minmax({joint.a, joint.b}))) > 0;
         if (isStuck || givesWay(bodies_[joint.a]) || givesWay(bodies_[joint.b])) joint.mostPushed = kMostOfAnArm * kPartSeconds;
+        if (isWedged) joint.mostPushed = kMostOfWedged * kPartSeconds;
         if (joint.rollingLever > 0) joint.rolled = contact.rolled;
         const double speed = length(a.velocity - b.velocity) + length(a.spin) * bodies_[joint.a].reach +
                              length(b.spin) * bodies_[joint.b].reach;

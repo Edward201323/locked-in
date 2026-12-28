@@ -48,19 +48,20 @@ std::vector<Outcome> runAll(int from, int count, Run run) {
 }
 
 void say(const std::string& name, const std::vector<Outcome>& all, int from, double scale) {
-    double sum = 0, most = 0, mostOther = 0, stillInside = 0;
+    double sum = 0, most = 0, mostOther = 0, stillInside = 0, both = 0;
     std::string seeds;
     int named = 0;
     std::vector<double> values;
     for (size_t i = 0; i < all.size(); ++i) {
         sum += all[i].count, most = std::max(most, all[i].value), mostOther = std::max(mostOther, all[i].other);
         stillInside += all[i].inside;
+        both += all[i].inside > 0 && all[i].count > 0;
         values.push_back(all[i].value);
         if (all[i].count > 0 && named++ < 8) seeds += " " + std::to_string(from + i);
     }
     std::sort(values.begin(), values.end());
-    std::printf("%-34s %6g of %6g   99 of 100 %8.4f  most %8.4f  other %8.4f  still inside %g  seeds%s\n", name.c_str(), sum,
-                all.size() * scale, values[values.size() * 99 / 100], most, mostOther, stillInside, seeds.c_str());
+    std::printf("%-34s %6g of %6g   99 of 100 %8.4f  most %8.4f  other %8.4f  inside %g, of them counted %g  seeds%s\n", name.c_str(), sum,
+                all.size() * scale, values[values.size() * 99 / 100], most, mostOther, stillInside, both, seeds.c_str());
     std::fflush(stdout);
 }
 
@@ -216,7 +217,7 @@ bool isCalmAlone(const std::vector<double>& joints, Motion base, bool hasFloor) 
     if (hasFloor) addFloor(world);
     const ArmInWorld arm = addArm(world, armFiles().arm.robot, armFiles().pieces, armFiles().onFloor, joints, kArmMotors, base);
     std::vector<Watched> watched = watch(world, bodiesOf(arm));
-    for (long i = stepsIn(1); i > 0; --i) {
+    for (long i = stepsIn(1.5); i > 0; --i) {
         world.step();
         if (fastestOf(world, watched, false) > kThrown / 2) return false;
     }
@@ -228,14 +229,57 @@ struct Look {
     double seconds = 1.5;
 };
 
-Outcome judged(World& world, const std::vector<int>& armBodies, const std::vector<int>& things, const Look& look) {
+class Falling {
+public:
+    Falling(const World& world, const ArmInWorld& arm, const std::vector<double>& joints) : world_(world) {
+        const Robot& robot = armFiles().arm.robot;
+        const std::vector<Mat4> poses = forwardKinematics(robot, joints);
+        for (size_t link = 0; link < robot.links.size(); ++link) {
+            if (robot.links[link].mass.kg <= 0) continue;
+            const Pose at = armFiles().onFloor * physics::poseOf(poses[link]);
+            links_.push_back({arm.bodyOfLink[link], opposite(world.pose(arm.bodyOfLink[link])) * at, robot.links[link].mass});
+            kg_ += robot.links[link].mass.kg;
+        }
+    }
+
+    double speedBeyondIt() {
+        double moving = 0, height = 0;
+        for (const Link& link : links_) {
+            const Pose now = world_.pose(link.body) * link.inBody, before = world_.poseBefore(link.body) * link.inBody;
+            const Vec3 centre = now.position + mat3Of(now.turn) * link.mass.centre;
+            const Vec3 velocity = (centre - before.position - mat3Of(before.turn) * link.mass.centre) * (1 / kStep);
+            const Vec3 spin = intoAxesOf(mat3Of(now.turn), world_.spin(link.body));
+            moving += (link.mass.kg * dot(velocity, velocity) + dot(spin, link.mass.inertia * spin)) / 2;
+            height += link.mass.kg * kGravity * centre.z;
+        }
+        highest_ = std::max(highest_, height);
+        return std::sqrt(2 * std::max(moving - (highest_ - height), 0.0) / kg_);
+    }
+
+private:
+    struct Link {
+        int body;
+        Pose inBody;
+        physics::Mass mass;
+    };
+    const World& world_;
+    std::vector<Link> links_;
+    double kg_ = 0, highest_ = -1e300;
+};
+
+Outcome judged(World& world, const std::vector<int>& armBodies, const std::vector<int>& things, const Look& look, Falling* falling = nullptr) {
     std::vector<Watched> watchedArm = watch(world, armBodies), watchedThings = watch(world, things);
+    const auto isIn = [&](int body) { return std::count(armBodies.begin(), armBodies.end(), body) > 0; };
+    bool isInItself = false;
     Outcome outcome;
     for (long i = 0; i < stepsIn(look.seconds); ++i) {
         world.step();
-        const double arm = fastestOf(world, watchedArm, false), thing = fastestOf(world, watchedThings, true);
+        for (const Touch& touch : i > 0 ? std::vector<Touch>{} : world.touches()) {
+            isInItself |= touch.gapMetres < -0.002 && isIn(touch.bodyA) && isIn(touch.bodyB);
+        }
+        const double arm = falling ? falling->speedBeyondIt() : fastestOf(world, watchedArm, false), thing = fastestOf(world, watchedThings, true);
         outcome.value = std::max(outcome.value, arm), outcome.other = std::max(outcome.other, thing);
-        if (look.prints && i < 200) {
+        if (look.prints) {
             std::printf("%4ld arm %8.4f thing %8.4f gap %8.2f mm", i, arm, thing,
                         things.empty() ? 0 : gapBetween(world, armBodies, things) * 1000);
             for (const Touch& touch : world.touches()) {
@@ -245,13 +289,14 @@ Outcome judged(World& world, const std::vector<int>& armBodies, const std::vecto
         }
     }
     outcome.count = !(outcome.value <= kThrown);
+    if (things.empty()) outcome.inside = isInItself;
     if (!things.empty()) outcome.inside = gapBetween(world, armBodies, things) < -0.002;
     return outcome;
 }
 
 const PartMaterial* const kMadeOf[] = {&kPlastic, &kWood, &kMetal, &kRubber, &kIce};
 
-Outcome armInBox(int seed, bool isAnchored, bool isBoxAnchored, const Look& look) {
+Outcome armInBox(int seed, bool isAnchored, bool isBoxAnchored, bool isShallow, const Look& look) {
     Random random(77000 + seed * 101);
     for (int i = 0; i < 10; ++i) random.next();
     const Motion base = isAnchored ? Motion::Still : Motion::Free;
@@ -277,7 +322,7 @@ Outcome armInBox(int seed, bool isAnchored, bool isBoxAnchored, const Look& look
         const int thing = world.add(bodyOf(shape, at, physicsOf(*kMadeOf[static_cast<int>(random.between(0, 5))]),
                                            isBoxAnchored ? Motion::Still : Motion::Free));
         const double gap = gapBetween(world, armBodies, {thing});
-        if (gap > -0.002) continue;
+        if (isShallow ? gap > -0.0002 || gap < -0.002 : gap > -0.002) continue;
         if (isAnchored && isBoxAnchored && gapBetween(world, {arm.base}, {thing}) < 0) continue;
         world.letPassUntilApart(arm.base);
         if (look.prints) std::printf("box %.0f x %.0f x %.0f mm, kind %d, %.1f mm deep\n", size.x * 1000, size.y * 1000, size.z * 1000, static_cast<int>(shape->kind), gap * -1000);
@@ -300,8 +345,45 @@ Outcome armInTable(int seed, bool isAnchored, bool isSlab, const Look& look) {
     const ArmInWorld arm = addArm(world, armFiles().arm.robot, armFiles().pieces, armFiles().onFloor, joints, kArmMotors,
                                   isAnchored ? Motion::Still : Motion::Free);
     world.letPassUntilApart(arm.base);
-    if (look.prints) std::printf("%.1f mm deep\n", lowest * -1000);
-    return judged(world, bodiesOf(arm), {}, look);
+    if (look.prints) {
+        std::printf("%.1f mm deep, joints", lowest * -1000);
+        for (double joint : joints) std::printf(" %.4f", joint);
+        std::printf("\n");
+    }
+    Falling falling(world, arm, joints);
+    return judged(world, bodiesOf(arm), {}, look, isAnchored ? nullptr : &falling);
+}
+
+Outcome drivenDown(int seed) {
+    Random random(66000 + seed * 113);
+    for (int i = 0; i < 10; ++i) random.next();
+    std::vector<double> joints, goals;
+    double lowest;
+    do {
+        joints = randomJoints(random);
+        lowest = lowestOfLinks(joints);
+    } while (lowest > -0.0002 || lowest < -0.004 || !isCalmAlone(joints, Motion::Still, false));
+    do goals = randomJoints(random);
+    while (lowestOfLinks(goals) > -0.03);
+    World world(Settings{{0, 0, -kGravity}, true});
+    addFloor(world);
+    const ArmInWorld arm = addArm(world, armFiles().arm.robot, armFiles().pieces, armFiles().onFloor, joints, kArmMotors, Motion::Still);
+    world.letPassUntilApart(arm.base);
+    std::vector<int> links = bodiesOf(arm);
+    links.erase(std::find(links.begin(), links.end(), arm.base));
+    Outcome outcome;
+    const long steps = stepsIn(2);
+    for (long i = 0; i < steps; ++i) {
+        for (size_t joint = 0; joint < joints.size(); ++joint) {
+            const double share = std::min(1.0, 2.0 * i / steps);
+            if (arm.hingeOfJoint[joint] >= 0) world.setGoal(arm.hingeOfJoint[joint], {joints[joint] + (goals[joint] - joints[joint]) * share, 0});
+        }
+        world.step();
+        if (i > steps / 4 && i % 8 == 0) outcome.value = std::max(outcome.value, gapBetween(world, links, {0}) * -1000);
+    }
+    outcome.count = outcome.value > 2;
+    outcome.inside = outcome.value > 5;
+    return outcome;
 }
 
 Outcome threeArms(int seed, bool isAnchored, const Look& look) {
@@ -382,7 +464,7 @@ Outcome lidShuts(int seed, double speed, bool isFrameAnchored, const Look& look)
 }
 
 int usage() {
-    std::printf("odd_starts box SHAPE SPEED [boxes]\nodd_starts armbox|armboxstill|loosebox|table|slab|loosetable|arms|loosearms|lid SPEED|looselid SPEED [count] [first] [look]\n");
+    std::printf("odd_starts box SHAPE SPEED [boxes]\nodd_starts armbox|armboxstill|armboxshallow|loosebox|looseboxstill|looseboxshallow|table|slab|loosetable|looseslab|driven|arms|loosearms|lid SPEED|looselid SPEED [count] [first] [look]\n");
     return 1;
 }
 
@@ -408,12 +490,17 @@ int main(int argc, char** argv) {
         Look look;
         look.prints = argc > after + 2;
         const std::function<Outcome(int)> run = [&](int seed) {
-            if (what == "armbox") return armInBox(seed, true, false, look);
-            if (what == "armboxstill") return armInBox(seed, true, true, look);
-            if (what == "loosebox") return armInBox(seed, false, false, look);
+            if (what == "armbox") return armInBox(seed, true, false, false, look);
+            if (what == "armboxstill") return armInBox(seed, true, true, false, look);
+            if (what == "loosebox") return armInBox(seed, false, false, false, look);
+            if (what == "looseboxstill") return armInBox(seed, false, true, false, look);
+            if (what == "armboxshallow") return armInBox(seed, true, false, true, look);
+            if (what == "looseboxshallow") return armInBox(seed, false, false, true, look);
+            if (what == "looseslab") return armInTable(seed, false, true, look);
             if (what == "table") return armInTable(seed, true, false, look);
             if (what == "slab") return armInTable(seed, true, true, look);
             if (what == "loosetable") return armInTable(seed, false, false, look);
+            if (what == "driven") return drivenDown(seed);
             if (what == "arms") return threeArms(seed, true, look);
             if (what == "loosearms") return threeArms(seed, false, look);
             return lidShuts(seed, speed, what == "lid", look);
