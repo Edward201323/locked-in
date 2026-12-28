@@ -532,6 +532,7 @@ Chip::Work PreviewPasses::smoothingFineLamps(int spacing, id<MTLTexture> from, i
         [encoder setBytes:&spacing length:sizeof spacing atIndex:kSpacingBuffer];
         [encoder setTexture:now_.fineSurfaces atIndex:kFineSurfacesTexture];
         [encoder setTexture:from atIndex:kLampTexture];
+        [encoder setTexture:now_.fineLampShare atIndex:kLampShareTexture];
         [encoder setTexture:memory_->reachB atIndex:kReachTexture];
         [encoder setTexture:to atIndex:kLampOutTexture];
         dispatch(encoder, programs_.smoothFineLamps, 2 * tracedWidth_, 2 * tracedHeight_);

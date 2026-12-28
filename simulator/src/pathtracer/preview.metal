@@ -974,6 +974,12 @@ kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
     lampOut.write(toNearestHalf4(lamps), at);
 }
 
+namespace pathtracer {
+
+constant float kMostPicturesOfLamps = 8.0f;
+
+}
+
 kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
                               constant Preview& preview [[buffer(kPreviewBuffer)]],
                               constant View& view [[buffer(kViewBuffer)]],
@@ -990,7 +996,6 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
                               texture2d<float, access::read> lampBefore [[texture(kLampBeforeTexture)]],
                               texture2d<float, access::read> shareAndFramesBefore [[texture(kLampShareBeforeTexture)]],
                               texture2d<uint, access::read> surfacesBefore [[texture(kSurfacesBeforeTexture)]]) {
-    const float kMostFrames = 8.0f;
     const float kAllowedLag = 0.01f;
     float4 lamp = lampIn.read(at);
     const float2 shareNow = shareIn.read(at / kFinePixelsAcrossPixel).zw;
@@ -1041,7 +1046,7 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
         if (weightSum > 0.01f) {
             const float4 then = allWereThere ? max(sharpLamp, 0.0f) : lampSum / weightSum;
             const float2 shareBefore = shareAndFramesSum.xy / weightSum;
-            frames = min(shareAndFramesSum.z / weightSum, kMostFrames);
+            frames = min(shareAndFramesSum.z / weightSum, kMostPicturesOfLamps);
             if (preview.thingsMoved) {
                 const float2 lag = max(abs(share - shareBefore) - 0.015f, 0.0f);
                 const float2 oldShare = min(kAllowedLag / max(lag, 1e-6f), 0.97f);
@@ -1081,6 +1086,7 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
                           constant View& view [[buffer(kViewBuffer)]],
                           texture2d<uint, access::read> surfaces [[texture(kFineSurfacesTexture)]],
                           texture2d<float, access::read> lampIn [[texture(kLampTexture)]],
+                          texture2d<float, access::read> shareAndFrames [[texture(kLampShareTexture)]],
                           texture2d<float, access::read> reachIn [[texture(kReachTexture)]],
                           texture2d<float, access::write> lampOut [[texture(kLampOutTexture)]]) {
     float4 lamp = lampIn.read(at);
@@ -1089,6 +1095,8 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
     if (!isEmpty(own) && reachHere.w > 0.0f) {
         const SurfacePlane plane = finePlaneOf(preview, view, own, directionThroughFinePixel(preview, view, at));
         const float2 ownReach = reachHere.xy;
+        const float pictures = max(shareAndFrames.read(at).z, 1.0f);
+        const float narrowing = min(sqrt(pictures / (kMostPicturesOfLamps + 1.0f)), 1.0f);
         float2 weightSum = float2(1.0f);
         for (int i = 0; i < 8; ++i) {
             const int2 neighbour = int2(at) + kNeighbours[i] * spacing;
@@ -1100,7 +1108,8 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
             const float surfaceWeight = distanceWeight(kNeighbours[i]) * likeness(plane, other, direction);
             if (surfaceWeight < 1e-3f) continue;
             const float2 otherReach = reachIn.read(pixel / kFinePixelsAcrossPixel).xy;
-            const float2 overReach = length(direction / other.inverseDepth - plane.point) * max(ownReach, otherReach);
+            const float way = length(direction / other.inverseDepth - plane.point);
+            const float2 overReach = way * narrowing * max(ownReach, otherReach);
             const float2 weight = surfaceWeight * exp(-0.5f * overReach * overReach);
             lamp += lampIn.read(pixel) * weight.xxyy;
             weightSum += weight;
