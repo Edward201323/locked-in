@@ -16,14 +16,14 @@ sys.path[:0] = [str(HERE.parent), str(HERE.parent.parent / "streamer")]
 import check_fk  # noqa: E402
 from stream_angles import format_sample  # noqa: E402
 
-MIDDLE = (0.2, 0.0)  # In metres from the first arm, and as far from the second, which faces it.
+MIDDLE = (0.2, 0.0)
 SHOULDER = 0.0388
-REST = [1.58, -93.28, 95.60, 78.73, 86.37, 0.13]  # In degrees, and how far the gripper is open.
-FOLDED = (0.02762, -1.7763029864195181, 1.5569089278723629, 1.4089265850398867, 1.7692993877991494, 0, 0.10319929408849242)  # REST in the model's own joints.
+REST = [1.58, -93.28, 95.60, 78.73, 86.37, 0.13]
+FOLDED = (0.02762, -1.7763029864195181, 1.5569089278723629, 1.4089265850398867, 1.7692993877991494, 0, 0.10319929408849242)
 BACK = [0, -40, -60, 40, -13, 0.4]
 OPEN, SHUT = 0.5, 0.0
-LOW, HIGH = 0.012, 0.09  # Of the finger tips over what the block stands on.
-WIDE, NEAR = 0.008, 0.003  # From the fixed finger to the block: when it comes down, and when the gripper shuts.
+LOW, HIGH = 0.012, 0.09
+WIDE, NEAR = 0.008, 0.003
 NOT_FOR_THE_ARM = "#w made_by 0 0 recording"
 PER_SECOND = 100
 

@@ -20,12 +20,12 @@ import test_play as Y  # noqa: E402
 import test_traced as T  # noqa: E402
 
 BESIDE = ["hold d 0.7", "hold s 0.7", "wait 0.4"]
-TOP = 3.0  # cm: how high the table is above the floor.
-FLOOR = 100 * Y.FLOOR  # cm: how high the floor is in the room.
+TOP = 3.0
+FLOOR = 100 * Y.FLOOR
 LAMP = "Desk lamp"
 LIT = ["click-on View", f"click-on Light: {LAMP}", "wait 0.1", "click-on Home"]
 PICKED = [f"click-on {LAMP}", "wait 0.1"]
-HIGH_TABLE = 45.0  # cm: one that stands on legs. Its top is where the low one has it, so the floor of its world is lower.
+HIGH_TABLE = 45.0
 LOW_FLOOR = FLOOR + TOP - HIGH_TABLE
 PALE = Y.part("table", "table", (1.4, 1.2, HIGH_TABLE / 100), (0.25, 0.0, 0.0), material="Plastic", anchored=True).replace('strength="0.65"', 'strength="0"').replace('brightness="0.8"', 'brightness="0.55"')
 FAR_ARM = Y.ARM.replace('x="0" y="0" up="0.03"', f'x="-0.2" y="0.35" up="{HIGH_TABLE / 100}"')
