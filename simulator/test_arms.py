@@ -80,6 +80,7 @@ def jobs(state: dict) -> dict:
 
 
 AT_REST = deg(M.REST)
+THERE = ["wait 0.3", "wait-for chosen_moving 0 20", "wait 0.2"]
 PLAY_ARMS = ["click-on Arm", "click-on Play the arms"]
 
 
@@ -98,6 +99,8 @@ def three_play_three_recordings(c, root, port):
         c.near(f"{of}, without physics: {name} ends in its last pose", apart(poses(ended)[name], LASTS[of]), 0, 1)
     for after, how in (("after", "without physics"), ("physics_after", "with physics")):
         c(f"{how}: one press ends all, and all stands where it stood", all(run[after][key] == before[key] for key in ("arm_poses", "places", "parts", "undo_steps")) and run[after]["jobs_on"] == "0" and run[after]["physics"] == "off", run[after]["arm_poses"])
+    c("the arms are said to be at work", ["Arms at work" in run[state]["texts"] for state in ("before", "under_way", "after")] == [False, True, False], run["under_way"]["texts"][:200])
+    c("... and nobody is told to pick a source then", "Pick a source" not in run["under_way"]["status"] + run["under_way"]["toast"], run["under_way"]["status"])
     c("with physics they play too", run["physics_under_way"]["physics"] == "playing" and all(apart(pose, AT_REST) > 5 for pose in poses(run["physics_under_way"]).values()), poses(run["physics_under_way"]))
     c("the real arm was never meant", all(run[state]["motors_on"] == "0" and run[state]["source"] == "None" for state in ("under_way", "ended", "physics_ended")), run["ended"]["source"])
 
@@ -170,8 +173,8 @@ def an_arm_is_posed(c, root, port):
     """While nothing plays the sliders and the ball change how the picked arm is placed: saved, undone, and never into the table."""
     folder = world(root, "posed", {ONE: ("",), TWO: ("",)})
     run = M.simulate(folder, port, [
-        *Y.open_scene("arms"), "wait 0.2", f"click-on {TWO}", "wait 0.1", "state start", "click-on Arm", "wait 0.2", "state page", "shot page", "wait 0.2", "slide Shoulder pan 0.7", "wait 2.5", "state turned", "slide Elbow 0.4", "wait 4", "state posed", "dragball 60 -40", "wait 2.5", "state pulled",
-        "slide Shoulder lift 1", "wait 4", "state low", "click-on Home", "click-on Undo", "wait 0.1", "state undone_1", "click-on Undo", "click-on Undo", "wait 0.1", "state undone_3", "click-on Undo", "wait 0.1", "state undone_4", "quit"], M.STUDIO)
+        *Y.open_scene("arms"), "wait 0.2", f"click-on {TWO}", "wait 0.1", "state start", "click-on Arm", "wait 0.2", "state page", "shot page", "wait 0.2", "slide Shoulder pan 0.7", *THERE, "state turned", "slide Elbow 0.4", *THERE, "state posed", "dragball 60 -40", *THERE, "state pulled",
+        "slide Shoulder lift 1", *THERE, "state low", "click-on Home", "click-on Undo", "wait 0.1", "state undone_1", "click-on Undo", "click-on Undo", "wait 0.1", "state undone_3", "click-on Undo", "wait 0.1", "state undone_4", "quit"], M.STUDIO)
     c.ran_clean(run)
     steps = lambda name: M.number(run[name], "undo_steps") - M.number(run["start"], "undo_steps")
     now = {name: poses(run[name]) for name in run.states}
@@ -212,7 +215,7 @@ def the_arm_is_sent_the_same(c, root, port, name: str, steps: list):
     """On pretend servos: while three other arms play, what the program sends to the scripts that move the real arm, and what those send to its motors, is
     byte for byte what they are sent when nothing else moves."""
     long = {"wave": M.wave(5), **{name: recording([(2, to) for _ in range(20) for to in (UP, last)]) for name, last in LASTS.items()}}
-    aside = ["click-on Arm", f"click-on {FOUR}", "wait 0.1", "slide Shoulder pan 0.1", "slide Shoulder lift 0.3", "wait 1.5", "state aside", f"click-on {ONE}", "wait 0.1"]
+    aside = [f"click-on {FOUR}", "wait 0.1", "slide Shoulder pan 0.1", "slide Shoulder lift 0.3", "wait 1.5", "state aside", f"click-on {ONE}", "wait 0.1"]
 
     def told(name: str, how: str, steps: list) -> tuple:
         others = {TWO: ("recording", "right"), THREE: ("recording", "nod"), FOUR: ("sliders",)} if how != "alone" else {TWO: ("",), THREE: ("",), FOUR: ("",)}

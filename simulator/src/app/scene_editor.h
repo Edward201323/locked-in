@@ -52,6 +52,7 @@ public:
     // While physics is on, playing or paused, or about to begin, nothing can be changed. Whatever would change something says
     // so then.
     bool allIsLocked() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
+    bool armsAreAtWork() const { return physics_.jobs.areOn(); }
     bool refusesAsPhysicsIsOn();
     bool isLocked(const Part& part) const;
     // The arm on the table the program starts with.

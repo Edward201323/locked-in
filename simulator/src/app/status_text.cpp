@@ -218,7 +218,9 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
     if (session.notice.isWarning) return session.notice;
     if (onScenePage && !armWarns) return scenePageHint(menu, editor);
     if (!session.notice.text.empty()) return session.notice;
-    if (pinned.text.empty() && isWhereArmIsUsed && hasArm) return {"Nothing is arriving. Pick a source.", false};
+    const bool isOtherArm = editor.selected() && editor.selected()->robot && !editor.selected()->followsArm;
+    const bool needsSource = isWhereArmIsUsed && hasArm && !isOtherArm && !editor.armsAreAtWork();
+    if (pinned.text.empty() && needsSource) return {"Nothing is arriving. Pick a source.", false};
     return pinned;
 }
 
@@ -231,7 +233,7 @@ void followMessages(MenuState& menu, const ArmSession& session, const SceneEdito
     Notice status = statusLine(menu, session, editor);
     if (status.text != menu.shownStatus.text) menu.statusChangedAt = frameStart;
     menu.shownStatus = std::move(status);
-    menu.shownActivity = activityLabel(session);
+    menu.shownActivity = session.source == Source::None && editor.armsAreAtWork() ? "Arms at work" : activityLabel(session);
 }
 
 Notice messageOverView(const MenuState& menu, const Toast& toast, double now) {

@@ -280,6 +280,7 @@ void writeJobs(std::ostream& out, const StateSources& from) {
     const Part* const chosen = from.hand.chosen();
     out << "chosen_arm=" << (chosen ? chosen->name : "") << "\nchosen_moved_by=" << nameOf(from.hand.movedBy(), kMovers) << "\n";
     out << "chosen_usable=" << from.hand.slidersUsable() << "\n";
+    out << "chosen_moving=" << from.hand.isMoving() << "\n";
     writePose(out, "chosen_pose", from.hand.pose());
     out << "jobs_on=" << jobs.areOn() << "\njobs_seconds=" << jobs.seconds() << "\njobs=";
     const char* separator = "";
