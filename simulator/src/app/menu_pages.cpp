@@ -777,7 +777,7 @@ void drawGrabButton(Column& column, PageContext& context, bool alsoWithoutThing)
     const auto isPressed = [&](const std::string& words, ButtonKind kind, bool enabled, const char* nameInTests) {
         const std::string shown = column.ui.shortenedTo(column.width - kRoomBeside, words, theme::textSize);
         const bool pressed = column.ui.button(column.left, column.y, column.width, kButtonHeight, nameInTests, {kind, enabled, theme::textSize, shown.c_str()});
-        column.y += kButtonHeight + kGap;
+        column.y += kButtonHeight;
         return pressed;
     };
     if (grabber.isAtWork()) {
@@ -791,7 +791,10 @@ void drawGrabButton(Column& column, PageContext& context, bool alsoWithoutThing)
             beginJobs(context);
             grabber.grab(*wanted);
         }
-        if (!whyNot.empty()) column.note(whyNot);
+        if (!whyNot.empty()) {
+            column.y += kGap;
+            column.note(whyNot);
+        }
     }
     column.sectionGap();
 }
