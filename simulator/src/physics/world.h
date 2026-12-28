@@ -197,8 +197,7 @@ private:
         bool presses = false;      // In the last step, or so far in this one.
         int stops = 0;             // How many steps in a row were cut short, as the two went too deep.
         double sinceSeconds = -1;  // Less than 0 if they have not pressed on each other yet.
-        int count = 0;
-        Push pushes[ContactPoints::kMost];
+        Few<Push, ContactPoints::kMost> pushes;
     };
     struct Supply {
         PowerSupply plan;
@@ -242,11 +241,13 @@ private:
     void touchAgainOnceApart();
     void aimAlongPaths();
     void feedMotors();
-    std::vector<NearPair> pairsThatAreNear() const;
+    std::vector<Moving> movingPieces() const;  // One for each of pieces_.
+    std::vector<NearPair> pairsThatAreNear(const std::vector<Moving>& pieces) const;
     double wayAhead(const Body& body) const;  // No point of it goes farther in a step, unless something pushes it.
-    void findContacts(std::vector<NearPair>& pairs, std::vector<Look>& looks, int part);
+    void findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>& pieces, std::vector<Look>& looks, int part);
     double farthestToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const;
-    bool findContact(NearPair& pair, const Contact* before, double seconds, Contact& contact) const;
+    bool findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
+                     Contact& contact) const;
     static void carryOver(const Contact& before, Contact& contact);
     void wakeWhatIsTouched();
     void wake(int body);

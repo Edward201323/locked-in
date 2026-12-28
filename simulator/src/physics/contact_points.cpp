@@ -14,14 +14,8 @@ struct Corner {
 };
 
 // The corners around a side, or the ends of an edge, or one point.
-struct Outline {
-    static constexpr int kMost = 64;
-    Corner corners[kMost];
-    int count = 0;
-
-    void add(uint32_t feature, Vec3 at) {
-        if (count < kMost) corners[count++] = {feature, at};
-    }
+struct Outline : Few<Corner, 64> {
+    void add(uint32_t feature, Vec3 at) { Few::add({feature, at}); }
 };
 
 uint32_t cutFeature(uint32_t from, uint32_t to, uint32_t side) {
@@ -102,11 +96,11 @@ Outline cutAlong(const Outline& outline, const Plane& side, uint32_t sideIndex, 
     const int edges = outline.count > 2 ? outline.count : outline.count - 1;
     const auto beyond = [&](const Corner& corner) { return dot(side.normal, corner.at) - side.offset; };
     for (int i = 0; i < outline.count; ++i) {
-        const Corner& corner = outline.corners[i];
+        const Corner& corner = outline[i];
         const double here = beyond(corner);
         if (here <= tolerance) kept.add(corner.feature, corner.at);
         if (i >= edges) continue;
-        const Corner& next = outline.corners[(i + 1) % outline.count];
+        const Corner& next = outline[(i + 1) % outline.count];
         const double there = beyond(next);
         if ((here <= tolerance) == (there <= tolerance)) continue;
         const double share = (here - tolerance) / (here - there);
@@ -115,16 +109,15 @@ Outline cutAlong(const Outline& outline, const Plane& side, uint32_t sideIndex, 
     return kept;
 }
 
-Outline cutToFace(Outline outline, const Shape& shape, const Shape::Face& face, double tolerance) {
+void cutToFace(Outline& outline, const Shape& shape, const Shape::Face& face, double tolerance) {
     for (int k = 0; k < face.count && outline.count > 1; ++k) {
         const Plane& side = shape.faceSides[face.first + k];
         bool isAllInside = true;
         for (int i = 0; i < outline.count; ++i) {
-            isAllInside &= dot(side.normal, outline.corners[i].at) - side.offset <= tolerance;
+            isAllInside &= dot(side.normal, outline[i].at) - side.offset <= tolerance;
         }
         if (!isAllInside) outline = cutAlong(outline, side, k, tolerance);
     }
-    return outline;
 }
 
 // The part of the outline that is over the end of a cylinder.
@@ -135,11 +128,11 @@ Outline cutToEnd(const Outline& outline, const Shape& cylinder, double tolerance
     const double edge = 1 + tolerance / std::min(cylinder.half.x, cylinder.half.y);
     const int edges = outline.count > 2 ? outline.count : 1;
     for (int i = 0; i < outline.count; ++i) {
-        const Corner& corner = outline.corners[i];
+        const Corner& corner = outline[i];
         const Vec3 from = onDisc(corner.at);
         if (dot(from, from) <= edge * edge) kept.add(corner.feature, corner.at);
         if (i >= edges) continue;
-        const Corner& next = outline.corners[(i + 1) % outline.count];
+        const Corner& next = outline[(i + 1) % outline.count];
         const Vec3 way = onDisc(next.at) - from;
         const double square = dot(way, way), half = dot(from, way), rest = dot(from, from) - 1;
         const double inRoot = half * half - square * rest;
@@ -155,10 +148,10 @@ Outline cutToEnd(const Outline& outline, const Shape& cylinder, double tolerance
     }
     if (outline.count < 3) return kept;
     // Where the rim itself is under the outline.
-    const Vec3 first = outline.corners[0].at;
+    const Vec3 first = outline[0].at;
     Vec3 normal;
     for (int i = 1; i + 1 < outline.count; ++i) {
-        normal = normal + cross(outline.corners[i].at - first, outline.corners[i + 1].at - first);
+        normal = normal + cross(outline[i].at - first, outline[i + 1].at - first);
     }
     if (std::fabs(normal.z) < 0.1 * length(normal)) return kept;
     const double around = normal.z > 0 ? 1 : -1;
@@ -168,7 +161,7 @@ Outline cutToEnd(const Outline& outline, const Shape& cylinder, double tolerance
         Vec3 rim{cylinder.half.x * std::cos(angle), cylinder.half.y * std::sin(angle), 0};
         bool isInside = true;
         for (int i = 0; i < outline.count && isInside; ++i) {
-            const Vec3 from = outline.corners[i].at, to = outline.corners[(i + 1) % outline.count].at;
+            const Vec3 from = outline[i].at, to = outline[(i + 1) % outline.count].at;
             const double inward = around * ((to.x - from.x) * (rim.y - from.y) - (to.y - from.y) * (rim.x - from.x));
             isInside = inward > tolerance * std::hypot(to.x - from.x, to.y - from.y);
         }
@@ -188,8 +181,9 @@ struct Edge {
 Edge edgeAcross(const Placed& placed, Vec3 direction) {
     const double kNearlyAcross = 0.01;
     const Shape& shape = *placed.shape;
-    const Vec3 local = intoAxesOf(placed.turn, direction);
     Edge edge;
+    if (shape.kind == Shape::Kind::Ball) return edge;
+    const Vec3 local = intoAxesOf(placed.turn, direction);
     if (shape.kind == Shape::Kind::Cylinder) {
         if (std::fabs(local.z) > kNearlyAcross) return edge;
         const Vec3 on = shape.farthest(local);
@@ -201,7 +195,7 @@ Edge edgeAcross(const Placed& placed, Vec3 direction) {
             for (int k = 0; k < face.count; ++k) {
                 const Vec3 from = shape.corners[shape.faceCorners[face.first + k]];
                 const Vec3 to = shape.corners[shape.faceCorners[face.first + (k + 1) % face.count]];
-                if (length(from - on) > 0 && length(to - on) > 0) continue;
+                if (dot(from - on, from - on) > 0 && dot(to - on, to - on) > 0) continue;
                 const double slope = std::fabs(dot(to - from, local)) / length(to - from);
                 if (slope < least) least = slope, edge = {true, from, to};
             }
@@ -220,8 +214,10 @@ void addPoint(ContactPoints& found, uint32_t feature, Vec3 onA, double gap) {
 // Two edges side by side, such as cylinders that lie next to each other. `rounding` is how much wider the gap is for
 // edges that are rounded.
 bool addAlongEdges(const Placed& a, const Placed& b, double rounding, double farthestGap, ContactPoints& found) {
-    const Edge ofA = edgeAcross(a, found.normal), ofB = edgeAcross(b, found.normal * -1);
-    if (!ofA.exists || !ofB.exists) return false;
+    const Edge ofA = edgeAcross(a, found.normal);
+    if (!ofA.exists) return false;
+    const Edge ofB = edgeAcross(b, found.normal * -1);
+    if (!ofB.exists) return false;
     const double lengthOfA = length(ofA.to - ofA.from);
     const Vec3 along = (ofA.to - ofA.from) * (1 / lengthOfA), alongB = normalize(ofB.to - ofB.from);
     if (length(cross(along, alongB)) > 0.01) return false;
@@ -269,8 +265,8 @@ void addOnFlatSide(const Placed& flat, const Placed& other, double sign, double 
     const Vec3 outward = found.normal * sign;
     Outline outline = sideTowards(*other.shape, intoAxesOf(other.turn, outward * -1));
     for (int i = 0; i < outline.count; ++i) {
-        const Vec3 inRoom = other.position + other.turn * outline.corners[i].at;
-        outline.corners[i].at = intoAxesOf(flat.turn, inRoom - flat.position);
+        const Vec3 inRoom = other.position + other.turn * outline[i].at;
+        outline[i].at = intoAxesOf(flat.turn, inRoom - flat.position);
     }
     const double tolerance = 0.001 * std::min(shape.smallestSide, other.shape->smallestSide);
     const Vec3 localOutward = intoAxesOf(flat.turn, outward);
@@ -281,18 +277,17 @@ void addOnFlatSide(const Placed& flat, const Placed& other, double sign, double 
     } else if (shape.kind != Shape::Kind::Floor) {
         const Shape::Face& face = shape.faces[faceTowards(shape, localOutward)];
         height = face.plane.offset;
-        outline = cutToFace(outline, shape, face, tolerance);
+        cutToFace(outline, shape, face, tolerance);
     }
-    ContactPoint all[Outline::kMost];
-    int count = 0;
+    Few<ContactPoint, Outline::kMost> all;
     for (int i = 0; i < outline.count; ++i) {
-        const double gap = dot(localOutward, outline.corners[i].at) - height;
+        const double gap = dot(localOutward, outline[i].at) - height;
         if (gap > farthestGap) continue;
-        const Vec3 onOther = flat.position + flat.turn * outline.corners[i].at;
+        const Vec3 onOther = flat.position + flat.turn * outline[i].at;
         const Vec3 onFlat = onOther - outward * gap;
-        all[count++] = {outline.corners[i].feature, sign > 0 ? onFlat : onOther, sign > 0 ? onOther : onFlat, gap};
+        all.add({outline[i].feature, sign > 0 ? onFlat : onOther, sign > 0 ? onOther : onFlat, gap});
     }
-    keepMostTelling(all, count, found);
+    keepMostTelling(all.items, all.count, found);
 }
 
 Vec3 normalOfFlatSide(const Placed& placed, Vec3 direction) {
@@ -311,11 +306,12 @@ ContactPoints contactPoints(const Placed& a, const Placed& b, const Nearest& nea
     // Sides that nearly face each other count as flat on each other. If only their nearest points held them, a box that
     // rocks a little would lose its foothold.
     const double kNearlyFlat = 4 * M_PI / 180, kAsFlat = 1 * M_PI / 180;
-    const auto leanOf = [](const Placed& placed, Vec3 normal) {
-        return std::acos(std::clamp(flatness(placed, normal), 0.0, 1.0));
-    };
+    const double kSurelyNotFlat = 0.99;  // The cosine of 8 degrees.
+    const double flatnessA = flatness(a, nearest.normal), flatnessB = flatness(b, nearest.normal * -1);
+    const auto leanOf = [](double flatness) { return std::acos(std::clamp(flatness, 0.0, 1.0)); };
     ContactPoints found;
-    const double leanA = leanOf(a, nearest.normal), leanB = leanOf(b, nearest.normal * -1);
+    const bool mayBeFlat = std::max(flatnessA, flatnessB) > kSurelyNotFlat;
+    const double leanA = mayBeFlat ? leanOf(flatnessA) : M_PI, leanB = mayBeFlat ? leanOf(flatnessB) : M_PI;
     if (std::min(leanA, leanB) < kNearlyFlat) {
         const auto reachOf = [](const Placed& placed) {
             return placed.shape->kind == Shape::Kind::Floor ? 1e300 : placed.shape->coreReach;

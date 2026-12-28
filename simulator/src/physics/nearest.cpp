@@ -101,7 +101,10 @@ Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double fa
             atLeast = std::max(along, 0.0) / std::sqrt(squared);
             if (atLeast > farEnough || squared - along <= (isRough ? kRough : kFine) * squared) break;
             bool isKnown = false;
-            for (int i = 0; i < mix.count; ++i) isKnown |= length(corners[i].difference - corner.difference) == 0;
+            for (int i = 0; i < mix.count; ++i) {
+                const Vec3 between = corners[i].difference - corner.difference;
+                isKnown |= dot(between, between) == 0;
+            }
             if (isKnown) break;
         }
         Mix next{1, {0}, {1}};
