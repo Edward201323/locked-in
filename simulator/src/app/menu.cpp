@@ -9,7 +9,7 @@
 #include "status_text.h"
 
 const char* const kNoWristWords =
-    "The wrist camera is on the SO-101 that follows the arm, and this world has none.";
+    "This world has no SO-101 to look from. Add one first.";
 
 namespace {
 
@@ -178,11 +178,13 @@ void SceneControls::goToPreset(ViewPreset view) {
 }
 
 void SceneControls::lookFromWrist() {
-    if (!editor.layout().arm()) {
+    if (!hand.chosen()) {
         toast = {kNoWristWords, glfwGetTime() + kToastSeconds};
-    } else if (arm.gripperLink >= 0) {
-        camera.lookFromWrist();
+        return;
     }
+    if (arm.gripperLink < 0) return;
+    if (camera.looksFromWrist()) hand.chooseNext();
+    camera.lookFromWrist();
 }
 
 void SceneControls::goToOpenedScene() {

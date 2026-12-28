@@ -174,6 +174,7 @@ void ScenePhysics::pause() {
 
 void ScenePhysics::reset() {
     waitingFor_ = WaitingFor::Nothing;
+    jobs.end();
     run_.reset();
     moved_.clear();
     opened_.clear();
@@ -183,7 +184,11 @@ void ScenePhysics::reset() {
 
 void ScenePhysics::letTimePass(double realSeconds) {
     const double kLongestPictureSeconds = 0.1;  // After a hitch things go on from where they are, and don't leap.
-    if (isPlaying()) goOn(std::min(realSeconds, kLongestPictureSeconds) * timeSpeed);
+    const double seconds = std::min(realSeconds, kLongestPictureSeconds);
+    if (isPlaying()) goOn(seconds * timeSpeed);
+    if (!playsArmsOnly()) return;
+    jobs.advance(seconds);
+    robotJoints_ = jobs.jointsOfOthers();
 }
 
 void ScenePhysics::followClock(double now) {
@@ -196,6 +201,11 @@ void ScenePhysics::leadArm(ArmLead lead) {
     if (run_ && isOtherLead) noteWhereAllIs();
 }
 
+ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
+    if (std::optional<std::vector<double>> atWork = jobs.jointsOf(part)) return {std::move(*atWork), false};
+    return robot.holds ? *robot.holds : armLead_;
+}
+
 const LedArm* ScenePhysics::follower() const {
     if (!run_) return nullptr;
     for (const auto& [part, robot] : run_->robots) {
@@ -205,12 +215,15 @@ const LedArm* ScenePhysics::follower() const {
 }
 
 std::optional<std::vector<double>> ScenePhysics::armJoints() const {
+    if (!run_) return jobs.jointsOfFollower();
     if (!follower() || (armLead_.isMeasured && !run_->isPlaying)) return std::nullopt;
     return follower()->jointsShown(run_->playback);
 }
 
-std::vector<double> ScenePhysics::motorLoads() const {
-    return follower() ? follower()->loads() : std::vector<double>{};
+std::vector<double> ScenePhysics::motorLoadsOf(int robot) const {
+    if (!run_) return {};
+    const auto found = run_->robots.find(robot);
+    return found != run_->robots.end() ? found->second.arm.loads() : std::vector<double>{};
 }
 
 std::vector<PartTouch> ScenePhysics::touchesSeenFrom(Vec3 eye) const {
@@ -231,7 +244,9 @@ std::vector<PartTouch> ScenePhysics::touchesSeenFrom(Vec3 eye) const {
 
 void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     if (run_) return;
-    SceneBodies bodies = bodiesOf(placed, armLead_.joints);
+    SceneLayout atWork = placed;
+    for (const auto& [part, joints] : jobs.jointsOfOthers()) atWork.find(part)->joints = joints;
+    SceneBodies bodies = bodiesOf(atWork, jobs.jointsOfFollower().value_or(armLead_.joints));
     run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.openables),
                std::move(bodies.robots), std::move(bodies.ownerOfBody)};
     noteWhereAllIs();
@@ -239,7 +254,8 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
 
 void ScenePhysics::goOn(double seconds) {
     run_->playback.advance(seconds, [this](physics::World& world) {
-        for (auto& [part, robot] : run_->robots) robot.arm.beforeStep(world, robot.holds ? *robot.holds : armLead_);
+        jobs.advance(physics::World::kStepSeconds);
+        for (auto& [part, robot] : run_->robots) robot.arm.beforeStep(world, leadOf(part, robot));
     });
     run_->seconds += seconds;
     noteWhereAllIs();

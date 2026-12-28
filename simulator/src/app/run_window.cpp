@@ -19,6 +19,7 @@
 #include "../renderer.h"
 #include "../udp.h"
 #include "../ui.h"
+#include "arm_in_hand.h"
 #include "arm_session.h"
 #include "captures.h"
 #include "choose_files.h"
@@ -182,6 +183,11 @@ std::optional<std::vector<double>> armSlidersMoved(const ArmSession& session, co
     return modelJointsFor(arm, session.screenArm.arm.pose);
 }
 
+std::string wristWords(const SceneLayout& layout, const Part* chosen) {
+    const auto robots = std::count_if(layout.parts.begin(), layout.parts.end(), [](const Part& part) { return part.robot != nullptr; });
+    return robots > 1 && chosen ? "Wrist of " + chosen->name : "Wrist";
+}
+
 int reportScreenshot(const std::string& path, bool saved) {
     if (path.empty()) return 0;
     if (!saved) {
@@ -244,8 +250,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()))) leaveRecordingPages(menu);
         recordings.rescanIfDue(now);
     };
+    ArmInHand hand(arm, meshFiles, armOnScreen, session, collision, editor, physics);
     SceneControls sceneControls{camera, renderer, captures, tableGrid, lightRig, toast, arm, collision, armOnScreen,
-                                editor, physics, touches};
+                                editor, physics, touches, hand};
 
     if (interactive && options.followLiveArm) {
         session.start(Source::LiveArm);
@@ -278,7 +285,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         return base ? inWorld(*base, links) : std::vector<Mat4>{};
     };
     const auto takeTargetAlong = [&] {
-        if (const std::optional<Mat4> base = roomFromArm()) followBase(target, *base);
+        if (const std::optional<Mat4> base = hand.roomFromBase()) followBase(target, *base);
     };
     std::vector<Mat4> linkPosesInRoom = inRoom(linkPoses);
     const auto idOfArm = [&] { return layout.arm() ? layout.arm()->id : 0; };
@@ -293,7 +300,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armFromSamples, armOnScreen,
                                     receiver, session, target, menu, recordings, camera, tableGrid, lightRig,
                                     captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
-                                    physics, touches};
+                                    physics, touches, hand};
     TestScript testScript(options.testInput,
                           {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, physics, stateSources});
 
@@ -329,8 +336,13 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const ViewSize view = viewSize(interactive, menuOpenThisFrame, windowPoints);
 
         camera.followGlide(frameStart, wheelNotches != 0 && !pointerOnMenu, input.scrollGestureBeganAt);
+        const Part* const handBefore = hand.chosen();
+        hand.beginFrame();
+        if (hand.chosen() != handBefore) target.grabbed = false;
         takeTargetAlong();
-        const bool targetActive = arm.tipLink >= 0 && session.slidersUsable() && layout.arm();
+        const bool followsHere = hand.movedBy() == ArmInHand::MovedBy::Session;
+        const bool ballWanted = followsHere || hand.movedBy() == ArmInHand::MovedBy::Job || (menu.open && menu.section == Section::Arm);
+        const bool targetActive = arm.tipLink >= 0 && ballWanted && hand.slidersUsable() && hand.chosen();
         // From the wrist the mouse holds nothing: what is dragged could move the arm, and with it the camera, and so run away.
         const bool mouseMayHold = !camera.looksFromWrist();
         const TargetGrab grab = grabOrReleaseTarget(target, targetActive && mouseMayHold, pointer, pointerOnMenu,
@@ -358,22 +370,24 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             stats.sampleDrawn(lastSample);
         }
         if (targetActive && target.grabbed) {
-            dragTargetWithMouse(target, pointer, camera, view, collision, wheelNotches);
+            dragTargetWithMouse(target, pointer, camera, view, hand.collision(), wheelNotches);
             wheelNotches = 0;
-            const bool goalMoved = pullArmToTarget(target, arm, collision, session.sliders);
-            if (goalMoved && session.source == Source::DriveArm) session.sendPose(session.sliders.goal);
+            const bool goalMoved = pullArmToTarget(target, arm, hand.collision(), hand.sliders());
+            if (goalMoved && followsHere && session.source == Source::DriveArm) session.sendPose(session.sliders.goal);
         } else if (targetActive) {
-            const bool mayChangePose = session.source != Source::DriveArm;
+            const bool mayChangePose = !followsHere || session.source != Source::DriveArm;
             if (grab.releasedNow && mayChangePose) {
-                reachTargetFromAnotherPose(target, arm, collision, session.sliders);
+                reachTargetFromAnotherPose(target, arm, hand.collision(), hand.sliders());
             }
-            moveTargetToTip(target, arm, session.sliders.goal);
+            moveTargetToTip(target, arm, hand.sliders().goal);
         }
         target.shown = targetActive && !camera.looksFromWrist();
         dragWithTool(menu.inHand, pointer, camera, view, editor);
-        if (!pointer.down && !ui.editing()) editor.editsEnded();
-        session.stepScreenArm(frameStart, target.grabbed, toast);
+        session.stepScreenArm(frameStart, followsHere && target.grabbed, toast);
+        hand.step(frameStart, target.grabbed, toast);
+        if (!pointer.down && !ui.editing() && !hand.isMoving()) editor.editsEnded();
 
+        if (session.source != Source::None) physics.jobs.leaveFollowerToSession();
         physics.leadArm({armFromSamples.modelJoints, session.followsRealArm()});
         physics.prepare(layout);
         physics.followClock(frameStart);
@@ -383,7 +397,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         linkPosesInRoom = inRoom(linkPoses);
         takeTargetAlong();
         tippingNews.follow(physics, layout, frameStart, toast);
-        if (arm.gripperLink >= 0 && !linkPosesInRoom.empty()) camera.followGripper(linkPosesInRoom[arm.gripperLink]);
+        const std::vector<Mat4> linksInHand = hand.linksInRoom();
+        if (arm.gripperLink >= 0 && !linksInHand.empty()) camera.followGripper(linksInHand[arm.gripperLink]);
         camera.followArm();
         const Viewpoint from = camera.viewpoint();
         touches.now = touches.wanted ? physics.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
@@ -456,10 +471,11 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             followMessages(menu, session, editor, stats.readings,
                            collision.surfacePenetrationMetres(linkPoses).value_or(0), frameStart);
             const MenuFrame menuFrame{frameStart, keys, menuOpenThisFrame, view, windowPoints.width, stats.readings};
-            const Vec3 tip = target.shown ? tipPosition(arm, linkPosesInRoom) : Vec3{};
+            const Vec3 tip = target.shown ? tipPosition(arm, linksInHand) : Vec3{};
             const bool isPickShown = scenePageIsShown(menu) && editor.selected();
             drawTouches(ui, touches.now, isPickShown ? editor.selected()->id : 0, camera, view);
-            drawOverlay(ui, menuFrame, menu, session, toast, renderProgress, target, tip, camera, camera.axes());
+            drawOverlay(ui, menuFrame, menu, session, toast, renderProgress, target, tip, camera, camera.axes(),
+                        wristWords(layout, hand.chosen()));
             const bool partMarksWanted = scenePageIsShown(menu) && !camera.looksFromWrist();
             if (partMarksWanted) drawPartMarks(ui, editor, viewOfScene, pointer, menu.inHand);
             drawMenu(ui, menuFrame, menu, session, recordings, sceneControls, target, wheelNotches);

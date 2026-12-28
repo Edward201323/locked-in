@@ -15,6 +15,12 @@ const double kGiveUpReturningAfterSeconds = 60;
 
 }
 
+std::string blockedWords(const ArmCollision& collision, const std::vector<Mat4>& linkPoses) {
+    const double intoSurface = std::max(collision.surfacePenetrationWithMarginMetres(linkPoses), 0.0);
+    const bool blockedByItself = collision.selfPenetrationWithMarginMetres(linkPoses) > intoSurface;
+    return blockedByItself ? "The arm is in its own way" : "The table is in the way";
+}
+
 void ArmSession::sendScreenArmToRest() {
     if (returnToRest != ReturnToRest::NotAsked) return;
     returnToRest = ReturnToRest::ScreenArmReturning;
@@ -75,9 +81,7 @@ void ArmSession::tellScriptToQuit() {
 
 std::string ArmSession::blockedMessage(const Pose& blockedPose) const {
     const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJointsFor(arm_, blockedPose));
-    const double intoSurface = std::max(collision_.surfacePenetrationWithMarginMetres(linkPoses), 0.0);
-    const bool blockedByItself = collision_.selfPenetrationWithMarginMetres(linkPoses) > intoSurface;
-    return blockedByItself ? "The arm is in its own way" : "The table is in the way";
+    return blockedWords(collision_, linkPoses);
 }
 
 void ArmSession::sendPose(const Pose& pose) {

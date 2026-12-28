@@ -33,6 +33,7 @@ const size_t kLongestName = 60;
 const char* const kShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "box_with_lid", "cabinet_with_door", "cabinet_with_drawer",
                                    "stl", "table", "so101"};
 const char* const kMovesNames[] = {"light", "normal", "stiff"};
+const char* const kJobNames[] = {"hold_still", "sliders", "recording"};
 const char* const kHingeSideNames[] = {"right", "left"};
 
 const char* nameOf(PartShape shape) {
@@ -130,6 +131,8 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
         element->SetAttribute("follows_arm", part.followsArm);
         if (!part.followsArm) element->SetAttribute("joints", textOf(part.joints).c_str());
         element->SetAttribute("anchored", part.isAnchored);
+        if (part.job.kind != ArmJob::Kind::HoldStill) element->SetAttribute("job", kJobNames[static_cast<int>(part.job.kind)]);
+        if (part.job.kind == ArmJob::Kind::Recording) element->SetAttribute("recording", part.job.recording.c_str());
         addColor(element, part);
         return;
     }
@@ -270,6 +273,12 @@ std::vector<double> jointsFrom(Attributes& attributes, size_t count) {
     return joints;
 }
 
+ArmJob jobFrom(Attributes& attributes) {
+    ArmJob job{attributes.oneOf<ArmJob::Kind>("job", kJobNames), ""};
+    if (job.kind == ArmJob::Kind::Recording) job.recording = attributes.text("recording");
+    return job;
+}
+
 std::optional<PartShape> shapeNamed(const std::string& name) {
     const auto found = std::find(std::begin(kShapeNames), std::end(kShapeNames), name);
     if (found == std::end(kShapeNames)) return std::nullopt;
@@ -338,6 +347,7 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
         const bool isFromBeforeColoredRobots = !element.Attribute("painted");
         part.isPainted = !isFromBeforeColoredRobots && attributes.flag("painted");
         if (!isFromBeforeColoredRobots) part.color = colorFrom(attributes);
+        if (element.Attribute("job")) part.job = jobFrom(attributes);
         return part;
     }
     if (part.shape == PartShape::Stl) file = attributes.text("file");

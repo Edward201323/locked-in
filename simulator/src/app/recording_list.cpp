@@ -109,6 +109,11 @@ std::string RecordingList::pathOf(const std::string& name) const {
     return std::filesystem::absolute(path).string();
 }
 
+std::string RecordingList::pathToPlay(const std::string& name) const {
+    const std::string ofWorld = pathOf(name);
+    return std::filesystem::exists(ofWorld) ? ofWorld : std::filesystem::absolute(ofNoWorld_ / (name + ".txt")).string();
+}
+
 bool RecordingList::isTaken(const std::string& name) const {
     return comesWithProgram(name) || std::filesystem::exists(pathOf(name));
 }

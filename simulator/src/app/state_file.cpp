@@ -265,9 +265,38 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     }
     out << "\n";
     out << "motor_loads=";
-    const std::vector<double> loads = physics.motorLoads();
+    const Part* const follower = from.editor.layout().arm();
+    const std::vector<double> loads = follower ? physics.motorLoadsOf(follower->id) : std::vector<double>{};
     for (const ArmToModelJoint& map : from.arm.jointMaps) {
         if (!loads.empty()) out << loads[map.modelJoint] * 100 << " ";
+    }
+    out << "\n";
+}
+
+void writeJobs(std::ostream& out, const StateSources& from) {
+    const char* const kNames[] = {"hold_still", "sliders", "recording"};
+    const char* const kMovers[] = {"nothing", "session", "job", "placing"};
+    const ArmJobs& jobs = from.physics.jobs;
+    const Part* const chosen = from.hand.chosen();
+    out << "chosen_arm=" << (chosen ? chosen->name : "") << "\nchosen_moved_by=" << nameOf(from.hand.movedBy(), kMovers) << "\n";
+    out << "chosen_usable=" << from.hand.slidersUsable() << "\n";
+    writePose(out, "chosen_pose", from.hand.pose());
+    out << "jobs_on=" << jobs.areOn() << "\njobs_seconds=" << jobs.seconds() << "\njobs=";
+    const char* separator = "";
+    for (const Part& part : from.editor.layout().parts) {
+        if (!part.robot) continue;
+        out << separator << part.name << ":" << nameOf(part.job.kind, kNames) << ":" << part.job.recording;
+        separator = "|";
+    }
+    out << "\narm_poses=";
+    separator = "";
+    for (const Part& part : from.editor.layout().parts) {
+        if (!part.robot) continue;
+        const auto now = from.physics.robotJoints().find(part.id);
+        const std::vector<double>& joints = part.followsArm ? from.armOnScreen.modelJoints : now != from.physics.robotJoints().end() ? now->second : part.joints;
+        out << separator << part.name << ":";
+        for (int k = 0; k < kJointCount; ++k) out << (k ? " " : "") << poseValueFor(from.arm, k, joints);
+        separator = "|";
     }
     out << "\n";
 }
@@ -325,6 +354,7 @@ void writeState(std::ostream& out, const StateSources& from) {
     writeView(out, from);
     writeScene(out, from);
     writePhysics(out, from);
+    writeJobs(out, from);
     writeStats(out, from);
     writeTracing(out, from.renderer.progress(), from.tracedViews);
 }

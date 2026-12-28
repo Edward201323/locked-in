@@ -3073,7 +3073,7 @@ def build_robots(c, root, port):
     plain = simulate(folder, port, ["click-on Arm", "untick Move the real arm", *sliders, "state posed", "quit"], STUDIO)
     run = simulate(folder, port, [
         "click-on Arm", "untick Move the real arm", "click-on Home", *table_with(width=120, depth=80), "click-on SO-101", *typed("Turn about Z", "90"), *typed("Part X", "15"), *from_toolbox("SO-101"), *typed("Part X", "-35"), *typed("Part Y", "0"),
-        "click-on Arm", "key 3", THERE, "key 2", THERE, "wait 0.5", "shot before", "wait 0.2", *sliders, "state posed", "shot after", "wait 0.2", "dragball 0 -60", "wait 3", "state ball_dragged", "quit"], STUDIO)
+        "click-on SO-101", "click-on Arm", "key 3", THERE, "key 2", THERE, "wait 0.5", "shot before", "wait 0.2", *sliders, "state posed", "shot after", "wait 0.2", "dragball 0 -60", "wait 3", "state ball_dragged", "quit"], STUDIO)
     c.ran_clean(plain)
     c.ran_clean(run)
     x, y, z = numbers(plain["posed"], "ik_target")
@@ -3226,7 +3226,7 @@ def view_without_arm(c, root, port):
     folder = make_folder(root, "view-without-arm", {})
     views = {"home": "key 1", "front": "key 2", "side": "key 3", "top": "key 4"}
     look = lambda when: [step for name, key in views.items() for step in (key, THERE, f"state {name}_{when}")]
-    why = "The wrist camera is on the SO-101 that follows the arm, and this world has none."
+    why = "This world has no SO-101 to look from. Add one first."
     run = simulate(folder, port, [
         "wait 0.3", *look("at_start"), *DELETE_ARM, *look("gone_at_start"), "key cmd-z", "click-on SO-101", *typed("Turn about Z", "90"), *typed("Part X", "12"), *look("moved"), *DELETE_ARM, *look("gone"),
         "key 5", "wait 0.1", "state wrist_key", "click-on View", "wait 0.1", "state view", "click-on Wrist (5)", "wait 0.3", "state wrist_button", "shot wrist_button", "click-on Home", "key cmd-z",
@@ -3238,7 +3238,7 @@ def view_without_arm(c, root, port):
         c(f"{name}: ... also after the arm had been moved", camera(f"{name}_gone") == camera(f"{name}_moved") != camera(f"{name}_at_start"), (camera(f"{name}_moved"), camera(f"{name}_gone")))
     c("the key for the wrist does nothing, and says why", run["wrist_key"]["from_wrist"] == "0" and run["wrist_key"]["toast"] == why and camera("wrist_key") == camera("top_gone"), (run["wrist_key"]["from_wrist"], run["wrist_key"]["toast"]))
     c("... and so does its button", run["wrist_button"]["from_wrist"] == "0" and run["wrist_button"]["toast"] == why, (run["wrist_button"]["from_wrist"], run["wrist_button"]["toast"]))
-    c("the View page says it without being asked", "wrist camera is on the SO-101" in " ".join(text.words for text in texts(run["view"])), run["view"]["texts"])
+    c("the View page says it without being asked", why in " ".join(text.words for text in texts(run["view"])), run["view"]["texts"])
     is_tidy(c, "the View page", run["view"])
     c("from the wrist, deleting the arm leads to the free view", run["on_wrist"]["from_wrist"] == "1" and run["at_once"]["from_wrist"] == "0", (run["on_wrist"]["from_wrist"], run["at_once"]["from_wrist"]))
     c("... which glides", run["at_once"]["gliding"] == "1", run["at_once"]["gliding"])

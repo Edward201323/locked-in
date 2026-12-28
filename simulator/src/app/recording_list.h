@@ -23,6 +23,7 @@ public:
     bool addThoseOfNoWorld(std::string& error);
 
     std::string pathOf(const std::string& name) const;
+    std::string pathToPlay(const std::string& name) const;
     bool comesWithProgram(const std::string& name) const;
     bool isTaken(const std::string& name) const;
     std::string nextTakeName() const;

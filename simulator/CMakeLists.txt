@@ -98,6 +98,8 @@ target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 add_executable(simulator
   src/main.cpp
   src/app/arm_collision.cpp
+  src/app/arm_in_hand.cpp
+  src/app/arm_jobs.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
@@ -219,6 +221,7 @@ add_executable(simulator_tests
   tests/scene_tests.cpp
   tests/scene_physics_tests.cpp
   tests/loose_scene_tests.cpp
+  tests/arm_jobs_tests.cpp
   tests/openable_part_tests.cpp
   tests/part_touches_tests.cpp
   tests/placement_tests.cpp
@@ -228,6 +231,7 @@ add_executable(simulator_tests
   tests/table_tests.cpp
   tests/default_world_tests.cpp
   src/app/arm_collision.cpp
+  src/app/arm_jobs.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
@@ -284,6 +288,7 @@ target_compile_definitions(simulator_tests PRIVATE
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   TEST_NORMALS="${NORMALS_FILE}"
   TEST_DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
+  TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   DEFAULT_URDF=""
   DEFAULT_JOINT_MAP=""
   DEFAULT_FONT=""

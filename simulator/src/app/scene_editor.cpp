@@ -145,7 +145,9 @@ bool SceneEditor::isLocked(const Part& part) const {
 }
 
 bool SceneEditor::refusesAsPhysicsIsOn() {
-    if (allIsLocked()) notice = {"While physics is on, the world cannot be changed. Reset physics first.", true};
+    const char* const whyNot = physics_.playsArmsOnly() ? "While the arms play, the world cannot be changed. Reset first."
+                                                        : "While physics is on, the world cannot be changed. Reset physics first.";
+    if (allIsLocked()) notice = {whyNot, true};
     return allIsLocked();
 }
 
@@ -247,6 +249,16 @@ void SceneEditor::takeLastStepBack() {
     selectedId_ = step.selectedId;
     openEdit_ = kWholeEdit;
     notice = {};
+}
+
+void SceneEditor::recordingWasRenamed(const std::string& from, const std::string& to) {
+    const auto renameIn = [&](SceneLayout& layout) {
+        for (Part& part : layout.parts) {
+            if (part.job.recording == from) part.job.recording = to;
+        }
+    };
+    renameIn(layout_);
+    for (auto step = undoSteps_.rbegin(); step != undoSteps_.rend() && !step->sceneLeft; ++step) renameIn(step->layout);
 }
 
 void SceneEditor::editsEnded() {
@@ -490,6 +502,7 @@ void SceneEditor::addShape(PartShape shape) {
         part.robot = robot_;
         part.followsArm = !layout_.arm();
         if (!part.followsArm) part.joints = robot_->foldedJoints;
+        if (!part.followsArm) part.job.kind = ArmJob::Kind::Sliders;
         if (part.followsArm && !isTaken(start.name)) part.name = start.name;
         placement_.setArmJoints(armOnScreen_.modelJoints);
     }

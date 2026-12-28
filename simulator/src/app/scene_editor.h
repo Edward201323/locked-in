@@ -51,7 +51,7 @@ public:
     void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
     // While physics is on, playing or paused, or about to begin, nothing can be changed. Whatever would change something says
     // so then.
-    bool allIsLocked() const { return physics_.isOn() || physics_.isWaiting(); }
+    bool allIsLocked() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
     bool refusesAsPhysicsIsOn();
     bool isLocked(const Part& part) const;
     // The arm on the table the program starts with.
@@ -74,6 +74,8 @@ public:
     bool canUndo() const { return !undoSteps_.empty(); }
     size_t undoStepCount() const { return undoSteps_.size(); }
     void undo();
+
+    void recordingWasRenamed(const std::string& from, const std::string& to);
 
     // Once a frame, before what follows is asked for.
     void lookAtScene(double now);

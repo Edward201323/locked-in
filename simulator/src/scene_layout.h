@@ -29,6 +29,12 @@ struct Opening {
     PartColor color;  // Of the lid, the door or the drawer. The frame has the part's own.
 };
 
+struct ArmJob {
+    enum class Kind { HoldStill, Sliders, Recording };
+    Kind kind = Kind::HoldStill;
+    std::string recording;
+};
+
 // Everything in a scene is a part, the table and the arm too.
 struct Part {
     int id = 0;  // Tells parts apart while the program runs. Not saved.
@@ -40,6 +46,7 @@ struct Part {
     std::shared_ptr<const RobotModel> robot;
     bool followsArm = false;     // At most one robot in the scene does: it moves as the real arm, a recording or the sliders do.
     std::vector<double> joints;  // How any other robot stands.
+    ArmJob job;
 
     // Along the part's own axes, before it is turned. Of a part that opens: while it is shut, and without its handle.
     Vec3 sizeMetres{0.04, 0.04, 0.04};

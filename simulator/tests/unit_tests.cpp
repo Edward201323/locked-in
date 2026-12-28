@@ -30,6 +30,7 @@
 #include "ik.h"
 #include "jointmap.h"
 #include "kinematics.h"
+#include "arm_jobs_tests.h"
 #include "loose_scene_tests.h"
 #include "openable_part_tests.h"
 #include "part_touches_tests.h"
@@ -3514,6 +3515,10 @@ int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
     std::signal(SIGINT, SIG_DFL);
 
+    if (argc == 2 && std::string(argv[1]) == "--timing-of-arms") {
+        printTimesOfArmsAtWork();
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "--timing") {
         printTimesOfDefaultWorlds();
         printTimeOfTouches();
@@ -3553,6 +3558,7 @@ int main(int argc, char** argv) {
         {"default worlds", [&] { testDefaultWorlds(); }},
         {"scene physics", [&] { testScenePhysics(scratch); }},
         {"loose", [&] { testLooseScenes(); }},
+        {"arm jobs", [&] { testArmJobs(scratch); }},
         {"touches", [&] { testPartTouches(); }},
         {"openable", [&] { testOpenableParts(scratch); }},
         {"session", [&] { testSession(scratch); }},

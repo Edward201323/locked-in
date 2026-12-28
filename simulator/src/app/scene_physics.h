@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 
+#include "arm_jobs.h"
 #include "led_arm.h"
 #include "part_touches.h"
 #include "physics/openable.h"
@@ -13,8 +14,6 @@
 
 // From the axes of parts to the room, by the parts' ids.
 using PartPlaces = std::map<int, Mat4>;
-// An angle for each joint, by the parts' ids.
-using RobotJoints = std::map<int, std::vector<double>>;
 
 // A lid, a door or a drawer: from its own axes to the room, and from 0 to 1 how far it is open.
 struct Opened {
@@ -48,11 +47,13 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
 class ScenePhysics {
 public:
     double timeSpeed = 1;
+    ArmJobs jobs;
 
     bool isOn() const { return run_.has_value(); }
     bool isPlaying() const { return run_ && run_->isPlaying; }
     // For the pieces of an STL part. It goes on by itself once they are ready, and reset calls it off.
     bool isWaiting() const { return waitingFor_ != WaitingFor::Nothing; }
+    bool playsArmsOnly() const { return !run_ && !isWaiting() && jobs.areOn(); }
     double seconds() const { return run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }  // The parts that can move, while it is on.
     const OpenedPlaces& opened() const { return opened_; }  // Also of parts that are anchored, while it is on.
@@ -68,7 +69,7 @@ public:
     // Where physics has the arm: an angle for each of its joints. None while it is off, and while it is paused beside the real
     // arm, which goes on.
     std::optional<std::vector<double>> armJoints() const;
-    std::vector<double> motorLoads() const;  // By joint, from 0 to 1. None if physics has no motors to move.
+    std::vector<double> motorLoadsOf(int robot) const;  // By joint, from 0 to 1. None if physics has no motors to move.
     // Where things press on each other now. It is worked out for each call and changes nothing. None while it is off.
     std::vector<PartTouch> touchesSeenFrom(Vec3 eye) const;
 
@@ -96,6 +97,7 @@ private:
     void noteWhereAllIs();
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
+    ArmLead leadOf(int part, const SceneRobot& robot) const;
     const LedArm* follower() const;  // If physics is on and has it.
 
     double clock_ = 0;

@@ -9,6 +9,7 @@
 #include "../renderer.h"
 #include "../scene_layout.h"
 #include "../ui.h"
+#include "arm_in_hand.h"
 #include "arm_model.h"
 #include "arm_session.h"
 #include "captures.h"
@@ -57,6 +58,7 @@ struct BuildState {
 
     std::string search;
     std::string toolboxSearch;
+    ListScroll jobScroll;
     std::set<int> openRobots;  // Those that show their joints.
     std::optional<Joint> pickedJoint;
     std::set<std::string> foldedSections;
@@ -168,6 +170,7 @@ struct SceneControls {
     SceneEditor& editor;
     ScenePhysics& physics;
     TouchesShown& touches;
+    ArmInHand& hand;
 };
 
 struct MenuFrame {

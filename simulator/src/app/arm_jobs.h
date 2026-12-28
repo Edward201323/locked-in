@@ -1,0 +1,61 @@
+#pragma once
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../scene_layout.h"
+#include "arm_model.h"
+
+using RobotJoints = std::map<int, std::vector<double>>;
+using RecordingPaths = std::function<std::string(const std::string& name)>;
+
+class RecordedMoves {
+public:
+    static std::shared_ptr<const RecordedMoves> from(const std::string& path, const Arm& arm);
+
+    double seconds() const { return moments_.back().seconds; }
+    std::vector<double> jointsAt(double seconds) const;
+
+private:
+    struct Moment {
+        double seconds;
+        std::vector<double> joints;
+    };
+    std::vector<Moment> moments_;
+};
+
+class ArmJobs {
+public:
+    std::vector<std::string> beginUnlessOn(const SceneLayout& placed, const std::vector<double>& followerJoints,
+                                           const Arm& arm, const RecordingPaths& pathOf);
+    void end() { *this = {}; }
+    void leaveFollowerToSession();
+
+    bool areOn() const { return !atWork_.empty(); }
+    bool isPlaying(int part) const;
+    bool isLed(int part) const;
+    void lead(int part, const std::vector<double>& joints);
+    void advance(double seconds) { seconds_ += seconds; }
+    double seconds() const { return seconds_; }
+    double secondsUntilAllHaveEnded() const;
+
+    std::optional<std::vector<double>> jointsOf(int part) const;
+    std::optional<std::vector<double>> jointsOfFollower() const { return jointsOf(follower_); }
+    RobotJoints jointsOfOthers() const;
+
+private:
+    struct AtWork {
+        std::vector<double> joints;
+        std::shared_ptr<const RecordedMoves> plays;
+    };
+    std::vector<double> jointsNow(const AtWork& arm) const;
+
+    std::map<int, AtWork> atWork_;
+    int follower_ = 0;
+    double seconds_ = 0;
+    double recordingsBeginAt_ = 0;
+};

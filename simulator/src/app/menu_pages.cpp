@@ -52,10 +52,12 @@ SliderNote loadOf(const std::vector<double>& motorLoads, const Arm& arm, int joi
 // While they cannot be dragged they stand where the arm on screen is.
 void drawServos(Column& column, PageContext& context) {
     ArmSession& session = context.session;
-    Sliders& sliders = session.sliders;
-    const std::vector<double> motorLoads = context.sceneControls.physics.motorLoads();
-    const bool usable = session.slidersUsable();
-    const Pose& shown = usable ? sliders.goal : context.sceneControls.armOnScreen.pose;
+    ArmInHand& hand = context.sceneControls.hand;
+    Sliders& sliders = hand.sliders();
+    const Part* const robot = hand.chosen();
+    const std::vector<double> motorLoads = robot ? context.sceneControls.physics.motorLoadsOf(robot->id) : std::vector<double>{};
+    const bool usable = hand.slidersUsable();
+    const Pose shown = usable ? sliders.goal : hand.pose();
     column.caption("Servos", motorLoads.empty() ? "" : "Load");
     bool moved = false;
     for (int k = 0; k < kJointCount; ++k) {
@@ -67,7 +69,8 @@ void drawServos(Column& column, PageContext& context) {
         }
         column.y += kSliderHeight;
     }
-    if (moved && session.source == Source::DriveArm) session.sendPose(sliders.goal);
+    const bool isTheRealOne = hand.movedBy() == ArmInHand::MovedBy::Session && session.source == Source::DriveArm;
+    if (moved && isTheRealOne) session.sendPose(session.sliders.goal);
     column.sectionGap();
 }
 
@@ -192,20 +195,21 @@ void drawNewRecordingPage(Column& column, PageContext& context) {
 }
 
 void renameSelectedRecording(const std::string& name, MenuState& menu, ArmSession& session,
-                             RecordingList& recordings) {
+                             RecordingList& recordings, SceneEditor& editor) {
     if (session.refusesAsWorldIsChanging()) return;
     std::string error;
     if (!renameWithoutReplacing(recordings.pathOf(menu.selectedRecording), recordings.pathOf(name), error)) {
         session.notice = {"Could not rename " + menu.selectedRecording + ": " + error, true};
     } else {
         session.notice = {"Renamed " + menu.selectedRecording + " to " + name + ".", false};
+        editor.recordingWasRenamed(menu.selectedRecording, name);
         menu.selectedRecording = name;
     }
     menu.nameField = menu.selectedRecording;
     recordings.rescanNextFrame();
 }
 
-void drawNameField(Column& column, MenuState& menu, ArmSession& session, RecordingList& recordings) {
+void drawNameField(Column& column, MenuState& menu, ArmSession& session, RecordingList& recordings, SceneEditor& editor) {
     const FieldResult nameResult = column.ui.textField(kRenameField, column.left + kValueLeft, column.y,
                                                        column.width - kValueLeft, menu.nameField, kLongestSavedName);
     column.y += kFieldHeight + kGap;
@@ -226,7 +230,7 @@ void drawNameField(Column& column, MenuState& menu, ArmSession& session, Recordi
     } else if (save && recordings.isTaken(name)) {
         session.notice = nameTakenNotice(name);
     } else if (save) {
-        renameSelectedRecording(name, menu, session, recordings);
+        renameSelectedRecording(name, menu, session, recordings, editor);
     }
 }
 
@@ -286,7 +290,7 @@ void drawSelectedRecordingPage(Column& column, PageContext& context) {
     const bool idle = session.source == Source::None;
     const bool comesWithProgram = context.recordings.comesWithProgram(menu.selectedRecording);
     if (idle && !comesWithProgram) {
-        drawNameField(column, menu, session, context.recordings);
+        drawNameField(column, menu, session, context.recordings, context.sceneControls.editor);
     } else {
         const double room = column.width - kValueLeft;
         ui.textInRow(column.left + kValueLeft, column.y, kFieldHeight,
@@ -623,14 +627,90 @@ void drawPinned(Column& column, PageContext& context) {
     column.y += kSectionGap - kGap;
 }
 
+std::string jobWords(const ArmJob& job) {
+    switch (job.kind) {
+        case ArmJob::Kind::HoldStill:
+            return "Holds still";
+        case ArmJob::Kind::Sliders:
+            return "Sliders";
+        case ArmJob::Kind::Recording:
+            return job.recording;
+    }
+}
+
+namespace {
+
+void drawArmsAtWork(Column& column, PageContext& context) {
+    const double kEdge = 10;
+    Ui& ui = column.ui;
+    ArmInHand& hand = context.sceneControls.hand;
+    ScenePhysics& physics = context.sceneControls.physics;
+    SceneEditor& editor = context.sceneControls.editor;
+    std::vector<const Part*> robots;
+    for (const Part& part : editor.layout().parts) {
+        if (part.robot) robots.push_back(&part);
+    }
+    const bool someHaveJobs = std::any_of(robots.begin(), robots.end(), [](const Part* robot) { return robot->job.kind != ArmJob::Kind::HoldStill; });
+    if (robots.size() < 2 && !someHaveJobs) return;
+    std::optional<int> picked;
+    for (const Part* const robot : robots) {
+        const bool isChosen = robot == hand.chosen();
+        const std::string job = ui.shortenedTo(column.width / 2 - kEdge, jobWords(robot->job), theme::smallTextSize);
+        const double nameWidth = column.width - ui.textWidth(job, theme::smallTextSize) - 2 * kEdge;
+        if (ui.row(column.left, column.y, column.width, kRowHeight, robot->name, isChosen, true, nameWidth)) picked = robot->id;
+        ui.textEndingAt(column.left + column.width - kEdge, column.y, kRowHeight, job, theme::smallTextSize,
+                        isChosen ? theme::onAccent : theme::dim);
+        column.y += kRowHeight;
+    }
+    if (picked) {
+        editor.select(*picked);
+        hand.choose(*picked);
+    }
+    column.y += kGap;
+    const bool isRunning = editor.allIsLocked();
+    if (column.wideButton(isRunning ? "Reset" : "Play the arms", isRunning ? ButtonKind::Stop : ButtonKind::Main,
+                          isRunning || (someHaveJobs && !editor.isBusy()))) {
+        editor.editsEnded();
+        editor.notice = {};
+        if (isRunning) {
+            physics.reset();
+        } else {
+            beginJobs(context);
+        }
+    }
+    column.sectionGap();
+}
+
+std::string whyItIsNotYours(const Part& robot, const ArmJobs& jobs) {
+    if (jobs.isPlaying(robot.id)) return "It plays " + robot.job.recording + ".";
+    return "It holds still until you reset. To move it meanwhile, give it the job Sliders on the Home page first.";
+}
+
+}
+
 void drawArmPage(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     ArmSession& session = context.session;
+    ArmInHand& hand = context.sceneControls.hand;
+    const ArmJobs& jobs = context.sceneControls.physics.jobs;
+    if (const Part* const robot = hand.chosen(); robot && !robot->followsArm) {
+        column.title(robot->name);
+        offerArmIfMissing(column, context);
+        drawArmsAtWork(column, context);
+        if (const Part* const now = hand.chosen(); now->followsArm) return;
+        drawServos(column, context);
+        if (!hand.slidersUsable()) column.note(whyItIsNotYours(*hand.chosen(), jobs));
+        drawTargetReadout(column, context.target);
+        if (const Part* const follower = context.sceneControls.editor.layout().arm()) {
+            column.note("Only " + follower->name + " can follow or move the real arm.");
+        }
+        return;
+    }
     const bool followsLiveArm = session.source == Source::LiveArm;
     const bool hasArm = session.hasArm();
     const bool usable = hasArm && !mustBeFinishedFirst(currentTask(menu, session));
     const ButtonLook look{followsLiveArm ? ButtonKind::Stop : ButtonKind::Plain, usable};
-    if (column.titleWithButton("SO-101", followsLiveArm ? "Stop following" : "Follow live arm", look)) {
+    if (column.titleWithButton(hasArm ? hand.chosen()->name : "SO-101", followsLiveArm ? "Stop following" : "Follow live arm", look)) {
         if (followsLiveArm) {
             session.stop();
         } else {
@@ -638,7 +718,11 @@ void drawArmPage(Column& column, PageContext& context) {
         }
     }
     offerArmIfMissing(column, context);
-    if (hasArm) drawServos(column, context);
+    drawArmsAtWork(column, context);
+    const Part* const now = hand.chosen();
+    if (now && !now->followsArm) return;
+    if (now) drawServos(column, context);
+    if (now && jobs.isPlaying(now->id)) column.note(whyItIsNotYours(*now, jobs));
     drawTargetReadout(column, context.target);
     if (session.slidersMoveScreenArm() || session.motorsOn()) return;
     const bool idle = hasArm && session.source == Source::None;
@@ -663,6 +747,7 @@ void drawRecordingsPage(Column& column, PageContext& context) {
     if (mustBeFinishedFirst(task)) {
         column.title(session.countingDown() ? session.recording.name : session.recordingName);
         if (task != Task::SlidersOnScreen) return;
+        context.sceneControls.hand.chooseFollower();
         drawServos(column, context);
         drawTargetReadout(column, context.target);
         return;
@@ -686,7 +771,7 @@ void drawViewPage(Column& column, PageContext& context) {
     SceneControls& sceneControls = context.sceneControls;
     column.title("View");
     column.caption("Camera");
-    const bool hasWrist = context.session.hasArm();
+    const bool hasWrist = sceneControls.hand.chosen();
     const int picked = column.choice({"Home (1)", "Front (2)", "Side (3)", "Top (4)", "Wrist (5)"},
                                      sceneControls.camera.looksFromWrist() ? kWrist : -1, true, hasWrist ? -1 : kWrist);
     if (!hasWrist) column.note(kNoWristWords);
@@ -734,7 +819,7 @@ void drawKeysPage(Column& column, PageContext&) {
     const KeyHelp keys[] = {{"W A S D", "Move the camera"},       {"Shift", "Hold it to move twice as fast"},
                             {"Drag", "Look, or move an object"},  {"1", "Home view"},
                             {"2", "Front view"},                  {"3", "Side view"},
-                            {"4", "Top view"},                    {"5", "Wrist view"},
+                            {"4", "Top view"},                    {"5", "Wrist view, then the next arm's"},
                             {"Space", "Play or pause"},           {"Tab", "Hide or show the menu"},
                             {"Shift P", "Save the whole window"}, {"Cmd Z", "Undo"},
                             {"Cmd S", "Save the world"},          {"Delete", "Delete the picked object"},
