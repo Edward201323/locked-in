@@ -305,6 +305,16 @@ def main() -> int:
     code, said, _, _, files = run(OLD, ends, [*everything(), silence, "", *whole], {"leader": OLD})
     check("if the arm does not answer for a while, all joints start over", code == 0 and said.count("Not moved far enough yet: Base, Shoulder, Elbow, Wrist up and down, Gripper.") == 1, said[-300:] if code else "")
 
+    def jump():
+        ARM.at["shoulder_pan"] -= 1200
+
+    code, said, _, _, files = run(OLD, ends, [*everything(), jump, "", *whole], {"leader": OLD})
+    check("a joint that is more than 90 degrees away at the next reading could have gone either way: all start over", code == 0 and said.count("Not moved far enough yet: Base, Shoulder, Elbow, Wrist up and down, Gripper.") == 1
+          and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends), said[-300:] if code else "")
+    code, said, _, _, files = run(FRESH, ends, ["l", *leveled], {"leader": FRESH})
+    check("a file with the motors' factory settings makes no known arm: it is asked which it is, and the gripper is held level", code == 0 and said.count("Which arm is this?") == 1 and said.count("table") == 1
+          and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends), said[-300:] if code else "")
+
     def unfolded(by: float) -> list:
         return [("shoulder_lift", ends["shoulder_lift"][0] + by * DEGREE), ("shoulder_lift", math.inf)]
 
