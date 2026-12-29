@@ -105,7 +105,8 @@ def pretend(name: str):
         bus.port_handler.is_open = True
 
     def disconnect(bus, disable_torque=True):
-        assert not disable_torque, "nobody asked to switch the motors off"
+        if disable_torque:
+            bus.disable_torque()
         bus.port_handler.is_open = False
 
     return {
@@ -355,8 +356,17 @@ def main() -> int:
     check("servos that count otherwise than expected with the new numbers get their old ones back", code == 1 and "degrees off with the new numbers" in said and "The motors have their old calibration back" in said
           and all(arm.registers[n][name] == before[n][name] for n in before for name in kept) and json.loads(files["leader/my_leader_arm.json"]) == OLD, said.strip().split("\n")[-1])
 
-    code, said, arm, before, files = run(OLD, ends, ["", *whole], {"leader": OLD}, torque=1)
-    check("motors that hold the arm are switched off only after a warning", code == 0 and "Hold it with your hand" in said and arm.written[0][0] == "Torque_Enable" and arm.written[0][2] == 0)
+    asked = []
+
+    def look():
+        asked.append((list(ARM.written), [registers["Torque_Enable"] for registers in ARM.registers.values()]))
+
+    code, said, arm, before, files = run(OLD, ends, [look, "", *whole], {"leader": OLD}, torque=1)
+    check("motors that hold the arm still hold it while the warning waits for Enter, and are switched off after it",
+          code == 0 and "Hold it with your hand" in said and asked == [([], [1] * 6)] and all(registers["Torque_Enable"] == 0 for registers in arm.registers.values()), asked)
+    code, said, arm, before, files = run(OLD, ends, [stop], {"leader": OLD}, torque=1)
+    check("Ctrl-C at that warning: the motors go on holding the arm", code == 1 and "Hold it with your hand" in said and not arm.written and arm.holds() == before
+          and all(registers["Torque_Enable"] == 1 for registers in arm.registers.values()), said.strip().split("\n")[-1])
 
     works, said, written = opened(OLD, OLD, drive=True)
     check("the calibrated arm may be driven", works and not written, said)

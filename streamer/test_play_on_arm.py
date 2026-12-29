@@ -176,11 +176,12 @@ class FakeBus:
             self.released_at = [round(p) for p in self.position]
 
 
-def angles(ticks):
+def angles(ticks, calibration=CAL):
     """Servo positions as the recorder would have written them."""
     values = []
     for joint, t in zip(JOINTS, ticks):
-        low, high = CAL[joint]["range_min"], CAL[joint]["range_max"]
+        zero = calibration if joint == "wrist_roll" else CAL
+        low, high = (zero[joint]["homing_offset"] + zero[joint][end] - calibration[joint]["homing_offset"] for end in ("range_min", "range_max"))
         if joint == "gripper":
             values.append((t - low) / (high - low))
         else:
@@ -188,7 +189,7 @@ def angles(ticks):
     return values
 
 
-def recording(start, seconds=8.0, flick=False, come_back=False):
+def recording(start, seconds=8.0, flick=False, come_back=False, calibration=CAL):
     """Sweep every joint away from `start`; optionally flick one at 300 degrees/s or fold back at the end."""
     samples = []
     for k in range(int(seconds * 120)):
@@ -206,7 +207,7 @@ def recording(start, seconds=8.0, flick=False, come_back=False):
         ]
         if flick:
             pose[0] = min(pose[0] + min(max(t - 5, 0), 0.3) * 300 * DEG, 3300)
-        samples.append((1000.0 + t, angles(pose)))
+        samples.append((1000.0 + t, angles(counted(pose, calibration), calibration)))
     return samples
 
 
@@ -218,7 +219,7 @@ def check_datagrams(bus):
         seq, t, values = parse_sample(data.decode())
         assert seq == number, "seq must count up from 0"
         assert abs(t - (EPOCH + read_at)) < 1e-5, "the timestamp must be the moment the read started"
-        for joint, sent, measured in zip(JOINTS, values, angles(ticks)):
+        for joint, sent, measured in zip(JOINTS, values, angles(ticks, bus.calibration)):
             assert abs(sent - measured) <= 1e-5, (joint, sent, measured)
 
 
@@ -242,7 +243,7 @@ def run(name, start, samples, speed=1, wall=None, ctrl_c_at=(), silent=None, reb
     bus.output = output.getvalue()
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler, "Ctrl-C handler not restored"
     assert bus.torque == stays_stiff, "torque left on"
-    if not broken_socket and calibration is CAL:
+    if not broken_socket:
         check_datagrams(bus)
     print(f"\n{name}: exit {code}, {clock.t:.1f} s")
     print("    | " + output.getvalue().strip().replace("\n", "\n    | "))
@@ -346,14 +347,18 @@ def place(ticks, calibration):
     return [tick + calibration[joint]["homing_offset"] for joint, tick in zip(JOINTS, ticks)]
 
 
+def counted(ticks, calibration):
+    return [count - calibration[joint]["homing_offset"] for joint, count in zip(JOINTS, place(ticks, CAL))]
+
+
 def check_after_a_new_calibration(rec):
     """A better calibration finds other ends and so other middles: the arm goes to the same places as before, and rests there."""
-    lying = [tick - BETTER[joint]["homing_offset"] for joint, tick in zip(JOINTS, place(REST, CAL))]
+    lying = counted(REST, BETTER)
     assert place(P.rest_pose(BETTER), BETTER) == place(P.rest_pose(CAL), CAL), "rest is another place now"
     spin = random.Random(7)
     for _ in range(2000):
         ticks = [REST[k] if k not in (1, 2) else REST[k] + (spin.randint(-10, 140) if k == 1 else -spin.randint(-7, 140)) for k in range(6)]
-        now = [tick - BETTER[joint]["homing_offset"] for joint, tick in zip(JOINTS, place(ticks, CAL))]
+        now = counted(ticks, BETTER)
         assert P.at_rest(now, BETTER) == P.at_rest(ticks, CAL), "the same pose counts as rest under one calibration only"
 
     with tempfile.TemporaryDirectory() as folder:
@@ -367,30 +372,42 @@ def check_after_a_new_calibration(rec):
             raise AssertionError("a recording whose calibration cannot be read would be played")
         except SystemExit as stopped:
             assert "cannot be read" in str(stopped)
-        path.write_text(f"# so101-angles v1\n# calibration: {json.dumps(CAL)}\n" + "".join(f"{A.format_sample(n, t, values)} 0.000\n" for n, (t, values) in enumerate(rec)))
-        played = []
-        for calibration in (CAL, BETTER):
+        played = {}
+        for made, calibration in ((CAL, CAL), (CAL, BETTER), (BETTER, BETTER), (BETTER, CAL)):
+            samples = recording(REST, flick=True, calibration=made)
+            path.write_text(f"# so101-angles v1\n# calibration: {json.dumps(made)}\n" + "".join(f"{A.format_sample(n, t, values)} 0.000\n" for n, (t, values) in enumerate(samples)))
+            opened, given = [], []
             with (
                 unittest.mock.patch.object(sys, "argv", ["play_on_arm.py", str(path)]),
                 unittest.mock.patch.object(P, "find_port", lambda: "pretend arm"),
-                unittest.mock.patch.object(P, "open_bus", lambda port, handshake=False: (None, calibration)),
-                unittest.mock.patch.object(P, "play", lambda bus, calibration, samples, *more: played.append(samples) or 0),
+                unittest.mock.patch.object(P, "open_bus", lambda port, handshake=False: opened.append(handshake) or (None, calibration)),
+                unittest.mock.patch.object(P, "play", lambda bus, calibration, samples, *more: given.append((calibration, samples)) or 0),
                 unittest.mock.patch.object(P, "LIVE", False),
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()),
             ):
                 P.main()
+            assert opened == [True], "the arm was not asked whether it is the calibrated one"
+            assert [used for used, _ in given] == [calibration], "the arm is not driven with its own calibration"
+            played[made is BETTER, calibration is BETTER] = given[0]
 
-    before, code, clock = run("Q. A recording read from its file", REST, played[0])
+    used, samples = played[False, False]
+    before, code, clock = run("Q. A recording read from its file", REST, samples, calibration=used)
     assert code == 0 and off_rest(before) <= 2
-    bus, code, clock = run("R. The same file after a new calibration", lying, played[1], calibration=BETTER)
-    apart = max(P.farthest(place(a, BETTER), place(b, CAL)) for a, b in zip(bus.sent, before.sent))
-    print(f"    {len(bus.sent)} goals, each at most {apart} ticks from where the arm was sent before")
-    assert code == 0 and len(bus.sent) == len(before.sent) and apart <= 1, "an old recording leads the arm to another pose"
+    for name, start, (used, samples) in (
+        ("R. The same file after a new calibration", lying, played[False, True]),
+        ("S. A file made after the new calibration", lying, played[True, True]),
+        ("T. That file on the arm as it was calibrated before", REST, played[True, False]),
+    ):
+        bus, code, clock = run(name, start, samples, calibration=used)
+        apart = max(P.farthest(place(a, used), place(b, CAL)) for a, b in zip(bus.sent, before.sent))
+        print(f"    {len(bus.sent)} goals, each at most {apart} ticks from where the arm was sent before")
+        assert code == 0 and len(bus.sent) == len(before.sent) and apart <= 1, "a recording leads the arm to another pose"
     wrong = max(P.farthest(place(P.to_ticks(values, BETTER), BETTER), place(P.to_ticks(values, CAL), CAL)) for _, values in rec)
     assert wrong > 50, "this check is not testing anything: the new calibration changes nothing"
     ends = P.on_this_arm([(0, angles([CAL[joint]["range_max"] for joint in JOINTS]))], CAL, BETTER)[0][1]
-    assert P.to_ticks(ends, BETTER)[4] > 4000, "a wrist near its full turn was sent the long way round"
+    full_turn = CAL["wrist_roll"]["range_max"] - P.MARGIN_TICKS + CAL["wrist_roll"]["homing_offset"] - BETTER["wrist_roll"]["homing_offset"]
+    assert P.to_ticks(ends, BETTER)[4] == full_turn == 3995, "a wrist near its full turn was sent the long way round"
 
 
 def main():
