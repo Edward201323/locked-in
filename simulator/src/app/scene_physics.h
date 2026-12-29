@@ -8,7 +8,6 @@
 #include "grab.h"
 #include "led_arm.h"
 #include "part_touches.h"
-#include "physics/openable.h"
 #include "physics/world.h"
 #include "piece_work.h"
 #include "recorded_world.h"
@@ -30,14 +29,16 @@ struct SceneRobot {
     LedArm arm;
     std::optional<ArmLead> holds;  // How it was placed. The robot that follows the arm holds nothing: it goes where that leads.
 };
-struct SceneOpenable {
-    physics::OpenableInWorld bodies;
-    double highest = 0;  // The angle or the way of its hinge when it is wide open.
+struct SceneMovingPiece {
+    int base = -1, body = -1, hinge = -1;
+    double lowest = 0, highest = 0;
+
+    double shareIn(const physics::World& world) const { return (world.angle(hinge) - lowest) / (highest - lowest); }
 };
 struct SceneBodies {
     physics::World world;
     std::map<int, int> bodyOfPart;  // Only of the parts that can move. Of a robot, its base, and of what opens, its frame.
-    std::map<int, SceneOpenable> openables;  // Also those that are anchored.
+    std::map<int, SceneMovingPiece> movingPieces;  // Also those that are anchored.
     std::map<int, SceneRobot> robots;
     std::vector<BodyOwner> ownerOfBody;
 };
@@ -112,7 +113,7 @@ private:
     struct Run {
         physics::Playback playback;
         std::map<int, int> bodyOfPart;
-        std::map<int, SceneOpenable> openables;
+        std::map<int, SceneMovingPiece> movingPieces;
         std::map<int, SceneRobot> robots;
         std::vector<BodyOwner> ownerOfBody;
         double seconds = 0;

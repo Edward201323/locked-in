@@ -16,6 +16,7 @@ struct PartLook {
 };
 
 std::vector<PartLook> looksOf(const Part& part);
+Material materialOfLight(const Part& part, int light, double share);
 std::optional<Vec3> paintOfPrintedPieces(const Part& robot);
 
 // Dark linoleum on plywood.

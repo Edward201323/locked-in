@@ -5,8 +5,11 @@
 #include <tuple>
 #include <utility>
 
+#include "control_part.h"
 #include "openable_part.h"
+#include "physics/control.h"
 #include "physics/hollow.h"
+#include "physics/openable.h"
 #include "ready_mesh.h"
 #include "robot_model.h"
 
@@ -83,6 +86,9 @@ physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) 
         case PartShape::BoxWithLid:
         case PartShape::CabinetWithDoor:
         case PartShape::CabinetWithDrawer:
+        case PartShape::Button:
+        case PartShape::Switch:
+        case PartShape::Knob:
         case PartShape::Robot:
             return {};
     }
@@ -123,7 +129,16 @@ void addOpenable(const Part& part, double floorZ, SceneBodies& bodies) {
     const physics::OpenableInWorld added =
         physics::addOpenable(bodies.world, plan, placed, motionOf(part), part.opening.share * form.highest);
     if (!part.isAnchored) bodies.bodyOfPart[part.id] = added.frame;
-    bodies.openables[part.id] = {added, form.highest};
+    bodies.movingPieces[part.id] = {added.frame, added.moving, added.hinge, 0, form.highest};
+}
+
+void addControl(const Part& part, double floorZ, SceneBodies& bodies) {
+    const physics::ControlForm form = controlFormOf(part);
+    const physics::Control plan = physics::control(form, physicsOf(part), part.resistance);
+    const physics::Pose placed = physics::poseOf(worldFromPart(part, floorZ));
+    const physics::ControlInWorld added = physics::addControl(bodies.world, plan, placed, motionOf(part), part.opening.share);
+    if (!part.isAnchored) bodies.bodyOfPart[part.id] = added.base;
+    bodies.movingPieces[part.id] = {added.base, added.moving, added.hinge, form.lowest, form.highest};
 }
 
 }
@@ -143,8 +158,8 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
             lastAreOf(part.id, Kind::Robot);
             continue;
         }
-        if (isOpenable(part)) {
-            addOpenable(part, placed.floorZ, bodies);
+        if (isOpenable(part) || isControl(part)) {
+            (isControl(part) ? addControl : addOpenable)(part, placed.floorZ, bodies);
             lastAreOf(part.id, part.isAnchored ? Kind::Still : Kind::Loose);
             continue;
         }
@@ -340,7 +355,7 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     }
     if (recorder_) recorder_->beginsWithPlay();
     SceneBodies bodies = bodiesOf(atWork, followerJoints);
-    run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.openables),
+    run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.movingPieces),
                std::move(bodies.robots), std::move(bodies.ownerOfBody)};
     noteWhereAllIs();
 }
@@ -382,10 +397,7 @@ void ScenePhysics::noteWhereAllIs() {
         if (isHeld) continue;  // Where it was placed, also while physics is paused and has not put it back yet.
         moved_[part] = placeOfBody(body);
     }
-    for (const auto& [part, openable] : run_->openables) {
-        const double angle = run_->playback.world().angle(openable.bodies.hinge);
-        opened_[part] = {placeOfBody(openable.bodies.moving), angle / openable.highest};
-    }
+    for (const auto& [part, piece] : run_->movingPieces) opened_[part] = {placeOfBody(piece.body), piece.shareIn(run_->playback.world())};
 }
 
 void ScenePhysics::noteWhoTippedOver() {
@@ -444,9 +456,7 @@ bool ScenePhysics::record(const std::filesystem::path& file, const SceneLayout& 
 
 void ScenePhysics::recordStep(const physics::World& world) {
     for (const auto& [part, body] : run_->bodyOfPart) recorder_->isAt(part, world.pose(body));
-    for (const auto& [part, openable] : run_->openables) {
-        recorder_->isOpen(part, world.pose(openable.bodies.moving), world.angle(openable.bodies.hinge) / openable.highest);
-    }
+    for (const auto& [part, piece] : run_->movingPieces) recorder_->isOpen(part, world.pose(piece.body), piece.shareIn(world));
     for (const auto& [part, robot] : run_->robots) recorder_->hasJoints(part, robot.arm.jointsIn(world));
 }
 

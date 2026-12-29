@@ -18,6 +18,7 @@
 #include <tinyxml2.h>
 #include <unistd.h>
 
+#include "control_part.h"
 #include "openable_part.h"
 #include "part_file.h"
 
@@ -31,7 +32,7 @@ const char* const kMeshFileEnd = ".stl";
 const size_t kMostBytesInSceneFile = 1000000;
 const size_t kLongestName = 60;
 const char* const kShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "box_with_lid", "cabinet_with_door", "cabinet_with_drawer",
-                                   "stl", "table", "so101"};
+                                   "button", "switch", "knob", "stl", "table", "so101"};
 const char* const kMovesNames[] = {"light", "normal", "stiff"};
 const char* const kJobNames[] = {"hold_still", "sliders", "recording"};
 const char* const kHingeSideNames[] = {"right", "left"};
@@ -119,6 +120,14 @@ void addOpening(tinyxml2::XMLElement* element, const Part& part) {
     }
 }
 
+void addControl(tinyxml2::XMLElement* element, const Part& part) {
+    element->SetAttribute("set_to", part.opening.share);
+    element->SetAttribute("resistance", part.resistance);
+    element->SetAttribute("moving_hue", part.opening.color.hue);
+    element->SetAttribute("moving_strength", part.opening.color.strength);
+    element->SetAttribute("moving_brightness", part.opening.color.brightness);
+}
+
 void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames& meshFiles) {
     tinyxml2::XMLElement* const element = scene->InsertNewChildElement("part");
     element->SetAttribute("name", part.name.c_str());
@@ -147,6 +156,7 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
     element->SetAttribute("bounce", part.bounce);
     element->SetAttribute("look", nameOf(part.look));
     if (isOpenable(part)) addOpening(element, part);
+    if (isControl(part)) addControl(element, part);
 }
 
 std::string textOf(const SavedScene& saved, const MeshFileNames& meshFiles) {
@@ -298,13 +308,14 @@ MaterialLook lookNamed(Attributes& attributes) {
 }
 
 Vec3 sizeFrom(Attributes& attributes, const Part& part) {
-    if (part.shape != PartShape::Table && !isOpenable(part)) return attributes.vector(kSizeNames, kAnySide);
+    if (part.shape != PartShape::Table && !isOpenable(part) && !isControl(part)) return attributes.vector(kSizeNames, kAnySide);
     const auto side = [&](int axis) {
         const Range allowed = sideRangeOf(part, axis);
         return attributes.number(kSizeNames[axis], {allowed.low / kRounding, allowed.high * kRounding});
     };
     const double width = side(0);
     const double depth = side(1);
+    if (isControl(part) && depth != width) attributes.complain(kSizeNames[1]);
     return {width, depth, side(2)};
 }
 
@@ -319,6 +330,13 @@ Opening openingFrom(Attributes& attributes, const Part& part) {
                      attributes.number("opening_brightness", kUnit)};
     opening.moves = attributes.oneOf<physics::Moves>("moves", kMovesNames);
     if (part.shape == PartShape::CabinetWithDoor) opening.hingeSide = attributes.oneOf<physics::HingeSide>("hinge", kHingeSideNames);
+    return opening;
+}
+
+Opening controlFrom(Attributes& attributes) {
+    Opening opening;
+    opening.share = attributes.number("set_to", kUnit);
+    opening.color = {attributes.number("moving_hue", kUnit), attributes.number("moving_strength", kUnit), attributes.number("moving_brightness", kUnit)};
     return opening;
 }
 
@@ -367,6 +385,10 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.bounce = attributes.number("bounce", kBounce);
     part.look = element.Attribute("look") ? lookNamed(attributes) : usualLookOf(part);
     if (isOpenable(part)) part.opening = openingFrom(attributes, part);
+    if (isControl(part)) {
+        part.opening = controlFrom(attributes);
+        part.resistance = attributes.number("resistance", resistanceRangeOf(part));
+    }
     return part;
 }
 

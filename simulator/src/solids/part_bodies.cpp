@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../moving_piece.h"
 #include "../openable_part.h"
 #include "../styles/studio/geometry.h"
 
@@ -56,7 +57,7 @@ Body PartBodies::movingPieceOf(const Part& part) {
 
 Body PartBodies::makeBody(const Part& part) {
     const Mat4 place = worldFromPart(part, 0);
-    if (isOpenable(part)) {
+    if (hasMovingPiece(part)) {
         Body body = movingPieceOf(part);
         body.add(PlacedSolid(solidOf(part), place));
         return body;

@@ -6,6 +6,7 @@
 #include <optional>
 #include <utility>
 
+#include "../control_part.h"
 namespace {
 
 std::string rateText(const Readings& readings) {
@@ -135,7 +136,7 @@ std::string toolHint(Tool tool, const Part& picked) {
         case Tool::Scale:
             if (picked.robot) return "An SO-101 has one size. You can scale all the other things.";
             return "Drag a handle of " + name + " to make it bigger or smaller" +
-                   (picked.keepsProportions ? ", with all its sides." : " that way.");
+                   (picked.keepsProportions || isControl(picked) ? ", with all its sides." : " that way.");
         case Tool::Rotate:
             return "Drag a ring around " + name + " to turn it: red about X, green about Y, blue about Z.";
     }

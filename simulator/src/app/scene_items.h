@@ -28,6 +28,7 @@ struct ItemOfPart {
     Mat4 asPlaced;     // Where it is in the room without physics.
     int armPart = -1;  // Of a robot, which of its parts this is.
     PieceOfPart piece = PieceOfPart::Main;
+    int light = 0;
 };
 
 struct SceneItems {

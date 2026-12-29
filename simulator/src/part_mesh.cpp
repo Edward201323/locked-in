@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <tuple>
 
+#include "control_mesh.h"
+#include "control_part.h"
 #include "openable_mesh.h"
 #include "openable_part.h"
 #include "scene.h"
@@ -33,6 +35,23 @@ double cornerRadiusOf(const PartMeshKey& key) {
     }
 }
 
+Mesh makeMeshOfControl(const PartMeshKey& key) {
+    Part part;
+    part.shape = key.shape;
+    part.sizeMetres = {key.width, key.depth, key.height};
+    const physics::ControlForm form = controlFormOf(part);
+    switch (key.piece) {
+        case PieceOfPart::Moving:
+            return makeControlMovingPiece(form);
+        case PieceOfPart::Light:
+            return makeControlLight(form);
+        case PieceOfPart::Pointer:
+            return makeControlPointer(form);
+        default:
+            return makeControlBase(form);
+    }
+}
+
 }
 
 bool operator<(const PartMeshKey& a, const PartMeshKey& b) {
@@ -59,6 +78,10 @@ PartMeshKey meshKeyOf(const Part& part, PieceOfPart piece) {
             const auto side = piece == PieceOfPart::Moving ? part.opening.hingeSide : physics::HingeSide::Right;
             return {part.shape, size.x, size.y, size.z, 0, nullptr, wallMetres(part), piece, side};
         }
+        case PartShape::Button:
+        case PartShape::Switch:
+        case PartShape::Knob:
+            return {part.shape, size.x, size.y, size.z, 0, nullptr, 0, piece};
         case PartShape::Cylinder: {
             const double width = std::max(size.x, size.y);
             return {part.shape, width, width, size.z, bevelFor({width, size.z}), nullptr};
@@ -95,6 +118,7 @@ Mesh makeMeshFor(const PartMeshKey& key) {
     if (key.shape == PartShape::Ball) return makeSphere(0.5, 64);
     if (key.shape == PartShape::Cup) return makeCup(size, key.wall);
     if (key.shape == PartShape::Bin) return makeBin(size, key.wall, cornerRadiusOf(key));
+    if (controlKindOf(key.shape)) return makeMeshOfControl(key);
     if (const auto kind = openableKindOf(key.shape)) {
         const physics::OpenableForm form = formOf(*kind, size, key.wall, key.hingeSide);
         return key.piece == PieceOfPart::Main ? makeFrame(form) : makeMovingPiece(form);

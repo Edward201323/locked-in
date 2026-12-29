@@ -19,7 +19,7 @@ struct PartColor {
 };
 Vec3 screenRgbOf(const PartColor& color);
 
-enum class PartShape { Box, Ball, Cylinder, Cup, Bin, BoxWithLid, CabinetWithDoor, CabinetWithDrawer, Stl, Table, Robot };
+enum class PartShape { Box, Ball, Cylinder, Cup, Bin, BoxWithLid, CabinetWithDoor, CabinetWithDrawer, Button, Switch, Knob, Stl, Table, Robot };
 
 // What a part that opens has besides. See openable_part.h.
 struct Opening {
@@ -68,6 +68,7 @@ struct Part {
     MaterialLook look = kPlastic.look;
 
     Opening opening;
+    double resistance = 0;
 };
 
 struct SceneLayout {
@@ -131,6 +132,7 @@ constexpr Range kDensityKgPerM3{10, 12000};
 constexpr Range kFriction{0, 1};
 constexpr Range kBounce{0, 1};
 constexpr Range kGravityMetresPerSecond2{0, 25};
+Range resistanceRangeOf(const Part& part);
 Range sideRangeOf(const Part& part, int axis);
 // How long a side may get, with the others that go along if the part keeps its proportions. Of a side far thinner than
 // the others no length may fit, and then the range is empty.

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <utility>
 
+#include "../moving_piece.h"
 #include "../openable_part.h"
 
 namespace {
@@ -12,7 +13,7 @@ const double kSharesOfOpening[] = {0, 0.25, 0.5, 0.75, 1};
 Part turnedTowards(const SceneLayout& layout, Part part, int quarterTurns) {
     const Part* const arm = layout.arm();
     const double towardsArm = arm ? std::atan2(part.yMetres - arm->yMetres, part.xMetres - arm->xMetres) / kRadiansPerDegree : 0;
-    const double facing = isOpenable(part) ? std::round(towardsArm) : 0;
+    const double facing = hasMovingPiece(part) ? std::round(towardsArm) : 0;
     part.turnDegrees.z = std::round(std::remainder(facing + quarterTurns * 90, 360)) + 0.0;
     return part;
 }
