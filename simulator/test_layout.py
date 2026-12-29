@@ -256,11 +256,14 @@ def first_touch_only_asks(c, root, port):
         folder = M.make_folder(root, f"asks-{name}", {})
         (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
         log = lambda: [path.name for path in (folder / "streamer").glob("*.log")]
-        run = M.simulate(folder, port, ["wait 0.3", *M.OPEN_REAL_ARM, "state off", "tick Move the real arm", "wait 0.1", "state on", *touch, "wait 0.8", "state asked", "click-on Cancel", "wait 0.8", "state cancelled", *touch, "wait 1.6", "key esc", "wait 0.8", "state escaped", "quit"], M.STUDIO)
+        run = M.simulate(folder, port, [
+            "wait 0.3", *M.PICK_ARM, "slide Elbow 0.6", "wait 2.5", "click-on Real arm", "wait 0.1", "state off", "tick Move the real arm", "wait 0.1", "state on", "click-on Back to rest", "wait 0.8", "state no_rest",
+            *touch, "wait 0.8", "state asked", "click-on Cancel", "wait 0.8", "state cancelled", *touch, "wait 1.6", "key esc", "wait 0.8", "state escaped", "untick Move the real arm", "click-on Back to rest", "wait 0.8", "state to_rest", "quit"], M.STUDIO)
         c.ran_clean(run)
         asked = run["asked"]
         c(f"{name}: it asks", "Switch the motors on" in M.controls(asked) and asked["status"].startswith("This switches the real arm's motors on"), asked["status"])
         c(f"{name}: nothing moves on screen", all(run[state]["arm_pose"] == run["on"]["arm_pose"] for state in ("asked", "cancelled", "escaped")), (run["on"]["arm_pose"], asked["arm_pose"]))
+        c(f"{name}: Back to rest does nothing while the box is ticked, and works once it is not", run["no_rest"]["arm_pose"] == run["on"]["arm_pose"] != run["to_rest"]["arm_pose"], (run["on"]["arm_pose"], run["no_rest"]["arm_pose"], run["to_rest"]["arm_pose"]))
         c(f"{name}: ... and no script was started", all((state["source"], state["motors_on"]) == ("None", "0") for state in run.states.values()) and log() == [], log())
         c(f"{name}: Cancel and Esc call it off, and the box stays as it was", all("Switch the motors on" not in M.controls(run[state]) and run[state]["with_real_arm"] == "1" for state in ("cancelled", "escaped")), M.controls(run["cancelled"]))
 
