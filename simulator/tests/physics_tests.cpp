@@ -1515,6 +1515,53 @@ void testLongThinThings() {
     }
 }
 
+void testPlanksInARow() {
+    const Material rubber{1100, 0.9, 0.75, 0.02};
+    const int kTries = 200;
+    for (bool isOnBars : {true, false}) {
+        test(std::string("planks: long ones in a row that hit ") + (isOnBars ? "two bars" : "the floor") + " hard gain no energy");
+        Random random(isOnBars ? 71 : 72);
+        int gaining = 0;
+        double most = 0;
+        for (int i = 0; i < kTries; ++i) {
+            Scene scene;
+            const int count = 3 + static_cast<int>(random.between(0, 3));
+            const Vec3 size{random.between(0.2, 0.6), random.between(0.07, 0.12), random.between(0.008, 0.04)};
+            const double apart = size.y + random.between(0.0002, 0.01), speed = random.between(4, 10), barHigh = isOnBars ? 0.05 : 0;
+            for (int side : {-1, 1}) {
+                if (isOnBars) scene.add(box({0.05, 2, 0.05}), {{side * 0.35 * size.x, 0, barHigh / 2}, {}}, {}, Motion::Still);
+            }
+            const Quat lean = turnAlong({random.between(-0.1, 0.1), random.between(-0.1, 0.1), 0});
+            const Pose middle{{0, 0, barHigh + 0.1 + 0.06 * (count * apart + size.x)}, lean};
+            std::vector<int> planks;
+            for (int k = 0; k < count; ++k) {
+                planks.push_back(scene.add(box(size), middle * Pose{{0, (k - (count - 1) / 2.0) * apart, 0}, {}}, rubber, Motion::Free, {0, 0, -speed}));
+            }
+            const Vec3 inertia = Vec3{size.y * size.y + size.z * size.z, size.x * size.x + size.z * size.z, size.x * size.x + size.y * size.y} * (1.0 / 12);
+            const auto energyPerKg = [&] {
+                double sum = 0;
+                for (int plank : planks) {
+                    const Pose pose = scene.world.pose(plank);
+                    const Vec3 velocity = scene.world.velocity(plank), spin = intoAxesOf(mat3Of(pose.turn), scene.world.spin(plank));
+                    sum += kGravity * pose.position.z + dot(velocity, velocity) / 2 +
+                           dot(spin, {spin.x * inertia.x, spin.y * inertia.y, spin.z * inertia.z}) / 2;
+                }
+                return sum;
+            };
+            const double atFirst = energyPerKg();
+            double least = atFirst, gained = 0;
+            for (long k = std::lround(2 / kStep); k > 0; --k) {
+                scene.world.step();
+                const double now = energyPerKg();
+                gained = std::max(gained, now - least), least = std::min(least, now);
+            }
+            gaining += gained > 0.001 * atFirst;
+            most = std::max(most, gained / atFirst);
+        }
+        CHECK_MSG(gaining == 0, number(gaining) + " of " + number(kTries) + " gained, at most " + number(most) + " of what they had");
+    }
+}
+
 void testShapes() {
     test("shapes: the round corners of a table hold nothing up");
     for (bool isOverCorner : {true, false}) {
@@ -1636,7 +1683,7 @@ int main(int argc, char** argv) {
         {"sleep slow", testSlowThings}, {"sleep edges", testRestOnEdges},
         {"fast", testFast},           {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
-        {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
+        {"thin", testLongThinThings}, {"planks", testPlanksInARow}, {"shapes", testShapes},      {"hull", testHulls},
         {"nearest", testNearest},
         {"even hit", testEvenHits},   {"hinge", testHinges},
         {"hinge friction", testHingeFriction},
