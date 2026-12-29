@@ -530,17 +530,23 @@ bool Linkage::isPushedFromOutside() const {
 }
 
 void Linkage::takeBack(double joules, bool alsoFromWhole) {
-    const double kMostFaster = 1.01;
+    const double kMostFaster = 1.01, kLeast = 1e-6;
     if (!knowsInertiaThere_) findInertia(now_, inertiaThere_);
     const Matrix& inertia = inertiaThere_;
-    thread_local std::vector<double> asOne, within;
-    asOne.assign(count(), 0), within = speeds_;
+    thread_local std::vector<double> asOne, within, onward;
+    asOne.assign(count(), 0), within = speeds_, onward.assign(count(), 0);
     if (isLoose()) addAsOne(inertia, momentumOf(inertia, speeds_), asOne);
     for (int i = 0; i < count(); ++i) within[i] -= asOne[i];
+    if (isLoose() && !alsoFromWhole) {
+        const Vec3 along = momentumOf(inertia, asOne).along * (1 / inertia.at(0, 0));
+        onward[0] = along.x, onward[1] = along.y, onward[2] = along.z;
+        for (int i = 0; i < 3; ++i) asOne[i] -= onward[i];
+    }
     const double inside = movingOf(inertia, within), whole = movingOf(inertia, asOne);
     const double share = inside > 0 ? std::min(std::sqrt(std::max(1 - joules / inside, 0.0)), kMostFaster) : 1;
-    const double kept = alsoFromWhole && joules > inside && whole > 0 ? std::sqrt(std::max(1 - (joules - inside) / whole, 0.0)) : 1;
-    for (int i = 0; i < count(); ++i) speeds_[i] = asOne[i] * kept + within[i] * share;
+    const double left = joules - inside, least = alsoFromWhole ? 0 : kLeast * whole;
+    const double kept = left > least ? std::sqrt(std::max(1 - left / whole, 0.0)) : 1;
+    for (int i = 0; i < count(); ++i) speeds_[i] = onward[i] + asOne[i] * kept + within[i] * share;
     turnHinges();
 }
 
