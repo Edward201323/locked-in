@@ -2519,14 +2519,15 @@ def toolbox(c, root, port):
              "Table": "table-2", "SO-101": "SO-101-2"}
     look = lambda words, name: [TOOLBOX_SEARCH, "wait 0.1", f"type ^{words}", f"state {name}"]
     for size in ((1280, 800), (900, 600)):
+        turn_wheel = lambda notches: [f"wheel {size[0] - 260} 300 {notches}", "wait 0.1"]
         run = simulate(folder, port, [
-            "wait 0.3", "click-on Toolbox", "wait 0.1", "state start", *(step for tile in added for step in (f"click-on {tile}", "key enter", "wait 0.1", f"state {added[tile]}")), "key cmd-z", "state undone",
-            "click-on Home", "state home", "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "key enter", "wait 0.1", "state another_ball", *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"),
+            "wait 0.3", "click-on Toolbox", "wait 0.1", "state start", *turn_wheel(-400), "state start_below", *turn_wheel(400), *(step for tile in added for step in (f"click-on {tile}", "key enter", "wait 0.1", f"state {added[tile]}")), "key cmd-z", "state undone",
+            "click-on Home", "state home", *turn_wheel(400), "state home_above", "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "key enter", "wait 0.1", "state another_ball", *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"),
             "click-on Home", "click-on Toolbox", "wait 0.1", "state none_later", TOOLBOX_SEARCH, "key esc", "state escaped", *look("cyl", "cylinder"), *look("<", "emptied"), "quit"], STUDIO + ["--size", *size])
         c.ran_clean(run)
         what = f"{size[0]} x {size[1]}"
         start = run["start"]
-        c(f"{what}: shapes come first, then containers, then what opens, then what can be set, then things", tiles(start) == shapes + containers + openables + settable + others and all(says(start, heading) for heading in ("Shapes", "Containers", "Things that open", "Controls", "Things")), start["controls"])
+        c(f"{what}: shapes come first, then containers, then what opens, then what can be set, then things", tiles(start) == shapes + containers + openables + settable + others and all(says(start, heading) or says(run["start_below"], heading) for heading in ("Shapes", "Containers", "Things that open", "Controls", "Things")), start["controls"])
         steps = [number(start, "undo_steps")] + [number(run[name], "undo_steps") for name in added.values()]
         c(f"{what}: each tile is one undo step", [b - a for a, b in zip(steps, steps[1:])] == [1] * len(added), steps)
         for before, name in zip([None, *added.values()], added.values()):
@@ -2535,7 +2536,7 @@ def toolbox(c, root, port):
             c(f"{what}: ... and says so", now["toast"] == f"Added {name}.", now["toast"])
         c(f"{what}: each gets a free place", not run["SO-101-2"]["inside_each_other"], run["SO-101-2"]["inside_each_other"])
         c(f"{what}: the last one is undone from here", set(things(run["undone"])) == set(things(run["table-2"])), run["undone"]["parts"])
-        c(f"{what}: Home shows the others", {"box-1", "ball-1", "cylinder-1", "cup-1", "bin-1", "table-2", *(added[name] for name in openables + settable)} <= set(tree(run["home"])), tree(run["home"]))
+        c(f"{what}: Home shows the others", {"box-1", "ball-1", "cylinder-1", "cup-1", "bin-1", "table-2", *(added[name] for name in openables + settable)} <= set(tree(run["home"]) + tree(run["home_above"])), (tree(run["home"]), tree(run["home_above"])))
         c(f"{what}: the search finds a part of the name, in capitals or not and with spaces around it", tiles(run["ball"]) == ["Ball"] and says(run["ball"], "Shapes"), run["ball"]["controls"])
         c(f"{what}: ... and hides a heading with nothing under it", not says(run["ball"], "Containers") and not says(run["ball"], "Things"), texts(run["ball"]))
         c(f"{what}: what it finds can be added", run["another_ball"]["picked"] == "ball-2" and tiles(run["another_ball"]) == ["Ball"], run["another_ball"]["picked"])

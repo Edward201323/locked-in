@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A push button, a switch and a knob in the real program: from the Toolbox, changed, saved, opened again, used by the arm, recorded and shown again.
-Needs no arm; about two minutes.
+Needs no arm; about four minutes.
 
     python simulator/test_controls.py             # everything
     python simulator/test_controls.py arm locked  # only the scenarios whose name contains one of these
