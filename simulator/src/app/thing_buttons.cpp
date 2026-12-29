@@ -44,8 +44,7 @@ std::optional<ScreenRect> rectOnScreen(const Part& part, const MenuState& menu, 
     return all;
 }
 
-std::optional<ScreenRect> placeFor(double width, double height, const ScreenRect& thing, const std::optional<ScreenPoint>& ball,
-                                   const std::optional<ScreenRect>& note, ViewSize view) {
+ScreenRect placeFor(double width, double height, const ScreenRect& thing, const std::optional<ScreenPoint>& ball, ViewSize view) {
     const double kGapToThing = 14, kThingCounts = 20, kBallAround = 16;
     const double right = view.width, bottom = view.height;
     std::vector<ScreenRect> inTheWay = {{0, 0, 330, 48}, {right - 116, 0, right, 66}, {0, bottom - 110, 110, bottom}, {110, bottom - 56, right, bottom}};
@@ -66,14 +65,13 @@ std::optional<ScreenRect> placeFor(double width, double height, const ScreenRect
         const double left = std::clamp<double>(at.x, kFromTheView, std::max(farRight, kFromTheView));
         const double top = std::clamp<double>(at.y, kFromTheView, std::max(farDown, kFromTheView));
         const ScreenRect here{left, top, left + width, top + height};
-        if (note && overlapOf(here, *note) > 0) continue;
         double cost = kThingCounts * overlapOf(here, thing);
         for (const ScreenRect& other : inTheWay) cost += overlapOf(here, other);
         if (best && cost >= leastCost) continue;
         best = here;
         leastCost = cost;
     }
-    return best;
+    return *best;
 }
 
 std::vector<AtThing> buttonsFor(const Part& part, const MenuState& menu, const SceneControls& controls) {
@@ -149,9 +147,7 @@ void drawThingButtons(Ui& ui, const ViewOfScene& view, MenuState& menu, const Re
         widths.push_back(ui.textWidth(button.words, kTextSize) + kRoomAtSides);
         width += widths.back() + kBetween;
     }
-    const std::optional<ScreenRect> found = placeFor(width, kButtonHigh + 2 * kEdge, thing.value_or(bottomRight), ball, menu.noteOverView, view.size);
-    if (!found) return;
-    const ScreenRect place = *found;
+    const ScreenRect place = placeFor(width, kButtonHigh + 2 * kEdge, thing.value_or(bottomRight), ball, view.size);
     menu.buttonsAtThing = place;
     menu.thingOnScreen = thing;
     ui.panel(place.left, place.top, place.right - place.left, place.bottom - place.top, theme::rail, 8);

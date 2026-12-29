@@ -122,7 +122,6 @@ void drawNoteOverView(Ui& ui, PageContext& context) {
     Column column{ui, left + kNoteMargin, width - 2 * kNoteMargin, top + kNoteMargin};
     drawPinned(column, context);
     context.menu.noteHeight = column.y - top;
-    context.menu.noteOverView = ScreenRect{left, top, left + width, column.y};
 }
 
 bool sayNo(MenuState& menu, ArmSession& session) {
@@ -454,6 +453,5 @@ void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& sessi
     PageContext context{frame, menu, session, recordings, sceneControls, target, wheelNotches};
     if (frame.menuOpen) drawPage(ui, context);
     drawRail(ui, context);
-    menu.noteOverView.reset();
     if (!frame.menuOpen && (!menu.pinned.text.empty() || !menu.pinnedOfWorld.empty())) drawNoteOverView(ui, context);
 }
