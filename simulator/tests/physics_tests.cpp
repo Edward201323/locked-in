@@ -1562,6 +1562,35 @@ void testPlanksInARow() {
     }
 }
 
+void testPlanksOnBars() {
+    test("planks: next to none sinks into a bar on which it falls while it spins about its length");
+    Random random(73);
+    const int kTries = 2000;
+    const Vec3 barSize{0.05, 2, 0.05};
+    const ShapePtr bar = box(barSize);
+    int sunk = 0;
+    for (int i = 0; i < kTries; ++i) {
+        Scene scene;
+        const Vec3 size{random.between(0.6, 1), random.between(0.05, 0.1), random.between(0.005, 0.03)};
+        const Pose bars[] = {{{-0.35 * size.x, 0, barSize.z / 2}, {}}, {{0.35 * size.x, 0, barSize.z / 2}, {}}};
+        for (const Pose& at : bars) scene.add(bar, at, {}, Motion::Still);
+        const double tilt = random.between(0.1, 0.3);
+        const Quat turn = turnAlong({random.between(1.2, 3.1), tilt, 0});
+        const double height = barSize.z + (size.x * std::sin(tilt) + size.y + size.z) / 2 + random.between(0.005, 0.05);
+        const ShapePtr shape = box(size);
+        const int plank = scene.add(shape, {{0, 0, height}, turn}, {}, Motion::Free, {0, 0, -random.between(1, 25)}, {random.between(300, 400), 0, 0});
+        double deepest = 0;
+        for (long k = std::lround(0.25 / kStep); k > 0; --k) {
+            scene.world.step();
+            const Pose pose = scene.world.pose(plank);
+            const Placed placed{shape.get(), pose.position, mat3Of(pose.turn)};
+            for (const Pose& at : bars) deepest = std::max(deepest, -nearest(placed, {bar.get(), at.position, mat3Of(at.turn)}, {}).gap);
+        }
+        sunk += deepest > size.z / 2;
+    }
+    CHECK_MSG(sunk < 30, number(sunk) + " of " + number(kTries) + " were over half their thickness deep in one");
+}
+
 void testShapes() {
     test("shapes: the round corners of a table hold nothing up");
     for (bool isOverCorner : {true, false}) {
@@ -1683,7 +1712,7 @@ int main(int argc, char** argv) {
         {"sleep slow", testSlowThings}, {"sleep edges", testRestOnEdges},
         {"fast", testFast},           {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
-        {"thin", testLongThinThings}, {"planks", testPlanksInARow}, {"shapes", testShapes},      {"hull", testHulls},
+        {"thin", testLongThinThings}, {"planks", [] { testPlanksInARow(), testPlanksOnBars(); }}, {"shapes", testShapes},      {"hull", testHulls},
         {"nearest", testNearest},
         {"even hit", testEvenHits},   {"hinge", testHinges},
         {"hinge friction", testHingeFriction},
