@@ -424,8 +424,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         hand.followGrab();
         hand.step(frameStart, target.grabbed, toast);
         standAsPlaced();
-        if (!pointer.down && !hand.isMoving()) editor.armStandsStill();
-        if (!pointer.down && !ui.editing() && !hand.isMoving()) editor.editsEnded();
+        if (!pointer.down && !hand.someArmMoves()) editor.armsStandStill();
+        if (!pointer.down && !ui.editing() && !hand.someArmMoves()) editor.editsEnded();
 
         if (session.source != Source::None) physics.jobs.leaveFollowerToSession();
         physics.leadArm({armFromSamples.modelJoints, session.followsRealArm()});

@@ -412,7 +412,8 @@ def without_the_arm(c, root, port):
         for name, source, press in (("live", "Live", "Stop following"), ("sliders", "Edit", "Stop: back to rest")):
             state = run[name]
             c(f"{name}: a world without the arm is not opened while the arm is in use", (state["scene"], M.followers(state), state["source"]) == ("bench", ["SO-101"], source), (state["scene"], state["parts"], state["source"]))
-            c(f"{name}: ... and what to press is said", state["status"] == f'SO-101 is in use, so it has to stay. Press "{press}" first.' and press in controls(state), (state["status"], controls(state)))
+            said = f'SO-101 is in use, so it has to stay. Press "{press}" first.' if name == "live" else "The real arm follows the sliders."
+            c(f"{name}: ... and what to press is there", state["status"] == said and press in controls(state), (state["status"], controls(state)))
         c("once it is free the world is opened", run["free"]["scene"] == "bare" and M.followers(run["free"]) == [], (run["free"]["scene"], run["free"]["status"]))
         for name, state in run.states.items(): M.is_tidy(c, name, state)
 

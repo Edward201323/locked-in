@@ -252,7 +252,29 @@ def only_one_reaches_the_real_arm_by_recording(c, root, port):
     the_arm_is_sent_the_same(c, root, port, "recording", M.plays_on_arm(), steps)
 
 
-SCENARIOS = [three_play_three_recordings, jobs_are_part_of_the_world, the_picked_arm_is_moved, an_arm_is_posed, the_wrist_view_goes_round,
+def each_goes_on(c, root, port):
+    """An arm that is on its way, to rest or to where its sliders are, gets there also when another arm or thing is picked meanwhile, and two can be on their way at
+    once. Without physics each way is one step to undo."""
+    for mode in ("without physics", "with physics"):
+        folder = world(root, f"goes-on-{mode.split()[0]}", {ONE: ("sliders",), TWO: ("sliders",)})
+        plays = ["click-on Play physics", "wait 0.3"] if mode == "with physics" else []
+        run = M.simulate(folder, port, [
+            *Y.open_scene("arms"), *plays, f"click-on {TWO}", "wait 0.1", "state start", "slide Shoulder pan 0.9", "slide Elbow 0.6", "wait 4", "state posed", "click-on Back to rest", "wait 0.3", f"click-on {ONE}", "wait 0.1", "state left",
+            "slide Shoulder pan 0.2", "wait 0.3", "click-on table", "wait 0.1", "state both_go", "wait 5", "state arrived", f"click-on {TWO}", "wait 0.3", "state again", *([] if plays else ["click-on Undo", "wait 0.1", "state undone", "click-on Undo", "wait 0.1", "state undone_twice"]), "quit"], M.STUDIO)
+        c.ran_clean(run)
+        at = {name: poses(state) for name, state in run.states.items()}
+        near = 3 if plays else 0.5
+        c(f"{mode}: it was on its way to rest when the other one was picked", apart(at["left"][TWO], at["posed"][TWO]) > 2 and apart(at["left"][TWO], at["start"][TWO]) > 20, at["left"][TWO])
+        c(f"{mode}: then both are on their way", apart(at["both_go"][TWO], at["left"][TWO]) > 5 and apart(at["both_go"][ONE], at["left"][ONE]) > 2, at["both_go"])
+        c(f"{mode}: it gets to rest all the same", apart(at["arrived"][TWO], at["start"][TWO]) < near, (at["arrived"][TWO], at["start"][TWO]))
+        c(f"{mode}: ... and the other one to where its sliders are", abs(at["arrived"][ONE][0] - math.degrees(-1.92 + 0.2 * 3.84)) < near, at["arrived"][ONE])
+        c(f"{mode}: picked again it stays there", apart(at["again"][TWO], at["arrived"][TWO]) < near and run["again"]["chosen_moving"] == "0", at["again"][TWO])
+        if plays: continue
+        c("one step takes back the way of the last one", apart(at["undone"][ONE], at["start"][ONE]) < 0.1 and apart(at["undone"][TWO], at["arrived"][TWO]) < 0.1, at["undone"])
+        c("... and the next one that to rest", apart(at["undone_twice"][TWO], at["posed"][TWO]) < 0.1, at["undone_twice"])
+
+
+SCENARIOS = [each_goes_on, three_play_three_recordings, jobs_are_part_of_the_world, the_picked_arm_is_moved, an_arm_is_posed, the_wrist_view_goes_round,
              only_one_reaches_the_real_arm_by_sliders, only_one_reaches_the_real_arm_by_recording]
 
 

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -97,7 +98,7 @@ public:
     void loopRecordingOfSelected(bool loops);
     void changeGravity(double metresPerSecond2, EditId edit);
     void editsEnded();
-    void armStandsStill() { armUnderWay_.reset(); }
+    void armsStandStill() { armsUnderWay_.clear(); }
     // Takes back what has changed since the drag began that is going on.
     void giveUpEdit();
 
@@ -258,7 +259,7 @@ private:
 
     std::vector<UndoStep> undoSteps_;
     EditId openEdit_ = kWholeEdit;
-    std::optional<int> armUnderWay_;
+    std::set<int> armsUnderWay_;
 
     std::string sceneName_;  // Empty until it is saved.
     std::string copyOf_;

@@ -457,7 +457,7 @@ void SceneEditor::putSelectedDown() {
 bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId edit) {
     if (!isAsPlaced() || !layout_.find(id)) return false;
     Part& placed = *layout_.find(id);
-    const auto begun = armUnderWay_ == id ? stepOfPosing(id) : undoSteps_.end();
+    const auto begun = armsUnderWay_.count(id) ? stepOfPosing(id) : undoSteps_.end();
     const bool isUnderWay = begun != undoSteps_.end();
     if (placed.followsArm && !isUnderWay && whereItStands(placed) != followerJoints()) placed.joints = followerJoints();
     SceneLayout after = layout_;
@@ -483,7 +483,8 @@ bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId
     } else {
         editsEnded();
         rememberForUndo(edit);
-        undoSteps_.back().armPosed = armUnderWay_ = id;
+        undoSteps_.back().armPosed = id;
+        armsUnderWay_.insert(id);
     }
     layout_ = after;
     return true;

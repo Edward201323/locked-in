@@ -28,9 +28,10 @@ public:
     const Part* chosen() const { return editor_.layout().find(id_); }
     MovedBy movedBy() const;
     bool slidersUsable() const;
-    bool isMoving() const { return isMoving_; }
-    Sliders& sliders() { return movedBy() == MovedBy::Session ? session_.sliders : sliders_; }
-    const Sliders& sliders() const { return movedBy() == MovedBy::Session ? session_.sliders : sliders_; }
+    bool isMoving() const { return led_.isMoving; }
+    bool someArmMoves() const { return led_.isMoving || othersMove_; }
+    Sliders& sliders() { return movedBy() == MovedBy::Session ? session_.sliders : led_.sliders; }
+    const Sliders& sliders() const { return movedBy() == MovedBy::Session ? session_.sliders : led_.sliders; }
     const ArmCollision& collision() const { return movedBy() == MovedBy::Session ? collisionOfFollower_ : collision_; }
 
     std::vector<double> joints() const;
@@ -39,9 +40,29 @@ public:
     std::optional<Mat4> roomFromBase() const;
 
 private:
+    struct Led {
+        int id = 0;
+        MovedBy takenAs = MovedBy::Nothing;
+        std::vector<double> jointsPut;
+        std::vector<double> jointsOfPart;
+        std::vector<double> contactsAt;
+        Sliders sliders;
+        SimulatedArm moved;
+        bool isMoving = false;
+        std::optional<double> blockedSince;
+        std::vector<Pose> wayToRest;
+        double roomAtTableMetres = 0;
+
+        bool hasFurtherToGo() const;
+    };
+
     const Part* follower() const { return editor_.layout().arm(); }
     bool wasPutElsewhere() const;
     void take();
+    void changeHands();
+    void ignoreContactsAt(const std::vector<double>& joints);
+    void stepTheOthers(double frameSeconds, double frameStart, Toast& toast);
+    void stepTheOneLed(double frameSeconds, double frameStart, bool targetGrabbed, Toast& toast);
     void put(const std::vector<double>& joints);
     void followWayToRest();
     Pose poseOf(const std::vector<double>& joints) const;
@@ -57,20 +78,13 @@ private:
     SceneLayout layoutBefore_;
     SceneLayout surroundings_;
     ArmCollision collision_;
-    double roomAtTableMetres_ = 0;
     const PosePenetrationMetres penetration_;
 
     int id_ = 0;
     int pickedBefore_ = 0;
-    int takenId_ = 0;
-    MovedBy takenAs_ = MovedBy::Nothing;
-    std::vector<double> jointsPut_;
-    std::vector<double> jointsOfPart_;
-    Sliders sliders_;
-    SimulatedArm moved_;
-    bool isMoving_ = false;
+    Led led_;
+    std::vector<Led> underWay_;
+    bool othersMove_ = false;
     bool followsGrab_ = false;
     double steppedAt_ = 0;
-    std::optional<double> blockedSince_;
-    std::vector<Pose> wayToRest_;
 };

@@ -325,6 +325,11 @@ def menu(page: str = "") -> str:
     return page + "|" + RAIL if page else RAIL
 
 
+def stop_words(state: dict) -> list[str]:
+    """The buttons that stop something."""
+    return [label for label in controls(state) if label.startswith("Stop")]
+
+
 def in_section(state: dict, name: str) -> list[str]:
     """What there is to press in one section of what is picked. Nothing if the section is folded, or not there."""
     shown = controls(state)
@@ -948,7 +953,7 @@ def record_by_hand(c, root, port):
     c("at zero it is recording", live["rec_live"] == "1" and live["countdown_left"] == "0", (live["rec_live"], live["countdown_left"]))
     c("the chip and the message box say so", live["following"] == "Recording take-01" and live["status"].startswith("Recording take-01, 0:0"),
       (live["following"], live["status"]))
-    c("the only thing to start or stop is Stop and save", controls(live)[0] == "Stop and save (Space)" and not set(PHYSICS_BAR.split("|")) & set(controls(live)), live["controls"])
+    c("the only thing to start or stop is Stop and save", controls(live)[0] == "Stop and save (Space)" and stop_words(live) == ["Stop and save (Space)"], live["controls"])
     c.near("the clock runs", between(live, run["live_on"], "rec_seconds"), between(live, run["live_on"]), 0.001)
     saved = run["saved"]
     c("Space stops it", saved["source"] == "None", saved["source"])
@@ -1186,7 +1191,7 @@ def drive_the_arm(c, root, port):
     c("... and the arm begins from where it stands", max(abs(a - b) for a, b in zip(numbers(on, "last_sample"), A_rest_of_servos())) < math.radians(1.5) and max(abs(a - b) for a, b in zip(numbers(on, "slider_goal"), numbers(on, "last_sample"))) < math.radians(1.5), (on["last_sample"], on["slider_goal"]))
     c("it is said that the arm follows them", on["status"] == "The real arm follows the sliders." and on["following"] == "Real arm moves", (on["status"], on["following"]))
     c("the supply voltage is shown, now and at its lowest", number(on, "supply_now") == 4.6 and number(on, "supply_lowest") == 4.6, (on["supply_now"], on["supply_lowest"]))
-    c("the page has the sliders and, before all else, the way to stop the arm", controls(on)[0] == "Stop: back to rest" and in_section(on, "Move") == ARM.split("|") and not set(PHYSICS_BAR.split("|")) & set(controls(on)), on["controls"])
+    c("the page has the sliders and, before all else, the way to stop the arm", controls(on)[0] == "Stop: back to rest" and in_section(on, "Move") == ARM.split("|") and stop_words(on) == ["Stop: back to rest"], on["controls"])
     c("the ball is at the gripper", on["ik_shown"] == "1" and number(on, "ik_miss") == 0, on["ik_shown"])
     c("what the script says is also printed for the terminal", "[arm] Motors on. The arm follows the sliders." in run.out, "")
     c("... but not the twice-a-second voltage", "[arm] SUPPLY" not in run.out, "")
@@ -1258,7 +1263,7 @@ def play_on_the_arm(c, root, port):
     c("the click plays it on the arm", (playing["source"], playing["motors_on"], playing["following"]) == ("ArmPlayback", "1", "Playing wave on the arm"),
       (playing["source"], playing["following"]))
     c("... and on screen nothing else plays", (playing["jobs_on"], playing["physics"]) == ("0", "off"), (playing["jobs_on"], playing["physics"]))
-    c("the only thing to start or stop is Stop", controls(playing)[0] == "Stop: back to rest" and not set(PHYSICS_BAR.split("|")) & set(controls(playing)), playing["controls"])
+    c("the only thing to start or stop is Stop", controls(playing)[0] == "Stop: back to rest" and stop_words(playing) == ["Stop: back to rest"], playing["controls"])
     c.near("the script says how long the recording is", number(playing, "play_total"), 7.99, 0.02)
     ago = between(run["escaped"], playing) - 0.05
     c("... and how far through it is", 0.8 < number(playing, "play_at") < ago - 0.15, f"at {playing['play_at']} s, {ago:.2f} s after the click")
@@ -1797,7 +1802,8 @@ def stop_before_sliders(c, root, port):
 
 
 def one_stop(c, root, port):
-    """While the real arm, here a pretend one, can be stopped, one thing says Stop and it does that. The bar for playing is away until then."""
+    """While the real arm, here a pretend one, can be stopped, one thing says Stop and it does that, before all else. The bar under it is for the other arms. While
+    it is asked about the motors the bar is away."""
     folder = make_folder(root, "one-stop", {"wave": wave(20)})
     bar, pages_with_bar = set(PHYSICS_BAR.split("|")), ("Home", "Toolbox", "World", "View")
     look = lambda when: [step for page in pages_with_bar for step in (f"click-on {page}", "wait 0.1", f"state {when}, {page}")]
@@ -1814,9 +1820,10 @@ def one_stop(c, root, port):
     for when, words in said.items():
         for page in pages_with_bar:
             state = run[f"{when}, {page}"]
-            c(f"{page} {when}: the bar is away", not bar & set(controls(state)), state["controls"])
+            c(f"{page} {when}: the bar is {'away' if when == asked else 'under it'}", not bar & set(controls(state)) if when == asked else controls(state)[0] == "Stop: back to rest" and bar <= set(controls(state)), state["controls"])
+            c(f"{page} {when}: ... and Space is said to do nothing else", "Space" not in [text.words for text in texts(state)], [text.words for text in texts(state)][:12])
             c(f"{page} {when}: ... and says Stop {len(words)} times", stops(state) == words, stops(state))
-    c("the bar is away until the arm is at rest", run["returning"]["motors_on"] == "1" and not bar & set(controls(run["returning"])), run["returning"]["controls"])
+    c("on its way to rest nothing says Stop any more", run["returning"]["motors_on"] == "1" and not stop_words(run["returning"]), run["returning"]["controls"])
     for page in pages_with_bar:
         plays_now, follows = run[f"{on_screen}, {page}"], run[f"{live}, {page}"]
         c(f"{page} {on_screen}: the bar pauses and resets it, and nothing else does", {"Pause physics", "Reset"} <= set(controls(plays_now)) and not stops(plays_now), (plays_now["controls"], stops(plays_now)))

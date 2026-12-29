@@ -278,13 +278,13 @@ def as_slow_as_the_world(c, root, port):
     for name, speed in (("¼×", 0.25), ("1×", 1), ("2×", 2)):
         folder = M.make_folder(root, f"slow-{speed}", {})
         run = M.simulate(folder, port, [
-            "wait 0.3", *M.PICK_ARM, "click-on Speed", f"click-on {name}", "click-on Record the world", "wait 0.2", "slide Shoulder pan 0.9", "wait 0.8", "state a", "wait 0.4", "state b", f"wait {0.6 / speed}", "key space", "wait 0.6", "quit"], M.STUDIO)
+            "wait 0.3", *M.PICK_ARM, "click-on Speed", f"click-on {name}", "click-on Record the world", "wait 0.2", "slide Shoulder pan 0.9", f"wait {0.7 / speed}", "state a", f"wait {0.6 / speed}", "state b", "wait 0.2", "key space", "wait 0.6", "quit"], M.STUDIO)
         c.ran_clean(run)
         samples = M.A.load_session(folder / "streamer" / "recordings" / "take-01.txt")
-        fastest[name] = max(abs(b[1][M.PAN] - a[1][M.PAN]) / (b[0] - a[0]) for a, b in zip(samples, samples[1:]))
+        fastest[name] = max(abs(b[1][M.PAN] - a[1][M.PAN]) / (b[0] - a[0]) for a, b in zip(samples, samples[20:]))
         seen[name] = abs(M.numbers(run["b"], "led_pose")[M.PAN] - M.numbers(run["a"], "led_pose")[M.PAN]) / M.between(run["a"], run["b"])
     c("the recordings are alike in speed", all(abs(fast / fastest["1×"] - 1) < 0.1 for fast in fastest.values()), fastest)
-    c("on screen it goes at the speed of the world", abs(seen["¼×"] / seen["1×"] - 0.25) < 0.05 and seen["2×"] > 1.5 * seen["1×"], seen)
+    c("on screen it goes at the speed of the world", abs(seen["¼×"] / seen["1×"] - 0.25) < 0.05 and abs(seen["2×"] / seen["1×"] - 2) < 0.3, seen)
 
 
 def nothing_is_out_of_reach(c, root, port):
