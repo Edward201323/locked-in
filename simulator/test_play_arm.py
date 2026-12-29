@@ -29,6 +29,7 @@ import test_play as Y  # noqa: E402
 FULL = 10  # degrees behind its goal at which a motor does all it can
 TOP = Y.TABLE_TOP  # metres above the floor, on which the arm stands
 OPEN, SHUT = 0.35, 0.0
+NAMES = ("Shoulder pan", "Shoulder lift", "Elbow", "Wrist flex", "Wrist roll", "Gripper")
 REST = [*(math.degrees(turn) for turn in M.REST[:5]), M.REST[5]]
 # First of all, so that nothing that follows can ever move a real arm. The section with the box is folded again after it.
 ON_SCREEN_ONLY = [*M.OPEN_REAL_ARM, "untick Move the real arm", "state unticked", "click-on Real arm", "click-on Workspace", "wait 0.1"]
@@ -70,6 +71,14 @@ def motion(*keys) -> list:
             samples.append((1000 + t + n / 100, [a + (b - a) * share for a, b in zip(now, pose)]))
         t, now = t + steps / 100, pose
     return [(at, [*(math.radians(turn) for turn in pose[:5]), pose[5]]) for at, pose in samples]
+
+
+def by_sliders(state: dict, now: list[float], pose: list[float]) -> list[str]:
+    """Moves one joint after the other there, from the shoulder on."""
+    low, high = M.numbers(state, "slider_low"), M.numbers(state, "slider_high")
+    wanted = [*(math.radians(turn) for turn in pose[:5]), pose[5]]
+    order = [k for k in (M.LIFT, M.ELBOW, M.WRIST, M.PAN, M.ROLL, M.GRIPPER) if abs(pose[k] - now[k]) > 1e-9]
+    return [step for k in order for step in (f"slide {NAMES[k]} {(wanted[k] - low[k]) / (high[k] - low[k])}", f"wait {0.7 + (abs(pose[k] - now[k]) / 40 if k != M.GRIPPER else 1)}")]
 
 
 def lasts(samples: list) -> float: return samples[-1][0] - samples[0][0]
@@ -187,7 +196,9 @@ def grips_and_lets_slip(c, root, port):
             c("the light box is lifted", lifted.z - start.z > 0.04, (start, lifted))
             c("... and held for 10 s", M.between(run["lifted"], run["later"], "physics_seconds") > 9.9 and later.from_(lifted) < 0.001, (lifted, later))
             c("the gripper needs all it has for that", loads(run["lifted"])[M.GRIPPER] > 99.5, loads(run["lifted"]))
-            by_hand = M.simulate(folder, port, [*Y.open_scene("box"), *ON_SCREEN_ONLY, *M.PICK_ARM, "click-on Play physics", "wait 0.1", "slide Gripper 0", "wait 2", "state shut", "shot shut", "wait 0.2", "quit"], M.STUDIO)
+            by_hand = M.simulate(folder, port, [
+                *Y.open_scene("box"), *ON_SCREEN_ONLY, *M.PICK_ARM, "click-on Play physics", "wait 0.1", *by_sliders(run["start"], REST, high), *by_sliders(run["start"], high, low), "state around_it",
+                "slide Gripper 0", "wait 2", "state shut", "shot shut", "wait 0.2", "quit"], M.STUDIO)
             c.ran_clean(by_hand)
             full = [text for text in M.texts(by_hand["shut"]) if text.words == "100 %"]
             c("... and beside its slider that is as it should be and not red", len(full) == 1 and not is_red(by_hand["shut"], folder / "shut.png", full[0]), full)

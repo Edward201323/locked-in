@@ -45,8 +45,9 @@ def four_pages(c, root, port):
             "click-on View", "wait 0.1", "state view", "click-on Keys", "wait 0.1", "state keys", "quit"], M.STUDIO + ["--size", *size])
         c.ran_clean(run)
         for page in ("home", "toolbox", "world", "view"):
-            rail = M.controls(run[page])[-7:]
-            c(f"{what}, {page}: the rail has four pages, the keys and nothing else to open", rail[1:] == ["Home", "Toolbox", "World", "View", "Keys", "Hide menu"] and rail[0] not in ("Arm", "Recordings"), rail)
+            shown = M.controls(run[page])
+            rail = shown[max(shown.index("Hide menu") - 6, 0):shown.index("Hide menu") + 1]
+            c(f"{what}, {page}: the rail has four pages, the keys and nothing else to open", rail[-6:] == ["Home", "Toolbox", "World", "View", "Keys", "Hide menu"] and not {"Arm", "Recordings"} & set(shown), rail)
         c(f"{what}: the button of the keys is a question mark", bool(written(run["home"], "?")), M.texts(run["home"])[-8:])
         arm = M.controls(run["arm"])
         c(f"{what}: an arm has all that is its own: what it does, its sliders, its colors, its place and the real arm",

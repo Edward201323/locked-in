@@ -181,10 +181,10 @@ def it_can_be_turned_and_let_go(c, root, port):
 def taken_in_hand_while_physics_is_on(c, root, port):
     folder, opened = begin(root, "in-play", [block("falls", 20, -15, up=30)])
     play, pause = ["click-on Play physics", "wait 1.5"], ["click-on Pause physics", "wait 0.1"]
-    take = {"home": ["click-on Home", *M.BOX[:1]], "toolbox": ["click-on Toolbox", "click-on Box"]}
+    take = {"home": ["click-on View", "click-on Home", *M.BOX[:1]], "toolbox": ["click-on View", "click-on Toolbox", "click-on Box"]}
     steps = [step for name, way in take.items() for mode in ("playing", "paused") for step in (
         *play, *(pause if mode == "paused" else []), f"state {name}_{mode}_before", *way, *shown(45, -25, TOP, f"{name}_{mode}_held"), "key esc", "wait 0.1", f"state {name}_{mode}_let_go", "click-on Reset", "wait 0.1")]
-    run = M.simulate(folder, port, [*opened, *steps, *play, "click-on Toolbox", "click-on Box", *shown(45, -25, TOP, "last_held"), *put("put_down"), "quit"], M.STUDIO)
+    run = M.simulate(folder, port, [*opened, *steps, *play, *take["toolbox"], *shown(45, -25, TOP, "last_held"), *put("put_down"), "quit"], M.STUDIO)
     c.ran_clean(run)
     height = lambda state: Y.places(run[state])["falls"].z
     for name in take:

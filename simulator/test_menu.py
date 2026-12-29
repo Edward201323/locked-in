@@ -1047,8 +1047,11 @@ def record_with_sliders(c, root, port):
     c("the file starts at rest", max(abs(a - b) for a, b in zip(poses[0], REST)) < 1e-4, poses[0])
     c("the file ends at rest", max(abs(a - b) for a, b in zip(poses[-1], REST)) < 1e-3, poses[-1])
     c("play_on_arm.py would accept where it starts", P.at_rest(P.to_ticks(poses[0], T.CAL), T.CAL), "")
-    too_far, step, took = max((degrees(abs(b[k] - a[k])) - 50 * (at_b - at_a), degrees(abs(b[k] - a[k])), at_b - at_a) for (at_a, a), (at_b, b) in zip(timed_poses, timed_poses[1:]) for k in range(5))
-    c("no joint steps further between samples than 50 degrees a second allows", too_far <= 0.01, f"{step:.3f} degrees in {took * 1000:.1f} ms")
+    c("there is a sample every 10 ms", all(abs(b - a - 0.01) < 1e-4 for (a, _), (b, _) in zip(timed_poses, timed_poses[1:])), len(timed_poses))
+    farthest_in = lambda samples: max(degrees(abs(b[k] - a[k])) for a, b in zip(poses, poses[samples:]) for k in range(5))
+    a_picture = 40 / 30  # the pictures come unevenly, so a stretch can hold the way of one more
+    c("in no half second does a joint go farther than 40 degrees a second allow", farthest_in(50) <= 40 / 2 + a_picture, f"{farthest_in(50):.2f} degrees")
+    c("... and it never jumps from one sample to the next", farthest_in(1) <= 0.85, f"{farthest_in(1):.3f} degrees")
     furthest = max(degrees(abs(pose[k] - REST[k])) for pose in poses for k in range(5))
     c("it holds real motion", furthest > 60, f"{furthest:.0f} degrees from rest at most")
     checked = subprocess.run([str(SIMULATOR), "--check-table", str(path)], capture_output=True, text=True)
@@ -1073,7 +1076,7 @@ def fold_home(c, root, port):
     run = simulate(folder, port, [
         *PICK_ARM, "untick Physics", record, "wait 0.3", *turned, "state turned", rest, "wait 0.3", "state folding", "wait 11", "state folded", *save, "state saved",
         *PICK_ARM, record, "wait 0.3", *again, "state again", rest, "wait 11", "state folded_again", *save, "state saved_again",
-        *PICK_ARM, record, "wait 0.3", "slide Elbow 0.7", "wait 3.2", "slide Wrist roll 0.2", "wait 3", "close", "wait 0.5", "state asked", "click-on Quit without saving", "wait 20",
+        *BOX, *PICK_ARM, record, "wait 0.3", "slide Elbow 0.7", "wait 3.2", "slide Wrist roll 0.2", "wait 3", "close", "wait 0.5", "state asked", "click-on Quit without saving", "wait 20",
     ], STUDIO, timeout=150)
     c.ran_clean(run)
     c("the wrist is far from where it rests", degrees(abs(numbers(run["turned"], "led_pose")[ROLL] - REST[ROLL])) > 150, run["turned"]["led_pose"])
