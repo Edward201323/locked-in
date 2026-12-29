@@ -26,9 +26,11 @@ Local branch `windows-rest`, on top of `64c80aa`: heaps come to rest, and things
 ## Odd starts
 Done on the branch `odd-starts`, with all numbers in `report-odd-starts.md`: thin sticks and rods stay in a closed box, a lid that swings shut stops at what lies in its way, and an arm that begins inside a box, the table or another arm comes out calmly. The old test of the lid judged rightly: things did go through it.
 
+## Long planks
+Done on the branch `long-planks`, with all numbers in `report-long-planks.md`: long planks in one row that hit hard gain no energy any more, neither loose ones nor ones on hinges. One case is left, a plank that falls on others lying on the floor. Its cure is on `long-planks-slow`, as it costs time in every heap.
+
 ## Still to do
 1. Two mixed heaps, 342868508938759 and 459600699747451, where a light ball goes below the floor under something several hundred times as heavy.
-2. Long planks in one row that hit hard gain a little energy in 9 of 200 tries, 0.067 J at most. If the cure slows every scene by more than 2 %, leave it.
 
 **A known weak point, left as it is:** about 1 heap of 1 m things in 700 never comes to rest (11 of 7,500 others and 1 of the 2,000 starts of the test's heap are awake after 50 s). Something in it shivers on the spot at 1 to 4 mm/s, and 3 mm/s counts as still. Before the cure it was 79 and 12.
 
