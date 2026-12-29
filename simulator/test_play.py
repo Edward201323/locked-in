@@ -266,7 +266,9 @@ def a_change_resets_it(c, root, port):
         what, start = f"{size[0]} x {size[1]}", run["start"]
         for name in tries:
             plain = color_aside(run[f"off {name}"], name)
-            c(f"{what}: without physics {name} changes the world", any(plain[key] != start[key] for key in kept), {key: plain[key] for key in kept})
+            begun = color_aside(start, name)
+            c(f"{what}: without physics {name} changes the world", any(plain[key] != begun[key] for key in kept if key != "undo_steps"), {key: plain[key] for key in kept})
+            if name in ("+ Box", "a tile of the Toolbox"): c(f"{what}: {name} adds one thing", len(plain["parts"]) == len(begun["parts"]) + 1, plain["parts"])
             for mode in modes(name)[1:]:
                 before, state, after = (run[f"{mode}{when} {name}"] for when in (" before", "", " after"))
                 state = color_aside(state, name)

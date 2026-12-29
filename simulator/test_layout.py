@@ -44,8 +44,9 @@ def four_pages(c, root, port):
             "wait 0.3", "state home", *M.PICK_ARM, "click-on Real arm", "wait 0.1", "state arm", "click-on Recording", "wait 0.1", "state recording", "click-on Toolbox", "wait 0.1", "state toolbox", "click-on World", "wait 0.1", "state world",
             "click-on View", "wait 0.1", "state view", "click-on Keys", "wait 0.1", "state keys", "quit"], M.STUDIO + ["--size", *size])
         c.ran_clean(run)
-        rail = M.RAIL.split("|")
-        c(f"{what}: the rail has four pages, the keys and nothing else to open", [name for name in rail if name not in ("Hide menu", "Show menu")] == ["Home", "Toolbox", "World", "View", "Keys"], rail)
+        for page in ("home", "toolbox", "world", "view"):
+            rail = M.controls(run[page])[-7:]
+            c(f"{what}, {page}: the rail has four pages, the keys and nothing else to open", rail[1:] == ["Home", "Toolbox", "World", "View", "Keys", "Hide menu"] and rail[0] not in ("Arm", "Recordings"), rail)
         c(f"{what}: the button of the keys is a question mark", bool(written(run["home"], "?")), M.texts(run["home"])[-8:])
         arm = M.controls(run["arm"])
         c(f"{what}: an arm has all that is its own: what it does, its sliders, its colors, its place and the real arm",
@@ -335,6 +336,14 @@ def saves_what_is_open(c, root, port):
     c("a new world gets the name that was typed for it", run["new"]["scene"] == "kitchen", run["new"]["status"])
     c("on the World page a typed name makes another world", run["as_another"]["scene"] == "copy of it" and (folder / "scenes" / "kitchen").exists(), run["as_another"]["status"])
 
+    before = (folder / "scenes" / "other" / "scene.xml").read_bytes()
+    run = M.simulate(folder, port, [
+        "wait 0.3", *M.BOX, *type_it("other"), "click-on Home", "click-on World", "click-on mine", "click-on Open", "wait 0.1", "click-on Save it first", "wait 0.1", M.READ, "wait 0.3", "state not_left",
+        "close", "wait 0.2", "click-on Save and quit", "wait 0.1", M.READ, "wait 0.5", "state not_quit", "quit"], M.STUDIO)
+    for name, what in {"not_left": "Save it first", "not_quit": "Save and quit"}.items():
+        c(f"{what} under a taken name: the world stays open, still not saved", name in run.states and (run[name]["scene"], run[name]["scene_unsaved"]) == ("", "1") and "box-1" in M.things(run[name]) and run[name]["status"].endswith("Pick another name."), run[name]["status"] if name in run.states else "it quit")
+    c("... and the one that has the name is as it was", (folder / "scenes" / "other" / "scene.xml").read_bytes() == before, "")
+
 
 def two_clicks_are_for_one_button(c, root, port):
     """The second of two quick clicks at one place is for the button that the first one pressed, never for one that came to stand there meanwhile."""
@@ -354,6 +363,19 @@ def two_clicks_are_for_one_button(c, root, port):
     run = M.simulate(folder, port, ["wait 0.3", *twice(at), "wait 0.3", "state played", f"click {at[0]:.0f} {at[1]:.0f}", "wait 0.1", "state paused", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("two on Play play, and one more pauses", (run["played"]["physics"], run["paused"]["physics"]) == ("playing", "paused"), (run["played"]["physics"], run["paused"]["physics"]))
+
+    folder = M.make_folder(root, "two-clicks-ask", {"wave": M.wave(4)})
+    (folder / "streamer" / "play_on_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
+    begin = [*M.OPEN_REAL_ARM, "tick Move the real arm", *M.plays("wave"), "wait 0.1"]
+    where = M.simulate(folder, port, [*begin, "state ready", "quit"], M.STUDIO)
+    c.ran_clean(where)
+    play = next(text for text in M.texts(where["ready"]) if text.words == "Play")
+    at = ((play.left + play.right) / 2, (play.top + play.bottom) / 2)
+    run = M.simulate(folder, port, [*begin, *twice(at), "wait 0.6", "state asked", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    yes = [text for text in M.texts(run["asked"]) if text.words == "Switch the motors on and play"]
+    c("two on Play with the real arm ticked only ask", run["asked"]["page"] == "ConfirmArmPlayback" and run["asked"]["motors_on"] == "0" and not list((folder / "streamer").glob("*.log")), (run["asked"]["page"], run["asked"]["motors_on"]))
+    c("... and the button that says yes is not where they were", len(yes) == 1 and not (yes[0].left <= at[0] <= yes[0].right and yes[0].top - 10 <= at[1] <= yes[0].bottom + 10), (yes, at))
 
 
 def saves_the_arm_as_shown(c, root, port):

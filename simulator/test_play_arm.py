@@ -190,7 +190,7 @@ def grips_and_lets_slip(c, root, port):
             by_hand = M.simulate(folder, port, [*Y.open_scene("box"), *ON_SCREEN_ONLY, *M.PICK_ARM, "click-on Play physics", "wait 0.1", "slide Gripper 0", "wait 2", "state shut", "shot shut", "wait 0.2", "quit"], M.STUDIO)
             c.ran_clean(by_hand)
             full = [text for text in M.texts(by_hand["shut"]) if text.words == "100 %"]
-            c("... and beside its slider that is as it should be and not red", all(not is_red(by_hand["shut"], folder / "shut.png", text) for text in full), full)
+            c("... and beside its slider that is as it should be and not red", len(full) == 1 and not is_red(by_hand["shut"], folder / "shut.png", full[0]), full)
         else:
             c("the heavy one slips out and stays on the table", later.z - start.z < 0.005, (start, lifted, later))
             c("... though the gripper went up", pose(run["later"])[M.LIFT] < low[M.LIFT] - 5, pose(run["later"]))
@@ -333,6 +333,21 @@ def the_arm_is_sent_the_same(c, root, port):
     c("recording: ... and with one that did not begin folded", (heard_before, sent_before) == (heard, sent), (len(heard), len(heard_before), len(sent), len(sent_before)))
 
 
+def the_ball_sends_the_goal(c, root, port):
+    folder = M.make_folder(root, "ball-goal", {})
+    (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
+    run = M.simulate(folder, port, [
+        "wait 0.3", *M.PICK_ARM, "click-on Play physics", "wait 0.2", *M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 3", "dragball -40 -110", "wait 0.8", "state dragging", "wait 6", "state there",
+        "click-on Stop: back to rest", "wait-for source None 30", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    dragging, there = run["dragging"], run["there"]
+    apart = lambda one, other: max(abs(a - b) for a, b in zip(one, other))
+    c("ball: physics was on, and the real arm was led by the ball", (there["physics"], there["source"], dragging["ik_grabbed"]) == ("playing", "Edit", "1"), (there["physics"], there["source"], dragging["ik_grabbed"]))
+    c("ball: the arm on screen was behind its goal while it was dragged", apart(M.numbers(dragging, "last_sample"), M.numbers(dragging, "slider_goal")) > 0.03, (dragging["last_sample"], dragging["slider_goal"]))
+    told = [[float(word) for word in line.split()] for line in (folder / "streamer" / "heard.log").read_text().splitlines() if line != "q"]
+    c("ball: the last pose the script was told is the goal, not where the arm was", bool(told) and apart(told[-1], M.numbers(there, "slider_goal")) < 1e-3, (told[-1:], there["slider_goal"]))
+
+
 def a_recording_is_saved_the_same(c, root, port):
     """A recording for which the sliders moved the arm can be played on the real arm later. So it has what the sliders asked for, and nothing of where physics had the arm."""
     folder = M.make_folder(root, "record", {})
@@ -413,7 +428,7 @@ def without_it_nothing_reaches_the_real_arm(c, root, port):
     c("--play: the one script that ever ran was the replay on screen", started(folder) == ["stream_angles.py"] and logs(folder) == [], (started(folder), logs(folder)))
 
 
-SCENARIOS = [sags_and_is_put_back, shows_who_cannot, pushes_and_is_stopped, grips_and_lets_slip, follows_the_real_arm, the_arm_is_sent_the_same, a_recording_is_saved_the_same, stays_while_its_motors_are_on,
+SCENARIOS = [sags_and_is_put_back, shows_who_cannot, pushes_and_is_stopped, grips_and_lets_slip, follows_the_real_arm, the_arm_is_sent_the_same, the_ball_sends_the_goal, a_recording_is_saved_the_same, stays_while_its_motors_are_on,
              without_it_nothing_reaches_the_real_arm]
 
 

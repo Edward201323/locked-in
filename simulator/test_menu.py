@@ -1042,12 +1042,13 @@ def record_with_sliders(c, root, port):
     c("... and it is the one that is chosen on Home", saved["chosen"] == "take-01", saved["chosen"])
 
     path = folder / "streamer" / "recordings" / "take-01.txt"
-    poses = [values for _, values in A.load_session(path)]
+    timed_poses = A.load_session(path)
+    poses = [values for _, values in timed_poses]
     c("the file starts at rest", max(abs(a - b) for a, b in zip(poses[0], REST)) < 1e-4, poses[0])
     c("the file ends at rest", max(abs(a - b) for a, b in zip(poses[-1], REST)) < 1e-3, poses[-1])
     c("play_on_arm.py would accept where it starts", P.at_rest(P.to_ticks(poses[0], T.CAL), T.CAL), "")
-    step = max(degrees(abs(b[k] - a[k])) for a, b in zip(poses, poses[1:]) for k in range(5))
-    c("no joint steps further between samples than 50 degrees a second allows", step <= 50 / 100 + 0.35, f"{step:.3f} degrees")
+    too_far, step, took = max((degrees(abs(b[k] - a[k])) - 50 * (at_b - at_a), degrees(abs(b[k] - a[k])), at_b - at_a) for (at_a, a), (at_b, b) in zip(timed_poses, timed_poses[1:]) for k in range(5))
+    c("no joint steps further between samples than 50 degrees a second allows", too_far <= 0.01, f"{step:.3f} degrees in {took * 1000:.1f} ms")
     furthest = max(degrees(abs(pose[k] - REST[k])) for pose in poses for k in range(5))
     c("it holds real motion", furthest > 60, f"{furthest:.0f} degrees from rest at most")
     checked = subprocess.run([str(SIMULATOR), "--check-table", str(path)], capture_output=True, text=True)
@@ -1072,7 +1073,7 @@ def fold_home(c, root, port):
     run = simulate(folder, port, [
         *PICK_ARM, "untick Physics", record, "wait 0.3", *turned, "state turned", rest, "wait 0.3", "state folding", "wait 11", "state folded", *save, "state saved",
         *PICK_ARM, record, "wait 0.3", *again, "state again", rest, "wait 11", "state folded_again", *save, "state saved_again",
-        *PICK_ARM, record, "wait 0.3", "slide Elbow 0.7", "wait 3.2", "slide Wrist roll 0.2", "wait 3", "close", "wait 0.5", "click-on Quit without saving", "wait 20",
+        *PICK_ARM, record, "wait 0.3", "slide Elbow 0.7", "wait 3.2", "slide Wrist roll 0.2", "wait 3", "close", "wait 0.5", "state asked", "click-on Quit without saving", "wait 20",
     ], STUDIO, timeout=150)
     c.ran_clean(run)
     c("the wrist is far from where it rests", degrees(abs(numbers(run["turned"], "led_pose")[ROLL] - REST[ROLL])) > 150, run["turned"]["led_pose"])
@@ -1080,7 +1081,8 @@ def fold_home(c, root, port):
     for name, saved in (("folded", "saved"), ("folded_again", "saved_again")):
         c(f"{name}: the arm on screen is back at rest", max(abs(a - b) for a, b in zip(numbers(run[name], "led_pose"), REST)) < 1e-4, run[name]["led_pose"])
         c(f"{saved}: it is saved, with nothing to add", re.fullmatch(r"Saved take-0\d, 0:\d\d long\.", run[saved]["status"]), run[saved]["status"])
-    c("closing the window in the middle of a recording asks about the world, and then quits", run.code == 0 and run.seconds < 78, f"exit {run.code} after {run.seconds:.0f} s")
+    c("closing the window in the middle of a recording asks about the world", "Quit without saving" in controls(run["asked"]) and run["asked"]["scene_unsaved"] == "1", run["asked"]["controls"])
+    c("... and then quits", run.code == 0 and run.seconds < 78, f"exit {run.code} after {run.seconds:.0f} s")
     c("all three were saved", run.recordings() == ["take-01", "take-02", "take-03", "wave"], run.recordings())
     for take in run.recordings()[:-1]:
         path = folder / "streamer" / "recordings" / f"{take}.txt"
@@ -3236,11 +3238,11 @@ def build_arm_in_use(c, root, port):
 def arm_on_screen_may_go(c, root, port):
     """What only the arm on screen does ends when its world is changed: the change is made, from the start of what was played."""
     folder = make_folder(root, "on-screen-may-go", {"wave": wave(30)})
-    begin = {"plays": [*PICK_ARM, *plays("wave"), "untick Physics", "click-on Play physics", "wait 0.8"], "sliders": [*PICK_ARM, "slide Elbow 0.2", "wait 0.4"], "rest": [*PICK_ARM, "click-on Back to rest", "wait 0.2"]}
+    begin = {"plays": [*PICK_ARM, *plays("wave"), "untick Physics", "click-on Play physics", "wait 0.8"], "sliders": [*PICK_ARM, "slide Elbow 0.2", "wait 0.4"], "rest": [*PICK_ARM, "slide Elbow 0.2", "wait 3", "click-on Back to rest", "wait 0.2"]}
     for name, steps in begin.items():
         run = simulate(folder, port, ["wait 0.3", *steps, "state used", *PICK_ARM, "key delete", "wait 0.2", "state gone", "click-on Undo", "wait 0.2", "state back", "quit"], STUDIO)
         c.ran_clean(run)
-        c(f"{name}: the arm is at work on screen, and the real one is not", (run["used"]["jobs_going"] == "1" or run["used"]["chosen_moving"] == "1" or name == "rest") and run["used"]["motors_on"] == "0", (run["used"]["jobs_going"], run["used"]["chosen_moving"]))
+        c(f"{name}: the arm is at work on screen, and the real one is not", (run["used"]["jobs_going"] == "1" or run["used"]["chosen_moving"] == "1") and run["used"]["motors_on"] == "0", (run["used"]["jobs_going"], run["used"]["chosen_moving"]))
         c(f"{name}: it can be deleted at once, and nothing goes on without it", followers(run["gone"]) == [] and (run["gone"]["jobs_on"], run["gone"]["source"]) == ("0", "None"), (run["gone"]["parts"], run["gone"]["jobs_on"], run["gone"]["status"]))
         c(f"{name}: ... and one Undo brings it back", followers(run["back"]) == ["SO-101"] and run["back"]["jobs"] == run["used"]["jobs"], (run["back"]["parts"], run["back"]["jobs"]))
     run = simulate(folder, port, ["wait 0.3", *PICK_ARM, "click-on Record the world", "wait 0.6", "state used", "key delete", "wait 0.1", "state by_key", "click-on Undo", "wait 0.1", "state by_undo", "click-on Stop and save the world", "wait 0.6", *PICK_ARM, "key delete", "wait 0.1", "state gone", "quit"], STUDIO)

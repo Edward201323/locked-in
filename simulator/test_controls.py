@@ -166,6 +166,10 @@ def changed_while_playing(c, root, port):
         moved = {name: Y.places(later)[name].from_(Y.places(start)[name]) for name in TILES.values()}
         c(f"{how}: they stay where they stand", max(moved.values()) < 2e-4, moved)
         c(f"{how}: Reset puts all back to the last digit", run["reset"]["settings"] == start["settings"] and run["reset"]["places"] == start["places"], run["reset"]["settings"])
+        for words, of in {"Turned": "set", "Knob width": "size", "Resistance": "resistance"}.items():
+            was, is_now = settings(start)[KNOB], settings(run[f"{words} off"])[KNOB]
+            moved_by = [each for each in ("set", "size", "resistance") if abs(getattr(was, each) - getattr(is_now, each)) > 1e-6]
+            c(f"{how}, {words}: its slider changes that and nothing else", moved_by == [of], moved_by)
         for name in tries:
             plain, state, undone = run[f"{name} off"], run[f"{name} on"], run[f"{name} on undone"]
             c(f"{how}, {name}: it can be changed", everything(plain) != everything(start), plain["settings"])

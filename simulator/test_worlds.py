@@ -245,6 +245,17 @@ def left_while_physics_is_on(c, root, port):
     c("New does so too", (run["new"]["scene"], run["new"]["physics"], parts(run["new"])) == ("", "off", {}), (run["new"]["scene"], run["new"]["physics"]))
     c("... and Delete, once it has asked", run["asked"]["scene"] == "two" and (run["deleted"]["scene"], run["deleted"]["physics"]) == ("", "off") and "two" not in worlds_in(folder), (run["asked"]["status"], run["deleted"]["scene"], worlds_in(folder)))
 
+    ask = lambda mode: ["click-on World", "wait 0.1", f"state {mode}_before", "click-on two copy", "click-on Open", "wait 0.3", f"state {mode}_asked", "click-on Cancel", "wait 0.3", f"state {mode}_stayed", "click-on Home"]
+    run = simulate(folder, port, [
+        "wait 0.3", *M.open_world("one"), *M.BOX, *M.typed("Part up", "60"), "click-on Play physics", "wait 0.5", *ask("playing"), "click-on Pause physics", "wait 0.1", *ask("paused"), "quit"], STUDIO)
+    c.ran_clean(run)
+    for mode in ("playing", "paused"):
+        before, asked, stayed = (run[f"{mode}_{when}"] for when in ("before", "asked", "stayed"))
+        c(f"{mode}: with something unsaved it asks first", "Do not save" in controls(asked), controls(asked))
+        c(f"{mode}: ... and Cancel leaves the world as it was", (stayed["scene"], stayed["scene_unsaved"], stayed["parts"]) == ("one", "1", before["parts"]), (stayed["scene"], stayed["scene_unsaved"]))
+        went_on = number(stayed, "physics_seconds") - number(before, "physics_seconds")
+        c(f"{mode}: ... and physics too", stayed["physics"] == asked["physics"] == mode and (went_on > 0 if mode == "playing" else went_on == 0), (stayed["physics"], went_on))
+
 
 def loose(folder: pathlib.Path) -> list[str]:
     """The recordings of the world that is not saved yet, and the one that comes with the program."""
