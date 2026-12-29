@@ -47,6 +47,12 @@ const double kFineBounce = 0.001;    // m/s. A hit that is worked out to this is
 const double kAlikeMasses = 1.5;
 const double kFineRound = 0.03;  // Of the allowed depth. Pushes that let nothing sink deeper than this in one part agree.
 const int kMostRounds = 16;
+const int kMostStops = 4;
+const double kAgreed = 1e-6;
+const int kAgreeing = 2;
+const double kLeastOwn = 1e-9;
+const double kAsOne = 0.7;
+const int kFace = 3;
 const double kSurelyFar = 1.01;  // More than the search for the nearest points is ever off.
 const double kCorner = std::sqrt(3) - 1;  // A real corner sticks out of a rounded one by this share of the margin.
 const double kStillSpeed = 0.003;    // m/s, of the fastest point.
@@ -201,7 +207,7 @@ struct Joint {
     int first = 0, count = 0;
     double friction = 0, rollingLever = 0;
     double pressesFrom = -1;  // Seconds since the step began.
-    bool mayHit = false;
+    bool mayHit = false, isCalm = false;
     bool isLinked = false;  // One of the two hangs on a hinge.
     bool isPrepared = false;  // See prepareToPush.
     bool isOnEdge = false;
@@ -446,6 +452,102 @@ void rub(const Group& group) {
     all.give(group, share);
 }
 
+const int kMostTogether = ContactPoints::kMost + kMostStops;
+
+struct Together {
+    double pushed = 0, most = INFINITY, missing = 0, give = 0;
+    double coupling[kMostTogether];
+    Row* row = nullptr;
+    Linkage::EndStop stop;
+};
+
+void agreeAtOnce(const Joint& joint, Row* rows, Mover& a, Mover& b) {
+    Together all[kMostTogether];
+    int count = 0;
+    const auto isPushing = [&](int i) { return rows[i].counts && rows[i].pushed > 0 && rows[i].normalMass > 0; };
+    for (int i = 0; i < joint.count; ++i) {
+        if (!isPushing(i)) continue;
+        Row& row = rows[i];
+        Together& each = all[count++];
+        each.row = &row, each.pushed = row.pushed, each.most = joint.mostPushed;
+        each.give = row.give / row.share * row.coupling[i];
+        each.missing = row.opening - joint.openingSpeed(row, a, b) - each.give * row.pushed;
+        for (int k = 0, at = 0; k < joint.count; ++k) {
+            if (isPushing(k)) each.coupling[at++] = row.coupling[k];
+        }
+    }
+    const int points = count;
+    const Mover& hung = a.linkage ? a : b;
+    Linkage& linkage = *hung.linkage;
+    for (int link = hung.link; link >= linkage.firstHinge() && count < points + kMostStops; link = linkage.linkAbove(link)) {
+        const std::optional<Linkage::EndStop> stop = linkage.endStopOf(link);
+        if (!stop || linkage.stoppedAt(*stop) <= 0) continue;
+        Together& each = all[count];
+        each.stop = *stop, each.pushed = linkage.stoppedAt(*stop);
+        each.missing = stop->wanted - linkage.speedAt(*stop);
+        const Twist gained = linkage.twistGained(hung.link, *stop);
+        const Gain gain = a.linkage ? Gain{gained, {}} : Gain{{}, gained};
+        for (int i = 0; i <= count; ++i) {
+            const Row* const row = all[i].row;
+            all[i].coupling[count] = each.coupling[i] =
+                row ? dot(joint.normal, gain.opening(row->armA, row->armB)) : linkage.speedGained(*stop, all[i].stop);
+        }
+        ++count;
+    }
+    int pushing[kMostTogether], left = count;
+    std::iota(pushing, pushing + count, 0);
+    while (left > 1) {
+        double cells[kMostTogether][kMostTogether], change[kMostTogether];
+        for (int i = 0; i < left; ++i) {
+            const Together& each = all[pushing[i]];
+            for (int k = 0; k < left; ++k) cells[i][k] = each.coupling[pushing[k]];
+            cells[i][i] += each.give + kLeastOwn * cells[i][i];
+            change[i] = each.missing;
+        }
+        for (int i = 0; i < left; ++i) {
+            for (int below = i + 1; below < left; ++below) {
+                const double times = cells[below][i] / cells[i][i];
+                for (int k = i; k < left; ++k) cells[below][k] -= times * cells[i][k];
+                change[below] -= times * change[i];
+            }
+        }
+        for (int i = left - 1; i >= 0; --i) {
+            for (int k = i + 1; k < left; ++k) change[i] -= cells[i][k] * change[k];
+            change[i] /= cells[i][i];
+        }
+        double share = 1;
+        int stops = -1;
+        const auto end = [&](int i) { return change[i] < 0 ? 0 : all[pushing[i]].most; };
+        for (int i = 0; i < left; ++i) {
+            const double way = end(i) - all[pushing[i]].pushed;
+            if (std::fabs(change[i]) * share > std::fabs(way)) share = way / change[i], stops = i;
+        }
+        for (int i = 0; i < left; ++i) {
+            Together& each = all[pushing[i]];
+            const double pushed = i == stops ? end(i) : std::clamp(each.pushed + share * change[i], 0.0, each.most), added = pushed - each.pushed;
+            each.pushed = pushed;
+            for (int k = 0; k < count; ++k) all[k].missing -= (each.coupling[k] + (k == pushing[i] ? each.give : 0)) * added;
+        }
+        if (stops < 0) break;
+        pushing[stops] = pushing[--left];
+    }
+    double push = 0;
+    Vec3 turningA, turningB;
+    for (Together* each = all; each < all + count; ++each) {
+        if (!each->row) {
+            linkage.pushAtEnd(each->stop, each->pushed - linkage.stoppedAt(each->stop));
+            continue;
+        }
+        const double added = each->pushed - each->row->pushed;
+        each->row->pushed = each->pushed;
+        push += added;
+        turningA = turningA + each->row->turnA * added, turningB = turningB + each->row->turnB * added;
+    }
+    a.pushAndTurn(joint.normal * -push, turningA * -1, b);
+    b.pushAndTurn(joint.normal * push, turningB, a);
+    a.refresh();
+}
+
 // Pushes at the points of one joint until each opens as fast as it should, or no longer pushes. They are solved together: if
 // each were left as the first round makes it, a box would lean towards the corner that comes last. A change that makes no
 // point open faster or slower by more than `fine` ends it. False if there was none but such.
@@ -489,6 +591,43 @@ bool pushTogether(Joint& joint, Row* rows, Mover& a, Mover& b, int rounds, doubl
     return hasChanged;
 }
 
+bool movesAsOne(const Joint& joint, const Row* rows) {
+    for (int i = 0; i < joint.count; ++i) {
+        for (int k = 0; k < i; ++k) {
+            const double both = rows[i].coupling[i] * rows[k].coupling[k];
+            if (rows[i].coupling[k] < kAsOne * std::sqrt(both)) return false;
+        }
+    }
+    return true;
+}
+
+bool agreesAtOnce(const Group& group) {
+    if (!group.a.linkage == !group.b.linkage) return false;
+    const Mover& hung = group.a.linkage ? group.a : group.b;
+    const Linkage& linkage = *hung.linkage;
+    if (linkage.isLed() || linkage.isLoose() || !linkage.goesStraight(hung.link)) return false;
+    return std::all_of(group.begin(), group.end(), [&](Joint& joint) {
+        if (!joint.isCalm || joint.count < kFace) return false;
+        Row* const rows = group.rows + joint.first;
+        prepareToPush(joint, rows, group.a, group.b);
+        return movesAsOne(joint, rows);
+    });
+}
+
+[[gnu::noinline]] void agreeOn(const Group& group, int rounds) {
+    const bool isOne = group.count() == 1;
+    bool changes = true;
+    for (int round = 0; changes && round < (isOne ? kAgreeing + 1 : rounds); ++round) {
+        changes = false;
+        for (Joint& joint : group) {
+            Row* const rows = group.rows + joint.first;
+            const bool isOff = pushTogether(joint, rows, group.a, group.b, 1, kAgreed);
+            if (isOff && round < kAgreeing) agreeAtOnce(joint, rows, group.a, group.b);
+            changes |= isOff;
+        }
+    }
+}
+
 bool pushTogether(const Group& group, int rounds, double fine) {
     if (group.count() == 1) {
         return pushTogether(*group.first, group.rows + group.first->first, group.a, group.b, rounds, fine);
@@ -528,7 +667,11 @@ void press(const Group& group, const Spring& spring, bool pushesApart, double pa
     }
     if (!anyCounts) return;
     const int kRounds = group.count() > 1 ? 16 : 4;  // Several touches take longer to agree.
-    pushTogether(group, kRounds, 0);
+    if (group.isLinked() && agreesAtOnce(group)) {
+        agreeOn(group, kRounds);
+    } else {
+        pushTogether(group, kRounds, 0);
+    }
     for (const Joint& joint : group) {
         for (int i = 0; i < joint.count; ++i) {
             if (group.rows[joint.first + i].pushed > 0) group.a.isPushed = group.b.isPushed = true;
@@ -1578,6 +1721,7 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
             movers[linkage.bodyOf(link)].link = link;
         }
     }
+    bool anyCalm = false;
     for (size_t i = 0; i < contacts_.size(); ++i) {
         const Contact& contact = contacts_[i];
         const Mover& a = movers[contact.bodyA];
@@ -1601,6 +1745,8 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         const double speed = length(a.velocity - b.velocity) + length(a.spin) * bodies_[joint.a].reach +
                              length(b.spin) * bodies_[joint.b].reach;
         joint.mayHit = speed > kSlowestBounce / 2;
+        joint.isCalm = joint.isLinked && !joint.mayHit && length(a.velocity) + length(b.velocity) < kSlowestBounce / 2;
+        anyCalm |= joint.isCalm;
         for (int k = 0; k < contact.pushes.count; ++k) {
             const Push& push = contact.pushes[k];
             Row& row = rows.emplace_back();
@@ -1611,6 +1757,25 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         }
         if (!joint.isLinked) prepare(joint, &rows[joint.first], a, b);
         movers[joint.a].isNear = movers[joint.b].isNear = true;
+    }
+
+    if (anyCalm) {
+        std::vector<int> heaps(bodies_.size());
+        std::iota(heaps.begin(), heaps.end(), 0);
+        const auto heapOf = [&](int body) {
+            while (heaps[body] != body) body = heaps[body] = heaps[heaps[body]];
+            return body;
+        };
+        for (const Joint& joint : joints) {
+            if (movers[joint.a].isFree && movers[joint.b].isFree) heaps[heapOf(joint.a)] = heapOf(joint.b);
+        }
+        std::vector<bool> isShaken(bodies_.size());
+        for (const Joint& joint : joints) {
+            if (joint.mayHit) isShaken[heapOf(movers[joint.a].isFree ? joint.a : joint.b)] = true;
+        }
+        for (Joint& joint : joints) {
+            joint.isCalm = joint.isCalm && !isShaken[heapOf(movers[joint.a].isFree ? joint.a : joint.b)];
+        }
     }
 
     // They are in order already unless a body has several pieces.

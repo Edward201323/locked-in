@@ -345,6 +345,135 @@ void testControlsStay() {
     std::printf("      moved by at most %.1e of its way, asleep after %.2f s\n", farthest, slowest);
 }
 
+void testWeightsOnButtons() {
+    test("control: a weight dropped onto a button lies still on it, does not turn, falls asleep and presses it as deep as its spring says");
+    double mostTurned = 0, slowest = 0, farthestOff = 0;
+    for (const Built& each : allOf(ControlKind::Button)) {
+        const double top = each.form.touch.position.z, size = each.size;
+        const HingeSpring& spring = each.plan.hinge.spring;
+        for (const double newtons : {0.3 * each.resistance, 0.8 * each.resistance, 0.5 * kGravity, 3 * each.resistance}) {
+            for (const double side : {1.8 * size, 3 * size}) {
+                for (const std::string kind : {"box", "cylinder", "flat block"}) {
+                    for (const double aside : {0.0, 0.15 * size}) {
+                        World world(Settings{{0, 0, -kGravity}, true});
+                        const ControlInWorld thing = addControl(world, each.plan, {}, Motion::Still);
+                        Material material = physicsOf(kPlastic);
+                        const double high = kind == "flat block" ? side / 4 : side;
+                        const ShapePtr shape = kind == "cylinder" ? cylinder({side, side, high}) : box({side, side, high});
+                        material.density = 1;
+                        material.density = newtons / kGravity / massOf({{shape, {}, material}}).kg;
+                        const int weight = world.add(bodyOf(shape, {{aside, 0, top + high / 2 + 0.01}, {}}, material));
+                        double asleepAt = -1;
+                        for (long i = stepsIn(5); i > 0 && asleepAt < 0; --i) {
+                            world.step();
+                            if (world.isAsleep(weight) && world.isAsleep(thing.moving)) asleepAt = world.seconds();
+                        }
+                        const Pose lies = world.pose(weight);
+                        const double turned = std::fabs(2 * std::atan2(lies.turn.z, lies.turn.w)) / kDegree;
+                        const double onSpring = newtons + massOf(each.plan.moving.pieces).kg * kGravity + spring.push;
+                        const double deep = std::clamp(onSpring / -spring.perAngle, 0.0, each.form.highest);
+                        const double off = std::fabs(world.angle(thing.hinge) - deep) / each.form.highest;
+                        const double slid = std::hypot(lies.position.x - aside, lies.position.y);
+                        const std::string where = each.where() + kind + " of " + number(side * 1000) + " mm, " + number(newtons) + " N, " + number(aside * 1000) + " mm aside: ";
+                        CHECK_MSG(asleepAt > 0, where + "still awake");
+                        CHECK_MSG(turned < 1, where + "turned by " + number(turned));
+                        CHECK_MSG(slid < 0.0005, where + "slid " + number(slid * 1000) + " mm");
+                        const double sunk = top - world.angle(thing.hinge) + high / 2 - lies.position.z;
+                        const double leans = std::acos(std::min(mat3Of(lies.turn).z.z, 1.0)) / kDegree;
+                        CHECK_MSG(std::fabs(sunk) < 0.0001, where + "sunk into the cap by " + number(sunk * 1000) + " mm");
+                        CHECK_MSG(leans < 0.5, where + "leans by " + number(leans));
+                        CHECK_MSG(off < 0.01, where + "as deep as " + number(world.angle(thing.hinge) * 1000) + " mm, not " + number(deep * 1000));
+                        mostTurned = std::max(mostTurned, turned), slowest = std::max(slowest, asleepAt), farthestOff = std::max(farthestOff, off);
+                    }
+                }
+            }
+        }
+    }
+    std::printf("      turned by at most %.3f degrees, asleep after at most %.2f s, its depth off by at most %.2f %% of the way\n", mostTurned, slowest, farthestOff * 100);
+}
+
+void testBouncyCubeOnButton() {
+    test("control: a rubber cube dropped beside the middle of a metal button stays on it and holds it down");
+    double mostLeans = 0, leastDeep = 1;
+    for (const double aside : {0.0070, 0.0071, 0.0072}) {
+        for (int i = 0; i < 6; ++i) {
+            const double side = 0.06, above = 0.00995 + i * 0.00002;
+            World world(Settings{{0, 0, -kGravity}, true});
+            const ControlForm form = formOf(ControlKind::Button, 0.022);
+            const ControlInWorld thing = addControl(world, control(form, physicsOf(kMetal), 1), {}, Motion::Still);
+            const int cube = world.add(bodyOf(box({side, side, side}), {{aside, 0, form.touch.position.z + side / 2 + above}, {}}, physicsOf(kRubber)));
+            for (long left = stepsIn(4); left > 0; --left) world.step();
+            const double leans = std::acos(std::min(mat3Of(world.pose(cube).turn).z.z, 1.0)) / kDegree;
+            const double deep = world.angle(thing.hinge) / form.highest;
+            const std::string where = number(aside * 1000) + " mm aside, from " + number(above * 1000) + " mm above: ";
+            CHECK_MSG(leans < 1, where + "leans by " + number(leans));
+            CHECK_MSG(deep > 0.99, where + "holds it down by " + number(deep));
+            mostLeans = std::max(mostLeans, leans), leastDeep = std::min(leastDeep, deep);
+        }
+    }
+    std::printf("      leans by at most %.2f degrees, holds it down by at least %.3f of the way\n", mostLeans, leastDeep);
+}
+
+void testHeavyOnButtonEnd() {
+    test("control: a heavy cylinder that rides a button down to its end is not thrown up, stays on it and holds it down");
+    double highest = 0;
+    for (const double aside : {-0.0165, -0.016, -0.0155}) {
+        for (int i = 0; i < 6; ++i) {
+            const double high = 0.065, above = 0.00995 + i * 0.00002;
+            World world(Settings{{0, 0, -kGravity}, true});
+            const ControlForm form = formOf(ControlKind::Button, 0.044);
+            const ControlInWorld thing = addControl(world, control(form, physicsOf(kRubber), 1), {}, Motion::Still);
+            const double from = form.touch.position.z + high / 2 + above;
+            const int weight = world.add(bodyOf(cylinder({0.066, 0.066, high}), {{aside, -0.007, from}, {}}, physicsOf(kMetal)));
+            double rises = 0;
+            for (long left = stepsIn(4); left > 0; --left) {
+                world.step();
+                rises = std::max(rises, world.pose(weight).position.z - from);
+            }
+            const double leans = std::acos(std::min(mat3Of(world.pose(weight).turn).z.z, 1.0)) / kDegree;
+            const std::string where = number(aside * 1000) + " mm aside, from " + number(above * 1000) + " mm above: ";
+            CHECK_MSG(rises < 1e-6, where + "thrown " + number(rises * 1000) + " mm above where it began");
+            CHECK_MSG(leans < 1, where + "leans by " + number(leans));
+            CHECK_MSG(world.angle(thing.hinge) > 0.99 * form.highest, where + "holds it down by " + number(world.angle(thing.hinge) / form.highest));
+            highest = std::max(highest, rises);
+        }
+    }
+    std::printf("      rises by at most %.3f mm above where it began\n", highest * 1000);
+}
+
+void testCubeOnPlateOnButton() {
+    test("control: a metal cube dropped onto a plate that lies on a button throws nothing up, and both stay and hold it down");
+    double highest = 0, mostLeans = 0;
+    for (const double wide : {0.05, 0.06}) {
+        for (const double aside : {0.0, 0.002}) {
+            for (int i = 0; i < 6; ++i) {
+                const double thick = 0.02, side = 0.05, above = 0.03995 + i * 0.00002;
+                World world(Settings{{0, 0, -kGravity}, true});
+                const ControlForm form = formOf(ControlKind::Button, 0.022);
+                const ControlInWorld thing = addControl(world, control(form, physicsOf(kPlastic), 1), {}, Motion::Still, 1);
+                const double face = form.touch.position.z - form.highest, from = face + thick + above + side / 2;
+                const int plate = world.add(bodyOf(box({wide, wide, thick}), {{0, 0, face + thick / 2}, {}}, physicsOf(kMetal)));
+                const int cube = world.add(bodyOf(box({side, side, side}), {{aside, 0, from}, {}}, physicsOf(kMetal)));
+                double rises = 0;
+                for (long left = stepsIn(4); left > 0; --left) {
+                    world.step();
+                    rises = std::max({rises, world.pose(cube).position.z - from, world.pose(plate).position.z - face - thick / 2});
+                }
+                const std::string where = "a plate of " + number(wide * 1000) + " mm, " + number(aside * 1000) + " mm aside, from " + number(above * 1000) + " mm above: ";
+                CHECK_MSG(rises < 0.001, where + "thrown up by " + number(rises * 1000) + " mm");
+                CHECK_MSG(world.angle(thing.hinge) > 0.99 * form.highest, where + "holds it down by " + number(world.angle(thing.hinge) / form.highest));
+                for (const int body : {plate, cube}) {
+                    const double leans = std::acos(std::min(mat3Of(world.pose(body).turn).z.z, 1.0)) / kDegree;
+                    CHECK_MSG(leans < 1, where + "leans by " + number(leans));
+                    mostLeans = std::max(mostLeans, leans);
+                }
+                highest = std::max(highest, rises);
+            }
+        }
+    }
+    std::printf("      thrown up by at most %.3f mm, leans by at most %.2f degrees\n", highest * 1000, mostLeans);
+}
+
 void testJolts() {
     test("control: none moves on a table that is jolted to and fro with 1 m/s2, along it, up and down, and askew");
     const Vec3 ways[]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, normalize(Vec3{1, 1, 1})};
@@ -465,7 +594,7 @@ void testControlFormulas() {
     testKnobFriction();
 }
 
-void testControlsAtRest() { testControlsStay(); }
+void testControlsAtRest() { testControlsStay(), testWeightsOnButtons(), testBouncyCubeOnButton(), testHeavyOnButtonEnd(), testCubeOnPlateOnButton(); }
 
 void testControlsJolted() { testJolts(); }
 

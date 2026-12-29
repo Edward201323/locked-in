@@ -78,10 +78,23 @@ public:
     // At its centre of mass, and about it. If another body of the same tree pushes, that is pushed the other way as hard.
     void push(int link, Vec3 newtonSeconds, Vec3 turning, bool isFromInside);
     void resist();  // By the end stops and by dry friction.
+    struct EndStop {
+        int link = 0;
+        double sign = 1, wanted = 0;
+    };
+    std::optional<EndStop> endStopOf(int link) const;
+    double stoppedAt(const EndStop& stop) const { return hinge(stop.link).stopped * stop.sign; }
+    double speedAt(const EndStop& stop) const { return speeds_[stop.link] * stop.sign; }
+    double speedGained(const EndStop& stop, const EndStop& by) const { return gains_.at(stop.link, by.link) * stop.sign * by.sign; }
+    Twist twistGained(int link, const EndStop& by) const;
+    void pushAtEnd(const EndStop& stop, double added);
+    int linkAbove(int link) const { return above_[link]; }
     void move(bool isPushed);
     void end(bool wasBlow);
 
     bool isDriven() const { return isDriven_; }
+    bool goesStraight(int link) const;
+    bool isLed() const { return isLed_; }
     bool isLoose() const { return ways_ > 0; }
     bool isStopped() const { return isStopped_; }
     bool isPushedFromOutside() const;
@@ -162,7 +175,7 @@ private:
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
     mutable std::vector<double> gained_, along_;  // The last is what a push does along the way of each link.
     double energyBefore_ = 0, energyGained_ = 0;
-    bool isDriven_ = false, isStopped_ = false;
+    bool isLed_ = false, isDriven_ = false, isStopped_ = false;
     bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false, hasRails_ = false, hasSprings_ = false;
 };
 

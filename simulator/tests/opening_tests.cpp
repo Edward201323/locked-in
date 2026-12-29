@@ -890,6 +890,33 @@ std::vector<int> fill(World& world, const Kind& kind, const OpenableInWorld& thi
     return loads;
 }
 
+void testPlateOnLid() {
+    test("open: a metal plate laid on a shut lid lies still on it and falls asleep");
+    const Vec3 size{0.24, 0.24, 0.192}, plate{0.07, 0.07, 0.01};
+    double mostSlid = 0, slowest = 0;
+    for (const double aside : {-0.006, -0.005, -0.004}) {
+        for (int i = 0; i < 9; ++i) {
+            World world(Settings{{0, 0, -kGravity}, true});
+            const Openable plan = openable(formOf(OpenableKind::BoxWithLid, size, 0.006), Material{}, Moves::Light);
+            const OpenableInWorld thing = addOpenable(world, plan, {}, Motion::Still);
+            const double above = 0.000355 + i * 0.0000025;
+            const int laid = world.add(bodyOf(box(plate), {{aside, 0, size.z / 2 + above + plate.z / 2}, {}}, physicsOf(kMetal)));
+            double asleepAt = -1;
+            for (long left = stepsIn(5); left > 0 && asleepAt < 0; --left) {
+                world.step();
+                if (world.isAsleep(laid) && world.isAsleep(thing.moving)) asleepAt = world.seconds();
+            }
+            const Vec3 lies = world.pose(laid).position;
+            const double slid = std::hypot(lies.x - aside, lies.y);
+            const std::string where = number(aside * 1000) + " mm aside, from " + number(above * 1000) + " mm above: ";
+            CHECK_MSG(asleepAt > 0, where + "still awake");
+            CHECK_MSG(slid < 0.0001, where + "slid " + number(slid * 1000) + " mm");
+            mostSlid = std::max(mostSlid, slid), slowest = std::max(slowest, asleepAt);
+        }
+    }
+    std::printf("      slid by at most %.3f mm, asleep after at most %.2f s\n", mostSlid * 1000, slowest);
+}
+
 void testOpenablesRest() {
     test("open: shut, half open and wide open, with things in them, they stand a minute without a shiver and fall asleep");
     for (const Kind& kind : kKinds) {
@@ -1429,6 +1456,7 @@ void testThingsThatOpen() {
     testOpenableInAir();
     testDrawerOnSlope();
     testFullDrawer();
+    testPlateOnLid();
     testOpenablesRest();
     testArmOpens();
     testMoves();
