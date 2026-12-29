@@ -251,16 +251,20 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(c, root, port):
 
     run = M.simulate(folder, port, [
         *opened, *page_of("take-02"), "state world_only", *M.OPEN_REAL_ARM, "tick Move the real arm", "wait 0.1", "state ticked", *shown("by-sliders", "replay", "Replay"), "wait 1", "state replay", "click-on Reset", "wait 0.2",
-        *shown("by-sliders", "run_again", "Run again"), "wait 1", "state again", "click-on SO-101", "wait 0.2", "state arm_picked", "slide Elbow 0.6", "wait 0.6", "click-on Switch the motors on", "wait 1", "state tried", "quit"], M.STUDIO, timeout=150)
+        *shown("by-sliders", "run_again", "Run again"), "wait 0.3", "state again", "click-on SO-101", "wait 0.1", "state arm_picked", "slide Elbow 0.6", "wait 0.6", "click-on Switch the motors on", "wait 1", "state tried", "quit"], M.STUDIO, timeout=150)
     c("beside a recorded world there is no box to move the real arm with", "Move the real arm" not in M.controls(run["world_only"]) and "Replay" in M.controls(run["world_only"]), M.controls(run["world_only"]))
     c("what was tried was tried in a recorded world, with the tied arm picked", [run[state]["recorded_world"] for state in ("replay", "again", "tried")] == ["replay", "run_again", "run_again"] and run["tried"]["picked"] == A.ONE, [(run[state]["recorded_world"], run[state]["picked"]) for state in ("replay", "again", "tried")])
+    now = run["arm_picked"]
+    c("... while it was running, and the box was ticked", (now["recorded_world"], now["physics"], now["picked"], now["with_real_arm"]) == ("run_again", "playing", A.ONE, "1"), (now["recorded_world"], now["physics"], now["picked"], now["with_real_arm"]))
+    c("... and nothing asked to move the real arm", not run["tried"]["page"].startswith("Confirm"), run["tried"]["page"])
     c("the box was ticked for all that follows", run["ticked"]["with_real_arm"] == "1", run["ticked"]["with_real_arm"])
     for state in ("replay", "again", "tried"):
         c(f"{state}: no motor is on and no script was started", run[state]["motors_on"] == "0" and run[state]["source"] == "None" and not (folder / "streamer" / "heard.log").exists(), (run[state]["motors_on"], run[state]["source"]))
 
-    Y.write_scene(folder, "world", [], usual=(*A.arms({A.ONE: ("recording", f"take-02/{A.TWO}"), A.TWO: ("",), A.THREE: ("",)}), A.TABLE))
-    run = M.simulate(folder, port, [*opened, *M.OPEN_REAL_ARM, "tick Move the real arm", "wait 0.1", "click-on Play physics", "wait 0.3", "click-on Switch the motors on and play", "wait 1.2", "state given", "quit"], M.STUDIO)
-    c("the tied arm had the moves of another arm as its job", A.jobs(run["given"])[A.ONE] == ("recording", f"take-02/{A.TWO}") and run["given"]["with_real_arm"] == "1", (run["given"]["jobs"], run["given"]["with_real_arm"]))
+    Y.write_scene(folder, "world", [], usual=(*A.arms({A.ONE: ("recording", f"by-sliders/{A.TWO}"), A.TWO: ("",), A.THREE: ("",)}), A.TABLE))
+    run = M.simulate(folder, port, [*opened, *M.OPEN_REAL_ARM, "tick Move the real arm", "wait 0.1", "click-on Play physics", "wait 0.1", "state refused", "wait 0.2", "click-on Switch the motors on and play", "wait 1.2", "state given", "quit"], M.STUDIO)
+    c("the tied arm had the moves of another arm as its job", A.jobs(run["given"])[A.ONE] == ("recording", f"by-sliders/{A.TWO}") and run["given"]["with_real_arm"] == "1", (run["given"]["jobs"], run["given"]["with_real_arm"]))
+    c("... and it is said why they stay on the screen", "stays on the screen" in run["refused"]["status"] and run["refused"]["status_is_warning"] == "1", run["refused"]["status"])
     c("moves of another arm as the job of the tied one stay on the screen, also with the box ticked", run["given"]["motors_on"] == "0" and run["given"]["source"] == "None" and not (folder / "streamer" / "heard.log").exists(),
       (run["given"]["motors_on"], run["given"]["source"]))
 

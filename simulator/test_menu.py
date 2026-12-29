@@ -1048,10 +1048,14 @@ def record_with_sliders(c, root, port):
     c("the file ends at rest", max(abs(a - b) for a, b in zip(poses[-1], REST)) < 1e-3, poses[-1])
     c("play_on_arm.py would accept where it starts", P.at_rest(P.to_ticks(poses[0], T.CAL), T.CAL), "")
     c("there is a sample every 10 ms", all(abs(b - a - 0.01) < 1e-4 for (a, _), (b, _) in zip(timed_poses, timed_poses[1:])), len(timed_poses))
-    farthest_in = lambda samples: max(degrees(abs(b[k] - a[k])) for a, b in zip(poses, poses[samples:]) for k in range(5))
+    turns = [[*map(degrees, pose[:5]), 122 * pose[5]] for pose in poses]
+    steps = [[abs(b - a) for a, b in zip(before, after)] for before, after in zip(turns, turns[1:])]
     a_picture = 40 / 30  # the pictures come unevenly, so a stretch can hold the way of one more
-    c("in no half second does a joint go farther than 40 degrees a second allow", farthest_in(50) <= 40 / 2 + a_picture, f"{farthest_in(50):.2f} degrees")
-    c("... and it never jumps from one sample to the next", farthest_in(1) <= 0.85, f"{farthest_in(1):.3f} degrees")
+    for samples in (10, 50):
+        way = max(sum(step[k] for step in steps[at:at + samples]) for at in range(len(steps) - samples + 1) for k in range(6))
+        c(f"in no {samples * 10} ms does a joint turn more than 40 degrees a second allow", way <= 0.4 * samples + a_picture, f"{way:.2f} degrees")
+    c("... and none jumps from one sample to the next", max(map(max, steps)) <= 0.85, f"{max(map(max, steps)):.3f} degrees")
+    c("the gripper opened all the way", max(pose[GRIPPER] for pose in poses) > high[GRIPPER] - 1e-3, max(pose[GRIPPER] for pose in poses))
     furthest = max(degrees(abs(pose[k] - REST[k])) for pose in poses for k in range(5))
     c("it holds real motion", furthest > 60, f"{furthest:.0f} degrees from rest at most")
     checked = subprocess.run([str(SIMULATOR), "--check-table", str(path)], capture_output=True, text=True)
@@ -1076,7 +1080,7 @@ def fold_home(c, root, port):
     run = simulate(folder, port, [
         *PICK_ARM, "untick Physics", record, "wait 0.3", *turned, "state turned", rest, "wait 0.3", "state folding", "wait 11", "state folded", *save, "state saved",
         *PICK_ARM, record, "wait 0.3", *again, "state again", rest, "wait 11", "state folded_again", *save, "state saved_again",
-        *BOX, *PICK_ARM, record, "wait 0.3", "slide Elbow 0.7", "wait 3.2", "slide Wrist roll 0.2", "wait 3", "close", "wait 0.5", "state asked", "click-on Quit without saving", "wait 20",
+        *BOX, *PICK_ARM, record, "wait 0.3", "slide Elbow 0.7", "wait 3.2", "slide Wrist roll 0.2", "wait 3", "state still_recorded", "close", "wait 0.5", "state asked", "click-on Quit without saving", "wait 20",
     ], STUDIO, timeout=150)
     c.ran_clean(run)
     c("the wrist is far from where it rests", degrees(abs(numbers(run["turned"], "led_pose")[ROLL] - REST[ROLL])) > 150, run["turned"]["led_pose"])
@@ -1085,6 +1089,9 @@ def fold_home(c, root, port):
         c(f"{name}: the arm on screen is back at rest", max(abs(a - b) for a, b in zip(numbers(run[name], "led_pose"), REST)) < 1e-4, run[name]["led_pose"])
         c(f"{saved}: it is saved, with nothing to add", re.fullmatch(r"Saved take-0\d, 0:\d\d long\.", run[saved]["status"]), run[saved]["status"])
     c("closing the window in the middle of a recording asks about the world", "Quit without saving" in controls(run["asked"]) and run["asked"]["scene_unsaved"] == "1", run["asked"]["controls"])
+    c("... while it is still recorded", run["still_recorded"]["world_is_recorded"] == "take-03", run["still_recorded"]["world_is_recorded"])
+    turned_last = numbers(run["still_recorded"], "led_pose")[ROLL]
+    c("... to the end", abs(turned_last - REST[ROLL]) > 0.5 and any(abs(values[ROLL] - turned_last) < 0.01 for _, values in A.load_session(folder / "streamer" / "recordings" / "take-03.txt")), turned_last)
     c("... and then quits", run.code == 0 and run.seconds < 78, f"exit {run.code} after {run.seconds:.0f} s")
     c("all three were saved", run.recordings() == ["take-01", "take-02", "take-03", "wave"], run.recordings())
     for take in run.recordings()[:-1]:

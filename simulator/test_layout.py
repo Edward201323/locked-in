@@ -338,11 +338,11 @@ def saves_what_is_open(c, root, port):
     c("on the World page a typed name makes another world", run["as_another"]["scene"] == "copy of it" and (folder / "scenes" / "kitchen").exists(), run["as_another"]["status"])
 
     before = (folder / "scenes" / "other" / "scene.xml").read_bytes()
-    run = M.simulate(folder, port, [
-        "wait 0.3", *M.BOX, *type_it("other"), "click-on Home", "click-on World", "click-on mine", "click-on Open", "wait 0.1", "click-on Save it first", "wait 0.1", M.READ, "wait 0.3", "state not_left",
-        "close", "wait 0.2", "click-on Save and quit", "wait 0.1", M.READ, "wait 0.5", "state not_quit", "quit"], M.STUDIO)
-    for name, what in {"not_left": "Save it first", "not_quit": "Save and quit"}.items():
-        c(f"{what} under a taken name: the world stays open, still not saved", name in run.states and (run[name]["scene"], run[name]["scene_unsaved"]) == ("", "1") and "box-1" in M.things(run[name]) and run[name]["status"].endswith("Pick another name."), run[name]["status"] if name in run.states else "it quit")
+    for what, leave in {"Save it first": ["click-on Home", "click-on World", "click-on mine", "click-on Open"], "Save and quit": ["close"]}.items():
+        run = M.simulate(folder, port, ["wait 0.3", *M.BOX, *type_it("other"), *leave, "wait 0.2", "state asked", f"click-on {what}", "wait 0.1", M.READ, "wait 0.5", "state stayed", "quit"], M.STUDIO)
+        c.ran_clean(run)
+        stayed = run.states.get("stayed")
+        c(f"{what} under a taken name: it asked, and the world stays open, still not saved", what in M.controls(run["asked"]) and "Pick another name." not in run["asked"]["status"] and stayed and (stayed["scene"], stayed["scene_unsaved"]) == ("", "1") and "box-1" in M.things(stayed) and stayed["status"].endswith("Pick another name."), stayed["status"] if stayed else "it left")
     c("... and the one that has the name is as it was", (folder / "scenes" / "other" / "scene.xml").read_bytes() == before, "")
 
 
@@ -372,11 +372,10 @@ def two_clicks_are_for_one_button(c, root, port):
     c.ran_clean(where)
     play = next(text for text in M.texts(where["ready"]) if text.words == "Play")
     at = ((play.left + play.right) / 2, (play.top + play.bottom) / 2)
-    run = M.simulate(folder, port, [*begin, *twice(at), "wait 0.6", "state asked", "quit"], M.STUDIO)
+    run = M.simulate(folder, port, [*begin, *twice(at), "wait 0.6", "state asked", f"click {at[0]:.0f} {at[1]:.0f}", "wait 0.6", "state once_more", "quit"], M.STUDIO)
     c.ran_clean(run)
-    yes = [text for text in M.texts(run["asked"]) if text.words == "Switch the motors on and play"]
     c("two on Play with the real arm ticked only ask", run["asked"]["page"] == "ConfirmArmPlayback" and run["asked"]["motors_on"] == "0" and not list((folder / "streamer").glob("*.log")), (run["asked"]["page"], run["asked"]["motors_on"]))
-    c("... and the button that says yes is not where they were", len(yes) == 1 and not (yes[0].left <= at[0] <= yes[0].right and yes[0].top - 10 <= at[1] <= yes[0].bottom + 10), (yes, at))
+    c("... and a click there later does not say yes either", run["once_more"]["page"] == "ConfirmArmPlayback" and run["once_more"]["motors_on"] == "0", (run["once_more"]["page"], run["once_more"]["motors_on"]))
 
 
 def saves_the_arm_as_shown(c, root, port):

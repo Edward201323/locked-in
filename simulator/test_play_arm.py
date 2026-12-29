@@ -200,7 +200,10 @@ def grips_and_lets_slip(c, root, port):
                 *Y.open_scene("box"), *ON_SCREEN_ONLY, *M.PICK_ARM, "click-on Play physics", "wait 0.1", *by_sliders(run["start"], REST, high), *by_sliders(run["start"], high, low), "state around_it",
                 "slide Gripper 0", "wait 2", "state shut", "shot shut", "wait 0.2", "quit"], M.STUDIO)
             c.ran_clean(by_hand)
-            full = [text for text in M.texts(by_hand["shut"]) if text.words == "100 %"]
+            c("led there by the sliders it has the box between its open fingers", max(abs(a - b) for a, b in zip(pose(by_hand["around_it"], "slider_goal"), low)) < 0.5 and behind(by_hand["around_it"])[M.LIFT] < FULL, (pose(by_hand["around_it"], "slider_goal"), low))
+            c("... and grips it with all it has", loads(by_hand["shut"])[M.GRIPPER] > 99.5 and pose(by_hand["shut"])[M.GRIPPER] > 0.05, (loads(by_hand["shut"]), pose(by_hand["shut"])))
+            row = {text.top for text in M.texts(by_hand["shut"]) if text.words == "Gripper"}
+            full = [text for text in M.texts(by_hand["shut"]) if text.words == "100 %" and text.top in row]
             c("... and beside its slider that is as it should be and not red", len(full) == 1 and not is_red(by_hand["shut"], folder / "shut.png", full[0]), full)
         else:
             c("the heavy one slips out and stays on the table", later.z - start.z < 0.005, (start, lifted, later))
@@ -348,14 +351,17 @@ def the_ball_sends_the_goal(c, root, port):
     folder = M.make_folder(root, "ball-goal", {})
     (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
     run = M.simulate(folder, port, [
-        "wait 0.3", *M.PICK_ARM, "click-on Play physics", "wait 0.2", *M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 3", "dragball -40 -110", "wait 0.8", "state dragging", "wait 6", "state there",
+        "wait 0.3", *M.PICK_ARM, "click-on Play physics", "wait 0.2", *M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 3", "dragball -40 -110", "wait 0.3", "state early", "wait 0.5", "state dragging", "wait 6", "state there",
         "click-on Stop: back to rest", "wait-for source None 30", "quit"], M.STUDIO)
     c.ran_clean(run)
     dragging, there = run["dragging"], run["there"]
     apart = lambda one, other: max(abs(a - b) for a, b in zip(one, other))
-    c("ball: physics was on, and the real arm was led by the ball", (there["physics"], there["source"], dragging["ik_grabbed"]) == ("playing", "Edit", "1"), (there["physics"], there["source"], dragging["ik_grabbed"]))
+    c("ball: physics was on, and the real arm was led by the ball", (there["physics"], there["source"], run["early"]["ik_grabbed"]) == ("playing", "Edit", "1"), (there["physics"], there["source"], run["early"]["ik_grabbed"]))
     c("ball: the arm on screen was behind its goal while it was dragged", apart(M.numbers(dragging, "last_sample"), M.numbers(dragging, "slider_goal")) > 0.03, (dragging["last_sample"], dragging["slider_goal"]))
     told = [[float(word) for word in line.split()] for line in (folder / "streamer" / "heard.log").read_text().splitlines() if line != "q"]
+    c("ball: each time it was told all six", all(len(one) == 6 for one in told), told[:2])
+    early = M.numbers(run["early"], "slider_goal")
+    c("ball: ... and on the way the goal too, while the arm was behind it", apart(early, M.numbers(there, "slider_goal")) > 0.03 and apart(M.numbers(run["early"], "arm_pose"), early) > 0.03 and any(apart(one, early) < 1e-3 for one in told), (run["early"]["slider_goal"], run["early"]["arm_pose"], len(told)))
     c("ball: the last pose the script was told is the goal, not where the arm was", bool(told) and apart(told[-1], M.numbers(there, "slider_goal")) < 1e-3, (told[-1:], there["slider_goal"]))
 
 
