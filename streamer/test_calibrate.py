@@ -348,11 +348,11 @@ def main() -> int:
     for fail_at in range(1, writes + 1):
         code, said, arm, before, files = run(OLD, ends, whole, {"leader": OLD}, prepare=lambda arm: setattr(arm, "fail_at", fail_at))
         same = all(arm.registers[n][name] == before[n][name] for n in before for name in kept)
-        if code != 1 or not same or json.loads(files["leader/my_leader_arm.json"]) != OLD or "The arm and the file are as before" not in said:
+        if code != 1 or not same or json.loads(files["leader/my_leader_arm.json"]) != OLD or "The motors have their old calibration back" not in said:
             spoiled.append((fail_at, code, same, said.strip().split("\n")[-1]))
     check(f"a servo that does not answer at any one of the {writes} writes: all get their old values back, and the file stays", not spoiled, spoiled[:2])
     code, said, arm, before, files = run(FRESH, ends, ["l", *leveled], {"leader": OLD}, prepare=lambda arm: setattr(arm, "wrong_way", True))
-    check("servos that count otherwise than expected with the new numbers get their old ones back", code == 1 and "degrees off with the new numbers" in said and "The arm and the file are as before" in said
+    check("servos that count otherwise than expected with the new numbers get their old ones back", code == 1 and "degrees off with the new numbers" in said and "The motors have their old calibration back" in said
           and all(arm.registers[n][name] == before[n][name] for n in before for name in kept) and json.loads(files["leader/my_leader_arm.json"]) == OLD, said.strip().split("\n")[-1])
 
     code, said, arm, before, files = run(OLD, ends, ["", *whole], {"leader": OLD}, torque=1)

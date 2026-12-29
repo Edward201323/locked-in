@@ -18,7 +18,7 @@ put where simulator/joint_map.txt draws it so.
 Nothing is saved until "y" at the end. Then the old file is kept as a copy with
 its date, the homing offsets and limits are written into the servos, and
 LeRobot's own calibration file is written. If a servo does not take them, all
-get their old values back and the file stays as it was. Stopped before that, the
+get their old offsets and limits back and the file stays as it was. Stopped before that, the
 arm and the file are as they were.
 
 The leader and the follower each have a file. An arm whose motors hold neither
@@ -57,7 +57,8 @@ MODEL_TURNS = {"shoulder_pan": 220, "shoulder_lift": 200, "elbow_flex": 194, "wr
 LEVEL = 92.8
 CLEARLY_SHORT = 4
 ELSEWHERE = 8
-UNSEEN_SECONDS = 0.5
+TOO_FAR = 40
+UNSEEN_SECONDS = 0.2
 GIVE_UP_SECONDS = 5
 SHOW_SECONDS = 0.1
 RETRIES = 3
@@ -132,11 +133,9 @@ def which_arm(stored: dict, saved: dict[str, dict]) -> tuple[str, bool]:
 
 
 def goals_for(last: dict | None) -> dict[str, float]:
-    """How many degrees each joint with ends should turn: as the model's does, or as it did last time if that was more."""
-    return {
-        joint: max(turns, (last[joint]["range_max"] - last[joint]["range_min"]) / DEGREE if last else 0)
-        for joint, turns in MODEL_TURNS.items()
-    }
+    """How many degrees each joint with ends should turn: as the model's does, or as it did last time if that was more and it can."""
+    before = {joint: (last[joint]["range_max"] - last[joint]["range_min"]) / DEGREE if last else 0 for joint in MODEL_TURNS}
+    return {joint: before[joint] if turns < before[joint] <= turns + TOO_FAR else turns for joint, turns in MODEL_TURNS.items()}
 
 
 def table(tracks: dict[str, Track], goals: dict[str, float]) -> list[str]:
@@ -172,6 +171,7 @@ def follow_joints(bus, goals: dict[str, float], tracks: dict[str, Track], say: s
 
     A joint that stops clearly short is named first, and a second Enter takes it as it is. One that went less than half
     its way is not taken. If the arm does not answer for a while, a joint may have gone round unseen, so all start over.
+    So they do if one seems to have turned further than it can.
     """
     screen, warned, news = Screen(), None, True
     heard = time.perf_counter()
@@ -183,12 +183,12 @@ def follow_joints(bus, goals: dict[str, float], tracks: dict[str, Track], say: s
                 raise
             continue
         now = time.perf_counter()
-        if tracks and now - heard > UNSEEN_SECONDS:
-            say, warned, news = "The arm did not answer for a moment. Move every joint from end to end again, then press Enter.", None, True
-            tracks.clear()
-        heard = now
+        unseen, heard = bool(tracks) and now - heard > UNSEEN_SECONDS, now
         for joint in goals:
             tracks.setdefault(joint, Track(counts[joint])).see(counts[joint])
+        if unseen or any(tracks[joint].turned > turns + TOO_FAR for joint, turns in MODEL_TURNS.items()):
+            say, warned, news = "The arm was not read right for a moment. Move every joint from end to end again, then press Enter.", None, True
+            tracks.update({joint: Track(counts[joint]) for joint in goals})
         short = [joint for joint, goal in goals.items() if goal - tracks[joint].turned > CLEARLY_SHORT]
         entered = typed() is not None
         if entered:
@@ -284,18 +284,18 @@ def hold_level(bus, stored: dict) -> dict:
     return {"id": stored["wrist_roll"]["id"], "drive_mode": 0, **joint, "range_min": 0, "range_max": TURN - 1}
 
 
-def write(bus, calibration: dict) -> None:
-    """Write homing offsets and limits into the servos and check that they hold them."""
-    for joint, values in calibration.items():
-        for register, value in (
-            ("Operating_Mode", 0),
-            ("Homing_Offset", values["homing_offset"]),
-            ("Min_Position_Limit", values["range_min"]),
-            ("Max_Position_Limit", values["range_max"]),
-        ):
-            bus.write(register, joint, value, normalize=False, num_retry=RETRIES)
-    if S.stored_in_motors(bus) != calibration:
-        raise RuntimeError("the motors do not hold the new numbers")
+def write(bus, joint: str, values: dict) -> None:
+    """Write a joint's homing offset and limits into its servo and check that it holds them."""
+    registers = {
+        "Operating_Mode": 0,
+        "Homing_Offset": values["homing_offset"],
+        "Min_Position_Limit": values["range_min"],
+        "Max_Position_Limit": values["range_max"],
+    }
+    for register, value in registers.items():
+        bus.write(register, joint, value, normalize=False, num_retry=RETRIES)
+    if any(bus.read(register, joint, normalize=False, num_retry=RETRIES) != value for register, value in registers.items()):
+        raise RuntimeError(f"{NAMES[joint]} does not hold its new numbers")
 
 
 def check_counts(before: dict[str, int], after: dict[str, int], stored: dict, calibration: dict) -> None:
@@ -322,7 +322,7 @@ def keep_copy(file: pathlib.Path) -> pathlib.Path:
 
 
 def save(bus, calibration: dict, stored: dict, file: pathlib.Path) -> pathlib.Path | None:
-    """Save the calibration in the servos and in LeRobot's file, or leave both as they were and raise NotSaved.
+    """Save the calibration in the servos and in LeRobot's file, or leave both with the old one and raise NotSaved.
 
     Returns the copy of the old file, if there was one.
     """
@@ -333,21 +333,26 @@ def save(bus, calibration: dict, stored: dict, file: pathlib.Path) -> pathlib.Pa
         bus.disable_torque(num_retry=RETRIES)
         before = read(bus)
         bus.configure_motors()
-        write(bus, calibration)
+        for joint in JOINTS:
+            write(bus, joint, calibration[joint])
         check_counts(before, read(bus), stored, calibration)
         unfinished = file.with_suffix(".unfinished")
         unfinished.write_text(json.dumps(calibration, indent=4))
         unfinished.replace(file)
         return copy
     except Exception as error:
-        try:
-            write(bus, stored)
-        except Exception:
+        lost = []
+        for joint in JOINTS:
+            try:
+                write(bus, joint, stored[joint])
+            except Exception:
+                lost.append(NAMES[joint])
+        if lost:
             raise NotSaved(
-                f"Saving failed ({error}), and the motors could not be put back as they were."
-                " The file is as before. Please run this again before you use the arm."
+                f"Saving failed: {error}. These motors may not have their old calibration back: {', '.join(lost)}."
+                " Check power and cables, then run this again before you use the arm."
             ) from error
-        raise NotSaved(f"Saving failed: {error}. The arm and the file are as before.") from error
+        raise NotSaved(f"Saving failed: {error}. The motors have their old calibration back.") from error
     finally:
         for number, handler in old_handlers.items():
             signal.signal(number, handler)
