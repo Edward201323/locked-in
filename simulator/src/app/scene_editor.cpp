@@ -502,6 +502,19 @@ std::vector<SceneEditor::UndoStep>::iterator SceneEditor::stepOfPosing(int id) {
 
 std::vector<double> SceneEditor::whereItStands(const Part& robot) const { return robot.joints.empty() ? robot_->foldedJoints : robot.joints; }
 
+void SceneEditor::placeArmAsShown() {
+    const double kSameRadians = 1e-4, kAsGoodAsRestRadians = 3 * kRadiansPerDegree;
+    if (!isAsPlaced() || !layout_.arm()) return;
+    Part& arm = *layout_.find(layout_.arm()->id);
+    const std::vector<double> shown = followerJoints();
+    const auto isNear = [&](const std::vector<double>& other, double radians) {
+        return std::equal(shown.begin(), shown.end(), other.begin(), other.end(), [&](double a, double b) { return std::fabs(a - b) < radians; });
+    };
+    if (isNear(whereItStands(arm), kSameRadians)) return;
+    arm.joints = isNear(robot_->foldedJoints, kAsGoodAsRestRadians) ? std::vector<double>{} : shown;
+    arm.motorGoals.clear();
+}
+
 void SceneEditor::keepAsItIsNow() {
     if (!physicsIsInUse() || cannotChange()) return;
     editsEnded();
@@ -858,6 +871,7 @@ void SceneEditor::save(const std::string& name, const SavedView& view) {
     const bool isAnotherWorld = name != sceneName_;
     if (isAnotherWorld && (refusesAsRecordingIsGoingOn() || refusesTakenName(name))) return;
     notice = {};
+    placeArmAsShown();
     const SavedScene scene{ownLayout(), view};
     const std::filesystem::path folder = scenes.pathOf(name);
     // Those of a world that had no name go with it. One that is saved under another name stays as it is, with all it has.

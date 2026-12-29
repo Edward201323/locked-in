@@ -353,6 +353,22 @@ def two_clicks_are_for_one_button(c, root, port):
     c("two on Play play, and one more pauses", (run["played"]["physics"], run["paused"]["physics"]) == ("playing", "paused"), (run["played"]["physics"], run["paused"]["physics"]))
 
 
+def saves_the_arm_as_shown(c, root, port):
+    """After the real arm was moved the one on screen stands where that one ended. Saved, the world has it so, and not as its sliders had placed it before."""
+    folder = M.make_folder(root, "as-shown", {})
+    (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
+    Y.write_scene(folder, "other", [])
+    run = M.simulate(folder, port, [
+        "wait 0.3", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.8", "slide Elbow 0.4", "wait 3", "state placed", *M.save_as("mine"), *M.SWITCH_ON, "wait-for have_ranges 1 10", "wait 0.3", "slide Shoulder pan 0.3", "wait 3", "state driven",
+        "click-on Stop: back to rest", "wait-for source None 30", "untick Move the real arm", "wait 0.3", "state ended", "key cmd-s", "wait 0.1", M.READ, "state saved",
+        "click-on World", "click-on other", "click-on Open", "wait 0.1", M.READ, "click-on mine", "click-on Open", "wait 0.1", M.READ, "state opened", "quit"], M.STUDIO, timeout=150)
+    c.ran_clean(run)
+    pose = {name: R.pose(run[name]) for name in run.states}
+    c("the real arm ended somewhere else than its sliders had placed it", A.apart(pose["ended"], pose["placed"]) > 30 and run["ended"]["motors_on"] == "0", (pose["placed"], pose["ended"]))
+    c("saving moves it by no more than to its rest, which the real one hardly missed", A.apart(pose["saved"], pose["ended"]) < 3 and run["saved"]["scene_unsaved"] == "0", pose["saved"])
+    c("opened again it stands as it was shown", A.apart(pose["opened"], pose["saved"]) < 3, (pose["saved"], pose["opened"]))
+
+
 def always_within_reach(c, root, port):
     """What stands beside the thing is there in the wrist view too. Where the view has no room for it, it stands in the menu, and nothing covers the menu."""
     folder = M.make_folder(root, "within-reach", {})
@@ -408,7 +424,7 @@ def nothing_is_out_of_reach(c, root, port):
         c(f"{name}: all of it is there", not missing, (missing, M.controls(run[name])))
 
 
-SCENARIOS = [keeps_the_grip, saves_what_is_open, two_clicks_are_for_one_button, always_within_reach, the_question_is_about_what_is_there, as_slow_as_the_world, four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
+SCENARIOS = [saves_the_arm_as_shown, keeps_the_grip, saves_what_is_open, two_clicks_are_for_one_button, always_within_reach, the_question_is_about_what_is_there, as_slow_as_the_world, four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
 
 
 if __name__ == "__main__":

@@ -58,6 +58,7 @@ private:
 
     const Part* follower() const { return editor_.layout().arm(); }
     bool wasPutElsewhere() const;
+    void goOnWhenPhysicsBegins();
     void take();
     void changeHands();
     void ignoreContactsAt(const std::vector<double>& joints);

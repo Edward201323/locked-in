@@ -65,6 +65,11 @@ bool ArmInHand::wasPutElsewhere() const {
     return chosen()->joints != led_.jointsOfPart || (waits && chosen()->followsArm && follower_.modelJoints != led_.jointsPut);
 }
 
+void ArmInHand::goOnWhenPhysicsBegins() {
+    if (led_.id != id_ || !led_.hasFurtherToGo() || wasPutElsewhere()) return;
+    if (led_.takenAs == MovedBy::Placing && movedBy() == MovedBy::Job) led_.takenAs = MovedBy::Job;
+}
+
 void ArmInHand::ignoreContactsAt(const std::vector<double>& joints) {
     led_.contactsAt = joints;
     collision_.ignoreContactsAlreadyIn(forwardKinematics(arm_.robot, joints));
@@ -81,6 +86,7 @@ void ArmInHand::changeHands() {
 
 void ArmInHand::take() {
     if (led_.id != id_) changeHands();
+    goOnWhenPhysicsBegins();
     const bool goesOn = led_.id == id_ && led_.takenAs == movedBy() && chosen() && !wasPutElsewhere();
     led_.id = id_;
     led_.takenAs = movedBy();
@@ -174,6 +180,7 @@ void ArmInHand::stepTheOthers(double frameSeconds, double frameStart, Toast& toa
     for (Led& other : underWay_) {
         const int chosenId = std::exchange(id_, other.id);
         std::swap(led_, other);
+        goOnWhenPhysicsBegins();
         if (led_.takenAs == movedBy() && !wasPutElsewhere()) {
             surroundings_ = asIfItFollowed(editor_.layout(), id_);
             ignoreContactsAt(led_.contactsAt);

@@ -199,6 +199,7 @@ private:
     bool surroundingsAreLocked() const;
     const SceneLayout& layoutBefore(EditId edit) const;
     std::vector<double> followerJoints() const;
+    void placeArmAsShown();
     Vec3 floorRisePerMetreOfSelected();
     SceneLayout layoutAsFarAsItFits(const SceneLayout& before, const Part& changed);
     std::string whyNot(const SceneLayout& before, const SceneLayout& after);

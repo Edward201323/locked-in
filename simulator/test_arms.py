@@ -274,7 +274,22 @@ def each_goes_on(c, root, port):
         c("... and the next one that to rest", apart(at["undone_twice"][TWO], at["posed"][TWO]) < 0.1, at["undone_twice"])
 
 
-SCENARIOS = [each_goes_on, three_play_three_recordings, jobs_are_part_of_the_world, the_picked_arm_is_moved, an_arm_is_posed, the_wrist_view_goes_round,
+def played_on_the_way(c, root, port):
+    """Play while arms are still on their way: they get to where their sliders are, in the physics. Reset puts them where they were at Play."""
+    folder = world(root, "played-on-the-way", {ONE: ("sliders",), TWO: ("sliders",)})
+    run = M.simulate(folder, port, [
+        *Y.open_scene("arms"), "state start", f"click-on {TWO}", "wait 0.1", "slide Shoulder pan 0.85", "wait 0.2", f"click-on {ONE}", "wait 0.1", "slide Shoulder pan 0.15", "wait 0.3", "state before", "click-on Play physics", "wait 0.1", "state played", "wait 5",
+        "state arrived", "click-on Reset", "wait 0.3", "state reset", "wait 2", "state stands", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    at = {name: poses(state) for name, state in run.states.items()}
+    wanted = {ONE: math.degrees(-1.92 + 0.15 * 3.84), TWO: math.degrees(-1.92 + 0.85 * 3.84)}
+    for name in (ONE, TWO):
+        c(f"{name} was on its way at Play", 2 < apart(at["played"][name], at["start"][name]) and abs(at["played"][name][0] - wanted[name]) > 5, at["played"][name])
+        c("... and gets there while physics is on", abs(at["arrived"][name][0] - wanted[name]) < 3 and run["arrived"]["physics"] == "playing", (at["arrived"][name], wanted[name]))
+        c("Reset puts it where it was at Play, and there it stays", sorted((at["before"][name][0], at["reset"][name][0], at["played"][name][0]))[1] == at["reset"][name][0] and apart(at["stands"][name], at["reset"][name]) < 0.1, (at["before"][name], at["reset"][name], at["played"][name], at["stands"][name]))
+
+
+SCENARIOS = [played_on_the_way, each_goes_on, three_play_three_recordings, jobs_are_part_of_the_world, the_picked_arm_is_moved, an_arm_is_posed, the_wrist_view_goes_round,
              only_one_reaches_the_real_arm_by_sliders, only_one_reaches_the_real_arm_by_recording]
 
 
