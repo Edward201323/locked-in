@@ -16,6 +16,7 @@
 #include "hinge_tests.h"
 #include "hollow_tests.h"
 #include "loose_tests.h"
+#include "odd_start_tests.h"
 #include "opening_tests.h"
 #include "materials.h"
 #include "nearest_tests.h"
@@ -838,7 +839,49 @@ int gotOut(const ShapePtr& shape, int boxes, double speed) {
     return out;
 }
 
-// Sticks and rods of 2 and 3 mm are not in it: at 20 m/s about half of them get out, as windows-check/report.md says.
+double mostEnergyGained(const ShapePtr& shape, int throws, double speed) {
+    const Mass mass = massOf({{shape, {}, bouncing(1)}});
+    double most = 0;
+    for (int i = 0; i < throws; ++i) {
+        Random random(5000 + i);
+        Scene scene(false, {0, 0, 0}, false);
+        for (int sign : {-1, 1}) scene.add(box({0.1, 0.1, 0.01}), {{0, 0, sign * 0.035}, {}}, tableTop(), Motion::Still);
+        const int body = scene.add(shape, {{}, randomTurn(random)}, bouncing(1), Motion::Free, normalize(Vec3{random.between(-0.1, 0.1), 0, 1}) * speed,
+                                   random.direction() * random.between(0, 500));
+        const auto energy = [&] {
+            const Vec3 velocity = scene.world.velocity(body);
+            const Vec3 spin = intoAxesOf(mat3Of(scene.world.pose(body).turn), scene.world.spin(body));
+            return mass.kg * dot(velocity, velocity) + mass.inertia.x.x * spin.x * spin.x + mass.inertia.y.y * spin.y * spin.y +
+                   mass.inertia.z.z * spin.z * spin.z;
+        };
+        const double atFirst = energy();
+        for (int step = 0; step < 24; ++step) {
+            scene.world.step();
+            most = std::max(most, energy() / atFirst - 1);
+        }
+    }
+    return most;
+}
+
+void testThinInClosedBox() {
+    const std::pair<const char*, ShapePtr> thin[] = {{"sticks", box({0.002, 0.002, 0.014})}, {"rods", cylinder({0.003, 0.003, 0.014})},
+                                                     {"needles", cylinder({0.002, 0.002, 0.03})}, {"strips", box({0.002, 0.006, 0.02})}};
+    test("fast: thin sticks, rods, needles and strips stay in closed boxes too");
+    for (const auto& [name, shape] : thin) {
+        for (double speed : {5.0, 20.0}) {
+            const int out = gotOut(shape, 250, speed);
+            CHECK_MSG(out == 0, std::string(name) + " at " + number(speed) + " m/s: " + number(out) + " of 1,000 got out");
+        }
+    }
+    test("fast: thin things that fly to and fro between two tables gain no energy");
+    for (const auto& [name, shape] : thin) {
+        for (double speed : {5.0, 20.0}) {
+            const double gained = mostEnergyGained(shape, 300, speed);
+            CHECK_MSG(gained < 0.001, std::string(name) + " at " + number(speed) + " m/s gained " + number(gained) + " of what they had");
+        }
+    }
+}
+
 void testClosedBox() {
     test("fast: things that fly about in closed boxes at 20 m/s stay in them, small ones, flat ones and fast spinning ones too");
     const int kBoxes = 1000;
@@ -853,6 +896,7 @@ void testClosedBox() {
 void testFast() {
     testTunnelling();
     testClosedBox();
+    testThinInClosedBox();
     testHardHits();
 }
 
@@ -1472,6 +1516,82 @@ void testLongThinThings() {
     }
 }
 
+void testPlanksInARow() {
+    const Material rubber{1100, 0.9, 0.75, 0.02};
+    const int kTries = 200;
+    for (bool isOnBars : {true, false}) {
+        test(std::string("planks: long ones in a row that hit ") + (isOnBars ? "two bars" : "the floor") + " hard gain no energy");
+        Random random(isOnBars ? 71 : 72);
+        int gaining = 0;
+        double most = 0;
+        for (int i = 0; i < kTries; ++i) {
+            Scene scene;
+            const int count = 3 + static_cast<int>(random.between(0, 3));
+            const Vec3 size{random.between(0.2, 0.6), random.between(0.07, 0.12), random.between(0.008, 0.04)};
+            const double apart = size.y + random.between(0.0002, 0.01), speed = random.between(4, 10), barHigh = isOnBars ? 0.05 : 0;
+            for (int side : {-1, 1}) {
+                if (isOnBars) scene.add(box({0.05, 2, 0.05}), {{side * 0.35 * size.x, 0, barHigh / 2}, {}}, {}, Motion::Still);
+            }
+            const Quat lean = turnAlong({random.between(-0.1, 0.1), random.between(-0.1, 0.1), 0});
+            const Pose middle{{0, 0, barHigh + 0.1 + 0.06 * (count * apart + size.x)}, lean};
+            std::vector<int> planks;
+            for (int k = 0; k < count; ++k) {
+                planks.push_back(scene.add(box(size), middle * Pose{{0, (k - (count - 1) / 2.0) * apart, 0}, {}}, rubber, Motion::Free, {0, 0, -speed}));
+            }
+            const Vec3 inertia = Vec3{size.y * size.y + size.z * size.z, size.x * size.x + size.z * size.z, size.x * size.x + size.y * size.y} * (1.0 / 12);
+            const auto energyPerKg = [&] {
+                double sum = 0;
+                for (int plank : planks) {
+                    const Pose pose = scene.world.pose(plank);
+                    const Vec3 velocity = scene.world.velocity(plank), spin = intoAxesOf(mat3Of(pose.turn), scene.world.spin(plank));
+                    sum += kGravity * pose.position.z + dot(velocity, velocity) / 2 +
+                           dot(spin, {spin.x * inertia.x, spin.y * inertia.y, spin.z * inertia.z}) / 2;
+                }
+                return sum;
+            };
+            const double atFirst = energyPerKg();
+            double least = atFirst, gained = 0;
+            for (long k = std::lround(2 / kStep); k > 0; --k) {
+                scene.world.step();
+                const double now = energyPerKg();
+                gained = std::max(gained, now - least), least = std::min(least, now);
+            }
+            gaining += gained > 0.001 * atFirst;
+            most = std::max(most, gained / atFirst);
+        }
+        CHECK_MSG(gaining == 0, number(gaining) + " of " + number(kTries) + " gained, at most " + number(most) + " of what they had");
+    }
+}
+
+void testPlanksOnBars() {
+    test("planks: next to none sinks into a bar on which it falls while it spins about its length");
+    Random random(73);
+    const int kTries = 2000;
+    const Vec3 barSize{0.05, 2, 0.05};
+    const ShapePtr bar = box(barSize);
+    int sunk = 0;
+    for (int i = 0; i < kTries; ++i) {
+        Scene scene;
+        const Vec3 size{random.between(0.6, 1), random.between(0.05, 0.1), random.between(0.005, 0.03)};
+        const Pose bars[] = {{{-0.35 * size.x, 0, barSize.z / 2}, {}}, {{0.35 * size.x, 0, barSize.z / 2}, {}}};
+        for (const Pose& at : bars) scene.add(bar, at, {}, Motion::Still);
+        const double tilt = random.between(0.1, 0.3);
+        const Quat turn = turnAlong({random.between(1.2, 3.1), tilt, 0});
+        const double height = barSize.z + (size.x * std::sin(tilt) + size.y + size.z) / 2 + random.between(0.005, 0.05);
+        const ShapePtr shape = box(size);
+        const int plank = scene.add(shape, {{0, 0, height}, turn}, {}, Motion::Free, {0, 0, -random.between(1, 25)}, {random.between(300, 400), 0, 0});
+        double deepest = 0;
+        for (long k = std::lround(0.25 / kStep); k > 0; --k) {
+            scene.world.step();
+            const Pose pose = scene.world.pose(plank);
+            const Placed placed{shape.get(), pose.position, mat3Of(pose.turn)};
+            for (const Pose& at : bars) deepest = std::max(deepest, -nearest(placed, {bar.get(), at.position, mat3Of(at.turn)}, {}).gap);
+        }
+        sunk += deepest > size.z / 2;
+    }
+    CHECK_MSG(sunk < 30, number(sunk) + " of " + number(kTries) + " were over half their thickness deep in one");
+}
+
 void testShapes() {
     test("shapes: the round corners of a table hold nothing up");
     for (bool isOverCorner : {true, false}) {
@@ -1585,7 +1705,7 @@ int main(int argc, char** argv) {
         std::printf("%llu\n", static_cast<unsigned long long>(isAsked("hinges") ? markOfHinges(isLookedAt) : markOfLivelyScene(isLookedAt)));
         return 0;
     }
-    if (asked == "--timing") return std::max({timeHeap(), timeArm(), timeLooseArms(), timeThingsThatOpen()});
+    if (asked == "--timing") return std::max({timeHeap(), timeArm(), timeLooseArms(), timeThingsThatOpen(), timeArmsThatBeginInside()});
     const bool triesSizes = asked == "--sizes";
     const std::pair<const char*, std::function<void()>> parts[] = {
         {"drop bounce", testFalling}, {"slope tipping", testSlopes},   {"rolling", testRolling},
@@ -1593,13 +1713,14 @@ int main(int argc, char** argv) {
         {"sleep slow", testSlowThings}, {"sleep edges", testRestOnEdges},
         {"fast", testFast},           {"overlap", testOverlap},        {"same", [&] { testSameness(argv[0]); }},
         {"path", testPaths},          {"weight", testWeight},          {"free", testFreeMotion},
-        {"thin", testLongThinThings}, {"shapes", testShapes},      {"hull", testHulls},
+        {"thin", testLongThinThings}, {"planks", [] { testPlanksInARow(), testPlanksOnBars(); }}, {"shapes", testShapes},      {"hull", testHulls},
         {"nearest", testNearest},
         {"even hit", testEvenHits},   {"hinge", testHinges},
         {"hinge friction", testHingeFriction},
         {"motor", testMotors},        {"supply", testPowerSupply},
         {"pieces", testPieces},        {"hollow", testHollowThings}, {"arm", testArm},
         {"loose hinge", testLooseHinges}, {"loose arm", testLooseArm},
+        {"began inside", testBeganInside}, {"held from inside", testGripOnWhatBeganInside}, {"lid on things", testLidOnThings},
         {"slide", testSlides},        {"open", testThingsThatOpen},
         {"control formulas", testControlFormulas}, {"control rest", testControlsAtRest}, {"control jolts", testControlsJolted},
         {"control button", testArmPressesButtons}, {"control switch", testArmFlipsSwitches}, {"control knob", testArmTurnsKnobs},

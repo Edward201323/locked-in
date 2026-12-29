@@ -39,6 +39,7 @@ Linkage::Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, const std::
         hasRails_ |= rubsOnRails(link);
         hasSprings_ |= hinge(link).spring.isThere();
     }
+    isDriven_ = hasSprings_ || std::any_of(awake_.begin(), awake_.end(), [&](int each) { return hinges_[each].motor || hinges_[each].isOnPath; });
     along_.resize(count());
     place(angles_, now_);
     next_ = now_;
@@ -81,9 +82,9 @@ void Linkage::place(const std::vector<double>& angles, Places& places) const {
     }
 }
 
-Linkage::Matrix Linkage::inertiaAt(const Places& places) const {
+void Linkage::findInertia(const Places& places, Matrix& inertia) const {
     const int links = count();
-    Matrix inertia{links, std::vector<double>(links * links)};
+    inertia.size = links, inertia.cells.assign(links * links, 0);
     for (int link = firstWithBody(); link < links; ++link) {
         const Mat3 turn = mat3Of(places.poses[link].turn);
         for (int i = link; i >= 0; i = above_[i]) {
@@ -98,18 +99,18 @@ Linkage::Matrix Linkage::inertiaAt(const Places& places) const {
     for (int i = 0; i < links; ++i) {
         for (int k = 0; k < i; ++k) inertia.at(k, i) = inertia.at(i, k);  // What hangs on a hinge comes after it.
     }
-    return inertia;
 }
 
 // What the hinges would have to do for all of them to go on turning just as fast: hold the weight and keep the bodies on
 // their curved ways.
-std::vector<double> Linkage::torquesAgainst(const Places& places, const std::vector<double>& speeds) const {
+const std::vector<double>& Linkage::torquesAgainst(const Places& places, const std::vector<double>& speeds) const {
     const int links = count();
     struct Going {
         Vec3 spin, faster, accelerated;  // Faster is how the spin changes.
     };
-    std::vector<Going> all(links);
-    std::vector<double> torques(links);
+    thread_local std::vector<Going> all;
+    thread_local std::vector<double> torques;
+    all.assign(links, {}), torques.assign(links, 0);
     for (int link = firstWithBody(); link < links; ++link) {
         const Vec3 centre = places.poses[link].position, point = places.points[link];
         const int above = above_[link];
@@ -141,9 +142,11 @@ std::vector<double> Linkage::torquesAgainst(const Places& places, const std::vec
     return torques;
 }
 
-Linkage::Matrix Linkage::inverseOf(const Matrix& matrix) const {
+const Linkage::Matrix& Linkage::inverseOf(const Matrix& matrix) const {
     const int size = matrix.size;
-    Matrix root = matrix;  // Its lower half times the same mirrored is the matrix.
+    thread_local Matrix root, inverse;
+    thread_local std::vector<double> values;
+    root = matrix;  // Its lower half times the same mirrored is the matrix.
     for (int column = 0; column < size; ++column) {
         for (int row = column; row < size; ++row) {
             double left = matrix.at(row, column);
@@ -151,8 +154,7 @@ Linkage::Matrix Linkage::inverseOf(const Matrix& matrix) const {
             root.at(row, column) = row == column ? std::sqrt(left) : left / root.at(column, column);
         }
     }
-    Matrix inverse{size, std::vector<double>(size * size)};
-    std::vector<double> values(size);
+    inverse.size = size, inverse.cells.resize(size * size), values.resize(size);
     for (int column = 0; column < size; ++column) {
         for (int row = 0; row < size; ++row) {
             double left = row == column;
@@ -169,11 +171,12 @@ Linkage::Matrix Linkage::inverseOf(const Matrix& matrix) const {
     return inverse;
 }
 
-std::vector<double> Linkage::accelerations(const Places& places, const Matrix& inertia,
-                                           const std::vector<double>& speeds) const {
-    const Matrix gains = inverseOf(inertia);
-    const std::vector<double> torques = torquesAgainst(places, speeds);
-    std::vector<double> found(count());
+const std::vector<double>& Linkage::accelerations(const Places& places, const Matrix& inertia,
+                                                  const std::vector<double>& speeds) const {
+    const Matrix& gains = inverseOf(inertia);
+    const std::vector<double>& torques = torquesAgainst(places, speeds);
+    thread_local std::vector<double> found;
+    found.assign(count(), 0);
     for (int i = 0; i < count(); ++i) {
         for (int k = 0; k < count(); ++k) found[i] -= gains.at(i, k) * torques[k];
     }
@@ -189,16 +192,25 @@ void Linkage::begin() {
         // Nothing has moved or been pushed yet, so this is what weighs on them.
         if (rubsOnRails(i) && !hinge(i).onRails) hinge(i).onRails = forceOnRails(i);
     }
-    inertia_ = inertiaAt(now_);
+    if (knowsInertiaThere_) {
+        std::swap(inertia_, inertiaThere_);
+    } else {
+        findInertia(now_, inertia_);
+    }
+    knowsInertiaThere_ = false;
+    if (!isDriven_) energyBefore_ = energyOf(inertia_, now_);
     // What the weight and the turning do is taken from the middle of the part. Else a pendulum would gain energy.
-    const std::vector<double> first = accelerations(now_, inertia_, speeds_);
-    std::vector<double> angles(links), speeds(links);
+    const std::vector<double>& first = accelerations(now_, inertia_, speeds_);
+    thread_local std::vector<double> angles, speeds;
+    thread_local Matrix halfway;
+    angles.resize(links), speeds.resize(links);
     for (int i = 0; i < links; ++i) {
         angles[i] = angles_[i] + speeds_[i] * seconds_ / 2;
         speeds[i] = speeds_[i] + first[i] * seconds_ / 2;
     }
     place(angles, next_);
-    const std::vector<double> middle = accelerations(next_, inertiaAt(next_), speeds);
+    findInertia(next_, halfway);
+    const std::vector<double>& middle = accelerations(next_, halfway, speeds);
 
     hasGains_ = false;
     momentum_.assign(links, 0), pushed_.assign(links, 0), stoppedBefore_.assign(links, 0);
@@ -241,9 +253,10 @@ double Linkage::wantedDrive(int link) const {
 bool Linkage::settle() {
     const int links = count();
     bool isOther = false;
+    thread_local std::vector<double> driven;
     const int kMostRounds = 8;
     for (int round = 0; round < kMostRounds; ++round) {
-        std::vector<double> driven(links);
+        driven.assign(links, 0);
         if (!hasGains_) gains_ = inertia_;
         for (int i = ways_; i < links; ++i) {
             const Hinge& own = hinge(i);
@@ -427,8 +440,7 @@ void Linkage::move(bool isPushed) {
         angles_[i] += seconds_ * (isAsAtItsEnd ? speeds_[i] : (speedsBefore_[i] + speeds_[i]) / 2);
     }
     place(angles_, next_);
-    const auto isNothing = [](double push) { return push == 0; };
-    if (isLoose() && std::all_of(pushedFromOutside_.begin(), pushedFromOutside_.end(), isNothing)) flyFreely();
+    if (isLoose() && !isPushedFromOutside()) flyFreely();
     hasMoved_ = true;
 }
 
@@ -474,24 +486,97 @@ void Linkage::keepMomentum() {
     wanted.along = wanted.along + Vec3{pushed[0], pushed[1], pushed[2]};
     wanted.turning = wanted.turning + Vec3{pushed[3], pushed[4], pushed[5]} - cross(toCentreBefore, wanted.along);
     wanted.along = wanted.along + gravity_ * (inertia_.at(0, 0) * seconds_);
-    const Matrix inertia = inertiaAt(next_);
+    const Matrix& inertia = inertiaThere_;
     wanted.turning = wanted.turning + cross(fromBaseToCentre(inertia), wanted.along);
 
     const Momentum now = momentumOf(inertia, speeds_);
-    const Vec3 along = wanted.along - now.along, turning = wanted.turning - now.turning;
+    addAsOne(inertia, {wanted.along - now.along, wanted.turning - now.turning}, speeds_);
+}
+
+void Linkage::addAsOne(const Matrix& inertia, const Momentum& momentum, std::vector<double>& speeds) const {
+    const auto& [along, turning] = momentum;
     const double missing[kWaysOfLoose]{along.x, along.y, along.z, turning.x, turning.y, turning.z};
-    Matrix whole{kWaysOfLoose, std::vector<double>(kWaysOfLoose * kWaysOfLoose)};
+    thread_local Matrix whole;
+    whole.size = kWaysOfLoose, whole.cells.resize(kWaysOfLoose * kWaysOfLoose);
     for (int i = 0; i < kWaysOfLoose; ++i) {
         for (int k = 0; k < kWaysOfLoose; ++k) whole.at(i, k) = inertia.at(i, k);
     }
-    const Matrix inverse = inverseOf(whole);
+    const Matrix& inverse = inverseOf(whole);
     for (int i = 0; i < kWaysOfLoose; ++i) {
-        for (int k = 0; k < kWaysOfLoose; ++k) speeds_[i] += inverse.at(i, k) * missing[k];
+        for (int k = 0; k < kWaysOfLoose; ++k) speeds[i] += inverse.at(i, k) * missing[k];
     }
+}
+
+double Linkage::movingOf(const Matrix& inertia, const std::vector<double>& speeds) {
+    double twice = 0;
+    for (int i = 0; i < inertia.size; ++i) {
+        for (int k = 0; k < inertia.size; ++k) twice += speeds[i] * inertia.at(i, k) * speeds[k];
+    }
+    return twice / 2;
+}
+
+double Linkage::energyOf(const Matrix& inertia, const Places& places) const {
+    double sum = movingOf(inertia, speeds_);
+    for (int link = firstWithBody(); link < count(); ++link) sum -= massOf(link) * dot(gravity_, places.poses[link].position);
+    return sum;
+}
+
+double Linkage::energy() const {
+    Matrix inertia;
+    findInertia(now_, inertia);
+    return energyOf(inertia, now_);
+}
+
+double Linkage::lostInHinges() const {
+    double sum = 0;
+    for (int i = ways_; i < count(); ++i) {
+        const Hinge& own = hinge(i);
+        sum += (own.friction.perSpeed * seconds_ * speeds_[i] - own.rubbed) * (speedsBefore_[i] + speeds_[i]) / 2;
+    }
+    return std::max(sum, 0.0);
+}
+
+bool Linkage::isPushedFromOutside() const {
+    return std::any_of(pushedFromOutside_.begin(), pushedFromOutside_.end(), [](double push) { return push != 0; });
+}
+
+void Linkage::takeBack(double joules, bool alsoFromWhole) {
+    const double kMostFaster = 1.01, kLeast = 1e-6;
+    if (!knowsInertiaThere_) findInertia(now_, inertiaThere_);
+    const Matrix& inertia = inertiaThere_;
+    thread_local std::vector<double> asOne, within, onward;
+    asOne.assign(count(), 0), within = speeds_, onward.assign(count(), 0);
+    if (isLoose()) addAsOne(inertia, momentumOf(inertia, speeds_), asOne);
+    for (int i = 0; i < count(); ++i) within[i] -= asOne[i];
+    if (isLoose() && !alsoFromWhole) {
+        const Vec3 along = momentumOf(inertia, asOne).along * (1 / inertia.at(0, 0));
+        onward[0] = along.x, onward[1] = along.y, onward[2] = along.z;
+        for (int i = 0; i < 3; ++i) asOne[i] -= onward[i];
+    }
+    const double inside = movingOf(inertia, within), whole = movingOf(inertia, asOne);
+    const double share = inside > 0 ? std::min(std::sqrt(std::max(1 - joules / inside, 0.0)), kMostFaster) : 1;
+    const double left = joules - inside, least = alsoFromWhole ? 0 : kLeast * whole;
+    const double kept = left > least ? std::sqrt(std::max(1 - left / whole, 0.0)) : 1;
+    for (int i = 0; i < count(); ++i) speeds_[i] = onward[i] + asOne[i] * kept + within[i] * share;
+    turnHinges();
+}
+
+void Linkage::slowDown(double share, Vec3 together) {
+    const double along[3]{together.x, together.y, together.z};
+    for (int i = 0; i < count(); ++i) speeds_[i] = i < ways_ && i < 3 ? along[i] + (speeds_[i] - along[i]) * share : speeds_[i] * share;
+    turnHinges();
+}
+
+void Linkage::turnHinges() {
+    for (int i = ways_; i < count(); ++i) hinge(i).speed = speeds_[i];
 }
 
 // A blow is over at once. If the end stops pushed as hard again in the next part, they would throw things.
 void Linkage::end(bool wasBlow) {
+    isStopped_ = false;
+    for (int i = ways_; i < count(); ++i) isStopped_ |= hinge(i).stopped != 0;
+    knowsInertiaThere_ = isLoose() || !isDriven_;
+    if (knowsInertiaThere_) findInertia(next_, inertiaThere_);
     if (isLoose()) {
         keepMomentum();
         base_->pose = next_.poses[ways_ - 1];
@@ -511,6 +596,7 @@ void Linkage::end(bool wasBlow) {
         own.goal.angle += own.goal.speed * seconds_;
     }
     std::swap(now_, next_);
+    if (!isDriven_) energyGained_ = energyOf(inertiaThere_, now_) - energyBefore_ + lostInHinges();
 }
 
 }

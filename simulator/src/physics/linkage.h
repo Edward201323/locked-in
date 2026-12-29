@@ -81,6 +81,15 @@ public:
     void move(bool isPushed);
     void end(bool wasBlow);
 
+    bool isDriven() const { return isDriven_; }
+    bool isLoose() const { return ways_ > 0; }
+    bool isStopped() const { return isStopped_; }
+    bool isPushedFromOutside() const;
+    double energy() const;
+    double energyGained() const { return energyGained_; }
+    void takeBack(double joules, bool alsoFromWhole);
+    void slowDown(double share, Vec3 together);
+
     Twist twist(int link) const { return twistFor(link, speeds_); }
     Twist approach(int link) const { return twistFor(link, hasSprings_ ? speedsBefore_ : speeds_); }
     Pose pose(int link) const { return next_.poses[link]; }  // Now. The pushes of a part act on it where it was before `move`.
@@ -106,16 +115,15 @@ private:
     struct Momentum {
         Vec3 along, turning;  // The last about the centre of the base.
     };
-    bool isLoose() const { return ways_ > 0; }
     Hinge& hinge(int link) { return hinges_[awake_[link - ways_]]; }
     const Hinge& hinge(int link) const { return hinges_[awake_[link - ways_]]; }
     double massOf(int link) const { return link < ways_ ? base_->mass : hinge(link).mass; }
     Vec3 inertiaOf(int link) const { return link < ways_ ? base_->inertia : hinge(link).inertia; }
     void place(const std::vector<double>& angles, Places& places) const;
-    Matrix inertiaAt(const Places& places) const;
-    std::vector<double> torquesAgainst(const Places& places, const std::vector<double>& speeds) const;
-    std::vector<double> accelerations(const Places& places, const Matrix& inertia, const std::vector<double>& speeds) const;
-    Matrix inverseOf(const Matrix& matrix) const;
+    void findInertia(const Places& places, Matrix& inertia) const;
+    const std::vector<double>& torquesAgainst(const Places& places, const std::vector<double>& speeds) const;
+    const std::vector<double>& accelerations(const Places& places, const Matrix& inertia, const std::vector<double>& speeds) const;
+    const Matrix& inverseOf(const Matrix& matrix) const;
     double wantedDrive(int link) const;
     void addAt(int link, double newtonMetreSeconds);
     bool rubsOnRails(int link) const { return hinge(link).slides && hinge(link).friction.perLoad > 0; }
@@ -126,7 +134,12 @@ private:
     void stopAtEnds();
     void rub();
     static Momentum momentumOf(const Matrix& inertia, const std::vector<double>& speeds);
+    static double movingOf(const Matrix& inertia, const std::vector<double>& speeds);
     static Vec3 fromBaseToCentre(const Matrix& inertia);
+    double energyOf(const Matrix& inertia, const Places& places) const;
+    double lostInHinges() const;
+    void addAsOne(const Matrix& inertia, const Momentum& momentum, std::vector<double>& speeds) const;
+    void turnHinges();
     void flyFreely();
     void keepMomentum();
 
@@ -144,8 +157,12 @@ private:
     std::vector<double> mostRubbed_;  // By the dry friction of each hinge.
     std::vector<double> pushedFromOutside_;  // Only along the ways of a loose base.
     std::vector<Vec3> pushedBodies_;         // Each of them, in this part. Only if something rubs on rails.
+    Matrix inertiaThere_;
+    bool knowsInertiaThere_ = false;
     Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
     mutable std::vector<double> gained_, along_;  // The last is what a push does along the way of each link.
+    double energyBefore_ = 0, energyGained_ = 0;
+    bool isDriven_ = false, isStopped_ = false;
     bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false, hasRails_ = false, hasSprings_ = false;
 };
 
