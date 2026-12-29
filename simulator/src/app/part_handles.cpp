@@ -6,6 +6,8 @@
 #include <functional>
 #include <utility>
 
+#include "../control_part.h"
+
 namespace {
 
 const EditId kArrowEdit = 1001;
@@ -107,8 +109,9 @@ std::vector<SideHandle> sideHandles(const SceneEditor& editor, const ViewOfScene
     const std::optional<ScreenPoint> middle = view.camera.project(middleInRoom, view.size);
     if (!middle) return handles;
     for (int axis = 0; axis < 3; ++axis) {
+        const bool isFixedHeight = axis == 2 && isControl(part);
         const Range allowed = allowedSideOf(part, axis);
-        if (isFlatAlong(part, axis) || allowed.low > allowed.high) continue;
+        if (isFixedHeight || isFlatAlong(part, axis) || allowed.low > allowed.high) continue;
         for (const int end : {1, -1}) {
             const SideOfPart side = sideOf(part, axis, end, view.items.shown.floorZ);
             const Vec3 look = normalize(side.middle - view.camera.viewpoint().eye);

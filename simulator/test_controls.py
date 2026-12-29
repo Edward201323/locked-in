@@ -66,7 +66,8 @@ def come_from_the_toolbox(c, root, port):
         what = f"{size[0]} x {size[1]}"
         folder = M.make_folder(root, f"toolbox-{size[0]}", {})
         run = M.simulate(folder, port, ["wait 0.3", "state start", "click-on Toolbox", "wait 0.1", "state toolbox", *(step for tile, name in TILES.items() for step in (f"click-on {tile}", "key enter", "wait 0.1", f"state {name}")), "click-on Home",
-                                        *(step for name in TILES.values() for step in (f"click-on {name}", "wait 0.1", f"state {name}-picked")), "quit"], M.STUDIO + ["--size", *size])
+                                        *(step for name in TILES.values() for step in (f"click-on {name}", "wait 0.1", f"state {name}-picked")),
+                                        "click-on Scale", *(step for name in TILES.values() for step in (f"click-on {name}", "wait 0.1", f"state {name}-scaled")), "quit"], M.STUDIO + ["--size", *size])
         c.ran_clean(run)
         c(f"{what}: they have a heading of their own", "Controls" in [text.words for text in M.texts(run["toolbox"])], run["toolbox"]["texts"][:300])
         for before, name in zip(["start", *TILES.values()], TILES.values()):
@@ -85,6 +86,9 @@ def come_from_the_toolbox(c, root, port):
             said = set(M.controls(run[f"{name}-picked"]))
             c(f"{what}, {name}: Properties say how it is set", {"Base", WHAT_MOVES[name], SIZE_IS[name], "Resistance"} <= said and ({"Off", "On"} <= said) == (name == SWITCH) and ("Turned" in said) == (name == KNOB), said)
             c(f"{what}, {name}: ... and not how it opens, nor three sizes that do not fit together", not {"Open", "Frame", "Light", "Stiff", "Part width", "Part height", "Keep proportions"} & said, said)
+        for name in TILES.values():
+            sides = set(M.handles(run[f"{name}-scaled"]))
+            c(f"{what}, {name}: Scale has handles beside it, and none for its height, which is always the same", sides and sides <= {"+x", "-x", "+y", "-y"}, sides)
         c(f"{what}: three have three colors", len({tuple(setting.color) for setting in settings(run[KNOB]).values()}) == 3, run[KNOB]["settings"])
         for name, state in run.states.items(): M.is_tidy(c, f"{what}, {name}", state)
 
