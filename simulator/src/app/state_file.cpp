@@ -104,7 +104,8 @@ void writeArm(std::ostream& out, const StateSources& from) {
     const ScreenPoint notShown{-1, -1, 0};
     const ScreenPoint targetAt = targetOnScreen(from.target, from.camera, from.currentView()).value_or(notShown);
     const Part* const chosen = from.hand.chosen();
-    const std::optional<std::vector<double>> ledTo = chosen && from.hand.movedBy() == ArmInHand::MovedBy::Job ? from.physics.jointsLedTo(chosen->id) : std::nullopt;
+    const bool hasJob = chosen && (from.hand.movedBy() == ArmInHand::MovedBy::Job || from.physics.jobs.isPlaying(chosen->id));
+    const std::optional<std::vector<double>> ledTo = hasJob ? from.physics.jointsLedTo(chosen->id) : std::nullopt;
     const bool sessionLeads = from.hand.movedBy() == ArmInHand::MovedBy::Session;
     const Sliders& sliders = from.hand.sliders();
     out << "have_ranges=" << (sliders.ready && from.hand.slidersUsable()) << "\n";

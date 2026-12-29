@@ -70,7 +70,7 @@ READ = "wait-for scene_busy 0 20"  # files are read and written beside the windo
 SCENE_NAME, PART_NAME, SEARCH, TOOLBOX_SEARCH = "focus 200", "focus 201", "focus 202", "focus 203"  # the text boxes
 PICK_ARM = ["click-on View", "click-on Home", "click-on Workspace", "click-on SO-101"]  # From any page: a click on the one that is open hides the menu, and one on a robot that is picked opens it.
 OPEN_REAL_ARM = [*PICK_ARM, "click-on Real arm", "wait 0.1"]
-SWITCH_ON = [*OPEN_REAL_ARM, "tick Move the real arm", "slide Elbow 0.5", "wait 0.1", "click-on Switch the motors on"]
+SWITCH_ON = [*OPEN_REAL_ARM, "tick Move the real arm", "slide Elbow 0.45", "wait 0.1", "click-on Switch the motors on"]
 BOX = ["click-on + Box", "key enter"]
 
 

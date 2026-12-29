@@ -334,8 +334,8 @@ def words_over_the_picture(c, root, port):
     folder = M.make_folder(root, "words", {"wave": M.wave(12)})
     both = [DONE, "wait 0.3", "state traced", "shot traced", "wait 0.2", "click-on Studio", "wait 0.4", "state studio", "shot studio", "wait 0.2"]
     alone = ["key p", "wait 0.4", "click-on Traced", "wait 0.4", "key p", "wait 0.4"]  # these pictures are without anything drawn over the view
-    run = M.simulate(folder, port, [*ON_SCREEN, "key space", "wait 2.2", "state playing", "shot playing", "key space", "wait 1.2", "click-on View",
-                                    *both, *alone, "quit"], ["--size", 900, 500, *QUICK])
+    run = M.simulate(folder, port, [*ON_SCREEN, "key space", "wait 2.2", "key space", "wait 1.2", "click-on View",
+                                    *both, *alone, *M.OPEN_REAL_ARM, "click-on Follow live arm", "wait 2.2", "state live", "shot live", "quit"], ["--size", 900, 500, *QUICK])
     c.ran_clean(run)
     c("the picture is traced", (run["traced"]["traced"], run["studio"]["traced"]) == ("done", "off"), run["traced"]["traced"])
     over = {}
@@ -351,11 +351,11 @@ def words_over_the_picture(c, root, port):
         here, there = over["traced", what], over["studio", what]
         # The number of frames is another one from second to second. The rest is the same to the pixel, but for spots where it has the colour of what is behind it.
         c(f"{what}: drawn over the traced picture as over Studio's", there > 40 and abs(here - there) < (0.5 if what == "the frame rate" else 0.1) * there, f"{here} spots, and {there} in Studio")
-    playing = run["playing"]
-    readings = lambda name: sum(min(Look.at(looks[name], x, y)) > 215 for x in range(int(float(playing["view_width"])) - 110, int(float(playing["view_width"])) - 14) for y in range(30, 62, 2))
-    looks = {"playing": Look(folder / "playing.png", playing), "traced": Look(folder / "traced.png", run["traced"])}
-    c("while samples arrive their number and age stand there as well", readings("playing") > 60 and readings("traced") < 5 and float(playing["samples_per_second"]) > 0,
-      f"{readings('playing')} white spots, and {readings('traced')} while nothing plays")
+    live = run["live"]
+    readings = lambda name: sum(min(Look.at(looks[name], x, y)) > 215 for x in range(int(float(live["view_width"])) - 110, int(float(live["view_width"])) - 14) for y in range(30, 62, 2))
+    looks = {name: Look(folder / f"{name}.png", run[name]) for name in ("live", "traced")}
+    c("while samples arrive their number and age stand there as well", readings("live") > 60 and readings("traced") < 5 and float(live["samples_per_second"]) > 0,
+      f"{readings('live')} white spots, and {readings('traced')} while none arrive")
 
 
 def close_in_the_middle(c, root, port):

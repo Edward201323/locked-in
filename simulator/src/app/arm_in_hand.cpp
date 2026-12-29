@@ -11,6 +11,8 @@ const EditId kPoseEdit = 1004;
 const double kLongestStepSeconds = 1.0 / 30;
 const double kStuckAfterSeconds = 0.4;
 const double kBlockedToastSeconds = 1.2;
+const double kExtraRoomAtTableMetres = 0.0001;
+const double kMostRoomAtTableMetres = 0.0011;
 
 SceneLayout asIfItFollowed(SceneLayout layout, int id) {
     for (Part& part : layout.parts) part.followsArm = part.id == id;
@@ -30,7 +32,11 @@ ArmInHand::ArmInHand(const Arm& arm, const MeshFiles& meshes, const ArmOnScreen&
       layoutBefore_(editor.layout()),
       surroundings_(editor.layout()),
       collision_(arm, meshes, surroundings_),
-      penetration_([this](const Pose& pose) { return collision_.penetrationWithMarginMetres(modelJointsFor(arm_, pose)); }) {
+      penetration_([this](const Pose& pose) {
+          const std::vector<Mat4> links = forwardKinematics(arm_.robot, modelJointsFor(arm_, pose));
+          const double intoSurface = collision_.surfacePenetrationWithMarginMetres(links) - roomAtTableMetres_;
+          return std::max(intoSurface, collision_.selfPenetrationWithMarginMetres(links));
+      }) {
     sliders_.ready = true;
 }
 
@@ -67,7 +73,10 @@ void ArmInHand::take() {
     isMoving_ = false;
     wayToRest_.clear();
     blockedSince_.reset();
-    collision_.ignoreContactsAlreadyIn(forwardKinematics(arm_.robot, jointsPut_));
+    const std::vector<Mat4> links = forwardKinematics(arm_.robot, jointsPut_);
+    collision_.ignoreContactsAlreadyIn(links);
+    const double nearerThanAllowed = collision_.surfacePenetrationWithMarginMetres(links);
+    roomAtTableMetres_ = nearerThanAllowed > 0 ? std::min(nearerThanAllowed + kExtraRoomAtTableMetres, kMostRoomAtTableMetres) : 0;
 }
 
 void ArmInHand::choose(int partId) {

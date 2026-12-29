@@ -145,9 +145,9 @@ def mass_that_cannot_be(c, root, port):
     c("... and it still weighs what it did", now("typing").density == 620, now("typing"))
     for state in ("too_heavy", "too_light"):
         c(f"{state}: the row goes on saying so", L.is_noted(run[state], limits), M.texts(run[state]))
-        c(f"{state}: the mass stays, and the material too", (now(state).density, now(state).material) == (620, "Plastic") and M.says(run[state], "39.68"), now(state))
+        c(f"{state}: the mass stays, and the material too", (now(state).density, now(state).material) == (620, "Plastic") and M.says(run[state], "39.68 g"), now(state))
         c(f"{state}: ... with nothing to undo", steps(state) == steps("start"), steps(state))
-    c("one that can be is taken, and the row is quiet again", abs(now("taken").mass - 0.1) < 1e-9 and not L.is_noted(run["taken"], "At this size") and M.says(run["taken"], "100"), now("taken"))
+    c("one that can be is taken, and the row is quiet again", abs(now("taken").mass - 0.1) < 1e-9 and not L.is_noted(run["taken"], "At this size") and M.says(run["taken"], "100 g"), now("taken"))
     c.near("twice the size weighs twice as much", now("wider").mass, 0.2, 1e-9)
     c("undo brings back the size and then the mass", (now("undone").density, now("undone").material) == (620, "Plastic") and run["undone"]["parts"] == run["start"]["parts"], now("undone"))
     c.near("the slider goes to the heaviest", now("heaviest").mass, 0.768, 0.768 * 0.011)
@@ -173,7 +173,7 @@ def changed_while_it_plays(c, root, port):
     run = M.simulate(folder, port, [
         *Y.open_scene("one"), "state start", f"click-on {ONE}", "click-on Play physics", "wait 0.1", "state playing", "click-on Red", "wait 0.1", "state painted",
         "click-on block", "click-on Play physics", "wait 0.1", "state playing_again", f"click-on {MASS}", "type ^55", "key enter", "wait 0.1", "state weighed", "click-on Undo", "click-on Undo", "wait 0.1", "state undone",
-        "wheel 1000 600 -400", "wait 0.2", pull, "wait 1.6", "state pulled", "click-on Undo", "wait 0.1", "state again", *O.MENU_TOP,
+        "click-on block", "wheel 1000 600 -400", "wait 0.2", pull, "wait 1.6", "state pulled", "click-on Undo", "wait 0.1", "state again", *O.MENU_TOP,
         *M.plays_on_arm(), "wait 2.5", "state at_work", "click-on Red", "wait 0.1", "click-on table", f"click-on {MASS}", "type ^25000", "key enter", "wait 0.1", "state at_work_tried",
         "click-on Stop: back to rest", "wait-for motors_on 0 30", *O.MENU_TOP, f"click-on {ONE}", "click-on Red", "wait 0.1", "state free", "quit"], M.STUDIO, timeout=150)
     c.ran_clean(run)

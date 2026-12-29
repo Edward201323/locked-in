@@ -135,7 +135,8 @@ def shows_who_cannot(c, root, port):
         Y.write_scene(folder, "post", [Y.part("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, TOP), anchored=True)])
         run = M.simulate(folder, port, [
             *ON_SCREEN_ONLY, *Y.open_scene("post"), *M.PICK_ARM, "click-on Play physics", "wait 0.1",
-            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state free", "slide Shoulder pan 0.2", "wait 3", "state blocked", "shot blocked", "quit"], M.STUDIO + ["--size", *size])
+            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state free", "slide Shoulder pan 0.2", "wait 3", *(["wheel 60 20 -10", "wait 0.1"] if size[0] < 900 else []),
+            "state blocked", "shot blocked", "quit"], M.STUDIO + ["--size", *size])
         c.ran_clean(run)
         what, blocked = f"{size[0]} x {size[1]}", run["blocked"]
         c(f"{what}: the post stops it, and its pan motor does all it can", behind(blocked)[M.PAN] > 20 and loads(blocked)[M.PAN] > 99.5, (behind(blocked), loads(blocked)))
@@ -373,7 +374,7 @@ def without_it_nothing_reaches_the_real_arm(c, root, port):
     logs = lambda folder: [log.name for log in (folder / "streamer").glob("*.log") if log.stat().st_size]
     drive = M.SWITCH_ON[:-1]
     choose = [*M.OPEN_REAL_ARM, "tick Move the real arm", *M.plays("wave")]
-    try_all = ["untick Physics", "click-on Play physics", "wait 0.2", "key space", "wait 0.3", "key enter", "wait 0.2", "key f", "click-on wave", "key space", "key enter", "wait 0.2",
+    try_all = ["untick Physics", "click-on Play physics", "wait 0.2", "key space", "wait 0.3", "key enter", "wait 0.2", "click-on wave", "key space", "key enter", "wait 0.2",
                "tick Physics", "click-on Play physics", "wait 0.5", "click-on Reset", "wait 0.2"]
 
     # First that these stand-ins do tell.
@@ -384,8 +385,8 @@ def without_it_nothing_reaches_the_real_arm(c, root, port):
 
     ways = {  # What is open when the arm is deleted, and what is pressed then.
         "with the box ticked": ([*M.OPEN_REAL_ARM, "tick Move the real arm"], try_all),
-        "the question before the motors go on": ([*drive, "wait 0.1", "state asked"], try_all),
-        "the question before a recording is played on the arm": ([*choose, "click-on Play physics", "wait 0.1", "state asked"], try_all),
+        "the question before the motors go on": ([*drive, "wait 0.1", "state asked", "key delete", "wait 0.1"], try_all),
+        "the question before a recording is played on the arm": ([*choose, "click-on Play physics", "wait 0.1", "state asked", "key delete", "wait 0.1"], try_all),
         "a recording that the arm had, with the box ticked": (choose, try_all),
         "a recording that the arm had, on screen only": ([*M.OPEN_REAL_ARM, "untick Move the real arm", *M.plays("wave")], try_all),
         "a recording of the world": ([*M.OPEN_REAL_ARM, "tick Move the real arm"], ["click-on Record the world", "wait 0.6", "key space", "wait 0.6", *try_all]),
@@ -394,7 +395,7 @@ def without_it_nothing_reaches_the_real_arm(c, root, port):
     for n, (way, (before, then)) in enumerate(ways.items()):
         folder = folder_that_tells(f"way {n}")
         is_opened = "opened" in way
-        run = M.simulate(folder, port, ["wait 0.3", *before, *([] if is_opened else M.DELETE_ARM), "state gone", *then, "state tried", "wait 0.5", "quit"], M.STUDIO)
+        run = M.simulate(folder, port, ["wait 0.3", *before, *([] if is_opened or way.startswith("the question") else M.DELETE_ARM), "state gone", *then, "state tried", "wait 0.5", "quit"], M.STUDIO)
         c.ran_clean(run)
         gone, tried = run["gone"], run["tried"]
         c(f"{way}: the arm was not there", M.followers(gone) == [] and M.followers(tried) == [], tried["parts"])

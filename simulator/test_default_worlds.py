@@ -183,24 +183,26 @@ def both_lists(c, root, port):
         for name in mine:
             (folder / "scenes" / name).mkdir(parents=True)
             (folder / "scenes" / name / "scene.xml").write_bytes((FOLDER / "Stacking" / "scene.xml").read_bytes())
-        across = size[0] - 200
+        across, beside, is_small = size[0] - 200, size[0] - M.menu_width(size[0]) + 6, size[1] < 500
+        back = [f"wheel {beside} 200 90", "wait 0.2"]
         run = M.simulate(folder, port, [
-            "wait 0.3", *WORLD_PAGE, "state start", f"wheel {across} 260 -7", "wait 0.2", "state scrolled", f"wheel {across} 260 7", f"click {across} {size[1] - 16}" if size[1] < 500 else "click-on Default worlds", "wait 0.2", "state pressed", f"wheel {across} 260 90", "wait 0.2",
+            "wait 0.3", *WORLD_PAGE, "state start", *([f"wheel {beside} 200 -5", "wait 0.2"] if is_small else []), f"wheel {across} {200 if is_small else 340} -7", "wait 0.2", "state scrolled", f"wheel {across} {200 if is_small else 340} 7", *back,
+            f"click {across} {size[1] - 16}" if is_small else "click-on Default worlds", "wait 0.2", "state pressed", f"wheel {beside} 200 -90", "wait 0.2", "state pressed_on", *back,
             "click-on Your worlds", "wait 0.2", "state mine_folded", "click-on Your worlds", "wait 0.2", "state open_again", "click-on Play physics", "wait 0.3", "state playing", "click-on Reset", "wait 0.1",
-            "click-on Your worlds", "click-on Home", "wait 0.1", *M.OPEN, "wait 0.1", "state from_home", "quit"], M.STUDIO + ["--size", *size])
+            "click-on Your worlds", "click-on Home", "wait 0.1", *M.OPEN, "wait 0.1", "state from_home", "click-on Your worlds", "wait 0.1", "state unfolded", "quit"], M.STUDIO + ["--size", *size])
         c.ran_clean(run)
         first_of = lambda state: [name for name in M.controls(run[state]) if name in mine]
         for state in ("start", "mine_folded", "open_again", "playing"):
             c(f"{what}, {state}: both headings are in sight", M.says(run[state], "Your worlds") and M.says(run[state], "Default worlds"), M.texts(run[state]))
         c(f"{what}: each says how many there are", M.says(run["start"], str(len(mine))) and M.says(run["start"], str(len(NAMES))), M.texts(run["start"]))
         c(f"{what}: one's own list shows some and scrolls to others", len(first_of("start")) == 6 and first_of("scrolled") and not set(first_of("start")) & set(first_of("scrolled")), (first_of("start"), first_of("scrolled")))
-        if size[1] < 500:
-            c(f"{what}: a press on the lower heading goes to its list", M.says(run["pressed"], "Default worlds") and M.says(run["pressed"], NAMES[0]) and M.says(run["pressed"], NAMES[-1]) and run["pressed"]["picked_world"] == "", (run["pressed"]["picked_world"], M.texts(run["pressed"])))
+        if is_small:
+            c(f"{what}: a press on the lower heading goes to its list", M.says(run["pressed"], "Default worlds") and M.says(run["pressed"], NAMES[0]) and M.says(run["pressed_on"], NAMES[-1]) and run["pressed"]["picked_world"] == "", (run["pressed"]["picked_world"], M.texts(run["pressed"])))
         else:
             c(f"{what}: a press on the lower heading folds its list", M.says(run["start"], NAMES[0]) and not set(NAMES) & set(M.controls(run["pressed"])), M.controls(run["pressed"]))
         c(f"{what}: one's own fold too, with what is done to them", not first_of("mine_folded") and "Rename" not in M.controls(run["mine_folded"]), M.controls(run["mine_folded"]))
         c(f"{what}: ... and open again", first_of("open_again") == first_of("start") and "Rename" in M.controls(run["open_again"]), M.controls(run["open_again"]))
-        c(f"{what}: Open on Home shows them, folded or not", run["from_home"]["shown"] == "World" and len(first_of("from_home")) == 6, M.controls(run["from_home"]))
+        c(f"{what}: what is folded stays so after a look at Home", run["from_home"]["shown"] == "World" and not first_of("from_home") and first_of("unfolded") == first_of("start"), M.controls(run["from_home"]))
 
 
 def corners(part, grown=(0, 0), aside=(0, 0)) -> list:
@@ -369,6 +371,7 @@ def hand_over(c, root, port):
     for which in ("SO-101", TWO):
         before, after = (T.poses(run[f"{when}_{which}"]) for when in ("before", "after"))
         c(f"{which} is moved by the sliders afterwards", abs(before[which][0] - after[which][0]) > 20, (before[which], after[which]))
+        c("... and what was said before Keep does not come back", "brings" not in run[f"after_{which}"]["status"] + run[f"after_{which}"]["toast"], run[f"after_{which}"]["status"])
         c(f"... and the other one is not", all(T.apart(before[other], after[other]) < 3 for other in before if other != which), (before, after))
     c("both recordings are listed, and say that they came with the world", {"brings", "takes"} <= set(M.controls(run["list"])) and any("comes with this world" in text.words for text in M.texts(run["list"])), M.controls(run["list"]))
     c("... and are not to be renamed or deleted, which is said", "Save name" not in M.controls(run["picked"]) and run["picked"]["status"].startswith("This one comes with this world."), run["picked"]["status"])

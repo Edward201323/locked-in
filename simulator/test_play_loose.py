@@ -67,7 +67,7 @@ def anchor_decides(c, root, port):
     run = M.simulate(folder, port, [
         "wait 0.3", "state start", *pick, "state picked", "click-on Anchor", "wait 0.1", "state anchored", "click-on Copy", "wait 0.1", "state copied", "click-on Undo", "click-on Undo", "wait 0.1", "state undone",
         *pick, "click-on Anchored", "wait 0.1", "state toggled", *M.from_toolbox("SO-101"), "wait 0.1", "state new_one", "wheel 1000 300 400", *M.save_as("held"), "click-on World", "click-on held", "click-on Copy", "wait 0.1", M.READ, "click-on Home", *M.NEW, "wait 0.1", "state new_scene",
-        *Y.open_scene("held"), "state opened", *pick, "click-on Unanchor", "wait 0.1", "state let_go", "click-on Play physics", "wait 0.2", "state played", "click-on Anchor", "wait 0.1", "state held_again", "click-on Undo", "click-on Undo", "wait 0.1", "state let_go_undone",
+        *Y.open_scene("held"), "state opened", *pick, "click-on Unanchor", "wait 0.1", "state let_go", "click-on Play physics", "wait 0.2", "state played", "click-on Anchored", "wait 0.1", "state held_again", "click-on Undo", "click-on Undo", "wait 0.1", "state let_go_undone",
         *Y.open_scene("held copy"), "state world_copied", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("the SO-101 at the start is not anchored, and the table is", not is_anchored(run["start"]) and is_anchored(run["start"], "table"), run["start"]["materials"])
@@ -180,7 +180,7 @@ def held_while_it_shows_the_real_arm(c, root, port):
     pick = ["click-on SO-101", "wait 0.1"]
     follow = [*M.OPEN_REAL_ARM, "click-on Follow live arm", "wait-for source Live 3"]
     run = M.simulate(folder, port, [
-        *Y.open_scene("in the air"), *R.ON_SCREEN_ONLY, *pick, "state start", "click-on Play physics", "wait 1.5", "state fell", *follow, "wait 1", "state live", "shot live",
+        *Y.open_scene("in the air"), *R.ON_SCREEN_ONLY, *pick, "state start", "click-on Play physics", "wait 1.5", "state fell", *follow, "wait 1", "wheel 1000 600 -400", "wait 0.1", "state live", "shot live",
         "click-on Pause physics", "wait 0.2", "state paused", "click-on Play physics", "wait 0.5", "state live_again", "click-on Stop following", "wait-for source None 5", "wait 1.5", "state let_go", "quit"], M.STUDIO)
     c.ran_clean(run)
     start = Y.places(run["start"])["SO-101"]

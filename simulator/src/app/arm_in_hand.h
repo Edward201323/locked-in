@@ -58,6 +58,7 @@ private:
     SceneLayout layoutBefore_;
     SceneLayout surroundings_;
     ArmCollision collision_;
+    double roomAtTableMetres_ = 0;
     const PosePenetrationMetres penetration_;
 
     int id_ = 0;

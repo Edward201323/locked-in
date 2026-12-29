@@ -433,6 +433,7 @@ void drawMass(Column& column, BuildState& build, SceneEditor& editor) {
 void drawWeight(Column& column, BuildState& build, SceneEditor& editor) {
     const double kLineBelow = 30;
     drawMass(column, build, editor);
+    if (const std::string words = hollowsWords(*editor.selected()); !words.empty()) column.note(words);
     const bool wasFolded = build.foldedSections.count(kMoreOfWeight) > 0;
     if (column.ui.foldingLine(column.left - kSectionInset, column.y, column.width + 2 * kSectionInset, kLineBelow,
                               "More: friction, bounce, density", !wasFolded, kMoreOfWeight)) {
@@ -441,7 +442,6 @@ void drawWeight(Column& column, BuildState& build, SceneEditor& editor) {
     }
     column.y += kLineBelow;
     if (wasFolded) return;
-    if (const std::string words = hollowsWords(*editor.selected()); !words.empty()) column.note(words);
     const auto slider = [&](int id, const char* label, double Part::*member) {
         drawPartSlider(
             column, editor, id, label, [&](const Part& part) { return part.*member; },

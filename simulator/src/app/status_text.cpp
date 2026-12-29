@@ -245,6 +245,19 @@ std::string activityOf(const MenuState& menu, const ArmSession& session, const S
 
 const char* const kIdleWords = "Idle";
 
+void keepOnlyTheNewest(Notice& ofScene, ArmSession& session, NewsBefore& before) {
+    const auto isNews = [](const Notice& notice, std::string& saidBefore) {
+        return std::exchange(saidBefore, notice.text) != notice.text && !notice.text.empty();
+    };
+    const bool sceneHasNews = isNews(ofScene, before.ofScene), sessionHasNews = isNews(session.notice, before.ofSession);
+    if (session.source != Source::None) return;
+    if (sessionHasNews) {
+        ofScene = {};
+    } else if (sceneHasNews) {
+        session.notice = {};
+    }
+}
+
 void followMessages(MenuState& menu, const ArmSession& session, const SceneControls& controls, const Readings& readings,
                     double armIntoTableMetres, double frameStart) {
     const SceneEditor& editor = controls.editor;

@@ -100,23 +100,24 @@ def buttons(c, root, port):
         *open_scene("drop"), "state start", "step", "wait 0.1", "state step_0", "click-on Step", "wait 0.1", "state step_1", "wait 0.2", "state step_1_later", "click-on Step", "wait 0.1", "state step_2",
         "click-on Play physics", "wait 0.1", "state playing", "wait 0.2", "state playing_on", "click-on Pause physics", "wait 0.1", "state paused", "wait 0.3", "state paused_later",
         "click-on Step", "wait 0.1", "state step_after_pause", "click-on Reset", "wait 0.1", "state reset",
-        "click-on World", *(step for name, at in speeds.items() for step in (f"click-on {name}", "click-on Play physics", "wait 0.1", f"state {at}_a", "wait 0.6", f"state {at}_b", "click-on Reset", "wait 0.1")),
+        *(step for name, at in speeds.items() for step in ("click-on Speed", f"click-on {name}", "click-on Play physics", "wait 0.1", f"state {at}_a", "wait 0.6", f"state {at}_b", "click-on Reset", "wait 0.1")),
         "quit"], M.STUDIO)
     c.ran_clean(run)
     height = lambda name: places(run[name])["ball"].z
-    c("before Play nothing runs, and the clock says so", run["start"]["physics"] == "off" and M.says(run["start"], "0.00 s") and M.says(run["start"], "Play physics"), M.texts(run["start"])[:6])
+    c("before Play nothing runs, and the clock says so", run["start"]["physics"] == "off" and M.says(run["start"], "Idle") and "Play physics" in M.controls(run["start"]), M.texts(run["start"])[:6])
     for n in (1, 2):
         c.near(f"Step {n} goes on by a sixtieth of a second", seconds(run[f"step_{n}"]) - seconds(run["step_0"]), n * PICTURE, 1e-9)
-        c(f"... and stays paused", run[f"step_{n}"]["physics"] == "paused" and M.says(run[f"step_{n}"], "Play physics"), run[f"step_{n}"]["physics"])
+        c(f"... and stays paused", run[f"step_{n}"]["physics"] == "paused" and "Play physics" in M.controls(run[f"step_{n}"]), run[f"step_{n}"]["physics"])
     c("... for good", not moved_parts(run["step_1"], run["step_1_later"]) and seconds(run["step_1_later"]) == seconds(run["step_1"]), (height("step_1"), height("step_1_later")))
     c("each Step moves what falls", height("start") > height("step_1") > height("step_2"), [height(name) for name in ("start", "step_1", "step_2")])
-    c("while it runs the button says Pause", run["playing"]["physics"] == "playing" and M.says(run["playing"], "Pause") and not M.says(run["playing"], "Play physics"), M.texts(run["playing"])[:6])
-    clock = [text.words for text in M.texts(run["playing_on"]) if re.fullmatch(r"\d+\.\d\d s", text.words)]
-    c("the clock shows the seconds", len(clock) == 1 and abs(float(clock[0][:-2]) - seconds(run["playing_on"])) < 0.05, (clock, seconds(run["playing_on"])))
+    c("while it runs the button says Pause", run["playing"]["physics"] == "playing" and M.says(run["playing"], "Pause") and "Play physics" not in M.controls(run["playing"]), M.texts(run["playing"])[:6])
+    for name, words in (("playing_on", "Playing"), ("paused", "Paused")):
+        clock = [text.words for text in M.texts(run[name]) if re.fullmatch(words + r" \d+\.\d\d s", text.words)]
+        c(f"{name}: the clock over the view shows the seconds", len(clock) == 1 and abs(float(clock[0].split()[1]) - seconds(run[name])) < 0.05, (clock, seconds(run[name])))
     c("Pause holds it", run["paused"]["physics"] == "paused" and seconds(run["paused_later"]) == seconds(run["paused"]) >= seconds(run["playing_on"]) and not moved_parts(run["paused"], run["paused_later"]), (seconds(run["paused"]), seconds(run["paused_later"])))
     c.near("Step goes on from there by one more", seconds(run["step_after_pause"]) - seconds(run["paused"]), PICTURE, 1e-7)
     for name in ("start", "playing", "reset"): c(f"{name}: there is no Step", "Step" not in M.controls(run[name]) and not M.says(run[name], "Step"), M.controls(run[name])[:4])
-    c("Step is there while it is paused, between Play and Reset", all(M.controls(run[name])[:3] == ["Play physics", "Step", "Reset"] for name in ("paused", "step_1", "step_after_pause")), M.controls(run["paused"])[:4])
+    c("Step is there while it is paused, between Play and Reset", all(M.controls(run[name])[:4] == ["Reset", "Keep", "Step", "Play physics"] for name in ("paused", "step_1", "step_after_pause")), M.controls(run["paused"])[:4])
     where = lambda name: [(text.left, text.top) for text in M.texts(run[name]) if text.words == "Reset"]
     c("Reset stays in its place meanwhile", len(where("start")) == 1 and all(where(name) == where("start") for name in ("playing", "paused", "reset")), [where(name) for name in ("start", "playing", "paused", "reset")])
     c("nothing on Home says Stop", not any("Stop" in text.words for name in ("start", "playing", "paused") for text in M.texts(run[name])), M.texts(run["playing"])[:6])
@@ -242,6 +243,9 @@ def a_change_resets_it(c, root, port):
         "the delete key": ["key delete"], "a color": ["click-on Red"], "a material": ["click-on Material", "wait 0.1", "click-on Rubber"], "the mass": ["slide Mass 0.9"],
         "a tile of the Toolbox": ["click-on Toolbox", "wait 0.1", "click-on Ball", "key enter", "click-on Home"], "gravity": ["click-on Gravity like on", "wait 0.1", "click-on Moon"], "Undo": ["click-on Undo"], "cmd-z": ["key cmd-z"],
     }
+    while_on = {"Anchor": ["click-on Anchored"]}
+    only_when_off = ("Copy", "Delete", "Put down")
+    modes = lambda name: ("off",) if name in only_when_off else ("off", "playing", "paused")
     kept = ("parts", "gravity", "materials", "undo_steps", "scene", "scene_unsaved")
     for size in ((1280, 800), (900, 600)):
         folder = M.make_folder(root, f"changed-{size[0]}", {})
@@ -249,10 +253,10 @@ def a_change_resets_it(c, root, port):
         steps = [*open_scene("shelf"), "click-on box", "wait 0.1", *M.typed("Part Y", "-9"), "wait 0.1", "state start"]
         for name, tried in tries.items():
             back = M.typed("Part Y", "-9") if name in ("Undo", "cmd-z") else ["click-on Undo"]
-            for mode in ("off", "playing", "paused"):
+            for mode in modes(name):
                 steps += [] if mode == "off" else ["click-on Play physics", "wait 0.25"]
                 steps += ["click-on Pause physics", "wait 0.1"] if mode == "paused" else []
-                steps += [f"state {mode} before {name}", *tried, "wait 0.1", f"state {mode} {name}", *back, "wait 0.1", f"state {mode} after {name}", "click-on box", "wait 0.1"]
+                steps += [f"state {mode} before {name}", *(tried if mode == "off" else while_on.get(name, tried)), "wait 0.1", f"state {mode} {name}", *back, "wait 0.1", f"state {mode} after {name}", "click-on box", "wait 0.1"]
         steps += [step for page in ("Toolbox", "World", "View", "Home") for step in (f"click-on {page}", "click-on Play physics", "wait 0.1", f"state page {page}", "click-on Reset")]
         steps += ["click-on Workspace", "click-on Play physics", "wait 0.4", "dragpart box 60 -30", "wait 0.4", "state not_picked", "click-on box", "wait 0.1", "dragpart box 60 -30", "wait 0.4", "state picked", "click-on Undo", "wait 0.1",
                   "click-on Play physics", "wait 0.4", "key 3", "wait 0.8", "click-on View", "click-on Daylight", "wait 0.1", "key p", "wait 0.3", "state looked", "click-on Home", "click-on Reset", "wait 0.1", "state end", "quit"]
@@ -262,11 +266,14 @@ def a_change_resets_it(c, root, port):
         for name in tries:
             plain = run[f"off {name}"]
             c(f"{what}: without physics {name} changes the world", any(plain[key] != start[key] for key in kept), {key: plain[key] for key in kept})
-            for mode in ("playing", "paused"):
+            for mode in modes(name)[1:]:
                 before, state, after = (run[f"{mode}{when} {name}"] for when in (" before", "", " after"))
                 c(f"{what}, {mode}: things had moved before {name}", before["physics"] == mode and "box" in moved_parts(start, before), before["physics"])
                 c(f"{what}, {mode}: {name} resets it and does the same as without physics", state["physics"] == "off" and all(state[key] == plain[key] for key in kept), {key: (plain[key], state[key]) for key in kept if state[key] != plain[key]} or state["physics"])
                 c(f"{what}, {mode}: ... and one step takes it back", all(after[key] == start[key] for key in ("parts", "gravity", "materials")) and not moved_parts(start, after), {key: (start[key], after[key]) for key in kept if after[key] != start[key]})
+        for mode in ("off", "playing", "paused"):
+            at_it = [button for button in ("Grab", "Copy", "Delete", "Anchor", "Put down") if button in M.controls(run[f"{mode} before typing a place"])]
+            c(f"{what}, {mode}: what stands beside the thing", at_it == (["Grab", "Copy", "Delete", "Anchor", "Put down"] if mode == "off" else ["Grab"]), at_it)
         for page in ("Home", "Toolbox", "World", "View"): M.is_tidy(c, f"{what}, {page}", run[f"page {page}"])
         c(f"{what}: a drag that begins on a thing that was not picked changes nothing", run["not_picked"]["physics"] == "playing" and run["not_picked"]["parts"] == start["parts"], (run["not_picked"]["physics"], run["not_picked"]["parts"]))
         c(f"{what}: ... and one that was picked is moved, after a Reset", run["picked"]["physics"] == "off" and run["picked"]["parts"] != start["parts"], (run["picked"]["physics"], run["picked"]["parts"]))
@@ -451,7 +458,7 @@ def waits_for_big_files(c, root, port):
     sizes = [put_in_the_middle(HERE / "model" / "assets" / f"{name}.stl", scene / f"{n}.stl") for n, name in enumerate(names)]
     write_scene(folder, "files", [part(f"file-{n}", "stl", size, (0.3 - 0.15 * n, 0.45, 0.2), file=f"{n}.stl") for n, size in enumerate(sizes)])
     run = M.simulate(folder, port, [
-        *open_scene("files"), *M.BOX, "click-on file-0", "wait 0.1", "click-on Appearance", "click-on Transform", "wait 0.1", "state opened", "click-on Play physics", "wait 0.1", "state waiting", "wait 1", "state waiting_on", "click-on Delete", "wait 0.1", "state changed", "click-on Undo", "wait 0.1", "click-on Play physics", "wait 0.1",
+        *open_scene("files"), *M.BOX, "click-on file-0", "wait 0.1", "click-on Appearance", "click-on Transform", "wait 0.1", "state opened", "click-on Play physics", "wait 0.1", "state waiting", "wait 1", "state waiting_on", "key delete", "wait 0.1", "state changed", "click-on Undo", "wait 0.1", "click-on Play physics", "wait 0.1",
         "close", "wait 0.2", "state leaving", "click-on Cancel", "wait 0.1", "state stays",
         "click-on Cancel Play", "wait 0.1", "state called_off", f"drop {scene / '0.stl'}|{scene / '1.stl'}", "wait 0.1", "click-on Play physics", "wait 0.1", "state files", "click-on Cancel", "wait 0.1", "state no_files", "quit"], M.STUDIO, timeout=200)
     c.ran_clean(run)
