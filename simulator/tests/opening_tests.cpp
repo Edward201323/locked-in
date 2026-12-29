@@ -911,6 +911,8 @@ void testPlateOnLid() {
             const std::string where = number(aside * 1000) + " mm aside, from " + number(above * 1000) + " mm above: ";
             CHECK_MSG(asleepAt > 0, where + "still awake");
             CHECK_MSG(slid < 0.0001, where + "slid " + number(slid * 1000) + " mm");
+            const double off = lies.z - size.z / 2 - plate.z / 2;
+            CHECK_MSG(std::fabs(off) < 0.0002, where + "ends " + number(off * 1000) + " mm above the lid");
             mostSlid = std::max(mostSlid, slid), slowest = std::max(slowest, asleepAt);
         }
     }

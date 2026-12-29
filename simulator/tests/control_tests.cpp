@@ -462,6 +462,9 @@ void testCubeOnPlateOnButton() {
                 const std::string where = "a plate of " + number(wide * 1000) + " mm, " + number(aside * 1000) + " mm aside, from " + number(above * 1000) + " mm above: ";
                 CHECK_MSG(rises < 0.001, where + "thrown up by " + number(rises * 1000) + " mm");
                 CHECK_MSG(world.angle(thing.hinge) > 0.99 * form.highest, where + "holds it down by " + number(world.angle(thing.hinge) / form.highest));
+                const double plateOff = world.pose(plate).position.z - face - thick / 2, cubeOff = world.pose(cube).position.z - face - thick - side / 2;
+                CHECK_MSG(std::fabs(plateOff) < 0.001, where + "the plate ends " + number(plateOff * 1000) + " mm above the cap");
+                CHECK_MSG(std::fabs(cubeOff) < 0.001, where + "the cube ends " + number(cubeOff * 1000) + " mm above the plate");
                 for (const int body : {plate, cube}) {
                     const double leans = std::acos(std::min(mat3Of(world.pose(body).turn).z.z, 1.0)) / kDegree;
                     CHECK_MSG(leans < 1, where + "leans by " + number(leans));
