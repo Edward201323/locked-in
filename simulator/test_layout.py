@@ -271,6 +271,25 @@ def the_question_is_about_what_is_there(c, root, port):
         c(f"{name}: then the question is gone, and nothing was started", "Switch the motors on and play" not in M.controls(run["left"]) and (run["left"]["source"], run["left"]["motors_on"]) == ("None", "0") and not list((folder / "streamer").glob("*.log")), M.controls(run["left"]))
 
 
+def never_over_stop(c, root, port):
+    """While the menu is hidden, what stops the real arm, here a pretend one, stands over the scene. The buttons of what is picked are never on top of it, from
+    whatever side the thing is seen, and a click there stops the arm."""
+    folder = M.make_folder(root, "over-stop", {})
+    (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
+    names = ["near", "left", "right", "high"]
+    Y.write_scene(folder, "things", [Y.part("near", "box", (0.05,) * 3, (0.30, 0.0, Y.TABLE_TOP)), Y.part("left", "box", (0.05,) * 3, (0.10, 0.28, Y.TABLE_TOP)), Y.part("right", "box", (0.05,) * 3, (0.10, -0.28, Y.TABLE_TOP)), Y.part("high", "ball", (0.06,) * 3, (0.2, 0.15, 0.4))])
+    sizes = ((1280, 800), (900, 600), (700, 420), (400, 300))
+    steps = [step for size in sizes for step in (f"resize {size[0]} {size[1]}", "wait 0.3", *(step for name in names for step in (f"click-on {name}", "wait 0.1", "key tab", "wait 0.2", *(step for key in "1234" for step in (f"key {key}", M.THERE, f"state {size[0]} {name} {key}")), "key tab", "wait 0.2")))]
+    run = M.simulate(folder, port, [*Y.open_scene("things"), *M.PICK_ARM, *M.SWITCH_ON, "wait-for motors_on 1 10", "click-on Workspace", *steps, "key tab", "wait 0.2", "state before", "click-on Stop: back to rest", "wait 0.2", "wait-for source None 30", "state stopped", "quit"], M.STUDIO, timeout=200)
+    c.ran_clean(run)
+    seen = {name: state for name, state in run.states.items() if name[0].isdigit()}
+    c("the motors were on, and what stops them was there", all(state["motors_on"] == "1" and box_of(state, "note_over_view") and "Stop: back to rest" in M.controls(state) for state in seen.values()), len(seen))
+    over = [name for name, state in seen.items() if state["buttons_at_thing"] and overlap(box_of(state, "buttons_at_thing"), box_of(state, "note_over_view")) > 0]
+    c("the buttons of a thing are never on top of it", len(seen) == len(sizes) * len(names) * 4 and not over, over)
+    c("in most views they are shown beside it", sum(state["buttons_at_thing"] != "" for state in seen.values()) > 0.7 * len(seen), sum(state["buttons_at_thing"] != "" for state in seen.values()))
+    c("a click on it stops the arm", (run["stopped"]["source"], run["stopped"]["motors_on"]) == ("None", "0"), run["stopped"]["status"])
+
+
 def as_slow_as_the_world(c, root, port):
     """The sliders move an arm in the world's time. So at a quarter of the speed it is seen moving slowly, and the recording, and with it the real arm, is no faster
     than one that was made at 1x."""
@@ -325,7 +344,7 @@ def nothing_is_out_of_reach(c, root, port):
         c(f"{name}: all of it is there", not missing, (missing, M.controls(run[name])))
 
 
-SCENARIOS = [the_question_is_about_what_is_there, as_slow_as_the_world, four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
+SCENARIOS = [never_over_stop, the_question_is_about_what_is_there, as_slow_as_the_world, four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
 
 
 if __name__ == "__main__":

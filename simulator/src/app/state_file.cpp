@@ -80,6 +80,7 @@ void writeMenu(std::ostream& out, const StateSources& from, double now) {
     out << "physics_wanted=" << menu.physicsWanted << "\n";
     writeRect(out, "buttons_at_thing", menu.buttonsAtThing);
     writeRect(out, "thing_on_screen", menu.thingOnScreen);
+    writeRect(out, "note_over_view", menu.noteOverView);
 }
 
 void writePlaybackAndRecording(std::ostream& out, const ArmSession& session, double now) {

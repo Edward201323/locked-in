@@ -127,6 +127,7 @@ struct MenuState {
     LeavingScene leaving;
     WorldsState worlds;
     double noteHeight = 80;
+    std::optional<ScreenRect> noteOverView;
     std::optional<ScreenRect> buttonsAtThing;
     std::optional<ScreenRect> thingOnScreen;
     bool wasBusy = false;
