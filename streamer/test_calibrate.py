@@ -288,7 +288,7 @@ def opened(stored: dict, file: dict, drive: bool):
 def main() -> int:
     ends = leaders_ends()
     whole = [*everything(), "", "y"]
-    leveled = [*everything(), "", *level(ends), "", "y"]
+    leveled = [*everything(), "", *level(ends), "", "y "]
 
     code, said, arm, before, files = run(OLD, ends, whole, {"leader": OLD})
     new = json.loads(files["leader/my_leader_arm.json"])
@@ -320,7 +320,7 @@ def main() -> int:
     turns = {j: math.degrees(float(urdf[j].get("upper")) - float(urdf[j].get("lower"))) for j in C.MODEL_TURNS}
     check("the joints are to turn as far as the model's do", all(abs(turns[j] - C.MODEL_TURNS[j]) < 0.5 for j in turns), turns)
 
-    code, said, arm, _, files = run(FRESH, ends, ["x", "l", *leveled], {})
+    code, said, arm, _, files = run(FRESH, ends, ["x", " l", *leveled], {})
     fresh = json.loads(files["leader/my_leader_arm.json"])
     jumps = [j for j in ends if ends[j][0] // 4096 != ends[j][1] // 4096]
     check("joints are followed across the jump from 4095 to 0", code == 0 and jumps and same_ends(fresh, ends), f"{jumps} cross it")
