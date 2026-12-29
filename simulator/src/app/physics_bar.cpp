@@ -51,7 +51,9 @@ void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseCanB
         column.note("Working out where " + part->name + " is hollow. Physics begins by itself then.");
     } else if (isRunning) {
         column.y += kGap;
-        column.note(physics.isOn() ? "Reset physics to change the world." : "The arms play without physics. Reset to change the world.");
+        column.note(editor.isBorrowed()  ? "This is the world of a recording. Reset closes it."
+                    : physics.isOn() ? "Reset physics to change the world."
+                                     : "The arms play without physics. Reset to change the world.");
     }
 }
 

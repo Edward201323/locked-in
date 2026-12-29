@@ -6,6 +6,7 @@
 #include <set>
 
 #include "../openable_part.h"
+#include "../styles/studio/light_rig.h"
 
 const std::vector<NamedColor> kPartColors = {
     {"Red", {0.01, 0.75, 0.85}},   {"Orange", {0.08, 0.80, 0.95}}, {"Yellow", {0.13, 0.75, 0.95}},
@@ -144,11 +145,39 @@ bool SceneEditor::isLocked(const Part& part) const {
     return allIsLocked() || (surroundingsAreLocked() && (part.followsArm || part.shape == PartShape::Table));
 }
 
+void SceneEditor::borrow(const SceneLayout& shown) {
+    if (!own_) own_ = Own{layout_, selectedId_};
+    layout_ = shown;
+    selectNothing();
+}
+
+void SceneEditor::giveBack() {
+    if (!own_) return;
+    layout_ = own_->layout;
+    selectedId_ = own_->selectedId;
+    own_.reset();
+}
+
+int SceneEditor::takeIdsForWorld() {
+    const int first = nextId_;
+    nextId_ += static_cast<int>(kMostPartsInScene);
+    return first;
+}
+
 bool SceneEditor::refusesAsPhysicsIsOn() {
-    const char* const whyNot = physics_.playsArmsOnly() ? "While the arms play, the world cannot be changed. Reset first."
-                                                        : "While physics is on, the world cannot be changed. Reset physics first.";
-    if (allIsLocked()) notice = {whyNot, true};
-    return allIsLocked();
+    if (!allIsLocked()) return false;
+    const std::string howToFreeArm = session_.howToFreeArm();
+    const std::string howToEndRecording = howToFreeArm.empty() ? "Press \"Stop and save the world\" first." : howToFreeArm;
+    notice = {isBorrowed()              ? "This is the world of a recording. Close it to change yours."
+              : onlyRecordingLocks()    ? "While a recording is made, the world cannot be changed. " + howToEndRecording
+              : physics_.playsArmsOnly() ? "While the arms play, the world cannot be changed. Reset first."
+                                         : "While physics is on, the world cannot be changed. Reset physics first.",
+              true};
+    return true;
+}
+
+bool SceneEditor::refusesAsRecordedArmHasToStay(const SceneLayout& after) {
+    return onlyRecordingLocks() && layout_.arm() && !after.arm() && armForbids(after);
 }
 
 std::string SceneEditor::nameOf(int partId) const {
@@ -189,8 +218,8 @@ bool SceneEditor::isBusyWithSomethingElse() {
 }
 
 bool SceneEditor::refusesAsRecordingIsGoingOn() {
-    if (session_.recordingIsGoingOn()) notice = {"Stop the recording first. It belongs to this world.", true};
-    return session_.recordingIsGoingOn();
+    if (recordingIsGoingOn()) notice = {"Stop the recording first. It belongs to this world.", true};
+    return recordingIsGoingOn();
 }
 
 void SceneEditor::rememberForUndo(EditId edit) {
@@ -207,7 +236,7 @@ void SceneEditor::rememberForUndo(EditId edit) {
 
 void SceneEditor::rememberSceneForUndo() {
     rememberForUndo(kWholeEdit);
-    undoSteps_.back().sceneLeft = sceneName_;
+    undoSteps_.back().sceneLeft = WhichWorld{sceneName_, copyOf_};
 }
 
 size_t SceneEditor::trianglesHeld() const {
@@ -228,12 +257,13 @@ void SceneEditor::forgetScenesNoLongerReachable() {
         const std::string& name = saved->first;
         const bool canComeBack =
             name == sceneName_ || std::any_of(undoSteps_.begin(), undoSteps_.end(),
-                                              [&](const UndoStep& step) { return step.sceneLeft == name; });
+                                              [&](const UndoStep& step) { return step.sceneLeft && step.sceneLeft->name == name; });
         saved = canComeBack ? std::next(saved) : savedLayouts_.erase(saved);
     }
 }
 
 void SceneEditor::undo() {
+    if (!undoSteps_.empty() && refusesAsRecordedArmHasToStay(undoSteps_.back().layout)) return;
     if (refusesAsPhysicsIsOn()) return;
     editsEnded();
     takeLastStepBack();
@@ -246,7 +276,10 @@ void SceneEditor::takeLastStepBack() {
     const UndoStep step = std::move(undoSteps_.back());
     undoSteps_.pop_back();
     layout_ = step.layout;
-    if (step.sceneLeft) sceneName_ = *step.sceneLeft;
+    if (step.sceneLeft) {
+        sceneName_ = step.sceneLeft->name;
+        copyOf_ = step.sceneLeft->copyOf;
+    }
     selectedId_ = step.selectedId;
     openEdit_ = kWholeEdit;
     notice = {};
@@ -255,10 +288,11 @@ void SceneEditor::takeLastStepBack() {
 void SceneEditor::recordingWasRenamed(const std::string& from, const std::string& to) {
     const auto renameIn = [&](SceneLayout& layout) {
         for (Part& part : layout.parts) {
-            if (part.job.recording == from) part.job.recording = to;
+            const NameOfMoves moves(part.job.recording);
+            if (moves.recording == from) part.job.recording = moves.arm.empty() ? to : to + "/" + moves.arm;
         }
     };
-    renameIn(layout_);
+    renameIn(own_ ? own_->layout : layout_);
     for (auto step = undoSteps_.rbegin(); step != undoSteps_.rend() && !step->sceneLeft; ++step) renameIn(step->layout);
 }
 
@@ -544,6 +578,26 @@ void SceneEditor::addShape(PartShape shape) {
     if (!part || !addWhereItIsUseful(*part)) nextColor_ = colorBefore;
 }
 
+void SceneEditor::lampIsLit(bool isLit) {
+    lampIsLit_ = isLit;
+    if (!isLit && lampIsPicked()) selectNothing();
+}
+
+Vec3 SceneEditor::lampAt() const { return layout_.lampAt.value_or(studio::usualLampPlace()); }
+
+void SceneEditor::moveLampTo(Vec3 wanted, EditId edit) {
+    const Vec3 to = studio::nearestLampPlace(wanted);
+    if (refusesAsPhysicsIsOn() || length(to - lampAt()) == 0) return;
+    rememberForUndo(edit);
+    layout_.lampAt = to;
+}
+
+void SceneEditor::putLampBack() {
+    if (!layout_.lampAt || refusesAsPhysicsIsOn()) return;
+    rememberForUndo(kWholeEdit);
+    layout_.lampAt.reset();
+}
+
 void SceneEditor::switchGrid() {
     const Part* const part = selected() ? selected() : layout_.firstTable();
     if (!part || part->robot) {
@@ -578,12 +632,12 @@ void SceneEditor::copySelected() {
 
 void SceneEditor::deleteSelected() {
     const Part* const part = selected();
-    if (!part || refusesAsPhysicsIsOn()) return;
+    if (!part) return;
     const std::string name = part->name;
     const bool followedArm = part->followsArm;
     SceneLayout after = layout_;
     after.parts.erase(after.parts.begin() + (part - layout_.parts.data()));
-    if (armForbids(after)) return;
+    if (refusesAsRecordedArmHasToStay(after) || refusesAsPhysicsIsOn() || armForbids(after)) return;
     rememberForUndo(kWholeEdit);
     layout_ = after;
     selectNothing();
@@ -708,9 +762,9 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
 
 bool SceneEditor::hasUnsavedChanges() const {
     const auto saved = savedLayouts_.find(sceneName_);
-    if (saved != savedLayouts_.end() && wouldBeSavedAlike(layout_, saved->second)) return false;
+    if (saved != savedLayouts_.end() && wouldBeSavedAlike(ownLayout(), saved->second)) return false;
     const bool canBeEmpty = sceneName_.empty() || saved == savedLayouts_.end();
-    return !(canBeEmpty && wouldBeSavedAlike(layout_, emptyScene_));
+    return !(canBeEmpty && wouldBeSavedAlike(ownLayout(), emptyScene_));
 }
 
 void SceneEditor::save(const std::string& name, const SavedView& view) {
@@ -722,22 +776,25 @@ void SceneEditor::save(const std::string& name, const SavedView& view) {
     const bool isAnotherWorld = name != sceneName_;
     if (isAnotherWorld && (refusesAsRecordingIsGoingOn() || refusesTakenName(name))) return;
     notice = {};
-    const SavedScene scene{layout_, view};
+    const SavedScene scene{ownLayout(), view};
     const std::filesystem::path folder = scenes.pathOf(name);
     // Those of a world that had no name go with it. One that is saved under another name stays as it is, with all it has.
     const auto takeRecordings = !isAnotherWorld ? nullptr : sceneName_.empty() ? moveRecordings : copyRecordings;
-    const std::filesystem::path recordings = scenes.recordingsOf(sceneName_);
+    const std::filesystem::path recordings = scenes.recordingsOf(sceneName_), cameAlong = recordingsThatCameAlong();
     workChangesWorld_ = isAnotherWorld;
     work_.start("Saving " + name + "...", [=](const std::atomic<bool>&) -> BackgroundWork::Finish {
         std::string error, trouble;
         const bool isSaved = saveScene(folder, scene, error);
-        const bool isWhole = !isSaved || !takeRecordings || takeRecordings(recordings, recordingsOf(folder), trouble);
+        const bool hasThoseThatCameAlong = !isSaved || cameAlong.empty() || copyRecordings(cameAlong, recordingsOf(folder), trouble);
+        const bool hasOwn = !isSaved || !takeRecordings || takeRecordings(recordings, recordingsOf(folder), trouble);
+        const bool isWhole = hasThoseThatCameAlong && hasOwn;
         return [=] {
             if (!isSaved) {
                 notice = {error, true};
                 return;
             }
             sceneName_ = name;
+            copyOf_.clear();
             savedLayouts_[name] = scene.layout;
             notice = isWhole ? Notice{"Saved " + name + ".", false}
                              : Notice{"Saved " + name + ", but not all of its recordings: " + trouble, true};
@@ -746,22 +803,25 @@ void SceneEditor::save(const std::string& name, const SavedView& view) {
     });
 }
 
+std::filesystem::path SceneEditor::recordingsThatCameAlong() const {
+    return copyOf_.empty() ? std::filesystem::path() : recordingsOf(scenes.pathOfDefault(copyOf_));
+}
+
 std::string SceneEditor::undoHint() const {
     return hasUnsavedChanges() ? " Undo brings back what was there." : "";
 }
 
-void SceneEditor::openFrom(const std::filesystem::path& folder, const std::string& nameThen, const std::string& news) {
+void SceneEditor::openFrom(const std::filesystem::path& folder, const WhichWorld& then, const std::string& news) {
     if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
     notice = {};
     workChangesWorld_ = true;
-    const int firstId = nextId_;
-    nextId_ += static_cast<int>(kMostPartsInScene);
+    const int firstId = takeIdsForWorld();
     work_.start("Opening " + folder.filename().string() + "...",
-                [this, nameThen, news, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+                [this, then, news, folder, robot = robot_, firstId](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         SavedScene scene;
         std::string error;
         const bool isOpened = openScene(folder, robot, firstId, cancelled, scene, error);
-        return [this, nameThen, news, scene, isOpened, error] {
+        return [this, then, news, scene, isOpened, error] {
             if (!isOpened) {
                 notice = {error, true};
                 return;
@@ -770,8 +830,9 @@ void SceneEditor::openFrom(const std::filesystem::path& folder, const std::strin
             const std::string hint = undoHint();
             rememberSceneForUndo();
             layout_ = scene.layout;
-            sceneName_ = nameThen;
-            savedLayouts_[nameThen] = scene.layout;
+            sceneName_ = then.name;
+            copyOf_ = then.copyOf;
+            savedLayouts_[then.name] = scene.layout;
             openedView_ = scene.view;
             selectNothing();
             notice = {news + hint, false};
@@ -784,6 +845,7 @@ void SceneEditor::clearScene() {
     layout_ = emptyScene_;
     for (Part& part : layout_.parts) part.id = nextId_++;  // They are others than those of the scene before.
     sceneName_.clear();
+    copyOf_.clear();
     selectNothing();
 }
 

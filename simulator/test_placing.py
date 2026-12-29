@@ -16,9 +16,9 @@ sys.path.insert(0, str(HERE))
 import test_menu as M  # noqa: E402
 import test_play as Y  # noqa: E402
 
-TOP = 3.0  # cm: how high the table is.
+TOP = 3.0
 TABLE = Y.part("table", "table", (0.9, 0.7, TOP / 100), (0.2, 0.0, 0.0), material="Wood", anchored=True)
-DROPPED = "wait 1.6"  # Each of these drags takes 1.3 s.
+DROPPED = "wait 1.6"
 
 
 def block(name: str, x: float, y: float, up=TOP, size=(4, 4, 4), anchored=False) -> str:

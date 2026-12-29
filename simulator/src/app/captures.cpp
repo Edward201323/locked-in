@@ -99,3 +99,38 @@ void Captures::stopVideo(const std::string& messageSuffix, Toast& toast) {
     }
     toast.until = glfwGetTime() + kToastSeconds;
 }
+
+bool Captures::beginFilm(const std::string& name, int width, int height, Toast& toast) {
+    std::error_code ignored;
+    std::filesystem::create_directories(videosDir_, ignored);
+    filmPath_ = videosDir_ / (name + ".mp4");
+    for (int copy = 2; std::filesystem::exists(filmPath_); ++copy) filmPath_ = videosDir_ / (name + "-" + std::to_string(copy) + ".mp4");
+    filmWidth_ = width;
+    filmHeight_ = height;
+    std::string error;
+    if (film_.start(filmPath_.string(), width, height, error)) return true;
+    std::fprintf(stderr, "Could not save a video: %s\n", error.c_str());
+    toast = {"Could not save a video", glfwGetTime() + kToastSeconds};
+    return false;
+}
+
+FilmTook Captures::addToFilm(Renderer& renderer, int width, int height, double seconds) {
+    if (width != filmWidth_ || height != filmHeight_) return FilmTook::NothingAsSizeChanged;
+    renderer.readBottomUpBgra(width, height, videoPixels_);
+    return film_.add(videoPixels_.data(), seconds) ? FilmTook::It : FilmTook::NothingYet;
+}
+
+void Captures::endFilm(const std::string& whyEarly, Toast& toast) {
+    if (!film_.filming()) return;
+    const double seconds = (film_.frames() - 1) / kVideoFramesPerSecond;
+    const long frames = film_.frames();
+    std::string error;
+    if (film_.finish(error)) {
+        std::printf("Saved %s (%.2f s, %ld pictures)\n", filmPath_.string().c_str(), seconds, frames);
+        toast.text = "Saved videos/" + filmPath_.filename().string() + (whyEarly.empty() ? "" : ", but not to its end: " + whyEarly);
+    } else {
+        std::fprintf(stderr, "Could not save %s: %s\n", filmPath_.string().c_str(), error.c_str());
+        toast.text = "Could not save the video";
+    }
+    toast.until = glfwGetTime() + kToastSeconds;
+}

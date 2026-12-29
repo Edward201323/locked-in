@@ -38,6 +38,7 @@ What runs, in order:
     touches               simulator/test_touches.py: where things touch and how hard they press, drawn over the picture and said in the menu
     color and mass        simulator/test_color_and_mass.py: the color of each SO-101 and the mass of each thing, set in Properties, saved, and seen or felt
     placing               simulator/test_placing.py: a new thing shows where it would stand, a dragged one climbs onto low things, and arrows slide it along one line
+    desk lamp             simulator/test_lamp.py: moving the desk lamp, and the shadows and highlights that follow it in both looks
     grid                  simulator/test_grid.py: the 10 cm grid that each thing can have, in both looks, from the wrist and in old worlds
     several arms          simulator/test_arms.py: SO-101s that each play a recording or go by the sliders, one after the other seen from its wrist, and that only one reaches the real arm
     turns                 tests/test_turn.py: that two jobs run at once, and a measurement alone
@@ -84,8 +85,11 @@ def main() -> int:
         ("touches", [[PYTHON, str(SIM / "test_touches.py")]]),
         ("color and mass", [[PYTHON, str(SIM / "test_color_and_mass.py")]]),
         ("placing", [[PYTHON, str(SIM / "test_placing.py")]]),
+        ("desk lamp", [[PYTHON, str(SIM / "test_lamp.py")]]),
         ("grid", [[PYTHON, str(SIM / "test_grid.py")]]),
         ("several arms", [[PYTHON, str(SIM / "test_arms.py")]]),
+        ("grab", [[PYTHON, str(SIM / "test_grab.py")]]),
+        ("recordings", [[PYTHON, str(SIM / "test_recordings.py")]]),
         ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
         ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
     ]
@@ -96,7 +100,7 @@ def main() -> int:
     if names:
         suites = [suite for suite in suites if suite[0] in ("build", *names)]
     if "--no-menu" in sys.argv:
-        suites = [suite for suite in suites if suite[0] not in ("menu", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms", "things that open", "touches", "color and mass", "several arms", "alone")]
+        suites = [suite for suite in suites if suite[0] not in ("menu", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms", "things that open", "touches", "color and mass", "several arms", "grab", "recordings", "alone")]
     # The path tracer's tests keep the chip so busy that the arm in the menu's tests comes late, and the moving picture, which they test, is coarser beside others.
     for_later = [name for name, _ in suites if name in ("path tracer", "alone")] if os.environ.get("SO101_HAS_TURN") == "shared" else []
     suites = [suite for suite in suites if suite[0] not in for_later]

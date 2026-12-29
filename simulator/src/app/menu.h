@@ -10,6 +10,7 @@
 #include "../scene_layout.h"
 #include "../ui.h"
 #include "arm_in_hand.h"
+#include "grabber.h"
 #include "arm_model.h"
 #include "arm_session.h"
 #include "captures.h"
@@ -23,6 +24,7 @@
 #include "user_input.h"
 #include "view_camera.h"
 #include "window.h"
+#include "world_player.h"
 
 enum class Section { Home, Toolbox, World, Arm, Recordings, View, Keys };
 constexpr int kSectionCount = 7;
@@ -115,6 +117,7 @@ struct MenuState {
     double noteHeight = 80;
     bool wasBusy = false;
     Notice pinned;  // What the arm does or is asked about, if anything.
+    std::string pinnedOfWorld;
     Notice shownStatus;
     double statusChangedAt = 0;
     double lastHadSourceAt = 0;
@@ -171,6 +174,8 @@ struct SceneControls {
     ScenePhysics& physics;
     TouchesShown& touches;
     ArmInHand& hand;
+    Grabber& grabber;
+    WorldPlayer& player;
 };
 
 struct MenuFrame {
@@ -186,7 +191,7 @@ ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints);
 
 FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen);
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
-                    SceneEditor& editor, Ui& ui);
+                    SceneEditor& editor, WorldPlayer& player, Ui& ui);
 // A page on which the scene is built is open: its parts can be picked and dragged in the 3D view.
 bool scenePageIsShown(const MenuState& menu);
 

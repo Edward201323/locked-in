@@ -95,6 +95,7 @@ void drawHomePage(Column& column, PageContext& context);
 void drawToolboxPage(Column& column, PageContext& context);
 void drawWorldPage(Column& column, PageContext& context);
 void drawArmPage(Column& column, PageContext& context);
+void drawGrabButton(Column& column, PageContext& context, bool alsoWithoutThing);
 void drawRecordingsPage(Column& column, PageContext& context);
 void drawViewPage(Column& column, PageContext& context);
 void drawKeysPage(Column& column, PageContext& context);

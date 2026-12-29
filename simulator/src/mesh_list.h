@@ -18,6 +18,7 @@ public:
     MeshHandle addWhileUsed(Mesh mesh);
     MeshHandle addWhileUsed(std::shared_ptr<const ReadyMesh> mesh);
 
+    bool has(int index) const;
     const Mesh& operator[](size_t index) const;
     std::shared_ptr<const ReadyMesh> readyIfAny(int index) const;
 

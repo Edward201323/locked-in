@@ -15,15 +15,20 @@ import xml.etree.ElementTree as ET
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import arm_opens as A  # noqa: E402
+import test_arms as T  # noqa: E402
 import test_menu as M  # noqa: E402
 import test_openables as O  # noqa: E402
 import test_play as Y  # noqa: E402
 import test_play_arm as R  # noqa: E402
 
+sys.path.insert(0, str(HERE / "tools"))
+import make_two_arms as W  # noqa: E402
+
 FOLDER = HERE / "default_worlds"
-NAMES = ["Pick and place", "Stacking", "Open things", "Lifting test", "Slide test", "Sorting", "Big heap", "Clear the table", "Cup and balls", "Dominoes", "Over the wall", "Tight spots"]
+NAMES = ["Pick and place", "Stacking", "Open things", "Lifting test", "Slide test", "Sorting", "Big heap", "Clear the table", "Cup and balls", "Dominoes", "Over the wall", "Tight spots", "Two arms"]
 TABLE_TOP = 73.0  # centimetres above the floor
-MOVES = {"Slide test", "Big heap"}  # All is at rest after Play in the others.
+MOVES = {"Slide test", "Big heap", "Two arms"}  # All is at rest after Play in the others.
+TWO = "SO-101-2"
 WORLD_PAGE = ["click-on World", "wait 0.1"]
 
 
@@ -35,10 +40,13 @@ def open_default(name: str) -> list[str]:
     return [*WORLD_PAGE, f"click-on {name}", "wait 0.1", M.READ, "click-on Home", M.THERE]
 
 
+def all_of(name: str) -> dict:
+    return {part.get("name"): part for part in ET.parse(FOLDER / name / "scene.xml").getroot().iter("part")}
+
+
 def parts_of(name: str) -> dict:
-    """What the file has of each part but the arm and the table."""
-    found = {part.get("name"): part for part in ET.parse(FOLDER / name / "scene.xml").getroot().iter("part")}
-    return {part: values for part, values in found.items() if part not in ("SO-101", "table")}
+    """What the file has of each part but the arms and the table."""
+    return {part: values for part, values in all_of(name).items() if part not in ("SO-101", TWO, "table")}
 
 
 def page(c, root, port):
@@ -78,14 +86,15 @@ def played_and_saved(c, root, port, names=NAMES[:7]):
     for name in names:
         folder = M.make_folder(root, f"defaults-{NAMES.index(name)}", {})
         run = M.simulate(folder, port, [
-            "wait 0.3", *open_default(name), "state opened", "click-on Play physics", "wait 5", "state played", "click-on Reset", "wait 0.1", "state reset", *M.save_as("mine"), "state saved",
+            "wait 0.3", *open_default(name), "state opened", "click-on Play physics", "wait 12" if name == "Two arms" else "wait 5", "state played", "click-on Reset", "wait 0.1", "state reset", *M.save_as("mine"), "state saved",
             "click-on Workspace", *M.NEW, "wait 0.1", *M.open_world("mine"), "state again", "quit"], M.STUDIO)
         c.ran_clean(run)
         opened, wanted, table = run["opened"], parts_of(name), M.things(run["opened"])["table"]
-        c(f"{name}: all that is in its file is there", set(M.parts(opened)) == set(wanted) and len(wanted) >= 1, sorted(M.parts(opened)))
-        c(f"{name}: ... each in its place and of its size", all(M.close_to([*part.size, *part.place], [100 * float(wanted[which].get(key)) for key in ("width", "depth", "height", "x", "y", "up")], 1e-3) for which, part in M.parts(opened).items()), opened["parts"])
+        shown, arms = {which: part for which, part in M.parts(opened).items() if which != TWO}, [which for which in all_of(name) if which in ("SO-101", TWO)]
+        c(f"{name}: all that is in its file is there", set(M.things(opened)) == set(all_of(name)) and set(shown) == set(wanted) and len(wanted) >= 1, sorted(M.things(opened)))
+        c(f"{name}: ... each in its place and of its size", all(M.close_to([*part.size, *part.place], [100 * float(wanted[which].get(key)) for key in ("width", "depth", "height", "x", "y", "up")], 1e-3) for which, part in shown.items()), opened["parts"])
         c(f"{name}: the table is 60 by 140 cm and 73 cm high", table.size == [60, 140, 73], table.size)
-        c(f"{name}: the arm is anchored on it, and nothing is in anything else", M.materials(opened)["SO-101"].is_anchored and M.things(opened)["SO-101"].place[2] == TABLE_TOP and opened["inside_each_other"] == "", opened["inside_each_other"])
+        c(f"{name}: each arm is anchored on it, and nothing is in anything else", all(M.materials(opened)[which].is_anchored and M.things(opened)[which].place[2] == TABLE_TOP for which in arms) and opened["inside_each_other"] == "", opened["inside_each_other"])
         c(f"{name}: its gravity is that of Earth", M.number(opened, "gravity") == 9.8, opened["gravity"])
         start, played = Y.places(opened), Y.places(run["played"])
         moved = {which: played[which].from_(start[which]) for which in wanted}
@@ -339,7 +348,35 @@ def out_of_tight_spots(c, root, port):
     others_stay(c, name, start, end, ("orange block", "green block"))
 
 
-SCENARIOS = [page, both_lists, played_and_saved, played_and_saved_too, in_reach, in_reach_past_others, a_block_goes_into_the_bin, the_arm_opens_all_three, a_ball_goes_into_the_cup, the_table_gets_cleared, a_block_goes_over_the_wall, all_dominoes_fall, out_of_tight_spots]
+def hand_over(c, root, port):
+    """In Two arms nothing but Play is pressed: one arm brings the block to the middle, and the other takes it to the goal. Afterwards the sliders move each of
+    them. The recordings come along with the world, also into a copy that is saved, and neither can move the real arm."""
+    c("the recordings are what make_two_arms.py makes", W.recordings(FOLDER / "Two arms" / "scene.xml") == {path.stem: path.read_text() for path in (FOLDER / "Two arms" / "recordings").glob("*.txt")}, "")
+    parts, folder = parts_of("Two arms"), M.make_folder(root, "defaults-two", {})
+    (folder / "streamer" / "play_on_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
+    slides = lambda which: [f"click-on {which}", "wait 0.1", f"state before_{which}", "slide Shoulder pan 0.7", "wait 2", f"state after_{which}"]
+    run = M.simulate(folder, port, [
+        "wait 0.3", *open_default("Two arms"), "click-on Recordings", "wait 0.1", "state list", "click-on brings", "wait 0.1", "state page", "tick Move the real arm", "wait 0.1", "click-on Play", "wait 0.2",
+        "click-on Switch the motors on and play", "wait 0.8", "state refused", "click-on < Back", "wait 0.1", "click-on Home", "wait 0.1", "state start", "click-on Play physics",
+        "wait 11.6", "state middle", "shot middle", "wait 16.5", "state end", "shot end", "click-on Arm", "wait 0.1", *slides("SO-101"), *slides(TWO), "shot moved",
+        "click-on Reset", "wait 0.2", "click-on Home", *M.save_as("mine"), "wait 0.2", "state saved", "click-on Recordings", "wait 0.1", "state list_of_mine", "click-on takes", "wait 0.1", "state page_of_mine", "quit"], M.STUDIO, timeout=150)
+    c.ran_clean(run)
+    place = lambda part: (float(part.get("x")), float(part.get("y")))
+    off = lambda state, at: math.hypot(Y.places(run[state])["block"].x - at[0], Y.places(run[state])["block"].y - at[1])
+    c("the block is brought to the middle", off("middle", W.MIDDLE) < 0.02, Y.places(run["middle"])["block"])
+    c("... and from there to the goal", off("end", place(parts["goal"])) < 0.02 and Y.places(run["end"])["block"].upright() < 1, Y.places(run["end"])["block"])
+    for which in ("SO-101", TWO):
+        before, after = (T.poses(run[f"{when}_{which}"]) for when in ("before", "after"))
+        c(f"{which} is moved by the sliders afterwards", abs(before[which][0] - after[which][0]) > 20, (before[which], after[which]))
+        c(f"... and the other one is not", all(T.apart(before[other], after[other]) < 3 for other in before if other != which), (before, after))
+    c("both recordings are listed, and say that they came with the world", {"brings", "takes"} <= set(M.controls(run["list"])) and any("comes with this world" in text.words for text in M.texts(run["list"])), M.controls(run["list"]))
+    c("... and are not to be renamed or deleted", not {"Rename", "Delete"} & set(M.controls(run["page"])), M.controls(run["page"]))
+    c("neither can move the real arm: no motor is on and no script was started", run["refused"]["motors_on"] == "0" and "stays on the screen" in run["refused"]["status"] and not (folder / "streamer" / "heard.log").exists(), run["refused"]["status"])
+    c("a copy that is saved has them", sorted(path.name for path in (folder / "scenes" / "mine" / "recordings").iterdir()) == ["brings.txt", "takes.txt"], "")
+    c("... as its own, to be renamed and deleted", {"brings", "takes"} <= set(M.controls(run["list_of_mine"])) and {"Rename", "Delete"} <= set(M.controls(run["page_of_mine"])), M.controls(run["page_of_mine"]))
+
+
+SCENARIOS = [page, both_lists, played_and_saved, played_and_saved_too, in_reach, in_reach_past_others, a_block_goes_into_the_bin, the_arm_opens_all_three, a_ball_goes_into_the_cup, the_table_gets_cleared, a_block_goes_over_the_wall, all_dominoes_fall, out_of_tight_spots, hand_over]
 
 
 if __name__ == "__main__":

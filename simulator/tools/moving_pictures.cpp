@@ -187,7 +187,7 @@ public:
         for (const Piece& piece : parts_) {
             items.push_back({piece.mesh, links[piece.link] * piece.linkFromMesh, {}, piece.role, nullptr});
         }
-        return set_.arrange(items, meshes_, false, light_);
+        return set_.arrange(items, meshes_, light_);
     }
 
     pathtracer::View viewAt(const Scene& scene, double t, int width, int height) const {

@@ -501,6 +501,28 @@ void testSharpness() {
         const std::vector<unsigned char> afterAnother = pictureAfter(worldWithBall({-0.2, 0.1, 0.1}, 3));
         CHECK_MSG(afterABall == afterAnother, "the picture depends on the ball that is gone");
     });
+    test("job: a part that is deleted and comes back has the very same shapes, and one that is gone for good has none", [] {
+        const int kStudioLight = 0;
+        MeshList meshes;
+        DrawItem stays, deleted;
+        stays.meshIndex = meshes.add(makeSlab({0.52, 0.40, 0.03, kTableCornerRadiusMetres, 0.003}));
+        stays.role = Role::Platform;
+        deleted.meshIndex = meshes.add(makeSlab({0.1, 0.1, 0.1, 0.01, 0.003}));
+        deleted.role = Role::Object;
+        DrawItem goneForGood = deleted;
+        goneForGood.handleIfAny = meshes.addWhileUsed(makeSlab({0.2, 0.1, 0.1, 0.01, 0.003}));
+        goneForGood.meshIndex = *goneForGood.handleIfAny;
+        StudioSet set;
+        const auto before = set.arrange({stays, deleted, goneForGood}, meshes, kStudioLight);
+        const std::weak_ptr<const Shape> shapeOfTheLast = before->shapes().back();
+        const std::vector<std::shared_ptr<const Shape>> shapesBefore(before->shapes().begin(), before->shapes().end() - 1);
+        set.arrange({stays, goneForGood}, meshes, kStudioLight);
+        const auto back = set.arrange({stays, deleted}, meshes, kStudioLight);
+        CHECK(back->shapes() == shapesBefore);
+        goneForGood.handleIfAny.reset();
+        set.arrange({stays, deleted}, meshes, kStudioLight);
+        CHECK(shapeOfTheLast.use_count() == 1);
+    });
     test("job: a part that is added or deleted leaves no ghost and brings few white dots", [] {
         const int kWidth = 1280, kHeight = 800;
         const Settings settings = fewThreads();

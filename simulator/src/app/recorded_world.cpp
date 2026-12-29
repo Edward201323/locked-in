@@ -1,0 +1,516 @@
+#include "recorded_world.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <sstream>
+
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+const std::string kMark = "#w ";
+const char* const kExact = " %.17g";
+const char* const kMakerWords[] = {"nothing", "hand", "sliders", "grab", "recording"};
+const char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const size_t kBytesInLine = 30000;
+
+std::string encoded(const std::string& bytes) {
+    std::string text;
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        unsigned three = 0;
+        for (size_t k = 0; k < 3; ++k) three = three << 8 | (i + k < bytes.size() ? static_cast<unsigned char>(bytes[i + k]) : 0);
+        for (size_t k = 0; k < 4; ++k) text += i + k <= bytes.size() ? kDigits[three >> (18 - 6 * k) & 63] : '=';
+    }
+    return text;
+}
+
+std::string decoded(const std::string& text) {
+    std::string bytes;
+    unsigned held = 0;
+    int bits = 0;
+    for (const char digit : text) {
+        const char* const found = std::find(std::begin(kDigits), std::end(kDigits) - 1, digit);
+        if (found == std::end(kDigits) - 1) break;
+        held = held << 6 | static_cast<unsigned>(found - kDigits);
+        bits += 6;
+        if (bits < 8) continue;
+        bits -= 8;
+        bytes += static_cast<char>(held >> bits & 255);
+    }
+    return bytes;
+}
+
+class ScratchFolder {
+public:
+    ScratchFolder() {
+        static std::atomic<int> count{0};
+        path = fs::temp_directory_path() / ("so101-recording-" + std::to_string(getpid()) + "-" + std::to_string(++count));
+        fs::create_directories(path);
+    }
+    ~ScratchFolder() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+    ScratchFolder(const ScratchFolder&) = delete;
+    ScratchFolder& operator=(const ScratchFolder&) = delete;
+
+    fs::path path;
+};
+
+std::string wholeFile(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+std::vector<double> numbersIn(std::istringstream& words) {
+    std::vector<double> values;
+    for (std::string word; words >> word;) {
+        char* end = nullptr;
+        values.push_back(std::strtod(word.c_str(), &end));
+        if (*end) return {};
+    }
+    return values;
+}
+
+physics::Pose poseFrom(const std::vector<double>& values) {
+    const double size = std::sqrt(values[3] * values[3] + values[4] * values[4] + values[5] * values[5] + values[6] * values[6]);
+    return {{values[0], values[1], values[2]}, {values[3] / size, values[4] / size, values[5] / size, values[6] / size}};
+}
+
+}
+
+const char* wordFor(MadeBy maker) { return kMakerWords[static_cast<int>(maker)]; }
+
+void Track::add(long step, std::vector<double> values) {
+    if (!steps_.empty() && (step < steps_.back() || values.size() != values_.back().size())) return;
+    if (!steps_.empty() && step == steps_.back()) {
+        values_.back() = std::move(values);
+        return;
+    }
+    steps_.push_back(step);
+    values_.push_back(std::move(values));
+}
+
+std::vector<double> Track::between(double step) const {
+    const size_t next = std::upper_bound(steps_.begin(), steps_.end(), step, [](double at, long key) { return at < key; }) - steps_.begin();
+    if (next == 0) return values_.front();
+    if (next == steps_.size()) return values_.back();
+    std::vector<double> values = values_[next - 1];
+    const double share = (step - steps_[next - 1]) / (steps_[next] - steps_[next - 1]);
+    for (size_t i = 0; i < values.size(); ++i) values[i] += share * (values_[next][i] - values[i]);
+    return values;
+}
+
+std::vector<double> Track::until(long step) const {
+    const size_t next = std::upper_bound(steps_.begin(), steps_.end(), step) - steps_.begin();
+    return values_[next == 0 ? 0 : next - 1];
+}
+
+bool RecordedWorld::isLineOfWorld(const std::string& line) { return line.rfind(kMark, 0) == 0; }
+
+bool RecordedWorld::isAtEndOf(const fs::path& file) {
+    const std::streamoff kTailBytes = 1024;
+    std::ifstream in(file, std::ios::binary);
+    in.seekg(0, std::ios::end);
+    const std::streamoff start = std::max<std::streamoff>(0, in.tellg() - kTailBytes);
+    in.seekg(start);
+    std::string line;
+    if (start > 0) std::getline(in, line);
+    while (std::getline(in, line)) {
+        if (isLineOfWorld(line)) return true;
+    }
+    return false;
+}
+
+bool RecordedWorld::isIn(const fs::path& file) {
+    std::ifstream in(file);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.rfind(kMark + "scene", 0) == 0) return true;
+    }
+    return false;
+}
+
+bool RecordedWorld::mayMoveRealArm(const fs::path& file) {
+    std::ifstream in(file);
+    bool hasSamples = false, hasWorld = false, isMadeByOthers = false;
+    std::optional<int> tied;
+    std::map<int, std::vector<std::string>> makers;
+    for (std::string line; std::getline(in, line);) {
+        hasSamples = hasSamples || (!line.empty() && line[0] != '#');
+        if (!isLineOfWorld(line)) continue;
+        hasWorld = true;
+        std::istringstream words(line.substr(kMark.size()));
+        std::string kind, maker;
+        long step = 0;
+        int part = 0;
+        if (!(words >> kind) || (kind != "tied" && kind != "made_by")) continue;
+        if (!(words >> step >> part)) return false;
+        if (kind == "tied") tied = part;
+        if (kind == "made_by") makers[part].push_back(words >> maker ? maker : "");
+    }
+    if (!hasWorld) return true;
+    if (!hasSamples || !tied || makers[*tied].empty()) return false;
+    for (const std::string& maker : makers[*tied]) {
+        isMadeByOthers = isMadeByOthers || (maker != wordFor(MadeBy::Hand) && maker != wordFor(MadeBy::Sliders));
+    }
+    return !isMadeByOthers;
+}
+
+double RecordedWorld::secondsIn(const std::string& line) {
+    long step = 0;
+    if (!isLineOfWorld(line) || std::sscanf(line.c_str(), "#w %*s %ld", &step) != 1) return 0;
+    const bool isOfWorld = line.rfind(kMark + "scene", 0) == 0 || line.rfind(kMark + "stl", 0) == 0;
+    return isOfWorld ? 0 : step / physics::World::kStepsPerSecond;
+}
+
+std::vector<std::string> RecordedWorld::armsLedIn(const fs::path& file) {
+    std::ifstream in(file);
+    std::map<int, std::string> nameOf;
+    std::vector<int> led;
+    int tied = -1;
+    bool hasSamples = false, tiedIsMadeByOthers = false;
+    for (std::string line; std::getline(in, line);) {
+        hasSamples = hasSamples || (!line.empty() && line[0] != '#');
+        if (!isLineOfWorld(line)) continue;
+        std::istringstream words(line.substr(kMark.size()));
+        std::string kind, rest;
+        long step = 0;
+        int part = 0;
+        if (!(words >> kind >> step >> part)) continue;
+        std::getline(words >> std::ws, rest);
+        if (kind == "tied") tied = part;
+        if (kind == "arm") nameOf[part] = rest;
+        if (kind != "made_by" || rest == wordFor(MadeBy::Nothing)) continue;
+        if (std::count(led.begin(), led.end(), part) == 0) led.push_back(part);
+        const bool isMadeOnIt = rest == wordFor(MadeBy::Hand) || rest == wordFor(MadeBy::Sliders);
+        tiedIsMadeByOthers = tiedIsMadeByOthers || (part == tied && !isMadeOnIt);
+    }
+    std::vector<std::string> names;
+    for (const int part : led) {
+        const bool isInSamples = hasSamples && part == tied && !tiedIsMadeByOthers;
+        if (!isInSamples && nameOf.count(part)) names.push_back(nameOf[part]);
+    }
+    return names;
+}
+
+std::vector<RecordedMoves::Moment> RecordedWorld::movesToldTo(const std::string& armName, const fs::path& file) {
+    std::ifstream in(file);
+    std::vector<RecordedMoves::Moment> moves;
+    std::optional<int> wanted;
+    long last = 0, end = 0;
+    const auto secondsOf = [](long step) { return step * physics::World::kStepSeconds; };
+    const auto holdUntil = [&](long step) {
+        if (!moves.empty() && step > last) moves.push_back({secondsOf(step), moves.back().joints});
+    };
+    for (std::string line; std::getline(in, line);) {
+        if (!isLineOfWorld(line) || in.eof()) continue;
+        std::istringstream words(line.substr(kMark.size()));
+        std::string kind;
+        long step = 0;
+        int part = 0;
+        if (!(words >> kind >> step >> part)) continue;
+        if (kind == "until") end = step;
+        if (kind == "arm") {
+            std::string name;
+            std::getline(words >> std::ws, name);
+            if (!wanted && name == armName) wanted = part;
+        }
+        if (kind != "told" || !wanted || part != *wanted) continue;
+        std::vector<double> joints = numbersIn(words);
+        if (joints.empty()) continue;
+        joints.pop_back();
+        holdUntil(step - 1);
+        moves.push_back({secondsOf(step), std::move(joints)});
+        last = step;
+    }
+    holdUntil(end);
+    if (moves.empty()) return moves;
+    const double first = moves.front().seconds;
+    for (RecordedMoves::Moment& moment : moves) moment.seconds -= first;
+    return moves;
+}
+
+std::shared_ptr<const RecordedWorld> RecordedWorld::from(const fs::path& file, const std::shared_ptr<const RobotModel>& robot, int firstId,
+                                                         std::string& error) {
+    auto recorded = std::make_shared<RecordedWorld>();
+    std::ifstream in(file);
+    if (!in) {
+        error = "it is not there any more";
+        return nullptr;
+    }
+    ScratchFolder scratch;
+    std::ofstream scene(scratch.path / kSceneFile);
+    std::map<std::string, std::ofstream> meshes;
+    std::map<size_t, OfPart> parts;
+    for (std::string line; std::getline(in, line);) {
+        if (!isLineOfWorld(line) || in.eof()) continue;
+        std::istringstream words(line.substr(kMark.size()));
+        std::string kind;
+        words >> kind;
+        if (kind == "scene") {
+            scene << line.substr(std::min(line.size(), kMark.size() + 6)) << "\n";
+            continue;
+        }
+        if (kind == "stl") {
+            std::string bytes, name;
+            words >> bytes >> std::ws;
+            std::getline(words, name);
+            const std::string plain = fs::path(name).filename().string();
+            if (!meshes.count(plain)) meshes[plain].open(scratch.path / plain, std::ios::binary);
+            meshes[plain] << decoded(bytes);
+            continue;
+        }
+        long step = 0;
+        size_t part = 0;
+        if (!(words >> step >> part) || step < 0 || part >= kMostPartsInScene) continue;
+        recorded->steps = std::max(recorded->steps, step);
+        OfPart& of = parts[part];
+        if (kind == "made_by") {
+            std::string word;
+            words >> word;
+            const auto known = std::find(std::begin(kMakerWords), std::end(kMakerWords), word);
+            if (known != std::end(kMakerWords)) of.makers.push_back(static_cast<MadeBy>(known - std::begin(kMakerWords)));
+            continue;
+        }
+        if (kind == "begins") recorded->beganWithPlay = true;
+        std::vector<double> values = numbersIn(words);
+        const size_t joints = robot->robot->joints.size();
+        if (kind == "start" && values.size() == joints) of.start = std::move(values);
+        if (kind == "told" && values.size() == joints + 1) of.told.add(step, std::move(values));
+        if (kind == "at" && values.size() == 7) of.place.add(step, std::move(values));
+        if (kind == "opened" && values.size() == 8) of.opening.add(step, std::move(values));
+        if (kind == "joints" && values.size() == joints) of.joints.add(step, std::move(values));
+    }
+    scene.close();
+    for (auto& [name, mesh] : meshes) mesh.close();
+    const std::atomic<bool> goesOn{false};
+    if (!openScene(scratch.path, robot, firstId, goesOn, recorded->scene, error)) return nullptr;
+    recorded->parts.resize(recorded->scene.layout.parts.size());
+    for (auto& [part, of] : parts) {
+        if (part < recorded->parts.size()) recorded->parts[part] = std::move(of);
+    }
+    return recorded;
+}
+
+std::shared_ptr<const RecordedWorld> RecordedWorld::ofMoves(const RecordedMoves& moves, const SceneLayout& around) {
+    const auto follower = std::find_if(around.parts.begin(), around.parts.end(), [](const Part& part) { return part.followsArm; });
+    if (follower == around.parts.end()) return nullptr;
+    auto recorded = std::make_shared<RecordedWorld>();
+    recorded->scene.layout = around;
+    recorded->parts.resize(around.parts.size());
+    recorded->steps = std::lround(moves.seconds() * physics::World::kStepsPerSecond);
+    Track& joints = recorded->parts[follower - around.parts.begin()].joints;
+    for (long step = 0; step <= recorded->steps; ++step) joints.add(step, moves.jointsAt(step * physics::World::kStepSeconds));
+    return recorded;
+}
+
+std::optional<ArmLead> RecordedWorld::leadAt(size_t part, long step) const {
+    if (part >= parts.size() || parts[part].told.isEmpty()) return std::nullopt;
+    std::vector<double> values = parts[part].told.until(step);
+    const bool isMeasured = values.back() != 0;
+    values.pop_back();
+    return ArmLead{std::move(values), isMeasured};
+}
+
+physics::Pose RecordedWorld::placeAt(size_t part, double step) const { return poseFrom(parts[part].place.between(step)); }
+
+physics::Pose RecordedWorld::openedAt(size_t part, double step) const { return poseFrom(parts[part].opening.between(step)); }
+
+size_t RecordedWorld::indexOf(int partId) const {
+    const auto found = std::find_if(scene.layout.parts.begin(), scene.layout.parts.end(), [&](const Part& part) { return part.id == partId; });
+    return found - scene.layout.parts.begin();
+}
+
+void WorldRecorder::StraightLines::beginAt(const Key& key) {
+    key_ = key;
+    least_.assign(key.values.size(), -std::numeric_limits<double>::infinity());
+    most_.assign(key.values.size(), std::numeric_limits<double>::infinity());
+}
+
+void WorldRecorder::StraightLines::add(long step, const std::vector<double>& values, const std::vector<double>& allowed, std::vector<Key>& out) {
+    if (key_.values.empty()) {
+        beginAt({step, values});
+        out.push_back(key_);
+        last_ = key_;
+        return;
+    }
+    if (step == last_.step) return;
+    const auto risesTo = [&](size_t i) { return (values[i] - key_.values[i]) / (step - key_.step); };
+    for (size_t i = 0; i < values.size(); ++i) {
+        if (risesTo(i) >= least_[i] && risesTo(i) <= most_[i]) continue;
+        beginAt(last_);
+        out.push_back(key_);
+        break;
+    }
+    for (size_t i = 0; i < values.size(); ++i) {
+        const double off = allowed[std::min(i, allowed.size() - 1)] / (step - key_.step);
+        least_[i] = std::max(least_[i], risesTo(i) - off);
+        most_[i] = std::min(most_[i], risesTo(i) + off);
+    }
+    last_ = {step, values};
+}
+
+void WorldRecorder::StraightLines::writeUntilNow(std::vector<Key>& out) {
+    if (last_.step == key_.step || last_.values == key_.values) return;
+    beginAt(last_);
+    out.push_back(key_);
+}
+
+const std::array<WorldRecorder::Kind, 3> WorldRecorder::kKinds = {{
+    {"at", " %.6f", {3e-5, 3e-5, 3e-5, 5e-5}},
+    {"opened", " %.6f", {3e-5, 3e-5, 3e-5, 5e-5, 5e-5, 5e-5, 5e-5, 1e-4}},
+    {"joints", " %.6f", {2e-5}},
+}};
+
+bool WorldRecorder::begin(const fs::path& file, const SavedScene& scene, std::string& error) {
+    *this = {};
+    ScratchFolder scratch;
+    const fs::path folder = scratch.path / "world";
+    if (!saveScene(folder, scene, error)) return false;
+    file_ = file;
+    std::error_code failed;
+    fs::create_directories(file.parent_path(), failed);
+    out_.open(file, std::ios::binary);
+    std::istringstream xml(wholeFile(folder / kSceneFile));
+    for (std::string line; std::getline(xml, line);) out_ << kMark << "scene " << line << "\n";
+    for (const fs::directory_entry& entry : fs::directory_iterator(folder)) {
+        if (!entry.is_regular_file() || entry.path().filename() == kSceneFile) continue;
+        const std::string bytes = wholeFile(entry.path());
+        for (size_t from = 0; from < bytes.size(); from += kBytesInLine) {
+            out_ << kMark << "stl " << encoded(bytes.substr(from, kBytesInLine)) << " " << entry.path().filename().string() << "\n";
+        }
+    }
+    const std::vector<Part>& parts = scene.layout.parts;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        indexOfPart_[parts[i].id] = static_cast<int>(i);
+        if (parts[i].followsArm) {
+            follower_ = parts[i].id;
+            out_ << kMark << "tied 0 " << i << "\n";
+        }
+        if (parts[i].robot) out_ << kMark << "arm 0 " << i << " " << parts[i].name << "\n";
+    }
+    out_.flush();
+    if (out_) return true;
+    error = "the file can't be written";
+    return false;
+}
+
+void WorldRecorder::writeLine(const char* word, int part, const std::vector<double>& values, const char* format, long step) {
+    std::string line = kMark + word + " " + std::to_string(step) + " " + std::to_string(part);
+    char number[40];
+    for (const double value : values) {
+        std::snprintf(number, sizeof number, format, value);
+        line += number;
+    }
+    out_ << line << "\n";
+}
+
+void WorldRecorder::beginsWithPlay() {
+    if (step_ == 0) out_ << kMark << "begins 0 0 1\n";
+}
+
+void WorldRecorder::startsAt(int partId, const std::vector<double>& joints) { writeLine("start", indexOfPart_.at(partId), joints, kExact, step_); }
+
+void WorldRecorder::noteMaker(int partId, MadeBy maker) {
+    const auto before = makerBefore_.find(partId);
+    if (before != makerBefore_.end() && before->second == maker) return;
+    out_ << kMark << "made_by " << step_ << " " << indexOfPart_.at(partId) << " " << wordFor(maker) << "\n";
+    makerBefore_[partId] = maker;
+}
+
+void WorldRecorder::followerIsMadeBy(MadeBy maker) {
+    if (follower_ != 0) noteMaker(follower_, maker);
+}
+
+void WorldRecorder::told(int partId, const ArmLead& lead, MadeBy maker) {
+    const int part = indexOfPart_.at(partId);
+    const auto before = toldBefore_.find(partId);
+    const bool isNew = before == toldBefore_.end() || before->second.joints != lead.joints || before->second.isMeasured != lead.isMeasured;
+    if (!isNew) return;
+    noteMaker(partId, maker);
+    std::vector<double> values = lead.joints;
+    values.push_back(lead.isMeasured ? 1 : 0);
+    writeLine("told", part, values, kExact, step_);
+    toldBefore_[partId] = lead;
+}
+
+void WorldRecorder::followerIsLed(const std::vector<double>& joints, bool isMeasured, MadeBy maker) {
+    if (follower_ != 0) told(follower_, {joints, isMeasured}, maker);
+}
+
+void WorldRecorder::note(int kind, int partId, const std::vector<double>& values) {
+    const int part = indexOfPart_.at(partId);
+    std::vector<StraightLines::Key> keys;
+    lines_[{kind, part}].add(step_, values, kKinds[kind].allowed, keys);
+    write(kind, part, keys);
+}
+
+void WorldRecorder::write(int kind, int part, const std::vector<StraightLines::Key>& keys) {
+    for (const StraightLines::Key& key : keys) writeLine(kKinds[kind].word, part, key.values, kKinds[kind].format, key.step);
+}
+
+std::vector<double> WorldRecorder::valuesOf(int partId, const physics::Pose& pose) {
+    physics::Quat turn = pose.turn;
+    const auto before = turnBefore_.find(partId);
+    if (before != turnBefore_.end()) {
+        const physics::Quat& last = before->second;
+        if (turn.w * last.w + turn.x * last.x + turn.y * last.y + turn.z * last.z < 0) turn = {-turn.w, -turn.x, -turn.y, -turn.z};
+    }
+    turnBefore_[partId] = turn;
+    return {pose.position.x, pose.position.y, pose.position.z, turn.w, turn.x, turn.y, turn.z};
+}
+
+void WorldRecorder::isAt(int partId, const physics::Pose& pose) { note(kPlace, partId, valuesOf(partId, pose)); }
+
+void WorldRecorder::isOpen(int partId, const physics::Pose& pose, double share) {
+    const int kMovingPiece = -1;
+    std::vector<double> values = valuesOf(kMovingPiece * partId, pose);
+    values.push_back(share);
+    note(kOpening, partId, values);
+}
+
+void WorldRecorder::hasJoints(int partId, const std::vector<double>& joints) { note(kJoints, partId, joints); }
+
+void WorldRecorder::stepIsDone() {
+    ++step_;
+    if (step_ % static_cast<long>(physics::World::kStepsPerSecond) != 0) return;
+    writeUntilNow();
+    out_.flush();
+}
+
+void WorldRecorder::writeUntilNow() {
+    for (auto& [which, lines] : lines_) {
+        std::vector<StraightLines::Key> keys;
+        lines.writeUntilNow(keys);
+        write(which.first, which.second, keys);
+    }
+    out_ << kMark << "until " << step_ << " 0\n";
+}
+
+bool WorldRecorder::finish(std::string& error) {
+    writeUntilNow();
+    out_.close();
+    if (!out_.fail()) return true;
+    error = "the file could not be written to its end";
+    return false;
+}
+
+bool addRecordedWorld(const fs::path& ofWorld, const fs::path& toRecording, std::string& error) {
+    std::ifstream from(ofWorld, std::ios::binary);
+    std::ofstream to(toRecording, std::ios::binary | std::ios::app);
+    to << from.rdbuf();
+    to.close();
+    std::error_code ignored;
+    if (from && !to.fail()) return fs::remove(ofWorld, ignored), true;
+    error = "its world could not be added to it";
+    return false;
+}

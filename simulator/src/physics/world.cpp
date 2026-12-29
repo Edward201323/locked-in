@@ -133,6 +133,11 @@ struct Mover {
         const Twist twist = linkage->twist(link);
         velocity = twist.velocity, spin = twist.spin;
     }
+    void showApproach() {
+        if (!linkage) return;
+        const Twist twist = linkage->approach(link);
+        velocity = twist.velocity, spin = twist.spin;
+    }
     // At its centre of mass, and about it.
     void pushAndTurn(Vec3 newtonSeconds, Vec3 newtonMetreSeconds, const Mover& by) {
         if (linkage) return linkage->push(link, newtonSeconds, newtonMetreSeconds, by.linkage == linkage), refresh();
@@ -700,6 +705,7 @@ int World::addHinge(const HingePlan& plan) {
     hinge.motor = plan.motor;
     hinge.supply = plan.supply;
     hinge.friction = plan.friction;
+    hinge.spring = plan.spring;
     hinge.angle = hinge.angleBefore = plan.angle, hinge.speed = plan.speed;
     hinge.goal.angle = plan.angle;
     b.hinge = hingeCount(), b.hangsOn = plan.bodyA;
@@ -1402,7 +1408,7 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         settle([](Linkage& linkage) { return linkage.begin(), true; });
         for (Joint& joint : joints) {
             if (!joint.mayHit) continue;
-            movers[joint.a].refresh(), movers[joint.b].refresh();
+            movers[joint.a].showApproach(), movers[joint.b].showApproach();
             for (int i = 0; i < joint.count; ++i) {
                 Row& row = rows[joint.first + i];
                 row.approach = joint.openingSpeed(row, movers[joint.a], movers[joint.b]);

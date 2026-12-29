@@ -1,5 +1,6 @@
 #include "light_rig.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace studio {
@@ -22,6 +23,18 @@ Softbox aimedSoftbox(Direction direction, double distanceMetres, double halfWidt
     const Vec3 up = cross(toward, across);
     return {kSoftboxAim + toward * distanceMetres, across * halfWidthMetres, up * halfHeightMetres, radiance, spot,
             points};
+}
+
+Softbox movedTo(Vec3 centre, const Softbox& box) {
+    const double kStraightAbove = 1e-6;
+    const Vec3 toward = normalize(centre - kSoftboxAim);
+    const Vec3 level = cross({0, 0, 1}, toward);
+    const Vec3 across = length(level) > kStraightAbove ? normalize(level) : Vec3{0, 1, 0};
+    Softbox moved = box;
+    moved.centre = centre;
+    moved.halfAcross = across * length(box.halfAcross);
+    moved.halfUp = cross(toward, across) * length(box.halfUp);
+    return moved;
 }
 
 double fraction(double x) {
@@ -95,7 +108,7 @@ const std::vector<LightRig>& lightRigs() {
         {"Desk lamp",
          {aimedSoftbox({8, 50}, 0.75, 0.07, 0.07, Vec3{1.00, 0.80, 0.57} * 205.0, {1, 0.30}, {48, 0.5})},
          {0.88, 0.94, 1.00}, 0.12, 0.06,
-         {0.19, 0.20, 0.22}},
+         {0.19, 0.20, 0.22}, true},
     };
     return kRigs;
 }
@@ -106,6 +119,29 @@ int lightRigNamed(const std::string& name) {
         if (name == rigs[i].name) return static_cast<int>(i);
     }
     return -1;
+}
+
+LightRig lightRigWithLampAt(int row, const std::optional<Vec3>& lampAt) {
+    LightRig rig = lightRigs()[row];
+    if (rig.lampCanBeMoved && lampAt) rig.softboxes[0] = movedTo(*lampAt, rig.softboxes[0]);
+    return rig;
+}
+
+Vec3 usualLampPlace() {
+    for (const LightRig& rig : lightRigs()) {
+        if (rig.lampCanBeMoved) return rig.softboxes[0].centre;
+    }
+    return kSoftboxAim;
+}
+
+Vec3 nearestLampPlace(Vec3 wanted) {
+    const double kNearestMetres = 0.35;
+    const Vec3 inRange{std::clamp(wanted.x, kLowestLampPlace.x, kHighestLampPlace.x),
+                       std::clamp(wanted.y, kLowestLampPlace.y, kHighestLampPlace.y),
+                       std::clamp(wanted.z, kLowestLampPlace.z, kHighestLampPlace.z)};
+    const Vec3 fromAim = inRange - kSoftboxAim;
+    const double distance = length(fromAim);
+    return distance >= kNearestMetres ? inRange : kSoftboxAim + fromAim * (kNearestMetres / distance);
 }
 
 Vec3 domeRadiance(const LightRig& rig, Vec3 direction) {

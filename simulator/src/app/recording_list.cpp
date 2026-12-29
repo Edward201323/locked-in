@@ -10,6 +10,7 @@
 
 #include "../scene_file.h"
 #include "../world_files.h"
+#include "recorded_world.h"
 
 namespace {
 
@@ -28,8 +29,12 @@ double recordingSeconds(const std::string& path) {
     std::ifstream file(path, std::ios::binary);
     std::string line;
     std::optional<double> first;
-    while (!first && std::getline(file, line)) first = sampleTimeIn(line);
-    if (!first) return 0;
+    bool beginsWithWorld = false;
+    while (!first && !beginsWithWorld && std::getline(file, line)) {
+        first = sampleTimeIn(line);
+        beginsWithWorld = RecordedWorld::isLineOfWorld(line);
+    }
+    if (!first && !beginsWithWorld) return 0;
 
     file.clear();
     file.seekg(0, std::ios::end);
@@ -37,9 +42,21 @@ double recordingSeconds(const std::string& path) {
     const std::streamoff tailStart = std::max<std::streamoff>(0, size - kTailBytes);
     file.seekg(tailStart);
     if (tailStart > 0) std::getline(file, line);
-    double last = *first;
-    while (std::getline(file, line)) last = sampleTimeIn(line).value_or(last);
-    return std::max(0.0, last - *first);
+    std::optional<double> last;
+    double ofWorld = 0;
+    while (std::getline(file, line)) {
+        if (const std::optional<double> at = sampleTimeIn(line)) last = at;
+        ofWorld = std::max(ofWorld, RecordedWorld::secondsIn(line));
+    }
+    if (beginsWithWorld) return ofWorld;
+    if (!last) {
+        file.clear();
+        file.seekg(0);
+        while (std::getline(file, line) && !RecordedWorld::isLineOfWorld(line)) {
+            if (const std::optional<double> at = sampleTimeIn(line)) last = at;
+        }
+    }
+    return std::max(0.0, last.value_or(*first) - *first);
 }
 
 std::string minutesAndSeconds(double seconds) {
@@ -56,10 +73,13 @@ std::string recordingsInWords(size_t count) {
 RecordingList::RecordingList(const std::filesystem::path& programFolder)
     : ofNoWorld_(programFolder), builtIn_(programFolder / (std::string(kBuiltInRecording) + ".txt")), folder_(programFolder) {}
 
-bool RecordingList::showFolder(const std::filesystem::path& folder) {
-    if (folder == folder_) return false;
+bool RecordingList::showFolder(const std::filesystem::path& folder, const std::filesystem::path& cameAlong) {
+    if (folder == folder_ && cameAlong == folderThatCameAlong_) return false;
     folder_ = folder;
-    lengths_.clear();
+    folderThatCameAlong_ = cameAlong;
+    cameAlong_.clear();
+    for (const std::filesystem::path& file : recordingsIn(cameAlong)) cameAlong_[file.stem().string()] = file;
+    known_.clear();
     rescanNextFrame();
     return true;
 }
@@ -74,7 +94,10 @@ void RecordingList::rescanIfDue(double now) {
     }
     std::sort(found.begin(), found.end(), std::greater<>());
     names.clear();
-    for (const auto& [writtenAt, name] : found) add(name);
+    for (const auto& [writtenAt, name] : found) {
+        if (!cameAlongWithWorld(name)) add(name);
+    }
+    for (const auto& [name, file] : cameAlong_) add(name);
     if (std::filesystem::exists(builtIn_)) add(kBuiltInRecording);
     // One whose folder was taken away meanwhile would hide them.
     const bool isSavedWorld = folder_ != ofNoWorld_ && isScene(folder_.parent_path());
@@ -86,9 +109,13 @@ void RecordingList::add(const std::string& name) {
     std::error_code ignored;
     const std::string path = pathOf(name);
     const std::filesystem::file_time_type writtenAt = std::filesystem::last_write_time(path, ignored);
-    const auto known = lengths_.find(name);
-    if (known != lengths_.end() && known->second.writtenAt == writtenAt) return;
-    lengths_[name] = {writtenAt, recordingSeconds(path)};
+    const auto known = known_.find(name);
+    if (known != known_.end() && known->second.writtenAt == writtenAt) return;
+    std::ifstream file(path);
+    std::string line;
+    Known read{writtenAt, recordingSeconds(path), false, RecordedWorld::isAtEndOf(path), std::nullopt};
+    while (!read.hasMoves && std::getline(file, line) && !RecordedWorld::isLineOfWorld(line)) read.hasMoves = sampleTimeIn(line).has_value();
+    known_[name] = std::move(read);
 }
 
 void RecordingList::rescanNextFrame() {
@@ -101,11 +128,12 @@ bool RecordingList::addThoseOfNoWorld(std::string& error) {
 }
 
 bool RecordingList::comesWithProgram(const std::string& name) const {
-    return name == kBuiltInRecording;
+    return name == kBuiltInRecording || cameAlongWithWorld(name);
 }
 
 std::string RecordingList::pathOf(const std::string& name) const {
-    const std::filesystem::path path = comesWithProgram(name) ? builtIn_ : folder_ / (name + ".txt");
+    const auto along = cameAlong_.find(name);
+    const std::filesystem::path path = along != cameAlong_.end() ? along->second : name == kBuiltInRecording ? builtIn_ : folder_ / (name + ".txt");
     return std::filesystem::absolute(path).string();
 }
 
@@ -127,9 +155,32 @@ std::string RecordingList::nextTakeName() const {
 }
 
 std::string RecordingList::lengthOf(const std::string& name) const {
-    return lengths_.count(name) ? minutesAndSeconds(secondsOf(name)) : "-";
+    return known_.count(NameOfMoves(name).recording) ? minutesAndSeconds(secondsOf(name)) : "-";
 }
 
 double RecordingList::secondsOf(const std::string& name) const {
-    return lengths_.at(name).seconds;
+    const auto known = known_.find(NameOfMoves(name).recording);
+    return known != known_.end() ? known->second.seconds : 0;
+}
+
+bool RecordingList::hasMoves(const std::string& name) const {
+    const auto known = known_.find(name);
+    return known == known_.end() || known->second.hasMoves || !known->second.hasWorld;
+}
+
+bool RecordingList::hasWorld(const std::string& name) const {
+    const auto known = known_.find(name);
+    return known != known_.end() && known->second.hasWorld;
+}
+
+std::vector<std::string> RecordingList::movesForArms() const {
+    std::vector<std::string> all;
+    for (const std::string& name : names) {
+        if (hasMoves(name)) all.push_back(name);
+        if (!hasWorld(name)) continue;
+        std::optional<std::vector<std::string>>& arms = known_.at(name).arms;
+        if (!arms) arms = RecordedWorld::armsLedIn(pathOf(name));
+        for (const std::string& arm : *arms) all.push_back(name + "/" + arm);
+    }
+    return all;
 }

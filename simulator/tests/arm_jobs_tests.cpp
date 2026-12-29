@@ -243,6 +243,21 @@ void testSliders(const Recordings& recordings) {
     }
 }
 
+void testSlidersAfterwards(const Recordings& recordings) {
+    test("arm jobs: an arm whose recording has ended stays there, and goes where the sliders lead it from then on");
+    const SceneLayout layout = armsWith({playing("left"), playing("right")});
+    for (const With with : {With::ArmsOnly, With::Physics}) {
+        Run run(layout, recordings, with);
+        run.go(3.5);
+        CHECK(run.physics.jobs.isLed(kFollower) && run.physics.jobs.isPlaying(kSecond));
+        CHECK(degreesApart(run.jointsOf(kFollower), lastOf(recordings, "left")) < 6);
+        run.physics.jobs.lead(kFollower, folded());
+        run.go(3);
+        CHECK(degreesApart(run.jointsOf(kFollower), folded()) < 6);
+        CHECK(run.physics.jobs.isLed(kSecond) && degreesApart(run.jointsOf(kSecond), lastOf(recordings, "right")) < 6);
+    }
+}
+
 void testFollowerInSession(const Recordings& recordings) {
     test("arm jobs: once a session leads the arm that follows, its job is over and the others go on");
     const SceneLayout layout = armsWith({playing("left"), playing("right"), kSliders});
@@ -287,6 +302,7 @@ void testArmJobs(const std::string& folder) {
     testTogether(recordings);
     testStarting(recordings);
     testSliders(recordings);
+    testSlidersAfterwards(recordings);
     testFollowerInSession(recordings);
     testPhysicsAfterwards(recordings);
 }

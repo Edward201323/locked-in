@@ -7,6 +7,7 @@
 
 #include "../openable_part.h"
 #include "../part_looks.h"
+#include "../styles/studio/light_rig.h"
 #include "home_page.h"
 
 namespace {
@@ -116,6 +117,25 @@ void drawPosition(Column& column, SceneEditor& editor) {
         }
     }
     column.y += kLineHeight;
+}
+
+void drawLamp(Column& column, SceneEditor& editor) {
+    const char* const names[3] = {"Lamp X", "Lamp Y", "Lamp up"};
+    lineLabel(column, "Position (cm)");
+    for (int axis = 0; axis < 3; ++axis) {
+        const double shownFrom = axis == 2 ? editor.layout().floorZ : 0;
+        const Range allowed{alongAxis(studio::kLowestLampPlace, axis) - shownFrom, alongAxis(studio::kHighestLampPlace, axis) - shownFrom};
+        Vec3 place = editor.lampAt();
+        double metres = alongAxis(place, axis) - shownFrom;
+        if (!drawLengthField(column, axis, kPartX + axis, names[axis], metres, allowed, !editor.allIsLocked())) continue;
+        alongAxis(place, axis) = metres + shownFrom;
+        editor.moveLampTo(place, kPartX + axis);
+    }
+    column.y += kLineHeight;
+    column.note("It always shines on the middle.");
+    column.y += kGap;
+    const bool canGoBack = editor.layout().lampAt && !editor.allIsLocked();
+    if (column.wideButton("Put it back", ButtonKind::Plain, canGoBack)) editor.putLampBack();
 }
 
 void drawRotation(Column& column, SceneEditor& editor) {
@@ -472,6 +492,7 @@ void drawJob(Column& column, PageContext& context) {
     const RecordingList& recordings = context.recordings;
     const Part& robot = *editor.selected();
     const bool canChange = !editor.isLocked(robot);
+    const std::vector<std::string> moves = recordings.movesForArms();
     const auto give = [&](const ArmJob& job) {
         Part changed = robot;
         changed.job = job;
@@ -481,15 +502,15 @@ void drawJob(Column& column, PageContext& context) {
     if (picked >= 0 && picked != static_cast<int>(robot.job.kind)) {
         const auto kind = static_cast<ArmJob::Kind>(picked);
         if (kind != ArmJob::Kind::Recording) return give({kind, ""});
-        if (!recordings.names.empty()) return give({kind, recordings.names.front()});
+        if (!moves.empty()) return give({kind, moves.front()});
     }
     if (robot.job.kind == ArmJob::Kind::HoldStill) return column.note("It holds its pose while the world plays.");
     if (robot.job.kind == ArmJob::Kind::Sliders) return column.note("While the world plays you move it on the Arm page.");
 
     std::optional<std::string> chosen;
-    const VisibleRows rows = beginList(column, context.menu.build.jobScroll, recordings.names.size(), kMostRows, context.wheelNotches);
+    const VisibleRows rows = beginList(column, context.menu.build.jobScroll, moves.size(), kMostRows, context.wheelNotches);
     for (size_t i = 0; i < rows.count; ++i) {
-        const std::string& name = recordings.names[rows.first + i];
+        const std::string& name = moves[rows.first + i];
         const double top = rows.top + i * kRowHeight;
         const std::string length = recordings.lengthOf(name);
         const bool isChosen = name == robot.job.recording;
@@ -498,7 +519,7 @@ void drawJob(Column& column, PageContext& context) {
         column.ui.textEndingAt(column.left + kListEdge + rows.width - 10, top, kRowHeight, length, theme::smallTextSize,
                                isChosen ? theme::onAccent : theme::dim);
     }
-    const bool isThere = std::count(recordings.names.begin(), recordings.names.end(), robot.job.recording) > 0;
+    const bool isThere = std::count(moves.begin(), moves.end(), robot.job.recording) > 0;
     column.note(isThere ? "It plays " + robot.job.recording + " when the world plays."
                         : robot.job.recording + " is not among the recordings of this world. Pick another one.");
     if (chosen && *chosen != robot.job.recording) give({ArmJob::Kind::Recording, *chosen});
@@ -575,11 +596,16 @@ void drawProperties(Column& column, PageContext& context) {
         drawSection(column, build, name, drawLines);
     };
     const std::optional<int> joint = pickedJoint(context.menu, editor);
+    if (!joint) drawGrabButton(column, context, false);
     const double captionTop = column.y;
-    column.caption("Properties", joint ? kServoNames[*joint] : editor.selected() ? "" : "Workspace");
+    column.caption("Properties", joint ? kServoNames[*joint] : editor.lampIsPicked() ? "Desk lamp" : editor.selected() ? "" : "Workspace");
     column.y += kGap;
     if (joint) {
         section("Joint", [&](Column& lines) { drawJoint(lines, *editor.selected(), *joint, context); });
+        return;
+    }
+    if (editor.lampIsPicked()) {
+        section("Lamp", [&](Column& lines) { drawLamp(lines, editor); });
         return;
     }
     if (!editor.selected()) {

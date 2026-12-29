@@ -194,3 +194,60 @@ double solveIkAnywhere(const Robot& robot, std::vector<double>& jointValues, con
     jointValues = best;
     return bestMiss;
 }
+
+namespace {
+
+Vec3 turnBetween(const Mat4& from, const Mat4& to) {
+    Vec3 sum;
+    for (int axis = 0; axis < 3; ++axis) {
+        sum = sum + cross({from.at(0, axis), from.at(1, axis), from.at(2, axis)}, {to.at(0, axis), to.at(1, axis), to.at(2, axis)});
+    }
+    return sum * 0.5;
+}
+
+std::vector<double> solvedByElimination(std::vector<std::vector<double>> rows) {
+    const size_t n = rows.size();
+    for (size_t column = 0; column < n; ++column) {
+        size_t best = column;
+        for (size_t i = column; i < n; ++i) best = std::fabs(rows[i][column]) > std::fabs(rows[best][column]) ? i : best;
+        std::swap(rows[column], rows[best]);
+        for (size_t i = 0; i < n; ++i) {
+            if (i == column) continue;
+            const double share = rows[i][column] / rows[column][column];
+            for (size_t k = column; k <= n; ++k) rows[i][k] -= share * rows[column][k];
+        }
+    }
+    std::vector<double> solved(n);
+    for (size_t i = 0; i < n; ++i) solved[i] = rows[i][n] / rows[i][i];
+    return solved;
+}
+
+}
+
+PoseMiss solveIkForPose(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain, int link,
+                        const Mat4& wanted, int iterations) {
+    const double kPerMetre = 10, kDamped = 1e-6, kMostRadians = 0.35, kThereMetres = 1e-6, kThereRadians = 1e-5;
+    PoseMiss miss;
+    for (int iteration = 0;; ++iteration) {
+        const std::vector<Mat4> world = forwardKinematics(robot, jointValues);
+        const Vec3 at = positionOf(world[link]), pull = positionOf(wanted) - at, turn = turnBetween(world[link], wanted);
+        miss = {length(pull), length(turn)};
+        if (iteration == iterations || (miss.metres < kThereMetres && miss.radians < kThereRadians)) return miss;
+        const size_t n = chain.size();
+        std::vector<Vec3> moves(n), turns(n);
+        for (size_t c = 0; c < n; ++c) {
+            const Joint& joint = robot.joints[chain[c].jointIndex];
+            turns[c] = rotate(world[joint.child], normalize(joint.axis));
+            moves[c] = cross(turns[c], at - positionOf(world[joint.child])) * kPerMetre;
+        }
+        std::vector<std::vector<double>> rows(n, std::vector<double>(n + 1));
+        for (size_t i = 0; i < n; ++i) {
+            for (size_t k = 0; k < n; ++k) rows[i][k] = dot(moves[i], moves[k]) + dot(turns[i], turns[k]) + (i == k ? kDamped : 0);
+            rows[i][n] = dot(moves[i], pull * kPerMetre) + dot(turns[i], turn);
+        }
+        const std::vector<double> step = solvedByElimination(std::move(rows));
+        const double largest = largestTurn(step);
+        const double share = largest > kMostRadians ? kMostRadians / largest : 1;
+        for (size_t c = 0; c < n; ++c) jointValues[chain[c].jointIndex] += step[c] * share;
+    }
+}

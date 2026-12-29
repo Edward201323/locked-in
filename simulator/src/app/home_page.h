@@ -33,6 +33,7 @@ enum FieldId {
 
 constexpr double kListHeadHeight = 32;
 constexpr size_t kMostWorldRows = 6;
+const size_t kMostDefaultRows = 7;
 extern const char* const kYourWorlds;
 
 void drawExplorer(Column& column, PageContext& context);

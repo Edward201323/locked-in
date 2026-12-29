@@ -17,3 +17,9 @@ double solveIk(const Robot& robot, std::vector<double>& jointValues, const std::
 
 double solveIkAnywhere(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain,
                        int tipLink, Vec3 target, int tries = 16, const JointsPenetrationMetres& depth = nullptr);
+
+struct PoseMiss {
+    double metres = 0, radians = 0;
+};
+PoseMiss solveIkForPose(const Robot& robot, std::vector<double>& jointValues, const std::vector<IkJoint>& chain, int link,
+                        const Mat4& wanted, int iterations);

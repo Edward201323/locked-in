@@ -61,6 +61,7 @@ struct HingePlan {
     std::optional<Motor> motor;   // At first its goal is where it is.
     int supply = -1;  // The number of the one that feeds the motor, whose volts then count and not the motor's own.
     HingeFriction friction;
+    HingeSpring spring;
 };
 BodyPlan bodyOf(ShapePtr shape, const Pose& pose, const Material& material = {}, Motion motion = Motion::Free);
 

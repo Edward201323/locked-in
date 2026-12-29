@@ -39,6 +39,10 @@ auto valuesOf(const Part& part) {
     return std::tuple_cat(std::tie(part.id, part.stl, part.robot), savedValuesOf(part));
 }
 
+bool haveSameLamp(const SceneLayout& a, const SceneLayout& b) {
+    return a.lampAt && b.lampAt ? valuesOf(*a.lampAt) == valuesOf(*b.lampAt) : a.lampAt.has_value() == b.lampAt.has_value();
+}
+
 bool wouldBeSavedAlike(const Part& a, const Part& b) {
     const auto trianglesOf = [](const Part& part) { return part.stl ? part.stl->fingerprint : 0; };
     return savedValuesOf(a) == savedValuesOf(b) && trianglesOf(a) == trianglesOf(b);
@@ -170,11 +174,12 @@ bool operator==(const Part& a, const Part& b) {
 }
 
 bool operator==(const SceneLayout& a, const SceneLayout& b) {
-    return a.floorZ == b.floorZ && a.parts == b.parts && a.gravityMetresPerSecond2 == b.gravityMetresPerSecond2;
+    return a.floorZ == b.floorZ && a.parts == b.parts && a.gravityMetresPerSecond2 == b.gravityMetresPerSecond2 &&
+           haveSameLamp(a, b);
 }
 
 bool wouldBeSavedAlike(const SceneLayout& a, const SceneLayout& b) {
-    return a.floorZ == b.floorZ && a.gravityMetresPerSecond2 == b.gravityMetresPerSecond2 &&
+    return a.floorZ == b.floorZ && a.gravityMetresPerSecond2 == b.gravityMetresPerSecond2 && haveSameLamp(a, b) &&
            std::equal(a.parts.begin(), a.parts.end(), b.parts.begin(), b.parts.end(),
                       [](const Part& part, const Part& other) { return wouldBeSavedAlike(part, other); });
 }
