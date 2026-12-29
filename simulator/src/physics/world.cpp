@@ -1451,9 +1451,20 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
         const double farthest = std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide) / 2;
         meetsAfter = seconds / 2 * inOrOut > farthest ? farthest / inOrOut : seconds / 2;
     }
-    const Placed placedA = a.after(meetsAfter), placedB = b.after(meetsAfter);
+    Placed placedA = a.after(meetsAfter), placedB = b.after(meetsAfter);
     if (meetsAfter > 0 || !areTogether) near = nearest(placedA, placedB, near.normal, {}, &corners);
-    const ContactPoints points = contactPoints(placedA, placedB, near, farthestGap);
+    ContactPoints points = contactPoints(placedA, placedB, near, farthestGap);
+    const auto risesAgain = [&](const ContactPoint& point) {
+        const Vec3 armA = point.onA - a.centre - a.velocity * meetsAfter, armB = point.onB - b.centre - b.velocity * meetsAfter;
+        const double opening = dot(points.normal, b.velocity + cross(b.spin, armB) - a.velocity - cross(a.spin, armA));
+        const double deep = allowedDepth(std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide));
+        return point.gap - opening * meetsAfter < std::min(pair.gap, 0.0) - deep;
+    };
+    if (meetsAfter > 0 && points.count > 0 && std::all_of(points.points, points.points + points.count, risesAgain)) {
+        meetsAfter = 0, placedA = a.placed, placedB = b.placed;
+        near = nearest(placedA, placedB, near.normal, {}, &corners);
+        points = contactPoints(placedA, placedB, near, farthestGap);
+    }
     if (points.count == 0) return false;
 
     contact.normal = points.normal;
