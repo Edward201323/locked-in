@@ -354,6 +354,7 @@ def counted(ticks, calibration):
 def check_after_a_new_calibration(rec):
     """A better calibration finds other ends and so other middles: the arm goes to the same places as before, and rests there."""
     lying = counted(REST, BETTER)
+    within_both = [tick + away for tick, away in zip(REST, (0, 40, -40, 0, 0, 0))]
     assert place(P.rest_pose(BETTER), BETTER) == place(P.rest_pose(CAL), CAL), "rest is another place now"
     spin = random.Random(7)
     for _ in range(2000):
@@ -374,7 +375,7 @@ def check_after_a_new_calibration(rec):
             assert "cannot be read" in str(stopped)
         played = {}
         for made, calibration in ((CAL, CAL), (CAL, BETTER), (BETTER, BETTER), (BETTER, CAL)):
-            samples = recording(REST, flick=True, calibration=made)
+            samples = recording(within_both, flick=True, calibration=made)
             path.write_text(f"# so101-angles v1\n# calibration: {json.dumps(made)}\n" + "".join(f"{A.format_sample(n, t, values)} 0.000\n" for n, (t, values) in enumerate(samples)))
             opened, given = [], []
             with (
@@ -392,6 +393,8 @@ def check_after_a_new_calibration(rec):
             played[made is BETTER, calibration is BETTER] = given[0]
 
     used, samples = played[False, False]
+    meant = recording(within_both, flick=True)
+    assert len(samples) == len(meant) and all(abs(a - b) <= 1e-5 for (_, now), (_, then) in zip(samples, meant) for a, b in zip(now, then)), "not the poses in the file are played"
     before, code, clock = run("Q. A recording read from its file", REST, samples, calibration=used)
     assert code == 0 and off_rest(before) <= 2
     for name, start, (used, samples) in (

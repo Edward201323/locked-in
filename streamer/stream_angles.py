@@ -188,6 +188,10 @@ def stored_in_motors(bus) -> dict:
     }
 
 
+def was_calibrated(calibration: dict) -> bool:
+    return all((calibration[name]["range_min"], calibration[name]["range_max"]) != (0, TURN - 1) for name in JOINTS if name != "wrist_roll")
+
+
 def open_bus(port: str, handshake: bool = False):
     """Connect to the calibrated arm, to read it or, with the handshake, to drive it.
 
@@ -197,6 +201,8 @@ def open_bus(port: str, handshake: bool = False):
     if not CALIBRATION.exists():
         sys.exit(f"No calibration at {CALIBRATION}. Run streamer/calibrate_leader.py first.")
     saved = json.loads(CALIBRATION.read_text())
+    if handshake and not was_calibrated(saved):
+        sys.exit("The arm was not moved, because it was never calibrated. Run streamer/calibrate_leader.py first.")
     bus = connect(port, handshake, saved)
     if handshake and stored_in_motors(bus) != {name: saved[name] for name in JOINTS}:
         bus.disconnect(disable_torque=False)

@@ -308,6 +308,22 @@ def main() -> int:
     def jump():
         ARM.at["shoulder_pan"] -= 1200
 
+    def misread():
+        right = ARM.tell
+
+        def wrong_once(address, number):
+            told = right(address, number)
+            if number != 1 or REGISTERS[address] != "Present_Position":
+                return told
+            ARM.tell = right
+            ARM.at["shoulder_pan"] += 20
+            return (told + 1033) % 4096
+
+        ARM.tell = wrong_once
+
+    near_the_end = [("shoulder_pan", ends["shoulder_pan"][1] - 700), misread, lambda: None]
+    code, said, _, _, files = run(OLD, ends, [*near_the_end, *whole], {"leader": OLD})
+    check("a position that was read wrong once is not taken for a joint's end", code == 0 and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends), said[-300:] if code else "")
     code, said, _, _, files = run(OLD, ends, [*everything(), jump, "", *whole], {"leader": OLD})
     check("a joint that is more than 90 degrees away at the next reading could have gone either way: all start over", code == 0 and said.count("Not moved far enough yet: Base, Shoulder, Elbow, Wrist up and down, Gripper.") == 1
           and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends), said[-300:] if code else "")
@@ -371,9 +387,10 @@ def main() -> int:
     def look():
         asked.append((list(ARM.written), [registers["Torque_Enable"] for registers in ARM.registers.values()]))
 
-    code, said, arm, before, files = run(OLD, ends, [look, "", *whole], {"leader": OLD}, torque=1)
-    check("motors that hold the arm still hold it while the warning waits for Enter, and are switched off after it",
-          code == 0 and "Hold it with your hand" in said and asked == [([], [1] * 6)] and all(registers["Torque_Enable"] == 0 for registers in arm.registers.values()), asked)
+    code, said, arm, before, files = run(OLD, ends, [look, "", look, *whole], {"leader": OLD}, torque=1)
+    check("motors that hold the arm still hold it while the warning waits for Enter, and are switched off right after it",
+          code == 0 and "Hold it with your hand" in said and asked[0] == ([], [1] * 6) and asked[1][1] == [0] * 6
+          and {name for name, _, _ in asked[1][0]} == {"Torque_Enable", "Lock"} and asked[1][0][0][0] == "Torque_Enable", asked)
     code, said, arm, before, files = run(OLD, ends, [stop], {"leader": OLD}, torque=1)
     check("Ctrl-C at that warning: the motors go on holding the arm", code == 1 and "Hold it with your hand" in said and not arm.written and arm.holds() == before
           and all(registers["Torque_Enable"] == 1 for registers in arm.registers.values()), said.strip().split("\n")[-1])
@@ -382,6 +399,8 @@ def main() -> int:
     check("the calibrated arm may be driven", works and not written, said)
     works, said, written = opened(follower, OLD, drive=True)
     check("another arm is not, and one sentence says why", not works and not written and said.count(".") == 2 and "The arm was not moved" in said, said)
+    works, said, written = opened(FRESH, FRESH, drive=True)
+    check("nor one with factory settings, even if the file has them too", not works and not written and "never calibrated" in said, said)
     for register in ("homing_offset", "range_min", "range_max"):
         works, _, _ = opened({**OLD, "elbow_flex": {**OLD["elbow_flex"], register: OLD["elbow_flex"][register] + 1}}, OLD, drive=True)
         check(f"... nor one with a single other {register}", not works)

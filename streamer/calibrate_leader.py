@@ -125,13 +125,9 @@ def saved_files() -> dict[str, dict]:
 
 
 def which_arm(stored: dict, saved: dict[str, dict]) -> tuple[str, bool]:
-    """Which arm is plugged in, and whether its motors hold its saved calibration. If they hold neither arm's, it is asked.
-
-    A joint with ends that has the full range was never calibrated, so that is nobody's calibration.
-    """
-    real = all((stored[joint]["range_min"], stored[joint]["range_max"]) != (0, TURN - 1) for joint in MODEL_TURNS)
+    """Which arm is plugged in, and whether its motors hold its saved calibration. If they hold neither arm's, it is asked."""
     for arm, calibration in saved.items():
-        if real and calibration == stored:
+        if S.was_calibrated(stored) and calibration == stored:
             return arm, True
     while True:
         answer = ask("Which arm is this? Type l for the leader or f for the follower, then press Enter:")
@@ -195,7 +191,8 @@ def follow_joints(bus, goals: dict[str, float], tracks: dict[str, Track], say: s
             unseen |= not tracks.setdefault(joint, Track(counts[joint])).see(counts[joint])
         if unseen or any(tracks[joint].turned > turns + TOO_FAR for joint, turns in MODEL_TURNS.items()):
             say, warned, news = "The arm was not read right for a moment. Move every joint from end to end again, then press Enter.", None, True
-            tracks.update({joint: Track(counts[joint]) for joint in goals})
+            tracks.clear()
+            continue
         short = [joint for joint, goal in goals.items() if goal - tracks[joint].turned > CLEARLY_SHORT]
         entered = typed() is not None
         if entered:
