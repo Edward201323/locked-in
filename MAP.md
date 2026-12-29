@@ -76,6 +76,9 @@ Which file does what, and which test covers what. The rules are in `AGENTS.md`. 
 **These move the real arm:**
 - `play_on_arm.py`: plays a recording on it, then folds it to rest.
 - `drive_arm.py`: follows the simulator's sliders ("Edit servos").
+
+Both drive an arm only if its motors hold the saved calibration (`open_bus` in `stream_angles.py`).
+
 The menu starts them too, once one ticks "Move the real arm": there is a box on the Arm page and one on each recording, both off at each start.
 
 Read the arm only, but open its serial port:
@@ -83,7 +86,9 @@ Read the arm only, but open its serial port:
 - `record.py`: records it while it is moved by hand.
 
 Writes to the arm's servos, without moving them:
-- `calibrate_leader.py`: calibrates the arm, by hand. The other scripts need the calibration it saves.
+- `calibrate_leader.py`: calibrates the arm: each joint is moved from end to end by hand. The other scripts need the calibration it saves in LeRobot's folder. The leader and the follower each have a file there.
+
+What an angle of 0 is does not change with a calibration: `MEASURED_WITH` in `stream_angles.py`, the calibration of 5 December 2026 that rest and `simulator/joint_map.txt` were measured with. How old recordings lead the real arm to the same poses after a new calibration: `on_this_arm` in `play_on_arm.py`.
 
 No arm:
 - `record_sliders.py`: records a pretend arm posed with the sliders.
@@ -120,7 +125,7 @@ No arm:
 | `simulator/test_worlds.py [words]` | worlds in the real program: saving, opening, copying, renaming, deleting them, and the recordings of each |
 | `simulator/test_default_worlds.py [words]` | the worlds that come with the program, in the real one: the list, that both headings are in sight however many worlds there are, a copy without a name, Play and Reset, saving a copy with the original unchanged, that the arm gets at all it is to handle, and that it does what they are for: a block into the bin, all three things opened, a ball into the cup, a block over the wall, the dominoes pushed over, a block out of a tight spot, and a block handed over from one arm to the other, with the recordings that come along |
 | `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Reset, what is locked meanwhile, saving, and parts that fall, slide, tip and come to rest. With `--alone` only what measures speed, with `--shared` the rest, as `test_menu.py` |
-| `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which |
+| `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which. `test_calibrate.py`: the calibration, and that an arm is only driven with its own |
 | `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |
 
 ## Too big to read whole: search in them
