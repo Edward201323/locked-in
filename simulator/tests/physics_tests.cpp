@@ -725,7 +725,7 @@ double deepestWhile(Scene& scene, double seconds) {
 
 void testHardHits() {
     test("fast: what spins after a hard hit is never 5 mm deep in anything");
-    for (const auto& [name, add] : {std::pair("a box on a ball", addBallAndBox), std::pair("two cylinders", addTwoCylinders)}) {
+    for (const auto& [name, add] : {std::pair("a box on a ball", &addBallAndBox), std::pair("two cylinders", &addTwoCylinders)}) {
         Scene scene;
         add(scene);
         const double deepest = deepestWhile(scene, 1.5);
