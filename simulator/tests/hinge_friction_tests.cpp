@@ -245,9 +245,9 @@ void testEnergy() {
             double least = scene.energy(), highest = 0, driven = 0;
             for (long i = stepsIn(4); i > 0; --i) {
                 scene.world.step();
-                for (int hinge : scene.hinges) driven = std::max(driven, scene.world.frictionTorque(hinge) * scene.world.turningSpeed(hinge));
+                for (int hinge : scene.hinges) driven = std::max(driven, FINITE(scene.world.frictionTorque(hinge) * scene.world.turningSpeed(hinge)));
                 const double now = scene.energy();
-                highest = std::max(highest, now - least), least = std::min(least, now);
+                highest = std::max(highest, FINITE(now - least)), least = std::min(least, now);
             }
             CHECK_MSG(driven < 1e-12, number(driven) + " W");
             CHECK_MSG(highest < 0.002, number(friction.dry) + (isHit ? " hit" : "") + ": it rose by " + number(highest) + " J");
@@ -284,7 +284,7 @@ void testWhirling() {
         for (long k = stepsIn(2); k > 0; --k) {
             scene.world.step();
             const double now = scene.energy();
-            gained = std::max(gained, now - least), least = std::min(least, now);
+            gained = std::max(gained, FINITE(now - least)), least = std::min(least, now);
         }
         gaining += gained > 0.001 * atFirst;
         most = std::max(most, gained / atFirst);
@@ -316,7 +316,7 @@ double gainOfFallingRow(int start, bool isOnBars) {
     for (long k = stepsIn(2); k > 0; --k) {
         scene.world.step();
         const double now = scene.energy();
-        gained = std::max(gained, now - least), least = std::min(least, now);
+        gained = std::max(gained, FINITE(now - least)), least = std::min(least, now);
     }
     return gained / atFirst;
 }

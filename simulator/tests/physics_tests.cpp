@@ -833,6 +833,7 @@ int gotOut(const ShapePtr& shape, int boxes, double speed) {
         scene.run(0.5);
         for (int body : bodies) {
             const Vec3 at = scene.world.pose(body).position;
+            FINITE(length(at));
             out += std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}) > 0.031;
         }
     }
@@ -857,7 +858,7 @@ double mostEnergyGained(const ShapePtr& shape, int throws, double speed) {
         const double atFirst = energy();
         for (int step = 0; step < 24; ++step) {
             scene.world.step();
-            most = std::max(most, energy() / atFirst - 1);
+            most = std::max(most, FINITE(energy() / atFirst - 1));
         }
     }
     return most;
@@ -1502,11 +1503,11 @@ void testLongThinThings() {
             double least = energyPerKg();
             for (int k = 0; k < 40 / kStep && !scene.world.isAsleep(body); ++k) {
                 scene.world.step();
-                gained = std::max(gained, energyPerKg() - least);
+                gained = std::max(gained, FINITE(energyPerKg() - least));
                 least = std::min(least, energyPerKg());
                 const Pose pose = scene.world.pose(body);
                 const Vec3 toEnd = mat3Of(pose.turn) * Vec3{0, 0, 0.5};
-                deepest = std::max({deepest, -(pose.position + toEnd).z, -(pose.position - toEnd).z});
+                deepest = std::max({deepest, FINITE(-(pose.position + toEnd).z), FINITE(-(pose.position - toEnd).z)});
             }
             awake += !scene.world.isAsleep(body);
         }
@@ -1554,7 +1555,7 @@ void testPlanksInARow() {
             for (long k = std::lround(2 / kStep); k > 0; --k) {
                 scene.world.step();
                 const double now = energyPerKg();
-                gained = std::max(gained, now - least), least = std::min(least, now);
+                gained = std::max(gained, FINITE(now - least)), least = std::min(least, now);
             }
             gaining += gained > 0.001 * atFirst;
             most = std::max(most, gained / atFirst);
@@ -1585,7 +1586,8 @@ void testPlanksOnBars() {
             scene.world.step();
             const Pose pose = scene.world.pose(plank);
             const Placed placed{shape.get(), pose.position, mat3Of(pose.turn)};
-            for (const Pose& at : bars) deepest = std::max(deepest, -nearest(placed, {bar.get(), at.position, mat3Of(at.turn)}, {}).gap);
+            FINITE(length(pose.position));
+            for (const Pose& at : bars) deepest = std::max(deepest, FINITE(-nearest(placed, {bar.get(), at.position, mat3Of(at.turn)}, {}).gap));
         }
         sunk += deepest > size.z / 2;
     }
@@ -1654,7 +1656,7 @@ void testShapes() {
         double least = atFirst, gained = 0;
         for (int i = 0; i < 50 * std::sqrt(size) / kStep; ++i) {
             scene.world.step();
-            gained = std::max(gained, energy() - least);
+            gained = std::max(gained, FINITE(energy() - least));
             least = std::min(least, energy());
         }
         CHECK_MSG(gained < 0.001 * atFirst, sizeName(size) + "it gained " + number(gained / atFirst) + " of its energy");

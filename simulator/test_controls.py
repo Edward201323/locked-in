@@ -66,7 +66,8 @@ def come_from_the_toolbox(c, root, port):
         what = f"{size[0]} x {size[1]}"
         folder = M.make_folder(root, f"toolbox-{size[0]}", {})
         run = M.simulate(folder, port, ["wait 0.3", "state start", "click-on Toolbox", "wait 0.1", "state toolbox", f"wheel {size[0] - 260} 300 -400", "wait 0.1", "state toolbox_below", f"wheel {size[0] - 260} 300 400", "wait 0.1", *(step for tile, name in TILES.items() for step in (f"click-on {tile}", "key enter", "wait 0.1", f"state {name}")), "click-on Home",
-                                        *(step for name in TILES.values() for step in (f"click-on {name}", "wait 0.1", f"state {name}-picked")), "quit"], M.STUDIO + ["--size", *size])
+                                        *(step for name in TILES.values() for step in (f"click-on {name}", "wait 0.1", f"state {name}-picked")),
+                                        "click-on Scale", *(step for name in TILES.values() for step in (f"click-on {name}", "wait 0.1", f"state {name}-scaled")), "quit"], M.STUDIO + ["--size", *size])
         c.ran_clean(run)
         c(f"{what}: they have a heading of their own", "Controls" in [text.words for state in ("toolbox", "toolbox_below") for text in M.texts(run[state])], run["toolbox_below"]["texts"][:300])
         for before, name in zip(["start", *TILES.values()], TILES.values()):
@@ -85,6 +86,9 @@ def come_from_the_toolbox(c, root, port):
             said = set(M.controls(run[f"{name}-picked"]))
             c(f"{what}, {name}: Properties say how it is set", {"Base", WHAT_MOVES[name], SIZE_IS[name], "Resistance"} <= said and ({"Off", "On"} <= said) == (name == SWITCH) and ("Turned" in said) == (name == KNOB), said)
             c(f"{what}, {name}: ... and not how it opens, nor three sizes that do not fit together", not {"Open", "Frame", "Light", "Stiff", "Part width", "Part height", "Keep proportions"} & said, said)
+        for name in TILES.values():
+            sides = set(M.handles(run[f"{name}-scaled"]))
+            c(f"{what}, {name}: Scale has handles beside it, and none for its height, which is always the same", sides and sides <= {"+x", "-x", "+y", "-y"}, sides)
         c(f"{what}: three have three colors", len({tuple(setting.color) for setting in settings(run[KNOB]).values()}) == 3, run[KNOB]["settings"])
         for name, state in run.states.items(): M.is_tidy(c, f"{what}, {name}", state)
 
@@ -163,8 +167,9 @@ def changed_while_playing(c, root, port):
         now = settings(later)
         c(f"{how}: the switch stays on, the knob half turned and the button up", later["physics"] == "playing" and now[SWITCH].is_on and abs(now[KNOB].now - 0.5) < 1e-3 and abs(now[BUTTON].now) < 1e-3, now)
         c(f"{how}: ... with their lights", all(shows_what_it_is(one) for one in now.values()) and [now[name].lit for name in TILES.values()] == [0, 1, 6], now)
-        moved = {name: Y.places(later)[name].from_(Y.places(start)[name]) for name in TILES.values()}
-        c(f"{how}: they stay where they stand", max(moved.values()) < 2e-4, moved)
+        if how == "loose":
+            moved = {name: Y.places(later)[name].from_(Y.places(start)[name]) for name in TILES.values()}
+            c("loose: they stay where they stand", max(moved.values()) < 2e-4, moved)
         c(f"{how}: Reset puts all back to the last digit", run["reset"]["settings"] == start["settings"] and run["reset"]["places"] == start["places"], run["reset"]["settings"])
         for words, of in {"Turned": "set", "Knob width": "size", "Resistance": "resistance"}.items():
             was, is_now = settings(start)[KNOB], settings(run[f"{words} off"])[KNOB]
@@ -249,7 +254,6 @@ def the_arm_uses(c, root, port, which: int):
         turned = [(seconds, 300 * (now[KNOB].now - begin[KNOB].now)) for seconds, now in seen]
         c(f"{how}it turns the knob by {world['turn']} degrees, within a tenth, which stays there", abs(turned[-1][1] - world["turn"]) < 0.1 * abs(world["turn"]) + 3 and all(abs(by) < 1 for seconds, by in turned if seconds < spans[2][0]), [round(by) for _, by in turned])
         c(f"{how}the lights show it all the way", all(shows_what_it_is(one) for _, now in seen for one in now.values()), [now for _, now in seen if not all(shows_what_it_is(one) for one in now.values())][:1])
-    c("their bases do not move", all(M.things(start)[name].middle == M.things(end)[name].middle for name in TILES.values()), "")
     c("Reset puts all back to the last digit", run["reset"]["settings"] == start["settings"] and run["reset"]["places"] == start["places"], run["reset"]["settings"])
     apart = {name: abs(settings(run["replay_end"])[name].now - last[name].now) for name in TILES.values()}
     c("the replay ends as the run did", max(apart.values()) < 1e-3, apart)

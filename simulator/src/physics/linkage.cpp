@@ -39,7 +39,8 @@ Linkage::Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, const std::
         hasRails_ |= rubsOnRails(link);
         hasSprings_ |= hinge(link).spring.isThere();
     }
-    isDriven_ = hasSprings_ || std::any_of(awake_.begin(), awake_.end(), [&](int each) { return hinges_[each].motor || hinges_[each].isOnPath; });
+    isLed_ = std::any_of(awake_.begin(), awake_.end(), [&](int each) { return hinges_[each].motor || hinges_[each].isOnPath; });
+    isDriven_ = hasSprings_ || isLed_;
     along_.resize(count());
     place(angles_, now_);
     next_ = now_;
@@ -361,21 +362,44 @@ Twist Linkage::twistFor(int link, const std::vector<double>& speeds) const {
     return twist;
 }
 
+std::optional<Linkage::EndStop> Linkage::endStopOf(int link) const {
+    const Hinge& own = hinge(link);
+    const double aboveLowest = angles_[link] - own.lowest, belowHighest = own.highest - angles_[link];
+    const double sign = aboveLowest < belowHighest ? 1 : -1, gap = std::min(aboveLowest, belowHighest);
+    if (std::isinf(gap) || own.isOnPath) return std::nullopt;
+    const double fastestBack = own.slides ? kFastestSlideBack : kFastestWayBack;
+    return EndStop{link, sign, gap > 0 ? -gap / seconds_ : hasMoved_ ? 0 : std::min(-gap / seconds_, fastestBack)};
+}
+
 void Linkage::stopAtEnds() {
     for (int i = ways_; i < count(); ++i) {
-        Hinge& own = hinge(i);
-        const double aboveLowest = angles_[i] - own.lowest, belowHighest = own.highest - angles_[i];
-        const double sign = aboveLowest < belowHighest ? 1 : -1, gap = std::min(aboveLowest, belowHighest);
-        if (std::isinf(gap) || own.isOnPath) continue;
-        const double fastestBack = own.slides ? kFastestSlideBack : kFastestWayBack;
-        const double wanted = gap > 0 ? -gap / seconds_ : hasMoved_ ? 0 : std::min(-gap / seconds_, fastestBack);
-        const double before = own.stopped * sign;
+        const std::optional<EndStop> stop = endStopOf(i);
+        if (!stop) continue;
+        const double before = stoppedAt(*stop);
         const double added =
-            std::max(before + (wanted - sign * speeds_[i]) / gains_.at(i, i), 0.0) * sign - own.stopped;
+            std::max(before + (stop->wanted - stop->sign * speeds_[i]) / gains_.at(i, i), 0.0) * stop->sign - hinge(i).stopped;
         if (added == 0) continue;
-        own.stopped += added;
+        hinge(i).stopped += added;
         addAt(i, added);
     }
+}
+
+bool Linkage::goesStraight(int link) const {
+    for (; link >= ways_; link = above_[link]) {
+        if (!hinge(link).slides) return false;
+    }
+    return true;
+}
+
+Twist Linkage::twistGained(int link, const EndStop& by) const {
+    gained_.assign(count(), 0);
+    addGains(by.link, by.sign, gained_);
+    return twistFor(link, gained_);
+}
+
+void Linkage::pushAtEnd(const EndStop& stop, double added) {
+    hinge(stop.link).stopped += added * stop.sign;
+    addAt(stop.link, added * stop.sign);
 }
 
 void Linkage::addAt(int link, double newtonMetreSeconds) {
