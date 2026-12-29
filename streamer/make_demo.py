@@ -10,8 +10,8 @@ something up from one side of the platform and puts it down on the other,
 draws a loop in the air, and folds itself away again.
 
 It starts and ends folded at rest and stays inside the arm's calibrated
-range, so it plays on the real arm like any other recording. It needs the
-arm's saved calibration for that range and for where rest is. If the
+range, so it plays on the real arm like any other recording. That range and
+where rest is are those of MEASURED_WITH in stream_angles.py. If the
 simulator has been built, it is also asked whether the motion ever puts the
 model of the arm into the table.
 """
@@ -24,7 +24,7 @@ import sys
 
 import play_on_arm as P
 from record_sliders import GRIPPER_DEGREES, limits
-from stream_angles import CALIBRATION, JOINTS, RECORDINGS, format_sample
+from stream_angles import JOINTS, MEASURED_WITH, RECORDINGS, format_sample
 
 NAME = "demo"
 HZ = 120
@@ -116,9 +116,7 @@ def curve(knots: list[list[float]], times: list[float], stops: list[bool], t: fl
 
 
 def main() -> int:
-    if not CALIBRATION.exists():
-        sys.exit(f"No calibration at {CALIBRATION}, so where rest is and how far the joints turn are unknown.")
-    calibration = json.loads(CALIBRATION.read_text())
+    calibration = MEASURED_WITH
     rest = P.to_angles(P.rest_pose(calibration), calibration)
     lows, highs = limits(calibration)
     degree = [math.radians(1)] * 5 + [1 / GRIPPER_DEGREES]

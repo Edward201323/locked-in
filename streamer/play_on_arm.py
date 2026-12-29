@@ -29,6 +29,7 @@ listening.
 import argparse
 import bisect
 import datetime
+import json
 import math
 import pathlib
 import signal
@@ -36,7 +37,20 @@ import socket
 import sys
 import time
 
-from stream_angles import HOST, JOINTS, PORT, RECORDINGS, REST, find_port, format_sample, load_session, open_bus
+from stream_angles import (
+    HOST,
+    JOINTS,
+    MEASURED_WITH,
+    PORT,
+    RECORDINGS,
+    REST,
+    find_port,
+    format_sample,
+    load_session,
+    moved_by,
+    open_bus,
+    scale,
+)
 
 TICKS_PER_DEGREE = 4096 / 360
 CONTROL_HZ = 60
@@ -143,23 +157,36 @@ def to_ticks(values: list[float], calibration: dict) -> list[int]:
     """Turn one recorded sample into servo positions, kept just inside each joint's calibrated range."""
     pose = []
     for name, value in zip(JOINTS, values):
-        low, high = calibration[name]["range_min"], calibration[name]["range_max"]
+        low, high = scale(name, calibration)
         if name == "gripper":
             ticks = low + value * (high - low)
         else:
             ticks = (low + high) / 2 + math.degrees(value) * 4095 / 360
-        pose.append(round(min(max(ticks, low + MARGIN_TICKS), high - MARGIN_TICKS)))
-    return pose
+        pose.append(ticks)
+    return within_range(pose, calibration)
+
+
+def within_range(pose: list[float], calibration: dict) -> list[int]:
+    """`pose` as whole ticks, kept MARGIN_TICKS inside each joint's calibrated range."""
+    return [
+        round(min(max(ticks, calibration[name]["range_min"] + MARGIN_TICKS), calibration[name]["range_max"] - MARGIN_TICKS))
+        for name, ticks in zip(JOINTS, pose)
+    ]
+
+
+def carry_over(pose: list[int], before: dict, now: dict) -> list[int]:
+    """The servo positions that mean, under the calibration `now`, the pose of the arm that `pose` meant under `before`."""
+    return within_range([ticks + moved_by(before[name], now[name]) for name, ticks in zip(JOINTS, pose)], now)
 
 
 def to_angles(ticks: list[int], calibration: dict) -> list[float]:
-    """Turn servo positions into what the streamer sends: radians from mid-travel, and the gripper as 0-1.
+    """Turn servo positions into what the streamer sends: radians, and the gripper as 0-1.
 
     The inverse of to_ticks(), apart from its margin.
     """
     values = []
     for name, position in zip(JOINTS, ticks):
-        low, high = calibration[name]["range_min"], calibration[name]["range_max"]
+        low, high = scale(name, calibration)
         if name == "gripper":
             values.append((position - low) / (high - low))
         else:
@@ -389,14 +416,36 @@ def at_rest(pose: list[int], calibration: dict) -> bool:
     """Whether the arm is folded down: shoulder back against its stop and elbow closed against its own."""
     lift, elbow = JOINTS.index("shoulder_lift"), JOINTS.index("elbow_flex")
     return (
-        pose[lift] - calibration["shoulder_lift"]["range_min"] <= REST_TICKS
-        and calibration["elbow_flex"]["range_max"] - pose[elbow] <= REST_TICKS
+        pose[lift] - scale("shoulder_lift", calibration)[0] <= REST_TICKS
+        and scale("elbow_flex", calibration)[1] - pose[elbow] <= REST_TICKS
     )
 
 
 def rest_pose(calibration: dict) -> list[int]:
     """The rest position as servo positions: REST, with shoulder lift and elbow just clear of their stops."""
-    return to_ticks(REST, calibration)
+    return carry_over(to_ticks(REST, MEASURED_WITH), MEASURED_WITH, calibration)
+
+
+def made_with(path: pathlib.Path) -> dict:
+    """The calibration in the first lines of a recording. One without was made up in the numbers of MEASURED_WITH."""
+    with path.open() as file:
+        for line in file:
+            if not line.startswith("#"):
+                break
+            if line.startswith("# calibration: "):
+                try:
+                    calibration = json.loads(line.removeprefix("# calibration: "))
+                except ValueError:
+                    sys.exit(f"The calibration in the first lines of {path} cannot be read, so its poses are not known. The arm was not moved.")
+                return calibration if set(JOINTS) <= set(calibration) else MEASURED_WITH
+    return MEASURED_WITH
+
+
+def on_this_arm(samples: list[tuple[float, list[float]]], before: dict, now: dict) -> list[tuple[float, list[float]]]:
+    """A recording made under the calibration `before`, in the numbers that lead to the same poses under `now`."""
+    if before == now:
+        return samples
+    return [(t, to_angles(carry_over(to_ticks(values, before), before, now), now)) for t, values in samples]
 
 
 def glide(start: list[int], end: list[int], speed: float) -> list[list[int]]:
@@ -733,13 +782,14 @@ def main() -> int:
     path = recording_file(args.session)
     if not may_move_arm(path):
         sys.exit(f"{path.stem} stays on the screen: it was not made on this arm by hand or with the sliders.")
-    samples = load_session(path)
+    samples, before = load_session(path), made_with(path)
     print(f"Recording: {path}")
 
     try:
         bus, calibration = open_bus(args.port or find_port(), handshake=True)
     except (ConnectionError, RuntimeError) as error:
         sys.exit(f"Could not reach all six servos: {error}\nCheck power and cables, and that nothing else is using the arm.")
+    samples = on_this_arm(samples, before, calibration)
     return play(bus, calibration, samples, args.speed, args.udp_port, args.from_anywhere)
 
 

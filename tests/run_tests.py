@@ -23,8 +23,9 @@ What runs, in order:
     replay controls       streamer/test_replay_controls.py: pause, resume, speed, loop, seek
     armed recording       streamer/test_record_armed.py: nothing is saved before "go"
     slider recording      streamer/test_record_sliders.py: the pretend arm's speed limits, range and return to rest
-    play on the arm       streamer/test_play_on_arm.py: sixteen cases on simulated servos
+    play on the arm       streamer/test_play_on_arm.py: twenty cases on simulated servos
     drive the arm         streamer/test_drive_arm.py: seventeen cases on simulated servos
+    calibration           streamer/test_calibrate.py: a pretend hand calibrates pretend servos, stops early and mixes up the arms
     demonstration         streamer/test_demo.py: the recording that comes with the project
     menu                  simulator/test_menu.py: the menu, in the real simulator, but for what the suite alone has
     layout                simulator/test_layout.py: what was wished for the menu's layout: four pages, sliders at once, Keep, the buttons at the picked thing
@@ -74,6 +75,7 @@ def main() -> int:
         ("slider recording", [[PYTHON, str(ROOT / "streamer" / "test_record_sliders.py")]]),
         ("play on the arm", [[PYTHON, str(ROOT / "streamer" / "test_play_on_arm.py")]]),
         ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
+        ("calibration", [[PYTHON, str(ROOT / "streamer" / "test_calibrate.py")]]),
         ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
         ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),
         ("layout", [[PYTHON, str(SIM / "test_layout.py")]]),
