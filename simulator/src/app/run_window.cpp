@@ -318,6 +318,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     };
     ArmCable armCable(options.armCableFiles);
     Section sectionBefore = menu.section;
+    std::string sessionSaidBefore;
     const auto placeArmThatCameBack = [&] {
         if (linkPosesInRoom.empty()) linkPosesInRoom = inRoom(linkPoses);
     };
@@ -423,6 +424,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         hand.followGrab();
         hand.step(frameStart, target.grabbed, toast);
         standAsPlaced();
+        if (!pointer.down && !hand.isMoving()) editor.armStandsStill();
         if (!pointer.down && !ui.editing() && !hand.isMoving()) editor.editsEnded();
 
         if (session.source != Source::None) physics.jobs.leaveFollowerToSession();
@@ -521,6 +523,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             placeArmThatCameBack();
             followArmInMenu(menu, session, recordings, layout);
             menu.realArmIsPluggedIn = armCable.isPluggedIn(frameStart);
+            const bool sessionHasNews = std::exchange(sessionSaidBefore, session.notice.text) != session.notice.text && !session.notice.text.empty();
+            if (sessionHasNews) editor.notice = {};
             followMessages(menu, session, sceneControls, stats.readings,
                            collision.surfacePenetrationMetres(linkPoses).value_or(0), frameStart);
             const MenuFrame menuFrame{frameStart, keys, menuOpenThisFrame, view, windowPoints.width, stats.readings};

@@ -98,6 +98,11 @@ void recordTheWorld(const MenuState& menu, const RecordingList& recordings, Scen
     controls.player.record(recordings.pathOf(recordings.nextTakeName()), controls.currentView(), menu.physicsWanted);
 }
 
+void stopRecordingTheWorld(ArmSession& session, SceneControls& controls) {
+    controls.player.stopRecording();
+    pressPause(session, controls);
+}
+
 void beginGrab(MenuState& menu, SceneControls& controls, const RecordingList& recordings, const Part& thing) {
     menu.physicsWanted = true;
     menu.openList = OpenList::None;

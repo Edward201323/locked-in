@@ -17,7 +17,7 @@ void drawPlayAndReset(Column& column, PageContext& context) {
     if (now == PlayState::Recording) {
         if (ui.button(column.left, column.y, column.width, kTallButtonHeight, "Stop and save the world",
                       {ButtonKind::Stop, true, theme::bigTextSize, "Stop and save (Space)"})) {
-            controls.player.stopRecording();
+            stopRecordingTheWorld(context.session, controls);
         }
         return;
     }

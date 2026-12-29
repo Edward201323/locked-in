@@ -233,7 +233,7 @@ void SceneEditor::rememberForUndo(EditId edit) {
     if (edit != kWholeEdit && edit == openEdit_) return;
     editsEnded();
     openEdit_ = edit;
-    undoSteps_.push_back({layout_, selectedId_, std::nullopt});
+    undoSteps_.push_back({layout_, selectedId_, std::nullopt, std::nullopt});
     while (undoSteps_.size() > kMostUndoSteps || trianglesHeld() > kMostTrianglesHeld) {
         undoSteps_.erase(undoSteps_.begin());
     }
@@ -457,7 +457,9 @@ void SceneEditor::putSelectedDown() {
 bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId edit) {
     if (!isAsPlaced() || !layout_.find(id)) return false;
     Part& placed = *layout_.find(id);
-    if (placed.followsArm && edit != openEdit_ && whereItStands(placed) != followerJoints()) placed.joints = followerJoints();
+    const auto begun = armUnderWay_ == id ? stepOfPosing(id) : undoSteps_.end();
+    const bool isUnderWay = begun != undoSteps_.end();
+    if (placed.followsArm && !isUnderWay && whereItStands(placed) != followerJoints()) placed.joints = followerJoints();
     SceneLayout after = layout_;
     std::vector<double>& joints = after.find(id)->joints;
     joints = modelJoints;
@@ -474,9 +476,26 @@ bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId
         notice = {nameOf(pair->partId) + " does not fit there: " + nameOf(pair->otherId) + " is in the way.", true};
         return false;
     }
-    rememberForUndo(edit);
+    if (isUnderWay) {
+        for (auto later = std::next(begun); later != undoSteps_.end(); ++later) {
+            if (Part* const sameArm = later->layout.find(id)) sameArm->joints = joints;
+        }
+    } else {
+        editsEnded();
+        rememberForUndo(edit);
+        undoSteps_.back().armPosed = armUnderWay_ = id;
+    }
     layout_ = after;
     return true;
+}
+
+std::vector<SceneEditor::UndoStep>::iterator SceneEditor::stepOfPosing(int id) {
+    for (auto step = undoSteps_.end(); step != undoSteps_.begin();) {
+        --step;
+        if (step->armPosed == id) return step;
+        if (step->sceneLeft) break;
+    }
+    return undoSteps_.end();
 }
 
 std::vector<double> SceneEditor::whereItStands(const Part& robot) const { return robot.joints.empty() ? robot_->foldedJoints : robot.joints; }

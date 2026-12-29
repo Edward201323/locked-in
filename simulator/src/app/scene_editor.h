@@ -97,6 +97,7 @@ public:
     void loopRecordingOfSelected(bool loops);
     void changeGravity(double metresPerSecond2, EditId edit);
     void editsEnded();
+    void armStandsStill() { armUnderWay_.reset(); }
     // Takes back what has changed since the drag began that is going on.
     void giveUpEdit();
 
@@ -173,6 +174,7 @@ private:
         SceneLayout layout;
         int selectedId;
         std::optional<WhichWorld> sceneLeft;  // Only if the step went to another scene.
+        std::optional<int> armPosed;
     };
     struct Own {
         SceneLayout layout;
@@ -252,8 +254,11 @@ private:
     std::optional<PartToPlace> partToPlace_;
     std::optional<Placement::Drag> levelDrag_;
 
+    std::vector<UndoStep>::iterator stepOfPosing(int id);
+
     std::vector<UndoStep> undoSteps_;
     EditId openEdit_ = kWholeEdit;
+    std::optional<int> armUnderWay_;
 
     std::string sceneName_;  // Empty until it is saved.
     std::string copyOf_;

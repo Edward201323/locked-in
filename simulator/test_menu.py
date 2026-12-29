@@ -2477,7 +2477,7 @@ def handles_in_use(c, root, port):
 
     run = simulate(folder, port, [
         "wait 0.3", *BOX, *at(14, -14), *plays_on_arm(), "wait 2",
-        "click-on table", *both("locked"), "click-on SO-101", *both("locked_robot"), "click-on box-1", "click-on Scale", "draghandle +z 0 -40", "wait 0.4", "state pulling", "key esc", "wait 0.1", "state escape", "wait 1", "state after", "quit"], STUDIO)
+        "click-on table", *both("locked"), "click-on SO-101", *both("locked_robot"), "click-on box-1", "click-on Scale", "draghandle +z 0 -40", "wait 0.4", "state pulling", "key esc", "wait 0.1", "state escape", "wait 1", "state after", "wait-for motors_on 0 15", "quit"], STUDIO)
     c.ran_clean(run)
     c("the table and the robot have no handles while the arm is at work", all(handles(run[name]) == {} for name in ("locked_scale", "locked_rotate", "locked_robot_scale", "locked_robot_rotate")), run["locked_scale"]["handles"])
     c("Esc in the middle of a drag stops the arm first", (run["pulling"]["motors_on"], run["pulling"]["asked_to_finish"], run["escape"]["asked_to_finish"]) == ("1", "0", "1") and parts(run["escape"])["box-1"].size[2] >= parts(run["pulling"])["box-1"].size[2] > 4, (run["escape"]["asked_to_finish"], run["escape"]["parts"]))
@@ -3193,7 +3193,7 @@ def pages_without_arm(c, root, port):
             c(f"{what}: ... which is said", run["added"]["toast"] == "Added SO-101.", run["added"]["toast"])
             c(f"{what}: nothing plays a recording", all((run[name]["source"], run[name]["jobs_on"]) == ("None", "0") for name in ("pressed", "pressed_space")), [(run[name]["source"], run[name]["jobs_on"]) for name in ("pressed", "pressed_space")])
             c(f"{what}: ... which Play and Space are told", all("no arm here has one" in run[name]["status"] for name in ("pressed", "pressed_space")), run["pressed_space"]["status"])
-            c(f"{what}: a recording can be looked at", run["wave"]["chosen"] == "wave" and says_so(run["wave"]) and says(run["wave"], "1 arm 0:07"), run["wave"]["texts"])
+            c(f"{what}: a recording can be looked at", run["wave"]["chosen"] == "wave" and says_so(run["wave"]) and says(run["wave"], "1 arm    0:07"), run["wave"]["texts"])
             c(f"{what}: it can be renamed", run["renamed"]["chosen"] == "my wave" and run["renamed"]["recordings"].count("my wave") == 1, (run["renamed"]["chosen"], run["renamed"]["recordings"]))
             c(f"{what}: ... and deleted", run["asked"]["page"] == "ConfirmDelete" and run.recordings() == ["other"] and disk.in_trash() == ["my wave.txt"], (run["asked"]["page"], run.recordings(), disk.in_trash()))
             for name in ("home", "wave", "renamed", "deleted"): is_tidy(c, f"{what}: {name}", run[name])

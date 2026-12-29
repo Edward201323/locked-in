@@ -64,7 +64,7 @@ def page(c, root, port):
         "click-on Save", "wait 0.1", READ, "state saved_last", "click-on Home", "state home", *M.OPEN, "state from_home", "quit"], STUDIO)
     c.ran_clean(run)
     empty = controls(run["empty"])
-    c("the worlds are at the top of the page, under the bar", empty[empty.index("Record the world") + 1:][:3] == ["Save", "New", "Your worlds"], empty)
+    c("the worlds are at the top of the page, under the bar", empty[empty.index("Record the world") + 1:][:4] == ["World", "Save", "New", "Your worlds"], empty)
     c("... with nothing in the list yet", listed(run["empty"]) == [] and says(run["empty"], "None yet"), listed(run["empty"]))
     c("... and a name to save under", run["empty"]["scene"] == "" and says(run["empty"], "world-01"), M.texts(run["empty"])[:8])
     c("Save makes a world of that name", worlds_in(folder) == ["first", "second"] and (run["first"]["scene"], run["first"]["status"]) == ("first", "Saved first."), run["first"]["status"])
@@ -407,7 +407,7 @@ def without_the_arm(c, root, port):
         run = simulate(folder, port, [
             "wait 0.3", *PA.ON_SCREEN_ONLY, *M.save_as("bench"),
             *M.OPEN_REAL_ARM, "click-on Follow live arm", "wait-for source Live 5", *try_it, "state live", "click-on Stop following", "wait-for source None 10",
-            *M.PICK_ARM, *M.SWITCH_ON[len(M.OPEN_REAL_ARM):], "wait-for have_ranges 1 10", *try_it, "state sliders", "click-on Stop: back to rest", "wait-for source None 20", *try_it, "state free", "quit"], STUDIO)
+            *M.PICK_ARM, *M.SWITCH_ON[len(M.OPEN_REAL_ARM):], "wait-for have_ranges 1 10", "wait 1", *try_it, "state sliders", "click-on Stop: back to rest", "wait-for source None 20", *try_it[1:], "state free", "quit"], STUDIO)
         c.ran_clean(run)
         for name, source, press in (("live", "Live", "Stop following"), ("sliders", "Edit", "Stop: back to rest")):
             state = run[name]
@@ -463,17 +463,17 @@ def not_left_while_recording(c, root, port):
     try_all = ["click-on World", "wait 0.1", "click-on two", "click-on Open", "click-on New", "click-on one", "click-on Copy", "click-on Rename", "click-on Delete", "wait 0.1"]
     run = simulate(folder, port, [
         "wait 0.3", *M.open_world("one"), *M.OPEN_REAL_ARM, "tick Move the real arm", *M.plays("wave"), *M.BOX, "click-on Play physics", "click-on Switch the motors on and play", "wait-for source ArmPlayback 10", "click-on Home", *try_all, "state playing",
-        *save_on_page("three"), "state another_name", *save_on_page("one"), "state saved", "click-on Home", "click-on Undo", "click-on Undo", "wait 0.1", "state undone", "click-on Stop: back to rest", "wait-for source None 30",
+        *save_on_page("three"), "state another_name", *save_on_page("one"), "state saved", "click-on Home", "click-on Undo", "click-on Undo", "click-on Undo", "wait 0.1", "state undone", "click-on Stop: back to rest", "wait-for source None 30",
         *M.PICK_ARM, "untick Move the real arm", "click-on Record by hand", "wait 0.3", *try_all, "state counting", "wait-for rec_live 1 10", "click-on Home", *try_all, "state by_hand", "key space", "wait-for source None 20", "wait 0.3",
         "click-on Home", "click-on Record the world", "wait 0.3", *try_all, "state recording", "key space", "wait 0.6",
-        "click-on Reset", "untick Physics", "click-on Play physics", "wait 0.3", "state on_screen", "click-on two", "click-on Open", "wait 0.1", "state asked", "click-on Do not save", "wait 0.1", READ, "state left", "quit"], STUDIO, timeout=150)
+        "click-on Reset", *M.PICK_ARM, *M.plays("wave"), "untick Physics", "click-on Play physics", "wait 0.3", "click-on World", "state on_screen", "click-on two", "click-on Open", "wait 0.1", "state asked", "click-on Do not save", "wait 0.1", READ, "state left", "quit"], STUDIO, timeout=150)
     c.ran_clean(run)
     c("the scenario looked while each was going on", [run["playing"]["source"], number(run["counting"], "countdown_left") > 0, run["by_hand"]["source"], run["recording"]["world_is_recorded"]] == ["ArmPlayback", True, "Record", "take-02"], [run[name]["source"] for name in ("playing", "counting", "by_hand", "recording")])
     for name in ("playing", "counting", "by_hand", "recording"):
         c(f"{name}: the world stays open", run[name]["scene"] == "one" and "?" not in run[name]["status"] and "Do not save" not in controls(run[name]), (run[name]["scene"], run[name]["status"]))
     c("it is not saved as another world", (run["another_name"]["scene"], run["another_name"]["status"]) == ("one", "Stop the recording first. It belongs to this world."), (run["another_name"]["scene"], run["another_name"]["status"]))
     c("... but as itself", (run["saved"]["scene_unsaved"], run["saved"]["status"]) == ("0", "Saved one."), run["saved"]["status"])
-    c("Undo takes back what was done in it, and not that it was opened", run["undone"]["scene"] == "one" and number(run["undone"], "undo_steps") == 2 and run["undone"]["source"] == "ArmPlayback", (run["undone"]["scene"], run["undone"]["undo_steps"], run["undone"]["status"]))
+    c("Undo takes back what was done in it, and not that it was opened", run["undone"]["scene"] == "one" and number(run["undone"], "undo_steps") == 1 and run["undone"]["source"] == "ArmPlayback", (run["undone"]["scene"], run["undone"]["undo_steps"], run["undone"]["status"]))
     c("nothing on the disk has moved", worlds_in(folder) == ["one", "two"] and recorded(folder, "one") == ["take-01.txt", "take-02.txt", "wave.txt"] and recorded(folder, "two") == ["wave.txt"], (worlds_in(folder), recorded(folder, "one"), recorded(folder, "two")))
     c("while only an arm on screen plays, Open asks at once whether to save", run["on_screen"]["jobs_going"] == "1" and "Do not save" in controls(run["asked"]), (run["on_screen"]["jobs"], run["asked"]["status"]))
     c("... and then opens the other", run["left"]["scene"] == "two" and run["left"]["jobs_on"] == "0", (run["left"]["scene"], run["left"]["jobs_on"]))

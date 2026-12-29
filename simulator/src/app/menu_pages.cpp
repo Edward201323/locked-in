@@ -7,6 +7,7 @@
 
 #include "../styles/studio/light_rig.h"
 #include "home_page.h"
+#include "playing.h"
 
 namespace {
 
@@ -111,7 +112,7 @@ void drawPinnedOfWorld(Column& column, PageContext& context) {
     WorldPlayer& player = context.sceneControls.player;
     drawPinnedMessage(column, {context.menu.pinnedOfWorld, false});
     if (!barIsShown(context)) {
-        if (player.isRecording() && column.wideButton("Stop and save the world", ButtonKind::Stop)) player.stopRecording();
+        if (player.isRecording() && column.wideButton("Stop and save the world", ButtonKind::Stop)) stopRecordingTheWorld(context.session, context.sceneControls);
         const char* const words = player.wantsFilmPicture() ? "Cancel" : "Close";
         if (player.isShown() && column.ui.button(column.left, column.y, column.width, kButtonHeight, "Close recording", {ButtonKind::Stop, true, theme::textSize, words})) {
             player.close();

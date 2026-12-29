@@ -208,6 +208,17 @@ def sliders_lead_and_change_nothing(c, root, port):
     c("... and is no change of the world", run["led"]["undo_steps"] == run["plays"]["undo_steps"] and run["led"]["scene_unsaved"] == run["plays"]["scene_unsaved"], (run["plays"]["undo_steps"], run["led"]["undo_steps"]))
     c("Reset takes the arm back too", abs(pan("reset") - pan("start")) < 1e-3, pan("reset"))
 
+    run = M.simulate(folder, port, [
+        *Y.open_scene("one"), "click-on SO-101", "wait 0.1", "state start", "slide Shoulder pan 1", "wait 0.2", "dragpart box 40 20", "wait 0.6", "state dragged", "wait 3", "state there", "click-on Undo", "wait 0.3", "state box_undone",
+        "click-on Undo", "wait 0.3", "state arm_undone", "click-on SO-101", "slide Shoulder pan 1", "wait 0.2", "click-on box", *M.typed("Part X", "40"), "click-on Undo", "wait 0.1", "state typed_undone", "wait 3", "state arrived", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    place, steps = lambda name: M.things(run[name])["box"].place, lambda name: M.number(run[name], "undo_steps") - M.number(run["start"], "undo_steps")
+    c("a thing can be dragged while the arm is still on its way", pan("start") < pan("dragged") < pan("there") - 5 and place("there") != place("start"), (pan("start"), pan("dragged"), pan("there")))
+    c("... which is one step to undo for each of the two", steps("there") == 2, steps("there"))
+    c("... of which the first undone is the thing's, and leaves the arm where it is", place("box_undone") == place("start") and pan("box_undone") == pan("there") and steps("box_undone") == 1, (place("box_undone"), pan("box_undone")))
+    c("... and the second the arm's", abs(pan("arm_undone") - pan("start")) < 1e-3 and steps("arm_undone") == 0, (pan("arm_undone"), steps("arm_undone")))
+    c("... and Undo while the arm is on its way lets it go on", place("typed_undone") == place("start") and pan("typed_undone") < pan("arrived") - 5 and abs(pan("arrived") - pan("there")) < 1e-3 and steps("arrived") == 1, (pan("typed_undone"), pan("arrived"), steps("arrived")))
+
 
 def first_touch_only_asks(c, root, port):
     """With "Move the real arm" on, the first touch of a slider or of the ball brings the question. Until it is answered nothing moves, neither the arm on screen nor

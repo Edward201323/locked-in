@@ -12,6 +12,7 @@ void pressPause(ArmSession& session, SceneControls& controls);
 void pressStep(SceneControls& controls);
 void pressReset(ArmSession& session, SceneControls& controls);
 void recordTheWorld(const MenuState& menu, const RecordingList& recordings, SceneControls& controls);
+void stopRecordingTheWorld(ArmSession& session, SceneControls& controls);
 void beginGrab(MenuState& menu, SceneControls& controls, const RecordingList& recordings, const Part& thing);
 void switchPhysics(MenuState& menu, SceneControls& controls);
 

@@ -409,7 +409,7 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
     } else if (keys.space && session.source != Source::RecordByHand && playCanBeUsed(menu, session, controls)) {
         const PlayState now = playStateOf(session, controls);
         const bool canPlay = now == PlayState::Paused || (now == PlayState::Idle && !editor.isBusy());
-        if (now == PlayState::Recording) controls.player.stopRecording();
+        if (now == PlayState::Recording) stopRecordingTheWorld(session, controls);
         if (now == PlayState::Going) pressPause(session, controls);
         if (canPlay) pressPlay(menu, session, recordings, controls);
     }
