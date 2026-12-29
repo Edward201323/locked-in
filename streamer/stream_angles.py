@@ -11,9 +11,16 @@ One sample is one UDP datagram of plain text, eight space-separated fields:
     seq  t  shoulder_pan  shoulder_lift  elbow_flex  wrist_flex  wrist_roll  gripper
 
 seq counts up from 0, t is Unix time in seconds, the five joint angles are in
-radians (0 = middle of the joint's calibrated travel) and gripper is 0-1
-(0 = closed). A recording holds the same lines plus a ninth field, the motor
-read time in milliseconds, under a few '#' comment lines.
+radians and gripper is 0-1 (0 = closed). A recording holds the same lines plus
+a ninth field, the motor read time in milliseconds, under a few '#' comment lines.
+
+An angle of 0 is the middle that MEASURED_WITH, the calibration of 5 December
+2026, gave the joint, and the gripper's 0 and 1 are its ends. REST and
+simulator/joint_map.txt were measured with it. A later calibration may find
+other ends and so another middle, but the same pose of the arm keeps the same
+numbers: a motor counts the same place on the arm alike, less the homing offset
+it stores. Only the turning wrist has no ends, so its 0 is what the last
+calibration made it.
 
 `replay --controls` is how the simulator's menu runs a replay: it then takes
 commands on standard input, one to a line, and says where it has got to on
@@ -45,9 +52,25 @@ import time
 
 HOST, PORT = "127.0.0.1", 18400
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
-CALIBRATION = (
-    pathlib.Path.home() / ".cache/huggingface/lerobot/calibration/teleoperators/so_leader/my_leader_arm.json"
+CALIBRATION = pathlib.Path(
+    os.environ.get("SO101_CALIBRATION")
+    or pathlib.Path.home() / ".cache/huggingface/lerobot/calibration/teleoperators/so_leader/my_leader_arm.json"
 )
+MEASURED_WITH = {
+    joint: {"id": number, "drive_mode": 0, "homing_offset": offset, "range_min": least, "range_max": most}
+    for number, (joint, offset, least, most) in enumerate(
+        (
+            ("shoulder_pan", -917, 789, 3333),
+            ("shoulder_lift", 1830, 861, 3023),
+            ("elbow_flex", -612, 826, 3041),
+            ("wrist_flex", -1268, 790, 3133),
+            ("wrist_roll", -1106, 0, 4095),
+            ("gripper", -1528, 2040, 3430),
+        ),
+        1,
+    )
+}
+TURN = 4096
 RECORDINGS = pathlib.Path(__file__).resolve().parent / "recordings"
 READ_RETRIES = 1
 STATUS_PERIOD = 0.5
@@ -97,32 +120,90 @@ def find_port() -> str:
         return ports[0]
     if not ports:
         sys.exit("No USB serial port found. Is the arm's controller board plugged in?")
-    sys.exit("Several serial ports found, pick one with --port:\n  " + "\n  ".join(ports))
+    sys.exit("Several arms are plugged in. Unplug all but one, or pick one with --port:\n  " + "\n  ".join(ports))
 
 
-def open_bus(port: str, handshake: bool = False):
-    """Connect to the arm without the configure step, so nothing is written to it.
+def moved_by(before: dict, now: dict) -> int:
+    """How much more a motor counts at the same place on the arm when its joint is calibrated as `now` instead of `before`."""
+    more = before["homing_offset"] - now["homing_offset"]
+    apart = (now["range_min"] + now["range_max"] - before["range_min"] - before["range_max"]) / 2
+    return more + TURN * round((apart - more) / TURN)
+
+
+def scale(name: str, calibration: dict) -> tuple[int, int]:
+    """The two counts of a motor between which the streamed value of its joint is worked out.
+
+    They are the ends that MEASURED_WITH gave the joint, wherever `calibration` found them.
+    """
+    joint = calibration[name]
+    if name == "wrist_roll":
+        return joint["range_min"], joint["range_max"]
+    first = MEASURED_WITH[name]
+    more = moved_by(first, joint)
+    return first["range_min"] + more, first["range_max"] + more
+
+
+def connect(port: str, handshake: bool, calibration: dict | None = None):
+    """Connect to an arm without the configure step, so nothing is written to it.
 
     The handshake pings every servo and raises if one is missing; reading does
-    not need it, driving the arm does.
+    not need it, driving the arm does. With a calibration the servos' normalized
+    readings are the streamed values, in degrees and percent.
     """
     from lerobot.motors import Motor, MotorCalibration, MotorNormMode
     from lerobot.motors.feetech import FeetechMotorsBus
 
-    if not CALIBRATION.exists():
-        sys.exit(f"No calibration at {CALIBRATION}. Run streamer/calibrate_leader.py first.")
-    saved = json.loads(CALIBRATION.read_text())
-    calibration = {name: MotorCalibration(**saved[name]) for name in JOINTS}
     motors = {
         name: Motor(
-            calibration[name].id,
+            MEASURED_WITH[name]["id"],
             "sts3215",
             MotorNormMode.RANGE_0_100 if name == "gripper" else MotorNormMode.DEGREES,
         )
         for name in JOINTS
     }
-    bus = FeetechMotorsBus(port=port, motors=motors, calibration=calibration)
+    read_as = {}
+    for name in JOINTS if calibration else ():
+        low, high = scale(name, calibration)
+        read_as[name] = MotorCalibration(**{**calibration[name], "range_min": low, "range_max": high})
+    bus = FeetechMotorsBus(port=port, motors=motors, calibration=read_as)
     bus.connect(handshake=handshake)
+    return bus
+
+
+def stored_in_motors(bus) -> dict:
+    """The calibration that the motors themselves hold, as LeRobot's file has it."""
+    offsets, lows, highs = (
+        bus.sync_read(register, normalize=False, num_retry=3)
+        for register in ("Homing_Offset", "Min_Position_Limit", "Max_Position_Limit")
+    )
+    return {
+        name: {
+            "id": MEASURED_WITH[name]["id"],
+            "drive_mode": 0,
+            "homing_offset": int(offsets[name]),
+            "range_min": int(lows[name]),
+            "range_max": int(highs[name]),
+        }
+        for name in JOINTS
+    }
+
+
+def open_bus(port: str, handshake: bool = False):
+    """Connect to the calibrated arm, to read it or, with the handshake, to drive it.
+
+    An arm is only driven if its motors hold the saved calibration: with that
+    of another arm it would go to other poses than it is told.
+    """
+    if not CALIBRATION.exists():
+        sys.exit(f"No calibration at {CALIBRATION}. Run streamer/calibrate_leader.py first.")
+    saved = json.loads(CALIBRATION.read_text())
+    bus = connect(port, handshake, saved)
+    if handshake and stored_in_motors(bus) != {name: saved[name] for name in JOINTS}:
+        bus.disconnect(disable_torque=False)
+        sys.exit(
+            "The arm was not moved, because its motors don't hold the saved calibration of the leader arm:"
+            " plug in the leader arm, or calibrate it with streamer/calibrate_leader.py."
+        )
     return bus, saved
 
 
