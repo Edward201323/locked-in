@@ -173,6 +173,23 @@ def one_arm_of_it_as_a_job(c, root, port):
     c("it ends where the other arm did", A.apart(A.poses(run_job["end"])[A.THREE], A.poses(run["recorded"])[A.TWO]) < 3, (A.poses(run_job["end"])[A.THREE], A.poses(run["recorded"])[A.TWO]))
 
 
+def two_arms_never_share_a_name(c, root, port):
+    folder = M.make_folder(root, "names", {})
+    Y.write_scene(folder, "world", [], usual=(*A.arms({A.ONE: ("",), A.TWO: ("sliders",)}), A.TABLE))
+    call_it = lambda name: [M.PART_NAME, "wait 0.1", f"type ^{name}", "wait 0.1"]
+    run = M.simulate(folder, port, [
+        *Y.open_scene("world"), *R.ON_SCREEN_ONLY, f"click-on {A.TWO}", "wait 0.1", *call_it(A.ONE), "state taken", "key enter", "wait 0.1", "state kept",
+        "state start", *RECORD, "wait 0.2", "slide Shoulder pan 0.85", "wait 3", "state moved", *STOP, "click-on Reset", "wait 0.2", f"click-on {A.TWO}", "wait 0.1", *M.plays("take-01"), "state given",
+        "click-on Play physics", "wait 5", "state played", "click-on Reset", "wait 0.2", *call_it("left arm"), "key enter", "wait 0.1", "state free", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    on_screen(c, run)
+    c("a name that another arm has is refused, and it is said why", run["taken"]["status"] == f"There is already an arm called {A.ONE}. Pick another name.", run["taken"]["status"])
+    c("... and the arm keeps its own", set(A.poses(run["taken"])) == set(A.poses(run["kept"])) == {A.ONE, A.TWO}, run["kept"]["arm_poses"])
+    c("the one that was moved moved", A.apart(A.poses(run["moved"])[A.TWO], A.poses(run["start"])[A.TWO]) > 30, A.poses(run["moved"]))
+    c("given the recording it moves as it did", A.apart(A.poses(run["played"])[A.TWO], A.poses(run["moved"])[A.TWO]) < 3, (A.jobs(run["given"]), A.poses(run["played"]), A.poses(run["moved"])))
+    c("a free name is taken", set(A.poses(run["free"])) == {A.ONE, "left arm"}, run["free"]["arm_poses"])
+
+
 def as_a_video(c, root, port):
     """Every picture of the film is one thirtieth or sixtieth of a second of the recording, however long the drawing takes."""
     folder, opened = busy(root, "video")
@@ -255,7 +272,7 @@ def with_grab(c, root, port):
     on_screen(c, run)
 
 
-SCENARIOS = [replay_and_run_again, is_locked_meanwhile, one_that_was_cut_off, recorded_with_the_sliders, one_arm_of_it_as_a_job, as_a_video, only_what_was_made_on_the_tied_arm_reaches_the_real_one, with_grab]
+SCENARIOS = [replay_and_run_again, is_locked_meanwhile, one_that_was_cut_off, recorded_with_the_sliders, one_arm_of_it_as_a_job, two_arms_never_share_a_name, as_a_video, only_what_was_made_on_the_tied_arm_reaches_the_real_one, with_grab]
 
 
 if __name__ == "__main__":

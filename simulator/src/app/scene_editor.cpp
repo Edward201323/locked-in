@@ -174,10 +174,13 @@ int SceneEditor::takeIdsForWorld() {
 }
 
 bool SceneEditor::refusesToChange() {
-    if (!cannotChange()) {
-        if (physicsIsInUse()) physics_.reset();
-        return false;
-    }
+    if (refusesAsWorldIsLocked()) return true;
+    if (physicsIsInUse()) physics_.reset();
+    return false;
+}
+
+bool SceneEditor::refusesAsWorldIsLocked() {
+    if (!cannotChange()) return false;
     const std::string howToFreeArm = session_.howToFreeArm();
     const std::string howToEndRecording = howToFreeArm.empty() ? "Press \"Stop and save\" first." : howToFreeArm;
     notice = {isBorrowed() ? "This is the world of a recording. Press \"Reset\" to have yours back."
@@ -581,6 +584,11 @@ bool SceneEditor::isTaken(const std::string& name) const {
     return std::any_of(layout_.parts.begin(), layout_.parts.end(), [&](const Part& part) { return part.name == name; });
 }
 
+bool SceneEditor::isNameOfAnotherArm(const Part& arm, const std::string& name) const {
+    return arm.robot && std::any_of(layout_.parts.begin(), layout_.parts.end(),
+                                    [&](const Part& other) { return other.robot && other.id != arm.id && other.name == name; });
+}
+
 std::string SceneEditor::nameFor(const std::string& base) const {
     for (int number = isTaken(base) ? 2 : 1;; ++number) {
         const std::string name = base + "-" + std::to_string(number);
@@ -645,7 +653,7 @@ std::optional<Part> SceneEditor::inReachOf(const Part& arm, Part part) {
 }
 
 std::optional<Part> SceneEditor::newPartOf(PartShape shape) {
-    if (!hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot()) || refusesToChange()) return std::nullopt;
+    if (!hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot()) || refusesAsWorldIsLocked()) return std::nullopt;
     const ShapeStart start = startOf(shape);
     Part part;
     part.shape = shape;
@@ -684,7 +692,7 @@ bool SceneEditor::addWhereItIsUseful(const Part& part) {
 void SceneEditor::addShape(PartShape shape) {
     const size_t colorBefore = nextColor_;
     const std::optional<Part> part = newPartOf(shape);
-    if (!part || !addWhereItIsUseful(*part)) nextColor_ = colorBefore;
+    if (!part || refusesToChange() || !addWhereItIsUseful(*part)) nextColor_ = colorBefore;
 }
 
 void SceneEditor::lampIsLit(bool isLit) {

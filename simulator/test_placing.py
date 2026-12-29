@@ -178,6 +178,25 @@ def it_can_be_turned_and_let_go(c, root, port):
         c(f"{name}: lets go of it", held[f"before_{name}"].is_there and not held[name].is_there and not any(part.startswith("cup") for part in M.things(run[name])), (held[f"before_{name}"], held[name]))
 
 
+def taken_in_hand_while_physics_is_on(c, root, port):
+    folder, opened = begin(root, "in-play", [block("falls", 20, -15, up=30)])
+    play, pause = ["click-on Play physics", "wait 1.5"], ["click-on Pause physics", "wait 0.1"]
+    take = {"home": ["click-on Home", *M.BOX[:1]], "toolbox": ["click-on Toolbox", "click-on Box"]}
+    steps = [step for name, way in take.items() for mode in ("playing", "paused") for step in (
+        *play, *(pause if mode == "paused" else []), f"state {name}_{mode}_before", *way, *shown(45, -25, TOP, f"{name}_{mode}_held"), "key esc", "wait 0.1", f"state {name}_{mode}_let_go", "click-on Reset", "wait 0.1")]
+    run = M.simulate(folder, port, [*opened, *steps, *play, "click-on Toolbox", "click-on Box", *shown(45, -25, TOP, "last_held"), *put("put_down"), "quit"], M.STUDIO)
+    c.ran_clean(run)
+    height = lambda state: Y.places(run[state])["falls"].z
+    for name in take:
+        for mode in ("playing", "paused"):
+            before, held, let_go = (f"{name}_{mode}_{when}" for when in ("before", "held", "let_go"))
+            c(f"{name}, {mode}: the block has fallen, and a new thing is in hand", height(before) < height("start") - 0.1 and Held(run[held]).is_there, (height("start"), height(before), Held(run[held])))
+            c(f"{name}, {mode}: Esc lets go of it, and the world goes on as it was", not Held(run[let_go]).is_there and run[held]["physics"] == run[let_go]["physics"] == mode and abs(height(let_go) - height(before)) < 0.002, (run[let_go]["physics"], height(before), height(let_go)))
+            c(f"{name}, {mode}: nothing was added", run[let_go]["parts"] == run["start"]["parts"] and undos(run, let_go) == undos(run, "start"), run[let_go]["parts"])
+    c("put down it resets physics, and stands where it was shown", run["last_held"]["physics"] == "playing" and run["put_down"]["physics"] == "off" and at(run, "put_down", "box-1") == Held(run["last_held"]).place, (run["put_down"]["physics"], Held(run["last_held"])))
+    c("... and what had fallen is back", height("put_down") == height("start"), (height("start"), height("put_down")))
+
+
 def the_arrows(c, root, port):
     """Each slides the picked thing along its own line, and stops at what is in the way."""
     folder, opened = begin(root, "arrows", [block("a", 20, -10), block("wall", 32, -10, size=(2, 10, 8)), block("lid", 45, 15, size=(4, 4, 4))])
@@ -297,7 +316,7 @@ def in_the_other_look(c, root, port):
         c(f"{style}: much of the picture turned green", green_pixels(folder / "with.png") > green_pixels(folder / "without.png") + 300, (green_pixels(folder / "with.png"), green_pixels(folder / "without.png")))
 
 
-SCENARIOS = [a_dragged_thing_climbs, what_a_dragged_thing_does_not_climb, over_the_edge_of_the_table, a_new_thing_follows_the_mouse, it_can_be_turned_and_let_go, the_arrows, the_arrows_of_turned_things, in_the_other_look]
+SCENARIOS = [a_dragged_thing_climbs, what_a_dragged_thing_does_not_climb, over_the_edge_of_the_table, a_new_thing_follows_the_mouse, it_can_be_turned_and_let_go, taken_in_hand_while_physics_is_on, the_arrows, the_arrows_of_turned_things, in_the_other_look]
 
 
 if __name__ == "__main__":

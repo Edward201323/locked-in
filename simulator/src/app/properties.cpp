@@ -568,8 +568,11 @@ void drawPartName(Column& column, double top, BuildState& build, SceneEditor& ed
     if (result == FieldResult::Cancelled) build.partNameField = build.partNameBefore;
     if (build.partNameField == shownBefore) return;
     Part renamed = part;
-    renamed.name = trimSpaces(build.partNameField);
+    const std::string typed = trimSpaces(build.partNameField);
+    const bool isTaken = typed != build.partNameBefore && editor.isNameOfAnotherArm(part, typed);
+    renamed.name = isTaken ? build.partNameBefore : typed;
     if (!renamed.name.empty()) editor.changeSelected(renamed, kPartNameField);
+    if (isTaken) editor.notice = {"There is already an arm called " + typed + ". Pick another name.", true};
 }
 
 }

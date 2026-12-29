@@ -82,6 +82,7 @@ public:
     bool physicsIsInUse() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
     bool recordingIsGoingOn() const { return session_.recordingIsGoingOn() || physics_.isRecording(); }
     bool refusesToChange();
+    bool isNameOfAnotherArm(const Part& arm, const std::string& name) const;
     bool refusesAsRecordedArmHasToStay(const SceneLayout& after);
     bool isLocked(const Part& part) const;
     // The arm on the table the program starts with.
@@ -210,6 +211,7 @@ private:
 
     bool isBusyWithSomethingElse();
     bool refusesAsRecordingIsGoingOn();
+    bool refusesAsWorldIsLocked();
     bool refusesTakenName(const std::string& name);
     void worldIsCalled(const std::string& from, const std::string& to);
     void clearScene();
