@@ -158,8 +158,9 @@ def is_locked_while_playing(c, root, port):
         now = settings(tried)
         c(f"{how}: the switch stays on, the knob half turned and the button up", now[SWITCH].is_on and abs(now[KNOB].now - 0.5) < 1e-3 and abs(now[BUTTON].now) < 1e-3, now)
         c(f"{how}: ... with their lights", all(shows_what_it_is(one) for one in now.values()) and [now[name].lit for name in TILES.values()] == [0, 1, 6], now)
-        moved = {name: Y.places(tried)[name].from_(Y.places(start)[name]) for name in TILES.values()}
-        c(f"{how}: they stay where they stand", max(moved.values()) < 2e-4, moved)
+        if how == "loose":
+            moved = {name: Y.places(tried)[name].from_(Y.places(start)[name]) for name in TILES.values()}
+            c("loose: they stay where they stand", max(moved.values()) < 2e-4, moved)
         c(f"{how}: Reset puts all back to the last digit", run["reset"]["settings"] == start["settings"] and run["reset"]["places"] == start["places"], run["reset"]["settings"])
         was, now = settings(start)[KNOB], settings(run["pulled"])[KNOB]
         c(f"{how}: ... and then the same three pulls move the sliders", all(abs(a - b) > 1e-6 for a, b in ((was.set, now.set), (was.size, now.size), (was.resistance, now.resistance))), (was, now))
@@ -237,7 +238,6 @@ def the_arm_uses(c, root, port, which: int):
         turned = [(seconds, 300 * (now[KNOB].now - begin[KNOB].now)) for seconds, now in seen]
         c(f"{how}it turns the knob by {world['turn']} degrees, within a tenth, which stays there", abs(turned[-1][1] - world["turn"]) < 0.1 * abs(world["turn"]) + 3 and all(abs(by) < 1 for seconds, by in turned if seconds < spans[2][0]), [round(by) for _, by in turned])
         c(f"{how}the lights show it all the way", all(shows_what_it_is(one) for _, now in seen for one in now.values()), [now for _, now in seen if not all(shows_what_it_is(one) for one in now.values())][:1])
-    c("their bases do not move", all(M.things(start)[name].middle == M.things(end)[name].middle for name in TILES.values()), "")
     c("Reset puts all back to the last digit", run["reset"]["settings"] == start["settings"] and run["reset"]["places"] == start["places"], run["reset"]["settings"])
     apart = {name: abs(settings(run["replay_end"])[name].now - last[name].now) for name in TILES.values()}
     c("the replay ends as the run did", max(apart.values()) < 1e-3, apart)

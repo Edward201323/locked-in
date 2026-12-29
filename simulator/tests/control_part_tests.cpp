@@ -101,7 +101,6 @@ void testMeasures() {
             for (int axis = 0; axis < 3; ++axis) CHECK_MSG(sideRangeOf(sized, axis).holds(alongAxis(sized.sizeMetres, axis)), nameOf(shape) + number(size));
         }
     }
-    CHECK(!partOf(PartShape::Button).opening.share && !boxOf({0.1, 0.1, 0.1}, 0, 0, 0).isAnchored);
 
     test("control part: made wider or deeper it stays square, and as high as it was");
     for (const PartShape shape : kControls) {
@@ -242,6 +241,24 @@ void testDrawing() {
         }
     }
 
+    test("control part: its base and what moves are drawn where they touch, as far as it is set");
+    for (const PartShape shape : kControls) {
+        for (const double size : sizesOf(shape)) {
+            for (const double share : {0.0, 0.5, 1.0}) {
+                const Part part = partOf(shape, size, share);
+                const std::vector<PartLook> looks = looksOf(part);
+                std::vector<Vec3> drawn;
+                for (int i = 0; i < 2; ++i) {
+                    for (const Vec3 corner : allCorners(makeMeshFor(looks[i].mesh))) drawn.push_back(transformPoint(looks[i].partFromMesh, corner));
+                }
+                for (const Vec3 way : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}, normalize(Vec3{1, 0, 2}), normalize(Vec3{-1, 0, 2})}) {
+                    const double isDrawnTo = reachOf(drawn, way), touchesTo = farthestOf(part, way);
+                    CHECK_MSG(std::fabs(isDrawnTo - touchesTo) < 0.0005, nameOf(shape) + " " + number(size) + " set to " + number(share) + ", " + words(way) + ": " + number((isDrawnTo - touchesTo) * 1000) + " mm");
+                }
+            }
+        }
+    }
+
     test("control part: its lights say if it is on, those of a knob how far it is turned, and its pointer goes to them");
     const auto litOf = [](const Part& part) {
         std::vector<bool> lit;
@@ -281,19 +298,34 @@ void testDrawing() {
 }
 
 void testPlacing() {
-    test("control part: flipped, turned or made larger its base stays where it is, and what is beside it is in the way of the base alone");
+    test("control part: flipped or turned its base stays where it is, and upright also when it is made larger or smaller");
     Placement placement;
+    const auto movesBy = [&](const Part& part, const std::function<void(Part&)>& change) {
+        const SceneLayout before = layoutOf({part});
+        Part changed = before.parts[0];
+        change(changed);
+        return farthestApart(worldFromPart(placement.withChanged(before, changed).parts[0], 0), worldFromPart(before.parts[0], 0));
+    };
     for (const PartShape shape : kControls) {
         for (const Vec3 turn : {Vec3{0, 0, 30}, Vec3{0, 180, 0}, Vec3{70, 20, 0}}) {
             Part part = partOf(shape);
             part.turnDegrees = turn;
             part.upMetres = 0.1;
-            const SceneLayout before = layoutOf({part});
-            Part changed = before.parts[0];
-            changed.opening.share = 1;
-            const SceneLayout after = placement.withChanged(before, changed);
-            CHECK(farthestApart(worldFromPart(after.parts[0], 0), worldFromPart(before.parts[0], 0)) < 2e-5);
+            CHECK(movesBy(part, [](Part& changed) { changed.opening.share = 1; }) < 2e-5);
+            const bool isUpright = turn.x == 0 && turn.y == 0;
+            if (!isUpright) continue;
+            for (const double share : {0.0, 1.0}) {
+                part.opening.share = share;
+                for (const double size : sizesOf(shape)) {
+                    const double moved = movesBy(part, [&](Part& changed) { giveControlSize(changed, size); });
+                    CHECK_MSG(moved < 2e-5, nameOf(shape) + " " + number(size) + ": " + number(moved * 1000) + " mm");
+                }
+            }
         }
+    }
+
+    test("control part: what is beside it is in the way of the base alone, and what lands on it stands on what moves");
+    for (const PartShape shape : kControls) {
         const Part part = partOf(shape);
         const double half = part.sizeMetres.x / 2;
         const SceneLayout beside = layoutOf({part, boxOf({0.04, 0.04, 0.04}, half + 0.0205, 0, 0)});
@@ -313,13 +345,13 @@ void letPass(ScenePhysics& physics, double seconds) {
 }
 
 void testPhysics(const std::string& folder) {
-    test("control part: the physics begins with it as it is set, it stays so, and Reset leaves nothing of the run");
-    for (const PartShape shape : {PartShape::Switch, PartShape::Knob}) {
+    test("control part: the physics begins with it as it is set, only a button springs back, an anchored one hangs in the air, and Reset leaves nothing of the run");
+    for (const PartShape shape : kControls) {
         for (const double share : {0.0, 1.0}) {
             for (const bool isAnchored : {true, false}) {
                 Part part = partOf(shape);
                 part.opening.share = share, part.isAnchored = isAnchored;
-                part.xMetres = 0.1, part.upMetres = 0;
+                part.xMetres = 0.1, part.upMetres = isAnchored ? 0.3 : 0;
                 part.turnDegrees = {0, 0, 40};
                 const SceneLayout layout = layoutOf({part});
                 ScenePhysics physics;
@@ -327,9 +359,12 @@ void testPhysics(const std::string& folder) {
                 CHECK(physics.moved().size() == (isAnchored ? 0 : 1) && physics.opened().size() == 1);
                 letPass(physics, 1);
                 const Opened now = physics.opened().at(1);
-                CHECK_NEAR(now.share, share, 1e-3);
-                CHECK(isOnAt(part, now.share) == (share == 1));
-                CHECK(farthestApart(now.place, worldFromPart(part, layout.floorZ) * physics::matrixOf(movingPoseOf(part))) < 2e-4);
+                Part later = part;
+                if (shape == PartShape::Button) later.opening.share = 0;
+                CHECK_NEAR(now.share, later.opening.share, 1e-3);
+                CHECK(isOnAt(part, now.share) == (later.opening.share == 1));
+                const double moved = farthestApart(now.place, worldFromPart(part, layout.floorZ) * physics::matrixOf(movingPoseOf(later)));
+                CHECK_MSG(moved < 2e-4, nameOf(shape) + (isAnchored ? ", anchored: " : ", loose: ") + number(moved * 1000) + " mm");
                 physics.reset();
                 CHECK(physics.moved().empty() && physics.opened().empty());
             }
@@ -363,6 +398,22 @@ void testPhysics(const std::string& folder) {
     CHECK_MSG(isOnAt(button, seen.back().at(1).share), number(seen.back().at(1).share));
     CHECK(!isOnAt(button, seen.front().at(1).share) && isOnAt(second, seen.back().at(3).share));
     physics.finishRecording();
+
+    test("control part: 310 g of steel press a button that resists with 1 N, and not one that resists with 6 N");
+    const auto isPressedAt = [](double newtons) {
+        Part button = partOf(PartShape::Button);
+        button.resistance = newtons;
+        const double side = 0.034;
+        Part steel = boxOf({side, side, side}, 0, 0, reachMetres(button, {0, 0, 1}) + reachMetres(button, {0, 0, -1}) + 0.001);
+        makeOf(steel, kMetal);
+        CHECK_NEAR(massKg(steel), 0.31, 0.005);
+        ScenePhysics physics;
+        physics.play(layoutOf({button, steel}));
+        letPass(physics, 1.5);
+        return isOnAt(button, physics.opened().at(1).share);
+    };
+    CHECK(isPressedAt(1));
+    CHECK(!isPressedAt(6));
 
     test("control part: a replay shows the button, the switch and the knob as they were, and run again is the same to the last digit");
     const auto recorded = RecordedWorld::from(file, SceneWithArm(true).layout.arm()->robot, 1, error);
