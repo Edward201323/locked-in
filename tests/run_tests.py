@@ -35,6 +35,7 @@ What runs, in order:
     arm physics           simulator/test_play_arm.py: the arm with its motors in that physics, and that the real one is sent the same with it on and off
     loose arms            simulator/test_play_loose.py: SO-101s that nobody anchored: they stand, tip over, and are shown where they lie
     things that open      simulator/test_openables.py: a box with a lid, a cabinet with a door and one with a drawer, added, changed, saved, and opened by the arm
+    controls              simulator/test_controls.py: a push button, a switch and a knob, added, changed, saved, used by the arm, recorded and shown again
     real grip             simulator/test_real_grip.py: the gripper on screen holds things while it follows the real arm, here a pretend one, which closes on air
     touches               simulator/test_touches.py: where things touch and how hard they press, drawn over the picture and said in the menu
     color and mass        simulator/test_color_and_mass.py: the color of each SO-101 and the mass of each thing, set in Properties, saved, and seen or felt
@@ -83,6 +84,7 @@ def main() -> int:
         ("arm physics", [[PYTHON, str(SIM / "test_play_arm.py")]]),
         ("loose arms", [[PYTHON, str(SIM / "test_play_loose.py")]]),
         ("things that open", [[PYTHON, str(SIM / "test_openables.py")]]),
+        ("controls", [[PYTHON, str(SIM / "test_controls.py")]]),
         ("real grip", [[PYTHON, str(SIM / "test_real_grip.py")]]),
         ("touches", [[PYTHON, str(SIM / "test_touches.py")]]),
         ("color and mass", [[PYTHON, str(SIM / "test_color_and_mass.py")]]),
@@ -102,7 +104,7 @@ def main() -> int:
     if names:
         suites = [suite for suite in suites if suite[0] in ("build", *names)]
     if "--no-menu" in sys.argv:
-        suites = [suite for suite in suites if suite[0] not in ("menu", "layout", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms", "things that open", "touches", "color and mass", "several arms", "grab", "recordings", "alone")]
+        suites = [suite for suite in suites if suite[0] not in ("menu", "layout", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms", "things that open", "controls", "touches", "color and mass", "several arms", "grab", "recordings", "alone")]
     # The path tracer's tests keep the chip so busy that the arm in the menu's tests comes late, and the moving picture, which they test, is coarser beside others.
     for_later = [name for name, _ in suites if name in ("path tracer", "alone")] if os.environ.get("SO101_HAS_TURN") == "shared" else []
     suites = [suite for suite in suites if suite[0] not in for_later]

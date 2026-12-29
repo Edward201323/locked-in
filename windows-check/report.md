@@ -23,25 +23,14 @@ Local branch `windows-rest`, on top of `64c80aa`: heaps come to rest, and things
 
 **What moves differently:** all in which something stands on an edge or a corner, or leans over one. `--mark` is 10084638452081876631 here and `--mark hinges` 10070200227035428467. The second one changes too, as in 2 % of all positions the lowest corner of a piece of the arm did not count. Of the 17 runs of the real arm 15 are the same in every digit. In the other two a joint is off from before by at most 0.14 and 0.19 degrees.
 
-## Still to do: odd starts and what else is known to go wrong
-Nothing of this is begun. In this order:
-1. **Thin sticks and rods get out of a closed box.** Four of one shape in a box of 6 cm inside, for half a second, bounce 1. Of 1,000, before the change to hard hits / after it / now:
+## Odd starts
+Done on the branch `odd-starts`, with all numbers in `report-odd-starts.md`: thin sticks and rods stay in a closed box, a lid that swings shut stops at what lies in its way, and an arm that begins inside a box, the table or another arm comes out calmly. The old test of the lid judged rightly: things did go through it.
 
-   | Speed | stick 2 x 2 x 14 mm | rod 3 x 14 mm |
-   |---|---|---|
-   | 1 m/s | 0 / 1 / 1 | 390 / 0 / 0 |
-   | 2 m/s | 0 / 0 / 0 | 704 / 0 / 0 |
-   | 5 m/s | 19 / 16 / 16 | 809 / 141 / 161 |
-   | 10 m/s | 113 / 130 / 118 | 828 / 442 / 490 |
-   | 20 m/s, slow spin | 132 / 396 / 380 | 812 / 600 / 625 |
-   | 20 m/s, 500 radians/s | 185 / 382 / 396 | 834 / 594 / 645 |
+## Long planks
+Done on the branch `long-planks`, with all numbers in `report-long-planks.md`: long planks in one row that hit hard gain no energy any more, neither loose ones nor ones on hinges. One case is left, a plank that falls on others lying on the floor. Its cure is on `long-planks-slow`, as it costs time in every heap.
 
-   So for sticks at 20 m/s **the change to hard hits made it worse**. The faster physics did not. Things of 1 cm, balls of 4 mm and flat things of 2 mm stay in (at most 2 of 1,000 get out), which `physics_tests fast` checks.
-2. **A lid that swings shut on a loose thing. Unproven.** A test said that the thing goes through in 336 of 1,200 with the lid's edge at 5 m/s and in about 1,020 at 20 m/s, as often before the faster physics. Nobody has looked yet whether that test judges rightly, so it is not in the tree.
-3. An arm that begins inside a box is thrown in 1 to 2 of 60 random scenes.
-4. An arm that begins pressed into the table moves too fast at first.
-5. Two mixed heaps, 342868508938759 and 459600699747451, where a light ball goes below the floor under something several hundred times as heavy.
-6. Last: long planks in one row that hit hard gain a little energy in 9 of 200 tries, 0.067 J at most. If the cure slows every scene by more than 2 %, leave it.
+## Still to do
+1. Two mixed heaps, 342868508938759 and 459600699747451, where a light ball goes below the floor under something several hundred times as heavy.
 
 **A known weak point, left as it is:** about 1 heap of 1 m things in 700 never comes to rest (11 of 7,500 others and 1 of the 2,000 starts of the test's heap are awake after 50 s). Something in it shivers on the spot at 1 to 4 mm/s, and 3 mm/s counts as still. Before the cure it was 79 and 12.
 

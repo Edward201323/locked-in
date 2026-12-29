@@ -100,6 +100,7 @@ private:
     Depth depthOf(const Body& body, const Body& other) const;
     bool standsOn(const Part& part, const Part& other);
     bool standsOn(const Part& part, const Body& other);
+    bool standsOnAnything(const SceneLayout& layout, const Part& part);
     using StandsOnIt = std::function<bool(const Part& part)>;
     std::vector<int> carriedBy(const SceneLayout& layout, int partId, bool goesDown, const StandsOnIt& standsOnIt);
     void openAndTakeAlong(const Part& before, const SceneLayout& layoutBefore, SceneLayout& after);

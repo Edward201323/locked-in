@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "../control_part.h"
+#include "../moving_piece.h"
 #include "../openable_part.h"
 #include "../part_looks.h"
 #include "../styles/studio/light_rig.h"
@@ -135,12 +137,13 @@ void drawRotation(Column& column, SceneEditor& editor) {
 
 void drawTransform(Column& column, SceneEditor& editor, const ArmSession& session) {
     const bool isRobot = editor.selected()->shape == PartShape::Robot;
-    if (!isRobot) drawSize(column, editor);
+    const bool hasOwnSides = !isRobot && !isControl(*editor.selected());
+    if (hasOwnSides) drawSize(column, editor);
     drawPosition(column, editor);
     drawRotation(column, editor);
     column.y += 2;
     Part kept = *editor.selected();
-    if (!isRobot) {
+    if (hasOwnSides) {
         if (column.ui.toggle(column.left, column.y, column.width, "Keep proportions", kept.keepsProportions, !editor.cannotChange())) {
             editor.changeSelected(kept, kWholeEdit);
         }
@@ -215,17 +218,30 @@ int drawChoice(Column& column, const std::string& label, const std::vector<std::
     return picked;
 }
 
-const char* nameOfWhatOpens(const Part& part) {
-    return part.shape == PartShape::BoxWithLid ? "Lid" : part.shape == PartShape::CabinetWithDoor ? "Door" : "Drawer";
+const char* nameOfMovingPiece(const Part& part) {
+    switch (part.shape) {
+        case PartShape::BoxWithLid:
+            return "Lid";
+        case PartShape::CabinetWithDoor:
+            return "Door";
+        case PartShape::CabinetWithDrawer:
+            return "Drawer";
+        case PartShape::Button:
+            return "Cap";
+        case PartShape::Switch:
+            return "Lever";
+        default:
+            return "Knob";
+    }
 }
 
 // One that opens has two colors. The swatches and the sliders change that of the piece that is picked above them.
 PartColor& colorToChange(const BuildState& build, Part& part) {
-    return isOpenable(part) && build.colorsWhatOpens ? part.opening.color : part.color;
+    return hasMovingPiece(part) && build.colorsWhatOpens ? part.opening.color : part.color;
 }
 
 void drawColoredPiece(Column& column, BuildState& build, const Part& part) {
-    const int picked = drawChoice(column, "Color of", {"Frame", nameOfWhatOpens(part)}, build.colorsWhatOpens, true);
+    const int picked = drawChoice(column, "Color of", {isControl(part) ? "Base" : "Frame", nameOfMovingPiece(part)}, build.colorsWhatOpens, true);
     if (picked >= 0) build.colorsWhatOpens = picked == 1;
 }
 
@@ -325,6 +341,54 @@ void drawOpening(Column& column, SceneEditor& editor) {
         changed.opening.hingeSide = side == 0 ? physics::HingeSide::Left : physics::HingeSide::Right;
         editor.changeSelected(changed, kWholeEdit);
     }
+}
+
+std::string stateOfControl(const Part& part, double share) {
+    const std::string onOrOff = isOnAt(part, share) ? "On" : "Off";
+    return part.shape == PartShape::Knob ? onOrOff + formatted(", turned %.0f°", angleOf(part, share) / kRadiansPerDegree + 0.0) : onOrOff;
+}
+
+void drawControl(Column& column, SceneEditor& editor, const ScenePhysics& physics) {
+    const Part part = *editor.selected();
+    const auto moved = physics.opened().find(part.id);
+    lineLabel(column, "Now");
+    column.ui.textEndingAt(column.left + column.width, column.y, kLineHeight,
+                           stateOfControl(part, moved != physics.opened().end() ? moved->second.share : part.opening.share), theme::textSize, theme::ink);
+    column.y += kLineHeight;
+    if (part.shape == PartShape::Switch) {
+        const int picked = drawChoice(column, "Set to", {"Off", "On"}, isOnAt(part, part.opening.share), !editor.cannotChange());
+        if (picked >= 0) {
+            Part changed = *editor.selected();
+            changed.opening.share = picked;
+            editor.changeSelected(changed, kWholeEdit);
+        }
+    }
+    if (part.shape == PartShape::Knob) {
+        const double degrees = controlFormOf(part).highest / kRadiansPerDegree;
+        drawPartSlider(
+            column, editor, kPartControlTurn, "Turned", [](const Part& part) { return part.opening.share; },
+            [=](Part& part, double fraction) { part.opening.share = std::clamp(std::round(fraction * degrees) / std::round(degrees), 0.0, 1.0); },
+            [=](const Part& part) { return formatted("%.0f°", part.opening.share * degrees); });
+    }
+    const auto shareIn = [](const Range& range, double value) { return (value - range.low) / (range.high - range.low); };
+    const auto valueAt = [](const Range& range, double fraction, double step) {
+        return range.nearestTo(roundedTo(range.low + fraction * (range.high - range.low), step));
+    };
+    const Range sides = sideRangeOf(part, 0), resistances = resistanceRangeOf(part);
+    const double around = part.sizeMetres.x - controlSizeOf(part), kSizeStep = 0.0005;
+    const Range sizes{sides.low - around, sides.high - around};
+    const char* const sizeName = part.shape == PartShape::Button ? "Cap width" : part.shape == PartShape::Switch ? "Lever height" : "Knob width";
+    drawPartSlider(
+        column, editor, kPartControlSize, sizeName, [=](const Part& part) { return shareIn(sizes, controlSizeOf(part)); },
+        [=](Part& part, double fraction) { giveControlSize(part, valueAt(sizes, fraction, kSizeStep)); },
+        [](const Part& part) { return formatted("%.1f mm", controlSizeOf(part) * 1000); }, HowFar::AsFarAsItFits);
+    const bool turns = part.shape == PartShape::Knob;
+    const double shownPerUnit = turns ? 100 : 1, step = turns ? 0.0005 : 0.05;
+    drawPartSlider(
+        column, editor, kPartResistance, "Resistance", [=](const Part& part) { return shareIn(resistances, part.resistance); },
+        [=](Part& part, double fraction) { part.resistance = valueAt(resistances, fraction, step); },
+        [=](const Part& part) { return formatted("%.2f", part.resistance * shownPerUnit) + (turns ? " N cm" : " N"); });
+    if (part.shape == PartShape::Button) column.note("It springs back when nothing presses it.");
 }
 
 void drawGridBox(Column& column, SceneEditor& editor) {
@@ -554,13 +618,14 @@ void drawProperties(Column& column, PageContext& context) {
         section("Move", [&](Column& lines) { drawMoveSection(lines, context); }, {showsLoad ? "Load" : ""});
     }
     section("Appearance", [&](Column& lines) {
-        if (!isRobot) drawMaterial(lines, build, editor);
-        if (isOpenable(*editor.selected())) drawColoredPiece(lines, build, *editor.selected());
+        if (hasMaterial(*editor.selected())) drawMaterial(lines, build, editor);
+        if (hasMovingPiece(*editor.selected())) drawColoredPiece(lines, build, *editor.selected());
         drawSwatches(lines, build, editor);
         if (build.showsColorSliders) drawColorSliders(lines, build, editor);
         if (!isRobot) drawGridBox(lines, editor);
     });
     if (isOpenable(*editor.selected())) section("Opening", [&](Column& lines) { drawOpening(lines, editor); });
+    if (isControl(*editor.selected())) section("Setting", [&](Column& lines) { drawControl(lines, editor, controls.physics); });
     if (!isRobot) section("Weight", [&](Column& lines) { drawWeight(lines, build, editor); });
     section("Transform", [&](Column& lines) { drawTransform(lines, editor, context.session); });
     if (!editor.selected()->followsArm) return;

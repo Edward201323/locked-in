@@ -5,6 +5,7 @@
 
 #include <GLFW/glfw3.h>
 
+#include "../control_part.h"
 #include "../kinematics.h"
 #include "../openable_part.h"
 #include "../styles/studio/light_rig.h"
@@ -162,7 +163,8 @@ void writeView(std::ostream& out, const StateSources& from) {
 }
 
 const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};
-const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "box_with_lid", "cabinet_with_door", "cabinet_with_drawer", "stl", "table", "so101"};
+const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "box_with_lid", "cabinet_with_door", "cabinet_with_drawer",
+                                       "button", "switch", "knob", "stl", "table", "so101"};
 
 void writePart(std::ostream& out, const Part& part, double floorZ) {
     const Vec3 size = part.sizeMetres * 100;
@@ -283,6 +285,25 @@ void writePhysics(std::ostream& out, const StateSources& from) {
             << set.color.brightness << ":" << now.share << ":" << now.place.at(0, 3) * 100 << " " << now.place.at(1, 3) * 100 << " "
             << now.place.at(2, 3) * 100 << ":";
         for (int i = 0; i < 9; ++i) out << (i ? " " : "") << now.place.at(i / 3, i % 3);
+        separator = "|";
+    }
+    out << "\nsettings=";
+    separator = "";
+    for (const Part& part : from.sceneItems.shown.parts) {
+        if (!isControl(part)) continue;
+        const Opening& set = part.opening;
+        const Opened now = openedOf(part, from.sceneItems);
+        out << separator << part.name << ":" << set.share << ":" << controlSizeOf(part) * 1000 << ":" << part.resistance << ":" << set.color.hue << " "
+            << set.color.strength << " " << set.color.brightness << ":" << now.share << ":" << (isOnAt(part, now.share) ? "on" : "off") << ":"
+            << angleOf(part, now.share) << ":" << now.place.at(0, 3) * 100 << " " << now.place.at(1, 3) * 100 << " " << now.place.at(2, 3) * 100 << ":";
+        for (int i = 0; i < 9; ++i) out << (i ? " " : "") << now.place.at(i / 3, i % 3);
+        int lights = 0, lit = 0;
+        for (const ItemOfPart& item : from.sceneItems.parts) {
+            if (item.partId != part.id || item.piece != PieceOfPart::Light) continue;
+            ++lights;
+            lit += item.item.material.color.y > 0.5;
+        }
+        out << ":" << lit << "/" << lights;
         separator = "|";
     }
     out << "\n";

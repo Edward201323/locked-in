@@ -28,8 +28,10 @@ Mass massOfBox(double kg, Vec3 size, Vec3 centre) {
 struct Planks {
     static constexpr double kLength = 0.2;
     World world;
+    Vec3 size{kLength, 0.06, 0.01};
     std::vector<int> planks, hinges;
     std::vector<Mass> masses;
+    Material material;
     int post = 0;
 
     explicit Planks(bool hasWeight = true, bool letsThingsSleep = false)
@@ -39,18 +41,25 @@ struct Planks {
         post = world.add(plan);
     }
     int hang(double kg, const HingeFriction& friction, double angle = 0, double speed = 0) {
-        const Vec3 size{kLength, 0.06, 0.01}, centre{kLength / 2, 0, 0};
+        const Vec3 centre{size.x / 2, 0, 0};
         BodyPlan plank;
-        plank.pieces = {{box({kLength * 0.95, size.y, size.z}), {centre, {}}, {}}};
+        plank.pieces = {{box({size.x * 0.95, size.y, size.z}), {centre, {}}, material}};
         plank.mass = massOfBox(kg, size, centre);
         HingePlan plan;
         plan.bodyA = planks.empty() ? post : planks.back();
         plan.bodyB = world.add(plank);
-        plan.inA = {{planks.empty() ? 0 : kLength, 0, 0}, kAboutY}, plan.inB = {{}, kAboutY};
+        plan.inA = {{planks.empty() ? 0 : size.x, 0, 0}, kAboutY}, plan.inB = {{}, kAboutY};
         plan.angle = angle, plan.speed = speed, plan.friction = friction;
         planks.push_back(plan.bodyB), masses.push_back(*plank.mass);
         hinges.push_back(world.addHinge(plan));
         return hinges.back();
+    }
+    void letFall(double kg, const Pose& at, Vec3 velocity) {
+        const Vec3 centre{size.x / 2, 0, 0};
+        BodyPlan plank;
+        plank.pieces = {{box({size.x * 0.95, size.y, size.z}), {centre, {}}, material}};
+        plank.mass = massOfBox(kg, size, centre), plank.pose = at, plank.velocity = velocity;
+        planks.push_back(world.add(plank)), masses.push_back(*plank.mass);
     }
     double inertia() const {  // Of the first plank alone, about its hinge.
         return masses[0].inertia.y.y + masses[0].kg * dot(masses[0].centre, masses[0].centre);
@@ -221,7 +230,6 @@ void testRunningDown() {
 
 void testEnergy() {
     test("hinge friction: it never drives a hinge, and planks in a row gain no energy, whether they swing freely or are hit");
-    // With less friction than this the planks whirl, and then blows among them add energy without any friction too.
     for (const HingeFriction& friction : {HingeFriction{0.005, 0}, HingeFriction{0.01, 0.0005}, HingeFriction{0.05, 0}, HingeFriction{0, 0.001}}) {
         for (bool isHit : {false, true}) {
             Planks scene(true);
@@ -243,6 +251,93 @@ void testEnergy() {
             }
             CHECK_MSG(driven < 1e-12, number(driven) + " W");
             CHECK_MSG(highest < 0.002, number(friction.dry) + (isHit ? " hit" : "") + ": it rose by " + number(highest) + " J");
+        }
+    }
+}
+
+void testWhirling() {
+    test("hinge friction: planks in a row that whirl and hit each other, a ball or the floor gain no energy without any friction either");
+    Random random(91);
+    const int kTries = 200;
+    int gaining = 0;
+    double most = 0;
+    for (int i = 0; i < kTries; ++i) {
+        Planks scene(true);
+        const bool isLoose = i % 3 == 0, isHit = i % 3 == 1;
+        const int count = 2 + static_cast<int>(random.between(0, 4));
+        const Vec3 way{random.between(-2, 2), 0, -random.between(1, 8)};
+        if (isLoose) {
+            scene.world.add(bodyOf(physics::floorBelow(), {}, {}, Motion::Still));
+            scene.letFall(0.1, {{0, 0, count * Planks::kLength + 0.1}, turnAlong({random.between(-0.3, 0.3), random.between(-1, 1), 0})}, way);
+        }
+        while (static_cast<int>(scene.planks.size()) < count) {
+            const double angle = scene.planks.empty() ? random.between(-3, 0) : random.between(-1.2, 1.2);
+            scene.hang(random.between(0.05, 0.3), {}, angle, random.between(-10, 10));
+        }
+        if (isHit) {
+            BodyPlan plan = bodyOf(ball({0.05, 0.05, 0.05}), {{random.between(0.2, 0.9) * count * Planks::kLength, 0, 2}, {}}, {});
+            plan.velocity = {0, 0, way.z}, plan.mass = massOfBox(0.1, {0.05, 0.05, 0.05}, {});
+            scene.planks.push_back(scene.world.add(plan)), scene.masses.push_back(*plan.mass);
+        }
+        const double atFirst = scene.energy();
+        double least = atFirst, gained = 0;
+        for (long k = stepsIn(2); k > 0; --k) {
+            scene.world.step();
+            const double now = scene.energy();
+            gained = std::max(gained, now - least), least = std::min(least, now);
+        }
+        gaining += gained > 0.001 * atFirst;
+        most = std::max(most, gained / atFirst);
+    }
+    CHECK_MSG(gaining == 0, number(gaining) + " of " + number(kTries) + " gained, at most " + number(most) + " of what they had");
+}
+
+double gainOfFallingRow(int start, bool isOnBars) {
+    Random random(7919ULL * start);
+    Planks scene(true);
+    scene.material = {1100, 0.9, 0.75, 0.02};
+    scene.world.add(bodyOf(physics::floorBelow(), {}, {}, Motion::Still));
+    const bool isBeside = random.next() < 0.5;
+    const int count = 2 + static_cast<int>(random.between(0, 4));
+    const double length = random.between(0.2, 0.6), width = random.between(0.05, 0.12), thick = random.between(0.008, 0.04);
+    scene.size = isBeside ? Vec3{width, length, thick} : Vec3{length, width, thick};
+    for (int side : {-1, 1}) {
+        if (!isOnBars) break;
+        const Vec3 at = isBeside ? Vec3{0, side * 0.35 * length, 0.025} : Vec3{side * 0.25 * count * length, 0, 0.025};
+        scene.world.add(bodyOf(box(isBeside ? Vec3{3, 0.05, 0.05} : Vec3{0.05, 3, 0.05}), {at, {}}, {}, Motion::Still));
+    }
+    const double along = count * scene.size.x, kg = scene.material.density * length * width * thick;
+    const double bent = random.between(0, 1.2), wild = random.next() < 0.5 ? 0 : 10;
+    const Quat lean = turnAlong({random.between(-0.3, 0.3), random.between(-0.5, 0.5), 0});
+    scene.letFall(kg, {{-along / 2, 0, along * 0.7 + 0.15}, lean}, {0, 0, -random.between(2, 12)});
+    for (int i = 1; i < count; ++i) scene.hang(kg, {}, random.between(-bent, bent), random.between(-wild, wild));
+    const double atFirst = scene.energy();
+    double least = atFirst, gained = 0;
+    for (long k = stepsIn(2); k > 0; --k) {
+        scene.world.step();
+        const double now = scene.energy();
+        gained = std::max(gained, now - least), least = std::min(least, now);
+    }
+    return gained / atFirst;
+}
+
+void testFallingRows() {
+    const int kTries = 200;
+    for (bool isOnBars : {true, false}) {
+        test(std::string("hinge friction: loose planks in a row that fall hard on ") + (isOnBars ? "two bars" : "the floor") + " gain no energy");
+        int gaining = 0;
+        double most = 0;
+        for (int start = 1; start <= kTries; ++start) {
+            const double gained = gainOfFallingRow(start, isOnBars);
+            gaining += gained > 0.001, most = std::max(most, gained);
+        }
+        CHECK_MSG(gaining == 0, number(gaining) + " of " + number(kTries) + " gained, at most " + number(most) + " of what they had");
+    }
+    for (bool isSetBack : {true, false}) {
+        test(std::string("hinge friction: no row ") + (isSetBack ? "bursts when it is set back at the end of a step" : "gains energy bit by bit while it lies folded on itself and spins"));
+        for (int start : isSetBack ? std::vector<int>{2064, 2998, 10919, 19771} : std::vector<int>{5042, 6493, 13123, 17858}) {
+            const double gained = gainOfFallingRow(start, true);
+            CHECK_MSG(gained < 0.001, "row " + number(start) + " gained " + number(gained) + " of what it had");
         }
     }
 }
@@ -373,6 +468,8 @@ void testHingeFriction() {
     testLoadedGears();
     testRunningDown();
     testEnergy();
+    testWhirling();
+    testFallingRows();
     testUnderThings();
     testLooseBodies();
     testSameness();

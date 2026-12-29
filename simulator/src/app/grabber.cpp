@@ -1,12 +1,12 @@
 #include "grabber.h"
 
-#include "../openable_part.h"
+#include "../moving_piece.h"
 
 Grabber::Grabber(const Arm& arm, ArmSession& session, SceneEditor& editor, ScenePhysics& physics, ArmInHand& hand)
     : arm_(arm), session_(session), editor_(editor), physics_(physics), hand_(hand) {}
 
 bool Grabber::canBeTaken(const Part& part) {
-    return !part.robot && part.shape != PartShape::Table && !part.isAnchored && !isOpenable(part);
+    return !part.robot && part.shape != PartShape::Table && !part.isAnchored && !hasMovingPiece(part);
 }
 
 const Grabbing* Grabber::grabbing() const { return hand_.chosen() ? physics_.grabbingOf(hand_.chosen()->id) : nullptr; }

@@ -5,7 +5,7 @@
 
 // Most parts have only the first. Of a part that opens that is its frame, and Moving is its lid, door or drawer. Of a table
 // that is open below it is the top, and Stand is what that rests on.
-enum class PieceOfPart { Main, Moving, Stand };
+enum class PieceOfPart { Main, Moving, Stand, Light, Pointer };
 
 // Parts with the same key share a mesh. What has bevels or a wall is made anew for each size, so that those stay as they are.
 struct PartMeshKey {

@@ -166,6 +166,9 @@ add_executable(simulator
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/control_mesh.cpp
+  src/control_part.cpp
+  src/moving_piece.cpp
   src/openable_mesh.cpp
   src/openable_part.cpp
   src/part_file.cpp
@@ -234,6 +237,7 @@ add_executable(simulator_tests
   tests/loose_scene_tests.cpp
   tests/arm_jobs_tests.cpp
   tests/grab_tests.cpp
+  tests/control_part_tests.cpp
   tests/openable_part_tests.cpp
   tests/part_touches_tests.cpp
   tests/placement_tests.cpp
@@ -266,6 +270,9 @@ add_executable(simulator_tests
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/control_mesh.cpp
+  src/control_part.cpp
+  src/moving_piece.cpp
   src/openable_mesh.cpp
   src/openable_part.cpp
   src/part_file.cpp
@@ -347,6 +354,7 @@ add_executable(physics_tests
   tests/hollow_tests.cpp
   tests/loose_tests.cpp
   tests/nearest_tests.cpp
+  tests/odd_start_tests.cpp
   tests/opening_tests.cpp
   tests/power_supply_tests.cpp
   tests/real_grip_tests.cpp
@@ -419,6 +427,9 @@ add_executable(moving_pictures EXCLUDE_FROM_ALL
   src/normals.cpp
   ${NORMALS_PARTS}
   src/normalstore.cpp
+  src/control_mesh.cpp
+  src/control_part.cpp
+  src/moving_piece.cpp
   src/openable_mesh.cpp
   src/openable_part.cpp
   src/part_looks.cpp

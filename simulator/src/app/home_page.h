@@ -27,6 +27,9 @@ enum FieldId {
     kPartMass,
     kPartMassSlider,
     kPartOpen,
+    kPartControlTurn,
+    kPartControlSize,
+    kPartResistance,
     kWorldNewNameField,
     kPlayedPartOfArm,
 };

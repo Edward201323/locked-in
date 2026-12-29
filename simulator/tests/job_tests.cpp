@@ -235,6 +235,40 @@ double blotchesIn(const Shown& moving, const Shown& finished) {
     return sum / ((across - 2) * (down - 2));
 }
 
+double roughnessOfShadowIn(const Shown& moving, const Shown& finished) {
+    const int kSpot = 6;
+    const double kSmooth = 1.5, kDark = 120, kSlope = 4;
+    const auto levelAt = [](const Shown& picture, int x, int y) {
+        double sum = 0;
+        for (int row = y - 1; row <= y + 1; ++row) {
+            for (int column = x - 1; column <= x + 1; ++column) {
+                sum += picture.bgra[(static_cast<size_t>(row) * picture.width + column) * 4 + 1];
+            }
+        }
+        return sum / 9;
+    };
+    const auto spotAt = [&](const Shown& picture, int x, int y) {
+        return levelAt(picture, x, y) - (levelAt(picture, x - kSpot, y) + levelAt(picture, x + kSpot, y) +
+                                         levelAt(picture, x, y - kSpot) + levelAt(picture, x, y + kSpot)) / 4;
+    };
+    double sum = 0;
+    size_t count = 0;
+    for (int y = kSpot + 1; y < finished.height - kSpot - 1; ++y) {
+        for (int x = kSpot + 1; x < finished.width - kSpot - 1; ++x) {
+            if (levelAt(finished, x, y) > kDark || std::fabs(spotAt(finished, x, y)) > kSmooth) continue;
+            const double slope =
+                std::hypot(levelAt(finished, x + kSpot, y) - levelAt(finished, x - kSpot, y),
+                           levelAt(finished, x, y + kSpot) - levelAt(finished, x, y - kSpot));
+            if (slope < kSlope) continue;
+            const double wrong = spotAt(moving, x, y) - spotAt(finished, x, y);
+            sum += wrong * wrong;
+            ++count;
+        }
+    }
+    CHECK_MSG(count > 2000, "only " + std::to_string(count) + " pixels of soft shadow");
+    return std::sqrt(sum / std::max<size_t>(count, 1));
+}
+
 std::shared_ptr<const World> tableInStudioLight(const Material& material) {
     MeshList meshes;
     DrawItem table;
@@ -267,6 +301,72 @@ void testSharpness() {
         const double wrong = wrongShareOfDetail({preview.bgra(), preview.width(), preview.height()},
                                                 {finished.data(), kWidth, kHeight});
         CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
+    });
+    test("job: among hundreds of things, as many as four arms have are as sharp as a few while they move", [] {
+        const int kWidth = 2560, kHeight = 1600, kAcross = 16, kThingsOfFourArms = 148;
+        const int kThingsOutOfSight = 300;
+        const View view = viewOf({0, -0.55, 0.45}, {0, 0.02, 0}, 0.6, kWidth, kHeight);
+        const Settings settings = fewThreads();
+        const auto at = [piece = std::shared_ptr<const Shape>(ball(0.012f, 24).shape())](int i) {
+            auto world = std::make_shared<World>();
+            floorOf(*world, 0.385f);
+            evenRoom(*world, 0.25f);
+            const int shape = world->add(piece);
+            for (int thing = 0; thing < kThingsOutOfSight; ++thing) {
+                const double x = (thing % kAcross - 7.5) * 0.03, y = (thing / kAcross - 9.5) * 0.03;
+                world->place(shape, translation({x, y, -0.5}), kGreyPlastic);
+            }
+            for (int thing = 0; thing < kThingsOfFourArms; ++thing) {
+                const double x = (thing % kAcross - 7.5) * 0.03, y = (thing / kAcross - 4.5) * 0.04;
+                world->place(shape, translation({x + 0.0006 * i, y, 0.012}), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain});
+            }
+            addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+            world->finish();
+            return world;
+        };
+        MetalPreview preview;
+        CHECK(preview.render(at(0), view, settings, 45, PreviewKind::StandingStill, nullptr));
+        waitUntilScalerIsMade();
+        for (int i = 1; i <= 40; ++i) {
+            CHECK(preview.render(at(i), view, settings, 12, PreviewKind::WhileMoving, nullptr));
+        }
+        CHECK_MSG(preview.width() == kWidth && preview.height() == kHeight,
+                  "only " + number(preview.width()) + " pixels wide");
+        MetalExposure exposure(at(40), view, settings);
+        while (exposure.expose(16)) {}
+        std::vector<unsigned char> finished;
+        CHECK(exposure.developBgra(finished));
+        const double wrong = wrongShareOfDetail({preview.bgra(), preview.width(), preview.height()},
+                                                {finished.data(), kWidth, kHeight});
+        CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
+    });
+    test("job: the soft shadow of a thing that moves has no rough edges", [] {
+        const int kWidth = 1280, kHeight = 800;
+        const View view = viewOf({0.02, -0.02, 0.22}, {0.02, 0, 0}, 0.5, kWidth, kHeight);
+        const Settings settings = fewThreads();
+        const auto at = [piece = std::shared_ptr<const Shape>(ball(0.02f, 48).shape())](int i) {
+            auto world = std::make_shared<World>();
+            floorOf(*world, 0.385f);
+            evenRoom(*world, 0.05f);
+            world->place(world->add(piece), translation({0.0015 * i - 0.03, 0, 0.03}), kGreyPlastic);
+            addSoftbox(*world, softboxAt({-0.5, -0.3, 0.9}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+            world->finish();
+            return world;
+        };
+        MetalPreview preview;
+        CHECK(preview.render(at(0), view, settings, 45, PreviewKind::StandingStill, nullptr));
+        waitUntilScalerIsMade();
+        for (int i = 1; i <= 40; ++i) {
+            CHECK(preview.render(at(i), view, settings, 5, PreviewKind::WhileMoving, nullptr));
+        }
+        MetalExposure exposure(at(40), view, settings);
+        while (exposure.expose(16)) {}
+        std::vector<unsigned char> finished;
+        CHECK(exposure.developBgra(finished));
+        CHECK(preview.width() == kWidth && preview.height() == kHeight);
+        const double rough =
+            roughnessOfShadowIn({preview.bgra(), preview.width(), preview.height()}, {finished.data(), kWidth, kHeight});
+        CHECK_MSG(rough < 1.0, number(rough) + " levels rough");
     });
     test("job: the table's edge that mirrors a lamp is a whole bright line while the camera moves", [] {
         const int kWidth = 1280, kHeight = 800;

@@ -15,9 +15,12 @@ constant uint kNoOwner = 0u;
 constant uint kPaperOwner = 1u;
 constant uint kFirstThingOwner = 2u;
 constant uint kOwnerOfAllFurtherThings = kFirstThingOwner + kMaxFollowedThings;
-constant uint kOwnerMask = 127u;
-constant uint kBareMetalFlag = 128u;
-constant uint kOwnerAndFlagBits = 255u;
+constant uint kOwnerMask = 2047u;
+constant uint kBareMetalFlag = 2048u;
+constant uint kOwnerBitsBesideDepth = 8u;
+constant uint kBesideDepthMask = (1u << kOwnerBitsBesideDepth) - 1u;
+constant uint kBesideNormalMask = 0x00030003u;
+static_assert(kOwnerOfAllFurtherThings <= kOwnerMask, "Too many things to tell apart.");
 
 constant float kNearestDepth = 0.01f;
 constant float kInverseDepthOfEmptiness = 0.01f;
@@ -48,15 +51,21 @@ inline uint2 packed(SeenSurface surface) {
     const float3 n = surface.normal / max(abs(surface.normal.x) + abs(surface.normal.y) + abs(surface.normal.z), 1e-9f);
     const float2 folded = (1.0f - abs(n.yx)) * select(float2(-1.0f), float2(1.0f), n.xy >= 0.0f);
     const uint octahedralNormal = pack_float_to_snorm2x16(n.z < 0.0f ? folded : n.xy);
-    return uint2(octahedralNormal, (as_type<uint>(surface.inverseDepth) & ~kOwnerAndFlagBits) | surface.ownerAndFlag);
+    const uint high = surface.ownerAndFlag >> kOwnerBitsBesideDepth;
+    const uint besideNormal = (high | high << 14u) & kBesideNormalMask;
+    return uint2((octahedralNormal & ~kBesideNormalMask) | besideNormal,
+                 (as_type<uint>(surface.inverseDepth) & ~kBesideDepthMask) | (surface.ownerAndFlag & kBesideDepthMask));
 }
 
 inline SeenSurface unpacked(uint2 bits) {
-    const float2 p = unpack_snorm2x16_to_float(bits.x);
+    const float2 p = unpack_snorm2x16_to_float(bits.x & ~kBesideNormalMask);
     float3 n = float3(p, 1.0f - abs(p.x) - abs(p.y));
     const float folded = max(-n.z, 0.0f);
     n.xy -= select(float2(-folded), float2(folded), n.xy >= 0.0f);
-    return {normalize(n), as_type<float>(bits.y & ~kOwnerAndFlagBits), bits.y & kOwnerAndFlagBits};
+    const uint besideNormal = bits.x & kBesideNormalMask;
+    const uint high = (besideNormal | besideNormal >> 14u) & 15u;
+    const uint ownerAndFlag = (bits.y & kBesideDepthMask) | high << kOwnerBitsBesideDepth;
+    return {normalize(n), as_type<float>(bits.y & ~kBesideDepthMask), ownerAndFlag};
 }
 
 inline uint2 sizeInFinePixels(constant Preview& preview) {
@@ -964,6 +973,12 @@ kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
     lampOut.write(toNearestHalf4(lamps), at);
 }
 
+namespace pathtracer {
+
+constant float kMostPicturesOfLamps = 8.0f;
+
+}
+
 kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
                               constant Preview& preview [[buffer(kPreviewBuffer)]],
                               constant View& view [[buffer(kViewBuffer)]],
@@ -980,7 +995,6 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
                               texture2d<float, access::read> lampBefore [[texture(kLampBeforeTexture)]],
                               texture2d<float, access::read> shareAndFramesBefore [[texture(kLampShareBeforeTexture)]],
                               texture2d<uint, access::read> surfacesBefore [[texture(kSurfacesBeforeTexture)]]) {
-    const float kMostFrames = 8.0f;
     const float kAllowedLag = 0.01f;
     float4 lamp = lampIn.read(at);
     const float2 shareNow = shareIn.read(at / kFinePixelsAcrossPixel).zw;
@@ -1031,7 +1045,7 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
         if (weightSum > 0.01f) {
             const float4 then = allWereThere ? max(sharpLamp, 0.0f) : lampSum / weightSum;
             const float2 shareBefore = shareAndFramesSum.xy / weightSum;
-            frames = min(shareAndFramesSum.z / weightSum, kMostFrames);
+            frames = min(shareAndFramesSum.z / weightSum, kMostPicturesOfLamps);
             if (preview.thingsMoved) {
                 const float2 lag = max(abs(share - shareBefore) - 0.015f, 0.0f);
                 const float2 oldShare = min(kAllowedLag / max(lag, 1e-6f), 0.97f);
@@ -1071,6 +1085,7 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
                           constant View& view [[buffer(kViewBuffer)]],
                           texture2d<uint, access::read> surfaces [[texture(kFineSurfacesTexture)]],
                           texture2d<float, access::read> lampIn [[texture(kLampTexture)]],
+                          texture2d<float, access::read> shareAndFrames [[texture(kLampShareTexture)]],
                           texture2d<float, access::read> reachIn [[texture(kReachTexture)]],
                           texture2d<float, access::write> lampOut [[texture(kLampOutTexture)]]) {
     float4 lamp = lampIn.read(at);
@@ -1079,6 +1094,8 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
     if (!isEmpty(own) && reachHere.w > 0.0f) {
         const SurfacePlane plane = finePlaneOf(preview, view, own, directionThroughFinePixel(preview, view, at));
         const float2 ownReach = reachHere.xy;
+        const float pictures = max(shareAndFrames.read(at).z, 1.0f);
+        const float narrowing = min(sqrt(pictures / (kMostPicturesOfLamps + 1.0f)), 1.0f);
         float2 weightSum = float2(1.0f);
         for (int i = 0; i < 8; ++i) {
             const int2 neighbour = int2(at) + kNeighbours[i] * spacing;
@@ -1090,7 +1107,8 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
             const float surfaceWeight = distanceWeight(kNeighbours[i]) * likeness(plane, other, direction);
             if (surfaceWeight < 1e-3f) continue;
             const float2 otherReach = reachIn.read(pixel / kFinePixelsAcrossPixel).xy;
-            const float2 overReach = length(direction / other.inverseDepth - plane.point) * max(ownReach, otherReach);
+            const float way = length(direction / other.inverseDepth - plane.point);
+            const float2 overReach = way * narrowing * max(ownReach, otherReach);
             const float2 weight = surfaceWeight * exp(-0.5f * overReach * overReach);
             lamp += lampIn.read(pixel) * weight.xxyy;
             weightSum += weight;

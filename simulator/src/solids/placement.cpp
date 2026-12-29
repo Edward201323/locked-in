@@ -5,6 +5,8 @@
 #include <map>
 #include <utility>
 
+#include "../control_part.h"
+#include "../moving_piece.h"
 #include "../openable_part.h"
 
 namespace {
@@ -94,7 +96,7 @@ bool Placement::areInsideEachOther(const Part& a, const Part& b) {
 }
 
 bool Placement::isInFloor(const Part& part) {
-    const bool canReachIn = part.shape == PartShape::Robot || isOpenable(part);
+    const bool canReachIn = part.shape == PartShape::Robot || hasMovingPiece(part);
     return canReachIn && lowestOf(bodies_.bodyOf(part)) < 0;
 }
 
@@ -392,6 +394,12 @@ bool Placement::standsOn(const Part& part, const Body& other) {
     return !::areInsideEachOther(body, other) && meetsOnTheWay(body, {0, 0, -down}, other);
 }
 
+bool Placement::standsOnAnything(const SceneLayout& layout, const Part& part) {
+    const double kOnFloorMetres = 0.00001;
+    return part.upMetres < kOnFloorMetres ||
+           std::any_of(layout.parts.begin(), layout.parts.end(), [&](const Part& other) { return other.id != part.id && standsOn(part, other); });
+}
+
 SceneLayout Placement::withChanged(const SceneLayout& before, const Part& changed) {
     const Part& part = *before.find(changed.id);
     SceneLayout after = before;
@@ -401,7 +409,14 @@ SceneLayout Placement::withChanged(const SceneLayout& before, const Part& change
         return after;
     }
     const bool isTurned = length(changed.turnDegrees - part.turnDegrees) > 0;
-    const double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightOf(changed) - heightOf(part);
+    double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightOf(changed) - heightOf(part);
+    const bool hangsByItsBase = isControl(part) && !isTurned && controlSizeOf(changed) != controlSizeOf(part) && !standsOnAnything(before, part);
+    if (hangsByItsBase) {
+        const Vec3 down{0, 0, -1};
+        const double sinks = reachMetres(changed, down) - reachMetres(part, down);
+        after.find(changed.id)->upMetres -= sinks;
+        rise -= sinks;
+    }
     const double kSmallestRiseMetres = 1e-9;
     if (std::fabs(rise) < kSmallestRiseMetres) return after;
     // What lies in a box or a cabinet stays where it is.

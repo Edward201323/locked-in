@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "../moving_piece.h"
 #include "../openable_part.h"
 
 Vec3 BoxAround::corner(int i) const {
@@ -10,7 +11,7 @@ Vec3 BoxAround::corner(int i) const {
 
 BoxAround boxAround(const Part& part, const ViewOfScene& view) {
     BoxAround box{placeOf(part, view.items), part.sizeMetres * -0.5, part.sizeMetres * 0.5};
-    if (!part.robot && !isOpenable(part)) return box;
+    if (!part.robot && !hasMovingPiece(part)) return box;
     const Mat4 boxFromRoom = inverse(box.roomFromBox);
     box.low = {1e9, 1e9, 1e9};
     box.high = {-1e9, -1e9, -1e9};
