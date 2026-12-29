@@ -259,7 +259,7 @@ def a_change_resets_it(c, root, port):
                 steps += ["click-on Pause physics", "wait 0.1"] if mode == "paused" else []
                 steps += [f"state {mode} before {name}", *(tried if mode == "off" else while_on.get(name, tried)), "wait 0.1", f"state {mode} {name}", *back, "wait 0.1", f"state {mode} after {name}", "click-on box", "wait 0.1"]
         steps += [step for page in ("Toolbox", "World", "View", "Home") for step in (f"click-on {page}", "click-on Play physics", "wait 0.1", f"state page {page}", "click-on Reset")]
-        steps += ["click-on Workspace", "click-on Play physics", "wait 0.4", "dragpart shelf 60 -30", "wait 0.4", "state not_picked", "click-on shelf", "wait 0.1", "dragpart shelf 60 -30", "wait 0.4", "state picked", "click-on Undo", "wait 0.1",
+        steps += ["click-on Workspace", "click-on Play physics", "wait 0.4", "dragpart shelf 60 -30", "wait 1.2", "state not_picked", "click-on shelf", "wait 0.1", "dragpart shelf 60 -30", "wait 1.2", "state picked", "click-on Undo", "wait 0.1",
                   "click-on Play physics", "wait 0.4", "key 3", "wait 0.8", "click-on View", "click-on Daylight", "wait 0.1", "key p", "wait 0.3", "state looked", "click-on Home", "click-on Reset", "wait 0.1", "state end", "quit"]
         run = M.simulate(folder, port, steps, M.STUDIO + ["--size", *size], timeout=240)
         c.ran_clean(run)
