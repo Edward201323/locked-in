@@ -630,7 +630,17 @@ struct Bouncing {
     bool isDriven = false;
 };
 
-void joinBouncing(const std::vector<const Group*>& hits, const std::vector<Mover>& movers, std::vector<int>& places, std::vector<Bouncing>& all) {
+bool isPushing(const Group& group) {
+    return std::any_of(group.begin(), group.end(), [&](const Joint& joint) {
+        const Row* const row = group.rows + joint.first;
+        return std::any_of(row, row + joint.count, [](const Row& each) { return each.pushed > 0; });
+    });
+}
+
+int firstBodyOf(const Linkage& linkage) { return linkage.bodyOf(linkage.firstWithBody()); }
+
+void joinBouncing(const std::vector<const Group*>& hits, bool joinsHinged, const std::vector<Mover>& movers, std::vector<int>& places,
+                  std::vector<Bouncing>& all) {
     for (const Bouncing& each : all) places[each.body] = -1;
     all.clear();
     const auto leaderOf = [&](int at) {
@@ -639,7 +649,8 @@ void joinBouncing(const std::vector<const Group*>& hits, const std::vector<Mover
     };
     const auto placeOf = [&](int body) {
         const Mover& mover = movers[body];
-        if (!mover.isFree || mover.linkage) return -1;
+        if (!mover.isFree || (mover.linkage && (!joinsHinged || mover.linkage->isDriven()))) return -1;
+        if (mover.linkage) body = firstBodyOf(*mover.linkage);
         if (places[body] < 0) {
             places[body] = static_cast<int>(all.size());
             all.push_back({body, places[body], mover.velocity, mover.spin, false});
@@ -1714,6 +1725,67 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         }
     };
 
+    const auto keepEnergyOnHinges = [&] {
+        strong.clear();
+        for (const Group& group : groups) {
+            if (isPushing(group)) strong.push_back(&group);
+        }
+        joinBouncing(strong, true, movers, places, bouncing);
+        for (Linkage& linkage : linkages) {
+            const bool isFree = !linkage.isDriven() && places[firstBodyOf(linkage)] < 0;
+            if (isFree && (linkage.energyGained() > 0 || !linkage.isStopped())) linkage.takeBack(linkage.energyGained(), false);
+        }
+        for (size_t first = 0; first < bouncing.size(); ++first) {
+            if (bouncing[first].isDriven || bouncing[first].leader != static_cast<int>(first)) continue;
+            double gained = 0, mass = 0;
+            Vec3 momentum;
+            bool isHung = false;
+            int things = 0;
+            Linkage* row = nullptr;
+            const auto forEach = [&](auto&& act) {
+                for (size_t i = first; i < bouncing.size(); ++i) {
+                    if (bouncing[i].leader == static_cast<int>(first)) act(bouncing[i].body, movers[bouncing[i].body]);
+                }
+            };
+            const auto forEachBody = [&](auto&& act) {
+                forEach([&](int body, Mover& mover) {
+                    if (!mover.linkage) return act(bodies_[body], mover);
+                    for (int link = mover.linkage->firstWithBody(); link < mover.linkage->count(); ++link) {
+                        Mover& each = movers[mover.linkage->bodyOf(link)];
+                        each.refresh();
+                        act(bodies_[mover.linkage->bodyOf(link)], each);
+                    }
+                });
+            };
+            forEach([&](int body, Mover& mover) {
+                ++things;
+                if (mover.linkage) {
+                    row = mover.linkage, isHung |= !row->isLoose(), gained += row->energyGained();
+                } else {
+                    const Before& began = partBefore[body];
+                    gained += (twiceMoving(bodies_[body], bodies_[body].turn, mover.velocity, mover.spin) -
+                               twiceMoving(bodies_[body], began.turn, began.velocity, began.spin)) / 2;
+                }
+            });
+            if (!row || gained <= 0) continue;
+            if (things == 1) {
+                row->takeBack(gained, row->isPushedFromOutside());
+                continue;
+            }
+            forEachBody([&](const Body& body, const Mover& mover) { mass += body.mass, momentum = momentum + mover.velocity * body.mass; });
+            const Vec3 together = isHung ? Vec3{} : momentum * (1 / mass);
+            double twice = 0;
+            forEachBody([&](const Body& body, const Mover& mover) { twice += twiceMoving(body, body.turn, mover.velocity - together, mover.spin); });
+            const double kept = twice > 0 ? std::sqrt(std::max(1 - 2 * gained / twice, 0.0)) : 1;
+            forEach([&](int, Mover& mover) {
+                if (mover.linkage) return mover.linkage->slowDown(kept, together);
+                mover.velocity = together + (mover.velocity - together) * kept;
+                mover.spin = mover.spin * kept;
+            });
+        }
+    };
+
+    const bool hasUndriven = std::any_of(linkages.begin(), linkages.end(), [](const Linkage& linkage) { return !linkage.isDriven(); });
     const int firstPart = part;
     bool isLookDue = false;
     for (; !isLookDue && part < kParts; ++part) {
@@ -1837,14 +1909,10 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
                 continue;
             }
             if (!isFast[group.first->a] && !isFast[group.first->b]) continue;
-            const auto pushes = [&](const Joint& joint) {
-                const Row* const row = group.rows + joint.first;
-                return std::any_of(row, row + joint.count, [](const Row& each) { return each.pushed > 0; });
-            };
-            if ((group.a.isPushed && group.b.isPushed) || std::any_of(group.begin(), group.end(), pushes)) strong.push_back(&group);
+            if ((group.a.isPushed && group.b.isPushed) || isPushing(group)) strong.push_back(&group);
         }
         strong.insert(strong.begin(), hits.begin(), hits.end());
-        joinBouncing(strong, movers, places, bouncing);
+        joinBouncing(strong, false, movers, places, bouncing);
         const int kBounceRounds = 8;
         bool changes = true;
         for (int round = 0; changes && round < kBounceRounds; ++round) {
@@ -1854,6 +1922,7 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         }
         keepEnergy();
         for (Linkage& linkage : linkages) linkage.end(!hits.empty());
+        if (hasUndriven) keepEnergyOnHinges();
         // A blow is over at once and must not be there again in the next part.
         for (const Group* group : hits) {
             if (isHeld[group->first->a] || isHeld[group->first->b]) continue;
@@ -1958,17 +2027,29 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
     };
     const auto putTreeBack = [&](int tree, double share, bool isStuck) {
         Body& base = bodies_[tree];
+        std::vector<int> own;
+        for (int i = 0; i < hingeCount(); ++i) {
+            if (treeOf(hinges_[i].body) == tree) own.push_back(i);
+        }
+        std::vector<double> had;
+        for (const Linkage& linkage : linkagesOf(own)) had.push_back(linkage.isDriven() ? 0 : linkage.energy());
         if (base.motion == Motion::Free) {
             const Pose there = between({base.positionBefore, base.turnBefore}, {base.position, base.turn}, share);
             base.position = there.position, base.turn = there.turn;
             went[tree] = wentNow(base);
         }
-        std::vector<int> own;
-        for (int i = 0; i < hingeCount(); ++i) {
-            if (treeOf(hinges_[i].body) != tree) continue;
+        for (int i : own) {
             hinges_[i].angle = hinges_[i].angleBefore + (hinges_[i].angle - hinges_[i].angleBefore) * share;
             if (isStuck) hinges_[i].speed *= share;
-            own.push_back(i);
+        }
+        std::vector<Linkage> linkages = linkagesOf(own);
+        for (size_t i = 0; i < linkages.size(); ++i) {
+            const double gained = linkages[i].isDriven() ? 0 : linkages[i].energy() - had[i];
+            if (gained <= 0) continue;
+            linkages[i].takeBack(gained, true);
+            if (!linkages[i].isLoose()) continue;
+            const Twist twist = linkages[i].twist(linkages[i].firstWithBody());
+            base.velocity = twist.velocity, base.spin = twist.spin;
         }
         std::vector<Pose> before;
         for (int hinge : own) before.push_back({bodies_[hinges_[hinge].body].positionBefore, bodies_[hinges_[hinge].body].turnBefore});
