@@ -149,7 +149,7 @@ def is_locked_while_playing(c, root, port):
         c.ran_clean(first)
         rows = [(text.left, (text.top + text.bottom) / 2) for words in ("Turned", "Knob width", "Resistance") for text in M.texts(first["start"]) if text.words == words]
         c(f"{how}: the sliders of the knob are there", len(rows) == 3, rows)
-        pull = [step for left, row in rows for step in (f"drag {left + 130:.0f} {row:.0f} {left + 220:.0f} {row:.0f}", "wait 1.6")]  # With the mouse, beside its name.
+        pull = [step for left, row in rows for step in (f"drag {left + 130:.0f} {row:.0f} {left + 220:.0f} {row:.0f}", "wait 1.6")]
         run = M.simulate(folder, port, [
             *begin, "click-on Play physics", "wait 0.4", *pull, "click-on Appearance", "wait 0.1", "click-on Green", "click-on Anchored", *O.MENU_TOP, f"click-on {SWITCH}", "wait 0.1", "click-on Off", "key delete", "wait 0.6", "state tried", "click-on Reset", "wait 0.1", "state reset", *O.MENU_TOP, f"click-on {KNOB}", "wait 0.1", "click-on Appearance", "wait 0.1", *pull, "state pulled", "quit"], M.STUDIO)
         c.ran_clean(run)
@@ -166,7 +166,6 @@ def is_locked_while_playing(c, root, port):
 
 
 SPOTS = [(0.20, 0, 0), (0.15, 35, 30), (0.17, -50, -60)]
-# How each is changed in each of the three worlds, and what the arm does with the knob there. None stands twice at the same spot.
 WORLDS = [
     dict(spots=(0, 1, 2), changes={BUTTON: [], SWITCH: [], KNOB: []}, turn=90),
     dict(spots=(1, 2, 0), changes={BUTTON: ["slide Cap width 0.55", "slide Resistance 0.8", "click-on Cap", "click-on Green"], SWITCH: ["click-on On", "slide Lever height 0.45", "slide Resistance 0.2", "click-on Base", "click-on Blue"],
