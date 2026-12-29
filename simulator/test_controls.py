@@ -226,7 +226,7 @@ def the_arm_uses(c, root, port, which: int):
     looks = round(R.lasts(recording) / EVERY) + 4
     run = M.simulate(folder, port, [
         *Y.open_scene("uses"), *R.ON_SCREEN_ONLY, "state start", "click-on SO-101", "wait 0.1", "wheel 1000 600 -400", "wait 0.1", "click-on Recording", "wait 0.1", *O.MENU_TOP, "state job", *W.RECORD, *(step for n in range(looks) for step in (f"wait {EVERY - 0.05}", f"state at_{n}")),
-        "click-on Home", *W.STOP, "wait 0.1", "state end", "click-on Reset", "wait 0.1", "state reset",
+        *W.STOP, "wait 0.1", "state end", "click-on Reset", "wait 0.1", "state reset",
         *W.shown("take-01", "replay", "Replay"), *(step for n in range(looks) for step in (f"wait {EVERY - 0.05}", f"state replay_{n}")), "wait-for physics paused 20", "wait 0.1", "state replay_end", "click-on Reset", "wait 0.2", "state closed", *W.TO_LIST,
         "click-on Run again", "wait-for recorded_world run_again 10", f"wait {R.lasts(recording) + 1.5}", "state again_end", "click-on Reset", "wait 0.2", "quit"], M.STUDIO, timeout=240)
     c.ran_clean(run)

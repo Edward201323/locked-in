@@ -2558,7 +2558,7 @@ def toolbox(c, root, port):
     for size, wheel in (((1280, 800), "wheel 1000"), ((900, 600), "wheel 640")):
         run = simulate(folder, port, [
             "wait 0.3", "click-on Toolbox", "wait 0.1", "state start", f"{wheel} 400 -40", "wait 0.2", "state start_end", f"{wheel} 400 40", "wait 0.2", *(step for tile in added for step in (f"click-on {tile}", "key enter", "wait 0.1", f"state {added[tile]}")), "key cmd-z", "state undone",
-            "click-on Home", "state home", f"{wheel} 330 40", "wait 0.2", "state home_top", "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "key enter", "wait 0.1", "state another_ball", *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"),
+            "click-on Home", "state home", f"{wheel} 330 40", "wait 0.2", "state home_top", f"{wheel} 330 -5", "wait 0.2", "state home_middle", "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "key enter", "wait 0.1", "state another_ball", *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"),
             "click-on Home", "click-on Toolbox", "wait 0.1", "state none_later", TOOLBOX_SEARCH, "key esc", "state escaped", *look("cyl", "cylinder"), *look("<", "emptied"), "quit"], STUDIO + ["--size", *size])
         c.ran_clean(run)
         what = f"{size[0]} x {size[1]}"
@@ -2572,7 +2572,7 @@ def toolbox(c, root, port):
             c(f"{what}: ... and says so", now["toast"] == f"Added {name}.", now["toast"])
         c(f"{what}: each gets a free place", not run["SO-101-2"]["inside_each_other"], run["SO-101-2"]["inside_each_other"])
         c(f"{what}: the last one is undone from here", set(things(run["undone"])) == set(things(run["table-2"])), run["undone"]["parts"])
-        c(f"{what}: Home shows the others", {"box-1", "ball-1", "cylinder-1", "cup-1", "bin-1", "table-2", *(added[name] for name in openables + settable)} <= set(tree(run["home"]) + tree(run["home_top"])), tree(run["home"]) + tree(run["home_top"]))
+        c(f"{what}: Home shows the others", {"box-1", "ball-1", "cylinder-1", "cup-1", "bin-1", "table-2", *(added[name] for name in openables + settable)} <= {row for state in ("home", "home_top", "home_middle") for row in tree(run[state])}, [tree(run[state]) for state in ("home", "home_top", "home_middle")])
         c(f"{what}: the search finds a part of the name, in capitals or not and with spaces around it", tiles(run["ball"]) == ["Ball"] and says(run["ball"], "Shapes"), run["ball"]["controls"])
         c(f"{what}: ... and hides a heading with nothing under it", not says(run["ball"], "Containers") and not says(run["ball"], "Things"), texts(run["ball"]))
         c(f"{what}: what it finds can be added", run["another_ball"]["picked"] == "ball-2" and tiles(run["another_ball"]) == ["Ball"], run["another_ball"]["picked"])

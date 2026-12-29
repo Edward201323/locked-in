@@ -179,11 +179,11 @@ def keeps_how_it_ended(c, root, port):
     start, rests, kept = (Y.places(run[name]) for name in ("start", "rests", "kept"))
     loose = ("bottom", "top", "ball")
     c("before Play there is no Keep, and while it goes there is", "Keep" not in M.controls(run["start"]) and "Keep" in M.controls(run["falls"]), M.controls(run["start"])[:12])
-    c("things had fallen", min(start[name].z - rests[name].z for name in loose) > 0.02, (start, rests))
+    c("things had fallen", all(start[name].z - rests[name].z > 0.02 for name in loose), (start, rests))
     c("Keep ends physics", run["kept"]["physics"] == "off" and run["kept"]["jobs_on"] == "0", run["kept"]["physics"])
-    c("... and all stands where it came to rest", max(kept[name].from_(rests[name]) for name in loose) < 2e-4, {name: (rests[name], kept[name]) for name in loose})
+    c("... and all stands where it came to rest", all(kept[name].from_(rests[name]) < 2e-4 for name in loose), {name: (rests[name], kept[name]) for name in loose})
     turned = {name: max(abs(a - b) for a, b in zip(sum(map(list, rests[name].rows), []), sum(map(list, kept[name].rows), []))) for name in ("bottom", "top")}
-    c("... turned as it lies there", max(turned.values()) < 0.003, turned)
+    c("... turned as it lies there", all(by < 0.003 for by in turned.values()), turned)
     c("the arms stay where the recording and the slider took them", all(A.apart(A.poses(run["kept"])[name], A.poses(run["rests"])[name]) < 1.5 and A.apart(A.poses(run["kept"])[name], A.poses(run["start"])[name]) > 20 for name in (A.ONE, A.TWO)),
       (run["start"]["arm_poses"], run["rests"]["arm_poses"], run["kept"]["arm_poses"]))
     c("nothing is said to be inside anything", run["kept"]["inside_each_other"] == "" and run["kept"]["status_is_warning"] == "0", (run["kept"]["inside_each_other"], run["kept"]["status"]))
@@ -192,7 +192,7 @@ def keeps_how_it_ended(c, root, port):
       (run["start"]["undo_steps"], run["kept"]["undo_steps"], run["undone"]["parts"]))
     c("saved and opened again it is as it was kept", run["opened"]["parts"] == run["kept"]["parts"] and all(A.apart(A.poses(run["opened"])[name], A.poses(run["kept"])[name]) < 0.01 for name in (A.ONE, A.TWO)), (run["kept"]["arm_poses"], run["opened"]["arm_poses"]))
     stood, opened = Y.places(run["stood"]), Y.places(run["opened"])
-    c("played from there all stays where it is", max(stood[name].from_(opened[name]) for name in loose) < 1e-3, {name: (opened[name], stood[name]) for name in loose})
+    c("played from there all stays where it is", all(stood[name].from_(opened[name]) < 1e-3 for name in loose), {name: (opened[name], stood[name]) for name in loose})
 
 
 def keeps_the_grip(c, root, port):
