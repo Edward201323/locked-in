@@ -276,8 +276,9 @@ void testAnyPose() {
         int seed, first, count;
     };
     const Starts kStarts[] = {{4100, 0, 100}, {4100, 348, 1}, {4300, 21, 1}, {2, 317, 1}, {2, 386, 1}, {1, 222, 1}};
-    const double kSeconds = 1.5, kThrown = 20;
+    const double kSeconds = 1.5, kThrown = 20, kReachMetres = 0.45, kFastestFall = std::sqrt(2 * 9.81 * kReachMetres);
     const std::vector<Joint>& ofModel = start().arm.robot.joints;
+    const auto turning = std::count_if(ofModel.begin(), ofModel.end(), [](const Joint& joint) { return joint.type == JointType::Revolute; });
     for (const bool isAnchored : {true, false}) {
         SceneLayout layout = start().layout;
         layout.parts.resize(1);
@@ -293,18 +294,23 @@ void testAnyPose() {
                 if (arm < starts.first) continue;
                 SceneBodies bodies = bodiesOf(layout, joints);
                 physics::World& world = bodies.world;
+                const int base = bodies.robots.at(kArm).arm.inWorld().base;
+                CHECK(world.hingeCount() == turning);
                 double lowest = 1;
                 for (int i = 1; i < world.pieceCount(); ++i) lowest = std::min(lowest, world.placed(i).farthest({0, 0, -1}).z - layout.floorZ);
                 deepInFloor += lowest < -0.03;
-                double fastest = 0;
+                double fastest = 0, baseFastest = 0;
                 for (long step = std::lround(kSeconds / physics::World::kStepSeconds); step > 0; --step) {
                     world.step();
+                    baseFastest = std::max(baseFastest, FINITE(length(world.velocity(base))));
                     for (int hinge = 0; hinge < world.hingeCount(); ++hinge) {
                         FINITE(world.angle(hinge));
                         fastest = std::max(fastest, FINITE(std::fabs(world.turningSpeed(hinge))));
                     }
                 }
-                CHECK_MSG(fastest < kThrown, std::string(isAnchored ? "anchored" : "loose") + ", seed " + std::to_string(starts.seed) + ", arm " + std::to_string(arm) + ": a joint turned at " + number(fastest) + " radians/s");
+                const std::string which = std::string(isAnchored ? "anchored" : "loose") + ", seed " + std::to_string(starts.seed) + ", arm " + std::to_string(arm);
+                CHECK_MSG(fastest < kThrown, which + ": a joint turned at " + number(fastest) + " radians/s");
+                CHECK_MSG(baseFastest < kFastestFall, which + ": its base went at " + number(baseFastest) + " m/s, faster than it can fall");
             }
         }
         CHECK_MSG(deepInFloor > 20, std::to_string(deepInFloor) + " began over 3 cm deep in the floor");
