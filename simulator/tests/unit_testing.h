@@ -77,10 +77,16 @@ inline void checkVec(Vec3 got, Vec3 expected, double tolerance, const char* what
           "got " + words(got) + ", expected " + words(expected) + " within " + number(tolerance));
 }
 
+inline double finiteOrFailed(double value, const char* what, int line) {
+    if (!std::isfinite(value)) check(false, what, line, "got " + number(value));
+    return value;
+}
+
 #define CHECK(condition) check((condition), #condition, __LINE__)
 #define CHECK_MSG(condition, detail) check((condition), #condition, __LINE__, (detail))
 #define CHECK_NEAR(got, expected, tolerance) checkNear((got), (expected), (tolerance), #got " ~ " #expected, __LINE__)
 #define CHECK_VEC(got, expected, tolerance) checkVec((got), (expected), (tolerance), #got " ~ " #expected, __LINE__)
+#define FINITE(value) finiteOrFailed((value), #value " is finite", __LINE__)
 
 struct Random {
     unsigned long long state;

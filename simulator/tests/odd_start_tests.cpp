@@ -30,23 +30,26 @@ double lowestOf(const ArmScene& scene) {
     double lowest = 1;
     for (int i = 0; i < scene.world.pieceCount(); ++i) {
         const int body = scene.world.bodyOfPiece(i);
-        if (scene.isOfArm(body) && body != scene.arm.base) lowest = std::min(lowest, scene.world.placed(i).farthest({0, 0, -1}).z);
+        if (scene.isOfArm(body) && body != scene.arm.base) lowest = std::min(lowest, FINITE(scene.world.placed(i).farthest({0, 0, -1}).z));
     }
     return lowest;
 }
 
 double gapToArm(const ArmScene& scene, int body, bool withBase = true) {
     double least = 1;
+    FINITE(length(scene.world.pose(body).position));
     for (int i = 0; i < scene.world.pieceCount(); ++i) {
         if (scene.world.bodyOfPiece(i) != body) continue;
         for (int k = 0; k < scene.world.pieceCount(); ++k) {
             const int other = scene.world.bodyOfPiece(k);
             if (!scene.isOfArm(other) || (!withBase && other == scene.arm.base)) continue;
-            least = std::min(least, nearest(scene.world.placed(i), scene.world.placed(k), {}).gap);
+            least = std::min(least, FINITE(nearest(scene.world.placed(i), scene.world.placed(k), {}).gap));
         }
     }
     return least;
 }
+
+double orInfinite(double value) { return std::isfinite(value) ? value : INFINITY; }
 
 double fastestOfArm(const World& world, const ArmScene& scene) {
     double fastest = 0;
@@ -55,7 +58,7 @@ double fastestOfArm(const World& world, const ArmScene& scene) {
         if (!scene.isOfArm(body)) continue;
         for (Vec3 way : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}}) {
             const Vec3 arm = world.placed(i).farthest(way) - world.pose(body).position;
-            fastest = std::max(fastest, length(world.velocity(body) + cross(world.spin(body), arm)));
+            fastest = std::max(fastest, orInfinite(length(world.velocity(body) + cross(world.spin(body), arm))));
         }
     }
     return fastest;
@@ -97,7 +100,7 @@ Inside armsInBoxes(int count, Motion base, Motion box) {
         if (!isCalmAlone(angles, base, true)) continue;
         ++done;
         scene.world.letPassUntilApart(scene.arm.base);
-        const double fastest = fastestIn(scene, 1.5);
+        const double fastest = FINITE(fastestIn(scene, 1.5));
         inside.thrown += !(fastest < kThrown), inside.fastest = std::max(inside.fastest, fastest);
         inside.stillInside += gapToArm(scene, body) < -0.002;
     }
@@ -171,7 +174,7 @@ void testArmInTable() {
         const int table = scene.world.add(bodyOf(physics::table({1.2, 1.2, 0.03}, 0.03), {{0, 0, -0.015}, {}}, physicsOf(kTableTop), Motion::Still));
         const double deep = gapToArm(scene, table, false) * -1000;
         scene.world.letPassUntilApart(scene.arm.base);
-        const double fastest = fastestIn(scene, 1.5);
+        const double fastest = FINITE(fastestIn(scene, 1.5));
         const std::string name = "one that is " + number(deep) + " mm deep in it";
         CHECK_MSG(deep > 5, name);
         CHECK_MSG(fastest < kThrown, name + " went at " + number(fastest) + " m/s");
@@ -245,6 +248,7 @@ int throughLid(int count, double speed) {
         for (long i = stepsIn(0.4); i > 0; --i) {
             world.step();
             const Vec3 now = inLid();
+            FINITE(length(now));
             if (before.z < 0 && now.z >= 0) {
                 const Vec3 there = before + (now - before) * (before.z / (before.z - now.z));
                 isThrough |= std::fabs(there.x) < size.x / 2 - 0.001 && std::fabs(there.y) < size.y / 2 - 0.001;
