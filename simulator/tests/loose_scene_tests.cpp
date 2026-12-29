@@ -270,6 +270,47 @@ void leadMeasured(ScenePhysics& physics, const std::vector<double>& from, const 
     }
 }
 
+void testAnyPose() {
+    test("loose scene: an arm that begins in any pose, also deep in the floor or in itself, is not thrown and keeps its numbers, anchored or loose");
+    struct Starts {
+        int seed, first, count;
+    };
+    const Starts kStarts[] = {{4100, 0, 100}, {4100, 348, 1}, {4300, 21, 1}, {2, 317, 1}, {2, 386, 1}, {1, 222, 1}};
+    const double kSeconds = 1.5, kThrown = 20;
+    const std::vector<Joint>& ofModel = start().arm.robot.joints;
+    for (const bool isAnchored : {true, false}) {
+        SceneLayout layout = start().layout;
+        layout.parts.resize(1);
+        layout.parts[0].isAnchored = isAnchored, layout.parts[0].upMetres = 0;
+        int deepInFloor = 0;
+        for (const Starts& starts : kStarts) {
+            Random random(starts.seed);
+            for (int arm = 0; arm < starts.first + starts.count; ++arm) {
+                std::vector<double> joints(ofModel.size());
+                for (size_t i = 0; i < joints.size(); ++i) {
+                    if (ofModel[i].type == JointType::Revolute) joints[i] = random.between(0.9 * ofModel[i].lower, 0.9 * ofModel[i].upper);
+                }
+                if (arm < starts.first) continue;
+                SceneBodies bodies = bodiesOf(layout, joints);
+                physics::World& world = bodies.world;
+                double lowest = 1;
+                for (int i = 1; i < world.pieceCount(); ++i) lowest = std::min(lowest, world.placed(i).farthest({0, 0, -1}).z - layout.floorZ);
+                deepInFloor += lowest < -0.03;
+                double fastest = 0;
+                for (long step = std::lround(kSeconds / physics::World::kStepSeconds); step > 0; --step) {
+                    world.step();
+                    for (int hinge = 0; hinge < world.hingeCount(); ++hinge) {
+                        FINITE(world.angle(hinge));
+                        fastest = std::max(fastest, FINITE(std::fabs(world.turningSpeed(hinge))));
+                    }
+                }
+                CHECK_MSG(fastest < kThrown, std::string(isAnchored ? "anchored" : "loose") + ", seed " + std::to_string(starts.seed) + ", arm " + std::to_string(arm) + ": a joint turned at " + number(fastest) + " radians/s");
+            }
+        }
+        CHECK_MSG(deepInFloor > 20, std::to_string(deepInFloor) + " began over 3 cm deep in the floor");
+    }
+}
+
 void testInsideEachOther() {
     test("loose scene: SO-101s that are inside each other when physics begins come apart calmly");
     for (const double off : {0.0, 0.03, 0.08}) {
@@ -362,5 +403,6 @@ void testLooseScenes() {
     testOthers();
     testHeldByTheRealArm();
     testTippingOver();
+    testAnyPose();
     testInsideEachOther();
 }
