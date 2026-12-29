@@ -1,6 +1,6 @@
 # SO-101 simulator
 
-1. Never move the real arm and never use `--live` unless the user asks. `streamer/play_on_arm.py` and `streamer/drive_arm.py` move it, and so does the menu: its two boxes "Move the real arm", on the Arm page and on each recording, are off at each start, so leave them off. In a script the step `untick Move the real arm` makes sure of that, while `click-on` turns the box over.
+1. Never move the real arm and never use `--live` unless the user asks. `streamer/play_on_arm.py` and `streamer/drive_arm.py` move it, and so does the menu: its box "Move the real arm", under "Real arm" in the Properties of the arm, is off at each start, so leave it off. In a script the step `untick Move the real arm` makes sure of that, while `click-on` turns the box over.
 2. The program must never send the real arm the pose of the arm on screen (`armOnScreen`) while physics is on. Without an arm in the scene, it must start no arm script and send no pose.
 3. Never add comments to code.
 4. Work on your own branch in your own folder beside `main` (`git worktree add -b <task> "../<task>" main`), and keep the `main` folder on main. You may merge and push once every test has passed. Never force-push. Don't delete branches, folders, worlds or recordings unless the user asks.

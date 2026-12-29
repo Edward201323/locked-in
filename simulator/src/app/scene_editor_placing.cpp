@@ -58,7 +58,7 @@ void SceneEditor::findPlaceForPartToPlace() {
     held.part.yMetres = kPartYMetres.nearestTo(held.pointedAt->y);
     held.part.upMetres = kPartUpMetres.nearestTo(held.pointedAt->z - layout_.floorZ);
     held.part = turnedTowards(layout_, held.part, held.quarterTurns);
-    placement_.setArmJoints(armOnScreen_.modelJoints);
+    placement_.setArmJoints(followerJoints());
     const Placement::Landing landing = placement_.landingInside(layout_, held.part);
     held.part = landing.part;
     held.whyNot = landing.inTheWay ? held.part.name + " does not fit there: " + nameOf(*landing.inTheWay) + " is in the way."
@@ -78,7 +78,7 @@ void SceneEditor::turnPartToPlace() {
 }
 
 bool SceneEditor::putPartToPlaceDown() {
-    if (!partToPlace_ || refusesAsPhysicsIsOn()) return false;
+    if (!partToPlace_ || refusesToChange()) return false;
     if (!partToPlace_->fits()) {
         notice = {partToPlace_->whyNot, true};
         return false;
@@ -90,7 +90,7 @@ bool SceneEditor::putPartToPlaceDown() {
 }
 
 bool SceneEditor::putPartToPlaceOnFreePlace() {
-    if (!partToPlace_) return false;
+    if (!partToPlace_ || refusesToChange()) return false;
     const PartToPlace held = *std::exchange(partToPlace_, std::nullopt);
     Part part = held.part;
     part.turnDegrees = {0, 0, held.quarterTurns % 4 * 90.0};

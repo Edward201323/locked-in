@@ -45,12 +45,21 @@ public:
 
     bool areOn() const { return !atWork_.empty(); }
     bool isPlaying(int part) const;
+    bool playSomething() const;
     bool isLed(int part) const;
     void lead(int part, const std::vector<double>& joints);
     bool followerIsPlaying() const { return isPlaying(follower_); }
     void leadFrom(const Part& robot, const std::vector<double>& joints);
     void advance(double seconds);
     double seconds() const { return seconds_; }
+
+    struct Position {
+        double seconds = 0, total = 0;
+    };
+    std::optional<Position> positionOf(int part) const;
+    std::optional<Position> positionInLongest() const;
+    void jumpTo(double seconds);
+    void loop(int part, bool loops);
 
     std::optional<std::vector<double>> jointsOf(int part) const;
     std::optional<std::vector<double>> jointsOfFollower() const { return jointsOf(follower_); }
@@ -60,7 +69,12 @@ private:
     struct AtWork {
         std::vector<double> joints;
         std::shared_ptr<const RecordedMoves> plays;
+        bool loops = false;
+        double backToStartSeconds = 0;
+        double skipped = 0;
+        std::shared_ptr<const RecordedMoves> played = nullptr;
     };
+    double secondsIn(const AtWork& arm) const;
     std::vector<double> jointsNow(const AtWork& arm) const;
 
     std::map<int, AtWork> atWork_;

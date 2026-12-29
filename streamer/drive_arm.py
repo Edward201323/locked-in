@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Move the real SO-101 arm to the poses the simulator's sliders ask for, then fold it back to rest.
 
-The simulator starts this when "Edit servos" is switched on in its menu; it is
-not meant to be run by hand. It reads from standard input, one line at a time:
+The simulator starts this when one moves a slider with "Move the real arm" on
+and says yes to the question about its motors; it is not meant to be run by
+hand. It reads from standard input, one line at a time:
 
     six numbers    the pose wanted: five joint angles in radians and the gripper
                    as 0-1, the same units as a streamed sample
@@ -236,7 +237,7 @@ def main() -> int:
     parser.add_argument("--udp-port", type=int, default=PORT, help=f"UDP port on {HOST} the simulator listens on (default: {PORT})")
     args = parser.parse_args()
     if sys.stdin.isatty():
-        sys.exit("This is started by the simulator's \"Edit servos\" button, which sends it the poses to move to.")
+        sys.exit("This is started by the simulator, whose sliders send it the poses to move to.")
     try:
         log = LOG.open("a")
         note(log, f"---- session started {time.strftime('%Y-%m-%d')} ----")

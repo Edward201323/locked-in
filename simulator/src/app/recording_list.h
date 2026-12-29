@@ -32,7 +32,11 @@ public:
     double secondsOf(const std::string& name) const;
     bool hasMoves(const std::string& name) const;
     bool hasWorld(const std::string& name) const;
-    std::vector<std::string> movesForArms() const;
+    struct MovesOfArm {
+        std::string job;
+        std::string arm;
+    };
+    const std::vector<MovesOfArm>& movesIn(const std::string& name) const;
 
     std::vector<std::string> names;
     size_t countOfNoWorld = 0;  // While a saved world is open. Without one they are in the list.
@@ -43,7 +47,7 @@ private:
         double seconds = 0;
         bool hasMoves = false;
         bool hasWorld = false;
-        std::optional<std::vector<std::string>> arms;
+        std::optional<std::vector<MovesOfArm>> moves;
     };
 
     void add(const std::string& name);

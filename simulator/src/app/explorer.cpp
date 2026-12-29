@@ -10,7 +10,7 @@ namespace {
 
 const int kTreeScroll = 101;
 const double kTreeRowHeight = 28;
-const double kMostTreeHeight = 252;
+const size_t kRowsWithNothingPicked = 7, kRowsBesideArm = 4, kRowsBesideThing = 5;
 
 struct ExplorerRow {
     TreeRow look;
@@ -50,7 +50,7 @@ Kind kindOf(PartShape shape) {
     }
 }
 
-std::vector<ExplorerRow> allRows(const MenuState& menu, const SceneEditor& editor, bool withClosedRobots) {
+std::vector<ExplorerRow> allRows(const MenuState& menu, const SceneEditor& editor, const ArmJobs& jobs, bool withClosedRobots) {
     const Part* const picked = editor.selected();
     const std::optional<int> joint = pickedJoint(menu, editor);
     std::vector<ExplorerRow> rows;
@@ -64,8 +64,9 @@ std::vector<ExplorerRow> allRows(const MenuState& menu, const SceneEditor& edito
         const bool isPicked = &part == picked;
         const bool overlaps = editor.isInsideAnother(part.id);
         const bool isOpen = menu.build.openRobots.count(part.id) > 0;
-        TreeRow look{part.name, part.name, overlaps ? "overlaps" : kind.name, kind.icon, 1};
+        TreeRow look{part.name, part.name, overlaps ? "overlaps" : part.robot ? jobWords(part.job) : kind.name, kind.icon, 1};
         if (part.robot) look.isOpen = isOpen;
+        look.isAtWork = part.robot && !overlaps && jobs.isPlaying(part.id);
         look.selected = isPicked && !joint;
         look.warns = overlaps;
         rows.push_back({look, part.id});
@@ -80,11 +81,11 @@ std::vector<ExplorerRow> allRows(const MenuState& menu, const SceneEditor& edito
     return rows;
 }
 
-std::vector<ExplorerRow> foundRows(const MenuState& menu, const SceneEditor& editor) {
+std::vector<ExplorerRow> foundRows(const MenuState& menu, const SceneEditor& editor, const ArmJobs& jobs) {
     const std::string& search = menu.build.search;
-    if (trimSpaces(search).empty()) return allRows(menu, editor, false);
+    if (trimSpaces(search).empty()) return allRows(menu, editor, jobs, false);
     std::vector<ExplorerRow> found;
-    for (ExplorerRow& row : allRows(menu, editor, true)) {
+    for (ExplorerRow& row : allRows(menu, editor, jobs, true)) {
         if (!isFoundBy(search, row.look.words)) continue;
         // Without its robot above it a joint has to say which one it belongs to.
         if (row.joint) row.look.kind = editor.nameOf(row.partId);
@@ -101,45 +102,46 @@ void click(const ExplorerRow& row, RowClick where, BuildState& build, SceneEdito
     if (row.joint) {
         build.pickedJoint = BuildState::Joint{row.partId, *row.joint};
         build.openRobots.insert(row.partId);
+        build.foldedSections.erase("Move");
     }
     if (row.partId) editor.select(row.partId);
     if (!row.partId) editor.selectNothing();
-    if (!row.look.isOpen) return;
-    const bool folds = *row.look.isOpen && (wasPicked || where == RowClick::FoldSign);
-    if (folds) build.openRobots.erase(row.partId);
+    const bool foldsOrOpens = row.look.isOpen && (wasPicked || where == RowClick::FoldSign);
+    if (!foldsOrOpens) return;
+    if (*row.look.isOpen) build.openRobots.erase(row.partId);
     if (!*row.look.isOpen) build.openRobots.insert(row.partId);
 }
 
-// The world can be saved from here while a part is picked. Its own section has the button otherwise.
-void drawCaption(Column& column, PageContext& context) {
-    const double kSaveWidth = 52, kSaveHeight = 24;
-    const SceneEditor& editor = context.sceneControls.editor;
-    const bool isUnsaved = editor.hasUnsavedChanges();
-    const bool showsButton = isUnsaved && editor.hasPicked();
-    const double top = column.y;
-    column.caption("Explorer", showsButton ? "" : savedOrNot(editor));
-    if (!showsButton) return;
-    const double left = column.left + column.width - kSaveWidth;
-    const ButtonLook look{ButtonKind::Plain, !editor.isBusy(), theme::smallTextSize};
-    if (column.ui.button(left, top - 2, kSaveWidth, kSaveHeight, "Save", look)) {
-        saveScene(context.menu, context.sceneControls);
-    }
+size_t mostRowsFor(const SceneEditor& editor) {
+    if (!editor.selected()) return kRowsWithNothingPicked;
+    return editor.selected()->robot ? kRowsBesideArm : kRowsBesideThing;
 }
 
+void drawCaptionAndSearch(Column& column, std::string& search) {
+    const double kHeight = 30, kSearchLeft = 150;
+    column.ui.caption(column.left, column.y, kHeight, "Explorer");
+    const FieldResult result = column.ui.textField(kSearchField, column.left + kSearchLeft, column.y, column.width - kSearchLeft, search,
+                                                   kLongestName, "Search", kHeight);
+    if (result == FieldResult::Cancelled) search.clear();
+    column.y += kHeight + kGap;
+}
+
+}
+
+std::string kindNameOf(PartShape shape) {
+    return kindOf(shape).name;
 }
 
 void drawExplorer(Column& column, PageContext& context) {
     Ui& ui = column.ui;
     BuildState& build = context.menu.build;
     SceneEditor& editor = context.sceneControls.editor;
-    drawCaption(column, context);
     const std::string searchBefore = build.search;
-    column.search(kSearchField, build.search, "Search the Explorer");
-    column.y += kGap;
+    drawCaptionAndSearch(column, build.search);
 
-    const std::vector<ExplorerRow> rows = foundRows(context.menu, editor);
+    const std::vector<ExplorerRow> rows = foundRows(context.menu, editor, context.sceneControls.physics.jobs);
     const double contentHeight = std::max<size_t>(rows.size(), 1) * kTreeRowHeight + 2 * kListEdge;
-    const double height = std::min(contentHeight, kMostTreeHeight);
+    const double height = std::min(contentHeight, mostRowsFor(editor) * kTreeRowHeight + 2 * kListEdge);
     ui.rect(column.left, column.y, column.width, height, theme::field, 6);
     if (build.search != searchBefore) {
         ui.scrollTo(kTreeScroll, height, contentHeight, 0, height);
@@ -160,7 +162,8 @@ void drawExplorer(Column& column, PageContext& context) {
     RowClick where = RowClick::None;
     for (size_t i = 0; i < rows.size(); ++i) {
         const double rowTop = top + i * kTreeRowHeight;
-        if (rowTop + kTreeRowHeight <= column.y || rowTop >= column.y + height) continue;
+        const bool isInSight = rowTop + kTreeRowHeight > column.y && rowTop < column.y + height;
+        if (!isInSight && !ui.scriptClicks(rows[i].look.label)) continue;
         const RowClick here = ui.treeRow(column.left + kListEdge, rowTop, column.width - 2 * kListEdge, kTreeRowHeight,
                                          rows[i].look);
         if (here == RowClick::None) continue;

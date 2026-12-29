@@ -20,7 +20,7 @@ const char* const kUsage = R"(Usage: simulator [options]
                            (W A S D or the arrow keys move the camera, with Shift twice as fast, dragging the mouse turns it;
                            1 to 5 pick a view, G switches the grid on what is picked, P saves a picture, Space
                            plays or pauses, Tab hides or shows the menu, Esc lets go of what is picked)
-  --live                   start following the real arm at once, as Follow live arm in the menu does
+  --live                   start following the real arm at once, as Show it here in the menu does
   --play NAME              start playing streamer/recordings/NAME.txt at once, as clicking it does
   --port N                 UDP port on 127.0.0.1 to listen on (default 18400)
   --pose P L E W R G       hold one pose and ignore the socket: shoulder pan, shoulder lift,
@@ -62,7 +62,7 @@ const char* const kUsage = R"(Usage: simulator [options]
                              step             go on by one picture of physics and pause there, also if it was off
                              hold KEY SECONDS  keep w, a, s, d, up, left, down, right, shift, right-shift or cmd down that long,
                                               while the other steps go on. Several can be held at once
-                             focus N          give text box N the keyboard (1 new name, 2 rename, 200 scene, 201 part,
+                             focus N          give text box N the keyboard (2 a recording's name, 200 scene, 201 part,
                                               202 the Explorer's search, 203 the Toolbox's)
                              type TEXT        type TEXT; the special characters are those of --type
                              click X Y        press the mouse at that point of the window
@@ -109,6 +109,8 @@ const char* const kUsage = R"(Usage: simulator [options]
   --screenshots DIR        where the P key saves its pictures (default: screenshots/ in the project folder)
   --videos DIR             where the V key saves its films of the window (default: videos/ in the project folder)
   --streamer DIR           folder holding stream_angles.py, drive_arm.py and recordings/
+  --arm-cable PATTERN      which file is there while the real arm is plugged in, for testing. It is only looked for and
+                           never opened
   --dump-fk                print every link's transform for the pose and quit (no window)
   --check-table FILE       say whether a recording ever puts the model of the arm into the table, and how
                            far, and quit (no window). FILE is a recording's file, or its name
@@ -235,6 +237,7 @@ const OptionRule kOptionRules[] = {
     {"--videos", 1, [](Options& o, char** v) { o.videosDir = v[0]; }},
     {"--scroll", 1, [](Options& o, char** v) { o.testInput.scrollNotches = std::atof(v[0]); }},
     {"--streamer", 1, [](Options& o, char** v) { o.streamerDir = v[0]; }},
+    {"--arm-cable", 1, [](Options& o, char** v) { o.armCableFiles = {v[0]}; }},
 };
 
 const OptionRule* findOptionRule(const std::string& name) {

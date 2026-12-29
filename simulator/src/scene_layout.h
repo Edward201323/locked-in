@@ -33,6 +33,7 @@ struct ArmJob {
     enum class Kind { HoldStill, Sliders, Recording };
     Kind kind = Kind::HoldStill;
     std::string recording;
+    bool loops = false;
 };
 
 // Everything in a scene is a part, the table and the arm too.
@@ -45,7 +46,7 @@ struct Part {
     // Only for PartShape::Robot, which has no size of its own.
     std::shared_ptr<const RobotModel> robot;
     bool followsArm = false;     // At most one robot in the scene does: it moves as the real arm, a recording or the sliders do.
-    std::vector<double> joints;  // How any other robot stands.
+    std::vector<double> joints;  // How it stands. The one that follows the arm can have none: then it is at rest.
     ArmJob job;
 
     // Along the part's own axes, before it is turned. Of a part that opens: while it is shut, and without its handle.

@@ -25,9 +25,10 @@ struct ArrowDrag {
     int partId;
     int axis;
     int end;
+    Vec3 along;
     Vec3 grabbedAt;
     double underMouseBefore;
-    double partAtBefore;
+    Vec3 placeBefore;
     double pressedX = 0, pressedY = 0;
     std::optional<int> partBehind = std::nullopt;
     bool isClick = true;

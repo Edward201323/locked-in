@@ -78,6 +78,8 @@ std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const
                 withoutRecording.push_back(part.name);
                 continue;
             }
+            atWork.loops = part.job.loops;
+            atWork.backToStartSeconds = farthestTurn(atWork.plays->jointsAt(atWork.plays->seconds()), atWork.plays->jointsAt(0)) / kRadiansPerSecondToStart;
             const double turn = farthestTurn(atWork.joints, atWork.plays->jointsAt(0));
             recordingsBeginAt_ = std::max(recordingsBeginAt_, turn / kRadiansPerSecondToStart);
         }
@@ -97,13 +99,17 @@ bool ArmJobs::isPlaying(int part) const {
     return found != atWork_.end() && found->second.plays;
 }
 
+bool ArmJobs::playSomething() const {
+    return std::any_of(atWork_.begin(), atWork_.end(), [](const auto& each) { return each.second.plays != nullptr; });
+}
+
 bool ArmJobs::isLed(int part) const {
     const auto found = atWork_.find(part);
     return found != atWork_.end() && !found->second.plays;
 }
 
 void ArmJobs::lead(int part, const std::vector<double>& joints) {
-    if (isLed(part)) atWork_[part].joints = joints;
+    if (isLed(part)) atWork_[part] = {joints, nullptr};
 }
 
 void ArmJobs::leadFrom(const Part& robot, const std::vector<double>& joints) {
@@ -114,14 +120,61 @@ void ArmJobs::leadFrom(const Part& robot, const std::vector<double>& joints) {
 void ArmJobs::advance(double seconds) {
     seconds_ += seconds;
     for (auto& [part, arm] : atWork_) {
-        if (arm.plays && seconds_ >= recordingsBeginAt_ + arm.plays->seconds()) arm = {arm.plays->jointsAt(arm.plays->seconds()), nullptr};
+        if (!arm.plays || arm.loops || secondsIn(arm) < arm.plays->seconds()) continue;
+        arm.joints = arm.plays->jointsAt(arm.plays->seconds());
+        arm.played = std::move(arm.plays);
+        arm.plays.reset();
     }
+}
+
+double ArmJobs::secondsIn(const AtWork& arm) const {
+    const double since = std::max(seconds_ - recordingsBeginAt_ - arm.skipped, 0.0);
+    return arm.loops ? std::fmod(since, arm.plays->seconds() + arm.backToStartSeconds) : since;
+}
+
+std::optional<ArmJobs::Position> ArmJobs::positionOf(int part) const {
+    const auto found = atWork_.find(part);
+    if (found == atWork_.end()) return std::nullopt;
+    const AtWork& arm = found->second;
+    if (arm.plays) return Position{std::min(secondsIn(arm), arm.plays->seconds()), arm.plays->seconds()};
+    if (arm.played) return Position{arm.played->seconds(), arm.played->seconds()};
+    return std::nullopt;
+}
+
+std::optional<ArmJobs::Position> ArmJobs::positionInLongest() const {
+    std::optional<Position> longest;
+    for (const auto& [part, arm] : atWork_) {
+        const std::optional<Position> own = positionOf(part);
+        if (own && (!longest || own->total > longest->total)) longest = own;
+    }
+    return longest;
+}
+
+void ArmJobs::jumpTo(double seconds) {
+    seconds_ = recordingsBeginAt_ + std::max(seconds, 0.0);
+    for (auto& [part, arm] : atWork_) {
+        arm.skipped = 0;
+        if (!arm.played || seconds >= arm.played->seconds()) continue;
+        arm.plays = std::move(arm.played);
+        arm.played.reset();
+    }
+}
+
+void ArmJobs::loop(int part, bool loops) {
+    const auto found = atWork_.find(part);
+    if (found == atWork_.end() || !found->second.plays) return;
+    AtWork& arm = found->second;
+    const double since = secondsIn(arm);
+    arm.loops = loops;
+    arm.skipped = std::max(seconds_ - recordingsBeginAt_, 0.0) - since;
 }
 
 std::vector<double> ArmJobs::jointsNow(const AtWork& arm) const {
     if (!arm.plays) return arm.joints;
-    if (seconds_ >= recordingsBeginAt_) return arm.plays->jointsAt(seconds_ - recordingsBeginAt_);
-    return between(arm.joints, arm.plays->jointsAt(0), seconds_ / recordingsBeginAt_);
+    if (seconds_ < recordingsBeginAt_) return between(arm.joints, arm.plays->jointsAt(0), seconds_ / recordingsBeginAt_);
+    const double at = secondsIn(arm), end = arm.plays->seconds();
+    if (!arm.loops || at <= end) return arm.plays->jointsAt(at);
+    return between(arm.plays->jointsAt(end), arm.plays->jointsAt(0), (at - end) / arm.backToStartSeconds);
 }
 
 std::optional<std::vector<double>> ArmJobs::jointsOf(int part) const {

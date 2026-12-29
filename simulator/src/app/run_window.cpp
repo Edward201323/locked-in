@@ -20,6 +20,7 @@
 #include "../styles/studio/light_rig.h"
 #include "../udp.h"
 #include "../ui.h"
+#include "arm_cable.h"
 #include "arm_in_hand.h"
 #include "arm_session.h"
 #include "captures.h"
@@ -28,6 +29,7 @@
 #include "gripper_target.h"
 #include "menu.h"
 #include "overlay.h"
+#include "part_handles.h"
 #include "part_in_view.h"
 #include "recording_list.h"
 #include "refresh_clock.h"
@@ -37,6 +39,7 @@
 #include "state_file.h"
 #include "status_text.h"
 #include "test_script.h"
+#include "thing_buttons.h"
 #include "tipping_news.h"
 #include "trace_to_file.h"
 #include "user_input.h"
@@ -177,7 +180,7 @@ void takeChosenFiles(InputQueue& input, MenuState& menu, const ArmSession& sessi
     std::vector<std::filesystem::path> dropped = std::exchange(input.droppedFiles, {});
     std::vector<std::filesystem::path> picked = std::exchange(input.filesFromPanel, {});
     if (dropped.empty() && picked.empty()) return;
-    if (editor.refusesAsPhysicsIsOn()) dropped.clear(), picked.clear();
+    if (editor.refusesToChange()) dropped.clear(), picked.clear();
     if (picked.size() == 1 && dropped.empty() && menu.build.filesAskedAbout.empty() && isToolboxOpen(menu)) {
         editor.addFiles(picked, FilesBecome::OnePart, NewPartsGo::IntoTheHand);
         return;
@@ -260,7 +263,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     session.worldIsChanging = [&] { return editor.isChangingWorld(); };
     session.recordedWorldIsShown = [&] { return editor.isBorrowed(); };
     const auto showRecordingsOfWorld = [&](double now) {
-        if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()), editor.recordingsThatCameAlong())) leaveRecordingPages(menu);
+        if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()), editor.recordingsThatCameAlong())) forgetRecordings(menu);
         recordings.rescanIfDue(now);
     };
     ArmInHand hand(arm, meshFiles, armOnScreen, session, collision, editor, physics);
@@ -304,11 +307,17 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     };
     std::vector<Mat4> linkPosesInRoom = inRoom(linkPoses);
     const auto idOfArm = [&] { return editor.ownLayout().arm() ? editor.ownLayout().arm()->id : 0; };
-    // An SO-101 that comes with another scene, or is added again, was led by nothing yet.
-    auto startAgainWithAnotherArm = [&, shownId = idOfArm()]() mutable {
-        const int idBefore = std::exchange(shownId, idOfArm());
-        if (shownId != idBefore && session.source == Source::None) setPose(arm, poseAtStart, armFromSamples);
+    auto standAsPlaced = [&, shownId = idOfArm(), shownJoints = std::vector<double>{}]() mutable {
+        const Part* const placed = editor.ownLayout().arm();
+        const std::vector<double> joints = placed ? placed->joints : std::vector<double>{};
+        const bool isOther = std::exchange(shownId, idOfArm()) != idOfArm(), isPosed = std::exchange(shownJoints, joints) != joints;
+        const bool isNew = isOther || isPosed;
+        if (!isNew || session.source != Source::None) return;
+        if (joints.empty()) setPose(arm, poseAtStart, armFromSamples);
+        if (!joints.empty()) armFromSamples = armWith(arm, joints);
     };
+    ArmCable armCable(options.armCableFiles);
+    Section sectionBefore = menu.section;
     const auto placeArmThatCameBack = [&] {
         if (linkPosesInRoom.empty()) linkPosesInRoom = inRoom(linkPoses);
     };
@@ -357,18 +366,20 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (hand.chosen() != handBefore) target.grabbed = false;
         takeTargetAlong();
         const bool followsHere = hand.movedBy() == ArmInHand::MovedBy::Session;
-        const bool ballWanted = followsHere || hand.movedBy() == ArmInHand::MovedBy::Job || (menu.open && menu.section == Section::Arm);
-        const bool targetActive = arm.tipLink >= 0 && ballWanted && hand.slidersUsable() && hand.chosen();
+        const bool targetActive = arm.tipLink >= 0 && ballIsWanted(menu, sceneControls) && hand.slidersUsable();
         // From the wrist the mouse holds nothing: what is dragged could move the arm, and with it the camera, and so run away.
         const bool mouseMayHold = !camera.looksFromWrist();
         const TargetGrab grab = grabOrReleaseTarget(target, targetActive && mouseMayHold, pointer, pointerOnMenu,
                                                     pointerHistory.turningCamera, camera, view);
-        const bool partsUsable = interactive && scenePageIsShown(menu) && mouseMayHold && !target.grabbed &&
-                                 !pointerHistory.pressBeganOnMenu;
+        const bool viewIsUsable = interactive && mouseMayHold && !target.grabbed && !pointerHistory.pressBeganOnMenu;
+        const CanBePicked partsUsable = viewIsUsable && scenePageIsShown(menu)     ? CanBePicked::All
+                                        : viewIsUsable && lampCanBeMovedFrom(menu) ? CanBePicked::OnlyTheLamp
+                                                                                   : CanBePicked::Nothing;
         const ViewOfScene viewOfScene{camera, view, sceneItems, linkPosesInRoom, renderer.meshes()};
-        if (!isToolboxOpen(menu) || editor.allIsLocked()) editor.letGoOfPartToPlace();
+        const bool mayPlace = scenePageIsShown(menu) && std::exchange(sectionBefore, menu.section) == menu.section;
+        if (!mayPlace || editor.cannotChange()) editor.letGoOfPartToPlace();
         if (editor.partToPlace() && !pointerHistory.turningCamera) {
-            pointPartToPlace(editor, partsUsable && !pointerOnMenu && pointer.x < view.width, pointer, viewOfScene);
+            pointPartToPlace(editor, partsUsable == CanBePicked::All && !pointerOnMenu && pointer.x < view.width, pointer, viewOfScene);
         }
         const bool isPlacing = editor.partToPlace().has_value();
         const bool partClicked = pressOrReleaseInView(menu.inHand, partsUsable, pointer, viewOfScene, editor);
@@ -385,19 +396,22 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         }
 
         const bool armHeldForScreenshot = screenshotDue(options, stats, frameStart);
-        startAgainWithAnotherArm();
         const bool newSampleArrived = interactive && !armHeldForScreenshot && receiver.drain(lastSample) > 0;
         if (newSampleArrived) {
             setPose(arm, lastSample.measured, armFromSamples);
             stats.sampleDrawn(lastSample);
         }
-        if (targetActive && target.grabbed) {
+        const bool mayOnlyAsk = mustAskBeforeMoving(menu, session, hand);
+        if (targetActive && target.grabbed && mayOnlyAsk) {
+            if (menu.page != Page::ConfirmDriveArm) askBeforeMotorsGoOn(menu, Page::ConfirmDriveArm);
+            wheelNotches = 0;
+        } else if (targetActive && target.grabbed) {
             dragTargetWithMouse(target, pointer, camera, view, hand.collision(), wheelNotches);
             wheelNotches = 0;
             const bool goalMoved = pullArmToTarget(target, arm, hand.collision(), hand.sliders());
             if (goalMoved && followsHere && session.source == Source::DriveArm) session.sendPose(session.sliders.goal);
         } else if (targetActive) {
-            const bool mayChangePose = !followsHere || session.source != Source::DriveArm;
+            const bool mayChangePose = !mayOnlyAsk && (!followsHere || session.source != Source::DriveArm);
             if (grab.releasedNow && mayChangePose) {
                 reachTargetFromAnotherPose(target, arm, hand.collision(), hand.sliders());
             }
@@ -408,6 +422,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         session.stepScreenArm(frameStart, followsHere && target.grabbed, toast);
         hand.followGrab();
         hand.step(frameStart, target.grabbed, toast);
+        standAsPlaced();
         if (!pointer.down && !ui.editing() && !hand.isMoving()) editor.editsEnded();
 
         if (session.source != Source::None) physics.jobs.leaveFollowerToSession();
@@ -481,7 +496,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             }
             showRecordingsOfWorld(frameStart);
             session.updateRecording(frameStart, receiver.received);
-            handleMenuKeys(keys, menu, session, recordings, editor, worldPlayer, ui);
+            handleMenuKeys(keys, menu, session, recordings, sceneControls, ui);
             if (keys.enter && editor.putPartToPlaceOnFreePlace()) sayWhatWasAdded(editor, toast, frameStart);
             if (keys.save && !isQuestion(currentTask(menu, session))) {
                 saveScene(menu, sceneControls);
@@ -505,19 +520,29 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             beginUi(ui, pixels, windowPoints, pointer, pointerHistory);
             placeArmThatCameBack();
             followArmInMenu(menu, session, recordings, layout);
-            followMessages(menu, session, editor, worldPlayer, stats.readings,
+            menu.realArmIsPluggedIn = armCable.isPluggedIn(frameStart);
+            followMessages(menu, session, sceneControls, stats.readings,
                            collision.surfacePenetrationMetres(linkPoses).value_or(0), frameStart);
             const MenuFrame menuFrame{frameStart, keys, menuOpenThisFrame, view, windowPoints.width, stats.readings};
             const Vec3 tip = target.shown ? tipPosition(arm, linksInHand) : Vec3{};
             const bool isPickShown = scenePageIsShown(menu) && editor.selected();
             drawTouches(ui, touches.now, isPickShown ? editor.selected()->id : 0, camera, view);
-            drawOverlay(ui, menuFrame, menu, session, toast, renderProgress, target, tip, camera, camera.axes(),
-                        wristWords(layout, hand.chosen()));
+            drawOverlay(ui, menuFrame, menu, session, sceneControls, renderProgress, target, tip, wristWords(layout, hand.chosen()));
             const bool partMarksWanted = scenePageIsShown(menu) && !camera.looksFromWrist() && !editor.partToPlace();
             if (partMarksWanted) drawPartMarks(ui, editor, viewOfScene, pointer, menu.inHand);
+            const bool lampMarksWanted = lampCanBeMovedFrom(menu) && !camera.looksFromWrist();
+            if (lampMarksWanted) drawLampHandles(ui, menu.inHand, pointer, editor, viewOfScene);
             drawMenu(ui, menuFrame, menu, session, recordings, sceneControls, target, wheelNotches);
+            menu.buttonsAtThing.reset();
+            const bool isAsked = isQuestion(currentTask(menu, session));
+            const bool isDragging = target.grabbed || menu.inHand.holdsSomething();
+            if (partMarksWanted && scenePageIsShown(menu) && !isAsked && !isDragging) {
+                drawThingButtons(ui, viewOfScene, menu, recordings, sceneControls, targetOnScreen(target, camera, view));
+            }
             ui.end();
+            const std::string recordedBefore = worldPlayer.isRecording() ? worldPlayer.nameOfRecording() : "";
             worldPlayer.follow(frameStart, sceneControls.currentView(), recordings, toast);
+            if (!recordedBefore.empty() && !worldPlayer.isRecording()) menu.selectedRecording = recordedBefore;
             placeArmThatCameBack();
             followLeaving(menu, editor);
             if (menu.leaving.step == LeavingScene::Step::Asked) ui.stopEditing();

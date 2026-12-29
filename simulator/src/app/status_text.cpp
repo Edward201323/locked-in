@@ -1,5 +1,8 @@
 #include "status_text.h"
 
+#include "home_page.h"
+#include "playing.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -142,10 +145,10 @@ std::string toolHint(Tool tool, const Part& picked) {
 }
 
 Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
-    if (!menu.build.filesAskedAbout.empty() || editor.allIsLocked()) return {};
     if (editor.partToPlace()) {
-        return {"Click where " + editor.partToPlace()->part.name + " should stand. R turns it, Esc lets go of it.", false};
+        return {"Click to put it down.  R turns it.  Esc lets go.", false};
     }
+    if (!menu.build.filesAskedAbout.empty() || !editor.isAsPlaced()) return {};
     if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
     if (editor.lampIsPicked()) return {"Drag the lamp to move it, or pull an arrow to slide it that way.", false};
     if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
@@ -171,6 +174,8 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
     if (session.motorsOn() && session.closeRequested) {
         return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
+    const bool followsSliders = session.source == Source::DriveArm && session.sliders.ready && session.returnToRest == ReturnToRest::NotAsked;
+    if (followsSliders && session.motors.status == "Motors on. The arm follows the sliders.") return {"The real arm follows the sliders.", false};
     if (session.motorsOn()) return {session.motors.status, false};
     if (session.countingDown()) return {countdownText(session, frameStart), false};
     if (session.source == Source::RecordByHand) return {handRecordingText(session, frameStart), false};
@@ -216,32 +221,44 @@ Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneE
         }
     }
     if (mustBeFinishedFirst(task)) return pinned;
-    const bool isWhereArmIsUsed = menu.open && (menu.section == Section::Arm || menu.section == Section::Recordings);
-    const bool hasArm = editor.layout().arm();
-    if (isWhereArmIsUsed && !hasArm && editor.notice.isWarning) return editor.notice;  // Why it cannot be added.
     if (session.notice.isWarning) return session.notice;
+    const bool saysWhatIsOnScreen = !session.notice.text.empty() && !editor.partToPlace();
+    if (saysWhatIsOnScreen && !armWarns) return session.notice;
     if (onScenePage && !armWarns) return scenePageHint(menu, editor);
-    if (!session.notice.text.empty()) return session.notice;
-    const bool isOtherArm = editor.selected() && editor.selected()->robot && !editor.selected()->followsArm;
-    const bool needsSource = isWhereArmIsUsed && hasArm && !isOtherArm && !editor.armsAreAtWork();
-    if (pinned.text.empty() && needsSource && menu.pinnedOfWorld.empty()) return {"Nothing is arriving. Pick a source.", false};
     return pinned;
 }
 
+std::string activityOf(const MenuState& menu, const ArmSession& session, const SceneControls& controls) {
+    const ScenePhysics& physics = controls.physics;
+    const bool sessionComesFirst = session.motorsOn() || session.countingDown() || session.source == Source::RecordByHand;
+    if (sessionComesFirst) return activityLabel(session);
+    if (const auto& held = controls.editor.partToPlace()) return "Placing a " + kindNameOf(held->part.shape);
+    if (!menu.pinnedOfWorld.empty()) return controls.player.label();
+    if (physics.isWaiting()) return "Getting ready";
+    const std::string verb = physics.isGoing() ? "Playing " : "Paused ";
+    if (physics.isOn()) return verb + clockWords(physics.seconds());
+    if (physics.playsArmsOnly()) return verb + clockWords(physics.jobs.seconds());
+    return activityLabel(session);
 }
 
-void followMessages(MenuState& menu, const ArmSession& session, const SceneEditor& editor, const WorldPlayer& player, const Readings& readings,
+}
+
+const char* const kIdleWords = "Idle";
+
+void followMessages(MenuState& menu, const ArmSession& session, const SceneControls& controls, const Readings& readings,
                     double armIntoTableMetres, double frameStart) {
+    const SceneEditor& editor = controls.editor;
     if (session.source != Source::None) menu.lastHadSourceAt = frameStart;
     menu.pinned = pinnedMessage(menu, session, editor, readings, armIntoTableMetres, frameStart);
-    menu.pinnedOfWorld = player.news();
+    menu.pinnedOfWorld = controls.player.news();
     Notice status = statusLine(menu, session, editor);
+    const bool armGoesThroughTable = controls.physics.playsArmsOnly() && isWorthSaying(armIntoTableMetres);
+    if (armGoesThroughTable && !status.isWarning) {
+        status = {"Here the arm is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this world.", true};
+    }
     if (status.text != menu.shownStatus.text) menu.statusChangedAt = frameStart;
     menu.shownStatus = std::move(status);
-    const bool isIdle = session.source == Source::None && !session.countingDown();
-    menu.shownActivity = isIdle && !menu.pinnedOfWorld.empty() ? player.label()
-                         : isIdle && editor.armsAreAtWork()    ? "Arms at work"
-                                                               : activityLabel(session);
+    menu.shownActivity = activityOf(menu, session, controls);
 }
 
 Notice messageOverView(const MenuState& menu, const Toast& toast, double now) {
@@ -262,7 +279,7 @@ std::string activityLabel(const ArmSession& session) {
     const std::string& name = session.recordingName;
     if (session.source == Source::PlayOnArm) return "Playing " + name + " on the arm";
     if (session.source == Source::PoseOnScreen) return "Edit servos, on screen";
-    if (session.source == Source::DriveArm) return "Edit servos";
+    if (session.source == Source::DriveArm) return "Real arm moves";
     if (session.countingDown()) return "Getting ready: " + session.recording.name;
     switch (session.source) {
         case Source::LiveArm:
@@ -273,6 +290,6 @@ std::string activityLabel(const ArmSession& session) {
         case Source::RecordWithSliders:
             return "Recording " + name;
         default:
-            return "Idle";
+            return kIdleWords;
     }
 }

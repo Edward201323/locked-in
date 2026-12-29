@@ -62,6 +62,8 @@ public:
     // For the pieces of an STL part. It goes on by itself once they are ready, and reset calls it off.
     bool isWaiting() const { return waitingFor_ != WaitingFor::Nothing; }
     bool playsArmsOnly() const { return !isOn() && !isWaiting() && jobs.areOn(); }
+    bool isGoing() const { return isPlaying() || (playsArmsOnly() && !armsArePaused_ && jobs.playSomething()); }
+    void goOnWithArmsOnly() { armsArePaused_ = false; }
     double seconds() const { return replay_ ? replay_->seconds : run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }  // The parts that can move, while it is on.
     const OpenedPlaces& opened() const { return opened_; }  // Also of parts that are anchored, while it is on.
@@ -74,10 +76,13 @@ public:
     // Once a frame: where the arm is without physics. Nothing goes the other way. What is sent to the arm, streamed or recorded
     // comes from the lead and never from here.
     void leadArm(ArmLead lead);
+    const std::vector<double>& armJointsWithoutPhysics() const { return armLead_.joints; }
     // Where physics has the arm: an angle for each of its joints. None while it is off, and while it is paused beside the real
     // arm, which goes on.
     std::optional<std::vector<double>> armJoints() const;
     std::vector<double> motorLoadsOf(int robot) const;
+    std::optional<std::vector<double>> jointsLedTo(int robot) const;
+    SceneLayout asItIsNow(SceneLayout placed) const;
     // Where things press on each other now. It is worked out for each call and changes nothing. None while it is off.
     std::vector<PartTouch> touchesSeenFrom(Vec3 eye) const;
 
@@ -145,6 +150,7 @@ private:
     const LedArm* follower() const;  // If physics is on and has it.
 
     double clock_ = 0;
+    bool armsArePaused_ = false;
     PieceWork pieceWork_;
     WaitingFor waitingFor_ = WaitingFor::Nothing;
     std::optional<Run> run_;

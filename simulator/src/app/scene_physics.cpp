@@ -91,10 +91,19 @@ physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) 
 const double kPictureSeconds = 1.0 / 60;
 const long kLongestPictureSteps = 48;
 
-Part standingAt(const Mat4& place, Part part, double floorZ) {
+Vec3 levelIfNearly(Vec3 turnDegrees) {
+    const double kNearlyDegrees = 0.05;
+    const bool isLevel = std::fabs(turnDegrees.x) < kNearlyDegrees && std::fabs(turnDegrees.y) < kNearlyDegrees;
+    return isLevel ? Vec3{0, 0, turnDegrees.z} : turnDegrees;
+}
+
+enum class Standing { Exactly, LevelIfNearly };
+
+Part standingAt(const Mat4& place, Part part, double floorZ, Standing standing) {
     const auto turn = [&](int row, int column) { return place.at(row, column); };
     part.turnDegrees = Vec3{std::atan2(turn(2, 1), turn(2, 2)), std::asin(std::clamp(-turn(2, 0), -1.0, 1.0)), std::atan2(turn(1, 0), turn(0, 0))} *
                        (1 / kRadiansPerDegree);
+    if (standing == Standing::LevelIfNearly) part.turnDegrees = levelIfNearly(part.turnDegrees);
     const Mat4 nearly = worldFromPart(part, floorZ);
     part.xMetres += place.at(0, 3) - nearly.at(0, 3);
     part.yMetres += place.at(1, 3) - nearly.at(1, 3);
@@ -191,12 +200,14 @@ void ScenePhysics::step(const SceneLayout& placed) {
 void ScenePhysics::pause() {
     if (run_) run_->isPlaying = false;
     if (replay_) replay_->isPlaying = false;
+    armsArePaused_ = playsArmsOnly();
 }
 
 void ScenePhysics::reset() {
     finishRecording();
     waitingFor_ = WaitingFor::Nothing;
     jobs.end();
+    armsArePaused_ = false;
     grabs_.clear();
     run_.reset();
     replay_.reset();
@@ -216,10 +227,10 @@ void ScenePhysics::letTimePass(double realSeconds) {
         replay_->isPlaying = replay_->seconds < replay_->recorded->seconds();
         return;
     }
-    if (recorder_ && !run_ && !isWaiting()) recordWithoutPhysics(seconds);
+    if (recorder_ && !run_ && !isWaiting()) recordWithoutPhysics(playsArmsOnly() ? seconds * timeSpeed : seconds);
     if (isPlaying()) goOn(seconds * timeSpeed);
     if (!playsArmsOnly()) return;
-    jobs.advance(seconds);
+    if (!armsArePaused_) jobs.advance(seconds * timeSpeed);
     robotJoints_ = jobs.jointsOfOthers();
 }
 
@@ -255,6 +266,28 @@ std::optional<std::vector<double>> ScenePhysics::armJoints() const {
     if (!run_) return jobs.jointsOfFollower();
     if (!follower() || (armLead_.isMeasured && !run_->isPlaying)) return std::nullopt;
     return follower()->jointsShown(run_->playback);
+}
+
+std::optional<std::vector<double>> ScenePhysics::jointsLedTo(int robot) const {
+    if (std::optional<std::vector<double>> atWork = jobs.jointsOf(robot)) return atWork;
+    if (!run_ || again_) return std::nullopt;
+    const auto found = run_->robots.find(robot);
+    return found != run_->robots.end() ? std::optional(leadOf(robot, found->second).joints) : std::nullopt;
+}
+
+SceneLayout ScenePhysics::asItIsNow(SceneLayout placed) const {
+    for (Part& part : placed.parts) {
+        if (const auto place = moved_.find(part.id); place != moved_.end()) {
+            part = standingAt(place->second, part, placed.floorZ, Standing::LevelIfNearly);
+            part.xMetres = kPartXMetres.nearestTo(part.xMetres);
+            part.yMetres = kPartYMetres.nearestTo(part.yMetres);
+            part.upMetres = kPartUpMetres.nearestTo(part.upMetres);
+        }
+        if (const auto open = opened_.find(part.id); open != opened_.end()) part.opening.share = std::clamp(open->second.share, 0.0, 1.0);
+        if (const auto joints = robotJoints_.find(part.id); joints != robotJoints_.end()) part.joints = joints->second;
+        if (part.followsArm) part.joints = armJoints().value_or(part.joints);
+    }
+    return placed;
 }
 
 std::vector<double> ScenePhysics::motorLoadsOf(int robot) const {
@@ -421,7 +454,7 @@ SceneLayout ScenePhysics::startOf(const RecordedWorld& recorded) {
     for (size_t i = 0; i < start.parts.size(); ++i) {
         const RecordedWorld::OfPart& of = recorded.parts[i];
         Part& part = start.parts[i];
-        if (!of.place.isEmpty()) part = standingAt(physics::matrixOf(recorded.placeAt(i, 0)), part, start.floorZ);
+        if (!of.place.isEmpty()) part = standingAt(physics::matrixOf(recorded.placeAt(i, 0)), part, start.floorZ, Standing::Exactly);
         if (!of.opening.isEmpty()) part.opening.share = std::clamp(of.opening.between(0)[7], 0.0, 1.0);
     }
     return start;

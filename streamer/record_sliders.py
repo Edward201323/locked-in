@@ -28,8 +28,7 @@ says q. Told to finish anywhere else, the pretend arm stops at the last pose it
 was sent, because the straight way to rest from there can lead through its base.
 
 With --no-save nothing is written: the sliders just pose the pretend arm,
-which is what the simulator's "Edit servos" does when "Move the real arm" is
-switched off.
+as the simulator's "Edit servos" did. It moves the arm on screen by itself now.
 
 Nothing here touches the real arm. It needs the arm's saved calibration only
 to know how far each joint can turn.

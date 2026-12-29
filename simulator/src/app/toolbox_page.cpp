@@ -43,11 +43,13 @@ void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& t
     int lines = 1;
     for (const Thing& thing : things) lines = std::max(lines, column.ui.linesOnTile(thing.name, width));
     const double height = kHeightWithOneLine + (lines - 1) * theme::tileLineHeight;
-    const bool canAdd = !context.sceneControls.editor.allIsLocked();
+    SceneEditor& editor = context.sceneControls.editor;
+    const bool canAdd = !editor.cannotChange();
     double left = column.left;
     for (const Thing& thing : things) {
-        if (column.ui.tile(left, column.y, width, height, thing.name, thing.picture, canAdd)) {
-            if (thing.shape) context.sceneControls.editor.takeInHand(*thing.shape);
+        const bool isInHand = thing.shape && editor.partToPlace() && editor.partToPlace()->part.shape == *thing.shape;
+        if (column.ui.tile(left, column.y, width, height, thing.name, thing.picture, canAdd, isInHand)) {
+            if (thing.shape) editor.takeInHand(*thing.shape);
             if (!thing.shape) context.menu.build.fileDialogRequested = true;
         }
         left += width + kBetween;

@@ -362,6 +362,45 @@ void testWhatMayMoveTheRealArm(const std::string& folder) {
     CHECK(!may(tied + "#w made_by 0 0 hand\n"));
 }
 
+void testMovesForTheRealArm(const std::string& folder) {
+    test("recorded: the moves of the tied arm can be played on the real one if only a hand or the sliders led it");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/led.txt";
+    const auto record = [&](MadeBy before, MadeBy after) {
+        ScenePhysics physics;
+        std::string error;
+        physics.followerIsLedBy = before;
+        physics.leadArm({swinging(0, 0.7), false});
+        CHECK(physics.record(file, from.layout, {}, error));
+        physics.play(from.layout);
+        while (!physics.isOn()) physics.prepare(from.layout);
+        for (int picture = 0; picture < 180; ++picture) {
+            if (picture == 60) physics.followerIsLedBy = after;
+            physics.leadArm({swinging(std::max(picture - 60, 0) / 60.0, 0.7), false});
+            physics.letTimePass(1.0 / 60);
+        }
+        physics.finishRecording();
+        CHECK(physics.recordingTrouble().empty());
+        CHECK(!RecordedWorld::mayMoveRealArm(file));
+        CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+        return RecordedWorld::mayMoveRealArm(file);
+    };
+    CHECK(record(MadeBy::Nothing, MadeBy::Sliders));
+    const auto moves = RecordedMoves::from(file, from.arm);
+    CHECK(moves && std::fabs(moves->seconds() - 3) < 0.05);
+    const int pan = from.arm.jointMaps[0].modelJoint;
+    if (moves) {
+        CHECK(std::fabs(moves->jointsAt(0.5)[pan] - swinging(0, 0.7)[pan]) < 0.001);
+        CHECK(std::fabs(moves->jointsAt(2)[pan] - swinging(1, 0.7)[pan]) < 0.03);
+    }
+    CHECK(opened(file) != nullptr);
+    CHECK(record(MadeBy::Sliders, MadeBy::Hand));
+    CHECK(!record(MadeBy::Nothing, MadeBy::Grab));
+    CHECK(!record(MadeBy::Sliders, MadeBy::Recording));
+    CHECK(!record(MadeBy::Sliders, MadeBy::Nothing));
+    CHECK(!record(MadeBy::Nothing, MadeBy::Nothing));
+}
+
 }
 
 void testRecordedWorlds(const std::string& scratch) {
@@ -372,4 +411,5 @@ void testRecordedWorlds(const std::string& scratch) {
     testWithoutPhysics(folder);
     testSize(folder);
     testWhatMayMoveTheRealArm(folder);
+    testMovesForTheRealArm(folder);
 }

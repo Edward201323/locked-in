@@ -97,6 +97,7 @@ target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
 add_executable(simulator
   src/main.cpp
+  src/app/arm_cable.cpp
   src/app/arm_collision.cpp
   src/app/arm_in_hand.cpp
   src/app/arm_jobs.cpp
@@ -105,6 +106,7 @@ add_executable(simulator
   src/app/grab.cpp
   src/app/grabber.cpp
   src/app/arm_model.cpp
+  src/app/arm_sections.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
   src/app/background_work.cpp
@@ -126,8 +128,10 @@ add_executable(simulator
   src/app/part_touches.cpp
   src/app/physics_bar.cpp
   src/app/piece_work.cpp
+  src/app/playing.cpp
   src/app/properties.cpp
   src/app/recording_check.cpp
+  src/app/recordings_section.cpp
   src/app/recording_list.cpp
   src/app/run_window.cpp
   src/app/scene_editor.cpp
@@ -140,6 +144,7 @@ add_executable(simulator
   src/app/state_file.cpp
   src/app/status_text.cpp
   src/app/test_script.cpp
+  src/app/thing_buttons.cpp
   src/app/tipping_news.cpp
   src/app/toolbox_page.cpp
   src/app/touches_in_view.cpp

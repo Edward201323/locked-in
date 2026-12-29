@@ -133,7 +133,7 @@ std::string ArmSession::howToFreeArm() const {
         case Source::PoseOnScreen:
             return "Press \"Done\" first.";
         case Source::DriveArm:
-            return sliders.ready ? "Press \"Done\" first." : "Press \"Stop: back to rest\" first.";
+            return "Press \"Stop: back to rest\" first.";
         case Source::PlayOnArm:
             return "Press \"Stop: back to rest\" first.";
     }

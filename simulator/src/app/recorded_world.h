@@ -48,6 +48,7 @@ public:
     static std::shared_ptr<const RecordedWorld> ofMoves(const RecordedMoves& moves, const SceneLayout& around);
     static std::vector<RecordedMoves::Moment> movesToldTo(const std::string& armName, const std::filesystem::path& file);
     static std::vector<std::string> armsLedIn(const std::filesystem::path& file);
+    static std::string armOfSamplesIn(const std::filesystem::path& file);
     static double secondsIn(const std::string& line);
     static bool isLineOfWorld(const std::string& line);
     static bool isAtEndOf(const std::filesystem::path& file);
@@ -124,4 +125,5 @@ private:
     long step_ = 0;
 };
 
+bool addSamplesOfTiedArm(const std::filesystem::path& recording, const Arm& arm, std::string& error);
 bool addRecordedWorld(const std::filesystem::path& ofWorld, const std::filesystem::path& toRecording, std::string& error);

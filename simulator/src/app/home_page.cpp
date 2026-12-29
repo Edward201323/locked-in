@@ -32,43 +32,22 @@ void drawTools(Column& column, ToolInHand& inHand, SceneEditor& editor) {
     column.y += kHeight + kSectionGap;
 }
 
-void drawActions(Column& column, const MenuState& menu, SceneEditor& editor) {
-    struct Action {
-        const char* name;
-        ButtonLook look;
-        bool pressed = false;
-    };
-    enum { kAdd, kAnchor, kCopy, kDelete, kUndo };
-    const Part* const picked = partToChange(menu, editor);
-    const bool canChange = !editor.allIsLocked();
-    // Of the arm in use, Delete says how to free it.
-    const bool canDelete = picked && (picked->followsArm ? canChange || editor.onlyRecordingLocks() : !editor.isLocked(*picked));
-    const auto usable = [](bool enabled) { return ButtonLook{ButtonKind::Plain, enabled}; };
-    Action actions[] = {{"+ Part", {ButtonKind::Main, canChange}},
-                        {picked && picked->isAnchored ? "Unanchor" : "Anchor", usable(canChange && picked)},
-                        {"Copy", usable(canChange && picked)},
-                        {"Delete", usable(canDelete)},
-                        {"Undo", usable(canChange && editor.canUndo() && !editor.isBusy())}};
-    const int count = static_cast<int>(std::size(actions));
-    double room = column.width - (count - 1) * kGap;
-    for (const Action& action : actions) room -= column.ui.textWidth(action.name, theme::textSize);
-    double left = column.left;
-    for (Action& action : actions) {
-        const double width = column.ui.textWidth(action.name, theme::textSize) + room / count;
-        action.pressed = column.ui.button(left, column.y, width, kButtonHeight, action.name, action.look);
-        left += width + kGap;
+void drawActions(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
+    SceneEditor& editor = context.sceneControls.editor;
+    enum { kAdd, kUndo, kSave };
+    const bool canUndo = !editor.cannotChange() && editor.canUndo() && !editor.isBusy();
+    const bool canSave = editor.hasUnsavedChanges() && !editor.isBusy();
+    const int pressed = column.buttonRow({{"+ Box", {ButtonKind::Main, !editor.cannotChange()}},
+                                          {"Undo", {ButtonKind::Plain, canUndo, theme::textSize, "Undo (Cmd Z)"}},
+                                          {"Save", {ButtonKind::Plain, canSave, theme::textSize, "Save (Cmd S)"}}});
+    column.y += kSectionGap - kGap;
+    if (pressed == kAdd) {
+        menu.inHand.take(Tool::Move);
+        editor.takeInHand(PartShape::Box);
     }
-    column.y += kButtonHeight + kSectionGap;
-
-    if (actions[kAdd].pressed) editor.addShape(PartShape::Box);
-    if (actions[kAnchor].pressed) {
-        Part changed = *picked;
-        changed.isAnchored = !changed.isAnchored;
-        editor.changeSelected(changed, kWholeEdit);
-    }
-    if (actions[kCopy].pressed) editor.copySelected();
-    if (actions[kDelete].pressed) editor.deleteSelected();
-    if (actions[kUndo].pressed) editor.undo();
+    if (pressed == kUndo) editor.undo();
+    if (pressed == kSave) saveScene(menu, context.sceneControls);
 }
 
 void drawFilesQuestion(Column& column, BuildState& build, SceneEditor& editor) {
@@ -95,13 +74,23 @@ void drawFilesQuestion(Column& column, BuildState& build, SceneEditor& editor) {
 }
 
 // What is typed was for what was picked before.
-void followSelection(Ui& ui, BuildState& build, const SceneEditor& editor) {
+void followSelection(Ui& ui, PageContext& context) {
+    MenuState& menu = context.menu;
+    BuildState& build = menu.build;
+    const SceneEditor& editor = context.sceneControls.editor;
+    const std::vector<std::string>& recordings = context.recordings.names;
     const int id = editor.lampIsPicked() ? SceneEditor::kLamp : editor.selected() ? editor.selected()->id : 0;
     if (build.partShown == id) return;
     build.partShown = id;
     build.scrollsToPicked = true;
     build.choosingMaterial = false;
     build.colorsWhatOpens = false;
+    if (menu.openList == OpenList::MovesOf || menu.openList == OpenList::Grab) menu.openList = OpenList::None;
+    menu.renaming = false;
+    if (id != 0 && !context.session.notice.isWarning) context.session.notice = {};
+    const std::string shown = id == 0 ? menu.selectedRecording : editor.selected() ? NameOfMoves(editor.selected()->job.recording).recording : "";
+    const auto row = std::find(recordings.begin(), recordings.end(), shown);
+    menu.recordingScroll = {row == recordings.end() ? 0 : static_cast<size_t>(row - recordings.begin()), 0};
     ui.stopEditing();
 }
 
@@ -122,8 +111,8 @@ void drawHomePage(Column& column, PageContext& context) {
         return;
     }
     drawTools(column, context.menu.inHand, context.sceneControls.editor);
-    drawActions(column, context.menu, editor);
-    followSelection(column.ui, build, editor);
+    drawActions(column, context);
+    followSelection(column.ui, context);
     drawExplorer(column, context);
     drawProperties(column, context);
     build.numberProblem = column.ui.typedNumberProblem();

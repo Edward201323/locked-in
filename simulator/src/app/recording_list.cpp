@@ -173,14 +173,16 @@ bool RecordingList::hasWorld(const std::string& name) const {
     return known != known_.end() && known->second.hasWorld;
 }
 
-std::vector<std::string> RecordingList::movesForArms() const {
-    std::vector<std::string> all;
-    for (const std::string& name : names) {
-        if (hasMoves(name)) all.push_back(name);
-        if (!hasWorld(name)) continue;
-        std::optional<std::vector<std::string>>& arms = known_.at(name).arms;
-        if (!arms) arms = RecordedWorld::armsLedIn(pathOf(name));
-        for (const std::string& arm : *arms) all.push_back(name + "/" + arm);
-    }
-    return all;
+const std::vector<RecordingList::MovesOfArm>& RecordingList::movesIn(const std::string& name) const {
+    static const std::vector<MovesOfArm> kNone;
+    const auto known = known_.find(name);
+    if (known == known_.end()) return kNone;
+    std::optional<std::vector<MovesOfArm>>& moves = known->second.moves;
+    if (moves) return *moves;
+    moves.emplace();
+    const std::string path = pathOf(name);
+    if (hasMoves(name)) moves->push_back({name, hasWorld(name) ? RecordedWorld::armOfSamplesIn(path) : ""});
+    if (!hasWorld(name)) return *moves;
+    for (const std::string& arm : RecordedWorld::armsLedIn(path)) moves->push_back({name + "/" + arm, arm});
+    return *moves;
 }

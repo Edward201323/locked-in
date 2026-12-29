@@ -39,7 +39,7 @@ std::string WorldPlayer::whyNotRecord() const {
     return "";
 }
 
-void WorldPlayer::record(const fs::path& file, const SavedView& view) {
+void WorldPlayer::record(const fs::path& file, const SavedView& view, bool withPhysics) {
     session_.notice = {};
     editor_.editsEnded();
     std::string error;
@@ -48,7 +48,8 @@ void WorldPlayer::record(const fs::path& file, const SavedView& view) {
         return;
     }
     recording_ = file;
-    if (!physics_.isPlaying()) physics_.play(editor_.layout());
+    if (!physics_.isPlaying() && (withPhysics || physics_.isOn())) physics_.play(editor_.layout());
+    if (physics_.playsArmsOnly()) physics_.goOnWithArmsOnly();
 }
 
 void WorldPlayer::stopRecording() { physics_.finishRecording(); }
@@ -172,6 +173,9 @@ std::string WorldPlayer::label() const {
 
 void WorldPlayer::end() {
     physics_.finishRecording();
+    std::string error = physics_.recordingTrouble();
+    if (isRecording() && error.empty()) addSamplesOfTiedArm(recording_, arm_, error);
+    if (isRecording() && !error.empty()) std::fprintf(stderr, "Not all of the recording could be saved: %s\n", error.c_str());
     std::error_code ignored;
     if (!besideSession_.empty()) fs::remove(besideSession_, ignored);
 }
@@ -184,9 +188,10 @@ void WorldPlayer::follow(double now, const SavedView& view, RecordingList& recor
     if (isRecording() && !physics_.isRecording()) {
         const std::string name = nameOfRecording();
         const std::string length = minutesAndSeconds(recordingSeconds(recording_.string()));
+        std::string why = physics_.recordingTrouble();
+        if (why.empty()) addSamplesOfTiedArm(recording_, arm_, why);
         recording_.clear();
         recordings.rescanNextFrame();
-        const std::string& why = physics_.recordingTrouble();
         session_.notice = why.empty() ? Notice{"Saved " + name + ", " + length + " long.", false} : Notice{"Could not save all of " + name + ": " + why, true};
         editor_.notice = session_.notice;
         toast = {why.empty() ? "Saved " + name + " (" + length + ")" : session_.notice.text, now + kToastSeconds};

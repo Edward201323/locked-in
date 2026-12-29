@@ -13,8 +13,7 @@
 
 namespace {
 
-const char* const kTestPageNames[] = {"Main",        "Recording",          "NewRecording",
-                                      "ConfirmEdit", "ConfirmArmPlayback", "ConfirmDelete"};
+const char* const kTestPageNames[] = {"Main", "ConfirmEdit", "ConfirmArmPlayback", "ConfirmDelete"};
 const char* const kTestSourceNames[] = {"None",    "Live", "Recording", "Record",
                                         "Compose", "Pose", "Edit",      "ArmPlayback"};
 const char* const kTestTracingNames[] = {"waiting", "moving", "refining", "refining", "done", "failed"};
@@ -32,6 +31,12 @@ void writePose(std::ostream& out, const char* key, const Pose& values) {
 
 void writePoint(std::ostream& out, const char* key, Vec3 point) {
     out << key << "=" << point.x << " " << point.y << " " << point.z << "\n";
+}
+
+void writeRect(std::ostream& out, const char* key, const std::optional<ScreenRect>& rect) {
+    out << key << "=";
+    if (rect) out << rect->left << " " << rect->top << " " << rect->right << " " << rect->bottom;
+    out << "\n";
 }
 
 void writeMenu(std::ostream& out, const StateSources& from, double now) {
@@ -67,9 +72,14 @@ void writeMenu(std::ostream& out, const StateSources& from, double now) {
     out << "playing=" << from.session.recordingName << "\n";
     out << "name_typed=" << menu.nameField << "\n";
     out << "editing=" << from.input.textFieldFocused << "\n";
-    out << "with_real_arm=" << menu.playOnRealArm << "\n";
-    out << "record_real_arm=" << menu.recordFromRealArm << "\n";
-    out << "edit_real_arm=" << menu.driveRealArm << "\n";
+    const bool recordsRealArm = from.session.source == Source::RecordByHand || from.session.countingDown();
+    out << "with_real_arm=" << menu.moveRealArm << "\n";
+    out << "record_real_arm=" << recordsRealArm << "\n";
+    out << "edit_real_arm=" << menu.moveRealArm << "\n";
+    out << "plugged_in=" << menu.realArmIsPluggedIn << "\n";
+    out << "physics_wanted=" << menu.physicsWanted << "\n";
+    writeRect(out, "buttons_at_thing", menu.buttonsAtThing);
+    writeRect(out, "thing_on_screen", menu.thingOnScreen);
 }
 
 void writePlaybackAndRecording(std::ostream& out, const ArmSession& session, double now) {
@@ -93,11 +103,15 @@ void writeArm(std::ostream& out, const StateSources& from) {
     const ArmSession& session = from.session;
     const ScreenPoint notShown{-1, -1, 0};
     const ScreenPoint targetAt = targetOnScreen(from.target, from.camera, from.currentView()).value_or(notShown);
-    out << "have_ranges=" << session.sliders.ready << "\n";
-    writePose(out, "slider_goal", session.sliders.goal);
-    writePose(out, "slider_low", session.sliders.low);
-    writePose(out, "slider_high", session.sliders.high);
-    writePose(out, "led_pose", session.screenArm.arm.pose);
+    const Part* const chosen = from.hand.chosen();
+    const std::optional<std::vector<double>> ledTo = chosen && from.hand.movedBy() == ArmInHand::MovedBy::Job ? from.physics.jointsLedTo(chosen->id) : std::nullopt;
+    const bool sessionLeads = from.hand.movedBy() == ArmInHand::MovedBy::Session;
+    const Sliders& sliders = from.hand.sliders();
+    out << "have_ranges=" << (sliders.ready && from.hand.slidersUsable()) << "\n";
+    writePose(out, "slider_goal", sliders.goal);
+    writePose(out, "slider_low", sliders.low);
+    writePose(out, "slider_high", sliders.high);
+    writePose(out, "led_pose", sessionLeads ? session.screenArm.arm.pose : ledTo ? armWith(from.arm, *ledTo).pose : from.hand.pose());
     writePose(out, "rest_pose", session.screenArm.restPose);
     out << "ik_shown=" << from.target.shown << "\n";
     out << "ik_grabbed=" << from.target.grabbed << "\n";
@@ -301,11 +315,20 @@ void writeJobs(std::ostream& out, const StateSources& from) {
     out << "chosen_usable=" << from.hand.slidersUsable() << "\n";
     out << "chosen_moving=" << from.hand.isMoving() << "\n";
     writePose(out, "chosen_pose", from.hand.pose());
-    out << "jobs_on=" << jobs.areOn() << "\njobs_seconds=" << jobs.seconds() << "\njobs=";
+    out << "jobs_on=" << jobs.areOn() << "\njobs_seconds=" << jobs.seconds();
+    const ArmJobs::Position longest = jobs.positionInLongest().value_or(ArmJobs::Position{});
+    out << "\njobs_at=" << longest.seconds << "\njobs_total=" << longest.total << "\njobs_going=" << from.physics.isGoing() << "\njobs=";
     const char* separator = "";
     for (const Part& part : from.editor.layout().parts) {
         if (!part.robot) continue;
         out << separator << part.name << ":" << nameOf(part.job.kind, kNames) << ":" << part.job.recording;
+        separator = "|";
+    }
+    out << "\nloops=";
+    separator = "";
+    for (const Part& part : from.editor.layout().parts) {
+        if (!part.robot || !part.job.loops) continue;
+        out << separator << part.name;
         separator = "|";
     }
     out << "\narm_poses=";
@@ -328,7 +351,7 @@ void writeGrab(std::ostream& out, const StateSources& from) {
     out << "grab=" << wordsFor(grabbing ? grabbing->grab.doing() : Grab::Doing::Nothing) << "\n";
     out << "grab_thing=" << (thing ? thing->name : "") << "\n";
     out << "grab_at_work=" << from.grabber.isAtWork() << "\n";
-    out << "grab_why_not=" << from.grabber.whyNot(from.menu.driveRealArm) << "\n";
+    out << "grab_why_not=" << from.grabber.whyNot(from.menu.moveRealArm) << "\n";
 }
 
 void writeStats(std::ostream& out, const StateSources& from) {

@@ -82,7 +82,7 @@ std::string SceneEditor::copyWorld(const std::string& name) {
 void SceneEditor::deleteWorld(const std::string& name) {
     const bool isOpen = name == sceneName_;
     if (isBusyWithSomethingElse()) return;
-    if (isOpen && (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || armForbids(emptyScene_))) return;
+    if (isOpen && (refusesAsRecordingIsGoingOn() || refusesToChange() || armForbids(emptyScene_))) return;
     std::string error;
     if (!moveToTrash(scenes.pathOf(name), error)) {
         notice = {"Could not delete " + name + ": " + error, true};

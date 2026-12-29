@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "playing.h"
 #include "status_text.h"
 
 namespace {
@@ -13,14 +14,14 @@ const double kShortestLineToTargetMetres = 0.004;
 const int kPlaybackStrip = 101;
 const Color kWhite{1, 1, 1, 1};
 
-void drawChips(Ui& ui, const std::vector<std::string>& labels, bool lastIsLit) {
+void drawChips(Ui& ui, const std::vector<std::string>& labels, bool lastIsLit, bool lastWarns) {
     const double kTop = 12, kHeight = 30, kEdge = 11;
     double left = kTop;
     for (const std::string& label : labels) {
         const bool isLit = lastIsLit && &label == &labels.back();
         const double width = ui.textWidth(label, theme::textSize) + 2 * kEdge;
-        ui.rect(left, kTop, width, kHeight, isLit ? theme::accent : theme::panel, 5);
-        ui.textInRow(left + kEdge, kTop, kHeight, label, theme::textSize, isLit ? theme::onAccent : theme::ink);
+        ui.rect(left, kTop, width, kHeight, !isLit ? theme::panel : lastWarns ? theme::stop : theme::accent, 5);
+        ui.textInRow(left + kEdge, kTop, kHeight, label, theme::textSize, !isLit ? theme::ink : lastWarns ? theme::onStop : theme::onAccent);
         left += width + 6;
     }
 }
@@ -120,34 +121,26 @@ void drawLineToTarget(Ui& ui, const GripperTarget& target, Vec3 tip, const ViewC
     ui.line(from->x, from->y, to->x, to->y, 1.5, outOfReach ? orange : faintWhite);
 }
 
-double playbackStripWidth(ViewSize view) {
-    return std::min(440.0, view.width - 240);
+double stripWidth(ViewSize view) {
+    return std::min(400.0, view.width - 240);
 }
 
-bool playbackStripIsShown(const ArmSession& session, ViewSize view) {
-    const bool plays = session.source == Source::PlayOnArm || session.source == Source::PlayOnScreen;
-    return plays && session.playback.totalSeconds > 0 && playbackStripWidth(view) > 160;
+bool stripIsShown(const std::optional<PlayedPart>& played, ViewSize view) {
+    return played && played->total > 0 && stripWidth(view) > 160;
 }
 
-void drawPlaybackStrip(Ui& ui, const ArmSession& session, double frameStart, ViewSize view) {
-    if (!playbackStripIsShown(session, view)) return;
-    const Playback& playback = session.playback;
-    const bool onArm = session.source == Source::PlayOnArm;
-    const double width = playbackStripWidth(view);
-
-    double position = playback.positionSeconds;
-    if (onArm) position = playback.positionSeconds + (frameStart - playback.positionHeardAt);
-    position = std::max(0.0, std::min(position, playback.totalSeconds));
-    const double left = (view.width - width) / 2;
-    const double top = view.height - 42;
-    const double height = 26;
-    const double textTop = top + (height - 12 * kLineHeight) / 2;
-    const std::string total = minutesAndSeconds(playback.totalSeconds);
-    ui.rect(left, top, width, height, theme::overlay, 4);
-    ui.text(left + 12, textTop, minutesAndSeconds(position), 12, theme::ink);
-    ui.text(left + width - 12 - ui.textWidth(total, 12), textTop, total, 12, theme::ink);
-    double fraction = position / playback.totalSeconds;
-    ui.progressBar(kPlaybackStrip, left + 52, top + 5, width - 104, fraction, false);
+void drawStrip(Ui& ui, const PlayedPart& played, ArmSession& session, SceneControls& controls, double now, ViewSize view) {
+    const double kHeight = 26, kFromBottom = 42, kEdge = 12, kBarLeft = 52;
+    const double width = stripWidth(view), left = (view.width - width) / 2, top = view.height - kFromBottom;
+    const double textTop = top + (kHeight - 12 * kLineHeight) / 2;
+    const std::string total = minutesAndSeconds(played.total);
+    ui.panel(left, top, width, kHeight, theme::overlay, 4);
+    ui.text(left + kEdge, textTop, minutesAndSeconds(played.seconds), 12, theme::ink);
+    ui.text(left + width - kEdge - ui.textWidth(total, 12), textTop, total, 12, theme::ink);
+    double fraction = std::min(played.seconds / played.total, 1.0);
+    if (ui.progressBar(kPlaybackStrip, left + kBarLeft, top + 5, width - 2 * kBarLeft, fraction, played.canJump)) {
+        jumpTo(fraction * played.total, session, controls, now);
+    }
 }
 
 void drawAxes(Ui& ui, const CameraAxes& camera, double viewHeight) {
@@ -176,10 +169,10 @@ void drawAxes(Ui& ui, const CameraAxes& camera, double viewHeight) {
 
 }
 
-void drawOverlay(Ui& ui, const MenuFrame& frame, const MenuState& menu, const ArmSession& session, const Toast& toast,
-                 const Progress* renderProgress, const GripperTarget& target, Vec3 tip, const ViewCamera& camera,
-                 const CameraAxes& cameraAxes, const std::string& wristOf) {
-    drawChips(ui, {camera.looksFromWrist() ? wristOf : "Perspective", menu.shownActivity}, session.source != Source::None);
+void drawOverlay(Ui& ui, const MenuFrame& frame, const MenuState& menu, ArmSession& session, SceneControls& controls,
+                 const Progress* renderProgress, const GripperTarget& target, Vec3 tip, const std::string& wristOf) {
+    const ViewCamera& camera = controls.camera;
+    drawChips(ui, {camera.looksFromWrist() ? wristOf : "Perspective", menu.shownActivity}, menu.shownActivity != kIdleWords, session.motorsOn());
     drawReadings(ui, frame.readings, frame.view.width);
     if (renderProgress && !renderProgress->failureReason.empty()) {
         drawTracingFailure(ui, renderProgress->failureReason, frame.view.width);
@@ -190,8 +183,10 @@ void drawOverlay(Ui& ui, const MenuFrame& frame, const MenuState& menu, const Ar
         drawRecordingLight(ui, session, frame.frameStart, frame.view.width);
     }
     drawLineToTarget(ui, target, tip, camera, frame.view);
-    drawPlaybackStrip(ui, session, frame.frameStart, frame.view);
-    const double messageBottom = frame.view.height - (playbackStripIsShown(session, frame.view) ? 52 : 16);
-    drawMessage(ui, messageOverView(menu, toast, frame.frameStart), messageBottom, frame.view.width);
-    drawAxes(ui, cameraAxes, frame.view.height);
+    const std::optional<PlayedPart> played = playedPart(session, controls, frame.frameStart);
+    const bool hasStrip = stripIsShown(played, frame.view);
+    if (hasStrip) drawStrip(ui, *played, session, controls, frame.frameStart, frame.view);
+    const double messageBottom = frame.view.height - (hasStrip ? 52 : 16);
+    drawMessage(ui, messageOverView(menu, controls.toast, frame.frameStart), messageBottom, frame.view.width);
+    drawAxes(ui, camera.axes(), frame.view.height);
 }

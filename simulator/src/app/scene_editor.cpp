@@ -114,7 +114,7 @@ std::string commonNameOf(const std::vector<std::filesystem::path>& paths) {
 }
 
 SceneEditor::SceneEditor(const ArmSession& session, const ArmCollision& collision, const ArmOnScreen& armOnScreen,
-                         const ScenePhysics& physics, const SceneList& saved, SceneLayout& layout)
+                         ScenePhysics& physics, const SceneList& saved, SceneLayout& layout)
     : scenes(saved),
       session_(session),
       collision_(collision),
@@ -142,7 +142,7 @@ bool SceneEditor::surroundingsAreLocked() const {
 }
 
 bool SceneEditor::isLocked(const Part& part) const {
-    return allIsLocked() || (surroundingsAreLocked() && (part.followsArm || part.shape == PartShape::Table));
+    return cannotChange() || (surroundingsAreLocked() && (part.followsArm || part.shape == PartShape::Table));
 }
 
 void SceneEditor::borrow(const SceneLayout& shown) {
@@ -164,20 +164,26 @@ int SceneEditor::takeIdsForWorld() {
     return first;
 }
 
-bool SceneEditor::refusesAsPhysicsIsOn() {
-    if (!allIsLocked()) return false;
+bool SceneEditor::refusesToChange() {
+    if (!cannotChange()) {
+        if (physicsIsInUse()) physics_.reset();
+        return false;
+    }
     const std::string howToFreeArm = session_.howToFreeArm();
-    const std::string howToEndRecording = howToFreeArm.empty() ? "Press \"Stop and save the world\" first." : howToFreeArm;
-    notice = {isBorrowed()              ? "This is the world of a recording. Close it to change yours."
-              : onlyRecordingLocks()    ? "While a recording is made, the world cannot be changed. " + howToEndRecording
-              : physics_.playsArmsOnly() ? "While the arms play, the world cannot be changed. Reset first."
-                                         : "While physics is on, the world cannot be changed. Reset physics first.",
+    const std::string howToEndRecording = howToFreeArm.empty() ? "Press \"Stop and save\" first." : howToFreeArm;
+    notice = {isBorrowed() ? "This is the world of a recording. Press \"Reset\" to have yours back."
+                           : "While a recording is made, the world cannot be changed. " + howToEndRecording,
               true};
     return true;
 }
 
+std::vector<double> SceneEditor::followerJoints() const {
+    const std::vector<double>& withoutPhysics = physics_.armJointsWithoutPhysics();
+    return withoutPhysics.empty() ? armOnScreen_.modelJoints : withoutPhysics;
+}
+
 bool SceneEditor::refusesAsRecordedArmHasToStay(const SceneLayout& after) {
-    return onlyRecordingLocks() && layout_.arm() && !after.arm() && armForbids(after);
+    return physics_.isRecording() && layout_.arm() && !after.arm() && armForbids(after);
 }
 
 std::string SceneEditor::nameOf(int partId) const {
@@ -191,7 +197,7 @@ std::string SceneEditor::whyArmForbids(const SceneLayout& after) const {
     const std::string howToFreeArm = arm && !after.arm() ? session_.howToFreeArm() : "";
     if (!howToFreeArm.empty()) return arm->name + " is in use, so it has to stay. " + howToFreeArm;
     if (surroundingsAreLocked()) return kLockedWords;
-    const bool isInTheWay = collision_.wouldHitArm(after, armOnScreen_.modelJoints) ||
+    const bool isInTheWay = collision_.wouldHitArm(after, followerJoints()) ||
                             (armAhead_ && collision_.wouldHitArm(after, *armAhead_));
     return isInTheWay ? "The arm would be in a table then. Move the arm first." : "";
 }
@@ -263,8 +269,7 @@ void SceneEditor::forgetScenesNoLongerReachable() {
 }
 
 void SceneEditor::undo() {
-    if (!undoSteps_.empty() && refusesAsRecordedArmHasToStay(undoSteps_.back().layout)) return;
-    if (refusesAsPhysicsIsOn()) return;
+    if (undoSteps_.empty() || refusesAsRecordedArmHasToStay(undoSteps_.back().layout) || refusesToChange()) return;
     editsEnded();
     takeLastStepBack();
 }
@@ -355,7 +360,7 @@ SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Pa
 
 void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar) {
     const Part* const part = selected();
-    if (!part || *part == changed || refusesAsPhysicsIsOn()) return;
+    if (!part || *part == changed || refusesToChange()) return;
     const Vec3 way{changed.xMetres - part->xMetres, changed.yMetres - part->yMetres, changed.upMetres - part->upMetres};
     if (howFar == HowFar::AsFarAsItFits && length(way) > 0) {
         const std::optional<int> stoppedBy = moveSelectedStraight(way, edit);
@@ -392,12 +397,18 @@ std::optional<int> SceneEditor::moveSelectedStraight(Vec3 way, EditId edit) {
     return possible.stoppedBy;
 }
 
+void SceneEditor::loopRecordingOfSelected(bool loops) {
+    if (!selected() || cannotChange()) return;
+    rememberForUndo(kWholeEdit);
+    layout_.find(selectedId_)->job.loops = loops;
+}
+
 void SceneEditor::dragSelectedTo(double xMetres, double yMetres, EditId edit) {
     const double kSmallestMoveMetres = 0.0001;
     const Part* const part = selected();
-    if (!part || refusesAsPhysicsIsOn()) return;
+    if (!part) return;
     const Vec3 way{kPartXMetres.nearestTo(xMetres) - part->xMetres, kPartYMetres.nearestTo(yMetres) - part->yMetres, 0};
-    if (length(way) < kSmallestMoveMetres) return;
+    if (length(way) < kSmallestMoveMetres || refusesToChange()) return;
     if (isLocked(*part)) {
         notice = {kLockedWords, true};
         return;
@@ -416,29 +427,82 @@ void SceneEditor::dragSelectedTo(double xMetres, double yMetres, EditId edit) {
     layout_ = after;
 }
 
-void SceneEditor::slideSelectedTo(int axis, double metres, EditId edit) {
+void SceneEditor::slideSelected(Vec3 from, Vec3 along, double metres, EditId edit) {
     const double kSmallestMoveMetres = 0.0001;
     const Part* const part = selected();
-    if (!part || refusesAsPhysicsIsOn()) return;
+    if (!part) return;
     const Range allowed[] = {kPartXMetres, kPartYMetres, kPartUpMetres};
     const Vec3 now{part->xMetres, part->yMetres, part->upMetres};
-    Vec3 way;
-    alongAxis(way, axis) = allowed[axis].nearestTo(metres) - alongAxis(now, axis);
-    if (length(way) < kSmallestMoveMetres) return;
+    Range wayThere{-1e9, 1e9};
+    for (int axis = 0; axis < 3; ++axis) {
+        const double share = alongAxis(along, axis);
+        if (share == 0) continue;
+        const double toLow = (allowed[axis].low - alongAxis(now, axis)) / share, toHigh = (allowed[axis].high - alongAxis(now, axis)) / share;
+        wayThere.low = std::max(wayThere.low, std::min(toLow, toHigh));
+        wayThere.high = std::min(wayThere.high, std::max(toLow, toHigh));
+    }
+    const double wanted = std::clamp(metres - dot(now - from, along), std::min(wayThere.low, 0.0), std::max(wayThere.high, 0.0));
+    if (std::fabs(wanted) < kSmallestMoveMetres || refusesToChange()) return;
     if (isLocked(*part)) {
         notice = {kLockedWords, true};
         return;
     }
-    moveSelectedStraight(way, edit);
+    moveSelectedStraight(along * wanted, edit);
 }
 
 void SceneEditor::putSelectedDown() {
-    if (selected() && !refusesAsPhysicsIsOn()) moveSelectedStraight({0, 0, -selected()->upMetres}, kWholeEdit);
+    if (selected() && !refusesToChange()) moveSelectedStraight({0, 0, -selected()->upMetres}, kWholeEdit);
+}
+
+bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId edit) {
+    if (!isAsPlaced() || !layout_.find(id)) return false;
+    if (selectedId_ != id) select(id);
+    Part& placed = *layout_.find(id);
+    if (placed.followsArm && edit != openEdit_ && whereItStands(placed) != followerJoints()) placed.joints = followerJoints();
+    SceneLayout after = layout_;
+    std::vector<double>& joints = after.find(id)->joints;
+    joints = modelJoints;
+    if (placed.followsArm && joints == robot_->foldedJoints) joints.clear();
+    if (after == layout_) return true;
+    const auto ledByNothing = [&](SceneLayout layout) {
+        for (Part& part : layout.parts) {
+            if (part.followsArm) part.joints = part.id == id ? whereItStands(part) : followerJoints();
+            part.followsArm = false;
+        }
+        return layout;
+    };
+    if (const std::optional<Placement::Pair> pair = placement_.hindrance(ledByNothing(layout_), ledByNothing(after))) {
+        notice = {nameOf(pair->partId) + " does not fit there: " + nameOf(pair->otherId) + " is in the way.", true};
+        return false;
+    }
+    rememberForUndo(edit);
+    layout_ = after;
+    return true;
+}
+
+std::vector<double> SceneEditor::whereItStands(const Part& robot) const { return robot.joints.empty() ? robot_->foldedJoints : robot.joints; }
+
+void SceneEditor::keepAsItIsNow() {
+    if (!physicsIsInUse() || cannotChange()) return;
+    editsEnded();
+    SceneLayout now = physics_.asItIsNow(layout_);
+    if (surroundingsAreLocked() && !haveSameSurroundings(now, layout_)) {
+        notice = {kLockedWords, true};
+        return;
+    }
+    physics_.reset();
+    if (now == layout_) {
+        notice = {"Nothing has moved, so there is nothing to keep.", false};
+        return;
+    }
+    rememberForUndo(kWholeEdit);
+    layout_ = now;
+    notice = {"Kept. All starts from here now. Undo takes it back.", false};
 }
 
 void SceneEditor::changeGravity(double metresPerSecond2, EditId edit) {
     const double wanted = kGravityMetresPerSecond2.nearestTo(metresPerSecond2);
-    if (wanted == layout_.gravityMetresPerSecond2 || refusesAsPhysicsIsOn()) return;
+    if (wanted == layout_.gravityMetresPerSecond2 || refusesToChange()) return;
     rememberForUndo(edit);
     layout_.gravityMetresPerSecond2 = wanted;
 }
@@ -451,11 +515,11 @@ bool SceneEditor::isInsideAnother(int partId) const {
 
 void SceneEditor::lookAtScene(double now) {
     const double kSecondsBetweenLooksAtMovingArm = 0.1;
-    if (allIsLocked()) {
+    if (!isAsPlaced()) {
         seen_ = {};  // The parts are somewhere else. When they are back all is looked at anew.
         return;
     }
-    placement_.setArmJoints(armOnScreen_.modelJoints);
+    placement_.setArmJoints(followerJoints());
     const bool sameLayout = seen_.at >= 0 && seen_.layout == layout_;
     const bool sameArm = seen_.armJoints == armOnScreen_.modelJoints;
     const bool sameSelection = seen_.selectedId == selectedId_;
@@ -538,7 +602,7 @@ std::optional<Part> SceneEditor::inReachOf(const Part& arm, Part part) {
 }
 
 std::optional<Part> SceneEditor::newPartOf(PartShape shape) {
-    if (refusesAsPhysicsIsOn() || !hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot())) return std::nullopt;
+    if (!hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot()) || refusesToChange()) return std::nullopt;
     const ShapeStart start = startOf(shape);
     Part part;
     part.shape = shape;
@@ -553,7 +617,7 @@ std::optional<Part> SceneEditor::newPartOf(PartShape shape) {
         if (!part.followsArm) part.joints = robot_->foldedJoints;
         if (!part.followsArm) part.job.kind = ArmJob::Kind::Sliders;
         if (part.followsArm && !isTaken(start.name)) part.name = start.name;
-        placement_.setArmJoints(armOnScreen_.modelJoints);
+        placement_.setArmJoints(followerJoints());
     }
     if (shape != PartShape::Table && shape != PartShape::Robot) part.color = nextColor();
     if (isOpenable(part)) {
@@ -587,13 +651,13 @@ Vec3 SceneEditor::lampAt() const { return layout_.lampAt.value_or(studio::usualL
 
 void SceneEditor::moveLampTo(Vec3 wanted, EditId edit) {
     const Vec3 to = studio::nearestLampPlace(wanted);
-    if (refusesAsPhysicsIsOn() || length(to - lampAt()) == 0) return;
+    if (length(to - lampAt()) == 0 || refusesToChange()) return;
     rememberForUndo(edit);
     layout_.lampAt = to;
 }
 
 void SceneEditor::putLampBack() {
-    if (!layout_.lampAt || refusesAsPhysicsIsOn()) return;
+    if (!layout_.lampAt || refusesToChange()) return;
     rememberForUndo(kWholeEdit);
     layout_.lampAt.reset();
 }
@@ -604,7 +668,7 @@ void SceneEditor::switchGrid() {
         notice = {part ? "An SO-101 has no grid." : "Pick a thing first. The grid lies on it.", true};
         return;
     }
-    if (refusesAsPhysicsIsOn()) return;
+    if (refusesToChange()) return;
     rememberForUndo(kWholeEdit);
     Part& changed = *layout_.find(part->id);
     changed.hasGrid = !changed.hasGrid;
@@ -613,7 +677,7 @@ void SceneEditor::switchGrid() {
 
 void SceneEditor::copySelected() {
     const Part* const original = selected();
-    if (!original || refusesAsPhysicsIsOn() || !hasRoomFor(1) || (original->robot && !hasRoomForRobot())) return;
+    if (!original || !hasRoomFor(1) || (original->robot && !hasRoomForRobot()) || refusesToChange()) return;
     if (original->stl && !hasRoomForTriangles(original->stl->mesh.triangleCount())) {
         notice = {tooBigTogether("Another " + original->name), true};
         return;
@@ -621,7 +685,7 @@ void SceneEditor::copySelected() {
     Part copy = *original;
     if (copy.followsArm) {
         copy.followsArm = false;
-        copy.joints = armOnScreen_.modelJoints;
+        copy.joints = followerJoints();
     }
     const std::string base = original->robot && original->name == startOf(PartShape::Robot).name
                                  ? original->name
@@ -637,7 +701,7 @@ void SceneEditor::deleteSelected() {
     const bool followedArm = part->followsArm;
     SceneLayout after = layout_;
     after.parts.erase(after.parts.begin() + (part - layout_.parts.data()));
-    if (refusesAsRecordedArmHasToStay(after) || refusesAsPhysicsIsOn() || armForbids(after)) return;
+    if (refusesAsRecordedArmHasToStay(after) || refusesToChange() || armForbids(after)) return;
     rememberForUndo(kWholeEdit);
     layout_ = after;
     selectNothing();
@@ -668,7 +732,7 @@ PartColor SceneEditor::nextColor() {
 
 void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, FilesBecome become, NewPartsGo go) {
     const bool isOnePart = paths.size() == 1 || become == FilesBecome::OnePart;
-    if (paths.empty() || refusesAsPhysicsIsOn() || isBusyWithSomethingElse() || !hasRoomFor(isOnePart ? 1 : paths.size())) return;
+    if (paths.empty() || isBusyWithSomethingElse() || !hasRoomFor(isOnePart ? 1 : paths.size()) || refusesToChange()) return;
     notice = {};
     const std::string what = paths.size() == 1 ? paths[0].filename().string() : std::to_string(paths.size()) + " files";
     const size_t trianglesBefore = stlTrianglesIn(layout_);
@@ -699,8 +763,9 @@ void SceneEditor::addFiles(const std::vector<std::filesystem::path>& paths, File
             parts.push_back(read);
         }
         return [this, parts, troubles, go] {
+            if (refusesToChange()) return;
             const bool goesIntoTheHand = go == NewPartsGo::IntoTheHand && parts.size() == 1 && troubles.empty();
-            if (goesIntoTheHand && hasRoomFor(1) && !allIsLocked()) {
+            if (goesIntoTheHand && hasRoomFor(1)) {
                 const size_t colorBefore = nextColor_;
                 partToPlace_ = PartToPlace{partOf(parts[0]), 0, colorBefore, parts[0].file.remark, std::nullopt, ""};
                 partToPlace_->part.id = nextId_;
@@ -769,10 +834,7 @@ bool SceneEditor::hasUnsavedChanges() const {
 
 void SceneEditor::save(const std::string& name, const SavedView& view) {
     if (isBusyWithSomethingElse()) return;
-    if (name.empty()) {
-        notice = {"Give the world a name first.", true};
-        return;
-    }
+    if (name.empty()) return save(scenes.nextFreeName(), view);
     const bool isAnotherWorld = name != sceneName_;
     if (isAnotherWorld && (refusesAsRecordingIsGoingOn() || refusesTakenName(name))) return;
     notice = {};
@@ -812,7 +874,7 @@ std::string SceneEditor::undoHint() const {
 }
 
 void SceneEditor::openFrom(const std::filesystem::path& folder, const WhichWorld& then, const std::string& news) {
-    if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
+    if (refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse() || refusesToChange()) return;
     notice = {};
     workChangesWorld_ = true;
     const int firstId = takeIdsForWorld();
@@ -826,7 +888,7 @@ void SceneEditor::openFrom(const std::filesystem::path& folder, const WhichWorld
                 notice = {error, true};
                 return;
             }
-            if (armForbids(scene.layout)) return;
+            if (refusesToChange() || armForbids(scene.layout)) return;
             const std::string hint = undoHint();
             rememberSceneForUndo();
             layout_ = scene.layout;
@@ -850,7 +912,7 @@ void SceneEditor::clearScene() {
 }
 
 void SceneEditor::startNewScene() {
-    if (refusesAsPhysicsIsOn() || refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse()) return;
+    if (refusesAsRecordingIsGoingOn() || isBusyWithSomethingElse() || refusesToChange()) return;
     if (armForbids(emptyScene_)) return;
     const std::string hint = undoHint();
     clearScene();

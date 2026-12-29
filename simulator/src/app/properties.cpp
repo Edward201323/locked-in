@@ -14,29 +14,10 @@ namespace {
 
 const double kHeadHeight = 32;
 const double kLineHeight = 34;
-const double kSmallButtonHeight = 30;
 const double kFieldsLeft = 112;
 const char* const kAxisNames[3] = {"X", "Y", "Z"};
 const Color kPlainTableSwatch = theme::hex(0x5A5B5C);
 const Color kPlainRobotSwatch = theme::hex(0xE7E5E1);
-
-void drawSection(Column& column, BuildState& build, const std::string& name,
-                 const std::function<void(Column&)>& drawLines, const std::string& nameInTests = "") {
-    const double kEdge = 4;
-    const bool wasFolded = build.foldedSections.count(name) > 0;
-    if (column.ui.foldingHead(column.left, column.y, column.width, kHeadHeight, name, !wasFolded,
-                              nameInTests)) {
-        if (wasFolded) build.foldedSections.erase(name);
-        if (!wasFolded) build.foldedSections.insert(name);
-    }
-    column.y += kHeadHeight;
-    if (!wasFolded) {
-        Column lines{column.ui, column.left + kEdge, column.width - 2 * kEdge, column.y + 2 * kEdge};
-        drawLines(lines);
-        column.y = lines.y + kEdge;
-    }
-    column.y += kGap;
-}
 
 void lineLabel(Column& column, const std::string& words) {
     column.ui.label(column.left, column.y, kFieldsLeft - kGap, kLineHeight, words);
@@ -127,14 +108,14 @@ void drawLamp(Column& column, SceneEditor& editor) {
         const Range allowed{alongAxis(studio::kLowestLampPlace, axis) - shownFrom, alongAxis(studio::kHighestLampPlace, axis) - shownFrom};
         Vec3 place = editor.lampAt();
         double metres = alongAxis(place, axis) - shownFrom;
-        if (!drawLengthField(column, axis, kPartX + axis, names[axis], metres, allowed, !editor.allIsLocked())) continue;
+        if (!drawLengthField(column, axis, kPartX + axis, names[axis], metres, allowed, !editor.cannotChange())) continue;
         alongAxis(place, axis) = metres + shownFrom;
         editor.moveLampTo(place, kPartX + axis);
     }
     column.y += kLineHeight;
     column.note("It always shines on the middle.");
     column.y += kGap;
-    const bool canGoBack = editor.layout().lampAt && !editor.allIsLocked();
+    const bool canGoBack = editor.layout().lampAt && !editor.cannotChange();
     if (column.wideButton("Put it back", ButtonKind::Plain, canGoBack)) editor.putLampBack();
 }
 
@@ -152,25 +133,23 @@ void drawRotation(Column& column, SceneEditor& editor) {
 }
 
 void drawTransform(Column& column, SceneEditor& editor) {
-    const double kPutDownWidth = 98;
     const bool isRobot = editor.selected()->shape == PartShape::Robot;
     if (!isRobot) drawSize(column, editor);
     drawPosition(column, editor);
     drawRotation(column, editor);
     column.y += 2;
-    Part toggled = *editor.selected();
-    const double toggleWidth = column.width - kPutDownWidth - 2 * kGap;
-    if (!isRobot &&
-        column.ui.toggle(column.left, column.y, toggleWidth, "Keep proportions", toggled.keepsProportions,
-                         !editor.allIsLocked())) {
-        editor.changeSelected(toggled, kWholeEdit);
+    Part kept = *editor.selected();
+    if (!isRobot) {
+        if (column.ui.toggle(column.left, column.y, column.width, "Keep proportions", kept.keepsProportions, !editor.cannotChange())) {
+            editor.changeSelected(kept, kWholeEdit);
+        }
+        column.y += kToggleHeight;
     }
-    const bool canPutDown = !editor.isLocked(toggled) && editor.selectedHangsInTheAir();
-    if (column.ui.button(column.left + column.width - kPutDownWidth, column.y, kPutDownWidth, kSmallButtonHeight,
-                         "Put down", {ButtonKind::Plain, canPutDown})) {
-        editor.putSelectedDown();
+    Part anchored = *editor.selected();
+    if (column.ui.toggle(column.left, column.y, column.width, "Anchored", anchored.isAnchored, !editor.isLocked(anchored))) {
+        editor.changeSelected(anchored, kWholeEdit);
     }
-    column.y += kSmallButtonHeight + 2;
+    column.y += kToggleHeight;
 }
 
 void drawMaterial(Column& column, BuildState& build, SceneEditor& editor) {
@@ -180,12 +159,12 @@ void drawMaterial(Column& column, BuildState& build, SceneEditor& editor) {
     lineLabel(column, "Material");
     column.y += kPadding;
     const double left = column.left + kFieldsLeft;
-    const double width = column.width - kFieldsLeft;
+    const double width = column.width - kFieldsLeft + kSectionInset;
     if (column.ui.dropDown(left, column.y, width, "Material", now ? now->name : "Custom", build.choosingMaterial,
-                           !editor.allIsLocked())) {
+                           !editor.cannotChange())) {
         build.choosingMaterial = !build.choosingMaterial;
     }
-    if (editor.allIsLocked()) build.choosingMaterial = false;
+    if (editor.cannotChange()) build.choosingMaterial = false;
     column.y += kFieldHeight + kPadding;
     if (!build.choosingMaterial) return;
 
@@ -214,7 +193,7 @@ Color toColor(Vec3 rgb) {
 
 bool canBeColored(const SceneEditor& editor) {
     const Part& part = *editor.selected();
-    return part.robot ? !editor.isLocked(part) : !editor.allIsLocked();
+    return part.robot ? !editor.isLocked(part) : !editor.cannotChange();
 }
 
 Color swatchOfPlain(const Part& part) {
@@ -298,7 +277,7 @@ void drawPartSlider(Column& column, SceneEditor& editor, int id, const char* lab
                     const std::function<double(const Part&)>& fractionOf,
                     const std::function<void(Part&, double)>& setFraction,
                     const std::function<std::string(const Part&)>& words, HowFar howFar = HowFar::WhollyOrNotAtAll) {
-    drawPartSlider(column, editor, id, label, fractionOf, setFraction, words, howFar, !editor.allIsLocked());
+    drawPartSlider(column, editor, id, label, fractionOf, setFraction, words, howFar, !editor.cannotChange());
 }
 
 void drawColorSliders(Column& column, const BuildState& build, SceneEditor& editor) {
@@ -327,7 +306,7 @@ void drawOpening(Column& column, SceneEditor& editor) {
         column, editor, kPartOpen, "Open", [](const Part& part) { return part.opening.share; },
         [](Part& part, double fraction) { part.opening.share = roundedTo(fraction, 0.01); },
         [](const Part& part) { return formatted("%.0f%%", part.opening.share * 100); }, HowFar::AsFarAsItFits);
-    const bool canChange = !editor.allIsLocked();
+    const bool canChange = !editor.cannotChange();
     const int moves = drawChoice(column, "Moves", {"Light", "Normal", "Stiff"}, static_cast<int>(editor.selected()->opening.moves), canChange);
     if (moves >= 0) {
         Part changed = *editor.selected();
@@ -346,7 +325,7 @@ void drawOpening(Column& column, SceneEditor& editor) {
 
 void drawGridBox(Column& column, SceneEditor& editor) {
     Part changed = *editor.selected();
-    if (column.ui.toggle(column.left, column.y, column.width, "10 cm grid (G)", changed.hasGrid, !editor.allIsLocked())) {
+    if (column.ui.toggle(column.left, column.y, column.width, "10 cm grid (G)", changed.hasGrid, !editor.cannotChange())) {
         editor.changeSelected(changed, kWholeEdit);
     }
     column.y += kToggleHeight;
@@ -410,23 +389,16 @@ std::string hollowsWords(const Part& part) {
     return "Where it is hollow, it touches up to " + formatted("%.1f mm", millimetres) + " beside what you see.";
 }
 
-void drawAnchored(Column& column, SceneEditor& editor) {
-    Part anchored = *editor.selected();
-    if (column.ui.toggle(column.left, column.y, column.width, "Anchored", anchored.isAnchored, !editor.allIsLocked())) {
-        editor.changeSelected(anchored, kWholeEdit);
-    }
-    column.y += kToggleHeight;
-}
-
 void drawMassField(Column& column, double top, BuildState& build, SceneEditor& editor, const Range& possible, bool canChange) {
-    const double kWidth = 72, kFieldRowHeight = 30, kSharePerPoint = 0.01;
+    const double kWidth = 78, kFieldRowHeight = 30, kSharePerPoint = 0.01;
     Part changed = *editor.selected();
     const Part before = editor.selectedBefore(kPartMass);
     double grams = shownGramsOf(changed);
     const double perPoint = std::max(toTwoDigits(std::max(shownGramsOf(before), kSmallestShownGrams)) * kSharePerPoint, kSmallestShownGrams);
-    const NumberField look{kPartMass, "Mass in grams", "", possible.low, possible.high, perPoint};
+    NumberField look{kPartMass, "Mass in grams", "", possible.low, possible.high, perPoint};
+    look.unit = "g";
     const std::string problemBefore = column.ui.typedNumberProblem();
-    const bool isChanged = column.ui.numberField(look, column.left + column.width - kWidth, top + (kSliderHeight - kFieldRowHeight) / 2,
+    const bool isChanged = column.ui.numberField(look, column.left + column.width + kSectionInset - kWidth, top + (kSliderHeight - kFieldRowHeight) / 2,
                                                  kWidth, grams, canChange);
     const bool isRefused = column.ui.typedNumberProblem() != problemBefore;
     if (!isChanged && !isRefused) return;
@@ -443,22 +415,32 @@ void drawMass(Column& column, BuildState& build, SceneEditor& editor) {
     const Range possible = possibleGramsOf(*editor.selected());
     const bool isPossible = possible.low <= possible.high;
     const bool canChange = isPossible && !editor.isLocked(*editor.selected());
-    const double top = column.y;
+    const double top = column.y, kRoomForField = 12;
+    Column bar{column.ui, column.left, column.width - kRoomForField, column.y};
     drawPartSlider(
-        column, editor, kPartMassSlider, "Mass (g)", [](const Part& part) { return densityFraction(part.densityKgPerM3); },
+        bar, editor, kPartMassSlider, "Mass", [](const Part& part) { return densityFraction(part.densityKgPerM3); },
         [&](Part& part, double fraction) {
             const double grams = toTwoDigits(gramsOfDensity(part, densityBeforeRounding(fraction)));
             makeWeigh(part, possible.nearestTo(grams), editor.selectedBefore(kPartMassSlider));
         },
         [](const Part&) { return ""; }, HowFar::WhollyOrNotAtAll, canChange);
+    column.y = bar.y;
     drawMassField(column, top, build, editor, possible, canChange);
     if (!isPossible) column.note("It is too small to be given a mass in grams.");
     if (build.refusedMass && build.refusedMass->whose == *editor.selected()) column.note(build.refusedMass->words);
 }
 
-void drawPhysics(Column& column, BuildState& build, SceneEditor& editor) {
-    drawAnchored(column, editor);
+void drawWeight(Column& column, BuildState& build, SceneEditor& editor) {
+    const double kLineBelow = 30;
     drawMass(column, build, editor);
+    const bool wasFolded = build.foldedSections.count(kMoreOfWeight) > 0;
+    if (column.ui.foldingLine(column.left - kSectionInset, column.y, column.width + 2 * kSectionInset, kLineBelow,
+                              "More: friction, bounce, density", !wasFolded, kMoreOfWeight)) {
+        if (wasFolded) build.foldedSections.erase(kMoreOfWeight);
+        if (!wasFolded) build.foldedSections.insert(kMoreOfWeight);
+    }
+    column.y += kLineBelow;
+    if (wasFolded) return;
     if (const std::string words = hollowsWords(*editor.selected()); !words.empty()) column.note(words);
     const auto slider = [&](int id, const char* label, double Part::*member) {
         drawPartSlider(
@@ -472,71 +454,6 @@ void drawPhysics(Column& column, BuildState& build, SceneEditor& editor) {
         column, editor, kPartDensity, "Density", [](const Part& part) { return densityFraction(part.densityKgPerM3); },
         [](Part& part, double fraction) { part.densityKgPerM3 = densityAt(fraction); },
         [](const Part& part) { return formatted("%.0f kg/m³", part.densityKgPerM3); });
-}
-
-void drawRobot(Column& column, SceneEditor& editor, const ArmSession& session) {
-    drawAnchored(column, editor);
-    column.y += 2;
-    const bool followsArm = editor.selected()->followsArm;
-    if (followsArm && session.followsRealArm()) {
-        column.note("While it shows the real arm, its base stays where you placed it, anchored or not.");
-        column.y += kGap;
-    }
-    column.note(followsArm ? "This one can follow or move the real arm." : "This one moves on screen only.");
-    column.y += 2;
-}
-
-void drawJob(Column& column, PageContext& context) {
-    const size_t kMostRows = 5;
-    SceneEditor& editor = context.sceneControls.editor;
-    const RecordingList& recordings = context.recordings;
-    const Part& robot = *editor.selected();
-    const bool canChange = !editor.isLocked(robot);
-    const std::vector<std::string> moves = recordings.movesForArms();
-    const auto give = [&](const ArmJob& job) {
-        Part changed = robot;
-        changed.job = job;
-        editor.changeSelected(changed, kWholeEdit);
-    };
-    const int picked = column.choice({"Hold still", "Sliders", "Recording"}, static_cast<int>(robot.job.kind), canChange);
-    if (picked >= 0 && picked != static_cast<int>(robot.job.kind)) {
-        const auto kind = static_cast<ArmJob::Kind>(picked);
-        if (kind != ArmJob::Kind::Recording) return give({kind, ""});
-        if (!moves.empty()) return give({kind, moves.front()});
-    }
-    if (robot.job.kind == ArmJob::Kind::HoldStill) return column.note("It holds its pose while the world plays.");
-    if (robot.job.kind == ArmJob::Kind::Sliders) return column.note("While the world plays you move it on the Arm page.");
-
-    std::optional<std::string> chosen;
-    const VisibleRows rows = beginList(column, context.menu.build.jobScroll, moves.size(), kMostRows, context.wheelNotches);
-    for (size_t i = 0; i < rows.count; ++i) {
-        const std::string& name = moves[rows.first + i];
-        const double top = rows.top + i * kRowHeight;
-        const std::string length = recordings.lengthOf(name);
-        const bool isChosen = name == robot.job.recording;
-        const double nameWidth = rows.width - column.ui.textWidth(length, theme::smallTextSize) - 20;
-        if (column.ui.row(column.left + kListEdge, top, rows.width, kRowHeight, name, isChosen, canChange, nameWidth)) chosen = name;
-        column.ui.textEndingAt(column.left + kListEdge + rows.width - 10, top, kRowHeight, length, theme::smallTextSize,
-                               isChosen ? theme::onAccent : theme::dim);
-    }
-    const bool isThere = std::count(moves.begin(), moves.end(), robot.job.recording) > 0;
-    column.note(isThere ? "It plays " + robot.job.recording + " when the world plays."
-                        : robot.job.recording + " is not among the recordings of this world. Pick another one.");
-    if (chosen && *chosen != robot.job.recording) give({ArmJob::Kind::Recording, *chosen});
-}
-
-void drawJoint(Column& column, const Part& robot, int joint, PageContext& context) {
-    const ScenePhysics& physics = context.sceneControls.physics;
-    const Pose& ofArm = context.sceneControls.armOnScreen.pose;
-    const auto now = physics.robotJoints().find(robot.id);
-    const std::vector<double>& joints = now != physics.robotJoints().end() ? now->second : robot.joints;
-    const double value = robot.followsArm ? ofArm[joint] : poseValueFor(context.sceneControls.arm, joint, joints);
-    ServoShown servo = servoShown(context.session.sliders, joint, value);
-    column.ui.slider(kJointAngle, column.left, column.y, column.width, "Angle", servo.words, servo.fraction, false);
-    column.y += kSliderHeight + 2;
-    column.note(robot.followsArm ? "To turn it, use \"Edit servos / move gripper\" on the Arm page."
-                                 : "To turn it, use its sliders on the Arm page.");
-    column.y += 2;
 }
 
 void drawPressers(Column& column, const Part& part, const TouchesShown& touches, const SceneEditor& editor) {
@@ -567,7 +484,7 @@ void drawPartName(Column& column, double top, BuildState& build, SceneEditor& ed
     const double kHeight = 24;
     const double kCaptionRoom = 90;
     const Part& part = *editor.selected();
-    if (editor.allIsLocked()) {
+    if (editor.cannotChange()) {
         const std::string shown = column.ui.shortenedTo(column.width - kCaptionRoom, part.name, theme::textSize);
         column.ui.textEndingAt(column.left + column.width, top - 2, kHeight, shown, theme::textSize, theme::dim);
         return;
@@ -589,49 +506,57 @@ void drawPartName(Column& column, double top, BuildState& build, SceneEditor& ed
 
 }
 
+void drawSection(Column& column, BuildState& build, const std::string& name, const std::function<void(Column&)>& drawLines, const AtRight& atRight) {
+    const double kRoomAtRight = 10;
+    const bool wasFolded = build.foldedSections.count(name) > 0;
+    if (column.ui.foldingHead(column.left, column.y, column.width, kHeadHeight, name, !wasFolded)) {
+        if (wasFolded) build.foldedSections.erase(name);
+        if (!wasFolded) build.foldedSections.insert(name);
+    }
+    column.ui.textEndingAt(column.left + column.width - kRoomAtRight, column.y, kHeadHeight, atRight.words, theme::smallTextSize, atRight.ink);
+    column.y += kHeadHeight;
+    if (!wasFolded) {
+        Column lines{column.ui, column.left + kSectionInset, column.width - 2 * kSectionInset, column.y + 2 * kSectionInset};
+        drawLines(lines);
+        column.y = lines.y + kSectionInset;
+    }
+    column.y += kGap;
+}
+
 void drawProperties(Column& column, PageContext& context) {
     BuildState& build = context.menu.build;
-    SceneEditor& editor = context.sceneControls.editor;
-    const auto section = [&](const char* name, const std::function<void(Column&)>& drawLines) {
-        drawSection(column, build, name, drawLines);
+    SceneControls& controls = context.sceneControls;
+    SceneEditor& editor = controls.editor;
+    const auto section = [&](const char* name, const std::function<void(Column&)>& drawLines, const AtRight& atRight = {}) {
+        drawSection(column, build, name, drawLines, atRight);
     };
-    const std::optional<int> joint = pickedJoint(context.menu, editor);
-    if (!joint) drawGrabButton(column, context, false);
     const double captionTop = column.y;
-    column.caption("Properties", joint ? kServoNames[*joint] : editor.lampIsPicked() ? "Desk lamp" : editor.selected() ? "" : "Workspace");
-    column.y += kGap;
-    if (joint) {
-        section("Joint", [&](Column& lines) { drawJoint(lines, *editor.selected(), *joint, context); });
-        return;
-    }
-    if (editor.lampIsPicked()) {
-        section("Lamp", [&](Column& lines) { drawLamp(lines, editor); });
-        return;
-    }
+    column.caption("Properties", editor.lampIsPicked() ? "Desk lamp" : editor.selected() ? "" : "Workspace");
+    column.y += 3;
+    if (editor.lampIsPicked()) return section("Lamp", [&](Column& lines) { drawLamp(lines, editor); });
     if (!editor.selected()) {
-        const auto drawLines = [&](Column& lines) { drawSavingWorld(lines, context, true); };
-        drawSection(column, build, "World", drawLines, "World section");  // The page has that name too.
-        return;
+        offerArmIfMissing(column, context);
+        return section("Recordings of this world", [&](Column& lines) { drawRecordingsOfWorld(lines, context); });
     }
     drawPartName(column, captionTop, build, editor);
-    if (const TouchesShown& touches = context.sceneControls.touches; touches.wanted && context.sceneControls.physics.isOn()) {
+    if (const TouchesShown& touches = controls.touches; touches.wanted && controls.physics.isOn()) {
         section("Touches", [&](Column& lines) { drawPressers(lines, *editor.selected(), touches, editor); });
     }
+    const bool isRobot = editor.selected()->robot != nullptr;
+    if (isRobot) {
+        const bool showsLoad = !controls.physics.motorLoadsOf(editor.selected()->id).empty();
+        section("Move", [&](Column& lines) { drawMoveSection(lines, context); }, {showsLoad ? "Load" : ""});
+    }
     section("Appearance", [&](Column& lines) {
-        if (hasMaterial(*editor.selected())) drawMaterial(lines, build, editor);
+        if (!isRobot) drawMaterial(lines, build, editor);
         if (isOpenable(*editor.selected())) drawColoredPiece(lines, build, *editor.selected());
         drawSwatches(lines, build, editor);
         if (build.showsColorSliders) drawColorSliders(lines, build, editor);
-        if (hasMaterial(*editor.selected())) drawGridBox(lines, editor);
+        if (!isRobot) drawGridBox(lines, editor);
     });
-    if (isOpenable(*editor.selected())) {
-        section("Opening", [&](Column& lines) { drawOpening(lines, editor); });
-    }
+    if (isOpenable(*editor.selected())) section("Opening", [&](Column& lines) { drawOpening(lines, editor); });
+    if (!isRobot) section("Weight", [&](Column& lines) { drawWeight(lines, build, editor); });
     section("Transform", [&](Column& lines) { drawTransform(lines, editor); });
-    if (hasMaterial(*editor.selected())) {
-        section("Part", [&](Column& lines) { drawPhysics(lines, build, editor); });
-    } else {
-        section("Robot", [&](Column& lines) { drawRobot(lines, editor, context.session); });
-        section("Job", [&](Column& lines) { drawJob(lines, context); });
-    }
+    if (!editor.selected()->followsArm) return;
+    section(kRealArmSection, [&](Column& lines) { drawRealArmSection(lines, context); }, cableWords(context.menu.realArmIsPluggedIn));
 }

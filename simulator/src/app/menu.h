@@ -26,10 +26,15 @@
 #include "window.h"
 #include "world_player.h"
 
-enum class Section { Home, Toolbox, World, Arm, Recordings, View, Keys };
-constexpr int kSectionCount = 7;
+enum class Section { Home, Toolbox, World, View, Keys };
+constexpr int kSectionCount = 5;
 
-enum class Page { Main, SelectedRecording, NewRecording, ConfirmDriveArm, ConfirmPlayOnArm, ConfirmDelete };
+enum class Page { Main, ConfirmDriveArm, ConfirmPlayOnArm, ConfirmDelete };
+
+enum class OpenList { None, Speed, Gravity, MovesOf, WristOf, Grab };
+
+extern const char* const kRealArmSection;
+extern const char* const kMoreOfWeight;
 
 struct ListScroll {
     size_t firstVisibleRow = 0;
@@ -60,10 +65,9 @@ struct BuildState {
 
     std::string search;
     std::string toolboxSearch;
-    ListScroll jobScroll;
     std::set<int> openRobots;  // Those that show their joints.
     std::optional<Joint> pickedJoint;
-    std::set<std::string> foldedSections;
+    std::set<std::string> foldedSections{kRealArmSection, kMoreOfWeight};
     bool choosingMaterial = false;
     bool showsColorSliders = false;
     bool colorsWhatOpens = false;  // Of a part that opens, its lid, door or drawer, and not its frame.
@@ -98,16 +102,24 @@ struct WorldsState {
     size_t recordingCount = 0;  // Of the one that is asked about.
 };
 
+struct ScreenRect {
+    double left = 0, top = 0, right = 0, bottom = 0;
+};
+
 struct MenuState {
     bool open = true;
     Section section = Section::Home;
+    Section sectionBeforeKeys = Section::Home;
     Page page = Page::Main;
+    OpenList openList = OpenList::None;
     std::string selectedRecording;
     std::string nameField;
     bool renaming = false;
-    bool playOnRealArm = false;
-    bool recordFromRealArm = true;
-    bool driveRealArm = false;
+    bool physicsWanted = true;
+    bool moveRealArm = false;
+    bool realArmIsPluggedIn = false;
+    std::string recordingForRealArm;
+    std::optional<double> gapAboveMotorsButton;
     ListScroll recordingScroll;
     BuildState build;
     ToolInHand inHand;
@@ -115,6 +127,8 @@ struct MenuState {
     LeavingScene leaving;
     WorldsState worlds;
     double noteHeight = 80;
+    std::optional<ScreenRect> buttonsAtThing;
+    std::optional<ScreenRect> thingOnScreen;
     bool wasBusy = false;
     Notice pinned;  // What the arm does or is asked about, if anything.
     std::string pinnedOfWorld;
@@ -133,8 +147,6 @@ enum class Task {
     ConfirmDeleteWorld,
     Countdown,
     RecordByHand,
-    SlidersOnScreen,
-    RecordingPage,
 };
 
 Task currentTask(const MenuState& menu, const ArmSession& session);
@@ -142,7 +154,6 @@ bool mustBeFinishedFirst(Task task);
 bool isQuestion(Task task);
 const char* sectionName(Section section);
 Section sectionOfTask(const MenuState& menu, const ArmSession& session);
-bool playingSelectedRecording(const MenuState& menu, const ArmSession& session);
 
 struct FrameKeys {
     bool space = false;
@@ -159,6 +170,7 @@ extern const char* const kNoWristWords;
 struct SceneControls {
     void goToPreset(ViewPreset view);
     void lookFromWrist();
+    void lookFromWristOf(int robot);
     void goToOpenedScene();
     SavedView currentView() const;
 
@@ -191,7 +203,7 @@ ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints);
 
 FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen);
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
-                    SceneEditor& editor, WorldPlayer& player, Ui& ui);
+                    SceneControls& controls, Ui& ui);
 // A page on which the scene is built is open: its parts can be picked and dragged in the 3D view.
 bool scenePageIsShown(const MenuState& menu);
 
@@ -200,6 +212,13 @@ std::optional<int> pickedJoint(const MenuState& menu, const SceneEditor& editor)
 // What Anchor, Copy and Delete are for: the picked part, but not when a joint of it is meant.
 const Part* partToChange(const MenuState& menu, const SceneEditor& editor);
 void showPartClickedInView(MenuState& menu);
+bool lampCanBeMovedFrom(const MenuState& menu);
+bool ballIsWanted(const MenuState& menu, const SceneControls& controls);
+bool mustAskBeforeMoving(const MenuState& menu, const ArmSession& session, const ArmInHand& hand);
+void askBeforeMotorsGoOn(MenuState& menu, Page question);
+bool playCanBeUsed(const MenuState& menu, const ArmSession& session, const SceneControls& controls);
+void openKeys(MenuState& menu);
+void closeKeys(MenuState& menu);
 void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now);
 
 void saveScene(const MenuState& menu, SceneControls& sceneControls);
@@ -207,10 +226,9 @@ void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to,
 void followLeaving(MenuState& menu, SceneEditor& editor);
 bool mayQuit(const MenuState& menu);
 // Another world is open now, and what is on these pages is of the one before.
-void leaveRecordingPages(MenuState& menu);
+void forgetRecordings(MenuState& menu);
 // Once a frame: what was said or asked while the arm was there or not, or stood elsewhere.
 void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& recordings, const SceneLayout& layout);
-void playSelectedRecording(MenuState& menu, ArmSession& session, const RecordingList& recordings);
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
               SceneControls& sceneControls, const GripperTarget& target, double& wheelNotches);

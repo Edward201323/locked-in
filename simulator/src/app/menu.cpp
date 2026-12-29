@@ -6,8 +6,11 @@
 
 #include "../styles/studio/light_rig.h"
 #include "menu_pages.h"
+#include "playing.h"
 #include "status_text.h"
 
+const char* const kRealArmSection = "Real arm";
+const char* const kMoreOfWeight = "More";
 const char* const kNoWristWords =
     "This world has no SO-101 to look from. Add one first.";
 
@@ -23,97 +26,86 @@ const double kNoteMargin = 10;
 struct RailPage {
     const char* name;
     Icon icon;
-    bool usableWhileBusy;
     bool buildsScene;
     void (*draw)(Column& column, PageContext& context);
 };
 
 const RailPage kRailPages[kSectionCount] = {
-    {"Home", Icon::Home, true, true, drawHomePage},
-    {"Toolbox", Icon::Toolbox, true, true, drawToolboxPage},
-    {"World", Icon::World, true, true, drawWorldPage},
-    {"Arm", Icon::Arm, false, false, drawArmPage},
-    {"Recordings", Icon::Recordings, false, false, drawRecordingsPage},
-    {"View", Icon::View, true, false, drawViewPage},
-    {"Keys", Icon::Keys, true, false, drawKeysPage},
+    {"Home", Icon::Home, true, drawHomePage},
+    {"Toolbox", Icon::Toolbox, true, drawToolboxPage},
+    {"World", Icon::World, true, drawWorldPage},
+    {"View", Icon::View, false, drawViewPage},
+    {"Keys", Icon::Keys, false, drawKeysPage},
 };
+const int kTabCount = kSectionCount - 1;
 
 const RailPage& railPage(Section section) {
     return kRailPages[static_cast<int>(section)];
 }
 
-Section sectionOfSource(Source source) {
-    const bool onArmPage = source == Source::LiveArm || source == Source::PoseOnScreen || source == Source::DriveArm;
-    return onArmPage ? Section::Arm : Section::Recordings;
-}
-
-// Where the list of worlds is, its question can be asked too.
 Section sectionForLeaving(const MenuState& menu) {
     return menu.section == Section::World ? Section::World : Section::Home;
 }
 
-bool sectionRunning(Section section, const ArmSession& session, bool isOfWorld, bool filming) {
-    if (section == Section::View) return filming;
-    if (section == Section::Recordings && session.countingDown()) return true;
-    return (section == Section::Recordings && isOfWorld) || (session.source != Source::None && sectionOfSource(session.source) == section);
-}
-
-// The way to end it is pinned then.
-bool somethingCanBeEnded(const MenuState& menu, const ArmSession& session) {
-    return mustBeFinishedFirst(currentTask(menu, session)) || session.source != Source::None;
+bool isAtWork(Section section, const PageContext& context) {
+    const SceneControls& controls = context.sceneControls;
+    if (section == Section::View) return controls.captures.video.filming();
+    if (section != Section::Home) return false;
+    const bool sessionIsAtWork = context.session.source != Source::None || context.session.countingDown();
+    return sessionIsAtWork || !context.menu.pinnedOfWorld.empty() || controls.physics.jobs.playSomething();
 }
 
 void drawPage(Ui& ui, PageContext& context) {
     const MenuFrame& frame = context.frame;
     const Section section = context.menu.section;
-    const RailPage& page = railPage(section);
-    const bool somethingElseCanBeEnded = somethingCanBeEnded(context.menu, context.session);
-    const bool hasPhysicsBar =
-        page.buildsScene && !context.sceneControls.player.wantsFilmPicture() && (context.sceneControls.editor.physicsIsInUse() || !somethingElseCanBeEnded);
+    const bool hasBar = barIsShown(context);
     const double left = frame.view.width;
     const double width = frame.windowWidth - kRailWidth - left;
     ui.panel(left, 0, width, frame.view.height, theme::panel);
     Column column{ui, left + kPageMargin, width - 2 * kPageMargin, kPageMargin};
     drawPinned(column, context);
-    if (hasPhysicsBar) drawPhysicsBar(column, context, somethingElseCanBeEnded);
+    if (hasBar) drawPhysicsBar(column, context);
 
     const bool hasPartsAbove = column.y > kPageMargin;
     const double scrollTop = hasPartsAbove ? column.y : 0;
-    const double marginAtTop = hasPartsAbove && !hasPhysicsBar ? 0 : kPageMargin;  // drawPinned ends with a gap.
+    const double marginAtTop = hasPartsAbove && !hasBar ? 0 : kPageMargin;  // drawPinned ends with a gap.
     const double scrolledDown =
         ui.beginScroll(static_cast<int>(section), left, scrollTop, width, frame.view.height - scrollTop);
     const double contentTop = scrollTop - scrolledDown;
     column.y = contentTop + marginAtTop;
     const bool isAskedHere =
         isQuestion(currentTask(context.menu, context.session)) && section == sectionOfTask(context.menu, context.session);
-    if (!isAskedHere) page.draw(column, context);
+    if (!isAskedHere) railPage(section).draw(column, context);
     ui.endScroll(column.y + kPageMargin - contentTop, context.wheelNotches);
 }
 
 void drawRail(Ui& ui, PageContext& context) {
     const double kFirstTop = 10;
     const double kButtonWidth = 62, kButtonHeight = 60;
+    const double kKeysWidth = 40, kKeysHeight = 34, kKeysFromBottom = 84;
     const double kHideButtonSize = 34;
     const MenuFrame& frame = context.frame;
     MenuState& menu = context.menu;
-    const ArmSession& session = context.session;
     const double left = frame.windowWidth - kRailWidth;
     const double hideTop = frame.view.height - kHideButtonSize - 6;
-    const double spacing = std::min(kButtonHeight + kGap, (hideTop - kFirstTop) / kSectionCount);
-    const bool busy = mustBeFinishedFirst(currentTask(menu, session));
+    const double keysTop = frame.view.height - kKeysFromBottom;
+    const double spacing = std::min(kButtonHeight + kGap, (keysTop - kFirstTop) / kTabCount);
     ui.panel(left, 0, kRailWidth, frame.view.height, theme::rail);
-    for (int i = 0; i < kSectionCount; ++i) {
+    for (int i = 0; i < kTabCount; ++i) {
         const Section section = static_cast<Section>(i);
-        const RailPage& page = kRailPages[i];
-        const bool enabled = page.usableWhileBusy || !busy || section == sectionOfTask(menu, session);
         const bool current = frame.menuOpen && menu.section == section;
-        const bool running = sectionRunning(section, session, !menu.pinnedOfWorld.empty(), context.sceneControls.captures.video.filming());
-        const Tab tab{page.name, page.icon, current, running, enabled};
+        const Tab tab{kRailPages[i].name, kRailPages[i].icon, current, isAtWork(section, context), true};
         if (!ui.tab(left + (kRailWidth - kButtonWidth) / 2, kFirstTop + i * spacing, kButtonWidth, spacing - kGap, tab)) {
             continue;
         }
         menu.open = !current;
         menu.section = section;
+        menu.openList = OpenList::None;
+    }
+    const bool showsKeys = frame.menuOpen && menu.section == Section::Keys;
+    if (ui.signButton(left + (kRailWidth - kKeysWidth) / 2, keysTop, kKeysWidth, kKeysHeight, "Keys", "?", showsKeys)) {
+        if (showsKeys) closeKeys(menu);
+        if (!showsKeys) openKeys(menu);
     }
     const Icon icon = frame.menuOpen ? Icon::Hide : Icon::Show;
     const char* const label = frame.menuOpen ? "Hide menu" : "Show menu";
@@ -132,6 +124,48 @@ void drawNoteOverView(Ui& ui, PageContext& context) {
     context.menu.noteHeight = column.y - top;
 }
 
+bool sayNo(MenuState& menu, ArmSession& session) {
+    if (session.motorsOn()) {
+        session.sendRealArmToRest();
+    } else if (menu.leaving.step == LeavingScene::Step::Asked) {
+        menu.leaving = {};
+    } else if (menu.worlds.asksToDelete) {
+        menu.worlds.asksToDelete = false;
+    } else if (menu.page != Page::Main) {
+        menu.page = Page::Main;
+    } else if (session.countingDown()) {
+        session.cancelCountdown();
+    } else if (menu.open && menu.section == Section::Keys) {
+        closeKeys(menu);
+    } else if (menu.openList != OpenList::None) {
+        menu.openList = OpenList::None;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+void letGo(MenuState& menu, SceneControls& controls) {
+    SceneEditor& editor = controls.editor;
+    const bool onScenePage = scenePageIsShown(menu), canHold = onScenePage || lampCanBeMovedFrom(menu);
+    if (editor.partToPlace()) {
+        editor.letGoOfPartToPlace();
+    } else if (canHold && menu.inHand.holdsSomething()) {
+        editor.giveUpEdit();
+        menu.inHand.grip = GivenUp{};
+    } else if (onScenePage && !menu.build.filesAskedAbout.empty()) {
+        menu.build.filesAskedAbout.clear();
+    } else if (onScenePage && menu.section == Section::World && menu.worlds.renaming) {
+        menu.worlds.renaming = false;
+    } else if (onScenePage && menu.build.choosingMaterial) {
+        menu.build.choosingMaterial = false;
+    } else if (canHold && editor.hasPicked()) {
+        editor.selectNothing();
+    } else if (controls.player.isShown()) {
+        controls.player.close();
+    }
+}
+
 }
 
 Task currentTask(const MenuState& menu, const ArmSession& session) {
@@ -142,13 +176,11 @@ Task currentTask(const MenuState& menu, const ArmSession& session) {
     if (menu.worlds.asksToDelete) return Task::ConfirmDeleteWorld;
     if (session.countingDown()) return Task::Countdown;
     if (session.source == Source::RecordByHand) return Task::RecordByHand;
-    if (session.slidersMoveScreenArm()) return Task::SlidersOnScreen;
-    if (menu.page == Page::NewRecording || menu.page == Page::SelectedRecording) return Task::RecordingPage;
     return Task::None;
 }
 
 bool mustBeFinishedFirst(Task task) {
-    return task != Task::None && task != Task::RecordingPage;
+    return task != Task::None;
 }
 
 bool isQuestion(Task task) {
@@ -159,18 +191,17 @@ bool isQuestion(Task task) {
 Section sectionOfTask(const MenuState& menu, const ArmSession& session) {
     const Task task = currentTask(menu, session);
     if (task == Task::ConfirmLeaving) return sectionForLeaving(menu);
-    if (task == Task::ConfirmDeleteWorld) return Section::World;
-    if (menu.page == Page::ConfirmDriveArm) return Section::Arm;
-    const bool taskIsNotTheSource = session.source == Source::None || session.source == Source::LiveArm;
-    return taskIsNotTheSource ? Section::Recordings : sectionOfSource(session.source);
+    return task == Task::ConfirmDeleteWorld ? Section::World : Section::Home;
+}
+
+bool playCanBeUsed(const MenuState& menu, const ArmSession& session, const SceneControls& controls) {
+    const Task task = currentTask(menu, session);
+    const bool worldIsAtWork = controls.editor.physicsIsInUse() || controls.player.isRecording() || controls.player.isShown();
+    return !isQuestion(task) && !controls.player.wantsFilmPicture() && (worldIsAtWork || !mustBeFinishedFirst(task));
 }
 
 const char* sectionName(Section section) {
     return railPage(section).name;
-}
-
-bool playingSelectedRecording(const MenuState& menu, const ArmSession& session) {
-    return session.source == Source::PlayOnScreen && session.recordingName == menu.selectedRecording;
 }
 
 void SceneControls::goToPreset(ViewPreset view) {
@@ -185,6 +216,11 @@ void SceneControls::lookFromWrist() {
     if (arm.gripperLink < 0) return;
     if (camera.looksFromWrist()) hand.chooseNext();
     camera.lookFromWrist();
+}
+
+void SceneControls::lookFromWristOf(int robot) {
+    hand.choose(robot);
+    if (arm.gripperLink >= 0) camera.lookFromWrist();
 }
 
 void SceneControls::goToOpenedScene() {
@@ -286,6 +322,39 @@ void showPartClickedInView(MenuState& menu) {
     menu.build.pickedJoint.reset();
 }
 
+bool lampCanBeMovedFrom(const MenuState& menu) {
+    return menu.open && menu.section == Section::View && menu.leaving.step == LeavingScene::Step::NotLeaving;
+}
+
+bool ballIsWanted(const MenuState& menu, const SceneControls& controls) {
+    if (!controls.hand.chosen()) return false;
+    if (controls.hand.movedBy() == ArmInHand::MovedBy::Session) return true;
+    const Part* const picked = controls.editor.selected();
+    const bool isInUse = (picked && picked->robot) || controls.grabber.thingHeld() || controls.grabber.isAtWork();
+    return isInUse && scenePageIsShown(menu);
+}
+
+bool mustAskBeforeMoving(const MenuState& menu, const ArmSession& session, const ArmInHand& hand) {
+    const bool isIdle = session.source == Source::None && !session.countingDown();
+    return menu.moveRealArm && isIdle && hand.chosen() && hand.chosen()->followsArm;
+}
+
+void askBeforeMotorsGoOn(MenuState& menu, Page question) {
+    menu.page = question;
+    menu.gapAboveMotorsButton.reset();
+    menu.openList = OpenList::None;
+}
+
+void openKeys(MenuState& menu) {
+    if (menu.section != Section::Keys) menu.sectionBeforeKeys = menu.section;
+    menu.section = Section::Keys;
+    menu.open = true;
+}
+
+void closeKeys(MenuState& menu) {
+    menu.section = menu.sectionBeforeKeys;
+}
+
 void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now) {
     if (editor.selected() && editor.notice.text.empty()) toast = {"Added " + editor.selected()->name + ".", now + kToastSeconds};
 }
@@ -318,87 +387,54 @@ bool mayQuit(const MenuState& menu) {
 }
 
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
-                    SceneEditor& editor, WorldPlayer& player, Ui& ui) {
+                    SceneControls& controls, Ui& ui) {
+    SceneEditor& editor = controls.editor;
     const bool onScenePage = scenePageIsShown(menu);
-    if (keys.undo && onScenePage) {
+    if (keys.undo && (onScenePage || lampCanBeMovedFrom(menu))) {
         ui.stopEditing();
         editor.undo();
     }
-    if (keys.deleteKey && onScenePage && partToChange(menu, editor)) editor.deleteSelected();
+    const bool recordingIsPicked = !menu.selectedRecording.empty() && !editor.hasPicked() && menu.section == Section::Home;
+    if (keys.deleteKey && onScenePage && partToChange(menu, editor)) {
+        editor.deleteSelected();
+    } else if (keys.deleteKey && onScenePage && recordingIsPicked && mayChangeRecording(menu.selectedRecording, recordings, session, controls)) {
+        menu.page = Page::ConfirmDelete;
+    }
 
     if (keys.turn) editor.turnPartToPlace();
 
-    if (keys.space && session.source == Source::PlayOnScreen) session.togglePause();
-    if (keys.space && session.source == Source::PlayOnArm) session.sendRealArmToRest();
-
-    const bool idleOnRecording = menu.page == Page::SelectedRecording && menu.section == Section::Recordings &&
-                                 session.source == Source::None && !menu.renaming && !player.isShown();
-    if (keys.space && player.isShown()) player.togglePause();
-    if (keys.space && idleOnRecording && recordings.hasMoves(menu.selectedRecording)) {
-        playSelectedRecording(menu, session, recordings);
-    } else if (keys.space && idleOnRecording) {
-        player.show(recordings.pathOf(menu.selectedRecording), WorldPlayer::How::Replay);
-    }
-    const bool mayDelete = idleOnRecording && menu.open && !recordings.comesWithProgram(menu.selectedRecording);
-    if (keys.deleteKey && mayDelete) menu.page = Page::ConfirmDelete;
-
-    if (!keys.escape) return;
-    if (session.motorsOn() && session.returnToRest == ReturnToRest::NotAsked) {
+    if (keys.space && session.motorsOn()) {
         session.sendRealArmToRest();
-    } else if (menu.leaving.step == LeavingScene::Step::Asked) {
-        menu.leaving = {};
-    } else if (menu.worlds.asksToDelete) {
-        menu.worlds.asksToDelete = false;
-    } else if (editor.partToPlace()) {
-        editor.letGoOfPartToPlace();
-    } else if (onScenePage && menu.inHand.holdsSomething()) {
-        editor.giveUpEdit();
-        menu.inHand.grip = GivenUp{};
-    } else if (onScenePage && !menu.build.filesAskedAbout.empty()) {
-        menu.build.filesAskedAbout.clear();
-    } else if (onScenePage && menu.section == Section::World && menu.worlds.renaming) {
-        menu.worlds.renaming = false;
-    } else if (onScenePage && menu.build.choosingMaterial) {
-        menu.build.choosingMaterial = false;
-    } else if (onScenePage && editor.hasPicked()) {
-        editor.selectNothing();
-    } else if (session.countingDown()) {
-        session.cancelCountdown();
-    } else if (menu.page == Page::ConfirmDriveArm) {
-        menu.page = Page::Main;
-    } else if (menu.page == Page::ConfirmPlayOnArm || menu.page == Page::ConfirmDelete) {
-        menu.page = Page::SelectedRecording;
-    } else if (player.isShown()) {
-        player.close();
+    } else if (keys.space && session.source != Source::RecordByHand && playCanBeUsed(menu, session, controls)) {
+        const PlayState now = playStateOf(session, controls);
+        const bool canPlay = now == PlayState::Paused || (now == PlayState::Idle && !editor.isBusy());
+        if (now == PlayState::Recording) controls.player.stopRecording();
+        if (now == PlayState::Going) pressPause(session, controls);
+        if (canPlay) pressPlay(menu, session, recordings, controls);
     }
+
+    if (keys.escape && !sayNo(menu, session)) letGo(menu, controls);
 }
 
-void leaveRecordingPages(MenuState& menu) {
+void forgetRecordings(MenuState& menu) {
     if (menu.page != Page::ConfirmDriveArm) menu.page = Page::Main;
     menu.renaming = false;
+    menu.selectedRecording.clear();
 }
 
 void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& recordings, const SceneLayout& layout) {
     if (!session.hasArm()) {
-        if (menu.page == Page::ConfirmDriveArm) menu.page = Page::Main;
-        if (menu.page == Page::ConfirmPlayOnArm) menu.page = Page::SelectedRecording;
+        if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) menu.page = Page::Main;
+        menu.moveRealArm = false;
     } else if (session.notice.text == kAddArmFirstWords) {
         session.notice = {};
     }
     std::optional<RecordingAndTable>& known = menu.recordingAndTable;
-    const std::string file = recordings.pathOf(menu.selectedRecording);
+    const std::string file = recordings.pathToPlay(menu.recordingForRealArm);
     if (menu.page != Page::ConfirmPlayOnArm) {
         known.reset();
     } else if (!known || known->recordingFile != file || !haveSameSurroundings(known->surroundings, layout)) {
         known = RecordingAndTable{file, surroundingsOfArm(layout), session.recordingIntoTableMetres(file)};
-    }
-}
-
-void playSelectedRecording(MenuState& menu, ArmSession& session, const RecordingList& recordings) {
-    if (menu.playOnRealArm && session.hasArm()) {
-        menu.page = Page::ConfirmPlayOnArm;
-    } else {
-        session.start(Source::PlayOnScreen, recordings.pathOf(menu.selectedRecording));
     }
 }
 

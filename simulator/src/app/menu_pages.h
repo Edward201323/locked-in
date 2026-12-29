@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -23,11 +24,17 @@ constexpr double kSectionGap = 14;
 constexpr double kValueLeft = 112;
 constexpr size_t kLongestName = 22;
 
+struct NamedButton {
+    std::string label;
+    ButtonLook look;
+};
+
 struct Column {
     bool wideButton(const std::string& label, ButtonKind kind = ButtonKind::Plain, bool enabled = true);
     bool tallButton(const std::string& label, const ButtonLook& look = {});
     ButtonPair buttonPair(const std::string& leftLabel, const std::string& rightLabel,
                           ButtonKind leftKind = ButtonKind::Plain);
+    int buttonRow(const std::vector<NamedButton>& buttons, double height = kButtonHeight);
     int choice(const std::vector<std::string>& labels, int current, bool enabled = true, int faint = -1);
     void title(const std::string& label);
     bool titleWithButton(const std::string& label, const std::string& buttonLabel, const ButtonLook& look = {});
@@ -56,6 +63,8 @@ struct PageContext {
     double& wheelNotches;
 };
 
+bool barIsShown(const PageContext& context);
+
 // A joint's name, its place between its limits, and its angle in words.
 struct ServoShown {
     std::string words;
@@ -79,23 +88,24 @@ struct VisibleRows {
 };
 VisibleRows beginList(Column& column, ListScroll& scroll, size_t rowCount, size_t mostRows, double& wheelNotches);
 
+void drawOpenList(Column& column, double left, double width, size_t rowCount,
+                  const std::function<void(size_t row, double left, double top, double width)>& drawRow);
+
 // What the arm does or is asked about, and what ends it: at the top of every page for as long as that lasts.
 void drawPinned(Column& column, PageContext& context);
 void drawLeavingQuestion(Column& column, PageContext& context);
 void drawDeleteWorldQuestion(Column& column, PageContext& context);
 
-// What runs the physics, with its clock, and while it is on what goes with that. If something else can be ended just then, its
-// button that calls off Play says so.
-void drawPhysicsBar(Column& column, PageContext& context, bool somethingElseCanBeEnded);
+void drawPhysicsBar(Column& column, PageContext& context);
+void openOrClose(MenuState& menu, OpenList list);
+void addArmTo(SceneControls& controls, double frameStart);
 
-void beginJobs(PageContext& context);
 std::string jobWords(const ArmJob& job);
+bool mayChangeRecording(const std::string& name, const RecordingList& recordings, const ArmSession& session, const SceneControls& controls);
+void drawDeleteRecordingQuestion(Column& column, PageContext& context);
 
 void drawHomePage(Column& column, PageContext& context);
 void drawToolboxPage(Column& column, PageContext& context);
 void drawWorldPage(Column& column, PageContext& context);
-void drawArmPage(Column& column, PageContext& context);
-void drawGrabButton(Column& column, PageContext& context, bool alsoWithoutThing);
-void drawRecordingsPage(Column& column, PageContext& context);
 void drawViewPage(Column& column, PageContext& context);
 void drawKeysPage(Column& column, PageContext& context);

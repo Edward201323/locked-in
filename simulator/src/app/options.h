@@ -52,6 +52,7 @@ struct Options {
     std::string normals = DEFAULT_NORMALS;
     std::string defaultWorlds = DEFAULT_WORLDS;
     std::string streamerDir = DEFAULT_STREAMER_DIR;
+    std::vector<std::string> armCableFiles{"/dev/tty.usbmodem*", "/dev/ttyACM*"};
     std::string screenshotsDir;
     std::string videosDir;
     int port = 18400;

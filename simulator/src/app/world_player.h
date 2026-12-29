@@ -20,7 +20,7 @@ public:
     WorldPlayer(const Arm& arm, ArmSession& session, SceneEditor& editor, ScenePhysics& physics, ArmInHand& hand);
 
     std::string whyNotRecord() const;
-    void record(const std::filesystem::path& file, const SavedView& view);
+    void record(const std::filesystem::path& file, const SavedView& view, bool withPhysics);
     bool isRecording() const { return !recording_.empty(); }
     std::string nameOfRecording() const { return recording_.stem().string(); }
     void stopRecording();

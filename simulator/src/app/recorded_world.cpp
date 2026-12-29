@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <limits>
 #include <sstream>
 
@@ -79,6 +80,8 @@ std::vector<double> numbersIn(std::istringstream& words) {
     }
     return values;
 }
+
+bool isLineOfSamples(const std::string& line) { return !line.empty() && line[0] != '#'; }
 
 physics::Pose poseFrom(const std::vector<double>& values) {
     const double size = std::sqrt(values[3] * values[3] + values[4] * values[4] + values[5] * values[5] + values[6] * values[6]);
@@ -200,6 +203,25 @@ std::vector<std::string> RecordedWorld::armsLedIn(const fs::path& file) {
         if (!isInSamples && nameOf.count(part)) names.push_back(nameOf[part]);
     }
     return names;
+}
+
+std::string RecordedWorld::armOfSamplesIn(const fs::path& file) {
+    std::ifstream in(file);
+    std::map<int, std::string> nameOf;
+    std::optional<int> tied;
+    bool hasSamples = false;
+    for (std::string line; std::getline(in, line);) {
+        hasSamples = hasSamples || (!line.empty() && line[0] != '#');
+        if (!isLineOfWorld(line)) continue;
+        std::istringstream words(line.substr(kMark.size()));
+        std::string kind, name;
+        long step = 0;
+        int part = 0;
+        if (!(words >> kind >> step >> part)) continue;
+        if (kind == "tied") tied = part;
+        if (kind == "arm" && std::getline(words >> std::ws, name)) nameOf[part] = name;
+    }
+    return hasSamples && tied && nameOf.count(*tied) ? nameOf[*tied] : "";
 }
 
 std::vector<RecordedMoves::Moment> RecordedWorld::movesToldTo(const std::string& armName, const fs::path& file) {
@@ -512,5 +534,63 @@ bool addRecordedWorld(const fs::path& ofWorld, const fs::path& toRecording, std:
     std::error_code ignored;
     if (from && !to.fail()) return fs::remove(ofWorld, ignored), true;
     error = "its world could not be added to it";
+    return false;
+}
+
+bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string& error) {
+    const double kSamplesPerSecond = 100;
+    std::optional<int> tied;
+    std::map<int, std::string> nameOf;
+    std::vector<std::string> kept;
+    bool isLed = false, isMadeByOthers = false;
+    int placesBeforeItIsLed = 0;
+    std::ifstream in(recording, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        if (!isLineOfSamples(line)) kept.push_back(line);
+        if (!RecordedWorld::isLineOfWorld(line)) continue;
+        std::istringstream words(line.substr(kMark.size()));
+        std::string kind, rest;
+        long step = 0;
+        int part = 0;
+        if (!(words >> kind >> step >> part)) continue;
+        std::getline(words >> std::ws, rest);
+        if (kind == "tied") tied = part;
+        if (kind == "arm") nameOf[part] = rest;
+        if (part != tied || (kind != "made_by" && kind != "told")) continue;
+        if (kind == "told") placesBeforeItIsLed += !isLed;
+        const bool standsStill = kind == "made_by" && !isLed && rest == wordFor(MadeBy::Nothing);
+        if (standsStill) kept.pop_back();
+        if (kind == "told" || standsStill) continue;
+        isLed = true;
+        isMadeByOthers = isMadeByOthers || (rest != wordFor(MadeBy::Hand) && rest != wordFor(MadeBy::Sliders));
+    }
+    if (!isLed || isMadeByOthers || placesBeforeItIsLed > 1) return true;
+    const std::shared_ptr<const RecordedMoves> moves = RecordedMoves::ofArmIn(recording.string(), nameOf[*tied]);
+    if (!moves) return true;
+
+    const fs::path written = recording.parent_path() / ("." + recording.stem().string() + ".samples");
+    std::ofstream out(written, std::ios::binary);
+    out << "# so101-angles v1\n# made with the simulator: what its arm was told, not measured on the real one\n";
+    const double beganAt = static_cast<double>(std::time(nullptr)) - moves->seconds();
+    const long count = std::lround(moves->seconds() * kSamplesPerSecond);
+    for (long i = 0; i <= count; ++i) {
+        const double at = i / kSamplesPerSecond;
+        const std::vector<double> joints = moves->jointsAt(at);
+        char text[64];
+        std::snprintf(text, sizeof text, "%ld %.6f", i, beganAt + at);
+        out << text;
+        for (int k = 0; k < kJointCount; ++k) {
+            std::snprintf(text, sizeof text, " %.5f", poseValueFor(arm, k, joints));
+            out << text;
+        }
+        out << " 0.000\n";
+    }
+    for (const std::string& line : kept) out << line << "\n";
+    out.close();
+    std::error_code failed;
+    if (!out.fail()) fs::rename(written, recording, failed);
+    if (!out.fail() && !failed) return true;
+    fs::remove(written, failed);
+    error = "the moves for the real arm could not be added to it";
     return false;
 }

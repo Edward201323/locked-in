@@ -23,6 +23,7 @@ public:
     void chooseFollower();
     void chooseNext();
     void followGrab();
+    void goToRest();
     void step(double frameStart, bool targetGrabbed, Toast& toast);
 
     const Part* chosen() const { return editor_.layout().find(id_); }
@@ -30,6 +31,7 @@ public:
     bool slidersUsable() const;
     bool isMoving() const { return isMoving_; }
     Sliders& sliders() { return movedBy() == MovedBy::Session ? session_.sliders : sliders_; }
+    const Sliders& sliders() const { return movedBy() == MovedBy::Session ? session_.sliders : sliders_; }
     const ArmCollision& collision() const { return movedBy() == MovedBy::Session ? collisionOfFollower_ : collision_; }
 
     std::vector<double> joints() const;
@@ -39,9 +41,12 @@ public:
 
 private:
     const Part* follower() const { return editor_.layout().arm(); }
+    bool wasPutElsewhere() const;
     void take();
     void put(const std::vector<double>& joints);
+    void followWayToRest();
     Pose poseOf(const std::vector<double>& joints) const;
+    std::vector<double> jointsFor(const Pose& pose) const;
 
     const Arm& arm_;
     const ArmOnScreen& follower_;
@@ -60,10 +65,12 @@ private:
     int takenId_ = 0;
     MovedBy takenAs_ = MovedBy::Nothing;
     std::vector<double> jointsPut_;
+    std::vector<double> jointsOfPart_;
     Sliders sliders_;
     SimulatedArm moved_;
     bool isMoving_ = false;
     bool followsGrab_ = false;
     double steppedAt_ = 0;
     std::optional<double> blockedSince_;
+    std::vector<Pose> wayToRest_;
 };

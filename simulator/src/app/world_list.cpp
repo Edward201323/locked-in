@@ -99,28 +99,19 @@ const char* savedOrNot(const SceneEditor& editor) {
     return editor.hasUnsavedChanges() ? "Not saved" : editor.sceneName().empty() ? "" : "Saved";
 }
 
-void drawSavingWorld(Column& column, PageContext& context, bool hasOpen) {
+void drawSavingWorld(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     SceneEditor& editor = context.sceneControls.editor;
-    column.y += 2;
     const FieldResult result = column.ui.textField(kSceneNameField, column.left, column.y, column.width,
                                                    menu.build.sceneNameField, kLongestSavedName, "Name of the world");
     column.y += kFieldHeight + kGap;
-    const int count = hasOpen ? 3 : 2;
-    const double width = (column.width - (count - 1) * kGap) / count;
-    const auto button = [&](int index, const char* label, bool enabled) {
-        return column.ui.button(column.left + index * (width + kGap), column.y, width, kButtonHeight, label,
-                                {ButtonKind::Plain, enabled});
+    const double half = (column.width - kGap) / 2;
+    const auto button = [&](double left, const char* label, const char* words, bool enabled) {
+        return column.ui.button(column.left + left, column.y, half, kButtonHeight, label, {ButtonKind::Plain, enabled, theme::textSize, words});
     };
-    if (button(0, "Save", !editor.isBusy()) || result == FieldResult::Accepted) saveScene(menu, context.sceneControls);
-    if (hasOpen && button(1, "Open", editor.mayLeaveScene())) {
-        editor.scenes.rescan();
-        editor.notice = {};
-        menu.section = Section::World;
-        menu.build.foldedSections.erase(kYourWorlds);
-    }
-    if (button(count - 1, "New", editor.mayLeaveScene())) leaveScene(menu, editor, LeavingScene::To::NewScene);
-    column.y += kButtonHeight + 2;
+    if (button(0, "Save", "Save (Cmd S)", !editor.isBusy()) || result == FieldResult::Accepted) saveScene(menu, context.sceneControls);
+    if (button(half + kGap, "New", "New world", editor.mayLeaveScene())) leaveScene(menu, editor, LeavingScene::To::NewScene);
+    column.y += kButtonHeight;
 }
 
 void drawWorlds(Column& column, PageContext& context) {
@@ -131,7 +122,7 @@ void drawWorlds(Column& column, PageContext& context) {
     column.ui.textEndingAt(column.left + column.width, column.y, kTitleHeight, savedOrNot(editor), theme::textSize,
                            theme::dim);
     column.title("World");
-    drawSavingWorld(column, context, false);
+    drawSavingWorld(column, context);
     column.y += kSectionGap;
     std::set<std::string>& folded = context.menu.build.foldedSections;
     if (drawListHead(column, column.y, kYourWorlds, editor.scenes.names.size(), !folded.count(kYourWorlds)) &&

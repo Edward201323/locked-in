@@ -28,7 +28,7 @@ std::string Grabber::whyNot(bool realArmIsWanted) const {
     const Part* const robot = hand_.chosen();
     if (!robot) return "There is no SO-101 here.";
     if (editor_.isBorrowed()) return "Close the recording first. Its arms do what was recorded.";
-    if (realArmIsWanted) return "Only the arm on screen can grab. Untick \"Move the real arm\" on the Arm page first.";
+    if (realArmIsWanted) return "Only the arm on screen can grab. Untick \"Move the real arm\" first.";
     if (session_.motorsOn()) return "The real arm is at work. " + session_.howToFreeArm();
     const bool isInUse = session_.source != Source::None && session_.source != Source::PoseOnScreen;
     if (robot->followsArm && (isInUse || session_.countingDown() || session_.returningToRest())) return session_.howToFreeArm();

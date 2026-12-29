@@ -27,21 +27,35 @@ enum FieldId {
     kPartMass,
     kPartMassSlider,
     kPartOpen,
-    kJointAngle,
     kWorldNewNameField,
+    kPlayedPartOfArm,
 };
 
+const int kRecordingNameField = 2;
+
+constexpr double kSectionInset = 4;
 constexpr double kListHeadHeight = 32;
-constexpr size_t kMostWorldRows = 6;
+constexpr size_t kMostWorldRows = 3;
 const size_t kMostDefaultRows = 7;
 extern const char* const kYourWorlds;
 
+std::string kindNameOf(PartShape shape);
 void drawExplorer(Column& column, PageContext& context);
 void drawProperties(Column& column, PageContext& context);
+struct AtRight {
+    std::string words;
+    Color ink = theme::dim;
+};
+void drawSection(Column& column, BuildState& build, const std::string& name, const std::function<void(Column&)>& drawLines, const AtRight& atRight = {});
+void drawMoveSection(Column& column, PageContext& context);
+void drawRealArmSection(Column& column, PageContext& context);
+void drawRecordingsOfWorld(Column& column, PageContext& context);
+void offerArmIfMissing(Column& column, PageContext& context);
+const std::string* drawRecordingRows(Column& column, PageContext& context, const std::vector<std::string>& names, const std::string& chosen,
+                                     bool enabled, size_t mostRows);
+AtRight cableWords(bool isPluggedIn);
 
 const char* savedOrNot(const SceneEditor& editor);
-// The name of the world that is open, Save and New, and Open for the pages without the list of worlds.
-void drawSavingWorld(Column& column, PageContext& context, bool hasOpen);
 // All that are saved, and what can be done with the one that is picked. In world_list.cpp.
 void drawWorlds(Column& column, PageContext& context);
 bool drawListHead(Column& column, double top, const std::string& name, size_t count, bool isOpen);

@@ -1,0 +1,293 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../kinematics.h"
+#include "home_page.h"
+#include "playing.h"
+
+namespace {
+
+const size_t kRecordingRows = 3;
+const char* const kFollowLabel = "Follow live arm";
+
+SliderNote loadOf(const std::vector<double>& motorLoads, const Arm& arm, int joint) {
+    if (motorLoads.empty()) return {};
+    const double percent = std::round(motorLoads[arm.jointMaps[joint].modelJoint] * 100);
+    return {formatted("%.0f %%", percent), percent >= 100 && joint != kGripper};
+}
+
+void drawServos(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
+    ArmSession& session = context.session;
+    SceneControls& controls = context.sceneControls;
+    ArmInHand& hand = controls.hand;
+    Sliders& sliders = hand.sliders();
+    const std::vector<double> motorLoads = controls.physics.motorLoadsOf(hand.chosen()->id);
+    const std::optional<int> picked = pickedJoint(menu, controls.editor);
+    const bool usable = hand.slidersUsable();
+    const Pose shown = usable ? sliders.goal : hand.pose();
+    std::optional<Pose> wanted;
+    for (int k = 0; k < kJointCount; ++k) {
+        ServoShown servo = servoShown(sliders, k, shown[k]);
+        SliderNote note = loadOf(motorLoads, controls.arm, k);
+        note.isLit = picked == k;
+        if (column.ui.slider(k, column.left, column.y, column.width, kServoNames[k], servo.words, servo.fraction, usable, note)) {
+            if (!wanted) wanted = sliders.goal;
+            (*wanted)[k] = sliders.low[k] + servo.fraction * (sliders.high[k] - sliders.low[k]);
+        }
+        column.y += kSliderHeight;
+    }
+    if (!wanted) return;
+    if (mustAskBeforeMoving(menu, session, hand)) return askBeforeMotorsGoOn(menu, Page::ConfirmDriveArm);
+    sliders.goal = *wanted;
+    const bool isTheRealOne = hand.movedBy() == ArmInHand::MovedBy::Session && session.source == Source::DriveArm;
+    if (isTheRealOne) session.sendPose(sliders.goal);
+}
+
+void drawWhereTheGripperIs(Column& column, const GripperTarget& target, const SceneControls& controls) {
+    const double kHeight = 26;
+    const std::vector<Mat4> links = controls.hand.linksInRoom();
+    if (controls.arm.tipLink < 0 || links.empty()) return;
+    const bool outOfReach = target.shown && target.missDistance > kReachTolerance;
+    const Vec3 at = target.shown ? target.position : tipPosition(controls.arm, links);
+    char position[64];
+    std::snprintf(position, sizeof position, "x %.1f   y %.1f   z %.1f cm", at.x * 100 + 0.0, at.y * 100 + 0.0, at.z * 100 + 0.0);
+    const std::string name = outOfReach ? formatted("%.1f cm out of reach", target.missDistance * 100) : "Gripper at";
+    const Color ink = outOfReach ? theme::warning : theme::ink;
+    column.ui.textInRow(column.left, column.y, kHeight, name, theme::textSize, outOfReach ? theme::warning : theme::dim);
+    column.ui.textEndingAt(column.left + column.width, column.y, kHeight, position, theme::textSize, ink);
+    column.y += kHeight + 8;
+}
+
+std::string originAndLength(const RecordingList& recordings, const std::string& name) {
+    const size_t arms = recordings.movesIn(name).size();
+    std::string from = arms == 0 ? "" : arms == 1 ? "1 arm" : std::to_string(arms) + " arms";
+    if (recordings.comesWithProgram(name)) from = "comes with the program";
+    if (recordings.cameAlongWithWorld(name)) from = "comes with this world";
+    return from + "    " + recordings.lengthOf(name);
+}
+
+const RecordingList::MovesOfArm& movesFor(const std::vector<RecordingList::MovesOfArm>& moves, const std::string& arm) {
+    const auto own = std::find_if(moves.begin(), moves.end(), [&](const auto& one) { return one.arm == arm; });
+    return own != moves.end() ? *own : moves.front();
+}
+
+void giveJob(SceneEditor& editor, const ArmJob& job) {
+    Part changed = *editor.selected();
+    changed.job = job;
+    editor.changeSelected(changed, kWholeEdit);
+}
+
+void drawMovesOf(Column& column, MenuState& menu, SceneEditor& editor, const std::vector<RecordingList::MovesOfArm>& moves) {
+    const ArmJob job = editor.selected()->job;
+    const auto chosen = std::find_if(moves.begin(), moves.end(), [&](const auto& one) { return one.job == job.recording; });
+    const double left = column.left + kValueLeft - 4, width = column.width - kValueLeft + 8;
+    const auto wordsOf = [](const RecordingList::MovesOfArm& one) { return one.arm.empty() ? std::string("SO-101") : one.arm; };
+    column.name("Moves of");
+    if (column.ui.dropDown(left, column.y, width, "Moves of", chosen == moves.end() ? "" : wordsOf(*chosen), menu.openList == OpenList::MovesOf)) {
+        openOrClose(menu, OpenList::MovesOf);
+    }
+    column.y += kFieldHeight + kGap;
+    if (menu.openList != OpenList::MovesOf) return;
+    drawOpenList(column, left, width, moves.size(), [&](size_t i, double rowLeft, double top, double rowWidth) {
+        const bool isNow = moves[i].job == job.recording;
+        if (!column.ui.row(rowLeft, top, rowWidth, kRowHeight, "Moves of " + wordsOf(moves[i]), isNow)) return;
+        menu.openList = OpenList::None;
+        if (!isNow) giveJob(editor, {ArmJob::Kind::Recording, moves[i].job, job.loops});
+    });
+}
+
+void drawPlayedPart(Column& column, PageContext& context, int arm) {
+    const double kTimeHeight = 18;
+    SceneControls& controls = context.sceneControls;
+    const std::optional<ArmJobs::Position> at = controls.physics.jobs.positionOf(arm);
+    if (!at || at->total <= 0) return;
+    double fraction = at->seconds / at->total;
+    if (column.ui.progressBar(kPlayedPartOfArm, column.left, column.y, column.width, fraction, !controls.player.isRecording())) {
+        jumpTo(fraction * at->total, context.session, controls, context.frame.frameStart);
+    }
+    column.y += 18;
+    column.ui.textInRow(column.left, column.y, kTimeHeight, minutesAndSeconds(at->seconds), theme::smallTextSize, theme::dim);
+    column.ui.textEndingAt(column.left + column.width, column.y, kTimeHeight, minutesAndSeconds(at->total), theme::smallTextSize, theme::dim);
+    column.y += kTimeHeight + 8;
+}
+
+void drawRecordingToPlay(Column& column, PageContext& context, bool canChange) {
+    SceneEditor& editor = context.sceneControls.editor;
+    const RecordingList& recordings = context.recordings;
+    const Part robot = *editor.selected();
+    const std::string playedNow = NameOfMoves(robot.job.recording).recording;
+    std::vector<std::string> names;
+    for (const std::string& name : recordings.names) {
+        if (!recordings.movesIn(name).empty()) names.push_back(name);
+    }
+    Column wide{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
+    const std::string* const clicked = drawRecordingRows(wide, context, names, playedNow, canChange, kRecordingRows);
+    column.y = wide.y;
+    if (std::count(names.begin(), names.end(), playedNow) == 0) {
+        column.note(playedNow.empty() ? "Pick the recording it plays." : playedNow + " is not among the recordings of this world. Pick another one.");
+        column.y += kGap;
+    } else if (const auto& moves = recordings.movesIn(playedNow); moves.size() > 1) {
+        drawMovesOf(column, context.menu, editor, moves);
+    }
+    bool loops = robot.job.loops;
+    if (column.ui.toggle(column.left, column.y, column.width, "Loop", loops, canChange)) {
+        editor.loopRecordingOfSelected(loops);
+        context.sceneControls.physics.jobs.loop(robot.id, loops);
+    }
+    column.y += kToggleHeight + kGap;
+    drawPlayedPart(column, context, robot.id);
+    if (clicked && *clicked != playedNow) {
+        giveJob(editor, {ArmJob::Kind::Recording, movesFor(recordings.movesIn(*clicked), robot.name).job, robot.job.loops});
+    }
+}
+
+void drawThingsToGrab(Column& column, PageContext& context) {
+    const SceneEditor& editor = context.sceneControls.editor;
+    std::vector<const Part*> things;
+    for (const Part& part : editor.layout().parts) {
+        if (Grabber::canBeTaken(part)) things.push_back(&part);
+    }
+    if (things.empty()) {
+        column.note("There is nothing here that it can take.");
+        column.y += kGap;
+        return;
+    }
+    const Part* wanted = nullptr;
+    drawOpenList(column, column.left, column.width, things.size(), [&](size_t i, double left, double top, double width) {
+        if (column.ui.row(left, top, width, kRowHeight, "Grab " + things[i]->name, false)) wanted = things[i];
+    });
+    if (wanted) beginGrab(context.menu, context.sceneControls, context.recordings, *wanted);
+}
+
+void drawWhatTheArmCanDo(Column& column, PageContext& context) {
+    MenuState& menu = context.menu;
+    SceneControls& controls = context.sceneControls;
+    Grabber& grabber = controls.grabber;
+    ArmInHand& hand = controls.hand;
+    const Part& robot = *hand.chosen();
+    const std::string whyNot = grabber.whyNot(menu.moveRealArm);
+    const bool canGrab = whyNot.empty() && (controls.physics.isOn() || !controls.editor.isBusy());
+    const bool isMovedOnScreen = hand.movedBy() == ArmInHand::MovedBy::Job || hand.movedBy() == ArmInHand::MovedBy::Placing;
+    const bool canRest = isMovedOnScreen && !(menu.moveRealArm && robot.followsArm);
+    NamedButton grab{"Grab a thing", {ButtonKind::Plain, canGrab}};
+    grab.look.saysWhyNot = !whyNot.empty();
+    if (grabber.isAtWork()) grab = {"Stop grabbing", {ButtonKind::Stop, true}};
+    if (!grabber.isAtWork() && grabber.thingHeld()) grab = {"Let go", {ButtonKind::Main, true}};
+    const int pressed = column.buttonRow({grab, {"Back to rest", {ButtonKind::Plain, canRest}}, {"Wrist view (5)", {}}});
+    if (pressed == 1) hand.goToRest();
+    if (pressed == 2) controls.lookFromWristOf(robot.id);
+    if (pressed == 0 && grabber.isAtWork()) {
+        grabber.stop();
+    } else if (pressed == 0 && grabber.thingHeld()) {
+        grabber.letGo();
+    } else if (pressed == 0 && !whyNot.empty()) {
+        controls.editor.notice = {whyNot, true};
+    } else if (pressed == 0) {
+        openOrClose(menu, OpenList::Grab);
+    }
+    if (!canGrab || grabber.isAtWork() || grabber.thingHeld()) {
+        if (menu.openList == OpenList::Grab) menu.openList = OpenList::None;
+    }
+    if (menu.openList == OpenList::Grab) drawThingsToGrab(column, context);
+}
+
+}
+
+const std::string* drawRecordingRows(Column& column, PageContext& context, const std::vector<std::string>& names, const std::string& chosen,
+                                     bool enabled, size_t mostRows) {
+    const double kEdge = 10;
+    const std::string* clicked = nullptr;
+    ListScroll& scroll = context.menu.recordingScroll;
+    const auto asked = std::find_if(names.begin(), names.end(), [&](const std::string& name) { return column.ui.scriptClicks(name); });
+    const size_t rowAsked = asked - names.begin();
+    const bool isInSight = rowAsked >= scroll.firstVisibleRow && rowAsked < scroll.firstVisibleRow + mostRows;
+    if (asked != names.end() && !isInSight) scroll.firstVisibleRow = rowAsked;
+    const VisibleRows rows = beginList(column, scroll, names.size(), mostRows, context.wheelNotches);
+    for (size_t i = 0; i < rows.count; ++i) {
+        const std::string& name = names[rows.first + i];
+        const double top = rows.top + i * kRowHeight;
+        const std::string words = originAndLength(context.recordings, name);
+        const bool isChosen = name == chosen;
+        const double nameWidth = rows.width - column.ui.textWidth(words, theme::smallTextSize) - 2 * kEdge;
+        if (column.ui.row(column.left + kListEdge, top, rows.width, kRowHeight, name, isChosen, enabled, nameWidth)) clicked = &name;
+        column.ui.textEndingAt(column.left + kListEdge + rows.width - kEdge, top, kRowHeight, words, theme::smallTextSize,
+                               isChosen ? theme::onAccent : theme::dim);
+    }
+    column.y -= kSectionGap - 8;
+    return clicked;
+}
+
+void drawMoveSection(Column& column, PageContext& context) {
+    SceneControls& controls = context.sceneControls;
+    SceneEditor& editor = controls.editor;
+    ArmInHand& hand = controls.hand;
+    const Part robot = *editor.selected();
+    if (!hand.chosen() || hand.chosen()->id != robot.id) return;
+    const bool canChange = !editor.isLocked(robot);
+    Column wide{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
+    const int picked = wide.choice({"Hold still", "Sliders", "Recording"}, static_cast<int>(robot.job.kind), canChange);
+    column.y = wide.y;
+    if (picked >= 0 && picked != static_cast<int>(robot.job.kind)) {
+        const auto kind = static_cast<ArmJob::Kind>(picked);
+        const auto& names = context.recordings.names;
+        const auto first = std::find_if(names.begin(), names.end(), [&](const std::string& name) { return !context.recordings.movesIn(name).empty(); });
+        if (kind != ArmJob::Kind::Recording) {
+            giveJob(editor, {kind, "", robot.job.loops});
+        } else if (first == names.end()) {
+            editor.notice = {"There is no recording here that an arm can play. Press Record first.", true};
+        } else {
+            giveJob(editor, {kind, movesFor(context.recordings.movesIn(*first), robot.name).job, robot.job.loops});
+        }
+    }
+    const bool sessionMovesIt = hand.movedBy() == ArmInHand::MovedBy::Session && context.session.source == Source::DriveArm;
+    if (robot.job.kind == ArmJob::Kind::Recording && !sessionMovesIt) {
+        drawRecordingToPlay(column, context, canChange);
+    } else {
+        drawServos(column, context);
+        drawWhereTheGripperIs(column, context.target, controls);
+    }
+    wide.y = column.y;
+    drawWhatTheArmCanDo(wide, context);
+    column.y = wide.y - kGap;
+}
+
+AtRight cableWords(bool isPluggedIn) {
+    return isPluggedIn ? AtRight{"plugged in", theme::good} : AtRight{"not plugged in", theme::dim};
+}
+
+void drawRealArmSection(Column& column, PageContext& context) {
+    const double kHalf = 160.0 / 330;
+    MenuState& menu = context.menu;
+    ArmSession& session = context.session;
+    const WorldPlayer& player = context.sceneControls.player;
+    const bool isFollowed = session.source == Source::LiveArm;
+    const bool isFree = !mustBeFinishedFirst(currentTask(menu, session)) && !player.isShown();
+    if (!session.motorsOn()) {
+        column.note(context.menu.realArmIsPluggedIn ? "Its motors are off. You can move it by hand." : "Plug in its cable and its power to use it.");
+        column.y += 10;
+    }
+    Column wide{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
+    const double showWidth = std::round(wide.width * kHalf) - kGap;
+    if (column.ui.button(wide.left, wide.y, showWidth, kButtonHeight, kFollowLabel, {ButtonKind::Plain, isFree && !isFollowed, theme::textSize, "Show it here"})) {
+        session.start(Source::LiveArm);
+    }
+    const double recordLeft = showWidth + kGap;
+    if (column.ui.button(wide.left + recordLeft, wide.y, wide.width - recordLeft, kButtonHeight, "Record by hand", {ButtonKind::Plain, isFree && !player.isRecording()})) {
+        session.startHandRecording(context.recordings.pathOf(context.recordings.nextTakeName()), context.frame.frameStart);
+    }
+    column.y += kButtonHeight + 10;
+    column.ui.rect(wide.left, column.y, wide.width, 1, theme::line);
+    column.y += 10;
+    const bool isIdle = session.source == Source::None && !session.countingDown();
+    const bool canTick = isIdle && (menu.moveRealArm || !context.sceneControls.physics.jobs.playSomething());
+    column.ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.moveRealArm, canTick);
+    column.y += kToggleHeight + 2;
+    column.note("Off at every start. With it on, the sliders, the orange ball and your recordings move the real arm too. "
+                "You are asked before its motors go on.");
+    column.y += 8;
+}

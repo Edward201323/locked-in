@@ -25,12 +25,16 @@ constexpr Color rowHover = hex(0x2B2F35);
 constexpr Color ink = hex(0xF2F4F6);
 constexpr Color dim = hex(0xAEB5BE);
 constexpr Color faint = hex(0x8B929C);
+constexpr Color line = hex(0x3A3F47);
 constexpr Color accent = hex(0x1878A8);
 constexpr Color onAccent = hex(0xFFFFFF);
 constexpr Color stop = hex(0xF28C28);
 constexpr Color onStop = hex(0x2A1500);
 constexpr Color warning = hex(0xFFBD4D);
 constexpr Color alarm = hex(0xFF6F61);
+constexpr Color good = hex(0x6FCF8B);
+constexpr Color record = hex(0xE5483F);
+constexpr Color atWork = hex(0x5DB7E0);
 constexpr Color overlay = hex(0x1B1D21, 0.86f);
 constexpr Color axes[3] = {hex(0xD8433B), hex(0x58A83E), hex(0x3F80D8)};
 
@@ -57,11 +61,13 @@ struct ButtonLook {
     bool enabled = true;
     double textSize = theme::textSize;
     const char* words = nullptr;  // What it says, if that is not its label.
+    bool saysWhyNot = false;
 };
 
 struct SliderNote {
     std::string words;
     bool isAlarm = false;
+    bool isLit = false;
 };
 
 struct TypedKeys {
@@ -88,6 +94,7 @@ struct TreeRow {
     std::optional<bool> isOpen = std::nullopt;  // Only of a row that has others below it.
     bool selected = false;
     bool warns = false;
+    bool isAtWork = false;
 };
 
 struct NumberField {
@@ -99,6 +106,7 @@ struct NumberField {
     double perPointDragged;
     Color edge = theme::field;
     double shownPerUnit = 1;  // What is shown, typed and given above is this many times the value.
+    const char* unit = "";
 };
 
 class Ui {
@@ -136,6 +144,7 @@ public:
     void textEndingAt(double right, double y, double rowHeight, const std::string& words, double size, Color color);
     std::string shortenedTo(double width, const std::string& words, double size) const;
     double textWidth(const std::string& words, double size) const;
+    double widthWithKey(const std::string& label, double size) const;
     void icon(Icon kind, double centreX, double centreY, double size, Color color);
     // As big as it fits, in the middle.
     void picture(Picture kind, double x, double y, double w, double h);
@@ -145,11 +154,12 @@ public:
 
     bool button(double x, double y, double w, double h, const std::string& label, const ButtonLook& look = {});
     // A picture over its name.
-    bool tile(double x, double y, double w, double h, const std::string& label, Picture kind, bool enabled = true);
+    bool tile(double x, double y, double w, double h, const std::string& label, Picture kind, bool enabled = true, bool selected = false);
 
     // An icon over its name.
     bool toolButton(double x, double y, double w, double h, const std::string& label, Icon kind, bool active);
     bool iconButton(double x, double y, double size, Icon kind, const std::string& label);
+    bool signButton(double x, double y, double w, double h, const std::string& label, const std::string& sign, bool isCurrent);
 
     // How many lines the words of a tile take that is so wide: one or two.
     int linesOnTile(const std::string& label, double w) const;
@@ -168,6 +178,7 @@ public:
     // Tests click on it by `nameInTests`, if something else on screen has the same label.
     bool foldingHead(double x, double y, double w, double h, const std::string& label, bool isOpen,
                      const std::string& nameInTests = "");
+    bool foldingLine(double x, double y, double w, double h, const std::string& label, bool isOpen, const std::string& nameInTests);
     // Shows `words`, and a click on it opens the list that the caller draws.
     bool dropDown(double x, double y, double w, const std::string& label, const std::string& words, bool isOpen,
                   bool enabled = true);
@@ -186,7 +197,7 @@ public:
     bool toggle(double x, double y, double w, const std::string& label, bool& on, bool enabled = true);
 
     FieldResult textField(int id, double x, double y, double w, std::string& text, size_t maxLength,
-                          const std::string& whenEmpty = "");
+                          const std::string& whenEmpty = "", double height = 34);
 
     // Looks like text that ends at `right`, and becomes a field under the mouse.
     FieldResult quietTextField(int id, double right, double y, double h, double widest, std::string& text,
@@ -209,6 +220,7 @@ public:
     bool typingIn(int id) const { return focused_ == id; }
 
     void scriptedClick(const std::string& label) { scriptedClickLabel_ = label; }
+    bool scriptClicks(const std::string& label) const { return !scriptedClickLabel_.empty() && scriptedClickLabel_ == label; }
     void scriptedTick(const std::string& label, bool on) { scriptedBox_ = ScriptedBox{label, on}; }
     void scriptedSlide(const std::string& label, double fraction);
     void scriptedSeek(double fraction) { scriptedSeekFraction_ = fraction; }
@@ -252,7 +264,6 @@ private:
     void glyph(double x, double y, int characterIndex, double pointsPerAtlasPixel, Color color);
     std::vector<std::string> wrapLines(const std::string& words, double width, double size) const;
     void iconOverWords(const Box& box, Icon kind, const std::string& words, Color ink);
-    double widthWithKey(const std::string& label, double size) const;
     void labelWithKey(const Box& box, const std::string& label, double size, Color ink, Color keyInk, bool centred);
     void noteText(double x, double y, const std::string& words, double size);
     void drawBatch(const Batch& batch, size_t endVertex);

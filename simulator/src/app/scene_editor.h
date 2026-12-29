@@ -49,7 +49,7 @@ class SceneEditor {
 public:
     // The program starts with the arm in the scene. Without it none could be added.
     SceneEditor(const ArmSession& session, const ArmCollision& collision, const ArmOnScreen& armOnScreen,
-                const ScenePhysics& physics, const SceneList& saved, SceneLayout& layout);
+                ScenePhysics& physics, const SceneList& saved, SceneLayout& layout);
 
     const SceneLayout& layout() const { return layout_; }
     const SceneLayout& ownLayout() const { return own_ ? own_->layout : layout_; }
@@ -76,14 +76,11 @@ public:
 
     // The sliders have the arm there already. The arm on screen follows some frames later.
     void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
-    // While physics is on, playing or paused, or about to begin, nothing can be changed. Whatever would change something says
-    // so then.
-    bool allIsLocked() const { return physicsIsInUse() || physics_.isRecording() || isBorrowed(); }
+    bool isAsPlaced() const { return !physicsIsInUse() && !cannotChange(); }
+    bool cannotChange() const { return physics_.isRecording() || isBorrowed(); }
     bool physicsIsInUse() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
     bool recordingIsGoingOn() const { return session_.recordingIsGoingOn() || physics_.isRecording(); }
-    bool onlyRecordingLocks() const { return allIsLocked() && !physicsIsInUse() && !isBorrowed(); }
-    bool armsAreAtWork() const { return physics_.jobs.areOn(); }
-    bool refusesAsPhysicsIsOn();
+    bool refusesToChange();
     bool refusesAsRecordedArmHasToStay(const SceneLayout& after);
     bool isLocked(const Part& part) const;
     // The arm on the table the program starts with.
@@ -92,8 +89,12 @@ public:
     // Each of these keeps the parts out of each other. `notice` says what is in the way.
     void changeSelected(const Part& part, EditId edit, HowFar howFar = HowFar::WhollyOrNotAtAll);
     void dragSelectedTo(double xMetres, double yMetres, EditId edit);
-    void slideSelectedTo(int axis, double metres, EditId edit);
+    void slideSelected(Vec3 from, Vec3 along, double metres, EditId edit);
     void putSelectedDown();
+    bool poseArm(int id, const std::vector<double>& modelJoints, EditId edit);
+    std::vector<double> whereItStands(const Part& robot) const;
+    void keepAsItIsNow();
+    void loopRecordingOfSelected(bool loops);
     void changeGravity(double metresPerSecond2, EditId edit);
     void editsEnded();
     // Takes back what has changed since the drag began that is going on.
@@ -149,7 +150,7 @@ public:
     // For another scene, saved or new. While the arm is at work it goes by the tables of this one.
     // A recording that is played or made belongs to the world that is open.
     bool mayLeaveScene() const {
-        return !isBusy() && !surroundingsAreLocked() && !allIsLocked() && !recordingIsGoingOn();
+        return !isBusy() && !surroundingsAreLocked() && !cannotChange() && !recordingIsGoingOn();
     }
     // It is about to be another world or to get another name, or its recordings are being copied.
     bool isChangingWorld() const { return isBusy() && workChangesWorld_; }
@@ -194,6 +195,7 @@ private:
     // The tables and the robot that follows the arm stay as they are while the arm is at work.
     bool surroundingsAreLocked() const;
     const SceneLayout& layoutBefore(EditId edit) const;
+    std::vector<double> followerJoints() const;
     Vec3 floorRisePerMetreOfSelected();
     SceneLayout layoutAsFarAsItFits(const SceneLayout& before, const Part& changed);
     std::string whyNot(const SceneLayout& before, const SceneLayout& after);
@@ -234,7 +236,7 @@ private:
     const ArmSession& session_;
     const ArmCollision& collision_;
     const ArmOnScreen& armOnScreen_;
-    const ScenePhysics& physics_;
+    ScenePhysics& physics_;
     SceneLayout& layout_;
     std::optional<Own> own_;
     const SceneLayout emptyScene_;
