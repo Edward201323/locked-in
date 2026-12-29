@@ -118,9 +118,9 @@ def beside_the_thing(c, root, port):
     does what it says, and never picks what is behind it."""
     folder = M.make_folder(root, "thing", {})
     things = [Y.part("near", "box", (0.05,) * 3, (0.30, 0.0, Y.TABLE_TOP)), Y.part("left", "box", (0.05,) * 3, (0.10, 0.28, Y.TABLE_TOP)), Y.part("right", "box", (0.05,) * 3, (0.10, -0.28, Y.TABLE_TOP)),
-              Y.part("high", "ball", (0.06,) * 3, (0.2, 0.15, 0.4)), Y.part("wall", "box", (0.02, 0.9, 0.9), (0.62, 0.0, 0.0), anchored=True)]
+              Y.part("high", "ball", (0.06,) * 3, (0.2, 0.15, 0.4)), Y.part("behind", "box", (0.05,) * 3, (1.5, -1.7, 0.0)), Y.part("wall", "box", (0.02, 0.9, 0.9), (0.62, 0.0, 0.0), anchored=True)]
     Y.write_scene(folder, "things", things)
-    names, views = [part.split('name="')[1].split('"')[0] for part in things[:4]] + ["SO-101"], {"1": "Home", "2": "Front", "3": "Side", "4": "Top"}
+    names, views = [part.split('name="')[1].split('"')[0] for part in things[:5]] + ["SO-101"], {"1": "Home", "2": "Front", "3": "Side", "4": "Top"}
     for size in SIZES:
         what = f"{size[0]} x {size[1]}"
         run = M.simulate(folder, port, [
@@ -131,7 +131,7 @@ def beside_the_thing(c, root, port):
         for key, view in views.items():
             for name in names:
                 state = run[f"{key} {name}"]
-                buttons, thing = box_of(state, "buttons_at_thing"), box_of(state, "thing_on_screen")
+                buttons, thing = box_of(state, "buttons_at_thing"), box_of(state, "thing_on_screen") or [0] * 4
                 wide, high = M.number(state, "view_width"), M.numbers(state, "window")[1]
                 if not c(f"{what}, {view}, {name}: it has its buttons", len(buttons) == 4, state["buttons_at_thing"]): continue
                 c(f"{what}, {view}, {name}: they are in the view", buttons[0] >= 0 and buttons[1] >= 0 and buttons[2] <= wide and buttons[3] <= high, (buttons, wide, high))

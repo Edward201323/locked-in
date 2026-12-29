@@ -42,10 +42,7 @@ void drawActions(Column& column, PageContext& context) {
                                           {"Undo", {ButtonKind::Plain, canUndo, theme::textSize, "Undo (Cmd Z)"}},
                                           {"Save", {ButtonKind::Plain, canSave, theme::textSize, "Save (Cmd S)"}}});
     column.y += kSectionGap - kGap;
-    if (pressed == kAdd) {
-        menu.inHand.take(Tool::Move);
-        editor.takeInHand(PartShape::Box);
-    }
+    if (pressed == kAdd) editor.takeInHand(PartShape::Box);
     if (pressed == kUndo) editor.undo();
     if (pressed == kSave) saveScene(menu, context.sceneControls);
 }

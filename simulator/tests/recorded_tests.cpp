@@ -401,6 +401,38 @@ void testMovesForTheRealArm(const std::string& folder) {
     CHECK(!record(MadeBy::Nothing, MadeBy::Nothing));
 }
 
+void testEvenMovesForTheRealArm(const std::string& folder) {
+    test("recorded: the moves for the real arm go as evenly as the arm on screen, however unevenly pictures came");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/even.txt";
+    const int pan = from.arm.jointMaps[0].modelJoint;
+    const double kRadiansPerSecond = 0.7;
+    ScenePhysics physics;
+    std::string error;
+    std::vector<double> joints = folded();
+    physics.followerIsLedBy = MadeBy::Sliders;
+    physics.leadArm({joints, false});
+    CHECK(physics.record(file, from.layout, {}, error));
+    physics.letTimePass(1.0 / 60);
+    for (int picture = 0; picture < 80; ++picture) {
+        const double seconds = picture % 3 ? 2.0 / 240 : 8.0 / 240;
+        joints[pan] += kRadiansPerSecond * seconds;
+        physics.leadArm({joints, false});
+        physics.letTimePass(seconds);
+    }
+    physics.finishRecording();
+    CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+    const auto moves = RecordedMoves::from(file, from.arm);
+    CHECK(moves != nullptr);
+    if (!moves) return;
+    double widest = 0;
+    for (double at = 0; at + 0.01 <= moves->seconds(); at += 0.01) {
+        widest = std::max(widest, std::fabs(moves->jointsAt(at + 0.01)[pan] - moves->jointsAt(at)[pan]));
+    }
+    CHECK(widest > 0.5 * kRadiansPerSecond * 0.01 && widest < 1.05 * kRadiansPerSecond * 0.01);
+    CHECK(std::fabs(moves->jointsAt(moves->seconds())[pan] - joints[pan]) < 0.02);
+}
+
 }
 
 void testRecordedWorlds(const std::string& scratch) {
@@ -412,4 +444,5 @@ void testRecordedWorlds(const std::string& scratch) {
     testSize(folder);
     testWhatMayMoveTheRealArm(folder);
     testMovesForTheRealArm(folder);
+    testEvenMovesForTheRealArm(folder);
 }

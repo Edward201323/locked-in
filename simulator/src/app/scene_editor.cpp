@@ -456,7 +456,6 @@ void SceneEditor::putSelectedDown() {
 
 bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId edit) {
     if (!isAsPlaced() || !layout_.find(id)) return false;
-    if (selectedId_ != id) select(id);
     Part& placed = *layout_.find(id);
     if (placed.followsArm && edit != openEdit_ && whereItStands(placed) != followerJoints()) placed.joints = followerJoints();
     SceneLayout after = layout_;

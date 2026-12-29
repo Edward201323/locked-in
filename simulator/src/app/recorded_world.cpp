@@ -537,11 +537,45 @@ bool addRecordedWorld(const fs::path& ofWorld, const fs::path& toRecording, std:
     return false;
 }
 
+namespace {
+
+class ToldInPictures {
+public:
+    void add(long step, std::vector<double> joints) {
+        if (!joints.empty()) joints.pop_back();
+        told_.push_back({step * physics::World::kStepSeconds, std::move(joints)});
+    }
+
+    std::vector<double> jointsAt(double secondsFromFirst) const {
+        const double kLongestPictureSeconds = 1.0 / 30;
+        const double at = told_.front().seconds + secondsFromFirst;
+        const auto after = std::upper_bound(told_.begin(), told_.end(), at, [](double time, const Told& told) { return time < told.seconds; });
+        const Told& now = *std::prev(after);
+        if (&now == &told_.front()) return now.joints;
+        const Told& before = *std::prev(after, 2);
+        const double lasts = after == told_.end() ? kLongestPictureSeconds : std::min(after->seconds - now.seconds, kLongestPictureSeconds);
+        const double share = std::min((at - now.seconds) / lasts, 1.0);
+        std::vector<double> joints = before.joints;
+        for (size_t i = 0; i < joints.size(); ++i) joints[i] += (now.joints[i] - joints[i]) * share;
+        return joints;
+    }
+
+private:
+    struct Told {
+        double seconds;
+        std::vector<double> joints;
+    };
+    std::vector<Told> told_;
+};
+
+}
+
 bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string& error) {
     const double kSamplesPerSecond = 100;
     std::optional<int> tied;
     std::map<int, std::string> nameOf;
     std::vector<std::string> kept;
+    ToldInPictures told;
     bool isLed = false, isMadeByOthers = false;
     int placesBeforeItIsLed = 0;
     std::ifstream in(recording, std::ios::binary);
@@ -557,7 +591,11 @@ bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string&
         if (kind == "tied") tied = part;
         if (kind == "arm") nameOf[part] = rest;
         if (part != tied || (kind != "made_by" && kind != "told")) continue;
-        if (kind == "told") placesBeforeItIsLed += !isLed;
+        if (kind == "told") {
+            placesBeforeItIsLed += !isLed;
+            std::istringstream numbers(rest);
+            told.add(step, numbersIn(numbers));
+        }
         const bool standsStill = kind == "made_by" && !isLed && rest == wordFor(MadeBy::Nothing);
         if (standsStill) kept.pop_back();
         if (kind == "told" || standsStill) continue;
@@ -575,7 +613,7 @@ bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string&
     const long count = std::lround(moves->seconds() * kSamplesPerSecond);
     for (long i = 0; i <= count; ++i) {
         const double at = i / kSamplesPerSecond;
-        const std::vector<double> joints = moves->jointsAt(at);
+        const std::vector<double> joints = told.jointsAt(at);
         char text[64];
         std::snprintf(text, sizeof text, "%ld %.6f", i, beganAt + at);
         out << text;

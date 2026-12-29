@@ -123,7 +123,8 @@ void writeArm(std::ostream& out, const StateSources& from) {
     out << "arm_depth=";
     if (depth) out << *depth;
     out << "\n";
-    out << "self_depth=" << -from.collision.nearestParts(linkPoses).distanceMetres << "\n";
+    const ArmCollision& ownWay = chosen && chosen->followsArm ? from.hand.collision() : from.collision;
+    out << "self_depth=" << -ownWay.nearestParts(linkPoses).distanceMetres << "\n";
     out << "supply_now=" << session.motors.supplyVolts << "\n";
     out << "supply_lowest=" << session.motors.lowestSupplyVolts << "\n";
     out << "motors_on=" << session.motorsOn() << "\n";

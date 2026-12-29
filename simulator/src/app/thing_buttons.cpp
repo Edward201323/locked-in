@@ -36,9 +36,7 @@ std::optional<ScreenRect> rectOnScreen(const Part& part, const MenuState& menu, 
     };
     const BoxAround box = boxAround(part, view);
     for (int i = 0; i < 8; ++i) {
-        const std::optional<ScreenPoint> corner = view.camera.project(box.corner(i), view.size);
-        if (!corner) return std::nullopt;
-        hold(*corner, 0);
+        if (const std::optional<ScreenPoint> corner = view.camera.project(box.corner(i), view.size)) hold(*corner, 0);
     }
     for (const NamedHandle& handle : handlesOnScreen(menu.inHand, editor, view)) {
         if (handle.name != "lamp") hold(handle.at, kAroundArrow);
@@ -140,14 +138,15 @@ void drawThingButtons(Ui& ui, const ViewOfScene& view, MenuState& menu, const Re
     if (!isInPicture || controls.editor.isBorrowed()) return;
     const std::vector<AtThing> buttons = buttonsFor(*part, menu, controls);
     const std::optional<ScreenRect> thing = rectOnScreen(*part, menu, controls.editor, view);
-    if (buttons.empty() || !thing) return;
+    if (buttons.empty()) return;
+    const ScreenRect bottomRight{view.size.width * 1.0, view.size.height * 1.0, view.size.width * 1.0, view.size.height * 1.0};
     std::vector<double> widths;
     double width = 2 * kEdge - kBetween;
     for (const AtThing& button : buttons) {
         widths.push_back(ui.textWidth(button.words, kTextSize) + kRoomAtSides);
         width += widths.back() + kBetween;
     }
-    const ScreenRect place = placeFor(width, kButtonHigh + 2 * kEdge, *thing, ball, view.size);
+    const ScreenRect place = placeFor(width, kButtonHigh + 2 * kEdge, thing.value_or(bottomRight), ball, view.size);
     menu.buttonsAtThing = place;
     menu.thingOnScreen = thing;
     ui.panel(place.left, place.top, place.right - place.left, place.bottom - place.top, theme::rail, 8);
