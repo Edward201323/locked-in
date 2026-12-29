@@ -333,7 +333,7 @@ std::string jobWords(const ArmJob& job) {
         case ArmJob::Kind::Sliders:
             return "Sliders";
         case ArmJob::Kind::Recording:
-            return job.recording;
+            return NameOfMoves(job.recording).recording;
     }
 }
 

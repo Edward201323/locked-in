@@ -197,7 +197,8 @@ Section sectionOfTask(const MenuState& menu, const ArmSession& session) {
 bool playCanBeUsed(const MenuState& menu, const ArmSession& session, const SceneControls& controls) {
     const Task task = currentTask(menu, session);
     const bool worldIsAtWork = controls.editor.physicsIsInUse() || controls.player.isRecording() || controls.player.isShown();
-    return !isQuestion(task) && !controls.player.wantsFilmPicture() && (worldIsAtWork || !mustBeFinishedFirst(task));
+    const bool isBesideRealArm = task == Task::MotorsOn || task == Task::RecordByHand;
+    return !isQuestion(task) && !controls.player.wantsFilmPicture() && (worldIsAtWork || isBesideRealArm || !mustBeFinishedFirst(task));
 }
 
 const char* sectionName(Section section) {

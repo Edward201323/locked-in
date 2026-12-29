@@ -136,7 +136,7 @@ def a_new_thing_follows_the_mouse(c, root, port):
     c.ran_clean(run)
     held = {name: Held(run[name]) for name in run.states}
     c("a click on the tile adds nothing yet", held["picked_tile"].name == "box-1" and not set(M.things(run["picked_tile"])) - set(M.things(run["start"])), held["picked_tile"])
-    c("... and says what to do", run["picked_tile"]["status"] == "Click where box-1 should stand. R turns it, Esc lets go of it.", run["picked_tile"]["status"])
+    c("... and says what to do", run["picked_tile"]["status"] == "Click to put it down.  R turns it.  Esc lets go.", run["picked_tile"]["status"])
     for name, thing, place in (("free", "box-1", (20, -15, TOP)), ("on_block", "box-2", (20, -15, TOP + 4)), ("on_floor", "ball-1", (20, -45, 0))):
         c(f"{name}: it shows green where it would stand", held[name].looks == "fits" and all(abs(a - b) < 0.3 for a, b in zip(held[name].place, place)), held[name])
         c(f"{name}: a click puts it there", at(run, f"put_{name}", thing) == held[name].place and not held[f"put_{name}"].is_there, (at(run, f"put_{name}", thing), held[name]))

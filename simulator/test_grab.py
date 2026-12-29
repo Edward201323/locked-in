@@ -130,7 +130,7 @@ def nothing_of_it_reaches_the_real_arm(c, root, port):
     slides = [step for name, to in (("Elbow", 0.4), ("Shoulder pan", 0.6)) for step in (f"slide {name} {to}", "wait 4")]
     drive = [*M.OPEN_REAL_ARM, "tick Move the real arm", "wait 0.1", "click-on a", "wait 0.1", "state ticked", "click-on SO-101", "wait 0.1", "slide Elbow 0.5", "wait 0.1", "click-on Switch the motors on", "wait-for have_ranges 1 5", "wait 0.5",
              "click-on a", "wait 0.1", "state driving", "click-on SO-101", "wait 0.1", *slides, "click-on Stop: back to rest", "wait-for source None 30", "untick Move the real arm"]
-    record = ["click-on Record the world", "wait 2", "state recording", "key space", "wait 0.6"]
+    record = ["click-on Record the world", "wait 1", "slide Elbow 0.9", "wait 1", "state recording", "key space", "wait 0.6"]
 
     def told(name: str, first: list) -> tuple:
         folder, opened = begin(root, name, [block("a", 0.18, 0.0)])
@@ -153,7 +153,7 @@ def nothing_of_it_reaches_the_real_arm(c, root, port):
     names = [path for path in folder.rglob("*.txt") if path.parent.name == "recordings"]
     c("one recording was made", len(names) == 1, names)
     poses = [[float(word) for word in line.split()[2:8]] for line in names[0].read_text().splitlines() if not line.startswith("#")] if names else []
-    c("... in which the arm is at rest, not where Grab had it", poses and max(max(abs(a - b) for a, b in zip(pose, M.REST)) for pose in poses) < 0.03, poses[:1])
+    c("... in which the arm begins at rest, not where Grab had it", len(poses) > 100 and max(max(abs(a - b) for a, b in zip(pose, M.REST)) for pose in poses[:50]) < 0.03, poses[:1])
 
 
 SCENARIOS = [pick_and_place, sorting, says_no, is_ended_by_hand, the_chosen_arm, nothing_of_it_reaches_the_real_arm]

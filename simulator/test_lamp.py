@@ -175,7 +175,7 @@ def rests_in_full(c, root, port):
     """While the lamp moves its light is worked out more coarsely. Once it rests the picture is the one of a world that was opened with it there."""
     folder = M.make_folder(root, "rests", {})
     write_with_high_table(folder, "bench", [Y.part("block", "box", (0.05, 0.05, 0.05), (0.25, 0.14, HIGH_TABLE / 100))])
-    looked_at = ["click-on View", "wait 0.6"]
+    looked_at = ["click-on Workspace", "click-on View", "wait 0.6"]
     run = M.simulate(folder, port, [*Y.open_scene("bench"), *LIT, *PICKED, "draghandle lamp -120 60", "wait 2", *M.save_as("lit"), *looked_at, "shot rests", "wait 0.2", "state rests", "click-on Light: Studio", "wait 0.1", "click-on Home", *M.NEW, *Y.open_scene("lit"), *looked_at, "shot opened", "wait 0.2",
                                     "state opened", "quit"], M.STUDIO)
     c.ran_clean(run)

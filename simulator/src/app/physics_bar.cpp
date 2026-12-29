@@ -25,7 +25,7 @@ void drawPlayAndReset(Column& column, PageContext& context) {
     const bool isShown = controls.player.isShown();
     const bool canStep = now == PlayState::Paused && physics.isOn();
     const bool canKeep = controls.editor.physicsIsInUse() && now != PlayState::Waiting && !isShown;
-    const bool spaceStopsRealArm = context.session.motorsOn();
+    const bool spaceStopsRealArm = context.session.motorsOn() || context.session.source == Source::RecordByHand;
     double right = column.left + column.width;
     const auto fromRight = [&](double width, const char* label, bool enabled) {
         right -= width;
