@@ -141,10 +141,11 @@ void ArmInHand::followWayToRest() {
 }
 
 void ArmInHand::step(double frameStart, bool targetGrabbed, Toast& toast) {
-    const double seconds = std::clamp(frameStart - steppedAt_, 0.0, kLongestStepSeconds);
+    const MovedBy by = movedBy();
+    const double timeSpeed = by == MovedBy::Job ? physics_.timeSpeed : 1;
+    const double seconds = std::clamp((frameStart - steppedAt_) * timeSpeed, 0.0, kLongestStepSeconds);
     steppedAt_ = frameStart;
     isMoving_ = false;
-    const MovedBy by = movedBy();
     const bool isTheOneTaken = takenId_ == id_ && takenAs_ == by;
     const bool timeStands = by == MovedBy::Job && physics_.isOn() && !physics_.isPlaying();
     if (!isTheOneTaken || timeStands || (by != MovedBy::Job && by != MovedBy::Placing)) return;

@@ -250,6 +250,43 @@ def recorded_here_plays_there(c, root, port):
     c("... to its end, and goes back to rest", run["end"]["status"].startswith("Played take-01. The arm is back at rest"), run["end"]["status"])
 
 
+def the_question_is_about_what_is_there(c, root, port):
+    """The question before a recording is played on the real arm, here a pretend one, goes away when the arm no longer has that recording: after Undo, and in
+    another world, also where one of the same name is."""
+    begin = [*M.OPEN_REAL_ARM, "tick Move the real arm", *M.plays("wave"), "click-on Play physics", "wait 0.1", "state asked"]
+    ways = {
+        "Undo": ["key cmd-z"],
+        "New": ["click-on World", "wait 0.1", "click-on New", "wait 0.1", "click-on Do not save", "wait 0.2", M.READ, "click-on Home"],
+        "another world with a wave of its own": ["click-on World", "wait 0.1", "click-on other", "click-on Open", "wait 0.1", "click-on Do not save", "wait 0.2", M.READ, "click-on Home"],
+    }
+    for name, leave in ways.items():
+        folder = M.make_folder(root, f"question-{len(name)}", {"wave": M.wave(6)})
+        Y.write_scene(folder, "other", [], usual=(Y.ARM.replace("/>", ' job="recording" recording="wave"/>'), Y.TABLE))
+        (folder / "scenes" / "other" / "recordings").mkdir()
+        M.write_recording(folder / "scenes" / "other" / "recordings" / "wave.txt", M.wave(9))
+        (folder / "streamer" / "play_on_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
+        run = M.simulate(folder, port, ["wait 0.3", *begin, *leave, "wait 0.2", "state left", "quit"], M.STUDIO)
+        c.ran_clean(run)
+        c(f"{name}: it had been asked", "Switch the motors on and play" in M.controls(run["asked"]), M.controls(run["asked"]))
+        c(f"{name}: then the question is gone, and nothing was started", "Switch the motors on and play" not in M.controls(run["left"]) and (run["left"]["source"], run["left"]["motors_on"]) == ("None", "0") and not list((folder / "streamer").glob("*.log")), M.controls(run["left"]))
+
+
+def as_slow_as_the_world(c, root, port):
+    """The sliders move an arm in the world's time. So at a quarter of the speed it is seen moving slowly, and the recording, and with it the real arm, is no faster
+    than one that was made at 1x."""
+    fastest, seen = {}, {}
+    for name, speed in (("¼×", 0.25), ("1×", 1), ("2×", 2)):
+        folder = M.make_folder(root, f"slow-{speed}", {})
+        run = M.simulate(folder, port, [
+            "wait 0.3", *M.PICK_ARM, "click-on Speed", f"click-on {name}", "click-on Record the world", "wait 0.2", "slide Shoulder pan 0.9", "wait 0.8", "state a", "wait 0.4", "state b", f"wait {0.6 / speed}", "key space", "wait 0.6", "quit"], M.STUDIO)
+        c.ran_clean(run)
+        samples = M.A.load_session(folder / "streamer" / "recordings" / "take-01.txt")
+        fastest[name] = max(abs(b[1][M.PAN] - a[1][M.PAN]) / (b[0] - a[0]) for a, b in zip(samples, samples[1:]))
+        seen[name] = abs(M.numbers(run["b"], "led_pose")[M.PAN] - M.numbers(run["a"], "led_pose")[M.PAN]) / M.between(run["a"], run["b"])
+    c("the recordings are alike in speed", all(abs(fast / fastest["1×"] - 1) < 0.1 for fast in fastest.values()), fastest)
+    c("on screen it goes at the speed of the world", abs(seen["¼×"] / seen["1×"] - 0.25) < 0.05 and seen["2×"] > 1.5 * seen["1×"], seen)
+
+
 def nothing_is_out_of_reach(c, root, port):
     """All that could be pressed in the menu of before has a place in this one, and is there on the way that is said here."""
     folder = M.make_folder(root, "reach", {"wave": M.wave(4)})
@@ -288,7 +325,7 @@ def nothing_is_out_of_reach(c, root, port):
         c(f"{name}: all of it is there", not missing, (missing, M.controls(run[name])))
 
 
-SCENARIOS = [four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
+SCENARIOS = [the_question_is_about_what_is_there, as_slow_as_the_world, four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
 
 
 if __name__ == "__main__":

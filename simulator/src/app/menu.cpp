@@ -432,9 +432,13 @@ void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& 
     }
     std::optional<RecordingAndTable>& known = menu.recordingAndTable;
     const std::string file = recordings.pathToPlay(menu.recordingForRealArm);
+    const Part* const arm = layout.arm();
+    const bool armStillPlaysIt = arm && arm->job.kind == ArmJob::Kind::Recording && arm->job.recording == menu.recordingForRealArm;
+    const bool isAnotherFile = known && known->recordingFile != file;
+    if (menu.page == Page::ConfirmPlayOnArm && (!armStillPlaysIt || isAnotherFile)) menu.page = Page::Main;
     if (menu.page != Page::ConfirmPlayOnArm) {
         known.reset();
-    } else if (!known || known->recordingFile != file || !haveSameSurroundings(known->surroundings, layout)) {
+    } else if (!known || !haveSameSurroundings(known->surroundings, layout)) {
         known = RecordingAndTable{file, surroundingsOfArm(layout), session.recordingIntoTableMetres(file)};
     }
 }
