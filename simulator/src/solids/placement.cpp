@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <utility>
 
 #include "../openable_part.h"
 
@@ -97,6 +98,11 @@ bool Placement::isInFloor(const Part& part) {
     return canReachIn && lowestOf(bodies_.bodyOf(part)) < 0;
 }
 
+bool Placement::isDeeperInsideThan(double metres, const Part& part, const Part& other) {
+    const Body body = bodies_.bodyOf(part);
+    return isDeeperThan(metres, body, bodies_.bodyOf(other));
+}
+
 bool Placement::isOnlyMeasuredInside(const Part& part, const Part& other) {
     if (other.followsArm) return isOnlyMeasuredInside(other, part);
     if (!part.followsArm || other.shape != PartShape::Table) return false;
@@ -104,7 +110,8 @@ bool Placement::isOnlyMeasuredInside(const Part& part, const Part& other) {
     return !::areInsideEachOther(raised, bodies_.bodyOf(other));
 }
 
-std::vector<Placement::Pair> Placement::insideEachOther(const SceneLayout& layout) {
+std::vector<Placement::Pair> Placement::insideEachOther(const SceneLayout& layout, double allowedMetres) {
+    if (allowedMetres != std::exchange(allowedWhenChecked_, allowedMetres)) checked_.clear();
     const auto isAsChecked = [&](int id, const Part& part) {
         const auto known = std::find_if(checked_.begin(), checked_.end(),
                                         [&](const Checked& checked) { return checked.part.id == id; });
@@ -121,7 +128,7 @@ std::vector<Placement::Pair> Placement::insideEachOther(const SceneLayout& layou
     for (size_t i = 0; i < layout.parts.size(); ++i) {
         const Part& part = layout.parts[i];
         const auto isDeepInFloor = [&] {
-            const double allowed = part.followsArm ? kArmMeasuringErrorMetres : 0;
+            const double allowed = part.followsArm ? kArmMeasuringErrorMetres : allowedMetres;
             return isInFloor(part) && lowestOf(bodies_.bodyOf(part)) < -allowed;
         };
         if (isSame[i] ? wasFound(part.id, kFloor) : isDeepInFloor()) found.push_back({part.id, kFloor});
@@ -129,7 +136,8 @@ std::vector<Placement::Pair> Placement::insideEachOther(const SceneLayout& layou
             const Part& other = layout.parts[k];
             const bool isInside = isSame[i] && isSame[k]
                                       ? wasFound(part.id, other.id)
-                                      : areInsideEachOther(part, other) && !isOnlyMeasuredInside(part, other);
+                                      : areInsideEachOther(part, other) && !isOnlyMeasuredInside(part, other) &&
+                                            (allowedMetres == 0 || isDeeperInsideThan(allowedMetres, part, other));
             if (isInside) found.push_back({part.id, other.id});
         }
     }

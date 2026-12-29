@@ -83,6 +83,7 @@ public:
     std::vector<double> motorLoadsOf(int robot) const;
     std::optional<std::vector<double>> jointsLedTo(int robot) const;
     SceneLayout asItIsNow(SceneLayout placed) const;
+    std::vector<double> motorGoalsOf(const Part& part) const;
     // Where things press on each other now. It is worked out for each call and changes nothing. None while it is off.
     std::vector<PartTouch> touchesSeenFrom(Vec3 eye) const;
 
@@ -147,6 +148,7 @@ private:
     std::optional<GrabScene> grabScene(int robot, int thing) const;
     void stepGrabs();
     ArmLead leadOf(int part, const SceneRobot& robot) const;
+    ArmLead askedOf(int part, const SceneRobot& robot) const;
     const LedArm* follower() const;  // If physics is on and has it.
 
     double clock_ = 0;
@@ -159,6 +161,10 @@ private:
     RobotJoints robotJoints_;
     std::vector<int> tippedOver_;
     std::map<int, Grabbing> grabs_;
+    struct HeldAtStart {
+        std::vector<double> joints, motorGoals;
+    };
+    std::map<int, HeldAtStart> heldAtStart_;
     ArmLead armLead_;
     std::optional<WorldRecorder> recorder_;
     std::string recordingTrouble_;

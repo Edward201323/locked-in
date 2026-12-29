@@ -118,7 +118,7 @@ public:
     std::string takeCopied();
 
     void begin(int widthPixels, int heightPixels, double pixelsPerPoint, double mouseX, double mouseY, bool clicked,
-               bool held);
+               bool held, double seconds);
 
     void rect(double x, double y, double w, double h, Color color, double radius = 0);
 
@@ -299,6 +299,10 @@ private:
     double mouseY_ = 0;
     bool clicked_ = false;
     bool held_ = false;
+    bool isSecondOfTwoClicks_ = false;
+    double clickedAtX_ = 0, clickedAtY_ = 0, clickWasSeenAt_ = -1;
+    long clickedInFrame_ = -1;
+    std::string labelOfClick_;
     int draggedSlider_ = -1;
     long frame_ = 0;
 

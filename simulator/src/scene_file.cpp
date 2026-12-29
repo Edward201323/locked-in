@@ -130,6 +130,7 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
     if (part.shape == PartShape::Robot) {
         element->SetAttribute("follows_arm", part.followsArm);
         if (!part.followsArm || !part.joints.empty()) element->SetAttribute("joints", textOf(part.joints).c_str());
+        if (!part.motorGoals.empty()) element->SetAttribute("motor_goals", textOf(part.motorGoals).c_str());
         element->SetAttribute("anchored", part.isAnchored);
         if (part.job.kind != ArmJob::Kind::HoldStill) element->SetAttribute("job", kJobNames[static_cast<int>(part.job.kind)]);
         if (part.job.kind == ArmJob::Kind::Recording) element->SetAttribute("recording", part.job.recording.c_str());
@@ -268,12 +269,12 @@ struct Reading {
     bool hadGridOnTables = false;
 };
 
-std::vector<double> jointsFrom(Attributes& attributes, size_t count) {
-    std::istringstream text(attributes.text("joints"));
+std::vector<double> jointsFrom(Attributes& attributes, const char* name, size_t count) {
+    std::istringstream text(attributes.text(name));
     std::vector<double> joints;
     for (double joint = 0; text >> joint;) joints.push_back(joint);
     const bool areNumbers = std::all_of(joints.begin(), joints.end(), [](double joint) { return std::isfinite(joint); });
-    if (joints.size() != count || !text.eof() || !areNumbers) attributes.complain("joints");
+    if (joints.size() != count || !text.eof() || !areNumbers) attributes.complain(name);
     return joints;
 }
 
@@ -345,7 +346,8 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     if (part.shape == PartShape::Robot) {
         part.robot = reading.robot;
         part.followsArm = attributes.flag("follows_arm");
-        if (!part.followsArm || element.Attribute("joints")) part.joints = jointsFrom(attributes, reading.robot->foldedJoints.size());
+        if (!part.followsArm || element.Attribute("joints")) part.joints = jointsFrom(attributes, "joints", reading.robot->foldedJoints.size());
+        if (element.Attribute("motor_goals")) part.motorGoals = jointsFrom(attributes, "motor_goals", reading.robot->foldedJoints.size());
         const bool isFromBeforeLooseRobots = !element.Attribute("anchored");
         part.isAnchored = isFromBeforeLooseRobots || attributes.flag("anchored");
         const bool isFromBeforeColoredRobots = !element.Attribute("painted");

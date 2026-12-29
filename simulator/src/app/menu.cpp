@@ -360,8 +360,15 @@ void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now) {
     if (editor.selected() && editor.notice.text.empty()) toast = {"Added " + editor.selected()->name + ".", now + kToastSeconds};
 }
 
-void saveScene(const MenuState& menu, SceneControls& sceneControls) {
-    sceneControls.editor.save(trimSpaces(menu.build.sceneNameField), sceneControls.currentView());
+void saveScene(MenuState& menu, SceneControls& sceneControls) {
+    SceneEditor& editor = sceneControls.editor;
+    const std::string typed = trimSpaces(menu.build.sceneNameField);
+    const bool nameIsInSight = menu.open && menu.section == Section::World && menu.leaving.step == LeavingScene::Step::NotLeaving;
+    const bool savesAsTyped = !typed.empty() && (nameIsInSight || editor.sceneName().empty());
+    const std::string known = editor.sceneName().empty() ? editor.scenes.nextFreeName() : editor.sceneName();
+    const std::string name = savesAsTyped ? typed : known;
+    if (name != editor.sceneName() && editor.scenes.isTaken(name)) menu.section = Section::World;
+    editor.save(name, sceneControls.currentView());
 }
 
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen) {

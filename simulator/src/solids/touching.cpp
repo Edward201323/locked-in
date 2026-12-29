@@ -494,6 +494,25 @@ bool areInsideEachOther(const Body& a, const Body& b) {
     return false;
 }
 
+bool isDeeperThan(double metres, const Body& a, const Body& b) {
+    const auto comesFree = [&](const PlacedSolid& solidA, const PlacedSolid& solidB) {
+        for (int direction = 0; direction < 27; ++direction) {
+            const Vec3 way{direction % 3 - 1.0, direction / 3 % 3 - 1.0, direction / 9 - 1.0};
+            if (length(way) == 0) continue;
+            const PlacedSolid moved(solidA.solid, translation(way * (metres / length(way))) * solidA.worldFromSolid);
+            if (!areInsideEachOther(moved, solidB)) return true;
+        }
+        return false;
+    };
+    for (const PlacedSolid& solidA : a.solids) {
+        for (const PlacedSolid& solidB : b.solids) {
+            if (boxesAreApart(solidA.low, solidA.high, solidB.low, solidB.high)) continue;
+            if (areInsideEachOther(solidA, solidB) && !comesFree(solidA, solidB)) return true;
+        }
+    }
+    return false;
+}
+
 std::optional<Contact> firstContact(const Body& moving, Vec3 way, const Body& still) {
     return findContact(moving, way, still, Search::First);
 }

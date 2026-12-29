@@ -20,6 +20,7 @@ class LedArm {
 public:
     LedArm(ArmInWorld arm, const physics::Pose& placed, const std::vector<double>& joints);
 
+    void beginAiming(const std::vector<double>& motorGoals);
     void beforeStep(physics::World& world, const ArmLead& lead);
     void letPassUntilApart(physics::World& world) const { world.letPassUntilApart(arm_.base); }
     const ArmInWorld& inWorld() const { return arm_; }

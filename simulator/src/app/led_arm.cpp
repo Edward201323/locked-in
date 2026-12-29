@@ -60,6 +60,10 @@ void LedArm::putJawBackOnPath(physics::World& world) {
     goals_[arm_.jawJoint] = {world.angle(hinge), world.turningSpeed(hinge)};
 }
 
+void LedArm::beginAiming(const std::vector<double>& motorGoals) {
+    for (size_t joint = 0; joint < goals_.size(); ++joint) goals_[joint] = {motorGoals[joint], 0};
+}
+
 void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
     const double kLoadSeconds = 0.1;  // Nobody can read a number that changes faster.
     if (lead.isMeasured != isOnPath_) setOnPath(world, lead.isMeasured);

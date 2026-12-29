@@ -118,12 +118,9 @@ void drawHomePage(Column& column, PageContext& context) {
 void drawLeavingQuestion(Column& column, PageContext& context) {
     LeavingScene& leaving = context.menu.leaving;
     if (leaving.step != LeavingScene::Step::Asked) return;
-    SceneEditor& editor = context.sceneControls.editor;
     const bool quits = leaving.to == LeavingScene::To::Quit;
     if (column.wideButton(quits ? "Save and quit" : "Save it first", ButtonKind::Main)) {
-        const std::string typed = trimSpaces(context.menu.build.sceneNameField);
-        const std::string known = editor.sceneName().empty() ? editor.scenes.nextFreeName() : editor.sceneName();
-        editor.save(typed.empty() ? known : typed, context.sceneControls.currentView());
+        saveScene(context.menu, context.sceneControls);
         leaving.step = LeavingScene::Step::SavingFirst;
     }
     if (column.wideButton(quits ? "Quit without saving" : "Do not save")) leaving.step = LeavingScene::Step::Agreed;

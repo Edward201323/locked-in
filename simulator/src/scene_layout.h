@@ -47,6 +47,7 @@ struct Part {
     std::shared_ptr<const RobotModel> robot;
     bool followsArm = false;     // At most one robot in the scene does: it moves as the real arm, a recording or the sliders do.
     std::vector<double> joints;  // How it stands. The one that follows the arm can have none: then it is at rest.
+    std::vector<double> motorGoals;
     ArmJob job;
 
     // Along the part's own axes, before it is turned. Of a part that opens: while it is shut, and without its handle.

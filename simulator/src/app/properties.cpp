@@ -9,6 +9,7 @@
 #include "../part_looks.h"
 #include "../styles/studio/light_rig.h"
 #include "home_page.h"
+#include "thing_buttons.h"
 
 namespace {
 
@@ -542,6 +543,8 @@ void drawProperties(Column& column, PageContext& context) {
         return section("Recordings of this world", [&](Column& lines) { drawRecordingsOfWorld(lines, context); });
     }
     drawPartName(column, captionTop, build, editor);
+    drawThingButtonsWithoutRoomInView(column, context);
+    if (!editor.selected()) return;
     if (const TouchesShown& touches = controls.touches; touches.wanted && controls.physics.isOn()) {
         section("Touches", [&](Column& lines) { drawPressers(lines, *editor.selected(), touches, editor); });
     }

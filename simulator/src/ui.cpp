@@ -229,18 +229,27 @@ std::string Ui::takeCopied() {
 }
 
 void Ui::begin(int widthPixels, int heightPixels, double pixelsPerPoint, double mouseX, double mouseY, bool clicked,
-               bool held) {
+               bool held, double seconds) {
+    const double kSecondsBetweenTwoClicks = 0.4, kPointsBetweenTwoClicks = 4;
+    const long kFramesUntilSeen = 2;
     widthPixels_ = widthPixels;
     heightPixels_ = heightPixels;
     pixelsPerPoint_ = pixelsPerPoint;
     mouseX_ = mouseX;
     mouseY_ = mouseY;
     clicked_ = clicked;
+    ++frame_;
+    if (clicked) {
+        const bool isAtSamePlace = std::hypot(mouseX - clickedAtX_, mouseY - clickedAtY_) < kPointsBetweenTwoClicks;
+        isSecondOfTwoClicks_ = isAtSamePlace && seconds - clickWasSeenAt_ < kSecondsBetweenTwoClicks;
+        if (!isSecondOfTwoClicks_) labelOfClick_.clear();
+        clickedAtX_ = mouseX, clickedAtY_ = mouseY, clickedInFrame_ = frame_;
+    }
+    if (clickedInFrame_ >= 0 && frame_ - clickedInFrame_ <= kFramesUntilSeen) clickWasSeenAt_ = seconds;
     held_ = held;
     if (!isHeld()) draggedSlider_ = -1;
     keepsFocusThisFrame_ = false;
     typedNumberProblem_.clear();
-    ++frame_;
     vertices_.clear();
     batches_.assign(1, {0, false, {}});
     clips_.clear();
@@ -564,7 +573,9 @@ bool Ui::addClickable(const std::string& label, bool hovered) {
         scriptedClickLabel_.clear();
         scriptedClickMatched_ = true;
     }
-    return isScriptedClick || (hovered && clicked_);
+    const bool isClickedByMouse = hovered && clicked_ && (!isSecondOfTwoClicks_ || labelOfClick_ == label);
+    if (isClickedByMouse) labelOfClick_ = label;
+    return isScriptedClick || isClickedByMouse;
 }
 
 double Ui::widthWithKey(const std::string& label, double size) const {

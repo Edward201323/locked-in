@@ -123,7 +123,7 @@ void beginUi(Ui& ui, WindowSize pixels, WindowSize windowPoints, const Pointer& 
     const double mouseY = history.turningCamera ? -1 : pointer.y;
     const double pixelsPerPoint = static_cast<double>(pixels.width) / windowPoints.width;
     ui.begin(pixels.width, pixels.height, pixelsPerPoint, mouseX, mouseY, pointer.menuPressedNow,
-             pointer.menuHoldsMouse);
+             pointer.menuHoldsMouse, glfwGetTime());
 }
 
 bool tracingEnded(const Progress* progress) {
@@ -539,7 +539,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             menu.buttonsAtThing.reset();
             const bool isAsked = isQuestion(currentTask(menu, session));
             const bool isDragging = target.grabbed || menu.inHand.holdsSomething();
-            if (partMarksWanted && scenePageIsShown(menu) && !isAsked && !isDragging) {
+            if (scenePageIsShown(menu) && !editor.partToPlace() && !isAsked && !isDragging) {
                 drawThingButtons(ui, viewOfScene, menu, recordings, sceneControls, targetOnScreen(target, camera, view));
             }
             ui.end();

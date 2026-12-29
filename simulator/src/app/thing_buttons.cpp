@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "menu_pages.h"
 #include "part_handles.h"
 #include "playing.h"
 
@@ -103,6 +104,31 @@ std::vector<AtThing> buttonsFor(const Part& part, const MenuState& menu, const S
     return all;
 }
 
+struct Row {
+    std::vector<AtThing> buttons;
+    std::vector<double> widths;
+    double width = 2 * kEdge - kBetween;
+};
+
+Row rowFor(Ui& ui, const Part& part, const MenuState& menu, const SceneControls& controls) {
+    Row row{buttonsFor(part, menu, controls)};
+    for (const AtThing& button : row.buttons) {
+        row.widths.push_back(ui.textWidth(button.words, kTextSize) + kRoomAtSides);
+        row.width += row.widths.back() + kBetween;
+    }
+    return row;
+}
+
+bool fitsInView(const Row& row, double viewWidth) {
+    return row.width + 2 * kFromTheView <= viewWidth;
+}
+
+bool isPressed(Ui& ui, const AtThing& button, double left, double top, double width) {
+    ButtonLook look = button.look;
+    look.words = button.words.c_str();
+    return ui.button(left, top, width, kButtonHigh, button.label, look);
+}
+
 void press(const AtThing& button, const Part& part, MenuState& menu, const RecordingList& recordings, SceneControls& controls) {
     SceneEditor& editor = controls.editor;
     switch (button.does) {
@@ -137,27 +163,39 @@ void drawThingButtons(Ui& ui, const ViewOfScene& view, MenuState& menu, const Re
     const Part* const part = partToChange(menu, controls.editor);
     const bool isInPicture = part && view.items.shown.find(part->id);
     if (!isInPicture || controls.editor.isBorrowed()) return;
-    const std::vector<AtThing> buttons = buttonsFor(*part, menu, controls);
+    const Row row = rowFor(ui, *part, menu, controls);
     const std::optional<ScreenRect> thing = rectOnScreen(*part, menu, controls.editor, view);
-    if (buttons.empty()) return;
+    if (row.buttons.empty() || !fitsInView(row, view.size.width)) return;
     const ScreenRect bottomRight{view.size.width * 1.0, view.size.height * 1.0, view.size.width * 1.0, view.size.height * 1.0};
-    std::vector<double> widths;
-    double width = 2 * kEdge - kBetween;
-    for (const AtThing& button : buttons) {
-        widths.push_back(ui.textWidth(button.words, kTextSize) + kRoomAtSides);
-        width += widths.back() + kBetween;
-    }
-    const ScreenRect place = placeFor(width, kButtonHigh + 2 * kEdge, thing.value_or(bottomRight), ball, view.size);
+    const ScreenRect place = placeFor(row.width, kButtonHigh + 2 * kEdge, thing.value_or(bottomRight), ball, view.size);
     menu.buttonsAtThing = place;
     menu.thingOnScreen = thing;
     ui.panel(place.left, place.top, place.right - place.left, place.bottom - place.top, theme::rail, 8);
     double left = place.left + kEdge;
     const AtThing* pressed = nullptr;
-    for (size_t i = 0; i < buttons.size(); ++i) {
-        ButtonLook look = buttons[i].look;
-        look.words = buttons[i].words.c_str();
-        if (ui.button(left, place.top + kEdge, widths[i], kButtonHigh, buttons[i].label, look)) pressed = &buttons[i];
-        left += widths[i] + kBetween;
+    for (size_t i = 0; i < row.buttons.size(); ++i) {
+        if (isPressed(ui, row.buttons[i], left, place.top + kEdge, row.widths[i])) pressed = &row.buttons[i];
+        left += row.widths[i] + kBetween;
     }
     if (pressed) press(*pressed, *part, menu, recordings, controls);
+}
+
+void drawThingButtonsWithoutRoomInView(Column& column, PageContext& context) {
+    SceneControls& controls = context.sceneControls;
+    const Part* const part = partToChange(context.menu, controls.editor);
+    if (!part || controls.editor.isBorrowed() || controls.editor.partToPlace()) return;
+    const Row row = rowFor(column.ui, *part, context.menu, controls);
+    if (row.buttons.empty() || fitsInView(row, context.frame.view.width)) return;
+    double left = 0;
+    const AtThing* pressed = nullptr;
+    for (size_t i = 0; i < row.buttons.size(); ++i) {
+        if (left > 0 && left + row.widths[i] > column.width) {
+            left = 0;
+            column.y += kButtonHigh + kBetween;
+        }
+        if (isPressed(column.ui, row.buttons[i], column.left + left, column.y, row.widths[i])) pressed = &row.buttons[i];
+        left += row.widths[i] + kBetween;
+    }
+    column.y += kButtonHigh + 2 * kBetween;
+    if (pressed) press(*pressed, *part, context.menu, context.recordings, controls);
 }

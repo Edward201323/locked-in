@@ -28,6 +28,7 @@ struct Body {
 
 // For two things at the very same place it does not matter which comes first, only that it is always the same one.
 bool areInsideEachOther(const Body& a, const Body& b);
+bool isDeeperThan(double metres, const Body& a, const Body& b);
 
 struct Contact {
     double shareOfWay = 0;  // From 0 to 1.

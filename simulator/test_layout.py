@@ -195,6 +195,33 @@ def keeps_how_it_ended(c, root, port):
     c("played from there all stays where it is", max(stood[name].from_(opened[name]) for name in loose) < 1e-3, {name: (opened[name], stood[name]) for name in loose})
 
 
+def keeps_the_grip(c, root, port):
+    """What the gripper holds when Keep is pressed it still holds when it is played from there, also after the world was saved and opened again. What only rests on something
+    is not said to be inside it. An arm whose gripper is moved by its slider afterwards goes by the slider."""
+    folder = M.make_folder(root, "grip", {})
+    parts = [Y.part("cube", "box", (0.03,) * 3, (0.2, 0.0, Y.TABLE_TOP)), Y.part("a", "box", (0.05,) * 3, (0.2, -0.35, 0.05)), Y.part("b", "box", (0.05,) * 3, (0.21, -0.35, 0.12)), Y.part("cup", "cup", (0.07, 0.07, 0.09), (0.25, 0.2, 0.2), (30, 40, 0))]
+    Y.write_scene(folder, "holds", parts)
+    run = M.simulate(folder, port, [
+        *Y.open_scene("holds"), "click-on cube", "wait 0.1", "click-on Grab", "wait-for grab holding 25", "wait 3", "state held", "click-on Keep", "wait 0.4", "state kept", *M.save_as("kept"), "click-on Play physics", "wait 6", "state again",
+        *M.NEW, "click-on World", "click-on kept", "click-on Open", "wait 0.1", M.READ, "click-on Home", "state opened", "click-on Play physics", "wait 4", "state opened_again", "click-on Reset", "wait 0.2",
+        "click-on SO-101", "wait 0.1", "slide Gripper 0.9", "wait 2", "state let_go", "click-on Play physics", "wait 2", "state fell", "quit"], M.STUDIO, timeout=150)
+    c.ran_clean(run)
+    at = {name: Y.places(run[name])["cube"] for name in run.states}
+    c("the cube is held in the air", at["held"].z > 0.04, at["held"])
+    c("nothing is said to be inside anything", run["kept"]["inside_each_other"] == "" and run["kept"]["status_is_warning"] == "0", (run["kept"]["inside_each_other"], run["kept"]["status"]))
+    c("played from there it is still held", at["again"].from_(at["kept"]) < 1.5e-3, (at["kept"], at["again"]))
+    c("... and also when the world was saved and opened", at["opened"].from_(at["kept"]) < 1e-4 and at["opened_again"].from_(at["kept"]) < 1.5e-3, (at["kept"], at["opened"], at["opened_again"]))
+    c("a gripper that its slider opened lets it fall", at["fell"].z < at["kept"].z - 0.02, (at["let_go"], at["fell"]))
+
+    run = M.simulate(folder, port, [
+        *Y.open_scene("kept"), "click-on SO-101", "wait 0.1", "click-on Record the world", "wait 0.5", "slide Shoulder pan 0.6", "wait 3", "click-on Stop and save the world", "wait 0.4", "state recorded", "click-on Reset", "wait 0.2",
+        "click-on Workspace", "wait 0.1", "click-on take-01", "click-on Run again", "wait-for recorded_world run_again 10", "wait-for physics playing 5", "wait-for physics paused 20", "wait 0.1", "state again", "quit"], M.STUDIO, timeout=150)
+    c.ran_clean(run)
+    recorded, again = (Y.places(run[name])["cube"] for name in ("recorded", "again"))
+    c("recorded from there, the arm carries it round", recorded.from_(at["kept"]) > 0.02 and recorded.z > 0.04, recorded)
+    c("... and Run again does the very same", run["again"]["places"] == run["recorded"]["places"], (recorded, again))
+
+
 def sliders_lead_and_change_nothing(c, root, port):
     """A slider can be dragged at once. With physics on it leads the arm and neither resets nor changes the world. Without, the arm is placed by it, which is a change to undo."""
     folder = M.make_folder(root, "sliders", {})
@@ -287,6 +314,62 @@ def as_slow_as_the_world(c, root, port):
     c("on screen it goes at the speed of the world", abs(seen["¼×"] / seen["1×"] - 0.25) < 0.05 and abs(seen["2×"] / seen["1×"] - 2) < 0.3, seen)
 
 
+def saves_what_is_open(c, root, port):
+    """A name that was typed on the World page and not taken yet counts there, and for a world that has none. Elsewhere, where it is out of sight, Save and Cmd S are for
+    the world that is open. A name that is taken leads to the page where another one can be typed."""
+    folder = M.make_folder(root, "half-typed", {})
+    for name in ("mine", "other"): Y.write_scene(folder, name, [])
+    type_it = lambda name: ["click-on Home", "click-on World", "wait 0.1", M.SCENE_NAME, "wait 0.1", f"type ^{name}", "wait 0.1"]
+    run = M.simulate(folder, port, [
+        *Y.open_scene("mine"), *type_it("abc"), "click-on Home", *M.BOX, "key cmd-s", "wait 0.1", M.READ, "state by_key", *M.BOX, "click-on Save", "wait 0.1", M.READ, "state by_button",
+        *M.BOX, *type_it("other"), "click-on Home", "click-on World", "click-on other", "click-on Open", "wait 0.1", "click-on Save it first", "wait 0.1", M.READ, "wait 0.2", M.READ, "state left",
+        "click-on Home", *M.NEW, *M.BOX, *type_it("other"), "click-on Home", "click-on Save", "wait 0.1", M.READ, "state taken", *type_it("kitchen"), "click-on Home", "click-on Save", "wait 0.1", M.READ, "state new",
+        *M.BOX, *type_it("copy of it"), "click-on Save", "wait 0.1", M.READ, "state as_another", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("Cmd S and Save on Home save the world that is open", all((run[state]["scene"], run[state]["status"], run[state]["scene_unsaved"]) == ("mine", "Saved mine.", "0") for state in ("by_key", "by_button")), (run["by_key"]["status"], run["by_button"]["status"]))
+    c("... and so does Save it first", run["left"]["scene"] == "other" and (folder / "scenes" / "mine" / "scene.xml").read_text().count('shape="box"') == 3 and not (folder / "scenes" / "abc").exists(), (run["left"]["scene"], M.controls(run["left"])))
+    c("a taken name for a new world is refused where another one can be typed", (run["taken"]["shown"], run["taken"]["scene"]) == ("World", "") and run["taken"]["status"].endswith("Pick another name."), (run["taken"]["shown"], run["taken"]["status"]))
+    c("a new world gets the name that was typed for it", run["new"]["scene"] == "kitchen", run["new"]["status"])
+    c("on the World page a typed name makes another world", run["as_another"]["scene"] == "copy of it" and (folder / "scenes" / "kitchen").exists(), run["as_another"]["status"])
+
+
+def two_clicks_are_for_one_button(c, root, port):
+    """The second of two quick clicks at one place is for the button that the first one pressed, never for one that came to stand there meanwhile."""
+    folder = M.make_folder(root, "two-clicks", {})
+    (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
+    begin = ["wait 0.3", *M.SWITCH_ON, "wait-for have_ranges 1 10", "wait 0.3"]
+    twice = lambda at: [f"click {at[0]:.0f} {at[1]:.0f}", "wait 0.15", f"click {at[0]:.0f} {at[1]:.0f}"]
+    where = M.simulate(folder, port, [*begin, "state on", "click-on Stop: back to rest", "wait-for source None 30", "state off", "quit"], M.STUDIO)
+    c.ran_clean(where)
+    stop = next(text for text in M.texts(where["on"]) if text.words == "Stop: back to rest")
+    at = ((stop.left + stop.right) / 2, (stop.top + stop.bottom) / 2)
+    run = M.simulate(folder, port, [*begin, *twice(at), "wait 0.3", "state stopping", "wait-for source None 30", "state stopped", "untick Move the real arm", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("two clicks on Stop send the arm to rest and start nothing", run["stopping"]["asked_to_finish"] == "1" and all(state["physics"] == "off" and state["jobs_on"] == "0" for state in run.states.values()) and run["stopped"]["motors_on"] == "0", (run["stopping"]["physics"], run["stopped"]["motors_on"]))
+    play = next(text for text in M.texts(where["off"]) if text.words == "Play")
+    at = ((play.left + play.right) / 2, (play.top + play.bottom) / 2)
+    run = M.simulate(folder, port, ["wait 0.3", *twice(at), "wait 0.3", "state played", f"click {at[0]:.0f} {at[1]:.0f}", "wait 0.1", "state paused", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("two on Play play, and one more pauses", (run["played"]["physics"], run["paused"]["physics"]) == ("playing", "paused"), (run["played"]["physics"], run["paused"]["physics"]))
+
+
+def always_within_reach(c, root, port):
+    """What stands beside the thing is there in the wrist view too. Where the view has no room for it, it stands in the menu, and nothing covers the menu."""
+    folder = M.make_folder(root, "within-reach", {})
+    Y.write_scene(folder, "ball", [Y.part("ball", "ball", (0.06,) * 3, (0.25, 0.1, 0.3))])
+    for size in ((1280, 800), (640, 480), (400, 300)):
+        what = f"{size[0]} x {size[1]}"
+        run = M.simulate(folder, port, [*Y.open_scene("ball"), "click-on ball", "wait 0.1", "state picked", "key 5", "wait 0.8", "state wrist", f"shot wrist{size[0]}", "click-on Put down", "wait 0.2", "state down", "click-on Copy", "wait 0.2", "state copied", "quit"], M.STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        for name in ("picked", "wrist"):
+            state = run[name]
+            c(f"{what}, {name}: all of them are there", {"Grab", "Copy", "Delete", "Anchor", "Put down"} <= set(M.controls(state)), M.controls(state))
+            buttons = box_of(state, "buttons_at_thing")
+            c(f"{what}, {name}: they are in the view, or in the menu", buttons[2] <= M.number(state, "view_width") if buttons else size[0] < 1000, buttons)
+            if size[0] > 400: M.is_tidy(c, f"{what}, {name}", state)
+        c(f"{what}: Put down and Copy work from the wrist view", run["wrist"]["from_wrist"] == run["copied"]["from_wrist"] == "1" and M.things(run["down"])["ball"].place[2] < 10 and len(M.things(run["copied"])) == len(M.things(run["down"])) + 1, (run["down"]["status"], run["copied"]["status"]))
+
+
 def nothing_is_out_of_reach(c, root, port):
     """All that could be pressed in the menu of before has a place in this one, and is there on the way that is said here."""
     folder = M.make_folder(root, "reach", {"wave": M.wave(4)})
@@ -325,7 +408,7 @@ def nothing_is_out_of_reach(c, root, port):
         c(f"{name}: all of it is there", not missing, (missing, M.controls(run[name])))
 
 
-SCENARIOS = [the_question_is_about_what_is_there, as_slow_as_the_world, four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
+SCENARIOS = [keeps_the_grip, saves_what_is_open, two_clicks_are_for_one_button, always_within_reach, the_question_is_about_what_is_there, as_slow_as_the_world, four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
 
 
 if __name__ == "__main__":

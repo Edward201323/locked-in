@@ -465,6 +465,7 @@ bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId
     joints = modelJoints;
     if (placed.followsArm && joints == robot_->foldedJoints) joints.clear();
     if (after == layout_) return true;
+    after.find(id)->motorGoals.clear();
     const auto ledByNothing = [&](SceneLayout layout) {
         for (Part& part : layout.parts) {
             if (part.followsArm) part.joints = part.id == id ? whereItStands(part) : followerJoints();
@@ -545,7 +546,7 @@ void SceneEditor::lookAtScene(double now) {
     if (sameLayout && sameArm && sameSelection) return;
     if (sameLayout && sameSelection && now - seen_.at < kSecondsBetweenLooksAtMovingArm) return;
     if (!robot_->solidsAreReady()) return;
-    if (!sameLayout || !sameArm) seen_.insideEachOther = placement_.insideEachOther(layout_);
+    if (!sameLayout || !sameArm) seen_.insideEachOther = placement_.insideEachOther(layout_, Placement::kDeepestAtRestMetres);
     seen_.selectedHangs = selected() && placement_.hangsInTheAir(layout_, *selected());
     seen_.floorRisePerMetre = floorRisePerMetreOfSelected();
     seen_.layout = layout_;

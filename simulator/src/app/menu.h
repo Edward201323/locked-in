@@ -221,7 +221,7 @@ void openKeys(MenuState& menu);
 void closeKeys(MenuState& menu);
 void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now);
 
-void saveScene(const MenuState& menu, SceneControls& sceneControls);
+void saveScene(MenuState& menu, SceneControls& sceneControls);
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
 void followLeaving(MenuState& menu, SceneEditor& editor);
 bool mayQuit(const MenuState& menu);

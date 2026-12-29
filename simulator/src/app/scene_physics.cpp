@@ -12,6 +12,11 @@
 
 namespace {
 
+bool isSameAngle(double a, double b) {
+    const double kSameRadians = 1e-4;
+    return std::fabs(a - b) < kSameRadians;
+}
+
 Vec3 stretchedBy(Vec3 stretch, Vec3 at) { return {at.x * stretch.x, at.y * stretch.y, at.z * stretch.z}; }
 
 // Copies of a part share the shapes of their pieces, as it takes a moment to make them.
@@ -209,6 +214,7 @@ void ScenePhysics::reset() {
     jobs.end();
     armsArePaused_ = false;
     grabs_.clear();
+    heldAtStart_.clear();
     run_.reset();
     replay_.reset();
     again_.reset();
@@ -249,6 +255,17 @@ ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
         const std::optional<ArmLead> told = again_->recorded->leadAt(again_->recorded->indexOf(part), again_->step);
         return told ? *told : robot.holds ? *robot.holds : armLead_;
     }
+    ArmLead lead = askedOf(part, robot);
+    const auto held = heldAtStart_.find(part);
+    if (lead.isMeasured || held == heldAtStart_.end() || jobs.isPlaying(part)) return lead;
+    const auto& [joints, motorGoals] = held->second;
+    for (size_t i = 0; i < lead.joints.size(); ++i) {
+        if (isSameAngle(lead.joints[i], joints[i])) lead.joints[i] = motorGoals[i];
+    }
+    return lead;
+}
+
+ArmLead ScenePhysics::askedOf(int part, const SceneRobot& robot) const {
     if (std::optional<std::vector<double>> atWork = jobs.jointsOf(part)) return {std::move(*atWork), false};
     return robot.holds ? *robot.holds : armLead_;
 }
@@ -275,6 +292,13 @@ std::optional<std::vector<double>> ScenePhysics::jointsLedTo(int robot) const {
     return found != run_->robots.end() ? std::optional(leadOf(robot, found->second).joints) : std::nullopt;
 }
 
+std::vector<double> ScenePhysics::motorGoalsOf(const Part& part) const {
+    if (!run_ || !run_->robots.count(part.id)) return {};
+    const ArmLead lead = leadOf(part.id, run_->robots.at(part.id));
+    const bool isHeldElsewhere = !lead.isMeasured && lead.joints.size() == part.joints.size() && lead.joints != part.joints;
+    return isHeldElsewhere ? lead.joints : std::vector<double>{};
+}
+
 SceneLayout ScenePhysics::asItIsNow(SceneLayout placed) const {
     for (Part& part : placed.parts) {
         if (const auto place = moved_.find(part.id); place != moved_.end()) {
@@ -286,6 +310,7 @@ SceneLayout ScenePhysics::asItIsNow(SceneLayout placed) const {
         if (const auto open = opened_.find(part.id); open != opened_.end()) part.opening.share = std::clamp(open->second.share, 0.0, 1.0);
         if (const auto joints = robotJoints_.find(part.id); joints != robotJoints_.end()) part.joints = joints->second;
         if (part.followsArm) part.joints = armJoints().value_or(part.joints);
+        part.motorGoals = motorGoalsOf(part);
     }
     return placed;
 }
@@ -375,6 +400,18 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     SceneBodies bodies = bodiesOf(atWork, followerJoints);
     run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.openables),
                std::move(bodies.robots), std::move(bodies.ownerOfBody)};
+    for (const Part& part : placed.parts) {
+        const auto robot = run_->robots.find(part.id);
+        const bool isHeld = robot != run_->robots.end() && !part.motorGoals.empty() && part.motorGoals.size() == part.joints.size();
+        if (!isHeld) continue;
+        heldAtStart_[part.id] = {part.joints, part.motorGoals};
+        const std::vector<double> told = leadOf(part.id, robot->second).joints;
+        std::vector<double> aims = part.joints;
+        for (size_t i = 0; i < aims.size(); ++i) {
+            if (isSameAngle(told[i], part.motorGoals[i])) aims[i] = part.motorGoals[i];
+        }
+        robot->second.arm.beginAiming(aims);
+    }
     noteWhereAllIs();
 }
 

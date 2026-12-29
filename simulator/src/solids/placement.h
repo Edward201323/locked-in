@@ -25,6 +25,7 @@ class Placement {
 public:
     // What the arm's readings can be off by. It can seem to be so far in the table that it stands on.
     static constexpr double kArmMeasuringErrorMetres = 0.005;
+    static constexpr double kDeepestAtRestMetres = 0.0005;
     static constexpr int kFloor = -1;  // In place of a part's id. The floor counts for robots, whose arm can reach under it.
 
     void setArmJoints(const std::vector<double>& joints) { bodies_.setArmJoints(joints); }
@@ -33,7 +34,7 @@ public:
         int partId, otherId;
     };
     // The arm that follows the readings is only in a table or the floor if it is further in than they can be off.
-    std::vector<Pair> insideEachOther(const SceneLayout& layout);
+    std::vector<Pair> insideEachOther(const SceneLayout& layout, double allowedMetres = 0);
 
     // The first part that is not the same in both layouts and would be inside another one, and which one that is.
     std::optional<Pair> hindrance(const SceneLayout& before, const SceneLayout& after);
@@ -94,6 +95,7 @@ private:
     bool areInsideEachOther(const Part& a, const Part& b);
     bool isInFloor(const Part& part);
     bool isOnlyMeasuredInside(const Part& part, const Part& other);
+    bool isDeeperInsideThan(double metres, const Part& part, const Part& other);
     bool goesDeeper(const Part& before, const Part& after, const Part& otherBefore, const Part& otherAfter);
     Depth depthOf(const Body& body, const Body& other) const;
     bool standsOn(const Part& part, const Part& other);
@@ -110,5 +112,6 @@ private:
 
     PartBodies bodies_;
     std::vector<Checked> checked_;
+    double allowedWhenChecked_ = 0;
     std::vector<Pair> found_;
 };
