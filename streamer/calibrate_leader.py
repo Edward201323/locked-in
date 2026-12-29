@@ -98,7 +98,7 @@ def typed(seconds: float | None = 0) -> str | None:
     line = os.read(sys.stdin.fileno(), 4096)
     if not line:
         raise EOFError
-    return line.decode(errors="replace").strip().lower()
+    return line.decode(errors="replace").removesuffix("\n").lower()
 
 
 def ask(question: str) -> str:
@@ -132,7 +132,7 @@ def which_arm(stored: dict, saved: dict[str, dict]) -> tuple[str, bool]:
         if S.was_calibrated(stored) and calibration == stored:
             return arm, True
     while True:
-        answer = ask("Which arm is this? Type l for the leader or f for the follower, then press Enter:")
+        answer = ask("Which arm is this? Type l for the leader or f for the follower, then press Enter:").strip()
         if answer in ("l", "leader", "f", "follower"):
             return "leader" if answer.startswith("l") else "follower", False
 
@@ -171,19 +171,23 @@ class Screen:
             start, end = "\r", "\033[K\n"
             up = f"\033[{self.drawn + entered}A" if self.drawn else ""
             clear = "\033[J" if entered or len(lines) < self.drawn else ""
+            if len(lines) == self.drawn and not entered:
+                up, clear = "\0337" + up, "\0338"
         sys.stdout.write(up + "".join(start + line + end for line in lines) + clear)
         sys.stdout.flush()
         self.drawn, self.drawn_at = len(lines), moment
 
 
-def follow_joints(bus, goals: dict[str, float], tracks: dict[str, Track], say: str = "Press Enter when every joint is done.") -> None:
+def follow_joints(
+    bus, goals: dict[str, float], tracks: dict[str, Track], screen: Screen, say: str = "Press Enter when every joint is done."
+) -> None:
     """Follow the joints in `tracks` while they are moved by hand, until Enter is pressed and they have gone far enough.
 
     A joint that stops clearly short is named first, and a second Enter takes it as it is. One that went less than half
     its way is not taken. If the arm does not answer for a while, a joint may have gone round unseen, so all start over.
     So they do if one seems to have turned further than it can, or more than 90 degrees between two readings.
     """
-    screen, hardly, warned, news = Screen(), [], [], True
+    hardly, warned, news = [], [], True
     heard = time.perf_counter()
     while True:
         try:
@@ -386,10 +390,10 @@ def calibrate(bus) -> None:
         f"The motors of the {arm} arm are off. Move every joint by hand from one end to the other, in any order."
         f"\nThe turning wrist {'needs nothing' if known else 'comes last'}.\n"
     )
-    goals, tracks = goals_for(saved.get(arm)), {}
-    follow_joints(bus, goals, tracks)
+    goals, tracks, screen = goals_for(saved.get(arm)), {}, Screen()
+    follow_joints(bus, goals, tracks, screen)
     if arm == "leader" and not reaches_rest(with_ends(tracks, stored)):
-        follow_joints(bus, goals, tracks, "The arm was not folded all the way down. Fold it once, shoulder back and elbow closed, then press Enter.")
+        follow_joints(bus, goals, tracks, screen, "The arm was not folded all the way down. Fold it once, shoulder back and elbow closed, then press Enter.")
     calibration = with_ends(tracks, stored)
     check_which_arm(arm, calibration)
     if arm == "leader" and not reaches_rest(calibration):
@@ -397,7 +401,7 @@ def calibrate(bus) -> None:
     calibration["wrist_roll"] = stored["wrist_roll"] if known else hold_level(bus, stored)
     calibration = {joint: calibration[joint] for joint in JOINTS}
 
-    if ask(f"\nSave this for the {arm} arm? Keep it still, type y and press Enter:") not in ("y", "yes"):
+    if ask(f"\nSave this for the {arm} arm? Keep it still, type y and press Enter:").strip() not in ("y", "yes"):
         raise NotSaved("Stopped.")
     copy = save(bus, calibration, stored, FILES[arm])
     print("Saved." + (f" The old calibration is kept as {copy.name}." if copy else ""))

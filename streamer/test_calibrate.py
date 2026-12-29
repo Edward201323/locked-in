@@ -164,16 +164,21 @@ class Terminal(io.StringIO):
     def __init__(self) -> None:
         super().__init__()
         self.rows, self.row, self.column = [""], 0, 0
+        self.kept = (0, 0)
 
     def isatty(self) -> bool:
         return True
 
     def write(self, text: str) -> int:
-        for part in re.findall(r"\033\[\d*[A-Z]|.", text, re.DOTALL):
+        for part in re.findall(r"\033\[\d*[A-Z]|\033[78]|.", text, re.DOTALL):
             if part == "\n":
                 self.row, self.column = self.row + 1, 0
             elif part == "\r":
                 self.column = 0
+            elif part == "\0337":
+                self.kept = self.row, self.column
+            elif part == "\0338":
+                self.row, self.column = self.kept
             elif part == "\033[K":
                 self.rows[self.row] = self.rows[self.row][: self.column]
             elif part == "\033[J":
@@ -395,13 +400,15 @@ def main() -> int:
         views.append(screen.seen())
 
     wait = lambda: None
+    slowly = [lambda: screen.write("a"), wait, lambda: screen.write("b"), wait]
     barely = ("wrist_flex", ends["wrist_flex"][0] + 60 * DEGREE)
     but_two = everything([j for j in ends if j not in ("shoulder_lift", "wrist_flex")])
-    steps = [*but_two, *short, barely, "", wait, view, *everything(["wrist_flex"]), wait, view, "", wait, view,
+    steps = [*but_two, *short, *slowly, view, barely, "", wait, view, *everything(["wrist_flex"]), wait, view, "", wait, view,
              ("shoulder_lift", math.inf), wait, view, "", view, "y"]
     code, _, _, _, files = run(OLD, ends, steps, {"leader": OLD}, said=screen)
-    blamed, moved, stopped, done, _ = views
+    slow, blamed, moved, stopped, done, _ = views
     check("in a terminal the table stays one table, also under a line too long for a row", code == 0 and all(seen.count("Joint min max") == 1 for seen in [*views, screen.seen()]), [seen.count("Joint min max") for seen in views])
+    check("... what is typed slowly under it stays to be seen", slow.endswith("Press Enter when every joint is done. ab"), slow[-60:])
     check("... a joint is blamed until it is done, and no longer", "Not moved far enough yet: Wrist up and down." in blamed and "Not moved" not in moved and "Press Enter when every joint is done." in moved, moved[-120:])
     check("... then the one that is still short, until it is done", stopped.endswith("Stopped short: Shoulder. Move further, or press Enter again to take it as it is.") and done.endswith("Every joint is done. Press Enter."), done[-120:])
     check("... and the last question stands under the table alone", re.search(r"Gripper [-\d ]+ done Save this for the leader arm\?", screen.seen()) is not None, screen.seen()[-160:])
@@ -410,7 +417,7 @@ def main() -> int:
     steps = [*others, *unfolded(7), "", wait, view, "", wait, view, ("shoulder_lift", -math.inf), wait, view, "", "y"]
     code, _, _, _, files = run(OLD, ends, steps, {"leader": OLD}, said=screen)
     check("an arm that is taken short but was not folded all the way is asked to be, until it is", code == 0 and "Stopped short: Shoulder." in views[0]
-          and "Fold it once" in views[1] and "Stopped short" not in views[1].rpartition("Joint min max")[2] and views[2].endswith("Every joint is done. Press Enter."), [seen[-90:] for seen in views])
+          and "Fold it once" in views[1] and "Stopped short" not in views[1] and all(seen.count("Joint min max") == 1 for seen in views) and views[2].endswith("Every joint is done. Press Enter."), [seen[-90:] for seen in views])
 
     nearly = [("elbow_flex", -math.inf), ("elbow_flex", ends["elbow_flex"][1] - 3 * DEGREE)]
     code, said, _, _, _ = run(OLD, ends, [*everything([j for j in ends if j != "elbow_flex"]), *nearly, "", "y"], {"leader": OLD})
@@ -468,11 +475,21 @@ def main() -> int:
     check("Ctrl-C at that warning: the motors go on holding the arm", code == 1 and "Hold it with your hand" in said and not arm.written and arm.holds() == before
           and all(registers["Torque_Enable"] == 1 for registers in arm.registers.values()), said.strip().split("\n")[-1])
 
-    code, said, arm, before, files = run(OLD, ends, ["n"], {"leader": OLD}, torque=1)
-    check("n at that warning lets nothing go, and says so", code == 1 and "The motors still hold the arm. Nothing was saved." in said and not arm.written and arm.holds() == before, said.strip().split("\n")[-1])
+    for what, answer in (("n", "n"), ("y", "y"), ("a space", " "), ("a tab", "\t")):
+        code, said, arm, before, files = run(OLD, ends, [answer], {"leader": OLD}, torque=1)
+        check(f"{what} at that warning lets nothing go, and says so", code == 1 and said.endswith("\nStopped. The motors still hold the arm. Nothing was saved.\n") and not arm.written and arm.holds() == before, said.strip().split("\n")[-1])
+    keys = {b"\n": "", b" \n": " ", b"\t\n": "\t", b" ": " ", b"N\n": "n"}
+    told = {}
+    for pressed in keys:
+        out, into = os.pipe()
+        os.write(into, pressed)
+        os.close(into)
+        with os.fdopen(out) as pipe, unittest.mock.patch.object(sys, "stdin", pipe):
+            told[pressed] = C.typed(None)
+    check("only Enter alone is read as an empty answer", told == keys, told)
     code, said, arm, before, files = run(OLD, ends, ["", *others, stop], {"leader": OLD}, torque=1)
     check("Ctrl-C after it: the motors are off, and nothing says that the arm is as before", code == 1 and all(registers["Torque_Enable"] == 0 for registers in arm.registers.values())
-          and "They stay off." in said and "the arm is as it was" not in said and json.loads(files["leader/my_leader_arm.json"]) == OLD, said.strip().split("\n")[-1])
+          and "They stay off." in said and said.endswith("\nStopped. Nothing was saved: the calibration is as it was.\n") and json.loads(files["leader/my_leader_arm.json"]) == OLD, said.strip().split("\n")[-1])
 
     works, said, written = opened(OLD, OLD, drive=True)
     check("the calibrated arm may be driven", works and not written, said)
