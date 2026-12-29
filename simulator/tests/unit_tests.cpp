@@ -33,6 +33,7 @@
 #include "kinematics.h"
 #include "arm_jobs_tests.h"
 #include "loose_scene_tests.h"
+#include "control_part_tests.h"
 #include "openable_part_tests.h"
 #include "part_touches_tests.h"
 #include "math3d.h"
@@ -3570,6 +3571,7 @@ int main(int argc, char** argv) {
         {"recorded", [&] { testRecordedWorlds(scratch); }},
         {"touches", [&] { testPartTouches(); }},
         {"openable", [&] { testOpenableParts(scratch); }},
+        {"control part", [&] { testControlParts(scratch); }},
         {"session", [&] { testSession(scratch); }},
     };
     // Without words all of them run, and otherwise those whose name one of the words is in.

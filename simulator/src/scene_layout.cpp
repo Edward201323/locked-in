@@ -5,6 +5,7 @@
 #include <iterator>
 #include <tuple>
 
+#include "control_part.h"
 #include "openable_part.h"
 #include "scene.h"
 
@@ -31,7 +32,7 @@ auto savedValuesOf(const Part& part) {
                  part.upMetres, part.color.hue, part.color.strength, part.color.brightness, part.isPainted, part.hasGrid,
                  part.isAnchored, part.densityKgPerM3, part.friction, part.bounce, part.look, part.opening.share,
                  part.opening.moves, part.opening.hingeSide, part.opening.color.hue, part.opening.color.strength,
-                 part.opening.color.brightness),
+                 part.opening.color.brightness, part.resistance),
         valuesOf(part.sizeMetres), valuesOf(part.turnDegrees));
 }
 
@@ -102,6 +103,10 @@ double reachInPartsAxes(const Part& part, Vec3 direction) {
         case PartShape::CabinetWithDoor:
         case PartShape::CabinetWithDrawer:
             return farthestOf(cornersOf(part), direction);
+        case PartShape::Button:
+        case PartShape::Switch:
+        case PartShape::Knob:
+            return reachOfControl(part, direction);
         case PartShape::Stl:
             return farthestOf(part.stl->welded, stretchOf(part), direction);
         case PartShape::Table: {
@@ -245,6 +250,9 @@ Range allowedSideOf(const Part& part, int axis) {
 }
 
 Vec3 sizeWithSide(const Part& part, int axis, double metres) {
+    if (isControl(part)) {
+        return axis == 2 ? part.sizeMetres : Vec3{metres, metres, part.sizeMetres.z};
+    }
     Vec3 size = part.sizeMetres;
     if (part.keepsProportions) size = size * (metres / alongAxis(size, axis));
     alongAxis(size, axis) = metres;
@@ -277,12 +285,25 @@ double Range::nearestTo(double value) const {
 Range sideRangeOf(const Part& part, int axis) {
     if (part.shape == PartShape::Table) return axis == 2 ? kTableHeightMetres : kTableSideMetres;
     if (isOpenable(part)) return {alongAxis(smallestSizeOf(part), axis), kContainerSideMetres.high};
+    if (const auto kind = controlKindOf(part.shape)) {
+        const physics::ControlRange sizes = physics::sizesOf(*kind);
+        return {alongAxis(baseOfControl(*kind, sizes.least), axis), alongAxis(baseOfControl(*kind, sizes.most), axis)};
+    }
     return part.shape == PartShape::Cup || part.shape == PartShape::Bin ? kContainerSideMetres : kPartSideMetres;
+}
+
+Range resistanceRangeOf(const Part& part) {
+    const auto kind = controlKindOf(part.shape);
+    if (!kind) return {0, 0};
+    const physics::ControlRange resistances = physics::resistancesOf(*kind);
+    return {resistances.least, resistances.most};
 }
 
 void giveUsualMaterial(Part& part) {
     const bool isTable = part.shape == PartShape::Table;
-    part.isAnchored = isTable;
+    const auto control = controlKindOf(part.shape);
+    part.isAnchored = isTable || control;
+    if (control) part.resistance = physics::resistancesOf(*control).common;
     makeOf(part, isTable ? kOak : kPlastic);
 }
 
@@ -344,6 +365,10 @@ double volumeCubicMetres(const Part& part) {
         case PartShape::CabinetWithDoor:
         case PartShape::CabinetWithDrawer:
             return volumeOf(formOf(part));
+        case PartShape::Button:
+        case PartShape::Switch:
+        case PartShape::Knob:
+            return volumeOf(controlFormOf(part));
         case PartShape::Stl: {
             const Vec3 stretch = stretchOf(part);
             return part.stl->body.get().massPerDensity.kg * stretch.x * stretch.y * stretch.z;

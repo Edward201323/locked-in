@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 
+#include "../moving_piece.h"
 #include "../openable_part.h"
 
 namespace {
@@ -93,7 +94,7 @@ bool Placement::areInsideEachOther(const Part& a, const Part& b) {
 }
 
 bool Placement::isInFloor(const Part& part) {
-    const bool canReachIn = part.shape == PartShape::Robot || isOpenable(part);
+    const bool canReachIn = part.shape == PartShape::Robot || hasMovingPiece(part);
     return canReachIn && lowestOf(bodies_.bodyOf(part)) < 0;
 }
 

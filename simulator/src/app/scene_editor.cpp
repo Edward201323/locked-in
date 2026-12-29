@@ -5,6 +5,8 @@
 #include <iterator>
 #include <set>
 
+#include "../control_part.h"
+#include "../moving_piece.h"
 #include "../openable_part.h"
 #include "../styles/studio/light_rig.h"
 
@@ -77,6 +79,13 @@ ShapeStart startOf(PartShape shape) {
             return {"door-cabinet", {0.12, 0.12, 0.10}};
         case PartShape::CabinetWithDrawer:
             return {"drawer-cabinet", {0.12, 0.12, 0.10}};
+        case PartShape::Button:
+        case PartShape::Switch:
+        case PartShape::Knob: {
+            const physics::ControlKind kind = *controlKindOf(shape);
+            const char* const name = shape == PartShape::Button ? "button" : shape == PartShape::Switch ? "switch" : "knob";
+            return {name, baseOfControl(kind, physics::sizesOf(kind).common)};
+        }
         case PartShape::Table:
             return {"table", kNewTableMetres};
         case PartShape::Robot:
@@ -518,13 +527,14 @@ bool SceneEditor::addPlaced(const std::string& name, const std::optional<Part>& 
 // one that opens: from the arm they are that far apart.
 std::optional<Part> SceneEditor::inReachOf(const Part& arm, Part part) {
     // From where the arm stands to the middle of a new one. Its fingers follow a door and a drawer towards itself, but a lid away.
-    const Range reachMetres = part.shape == PartShape::BoxWithLid ? Range{0.33, 0.37} : Range{0.42, 0.47};
+    const Range reachMetres = isControl(part) ? Range{0.19, 0.24} : part.shape == PartShape::BoxWithLid ? Range{0.33, 0.37} : Range{0.42, 0.47};
     const Range kPanDegrees{-95, 95};  // It turns by 110, and needs some of that for a handle at the side.
-    const double kApartDegrees = 45;
+    const double kApartDegrees = 45, kControlsApartDegrees = 20;
     const auto degreesAt = [&](double x, double y) { return std::round(std::atan2(y - arm.yMetres, x - arm.xMetres) / kRadiansPerDegree); };
     const auto isBesideOthers = [&](double degrees) {
         return std::none_of(layout_.parts.begin(), layout_.parts.end(), [&](const Part& other) {
-            return isOpenable(other) && std::fabs(std::remainder(degreesAt(other.xMetres, other.yMetres) - degrees, 360)) < kApartDegrees;
+            const double apart = isControl(part) && isControl(other) ? kControlsApartDegrees : kApartDegrees;
+            return hasMovingPiece(other) && std::fabs(std::remainder(degreesAt(other.xMetres, other.yMetres) - degrees, 360)) < apart;
         });
     };
     Placement::Wishes wishes;
@@ -556,7 +566,7 @@ std::optional<Part> SceneEditor::newPartOf(PartShape shape) {
         placement_.setArmJoints(armOnScreen_.modelJoints);
     }
     if (shape != PartShape::Table && shape != PartShape::Robot) part.color = nextColor();
-    if (isOpenable(part)) {
+    if (hasMovingPiece(part)) {
         while (isSameColor(part.color, kColorOfFrame)) part.color = nextColor();
         part.opening.color = std::exchange(part.color, kColorOfFrame);
     }
@@ -569,7 +579,9 @@ bool SceneEditor::addWhereItIsUseful(const Part& part) {
     Place near = kNearFrontCorner;
     if (part.followsArm) near = {armAtStart.xMetres, armAtStart.yMetres};
     if (part.robot && arm) near = {arm->xMetres + kBesideArm.x, arm->yMetres + kBesideArm.y};
-    return isOpenable(part) ? addPlaced(part.name, inReachOf(arm ? *arm : armAtStart, part)) : addPart(part, near.x, near.y);
+    if (!hasMovingPiece(part)) return addPart(part, near.x, near.y);
+    const std::optional<Part> placed = inReachOf(arm ? *arm : armAtStart, part);
+    return !placed && isControl(part) ? addPart(part, near.x, near.y) : addPlaced(part.name, placed);
 }
 
 void SceneEditor::addShape(PartShape shape) {

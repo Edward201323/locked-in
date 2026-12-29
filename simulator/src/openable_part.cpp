@@ -29,11 +29,6 @@ Vec3 smallestSizeOf(const Part& part) {
     return physics::smallestSizeOf(*openableKindOf(part.shape), wallMetres(part));
 }
 
-physics::Pose movingPoseOf(const Part& part) {
-    const physics::OpenableForm form = formOf(part);
-    return physics::openedBy(form, part.opening.share * form.highest);
-}
-
 std::vector<Vec3> cornersOf(const Part& part) {
     const physics::OpenableForm form = formOf(part);
     const physics::Pose at = physics::openedBy(form, part.opening.share * form.highest);

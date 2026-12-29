@@ -2,6 +2,9 @@
 
 #include <cmath>
 
+#include "control_mesh.h"
+#include "control_part.h"
+#include "moving_piece.h"
 #include "openable_part.h"
 
 namespace {
@@ -51,6 +54,29 @@ Material drawn(const Part& part, const PartColor& ownColor, Vec3 size) {
     return {color * kWhitestPaint, look.roughness, look.metallic, look.pattern, alongLongestSide(size), gridOf(part)};
 }
 
+
+const Vec3 kLitColor{0.16, 0.93, 0.36}, kUnlitColor{0.17, 0.20, 0.19};
+const Vec3 kDarkPointer{0.10, 0.10, 0.11}, kPalePointer{0.95, 0.95, 0.93};
+
+Material pointerOn(const Material& knob) {
+    const double kHalfBright = 0.5;
+    const double brightness = 0.299 * knob.color.x + 0.587 * knob.color.y + 0.114 * knob.color.z;
+    return {brightness > kHalfBright ? kDarkPointer : kPalePointer, 0.5, 0};
+}
+
+std::vector<PartLook> looksOfControl(const Part& part) {
+    const physics::ControlForm form = controlFormOf(part);
+    const Mat4 moved = matrixOf(movingPoseOf(part));
+    const Material moving = drawn(part, part.opening.color, form.moving.size);
+    std::vector<PartLook> looks = {{meshKeyOf(part), {}, drawn(part, part.color, part.sizeMetres)}, {meshKeyOf(part, PieceOfPart::Moving), moved, moving}};
+    if (part.shape == PartShape::Knob) looks.push_back({meshKeyOf(part, PieceOfPart::Pointer), moved, pointerOn(moving)});
+    const std::vector<ControlLight> lights = lightsOf(form);
+    for (size_t i = 0; i < lights.size(); ++i) {
+        looks.push_back({meshKeyOf(part, PieceOfPart::Light), translation(lights[i].middle), materialOfLight(part, static_cast<int>(i), part.opening.share)});
+    }
+    return looks;
+}
+
 }
 
 std::optional<Vec3> paintOfPrintedPieces(const Part& robot) {
@@ -72,7 +98,13 @@ Material materialOfGround(const Part& table) {
     return drawn(table, table.color, tableFormOf(table.sizeMetres).top.size);
 }
 
+Material materialOfLight(const Part& part, int light, double share) {
+    const bool isLit = angleOf(part, share) > lightsOf(controlFormOf(part)).at(light).litAbove;
+    return {isLit ? kLitColor : kUnlitColor, 0.35, 0};
+}
+
 std::vector<PartLook> looksOf(const Part& part) {
+    if (isControl(part)) return looksOfControl(part);
     if (part.shape == PartShape::Table && tableFormOf(part.sizeMetres).isOpenBelow()) {
         Material top = materialOfGround(part);
         if (top.pattern == Pattern::Linoleum) top.pattern = Pattern::None;

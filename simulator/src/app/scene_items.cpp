@@ -7,7 +7,7 @@
 #include <string>
 #include <utility>
 
-#include "../openable_part.h"
+#include "../moving_piece.h"
 #include "../part_looks.h"
 #include "../shapes.h"
 
@@ -118,11 +118,13 @@ void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& mes
             continue;
         }
         const Mat4 place = worldFromPart(part, layout.floorZ);
+        int lights = 0;
         for (const PartLook& look : looks) {
             const MeshHandle mesh = meshOf(look.mesh, part);
             const Mat4 asPlaced = place * look.partFromMesh;
             items.parts.push_back(
-                {part.id, {*mesh, asPlaced, look.material, isGround ? Role::TableStand : Role::Object, mesh}, look.partFromMesh, asPlaced, -1, look.mesh.piece});
+                {part.id, {*mesh, asPlaced, look.material, isGround ? Role::TableStand : Role::Object, mesh}, look.partFromMesh, asPlaced, -1, look.mesh.piece,
+                 look.mesh.piece == PieceOfPart::Light ? lights++ : 0});
         }
     }
 }
@@ -206,9 +208,13 @@ void moveParts(const ScenePhysics& physics, MeshList& meshes, SceneItems& items)
     items.robotJoints = physics.robotJoints();
     for (ItemOfPart& thing : items.parts) {
         const auto opened = items.opened.find(thing.partId);
-        if (thing.piece == PieceOfPart::Moving && opened != items.opened.end()) {
+        const bool goesWithWhatMoves = thing.piece == PieceOfPart::Moving || thing.piece == PieceOfPart::Pointer;
+        if (goesWithWhatMoves && opened != items.opened.end()) {
             thing.item.model = opened->second.place;
             continue;
+        }
+        if (thing.piece == PieceOfPart::Light && opened != items.opened.end()) {
+            thing.item.material = materialOfLight(*items.shown.find(thing.partId), thing.light, opened->second.share);
         }
         const auto links = linksOfRobot.find(thing.partId);
         if (links == linksOfRobot.end() && !items.moved.count(thing.partId)) continue;
