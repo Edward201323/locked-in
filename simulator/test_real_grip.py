@@ -94,7 +94,7 @@ def world(folder: pathlib.Path, name: str) -> None:
     Y.write_scene(folder, name, [R.box("box", (SIDE,) * 3, FROM, turn=(0, 0, turn)), O.opens(O.DOOR, DOOR.size, tuple(map(float, DOOR.middle[:2])), float(DOOR.turn.as_euler("zyx", degrees=True)[0]), hinge="left")], usual=(Y.ARM, O.WIDE_TABLE))
 
 
-FOLLOW = ["click-on Arm", "click-on Follow live arm", "wait-for source Live 5"]
+FOLLOW = [*M.OPEN_REAL_ARM, "click-on Follow live arm", "wait-for source Live 5"]
 
 
 def looked_at(seconds: float) -> list[str]:
@@ -119,7 +119,7 @@ def carries_a_box_and_opens_a_door(c, root, port):
     pretend(folder, samples)
     world(folder, "box and door")
     run = M.simulate(folder, port, [*R.ON_SCREEN_ONLY, *Y.open_scene("box and door"), "state start", "click-on Play physics", *FOLLOW, *looked_at(moments["door let go"] + 0.5),
-                                    "click-on Home", "click-on Reset", "wait 0.2", "state stopped", "quit"], M.STUDIO)
+                                    "click-on Reset", "wait 0.2", "state stopped", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("nothing is sent to the real arm", all(state["motors_on"] == "0" for state in run.states.values()), run["start"]["edit_real_arm"])
     states = {"start": run["start"], **at_moments(run, samples, moments)}
@@ -133,7 +133,7 @@ def carries_a_box_and_opens_a_door(c, root, port):
     c("... and carried", math.dist((box["carried"].x, box["carried"].y), TO) < 0.01 and box["carried"].z - box["start"].z > 0.06, box["carried"])
     c("... and put down", math.dist((box["let go"].x, box["let go"].y), TO) < 0.01 and abs(box["let go"].z - box["start"].z) < 0.001 and box["let go"].upright() < 0.5, (box["start"], box["let go"]))
     c("the jaw is where the real one is as soon as nothing is between the fingers", max(abs(jaw[name] - real[name]) for name in ("above", "around", "opened", "let go")) * 122.2 < 0.5, (jaw, real))
-    c("the other joints are where they are measured", max(max(R.behind(states[name])) for name in ("held", "lowered")) < 0.5, [R.behind(states[name]) for name in ("held", "lowered")])
+    c("the other joints are where they are measured", max(max(R.behind(states[name], "last_sample")) for name in ("held", "lowered")) < 0.5, [R.behind(states[name], "last_sample") for name in ("held", "lowered")])
     whole, opened, left = O.share_of(O.DOOR, DOOR), O.openings(states["door opened"])[O.DOOR].now, O.openings(states["door let go"])[O.DOOR].now
     c("the door is opened by its handle", opened > 2 / 3 * whole, (opened, whole))
     c("... and stays open", left > 2 / 3 * whole, (left, whole))
@@ -165,8 +165,8 @@ def the_same_is_sent_while_it_holds(c, root, port):
         (folder / "streamer" / "play_on_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
         world(folder, "to carry")
         M.give_recordings_to(folder, "to carry")
-        run = M.simulate(folder, port, [*Y.open_scene("to carry"), *(["click-on Play physics", "wait 0.2"] if physics else []), "click-on Recordings", "click-on carry", "tick Move the real arm", "click-on Play", "click-on Switch the motors on and play",
-                                        "wait-for source ArmPlayback 5", *(step for n in range(26) for step in ("wait 0.4", f"state at_{n}")), "wait-for source None 40", "quit"], M.STUDIO, timeout=200)
+        run = M.simulate(folder, port, [*Y.open_scene("to carry"), *M.plays_on_arm("carry"), "wait-for source ArmPlayback 5", *(["click-on Play physics"] if physics else []),
+                                        *(step for n in range(26) for step in ("wait 0.4", f"state at_{n}")), "wait-for source None 40", "quit"], M.STUDIO, timeout=200)
         c.ran_clean(run)
         return [run[f"at_{n}"] for n in range(26)], *((folder / "streamer" / log).read_bytes() for log in ("heard.log", "sent.log"))
     (without, heard, goals), (states, heard_on, goals_on) = sent(False), sent(True)

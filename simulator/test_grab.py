@@ -66,7 +66,7 @@ def says_no(c, root, port):
     folder, opened = begin(root, "no", [block("wide", 0.18, 0.0, 0.07), block("far", 0.33, 0.12), block("stuck", 0.18, -0.12, anchored=True), block("left", 0.16, 0.12), block("middle", 0.16, 0.151), block("right", 0.16, 0.182),
                                         block("behind", 0.129, 0.151), block("before", 0.191, 0.151)])
     asked = [step for which in ("wide", "far", "middle") for step in (f"click-on {which}", "wait 0.1", "click-on Grab", "wait 0.6", f"state {which}")]
-    run = M.simulate(folder, port, [*opened, "state start", *asked, "click-on stuck", "wait 0.1", "state stuck", "click-on table", "wait 0.1", "state table", "click-on Workspace", "wait 0.1", "state none", "click-on Arm", "wait 0.1", "state arm_page", "quit"], M.STUDIO)
+    run = M.simulate(folder, port, [*opened, "state start", *asked, "click-on stuck", "wait 0.1", "state stuck", "click-on table", "wait 0.1", "state table", "click-on Workspace", "wait 0.1", "state none", "click-on SO-101", "wait 0.1", "click-on Grab a thing", "wait 0.1", "state arm_picked", "quit"], M.STUDIO)
     c.ran_clean(run)
     for which, words in (("wide", "wide is too wide: the gripper takes up to 6 cm."), ("far", "far is out of reach of a gripper that points down."), ("middle", "middle has no room beside it for the gripper.")):
         state = run[which]
@@ -74,7 +74,8 @@ def says_no(c, root, port):
         c(f"{which}: ... and nothing has moved, and physics is off again", state["arm_pose"] == run["start"]["arm_pose"] and not Y.moved_parts(run["start"], state) and state["physics"] == "off", (state["arm_pose"], state["physics"]))
     for which in ("stuck", "table", "none"):
         c(f"{which}: there is no Grab", "Grab" not in M.controls(run[which]), M.controls(run[which]))
-    c("the Arm page has the button, and says what to do first", "Grab" in M.controls(run["arm_page"]) and any("click it on the Home page" in text.words for text in M.texts(run["arm_page"])), M.controls(run["arm_page"]))
+    offered = [label.removeprefix("Grab ") for label in M.controls(run["arm_picked"]) if label.startswith("Grab ") and label != "Grab a thing"]
+    c("the arm has a button too, which lists what is loose and no more", offered == ["wide", "far", "left", "middle", "right", "behind", "before"], offered)
     out_of_it(c, run)
 
 
@@ -84,10 +85,10 @@ def is_ended_by_hand(c, root, port):
     begun = ["click-on Grab", "wait-for grab_at_work 1 5", "wait 0.6"]
     run = M.simulate(folder, port, [
         *opened, "click-on a", "wait 0.1", "state start", *begun, "state on_its_way", "click-on Reset", "wait 0.3", "state reset",
-        *begun, "click-on Arm", "wait 0.1", "slide Wrist roll 0.3", "wait 0.1", "state slid", "wait 1.5", "state slid_later", "click-on Home", "click-on Reset", "wait 0.2",
+        *begun, "click-on SO-101", "wait 0.1", "slide Wrist roll 0.3", "wait 0.1", "state slid", "wait 1.5", "state slid_later", "click-on Reset", "wait 0.2", "click-on a", "wait 0.1",
         *begun, "click-on Stop grabbing", "wait 0.3", "state stopped", "wait 1", "state stopped_later", "click-on Reset", "wait 0.2",
-        "click-on Grab", HELD, "state held", "click-on Arm", "wait 0.1", "slide Shoulder pan 0.62", "wait 2.5", "state carried", "shot carried", "click-on Let go", FREE, "wait 0.8", "state down",
-        "click-on Home", "click-on Reset", "wait 0.3", "state undone", "quit"], M.STUDIO)
+        "click-on Grab", HELD, "state held", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.62", "wait 2.5", "state carried", "shot carried", "click-on Let go", FREE, "wait 0.8", "state down",
+        "click-on Reset", "wait 0.3", "state undone", "click-on Grab a thing", "wait 0.1", "click-on Grab b", HELD, "state from_the_arm", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("it is on its way", run["on_its_way"]["grab_at_work"] == "1" and run["on_its_way"]["status"] == "SO-101 grabs a.", run["on_its_way"]["status"])
     c("Reset ends it, and all is back to the last digit", run["reset"]["grab"] == "nothing" and run["reset"]["physics"] == "off" and not Y.moved_parts(run["start"], run["reset"]), run["reset"]["grab"])
@@ -100,6 +101,7 @@ def is_ended_by_hand(c, root, port):
     c("what is held goes along with the sliders", run["carried"]["grab"] == "holding" and carried.from_(held) > 0.04, (held, carried))
     c("Let go puts it down where the arm is by then", run["down"]["grab"] == "nothing" and math.hypot(down.x - carried.x, down.y - carried.y) < 0.02 and abs(down.z - Y.places(run["start"])["a"].z) < 1e-3 and down.upright() < 1, (carried, down, run["down"]["status"]))
     c("Reset takes all of it back", not Y.moved_parts(run["start"], run["undone"]), "")
+    c("from the arm's own button it grabs what is picked in the list", run["from_the_arm"]["grab"] == "holding" and run["from_the_arm"]["grab_thing"] == "b", (run["from_the_arm"]["grab"], run["from_the_arm"]["grab_thing"]))
     out_of_it(c, run)
 
 
@@ -124,11 +126,11 @@ def the_chosen_arm(c, root, port):
 
 def nothing_of_it_reaches_the_real_arm(c, root, port):
     """On pretend servos. With "Move the real arm" on, or while the real arm is in use, Grab is off and says why. After it, the scripts that move the real arm
-    are told the same, byte for byte, as if nothing had been grabbed, and a recording that is made with the sliders begins at rest."""
+    are told the same, byte for byte, as if nothing had been grabbed, and a recording that is made then begins at rest."""
     slides = [step for name, to in (("Elbow", 0.4), ("Shoulder pan", 0.6)) for step in (f"slide {name} {to}", "wait 4")]
-    drive = ["click-on Arm", "tick Move the real arm", "wait 0.1", "state ticked", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait-for have_ranges 1 5", "wait 0.5",
-             "click-on Home", "wait 0.1", "state driving", "click-on Arm", *slides, "click-on Done", "wait-for source None 30", "untick Move the real arm"]
-    record = ["click-on Recordings", "click-on + New recording", "wait 0.1", "click-on Use the real arm", "click-on Start", "wait 5", "state recording", "key space", "wait-for source None 30"]
+    drive = [*M.OPEN_REAL_ARM, "tick Move the real arm", "wait 0.1", "click-on a", "wait 0.1", "state ticked", "click-on SO-101", "wait 0.1", "slide Elbow 0.5", "wait 0.1", "click-on Switch the motors on", "wait-for have_ranges 1 5", "wait 0.5",
+             "click-on a", "wait 0.1", "state driving", "click-on SO-101", "wait 0.1", *slides, "click-on Stop: back to rest", "wait-for source None 30", "untick Move the real arm"]
+    record = ["click-on Record the world", "wait 2", "state recording", "key space", "wait 0.6"]
 
     def told(name: str, first: list) -> tuple:
         folder, opened = begin(root, name, [block("a", 0.18, 0.0)])

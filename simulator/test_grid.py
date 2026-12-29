@@ -54,8 +54,8 @@ def each_thing_has_its_own(c, root, port):
     folder, opened = begin(root, "kept", [thing("block", "box", (5, 5, 5), (25, -20, TOP))])
     again = M.simulate(folder, port, [
         *opened, "click-on block", "wait 0.1", "key g", "click-on Copy", "wait 0.1", "state copied", "click-on SO-101", "wait 0.1", "state arm", "key g", "wait 0.1", "state arm_g", "click-on Workspace", "wait 0.1", "key g", "wait 0.1", "state no_pick",
-        "click-on View", "wait 0.1", "state view_page", "click-on Home", "click-on Workspace", M.SCENE_NAME, "wait 0.1", "type ^kept", "click-on Save", "wait 0.1", M.READ, "state saved",
-        "click-on Play physics", "wait 0.2", "key g", "wait 0.1", "state playing", "click-on Reset", "wait 0.1", *M.NEW, "state new", *Y.open_scene("kept"), "state opened", "quit"], M.STUDIO)
+        "click-on View", "wait 0.1", "state view_page", "click-on Home", "click-on Workspace", *M.save_as("kept"), "state saved",
+        "click-on Play physics", "wait 0.2", "state playing", "key g", "wait 0.1", "state changed", "click-on Undo", "wait 0.1", *M.NEW, "state new", *Y.open_scene("kept"), "state opened", "quit"], M.STUDIO)
     c.ran_clean(again)
     c("none is on at first", not grids(run, "start"), run["start"]["grids"])
     for name in names:
@@ -67,7 +67,7 @@ def each_thing_has_its_own(c, root, port):
     c("an SO-101 has no box for it, and G says so", M.GRID not in M.controls(again["arm"]) and again["arm_g"]["status"] == "An SO-101 has no grid." and grids(again, "arm_g") == grids(again, "copied"), again["arm_g"]["status"])
     c("with nothing picked G switches that of the first table", grids(again, "no_pick") == grids(again, "copied") | {"table"}, grids(again, "no_pick"))
     c("the View page has none any more", not any("grid" in words for words in M.controls(again["view_page"])), M.controls(again["view_page"]))
-    c("while physics is on it is locked, like the rest of the world", grids(again, "playing") == grids(again, "saved") and again["playing"]["status"] == "While physics is on, the world cannot be changed. Reset physics first.", again["playing"]["status"])
+    c("while physics is on G resets it and then switches, like every change of the world", again["playing"]["physics"] == "playing" and again["changed"]["physics"] == "off" and grids(again, "changed") == grids(again, "saved") - {"table"}, (again["changed"]["physics"], grids(again, "changed")))
     c("a new world has none", not grids(again, "new"), grids(again, "new"))
     c("saved and opened again they are as they were", grids(again, "opened") == grids(again, "saved") == grids(again, "no_pick") and again["opened"]["scene_unsaved"] == "0", (grids(again, "saved"), grids(again, "opened")))
 

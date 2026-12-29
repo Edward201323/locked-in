@@ -45,7 +45,7 @@ def arms_keep_their_colors(c, root, port):
     folder = M.make_folder(root, "arms", {})
     Y.write_scene(folder, "two", [], usual=TWO_ARMS)
     run = M.simulate(folder, port, [
-        *Y.open_scene("two"), "state opened_old", f"click-on {ONE}", "click-on Red", "wait 0.1", "state red", f"click-on {ONE}", f"click-on {ONE}", f"click-on {OTHER}", "click-on Blue", "wait 0.1", "state both", "shot menu", "wait 0.2",
+        *Y.open_scene("two"), "state opened_old", f"click-on {ONE}", "click-on Red", "wait 0.1", "state red", f"click-on {OTHER}", "click-on Blue", "wait 0.1", "state both", "shot menu", "wait 0.2",
         "click-on Undo", "wait 0.1", "state undone", "click-on Blue", "click-on Copy", "wait 0.1", "state copied", "click-on Plain", "wait 0.1", "state copy_plain", "click-on Undo", "click-on Undo",
         "click-on More colors", "slide Hue 0.4", "wait 0.1", "state own_hue", "click-on Undo", "wait 0.1", "state before_saving", *O.MENU_TOP, *M.save_as("colored"), "state saved", *M.NEW, "wait 0.1", "state new", *M.open_world("colored"), "state opened",
         f"click-on {ONE}", "wait 0.1", "click-on Copy", "wait 0.1", "state copied_first", "click-on Undo", *M.save_as("again"), "quit"], M.STUDIO)
@@ -132,7 +132,7 @@ def mass_that_cannot_be(c, root, port):
     run = M.simulate(folder, port, [
         *Y.open_scene("one"), "click-on block", "wheel 1000 600 -400", "wait 0.2", "state start", f"click-on {MASS}", "type ^5000", "wait 0.1", "state typing", "key enter", "wait 0.3", "state too_heavy", "shot too-heavy", "wait 0.2",
         *M.typed(MASS, "0.1"), "wait 0.2", "state too_light", *M.typed(MASS, "100"), "wait 0.2", "state taken", *M.typed("Part width", "8"), "wait 0.2", "state wider", "click-on Undo", "click-on Undo", "wait 0.2", "state undone",
-        "slide Mass (g) 1", "wait 0.1", "state heaviest", "slide Mass (g) 0", "wait 0.1", "state lightest", "click-on Undo", "wait 0.1", "state slid_back",
+        "slide Mass 1", "wait 0.1", "state heaviest", "slide Mass 0", "wait 0.1", "state lightest", "click-on Undo", "wait 0.1", "state slid_back",
         *O.MENU_TOP, "click-on round", "wheel 1000 600 -400", "wait 0.2", f"click-on {MASS}", "type ^50", "wait 0.1", "state round_typed", "key esc", "wait 0.1", "state round_left", *M.typed(MASS, "0"), "wait 0.1", "state weightless",
         *O.MENU_TOP, "click-on speck", "wheel 1000 600 -400", "wait 0.2", "state speck", f"click-on {MASS}", "wait 0.1", "state speck_after", *O.MENU_TOP, "click-on table", *M.typed(MASS, "25000"), "wait 0.1", "state table",
         *O.MENU_TOP, f"click-on {ONE}", "wait 0.1", "state arm", "quit"], M.STUDIO)
@@ -160,8 +160,8 @@ def mass_that_cannot_be(c, root, port):
     for state in ("start", "too_heavy", "speck", "table"): M.is_tidy(c, state, run[state])
 
 
-def locked_with_the_thing(c, root, port):
-    """Neither can be changed while physics is on, nor those of the arm and its table while the arm, here a pretend one, is at work."""
+def changed_while_it_plays(c, root, port):
+    """While physics is on both can be changed, which resets it first. Those of the arm and its table cannot while the real arm, here a pretend one, is at work."""
     folder = M.make_folder(root, "locked", {"wave": M.wave(20)})
     Y.write_scene(folder, "one", [Y.part("block", "box", (0.04,) * 3, (0.30, -0.10, Y.TABLE_TOP))], usual=(L.robot(anchored=True), BARE_TABLE))
     M.give_recordings_to(folder, "one")
@@ -171,21 +171,23 @@ def locked_with_the_thing(c, root, port):
     row = (label.top + label.bottom) / 2
     pull = f"drag {label.left + 130:.0f} {row:.0f} {label.left + 210:.0f} {row:.0f}"
     run = M.simulate(folder, port, [
-        *Y.open_scene("one"), "state start", "click-on Play physics", "wait 0.1", "state playing", f"click-on {ONE}", "click-on Red", f"click-on {ONE}", "click-on block", "wheel 1000 600 -400", "wait 0.2", pull, "wait 1.6", f"click-on {MASS}", "type ^55", "key enter", "wait 0.1", "state tried",
-        "click-on Reset", "wait 0.1", pull, "wait 1.6", "state pulled", "click-on Undo", "wait 0.1", "state again", *O.MENU_TOP,
-        "click-on Recordings", "click-on wave", "tick Move the real arm", "click-on Play", "click-on Switch the motors on and play", "wait 2.5", "click-on Home", "state at_work", f"click-on {ONE}", "click-on Red", f"click-on {ONE}", "click-on table", f"click-on {MASS}", "type ^25000", "key enter", "wait 0.1", "state at_work_tried",
+        *Y.open_scene("one"), "state start", f"click-on {ONE}", "click-on Play physics", "wait 0.1", "state playing", "click-on Red", "wait 0.1", "state painted",
+        "click-on block", "click-on Play physics", "wait 0.1", "state playing_again", f"click-on {MASS}", "type ^55", "key enter", "wait 0.1", "state weighed", "click-on Undo", "click-on Undo", "wait 0.1", "state undone",
+        "wheel 1000 600 -400", "wait 0.2", pull, "wait 1.6", "state pulled", "click-on Undo", "wait 0.1", "state again", *O.MENU_TOP,
+        *M.plays_on_arm(), "wait 2.5", "state at_work", "click-on Red", "wait 0.1", "click-on table", f"click-on {MASS}", "type ^25000", "key enter", "wait 0.1", "state at_work_tried",
         "click-on Stop: back to rest", "wait-for motors_on 0 30", *O.MENU_TOP, f"click-on {ONE}", "click-on Red", "wait 0.1", "state free", "quit"], M.STUDIO, timeout=150)
     c.ran_clean(run)
     same = lambda a, b: run[a]["materials"] == run[b]["materials"] and colors(run[a]) == colors(run[b]) and run[a]["undo_steps"] == run[b]["undo_steps"]
-    c("physics is on", run["tried"]["physics"] == "playing", run["tried"]["physics"])
-    c("while physics is on neither changes", same("tried", "start"), (run["tried"]["materials"], colors(run["tried"])))
-    c("... and then the slider moves the mass", M.materials(run["pulled"])["block"].mass > 0.045, M.materials(run["pulled"])["block"])
+    c("while physics is on the arm can be painted, which resets it", run["playing"]["physics"] == "playing" and run["painted"]["physics"] == "off" and colors(run["painted"])[ONE] == RED, (run["painted"]["physics"], colors(run["painted"])))
+    c("... and a mass be typed in", run["playing_again"]["physics"] == "playing" and run["weighed"]["physics"] == "off" and abs(M.materials(run["weighed"])["block"].mass - 0.055) < 1e-9, (run["weighed"]["physics"], M.materials(run["weighed"])["block"]))
+    c("... each in one step to undo", same("undone", "start"), (run["undone"]["materials"], colors(run["undone"])))
+    c("the slider moves the mass", M.materials(run["pulled"])["block"].mass > 0.045, M.materials(run["pulled"])["block"])
     c("the pretend arm is at work", run["at_work_tried"]["motors_on"] == "1", run["at_work_tried"]["motors_on"])
     c("while it is, neither its color nor its table's mass changes", same("at_work_tried", "at_work"), (run["at_work_tried"]["materials"], colors(run["at_work_tried"])))
     c("afterwards it can be painted", colors(run["free"])[ONE] == RED, colors(run["free"]))
 
 
-SCENARIOS = [arms_keep_their_colors, mass_of_each_shape, mass_of_what_opens, mass_that_cannot_be, locked_with_the_thing]
+SCENARIOS = [arms_keep_their_colors, mass_of_each_shape, mass_of_what_opens, mass_that_cannot_be, changed_while_it_plays]
 
 
 if __name__ == "__main__":

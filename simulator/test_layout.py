@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""The layout of the menu, in the real program: that what was wished for it holds. Needs no arm; about three minutes.
+
+    python simulator/test_layout.py            # everything
+    python simulator/test_layout.py keep       # only the scenarios whose name contains one of these
+    python simulator/test_layout.py -v         # list every check
+
+It works as test_menu.py does, and takes its helpers from there. How a change of the world resets physics is tried one by one in test_play.py, the
+arrows in test_placing.py, and the question before the real arm's motors go on in test_menu.py.
+"""
+import math
+import pathlib
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import test_arms as A  # noqa: E402
+import test_menu as M  # noqa: E402
+import test_play as Y  # noqa: E402
+import test_play_arm as R  # noqa: E402
+
+SIZES = ((1280, 800), (900, 600))
+AT_THE_THING = {"Copy", "Delete", "Anchor", "Put down", "Grab"}
+
+
+def written(state: dict, words: str, in_view=False) -> list:
+    """Where these words stand, in the menu or over the 3D view."""
+    wide = M.number(state, "view_width")
+    everywhere = [M.TextNow(text) for text in state["texts"].split("|") if text]
+    return [text for text in everywhere if text.words == words and (text.left < wide) == in_view]
+
+
+def shows_key(state: dict, words: str, key: str) -> bool:
+    """Whether the key stands right behind the words, on the same button."""
+    return any(abs(one.top - other.top) < 6 and 0 <= other.left - one.right < 12 for one in written(state, words) for other in written(state, key))
+
+
+def four_pages(c, root, port):
+    """Home, Toolbox, World and View, and the keys behind "?". All that belongs to an arm stands in its Properties, and what has a key shows it."""
+    folder = M.make_folder(root, "pages", {"wave": M.wave(4)})
+    for size in SIZES:
+        what = f"{size[0]} x {size[1]}"
+        run = M.simulate(folder, port, [
+            "wait 0.3", "state home", *M.PICK_ARM, "click-on Real arm", "wait 0.1", "state arm", "click-on Recording", "wait 0.1", "state recording", "click-on Toolbox", "wait 0.1", "state toolbox", "click-on World", "wait 0.1", "state world",
+            "click-on View", "wait 0.1", "state view", "click-on Keys", "wait 0.1", "state keys", "quit"], M.STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        rail = M.RAIL.split("|")
+        c(f"{what}: the rail has four pages, the keys and nothing else to open", [name for name in rail if name not in ("Hide menu", "Show menu")] == ["Home", "Toolbox", "World", "View", "Keys"], rail)
+        c(f"{what}: the button of the keys is a question mark", bool(written(run["home"], "?")), M.texts(run["home"])[-8:])
+        arm = M.controls(run["arm"])
+        c(f"{what}: an arm has all that is its own: what it does, its sliders, its colors, its place and the real arm",
+          {"Hold still", "Sliders", "Recording", *M.SERVOS.split("|"), "Grab a thing", "Back to rest", "Wrist view (5)", "Red", "Part X", "Anchored", *M.REAL_ARM.split("|")} <= set(arm), arm)
+        c(f"{what}: ... and its recording in the place of the sliders", {"wave", "Loop"} <= set(M.controls(run["recording"])) and "Elbow" not in M.controls(run["recording"]), M.controls(run["recording"]))
+        for page in ("home", "toolbox", "world", "view"):
+            c(f"{what}, {page}: nothing of the arm's stands elsewhere", not {*M.SERVOS.split("|"), *M.REAL_ARM.split("|")} & set(M.controls(run[page])), M.controls(run[page]))
+        keys = {"home": {"Play": "Space", "Undo": "Cmd Z", "Save": "Cmd S"}, "world": {"Play": "Space", "Save": "Cmd S"}, **({"arm": {"Wrist view": "5"}} if size == SIZES[0] else {}),
+                "view": {"Home": "1", "Front": "2", "Side": "3", "Top": "4", "Wrist": "5", "Picture": "P", "Video": "V"}}
+        for page, buttons in keys.items():
+            without = [words for words, key in buttons.items() if not shows_key(run[page], words, key)]
+            c(f"{what}, {page}: the buttons show their keys", not without, (without, M.texts(run[page])))
+        for name, state in run.states.items(): M.is_tidy(c, f"{what}, {name}", state)
+
+
+def beside_play(c, root, port):
+    """Speed and gravity stand right under Play, on each of the four pages, and work from there while physics is on."""
+    folder = M.make_folder(root, "beside", {})
+    Y.write_scene(folder, "drop", [Y.part("box", "box", (0.04,) * 3, (0.2, 0.1, 0.8))])
+    pages = ("Toolbox", "World", "View", "Home")
+    run = M.simulate(folder, port, [
+        *Y.open_scene("drop"), *(step for page in pages for step in (f"click-on {page}", "wait 0.1", f"state {page}")), "click-on Play physics", "wait 0.1", "click-on Speed", "click-on ¼×", "wait 0.1", "state slow", "click-on Reset",
+        "click-on Gravity like on", "wait 0.1", "state places", "click-on Moon", "wait 0.1", "state moon", "click-on Play physics", "wait 0.4", "state falls", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    for page in pages:
+        play, speed, gravity = (written(run[page], words) for words in ("Play", "Speed 1×", "Earth"))
+        if not c(f"{page}: all three are there, once each", [len(play), len(speed), len(gravity)] == [1, 1, 1], M.texts(run[page])[:12]): continue
+        c(f"{page}: ... side by side, right under Play", abs(speed[0].top - gravity[0].top) < 3 and 0 < speed[0].top - play[0].bottom < 40, (play[0], speed[0], gravity[0]))
+    c("time goes at the speed that is picked, and physics goes on", M.number(run["slow"], "time_speed") == 0.25 and run["slow"]["physics"] == "playing", (run["slow"]["time_speed"], run["slow"]["physics"]))
+    c("gravity is picked from a list of places", {"Earth", "Moon", "Jupiter"} <= set(M.controls(run["places"])), M.controls(run["places"]))
+    c("... and things fall by it", M.number(run["moon"], "gravity") == 1.6 and run["falls"]["physics"] == "playing", (run["moon"]["gravity"], run["falls"]["physics"]))
+
+
+def under_more(c, root, port):
+    """Friction, bounce and density are away until one asks for them, and then stay for the next thing."""
+    folder = M.make_folder(root, "more", {})
+    run = M.simulate(folder, port, ["wait 0.3", *M.BOX, "wait 0.1", "state shut", "click-on More", "wait 0.1", "state open", "slide Friction 0.9", "wait 0.1", "state changed", *M.BOX, "wait 0.1", "state next", "click-on More", "wait 0.1", "state shut_again", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    three = {"Friction", "Bounce", "Density"}
+    has = {name: three & set(M.controls(run[name])) for name in run.states}
+    c("at first there is the mass and no more", not has["shut"] and {"Mass", "Mass in grams", "More"} <= set(M.controls(run["shut"])), M.controls(run["shut"]))
+    c("More shows all three, and another click puts them away", has["open"] == three and not has["shut_again"], has)
+    c("they work there", M.materials(run["changed"])["box-1"].friction != M.materials(run["open"])["box-1"].friction, M.materials(run["changed"])["box-1"])
+    c("they stay for the next thing", has["next"] == three, has["next"])
+
+
+def next_free_name(c, root, port):
+    """A world without a name is saved under the next one that is free, whatever way it is saved, and no other is written over."""
+    folder = M.make_folder(root, "names", {})
+    clear = [M.SCENE_NAME, "wait 0.1", "type ^<", "key enter", "wait 0.1", M.READ]
+    run = M.simulate(folder, port, [
+        "wait 0.3", *M.BOX, "click-on Save", "wait 0.1", M.READ, "state from_home", *M.NEW, *M.BOX, "click-on World", *clear, "state from_field", "click-on New", "wait 0.1", "click-on Home", *M.BOX, "key cmd-s", "wait 0.1", M.READ, "state by_key", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    names = [run[name]["scene"] for name in ("from_home", "from_field", "by_key")]
+    c("the button, an empty name and the key each take the next free name", names == ["world-01", "world-02", "world-03"], (names, [run[name]["status"] for name in run.states]))
+    c("... and say so", run["from_field"]["status"] == "Saved world-02.", run["from_field"]["status"])
+    c("three worlds are on the disk", sorted(path.name for path in (folder / "scenes").iterdir()) == names, list((folder / "scenes").iterdir()))
+
+
+def box_of(state: dict, key: str) -> list[float]: return M.numbers(state, key)
+
+
+def overlap(a: list, b: list) -> float:
+    """Of two boxes on screen, each left, top, right and bottom."""
+    return max(min(a[2], b[2]) - max(a[0], b[0]), 0) * max(min(a[3], b[3]) - max(a[1], b[1]), 0)
+
+
+def beside_the_thing(c, root, port):
+    """The buttons for what is picked stand beside it in the scene: from every side, near and far, they are in the view and do not cover it. A click on one
+    does what it says, and never picks what is behind it."""
+    folder = M.make_folder(root, "thing", {})
+    things = [Y.part("near", "box", (0.05,) * 3, (0.30, 0.0, Y.TABLE_TOP)), Y.part("left", "box", (0.05,) * 3, (0.10, 0.28, Y.TABLE_TOP)), Y.part("right", "box", (0.05,) * 3, (0.10, -0.28, Y.TABLE_TOP)),
+              Y.part("high", "ball", (0.06,) * 3, (0.2, 0.15, 0.4)), Y.part("wall", "box", (0.02, 0.9, 0.9), (0.62, 0.0, 0.0), anchored=True)]
+    Y.write_scene(folder, "things", things)
+    names, views = [part.split('name="')[1].split('"')[0] for part in things[:4]] + ["SO-101"], {"1": "Home", "2": "Front", "3": "Side", "4": "Top"}
+    for size in SIZES:
+        what = f"{size[0]} x {size[1]}"
+        run = M.simulate(folder, port, [
+            *Y.open_scene("things"), *(step for key in views for step in (f"key {key}", M.THERE, *(step for name in names for step in (f"click-on {name}", "wait 0.1", f"state {key} {name}")))),
+            "key 1", M.THERE, "click-on Workspace", "wait 0.1", "state nothing", "quit"], M.STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        seen = 0
+        for key, view in views.items():
+            for name in names:
+                state = run[f"{key} {name}"]
+                buttons, thing = box_of(state, "buttons_at_thing"), box_of(state, "thing_on_screen")
+                wide, high = M.number(state, "view_width"), M.numbers(state, "window")[1]
+                if not c(f"{what}, {view}, {name}: it has its buttons", len(buttons) == 4, state["buttons_at_thing"]): continue
+                c(f"{what}, {view}, {name}: they are in the view", buttons[0] >= 0 and buttons[1] >= 0 and buttons[2] <= wide and buttons[3] <= high, (buttons, wide, high))
+                fills = overlap(thing, [0, 0, wide, high]) > 0.5 * wide * high
+                c(f"{what}, {view}, {name}: they do not cover it", overlap(buttons, thing) == 0 or fills, (buttons, thing))
+                seen += overlap(thing, [0, 0, wide, high]) > 0
+        c(f"{what}: most things were in the picture", seen > 0.7 * len(names) * len(views), seen)
+        c(f"{what}: with nothing picked there are none", not AT_THE_THING & set(M.controls(run["nothing"])) and run["nothing"]["buttons_at_thing"] == "", run["nothing"]["buttons_at_thing"])
+
+    first = M.simulate(folder, port, [*Y.open_scene("things"), "click-on near", "wait 0.1", "state near", "click-on high", "wait 0.1", "state high", "quit"], M.STUDIO)
+    c.ran_clean(first)
+
+    def press(name: str, words: str) -> str:
+        found = written(first[name], words, in_view=True)
+        middle = lambda a, b: f"{(a + b) / 2:.0f}"
+        return f"click {middle(found[0].left, found[0].right)} {middle(found[0].top, found[0].bottom)}" if found else "wait 0"
+    tries = {"Copy": "near", "Delete": "near", "Anchor": "near", "Put down": "high", "Grab": "near"}
+    run = M.simulate(folder, port, [
+        *Y.open_scene("things"), "state start", *(step for words, name in tries.items() for step in (f"click-on {name}", "wait 0.1", press(name, words), "wait 0.6", f"state {words}", *(["click-on Reset"] if words == "Grab" else ["click-on Undo"]), "wait 0.2")), "state end", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("Copy, pressed with the mouse, makes one more and picks it", len(M.things(run["Copy"])) == len(M.things(run["start"])) + 1 and run["Copy"]["picked"] not in M.things(run["start"]), run["Copy"]["picked"])
+    c("Delete takes it away", "near" not in M.things(run["Delete"]) and len(M.things(run["Delete"])) == len(M.things(run["start"])) - 1, run["Delete"]["parts"])
+    c("Anchor holds it, and is Unanchor then", M.materials(run["Anchor"])["near"].is_anchored and "Unanchor" in M.controls(run["Anchor"]), run["Anchor"]["materials"])
+    c("Put down lowers what hangs in the air", M.things(run["Put down"])["high"].place[2] < 5 < M.things(run["start"])["high"].place[2], M.things(run["Put down"])["high"].place)
+    c("Grab sends the arm to it", run["Grab"]["grab_at_work"] == "1" and run["Grab"]["grab_thing"] == "near", (run["Grab"]["grab"], run["Grab"]["status"]))
+    for words, name in tries.items():
+        c(f"{words}: the wall behind the button was not picked", run[words]["picked"] != "wall", run[words]["picked"])
+    c("each was undone in one step", run["end"]["parts"] == run["start"]["parts"] and run["end"]["materials"] == run["start"]["materials"], run["end"]["parts"])
+
+
+def keeps_how_it_ended(c, root, port):
+    """Keep makes where things rest now the new start, the arms and what is open too. One undo takes it back. Played again from there all stays."""
+    folder = M.make_folder(root, "keep", {"left": R.motion((1.5, [-50, *R.REST[1:]]), (0.5, [-50, *R.REST[1:]]))})
+    stack = [Y.part("bottom", "box", (0.05,) * 3, (0.30, 0.10, 0.10), (4, 0, 20), "Wood"), Y.part("top", "box", (0.04,) * 3, (0.30, 0.10, 0.22), (0, 5, 0), "Rubber"), Y.part("ball", "ball", (0.04,) * 3, (0.30, -0.20, 0.3), material="Rubber")]
+    Y.write_scene(folder, "falls", stack, usual=(*A.arms({A.ONE: ("recording", "left"), A.TWO: ("sliders",)}), A.TABLE))
+    M.give_recordings_to(folder, "falls")
+    run = M.simulate(folder, port, [
+        *Y.open_scene("falls"), "state start", "click-on Play physics", "wait 0.3", "state falls", f"click-on {A.TWO}", "wait 0.1", "slide Elbow 0.4", "wait 9", "state rests", "click-on Keep", "wait 0.2", "state kept", "shot kept",
+        "click-on Play physics", "wait 0.1", f"click-on {A.ONE}", "click-on Pause physics", "wait 0.1", "state again", "click-on Reset", "wait 0.1", "state reset", *M.save_as("kept"), "state saved", "click-on Undo", "wait 0.1", "state undone",
+        "click-on World", "click-on kept", "click-on Open", "click-on Do not save", "wait 0.1", M.READ, "click-on Home", "state opened",
+        f"click-on {A.ONE}", "wait 0.1", "click-on Hold still", "wait 0.1", "click-on Play physics", "wait 3", "state stood", "click-on Keep", "wait 0.1", "state nothing_new", "quit"], M.STUDIO, timeout=150)
+    c.ran_clean(run)
+    start, rests, kept = (Y.places(run[name]) for name in ("start", "rests", "kept"))
+    loose = ("bottom", "top", "ball")
+    c("before Play there is no Keep, and while it goes there is", "Keep" not in M.controls(run["start"]) and "Keep" in M.controls(run["falls"]), M.controls(run["start"])[:12])
+    c("things had fallen", min(start[name].z - rests[name].z for name in loose) > 0.02, (start, rests))
+    c("Keep ends physics", run["kept"]["physics"] == "off" and run["kept"]["jobs_on"] == "0", run["kept"]["physics"])
+    c("... and all stands where it came to rest", max(kept[name].from_(rests[name]) for name in loose) < 2e-4, {name: (rests[name], kept[name]) for name in loose})
+    turned = {name: max(abs(a - b) for a, b in zip(sum(map(list, rests[name].rows), []), sum(map(list, kept[name].rows), []))) for name in ("bottom", "top")}
+    c("... turned as it lies there", max(turned.values()) < 0.003, turned)
+    c("the arms stay where the recording and the slider took them", all(A.apart(A.poses(run["kept"])[name], A.poses(run["rests"])[name]) < 1.5 and A.apart(A.poses(run["kept"])[name], A.poses(run["start"])[name]) > 20 for name in (A.ONE, A.TWO)),
+      (run["start"]["arm_poses"], run["rests"]["arm_poses"], run["kept"]["arm_poses"]))
+    c("nothing is said to be inside anything", run["kept"]["inside_each_other"] == "" and run["kept"]["status_is_warning"] == "0", (run["kept"]["inside_each_other"], run["kept"]["status"]))
+    c("Reset now goes back to there", run["reset"]["parts"] == run["kept"]["parts"] and Y.places(run["reset"]) == kept, run["reset"]["places"])
+    c("it is one step to undo, which brings back the start with its arms", M.number(run["kept"], "undo_steps") == M.number(run["start"], "undo_steps") + 1 and run["undone"]["parts"] == run["start"]["parts"] and run["undone"]["arm_poses"] == run["start"]["arm_poses"] and not Y.moved_parts(run["start"], run["undone"]),
+      (run["start"]["undo_steps"], run["kept"]["undo_steps"], run["undone"]["parts"]))
+    c("saved and opened again it is as it was kept", run["opened"]["parts"] == run["kept"]["parts"] and all(A.apart(A.poses(run["opened"])[name], A.poses(run["kept"])[name]) < 0.01 for name in (A.ONE, A.TWO)), (run["kept"]["arm_poses"], run["opened"]["arm_poses"]))
+    stood, opened = Y.places(run["stood"]), Y.places(run["opened"])
+    c("played from there all stays where it is", max(stood[name].from_(opened[name]) for name in loose) < 1e-3, {name: (opened[name], stood[name]) for name in loose})
+
+
+def sliders_lead_and_change_nothing(c, root, port):
+    """A slider can be dragged at once. With physics on it leads the arm and neither resets nor changes the world. Without, the arm is placed by it, which is a change to undo."""
+    folder = M.make_folder(root, "sliders", {})
+    Y.write_scene(folder, "one", [Y.part("box", "box", (0.04,) * 3, (0.3, 0.15, 0.3))])
+    run = M.simulate(folder, port, [
+        *Y.open_scene("one"), "click-on SO-101", "wait 0.1", "state start", "slide Shoulder pan 0.7", "wait 2", "state placed", "click-on Undo", "wait 0.2", "state undone",
+        "click-on Play physics", "wait 1", "state plays", "slide Shoulder pan 0.7", "wait 2", "state led", "click-on Reset", "wait 0.2", "state reset", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    pan = lambda name: R.pose(run[name])[M.PAN]
+    c("one drag moves the arm, with nothing to press before", abs(pan("placed") - pan("start")) > 20 and run["placed"]["source"] == "None", (pan("start"), pan("placed")))
+    c("... in one step to undo", M.number(run["placed"], "undo_steps") == M.number(run["start"], "undo_steps") + 1 and abs(pan("undone") - pan("start")) < 1e-3, (run["placed"]["undo_steps"], pan("undone")))
+    c("with physics on it leads the arm, and physics goes on", abs(pan("led") - pan("plays")) > 20 and run["led"]["physics"] == "playing" and M.number(run["led"], "physics_seconds") > M.number(run["plays"], "physics_seconds") + 1.5, (pan("plays"), pan("led"), run["led"]["physics"]))
+    c("... and is no change of the world", run["led"]["undo_steps"] == run["plays"]["undo_steps"] and run["led"]["scene_unsaved"] == run["plays"]["scene_unsaved"], (run["plays"]["undo_steps"], run["led"]["undo_steps"]))
+    c("Reset takes the arm back too", abs(pan("reset") - pan("start")) < 1e-3, pan("reset"))
+
+
+def first_touch_only_asks(c, root, port):
+    """With "Move the real arm" on, the first touch of a slider or of the ball brings the question. Until it is answered nothing moves, neither the arm on screen nor
+    the real one, here a pretend one. Back to rest is for the arm on screen, and off while the box is ticked."""
+    for name, touch in {"slider": ["slide Elbow 0.2"], "ball": ["dragball 40 -40"]}.items():
+        folder = M.make_folder(root, f"asks-{name}", {})
+        (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
+        log = lambda: [path.name for path in (folder / "streamer").glob("*.log")]
+        run = M.simulate(folder, port, ["wait 0.3", *M.OPEN_REAL_ARM, "state off", "tick Move the real arm", "wait 0.1", "state on", *touch, "wait 0.8", "state asked", "click-on Cancel", "wait 0.8", "state cancelled", *touch, "wait 1.6", "key esc", "wait 0.8", "state escaped", "quit"], M.STUDIO)
+        c.ran_clean(run)
+        asked = run["asked"]
+        c(f"{name}: it asks", "Switch the motors on" in M.controls(asked) and asked["status"].startswith("This switches the real arm's motors on"), asked["status"])
+        c(f"{name}: nothing moves on screen", all(run[state]["arm_pose"] == run["on"]["arm_pose"] for state in ("asked", "cancelled", "escaped")), (run["on"]["arm_pose"], asked["arm_pose"]))
+        c(f"{name}: ... and no script was started", all((state["source"], state["motors_on"]) == ("None", "0") for state in run.states.values()) and log() == [], log())
+        c(f"{name}: Cancel and Esc call it off, and the box stays as it was", all("Switch the motors on" not in M.controls(run[state]) and run[state]["with_real_arm"] == "1" for state in ("cancelled", "escaped")), M.controls(run["cancelled"]))
+
+
+def recorded_here_plays_there(c, root, port):
+    """What the sliders do while the world is recorded can be played on the real arm afterwards, here a pretend one, from beginning to end."""
+    folder = M.make_folder(root, "there", {})
+    run = M.simulate(folder, port, [
+        "wait 0.3", *M.PICK_ARM, "click-on Record the world", "wait 0.3", "slide Shoulder pan 0.65", "wait 1.5", "slide Elbow 0.6", "wait 1.5", "state made", "key space", "wait 0.6", "click-on Reset", "wait 0.2",
+        *M.plays_on_arm("take-01"), "wait-for source ArmPlayback 10", "wait 2.5", "state plays", "wait-for source None 60", "wait 0.1", "state end", "quit"], M.STUDIO, timeout=150)
+    c.ran_clean(run)
+    c("it was recorded by the bar's button alone", run["made"]["world_is_recorded"] == "take-01" and "take-01" in run.recordings(), (run["made"]["world_is_recorded"], run.recordings()))
+    c("the pretend arm plays it", run["plays"]["source"] == "ArmPlayback" and run["plays"]["motors_on"] == "1", run["plays"]["source"])
+    c("... to its end, and goes back to rest", run["end"]["status"].startswith("Played take-01. The arm is back at rest"), run["end"]["status"])
+
+
+def nothing_is_out_of_reach(c, root, port):
+    """All that could be pressed in the menu of before has a place in this one, and is there on the way that is said here."""
+    folder = M.make_folder(root, "reach", {"wave": M.wave(4)})
+    Y.write_scene(folder, "mine", [Y.part("box", "box", (0.05,) * 3, (0.3, -0.12, Y.TABLE_TOP + 0.2))])
+    lamp = "Desk lamp"
+    ways = {
+        "the bar while paused": (["click-on Play physics", "wait 0.2", "click-on Pause physics"], ["Step", "Keep", "Reset", "Play physics"], ["click-on Reset"]),
+        "the bar while playing": (["click-on Play physics", "wait 0.2"], ["Pause physics", "Physics", "Speed", "Gravity like on", "Record the world"], ["click-on Reset"]),
+        "gravity's list": (["click-on Gravity like on"], ["Space", "Earth", "Moon", "Jupiter", "Gravity"], ["click-on Gravity like on"]),
+        "the speeds": (["click-on Speed"], ["¼×", "½×", "1×", "2×"], ["click-on Speed"]),
+        "Home": ([], ["Select", "Move", "Scale", "Rotate", "+ Box", "Undo", "Save", "Explorer", "Properties"], []),
+        "nothing picked": (["click-on Workspace"], ["Recordings of this world", "Add it to this world"], []),
+        "a recording picked": (["click-on Add it to this world", "wait 0.1", "click-on wave"], ["Replay", "Run again", "Save as video", "Rename", "Delete recording"], []),
+        "a new name for it": (["click-on Rename"], ["Save name", "Cancel"], ["click-on Cancel"]),
+        "a thing": (["click-on box", "click-on Material", "click-on More", "click-on More colors"],
+                    ["Material", "Rubber", "Red", "Hue", "Strength", "Brightness", M.GRID, "Mass", "Mass in grams", "Friction", "Bounce", "Density", "Part X", "Part Y", "Part up", "Turn about X", "Turn about Y", "Turn about Z",
+                     "Keep proportions", "Anchored", "Copy", "Delete", "Anchor", "Put down", "Grab"], []),
+        "a box with a lid": (["click-on Toolbox", "click-on Box with lid", "key enter", "click-on Home"], ["Open", "Light", "Normal", "Stiff", "Frame", "Lid"], ["click-on Undo"]),
+        "a cabinet": (["click-on Toolbox", "click-on Cabinet with door", "key enter", "click-on Home"], ["Open", "Left", "Right", "Door"], ["click-on Undo"]),
+        "the table": (["click-on table"], ["Plain", M.GRID, "Part X"], []),
+        "an arm": (["click-on SO-101"], ["Hold still", "Sliders", "Recording", *M.SERVOS.split("|"), "Grab a thing", "Back to rest", "Wrist view (5)", "Red", "Part X", "Turn about Z", "Anchored", "Unanchor", "Copy", "Delete"], []),
+        "its recording": (["click-on Recording"], ["wave", "Loop"], ["click-on Undo"]),
+        "the real arm": (["click-on Real arm"], M.REAL_ARM.split("|"), ["click-on Real arm"]),
+        "the Toolbox": (["click-on Toolbox"], ["Box", "Ball", "Cylinder", "Cup", "Bin", "Box with lid", "Cabinet with door", "Cabinet with drawer", "Table", "SO-101", "STL file"], []),
+        "World": (["click-on World"], ["Save", "New", "Your worlds", "mine", "Open", "Copy", "Rename", "Delete", "Default worlds"], []),
+        "a world's new name": (["click-on mine", "click-on Rename"], ["Save name", "Cancel"], ["click-on Cancel"]),
+        "a world to delete": (["click-on Delete"], ["Delete", "Cancel"], ["click-on Cancel"]),
+        "View": (["click-on View"], ["Home (1)", "Front (2)", "Side (3)", "Top (4)", "Wrist (5)", "Traced", "Studio", "Light", "Daylight", lamp, "Picture (P)", "Video (V)", "Show touches"], []),
+        "the desk lamp": ([f"click-on Light: {lamp}", "click-on Home", f"click-on {lamp}"], ["Lamp X", "Lamp Y", "Lamp up", "Put it back"], []),
+        "the keys": (["click-on Keys"], ["Close", "Hide menu"], ["click-on Close"]),
+    }
+    run = M.simulate(folder, port, [*Y.open_scene("mine"), *(step for name, (there, _, back) in ways.items() for step in (*there, "wait 0.1", f"state {name}", *back, "wait 0.1")), "quit"], M.STUDIO)
+    c.ran_clean(run)
+    for name, (_, labels, _) in ways.items():
+        missing = [label for label in labels if label not in M.controls(run[name])]
+        c(f"{name}: all of it is there", not missing, (missing, M.controls(run[name])))
+
+
+SCENARIOS = [four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
+
+
+if __name__ == "__main__":
+    sys.exit(M.run_in_turns([M.named_in_the_command(SCENARIOS)], "layout"))

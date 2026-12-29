@@ -250,24 +250,31 @@ def things_lie_in_it(c, root, port):
         c(f"{name}: Reset puts all of it back", everything(run["reset"]) == everything(run["inside"]) and run["reset"]["places"] == run["open_again"]["places"], run["reset"]["places"])
 
 
-def is_locked_while_playing(c, root, port):
-    """While physics is on nothing of it can be changed. What is open begins as far as it was set, and Reset puts it back there."""
-    folder = M.make_folder(root, "locked", {})
+def changes_while_playing(c, root, port):
+    """While physics is on, a change of it resets that first and is then made, as without physics. What is open begins as far as it was set, and Reset puts it back there."""
+    folder = M.make_folder(root, "changes", {})
     Y.write_scene(folder, "one", [opens(DOOR, (0.12, 0.12, 0.10), (0.45, 0.0), share=0.6), opens(LID, (0.12, 0.12, 0.08), (0.45, 0.3), share=0.2, moves="light")], usual=(Y.ARM, WIDE_TABLE))
     first = M.simulate(folder, port, [*Y.open_scene("one"), f"click-on {DOOR}", "wait 0.1", "state start", "quit"], M.STUDIO)
     c.ran_clean(first)
     label = next(text for text in M.texts(first["start"]) if text.words == "Open")
     row = (label.top + label.bottom) / 2
     pull = f"drag {label.left + 220:.0f} {row:.0f} {label.left + 130:.0f} {row:.0f}"  # With the mouse, on the slider beside its name.
-    run = M.simulate(folder, port, [
-        *Y.open_scene("one"), f"click-on {DOOR}", "wait 0.1", "state start", "click-on Play physics", "wait 0.1", "state playing", pull, "wait 1.6", "click-on Stiff", "click-on Left", "click-on Door", "click-on Green", "click-on Anchored", "key delete", "wait 0.1",
-        "state tried", "click-on Reset", "wait 0.1", "state reset", pull, "wait 1.6", "state pulled", "quit"], M.STUDIO)
+    tries = {"how far": [pull, "wait 1.6"], "how hard": ["click-on Stiff"], "the hinge": ["click-on Left"], "the door's color": ["click-on Door", "click-on Green"], "Anchored": ["click-on Anchored"], "delete": ["key delete"]}
+    steps = [*Y.open_scene("one"), f"click-on {DOOR}", "wait 0.1", "state start", "click-on Play physics", "wait 0.1", "state playing", "wait 1.6", "state later", "click-on Reset", "wait 0.1", "state reset"]
+    for name, tried in tries.items():
+        for mode in ("off", "on"):
+            steps += [*([] if mode == "off" else ["click-on Play physics", "wait 0.3"]), *tried, "wait 0.1", f"state {name} {mode}", "click-on Undo", "wait 0.1", f"state {name} {mode} undone", f"click-on {DOOR}", "wait 0.1"]
+    run = M.simulate(folder, port, [*steps, "quit"], M.STUDIO, timeout=150)
     c.ran_clean(run)
-    c("nothing of it can be changed", everything(run["tried"]) == everything(run["start"]) and run["tried"]["undo_steps"] == run["start"]["undo_steps"], run["tried"]["openings"])
-    c("the door begins as far open as it was set, and stays", abs(openings(run["playing"])[DOOR].now - 0.6) < 1e-3 and abs(openings(run["tried"])[DOOR].now - 0.6) < 1e-3, openings(run["tried"])[DOOR])
-    c("the light lid falls shut meanwhile", openings(run["tried"])[LID].now < 0.001 and openings(run["tried"])[LID].set == 0.2, openings(run["tried"])[LID])
+    for name in tries:
+        plain, state, undone = run[f"{name} off"], run[f"{name} on"], run[f"{name} on undone"]
+        c(f"{name}: it can be changed", everything(plain) != everything(run["start"]), plain["openings"])
+        c(f"{name}: ... while physics is on too, which that resets", state["physics"] == "off" and everything(state) == everything(plain), (state["physics"], state["openings"], plain["openings"]))
+        c(f"{name}: ... in one step to undo", everything(undone) == everything(run["start"]), undone["openings"])
+    c("the door begins as far open as it was set, and stays", abs(openings(run["playing"])[DOOR].now - 0.6) < 1e-3 and abs(openings(run["later"])[DOOR].now - 0.6) < 1e-3, openings(run["later"])[DOOR])
+    c("the light lid falls shut meanwhile", openings(run["later"])[LID].now < 0.001 and openings(run["later"])[LID].set == 0.2, openings(run["later"])[LID])
     c("Reset puts all back to the last digit", run["reset"]["openings"] == run["start"]["openings"] and run["reset"]["places"] == run["start"]["places"], (run["reset"]["openings"], run["start"]["openings"]))
-    c("... and then the slider moves it again", openings(run["pulled"])[DOOR].set < 0.55, openings(run["pulled"])[DOOR])
+    c("the slider had shut it by some", openings(run["how far on"])[DOOR].set < 0.55, openings(run["how far on"])[DOOR])
 
 
 def on_line(degrees: float, away: float, aside: float) -> tuple:
@@ -319,7 +326,7 @@ def write_recording(folder: pathlib.Path, world: str, recording: list) -> None:
 def played(c, folder: pathlib.Path, port: int, world: str, recording: list) -> tuple:
     """The world is opened, and its recording is played on screen while physics is on. The states while it plays come one after the other."""
     looks = round(R.lasts(recording) / 0.6) + 2
-    run = M.simulate(folder, port, [*Y.open_scene(world), *R.on_screen_only("opens"), "state start", "click-on Play physics", *R.PLAY, *(step for n in range(looks) for step in ("wait 0.4", f"state at_{n}")), "click-on Home", "click-on Reset", "wait 0.1", "state reset", "quit"], M.STUDIO)
+    run = M.simulate(folder, port, [*Y.open_scene(world), *R.on_screen_only("opens"), "state start", "click-on Play physics", "wait-for physics playing 30", *(step for n in range(looks) for step in ("wait 0.4", f"state at_{n}")), "click-on Reset", "wait 0.1", "state reset", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("nothing is sent to the real arm", run["start"]["edit_real_arm"] == "0" and all(state["motors_on"] == "0" for state in run.states.values()), run["start"]["edit_real_arm"])
     return run, [run[f"at_{n}"] for n in range(looks)]
@@ -381,7 +388,7 @@ def the_arm_opens_new_ones(c, root, port):
     c("Reset puts all back as it was placed", run["reset"]["places"] == run["start"]["places"] and run["reset"]["openings"] == run["start"]["openings"], run["reset"]["openings"])
 
 
-SCENARIOS = [come_from_the_toolbox, all_of_it_is_changed, limits, stands_as_it_is_open, things_lie_in_it, is_locked_while_playing, the_arm_opens_them, the_arm_opens_new_ones]
+SCENARIOS = [come_from_the_toolbox, all_of_it_is_changed, limits, stands_as_it_is_open, things_lie_in_it, changes_while_playing, the_arm_opens_them, the_arm_opens_new_ones]
 
 
 if __name__ == "__main__":

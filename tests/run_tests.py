@@ -27,6 +27,7 @@ What runs, in order:
     drive the arm         streamer/test_drive_arm.py: seventeen cases on simulated servos
     demonstration         streamer/test_demo.py: the recording that comes with the project
     menu                  simulator/test_menu.py: the menu, in the real simulator, but for what the suite alone has
+    layout                simulator/test_layout.py: what was wished for the menu's layout: four pages, sliders at once, Keep, the buttons at the picked thing
     worlds                simulator/test_worlds.py: worlds saved, opened, copied, renamed and deleted in the real simulator
     default worlds        simulator/test_default_worlds.py: those that come with the program, opened, played, saved as one's own and handled by the arm
     traced view           simulator/test_traced.py: that it shows what the window should show, whatever one does while it traces
@@ -74,6 +75,7 @@ def main() -> int:
         ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
         ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
         ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),
+        ("layout", [[PYTHON, str(SIM / "test_layout.py")]]),
         ("worlds", [[PYTHON, str(SIM / "test_worlds.py")]]),
         ("default worlds", [[PYTHON, str(SIM / "test_default_worlds.py")]]),
         ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
@@ -100,7 +102,7 @@ def main() -> int:
     if names:
         suites = [suite for suite in suites if suite[0] in ("build", *names)]
     if "--no-menu" in sys.argv:
-        suites = [suite for suite in suites if suite[0] not in ("menu", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms", "things that open", "touches", "color and mass", "several arms", "grab", "recordings", "alone")]
+        suites = [suite for suite in suites if suite[0] not in ("menu", "layout", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms", "things that open", "touches", "color and mass", "several arms", "grab", "recordings", "alone")]
     # The path tracer's tests keep the chip so busy that the arm in the menu's tests comes late, and the moving picture, which they test, is coarser beside others.
     for_later = [name for name, _ in suites if name in ("path tracer", "alone")] if os.environ.get("SO101_HAS_TURN") == "shared" else []
     suites = [suite for suite in suites if suite[0] not in for_later]

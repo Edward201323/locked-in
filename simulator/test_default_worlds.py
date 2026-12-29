@@ -53,15 +53,15 @@ def page(c, root, port):
     """The World page lists all of them under a heading of their own. A click opens a copy without a name, and what is not saved is asked about first."""
     folder, before = M.make_folder(root, "defaults-page", {}), files()
     run = M.simulate(folder, port, [
-        "wait 0.3", *WORLD_PAGE, "state empty", "click-on Stacking", "wait 0.1", M.READ, "state opened", "click-on Sorting", "wait 0.1", M.READ, "state other", "click-on Moon", "wait 0.1", "state changed",
+        "wait 0.3", *WORLD_PAGE, "state empty", "click-on Stacking", "wait 0.1", M.READ, "state opened", "click-on Sorting", "wait 0.1", M.READ, "state other", "click-on Gravity like on", "wait 0.1", "click-on Moon", "wait 0.1", "state changed",
         "click-on Pick and place", "wait 0.1", "state asked", "click-on Cancel", "state called_off", "click-on Pick and place", "click-on Do not save", "wait 0.1", M.READ, "state left", "click-on Home", "click-on Undo", "wait 0.1", "state undone",
         "click-on World", "click-on Save", "wait 0.1", M.READ, "state saved", "click-on Pick and place", "wait 0.1", M.READ, "state third", "click-on New", "wait 0.1", "state new",
-        "click-on world-01", "click-on Delete", "wait 0.1", "state asks_to_delete", "click-on Cancel", "click-on Open things", "wait 0.1", M.READ, "click-on Home", "click-on Play physics", "wait 0.2", *WORLD_PAGE, "click-on Stacking", "wait 0.2", "state while_playing", "quit"], M.STUDIO)
+        "click-on world-01", "click-on Delete", "wait 0.1", "state asks_to_delete", "click-on Cancel", "click-on Open things", "wait 0.1", M.READ, "click-on Home", "click-on Play physics", "wait 0.2", *WORLD_PAGE, "state while_playing", "click-on Stacking", "wait 0.1", M.READ, "state after_playing", "quit"], M.STUDIO)
     c.ran_clean(run)
     words = M.controls(run["empty"])
     at = words.index("Default worlds") if "Default worlds" in words else 0
     c("they are under a heading of their own, in this order", words[at + 1:at + 1 + len(NAMES)] == NAMES, words)
-    c("... below one's own", words.index("Your worlds") < at < words.index("Gravity like on") and M.says(run["empty"], "None yet"), words)
+    c("... below one's own", words.index("Your worlds") < at and M.says(run["empty"], "None yet"), words)
     c("a click opens one", len(M.parts(run["opened"])) == 6 and run["opened"]["status"] == "This is a copy of Stacking.", (run["opened"]["status"], run["opened"]["parts"]))
     c("... which has no name yet, and offers one to save under", run["opened"]["scene"] == "" and M.says(run["opened"], "world-01"), run["opened"]["scene"])
     c("... and is not among one's own", M.says(run["opened"], "None yet"), M.controls(run["opened"]))
@@ -75,7 +75,7 @@ def page(c, root, port):
     c("... and the next one is opened without a question", run["third"]["scene"] == "" and set(M.parts(run["third"])) == set(parts_of("Pick and place")), run["third"]["status"])
     c("New is an empty one", M.parts(run["new"]) == {} and run["new"]["scene_unsaved"] == "0", run["new"]["parts"])
     c("Delete is about one's own", run["asks_to_delete"]["status"].startswith("Delete the world world-01?"), run["asks_to_delete"]["status"])
-    c("while physics is on no other is opened", set(M.parts(run["while_playing"])) == set(parts_of("Open things")) and run["while_playing"]["physics"] == "playing", run["while_playing"]["status"])
+    c("while physics is on another can be opened too, which resets it", run["while_playing"]["physics"] == "playing" and run["after_playing"]["physics"] == "off" and set(M.parts(run["after_playing"])) == set(parts_of("Stacking")), (run["while_playing"]["physics"], run["after_playing"]["status"]))
     c("the files that come with the program are as they were", files() == before, "")
     for name, state in run.states.items(): M.is_tidy(c, name, state)
 
@@ -149,7 +149,7 @@ def a_block_goes_into_the_bin(c, root, port):
     shut = lambda pose: R.with_gripper(pose, R.SHUT)
     lift = R.motion((2, high), (1.2, low), (0.3, low), (1, shut(low)), (0.4, shut(low)), (1.2, shut(high)), (1.5, shut(over)), (0.5, shut(over)), (0.5, over), (1.5, over))
     folder = M.make_folder(root, "defaults-pick", {"pick": lift})
-    run = M.simulate(folder, port, ["wait 0.3", *open_default("Pick and place"), *R.on_screen_only("pick"), "state start", "click-on Play physics", *R.PLAY, "wait 5.9", "state lifted", f"wait {R.lasts(lift) - 5.9 + 1:.1f}", "state end", "shot end", "quit"], M.STUDIO)
+    run = M.simulate(folder, port, ["wait 0.3", *open_default("Pick and place"), *R.on_screen_only("pick"), "state start", "click-on Play physics", "wait-for physics playing 30", "wait 5.9", "state lifted", f"wait {R.lasts(lift) - 5.9 + 1:.1f}", "state end", "shot end", "quit"], M.STUDIO)
     c.ran_clean(run)
     start, lifted, end = (Y.places(run[name]) for name in ("start", "lifted", "end"))
     c("the block is lifted", lifted["green block"].z - start["green block"].z > 0.04, (start["green block"], lifted["green block"]))
@@ -167,7 +167,7 @@ def the_arm_opens_all_three(c, root, port):
     things = [A.Thing(shape, [float(parts[names[which]].get(key)) for key in ("width", "depth", "height")], [float(parts[names[which]].get(key)) for key in ("x", "y")], float(parts[names[which]].get("turn_z")), **how[which]) for which, shape in shapes.items()]
     samples, _ = A.opening(things, R.REST)
     folder = M.make_folder(root, "defaults-open", {"open": samples})
-    run = M.simulate(folder, port, ["wait 0.3", *open_default("Open things"), *R.on_screen_only("open"), "state start", "click-on Play physics", *R.PLAY, f"wait {R.lasts(samples) + 0.5:.1f}", "state end", "shot end", "quit"], M.STUDIO)
+    run = M.simulate(folder, port, ["wait 0.3", *open_default("Open things"), *R.on_screen_only("open"), "state start", "click-on Play physics", "wait-for physics playing 30", f"wait {R.lasts(samples) + 0.5:.1f}", "state end", "shot end", "quit"], M.STUDIO)
     c.ran_clean(run)
     now = O.openings(run["end"])
     for which, name in names.items():
@@ -288,7 +288,7 @@ def on_screen(c, root, port, name: str, keys: list, looks_at: float = 0) -> tupl
     """Plays a motion in one of the worlds with physics on, on the arm on screen only: where all is before it, at some second of it, and after it."""
     samples = R.motion(*keys, (1.5, keys[-1][1]))
     folder = M.make_folder(root, "defaults-" + name.replace(" ", "-"), {"shown": samples})
-    run = M.simulate(folder, port, ["wait 0.3", *open_default(name), *R.on_screen_only("shown"), "state start", "click-on Play physics", *R.PLAY, f"wait {looks_at:.1f}", "state during", "shot during", f"wait {R.lasts(samples) - looks_at + 0.5:.1f}", "state end", "shot end", "quit"], M.STUDIO)
+    run = M.simulate(folder, port, ["wait 0.3", *open_default(name), *R.on_screen_only("shown"), "state start", "click-on Play physics", "wait-for physics playing 30", f"wait {looks_at:.1f}", "state during", "shot during", f"wait {R.lasts(samples) - looks_at + 0.5:.1f}", "state end", "shot end", "quit"], M.STUDIO)
     c.ran_clean(run)
     c(f"{name}: the real arm is out of it", all(run[state][key] == "0" for state in ("start", "during", "end") for key in ("with_real_arm", "edit_real_arm", "motors_on")), [run["start"].get(key) for key in ("with_real_arm", "edit_real_arm", "motors_on")])
     return tuple(Y.places(run[state]) for state in ("start", "during", "end"))
@@ -349,31 +349,32 @@ def out_of_tight_spots(c, root, port):
 
 
 def hand_over(c, root, port):
-    """In Two arms nothing but Play is pressed: one arm brings the block to the middle, and the other takes it to the goal. Afterwards the sliders move each of
-    them. The recordings come along with the world, also into a copy that is saved, and neither can move the real arm."""
+    """In Two arms nothing but Play is pressed: one arm brings the block to the middle, and the other takes it to the goal. Keep makes that the new start, from
+    which the sliders move each of them. The recordings come along with the world, also into a copy that is saved, and neither can move the real arm."""
     c("the recordings are what make_two_arms.py makes", W.recordings(FOLDER / "Two arms" / "scene.xml") == {path.stem: path.read_text() for path in (FOLDER / "Two arms" / "recordings").glob("*.txt")}, "")
     parts, folder = parts_of("Two arms"), M.make_folder(root, "defaults-two", {})
     (folder / "streamer" / "play_on_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
-    slides = lambda which: [f"click-on {which}", "wait 0.1", f"state before_{which}", "slide Shoulder pan 0.7", "wait 2", f"state after_{which}"]
+    slides = lambda which: [f"click-on {which}", "wait 0.1", "click-on Sliders", "wait 0.1", f"state before_{which}", "slide Shoulder pan 0.7", "wait 2", f"state after_{which}"]
     run = M.simulate(folder, port, [
-        "wait 0.3", *open_default("Two arms"), "click-on Recordings", "wait 0.1", "state list", "click-on brings", "wait 0.1", "state page", "tick Move the real arm", "wait 0.1", "click-on Play", "wait 0.2",
-        "click-on Switch the motors on and play", "wait 0.8", "state refused", "click-on < Back", "wait 0.1", "click-on Home", "wait 0.1", "state start", "click-on Play physics",
-        "wait 11.6", "state middle", "shot middle", "wait 16.5", "state end", "shot end", "click-on Arm", "wait 0.1", *slides("SO-101"), *slides(TWO), "shot moved",
-        "click-on Reset", "wait 0.2", "click-on Home", *M.save_as("mine"), "wait 0.2", "state saved", "click-on Recordings", "wait 0.1", "state list_of_mine", "click-on takes", "wait 0.1", "state page_of_mine", "quit"], M.STUDIO, timeout=150)
+        "wait 0.3", *open_default("Two arms"), "click-on Workspace", "wait 0.1", "state list", "click-on brings", "click-on Rename", "wait 0.1", "state picked", *M.OPEN_REAL_ARM, "tick Move the real arm", "wait 0.1", "click-on Play physics", "wait 0.2",
+        "click-on Switch the motors on and play", "wait 0.8", "state refused", "untick Move the real arm", "wait 0.1", "state start", "click-on Play physics",
+        "wait 11.6", "state middle", "shot middle", "wait 16.5", "state end", "shot end", "click-on Keep", "wait 0.1", "state kept", *slides("SO-101"), *slides(TWO), "shot moved",
+        "click-on Workspace", *M.save_as("mine"), "wait 0.2", "state saved", "click-on Workspace", "wait 0.1", "state list_of_mine", "click-on takes", "click-on Rename", "wait 0.1", "state picked_of_mine", "quit"], M.STUDIO, timeout=150)
     c.ran_clean(run)
     place = lambda part: (float(part.get("x")), float(part.get("y")))
     off = lambda state, at: math.hypot(Y.places(run[state])["block"].x - at[0], Y.places(run[state])["block"].y - at[1])
     c("the block is brought to the middle", off("middle", W.MIDDLE) < 0.02, Y.places(run["middle"])["block"])
     c("... and from there to the goal", off("end", place(parts["goal"])) < 0.02 and Y.places(run["end"])["block"].upright() < 1, Y.places(run["end"])["block"])
+    c("Keep makes that the start", run["kept"]["physics"] == "off" and off("kept", place(parts["goal"])) < 0.02, (run["kept"]["physics"], run["kept"]["status"]))
     for which in ("SO-101", TWO):
         before, after = (T.poses(run[f"{when}_{which}"]) for when in ("before", "after"))
         c(f"{which} is moved by the sliders afterwards", abs(before[which][0] - after[which][0]) > 20, (before[which], after[which]))
         c(f"... and the other one is not", all(T.apart(before[other], after[other]) < 3 for other in before if other != which), (before, after))
     c("both recordings are listed, and say that they came with the world", {"brings", "takes"} <= set(M.controls(run["list"])) and any("comes with this world" in text.words for text in M.texts(run["list"])), M.controls(run["list"]))
-    c("... and are not to be renamed or deleted", not {"Rename", "Delete"} & set(M.controls(run["page"])), M.controls(run["page"]))
+    c("... and are not to be renamed or deleted, which is said", "Save name" not in M.controls(run["picked"]) and run["picked"]["status"].startswith("This one comes with this world."), run["picked"]["status"])
     c("neither can move the real arm: no motor is on and no script was started", run["refused"]["motors_on"] == "0" and "stays on the screen" in run["refused"]["status"] and not (folder / "streamer" / "heard.log").exists(), run["refused"]["status"])
     c("a copy that is saved has them", sorted(path.name for path in (folder / "scenes" / "mine" / "recordings").iterdir()) == ["brings.txt", "takes.txt"], "")
-    c("... as its own, to be renamed and deleted", {"brings", "takes"} <= set(M.controls(run["list_of_mine"])) and {"Rename", "Delete"} <= set(M.controls(run["page_of_mine"])), M.controls(run["page_of_mine"]))
+    c("... as its own, to be renamed and deleted", {"brings", "takes"} <= set(M.controls(run["list_of_mine"])) and "Save name" in M.controls(run["picked_of_mine"]), M.controls(run["picked_of_mine"]))
 
 
 SCENARIOS = [page, both_lists, played_and_saved, played_and_saved_too, in_reach, in_reach_past_others, a_block_goes_into_the_bin, the_arm_opens_all_three, a_ball_goes_into_the_cup, the_table_gets_cleared, a_block_goes_over_the_wall, all_dominoes_fall, out_of_tight_spots, hand_over]

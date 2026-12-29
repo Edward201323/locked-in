@@ -24,8 +24,10 @@ import test_play_arm as R  # noqa: E402
 sys.path.insert(0, str(M.STREAMER))
 import play_on_arm as P  # noqa: E402
 
-TO_LIST = ["click-on View", "wait 0.1", "click-on Recordings", "wait 0.1"]
-RECORD = [*TO_LIST, "click-on Record the world"]
+HOME = ["click-on View", "click-on Home"]
+TO_LIST = [*HOME, "click-on Workspace", "wait 0.1"]
+RECORD = ["click-on Record the world"]
+BY_SLIDERS = lambda seconds, pan: [*M.PICK_ARM, "wait 0.1", *RECORD, "wait 0.2", f"slide Shoulder pan {pan}", f"wait {seconds}"]
 STOP = ["click-on Stop and save the world", "wait 0.4"]
 
 
@@ -66,15 +68,15 @@ def replay_and_run_again(c, root, port):
     """A world with three arms is recorded, changed, and shown again both ways. After each the changed world is back."""
     folder, opened = busy(root, "again")
     run = M.simulate(folder, port, [
-        *opened, "state start", *RECORD, "wait 0.3", "state recording", "click-on Arm", "wait 0.1", "slide Shoulder pan 0.7", "wait 1.2", "state middle", "wait 6.5", "click-on Home", "click-on Pause physics", "wait 0.1", "state end", *STOP,
+        *opened, "state start", *RECORD, "wait 0.3", "click-on Record the world", "wait 0.1", "state recording", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.7", "wait 1.2", "state middle", "wait 6.5", "click-on Pause physics", "wait 0.1", "state end", *STOP,
         "state stopped", "click-on Reset", "wait 0.2", "state reset", "click-on box-1", "wait 0.1", "key delete", "wait 0.2", "state changed",
-        *shown("take-01", "replay", "Replay"), "wait 0.5", "state replay", "click-on Pause replay", "wait 0.1", "state paused", "wait 0.3", "state paused_later", "click-on Go on with replay",
-        "wait-for physics playing 5", "wait-for physics paused 20", "wait 0.1", "state replay_end", "shot replay_end", "click-on Close recording", "wait 0.2", "state closed",
-        *(step for n in range(2) for step in ("click-on Run again", "wait-for recorded_world run_again 10", "wait 0.4", f"state again_{n}", "wait 9", f"state again_{n}_end", "click-on Close recording", "wait 0.2")),
-        "state closed_again", "click-on Home", "key cmd-z", "wait 0.2", "state undone", "quit"], M.STUDIO, timeout=240)
+        *shown("take-01", "replay", "Replay"), "wait 0.5", "state replay", "click-on Pause physics", "wait 0.1", "state paused", "wait 0.3", "state paused_later", "click-on Play physics",
+        "wait-for physics playing 5", "wait-for physics paused 20", "wait 0.1", "state replay_end", "shot replay_end", "click-on Reset", "wait 0.2", "state closed", *TO_LIST,
+        *(step for n in range(2) for step in ("click-on Run again", "wait-for recorded_world run_again 10", "wait 0.4", f"state again_{n}", "wait 9", f"state again_{n}_end", "click-on Reset", "wait 0.2", *TO_LIST)),
+        "state closed_again", "key cmd-z", "wait 0.2", "state undone", "quit"], M.STUDIO, timeout=240)
     c.ran_clean(run)
     c("Record the world begins physics, and the arms' jobs with it", run["recording"]["physics"] == "playing" and run["recording"]["world_is_recorded"] == "take-01", (run["recording"]["physics"], run["recording"]["world_is_recorded"]))
-    c("... with the button to stop and nothing else on the page to record with", "Stop and save the world" in M.controls(run["recording"]) and "Record the world" not in M.controls(run["recording"]), M.controls(run["recording"]))
+    c("... with the button to stop where Play was, and Record does nothing meanwhile", "Stop and save the world" in M.controls(run["recording"]) and "Play physics" not in M.controls(run["recording"]) and "Pause physics" not in M.controls(run["recording"]), M.controls(run["recording"]))
     c("things were pushed about", far(run["start"], run["end"]) > 0.03, far(run["start"], run["end"]))
     c("it says that it was saved", run["stopped"]["status"].startswith("Saved take-01, 0:0"), run["stopped"]["status"])
     text = file_of(folder, "take-01").read_text()
@@ -102,21 +104,22 @@ def is_locked_meanwhile(c, root, port):
     folder, opened = busy(root, "locked")
     try_all = ["click-on box-0", "wait 0.1", "key delete", "wait 0.1", "key cmd-z", "wait 0.1"]
     run = M.simulate(folder, port, [
-        *opened, "state start", *RECORD, "wait 0.6", "click-on Home", *try_all, "state recording", "wait 4", *STOP, "click-on Reset", "wait 0.2", *shown("take-01", "replay", "Replay"), "wait 0.2", "click-on Home", *try_all, "state replay",
-        "click-on Arm", "wait 0.1", "state arm_page", "key space", "wait 0.1", "state held", "wait 0.2", "state held_later", "key esc", "wait 0.3", "state escaped", "quit"], M.STUDIO)
+        *opened, "state start", *RECORD, "wait 0.6", *try_all, "state recording", "wait 4", *STOP, "click-on Reset", "wait 0.2", *shown("take-01", "replay", "Replay"), "wait 0.2", *try_all, "state replay",
+        "click-on SO-101", "wait 0.1", "state arm_picked", "slide Elbow 0.2", "click-on Back to rest", "click-on Sliders", "wait 0.1", "state arm_tried", "key space", "wait 0.1", "state held", "wait 0.2", "state held_later", "key esc", "wait 0.3", "state escaped", "quit"], M.STUDIO)
     c.ran_clean(run)
     for state in ("recording", "replay"):
         c(f"{state}: box-0 is still there", "box-0" in Y.places(run[state]) and set(Y.places(run[state])) == set(Y.places(run["start"])), run[state]["places"])
+    c("an arm of it cannot be led or given another job", run["arm_tried"]["chosen_usable"] == "0" and run["arm_tried"]["jobs"] == run["arm_picked"]["jobs"] and "This is the world of a recording" in run["replay"]["status"], (run["arm_tried"]["chosen_usable"], run["replay"]["status"]))
     c("Space holds a replay", run["held"]["physics"] == "paused" and seconds(run["held"]) == seconds(run["held_later"]), (run["held"]["physics"], seconds(run["held"]), seconds(run["held_later"])))
     c("Esc closes it, and the world is back", run["escaped"]["recorded_world"] == "none" and run["escaped"]["parts"] == run["start"]["parts"], run["escaped"]["recorded_world"])
     on_screen(c, run)
-    folder, opened = busy(root, "locked-sliders")
+    folder, opened = busy(root, "locked-by-hand")
     run = M.simulate(folder, port, [
-        *opened, "state start", *TO_LIST, "click-on + New recording", "wait 0.1", "click-on Use the real arm", "click-on Start", "wait-for rec_live 1 10", "click-on Home", *try_all, "state box",
+        *opened, "state start", *M.OPEN_REAL_ARM, "click-on Record by hand", "wait-for rec_live 1 10", *try_all, "state box",
         "click-on SO-101", "wait 0.1", "click-on Delete", "wait 0.1", "state arm", "key space", "wait-for source None 30", "wait 0.6", "quit"], M.STUDIO)
     c.ran_clean(run)
     kept = all(set(Y.places(run[state])) == set(Y.places(run["start"])) for state in ("box", "arm"))
-    c("with the sliders: all stays, and it says which button ends the recording", kept and run["box"]["status"] == "While a recording is made, the world cannot be changed. Press \"Stop and save\" first.", run["box"]["status"])
+    c("by hand: all stays, and it says which button ends the recording", kept and run["box"]["status"] == "While a recording is made, the world cannot be changed. Press \"Stop and save\" first.", run["box"]["status"])
     c("... also of the arm that is recorded", run["arm"]["status"] == "SO-101 is in use, so it has to stay. Press \"Stop and save\" first.", run["arm"]["status"])
     on_screen(c, run)
 
@@ -129,21 +132,19 @@ def one_that_was_cut_off(c, root, port):
     whole = file_of(folder, "take-01").read_bytes()
     file_of(folder, "half").write_bytes(whole[:len(whole) * 6 // 10])
     file_of(folder, "nothing").write_bytes(whole[:300])
-    run = M.simulate(folder, port, [*opened, *shown("half", "replay", "Replay"), "wait-for physics paused 20", "wait 0.1", "state end", "click-on Close recording", "click-on Recordings", "wait 0.1", "state list", "quit"], M.STUDIO)
+    run = M.simulate(folder, port, [*opened, *shown("half", "replay", "Replay"), "wait-for physics paused 20", "wait 0.1", "state end", "click-on Reset", *TO_LIST, "state list", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("it plays up to there", 1 < seconds(run["end"]) < 5, seconds(run["end"]))
     c("... and things had moved by then", far(run["end"], run["list"]) > 0.01, far(run["end"], run["list"]))
 
 
-def recorded_by_hand(c, root, port):
-    """A recording as before, made with the sliders, has the world beside it. Its samples are for the real arm as always, and it plays as always."""
-    folder, opened = busy(root, "by-hand")
-    make = [*TO_LIST, "click-on + New recording", "wait 0.1", "click-on Use the real arm", "click-on Start", "wait-for rec_live 1 10", "wait 0.2", "slide Shoulder pan 0.7", "wait 1.5", "state made", "key space",
-            "wait-for source None 30", "wait 0.6"]
+def recorded_with_the_sliders(c, root, port):
+    """A recording for which the sliders moved the tied arm has its samples beside the world. They are for the real arm as always, and it can be given to an arm as always."""
+    folder, opened = busy(root, "by-sliders")
+    make = [*BY_SLIDERS(1.5, 0.7), "state made", "key space", "wait 0.6"]
     run = M.simulate(folder, port, [
-        *opened, "click-on Play physics", "wait 0.3", *make, "state saved", *page_of("take-01"), "state page", "click-on Play", "wait 1", "state plays", "click-on Stop", "wait 0.3",
-        "click-on Replay", "wait-for recorded_world replay 10", "wait-for physics paused 30", "wait 0.1", "state replay_end", "click-on Close recording", "wait 0.2",
-        "click-on Home", "click-on SO-101-3", "wait 0.1", "state job", "quit"], M.STUDIO, timeout=200)
+        *opened, "click-on Play physics", "wait 0.3", *make, "state saved", "click-on Reset", "wait 0.2", *page_of("take-01"), "state page", *M.PICK_ARM, *M.plays("take-01"), "click-on Play physics", "wait 1", "state plays", "click-on Reset", "wait 0.3",
+        *shown("take-01", "replay", "Replay"), "wait-for physics paused 30", "wait 0.1", "state replay_end", "click-on Reset", "wait 0.2", "quit"], M.STUDIO, timeout=200)
     c.ran_clean(run)
     text = file_of(folder, "take-01").read_text()
     c("it has the arm's samples and the world", len(samples(text)) > 200 and len(world_lines(text)) > 100, (len(samples(text)), len(world_lines(text))))
@@ -151,8 +152,9 @@ def recorded_by_hand(c, root, port):
     c("it says that the sliders moved the arm that is tied to the real one", re.search(r"^#w tied \d+ (\d+)$", text, re.M) and re.search(r"^#w made_by \d+ \d+ sliders$", text, re.M), [line for line in world_lines(text) if line.startswith(("#w tied", "#w made_by"))])
     c("so the script takes it for the real arm", P.may_move_arm(file_of(folder, "take-01")), "")
     buttons = M.controls(run["page"])
-    c("its page has all buttons", all(name in buttons for name in ("Move the real arm", "Play", "Replay", "Run again", "Save as video")), buttons)
-    c("Play moves the arm in this world, as before", run["plays"]["source"] == "Recording" and run["plays"]["recorded_world"] == "none", (run["plays"]["source"], run["plays"]["recorded_world"]))
+    c("it has all buttons", all(name in buttons for name in M.WITH_A_RECORDING.split("|")), buttons)
+    c("Play moves the arm in this world, as before", A.jobs(run["plays"])[A.ONE] == ("recording", "take-01") and int(run["plays"]["jobs_going"]) >= 1 and run["plays"]["recorded_world"] == "none", (run["plays"]["jobs"], run["plays"]["recorded_world"]))
+    c("... to where the slider took it", A.apart(A.poses(run["plays"])[A.ONE], A.AT_REST) > 5, A.poses(run["plays"])[A.ONE])
     c("Replay shows the other arm too", A.apart(A.poses(run["replay_end"])[A.TWO], A.AT_REST) > 10, A.poses(run["replay_end"])[A.TWO])
     on_screen(c, run)
 
@@ -172,7 +174,7 @@ def one_arm_of_it_as_a_job(c, root, port):
 def as_a_video(c, root, port):
     """Every picture of the film is one thirtieth or sixtieth of a second of the recording, however long the drawing takes."""
     folder, opened = busy(root, "video")
-    run = M.simulate(folder, port, [*opened, *RECORD, "wait 2", *STOP, "click-on Home", "click-on Reset", *shown("take-01", "film", "Save as video"), "state filming", "wait-for recorded_world none 60", "wait 0.5", "state done", "quit"], M.STUDIO, timeout=150)
+    run = M.simulate(folder, port, [*opened, *RECORD, "wait 2", *STOP, "click-on Reset", *shown("take-01", "film", "Save as video"), "state filming", "wait-for recorded_world none 60", "wait 0.5", "state done", "quit"], M.STUDIO, timeout=150)
     c.ran_clean(run)
     films = sorted((folder / "videos").glob("*.mp4"))
     c("there is one film, named after the recording", len(films) == 1 and films[0].stem.startswith("take-01") and films[0].stat().st_size > 20000, [(film.name, film.stat().st_size) for film in films])
@@ -184,9 +186,8 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(c, root, port):
     """On pretend servos. The samples of a recording that was made with the sliders are sent as those of one from before, byte for byte. One that was made
     by Grab, on another arm, or by neither, is refused with the motors off, also as a copy or as a job of the tied arm. No replay moves the real arm."""
     folder, opened = busy(root, "real")
-    make = [*TO_LIST, "click-on + New recording", "wait 0.1", "click-on Use the real arm", "click-on Start", "wait-for rec_live 1 10", "wait 0.2", "slide Shoulder pan 0.6", "wait 1.2", "key space",
-            "wait-for source None 30", "wait 0.6"]
-    run = M.simulate(folder, port, [*opened, *make, *RECORD, "wait 1.5", *STOP, "quit"], M.STUDIO, timeout=150)
+    by_nobody = ["click-on SO-101", "wait 0.1", "click-on Hold still", "wait 0.1", "click-on Workspace", "wait 0.1"]
+    run = M.simulate(folder, port, [*opened, *BY_SLIDERS(1.2, 0.6), *STOP, "click-on Reset", "wait 0.2", *by_nobody, *RECORD, "wait 1.5", *STOP, "quit"], M.STUDIO, timeout=150)
     c.ran_clean(run)
     text = file_of(folder, "take-01").read_text()
     tied, start = re.search(r"^#w tied \d+ (\d+)$", text, re.M).group(1), text.index("#w ")
@@ -208,7 +209,7 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(c, root, port):
     logs = {}
     (folder / "streamer" / "play_on_arm.py").write_text(f"#!{sys.executable}\n" + R.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
     for log in ("heard.log", "sent.log"): (folder / "streamer" / log).unlink(missing_ok=True)
-    play = lambda name: [*page_of(name), "tick Move the real arm", "wait 0.1", "click-on Play", "wait 0.2", "click-on Switch the motors on and play"]
+    play = lambda name: [*M.OPEN_REAL_ARM, "tick Move the real arm", *M.plays(name), "click-on Play physics", "wait 0.2", "click-on Switch the motors on and play"]
     for name in marked:
         end = ["wait 2", f"state {name}", "wait-for source None 40"] if name in allowed else ["wait 1.5", f"state {name}"]
         run = M.simulate(folder, port, [*opened, *play(name), *end, "quit"], M.STUDIO, timeout=150)
@@ -221,20 +222,20 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(c, root, port):
             c(f"{name}: it moves the pretend arm", state["motors_on"] == "1" and logs[name].count("Goal_Position") > 100, state["status"])
         else:
             c(f"{name}: no motor is switched on, and the script is not even started", state["motors_on"] == "0" and logs[name] is None, (state["motors_on"], logs[name] and logs[name][:200]))
-            c(f"{name}: ... and it says why", "stays on the screen" in state["status"], state["status"])
+            c(f"{name}: ... and it says why", "stays on the screen" in state["status"] and state["status_is_warning"] == "1", state["status"])
     goals = lambda log: [line for line in log.splitlines() if line.startswith("Goal_Position")]
     c("with the world beside them the samples are sent as before, byte for byte", goals(logs["by-sliders"]) == goals(logs["as-before"]), (len(goals(logs["by-sliders"])), len(goals(logs["as-before"]))))
 
     run = M.simulate(folder, port, [
-        *opened, *page_of("take-02"), "state world_only", "click-on < Back", "wait 0.1", "click-on by-sliders", "wait 0.1", "tick Move the real arm", "wait 0.1", "click-on Replay", "wait-for recorded_world replay 10", "wait 1", "state replay", "click-on Close recording", "wait 0.2",
-        "tick Move the real arm", "wait 0.1", "click-on Run again", "wait-for recorded_world run_again 10", "wait 1", "state again", "click-on Arm", "wait 0.1", "tick Move the real arm", "wait 0.2",
-        "state arm_page", "click-on Edit servos / move gripper", "wait 0.6", "click-on Switch the motors on", "wait 1", "state tried", "quit"], M.STUDIO, timeout=150)
-    c("a recorded world has no box to move the real arm with", "Move the real arm" not in M.controls(run["world_only"]) and "Replay" in M.controls(run["world_only"]), M.controls(run["world_only"]))
+        *opened, *page_of("take-02"), "state world_only", *M.OPEN_REAL_ARM, "tick Move the real arm", "wait 0.1", "state ticked", *shown("by-sliders", "replay", "Replay"), "wait 1", "state replay", "click-on Reset", "wait 0.2",
+        *shown("by-sliders", "run_again", "Run again"), "wait 1", "state again", "click-on SO-101", "wait 0.2", "state arm_picked", "slide Elbow 0.6", "wait 0.6", "click-on Switch the motors on", "wait 1", "state tried", "quit"], M.STUDIO, timeout=150)
+    c("beside a recorded world there is no box to move the real arm with", "Move the real arm" not in M.controls(run["world_only"]) and "Replay" in M.controls(run["world_only"]), M.controls(run["world_only"]))
+    c("the box was ticked for all that follows", run["ticked"]["with_real_arm"] == "1", run["ticked"]["with_real_arm"])
     for state in ("replay", "again", "tried"):
         c(f"{state}: no motor is on and no script was started", run[state]["motors_on"] == "0" and run[state]["source"] == "None" and not (folder / "streamer" / "heard.log").exists(), (run[state]["motors_on"], run[state]["source"]))
 
     Y.write_scene(folder, "world", [], usual=(*A.arms({A.ONE: ("recording", f"take-02/{A.TWO}"), A.TWO: ("",), A.THREE: ("",)}), A.TABLE))
-    run = M.simulate(folder, port, [*opened, "click-on Arm", "wait 0.1", "tick Move the real arm", "wait 0.1", "click-on Play the arms", "wait 1.2", "state given", "quit"], M.STUDIO)
+    run = M.simulate(folder, port, [*opened, *M.OPEN_REAL_ARM, "tick Move the real arm", "wait 0.1", "click-on Play physics", "wait 0.3", "click-on Switch the motors on and play", "wait 1.2", "state given", "quit"], M.STUDIO)
     c("moves of another arm as the job of the tied one stay on the screen, also with the box ticked", run["given"]["motors_on"] == "0" and run["given"]["source"] == "None" and not (folder / "streamer" / "heard.log").exists(),
       (run["given"]["motors_on"], run["given"]["source"]))
 
@@ -242,7 +243,7 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(c, root, port):
 def with_grab(c, root, port):
     """What Grab does is in the recorded world, marked as Grab's, and is replayed with the thing in the gripper."""
     folder, opened = G.begin(root, "recorded", [G.block("a", 0.18, 0.0)])
-    run = M.simulate(folder, port, [*opened, *RECORD, "wait 0.3", "click-on Home", "click-on a", "wait 0.1", "click-on Grab", G.HELD, "wait 0.5", "click-on Pause physics", "wait 0.1", "state held", *STOP,
+    run = M.simulate(folder, port, [*opened, *RECORD, "wait 0.3", "click-on a", "wait 0.1", "click-on Grab", G.HELD, "wait 0.5", "click-on Pause physics", "wait 0.1", "state held", *STOP,
                                     *shown("take-01", "replay", "Replay"), "wait-for physics paused 40", "wait 0.1", "state replay_end", "quit"], M.STUDIO, timeout=150)
     c.ran_clean(run)
     text = file_of(folder, "take-01").read_text()
@@ -252,7 +253,7 @@ def with_grab(c, root, port):
     on_screen(c, run)
 
 
-SCENARIOS = [replay_and_run_again, is_locked_meanwhile, one_that_was_cut_off, recorded_by_hand, one_arm_of_it_as_a_job, as_a_video, only_what_was_made_on_the_tied_arm_reaches_the_real_one, with_grab]
+SCENARIOS = [replay_and_run_again, is_locked_meanwhile, one_that_was_cut_off, recorded_with_the_sliders, one_arm_of_it_as_a_job, as_a_video, only_what_was_made_on_the_tied_arm_reaches_the_real_one, with_grab]
 
 
 if __name__ == "__main__":

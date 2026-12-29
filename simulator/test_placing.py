@@ -8,6 +8,7 @@ things, and the arrows of Move slide the picked one along one line. Needs no arm
 
 Works like test_play.py. `placing` in a state is the new thing that follows the mouse: its name, whether it fits, where it would stand and why not.
 """
+import math
 import pathlib
 import sys
 
@@ -202,6 +203,84 @@ def the_arrows(c, root, port):
     c("a big table has some that are in sight", len(M.handles(run["table"])) >= 3 and all(0 < x < M.number(run["table"], "view_width") and y > 0 for x, y in M.handles(run["table"]).values()), run["table"]["handles"])
 
 
+class Sides:
+    """The sides of the picked thing in the room, worked out here from its place, its turns and the frame around it. Lengths are in centimetres."""
+
+    def __init__(self, state: dict):
+        part, frame = M.things(state)[state["picked"]], M.numbers(state, "picked_frame")
+        self.axes, self.middle, self.low, self.high = M.turned_axes(part.turns), part.middle, frame[:3], frame[3:]
+
+    def out(self, name: str) -> list:
+        return [v * (1 if name[0] == "+" else -1) for v in self.axes["xyz".index(name[1])]]
+
+    def middle_of(self, name: str) -> list:
+        spot = [(a + b) / 2 for a, b in zip(self.low, self.high)]
+        axis = "xyz".index(name[1])
+        spot[axis] = (self.high if name[0] == "+" else self.low)[axis]
+        place = self.middle
+        for along, how_far in zip(self.axes, spot):
+            place = M.plus(place, along, how_far)
+        return place
+
+    def names(self) -> list:
+        return [end + axis for axis in "xyz" for end in "+-"]
+
+    def facing_down(self) -> str:
+        return min(self.names(), key=lambda name: self.out(name)[2])
+
+
+def points_beside(state: dict, sides: Sides, name: str) -> tuple:
+    """How far the tip of an arrow is on screen from the line that goes out of the middle of its side at a right angle, and whether it is on the way out."""
+    eye, tip = M.Eye(state), M.handles(state)[name]
+    foot, on = eye.on_screen(sides.middle_of(name)), eye.on_screen(M.plus(sides.middle_of(name), sides.out(name)))
+    way, to_tip = [b - a for a, b in zip(foot, on)], [b - a for a, b in zip(foot, tip)]
+    long = math.hypot(*way)
+    return abs(way[0] * to_tip[1] - way[1] * to_tip[0]) / long, (way[0] * to_tip[0] + way[1] * to_tip[1]) / long
+
+
+def the_arrows_of_turned_things(c, root, port):
+    """At a right angle on the sides of the thing itself, each on the middle of its side, and what one pulls goes along that line only."""
+    pulled = 45
+    things = {"turned": (20, -12, TOP, (0, 0, 30)), "tilted": (42, -8, TOP + 12, (25, 35, 20)), "on_its_side": (36, 18, TOP, (90, 0, 40))}
+    parts = [Y.part(name, "box", (0.06, 0.04, 0.03), (x / 100, y / 100, up / 100), turn, anchored=name == "tilted") for name, (x, y, up, turn) in things.items()]
+    wall = Y.part("wall", "box", (0.02, 0.08, 0.06), (0.20 + 0.12 * math.cos(math.radians(30)), -0.12 + 0.12 * math.sin(math.radians(30)), TOP / 100), (0, 0, 30), anchored=True)
+    arm = Y.ARM.replace('turn_z="0"', 'turn_z="-35"')
+    folder, opened = begin(root, "arrows-turned", [*parts, wall], usual=(arm, TABLE))
+    looks = M.simulate(folder, port, [*opened, *(step for name in (*things, "SO-101") for step in (f"click-on {name}", "wait 0.1", f"state {name}", f"shot {name}")), "quit"], M.STUDIO)
+    c.ran_clean(looks)
+    for name in (*things, "SO-101"):
+        state, sides = looks[name], Sides(looks[name])
+        arrows = M.handles(state)
+        c(f"{name}: there are five, on all sides but the one that faces down", set(arrows) == set(sides.names()) - {sides.facing_down()}, (sorted(arrows), sides.facing_down()))
+        beside = {arrow: points_beside(state, sides, arrow) for arrow in arrows}
+        c(f"{name}: each is at a right angle to its side, on the middle of it", all(off < 0.5 and out > 5 for off, out in beside.values()), {arrow: (round(off, 1), round(out, 1)) for arrow, (off, out) in beside.items()})
+    for name in things:
+        sides, arrows, eye = Sides(looks[name]), M.handles(looks[name]), M.Eye(looks[name])
+        ways = {}
+        for arrow, tip in arrows.items():
+            foot = eye.on_screen(sides.middle_of(arrow))
+            long = math.dist(foot, tip)
+            ways[arrow] = [(b - a) / long * pulled for a, b in zip(foot, tip)]
+        run = M.simulate(folder, port, [*opened, f"click-on {name}", "wait 0.1", *(step for arrow, (right, down) in ways.items() for step in (
+            f"draghandle {arrow} {right:.1f} {down:.1f}", DROPPED, f"state {arrow}", "key cmd-z", "wait 0.1", f"state {arrow}_undone")), "quit"], M.STUDIO)
+        c.ran_clean(run)
+        for arrow in ways:
+            change = M.plus(at(run, arrow, name), at(looks, name, name), -1)
+            far = M.along(change, sides.out(arrow))
+            beside = math.dist(change, [far * v for v in sides.out(arrow)])
+            c(f"{name} {arrow}: it goes along that line only", beside < 1e-6, (beside, change))
+            c(f"{name} {arrow}: ... outwards", far > 0.5 or (sides.out(arrow)[2] < 0 and far > -1e-9), far)
+            c(f"{name} {arrow}: ... and is not turned by it", M.things(run[arrow])[name].turns == M.things(looks[name])[name].turns, M.things(run[arrow])[name].turns)
+            c(f"{name} {arrow}: one undo", at(run, f"{arrow}_undone", name) == at(looks, name, name), at(run, f"{arrow}_undone", name))
+    sides, eye = Sides(looks["turned"]), M.Eye(looks["turned"])
+    foot, on = eye.on_screen(sides.middle_of("+x")), eye.on_screen(M.plus(sides.middle_of("+x"), sides.out("+x"), 25))
+    run = M.simulate(folder, port, [*opened, "click-on turned", "wait 0.1", f"draghandle +x {on[0] - foot[0]:.1f} {on[1] - foot[1]:.1f}", DROPPED, "state stopped", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    change = M.plus(at(run, "stopped", "turned"), at(looks, "turned", "turned"), -1)
+    c.near("pulled into the wall it stops there, with no gap", M.along(change, sides.out("+x")), 8, 0.02)
+    c("... and has not slid along it", abs(M.along(change, sides.out("+y"))) < 1e-6 and run["stopped"]["inside_each_other"] == "", change)
+
+
 def green_pixels(path: pathlib.Path) -> int:
     """Beside the menu, whose tiles have some green too."""
     _, _, rows = M.png_pixels(path)
@@ -218,7 +297,7 @@ def in_the_other_look(c, root, port):
         c(f"{style}: much of the picture turned green", green_pixels(folder / "with.png") > green_pixels(folder / "without.png") + 300, (green_pixels(folder / "with.png"), green_pixels(folder / "without.png")))
 
 
-SCENARIOS = [a_dragged_thing_climbs, what_a_dragged_thing_does_not_climb, over_the_edge_of_the_table, a_new_thing_follows_the_mouse, it_can_be_turned_and_let_go, the_arrows, in_the_other_look]
+SCENARIOS = [a_dragged_thing_climbs, what_a_dragged_thing_does_not_climb, over_the_edge_of_the_table, a_new_thing_follows_the_mouse, it_can_be_turned_and_let_go, the_arrows, the_arrows_of_turned_things, in_the_other_look]
 
 
 if __name__ == "__main__":

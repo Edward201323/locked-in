@@ -67,7 +67,7 @@ def anchor_decides(c, root, port):
     run = M.simulate(folder, port, [
         "wait 0.3", "state start", *pick, "state picked", "click-on Anchor", "wait 0.1", "state anchored", "click-on Copy", "wait 0.1", "state copied", "click-on Undo", "click-on Undo", "wait 0.1", "state undone",
         *pick, "click-on Anchored", "wait 0.1", "state toggled", *M.from_toolbox("SO-101"), "wait 0.1", "state new_one", "wheel 1000 300 400", *M.save_as("held"), "click-on World", "click-on held", "click-on Copy", "wait 0.1", M.READ, "click-on Home", *M.NEW, "wait 0.1", "state new_scene",
-        *Y.open_scene("held"), "state opened", *pick, "click-on Unanchor", "wait 0.1", "state let_go", "click-on Play physics", "wait 0.2", "state locked", "click-on Reset", "wait 0.1", "click-on Undo", "wait 0.1", "state let_go_undone",
+        *Y.open_scene("held"), "state opened", *pick, "click-on Unanchor", "wait 0.1", "state let_go", "click-on Play physics", "wait 0.2", "state played", "click-on Anchor", "wait 0.1", "state held_again", "click-on Undo", "click-on Undo", "wait 0.1", "state let_go_undone",
         *Y.open_scene("held copy"), "state world_copied", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("the SO-101 at the start is not anchored, and the table is", not is_anchored(run["start"]) and is_anchored(run["start"], "table"), run["start"]["materials"])
@@ -82,7 +82,7 @@ def anchor_decides(c, root, port):
     c("... also in a copy of that world", run["world_copied"]["scene"] == "held copy" and run["world_copied"]["materials"] == run["new_one"]["materials"], (run["world_copied"]["scene"], run["world_copied"]["materials"]))
     c("Unanchor lets go of it", not is_anchored(run["let_go"]), run["let_go"]["materials"])
     c("... and that is something to save, until Undo holds it again", [run[name]["scene_unsaved"] for name in ("opened", "let_go", "let_go_undone")] == ["0", "1", "0"] and is_anchored(run["let_go_undone"]), run["let_go_undone"]["materials"])
-    c("while physics is on it cannot be changed", run["locked"]["physics"] == "playing" and is_anchored(run["locked"]) == is_anchored(run["let_go"]), run["locked"]["materials"])
+    c("while physics is on, Anchor resets it and holds the arm where it was placed", run["played"]["physics"] == "playing" and run["held_again"]["physics"] == "off" and is_anchored(run["held_again"]) and Y.places(run["held_again"]) == Y.places(run["let_go"]), (run["held_again"]["physics"], run["held_again"]["materials"]))
     for name in ("picked", "anchored"): M.is_tidy(c, name, run[name])
 
 
@@ -96,7 +96,7 @@ def begins_folded(c, root, port):
     play = lambda name: ["click-on Play physics", "wait 4", f"state {name}_stood", "click-on Reset", "wait 0.1"]
     looks = {"first": [], "new": M.NEW, "opened": Y.open_scene("on the floor"), "older": Y.open_scene("older"), "added again": [*M.DELETE_ARM, *M.from_toolbox("SO-101")]}
     run = M.simulate(folder, port, [step for name, steps in looks.items() for step in (*steps, "wait 0.3", f"state {name}", *play(name), *elsewhere(name))] +
-                     [*M.NEW, "click-on Do not save", "wait 0.1", *R.ON_SCREEN_ONLY, "click-on Arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5", "wait 0.5", "state sliders", "quit"], M.STUDIO)
+                     [*M.NEW, "click-on Do not save", "wait 0.1", *R.ON_SCREEN_ONLY, *M.PICK_ARM, "wait-for have_ranges 1 5", "wait 0.5", "state sliders", "quit"], M.STUDIO)
     c.ran_clean(run)
     for name in looks:
         state, stood = run[name], run[f"{name}_stood"]
@@ -128,8 +128,8 @@ def the_demo_tips_it_over(c, root, port):
     for anchored in (False, True):
         folder = M.make_folder(root, f"demo-{anchored}", {})
         shutil.copy(M.STREAMER / "recordings" / "demo.txt", folder / "streamer" / "recordings" / "demo.txt")
-        run = M.simulate(folder, port, ["wait 0.3", *(["click-on SO-101", "click-on Anchor"] if anchored else []), *R.on_screen_only("demo"), "state start", "click-on Play physics", *R.PLAY, *(step for n in range(24) for step in ("wait 0.5", f"state at_{n}")),
-                                        "key 5", "wait 0.8", "state from_wrist", "click-on Home", "click-on Reset", "wait 0.1", "state reset", "quit"], M.STUDIO)
+        run = M.simulate(folder, port, ["wait 0.3", *(["click-on SO-101", "click-on Anchor"] if anchored else []), *R.on_screen_only("demo"), "state start", "click-on Play physics", *(step for n in range(24) for step in ("wait 0.5", f"state at_{n}")),
+                                        "key 5", "wait 0.8", "state from_wrist", "click-on Reset", "wait 0.1", "state reset", "quit"], M.STUDIO)
         c.ran_clean(run)
         states = [run[f"at_{n}"] for n in range(24)]
         said = [state["toast"] for state in states]
@@ -153,8 +153,8 @@ def shown_where_it_lies(c, root, port):
     Y.write_scene(folder, "leans", [], usual=(robot(up=0.1, turn=(50.0, 0.0, 20.0), anchored=False), Y.TABLE))
     run = M.simulate(folder, port, [
         *Y.open_scene("leans"), *R.ON_SCREEN_ONLY, "click-on SO-101", "state start", "shot start", "key 5", "wait 0.8", "state wrist_placed", "key 1", "wait 0.8", "click-on Play physics", "wait 3", "state lies", "shot lies",
-        "dragpart SO-101 0 0", "wait 1.2", "state clicked", "click-on Arm", "click-on Edit servos / move gripper", "wait-for have_ranges 1 5", "slide Elbow 0.4", "slide Shoulder lift 0.5", "wait 4", "state posed", "shot posed",
-        "dragball 30 -30", "wait 1.5", "state dragged", "wait 3", "state dragged_there", "key 5", "wait 0.8", "state wrist", "key 1", "wait 0.8", "click-on Done", "wait-for source None 10", "click-on Home", "click-on Reset", "wait 0.2",
+        "dragpart SO-101 0 0", "wait 1.2", "state clicked", "slide Elbow 0.4", "slide Shoulder lift 0.5", "wait 4", "state posed", "shot posed",
+        "dragball 30 -30", "wait 1.5", "state dragged", "wait 3", "state dragged_there", "key 5", "wait 0.8", "state wrist", "key 1", "wait 0.8", "click-on Reset", "wait 0.2",
         "state reset", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("it has fallen on its side", Y.places(run["lies"])["SO-101"].z < Y.places(run["start"])["SO-101"].z - 0.03, (run["start"]["places"], run["lies"]["places"]))
@@ -178,10 +178,10 @@ def held_while_it_shows_the_real_arm(c, root, port):
     folder = M.make_folder(root, "follows", {})
     Y.write_scene(folder, "in the air", [], usual=(robot(up=0.08, anchored=False), Y.TABLE))
     pick = ["click-on SO-101", "wait 0.1"]
-    home = ["click-on Home", *pick]
+    follow = [*M.OPEN_REAL_ARM, "click-on Follow live arm", "wait-for source Live 3"]
     run = M.simulate(folder, port, [
-        *Y.open_scene("in the air"), *R.ON_SCREEN_ONLY, *pick, "click-on Transform", "state start", "click-on Play physics", "wait 1.5", "state fell", "click-on Arm", "click-on Follow live arm", "wait-for source Live 3", "wait 1", *home, "state live", "shot live",
-        "click-on Pause physics", "wait 0.2", "state paused", "click-on Play physics", "wait 0.5", "state live_again", "click-on Arm", "click-on Stop following", "wait-for source None 5", "wait 1.5", *home, "state let_go", "quit"], M.STUDIO)
+        *Y.open_scene("in the air"), *R.ON_SCREEN_ONLY, *pick, "state start", "click-on Play physics", "wait 1.5", "state fell", *follow, "wait 1", "state live", "shot live",
+        "click-on Pause physics", "wait 0.2", "state paused", "click-on Play physics", "wait 0.5", "state live_again", "click-on Stop following", "wait-for source None 5", "wait 1.5", "state let_go", "quit"], M.STUDIO)
     c.ran_clean(run)
     start = Y.places(run["start"])["SO-101"]
     c("loose it falls onto the table", start.z - Y.places(run["fell"])["SO-101"].z > 0.045, run["fell"]["places"])
@@ -226,7 +226,7 @@ def older_worlds_open_anchored(c, root, port):
     file = Y.write_scene(folder, "older", [])
     file.write_text(OLDER.format(arms="\n    ".join([robot(x=-0.21755525582005153, y=-0.04949468257063698, up=0.23533943700376864), robot("SO-101-3", -0.25, -0.37, 0.0, joints=FOLDED), robot("SO-101-5", -0.23, -0.07, 0.0, joints=FOLDED)])))
     M.give_recordings_to(folder, "older")
-    run = M.simulate(folder, port, [*Y.open_scene("older"), *R.on_screen_only("show"), "state start", "click-on Play physics", "wait 2", "state stood", *R.PLAY, *(step for n in range(10) for step in ("wait 1", f"state at_{n}")), "quit"], M.STUDIO)
+    run = M.simulate(folder, port, [*Y.open_scene("older"), *R.ON_SCREEN_ONLY, "state start", "click-on Play physics", "wait 2", "state stood", "click-on Reset", *M.PICK_ARM, *M.plays("show"), "click-on Play physics", *(step for n in range(10) for step in ("wait 1", f"state at_{n}")), "quit"], M.STUDIO)
     c.ran_clean(run)
     names = ("SO-101", "SO-101-3", "SO-101-5")
     c("all three are anchored", all(is_anchored(run["start"], name) for name in names), run["start"]["materials"])

@@ -51,7 +51,7 @@ def moved_and_saved(c, root, port):
         *Y.open_scene("bench"), "state other_light", *LIT, "state lit", *PICKED, "state picked", "draghandle lamp -120 60", "wait 1.6", "state dragged", "key cmd-z", "wait 0.1", "state undone",
         *PICKED, "draghandle +x 70 0", "wait 1.6", "state slid", *put(20, -30, 60), "state typed", "click-on Lamp up", "type ^1", "wait 0.1", "state too_low", "key esc", "wait 0.1",
         "key esc", "wait 0.1", "state let_go", *M.save_as("lit"), "state saved", "click-on View", "click-on Light: Studio", "wait 0.1", "click-on Home", "state studio", *M.NEW, "state new",
-        *Y.open_scene("lit"), "state opened", *PICKED, "click-on Play physics", "wait 0.2", "draghandle lamp 60 0", "wait 1.6", "state playing", "click-on Reset", "wait 0.1", "state reset",
+        *Y.open_scene("lit"), "state opened", *PICKED, "click-on Play physics", "wait 0.2", "state playing", "draghandle lamp 60 0", "wait 1.6", "state changed", "key cmd-z", "wait 0.1", "state reset",
         *PICKED, "click-on Put it back", "wait 0.1", "state back", "key cmd-z", "wait 0.1", "state back_undone", "key 5", M.THERE, "wait 0.1", "state wrist", "quit"], M.STUDIO)
     c.ran_clean(run)
     listed = lambda name: LAMP in M.controls(run[name])
@@ -75,7 +75,7 @@ def moved_and_saved(c, root, port):
     c("moving it is something to save", run["typed"]["scene_unsaved"] == "1" and run["saved"]["scene_unsaved"] == "0", (run["typed"]["scene_unsaved"], run["saved"]["scene_unsaved"]))
     c("a new world has it in its usual place", near(place(run["new"]), usual, 1e-3), place(run["new"]))
     c("the saved one has it where it was put, and its light on", near(place(run["opened"]), place(run["saved"]), 1e-3) and listed("opened") and run["opened"]["scene_unsaved"] == "0", place(run["opened"]))
-    c("while physics is on it stays, like the rest of the world", near(place(run["playing"]), place(run["opened"]), 1e-3) and near(place(run["reset"]), place(run["opened"]), 1e-3), place(run["playing"]))
+    c("moved while physics is on it resets that first, like every change of the world", (run["playing"]["physics"], run["changed"]["physics"]) == ("playing", "off") and not near(place(run["changed"]), place(run["opened"]), 1) and near(place(run["reset"]), place(run["opened"]), 1e-3), (run["changed"]["physics"], place(run["changed"])))
     c("it can be put back, and that undone", near(place(run["back"]), usual, 1e-3) and near(place(run["back_undone"]), place(run["opened"]), 1e-3), (place(run["back"]), place(run["back_undone"])))
     c("from the wrist nothing of it is in the picture", not M.handles(run["wrist"]), M.handles(run["wrist"]))
 

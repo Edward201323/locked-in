@@ -81,15 +81,15 @@ def jobs(state: dict) -> dict:
 
 AT_REST = deg(M.REST)
 THERE = ["wait 0.3", "wait-for chosen_moving 0 20", "wait 0.2"]
-PLAY_ARMS = ["click-on Arm", "click-on Play the arms"]
+PLAY_ARMS = ["untick Physics", "click-on Play physics"]
 
 
 def three_play_three_recordings(c, root, port):
     """One press starts three recordings on three arms, with physics on or off, and one press puts all back."""
     playing = {name: ("recording", of) for name, of in PLAYS.items()}
     folder = world(root, "three", playing)
-    run = M.simulate(folder, port, [*Y.open_scene("arms"), "wait 0.2", "state before", *PLAY_ARMS, "wait 1", "state under_way", "wait 5.5", "state ended", "shot ended", "wait 0.2", "click-on Home",
-                                    "click-on Reset", "wait 0.2", "state after", "click-on Play physics", "wait 1", "state physics_under_way", "wait 6", "state physics_ended", "click-on Reset", "wait 0.2", "state physics_after", "quit"], M.STUDIO)
+    run = M.simulate(folder, port, [*Y.open_scene("arms"), "wait 0.2", "state before", *PLAY_ARMS, "wait 1", "state under_way", "wait 5.5", "state ended", "shot ended", "wait 0.2",
+                                    "click-on Reset", "wait 0.2", "state after", "tick Physics", "click-on Play physics", "wait 1", "state physics_under_way", "wait 6", "state physics_ended", "click-on Reset", "wait 0.2", "state physics_after", "quit"], M.STUDIO)
     c.ran_clean(run)
     before, ended = run["before"], run["ended"]
     c("each arm has its own recording", jobs(before) == playing, before["jobs"])
@@ -99,7 +99,7 @@ def three_play_three_recordings(c, root, port):
         c.near(f"{of}, without physics: {name} ends in its last pose", apart(poses(ended)[name], LASTS[of]), 0, 1)
     for after, how in (("after", "without physics"), ("physics_after", "with physics")):
         c(f"{how}: one press ends all, and all stands where it stood", all(run[after][key] == before[key] for key in ("arm_poses", "places", "parts", "undo_steps")) and run[after]["jobs_on"] == "0" and run[after]["physics"] == "off", run[after]["arm_poses"])
-    c("the arms are said to be at work", ["Arms at work" in run[state]["texts"] for state in ("before", "under_way", "after")] == [False, True, False], run["under_way"]["texts"][:200])
+    c("the arms are said to be at work", [run[state]["following"].startswith("Playing ") for state in ("before", "under_way", "after")] == [False, True, False], run["under_way"]["following"])
     c("... and nobody is told to pick a source then", "Pick a source" not in run["under_way"]["status"] + run["under_way"]["toast"], run["under_way"]["status"])
     c("with physics they play too", run["physics_under_way"]["physics"] == "playing" and all(apart(pose, AT_REST) > 5 for pose in poses(run["physics_under_way"]).values()), poses(run["physics_under_way"]))
     c("the real arm was never meant", all(run[state]["motors_on"] == "0" and run[state]["source"] == "None" for state in ("under_way", "ended", "physics_ended")), run["ended"]["source"])
@@ -120,7 +120,7 @@ def jobs_are_part_of_the_world(c, root, port):
         *Y.open_scene("arms"), "wait 0.2", "state old", f"click-on {TWO}", "wait 0.1", "state properties", "shot properties", "wait 0.2", "click-on Recording", "wait 0.1", "state some", "click-on nod", "wait 0.1", "state nod", "shot job", "wait 0.2",
         *O.MENU_TOP, f"click-on {ONE}", "click-on Recording", "wait 0.1", "click-on left", "wait 0.1", "click-on nod", "wait 0.1", "state both", "click-on Undo", "wait 0.1", "state undone", "click-on Sliders", "wait 0.1", "state sliders",
         *O.MENU_TOP, f"click-on {TWO}", "click-on Copy", "wait 0.1", "state copied", *O.MENU_TOP, *M.save_as("with jobs"), "wait 0.2", *M.NEW, "wait 0.1", "state new", *M.open_world("with jobs"), "wait 0.2", "state opened",
-        "click-on Recordings", "click-on nod", "wait 0.1", "click-on Rename", "type ^nodding", "key enter", "wait 0.5", "state renamed", "click-on Home", *O.MENU_TOP, "click-on Play physics", "wait 0.6", "state plays", "click-on Reset", "wait 0.1", "quit"], M.STUDIO)
+        "click-on Workspace", "click-on nod", "wait 0.1", "click-on Rename", "type ^nodding", "key enter", "wait 0.5", "state renamed", *O.MENU_TOP, "click-on Play physics", "wait 0.6", "state plays", "click-on Reset", "wait 0.1", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("arms from before there were jobs hold still", jobs(run["old"]) == {ONE: ("hold_still", ""), TWO: ("hold_still", "")}, run["old"]["jobs"])
     M.is_tidy(c, "the Properties of an arm", run["nod"])
@@ -148,10 +148,10 @@ def the_picked_arm_is_moved(c, root, port):
     folder = world(root, "sliders", {ONE: ("recording", "long"), TWO: ("sliders",), THREE: ("sliders",), FOUR: ("",)}, long)
     for physics in (False, True):
         how = "with physics" if physics else "without physics"
-        play = ["click-on Play physics", "wait 0.2", "click-on Arm"] if physics else PLAY_ARMS
+        play = ["click-on Play physics", "wait 0.2"] if physics else PLAY_ARMS
         run = M.simulate(folder, port, [
             *Y.open_scene("arms"), "wait 0.2", f"click-on {TWO}", "wait 0.1", "state start", *play, "wait 0.2", "state on", "slide Shoulder lift 0.35", "slide Elbow 0.45", "wait 2.5", "state two_moved", "shot two", "wait 0.2",
-            f"click-on {THREE}", "wait 0.1", "state three_picked", "slide Shoulder pan 0.7", "slide Shoulder lift 0.3", "wait 2.5", "state three_moved", f"click-on {FOUR}", "wait 0.1", "state four_picked", f"click-on {ONE}", "wait 0.1", "state one_picked",
+            f"click-on {THREE}", "wait 0.1", "state three_picked", "slide Shoulder pan 0.7", "slide Shoulder lift 0.3", "wait 2.5", "state three_moved", f"click-on {FOUR}", "wait 0.1", "state four_picked", "slide Shoulder pan 0.7", "wait 2.5", "state four_moved", f"click-on {ONE}", "wait 0.1", "state one_picked",
             f"click-on {TWO}", "wait 0.1", "state two_again", "click-on Reset", "wait 0.2", "state after", "quit"], M.STUDIO)
         c.ran_clean(run)
         now = {name: poses(run[name]) for name in run.states}
@@ -162,23 +162,23 @@ def the_picked_arm_is_moved(c, root, port):
         c(f"{how}: then they move the next one that is picked", run["three_picked"]["chosen_arm"] == THREE and apart(now["three_picked"][THREE], now["three_moved"][THREE]) > 20, now["three_moved"][THREE])
         c(f"{how}: ... and the first one stays where it was left", apart(now["three_picked"][TWO], now["three_moved"][TWO]) < still, now["three_moved"][TWO])
         c(f"{how}: meanwhile the recording goes on", apart(now["on"][ONE], now["two_moved"][ONE]) > 5 and apart(now["two_moved"][ONE], now["three_moved"][ONE]) > 5, now["three_moved"][ONE])
-        c(f"{how}: one that holds still cannot be moved, and it says why", run["four_picked"]["chosen_usable"] == "0" and L.is_noted(run["four_picked"], "It holds still until you reset."), M.texts(run["four_picked"]))
-        c(f"{how}: nor one that plays", run["one_picked"]["chosen_usable"] == "0" and L.is_noted(run["one_picked"], "It plays long."), M.texts(run["one_picked"]))
+        c(f"{how}: one that holds still is moved by them too, at once", apart(now["four_picked"][FOUR], now["four_moved"][FOUR]) > 20, now["four_moved"][FOUR])
+        c(f"{how}: one that plays cannot be, and its recording stands there instead of them", run["one_picked"]["chosen_usable"] == "0" and "Shoulder pan" not in M.controls(run["one_picked"]) and {"long", "Loop"} <= set(M.controls(run["one_picked"])), M.controls(run["one_picked"]))
         c(f"{how}: with the first one picked again the sliders stand where it is", apart(deg(M.numbers(run["two_again"], "chosen_pose")), now["two_again"][TWO]) < 0.01, run["two_again"]["chosen_pose"])
         c(f"{how}: at the end all stand where they stood", run["after"]["arm_poses"] == run["start"]["arm_poses"] and run["after"]["parts"] == run["start"]["parts"], run["after"]["arm_poses"])
-        M.is_tidy(c, f"the Arm page, {how}", run["two_moved"])
+        M.is_tidy(c, f"the sliders, {how}", run["two_moved"])
 
 
 def an_arm_is_posed(c, root, port):
     """While nothing plays the sliders and the ball change how the picked arm is placed: saved, undone, and never into the table."""
     folder = world(root, "posed", {ONE: ("",), TWO: ("",)})
     run = M.simulate(folder, port, [
-        *Y.open_scene("arms"), "wait 0.2", f"click-on {TWO}", "wait 0.1", "state start", "click-on Arm", "wait 0.2", "state page", "shot page", "wait 0.2", "slide Shoulder pan 0.7", *THERE, "state turned", "slide Elbow 0.4", *THERE, "state posed", "dragball 60 -40", *THERE, "state pulled",
-        "slide Shoulder lift 1", *THERE, "state low", "click-on Home", "click-on Undo", "wait 0.1", "state undone_1", "click-on Undo", "click-on Undo", "wait 0.1", "state undone_3", "click-on Undo", "wait 0.1", "state undone_4", "quit"], M.STUDIO)
+        *Y.open_scene("arms"), "wait 0.2", f"click-on {TWO}", "wait 0.1", "wait 0.1", "state start", "state page", "shot page", "wait 0.2", "slide Shoulder pan 0.7", *THERE, "state turned", "slide Elbow 0.4", *THERE, "state posed", "dragball 60 -40", *THERE, "state pulled",
+        "slide Shoulder lift 1", *THERE, "state low", "click-on Undo", "wait 0.1", "state undone_1", "click-on Undo", "click-on Undo", "wait 0.1", "state undone_3", "click-on Undo", "wait 0.1", "state undone_4", "quit"], M.STUDIO)
     c.ran_clean(run)
     steps = lambda name: M.number(run[name], "undo_steps") - M.number(run["start"], "undo_steps")
     now = {name: poses(run[name]) for name in run.states}
-    c("the page is that of the picked arm", M.says(run["page"], TWO) and "Shoulder pan" in M.controls(run["page"]) and "Follow live arm" not in M.controls(run["page"]), M.controls(run["page"]))
+    c("the page is that of the picked arm", M.says(run["page"], TWO) and "Shoulder pan" in M.controls(run["page"]) and "Real arm" not in M.controls(run["page"]), M.controls(run["page"]))
     c("a slider turns its joint", apart(now["start"][TWO], now["turned"][TWO]) > 10 and now["turned"][TWO][1:] == now["start"][TWO][1:], now["turned"][TWO])
     c("each is one step to undo", [steps(name) for name in ("turned", "posed", "pulled", "low")] == [1, 2, 3, 4], [steps(name) for name in ("turned", "posed", "pulled", "low")])
     c("the orange ball pulls it", run["page"]["ik_shown"] == "1" and apart(now["posed"][TWO], now["pulled"][TWO]) > 2, now["pulled"][TWO])
@@ -211,20 +211,20 @@ def the_wrist_view_goes_round(c, root, port):
     c("another view is no wrist", "Wrist of" not in run["home"]["texts"].replace("Wrist of the", "") and run["home"]["from_wrist"] == "0", run["home"]["from_wrist"])
 
 
-def the_arm_is_sent_the_same(c, root, port, name: str, steps: list):
+def the_arm_is_sent_the_same(c, root, port, name: str, begin: list, steps: list):
     """On pretend servos: while three other arms play, what the program sends to the scripts that move the real arm, and what those send to its motors, is
-    byte for byte what they are sent when nothing else moves."""
+    byte for byte what they are sent when nothing else moves. The first of the steps switch its motors on: while something plays on screen that cannot be begun."""
     long = {"wave": M.wave(5), **{name: recording([(2, to) for _ in range(20) for to in (UP, last)]) for name, last in LASTS.items()}}
     aside = [f"click-on {FOUR}", "wait 0.1", "slide Shoulder pan 0.1", "slide Shoulder lift 0.3", "wait 1.5", "state aside", f"click-on {ONE}", "wait 0.1"]
 
     def told(name: str, how: str, steps: list) -> tuple:
         others = {TWO: ("recording", "right"), THREE: ("recording", "nod"), FOUR: ("sliders",)} if how != "alone" else {TWO: ("",), THREE: ("",), FOUR: ("",)}
-        folder = world(root, f"{name}-{how}", {ONE: ("recording", "left") if how != "alone" else ("",), **others}, long)
+        folder = world(root, f"{name}-{how}", {ONE: ("",), **others}, long)
         for script in ("drive_arm.py", "play_on_arm.py"):
             (folder / "streamer" / script).write_text(f"#!{sys.executable}\n" + A.PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
-        play = {"alone": [], "without physics": PLAY_ARMS + ["click-on Home"], "with physics": ["click-on Play physics"]}[how]
+        play = {"alone": [], "without physics": PLAY_ARMS, "with physics": ["click-on Play physics"]}[how]
         between = [step for each in steps for step in ([each, *aside] if how != "alone" and name == "sliders" and each == "state slid_1" else [each])]
-        run = M.simulate(folder, port, [*Y.open_scene("arms"), "wait 0.2", *play, "wait 0.3", *between, "quit"], M.STUDIO, timeout=200)
+        run = M.simulate(folder, port, [*Y.open_scene("arms"), "wait 0.2", *begin, *play, *between, "quit"], M.STUDIO, timeout=200)
         c.ran_clean(run)
         return run, *((folder / "streamer" / log).read_bytes() for log in ("heard.log", "sent.log"))
 
@@ -242,14 +242,14 @@ def the_arm_is_sent_the_same(c, root, port, name: str, steps: list):
 
 def only_one_reaches_the_real_arm_by_sliders(c, root, port):
     slides = [("Elbow", 0.3), ("Shoulder lift", 0.55), ("Shoulder pan", 0.2)]
-    steps = [f"click-on {ONE}", "click-on Arm", "tick Move the real arm", "click-on Edit servos / move gripper", "click-on Switch the motors on", "wait-for have_ranges 1 5", "wait 0.5",
-             *(step for n, (name, to) in enumerate(slides) for step in (f"slide {name} {to}", "wait 6.5", f"state slid_{n}")), "state end", "click-on Done", "wait-for source None 30"]
-    the_arm_is_sent_the_same(c, root, port, "sliders", steps)
+    begin = [*M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 0.5"]
+    steps = [*(step for n, (name, to) in enumerate(slides) for step in (f"slide {name} {to}", "wait 6.5", f"state slid_{n}")), "state end", "click-on Stop: back to rest", "wait-for source None 30"]
+    the_arm_is_sent_the_same(c, root, port, "sliders", begin, steps)
 
 
 def only_one_reaches_the_real_arm_by_recording(c, root, port):
-    steps = [f"click-on {ONE}", "click-on Recordings", "click-on wave", "tick Move the real arm", "click-on Play", "click-on Switch the motors on and play", "wait 3", "state slid_0", "wait 3", "state end", "wait-for source None 30"]
-    the_arm_is_sent_the_same(c, root, port, "recording", steps)
+    steps = ["wait 3", "state slid_0", "wait 3", "state end", "wait-for source None 30"]
+    the_arm_is_sent_the_same(c, root, port, "recording", M.plays_on_arm(), steps)
 
 
 SCENARIOS = [three_play_three_recordings, jobs_are_part_of_the_world, the_picked_arm_is_moved, an_arm_is_posed, the_wrist_view_goes_round,

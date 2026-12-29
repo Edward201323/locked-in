@@ -20,6 +20,8 @@ import test_play_arm as PA
 from test_menu import NEW, READ, STUDIO, THERE, controls, make_folder, number, parts, says, simulate
 
 ON_WORLD = ["click-on World", "wait 0.1"]
+ON_HOME = ["click-on View", "click-on Home", "click-on Workspace", "wait 0.1"]
+RECORD = ["click-on Record the world", "wait 0.6", "key space", "wait 0.3", "click-on Reset", "wait 0.2"]
 IN_LIST = ["Open", "Copy", "Rename", "Delete"]
 
 
@@ -49,7 +51,7 @@ def save_on_page(name: str) -> list[str]:
 
 def make_worlds(c, folder, port, names) -> None:
     """Saves worlds with these names, one after the other: the first has one box, the second two, and so on."""
-    run = simulate(folder, port, ["wait 0.3", *(step for name in names for step in ("click-on + Part", *M.save_as(name)))] + ["quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", *(step for name in names for step in (*M.BOX, *M.save_as(name)))] + ["quit"], STUDIO)
     c.ran_clean(run)
 
 
@@ -57,12 +59,12 @@ def page(c, root, port):
     """The World page has the name of the world that is open, whether it is saved, Save, New, and the list of all, the one saved last first."""
     folder = make_folder(root, "worlds-page", {})
     run = simulate(folder, port, [
-        "wait 0.3", *ON_WORLD, "state empty", *save_on_page("first"), "state first", "click-on Moon", "state changed", "click-on Save", "wait 0.1", READ, "state saved_again",
+        "wait 0.3", *ON_WORLD, "state empty", *save_on_page("first"), "state first", "click-on Gravity like on", "click-on Moon", "state changed", "click-on Save", "wait 0.1", READ, "state saved_again",
         "click-on New", "state new", "click-on Toolbox", "click-on Ball", "key enter", *ON_WORLD, *save_on_page("second"), "state second", "click-on first", "state picked", "click-on Open", "wait 0.1", READ, "state opened",
         "click-on Save", "wait 0.1", READ, "state saved_last", "click-on Home", "state home", *M.OPEN, "state from_home", "quit"], STUDIO)
     c.ran_clean(run)
     empty = controls(run["empty"])
-    c("the worlds are at the top of the page", empty[empty.index("World"):][:4] == ["World", "Save", "New", "Your worlds"] and empty.index("Your worlds") < empty.index("Gravity like on"), empty)
+    c("the worlds are at the top of the page, under the bar", empty[empty.index("Record the world") + 1:][:3] == ["Save", "New", "Your worlds"], empty)
     c("... with nothing in the list yet", listed(run["empty"]) == [] and says(run["empty"], "None yet"), listed(run["empty"]))
     c("... and a name to save under", run["empty"]["scene"] == "" and says(run["empty"], "world-01"), M.texts(run["empty"])[:8])
     c("Save makes a world of that name", worlds_in(folder) == ["first", "second"] and (run["first"]["scene"], run["first"]["status"]) == ("first", "Saved first."), run["first"]["status"])
@@ -74,8 +76,8 @@ def page(c, root, port):
     c("... and there is what can be done with it", all(name in controls(run["picked"]) for name in IN_LIST), controls(run["picked"]))
     c("Open opens the one that is picked", (run["opened"]["scene"], run["opened"]["status"], parts(run["opened"]), number(run["opened"], "gravity")) == ("first", "Opened first.", {}, 1.6), (run["opened"]["scene"], run["opened"]["status"]))
     c("... and the page stays", run["opened"]["shown"] == "World", run["opened"]["shown"])
-    c("Home has the section too", {"World section", "Save", "Open", "New"} <= set(controls(run["home"])) and says(run["home"], "World"), controls(run["home"]))
-    c("... where Open goes to the list", run["from_home"]["shown"] == "World" and listed(run["from_home"]) == ["first", "second"], run["from_home"]["shown"])
+    c("Home has the name of the world that is open, and Save", "Save" in controls(run["home"]) and says(run["home"], "first"), controls(run["home"]))
+    c("... and World beside it goes to the list", run["from_home"]["shown"] == "World" and listed(run["from_home"]) == ["first", "second"], run["from_home"]["shown"])
     for name, state in run.states.items(): M.is_tidy(c, name, state)
     scene_words = [(name, text.words) for name, state in run.states.items() for text in M.texts(state) if re.search(r"\bscenes?\b", text.words, re.I)]
     c("no word on screen says scene", not scene_words, scene_words)
@@ -110,7 +112,7 @@ def copy_and_rename(c, root, port):
 
     # The world that is open has a new name from then on.
     run = simulate(folder, port, [
-        "wait 0.3", *M.open_world("Tower"), "click-on + Part", "state changed", *ON_WORLD, "click-on Tower", *rename_to("castle"), "click-on Save name", "state renamed", "click-on New", "click-on Do not save", "click-on Home", "click-on Undo", "wait 0.1", "state undone",
+        "wait 0.3", *M.open_world("Tower"), *M.BOX, "state changed", *ON_WORLD, "click-on Tower", *rename_to("castle"), "click-on Save name", "state renamed", "click-on New", "click-on Do not save", "click-on Home", "click-on Undo", "wait 0.1", "state undone",
         "click-on Save", "wait 0.1", READ, "state saved", "quit"], STUDIO)
     c.ran_clean(run)
     c("the world that is open keeps its changes when it is renamed", (run["renamed"]["scene"], run["renamed"]["scene_unsaved"], run["renamed"]["parts"]) == ("castle", "1", run["changed"]["parts"]), (run["renamed"]["scene"], run["renamed"]["scene_unsaved"]))
@@ -123,7 +125,7 @@ def save_under_another_name(c, root, port):
     folder = make_folder(root, "worlds-another", {})
     make_worlds(c, folder, port, ["one", "two"])
     one = everything_in(folder / "scenes" / "one")
-    run = simulate(folder, port, ["wait 0.3", *M.open_world("one"), "click-on + Part", *ON_WORLD, *save_on_page("three"), "state three", *save_on_page("two"), "state taken", "quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", *M.open_world("one"), *M.BOX, *ON_WORLD, *save_on_page("three"), "state three", *save_on_page("two"), "state taken", "quit"], STUDIO)
     c.ran_clean(run)
     c("there is a new world", (run["three"]["scene"], run["three"]["status"]) == ("three", "Saved three.") and worlds_in(folder) == ["one", "three", "two"], worlds_in(folder))
     c("... and the first is as it was saved", everything_in(folder / "scenes" / "one") == one, "")
@@ -150,7 +152,7 @@ def delete(c, root, port):
         for name, state in run.states.items(): M.is_tidy(c, name, state)
 
         run = simulate(folder, port, [
-            "wait 0.3", *M.open_world("three"), "click-on + Part", "state open", *ON_WORLD, "click-on three", "click-on Delete", "wait 0.1", "state asked", "click-on Delete", "wait 0.1", "state deleted", "click-on Home", "click-on Undo", "wait 0.1", "state undone",
+            "wait 0.3", *M.open_world("three"), *M.BOX, "state open", *ON_WORLD, "click-on three", "click-on Delete", "wait 0.1", "state asked", "click-on Delete", "wait 0.1", "state deleted", "click-on Home", "click-on Undo", "wait 0.1", "state undone",
             "click-on Save", "wait 0.1", READ, "state saved", "quit"], STUDIO)
         c.ran_clean(run)
         c("of the world that is open it says so", "It is the one that is open." in run["asked"]["status"], run["asked"]["status"])
@@ -162,9 +164,9 @@ def delete(c, root, port):
 def as_it_was_left(c, root, port):
     """A world comes back with its light, its speed of time and its view. None of these alone is something to save."""
     folder = make_folder(root, "worlds-left", {})
-    look = ["click-on View", "click-on Desk lamp", "click-on Top (4)", THERE, *ON_WORLD, "click-on ½×"]
+    look = ["click-on View", "click-on Desk lamp", "click-on Top (4)", THERE, *ON_WORLD, "click-on Speed", "click-on ½×"]
     run = simulate(folder, port, [
-        "wait 0.3", *look, "state looked", *save_on_page("dim"), "state saved", "click-on 2×", "click-on View", "click-on Daylight", "click-on Front (2)", THERE, "state other", "click-on Home", *NEW, "state new", *M.open_world("dim"), THERE, "state opened",
+        "wait 0.3", *look, "state looked", *save_on_page("dim"), "state saved", "click-on Speed", "click-on 2×", "click-on View", "click-on Daylight", "click-on Front (2)", THERE, "state other", "click-on Home", *NEW, "state new", *M.open_world("dim"), THERE, "state opened",
         "click-on View", "click-on Studio", "click-on Light: Studio", "click-on Home (1)", THERE, "close", "wait 3", "state still_there"], STUDIO)
     c("the program closed without asking about the light, the time and the view", run.code == 0 and "still_there" not in run.states, (run.code, list(run.states)))
     left = lambda state: [state[key] for key in ("light", "time_speed", "eye", "heading_deg", "pitch_deg")]
@@ -178,7 +180,7 @@ def as_it_was_left(c, root, port):
     for name, words in {"older": older, "unknown": text.replace("Desk lamp", "Candle")}.items():
         scene_file(folder, name).parent.mkdir()
         scene_file(folder, name).write_text(words)
-    run = simulate(folder, port, ["wait 0.3", "click-on View", "click-on Daylight", *ON_WORLD, "click-on 2×", "click-on Home", *M.open_world("older"), "state older", *M.open_world("unknown"), "state unknown", "quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", "click-on View", "click-on Daylight", *ON_WORLD, "click-on Speed", "click-on 2×", "click-on Home", *M.open_world("older"), "state older", *M.open_world("unknown"), "state unknown", "quit"], STUDIO)
     c.ran_clean(run)
     c("one from before these were saved opens with what is set now", (run["older"]["scene"], *left(run["older"])[:2]) == ("older", "Daylight", "2"), left(run["older"]))
     c("... and so does one with a light that this program has not", (run["unknown"]["scene"], *left(run["unknown"])[:2]) == ("unknown", "Daylight", "0.5"), left(run["unknown"]))
@@ -188,8 +190,8 @@ def cmd_s(c, root, port):
     """Cmd S saves, from every page and also while one types, and says so where one can see it. It does not move the camera."""
     folder = make_folder(root, "worlds-cmd-s", {})
     run = simulate(folder, port, [
-        "wait 0.3", "click-on + Part", "key cmd-s", "wait 0.1", READ, "state home", "click-on Workspace", M.SCENE_NAME, "wait 0.1", "type ^my bench", "key cmd-s", "wait 0.1", READ, "state typing",
-        "click-on + Part", "click-on View", "wait 0.1", "key cmd-s", "wait 0.1", READ, "wait 0.1", "state view", "wait 3", "click-on Home", "click-on + Part", "key tab", "wait 0.1", "key cmd-s", "wait 0.1", READ, "wait 0.1", "state hidden", "key tab",
+        "wait 0.3", *M.BOX, "key cmd-s", "wait 0.1", READ, "state home", *ON_WORLD, M.SCENE_NAME, "wait 0.1", "type ^my bench", "key cmd-s", "wait 0.1", READ, "state typing",
+        "click-on Home", *M.BOX, "click-on View", "wait 0.1", "key cmd-s", "wait 0.1", READ, "wait 0.1", "state view", "wait 3", "click-on Home", *M.BOX, "key tab", "wait 0.1", "key cmd-s", "wait 0.1", READ, "wait 0.1", "state hidden", "key tab",
         "wait 0.3", "state before", "hold cmd 1.5", "hold s 0.5", "wait 1.5", "state after", "hold s 0.5", "wait 0.7", "state moved", "click-on Keys", "wait 0.1", "state keys", "quit"], STUDIO)
     c.ran_clean(run)
     c("on Home it saves under the name that stands there", (run["home"]["scene"], run["home"]["status"]) == ("world-01", "Saved world-01."), run["home"]["status"])
@@ -228,15 +230,20 @@ def many_worlds(c, root, port):
         for name, state in run.states.items(): M.is_tidy(c, f"{what}, {name}", state)
 
 
-def locked(c, root, port):
-    """While physics is on, no other world is opened and the one that is open is not taken away. Its name can change."""
-    folder = make_folder(root, "worlds-locked", {})
+def left_while_physics_is_on(c, root, port):
+    """While physics is on, Open, New and Delete reset it first and then do what they say. A copy can be made while it goes on."""
+    folder = make_folder(root, "worlds-physics", {})
     make_worlds(c, folder, port, ["one", "two"])
     run = simulate(folder, port, [
-        "wait 0.3", *M.open_world("two"), *ON_WORLD, "state start", "click-on Play physics", "wait 0.2", "click-on one", "click-on Open", "click-on New", "click-on two", "click-on Delete", "wait 0.1", "state refused", "click-on Copy", "wait 0.1", READ, "state copied", "click-on Reset", "quit"], STUDIO)
+        "wait 0.3", *M.open_world("two"), *ON_WORLD, "state start", "click-on Play physics", "wait 0.2", "click-on two", "click-on Copy", "wait 0.1", READ, "state copied",
+        "click-on one", "click-on Open", "wait 0.1", READ, "state opened", "click-on Play physics", "wait 0.2", "state on_again", "click-on New", "wait 0.1", READ, "state new",
+        "click-on two", "click-on Open", "wait 0.1", READ, "click-on Play physics", "wait 0.2", "click-on two", "click-on Delete", "wait 0.1", "state asked", "click-on Delete", "wait 0.2", "state deleted", "quit"], STUDIO)
     c.ran_clean(run)
-    c("Open, New and Delete do nothing", (run["refused"]["scene"], run["refused"]["physics"], run["refused"]["undo_steps"]) == ("two", "playing", run["start"]["undo_steps"]) and "Cancel" not in controls(run["refused"]), (run["refused"]["scene"], controls(run["refused"])))
-    c("... but a copy can be made", run["copied"]["picked_world"] == "two copy", run["copied"]["picked_world"])
+    c("a copy can be made while it goes on", (run["copied"]["picked_world"], run["copied"]["physics"]) == ("two copy", "playing"), (run["copied"]["picked_world"], run["copied"]["physics"]))
+    c("Open resets it and opens the other", (run["opened"]["scene"], run["opened"]["physics"], run["on_again"]["physics"]) == ("one", "off", "playing"), (run["opened"]["scene"], run["opened"]["physics"]))
+    c("... with nothing asked, as nothing was to be saved", "Do not save" not in controls(run["opened"]), controls(run["opened"]))
+    c("New does so too", (run["new"]["scene"], run["new"]["physics"], parts(run["new"])) == ("", "off", {}), (run["new"]["scene"], run["new"]["physics"]))
+    c("... and Delete, once it has asked", run["asked"]["scene"] == "two" and (run["deleted"]["scene"], run["deleted"]["physics"]) == ("", "off") and "two" not in worlds_in(folder), (run["asked"]["status"], run["deleted"]["scene"], worlds_in(folder)))
 
 
 def loose(folder: pathlib.Path) -> list[str]:
@@ -258,18 +265,16 @@ def each_has_its_recordings(c, root, port):
     """Recordings belong to a world. Those of one that is not saved go with it when it is, and what is recorded later goes to it too."""
     folder = make_folder(root, "worlds-recordings", {"wave": M.wave(4), "lift": M.wave(4), "demo": M.wave(4)})
     demo = (folder / "streamer" / "recordings" / "demo.txt").read_bytes()
-    to_list = ["click-on Recordings", "wait 0.1"]
-    record = ["click-on + New recording", "click-on Start", "wait-for source Compose 6", "wait-for rec_live 1 10", "wait 0.6", "key space", "wait-for source None 20", "wait 0.1"]
     run = simulate(folder, port, [
-        "wait 0.3", *to_list, "state loose", "click-on demo", "state demo", "key delete", "wait 0.1", "state demo_kept", "click-on < Back", "click-on Home", *M.save_as("one"), *to_list, "state one", "click-on wave", "state wave", "click-on < Back",
-        "click-on Home", *NEW, *to_list, "state new", "click-on + New recording", "click-on Use the real arm", "click-on < Back", *record, "state recorded_loose", "click-on Home", *M.save_as("two"), *to_list, "state two", *record, "state recorded_two",
-        "click-on Home", *M.open_world("one"), *to_list, "state one_again", *record, "state recorded_one", "click-on + New recording", "wait 0.1", "focus 1", "type ^demo", "click-on Start", "wait 0.1", "state taken", "quit"], STUDIO)
+        "wait 0.3", *ON_HOME, "state loose", "click-on demo", "wait 0.1", "state demo", "key delete", "click-on Rename", "click-on Delete recording", "wait 0.1", "state demo_kept", *M.save_as("one"), *ON_HOME, "state one", "click-on wave", "wait 0.1", "state wave",
+        *NEW, *ON_HOME, "state new", *RECORD, "state recorded_loose", *M.save_as("two"), *ON_HOME, "state two", *RECORD, "state recorded_two",
+        *M.open_world("one"), *ON_HOME, "state one_again", *RECORD, "state recorded_one", "click-on wave", "click-on Rename", "wait 0.1", "type ^demo", "key enter", "wait 0.1", "state taken", "quit"], STUDIO)
     c.ran_clean(run)
-    c("a world that is not saved has those of streamer/recordings, and the page says whose they are", heard_of(run["loose"]) == ["lift", "wave", "demo"] and says(run["loose"], "Of this world, which is not saved yet"), heard_of(run["loose"]))
+    c("a world that is not saved has those of streamer/recordings, and Home says whose they are", heard_of(run["loose"]) == ["lift", "wave", "demo"] and "Recordings of this world" in controls(run["loose"]), heard_of(run["loose"]))
     c("the one that comes with the program is the last, and marked", any(text.words.startswith("comes with the program") for text in M.texts(run["loose"])), [text.words for text in M.texts(run["loose"])])
-    c("... and can't be renamed or deleted", not {"Rename", "Delete"} & set(controls(run["demo"])) and "Play" in controls(run["demo"]) and run["demo_kept"]["page"] == "Recording", (controls(run["demo"]), run["demo_kept"]["page"]))
-    c("when it is saved they go with it", heard_of(run["one"]) == ["lift", "wave", "demo"] and says(run["one"], "Of the world one"), (heard_of(run["one"]), run["one"]["scene"]))
-    c("... and one can be picked as before", {"Rename", "Delete", "Play"} <= set(controls(run["wave"])), controls(run["wave"]))
+    c("... and can't be renamed or deleted, which is said", run["demo_kept"]["page"] == "Main" and "Save name" not in controls(run["demo_kept"]) and run["demo_kept"]["status"].startswith("This one comes with the program.") and heard_of(run["demo_kept"])[-1] == "demo", (run["demo_kept"]["page"], run["demo_kept"]["status"]))
+    c("when it is saved they go with it", heard_of(run["one"]) == ["lift", "wave", "demo"] and run["one"]["scene"] == "one", (heard_of(run["one"]), run["one"]["scene"]))
+    c("... and one can be picked as before", run["wave"]["chosen"] == "wave" and set(M.WITH_A_RECORDING.split("|")) <= set(controls(run["wave"])), controls(run["wave"]))
     c("a new world has none but the one of the program", heard_of(run["new"]) == ["demo"], heard_of(run["new"]))
     c("what is recorded there is its own", heard_of(run["recorded_loose"]) == ["take-01", "demo"], heard_of(run["recorded_loose"]))
     c("... also under that name in a second world", (heard_of(run["two"]), heard_of(run["recorded_two"])) == (["take-01", "demo"], ["take-02", "take-01", "demo"]), (heard_of(run["two"]), heard_of(run["recorded_two"])))
@@ -288,12 +293,12 @@ def recordings_of_one_not_saved(c, root, port):
     (root / "worlds-loose-model" / "scenes" / "other").rename(folder / "scenes" / "other")
     before = everything_in(folder / "streamer" / "recordings")
     run = simulate(folder, port, [
-        "wait 0.3", "click-on + Part", *NEW, "state asked", "click-on Do not save", "click-on Recordings", "wait 0.1", "state next", "click-on Home", *M.open_world("other"), "click-on Recordings", "wait 0.1", "state other",
-        "click-on Home", "click-on + Part", *NEW, "state asked_other", "click-on Do not save", "click-on Recordings", "wait 0.1", "state again", "quit"], STUDIO)
+        "wait 0.3", *M.BOX, *NEW, "state asked", "click-on Do not save", *ON_HOME, "state next", *M.open_world("other"), *ON_HOME, "state other",
+        *M.BOX, *NEW, "state asked_other", "click-on Do not save", *ON_HOME, "state again", "quit"], STUDIO)
     c.ran_clean(run)
     c("the question says how many there are, and that they are kept", run["asked"]["status"] == "The world is not saved. Save it before you start a new one? It has 2 recordings, kept either way.", run["asked"]["status"])
     c("they are those of the next world that is not saved", heard_of(run["next"]) == heard_of(run["again"]) == ["lift", "wave"], (heard_of(run["next"]), heard_of(run["again"])))
-    c("... and not of one that is", heard_of(run["other"]) == [] and says(run["other"], "Of the world other"), heard_of(run["other"]))
+    c("... and not of one that is", heard_of(run["other"]) == [] and run["other"]["scene"] == "other", heard_of(run["other"]))
     c("without any the question says nothing of them", run["asked_other"]["status"] == "The world is not saved. Save it before you start a new one?", run["asked_other"]["status"])
     c("not one byte of them is another", everything_in(folder / "streamer" / "recordings") == before, "")
     for name, state in run.states.items(): M.is_tidy(c, name, state)
@@ -307,10 +312,9 @@ def recordings_go_along(c, root, port):
         make_worlds(c, folder, port, ["bench"])
         bench = everything_in(folder / "scenes" / "bench")
         c("the world has them in its folder", set(bench) == {"scene.xml", "recordings/wave.txt", "recordings/lift.txt"}, list(bench))
-        to_list = ["click-on Recordings", "wait 0.1"]
         run = simulate(folder, port, [
-            "wait 0.3", *ON_WORLD, "click-on bench", "click-on Copy", "wait 0.1", READ, "click-on Open", "wait 0.1", READ, *to_list, "state copied", "click-on wave", "click-on Rename", "type ^mine", "key enter", "wait 0.1", *ON_WORLD,
-            "click-on bench copy", "click-on Rename", "wait 0.1", "type ^tower", "key enter", "wait 0.1", *to_list, "wait 0.1", "state renamed", *ON_WORLD, *save_on_page("third"), *to_list, "state third",
+            "wait 0.3", *ON_WORLD, "click-on bench", "click-on Copy", "wait 0.1", READ, "click-on Open", "wait 0.1", READ, *ON_HOME, "state copied", "click-on wave", "click-on Rename", "type ^mine", "key enter", "wait 0.1", *ON_WORLD,
+            "click-on bench copy", "click-on Rename", "wait 0.1", "type ^tower", "key enter", "wait 0.1", *ON_HOME, "state renamed", *ON_WORLD, *save_on_page("third"), *ON_HOME, "state third",
             *ON_WORLD, "click-on tower", "click-on Delete", "wait 0.1", "state asked", "click-on Delete", "wait 0.1", "state deleted", "quit"], STUDIO)
         c.ran_clean(run)
         c("Copy takes them along", heard_of(run["copied"]) == ["lift", "wave"] and run["copied"]["scene"] == "bench copy", (run["copied"]["scene"], heard_of(run["copied"])))
@@ -334,10 +338,9 @@ def those_of_no_world(c, root, port):
     M.write_recording(own / "wave.txt", M.wave(5))
     before, own_wave = everything_in(folder / "streamer" / "recordings"), (own / "wave.txt").read_bytes()
     line, button = "2 recordings belong to no world yet", "Add them to this world"
-    to_list = ["click-on Recordings", "wait 0.1"]
 
     own.chmod(0o500)
-    run = simulate(folder, port, ["wait 0.3", *to_list, "state no_world", "click-on Home", *M.open_world("bench"), *to_list, "state offered", f"click-on {button}", "wait 0.1", "state failed", "quit"], STUDIO)
+    run = simulate(folder, port, ["wait 0.3", *ON_HOME, "state no_world", *M.open_world("bench"), *ON_HOME, "state offered", f"click-on {button}", "wait 0.1", "state failed", "quit"], STUDIO)
     own.chmod(0o700)
     c.ran_clean(run)
     c("a world that is not saved has them already, so nothing is offered", not says(run["no_world"], line) and button not in controls(run["no_world"]), controls(run["no_world"]))
@@ -346,12 +349,12 @@ def those_of_no_world(c, root, port):
     c("... they are still offered, and none is lost", says(run["failed"], line) and everything_in(folder / "streamer" / "recordings") == before, loose(folder))
 
     run = simulate(folder, port, [
-        "wait 0.3", *M.open_world("bench"), *to_list, "click-on wave", "untick Move the real arm", "click-on Play", "wait-for source Recording 10", "click-on < Back", f"click-on {button}", "wait 0.1", "state playing", "click-on wave", "click-on Stop", "wait-for source None 5", "click-on < Back",
-        "click-on + New recording", "click-on Use the real arm", "click-on Start", "wait 0.2", "state counting", "wait-for source Compose 6", "wait-for rec_live 1 10", "wait 0.3", "key space", "wait-for source None 20", "wait 0.1",
-        f"click-on {button}", "wait 0.1", "state added", "click-on wave 2", "state picked", "click-on Home", *NEW, *to_list, "state new", "quit"], STUDIO)
+        "wait 0.3", *M.open_world("bench"), *M.plays_on_arm(), "wait-for source ArmPlayback 10", "click-on Workspace", f"click-on {button}", "wait 0.1", "state playing", "wait-for source None 30",
+        *M.PICK_ARM, "untick Move the real arm", "click-on Record by hand", "wait 0.2", "click-on Workspace", f"click-on {button}", "wait 0.1", "state counting", "wait-for rec_live 1 10", "wait 0.3", "key space", "wait-for source None 20", "wait 0.1",
+        f"click-on {button}", "wait 0.1", "state added", "click-on wave 2", "wait 0.1", "state picked", *NEW, "click-on Do not save", *ON_HOME, "state new", "quit"], STUDIO)
     c.ran_clean(run)
-    c("while one is played the button does nothing", run["playing"]["source"] == "Recording" and says(run["playing"], line) and heard_of(run["playing"]) == ["wave", "demo"], (run["playing"]["source"], heard_of(run["playing"])))
-    c("... and while one is about to be made there is none to press", number(run["counting"], "countdown_left") > 0 and button not in controls(run["counting"]), (run["counting"]["countdown_left"], controls(run["counting"])))
+    c("while one is played on the arm the button does nothing", run["playing"]["source"] == "ArmPlayback" and says(run["playing"], line) and heard_of(run["playing"]) == ["wave", "demo"], (run["playing"]["source"], heard_of(run["playing"])))
+    c("... nor while one is about to be made", number(run["counting"], "countdown_left") > 0 and says(run["counting"], line) and heard_of(run["counting"]) == ["wave", "demo"], (run["counting"]["countdown_left"], heard_of(run["counting"])))
     c("they are added, and it says so", run["added"]["status"] == "Added 2 recordings to bench." and sorted(heard_of(run["added"])) == ["demo", "lift", "take-01", "wave", "wave 2"], (run["added"]["status"], heard_of(run["added"])))
     c("... the line and the button are gone", not says(run["added"], "belong to no world") and button not in controls(run["added"]), controls(run["added"]))
     c("... and one can be picked", run["picked"]["chosen"] == "wave 2", run["picked"]["chosen"])
@@ -361,7 +364,7 @@ def those_of_no_world(c, root, port):
 
     # Of a single one it speaks as of one, also in a small window.
     M.write_recording(folder / "streamer" / "recordings" / "single.txt", M.wave(4))
-    run = simulate(folder, port, ["wait 0.3", *M.open_world("bench"), *to_list, "state one", "click-on Add it to this world", "wait 0.1", "state one_added", "quit"], STUDIO + ["--size", "900", "600"])
+    run = simulate(folder, port, ["wait 0.3", *M.open_world("bench"), *ON_HOME, "state one", "click-on Add it to this world", "wait 0.1", "state one_added", "quit"], STUDIO + ["--size", "900", "600"])
     c.ran_clean(run)
     c("one is spoken of as one", says(run["one"], "1 recording belongs to no world yet") and run["one_added"]["status"] == "Added 1 recording to bench." and "single.txt" in recorded(folder, "bench"), run["one_added"]["status"])
     for name, state in run.states.items(): M.is_tidy(c, name, state)
@@ -383,19 +386,18 @@ def without_the_arm(c, root, port):
     (root / "worlds-no-arm").mkdir()
     with M.OwnDisk(root / "worlds-no-arm") as disk:
         folder = make_folder(disk.place, "worlds", {"wave": M.wave(6), "lift": M.wave(4)})
-        to_list = ["click-on Recordings", "wait 0.1"]
         run = simulate(folder, port, [
-            "wait 0.3", *M.ON_SCREEN_ONLY, *M.DELETE_ARM, *M.save_as("bare"), "click-on New", "wait 0.1", *to_list, "state new",
-            "click-on Home", *M.open_world("bare"), *to_list, "state list", "click-on wave", "untick Move the real arm", "wait 0.1", "state wave", "click-on Play", "wait 0.3", "state not_played",
-            "click-on Rename", "wait 0.1", "type ^far wave", "key enter", "wait 0.3", "click-on < Back", "click-on lift", "click-on Delete", "wait 0.1", "state asked", "click-on Delete", "wait 0.3", "state deleted", "quit"], STUDIO)
+            "wait 0.3", *PA.ON_SCREEN_ONLY, *M.DELETE_ARM, *M.save_as("bare"), *NEW, *ON_HOME, "state new",
+            *M.open_world("bare"), *ON_HOME, "state list", "click-on wave", "wait 0.1", "state wave", "untick Physics", "click-on Play physics", "wait 0.3", "state not_played", "tick Physics",
+            "click-on Rename", "wait 0.1", "type ^far wave", "key enter", "wait 0.3", "click-on lift", "click-on Delete recording", "wait 0.1", "state asked", "click-on Delete", "wait 0.3", "state deleted", "quit"], STUDIO)
         c.ran_clean(run)
-        c("its recordings went with it", run["new"]["recordings"] == "" and run["list"]["scene"] == "bare" and M.followers(run["list"]) == [] and {"wave", "lift", "Of the world bare"} <= set(controls(run["list"])), (run["new"]["recordings"], controls(run["list"])))
-        c("one can be looked at", run["wave"]["page"] == "Recording" and run["wave"]["chosen"] == "wave", (run["wave"]["page"], run["wave"]["chosen"]))
-        c("... but not played", run["not_played"]["source"] == "None" and run["not_played"]["countdown_left"] == "0", run["not_played"]["source"])
+        c("its recordings went with it", run["new"]["recordings"] == "" and run["list"]["scene"] == "bare" and M.followers(run["list"]) == [] and {"wave", "lift"} <= set(controls(run["list"])), (run["new"]["recordings"], controls(run["list"])))
+        c("one can be looked at", "Replay" in controls(run["wave"]) and run["wave"]["chosen"] == "wave", (controls(run["wave"]), run["wave"]["chosen"]))
+        c("... but not played by an arm", (run["not_played"]["source"], run["not_played"]["countdown_left"], run["not_played"]["jobs_on"]) == ("None", "0", "0"), (run["not_played"]["source"], run["not_played"]["jobs_on"]))
         c("one is renamed and one deleted, in its folder", recorded(folder, "bare") == ["far wave.txt"] and disk.in_trash() == ["lift.txt"], (recorded(folder, "bare"), disk.in_trash()))
         for name, state in run.states.items(): M.is_tidy(c, name, state)
 
-        run = simulate(folder, port, ["wait 0.3", *to_list, "click-on + New recording", "click-on Use the real arm", "click-on Start", "wait-for source Compose 6", "wait-for rec_live 1 10", "wait 0.5", "key space", "wait-for source None 20", "wait 0.1", "click-on Home", *M.open_world("bare"), *to_list, "state offered", "click-on Add it to this world", "wait 0.1", "state added", "quit"], STUDIO)
+        run = simulate(folder, port, ["wait 0.3", *RECORD, *M.open_world("bare"), *ON_HOME, "state offered", "click-on Add it to this world", "wait 0.1", "state added", "quit"], STUDIO)
         c.ran_clean(run)
         c("one that belongs to no world can be added to it", says(run["offered"], "1 recording belongs to no world yet") and len(recorded(folder, "bare")) == 2 and list((folder / "streamer" / "recordings").iterdir()) == [], (recorded(folder, "bare"), run["added"]["status"]))
         for name, state in run.states.items(): M.is_tidy(c, name, state)
@@ -403,11 +405,11 @@ def without_the_arm(c, root, port):
         # The world that is open has the arm. It is in use without a recording, so its world could be left for another with the arm.
         try_it = ["click-on World", "wait 0.1", "click-on bare", "click-on Open", "wait 0.1", READ, "wait 0.1"]
         run = simulate(folder, port, [
-            "wait 0.3", *M.ON_SCREEN_ONLY, *M.save_as("bench"),
-            "click-on Arm", "click-on Follow live arm", "wait-for source Live 5", *try_it, "state live", "click-on Arm", "click-on Stop following", "wait-for source None 10",
-            "click-on Edit servos / move gripper", "wait-for have_ranges 1 10", *try_it, "state sliders", "click-on Arm", "click-on Done", "wait-for source None 20", *try_it, "state free", "quit"], STUDIO)
+            "wait 0.3", *PA.ON_SCREEN_ONLY, *M.save_as("bench"),
+            *M.OPEN_REAL_ARM, "click-on Follow live arm", "wait-for source Live 5", *try_it, "state live", "click-on Stop following", "wait-for source None 10",
+            *M.PICK_ARM, *M.SWITCH_ON[len(M.OPEN_REAL_ARM):], "wait-for have_ranges 1 10", *try_it, "state sliders", "click-on Stop: back to rest", "wait-for source None 20", *try_it, "state free", "quit"], STUDIO)
         c.ran_clean(run)
-        for name, source, press in (("live", "Live", "Stop following"), ("sliders", "Pose", "Done")):
+        for name, source, press in (("live", "Live", "Stop following"), ("sliders", "Edit", "Stop: back to rest")):
             state = run[name]
             c(f"{name}: a world without the arm is not opened while the arm is in use", (state["scene"], M.followers(state), state["source"]) == ("bench", ["SO-101"], source), (state["scene"], state["parts"], state["source"]))
             c(f"{name}: ... and what to press is said", state["status"] == f'SO-101 is in use, so it has to stay. Press "{press}" first.' and press in controls(state), (state["status"], controls(state)))
@@ -417,7 +419,7 @@ def without_the_arm(c, root, port):
         before = everything_in(folder / "scenes" / "bare")
         run = simulate(folder, port, [
             "wait 0.3", *M.open_world("bare"), *ON_WORLD, "click-on bare", "click-on Copy", "wait 0.1", READ, "state copied", "click-on bare", "click-on Rename", "wait 0.1", "type ^floor", "key enter", "wait 0.2", "state renamed",
-            "click-on bare copy", "click-on Open", "wait 0.1", READ, *to_list, "state copy_opened", *ON_WORLD, "click-on bare copy", "click-on Delete", "wait 0.1", "state asked", "click-on Delete", "wait 0.2", "state deleted", "quit"], STUDIO)
+            "click-on bare copy", "click-on Open", "wait 0.1", READ, *ON_HOME, "state copy_opened", *ON_WORLD, "click-on bare copy", "click-on Delete", "wait 0.1", "state asked", "click-on Delete", "wait 0.2", "state deleted", "quit"], STUDIO)
         c.ran_clean(run)
         c("a copy has all that it has", listed(run["copied"])[0] == "bare copy" and everything_in(folder / "scenes" / "floor") == before and "bare copy" in disk.in_trash() and everything_in(disk.trash() / "bare copy") == before, (listed(run["copied"]), worlds_in(folder), disk.in_trash()))
         c("it is renamed while it is open", run["renamed"]["scene"] == "floor" and worlds_in(folder) == ["bench", "floor"], (run["renamed"]["scene"], worlds_in(folder)))
@@ -438,9 +440,10 @@ def the_one_that_is_checked_is_played(c, root, port):
             place = folder / "streamer" / "recordings" if name == "loose" else folder / "scenes" / name / "recordings"
             place.mkdir(exist_ok=True)
             M.write_recording(place / "wave.txt", sweep(lift, -900))
-        ask = lambda name: [*M.open_world(name), "click-on Recordings", "wait 0.1", "click-on wave", "tick Move the real arm", "click-on Play", "wait 0.1", f"state asked_{name}"]
+        give = lambda name: ["tick Move the real arm", *M.plays("wave"), "click-on Play physics", "wait 0.1", f"state asked_{name}"]
         run = simulate(folder, port, [
-            "wait 0.3", *ask(other), "click-on Cancel", "click-on Home", *ask(world), "click-on Switch the motors on and play", "wait-for source ArmPlayback 5", "wait 3", "click-on World", f"click-on {other}", "click-on Open", "click-on New", "wait 0.1", "state plays", "click-on Recordings",
+            "wait 0.3", *M.open_world(other), *M.OPEN_REAL_ARM, *give(other), "click-on Cancel", *M.open_world(world)[:-2], "click-on Do not save", "wait 0.1", READ, *M.PICK_ARM, *give(world),
+            "click-on Switch the motors on and play", "wait-for source ArmPlayback 5", "wait 3", "click-on World", f"click-on {other}", "click-on Open", "click-on New", "wait 0.1", "state plays",
             "wait-for source None 40", "wait 0.1", "state end", "quit"], STUDIO)
         c.ran_clean(run)
         into_table = lambda name: run[f"asked_{name}"]["status"].startswith("In this recording the arm goes")
@@ -453,28 +456,31 @@ def the_one_that_is_checked_is_played(c, root, port):
 
 
 def not_left_while_recording(c, root, port):
-    """While a recording is played or made, the world it belongs to is not left, renamed, copied or deleted. It can be saved."""
+    """While a recording is played on the real arm, here a pretend one, or made, the world it belongs to is not left, renamed, copied or deleted. It can be saved.
+    One that an arm on screen plays holds nothing back."""
     folder = make_folder(root, "worlds-held", {"wave": M.wave(20)})
     make_worlds(c, folder, port, ["one", "two"])
     try_all = ["click-on World", "wait 0.1", "click-on two", "click-on Open", "click-on New", "click-on one", "click-on Copy", "click-on Rename", "click-on Delete", "wait 0.1"]
     run = simulate(folder, port, [
-        "wait 0.3", *M.open_world("one"), "click-on + Part", "click-on Recordings", "click-on wave", "untick Move the real arm", "click-on Play", "wait-for source Recording 10", *try_all, "state playing", *save_on_page("three"), "state another_name", *save_on_page("one"), "state saved",
-        "click-on Home", "click-on Undo", "click-on Undo", "wait 0.1", "state undone", "click-on Recordings", "click-on Stop", "wait-for source None 20",
-        "click-on < Back", "click-on + New recording", "click-on Use the real arm", "click-on Start", "wait 0.3", *try_all, "state counting", "wait-for source Compose 6", "wait-for rec_live 1 10", "click-on Recordings", *try_all, "state recording", "click-on Recordings", "key space", "wait-for source None 20",
-        "wait 0.1", "click-on World", "click-on two", "click-on Open", "click-on Do not save", "wait 0.1", READ, "state left", "quit"], STUDIO)
+        "wait 0.3", *M.open_world("one"), *M.OPEN_REAL_ARM, "tick Move the real arm", *M.plays("wave"), *M.BOX, "click-on Play physics", "click-on Switch the motors on and play", "wait-for source ArmPlayback 10", "click-on Home", *try_all, "state playing",
+        *save_on_page("three"), "state another_name", *save_on_page("one"), "state saved", "click-on Home", "click-on Undo", "click-on Undo", "wait 0.1", "state undone", "click-on Stop: back to rest", "wait-for source None 30",
+        *M.PICK_ARM, "untick Move the real arm", "click-on Record by hand", "wait 0.3", *try_all, "state counting", "wait-for rec_live 1 10", "click-on Home", *try_all, "state by_hand", "key space", "wait-for source None 20", "wait 0.3",
+        "click-on Home", "click-on Record the world", "wait 0.3", *try_all, "state recording", "key space", "wait 0.6",
+        "click-on Reset", "untick Physics", "click-on Play physics", "wait 0.3", "state on_screen", "click-on two", "click-on Open", "wait 0.1", "state asked", "click-on Do not save", "wait 0.1", READ, "state left", "quit"], STUDIO, timeout=150)
     c.ran_clean(run)
-    c("the scenario looked while each was going on", [run["playing"]["source"], number(run["counting"], "countdown_left") > 0, run["recording"]["source"]] == ["Recording", True, "Compose"], [run[name]["source"] for name in ("playing", "counting", "recording")])
-    for name in ("playing", "counting", "recording"):
+    c("the scenario looked while each was going on", [run["playing"]["source"], number(run["counting"], "countdown_left") > 0, run["by_hand"]["source"], run["recording"]["world_is_recorded"]] == ["ArmPlayback", True, "Record", "take-02"], [run[name]["source"] for name in ("playing", "counting", "by_hand", "recording")])
+    for name in ("playing", "counting", "by_hand", "recording"):
         c(f"{name}: the world stays open", run[name]["scene"] == "one" and "?" not in run[name]["status"] and "Do not save" not in controls(run[name]), (run[name]["scene"], run[name]["status"]))
     c("it is not saved as another world", (run["another_name"]["scene"], run["another_name"]["status"]) == ("one", "Stop the recording first. It belongs to this world."), (run["another_name"]["scene"], run["another_name"]["status"]))
     c("... but as itself", (run["saved"]["scene_unsaved"], run["saved"]["status"]) == ("0", "Saved one."), run["saved"]["status"])
-    c("Undo takes back what was done in it, and not that it was opened", run["undone"]["scene"] == "one" and number(run["undone"], "undo_steps") == 1 and run["undone"]["source"] == "Recording", (run["undone"]["scene"], run["undone"]["undo_steps"], run["undone"]["status"]))
-    c("nothing on the disk has moved", worlds_in(folder) == ["one", "two"] and recorded(folder, "one") == ["take-01.txt", "wave.txt"] and recorded(folder, "two") == ["wave.txt"], (worlds_in(folder), recorded(folder, "one"), recorded(folder, "two")))
-    c("then another can be opened again", run["left"]["scene"] == "two", run["left"]["scene"])
+    c("Undo takes back what was done in it, and not that it was opened", run["undone"]["scene"] == "one" and number(run["undone"], "undo_steps") == 2 and run["undone"]["source"] == "ArmPlayback", (run["undone"]["scene"], run["undone"]["undo_steps"], run["undone"]["status"]))
+    c("nothing on the disk has moved", worlds_in(folder) == ["one", "two"] and recorded(folder, "one") == ["take-01.txt", "take-02.txt", "wave.txt"] and recorded(folder, "two") == ["wave.txt"], (worlds_in(folder), recorded(folder, "one"), recorded(folder, "two")))
+    c("while only an arm on screen plays, Open asks at once whether to save", run["on_screen"]["jobs_going"] == "1" and "Do not save" in controls(run["asked"]), (run["on_screen"]["jobs"], run["asked"]["status"]))
+    c("... and then opens the other", run["left"]["scene"] == "two" and run["left"]["jobs_on"] == "0", (run["left"]["scene"], run["left"]["jobs_on"]))
     for name, state in run.states.items(): M.is_tidy(c, name, state)
 
 
-SCENARIOS = [page, copy_and_rename, save_under_another_name, delete, as_it_was_left, cmd_s, many_worlds, locked, each_has_its_recordings, recordings_of_one_not_saved, recordings_go_along, those_of_no_world, without_the_arm, the_one_that_is_checked_is_played, not_left_while_recording]
+SCENARIOS = [page, copy_and_rename, save_under_another_name, delete, as_it_was_left, cmd_s, many_worlds, left_while_physics_is_on, each_has_its_recordings, recordings_of_one_not_saved, recordings_go_along, those_of_no_world, without_the_arm, the_one_that_is_checked_is_played, not_left_while_recording]
 
 
 if __name__ == "__main__":

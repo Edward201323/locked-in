@@ -233,63 +233,67 @@ def stop_and_undo(c, root, port):
     c("... and then the one before", M.materials(run["undone_twice"])["box-1"].material != "Rubber", run["undone_twice"]["materials"])
 
 
-def locked_while_it_runs(c, root, port):
-    """While physics is on, playing or paused, no part and no gravity can be changed, and the menu says why. Camera, style, light and pictures work."""
-    why, refused = "Reset physics to change the world.", "While physics is on, the world cannot be changed. Reset physics first."
-    shelf = [part("shelf", "box", (0.1, 0.1, 0.02), (0.2, 0.1, 0.2), anchored=True), part("box", "box", (0.04,) * 3, (0.2, -0.1, 0.03))]
+def a_change_resets_it(c, root, port):
+    """While physics is on, playing or paused, a change of the world resets it first and is then made, in one step to undo: the world is as if it had been
+    changed before Play. Camera, light and pictures leave physics alone, and a thing is only dragged if it was picked before."""
+    shelf = [part("shelf", "box", (0.1, 0.1, 0.02), (0.2, 0.1, 0.2), anchored=True), part("box", "box", (0.04,) * 3, (0.2, -0.1, 0.12))]
     tries = {
-        "typing a place": M.typed("Part X", "3"), "Anchor": ["click-on Anchor"], "Copy": ["click-on Copy"], "Delete": ["click-on Delete"], "+ Part": ["click-on + Part"], "Undo": ["click-on Undo"],
-        "cmd-z": ["key cmd-z"], "the delete key": ["key delete"], "a color": ["click-on Red"], "a material": ["click-on Material"], "New": M.NEW, "Open": M.OPEN,
-        "a tile of the Toolbox": ["click-on Toolbox", "wait 0.1", "click-on Ball", "click-on Home", "wait 0.1"], "gravity": ["click-on World", "wait 0.1", "click-on Moon", "click-on Home", "wait 0.1"],
-        "a drag in the view": ["click-on Move", "drag 300 420 420 380"],
+        "typing a place": M.typed("Part X", "3"), "Anchor": ["click-on Anchor"], "Copy": ["click-on Copy"], "Delete": ["click-on Delete"], "Put down": ["click-on Put down"], "+ Box": M.BOX,
+        "the delete key": ["key delete"], "a color": ["click-on Red"], "a material": ["click-on Material", "wait 0.1", "click-on Rubber"], "the mass": ["slide Mass 0.9"],
+        "a tile of the Toolbox": ["click-on Toolbox", "wait 0.1", "click-on Ball", "key enter", "click-on Home"], "gravity": ["click-on Gravity like on", "wait 0.1", "click-on Moon"], "Undo": ["click-on Undo"], "cmd-z": ["key cmd-z"],
     }
+    kept = ("parts", "gravity", "materials", "undo_steps", "scene", "scene_unsaved")
     for size in ((1280, 800), (900, 600)):
-        folder = M.make_folder(root, f"locked-{size[0]}", {})
+        folder = M.make_folder(root, f"changed-{size[0]}", {})
         write_scene(folder, "shelf", shelf)
-        steps = [*open_scene("shelf"), "click-on box", *M.typed("Part Y", "-9"), "state start"]
-        for mode in ("playing", "paused"):
-            steps += ["click-on Play physics", "wait 0.1", *(["click-on Pause physics"] if mode == "paused" else []), "wait 0.1"]
-            for name, tried in tries.items(): steps += ["click-on box", "wait 0.1", *tried, "wait 0.1", f"state {mode} {name}"]
-            steps += [step for page in ("Toolbox", "World", "Home") for step in (f"click-on {page}", "wait 0.1", f"state {mode}, page {page}")]
-            steps += ["click-on Reset", "wait 0.1"]
-        steps += ["click-on Play physics", "wait 0.1", "key cmd-z", "wait 0.1", "state told", "key 3", "wait 0.8", "click-on View", "click-on Daylight", "wait 0.1", "key p", "wait 0.3", "state looked", "click-on Home", "click-on Reset", "wait 0.1", "state end", "quit"]
+        steps = [*open_scene("shelf"), "click-on box", "wait 0.1", *M.typed("Part Y", "-9"), "wait 0.1", "state start"]
+        for name, tried in tries.items():
+            back = M.typed("Part Y", "-9") if name in ("Undo", "cmd-z") else ["click-on Undo"]
+            for mode in ("off", "playing", "paused"):
+                steps += [] if mode == "off" else ["click-on Play physics", "wait 0.25"]
+                steps += ["click-on Pause physics", "wait 0.1"] if mode == "paused" else []
+                steps += [f"state {mode} before {name}", *tried, "wait 0.1", f"state {mode} {name}", *back, "wait 0.1", f"state {mode} after {name}", "click-on box", "wait 0.1"]
+        steps += [step for page in ("Toolbox", "World", "View", "Home") for step in (f"click-on {page}", "click-on Play physics", "wait 0.1", f"state page {page}", "click-on Reset")]
+        steps += ["click-on Workspace", "click-on Play physics", "wait 0.4", "dragpart box 60 -30", "wait 0.4", "state not_picked", "click-on box", "wait 0.1", "dragpart box 60 -30", "wait 0.4", "state picked", "click-on Undo", "wait 0.1",
+                  "click-on Play physics", "wait 0.4", "key 3", "wait 0.8", "click-on View", "click-on Daylight", "wait 0.1", "key p", "wait 0.3", "state looked", "click-on Home", "click-on Reset", "wait 0.1", "state end", "quit"]
         run = M.simulate(folder, port, steps, M.STUDIO + ["--size", *size], timeout=240)
         c.ran_clean(run)
         what, start = f"{size[0]} x {size[1]}", run["start"]
-        kept = ("parts", "gravity", "materials", "undo_steps", "scene", "scene_unsaved")
-        for mode in ("playing", "paused"):
-            for name in tries:
-                state = run[f"{mode} {name}"]
-                c(f"{what}, {mode}: {name} changes nothing", state["physics"] == mode and all(state[key] == start[key] for key in kept), {key: (start[key], state[key]) for key in kept if state[key] != start[key]} or state["physics"])
-            for page in ("Home", "Toolbox", "World"):
-                state = run[f"{mode}, page {page}"]
-                words = " ".join(text.words for text in M.texts(state))
-                c(f"{what}, {mode}: {page} says why", why in words, words[:300])
-                M.is_tidy(c, f"{what}, {mode}, {page}", state)
-        c(f"{what}: a key that would change something is answered", refused in (run["told"]["toast"], run["told"]["status"]), (run["told"]["toast"], run["told"]["status"]))
+        for name in tries:
+            plain = run[f"off {name}"]
+            c(f"{what}: without physics {name} changes the world", any(plain[key] != start[key] for key in kept), {key: plain[key] for key in kept})
+            for mode in ("playing", "paused"):
+                before, state, after = (run[f"{mode}{when} {name}"] for when in (" before", "", " after"))
+                c(f"{what}, {mode}: things had moved before {name}", before["physics"] == mode and "box" in moved_parts(start, before), before["physics"])
+                c(f"{what}, {mode}: {name} resets it and does the same as without physics", state["physics"] == "off" and all(state[key] == plain[key] for key in kept), {key: (plain[key], state[key]) for key in kept if state[key] != plain[key]} or state["physics"])
+                c(f"{what}, {mode}: ... and one step takes it back", all(after[key] == start[key] for key in ("parts", "gravity", "materials")) and not moved_parts(start, after), {key: (start[key], after[key]) for key in kept if after[key] != start[key]})
+        for page in ("Home", "Toolbox", "World", "View"): M.is_tidy(c, f"{what}, {page}", run[f"page {page}"])
+        c(f"{what}: a drag that begins on a thing that was not picked changes nothing", run["not_picked"]["physics"] == "playing" and run["not_picked"]["parts"] == start["parts"], (run["not_picked"]["physics"], run["not_picked"]["parts"]))
+        c(f"{what}: ... and one that was picked is moved, after a Reset", run["picked"]["physics"] == "off" and run["picked"]["parts"] != start["parts"], (run["picked"]["physics"], run["picked"]["parts"]))
         looked = run["looked"]
-        c(f"{what}: the camera, the light and pictures work", looked["eye"] != start["eye"] and looked["light"] == "Daylight" != start["light"] and len(list((folder / "shots").glob("*.png"))) == 1, (looked["eye"], looked["light"]))
+        c(f"{what}: the camera, the light and pictures leave it alone", looked["physics"] == "playing" and looked["eye"] != start["eye"] and looked["light"] == "Daylight" != start["light"] and len(list((folder / "shots").glob("*.png"))) == 1, (looked["physics"], looked["eye"], looked["light"]))
         c(f"{what}: after Reset all is as it was", all(run["end"][key] == start[key] for key in (*kept, "places")), run["end"]["parts"])
 
 
 def beside_a_recording(c, root, port):
-    """Physics and a recording can play at once. Stop ends the recording, and Reset physics."""
+    """Physics and a recording of an arm play at once. Play begins both, Pause holds both, and Reset puts all back."""
     folder = M.make_folder(root, "recording", {"wave": M.wave(20)})
     write_scene(folder, "drop", [part("box", "box", (0.04,) * 3, (0.2, 0.1, 0.4))])
     M.give_recordings_to(folder, "drop")
-    play_on_screen = ["click-on Recordings", "click-on wave", "untick Move the real arm", "click-on Play", "wait 0.5"]
     for size in ((1280, 800), (900, 600)):
         run = M.simulate(folder, port, [
-            *open_scene("drop"), "click-on Play physics", *play_on_screen, *(step for page in ("Home", "Toolbox", "World") for step in (f"click-on {page}", "wait 0.1", f"state {page}")), "click-on Pause physics", "wait 0.1", "state paused",
-            "click-on Stop", "wait 0.1", "state recording_stopped", "click-on Recordings", "click-on Play", "wait 0.5", "click-on Home", "click-on Reset", "wait 0.1", "state physics_reset", "quit"], M.STUDIO + ["--size", *size])
+            *open_scene("drop"), *M.PICK_ARM, *M.plays("wave"), "state start", "click-on Play physics", "wait 0.5", *(step for page in ("Toolbox", "World", "Home") for step in (f"click-on {page}", "wait 0.1", f"state {page}")), "click-on Pause physics", "wait 0.1", "state paused",
+            "wait 0.5", "state paused_later", "click-on Play physics", "wait 0.5", "state goes_on", "click-on Reset", "wait 0.1", "state reset", "quit"], M.STUDIO + ["--size", *size])
         c.ran_clean(run)
-        what = f"{size[0]} x {size[1]}"
+        what, at = f"{size[0]} x {size[1]}", lambda name: M.number(run[name], "jobs_at")
         for page in ("Home", "Toolbox", "World", "paused"):
             words = [text.words for text in M.texts(run[page])]
-            c(f"{what}, {page}: one button says Stop, and another Reset", (words.count("Stop"), words.count("Reset")) == (1, 1) and run[page]["pinned"].startswith("Playing wave"), words[:12])
+            c(f"{what}, {page}: both are at work, and one Reset is there for both", run[page]["jobs_on"] == "1" and run[page]["physics"] == ("paused" if page == "paused" else "playing") and words.count("Reset") == 1 and "Stop" not in words, words[:12])
             M.is_tidy(c, f"{what}, {page}", run[page])
-        c(f"{what}: Stop ends the recording and not physics", run["recording_stopped"]["pinned"] == "" and run["recording_stopped"]["physics"] == "paused", (run["recording_stopped"]["pinned"], run["recording_stopped"]["physics"]))
-        c(f"{what}: Reset ends physics and not the recording", run["physics_reset"]["physics"] == "off" and run["physics_reset"]["pinned"].startswith("Playing wave"), (run["physics_reset"]["pinned"], run["physics_reset"]["physics"]))
+        c(f"{what}: it says what plays", run["Home"]["following"].startswith("Playing "), run["Home"]["following"])
+        c(f"{what}: Pause holds the recording and the things", at("paused") == at("paused_later") > 0.5 and not moved_parts(run["paused"], run["paused_later"]), (at("paused"), at("paused_later")))
+        c(f"{what}: Play goes on with both", at("goes_on") > at("paused") + 0.3 and run["goes_on"]["physics"] == "playing", (at("paused"), at("goes_on")))
+        c(f"{what}: Reset ends both and puts all back", (run["reset"]["physics"], run["reset"]["jobs_on"]) == ("off", "0") and not moved_parts(run["start"], run["reset"]) and run["reset"]["arm_pose"] == run["start"]["arm_pose"], (run["reset"]["physics"], run["reset"]["jobs_on"]))
 
 
 HEAP = [part(f"heap-{n}", shape, size, (0.14 + 0.013 * (n % 3), -0.06 + 0.011 * (n % 4), 0.06 + 0.055 * n), (11 * n, 17 * n, 23 * n), material)
@@ -304,7 +308,7 @@ def the_same_end(c, root, port):
     ends = {}
     # The arm gives way a little where the heap hits it, and the cylinder rolls off the table and 4 m across the floor. It stands after 12 s.
     for name, speed, first, wait in (("once", "1×", [], 14), ("again", "1×", ["click-on Play physics", "wait 1", "click-on Reset"], 14), ("at half the speed", "½×", [], 28)):
-        run = M.simulate(folder, port, [*open_scene("heap"), "state start", "click-on World", f"click-on {speed}", *first, "click-on Play physics", f"wait {wait}", "state a", "wait 0.3", "state b", "quit"], M.STUDIO)
+        run = M.simulate(folder, port, [*open_scene("heap"), "state start", "click-on Speed", f"click-on {speed}", *first, "click-on Play physics", f"wait {wait}", "state a", "wait 0.3", "state b", "quit"], M.STUDIO)
         c.ran_clean(run)
         c(f"{name}: all has come to rest", not moved_parts(run["a"], run["b"]) and seconds(run["b"]) > seconds(run["a"]) > 8, (moved_parts(run["a"], run["b"]), seconds(run["a"])))
         c(f"{name}: ... after it fell", len(moved_parts(run["start"], run["a"])) == len(HEAP), moved_parts(run["start"], run["a"]))
@@ -447,7 +451,7 @@ def waits_for_big_files(c, root, port):
     sizes = [put_in_the_middle(HERE / "model" / "assets" / f"{name}.stl", scene / f"{n}.stl") for n, name in enumerate(names)]
     write_scene(folder, "files", [part(f"file-{n}", "stl", size, (0.3 - 0.15 * n, 0.45, 0.2), file=f"{n}.stl") for n, size in enumerate(sizes)])
     run = M.simulate(folder, port, [
-        *open_scene("files"), "click-on + Part", "click-on file-0", "wait 0.1", "click-on Appearance", "click-on Transform", "wait 0.1", "state opened", "click-on Play physics", "wait 0.1", "state waiting", "wait 1", "state waiting_on", "click-on Delete", "wait 0.1", "state refused",
+        *open_scene("files"), *M.BOX, "click-on file-0", "wait 0.1", "click-on Appearance", "click-on Transform", "wait 0.1", "state opened", "click-on Play physics", "wait 0.1", "state waiting", "wait 1", "state waiting_on", "click-on Delete", "wait 0.1", "state changed", "click-on Undo", "wait 0.1", "click-on Play physics", "wait 0.1",
         "close", "wait 0.2", "state leaving", "click-on Cancel", "wait 0.1", "state stays",
         "click-on Cancel Play", "wait 0.1", "state called_off", f"drop {scene / '0.stl'}|{scene / '1.stl'}", "wait 0.1", "click-on Play physics", "wait 0.1", "state files", "click-on Cancel", "wait 0.1", "state no_files", "quit"], M.STUDIO, timeout=200)
     c.ran_clean(run)
@@ -461,7 +465,7 @@ def waits_for_big_files(c, root, port):
     cancels = lambda name: sorted(text.words for text in M.texts(run[name]) if "Cancel" in text.words)
     c("Play waits, says for what, and its button calls that off", waiting["physics"] == "waiting" and says("waiting", "is hollow. Physics begins by itself then.") and cancels("waiting") == ["Cancel"] and not moved_parts(opened, waiting), (waiting["physics"], M.texts(waiting)[:8]))
     M.is_tidy(c, "while it waits", waiting)
-    c("... the scene cannot be changed meanwhile", run["refused"]["parts"] == opened["parts"], run["refused"]["parts"])
+    c("... a change calls it off too, and is made", run["changed"]["physics"] == "off" and set(M.things(opened)) - set(M.things(run["changed"])) == {"file-0"}, (run["changed"]["physics"], run["changed"]["parts"]))
     for name, after, what in (("leaving", "stays", "whether to leave"), ("files", "no_files", "what files are")):
         c(f"while it asks {what} too, the two that cancel have names of their own", run[name]["physics"] == "waiting" and cancels(name) == ["Cancel", "Cancel Play"], cancels(name))
         M.is_tidy(c, f"while it asks {what} too", run[name])
@@ -490,7 +494,7 @@ def standing_robot(c, root, port):
     aside = {name: math.hypot(later[name].x - start[name].x, later[name].y - start[name].y) for name in ("on the other", "on the arm")}
     c("a plate that falls on it is turned aside", aside["on the other"] > 0.1, (aside, later["on the other"]))
     c("so is one that falls on the arm", aside["on the arm"] > 0.05, (aside, later["on the arm"]))
-    sag = [abs(math.degrees(a - b)) for a, b in zip(M.numbers(run["later"], "arm_pose")[:5], M.numbers(run["later"], "last_sample"))]
+    sag = [abs(math.degrees(a - b)) for a, b in zip(M.numbers(run["later"], "arm_pose")[:5], M.numbers(run["later"], "led_pose"))]
     c("... which stays up", 0.3 < max(sag) < 3, sag)
 
 
@@ -505,18 +509,18 @@ def without_the_arm(c, root, port):
     write_scene(folder, "nothing", [], usual=())
     play = ["click-on Play physics", "wait 2"]
     run = M.simulate(folder, port, [
-        *open_scene("without"), "state start", *play, "state later", "click-on Arm", "wait 0.1", "click-on Add SO-101", "wait 0.1", "state not_added", "click-on Home", "click-on Reset", "wait 0.1", "state reset",
-        *open_scene("with"), *M.DELETE_ARM, "state deleted", *play, "state deleted_later", "key cmd-z", "wait 0.1", "state not_undone", "click-on Reset", "wait 0.1", "key cmd-z", "wait 0.1", "state undone", *play, "state undone_later", "click-on Reset",
+        *open_scene("without"), "state start", *play, "state later", "click-on Workspace", "wait 0.1", "click-on Add SO-101", "wait 0.1", "state added", "click-on Undo", "wait 0.1", "state reset",
+        *open_scene("with"), *M.DELETE_ARM, "state deleted", *play, "state deleted_later", "key cmd-z", "wait 0.1", "state undone", *play, "state undone_later", "click-on Reset",
         *open_scene("nothing"), "state empty", *play, "state empty_later", "click-on Reset", "wait 0.1", "state empty_reset", "quit"], M.STUDIO)
     c.ran_clean(run)
     start, later = places(run["start"]), places(run["later"])
     c.near("a ball that is let go where the arm stood lands on the table", later["ball"].z - FLOOR, TABLE_TOP + radius, 0.001)
     c("... and the boxes on the table, one on the other", all(TABLE_TOP < later[f"box-{n}"].z - FLOOR < start[f"box-{n}"].z - FLOOR + 0.001 for n in range(3)), later)
-    c("Reset puts all back", places(run["reset"]) == start, run["reset"]["places"])
-    c("while it plays the arm cannot be added, and that is said", M.followers(run["not_added"]) == [] and "Reset physics first" in run["not_added"]["status"], run["not_added"]["status"])
+    c("while it plays the arm can be added, which resets it", M.followers(run["added"]) == ["SO-101"] and run["added"]["physics"] == "off" and all(places(run["added"])[name] == start[name] for name in start), (run["added"]["parts"], run["added"]["physics"]))
+    c("... and undone all is back", places(run["reset"]) == start and M.followers(run["reset"]) == [], run["reset"]["places"])
     c("after the arm is deleted physics plays as well", run["deleted_later"]["physics"] == "playing" and seconds(run["deleted_later"]) > 1 and "SO-101" not in places(run["deleted_later"]), run["deleted_later"]["places"])
-    c("while it plays Undo does not bring it back", M.followers(run["not_undone"]) == [], run["not_undone"]["status"])
-    c("once it is back its motors hold it again", M.followers(run["undone"]) == ["SO-101"] and max(abs(load) for load in M.numbers(run["undone_later"], "motor_loads")) > 1 and not M.numbers(run["deleted_later"], "motor_loads"), run["undone_later"]["motor_loads"])
+    c("while it plays one Undo brings it back, after a Reset", M.followers(run["undone"]) == ["SO-101"] and run["undone"]["physics"] == "off", (run["undone"]["parts"], run["undone"]["physics"]))
+    c("... and its motors hold it again", max(abs(load) for load in M.numbers(run["undone_later"], "motor_loads")) > 1 and not M.numbers(run["deleted_later"], "motor_loads"), run["undone_later"]["motor_loads"])
     c("with nothing in the scene the clock goes all the same", run["empty"]["parts"] == "" and seconds(run["empty_later"]) > 1 and run["empty_reset"]["physics"] == "off", (run["empty"]["parts"], run["empty_later"]["physics_seconds"]))
 
 
@@ -539,7 +543,7 @@ def parts_inside_each_other(c, root, port):
     c("nothing gets faster than it could by falling", fastest < 1, fastest)
 
 
-SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, locked_while_it_runs, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, ball_into_a_cup, waits_for_big_files,
+SCENARIOS = [buttons, ball_from_30_cm, ice_and_rubber, tall_box_tips, anchored_in_the_air, stop_and_undo, a_change_resets_it, beside_a_recording, the_same_end, sharp_at_rest, l_at_the_edge, thrown_l, box_from_a_file, ball_into_a_cup, waits_for_big_files,
              standing_robot, without_the_arm, parts_inside_each_other]
 ALONE = (buttons, waits_for_big_files)  # They measure how fast time goes and how many pictures there are in a second.
 
