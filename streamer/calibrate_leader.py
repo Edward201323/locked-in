@@ -76,10 +76,13 @@ class Track:
     def __init__(self, count: int) -> None:
         self.count = self.start = self.at = self.least = self.most = count
 
-    def see(self, count: int) -> None:
-        self.at += (count - self.count + TURN // 2) % TURN - TURN // 2
+    def see(self, count: int) -> bool:
+        """Take in a new count. False if it is too far from the last one to say which way the joint went."""
+        step = (count - self.count + TURN // 2) % TURN - TURN // 2
+        self.at += step
         self.count = count
         self.least, self.most = min(self.least, self.at), max(self.most, self.at)
+        return abs(step) <= TURN // 4
 
     @property
     def turned(self) -> float:
@@ -122,9 +125,13 @@ def saved_files() -> dict[str, dict]:
 
 
 def which_arm(stored: dict, saved: dict[str, dict]) -> tuple[str, bool]:
-    """Which arm is plugged in, and whether its motors hold its saved calibration. If they hold neither arm's, it is asked."""
+    """Which arm is plugged in, and whether its motors hold its saved calibration. If they hold neither arm's, it is asked.
+
+    A joint with ends that has the full range was never calibrated, so that is nobody's calibration.
+    """
+    real = all((stored[joint]["range_min"], stored[joint]["range_max"]) != (0, TURN - 1) for joint in MODEL_TURNS)
     for arm, calibration in saved.items():
-        if calibration == stored:
+        if real and calibration == stored:
             return arm, True
     while True:
         answer = ask("Which arm is this? Type l for the leader or f for the follower, then press Enter:")
@@ -171,7 +178,7 @@ def follow_joints(bus, goals: dict[str, float], tracks: dict[str, Track], say: s
 
     A joint that stops clearly short is named first, and a second Enter takes it as it is. One that went less than half
     its way is not taken. If the arm does not answer for a while, a joint may have gone round unseen, so all start over.
-    So they do if one seems to have turned further than it can.
+    So they do if one seems to have turned further than it can, or more than 90 degrees between two readings.
     """
     screen, warned, news = Screen(), None, True
     heard = time.perf_counter()
@@ -185,7 +192,7 @@ def follow_joints(bus, goals: dict[str, float], tracks: dict[str, Track], say: s
         now = time.perf_counter()
         unseen, heard = bool(tracks) and now - heard > UNSEEN_SECONDS, now
         for joint in goals:
-            tracks.setdefault(joint, Track(counts[joint])).see(counts[joint])
+            unseen |= not tracks.setdefault(joint, Track(counts[joint])).see(counts[joint])
         if unseen or any(tracks[joint].turned > turns + TOO_FAR for joint, turns in MODEL_TURNS.items()):
             say, warned, news = "The arm was not read right for a moment. Move every joint from end to end again, then press Enter.", None, True
             tracks.update({joint: Track(counts[joint]) for joint in goals})
