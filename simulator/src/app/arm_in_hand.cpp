@@ -1,6 +1,7 @@
 #include "arm_in_hand.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "../kinematics.h"
@@ -143,7 +144,8 @@ void ArmInHand::followWayToRest() {
 void ArmInHand::step(double frameStart, bool targetGrabbed, Toast& toast) {
     const MovedBy by = movedBy();
     const double timeSpeed = by == MovedBy::Job ? physics_.timeSpeed : 1;
-    const double seconds = std::clamp((frameStart - steppedAt_) * timeSpeed, 0.0, kLongestStepSeconds);
+    const double seconds = std::clamp(frameStart - steppedAt_, 0.0, kLongestStepSeconds) * timeSpeed;
+    const int stepCount = std::max(1, static_cast<int>(std::ceil(seconds / kLongestStepSeconds)));
     steppedAt_ = frameStart;
     isMoving_ = false;
     const bool isTheOneTaken = takenId_ == id_ && takenAs_ == by;
@@ -151,7 +153,12 @@ void ArmInHand::step(double frameStart, bool targetGrabbed, Toast& toast) {
     if (!isTheOneTaken || timeStands || (by != MovedBy::Job && by != MovedBy::Placing)) return;
 
     followWayToRest();
-    const ArmStep step = stepToward(moved_, sliders_.goal, seconds, penetration_);
+    const Pose before = moved_.pose;
+    ArmStep step;
+    for (int i = 0; i < stepCount && !step.blocked && !step.arrived; ++i) {
+        step = stepToward(moved_, sliders_.goal, seconds / stepCount, penetration_);
+    }
+    step.moved = moved_.pose != before;
     if (step.moved) put(jointsFor(moved_.pose));
     isMoving_ = !step.arrived || wayToRest_.size() > 1;
     if (step.blocked) {
