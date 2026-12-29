@@ -20,7 +20,6 @@ public:
 
     void beginFrame();
     void choose(int partId);
-    void chooseFollower();
     void chooseNext();
     void followGrab();
     void goToRest();

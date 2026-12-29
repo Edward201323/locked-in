@@ -37,7 +37,6 @@ struct Column {
     int buttonRow(const std::vector<NamedButton>& buttons, double height = kButtonHeight);
     int choice(const std::vector<std::string>& labels, int current, bool enabled = true, int faint = -1);
     void title(const std::string& label);
-    bool titleWithButton(const std::string& label, const std::string& buttonLabel, const ButtonLook& look = {});
     void caption(const std::string& label, const std::string& atRight = "");
     // A line with a name at the left, for what the caller draws at kValueLeft.
     void name(const std::string& label);

@@ -218,14 +218,6 @@ void Column::title(const std::string& label) {
     y += kHeight + kSectionGap;
 }
 
-bool Column::titleWithButton(const std::string& label, const std::string& buttonLabel, const ButtonLook& look) {
-    const double buttonWidth = ui.textWidth(buttonLabel, theme::textSize) + 22;
-    ui.title(left, y, width - buttonWidth - 8, kButtonHeight, label);
-    const bool pressed = ui.button(left + width - buttonWidth, y, buttonWidth, kButtonHeight, buttonLabel, look);
-    y += kButtonHeight + kSectionGap;
-    return pressed;
-}
-
 void Column::caption(const std::string& label, const std::string& atRight) {
     const double kHeight = 20;
     ui.caption(left, y, kHeight, label);

@@ -84,10 +84,6 @@ void ArmInHand::choose(int partId) {
     if (editor_.selected() && editor_.selected()->robot) editor_.select(partId);
 }
 
-void ArmInHand::chooseFollower() {
-    if (follower() && id_ != follower()->id) choose(follower()->id);
-}
-
 void ArmInHand::chooseNext() {
     std::vector<int> robots;
     for (const Part& part : editor_.layout().parts) {
