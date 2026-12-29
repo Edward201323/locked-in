@@ -1051,11 +1051,14 @@ def record_with_sliders(c, root, port):
     turns = [[*map(degrees, pose[:5]), 122 * pose[5]] for pose in poses]
     steps = [[abs(b - a) for a, b in zip(before, after)] for before, after in zip(turns, turns[1:])]
     a_picture = 40 / 30  # the pictures come unevenly, so a stretch can hold the way of one more
-    for samples in (10, 50):
-        way = max(sum(step[k] for step in steps[at:at + samples]) for at in range(len(steps) - samples + 1) for k in range(6))
-        c(f"in no {samples * 10} ms does a joint turn more than 40 degrees a second allow", way <= 0.4 * samples + a_picture, f"{way:.2f} degrees")
+    ahead = [0.0] * 6
+    furthest_ahead = 0.0
+    for step in steps:
+        ahead = [max(0, before) + way - 0.4 for before, way in zip(ahead, step)]
+        furthest_ahead = max(furthest_ahead, *ahead)
+    c("in no stretch, short or long, does a joint turn more than 40 degrees a second allow", furthest_ahead <= a_picture, f"{furthest_ahead:.2f} degrees more")
     c("... and none jumps from one sample to the next", max(map(max, steps)) <= 0.85, f"{max(map(max, steps)):.3f} degrees")
-    c("the gripper opened all the way", max(pose[GRIPPER] for pose in poses) > high[GRIPPER] - 1e-3, max(pose[GRIPPER] for pose in poses))
+    c("the gripper opened all the way", abs(max(pose[GRIPPER] for pose in poses) - 1) < 0.01, max(pose[GRIPPER] for pose in poses))
     furthest = max(degrees(abs(pose[k] - REST[k])) for pose in poses for k in range(5))
     c("it holds real motion", furthest > 60, f"{furthest:.0f} degrees from rest at most")
     checked = subprocess.run([str(SIMULATOR), "--check-table", str(path)], capture_output=True, text=True)
@@ -1090,8 +1093,9 @@ def fold_home(c, root, port):
         c(f"{saved}: it is saved, with nothing to add", re.fullmatch(r"Saved take-0\d, 0:\d\d long\.", run[saved]["status"]), run[saved]["status"])
     c("closing the window in the middle of a recording asks about the world", "Quit without saving" in controls(run["asked"]) and run["asked"]["scene_unsaved"] == "1", run["asked"]["controls"])
     c("... while it is still recorded", run["still_recorded"]["world_is_recorded"] == "take-03", run["still_recorded"]["world_is_recorded"])
-    turned_last = numbers(run["still_recorded"], "led_pose")[ROLL]
-    c("... to the end", abs(turned_last - REST[ROLL]) > 0.5 and any(abs(values[ROLL] - turned_last) < 0.01 for _, values in A.load_session(folder / "streamer" / "recordings" / "take-03.txt")), turned_last)
+    last = numbers(run["still_recorded"], "led_pose")
+    kept = [values for _, values in A.load_session(folder / "streamer" / "recordings" / "take-03.txt")]
+    c("... to the end", abs(last[ROLL] - REST[ROLL]) > 0.5 and abs(last[ELBOW] - REST[ELBOW]) > 0.1 and min(max(abs(a - b) for a, b in zip(one, last)) for one in kept) < 0.01, (last, kept[-1]))
     c("... and then quits", run.code == 0 and run.seconds < 78, f"exit {run.code} after {run.seconds:.0f} s")
     c("all three were saved", run.recordings() == ["take-01", "take-02", "take-03", "wave"], run.recordings())
     for take in run.recordings()[:-1]:

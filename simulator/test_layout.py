@@ -339,10 +339,10 @@ def saves_what_is_open(c, root, port):
 
     before = (folder / "scenes" / "other" / "scene.xml").read_bytes()
     for what, leave in {"Save it first": ["click-on Home", "click-on World", "click-on mine", "click-on Open"], "Save and quit": ["close"]}.items():
-        run = M.simulate(folder, port, ["wait 0.3", *M.BOX, *type_it("other"), *leave, "wait 0.2", "state asked", f"click-on {what}", "wait 0.1", M.READ, "wait 0.5", "state stayed", "quit"], M.STUDIO)
+        run = M.simulate(folder, port, ["wait 0.3", *M.BOX, *type_it("other"), *leave, "wait 0.2", f"state asked_{what[-4:]}", f"click-on {what}", "wait 0.1", M.READ, "wait 0.5", f"state stayed_{what[-4:]}", "quit"], M.STUDIO)
         c.ran_clean(run)
-        stayed = run.states.get("stayed")
-        c(f"{what} under a taken name: it asked, and the world stays open, still not saved", what in M.controls(run["asked"]) and "Pick another name." not in run["asked"]["status"] and stayed and (stayed["scene"], stayed["scene_unsaved"]) == ("", "1") and "box-1" in M.things(stayed) and stayed["status"].endswith("Pick another name."), stayed["status"] if stayed else "it left")
+        asked, stayed = run[f"asked_{what[-4:]}"], run.states.get(f"stayed_{what[-4:]}")
+        c(f"{what} under a taken name: it asked, and the world stays open, still not saved", what in M.controls(asked) and "Pick another name." not in asked["status"] and stayed and (stayed["scene"], stayed["scene_unsaved"]) == ("", "1") and "box-1" in M.things(stayed) and stayed["status"].endswith("Pick another name."), stayed["status"] if stayed else "it left")
     c("... and the one that has the name is as it was", (folder / "scenes" / "other" / "scene.xml").read_bytes() == before, "")
 
 
@@ -375,7 +375,7 @@ def two_clicks_are_for_one_button(c, root, port):
     run = M.simulate(folder, port, [*begin, *twice(at), "wait 0.6", "state asked", f"click {at[0]:.0f} {at[1]:.0f}", "wait 0.6", "state once_more", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("two on Play with the real arm ticked only ask", run["asked"]["page"] == "ConfirmArmPlayback" and run["asked"]["motors_on"] == "0" and not list((folder / "streamer").glob("*.log")), (run["asked"]["page"], run["asked"]["motors_on"]))
-    c("... and a click there later does not say yes either", run["once_more"]["page"] == "ConfirmArmPlayback" and run["once_more"]["motors_on"] == "0", (run["once_more"]["page"], run["once_more"]["motors_on"]))
+    c("... and a click there later does not say yes either", run["once_more"]["page"] == "ConfirmArmPlayback" and run["once_more"]["motors_on"] == "0" and M.controls(run["once_more"]).count("Switch the motors on and play") == 1, (run["once_more"]["page"], run["once_more"]["motors_on"]))
 
 
 def saves_the_arm_as_shown(c, root, port):
