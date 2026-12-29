@@ -14,6 +14,7 @@ import math
 import os
 import pathlib
 import random
+import re
 import sys
 import tempfile
 import time
@@ -155,6 +156,46 @@ class Hand:
         raise AssertionError("the hand has nothing left to do, but the program waits for it")
 
 
+class Terminal(io.StringIO):
+    """A terminal 80 columns wide. Shows what a person would see: long lines run on in the next row, and redrawn ones cover the old."""
+
+    WIDE = 80
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows, self.row, self.column = [""], 0, 0
+
+    def isatty(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        for part in re.findall(r"\033\[\d*[A-Z]|.", text, re.DOTALL):
+            if part == "\n":
+                self.row, self.column = self.row + 1, 0
+            elif part == "\r":
+                self.column = 0
+            elif part == "\033[K":
+                self.rows[self.row] = self.rows[self.row][: self.column]
+            elif part == "\033[J":
+                self.rows[self.row :] = [self.rows[self.row][: self.column]]
+            elif part.startswith("\033") and part.endswith("A"):
+                self.row = max(self.row - int(part[2:-1]), 0)
+            elif part.startswith("\033"):
+                raise AssertionError(f"this terminal does not know {part!r}")
+            else:
+                if self.column == self.WIDE:
+                    self.row, self.column = self.row + 1, 0
+                self.rows += [""] * (self.row + 1 - len(self.rows))
+                row = self.rows[self.row].ljust(self.column)
+                self.rows[self.row] = row[: self.column] + part + row[self.column + 1 :]
+                self.column += 1
+            self.rows += [""] * (self.row + 1 - len(self.rows))
+        return super().write(text)
+
+    def seen(self) -> str:
+        return " ".join(" ".join(self.rows).split())
+
+
 def everything(joints=tuple(C.MODEL_TURNS)) -> list:
     return [(joint, end) for joint in joints for end in (-math.inf, math.inf)]
 
@@ -171,7 +212,7 @@ def level(ends: dict[str, list[int]]) -> list:
     ]
 
 
-def run(stored: dict, ends: dict, steps: list, files: dict[str, dict], torque: int = 0, prepare=None):
+def run(stored: dict, ends: dict, steps: list, files: dict[str, dict], torque: int = 0, prepare=None, said=None):
     """Calibrate a pretend arm. Returns the exit code, what was said, the arm, its registers before, and the files after."""
     global ARM
     ARM = PretendArm(stored, ends, torque)
@@ -185,8 +226,17 @@ def run(stored: dict, ends: dict, steps: list, files: dict[str, dict], torque: i
             C.FILES[arm].write_text(calibration if isinstance(calibration, str) else json.dumps(calibration, indent=4))
             made = time.mktime((2026, 12, 5, 18, 35, 12, 0, 0, -1))
             os.utime(C.FILES[arm], (made, made))
-        said = io.StringIO()
-        with unittest.mock.patch.object(C, "typed", Hand(steps).typed), contextlib.redirect_stdout(said):
+        said, hand = said or io.StringIO(), Hand(steps)
+
+        def typed(seconds=0):
+            line = hand.typed(seconds)
+            if line is not None and said.isatty():
+                said.write(line + "\n")
+            return line
+
+        size = os.terminal_size((Terminal.WIDE, 24))
+        with unittest.mock.patch.object(C, "typed", typed), unittest.mock.patch.object(C, "SHOW_SECONDS", 0), \
+                unittest.mock.patch("shutil.get_terminal_size", lambda *_: size), contextlib.redirect_stdout(said):
             code = C.main()
         after = {str(path.relative_to(folder)): path.read_text() for path in sorted(pathlib.Path(folder).rglob("*.json"))}
         assert not list(pathlib.Path(folder).rglob("*.unfinished")), "left half a file behind"
@@ -339,6 +389,29 @@ def main() -> int:
     code, said, arm, _, files = run(OLD, ends, [*others, *unfolded(7), "", "", "", "", "y"], {"leader": OLD})
     check("... however often one presses Enter", code == 1 and "folded all the way down, but it has to go there" in said and not arm.written, said.strip().split("\n")[-1])
 
+    screen, views = Terminal(), []
+
+    def view():
+        views.append(screen.seen())
+
+    wait = lambda: None
+    barely = ("wrist_flex", ends["wrist_flex"][0] + 60 * DEGREE)
+    but_two = everything([j for j in ends if j not in ("shoulder_lift", "wrist_flex")])
+    steps = [*but_two, *short, barely, "", wait, view, *everything(["wrist_flex"]), wait, view, "", wait, view,
+             ("shoulder_lift", math.inf), wait, view, "", view, "y"]
+    code, _, _, _, files = run(OLD, ends, steps, {"leader": OLD}, said=screen)
+    blamed, moved, stopped, done, _ = views
+    check("in a terminal the table stays one table, also under a line too long for a row", code == 0 and all(seen.count("Joint min max") == 1 for seen in [*views, screen.seen()]), [seen.count("Joint min max") for seen in views])
+    check("... a joint is blamed until it is done, and no longer", "Not moved far enough yet: Wrist up and down." in blamed and "Not moved" not in moved and "Press Enter when every joint is done." in moved, moved[-120:])
+    check("... then the one that is still short, until it is done", stopped.endswith("Stopped short: Shoulder. Move further, or press Enter again to take it as it is.") and done.endswith("Every joint is done. Press Enter."), done[-120:])
+    check("... and the last question stands under the table alone", re.search(r"Gripper [-\d ]+ done Save this for the leader arm\?", screen.seen()) is not None, screen.seen()[-160:])
+
+    screen, views = Terminal(), []
+    steps = [*others, *unfolded(7), "", wait, view, "", wait, view, ("shoulder_lift", -math.inf), wait, view, "", "y"]
+    code, _, _, _, files = run(OLD, ends, steps, {"leader": OLD}, said=screen)
+    check("an arm that is taken short but was not folded all the way is asked to be, until it is", code == 0 and "Stopped short: Shoulder." in views[0]
+          and "Fold it once" in views[1] and "Stopped short" not in views[1].rpartition("Joint min max")[2] and views[2].endswith("Every joint is done. Press Enter."), [seen[-90:] for seen in views])
+
     nearly = [("elbow_flex", -math.inf), ("elbow_flex", ends["elbow_flex"][1] - 3 * DEGREE)]
     code, said, _, _, _ = run(OLD, ends, [*everything([j for j in ends if j != "elbow_flex"]), *nearly, "", "y"], {"leader": OLD})
     check("... but one that ends 3 degrees earlier than last time is", code == 0 and "folded" not in said, said[-300:] if code else "")
@@ -394,6 +467,12 @@ def main() -> int:
     code, said, arm, before, files = run(OLD, ends, [stop], {"leader": OLD}, torque=1)
     check("Ctrl-C at that warning: the motors go on holding the arm", code == 1 and "Hold it with your hand" in said and not arm.written and arm.holds() == before
           and all(registers["Torque_Enable"] == 1 for registers in arm.registers.values()), said.strip().split("\n")[-1])
+
+    code, said, arm, before, files = run(OLD, ends, ["n"], {"leader": OLD}, torque=1)
+    check("n at that warning lets nothing go, and says so", code == 1 and "The motors still hold the arm. Nothing was saved." in said and not arm.written and arm.holds() == before, said.strip().split("\n")[-1])
+    code, said, arm, before, files = run(OLD, ends, ["", *others, stop], {"leader": OLD}, torque=1)
+    check("Ctrl-C after it: the motors are off, and nothing says that the arm is as before", code == 1 and all(registers["Torque_Enable"] == 0 for registers in arm.registers.values())
+          and "They stay off." in said and "the arm is as it was" not in said and json.loads(files["leader/my_leader_arm.json"]) == OLD, said.strip().split("\n")[-1])
 
     works, said, written = opened(OLD, OLD, drive=True)
     check("the calibrated arm may be driven", works and not written, said)

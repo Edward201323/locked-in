@@ -19,7 +19,7 @@ Nothing is saved until "y" at the end. Then the old file is kept as a copy with
 its date, the homing offsets and limits are written into the servos, and
 LeRobot's own calibration file is written. If a servo does not take them, all
 get their old offsets and limits back and the file stays as it was. Stopped before that, the
-arm and the file are as they were.
+calibration in both is as it was, and the motors stay off.
 
 The leader and the follower each have a file. An arm whose motors hold neither
 is asked about, and an answer that its joints contradict is not believed.
@@ -31,9 +31,11 @@ import math
 import os
 import pathlib
 import select
+import shutil
 import signal
 import sys
 import termios
+import textwrap
 import time
 
 import play_on_arm as P
@@ -162,9 +164,14 @@ class Screen:
         moment = time.perf_counter()
         if not (entered or now) and (not sys.stdout.isatty() or moment - self.drawn_at < SHOW_SECONDS):
             return
-        start, end = ("\r", "\033[K\n") if sys.stdout.isatty() else ("", "\n")
-        up = f"\033[{self.drawn + entered}A" if self.drawn and sys.stdout.isatty() else ""
-        sys.stdout.write(up + "".join(start + line + end for line in lines))
+        start, end, up, clear = "", "\n", "", ""
+        if sys.stdout.isatty():
+            width = shutil.get_terminal_size().columns - 1
+            lines = [row for line in lines for row in textwrap.wrap(line, width)]
+            start, end = "\r", "\033[K\n"
+            up = f"\033[{self.drawn + entered}A" if self.drawn else ""
+            clear = "\033[J" if entered or len(lines) < self.drawn else ""
+        sys.stdout.write(up + "".join(start + line + end for line in lines) + clear)
         sys.stdout.flush()
         self.drawn, self.drawn_at = len(lines), moment
 
@@ -176,7 +183,7 @@ def follow_joints(bus, goals: dict[str, float], tracks: dict[str, Track], say: s
     its way is not taken. If the arm does not answer for a while, a joint may have gone round unseen, so all start over.
     So they do if one seems to have turned further than it can, or more than 90 degrees between two readings.
     """
-    screen, warned, news = Screen(), None, True
+    screen, hardly, warned, news = Screen(), [], [], True
     heard = time.perf_counter()
     while True:
         try:
@@ -190,22 +197,26 @@ def follow_joints(bus, goals: dict[str, float], tracks: dict[str, Track], say: s
         for joint in goals:
             unseen |= not tracks.setdefault(joint, Track(counts[joint])).see(counts[joint])
         if unseen or any(tracks[joint].turned > turns + TOO_FAR for joint, turns in MODEL_TURNS.items()):
-            say, warned, news = "The arm was not read right for a moment. Move every joint from end to end again, then press Enter.", None, True
+            say, hardly, warned, news = "The arm was not read right for a moment. Move every joint from end to end again, then press Enter.", [], [], True
             tracks.clear()
             continue
         short = [joint for joint, goal in goals.items() if goal - tracks[joint].turned > CLEARLY_SHORT]
         entered = typed() is not None
         if entered:
             hardly = [joint for joint in short if tracks[joint].turned < goals[joint] / 2]
-            if not short or short == warned and not hardly:
+            if not hardly and set(short) <= set(warned):
                 screen.show(table(tracks, goals), entered)
                 return
-            names = ", ".join(NAMES[joint] for joint in hardly or short)
-            if hardly:
-                say, warned = f"Not moved far enough yet: {names}. Move from end to end, then press Enter.", None
-            else:
-                say, warned = f"Stopped short: {names}. Move further, or press Enter again to take it as it is.", short
-        screen.show(table(tracks, goals) + [say if short else "Every joint is done. Press Enter."], entered, news)
+            warned = [] if hardly else short
+        hardly, warned = ([joint for joint in named if joint in short] for named in (hardly, warned))
+        names = ", ".join(NAMES[joint] for joint in hardly or warned)
+        if hardly:
+            now_say = f"Not moved far enough yet: {names}. Move from end to end, then press Enter."
+        elif warned:
+            now_say = f"Stopped short: {names}. Move further, or press Enter again to take it as it is."
+        else:
+            now_say = say if short else "Every joint is done. Press Enter."
+        screen.show(table(tracks, goals) + [now_say], entered, news)
         news = False
 
 
@@ -367,7 +378,8 @@ def calibrate(bus) -> None:
     saved = saved_files()
     arm, known = which_arm(stored, saved)
     if any(read(bus, "Torque_Enable").values()):
-        ask("The motors are holding the arm. Hold it with your hand, then press Enter to switch them off.")
+        if ask("The motors are holding the arm. Hold it with your hand, then press Enter to switch them off. They stay off. To stop here instead, type n:"):
+            raise NotSaved("Stopped. The motors still hold the arm.")
         bus.disable_torque(num_retry=RETRIES)
 
     print(
@@ -405,7 +417,7 @@ def main() -> int:
     except NotSaved as why:
         print(f"\n{why} Nothing was saved.")
     except (KeyboardInterrupt, EOFError):
-        print("\nStopped. Nothing was saved, and the arm is as it was.")
+        print("\nStopped. Nothing was saved: the calibration is as it was.")
     except (OSError, RuntimeError) as error:
         print(f"\nThe arm stopped answering: {error}\nNothing was saved. Check power and cables, then run this again.")
     finally:
