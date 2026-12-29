@@ -364,7 +364,7 @@ def those_of_no_world(c, root, port):
 
     # Of a single one it speaks as of one, also in a small window.
     M.write_recording(folder / "streamer" / "recordings" / "single.txt", M.wave(4))
-    run = simulate(folder, port, ["wait 0.3", *M.open_world("bench"), *ON_HOME, "state one", "click-on Add it to this world", "wait 0.1", "state one_added", "quit"], STUDIO + ["--size", "900", "600"])
+    run = simulate(folder, port, ["wait 0.3", *M.open_world("bench"), *ON_HOME, "wheel 476 400 -400", "wait 0.1", "state one", "click-on Add it to this world", "wait 0.1", "state one_added", "quit"], STUDIO + ["--size", "900", "600"])
     c.ran_clean(run)
     c("one is spoken of as one", says(run["one"], "1 recording belongs to no world yet") and run["one_added"]["status"] == "Added 1 recording to bench." and "single.txt" in recorded(folder, "bench"), run["one_added"]["status"])
     for name, state in run.states.items(): M.is_tidy(c, name, state)

@@ -70,7 +70,7 @@ READ = "wait-for scene_busy 0 20"  # files are read and written beside the windo
 SCENE_NAME, PART_NAME, SEARCH, TOOLBOX_SEARCH = "focus 200", "focus 201", "focus 202", "focus 203"  # the text boxes
 PICK_ARM = ["click-on View", "click-on Home", "click-on Workspace", "click-on SO-101"]  # From any page: a click on the one that is open hides the menu, and one on a robot that is picked opens it.
 OPEN_REAL_ARM = [*PICK_ARM, "click-on Real arm", "wait 0.1"]
-SWITCH_ON = [*OPEN_REAL_ARM, "tick Move the real arm", "slide Elbow 0.45", "wait 0.1", "click-on Switch the motors on"]
+SWITCH_ON = [*OPEN_REAL_ARM, "tick Move the real arm", "slide Elbow 0.45", "wait 0.1", "click-on Switch the motors on", "wait 0.2"]
 BOX = ["click-on + Box", "key enter"]
 
 
@@ -3253,6 +3253,7 @@ def stays_while_in_use(c, root, port, uses: dict):
         tried = tried[0] if tried else tuple(tries)
         is_recording = "recorded" in use
         steps = {**tries, "open": [*OPEN, "wait 0.1", "click-on no arm", "click-on Open", "wait 0.1", "click-on Home"]} if is_recording else tries
+        if "click-on wave" in begin: steps = {**steps, "undo": ["click-on Undo"] * 2}
         returns = use in ("driven", "played on")
         run = simulate(folder, port, [
             # The last step to undo is the one that added the arm.

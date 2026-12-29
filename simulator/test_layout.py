@@ -137,6 +137,8 @@ def beside_the_thing(c, root, port):
                 c(f"{what}, {view}, {name}: they are in the view", buttons[0] >= 0 and buttons[1] >= 0 and buttons[2] <= wide and buttons[3] <= high, (buttons, wide, high))
                 fills = overlap(thing, [0, 0, wide, high]) > 0.5 * wide * high
                 c(f"{what}, {view}, {name}: they do not cover it", overlap(buttons, thing) == 0 or fills, (buttons, thing))
+                around = [text for text in map(M.TextNow, state["texts"].split("|")) if text.words.startswith(("FPS", "Perspective")) and overlap(buttons, [text.left, text.top, text.right, text.bottom]) > 0]
+                c(f"{what}, {view}, {name}: ... nor what is written in the corners", not around, around)
                 seen += overlap(thing, [0, 0, wide, high]) > 0
         c(f"{what}: most things were in the picture", seen > 0.7 * len(names) * len(views), seen)
         c(f"{what}: with nothing picked there are none", not AT_THE_THING & set(M.controls(run["nothing"])) and run["nothing"]["buttons_at_thing"] == "", run["nothing"]["buttons_at_thing"])

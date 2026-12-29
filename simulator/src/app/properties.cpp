@@ -132,7 +132,7 @@ void drawRotation(Column& column, SceneEditor& editor) {
     column.y += kLineHeight;
 }
 
-void drawTransform(Column& column, SceneEditor& editor) {
+void drawTransform(Column& column, SceneEditor& editor, const ArmSession& session) {
     const bool isRobot = editor.selected()->shape == PartShape::Robot;
     if (!isRobot) drawSize(column, editor);
     drawPosition(column, editor);
@@ -150,6 +150,9 @@ void drawTransform(Column& column, SceneEditor& editor) {
         editor.changeSelected(anchored, kWholeEdit);
     }
     column.y += kToggleHeight;
+    if (editor.selected()->followsArm && session.followsRealArm()) {
+        column.note("While it shows the real arm, its base stays where you placed it, anchored or not.");
+    }
 }
 
 void drawMaterial(Column& column, BuildState& build, SceneEditor& editor) {
@@ -556,7 +559,7 @@ void drawProperties(Column& column, PageContext& context) {
     });
     if (isOpenable(*editor.selected())) section("Opening", [&](Column& lines) { drawOpening(lines, editor); });
     if (!isRobot) section("Weight", [&](Column& lines) { drawWeight(lines, build, editor); });
-    section("Transform", [&](Column& lines) { drawTransform(lines, editor); });
+    section("Transform", [&](Column& lines) { drawTransform(lines, editor, context.session); });
     if (!editor.selected()->followsArm) return;
     section(kRealArmSection, [&](Column& lines) { drawRealArmSection(lines, context); }, cableWords(context.menu.realArmIsPluggedIn));
 }

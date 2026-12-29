@@ -46,7 +46,8 @@ std::optional<ScreenRect> rectOnScreen(const Part& part, const MenuState& menu, 
 
 ScreenRect placeFor(double width, double height, const ScreenRect& thing, const std::optional<ScreenPoint>& ball, ViewSize view) {
     const double kGapToThing = 14, kThingCounts = 20, kBallAround = 16;
-    std::vector<ScreenRect> inTheWay = {{0, 0, 330, 48}, {0, view.height - 110.0, 110, view.height * 1.0}, {110, view.height - 56.0, view.width * 1.0, view.height * 1.0}};
+    const double right = view.width, bottom = view.height;
+    std::vector<ScreenRect> inTheWay = {{0, 0, 330, 48}, {right - 116, 0, right, 66}, {0, bottom - 110, 110, bottom}, {110, bottom - 56, right, bottom}};
     if (ball) inTheWay.push_back({ball->x - kBallAround, ball->y - kBallAround, ball->x + kBallAround, ball->y + kBallAround});
     const double middleX = (thing.left + thing.right - width) / 2, middleY = (thing.top + thing.bottom - height) / 2;
     const double farRight = view.width - width - kFromTheView, farDown = view.height - height - kFromTheView;

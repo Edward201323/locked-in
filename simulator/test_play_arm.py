@@ -135,7 +135,7 @@ def shows_who_cannot(c, root, port):
         Y.write_scene(folder, "post", [Y.part("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, TOP), anchored=True)])
         run = M.simulate(folder, port, [
             *ON_SCREEN_ONLY, *Y.open_scene("post"), *M.PICK_ARM, "click-on Play physics", "wait 0.1",
-            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state free", "slide Shoulder pan 0.2", "wait 3", *(["wheel 60 20 -10", "wait 0.1"] if size[0] < 900 else []),
+            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state free", "slide Shoulder pan 0.2", "wait 3", *([f"wheel {size[0] - M.menu_width(size[0]) + 6} 200 -16", "wait 0.1"] if size[0] < 900 else []),
             "state blocked", "shot blocked", "quit"], M.STUDIO + ["--size", *size])
         c.ran_clean(run)
         what, blocked = f"{size[0]} x {size[1]}", run["blocked"]
@@ -372,7 +372,7 @@ def without_it_nothing_reaches_the_real_arm(c, root, port):
         return folder
     started = lambda folder: (folder / "started").read_text().split() if (folder / "started").exists() else []
     logs = lambda folder: [log.name for log in (folder / "streamer").glob("*.log") if log.stat().st_size]
-    drive = M.SWITCH_ON[:-1]
+    drive = M.SWITCH_ON[:-2]
     choose = [*M.OPEN_REAL_ARM, "tick Move the real arm", *M.plays("wave")]
     try_all = ["untick Physics", "click-on Play physics", "wait 0.2", "key space", "wait 0.3", "key enter", "wait 0.2", "click-on wave", "key space", "key enter", "wait 0.2",
                "tick Physics", "click-on Play physics", "wait 0.5", "click-on Reset", "wait 0.2"]
