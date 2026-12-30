@@ -248,9 +248,8 @@ def speed_of(step):
 def check_which_recording():
     before = play_on_arm.RECORDINGS
     with tempfile.TemporaryDirectory() as folder:
-        play_on_arm.RECORDINGS, world = pathlib.Path(folder) / "recordings", pathlib.Path(
-            folder
-        ) / "a world" / "recordings"
+        play_on_arm.RECORDINGS = pathlib.Path(folder) / "recordings"
+        world = pathlib.Path(folder) / "a world" / "recordings"
         for place in (play_on_arm.RECORDINGS, world):
             place.mkdir(parents=True)
             (place / "wave.txt").write_text(str(place))

@@ -635,12 +635,8 @@ def rendering(check, root, port):
         ]
         if not spots:
             return 0, None
-        return len(spots), (
-            min(x for x, _ in spots),
-            min(y for _, y in spots),
-            max(x for x, _ in spots),
-            max(y for _, y in spots),
-        )
+        across, down = zip(*spots)
+        return len(spots), (min(across), min(down), max(across), max(down))
 
     up = (0, 0, 0, 0, 0, 0.5)
     first, second = picture("first", *up), picture("second", *up)
@@ -964,10 +960,12 @@ def light(check, root, port):
         width, height, rows = png_pixels(folder / f"{name}.png")
         across = 3 * int(width * number(run[name], "view_width") / numbers(run[name], "window")[0])
         view[name] = [row[:across] for row in rows[below_frame_rate(height):]]
-    apart = lambda a, b: sum(
-        sum(abs(p - q) for p, q in zip(one[::7], two[::7]))
-        for one, two in zip(view[a][::7], view[b][::7])
-    ) / sum(len(row[::7]) for row in view[a][::7])
+
+    def apart(a, b):
+        some_of_a, some_of_b = ([row[::7] for row in view[name][::7]] for name in (a, b))
+        difference = sum(abs(p - q) for one, two in zip(some_of_a, some_of_b) for p, q in zip(one, two))
+        return difference / sum(len(row) for row in some_of_a)
+
     for name in presets[1:]:
         check.equal(f"one click picks {name}", run[name]["light"], name)
         check(

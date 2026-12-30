@@ -125,15 +125,10 @@ class TemporaryDisk:
         subprocess.run([
             "hdiutil", "create", "-size", "24m", "-fs", "APFS", "-volname", "so101 test", str(self.image), "-quiet",
         ], check=True)
-        subprocess.run([
-            "hdiutil",
-            "attach",
-            str(self.image),
-            "-nobrowse",
-            "-mountpoint",
-            str(self.place),
-            "-quiet",
-        ], check=True)
+        subprocess.run(
+            ["hdiutil", "attach", str(self.image), "-nobrowse", "-mountpoint", str(self.place), "-quiet"],
+            check=True,
+        )
         return self
 
     def __exit__(self, *_):
@@ -146,11 +141,8 @@ class TemporaryDisk:
         return self.place / ".Trashes" / str(os.getuid())
 
     def in_trash(self) -> list[str]:
-        return (
-            sorted(path.name for path in self.trash().iterdir() if path.name != ".DS_Store")
-            if self.trash().exists()
-            else []
-        )
+        if not self.trash().exists(): return []
+        return sorted(path.name for path in self.trash().iterdir() if path.name != ".DS_Store")
 
 
 def wave_samples(seconds: float = 8.0):
@@ -208,15 +200,8 @@ def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout
             step = f"shot {folder / (rest + '.png')}"
         script.append(step)
     command = [
-        str(SIMULATOR),
-        "--port",
-        str(port),
-        "--streamer",
-        str(folder / "streamer"),
-        "--screenshots",
-        str(folder / "shots"),
-        "--videos",
-        str(folder / "videos"),
+        str(SIMULATOR), "--port", str(port), "--streamer", str(folder / "streamer"),
+        "--screenshots", str(folder / "shots"), "--videos", str(folder / "videos"),
     ]
     if script:
         command += ["--do", "; ".join(script)]
@@ -292,57 +277,57 @@ def only_alone_or_only_shared(wanted: list, alone: tuple) -> list:
     return wanted
 
 
-def run_in_turns(turns: list, suite: str) -> int:
-    root = pathlib.Path(tempfile.mkdtemp(prefix=f"so101-{suite}-test-"))
-    started = time.perf_counter()
+def run_scenario(scenario, root: pathlib.Path) -> Checks:
+    checks = Checks(scenario.__name__)
+    try:
+        scenario(checks, root, free_port())
+    except (Exception, SystemExit):
+        raised = traceback.format_exc().strip().split("\n")
+        checks("the scenario ran to its end", False, f"{raised[-1]} | {raised[-3].strip()}")
+    return checks
 
-    def run(scenario):
-        checks = Checks(scenario.__name__)
-        try:
-            scenario(checks, root, free_port())
-        except (Exception, SystemExit):
-            checks(
-                "the scenario ran to its end",
-                False,
-                traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split(
-                    "\n"
-                )[-3].strip(),
-            )
-        return checks
 
+def print_results(checks: Checks, took: str = "") -> int:
+    failed = sum(not ok for _, ok, _ in checks.results)
     print(
-        f"Running {sum(map(len, turns))} scenarios, up to four at a time"
-        + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows.")
+        f"\n{checks.scenario}: {len(checks.results) - failed} of {len(checks.results)} checks passed{took}",
+        flush=True,
     )
-    finished = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        for turn in turns: finished += pool.map(run, turn)
+    for what, ok, seen in checks.results:
+        if not ok or "-v" in sys.argv:
+            print(f"  {'ok  ' if ok else 'FAIL'}  {what}" + (f"\n        saw: {seen}" if seen and not ok else ""))
+    return failed
 
-    failed = total = 0
-    for checks in finished:
-        bad = [r for r in checks.results if not r[1]]
-        total += len(checks.results)
-        failed += len(bad)
-        print(f"\n{checks.scenario}: {len(checks.results) - len(bad)} of {len(checks.results)} checks passed")
-        for what, ok, seen in checks.results:
-            if not ok or "-v" in sys.argv:
-                print(f"  {'ok  ' if ok else 'FAIL'}  {what}" + (f"\n        saw: {seen}" if seen and not ok else ""))
 
+def wait_until_nothing_uses(root: pathlib.Path) -> None:
     deadline = time.time() + 45
     while time.time() < deadline:
         listed = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
         if str(root) not in listed:
             break
         time.sleep(1)
+
+
+def run_in_turns(turns: list, suite: str) -> int:
+    root = pathlib.Path(tempfile.mkdtemp(prefix=f"so101-{suite}-test-"))
+    started = time.perf_counter()
+    print(
+        f"Running {sum(map(len, turns))} scenarios, up to four at a time"
+        + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows.")
+    )
+    finished = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for turn in turns: finished += pool.map(lambda scenario: run_scenario(scenario, root), turn)
+
+    failed = sum(print_results(checks) for checks in finished)
+    total = sum(len(checks.results) for checks in finished)
+    wait_until_nothing_uses(root)
+    took = f"{time.perf_counter() - started:.0f} s"
     if failed:
-        print(
-            "\n"
-            f"{failed} of {total} checks FAILED in {time.perf_counter() - started:.0f} s. What each scenario wrote "
-            f"is kept in {root}"
-        )
+        print(f"\n{failed} of {total} checks FAILED in {took}. What each scenario wrote is kept in {root}")
         return 1
     shutil.rmtree(root, ignore_errors=True)
-    print(f"\nAll {total} {suite} checks passed in {time.perf_counter() - started:.0f} s.")
+    print(f"\nAll {total} {suite} checks passed in {took}.")
     return 0
 
 

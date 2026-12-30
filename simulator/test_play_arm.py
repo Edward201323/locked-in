@@ -531,11 +531,8 @@ def the_arm_is_sent_the_same(check, root, port):
         placed, start, end = (places(run[state])["SO-101"] for state in ("placed", "start", "end"))
         if loose: check(f"{name}: the loose arm had fallen over", start.lean_degrees() > 45, start.lean_degrees())
         check(
-            f"{name}: the arm on screen stood where it was placed, to the last digit" + (
-                ", though it is loose"
-                if loose
-                else ""
-            ),
+            f"{name}: the arm on screen stood where it was placed, to the last digit"
+            + (", though it is loose" if loose else ""),
             end == placed,
             (placed, end),
         )
@@ -573,16 +570,13 @@ def the_arm_is_sent_the_same(check, root, port):
         "wait-for source None 30",
     ]
 
-    once = lambda log: b"\n".join(
-        line
-        for line, before in zip(log.split(b"\n"), [None, *log.split(b"\n")])
-        if line != before
-    )
-    (without, heard, sent), (with_it, heard_on, sent_on), (
-        with_loose,
-        heard_loose,
-        sent_loose,
-    ) = told("sliders", False, drive), told("sliders", True, drive), told("sliders", True, drive, loose=True)
+    def once(log):
+        lines = log.split(b"\n")
+        return b"\n".join(line for line, before in zip(lines, [None, *lines]) if line != before)
+
+    without, heard, sent = told("sliders", False, drive)
+    with_it, heard_on, sent_on = told("sliders", True, drive)
+    with_loose, heard_loose, sent_loose = told("sliders", True, drive, loose=True)
     before, heard_before, sent_before = told("sliders", False, drive, first=stretched)
     check(
         "sliders: the script was told a pose for each slide, and to finish",
@@ -633,11 +627,9 @@ def the_arm_is_sent_the_same(check, root, port):
         (with_it["end"]["arm_pose"], without["end"]["last_sample"]),
     )
 
-    (_, heard, sent), (_, heard_on, sent_on), (_, heard_loose, sent_loose) = told(
-        "recording",
-        False,
-        on_arm,
-    ), told("recording", True, on_arm), told("recording", True, on_arm, loose=True)
+    _, heard, sent = told("recording", False, on_arm)
+    _, heard_on, sent_on = told("recording", True, on_arm)
+    _, heard_loose, sent_loose = told("recording", True, on_arm, loose=True)
     _, heard_before, sent_before = told("recording", False, on_arm, first=stretched)
     check(
         "recording: the motors were sent many goals",

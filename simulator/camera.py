@@ -21,11 +21,17 @@ def check_looks_from(check, state, view, what):
         VIEWS_LOOK_AT[2] + math.sin(e),
     ]
     got = numbers(state, "eye")
-    check(f"{what}: the camera is a metre from the arm, where that view puts it",
-      largest_difference(got, eye) < 1e-6, f"eye {got}, wanted {[round(v, 4) for v in eye]}")
+    check(
+        f"{what}: the camera is a metre from the arm, where that view puts it",
+        largest_difference(got, eye) < 1e-6,
+        f"eye {got}, wanted {[round(v, 4) for v in eye]}",
+    )
     turned = (number(state, "heading_deg") - heading + 180) % 360 - 180
-    check(f"{what}: it faces the arm", abs(turned) < 1e-6 and abs(number(state, "pitch_deg") + elevation) < 1e-6,
-      f"heading {state['heading_deg']}, pitch {state['pitch_deg']}")
+    check(
+        f"{what}: it faces the arm",
+        abs(turned) < 1e-6 and abs(number(state, "pitch_deg") + elevation) < 1e-6,
+        f"heading {state['heading_deg']}, pitch {state['pitch_deg']}",
+    )
 
 
 def place_around_arm(state) -> tuple[float, float, float]:
@@ -78,9 +84,8 @@ class Eye:
         self.right = add([v * math.cos(roll) for v in level_right], level_up, math.sin(roll))
         self.up = add([v * math.cos(roll) for v in level_up], level_right, -math.sin(roll))
         self.width, self.height = number(state, "view_width"), numbers(state, "window")[1]
-        self.points_per_slope = self.height / 2 / math.tan(
-            math.radians((WRIST_FIELD_OF_VIEW_DEGREES if state["from_wrist"] == "1" else FIELD_OF_VIEW_DEGREES) / 2)
-        )
+        field_of_view = WRIST_FIELD_OF_VIEW_DEGREES if state["from_wrist"] == "1" else FIELD_OF_VIEW_DEGREES
+        self.points_per_slope = self.height / 2 / math.tan(math.radians(field_of_view / 2))
 
     def on_screen(self, point) -> list[float]:
         way = add(point, self.at, -1)

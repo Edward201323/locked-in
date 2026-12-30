@@ -729,7 +729,8 @@ def build_with_motors(check, root, port):
 
 def leaving_with_motors(check, root, port):
     folder = make_folder(root, "leaving-motors", {"wave": wave_samples(20)})
-    first, again = [*play_on_real_arm(), "wait 1.5"], [
+    first = [*play_on_real_arm(), "wait 1.5"]
+    again = [
         *PICK_ARM, "tick Move the real arm", *play_recording("wave"), "key cmd-s", "wait 0.1", WAIT_FOR_FILES,
         "click-on Play physics", "click-on Switch the motors on and play", "wait 1.5",
     ]

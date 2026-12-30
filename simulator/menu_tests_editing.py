@@ -991,11 +991,8 @@ def explorer(check, root, port):
 def toolbox(check, root, port):
     folder = make_folder(root, "toolbox", {})
     shapes, containers, others = ["Box", "Ball", "Cylinder"], ["Cup", "Bin"], ["Table", "SO-101", "STL file"]
-    openables, settable = [
-        "Box with lid",
-        "Cabinet with door",
-        "Cabinet with drawer",
-    ], ["Push button", "Switch", "Knob"]
+    openables = ["Box with lid", "Cabinet with door", "Cabinet with drawer"]
+    settable = ["Push button", "Switch", "Knob"]
     added = {
         "Box": "box-1",
         "Ball": "ball-1",
@@ -1144,10 +1141,8 @@ def build_colors(check, root, port):
     for name in names:
         width, _, rows = png_pixels(folder / f"{name}.png")
         x, y = (at * width // 1280 for at in on_the_top)
-        seen, picked = rows[y][3 * x:3 * x + 3], [
-            255 * v
-            for v in colorsys.hsv_to_rgb(*added_parts(run[name])["box-1"].color)
-        ]
+        seen = rows[y][3 * x:3 * x + 3]
+        picked = [255 * v for v in colorsys.hsv_to_rgb(*added_parts(run[name])["box-1"].color)]
         check(
             f"{name}: lit from above it is that colour, near enough",
             largest_difference(seen, picked) < 50,
@@ -1567,27 +1562,17 @@ def build_touching(check, root, port):
 
 def build_objects(check, root, port):
     folder = make_folder(root, "build-objects", {})
-    block = lambda low, high: [
+    box_triangles = lambda low, high: [
         tuple(tuple(high[i] if corner >> i & 1 else low[i] for i in range(3)) for corner in face)
         for face in (
-            (0, 6, 4),
-            (0, 2, 6),
-            (1, 5, 7),
-            (1, 7, 3),
-            (0, 5, 1),
-            (0, 4, 5),
-            (2, 3, 7),
-            (2, 7, 6),
-            (0, 1, 3),
-            (0, 3, 2),
-            (4, 7, 5),
-            (4, 6, 7),
+            (0, 6, 4), (0, 2, 6), (1, 5, 7), (1, 7, 3), (0, 5, 1), (0, 4, 5),
+            (2, 3, 7), (2, 7, 6), (0, 1, 3), (0, 3, 2), (4, 7, 5), (4, 6, 7),
         )
     ]
     names = {
-        "shelf-left": block((0, 0, 0), (5, 60, 120)),
-        "shelf-right": block((95, 0, 0), (100, 60, 120)),
-        "shelf-top": block((0, 0, 120), (100, 60, 125)),
+        "shelf-left": box_triangles((0, 0, 0), (5, 60, 120)),
+        "shelf-right": box_triangles((95, 0, 0), (100, 60, 120)),
+        "shelf-top": box_triangles((0, 0, 120), (100, 60, 125)),
     }
     for name, triangles in names.items(): write_stl(folder / f"{name}.stl", triangles)
     together = "drop " + "|".join(str(folder / f"{name}.stl") for name in names)

@@ -249,9 +249,9 @@ def all_of_it_is_changed(check, root, port):
             "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)
-        part, opening, material = (
-            lambda state: menu_state.things(run[state])[name]
-        ), (lambda state: openings_by_name(run[state])[name]), (lambda state: materials(run[state])[name])
+        part = lambda state: menu_state.things(run[state])[name]
+        opening = lambda state: openings_by_name(run[state])[name]
+        material = lambda state: materials(run[state])[name]
         check.equal(f"{name}: its size is typed in", part("size").size, [14, 13, 11])
         check.equal(f"{name}: ... and it stays where it stands", part("size").place, part("start").place)
         check(
@@ -384,33 +384,20 @@ def limits(check, root, port):
         for n, name in enumerate(smallest)
     ], usual=(ARM_XML, WIDE_TABLE_XML))
     fields = ("Part width", "Part depth", "Part height")
+
+    def try_sizes(name, sizes):
+        steps = [f"click-on {name}", "state start"]
+        for field, size in zip(fields, sizes):
+            steps += [f"click-on {field}", f"type ^{size - 0.01:.2f}", f"state {name}-{field}", "key esc"]
+            steps += type_in(field, f"{size}")
+        steps.append(f"state {name}-smallest")
+        for field in fields:
+            steps += [f"click-on {field}", "type ^100.1", f"state {name}-{field}-most", "key esc"]
+        return steps
+
     run = simulate(folder, port, [
         *open_and_wait("three"),
-        *(
-            step
-            for name, sizes in smallest.items()
-            for step in (
-                f"click-on {name}",
-                "state start",
-                *(
-                    step
-                    for field, size in zip(fields, sizes)
-                    for step in (
-                        f"click-on {field}",
-                        f"type ^{size - 0.01:.2f}",
-                        f"state {name}-{field}",
-                        "key esc",
-                        *type_in(field, f"{size}"),
-                    )
-                ),
-                f"state {name}-smallest",
-                *(
-                    step
-                    for field in fields
-                    for step in (f"click-on {field}", "type ^100.1", f"state {name}-{field}-most", "key esc")
-                ),
-            )
-        ),
+        *(step for name, sizes in smallest.items() for step in try_sizes(name, sizes)),
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -693,9 +680,9 @@ def changes_while_playing(check, root, port):
 
 def spot_on_line(degrees: float, away: float, aside: float) -> tuple:
     turn = math.radians(degrees)
-    return arm_opens.SHOULDER + away * math.cos(turn) - aside * math.sin(turn), away * math.sin(
-        turn
-    ) + aside * math.cos(turn)
+    x = arm_opens.SHOULDER + away * math.cos(turn) - aside * math.sin(turn)
+    y = away * math.sin(turn) + aside * math.cos(turn)
+    return x, y
 
 
 def opening_for_the_arm(name: str, size, handle_at, turn: float, **more) -> arm_opens.Thing:

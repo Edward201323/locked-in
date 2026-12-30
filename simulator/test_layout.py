@@ -228,12 +228,8 @@ def beside_the_thing(check, root, port):
         scene_files.part_xml("wall", "box", (0.02, 0.9, 0.9), (0.62, 0.0, 0.0), anchored=True),
     ]
     write_scene(folder, "things", things)
-    names, views = [part.split('name="')[1].split('"')[0] for part in things[:5]] + ["SO-101"], {
-        "1": "Home",
-        "2": "Front",
-        "3": "Side",
-        "4": "Top",
-    }
+    names = [part.split('name="')[1].split('"')[0] for part in things[:5]] + ["SO-101"]
+    views = {"1": "Home", "2": "Front", "3": "Side", "4": "Top"}
     for size in WINDOW_SIZES:
         what = f"{size[0]} x {size[1]}"
         run = simulate(folder, port, [
@@ -255,10 +251,8 @@ def beside_the_thing(check, root, port):
         for key, view in views.items():
             for name in names:
                 state = run[f"{key} {name}"]
-                buttons, thing = box_on_screen(state, "buttons_at_thing"), box_on_screen(
-                    state,
-                    "thing_on_screen",
-                ) or [0] * 4
+                buttons = box_on_screen(state, "buttons_at_thing")
+                thing = box_on_screen(state, "thing_on_screen") or [0] * 4
                 wide, high = number(state, "view_width"), numbers(state, "window")[1]
                 if not check(
                     f"{what}, {view}, {name}: it has its buttons",
@@ -607,10 +601,8 @@ def sliders_lead_and_change_nothing(check, root, port):
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    place, steps = lambda name: menu_state.things(run[name])["box"].place, lambda name: number(
-        run[name],
-        "undo_steps",
-    ) - number(run["start"], "undo_steps")
+    place = lambda name: menu_state.things(run[name])["box"].place
+    steps = lambda name: number(run[name], "undo_steps") - number(run["start"], "undo_steps")
     check(
         "a thing can be dragged while the arm is still on its way",
         pan("start") < pan("dragged") < pan("there") - 5 and place("there") != place("start"),

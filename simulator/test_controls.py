@@ -197,9 +197,9 @@ def all_of_it_is_changed(check, root, port):
             "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)
-        part, one, material = (lambda state: things(run[state])[name]), (lambda state: settings(run[state])[name]), (
-            lambda state: materials(run[state])[name]
-        )
+        part = lambda state: things(run[state])[name]
+        one = lambda state: settings(run[state])[name]
+        material = lambda state: materials(run[state])[name]
         check(
             f"{name}: it can be of another material",
             (

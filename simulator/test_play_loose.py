@@ -329,11 +329,8 @@ def shown_where_it_lies(check, root, port):
     )
     check.equal("a click where it lies picks it", run["clicked"]["picked"], "SO-101")
     for name in ("posed", "dragged_there"):
-        ball, tip = np.array(numbers(run[name], "ik_target")), link_in_room(
-            run[name],
-            "gripper_frame_link",
-            "slider_goal",
-        )[:3, 3]
+        ball = np.array(numbers(run[name], "ik_target"))
+        tip = link_in_room(run[name], "gripper_frame_link", "slider_goal")[:3, 3]
         check(
             f"{name}: the ball is at the gripper of the arm that lies there",
             run[name]["ik_shown"] == "1" and np.linalg.norm(ball - tip) < 1e-4,

@@ -293,9 +293,8 @@ def nothing_of_it_reaches_the_real_arm(check, root, port):
             "quit",
         ], STUDIO_STYLE, timeout=200)
         check.ran_clean(run)
-        return run, (folder / "streamer" / "heard.log").read_bytes(), (
-            folder / "streamer" / "sent.log"
-        ).read_text(), folder
+        heard, sent = folder / "streamer" / "heard.log", folder / "streamer" / "sent.log"
+        return run, heard.read_bytes(), sent.read_text(), folder
 
     grabbing = ["state none", "click-on Grab", WAIT_UNTIL_HELD, "state held"]
     (run, heard, sent, folder), (_, heard_without, sent_without, _) = told("then-real", grabbing), told("only-real", [])

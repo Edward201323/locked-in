@@ -18,7 +18,10 @@ from menu_steps import (
     save_as,
 )
 from pictures import png_pixels
-from simulator_run import ROLL, SIMULATOR, STUDIO_STYLE, Checks, free_port, make_folder, simulate, wave_samples
+from simulator_run import (
+    ROLL, SIMULATOR, STUDIO_STYLE, Checks, chosen_scenarios, free_port, make_folder, print_results, simulate,
+    wave_samples,
+)
 
 os.environ["SO101_HIDDEN"] = "1"
 WAIT_UNTIL_TRACED = "wait-for traced done 60"
@@ -520,9 +523,8 @@ def while_the_motors_are_on(check, root, port):
 
 def target(check, root, port):
     folder = make_folder(root, "target", {})
-    size, opened = ["--size", 900, 600, *FEW_SAMPLES], [
-        *OPEN_REAL_ARM_SECTION, "untick Move the real arm", "click-on Real arm", "wait 1.5",
-    ]
+    size = ["--size", 900, 600, *FEW_SAMPLES]
+    opened = [*OPEN_REAL_ARM_SECTION, "untick Move the real arm", "click-on Real arm", "wait 1.5"]
     at = simulate(folder, port, [*opened, "state found", "quit"], STUDIO_STYLE + size)["found"]["ik_ball_at"]
     run = simulate(folder, port, [
         *opened, WAIT_UNTIL_TRACED, "state shown",
@@ -1194,15 +1196,7 @@ SCENARIOS = [
 
 
 def main() -> int:
-    if not SIMULATOR.exists():
-        sys.exit(
-            f"No simulator at {SIMULATOR}. Build it first: cmake -S simulator -B simulator/build && cmake --build "
-            "simulator/build"
-        )
-    words = [word for word in sys.argv[1:] if not word.startswith("-")]
-    wanted = [s for s in SCENARIOS if not words or any(word in s.__name__ for word in words)]
-    if not wanted:
-        sys.exit("No scenario of that name. They are: " + ", ".join(s.__name__ for s in SCENARIOS))
+    wanted = chosen_scenarios(SCENARIOS)
     root = pathlib.Path(tempfile.mkdtemp(prefix="so101-traced-test-"))
     started = time.perf_counter()
 
@@ -1216,28 +1210,14 @@ def main() -> int:
             checks(f"`state` has the line {missing}=", False, "it is not there")
         except Exception:
             checks("the scenario ran to its end", False, " | ".join(traceback.format_exc().strip().split("\n")[-3:]))
-        bad = [r for r in checks.results if not r[1]]
-        total, failed = total + len(checks.results), failed + len(bad)
-        print(
-            f"\n{checks.scenario}: {len(checks.results) - len(bad)} of {len(checks.results)} checks passed" + (
-                f", {time.perf_counter() - began:.0f} s"
-                if "-v" in sys.argv
-                else ""
-            ),
-            flush=True,
-        )
-        for what, ok, seen in checks.results:
-            if not ok or "-v" in sys.argv:
-                print(f"  {'ok  ' if ok else 'FAIL'}  {what}" + (f"\n        saw: {seen}" if seen and not ok else ""))
+        total += len(checks.results)
+        failed += print_results(checks, f", {time.perf_counter() - began:.0f} s" if "-v" in sys.argv else "")
+    took = f"{time.perf_counter() - started:.0f} s"
     if failed:
-        print(
-            "\n"
-            f"{failed} of {total} checks FAILED in {time.perf_counter() - started:.0f} s. What was written is in "
-            f"{root}"
-        )
+        print(f"\n{failed} of {total} checks FAILED in {took}. What was written is in {root}")
         return 1
     shutil.rmtree(root, ignore_errors=True)
-    print(f"\nAll {total} checks of the traced view passed in {time.perf_counter() - started:.0f} s.")
+    print(f"\nAll {total} checks of the traced view passed in {took}.")
     return 0
 
 

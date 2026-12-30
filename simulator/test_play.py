@@ -204,9 +204,8 @@ def ball_from_30_cm(check, root, port):
         off = max(abs(high - (height - gravity * t * t / 2)) / (gravity * t * SECONDS_PER_STEP) for t, high in falling)
         check(f"{name}: until then it is never further from the formula than it falls in one step", off <= 1, off)
         check(f"{name}: it does not sink into the table", min(above) > -0.0005, min(above))
-        t, high = physics_seconds(run["played"]), places(
-            run["played"]
-        )["ball"].z - FLOOR_METRES - TABLE_TOP_METRES - radius
+        t = physics_seconds(run["played"])
+        high = places(run["played"])["ball"].z - FLOOR_METRES - TABLE_TOP_METRES - radius
         if t < lands:
             check.near(
                 f"{name}: played, it is where the formula has it at that time",

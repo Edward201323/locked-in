@@ -254,6 +254,29 @@ def shadow_falls_where_it_should(check, root, port):
         )
 
 
+def normal_where_lamp_is_mirrored(middle, radius, lamp, eye) -> list[float]:
+    unit = lambda v: [x / math.hypot(*v) for x in v]
+    normal = [0, 0, 1]
+    for _ in range(30):
+        at = add(middle, normal, radius)
+        normal = unit(add(unit(add(lamp, at, -1)), unit(add(eye.at, at, -1))))
+    return normal
+
+
+def middle_of_brightest_spot(picture, state, x, y, within) -> tuple[float, float]:
+    _, high, rows = png_pixels(picture)
+    per_point = high / numbers(state, "window")[1]
+    pixels = [
+        (sum(rows[k][3 * i:3 * i + 3]), i, k)
+        for k in range(int((y - within) * per_point), int((y + within) * per_point), 2)
+        for i in range(int((x - within) * per_point), int((x + within) * per_point), 2)
+        if math.hypot(i / per_point - x, k / per_point - y) < 0.85 * within
+    ]
+    brightest = max(pixels)[0]
+    bright = [(i / per_point, k / per_point) for light, i, k in pixels if light > 0.97 * brightest]
+    return sum(i for i, _ in bright) / len(bright), sum(k for _, k in bright) / len(bright)
+
+
 def highlight_follows(check, root, port):
     folder = make_folder(root, "shine", {})
     middle, radius = [25.0, 0.0, FLOOR_CM + TABLE_TOP_CM + 6], 6.0
@@ -287,24 +310,10 @@ def highlight_follows(check, root, port):
         check.ran_clean(run)
         for name, lamp in LAMP_PLACES_CM.items():
             eye = Eye(run[name])
-            unit = lambda v: [x / math.hypot(*v) for x in v]
-            normal = [0, 0, 1]
-            for _ in range(30):
-                at = add(middle, normal, radius)
-                normal = unit(add(unit(add(lamp, at, -1)), unit(add(eye.at, at, -1))))
-            wide, high, rows = png_pixels(folder / f"{style}_{name}.png")
-            per_point = high / numbers(run[name], "window")[1]
+            normal = normal_where_lamp_is_mirrored(middle, radius, lamp, eye)
             x, y = eye.on_screen(middle)
             points = radius * eye.points_per_slope / dot(add(middle, eye.at, -1), eye.forward)
-            spots = [
-                (sum(rows[k][3 * i:3 * i + 3]), i, k)
-                for k in range(int((y - points) * per_point), int((y + points) * per_point), 2)
-                for i in range(int((x - points) * per_point), int((x + points) * per_point), 2)
-                if math.hypot(i / per_point - x, k / per_point - y) < 0.85 * points
-            ]
-            brightest = max(spots)[0]
-            bright = [(i / per_point, k / per_point) for light, i, k in spots if light > 0.97 * brightest]
-            seen[style, name] = (sum(i for i, _ in bright) / len(bright), sum(k for _, k in bright) / len(bright))
+            seen[style, name] = middle_of_brightest_spot(folder / f"{style}_{name}.png", run[name], x, y, points)
             off = math.dist(seen[style, name], eye.on_screen(add(middle, normal, radius))) / points
             check(
                 f"{style}, {name}: the lamp mirrors where it should on the ball",

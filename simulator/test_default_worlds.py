@@ -185,11 +185,8 @@ def played_and_saved(check, root, port, names=WORLD_NAMES[:7]):
         ], STUDIO_STYLE)
         check.ran_clean(run)
         opened, wanted, table = run["opened"], parts_in_file(name), things(run["opened"])["table"]
-        shown, arms = {which: part for which, part in added_parts(opened).items() if which != TWO}, [
-            which
-            for which in world_as_text(name)
-            if which in ("SO-101", TWO)
-        ]
+        shown = {which: part for which, part in added_parts(opened).items() if which != TWO}
+        arms = [which for which in world_as_text(name) if which in ("SO-101", TWO)]
         check(
             f"{name}: all that is in its file is there",
             set(things(opened)) == set(world_as_text(name)) and set(shown) == set(wanted) and len(wanted) >= 1,
@@ -295,12 +292,9 @@ def a_block_goes_into_the_bin(check, root, port):
     where = lambda part: (float(part.get("x")), float(part.get("y")))
     block, bin_ = where(parts["green block"]), where(parts["bin"])
     side = float(parts["green block"].get("width"))
-    low, high, over = test_play_arm.pose_beside_box(*block, side, 0.012), test_play_arm.pose_beside_box(
-        *block,
-        side,
-        0.10,
-        10,
-    ), test_play_arm.pose_beside_box(*bin_, side, 0.10, 10)
+    low = test_play_arm.pose_beside_box(*block, side, 0.012)
+    high = test_play_arm.pose_beside_box(*block, side, 0.10, 10)
+    over = test_play_arm.pose_beside_box(*bin_, side, 0.10, 10)
     turned = lambda pose, more: [*pose[:4], pose[4] + more, pose[5]]
     pan = lambda at: math.degrees(math.atan2(at[1], at[0] - arm_opens.SHOULDER))
     align = -(float(parts["green block"].get("turn_z")) - pan(block))
@@ -344,11 +338,8 @@ def a_block_goes_into_the_bin(check, root, port):
 
 
 def the_arm_opens_all_three(check, root, port):
-    parts, shapes = parts_in_file("Open things"), {
-        "drawer": "cabinet_with_drawer",
-        "door": "cabinet_with_door",
-        "lid": "box_with_lid",
-    }
+    parts = parts_in_file("Open things")
+    shapes = {"drawer": "cabinet_with_drawer", "door": "cabinet_with_door", "lid": "box_with_lid"}
     names = {"drawer": "cabinet with drawer", "door": "cabinet with door", "lid": "box with lid"}
     how = {
         "drawer": dict(opens=0.07, tilts=(-25, -40), roll=3, pull=1.5),
@@ -491,11 +482,12 @@ def overlap(one: list, other: list) -> bool:
 
 def free_grip_directions(which: str, parts: dict) -> list[str]:
     part, deep, half_wide = parts[which], 0.025, 0.010
-    others, ways = [
+    others = [
         corners_from_above(other)
         for name, other in parts.items()
         if name != which and other.get("shape") != "bin" and float(other.get("height")) > 0.01
-    ], []
+    ]
+    ways = []
     for axis, key in enumerate(("width", "depth")):
         away = float(part.get(key)) / 2 + deep / 2
         fingers = [
@@ -555,9 +547,9 @@ def pose_around_sides(x: float, y: float, side: float, up: float, lean: float, t
 
     def off(pose):
         links = check_fk.expected([*pose, test_play_arm.OPEN_GRIPPER])
-        tip, opens, ahead = links["gripper_frame_link"][:3, 3], links["gripper_link"][:3, 0], -links[
-            "gripper_link"
-        ][:3, 2]
+        tip = links["gripper_frame_link"][:3, 3]
+        opens = links["gripper_link"][:3, 0]
+        ahead = -links["gripper_link"][:3, 2]
         beside = side / 2 + 0.003
         leans = math.degrees(math.atan2(ahead[0] * x + ahead[1] * y, -ahead[2] * math.hypot(x, y)))
         return [

@@ -2,9 +2,11 @@ import itertools
 
 from menu_steps import PHYSICS_BAR_LABELS, PROPERTIES_SECTIONS
 
+RAIL_WIDTH_POINTS = 72
+
 
 def menu_width_points(window: int = 1280) -> int:
-    return 72 + min(358, max(300, window // 2 - 72))
+    return RAIL_WIDTH_POINTS + min(358, max(300, window // 2 - RAIL_WIDTH_POINTS))
 
 
 def numbers(state: dict, key: str) -> list[float]:
@@ -42,8 +44,10 @@ class ShownText:
 
 
 def menu_texts(state: dict) -> list:
-    beside = number(state, "view_width") if state["menu_open"] == "1" else numbers(state, "window")[0] - 72
-    return [text for text in (ShownText(words) for words in state["texts"].split("|") if words) if text.left >= beside]
+    window_width = numbers(state, "window")[0]
+    menu_left = number(state, "view_width") if state["menu_open"] == "1" else window_width - RAIL_WIDTH_POINTS
+    written = (ShownText(words) for words in state["texts"].split("|") if words)
+    return [text for text in written if text.left >= menu_left]
 
 
 def menu_says(state: dict, words: str) -> bool:

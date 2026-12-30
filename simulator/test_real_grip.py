@@ -98,10 +98,8 @@ def carrying_then_opening(rests: float = 0.8) -> tuple[list, dict]:
     opened, (let_go,) = arm_opens.opening([CABINET_WITH_DOOR], last, before=0.2, by_hand=True)
     begun = sum(lasts for lasts, _ in keys)
     moments |= {"door opened": begun + let_go - arm_opens.SECONDS["let_go"] - 0.2, "door let go": begun + let_go}
-    return with_tremor(
-        samples
-        + [(begins + (n + 1) / SAMPLES_PER_SECOND, opened[n // 2][1]) for n in range(2 * len(opened))]
-    ), moments
+    samples += [(begins + (n + 1) / SAMPLES_PER_SECOND, opened[n // 2][1]) for n in range(2 * len(opened))]
+    return with_tremor(samples), moments
 
 
 def install_pretend_hand(folder: pathlib.Path, samples: list) -> None:
@@ -209,9 +207,9 @@ def carries_a_box_and_opens_a_door(check, root, port):
         max(max(degrees_behind_goal(states[name], "last_sample")) for name in ("held", "lowered")) < 0.5,
         [degrees_behind_goal(states[name], "last_sample") for name in ("held", "lowered")],
     )
-    whole, opened, left = open_share(test_openables.DOOR, CABINET_WITH_DOOR), openings_by_name(
-        states["door opened"]
-    )[test_openables.DOOR].now, openings_by_name(states["door let go"])[test_openables.DOOR].now
+    whole = open_share(test_openables.DOOR, CABINET_WITH_DOOR)
+    opened = openings_by_name(states["door opened"])[test_openables.DOOR].now
+    left = openings_by_name(states["door let go"])[test_openables.DOOR].now
     check("the door is opened by its handle", opened > 2 / 3 * whole, (opened, whole))
     check("... and stays open", left > 2 / 3 * whole, (left, whole))
     check(
