@@ -1817,9 +1817,10 @@ EnergyWatch energyOfFallingPlanks(Random& random, bool isOnBars) {
     const Vec3 size{random.between(0.2, 0.6), random.between(0.07, 0.12), random.between(0.008, 0.04)};
     const double apart = size.y + random.between(0.0002, 0.01), speed = random.between(4, 10);
     const double barHeight = isOnBars ? 0.05 : 0;
-    for (int side : {-1, 1}) {
-        if (!isOnBars) break;
-        scene.add(box({0.05, 2, 0.05}), {{side * 0.35 * size.x, 0, barHeight / 2}, {}}, {}, Motion::Still);
+    if (isOnBars) {
+        for (int side : {-1, 1}) {
+            scene.add(box({0.05, 2, 0.05}), {{side * 0.35 * size.x, 0, barHeight / 2}, {}}, {}, Motion::Still);
+        }
     }
     const Quat lean = turnAlong({random.between(-0.1, 0.1), random.between(-0.1, 0.1), 0});
     const Pose middle{{0, 0, barHeight + 0.1 + 0.06 * (count * apart + size.x)}, lean};

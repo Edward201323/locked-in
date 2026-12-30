@@ -64,7 +64,7 @@ inline bool isTipBelowFoot(const Calibration& calibration, const Ticks& ticks) {
 inline RealRuns readRealRuns(const std::string& path) {
     const double kSecondsToRecover = 2;
     RealRuns read;
-    double leaningUntil = -1;
+    double mayLeanOnTableUntil = -1;
     for (std::istringstream& line : linesOf(path)) {
         std::string word;
         line >> word;
@@ -79,15 +79,15 @@ inline RealRuns readRealRuns(const std::string& path) {
             run.name = day + " " + time;
             run.isToFit = kind == "fit";
             read.runs.push_back(run);
-            leaningUntil = -1;
+            mayLeanOnTableUntil = -1;
         } else {
             RealRow row;
             row.seconds = std::stod(word);
             row.goal = readTicks(line);
             row.measured = readTicks(line);
             line >> row.volts >> row.lowestVolts;
-            if (isTipBelowFoot(read.calibration, row.goal)) leaningUntil = row.seconds + kSecondsToRecover;
-            row.isClearOfTable = row.seconds > leaningUntil;
+            if (isTipBelowFoot(read.calibration, row.goal)) mayLeanOnTableUntil = row.seconds + kSecondsToRecover;
+            row.isClearOfTable = row.seconds > mayLeanOnTableUntil;
             read.runs.back().rows.push_back(row);
         }
     }

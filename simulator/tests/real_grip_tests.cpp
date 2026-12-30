@@ -728,7 +728,8 @@ void testHoldsAsFirmly() {
 constexpr double kFarthestTriedMillimetres = 30;
 
 bool isHeldAndOpen(const ArmScene& scene, const ArmOpens::Thing& thing) {
-    if (scene.world.angle(thing.inWorld.hinge) <= 0.5 * thing.opens) return false;
+    const bool isOpen = scene.world.angle(thing.inWorld.hinge) > 0.5 * thing.opens;
+    if (!isOpen) return false;
     const std::vector<Touch> touches = scene.world.touches();
     return std::any_of(touches.begin(), touches.end(), [&](const Touch& touch) {
         return (touch.bodyA == thing.inWorld.moving || touch.bodyB == thing.inWorld.moving) &&

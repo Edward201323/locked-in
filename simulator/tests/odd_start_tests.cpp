@@ -324,7 +324,7 @@ struct ThingUnderLid {
     Vec3 positionInLid() const {
         return (opposite(world.pose(lid)) * world.pose(thing)).position - lidMiddle;
     }
-    bool touchesSomethingOrIsAboveLid() const {
+    bool isNearSomethingOrAboveLid() const {
         const int thingPiece = world.pieceCount() - 1;
         double smallestGap = 1;
         for (int i = 0; i < thingPiece; ++i) {
@@ -357,7 +357,7 @@ int countThroughLid(int count, double lidEdgeSpeed) {
     int through = 0;
     for (int done = 0; done < count;) {
         ThingUnderLid scene(random, lidEdgeSpeed);
-        if (scene.touchesSomethingOrIsAboveLid()) continue;
+        if (scene.isNearSomethingOrAboveLid()) continue;
         ++done;
         through += scene.goesThroughLid(0.4);
     }

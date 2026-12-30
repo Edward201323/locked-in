@@ -510,20 +510,30 @@ void testLandingWherePointed(Placement& placement) {
 }
 
 void testPlacement(const std::string& folder) {
-    Placement placement;
-    testDragging(placement);
-    testManySmallDrags(placement);
-    testClimbing(placement);
-    testDraggedOffTable(placement);
-    testLandingWherePointed(placement);
-    testPuttingDown(placement, folder);
-    testBallInContainer(placement);
-    testWhatIsCarried(placement);
-    testRefusals(placement);
-    testFreePlaces(placement);
-    testOverlaps(placement);
-    testFreedInSmallSteps(placement);
+    Placement dragging;
+    testDragging(dragging);
+    testManySmallDrags(dragging);
+
+    Placement climbing;
+    testClimbing(climbing);
+    testDraggedOffTable(climbing);
+    testLandingWherePointed(climbing);
+
+    Placement puttingDown;
+    testPuttingDown(puttingDown, folder);
+    testBallInContainer(puttingDown);
+    testWhatIsCarried(puttingDown);
+
+    Placement refusing;
+    testRefusals(refusing);
+    testFreePlaces(refusing);
+
+    Placement overlapping;
+    testOverlaps(overlapping);
+    testFreedInSmallSteps(overlapping);
+
+    Placement robots;
     const TestArm testArm;
-    testRobotBesideThings(placement, testArm);
-    testRaisedArm(placement, testArm);
+    testRobotBesideThings(robots, testArm);
+    testRaisedArm(robots, testArm);
 }

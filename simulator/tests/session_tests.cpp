@@ -100,8 +100,10 @@ void testRunsWithoutArm(const std::string& folder, const ArmAndScene& with, Scen
     }
 }
 
-void testCountdownsWithoutArm(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
+void testCountdownsWithoutArm(const std::string& folder, const ArmAndScene& with, SceneLayout& layout,
+                              ArmCollision& collision) {
     test("session: without the arm no recording counts down, by hand or with the sliders");
+    layout = withoutArm(with.layout);
     for (const bool isByHand : {true, false}) {
         const PretendScripts scripts(folder + "/countdown");
         ArmSession session(scripts.options(), with.arm, collision);
@@ -176,7 +178,7 @@ void testSession(const std::string& folder) {
 
     testRunsWithArm(folder, with, collision);
     testRunsWithoutArm(folder, with, layout, collision);
-    testCountdownsWithoutArm(folder, with, collision);
+    testCountdownsWithoutArm(folder, with, layout, collision);
     testHowToFreeArm(folder, with, layout, collision);
     testCollisionWithoutArm(with, layout, collision);
     testArmLostWhileDriven(folder, with, layout, collision);

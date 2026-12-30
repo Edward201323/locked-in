@@ -96,7 +96,7 @@ struct WorstCase {
     double off = 0;
     std::string where;
     void take(double by, const Pair& pair) {
-        if (by <= off) return;
+        if (!(by > off)) return;
         off = by;
         where = pair.name();
     }

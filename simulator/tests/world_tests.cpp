@@ -199,7 +199,7 @@ void testBreakingOff(const std::string& folder) {
 void testRecordingsMoveIntoWorld(const std::string& folder, const fs::path& loose, const fs::path& world) {
     test("recordings: they move into the folder of a world, and none takes the place of another");
     std::string error;
-    const std::string longestName = std::string("a name of 22 characters").substr(0, 22);
+    const std::string longestName = "a name with 22 letters";
     fs::create_directories(loose);
     for (const std::string name : {"wave", "lift", "demo"}) {
         writeFile((loose / (name + ".txt")).string(), "loose " + name);

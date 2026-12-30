@@ -738,8 +738,8 @@ void testHingeOnPath() {
     const double off = onPath.farthestFromGoalDuring(2);
     CHECK_MSG(off < 1e-5, number(off));
     CHECK(world.pose(light).position.y > 0.1 && world.pose(heavy).position.y > 0.12);
-    const bool wentThroughAnchored = world.pose(anchored).position.y == 0.08;
-    CHECK(wentThroughAnchored);
+    const bool anchoredStayedPut = world.pose(anchored).position.y == 0.08;
+    CHECK(anchoredStayedPut);
     CHECK(world.drive(onPath.chain.hinges[0]) == 0 && world.motorTorque(onPath.chain.hinges[0]) == 0);
     for (int i = 0; i < 2; ++i) CHECK_NEAR(onPath.chain.openingMetres(i), 0, 1e-9);
 }
