@@ -8,8 +8,7 @@
 #include "unit_testing.h"
 
 namespace {
-
-const double kTouching = 0.00003;  // Things that touch are this near to each other, or nearer.
+const double kTouchingGapMetres = 0.00003;
 
 Part partOf(int id, PartShape shape, Vec3 sizeMetres, double x, double y, double up = 0, Vec3 turnDegrees = {}) {
     Part part;
@@ -98,14 +97,14 @@ void testDragging() {
     CHECK_VEC(placement.levelWay(two, two.parts[0], {0.1, 0, 0}), Vec3({0.1, 0, 0}), 1e-12);
     for (const double far : {0.17, 0.3, 1.0}) {
         const Vec3 way = placement.levelWay(two, two.parts[0], {far, 0, 0});
-        CHECK_MSG(way.x <= 0.16 + 1e-9 && way.x > 0.16 - kTouching, number(way.x));
+        CHECK_MSG(way.x <= 0.16 + 1e-9 && way.x > 0.16 - kTouchingGapMetres, number(way.x));
         CHECK_NEAR(way.y, 0, 0.0001);
         CHECK(placement.insideEachOther(with(two, movedBy(two.parts[0], way))).empty());
     }
 
     test("placing: it slides along what it touches, and goes on when it is past it");
     const Vec3 along = placement.levelWay(two, two.parts[0], {0.2, 0.02, 0});
-    CHECK_MSG(along.x > 0.16 - kTouching && along.x <= 0.16 + 1e-9, number(along.x));
+    CHECK_MSG(along.x > 0.16 - kTouchingGapMetres && along.x <= 0.16 + 1e-9, number(along.x));
     CHECK_NEAR(along.y, 0.02, 1e-6);
     const Vec3 past = placement.levelWay(two, two.parts[0], {0.3, 0.05, 0});
     CHECK_VEC(past, Vec3({0.3, 0.05, 0}), 1e-6);
@@ -114,7 +113,7 @@ void testDragging() {
     const SceneLayout corner = layoutOf({boxOf(1, kSize, 0, 0), boxOf(2, {0.02, 0.3, 0.04}, 0.1, 0),
                                          boxOf(3, {0.3, 0.02, 0.04}, 0, 0.17)});
     const Vec3 into = placement.levelWay(corner, corner.parts[0], {0.2, 0.3, 0});
-    CHECK_VEC(into, Vec3({0.07, 0.14, 0}), 3 * kTouching);
+    CHECK_VEC(into, Vec3({0.07, 0.14, 0}), 3 * kTouchingGapMetres);
     const SceneLayout inCorner = with(corner, movedBy(corner.parts[0], into));
     CHECK(placement.insideEachOther(inCorner).empty());
     CHECK_VEC(placement.levelWay(inCorner, inCorner.parts[0], {-0.05, -0.05, 0}), Vec3({-0.05, -0.05, 0}), 1e-9);
@@ -154,7 +153,7 @@ void testUpAndDown(const std::string& folder) {
     const SceneLayout stack = layoutOf({boxOf(1, kSize, 0, 0, 0.3), boxOf(2, {0.1, 0.1, 0.05}, 0.05, 0)});
     CHECK(placement.hangsInTheAir(stack, stack.parts[0]));
     const Placement::StraightWay down = placement.straightWay(stack, stack.parts[0], {0, 0, -0.3});
-    CHECK_NEAR(down.done.z, -0.25, kTouching);
+    CHECK_NEAR(down.done.z, -0.25, kTouchingGapMetres);
     CHECK(down.done.z >= -0.25 - 1e-9 && down.stoppedBy == 2);
     const SceneLayout standing = with(stack, movedBy(stack.parts[0], down.done));
     CHECK(placement.insideEachOther(standing).empty());
@@ -179,7 +178,7 @@ void testUpAndDown(const std::string& folder) {
     const Part ring = ringPart(1, folder, 0, 0, 0);
     const SceneLayout withThin = layoutOf({ring, thin}), withThick = layoutOf({ring, thick});
     CHECK_NEAR(placement.straightWay(withThin, thin, {0, 0, -0.2}).done.z, -0.2, 0);
-    CHECK_NEAR(placement.straightWay(withThick, thick, {0, 0, -0.2}).done.z, -0.19, kTouching);
+    CHECK_NEAR(placement.straightWay(withThick, thick, {0, 0, -0.2}).done.z, -0.19, kTouchingGapMetres);
     const SceneLayout inHole = with(withThin, movedBy(thin, {0, 0, -0.2}));
     CHECK(placement.insideEachOther(inHole).empty());
     const Vec3 inside = placement.levelWay(inHole, inHole.parts[1], {0.1, 0, 0});
@@ -191,7 +190,7 @@ void testUpAndDown(const std::string& folder) {
         const double wall = wallMetres(container);
         const SceneLayout above = layoutOf({container, partOf(2, PartShape::Ball, {0.03, 0.03, 0.03}, 0.005, 0, 0.1)});
         const Placement::StraightWay let = placement.straightWay(above, above.parts[1], {0, 0, -0.1});
-        CHECK_NEAR(let.done.z, wall - 0.1, kTouching);
+        CHECK_NEAR(let.done.z, wall - 0.1, kTouchingGapMetres);
         CHECK(let.stoppedBy == 1);
         const SceneLayout in = with(above, movedBy(above.parts[1], let.done));
         CHECK(placement.insideEachOther(in).empty() && !placement.hindrance(above, in) && !placement.hangsInTheAir(in, in.parts[1]));
@@ -312,7 +311,7 @@ void testOverlaps() {
 
     test("placing: a part that is dragged out of one still stops at the others");
     const Vec3 toThird = placement.levelWay(layout, layout.parts[1], {0.3, 0, 0});
-    CHECK_NEAR(toThird.x, 0.13, kTouching);
+    CHECK_NEAR(toThird.x, 0.13, kTouchingGapMetres);
 
     test("placing: a part drags free in many small steps, from every overlap");
     Random random(92);
@@ -342,12 +341,12 @@ void testOverlaps() {
 }
 
 void testRobots() {
-    const TestArm program;
+    const TestArm testArm;
     Placement placement;
-    placement.setArmJoints(program.folded);
+    placement.setArmJoints(testArm.folded);
 
     test("placing: a robot folded at rest is clear of the table it stands on");
-    SceneLayout layout = startingLayout(program.robot);
+    SceneLayout layout = startingLayout(testArm.robot);
     CHECK(placement.insideEachOther(layout).empty());
     CHECK(!placement.hangsInTheAir(layout, *layout.arm()));
     CHECK(placement.carriedBy(layout, 2, false) == std::vector<int>({1}));
@@ -358,7 +357,7 @@ void testRobots() {
         SceneLayout lower = layout;
         lower.find(1)->upMetres -= metres;
         lower.find(1)->followsArm = followsArm;
-        if (!followsArm) lower.find(1)->joints = program.folded;
+        if (!followsArm) lower.find(1)->joints = testArm.folded;
         return placement.insideEachOther(lower).size();
     };
     CHECK(pairsWithRobotLowerBy(0.004, true) == 0);
@@ -369,7 +368,7 @@ void testRobots() {
     Part second = *layout.arm();
     second.id = 3;
     second.followsArm = false;
-    second.joints = program.folded;
+    second.joints = testArm.folded;
     const std::optional<Part> placed = placement.onFreePlace(layout, second, 0, -0.25);
     CHECK(placed.has_value());
     if (!placed) return;
@@ -387,10 +386,10 @@ void testRobots() {
     raised[1] = 0;
     raised[2] = 0;
     raised[3] = 0;
-    placement.setArmJoints(modelJointsFor(program.arm, raised));
-    layout = startingLayout(program.robot);
+    placement.setArmJoints(modelJointsFor(testArm.arm, raised));
+    layout = startingLayout(testArm.robot);
     const Vec3 forearm = transformPoint(worldFromPart(*layout.arm(), 0),
-                                        tipPosition(program.arm, program.robot->linkPoses(modelJointsFor(program.arm, raised))));
+                                        tipPosition(testArm.arm, testArm.robot->linkPoses(modelJointsFor(testArm.arm, raised))));
     const Vec3 kSmall{0.03, 0.03, 0.03};
     layout.parts.push_back(boxOf(5, kSmall, forearm.x - 0.03, forearm.y + 0.2, 0.03));
     CHECK(placement.insideEachOther(layout).empty());
@@ -400,10 +399,10 @@ void testRobots() {
     CHECK_MSG(length(atArm) < 0.195 && atArm.y < -0.05, words(atArm));
 
     test("placing: when the arm moves into a part it is seen, and the part can be dragged out");
-    placement.setArmJoints(program.folded);
+    placement.setArmJoints(testArm.folded);
     layout.find(5)->yMetres = forearm.y;
     const bool isClearWhenFolded = placement.insideEachOther(layout).empty();
-    placement.setArmJoints(modelJointsFor(program.arm, raised));
+    placement.setArmJoints(modelJointsFor(testArm.arm, raised));
     const std::vector<Placement::Pair> found = placement.insideEachOther(layout);
     CHECK(isClearWhenFolded);
     CHECK(found.size() == 1 && found[0].partId == 1 && found[0].otherId == 5);
@@ -436,27 +435,27 @@ void testClimbing() {
     const SceneLayout two = layoutOf({boxOf(1, kBlock, 0, 0), boxOf(2, kBlock, 0.1, 0)});
     const Placement::Drag drag = placement.beginDrag(two, two.parts[0]);
     CHECK(drag.climbs);
-    CHECK_NEAR(draggedTo(two, 0.079, drag).xMetres, 0.06, kTouching);
+    CHECK_NEAR(draggedTo(two, 0.079, drag).xMetres, 0.06, kTouchingGapMetres);
     CHECK_NEAR(draggedTo(two, 0.079, drag).upMetres, 0, 0);
     const Part onTop = draggedTo(two, 0.1, drag);
     CHECK_NEAR(onTop.xMetres, 0.1, 1e-9);
-    CHECK_NEAR(onTop.upMetres, 0.04, kTouching);
+    CHECK_NEAR(onTop.upMetres, 0.04, kTouchingGapMetres);
     const Part behind = draggedTo(with(two, onTop), 0.2, drag);
     CHECK_NEAR(behind.xMetres, 0.2, 1e-9);
-    CHECK_NEAR(behind.upMetres, 0, kTouching);
+    CHECK_NEAR(behind.upMetres, 0, kTouchingGapMetres);
     const Part inOneGo = draggedTo(two, 0.2, drag);
     CHECK_NEAR(inOneGo.xMetres, 0.2, 1e-9);
-    CHECK_NEAR(inOneGo.upMetres, 0, kTouching);
+    CHECK_NEAR(inOneGo.upMetres, 0, kTouchingGapMetres);
 
     test("placing: 5 cm are low, and what is higher stops it");
-    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kBlock, 0, 0), boxOf(2, kStep, 0.1, 0)}), 0.1, drag).upMetres, 0.05, kTouching);
-    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kBlock, 0, 0), boxOf(2, kTooHigh, 0.1, 0)}), 0.1, drag).xMetres, 0.06, kTouching);
+    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kBlock, 0, 0), boxOf(2, kStep, 0.1, 0)}), 0.1, drag).upMetres, 0.05, kTouchingGapMetres);
+    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kBlock, 0, 0), boxOf(2, kTooHigh, 0.1, 0)}), 0.1, drag).xMetres, 0.06, kTouchingGapMetres);
 
     test("placing: a thing that hangs stays as high as it is, and a table climbs onto nothing");
     const SceneLayout hanging = layoutOf({boxOf(1, kBlock, 0, 0, 0.02), boxOf(2, kBlock, 0.1, 0)});
     const Placement::Drag hangs = placement.beginDrag(hanging, hanging.parts[0]);
     CHECK(!hangs.climbs);
-    CHECK_NEAR(draggedTo(hanging, 0.1, hangs).xMetres, 0.06, kTouching);
+    CHECK_NEAR(draggedTo(hanging, 0.1, hangs).xMetres, 0.06, kTouchingGapMetres);
     CHECK_NEAR(draggedTo(hanging, 0.1, hangs).upMetres, 0.02, 0);
     const SceneLayout table = layoutOf({partOf(1, PartShape::Table, {0.2, 0.2, 0.03}, 0, 0)});
     CHECK(!placement.beginDrag(table, table.parts[0]).climbs);
@@ -472,7 +471,7 @@ void testClimbing() {
             if (left < 1e-6) break;
         }
         CHECK_NEAR(edge.parts[0].yMetres, -0.42, 1e-5);
-        CHECK_NEAR(edge.parts[0].upMetres, 0.3, kTouching);
+        CHECK_NEAR(edge.parts[0].upMetres, 0.3, kTouchingGapMetres);
     }
 
     test("placing: a new thing lands on what is pointed at, and in a cup or a bin also from its wall");
@@ -480,7 +479,7 @@ void testClimbing() {
                                         partOf(4, PartShape::Bin, {0.14, 0.12, 0.05}, -0.1, 0, 0.03)});
     const auto landed = [&](Vec3 at) { return placement.landingInside(bench, boxOf(1, kBlock, at.x, at.y, at.z)); };
     CHECK_NEAR(landed({0, 0.1, 0.03}).part.upMetres, 0.03, 0);
-    CHECK_NEAR(landed({0.1, 0, 0.07}).part.upMetres, 0.07, kTouching);
+    CHECK_NEAR(landed({0.1, 0, 0.07}).part.upMetres, 0.07, kTouchingGapMetres);
     CHECK_NEAR(landed({0.5, 0, 0}).part.upMetres, 0, 0);
     for (const Vec3 at : {Vec3{-0.1, 0, 0.033}, Vec3{-0.1, -0.06, 0.05}, Vec3{-0.031, 0, 0.08}}) {
         const Placement::Landing in = landed(at);

@@ -10,8 +10,7 @@
 #include "unit_testing.h"
 
 namespace {
-
-const double kPicture = 1.0 / 60;
+const double kPictureSeconds = 1.0 / 60;
 
 Vec3 cube(double side) { return {side, side, side}; }
 
@@ -74,7 +73,7 @@ Fallen letFall(const SceneLayout& layout, double seconds) {
     }
     fallen.physics.play(layout);
     for (const Part& part : layout.parts) fallen.placed[part.id] = worldFromPart(part, layout.floorZ);
-    for (long picture = std::lround(seconds / kPicture); picture > 0; --picture) fallen.physics.letTimePass(kPicture);
+    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) fallen.physics.letTimePass(kPictureSeconds);
     return fallen;
 }
 
@@ -86,8 +85,8 @@ void testFalling() {
         layout.parts[0].bounce = 0;
         ScenePhysics physics;
         physics.play(layout);
-        while (middleOf(physics.moved().at(1)).z > -0.02 + 0.02 + 0.0005 && physics.seconds() < 5) physics.letTimePass(kPicture);
-        CHECK_NEAR(physics.seconds(), std::sqrt(2 * 0.3 / place.metresPerSecond2), kPicture);
+        while (middleOf(physics.moved().at(1)).z > -0.02 + 0.02 + 0.0005 && physics.seconds() < 5) physics.letTimePass(kPictureSeconds);
+        CHECK_NEAR(physics.seconds(), std::sqrt(2 * 0.3 / place.metresPerSecond2), kPictureSeconds);
         CHECK_VEC(middleOf(physics.moved().at(1)), Vec3({0.1, 0.2, 0}), 0.0006);
     }
 
@@ -126,7 +125,7 @@ void testMaterials() {
     physics.play({0, {lively}, 9.8});
     double highest = 0;
     while (physics.seconds() < 0.75) {
-        physics.letTimePass(kPicture);
+        physics.letTimePass(kPictureSeconds);
         if (physics.seconds() > 0.3) highest = std::max(highest, middleOf(physics.moved().at(1)).z);
     }
     CHECK_NEAR(highest, 0.32, 0.01);
@@ -185,8 +184,8 @@ void testRuns() {
     test("scene physics: a heap comes to rest, and then stands still to the last bit");
     const SceneLayout layout = heap();
     const SceneLayout before = layout;
-    const double kUntilRestSeconds = 40;  // The balls roll off the table and across the floor.
-    Fallen fallen = letFall(layout, kUntilRestSeconds);
+    const double kUntilBallsRestSeconds = 40;
+    Fallen fallen = letFall(layout, kUntilBallsRestSeconds);
     const PartPlaces atRest = fallen.physics.moved();
     CHECK(atRest.size() == 9);
     for (int i = 0; i < 50; ++i) {
@@ -199,7 +198,7 @@ void testRuns() {
         ScenePhysics again;
         again.timeSpeed = timeSpeed;
         again.play(layout);
-        while (again.seconds() < kUntilRestSeconds) again.letTimePass(0.0071);
+        while (again.seconds() < kUntilBallsRestSeconds) again.letTimePass(0.0071);
         for (const auto& [id, place] : again.moved()) CHECK_MSG(isSamePlace(place, atRest.at(id)), number(timeSpeed));
     }
 
@@ -207,7 +206,7 @@ void testRuns() {
     ScenePhysics slow;
     slow.timeSpeed = 0.5;
     slow.play(layout);
-    for (int i = 0; i < 30; ++i) slow.letTimePass(kPicture);
+    for (int i = 0; i < 30; ++i) slow.letTimePass(kPictureSeconds);
     CHECK_NEAR(slow.seconds(), 0.25, 1e-9);
     const Fallen quarter = letFall(layout, 0.25);
     for (const auto& [id, place] : slow.moved()) CHECK_VEC(middleOf(place), middleOf(quarter.physics.moved().at(id)), 1e-9);
@@ -224,7 +223,7 @@ void testRuns() {
     for (int i = 1; i <= 15; ++i) {
         stepped.step(layout);
         CHECK(stepped.isOn() && !stepped.isPlaying());
-        CHECK_NEAR(stepped.seconds(), i * kPicture, 1e-12);
+        CHECK_NEAR(stepped.seconds(), i * kPictureSeconds, 1e-12);
     }
     for (const auto& [id, place] : stepped.moved()) CHECK_VEC(middleOf(place), middleOf(quarter.physics.moved().at(id)), 1e-9);
 
@@ -250,7 +249,7 @@ void testRuns() {
     apart.play(inside);
     double highest = 0;
     while (apart.seconds() < 3) {
-        apart.letTimePass(kPicture);
+        apart.letTimePass(kPictureSeconds);
         for (const auto& [id, place] : apart.moved()) highest = std::max(highest, middleOf(place).z);
     }
     CHECK_MSG(highest < 0.3, number(highest));
@@ -270,16 +269,16 @@ Part partOfFile(int id, const std::vector<Triangle>& triangles, const std::strin
     return part;
 }
 
-std::vector<Triangle> together(std::vector<Triangle> a, const std::vector<Triangle>& b) {
+std::vector<Triangle> joined(std::vector<Triangle> a, const std::vector<Triangle>& b) {
     a.insert(a.end(), b.begin(), b.end());
     return a;
 }
 
-double howFarApart(const physics::Mat3& a, const physics::Mat3& b) {
+double differenceBetween(const physics::Mat3& a, const physics::Mat3& b) {
     return length(a.x - b.x) + length(a.y - b.y) + length(a.z - b.z);
 }
 
-double shareOfHull(const Part& part) {
+double massShareOfHull(const Part& part) {
     const StlBody& body = part.stl->body.get();
     return body.massPerDensity.kg / body.hull.massPerDensity.kg;
 }
@@ -294,7 +293,7 @@ void testStlParts(const std::string& folder) {
         const physics::ShapePtr plain = physics::box(stretched.sizeMetres);
         CHECK_NEAR(mass.kg / plain->volume, 1, 1e-6);
         CHECK_MSG(length(mass.centre) < 1e-8, words(mass.centre));
-        const double off = howFarApart(mass.inertia, plain->inertiaPerDensity) / length(plain->inertiaPerDensity.x);
+        const double off = differenceBetween(mass.inertia, plain->inertiaPerDensity) / length(plain->inertiaPerDensity.x);
         CHECK_MSG(off < 1e-5, number(off));
         CHECK_NEAR(massKg(stretched) / (plain->volume * kPlastic.densityKgPerM3), 1, 1e-6);
     }
@@ -313,7 +312,7 @@ void testStlParts(const std::string& folder) {
 
     test("scene physics: an L weighs and balances as its two arms do, not as its hull");
     const std::vector<Triangle> lying = boxTriangles({0, 0, 0}, {80, 30, 20}), standing = boxTriangles({0, 0, 20}, {20, 30, 80});
-    const Part l = partOfFile(1, together(lying, standing), folder);
+    const Part l = partOfFile(1, joined(lying, standing), folder);
     const auto armOf = [](Vec3 low, Vec3 high) {
         const physics::ShapePtr arm = physics::box(high - low);
         const Vec3 middleOfL{0.04, 0.015, 0.04};
@@ -323,7 +322,7 @@ void testStlParts(const std::string& folder) {
     const StlBody& body = l.stl->body.get();
     CHECK_NEAR(body.massPerDensity.kg / wanted.kg, 1, 1e-6);
     CHECK_MSG(length(body.massPerDensity.centre - wanted.centre) < 1e-8, words(body.massPerDensity.centre));
-    CHECK(howFarApart(body.massPerDensity.inertia, wanted.inertia) < 1e-5 * length(wanted.inertia.x));
+    CHECK(differenceBetween(body.massPerDensity.inertia, wanted.inertia) < 1e-5 * length(wanted.inertia.x));
     CHECK(length(body.hull.massPerDensity.centre - wanted.centre) > 0.005);
 
     test("scene physics: a file with its faces inside out weighs the same, and one with a hollow inside weighs less");
@@ -331,19 +330,19 @@ void testStlParts(const std::string& folder) {
     std::vector<Triangle> insideOut = outer, hollow = boxTriangles({10, 10, 10}, {30, 30, 30});
     for (Triangle& triangle : insideOut) std::swap(triangle[0], triangle[1]);
     for (Triangle& triangle : hollow) std::swap(triangle[0], triangle[1]);
-    CHECK_NEAR(shareOfHull(partOfFile(1, insideOut, folder)), 1, 1e-6);
-    CHECK_NEAR(shareOfHull(partOfFile(1, together(outer, hollow), folder)), 1 - 0.125, 1e-6);
+    CHECK_NEAR(massShareOfHull(partOfFile(1, insideOut, folder)), 1, 1e-6);
+    CHECK_NEAR(massShareOfHull(partOfFile(1, joined(outer, hollow), folder)), 1 - 0.125, 1e-6);
 
     test("scene physics: a file with a hairline crack keeps its own weight, and one that is open or flat has that of its hull");
-    std::vector<Triangle> cracked = together(lying, standing);
+    std::vector<Triangle> cracked = joined(lying, standing);
     const Triangle whole = cracked[0];
     const Vec3 onSide = (whole[0] + whole[1]) * 0.5;
     cracked[0] = {whole[0], onSide, whole[2]};
     cracked.push_back({onSide, whole[1], whole[2]});
-    CHECK_NEAR(shareOfHull(partOfFile(1, cracked, folder)), 0.0028 / 0.0046, 1e-6);
+    CHECK_NEAR(massShareOfHull(partOfFile(1, cracked, folder)), 0.0028 / 0.0046, 1e-6);
     std::vector<Triangle> tube = boxTriangles({0, 0, 0}, {40, 40, 40});
     tube.erase(tube.begin(), tube.begin() + 4);  // Two sides that are across from each other.
-    CHECK_NEAR(shareOfHull(partOfFile(1, tube, folder)), 1, 1e-12);
+    CHECK_NEAR(massShareOfHull(partOfFile(1, tube, folder)), 1, 1e-12);
     const std::vector<Triangle> sheet = {{Vec3{0, 0, 0}, Vec3{50, 0, 0}, Vec3{50, 50, 0}}, {Vec3{0, 0, 0}, Vec3{50, 50, 0}, Vec3{0, 50, 0}}};
     const Part flat = partOfFile(1, sheet, folder);
     CHECK_NEAR(massKg(flat), 0.05 * 0.05 * 0.001 * kPlastic.densityKgPerM3, 1e-9);
@@ -352,13 +351,13 @@ void testStlParts(const std::string& folder) {
 }
 
 // 7 cm across and 8 cm high, with a floor of 3 mm and a wall of 2.5 mm. In millimetres.
-std::vector<Triangle> cupTriangles() {
+std::vector<Triangle> cupTrianglesInMillimetres() {
     return turnedRound({{0, 0}, {35, 0}, {35, 80}, {32.5, 80}, {32.5, 3}, {0, 3}}, 64);
 }
 
 void testHollowParts(const std::string& folder) {
     test("scene physics: a ball that is dropped into a cup from a file comes to rest on the cup's inner floor and stays there");
-    const Part cup = partOfFile(1, cupTriangles(), folder), ball = partOf(2, PartShape::Ball, cube(0.03), 0.004, 0.003, 0.12);
+    const Part cup = partOfFile(1, cupTrianglesInMillimetres(), folder), ball = partOf(2, PartShape::Ball, cube(0.03), 0.004, 0.003, 0.12);
     for (const double stretch : {1.0, 1.5}) {
         Part sized = cup;
         sized.sizeMetres = cup.sizeMetres * stretch;
@@ -366,7 +365,7 @@ void testHollowParts(const std::string& folder) {
         const Vec3 inCup = middleOf(dropped.physics.moved().at(2));
         CHECK_NEAR(inCup.z, 0.003 * stretch + 0.015, 0.0005);
         CHECK_MSG(std::hypot(inCup.x, inCup.y) < 0.0325 * stretch - 0.015 + 0.0005, words(inCup));
-        while (dropped.physics.seconds() < 13) dropped.physics.letTimePass(kPicture);
+        while (dropped.physics.seconds() < 13) dropped.physics.letTimePass(kPictureSeconds);
         CHECK_MSG(length(middleOf(dropped.physics.moved().at(2)) - inCup) < 0.0005, words(middleOf(dropped.physics.moved().at(2))));
         CHECK_MSG(dropped.movedMetres(1) < 0.0005, number(dropped.movedMetres(1)));
     }
@@ -392,14 +391,14 @@ void testHollowParts(const std::string& folder) {
     CHECK_MSG(onPeg.turnedDegrees(1) < 200 && middleOf(onPeg.physics.moved().at(1)).z < 0.0055, words(middleOf(onPeg.physics.moved().at(1))));
 
     test("scene physics: a box fits into the notch of an L without touching the hull that used to fill it");
-    const Part l = anchored(partOfFile(1, together(boxTriangles({0, 0, 0}, {80, 30, 20}), boxTriangles({0, 0, 20}, {20, 30, 80})), folder));
+    const Part l = anchored(partOfFile(1, joined(boxTriangles({0, 0, 0}, {80, 30, 20}), boxTriangles({0, 0, 20}, {20, 30, 80})), folder));
     const double kGap = 0.001;
     const Part inNotch = partOf(2, PartShape::Box, {0.04, 0.03, 0.04}, -0.02 + kGap + 0.02, 0, 0.02);
     const Fallen rests = letFall({0, {l, inNotch}, 9.8}, 1);
     CHECK_MSG(rests.movedMetres(2) < 0.0001 && rests.turnedDegrees(2) < 0.05, number(rests.movedMetres(2)));
 
     test("scene physics: a file with a hole or with faces that look the wrong way is as full as its hull, and says so");
-    std::vector<Triangle> open = cupTriangles(), muddled = cupTriangles();
+    std::vector<Triangle> open = cupTrianglesInMillimetres(), muddled = cupTrianglesInMillimetres();
     open.erase(open.begin(), open.begin() + 64);  // The outside of its bottom.
     for (size_t i = 0; i < muddled.size() / 2; ++i) std::swap(muddled[i][0], muddled[i][1]);
     for (const std::vector<Triangle>& triangles : {open, muddled}) {
@@ -410,7 +409,7 @@ void testHollowParts(const std::string& folder) {
 
     test("scene physics: Play and Step wait for the pieces of a part and begin by themselves, and Reset calls that off");
     for (const bool isStep : {false, true}) {
-        const SceneLayout layout{0, {partOfFile(1, cupTriangles(), folder), ball}, 9.8};
+        const SceneLayout layout{0, {partOfFile(1, cupTrianglesInMillimetres(), folder), ball}, 9.8};
         ScenePhysics physics;
         isStep ? physics.step(layout) : physics.play(layout);
         CHECK(physics.isWaiting() && !physics.isOn() && physics.moved().empty());
@@ -419,12 +418,11 @@ void testHollowParts(const std::string& folder) {
         isStep ? physics.step(layout) : physics.play(layout);
         CHECK(waitUntil([&] { return physics.prepare(layout), physics.isOn(); }, 20));
         CHECK(!physics.isWaiting() && physics.isPlaying() == !isStep && physics.moved().size() == 2);
-        CHECK_NEAR(physics.seconds(), isStep ? kPicture : 0, 1e-12);
+        CHECK_NEAR(physics.seconds(), isStep ? kPictureSeconds : 0, 1e-12);
     }
 }
 
-// By how many degrees two poses differ, in the joint where it is most.
-double apart(const std::vector<double>& a, const std::vector<double>& b) {
+double degreesApart(const std::vector<double>& a, const std::vector<double>& b) {
     double most = 0;
     for (size_t i = 0; i < a.size(); ++i) most = std::max(most, std::fabs(a[i] - b[i]) / kRadiansPerDegree);
     return most;
@@ -435,7 +433,7 @@ bool isSame(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 void testArmInScene() {
-    static const SceneWithArm scene(true);  // Loose ones have tests of their own, in loose_scene_tests.cpp.
+    static const SceneWithArm scene(true);
     const Pose ahead{0, 20, 10, 60, 0, 0.3};
     const auto swept = [&](double seconds) {  // Across the table to the left at up to 47 degrees a second, and there it stays.
         Pose degrees = ahead;
@@ -453,8 +451,8 @@ void testArmInScene() {
     CHECK(!physics.armJoints());
     physics.play(scene.layout);
     CHECK(isSame(*physics.armJoints(), held));
-    for (int i = 0; i < 120; ++i) physics.letTimePass(kPicture);
-    const double sag = apart(*physics.armJoints(), held);
+    for (int i = 0; i < 120; ++i) physics.letTimePass(kPictureSeconds);
+    const double sag = degreesApart(*physics.armJoints(), held);
     CHECK_MSG(sag > 0.3 && sag < 3, number(sag));
     CHECK(physics.motorLoadsOf(scene.layout.arm()->id).size() == held.size());
     const std::vector<double> atRest = *physics.armJoints();
@@ -476,9 +474,9 @@ void testArmInScene() {
         run.play(layout);
         double farthestBehind = 0;
         for (int i = 1; i <= 180; ++i) {
-            run.leadArm({swept(i * kPicture), false});
-            run.letTimePass(kPicture);
-            farthestBehind = std::max(farthestBehind, apart(*run.armJoints(), swept(i * kPicture)));
+            run.leadArm({swept(i * kPictureSeconds), false});
+            run.letTimePass(kPictureSeconds);
+            farthestBehind = std::max(farthestBehind, degreesApart(*run.armJoints(), swept(i * kPictureSeconds)));
         }
         const double boxMoved = hasBox && !isAnchored ? length(middleOf(run.moved().at(77)) - middleOf(worldFromPart(box, layout.floorZ))) : 0;
         return std::tuple(std::move(run), farthestBehind, boxMoved);
@@ -524,13 +522,13 @@ void testArmInScene() {
     const auto ballInCup = [&] { return transformPoint(inverse(hand.moved().at(78)), middleOf(hand.moved().at(77))); };
     const auto isInCup = [&] { return std::hypot(ballInCup().x, ballInCup().y) < 0.035 - 0.0025 - 0.015 + 0.0005 && std::fabs(ballInCup().z + 0.035 - 0.0025 - 0.015) < 0.001; };
     for (size_t key = 1; key < keys.size(); ++key) {
-        const long pictures = std::lround(keys[key].seconds / kPicture);
+        const long pictures = std::lround(keys[key].seconds / kPictureSeconds);
         for (long i = 1; i <= pictures; ++i) {
             const double share = (1 - std::cos(M_PI * i / pictures)) / 2;
             Pose degrees;
             for (size_t k = 0; k < degrees.size(); ++k) degrees[k] = keys[key - 1].degrees[k] * (1 - share) + keys[key].degrees[k] * share;
             hand.leadArm({scene.joints(degrees), false});
-            hand.letTimePass(kPicture);
+            hand.letTimePass(kPictureSeconds);
             if (key > kDropped) CHECK_MSG(isInCup(), "key " + number(key) + ": " + words(ballInCup()));
         }
         const double ballUp = middleOf(hand.moved().at(77)).z - tableZ, cupUp = middleOf(hand.moved().at(78)).z - tableZ - 0.035;
@@ -557,12 +555,12 @@ void testArmInScene() {
     real.play(layout);
     double farthest = 0;
     for (int i = 1; i <= 180; ++i) {
-        real.leadArm({swept(i * kPicture), true});
-        real.letTimePass(kPicture);
-        farthest = std::max(farthest, apart(*real.armJoints(), swept(i * kPicture)));
+        real.leadArm({swept(i * kPictureSeconds), true});
+        real.letTimePass(kPictureSeconds);
+        farthest = std::max(farthest, degreesApart(*real.armJoints(), swept(i * kPictureSeconds)));
     }
     CHECK_MSG(farthest < 47.0 / 30 + 0.5, number(farthest));  // The goal is a thirtieth of a second behind.
-    CHECK_MSG(apart(*real.armJoints(), swept(3)) < 1e-4, number(apart(*real.armJoints(), swept(3))));
+    CHECK_MSG(degreesApart(*real.armJoints(), swept(3)) < 1e-4, number(degreesApart(*real.armJoints(), swept(3))));
     CHECK(real.motorLoadsOf(scene.layout.arm()->id).empty());
     CHECK(length(middleOf(real.moved().at(77)) - middleOf(worldFromPart(layout.parts[layout.parts.size() - 2], layout.floorZ))) > 0.05);
 
@@ -570,7 +568,7 @@ void testArmInScene() {
     real.pause();
     CHECK(!real.armJoints());
     real.leadArm({held, false});
-    CHECK(real.armJoints() && apart(*real.armJoints(), swept(3)) < 1e-4);
+    CHECK(real.armJoints() && degreesApart(*real.armJoints(), swept(3)) < 1e-4);
 
     test("scene physics: when the lead is suddenly somewhere else, the arm is put there and touches nothing on its way");
     ScenePhysics cut;
@@ -578,12 +576,12 @@ void testArmInScene() {
     SceneLayout between = scene.layout;
     between.parts.push_back(partOf(77, PartShape::Box, {0.04, 0.04, 0.05}, 0.23, 0.13, between.arm()->upMetres));
     cut.play(between);
-    for (int i = 0; i < 60; ++i) cut.letTimePass(kPicture);
+    for (int i = 0; i < 60; ++i) cut.letTimePass(kPictureSeconds);
     const Mat4 before = cut.moved().at(77);
     cut.leadArm({held, false});
-    cut.letTimePass(kPicture);
-    CHECK_MSG(apart(*cut.armJoints(), held) < 1, number(apart(*cut.armJoints(), held)));
-    for (int i = 0; i < 60; ++i) cut.letTimePass(kPicture);
+    cut.letTimePass(kPictureSeconds);
+    CHECK_MSG(degreesApart(*cut.armJoints(), held) < 1, number(degreesApart(*cut.armJoints(), held)));
+    for (int i = 0; i < 60; ++i) cut.letTimePass(kPictureSeconds);
     CHECK(isSamePlace(cut.moved().at(77), before));
 }
 

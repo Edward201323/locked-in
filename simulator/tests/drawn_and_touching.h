@@ -5,42 +5,40 @@
 #include "physics/world.h"
 #include "unit_testing.h"
 
-struct Placed {
+struct PlacedShape {
     const physics::Shape* shape;
     physics::Pose pose;
 };
 
-inline std::vector<Placed> placedPieces(const std::vector<physics::Piece>& pieces) {
-    std::vector<Placed> placed;
+inline std::vector<PlacedShape> placedShapesOf(const std::vector<physics::Piece>& pieces) {
+    std::vector<PlacedShape> placed;
     for (const physics::Piece& piece : pieces) placed.push_back({piece.shape.get(), piece.pose});
     return placed;
 }
 
-// How far a point is outside of a box or a round bar. 0 inside.
-inline double metresOutside(const Placed& piece, Vec3 point) {
-    const Vec3 at = (opposite(piece.pose) * physics::Pose{point, {}}).position, half = piece.shape->half;
+inline double metresOutside(const PlacedShape& boxOrCylinder, Vec3 point) {
+    const Vec3 at = (opposite(boxOrCylinder.pose) * physics::Pose{point, {}}).position, half = boxOrCylinder.shape->half;
     const double x = std::max(std::fabs(at.x) - half.x, 0.0), y = std::max(std::fabs(at.y) - half.y, 0.0);
     const double z = std::max(std::fabs(at.z) - half.z, 0.0);
-    if (piece.shape->kind == physics::Shape::Kind::Box) return length({x, y, z});
+    if (boxOrCylinder.shape->kind == physics::Shape::Kind::Box) return length({x, y, z});
     return std::hypot(std::max(std::hypot(at.x, at.y) - half.x, 0.0), z);
 }
-inline double metresOutside(const std::vector<Placed>& pieces, Vec3 point) {
+inline double metresOutside(const std::vector<PlacedShape>& pieces, Vec3 point) {
     double least = 1e300;
-    for (const Placed& piece : pieces) least = std::min(least, metresOutside(piece, point));
+    for (const PlacedShape& piece : pieces) least = std::min(least, metresOutside(piece, point));
     return least;
 }
 
 struct SurfacePoint {
     Vec3 at, outward;
 };
-// All over a box or a round bar, with its edges and corners.
-inline std::vector<SurfacePoint> surfaceOf(const Placed& piece, double spacing) {
+inline std::vector<SurfacePoint> surfacePointsOf(const PlacedShape& boxOrCylinder, double spacing) {
     std::vector<SurfacePoint> points;
-    const physics::Mat3 turn = mat3Of(piece.pose.turn);
-    const Vec3 half = piece.shape->half;
-    const bool isBox = piece.shape->kind == physics::Shape::Kind::Box;
+    const physics::Mat3 turn = mat3Of(boxOrCylinder.pose.turn);
+    const Vec3 half = boxOrCylinder.shape->half;
+    const bool isBox = boxOrCylinder.shape->kind == physics::Shape::Kind::Box;
     const auto stepsOver = [&](double side) { return std::max(1, static_cast<int>(std::ceil(2 * side / spacing))); };
-    const auto add = [&](Vec3 at, Vec3 outward) { points.push_back({piece.pose.position + turn * at, turn * outward}); };
+    const auto add = [&](Vec3 at, Vec3 outward) { points.push_back({boxOrCylinder.pose.position + turn * at, turn * outward}); };
     for (int axis = 0; axis < 3; ++axis) {
         if (!isBox && axis != 2) continue;
         const int u = (axis + 1) % 3, v = (axis + 2) % 3, along = stepsOver(alongAxis(half, u)), across = stepsOver(alongAxis(half, v));
@@ -80,32 +78,32 @@ inline double metresFromTriangle(Vec3 p, const Triangle& t) {
     return least;
 }
 
-struct Apart {
-    double drawnBeyond = 0, touchesBeyond = 0;
+struct Mismatch {
+    double drawnOutsideShapesMetres = 0, shapesFromDrawnMetres = 0;
 };
-inline Apart farthestApart(const std::vector<physics::Piece>& pieces, const Mesh& mesh) {
-    Apart most;
-    const std::vector<Placed> touches = placedPieces(pieces);
+inline Mismatch mismatchBetween(const std::vector<physics::Piece>& pieces, const Mesh& mesh) {
+    Mismatch mismatch;
+    const std::vector<PlacedShape> touches = placedShapesOf(pieces);
     std::vector<Triangle> drawn;
     for (size_t t = 0; t < mesh.triangleCount(); ++t) drawn.push_back(triangleAt(mesh, t));
-    for (const Vec3 point : surfacePoints(allCorners(mesh), 0.004)) most.drawnBeyond = std::max(most.drawnBeyond, metresOutside(touches, point));
-    for (const Placed& piece : touches) {
-        for (const SurfacePoint& point : surfaceOf(piece, 0.012)) {
-            const auto coversIt = [&](const Placed& other) { return &other != &piece && metresOutside(other, point.at + point.outward * 1e-5) == 0; };
+    for (const Vec3 point : surfacePoints(allCorners(mesh), 0.004)) mismatch.drawnOutsideShapesMetres = std::max(mismatch.drawnOutsideShapesMetres, metresOutside(touches, point));
+    for (const PlacedShape& piece : touches) {
+        for (const SurfacePoint& point : surfacePointsOf(piece, 0.012)) {
+            const auto coversIt = [&](const PlacedShape& other) { return &other != &piece && metresOutside(other, point.at + point.outward * 1e-5) == 0; };
             if (std::any_of(touches.begin(), touches.end(), coversIt)) continue;
             double least = 1e300;
             for (const Triangle& triangle : drawn) least = std::min(least, metresFromTriangle(point.at, triangle));
-            most.touchesBeyond = std::max(most.touchesBeyond, least);
+            mismatch.shapesFromDrawnMetres = std::max(mismatch.shapesFromDrawnMetres, least);
         }
     }
-    return most;
+    return mismatch;
 }
 
-struct Faults {
-    long open = 0, inwards = 0;
+struct MeshFaults {
+    long openEdges = 0, wrongNormals = 0;
 };
-inline Faults faultsOf(const Mesh& mesh) {
-    Faults faults;
+inline MeshFaults meshFaultsOf(const Mesh& mesh) {
+    MeshFaults faults;
     std::map<std::array<std::array<float, 3>, 2>, int> edges;
     const auto keyOf = [](Vec3 at) { return std::array<float, 3>{static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)}; };
     for (size_t t = 0; t < mesh.triangleCount(); ++t) {
@@ -113,10 +111,10 @@ inline Faults faultsOf(const Mesh& mesh) {
         const Vec3 wound = cross(corners[1] - corners[0], corners[2] - corners[0]);
         for (int k = 0; k < 3; ++k) {
             const Vec3 normal = cornerNormal(mesh, 3 * t + k);
-            faults.inwards += (length(wound) > 1e-14 && dot(wound, normal) <= 0) || std::fabs(length(normal) - 1) > 1e-5;
+            faults.wrongNormals += (length(wound) > 1e-14 && dot(wound, normal) <= 0) || std::fabs(length(normal) - 1) > 1e-5;
             ++edges[{keyOf(corners[k]), keyOf(corners[(k + 1) % 3])}], --edges[{keyOf(corners[(k + 1) % 3]), keyOf(corners[k])}];
         }
     }
-    faults.open = std::count_if(edges.begin(), edges.end(), [](const auto& edge) { return edge.second != 0; });
+    faults.openEdges = std::count_if(edges.begin(), edges.end(), [](const auto& edge) { return edge.second != 0; });
     return faults;
 }

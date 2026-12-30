@@ -19,7 +19,6 @@
 #include "unit_testing.h"
 
 namespace {
-
 using physics::ControlKind;
 
 const std::atomic<bool> kNotCancelled{false};
@@ -65,18 +64,18 @@ SceneLayout layoutOf(std::vector<Part> parts) {
 
 physics::Control bodiesOf(const Part& part) { return physics::control(controlFormOf(part), physicsOf(part), part.resistance); }
 
-double farthestOf(const Part& part, Vec3 direction) {
+double reachOfCollisionShapes(const Part& part, Vec3 direction) {
     double farthest = -1e300;
     const physics::Control bodies = bodiesOf(part);
-    const auto look = [&](const std::vector<physics::Piece>& pieces, const physics::Pose& at) {
+    const auto include = [&](const std::vector<physics::Piece>& pieces, const physics::Pose& at) {
         for (const physics::Piece& piece : pieces) {
             const physics::Pose pose = at * piece.pose;
             const physics::Mat3 turn = mat3Of(pose.turn);
             farthest = std::max(farthest, dot(pose.position + turn * piece.shape->farthest(intoAxesOf(turn, direction)), direction));
         }
     };
-    look(bodies.base.pieces, {});
-    look(bodies.moving.pieces, movingPoseOf(part));
+    include(bodies.base.pieces, {});
+    include(bodies.moving.pieces, movingPoseOf(part));
     return farthest;
 }
 
@@ -126,12 +125,12 @@ void testMeasures() {
         for (int i = 0; i < 60; ++i) {
             Part part = partOf(shape, sizesOf(shape)[i % 3], i % 4 == 0 ? 0 : i % 4 == 1 ? 1 : random.next());
             const Vec3 direction = normalize({random.between(-1, 1), random.between(-1, 1), random.between(-1, 1)});
-            CHECK_NEAR(reachMetres(part, direction), farthestOf(part, direction), 1e-9);
+            CHECK_NEAR(reachMetres(part, direction), reachOfCollisionShapes(part, direction), 1e-9);
             part.turnDegrees = {random.between(-180, 180), random.between(-90, 90), random.between(-180, 180)};
             part.upMetres = 0.2;
             const Mat4 place = worldFromPart(part, 0.1);
             const Vec3 down{-place.at(2, 0), -place.at(2, 1), -place.at(2, 2)};
-            CHECK_NEAR(transformPoint(place, {}).z - farthestOf(part, down), 0.3, 1e-9);
+            CHECK_NEAR(transformPoint(place, {}).z - reachOfCollisionShapes(part, down), 0.3, 1e-9);
         }
     }
 }
@@ -223,21 +222,21 @@ void testDrawing() {
             const physics::Control bodies = bodiesOf(part);
             for (const PieceOfPart which : {PieceOfPart::Main, PieceOfPart::Moving}) {
                 const Mesh mesh = makeMeshFor(meshKeyOf(part, which));
-                const auto [drawnBeyond, touchesBeyond] = ::farthestApart((which == PieceOfPart::Main ? bodies.base : bodies.moving).pieces, mesh);
-                const auto [open, inwards] = faultsOf(mesh);
+                const auto [drawnOutsideShapesMetres, shapesFromDrawnMetres] = ::mismatchBetween((which == PieceOfPart::Main ? bodies.base : bodies.moving).pieces, mesh);
+                const auto [openEdges, wrongNormals] = meshFaultsOf(mesh);
                 const std::string words = nameOf(shape) + " " + number(size) + (which == PieceOfPart::Main ? " base: " : " what moves: ");
-                CHECK_MSG(drawnBeyond < 0.0005 && touchesBeyond < 0.0005, words + number(drawnBeyond * 1000) + " and " + number(touchesBeyond * 1000) + " mm");
-                CHECK_MSG(open == 0 && inwards == 0, words + std::to_string(open) + " " + std::to_string(inwards));
+                CHECK_MSG(drawnOutsideShapesMetres < 0.0005 && shapesFromDrawnMetres < 0.0005, words + number(drawnOutsideShapesMetres * 1000) + " and " + number(shapesFromDrawnMetres * 1000) + " mm");
+                CHECK_MSG(openEdges == 0 && wrongNormals == 0, words + std::to_string(openEdges) + " " + std::to_string(wrongNormals));
             }
-            const auto liesOn = [&](PieceOfPart piece, const physics::BodyPlan& body, const Mat4& place) {
+            const auto checkThatItLiesOn = [&](PieceOfPart piece, const physics::BodyPlan& body, const Mat4& place) {
                 double beyond = 0;
-                for (const Vec3 corner : allCorners(makeMeshFor(meshKeyOf(part, piece)))) beyond = std::max(beyond, metresOutside(placedPieces(body.pieces), transformPoint(place, corner)));
+                for (const Vec3 corner : allCorners(makeMeshFor(meshKeyOf(part, piece)))) beyond = std::max(beyond, metresOutside(placedShapesOf(body.pieces), transformPoint(place, corner)));
                 CHECK_MSG(beyond > 0.0001 && beyond < 0.0005, nameOf(shape) + number(beyond * 1000) + " mm");
             };
             for (const PartLook& look : looksOf(part)) {
-                if (look.mesh.piece == PieceOfPart::Light) liesOn(PieceOfPart::Light, bodies.base, look.partFromMesh);
+                if (look.mesh.piece == PieceOfPart::Light) checkThatItLiesOn(PieceOfPart::Light, bodies.base, look.partFromMesh);
             }
-            if (shape == PartShape::Knob) liesOn(PieceOfPart::Pointer, bodies.moving, {});
+            if (shape == PartShape::Knob) checkThatItLiesOn(PieceOfPart::Pointer, bodies.moving, {});
         }
     }
 
@@ -252,8 +251,8 @@ void testDrawing() {
                     for (const Vec3 corner : allCorners(makeMeshFor(looks[i].mesh))) drawn.push_back(transformPoint(looks[i].partFromMesh, corner));
                 }
                 for (const Vec3 way : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}, normalize(Vec3{1, 0, 2}), normalize(Vec3{-1, 0, 2})}) {
-                    const double isDrawnTo = reachOf(drawn, way), touchesTo = farthestOf(part, way);
-                    CHECK_MSG(std::fabs(isDrawnTo - touchesTo) < 0.0005, nameOf(shape) + " " + number(size) + " set to " + number(share) + ", " + words(way) + ": " + number((isDrawnTo - touchesTo) * 1000) + " mm");
+                    const double drawnReach = reachOf(drawn, way), collisionReach = reachOfCollisionShapes(part, way);
+                    CHECK_MSG(std::fabs(drawnReach - collisionReach) < 0.0005, nameOf(shape) + " " + number(size) + " set to " + number(share) + ", " + words(way) + ": " + number((drawnReach - collisionReach) * 1000) + " mm");
                 }
             }
         }
@@ -390,7 +389,7 @@ void testPlacing() {
     }
 }
 
-void letPass(ScenePhysics& physics, double seconds) {
+void letTimePass(ScenePhysics& physics, double seconds) {
     for (int i = 0; i < std::lround(seconds * 60); ++i) physics.letTimePass(1.0 / 60);
 }
 
@@ -407,7 +406,7 @@ void testPhysics(const std::string& folder) {
                 ScenePhysics physics;
                 physics.play(layout);
                 CHECK(physics.moved().size() == (isAnchored ? 0 : 1) && physics.opened().size() == 1);
-                letPass(physics, 1);
+                letTimePass(physics, 1);
                 const Opened now = physics.opened().at(1);
                 Part later = part;
                 if (shape == PartShape::Button) later.opening.share = 0;
@@ -426,7 +425,7 @@ void testPhysics(const std::string& folder) {
     ScenePhysics alone;
     alone.play(layoutOf({pressed}));
     CHECK_NEAR(alone.opened().at(1).share, 1, 1e-9);
-    letPass(alone, 0.5);
+    letTimePass(alone, 0.5);
     CHECK_NEAR(alone.opened().at(1).share, 0, 1e-6);
     const Part button = partOf(PartShape::Button);
     Part steel = boxOf({0.044, 0.044, 0.044}, 0, 0, reachMetres(button, {0, 0, 1}) + reachMetres(button, {0, 0, -1}) + 0.02);
@@ -459,7 +458,7 @@ void testPhysics(const std::string& folder) {
         CHECK_NEAR(massKg(steel), 0.31, 0.005);
         ScenePhysics physics;
         physics.play(layoutOf({button, steel}));
-        letPass(physics, 1.5);
+        letTimePass(physics, 1.5);
         return isOnAt(button, physics.opened().at(1).share);
     };
     CHECK(isPressedAt(1));

@@ -25,7 +25,7 @@ struct SceneWithArm {
 };
 
 // The same on a small slab that lies on the floor: an arm that reaches over its edge has nothing under it, and tips over.
-inline SceneLayout onSlab(SceneLayout layout) {
+inline SceneLayout onSmallSlab(SceneLayout layout) {
     const Vec3 kSlabMetres{0.52, 0.40, 0.03};
     Part &arm = layout.parts[0], &table = layout.parts[1];
     layout.floorZ += arm.upMetres - kSlabMetres.z;

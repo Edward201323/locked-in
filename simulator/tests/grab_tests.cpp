@@ -13,11 +13,10 @@
 #include "solids/placement.h"
 
 namespace {
+const double kPictureSeconds = 1.0 / 60;
+const int kArmId = 1, kThingId = 20;
 
-const double kPicture = 1.0 / 60;
-const int kArm = 1, kThing = 20;
-
-const SceneWithArm& start() {
+const SceneWithArm& startScene() {
     static const SceneWithArm scene(true);
     return scene;
 }
@@ -37,19 +36,19 @@ struct Outcome {
 };
 
 Vec3 shoulderInRoom() {
-    const Arm& arm = start().arm;
+    const Arm& arm = startScene().arm;
     const std::vector<Mat4> links = forwardKinematics(arm.robot, modelJointsFor(arm, kFoldedPose));
-    const Mat4 at = worldFromPart(*start().layout.arm(), start().layout.floorZ) * links[arm.robot.joints[arm.jointMaps[0].modelJoint].child];
+    const Mat4 at = worldFromPart(*startScene().layout.arm(), startScene().layout.floorZ) * links[arm.robot.joints[arm.jointMaps[0].modelJoint].child];
     return {at.at(0, 3), at.at(1, 3), at.at(2, 3)};
 }
 
 struct Reach {
-    double nearest = 1, farthest = 0;
+    double nearestMetres = 1, farthestMetres = 0;
 };
 Reach reachPointingDown(double tipsAboveTable) {
-    const Arm& arm = start().arm;
+    const Arm& arm = startScene().arm;
     const Sliders sliders;
-    const Mat4 base = worldFromPart(*start().layout.arm(), start().layout.floorZ);
+    const Mat4 base = worldFromPart(*startScene().layout.arm(), startScene().layout.floorZ);
     const Vec3 shoulder = shoulderInRoom();
     const double kEvery = 1.0;
     Reach reach;
@@ -66,9 +65,9 @@ Reach reachPointingDown(double tipsAboveTable) {
             for (int k = 1; k < 4; ++k) isWithin &= pose[k] > sliders.low[k] + 0.02 && pose[k] < sliders.high[k] - 0.02;
             if (!isWithin) continue;
             const Mat4 gripper = base * forwardKinematics(arm.robot, joints)[arm.gripperLink];
-            if (std::fabs(gripper.at(2, 3) - 0.1055 - tipsAboveTable - start().layout.arm()->upMetres - start().layout.floorZ) > 0.003) continue;
+            if (std::fabs(gripper.at(2, 3) - 0.1055 - tipsAboveTable - startScene().layout.arm()->upMetres - startScene().layout.floorZ) > 0.003) continue;
             const double away = std::hypot(gripper.at(0, 3) - shoulder.x, gripper.at(1, 3) - shoulder.y);
-            reach.nearest = std::min(reach.nearest, away), reach.farthest = std::max(reach.farthest, away);
+            reach.nearestMetres = std::min(reach.nearestMetres, away), reach.farthestMetres = std::max(reach.farthestMetres, away);
         }
     }
     return reach;
@@ -88,9 +87,9 @@ double between(std::mt19937& random, double low, double high) { return low + (hi
 bool touchesTheFoldedArm(const Part& thing) {
     const double kFreeMetres = 0.002;
     static thread_local Placement placement;
-    placement.setArmJoints(modelJointsFor(start().arm, kFoldedPose));
-    SceneLayout both = start().layout;
-    both.parts = {*start().layout.arm(), thing};
+    placement.setArmJoints(modelJointsFor(startScene().arm, kFoldedPose));
+    SceneLayout both = startScene().layout;
+    both.parts = {*startScene().layout.arm(), thing};
     Part& nearly = both.parts.back();
     nearly.sizeMetres = nearly.sizeMetres + Vec3{1, 1, 1} * (2 * kFreeMetres);
     nearly.upMetres = std::max(0.0, nearly.upMetres - kFreeMetres);
@@ -101,7 +100,7 @@ Trial possibleTrial(unsigned seed) {
     std::mt19937 random(seed);
     Trial trial;
     Part& thing = trial.thing;
-    thing.id = kThing;
+    thing.id = kThingId;
     const PartShape shapes[] = {PartShape::Box, PartShape::Ball, PartShape::Cylinder};
     thing.shape = shapes[random() % 3];
     thing.name = thing.shape == PartShape::Box ? "Block" : thing.shape == PartShape::Ball ? "Ball" : "Cylinder";
@@ -112,7 +111,7 @@ Trial possibleTrial(unsigned seed) {
         if (thing.shape == PartShape::Cylinder) thing.sizeMetres.y = thing.sizeMetres.x;
     }
     giveUsualMaterial(thing);
-    thing.upMetres = start().layout.arm()->upMetres;
+    thing.upMetres = startScene().layout.arm()->upMetres;
     if (thing.shape != PartShape::Ball && random() % 3 == 0) thing.turnDegrees = {90, 0, 0};
     thing.turnDegrees.z = between(random, -180, 180);
     const double high = thing.turnDegrees.x == 0 ? thing.sizeMetres.z : thing.sizeMetres.y;
@@ -120,7 +119,7 @@ Trial possibleTrial(unsigned seed) {
     const Vec3 shoulder = shoulderInRoom();
     double away = 0, aside = 0;
     do {
-        away = std::sqrt(between(random, reach.nearest * reach.nearest, reach.farthest * reach.farthest));
+        away = std::sqrt(between(random, reach.nearestMetres * reach.nearestMetres, reach.farthestMetres * reach.farthestMetres));
         aside = between(random, -100, 100) * kRadiansPerDegree;
         thing.xMetres = shoulder.x + away * std::cos(aside);
         thing.yMetres = shoulder.y + away * std::sin(aside);
@@ -144,7 +143,7 @@ Trial impossibleTrial(unsigned seed) {
         trial.what = "too wide, " + trial.what;
     } else {
         const Vec3 shoulder = shoulderInRoom();
-        const double away = between(random, reachPointingDown(0.01).farthest + 0.03, 0.55);
+        const double away = between(random, reachPointingDown(0.01).farthestMetres + 0.03, 0.55);
         const double aside = std::atan2(thing.yMetres - shoulder.y, thing.xMetres - shoulder.x);
         thing.xMetres = shoulder.x + away * std::cos(aside);
         thing.yMetres = shoulder.y + away * std::sin(aside);
@@ -154,7 +153,7 @@ Trial impossibleTrial(unsigned seed) {
 }
 
 SceneLayout sceneWith(const Part& thing) {
-    SceneLayout layout = start().layout;
+    SceneLayout layout = startScene().layout;
     for (Part& part : layout.parts) {
         if (part.shape == PartShape::Table) part.sizeMetres.x = 1.2, part.xMetres = 0.25;
     }
@@ -162,15 +161,15 @@ SceneLayout sceneWith(const Part& thing) {
     return layout;
 }
 
-double apart(const std::vector<double>& a, const std::vector<double>& b) {
+double degreesApart(const std::vector<double>& a, const std::vector<double>& b) {
     double most = 0;
     for (size_t i = 0; i < a.size(); ++i) most = std::max(most, std::fabs(a[i] - b[i]) / kRadiansPerDegree);
     return most;
 }
 
 void liftAsWithTheBall(ScenePhysics& physics, const ArmCollision& collision, double metres, double seconds) {
-    const Arm& arm = start().arm;
-    std::vector<double> joints = *physics.jobs.jointsOf(kArm);
+    const Arm& arm = startScene().arm;
+    std::vector<double> joints = *physics.jobs.jointsOf(kArmId);
     SimulatedArm moved;
     for (int k = 0; k < kJointCount; ++k) moved.pose[k] = poseValueFor(arm, k, joints);
     const Sliders sliders;
@@ -186,16 +185,16 @@ void liftAsWithTheBall(ScenePhysics& physics, const ArmCollision& collision, dou
     solveIk(arm.robot, goalJoints, chain, arm.tipLink, tip + Vec3{0, 0, metres}, 200, depth);
     Pose goal = moved.pose;
     for (int k = 0; k < kIkJointCount; ++k) goal[k] = poseValueFor(arm, k, goalJoints);
-    for (long picture = std::lround(seconds / kPicture); picture > 0; --picture) {
-        stepToward(moved, goal, kPicture, [&](const Pose& pose) { return depth(modelJointsFor(arm, pose)); });
-        physics.jobs.lead(kArm, modelJointsFor(arm, moved.pose));
-        physics.letTimePass(kPicture);
+    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) {
+        stepToward(moved, goal, kPictureSeconds, [&](const Pose& pose) { return depth(modelJointsFor(arm, pose)); });
+        physics.jobs.lead(kArmId, modelJointsFor(arm, moved.pose));
+        physics.letTimePass(kPictureSeconds);
     }
 }
 
 Outcome run(const Trial& trial) {
-    const double kLongest = 40;
-    const SceneWithArm& scene = start();
+    const double kLongestSeconds = 40;
+    const SceneWithArm& scene = startScene();
     const SceneLayout layout = sceneWith(trial.thing);
     const ArmCollision collision(scene.arm, scene.meshes, layout);
     const std::vector<double> folded = modelJointsFor(scene.arm, kFoldedPose);
@@ -204,30 +203,30 @@ Outcome run(const Trial& trial) {
     ScenePhysics physics;
     physics.leadArm({folded, false});
     physics.play(layout);
-    for (int i = 0; i < 30; ++i) physics.letTimePass(kPicture);
+    for (int i = 0; i < 30; ++i) physics.letTimePass(kPictureSeconds);
     const std::vector<double> before = *physics.armJoints();
-    const double at = physics.moved().at(kThing).at(2, 3);
+    const double at = physics.moved().at(kThingId).at(2, 3);
     const auto selfDepth = [&](const std::vector<Mat4>& links) { return itself.selfPenetrationWithMarginMetres(links); };
     Outcome outcome;
-    outcome.said = physics.grab(*layout.arm(), kThing, scene.arm, selfDepth);
+    outcome.said = physics.grab(*layout.arm(), kThingId, scene.arm, selfDepth);
     const double began = physics.seconds();
-    while (physics.grabbingOf(kArm) && physics.grabbingOf(kArm)->grab.isMoving() && physics.seconds() < began + kLongest) {
-        physics.letTimePass(kPicture);
+    while (physics.grabbingOf(kArmId) && physics.grabbingOf(kArmId)->grab.isMoving() && physics.seconds() < began + kLongestSeconds) {
+        physics.letTimePass(kPictureSeconds);
     }
     outcome.seconds = physics.seconds() - began;
-    const Grabbing* const grabbing = physics.grabbingOf(kArm);
+    const Grabbing* const grabbing = physics.grabbingOf(kArmId);
     if (grabbing && outcome.said.empty()) outcome.said = grabbing->grab.whatWentWrong();
     const bool isHeld = grabbing && grabbing->grab.doing() == Grab::Doing::Holding;
     if (isHeld) {
-        const double now = physics.moved().at(kThing).at(2, 3);
+        const double now = physics.moved().at(kThingId).at(2, 3);
         liftAsWithTheBall(physics, itself, at + 0.115 - now, 3);
-        for (int i = 0; i < 180; ++i) physics.letTimePass(kPicture);
-        outcome.isHeld = physics.grabbingOf(kArm)->grab.doing() == Grab::Doing::Holding;
+        for (int i = 0; i < 180; ++i) physics.letTimePass(kPictureSeconds);
+        outcome.isHeld = physics.grabbingOf(kArmId)->grab.doing() == Grab::Doing::Holding;
     } else if (!trial.isPossible) {
-        for (int i = 0; i < 60; ++i) physics.letTimePass(kPicture);
+        for (int i = 0; i < 60; ++i) physics.letTimePass(kPictureSeconds);
     }
-    outcome.liftedMetres = physics.moved().at(kThing).at(2, 3) - at;
-    outcome.armMovedDegrees = apart(before, *physics.armJoints());
+    outcome.liftedMetres = physics.moved().at(kThingId).at(2, 3) - at;
+    outcome.armMovedDegrees = degreesApart(before, *physics.armJoints());
     return outcome;
 }
 
@@ -239,7 +238,7 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed, bool t
     std::vector<Trial> trials;
     for (int i = 0; i < things; ++i) trials.push_back(possibleTrial(seed * 1000 + i));
     for (int i = 0; i < impossible; ++i) trials.push_back(impossibleTrial(seed * 1000 + i));
-    start(), reachOver(0.05);
+    startScene(), reachOver(0.05);
     std::vector<Outcome> outcomes(trials.size());
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
@@ -276,7 +275,7 @@ void testGrab() {
 
 int runGrabTrials(int things, int impossible, unsigned seed) {
     for (const double high : {0.02, 0.05}) {
-        std::printf("Things %.0f cm high lie from %.0f to %.0f mm away from the shoulder.\n", 100 * high, 1000 * reachOver(high).nearest, 1000 * reachOver(high).farthest);
+        std::printf("Things %.0f cm high lie from %.0f to %.0f mm away from the shoulder.\n", 100 * high, 1000 * reachOver(high).nearestMetres, 1000 * reachOver(high).farthestMetres);
     }
     const auto [held, refused] = runAll(things, impossible, seed, false);
     std::printf("%d of %d were lifted 10 cm and held. %d of %d others got a no, and the arm stood still.\n", held.right, held.of, refused.right,
@@ -285,8 +284,8 @@ int runGrabTrials(int things, int impossible, unsigned seed) {
 }
 
 void printWhereGrabReaches() {
-    for (const double tips : {0.0025, 0.01, 0.03, 0.05, 0.09}) {
-        const Reach reach = reachPointingDown(tips);
-        std::printf("tips %.1f cm above the table: from %.0f to %.0f mm away from the shoulder\n", 100 * tips, 1000 * reach.nearest, 1000 * reach.farthest);
+    for (const double tipsAboveTable : {0.0025, 0.01, 0.03, 0.05, 0.09}) {
+        const Reach reach = reachPointingDown(tipsAboveTable);
+        std::printf("tips %.1f cm above the table: from %.0f to %.0f mm away from the shoulder\n", 100 * tipsAboveTable, 1000 * reach.nearestMetres, 1000 * reach.farthestMetres);
     }
 }
