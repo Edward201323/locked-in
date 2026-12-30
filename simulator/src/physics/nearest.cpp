@@ -448,11 +448,11 @@ Placed Moving::after(double seconds) const {
     return {placed.shape, centre + velocity * seconds + turned * (placed.position - centre), turned * placed.turn};
 }
 
-double Moving::maxPointSpeedFromSpin() const {
+double Moving::maxCoreSpeedFromSpin() const {
     return length(spin) * (length(placed.position - centre) + placed.shape->coreReach);
 }
 
-double Moving::maxPointSpeedFromSpinAlong(Vec3 direction) const {
+double Moving::maxCoreSpeedFromSpinAlong(Vec3 direction) const {
     return length(cross(spin, direction)) * (length(placed.position - centre) + placed.shape->coreReach);
 }
 
@@ -460,7 +460,7 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
                                       Corners* corners) {
     const int kMostRounds = 40;
     const double closeEnough = 0.1 * std::fabs(gap);
-    const double fastest = length(a.velocity - b.velocity) + a.maxPointSpeedFromSpin() + b.maxPointSpeedFromSpin();
+    const double fastest = length(a.velocity - b.velocity) + a.maxCoreSpeedFromSpin() + b.maxCoreSpeedFromSpin();
     double time = 0;
     Vec3 guess;
     for (int round = 0; round < kMostRounds; ++round) {
@@ -469,8 +469,8 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
         if (found.gap > tooFar) return std::nullopt;
         const double left = found.gap - gap;
         if (left <= closeEnough) return time;
-        const double closing = dot(found.normal, a.velocity - b.velocity) + a.maxPointSpeedFromSpinAlong(found.normal) +
-                               b.maxPointSpeedFromSpinAlong(found.normal);
+        const double closing = dot(found.normal, a.velocity - b.velocity) + a.maxCoreSpeedFromSpinAlong(found.normal) +
+                               b.maxCoreSpeedFromSpinAlong(found.normal);
         if (closing <= 0) return std::nullopt;
         time += left / closing;
         if (time >= seconds) return std::nullopt;

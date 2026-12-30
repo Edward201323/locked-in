@@ -28,7 +28,7 @@ The log can't tell dry friction from friction that grows with speed, because nea
 
 ## The arm (`kArmMotors`)
 
-- **Supply:** measured (`tests/real_runs.txt`). The motors report 4.9 V when idle, and less the more they draw; the model has 4.87 V and loses 0.3 V for each ampere. The voltage follows from what the motors did in the substep before. A motor that is pushed backwards can feed the others, but the voltage never rises above 4.87.
+- **Supply:** measured (`tests/real_runs.txt`). The motors report 4.9 V when idle, and less the more they draw; the model has 4.87 V and loses 0.3 V for each ampere. The voltage follows from what the motors did in the substep before. A motor that something turns faster in its own direction than its voltage would can feed the others, but the voltage never rises above 4.87.
 - **Gears:** those of a leader arm, as which this one is calibrated, from its shop (wiki.seeedstudio.com/lerobot_so100m_new: C044, C001, C044 and three C046, for 7.4 V on a 5 V supply). LeRobot's documents say the same, and how far each joint sags and lags fits. Nobody has read the labels on the motors. A follower arm has 1:345 in all six joints.
 - **`kFullVoltageDegrees`:** how far a joint lags when its motor gets the full voltage. Rhoban measured 10.8 degrees with an oscilloscope, with the servo's usual settings, which `streamer/` leaves as they are, and fitted 9.2. The lags of the real shoulder, elbow and wrist fit 10, give or take 1.
 - **Rotor inertia:** 0.028 kg m2 for 1:345 is the "armature" in the model of the arm's makers (TheRobotStudio/SO-ARM100, `so101_new_calib.xml`). Rhoban found 0.023 to 0.026. Not measured on this arm.

@@ -44,8 +44,8 @@ struct Moving {
     Vec3 velocity, spin;
 
     Placed after(double seconds) const;
-    double maxPointSpeedFromSpin() const;
-    double maxPointSpeedFromSpinAlong(Vec3 direction) const;
+    double maxCoreSpeedFromSpin() const;
+    double maxCoreSpeedFromSpinAlong(Vec3 direction) const;
 };
 
 std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, const Nearest* atStart,

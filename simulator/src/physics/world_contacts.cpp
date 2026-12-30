@@ -189,8 +189,8 @@ double World::secondsUntilBestSample(const Moving& a, const Moving& b, const Bod
                                   const Nearest& closest, Corners& corners) {
     const Shape &shapeA = *a.placed.shape, &shapeB = *b.placed.shape;
     const double touchDistance = touchingGap(shapeA, shapeB);
-    const double closingMetres = (dot(closest.normal, a.velocity - b.velocity) + a.maxPointSpeedFromSpinAlong(closest.normal) +
-                                  b.maxPointSpeedFromSpinAlong(closest.normal)) * seconds;
+    const double closingMetres = (dot(closest.normal, a.velocity - b.velocity) + a.maxCoreSpeedFromSpinAlong(closest.normal) +
+                                  b.maxCoreSpeedFromSpinAlong(closest.normal)) * seconds;
     if (!wasPressing && closest.gap > -touchDistance / 2 && closingMetres > std::max(closest.gap, touchDistance / 10)) {
         const double turnRadians = std::max(length(a.spin), length(b.spin)) * seconds;
         const double arcHeight = std::max(bodyA.reach, bodyB.reach) * turnRadians * turnRadians / 8;
