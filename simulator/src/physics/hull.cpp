@@ -12,9 +12,9 @@ namespace {
 const double kThinnestMetres = 0.001;
 const double kNone = -std::numeric_limits<double>::infinity();
 
-double above(const Plane& plane, Vec3 point) { return dot(plane.normal, point) - plane.offset; }
+double heightAbove(const Plane& plane, Vec3 point) { return dot(plane.normal, point) - plane.offset; }
 
-Vec3 acrossFrom(Vec3 direction) {
+Vec3 perpendicularTo(Vec3 direction) {
     const Vec3 leastAlong = std::fabs(direction.x) < 0.6 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
     return normalize(cross(direction, leastAlong));
 }
@@ -29,8 +29,14 @@ Range rangeAlong(const std::vector<Vec3>& points, Vec3 direction) {
     Range range;
     for (size_t i = 0; i < points.size(); ++i) {
         const double along = dot(direction, points[i]);
-        if (along < range.low) range.low = along, range.lowest = i;
-        if (along > range.high) range.high = along, range.highest = i;
+        if (along < range.low) {
+            range.low = along;
+            range.lowest = i;
+        }
+        if (along > range.high) {
+            range.high = along;
+            range.highest = i;
+        }
     }
     return range;
 }
@@ -42,19 +48,17 @@ Vec3 longestAxisOf(const std::vector<Vec3>& points) {
     });
 }
 
-// Every point becomes two, so far apart along the direction that all together are at least a millimetre thick there.
-void thicken(std::vector<Vec3>& points, Vec3 direction) {
-    const double missing = kThinnestMetres - rangeAlong(points, direction).size();
-    if (missing <= 0) return;
+void thickenAlong(std::vector<Vec3>& points, Vec3 direction) {
+    const double missingThickness = kThinnestMetres - rangeAlong(points, direction).size();
+    if (missingThickness <= 0) return;
     const size_t count = points.size();
     for (size_t i = 0; i < count; ++i) {
-        points.push_back(points[i] + direction * (missing / 2));
-        points[i] = points[i] - direction * (missing / 2);
+        points.push_back(points[i] + direction * (missingThickness / 2));
+        points[i] = points[i] - direction * (missingThickness / 2);
     }
 }
 
-// Four points that are far from each other. Before, whatever is flat or thin as a line is made thicker.
-std::array<int, 4> farApart(std::vector<Vec3>& points) {
+std::array<int, 4> fourPointsFarApart(std::vector<Vec3>& points) {
     const auto farthestFrom = [&](const auto& distance) {
         size_t farthest = 0;
         for (size_t i = 0; i < points.size(); ++i) {
@@ -62,46 +66,45 @@ std::array<int, 4> farApart(std::vector<Vec3>& points) {
         }
         return static_cast<int>(farthest);
     };
-    const auto acrossLine = [&](Vec3 from, Vec3 along) {
+    const auto distanceToLine = [&](Vec3 from, Vec3 along) {
         return [from, along](Vec3 point) { return length(cross(point - from, along)); };
     };
-    thicken(points, longestAxisOf(points));
+    thickenAlong(points, longestAxisOf(points));
     const auto lineOfTwo = [&] {
         const Range range = rangeAlong(points, longestAxisOf(points));
         return std::pair<int, int>(static_cast<int>(range.lowest), static_cast<int>(range.highest));
     };
     auto [a, b] = lineOfTwo();
     Vec3 along = normalize(points[b] - points[a]);
-    int c = farthestFrom(acrossLine(points[a], along));
-    if (acrossLine(points[a], along)(points[c]) < kThinnestMetres / 2) {
-        const Vec3 across = acrossFrom(along);
-        thicken(points, across);
-        thicken(points, cross(along, across));
+    int c = farthestFrom(distanceToLine(points[a], along));
+    if (distanceToLine(points[a], along)(points[c]) < kThinnestMetres / 2) {
+        const Vec3 across = perpendicularTo(along);
+        thickenAlong(points, across);
+        thickenAlong(points, cross(along, across));
         std::tie(a, b) = lineOfTwo();
         along = normalize(points[b] - points[a]);
-        c = farthestFrom(acrossLine(points[a], along));
+        c = farthestFrom(distanceToLine(points[a], along));
     }
     const Vec3 normal = normalize(cross(points[b] - points[a], points[c] - points[a]));
-    thicken(points, normal);
+    thickenAlong(points, normal);
     const Vec3 from = points[a];
     const int d = farthestFrom([&](Vec3 point) { return std::fabs(dot(normal, point - from)); });
     return {a, b, c, d};
 }
 
 struct Facet {
-    std::array<int, 3> corners;  // They go round to the left when seen from outside.
-    std::array<int, 3> beside;   // The facet behind the side from corner k to the next.
+    std::array<int, 3> corners;
+    std::array<int, 3> neighbours;
     Plane plane;
-    std::vector<int> outside;  // The points that are above it and that no other facet has.
-    int farthest = -1;
-    double farthestAbove = 0;
-    bool isGone = false;
+    std::vector<int> pointsAbove;
+    int farthestPoint = -1;
+    double farthestHeight = 0;
+    bool isRemoved = false;
 };
 
-// Quickhull: it begins with four points and takes in, one after the other, the point that is farthest outside.
-class HullOfPoints {
+class Quickhull {
 public:
-    HullOfPoints(const std::vector<Vec3>& points, const std::array<int, 4>& first, double negligibleShareOfSize) : points_(points) {
+    Quickhull(const std::vector<Vec3>& points, const std::array<int, 4>& first, double negligibleShareOfSize) : points_(points) {
         const Vec3 size{rangeAlong(points, {1, 0, 0}).size(), rangeAlong(points, {0, 1, 0}).size(),
                         rangeAlong(points, {0, 0, 1}).size()};
         const double kRoundingShareOfSize = 1e-12;
@@ -111,7 +114,7 @@ public:
         while (!waiting_.empty()) {
             const int facet = waiting_.back();
             waiting_.pop_back();
-            if (!facets_[facet].isGone && facets_[facet].farthest >= 0) takeIn(facet);
+            if (!facets_[facet].isRemoved && facets_[facet].farthestPoint >= 0) addFarthestPointOf(facet);
         }
     }
 
@@ -119,12 +122,12 @@ public:
         std::vector<Facet> left;
         std::vector<int> numberOf(facets_.size(), -1);
         for (size_t i = 0; i < facets_.size(); ++i) {
-            if (facets_[i].isGone) continue;
+            if (facets_[i].isRemoved) continue;
             numberOf[i] = static_cast<int>(left.size());
             left.push_back(facets_[i]);
         }
         for (Facet& facet : left) {
-            for (int& other : facet.beside) other = numberOf[other];
+            for (int& other : facet.neighbours) other = numberOf[other];
         }
         return left;
     }
@@ -132,7 +135,7 @@ public:
 private:
     struct Side {
         int from, to;
-        int facet;  // Beyond it.
+        int facet;
     };
 
     int addFacet(int a, int b, int c) {
@@ -151,113 +154,116 @@ private:
         addFacet(p[0], p[3], p[1]);
         addFacet(p[1], p[3], p[2]);
         addFacet(p[2], p[3], p[0]);
-        facets_[0].beside = {1, 2, 3};
-        facets_[1].beside = {3, 2, 0};
-        facets_[2].beside = {1, 3, 0};
-        facets_[3].beside = {2, 1, 0};
+        facets_[0].neighbours = {1, 2, 3};
+        facets_[1].neighbours = {3, 2, 0};
+        facets_[2].neighbours = {1, 3, 0};
+        facets_[3].neighbours = {2, 1, 0};
         std::vector<int> all(points_.size());
         std::iota(all.begin(), all.end(), 0);
         handOut(all, 0);
     }
 
-    // Each point goes to a facet it is above, of those from `first` on. What is above none is inside.
     void handOut(const std::vector<int>& points, int first) {
         for (const int point : points) {
             for (int i = first; i < static_cast<int>(facets_.size()); ++i) {
                 Facet& facet = facets_[i];
-                const double high = above(facet.plane, points_[point]);
+                const double high = heightAbove(facet.plane, points_[point]);
                 if (high <= negligible_) continue;
-                facet.outside.push_back(point);
-                if (high > facet.farthestAbove) facet.farthestAbove = high, facet.farthest = point;
+                facet.pointsAbove.push_back(point);
+                if (high > facet.farthestHeight) {
+                    facet.farthestHeight = high;
+                    facet.farthestPoint = point;
+                }
                 break;
             }
         }
         for (int i = first; i < static_cast<int>(facets_.size()); ++i) {
-            if (facets_[i].farthest >= 0) waiting_.push_back(i);
+            if (facets_[i].farthestPoint >= 0) waiting_.push_back(i);
         }
     }
 
-    void takeIn(int start) {
-        const int point = facets_[start].farthest;
-        std::vector<int> seen;
-        std::vector<Side> rim;
-        findWhatIsSeenFrom(point, start, seen, rim);
-        if (!goesRoundOnce(rim)) {
-            // Rounding has made a rim that crosses itself. The point stays out. It is hardly above what is there.
-            for (const int facet : seen) facets_[facet].isGone = false;
-            forget(start, point);
+    void addFarthestPointOf(int start) {
+        const int point = facets_[start].farthestPoint;
+        std::vector<int> visibleFacets;
+        std::vector<Side> horizon;
+        removeVisibleFacets(point, start, visibleFacets, horizon);
+        if (!sortIntoOneLoop(horizon)) {
+            for (const int facet : visibleFacets) facets_[facet].isRemoved = false;
+            dropPoint(start, point);
             return;
         }
-        std::vector<int> homeless;
-        for (const int facet : seen) {
-            for (const int other : facets_[facet].outside) {
-                if (other != point) homeless.push_back(other);
+        std::vector<int> orphanedPoints;
+        for (const int facet : visibleFacets) {
+            for (const int other : facets_[facet].pointsAbove) {
+                if (other != point) orphanedPoints.push_back(other);
             }
-            facets_[facet].outside = {};
+            facets_[facet].pointsAbove = {};
         }
         const int first = static_cast<int>(facets_.size());
-        const int count = static_cast<int>(rim.size());
-        for (const Side& side : rim) addFacet(side.from, side.to, point);
+        const int count = static_cast<int>(horizon.size());
+        for (const Side& side : horizon) addFacet(side.from, side.to, point);
         for (int i = 0; i < count; ++i) {
-            facets_[first + i].beside = {rim[i].facet, first + (i + 1) % count, first + (i + count - 1) % count};
-            Facet& beyond = facets_[rim[i].facet];
+            facets_[first + i].neighbours = {horizon[i].facet, first + (i + 1) % count, first + (i + count - 1) % count};
+            Facet& neighbour = facets_[horizon[i].facet];
             for (int k = 0; k < 3; ++k) {
-                if (beyond.corners[k] == rim[i].to && beyond.corners[(k + 1) % 3] == rim[i].from) beyond.beside[k] = first + i;
+                if (neighbour.corners[k] == horizon[i].to && neighbour.corners[(k + 1) % 3] == horizon[i].from)
+                    neighbour.neighbours[k] = first + i;
             }
         }
-        handOut(homeless, first);
+        handOut(orphanedPoints, first);
     }
 
-    // The facets the point is above, and around them the sides beyond which it is above none. Here every little counts:
-    // next to a facet that it is only a little above it would make one that is folded over.
-    void findWhatIsSeenFrom(int point, int start, std::vector<int>& seen, std::vector<Side>& rim) {
-        facets_[start].isGone = true;
-        seen = {start};
-        for (size_t next = 0; next < seen.size(); ++next) {
-            const Facet& facet = facets_[seen[next]];
+    void removeVisibleFacets(int point, int start, std::vector<int>& visibleFacets, std::vector<Side>& horizon) {
+        facets_[start].isRemoved = true;
+        visibleFacets = {start};
+        for (size_t next = 0; next < visibleFacets.size(); ++next) {
+            const Facet& facet = facets_[visibleFacets[next]];
             for (int k = 0; k < 3; ++k) {
-                const int other = facet.beside[k];
-                if (facets_[other].isGone) continue;
-                if (above(facets_[other].plane, points_[point]) <= rounding_) continue;
-                facets_[other].isGone = true;
-                seen.push_back(other);
+                const int other = facet.neighbours[k];
+                if (facets_[other].isRemoved) continue;
+                if (heightAbove(facets_[other].plane, points_[point]) <= rounding_) continue;
+                facets_[other].isRemoved = true;
+                visibleFacets.push_back(other);
             }
         }
-        for (const int i : seen) {
+        for (const int i : visibleFacets) {
             const Facet& facet = facets_[i];
             for (int k = 0; k < 3; ++k) {
-                if (!facets_[facet.beside[k]].isGone) rim.push_back({facet.corners[k], facet.corners[(k + 1) % 3], facet.beside[k]});
+                if (!facets_[facet.neighbours[k]].isRemoved)
+                    horizon.push_back({facet.corners[k], facet.corners[(k + 1) % 3], facet.neighbours[k]});
             }
         }
     }
 
-    // Puts the sides in their order around, if that is one round through each corner.
-    static bool goesRoundOnce(std::vector<Side>& rim) {
-        std::vector<Side> sorted = rim;
+    static bool sortIntoOneLoop(std::vector<Side>& horizon) {
+        std::vector<Side> sorted = horizon;
         const auto isEarlier = [](const Side& a, const Side& b) { return a.from < b.from; };
         std::sort(sorted.begin(), sorted.end(), isEarlier);
         for (size_t i = 0; i + 1 < sorted.size(); ++i) {
             if (sorted[i].from == sorted[i + 1].from) return false;
         }
-        rim.resize(1);
-        while (rim.back().to != rim.front().from) {
-            const auto next = std::lower_bound(sorted.begin(), sorted.end(), Side{rim.back().to, 0, 0}, isEarlier);
-            if (next == sorted.end() || next->from != rim.back().to || rim.size() == sorted.size()) return false;
-            rim.push_back(*next);
+        horizon.resize(1);
+        while (horizon.back().to != horizon.front().from) {
+            const auto next = std::lower_bound(sorted.begin(), sorted.end(), Side{horizon.back().to, 0, 0}, isEarlier);
+            if (next == sorted.end() || next->from != horizon.back().to || horizon.size() == sorted.size()) return false;
+            horizon.push_back(*next);
         }
-        return rim.size() == sorted.size() && rim.size() >= 3;
+        return horizon.size() == sorted.size() && horizon.size() >= 3;
     }
 
-    void forget(int facet, int point) {
+    void dropPoint(int facet, int point) {
         Facet& its = facets_[facet];
-        its.outside.erase(std::find(its.outside.begin(), its.outside.end(), point));
-        its.farthest = -1;
-        its.farthestAbove = 0;
-        for (const int other : its.outside) {
-            const double high = above(its.plane, points_[other]);
-            if (high > its.farthestAbove) its.farthestAbove = high, its.farthest = other;
+        its.pointsAbove.erase(std::find(its.pointsAbove.begin(), its.pointsAbove.end(), point));
+        its.farthestPoint = -1;
+        its.farthestHeight = 0;
+        for (const int other : its.pointsAbove) {
+            const double height = heightAbove(its.plane, points_[other]);
+            if (height > its.farthestHeight) {
+                its.farthestHeight = height;
+                its.farthestPoint = other;
+            }
         }
-        if (its.farthest >= 0) waiting_.push_back(facet);
+        if (its.farthestPoint >= 0) waiting_.push_back(facet);
     }
 
     const std::vector<Vec3>& points_;
@@ -271,30 +277,29 @@ struct FlatSide {
     double area = 0;
 };
 
-// The facets that lie in one plane are one side. The largest facet of a side says which way it looks.
 std::vector<FlatSide> flatSidesOf(const std::vector<Facet>& facets, const std::vector<Vec3>& points) {
-    const double kSameWay = std::cos(0.0005);
+    const double kMinCosineInOnePlane = std::cos(0.0005);
     std::vector<double> areas;
     for (const Facet& facet : facets) {
         const Vec3 a = points[facet.corners[0]];
         areas.push_back(length(cross(points[facet.corners[1]] - a, points[facet.corners[2]] - a)) / 2);
     }
-    std::vector<int> bySize(facets.size());
-    std::iota(bySize.begin(), bySize.end(), 0);
-    std::sort(bySize.begin(), bySize.end(), [&](int a, int b) { return areas[a] != areas[b] ? areas[a] > areas[b] : a < b; });
+    std::vector<int> byArea(facets.size());
+    std::iota(byArea.begin(), byArea.end(), 0);
+    std::sort(byArea.begin(), byArea.end(), [&](int a, int b) { return areas[a] != areas[b] ? areas[a] > areas[b] : a < b; });
     std::vector<bool> isTaken(facets.size());
     std::vector<FlatSide> sides;
-    for (const int first : bySize) {
+    for (const int first : byArea) {
         if (isTaken[first]) continue;
         FlatSide side{facets[first].plane, 0};
-        std::vector<int> together = {first};
+        std::vector<int> coplanar = {first};
         isTaken[first] = true;
-        for (size_t next = 0; next < together.size(); ++next) {
-            side.area += areas[together[next]];
-            for (const int other : facets[together[next]].beside) {
-                if (isTaken[other] || dot(facets[other].plane.normal, side.plane.normal) < kSameWay) continue;
+        for (size_t next = 0; next < coplanar.size(); ++next) {
+            side.area += areas[coplanar[next]];
+            for (const int other : facets[coplanar[next]].neighbours) {
+                if (isTaken[other] || dot(facets[other].plane.normal, side.plane.normal) < kMinCosineInOnePlane) continue;
                 isTaken[other] = true;
-                together.push_back(other);
+                coplanar.push_back(other);
             }
         }
         sides.push_back(side);
@@ -303,19 +308,18 @@ std::vector<FlatSide> flatSidesOf(const std::vector<Facet>& facets, const std::v
     return sides;
 }
 
-// The space inside a growing number of planes, by its corners.
-class CutOut {
+class PlaneIntersection {
 public:
-    explicit CutOut(const std::vector<FlatSide>& sides) : sides_(sides) {}
+    explicit PlaneIntersection(const std::vector<FlatSide>& sides) : sides_(sides) {}
 
     const std::vector<Plane>& planes() const { return planes_; }
-    double farthestOut() const { return corners_.empty() ? 0 : worst()->out; }
-    const Plane& planeAtFarthestCorner() const { return sides_[worst()->side].plane; }
+    double farthestCornerHeight() const { return corners_.empty() ? 0 : farthestCorner()->heightAboveSides; }
+    const Plane& sideBelowFarthestCorner() const { return sides_[farthestCorner()->highestAboveSide].plane; }
 
     void cutBy(const Plane& plane) {
         const double kNegligibleMetres = 1e-9;
         corners_.erase(std::remove_if(corners_.begin(), corners_.end(),
-                                      [&](const Corner& corner) { return above(plane, corner.at) > kNegligibleMetres; }),
+                                      [&](const Corner& corner) { return heightAbove(plane, corner.at) > kNegligibleMetres; }),
                        corners_.end());
         for (size_t i = 0; i < planes_.size(); ++i) {
             for (size_t j = i + 1; j < planes_.size(); ++j) {
@@ -325,7 +329,7 @@ public:
                 const Vec3 at = (cross(b.normal, plane.normal) * a.offset + cross(plane.normal, a.normal) * b.offset +
                                  cross(a.normal, b.normal) * plane.offset) * (1 / determinant);
                 const bool isInside = std::all_of(planes_.begin(), planes_.end(), [&](const Plane& other) {
-                    return above(other, at) <= kNegligibleMetres;
+                    return heightAbove(other, at) <= kNegligibleMetres;
                 });
                 if (isInside) corners_.push_back(cornerAt(at));
             }
@@ -336,21 +340,25 @@ public:
 private:
     struct Corner {
         Vec3 at;
-        double out;  // How far it is above the side it is farthest above.
-        size_t side;
+        double heightAboveSides;
+        size_t highestAboveSide;
     };
 
     Corner cornerAt(Vec3 at) const {
         Corner corner{at, kNone, 0};
         for (size_t i = 0; i < sides_.size(); ++i) {
-            const double high = above(sides_[i].plane, at);
-            if (high > corner.out) corner.out = high, corner.side = i;
+            const double high = heightAbove(sides_[i].plane, at);
+            if (high > corner.heightAboveSides) {
+                corner.heightAboveSides = high;
+                corner.highestAboveSide = i;
+            }
         }
         return corner;
     }
 
-    std::vector<Corner>::const_iterator worst() const {
-        return std::max_element(corners_.begin(), corners_.end(), [](const Corner& a, const Corner& b) { return a.out < b.out; });
+    std::vector<Corner>::const_iterator farthestCorner() const {
+        return std::max_element(corners_.begin(), corners_.end(),
+                                [](const Corner& a, const Corner& b) { return a.heightAboveSides < b.heightAboveSides; });
     }
 
     const std::vector<FlatSide>& sides_;
@@ -358,35 +366,34 @@ private:
     std::vector<Corner> corners_;
 };
 
-// First the large sides, as things stand on those, then whatever cuts off the corner that stands out most. It begins in a
-// box that is far too large, of which nothing is left once there are sides all around.
-std::vector<Plane> fewPlanes(const std::vector<FlatSide>& sides, const std::vector<Vec3>& points) {
+std::vector<Plane> fewEnclosingPlanes(const std::vector<FlatSide>& sides, const std::vector<Vec3>& points) {
     const size_t kMostSides = 40, kMostLargeSides = 24;
-    const double kLargeShare = 0.02, kNegligibleShareOfSize = 0.001, kSizesAway = 10;
+    const double kLargeShare = 0.02, kNegligibleShareOfSize = 0.001, kStartBoxDistanceInSizes = 10;
     const Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     double size = 0, wholeArea = 0;
     for (const Vec3 axis : axes) size = std::max(size, rangeAlong(points, axis).size());
     for (const FlatSide& side : sides) wholeArea += side.area;
-    CutOut cutOut(sides);
+    PlaneIntersection intersection(sides);
     for (const Vec3 axis : axes) {
         const Range range = rangeAlong(points, axis);
-        cutOut.cutBy({axis, range.high + kSizesAway * size});
-        cutOut.cutBy({axis * -1, kSizesAway * size - range.low});
+        intersection.cutBy({axis, range.high + kStartBoxDistanceInSizes * size});
+        intersection.cutBy({axis * -1, kStartBoxDistanceInSizes * size - range.low});
     }
-    const size_t kPlanesFarAway = 6;
-    const auto count = [&] { return cutOut.planes().size() - kPlanesFarAway; };
+    const size_t kPlanesOfStartBox = 6;
+    const auto count = [&] { return intersection.planes().size() - kPlanesOfStartBox; };
     for (const FlatSide& side : sides) {
         if (side.area < kLargeShare * wholeArea || count() == kMostLargeSides) break;
-        cutOut.cutBy(side.plane);
+        intersection.cutBy(side.plane);
     }
-    while (cutOut.farthestOut() > size || (count() < kMostSides && cutOut.farthestOut() > kNegligibleShareOfSize * size)) {
-        cutOut.cutBy(cutOut.planeAtFarthestCorner());
+    while (intersection.farthestCornerHeight() > size ||
+           (count() < kMostSides && intersection.farthestCornerHeight() > kNegligibleShareOfSize * size)) {
+        intersection.cutBy(intersection.sideBelowFarthestCorner());
     }
-    return {cutOut.planes().begin() + kPlanesFarAway, cutOut.planes().end()};
+    return {intersection.planes().begin() + kPlanesOfStartBox, intersection.planes().end()};
 }
 
 Mass massOf(const std::vector<Facet>& facets, const std::vector<Vec3>& points) {
-    InsideOfTriangles inside;
+    VolumeOfTriangles inside;
     for (const Facet& facet : facets) {
         inside.add(points[facet.corners[0]], points[facet.corners[1]], points[facet.corners[2]]);
     }
@@ -396,22 +403,22 @@ Mass massOf(const std::vector<Facet>& facets, const std::vector<Vec3>& points) {
 }
 
 Hull hullAround(std::vector<Vec3> points) {
-    const std::array<int, 4> first = farApart(points);
+    const std::array<int, 4> first = fourPointsFarApart(points);
     const double kNegligibleShareOfSize = 2e-5;
-    const std::vector<Facet> facets = HullOfPoints(points, first, kNegligibleShareOfSize).facets();
+    const std::vector<Facet> facets = Quickhull(points, first, kNegligibleShareOfSize).facets();
     Hull hull;
     hull.massPerDensity = massOf(facets, points);
     hull.middle = hull.massPerDensity.centre;
-    hull.sides = fewPlanes(flatSidesOf(facets, points), points);
+    hull.sides = fewEnclosingPlanes(flatSidesOf(facets, points), points);
     for (Plane& side : hull.sides) side.offset = rangeAlong(points, side.normal).high - dot(side.normal, hull.middle);
     return hull;
 }
 
-std::vector<Triangle> filmAround(std::vector<Vec3> points) {
-    const std::array<int, 4> first = farApart(points);
+std::vector<Triangle> hullTrianglesAround(std::vector<Vec3> points) {
+    const std::array<int, 4> first = fourPointsFarApart(points);
     const double kNegligibleShareOfSize = 2e-4;
     std::vector<Triangle> film;
-    for (const Facet& facet : HullOfPoints(points, first, kNegligibleShareOfSize).facets()) {
+    for (const Facet& facet : Quickhull(points, first, kNegligibleShareOfSize).facets()) {
         film.push_back({points[facet.corners[0]], points[facet.corners[1]], points[facet.corners[2]]});
     }
     return film;

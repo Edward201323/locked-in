@@ -1,9 +1,3 @@
-"""The arm by hand: where its weight is and what it stands on, from the URDF and the STL files alone.
-
-It shares no code with the simulator or MuJoCo. Angles are the model's (those of the URDF), in degrees, in the order
-shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper.
-"""
-
 import math
 import os
 import xml.etree.ElementTree as ElementTree
@@ -43,8 +37,7 @@ def stl_points(path):
     return rows["f"][:, 3:].reshape(-1, 3).astype(float)
 
 
-def outline(points):
-    """The convex outline of points in a plane, going round to the left."""
+def convex_outline(points):
     points = sorted(set(map(tuple, np.round(points, 7))))
     def half(run):
         chain = []
@@ -68,7 +61,7 @@ class HandArm:
             points.append(mesh @ place[:3, :3].T + place[:3, 3])
         points = np.concatenate(points)
         self.low = points[:, 2].min()
-        self.foot = outline(points[points[:, 2] < self.low + 0.0002][:, :2])
+        self.foot = convex_outline(points[points[:, 2] < self.low + 0.0002][:, :2])
 
     def poses(self, degrees):
         where, left = {"base_link": np.eye(4)}, list(self.robot.findall("joint"))
@@ -85,8 +78,7 @@ class HandArm:
             where[joint.find("child").get("link")] = here
         return where
 
-    def centre(self, degrees, grams=0):
-        """The whole mass and its centre, with some grams at the point between the fingertips."""
+    def mass_and_centre(self, degrees, grams=0):
         where, total, moment = self.poses(degrees), 0.0, np.zeros(3)
         for name, link in self.links.items():
             kg = float(link.find("inertial/mass").get("value"))
@@ -96,22 +88,20 @@ class HandArm:
         total += grams / 1000
         return total, moment / total
 
-    def room_to_tip(self, degrees, grams=0):
-        """How far the centre of mass is inside the outline of the foot, in metres. Below 0 it tips."""
-        at = self.centre(degrees, grams)[1][:2]
+    def metres_inside_foot(self, degrees, grams=0):
+        at = self.mass_and_centre(degrees, grams)[1][:2]
         way = np.roll(self.foot, -1, axis=0) - self.foot
         inward = np.stack([-way[:, 1], way[:, 0]], axis=1) / np.linalg.norm(way, axis=1)[:, None]
         return float((inward * (at - self.foot)).sum(axis=1).min())
 
-    def tips_at(self, pose_of, start, end, grams=0):
-        """The first angle between start and end at which it tips, or None."""
+    def first_angle_that_tips(self, pose_of, start, end, grams=0):
         angles = np.linspace(start, end, 721)
-        rooms = [self.room_to_tip(pose_of(a), grams) for a in angles]
+        rooms = [self.metres_inside_foot(pose_of(a), grams) for a in angles]
         for a, b, room_a, room_b in zip(angles, angles[1:], rooms, rooms[1:]):
             if room_a >= 0 > room_b:
                 while abs(b - a) > 1e-6:
                     middle = (a + b) / 2
-                    a, b = (middle, b) if self.room_to_tip(pose_of(middle), grams) >= 0 else (a, middle)
+                    a, b = (middle, b) if self.metres_inside_foot(pose_of(middle), grams) >= 0 else (a, middle)
                 return a
         return None
 
@@ -121,8 +111,8 @@ if __name__ == "__main__":
     print("foot, mm:", np.round(arm.foot * 1000, 1).tolist())
     print("lowest point of the base, mm:", round(arm.low * 1000, 3))
     for lift in range(-100, 101, 10):
-        kg, at = arm.centre([0, lift, -75, -5, 0, 0])
+        kg, at = arm.mass_and_centre([0, lift, -75, -5, 0, 0])
         tip = arm.poses([0, lift, -75, -5, 0, 0])[TIP][:3, 3]
-        print(f"lift {lift:5d}: centre {np.round(at*1000,1)} tip {np.round(tip*1000)} room {arm.room_to_tip([0,lift,-75,-5,0,0])*1000:7.2f} mm")
+        print(f"lift {lift:5d}: centre {np.round(at*1000,1)} tip {np.round(tip*1000)} room {arm.metres_inside_foot([0,lift,-75,-5,0,0])*1000:7.2f} mm")
     for elbow in (-75, -45, 0, 45, 90):
-        print("elbow", elbow, [arm.tips_at(lambda a: [0, a, elbow, -5, 0, 0], -100, 100, g) for g in (0, 20, 50)])
+        print("elbow", elbow, [arm.first_angle_that_tips(lambda a: [0, a, elbow, -5, 0, 0], -100, 100, g) for g in (0, 20, 50)])

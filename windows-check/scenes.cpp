@@ -1,4 +1,3 @@
-// The scenes that mujoco_scenes.py also sets up, in the simulator's own physics. Prints one line "name value" for each number.
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +14,6 @@
 #include "physics/world.h"
 
 namespace {
-
 using namespace physics;
 const double kGravity = 9.81;
 
@@ -28,9 +26,10 @@ World emptyWorld() { return World(Settings{{0, 0, -kGravity}, false}); }
 void run(World& world, double seconds) {
     for (long i = std::lround(seconds * World::kStepsPerSecond); i > 0; --i) world.step();
 }
-double lean(const World& world, int body) { return std::acos(std::clamp(mat3Of(world.pose(body).turn).z.z, -1.0, 1.0)) / kRadiansPerDegree; }
+double lean(const World& world, int body) {
+    return std::acos(std::clamp(mat3Of(world.pose(body).turn).z.z, -1.0, 1.0)) / kRadiansPerDegree;
+}
 
-// The value between which and its neighbour the answer changes from no to yes.
 double turningPoint(double no, double yes, const std::function<bool(double)>& does) {
     for (int i = 0; i < 16; ++i) {
         const double middle = (no + yes) / 2;
@@ -76,8 +75,8 @@ void slopes() {
 void pushes() {
     for (const auto& [name, shape] : {std::pair("box", box({0.05, 0.05, 0.15})), std::pair("cylinder", cylinder({0.05, 0.05, 0.15}))}) {
         for (double friction : {0.25, 0.4}) {
-            // A small smooth ball pushes it slowly. Low down it slides, high up it tips.
-            say(std::string("push_height_mm_") + name + "_" + std::to_string(friction).substr(0, 4), 1000 * turningPoint(0.02, 0.145, [&, shape = shape](double height) {
+            say(std::string("push_height_mm_") + name + "_" + std::to_string(friction).substr(0, 4),
+                1000 * turningPoint(0.02, 0.145, [&, shape = shape](double height) {
                     World world = emptyWorld();
                     world.add(bodyOf(floorBelow(), {}, stuff(friction), Motion::Still));
                     const int body = world.add(bodyOf(shape, {{0, 0, 0.075}, {}}, stuff(friction)));
@@ -88,7 +87,6 @@ void pushes() {
                     return lean(world, body) > 10;
                 }));
         }
-        // Let go while it leans on its lower edge: it falls back or over.
         say(std::string("lean_") + name, turningPoint(5, 40, [&, shape = shape](double degrees) {
                 World world = emptyWorld();
                 world.add(bodyOf(floorBelow(), {}, stuff(0.9), Motion::Still));
@@ -107,7 +105,8 @@ void balls() {
         World world = emptyWorld();
         world.add(bodyOf(floorBelow(), {}, stuff(0.4), Motion::Still));
         BodyPlan plan = bodyOf(ball({0.04, 0.04, 0.04}), {{0, 0, radius}, {}}, stuff(0.4, 0, 0.01));
-        plan.velocity = {0.2, 0, 0}, plan.spin = {0, 0.2 / radius, 0};
+        plan.velocity = {0.2, 0, 0};
+        plan.spin = {0, 0.2 / radius, 0};
         const int body = world.add(plan);
         run(world, 5);
         say("roll_way_mm", 1000 * world.pose(body).position.x);
@@ -138,10 +137,14 @@ void balls() {
         while (bounces < 3 && world.seconds() < 5) {
             world.step();
             const double now = world.pose(body).position.z - radius;
-            if (now > before) isRising = true, top = std::max(top, now);
+            if (now > before) {
+                isRising = true;
+                top = std::max(top, now);
+            }
             if (isRising && now < before) {
                 say("bounce_" + std::to_string(restitution).substr(0, 4) + "_" + std::to_string(++bounces), top * 1000);
-                isRising = false, top = 0;
+                isRising = false;
+                top = 0;
             }
             before = now;
         }
@@ -160,12 +163,12 @@ void stack() {
     }
     say("stack_moved_mm", moved * 1000);
     say("stack_floor_N", force);
-    // The top one hangs over: it stays while its middle is above the one below.
     say("stack_overhang_mm", 1000 * turningPoint(0, 0.04, [&](double shift) {
             World askew = emptyWorld();
             askew.add(bodyOf(floorBelow(), {}, stuff(0.4), Motion::Still));
             int body = 0;
-            for (int i = 0; i < 5; ++i) body = askew.add(bodyOf(box({0.04, 0.04, 0.04}), {{i == 4 ? shift : 0, 0, (i + 0.5) * 0.04}, {}}, stuff(0.4)));
+            for (int i = 0; i < 5; ++i)
+                body = askew.add(bodyOf(box({0.04, 0.04, 0.04}), {{i == 4 ? shift : 0, 0, (i + 0.5) * 0.04}, {}}, stuff(0.4)));
             run(askew, 3);
             return lean(askew, body) > 5;
         }));
@@ -180,7 +183,10 @@ const Files& files() {
     static const Files read = [] {
         Files f;
         std::string error;
-        if (!loadArm(TEST_URDF, TEST_JOINT_MAP, f.arm, error)) std::printf("%s\n", error.c_str()), std::exit(1);
+        if (!loadArm(TEST_URDF, TEST_JOINT_MAP, f.arm, error)) {
+            std::printf("%s\n", error.c_str());
+            std::exit(1);
+        }
         std::map<std::string, Mesh> meshes;
         for (const Link& link : f.arm.robot.links) {
             for (const Visual& visual : link.visuals) {
@@ -190,7 +196,8 @@ const Files& files() {
             }
         }
         f.pieces = armPiecesOf(f.arm.robot, meshes, modelJointsFor(f.arm, kFoldedPose));
-        for (const Piece& piece : f.pieces.ofLink[f.arm.robot.root]) f.lowest = std::min(f.lowest, piece.pose.position.z + piece.shape->farthest({0, 0, -1}).z);
+        for (const Piece& piece : f.pieces.ofLink[f.arm.robot.root])
+            f.lowest = std::min(f.lowest, piece.pose.position.z + piece.shape->farthest({0, 0, -1}).z);
         return f;
     }();
     return read;
@@ -217,7 +224,6 @@ void armTorques() {
     }
 }
 
-// The physics cannot hold a loose arm by its hinges yet. Here the arm is one stiff thing in each pose, that stands on the floor.
 bool stiffArmTips(double pan, double lift, double grams) {
     const Files& f = files();
     const std::vector<Mat4> where = forwardKinematics(f.arm.robot, anglesOf({pan, lift, -75, -5, 0, 0}));
@@ -254,7 +260,8 @@ void stiffArm() {
 }
 
 int main(int argc, char** argv) {
-    const std::pair<const char*, void (*)()> parts[] = {{"slopes", slopes}, {"pushes", pushes}, {"balls", balls}, {"stack", stack}, {"torques", armTorques}, {"stiff", stiffArm}};
+    const std::pair<const char*, void (*)()> parts[] = {{"slopes", slopes}, {"pushes", pushes},      {"balls", balls},
+                                                        {"stack", stack},   {"torques", armTorques}, {"stiff", stiffArm}};
     for (const auto& [name, part] : parts) {
         if (argc < 2 || std::string(argv[1]) == name) part();
     }

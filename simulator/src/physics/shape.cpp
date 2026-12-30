@@ -15,7 +15,6 @@ double marginFor(double smallestSide) {
     return std::min(kShareOfSide * smallestSide, kMostMetres);
 }
 
-// Where three of the planes meet and no other cuts it off, once all are drawn in.
 std::vector<Vec3> cornersInside(const std::vector<Plane>& planes, double drawnIn, double tolerance) {
     std::vector<Vec3> corners;
     const auto isNew = [&](Vec3 p) {
@@ -70,7 +69,7 @@ void addFace(Shape& shape, const Plane& plane, double tolerance) {
 }
 
 void weigh(Shape& shape) {
-    InsideOfTriangles inside;
+    VolumeOfTriangles inside;
     for (const Shape::Face& face : shape.faces) {
         const auto corner = [&](int k) { return shape.corners[shape.faceCorners[face.first + k]]; };
         for (int k = 1; k + 1 < face.count; ++k) inside.add(corner(0), corner(k), corner(k + 1));
@@ -131,7 +130,10 @@ Vec3 Shape::farthestOf(Vec3 halves, const std::vector<Vec3>& points, Vec3 d) con
             double most = -1e300;
             for (size_t i = 0; i < points.size(); ++i) {
                 const double along = dot(points[i], d);
-                if (along > most) most = along, best = i;
+                if (along > most) {
+                    most = along;
+                    best = i;
+                }
             }
             return points[best];
         }

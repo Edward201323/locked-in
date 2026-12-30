@@ -1,9 +1,6 @@
-"""The scenes of scenes.cpp in MuJoCo, beside the simulator's numbers and formulas.
-
-    python mujoco_scenes.py path/to/scenes.exe     # prints the table; runs both side by side on a few cores
-"""
-
+import argparse
 import math
+import os
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -11,14 +8,14 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import mujoco
 import numpy as np
 
+from mujoco_arm import JOINTS, arm_model
+
 G = 9.81
 STEP = 0.0005
-# MuJoCo lets things sink in and creep a little. These settings make that small; it combines two frictions by the larger one,
-# and the simulator by the root of their product, so both things that touch get the same.
-HARD = 'solref="0.001 1" solimp="0.99 0.999 0.0001"'
+BARELY_SINKS_OR_CREEPS = 'solref="0.001 1" solimp="0.99 0.999 0.0001"'
 
 
-def world(bodies, floor="", friction=0.4, rolling=0.0, contact=HARD, step=STEP):
+def world(bodies, floor="", friction=0.4, rolling=0.0, contact=BARELY_SINKS_OR_CREEPS, step=STEP):
     text = f"""<mujoco><option timestep="{step}" gravity="0 0 -{G}" cone="elliptic" impratio="50" integrator="implicitfast"/>
     <default><geom friction="{friction} 0.0000001 {rolling}" condim="{6 if rolling else 3}" density="620" {contact}/></default>
     <worldbody>{floor or '<geom type="plane" size="5 5 0.1"/>'}{bodies}</worldbody></mujoco>"""
@@ -56,8 +53,7 @@ LOW = 'type="box" size="0.025 0.025 0.02"'
 BALL = 'type="sphere" size="0.02"'
 
 
-def on_slope(shape, half, degrees, friction):
-    """Gravity is turned instead of the floor, which is the same."""
+def with_gravity_tilted(shape, half, degrees, friction):
     model, data = world(free(shape, (0, 0, half)), friction=friction)
     a = math.radians(degrees)
     model.opt.gravity[:] = [G * math.sin(a), 0, -G * math.cos(a)]
@@ -66,21 +62,21 @@ def on_slope(shape, half, degrees, friction):
 
 def slide(friction):
     def does(degrees):
-        model, data = on_slope(LOW, 0.02, degrees, friction)
+        model, data = with_gravity_tilted(LOW, 0.02, degrees, friction)
         run(model, data, 2)
         return np.linalg.norm(data.qvel[:3]) > 0.01
     return turning_point(0, 60, does)
 
 
 def slide_speed():
-    model, data = on_slope(LOW, 0.02, 30, 0.4)
+    model, data = with_gravity_tilted(LOW, 0.02, 30, 0.4)
     run(model, data, 1)
     return float(np.linalg.norm(data.qvel[:3]))
 
 
 def tip_slope(shape):
     def does(degrees):
-        model, data = on_slope(shape, 0.075, degrees, 0.9)
+        model, data = with_gravity_tilted(shape, 0.075, degrees, 0.9)
         run(model, data, 4)
         return lean(data) > 10
     return turning_point(5, 40, does)
@@ -122,7 +118,7 @@ def thrown(seconds):
 
 
 def ball_down():
-    model, data = on_slope(BALL, 0.02, 10, 0.4)
+    model, data = with_gravity_tilted(BALL, 0.02, 10, 0.4)
     run(model, data, 1)
     return float(np.linalg.norm(data.qvel[:3]))
 
@@ -142,8 +138,7 @@ def bounces(damping, height=0.3, stiffness=4e6):
     return tops
 
 
-def bounce(restitution):
-    """MuJoCo has no number for bounce. The damping is set so that the first bounce is right; the next ones then show something."""
+def bounce_heights_after_fitting_first(restitution):
     low, high = 0.0, 8000.0
     for _ in range(12):
         middle = (low + high) / 2
@@ -174,10 +169,7 @@ def overhang():
     return 1000 * turning_point(0, 0.04, does, 10)
 
 
-def arm_torques(ours):
-    """Largest differences over the five poses: the simulator against MuJoCo, and arm_torques.py against MuJoCo."""
-    import os
-    from mujoco_arm import JOINTS, arm_model
+def arm_torques_by_simulator_mujoco_and_script(ours):
     model = arm_model(False)
     data = mujoco.MjData(model)
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "simulator", "tests", "arm_torques.py")
@@ -196,13 +188,21 @@ def arm_torques(ours):
 
 
 def main():
-    tasks, a = {}, lambda x: math.degrees(math.atan(x))
+    parser = argparse.ArgumentParser(description="The scenes of scenes.cpp in MuJoCo, beside the simulator's numbers and formulas.")
+    parser.add_argument("scenes", help="the built program scenes.exe")
+    program = parser.parse_args().scenes
+
+    tasks = {}
+
+    def slope_degrees(rise_per_run):
+        return math.degrees(math.atan(rise_per_run))
+
     for f in (0.2, 0.4, 0.7):
-        tasks[f"slide_{f}"] = (slide, (f,), a(f), "deg")
+        tasks[f"slide_{f}"] = (slide, (f,), slope_degrees(f), "deg")
     tasks["slide_speed_30deg"] = (slide_speed, (), G * (math.sin(math.radians(30)) - 0.4 * math.cos(math.radians(30))), "m/s")
     for name, shape in (("box", BOX), ("cylinder", ROD)):
-        tasks[f"tip_slope_{name}"] = (tip_slope, (shape,), a(1 / 3), "deg")
-        tasks[f"lean_{name}"] = (lean_over, (shape,), a(1 / 3), "deg")
+        tasks[f"tip_slope_{name}"] = (tip_slope, (shape,), slope_degrees(1 / 3), "deg")
+        tasks[f"lean_{name}"] = (lean_over, (shape,), slope_degrees(1 / 3), "deg")
         for f in (0.25, 0.4):
             tasks[f"push_height_mm_{name}_{f:.2f}"] = (push_height, (shape, f), 25 / f, "mm")
     tasks["roll_way_mm"] = (roll_way, (), 1000 * 0.2**2 / (2 * 5 / 7 * 0.01 * G), "mm")
@@ -211,12 +211,12 @@ def main():
     tasks["ball_down_10deg_speed"] = (ball_down, (), 5 / 7 * G * math.sin(math.radians(10)), "m/s")
     lists = {}
     for e in (0.3, 0.5, 0.75):
-        lists[tuple(f"bounce_{e:.2f}_{n}" for n in (1, 2, 3))] = (bounce, (e,), [300 * e ** (2 * n) for n in (1, 2, 3)], "mm")
+        lists[tuple(f"bounce_{e:.2f}_{n}" for n in (1, 2, 3))] = (bounce_heights_after_fitting_first, (e,), [300 * e ** (2 * n) for n in (1, 2, 3)], "mm")
     lists[("stack_moved_mm", "stack_floor_N")] = (stack, (), [0, 5 * 620 * 0.04**3 * G], "mm, N")
     tasks["stack_overhang_mm"] = (overhang, (), 20, "mm")
 
     with ThreadPoolExecutor(5) as pool:
-        said = "".join(pool.map(lambda part: subprocess.run([sys.argv[1], part], capture_output=True, text=True, check=True).stdout,
+        said = "".join(pool.map(lambda part: subprocess.run([program, part], capture_output=True, text=True, check=True).stdout,
                                 ("slopes", "pushes", "balls", "stack", "torques")))
     ours = {line.split()[0]: float(line.split()[1]) for line in said.splitlines()}
     print(f"{'':32s}{'simulator':>12s}{'MuJoCo':>12s}{'formula':>12s}")
@@ -229,7 +229,7 @@ def main():
             for name, theirs, formula in zip(names, job.result(), lists[names][2]):
                 print(f"{name:32s}{ours[name]:12.3f}{theirs:12.3f}{formula:12.3f}  {lists[names][3]}")
     print("\npose joint            simulator     MuJoCo  arm_torques.py   N m")
-    for pose, name, own, theirs, script in arm_torques(ours):
+    for pose, name, own, theirs, script in arm_torques_by_simulator_mujoco_and_script(ours):
         print(f"{pose + 1}    {name:14s}{own:12.6f}{theirs:12.6f}{script:12.6f}")
 
 

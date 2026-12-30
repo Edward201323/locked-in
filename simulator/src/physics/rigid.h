@@ -2,11 +2,10 @@
 
 #include "../math3d.h"
 
-// Turns and poses. Lengths are in metres and z goes up, as in the scene.
 namespace physics {
 
 struct Mat3 {
-    Vec3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};  // Its columns.
+    Vec3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
 };
 
 inline Vec3 operator*(const Mat3& m, Vec3 v) { return m.x * v.x + m.y * v.y + m.z * v.z; }
@@ -37,7 +36,6 @@ inline Mat3 mat3Of(Quat q) {
 }
 Quat quatOf(const Mat3& turn);
 
-// The way of a turn is its axis times its angle in radians.
 inline Quat turnAlong(Vec3 way) {
     const double angle = length(way);
     const double scale = angle > 1e-6 ? std::sin(angle / 2) / angle : 0.5 - angle * angle / 48;
@@ -60,6 +58,6 @@ inline Pose opposite(const Pose& pose) {
 Pose between(const Pose& from, const Pose& to, double share);
 
 Mat4 matrixOf(const Pose& pose);
-Pose poseOf(const Mat4& matrix);  // For one that only turns and moves.
+Pose poseOf(const Mat4& matrix);
 
 }

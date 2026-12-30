@@ -1,5 +1,3 @@
-# Only the physics and its tests, for a computer that is not a Mac. The Mac's own build is simulator/CMakeLists.txt.
-#   cmake -S windows-check -B windows-check/build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DTINYXML2=folder -DSO101_PYTHON=python.exe
 cmake_minimum_required(VERSION 3.16)
 project(so101_physics_check CXX)
 
@@ -17,7 +15,6 @@ set(SO101_PYTHON "python" CACHE FILEPATH "The Python that the arm's tests start"
 add_library(tinyxml2 STATIC "${TINYXML2}/tinyxml2.cpp")
 target_include_directories(tinyxml2 PUBLIC "${TINYXML2}")
 
-# The same flags as on the Mac.
 file(GLOB PHYSICS_SOURCES CONFIGURE_DEPENDS "${SIMULATOR}/src/physics/*.cpp")
 add_library(physics STATIC ${PHYSICS_SOURCES})
 target_include_directories(physics PUBLIC "${SIMULATOR}/src")
@@ -67,7 +64,7 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_DRAWER_TIPPING="${SIMULATOR}/tests/drawer_tipping.py"
   TEST_PYTHON="${SO101_PYTHON}")
 
-add_executable(heaps heaps.cpp)
+add_executable(heaps heaps.cpp heap_faults.cpp heap_watcher.cpp random_heap.cpp)
 target_link_libraries(heaps PRIVATE physics)
 target_link_options(heaps PRIVATE -static)
 target_compile_options(heaps PRIVATE -Wall -Wextra)

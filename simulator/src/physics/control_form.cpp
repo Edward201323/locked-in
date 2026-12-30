@@ -69,7 +69,8 @@ ControlForm formOf(ControlKind kind, double size) {
             form.moving = {{width, width, form.lever}, {{0, 0, top + size - form.lever / 2}, {}}};
             form.touch = {{0, 0, top + size}, {}};
             form.hinge = {{0, 0, top + size - form.lever}, kZToY};
-            form.lowest = -kLeverSwing, form.highest = kLeverSwing;
+            form.lowest = -kLeverSwing;
+            form.highest = kLeverSwing;
             break;
         }
         case ControlKind::Knob: {

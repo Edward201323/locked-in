@@ -18,7 +18,8 @@ Control control(const ControlForm& form, const Material& material, double resist
     HingePlan& hinge = plan.hinge;
     hinge.inA = hinge.inB = form.hinge;
     hinge.slides = form.slides;
-    hinge.lowest = form.lowest, hinge.highest = form.highest;
+    hinge.lowest = form.lowest;
+    hinge.highest = form.highest;
     switch (form.kind) {
         case ControlKind::Button: {
             const double preload = kPreloadOfButton * resistance;
@@ -46,7 +47,8 @@ Control control(const ControlForm& form, const Material& material) {
 ControlInWorld addControl(World& world, const Control& plan, const Pose& at, Motion motionOfBase, double share) {
     ControlInWorld added;
     BodyPlan base = plan.base;
-    base.motion = motionOfBase, base.pose = at;
+    base.motion = motionOfBase;
+    base.pose = at;
     HingePlan hinge = plan.hinge;
     hinge.bodyA = added.base = world.add(base);
     hinge.bodyB = added.moving = world.add(plan.moving);
