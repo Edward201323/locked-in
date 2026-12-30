@@ -8,7 +8,7 @@
 #include "scene_layout.h"
 #include "unit_testing.h"
 
-// The scene that the program starts with, for tests of its physics. It has to outlive all that it is copied to.
+// Layouts copied from it point into its arm and meshes: outliving it, they would read freed memory.
 struct SceneWithArm {
     Arm arm;
     MeshFiles meshes;
@@ -24,7 +24,6 @@ struct SceneWithArm {
     std::vector<double> joints(const Pose& degrees) const { return modelJointsFor(arm, poseFromDegrees(degrees)); }
 };
 
-// The same on a small slab that lies on the floor: an arm that reaches over its edge has nothing under it, and tips over.
 inline SceneLayout onSmallSlab(SceneLayout layout) {
     const Vec3 kSlabMetres{0.52, 0.40, 0.03};
     Part &arm = layout.parts[0], &table = layout.parts[1];
