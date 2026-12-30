@@ -532,8 +532,8 @@ void testPlacement(const std::string& folder) {
     testOverlaps(overlapping);
     testFreedInSmallSteps(overlapping);
 
-    Placement robots;
     const TestArm testArm;
+    Placement robots;
     testRobotBesideThings(robots, testArm);
     testRaisedArm(robots, testArm);
 }
