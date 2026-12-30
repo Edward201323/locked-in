@@ -876,13 +876,16 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
         remark = read.file.remark;
     }
     if (!added.empty()) {
-        undoSteps_ = undoStepsBefore;
-        openEdit_ = openEditBefore;
-        const SceneLayout after = std::exchange(layout_, before);
-        const int selectedAfter = std::exchange(selectedId_, selectedBefore);
-        rememberForUndo(kWholeEdit);
-        layout_ = after;
-        selectedId_ = selectedAfter;
+        const auto rememberAllAsOneUndoStep = [&] {
+            undoSteps_ = undoStepsBefore;
+            openEdit_ = openEditBefore;
+            const SceneLayout after = std::exchange(layout_, before);
+            const int selectedAfter = std::exchange(selectedId_, selectedBefore);
+            rememberForUndo(kWholeEdit);
+            layout_ = after;
+            selectedId_ = selectedAfter;
+        };
+        rememberAllAsOneUndoStep();
     }
     if (!troubles.empty()) {
         const size_t more = troubles.size() - 1;

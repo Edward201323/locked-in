@@ -77,17 +77,17 @@ std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const
         if (part.job.kind == ArmJob::Kind::Recording) {
             const auto [known, isNew] = read.insert({part.job.recording, nullptr});
             const NameOfMoves name(part.job.recording);
-            if (isNew && name.arm.empty()) known->second = RecordedMoves::from(pathOf(name.recording), arm);
-            if (isNew && !name.arm.empty()) known->second = RecordedMoves::ofArmIn(pathOf(name.recording), name.arm);
+            const std::string path = isNew ? pathOf(name.recording) : "";
+            if (isNew) known->second = name.arm.empty() ? RecordedMoves::from(path, arm) : RecordedMoves::ofArmIn(path, name.arm);
             atWork.plays = known->second;
             if (!atWork.plays) {
                 withoutRecording.push_back(part.name);
                 continue;
             }
+            const std::vector<double> first = atWork.plays->jointsAt(0), last = atWork.plays->jointsAt(atWork.plays->seconds());
             atWork.loops = part.job.loops;
-            atWork.backToStartSeconds = farthestTurn(atWork.plays->jointsAt(atWork.plays->seconds()), atWork.plays->jointsAt(0)) / kRadiansPerSecondToStart;
-            const double turn = farthestTurn(atWork.joints, atWork.plays->jointsAt(0));
-            recordingsBeginAt_ = std::max(recordingsBeginAt_, turn / kRadiansPerSecondToStart);
+            atWork.backToStartSeconds = farthestTurn(last, first) / kRadiansPerSecondToStart;
+            recordingsBeginAt_ = std::max(recordingsBeginAt_, farthestTurn(atWork.joints, first) / kRadiansPerSecondToStart);
         }
         if (part.followsArm) follower_ = part.id;
         atWork_[part.id] = std::move(atWork);
