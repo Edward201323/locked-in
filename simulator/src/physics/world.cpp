@@ -163,7 +163,7 @@ struct SolverBody {
     }
     void readApproachVelocity() {
         if (!linkage) return;
-        const Twist twist = linkage->approach(link);
+        const Twist twist = linkage->approachTwist(link);
         velocity = twist.velocity;
         spin = twist.spin;
     }
@@ -244,13 +244,13 @@ struct VelocityChange {
 VelocityChange velocityChangeOf(const SolverBody& a, const SolverBody& b, Vec3 impulse, Vec3 angularImpulseA, Vec3 angularImpulseB) {
     const auto alone = [](const SolverBody& mover, Vec3 ownImpulse, Vec3 ownAngularImpulse) {
         if (!mover.linkage) return Twist{ownImpulse * mover.inverseMass, mover.inverseInertia * ownAngularImpulse};
-        return mover.linkage->twistFor(mover.link, mover.linkage->speedsGained(mover.link, ownImpulse, ownAngularImpulse));
+        return mover.linkage->twistFor(mover.link, mover.linkage->speedChangesFrom(mover.link, ownImpulse, ownAngularImpulse));
     };
     VelocityChange change{alone(a, impulse * -1, angularImpulseA * -1), alone(b, impulse, angularImpulseB)};
     if (!a.linkage || a.linkage != b.linkage) return change;
     // What pushes one link moves the other.
-    const Twist byImpulseOnB = a.linkage->twistFor(a.link, a.linkage->speedsGained(b.link, impulse, angularImpulseB));
-    const Twist byImpulseOnA = b.linkage->twistFor(b.link, b.linkage->speedsGained(a.link, impulse * -1, angularImpulseA * -1));
+    const Twist byImpulseOnB = a.linkage->twistFor(a.link, a.linkage->speedChangesFrom(b.link, impulse, angularImpulseB));
+    const Twist byImpulseOnA = b.linkage->twistFor(b.link, b.linkage->speedChangesFrom(a.link, impulse * -1, angularImpulseA * -1));
     change.a = {change.a.velocity + byImpulseOnB.velocity, change.a.spin + byImpulseOnB.spin};
     change.b = {change.b.velocity + byImpulseOnA.velocity, change.b.spin + byImpulseOnA.spin};
     return change;
@@ -502,19 +502,19 @@ void solveDirectly(const SolverContact& joint, ContactRow* rows, SolverBody& a, 
     const int contactRowCount = count;
     const SolverBody& hinged = a.linkage ? a : b;
     Linkage& linkage = *hinged.linkage;
-    for (int link = hinged.link; link >= linkage.firstHinge() && count < contactRowCount + kMaxEndStops; link = linkage.linkAbove(link)) {
+    for (int link = hinged.link; link >= linkage.firstHinge() && count < contactRowCount + kMaxEndStops; link = linkage.parentLink(link)) {
         const std::optional<Linkage::EndStop> stop = linkage.endStopOf(link);
-        if (!stop || linkage.stoppedAt(*stop) <= 0) continue;
+        if (!stop || linkage.endStopImpulseOf(*stop) <= 0) continue;
         DirectRow& endStopRow = direct[count];
         endStopRow.stop = *stop;
-        endStopRow.impulse = linkage.stoppedAt(*stop);
-        endStopRow.missingSpeed = stop->wanted - linkage.speedAt(*stop);
-        const Twist twistOfStop = linkage.twistGained(hinged.link, *stop);
+        endStopRow.impulse = linkage.endStopImpulseOf(*stop);
+        endStopRow.missingSpeed = stop->targetSpeed - linkage.speedAwayFrom(*stop);
+        const Twist twistOfStop = linkage.twistChangeFrom(hinged.link, *stop);
         const VelocityChange change = a.linkage ? VelocityChange{twistOfStop, {}} : VelocityChange{{}, twistOfStop};
         for (int i = 0; i <= count; ++i) {
             const ContactRow* const row = direct[i].row;
             direct[i].coupling[count] = endStopRow.coupling[i] =
-                row ? dot(joint.normal, change.separationSpeed(row->armA, row->armB)) : linkage.speedGained(*stop, direct[i].stop);
+                row ? dot(joint.normal, change.separationSpeed(row->armA, row->armB)) : linkage.speedChangeAt(*stop, direct[i].stop);
         }
         ++count;
     }
@@ -562,7 +562,7 @@ void solveDirectly(const SolverContact& joint, ContactRow* rows, SolverBody& a, 
     Vec3 angularImpulseA, angularImpulseB;
     for (DirectRow* each = direct; each < direct + count; ++each) {
         if (!each->row) {
-            linkage.pushAtEnd(each->stop, each->impulse - linkage.stoppedAt(each->stop));
+            linkage.addEndStopImpulse(each->stop, each->impulse - linkage.endStopImpulseOf(each->stop));
             continue;
         }
         const double added = each->impulse - each->row->normalImpulse;
@@ -634,7 +634,7 @@ bool canSolveDirectly(const BodyPairContacts& group) {
     if (!group.a.linkage == !group.b.linkage) return false;
     const SolverBody& hinged = group.a.linkage ? group.a : group.b;
     const Linkage& linkage = *hinged.linkage;
-    if (linkage.isLed() || linkage.isLoose() || !linkage.goesStraight(hinged.link)) return false;
+    if (linkage.isLed() || linkage.isLoose() || !linkage.hasOnlySlidesAbove(hinged.link)) return false;
     return std::all_of(group.begin(), group.end(), [&](SolverContact& joint) {
         if (!joint.isCalm || joint.rowCount < kMinFacePoints) return false;
         ContactRow* const rows = group.rows + joint.firstRow;
@@ -822,7 +822,7 @@ bool isPressing(const BodyPairContacts& group) {
     });
 }
 
-int firstBodyOf(const Linkage& linkage) { return linkage.bodyOf(linkage.firstWithBody()); }
+int firstBodyOf(const Linkage& linkage) { return linkage.bodyOf(linkage.firstLinkWithBody()); }
 
 void groupByEnergy(const std::vector<const BodyPairContacts*>& pressedGroups, bool includesHinged, const std::vector<SolverBody>& movers, std::vector<int>& indexOfBody,
                   std::vector<EnergyMember>& members) {
@@ -957,20 +957,20 @@ int World::addHinge(const HingePlan& plan) {
     if (isFirstOnBase) a.isTreeBase = true;
     Hinge hinge;
     hinge.body = plan.bodyB;
-    hinge.above = a.hinge;
-    hinge.tree = hingeCount();
+    hinge.parentHinge = a.hinge;
+    hinge.firstHingeOfTree = hingeCount();
     hinge.slides = plan.slides;
     if (a.hinge >= 0) {
-        hinge.base = hinges_[a.hinge].base;
-        hinge.tree = hinges_[a.hinge].tree;
+        hinge.baseBody = hinges_[a.hinge].baseBody;
+        hinge.firstHingeOfTree = hinges_[a.hinge].firstHingeOfTree;
     } else if (a.isTreeBase) {
-        hinge.base = plan.bodyA;
+        hinge.baseBody = plan.bodyA;
         for (const Hinge& other : hinges_) {
-            if (other.base == hinge.base) hinge.tree = other.tree;
+            if (other.baseBody == hinge.baseBody) hinge.firstHingeOfTree = other.firstHingeOfTree;
         }
     }
-    hinge.inAbove = isInTree(a) ? a.planInBody * plan.inA : pose(plan.bodyA) * plan.inA;
-    hinge.bodyInside = opposite(b.planInBody * plan.inB);
+    hinge.poseInParent = isInTree(a) ? a.planInBody * plan.inA : pose(plan.bodyA) * plan.inA;
+    hinge.bodyInHinge = opposite(b.planInBody * plan.inB);
     hinge.mass = b.mass;
     hinge.inertia = b.inertia;
     hinge.lowest = plan.lowest;
@@ -988,19 +988,19 @@ int World::addHinge(const HingePlan& plan) {
 
     // Those above it need not be in order in the world, but they are in this list.
     std::vector<int> above;
-    for (int i = b.hinge; i >= 0; i = hinges_[i].above) above.insert(above.begin(), i);
+    for (int i = b.hinge; i >= 0; i = hinges_[i].parentHinge) above.insert(above.begin(), i);
     placeOnHinges(above);
     return b.hinge;
 }
 
 std::vector<Linkage> World::linkagesOf(const std::vector<int>& hinges) {
     std::map<int, std::vector<int>> trees;
-    for (int hinge : hinges) trees[hinges_[hinge].tree].push_back(hinge);
+    for (int hinge : hinges) trees[hinges_[hinge].firstHingeOfTree].push_back(hinge);
     std::vector<Linkage> linkages;
     linkages.reserve(trees.size());
     for (auto& [tree, own] : trees) {
         std::optional<TreeBase> base;
-        if (const int number = hinges_[tree].base; number >= 0) {
+        if (const int number = hinges_[tree].baseBody; number >= 0) {
             const Body& body = bodies_[number];
             base = {number, {body.position, body.turn}, body.motion == Motion::Still, {body.velocity, body.spin}, body.mass, body.inertia};
         }
@@ -1291,8 +1291,8 @@ bool World::isTouched(int hinge) const {
 
 void World::updateBodiesOnPath() {
     for (const Hinge& each : hinges_) {
-        const bool isAboveOnPath = each.above >= 0 ? bodies_[hinges_[each.above].body].isOnPath
-                                                   : each.base < 0 || bodies_[each.base].motion == Motion::Still;
+        const bool isAboveOnPath = each.parentHinge >= 0 ? bodies_[hinges_[each.parentHinge].body].isOnPath
+                                                   : each.baseBody < 0 || bodies_[each.baseBody].motion == Motion::Still;
         bodies_[each.body].isOnPath = each.isOnPath && !each.givesWay && isAboveOnPath;
     }
 }
@@ -1326,7 +1326,7 @@ void World::letGo(int body) {
 void World::wakeTreeOn(int base) {
     std::vector<int> treeHinges;
     for (int i = 0; i < hingeCount(); ++i) {
-        if (hinges_[i].base == base) {
+        if (hinges_[i].baseBody == base) {
             treeHinges.push_back(i);
             wake(hinges_[i].body);
         }
@@ -1338,7 +1338,7 @@ void World::wakeTreeOn(int base) {
 void World::putAt(int hinge, double angle) {
     Hinge& own = hinges_[hinge];
     own.angle = own.angleBefore = own.goal.angle = angle;
-    own.speed = own.goal.speed = own.stopped = own.rubbed = 0;
+    own.speed = own.goal.speed = own.endStopImpulse = own.dryFrictionImpulse = 0;
     std::vector<int> all(hinges_.size());
     std::iota(all.begin(), all.end(), 0);
     placeOnHinges(all);
@@ -1737,7 +1737,7 @@ std::vector<int> World::touchingGroups() const {
         if (contact.touches && bothFree) join(contact.bodyA, contact.bodyB);
     }
     for (const Hinge& hinge : hinges_) {
-        const int above = hinge.above >= 0 ? hinges_[hinge.above].body : hinge.base;
+        const int above = hinge.parentHinge >= 0 ? hinges_[hinge.parentHinge].body : hinge.baseBody;
         if (above >= 0 && bodies_[above].motion == Motion::Free) join(hinge.body, above);
     }
     for (int body = 0; body < bodyCount(); ++body) group[body] = leaderOf(body);
@@ -1799,7 +1799,7 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
     }
     std::vector<Linkage> linkages = linkagesOf(awakeHinges);
     for (Linkage& linkage : linkages) {
-        for (int link = linkage.firstWithBody(); link < linkage.count(); ++link) {
+        for (int link = linkage.firstLinkWithBody(); link < linkage.count(); ++link) {
             solverBodies[linkage.bodyOf(link)].linkage = &linkage;
             solverBodies[linkage.bodyOf(link)].link = link;
         }
@@ -2002,7 +2002,7 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
         groupByEnergy(strong, true, solverBodies, places, bouncing);
         for (Linkage& linkage : linkages) {
             const bool isFree = !linkage.isDriven() && places[firstBodyOf(linkage)] < 0;
-            if (isFree && (linkage.energyGained() > 0 || !linkage.isStopped())) linkage.takeBack(linkage.energyGained(), false);
+            if (isFree && (linkage.energyGained() > 0 || !linkage.isAtEndStop())) linkage.removeEnergy(linkage.energyGained(), false);
         }
         for (size_t first = 0; first < bouncing.size(); ++first) {
             if (bouncing[first].getsEnergy || bouncing[first].leader != static_cast<int>(first)) continue;
@@ -2019,7 +2019,7 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
             const auto forEachBody = [&](auto&& act) {
                 forEach([&](int body, SolverBody& mover) {
                     if (!mover.linkage) return act(bodies_[body], mover);
-                    for (int link = mover.linkage->firstWithBody(); link < mover.linkage->count(); ++link) {
+                    for (int link = mover.linkage->firstLinkWithBody(); link < mover.linkage->count(); ++link) {
                         SolverBody& each = solverBodies[mover.linkage->bodyOf(link)];
                         each.readVelocity();
                         act(bodies_[mover.linkage->bodyOf(link)], each);
@@ -2040,7 +2040,7 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
             });
             if (!row || gained <= 0) continue;
             if (things == 1) {
-                row->takeBack(gained, row->isPushedFromOutside());
+                row->removeEnergy(gained, row->isPushedFromOutside());
                 continue;
             }
             forEachBody([&](const Body& body, const SolverBody& mover) { mass += body.mass, momentum = momentum + mover.velocity * body.mass; });
@@ -2049,7 +2049,7 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
             forEachBody([&](const Body& body, const SolverBody& mover) { twice += twiceMoving(body, body.turn, mover.velocity - together, mover.spin); });
             const double kept = twice > 0 ? std::sqrt(std::max(1 - 2 * gained / twice, 0.0)) : 1;
             forEach([&](int, SolverBody& mover) {
-                if (mover.linkage) return mover.linkage->slowDown(kept, together);
+                if (mover.linkage) return mover.linkage->scaleSpeeds(kept, together);
                 mover.velocity = together + (mover.velocity - together) * kept;
                 mover.spin = mover.spin * kept;
             });
@@ -2096,7 +2096,7 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
                 b.applyImpulseAt(total, row.armB, 1, a);
             }
         }
-        settle([](Linkage& linkage) { return linkage.settle(); });
+        settle([](Linkage& linkage) { return linkage.updateSaturatedMotors(); });
         const double partBegan = substep * kSubstepSeconds;
         // One that is squeezed is what makes this worth its time. Then all that disagree are solved again, not only what
         // touches that one: it is squeezed by what others push onto it.
@@ -2114,19 +2114,19 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
                     solve(group, spring, pushesApart, partBegan);
                     anyDisagree = true;
                 }
-                for (Linkage& linkage : linkages) linkage.resist();
+                for (Linkage& linkage : linkages) linkage.applyEndStopsAndFriction();
             }
         };
         for (const BodyPairContacts& group : groups) solve(group, spring, true, partBegan);
         solveUntilAllAgree(true);
         for (Linkage& linkage : linkages) {
-            linkage.resist();
+            linkage.applyEndStopsAndFriction();
             bool isPushed = false;
-            for (int link = linkage.firstWithBody(); link < linkage.count(); ++link) {
+            for (int link = linkage.firstLinkWithBody(); link < linkage.count(); ++link) {
                 isPushed |= solverBodies[linkage.bodyOf(link)].isPushed;
             }
             linkage.move(isPushed);
-            for (int link = linkage.firstWithBody(); link < linkage.count(); ++link) {
+            for (int link = linkage.firstLinkWithBody(); link < linkage.count(); ++link) {
                 Body& body = bodies_[linkage.bodyOf(link)];
                 SolverBody& mover = solverBodies[linkage.bodyOf(link)];
                 const Pose there = linkage.pose(link);
@@ -2168,10 +2168,10 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
                 prepare(joint, &rows[joint.firstRow], solverBodies[joint.bodyA], solverBodies[joint.bodyB]);
             }
         }
-        settle([](Linkage& linkage) { return linkage.settle(); });
+        settle([](Linkage& linkage) { return linkage.updateSaturatedMotors(); });
         for (int round = 0; round < kRelaxationRounds; ++round) {
             for (const BodyPairContacts& group : groups) solve(group, spring, false, partBegan);
-            for (Linkage& linkage : linkages) linkage.resist();
+            for (Linkage& linkage : linkages) linkage.applyEndStopsAndFriction();
         }
         solveUntilAllAgree(false);
 
@@ -2192,7 +2192,7 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
         for (int round = 0; changes && round < kBounceRounds; ++round) {
             changes = false;
             for (const BodyPairContacts* group : hits) changes |= bounce(*group);
-            for (Linkage& linkage : linkages) linkage.resist();
+            for (Linkage& linkage : linkages) linkage.applyEndStopsAndFriction();
         }
         keepEnergy();
         for (Linkage& linkage : linkages) linkage.end(!hits.empty());
@@ -2321,9 +2321,9 @@ void World::stopWhatPassedThrough(std::vector<NearPair>& pairs, const std::vecto
         for (size_t i = 0; i < linkages.size(); ++i) {
             const double gained = linkages[i].isDriven() ? 0 : linkages[i].energy() - energyBefore[i];
             if (gained <= 0) continue;
-            linkages[i].takeBack(gained, true);
+            linkages[i].removeEnergy(gained, true);
             if (!linkages[i].isLoose()) continue;
-            const Twist twist = linkages[i].twist(linkages[i].firstWithBody());
+            const Twist twist = linkages[i].twist(linkages[i].firstLinkWithBody());
             base.velocity = twist.velocity;
             base.spin = twist.spin;
         }

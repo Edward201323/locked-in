@@ -15,12 +15,12 @@ namespace physics {
 struct Hinge {
     int body = 0;
     bool slides = false;
-    int above = -1;   // The hinge on which its other body hangs, or -1 if that hangs on none.
-    int base = -1;    // The body off which all of its tree hangs, or -1 if that always stands still.
-    int tree = 0;     // The first hinge of all that move each other.
-    Pose inAbove;     // Where it is in its other body, or in the room if that always stands still. It turns about its z, or
+    int parentHinge = -1;   // The hinge on which its other body hangs, or -1 if that hangs on none.
+    int baseBody = -1;    // The body off which all of its tree hangs, or -1 if that always stands still.
+    int firstHingeOfTree = 0;     // The first hinge of all that move each other.
+    Pose poseInParent;     // Where it is in its other body, or in the room if that always stands still. It turns about its z, or
                       // slides along that.
-    Pose bodyInside;  // Where the body is in it.
+    Pose bodyInHinge;  // Where the body is in it.
     double mass = 0;
     Vec3 inertia;  // Of the body, about its axes.
     double lowest = 0, highest = 0;
@@ -34,11 +34,11 @@ struct Hinge {
 
     double angle = 0, speed = 0;
     double angleBefore = 0;  // One step ago.
-    int atMostDrive = 0;   // 1 or -1 while the motor does all it can.
-    double stopped = 0;    // Newton metre seconds from the end stops in one part of a step.
-    double rubbed = 0;     // The same from its dry friction.
+    int saturatedDriveSign = 0;   // 1 or -1 while the motor does all it can.
+    double endStopImpulse = 0;    // Newton metre seconds from the end stops in one part of a step.
+    double dryFrictionImpulse = 0;     // The same from its dry friction.
     double drive = 0, motorTorque = 0, frictionTorque = 0;
-    std::optional<double> onRails;  // N, if it slides and that is what its friction goes by. None before its first step.
+    std::optional<double> railForceNewtons;  // N, if it slides and that is what its friction goes by. None before its first step.
 };
 
 struct Twist {
@@ -64,58 +64,58 @@ struct TreeBase {
 class Linkage {
 public:
     Linkage(std::vector<Hinge>& hinges, std::vector<int> awake, const std::optional<TreeBase>& base, Vec3 gravity,
-            double partSeconds);
+            double substepSeconds);
 
-    int count() const { return ways_ + static_cast<int>(awake_.size()); }
-    int firstWithBody() const { return isLoose() ? ways_ - 1 : 0; }  // All from there on have one.
-    int firstHinge() const { return ways_; }
-    int bodyOf(int link) const { return link < ways_ ? base_->body : hinge(link).body; }
+    int count() const { return baseFreedoms_ + static_cast<int>(awake_.size()); }
+    int firstLinkWithBody() const { return isLoose() ? baseFreedoms_ - 1 : 0; }  // All from there on have one.
+    int firstHinge() const { return baseFreedoms_; }
+    int bodyOf(int link) const { return link < baseFreedoms_ ? base_->body : hinge(link).body; }
 
     // One part of a step: begin, push as much as in the part before, settle, push until all is right, move, settle, push
     // again, end.
     void begin();
-    bool settle();  // Which motors do all they can. True if others than before: then a push has another effect.
+    bool updateSaturatedMotors();  // Which motors do all they can. True if others than before: then a push has another effect.
     // At its centre of mass, and about it. If another body of the same tree pushes, that is pushed the other way as hard.
-    void push(int link, Vec3 newtonSeconds, Vec3 turning, bool isFromInside);
-    void resist();  // By the end stops and by dry friction.
+    void push(int link, Vec3 impulse, Vec3 angularImpulse, bool isFromSameTree);
+    void applyEndStopsAndFriction();  // By the end stops and by dry friction.
     struct EndStop {
         int link = 0;
-        double sign = 1, wanted = 0;
+        double sign = 1, targetSpeed = 0;
     };
     std::optional<EndStop> endStopOf(int link) const;
-    double stoppedAt(const EndStop& stop) const { return hinge(stop.link).stopped * stop.sign; }
-    double speedAt(const EndStop& stop) const { return speeds_[stop.link] * stop.sign; }
-    double speedGained(const EndStop& stop, const EndStop& by) const { return gains_.at(stop.link, by.link) * stop.sign * by.sign; }
-    Twist twistGained(int link, const EndStop& by) const;
-    void pushAtEnd(const EndStop& stop, double added);
-    int linkAbove(int link) const { return above_[link]; }
+    double endStopImpulseOf(const EndStop& stop) const { return hinge(stop.link).endStopImpulse * stop.sign; }
+    double speedAwayFrom(const EndStop& stop) const { return speeds_[stop.link] * stop.sign; }
+    double speedChangeAt(const EndStop& stop, const EndStop& by) const { return speedPerImpulse_.at(stop.link, by.link) * stop.sign * by.sign; }
+    Twist twistChangeFrom(int link, const EndStop& by) const;
+    void addEndStopImpulse(const EndStop& stop, double addedImpulse);
+    int parentLink(int link) const { return parentLinks_[link]; }
     void move(bool isPushed);
-    void end(bool wasBlow);
+    void end(bool wasImpact);
 
     bool isDriven() const { return isDriven_; }
-    bool goesStraight(int link) const;
+    bool hasOnlySlidesAbove(int link) const;
     bool isLed() const { return isLed_; }
-    bool isLoose() const { return ways_ > 0; }
-    bool isStopped() const { return isStopped_; }
+    bool isLoose() const { return baseFreedoms_ > 0; }
+    bool isAtEndStop() const { return isAtEndStop_; }
     bool isPushedFromOutside() const;
     double energy() const;
     double energyGained() const { return energyGained_; }
-    void takeBack(double joules, bool alsoFromWhole);
-    void slowDown(double share, Vec3 together);
+    void removeEnergy(double joules, bool mayBrakeWholeTree);
+    void scaleSpeeds(double share, Vec3 commonVelocity);
 
     Twist twist(int link) const { return twistFor(link, speeds_); }
-    Twist approach(int link) const { return twistFor(link, hasSprings_ ? speedsBefore_ : speeds_); }
+    Twist approachTwist(int link) const { return twistFor(link, hasSprings_ ? speedsBefore_ : speeds_); }
     Pose pose(int link) const { return next_.poses[link]; }  // Now. The pushes of a part act on it where it was before `move`.
 
     // What a push would do. It holds until the next question.
-    const std::vector<double>& speedsGained(int link, Vec3 newtonSeconds, Vec3 turning) const;
+    const std::vector<double>& speedChangesFrom(int link, Vec3 impulse, Vec3 angularImpulse) const;
     Twist twistFor(int link, const std::vector<double>& speeds) const;
 
 private:
-    struct Places {
+    struct Placement {
         std::vector<Pose> poses;
-        std::vector<Vec3> axes, points;  // Of the hinges. The axis is the spin that its speed gives, so a slide has none.
-        std::vector<Vec3> levers;        // How fast body i moves for the speed of hinge k, at i * count + k.
+        std::vector<Vec3> axes, origins;  // Of the hinges. The axis is the spin that its speed gives, so a slide has none.
+        std::vector<Vec3> velocityPerSpeed;        // How fast body i moves for the speed of hinge k, at i * count + k.
     };
     // Square and symmetric.
     struct Matrix {
@@ -126,57 +126,57 @@ private:
     };
     // Of all bodies together.
     struct Momentum {
-        Vec3 along, turning;  // The last about the centre of the base.
+        Vec3 linear, angularAboutBase;  // The last about the centre of the base.
     };
-    Hinge& hinge(int link) { return hinges_[awake_[link - ways_]]; }
-    const Hinge& hinge(int link) const { return hinges_[awake_[link - ways_]]; }
-    double massOf(int link) const { return link < ways_ ? base_->mass : hinge(link).mass; }
-    Vec3 inertiaOf(int link) const { return link < ways_ ? base_->inertia : hinge(link).inertia; }
-    void place(const std::vector<double>& angles, Places& places) const;
-    void findInertia(const Places& places, Matrix& inertia) const;
-    const std::vector<double>& torquesAgainst(const Places& places, const std::vector<double>& speeds) const;
-    const std::vector<double>& accelerations(const Places& places, const Matrix& inertia, const std::vector<double>& speeds) const;
+    Hinge& hinge(int link) { return hinges_[awake_[link - baseFreedoms_]]; }
+    const Hinge& hinge(int link) const { return hinges_[awake_[link - baseFreedoms_]]; }
+    double massOf(int link) const { return link < baseFreedoms_ ? base_->mass : hinge(link).mass; }
+    Vec3 inertiaOf(int link) const { return link < baseFreedoms_ ? base_->inertia : hinge(link).inertia; }
+    void place(const std::vector<double>& angles, Placement& placement) const;
+    void findInertia(const Placement& placement, Matrix& inertia) const;
+    const std::vector<double>& torquesToKeepSpeeds(const Placement& placement, const std::vector<double>& speeds) const;
+    const std::vector<double>& accelerations(const Placement& placement, const Matrix& inertia, const std::vector<double>& speeds) const;
     const Matrix& inverseOf(const Matrix& matrix) const;
     double wantedDrive(int link) const;
-    void addAt(int link, double newtonMetreSeconds);
-    bool rubsOnRails(int link) const { return hinge(link).slides && hinge(link).friction.perLoad > 0; }
-    double forceOnRails(int slide) const;
+    void addHingeImpulse(int link, double angularImpulse);
+    bool hasRailFriction(int link) const { return hinge(link).slides && hinge(link).friction.perLoad > 0; }
+    double railForceOf(int slide) const;
     double springTorque(int link) const;
-    void addGains(int link, double newtonMetreSeconds, std::vector<double>& speeds) const;
-    void addGainsUpFrom(int link, std::vector<double>& speeds) const;
-    void stopAtEnds();
-    void rub();
+    void addSpeedChanges(int link, double angularImpulse, std::vector<double>& speeds) const;
+    void addSpeedChangesFromAncestors(int link, std::vector<double>& speeds) const;
+    void applyEndStops();
+    void applyDryFriction();
     static Momentum momentumOf(const Matrix& inertia, const std::vector<double>& speeds);
-    static double movingOf(const Matrix& inertia, const std::vector<double>& speeds);
+    static double kineticEnergyOf(const Matrix& inertia, const std::vector<double>& speeds);
     static Vec3 fromBaseToCentre(const Matrix& inertia);
-    double energyOf(const Matrix& inertia, const Places& places) const;
-    double lostInHinges() const;
-    void addAsOne(const Matrix& inertia, const Momentum& momentum, std::vector<double>& speeds) const;
-    void turnHinges();
-    void flyFreely();
-    void keepMomentum();
+    double energyOf(const Matrix& inertia, const Placement& placement) const;
+    double energyLostInHinges() const;
+    void addMomentumToWholeTree(const Matrix& inertia, const Momentum& momentum, std::vector<double>& speeds) const;
+    void storeHingeSpeeds();
+    void moveCentreOfMassFreely();
+    void restoreMomentum();
 
     std::vector<Hinge>& hinges_;
-    std::vector<int> awake_, above_;  // The link above each, or -1.
+    std::vector<int> awake_, parentLinks_;  // The link above each, or -1.
     std::optional<TreeBase> base_;    // Its pose is the one at which the part began.
-    int ways_ = 0;                    // Six if the base is loose, or none. The first hinge comes after them.
+    int baseFreedoms_ = 0;                    // Six if the base is loose, or none. The first hinge comes after them.
     Vec3 gravity_;
-    double seconds_;
+    double substepSeconds_;
 
-    Places now_, next_;  // Pushes act on the bodies where they were when the part began.
+    Placement now_, next_;  // Pushes act on the bodies where they were when the part began.
     std::vector<double> angles_, anglesBefore_;  // Of a loose base: how far it went since the part began.
-    std::vector<double> speeds_, speedsBefore_, stoppedBefore_;
-    std::vector<double> momentum_, pushed_;
-    std::vector<double> mostRubbed_;  // By the dry friction of each hinge.
-    std::vector<double> pushedFromOutside_;  // Only along the ways of a loose base.
-    std::vector<Vec3> pushedBodies_;         // Each of them, in this part. Only if something rubs on rails.
-    Matrix inertiaThere_;
-    bool knowsInertiaThere_ = false;
-    Matrix inertia_, gains_;  // The speed gained for each newton metre second, with what the motors do about it.
-    mutable std::vector<double> gained_, along_;  // The last is what a push does along the way of each link.
+    std::vector<double> speeds_, speedsBefore_, endStopImpulsesBefore_;
+    std::vector<double> momentumWithoutImpulses_, impulses_;
+    std::vector<double> maxDryFrictionImpulses_;  // By the dry friction of each hinge.
+    std::vector<double> outsideImpulsesOnBase_;  // Only along the ways of a loose base.
+    std::vector<Vec3> impulsesOnBodies_;         // Each of them, in this part. Only if something rubs on rails.
+    Matrix inertiaAfterMove_;
+    bool hasInertiaAfterMove_ = false;
+    Matrix inertia_, speedPerImpulse_;  // The speed gained for each newton metre second, with what the motors do about it.
+    mutable std::vector<double> speedChanges_, impulsePerLink_;  // The last is what a push does along the way of each link.
     double energyBefore_ = 0, energyGained_ = 0;
-    bool isLed_ = false, isDriven_ = false, isStopped_ = false;
-    bool hasGains_ = false, hasMoved_ = false, hasDryFriction_ = false, hasRails_ = false, hasSprings_ = false;
+    bool isLed_ = false, isDriven_ = false, isAtEndStop_ = false;
+    bool hasSpeedPerImpulse_ = false, hasMoved_ = false, hasDryFriction_ = false, hasRailFriction_ = false, hasSprings_ = false;
 };
 
 }
