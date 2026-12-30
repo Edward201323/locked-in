@@ -292,14 +292,10 @@ def is_locked_meanwhile(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     kept = all(set(places(run[state])) == set(places(run["start"])) for state in ("box", "arm"))
+    refusal = "While a recording is made, the world cannot be changed. Press \"Stop and save\" first."
     check(
         "by hand: all stays, and it says which button ends the recording",
-        (
-            kept
-            and run["box"][
-                "status"
-            ] == "While a recording is made, the world cannot be changed. Press \"Stop and save\" first."
-        ),
+        kept and run["box"]["status"] == refusal,
         run["box"]["status"],
     )
     check.equal(
@@ -481,14 +477,12 @@ def as_a_video(check, root, port):
         len(films) == 1 and films[0].stem.startswith("take-01") and films[0].stat().st_size > 20000,
         [(film.name, film.stat().st_size) for film in films],
     )
+    is_back = run["done"]["recorded_world"] == "none"
+    if "toast" in run["done"]:
+        is_back = is_back and "take-01" in run["done"]["status"] + run["done"]["toast"]
     check(
         "the world is back after it",
-        (
-            run["done"]["recorded_world"] == "none"
-            and "take-01" in run["done"]["status"] + run["done"]["toast"] if "toast" in run["done"] else run["done"][
-                "recorded_world"
-            ] == "none"
-        ),
+        is_back,
         run["done"]["status"],
     )
     check_played_on_screen(check, run)

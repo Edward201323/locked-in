@@ -287,8 +287,7 @@ def an_old_world(check, root, port):
             only_top=True,
             crossing=(crossing, 0),
             margin=2.0,
-            where=lambda u,
-            v: u > 8 or v < -10,
+            where=lambda u, v: u > 8 or v < -10,
         )
         on, off, count, between = shares_changed(folder, grid_on["true"], "false", "true", spots)
         check(

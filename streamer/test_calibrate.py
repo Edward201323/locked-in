@@ -441,9 +441,10 @@ def check_that_no_joint_counts_over_the_jump(spin):
             track.see((low + step - offset) % 4096)
         found = calibrate_leader.calibrated(track.least, track.most, offset)
         counts = [(low + step - found["homing_offset"]) % 4096 for step in (0, turned)]
-        if counts != [found["range_min"], found["range_max"]] or abs(found["homing_offset"]) > 2047 or not 0 < counts[
-            0
-        ] < counts[1] < 4095:
+        is_as_calibrated = counts == [found["range_min"], found["range_max"]]
+        offset_fits_register = abs(found["homing_offset"]) <= 2047
+        stays_clear_of_jump = 0 < counts[0] < counts[1] < 4095
+        if not (is_as_calibrated and offset_fits_register and stays_clear_of_jump):
             wrong.append((low, offset, turned, found))
     check(
         "3000 joints that begin anywhere: the servo counts from min to max and never over the jump",

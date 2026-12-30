@@ -1212,12 +1212,12 @@ def main() -> int:
             checks("the scenario ran to its end", False, " | ".join(traceback.format_exc().strip().split("\n")[-3:]))
         total += len(checks.results)
         failed += print_results(checks, f", {time.perf_counter() - began:.0f} s" if "-v" in sys.argv else "")
-    took = f"{time.perf_counter() - started:.0f} s"
+    took = lambda: f"{time.perf_counter() - started:.0f} s"
     if failed:
-        print(f"\n{failed} of {total} checks FAILED in {took}. What was written is in {root}")
+        print(f"\n{failed} of {total} checks FAILED in {took()}. What was written is in {root}")
         return 1
     shutil.rmtree(root, ignore_errors=True)
-    print(f"\nAll {total} checks of the traced view passed in {took}.")
+    print(f"\nAll {total} checks of the traced view passed in {took()}.")
     return 0
 
 

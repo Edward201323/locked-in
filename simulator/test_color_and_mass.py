@@ -358,9 +358,11 @@ def changed_while_it_plays(check, root, port):
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
-    same = lambda a, b: run[a]["materials"] == run[b][
-        "materials"
-    ] and colors_by_part(run[a]) == colors_by_part(run[b]) and run[a]["undo_steps"] == run[b]["undo_steps"]
+    same = lambda a, b: (
+        run[a]["materials"] == run[b]["materials"]
+        and colors_by_part(run[a]) == colors_by_part(run[b])
+        and run[a]["undo_steps"] == run[b]["undo_steps"]
+    )
     check(
         "while physics is on the arm can be painted, which resets it",
         (

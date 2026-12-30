@@ -322,12 +322,12 @@ def run_in_turns(turns: list, suite: str) -> int:
     failed = sum(print_results(checks) for checks in finished)
     total = sum(len(checks.results) for checks in finished)
     wait_until_nothing_uses(root)
-    took = f"{time.perf_counter() - started:.0f} s"
+    took = lambda: f"{time.perf_counter() - started:.0f} s"
     if failed:
-        print(f"\n{failed} of {total} checks FAILED in {took}. What each scenario wrote is kept in {root}")
+        print(f"\n{failed} of {total} checks FAILED in {took()}. What each scenario wrote is kept in {root}")
         return 1
     shutil.rmtree(root, ignore_errors=True)
-    print(f"\nAll {total} {suite} checks passed in {took}.")
+    print(f"\nAll {total} {suite} checks passed in {took()}.")
     return 0
 
 

@@ -387,23 +387,20 @@ def check_after_a_new_calibration(rec):
                 )
             )
             opened, given = [], []
+
+            def open_pretend_bus(port, handshake=False):
+                opened.append(handshake)
+                return None, calibration
+
+            def play_nothing(bus, calibration, samples, *more):
+                given.append((calibration, samples))
+                return 0
+
             with (
                 unittest.mock.patch.object(sys, "argv", ["play_on_arm.py", str(path)]),
                 unittest.mock.patch.object(play_on_arm, "find_port", lambda: "pretend arm"),
-                unittest.mock.patch.object(
-                    play_on_arm,
-                    "open_bus",
-                    lambda port,
-                    handshake=False: opened.append(handshake) or (None, calibration),
-                ),
-                unittest.mock.patch.object(
-                    play_on_arm,
-                    "play",
-                    lambda bus,
-                    calibration,
-                    samples,
-                    *more: given.append((calibration, samples)) or 0,
-                ),
+                unittest.mock.patch.object(play_on_arm, "open_bus", open_pretend_bus),
+                unittest.mock.patch.object(play_on_arm, "play", play_nothing),
                 unittest.mock.patch.object(play_on_arm, "LIVE", False),
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()),

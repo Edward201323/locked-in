@@ -49,7 +49,8 @@ def main() -> None:
         old_way = ["lockf", "-k", str(folder / OLD_LOCK)]
         try:
             one, two = start("one", TURN), start("two", TURN)
-            one.runs(), two.runs()
+            one.runs()
+            two.runs()
             three = start("three", TURN)
             three.waits()
             one.process.kill()
@@ -67,13 +68,16 @@ def main() -> None:
             also_alone = start("also alone", [*TURN, "--alone"])
             also_alone.waits()
             later, old = start("later", TURN), start("old", old_way)
-            later.waits(), old.waits(), also_alone.waits()
+            later.waits()
+            old.waits()
+            also_alone.waits()
             print("Beside it nothing starts: no job, no other measurement, nobody who takes the old lock with lockf.")
             alone.end()
             for job in (also_alone, later, old):
                 job.stop.touch()
             for job in (also_alone, later, old):
-                job.runs(), job.end()
+                job.runs()
+                job.end()
             print("After it all three get their turn.")
 
             old = start("old again", old_way)
@@ -84,7 +88,8 @@ def main() -> None:
             third.waits()
             old.end()
             third.runs()
-            beside.end(), third.end()
+            beside.end()
+            third.end()
             print("Who holds the old lock counts as one of the two.")
 
             hears = "import signal, sys; sys.exit(signal.getsignal(signal.SIGINT) is not signal.default_int_handler)"
