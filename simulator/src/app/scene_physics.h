@@ -88,8 +88,6 @@ public:
     void replay(std::shared_ptr<const RecordedWorld> recorded);
     void runAgain(std::shared_ptr<const RecordedWorld> recorded, const SceneLayout& start);
     static SceneLayout startOf(const RecordedWorld& recorded);
-    bool isReplaying() const { return replay_.has_value(); }
-    bool isRunningAgain() const { return again_.has_value(); }
     bool showsRecorded() const { return replay_ || again_; }
     void goTo(double seconds);
 

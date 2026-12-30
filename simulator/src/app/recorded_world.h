@@ -37,8 +37,6 @@ public:
         std::vector<double> start;
         Track told, place, opening, joints;
         std::vector<MadeBy> makers;
-
-        bool wasLed() const { return told.keyCount() > 1; }
     };
 
     static bool isIn(const std::filesystem::path& file);
