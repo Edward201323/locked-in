@@ -43,7 +43,6 @@ private:
     struct Led {
         int id = 0;
         MovedBy takenAs = MovedBy::Nothing;
-        std::vector<double> jointsShown;
         std::vector<double> jointsPut;
         std::vector<double> jointsOfPart;
         std::vector<double> contactsAt;
@@ -60,8 +59,8 @@ private:
     const Part* follower() const { return editor_.layout().arm(); }
     bool wasPutElsewhere() const;
     void goOnWhenPhysicsBegins();
-    bool startsFromRest(const std::vector<double>& shown) const;
     void take();
+    void startClearOfTheTable();
     void changeHands();
     void ignoreContactsAt(const std::vector<double>& joints);
     void stepTheOthers(double frameSeconds, double frameStart, Toast& toast);

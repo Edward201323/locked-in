@@ -541,7 +541,7 @@ void SceneEditor::placeArmAsShown() {
     Part& arm = *layout_.find(layout_.arm()->id);
     const std::vector<double> shown = followerJoints();
     if (jointsAreNear(shown, whereItStands(arm), kSameRadians)) return;
-    arm.joints = canUseFoldedPose(shown) ? std::vector<double>{} : shown;
+    arm.joints = shown;
     arm.motorGoals.clear();
 }
 

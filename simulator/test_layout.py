@@ -672,9 +672,17 @@ def gripper_after_the_motors_stop(c, root, port):
     folder = M.make_folder(root, "gripper-after-stop", {})
     run = M.simulate(folder, port, [
         "wait 0.3", *M.OPEN_REAL_ARM, "tick Move the real arm", "slide Shoulder pan 0.7", "click-on Switch the motors on", "wait 0.9", "state on",
-        "click-on Stop: back to rest", "wait 1.3", "wait-for source None 20", "untick Move the real arm", "state off", "slide Gripper 0.3", "wait 0.1", "state trying",
-        "wait-for chosen_moving 0 10", "state opened", "quit"], M.STUDIO + ["--size", 1280, 800])
+        "click-on Stop: back to rest", "wait 1.3", "wait-for source None 20", "untick Move the real arm", "wait 0.2", "state off", *M.save_as("rests"), M.READ, "state kept", "slide Gripper 0.3", "wait 0.1", "state trying",
+        "wait-for chosen_moving 0 10", "state opened", "key cmd-z", "wait 0.3", "state undone", "quit"], M.STUDIO + ["--size", 1280, 800])
     c.ran_clean(run)
+    again = M.simulate(folder, port, [*Y.open_scene("rests"), "click-on SO-101", "wait 0.2", "state fresh", "slide Gripper 0.3", "wait 0.1", "wait-for chosen_moving 0 10", "state moved", "quit"], M.STUDIO)
+    c.ran_clean(again)
+    rested = M.numbers(run["off"], "last_sample")
+    for name, state in (("the sliders show that pose too", M.numbers(run["off"], "slider_goal")), ("saved, it stays there", M.numbers(run["kept"], "last_sample")),
+                        ("opened again, it stands there", M.numbers(again["fresh"], "last_sample")), ("undo brings it back there", M.numbers(run["undone"], "last_sample"))):
+        c(name, max(abs(a - b) for a, b in zip(state, rested)) < 1e-3, state)
+    c("after undo the world is as it was saved", (run["kept"]["scene_unsaved"], run["opened"]["scene_unsaved"], run["undone"]["scene_unsaved"]) == ("0", "1", "0"), run["undone"]["scene_unsaved"])
+    c.near("in the opened world the gripper moves as well", R.pose(again["moved"])[5], 0.3, 0.001)
     off, opened = run["off"], run["opened"]
     c("the pretend motors ran and returned to rest", (run["on"]["motors_on"], off["back_at_rest"], off["motors_on"], off["with_real_arm"]) == ("1", "1", "0", "0"), off["status"])
     c("the gripper moves without a table warning", run["trying"]["toast"] != "The table is in the way" and R.pose(run["trying"])[5] > R.pose(off)[5], run["trying"]["toast"])
