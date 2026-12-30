@@ -1,4 +1,3 @@
-// One supply for several motors: the voltage falls by what they draw together.
 #include "power_supply_tests.h"
 
 #include <algorithm>
@@ -9,7 +8,6 @@
 #include "unit_testing.h"
 
 namespace {
-
 using namespace physics;
 
 const PowerSupply kSupply{5, 0.4};
@@ -22,13 +20,12 @@ Motor someMotor() {
     return motor;
 }
 
-HingeFriction frictionOf(double perSpeed) {
+HingeFriction viscousFriction(double perSpeed) {
     HingeFriction friction;
     friction.perSpeed = perSpeed;
     return friction;
 }
 
-// Rods side by side without weight, each with its motor on a post, all on one supply.
 struct Rods {
     World world{Settings{{}, false}};
     std::vector<int> hinges;
@@ -45,9 +42,9 @@ struct Rods {
         hinges.push_back(world.addHinge(plan));
         return hinges.back();
     }
-    int addShut(const Motor& motor) { return add(motor, supply, 0); }  // It is at its end stop.
+    int addShut(const Motor& motor) { return add(motor, supply, 0); }
     int add(const Motor& motor) { return add(motor, supply); }
-    void push(int hinge) { world.setGoal(hinge, {1000, 0}); }  // With all it has.
+    void push(int hinge) { world.setGoal(hinge, {1000, 0}); }
     void run(double seconds) {
         for (long i = std::lround(seconds / World::kStepSeconds); i > 0; --i) world.step();
     }
@@ -64,7 +61,6 @@ void testStalled() {
             for (int i = 0; i < 6; ++i) rods.addShut(motor);
             for (int i = 0; i < stalled; ++i) rods.push(rods.hinges[i]);
             rods.run(1);
-            // Each takes most (most V) / 3 ohms.
             const double expected = 5 / (1 + 0.4 * stalled * most * most / 3);
             CHECK_NEAR(rods.volts() / expected, 1, 1e-6);
             for (int i = 0; i < 6; ++i) {
@@ -89,9 +85,8 @@ void testTurning() {
     for (double perSpeed : {0.0, 0.05, 0.5}) {
         Rods rods;
         const Motor motor = someMotor();
-        rods.push(rods.add(motor, rods.supply, 1e9, frictionOf(perSpeed)));
+        rods.push(rods.add(motor, rods.supply, 1e9, viscousFriction(perSpeed)));
         rods.run(3);
-        // At full drive: volts = 5 - 0.4 amps, and amps = (volts - speed / 0.8) / 3 = perSpeed * speed / (3 * 0.4).
         const double ampsPerSpeed = perSpeed / 1.2, speed = 5 / (0.4 * ampsPerSpeed + 3 * ampsPerSpeed + 1 / 0.8);
         CHECK_NEAR(rods.world.turningSpeed(rods.hinges[0]) / speed, 1, 1e-4);
         CHECK_NEAR(rods.volts(), 5 - 0.4 * ampsPerSpeed * speed, 1e-4);
@@ -105,17 +100,16 @@ void testTurning() {
     double off = 0, lowest = 5;
     for (int i = 0; i < 240; ++i) {
         rods.world.step();
-        const double own = rods.world.turningSpeed(hinge) / 0.8;
-        off = std::max(off, std::fabs(rods.volts() - (5 + 0.4 * own / 3) / (1 + 0.4 / 3)));
+        const double speedVolts = rods.world.turningSpeed(hinge) / 0.8;
+        off = std::max(off, std::fabs(rods.volts() - (5 + 0.4 * speedVolts / 3) / (1 + 0.4 / 3)));
         lowest = std::min(lowest, rods.volts());
     }
-    // The voltage of a part is worked out from how the part before ended.
     CHECK_MSG(off < 0.02, "off by " + number(off) + " V");
-    CHECK_MSG(lowest < 4.5, number(lowest) + " V");  // It turns a little already when the first step ends.
+    CHECK_MSG(lowest < 4.5, number(lowest) + " V");
     CHECK_NEAR(rods.volts(), 5, 0.001);
 }
 
-void testApart() {
+void testSeparateSupplies() {
     test("supply: each feeds only its own motors");
     Rods rods;
     const int other = rods.world.addSupply({5, 0.4});
@@ -141,7 +135,6 @@ void testApart() {
     }
 }
 
-// All that a world tells of its hinges.
 std::vector<double> stateOf(const Rods& rods) {
     std::vector<double> all;
     for (int hinge : rods.hinges) {
@@ -181,6 +174,6 @@ void testSameness() {
 void testPowerSupply() {
     testStalled();
     testTurning();
-    testApart();
+    testSeparateSupplies();
     testSameness();
 }

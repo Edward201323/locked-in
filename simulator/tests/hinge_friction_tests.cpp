@@ -1,4 +1,3 @@
-// Friction in hinges, against formulas. What is measured comes from the poses alone, but for the torque that the world says.
 
 #include "hinge_friction_tests.h"
 
@@ -8,13 +7,12 @@
 #include "unit_testing.h"
 
 namespace {
-
 using namespace physics;
 using physics::Material;
 
 const double kGravity = 9.81;
 const double kStep = World::kStepSeconds;
-const Quat kAboutY = turnAlong({-M_PI / 2, 0, 0});  // Of a hinge that turns about y.
+const Quat kHingeAboutY = turnAlong({-M_PI / 2, 0, 0});
 
 long stepsIn(double seconds) { return std::lround(seconds / kStep); }
 
@@ -23,8 +21,6 @@ Mass massOfBox(double kg, Vec3 size, Vec3 centre) {
     return {kg, centre, {{kg * (y + z) / 12, 0, 0}, {0, kg * (x + z) / 12, 0}, {0, 0, kg * (x + y) / 12}}};
 }
 
-// Planks in a row, each on a hinge at the end of the one before, the first on a post. At an angle of 0 all lie level along x,
-// and the weight turns the hinges the positive way.
 struct Planks {
     static constexpr double kLength = 0.2;
     World world;
@@ -37,7 +33,7 @@ struct Planks {
     explicit Planks(bool hasWeight = true, bool letsThingsSleep = false)
         : world(Settings{{0, 0, hasWeight ? -kGravity : 0}, letsThingsSleep}) {
         BodyPlan plan = bodyOf(box({0.01, 0.01, 0.01}), {{0, 0, 1}, {}}, {}, Motion::Still);
-        plan.pieces[0].pose.position = {0, 5, 0};  // Out of the way.
+        plan.pieces[0].pose.position = {0, 5, 0};
         post = world.add(plan);
     }
     int hang(double kg, const HingeFriction& friction, double angle = 0, double speed = 0) {
@@ -48,29 +44,28 @@ struct Planks {
         HingePlan plan;
         plan.bodyA = planks.empty() ? post : planks.back();
         plan.bodyB = world.add(plank);
-        plan.inA = {{planks.empty() ? 0 : size.x, 0, 0}, kAboutY}, plan.inB = {{}, kAboutY};
+        plan.inA = {{planks.empty() ? 0 : size.x, 0, 0}, kHingeAboutY}, plan.inB = {{}, kHingeAboutY};
         plan.angle = angle, plan.speed = speed, plan.friction = friction;
         planks.push_back(plan.bodyB), masses.push_back(*plank.mass);
         hinges.push_back(world.addHinge(plan));
         return hinges.back();
     }
-    void letFall(double kg, const Pose& at, Vec3 velocity) {
+    void addFalling(double kg, const Pose& at, Vec3 velocity) {
         const Vec3 centre{size.x / 2, 0, 0};
         BodyPlan plank;
         plank.pieces = {{box({size.x * 0.95, size.y, size.z}), {centre, {}}, material}};
         plank.mass = massOfBox(kg, size, centre), plank.pose = at, plank.velocity = velocity;
         planks.push_back(world.add(plank)), masses.push_back(*plank.mass);
     }
-    double inertia() const {  // Of the first plank alone, about its hinge.
+    double inertia() const {
         return masses[0].inertia.y.y + masses[0].kg * dot(masses[0].centre, masses[0].centre);
     }
-    // How much of the weight each hinge has to hold while all lie level.
     double weightTorque(size_t hinge) const {
         double sum = 0;
         for (size_t i = hinge; i < masses.size(); ++i) sum += masses[i].kg * kGravity * kLength * (i - hinge + 0.5);
         return sum;
     }
-    double angle(size_t i = 0) const {  // Against the post, from how the plank lies.
+    double angle(size_t i = 0) const {
         const Vec3 along = mat3Of(world.pose(planks[i]).turn).x;
         return std::atan2(-along.z, along.x);
     }
@@ -104,11 +99,10 @@ void testHoldingStill() {
                 CHECK_NEAR(scene.world.frictionTorque(0) / -weight, 1, 1e-4);
                 continue;
             }
-            // Until it has turned so far that the weight's lever is shorter by a ten thousandth.
-            const double faster = (weight - dry) / scene.inertia();
-            const double seconds = std::min(std::floor(std::sqrt(2 * 0.014 / faster) / kStep) * kStep, 1.0);
+            const double acceleration = (weight - dry) / scene.inertia();
+            const double seconds = std::min(std::floor(std::sqrt(2 * 0.014 / acceleration) / kStep) * kStep, 1.0);
             scene.run(seconds);
-            CHECK_NEAR(scene.angle() / (faster * seconds * seconds / 2), 1, share > 0.99 ? 0.02 : 0.002);
+            CHECK_NEAR(scene.angle() / (acceleration * seconds * seconds / 2), 1, share > 0.99 ? 0.02 : 0.002);
             CHECK_NEAR(scene.world.frictionTorque(0) / -dry, 1, 1e-9);
         }
     }
@@ -141,29 +135,28 @@ void testLoadedGears() {
     motor.drivePerRadian = 4, motor.drivePerRadianPerSecond = 0.4;
     HingeFriction friction;
     friction.dry = dry, friction.perLoad = perLoad;
-    for (double way : {-1.0, 1.0}) {  // Up, then down.
+    for (double direction : {-1.0, 1.0}) {
         Planks scene;
-        const int hinge = scene.hang(kg, friction, -way * 0.4);
+        const int hinge = scene.hang(kg, friction, -direction * 0.4);
         scene.world.setMotor(hinge, motor);
-        const double speed = 0.2 * way;
-        double steps = 0, torque = 0;
+        const double speed = 0.2 * direction;
+        double evenSteps = 0, mostOff = 0;
         for (long i = 0; i < stepsIn(4); ++i) {
-            const double at = scene.world.seconds();
-            scene.world.setGoal(hinge, {-way * 0.4 + speed * std::min(at, 3.0), at < 3 ? speed : 0});
+            const double now = scene.world.seconds();
+            scene.world.setGoal(hinge, {-direction * 0.4 + speed * std::min(now, 3.0), now < 3 ? speed : 0});
             scene.world.step();
-            if (at < 1 || at > 2.9) continue;
-            // It turns evenly, so the motor gives what the weight and the friction ask for.
+            if (now < 1 || now > 2.9) continue;
             const double load = weight * std::cos(scene.angle());
-            const double motors = scene.world.motorTorque(hinge), rubs = dry + perLoad * (load + std::fabs(motors));
-            torque = std::max(torque, std::fabs(motors + load - way * rubs)), ++steps;
+            const double motorTorque = scene.world.motorTorque(hinge), expectedFriction = dry + perLoad * (load + std::fabs(motorTorque));
+            mostOff = std::max(mostOff, std::fabs(motorTorque + load - direction * expectedFriction)), ++evenSteps;
         }
-        CHECK_MSG(steps > 400 && torque < 0.002 * weight, "off by " + number(torque) + " N m of " + number(weight));
+        CHECK_MSG(evenSteps > 400 && mostOff < 0.002 * weight, "off by " + number(mostOff) + " N m of " + number(weight));
 
-        scene.run(8);  // It nears its place like something in oil, 0.2 s for each factor of e.
+        scene.run(8);
         const double held = scene.angle(), load = weight * std::cos(held);
         CHECK_NEAR(scene.world.motorTorque(hinge) + scene.world.frictionTorque(hinge), -load, 1e-6);
-        const double rubs = std::fabs(scene.world.frictionTorque(hinge)), most = dry + perLoad * (load + std::fabs(scene.world.motorTorque(hinge)));
-        CHECK_MSG(rubs <= most + 1e-9, number(rubs) + " N m and at most " + number(most));
+        const double frictionTorque = std::fabs(scene.world.frictionTorque(hinge)), maxFriction = dry + perLoad * (load + std::fabs(scene.world.motorTorque(hinge)));
+        CHECK_MSG(frictionTorque <= maxFriction + 1e-9, number(frictionTorque) + " N m and at most " + number(maxFriction));
         scene.run(20);
         CHECK_NEAR(scene.angle(), held, 1e-12);
     }
@@ -186,13 +179,13 @@ void testRunningDown() {
         Planks scene(false);
         const double speed = 4;
         scene.hang(0.2, friction, 0, speed);
-        const double inertia = scene.inertia(), dry = friction.dry, wet = friction.perSpeed;
+        const double inertia = scene.inertia(), dry = friction.dry, viscous = friction.perSpeed;
         const auto turnedAfter = [&](double t) {
-            if (wet == 0) return speed * t - dry / inertia * t * t / 2;
-            const double most = speed + dry / wet, lag = inertia / wet;
-            return most * lag * (1 - std::exp(-t / lag)) - dry / wet * t;
+            if (viscous == 0) return speed * t - dry / inertia * t * t / 2;
+            const double driftSpeed = speed + dry / viscous, timeConstant = inertia / viscous;
+            return driftSpeed * timeConstant * (1 - std::exp(-t / timeConstant)) - dry / viscous * t;
         };
-        const double untilStill = dry == 0 ? 1e300 : wet == 0 ? speed * inertia / dry : inertia / wet * std::log(1 + speed * wet / dry);
+        const double untilStill = dry == 0 ? 1e300 : viscous == 0 ? speed * inertia / dry : inertia / viscous * std::log(1 + speed * viscous / dry);
         double turned = 0, before = 0, off = 0;
         for (long i = 1; i <= stepsIn(6); ++i) {
             scene.world.step();
@@ -218,9 +211,8 @@ void testRunningDown() {
         const double speed = swinging.world.turningSpeed(0), angle = swinging.world.angle(0);
         swinging.world.step();
         if (speed == 0 || speed * swinging.world.turningSpeed(0) > 0) continue;
-        // At a turning point all that the weight has given since the last one went into the friction.
-        const double given = weight * (std::sin(angle) - std::sin(before)), taken = dry * std::fabs(angle - before);
-        CHECK_MSG(std::fabs(given - taken) < 0.002 * weight, "turn " + number(turns) + ": " + number(given) + " and not " + number(taken));
+        const double workOfWeight = weight * (std::sin(angle) - std::sin(before)), workOfFriction = dry * std::fabs(angle - before);
+        CHECK_MSG(std::fabs(workOfWeight - workOfFriction) < 0.002 * weight, "turn " + number(turns) + ": " + number(workOfWeight) + " and not " + number(workOfFriction));
         before = angle, ++turns;
     }
     CHECK_MSG(turns > 5, number(turns) + " turns");
@@ -268,7 +260,7 @@ void testWhirling() {
         const Vec3 way{random.between(-2, 2), 0, -random.between(1, 8)};
         if (isLoose) {
             scene.world.add(bodyOf(physics::floorBelow(), {}, {}, Motion::Still));
-            scene.letFall(0.1, {{0, 0, count * Planks::kLength + 0.1}, turnAlong({random.between(-0.3, 0.3), random.between(-1, 1), 0})}, way);
+            scene.addFalling(0.1, {{0, 0, count * Planks::kLength + 0.1}, turnAlong({random.between(-0.3, 0.3), random.between(-1, 1), 0})}, way);
         }
         while (static_cast<int>(scene.planks.size()) < count) {
             const double angle = scene.planks.empty() ? random.between(-3, 0) : random.between(-1.2, 1.2);
@@ -292,25 +284,25 @@ void testWhirling() {
     CHECK_MSG(gaining == 0, number(gaining) + " of " + number(kTries) + " gained, at most " + number(most) + " of what they had");
 }
 
-double gainOfFallingRow(int start, bool isOnBars) {
-    Random random(7919ULL * start);
+double gainOfFallingRow(int seed, bool isOnBars) {
+    Random random(7919ULL * seed);
     Planks scene(true);
     scene.material = {1100, 0.9, 0.75, 0.02};
     scene.world.add(bodyOf(physics::floorBelow(), {}, {}, Motion::Still));
-    const bool isBeside = random.next() < 0.5;
+    const bool areSideBySide = random.next() < 0.5;
     const int count = 2 + static_cast<int>(random.between(0, 4));
     const double length = random.between(0.2, 0.6), width = random.between(0.05, 0.12), thick = random.between(0.008, 0.04);
-    scene.size = isBeside ? Vec3{width, length, thick} : Vec3{length, width, thick};
+    scene.size = areSideBySide ? Vec3{width, length, thick} : Vec3{length, width, thick};
     for (int side : {-1, 1}) {
         if (!isOnBars) break;
-        const Vec3 at = isBeside ? Vec3{0, side * 0.35 * length, 0.025} : Vec3{side * 0.25 * count * length, 0, 0.025};
-        scene.world.add(bodyOf(box(isBeside ? Vec3{3, 0.05, 0.05} : Vec3{0.05, 3, 0.05}), {at, {}}, {}, Motion::Still));
+        const Vec3 at = areSideBySide ? Vec3{0, side * 0.35 * length, 0.025} : Vec3{side * 0.25 * count * length, 0, 0.025};
+        scene.world.add(bodyOf(box(areSideBySide ? Vec3{3, 0.05, 0.05} : Vec3{0.05, 3, 0.05}), {at, {}}, {}, Motion::Still));
     }
     const double along = count * scene.size.x, kg = scene.material.density * length * width * thick;
-    const double bent = random.between(0, 1.2), wild = random.next() < 0.5 ? 0 : 10;
+    const double maxAngle = random.between(0, 1.2), maxSpeed = random.next() < 0.5 ? 0 : 10;
     const Quat lean = turnAlong({random.between(-0.3, 0.3), random.between(-0.5, 0.5), 0});
-    scene.letFall(kg, {{-along / 2, 0, along * 0.7 + 0.15}, lean}, {0, 0, -random.between(2, 12)});
-    for (int i = 1; i < count; ++i) scene.hang(kg, {}, random.between(-bent, bent), random.between(-wild, wild));
+    scene.addFalling(kg, {{-along / 2, 0, along * 0.7 + 0.15}, lean}, {0, 0, -random.between(2, 12)});
+    for (int i = 1; i < count; ++i) scene.hang(kg, {}, random.between(-maxAngle, maxAngle), random.between(-maxSpeed, maxSpeed));
     const double atFirst = scene.energy();
     double least = atFirst, gained = 0;
     for (long k = stepsIn(2); k > 0; --k) {
@@ -327,17 +319,17 @@ void testFallingRows() {
         test(std::string("hinge friction: loose planks in a row that fall hard on ") + (isOnBars ? "two bars" : "the floor") + " gain no energy");
         int gaining = 0;
         double most = 0;
-        for (int start = 1; start <= kTries; ++start) {
-            const double gained = gainOfFallingRow(start, isOnBars);
+        for (int seed = 1; seed <= kTries; ++seed) {
+            const double gained = gainOfFallingRow(seed, isOnBars);
             gaining += gained > 0.001, most = std::max(most, gained);
         }
         CHECK_MSG(gaining == 0, number(gaining) + " of " + number(kTries) + " gained, at most " + number(most) + " of what they had");
     }
     for (bool isSetBack : {true, false}) {
         test(std::string("hinge friction: no row ") + (isSetBack ? "bursts when it is set back at the end of a step" : "gains energy bit by bit while it lies folded on itself and spins"));
-        for (int start : isSetBack ? std::vector<int>{2064, 2998, 10919, 19771} : std::vector<int>{5042, 6493, 13123, 17858}) {
-            const double gained = gainOfFallingRow(start, true);
-            CHECK_MSG(gained < 0.001, "row " + number(start) + " gained " + number(gained) + " of what it had");
+        for (int seed : isSetBack ? std::vector<int>{2064, 2998, 10919, 19771} : std::vector<int>{5042, 6493, 13123, 17858}) {
+            const double gained = gainOfFallingRow(seed, true);
+            CHECK_MSG(gained < 0.001, "row " + number(seed) + " gained " + number(gained) + " of what it had");
         }
     }
 }
