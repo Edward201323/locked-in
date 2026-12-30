@@ -243,7 +243,9 @@ void Ui::begin(int widthPixels, int heightPixels, double pixelsPerPoint, double 
         const bool isAtSamePlace = std::hypot(mouseX - clickedAtX_, mouseY - clickedAtY_) < kPointsBetweenTwoClicks;
         isSecondOfTwoClicks_ = isAtSamePlace && seconds - clickWasSeenAt_ < kSecondsBetweenTwoClicks;
         if (!isSecondOfTwoClicks_) labelOfClick_.clear();
-        clickedAtX_ = mouseX, clickedAtY_ = mouseY, clickedInFrame_ = frame_;
+        clickedAtX_ = mouseX;
+        clickedAtY_ = mouseY;
+        clickedInFrame_ = frame_;
     }
     if (clickedInFrame_ >= 0 && frame_ - clickedInFrame_ <= kFramesUntilSeen) clickWasSeenAt_ = seconds;
     held_ = held;
@@ -643,7 +645,8 @@ int Ui::segmentedChoice(double x, double y, double w, double h, const std::vecto
     std::vector<double> widths(labels.size(), (w - 2 * kEdge) / labels.size());
     std::vector<double> neededWidths;
     for (const std::string& label : labels) neededWidths.push_back(widthWithKey(label, theme::textSize) + 2 * kRoomAtSides);
-    if (*std::max_element(neededWidths.begin(), neededWidths.end()) > widths[0]) {  // Some would be cut: the short ones make room.
+    const bool longestWouldBeCut = *std::max_element(neededWidths.begin(), neededWidths.end()) > widths[0];
+    if (longestWouldBeCut) {
         const double spare = w - 2 * kEdge - std::accumulate(neededWidths.begin(), neededWidths.end(), 0.0);
         for (size_t i = 0; i < labels.size() && spare > 0; ++i) widths[i] = neededWidths[i] + spare / labels.size();
     }
@@ -1169,7 +1172,10 @@ void Ui::end() {
     focusesNextNumber_ = false;
     if (!isHeld()) numberPress_.reset();
     keys_ = {};
-    if (vertices_.empty()) return;
+    if (!vertices_.empty()) drawVertices();
+}
+
+void Ui::drawVertices() {
     glViewport(0, 0, widthPixels_, heightPixels_);
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);

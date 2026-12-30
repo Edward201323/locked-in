@@ -251,6 +251,7 @@ private:
     void iconOverWords(const Box& box, Icon kind, const std::string& words, Color ink);
     void labelWithKey(const Box& box, const std::string& label, double size, Color ink, Color keyInk, bool centred);
     void noteText(double x, double y, const std::string& words, double size);
+    void drawVertices();
     void drawBatch(const Batch& batch, size_t endVertex);
 
     bool addClickable(const std::string& label, bool hovered);
