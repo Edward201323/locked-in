@@ -151,15 +151,15 @@ private:
     struct Body {
         Motion motion = Motion::Free;
         Path path;
-        Pose givenAxes;  // The axes of its plan, in its own.
+        Pose planInBody;  // The axes of its plan, in its own.
         double mass = 0, inverseMass = 0;
         Vec3 inertia, inverseInertia;
-        bool turnsAlike = false;  // As a ball does, about any axis.
-        bool isRound = false;     // One cylinder whose ends are circles.
+        bool hasUniformInertia = false;  // As a ball does, about any axis.
+        bool isRoundCylinder = false;     // One cylinder whose ends are circles.
         Vec3 longAxis;            // Only if it is so long and thin that it spins far more easily about its length.
         double reach = 0, smallestSide = 0;
         int hinge = -1;   // On which it hangs.
-        int hangsOn = -1;  // The body on the other side of that.
+        int parentBody = -1;  // The body on the other side of that.
         bool isTreeBase = false;  // Hinges hang on it, and it on none, and it is free unless it is held.
         bool isHeld = false;      // It stands still only until it is let go.
         bool isOnPath = false;    // Because all hinges from there up are, and the base stands still.
@@ -171,7 +171,7 @@ private:
         Quat turnBefore;
         double stillSeconds = 0;
         bool isAsleep = false;
-        bool isAside = false;
+        bool isLeftOut = false;
     };
     struct PlacedPiece {
         int body = 0;
@@ -180,12 +180,12 @@ private:
         Mat3 turn;
         Material material;
     };
-    struct Push {
+    struct TouchPoint {
         uint32_t feature = 0;
         Vec3 armA, armB;  // From the centres of mass to the point.
         double gap = 0;
-        double pushed = 0;  // Newton seconds in one part of a step.
-        Vec3 rubbed;
+        double normalImpulse = 0;  // Newton seconds in one part of a step.
+        Vec3 frictionImpulse;
     };
     struct Contact {
         uint64_t pair = 0;
@@ -193,14 +193,14 @@ private:
         int bodyA = 0, bodyB = 0;
         Vec3 normal;
         double friction = 0, restitution = 0;
-        double rollingLever = 0;  // The most turning moment that resists rolling, for each newton that presses.
+        double rollingLeverMetres = 0;  // The most turning moment that resists rolling, for each newton that presses.
         bool isOnEdge = false;    // Or on a corner: nothing round touches.
-        Vec3 rolled;
+        Vec3 rollingImpulse;
         bool touches = false;
         bool presses = false;      // In the last step, or so far in this one.
-        int stops = 0;             // How many steps in a row were cut short, as the two went too deep.
+        int interruptedSteps = 0;             // How many steps in a row were cut short, as the two went too deep.
         double sinceSeconds = -1;  // Less than 0 if they have not pressed on each other yet.
-        Few<Push, ContactPoints::kMost> pushes;
+        Few<TouchPoint, ContactPoints::kMost> points;
     };
     struct Supply {
         PowerSupply plan;
@@ -209,15 +209,15 @@ private:
     struct NearPair {
         uint64_t pair = 0;
         double gap = 0;          // When it was last looked for.
-        double waysThen = 0;     // How far both had gone in this step by then.
-        bool hasParted = false;  // They were about to touch earlier in this step, and no longer are.
-        Vec3 partedAlong;
+        double travelAtSearch = 0;     // How far both had gone in this step by then.
+        bool hasSeparated = false;  // They were about to touch earlier in this step, and no longer are.
+        Vec3 separatedNormal;
     };
     // What a body touches is looked for as a step begins, and again within it once it has turned far.
-    struct Look {
+    struct SearchState {
         bool isDue = true;
-        double turned = 0;  // Radians, since the last one.
-        double way = 0;     // No point of it went farther since the step began.
+        double turnedRadians = 0;  // Radians, since the last one.
+        double maxTravel = 0;     // No point of it went farther since the step began.
     };
     bool isMoving(const Body& body) const {
         return body.motion == Motion::Free ? !body.isAsleep
@@ -234,45 +234,45 @@ private:
     // Of the hinges for which it is asked, those of each tree together.
     std::vector<Linkage> linkagesOf(const std::vector<int>& hinges);
     void placeOnHinges(const std::vector<int>& hinges);
-    void noteWhatIsOnPath();
+    void updateBodiesOnPath();
     void wakeTreeOn(int base);
     int treeOf(int body) const;  // By its base, which may stand still. A body without hinges is one of its own.
     bool areInsideEachOther(const std::pair<int, int>& trees, double metres) const;  // Deeper than that.
-    void tangle(int treeA, int treeB);
+    void letTreesPass(int treeA, int treeB);
     Nearest nearestOf(int bodyA, int bodyB) const;
     bool carries(int body, int base) const;
-    void leadApart();
-    bool isThrown(int baseOfTree, const std::vector<int>& things, bool hasWeight) const;
-    void keepOnlyWhatTouches(int baseOfTree, const std::vector<int>& things);
-    int inWayOfArmOnPath(int bodyA, int bodyB) const;  // The one of them that is, if it hangs on hinges as well. Or -1.
-    void giveWayToWhatTouches();
-    void letPassWhatIsCrushed();
-    void touchAgainOnceApart();
-    void aimAlongPaths();
-    void feedMotors();
+    void pushPassingThingsApart();
+    bool wouldThrow(int baseOfTree, const std::vector<int>& things, bool hasWeight) const;
+    void keepOnlyTouching(int baseOfTree, const std::vector<int>& things);
+    int bodyInWayOfArmOnPath(int bodyA, int bodyB) const;  // The one of them that is, if it hangs on hinges as well. Or -1.
+    void releaseTouchedJaws();
+    void letPassCrushedArms();
+    void endPassingOnceApart();
+    void setVelocitiesAlongPaths();
+    void updateSupplyVolts();
     std::vector<Moving> movingPieces() const;  // One for each of pieces_.
     std::vector<NearPair> pairsThatAreNear(const std::vector<Moving>& pieces) const;
-    double wayAhead(const Body& body) const;  // No point of it goes farther in a step, unless something pushes it.
-    void findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>& pieces, std::vector<Look>& looks, int part);
-    double farthestToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const;
+    double maxTravelInStep(const Body& body) const;  // No point of it goes farther in a step, unless something pushes it.
+    void findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>& pieces, std::vector<SearchState>& searches, int substep);
+    double maxGapToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const;
     bool findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
                      Contact& contact) const;
-    static void carryOver(const Contact& before, Contact& contact);
-    void wakeWhatIsTouched();
+    static void carryOverImpulses(const Contact& before, Contact& contact);
+    void wakeTouched();
     void wake(int body);
     // From that part of the step on, until a look is due or the step is over. Gives the part that comes next.
-    int moveBodies(int part, std::vector<Look>& looks);
-    void stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<double>& waysAhead);
-    void letSleep();
-    std::vector<int> groupsThatTouch() const;
+    int moveBodies(int substep, std::vector<SearchState>& searches);
+    void stopWhatPassedThrough(std::vector<NearPair>& pairs, const std::vector<double>& expectedTravels);
+    void putStillThingsToSleep();
+    std::vector<int> touchingGroups() const;
 
     Settings settings_;
     std::vector<Body> bodies_;
     std::vector<PlacedPiece> pieces_;
     std::vector<Contact> contacts_;  // Sorted by pair.
     std::vector<uint64_t> passing_;  // Pairs that never touch, sorted.
-    std::vector<std::pair<int, int>> tangled_;  // Trees that don't touch until they are apart.
-    std::vector<std::pair<int, int>> wedged_;
+    std::vector<std::pair<int, int>> passingTrees_;  // Trees that don't touch until they are apart.
+    std::vector<std::pair<int, int>> wedgedBodies_;
     std::vector<Hinge> hinges_;      // One comes after the one above it.
     std::vector<Supply> supplies_;
     long steps_ = 0;
@@ -292,7 +292,7 @@ public:
 
 private:
     World world_;
-    double shownShare_ = 1;  // Of the last step. More than 0 and at most 1.
+    double shownShareOfStep_ = 1;  // Of the last step. More than 0 and at most 1.
 };
 
 }
