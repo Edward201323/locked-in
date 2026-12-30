@@ -21,7 +21,7 @@ Mass massOf(const std::vector<Piece>& pieces) {
     for (const Piece& piece : pieces) {
         const Shape& shape = *piece.shape;
         const Mass own = ofDensity(piece.material.density, {shape.volume, shape.centreOfMass, shape.inertiaPerDensity});
-        mass = together(mass, movedBy(own, piece.pose));
+        mass = combined(mass, movedBy(own, piece.pose));
     }
     return mass;
 }
@@ -42,7 +42,7 @@ int World::add(const BodyPlan& plan) {
     if (plan.motion == Motion::Free) {
         const Mass mass = plan.mass ? *plan.mass : massOf(plan.pieces);
         const PrincipalAxes axes = principalAxesOf(mass.inertia);
-        body.planInBody = opposite(Pose{mass.centre, axes.turn});
+        body.planInBody = inverseOf(Pose{mass.centre, axes.turn});
         body.mass = mass.kg;
         body.inverseMass = 1 / mass.kg;
         body.inertia = axes.inertia;
@@ -59,7 +59,7 @@ int World::add(const BodyPlan& plan) {
         body.velocity = plan.velocity;
         body.spin = plan.spin;
     }
-    const Pose own = start * opposite(body.planInBody);
+    const Pose own = start * inverseOf(body.planInBody);
     body.position = body.positionBefore = own.position;
     body.turn = body.turnBefore = own.turn;
 
@@ -119,8 +119,8 @@ int World::addHinge(const HingePlan& plan) {
             if (other.baseBody == hinge.baseBody) hinge.firstHingeOfTree = other.firstHingeOfTree;
         }
     }
-    hinge.poseInParent = isInTree(a) ? a.planInBody * plan.inA : pose(plan.bodyA) * plan.inA;
-    hinge.bodyInHinge = opposite(b.planInBody * plan.inB);
+    hinge.poseInParent = isInTree(a) ? a.planInBody * plan.hingeInA : pose(plan.bodyA) * plan.hingeInA;
+    hinge.bodyInHinge = inverseOf(b.planInBody * plan.hingeInB);
     hinge.mass = b.mass;
     hinge.inertia = b.inertia;
     hinge.lowest = plan.lowest;
@@ -229,7 +229,7 @@ void World::updateBodiesOnPath() {
 void World::holdAt(int body, const Pose& pose) {
     Body& held = bodies_[body];
     if ((held.motion != Motion::Free && !held.isHeld) || held.hinge >= 0) return;
-    const Pose target = pose * opposite(held.planInBody);
+    const Pose target = pose * inverseOf(held.planInBody);
     held.motion = Motion::Still;
     held.isHeld = true;
     held.isAsleep = false;
@@ -328,7 +328,7 @@ void World::step() {
     setVelocitiesAlongPaths();
     endPassingOnceApart();
     pushPassingThingsApart();
-    std::vector<Moving> pieces = movingPieces();
+    std::vector<MovingShape> pieces = movingPieces();
     std::vector<NearPair> nearPairs = pairsThatAreNear(pieces);
     std::vector<double> expectedTravels;
     for (const Body& body : bodies_) expectedTravels.push_back(maxTravelInStep(body));
@@ -360,11 +360,11 @@ void World::setVelocitiesAlongPaths() {
         if (!body.path) continue;
         const Pose next = body.path((steps_ + 1) * kStepSeconds);
         body.velocity = (next.position - body.position) * kStepsPerSecond;
-        body.spin = wayBetween(body.turn, normalized(next.turn)) * kStepsPerSecond;
+        body.spin = rotationVectorBetween(body.turn, normalized(next.turn)) * kStepsPerSecond;
     }
 }
 
-Moving World::moving(const PlacedPiece& piece) const {
+MovingShape World::moving(const PlacedPiece& piece) const {
     const Body& body = bodies_[piece.body];
     const Mat3 turn = mat3Of(body.turn);
     return {{piece.shape.get(), body.position + turn * piece.position, turn * piece.turn}, body.position, body.velocity,
@@ -376,8 +376,8 @@ double World::maxTravelInStep(const Body& body) const {
     return (length(body.velocity) + length(body.spin) * body.reach) * kStepSeconds + fallMetres;
 }
 
-std::vector<Moving> World::movingPieces() const {
-    std::vector<Moving> moving;
+std::vector<MovingShape> World::movingPieces() const {
+    std::vector<MovingShape> moving;
     moving.reserve(pieces_.size());
     Mat3 turn;
     for (size_t i = 0; i < pieces_.size(); ++i) {

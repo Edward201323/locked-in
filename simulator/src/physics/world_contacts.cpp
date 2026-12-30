@@ -41,7 +41,7 @@ double allowedDepthOf(const Placed& a, const Placed& b) {
     return allowedDepth(std::min(a.shape->smallestSide, b.shape->smallestSide));
 }
 
-double separationSpeedAt(Vec3 normal, const Moving& a, Vec3 armA, const Moving& b, Vec3 armB) {
+double separationSpeedAt(Vec3 normal, const MovingShape& a, Vec3 armA, const MovingShape& b, Vec3 armB) {
     return dot(normal, b.velocity + cross(b.spin, armB) - a.velocity - cross(a.spin, armA));
 }
 
@@ -76,7 +76,7 @@ bool World::arePassing(int pieceA, int pieceB) const {
     return std::count(passingTrees_.begin(), passingTrees_.end(), trees) > 0;
 }
 
-std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<Moving>& pieces) const {
+std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<MovingShape>& pieces) const {
     std::vector<Bounds> all;
     all.reserve(pieces_.size());
     for (size_t i = 0; i < pieces_.size(); ++i) {
@@ -101,7 +101,8 @@ std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<Moving>& 
     return pairs;
 }
 
-void World::findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>& pieces, std::vector<SearchState>& searches, int substep) {
+void World::findContacts(std::vector<NearPair>& pairs, const std::vector<MovingShape>& pieces, std::vector<SearchState>& searches,
+                         int substep) {
     thread_local std::vector<Contact> reusedContacts;
     std::vector<Contact>& newContacts = reusedContacts;
     newContacts.clear();
@@ -185,8 +186,8 @@ void World::carryOverImpulses(const Contact& before, Contact& contact) {
     }
 }
 
-double World::secondsUntilBestSample(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing, double seconds,
-                                  const Nearest& closest, Corners& corners) {
+double World::secondsUntilBestSample(const MovingShape& a, const MovingShape& b, const Body& bodyA, const Body& bodyB, bool wasPressing,
+                                     double seconds, const Nearest& closest, StartingCorners& corners) {
     const Shape &shapeA = *a.placed.shape, &shapeB = *b.placed.shape;
     const double touchDistance = touchingGap(shapeA, shapeB);
     const double closingMetres = (dot(closest.normal, a.velocity - b.velocity) + a.maxCoreSpeedFromSpinAlong(closest.normal) +
@@ -208,7 +209,7 @@ double World::secondsUntilBestSample(const Moving& a, const Moving& b, const Bod
     return seconds / 2 * normalSpeed > maxTravel ? maxTravel / normalSpeed : seconds / 2;
 }
 
-bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
+bool World::findContact(NearPair& pair, const MovingShape& a, const MovingShape& b, const Contact* before, double seconds,
                         Contact& contact) const {
     contact.pair = pair.pair;
     contact.pieceA = static_cast<int>(pair.pair >> 32);
@@ -223,7 +224,7 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
     const double gapToMeet = maxGapToMeet(pieceA, pieceB, seconds);
     const double maxGap = gapToMeet + kSharpCornerOvershootPerMargin * (pieceA.shape->margin + pieceB.shape->margin);
     const bool wasPressing = before && before->presses;
-    Corners corners;
+    StartingCorners corners;
     Nearest closest = nearest(a.placed, b.placed, before ? before->normal : Vec3{0, 0, 0}, {maxGap, !wasPressing}, &corners);
     pair.gap = closest.gap;
     if (closest.gap > maxGap) return false;

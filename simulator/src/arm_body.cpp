@@ -118,7 +118,7 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
             plans[leader[link]].pieces.push_back({piece.shape, inBody[link] * piece.pose, piece.material});
         }
         const physics::Mass& own = robot.links[link].mass;
-        if (own.kg > 0) masses[leader[link]] = physics::together(masses[leader[link]], physics::movedBy(own, inBody[link]));
+        if (own.kg > 0) masses[leader[link]] = physics::combined(masses[leader[link]], physics::movedBy(own, inBody[link]));
     }
 
     ArmInWorld arm{-1, std::vector<int>(links, -1), std::vector<int>(robot.joints.size(), -1)};
@@ -143,8 +143,8 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
         physics::HingePlan hinge;
         hinge.bodyA = arm.bodyOfLink[joint.parent];
         hinge.bodyB = arm.bodyOfLink[joint.child];
-        hinge.inA = inBody[joint.parent] * physics::poseOf(joint.origin) * Pose{{}, turn};
-        hinge.inB = {{}, turn};
+        hinge.hingeInA = inBody[joint.parent] * physics::poseOf(joint.origin) * Pose{{}, turn};
+        hinge.hingeInB = {{}, turn};
         hinge.lowest = joint.lower - more.below * kRadiansPerDegree;
         hinge.highest = joint.upper + more.above * kRadiansPerDegree;
         hinge.angle = jointValues[i];

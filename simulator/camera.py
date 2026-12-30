@@ -42,7 +42,7 @@ def place_around_arm(state) -> tuple[float, float, float]:
 def link_poses(state: dict, key: str = "arm_pose") -> dict:
     import check_fk
     *turns, gripper = numbers(state, key)
-    return check_fk.expected([degrees(turn) for turn in turns] + [gripper])
+    return check_fk.link_poses([degrees(turn) for turn in turns] + [gripper])
 
 
 def camera_in_gripper_axes(state: dict, traced: str = "") -> list:

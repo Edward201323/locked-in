@@ -14,7 +14,7 @@ from play_on_arm import (
     TICKS_PER_DEGREE,
     Blocked,
     PatientDriver,
-    Quiet,
+    NeverFailingOutput,
     ServosRestarted,
     StopRequests,
     at_rest,
@@ -35,7 +35,7 @@ from play_on_arm import (
 )
 from stream_angles import HOST, JOINTS, PORT, Commands, find_port, open_bus
 
-EDIT_SPEED = 40
+EDIT_DEGREES_PER_SECOND = 40
 LOG = pathlib.Path(__file__).resolve().parent / "drive_arm.log"
 TRACK_SPACING_TICKS = round(2 * TICKS_PER_DEGREE)
 
@@ -79,7 +79,7 @@ class Goals:
 
 class SliderDriver(PatientDriver):
     def return_speed(self) -> float:
-        return EDIT_SPEED
+        return EDIT_DEGREES_PER_SECOND
 
 
 def update_track(track: list[list[int]], pose: list[int]) -> None:
@@ -102,7 +102,7 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
             if goals.done:
                 break
             if wanted is not None:
-                pose = step_toward(pose, to_ticks(wanted, driver.calibration), step_for(EDIT_SPEED))
+                pose = step_toward(pose, to_ticks(wanted, driver.calibration), step_for(EDIT_DEGREES_PER_SECOND))
             update_track(track, pose)
             driver.send(pose)
     except Blocked as error:
@@ -203,8 +203,8 @@ def main() -> int:
         write_log_line(log, f"---- session started {time.strftime('%Y-%m-%d')} ----")
     except OSError:
         log = None
-    sys.stdout, sys.stderr = Quiet(sys.stdout), Quiet(sys.stderr)
-    play_on_arm.LIVE = True
+    sys.stdout, sys.stderr = NeverFailingOutput(sys.stdout), NeverFailingOutput(sys.stderr)
+    play_on_arm.REPORT_PROGRESS = True
     if log:
         sys.stdout, sys.stderr = LoggedOutput(sys.stdout, log), LoggedOutput(sys.stderr, log)
     try:

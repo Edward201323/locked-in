@@ -205,7 +205,7 @@ double ArmCollision::selfPenetrationWithMarginMetres(const std::vector<Mat4>& li
     return kSelfMarginMetres - self_.nearest(linkPosesInArm, kSelfMarginMetres).distanceMetres;
 }
 
-std::vector<Vec3> ArmCollision::outlinePoints(const std::vector<double>& modelJoints) const {
+std::vector<Vec3> ArmCollision::outlinePointsInWorld(const std::vector<double>& modelJoints) const {
     const std::optional<Mat4> fromArm = worldFromArm();
     if (!fromArm) return {};
     const std::vector<Mat4> linkPosesInArm = forwardKinematics(arm_.robot, modelJoints);

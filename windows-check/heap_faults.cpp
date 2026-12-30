@@ -56,7 +56,7 @@ std::vector<Vec3> pointsOn(const Shape& shape) {
 }
 
 double depthInside(const Shape& of, const std::vector<Vec3>& points, const Pose& poseOf, const Shape& in, const Pose& poseIn) {
-    const Pose relative = opposite(poseIn) * poseOf;
+    const Pose relative = inverseOf(poseIn) * poseOf;
     const bool isInFloor = in.kind == Shape::Kind::Floor;
     if (!isInFloor && length(relative.position) > length(of.half) + length(in.half)) return 0;
     if (of.kind != Shape::Kind::Floor) {
@@ -77,7 +77,7 @@ double pokeMetres(const Shape& edges, const Pose& atEdges, const Shape& wall, co
     const bool onlyThrough = counted == PokesCounted::OnlyThroughOppositeSides;
     const double minDepth = onlyThrough ? std::max(0.0003, 0.4 * wall.smallestSide) : 0.0003;
     const double kMaxCosineOfOppositeSides = -0.7;
-    const Pose relative = opposite(atWall) * atEdges;
+    const Pose relative = inverseOf(atWall) * atEdges;
     const Mat3 turn = mat3Of(relative.turn);
     double most = 0;
     for (const Shape::Face& face : edges.faces) {
@@ -129,7 +129,7 @@ std::vector<HeapBody> bodiesOf(const HeapScene& heap) {
             body.pointsOfPieces.push_back(pointsOn(shape));
             body.smallestSide = std::min(body.smallestSide, shape.smallestSide);
             const Mass mass = ofDensity(piece.material.density, {shape.volume, shape.centreOfMass, shape.inertiaPerDensity});
-            body.mass = together(body.mass, movedBy(mass, piece.pose));
+            body.mass = combined(body.mass, movedBy(mass, piece.pose));
         }
         if (body.plan.mass) body.mass = *body.plan.mass;
         body.reach = length(thing.size) / 2;
@@ -207,7 +207,7 @@ void WallPassings::look(const World& world) {
     for (size_t h = 0; h < things_.size(); ++h) {
         const HeapThing& hollow = things_[h];
         if (!isHollow(hollow)) continue;
-        const Pose intoHollow = opposite(world.pose(static_cast<int>(h) + 1));
+        const Pose intoHollow = inverseOf(world.pose(static_cast<int>(h) + 1));
         const double rimHeight = hollow.size.z / 2 - hollow.wall;
         for (size_t k = 0; k < things_.size(); ++k) {
             if (isHollow(things_[k])) continue;

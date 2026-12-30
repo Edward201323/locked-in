@@ -406,7 +406,7 @@ void StepSolver::moveLinkages() {
             SolverBody& solverBody = solverBodies_[linkage.bodyOf(link)];
             const Pose moved = linkage.pose(link);
             solverBody.movedSinceSearch = solverBody.movedSinceSearch + moved.position - body.position;
-            solverBody.turnedSinceSearch = solverBody.turnedSinceSearch + wayBetween(body.turn, moved.turn);
+            solverBody.turnedSinceSearch = solverBody.turnedSinceSearch + rotationVectorBetween(body.turn, moved.turn);
             body.position = moved.position;
             body.turn = moved.turn;
         }
@@ -437,7 +437,7 @@ void StepSolver::rotate(Body& body, SolverBody& solverBody) const {
     }
     const Vec3 angularMomentum = tensorInRoom(mat3Of(body.turn), body.inertia) * solverBody.spin;
     const Quat turned = rotatedWithoutTorque(body.turn, angularMomentum, body.inverseInertia, kSubstepSeconds);
-    solverBody.turnedSinceSearch = solverBody.turnedSinceSearch + wayBetween(body.turn, turned);
+    solverBody.turnedSinceSearch = solverBody.turnedSinceSearch + rotationVectorBetween(body.turn, turned);
     body.turn = turned;
     solverBody.spin = tensorInRoom(mat3Of(body.turn), body.inverseInertia) * angularMomentum;
 }

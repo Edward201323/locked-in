@@ -65,7 +65,7 @@ struct Planks {
         HingePlan plan;
         plan.bodyA = planks.empty() ? post : planks.back();
         plan.bodyB = world.add(plank);
-        plan.inA = {{planks.empty() ? 0 : size.x, 0, 0}, kHingeAboutY}, plan.inB = {{}, kHingeAboutY};
+        plan.hingeInA = {{planks.empty() ? 0 : size.x, 0, 0}, kHingeAboutY}, plan.hingeInB = {{}, kHingeAboutY};
         plan.angle = angle, plan.speed = speed, plan.friction = friction;
         planks.push_back(plan.bodyB), masses.push_back(*plank.mass);
         hinges.push_back(world.addHinge(plan));
@@ -470,7 +470,7 @@ void testPushedDoor() {
     const int door = world.add(bodyOf(box({0.3, 0.01, 0.2}), {}, {600, 0, 0, 0}));
     HingePlan plan;
     plan.bodyA = post, plan.bodyB = door;
-    plan.inA = {kOutOfTheWay * -1, {}}, plan.inB = {{-0.16, 0, 0}, {}};
+    plan.hingeInA = {kOutOfTheWay * -1, {}}, plan.hingeInB = {{-0.16, 0, 0}, {}};
     plan.friction = friction;
     const int hinge = world.addHinge(plan);
     BodyPlan finger = bodyOf(ball({0.02, 0.02, 0.02}), {}, {1000, 0, 0, 0}, Motion::OnPath);
@@ -519,7 +519,7 @@ void testLooseBodies() {
     }
     HingePlan plan;
     plan.bodyA = bodies[0], plan.bodyB = bodies[1];
-    plan.inA = {{0.055, 0, 0}, {}}, plan.inB = {{-0.055, 0, 0}, {}};
+    plan.hingeInA = {{0.055, 0, 0}, {}}, plan.hingeInB = {{-0.055, 0, 0}, {}};
     plan.speed = 6, plan.friction = {0.001, 0.0001};
     const int hinge = world.addHinge(plan);
     const auto momentum = [&] {

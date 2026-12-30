@@ -228,7 +228,7 @@ const char* sectionName(Section section) {
 }
 
 void SceneControls::goToPreset(ViewPreset view) {
-    camera.goToPreset(view, collision.outlinePoints(armOnScreen.modelJoints));
+    camera.goToPreset(view, collision.outlinePointsInWorld(armOnScreen.modelJoints));
 }
 
 void SceneControls::lookFromWrist() {
@@ -249,7 +249,7 @@ void SceneControls::lookFromWristOf(int robot) {
 void SceneControls::goToOpenedScene() {
     const std::optional<SavedView> opened = editor.takeOpenedView();
     if (!opened) return;
-    camera.goTo(opened->camera, collision.outlinePoints(armOnScreen.modelJoints));
+    camera.goTo(opened->camera, collision.outlinePointsInWorld(armOnScreen.modelJoints));
     const int light = opened->light ? studio::lightRigNamed(*opened->light) : -1;
     if (light >= 0) lightRigIndex = light;
     physics.timeSpeed = opened->timeSpeed.value_or(physics.timeSpeed);

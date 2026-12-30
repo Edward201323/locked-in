@@ -232,11 +232,11 @@ bool stiffArmTips(double pan, double lift, double grams) {
     for (size_t link = 0; link < where.size(); ++link) {
         const physics::Pose pose = poseOf(where[link]);
         for (const Piece& piece : f.pieces.ofLink[link]) plan.pieces.push_back({piece.shape, pose * piece.pose, piece.material});
-        if (f.arm.robot.links[link].mass.kg > 0) mass = together(mass, movedBy(f.arm.robot.links[link].mass, pose));
+        if (f.arm.robot.links[link].mass.kg > 0) mass = combined(mass, movedBy(f.arm.robot.links[link].mass, pose));
     }
     if (grams > 0) {
         const double kg = grams / 1000, inertia = kg * 0.02 * 0.02 / 6;
-        mass = together(mass, movedBy({kg, {}, {{inertia, 0, 0}, {0, inertia, 0}, {0, 0, inertia}}}, poseOf(where[f.arm.tipLink])));
+        mass = combined(mass, movedBy({kg, {}, {{inertia, 0, 0}, {0, inertia, 0}, {0, 0, inertia}}}, poseOf(where[f.arm.tipLink])));
     }
     plan.mass = mass;
     plan.pose.position.z = -f.lowest;

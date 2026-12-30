@@ -11,7 +11,7 @@ import time
 from drive_arm import Goals
 from play_on_arm import limits, rest_pose, tell_the_sliders, to_angles
 from stream_angles import (
-    CALIBRATION,
+    CALIBRATION_FILE,
     GRIPPER_DEGREES,
     HOST,
     JOINTS,
@@ -130,15 +130,15 @@ def main() -> int:
         parser.error("give a name for the recording, or --no-save, not both")
     if sys.stdin.isatty():
         sys.exit("This is started by the simulator's menu, which sends it the poses to move to.")
-    if not CALIBRATION.exists():
-        sys.exit(f"No calibration at {CALIBRATION}, so the sliders' limits are unknown. Run streamer/calibrate_leader.py first.")
+    if not CALIBRATION_FILE.exists():
+        sys.exit(f"No calibration at {CALIBRATION_FILE}, so the sliders' limits are unknown. Run streamer/calibrate_leader.py first.")
     path = None
     if args.name:
         path = RECORDINGS / f"{args.name.removesuffix('.txt')}.txt"
         if path.exists():
             sys.exit(f"{path} already exists; pick another name.")
         path.parent.mkdir(parents=True, exist_ok=True)
-    count = record(path, json.loads(CALIBRATION.read_text()), Goals(), args.hz, args.udp_port, args.exact)
+    count = record(path, json.loads(CALIBRATION_FILE.read_text()), Goals(), args.hz, args.udp_port, args.exact)
     print(f"Saved {path} ({count} samples)" if path else "Finished.", flush=True)
     return 0
 

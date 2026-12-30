@@ -17,7 +17,7 @@ using namespace physics;
 const double kStep = World::kStepSeconds;
 const double kToleranceMetres = 1e-8;
 const double kHowEverFar = 1e300;
-const Wanted kRough{kHowEverFar, true};
+const SearchLimits kRough{kHowEverFar, true};
 
 enum class Side { Any, Flat, Edge, Round };
 
@@ -125,7 +125,7 @@ void testPairsWithKnownGap() {
     CHECK_MSG(roughTooFar.off < 1e-12, roughTooFar.text());
 }
 
-Moving thrown(const Placed& placed, Random& random, double speed, double spin) {
+MovingShape thrown(const Placed& placed, Random& random, double speed, double spin) {
     return {placed, placed.position, random.direction() * random.between(0, speed),
             random.direction() * random.between(0, spin)};
 }
@@ -136,13 +136,13 @@ void testReusedCorners() {
     WorstCase gapOff, roughTooFar, roughOff;
     for (int i = 0; i < 100000; ++i) {
         Pair pair = randomPair(random);
-        Corners corners;
+        StartingCorners corners;
         const Nearest before = nearest(pair.a, pair.b, {}, {kHowEverFar, i % 2 == 0}, &corners);
         const double seconds = kStep * random.next(), speed = i % 3 ? 2 : 20, spin = i % 5 ? 20 : 400;
         pair.a = thrown(pair.a, random, speed, spin).after(seconds);
         pair.b = thrown(pair.b, random, speed, spin).after(seconds);
         const Nearest fresh = nearest(pair.a, pair.b, before.normal);
-        Corners again = corners;
+        StartingCorners again = corners;
         const Nearest roughly = nearest(pair.a, pair.b, before.normal, kRough, &again);
         const Nearest found = nearest(pair.a, pair.b, before.normal, {}, &corners);
         gapOff.take(std::fabs(found.gap - fresh.gap), pair);
@@ -159,7 +159,7 @@ void testReusedCorners() {
 
 struct Approaching {
     NamedShape formA, formB;
-    Moving a, b;
+    MovingShape a, b;
     double allowedDepth;
 };
 
@@ -169,10 +169,10 @@ Approaching randomApproaching(Random& random, double speed, double spin) {
     const double reach = formA.shape->coreReach + formB.shape->coreReach;
     const auto randomTurn = [&] { return mat3Of(turnAlong(random.direction() * 3)); };
     const Placed placedA{formA.shape.get(), {}, randomTurn()};
-    const Moving a = thrown(placedA, random, speed / 4, spin);
+    const MovingShape a = thrown(placedA, random, speed / 4, spin);
     const Vec3 atB = way * (reach * random.between(0.2, 1) + speed * kStep * random.next());
     const Placed placedB{formB.shape.get(), atB, randomTurn()};
-    Moving b = thrown(placedB, random, speed / 4, spin);
+    MovingShape b = thrown(placedB, random, speed / 4, spin);
     b.velocity = b.velocity - way * speed;
     const double smallestSide = std::min(formA.shape->smallestSide, formB.shape->smallestSide);
     return {formA, formB, a, b, std::min(1e-4, 0.01 * smallestSide)};
@@ -208,7 +208,7 @@ void testMeeting() {
             const auto gapAt = [&](double time) {
                 return nearest(pair.a.after(time), pair.b.after(time), first.normal).gap;
             };
-            Corners corners;
+            StartingCorners corners;
             const double foundSeconds = timeOfMeeting(pair.a, pair.b, -pair.allowedDepth, kStep, first, corners);
             const double gap = gapAt(foundSeconds);
             deepest = std::max(deepest, -pair.allowedDepth - gap);

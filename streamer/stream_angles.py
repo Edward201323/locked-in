@@ -14,12 +14,12 @@ import time
 
 HOST, PORT = "127.0.0.1", 18400
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
-CALIBRATION = pathlib.Path(
+CALIBRATION_FILE = pathlib.Path(
     os.environ.get("SO101_CALIBRATION")
     or pathlib.Path.home() / ".cache/huggingface/lerobot/calibration/teleoperators/so_leader/my_leader_arm.json"
 )
 # Never put a newer calibration here: rest and old recordings count from this one, so the real arm would go to other poses.
-MEASURED_WITH = {
+REFERENCE_CALIBRATION = {
     joint: {"id": servo_id, "drive_mode": 0, "homing_offset": offset, "range_min": range_min, "range_max": range_max}
     for servo_id, (joint, offset, range_min, range_max) in enumerate(
         (
@@ -44,7 +44,7 @@ REPLAY_POLL_SECONDS = 0.02
 
 REST = [math.radians(a) for a in (1.6, -94.2, 96.7, 78.7, 86.4)] + [0.13]
 REST_TOLERANCE_DEGREES = 6
-RETURN_SPEED = 60
+RETURN_DEGREES_PER_SECOND = 60
 GRIPPER_DEGREES = 122
 
 
@@ -97,7 +97,7 @@ def reference_ends(joint: str, calibration: dict) -> tuple[int, int]:
     calibrated = calibration[joint]
     if joint == "wrist_roll":
         return calibrated["range_min"], calibrated["range_max"]
-    reference = MEASURED_WITH[joint]
+    reference = REFERENCE_CALIBRATION[joint]
     shift = tick_shift(reference, calibrated)
     return reference["range_min"] + shift, reference["range_max"] + shift
 
@@ -108,7 +108,7 @@ def connect(port: str, handshake: bool, calibration: dict | None = None):
 
     motors = {
         joint: Motor(
-            MEASURED_WITH[joint]["id"],
+            REFERENCE_CALIBRATION[joint]["id"],
             "sts3215",
             MotorNormMode.RANGE_0_100 if joint == "gripper" else MotorNormMode.DEGREES,
         )
@@ -130,7 +130,7 @@ def read_stored_calibration(bus) -> dict:
     )
     return {
         joint: {
-            "id": MEASURED_WITH[joint]["id"],
+            "id": REFERENCE_CALIBRATION[joint]["id"],
             "drive_mode": 0,
             "homing_offset": int(offsets[joint]),
             "range_min": int(lows[joint]),
@@ -145,9 +145,9 @@ def was_calibrated(calibration: dict) -> bool:
 
 
 def open_bus(port: str, handshake: bool = False):
-    if not CALIBRATION.exists():
-        sys.exit(f"No calibration at {CALIBRATION}. Run streamer/calibrate_leader.py first.")
-    saved = json.loads(CALIBRATION.read_text())
+    if not CALIBRATION_FILE.exists():
+        sys.exit(f"No calibration at {CALIBRATION_FILE}. Run streamer/calibrate_leader.py first.")
+    saved = json.loads(CALIBRATION_FILE.read_text())
     if handshake and not was_calibrated(saved):
         sys.exit("The arm was not moved, because it was never calibrated. Run streamer/calibrate_leader.py first.")
     bus = connect(port, handshake, saved)
@@ -287,7 +287,7 @@ def way_back(poses: list[list[float]], hz: float) -> list[list[float]]:
         home = REST
     degrees_per_unit = [math.degrees(1)] * 5 + [GRIPPER_DEGREES]
     farthest_degrees = max(abs(a - b) * degrees for a, b, degrees in zip(last, home, degrees_per_unit))
-    steps = math.ceil(farthest_degrees / RETURN_SPEED * (math.pi / 2) * hz)
+    steps = math.ceil(farthest_degrees / RETURN_DEGREES_PER_SECOND * (math.pi / 2) * hz)
     way = []
     for step in range(1, steps):
         eased = (1 - math.cos(math.pi * step / steps)) / 2

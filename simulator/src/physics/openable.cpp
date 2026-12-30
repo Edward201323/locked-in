@@ -45,7 +45,7 @@ void addHandle(Openable& plan, const Pose& at, const Material& material) {
 double maxWeightTorqueAt(const Pose& hinge, const std::vector<Piece>& turning) {
     const double kEarthGravity = 9.81;
     const Mass mass = massOf(turning);
-    const Vec3 toCentre = (opposite(hinge) * Pose{mass.centre, {}}).position;
+    const Vec3 toCentre = (inverseOf(hinge) * Pose{mass.centre, {}}).position;
     return mass.kg * kEarthGravity * std::hypot(toCentre.x, toCentre.y);
 }
 
@@ -57,7 +57,7 @@ Openable openable(const OpenableForm& form, const Material& material, Moves move
     plan.moving.pieces = {{box(form.front.size), form.front.at, material}};
     if (form.drawer) addPieces(plan.moving, bin(form.drawer->size, form.wall, material).pieces, form.drawer->at);
     addHandle(plan, form.handle, material);
-    plan.hinge.inA = plan.hinge.inB = form.hinge;
+    plan.hinge.hingeInA = plan.hinge.hingeInB = form.hinge;
     plan.hinge.slides = form.slides;
     plan.hinge.lowest = 0;
     plan.hinge.highest = form.highest;

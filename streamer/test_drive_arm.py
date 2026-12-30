@@ -86,8 +86,8 @@ def follow_two_moves():
         f" let go {test_play_on_arm.off_rest(bus)} ticks from rest, {len(bus.datagrams)} datagrams"
     )
     assert reached, "never got to the pose the sliders asked for"
-    assert max(steps) <= play_on_arm.step_for(drive_arm.EDIT_SPEED), "moved faster than the cap"
-    assert play_on_arm.RETURN_SPEED == 60, "play_on_arm.py's own return speed must be put back afterwards"
+    assert max(steps) <= play_on_arm.step_for(drive_arm.EDIT_DEGREES_PER_SECOND), "moved faster than the cap"
+    assert play_on_arm.RETURN_DEGREES_PER_SECOND == 60, "play_on_arm.py's own return speed must be put back afterwards"
     ranges = next(line for line in text.split("\n") if line.startswith("RANGES")).split()[1:]
     pose = next(line for line in text.split("\n") if line.startswith("POSE")).split()[1:]
     assert len(ranges) == 12 and len(pose) == 6, "the simulator needs both lines to draw the sliders"
@@ -115,7 +115,7 @@ def fold_to_rest_first():
         f"    folded to rest in {arrived / 60:.1f} s at up to {test_play_on_arm.speed_of(max(folding)):.0f} deg/s, "
         "then followed the sliders"
     )
-    assert max(folding) <= play_on_arm.step_for(play_on_arm.FOLD_SPEED) + 1, "folded to rest too fast"
+    assert max(folding) <= play_on_arm.step_for(play_on_arm.FOLD_DEGREES_PER_SECOND) + 1, "folded to rest too fast"
     assert [p for p in bus.sent if play_on_arm.farthest(p, ARM_RAISED) <= 2], "did not follow the sliders after folding"
 
     bus, code, clock, text = run(
@@ -276,7 +276,7 @@ def put_the_arm_away_when_the_simulator_is_gone():
     clock = test_play_on_arm.Clock()
     bus = test_play_on_arm.FakeBus(clock, REST)
     play_on_arm.time, play_on_arm.socket = clock, test_play_on_arm.FakeSocket()
-    with contextlib.redirect_stdout(drive_arm.Quiet(Gone())), contextlib.redirect_stderr(drive_arm.Quiet(Gone())):
+    with contextlib.redirect_stdout(drive_arm.NeverFailingOutput(Gone())), contextlib.redirect_stderr(drive_arm.NeverFailingOutput(Gone())):
         code = drive_arm.drive(bus, CAL, PretendSliders(clock, [(1.0, ARM_RAISED)], quit_at=5.0))
     assert code == 0 and not bus.torque and test_play_on_arm.off_rest(
         bus

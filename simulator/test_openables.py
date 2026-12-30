@@ -680,7 +680,7 @@ def changes_while_playing(check, root, port):
 
 def spot_on_line(degrees: float, away: float, aside: float) -> tuple:
     turn = math.radians(degrees)
-    x = arm_opens.SHOULDER + away * math.cos(turn) - aside * math.sin(turn)
+    x = arm_opens.SHOULDER_X + away * math.cos(turn) - aside * math.sin(turn)
     y = away * math.sin(turn) + aside * math.cos(turn)
     return x, y
 
@@ -746,7 +746,7 @@ def placed_pose(part: ShownPart, **how) -> arm_opens.Thing:
 
 
 def open_share(name: str, thing: arm_opens.Thing) -> float:
-    return thing.opens / (0.75 * (thing.size[0] - 2 * arm_opens.WALL - 0.001)) if name == DRAWER else thing.opens / 110
+    return thing.opens / (0.75 * (thing.size[0] - 2 * arm_opens.WALL_THICKNESS - 0.001)) if name == DRAWER else thing.opens / 110
 
 
 def write_world_recording(folder: pathlib.Path, world: str, recording: list) -> None:
@@ -789,7 +789,7 @@ def check_is_opened(check, name: str, thing: arm_opens.Thing, states: list, at_l
         if 0.1 * whole < share and pose_in_degrees(state)[5] < 0.06
     ]
     away = [
-        math.dist(openings_by_name(state)[name].of(bar), 100 * arm_opens.fingers(pose_in_degrees(state)[:5])[0])
+        math.dist(openings_by_name(state)[name].of(bar), 100 * arm_opens.fingertips(pose_in_degrees(state)[:5])[0])
         for state in while_it_opens
     ]
     half_a_bar_cm = 2.5

@@ -16,9 +16,9 @@ import unittest.mock
 
 import play_on_arm
 import stream_angles
-from stream_angles import HOST, JOINTS, MEASURED_WITH, PORT, parse_sample
+from stream_angles import HOST, JOINTS, REFERENCE_CALIBRATION, PORT, parse_sample
 
-CAL = MEASURED_WITH
+CAL = REFERENCE_CALIBRATION
 if "SO101_CALIBRATION" not in os.environ:
     pretend = tempfile.TemporaryDirectory()
     atexit.register(pretend.cleanup)
@@ -401,7 +401,7 @@ def check_after_a_new_calibration(rec):
                 unittest.mock.patch.object(play_on_arm, "find_port", lambda: "pretend arm"),
                 unittest.mock.patch.object(play_on_arm, "open_bus", open_pretend_bus),
                 unittest.mock.patch.object(play_on_arm, "play", play_nothing),
-                unittest.mock.patch.object(play_on_arm, "LIVE", False),
+                unittest.mock.patch.object(play_on_arm, "REPORT_PROGRESS", False),
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()),
             ):
@@ -487,8 +487,8 @@ def play_a_whole_recording(rec, track, glide, targets):
           f" {speed_of(max(back)):.0f} deg/s, arriving at {speed_of(max(back[-5:])):.0f} deg/s,"
           f" let go {off_rest(bus)} ticks from rest")
     assert (
-        max(outward) <= play_on_arm.step_for(play_on_arm.PLAY_SPEED)
-        and max(back) <= play_on_arm.step_for(play_on_arm.RETURN_SPEED)
+        max(outward) <= play_on_arm.step_for(play_on_arm.PLAY_DEGREES_PER_SECOND)
+        and max(back) <= play_on_arm.step_for(play_on_arm.RETURN_DEGREES_PER_SECOND)
     )
     assert max(back[-5:]) <= play_on_arm.step_for(play_on_arm.ARRIVE_SPEED + 6)
     error = max(
@@ -509,7 +509,7 @@ def play_one_that_ends_at_rest():
 def stop_with_ctrl_c(rec, track):
     bus, code, clock = run("C. Ctrl-C after 4 s", REST, rec, ctrl_c_at=[4.0])
     assert code == 1 and off_rest(bus) <= 2
-    assert max(steps_of(bus.sent)) <= play_on_arm.step_for(play_on_arm.PLAY_SPEED) + 3 * TICKS_PER_DEGREE
+    assert max(steps_of(bus.sent)) <= play_on_arm.step_for(play_on_arm.PLAY_DEGREES_PER_SECOND) + 3 * TICKS_PER_DEGREE
     played = next(k for k, pose in enumerate(bus.sent) if pose != track[k + 1])
     home = bus.sent[played:]
     arrived = next(k for k, pose in enumerate(home) if pose == REST)
@@ -524,7 +524,7 @@ def stop_with_ctrl_c(rec, track):
     )
     assert "Stopping early" in bus.output and "Back at rest." in bus.output
     assert not turns, f"{turns} turned round on the way home: it is retracing the recording"
-    assert max(steps_of(home)) <= play_on_arm.step_for(play_on_arm.FOLD_SPEED) + 1, "went home too fast"
+    assert max(steps_of(home)) <= play_on_arm.step_for(play_on_arm.FOLD_DEGREES_PER_SECOND) + 1, "went home too fast"
     assert arrived / 60 < 6, "took too long to get home"
 
     bus, code, clock = run("D. Ctrl-C after 4 s and again at 4.5 s", REST, rec, ctrl_c_at=[4.0, 4.5])
@@ -554,7 +554,7 @@ def glide_to_a_far_start():
     glide = len(play_on_arm.build_track(REST, [play_on_arm.to_ticks(far[0][1], CAL)], [0], 1)) - 2
     peak = speed_of(max(steps_of(bus.sent[:glide])))
     print(f"    reaches the start in {glide / 60:.1f} s, peak {peak:.0f} deg/s")
-    assert code == 0 and off_rest(bus) <= 2 and peak <= play_on_arm.GLIDE_SPEED + 3
+    assert code == 0 and off_rest(bus) <= 2 and peak <= play_on_arm.GLIDE_DEGREES_PER_SECOND + 3
 
 
 def hold_still():
@@ -590,7 +590,7 @@ def fold_to_rest_first():
     print(f"    folded to rest in {arrived / 60:.1f} s at up to {speed_of(max(folding)):.0f} deg/s; let go"
           f" {play_on_arm.farthest(bus.released_at, rest)} ticks from rest")
     assert code == 0 and "Folding it there first" in bus.output
-    assert max(folding) <= play_on_arm.step_for(play_on_arm.FOLD_SPEED) + 1, "folded to rest too fast"
+    assert max(folding) <= play_on_arm.step_for(play_on_arm.FOLD_DEGREES_PER_SECOND) + 1, "folded to rest too fast"
     assert play_on_arm.farthest(
         bus.released_at,
         rest,
@@ -598,9 +598,9 @@ def fold_to_rest_first():
 
 
 def report_to_the_menu(rec, whole_run):
-    play_on_arm.LIVE = True
+    play_on_arm.REPORT_PROGRESS = True
     bus, code, clock = run("N. Whole recording again, reporting to the menu", REST, rec)
-    play_on_arm.LIVE = False
+    play_on_arm.REPORT_PROGRESS = False
     said = [line.split() for line in bus.output.splitlines()]
     volts = [words for words in said if words[:1] == ["SUPPLY"]]
     places = [(float(words[1]), float(words[2])) for words in said if words[:1] == ["AT"]]

@@ -18,16 +18,16 @@ class Friction {
 public:
     void add(PointsOfTouch touch, double signOnSecond) { parts_.push_back({touch, signOnSecond}); }
     double shareOfMost() const {
-        Vec3 middle, rubNewtons;
+        Vec3 middle, frictionNewtons;
         double pushes = 0, most = 0, hardest = 0;
         Vec3 axis;
         forEach([&](const physics::PressedPoint& point, double signOnSecond) {
-            middle = middle + point.point * point.pushNewtons;
-            rubNewtons = rubNewtons + point.rubNewtons * signOnSecond;
-            pushes += point.pushNewtons;
-            most += point.friction * point.pushNewtons;
-            if (point.pushNewtons > hardest) {
-                hardest = point.pushNewtons;
+            middle = middle + point.point * point.normalNewtons;
+            frictionNewtons = frictionNewtons + point.frictionNewtons * signOnSecond;
+            pushes += point.normalNewtons;
+            most += point.friction * point.normalNewtons;
+            if (point.normalNewtons > hardest) {
+                hardest = point.normalNewtons;
                 axis = point.normal;
             }
         });
@@ -35,10 +35,10 @@ public:
         double turning = 0, mostTurning = 0;
         forEach([&](const physics::PressedPoint& point, double signOnSecond) {
             const Vec3 leverArm = cross(axis, point.point - middle);
-            turning += dot(leverArm, point.rubNewtons) * signOnSecond;
-            mostTurning += length(leverArm) * point.friction * point.pushNewtons;
+            turning += dot(leverArm, point.frictionNewtons) * signOnSecond;
+            mostTurning += length(leverArm) * point.friction * point.normalNewtons;
         });
-        return std::min(std::hypot(most > 0 ? length(rubNewtons) / most : 1, mostTurning > 0 ? turning / mostTurning : 0), 1.0);
+        return std::min(std::hypot(most > 0 ? length(frictionNewtons) / most : 1, mostTurning > 0 ? turning / mostTurning : 0), 1.0);
     }
 
 private:
@@ -57,8 +57,8 @@ bool isSliding(PointsOfTouch touch) {
     const double kFastestCreepMetresPerSecond = 0.002;
     double way = 0, pushes = 0;
     for (Points point = touch.first; point != touch.last; ++point) {
-        way += length(point->slides) * point->pushNewtons;
-        pushes += point->pushNewtons;
+        way += length(point->slidingVelocity) * point->normalNewtons;
+        pushes += point->normalNewtons;
     }
     Friction own;
     own.add(touch, 1);
@@ -81,9 +81,9 @@ PartTouch touchFrom(PointsOfTouch range, const std::vector<BodyOwner>& ownerOfBo
     PartTouch touch;
     Vec3 middle, push;
     for (Points point = range.first; point != range.last; ++point) {
-        touch.pressNewtons += point->pushNewtons;
-        middle = middle + point->point * point->pushNewtons;
-        push = push + point->normal * point->pushNewtons + point->rubNewtons;
+        touch.pressNewtons += point->normalNewtons;
+        middle = middle + point->point * point->normalNewtons;
+        push = push + point->normal * point->normalNewtons + point->frictionNewtons;
     }
     touch.at = middle * (1 / touch.pressNewtons);
     const BodyOwner &a = ownerOfBody[range.first->bodyA], &b = ownerOfBody[range.first->bodyB];

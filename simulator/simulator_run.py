@@ -79,8 +79,8 @@ parser.add_argument("session")
 parser.add_argument("--udp-port", type=int)
 parser.add_argument("--from-anywhere", action="store_true")
 args = parser.parse_args()
-sys.stdout, sys.stderr = P.Quiet(sys.stdout), P.Quiet(sys.stderr)
-P.LIVE = True
+sys.stdout, sys.stderr = P.NeverFailingOutput(sys.stdout), P.NeverFailingOutput(sys.stderr)
+P.REPORT_PROGRESS = True
 P.RECORDINGS = pathlib.Path(__file__).resolve().parent / "recordings"
 samples = load_session(P.recording_file(args.session))
 print("Recording: " + args.session)
@@ -102,8 +102,8 @@ class Now:
 parser = argparse.ArgumentParser()
 parser.add_argument("--udp-port", type=int)
 args = parser.parse_args()
-sys.stdout, sys.stderr = D.Quiet(sys.stdout), D.Quiet(sys.stderr)
-P.LIVE = True
+sys.stdout, sys.stderr = D.NeverFailingOutput(sys.stdout), D.NeverFailingOutput(sys.stderr)
+P.REPORT_PROGRESS = True
 sys.exit(D.drive(T.FakeBus(Now(), T.REST), T.CAL, D.Goals(), args.udp_port))
 """,
 }

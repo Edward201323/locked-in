@@ -168,7 +168,7 @@ private:
         const physics::HingePlan& hinge = thing.plan.hinge;
         const physics::Pose motion =
             hinge.slides ? physics::Pose{{0, 0, opened}, {}} : physics::Pose{{}, physics::turnAlong({0, 0, opened})};
-        return thing.stands * hinge.inA * motion * opposite(hinge.inB) * thing.plan.handle;
+        return thing.stands * hinge.hingeInA * motion * inverseOf(hinge.hingeInB) * thing.plan.handle;
     }
 
     static double smooth(double share) {

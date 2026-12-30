@@ -170,7 +170,7 @@ std::vector<Watched> watch(const World& world, const std::vector<int>& bodies) {
     std::vector<Watched> all;
     for (int body : bodies) {
         Watched one{body, {}, world.pose(body).position.z};
-        const Pose back = opposite(world.pose(body));
+        const Pose back = inverseOf(world.pose(body));
         for (int i = 0; i < world.pieceCount(); ++i) {
             if (world.bodyOfPiece(i) != body) continue;
             const Placed placed = world.placed(i);
@@ -244,7 +244,7 @@ public:
         for (size_t link = 0; link < robot.links.size(); ++link) {
             if (robot.links[link].mass.kg <= 0) continue;
             const Pose at = armFiles().onFloor * physics::poseOf(poses[link]);
-            links_.push_back({arm.bodyOfLink[link], opposite(world.pose(arm.bodyOfLink[link])) * at, robot.links[link].mass});
+            links_.push_back({arm.bodyOfLink[link], inverseOf(world.pose(arm.bodyOfLink[link])) * at, robot.links[link].mass});
             kg_ += robot.links[link].mass.kg;
         }
     }
@@ -459,9 +459,9 @@ Outcome lidShuts(int seed, double speed, bool isFrameAnchored, const Look& look)
             Vec3{size.x / 2 - far * std::cos(up), random.between(-0.45, 0.45) * size.y, size.z - wall + far * std::sin(up)},
             randomTurn(random)};
         const int thing = world.add(bodyOf(shape, at, physicsOf(*kMadeOf[static_cast<int>(random.between(0, 5))])));
-        const Pose lidAtStart = opposite(world.pose(hinge.bodyB)) * at;
+        const Pose lidAtStart = inverseOf(world.pose(hinge.bodyB)) * at;
         if (gapBetween(world, {thing}, {0, hinge.bodyA, hinge.bodyB}) < 0.001 || lidAtStart.position.z > form.front.at.position.z) continue;
-        const auto inLid = [&] { return (opposite(world.pose(hinge.bodyB)) * world.pose(thing)).position - form.front.at.position; };
+        const auto inLid = [&] { return (inverseOf(world.pose(hinge.bodyB)) * world.pose(thing)).position - form.front.at.position; };
         Vec3 before = inLid();
         Outcome outcome;
         for (long i = 0; i < stepsIn(0.5); ++i) {

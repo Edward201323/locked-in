@@ -147,7 +147,7 @@ void testCollisionWithoutArm(const ArmAndScene& with, SceneLayout& layout, ArmCo
     CHECK(!collision.worldFromArm() && !collision.surfacePenetrationMetres(linkPoses));
     CHECK(collision.penetrationWithMarginMetres(folded) > 1);
     CHECK(!collision.wouldHitArm(with.layout, folded));
-    CHECK(collision.outlinePoints(folded).empty());
+    CHECK(collision.outlinePointsInWorld(folded).empty());
 }
 
 void testArmLostWhileDriven(const std::string& folder, const ArmAndScene& with, SceneLayout& layout,

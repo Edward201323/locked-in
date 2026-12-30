@@ -14,7 +14,7 @@ from stream_angles import (
     HOST,
     JOINTS,
     LEROBOT_TICKS_PER_TURN,
-    MEASURED_WITH,
+    REFERENCE_CALIBRATION,
     PORT,
     RECORDINGS,
     REST,
@@ -29,10 +29,10 @@ from stream_angles import (
 
 TICKS_PER_DEGREE = TICKS_PER_TURN / 360
 CONTROL_HZ = 60
-PLAY_SPEED = 120
-GLIDE_SPEED = 45
-FOLD_SPEED = 30
-RETURN_SPEED = 60
+PLAY_DEGREES_PER_SECOND = 120
+GLIDE_DEGREES_PER_SECOND = 45
+FOLD_DEGREES_PER_SECOND = 30
+RETURN_DEGREES_PER_SECOND = 60
 ARRIVE_SPEED = 10
 MARGIN_TICKS = 20
 REST_TOLERANCE_TICKS = round(6 * TICKS_PER_DEGREE)
@@ -56,7 +56,7 @@ REST_MOTORS_SECONDS = 1.5
 SETTLE_TICKS = 6
 MAX_ARRIVAL_SECONDS = 3.0
 MAKERS_ON_THE_ARM_ITSELF = {"hand", "sliders"}
-LIVE = False
+REPORT_PROGRESS = False
 
 
 class Blocked(Exception):
@@ -93,7 +93,7 @@ def may_move_arm(path: pathlib.Path) -> bool:
 
 
 # Without this, printing to a simulator that has quit would fail and leave the motors on.
-class Quiet:
+class NeverFailingOutput:
     def __init__(self, stream) -> None:
         self.stream = stream
 
@@ -179,12 +179,12 @@ def glide_path(start: list[int], end: list[int], speed: float) -> list[list[int]
 
 
 def build_track(home: list[int], targets: list[list[int]], offsets: list[float], speed: float) -> list[list[int]]:
-    track = [home] + glide_path(home, targets[0], GLIDE_SPEED)
+    track = [home] + glide_path(home, targets[0], GLIDE_DEGREES_PER_SECOND)
     step = 0
     while True:
         recording_seconds = step / CONTROL_HZ * speed
         target = targets[max(0, bisect.bisect_right(offsets, recording_seconds) - 1)]
-        track.append(step_toward(track[-1], target, step_for(PLAY_SPEED)))
+        track.append(step_toward(track[-1], target, step_for(PLAY_DEGREES_PER_SECOND)))
         if recording_seconds >= offsets[-1] and track[-1] == target:
             return track
         step += 1
@@ -217,7 +217,7 @@ class Driver:
             self.socket = None
 
     def return_speed(self) -> float:
-        return RETURN_SPEED
+        return RETURN_DEGREES_PER_SECOND
 
     def read(self) -> list[int]:
         read_at = time.time()
@@ -309,7 +309,7 @@ class PatientDriver(Driver):
         self.steps_sent += 1
         if self.log and self.steps_sent % CONTROL_HZ == 0:
             write_log_line(self.log, self.describe())
-        if LIVE and self.steps_sent % (CONTROL_HZ // 2) == 0 and self.volts is not None:
+        if REPORT_PROGRESS and self.steps_sent % (CONTROL_HZ // 2) == 0 and self.volts is not None:
             print(f"SUPPLY {self.volts:.1f} {self.lowest_volts:.1f}", flush=True)
             if self.playback_place:
                 recording_seconds, duration = self.playback_place
@@ -365,7 +365,7 @@ def at_rest(pose: list[int], calibration: dict) -> bool:
 
 
 def rest_pose(calibration: dict) -> list[int]:
-    return convert_ticks(to_ticks(REST, MEASURED_WITH), MEASURED_WITH, calibration)
+    return convert_ticks(to_ticks(REST, REFERENCE_CALIBRATION), REFERENCE_CALIBRATION, calibration)
 
 
 def made_with(path: pathlib.Path) -> dict:
@@ -378,8 +378,8 @@ def made_with(path: pathlib.Path) -> dict:
                     calibration = json.loads(line.removeprefix("# calibration: "))
                 except ValueError:
                     sys.exit(f"The calibration in the first lines of {path} cannot be read, so its poses are not known. The arm was not moved.")
-                return calibration if set(JOINTS) <= set(calibration) else MEASURED_WITH
-    return MEASURED_WITH
+                return calibration if set(JOINTS) <= set(calibration) else REFERENCE_CALIBRATION
+    return REFERENCE_CALIBRATION
 
 
 def on_this_arm(samples: list[tuple[float, list[float]]], before: dict, now: dict) -> list[tuple[float, list[float]]]:
@@ -412,7 +412,7 @@ def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopReq
 
 def fold_to_rest(driver: PatientDriver, start: list[int], calibration: dict, stop: StopRequests) -> list[int] | None:
     rest = rest_pose(calibration)
-    path = [start] + glide_path(start, rest, FOLD_SPEED)
+    path = [start] + glide_path(start, rest, FOLD_DEGREES_PER_SECOND)
     was_patient, driver.patient = driver.patient, True
     try:
         sent, error = follow_patiently(driver, path, stop, "folding to rest")
@@ -429,7 +429,7 @@ def fold_to_rest(driver: PatientDriver, start: list[int], calibration: dict, sto
 def go_straight_home(driver: PatientDriver, home: list[int], stop: StopRequests) -> bool:
     here = driver.read()
     driver.steps_behind = 0
-    path = [here] + glide_path(here, home, FOLD_SPEED)
+    path = [here] + glide_path(here, home, FOLD_DEGREES_PER_SECOND)
     was_patient, driver.patient = driver.patient, True
     try:
         _, error = follow_patiently(driver, path, stop, "going back to rest")
@@ -683,9 +683,9 @@ def main() -> int:
     if not 0 < args.speed <= 1:
         parser.error("--speed must be above 0 and at most 1")
     if not sys.stdout.isatty():
-        global LIVE
-        sys.stdout, sys.stderr = Quiet(sys.stdout), Quiet(sys.stderr)
-        LIVE = True
+        global REPORT_PROGRESS
+        sys.stdout, sys.stderr = NeverFailingOutput(sys.stdout), NeverFailingOutput(sys.stderr)
+        REPORT_PROGRESS = True
 
     path = recording_file(args.session)
     if not may_move_arm(path):

@@ -11,7 +11,7 @@ struct Mass {
 };
 
 Mass ofDensity(double kgPerCubicMetre, const Mass& massPerDensity);
-Mass together(const Mass& a, const Mass& b);
+Mass combined(const Mass& a, const Mass& b);
 Mass movedBy(const Mass& mass, const Pose& pose);
 Mass stretched(const Mass& mass, Vec3 stretch);
 

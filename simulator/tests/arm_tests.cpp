@@ -385,7 +385,7 @@ struct GripperWithBox {
         scene.world.add(plate);
     }
     Vec3 positionInGripper() const {
-        return (opposite(scene.world.pose(gripperBody)) * scene.world.pose(box)).position;
+        return (inverseOf(scene.world.pose(gripperBody)) * scene.world.pose(box)).position;
     }
     double forceOfFinger(int finger) const {
         double newtons = 0;

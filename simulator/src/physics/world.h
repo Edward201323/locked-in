@@ -42,7 +42,7 @@ struct BodyPlan {
 
 struct HingePlan {
     int bodyA = 0, bodyB = 0;
-    Pose inA, inB;
+    Pose hingeInA, hingeInB;
     bool slides = false;
     double lowest = -std::numeric_limits<double>::infinity(), highest = std::numeric_limits<double>::infinity();
     double angle = 0, speed = 0;
@@ -70,10 +70,10 @@ struct Touch {
 struct PressedPoint {
     int bodyA = 0, bodyB = 0;
     Vec3 point, normal;
-    double pushNewtons = 0;
-    Vec3 rubNewtons;
+    double normalNewtons = 0;
+    Vec3 frictionNewtons;
     double friction = 0;
-    Vec3 slides;
+    Vec3 slidingVelocity;
 };
 
 class World {
@@ -205,7 +205,7 @@ private:
     static bool canBePushed(const Body& body) { return body.motion == Motion::Free && !body.isOnPath; }
     bool givesWay(const Body& body) const { return body.hinge >= 0 && hinges_[body.hinge].givesWay; }
     static bool isSlender(const Body& body) { return dot(body.longAxis, body.longAxis) > 0; }
-    Moving moving(const PlacedPiece& piece) const;
+    MovingShape moving(const PlacedPiece& piece) const;
 
     std::vector<Linkage> linkagesOf(const std::vector<int>& hinges);
     void placeOnHinges(const std::vector<int>& hinges);
@@ -225,17 +225,18 @@ private:
     void endPassingOnceApart();
     void setVelocitiesAlongPaths();
     void updateSupplyVolts();
-    std::vector<Moving> movingPieces() const;
+    std::vector<MovingShape> movingPieces() const;
     bool mayMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB) const;
     bool arePassing(int pieceA, int pieceB) const;
-    std::vector<NearPair> pairsThatAreNear(const std::vector<Moving>& pieces) const;
+    std::vector<NearPair> pairsThatAreNear(const std::vector<MovingShape>& pieces) const;
     double maxTravelInStep(const Body& body) const;
-    void findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>& pieces, std::vector<SearchState>& searches, int substep);
+    void findContacts(std::vector<NearPair>& pairs, const std::vector<MovingShape>& pieces, std::vector<SearchState>& searches,
+                      int substep);
     double maxGapToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const;
-    bool findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
+    bool findContact(NearPair& pair, const MovingShape& a, const MovingShape& b, const Contact* before, double seconds,
                      Contact& contact) const;
-    static double secondsUntilBestSample(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing,
-                                      double seconds, const Nearest& closest, Corners& corners);
+    static double secondsUntilBestSample(const MovingShape& a, const MovingShape& b, const Body& bodyA, const Body& bodyB, bool wasPressing,
+                                      double seconds, const Nearest& closest, StartingCorners& corners);
     static void carryOverImpulses(const Contact& before, Contact& contact);
     void wakeTouched();
     void wake(int body);

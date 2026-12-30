@@ -97,7 +97,7 @@ def carrying_then_opening(rests: float = 0.8) -> tuple[list, dict]:
     last, begins = keys[-1][1], samples[-1][0]
     opened, (let_go,) = arm_opens.opening([CABINET_WITH_DOOR], last, before=0.2, by_hand=True)
     begun = sum(lasts for lasts, _ in keys)
-    moments |= {"door opened": begun + let_go - arm_opens.SECONDS["let_go"] - 0.2, "door let go": begun + let_go}
+    moments |= {"door opened": begun + let_go - arm_opens.STEP_SECONDS["let_go"] - 0.2, "door let go": begun + let_go}
     samples += [(begins + (n + 1) / SAMPLES_PER_SECOND, opened[n // 2][1]) for n in range(2 * len(opened))]
     return with_tremor(samples), moments
 
@@ -111,7 +111,7 @@ def install_pretend_hand(folder: pathlib.Path, samples: list) -> None:
 
 
 def write_grip_world(folder: pathlib.Path, name: str) -> None:
-    turn = math.degrees(math.atan2(TAKEN_FROM[1], TAKEN_FROM[0] - arm_opens.SHOULDER))
+    turn = math.degrees(math.atan2(TAKEN_FROM[1], TAKEN_FROM[0] - arm_opens.SHOULDER_X))
     write_scene(folder, name, [
         box_xml("box", (BOX_SIDE_METRES,) * 3, TAKEN_FROM, turn=(0, 0, turn)),
         opening_xml(

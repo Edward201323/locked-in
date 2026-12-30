@@ -589,7 +589,7 @@ def an_arm_is_posed(check, root, port):
         all(run[name]["arm_pose"] == run["start"]["arm_pose"] for name in run.states),
         run["low"]["arm_pose"],
     )
-    links = check_fk.expected(now["low"][TWO])
+    links = check_fk.link_poses(now["low"][TWO])
     check(
         "it does not go into the table",
         min(link[2, 3] for name, link in links.items() if name in ("gripper_frame_link", "gripper_link")) > -0.002,
@@ -623,7 +623,7 @@ def the_wrist_view_goes_round(check, root, port):
     check.ran_clean(run)
 
     def eye_seen_from_gripper(state: dict, name: str):
-        gripper = base_pose(state, name) @ check_fk.expected(poses_in_degrees(state)[name])["gripper_link"]
+        gripper = base_pose(state, name) @ check_fk.link_poses(poses_in_degrees(state)[name])["gripper_link"]
         return np.linalg.inv(gripper) @ np.array([*numbers(state, "eye"), 1])
 
     first_eye = list(eye_seen_from_gripper(run["one"], ONE)[:3])

@@ -59,17 +59,17 @@ BodyPlan stillBodyThatTouchesNothing(const Pose& pose) {
     return plan;
 }
 
-HingePlan hingePlan(int bodyA, int bodyB, const Pose& inA = {}, const Pose& inB = {}) {
+HingePlan hingePlan(int bodyA, int bodyB, const Pose& hingeInA = {}, const Pose& hingeInB = {}) {
     HingePlan plan;
     plan.bodyA = bodyA;
     plan.bodyB = bodyB;
-    plan.inA = inA;
-    plan.inB = inB;
+    plan.hingeInA = hingeInA;
+    plan.hingeInB = hingeInB;
     return plan;
 }
 
-HingePlan slidePlan(int bodyA, int bodyB, const Pose& inA = {}, const Pose& inB = {}) {
-    HingePlan plan = hingePlan(bodyA, bodyB, inA, inB);
+HingePlan slidePlan(int bodyA, int bodyB, const Pose& hingeInA = {}, const Pose& hingeInB = {}) {
+    HingePlan plan = hingePlan(bodyA, bodyB, hingeInA, hingeInB);
     plan.slides = true;
     return plan;
 }
@@ -96,8 +96,8 @@ struct Mechanism {
     double worstHingeError() const {
         double worst = 0;
         for (const HingePlan& plan : plans) {
-            const Pose a = world.pose(plan.bodyA) * plan.inA, b = world.pose(plan.bodyB) * plan.inB;
-            const Vec3 axis = mat3Of(a.turn).z, apart = b.position - a.position, turned = wayBetween(a.turn, b.turn);
+            const Pose a = world.pose(plan.bodyA) * plan.hingeInA, b = world.pose(plan.bodyB) * plan.hingeInB;
+            const Vec3 axis = mat3Of(a.turn).z, apart = b.position - a.position, turned = rotationVectorBetween(a.turn, b.turn);
             const auto acrossAxis = [&](Vec3 v) { return v - axis * dot(axis, v); };
             const double metres = length(plan.slides ? acrossAxis(apart) : apart);
             const double radians = length(plan.slides ? turned : acrossAxis(turned));
@@ -190,7 +190,7 @@ void testDrawerSlidesDownSlope() {
             const double way = 0.3 + kGravity * std::sin(degrees * kRadiansPerDegree) / 2;
             CHECK_VEC(mechanism.world.pose(drawer).position - start, downhill * way, 1e-6 * way);
             CHECK_NEAR(mechanism.world.angle(slide), 0.05 + way, 1e-6 * way);
-            CHECK_VEC(wayBetween(slope, mechanism.world.pose(drawer).turn), Vec3{}, 1e-12);
+            CHECK_VEC(rotationVectorBetween(slope, mechanism.world.pose(drawer).turn), Vec3{}, 1e-12);
             CHECK(mechanism.worstHingeError() < 1e-12);
         }
     }
@@ -543,7 +543,7 @@ void testMotorMovesLooseCabinetBack() {
         const double opened = mechanism.world.angle(slide);
         CHECK_NEAR(opened, 0.1, 1e-4);
         CHECK_VEC(mechanism.world.pose(frame).position, (Vec3{-opened * kg / (kg + kFrameKg), 0, 0}), 1e-9);
-        CHECK_VEC(wayBetween({}, mechanism.world.pose(frame).turn), Vec3{}, 1e-12);
+        CHECK_VEC(rotationVectorBetween({}, mechanism.world.pose(frame).turn), Vec3{}, 1e-12);
     }
 }
 
@@ -618,7 +618,7 @@ double leastGapToFrame(const Openable& plan, const Pose& movingPose) {
 
 Pose movingPoseInFrame(const Openable& plan, double opened) {
     const Pose motion = plan.hinge.slides ? Pose{{0, 0, opened}, {}} : Pose{{}, turnAlong({0, 0, opened})};
-    return plan.hinge.inA * motion * opposite(plan.hinge.inB);
+    return plan.hinge.hingeInA * motion * inverseOf(plan.hinge.hingeInB);
 }
 
 void testWeightsOfOpenables() {
@@ -691,7 +691,7 @@ void checkPartsStayApart(OpenableKind kind, Vec3 size, HingeSide side) {
         const double opened = form.highest * step / 20;
         const Pose byForm = openedBy(form, opened), byHinge = movingPoseInFrame(plan, opened);
         const double metresApart = length(byForm.position - byHinge.position);
-        const double radiansApart = length(wayBetween(byForm.turn, byHinge.turn));
+        const double radiansApart = length(rotationVectorBetween(byForm.turn, byHinge.turn));
         CHECK(metresApart < 1e-12 && radiansApart < 1e-9);
         leastGap = std::min(leastGap, leastGapToFrame(plan, byForm));
     }
@@ -737,13 +737,13 @@ Mass massOfBoardWithHandle(double density, double width, double lengthAlongHinge
     for (double side : {-1.0, 1.0}) {
         const Vec3 endSize{kHandle.thickness, kHandle.standsOut, endLength};
         const Vec3 endCentre{toHandle, kWall + kHandle.standsOut / 2, side * (kHandle.length - endLength) / 2};
-        mass = together(mass, massOfBox(density * endSize.x * endSize.y * endSize.z, endSize, endCentre));
+        mass = combined(mass, massOfBox(density * endSize.x * endSize.y * endSize.z, endSize, endCentre));
     }
     const double barKg = density * M_PI * radius * radius * barLength;
     const double inertiaAcross = barKg * (3 * radius * radius + barLength * barLength) / 12;
     const double inertiaAlong = barKg * radius * radius / 2;
     const Vec3 barCentre{toHandle, kWall + kHandle.standsOut - radius, 0};
-    return together(mass, {barKg, barCentre, {{inertiaAcross, 0, 0}, {0, inertiaAcross, 0}, {0, 0, inertiaAlong}}});
+    return combined(mass, {barKg, barCentre, {{inertiaAcross, 0, 0}, {0, inertiaAcross, 0}, {0, 0, inertiaAlong}}});
 }
 
 double swingPeriodInPhysics(const SwingingBoard& board, const Material& material, Vec3 gravity, double restAngle,
@@ -755,7 +755,7 @@ double swingPeriodInPhysics(const SwingingBoard& board, const Material& material
     SwingTimer timer(-amplitude);
     for (long i = stepsIn(seconds); i > 0; --i) {
         world.step();
-        timer.note(world.seconds(), dot(wayBetween({}, world.pose(thing.moving).turn), board.hingeAxis) - restAngle);
+        timer.note(world.seconds(), dot(rotationVectorBetween({}, world.pose(thing.moving).turn), board.hingeAxis) - restAngle);
     }
     CHECK(timer.rises() >= 9);
     return timer.period();
@@ -800,7 +800,7 @@ Motor handAtHinge(double strength, double range) {
 }
 
 bool isInside(const World& world, int body, int container, Vec3 containerSize) {
-    const Vec3 at = (opposite(world.pose(container)) * world.pose(body)).position;
+    const Vec3 at = (inverseOf(world.pose(container)) * world.pose(body)).position;
     return std::fabs(at.x) < containerSize.x / 2 && std::fabs(at.y) < containerSize.y / 2 &&
            std::fabs(at.z) < containerSize.z / 2;
 }
@@ -1093,7 +1093,7 @@ void testDrawerOnSlope() {
                 const OpenableInWorld thing = addLeaningCabinet(world, plan, lean);
                 run(world, seconds);
                 const double expected = wayAfter(world.seconds());
-                const Vec3 went = (opposite(world.pose(thing.frame)) * world.pose(thing.moving)).position;
+                const Vec3 went = (inverseOf(world.pose(thing.frame)) * world.pose(thing.moving)).position;
                 farthestOff = std::max(farthestOff, std::fabs(-went.x / expected - 1));
                 CHECK_NEAR(-went.x / expected, 1, 0.01);
                 CHECK_MSG(std::hypot(went.y, went.z) < 1e-9, number(went.y) + " and " + number(went.z));
@@ -1475,7 +1475,7 @@ Pose poseWithHandleAt(const Openable& plan, double opened, const Quat& turn, Vec
 }
 
 double depthInside(const Pose& stands, Vec3 size, Vec3 place) {
-    const Vec3 at = (opposite(stands) * Pose{place, {}}).position;
+    const Vec3 at = (inverseOf(stands) * Pose{place, {}}).position;
     return std::min({size.x / 2 - std::fabs(at.x), size.y / 2 - std::fabs(at.y), size.z / 2 - std::fabs(at.z)});
 }
 

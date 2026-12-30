@@ -135,8 +135,8 @@ Surface surfaceOf(const std::vector<Triangle>& triangles, Quat turn = {}) {
 }
 
 ConvexPieces cutIntoPieces(const Surface& mesh) {
-    const std::atomic<bool> isCalledOff{false};
-    return convexPiecesOf(mesh.pointsInMetres, mesh.corners, isCalledOff);
+    const std::atomic<bool> isCancelled{false};
+    return convexPiecesOf(mesh.pointsInMetres, mesh.corners, isCancelled);
 }
 
 bool isInside(const Hull& hull, Vec3 metres) {
@@ -180,7 +180,7 @@ void testBlocksAreCutExactly() {
              {std::pair<Solid, size_t>{lShape(), 2}, std::pair<Solid, size_t>{uShape(), 3}}) {
             const ConvexPieces pieces = cutIntoPieces(surfaceOf(solid.triangles, turn));
             CHECK_MSG(pieces.hulls.size() == count, number(pieces.hulls.size()));
-            CHECK_MSG(pieces.farthestOff < 1e-6, number(pieces.farthestOff));
+            CHECK_MSG(pieces.maxDeviationMetres < 1e-6, number(pieces.maxDeviationMetres));
         }
     }
     for (const Solid& solid : {lShape(), uShape()}) {
@@ -212,10 +212,10 @@ void testHollowsStayFree() {
     for (const Solid& solid : {ringShape(), cupShape()}) {
         const ConvexPieces pieces = cutIntoPieces(surfaceOf(solid.triangles));
         CHECK_MSG(pieces.hulls.size() <= 40, number(pieces.hulls.size()));
-        CHECK_MSG(pieces.farthestOff < 0.0003, number(pieces.farthestOff));
+        CHECK_MSG(pieces.maxDeviationMetres < 0.0003, number(pieces.maxDeviationMetres));
         const Misses misses = missesOf(pieces, solid);
         const double kOffRoundOfMesh = 0.05;
-        CHECK_MSG(misses.millimetresOutside < pieces.farthestOff * kMillimetresPerMetre + kOffRoundOfMesh,
+        CHECK_MSG(misses.millimetresOutside < pieces.maxDeviationMetres * kMillimetresPerMetre + kOffRoundOfMesh,
                   number(misses.millimetresOutside));
         CHECK_MSG(misses.millimetresLeftOut < kOffRoundOfMesh, number(misses.millimetresLeftOut));
     }
@@ -228,17 +228,17 @@ void testBowlGetsMostPieces() {
     const Misses misses = missesOf(ofBowl, bowlShape());
     const double kBestPossibleWith40Pieces = 0.0021;
     const double kOffRoundOfMesh = 2 * kBowlRadius * (1 - std::cos(M_PI / kBowlSides));
-    CHECK_MSG(ofBowl.farthestOff < 1.6 * kBestPossibleWith40Pieces, number(ofBowl.farthestOff));
-    CHECK_NEAR(misses.millimetresOutside, ofBowl.farthestOff * kMillimetresPerMetre, 0.3);
+    CHECK_MSG(ofBowl.maxDeviationMetres < 1.6 * kBestPossibleWith40Pieces, number(ofBowl.maxDeviationMetres));
+    CHECK_NEAR(misses.millimetresOutside, ofBowl.maxDeviationMetres * kMillimetresPerMetre, 0.3);
     CHECK_MSG(misses.millimetresLeftOut < kOffRoundOfMesh, number(misses.millimetresLeftOut));
 }
 
 void testCallingOff() {
     test("pieces: when it is called off, it ends at once");
-    const std::atomic<bool> isCalledOff{true};
+    const std::atomic<bool> isCancelled{true};
     const Surface mesh = surfaceOf(cupShape().triangles);
     const auto start = std::chrono::steady_clock::now();
-    convexPiecesOf(mesh.pointsInMetres, mesh.corners, isCalledOff);
+    convexPiecesOf(mesh.pointsInMetres, mesh.corners, isCancelled);
     CHECK_MSG(secondsSince(start) < 0.05, number(secondsSince(start)));
 }
 
@@ -284,7 +284,7 @@ int addBall(World& world, double across, Vec3 at, Vec3 velocity = {}, const Part
 }
 
 Vec3 placeIn(const World& world, int vessel, int thing) {
-    return (opposite(world.pose(vessel)) * world.pose(thing)).position;
+    return (inverseOf(world.pose(vessel)) * world.pose(thing)).position;
 }
 
 bool isInPiece(const Piece& piece, Vec3 p) {

@@ -60,7 +60,7 @@ void testStalledMotors() {
         for (double most : {1.0, 0.5}) {
             Rods rods;
             Motor motor = someMotor();
-            motor.mostDrive = most;
+            motor.maxDrive = most;
             for (int i = 0; i < 6; ++i) rods.addShut(motor);
             for (int i = 0; i < stalled; ++i) rods.push(rods.hinges[i]);
             rods.run(1);

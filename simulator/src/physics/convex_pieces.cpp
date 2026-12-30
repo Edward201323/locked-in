@@ -286,7 +286,7 @@ public:
           edges_(concaveEdgesOf(points, corners, triangles, rounding_)) {}
 
     double size() const { return size_; }
-    bool isCalledOff() const { return isCancelled_; }
+    bool isCancelled() const { return isCancelled_; }
 
     Part whole(const std::vector<Triangle>& triangles) const {
         Part part;
@@ -331,7 +331,7 @@ private:
     bool cutByBestPlane(const std::vector<Plane>& planes, bool mayBeThin, const Part& part, Part& oneSide, Part& otherSide) const {
         double least = kFar;
         for (const Plane& plane : planes) {
-            if (isCalledOff()) return false;
+            if (isCancelled()) return false;
             Part below, over;
             for (const Triangle& triangle : part.surface) splitByPlane(triangle, plane, below.surface, over.surface);
             if (below.surface.empty() || over.surface.empty()) continue;
@@ -556,7 +556,7 @@ void mergeParts(const ConvexCutter& cutter, std::vector<Part>& parts, double goo
     std::vector<Pair> pairs;
     std::vector<bool> isMerged(parts.size());
     const auto pairWithAllBefore = [&](size_t b) {
-        for (size_t a = 0; a < b && !cutter.isCalledOff(); ++a) {
+        for (size_t a = 0; a < b && !cutter.isCancelled(); ++a) {
             if (!isMerged[a] && areNear(parts[a], parts[b], 1e-4 * cutter.size()))
                 pairs.push_back({a, b, cutter.joined(parts[a], parts[b])});
         }
@@ -564,7 +564,7 @@ void mergeParts(const ConvexCutter& cutter, std::vector<Part>& parts, double goo
     for (size_t b = 1; b < parts.size(); ++b) pairWithAllBefore(b);
     size_t count = parts.size();
     const size_t kMostPieces = 40;
-    while (!pairs.empty() && !cutter.isCalledOff()) {
+    while (!pairs.empty() && !cutter.isCancelled()) {
         const auto best = std::min_element(
             pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.both.maxDeviation < b.both.maxDeviation; });
         if (best->both.maxDeviation > goodEnough && count <= kMostPieces) break;
@@ -590,18 +590,18 @@ void mergeParts(const ConvexCutter& cutter, std::vector<Part>& parts, double goo
 }
 
 ConvexPieces convexPiecesOf(const std::vector<Vec3>& points, const std::vector<uint32_t>& corners,
-                            const std::atomic<bool>& isCalledOff) {
+                            const std::atomic<bool>& isCancelled) {
     std::vector<Triangle> triangles;
     for (size_t i = 0; i < corners.size(); i += 3) {
         triangles.push_back({points[corners[i]], points[corners[i + 1]], points[corners[i + 2]]});
     }
-    const ConvexCutter cutter(points, corners, triangles, isCalledOff);
+    const ConvexCutter cutter(points, corners, triangles, isCancelled);
     const double kGoodShareOfSize = 0.002, kGoodMetres = 0.0001;
     const double goodEnough = std::max(kGoodShareOfSize * cutter.size(), kGoodMetres);
     const size_t kMostParts = 80;
     std::vector<Part> parts = {cutter.whole(triangles)}, uncuttable;
     if (parts[0].maxDeviation <= goodEnough) return {{hullAround(points)}, parts[0].maxDeviation};
-    while (!parts.empty() && parts.size() + uncuttable.size() < kMostParts && !isCalledOff) {
+    while (!parts.empty() && parts.size() + uncuttable.size() < kMostParts && !isCancelled) {
         const auto worst = std::max_element(parts.begin(), parts.end(),
                                             [](const Part& a, const Part& b) { return a.maxDeviation < b.maxDeviation; });
         if (worst->maxDeviation <= goodEnough) break;
@@ -619,9 +619,9 @@ ConvexPieces convexPiecesOf(const std::vector<Vec3>& points, const std::vector<u
     mergeParts(cutter, parts, goodEnough);
     ConvexPieces pieces;
     for (const Part& part : parts) {
-        if (isCalledOff) break;
+        if (isCancelled) break;
         pieces.hulls.push_back(hullAround(part.points));
-        pieces.farthestOff = std::max(pieces.farthestOff, cutter.deviationOf(pieces.hulls.back()));
+        pieces.maxDeviationMetres = std::max(pieces.maxDeviationMetres, cutter.deviationOf(pieces.hulls.back()));
     }
     return pieces;
 }

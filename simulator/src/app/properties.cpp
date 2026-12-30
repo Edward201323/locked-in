@@ -465,7 +465,7 @@ std::string hollowTouchNote(const Part& part) {
     if (!part.stl->hasPiecesReady()) return "Where it is hollow is still being worked out.";
     if (!part.stl->body.get().isInsideKnown) return kInsideUnknownWords;
     const Vec3 stretch = stretchOf(part);
-    const double millimetres = part.stl->pieces.get().farthestOff * std::max({stretch.x, stretch.y, stretch.z}) * 1000;
+    const double millimetres = part.stl->pieces.get().maxDeviationMetres * std::max({stretch.x, stretch.y, stretch.z}) * 1000;
     const double kLeastMillimetresWorthSaying = 0.25;
     if (millimetres < kLeastMillimetresWorthSaying) return "";
     return "Where it is hollow, it touches up to " + formatted("%.1f mm", millimetres) + " beside what you see.";

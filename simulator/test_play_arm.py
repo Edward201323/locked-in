@@ -47,7 +47,7 @@ def on_screen_only(recording: str) -> list[str]:
 
 def pose_reaching(x: float, y: float, up: float, lean: float = 0, gripper: float = OPEN_GRIPPER) -> list[float]:
     def off(turns):
-        links = check_fk.expected([*turns, -13, gripper])
+        links = check_fk.link_poses([*turns, -13, gripper])
         tip, ahead = links["gripper_frame_link"][:3, 3], -links["gripper_link"][:3, 2]
         leans = math.degrees(math.atan2(math.hypot(ahead[0], ahead[1]), -ahead[2])) * math.copysign(
             1,
@@ -474,8 +474,8 @@ parser.add_argument("session", nargs="?")
 parser.add_argument("--udp-port", type=int)
 parser.add_argument("--from-anywhere", action="store_true")
 args = parser.parse_args()
-sys.stdout, sys.stderr = P.Quiet(sys.stdout), P.Quiet(sys.stderr)
-P.LIVE = True
+sys.stdout, sys.stderr = P.NeverFailingOutput(sys.stdout), P.NeverFailingOutput(sys.stderr)
+P.REPORT_PROGRESS = True
 P.time = clock = Clock()
 servos = Servos(clock, T.REST)
 if args.session:

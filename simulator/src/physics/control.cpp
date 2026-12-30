@@ -16,7 +16,7 @@ Control control(const ControlForm& form, const Material& material, double resist
     plan.base.pieces = {{box(form.base.size), form.base.at, material}};
     plan.moving.pieces = {{cylinder(form.moving.size), form.moving.at, material}};
     HingePlan& hinge = plan.hinge;
-    hinge.inA = hinge.inB = form.hinge;
+    hinge.hingeInA = hinge.hingeInB = form.hinge;
     hinge.slides = form.slides;
     hinge.lowest = form.lowest;
     hinge.highest = form.highest;
@@ -24,7 +24,7 @@ Control control(const ControlForm& form, const Material& material, double resist
         case ControlKind::Button: {
             const double preload = kPreloadOfButton * resistance;
             hinge.spring.push = -preload - massOf(plan.moving.pieces).kg * kEarthGravity;
-            hinge.spring.perAngle = -(resistance - preload) / form.onAbove;
+            hinge.spring.perAngle = -(resistance - preload) / form.onAboveAngle;
             hinge.friction.perSpeed = -hinge.spring.perAngle * kSettleSeconds;
             break;
         }
