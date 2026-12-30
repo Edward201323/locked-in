@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <string>
+#include <utility>
 
 #include <GLFW/glfw3.h>
 
@@ -22,6 +23,37 @@ const char* const kTestTracingNames[] = {"waiting", "moving", "refining", "refin
 template <typename Enum>
 const char* nameOf(Enum value, const char* const names[]) {
     return names[static_cast<int>(value)];
+}
+
+class ListSeparator {
+public:
+    const char* next() { return std::exchange(next_, "|"); }
+
+private:
+    const char* next_ = "";
+};
+
+struct Centimetres {
+    Vec3 metres;
+};
+
+std::ostream& operator<<(std::ostream& out, const Centimetres& at) {
+    return out << at.metres.x * 100 << " " << at.metres.y * 100 << " " << at.metres.z * 100;
+}
+
+Vec3 positionOf(const Mat4& place) { return {place.at(0, 3), place.at(1, 3), place.at(2, 3)}; }
+
+struct TurnByRows {
+    const Mat4& place;
+};
+
+std::ostream& operator<<(std::ostream& out, const TurnByRows& turn) {
+    for (int i = 0; i < 9; ++i) out << (i ? " " : "") << turn.place.at(i / 3, i % 3);
+    return out;
+}
+
+std::ostream& operator<<(std::ostream& out, const PartColor& color) {
+    return out << color.hue << " " << color.strength << " " << color.brightness;
 }
 
 void writePose(std::ostream& out, const char* key, const Pose& values) {
@@ -50,22 +82,19 @@ void writeMenu(std::ostream& out, const StateSources& from, double now) {
     out << "following=" << menu.shownActivity << "\n";
     out << "toast=" << messageOverView(menu, from.toast, now).text << "\n";
     out << "controls=";
-    const char* separator = "";
+    ListSeparator separator;
     for (const std::string& control : from.ui.labelsOnScreen()) {
-        out << separator << control;
-        separator = "|";
+        out << separator.next() << control;
     }
     out << "\ntexts=";
-    separator = "";
+    separator = {};
     for (const WrittenText& text : from.ui.textsOnScreen()) {
-        out << separator << text.left << " " << text.top << " " << text.right << " " << text.bottom << " " << text.words;
-        separator = "|";
+        out << separator.next() << text.left << " " << text.top << " " << text.right << " " << text.bottom << " " << text.words;
     }
     out << "\nrecordings=";
-    separator = "";
+    separator = {};
     for (const std::string& name : from.recordings.names) {
-        out << separator << name << ":" << from.recordings.secondsOf(name);
-        separator = "|";
+        out << separator.next() << name << ":" << from.recordings.secondsOf(name);
     }
     out << "\n";
     out << "first_shown=" << menu.recordingScroll.firstVisibleRow << "\n";
@@ -167,14 +196,10 @@ const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", 
                                        "button", "switch", "knob", "stl", "table", "so101"};
 
 void writePart(std::ostream& out, const Part& part, double floorZ) {
-    const Vec3 size = part.sizeMetres * 100;
-    const Vec3 middle = transformPoint(worldFromPart(part, floorZ), {}) * 100;
-    const PartColor& color = part.color;
-    out << part.name << ":" << nameOf(part.shape, kTestShapeNames) << ":" << size.x << " " << size.y << " " << size.z
-        << ":" << part.xMetres * 100 << " " << part.yMetres * 100 << " " << part.upMetres * 100 << ":"
-        << part.turnDegrees.x << " " << part.turnDegrees.y << " " << part.turnDegrees.z << ":" << color.hue << " "
-        << color.strength << " " << color.brightness << ":" << middle.x << " " << middle.y << " " << middle.z
-        << ":" << (part.followsArm ? "follows " : "") << (part.isPainted ? "" : "plain");
+    const Vec3 middle = transformPoint(worldFromPart(part, floorZ), {});
+    out << part.name << ":" << nameOf(part.shape, kTestShapeNames) << ":" << Centimetres{part.sizeMetres} << ":"
+        << Centimetres{{part.xMetres, part.yMetres, part.upMetres}} << ":" << part.turnDegrees.x << " " << part.turnDegrees.y << " "
+        << part.turnDegrees.z << ":" << part.color << ":" << Centimetres{middle} << ":" << (part.followsArm ? "follows " : "") << (part.isPainted ? "" : "plain");
 }
 
 void writeHandles(std::ostream& out, const StateSources& from) {
@@ -206,50 +231,118 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "undo_steps=" << editor.undoStepCount() << "\n";
     out << "placing=";
     if (const std::optional<PartToPlace>& held = editor.partToPlace()) {
-        out << held->part.name << ":" << (!held->pointedAt ? "hidden" : held->fits() ? "fits" : "red") << ":" << held->part.xMetres * 100 << " "
-            << held->part.yMetres * 100 << " " << held->part.upMetres * 100 << ":" << held->part.turnDegrees.z << ":" << held->whyNot;
+        const Part& part = held->part;
+        out << part.name << ":" << (!held->pointedAt ? "hidden" : held->fits() ? "fits" : "red") << ":"
+            << Centimetres{{part.xMetres, part.yMetres, part.upMetres}} << ":" << part.turnDegrees.z << ":" << held->whyNot;
     }
     out << "\n";
     out << "picked=" << (editor.lampIsPicked() ? "Desk lamp" : editor.selected() ? editor.selected()->name : "") << "\n";
-    const Vec3 lamp = editor.lampAt();
-    out << "lamp=" << lamp.x * 100 << " " << lamp.y * 100 << " " << lamp.z * 100 << "\n";
+    out << "lamp=" << Centimetres{editor.lampAt()} << "\n";
     out << "lamp_was_moved=" << editor.layout().lampAt.has_value() << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
     if (editor.selected()) {
         const BoxAround box = boxAround(*editor.selected(), from.viewOfScene());
-        out << "picked_frame=" << box.low.x * 100 << " " << box.low.y * 100 << " " << box.low.z * 100 << " " << box.high.x * 100 << " "
-            << box.high.y * 100 << " " << box.high.z * 100 << "\n";
+        out << "picked_frame=" << Centimetres{box.low} << " " << Centimetres{box.high} << "\n";
     }
     out << "floor_cm=" << layout.floorZ * 100 << "\n";
     out << "parts=";
-    const char* separator = "";
+    ListSeparator separator;
     for (const Part& part : layout.parts) {
-        out << separator;
+        out << separator.next();
         writePart(out, part, layout.floorZ);
-        separator = "|";
     }
     out << "\ngravity=" << layout.gravityMetresPerSecond2 << "\nmaterials=";
-    separator = "";
+    separator = {};
     for (const Part& part : layout.parts) {
-        out << separator;
+        out << separator.next();
         writeMaterial(out, part);
-        separator = "|";
     }
     out << "\npieces=";
-    separator = "";
+    separator = {};
     for (const Part& part : layout.parts) {
         if (!part.stl || !part.stl->hasPiecesReady()) continue;
         const physics::ConvexPieces& pieces = part.stl->pieces.get();
-        out << separator << part.name << ":" << pieces.hulls.size() << ":" << pieces.farthestOff * 1000;
-        separator = "|";
+        out << separator.next() << part.name << ":" << pieces.hulls.size() << ":" << pieces.farthestOff * 1000;
     }
     out << "\ninside_each_other=";
-    separator = "";
+    separator = {};
     for (const Placement::Pair& pair : editor.insideEachOther()) {
-        out << separator << editor.nameOf(pair.partId) << "+" << editor.nameOf(pair.otherId);
-        separator = "|";
+        out << separator.next() << editor.nameOf(pair.partId) << "+" << editor.nameOf(pair.otherId);
     }
     out << "\nfiles_asked_about=" << from.menu.build.filesAskedAbout.size() << "\n";
+}
+
+void writePlaces(std::ostream& out, const SceneItems& items) {
+    out << "places=";
+    ListSeparator separator;
+    for (const Part& part : items.shown.parts) {
+        const Mat4 place = placeOf(part, items);
+        out << separator.next() << part.name << ":" << Centimetres{positionOf(place)} << ":" << TurnByRows{place};
+    }
+    out << "\n";
+}
+
+void writeOpenings(std::ostream& out, const SceneItems& items) {
+    const char* const kMoves[] = {"light", "normal", "stiff"};
+    out << "openings=";
+    ListSeparator separator;
+    for (const Part& part : items.shown.parts) {
+        if (!isOpenable(part)) continue;
+        const Opening& set = part.opening;
+        const Opened now = openedOf(part, items);
+        out << separator.next() << part.name << ":" << set.share << ":" << nameOf(set.moves, kMoves) << ":"
+            << (set.hingeSide == physics::HingeSide::Left ? "left" : "right") << ":" << set.color << ":" << now.share << ":"
+            << Centimetres{positionOf(now.place)} << ":" << TurnByRows{now.place};
+    }
+    out << "\n";
+}
+
+void writeControlLights(std::ostream& out, const Part& control, const std::vector<ItemOfPart>& items) {
+    int lights = 0, lit = 0;
+    for (const ItemOfPart& item : items) {
+        if (item.partId != control.id || item.piece != PieceOfPart::Light) continue;
+        ++lights;
+        lit += item.item.material.color.y > 0.5;
+    }
+    out << lit << "/" << lights;
+}
+
+void writeControlSettings(std::ostream& out, const SceneItems& items) {
+    out << "settings=";
+    ListSeparator separator;
+    for (const Part& part : items.shown.parts) {
+        if (!isControl(part)) continue;
+        const Opening& set = part.opening;
+        const Opened now = openedOf(part, items);
+        const double sizeMillimetres = controlSizeOf(part) * 1000;
+        out << separator.next() << part.name << ":" << set.share << ":" << sizeMillimetres << ":" << part.resistance << ":" << set.color << ":"
+            << now.share << ":" << (isOnAt(part, now.share) ? "on" : "off") << ":" << angleOf(part, now.share) << ":"
+            << Centimetres{positionOf(now.place)} << ":" << TurnByRows{now.place} << ":";
+        writeControlLights(out, part, items.parts);
+    }
+    out << "\n";
+}
+
+void writeTouches(std::ostream& out, const TouchesShown& touches, const SceneEditor& editor) {
+    const auto nameOfPart = [&](int id) { return id == 0 ? std::string("floor") : editor.nameOf(id); };
+    out << "shows_touches=" << touches.wanted << "\ntouches=";
+    ListSeparator separator;
+    for (const PartTouch& touch : touches.now) {
+        out << separator.next() << nameOfPart(touch.presser) << "+" << nameOfPart(touch.pressed) << ":" << Centimetres{touch.at} << ":"
+            << touch.pressNewtons << ":" << touch.pushNewtons.x << " " << touch.pushNewtons.y << " " << touch.pushNewtons.z << ":"
+            << touch.nearSliding << ":" << wordsFor(touch.hold) << ":" << (touch.isBehind ? "behind" : "");
+    }
+    out << "\n";
+}
+
+void writeMotorLoads(std::ostream& out, const StateSources& from) {
+    out << "motor_loads=";
+    const Part* const follower = from.editor.layout().arm();
+    const std::vector<double> loads = follower ? from.physics.motorLoadsOf(follower->id) : std::vector<double>{};
+    for (const ArmToModelJoint& map : from.arm.jointMaps) {
+        if (!loads.empty()) out << loads[map.modelJoint] * 100 << " ";
+    }
+    out << "\n";
 }
 
 void writePhysics(std::ostream& out, const StateSources& from) {
@@ -261,68 +354,16 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     out << "recorded_world_name=" << player.nameOfShown() << "\nrecorded_world_seconds=" << player.shownSeconds() << "\n";
     out << "world_is_recorded=" << (player.isRecording() ? player.nameOfRecording() : "") << "\n";
     out << "world_recorded_seconds=" << physics.recordedSeconds() << "\n";
-    out << "physics_seconds=" << physics.seconds() << "\ntime_speed=" << physics.timeSpeed << "\nplaces=";
-    const std::streamsize usual = out.precision(17);
-    const char* separator = "";
-    for (const Part& part : from.sceneItems.shown.parts) {
-        const Mat4 place = placeOf(part, from.sceneItems);
-        out << separator << part.name << ":" << place.at(0, 3) * 100 << " " << place.at(1, 3) * 100 << " " << place.at(2, 3) * 100 << ":";
-        for (int i = 0; i < 9; ++i) out << (i ? " " : "") << place.at(i / 3, i % 3);
-        separator = "|";
-    }
-    out << "\nopenings=";
-    separator = "";
-    for (const Part& part : from.sceneItems.shown.parts) {
-        if (!isOpenable(part)) continue;
-        const char* const kMoves[] = {"light", "normal", "stiff"};
-        const Opening& set = part.opening;
-        const Opened now = openedOf(part, from.sceneItems);
-        out << separator << part.name << ":" << set.share << ":" << nameOf(set.moves, kMoves) << ":"
-            << (set.hingeSide == physics::HingeSide::Left ? "left" : "right") << ":" << set.color.hue << " " << set.color.strength << " "
-            << set.color.brightness << ":" << now.share << ":" << now.place.at(0, 3) * 100 << " " << now.place.at(1, 3) * 100 << " "
-            << now.place.at(2, 3) * 100 << ":";
-        for (int i = 0; i < 9; ++i) out << (i ? " " : "") << now.place.at(i / 3, i % 3);
-        separator = "|";
-    }
-    out << "\nsettings=";
-    separator = "";
-    for (const Part& part : from.sceneItems.shown.parts) {
-        if (!isControl(part)) continue;
-        const Opening& set = part.opening;
-        const Opened now = openedOf(part, from.sceneItems);
-        out << separator << part.name << ":" << set.share << ":" << controlSizeOf(part) * 1000 << ":" << part.resistance << ":" << set.color.hue << " "
-            << set.color.strength << " " << set.color.brightness << ":" << now.share << ":" << (isOnAt(part, now.share) ? "on" : "off") << ":"
-            << angleOf(part, now.share) << ":" << now.place.at(0, 3) * 100 << " " << now.place.at(1, 3) * 100 << " " << now.place.at(2, 3) * 100 << ":";
-        for (int i = 0; i < 9; ++i) out << (i ? " " : "") << now.place.at(i / 3, i % 3);
-        int lights = 0, lit = 0;
-        for (const ItemOfPart& item : from.sceneItems.parts) {
-            if (item.partId != part.id || item.piece != PieceOfPart::Light) continue;
-            ++lights;
-            lit += item.item.material.color.y > 0.5;
-        }
-        out << ":" << lit << "/" << lights;
-        separator = "|";
-    }
-    out << "\n";
+    out << "physics_seconds=" << physics.seconds() << "\ntime_speed=" << physics.timeSpeed << "\n";
+    const int kDigitsOfExactDouble = 17;
+    const std::streamsize usual = out.precision(kDigitsOfExactDouble);
+    writePlaces(out, from.sceneItems);
+    writeOpenings(out, from.sceneItems);
+    writeControlSettings(out, from.sceneItems);
     writePose(out, "arm_pose", from.armOnScreen.pose);
     out.precision(usual);
-    const auto nameOfPart = [&](int id) { return id == 0 ? std::string("floor") : from.editor.nameOf(id); };
-    out << "shows_touches=" << from.touches.wanted << "\ntouches=";
-    separator = "";
-    for (const PartTouch& touch : from.touches.now) {
-        out << separator << nameOfPart(touch.presser) << "+" << nameOfPart(touch.pressed) << ":" << touch.at.x * 100 << " " << touch.at.y * 100
-            << " " << touch.at.z * 100 << ":" << touch.pressNewtons << ":" << touch.pushNewtons.x << " " << touch.pushNewtons.y << " "
-            << touch.pushNewtons.z << ":" << touch.nearSliding << ":" << wordsFor(touch.hold) << ":" << (touch.isBehind ? "behind" : "");
-        separator = "|";
-    }
-    out << "\n";
-    out << "motor_loads=";
-    const Part* const follower = from.editor.layout().arm();
-    const std::vector<double> loads = follower ? physics.motorLoadsOf(follower->id) : std::vector<double>{};
-    for (const ArmToModelJoint& map : from.arm.jointMaps) {
-        if (!loads.empty()) out << loads[map.modelJoint] * 100 << " ";
-    }
-    out << "\n";
+    writeTouches(out, from.touches, from.editor);
+    writeMotorLoads(out, from);
 }
 
 void writeJobs(std::ostream& out, const StateSources& from) {
@@ -337,28 +378,25 @@ void writeJobs(std::ostream& out, const StateSources& from) {
     out << "jobs_on=" << jobs.areOn() << "\njobs_seconds=" << jobs.seconds();
     const ArmJobs::Position longest = jobs.positionInLongest().value_or(ArmJobs::Position{});
     out << "\njobs_at=" << longest.seconds << "\njobs_total=" << longest.total << "\njobs_going=" << from.physics.isGoing() << "\njobs=";
-    const char* separator = "";
+    ListSeparator separator;
     for (const Part& part : from.editor.layout().parts) {
         if (!part.robot) continue;
-        out << separator << part.name << ":" << nameOf(part.job.kind, kNames) << ":" << part.job.recording;
-        separator = "|";
+        out << separator.next() << part.name << ":" << nameOf(part.job.kind, kNames) << ":" << part.job.recording;
     }
     out << "\nloops=";
-    separator = "";
+    separator = {};
     for (const Part& part : from.editor.layout().parts) {
         if (!part.robot || !part.job.loops) continue;
-        out << separator << part.name;
-        separator = "|";
+        out << separator.next() << part.name;
     }
     out << "\narm_poses=";
-    separator = "";
+    separator = {};
     for (const Part& part : from.editor.layout().parts) {
         if (!part.robot) continue;
         const auto now = from.physics.robotJoints().find(part.id);
         const std::vector<double>& joints = part.followsArm ? from.armOnScreen.modelJoints : now != from.physics.robotJoints().end() ? now->second : part.joints;
-        out << separator << part.name << ":";
+        out << separator.next() << part.name << ":";
         for (int k = 0; k < kJointCount; ++k) out << (k ? " " : "") << poseValueFor(from.arm, k, joints);
-        separator = "|";
     }
     out << "\n";
 }
