@@ -3,18 +3,29 @@ import argparse
 import contextlib
 import json
 import math
+import pathlib
 import socket
 import sys
 import time
 
 from drive_arm import Goals
 from play_on_arm import limits, rest_pose, tell_the_sliders, to_angles
-from stream_angles import CALIBRATION, HOST, JOINTS, PORT, RECORDINGS, format_sample, pace
+from stream_angles import (
+    CALIBRATION,
+    GRIPPER_DEGREES,
+    HOST,
+    JOINTS,
+    PORT,
+    RECORDINGS,
+    format_sample,
+    pace,
+    recorded_now,
+    recording_header,
+)
 
 SLIDER_SPEED = 40
 SLIDER_ACCEL = 60
 EXACT_SPEED = 1.25 * SLIDER_SPEED
-GRIPPER_DEGREES = 122
 DEGREE = [math.radians(1)] * 5 + [1 / GRIPPER_DEGREES]
 
 
@@ -35,64 +46,76 @@ def follow(pose: list[float], speed: list[float], wanted: list[float], hz: float
     return new_pose, new_speed
 
 
-def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool = False) -> int:
-    lows, highs = limits(calibration)
-    rest = to_angles(rest_pose(calibration), calibration)
-    pose, speed = list(rest), [0.0] * len(JOINTS)
-    tell_the_sliders(lows, highs, pose)
+class PretendArm:
+    def __init__(self, calibration: dict, hz: float, exact: bool) -> None:
+        self.hz = hz
+        self.exact = exact
+        self.lows, self.highs = limits(calibration)
+        self.rest = to_angles(rest_pose(calibration), calibration)
+        self.pose = list(self.rest)
+        self.speed = [0.0] * len(JOINTS)
 
+    def within_limits(self, pose: list[float]) -> list[float]:
+        return [min(max(angle, low), high) for angle, low, high in zip(pose, self.lows, self.highs)]
+
+    def move_toward(self, target: list[float]) -> None:
+        if self.exact:
+            self.pose = step_at_most(self.pose, target, [EXACT_SPEED * degree / self.hz for degree in DEGREE])
+            return
+        self.pose, self.speed = follow(self.pose, self.speed, target, self.hz)
+        for joint, (low, high) in enumerate(zip(self.lows, self.highs)):
+            if not low <= self.pose[joint] <= high:
+                self.pose[joint] = min(max(self.pose[joint], low), high)
+                self.speed[joint] = 0.0
+
+
+def step_at_most(pose: list[float], target: list[float], largest_steps: list[float]) -> list[float]:
+    return [
+        goal if abs(goal - position) <= largest_step else position + math.copysign(largest_step, goal - position)
+        for position, goal, largest_step in zip(pose, target, largest_steps)
+    ]
+
+
+def record(path: pathlib.Path | None, calibration: dict, goals: Goals, hz: float, udp_port: int, exact: bool = False) -> int:
+    arm = PretendArm(calibration, hz, exact)
+    tell_the_sliders(arm.lows, arm.highs, arm.pose)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    poses = []
+    saved = 0
     sample_time = time.time()
     with path.open("x") if path else contextlib.nullcontext() as file:
         if file:
-            file.write(
-                "# so101-angles v1\n"
-                f"# columns: seq t_unix_s {' '.join(joint + '_rad' for joint in JOINTS[:5])} gripper_0to1 read_ms\n"
-                f"# recorded {time.strftime('%Y-%m-%dT%H:%M:%S%z')} at {hz:g} Hz\n"
-                "# made with the simulator's sliders: a pretend arm, not measured on the real one\n"
-                f"# calibration: {json.dumps(calibration)}\n"
-            )
+            how_it_was_made = "# made with the simulator's sliders: a pretend arm, not measured on the real one\n"
+            file.write(recording_header(recorded_now(hz) + how_it_was_made, calibration))
 
-        def move_toward(target: list[float]) -> None:
-            nonlocal pose, speed
-            if exact:
-                reach = [EXACT_SPEED * degree / hz for degree in DEGREE]
-                pose = [goal if abs(goal - position) <= most else position + math.copysign(most, goal - position) for position, goal, most in zip(pose, target, reach)]
-                return
-            pose, speed = follow(pose, speed, target, hz)
-            for joint, (low, high) in enumerate(zip(lows, highs)):
-                if not low <= pose[joint] <= high:
-                    pose[joint], speed[joint] = min(max(pose[joint], low), high), 0.0
-
-        def save_sample(values: list[float], sample_time: float) -> None:
-            line = format_sample(len(poses), sample_time, values)
+        def save_pose() -> None:
+            nonlocal saved
+            line = format_sample(saved, sample_time, arm.pose)
             sock.sendto(line.encode(), (HOST, udp_port))
             if file:
                 file.write(f"{line} 0.000\n")
-            poses.append(values)
+            saved += 1
 
-        wanted = rest
+        wanted = arm.rest
         try:
             for _ in pace(hz):
                 asked = goals.poll()
                 if asked is not None:
-                    wanted = [min(max(goal, low), high) for goal, low, high in zip(asked, lows, highs)]
+                    wanted = arm.within_limits(asked)
                 if goals.done:
                     break
-                move_toward(wanted)
+                arm.move_toward(wanted)
                 sample_time = time.time()
-                save_sample(pose, sample_time)
+                save_pose()
         except KeyboardInterrupt:
             pass
-        last = wanted if exact else rest
+        last = wanted if exact else arm.rest
         for _ in pace(hz):
-            if pose == last:
+            if arm.pose == last:
                 break
-            move_toward(last)
+            arm.move_toward(last)
             sample_time += 1 / hz
-            save_sample(pose, sample_time)
-    return len(poses)
+            save_pose()
+    return saved
 
 
 def main() -> int:

@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-import json
+import bisect
 import math
 import pathlib
 import subprocess
 import sys
+from typing import NamedTuple
 
-import play_on_arm as P
-from record_sliders import GRIPPER_DEGREES, limits
-from stream_angles import JOINTS, MEASURED_WITH, RECORDINGS, format_sample
+from play_on_arm import at_rest, limits, rest_pose, to_angles, to_ticks
+from stream_angles import GRIPPER_DEGREES, JOINTS, MEASURED_WITH, RECORDINGS, format_sample, recording_header
 
 NAME = "demo"
 HZ = 120
 FIRST_SAMPLE_TIME = 1_796_500_000.0
 FASTEST = [55, 42, 52, 80, 110, 110]
 SMOOTHING_SECONDS = 0.2
+SHORTEST_MOVE_SECONDS = 0.3
+TIMING_TRIES = 6
+DEGREE = [math.radians(1)] * 5 + [1 / GRIPPER_DEGREES]
+SIMULATOR = pathlib.Path(__file__).resolve().parent.parent / "simulator" / "build" / "simulator"
 
 PICK_PAN, PLACE_PAN = 32, -32
 GRIPPER_OPEN, GRIPPER_SHUT = 0.97, 0.12
@@ -57,12 +61,26 @@ POSES = [
 ]
 
 
-def as_sample(pose) -> list[float]:
-    return [math.radians(angle) for angle in pose[:5]] + [pose[5]]
+class Knot(NamedTuple):
+    pose: list[float]
+    stops: bool
+    stay_seconds: float
+
+
+def to_knots(rest: list[float], lows: list[float], highs: list[float]) -> list[Knot]:
+    knots = []
+    for pose in POSES:
+        *angles, stay_seconds = pose
+        values = list(rest) if angles == ["rest"] else [math.radians(angle) for angle in angles[:5]] + [angles[5]]
+        for joint, value, low, high in zip(JOINTS, values, lows, highs):
+            if not low - 1e-9 <= value <= high + 1e-9:
+                sys.exit(f"{pose}: {joint} is outside the arm's calibrated range.")
+        knots.append(Knot(values, stay_seconds is not None, stay_seconds or 0))
+    return knots
 
 
 def curve(knots: list[list[float]], times: list[float], stops: list[bool], t: float) -> list[float]:
-    arrival = max(1, min(len(times) - 1, next((knot for knot, knot_time in enumerate(times) if knot_time >= t), len(times) - 1)))
+    arrival = max(1, min(len(times) - 1, bisect.bisect_left(times, t)))
     span = times[arrival] - times[arrival - 1]
     progress = min(max((t - times[arrival - 1]) / span, 0), 1)
     pose = []
@@ -88,94 +106,106 @@ def curve(knots: list[list[float]], times: list[float], stops: list[bool], t: fl
     return pose
 
 
-def main() -> int:
-    calibration = MEASURED_WITH
-    rest = P.to_angles(P.rest_pose(calibration), calibration)
-    lows, highs = limits(calibration)
-    degree = [math.radians(1)] * 5 + [1 / GRIPPER_DEGREES]
+def seconds_at_full_speed(start: list[float], end: list[float]) -> float:
+    return max(abs(b - a) / (degree * fastest) for a, b, degree, fastest in zip(start, end, DEGREE, FASTEST))
 
-    knots, stops, stay_seconds = [], [], []
-    for pose in POSES:
-        values = list(rest) if pose[0] == "rest" else as_sample(pose)
-        for joint, value, low, high in zip(JOINTS, values, lows, highs):
-            if not low - 1e-9 <= value <= high + 1e-9:
-                sys.exit(f"{pose}: {joint} is outside the arm's calibrated range.")
-        stay = pose[-1]
-        knots.append(values)
-        stops.append(stay is not None)
-        stay_seconds.append(stay or 0)
 
-    def with_stays(spans: list[float]):
-        times, points, halts = [0.0], [knots[0]], [stops[0]]
-        for i in range(len(knots)):
-            if i:
-                times.append(times[-1] + spans[i - 1])
-                points.append(knots[i])
-                halts.append(stops[i])
-            if stay_seconds[i]:
-                times.append(times[-1] + stay_seconds[i])
-                points.append(knots[i])
-                halts.append(True)
-        return times, points, halts
+def sample_curve(knots: list[Knot], move_seconds: list[float]) -> list[list[float]]:
+    times, poses, stops = [], [], []
+    now = 0.0
+    for knot, seconds_to_next in zip(knots, [*move_seconds, 0.0]):
+        times.append(now)
+        poses.append(knot.pose)
+        stops.append(knot.stops)
+        if knot.stay_seconds:
+            now += knot.stay_seconds
+            times.append(now)
+            poses.append(knot.pose)
+            stops.append(True)
+        now += seconds_to_next
+    return [curve(poses, times, stops, sample / HZ) for sample in range(round(times[-1] * HZ) + 1)]
 
-    def seconds_at_full_speed(a, b) -> float:
-        return max(abs(q - p) / (unit * fastest) for p, q, unit, fastest in zip(a, b, degree, FASTEST))
 
-    spans = [max(0.3, 1.25 * seconds_at_full_speed(a, b)) for a, b in zip(knots, knots[1:])]
-    for _ in range(6):
-        times, points, halts = with_stays(spans)
-        samples = [curve(points, times, halts, sample / HZ) for sample in range(round(times[-1] * HZ) + 1)]
-        starts = [0.0]
-        for i, span in enumerate(spans):
-            starts.append(starts[-1] + stay_seconds[i] + span)
-        worst_overspeed = [0.0] * len(spans)
-        for sample in range(1, len(samples)):
-            move = max(0, min(len(spans) - 1, next((i for i, at in enumerate(starts) if at > sample / HZ), len(starts)) - 1))
-            worst_overspeed[move] = max(worst_overspeed[move], seconds_at_full_speed(samples[sample - 1], samples[sample]) * HZ)
-        if max(worst_overspeed) <= 1.0:
+def overspeed_of_each_move(samples: list[list[float]], knots: list[Knot], move_seconds: list[float]) -> list[float]:
+    starts = [0.0]
+    for knot, seconds in zip(knots, move_seconds):
+        starts.append(starts[-1] + knot.stay_seconds + seconds)
+    overspeed = [0.0] * len(move_seconds)
+    for sample in range(1, len(samples)):
+        move = min(len(move_seconds), bisect.bisect_right(starts, sample / HZ)) - 1
+        overspeed[move] = max(overspeed[move], seconds_at_full_speed(samples[sample - 1], samples[sample]) * HZ)
+    return overspeed
+
+
+def samples_within_speed(knots: list[Knot]) -> list[list[float]]:
+    move_seconds = [max(SHORTEST_MOVE_SECONDS, 1.25 * seconds_at_full_speed(a.pose, b.pose)) for a, b in zip(knots, knots[1:])]
+    for _ in range(TIMING_TRIES):
+        samples = sample_curve(knots, move_seconds)
+        overspeed = overspeed_of_each_move(samples, knots, move_seconds)
+        if max(overspeed) <= 1.0:
             break
-        spans = [span * max(1.0, 1.03 * over) for span, over in zip(spans, worst_overspeed)]
+        move_seconds = [seconds * max(1.0, 1.03 * over) for seconds, over in zip(move_seconds, overspeed)]
+    return samples
 
-    width = round(SMOOTHING_SECONDS * HZ / 2)
-    padded = [samples[0]] * width + samples + [samples[-1]] * width
-    samples = [
-        [sum(padded[sample + offset][joint] for offset in range(2 * width + 1)) / (2 * width + 1) for joint in range(6)]
-        for sample in range(len(samples))
+
+def smooth(samples: list[list[float]]) -> list[list[float]]:
+    reach = round(SMOOTHING_SECONDS * HZ / 2)
+    window = 2 * reach + 1
+    padded = [samples[0]] * reach + samples + [samples[-1]] * reach
+    return [
+        [sum(pose[joint] for pose in padded[first : first + window]) / window for joint in range(6)]
+        for first in range(len(samples))
     ]
-    samples[0], samples[-1] = list(rest), list(rest)
 
+
+def check_ranges_and_rest(samples: list[list[float]], calibration: dict, lows: list[float], highs: list[float]) -> None:
     for values in samples:
         for joint, value, low, high in zip(JOINTS, values, lows, highs):
             assert low - 1e-6 <= value <= high + 1e-6, f"{joint} leaves the arm's range"
-    assert P.at_rest(P.to_ticks(samples[0], calibration), calibration), "must start at rest"
-    assert P.at_rest(P.to_ticks(samples[-1], calibration), calibration), "must end at rest"
-    speeds = [max(abs(b[joint] - a[joint]) * HZ / degree[joint] for a, b in zip(samples, samples[1:])) for joint in range(6)]
-    accelerations = [max(abs(c[joint] - 2 * b[joint] + a[joint]) * HZ * HZ / degree[joint] for a, b, c in zip(samples, samples[1:], samples[2:])) for joint in range(6)]
-    for joint, speed, fastest, acceleration in zip(JOINTS, speeds, FASTEST, accelerations):
+    assert at_rest(to_ticks(samples[0], calibration), calibration), "must start at rest"
+    assert at_rest(to_ticks(samples[-1], calibration), calibration), "must end at rest"
+
+
+def check_speeds(samples: list[list[float]]) -> None:
+    for joint, angles, degree, fastest in zip(JOINTS, zip(*samples), DEGREE, FASTEST):
+        speed = max(abs(b - a) * HZ / degree for a, b in zip(angles, angles[1:]))
+        acceleration = max(abs(c - 2 * b + a) * HZ * HZ / degree for a, b, c in zip(angles, angles[1:], angles[2:]))
         assert speed <= fastest * 1.02, f"{joint} reaches {speed:.0f} degrees/s, over its cap of {fastest}"
         print(f"  {joint:14s} fastest {speed:5.1f} degrees/s (cap {fastest}), hardest change of speed {acceleration:5.0f} degrees/s2")
 
-    path = RECORDINGS / f"{NAME}.txt"
+
+def write_recording(path: pathlib.Path, samples: list[list[float]], calibration: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    how_it_was_made = f"# made by streamer/make_demo.py at {HZ} Hz: a made-up demonstration, not measured on the real arm\n"
     with path.open("w") as file:
-        file.write(
-            "# so101-angles v1\n"
-            f"# columns: seq t_unix_s {' '.join(joint + '_rad' for joint in JOINTS[:5])} gripper_0to1 read_ms\n"
-            f"# made by streamer/make_demo.py at {HZ} Hz: a made-up demonstration, not measured on the real arm\n"
-            f"# calibration: {json.dumps(calibration)}\n"
-        )
-        for sample, values in enumerate(samples):
-            file.write(f"{format_sample(sample, FIRST_SAMPLE_TIME + sample / HZ, values)} 0.000\n")
+        file.write(recording_header(how_it_was_made, calibration))
+        for number, values in enumerate(samples):
+            file.write(f"{format_sample(number, FIRST_SAMPLE_TIME + number / HZ, values)} 0.000\n")
     print(f"Saved {path}: {len(samples)} samples, {(len(samples) - 1) / HZ:.1f} s.")
 
-    simulator = pathlib.Path(__file__).resolve().parent.parent / "simulator" / "build" / "simulator"
-    if simulator.exists():
-        checked = subprocess.run([str(simulator), "--check-table", str(path)], capture_output=True, text=True)
-        said = checked.stdout.strip().split("\n")[-1] if checked.stdout.strip() else ""
-        if ": " in said and "table" in said:
-            print("Table: " + said.split(": ", 1)[1])
-            return checked.returncode
-    return 0
+
+def check_table(path: pathlib.Path) -> int:
+    if not SIMULATOR.exists():
+        return 0
+    checked = subprocess.run([str(SIMULATOR), "--check-table", str(path)], capture_output=True, text=True)
+    last_line = checked.stdout.strip().split("\n")[-1]
+    if ": " not in last_line or "table" not in last_line:
+        return 0
+    print("Table: " + last_line.split(": ", 1)[1])
+    return checked.returncode
+
+
+def main() -> int:
+    calibration = MEASURED_WITH
+    rest = to_angles(rest_pose(calibration), calibration)
+    lows, highs = limits(calibration)
+    samples = smooth(samples_within_speed(to_knots(rest, lows, highs)))
+    samples[0], samples[-1] = list(rest), list(rest)
+    check_ranges_and_rest(samples, calibration, lows, highs)
+    check_speeds(samples)
+    path = RECORDINGS / f"{NAME}.txt"
+    write_recording(path, samples, calibration)
+    return check_table(path)
 
 
 if __name__ == "__main__":

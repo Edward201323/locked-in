@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -12,12 +13,12 @@ import termios
 import textwrap
 import time
 
-import play_on_arm as P
-import stream_angles as S
-from stream_angles import JOINTS, MEASURED_WITH, TICKS_PER_TURN
+import stream_angles
+from play_on_arm import at_rest, rest_pose
+from stream_angles import JOINTS, LAST_TICK, LEROBOT_TICKS_PER_TURN, MEASURED_WITH, TICKS_PER_TURN, tick_shift, was_calibrated
 
 FILES = {
-    "leader": S.CALIBRATION,
+    "leader": stream_angles.CALIBRATION,
     "follower": pathlib.Path.home() / ".cache/huggingface/lerobot/calibration/robots/so_follower/my_follower_arm.json",
 }
 JOINT_MAP = pathlib.Path(__file__).resolve().parent.parent / "simulator" / "joint_map.txt"
@@ -39,11 +40,17 @@ MAX_SILENT_SECONDS = 5
 SHOW_SECONDS = 0.1
 PACKET_RETRIES = 3
 TICKS_PER_DEGREE = TICKS_PER_TURN / 360
-MIDDLE_TICK = 2047.5
+MIDDLE_TICK = LAST_TICK / 2
+UNSTORABLE_OFFSET = TICKS_PER_TURN // 2
 
 
 class NotSaved(Exception):
     pass
+
+
+def shortest_way(ticks: int) -> int:
+    half_turn = TICKS_PER_TURN // 2
+    return (ticks + half_turn) % TICKS_PER_TURN - half_turn
 
 
 class Track:
@@ -51,7 +58,7 @@ class Track:
         self.last_count = self.start = self.position = self.least = self.most = count
 
     def see(self, count: int) -> bool:
-        step = (count - self.last_count + TICKS_PER_TURN // 2) % TICKS_PER_TURN - TICKS_PER_TURN // 2
+        step = shortest_way(count - self.last_count)
         self.position += step
         self.last_count = count
         self.least, self.most = min(self.least, self.position), max(self.most, self.position)
@@ -97,7 +104,7 @@ def read_saved_calibrations() -> dict[str, dict]:
 
 def identify_arm(stored: dict, saved: dict[str, dict]) -> tuple[str, bool]:
     for arm, calibration in saved.items():
-        if S.was_calibrated(stored) and calibration == stored:
+        if was_calibrated(stored) and calibration == stored:
             return arm, True
     while True:
         answer = ask("Which arm is this? Type l for the leader or f for the follower, then press Enter:").strip()
@@ -106,8 +113,14 @@ def identify_arm(stored: dict, saved: dict[str, dict]) -> tuple[str, bool]:
 
 
 def degrees_to_turn(last: dict | None) -> dict[str, float]:
-    last_turned = {joint: (last[joint]["range_max"] - last[joint]["range_min"]) / TICKS_PER_DEGREE if last else 0 for joint in MODEL_TURNS}
-    return {joint: last_turned[joint] if turns < last_turned[joint] <= turns + IMPOSSIBLE_EXTRA_DEGREES else turns for joint, turns in MODEL_TURNS.items()}
+    if not last:
+        return dict(MODEL_TURNS)
+    degrees = {}
+    for joint, model_turns in MODEL_TURNS.items():
+        last_turned = (last[joint]["range_max"] - last[joint]["range_min"]) / TICKS_PER_DEGREE
+        went_further = model_turns < last_turned <= model_turns + IMPOSSIBLE_EXTRA_DEGREES
+        degrees[joint] = last_turned if went_further else model_turns
+    return degrees
 
 
 def progress_table(tracks: dict[str, Track], goals: dict[str, float]) -> list[str]:
@@ -145,7 +158,9 @@ class Screen:
 def follow_joints(
     bus, goals: dict[str, float], tracks: dict[str, Track], screen: Screen, instruction: str = "Press Enter when every joint is done."
 ) -> None:
-    barely_moved, stopped_short, redraw_now = [], [], True
+    barely_moved = []
+    stopped_short = []
+    redraw_now = True
     answered_at = time.perf_counter()
     while True:
         try:
@@ -155,22 +170,31 @@ def follow_joints(
                 raise
             continue
         now = time.perf_counter()
-        may_have_missed_a_turn, answered_at = bool(tracks) and now - answered_at > UNSEEN_SECONDS, now
+        may_have_missed_a_turn = bool(tracks) and now - answered_at > UNSEEN_SECONDS
+        answered_at = now
         for joint in goals:
-            may_have_missed_a_turn |= not tracks.setdefault(joint, Track(counts[joint])).see(counts[joint])
-        if may_have_missed_a_turn or any(tracks[joint].turned > turns + IMPOSSIBLE_EXTRA_DEGREES for joint, turns in MODEL_TURNS.items()):
-            instruction, barely_moved, stopped_short, redraw_now = "The arm was not read right for a moment. Move every joint from end to end again, then press Enter.", [], [], True
+            track = tracks.setdefault(joint, Track(counts[joint]))
+            if not track.see(counts[joint]):
+                may_have_missed_a_turn = True
+        turned_too_far = any(tracks[joint].turned > turns + IMPOSSIBLE_EXTRA_DEGREES for joint, turns in MODEL_TURNS.items())
+        if may_have_missed_a_turn or turned_too_far:
+            instruction = "The arm was not read right for a moment. Move every joint from end to end again, then press Enter."
+            barely_moved = []
+            stopped_short = []
+            redraw_now = True
             tracks.clear()
             continue
         short = [joint for joint, goal in goals.items() if goal - tracks[joint].turned > SHORT_DEGREES]
         enter_pressed = typed() is not None
         if enter_pressed:
             barely_moved = [joint for joint in short if tracks[joint].turned < goals[joint] / 2]
-            if not barely_moved and set(short) <= set(stopped_short):
+            accepted_as_it_is = set(short) <= set(stopped_short)
+            if not barely_moved and accepted_as_it_is:
                 screen.show(progress_table(tracks, goals), enter_pressed)
                 return
             stopped_short = [] if barely_moved else short
-        barely_moved, stopped_short = ([joint for joint in named if joint in short] for named in (barely_moved, stopped_short))
+        barely_moved = [joint for joint in barely_moved if joint in short]
+        stopped_short = [joint for joint in stopped_short if joint in short]
         names = ", ".join(JOINT_NAMES[joint] for joint in barely_moved or stopped_short)
         if barely_moved:
             message = f"Not moved far enough yet: {names}. Move from end to end, then press Enter."
@@ -184,10 +208,10 @@ def follow_joints(
 
 def calibrated(least: float, most: float, offset: int) -> dict:
     shift = round((least + most) / 2 - MIDDLE_TICK)
-    if (shift + offset) % TICKS_PER_TURN == TICKS_PER_TURN // 2:
+    if (shift + offset) % TICKS_PER_TURN == UNSTORABLE_OFFSET:
         shift += 1
     return {
-        "homing_offset": (shift + offset + TICKS_PER_TURN // 2) % TICKS_PER_TURN - TICKS_PER_TURN // 2,
+        "homing_offset": shortest_way(shift + offset),
         "range_min": least - shift,
         "range_max": most - shift,
     }
@@ -208,7 +232,7 @@ def joints_unlike_the_leaders(calibration: dict) -> list[str]:
     unlike = []
     for joint in MODEL_TURNS:
         leader, calibrated_joint = MEASURED_WITH[joint], calibration[joint]
-        shift = S.tick_shift(leader, calibrated_joint)
+        shift = tick_shift(leader, calibrated_joint)
         end_differences = [(calibrated_joint[end] - leader[end] - shift) / TICKS_PER_DEGREE for end in ("range_min", "range_max")]
         if min(end_differences) > OTHER_PLACE_DEGREES or max(end_differences) < -OTHER_PLACE_DEGREES:
             unlike.append(joint)
@@ -229,7 +253,7 @@ def check_which_arm(arm: str, calibration: dict) -> None:
 
 def reaches_rest(calibration: dict) -> bool:
     calibration = calibration | {"wrist_roll": MEASURED_WITH["wrist_roll"]}
-    return P.at_rest(P.rest_pose(calibration), calibration)
+    return at_rest(rest_pose(calibration), calibration)
 
 
 def level_shift() -> float:
@@ -246,9 +270,9 @@ def calibrate_wrist_roll(bus, stored: dict) -> dict:
         "\nPut both fingertips on the table, side by side. Seen from the base, the moving finger is on the left."
     )
     ask("Hold it still and press Enter:")
-    zero_tick = read_servos(bus)["wrist_roll"] - level_shift() * (TICKS_PER_TURN - 1) / 360
+    zero_tick = read_servos(bus)["wrist_roll"] - level_shift() * LEROBOT_TICKS_PER_TURN / 360
     joint = calibrated(zero_tick - MIDDLE_TICK, zero_tick + MIDDLE_TICK, stored["wrist_roll"]["homing_offset"])
-    return {"id": stored["wrist_roll"]["id"], "drive_mode": 0, **joint, "range_min": 0, "range_max": TICKS_PER_TURN - 1}
+    return {"id": stored["wrist_roll"]["id"], "drive_mode": 0, **joint, "range_min": 0, "range_max": LAST_TICK}
 
 
 def write_servo(bus, joint: str, values: dict) -> None:
@@ -267,7 +291,7 @@ def write_servo(bus, joint: str, values: dict) -> None:
 def check_positions_shifted(before: dict[str, int], after: dict[str, int], stored: dict, calibration: dict) -> None:
     for joint in JOINTS:
         expected_shift = stored[joint]["homing_offset"] - calibration[joint]["homing_offset"]
-        error = (after[joint] - before[joint] - expected_shift + TICKS_PER_TURN // 2) % TICKS_PER_TURN - TICKS_PER_TURN // 2
+        error = shortest_way(after[joint] - before[joint] - expected_shift)
         if abs(error) > OTHER_PLACE_DEGREES * TICKS_PER_DEGREE:
             raise RuntimeError(f"{JOINT_NAMES[joint]} is {abs(error) / TICKS_PER_DEGREE:.0f} degrees off with the new numbers, or it was moved meanwhile")
 
@@ -285,8 +309,29 @@ def back_up(file: pathlib.Path) -> pathlib.Path:
         number += 1
 
 
+@contextlib.contextmanager
+def signals_ignored():
+    signals = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+    old_handlers = {number: signal.signal(number, signal.SIG_IGN) for number in signals}
+    try:
+        yield
+    finally:
+        for number, handler in old_handlers.items():
+            signal.signal(number, handler)
+
+
+def restore_servos(bus, stored: dict) -> list[str]:
+    not_restored = []
+    for joint in JOINTS:
+        try:
+            write_servo(bus, joint, stored[joint])
+        except Exception:
+            not_restored.append(JOINT_NAMES[joint])
+    return not_restored
+
+
+@signals_ignored()
 def save_calibration(bus, calibration: dict, stored: dict, file: pathlib.Path) -> pathlib.Path | None:
-    old_handlers = {signal_number: signal.signal(signal_number, signal.SIG_IGN) for signal_number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)}
     try:
         file.parent.mkdir(parents=True, exist_ok=True)
         copy = back_up(file) if file.exists() else None
@@ -301,25 +346,17 @@ def save_calibration(bus, calibration: dict, stored: dict, file: pathlib.Path) -
         unfinished.replace(file)
         return copy
     except Exception as error:
-        not_restored = []
-        for joint in JOINTS:
-            try:
-                write_servo(bus, joint, stored[joint])
-            except Exception:
-                not_restored.append(JOINT_NAMES[joint])
+        not_restored = restore_servos(bus, stored)
         if not_restored:
             raise NotSaved(
                 f"Saving failed: {error}. These motors may not have their old calibration back: {', '.join(not_restored)}."
                 " Check power and cables, then run this again before you use the arm."
             ) from error
         raise NotSaved(f"Saving failed: {error}. The motors have their old calibration back.") from error
-    finally:
-        for signal_number, handler in old_handlers.items():
-            signal.signal(signal_number, handler)
 
 
 def calibrate(bus) -> None:
-    stored = S.read_stored_calibration(bus)
+    stored = stream_angles.read_stored_calibration(bus)
     saved = read_saved_calibrations()
     arm, known = identify_arm(stored, saved)
     if any(read_servos(bus, "Torque_Enable").values()):
@@ -353,7 +390,7 @@ def main() -> int:
     parser.add_argument("--port", help="serial port of the arm (default: auto-detect)")
     args = parser.parse_args()
     try:
-        bus = S.connect(args.port or S.find_port(), handshake=True)
+        bus = stream_angles.connect(args.port or stream_angles.find_port(), handshake=True)
     except (OSError, RuntimeError) as error:
         sys.exit(f"Could not reach all six motors: {error}\nCheck power and cables, and that nothing else is using the arm.")
     try:
