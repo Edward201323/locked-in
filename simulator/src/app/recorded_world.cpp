@@ -83,6 +83,29 @@ std::vector<double> numbersIn(std::istringstream& words) {
 
 bool isLineOfSamples(const std::string& line) { return !line.empty() && line[0] != '#'; }
 
+bool isMadeByHandOrSliders(const std::string& maker) { return maker == wordFor(MadeBy::Hand) || maker == wordFor(MadeBy::Sliders); }
+
+struct WorldLine {
+    std::string kind;
+    long step = 0;
+    int part = 0;
+    std::istringstream words;
+
+    std::string rest() {
+        std::string text;
+        std::getline(words >> std::ws, text);
+        return text;
+    }
+};
+
+std::optional<WorldLine> worldLineFrom(const std::string& text) {
+    if (!RecordedWorld::isLineOfWorld(text)) return std::nullopt;
+    WorldLine line;
+    line.words.str(text.substr(kMark.size()));
+    if (!(line.words >> line.kind >> line.step >> line.part)) return std::nullopt;
+    return line;
+}
+
 physics::Pose poseFrom(const std::vector<double>& values) {
     const double size = std::sqrt(values[3] * values[3] + values[4] * values[4] + values[5] * values[5] + values[6] * values[6]);
     return {{values[0], values[1], values[2]}, {values[3] / size, values[4] / size, values[5] / size, values[6] / size}};
@@ -148,7 +171,7 @@ bool RecordedWorld::mayMoveRealArm(const fs::path& file) {
     std::optional<int> tied;
     std::map<int, std::vector<std::string>> makers;
     for (std::string line; std::getline(in, line);) {
-        hasSamples = hasSamples || (!line.empty() && line[0] != '#');
+        hasSamples = hasSamples || isLineOfSamples(line);
         if (!isLineOfWorld(line)) continue;
         hasWorld = true;
         std::istringstream words(line.substr(kMark.size()));
@@ -163,7 +186,7 @@ bool RecordedWorld::mayMoveRealArm(const fs::path& file) {
     if (!hasWorld) return true;
     if (!hasSamples || !tied || makers[*tied].empty()) return false;
     for (const std::string& maker : makers[*tied]) {
-        isMadeByOthers = isMadeByOthers || (maker != wordFor(MadeBy::Hand) && maker != wordFor(MadeBy::Sliders));
+        isMadeByOthers = isMadeByOthers || !isMadeByHandOrSliders(maker);
     }
     return !isMadeByOthers;
 }
@@ -182,20 +205,17 @@ std::vector<std::string> RecordedWorld::armsLedIn(const fs::path& file) {
     int tied = -1;
     bool hasSamples = false, tiedIsMadeByOthers = false;
     for (std::string line; std::getline(in, line);) {
-        hasSamples = hasSamples || (!line.empty() && line[0] != '#');
-        if (!isLineOfWorld(line)) continue;
-        std::istringstream words(line.substr(kMark.size()));
-        std::string kind, rest;
-        long step = 0;
-        int part = 0;
-        if (!(words >> kind >> step >> part)) continue;
-        std::getline(words >> std::ws, rest);
-        if (kind == "tied") tied = part;
-        if (kind == "arm") nameOf[part] = rest;
-        if (kind != "made_by" || rest == wordFor(MadeBy::Nothing)) continue;
+        hasSamples = hasSamples || isLineOfSamples(line);
+        std::optional<WorldLine> ofWorld = worldLineFrom(line);
+        if (!ofWorld) continue;
+        const int part = ofWorld->part;
+        if (ofWorld->kind == "tied") tied = part;
+        if (ofWorld->kind == "arm") nameOf[part] = ofWorld->rest();
+        if (ofWorld->kind != "made_by") continue;
+        const std::string maker = ofWorld->rest();
+        if (maker == wordFor(MadeBy::Nothing)) continue;
         if (std::count(led.begin(), led.end(), part) == 0) led.push_back(part);
-        const bool isMadeOnIt = rest == wordFor(MadeBy::Hand) || rest == wordFor(MadeBy::Sliders);
-        tiedIsMadeByOthers = tiedIsMadeByOthers || (part == tied && !isMadeOnIt);
+        tiedIsMadeByOthers = tiedIsMadeByOthers || (part == tied && !isMadeByHandOrSliders(maker));
     }
     std::vector<std::string> names;
     for (const int part : led) {
@@ -211,15 +231,13 @@ std::string RecordedWorld::armOfSamplesIn(const fs::path& file) {
     std::optional<int> tied;
     bool hasSamples = false;
     for (std::string line; std::getline(in, line);) {
-        hasSamples = hasSamples || (!line.empty() && line[0] != '#');
-        if (!isLineOfWorld(line)) continue;
-        std::istringstream words(line.substr(kMark.size()));
-        std::string kind, name;
-        long step = 0;
-        int part = 0;
-        if (!(words >> kind >> step >> part)) continue;
-        if (kind == "tied") tied = part;
-        if (kind == "arm" && std::getline(words >> std::ws, name)) nameOf[part] = name;
+        hasSamples = hasSamples || isLineOfSamples(line);
+        std::optional<WorldLine> ofWorld = worldLineFrom(line);
+        if (!ofWorld) continue;
+        if (ofWorld->kind == "tied") tied = ofWorld->part;
+        if (ofWorld->kind != "arm") continue;
+        const std::string name = ofWorld->rest();
+        if (ofWorld->words) nameOf[ofWorld->part] = name;
     }
     return hasSamples && tied && nameOf.count(*tied) ? nameOf[*tied] : "";
 }
@@ -234,20 +252,14 @@ std::vector<RecordedMoves::Moment> RecordedWorld::movesToldTo(const std::string&
         if (!moves.empty() && step > last) moves.push_back({secondsOf(step), moves.back().joints});
     };
     for (std::string line; std::getline(in, line);) {
-        if (!isLineOfWorld(line) || in.eof()) continue;
-        std::istringstream words(line.substr(kMark.size()));
-        std::string kind;
-        long step = 0;
-        int part = 0;
-        if (!(words >> kind >> step >> part)) continue;
-        if (kind == "until") end = step;
-        if (kind == "arm") {
-            std::string name;
-            std::getline(words >> std::ws, name);
-            if (!wanted && name == armName) wanted = part;
-        }
-        if (kind != "told" || !wanted || part != *wanted) continue;
-        std::vector<double> joints = numbersIn(words);
+        const bool isCutOff = in.eof();
+        std::optional<WorldLine> ofWorld = isCutOff ? std::nullopt : worldLineFrom(line);
+        if (!ofWorld) continue;
+        const long step = ofWorld->step;
+        if (ofWorld->kind == "until") end = step;
+        if (ofWorld->kind == "arm" && ofWorld->rest() == armName && !wanted) wanted = ofWorld->part;
+        if (ofWorld->kind != "told" || !wanted || ofWorld->part != *wanted) continue;
+        std::vector<double> joints = numbersIn(ofWorld->words);
         if (joints.empty()) continue;
         joints.pop_back();
         holdUntil(step - 1);
@@ -274,12 +286,14 @@ std::shared_ptr<const RecordedWorld> RecordedWorld::from(const fs::path& file, c
     std::map<std::string, std::ofstream> meshes;
     std::map<size_t, OfPart> parts;
     for (std::string line; std::getline(in, line);) {
-        if (!isLineOfWorld(line) || in.eof()) continue;
+        const bool isCutOff = in.eof();
+        if (!isLineOfWorld(line) || isCutOff) continue;
         std::istringstream words(line.substr(kMark.size()));
         std::string kind;
         words >> kind;
         if (kind == "scene") {
-            scene << line.substr(std::min(line.size(), kMark.size() + 6)) << "\n";
+            const size_t afterMarkAndKind = kMark.size() + std::string("scene ").size();
+            scene << line.substr(std::min(line.size(), afterMarkAndKind)) << "\n";
             continue;
         }
         if (kind == "stl") {
@@ -584,26 +598,24 @@ bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string&
     std::ifstream in(recording, std::ios::binary);
     for (std::string line; std::getline(in, line);) {
         if (!isLineOfSamples(line)) kept.push_back(line);
-        if (!RecordedWorld::isLineOfWorld(line)) continue;
-        std::istringstream words(line.substr(kMark.size()));
-        std::string kind, rest;
-        long step = 0;
-        int part = 0;
-        if (!(words >> kind >> step >> part)) continue;
-        std::getline(words >> std::ws, rest);
-        if (kind == "tied") tied = part;
-        if (kind == "arm") nameOf[part] = rest;
-        if (part != tied || (kind != "made_by" && kind != "told")) continue;
-        if (kind == "told") {
+        std::optional<WorldLine> ofWorld = worldLineFrom(line);
+        if (!ofWorld) continue;
+        if (ofWorld->kind == "tied") tied = ofWorld->part;
+        if (ofWorld->kind == "arm") nameOf[ofWorld->part] = ofWorld->rest();
+        if (ofWorld->part != tied) continue;
+        if (ofWorld->kind == "told") {
             placesBeforeItIsLed += !isLed;
-            std::istringstream numbers(rest);
-            told.add(step, numbersIn(numbers));
+            told.add(ofWorld->step, numbersIn(ofWorld->words));
         }
-        const bool standsStill = kind == "made_by" && !isLed && rest == wordFor(MadeBy::Nothing);
-        if (standsStill) kept.pop_back();
-        if (kind == "told" || standsStill) continue;
+        if (ofWorld->kind != "made_by") continue;
+        const std::string maker = ofWorld->rest();
+        const bool standsStill = !isLed && maker == wordFor(MadeBy::Nothing);
+        if (standsStill) {
+            kept.pop_back();
+            continue;
+        }
         isLed = true;
-        isMadeByOthers = isMadeByOthers || (rest != wordFor(MadeBy::Hand) && rest != wordFor(MadeBy::Sliders));
+        isMadeByOthers = isMadeByOthers || !isMadeByHandOrSliders(maker);
     }
     if (!isLed || isMadeByOthers || placesBeforeItIsLed > 1) return true;
     const std::shared_ptr<const RecordedMoves> moves = RecordedMoves::ofArmIn(recording.string(), nameOf[*tied]);
