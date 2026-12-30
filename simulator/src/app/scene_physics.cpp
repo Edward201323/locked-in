@@ -22,12 +22,11 @@ bool isSameAngle(double a, double b) {
 
 Vec3 stretchedBy(Vec3 stretch, Vec3 at) { return {at.x * stretch.x, at.y * stretch.y, at.z * stretch.z}; }
 
-// Copies of a part share the shapes of their pieces, as it takes a moment to make them.
-class StlShapes {
+class SharedStlShapes {
 public:
     struct Placed {
         physics::ShapePtr shape;
-        Vec3 middle;  // In the part's axes.
+        Vec3 middleInPart;
     };
 
     const std::vector<Placed>& of(const Part& part) {
@@ -44,16 +43,14 @@ private:
     std::map<std::tuple<const ReadyMesh*, double, double, double>, std::vector<Placed>> known_;
 };
 
-// It touches with the convex pieces of its mesh, and weighs, tips and turns as the mesh itself.
-physics::BodyPlan bodyOfStl(const Part& part, const physics::Pose& pose, StlShapes& shapes) {
+physics::BodyPlan bodyOfStl(const Part& part, const physics::Pose& pose, SharedStlShapes& shapes) {
     physics::BodyPlan plan;
-    for (const StlShapes::Placed& piece : shapes.of(part)) plan.pieces.push_back({piece.shape, {piece.middle, {}}, physicsOf(part)});
+    for (const SharedStlShapes::Placed& piece : shapes.of(part)) plan.pieces.push_back({piece.shape, {piece.middleInPart, {}}, physicsOf(part)});
     plan.mass = physics::ofDensity(part.densityKgPerM3, physics::stretched(part.stl->body.get().massPerDensity, stretchOf(part)));
     plan.pose = pose;
     return plan;
 }
 
-// Its legs and the sides of its frame touch too.
 physics::BodyPlan bodyOfTable(const Part& part) {
     const TableForm form = tableFormOf(part.sizeMetres);
     physics::BodyPlan plan;
@@ -63,8 +60,7 @@ physics::BodyPlan bodyOfTable(const Part& part) {
     return plan;
 }
 
-// Of all but a robot and what opens, which are several.
-physics::BodyPlan bodyOf(const Part& part, double floorZ, StlShapes& stlShapes) {
+physics::BodyPlan bodyOfSinglePiece(const Part& part, double floorZ, SharedStlShapes& stlShapes) {
     const physics::Pose pose = physics::poseOf(worldFromPart(part, floorZ));
     const auto placed = [&](physics::BodyPlan plan) {
         plan.pose = pose;
@@ -132,8 +128,8 @@ void addRobot(const Part& part, double floorZ, const std::vector<double>& joints
     const ArmInWorld arm =
         addArm(bodies.world, *model.robot, model.armPieces.get(), placed, joints, kArmMotors, motionOf(part));
     if (!part.isAnchored) bodies.bodyOfPart[part.id] = arm.base;
-    const std::optional<ArmLead> holds = part.followsArm ? std::nullopt : std::optional<ArmLead>({joints, false});
-    bodies.robots.insert({part.id, {LedArm(arm, placed, joints), holds}});
+    const std::optional<ArmLead> leadAsPlaced = part.followsArm ? std::nullopt : std::optional<ArmLead>({joints, false});
+    bodies.robots.insert({part.id, {LedArm(arm, placed, joints), leadAsPlaced}});
 }
 
 void addOpenable(const Part& part, double floorZ, SceneBodies& bodies) {
@@ -164,7 +160,7 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
     using Kind = BodyOwner::Kind;
     const auto lastAreOf = [&](int partId, Kind kind) { bodies.ownerOfBody.resize(bodies.world.bodyCount(), {partId, kind}); };
     lastAreOf(0, Kind::Still);
-    StlShapes stlShapes;
+    SharedStlShapes stlShapes;
     for (const Part& part : placed.parts) {
         if (part.followsArm) continue;
         if (part.robot) {
@@ -177,7 +173,7 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
             lastAreOf(part.id, part.isAnchored ? Kind::Still : Kind::Loose);
             continue;
         }
-        physics::BodyPlan plan = bodyOf(part, placed.floorZ, stlShapes);
+        physics::BodyPlan plan = bodyOfSinglePiece(part, placed.floorZ, stlShapes);
         plan.motion = motionOf(part);
         const int body = bodies.world.add(plan);
         if (!part.isAnchored) bodies.bodyOfPart[part.id] = body;
@@ -187,13 +183,12 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
         addRobot(*arm, placed.floorZ, armJoints, bodies);
         lastAreOf(arm->id, Kind::Robot);
     }
-    // The editor keeps them apart as they are placed, but then the arm follows a recording, and may do so into another one.
     for (const auto& [part, robot] : bodies.robots) robot.arm.letPassUntilApart(bodies.world);
     return bodies;
 }
 
 void ScenePhysics::prepare(const SceneLayout& placed) {
-    pieceWork_.workOutAllOf(placed);
+    pieceWork_.startCuttingPiecesOf(placed);
     if (!isWaiting() || partWithoutPieces(placed)) return;
     const bool plays = std::exchange(waitingFor_, WaitingFor::Nothing) == WaitingFor::Play;
     beginUnlessOn(placed);
@@ -240,8 +235,8 @@ void ScenePhysics::reset() {
 }
 
 void ScenePhysics::letTimePass(double realSeconds) {
-    const double kLongestPictureSeconds = 0.1;  // After a hitch things go on from where they are, and don't leap.
-    const double seconds = std::min(realSeconds, kLongestPictureSeconds);
+    const double kLongestCatchUpSeconds = 0.1;
+    const double seconds = std::min(realSeconds, kLongestCatchUpSeconds);
     if (replay_) {
         if (!replay_->isPlaying) return;
         goTo(replay_->seconds + seconds * timeSpeed);
@@ -268,7 +263,7 @@ void ScenePhysics::leadArm(ArmLead lead) {
 ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
     if (again_) {
         const std::optional<ArmLead> told = again_->recorded->leadAt(again_->recorded->indexOf(part), again_->step);
-        return told ? *told : robot.holds ? *robot.holds : armLead_;
+        return told ? *told : robot.leadAsPlaced ? *robot.leadAsPlaced : armLead_;
     }
     ArmLead lead = askedOf(part, robot);
     const auto held = heldAtStart_.find(part);
@@ -282,13 +277,13 @@ ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
 
 ArmLead ScenePhysics::askedOf(int part, const SceneRobot& robot) const {
     if (std::optional<std::vector<double>> atWork = jobs.jointsOf(part)) return {std::move(*atWork), false};
-    return robot.holds ? *robot.holds : armLead_;
+    return robot.leadAsPlaced ? *robot.leadAsPlaced : armLead_;
 }
 
 const LedArm* ScenePhysics::follower() const {
     if (!run_) return nullptr;
     for (const auto& [part, robot] : run_->robots) {
-        if (!robot.holds) return &robot.arm;
+        if (!robot.leadAsPlaced) return &robot.arm;
     }
     return nullptr;
 }
@@ -333,18 +328,18 @@ SceneLayout ScenePhysics::asItIsNow(SceneLayout placed) const {
 std::vector<double> ScenePhysics::motorLoadsOf(int robot) const {
     if (!run_) return {};
     const auto found = run_->robots.find(robot);
-    return found != run_->robots.end() ? found->second.arm.loads() : std::vector<double>{};
+    return found != run_->robots.end() ? found->second.arm.motorLoadShares() : std::vector<double>{};
 }
 
 std::vector<PartTouch> ScenePhysics::touchesSeenFrom(Vec3 eye) const {
     if (!run_) return {};
     const physics::World& world = run_->playback.world();
     std::vector<PartTouch> touches = touchesOf(world, run_->ownerOfBody, {world, eye});
-    if (run_->isPlaying || !armLead_.isMeasured) return touches;
-    // Beside the real arm the one on screen goes on while physics is paused, and leaves what it touched.
+    const bool followerMovesOnWhilePaused = !run_->isPlaying && armLead_.isMeasured;
+    if (!followerMovesOnWhilePaused) return touches;
     const auto isOfFollower = [&](int part) {
         const auto robot = run_->robots.find(part);
-        return robot != run_->robots.end() && !robot->second.holds;
+        return robot != run_->robots.end() && !robot->second.leadAsPlaced;
     };
     touches.erase(std::remove_if(touches.begin(), touches.end(), [&](const PartTouch& touch) {
         return isOfFollower(touch.presser) || isOfFollower(touch.pressed);
@@ -450,33 +445,31 @@ void ScenePhysics::goOn(double seconds) {
     noteWhoTippedOver();
 }
 
-// What is at rest is where it is. Worked out as between two steps it would change by its last bits.
 Mat4 ScenePhysics::placeOfBody(int body) const {
     const physics::World& world = run_->playback.world();
-    return physics::matrixOf(world.isAsleep(body) ? world.pose(body) : run_->playback.shownPose(body));
+    const bool wouldOnlyAddRounding = world.isAsleep(body);
+    return physics::matrixOf(wouldOnlyAddRounding ? world.pose(body) : run_->playback.shownPose(body));
 }
 
 void ScenePhysics::noteWhereAllIs() {
     moved_.clear();
     for (const auto& [part, robot] : run_->robots) {
-        if (robot.holds) robotJoints_[part] = robot.arm.jointsShown(run_->playback);
+        if (robot.leadAsPlaced) robotJoints_[part] = robot.arm.jointsShown(run_->playback);
     }
     for (const auto& [part, body] : run_->bodyOfPart) {
         const auto robot = run_->robots.find(part);
-        const bool isHeld = robot != run_->robots.end() && !robot->second.holds && armLead_.isMeasured;
-        if (isHeld) continue;  // Where it was placed, also while physics is paused and has not put it back yet.
+        const bool isHeldWherePlaced = robot != run_->robots.end() && !robot->second.leadAsPlaced && armLead_.isMeasured;
+        if (isHeldWherePlaced) continue;
         moved_[part] = placeOfBody(body);
     }
     for (const auto& [part, piece] : run_->movingPieces) opened_[part] = {placeOfBody(piece.body), piece.shareIn(run_->playback.world())};
 }
 
 void ScenePhysics::noteWhoTippedOver() {
-    // An arm that tips comes to lie on its side, or leans on its gripper by 15 degrees and more. One that is only rocked by its
-    // own quick moves leans by a degree or two.
     const double kTippedRadians = 10 * kRadiansPerDegree;
     for (const auto& [part, robot] : run_->robots) {
         const bool isKnown = std::count(tippedOver_.begin(), tippedOver_.end(), part) > 0;
-        if (!isKnown && robot.arm.leaning(run_->playback.world()) > kTippedRadians) tippedOver_.push_back(part);
+        if (!isKnown && robot.arm.leansMoreThanPlacedRadians(run_->playback.world()) > kTippedRadians) tippedOver_.push_back(part);
     }
 }
 
@@ -485,7 +478,7 @@ MadeBy ScenePhysics::makerOfLead(int part, const SceneRobot& robot) const {
     if (grabbing && grabbing->grab.isMoving()) return MadeBy::Grab;
     if (jobs.isPlaying(part)) return MadeBy::Recording;
     if (jobs.isLed(part)) return MadeBy::Sliders;
-    return robot.holds || again_ ? MadeBy::Nothing : followerIsLedBy;
+    return robot.leadAsPlaced || again_ ? MadeBy::Nothing : followerIsLedBy;
 }
 
 std::vector<double> ScenePhysics::jointsAtStart(int part, const std::vector<double>& usual) const {
@@ -534,9 +527,11 @@ void ScenePhysics::recordWithoutPhysics(double seconds) {
     notRecordedYet_ += seconds;
     const std::vector<double> follower = jobs.jointsOfFollower().value_or(armLead_.joints);
     const RobotJoints others = jobs.jointsOfOthers();
+    const auto makerOfJob = [](bool isPlaying) { return isPlaying ? MadeBy::Recording : MadeBy::Sliders; };
+    const auto makerOfFollower = [&] { return jobs.jointsOfFollower() ? makerOfJob(jobs.followerIsPlaying()) : followerIsLedBy; };
     for (; notRecordedYet_ >= physics::World::kStepSeconds; notRecordedYet_ -= physics::World::kStepSeconds) {
-        for (const auto& [part, joints] : others) recorder_->told(part, {joints, false}, jobs.isPlaying(part) ? MadeBy::Recording : MadeBy::Sliders);
-        recorder_->followerIsLed(follower, armLead_.isMeasured, !jobs.jointsOfFollower() ? followerIsLedBy : jobs.followerIsPlaying() ? MadeBy::Recording : MadeBy::Sliders);
+        for (const auto& [part, joints] : others) recorder_->told(part, {joints, false}, makerOfJob(jobs.isPlaying(part)));
+        recorder_->followerIsLed(follower, armLead_.isMeasured, makerOfFollower());
         recorder_->stepIsDone();
     }
 }
@@ -569,7 +564,9 @@ void ScenePhysics::goTo(double seconds) {
 void ScenePhysics::showReplay() {
     const RecordedWorld& recorded = *replay_->recorded;
     const double step = replay_->seconds * physics::World::kStepsPerSecond;
-    moved_.clear(), opened_.clear(), robotJoints_.clear();
+    moved_.clear();
+    opened_.clear();
+    robotJoints_.clear();
     for (size_t i = 0; i < recorded.parts.size(); ++i) {
         const RecordedWorld::OfPart& of = recorded.parts[i];
         const Part& part = recorded.scene.layout.parts[i];

@@ -17,7 +17,6 @@ struct Readings {
     double latencyMs = 0;
 };
 
-// The branch this program was built from. For a copy that is on no branch: the name of its folder and "(copy)".
 const std::string& builtFromBranch();
 std::string windowTitle();
 

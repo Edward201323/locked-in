@@ -22,11 +22,13 @@ struct Notice {
     bool isWarning = false;
 };
 
+constexpr Pose kLowestOfAnyArm{-1.92, -1.75, -1.69, -1.66, -2.74, 0};
+constexpr Pose kHighestOfAnyArm{1.92, 1.75, 1.69, 1.66, 2.84, 1};
+
 struct Sliders {
     bool ready = false;
-    // Those of the arm in general, until the script tells those of this one.
-    Pose low{-1.92, -1.75, -1.69, -1.66, -2.74, 0};
-    Pose high{1.92, 1.75, 1.69, 1.66, 2.84, 1};
+    Pose low = kLowestOfAnyArm;
+    Pose high = kHighestOfAnyArm;
     Pose goal{};
 };
 
@@ -68,7 +70,6 @@ struct Playback {
     std::optional<double> commandSentAt;
 };
 
-// In a scene without the arm nothing moves the real one or its picture, whoever asks: no script is started and no goal is sent.
 extern const char* const kNoArmWords;
 extern const char* const kAddArmFirstWords;
 
@@ -84,17 +85,13 @@ public:
     bool slidersMoveScreenArm() const;
     bool slidersUsable() const;
     bool countingDown() const;
-    // One is played or made. It belongs to the world that is open, which cannot be left until then.
     bool recordingIsGoingOn() const;
-    // While the world is swapped or gets another name, its recordings are on their way.
     bool refusesAsWorldIsChanging();
     bool returningToRest() const;
-    // What to press before the arm can leave the scene, or nothing if it is not in use.
     std::string howToFreeArm() const;
     double recordingIntoTableMetres(const std::string& file) const;
 
-    // `recordingFile` is the whole path: two worlds can have a recording of the same name.
-    void start(Source kind, const std::string& recordingFile = "");
+    void start(Source kind, const std::string& recordingPath = "");
     void stop();
 
     bool mayQuitNow() const;

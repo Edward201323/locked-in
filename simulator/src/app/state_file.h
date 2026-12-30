@@ -19,36 +19,23 @@
 
 struct StateSources {
     ViewSize currentView() const;
-    ViewOfScene viewOfScene() const { return {camera, currentView(), sceneItems, linkPosesInRoom, renderer.meshes()}; }
+    ViewOfScene viewOfScene() const { return {controls.camera, currentView(), sceneItems, linkPosesInRoom, controls.renderer.meshes()}; }
 
+    const SceneControls& controls;
     GLFWwindow* window;
     bool interactive;
     const Ui& ui;
-    const Renderer& renderer;
-    const Arm& arm;
-    const ArmCollision& collision;
-    const ArmOnScreen& armFromSamples;
-    const ArmOnScreen& armOnScreen;
+    const ArmOnScreen& armWithoutPhysics;
     const UdpReceiver& receiver;
     const ArmSession& session;
     const GripperTarget& target;
     const MenuState& menu;
     const RecordingList& recordings;
-    const ViewCamera& camera;
-    const int& lightRig;
-    const Captures& captures;
-    const Toast& toast;
     const InputQueue& input;
     const FrameStats& stats;
     const TracedViews& tracedViews;
-    const SceneEditor& editor;
     const SceneItems& sceneItems;
     const std::vector<Mat4>& linkPosesInRoom;
-    const ScenePhysics& physics;
-    const TouchesShown& touches;
-    const ArmInHand& hand;
-    const Grabber& grabber;
-    const WorldPlayer& player;
 };
 
 void writeState(std::ostream& out, const StateSources& from);

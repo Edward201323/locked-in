@@ -18,15 +18,13 @@ const double kEyeAboveSurfaceMetres = 0.02;
 const double kNearestProjectedMetres = 0.03;
 const double kLongestMoveStepSeconds = 0.1;
 
-// The camera on the wrist, in the axes of gripper_link: the fingers point along -z, and the moving one opens towards +x.
-// To match a real camera, change this and nothing else.
-struct WristCamera {
-    Vec3 eyeMetres{-0.0079, -0.070, 0.010};        // On top, when the gripper is level and rolled as it is at rest.
-    Vec3 lookAtMetres{-0.0079, -0.0002, -0.0981};  // Where gripper_frame_link is, between the fingertips.
-    Vec3 upInPicture{0, -1, 0};                    // The fingers come into the picture from below.
+struct WristCameraInGripperLink {
+    Vec3 eyeMetres{-0.0079, -0.070, 0.010};
+    Vec3 lookAtMetres{-0.0079, -0.0002, -0.0981};
+    Vec3 upInPicture{0, -1, 0};
     double verticalFovDegrees = 60;
 };
-const WristCamera kWristCamera;
+const WristCameraInGripperLink kWristCamera;
 
 CameraPose lookAtArmFrom(double azimuthDegrees, double elevationDegrees) {
     const double azimuth = azimuthDegrees * kRadiansPerDegree;
@@ -74,7 +72,7 @@ ViewCamera::ViewCamera(const Options& options, const SceneLayout& layout)
         freeView = lookAtArmFrom(options.viewAzimuthDegrees, options.viewElevationDegrees);
         freeVerticalFovRadians_ = kDefaultVerticalFovDegrees * kRadiansPerDegree;
     }
-    home_ = freeView;
+    homeForArmAtStart_ = freeView;
 }
 
 Viewpoint ViewCamera::viewpoint() const {
@@ -109,7 +107,7 @@ std::optional<ScreenPoint> ViewCamera::project(Vec3 point, ViewSize view) const 
     return ScreenPoint{x, y, depth};
 }
 
-void ViewCamera::followArm() {
+void ViewCamera::glideHomeWhenArmLeaves() {
     const Part* const arm = layout_.arm();
     if (arm) armLastSeen_ = *arm;
     const bool hasWrist = std::any_of(layout_.parts.begin(), layout_.parts.end(), [](const Part& part) { return part.robot != nullptr; });
@@ -137,7 +135,7 @@ CameraPose ViewCamera::besideArm(CameraPose fromStartingPlace) const {
 }
 
 void ViewCamera::goToPreset(ViewPreset view, const std::vector<Vec3>& armOutline) {
-    goTo(besideArm(poseOf(view, home_)), armOutline);
+    goTo(besideArm(poseOf(view, homeForArmAtStart_)), armOutline);
 }
 
 void ViewCamera::goTo(const CameraPose& target, const std::vector<Vec3>& armOutline) {

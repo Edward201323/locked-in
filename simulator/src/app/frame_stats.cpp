@@ -41,10 +41,9 @@ std::string textAfter(const std::string& start, const std::string& line) {
 }
 
 std::string branchOf(const std::filesystem::path& project) {
-    // In a folder made by "git worktree add", .git is a file that says where git keeps its things.
     const std::filesystem::path git = project / ".git";
-    const std::string elsewhere = textAfter("gitdir: ", firstLine(git));
-    const std::string head = firstLine((elsewhere.empty() ? git : project / elsewhere) / "HEAD");
+    const std::string gitDirOfWorktree = textAfter("gitdir: ", firstLine(git));
+    const std::string head = firstLine((gitDirOfWorktree.empty() ? git : project / gitDirOfWorktree) / "HEAD");
     const std::string branch = textAfter("ref: refs/heads/", head);
     return branch.empty() ? project.filename().string() + " (copy)" : branch;
 }

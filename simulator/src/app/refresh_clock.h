@@ -4,7 +4,6 @@
 
 struct GLFWmonitor;
 
-// Counts the refreshes of the monitor that the window is on.
 class RefreshClock {
 public:
     RefreshClock();
