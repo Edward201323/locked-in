@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Check the simulator's forward kinematics against an independent calculation.
-
-    python simulator/check_fk.py
-
-For a few poses, asks the built simulator where it puts every link
-(`--dump-fk`) and compares that with the same chain worked out here with
-NumPy and SciPy's rotations. Needs no arm and opens no window.
-"""
-
 import pathlib
 import subprocess
 import sys
@@ -44,37 +35,42 @@ def numbers(element, attribute: str, default: str) -> list[float]:
 
 
 def joint_map() -> dict[str, tuple[float, float]]:
-    """(scale, offset) for every joint: model angle in degrees = offset + scale * measured."""
-    table = {}
+    scale_and_offset = {}
     for line in JOINT_MAP.read_text().splitlines():
         fields = line.split("#")[0].split()
         if fields:
-            table[fields[0]] = (float(fields[1]), float(fields[2]))
-    return table
+            scale_and_offset[fields[0]] = (float(fields[1]), float(fields[2]))
+    return scale_and_offset
+
+
+def base_link(robot) -> str:
+    children = {joint.find("child").get("link") for joint in robot.findall("joint")}
+    (base,) = [link.get("name") for link in robot.findall("link") if link.get("name") not in children]
+    return base
 
 
 def expected(pose: list[float]) -> dict[str, np.ndarray]:
-    """World transform of every link, from the URDF and the joint map alone."""
     robot = ET.parse(URDF).getroot()
-    table = joint_map()
+    scale_and_offset = joint_map()
     joints = robot.findall("joint")
-    children = {joint.find("child").get("link") for joint in joints}
-    (root,) = [link.get("name") for link in robot.findall("link") if link.get("name") not in children]
-    world = {root: np.eye(4)}
-    while len(world) <= len(joints):
+    world_from_link = {base_link(robot): np.eye(4)}
+    while len(world_from_link) <= len(joints):
         for joint in joints:
             parent, child = joint.find("parent").get("link"), joint.find("child").get("link")
-            if parent not in world or child in world:
+            if parent not in world_from_link or child in world_from_link:
                 continue
             origin = joint.find("origin")
-            placed = transform(Rotation.from_euler("xyz", numbers(origin, "rpy", "0 0 0")), numbers(origin, "xyz", "0 0 0"))
+            parent_from_child = transform(
+                Rotation.from_euler("xyz", numbers(origin, "rpy", "0 0 0")), numbers(origin, "xyz", "0 0 0")
+            )
             if joint.get("type") == "revolute":
-                scale, offset = table[joint.get("name")]
-                value = np.radians(offset + scale * pose[JOINTS.index(joint.get("name"))])
+                scale, offset = scale_and_offset[joint.get("name")]
+                angle = np.radians(offset + scale * pose[JOINTS.index(joint.get("name"))])
                 axis = np.array(numbers(joint.find("axis"), "xyz", "1 0 0"))
-                placed = placed @ transform(Rotation.from_rotvec(axis / np.linalg.norm(axis) * value), [0, 0, 0])
-            world[child] = world[parent] @ placed
-    return world
+                turn = Rotation.from_rotvec(axis / np.linalg.norm(axis) * angle)
+                parent_from_child = parent_from_child @ transform(turn, [0, 0, 0])
+            world_from_link[child] = world_from_link[parent] @ parent_from_child
+    return world_from_link
 
 
 def simulated(pose: list[float]) -> dict[str, np.ndarray]:
@@ -92,7 +88,9 @@ def simulated(pose: list[float]) -> dict[str, np.ndarray]:
 
 def main() -> int:
     if not SIMULATOR.exists():
-        sys.exit(f"{SIMULATOR} is not built. Run: cmake -S simulator -B simulator/build && cmake --build simulator/build")
+        sys.exit(
+            f"{SIMULATOR} is not built. Run: cmake -S simulator -B simulator/build && cmake --build simulator/build"
+        )
     worst = 0.0
     for pose in POSES:
         want, got = expected(pose), simulated(pose)

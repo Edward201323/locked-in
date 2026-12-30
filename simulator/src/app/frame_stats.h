@@ -83,15 +83,15 @@ struct TracedView {
     Viewpoint from;
     Pose pose;
     bool tableGrid;
-    int lightRig;
+    int lightRigIndex;
     int width;
     int height;
 };
 
 class TracedViews {
 public:
-    void noteRequest(const Progress* progress, const Viewpoint& from, const Pose& pose, bool tableGrid, int lightRig,
-                     int width, int height);
+    void noteRequest(const Progress* progress, const Viewpoint& from, const Pose& pose, bool tableGrid,
+                     int lightRigIndex, int width, int height);
     const TracedView* onScreen(const Progress* progress) const;
 
     long requestsSeen = 0;

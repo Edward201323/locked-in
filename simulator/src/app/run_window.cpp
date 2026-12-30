@@ -301,13 +301,13 @@ private:
     std::vector<DrawItem> drawItems_;
     Sample lastSample_;
     ViewCamera camera_;
-    int lightRig_;
+    int lightRigIndex_;
     PointerHistory pointerHistory_;
     GripperTarget target_;
     TracedViews tracedViews_;
     Toast toast_;
     Captures captures_;
-    const std::filesystem::path looseRecordings_;
+    const std::filesystem::path unassignedRecordings_;
     RecordingList recordings_;
     ArmSession session_;
     MenuState menu_;
@@ -356,16 +356,17 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       armOnScreen_(armWithoutPhysics_),
       sceneItems_(makeSceneItems(arm, meshFiles, layout, options.objects, renderer)),
       camera_(options, layout),
-      lightRig_(options.lightRig),
+      lightRigIndex_(options.lightRigIndex),
       captures_(options),
-      looseRecordings_(std::filesystem::path(options.streamerDir) / "recordings"),
-      recordings_(looseRecordings_),
+      unassignedRecordings_(std::filesystem::path(options.streamerDir) / "recordings"),
+      recordings_(unassignedRecordings_),
       session_(options, arm, collisionOfPlacedArm),
-      editor_(session_, collisionOfPlacedArm, armOnScreen_, physics_, {projectDir(options) / "scenes", looseRecordings_, options.defaultWorlds}, layout),
+      editor_(session_, collisionOfPlacedArm, armOnScreen_, physics_,
+              {projectDir(options) / "scenes", unassignedRecordings_, options.defaultWorlds}, layout),
       hand_(arm, meshFiles, armOnScreen_, session_, collisionOfPlacedArm, editor_, physics_),
       grabber_(arm, session_, editor_, physics_, hand_),
       worldPlayer_(arm, session_, editor_, physics_, hand_),
-      sceneControls_{camera_, renderer, captures_, lightRig_, toast_, arm, collisionOfPlacedArm, armOnScreen_,
+      sceneControls_{camera_, renderer, captures_, lightRigIndex_, toast_, arm, collisionOfPlacedArm, armOnScreen_,
                      editor_, physics_, touches_, hand_, grabber_, worldPlayer_},
       stats_(startWantedSourceThenClock()),
       linkPoses_(forwardKinematics(arm.robot, armOnScreen_.modelJoints)),
@@ -484,7 +485,7 @@ Frame RunningWindow::beginFrame() {
     testScript_.checkAwaitedState(frame.start);
     testScript_.runDueStep(frame.start, frame.sinceStart, shortcuts);
     frame.keys = applyShortcuts(shortcuts, sceneControls_, menu_.open);
-    editor_.lampIsLit(studio::lightRigs()[lightRig_].lampCanBeMoved);
+    editor_.lampIsLit(studio::lightRigs()[lightRigIndex_].lampCanBeMoved);
     return frame;
 }
 
@@ -592,7 +593,7 @@ void RunningWindow::followPhysics(Frame& frame) {
 
 SceneView RunningWindow::prepareSceneSeenFrom(const Viewpoint& from, const Frame& frame) {
     touches_.now = touches_.wanted ? physics_.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
-    const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRig_, from.up, layout_.lampAt};
+    const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRigIndex_, from.up, layout_.lampAt};
     updateTargetMarker(target_, frame.targetGrab.hovered, sceneItems_.targetMarker);
     followLayout(layout_, physics_, renderer_.meshes(), sceneItems_);
     listDrawItems(sceneItems_, target_.shown, linkPosesInRoom_, drawItems_);
@@ -617,7 +618,8 @@ void RunningWindow::renderPicture(Frame& frame, const Viewpoint& from, const Sce
     }
     frame.renderProgress = renderer_.progress();
     const bool isPictureNew = options_.benchFrames == 0 && !isPictureUnseen();
-    tracedViews_.noteRequest(frame.renderProgress, from, armOnScreen_.pose, hasGridOnFirstTable(layout_), lightRig_, width, height);
+    tracedViews_.noteRequest(frame.renderProgress, from, armOnScreen_.pose, hasGridOnFirstTable(layout_),
+                             lightRigIndex_, width, height);
     stats_.pictureDrawn(frame.renderProgress);
     if (captures_.pictureRequest == PictureRequest::ViewOnly) captures_.savePicture(renderer_, width, height, frame.start, toast_);
     worldPlayer_.addToFilm(renderer_, captures_, width, height, toast_);

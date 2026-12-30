@@ -207,7 +207,7 @@ private:
     unsigned int noVertices_ = 0;
     unsigned int rawDepthSampler_ = 0;
     std::optional<LightRig> rig_;
-    int rowOfRig_ = 0;
+    int rigIndex_ = 0;
     std::optional<Vec3> lampOfRig_;
     double lampMovedAt_ = 0;
     bool isLightCoarse_ = false;
@@ -441,7 +441,7 @@ void StudioStyle::makeEnvironment() {
 void StudioStyle::followLight(const Frame& frame) {
     const double kLampRestsAfterSeconds = 0.25;
     const SceneView& scene = frame.scene;
-    const bool isSameRig = rig_ && rowOfRig_ == scene.lightRig;
+    const bool isSameRig = rig_ && rigIndex_ == scene.lightRigIndex;
     const bool lampIsThere = scene.lampAt.has_value() == lampOfRig_.has_value() &&
                              (!scene.lampAt || length(*scene.lampAt - *lampOfRig_) == 0);
     if (isSameRig && lampIsThere) {
@@ -449,8 +449,8 @@ void StudioStyle::followLight(const Frame& frame) {
         if (isLightCoarse_ && lampRests) switchLight(LightDetail::Full);
         return;
     }
-    rig_ = lightRigWithLampAt(scene.lightRig, scene.lampAt);
-    rowOfRig_ = scene.lightRig;
+    rig_ = lightRigWithLampAt(scene.lightRigIndex, scene.lampAt);
+    rigIndex_ = scene.lightRigIndex;
     lampOfRig_ = scene.lampAt;
     lampMovedAt_ = frame.seconds;
     switchLight(isSameRig ? LightDetail::Coarse : LightDetail::Full);

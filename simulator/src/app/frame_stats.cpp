@@ -198,11 +198,11 @@ void FrameStats::printSamples(const UdpReceiver& receiver, long long lastSampleN
 }
 
 void TracedViews::noteRequest(const Progress* progress, const Viewpoint& from, const Pose& pose,
-                              bool tableGrid, int lightRig, int width, int height) {
+                              bool tableGrid, int lightRigIndex, int width, int height) {
     if (!progress) return;
     if (progress->requestedPictureNumber != requestsSeen) {
         requestsSeen = progress->requestedPictureNumber;
-        requested_.push_back({requestsSeen, from, pose, tableGrid, lightRig, width, height});
+        requested_.push_back({requestsSeen, from, pose, tableGrid, lightRigIndex, width, height});
     }
     while (!requested_.empty() &&
            (requested_.size() > kMostTracedViews || requested_.front().number < progress->shownPictureNumber)) {

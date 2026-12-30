@@ -12,12 +12,12 @@ std::string recordingsInWords(size_t count);
 
 class RecordingList {
 public:
-    explicit RecordingList(const std::filesystem::path& programFolder);
+    explicit RecordingList(const std::filesystem::path& unassignedFolder);
 
     bool showFolder(const std::filesystem::path& folder, const std::filesystem::path& cameAlong = {});
     void rescanIfDue(double now);
     void rescanNextFrame();
-    bool addThoseOfNoWorld(std::string& error);
+    bool addUnassigned(std::string& error);
 
     std::string pathOf(const std::string& name) const;
     std::string pathToPlay(const std::string& name) const;
@@ -36,7 +36,7 @@ public:
     const std::vector<MovesOfArm>& movesIn(const std::string& name) const;
 
     std::vector<std::string> names;
-    size_t countOfNoWorld = 0;
+    size_t unassignedCount = 0;
 
 private:
     struct Known {
@@ -49,7 +49,7 @@ private:
 
     void add(const std::string& name);
 
-    std::filesystem::path ofNoWorld_;
+    std::filesystem::path unassignedFolder_;
     std::filesystem::path builtIn_;
     std::filesystem::path folder_;
     std::filesystem::path folderThatCameAlong_;

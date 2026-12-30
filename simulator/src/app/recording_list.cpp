@@ -70,8 +70,10 @@ std::string recordingsInWords(size_t count) {
     return count == 1 ? "1 recording" : std::to_string(count) + " recordings";
 }
 
-RecordingList::RecordingList(const std::filesystem::path& programFolder)
-    : ofNoWorld_(programFolder), builtIn_(programFolder / (std::string(kBuiltInRecording) + ".txt")), folder_(programFolder) {}
+RecordingList::RecordingList(const std::filesystem::path& unassignedFolder)
+    : unassignedFolder_(unassignedFolder),
+      builtIn_(unassignedFolder / (std::string(kBuiltInRecording) + ".txt")),
+      folder_(unassignedFolder) {}
 
 bool RecordingList::showFolder(const std::filesystem::path& folder, const std::filesystem::path& cameAlong) {
     if (folder == folder_ && cameAlong == folderThatCameAlong_) return false;
@@ -99,8 +101,8 @@ void RecordingList::rescanIfDue(double now) {
     }
     for (const auto& [name, file] : cameAlong_) add(name);
     if (std::filesystem::exists(builtIn_)) add(kBuiltInRecording);
-    const bool isSavedWorldStillThere = folder_ != ofNoWorld_ && isScene(folder_.parent_path());
-    countOfNoWorld = isSavedWorldStillThere ? recordingsIn(ofNoWorld_).size() : 0;
+    const bool isSavedWorldStillThere = folder_ != unassignedFolder_ && isScene(folder_.parent_path());
+    unassignedCount = isSavedWorldStillThere ? recordingsIn(unassignedFolder_).size() : 0;
 }
 
 void RecordingList::add(const std::string& name) {
@@ -121,9 +123,9 @@ void RecordingList::rescanNextFrame() {
     scannedAt_.reset();
 }
 
-bool RecordingList::addThoseOfNoWorld(std::string& error) {
+bool RecordingList::addUnassigned(std::string& error) {
     rescanNextFrame();
-    return moveRecordings(ofNoWorld_, folder_, error);
+    return moveRecordings(unassignedFolder_, folder_, error);
 }
 
 bool RecordingList::comesWithProgram(const std::string& name) const {
@@ -138,7 +140,8 @@ std::string RecordingList::pathOf(const std::string& name) const {
 
 std::string RecordingList::pathToPlay(const std::string& name) const {
     const std::string ofWorld = pathOf(name);
-    return std::filesystem::exists(ofWorld) ? ofWorld : std::filesystem::absolute(ofNoWorld_ / (name + ".txt")).string();
+    if (std::filesystem::exists(ofWorld)) return ofWorld;
+    return std::filesystem::absolute(unassignedFolder_ / (name + ".txt")).string();
 }
 
 bool RecordingList::isTaken(const std::string& name) const {

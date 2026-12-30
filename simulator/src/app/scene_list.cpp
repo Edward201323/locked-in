@@ -31,11 +31,11 @@ std::vector<std::string> defaultWorldsIn(const std::filesystem::path& folder) {
 
 }
 
-SceneList::SceneList(const std::filesystem::path& directory, const std::filesystem::path& looseRecordings,
+SceneList::SceneList(const std::filesystem::path& directory, const std::filesystem::path& unassignedRecordings,
                      const std::filesystem::path& defaultWorlds)
     : defaultNames(defaultWorldsIn(defaultWorlds)),
       directory_(directory),
-      looseRecordings_(looseRecordings),
+      unassignedRecordings_(unassignedRecordings),
       defaultWorlds_(defaultWorlds) {}
 
 void SceneList::rescan() {
@@ -58,7 +58,7 @@ void SceneList::rescanIfDue(double now) {
 }
 
 std::filesystem::path SceneList::recordingsOf(const std::string& name) const {
-    return name.empty() ? looseRecordings_ : ::recordingsOf(pathOf(name));
+    return name.empty() ? unassignedRecordings_ : ::recordingsOf(pathOf(name));
 }
 
 bool SceneList::isListed(const std::string& name) const {

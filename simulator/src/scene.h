@@ -50,7 +50,7 @@ struct DrawItem {
 struct SceneView {
     Vec3 eye, target;
     double verticalFovRadians = 0.6;
-    int lightRig = 0;
+    int lightRigIndex = 0;
     Vec3 up{0, 0, 1};
     std::optional<Vec3> lampAt = std::nullopt;
 };

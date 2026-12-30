@@ -251,12 +251,12 @@ void SceneControls::goToOpenedScene() {
     if (!opened) return;
     camera.goTo(opened->camera, collision.outlinePoints(armOnScreen.modelJoints));
     const int light = opened->light ? studio::lightRigNamed(*opened->light) : -1;
-    if (light >= 0) lightRig = light;
+    if (light >= 0) lightRigIndex = light;
     physics.timeSpeed = opened->timeSpeed.value_or(physics.timeSpeed);
 }
 
 SavedView SceneControls::currentView() const {
-    return {camera.freeView, studio::lightRigs()[lightRig].name, physics.timeSpeed};
+    return {camera.freeView, studio::lightRigs()[lightRigIndex].name, physics.timeSpeed};
 }
 
 ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints) {

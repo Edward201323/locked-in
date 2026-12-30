@@ -1,136 +1,211 @@
-"""Recordings in which the SO-101 presses a push button, flips a switch and turns a knob.
-
-For test_controls.py and for the film. As in arm_opens.py nothing is asked of the program. Lengths are in metres, turns in degrees, and a pose is as in a
-recording: degrees for the five joints of the arm, and 0 to 1 for the gripper.
-"""
 import math
 
 import numpy as np
 from scipy.optimize import least_squares
 
-import arm_opens as A
 import check_fk
+from arm_opens import (
+    LAG_SECONDS,
+    RAISED_LIFT_ELBOW_WRIST,
+    SAMPLES_PER_SECOND,
+    SCALES_AND_OFFSETS,
+    SHOULDER,
+    TABLE_TOP_BELOW_ARM_ORIGIN,
+    between,
+    motor_goals,
+    samples_of,
+    smooth,
+)
 
-BASE_HIGH, BASE_AROUND = 0.020, 0.010
-TIP, SIDE_OF_FINGER = np.array([-0.0095, -0.0009, -0.1045]), np.array([-0.0105, -0.0009, -0.1045])
-SHUT_DEGREES, SQUEEZE_DEGREES, JAW_METRES_PER_DEGREE = -10, 8, 0.0018
-ABOVE, HALF_FINGER = 0.03, 0.004
-RATE = 50
-RESISTANCE = {"button": 3.8, "switch": 1.84, "knob": 0.01}
-USUAL = {"button": 0.022, "switch": 0.0175, "knob": 0.019}
+BASE_HEIGHT = 0.020
+FINGERTIP_IN_GRIPPER = np.array([-0.0095, -0.0009, -0.1045])
+FINGER_SIDE_IN_GRIPPER = np.array([-0.0105, -0.0009, -0.1045])
+FIXED_FINGER_FACE_IN_GRIPPER_X = -0.0079
+HALF_FINGER = 0.004
+JAW_SHUT_DEGREES, JAW_SQUEEZE_DEGREES, JAW_WIDEST_USED_DEGREES = -10, 8, 100
+JAW_METRES_PER_DEGREE = 0.0018
+WAITS_ABOVE = 0.03
+USUAL_RESISTANCE = {"button": 3.8, "switch": 1.84, "knob": 0.01}
+USUAL_SIZE = {"button": 0.022, "switch": 0.0175, "knob": 0.019}
+SWITCH_TILT = math.radians(13)
+UP, DOWN = np.array([0, 0, 1]), np.array([0, 0, -1])
 
 
 class Control:
-    """One on the table. `at` is the middle of its base, and its front looks along its own -x."""
-
     def __init__(self, kind: str, at, turn: float, size: float = None, resistance: float = None):
         self.kind, self.at, self.turn = kind, (float(at[0]), float(at[1])), float(turn)
-        self.size, self.resistance = size or USUAL[kind], resistance or RESISTANCE[kind]
+        self.size = size or USUAL_SIZE[kind]
+        self.resistance = resistance or USUAL_RESISTANCE[kind]
 
     @property
-    def line(self) -> float:
-        """The way from the arm's shoulder to it, in radians."""
-        return math.atan2(self.at[1], self.at[0] - A.SHOULDER)
+    def direction_from_shoulder(self) -> float:
+        return math.atan2(self.at[1], self.at[0] - SHOULDER)
 
     @property
-    def travel(self) -> float: return 0.0043 / 0.022 * self.size
+    def button_travel(self) -> float:
+        return 0.0043 / 0.022 * self.size
 
     @property
-    def high(self) -> float:
-        """How far what moves stands out of the base."""
-        return {"button": self.travel + 0.003, "switch": self.size, "knob": 0.75 * self.size}[self.kind]
+    def height_above_base(self) -> float:
+        return {"button": self.button_travel + 0.003, "switch": self.size, "knob": 0.75 * self.size}[self.kind]
 
     def in_room(self, x: float, y: float, above_base: float) -> np.ndarray:
         turn = math.radians(self.turn)
-        return np.array([self.at[0] + x * math.cos(turn) - y * math.sin(turn), self.at[1] + x * math.sin(turn) + y * math.cos(turn), A.TABLE_UNDER_ARM + BASE_HIGH + above_base])
+        return np.array([
+            self.at[0] + x * math.cos(turn) - y * math.sin(turn),
+            self.at[1] + x * math.sin(turn) + y * math.cos(turn),
+            TABLE_TOP_BELOW_ARM_ORIGIN + BASE_HEIGHT + above_base,
+        ])
 
 
-def spot(away: float, degrees: float, turned: float = 0) -> tuple:
-    """A place so far from the arm's shoulder along a line that is turned to the left, and the turn of a thing there whose front looks at the arm, or beside it by so much."""
-    line = math.radians(degrees)
-    return (round(A.SHOULDER + away * math.cos(line), 3), round(away * math.sin(line), 3)), degrees + turned
+def spot(distance_from_shoulder: float, degrees_to_left: float, turned_from_arm: float = 0) -> tuple:
+    direction = math.radians(degrees_to_left)
+    at = (
+        round(SHOULDER + distance_from_shoulder * math.cos(direction), 3),
+        round(distance_from_shoulder * math.sin(direction), 3),
+    )
+    return at, degrees_to_left + turned_from_arm
 
 
 def gripper_at(jaw_degrees: float) -> float:
-    scale, offset = A.MAP[5]
+    scale, offset = SCALES_AND_OFFSETS[5]
     return (jaw_degrees - offset) / scale
 
 
-def reaching(place, yaw: float, holds, line: float, begin) -> list[float]:
-    """The pose with that point of the gripper there. The fingers point down, and open along `yaw`."""
-    outward, across = np.array([math.cos(line), math.sin(line), 0]), np.array([-math.sin(yaw), math.cos(yaw), 0])
+def pose_pointing_down(
+    place, fingers_open_along: float, point_in_gripper, direction: float, first_guess
+) -> list[float]:
+    outward = np.array([math.cos(direction), math.sin(direction), 0])
+    across_opening = np.array([-math.sin(fingers_open_along), math.cos(fingers_open_along), 0])
 
-    def off(pose):
-        link = check_fk.expected([*pose, 0])["gripper_link"]
-        return [*(10 * (link[:3, 3] + link[:3, :3] @ holds - place)), link[:3, 2] @ outward, link[:3, 0] @ across]
-    found = least_squares(off, begin, x_scale=20, ftol=1e-12, xtol=1e-12)
-    assert found.cost < 1e-9, (place, yaw, found.x, found.cost)
+    def errors(pose):
+        gripper = check_fk.expected([*pose, 0])["gripper_link"]
+        distance = gripper[:3, 3] + gripper[:3, :3] @ point_in_gripper - place
+        return [*(10 * distance), gripper[:3, 2] @ outward, gripper[:3, 0] @ across_opening]
+
+    found = least_squares(errors, first_guess, x_scale=20, ftol=1e-12, xtol=1e-12)
+    assert found.cost < 1e-9, (place, fingers_open_along, found.x, found.cost)
     return list(found.x)
 
 
 class Move:
-    def __init__(self, to, yaw, holds, seconds, jaw=SHUT_DEGREES, force=(0, 0, 0)):
-        self.to, self.yaw, self.holds, self.seconds, self.jaw, self.force = np.array(to), yaw, np.array(holds), seconds, jaw, np.array(force, dtype=float)
+    def __init__(
+        self, to, fingers_open_along: float, point_in_gripper, seconds: float,
+        jaw_degrees: float = JAW_SHUT_DEGREES, force=(0, 0, 0),
+    ):
+        self.to = np.array(to)
+        self.fingers_open_along = fingers_open_along
+        self.point_in_gripper = np.array(point_in_gripper)
+        self.seconds = seconds
+        self.jaw_degrees = jaw_degrees
+        self.force = np.array(force, dtype=float)
+
+    def on_the_way_from(self, previous: "Move", share: float) -> "Move":
+        def mixed(name: str):
+            start, end = getattr(previous, name), getattr(self, name)
+            return start + (end - start) * share
+
+        return Move(
+            mixed("to"), mixed("fingers_open_along"), mixed("point_in_gripper"), self.seconds, mixed("jaw_degrees"),
+            mixed("force"),
+        )
 
 
-def press(one: Control) -> list:
-    over, down = one.in_room(0, 0, one.high), np.array([0, 0, -1])
-    bottom = over + down * (one.travel + 0.003)
-    force = 1.6 * one.resistance * down
-    return [Move(over - down * ABOVE, one.line, TIP, 1.6), Move(over - down * 0.004, one.line, TIP, 0.6), Move(bottom, one.line, TIP, 0.8, force=force),
-            Move(bottom, one.line, TIP, 0.6, force=force), Move(over - down * ABOVE, one.line, TIP, 0.8)]
+def press(button: Control) -> list:
+    top = button.in_room(0, 0, button.height_above_base)
+    pressed = top + DOWN * (button.button_travel + 0.003)
+    force = 1.6 * button.resistance * DOWN
+
+    def tip_to(place, seconds, force=(0, 0, 0)):
+        return Move(place, button.direction_from_shoulder, FINGERTIP_IN_GRIPPER, seconds, force=force)
+
+    return [
+        tip_to(top - DOWN * WAITS_ABOVE, 1.6),
+        tip_to(top - DOWN * 0.004, 0.6),
+        tip_to(pressed, 0.8, force),
+        tip_to(pressed, 0.6, force),
+        tip_to(top - DOWN * WAITS_ABOVE, 0.8),
+    ]
 
 
-def flip(one: Control, on: bool = True) -> list:
-    way, swing, radius = 1 if on else -1, math.radians(13), max(0.005, 0.3 * one.size) / 2
-    deep = min(0.016, one.size - 0.0015)
-    low, high, pivot = one.high - deep, one.high + 0.01, one.high - 1.25 * one.size
-    lever = low + deep / 2 - pivot
-    begins = -way * (math.sin(swing) * 1.25 * one.size + radius + HALF_FINGER + 0.006)
-    ends = way * (math.sin(0.7 * swing) * lever - radius - HALF_FINGER)
-    yaw = one.line + math.remainder(math.radians(one.turn) - one.line, 2 * math.pi) + math.pi / 2
-    push = one.resistance * (one.in_room(way, 0, 0) - one.in_room(0, 0, 0))
-    return [Move(one.in_room(begins, 0, high), yaw, SIDE_OF_FINGER, 1.6), Move(one.in_room(begins, 0, low), yaw, SIDE_OF_FINGER, 1), Move(one.in_room(begins, 0, low), yaw, SIDE_OF_FINGER, 0.3),
-            Move(one.in_room(ends, 0, low), yaw, SIDE_OF_FINGER, 1.6, force=push), Move(one.in_room(ends, 0, low), yaw, SIDE_OF_FINGER, 0.6), Move(one.in_room(ends, 0, high), yaw, SIDE_OF_FINGER, 0.8)]
+def flip(switch: Control, on: bool = True) -> list:
+    direction, lever_radius = 1 if on else -1, max(0.005, 0.3 * switch.size) / 2
+    finger_reaches_down = min(0.016, switch.size - 0.0015)
+    beside_lever, over_lever = switch.height_above_base - finger_reaches_down, switch.height_above_base + 0.01
+    pivot = switch.height_above_base - 1.25 * switch.size
+    finger_above_pivot = beside_lever + finger_reaches_down / 2 - pivot
+    starts_at = -direction * (math.sin(SWITCH_TILT) * 1.25 * switch.size + lever_radius + HALF_FINGER + 0.006)
+    ends_at = direction * (math.sin(0.7 * SWITCH_TILT) * finger_above_pivot - lever_radius - HALF_FINGER)
+
+    arm_direction = switch.direction_from_shoulder
+    turn_seen_from_arm = math.remainder(math.radians(switch.turn) - arm_direction, 2 * math.pi)
+    fingers_open_along = arm_direction + turn_seen_from_arm + math.pi / 2
+    push = switch.resistance * (switch.in_room(direction, 0, 0) - switch.in_room(0, 0, 0))
+
+    def finger_to(x, height, seconds, force=(0, 0, 0)):
+        return Move(switch.in_room(x, 0, height), fingers_open_along, FINGER_SIDE_IN_GRIPPER, seconds, force=force)
+
+    return [
+        finger_to(starts_at, over_lever, 1.6),
+        finger_to(starts_at, beside_lever, 1),
+        finger_to(starts_at, beside_lever, 0.3),
+        finger_to(ends_at, beside_lever, 1.6, push),
+        finger_to(ends_at, beside_lever, 0.6),
+        finger_to(ends_at, over_lever, 0.8),
+    ]
 
 
-def turn(one: Control, degrees: float) -> list:
-    """Clockwise from above."""
-    radius, way = one.size / 2, -math.radians(degrees)
-    begins, touching = one.line - way / 2, SHUT_DEGREES + 2 * radius / JAW_METRES_PER_DEGREE
-    wide, tight = min(100, touching + 20), touching - SQUEEZE_DEGREES
-    at = one.in_room(0, 0, 0.003)
-    above, held = at + np.array([0, 0, ABOVE]), np.array([-0.0079 + radius, TIP[1], TIP[2]])
+def turn(knob: Control, degrees_clockwise: float) -> list:
+    radius, turn_radians = knob.size / 2, -math.radians(degrees_clockwise)
+    begins = knob.direction_from_shoulder - turn_radians / 2
+    ends = begins + turn_radians
+    jaw_touching = JAW_SHUT_DEGREES + 2 * radius / JAW_METRES_PER_DEGREE
+    wide, tight = min(JAW_WIDEST_USED_DEGREES, jaw_touching + 20), jaw_touching - JAW_SQUEEZE_DEGREES
+    around_knob = knob.in_room(0, 0, 0.003)
+    above_knob = around_knob + UP * WAITS_ABOVE
+    held = np.array([FIXED_FINGER_FACE_IN_GRIPPER_X + radius, FINGERTIP_IN_GRIPPER[1], FINGERTIP_IN_GRIPPER[2]])
     loose = held + np.array([0.004, 0, 0])
-    return [Move(above, begins, loose, 1.6, wide), Move(at, begins, loose, 0.8, wide), Move(at, begins, held, 0.8, tight), Move(at, begins, held, 0.3, tight), Move(at, begins + way, held, 1.6, tight),
-            Move(at, begins + way, held, 0.2, tight), Move(at, begins + way, loose, 0.6, wide), Move(above, begins + way, loose, 0.8, wide)]
+    return [
+        Move(above_knob, begins, loose, 1.6, wide),
+        Move(around_knob, begins, loose, 0.8, wide),
+        Move(around_knob, begins, held, 0.8, tight),
+        Move(around_knob, begins, held, 0.3, tight),
+        Move(around_knob, ends, held, 1.6, tight),
+        Move(around_knob, ends, held, 0.2, tight),
+        Move(around_knob, ends, loose, 0.6, wide),
+        Move(above_knob, ends, loose, 0.8, wide),
+    ]
+
+
+def shares(seconds: float) -> list[float]:
+    steps = round(seconds * SAMPLES_PER_SECOND)
+    return [smooth(n / steps) for n in range(1, steps + 1)]
 
 
 def using(jobs: list, rest: list[float], before: float = 0.5) -> tuple[list, list]:
-    """The samples of a recording that goes from one thing to the next, and for each the seconds between which the arm is at it. A job is a thing and its moves."""
-    poses, spans = [list(rest)] * round(before * RATE), []
-    for one, moves in jobs:
-        begin, last, pose = poses[-1], None, [-math.degrees(one.line), 0, 20, 70, 0]
-        began = len(poses)
+    poses, spans = [list(rest)] * round(before * SAMPLES_PER_SECOND), []
+
+    def pose_for(control: Control, move: Move, first_guess) -> list[float]:
+        return pose_pointing_down(
+            move.to, move.fingers_open_along, move.point_in_gripper, control.direction_from_shoulder, first_guess
+        )
+
+    for control, (approach, *moves) in jobs:
+        begin, began = poses[-1], len(poses)
+        pose = pose_for(control, approach, [-math.degrees(control.direction_from_shoulder), 0, 20, 70, 0])
+        above_control = motor_goals(pose, gripper_at(approach.jaw_degrees))
+        raised = [
+            (begin[0] + above_control[0]) / 2, *RAISED_LIFT_ELBOW_WRIST, (begin[4] + above_control[4]) / 2,
+            above_control[5],
+        ]
+        for start, end in ((begin, raised), (raised, above_control)):
+            poses.extend(between(start, end, share) for share in shares(approach.seconds))
+        previous = approach
         for move in moves:
-            steps = round(move.seconds * RATE)
-            if last is None:
-                pose = reaching(move.to, move.yaw, move.holds, one.line, pose)
-                there = A.with_sag(pose, gripper_at(move.jaw))
-                raised = [(begin[0] + there[0]) / 2, *A.RAISED, (begin[4] + there[4]) / 2, there[5]]
-                for a, b in ((begin, raised), (raised, there)):
-                    poses.extend([x + (y - x) * A.smooth(n / steps) for x, y in zip(a, b)] for n in range(1, steps + 1))
-            else:
-                for n in range(1, steps + 1):
-                    share = A.smooth(n / steps)
-                    mixed = lambda name: getattr(last, name) + (getattr(move, name) - getattr(last, name)) * share
-                    pose = reaching(mixed("to"), mixed("yaw"), mixed("holds"), one.line, pose)
-                    poses.append(A.with_sag(pose, gripper_at(mixed("jaw")), mixed("force")))
-            last = move
-        spans.append((began / RATE, len(poses) / RATE))
-    samples = []
-    for n, pose in enumerate(poses):
-        earlier, later = poses[max(n - 1, 0)], poses[min(n + 1, len(poses) - 1)]
-        led = [value + lag * (b - a) * RATE / 2 for value, a, b, lag in zip(pose, earlier, later, A.LAGS_BY)]
-        samples.append((1000 + n / RATE, [*(math.radians(angle) for angle in led), pose[5]]))
-    return samples, spans
+            for share in shares(move.seconds):
+                now = move.on_the_way_from(previous, share)
+                pose = pose_for(control, now, pose)
+                poses.append(motor_goals(pose, gripper_at(now.jaw_degrees), now.force))
+            previous = move
+        spans.append((began / SAMPLES_PER_SECOND, len(poses) / SAMPLES_PER_SECOND))
+    return samples_of(poses, LAG_SECONDS), spans

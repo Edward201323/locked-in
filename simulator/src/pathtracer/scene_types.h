@@ -71,7 +71,7 @@ struct Room {
     float paperFlatRadiusMetres, paperCurveRadiusMetres, paperWallHeightMetres;
     float wallLampBrightness;
     float3 wallLight;
-    int lightRig;
+    int lightRigIndex;
 };
 
 struct View {

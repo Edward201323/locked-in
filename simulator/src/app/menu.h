@@ -176,7 +176,7 @@ struct SceneControls {
     ViewCamera& camera;
     Renderer& renderer;
     Captures& captures;
-    int& lightRig;
+    int& lightRigIndex;
     Toast& toast;
     const Arm& arm;
     const ArmCollision& collision;
