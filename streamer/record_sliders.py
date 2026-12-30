@@ -7,8 +7,8 @@ import socket
 import sys
 import time
 
-import play_on_arm as P
 from drive_arm import Goals
+from play_on_arm import limits, rest_pose, tell_the_sliders, to_angles
 from stream_angles import CALIBRATION, HOST, JOINTS, PORT, RECORDINGS, format_sample, pace
 
 SLIDER_SPEED = 40
@@ -35,18 +35,11 @@ def follow(pose: list[float], speed: list[float], wanted: list[float], hz: float
     return new_pose, new_speed
 
 
-def limits(calibration: dict) -> tuple[list[float], list[float]]:
-    lows = P.to_angles([calibration[joint]["range_min"] + P.MARGIN_TICKS for joint in JOINTS], calibration)
-    highs = P.to_angles([calibration[joint]["range_max"] - P.MARGIN_TICKS for joint in JOINTS], calibration)
-    return lows, highs
-
-
 def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool = False) -> int:
     lows, highs = limits(calibration)
-    rest = P.to_angles(P.rest_pose(calibration), calibration)
+    rest = to_angles(rest_pose(calibration), calibration)
     pose, speed = list(rest), [0.0] * len(JOINTS)
-    print("RANGES " + " ".join(f"{low:.5f} {high:.5f}" for low, high in zip(lows, highs)), flush=True)
-    print("POSE " + " ".join(f"{value:.5f}" for value in pose), flush=True)
+    tell_the_sliders(lows, highs, pose)
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     poses = []

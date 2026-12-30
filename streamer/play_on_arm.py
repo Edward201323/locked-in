@@ -13,28 +13,31 @@ import time
 from stream_angles import (
     HOST,
     JOINTS,
+    LEROBOT_TICKS_PER_TURN,
     MEASURED_WITH,
     PORT,
     RECORDINGS,
     REST,
+    TICKS_PER_TURN,
     find_port,
     format_sample,
     load_session,
-    tick_shift,
     open_bus,
     reference_ends,
+    tick_shift,
 )
 
-TICKS_PER_DEGREE = 4096 / 360
+TICKS_PER_DEGREE = TICKS_PER_TURN / 360
 CONTROL_HZ = 60
 PLAY_SPEED = 120
 GLIDE_SPEED = 45
+FOLD_SPEED = 30
 RETURN_SPEED = 60
 ARRIVE_SPEED = 10
 MARGIN_TICKS = 20
 REST_TOLERANCE_TICKS = round(6 * TICKS_PER_DEGREE)
 FAR_START_TICKS = round(15 * TICKS_PER_DEGREE)
-SHORTCUT_TICKS =round(2 * TICKS_PER_DEGREE)
+SHORTCUT_TICKS = round(2 * TICKS_PER_DEGREE)
 MAX_LAG_TICKS = round(15 * TICKS_PER_DEGREE)
 MAX_LAG_STEPS = CONTROL_HZ // 4
 CONTACT_SECONDS = 2
@@ -42,7 +45,7 @@ RELEASE_SECONDS = 3
 CUTOFF_VOLTS = 4.0
 POSITION_MODE = 0
 PACKET_RETRIES = 3
-FOLD_SPEED = 30
+MAX_DROPOUTS = 2
 WAITING_LAG_TICKS = round(6 * TICKS_PER_DEGREE)
 STALL_SECONDS = 1.5
 STALL_TICKS = 3
@@ -52,6 +55,7 @@ RETURN_TRIES = 3
 REST_MOTORS_SECONDS = 1.5
 SETTLE_TICKS = 6
 MAX_ARRIVAL_SECONDS = 3.0
+MAKERS_ON_THE_ARM_ITSELF = {"hand", "sliders"}
 LIVE = False
 
 
@@ -70,20 +74,22 @@ def may_move_arm(path: pathlib.Path) -> bool:
     tied_arm, makers_of_arm = None, {}
     with path.open() as file:
         for line in file:
-            has_samples = has_samples or bool(line.strip()) and not line.startswith("#")
+            if line.strip() and not line.startswith("#"):
+                has_samples = True
             if not line.startswith("#w "):
                 continue
             has_world = True
-            words = line.split()
-            if len(words) < 2 or words[1] not in ("tied", "made_by"):
-                continue
-            if words[1] == "tied" and len(words) == 4:
-                tied_arm = words[3]
-            elif words[1] == "made_by" and len(words) == 5:
-                makers_of_arm.setdefault(words[3], set()).add(words[4])
-            else:
-                return False
-    return not has_world or has_samples and bool(makers_of_arm.get(tied_arm)) and makers_of_arm[tied_arm] <= {"hand", "sliders"}
+            match line.split():
+                case [_, "tied", _, arm]:
+                    tied_arm = arm
+                case [_, "made_by", _, arm, maker]:
+                    makers_of_arm.setdefault(arm, set()).add(maker)
+                case [_, "tied" | "made_by", *_]:
+                    return False
+    if not has_world:
+        return True
+    makers = makers_of_arm.get(tied_arm, set())
+    return has_samples and bool(makers) and makers <= MAKERS_ON_THE_ARM_ITSELF
 
 
 class Quiet:
@@ -118,7 +124,7 @@ def to_ticks(values: list[float], calibration: dict) -> list[int]:
         if joint == "gripper":
             ticks = low + value * (high - low)
         else:
-            ticks = (low + high) / 2 + math.degrees(value) * 4095 / 360
+            ticks = (low + high) / 2 + math.degrees(value) * LEROBOT_TICKS_PER_TURN / 360
         pose.append(ticks)
     return clamp_to_range(pose, calibration)
 
@@ -141,7 +147,7 @@ def to_angles(ticks: list[int], calibration: dict) -> list[float]:
         if joint == "gripper":
             values.append((position - low) / (high - low))
         else:
-            values.append(math.radians((position - (low + high) / 2) * 360 / 4095))
+            values.append(math.radians((position - (low + high) / 2) * 360 / LEROBOT_TICKS_PER_TURN))
     return values
 
 
@@ -157,28 +163,48 @@ def farthest(a: list[int], b: list[int]) -> int:
     return max(abs(x - y) for x, y in zip(a, b))
 
 
-def build_track(home: list[int], targets: list[list[int]], offsets: list[float], speed: float) -> list[list[int]]:
-    glide_seconds = farthest(home, targets[0]) / TICKS_PER_DEGREE * (math.pi / 2) / GLIDE_SPEED
-    steps = max(1, math.ceil(glide_seconds * CONTROL_HZ))
-    track = [home]
+def farthest_behind(measured: list[int], goal: list[int]) -> tuple[int, str]:
+    return max((abs(position - target), joint) for position, target, joint in zip(measured, goal, JOINTS))
+
+
+def glide_path(start: list[int], end: list[int], speed: float) -> list[list[int]]:
+    seconds = farthest(start, end) / TICKS_PER_DEGREE * (math.pi / 2) / speed
+    steps = max(1, math.ceil(seconds * CONTROL_HZ))
+    path = []
     for step in range(1, steps + 1):
         eased = (1 - math.cos(math.pi * step / steps)) / 2
-        track.append([round(h + (t - h) * eased) for h, t in zip(home, targets[0])])
+        path.append([round(a + (b - a) * eased) for a, b in zip(start, end)])
+    return path
 
+
+def build_track(home: list[int], targets: list[list[int]], offsets: list[float], speed: float) -> list[list[int]]:
+    track = [home] + glide_path(home, targets[0], GLIDE_SPEED)
     step = 0
     while True:
-        t = step / CONTROL_HZ * speed
-        target = targets[max(0, bisect.bisect_right(offsets, t) - 1)]
+        recording_seconds = step / CONTROL_HZ * speed
+        target = targets[max(0, bisect.bisect_right(offsets, recording_seconds) - 1)]
         track.append(step_toward(track[-1], target, step_for(PLAY_SPEED)))
-        if t >= offsets[-1] and track[-1] == target:
+        if recording_seconds >= offsets[-1] and track[-1] == target:
             return track
         step += 1
 
 
+def limits(calibration: dict) -> tuple[list[float], list[float]]:
+    lows = to_angles([calibration[joint]["range_min"] + MARGIN_TICKS for joint in JOINTS], calibration)
+    highs = to_angles([calibration[joint]["range_max"] - MARGIN_TICKS for joint in JOINTS], calibration)
+    return lows, highs
+
+
+def tell_the_sliders(lows: list[float], highs: list[float], pose: list[float]) -> None:
+    print("RANGES " + " ".join(f"{low:.5f} {high:.5f}" for low, high in zip(lows, highs)), flush=True)
+    print("POSE " + " ".join(f"{value:.5f}" for value in pose), flush=True)
+
+
 class Driver:
-    def __init__(self, bus, calibration: dict, udp_port: int = PORT) -> None:
+    def __init__(self, bus, calibration: dict, udp_port: int = PORT, return_speed: float = RETURN_SPEED) -> None:
         self.bus = bus
         self.calibration = calibration
+        self.return_speed = return_speed
         self.steps_behind = 0
         self.next_step = time.perf_counter()
         self.volts_before_start = self.lowest_volts = None
@@ -235,7 +261,7 @@ class Driver:
             time.sleep(delay)
         else:
             self.next_step = time.perf_counter()
-        lag, joint = max((abs(position - goal), joint_name) for position, goal, joint_name in zip(self.read(), pose, JOINTS))
+        lag, joint = farthest_behind(self.read(), pose)
         self.read_volts()
         self.steps_behind = self.steps_behind + 1 if lag > MAX_LAG_TICKS else 0
         if self.steps_behind >= MAX_LAG_STEPS:
@@ -252,9 +278,19 @@ def write_log_line(log, text: str) -> None:
 
 
 class PatientDriver(Driver):
-    def __init__(self, bus, calibration: dict, udp_port: int = PORT, log=None, patient: bool = True) -> None:
-        super().__init__(bus, calibration, udp_port)
-        self.log, self.patient, self.steps_sent, self.steps_waited = log, patient, 0, 0
+    def __init__(
+        self,
+        bus,
+        calibration: dict,
+        udp_port: int = PORT,
+        return_speed: float = RETURN_SPEED,
+        log=None,
+        patient: bool = True,
+    ) -> None:
+        super().__init__(bus, calibration, udp_port, return_speed)
+        self.log = log
+        self.patient = patient
+        self.steps_sent = self.steps_waited = 0
         self.measured = self.goal = self.volts = None
         self.playback_place = None
 
@@ -280,7 +316,8 @@ class PatientDriver(Driver):
         if LIVE and self.steps_sent % (CONTROL_HZ // 2) == 0 and self.volts is not None:
             print(f"SUPPLY {self.volts:.1f} {self.lowest_volts:.1f}", flush=True)
             if self.playback_place:
-                print(f"AT {self.playback_place[0]:.2f} {self.playback_place[1]:.2f}", flush=True)
+                recording_seconds, duration = self.playback_place
+                print(f"AT {recording_seconds:.2f} {duration:.2f}", flush=True)
 
     def send(self, pose: list[int]) -> None:
         self.goal = pose
@@ -289,10 +326,11 @@ class PatientDriver(Driver):
             steps_without_moving = steps_waited_for_supply = 0
             last_moved_to = self.measured
             while self.patient:
-                lag, joint = max((abs(position - goal), joint_name) for position, goal, joint_name in zip(self.measured, pose, JOINTS))
+                lag, joint = farthest_behind(self.measured, pose)
                 behind = lag > WAITING_LAG_TICKS
-                supply_is_low = self.volts is not None and self.volts < WAITING_VOLTS and steps_waited_for_supply < MAX_SAG_WAIT_SECONDS * CONTROL_HZ
-                if not behind and not supply_is_low:
+                supply_is_low = self.volts is not None and self.volts < WAITING_VOLTS
+                wait_for_supply = supply_is_low and steps_waited_for_supply < MAX_SAG_WAIT_SECONDS * CONTROL_HZ
+                if not behind and not wait_for_supply:
                     return
                 if behind:
                     if farthest(self.measured, last_moved_to) > STALL_TICKS:
@@ -301,7 +339,7 @@ class PatientDriver(Driver):
                         steps_without_moving += 1
                     if steps_without_moving >= STALL_SECONDS * CONTROL_HZ:
                         raise Blocked(f"{joint} has stopped {lag / TICKS_PER_DEGREE:.0f} degrees short of its goal")
-                if supply_is_low:
+                if wait_for_supply:
                     steps_waited_for_supply += 1
                 self.steps_waited += 1
                 self.send_once(pose)
@@ -354,15 +392,6 @@ def on_this_arm(samples: list[tuple[float, list[float]]], before: dict, now: dic
     return [(sample_time, to_angles(convert_ticks(to_ticks(values, before), before, now), now)) for sample_time, values in samples]
 
 
-def glide_path(start: list[int], end: list[int], speed: float) -> list[list[int]]:
-    seconds = farthest(start, end) / TICKS_PER_DEGREE * (math.pi / 2) / speed
-    steps = max(1, math.ceil(seconds * CONTROL_HZ))
-    return [
-        [round(start_ticks + (end_ticks - start_ticks) * (1 - math.cos(math.pi * step / steps)) / 2) for start_ticks, end_ticks in zip(start, end)]
-        for step in range(1, steps + 1)
-    ]
-
-
 def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopRequests, move_name: str) -> tuple[int, Blocked | None]:
     sent = times_stuck = dropouts = 0
     while sent < len(path) - 1:
@@ -373,7 +402,7 @@ def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopReq
             sent += 1
         except ConnectionError:
             dropouts += 1
-            if dropouts > 2:
+            if dropouts > MAX_DROPOUTS:
                 raise
             driver.wait_for_contact()
         except Blocked as error:
@@ -442,7 +471,7 @@ def retrace_home(driver: Driver, track: list[list[int]], index: int, stop: StopR
         steps += 1
         degrees_left = farthest(pose, home) / TICKS_PER_DEGREE
         ease_in = min(1, steps / (CONTROL_HZ / 2))
-        max_step = step_for(min(RETURN_SPEED, ARRIVE_SPEED + 2 * degrees_left) * ease_in)
+        max_step = step_for(min(driver.return_speed, ARRIVE_SPEED + 2 * degrees_left) * ease_in)
         while index > 0 and (pose == pose_without_pushing(index) or farthest(pose_without_pushing(index - 1), pose) <= max_step):
             index -= 1
             pushed_side = [pushed if side(goal, position) == pushed else 0 for goal, position, pushed in zip(track[index], start, pushed_side)]
@@ -479,6 +508,81 @@ def release(bus) -> None:
         print("Torque is off; the arm is free to move by hand.")
 
 
+def in_position_mode(bus) -> bool:
+    modes = bus.sync_read("Operating_Mode", normalize=False, num_retry=PACKET_RETRIES)
+    if all(mode == POSITION_MODE for mode in modes.values()):
+        return True
+    print("The servos are not in position mode. Run streamer/calibrate_leader.py first.", file=sys.stderr)
+    return False
+
+
+def switch_motors_on(bus, pose_now: list[int], stop: StopRequests) -> None:
+    for joint, position in zip(JOINTS, pose_now):
+        bus.write("Goal_Position", joint, position, normalize=False, num_retry=PACKET_RETRIES)
+    signal.signal(signal.SIGINT, stop)
+    bus.enable_torque(num_retry=PACKET_RETRIES)
+
+
+def confirm_far_start(home: list[int], first_pose: list[int]) -> None:
+    far_joints = {
+        joint: (target - position) / TICKS_PER_DEGREE
+        for joint, position, target in zip(JOINTS, home, first_pose)
+        if abs(target - position) > FAR_START_TICKS
+    }
+    if not far_joints:
+        return
+    print("The recording starts with the arm in a different pose from the one it is in now:")
+    for joint, degrees in far_joints.items():
+        print(f"  {joint} has to turn {abs(degrees):.0f} degrees")
+    print("The arm will move there slowly first. To avoid that, cancel and set those joints by hand.")
+    input("Press Enter to go ahead, or Ctrl-C to cancel... ")
+
+
+def play_track(driver: PatientDriver, track: list[list[int]], duration: float, speed: float, stop: StopRequests) -> tuple[int, bool]:
+    glide_steps = len(track) - 1 - math.ceil(duration / speed * CONTROL_HZ)
+    sent = 0
+    asked_to_stop = False
+    try:
+        for index in range(1, len(track)):
+            if stop.presses:
+                print("\nStopping early.")
+                asked_to_stop = True
+                break
+            recording_seconds = max(index - glide_steps, 0) / CONTROL_HZ * speed
+            driver.playback_place = (min(recording_seconds, duration), duration)
+            driver.send(track[index])
+            sent = index
+    except Blocked as error:
+        print(f"\nStopped: {error}. Something may be in its way.", file=sys.stderr)
+    except ConnectionError:
+        print(f"\nStopped: the servos stopped answering {sent / CONTROL_HZ:.1f} s in.", file=sys.stderr)
+        driver.wait_for_contact()
+        print("They are answering again and still holding the arm.")
+    driver.playback_place = None
+    return sent, asked_to_stop
+
+
+def return_to_rest(driver: PatientDriver, track: list[list[int]], sent: int, stop: StopRequests, straight: bool) -> None:
+    for dropouts in range(MAX_DROPOUTS + 1):
+        try:
+            if straight and go_straight_home(driver, track[0], stop):
+                return
+            straight = False
+            retrace_home(driver, track, sent, stop)
+            return
+        except ConnectionError:
+            if dropouts == MAX_DROPOUTS:
+                raise
+            driver.wait_for_contact()
+
+
+def supply_summary(driver: Driver) -> str:
+    return (
+        f"Supply voltage: {driver.volts_before_start:.1f} V before starting, {driver.lowest_volts:.1f} V at its"
+        f" lowest reading (the servos cut out below {CUTOFF_VOLTS:.1f} V)."
+    )
+
+
 def play(
     bus,
     calibration: dict,
@@ -489,14 +593,11 @@ def play(
 ) -> int:
     stop = StopRequests()
     old_handler = signal.getsignal(signal.SIGINT)
-    torque_on = False
+    motors_on = False
     driver = None
     try:
-        modes = bus.sync_read("Operating_Mode", normalize=False, num_retry=PACKET_RETRIES)
-        if any(mode != POSITION_MODE for mode in modes.values()):
-            print("The servos are not in position mode. Run streamer/calibrate_leader.py first.", file=sys.stderr)
+        if not in_position_mode(bus):
             return 1
-
         print("Fold the arm into its rest position, clear the space around it, and keep your hands off.")
         input("Press Enter to start (Ctrl-C sends it back to rest; Ctrl-C twice lets go at once)... ")
 
@@ -512,11 +613,8 @@ def play(
                 )
                 return 1
             print("The arm is not folded at rest. Folding it there first, slowly...", flush=True)
-            for joint, position in zip(JOINTS, home):
-                bus.write("Goal_Position", joint, position, normalize=False, num_retry=PACKET_RETRIES)
-            signal.signal(signal.SIGINT, stop)
-            torque_on = True
-            bus.enable_torque(num_retry=PACKET_RETRIES)
+            switch_motors_on(bus, home, stop)
+            motors_on = True
             home = fold_to_rest(driver, home, calibration, stop)
             if home is None:
                 return 1
@@ -524,68 +622,24 @@ def play(
         started = samples[0][0]
         offsets = [sample_time - started for sample_time, _ in samples]
         targets = [to_ticks(values, calibration) for _, values in samples]
+        duration = offsets[-1]
         track = build_track(home, targets, offsets, speed)
-        degrees_to_turn = {
-            joint: (target - position) / TICKS_PER_DEGREE
-            for joint, position, target in zip(JOINTS, home, targets[0])
-            if abs(target - position) > FAR_START_TICKS
-        }
-        if degrees_to_turn:
-            print("The recording starts with the arm in a different pose from the one it is in now:")
-            for joint, degrees in degrees_to_turn.items():
-                print(f"  {joint} has to turn {abs(degrees):.0f} degrees")
-            print("The arm will move there slowly first. To avoid that, cancel and set those joints by hand.")
-            input("Press Enter to go ahead, or Ctrl-C to cancel... ")
-        print(f"Playing {offsets[-1] / speed:.1f} s of recording.")
+        confirm_far_start(home, targets[0])
+        print(f"Playing {duration / speed:.1f} s of recording.")
+        if not motors_on:
+            switch_motors_on(bus, home, stop)
+            motors_on = True
 
-        if not torque_on:
-            for joint, position in zip(JOINTS, home):
-                bus.write("Goal_Position", joint, position, normalize=False, num_retry=PACKET_RETRIES)
-            signal.signal(signal.SIGINT, stop)
-            torque_on = True
-            bus.enable_torque(num_retry=PACKET_RETRIES)
-
-        sent = 0
-        asked_to_stop = False
-        glide_steps = len(track) - 1 - math.ceil(offsets[-1] / speed * CONTROL_HZ)
-        try:
-            for index in range(1, len(track)):
-                if stop.presses:
-                    print("\nStopping early.")
-                    asked_to_stop = True
-                    break
-                driver.playback_place = (min(max(index - glide_steps, 0) / CONTROL_HZ * speed, offsets[-1]), offsets[-1])
-                driver.send(track[index])
-                sent = index
-        except Blocked as error:
-            print(f"\nStopped: {error}. Something may be in its way.", file=sys.stderr)
-        except ConnectionError:
-            print(f"\nStopped: the servos stopped answering {sent / CONTROL_HZ:.1f} s in.", file=sys.stderr)
-            driver.wait_for_contact()
-            print("They are answering again and still holding the arm.")
-        finished = sent == len(track) - 1
-        driver.playback_place = None
-
+        sent, asked_to_stop = play_track(driver, track, duration, speed, stop)
         print("Going back to rest...")
-        straight = asked_to_stop
-        for tries_left in (2, 1, 0):
-            try:
-                if straight and go_straight_home(driver, home, stop):
-                    break
-                straight = False
-                retrace_home(driver, track, sent, stop)
-                break
-            except ConnectionError:
-                if not tries_left:
-                    raise
-                driver.wait_for_contact()
+        return_to_rest(driver, track, sent, stop, straight=asked_to_stop)
         print("Back at rest.")
-        return 0 if finished else 1
+        return 0 if sent == len(track) - 1 else 1
     except KeyboardInterrupt:
-        print("\nLetting go of the arm now." if torque_on else "\nCancelled; the arm was not moved.")
+        print("\nLetting go of the arm now." if motors_on else "\nCancelled; the arm was not moved.")
         return 1
     except EOFError:
-        print("\nCancelled; letting go of the arm at rest." if torque_on else "\nCancelled; the arm was not moved.")
+        print("\nCancelled; letting go of the arm at rest." if motors_on else "\nCancelled; the arm was not moved.")
         return 1
     except ServosRestarted:
         print(
@@ -603,10 +657,7 @@ def play(
         return 1
     finally:
         if driver and driver.lowest_volts is not None:
-            print(
-                f"Supply voltage: {driver.volts_before_start:.1f} V before starting, {driver.lowest_volts:.1f} V at its"
-                f" lowest reading (the servos cut out below {CUTOFF_VOLTS:.1f} V)."
-            )
+            print(supply_summary(driver))
         release(bus)
         signal.signal(signal.SIGINT, old_handler)
 

@@ -34,6 +34,8 @@ MEASURED_WITH = {
     )
 }
 TICKS_PER_TURN = 4096
+LAST_TICK = TICKS_PER_TURN - 1
+LEROBOT_TICKS_PER_TURN = LAST_TICK
 RECORDINGS = pathlib.Path(__file__).resolve().parent / "recordings"
 READ_RETRIES = 1
 STATUS_SECONDS = 0.5
@@ -137,7 +139,7 @@ def read_stored_calibration(bus) -> dict:
 
 
 def was_calibrated(calibration: dict) -> bool:
-    return all((calibration[joint]["range_min"], calibration[joint]["range_max"]) != (0, TICKS_PER_TURN - 1) for joint in JOINTS if joint != "wrist_roll")
+    return all((calibration[joint]["range_min"], calibration[joint]["range_max"]) != (0, LAST_TICK) for joint in JOINTS if joint != "wrist_roll")
 
 
 def open_bus(port: str, handshake: bool = False):
