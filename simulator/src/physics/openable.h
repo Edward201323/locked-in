@@ -4,6 +4,7 @@
 #include "world.h"
 
 namespace physics {
+
 struct Openable {
     BodyPlan frame, moving;
     HingePlan hinge;

@@ -6,7 +6,9 @@
 #include <numeric>
 
 namespace physics {
+
 namespace {
+
 const double kThinnestMetres = 0.001;
 const double kNone = -std::numeric_limits<double>::infinity();
 

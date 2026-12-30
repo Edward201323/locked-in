@@ -4,7 +4,9 @@
 #include <utility>
 
 namespace physics {
+
 namespace {
+
 const double kFar = 1e300;
 
 double heightAbove(const Plane& plane, Vec3 point) { return dot(plane.normal, point) - plane.offset; }

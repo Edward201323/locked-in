@@ -3,6 +3,7 @@
 #include "rigid.h"
 
 namespace physics {
+
 struct Mass {
     double kg = 0;
     Vec3 centre;

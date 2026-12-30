@@ -5,6 +5,7 @@
 #include "shape.h"
 
 namespace physics {
+
 struct Placed {
     const Shape* shape = nullptr;
     Vec3 position;

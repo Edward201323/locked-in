@@ -1,6 +1,7 @@
 #pragma once
 
 namespace physics {
+
 struct Motor {
     double volts = 0;
     double torquePerVolt = 0;

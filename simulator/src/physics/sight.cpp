@@ -4,7 +4,9 @@
 #include <cmath>
 
 namespace physics {
+
 namespace {
+
 struct Interval {
     double from, to;
 

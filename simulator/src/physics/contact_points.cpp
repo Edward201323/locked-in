@@ -3,7 +3,9 @@
 #include <algorithm>
 
 namespace physics {
+
 namespace {
+
 const double kMinAxialShareOfEnd = 0.7;
 
 struct Corner {

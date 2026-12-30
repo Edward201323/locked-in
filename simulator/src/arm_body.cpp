@@ -8,6 +8,7 @@
 #include "physics/nearest.h"
 
 namespace {
+
 using physics::Pose;
 
 const char* const kGripperJoint = "gripper";

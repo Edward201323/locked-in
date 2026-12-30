@@ -10,6 +10,7 @@
 #include "rigid.h"
 
 namespace physics {
+
 struct Hinge {
     int body = 0;
     bool slides = false;

@@ -5,7 +5,9 @@
 #include "mass.h"
 
 namespace physics {
+
 namespace {
+
 double smallestOf(Vec3 v) { return std::min({v.x, v.y, v.z}); }
 
 double marginFor(double smallestSide) {

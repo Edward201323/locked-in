@@ -4,7 +4,9 @@
 #include <cmath>
 
 namespace physics {
+
 namespace {
+
 const double kDegree = M_PI / 180;
 const double kBaseHeight = 0.02, kBaseAround = 0.01;
 

@@ -3,6 +3,7 @@
 #include "rigid.h"
 
 namespace physics {
+
 enum class ControlKind { Button, Switch, Knob };
 
 struct ControlRange {

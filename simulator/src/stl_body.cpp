@@ -7,6 +7,7 @@
 #include <utility>
 
 namespace {
+
 struct Surface {
     std::vector<Vec3> points;
     std::vector<uint32_t> corners;

@@ -4,7 +4,9 @@
 #include <cmath>
 
 namespace physics {
+
 namespace {
+
 const double kGapAroundDrawer = 0.001;
 const double kMaxOpenRadians = 110 * M_PI / 180;
 const double kDrawerTravelPerDepth = 0.75;

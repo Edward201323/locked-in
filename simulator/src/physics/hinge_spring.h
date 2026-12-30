@@ -1,6 +1,7 @@
 #pragma once
 
 namespace physics {
+
 struct HingeSpring {
     double push = 0;
     double perAngle = 0;

@@ -7,6 +7,7 @@
 #include "shape.h"
 
 namespace physics {
+
 struct Hull {
     Vec3 middle;
     std::vector<Plane> sides;

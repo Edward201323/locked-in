@@ -5,7 +5,9 @@
 #include "hollow.h"
 
 namespace physics {
+
 namespace {
+
 const double kLidFrictionPerWeightTorque = 1.25, kDoorFrictionPerWeightTorque = 0.25;
 const double kDrawerFrictionPerRailForce = 0.36;
 

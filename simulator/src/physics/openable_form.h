@@ -6,6 +6,7 @@
 #include "rigid.h"
 
 namespace physics {
+
 enum class OpenableKind { BoxWithLid, CabinetWithDoor, CabinetWithDrawer };
 enum class Moves { Light, Normal, Stiff };
 enum class HingeSide { Right, Left };

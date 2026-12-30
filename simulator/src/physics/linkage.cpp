@@ -3,7 +3,9 @@
 #include <algorithm>
 
 namespace physics {
+
 namespace {
+
 const double kMaxReturnRadiansPerSecond = 1;
 const double kMaxReturnMetresPerSecond = 0.2;
 const double kInertiaOfHingeOnPath = 1e6;

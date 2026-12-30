@@ -4,6 +4,7 @@
 #include "world.h"
 
 namespace physics {
+
 struct Control {
     BodyPlan base, moving;
     HingePlan hinge;

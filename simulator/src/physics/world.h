@@ -14,6 +14,7 @@
 #include "shape.h"
 
 namespace physics {
+
 enum class Motion {
     Still,
     OnPath,
@@ -76,6 +77,8 @@ struct PressedPoint {
 };
 
 class World {
+    friend class StepSolver;
+
 public:
     static constexpr double kStepsPerSecond = 240;
     static constexpr double kStepSeconds = 1 / kStepsPerSecond;
@@ -231,7 +234,6 @@ private:
     static void carryOverImpulses(const Contact& before, Contact& contact);
     void wakeTouched();
     void wake(int body);
-    int moveBodies(int substep, std::vector<SearchState>& searches);
     void stopWhatPassedThrough(std::vector<NearPair>& pairs, const std::vector<double>& expectedTravels);
     void putStillThingsToSleep();
     std::vector<int> touchingGroups() const;

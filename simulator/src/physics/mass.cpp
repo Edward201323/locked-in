@@ -1,7 +1,9 @@
 #include "mass.h"
 
 namespace physics {
+
 namespace {
+
 Mat3 sum(const Mat3& a, const Mat3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 
 Mat3 inertiaOfPoint(double kg, Vec3 at) {

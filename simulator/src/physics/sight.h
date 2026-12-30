@@ -5,6 +5,7 @@
 #include "world.h"
 
 namespace physics {
+
 class Sight {
 public:
     Sight(const World& world, Vec3 eye);

@@ -4,7 +4,9 @@
 #include <cmath>
 
 namespace physics {
+
 namespace {
+
 Mass massPerDensityOf(const Shape& shape) { return {shape.volume, shape.centreOfMass, shape.inertiaPerDensity}; }
 
 Mass massWithoutHollow(const Shape& whole, const Shape& hollow, double hollowHeight, double density) {

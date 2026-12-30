@@ -4,6 +4,7 @@
 #include <cmath>
 
 namespace physics {
+
 struct Material {
     double density = 620;
     double friction = 0.4;

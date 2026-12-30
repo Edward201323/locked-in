@@ -6,6 +6,7 @@
 #include "rigid.h"
 
 namespace physics {
+
 struct Plane {
     Vec3 normal;
     double offset = 0;

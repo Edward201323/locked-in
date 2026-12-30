@@ -7,6 +7,7 @@
 #include "hull.h"
 
 namespace physics {
+
 struct ConvexPieces {
     std::vector<Hull> hulls;
     double farthestOff = 0;

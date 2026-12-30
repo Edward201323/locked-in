@@ -6,6 +6,7 @@
 #include "nearest.h"
 
 namespace physics {
+
 template <typename T, int kRoom>
 struct InlineList {
     static constexpr int kMost = kRoom;

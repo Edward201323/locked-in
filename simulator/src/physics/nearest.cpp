@@ -3,7 +3,9 @@
 #include <algorithm>
 
 namespace physics {
+
 namespace {
+
 struct SupportPoint {
     Vec3 difference, onA, onB;
 };
