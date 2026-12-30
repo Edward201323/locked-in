@@ -1791,7 +1791,8 @@ def dock_says_branch(c, root, port):
         program.kill()
         program.wait()
     state = dict(line.split("=", 1) for line in (folder / "states" / "started.txt").read_text().splitlines() if "=" in line)
-    c("macOS calls it as the title does", said.strip().endswith(f'="{state["branch"].replace("/", "-")}"'), (said, state["branch"]))
+    name = re.match(r'(?:"[^"]*"=)?"([^"]*)"', said.strip())
+    c("macOS calls it as the title does", name and name[1] == state["branch"].replace("/", "-"), (said, state["branch"]))
 
 
 def stop_before_sliders(c, root, port):

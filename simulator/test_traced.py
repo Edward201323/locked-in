@@ -335,7 +335,7 @@ def words_over_the_picture(c, root, port):
     both = [DONE, "wait 0.3", "state traced", "shot traced", "wait 0.2", "click-on Studio", "wait 0.4", "state studio", "shot studio", "wait 0.2"]
     alone = ["key p", "wait 0.4", "click-on Traced", "wait 0.4", "key p", "wait 0.4"]  # these pictures are without anything drawn over the view
     run = M.simulate(folder, port, [*ON_SCREEN, "key space", "wait 2.2", "key space", "wait 1.2", "click-on View",
-                                    *both, *alone, *M.OPEN_REAL_ARM, "click-on Follow live arm", "wait 2.2", "state live", "shot live", "quit"], ["--size", 900, 500, *QUICK])
+                                    *both, *alone, *M.OPEN_REAL_ARM, "click-on Follow live arm", "wait 2.2", "key 4", M.THERE, "wait 0.4", "state live", "shot live", "quit"], ["--size", 900, 500, *QUICK])
     c.ran_clean(run)
     c("the picture is traced", (run["traced"]["traced"], run["studio"]["traced"]) == ("done", "off"), run["traced"]["traced"])
     over = {}
@@ -352,10 +352,13 @@ def words_over_the_picture(c, root, port):
         # The number of frames is another one from second to second. The rest is the same to the pixel, but for spots where it has the colour of what is behind it.
         c(f"{what}: drawn over the traced picture as over Studio's", there > 40 and abs(here - there) < (0.5 if what == "the frame rate" else 0.1) * there, f"{here} spots, and {there} in Studio")
     live = run["live"]
-    readings = lambda name: sum(min(Look.at(looks[name], x, y)) > 215 for x in range(int(float(live["view_width"])) - 110, int(float(live["view_width"])) - 14) for y in range(30, 62, 2))
     looks = {name: Look(folder / f"{name}.png", run[name]) for name in ("live", "traced")}
-    c("while samples arrive their number and age stand there as well", readings("live") > 60 and readings("traced") < 5 and float(live["samples_per_second"]) > 0,
-      f"{readings('live')} white spots, and {readings('traced')} while none arrive")
+    def white_square_points(name, top, bottom):
+        look, right = looks[name], M.number(run[name], "view_width") - 14
+        return sum(min(look.rows[y][3 * x:3 * x + 3]) > 215 for y in range(round(top * look.scale), round(bottom * look.scale)) for x in range(round((right - 96) * look.scale), round(right * look.scale))) / look.scale ** 2
+    for what, top, bottom in (("number", 29, 45), ("age", 46, 62)):
+        there, before = white_square_points("live", top, bottom), white_square_points("traced", top, bottom)
+        c(f"while samples arrive their {what} stands there as well", there > 40 and before < 5 and float(live["samples_per_second"]) > 0, f"{there:.0f} square points are white, and {before:.0f} while none arrive")
 
 
 def close_in_the_middle(c, root, port):
@@ -453,8 +456,8 @@ def pictures_and_films(c, root, port):
     c("the pictures and the film are there", len(saved(folder)) == 2 and len(films) == 1 and films[0].stat().st_size > 20000, (len(saved(folder)), [f.stat().st_size for f in films]))
     whole = Look(folder / "whole.png", run["done"])
     c("P saves the traced picture that the view shows", rows_apart(Look(saved(folder)[-1]), whole) == 0, "")
-    again = M.simulate(folder, port, ["key 2"], [*size, "--screenshot", folder / "waited.png"])
-    c("--screenshot is that same finished picture, to the eye", again.code == 0 and differ(Look(folder / "waited.png", run["done"]), whole) < 0.5,
+    again = M.simulate(folder, port, [], [*size, "--view", *M.VIEWS["front"][:2], "--screenshot", folder / "waited.png"])
+    c("--screenshot is that same finished picture, to the eye", again.code == 0 and differ(Look(folder / "waited.png", run["done"]), whole) < 0.05,
       f"exit {again.code}, {differ(Look(folder / 'waited.png', run['done']), whole):.2f} levels apart on average")
 
 

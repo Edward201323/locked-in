@@ -74,7 +74,12 @@ def off_until_asked(c, root, port):
     c("the tick box shows them, also while paused", on["shows_touches"] == "1" and len(of(on, "block")) == 1, on["touches"])
     c("off again there are none", again["shows_touches"] == "0" and not touches(again), again["touches"])
     # All of the window but the number of pictures a second, in the corner of the view.
-    windows = {name: [row[:3 * 1500] if y < 60 else row for y, row in enumerate(M.png_pixels(folder / f"{name}.png")[2])] for name in ("off", "on", "off_again")}
+    def but_the_frame_rate(name):
+        wide, _, rows = M.png_pixels(folder / f"{name}.png")
+        each, view = wide / M.numbers(run[name], "window")[0], M.number(run[name], "view_width")
+        left, right = 3 * round((view - 90) * each), 3 * round(view * each)
+        return [row[:left] + row[right:] if y < 30 * each else row for y, row in enumerate(rows)]
+    windows = {name: but_the_frame_rate(name) for name in ("off", "on", "off_again")}
     c("the window is the same as before to the last bit when it is off again", windows["off"] == windows["off_again"])
     c("... and not while it is on", windows["on"] != windows["off"])
     dot = color_at(on, folder / "on.png", of(on, "block")[0])
