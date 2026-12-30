@@ -24,8 +24,7 @@ import test_play_on_arm  # noqa: E402
 REST_POSE = play_on_arm.to_angles(play_on_arm.rest_pose(test_play_on_arm.CAL), test_play_on_arm.CAL)
 PAN, LIFT, ELBOW, WRIST, ROLL, GRIPPER = range(6)
 STUDIO_STYLE = ["--style", "studio"]
-if "--show" not in sys.argv:
-    os.environ["SO101_HIDDEN"] = "1"
+os.environ["SO101_HIDDEN"] = "1"
 STAND_IN_SCRIPTS = {
     "stream_angles.py": """
 import sys

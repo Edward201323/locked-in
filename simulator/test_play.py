@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import math
-import os
 import pathlib
 import re
 import struct
@@ -25,8 +24,6 @@ from simulator_run import (
 )
 
 HERE = pathlib.Path(__file__).resolve().parent
-
-os.environ["SO101_HIDDEN"] = "1"
 
 
 def buttons(check, root, port):

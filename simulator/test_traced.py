@@ -23,7 +23,6 @@ from simulator_run import (
     wave_samples,
 )
 
-os.environ["SO101_HIDDEN"] = "1"
 WAIT_UNTIL_TRACED = "wait-for traced done 60"
 FEW_SAMPLES = ["--trace-samples", 24]
 TRACED_KEYS = [

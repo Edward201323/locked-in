@@ -44,8 +44,10 @@ class ShownText:
 
 
 def menu_texts(state: dict) -> list:
-    window_width = numbers(state, "window")[0]
-    menu_left = number(state, "view_width") if state["menu_open"] == "1" else window_width - RAIL_WIDTH_POINTS
+    if state["menu_open"] == "1":
+        menu_left = number(state, "view_width")
+    else:
+        menu_left = numbers(state, "window")[0] - RAIL_WIDTH_POINTS
     written = (ShownText(words) for words in state["texts"].split("|") if words)
     return [text for text in written if text.left >= menu_left]
 

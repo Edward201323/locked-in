@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import os
 import sys
 
 from menu_tests_command_line import command_line, played_from_command_line, tools
@@ -107,6 +108,8 @@ ALONE = (build_files, build_limits, video, gliding, rendering, styles, table_gri
 
 
 def main() -> int:
+    if "--show" in sys.argv:
+        del os.environ["SO101_HIDDEN"]
     wanted = only_alone_or_only_shared(chosen_scenarios(SCENARIOS), ALONE)
     turns = [
         [s for s in wanted if s in TRACING],
