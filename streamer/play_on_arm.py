@@ -205,7 +205,6 @@ class Driver:
     def __init__(self, bus, calibration: dict, udp_port: int = PORT) -> None:
         self.bus = bus
         self.calibration = calibration
-        self.return_speed = RETURN_SPEED
         self.steps_behind = 0
         self.next_step = time.perf_counter()
         self.volts_before_start = self.lowest_volts = None
@@ -216,6 +215,9 @@ class Driver:
             self.socket.setblocking(False)
         except OSError:
             self.socket = None
+
+    def return_speed(self) -> float:
+        return RETURN_SPEED
 
     def read(self) -> list[int]:
         read_at = time.time()
@@ -465,7 +467,7 @@ def retrace_home(driver: Driver, track: list[list[int]], index: int, stop: StopR
         steps += 1
         degrees_left = farthest(pose, home) / TICKS_PER_DEGREE
         ease_in = min(1, steps / (CONTROL_HZ / 2))
-        max_step = step_for(min(driver.return_speed, ARRIVE_SPEED + 2 * degrees_left) * ease_in)
+        max_step = step_for(min(driver.return_speed(), ARRIVE_SPEED + 2 * degrees_left) * ease_in)
         while index > 0 and (pose == pose_without_pushing(index) or farthest(pose_without_pushing(index - 1), pose) <= max_step):
             index -= 1
             pushed_side = [pushed if side(goal, position) == pushed else 0 for goal, position, pushed in zip(track[index], start, pushed_side)]

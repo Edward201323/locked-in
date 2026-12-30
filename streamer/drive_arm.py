@@ -77,6 +77,11 @@ class Goals:
         return self.latest
 
 
+class SliderDriver(PatientDriver):
+    def return_speed(self) -> float:
+        return EDIT_SPEED
+
+
 def update_track(track: list[list[int]], pose: list[int]) -> None:
     if farthest(pose, track[-1]) < TRACK_SPACING_TICKS:
         return
@@ -140,8 +145,7 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
     try:
         if not in_position_mode(bus):
             return 1
-        driver = PatientDriver(bus, calibration, udp_port, log)
-        driver.return_speed = EDIT_SPEED
+        driver = SliderDriver(bus, calibration, udp_port, log)
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
         if not at_rest(home, calibration):
