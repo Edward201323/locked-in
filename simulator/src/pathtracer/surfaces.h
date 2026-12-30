@@ -20,7 +20,7 @@ inline float randomFromPoint(float2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
-inline float smoothBlotches(float2 at, float size) {
+inline float signedValueNoise(float2 at, float size) {
     const float2 p = at / size;
     const float2 whole = floor(p);
     float2 part = p - whole;
@@ -44,11 +44,11 @@ struct Linoleum {
 };
 
 inline Linoleum linoleumAt(float2 at) {
-    const float mottling = 0.045f * smoothBlotches(at, 0.0009f) + 0.035f * smoothBlotches(at + 0.3f, 0.0027f) +
-                           0.02f * smoothBlotches(at + 0.7f, 0.06f);
+    const float mottling = 0.045f * signedValueNoise(at, 0.0009f) + 0.035f * signedValueNoise(at + 0.3f, 0.0027f) +
+                           0.02f * signedValueNoise(at + 0.7f, 0.06f);
     const float2 turnedAt = vec2(0.8f * at.x + 0.6f * at.y, -0.6f * at.x + 0.8f * at.y);
     Linoleum linoleum;
-    linoleum.shine = 1.0f + 0.16f * smoothBlotches(at + 1.7f, 0.038f) + 0.10f * smoothBlotches(turnedAt, 0.011f);
+    linoleum.shine = 1.0f + 0.16f * signedValueNoise(at + 1.7f, 0.038f) + 0.10f * signedValueNoise(turnedAt, 0.011f);
     linoleum.color = vec3(0.115f, 0.118f, 0.122f) * (1.0f + mottling);
     const float kCellSize = 0.012f;
     const float2 cell = floor(at / kCellSize);
@@ -68,7 +68,7 @@ inline float3 plywoodColor(METAL_CONSTANT const Room& room, float3 position, flo
     const float kPlyThickness = 0.00139f;
     const float along = position.x + position.y;
     const float height =
-        position.z - room.paperFloorZMetres + 0.00012f * smoothBlotches(vec2(along, position.z * 0.5f), 0.02f);
+        position.z - room.paperFloorZMetres + 0.00012f * signedValueNoise(vec2(along, position.z * 0.5f), 0.02f);
     const float layer = height / kPlyThickness;
     const float nearestJoint = round(layer);
     const float fromJoint = layer - nearestJoint;
@@ -76,11 +76,11 @@ inline float3 plywoodColor(METAL_CONSTANT const Room& room, float3 position, flo
     const bool isEvenPly = ply - 2.0f * floor(ply / 2.0f) < 0.5f;
     const float facesX = square(normal.y) / max(dot(normal.xy, normal.xy), 1e-6f);
     const float endGrain = isEvenPly ? facesX : 1.0f - facesX;
-    const float grain = mix(smoothBlotches(vec2(along * 0.08f, position.z), 0.0003f),
-                            smoothBlotches(vec2(along, position.z), 0.00035f), endGrain);
+    const float grain = mix(signedValueNoise(vec2(along * 0.08f, position.z), 0.0003f),
+                            signedValueNoise(vec2(along, position.z), 0.00035f), endGrain);
     const float3 wood = mix(vec3(0.620f, 0.480f, 0.325f), vec3(0.450f, 0.325f, 0.205f), endGrain) *
                         (1.0f + 0.10f * grain + 0.14f * (randomFromPoint(vec2(ply, 3.0f)) - 0.5f) +
-                         0.08f * smoothBlotches(vec2(along, 20.0f * position.z), 0.045f));
+                         0.08f * signedValueNoise(vec2(along, 20.0f * position.z), 0.045f));
     const bool isGlueLine = abs(fromJoint) < 0.075f;
     return isGlueLine ? wood * 0.55f : wood;
 }
@@ -121,7 +121,7 @@ inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const 
 }
 
 inline float3 placeInPattern(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement) {
-    return inAxesOfPattern(found.localPosition * stretchOf(placement.toWorld), placement.look.patternAlong);
+    return inAxesWithZAlongPattern(found.localPosition * stretchOf(placement.toWorld), placement.look.patternAlong);
 }
 
 inline void applyScratches(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
@@ -233,16 +233,15 @@ inline void applyServoCase(float3 pMm, float3 localFacetNormal, bool seenFromBeh
     const ServoEdge edge = servoEdgeAt(pMm, localFacetNormal);
     surface.mirror = mix(surface.mirror, vec3(0.04f), edge.wear);
     surface.roughness = mix(surface.roughness, 0.35f, edge.wear);
-    const float blotches = smoothBlotches(vec2(pMm.x + pMm.z, pMm.y - pMm.z), 4.0f);
+    const float blotches = signedValueNoise(vec2(pMm.x + pMm.z, pMm.y - pMm.z), 4.0f);
     surface.matte += vec3(0.03f) * (edge.wear * edge.wear * saturate(0.5f + blotches));
     if (edge.isRounded) {
         surface.normal = turnedNormal(placement.toLocal, seenFromBehind ? -edge.normal : edge.normal);
     }
 }
 
-// Sizes in millimetres, from the maker's drawing (Feetech ST-3215-C044).
-inline void applyServo(METAL_THREAD const Found& found, bool seenFromBehind, METAL_DEVICE const Placement& placement,
-                       METAL_THREAD Surface& surface) {
+inline void applyFeetechSt3215Servo(METAL_THREAD const Found& found, bool seenFromBehind,
+                                     METAL_DEVICE const Placement& placement, METAL_THREAD Surface& surface) {
     const float3 pMm = found.localPosition * 1000.0f;
     const float2 discCentreMm = vec2(12.4f, 0.0f);
     const float kDiscRadiusMm = 10.15f;
@@ -272,14 +271,13 @@ inline void applyGrid(METAL_THREAD const Found& found, METAL_DEVICE const Placem
         (normal.z < 0.99f || -distanceOutsideTable(look.halfOfGridMetres, at.xy) < kMarginAtTableEdge)) return;
     const bool isDark = isDarkUnderGrid(look.color);
     if (shareOfPixelInGrid(at - look.gridCrossing, normal, halfOfGridLineOn(isDark), vec3(kSmallestPixelMetres)) < 0.5f) return;
-    const float strength = gridStrengthOn(isDark) * (0.9f + 0.1f * smoothBlotches(at / 0.004f));
+    const float strength = gridStrengthOn(isDark) * (0.9f + 0.1f * signedValueNoise(at / 0.004f));
     surface.matte = mix(surface.matte, gridInkOn(isDark), strength);
     surface.mirror = mix(surface.mirror, vec3(0.04f), strength);
 }
 
-// How wide a pixel is there tells how much of a fine pattern it can show. It is 0 where many rays in each pixel find that out.
 inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
-                         METAL_CONSTANT const Room& room, float3 toEye, bool isSeenSharply, float pixelMetres = 0.0f) {
+                         METAL_CONSTANT const Room& room, float3 toEye, bool isSeenSharply, float patternBlurMetres = 0.0f) {
     METAL_DEVICE const Look& look = placement.look;
     const bool seenFromBehind = dot(found.facetNormal, toEye) < 0.0f;
     Surface surface;
@@ -295,7 +293,7 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     if (look.kind == kPrinted && isSeenSharply) {
         applyPrintLines(found, placement, surface);
     } else if (look.kind == kServo) {
-        applyServo(found, seenFromBehind, placement, surface);
+        applyFeetechSt3215Servo(found, seenFromBehind, placement, surface);
     } else if (look.kind == kLinoleumOnPlywood) {
         applyLinoleumOnPlywood(room, surface);
     } else if (look.kind == kWood && isSeenSharply) {
@@ -303,7 +301,7 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     } else if (look.kind == kBrushedMetal && isSeenSharply) {
         applyScratches(found, placement, surface);
     } else if (look.kind == kOakBoard && isSeenSharply) {
-        surface.matte = oakColor(look.color, placeInPattern(found, placement), pixelMetres);
+        surface.matte = oakColor(look.color, placeInPattern(found, placement), patternBlurMetres);
     }
     if (look.gridOn != kNoGrid && isSeenSharply) applyGrid(found, placement, surface);
 

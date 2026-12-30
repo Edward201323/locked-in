@@ -94,8 +94,7 @@ inline void addPath(thread const Path& path, thread TracedSamples& traced) {
     traced.notFinite += isFinite ? 0u : 1u;
 }
 
-// One loop over all samples' surfaces: with a loop per sample, 32 threads would wait for the longest path every time.
-inline TracedSamples traceSamples(uint2 pixel, uint firstSample, uint samples, constant Shot& shot, constant Room& room,
+inline TracedSamples traceSamplesInOneLoop(uint2 pixel, uint firstSample, uint samples, constant Shot& shot, constant Room& room,
                                   constant View& view, device const float2* coatReflectance,
                                   thread const HardwareTracer& tracer) {
     TracedSamples traced{{float4(0.0f), float4(0.0f), float4(0.0f), float4(0.0f)}, 0};
@@ -144,7 +143,7 @@ kernel void exposeTiles(uint2 inTile [[thread_position_in_threadgroup]],
                         device uint* notFinite [[buffer(kNotFiniteBuffer)]]) {
     const uint2 pixel = pixelInTile(tiles[group.x], inTile, shot);
     if (pixel.x >= shot.width || pixel.y >= shot.height) return;
-    const TracedSamples traced = traceSamples(pixel, shot.firstSample, shot.samples, shot, room, view, coatReflectance,
+    const TracedSamples traced = traceSamplesInOneLoop(pixel, shot.firstSample, shot.samples, shot, room, view, coatReflectance,
                                               HardwareTracer{things, placements, meshes});
     const uint index = pixel.y * shot.width + pixel.x;
     PixelSums sums = traced.sums;
@@ -172,7 +171,7 @@ kernel void exposeBatches(uint index [[thread_position_in_grid]],
     const uint pixel = pixelOfBatch(batchList[index]);
     const uint batch = batchList[index] >> kPixelIndexBits;
     const TracedSamples traced =
-        traceSamples(uint2(pixel % shot.width, pixel / shot.width), batch * kSamplesPerBatch, kSamplesPerBatch, shot,
+        traceSamplesInOneLoop(uint2(pixel % shot.width, pixel / shot.width), batch * kSamplesPerBatch, kSamplesPerBatch, shot,
                      room, view, coatReflectance, HardwareTracer{things, placements, meshes});
     batchSums[index] = traced.sums;
     notFinite[pixel % kNotFiniteCounters] += traced.notFinite;

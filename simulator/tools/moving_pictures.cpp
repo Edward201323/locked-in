@@ -1,9 +1,5 @@
-// Saves the traced view's pictures of a moving arm, and the finished picture of each of the same moments. No window.
-// tools/moving_report.py compares them.
-//   moving_pictures moving|finished|surfaces <folder> <scene> [--light 0] [--size 2560x1600] [--keep 45+3,75+3]
-//                   [--scale 0.5 | --budget 12] [--rate 60] [--seed 0] [--table new|small]
-// With --scale each picture is traced at that size, so that the result does not hang on how busy the Mac is. With
-// --budget the tracer picks the size itself, as it does in the window. The table is that of a new world, or the small dark one.
+// moving_pictures moving|finished|surfaces <folder> <scene> [--light 0] [--size 2560x1600] [--keep 45+3,75+3]
+//                 [--scale 0.5 | --budget 12] [--rate 60] [--seed 0] [--table new|small]
 
 #include <algorithm>
 #include <array>
@@ -58,15 +54,14 @@ struct Camera {
 
 struct Scene {
     bool isFromWrist;
-    double demoFrom;                                        // Seconds into the demo recording.
-    double azimuth = -55, elevation = 17, distance = 1.0;   // Of the camera, where it is not on the wrist.
-    double cameraTurnDegrees = 0;                           // To and fro.
+    double demoStartSeconds;
+    double azimuthDegrees = -55, elevationDegrees = 17, distanceMetres = 1.0;
+    double cameraSwingDegrees = 0;
     bool armStands = false;
     bool hasMetalParts = false;
     int arms = 1;
 };
 
-// The parts of the demo in which the wrist looks along the table, swings, rolls fast and looks down at it.
 const std::map<std::string, Scene> kScenes = {
     {"wrist-along", {true, 3.6}},
     {"wrist-swing", {true, 12.2}},
@@ -110,7 +105,7 @@ Part tableOf(const Options& options) {
     table.isPainted = false;
     giveUsualMaterial(table);
     table.sizeMetres = kNewTableMetres;
-    table.xMetres = 0.20;  // As kFirstTable in src/scene_layout.cpp.
+    table.xMetres = 0.20;
     if (options.hasSmallTable) {
         table.sizeMetres = {0.52, 0.40, 0.03};
         table.xMetres = 0.09;
@@ -123,66 +118,12 @@ class Stage {
 public:
     Stage(const Arm& arm, const MeshFiles& files, const Scene& scene, const Options& options)
         : arm_(arm), light_(options.light), demo_(readDemo()) {
-        std::map<std::string, int> meshOfFile;
-        for (const auto& [path, mesh] : files) meshOfFile[path] = meshes_.add(mesh);
-        const std::vector<Mat4> links = forwardKinematics(arm.robot, modelJointsFor(arm, kFoldedPose));
-        double lowest = 0;
-        for (size_t link = 0; link < arm.robot.links.size(); ++link) {
-            for (const Visual& visual : arm.robot.links[link].visuals) {
-                const int mesh = meshOfFile[visual.meshPath];
-                parts_.push_back({static_cast<int>(link), mesh, visual.linkFromMesh,
-                                  visual.material == "sts3215" ? Role::Servo : Role::Printed});
-                if (link > 0) continue;
-                const Mat4 place = links[link] * visual.linkFromMesh;
-                const std::vector<float>& vertices = meshes_[mesh].vertices;
-                for (size_t i = 0; i < vertices.size(); i += kFloatsPerVertex) {
-                    lowest = std::min(lowest, transformPoint(place, {vertices[i], vertices[i + 1], vertices[i + 2]}).z);
-                }
-            }
-        }
-        // As src/app/scene_items.cpp draws a table (makeGroundTable, standOf) and the paper around it (makeRoom).
+        const double tableTopZ = addArmAndFindItsLowestPoint(files);
         const Part table = tableOf(options);
-        const double floorZ = lowest - table.sizeMetres.z;
-        const Mat4 place = worldFromPart(table, floorZ);
-        DrawItem top;
-        top.role = Role::Platform;
-        top.meshIndex = meshes_.add(makeMeshFor(meshKeyOf(table)));
-        top.model = place * translation(tableFormOf(table.sizeMetres).top.middle);
-        top.material = materialOfGround(table);
-        still_.push_back(top);
-        for (const PartLook& look : looksOf(table)) {
-            if (look.mesh.piece != PieceOfPart::Stand) continue;
-            DrawItem legs;
-            legs.role = Role::TableStand;
-            legs.meshIndex = meshes_.add(makeMeshFor(look.mesh));
-            legs.model = place * look.partFromMesh;
-            legs.material = look.material;
-            still_.push_back(legs);
-        }
-        const Vec3 half = options.hasSmallTable ? Vec3{0.26, 0.20, 0} : Vec3{std::sqrt(0.5), std::sqrt(0.5), 0};
-        Mesh room;
-        room.low = Vec3{0.09, 0, floorZ} - half;
-        room.high = Vec3{0.09, 0, lowest} + half;
-        DrawItem paper;
-        paper.role = Role::Platform;
-        paper.meshIndex = meshes_.add(room);
-        still_.push_back(paper);
-        const auto addObject = [&](Mesh mesh, Vec3 place, Material material) {
-            DrawItem object;
-            object.role = Role::Object;
-            object.meshIndex = meshes_.add(std::move(mesh));
-            object.model = translation(place);
-            object.material = material;
-            still_.push_back(object);
-        };
-        if (!scene.hasMetalParts) {
-            addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, lowest + 0.04}, {{0.75, 0.13, 0.10}, 0.45, 0});
-            return;
-        }
-        const Material steel{kMetal.look.bareColor, kMetal.look.roughness, kMetal.look.metallic, kMetal.look.pattern, {1, 0, 0}};
-        addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, lowest + 0.04}, steel);
-        addObject(makeSlab({0.008, 0.12, 0.008, 0.001, 0.001, 0}), {0.19, -0.04, lowest + 0.008}, steel);
-        addObject(makeSphere(0.02), {0.13, -0.10, lowest + 0.02}, steel);
+        const double floorZ = tableTopZ - table.sizeMetres.z;
+        addTable(table, floorZ);
+        addPaper(floorZ, tableTopZ, options.hasSmallTable);
+        addObjects(tableTopZ, scene.hasMetalParts);
     }
 
     std::shared_ptr<const pathtracer::World> at(const Scene& scene, double t) {
@@ -211,8 +152,80 @@ private:
         Role role;
     };
 
+    double addArmAndFindItsLowestPoint(const MeshFiles& files) {
+        std::map<std::string, int> meshOfFile;
+        for (const auto& [path, mesh] : files) meshOfFile[path] = meshes_.add(mesh);
+        const std::vector<Mat4> links = forwardKinematics(arm_.robot, modelJointsFor(arm_, kFoldedPose));
+        double lowest = 0;
+        for (size_t link = 0; link < arm_.robot.links.size(); ++link) {
+            for (const Visual& visual : arm_.robot.links[link].visuals) {
+                const int mesh = meshOfFile[visual.meshPath];
+                parts_.push_back({static_cast<int>(link), mesh, visual.linkFromMesh,
+                                  visual.material == "sts3215" ? Role::Servo : Role::Printed});
+                if (link > 0) continue;
+                const Mat4 place = links[link] * visual.linkFromMesh;
+                const std::vector<float>& vertices = meshes_[mesh].vertices;
+                for (size_t i = 0; i < vertices.size(); i += kFloatsPerVertex) {
+                    lowest = std::min(lowest, transformPoint(place, {vertices[i], vertices[i + 1], vertices[i + 2]}).z);
+                }
+            }
+        }
+        return lowest;
+    }
+
+    void addTable(const Part& table, double floorZ) {
+        const Mat4 place = worldFromPart(table, floorZ);
+        DrawItem top;
+        top.role = Role::Platform;
+        top.meshIndex = meshes_.add(makeMeshFor(meshKeyOf(table)));
+        top.model = place * translation(tableFormOf(table.sizeMetres).top.middle);
+        top.material = materialOfGround(table);
+        still_.push_back(top);
+        for (const PartLook& look : looksOf(table)) {
+            if (look.mesh.piece != PieceOfPart::Stand) continue;
+            DrawItem legs;
+            legs.role = Role::TableStand;
+            legs.meshIndex = meshes_.add(makeMeshFor(look.mesh));
+            legs.model = place * look.partFromMesh;
+            legs.material = look.material;
+            still_.push_back(legs);
+        }
+    }
+
+    void addPaper(double floorZ, double tableTopZ, bool isForSmallTable) {
+        const Vec3 half = isForSmallTable ? Vec3{0.26, 0.20, 0} : Vec3{std::sqrt(0.5), std::sqrt(0.5), 0};
+        Mesh room;
+        room.low = Vec3{0.09, 0, floorZ} - half;
+        room.high = Vec3{0.09, 0, tableTopZ} + half;
+        DrawItem paper;
+        paper.role = Role::Platform;
+        paper.meshIndex = meshes_.add(room);
+        still_.push_back(paper);
+    }
+
+    void addObject(Mesh mesh, Vec3 place, Material material) {
+        DrawItem object;
+        object.role = Role::Object;
+        object.meshIndex = meshes_.add(std::move(mesh));
+        object.model = translation(place);
+        object.material = material;
+        still_.push_back(object);
+    }
+
+    void addObjects(double tableTopZ, bool areOfMetal) {
+        if (!areOfMetal) {
+            addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, tableTopZ + 0.04}, {{0.75, 0.13, 0.10}, 0.45, 0});
+            return;
+        }
+        const Material steel{kMetal.look.bareColor, kMetal.look.roughness, kMetal.look.metallic, kMetal.look.pattern, {1, 0, 0}};
+        addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, tableTopZ + 0.04}, steel);
+        addObject(makeSlab({0.008, 0.12, 0.008, 0.001, 0.001, 0}), {0.19, -0.04, tableTopZ + 0.008}, steel);
+        addObject(makeSphere(0.02), {0.13, -0.10, tableTopZ + 0.02}, steel);
+    }
+
     std::vector<Mat4> linksAt(const Scene& scene, double t) const {
-        const double second = scene.demoFrom + (scene.armStands ? 0 : std::floor(t * kSamplesASecond + 1e-6) / kSamplesASecond);
+        const double second = scene.demoStartSeconds +
+                              (scene.armStands ? 0 : std::floor(t * kSamplesASecond + 1e-6) / kSamplesASecond);
         const double at = demo_.front()[0] + second;
         const auto after = std::find_if(demo_.begin() + 1, demo_.end() - 1, [&](const auto& row) { return row[0] >= at; });
         const auto before = after - 1;
@@ -224,20 +237,20 @@ private:
         return forwardKinematics(arm_.robot, modelJointsFor(arm_, pose));
     }
 
-    // As kWristCamera in src/app/view_camera.cpp.
     static Camera onWrist(const Mat4& roomFromGripper) {
         const auto inRoom = [&](Vec3 point) { return transformPoint(roomFromGripper, point); };
         return {inRoom({-0.0079, -0.070, 0.010}), inRoom({-0.0079, -0.0002, -0.0981}), inRoom({0, -1, 0}) - inRoom({}), 60};
     }
 
     static Camera beside(const Scene& scene, double t) {
-        const double turn = scene.cameraTurnDegrees * std::sin(2 * M_PI * t / 2.4) * kRadiansPerDegree;
-        const double azimuth = scene.azimuth * kRadiansPerDegree, elevation = scene.elevation * kRadiansPerDegree;
-        const Vec3 middle = scene.distance < 1 ? Vec3{0.04, 0, 0.04} : Vec3{0.07, 0, 0.12};
+        const double turn = scene.cameraSwingDegrees * std::sin(2 * M_PI * t / 2.4) * kRadiansPerDegree;
+        const double azimuth = scene.azimuthDegrees * kRadiansPerDegree;
+        const double elevation = scene.elevationDegrees * kRadiansPerDegree;
+        const Vec3 middle = scene.distanceMetres < 1 ? Vec3{0.04, 0, 0.04} : Vec3{0.07, 0, 0.12};
         const Vec3 out{std::cos(elevation) * std::cos(azimuth), std::cos(elevation) * std::sin(azimuth), std::sin(elevation)};
         const Vec3 forward{-std::cos(elevation) * std::cos(azimuth + turn), -std::cos(elevation) * std::sin(azimuth + turn),
                            -std::sin(elevation)};
-        const Vec3 eye = middle + out * scene.distance;
+        const Vec3 eye = middle + out * scene.distanceMetres;
         return {eye, eye + forward};
     }
 
@@ -278,7 +291,16 @@ bool saveFinished(const Options& options, const Scene& scene, Stage& stage) {
     return true;
 }
 
-// For each pixel the thing that is there and its kind: 1 paper, 2 table, 3 dark, 4 white plastic, 5 metal, 6 other.
+enum class SurfaceKind : unsigned char { Paper = 1, Table, Dark, WhitePlastic, Metal, Other };
+
+SurfaceKind kindOf(const pathtracer::Look& look, int thing) {
+    const int kThingOfTable = 0;
+    if (look.scatterDistanceMetres > 0) return SurfaceKind::WhitePlastic;
+    if (look.metallic > 0.5f) return SurfaceKind::Metal;
+    if (thing == kThingOfTable) return SurfaceKind::Table;
+    return look.kind == pathtracer::kServo ? SurfaceKind::Dark : SurfaceKind::Other;
+}
+
 bool saveSurfaces(const Options& options, const Scene& scene, Stage& stage) {
     for (const int picture : options.kept) {
         const double t = picture / options.rate;
@@ -294,11 +316,10 @@ bool saveSurfaces(const Options& options, const Scene& scene, Stage& stage) {
                 pathtracer::Found found;
                 const pathtracer::Placement* placement = nullptr;
                 unsigned char* const out = &thingAndKind[2 * (static_cast<size_t>(y) * options.width + x)];
-                out[1] = 1;
+                out[1] = static_cast<unsigned char>(SurfaceKind::Paper);
                 if (!world->nearestPoint(ray, found, placement)) continue;
-                const pathtracer::Look& look = placement->look;
                 out[0] = static_cast<unsigned char>(std::min(found.thing + 1, 255));
-                out[1] = look.scatterDistanceMetres > 0 ? 4 : look.metallic > 0.5f ? 5 : found.thing == 0 ? 2 : look.kind == pathtracer::kServo ? 3 : 6;
+                out[1] = static_cast<unsigned char>(kindOf(placement->look, found.thing));
             }
         });
         if (!save(pathOf(options, "m", picture, options.width, options.height, "u8"), thingAndKind.data(), thingAndKind.size())) return false;
@@ -312,15 +333,15 @@ bool saveMoving(const Options& options, const Scene& scene, Stage& stage) {
     pathtracer::Settings settings;
     settings.seed = options.seed;
     const auto viewAt = [&](double t) { return stage.viewAt(scene, t, options.width, options.height); };
+    const std::chrono::milliseconds kTimeToMakeEnlargerInBackground{800};
     for (int i = 0; i < 2; ++i) {
         preview.render(stage.at(scene, 0), viewAt(0), settings, 45, pathtracer::PreviewKind::StandingStill, nullptr);
-        std::this_thread::sleep_for(std::chrono::milliseconds(800));  // Apple's enlarger is made meanwhile.
+        std::this_thread::sleep_for(kTimeToMakeEnlargerInBackground);
     }
-    // While things stand still, the tracer takes this many ms for a pixel until it has learnt better from movement.
-    const double kAssumedMsPerPixel = 6e-6;
     const bool sizeIsGiven = options.scale > 0;
     const double budgetMs = sizeIsGiven
-                                ? options.scale * options.scale * options.width * options.height * kAssumedMsPerPixel
+                                ? options.scale * options.scale * options.width * options.height *
+                                      pathtracer::kFirstGuessOfMsPerPixel
                                 : options.budgetMs;
     const auto kind = sizeIsGiven ? pathtracer::PreviewKind::StandingStill : pathtracer::PreviewKind::WhileMoving;
     std::vector<double> times, raysPerPixel;
@@ -339,9 +360,8 @@ bool saveMoving(const Options& options, const Scene& scene, Stage& stage) {
         const std::string path = pathOf(options, "f", picture, preview.width(), preview.height(), "bgra");
         if (!save(path, preview.bgra(), static_cast<size_t>(preview.width()) * preview.height() * 4)) return false;
     }
-    // The chip runs faster once it is warm.
-    const size_t kFirstCounted = std::min<size_t>(20, times.size() / 2);
-    std::vector<double> sorted(times.begin() + kFirstCounted, times.end());
+    const size_t kFirstCountedOnceWarm = std::min<size_t>(20, times.size() / 2);
+    std::vector<double> sorted(times.begin() + kFirstCountedOnceWarm, times.end());
     std::sort(sorted.begin(), sorted.end());
     std::printf("%s-%d %zu pictures, %d failures, %dx%d, ms middle %.2f, 95%% %.2f, longest %.2f, rays a pixel %.3f\n",
                 options.scene.c_str(), options.light, times.size(), failures, preview.width(), preview.height(),
@@ -352,7 +372,9 @@ bool saveMoving(const Options& options, const Scene& scene, Stage& stage) {
 
 bool parse(int argc, char** argv, Options& options) {
     if (argc < 4) return false;
-    options.what = argv[1], options.folder = argv[2], options.scene = argv[3];
+    options.what = argv[1];
+    options.folder = argv[2];
+    options.scene = argv[3];
     std::string kept = "45+3,75+3,105+3";
     for (int i = 4; i + 1 < argc; i += 2) {
         const std::string name = argv[i], value = argv[i + 1];

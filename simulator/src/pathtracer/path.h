@@ -20,7 +20,6 @@ struct FirstSurface {
     float roughness;
 };
 
-// The preview traces the matte light and the shine of the surface it sees with paths of their own.
 enum class FirstReflection { Both, Matte, Shine };
 
 struct Path {
@@ -38,7 +37,6 @@ struct Path {
     float2 lampLightFromAfar;
 };
 
-// Satin enough that a few points on a lamp give its glint. The preview then sums it for every pixel instead of tracing it.
 inline bool hasSatinShine(METAL_THREAD const Surface& surface) {
     const float kLeastAlpha = 0.16f, kLeastMatte = 0.002f;
     const bool isSatin = surface.isTranslucent || ggxAlpha(surface.roughness) >= kLeastAlpha;
@@ -134,10 +132,9 @@ inline void addLampLightAtPlasticExit(METAL_THREAD const Tracer& tracer, METAL_C
                                       METAL_THREAD const Found& exit,
                                       float3 rayStart, METAL_THREAD const Reflection& reflection,
                                       METAL_THREAD Path& path) {
-    // The preview works out the lamps' light that leaves near where it entered at full size. Here is the rest.
-    const float kNearMetres = 0.0015f;
+    const float kAddedByPreviewWithinMetres = 0.0015f;
     const bool onlyFromAfar = path.surfacesMet == 1 && path.firstReflection == FirstReflection::Matte;
-    if (onlyFromAfar && length(entry.position - exit.position) < kNearMetres &&
+    if (onlyFromAfar && length(entry.position - exit.position) < kAddedByPreviewWithinMetres &&
         dot(entry.facetNormal, exit.facetNormal) > -0.2f) {
         return;
     }
@@ -265,7 +262,6 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
     }
     if (bounce == 1) path.distanceToSecondSurface = distance;
     if (bounce == 0 && path.firstReflection == FirstReflection::Shine && surface.coat == 0.0f) return false;
-    // The preview adds the glow of the surface it sees at full size.
     if (bounce > 0 || path.firstReflection == FirstReflection::Both) {
         addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, surface.glow);
     }

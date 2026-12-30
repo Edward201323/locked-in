@@ -7,7 +7,7 @@
 #include "../math3d.h"
 #include "../scene.h"
 
-const unsigned int kWindowFramebuffer = 0;  // Multisampled, so glBlitFramebuffer() cannot copy a picture into it.
+const unsigned int kWindowFramebuffer = 0;
 
 unsigned int linkProgram(const std::string& vertexSource, const std::string& fragmentSource, std::string& error);
 

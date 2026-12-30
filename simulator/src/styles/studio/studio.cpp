@@ -114,7 +114,6 @@ struct PreparedMesh {
     std::optional<OpennessSums> unfinishedOpenness;
 };
 
-// The table has a size of its own, and the paper has the size and the place of the room it closes off.
 struct Ground {
     bool hasTable = false, isOpenBelow = false;
     Vec3 tableCentre, tableHalf, tableAcross{1, 0, 0};
@@ -196,8 +195,6 @@ private:
     void setReflectionBox(const Frame& frame, const DrawItem& item, const Box& box, Vec3 towardLight, int index);
     void developPicture(const Frame& frame);
 
-    // The shadows on the paper are worked out softly for the whole of it, and sharply on a patch around what stands on
-    // it. A small lamp casts sharp ones, so then everything has its shadow on the patch.
     bool patchHoldsAllShadows() const { return rig_->softboxes[0].spot.shareOfPower == 1; }
     Vec3 towardMainLight() const {
         Vec3 from = ground_.room.middle();
@@ -281,7 +278,6 @@ bool areInSamePlaces(const std::vector<DrawItem>& a, const std::vector<DrawItem>
     });
 }
 
-// A stretched mesh needs its normals turned another way than its points.
 Mat4 normalModelOf(const DrawItem& item) {
     if (!isObject(item)) return item.model;
     const Mat4 inverted = inverse(item.model);
@@ -416,17 +412,17 @@ void StudioStyle::makeTableLight(int width, int height) {
     generateMipmaps(tableLight_.texture);
 }
 
-// As fine on a big table as its shadows are sharp, but no finer than the frame rate allows.
 void StudioStyle::fitTableLight() {
-    const double kFineMetres = 0.0015, kMostPixels = 280000;
+    const double kFinestMetres = 0.0015, kMostPixelsAtFullFrameRate = 280000;
     int width = kSlabLightWidth, height = kSlabLightHeight;
     if (ground_.isOpenBelow) {
         const double wide = 2 * ground_.tableHalf.x, deep = 2 * ground_.tableHalf.y;
-        const double pixelMetres = std::max(kFineMetres, std::sqrt(wide * deep / kMostPixels));
+        const double pixelMetres = std::max(kFinestMetres, std::sqrt(wide * deep / kMostPixelsAtFullFrameRate));
         const auto pixelsAlong = [&](double metres) {
             return kTableDomeDivisor * std::max(static_cast<int>(std::ceil(metres / pixelMetres / kTableDomeDivisor)), 2);
         };
-        width = pixelsAlong(wide), height = pixelsAlong(deep);
+        width = pixelsAlong(wide);
+        height = pixelsAlong(deep);
     }
     const Target& now = tableLight_.target;
     if (now.width == width && now.height == height) return;
@@ -474,7 +470,7 @@ void StudioStyle::drawEnvironment() {
     setVector(programs_.environment, "uSkyColor", rig_->skyColor);
     setNumber(programs_.environment, "uSkyAtHorizon", rig_->skyAtHorizon);
     setNumber(programs_.environment, "uSkyAddedOverhead", rig_->skyAddedOverhead);
-    setVector(programs_.environment, "uLightOnMiddle", lightOnMiddle(*rig_));
+    setVector(programs_.environment, "uLightOnMiddleOverUsual", lightOnMiddle(*rig_));
     setInteger(programs_.environment, "uRays", isLightCoarse_ ? kCoarseEnvironmentRays : kEnvironmentRays);
     const std::vector<Softbox>& boxes = rig_->softboxes;
     setInteger(programs_.environment, "uBoxCount", static_cast<int>(boxes.size()));
@@ -537,7 +533,7 @@ void StudioStyle::prepareNewMeshes(const Frame& frame) {
         PreparedMesh& prepared = prepared_[item.meshIndex];
         if (const std::shared_ptr<const ReadyMesh> ready = frame.meshes.readyIfAny(item.meshIndex)) {
             prepared.welded = uploadMesh(ready->welded);
-            prepared.unfinishedOpenness = openness_.begin(prepared.welded, shape.low, shape.high);
+            prepared.unfinishedOpenness = openness_.beginOverSeveralFrames(prepared.welded, shape.low, shape.high);
             prepared.fineSimplified = uploadMesh(ready->fineSimplified);
             prepared.coarseSimplified = uploadMesh(ready->coarseSimplified);
             prepared.canBeForgotten = true;
@@ -565,13 +561,12 @@ void StudioStyle::goOnWithOpenness() {
 }
 
 void StudioStyle::placeGround(const Frame& frame) {
-    // Without a table every place counts as outside of it and below its top.
-    const Vec3 kNoTableHalf{-1, -1, 0};
-    const double kNoTableTop = 1000;
+    const Vec3 kHalfWithEveryPlaceOutside{-1, -1, 0};
+    const double kTopAboveEveryPlace = 1000;
     ground_ = {};
-    ground_.tableHalf = kNoTableHalf;
-    ground_.tableTop = kNoTableTop;
-    ground_.tableThickness = 2 * kNoTableTop;
+    ground_.tableHalf = kHalfWithEveryPlaceOutside;
+    ground_.tableTop = kTopAboveEveryPlace;
+    ground_.tableThickness = 2 * kTopAboveEveryPlace;
     ground_.tableColor = kLinoleumColor;
     for (const DrawItem& item : frame.items) {
         if (!isPlatform(item)) continue;
@@ -665,7 +660,7 @@ void StudioStyle::useScene(unsigned int program) {
     setPair(program, "uTableAcross", ground_.tableAcross.x, ground_.tableAcross.y);
     setNumber(program, "uPaperFlatRadiusMetres", paperFlatRadiusMetresAround(ground_.room.half()));
     setVector(program, "uOriginOfDomeDirections", {roomCentre.x, roomCentre.y, ground_.room.high.z});
-    setVector(program, "uLightOnMiddle", lightOnMiddle(*rig_));
+    setVector(program, "uLightOnMiddleOverUsual", lightOnMiddle(*rig_));
     useTexture(program, "uSoftboxShadows", kSoftboxShadowUnit, shadows_.softboxes.texture);
     useTexture(program, "uDomeShadows", kDomeShadowUnit, shadows_.dome.texture);
     useTexture(program, "uTableLight", kTableLightUnit, tableLight_.texture);
@@ -748,14 +743,13 @@ void StudioStyle::lightTable() {
 
 void StudioStyle::setStandBlocks(unsigned int program) {
     const Vec3 half = ground_.tableHalf;
-    // It stands on the floor, so its measures follow from those of its top.
     const double height = std::max(ground_.tableTop - ground_.paperHeight(), kLowestOpenTableMetres);
     const std::vector<TableForm::Block> stand =
         ground_.isOpenBelow ? tableFormOf({2 * half.x, 2 * half.y, height}).stand : std::vector<TableForm::Block>{};
     setInteger(program, "uStandBlockCount", static_cast<int>(stand.size()));
     for (size_t i = 0; i < stand.size(); ++i) {
         const std::string at = "[" + std::to_string(i) + "]";
-        setVector(program, ("uStandMiddle" + at).c_str(), stand[i].middle + Vec3{0, 0, height / 2});
+        setVector(program, ("uStandAbovePaper" + at).c_str(), stand[i].middle + Vec3{0, 0, height / 2});
         setVector(program, ("uStandHalf" + at).c_str(), stand[i].size * 0.5);
     }
 }
@@ -830,10 +824,9 @@ void StudioStyle::lightPatch() {
     useTexture(program, "uSoftboxDepths", kThirdScratchUnit, patch_.shadows.softboxes.texture);
     glBindSampler(kThirdScratchUnit, rawDepthSampler_);
     drawStage(program, kMeasureStage, patch_.measured);
-    // The light is measured in green. In the sharp shadow of a warm lamp the light of the sky shows its own color.
-    const auto tint = [&](Vec3 color) { return patchHoldsAllShadows() ? color * (1 / color.y) : Vec3{1, 1, 1}; };
-    setVector(program, "uSoftboxTint", tint(rig_->softboxes[0].radiance));
-    setVector(program, "uSkyTint", tint(rig_->skyColor));
+    const auto tintOverGreen = [&](Vec3 color) { return patchHoldsAllShadows() ? color * (1 / color.y) : Vec3{1, 1, 1}; };
+    setVector(program, "uSoftboxTint", tintOverGreen(rig_->softboxes[0].radiance));
+    setVector(program, "uSkyTint", tintOverGreen(rig_->skyColor));
     useTexture(program, "uLightWithAndWithoutObjects", kFirstScratchUnit, patch_.lightTexture);
     useTexture(program, "uBlockerHeights", kSecondScratchUnit, patch_.blockerHeightTexture);
     drawStage(program, kSmoothStage, patch_.unblocked.target);
@@ -846,12 +839,11 @@ void StudioStyle::updateLight(const Frame& frame) {
     const bool isOnSameGround = groundWhenPaperWasLit_ && ground_ == *groundWhenPaperWasLit_;
     if (isOnSameGround && areInSamePlaces(frame.items, itemsWhenLit_)) return;
     itemsWhenLit_ = frame.items;
-    // The shadow of the stand is worked out with the paper's light. Here it would make those of all else coarser.
-    std::vector<DrawItem> casters;
+    std::vector<DrawItem> castersWithoutStand;
     for (const DrawItem& item : frame.items) {
-        if (!isPlatform(item) && !isTableStand(item)) casters.push_back(item);
+        if (!isPlatform(item) && !isTableStand(item)) castersWithoutStand.push_back(item);
     }
-    castShadows(frame, shadows_, casters);
+    castShadows(frame, shadows_, castersWithoutStand);
     if (ground_.hasTable) lightTable();
     lightPaper();
     updatePatch(frame);
@@ -1000,7 +992,6 @@ void StudioStyle::drawTable(const Frame& frame, const Camera& camera, const View
     useTexture(program, "uReflectionAndHeight", kFirstScratchUnit, reflected_.litArm.texture);
     for (const DrawItem& item : frame.items) {
         if (!isPlatform(item) || !hasTriangles(frame.meshes[item.meshIndex])) continue;
-        // The grain stays where it is on a table that is moved.
         const bool isLinoleum = item.material.pattern == Pattern::Linoleum;
         setPair(program, "uPatternFromTableCentre", isLinoleum && !ground_.isOpenBelow ? 0.09 : 0, 0);
         setInteger(program, "uGrid", item.material.grid.on != GridLines::On::Nothing);
