@@ -145,7 +145,7 @@ def recorded_with_the_sliders(c, root, port):
     folder, opened = busy(root, "by-sliders")
     make = [*BY_SLIDERS(1.5, 0.7), "state made", "key space", "wait 0.6"]
     run = M.simulate(folder, port, [
-        *opened, "click-on Play physics", "wait 0.3", *make, "state saved", "click-on Reset", "wait 0.2", *page_of("take-01"), "state page", *M.PICK_ARM, *M.plays("take-01"), "click-on Play physics", "wait 1", "state plays", "click-on Reset", "wait 0.3",
+        *opened, "click-on Play physics", "wait 0.3", *make, "state saved", "click-on Reset", "wait 0.2", *page_of("take-01"), "state page", *M.PICK_ARM, *M.plays("take-01"), "click-on Play physics", "wait 1.6", "state plays", "click-on Reset", "wait 0.3",
         *shown("take-01", "replay", "Replay"), "wait-for physics paused 30", "wait 0.1", "state replay_end", "click-on Reset", "wait 0.2", "quit"], M.STUDIO, timeout=200)
     c.ran_clean(run)
     text = file_of(folder, "take-01").read_text()

@@ -464,8 +464,12 @@ def waits_for_big_files(c, root, port):
     run = M.simulate(folder, port, [
         *open_scene("files"), *M.BOX, "click-on file-0", "wait 0.1", "click-on Appearance", "click-on Transform", "wait 0.1", "state opened", "click-on Play physics", "wait 0.1", "state waiting", "wait 1", "state waiting_on", "key delete", "wait 0.1", "state changed", "click-on Undo", "wait 0.1", "click-on Play physics", "wait 0.1",
         "close", "wait 0.2", "state leaving", "click-on Cancel", "wait 0.1", "state stays",
-        "click-on Cancel Play", "wait 0.1", "state called_off", f"drop {scene / '0.stl'}|{scene / '1.stl'}", "wait 0.1", "click-on Play physics", "wait 0.1", "state files", "click-on Cancel", "wait 0.1", "state no_files", "quit"], M.STUDIO, timeout=200)
+        "click-on Cancel Play", "wait 0.1", "state called_off", "quit"], M.STUDIO, timeout=200)
     c.ran_clean(run)
+    dropped = M.simulate(folder, port, [
+        *open_scene("files"), f"drop {scene / '0.stl'}|{scene / '1.stl'}", "wait 0.1", "click-on Play physics", "wait 0.1", "state files", "click-on Cancel", "wait 0.1", "state no_files", "quit"], M.STUDIO, timeout=200)
+    c.ran_clean(dropped)
+    run.states.update(dropped.states)
     waited = M.simulate(folder, port, [
         *open_scene("files"), "click-on Play physics", "wait 0.05", "state waiting_again", "wait-for physics playing 90", "state begun", "wait 1", "state later", "click-on Reset", "wait 0.1",
         "click-on file-0", "wait 0.1", "wheel 1000 600 -400", "wait 0.2", "state ready", "wait 1", "state ready_on", "click-on Play physics", "wait 0.05", "state again", "quit"], M.STUDIO, timeout=200)

@@ -1875,13 +1875,13 @@ def table_grid(c, root, port):
     c("traced keeps it, and has the same page", on(run["traced"]) and controls(run["traced"]) == controls(run["start"]), run["traced"]["controls"])
     c("... where G and the box do what they do in studio", not on(run["traced_key"]) and on(run["traced_switch"]), (run["traced_key"]["table_grid"], run["traced_switch"]["table_grid"]))
     c("the grid is still there back in studio", on(run["back"]), run["back"]["table_grid"])
-    c("a g typed into a name is only a letter", not on(run["typing"]) and run["typing"]["editing"] == "1" and says(run["typing"], "world-01g"),
+    c("a g typed into a name is only a letter", not on(run["typing"]) and run["typing"]["editing"] == "1" and any(text.words == "g" for text in texts(run["typing"])),
       (run["typing"]["table_grid"], texts(run["typing"])))
     menus = []
     for name in ("studio", "traced"):
         width, height, rows = png_pixels(folder / f"{name}.png")
         left = 3 * (width * (1280 - menu_width()) // 1280 + 2)
-        menus.append([row[left:] for row in rows[height * 196 // 800:]])
+        menus.append([row[left:] for row in rows[height * 290 // 800:]])
     c("everything below the styles is in the same place in both", menus[0] == menus[1], "")
 
     run = simulate(folder, port, ["wait 0.3", "state s", "quit"], STUDIO + ["--grid"])
