@@ -6,8 +6,8 @@
 #include "math3d.h"
 
 enum class Role {
-    Platform,    // The top of the table that stands on the floor, and last of all the room, which has a size and no triangles.
-    TableStand,  // The legs under that top and their frame. They are there only if the table is open below.
+    Platform,
+    TableStand,
     Printed,
     Servo,
     Marker,
@@ -15,9 +15,8 @@ enum class Role {
 };
 
 constexpr double kTableCornerRadiusMetres = 0.03;
-constexpr double kTableEdgeRadiusMetres = 0.004;  // Of the top of one that is open below.
+constexpr double kTableEdgeRadiusMetres = 0.004;
 
-// Worked out at each point of a thing from where the point is in it, so it goes through and moves with the thing.
 enum class Pattern { None, WoodGrain, Brushed, Oak, Linoleum };
 
 struct GridLines {
@@ -32,7 +31,7 @@ struct Material {
     double roughness = 0.5;
     double metallic = 0;
     Pattern pattern = Pattern::None;
-    Vec3 patternAlong{};  // The axis of the mesh along which the grain or the scratches run.
+    Vec3 patternAlong{};
     GridLines grid{};
 };
 
@@ -44,14 +43,14 @@ struct DrawItem {
     Material material;
     Role role = Role::Printed;
     MeshHandle handleIfAny;
-    int partId = 0;  // Of a part on the Build page. What is always there has none.
+    int partId = 0;
     std::optional<Vec3> paint = std::nullopt;
 };
 
 struct SceneView {
     Vec3 eye, target;
     double verticalFovRadians = 0.6;
-    int lightRig = 0;  // Its row in studio::lightRigs().
-    Vec3 up{0, 0, 1};  // What stands upright in the picture.
+    int lightRig = 0;
+    Vec3 up{0, 0, 1};
     std::optional<Vec3> lampAt = std::nullopt;
 };

@@ -23,8 +23,6 @@
 #include "part_file.h"
 
 namespace {
-
-// In version 1 the table was no part, and the arm always stood at the same place. In version 2 nothing had a material.
 const int kVersion = 3;
 const int kFirstVersionWithMaterials = 3;
 const char* const kMeshFileStart = "part-";
@@ -55,8 +53,8 @@ std::string meshFileNameFor(const std::string& data) {
     return kMeshFileStart + std::string(hash) + kMeshFileEnd;
 }
 
-// Without it a file could have its new name after a power cut, but not what was written into it.
-void writeBeforeWhatFollows(const std::filesystem::path& path) {
+// Without this, a power cut could leave the new name without its content.
+void flushBeforeLaterWrites(const std::filesystem::path& path) {
     const int file = open(path.c_str(), O_RDONLY);
     if (file < 0) return;
     fcntl(file, F_BARRIERFSYNC);
@@ -75,7 +73,7 @@ bool replaceFile(const std::filesystem::path& path, const std::string& data, std
         std::filesystem::remove(unfinished, failed);
         return false;
     }
-    writeBeforeWhatFollows(unfinished);
+    flushBeforeLaterWrites(unfinished);
     std::filesystem::rename(unfinished, path, failed);
     if (failed) error = failed.message();
     return !failed;
@@ -203,11 +201,10 @@ void removeMeshFilesNoLongerUsed(const std::filesystem::path& folder, const Mesh
     for (const std::filesystem::path& path : unused) std::filesystem::remove(path, ignored);
 }
 
-// Reads the attributes of one element. After the first one that is missing or wrong, `trouble` says which.
 class Attributes {
 public:
-    Attributes(const tinyxml2::XMLElement& element, std::string whose, std::string& trouble)
-        : element_(element), whose_(std::move(whose)), trouble_(trouble) {}
+    Attributes(const tinyxml2::XMLElement& element, std::string whose, std::string& firstTrouble)
+        : element_(element), whose_(std::move(whose)), firstTrouble_(firstTrouble) {}
 
     double number(const char* name, Range range) {
         double value = 0;
@@ -245,17 +242,17 @@ public:
     }
 
     void complain(const char* name) {
-        if (trouble_.empty()) trouble_ = "the " + std::string(name) + " of " + whose_ + " is missing or wrong.";
+        if (firstTrouble_.empty()) firstTrouble_ = "the " + std::string(name) + " of " + whose_ + " is missing or wrong.";
     }
 
 private:
     const tinyxml2::XMLElement& element_;
     const std::string whose_;
-    std::string& trouble_;
+    std::string& firstTrouble_;
 };
 
-const double kRounding = 1.0001;  // A part as big as allowed can be a rounding error bigger.
-const Range kAnySide{0, kPartSideMetres.high * kRounding};
+const double kRoundingSlack = 1.0001;
+const Range kAnySide{0, kPartSideMetres.high * kRoundingSlack};
 const Range kUnit{0, 1};
 
 std::string shownNameOf(const std::string& name, size_t number) {
@@ -313,7 +310,7 @@ Vec3 sizeFrom(Attributes& attributes, const Part& part) {
     if (part.shape != PartShape::Table && !isOpenable(part) && !isControl(part)) return attributes.vector(kSizeNames, kAnySide);
     const auto side = [&](int axis) {
         const Range allowed = sideRangeOf(part, axis);
-        return attributes.number(kSizeNames[axis], {allowed.low / kRounding, allowed.high * kRounding});
+        return attributes.number(kSizeNames[axis], {allowed.low / kRoundingSlack, allowed.high * kRoundingSlack});
     };
     const double width = side(0);
     const double depth = side(1);
@@ -342,9 +339,8 @@ Opening controlFrom(Attributes& attributes) {
     return opening;
 }
 
-// Wider than what the menu lets one pick, as a table can be made higher or smaller after a part was put somewhere.
-const Range kPlace{-5, 5};
-const Range kUp{0, 10};
+const Range kPlaceBeyondMenu{-5, 5};
+const Range kUpBeyondMenu{0, 10};
 
 Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading& reading, std::string& file,
               std::string& trouble) {
@@ -355,9 +351,9 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     const std::optional<PartShape> shape = shapeNamed(attributes.text("shape"));
     if (!shape) attributes.complain("shape");
     part.shape = shape.value_or(PartShape::Box);
-    part.xMetres = attributes.number("x", kPlace);
-    part.yMetres = attributes.number("y", kPlace);
-    part.upMetres = attributes.number(reading.version == 1 ? "lift" : "up", kUp);
+    part.xMetres = attributes.number("x", kPlaceBeyondMenu);
+    part.yMetres = attributes.number("y", kPlaceBeyondMenu);
+    part.upMetres = attributes.number(reading.version == 1 ? "lift" : "up", kUpBeyondMenu);
     part.turnDegrees = attributes.vector(kTurnNames, kTurnDegrees);
     giveUsualMaterial(part);
     if (part.shape == PartShape::Table) makeOf(part, kTableTop);  // As all tables were before files said so.
@@ -404,8 +400,7 @@ bool sidesFit(const Part& part) {
     return true;
 }
 
-// What a scene of version 1 has in place of the arm and its table.
-void addArmOnTable(const tinyxml2::XMLElement& element, const Reading& reading, SceneLayout& layout, std::string& trouble) {
+void addArmOnTableOfVersion1(const tinyxml2::XMLElement& element, const Reading& reading, SceneLayout& layout, std::string& trouble) {
     layout = startingLayout(reading.robot);
     Attributes attributes(element, "the table", trouble);
     for (Part& part : layout.parts) {
@@ -413,8 +408,8 @@ void addArmOnTable(const tinyxml2::XMLElement& element, const Reading& reading, 
         makeOf(part, kTableTop);
         part.hasGrid = reading.hadGridOnTables;
         part.sizeMetres = sizeFrom(attributes, part);
-        part.xMetres = attributes.number("x", kPlace);
-        part.yMetres = attributes.number("y", kPlace);
+        part.xMetres = attributes.number("x", kPlaceBeyondMenu);
+        part.yMetres = attributes.number("y", kPlaceBeyondMenu);
         for (Part& arm : layout.parts) {
             if (!arm.followsArm) continue;
             layout.floorZ += arm.upMetres - part.sizeMetres.z;
@@ -424,8 +419,7 @@ void addArmOnTable(const tinyxml2::XMLElement& element, const Reading& reading, 
     }
 }
 
-// In version 1 a part was lifted from the table if any of it was over the table, and otherwise from the floor.
-bool wasOverTable(const Part& part, const Part& table) {
+bool wasOverTableInVersion1(const Part& part, const Part& table) {
     const int kDirections = 64;
     const Vec3 fromTable{part.xMetres - table.xMetres, part.yMetres - table.yMetres, 0};
     for (int i = 0; i < kDirections; ++i) {
@@ -474,7 +468,7 @@ bool readParts(const tinyxml2::XMLElement& scene, const Reading& reading, SceneL
             trouble = "the size of " + part.name + " is wrong.";
             return false;
         }
-        if (reading.version == 1 && wasOverTable(part, tableOfVersion1)) part.upMetres += tableOfVersion1.sizeMetres.z;
+        if (reading.version == 1 && wasOverTableInVersion1(part, tableOfVersion1)) part.upMetres += tableOfVersion1.sizeMetres.z;
         layout.parts.push_back(part);
         if (stlTrianglesIn(layout) > kMostTrianglesInScene) {
             trouble = "its STL parts are too big together.";
@@ -511,7 +505,7 @@ bool readScene(const tinyxml2::XMLElement& scene, Reading reading, int firstId, 
     }
     reading.hadGridOnTables = Attributes(*view, "the view", trouble).flag("table_grid");
     if (reading.version == 1) {
-        addArmOnTable(*table, reading, saved.layout, trouble);
+        addArmOnTableOfVersion1(*table, reading, saved.layout, trouble);
     } else {
         const Range kFloor{-10, 10};
         saved.layout.floorZ = Attributes(scene, "the world", trouble).number("floor", kFloor);

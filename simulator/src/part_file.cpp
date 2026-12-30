@@ -13,8 +13,7 @@
 #include "scene_layout.h"
 
 namespace {
-
-const size_t kMostBytes = 400000000;  // A text file with the most triangles has fewer.
+const size_t kMostBytesEvenAsText = 400000000;
 const double kFarthestCorner = 1e6;
 
 std::string withThousandsApart(size_t number) {
@@ -52,9 +51,9 @@ std::string troubleOfSize(const std::string& beginning, size_t size) {
                    withThousandsApart(present) + " are there.";
         }
     }
-    if (size > kMostBytes) {
+    if (size > kMostBytesEvenAsText) {
         return "is too big: it has " + withThousandsApart(size / 1000000) + " MB, and " +
-               withThousandsApart(kMostBytes / 1000000) + " MB is the most. Make it simpler in a 3D program first.";
+               withThousandsApart(kMostBytesEvenAsText / 1000000) + " MB is the most. Make it simpler in a 3D program first.";
     }
     return "";
 }

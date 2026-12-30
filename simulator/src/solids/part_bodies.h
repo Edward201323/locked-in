@@ -8,16 +8,12 @@
 #include "../scene_layout.h"
 #include "touching.h"
 
-// The solids of parts. Those used lately are kept, as a part that is dragged or turned keeps its solid. Heights are from
-// the floor.
 class PartBodies {
 public:
-    // How the robot stands that follows the arm.
     void setArmJoints(const std::vector<double>& joints) { armJoints_ = joints; }
     const std::vector<double>& armJoints() const { return armJoints_; }
 
     const Body& bodyOf(const Part& part);
-    // Of a part that opens: its lid, door or drawer.
     Body movingPieceOf(const Part& part);
 
 private:
@@ -26,7 +22,7 @@ private:
         Vec3 stretch;
         std::shared_ptr<const Solid> solid;
         long usedAt;
-        std::shared_ptr<const ReadyMesh> stl;  // Holds on to it, as the key tells files apart by where they are.
+        std::shared_ptr<const ReadyMesh> stlKeptAliveForKey;
     };
     struct KeptBody {
         Part part;

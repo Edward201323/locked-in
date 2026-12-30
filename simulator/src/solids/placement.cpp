@@ -10,9 +10,7 @@
 #include "../openable_part.h"
 
 namespace {
-
-// Two solids are drawn in by this much together. With it between them the things themselves just touch.
-const double kTouchingMetres = 2 * Solid::kDrawnInMetres;
+const double kTouchingGapMetres = 2 * Solid::kDrawnInMetres;
 
 bool isSamePlace(const Part& a, const Part& b) {
     return a.xMetres == b.xMetres && a.yMetres == b.yMetres && a.upMetres == b.upMetres;
@@ -24,8 +22,7 @@ bool isSameThing(const Part& a, const Part& b) {
            isSame(a.sizeMetres, b.sizeMetres) && isSame(a.turnDegrees, b.turnDegrees) && isOpenAlike(a, b);
 }
 
-// How far its top goes up when it is made higher. What is open does not count, as nothing stands on that.
-double heightOf(const Part& part) {
+double heightWhenShut(const Part& part) {
     Part shut = part;
     shut.opening.share = 0;
     return reachMetres(shut, {0, 0, 1}) + reachMetres(part, {0, 0, -1});
@@ -55,34 +52,32 @@ std::optional<Contact> nearestContact(const Body& body, Vec3 way, const std::vec
     return nearest;
 }
 
-// So much of the way that the two just touch where they meet.
 double shareUntilTouching(const Contact& contact, Vec3 way) {
     const double kFlattestMeeting = 1e-3;
     const double towards = std::max(-dot(contact.away, way), kFlattestMeeting * length(way));
-    return std::clamp(contact.shareOfWay - kTouchingMetres / towards, 0.0, 1.0);
+    return std::clamp(contact.shareOfWay - kTouchingGapMetres / towards, 0.0, 1.0);
 }
 
-// The part of a level way that does not go into any of the walls, which are given by their level normals.
-Vec3 alongWalls(Vec3 way, const std::vector<Vec3>& walls) {
+Vec3 levelWayAlongWalls(Vec3 way, const std::vector<Vec3>& wallNormals) {
     const auto isAllowed = [&](Vec3 v) {
         const double slack = -1e-9 * length(way);
-        return std::all_of(walls.begin(), walls.end(), [&](Vec3 normal) { return dot(v, normal) >= slack; });
+        return std::all_of(wallNormals.begin(), wallNormals.end(), [&](Vec3 normal) { return dot(v, normal) >= slack; });
     };
     if (isAllowed(way)) return way;
     Vec3 longest;
-    for (const Vec3& normal : walls) {
+    for (const Vec3& normal : wallNormals) {
         const Vec3 along = way - normal * dot(way, normal);
         if (length(along) > length(longest) && isAllowed(along)) longest = along;
     }
     return longest;
 }
 
-Rectangle rectangleOf(Vec3 low, Vec3 high) {
+AreaSeenFromAbove areaSeenFromAbove(Vec3 low, Vec3 high) {
     return {low.x, high.x, low.y, high.y};
 }
 
-Rectangle footprintOf(const Part& part) {
-    return Rectangle{-reachMetres(part, {-1, 0, 0}), reachMetres(part, {1, 0, 0}), -reachMetres(part, {0, -1, 0}),
+AreaSeenFromAbove footprintOf(const Part& part) {
+    return AreaSeenFromAbove{-reachMetres(part, {-1, 0, 0}), reachMetres(part, {1, 0, 0}), -reachMetres(part, {0, -1, 0}),
                      reachMetres(part, {0, 1, 0})}
         .movedBy(part.xMetres, part.yMetres);
 }
@@ -224,21 +219,21 @@ Vec3 Placement::slide(const Body& body, const std::vector<const Part*>& inTheWay
 
     Vec3 done;
     Vec3 next = way;
-    std::vector<Vec3> walls;
+    std::vector<Vec3> wallNormals;
     for (int round = 0; round < kMostRounds && length(next) > kSmallestMoveMetres; ++round) {
         const std::optional<Contact> contact = nearestContact(body.movedBy(done), next, others);
         if (!contact) {
             done = done + next;
             next = way - done;
-            walls.clear();
+            wallNormals.clear();
             continue;
         }
         const Vec3 step = next * shareUntilTouching(*contact, next);
         done = done + step;
-        if (length(step) > kStillAtTheWallMetres) walls.clear();
+        if (length(step) > kStillAtTheWallMetres) wallNormals.clear();
         const Vec3 levelNormal{contact->away.x, contact->away.y, 0};
-        walls.push_back(length(levelNormal) > 0 ? normalize(levelNormal) : normalize(next * -1));
-        next = alongWalls(way - done, walls);
+        wallNormals.push_back(length(levelNormal) > 0 ? normalize(levelNormal) : normalize(next * -1));
+        next = levelWayAlongWalls(way - done, wallNormals);
     }
     return isFree(body.movedBy(done), inTheWay) ? done : Vec3{};
 }
@@ -282,8 +277,8 @@ Placement::StraightWay Placement::straightWay(const SceneLayout& layout, const P
         const std::optional<Contact> contact = firstContact(body, way, bodies_.bodyOf(*other));
         if (!contact) continue;
         Vec3 done = way * shareUntilTouching(*contact, way);
-        const Vec3 nearest = way * std::max(contact->shareOfWay - kTouchingMetres / length(way), 0.0);
-        const bool leavesGap = length(nearest - done) > kTouchingMetres;
+        const Vec3 nearest = way * std::max(contact->shareOfWay - kTouchingGapMetres / length(way), 0.0);
+        const bool leavesGap = length(nearest - done) > kTouchingGapMetres;
         if (leavesGap && isFree(body.movedBy(nearest), {other})) done = nearest;
         if (length(done) < length(longest.done)) longest = {done, other->id};
     }
@@ -353,7 +348,7 @@ Placement::Landing Placement::landing(const SceneLayout& layout, Part part) {
         const StraightWay down = straightWay(layout, part, {0, 0, -part.upMetres});
         const double groundUp = groundUpAt(layout, part.xMetres, part.yMetres);
         part.upMetres = std::max(part.upMetres + down.done.z, 0.0);
-        if (std::fabs(part.upMetres - groundUp) < 2 * kTouchingMetres) part.upMetres = groundUp;
+        if (std::fabs(part.upMetres - groundUp) < 2 * kTouchingGapMetres) part.upMetres = groundUp;
         const bool landsOnRobot = down.stoppedBy && layout.find(*down.stoppedBy)->robot;
         return {part, landsOnRobot ? down.stoppedBy : std::nullopt, down.stoppedBy};
     }
@@ -366,7 +361,7 @@ Placement::Landing Placement::landingInside(const SceneLayout& layout, const Par
     const Landing there = landing(layout, part);
     const Part* const container = there.on ? layout.find(*there.on) : nullptr;
     if (!container || (container->shape != PartShape::Cup && container->shape != PartShape::Bin)) return there;
-    const double halfUp = container->upMetres + heightOf(*container) / 2;
+    const double halfUp = container->upMetres + heightWhenShut(*container) / 2;
     const auto liesInside = [&](const Landing& landed) { return !landed.inTheWay && landed.part.upMetres < halfUp; };
     if (liesInside(there)) return there;
     for (int step = 1; step <= kSteps; ++step) {
@@ -374,7 +369,7 @@ Placement::Landing Placement::landingInside(const SceneLayout& layout, const Par
         Part nearer = part;
         nearer.xMetres += (container->xMetres - part.xMetres) * share;
         nearer.yMetres += (container->yMetres - part.yMetres) * share;
-        nearer.upMetres = halfUp + heightOf(*container) / 2;
+        nearer.upMetres = halfUp + heightWhenShut(*container) / 2;
         const Landing landed = landing(layout, nearer);
         if (liesInside(landed)) return landed;
     }
@@ -387,7 +382,7 @@ bool Placement::standsOn(const Part& part, const Part& other) {
 
 bool Placement::standsOn(const Part& part, const Body& other) {
     const double kFlatPartsLieAboveMetres = 0.0003;
-    const double kNearEnoughMetres = 3 * kTouchingMetres;
+    const double kNearEnoughMetres = 3 * kTouchingGapMetres;
     const bool isFlat = part.stl && (isFlatAlong(part, 0) || isFlatAlong(part, 1) || isFlatAlong(part, 2));
     const double down = kNearEnoughMetres + (isFlat ? kFlatPartsLieAboveMetres : 0);
     const Body body = bodies_.bodyOf(part);
@@ -409,7 +404,7 @@ SceneLayout Placement::withChanged(const SceneLayout& before, const Part& change
         return after;
     }
     const bool isTurned = length(changed.turnDegrees - part.turnDegrees) > 0;
-    double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightOf(changed) - heightOf(part);
+    double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightWhenShut(changed) - heightWhenShut(part);
     const bool hangsByItsBase = isControl(part) && !isTurned && controlSizeOf(changed) != controlSizeOf(part) && !standsOnAnything(before, part);
     if (hangsByItsBase) {
         const Vec3 down{0, 0, -1};
@@ -420,7 +415,7 @@ SceneLayout Placement::withChanged(const SceneLayout& before, const Part& change
     const double kSmallestRiseMetres = 1e-9;
     if (std::fabs(rise) < kSmallestRiseMetres) return after;
     // What lies in a box or a cabinet stays where it is.
-    const double topHalfUp = isOpenable(part) ? part.upMetres + heightOf(part) / 2 : 0;
+    const double topHalfUp = isOpenable(part) ? part.upMetres + heightWhenShut(part) / 2 : 0;
     const auto standsOnTop = [&](const Part& other) { return other.upMetres >= topHalfUp && standsOn(other, part); };
     for (const int id : carriedBy(before, changed.id, rise < 0, standsOnTop)) {
         Part& carried = *after.find(id);
@@ -486,10 +481,9 @@ bool Placement::hangsInTheAir(const SceneLayout& layout, const Part& part) {
     });
 }
 
-// Seen from above, with all that its lid, its door or its drawer gets to.
-Rectangle Placement::roomFor(const Part& part) {
+AreaSeenFromAbove Placement::roomWithOpenings(const Part& part) {
     const Body& body = bodies_.bodyOf(part);
-    Rectangle room = rectangleOf(body.low, body.high);
+    AreaSeenFromAbove room = areaSeenFromAbove(body.low, body.high);
     for (const double share : {0.0, 0.25, 0.5, 0.75, 1.0}) {
         if (!isOpenable(part)) break;
         Part opened = part;
@@ -506,23 +500,23 @@ std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part,
     const double kGapMetres = 0.01;
     const int kMostTries = 40;
     struct Room {
-        Rectangle whole, foot;
+        AreaSeenFromAbove whole, foot;
     };
     std::map<double, Room> roomWhenTurned;
     const auto roomNeeded = [&]() -> const Room& {
         const auto known = roomWhenTurned.find(part.turnDegrees.z);
         if (known != roomWhenTurned.end()) return known->second;
-        const Room room{roomFor(part).widenedBy(kGapMetres), footprintOf(part).widenedBy(kGapMetres)};
+        const Room room{roomWithOpenings(part).widenedBy(kGapMetres), footprintOf(part).widenedBy(kGapMetres)};
         return roomWhenTurned.insert({part.turnDegrees.z, room}).first->second;
     };
 
-    std::vector<Rectangle> tables;
-    std::vector<Rectangle> taken;
+    std::vector<AreaSeenFromAbove> tables;
+    std::vector<AreaSeenFromAbove> taken;
     for (const Part& other : layout.parts) {
         const Body body = bodies_.bodyOf(other);
         const bool isGround = other.shape == PartShape::Table && isTurnedOnlyAboutZ(other);
-        std::vector<Rectangle>& list = isGround ? tables : taken;
-        for (const PlacedSolid& solid : body.solids) list.push_back(rectangleOf(solid.low, solid.high));
+        std::vector<AreaSeenFromAbove>& list = isGround ? tables : taken;
+        for (const PlacedSolid& solid : body.solids) list.push_back(areaSeenFromAbove(solid.low, solid.high));
     }
 
     struct Candidate {
@@ -548,8 +542,8 @@ std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part,
         part.xMetres = part.yMetres = part.upMetres = 0;
         if (wishes.turnAt) part.turnDegrees.z = wishes.turnAt(at.x, at.y);
         const Room& needed = roomNeeded();
-        const Rectangle wholeThere = needed.whole.movedBy(at.x, at.y), footThere = needed.foot.movedBy(at.x, at.y);
-        const auto isInTheWay = [&](const Rectangle& other) { return other.overlaps(wholeThere); };
+        const AreaSeenFromAbove wholeThere = needed.whole.movedBy(at.x, at.y), footThere = needed.foot.movedBy(at.x, at.y);
+        const auto isInTheWay = [&](const AreaSeenFromAbove& other) { return other.overlaps(wholeThere); };
         if (std::any_of(taken.begin(), taken.end(), isInTheWay)) continue;
         const bool standsWhollyThere = [&] {
             if (at.up == 0) return std::none_of(tables.begin(), tables.end(), isInTheWay);

@@ -10,7 +10,6 @@
 #include "scene.h"
 
 namespace {
-
 const Part kFirstTable = [] {
     Part table;
     table.name = "table";
@@ -272,9 +271,9 @@ double reachMetres(const Part& part, Vec3 direction) {
 }
 
 Mat4 worldFromPart(const Part& part, double floorZ) {
-    const double kThinnestMetres = 0.0003;  // A flat part would lie in the surface itself, and flicker.
+    const double kLeastHeightAgainstFlickerMetres = 0.0003;
     double middleAboveLowest = reachMetres(part, {0, 0, -1});
-    if (part.shape == PartShape::Stl) middleAboveLowest = std::max(middleAboveLowest, kThinnestMetres);
+    if (part.shape == PartShape::Stl) middleAboveLowest = std::max(middleAboveLowest, kLeastHeightAgainstFlickerMetres);
     return translation({part.xMetres, part.yMetres, floorZ + part.upMetres + middleAboveLowest}) * turnOf(part);
 }
 

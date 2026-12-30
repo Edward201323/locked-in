@@ -9,7 +9,6 @@
 #include "../pathtracer/parallel.h"
 
 namespace {
-
 const uint32_t kNone = UINT32_MAX;
 const size_t kWorthManyThreads = 20000;
 
@@ -28,21 +27,20 @@ bool isSame(const Solid::Point& a, const Solid::Point& b) {
     return a.x == b.x && a.y == b.y && a.z == b.z;
 }
 
-// The number of each place, for points that can be at the same place.
-class Places {
+class UniquePoints {
 public:
-    explicit Places(size_t mostPoints) {
+    explicit UniquePoints(size_t mostPoints) {
         size_t size = 16;
         while (size < 2 * mostPoints) size *= 2;
         slots_.assign(size, kNone);
     }
 
-    uint32_t numberOf(const Solid::Point& point, std::vector<Solid::Point>& places) {
+    uint32_t indexOf(const Solid::Point& point, std::vector<Solid::Point>& uniquePoints) {
         size_t slot = hashOf(point) & (slots_.size() - 1);
-        while (slots_[slot] != kNone && !isSame(places[slots_[slot]], point)) slot = (slot + 1) & (slots_.size() - 1);
+        while (slots_[slot] != kNone && !isSame(uniquePoints[slots_[slot]], point)) slot = (slot + 1) & (slots_.size() - 1);
         if (slots_[slot] == kNone) {
-            slots_[slot] = static_cast<uint32_t>(places.size());
-            places.push_back(point);
+            slots_[slot] = static_cast<uint32_t>(uniquePoints.size());
+            uniquePoints.push_back(point);
         }
         return slots_[slot];
     }
@@ -51,9 +49,9 @@ private:
     std::vector<uint32_t> slots_;
 };
 
-class Groups {
+class DisjointSets {
 public:
-    explicit Groups(size_t count) : parent_(count) { std::iota(parent_.begin(), parent_.end(), 0u); }
+    explicit DisjointSets(size_t count) : parent_(count) { std::iota(parent_.begin(), parent_.end(), 0u); }
 
     uint32_t rootOf(uint32_t i) {
         while (parent_[i] != i) {
@@ -122,52 +120,52 @@ struct Bounds {
 
 }
 
-Solid::Solid(const studio::MeshData& mesh) : pattern_(patternOf(mesh)) {
+Solid::Solid(const studio::MeshData& mesh) : unstretched_(unstretchedMeshOf(mesh)) {
     drawIn({1, 1, 1});
 }
 
-Solid::Solid(const Solid& other, Vec3 stretch) : pattern_(other.pattern_) {
+Solid::Solid(const Solid& other, Vec3 stretch) : unstretched_(other.unstretched_) {
     drawIn(stretch);
 }
 
-std::shared_ptr<const Solid::Pattern> Solid::patternOf(const studio::MeshData& mesh) {
-    auto pattern = std::make_shared<Pattern>();
-    weld(mesh, *pattern);
-    if (pattern->corners.empty()) {
-        pattern->pointsOfMesh.clear();
-        return pattern;
+std::shared_ptr<const Solid::UnstretchedMesh> Solid::unstretchedMeshOf(const studio::MeshData& mesh) {
+    auto unstretched = std::make_shared<UnstretchedMesh>();
+    weld(mesh, *unstretched);
+    if (unstretched->corners.empty()) {
+        unstretched->pointsOfMesh.clear();
+        return unstretched;
     }
     std::vector<double> outwardSignOfPiece;
-    findPieces(*pattern, outwardSignOfPiece);
-    findOutward(*pattern, outwardSignOfPiece);
-    sortIntoTree(*pattern);
-    return pattern;
+    findPieces(*unstretched, outwardSignOfPiece);
+    findOutward(*unstretched, outwardSignOfPiece);
+    sortIntoTree(*unstretched);
+    return unstretched;
 }
 
-void Solid::weld(const studio::MeshData& mesh, Pattern& pattern) {
+void Solid::weld(const studio::MeshData& mesh, UnstretchedMesh& unstretched) {
     const size_t vertexCount = mesh.vertices.size() / mesh.floatsPerVertex;
-    Places places(vertexCount);
-    std::vector<uint32_t> placeOfVertex(vertexCount);
+    UniquePoints uniquePoints(vertexCount);
+    std::vector<uint32_t> uniquePointOfVertex(vertexCount);
     for (size_t i = 0; i < vertexCount; ++i) {
         const float* const at = &mesh.vertices[i * mesh.floatsPerVertex];
         const Point withoutMinusZero{at[0] + 0.0f, at[1] + 0.0f, at[2] + 0.0f};
-        placeOfVertex[i] = places.numberOf(withoutMinusZero, pattern.pointsOfMesh);
+        uniquePointOfVertex[i] = uniquePoints.indexOf(withoutMinusZero, unstretched.pointsOfMesh);
     }
-    pattern.corners.reserve(mesh.indices.size());
+    unstretched.corners.reserve(mesh.indices.size());
     for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        const std::array<uint32_t, 3> corners{placeOfVertex[mesh.indices[i]], placeOfVertex[mesh.indices[i + 1]],
-                                              placeOfVertex[mesh.indices[i + 2]]};
-        const Vec3 a = vec3(pattern.pointsOfMesh[corners[0]]);
+        const std::array<uint32_t, 3> corners{uniquePointOfVertex[mesh.indices[i]], uniquePointOfVertex[mesh.indices[i + 1]],
+                                              uniquePointOfVertex[mesh.indices[i + 2]]};
+        const Vec3 a = vec3(unstretched.pointsOfMesh[corners[0]]);
         const Vec3 doubledArea =
-            cross(vec3(pattern.pointsOfMesh[corners[1]]) - a, vec3(pattern.pointsOfMesh[corners[2]]) - a);
+            cross(vec3(unstretched.pointsOfMesh[corners[1]]) - a, vec3(unstretched.pointsOfMesh[corners[2]]) - a);
         const bool isThinAsLine = !(dot(doubledArea, doubledArea) > 0);
-        if (!isThinAsLine) pattern.corners.insert(pattern.corners.end(), corners.begin(), corners.end());
+        if (!isThinAsLine) unstretched.corners.insert(unstretched.corners.end(), corners.begin(), corners.end());
     }
 }
 
-void Solid::findPieces(Pattern& pattern, std::vector<double>& outwardSignOfPiece) {
-    const std::vector<uint32_t>& corners = pattern.corners;
-    Groups groups(pattern.pointsOfMesh.size());
+void Solid::findPieces(UnstretchedMesh& unstretched, std::vector<double>& outwardSignOfPiece) {
+    const std::vector<uint32_t>& corners = unstretched.corners;
+    DisjointSets groups(unstretched.pointsOfMesh.size());
     for (size_t i = 0; i < corners.size(); i += 3) {
         groups.join(corners[i], corners[i + 1]);
         groups.join(corners[i], corners[i + 2]);
@@ -178,21 +176,21 @@ void Solid::findPieces(Pattern& pattern, std::vector<double>& outwardSignOfPiece
         Vec3 areaVector;
         Bounds bounds;
     };
-    std::vector<uint32_t> pieceOfRoot(pattern.pointsOfMesh.size(), kNone);
+    std::vector<uint32_t> pieceOfRoot(unstretched.pointsOfMesh.size(), kNone);
     std::vector<Sums> sums;
-    pattern.pieceOfTriangle.resize(corners.size() / 3);
+    unstretched.pieceOfTriangle.resize(corners.size() / 3);
     for (size_t i = 0; i < corners.size(); i += 3) {
         uint32_t& piece = pieceOfRoot[groups.rootOf(corners[i])];
         if (piece == kNone) {
             piece = static_cast<uint32_t>(sums.size());
             sums.emplace_back();
-            pattern.pieces.push_back({corners[i], false});
+            unstretched.pieces.push_back({corners[i], false});
         }
-        pattern.pieceOfTriangle[i / 3] = piece;
-        const Vec3 from = vec3(pattern.pointsOfMesh[pattern.pieces[piece].somePoint]);
+        unstretched.pieceOfTriangle[i / 3] = piece;
+        const Vec3 from = vec3(unstretched.pointsOfMesh[unstretched.pieces[piece].somePoint]);
         Vec3 p[3];
         for (int k = 0; k < 3; ++k) {
-            p[k] = vec3(pattern.pointsOfMesh[corners[i + k]]);
+            p[k] = vec3(unstretched.pointsOfMesh[corners[i + k]]);
             sums[piece].bounds.add(p[k]);
         }
         const Vec3 area = cross(p[1] - p[0], p[2] - p[0]) * 0.5;
@@ -210,8 +208,8 @@ void Solid::findPieces(Pattern& pattern, std::vector<double>& outwardSignOfPiece
     outwardSignOfPiece.assign(sums.size(), signOfFile);
     for (size_t i = 0; i < sums.size(); ++i) {
         const double kLargestHole = 0.02;
-        pattern.pieces[i].isOpen = length(sums[i].areaVector) > kLargestHole * sums[i].area;
-        pattern.hasOpenPieces = pattern.hasOpenPieces || pattern.pieces[i].isOpen;
+        unstretched.pieces[i].isOpen = length(sums[i].areaVector) > kLargestHole * sums[i].area;
+        unstretched.hasOpenPieces = unstretched.hasOpenPieces || unstretched.pieces[i].isOpen;
         if (sums[i].volume * signOfFile >= 0 || sums.size() > kMostPiecesLookedAt) continue;
         const bool isWallOfHollow = std::any_of(sums.begin(), sums.end(), [&](const Sums& other) {
             return other.volume * signOfFile > 0 && other.bounds.holds(sums[i].bounds);
@@ -220,15 +218,15 @@ void Solid::findPieces(Pattern& pattern, std::vector<double>& outwardSignOfPiece
     }
 }
 
-void Solid::findOutward(Pattern& pattern, const std::vector<double>& outwardSignOfPiece) {
-    const std::vector<uint32_t>& corners = pattern.corners;
-    std::vector<SymmetricMatrix> matrices(pattern.pointsOfMesh.size());
-    std::vector<Vec3> sums(pattern.pointsOfMesh.size());
+void Solid::findOutward(UnstretchedMesh& unstretched, const std::vector<double>& outwardSignOfPiece) {
+    const std::vector<uint32_t>& corners = unstretched.corners;
+    std::vector<SymmetricMatrix> matrices(unstretched.pointsOfMesh.size());
+    std::vector<Vec3> sums(unstretched.pointsOfMesh.size());
     for (size_t i = 0; i < corners.size(); i += 3) {
-        const uint32_t piece = pattern.pieceOfTriangle[i / 3];
-        if (pattern.pieces[piece].isOpen) continue;
+        const uint32_t piece = unstretched.pieceOfTriangle[i / 3];
+        if (unstretched.pieces[piece].isOpen) continue;
         Vec3 p[3];
-        for (int k = 0; k < 3; ++k) p[k] = vec3(pattern.pointsOfMesh[corners[i + k]]);
+        for (int k = 0; k < 3; ++k) p[k] = vec3(unstretched.pointsOfMesh[corners[i + k]]);
         const Vec3 normal = normalize(cross(p[1] - p[0], p[2] - p[0])) * outwardSignOfPiece[piece];
         for (int k = 0; k < 3; ++k) {
             const double weight = cornerAngle(p[k], p[(k + 1) % 3], p[(k + 2) % 3]);
@@ -236,41 +234,41 @@ void Solid::findOutward(Pattern& pattern, const std::vector<double>& outwardSign
             sums[corners[i + k]] = sums[corners[i + k]] + normal * weight;
         }
     }
-    pattern.outward.resize(pattern.pointsOfMesh.size());
+    unstretched.outwardPerUnit.resize(unstretched.pointsOfMesh.size());
     for (size_t i = 0; i < sums.size(); ++i) {
-        const double kLongest = 8;  // At a sharp point.
+        const double kLongestAtSharpPoint = 8;
         const Vec3 outward = solve(matrices[i], sums[i]);
         const double much = length(outward);
-        pattern.outward[i] = toPoint(much > kLongest ? outward * (kLongest / much) : outward);
+        unstretched.outwardPerUnit[i] = toPoint(much > kLongestAtSharpPoint ? outward * (kLongestAtSharpPoint / much) : outward);
     }
 }
 
-void Solid::sortIntoTree(Pattern& pattern) {
+void Solid::sortIntoTree(UnstretchedMesh& unstretched) {
     const uint32_t kMostInLeaf = 4;
-    const size_t triangleCount = pattern.corners.size() / 3;
+    const size_t triangleCount = unstretched.corners.size() / 3;
     const int threads = triangleCount > kWorthManyThreads ? 0 : 1;
     std::vector<std::array<float, 3>> middles(triangleCount);
     for (size_t i = 0; i < triangleCount; ++i) {
-        const Point a = pattern.pointsOfMesh[pattern.corners[3 * i]];
-        const Point b = pattern.pointsOfMesh[pattern.corners[3 * i + 1]];
-        const Point c = pattern.pointsOfMesh[pattern.corners[3 * i + 2]];
+        const Point a = unstretched.pointsOfMesh[unstretched.corners[3 * i]];
+        const Point b = unstretched.pointsOfMesh[unstretched.corners[3 * i + 1]];
+        const Point c = unstretched.pointsOfMesh[unstretched.corners[3 * i + 2]];
         middles[i] = {a.x + b.x + c.x, a.y + b.y + c.y, a.z + b.z + c.z};
     }
     std::vector<uint32_t> order(triangleCount);
     std::iota(order.begin(), order.end(), 0u);
 
     // Level by level, each node cut in two halves with as many triangles, so that the halves can be cut side by side.
-    pattern.nodes.push_back({0, static_cast<uint32_t>(triangleCount)});
+    unstretched.nodes.push_back({0, static_cast<uint32_t>(triangleCount)});
     size_t levelBegin = 0;
-    while (levelBegin < pattern.nodes.size()) {
-        const size_t levelEnd = pattern.nodes.size();
+    while (levelBegin < unstretched.nodes.size()) {
+        const size_t levelEnd = unstretched.nodes.size();
         std::vector<size_t> toCut;
         for (size_t i = levelBegin; i < levelEnd; ++i) {
-            if (pattern.nodes[i].triangleCount > kMostInLeaf) toCut.push_back(i);
+            if (unstretched.nodes[i].triangleCount > kMostInLeaf) toCut.push_back(i);
         }
         pathtracer::inParallel(static_cast<int>(toCut.size()), threads, [&](int i) {
-            const Node& node = pattern.nodes[toCut[i]];
-            const auto begin = order.begin() + node.first;
+            const Node& node = unstretched.nodes[toCut[i]];
+            const auto begin = order.begin() + node.firstTriangleOrNode;
             std::array<float, 3> low = middles[*begin], high = low;
             for (auto triangle = begin; triangle != begin + node.triangleCount; ++triangle) {
                 for (int axis = 0; axis < 3; ++axis) {
@@ -286,52 +284,52 @@ void Solid::sortIntoTree(Pattern& pattern) {
                              [&](uint32_t a, uint32_t b) { return middles[a][widest] < middles[b][widest]; });
         });
         for (const size_t i : toCut) {
-            const Node cut = pattern.nodes[i];
-            pattern.nodes[i] = {static_cast<uint32_t>(pattern.nodes.size()), 0};
+            const Node cut = unstretched.nodes[i];
+            unstretched.nodes[i] = {static_cast<uint32_t>(unstretched.nodes.size()), 0};
             const uint32_t half = cut.triangleCount / 2;
-            pattern.nodes.push_back({cut.first, half});
-            pattern.nodes.push_back({cut.first + half, cut.triangleCount - half});
+            unstretched.nodes.push_back({cut.firstTriangleOrNode, half});
+            unstretched.nodes.push_back({cut.firstTriangleOrNode + half, cut.triangleCount - half});
         }
         levelBegin = levelEnd;
     }
 
-    std::vector<uint32_t> corners(pattern.corners.size());
+    std::vector<uint32_t> corners(unstretched.corners.size());
     std::vector<uint32_t> pieceOfTriangle(triangleCount);
     for (size_t i = 0; i < triangleCount; ++i) {
-        std::copy_n(&pattern.corners[3 * order[i]], 3, &corners[3 * i]);
-        pieceOfTriangle[i] = pattern.pieceOfTriangle[order[i]];
+        std::copy_n(&unstretched.corners[3 * order[i]], 3, &corners[3 * i]);
+        pieceOfTriangle[i] = unstretched.pieceOfTriangle[order[i]];
     }
-    pattern.corners = std::move(corners);
-    pattern.pieceOfTriangle = std::move(pieceOfTriangle);
+    unstretched.corners = std::move(corners);
+    unstretched.pieceOfTriangle = std::move(pieceOfTriangle);
 }
 
 void Solid::drawIn(Vec3 stretch) {
-    const Pattern& pattern = *pattern_;
+    const UnstretchedMesh& unstretched = *unstretched_;
     const double leastStretch = std::max(std::min({stretch.x, stretch.y, stretch.z}), 1e-9);
     const Vec3 stretchOfOutward = stretch * (1 / leastStretch);
-    points_.resize(pattern.pointsOfMesh.size());
+    points_.resize(unstretched.pointsOfMesh.size());
     for (size_t i = 0; i < points_.size(); ++i) {
-        const double kLongest = 8;
-        Vec3 outward = perAxis(vec3(pattern.outward[i]), stretchOfOutward);
+        const double kLongestAtSharpPoint = 8;
+        Vec3 outward = perAxis(vec3(unstretched.outwardPerUnit[i]), stretchOfOutward);
         const double much = length(outward);
-        if (much > kLongest) outward = outward * (kLongest / much);
-        points_[i] = toPoint(perAxis(vec3(pattern.pointsOfMesh[i]), stretch) - outward * kDrawnInMetres);
+        if (much > kLongestAtSharpPoint) outward = outward * (kLongestAtSharpPoint / much);
+        points_[i] = toPoint(perAxis(vec3(unstretched.pointsOfMesh[i]), stretch) - outward * kDrawnInMetres);
     }
 
-    boxes_.resize(pattern.nodes.size());
-    for (size_t i = pattern.nodes.size(); i-- > 0;) {
-        const Node& node = pattern.nodes[i];
+    boxes_.resize(unstretched.nodes.size());
+    for (size_t i = unstretched.nodes.size(); i-- > 0;) {
+        const Node& node = unstretched.nodes[i];
         Box& box = boxes_[i];
         const auto add = [&](const Point& low, const Point& high) {
             box.low = {std::min(box.low.x, low.x), std::min(box.low.y, low.y), std::min(box.low.z, low.z)};
             box.high = {std::max(box.high.x, high.x), std::max(box.high.y, high.y), std::max(box.high.z, high.z)};
         };
         if (node.triangleCount == 0) {
-            box = boxes_[node.first];
-            add(boxes_[node.first + 1].low, boxes_[node.first + 1].high);
+            box = boxes_[node.firstTriangleOrNode];
+            add(boxes_[node.firstTriangleOrNode + 1].low, boxes_[node.firstTriangleOrNode + 1].high);
             continue;
         }
-        const uint32_t* const corners = &pattern.corners[3 * node.first];
+        const uint32_t* const corners = &unstretched.corners[3 * node.firstTriangleOrNode];
         box = {points_[corners[0]], points_[corners[0]]};
         for (uint32_t k = 1; k < 3 * node.triangleCount; ++k) add(points_[corners[k]], points_[corners[k]]);
     }

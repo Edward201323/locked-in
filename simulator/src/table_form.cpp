@@ -6,7 +6,6 @@
 #include "scene.h"
 
 namespace {
-
 const double kTopMetres = 0.025, kLegMetres = 0.026, kLegsFromEdgeMetres = 0.03;
 const double kFrameWidthMetres = 0.018, kFrameHeightMetres = 0.03;
 

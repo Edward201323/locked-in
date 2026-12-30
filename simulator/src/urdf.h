@@ -15,7 +15,7 @@ struct Visual {
 struct Link {
     std::string name;
     std::vector<Visual> visuals;
-    physics::Mass mass;  // In the link's axes. 0 kg if the file does not say.
+    physics::Mass mass;
 };
 
 enum class JointType { Fixed, Revolute, Prismatic };
