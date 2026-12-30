@@ -468,7 +468,8 @@ ScriptedPointer TestScript::takeScriptedPointer(double frameStart, double sinceS
     if (scripted_.drag) {
         const double seconds = frameStart - scripted_.dragStartedAt;
         pointer.dragAt = dragPointAfter(*scripted_.drag, seconds);
-        if (!pointer.dragAt && !scripted_.dragWasAtItsEnd) pointer.dragAt = scripted_.drag->to;
+        const bool pictureTookTooLongToShowTheEnd = !pointer.dragAt && !scripted_.dragWasAtItsEnd;
+        if (pictureTookTooLongToShowTheEnd) pointer.dragAt = scripted_.drag->to;
         scripted_.dragWasAtItsEnd = seconds >= kDragMovesSeconds;
         if (!pointer.dragAt) scripted_.drag.reset();
     }

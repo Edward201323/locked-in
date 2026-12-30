@@ -918,7 +918,8 @@ void SceneEditor::save(const std::string& name, const SavedView& view, bool wait
     placeArmAsShown();
     const SavedScene scene{ownLayout(), view};
     const std::filesystem::path folder = scenes.pathOf(name);
-    const auto takeRecordings = !isAnotherWorld ? nullptr : sceneName_.empty() ? moveRecordings : copyRecordings;
+    const bool wasNeverSaved = sceneName_.empty();
+    const auto takeRecordings = !isAnotherWorld ? nullptr : wasNeverSaved ? moveRecordings : copyRecordings;
     const std::filesystem::path recordings = scenes.recordingsOf(sceneName_), cameAlong = recordingsThatCameAlong();
     workChangesWorld_ = isAnotherWorld;
     work_.start("Saving " + name + "...", [=](const std::atomic<bool>&) -> BackgroundWork::Finish {

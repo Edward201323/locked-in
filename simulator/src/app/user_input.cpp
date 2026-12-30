@@ -124,7 +124,8 @@ void onDrop(GLFWwindow* window, int count, const char** paths) {
 }
 
 void InputQueue::addScroll(double notches, double now) {
-    if (now - lastScrollAt > 0.1) scrollGestureBeganAt = now;
+    const double kGapBetweenGesturesSeconds = 0.1;
+    if (now - lastScrollAt > kGapBetweenGesturesSeconds) scrollGestureBeganAt = now;
     lastScrollAt = now;
     scrollNotches += notches;
 }

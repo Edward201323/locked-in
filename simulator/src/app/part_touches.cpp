@@ -68,7 +68,8 @@ bool slideEverywhereOrNowhere(const BodyOwner& a, const BodyOwner& b) {
 bool isPresser(const BodyOwner& one, const BodyOwner& other, Vec3 pushOnOther) {
     if (one.kind != other.kind) return one.kind < other.kind;
     const double kSidewaysShare = 0.2;
-    return pushOnOther.z < kSidewaysShare * length(pushOnOther);
+    const bool otherIsBelowOrBeside = pushOnOther.z < kSidewaysShare * length(pushOnOther);
+    return otherIsBelowOrBeside;
 }
 
 PartTouch touchFrom(PointsOfTouch range, const std::vector<BodyOwner>& ownerOfBody) {

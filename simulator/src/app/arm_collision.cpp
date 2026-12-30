@@ -74,7 +74,8 @@ double Surfaces::depthInTable(const TableNearArm& table, Vec3 pointInArm) const 
     const Vec3 p = transformPoint(table.tableFromArm, pointInArm);
     if (!table.isSolidToFloor) {
         const double inTop = depthInTop(table.form, p);
-        return p.z >= table.form.undersideZ() ? inTop : std::max(inTop, depthInStand(table.form, p));
+        const bool topIsNearerThanStand = p.z >= table.form.undersideZ();
+        return topIsNearerThanStand ? inTop : std::max(inTop, depthInStand(table.form, p));
     }
     const double beside = distanceFromTableOutline(table.size, p.x, p.y);
     const double over = p.z - table.size.z / 2;
@@ -93,7 +94,8 @@ Vec3 Surfaces::pushedOut(Vec3 pointInArm, double clearance) const {
     for (const TableNearArm& table : tables_) {
         const Vec3 p = transformPoint(table.tableFromArm, pointInArm);
         const double missing = table.size.z / 2 + clearance - p.z;
-        if (!(table.isSolidToFloor || table.isOnFloorBelowArm) || missing <= 0 || distanceFromTableOutline(table.size, p.x, p.y) > 0) continue;
+        const bool wayOutIsUp = table.isSolidToFloor || table.isOnFloorBelowArm;
+        if (!wayOutIsUp || missing <= 0 || distanceFromTableOutline(table.size, p.x, p.y) > 0) continue;
         const Vec3 world = transformPoint(worldFromArm_, pointInArm) + Vec3{0, 0, missing};
         pointInArm = transformPoint(armFromWorld, world);
     }
@@ -188,14 +190,14 @@ double ArmCollision::deepestIn(const Surfaces& surfaces, const std::vector<Mat4>
 
 double ArmCollision::deepestInto(const Surfaces::DepthAt& depthAt, const std::vector<Mat4>& linkPosesInArm) const {
     const int linkOnTable = arm_.robot.root;
-    double deepest = -1e300;
+    double deepestAtOutlines = -1e300;
     for (const LinkOutline& outline : outlines_) {
         if (outline.link == linkOnTable) continue;
         for (const Vec3& point : outline.points) {
-            deepest = std::max(deepest, depthAt(transformPoint(linkPosesInArm[outline.link], point)));
+            deepestAtOutlines = std::max(deepestAtOutlines, depthAt(transformPoint(linkPosesInArm[outline.link], point)));
         }
     }
-    return self_.deepestInto(depthAt, linkPosesInArm, linkOnTable, deepest);
+    return self_.deepestInto(depthAt, linkPosesInArm, linkOnTable, deepestAtOutlines);
 }
 
 double ArmCollision::selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPosesInArm) const {

@@ -58,9 +58,10 @@ ItemOfPart makeGroundTable(const Part& table, double floorZ, MeshList& meshes, c
     top.item.role = Role::Platform;
     top.item.model = top.roomFromMeshAsPlaced = worldFromPart(table, floorZ) * top.partFromMesh;
     top.item.material = materialOfGround(table);
-    const bool isSameMesh = before && isLinoleum(before->item) == isLinoleum(top.item) &&
-                            length(transformPoint(before->partFromMesh, {}) - form.top.middle) == 0 &&
-                            length(meshes[before->item.meshIndex].high - form.top.size * 0.5) == 0;
+    const auto hasSameRoundedEdges = [&] { return isLinoleum(before->item) == isLinoleum(top.item); };
+    const auto isSameOpenBelow = [&] { return length(transformPoint(before->partFromMesh, {}) - form.top.middle) == 0; };
+    const auto hasSameSize = [&] { return length(meshes[before->item.meshIndex].high - form.top.size * 0.5) == 0; };
+    const bool isSameMesh = before && hasSameRoundedEdges() && isSameOpenBelow() && hasSameSize();
     top.item.handleIfAny = isSameMesh ? before->item.handleIfAny : meshes.addWhileUsed(makeMeshFor(meshKeyOf(table)));
     top.item.meshIndex = *top.item.handleIfAny;
     return top;

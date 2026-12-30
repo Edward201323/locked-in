@@ -335,7 +335,8 @@ std::vector<PartTouch> ScenePhysics::touchesSeenFrom(Vec3 eye) const {
     if (!run_) return {};
     const physics::World& world = run_->playback.world();
     std::vector<PartTouch> touches = touchesOf(world, run_->ownerOfBody, {world, eye});
-    if (run_->isPlaying || !armLead_.isMeasured) return touches;
+    const bool followerMovesOnWhilePaused = !run_->isPlaying && armLead_.isMeasured;
+    if (!followerMovesOnWhilePaused) return touches;
     const auto isOfFollower = [&](int part) {
         const auto robot = run_->robots.find(part);
         return robot != run_->robots.end() && !robot->second.leadAsPlaced;
@@ -446,7 +447,8 @@ void ScenePhysics::goOn(double seconds) {
 
 Mat4 ScenePhysics::placeOfBody(int body) const {
     const physics::World& world = run_->playback.world();
-    return physics::matrixOf(world.isAsleep(body) ? world.pose(body) : run_->playback.shownPose(body));
+    const bool wouldOnlyAddRounding = world.isAsleep(body);
+    return physics::matrixOf(wouldOnlyAddRounding ? world.pose(body) : run_->playback.shownPose(body));
 }
 
 void ScenePhysics::noteWhereAllIs() {

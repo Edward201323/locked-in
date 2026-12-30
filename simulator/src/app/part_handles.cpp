@@ -287,21 +287,26 @@ std::array<Ring, 3> ringsOf(const Part& part, const ViewOfScene& view) {
     return rings;
 }
 
+std::optional<double> degreesAlongRingSeenEdgeOn(const Ring& ring, double x, double y, const ViewCamera& camera, ViewSize view) {
+    const Vec3 toEye = camera.viewpoint().eye - ring.middle;
+    const Vec3 quarterOn = cross(ring.about, ring.towardsZeroDegrees);
+    const Vec3 nearest = normalize(toEye - ring.about * dot(toEye, ring.about));
+    const Vec3 onNearSide = ring.middle + nearest * ring.radiusMetres;
+    const Vec3 along = cross(ring.about, nearest) * ring.radiusMetres;
+    const std::optional<ScreenPoint> from = camera.project(onNearSide, view);
+    const std::optional<ScreenPoint> to = camera.project(onNearSide + along, view);
+    if (!from || !to) return std::nullopt;
+    const double right = to->x - from->x, down = to->y - from->y;
+    const double radians = ((x - from->x) * right + (y - from->y) * down) / (right * right + down * down);
+    return (std::atan2(dot(nearest, quarterOn), dot(nearest, ring.towardsZeroDegrees)) + radians) / kRadiansPerDegree;
+}
+
 std::optional<double> degreesUnderMouse(const Ring& ring, double x, double y, const ViewCamera& camera, ViewSize view) {
     const double kFlattest = 0.2;
     const Vec3 toEye = camera.viewpoint().eye - ring.middle;
     const Vec3 quarterOn = cross(ring.about, ring.towardsZeroDegrees);
-    if (std::fabs(dot(normalize(toEye), ring.about)) < kFlattest) {
-        const Vec3 nearest = normalize(toEye - ring.about * dot(toEye, ring.about));
-        const Vec3 onNearSide = ring.middle + nearest * ring.radiusMetres;
-        const Vec3 along = cross(ring.about, nearest) * ring.radiusMetres;
-        const std::optional<ScreenPoint> from = camera.project(onNearSide, view);
-        const std::optional<ScreenPoint> to = camera.project(onNearSide + along, view);
-        if (!from || !to) return std::nullopt;
-        const double right = to->x - from->x, down = to->y - from->y;
-        const double radians = ((x - from->x) * right + (y - from->y) * down) / (right * right + down * down);
-        return (std::atan2(dot(nearest, quarterOn), dot(nearest, ring.towardsZeroDegrees)) + radians) / kRadiansPerDegree;
-    }
+    const bool isSeenEdgeOn = std::fabs(dot(normalize(toEye), ring.about)) < kFlattest;
+    if (isSeenEdgeOn) return degreesAlongRingSeenEdgeOn(ring, x, y, camera, view);
     const Vec3 ray = camera.rayThrough(x, y, view);
     const double distance = -dot(toEye, ring.about) / dot(ray, ring.about);
     if (!(distance > 0)) return std::nullopt;
@@ -533,8 +538,9 @@ void dragRing(RingDrag& drag, const Pointer& pointer, const ViewCamera& camera, 
     double& turn = alongAxis(changed.turnDegrees, drag.axis);
     if (!kTurnDegrees.holds(wanted)) {
         const double wholeTurnBack = std::copysign(360, -wanted);
-        if (!kTurnDegrees.holds(turn + wholeTurnBack)) return;
-        turn += wholeTurnBack;
+        const double sameTurnInRange = turn + wholeTurnBack;
+        if (!kTurnDegrees.holds(sameTurnInRange)) return;
+        turn = sameTurnInRange;
         editor.changeSelected(changed, kTurnEdit, HowFar::WhollyOrNotAtAll);
         drag.turnedDegrees += wholeTurnBack;
         wanted += wholeTurnBack;

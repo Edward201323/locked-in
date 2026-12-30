@@ -37,7 +37,8 @@ void LedArm::setOnPath(physics::World& world, bool isOnPath) {
         if (isJaw(joint)) {
             world.setGivesWay(hinge, isOnPath);
             stepsJawIsUntouched_ = kUntouchedStepsUntilFree;
-            if (isOnPath) continue;
+            const bool goesOnHolding = isOnPath;
+            if (goesOnHolding) continue;
         }
         world.setOnPath(hinge, isOnPath);
         if (isOnPath) goals_[joint] = {world.angle(hinge), world.turningSpeed(hinge)};
@@ -65,7 +66,8 @@ void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
     if (isOnPath_) putUntouchedJawBackOnPath(world);
     bool leadJumped = false;
     for (size_t joint = 0; joint < jointsAtStart_.size(); ++joint) {
-        if (isOnPath_ && isJaw(joint)) continue;
+        const bool mayMoveThatFast = isOnPath_ && isJaw(joint);
+        if (mayMoveThatFast) continue;
         leadJumped |= std::fabs(lead.joints[joint] - goals_[joint].angle) > kJumpRadians;
     }
     for (size_t joint = 0; joint < jointsAtStart_.size(); ++joint) {

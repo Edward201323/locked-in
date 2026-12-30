@@ -22,10 +22,13 @@ struct Notice {
     bool isWarning = false;
 };
 
+constexpr Pose kLowestOfAnyArm{-1.92, -1.75, -1.69, -1.66, -2.74, 0};
+constexpr Pose kHighestOfAnyArm{1.92, 1.75, 1.69, 1.66, 2.84, 1};
+
 struct Sliders {
     bool ready = false;
-    Pose low{-1.92, -1.75, -1.69, -1.66, -2.74, 0};
-    Pose high{1.92, 1.75, 1.69, 1.66, 2.84, 1};
+    Pose low = kLowestOfAnyArm;
+    Pose high = kHighestOfAnyArm;
     Pose goal{};
 };
 
