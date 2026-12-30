@@ -493,13 +493,6 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             const std::string armSaidBefore = session.motors.status + session.notice.text;
             session.readScriptOutput(frameStart);
             const bool runEnded = session.endRunIfScriptExited(frameStart, recordings, toast);
-            if (runEnded && session.motors.backAtRest) {
-                if (receiver.drain(lastSample) > 0) setPose(arm, lastSample.measured, armFromSamples);
-                if (editor.canUseFoldedPose(armFromSamples.modelJoints)) {
-                    setPose(arm, kFoldedPose, armFromSamples);
-                    if (!physics.isOn()) armOnScreen = armFromSamples;
-                }
-            }
             if (session.motors.status + session.notice.text != armSaidBefore) editor.notice = {};
             if (runEnded && std::exchange(session.closeRequested, false)) {
                 leaveScene(menu, editor, LeavingScene::To::Quit);

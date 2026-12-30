@@ -679,7 +679,8 @@ def gripper_after_the_motors_stop(c, root, port):
     c("the pretend motors ran and returned to rest", (run["on"]["motors_on"], off["back_at_rest"], off["motors_on"], off["with_real_arm"]) == ("1", "1", "0", "0"), off["status"])
     c("the gripper moves without a table warning", run["trying"]["toast"] != "The table is in the way" and R.pose(run["trying"])[5] > R.pose(off)[5], run["trying"]["toast"])
     c.near("the gripper reaches 30 percent without another trip to rest", R.pose(opened)[5], 0.3, 0.001)
-    c("the arm stays clear of the table", all(M.number(run[name], "arm_depth") <= 0 for name in ("off", "trying", "opened")), [run[name]["arm_depth"] for name in ("off", "trying", "opened")])
+    c("the arm is shown where its motors left it until a slider moves it", max(abs(a - b) for a, b in zip(M.numbers(off, "last_sample"), M.A_rest_of_servos())) < 1e-3, off["last_sample"])
+    c("... and then stays clear of the table", all(M.number(run[name], "arm_depth") <= 0 for name in ("trying", "opened")), [run[name]["arm_depth"] for name in ("trying", "opened")])
 
 
 def says_which_and_what(c, root, port):

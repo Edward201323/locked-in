@@ -62,7 +62,7 @@ void ArmInHand::beginFrame() {
 bool ArmInHand::wasPutElsewhere() const {
     if (led_.takenAs != MovedBy::Placing || !chosen()) return false;
     const bool waits = !led_.isMoving && led_.sliders.goal == led_.moved.pose;
-    return chosen()->joints != led_.jointsOfPart || (waits && chosen()->followsArm && follower_.modelJoints != led_.jointsPut);
+    return chosen()->joints != led_.jointsOfPart || (waits && chosen()->followsArm && follower_.modelJoints != led_.jointsShown);
 }
 
 void ArmInHand::goOnWhenPhysicsBegins() {
@@ -84,6 +84,11 @@ void ArmInHand::changeHands() {
     ignoreContactsAt(led_.contactsAt);
 }
 
+bool ArmInHand::startsFromRest(const std::vector<double>& shown) const {
+    const bool isInTable = collision_.surfacePenetrationWithMarginMetres(forwardKinematics(arm_.robot, shown)) > 0;
+    return chosen()->followsArm && led_.takenAs != MovedBy::Session && isInTable && editor_.canUseFoldedPose(shown);
+}
+
 void ArmInHand::take() {
     if (led_.id != id_) changeHands();
     goOnWhenPhysicsBegins();
@@ -93,7 +98,8 @@ void ArmInHand::take() {
     layoutBefore_ = editor_.layout();
     surroundings_ = asIfItFollowed(layoutBefore_, id_);
     if (goesOn || !chosen()) return;
-    led_.jointsPut = led_.takenAs == MovedBy::Job ? physics_.jointsLedTo(id_).value_or(joints()) : joints();
+    led_.jointsShown = led_.takenAs == MovedBy::Job ? physics_.jointsLedTo(id_).value_or(joints()) : joints();
+    led_.jointsPut = startsFromRest(led_.jointsShown) ? chosen()->robot->foldedJoints : led_.jointsShown;
     led_.jointsOfPart = chosen()->joints;
     led_.moved = {poseOf(led_.jointsPut), {}};
     led_.sliders.goal = led_.moved.pose;
@@ -230,7 +236,7 @@ void ArmInHand::stepTheOneLed(double frameSeconds, double frameStart, bool targe
 }
 
 void ArmInHand::put(const std::vector<double>& joints) {
-    led_.jointsPut = joints;
+    led_.jointsPut = led_.jointsShown = joints;
     if (movedBy() == MovedBy::Job) {
         physics_.jobs.leadFrom(*chosen(), joints);
         return;
@@ -238,7 +244,7 @@ void ArmInHand::put(const std::vector<double>& joints) {
     const bool isThere = editor_.poseArm(id_, joints, kPoseEdit);
     led_.jointsOfPart = chosen()->joints;
     if (isThere) return;
-    led_.jointsPut = editor_.whereItStands(*chosen());
+    led_.jointsPut = led_.jointsShown = editor_.whereItStands(*chosen());
     led_.moved = {poseOf(led_.jointsPut), {}};
     led_.sliders.goal = led_.moved.pose;
 }
