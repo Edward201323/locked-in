@@ -24,7 +24,7 @@ inline std::vector<std::istringstream> linesOf(const std::string& path) {
 
 struct Calibration {
     Ticks least{}, most{};
-    ::Pose pose(const Ticks& ticks) const {
+    ::Pose poseAsStreamed(const Ticks& ticks) const {
         ::Pose pose{};
         for (int k = 0; k < kAngleCount; ++k) {
             const double middle = (least[k] + most[k]) / 2;
@@ -33,7 +33,9 @@ struct Calibration {
         pose[kGripper] = (ticks[kGripper] - least[kGripper]) / (most[kGripper] - least[kGripper]);
         return pose;
     }
-    std::vector<double> modelJoints(const Ticks& ticks) const { return modelJointsFor(armFiles().arm, pose(ticks)); }
+    std::vector<double> modelJoints(const Ticks& ticks) const {
+        return modelJointsFor(armFiles().arm, poseAsStreamed(ticks));
+    }
 };
 
 struct RealRow {
