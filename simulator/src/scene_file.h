@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -36,6 +37,9 @@ bool saveScene(const std::filesystem::path& folder, const SavedScene& scene, std
 // The parts get ids from `firstId` on. If anything in the folder is wrong, nothing is opened, and `error` says what.
 bool openScene(const std::filesystem::path& folder, const std::shared_ptr<const RobotModel>& robot, int firstId,
                const std::atomic<bool>& cancelled, SavedScene& scene, std::string& error);
+
+// Changes only the recordings that its arms have as jobs. All else in the file stays as it was.
+bool renameRecordingsInScene(const std::filesystem::path& folder, const std::function<std::string(const std::string&)>& nameAfter, std::string& error);
 
 bool isScene(const std::filesystem::path& folder);
 const char* const kSceneFile = "scene.xml";

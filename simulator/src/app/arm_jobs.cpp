@@ -29,6 +29,12 @@ NameOfMoves::NameOfMoves(const std::string& whole) : recording(whole.substr(0, w
     if (recording.size() < whole.size()) arm = whole.substr(recording.size() + 1);
 }
 
+std::string movesAfterRenaming(const std::string& moves, const std::string& from, const std::string& to) {
+    const NameOfMoves name(moves);
+    if (name.recording != from) return moves;
+    return name.arm.empty() ? to : to + "/" + name.arm;
+}
+
 std::shared_ptr<const RecordedMoves> RecordedMoves::from(const std::string& path, const Arm& arm) {
     auto moves = std::make_shared<RecordedMoves>();
     std::vector<Moment>& moments = moves->moments_;

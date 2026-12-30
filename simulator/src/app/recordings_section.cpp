@@ -32,18 +32,24 @@ void deleteSelectedRecording(MenuState& menu, ArmSession& session, RecordingList
     menu.page = Page::Main;
 }
 
-void renameSelectedRecording(const std::string& name, MenuState& menu, ArmSession& session, RecordingList& recordings, SceneEditor& editor) {
-    if (session.refusesAsWorldIsChanging()) return;
+bool renameSelectedRecording(const std::string& name, MenuState& menu, ArmSession& session, RecordingList& recordings, SceneEditor& editor) {
+    if (session.refusesAsWorldIsChanging()) return false;
+    if (editor.isBusy()) {
+        session.notice = {"Wait a moment: " + editor.busyWith(), true};
+        return false;
+    }
     std::string error;
     if (!renameWithoutReplacing(recordings.pathOf(menu.selectedRecording), recordings.pathOf(name), error)) {
         session.notice = {"Could not rename " + menu.selectedRecording + ": " + error, true};
     } else {
-        session.notice = {"Renamed " + menu.selectedRecording + " to " + name + ".", false};
-        editor.recordingWasRenamed(menu.selectedRecording, name);
+        const bool isInFile = editor.recordingWasRenamed(menu.selectedRecording, name, error);
+        session.notice = isInFile ? Notice{"Renamed " + menu.selectedRecording + " to " + name + ".", false}
+                                  : Notice{"Renamed " + menu.selectedRecording + " to " + name + ", but the saved world still asks for " + menu.selectedRecording + ": " + error + ". Save the world.", true};
         menu.selectedRecording = name;
     }
     menu.nameField = menu.selectedRecording;
     recordings.rescanNextFrame();
+    return true;
 }
 
 void drawNameField(Column& column, MenuState& menu, ArmSession& session, RecordingList& recordings, SceneEditor& editor) {
@@ -62,8 +68,7 @@ void drawNameField(Column& column, MenuState& menu, ArmSession& session, Recordi
         session.notice = {"A recording needs a name.", true};
     } else if (isSaved && recordings.isTaken(name)) {
         session.notice = nameTakenNotice(name);
-    } else if (isSaved) {
-        renameSelectedRecording(name, menu, session, recordings, editor);
+    } else if (isSaved && renameSelectedRecording(name, menu, session, recordings, editor)) {
         menu.renaming = false;
         column.ui.stopEditing();
     }

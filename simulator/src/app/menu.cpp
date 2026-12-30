@@ -125,10 +125,13 @@ void drawNoteOverView(Ui& ui, PageContext& context) {
 }
 
 bool sayNo(MenuState& menu, ArmSession& session) {
+    const bool mayStay = menu.leaving.step == LeavingScene::Step::Asked || menu.leaving.step == LeavingScene::Step::WaitingForArms;
     if (session.motorsOn()) {
         session.sendRealArmToRest();
-    } else if (menu.leaving.step == LeavingScene::Step::Asked) {
-        menu.leaving = {};
+        session.closeRequested = false;
+        if (mayStay) stayInScene(menu, session);
+    } else if (mayStay) {
+        stayInScene(menu, session);
     } else if (menu.worlds.asksToDelete) {
         menu.worlds.asksToDelete = false;
     } else if (menu.page != Page::Main) {
@@ -372,14 +375,28 @@ void saveScene(MenuState& menu, SceneControls& sceneControls) {
 }
 
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen) {
+    const bool isLeavingAlready = menu.leaving.step == LeavingScene::Step::WaitingForArms || menu.leaving.step == LeavingScene::Step::SavingFirst;
+    if (isLeavingAlready) return;
     const bool mustAsk = editor.hasUnsavedChanges();
+    const double buttonsTop = menu.leaving.step == LeavingScene::Step::Asked ? menu.leaving.buttonsTop : 0;
     menu.leaving = {mustAsk ? LeavingScene::Step::Asked : LeavingScene::Step::Agreed, to, sceneToOpen,
-                    editor.scenes.recordingCount(editor.sceneName())};
+                    editor.scenes.recordingCount(editor.sceneName()), buttonsTop};
     if (mustAsk) menu.section = sectionForLeaving(menu);
 }
 
-void followLeaving(MenuState& menu, SceneEditor& editor) {
+void stayInScene(MenuState& menu, ArmSession& session) {
+    menu.leaving = {};
+    session.closeRequested = false;
+}
+
+void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sceneControls) {
+    SceneEditor& editor = sceneControls.editor;
     LeavingScene& leaving = menu.leaving;
+    const bool armsAreOnTheirWay = session.motorsOn() || (editor.isAsPlaced() && sceneControls.hand.someArmMoves());
+    if (leaving.step == LeavingScene::Step::WaitingForArms && !armsAreOnTheirWay) {
+        saveScene(menu, sceneControls);
+        leaving.step = LeavingScene::Step::SavingFirst;
+    }
     if (leaving.step == LeavingScene::Step::SavingFirst && !editor.isBusy()) {
         leaving.step = editor.hasUnsavedChanges() ? LeavingScene::Step::NotLeaving : LeavingScene::Step::Agreed;
     }
@@ -456,7 +473,7 @@ void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& sessi
     if (busy && !menu.wasBusy) menu.section = sectionOfTask(menu, session);
     menu.wasBusy = busy;
 
-    followSceneName(menu.build, sceneControls.editor);
+    followSceneName(menu, sceneControls.editor);
     PageContext context{frame, menu, session, recordings, sceneControls, target, wheelNotches};
     if (frame.menuOpen) drawPage(ui, context);
     drawRail(ui, context);

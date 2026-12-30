@@ -578,6 +578,32 @@ bool saveScene(const std::filesystem::path& folder, const SavedScene& scene, std
     return true;
 }
 
+bool renameRecordingsInScene(const std::filesystem::path& folder, const std::function<std::string(const std::string&)>& nameAfter, std::string& error) {
+    std::ifstream file(folder / kSceneFile, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(file), {}};
+    file.close();
+    tinyxml2::XMLDocument document;
+    const bool isXml = document.Parse(text.data(), text.size()) == tinyxml2::XML_SUCCESS;
+    tinyxml2::XMLElement* const scene = isXml ? document.FirstChildElement("scene") : nullptr;
+    if (!scene) {
+        error = "its scene.xml is missing or damaged";
+        return false;
+    }
+    bool isChanged = false;
+    for (tinyxml2::XMLElement* part = scene->FirstChildElement("part"); part; part = part->NextSiblingElement("part")) {
+        const char* const name = part->Attribute("job", kJobNames[static_cast<int>(ArmJob::Kind::Recording)]) ? part->Attribute("recording") : nullptr;
+        if (!name) continue;
+        const std::string before = name, after = nameAfter(before);
+        if (after == before) continue;
+        part->SetAttribute("recording", after.c_str());
+        isChanged = true;
+    }
+    if (!isChanged) return true;
+    tinyxml2::XMLPrinter printer;
+    document.Print(&printer);
+    return replaceFile(folder / kSceneFile, printer.CStr(), error);
+}
+
 bool openScene(const std::filesystem::path& folder, const std::shared_ptr<const RobotModel>& robot, int firstId,
                const std::atomic<bool>& cancelled, SavedScene& scene, std::string& error) {
     const auto fail = [&](const std::string& why) {

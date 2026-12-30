@@ -547,8 +547,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             worldPlayer.follow(frameStart, sceneControls.currentView(), recordings, toast);
             if (!recordedBefore.empty() && !worldPlayer.isRecording()) menu.selectedRecording = recordedBefore;
             placeArmThatCameBack();
-            followLeaving(menu, editor);
-            if (menu.leaving.step == LeavingScene::Step::Asked) ui.stopEditing();
+            followLeaving(menu, session, sceneControls);
+            if (menu.leaving.step == LeavingScene::Step::Asked || menu.leaving.step == LeavingScene::Step::WaitingForArms) ui.stopEditing();
             if (std::exchange(menu.build.fileDialogRequested, false)) askForStlFiles(window, input.filesFromPanel);
 
             const std::string unmatchedLabel = ui.takeUnmatchedScriptLabel();

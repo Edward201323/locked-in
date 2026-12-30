@@ -302,15 +302,22 @@ void SceneEditor::takeLastStepBack() {
     notice = {};
 }
 
-void SceneEditor::recordingWasRenamed(const std::string& from, const std::string& to) {
+bool SceneEditor::recordingWasRenamed(const std::string& from, const std::string& to, std::string& error) {
     const auto renameIn = [&](SceneLayout& layout) {
-        for (Part& part : layout.parts) {
-            const NameOfMoves moves(part.job.recording);
-            if (moves.recording == from) part.job.recording = moves.arm.empty() ? to : to + "/" + moves.arm;
-        }
+        for (Part& part : layout.parts) part.job.recording = movesAfterRenaming(part.job.recording, from, to);
     };
     renameIn(own_ ? own_->layout : layout_);
-    for (auto step = undoSteps_.rbegin(); step != undoSteps_.rend() && !step->sceneLeft; ++step) renameIn(step->layout);
+    WhichWorld ofStep{sceneName_, copyOf_};
+    for (auto step = undoSteps_.rbegin(); step != undoSteps_.rend(); ++step) {
+        ofStep = step->sceneLeft.value_or(ofStep);
+        if (ofStep.name == sceneName_ && ofStep.copyOf == copyOf_) renameIn(step->layout);
+    }
+    const auto saved = savedLayouts_.find(sceneName_);
+    if (sceneName_.empty() || saved == savedLayouts_.end()) return true;
+    const auto nameAfter = [&](const std::string& moves) { return movesAfterRenaming(moves, from, to); };
+    if (!renameRecordingsInScene(scenes.pathOf(sceneName_), nameAfter, error)) return false;
+    renameIn(saved->second);
+    return true;
 }
 
 void SceneEditor::editsEnded() {

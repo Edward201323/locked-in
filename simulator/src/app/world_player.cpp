@@ -144,7 +144,7 @@ void WorldPlayer::addToFilm(Renderer& renderer, Captures& captures, int width, i
 
 std::string WorldPlayer::news() const {
     const auto clock = [&] { return minutesAndSeconds(physics_.seconds()) + " of " + minutesAndSeconds(shownSeconds()); };
-    if (isRecording()) return "Recording the world as " + nameOfRecording() + ", " + minutesAndSeconds(physics_.recordedSeconds()) + ". On screen only.";
+    if (isRecording()) return "Recording the world as " + nameOfRecording() + ", " + minutesAndSeconds(physics_.recordedSeconds()) + (session_.motorsOn() ? ". The real arm moves too." : ". On screen only.");
     if (isOpening()) return opening_.whatItDoes();
     if (!shown_) return "";
     const std::string back = " Your world is back when you close it.";

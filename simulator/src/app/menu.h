@@ -75,13 +75,14 @@ struct BuildState {
 
 // Quitting, starting a new scene or opening another one. If the scene is not saved, that is asked about first.
 struct LeavingScene {
-    enum class Step { NotLeaving, Asked, SavingFirst, Agreed };
+    enum class Step { NotLeaving, Asked, WaitingForArms, SavingFirst, Agreed };
     enum class To { Quit, NewScene, SavedScene, DefaultWorld };
 
     Step step = Step::NotLeaving;
     To to = To::Quit;
     std::string sceneToOpen;
     size_t recordingCount = 0;
+    double buttonsTop = 0;
 };
 
 // Worked out while the menu asks whether to play the recording on the real arm.
@@ -223,7 +224,8 @@ void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now);
 
 void saveScene(MenuState& menu, SceneControls& sceneControls);
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
-void followLeaving(MenuState& menu, SceneEditor& editor);
+void stayInScene(MenuState& menu, ArmSession& session);
+void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sceneControls);
 bool mayQuit(const MenuState& menu);
 // Another world is open now, and what is on these pages is of the one before.
 void forgetRecordings(MenuState& menu);

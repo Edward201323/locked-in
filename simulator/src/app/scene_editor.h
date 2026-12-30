@@ -120,7 +120,8 @@ public:
     size_t undoStepCount() const { return undoSteps_.size(); }
     void undo();
 
-    void recordingWasRenamed(const std::string& from, const std::string& to);
+    // False if the file of the world could not be changed. The world then counts as not saved.
+    bool recordingWasRenamed(const std::string& from, const std::string& to, std::string& error);
 
     // Once a frame, before what follows is asked for.
     void lookAtScene(double now);

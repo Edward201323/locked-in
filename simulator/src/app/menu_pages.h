@@ -75,7 +75,7 @@ ServoShown servoShown(const Sliders& sliders, int joint, double value);
 std::string formatted(const char* format, double value);
 std::string trimSpaces(const std::string& text);
 // The field for the world's name has that of the world that is open, until something else is typed.
-void followSceneName(BuildState& build, const SceneEditor& editor);
+void followSceneName(MenuState& menu, const SceneEditor& editor);
 bool isFoundBy(const std::string& search, const std::string& name);
 
 // A list with a fixed number of rows in sight. It takes the wheel while the mouse is on it.

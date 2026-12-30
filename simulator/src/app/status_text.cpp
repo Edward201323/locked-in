@@ -164,6 +164,7 @@ Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
 Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const SceneEditor& editor,
                      const Readings& readings, double armIntoTableMetres, double frameStart) {
     if (menu.leaving.step == LeavingScene::Step::Asked) return {leavingQuestion(menu.leaving), true};
+    if (menu.leaving.step == LeavingScene::Step::WaitingForArms) return {"The world is saved as soon as its arm stands still.", false};
     if (menu.leaving.step == LeavingScene::Step::SavingFirst) return {editor.busyWith(), false};
     if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) {
         return {motorQuestion(menu, editor), true};

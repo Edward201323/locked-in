@@ -14,9 +14,10 @@ void drawPlayAndReset(Column& column, PageContext& context) {
     Ui& ui = column.ui;
     SceneControls& controls = context.sceneControls;
     const PlayState now = playStateOf(context.session, controls);
+    const bool spaceStopsRealArm = context.session.motorsOn() || context.session.source == Source::RecordByHand;
     if (now == PlayState::Recording) {
         if (ui.button(column.left, column.y, column.width, kTallButtonHeight, "Stop and save the world",
-                      {ButtonKind::Stop, true, theme::bigTextSize, "Stop and save (Space)"})) {
+                      {ButtonKind::Stop, true, theme::bigTextSize, spaceStopsRealArm ? "Stop and save" : "Stop and save (Space)"})) {
             stopRecordingTheWorld(context.session, controls);
         }
         return;
@@ -25,7 +26,6 @@ void drawPlayAndReset(Column& column, PageContext& context) {
     const bool isShown = controls.player.isShown();
     const bool canStep = now == PlayState::Paused && physics.isOn();
     const bool canKeep = controls.editor.physicsIsInUse() && now != PlayState::Waiting && !isShown;
-    const bool spaceStopsRealArm = context.session.motorsOn() || context.session.source == Source::RecordByHand;
     double right = column.left + column.width;
     const auto fromRight = [&](double width, const char* label, bool enabled) {
         right -= width;
@@ -43,7 +43,7 @@ void drawPlayAndReset(Column& column, PageContext& context) {
         const bool somethingElseSaysCancel = !context.menu.pinned.text.empty() || !context.menu.build.filesAskedAbout.empty();
         if (wide("Cancel Play", somethingElseSaysCancel ? "Cancel Play" : "Cancel", physics.isWaiting())) pressReset(context.session, controls);
     } else if (now == PlayState::Going) {
-        if (wide("Pause physics", spaceStopsRealArm ? "Pause" : "Pause (Space)", true)) pressPause(context.session, controls);
+        if (wide("Pause physics", context.session.motorsOn() && physics.isOn() ? "Pause physics" : spaceStopsRealArm ? "Pause" : "Pause (Space)", true)) pressPause(context.session, controls);
     } else if (wide("Play physics", spaceStopsRealArm ? "Play" : "Play (Space)", now == PlayState::Paused || !controls.editor.isBusy())) {
         pressPlay(context.menu, context.session, context.recordings, controls);
     }

@@ -18,6 +18,7 @@ struct NameOfMoves {
 
     explicit NameOfMoves(const std::string& whole);
 };
+std::string movesAfterRenaming(const std::string& moves, const std::string& from, const std::string& to);
 
 class RecordedMoves {
 public:

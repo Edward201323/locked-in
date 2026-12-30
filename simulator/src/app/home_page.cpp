@@ -93,8 +93,11 @@ void followSelection(Ui& ui, PageContext& context) {
 
 }
 
-void followSceneName(BuildState& build, const SceneEditor& editor) {
-    if (build.sceneNameShown == editor.sceneName()) return;
+void followSceneName(MenuState& menu, const SceneEditor& editor) {
+    BuildState& build = menu.build;
+    const bool isInSight = menu.open && menu.section == Section::World;
+    const bool isGivenUp = !isInSight && !editor.sceneName().empty() && build.sceneNameField != editor.sceneName();
+    if (build.sceneNameShown == editor.sceneName() && !isGivenUp) return;
     build.sceneNameShown = editor.sceneName();
     build.sceneNameField = editor.sceneName().empty() ? editor.scenes.nextFreeName() : editor.sceneName();
 }
@@ -117,12 +120,11 @@ void drawHomePage(Column& column, PageContext& context) {
 
 void drawLeavingQuestion(Column& column, PageContext& context) {
     LeavingScene& leaving = context.menu.leaving;
-    if (leaving.step != LeavingScene::Step::Asked) return;
+    const bool waits = leaving.step == LeavingScene::Step::WaitingForArms;
+    if (!waits && leaving.step != LeavingScene::Step::Asked) return;
     const bool quits = leaving.to == LeavingScene::To::Quit;
-    if (column.wideButton(quits ? "Save and quit" : "Save it first", ButtonKind::Main)) {
-        saveScene(context.menu, context.sceneControls);
-        leaving.step = LeavingScene::Step::SavingFirst;
-    }
-    if (column.wideButton(quits ? "Quit without saving" : "Do not save")) leaving.step = LeavingScene::Step::Agreed;
-    if (column.wideButton("Cancel")) leaving = {};
+    column.y = leaving.buttonsTop = std::max(leaving.buttonsTop, column.y);
+    if (column.wideButton(quits ? "Save and quit" : "Save it first", ButtonKind::Main, !waits)) leaving.step = LeavingScene::Step::WaitingForArms;
+    if (column.wideButton(quits ? "Quit without saving" : "Do not save", ButtonKind::Plain, !waits)) leaving.step = LeavingScene::Step::Agreed;
+    if (column.wideButton("Cancel")) stayInScene(context.menu, context.session);
 }

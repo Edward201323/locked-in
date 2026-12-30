@@ -12,6 +12,7 @@ import math
 import pathlib
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -140,6 +141,54 @@ def jobs_are_part_of_the_world(c, root, port):
     c.ran_clean(run)
     c("a recording that is gone is said to be", L.is_noted(run["picked"], "no such one is not among the recordings of this world. Pick another one."), M.texts(run["picked"]))
     c("... and when the world plays its arm holds still", apart(poses(run["plays"])[TWO], AT_REST) < 6 < apart(poses(run["plays"])[ONE], AT_REST) and TWO in run["plays"]["status"], (run["plays"]["status"], poses(run["plays"])))
+
+
+def a_new_name_reaches_the_file(c, root, port):
+    """The world that is saved asks for its recordings by name. One that gets another name is asked for by that one from then on, without saving, and nothing else in the file changes."""
+    old = {ONE: ("recording", "nod"), TWO: ("recording", "nod"), THREE: ("recording", "left"), FOUR: ("recording", "nod/SO-101")}
+    folder = world(root, "new-name", old)
+    file = folder / "scenes" / "arms" / "scene.xml"
+    file.write_text(file.read_text().replace("<part ", '<part of_a_newer_version="kept" ', 1))
+    file.write_text(re.sub(r'<part ([^>]*name="table")', r'<part recording="nod" \1', file.read_text()))
+    before = file.read_text()
+    asked = lambda text, one="nodding": text.replace('recording="nod', f'recording="{one}').replace(f'<part recording="{one}"', '<part recording="nod"')
+    rename = ["click-on Workspace", "click-on nod", "wait 0.1", "click-on Rename", "type ^nodding", "key enter", "wait 0.5"]
+    everything = lambda text: [(element.tag, element.attrib) for element in ET.fromstring(text).iter()]
+    run = M.simulate(folder, port, [*Y.open_scene("arms"), "wait 0.2", *rename, "state renamed", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("the recording has its new name, and the world still counts as saved", (run["renamed"]["status"], run["renamed"]["scene_unsaved"]) == ("Renamed nod to nodding.", "0"), (run["renamed"]["status"], run["renamed"]["scene_unsaved"]))
+    c("the file asks for the new name, and all else in it is as it was", everything(file.read_text()) == everything(asked(before)) and '<part recording="nod"' in before, file.read_text())
+    run = M.simulate(folder, port, [*Y.open_scene("arms"), "wait 0.2", "state opened", *PLAY_ARMS, "wait 0.8", "state plays", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("opened again its arms have the recording", jobs(run["opened"]) == {ONE: ("recording", "nodding"), TWO: ("recording", "nodding"), THREE: ("recording", "left"), FOUR: ("recording", "nodding/SO-101")}, run["opened"]["jobs"])
+    c("... and play it", all(apart(poses(run["plays"])[name], AT_REST) > 5 for name in (ONE, TWO)), poses(run["plays"]))
+
+    folder = world(root, "new-name-unsaved", old)
+    file = folder / "scenes" / "arms" / "scene.xml"
+    run = M.simulate(folder, port, [*Y.open_scene("arms"), *M.BOX, "click-on Workspace", *rename, "state renamed", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("what was not saved stays unsaved", run["renamed"]["scene_unsaved"] == "1" and "box" not in file.read_text() and 'recording="nodding"' in file.read_text(), file.read_text())
+
+    folder = world(root, "new-name-undone", {ONE: ("recording", "left"), TWO: ("recording", "left")})
+    steps = [*Y.open_scene("arms"), *M.PICK_ARM, *M.plays("nod"), "state chosen", "key cmd-s", "wait-for scene_busy 0 20", "wait 0.2", *M.BOX, "click-on World", "wait 0.1", "click-on arms", "click-on Open", "wait 0.1", "click-on Do not save", "wait 0.5", "state again",
+             "click-on Home", *rename, "key cmd-z", "wait 0.2", "state undone", "quit"]
+    run = M.simulate(folder, port, steps, M.STUDIO)
+    c.ran_clean(run)
+    c("Undo back to before the world was opened again still asks for the new name", jobs(run["chosen"])[ONE] == ("recording", "nod") and "box-1" in M.things(run["undone"]) and "box-1" not in M.things(run["again"]) and jobs(run["undone"])[ONE] == ("recording", "nodding"), (run["chosen"]["jobs"], run["undone"]["jobs"]))
+
+    folder = M.make_folder(root, "new-name-came-along", {"brings": recording(WAYS["nod"])})
+    run = M.simulate(folder, port, ["wait 0.3", "click-on World", "wait 0.1", "click-on Two arms", "wait 0.4", "state other", "click-on New", "wait 0.4", "click-on Home", *(step.replace("nod", "brings", 1) if step == "click-on nod" else step for step in rename), "state renamed", "key cmd-z", "wait 0.3", "state undone", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("... but not in a default world that brings one of the same name along", run["renamed"]["status"] == "Renamed brings to nodding." and jobs(run["undone"]) == jobs(run["other"]) and ("recording", "brings") in jobs(run["other"]).values(), (run["renamed"]["status"], run["other"]["jobs"], run["undone"]["jobs"]))
+
+    folder = world(root, "new-name-refused", old)
+    file = folder / "scenes" / "arms" / "scene.xml"
+    before = file.read_bytes()
+    (file.parent / "scene.xml.unfinished").mkdir()
+    run = M.simulate(folder, port, [*Y.open_scene("arms"), "wait 0.2", *rename, "state renamed", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("a file that cannot be written is said, and the world counts as not saved", "the saved world still asks for nod" in run["renamed"]["status"] and (run["renamed"]["status_is_warning"], run["renamed"]["scene_unsaved"]) == ("1", "1") and file.read_bytes() == before,
+      (run["renamed"]["status"], run["renamed"]["scene_unsaved"]))
 
 
 def the_picked_arm_is_moved(c, root, port):
@@ -289,7 +338,7 @@ def played_on_the_way(c, root, port):
         c("Reset puts it where it was at Play, and there it stays", sorted((at["before"][name][0], at["reset"][name][0], at["played"][name][0]))[1] == at["reset"][name][0] and apart(at["stands"][name], at["reset"][name]) < 0.1, (at["before"][name], at["reset"][name], at["played"][name], at["stands"][name]))
 
 
-SCENARIOS = [played_on_the_way, each_goes_on, three_play_three_recordings, jobs_are_part_of_the_world, the_picked_arm_is_moved, an_arm_is_posed, the_wrist_view_goes_round,
+SCENARIOS = [played_on_the_way, each_goes_on, three_play_three_recordings, jobs_are_part_of_the_world, a_new_name_reaches_the_file, the_picked_arm_is_moved, an_arm_is_posed, the_wrist_view_goes_round,
              only_one_reaches_the_real_arm_by_sliders, only_one_reaches_the_real_arm_by_recording]
 
 
