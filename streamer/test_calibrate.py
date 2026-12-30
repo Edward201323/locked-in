@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Check calibrate_leader.py, and that an arm is only driven with its own calibration. No arm needed; takes a few seconds.
-
-    python streamer/test_calibrate.py
-
-LeRobot's own code talks to six pretend servos here, register by register. A
-pretend hand moves the joints, stops where they end, and types the answers.
-"""
 
 import contextlib
 import io
@@ -29,16 +22,24 @@ from lerobot.motors.feetech.tables import STS_SMS_SERIES_CONTROL_TABLE
 HERE = pathlib.Path(__file__).resolve().parent
 SIMULATOR = HERE.parent / "simulator"
 sys.path[:0] = [str(HERE), str(SIMULATOR)]
-import calibrate_leader as C  # noqa: E402
+import calibrate_leader  # noqa: E402
 import check_fk  # noqa: E402
-import stream_angles as S  # noqa: E402
+import stream_angles  # noqa: E402
 
 REGISTERS = {address: name for name, (address, _) in STS_SMS_SERIES_CONTROL_TABLE.items()}
-OLD = S.MEASURED_WITH
-DEGREE = 4096 / 360
-MORE = round(9 * DEGREE)
-FRESH = {joint: {**OLD[joint], "homing_offset": 0, "range_min": 0, "range_max": 4095} for joint in S.JOINTS}
-LEVEL_AT = OLD["wrist_roll"]["homing_offset"] + 2047.5 + (C.LEVEL - 15) * 4095 / 360 + 7 * DEGREE
+CALIBRATION_BEFORE = stream_angles.MEASURED_WITH
+COUNTS_PER_DEGREE = 4096 / 360
+NINE_DEGREES_FURTHER = round(9 * COUNTS_PER_DEGREE)
+FACTORY_SETTINGS = {
+    joint: {**CALIBRATION_BEFORE[joint], "homing_offset": 0, "range_min": 0, "range_max": 4095}
+    for joint in stream_angles.JOINTS
+}
+GRIPPER_LEVEL_AT = (
+    CALIBRATION_BEFORE["wrist_roll"]["homing_offset"]
+    + 2047.5
+    + (calibrate_leader.LEVEL - 15) * 4095 / 360
+    + 7 * COUNTS_PER_DEGREE
+)
 failures = 0
 
 
@@ -49,23 +50,29 @@ def check(what: str, ok: bool, seen="") -> None:
     print(f"{'ok  ' if ok else 'FAIL'}  {what}" + (f": {seen}" if seen != "" else ""))
 
 
-def leaders_ends() -> dict[str, list[int]]:
-    """Where the leader's joints really end, in encoder counts of the motor itself: the shoulder goes 9 degrees further than on 5 December."""
-    ends = {j: [OLD[j]["homing_offset"] + OLD[j][end] for end in ("range_min", "range_max")] for j in C.MODEL_TURNS}
-    ends["shoulder_lift"][1] += MORE
+def ends_of_leader() -> dict[str, list[int]]:
+    ends = {
+        j: [CALIBRATION_BEFORE[j]["homing_offset"] + CALIBRATION_BEFORE[j][end] for end in ("range_min", "range_max")]
+        for j in calibrate_leader.MODEL_TURNS
+    }
+    ends["shoulder_lift"][1] += NINE_DEGREES_FURTHER
     return ends
 
 
-def followers_ends() -> dict[str, list[int]]:
-    return {j: [low + away, high + away] for away, (j, (low, high)) in zip((700, -1300, 1900, 500, -900), leaders_ends().items())}
+def ends_of_follower() -> dict[str, list[int]]:
+    return {
+        j: [low + away, high + away]
+        for away, (j, (low, high)) in zip((700, -1300, 1900, 500, -900), ends_of_leader().items())
+    }
 
 
 class PretendArm:
-    """Six servos' registers. `at` is where each joint is, in counts that do not start over; a servo tells it less its offset, 0 to 4095."""
-
     def __init__(self, stored: dict, ends: dict[str, list[int]], torque: int = 0) -> None:
         self.ends = ends
-        self.at = {joint: sum(ends[joint]) / 2 if joint in ends else LEVEL_AT + 300 for joint in S.JOINTS}
+        self.counts_without_jump = {
+            joint: sum(ends[joint]) / 2 if joint in ends else GRIPPER_LEVEL_AT + 300
+            for joint in stream_angles.JOINTS
+        }
         self.registers = {number: {"Torque_Enable": torque, "Operating_Mode": 0, "Phase": 0} for number in range(1, 7)}
         for joint in stored.values():
             self.registers[joint["id"]] |= {
@@ -81,7 +88,10 @@ class PretendArm:
         if name != "Present_Position":
             return self.registers[number].get(name, 0)
         offset = decode_sign_magnitude(self.registers[number]["Homing_Offset"], 11)
-        return round(self.at[S.JOINTS[number - 1]] + (offset if self.wrong_way else -offset)) % 4096
+        return round(
+            self.counts_without_jump[stream_angles.JOINTS[number - 1]]
+            + (offset if self.wrong_way else -offset)
+        ) % 4096
 
     def take(self, address: int, number: int, value: int) -> None:
         self.written.append((REGISTERS[address], number, value))
@@ -93,14 +103,14 @@ class PretendArm:
         return {number: dict(registers) for number, registers in self.registers.items()}
 
 
-ARM = None
+PRETEND_ARM = None
 
 
 def pretend(name: str):
     def sync_read(bus, address, length, numbers, **more):
-        if time.perf_counter() < ARM.silent_until:
+        if time.perf_counter() < PRETEND_ARM.silent_until:
             raise ConnectionError("There is no status packet!")
-        return {number: ARM.tell(address, number) for number in numbers}, 0
+        return {number: PRETEND_ARM.tell(address, number) for number in numbers}, 0
 
     def connect(bus, handshake=True):
         bus.port_handler.is_open = True
@@ -112,8 +122,8 @@ def pretend(name: str):
 
     return {
         "_sync_read": sync_read,
-        "_read": lambda bus, address, length, number, **more: (ARM.tell(address, number), 0, 0),
-        "_write": lambda bus, address, length, number, value, **more: ARM.take(address, number, value),
+        "_read": lambda bus, address, length, number, **more: (PRETEND_ARM.tell(address, number), 0, 0),
+        "_write": lambda bus, address, length, number, value, **more: PRETEND_ARM.take(address, number, value),
         "connect": connect,
         "disconnect": disconnect,
     }[name]
@@ -121,28 +131,29 @@ def pretend(name: str):
 
 for method in ("_sync_read", "_read", "_write", "connect", "disconnect"):
     setattr(FeetechMotorsBus, method, pretend(method))
-S.find_port = lambda: "pretend arm"
+stream_angles.find_port = lambda: "pretend arm"
 
 
 class Hand:
-    """Moves the arm and types. A step is (joint, where to in counts) or a line to type; a function is called."""
-
-    FASTEST = 400
+    COUNTS_PER_READING = 400
 
     def __init__(self, steps: list) -> None:
         self.steps = list(steps)
 
     def move(self, joint: str, to: float, fastest: float) -> bool:
-        if joint in ARM.ends:
-            to = min(max(to, ARM.ends[joint][0]), ARM.ends[joint][1])
-        ARM.at[joint] += min(max(to - ARM.at[joint], -fastest), fastest)
-        return ARM.at[joint] == to
+        if joint in PRETEND_ARM.ends:
+            to = min(max(to, PRETEND_ARM.ends[joint][0]), PRETEND_ARM.ends[joint][1])
+        PRETEND_ARM.counts_without_jump[joint] += min(
+            max(to - PRETEND_ARM.counts_without_jump[joint], -fastest),
+            fastest,
+        )
+        return PRETEND_ARM.counts_without_jump[joint] == to
 
     def typed(self, seconds=0):
         while self.steps:
             step = self.steps[0]
             if isinstance(step, tuple):
-                if self.move(*step, self.FASTEST if seconds == 0 else math.inf):
+                if self.move(*step, self.COUNTS_PER_READING if seconds == 0 else math.inf):
                     self.steps.pop(0)
                 if seconds == 0:
                     return None
@@ -157,9 +168,7 @@ class Hand:
 
 
 class Terminal(io.StringIO):
-    """A terminal 80 columns wide. Shows what a person would see: long lines run on in the next row, and redrawn ones cover the old."""
-
-    WIDE = 80
+    COLUMNS = 80
 
     def __init__(self) -> None:
         super().__init__()
@@ -188,7 +197,7 @@ class Terminal(io.StringIO):
             elif part.startswith("\033"):
                 raise AssertionError(f"this terminal does not know {part!r}")
             else:
-                if self.column == self.WIDE:
+                if self.column == self.COLUMNS:
                     self.row, self.column = self.row + 1, 0
                 self.rows += [""] * (self.row + 1 - len(self.rows))
                 row = self.rows[self.row].ljust(self.column)
@@ -201,36 +210,41 @@ class Terminal(io.StringIO):
         return " ".join(" ".join(self.rows).split())
 
 
-def everything(joints=tuple(C.MODEL_TURNS)) -> list:
+def move_to_both_ends(joints=tuple(calibrate_leader.MODEL_TURNS)) -> list:
     return [(joint, end) for joint in joints for end in (-math.inf, math.inf)]
 
 
-def level(ends: dict[str, list[int]]) -> list:
-    """The moves to the pose that is asked for: opened three fingers wide, pointing down a little, turned level."""
+def moves_to_level_pose(ends: dict[str, list[int]]) -> list:
     low, high = ends["gripper"]
     return [
         ("gripper", low + 0.25 * (high - low)),
-        ("shoulder_lift", sum(ends["shoulder_lift"]) / 2 + 45 * DEGREE),
-        ("elbow_flex", sum(ends["elbow_flex"]) / 2 - 60 * DEGREE),
-        ("wrist_flex", sum(ends["wrist_flex"]) / 2 + 55 * DEGREE),
-        ("wrist_roll", LEVEL_AT),
+        ("shoulder_lift", sum(ends["shoulder_lift"]) / 2 + 45 * COUNTS_PER_DEGREE),
+        ("elbow_flex", sum(ends["elbow_flex"]) / 2 - 60 * COUNTS_PER_DEGREE),
+        ("wrist_flex", sum(ends["wrist_flex"]) / 2 + 55 * COUNTS_PER_DEGREE),
+        ("wrist_roll", GRIPPER_LEVEL_AT),
     ]
 
 
-def run(stored: dict, ends: dict, steps: list, files: dict[str, dict], torque: int = 0, prepare=None, said=None):
-    """Calibrate a pretend arm. Returns the exit code, what was said, the arm, its registers before, and the files after."""
-    global ARM
-    ARM = PretendArm(stored, ends, torque)
-    before = ARM.holds()
+def calibrate(stored: dict, ends: dict, steps: list, files: dict[str, dict], torque: int = 0, prepare=None, said=None):
+    global PRETEND_ARM
+    PRETEND_ARM = PretendArm(stored, ends, torque)
+    before = PRETEND_ARM.holds()
     if prepare:
-        prepare(ARM)
+        prepare(PRETEND_ARM)
     with tempfile.TemporaryDirectory() as folder:
-        C.FILES = {arm: pathlib.Path(folder) / arm / f"my_{arm}_arm.json" for arm in ("leader", "follower")}
+        calibrate_leader.FILES = {
+            arm: pathlib.Path(folder) / arm / f"my_{arm}_arm.json"
+            for arm in ("leader", "follower")
+        }
         for arm, calibration in files.items():
-            C.FILES[arm].parent.mkdir()
-            C.FILES[arm].write_text(calibration if isinstance(calibration, str) else json.dumps(calibration, indent=4))
-            made = time.mktime((2026, 12, 5, 18, 35, 12, 0, 0, -1))
-            os.utime(C.FILES[arm], (made, made))
+            calibrate_leader.FILES[arm].parent.mkdir()
+            calibrate_leader.FILES[arm].write_text(
+                calibration
+                if isinstance(calibration, str)
+                else json.dumps(calibration, indent=4)
+            )
+            fifth_of_december = time.mktime((2026, 12, 5, 18, 35, 12, 0, 0, -1))
+            os.utime(calibrate_leader.FILES[arm], (fifth_of_december, fifth_of_december))
         said, hand = said or io.StringIO(), Hand(steps)
 
         def typed(seconds=0):
@@ -239,161 +253,347 @@ def run(stored: dict, ends: dict, steps: list, files: dict[str, dict], torque: i
                 said.write(line + "\n")
             return line
 
-        size = os.terminal_size((Terminal.WIDE, 24))
-        with unittest.mock.patch.object(C, "typed", typed), unittest.mock.patch.object(C, "SHOW_SECONDS", 0), \
-                unittest.mock.patch("shutil.get_terminal_size", lambda *_: size), contextlib.redirect_stdout(said):
-            code = C.main()
-        after = {str(path.relative_to(folder)): path.read_text() for path in sorted(pathlib.Path(folder).rglob("*.json"))}
+        size = os.terminal_size((Terminal.COLUMNS, 24))
+        with (
+            unittest.mock.patch.object(calibrate_leader, "typed", typed),
+            unittest.mock.patch.object(calibrate_leader, "SHOW_SECONDS", 0),
+            unittest.mock.patch("shutil.get_terminal_size", lambda *_: size),
+            contextlib.redirect_stdout(said),
+        ):
+            code = calibrate_leader.main()
+        after = {
+            str(path.relative_to(folder)): path.read_text()
+            for path in sorted(pathlib.Path(folder).rglob("*.json"))
+        }
         assert not list(pathlib.Path(folder).rglob("*.unfinished")), "left half a file behind"
-    return code, said.getvalue(), ARM, before, after
+    return code, said.getvalue(), PRETEND_ARM, before, after
 
 
-def real_ends(calibration: dict) -> dict[str, list[int]]:
-    """A calibration's ends in counts of the motors themselves."""
-    return {j: [calibration[j]["homing_offset"] + calibration[j][end] for end in ("range_min", "range_max")] for j in C.MODEL_TURNS}
+def ends_in_motor_counts(calibration: dict) -> dict[str, list[int]]:
+    return {
+        j: [calibration[j]["homing_offset"] + calibration[j][end] for end in ("range_min", "range_max")]
+        for j in calibrate_leader.MODEL_TURNS
+    }
 
 
-def same_ends(calibration: dict, ends: dict[str, list[int]]) -> bool:
-    found = real_ends(calibration)
+def has_ends(calibration: dict, ends: dict[str, list[int]]) -> bool:
+    found = ends_in_motor_counts(calibration)
     return all((a - b) % 4096 in (0, 1, 4095) for j in ends for a, b in zip(found[j], ends[j]))
 
 
-def streamed(calibration: dict, at: dict[str, float]) -> list[float]:
-    """What the simulator is sent for a pose of the pretend arm, by open_bus and LeRobot's own arithmetic."""
-    global ARM
-    ARM = PretendArm(calibration, leaders_ends())
-    ARM.at = dict(at)
+def sent_to_simulator(calibration: dict, at: dict[str, float]) -> list[float]:
+    global PRETEND_ARM
+    PRETEND_ARM = PretendArm(calibration, ends_of_leader())
+    PRETEND_ARM.counts_without_jump = dict(at)
     with tempfile.TemporaryDirectory() as folder:
-        S.CALIBRATION = pathlib.Path(folder) / "my_leader_arm.json"
-        S.CALIBRATION.write_text(json.dumps(calibration))
-        bus, _ = S.open_bus("pretend arm")
+        stream_angles.CALIBRATION = pathlib.Path(folder) / "my_leader_arm.json"
+        stream_angles.CALIBRATION.write_text(json.dumps(calibration))
+        bus, _ = stream_angles.open_bus("pretend arm")
     reading = bus.sync_read("Present_Position")
-    return [reading[joint] for joint in S.JOINTS]
+    return [reading[joint] for joint in stream_angles.JOINTS]
 
 
-def opened(stored: dict, file: dict, drive: bool):
-    """Whether open_bus gives an arm to be driven or read, what it says if not, and what it wrote."""
-    global ARM
-    ARM = PretendArm(stored, leaders_ends())
+def open_arm(stored: dict, file: dict, drive: bool):
+    global PRETEND_ARM
+    PRETEND_ARM = PretendArm(stored, ends_of_leader())
     with tempfile.TemporaryDirectory() as folder:
-        S.CALIBRATION = pathlib.Path(folder) / "my_leader_arm.json"
-        S.CALIBRATION.write_text(json.dumps(file))
+        stream_angles.CALIBRATION = pathlib.Path(folder) / "my_leader_arm.json"
+        stream_angles.CALIBRATION.write_text(json.dumps(file))
         try:
-            S.open_bus("pretend arm", handshake=drive)
-            return True, "", ARM.written
+            stream_angles.open_bus("pretend arm", handshake=drive)
+            return True, "", PRETEND_ARM.written
         except SystemExit as stop:
-            return False, str(stop.code), ARM.written
+            return False, str(stop.code), PRETEND_ARM.written
 
 
-def main() -> int:
-    ends = leaders_ends()
-    whole = [*everything(), "", "y"]
-    leveled = [*everything(), "", *level(ends), "", "y "]
+def press_ctrl_c():
+    raise KeyboardInterrupt
 
-    code, said, arm, before, files = run(OLD, ends, whole, {"leader": OLD})
+
+def stop_short_of_folded(ends: dict[str, list[int]], by: float) -> list:
+    return [("shoulder_lift", ends["shoulder_lift"][0] + by * COUNTS_PER_DEGREE), ("shoulder_lift", math.inf)]
+
+
+def check_the_leader(ends, whole):
+    code, said, arm, before, files = calibrate(CALIBRATION_BEFORE, ends, whole, {"leader": CALIBRATION_BEFORE})
     new = json.loads(files["leader/my_leader_arm.json"])
-    check("the leader is known by what its motors hold, and nothing is asked but to save", code == 0 and "Save this for the leader arm?" in said and "Which arm" not in said and "table" not in said, said if code else "")
-    check("the file has every joint's true ends, also the shoulder's better one", same_ends(new, ends), real_ends(new))
-    check("... in LeRobot's format", all(MotorCalibration(**new[j]) and all(type(v) is int for v in new[j].values()) for j in S.JOINTS)
-          and list(new) == list(S.JOINTS) and files["leader/my_leader_arm.json"] == json.dumps(new, indent=4))
-    bus = S.connect("pretend arm", True, new)
-    bus.calibration = {joint: MotorCalibration(**new[joint]) for joint in S.JOINTS}
+    check(
+        "the leader is known by what its motors hold, and nothing is asked but to save",
+        code == 0 and "Save this for the leader arm?" in said and "Which arm" not in said and "table" not in said,
+        said if code else "",
+    )
+    check(
+        "the file has every joint's true ends, also the shoulder's better one",
+        has_ends(new, ends),
+        ends_in_motor_counts(new),
+    )
+    check(
+        "... in LeRobot's format",
+        (
+            all(
+                MotorCalibration(**new[j]) and all(type(v) is int for v in new[j].values())
+                for j in stream_angles.JOINTS
+            )
+            and list(new) == list(stream_angles.JOINTS)
+            and files["leader/my_leader_arm.json"] == json.dumps(new, indent=4)
+        ),
+    )
+    bus = stream_angles.connect("pretend arm", True, new)
+    bus.calibration = {joint: MotorCalibration(**new[joint]) for joint in stream_angles.JOINTS}
     check("LeRobot itself finds the arm calibrated: the motors hold what the file says", bus.is_calibrated)
-    check("the turning wrist stays as it was", new["wrist_roll"] == OLD["wrist_roll"])
-    check("the old file is kept with its date", json.loads(files["leader/my_leader_arm-2026-12-05.json"]) == OLD and len(files) == 2, list(files))
-    check("the motors are off", all(registers["Torque_Enable"] == 0 for registers in arm.registers.values())
-          and not any(name in ("Goal_Position", "Goal_Velocity") or name == "Torque_Enable" and value for name, _, value in arm.written))
-    check("it shows each joint's min, max and how far it turned", all(word in said for word in ("min", "max", "turned", "Shoulder", "done")))
+    check("the turning wrist stays as it was", new["wrist_roll"] == CALIBRATION_BEFORE["wrist_roll"])
+    check(
+        "the old file is kept with its date",
+        json.loads(files["leader/my_leader_arm-2026-12-05.json"]) == CALIBRATION_BEFORE and len(files) == 2,
+        list(files),
+    )
+    check(
+        "the motors are off",
+        (
+            all(registers["Torque_Enable"] == 0 for registers in arm.registers.values())
+            and not any(
+                name in ("Goal_Position", "Goal_Velocity") or name == "Torque_Enable" and value
+                for name, _, value in arm.written
+            )
+        ),
+    )
+    check(
+        "it shows each joint's min, max and how far it turned",
+        all(word in said for word in ("min", "max", "turned", "Shoulder", "done")),
+    )
+    return new
 
+
+def check_that_the_same_numbers_are_sent(ends, new):
     spin = random.Random(5)
     apart = []
     for _ in range(200):
-        at = {j: spin.uniform(*real_ends(OLD)[j]) if j in ends else LEVEL_AT + spin.uniform(-900, 900) for j in S.JOINTS}
-        apart += [abs(a - b) for a, b in zip(streamed(OLD, at), streamed(new, at))]
-    check("the same pose of the arm is sent as the same numbers as before", max(apart) < 0.05, f"at most {max(apart):.4f} apart")
+        at = {
+            j: spin.uniform(
+                *ends_in_motor_counts(CALIBRATION_BEFORE)[j]
+            ) if j in ends else GRIPPER_LEVEL_AT + spin.uniform(-900, 900)
+            for j in stream_angles.JOINTS
+        }
+        apart += [abs(a - b) for a, b in zip(sent_to_simulator(CALIBRATION_BEFORE, at), sent_to_simulator(new, at))]
+    check(
+        "the same pose of the arm is sent as the same numbers as before",
+        max(apart) < 0.05,
+        f"at most {max(apart):.4f} apart",
+    )
+    return spin
 
-    links = check_fk.expected([0, 10, 20, -10, C.level_shift(), 0.25])
+
+def check_against_the_model():
+    links = check_fk.expected([0, 10, 20, -10, calibrate_leader.level_shift(), 0.25])
     side, hinge = links["gripper_link"][:3, 0], links["moving_jaw_so101_v1_link"][:3, 2]
-    check("held level, the model's moving finger opens level with the table", abs(side[2]) < 0.002 and abs(side @ hinge) < 1e-6, f"{math.degrees(math.asin(side[2])):.3f} degrees off")
+    check(
+        "held level, the model's moving finger opens level with the table",
+        abs(side[2]) < 0.002 and abs(side @ hinge) < 1e-6,
+        f"{math.degrees(math.asin(side[2])):.3f} degrees off",
+    )
     check("... and to the left, seen from the base", side[1] > 0.99)
-    urdf = {j.get("name"): j.find("limit") for j in ET.parse(SIMULATOR / "model" / "so101_new_calib.urdf").getroot().iter("joint") if j.find("limit") is not None}
-    turns = {j: math.degrees(float(urdf[j].get("upper")) - float(urdf[j].get("lower"))) for j in C.MODEL_TURNS}
-    check("the joints are to turn as far as the model's do", all(abs(turns[j] - C.MODEL_TURNS[j]) < 0.5 for j in turns), turns)
+    urdf = {
+        j.get("name"): j.find("limit")
+        for j in ET.parse(SIMULATOR / "model" / "so101_new_calib.urdf").getroot().iter("joint")
+        if j.find("limit") is not None
+    }
+    turns = {
+        j: math.degrees(float(urdf[j].get("upper")) - float(urdf[j].get("lower")))
+        for j in calibrate_leader.MODEL_TURNS
+    }
+    check(
+        "the joints are to turn as far as the model's do",
+        all(abs(turns[j] - calibrate_leader.MODEL_TURNS[j]) < 0.5 for j in turns),
+        turns,
+    )
 
-    code, said, arm, _, files = run(FRESH, ends, ["x", " l", *leveled], {})
+
+def check_an_arm_with_factory_settings(ends, leveled):
+    code, said, arm, _, files = calibrate(FACTORY_SETTINGS, ends, ["x", " l", *leveled], {})
     fresh = json.loads(files["leader/my_leader_arm.json"])
     jumps = [j for j in ends if ends[j][0] // 4096 != ends[j][1] // 4096]
-    check("joints are followed across the jump from 4095 to 0", code == 0 and jumps and same_ends(fresh, ends), f"{jumps} cross it")
-    check("motors that hold no known calibration: it asks which arm it is, until it is told", said.count("Which arm is this?") == 2)
-    check("... and the gripper is held level once, which is then sent as what the model needs for level", said.count("table") == 1
-          and (fresh["wrist_roll"]["range_min"], fresh["wrist_roll"]["range_max"]) == (0, 4095) and abs(streamed(fresh, arm.at)[4] - C.level_shift()) < 0.1)
+    check(
+        "joints are followed across the jump from 4095 to 0",
+        code == 0 and jumps and has_ends(fresh, ends),
+        f"{jumps} cross it",
+    )
+    check(
+        "motors that hold no known calibration: it asks which arm it is, until it is told",
+        said.count("Which arm is this?") == 2,
+    )
+    check(
+        "... and the gripper is held level once, which is then sent as what the model needs for level",
+        (
+            said.count("table") == 1
+            and (fresh["wrist_roll"]["range_min"], fresh["wrist_roll"]["range_max"]) == (0, 4095)
+            and abs(sent_to_simulator(fresh, arm.counts_without_jump)[4] - calibrate_leader.level_shift()) < 0.1
+        ),
+    )
 
+
+def check_that_no_joint_counts_over_the_jump(spin):
     wrong = []
     for _ in range(3000):
         low, offset = spin.randrange(4096), spin.randrange(-2047, 2048)
         turned = spin.randrange(500, 2600)
-        track = C.Track((low - offset) % 4096)
+        track = calibrate_leader.Track((low - offset) % 4096)
         for step in [*range(0, turned, 300), turned]:
             track.see((low + step - offset) % 4096)
-        found = C.calibrated(track.least, track.most, offset)
+        found = calibrate_leader.calibrated(track.least, track.most, offset)
         counts = [(low + step - found["homing_offset"]) % 4096 for step in (0, turned)]
-        if counts != [found["range_min"], found["range_max"]] or abs(found["homing_offset"]) > 2047 or not 0 < counts[0] < counts[1] < 4095:
+        if counts != [found["range_min"], found["range_max"]] or abs(found["homing_offset"]) > 2047 or not 0 < counts[
+            0
+        ] < counts[1] < 4095:
             wrong.append((low, offset, turned, found))
-    check("3000 joints that begin anywhere: the servo counts from min to max and never over the jump", not wrong, wrong[:2])
+    check(
+        "3000 joints that begin anywhere: the servo counts from min to max and never over the jump",
+        not wrong,
+        wrong[:2],
+    )
 
-    short = [("shoulder_lift", ends["shoulder_lift"][0]), ("shoulder_lift", ends["shoulder_lift"][0] + 185 * DEGREE)]
-    others = everything([j for j in ends if j != "shoulder_lift"])
-    code, said, _, _, files = run(OLD, ends, [*others, *short, "", ("shoulder_lift", math.inf), "", "y"], {"leader": OLD})
-    check("a joint that stops short is named, and can go on", code == 0 and "Stopped short: Shoulder." in said and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends))
-    code, said, _, _, files = run(OLD, ends, [*others, *short, "", "", "y"], {"leader": OLD})
-    turned = real_ends(json.loads(files["leader/my_leader_arm.json"]))["shoulder_lift"]
-    check("... or be taken as it is with a second Enter", code == 0 and abs(turned[1] - turned[0] - 185 * DEGREE) < 2 and "15 to go" in said, turned)
-    code, said, _, _, files = run(OLD, ends, [*others, "", "", *everything(["shoulder_lift"]), *whole[len(everything()):]], {"leader": OLD})
-    check("one that was not moved is not taken, however often", code == 0 and said.count("Not moved far enough yet: Shoulder.") == 2 and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends))
 
-    def stop():
-        raise KeyboardInterrupt
+def check_joints_that_stop_short(ends, whole):
+    short = [
+        ("shoulder_lift", ends["shoulder_lift"][0]),
+        ("shoulder_lift", ends["shoulder_lift"][0] + 185 * COUNTS_PER_DEGREE),
+    ]
+    others = move_to_both_ends([j for j in ends if j != "shoulder_lift"])
+    code, said, _, _, files = calibrate(
+        CALIBRATION_BEFORE,
+        ends,
+        [*others, *short, "", ("shoulder_lift", math.inf), "", "y"],
+        {"leader": CALIBRATION_BEFORE},
+    )
+    check(
+        "a joint that stops short is named, and can go on",
+        (
+            code == 0
+            and "Stopped short: Shoulder." in said
+            and has_ends(json.loads(files["leader/my_leader_arm.json"]), ends)
+        ),
+    )
+    code, said, _, _, files = calibrate(
+        CALIBRATION_BEFORE,
+        ends,
+        [*others, *short, "", "", "y"],
+        {"leader": CALIBRATION_BEFORE},
+    )
+    turned = ends_in_motor_counts(json.loads(files["leader/my_leader_arm.json"]))["shoulder_lift"]
+    check(
+        "... or be taken as it is with a second Enter",
+        code == 0 and abs(turned[1] - turned[0] - 185 * COUNTS_PER_DEGREE) < 2 and "15 to go" in said,
+        turned,
+    )
+    code, said, _, _, files = calibrate(CALIBRATION_BEFORE, ends, [
+        *others, "", "", *move_to_both_ends(["shoulder_lift"]), *whole[len(move_to_both_ends()):],
+    ], {"leader": CALIBRATION_BEFORE})
+    check(
+        "one that was not moved is not taken, however often",
+        (
+            code == 0
+            and said.count("Not moved far enough yet: Shoulder.") == 2
+            and has_ends(json.loads(files["leader/my_leader_arm.json"]), ends)
+        ),
+    )
+    return others, short
 
+
+def check_readings_that_are_lost_or_wrong(ends, whole, leveled):
     def silence():
-        ARM.silent_until = time.perf_counter() + C.UNSEEN_SECONDS + 0.2
+        PRETEND_ARM.silent_until = time.perf_counter() + calibrate_leader.UNSEEN_SECONDS + 0.2
 
-    code, said, _, _, files = run(OLD, ends, [*everything(), silence, "", *whole], {"leader": OLD})
-    check("if the arm does not answer for a while, all joints start over", code == 0 and said.count("Not moved far enough yet: Base, Shoulder, Elbow, Wrist up and down, Gripper.") == 1, said[-300:] if code else "")
+    code, said, _, _, files = calibrate(
+        CALIBRATION_BEFORE,
+        ends,
+        [*move_to_both_ends(), silence, "", *whole],
+        {"leader": CALIBRATION_BEFORE},
+    )
+    check(
+        "if the arm does not answer for a while, all joints start over",
+        code == 0 and said.count("Not moved far enough yet: Base, Shoulder, Elbow, Wrist up and down, Gripper.") == 1,
+        said[-300:] if code else "",
+    )
 
     def jump():
-        ARM.at["shoulder_pan"] -= 1200
+        PRETEND_ARM.counts_without_jump["shoulder_pan"] -= 1200
 
     def misread():
-        right = ARM.tell
+        right = PRETEND_ARM.tell
 
         def wrong_once(address, number):
             told = right(address, number)
             if number != 1 or REGISTERS[address] != "Present_Position":
                 return told
-            ARM.tell = right
-            ARM.at["shoulder_pan"] += 20
+            PRETEND_ARM.tell = right
+            PRETEND_ARM.counts_without_jump["shoulder_pan"] += 20
             return (told + 1033) % 4096
 
-        ARM.tell = wrong_once
+        PRETEND_ARM.tell = wrong_once
 
     near_the_end = [("shoulder_pan", ends["shoulder_pan"][1] - 700), misread, lambda: None]
-    code, said, _, _, files = run(OLD, ends, [*near_the_end, *whole], {"leader": OLD})
-    check("a position that was read wrong once is not taken for a joint's end", code == 0 and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends), said[-300:] if code else "")
-    code, said, _, _, files = run(OLD, ends, [*everything(), jump, "", *whole], {"leader": OLD})
-    check("a joint that is more than 90 degrees away at the next reading could have gone either way: all start over", code == 0 and said.count("Not moved far enough yet: Base, Shoulder, Elbow, Wrist up and down, Gripper.") == 1
-          and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends), said[-300:] if code else "")
-    code, said, _, _, files = run(FRESH, ends, ["l", *leveled], {"leader": FRESH})
-    check("a file with the motors' factory settings makes no known arm: it is asked which it is, and the gripper is held level", code == 0 and said.count("Which arm is this?") == 1 and said.count("table") == 1
-          and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends), said[-300:] if code else "")
+    code, said, _, _, files = calibrate(
+        CALIBRATION_BEFORE,
+        ends,
+        [*near_the_end, *whole],
+        {"leader": CALIBRATION_BEFORE},
+    )
+    check(
+        "a position that was read wrong once is not taken for a joint's end",
+        code == 0 and has_ends(json.loads(files["leader/my_leader_arm.json"]), ends),
+        said[-300:] if code else "",
+    )
+    code, said, _, _, files = calibrate(
+        CALIBRATION_BEFORE,
+        ends,
+        [*move_to_both_ends(), jump, "", *whole],
+        {"leader": CALIBRATION_BEFORE},
+    )
+    check(
+        "a joint that is more than 90 degrees away at the next reading could have gone either way: all start over",
+        (
+            code == 0
+            and said.count("Not moved far enough yet: Base, Shoulder, Elbow, Wrist up and down, Gripper.") == 1
+            and has_ends(json.loads(files["leader/my_leader_arm.json"]), ends)
+        ),
+        said[-300:] if code else "",
+    )
+    code, said, _, _, files = calibrate(FACTORY_SETTINGS, ends, ["l", *leveled], {"leader": FACTORY_SETTINGS})
+    check(
+        "a file with the motors' factory settings makes no known arm: it is asked which it is, and the gripper is "
+        "held level",
+        (
+            code == 0
+            and said.count("Which arm is this?") == 1
+            and said.count("table") == 1
+            and has_ends(json.loads(files["leader/my_leader_arm.json"]), ends)
+        ),
+        said[-300:] if code else "",
+    )
 
-    def unfolded(by: float) -> list:
-        return [("shoulder_lift", ends["shoulder_lift"][0] + by * DEGREE), ("shoulder_lift", math.inf)]
 
-    code, said, _, _, files = run(OLD, ends, [*others, *unfolded(12), "", "", ("shoulder_lift", -math.inf), "", "y"], {"leader": OLD})
-    check("a range without the rest pose is not taken", code == 0 and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends), said[-400:] if code else "")
-    code, said, arm, _, files = run(OLD, ends, [*others, *unfolded(7), "", "", "", "", "y"], {"leader": OLD})
-    check("... however often one presses Enter", code == 1 and "folded all the way down, but it has to go there" in said and not arm.written, said.strip().split("\n")[-1])
+def check_a_range_without_the_rest_pose(ends, others):
+    code, said, _, _, files = calibrate(CALIBRATION_BEFORE, ends, [
+        *others, *stop_short_of_folded(ends, 12), "", "", ("shoulder_lift", -math.inf), "", "y",
+    ], {"leader": CALIBRATION_BEFORE})
+    check(
+        "a range without the rest pose is not taken",
+        code == 0 and has_ends(json.loads(files["leader/my_leader_arm.json"]), ends),
+        said[-400:] if code else "",
+    )
+    code, said, arm, _, files = calibrate(
+        CALIBRATION_BEFORE,
+        ends,
+        [*others, *stop_short_of_folded(ends, 7), "", "", "", "", "y"],
+        {"leader": CALIBRATION_BEFORE},
+    )
+    check(
+        "... however often one presses Enter",
+        code == 1 and "folded all the way down, but it has to go there" in said and not arm.written,
+        said.strip().split("\n")[-1],
+    )
 
+
+def check_the_table_in_a_terminal(ends, short, others):
     screen, views = Terminal(), []
 
     def view():
@@ -401,83 +601,318 @@ def main() -> int:
 
     wait = lambda: None
     slowly = [lambda: screen.write("a"), wait, lambda: screen.write("b"), wait]
-    barely = ("wrist_flex", ends["wrist_flex"][0] + 60 * DEGREE)
-    but_two = everything([j for j in ends if j not in ("shoulder_lift", "wrist_flex")])
-    steps = [*but_two, *short, *slowly, view, barely, "", wait, view, *everything(["wrist_flex"]), wait, view, "", wait, view,
-             ("shoulder_lift", math.inf), wait, view, "", view, "y"]
-    code, _, _, _, files = run(OLD, ends, steps, {"leader": OLD}, said=screen)
+    barely = ("wrist_flex", ends["wrist_flex"][0] + 60 * COUNTS_PER_DEGREE)
+    but_two = move_to_both_ends([j for j in ends if j not in ("shoulder_lift", "wrist_flex")])
+    steps = [
+        *but_two,
+        *short,
+        *slowly,
+        view,
+        barely,
+        "",
+        wait,
+        view,
+        *move_to_both_ends(["wrist_flex"]),
+        wait,
+        view,
+        "",
+        wait,
+        view,
+        ("shoulder_lift", math.inf),
+        wait,
+        view,
+        "",
+        view,
+        "y",
+    ]
+    code, _, _, _, files = calibrate(CALIBRATION_BEFORE, ends, steps, {"leader": CALIBRATION_BEFORE}, said=screen)
     slow, blamed, moved, stopped, done, _ = views
-    check("in a terminal the table stays one table, also under a line too long for a row", code == 0 and all(seen.count("Joint min max") == 1 for seen in [*views, screen.seen()]), [seen.count("Joint min max") for seen in views])
-    check("... what is typed slowly under it stays to be seen", slow.endswith("Press Enter when every joint is done. ab"), slow[-60:])
-    check("... a joint is blamed until it is done, and no longer", "Not moved far enough yet: Wrist up and down." in blamed and "Not moved" not in moved and "Press Enter when every joint is done." in moved, moved[-120:])
-    check("... then the one that is still short, until it is done", stopped.endswith("Stopped short: Shoulder. Move further, or press Enter again to take it as it is.") and done.endswith("Every joint is done. Press Enter."), done[-120:])
-    check("... and the last question stands under the table alone", re.search(r"Gripper [-\d ]+ done Save this for the leader arm\?", screen.seen()) is not None, screen.seen()[-160:])
+    check(
+        "in a terminal the table stays one table, also under a line too long for a row",
+        code == 0 and all(seen.count("Joint min max") == 1 for seen in [*views, screen.seen()]),
+        [seen.count("Joint min max") for seen in views],
+    )
+    check(
+        "... what is typed slowly under it stays to be seen",
+        slow.endswith("Press Enter when every joint is done. ab"),
+        slow[-60:],
+    )
+    check(
+        "... a joint is blamed until it is done, and no longer",
+        (
+            "Not moved far enough yet: Wrist up and down." in blamed
+            and "Not moved" not in moved
+            and "Press Enter when every joint is done." in moved
+        ),
+        moved[-120:],
+    )
+    check(
+        "... then the one that is still short, until it is done",
+        (
+            stopped.endswith("Stopped short: Shoulder. Move further, or press Enter again to take it as it is.")
+            and done.endswith("Every joint is done. Press Enter.")
+        ),
+        done[-120:],
+    )
+    check(
+        "... and the last question stands under the table alone",
+        re.search(r"Gripper [-\d ]+ done Save this for the leader arm\?", screen.seen()) is not None,
+        screen.seen()[-160:],
+    )
 
     screen, views = Terminal(), []
-    steps = [*others, *unfolded(7), "", wait, view, "", wait, view, ("shoulder_lift", -math.inf), wait, view, "", "y"]
-    code, _, _, _, files = run(OLD, ends, steps, {"leader": OLD}, said=screen)
-    check("an arm that is taken short but was not folded all the way is asked to be, until it is", code == 0 and "Stopped short: Shoulder." in views[0]
-          and "Fold it once" in views[1] and "Stopped short" not in views[1] and all(seen.count("Joint min max") == 1 for seen in views) and views[2].endswith("Every joint is done. Press Enter."), [seen[-90:] for seen in views])
+    steps = [
+        *others,
+        *stop_short_of_folded(ends, 7),
+        "",
+        wait,
+        view,
+        "",
+        wait,
+        view,
+        ("shoulder_lift", -math.inf),
+        wait,
+        view,
+        "",
+        "y",
+    ]
+    code, _, _, _, files = calibrate(CALIBRATION_BEFORE, ends, steps, {"leader": CALIBRATION_BEFORE}, said=screen)
+    check(
+        "an arm that is taken short but was not folded all the way is asked to be, until it is",
+        (
+            code == 0
+            and "Stopped short: Shoulder." in views[0]
+            and "Fold it once" in views[1]
+            and "Stopped short" not in views[1]
+            and all(seen.count("Joint min max") == 1 for seen in views)
+            and views[2].endswith("Every joint is done. Press Enter.")
+        ),
+        [seen[-90:] for seen in views],
+    )
 
-    nearly = [("elbow_flex", -math.inf), ("elbow_flex", ends["elbow_flex"][1] - 3 * DEGREE)]
-    code, said, _, _, _ = run(OLD, ends, [*everything([j for j in ends if j != "elbow_flex"]), *nearly, "", "y"], {"leader": OLD})
-    check("... but one that ends 3 degrees earlier than last time is", code == 0 and "folded" not in said, said[-300:] if code else "")
 
-    for what, text in (("cut off", json.dumps(OLD)[:200]), ("empty", ""), ("without the elbow", json.dumps({j: OLD[j] for j in S.JOINTS if j != "elbow_flex"}))):
-        code, said, _, _, files = run(OLD, ends, ["l", *leveled], {"leader": text})
-        check(f"an old file that is {what} stops nothing, and is kept", code == 0 and same_ends(json.loads(files["leader/my_leader_arm.json"]), ends) and files["leader/my_leader_arm-2026-12-05.json"] == text, said[-300:] if code else "")
+def check_an_end_three_degrees_early(ends):
+    nearly = [("elbow_flex", -math.inf), ("elbow_flex", ends["elbow_flex"][1] - 3 * COUNTS_PER_DEGREE)]
+    code, said, _, _, _ = calibrate(CALIBRATION_BEFORE, ends, [
+        *move_to_both_ends([j for j in ends if j != "elbow_flex"]), *nearly, "", "y",
+    ], {"leader": CALIBRATION_BEFORE})
+    check(
+        "... but one that ends 3 degrees earlier than last time is",
+        code == 0 and "folded" not in said,
+        said[-300:] if code else "",
+    )
 
-    for what, steps in (
-        ("Ctrl-C while the joints are moved", [*others, stop]),
-        ("Ctrl-C at the last question", [*everything(), "", stop]),
-        ("anything but y at the last question", [*everything(), "", ""]),
+
+def check_old_files_that_are_spoiled(ends, leveled):
+    for what, text in (
+        ("cut off", json.dumps(CALIBRATION_BEFORE)[:200]),
+        ("empty", ""),
+        (
+            "without the elbow",
+            json.dumps({j: CALIBRATION_BEFORE[j] for j in stream_angles.JOINTS if j != "elbow_flex"}),
+        ),
     ):
-        code, said, arm, before, files = run(OLD, ends, steps, {"leader": OLD})
-        check(f"{what}: nothing is written, the arm and the file are as before",
-              code == 1 and not arm.written and arm.holds() == before and list(files) == ["leader/my_leader_arm.json"] and json.loads(files["leader/my_leader_arm.json"]) == OLD
-              and "Nothing was saved" in said, said.strip().split("\n")[-1])
+        code, said, _, _, files = calibrate(CALIBRATION_BEFORE, ends, ["l", *leveled], {"leader": text})
+        check(
+            f"an old file that is {what} stops nothing, and is kept",
+            (
+                code == 0
+                and has_ends(json.loads(files["leader/my_leader_arm.json"]), ends)
+                and files["leader/my_leader_arm-2026-12-05.json"] == text
+            ),
+            said[-300:] if code else "",
+        )
 
-    others_ends = followers_ends()
-    code, said, arm, before, files = run(FRESH, others_ends, ["l", *everything(), "", "y"], {"leader": OLD})
-    check("the follower, said to be the leader: its joints say otherwise, and nothing is written",
-          code == 1 and "does not look like the leader" in said and not arm.written and json.loads(files["leader/my_leader_arm.json"]) == OLD, said.strip().split("\n")[-1])
-    code, said, arm, before, files = run(FRESH, ends, ["f", *everything(), "", "y"], {"leader": OLD})
-    check("the leader, said to be the follower: the same", code == 1 and "looks like the leader" in said and not arm.written and len(files) == 1, said.strip().split("\n")[-1])
-    code, said, arm, before, files = run(FRESH, others_ends, ["f", *everything(), "", *level(others_ends), "", "y"], {"leader": OLD})
+
+def check_stopping_before_the_end(others, ends):
+    for what, steps in (
+        ("Ctrl-C while the joints are moved", [*others, press_ctrl_c]),
+        ("Ctrl-C at the last question", [*move_to_both_ends(), "", press_ctrl_c]),
+        ("anything but y at the last question", [*move_to_both_ends(), "", ""]),
+    ):
+        code, said, arm, before, files = calibrate(CALIBRATION_BEFORE, ends, steps, {"leader": CALIBRATION_BEFORE})
+        check(
+            f"{what}: nothing is written, the arm and the file are as before",
+            (
+                code == 1
+                and not arm.written
+                and arm.holds() == before
+                and list(files) == ["leader/my_leader_arm.json"]
+                and json.loads(files["leader/my_leader_arm.json"]) == CALIBRATION_BEFORE
+                and "Nothing was saved" in said
+            ),
+            said.strip().split("\n")[-1],
+        )
+
+
+def check_the_follower(ends, whole):
+    others_ends = ends_of_follower()
+    code, said, arm, before, files = calibrate(
+        FACTORY_SETTINGS,
+        others_ends,
+        ["l", *move_to_both_ends(), "", "y"],
+        {"leader": CALIBRATION_BEFORE},
+    )
+    check(
+        "the follower, said to be the leader: its joints say otherwise, and nothing is written",
+        (
+            code == 1
+            and "does not look like the leader" in said
+            and not arm.written
+            and json.loads(files["leader/my_leader_arm.json"]) == CALIBRATION_BEFORE
+        ),
+        said.strip().split("\n")[-1],
+    )
+    code, said, arm, before, files = calibrate(
+        FACTORY_SETTINGS,
+        ends,
+        ["f", *move_to_both_ends(), "", "y"],
+        {"leader": CALIBRATION_BEFORE},
+    )
+    check(
+        "the leader, said to be the follower: the same",
+        code == 1 and "looks like the leader" in said and not arm.written and len(files) == 1,
+        said.strip().split("\n")[-1],
+    )
+    code, said, arm, before, files = calibrate(FACTORY_SETTINGS, others_ends, [
+        "f", *move_to_both_ends(), "", *moves_to_level_pose(others_ends), "", "y",
+    ], {"leader": CALIBRATION_BEFORE})
     follower = json.loads(files.get("follower/my_follower_arm.json", "{}"))
-    check("the follower gets a file of its own, and the leader's stays", code == 0 and same_ends(follower, others_ends) and json.loads(files["leader/my_leader_arm.json"]) == OLD and len(files) == 2, list(files))
-    code, said, arm, before, files = run(follower, others_ends, whole, {"leader": OLD, "follower": follower})
-    check("next time it is known", code == 0 and "Save this for the follower arm?" in said and "Which arm" not in said and json.loads(files["leader/my_leader_arm.json"]) == OLD)
+    check(
+        "the follower gets a file of its own, and the leader's stays",
+        (
+            code == 0
+            and has_ends(follower, others_ends)
+            and json.loads(files["leader/my_leader_arm.json"]) == CALIBRATION_BEFORE
+            and len(files) == 2
+        ),
+        list(files),
+    )
+    code, said, arm, before, files = calibrate(
+        follower,
+        others_ends,
+        whole,
+        {"leader": CALIBRATION_BEFORE, "follower": follower},
+    )
+    check(
+        "next time it is known",
+        (
+            code == 0
+            and "Save this for the follower arm?" in said
+            and "Which arm" not in said
+            and json.loads(files["leader/my_leader_arm.json"]) == CALIBRATION_BEFORE
+        ),
+    )
+    return follower
 
-    writes = len(run(OLD, ends, whole, {"leader": OLD})[2].written)
+
+def check_servos_that_fail_at_a_write(ends, whole, leveled):
+    writes = len(calibrate(CALIBRATION_BEFORE, ends, whole, {"leader": CALIBRATION_BEFORE})[2].written)
     kept = ("Homing_Offset", "Min_Position_Limit", "Max_Position_Limit", "Operating_Mode", "Torque_Enable")
     spoiled = []
     for fail_at in range(1, writes + 1):
-        code, said, arm, before, files = run(OLD, ends, whole, {"leader": OLD}, prepare=lambda arm: setattr(arm, "fail_at", fail_at))
+        code, said, arm, before, files = calibrate(
+            CALIBRATION_BEFORE,
+            ends,
+            whole,
+            {"leader": CALIBRATION_BEFORE},
+            prepare=lambda arm: setattr(arm, "fail_at", fail_at),
+        )
         same = all(arm.registers[n][name] == before[n][name] for n in before for name in kept)
-        if code != 1 or not same or json.loads(files["leader/my_leader_arm.json"]) != OLD or "The motors have their old calibration back" not in said:
+        if code != 1 or not same or json.loads(
+            files["leader/my_leader_arm.json"]
+        ) != CALIBRATION_BEFORE or "The motors have their old calibration back" not in said:
             spoiled.append((fail_at, code, same, said.strip().split("\n")[-1]))
-    check(f"a servo that does not answer at any one of the {writes} writes: all get their old values back, and the file stays", not spoiled, spoiled[:2])
-    code, said, arm, before, files = run(FRESH, ends, ["l", *leveled], {"leader": OLD}, prepare=lambda arm: setattr(arm, "wrong_way", True))
-    check("servos that count otherwise than expected with the new numbers get their old ones back", code == 1 and "degrees off with the new numbers" in said and "The motors have their old calibration back" in said
-          and all(arm.registers[n][name] == before[n][name] for n in before for name in kept) and json.loads(files["leader/my_leader_arm.json"]) == OLD, said.strip().split("\n")[-1])
+    check(
+        f"a servo that does not answer at any one of the {writes} writes: all get their old values back, and the "
+        "file stays",
+        not spoiled,
+        spoiled[:2],
+    )
+    code, said, arm, before, files = calibrate(
+        FACTORY_SETTINGS,
+        ends,
+        ["l", *leveled],
+        {"leader": CALIBRATION_BEFORE},
+        prepare=lambda arm: setattr(arm, "wrong_way", True),
+    )
+    check(
+        "servos that count otherwise than expected with the new numbers get their old ones back",
+        (
+            code == 1
+            and "degrees off with the new numbers" in said
+            and "The motors have their old calibration back" in said
+            and all(arm.registers[n][name] == before[n][name] for n in before for name in kept)
+            and json.loads(files["leader/my_leader_arm.json"]) == CALIBRATION_BEFORE
+        ),
+        said.strip().split("\n")[-1],
+    )
 
+
+def check_motors_that_hold_the_arm(ends, whole, others):
     asked = []
 
     def look():
-        asked.append((list(ARM.written), [registers["Torque_Enable"] for registers in ARM.registers.values()]))
+        asked.append(
+            (list(PRETEND_ARM.written), [registers["Torque_Enable"] for registers in PRETEND_ARM.registers.values()])
+        )
 
-    code, said, arm, before, files = run(OLD, ends, [look, "", look, *whole], {"leader": OLD}, torque=1)
-    check("motors that hold the arm still hold it while the warning waits for Enter, and are switched off right after it",
-          code == 0 and "Hold it with your hand" in said and asked[0] == ([], [1] * 6) and asked[1][1] == [0] * 6
-          and {name for name, _, _ in asked[1][0]} == {"Torque_Enable", "Lock"} and asked[1][0][0][0] == "Torque_Enable", asked)
-    code, said, arm, before, files = run(OLD, ends, [stop], {"leader": OLD}, torque=1)
-    check("Ctrl-C at that warning: the motors go on holding the arm", code == 1 and "Hold it with your hand" in said and not arm.written and arm.holds() == before
-          and all(registers["Torque_Enable"] == 1 for registers in arm.registers.values()), said.strip().split("\n")[-1])
+    code, said, arm, before, files = calibrate(
+        CALIBRATION_BEFORE,
+        ends,
+        [look, "", look, *whole],
+        {"leader": CALIBRATION_BEFORE},
+        torque=1,
+    )
+    check(
+        "motors that hold the arm still hold it while the warning waits for Enter, and are switched off right after it",
+        (
+            code == 0
+            and "Hold it with your hand" in said
+            and asked[0] == ([], [1] * 6)
+            and asked[1][1] == [0] * 6
+            and {name for name, _, _ in asked[1][0]} == {"Torque_Enable", "Lock"}
+            and asked[1][0][0][0] == "Torque_Enable"
+        ),
+        asked,
+    )
+    code, said, arm, before, files = calibrate(
+        CALIBRATION_BEFORE,
+        ends,
+        [press_ctrl_c],
+        {"leader": CALIBRATION_BEFORE},
+        torque=1,
+    )
+    check(
+        "Ctrl-C at that warning: the motors go on holding the arm",
+        (
+            code == 1
+            and "Hold it with your hand" in said
+            and not arm.written
+            and arm.holds() == before
+            and all(registers["Torque_Enable"] == 1 for registers in arm.registers.values())
+        ),
+        said.strip().split("\n")[-1],
+    )
 
     for what, answer in (("n", "n"), ("y", "y"), ("a space", " "), ("a tab", "\t")):
-        code, said, arm, before, files = run(OLD, ends, [answer], {"leader": OLD}, torque=1)
-        check(f"{what} at that warning lets nothing go, and says so", code == 1 and said.endswith("\nStopped. The motors still hold the arm. Nothing was saved.\n") and not arm.written and arm.holds() == before, said.strip().split("\n")[-1])
+        code, said, arm, before, files = calibrate(
+            CALIBRATION_BEFORE,
+            ends,
+            [answer],
+            {"leader": CALIBRATION_BEFORE},
+            torque=1,
+        )
+        check(
+            f"{what} at that warning lets nothing go, and says so",
+            (
+                code == 1
+                and said.endswith("\nStopped. The motors still hold the arm. Nothing was saved.\n")
+                and not arm.written
+                and arm.holds() == before
+            ),
+            said.strip().split("\n")[-1],
+        )
     keys = {b"\n": "", b" \n": " ", b"\t\n": "\t", b" ": " ", b"N\n": "n"}
     told = {}
     for pressed in keys:
@@ -485,24 +920,77 @@ def main() -> int:
         os.write(into, pressed)
         os.close(into)
         with os.fdopen(out) as pipe, unittest.mock.patch.object(sys, "stdin", pipe):
-            told[pressed] = C.typed(None)
+            told[pressed] = calibrate_leader.typed(None)
     check("only Enter alone is read as an empty answer", told == keys, told)
-    code, said, arm, before, files = run(OLD, ends, ["", *others, stop], {"leader": OLD}, torque=1)
-    check("Ctrl-C after it: the motors are off, and nothing says that the arm is as before", code == 1 and all(registers["Torque_Enable"] == 0 for registers in arm.registers.values())
-          and "They stay off." in said and said.endswith("\nStopped. Nothing was saved: the calibration is as it was.\n") and json.loads(files["leader/my_leader_arm.json"]) == OLD, said.strip().split("\n")[-1])
+    code, said, arm, before, files = calibrate(
+        CALIBRATION_BEFORE,
+        ends,
+        ["", *others, press_ctrl_c],
+        {"leader": CALIBRATION_BEFORE},
+        torque=1,
+    )
+    check(
+        "Ctrl-C after it: the motors are off, and nothing says that the arm is as before",
+        (
+            code == 1
+            and all(registers["Torque_Enable"] == 0 for registers in arm.registers.values())
+            and "They stay off." in said
+            and said.endswith("\nStopped. Nothing was saved: the calibration is as it was.\n")
+            and json.loads(files["leader/my_leader_arm.json"]) == CALIBRATION_BEFORE
+        ),
+        said.strip().split("\n")[-1],
+    )
 
-    works, said, written = opened(OLD, OLD, drive=True)
+
+def check_which_arm_may_be_driven(follower):
+    works, said, written = open_arm(CALIBRATION_BEFORE, CALIBRATION_BEFORE, drive=True)
     check("the calibrated arm may be driven", works and not written, said)
-    works, said, written = opened(follower, OLD, drive=True)
-    check("another arm is not, and one sentence says why", not works and not written and said.count(".") == 2 and "The arm was not moved" in said, said)
-    works, said, written = opened(FRESH, FRESH, drive=True)
-    check("nor one with factory settings, even if the file has them too", not works and not written and "never calibrated" in said, said)
+    works, said, written = open_arm(follower, CALIBRATION_BEFORE, drive=True)
+    check(
+        "another arm is not, and one sentence says why",
+        not works and not written and said.count(".") == 2 and "The arm was not moved" in said,
+        said,
+    )
+    works, said, written = open_arm(FACTORY_SETTINGS, FACTORY_SETTINGS, drive=True)
+    check(
+        "nor one with factory settings, even if the file has them too",
+        not works and not written and "never calibrated" in said,
+        said,
+    )
     for register in ("homing_offset", "range_min", "range_max"):
-        works, _, _ = opened({**OLD, "elbow_flex": {**OLD["elbow_flex"], register: OLD["elbow_flex"][register] + 1}}, OLD, drive=True)
+        works, _, _ = open_arm({
+            **CALIBRATION_BEFORE,
+            "elbow_flex": {
+                **CALIBRATION_BEFORE["elbow_flex"],
+                register: CALIBRATION_BEFORE["elbow_flex"][register] + 1,
+            },
+        }, CALIBRATION_BEFORE, drive=True)
         check(f"... nor one with a single other {register}", not works)
-    works, said, written = opened(follower, OLD, drive=False)
+    works, said, written = open_arm(follower, CALIBRATION_BEFORE, drive=False)
     check("reading an arm writes nothing to it", works and not written)
 
+
+def main() -> int:
+    ends = ends_of_leader()
+    whole = [*move_to_both_ends(), "", "y"]
+    leveled = [*move_to_both_ends(), "", *moves_to_level_pose(ends), "", "y "]
+
+    new = check_the_leader(ends, whole)
+    spin = check_that_the_same_numbers_are_sent(ends, new)
+    check_against_the_model()
+    check_an_arm_with_factory_settings(ends, leveled)
+    check_that_no_joint_counts_over_the_jump(spin)
+    others, short = check_joints_that_stop_short(ends, whole)
+    check_readings_that_are_lost_or_wrong(ends, whole, leveled)
+    check_a_range_without_the_rest_pose(ends, others)
+    check_the_table_in_a_terminal(ends, short, others)
+    check_an_end_three_degrees_early(ends)
+    check_old_files_that_are_spoiled(ends, leveled)
+    check_stopping_before_the_end(others, ends)
+    follower = check_the_follower(ends, whole)
+    check_servos_that_fail_at_a_write(ends, whole, leveled)
+    check_motors_that_hold_the_arm(ends, whole, others)
+    check_which_arm_may_be_driven(follower)
     if failures:
         print(f"\n{failures} checks FAILED.")
         return 1

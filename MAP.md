@@ -100,7 +100,7 @@ No arm:
     cmake -S simulator -B simulator/build && cmake --build simulator/build -j 4
     simulator/build/simulator                         # --help lists every option; SO101_HIDDEN=1 shows no window
     tests/turn.sh python3 tests/run_tests.py menu "traced view"    # the build and these suites; a wrong name lists them all
-    tests/turn.sh python3 tests/run_tests.py  # every suite, about fifteen minutes, no arm needed
+    tests/turn.sh python3 tests/run_tests.py  # every suite, about fifteen minutes, no arm needed; with --no-menu without most of those that run the simulator
 
 | Test | Covers |
 |---|---|
@@ -130,7 +130,7 @@ No arm:
 | `simulator/test_worlds.py [words]` | worlds in the real program: saving, opening, copying, renaming, deleting them, and the recordings of each |
 | `simulator/test_default_worlds.py [words]` | the worlds that come with the program, in the real one: the list, that both headings are in sight however many worlds there are, a copy without a name, Play and Reset, saving a copy with the original unchanged, that the arm gets at all it is to handle, and that it does what they are for: a block into the bin, all three things opened, a ball into the cup, a block over the wall, the dominoes pushed over, a block out of a tight spot, and a block handed over from one arm to the other, with the recordings that come along |
 | `simulator/test_play.py [words]` | physics in the real program: Play, Pause, Step, Reset, that a change resets it first, saving, and parts that fall, slide, tip and come to rest. With `--alone` only what measures speed, with `--shared` the rest, as `test_menu.py` |
-| `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos; the top of each says which. `test_calibrate.py`: the calibration, and that an arm is only driven with its own |
+| `streamer/test_*.py` | the scripts in `streamer/`, on pretend servos: `test_stream_angles.py` the sample format, replay, listen and the recorder's file; `test_replay_controls.py` pause, speed, loop and seek; `test_record_armed.py` that nothing is saved before "go"; `test_record_sliders.py` the speed limits and the way back to rest; `test_play_on_arm.py` playing on the arm; `test_drive_arm.py` the sliders on the arm; `test_calibrate.py` the calibration, and that an arm is only driven with its own; `test_demo.py` the recording that comes with the project |
 | `tests/test_turn.py` | `tests/turn.sh`, with which the chats take turns: two jobs at once, a measurement alone |
 
 ## Too big to read whole: search in them
