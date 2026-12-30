@@ -6,12 +6,9 @@
 #include <utility>
 
 namespace {
-
 using Triangle = std::array<Vec3, 3>;
 
-// Things that line up exactly have faces in the same plane, where nothing crosses anything although they are inside each
-// other. This moves one of them out of line. It is far less than what the solids are drawn in by.
-const Vec3 kOutOfLine{0.0000011, 0.0000008, 0.0000006};
+const Vec3 kNudgeOffSharedPlanesMetres{0.0000011, 0.0000008, 0.0000006};
 
 double along(Vec3 v, int axis) {
     return axis == 0 ? v.x : axis == 1 ? v.y : v.z;
@@ -32,18 +29,17 @@ Vec3 placeOf(const Mat4& m) {
     return {m.at(0, 3), m.at(1, 3), m.at(2, 3)};
 }
 
-struct Middle {
+struct CentredBox {
     Vec3 centre, half;
 };
 
-Middle middleOf(const Solid::Box& box) {
+CentredBox centredBoxOf(const Solid::Box& box) {
     const Vec3 low{box.low.x, box.low.y, box.low.z}, high{box.high.x, box.high.y, box.high.z};
     return {(low + high) * 0.5, (high - low) * 0.5};
 }
 
-// From solid a's frame into solid b's. The search runs in b's frame.
-struct Between {
-    Between(const PlacedSolid& a, const PlacedSolid& b, Vec3 moved)
+struct IntoFrameOfB {
+    IntoFrameOfB(const PlacedSolid& a, const PlacedSolid& b, Vec3 moved)
         : turnOfB(turnOf(b.worldFromSolid)) {
         const Turn turnOfA = turnOf(a.worldFromSolid);
         for (int i = 0; i < 3; ++i) turn.columns[i] = turnOfB.back(turnOfA.columns[i]);
@@ -56,14 +52,13 @@ struct Between {
 
     Vec3 operator()(Vec3 pointOfA) const { return turn * pointOfA + place; }
 
-    // How far the middles of two boxes are apart along the axes of b and then of a, and how far the boxes reach there.
-    void separations(const Middle& a, const Middle& b, double apart[6], double reach[6]) const {
-        const Vec3 between = (*this)(a.centre) - b.centre;
+    void measureAlongSeparatingAxes(const CentredBox& a, const CentredBox& b, double centreDistance[6], double reach[6]) const {
+        const Vec3 fromCentreOfBToA = (*this)(a.centre) - b.centre;
         const Vec3 aAlongB = size[0] * a.half.x + size[1] * a.half.y + size[2] * a.half.z;
         for (int axis = 0; axis < 3; ++axis) {
-            apart[axis] = along(between, axis);
+            centreDistance[axis] = along(fromCentreOfBToA, axis);
             reach[axis] = along(b.half, axis) + along(aAlongB, axis);
-            apart[3 + axis] = dot(between, turn.columns[axis]);
+            centreDistance[3 + axis] = dot(fromCentreOfBToA, turn.columns[axis]);
             reach[3 + axis] = along(a.half, axis) + dot(size[axis], b.half);
         }
     }
@@ -77,8 +72,8 @@ struct NodePair {
     uint32_t a, b;
 };
 
-double sizeOf(const Middle& middle) {
-    return middle.half.x + middle.half.y + middle.half.z;
+double sizeOf(const CentredBox& box) {
+    return box.half.x + box.half.y + box.half.z;
 }
 
 bool segmentCrosses(Vec3 p, Vec3 q, const Triangle& t) {
@@ -124,98 +119,100 @@ Triangle triangleOf(const Solid& solid, uint32_t index) {
     return {solid.corner(index, 0), solid.corner(index, 1), solid.corner(index, 2)};
 }
 
-Triangle triangleOf(const Solid& solid, uint32_t index, const Between& between) {
-    return {between(solid.corner(index, 0)), between(solid.corner(index, 1)), between(solid.corner(index, 2))};
+Triangle triangleOf(const Solid& solid, uint32_t index, const IntoFrameOfB& intoB) {
+    return {intoB(solid.corner(index, 0)), intoB(solid.corner(index, 1)), intoB(solid.corner(index, 2))};
 }
 
-// Calls look(node of a, node of b) for the pairs that are left to look at. It returns whether the pair has to be looked
-// into, and leaves(node of a, node of b) looks at the triangles of two leaves and returns whether that was enough.
-template <class Look, class Leaves>
-bool searchPairs(const Solid& a, const Solid& b, Look look, Leaves leaves) {
+template <class MayMeet, class LeavesMeet>
+bool searchTreePairs(const Solid& a, const Solid& b, MayMeet mayMeet, LeavesMeet leavesMeet) {
     std::vector<NodePair> toLookAt = {{0, 0}};
     while (!toLookAt.empty()) {
         const NodePair pair = toLookAt.back();
         toLookAt.pop_back();
         const Solid::Node nodeA = a.nodes()[pair.a], nodeB = b.nodes()[pair.b];
-        const Middle boxA = middleOf(a.boxes()[pair.a]), boxB = middleOf(b.boxes()[pair.b]);
-        if (!look(boxA, boxB)) continue;
-        const bool aIsLeaf = nodeA.triangleCount > 0, bIsLeaf = nodeB.triangleCount > 0;
+        const CentredBox boxA = centredBoxOf(a.boxes()[pair.a]), boxB = centredBoxOf(b.boxes()[pair.b]);
+        if (!mayMeet(boxA, boxB)) continue;
+        const bool aIsLeaf = nodeA.isLeaf(), bIsLeaf = nodeB.isLeaf();
         if (aIsLeaf && bIsLeaf) {
-            if (leaves(nodeA, nodeB)) return true;
+            if (leavesMeet(nodeA, nodeB)) return true;
             continue;
         }
         const bool cutsA = bIsLeaf || (!aIsLeaf && sizeOf(boxA) > sizeOf(boxB));
         for (uint32_t half = 0; half < 2; ++half) {
-            toLookAt.push_back(cutsA ? NodePair{nodeA.first + half, pair.b} : NodePair{pair.a, nodeB.first + half});
+            toLookAt.push_back(cutsA ? NodePair{nodeA.child(half), pair.b} : NodePair{pair.a, nodeB.child(half)});
         }
     }
     return false;
 }
 
-bool surfacesCross(const Solid& a, const Solid& b, const Between& between) {
-    const auto boxesMeet = [&](const Middle& boxA, const Middle& boxB) {
-        double apart[6], reach[6];
-        between.separations(boxA, boxB, apart, reach);
+bool surfacesCross(const Solid& a, const Solid& b, const IntoFrameOfB& intoB) {
+    const auto boxesMeet = [&](const CentredBox& boxA, const CentredBox& boxB) {
+        double centreDistance[6], reach[6];
+        intoB.measureAlongSeparatingAxes(boxA, boxB, centreDistance, reach);
         for (int i = 0; i < 6; ++i) {
-            if (std::fabs(apart[i]) > reach[i]) return false;
+            if (std::fabs(centreDistance[i]) > reach[i]) return false;
         }
         return true;
     };
     const auto trianglesOfLeavesCross = [&](const Solid::Node& nodeA, const Solid::Node& nodeB) {
-        for (uint32_t i = nodeA.first; i < nodeA.first + nodeA.triangleCount; ++i) {
-            const Triangle triangleA = triangleOf(a, i, between);
-            for (uint32_t k = nodeB.first; k < nodeB.first + nodeB.triangleCount; ++k) {
+        for (uint32_t i = nodeA.firstTriangle(); i < nodeA.endTriangle(); ++i) {
+            const Triangle triangleA = triangleOf(a, i, intoB);
+            for (uint32_t k = nodeB.firstTriangle(); k < nodeB.endTriangle(); ++k) {
                 if (trianglesCross(triangleA, triangleOf(b, k))) return true;
             }
         }
         return false;
     };
-    return searchPairs(a, b, boxesMeet, trianglesOfLeavesCross);
+    return searchTreePairs(a, b, boxesMeet, trianglesOfLeavesCross);
 }
 
 bool rayMeets(const Solid::Box& box, Vec3 from, Vec3 direction) {
-    const Middle middle = middleOf(box);
+    const CentredBox centred = centredBoxOf(box);
     double enters = 0, leaves = 1e300;
     for (int axis = 0; axis < 3; ++axis) {
         const double speed = 1 / along(direction, axis);
-        const double toCentre = (along(middle.centre, axis) - along(from, axis)) * speed;
-        const double half = along(middle.half, axis) * std::fabs(speed);
+        const double toCentre = (along(centred.centre, axis) - along(from, axis)) * speed;
+        const double half = along(centred.half, axis) * std::fabs(speed);
         enters = std::max(enters, toCentre - half);
         leaves = std::min(leaves, toCentre + half);
     }
     return enters <= leaves;
 }
 
-// How many more surfaces the ray leaves than it enters. It is 0 from outside, and in the hollow of a hollow thing.
-int surfacesAround(const Solid& solid, Vec3 from, Vec3 direction) {
-    int count = 0;
+enum RayCrossing { Enters = -1, Misses = 0, Leaves = 1 };
+
+RayCrossing crossingOf(const Triangle& t, Vec3 from, Vec3 direction) {
+    const Vec3 ab = t[1] - t[0], ac = t[2] - t[0], toFrom = from - t[0];
+    const Vec3 p = cross(direction, ac);
+    const double determinant = dot(ab, p);
+    if (determinant == 0) return Misses;
+    const double u = dot(toFrom, p) / determinant;
+    if (u < 0 || u > 1) return Misses;
+    const Vec3 q = cross(toFrom, ab);
+    const double v = dot(direction, q) / determinant;
+    const double distance = dot(ac, q) / determinant;
+    if (v < 0 || u + v > 1 || distance <= 0) return Misses;
+    return determinant < 0 ? Leaves : Enters;
+}
+
+int windingNumberAlongRay(const Solid& solid, Vec3 from, Vec3 direction) {
+    int leavesMinusEnters = 0;
     std::vector<uint32_t> toLookAt = {0};
     while (!toLookAt.empty()) {
         const uint32_t index = toLookAt.back();
         toLookAt.pop_back();
         if (!rayMeets(solid.boxes()[index], from, direction)) continue;
         const Solid::Node node = solid.nodes()[index];
-        if (node.triangleCount == 0) {
-            toLookAt.push_back(node.first);
-            toLookAt.push_back(node.first + 1);
+        if (!node.isLeaf()) {
+            toLookAt.push_back(node.child(0));
+            toLookAt.push_back(node.child(1));
             continue;
         }
-        for (uint32_t i = node.first; i < node.first + node.triangleCount; ++i) {
-            if (solid.isInOpenPiece(i)) continue;
-            const Triangle t = triangleOf(solid, i);
-            const Vec3 ab = t[1] - t[0], ac = t[2] - t[0], toFrom = from - t[0];
-            const Vec3 p = cross(direction, ac);
-            const double determinant = dot(ab, p);
-            if (determinant == 0) continue;
-            const double u = dot(toFrom, p) / determinant;
-            if (u < 0 || u > 1) continue;
-            const Vec3 q = cross(toFrom, ab);
-            const double v = dot(direction, q) / determinant;
-            if (v < 0 || u + v > 1 || dot(ac, q) / determinant <= 0) continue;
-            count += determinant < 0 ? 1 : -1;
+        for (uint32_t i = node.firstTriangle(); i < node.endTriangle(); ++i) {
+            if (!solid.isInOpenPiece(i)) leavesMinusEnters += crossingOf(triangleOf(solid, i), from, direction);
         }
     }
-    return count;
+    return leavesMinusEnters;
 }
 
 bool isInside(const Solid& solid, Vec3 point) {
@@ -223,11 +220,12 @@ bool isInside(const Solid& solid, Vec3 point) {
     for (int axis = 0; axis < 3; ++axis) {
         if (along(point, axis) < along(low, axis) || along(point, axis) > along(high, axis)) return false;
     }
-    // In odd directions, so that no ray runs along a face or through an edge. If the file has holes, most of them decide.
-    const Vec3 directions[3] = {{0.3571, 0.2143, 0.9092}, {-0.8713, 0.4219, -0.2507}, {0.2811, -0.9013, 0.3296}};
-    int inside = 0;
-    for (const Vec3& direction : directions) inside += surfacesAround(solid, point, direction) != 0;
-    return inside >= 2;
+    const Vec3 crookedDirections[3] = {{0.3571, 0.2143, 0.9092}, {-0.8713, 0.4219, -0.2507}, {0.2811, -0.9013, 0.3296}};
+    int raysSayingInside = 0;
+    for (const Vec3& direction : crookedDirections) {
+        if (windingNumberAlongRay(solid, point, direction) != 0) ++raysSayingInside;
+    }
+    return raysSayingInside >= 2;
 }
 
 template <class ToOther>
@@ -243,36 +241,35 @@ bool boxesAreApart(Vec3 lowA, Vec3 highA, Vec3 lowB, Vec3 highB) {
 }
 
 bool areInsideEachOther(const PlacedSolid& a, const PlacedSolid& b) {
-    const Between between(a, b, kOutOfLine);
-    const auto intoA = [&](Vec3 pointOfB) { return between.turn.back(pointOfB - between.place); };
-    return surfacesCross(*a.solid, *b.solid, between) || hasPieceInside(*a.solid, *b.solid, between) ||
+    const IntoFrameOfB intoB(a, b, kNudgeOffSharedPlanesMetres);
+    const auto intoA = [&](Vec3 pointOfB) { return intoB.turn.back(pointOfB - intoB.place); };
+    return surfacesCross(*a.solid, *b.solid, intoB) || hasPieceInside(*a.solid, *b.solid, intoB) ||
            hasPieceInside(*b.solid, *a.solid, intoA);
 }
 
-const double kPastTheEnd = 2;
+const double kNeverMeets = 2;
 
-// The first moment, as a share of the way, at which two boxes meet, or kPastTheEnd.
-double firstMeeting(const Between& between, const double speed[6], const Middle& a, const Middle& b, double until) {
-    double apart[6], reach[6];
-    between.separations(a, b, apart, reach);
+double shareOfWayWhenBoxesMeet(const IntoFrameOfB& intoB, const double speed[6], const CentredBox& a, const CentredBox& b, double until) {
+    double centreDistance[6], reach[6];
+    intoB.measureAlongSeparatingAxes(a, b, centreDistance, reach);
     double enters = 0, leaves = until;
     for (int i = 0; i < 6; ++i) {
         if (speed[i] == 0) {
-            if (std::fabs(apart[i]) > reach[i]) return kPastTheEnd;
+            if (std::fabs(centreDistance[i]) > reach[i]) return kNeverMeets;
             continue;
         }
         const double perSpeed = 1 / speed[i];
-        const double one = (-reach[i] - apart[i]) * perSpeed, other = (reach[i] - apart[i]) * perSpeed;
+        const double one = (-reach[i] - centreDistance[i]) * perSpeed, other = (reach[i] - centreDistance[i]) * perSpeed;
         enters = std::max(enters, std::min(one, other));
         leaves = std::min(leaves, std::max(one, other));
-        if (enters > leaves) return kPastTheEnd;
+        if (enters > leaves) return kNeverMeets;
     }
     return enters;
 }
 
 struct Meeting {
     double share;
-    Vec3 normal;  // Of the surface or the two edges that meet, on either side and not yet of length 1.
+    Vec3 unscaledNormal;
 };
 
 void meetPointWithFace(Vec3 point, Vec3 way, const Triangle& t, Meeting& first) {
@@ -282,9 +279,8 @@ void meetPointWithFace(Vec3 point, Vec3 way, const Triangle& t, Meeting& first) 
     const double toPlane = dot(t[0] - point, normal);
     double share = toPlane / speed;
     if (share < 0) {
-        // It can have been typed in to touch, and be behind the surface by a rounding error.
-        const double kRoundingMetres = 0.0000001;
-        const bool isRoundingError = speed < 0 && toPlane <= kRoundingMetres * length(normal);
+        const double kTypedRoundingErrorMetres = 0.0000001;
+        const bool isRoundingError = speed < 0 && toPlane <= kTypedRoundingErrorMetres * length(normal);
         if (!isRoundingError) return;
         share = 0;
     }
@@ -339,9 +335,7 @@ void meetTriangles(const Triangle& moving, Vec3 way, const Triangle& still, Meet
     }
 }
 
-// Whether a box and a triangle miss each other however far they go this way, as they are beside each other seen along it.
-// The box around a long slanted triangle is mostly empty, and without this a whole thing would be looked at in there.
-bool passBeside(Vec3 way, const Triangle& t, Vec3 centre, const Vec3 halfAxes[3]) {
+bool boxPassesBesideTriangle(Vec3 way, const Triangle& t, Vec3 centre, const Vec3 halfAxes[3]) {
     const double kSlackMetres = 1e-8;
     for (int i = 0; i < 3; ++i) {
         const Vec3 edge = t[(i + 1) % 3] - t[i];
@@ -362,12 +356,12 @@ enum class Search {
 
 void findMeeting(const PlacedSolid& moving, Vec3 wayInWorld, const PlacedSolid& still, Search search,
                  Meeting& firstInWorld) {
-    const Between between(moving, still, {});
-    const Vec3 way = between.turnOfB.back(wayInWorld);
+    const IntoFrameOfB intoB(moving, still, {});
+    const Vec3 way = intoB.turnOfB.back(wayInWorld);
     double speed[6];
     for (int axis = 0; axis < 3; ++axis) {
         speed[axis] = along(way, axis);
-        speed[3 + axis] = dot(way, between.turn.columns[axis]);
+        speed[3 + axis] = dot(way, intoB.turn.columns[axis]);
     }
     const Solid& a = *moving.solid;
     const Solid& b = *still.solid;
@@ -378,22 +372,30 @@ void findMeeting(const PlacedSolid& moving, Vec3 wayInWorld, const PlacedSolid& 
         NodePair pair;
     };
     const auto meetingOf = [&](NodePair pair) {
-        return firstMeeting(between, speed, middleOf(a.boxes()[pair.a]), middleOf(b.boxes()[pair.b]), first.share);
+        return shareOfWayWhenBoxesMeet(intoB, speed, centredBoxOf(a.boxes()[pair.a]), centredBoxOf(b.boxes()[pair.b]),
+                                       first.share);
     };
-    // One of the two nodes is a leaf, and all its triangles pass beside the box of the other.
-    const auto leafPassesBeside = [&](const Solid::Node& nodeA, const Middle& boxA, const Solid::Node& nodeB,
-                                      const Middle& boxB) {
-        const bool aIsLeaf = nodeA.triangleCount > 0;
+    const auto trianglesOfLeafPassBesideOtherBox = [&](const Solid::Node& nodeA, const CentredBox& boxA,
+                                                       const Solid::Node& nodeB, const CentredBox& boxB) {
+        const bool aIsLeaf = nodeA.isLeaf();
         const Solid::Node& leaf = aIsLeaf ? nodeA : nodeB;
-        const Vec3 axesOfA[3] = {between.turn.columns[0] * boxA.half.x, between.turn.columns[1] * boxA.half.y,
-                                 between.turn.columns[2] * boxA.half.z};
+        const Vec3 axesOfA[3] = {intoB.turn.columns[0] * boxA.half.x, intoB.turn.columns[1] * boxA.half.y,
+                                 intoB.turn.columns[2] * boxA.half.z};
         const Vec3 axesOfB[3] = {{boxB.half.x, 0, 0}, {0, boxB.half.y, 0}, {0, 0, boxB.half.z}};
-        for (uint32_t i = leaf.first; i < leaf.first + leaf.triangleCount; ++i) {
-            const bool passes = aIsLeaf ? passBeside(way, triangleOf(a, i, between), boxB.centre, axesOfB)
-                                        : passBeside(way, triangleOf(b, i), between(boxA.centre), axesOfA);
+        for (uint32_t i = leaf.firstTriangle(); i < leaf.endTriangle(); ++i) {
+            const bool passes = aIsLeaf ? boxPassesBesideTriangle(way, triangleOf(a, i, intoB), boxB.centre, axesOfB)
+                                        : boxPassesBesideTriangle(way, triangleOf(b, i), intoB(boxA.centre), axesOfA);
             if (!passes) return false;
         }
         return true;
+    };
+    const auto meetTrianglesOfLeaves = [&](const Solid::Node& nodeA, const Solid::Node& nodeB) {
+        for (uint32_t i = nodeA.firstTriangle(); i < nodeA.endTriangle(); ++i) {
+            const Triangle triangleA = triangleOf(a, i, intoB);
+            for (uint32_t k = nodeB.firstTriangle(); k < nodeB.endTriangle(); ++k) {
+                meetTriangles(triangleA, way, triangleOf(b, k), first);
+            }
+        }
     };
     std::vector<Candidate> toLookAt = {{meetingOf({0, 0}), {0, 0}}};
     while (!toLookAt.empty()) {
@@ -402,23 +404,18 @@ void findMeeting(const PlacedSolid& moving, Vec3 wayInWorld, const PlacedSolid& 
         if (candidate.enters >= first.share) continue;
         const NodePair pair = candidate.pair;
         const Solid::Node nodeA = a.nodes()[pair.a], nodeB = b.nodes()[pair.b];
-        const bool aIsLeaf = nodeA.triangleCount > 0, bIsLeaf = nodeB.triangleCount > 0;
+        const bool aIsLeaf = nodeA.isLeaf(), bIsLeaf = nodeB.isLeaf();
         if (aIsLeaf && bIsLeaf) {
-            for (uint32_t i = nodeA.first; i < nodeA.first + nodeA.triangleCount; ++i) {
-                const Triangle triangleA = triangleOf(a, i, between);
-                for (uint32_t k = nodeB.first; k < nodeB.first + nodeB.triangleCount; ++k) {
-                    meetTriangles(triangleA, way, triangleOf(b, k), first);
-                }
-            }
+            meetTrianglesOfLeaves(nodeA, nodeB);
             if (search == Search::Any && first.share < firstInWorld.share) break;
             continue;
         }
-        const Middle boxA = middleOf(a.boxes()[pair.a]), boxB = middleOf(b.boxes()[pair.b]);
-        if ((aIsLeaf || bIsLeaf) && leafPassesBeside(nodeA, boxA, nodeB, boxB)) continue;
+        const CentredBox boxA = centredBoxOf(a.boxes()[pair.a]), boxB = centredBoxOf(b.boxes()[pair.b]);
+        if ((aIsLeaf || bIsLeaf) && trianglesOfLeafPassBesideOtherBox(nodeA, boxA, nodeB, boxB)) continue;
         const bool cutsA = bIsLeaf || (!aIsLeaf && sizeOf(boxA) > sizeOf(boxB));
         Candidate halves[2];
         for (uint32_t half = 0; half < 2; ++half) {
-            const NodePair next = cutsA ? NodePair{nodeA.first + half, pair.b} : NodePair{pair.a, nodeB.first + half};
+            const NodePair next = cutsA ? NodePair{nodeA.child(half), pair.b} : NodePair{pair.a, nodeB.child(half)};
             halves[half] = {meetingOf(next), next};
         }
         const int nearer = halves[1].enters < halves[0].enters ? 1 : 0;
@@ -426,7 +423,7 @@ void findMeeting(const PlacedSolid& moving, Vec3 wayInWorld, const PlacedSolid& 
             if (halves[half].enters < first.share) toLookAt.push_back(halves[half]);
         }
     }
-    if (first.share < firstInWorld.share) firstInWorld = {first.share, between.turnOfB * first.normal};
+    if (first.share < firstInWorld.share) firstInWorld = {first.share, intoB.turnOfB * first.unscaledNormal};
 }
 
 std::optional<Contact> findContact(const Body& moving, Vec3 way, const Body& still, Search search) {
@@ -444,7 +441,7 @@ std::optional<Contact> findContact(const Body& moving, Vec3 way, const Body& sti
         }
     }
     if (first.share >= kWholeWay) return std::nullopt;
-    const Vec3 normal = normalize(first.normal);
+    const Vec3 normal = normalize(first.unscaledNormal);
     return Contact{first.share, dot(normal, way) > 0 ? normal * -1 : normal};
 }
 
@@ -521,16 +518,16 @@ bool meetsOnTheWay(const Body& moving, Vec3 way, const Body& still) {
     return findContact(moving, way, still, Search::Any).has_value();
 }
 
-double metresUntilPast(const Body& body, const Body& other, Vec3 direction) {
+double metresUntilPast(const Body& body, const Body& other, Vec3 unitDirection) {
     const auto reachOf = [&](const Body& thing, Vec3 toward) {
         const Vec3 middle = (thing.low + thing.high) * 0.5, half = (thing.high - thing.low) * 0.5;
         return dot(middle, toward) + std::fabs(toward.x) * half.x + std::fabs(toward.y) * half.y +
                std::fabs(toward.z) * half.z;
     };
     const double kGapMetres = 0.001;
-    const double surelyPast = reachOf(other, direction) + reachOf(body, direction * -1) + kGapMetres;
+    const double surelyPast = reachOf(other, unitDirection) + reachOf(body, unitDirection * -1) + kGapMetres;
     if (surelyPast <= 0) return 0;
     const std::optional<Contact> wayBack =
-        firstContact(body.movedBy(direction * surelyPast), direction * -surelyPast, other);
+        firstContact(body.movedBy(unitDirection * surelyPast), unitDirection * -surelyPast, other);
     return wayBack ? surelyPast * (1 - wayBack->shareOfWay) : 0;
 }

@@ -6,7 +6,6 @@
 #include <vector>
 
 namespace {
-
 struct Vertex {
     Vec3 position, normal;
 };
@@ -24,16 +23,14 @@ void addQuad(Mesh& mesh, const Vertex& a, const Vertex& b, const Vertex& c, cons
     addTriangle(mesh, a, c, d);
 }
 
-// One of so many places around, `inwards` from the outline, with its normal. They go round to the left when seen from above.
 using Outline = std::function<Vertex(double inwards, int place)>;
 
-const double kUsualEdgeRadius = 0.3;  // Of the wall.
+const double kEdgeRadiusOverWall = 0.3;
 
-// The surface goes from the middle of the bottom outwards, up the wall, over the rim, down inside and back to the middle.
 Mesh makeOpenAtTheTop(const Outline& outline, int places, Vec3 size, double wall, double rounding) {
     struct Step {
         double inwards, z;
-        double outward, up;  // Where the surface looks.
+        double normalOutward, normalUp;
     };
     const double bottom = -size.z / 2, top = size.z / 2;
     std::vector<std::vector<Step>> strips = {{{0, bottom + rounding, 1, 0}, {0, top - rounding, 1, 0}},
@@ -55,13 +52,13 @@ Mesh makeOpenAtTheTop(const Outline& outline, int places, Vec3 size, double wall
     const auto at = [&](const Step& step, int place) {
         Vertex vertex = outline(step.inwards, place);
         vertex.position.z = step.z;
-        vertex.normal = vertex.normal * step.outward + Vec3{0, 0, step.up};
+        vertex.normal = vertex.normal * step.normalOutward + Vec3{0, 0, step.normalUp};
         return vertex;
     };
     Mesh mesh;
     const auto add = [&](const Vertex& a, const Vertex& b, const Vertex& c) {
-        const bool isNothing = length(cross(b.position - a.position, c.position - a.position)) == 0;  // At a sharp corner.
-        if (!isNothing) addTriangle(mesh, a, b, c);
+        const bool hasNoArea = length(cross(b.position - a.position, c.position - a.position)) == 0;
+        if (!hasNoArea) addTriangle(mesh, a, b, c);
     };
     for (int place = 0; place < places; ++place) {
         for (const std::vector<Step>& strip : strips) {
@@ -80,11 +77,10 @@ Mesh makeOpenAtTheTop(const Outline& outline, int places, Vec3 size, double wall
     return mesh;
 }
 
-// Of a rectangle with round corners, each of them in so many steps.
-Outline roundedRectangle(double width, double depth, double cornerRadius, int steps) {
+Outline roundedRectangle(double width, double depth, double cornerRadius, int stepsPerCorner) {
     return [=](double inwards, int place) {
-        const int corner = place / (steps + 1) % 4;
-        const double angle = (corner + static_cast<double>(place % (steps + 1)) / steps) * M_PI / 2;
+        const int corner = place / (stepsPerCorner + 1) % 4;
+        const double angle = (corner + static_cast<double>(place % (stepsPerCorner + 1)) / stepsPerCorner) * M_PI / 2;
         const Vec3 outward{std::cos(angle), std::sin(angle), 0};
         const double left = std::max(inwards, cornerRadius), radius = std::max(cornerRadius - inwards, 0.0);
         const double x = corner == 0 || corner == 3 ? 1 : -1, y = corner < 2 ? 1 : -1;
@@ -98,29 +94,30 @@ Mesh makeRoundedSlab(Vec3 size, double cornerRadius, double edgeRadius) {
     const int kCornerSteps = 12, kEdgeSteps = 5, kPlaces = 4 * (kCornerSteps + 1);
     const Outline outline = roundedRectangle(size.x, size.y, cornerRadius, kCornerSteps);
     struct Ring {
-        double inwards, z, outward, up;
+        double inwards, z, normalOutward, normalUp;
     };
-    std::vector<Ring> rings;  // From the top down.
+    std::vector<Ring> ringsFromTop;
     for (const double side : {1.0, -1.0}) {
         for (int i = 0; i <= kEdgeSteps; ++i) {
             const double fromLevel = M_PI / 2 * (side > 0 ? i : kEdgeSteps - i) / kEdgeSteps;
             const double outward = std::sin(fromLevel), up = std::cos(fromLevel);
-            rings.push_back({edgeRadius * (1 - outward), side * (size.z / 2 - edgeRadius * (1 - up)), outward, side * up});
+            ringsFromTop.push_back({edgeRadius * (1 - outward), side * (size.z / 2 - edgeRadius * (1 - up)), outward, side * up});
         }
     }
     const auto at = [&](const Ring& ring, int place) {
         Vertex vertex = outline(ring.inwards, place % kPlaces);
         vertex.position.z = ring.z;
-        vertex.normal = vertex.normal * ring.outward + Vec3{0, 0, ring.up};
+        vertex.normal = vertex.normal * ring.normalOutward + Vec3{0, 0, ring.normalUp};
         return vertex;
     };
     Mesh mesh;
     for (int place = 0; place < kPlaces; ++place) {
-        addTriangle(mesh, {{0, 0, size.z / 2}, {0, 0, 1}}, at(rings.front(), place), at(rings.front(), place + 1));
-        for (size_t i = 0; i + 1 < rings.size(); ++i) {
-            addQuad(mesh, at(rings[i + 1], place), at(rings[i + 1], place + 1), at(rings[i], place + 1), at(rings[i], place));
+        addTriangle(mesh, {{0, 0, size.z / 2}, {0, 0, 1}}, at(ringsFromTop.front(), place), at(ringsFromTop.front(), place + 1));
+        for (size_t i = 0; i + 1 < ringsFromTop.size(); ++i) {
+            const Ring &above = ringsFromTop[i], &below = ringsFromTop[i + 1];
+            addQuad(mesh, at(below, place), at(below, place + 1), at(above, place + 1), at(above, place));
         }
-        addTriangle(mesh, {{0, 0, -size.z / 2}, {0, 0, -1}}, at(rings.back(), place + 1), at(rings.back(), place));
+        addTriangle(mesh, {{0, 0, -size.z / 2}, {0, 0, -1}}, at(ringsFromTop.back(), place + 1), at(ringsFromTop.back(), place));
     }
     mesh.low = size * -0.5;
     mesh.high = size * 0.5;
@@ -206,11 +203,11 @@ Mesh makeCup(Vec3 size, double wall) {
         const double wide = size.x / 2 - inwards, deep = size.y / 2 - inwards;
         return Vertex{{wide * x, deep * y, 0}, normalize({deep * x, wide * y, 0})};
     };
-    return makeOpenAtTheTop(outline, kPlaces, size, wall, kUsualEdgeRadius * wall);
+    return makeOpenAtTheTop(outline, kPlaces, size, wall, kEdgeRadiusOverWall * wall);
 }
 
 Mesh makeBin(Vec3 size, double wall, double cornerRadius) {
-    return makeBin(size, wall, cornerRadius, kUsualEdgeRadius * wall);
+    return makeBin(size, wall, cornerRadius, kEdgeRadiusOverWall * wall);
 }
 
 Mesh makeBin(Vec3 size, double wall, double cornerRadius, double edgeRadius) {
@@ -220,7 +217,8 @@ Mesh makeBin(Vec3 size, double wall, double cornerRadius, double edgeRadius) {
 
 Mesh joined(const std::vector<std::pair<Mesh, Mat4>>& meshes) {
     Mesh all;
-    all.low = {1e300, 1e300, 1e300}, all.high = all.low * -1;
+    all.low = {1e300, 1e300, 1e300};
+    all.high = all.low * -1;
     for (const auto& [mesh, place] : meshes) {
         const Vec3 origin = transformPoint(place, {});
         for (size_t v = 0; v < mesh.vertices.size(); v += kFloatsPerVertex) {
@@ -230,7 +228,8 @@ Mesh joined(const std::vector<std::pair<Mesh, Mat4>>& meshes) {
             for (double value : {position.x, position.y, position.z, normal.x, normal.y, normal.z}) {
                 all.vertices.push_back(static_cast<float>(value));
             }
-            all.low = minPerAxis(all.low, position), all.high = maxPerAxis(all.high, position);
+            all.low = minPerAxis(all.low, position);
+            all.high = maxPerAxis(all.high, position);
         }
     }
     return all;

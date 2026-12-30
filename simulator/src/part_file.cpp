@@ -13,8 +13,7 @@
 #include "scene_layout.h"
 
 namespace {
-
-const size_t kMostBytes = 400000000;  // A text file with the most triangles has fewer.
+const size_t kMostBytesEvenAsText = 400000000;
 const double kFarthestCorner = 1e6;
 
 std::string withThousandsApart(size_t number) {
@@ -52,11 +51,16 @@ std::string troubleOfSize(const std::string& beginning, size_t size) {
                    withThousandsApart(present) + " are there.";
         }
     }
-    if (size > kMostBytes) {
+    if (size > kMostBytesEvenAsText) {
         return "is too big: it has " + withThousandsApart(size / 1000000) + " MB, and " +
-               withThousandsApart(kMostBytes / 1000000) + " MB is the most. Make it simpler in a 3D program first.";
+               withThousandsApart(kMostBytesEvenAsText / 1000000) + " MB is the most. Make it simpler in a 3D program first.";
     }
     return "";
+}
+
+void cutOffNotesAfterTriangles(std::string& data) {
+    const std::optional<BinaryStl> binary = binaryStlWith(data, data.size());
+    if (binary && data.size() > binary->bytesPromised) data.resize(binary->bytesPromised);
 }
 
 std::string readTrouble(const std::filesystem::path& path, std::string& data) {
@@ -72,10 +76,7 @@ std::string readTrouble(const std::filesystem::path& path, std::string& data) {
     data.resize(size);
     file.read(&data[alreadyRead], static_cast<std::streamsize>(size - alreadyRead));
     data.resize(alreadyRead + static_cast<size_t>(file.gcount()));
-    if (const std::optional<BinaryStl> binary = binaryStlWith(data, data.size())) {
-        // Some programs write notes of their own at the end.
-        if (data.size() > binary->bytesPromised) data.resize(binary->bytesPromised);
-    }
+    cutOffNotesAfterTriangles(data);
     return "";
 }
 

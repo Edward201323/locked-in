@@ -15,7 +15,6 @@
 
 using MeshFiles = std::map<std::string, Mesh>;
 
-// An SO-101 as a thing in a scene. All that are in it share this one.
 struct RobotModel {
     struct Piece {
         int link;
@@ -24,22 +23,19 @@ struct RobotModel {
         bool isServo;
     };
 
-    // Waits for the solids if they are not done yet.
     const std::shared_ptr<const Solid>& solidOf(const Piece& piece) const { return solids.get().at(piece.meshPath); }
     bool solidsAreReady() const { return solids.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
     std::vector<Mat4> linkPoses(const std::vector<double>& joints) const;
 
     const Robot* robot = nullptr;
     std::vector<Piece> pieces;
-    std::vector<Vec3> baseOutline;     // What stands on the table. In the robot's own frame, as all else here.
-    std::vector<double> foldedJoints;  // At rest.
-    // Worked out beside the window's thread.
+    std::vector<Vec3> baseOutline;
+    std::vector<double> foldedJoints;
     std::shared_future<std::map<std::string, std::shared_ptr<const Solid>>> solids;
-    std::shared_future<ArmPieces> armPieces;  // For the physics.
+    std::shared_future<ArmPieces> armPieces;
 };
 
-// The robot and the meshes have to outlive it.
-std::shared_ptr<const RobotModel> makeRobotModel(const Robot& robot, const MeshFiles& meshes,
+std::shared_ptr<const RobotModel> makeRobotModel(const Robot& robotThatOutlivesModel, const MeshFiles& meshesThatOutliveModel,
                                                  const std::vector<double>& foldedJoints);
 
 std::vector<Mat4> inWorld(const Mat4& worldFromRobot, std::vector<Mat4> linkPoses);

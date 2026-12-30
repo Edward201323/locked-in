@@ -7,7 +7,6 @@
 #include "../styles/studio/geometry.h"
 
 namespace {
-
 bool isSame(Vec3 a, Vec3 b) {
     return a.x == b.x && a.y == b.y && a.z == b.z;
 }
@@ -35,7 +34,6 @@ const Body& PartBodies::bodyOf(const Part& part) {
                      Vec3{found->part.xMetres, found->part.yMetres, found->part.upMetres};
     if (isSame(way, {})) return found->body;
 
-    // The one as it was is kept too: things are often looked at before and after a move.
     KeptBody moved{part, found->armJoints, found->body.movedBy(way), found->usedAt};
     makeRoomFor(kept, kMostKept);
     kept.push_back(std::move(moved));

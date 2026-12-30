@@ -3,13 +3,12 @@
 #include "physics/material.h"
 #include "scene.h"
 
-// How a part shines and which pattern is in it. The color is the part's own, whatever it is made of.
 struct MaterialLook {
     double roughness = 0.45;
     double metallic = 0;
     Pattern pattern = Pattern::None;
-    double paleness = 0;  // The share of a pale blue, that of ice, that is mixed into the color.
-    Vec3 bareColor{};     // On the screen, of a table that is not painted. Table top has its own surface instead: linoleum on plywood.
+    double paleness = 0;
+    Vec3 bareColor{};
 };
 
 inline bool operator==(const MaterialLook& a, const MaterialLook& b) {
@@ -17,14 +16,12 @@ inline bool operator==(const MaterialLook& a, const MaterialLook& b) {
            a.paleness == b.paleness && length(a.bareColor - b.bareColor) == 0;
 }
 
-// What a part can be made of: how it behaves and how it looks. Metal is steel, and Plastic is a printed part, which is
-// half air. Tables and the floor leave bouncing and rolling to the thing that is on them.
 struct PartMaterial {
     const char* name;
     double densityKgPerM3;
     double friction;
-    double bounce;  // The share of its speed that a thing keeps.
-    double rollingResistance;  // A ball stays where it is on a slope that rises by less than this.
+    double bounce;
+    double rollingResistance;
     MaterialLook look{};
     bool isOnlyForTables = false;
 };

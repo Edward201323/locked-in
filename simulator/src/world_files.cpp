@@ -11,16 +11,13 @@
 namespace fs = std::filesystem;
 
 namespace {
-
-// Lists are sorted by time, and a copy is not newer than what it was made from.
-void copyFileWithTime(const fs::path& from, const fs::path& to, std::error_code& failed) {
+void copyFileKeepingItsTime(const fs::path& from, const fs::path& to, std::error_code& failed) {
     fs::copy_file(from, to, fs::copy_options::overwrite_existing, failed);
     if (failed) return;
     const fs::file_time_type writtenAt = fs::last_write_time(from, failed);
     if (!failed) fs::last_write_time(to, writtenAt, failed);
 }
 
-// Also takes along what another version of the program may have put there.
 bool copyAllIn(const fs::path& from, const fs::path& to, const std::atomic<bool>& cancelled, std::error_code& failed) {
     fs::create_directory(to, failed);
     fs::directory_iterator entry(from, failed);
@@ -31,7 +28,7 @@ bool copyAllIn(const fs::path& from, const fs::path& to, const std::atomic<bool>
         if (entry->is_directory(failed)) {
             if (!copyAllIn(entry->path(), to / name, cancelled, failed)) return false;
         } else if (!failed) {
-            copyFileWithTime(entry->path(), to / name, failed);
+            copyFileKeepingItsTime(entry->path(), to / name, failed);
         }
         if (failed) return false;
     }
@@ -44,10 +41,18 @@ std::string numbered(const std::string& name, int number) {
     return name.substr(0, kLongestSavedName - ending.size()) + ending;
 }
 
+fs::path unfinishedNameOf(const fs::path& path) {
+    return path.parent_path() / (kUnfinishedStart + path.filename().string());
+}
+
+void markAsSavedNow(const fs::path& world) {
+    std::error_code ignored;
+    fs::last_write_time(world / kSceneFile, fs::file_time_type::clock::now(), ignored);
+}
+
 using Bring = std::function<bool(const fs::path& from, const fs::path& to, std::string& error)>;
 
-// Goes on with the others when one cannot be brought.
-bool bringRecordings(const fs::path& from, const fs::path& to, const Bring& bring, std::string& error) {
+bool bringAsManyRecordingsAsPossible(const fs::path& from, const fs::path& to, const Bring& bring, std::string& error) {
     const std::vector<fs::path> recordings = recordingsIn(from);
     if (recordings.empty()) return true;
     std::error_code failed;
@@ -67,9 +72,9 @@ bool bringRecordings(const fs::path& from, const fs::path& to, const Bring& brin
 }
 
 bool copyRecording(const fs::path& from, const fs::path& to, std::string& error) {
-    const fs::path unfinished = to.parent_path() / (kUnfinishedStart + to.filename().string());
+    const fs::path unfinished = unfinishedNameOf(to);
     std::error_code failed, ignored;
-    copyFileWithTime(from, unfinished, failed);
+    copyFileKeepingItsTime(from, unfinished, failed);
     if (failed) error = failed.message();
     if (!failed && renameWithoutReplacing(unfinished, to, error)) return true;
     fs::remove(unfinished, ignored);
@@ -86,12 +91,12 @@ bool renameWithoutReplacing(const fs::path& from, const fs::path& to, std::strin
 }
 
 bool copyWorld(const fs::path& from, const fs::path& to, const std::atomic<bool>& cancelled, std::string& error) {
-    const fs::path unfinished = to.parent_path() / (kUnfinishedStart + to.filename().string());
+    const fs::path unfinished = unfinishedNameOf(to);
     std::error_code failed, ignored;
-    fs::remove_all(unfinished, ignored);  // Of a copy that was broken off.
+    fs::remove_all(unfinished, ignored);
     const bool isCopied = copyAllIn(from, unfinished, cancelled, failed);
     if (failed) error = failed.message();
-    fs::last_write_time(unfinished / kSceneFile, fs::file_time_type::clock::now(), ignored);  // The one saved last.
+    markAsSavedNow(unfinished);
     if (isCopied && renameWithoutReplacing(unfinished, to, error)) return true;
     fs::remove_all(unfinished, ignored);
     return false;
@@ -113,9 +118,9 @@ std::vector<fs::path> recordingsIn(const fs::path& folder) {
 }
 
 bool moveRecordings(const fs::path& from, const fs::path& to, std::string& error) {
-    return bringRecordings(from, to, renameWithoutReplacing, error);
+    return bringAsManyRecordingsAsPossible(from, to, renameWithoutReplacing, error);
 }
 
 bool copyRecordings(const fs::path& from, const fs::path& to, std::string& error) {
-    return bringRecordings(from, to, copyRecording, error);
+    return bringAsManyRecordingsAsPossible(from, to, copyRecording, error);
 }

@@ -8,13 +8,12 @@
 #include "scene.h"
 #include "stl.h"
 
-// The tracer's thread reads this list while the window's thread adds to it. It has to outlive every handle.
-// No index is given twice, as the styles keep what they made of a mesh by its index.
+// Never reuse an index: the styles keep what they made of a mesh by it, and would draw the old one.
+// The list must outlive every handle: one that is let go later would write into freed memory.
 class MeshList {
 public:
     int add(Mesh mesh);
 
-    // These stay in the list until the last copy of the handle is gone. A picture that is still being traced has one.
     MeshHandle addWhileUsed(Mesh mesh);
     MeshHandle addWhileUsed(std::shared_ptr<const ReadyMesh> mesh);
 

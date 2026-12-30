@@ -10,9 +10,7 @@
 #include "../openable_part.h"
 
 namespace {
-
-// Two solids are drawn in by this much together. With it between them the things themselves just touch.
-const double kTouchingMetres = 2 * Solid::kDrawnInMetres;
+const double kTouchingGapMetres = 2 * Solid::kDrawnInMetres;
 
 bool isSamePlace(const Part& a, const Part& b) {
     return a.xMetres == b.xMetres && a.yMetres == b.yMetres && a.upMetres == b.upMetres;
@@ -24,11 +22,25 @@ bool isSameThing(const Part& a, const Part& b) {
            isSame(a.sizeMetres, b.sizeMetres) && isSame(a.turnDegrees, b.turnDegrees) && isOpenAlike(a, b);
 }
 
-// How far its top goes up when it is made higher. What is open does not count, as nothing stands on that.
-double heightOf(const Part& part) {
+double heightWithTopShut(const Part& part) {
     Part shut = part;
     shut.opening.share = 0;
     return reachMetres(shut, {0, 0, 1}) + reachMetres(part, {0, 0, -1});
+}
+
+void moveLevelBy(Part& part, Vec3 way) {
+    part.xMetres += way.x;
+    part.yMetres += way.y;
+}
+
+void keepFrameInPlace(const Part& before, Part& part) {
+    const Vec3 down{0, 0, -1};
+    part.upMetres = before.upMetres + reachMetres(before, down) - reachMetres(part, down);
+    if (std::fabs(part.upMetres) < Solid::kDrawnInMetres) part.upMetres = 0;
+}
+
+void lowerRoomSoThatArmStaysInPlace(SceneLayout& layout, double rise) {
+    layout.floorZ -= rise;
 }
 
 double lowestOf(const Body& body) {
@@ -55,36 +67,70 @@ std::optional<Contact> nearestContact(const Body& body, Vec3 way, const std::vec
     return nearest;
 }
 
-// So much of the way that the two just touch where they meet.
 double shareUntilTouching(const Contact& contact, Vec3 way) {
     const double kFlattestMeeting = 1e-3;
     const double towards = std::max(-dot(contact.away, way), kFlattestMeeting * length(way));
-    return std::clamp(contact.shareOfWay - kTouchingMetres / towards, 0.0, 1.0);
+    return std::clamp(contact.shareOfWay - kTouchingGapMetres / towards, 0.0, 1.0);
 }
 
-// The part of a level way that does not go into any of the walls, which are given by their level normals.
-Vec3 alongWalls(Vec3 way, const std::vector<Vec3>& walls) {
+Vec3 levelWayAlongWalls(Vec3 way, const std::vector<Vec3>& wallNormals) {
     const auto isAllowed = [&](Vec3 v) {
         const double slack = -1e-9 * length(way);
-        return std::all_of(walls.begin(), walls.end(), [&](Vec3 normal) { return dot(v, normal) >= slack; });
+        return std::all_of(wallNormals.begin(), wallNormals.end(), [&](Vec3 normal) { return dot(v, normal) >= slack; });
     };
     if (isAllowed(way)) return way;
     Vec3 longest;
-    for (const Vec3& normal : walls) {
+    for (const Vec3& normal : wallNormals) {
         const Vec3 along = way - normal * dot(way, normal);
         if (length(along) > length(longest) && isAllowed(along)) longest = along;
     }
     return longest;
 }
 
-Rectangle rectangleOf(Vec3 low, Vec3 high) {
+AreaSeenFromAbove areaSeenFromAbove(Vec3 low, Vec3 high) {
     return {low.x, high.x, low.y, high.y};
 }
 
-Rectangle footprintOf(const Part& part) {
-    return Rectangle{-reachMetres(part, {-1, 0, 0}), reachMetres(part, {1, 0, 0}), -reachMetres(part, {0, -1, 0}),
+AreaSeenFromAbove footprintOf(const Part& part) {
+    return AreaSeenFromAbove{-reachMetres(part, {-1, 0, 0}), reachMetres(part, {1, 0, 0}), -reachMetres(part, {0, -1, 0}),
                      reachMetres(part, {0, 1, 0})}
         .movedBy(part.xMetres, part.yMetres);
+}
+
+struct FreePlaceCandidate {
+    double x, y, up, badness;
+};
+
+std::vector<FreePlaceCandidate> freePlaceCandidates(const SceneLayout& layout, PartShape shape, double nearX, double nearY,
+                                                    const Placement::Wishes& wishes) {
+    const int kStepsPerMetre = 100, kStepsToEachSide = 150;
+    std::vector<FreePlaceCandidate> candidates;
+    const auto consider = [&](double x, double y) {
+        const double kRatherOnTable = 10, kRatherGood = 100;
+        if (!kPartXMetres.holds(x) || !kPartYMetres.holds(y)) return;
+        const double up = shape == PartShape::Table ? 0 : groundUpAt(layout, x, y);
+        const bool isGood = !wishes.isGood || wishes.isGood(x, y);
+        const double badness = (up > 0 ? 0 : kRatherOnTable) + (isGood ? 0 : kRatherGood);
+        candidates.push_back({x, y, up, std::hypot(x - nearX, y - nearY) + badness});
+    };
+    consider(nearX, nearY);
+    for (int x = -kStepsToEachSide; x <= kStepsToEachSide; ++x) {
+        for (int y = -kStepsToEachSide; y <= kStepsToEachSide; ++y) {
+            consider(double(x) / kStepsPerMetre, double(y) / kStepsPerMetre);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const FreePlaceCandidate& a, const FreePlaceCandidate& b) { return a.badness < b.badness; });
+    return candidates;
+}
+
+bool isGroundLevelUnder(const AreaSeenFromAbove& foot, double up, const SceneLayout& layout) {
+    for (const double x : {foot.lowX, foot.highX}) {
+        for (const double y : {foot.lowY, foot.highY}) {
+            if (groundUpAt(layout, x, y) != up) return false;
+        }
+    }
+    return true;
 }
 
 }
@@ -224,21 +270,21 @@ Vec3 Placement::slide(const Body& body, const std::vector<const Part*>& inTheWay
 
     Vec3 done;
     Vec3 next = way;
-    std::vector<Vec3> walls;
+    std::vector<Vec3> wallNormals;
     for (int round = 0; round < kMostRounds && length(next) > kSmallestMoveMetres; ++round) {
         const std::optional<Contact> contact = nearestContact(body.movedBy(done), next, others);
         if (!contact) {
             done = done + next;
             next = way - done;
-            walls.clear();
+            wallNormals.clear();
             continue;
         }
         const Vec3 step = next * shareUntilTouching(*contact, next);
         done = done + step;
-        if (length(step) > kStillAtTheWallMetres) walls.clear();
+        if (length(step) > kStillAtTheWallMetres) wallNormals.clear();
         const Vec3 levelNormal{contact->away.x, contact->away.y, 0};
-        walls.push_back(length(levelNormal) > 0 ? normalize(levelNormal) : normalize(next * -1));
-        next = alongWalls(way - done, walls);
+        wallNormals.push_back(length(levelNormal) > 0 ? normalize(levelNormal) : normalize(next * -1));
+        next = levelWayAlongWalls(way - done, wallNormals);
     }
     return isFree(body.movedBy(done), inTheWay) ? done : Vec3{};
 }
@@ -282,8 +328,8 @@ Placement::StraightWay Placement::straightWay(const SceneLayout& layout, const P
         const std::optional<Contact> contact = firstContact(body, way, bodies_.bodyOf(*other));
         if (!contact) continue;
         Vec3 done = way * shareUntilTouching(*contact, way);
-        const Vec3 nearest = way * std::max(contact->shareOfWay - kTouchingMetres / length(way), 0.0);
-        const bool leavesGap = length(nearest - done) > kTouchingMetres;
+        const Vec3 nearest = way * std::max(contact->shareOfWay - kTouchingGapMetres / length(way), 0.0);
+        const bool leavesGap = length(nearest - done) > kTouchingGapMetres;
         if (leavesGap && isFree(body.movedBy(nearest), {other})) done = nearest;
         if (length(done) < length(longest.done)) longest = {done, other->id};
     }
@@ -301,8 +347,7 @@ std::optional<Part> Placement::steppedTo(const SceneLayout& layout, const Part& 
     if (rise > 0 && straightWay(layout, part, {0, 0, rise}).stoppedBy) return std::nullopt;
     Part there = part;
     there.upMetres += rise;
-    const Vec3 done = levelWay(layout, there, way);
-    there.xMetres += done.x, there.yMetres += done.y;
+    moveLevelBy(there, levelWay(layout, there, way));
     const StraightWay down = straightWay(layout, there, {0, 0, -there.upMetres});
     const double landedUp = std::max(there.upMetres + down.done.z, 0.0);
     const bool landsOnRobot = down.stoppedBy && layout.find(*down.stoppedBy)->robot;
@@ -320,9 +365,8 @@ std::optional<Part> Placement::steppedTo(const SceneLayout& layout, const Part& 
 Part Placement::dragged(const SceneLayout& layout, const Part& part, Vec3 way, const Drag& drag) {
     const double kDraggedOnMetres = 0.02, kClearanceMetres = 0.001;
     const auto levelOnly = [&] {
-        const Vec3 done = levelWay(layout, part, way);
         Part there = part;
-        there.xMetres += done.x, there.yMetres += done.y;
+        moveLevelBy(there, levelWay(layout, part, way));
         return there;
     };
     if (!drag.climbs) return levelOnly();
@@ -353,7 +397,7 @@ Placement::Landing Placement::landing(const SceneLayout& layout, Part part) {
         const StraightWay down = straightWay(layout, part, {0, 0, -part.upMetres});
         const double groundUp = groundUpAt(layout, part.xMetres, part.yMetres);
         part.upMetres = std::max(part.upMetres + down.done.z, 0.0);
-        if (std::fabs(part.upMetres - groundUp) < 2 * kTouchingMetres) part.upMetres = groundUp;
+        if (std::fabs(part.upMetres - groundUp) < 2 * kTouchingGapMetres) part.upMetres = groundUp;
         const bool landsOnRobot = down.stoppedBy && layout.find(*down.stoppedBy)->robot;
         return {part, landsOnRobot ? down.stoppedBy : std::nullopt, down.stoppedBy};
     }
@@ -366,7 +410,7 @@ Placement::Landing Placement::landingInside(const SceneLayout& layout, const Par
     const Landing there = landing(layout, part);
     const Part* const container = there.on ? layout.find(*there.on) : nullptr;
     if (!container || (container->shape != PartShape::Cup && container->shape != PartShape::Bin)) return there;
-    const double halfUp = container->upMetres + heightOf(*container) / 2;
+    const double halfUp = container->upMetres + heightWithTopShut(*container) / 2;
     const auto liesInside = [&](const Landing& landed) { return !landed.inTheWay && landed.part.upMetres < halfUp; };
     if (liesInside(there)) return there;
     for (int step = 1; step <= kSteps; ++step) {
@@ -374,7 +418,7 @@ Placement::Landing Placement::landingInside(const SceneLayout& layout, const Par
         Part nearer = part;
         nearer.xMetres += (container->xMetres - part.xMetres) * share;
         nearer.yMetres += (container->yMetres - part.yMetres) * share;
-        nearer.upMetres = halfUp + heightOf(*container) / 2;
+        nearer.upMetres = halfUp + heightWithTopShut(*container) / 2;
         const Landing landed = landing(layout, nearer);
         if (liesInside(landed)) return landed;
     }
@@ -387,7 +431,7 @@ bool Placement::standsOn(const Part& part, const Part& other) {
 
 bool Placement::standsOn(const Part& part, const Body& other) {
     const double kFlatPartsLieAboveMetres = 0.0003;
-    const double kNearEnoughMetres = 3 * kTouchingMetres;
+    const double kNearEnoughMetres = 3 * kTouchingGapMetres;
     const bool isFlat = part.stl && (isFlatAlong(part, 0) || isFlatAlong(part, 1) || isFlatAlong(part, 2));
     const double down = kNearEnoughMetres + (isFlat ? kFlatPartsLieAboveMetres : 0);
     const Body body = bodies_.bodyOf(part);
@@ -400,6 +444,13 @@ bool Placement::standsOnAnything(const SceneLayout& layout, const Part& part) {
            std::any_of(layout.parts.begin(), layout.parts.end(), [&](const Part& other) { return other.id != part.id && standsOn(part, other); });
 }
 
+double Placement::sinkingOfHangingBase(const SceneLayout& layout, const Part& before, const Part& after) {
+    const bool isResizedControl = isControl(before) && controlSizeOf(after) != controlSizeOf(before);
+    if (!isResizedControl || standsOnAnything(layout, before)) return 0;
+    const Vec3 down{0, 0, -1};
+    return reachMetres(after, down) - reachMetres(before, down);
+}
+
 SceneLayout Placement::withChanged(const SceneLayout& before, const Part& changed) {
     const Part& part = *before.find(changed.id);
     SceneLayout after = before;
@@ -409,33 +460,29 @@ SceneLayout Placement::withChanged(const SceneLayout& before, const Part& change
         return after;
     }
     const bool isTurned = length(changed.turnDegrees - part.turnDegrees) > 0;
-    double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightOf(changed) - heightOf(part);
-    const bool hangsByItsBase = isControl(part) && !isTurned && controlSizeOf(changed) != controlSizeOf(part) && !standsOnAnything(before, part);
-    if (hangsByItsBase) {
-        const Vec3 down{0, 0, -1};
-        const double sinks = reachMetres(changed, down) - reachMetres(part, down);
+    double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightWithTopShut(changed) - heightWithTopShut(part);
+    if (!isTurned) {
+        const double sinks = sinkingOfHangingBase(before, part, changed);
         after.find(changed.id)->upMetres -= sinks;
         rise -= sinks;
     }
     const double kSmallestRiseMetres = 1e-9;
     if (std::fabs(rise) < kSmallestRiseMetres) return after;
-    // What lies in a box or a cabinet stays where it is.
-    const double topHalfUp = isOpenable(part) ? part.upMetres + heightOf(part) / 2 : 0;
-    const auto standsOnTop = [&](const Part& other) { return other.upMetres >= topHalfUp && standsOn(other, part); };
+    const double leastUpOfWhatIsNotInside = isOpenable(part) ? part.upMetres + heightWithTopShut(part) / 2 : 0;
+    const auto standsOnTop = [&](const Part& other) {
+        return other.upMetres >= leastUpOfWhatIsNotInside && standsOn(other, part);
+    };
     for (const int id : carriedBy(before, changed.id, rise < 0, standsOnTop)) {
         Part& carried = *after.find(id);
         carried.upMetres += rise;
-        if (carried.followsArm) after.floorZ -= rise;  // The arm stays where it is, and the room goes the other way.
+        if (carried.followsArm) lowerRoomSoThatArmStaysInPlace(after, rise);
     }
     return after;
 }
 
 void Placement::openAndTakeAlong(const Part& before, const SceneLayout& layoutBefore, SceneLayout& after) {
     Part& part = *after.find(before.id);
-    // The frame stays where it is, although the lowest point may be another one now.
-    const Vec3 down{0, 0, -1};
-    part.upMetres = before.upMetres + reachMetres(before, down) - reachMetres(part, down);
-    if (std::fabs(part.upMetres) < Solid::kDrawnInMetres) part.upMetres = 0;
+    keepFrameInPlace(before, part);
     if (part.shape != PartShape::CabinetWithDrawer) return;
     const Mat4 place = worldFromPart(before, 0);
     const Vec3 way = transformPoint(place, movingPoseOf(part).position) - transformPoint(place, movingPoseOf(before).position);
@@ -443,7 +490,8 @@ void Placement::openAndTakeAlong(const Part& before, const SceneLayout& layoutBe
     const auto liesInDrawer = [&](const Part& other) { return standsOn(other, drawer); };
     for (const int id : carriedBy(layoutBefore, part.id, false, liesInDrawer)) {
         Part& carried = *after.find(id);
-        carried.xMetres += way.x, carried.yMetres += way.y, carried.upMetres = std::max(carried.upMetres + way.z, 0.0);
+        moveLevelBy(carried, way);
+        carried.upMetres = std::max(carried.upMetres + way.z, 0.0);
     }
 }
 
@@ -486,10 +534,9 @@ bool Placement::hangsInTheAir(const SceneLayout& layout, const Part& part) {
     });
 }
 
-// Seen from above, with all that its lid, its door or its drawer gets to.
-Rectangle Placement::roomFor(const Part& part) {
+AreaSeenFromAbove Placement::roomWithOpenings(const Part& part) {
     const Body& body = bodies_.bodyOf(part);
-    Rectangle room = rectangleOf(body.low, body.high);
+    AreaSeenFromAbove room = areaSeenFromAbove(body.low, body.high);
     for (const double share : {0.0, 0.25, 0.5, 0.75, 1.0}) {
         if (!isOpenable(part)) break;
         Part opened = part;
@@ -501,65 +548,44 @@ Rectangle Placement::roomFor(const Part& part) {
     return room;
 }
 
+Placement::TakenAreas Placement::areasTakenIn(const SceneLayout& layout) {
+    TakenAreas taken;
+    for (const Part& part : layout.parts) {
+        const Body body = bodies_.bodyOf(part);
+        const bool isLevelTable = part.shape == PartShape::Table && isTurnedOnlyAboutZ(part);
+        std::vector<AreaSeenFromAbove>& areas = isLevelTable ? taken.levelTables : taken.others;
+        for (const PlacedSolid& solid : body.solids) areas.push_back(areaSeenFromAbove(solid.low, solid.high));
+    }
+    return taken;
+}
+
 std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part, double nearX, double nearY, const Wishes& wishes) {
-    const int kStepsPerMetre = 100;
     const double kGapMetres = 0.01;
     const int kMostTries = 40;
     struct Room {
-        Rectangle whole, foot;
+        AreaSeenFromAbove whole, foot;
     };
     std::map<double, Room> roomWhenTurned;
     const auto roomNeeded = [&]() -> const Room& {
         const auto known = roomWhenTurned.find(part.turnDegrees.z);
         if (known != roomWhenTurned.end()) return known->second;
-        const Room room{roomFor(part).widenedBy(kGapMetres), footprintOf(part).widenedBy(kGapMetres)};
+        const Room room{roomWithOpenings(part).widenedBy(kGapMetres), footprintOf(part).widenedBy(kGapMetres)};
         return roomWhenTurned.insert({part.turnDegrees.z, room}).first->second;
     };
 
-    std::vector<Rectangle> tables;
-    std::vector<Rectangle> taken;
-    for (const Part& other : layout.parts) {
-        const Body body = bodies_.bodyOf(other);
-        const bool isGround = other.shape == PartShape::Table && isTurnedOnlyAboutZ(other);
-        std::vector<Rectangle>& list = isGround ? tables : taken;
-        for (const PlacedSolid& solid : body.solids) list.push_back(rectangleOf(solid.low, solid.high));
-    }
-
-    struct Candidate {
-        double x, y, up, badness;
-    };
-    std::vector<Candidate> candidates;
-    const auto consider = [&](double x, double y) {
-        const double kRatherOnTable = 10, kRatherGood = 100;
-        if (!kPartXMetres.holds(x) || !kPartYMetres.holds(y)) return;
-        const double up = part.shape == PartShape::Table ? 0 : groundUpAt(layout, x, y);
-        const double badness = (up > 0 ? 0 : kRatherOnTable) + (!wishes.isGood || wishes.isGood(x, y) ? 0 : kRatherGood);
-        candidates.push_back({x, y, up, std::hypot(x - nearX, y - nearY) + badness});
-    };
-    consider(nearX, nearY);
-    for (int x = -150; x <= 150; ++x) {
-        for (int y = -150; y <= 150; ++y) consider(double(x) / kStepsPerMetre, double(y) / kStepsPerMetre);
-    }
-    std::sort(candidates.begin(), candidates.end(),
-              [](const Candidate& a, const Candidate& b) { return a.badness < b.badness; });
-
+    const TakenAreas taken = areasTakenIn(layout);
     int tries = 0;
-    for (const Candidate& at : candidates) {
+    for (const FreePlaceCandidate& at : freePlaceCandidates(layout, part.shape, nearX, nearY, wishes)) {
         part.xMetres = part.yMetres = part.upMetres = 0;
         if (wishes.turnAt) part.turnDegrees.z = wishes.turnAt(at.x, at.y);
         const Room& needed = roomNeeded();
-        const Rectangle wholeThere = needed.whole.movedBy(at.x, at.y), footThere = needed.foot.movedBy(at.x, at.y);
-        const auto isInTheWay = [&](const Rectangle& other) { return other.overlaps(wholeThere); };
-        if (std::any_of(taken.begin(), taken.end(), isInTheWay)) continue;
-        const bool standsWhollyThere = [&] {
-            if (at.up == 0) return std::none_of(tables.begin(), tables.end(), isInTheWay);
-            for (const double x : {footThere.lowX, footThere.highX}) {
-                for (const double y : {footThere.lowY, footThere.highY}) {
-                    if (groundUpAt(layout, x, y) != at.up) return false;
-                }
-            }
-            return true;
-        }();
+        const AreaSeenFromAbove wholeThere = needed.whole.movedBy(at.x, at.y), footThere = needed.foot.movedBy(at.x, at.y);
+        const auto isInTheWay = [&](const AreaSeenFromAbove& other) { return other.overlaps(wholeThere); };
+        if (std::any_of(taken.others.begin(), taken.others.end(), isInTheWay)) continue;
+        const bool isOnFloor = at.up == 0;
+        const bool standsWhollyThere =
+            isOnFloor ? std::none_of(taken.levelTables.begin(), taken.levelTables.end(), isInTheWay)
+                      : isGroundLevelUnder(footThere, at.up, layout);
         if (!standsWhollyThere) continue;
         part.xMetres = at.x;
         part.yMetres = at.y;

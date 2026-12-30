@@ -3,7 +3,6 @@
 #include "shapes.h"
 
 namespace {
-
 using physics::kBarHandle;
 using physics::matrixOf;
 using physics::OpenableForm;
@@ -32,14 +31,14 @@ Mesh makeMovingPiece(const OpenableForm& form) {
     std::vector<Placed> parts = {slab(form.front.size, kCornerRadius, form.front.at)};
     if (form.drawer) parts.push_back(bin(*form.drawer, form.wall));
 
-    const double kInside = 0.001;  // So far they go into each other, or one could look between their round edges.
-    const double thick = kBarHandle.barThickness, end = kBarHandle.endThickness, high = kBarHandle.height + kInside;
+    const double kOverlapHidingRoundEdges = 0.001;
+    const double thick = kBarHandle.barThickness, end = kBarHandle.endThickness, high = kBarHandle.height + kOverlapHidingRoundEdges;
     const physics::Quat zToY = physics::turnAlong({-M_PI / 2, 0, 0});
     for (const int side : {-1, 1}) {
         const Pose at{{0, side * (kBarHandle.length - end) / 2, kBarHandle.height - high / 2}, {}};
         parts.push_back(slab({thick, end, high}, kCornerRadius, form.handle * at));
     }
     const Pose bar{{0, 0, kBarHandle.height - thick / 2}, zToY};
-    parts.push_back(slab({thick, thick, kBarHandle.length - 2 * end + 2 * kInside}, thick / 2, form.handle * bar));
+    parts.push_back(slab({thick, thick, kBarHandle.length - 2 * end + 2 * kOverlapHidingRoundEdges}, thick / 2, form.handle * bar));
     return joined(parts);
 }

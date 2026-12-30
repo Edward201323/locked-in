@@ -35,7 +35,8 @@ private:
     bool prepare(const std::string& name, std::string& error);
 
     const pathtracer::Settings& tracing_;
-    MeshList meshes_;  // Declared before startedStyles_: styles use the meshes and hold handles until they are destroyed.
+    // Declare it before startedStyles_: the styles use its meshes until they are destroyed.
+    MeshList meshes_;
     std::map<std::string, std::unique_ptr<Style>> startedStyles_;
     std::string name_;
     long frames_ = 0;

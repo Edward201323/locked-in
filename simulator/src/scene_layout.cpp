@@ -10,13 +10,14 @@
 #include "scene.h"
 
 namespace {
+const double kArmToMiddleOfTableMetres = 0.20;
 
 const Part kFirstTable = [] {
     Part table;
     table.name = "table";
     table.shape = PartShape::Table;
     table.sizeMetres = kNewTableMetres;
-    table.xMetres = 0.20;  // The arm stands near the edge, and what it reaches in front of it is on the table.
+    table.xMetres = kArmToMiddleOfTableMetres;
     table.isPainted = false;
     giveUsualMaterial(table);
     return table;
@@ -28,7 +29,8 @@ auto valuesOf(Vec3 v) {
 
 auto savedValuesOf(const Part& part) {
     return std::tuple_cat(
-        std::tie(part.name, part.shape, part.followsArm, part.joints, part.motorGoals, part.job.kind, part.job.recording, part.job.loops, part.keepsProportions, part.xMetres, part.yMetres,
+        std::tie(part.name, part.shape, part.followsArm, part.joints, part.motorGoals, part.job.kind,
+                 part.job.recording, part.job.loops, part.keepsProportions, part.xMetres, part.yMetres,
                  part.upMetres, part.color.hue, part.color.strength, part.color.brightness, part.isPainted, part.hasGrid,
                  part.isAnchored, part.densityKgPerM3, part.friction, part.bounce, part.look, part.opening.share,
                  part.opening.moves, part.opening.hingeSide, part.opening.color.hue, part.opening.color.strength,
@@ -119,8 +121,6 @@ double reachInPartsAxes(const Part& part, Vec3 direction) {
     }
 }
 
-// How much bigger or smaller the part may get with all its sides within the limits. A file's part can be thinner than
-// they say, and then it can still stay as it is.
 Range scaleRangeOf(const Part& part) {
     Range range{0, 1e9};
     for (int axis = 0; axis < 3; ++axis) {
@@ -130,7 +130,8 @@ Range scaleRangeOf(const Part& part) {
         range.low = std::max(range.low, allowed.low / side);
         range.high = std::min(range.high, allowed.high / side);
     }
-    range.low = std::min(range.low, 1.0);
+    const double kUnchanged = 1;
+    range.low = std::min(range.low, kUnchanged);
     return range;
 }
 
@@ -272,9 +273,9 @@ double reachMetres(const Part& part, Vec3 direction) {
 }
 
 Mat4 worldFromPart(const Part& part, double floorZ) {
-    const double kThinnestMetres = 0.0003;  // A flat part would lie in the surface itself, and flicker.
+    const double kLeastHeightAgainstFlickerMetres = 0.0003;
     double middleAboveLowest = reachMetres(part, {0, 0, -1});
-    if (part.shape == PartShape::Stl) middleAboveLowest = std::max(middleAboveLowest, kThinnestMetres);
+    if (part.shape == PartShape::Stl) middleAboveLowest = std::max(middleAboveLowest, kLeastHeightAgainstFlickerMetres);
     return translation({part.xMetres, part.yMetres, floorZ + part.upMetres + middleAboveLowest}) * turnOf(part);
 }
 
