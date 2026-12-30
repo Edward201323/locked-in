@@ -19,20 +19,27 @@ const SceneWithArm& startScene() {
 
 std::vector<double> folded() { return modelJointsFor(startScene().arm, kFoldedPose); }
 
-void writeRecording(const std::string& path, const std::vector<std::pair<double, Pose>>& way) {
+struct PoseAfter {
+    double secondsSincePrevious;
+    Pose pose;
+};
+
+void writeRecording(const std::string& path, const std::vector<PoseAfter>& way) {
+    const double kStartsAtUnixSeconds = 1796500000.0;
     std::ofstream file(path);
     file << "# so101-angles v1\n";
     const int kPerSecond = 120;
     int sequence = 0;
     for (size_t leg = 0; leg + 1 < way.size(); ++leg) {
-        const int samples = static_cast<int>(way[leg + 1].first * kPerSecond);
+        const Pose &from = way[leg].pose, &to = way[leg + 1].pose;
+        const int samples = static_cast<int>(way[leg + 1].secondsSincePrevious * kPerSecond);
         for (int i = leg ? 1 : 0; i <= samples; ++i) {
             const double share = (1 - std::cos(M_PI * i / samples)) / 2;
-            char line[200];
             Pose at;
-            for (int k = 0; k < kJointCount; ++k) at[k] = way[leg].second[k] + share * (way[leg + 1].second[k] - way[leg].second[k]);
+            for (int k = 0; k < kJointCount; ++k) at[k] = from[k] + share * (to[k] - from[k]);
+            char line[200];
             std::snprintf(line, sizeof line, "%d %.6f %.5f %.5f %.5f %.5f %.5f %.5f 0.000\n", sequence,
-                          1796500000.0 + static_cast<double>(sequence) / kPerSecond, at[0], at[1], at[2], at[3], at[4], at[5]);
+                          kStartsAtUnixSeconds + static_cast<double>(sequence) / kPerSecond, at[0], at[1], at[2], at[3], at[4], at[5]);
             file << line;
             ++sequence;
         }
@@ -147,31 +154,34 @@ void testRecordedMoves(const Recordings& recordings) {
     CHECK(RecordedMoves::from(recordings.pathOf("nowhere"), startScene().arm) == nullptr);
 }
 
-void testTogether(const Recordings& recordings) {
-    test("arm jobs: without physics three arms play three recordings at once, and each ends in the last pose of its own");
-    const SceneLayout layout = armsWith({playing("left"), playing("right"), playing("nod")});
-    const SceneLayout before = layout;
-    const std::pair<int, const char*> plays[] = {{kFollowerId, "left"}, {kSecondId, "right"}, {kThirdId, "nod"}};
-    {
-        Run run(layout, recordings, With::ArmsOnly);
-        CHECK(!run.physics.isOn() && run.physics.jobs.areOn());
-        run.go(0.5);
-        for (const auto& [id, name] : plays) CHECK(degreesApart(run.jointsOf(id), folded()) > 5);
-        run.go(6);
-        for (const auto& [id, name] : plays) {
-            const double off = degreesApart(run.jointsOf(id), lastOf(recordings, name));
-            CHECK_MSG(off < 1e-9, std::string(name) + " " + number(off));
-        }
-        run.physics.reset();
-        CHECK(!run.physics.jobs.areOn() && run.physics.robotJoints().empty() && !run.physics.armJoints() && layout == before);
-        for (const auto& [id, name] : plays) CHECK(run.jointsOf(id) == folded());
-    }
+const std::pair<int, const char*> kThreePlays[] = {{kFollowerId, "left"}, {kSecondId, "right"}, {kThirdId, "nod"}};
+SceneLayout threePlaying() { return armsWith({playing("left"), playing("right"), playing("nod")}); }
 
+void testThreeWithoutPhysics(const Recordings& recordings) {
+    test("arm jobs: without physics three arms play three recordings at once, and each ends in the last pose of its own");
+    const SceneLayout layout = threePlaying();
+    const SceneLayout before = layout;
+    Run run(layout, recordings, With::ArmsOnly);
+    CHECK(!run.physics.isOn() && run.physics.jobs.areOn());
+    run.go(0.5);
+    for (const auto& [id, name] : kThreePlays) CHECK(degreesApart(run.jointsOf(id), folded()) > 5);
+    run.go(6);
+    for (const auto& [id, name] : kThreePlays) {
+        const double off = degreesApart(run.jointsOf(id), lastOf(recordings, name));
+        CHECK_MSG(off < 1e-9, std::string(name) + " " + number(off));
+    }
+    run.physics.reset();
+    CHECK(!run.physics.jobs.areOn() && run.physics.robotJoints().empty() && !run.physics.armJoints() && layout == before);
+    for (const auto& [id, name] : kThreePlays) CHECK(run.jointsOf(id) == folded());
+}
+
+void testThreeWithPhysics(const Recordings& recordings) {
     test("arm jobs: with physics each of three arms ends where it ends when it plays alone");
+    const SceneLayout layout = threePlaying();
     Run together(layout, recordings, With::Physics);
     CHECK(together.physics.isPlaying());
     together.go(6);
-    for (const auto& [id, name] : plays) {
+    for (const auto& [id, name] : kThreePlays) {
         const SceneLayout alone = withOnlyJobOf(layout, id);
         Run run(alone, recordings, With::Physics);
         run.go(6);
@@ -179,13 +189,15 @@ void testTogether(const Recordings& recordings) {
         CHECK_MSG(apart < 0.05, std::string(name) + " " + number(apart));
         const double off = degreesApart(run.jointsOf(id), lastOf(recordings, name));
         CHECK_MSG(off < 6, std::string(name) + " " + number(off));
-        for (const auto& [other, itsName] : plays) {
+        for (const auto& [other, itsName] : kThreePlays) {
             if (other != id) CHECK(degreesApart(run.jointsOf(other), folded()) < 6);
         }
     }
     together.physics.reset();
     CHECK(together.physics.moved().empty() && together.physics.robotJoints().empty() && !together.physics.armJoints());
+}
 
+void testSameRecording(const Recordings& recordings) {
     test("arm jobs: two arms may play the same recording, and move alike");
     const SceneLayout alike = armsWith({playing("left"), playing("left")});
     Run same(alike, recordings, With::ArmsOnly);
@@ -199,14 +211,15 @@ void testStarting(const Recordings& recordings) {
     test("arm jobs: who stands elsewhere goes to where the recording starts first, and all recordings start together");
     SceneLayout layout = armsWith({playing("left"), playing("starts-up")});
     Run run(layout, recordings, With::ArmsOnly);
-    const double way = degreesApart(folded(), modelJointsFor(startScene().arm, kUp)) / 60;
+    const double kDegreesPerSecond = 60;
+    const double secondsToStart = degreesApart(folded(), modelJointsFor(startScene().arm, kUp)) / kDegreesPerSecond;
     std::vector<double> before = run.jointsOf(kSecondId);
-    for (double seconds = 0; seconds < way; seconds += kPictureSeconds) {
+    for (double seconds = 0; seconds < secondsToStart; seconds += kPictureSeconds) {
         run.physics.letTimePass(kPictureSeconds);
         const std::vector<double> now = run.jointsOf(kSecondId);
-        CHECK(degreesApart(now, before) < 60 * kPictureSeconds + 0.1);
+        CHECK(degreesApart(now, before) < kDegreesPerSecond * kPictureSeconds + 0.1);
         before = now;
-        if (seconds + 2 * kPictureSeconds < way) CHECK(degreesApart(run.jointsOf(kFollowerId), folded()) < 0.05);
+        if (seconds + 2 * kPictureSeconds < secondsToStart) CHECK(degreesApart(run.jointsOf(kFollowerId), folded()) < 0.05);
     }
     CHECK(degreesApart(before, modelJointsFor(startScene().arm, kUp)) < 1);
 
@@ -293,12 +306,37 @@ void testPhysicsAfterwards(const Recordings& recordings) {
     CHECK_NEAR(run.physics.jobs.seconds(), at + kPictureSeconds, 0.005);
 }
 
+struct PictureTimes {
+    double slowestMs = 0, meanMs = 0;
+};
+
+PictureTimes timesWhilePlayingDemo(const SceneLayout& layout) {
+    ScenePhysics physics;
+    physics.leadArm({folded(), false});
+    physics.jobs.beginUnlessOn(layout, folded(), startScene().arm, [](const std::string&) { return std::string(TEST_DEMO); });
+    physics.play(layout);
+    PictureTimes times;
+    double all = 0;
+    const int pictures = 45 * 60;
+    for (int picture = 0; picture < pictures; ++picture) {
+        const auto began = std::chrono::steady_clock::now();
+        physics.letTimePass(kPictureSeconds);
+        const double ms = secondsSince(began) * 1000;
+        times.slowestMs = std::max(times.slowestMs, ms);
+        all += ms;
+    }
+    times.meanMs = all / pictures;
+    return times;
+}
+
 }
 
 void testArmJobs(const std::string& folder) {
     const Recordings recordings(folder);
     testRecordedMoves(recordings);
-    testTogether(recordings);
+    testThreeWithoutPhysics(recordings);
+    testThreeWithPhysics(recordings);
+    testSameRecording(recordings);
     testStarting(recordings);
     testSliders(recordings);
     testSlidersAfterwards(recordings);
@@ -309,33 +347,19 @@ void testArmJobs(const std::string& folder) {
 void printTimesOfArmsAtWork() {
     const int kTimes = 3;
     std::printf("\nArms that all play the demo, with physics. The slowest 1/60 s, in ms, the best of %d runs, and the mean:\n", kTimes);
-    const auto demo = [](const std::string&) { return std::string(TEST_DEMO); };
     for (const bool isAnchored : {true, false}) {
         for (size_t arms = 1; arms <= 4; ++arms) {
             SceneLayout layout = armsWith(std::vector<ArmJob>(arms, playing("demo")));
             for (Part& part : layout.parts) {
                 if (part.robot) part.isAnchored = isAnchored;
             }
-            const double kNone = 1e9;
-            double leastSlowest = kNone, leastMean = kNone;
-            for (int time = 0; time < kTimes; ++time) {
-                ScenePhysics physics;
-                physics.leadArm({folded(), false});
-                physics.jobs.beginUnlessOn(layout, folded(), startScene().arm, demo);
-                physics.play(layout);
-                double slowest = 0, all = 0;
-                const int pictures = 45 * 60;
-                for (int picture = 0; picture < pictures; ++picture) {
-                    const auto began = std::chrono::steady_clock::now();
-                    physics.letTimePass(kPictureSeconds);
-                    const double ms = secondsSince(began) * 1000;
-                    slowest = std::max(slowest, ms);
-                    all += ms;
-                }
-                leastSlowest = std::min(leastSlowest, slowest);
-                leastMean = std::min(leastMean, all / pictures);
+            PictureTimes least = timesWhilePlayingDemo(layout);
+            for (int time = 1; time < kTimes; ++time) {
+                const PictureTimes times = timesWhilePlayingDemo(layout);
+                least.slowestMs = std::min(least.slowestMs, times.slowestMs);
+                least.meanMs = std::min(least.meanMs, times.meanMs);
             }
-            std::printf("  %zu %s  slowest %.2f  mean %.2f\n", arms, isAnchored ? "anchored" : "loose   ", leastSlowest, leastMean);
+            std::printf("  %zu %s  slowest %.2f  mean %.2f\n", arms, isAnchored ? "anchored" : "loose   ", least.slowestMs, least.meanMs);
         }
     }
 }

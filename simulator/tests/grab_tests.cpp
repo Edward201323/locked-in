@@ -15,6 +15,7 @@
 namespace {
 const double kPictureSeconds = 1.0 / 60;
 const int kArmId = 1, kThingId = 20;
+const int kLift = 1, kElbow = 2, kFlex = 3;
 
 const SceneWithArm& startScene() {
     static const SceneWithArm scene(true);
@@ -45,28 +46,36 @@ Vec3 shoulderInRoom() {
 struct Reach {
     double nearestMetres = 1, farthestMetres = 0;
 };
+bool isWithinSliders(const Pose& pose) {
+    const double kMarginRadians = 0.02;
+    const Sliders sliders;
+    for (int k = kLift; k <= kFlex; ++k) {
+        if (!(pose[k] > sliders.low[k] + kMarginRadians && pose[k] < sliders.high[k] - kMarginRadians)) return false;
+    }
+    return true;
+}
+
 Reach reachPointingDown(double tipsAboveTable) {
     const Arm& arm = startScene().arm;
-    const Sliders sliders;
-    const Mat4 base = worldFromPart(*startScene().layout.arm(), startScene().layout.floorZ);
+    const Part& armPart = *startScene().layout.arm();
+    const double floorZ = startScene().layout.floorZ;
+    const Mat4 base = worldFromPart(armPart, floorZ);
     const Vec3 shoulder = shoulderInRoom();
-    const double kEvery = 1.0;
+    const double kEveryDegrees = 1, kGripperToTipsMetres = 0.1055, kToleranceMetres = 0.003;
     Reach reach;
-    for (double lift = -100; lift <= 100; lift += kEvery) {
-        for (double elbow = -96; elbow <= 96; elbow += kEvery) {
+    for (double lift = -100; lift <= 100; lift += kEveryDegrees) {
+        for (double elbow = -96; elbow <= 96; elbow += kEveryDegrees) {
             Pose pose{};
-            pose[1] = lift * kRadiansPerDegree;
-            pose[2] = elbow * kRadiansPerDegree;
-            const std::vector<double> straight = modelJointsFor(arm, pose);
-            const double model = (straight[arm.jointMaps[1].modelJoint] + straight[arm.jointMaps[2].modelJoint]);
-            std::vector<double> joints = straight;
-            joints[arm.jointMaps[3].modelJoint] = M_PI / 2 - model;
-            pose[3] = poseValueFor(arm, 3, joints);
-            bool isWithin = true;
-            for (int k = 1; k < 4; ++k) isWithin &= pose[k] > sliders.low[k] + 0.02 && pose[k] < sliders.high[k] - 0.02;
-            if (!isWithin) continue;
+            pose[kLift] = lift * kRadiansPerDegree;
+            pose[kElbow] = elbow * kRadiansPerDegree;
+            std::vector<double> joints = modelJointsFor(arm, pose);
+            const double lowerArmLeans = joints[arm.jointMaps[kLift].modelJoint] + joints[arm.jointMaps[kElbow].modelJoint];
+            joints[arm.jointMaps[kFlex].modelJoint] = M_PI / 2 - lowerArmLeans;
+            pose[kFlex] = poseValueFor(arm, kFlex, joints);
+            if (!isWithinSliders(pose)) continue;
             const Mat4 gripper = base * forwardKinematics(arm.robot, joints)[arm.gripperLink];
-            if (std::fabs(gripper.at(2, 3) - 0.1055 - tipsAboveTable - startScene().layout.arm()->upMetres - startScene().layout.floorZ) > 0.003) continue;
+            const double tipsTooHigh = gripper.at(2, 3) - kGripperToTipsMetres - tipsAboveTable - armPart.upMetres - floorZ;
+            if (std::fabs(tipsTooHigh) > kToleranceMetres) continue;
             const double away = std::hypot(gripper.at(0, 3) - shoulder.x, gripper.at(1, 3) - shoulder.y);
             reach.nearestMetres = std::min(reach.nearestMetres, away);
             reach.farthestMetres = std::max(reach.farthestMetres, away);
@@ -84,7 +93,10 @@ const Reach& reachOver(double heightMetres) {
     return byCentimetre[static_cast<size_t>(std::ceil(heightMetres * 100 - 1e-9))];
 }
 
-double between(std::mt19937& random, double low, double high) { return low + (high - low) * (random() / 4294967296.0); }
+double between(std::mt19937& random, double low, double high) {
+    const double kRandomValues = 4294967296.0;
+    return low + (high - low) * (random() / kRandomValues);
+}
 
 bool touchesTheFoldedArm(const Part& thing) {
     const double kFreeMetres = 0.002;
@@ -98,10 +110,8 @@ bool touchesTheFoldedArm(const Part& thing) {
     return !placement.insideEachOther(both).empty();
 }
 
-Trial possibleTrial(unsigned seed) {
-    std::mt19937 random(seed);
-    Trial trial;
-    Part& thing = trial.thing;
+Part randomThing(std::mt19937& random) {
+    Part thing;
     thing.id = kThingId;
     const PartShape shapes[] = {PartShape::Box, PartShape::Ball, PartShape::Cylinder};
     thing.shape = shapes[random() % 3];
@@ -114,8 +124,19 @@ Trial possibleTrial(unsigned seed) {
     }
     giveUsualMaterial(thing);
     thing.upMetres = startScene().layout.arm()->upMetres;
-    if (thing.shape != PartShape::Ball && random() % 3 == 0) thing.turnDegrees = {90, 0, 0};
+    const bool liesOnItsSide = thing.shape != PartShape::Ball && random() % 3 == 0;
+    if (liesOnItsSide) thing.turnDegrees = {90, 0, 0};
     thing.turnDegrees.z = between(random, -180, 180);
+    return thing;
+}
+
+std::string millimetres(double metres) { return number(std::round(1000 * metres)); }
+
+Trial possibleTrial(unsigned seed) {
+    std::mt19937 random(seed);
+    Trial trial;
+    Part& thing = trial.thing;
+    thing = randomThing(random);
     const double high = thing.turnDegrees.x == 0 ? thing.sizeMetres.z : thing.sizeMetres.y;
     const Reach& reach = reachOver(high);
     const Vec3 shoulder = shoulderInRoom();
@@ -126,8 +147,8 @@ Trial possibleTrial(unsigned seed) {
         thing.xMetres = shoulder.x + away * std::cos(aside);
         thing.yMetres = shoulder.y + away * std::sin(aside);
     } while (touchesTheFoldedArm(thing));
-    trial.what = thing.name + " " + number(std::round(1000 * thing.sizeMetres.x)) + " x " + number(std::round(1000 * thing.sizeMetres.y)) +
-                 " x " + number(std::round(1000 * thing.sizeMetres.z)) + " mm, " + number(std::round(1000 * away)) + " mm away at " +
+    trial.what = thing.name + " " + millimetres(thing.sizeMetres.x) + " x " + millimetres(thing.sizeMetres.y) + " x " +
+                 millimetres(thing.sizeMetres.z) + " mm, " + millimetres(away) + " mm away at " +
                  number(std::round(aside / kRadiansPerDegree)) + " deg, turned " + number(std::round(thing.turnDegrees.x)) + ", " +
                  number(std::round(thing.turnDegrees.z));
     return trial;
@@ -149,7 +170,7 @@ Trial impossibleTrial(unsigned seed) {
         const double aside = std::atan2(thing.yMetres - shoulder.y, thing.xMetres - shoulder.x);
         thing.xMetres = shoulder.x + away * std::cos(aside);
         thing.yMetres = shoulder.y + away * std::sin(aside);
-        trial.what = "too far, " + number(std::round(1000 * away)) + " mm, " + trial.what;
+        trial.what = "too far, " + millimetres(away) + " mm, " + trial.what;
     }
     return trial;
 }
@@ -184,10 +205,11 @@ void liftAsWithTheBall(ScenePhysics& physics, const ArmCollision& collision, dou
         const int joint = arm.jointMaps[k].modelJoint;
         chain.push_back({joint, std::min(atLow[joint], atHigh[joint]), std::max(atLow[joint], atHigh[joint])});
     }
+    const int kIkSteps = 200;
     const auto depth = [&](const std::vector<double>& at) { return collision.penetrationWithMarginMetres(at); };
     const Vec3 tip = tipPosition(arm, forwardKinematics(arm.robot, joints));
     std::vector<double> goalJoints = joints;
-    solveIk(arm.robot, goalJoints, chain, arm.tipLink, tip + Vec3{0, 0, metres}, 200, depth);
+    solveIk(arm.robot, goalJoints, chain, arm.tipLink, tip + Vec3{0, 0, metres}, kIkSteps, depth);
     Pose goal = moved.pose;
     for (int k = 0; k < kIkJointCount; ++k) goal[k] = poseValueFor(arm, k, goalJoints);
     for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) {
@@ -197,40 +219,44 @@ void liftAsWithTheBall(ScenePhysics& physics, const ArmCollision& collision, dou
     }
 }
 
+void letTimePass(ScenePhysics& physics, double seconds) {
+    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) physics.letTimePass(kPictureSeconds);
+}
+
+double heightOfThing(const ScenePhysics& physics) { return physics.moved().at(kThingId).at(2, 3); }
+
 Outcome run(const Trial& trial) {
-    const double kLongestSeconds = 40;
+    const double kLongestSeconds = 40, kLiftMetres = 0.115;
     const SceneWithArm& scene = startScene();
     const SceneLayout layout = sceneWith(trial.thing);
     const ArmCollision collision(scene.arm, scene.meshes, layout);
     const std::vector<double> folded = modelJointsFor(scene.arm, kFoldedPose);
-    ArmCollision itself = collision;
-    itself.ignoreContactsAlreadyIn(forwardKinematics(scene.arm.robot, folded));
+    ArmCollision withoutOwnContacts = collision;
+    withoutOwnContacts.ignoreContactsAlreadyIn(forwardKinematics(scene.arm.robot, folded));
     ScenePhysics physics;
     physics.leadArm({folded, false});
     physics.play(layout);
-    for (int i = 0; i < 30; ++i) physics.letTimePass(kPictureSeconds);
+    letTimePass(physics, 0.5);
     const std::vector<double> before = *physics.armJoints();
-    const double at = physics.moved().at(kThingId).at(2, 3);
-    const auto selfDepth = [&](const std::vector<Mat4>& links) { return itself.selfPenetrationWithMarginMetres(links); };
+    const double heightBefore = heightOfThing(physics);
+    const auto selfDepth = [&](const std::vector<Mat4>& links) { return withoutOwnContacts.selfPenetrationWithMarginMetres(links); };
     Outcome outcome;
     outcome.said = physics.grab(*layout.arm(), kThingId, scene.arm, selfDepth);
     const double began = physics.seconds();
-    while (physics.grabbingOf(kArmId) && physics.grabbingOf(kArmId)->grab.isMoving() && physics.seconds() < began + kLongestSeconds) {
-        physics.letTimePass(kPictureSeconds);
-    }
+    const auto isGrabbing = [&] { return physics.grabbingOf(kArmId) && physics.grabbingOf(kArmId)->grab.isMoving(); };
+    while (isGrabbing() && physics.seconds() < began + kLongestSeconds) physics.letTimePass(kPictureSeconds);
     outcome.seconds = physics.seconds() - began;
     const Grabbing* const grabbing = physics.grabbingOf(kArmId);
     if (grabbing && outcome.said.empty()) outcome.said = grabbing->grab.whatWentWrong();
     const bool isHeld = grabbing && grabbing->grab.doing() == Grab::Doing::Holding;
     if (isHeld) {
-        const double now = physics.moved().at(kThingId).at(2, 3);
-        liftAsWithTheBall(physics, itself, at + 0.115 - now, 3);
-        for (int i = 0; i < 180; ++i) physics.letTimePass(kPictureSeconds);
+        liftAsWithTheBall(physics, withoutOwnContacts, heightBefore + kLiftMetres - heightOfThing(physics), 3);
+        letTimePass(physics, 3);
         outcome.isHeld = physics.grabbingOf(kArmId)->grab.doing() == Grab::Doing::Holding;
     } else if (!trial.isPossible) {
-        for (int i = 0; i < 60; ++i) physics.letTimePass(kPictureSeconds);
+        letTimePass(physics, 1);
     }
-    outcome.liftedMetres = physics.moved().at(kThingId).at(2, 3) - at;
+    outcome.liftedMetres = heightOfThing(physics) - heightBefore;
     outcome.armMovedDegrees = degreesApart(before, *physics.armJoints());
     return outcome;
 }
@@ -239,12 +265,7 @@ struct Count {
     int right = 0, of = 0;
 };
 
-std::pair<Count, Count> runAll(int things, int impossible, unsigned seed, bool tellsMore) {
-    std::vector<Trial> trials;
-    for (int i = 0; i < things; ++i) trials.push_back(possibleTrial(seed * 1000 + i));
-    for (int i = 0; i < impossible; ++i) trials.push_back(impossibleTrial(seed * 1000 + i));
-    startScene();
-    reachOver(0.05);
+std::vector<Outcome> outcomesOf(const std::vector<Trial>& trials) {
     std::vector<Outcome> outcomes(trials.size());
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
@@ -255,18 +276,31 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed, bool t
         });
     }
     for (std::thread& thread : threads) thread.join();
+    return outcomes;
+}
+
+bool isAsItShouldBe(const Trial& trial, const Outcome& outcome) {
+    if (trial.isPossible) return outcome.isHeld && outcome.liftedMetres > 0.1;
+    return !outcome.said.empty() && outcome.seconds == 0 && outcome.armMovedDegrees < 0.1;
+}
+
+std::pair<Count, Count> runAll(int things, int impossible, unsigned seed) {
+    std::vector<Trial> trials;
+    for (int i = 0; i < things; ++i) trials.push_back(possibleTrial(seed * 1000 + i));
+    for (int i = 0; i < impossible; ++i) trials.push_back(impossibleTrial(seed * 1000 + i));
+    const std::vector<Outcome> outcomes = outcomesOf(trials);
     Count held, refused;
     for (size_t i = 0; i < trials.size(); ++i) {
         const Trial& trial = trials[i];
         const Outcome& outcome = outcomes[i];
-        const bool isRight = trial.isPossible ? outcome.isHeld && outcome.liftedMetres > 0.1
-                                              : !outcome.said.empty() && outcome.seconds == 0 && outcome.armMovedDegrees < 0.1;
+        const bool isRight = isAsItShouldBe(trial, outcome);
         Count& count = trial.isPossible ? held : refused;
         ++count.of;
         count.right += isRight;
-        if (isRight && !tellsMore) continue;
-        std::printf("%s %s | %s: held %d, lifted %.0f mm, %.1f s, arm moved %.1f deg. %s\n", isRight ? "ok  " : "NOT ", number(static_cast<double>(i)).c_str(),
-                    trial.what.c_str(), outcome.isHeld, 1000 * outcome.liftedMetres, outcome.seconds, outcome.armMovedDegrees, outcome.said.c_str());
+        if (isRight) continue;
+        std::printf("NOT  %s | %s: held %d, lifted %.0f mm, %.1f s, arm moved %.1f deg. %s\n", number(static_cast<double>(i)).c_str(),
+                    trial.what.c_str(), outcome.isHeld, 1000 * outcome.liftedMetres, outcome.seconds, outcome.armMovedDegrees,
+                    outcome.said.c_str());
     }
     return {held, refused};
 }
@@ -275,16 +309,17 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed, bool t
 
 void testGrab() {
     test("grab: it takes hold of things that lie around it, and says no to those it can't take");
-    const auto [held, refused] = runAll(200, 50, 1, false);
+    const auto [held, refused] = runAll(200, 50, 1);
     CHECK_MSG(held.right * 100 >= held.of * 95, std::to_string(held.right) + " of " + std::to_string(held.of));
     CHECK_MSG(refused.right == refused.of, std::to_string(refused.right) + " of " + std::to_string(refused.of));
 }
 
 int runGrabTrials(int things, int impossible, unsigned seed) {
     for (const double high : {0.02, 0.05}) {
-        std::printf("Things %.0f cm high lie from %.0f to %.0f mm away from the shoulder.\n", 100 * high, 1000 * reachOver(high).nearestMetres, 1000 * reachOver(high).farthestMetres);
+        std::printf("Things %.0f cm high lie from %.0f to %.0f mm away from the shoulder.\n", 100 * high,
+                    1000 * reachOver(high).nearestMetres, 1000 * reachOver(high).farthestMetres);
     }
-    const auto [held, refused] = runAll(things, impossible, seed, false);
+    const auto [held, refused] = runAll(things, impossible, seed);
     std::printf("%d of %d were lifted 10 cm and held. %d of %d others got a no, and the arm stood still.\n", held.right, held.of, refused.right,
                 refused.of);
     return held.right * 100 >= held.of * 95 && refused.right == refused.of ? 0 : 1;
@@ -293,6 +328,7 @@ int runGrabTrials(int things, int impossible, unsigned seed) {
 void printWhereGrabReaches() {
     for (const double tipsAboveTable : {0.0025, 0.01, 0.03, 0.05, 0.09}) {
         const Reach reach = reachPointingDown(tipsAboveTable);
-        std::printf("tips %.1f cm above the table: from %.0f to %.0f mm away from the shoulder\n", 100 * tipsAboveTable, 1000 * reach.nearestMetres, 1000 * reach.farthestMetres);
+        std::printf("tips %.1f cm above the table: from %.0f to %.0f mm away from the shoulder\n", 100 * tipsAboveTable,
+                    1000 * reach.nearestMetres, 1000 * reach.farthestMetres);
     }
 }
