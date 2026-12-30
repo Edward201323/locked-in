@@ -53,8 +53,11 @@ void say(const std::string& name, const std::vector<Outcome>& all, int from, dou
     int named = 0, thingsThrown = 0;
     std::vector<double> values;
     for (size_t i = 0; i < all.size(); ++i) {
-        sum += all[i].count, most = std::max(most, all[i].value), mostOther = std::max(mostOther, all[i].other);
-        stillInside += all[i].inside, thingsThrown += all[i].other > kThrown;
+        sum += all[i].count;
+        most = std::max(most, all[i].value);
+        mostOther = std::max(mostOther, all[i].other);
+        stillInside += all[i].inside;
+        thingsThrown += all[i].other > kThrown;
         both += all[i].inside > 0 && all[i].count > 0;
         values.push_back(all[i].value);
         if (all[i].count > 0 && named++ < 8) seeds += " " + std::to_string(from + i);
@@ -279,7 +282,8 @@ Outcome judged(World& world, const std::vector<int>& armBodies, const std::vecto
             isInItself |= touch.gapMetres < -0.002 && isIn(touch.bodyA) && isIn(touch.bodyB);
         }
         const double arm = falling ? falling->speedBeyondIt() : fastestOf(world, watchedArm, false), thing = fastestOf(world, watchedThings, true);
-        outcome.value = std::max(outcome.value, arm), outcome.other = std::max(outcome.other, thing);
+        outcome.value = std::max(outcome.value, arm);
+        outcome.other = std::max(outcome.other, thing);
         if (look.prints) {
             std::printf("%4ld arm %8.4f thing %8.4f gap %8.2f mm", i, arm, thing,
                         things.empty() ? 0 : gapBetween(world, armBodies, things) * 1000);
@@ -428,8 +432,10 @@ Outcome lidShuts(int seed, double speed, bool isFrameAnchored, const Look& look)
         frame.motion = isFrameAnchored ? Motion::Still : Motion::Free;
         frame.pose = {{0, 0, size.z / 2}, {}};
         HingePlan hinge = plan.hinge;
-        hinge.bodyA = world.add(frame), hinge.bodyB = world.add(plan.moving);
-        hinge.angle = random.between(0.3, 1) * form.highest, hinge.speed = -speed / size.x;
+        hinge.bodyA = world.add(frame);
+        hinge.bodyB = world.add(plan.moving);
+        hinge.angle = random.between(0.3, 1) * form.highest;
+        hinge.speed = -speed / size.x;
         world.addHinge(hinge);
         const double across = random.between(0.008, 0.03), longer = across * random.between(0.5, 2);
         const int kind = static_cast<int>(random.between(0, 3));
@@ -512,7 +518,10 @@ Outcome gripsBlock(int seed, double metresInJaw, bool isInBoth, const Look& look
                 if (arm.hingeOfJoint[joint] >= 0) world.setGoal(arm.hingeOfJoint[joint], {joints[joint], 0});
             }
             world.step();
-            if (seconds < 0.5) outcome.value = std::max(outcome.value, fastestOf(world, watched, false)), outcome.other = std::max(outcome.other, fastestOf(world, watched, true));
+            if (seconds < 0.5) {
+                outcome.value = std::max(outcome.value, fastestOf(world, watched, false));
+                outcome.other = std::max(outcome.other, fastestOf(world, watched, true));
+            }
             if (look.prints && i % (i < 24 ? 1 : 24) == 0) {
                 const Vec3 now = world.pose(block).position;
                 std::printf("%4ld block %7.2f %7.2f %7.2f mm, jaw %7.4f, to arm %6.2f mm", i, (now.x - placed.position.x) * 1000, (now.y - placed.position.y) * 1000,

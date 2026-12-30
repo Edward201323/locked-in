@@ -131,7 +131,10 @@ Vec3 Shape::farthestOf(Vec3 halves, const std::vector<Vec3>& points, Vec3 d) con
             double most = -1e300;
             for (size_t i = 0; i < points.size(); ++i) {
                 const double along = dot(points[i], d);
-                if (along > most) most = along, best = i;
+                if (along > most) {
+                    most = along;
+                    best = i;
+                }
             }
             return points[best];
         }

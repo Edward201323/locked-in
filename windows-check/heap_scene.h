@@ -36,7 +36,9 @@ inline physics::BodyPlan planOf(const HeapThing& thing) {
     if (thing.kind == "cylinder") plan = physics::bodyOf(physics::cylinder(thing.size), {}, material);
     if (thing.kind == "box") plan = physics::bodyOf(physics::box(thing.size), {}, material);
     if (thing.kind == "wall") plan = physics::bodyOf(physics::box(thing.size), {}, material, physics::Motion::Still);
-    plan.pose = thing.pose, plan.velocity = thing.velocity, plan.spin = thing.spin;
+    plan.pose = thing.pose;
+    plan.velocity = thing.velocity;
+    plan.spin = thing.spin;
     return plan;
 }
 

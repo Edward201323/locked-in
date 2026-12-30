@@ -101,7 +101,8 @@ private:
         });
         build(first, count / 2);
         const int second = build(first + count / 2, count - count / 2);
-        nodes_[index].count = 0, nodes_[index].second = second;
+        nodes_[index].count = 0;
+        nodes_[index].second = second;
         return index;
     }
 
@@ -110,12 +111,18 @@ private:
         for (int i = node.first; i < node.first + node.count; ++i) {
             const Vec3 point = nearestOn(triangles_[i], p);
             const double squared = dot(point - p, point - p);
-            if (squared < least) least = squared, nearest = point;
+            if (squared < least) {
+                least = squared;
+                nearest = point;
+            }
         }
         if (node.count > 0) return;
         int near = index + 1, far = node.second;
         double toNear = nodes_[near].bounds.squaredWayTo(p), toFar = nodes_[far].bounds.squaredWayTo(p);
-        if (toFar < toNear) std::swap(near, far), std::swap(toNear, toFar);
+        if (toFar < toNear) {
+            std::swap(near, far);
+            std::swap(toNear, toFar);
+        }
         if (toNear < least) lookFor(near, p, least, nearest);
         if (toFar < least) lookFor(far, p, least, nearest);
     }
@@ -127,7 +134,8 @@ private:
         for (int axis = 0; axis < 3; ++axis) {
             const double low = (alongAxis(node.bounds.low, axis) - alongAxis(from, axis)) * alongAxis(perAxis, axis);
             const double high = (alongAxis(node.bounds.high, axis) - alongAxis(from, axis)) * alongAxis(perAxis, axis);
-            enters = std::max(enters, std::min(low, high)), leaves = std::min(leaves, std::max(low, high));
+            enters = std::max(enters, std::min(low, high));
+            leaves = std::min(leaves, std::max(low, high));
         }
         const double kRounding = 1e-12;
         if (enters > leaves + kRounding) return;
@@ -303,7 +311,8 @@ public:
         const std::vector<Plane> others = planesThroughWorst(part);
         const auto isCutBy = [&](const std::vector<Plane>& some, bool mayBeThin) { return cutByBestOf(some, mayBeThin, part, oneSide, otherSide); };
         if (!isCutBy(planes, false) && !isCutBy(others, false) && !isCutBy(planes, true) && !isCutBy(others, true)) return false;
-        findWorst(oneSide), findWorst(otherSide);
+        findWorst(oneSide);
+        findWorst(otherSide);
         return true;
     }
 
@@ -338,10 +347,15 @@ private:
             below.cuts = over.cuts = part.cuts;
             below.cuts.push_back(plane);
             over.cuts.push_back({plane.normal * -1, -plane.offset});
-            findHull(below), findHull(over);
+            findHull(below);
+            findHull(over);
             if (!mayBeThin && (isThin(below, plane.normal) || isThin(over, plane.normal))) continue;
             const double badness = below.freeRoom * below.freeRoom + over.freeRoom * over.freeRoom;
-            if (badness < least) least = badness, oneSide = std::move(below), otherSide = std::move(over);
+            if (badness < least) {
+                least = badness;
+                oneSide = std::move(below);
+                otherSide = std::move(over);
+            }
         }
         return least < kNever;
     }
@@ -360,7 +374,8 @@ private:
         for (int k = 0; k < 3; ++k) {
             high[k] = above(plane, triangle[k]);
             if (std::fabs(high[k]) < rounding_) high[k] = 0;
-            countOver += high[k] > 0, countBelow += high[k] < 0;
+            countOver += high[k] > 0;
+            countBelow += high[k] < 0;
         }
         if (countOver == 0 && countBelow == 0) return (dot(acrossOf(triangle), plane.normal) > 0 ? below : over).push_back(triangle);
         if (countOver == 0) return below.push_back(triangle);
@@ -377,7 +392,8 @@ private:
             }
             for (int k = 1; k + 1 < count; ++k) side.push_back({around[0], around[k], around[k + 1]});
         };
-        addSide(-1, below), addSide(1, over);
+        addSide(-1, below);
+        addSide(1, over);
     }
 
     void findHull(Part& part) const {
@@ -439,7 +455,10 @@ private:
             double off = length(mesh_.nearestTo(middle) - middle);
             const double reach = std::max(length(to - from) / 2, length(opposite - middle));
             if (off > part.off && mesh_.holds(middle)) off = -off;
-            if (off > part.off) part.off = off, part.worst = middle;
+            if (off > part.off) {
+                part.off = off;
+                part.worst = middle;
+            }
             if (off + reach <= part.off * kCloseEnough || reach <= finest) continue;
             left.push_back({from, middle, opposite});
             left.push_back({middle, to, opposite});
@@ -449,7 +468,10 @@ private:
     static bool isThin(const Part& part, Vec3 across) {
         const double kThinnestMetres = 0.0005;
         double low = kNever, high = -kNever;
-        for (const Vec3 point : part.points) low = std::min(low, dot(point, across)), high = std::max(high, dot(point, across));
+        for (const Vec3 point : part.points) {
+            low = std::min(low, dot(point, across));
+            high = std::max(high, dot(point, across));
+        }
         return high - low < kThinnestMetres;
     }
 
@@ -469,7 +491,8 @@ private:
         for (const HollowEdge& edge : edgesToCutAt(part)) {
             const Vec3 middle = (edge.from + edge.to) * 0.5;
             if (dot(edge.normalA, edge.normalB) < kSharp) {
-                add(edge.normalA, middle), add(edge.normalB, middle);
+                add(edge.normalA, middle);
+                add(edge.normalB, middle);
             } else {
                 add(edge.normalA - edge.normalB, middle);
             }
@@ -598,7 +621,8 @@ ConvexPieces convexPiecesOf(const std::vector<Vec3>& points, const std::vector<u
         parts.erase(worst);
         Part oneSide, otherSide;
         if (cutter.cut(part, oneSide, otherSide)) {
-            parts.push_back(std::move(oneSide)), parts.push_back(std::move(otherSide));
+            parts.push_back(std::move(oneSide));
+            parts.push_back(std::move(otherSide));
         } else {
             uncuttable.push_back(part);
         }

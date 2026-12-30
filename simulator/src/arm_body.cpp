@@ -152,7 +152,8 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
         const MoreTravel more = joint.name == kGripperJoint ? kMoreTravelOfGripper : kMoreTravel;
         const physics::Quat turn = turnOfHinge(joint.axis);
         physics::HingePlan hinge;
-        hinge.bodyA = arm.bodyOfLink[joint.parent], hinge.bodyB = arm.bodyOfLink[joint.child];
+        hinge.bodyA = arm.bodyOfLink[joint.parent];
+        hinge.bodyB = arm.bodyOfLink[joint.child];
         hinge.inA = inBody[joint.parent] * physics::poseOf(joint.origin) * Pose{{}, turn};
         hinge.inB = {{}, turn};
         hinge.lowest = joint.lower - more.below * kRadiansPerDegree;
@@ -161,7 +162,9 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
         for (const JointGear& gear : motors.gears) {
             if (joint.name != gear.joint) continue;
             const Servo servo = servoOf(motors.kind, motors.volts, gear.gear);
-            hinge.motor = servo.motor, hinge.friction = servo.friction, hinge.supply = arm.supply;
+            hinge.motor = servo.motor;
+            hinge.friction = servo.friction;
+            hinge.supply = arm.supply;
         }
         arm.hingeOfJoint[i] = world.addHinge(hinge);
         if (joint.name == kGripperJoint) arm.jawJoint = static_cast<int>(i);

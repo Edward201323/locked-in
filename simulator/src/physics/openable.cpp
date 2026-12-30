@@ -69,7 +69,8 @@ Openable openable(const OpenableForm& form, const Material& material, Moves move
     addHandle(plan, form.handle, material);
     plan.hinge.inA = plan.hinge.inB = form.hinge;
     plan.hinge.slides = form.slides;
-    plan.hinge.lowest = 0, plan.hinge.highest = form.highest;
+    plan.hinge.lowest = 0;
+    plan.hinge.highest = form.highest;
     if (form.slides) {
         plan.hinge.friction.perLoad = kFrictionOfDrawer * timesFriction(moves);
     } else {
@@ -94,7 +95,8 @@ Openable cabinetWithDrawer(Vec3 size, double wall, const Material& material) {
 OpenableInWorld addOpenable(World& world, const Openable& plan, const Pose& at, Motion motionOfFrame, double opened) {
     OpenableInWorld added;
     BodyPlan frame = plan.frame;
-    frame.motion = motionOfFrame, frame.pose = at;
+    frame.motion = motionOfFrame;
+    frame.pose = at;
     HingePlan hinge = plan.hinge;
     hinge.bodyA = added.frame = world.add(frame);
     hinge.bodyB = added.moving = world.add(plan.moving);

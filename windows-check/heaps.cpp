@@ -78,7 +78,10 @@ HeapScene heapOf(unsigned long long seed, bool isMixed) {
         }
         thing.material = isMixed ? kMaterials[random.below(5)] : oneMaterial;
         thing.pose.turn = turnAlong(random.direction() * random.between(0, M_PI));
-        if (isMoving) thing.velocity = random.direction() * random.between(0, 1.5), thing.spin = random.direction() * random.between(0, 15);
+        if (isMoving) {
+            thing.velocity = random.direction() * random.between(0, 1.5);
+            thing.spin = random.direction() * random.between(0, 15);
+        }
         reach = std::max(reach, length(thing.size) / 2);
         heap.things.push_back(thing);
     }
@@ -94,7 +97,8 @@ HeapScene heapOf(unsigned long long seed, bool isMixed) {
         const double inner = side * cell, wall = size, height = 1.5 * cell;
         for (int k = 0; k < 4; ++k) {
             HeapThing thing;
-            thing.kind = "wall", thing.material = "Table top";
+            thing.kind = "wall";
+            thing.material = "Table top";
             thing.size = {wall, inner + 2 * wall, height};
             thing.pose.turn = turnAlong({0, 0, k * M_PI / 2});
             thing.pose.position = mat3Of(thing.pose.turn) * Vec3{(inner + wall) / 2, 0, height / 2};
@@ -281,8 +285,10 @@ double pokesThrough(const Shape& edges, const Pose& atEdges, const Shape& wall, 
             Vec3 inSide, outSide;
             for (const Shape::Face& side : wall.faces) {
                 const double a = dot(side.plane.normal, from) - side.plane.offset, b = dot(side.plane.normal, to) - side.plane.offset;
-                if (a > 0 && b > 0) in = 1, out = 0;
-                else if (a > 0) { if (a / (a - b) > in) in = a / (a - b), inSide = side.plane.normal; }
+                if (a > 0 && b > 0) {
+                    in = 1;
+                    out = 0;
+                } else if (a > 0) { if (a / (a - b) > in) in = a / (a - b), inSide = side.plane.normal; }
                 else if (b > 0) { if (a / (a - b) < out) out = a / (a - b), outSide = side.plane.normal; }
             }
             // Only if it is really inside there, not along a side.
@@ -342,7 +348,8 @@ public:
                 if (!isFirst && isIn != isIn_[pair] && std::max(at.z, last_[pair].z) < rim) {
                     if (count++ == 0) firstAt = world.seconds();
                 }
-                isIn_[pair] = isIn, last_[pair] = at;
+                isIn_[pair] = isIn;
+                last_[pair] = at;
             }
         }
     }
@@ -371,7 +378,8 @@ Outcome watch(const HeapScene& heap, double longest = 60, bool looksClosely = fa
         if (!known.isFree) continue;
         ++out.things;
         out.smallest = std::min(out.smallest, known.smallest);
-        lightest = std::min(lightest, known.mass.kg), heaviest = std::max(heaviest, known.mass.kg);
+        lightest = std::min(lightest, known.mass.kg);
+        heaviest = std::max(heaviest, known.mass.kg);
         out.kg += known.mass.kg;
     }
     out.heaviestToLightest = heaviest / lightest;
@@ -393,7 +401,10 @@ Outcome watch(const HeapScene& heap, double longest = 60, bool looksClosely = fa
             break;
         }
         if (step == 0) out.startJoules = sum;
-        if (sum - least > out.gained) out.gained = sum - least, out.gainedAt = world.seconds();
+        if (sum - least > out.gained) {
+            out.gained = sum - least;
+            out.gainedAt = world.seconds();
+        }
         least = std::min(least, sum);
         if (step >= kWindow) {
             const double rise = sum - total[step - kWindow];
@@ -401,11 +412,17 @@ Outcome watch(const HeapScene& heap, double longest = 60, bool looksClosely = fa
                 int body = 0;
                 double most = 0;
                 for (int k = 0; k < bodies; ++k) {
-                    if (all[k].isFree && now[k] - before[k] > most) most = now[k] - before[k], body = k;
+                    if (all[k].isFree && now[k] - before[k] > most) {
+                        most = now[k] - before[k];
+                        body = k;
+                    }
                 }
                 const double metres = body ? std::min(rise, most) / (9.81 * all[body].mass.kg) : 0;
                 if (body && metres / all[body].size > out.hop) {
-                    out.hop = metres / all[body].size, out.hopMetres = metres, out.hopAt = world.seconds(), out.hopBody = body;
+                    out.hop = metres / all[body].size;
+                    out.hopMetres = metres;
+                    out.hopAt = world.seconds();
+                    out.hopBody = body;
                     out.hopSpeed = length(world.velocity(body));
                 }
             }
@@ -413,18 +430,29 @@ Outcome watch(const HeapScene& heap, double longest = 60, bool looksClosely = fa
         total.push_back(sum);
         if (looksClosely && step > 0 && step <= 720) {
             const Depth depth = deepestIn(world, all);
-            deep = depth.metres > 0.001 ? deep + 1 : 0, veryDeep = depth.metres > 0.005 ? veryDeep + 1 : 0;
-            out.longestDeep = std::max(out.longestDeep, deep * World::kStepSeconds), out.longestVeryDeep = std::max(out.longestVeryDeep, veryDeep * World::kStepSeconds);
+            deep = depth.metres > 0.001 ? deep + 1 : 0;
+            veryDeep = depth.metres > 0.005 ? veryDeep + 1 : 0;
+            out.longestDeep = std::max(out.longestDeep, deep * World::kStepSeconds);
+            out.longestVeryDeep = std::max(out.longestVeryDeep, veryDeep * World::kStepSeconds);
             if (depth.share > out.deepestMovingShare) {
-                out.deepestMovingShare = depth.share, out.deepestMoving = depth.metres, out.deepestMovingAt = world.seconds();
+                out.deepestMovingShare = depth.share;
+                out.deepestMoving = depth.metres;
+                out.deepestMovingAt = world.seconds();
                 out.deepestOfSize = depth.metres / std::min(depth.a ? all[depth.a].size : 1e300, all[depth.b].size);
             }
             const double crossed = step % 4 == 0 ? mostPokedThrough(world, all, true).metres : 0;
-            if (crossed > out.crossed) out.crossed = crossed, out.crossedAt = world.seconds();
+            if (crossed > out.crossed) {
+                out.crossed = crossed;
+                out.crossedAt = world.seconds();
+            }
         }
         if (step % 60 == 0 && step > 0) {
             const Depth depth = deepestIn(world, all);
-            if (depth.share > out.deepestMovingShare) out.deepestMovingShare = depth.share, out.deepestMoving = depth.metres, out.deepestMovingAt = world.seconds();
+            if (depth.share > out.deepestMovingShare) {
+                out.deepestMovingShare = depth.share;
+                out.deepestMoving = depth.metres;
+                out.deepestMovingAt = world.seconds();
+            }
             bool allRest = true;
             for (int body = 0; body < bodies; ++body) {
                 if (!all[body].isFree) continue;
@@ -441,13 +469,21 @@ Outcome watch(const HeapScene& heap, double longest = 60, bool looksClosely = fa
         world.step();
         out.stepping += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     }
-    out.passed = passings.count, out.passedAt = passings.firstAt;
-    if (std::isfinite(out.gained)) out.atEnd = deepestIn(world, all), out.pokes = mostPokedThrough(world, all).metres, out.through = mostPokedThrough(world, all, true).metres;
+    out.passed = passings.count;
+    out.passedAt = passings.firstAt;
+    if (std::isfinite(out.gained)) {
+        out.atEnd = deepestIn(world, all);
+        out.pokes = mostPokedThrough(world, all).metres;
+        out.through = mostPokedThrough(world, all, true).metres;
+    }
     for (int body = 0; body < bodies; ++body) {
         if (!all[body].isFree || world.isAsleep(body)) continue;
         ++out.awake;
         const double speed = length(world.velocity(body)) + length(world.spin(body)) * all[body].reach;
-        if (speed >= out.awakeSpeed) out.awakeSpeed = speed, out.awakeBody = body;
+        if (speed >= out.awakeSpeed) {
+            out.awakeSpeed = speed;
+            out.awakeBody = body;
+        }
     }
     return out;
 }
@@ -455,7 +491,10 @@ Outcome watch(const HeapScene& heap, double longest = 60, bool looksClosely = fa
 void print(const Outcome& o, const HeapScene& heap) {
     const auto name = [&](int body) { return body == 0 ? std::string("floor") : heap.things[body - 1].kind; };
     bool isOne = true, isMoving = false;
-    for (const HeapThing& thing : heap.things) isOne &= thing.kind == "wall" || thing.material == heap.things[0].material, isMoving |= length(thing.velocity) > 0;
+    for (const HeapThing& thing : heap.things) {
+        isOne &= thing.kind == "wall" || thing.material == heap.things[0].material;
+        isMoving |= length(thing.velocity) > 0;
+    }
     std::printf("%llu\t%d\t%.2f\t%.0f\t%.4f\t%.4g\t%.4g\t%.4f\t%.2f\t%.4f\t%.2f\t%.3f\t%.2f\t%s\t%.4f\t%.2f\t%.2f\t%.4f\t%.2f\t%s\t%s\t%.2f\t%d\t%.4g\t%s\t%d\t%s\t%d\t%.0f\t%.0f\t%.3f\t%.2f\t%.3f\t%.2f\t%.2f\t%.3f\t%d\t%.3f\n", o.seed, o.things,
                 o.smallest * 1000, o.heaviestToLightest, o.kg, o.startJoules, o.gained, o.gained / o.startJoules, o.gainedAt, o.hop, o.hopMetres * 1000,
                 o.hopSpeed, o.hopAt, name(o.hopBody).c_str(), o.deepestMoving * 1000, o.deepestMovingShare, o.deepestMovingAt, o.atEnd.metres * 1000,
@@ -478,7 +517,9 @@ void detail(const HeapScene& heap, double seconds) {
         const Depth depth = deepestIn(world, all);
         depths.push_back(depth.metres);
         if (depth.metres > worst.metres) {
-            worst = depth, worstAt = world.seconds(), worstOwnGap = 1;
+            worst = depth;
+            worstAt = world.seconds();
+            worstOwnGap = 1;
             for (const Touch& touch : world.touches()) {
                 if (std::min(touch.bodyA, touch.bodyB) == depth.a && std::max(touch.bodyA, touch.bodyB) == depth.b) worstOwnGap = std::min(worstOwnGap, touch.gapMetres);
             }
@@ -488,14 +529,21 @@ void detail(const HeapScene& heap, double seconds) {
         std::vector<double> now(bodies);
         for (int body = 0; body < bodies; ++body) {
             sum += now[body] = energyOf(world, all, body);
-            if (step > 0 && now[body] - last[body] > most) most = now[body] - last[body], faster = body;
+            if (step > 0 && now[body] - last[body] > most) {
+                most = now[body] - last[body];
+                faster = body;
+            }
         }
         if (step > 0 && sum - before > rise) {
-            rise = sum - before, riseAt = world.seconds(), risen = faster;
-            speedBefore = lastSpeed[faster], speedAfter = length(world.velocity(faster));
+            rise = sum - before;
+            riseAt = world.seconds();
+            risen = faster;
+            speedBefore = lastSpeed[faster];
+            speedAfter = length(world.velocity(faster));
         }
         for (int body = 0; body < bodies; ++body) lastSpeed[body] = length(world.velocity(body));
-        before = sum, last = now;
+        before = sum;
+        last = now;
         world.step();
     }
     const long at = std::lround(worstAt * World::kStepsPerSecond);
@@ -639,7 +687,14 @@ int main(int argc, char** argv) {
             for (const Touch& touch : world.touches()) touches |= std::min(touch.bodyA, touch.bodyB) == std::min(last.edges, last.wall) && std::max(touch.bodyA, touch.bodyB) == std::max(last.edges, last.wall);
             world.step();
             const double now = pairNow(last.edges, last.wall);
-            if (now > 0 && since == 0) since = world.seconds(), way = (length(v) + turning) / 240, spin = turning, speed = length(v), touchedBefore = touches, onset = now;
+            if (now > 0 && since == 0) {
+                since = world.seconds();
+                way = (length(v) + turning) / 240;
+                spin = turning;
+                speed = length(v);
+                touchedBefore = touches;
+                onset = now;
+            }
             if (now == 0) since = 0;
         }
         std::printf("%s\t%s\t%s\t%.1f\t%.3f\t%.2f\t%.2f\t%.1f\t%.1f\t%d\n", argv[2], heap.things[last.edges - 1].kind.c_str(), heap.things[last.wall - 1].kind.c_str(), last.metres * 1000, since, speed, spin, way * 1000, onset * 1000, touchedBefore);

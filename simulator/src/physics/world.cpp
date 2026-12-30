@@ -111,7 +111,10 @@ Quat turnedFreely(const Quat& turn, Vec3 angularMomentum, Vec3 inverseInertia, d
     double least = 1e300;
     for (int i = 0; i < 3; ++i) {
         const double unlike = std::fabs(inverse[(i + 1) % 3] - inverse[(i + 2) % 3]);
-        if (unlike < least) least = unlike, third = i;
+        if (unlike < least) {
+            least = unlike;
+            third = i;
+        }
     }
     const int first = (third + 1) % 3, second = (third + 2) % 3;
     Quat now = turn;
@@ -155,12 +158,14 @@ struct Mover {
     void refresh() {
         if (!linkage) return;
         const Twist twist = linkage->twist(link);
-        velocity = twist.velocity, spin = twist.spin;
+        velocity = twist.velocity;
+        spin = twist.spin;
     }
     void showApproach() {
         if (!linkage) return;
         const Twist twist = linkage->approach(link);
-        velocity = twist.velocity, spin = twist.spin;
+        velocity = twist.velocity;
+        spin = twist.spin;
     }
     // At its centre of mass, and about it.
     void pushAndTurn(Vec3 newtonSeconds, Vec3 newtonMetreSeconds, const Mover& by) {
@@ -256,19 +261,24 @@ const double kLeastGain = 1e-9;
 
 void setRubbing(Row& row, double k11, double k12, double k22) {
     const double determinant = k11 * k22 - k12 * k12;
-    row.rubbing11 = k22 / determinant, row.rubbing22 = k11 / determinant, row.rubbing12 = -k12 / determinant;
+    row.rubbing11 = k22 / determinant;
+    row.rubbing22 = k11 / determinant;
+    row.rubbing12 = -k12 / determinant;
     row.rubbingLeast = 1 / ((k11 + k22) / 2 + std::hypot((k11 - k22) / 2, k12));
 }
 
 void setArms(Row& row, const Joint& joint, Vec3 armA, Vec3 armB) {
-    row.armA = armA, row.armB = armB;
-    row.turnA = cross(armA, joint.normal), row.turnB = cross(armB, joint.normal);
+    row.armA = armA;
+    row.armB = armB;
+    row.turnA = cross(armA, joint.normal);
+    row.turnB = cross(armB, joint.normal);
 }
 
 // How fast a push at this point alone moves two that hang on no hinge.
 void setMasses(Row& row, const Joint& joint, const Mover& a, const Mover& b) {
     const Vec3 armA = row.armA, armB = row.armB;
-    row.spunA = a.inverseInertia * row.turnA, row.spunB = b.inverseInertia * row.turnB;
+    row.spunA = a.inverseInertia * row.turnA;
+    row.spunB = b.inverseInertia * row.turnB;
     const double masses = a.inverseMass + b.inverseMass;
     row.normalMass = 1 / (masses + dot(row.turnA, row.spunA) + dot(row.turnB, row.spunB));
     const auto coupling = [&](Vec3 along, Vec3 other) {
@@ -349,7 +359,10 @@ void prepare(Joint& joint, Row* rows, const Mover& a, const Mover& b) {
 void resistRolling(Joint& joint, Row* rows, Mover& a, Mover& b) {
     double load = 0;
     int pressing = 0;
-    for (int i = 0; i < joint.count; ++i) load += rows[i].pushed, pressing += rows[i].pushed > 0;
+    for (int i = 0; i < joint.count; ++i) {
+        load += rows[i].pushed;
+        pressing += rows[i].pushed > 0;
+    }
     if (joint.isOnEdge && pressing > 2) load = 0;  // It lies flat, and those points keep it from turning already.
     if (load == 0 && dot(joint.rolled, joint.rolled) == 0) return;
     if (load > 0) prepareToPush(joint, rows, a, b);
@@ -387,7 +400,8 @@ struct Sum {
 
     void add(const Row& row, Vec3 push) {
         newtonSeconds = newtonSeconds + push;
-        turningA = turningA + cross(row.armA, push), turningB = turningB + cross(row.armB, push);
+        turningA = turningA + cross(row.armA, push);
+        turningB = turningB + cross(row.armB, push);
     }
     void give(const Group& group, double share) const {
         group.a.pushAndTurn(newtonSeconds * -share, turningA * -share, group.b);
@@ -418,19 +432,25 @@ void rub(const Group& group) {
             const double most = joint.friction * row.pushed;
             if (wanted1 * wanted1 + wanted2 * wanted2 > most * most) {
                 // It slides. What would stop this point does not go straight against the way it slides, but friction must.
-                wanted1 = row.rubbed1 - row.rubbingLeast * along1, wanted2 = row.rubbed2 - row.rubbingLeast * along2;
+                wanted1 = row.rubbed1 - row.rubbingLeast * along1;
+                wanted2 = row.rubbed2 - row.rubbingLeast * along2;
                 const double size = std::sqrt(wanted1 * wanted1 + wanted2 * wanted2);
-                if (size > most) wanted1 *= most / size, wanted2 *= most / size;
+                if (size > most) {
+                    wanted1 *= most / size;
+                    wanted2 *= most / size;
+                }
                 // What it can no longer hold, because less presses on it, is gone whatever the share is.
                 const double held = std::sqrt(row.rubbed1 * row.rubbed1 + row.rubbed2 * row.rubbed2);
                 if (held > most) {
                     const double kept = most / held;
                     anyLost = true;
                     lost.add(row, joint.across1 * (row.rubbed1 * (kept - 1)) + joint.across2 * (row.rubbed2 * (kept - 1)));
-                    row.rubbed1 *= kept, row.rubbed2 *= kept;
+                    row.rubbed1 *= kept;
+                    row.rubbed2 *= kept;
                 }
             }
-            row.by1 = wanted1 - row.rubbed1, row.by2 = wanted2 - row.rubbed2;
+            row.by1 = wanted1 - row.rubbed1;
+            row.by2 = wanted2 - row.rubbed2;
             all.add(row, joint.across1 * row.by1 + joint.across2 * row.by2);
             stopped -= along1 * row.by1 + along2 * row.by2;
         }
@@ -445,7 +465,8 @@ void rub(const Group& group) {
     }
     for (const Joint& joint : group) {
         for (Row* row = group.rows + joint.first; row < group.rows + joint.first + joint.count; ++row) {
-            row->rubbed1 += share * row->by1, row->rubbed2 += share * row->by2;
+            row->rubbed1 += share * row->by1;
+            row->rubbed2 += share * row->by2;
         }
     }
     if (anyLost) lost.give(group, 1);
@@ -469,7 +490,9 @@ void agreeAtOnce(const Joint& joint, Row* rows, Mover& a, Mover& b) {
         if (!isPushing(i)) continue;
         Row& row = rows[i];
         Together& each = all[count++];
-        each.row = &row, each.pushed = row.pushed, each.most = joint.mostPushed;
+        each.row = &row;
+        each.pushed = row.pushed;
+        each.most = joint.mostPushed;
         each.give = row.give / row.share * row.coupling[i];
         each.missing = row.opening - joint.openingSpeed(row, a, b) - each.give * row.pushed;
         for (int k = 0, at = 0; k < joint.count; ++k) {
@@ -483,7 +506,8 @@ void agreeAtOnce(const Joint& joint, Row* rows, Mover& a, Mover& b) {
         const std::optional<Linkage::EndStop> stop = linkage.endStopOf(link);
         if (!stop || linkage.stoppedAt(*stop) <= 0) continue;
         Together& each = all[count];
-        each.stop = *stop, each.pushed = linkage.stoppedAt(*stop);
+        each.stop = *stop;
+        each.pushed = linkage.stoppedAt(*stop);
         each.missing = stop->wanted - linkage.speedAt(*stop);
         const Twist gained = linkage.twistGained(hung.link, *stop);
         const Gain gain = a.linkage ? Gain{gained, {}} : Gain{{}, gained};
@@ -520,7 +544,10 @@ void agreeAtOnce(const Joint& joint, Row* rows, Mover& a, Mover& b) {
         const auto end = [&](int i) { return change[i] < 0 ? 0 : all[pushing[i]].most; };
         for (int i = 0; i < left; ++i) {
             const double way = end(i) - all[pushing[i]].pushed;
-            if (std::fabs(change[i]) * share > std::fabs(way)) share = way / change[i], stops = i;
+            if (std::fabs(change[i]) * share > std::fabs(way)) {
+                share = way / change[i];
+                stops = i;
+            }
         }
         for (int i = 0; i < left; ++i) {
             Together& each = all[pushing[i]];
@@ -541,7 +568,8 @@ void agreeAtOnce(const Joint& joint, Row* rows, Mover& a, Mover& b) {
         const double added = each->pushed - each->row->pushed;
         each->row->pushed = each->pushed;
         push += added;
-        turningA = turningA + each->row->turnA * added, turningB = turningB + each->row->turnB * added;
+        turningA = turningA + each->row->turnA * added;
+        turningB = turningB + each->row->turnB * added;
     }
     a.pushAndTurn(joint.normal * -push, turningA * -1, b);
     b.pushAndTurn(joint.normal * push, turningB, a);
@@ -583,7 +611,8 @@ bool pushTogether(Joint& joint, Row* rows, Mover& a, Mover& b, int rounds, doubl
     for (int i = 0; i < joint.count; ++i) {
         const double added = rows[i].pushed - pushedBefore[i];
         push += added;
-        turningA = turningA + rows[i].turnA * added, turningB = turningB + rows[i].turnB * added;
+        turningA = turningA + rows[i].turnA * added;
+        turningB = turningB + rows[i].turnB * added;
     }
     a.pushAndTurn(joint.normal * -push, turningA * -1, b);
     b.pushAndTurn(joint.normal * push, turningB, a);
@@ -649,13 +678,17 @@ void press(const Group& group, const Spring& spring, bool pushesApart, double pa
         for (int i = 0; i < joint.count; ++i) {
             Row& row = group.rows[joint.first + i];
             const double gap = joint.gapNow(row, group.a, group.b);
-            row.opening = 0, row.share = 1, row.give = 0, row.counts = true;
+            row.opening = 0;
+            row.share = 1;
+            row.give = 0;
+            row.counts = true;
             if (gap > 0) {
                 row.opening = -gap / kPartSeconds;           // It may close, but no more than that.
                 row.counts = pushesApart || row.pushed > 0;  // If they have not met yet, that is for the next part.
             } else if (pushesApart) {
                 row.opening = std::min(-gap * spring.speedPerMetre, kFastestWayOut);
-                row.share = spring.share, row.give = spring.give;
+                row.share = spring.share;
+                row.give = spring.give;
             }
             anyCounts |= row.counts;
             if (joint.pressesFrom >= 0 || !row.counts) continue;
@@ -680,7 +713,8 @@ void press(const Group& group, const Spring& spring, bool pushesApart, double pa
 }
 
 void solve(const Group& group, const Spring& spring, bool pushesApart, double partBegan) {
-    group.a.refresh(), group.b.refresh();
+    group.a.refresh();
+    group.b.refresh();
     for (Joint& joint : group) {
         if (joint.rollingLever > 0) resistRolling(joint, group.rows + joint.first, group.a, group.b);
     }
@@ -690,7 +724,8 @@ void solve(const Group& group, const Spring& spring, bool pushesApart, double pa
 
 // Whether one more push at one of its points would still make that open or close faster by more than `fine`.
 bool disagrees(const Group& group) {
-    group.a.refresh(), group.b.refresh();
+    group.a.refresh();
+    group.b.refresh();
     for (const Joint& joint : group) {
         for (const Row* row = group.rows + joint.first; row < group.rows + joint.first + joint.count; ++row) {
             if (!row->counts || (joint.isLinked && row->normalMass == 0)) continue;  // Or no push moves it.
@@ -706,7 +741,10 @@ bool disagrees(const Group& group) {
 bool stillDisagrees(Group& group) {
     if (group.agreedA == group.a.timesPushed && group.agreedB == group.b.timesPushed) return false;
     if (disagrees(group)) return true;
-    if (!group.isLinked()) group.agreedA = group.a.timesPushed, group.agreedB = group.b.timesPushed;
+    if (!group.isLinked()) {
+        group.agreedA = group.a.timesPushed;
+        group.agreedB = group.b.timesPushed;
+    }
     return false;
 }
 
@@ -752,10 +790,14 @@ bool isHit(const Group& group) {
 bool bounce(const Group& group) {
     for (const Joint& joint : group) {
         for (Row* row = group.rows + joint.first; row < group.rows + joint.first + joint.count; ++row) {
-            row->opening = -joint.restitution * row->approach, row->share = 1, row->give = 0, row->counts = isHit(*row);
+            row->opening = -joint.restitution * row->approach;
+            row->share = 1;
+            row->give = 0;
+            row->counts = isHit(*row);
         }
     }
-    group.a.refresh(), group.b.refresh();
+    group.a.refresh();
+    group.b.refresh();
     const int kRounds = 16;  // More than to press. A hit is over at once and nothing sets it right later.
     const bool changes = pushTogether(group, kRounds, kFineBounce);
     if (group.rubs()) rub(group);
@@ -914,10 +956,13 @@ int World::addHinge(const HingePlan& plan) {
     const bool isFirstOnBase = (a.motion == Motion::Free || a.isHeld) && !isInTree(a);
     if (isFirstOnBase) a.isTreeBase = true;
     Hinge hinge;
-    hinge.body = plan.bodyB, hinge.above = a.hinge, hinge.tree = hingeCount();
+    hinge.body = plan.bodyB;
+    hinge.above = a.hinge;
+    hinge.tree = hingeCount();
     hinge.slides = plan.slides;
     if (a.hinge >= 0) {
-        hinge.base = hinges_[a.hinge].base, hinge.tree = hinges_[a.hinge].tree;
+        hinge.base = hinges_[a.hinge].base;
+        hinge.tree = hinges_[a.hinge].tree;
     } else if (a.isTreeBase) {
         hinge.base = plan.bodyA;
         for (const Hinge& other : hinges_) {
@@ -926,15 +971,19 @@ int World::addHinge(const HingePlan& plan) {
     }
     hinge.inAbove = isInTree(a) ? a.givenAxes * plan.inA : pose(plan.bodyA) * plan.inA;
     hinge.bodyInside = opposite(b.givenAxes * plan.inB);
-    hinge.mass = b.mass, hinge.inertia = b.inertia;
-    hinge.lowest = plan.lowest, hinge.highest = plan.highest;
+    hinge.mass = b.mass;
+    hinge.inertia = b.inertia;
+    hinge.lowest = plan.lowest;
+    hinge.highest = plan.highest;
     hinge.motor = plan.motor;
     hinge.supply = plan.supply;
     hinge.friction = plan.friction;
     hinge.spring = plan.spring;
-    hinge.angle = hinge.angleBefore = plan.angle, hinge.speed = plan.speed;
+    hinge.angle = hinge.angleBefore = plan.angle;
+    hinge.speed = plan.speed;
     hinge.goal.angle = plan.angle;
-    b.hinge = hingeCount(), b.hangsOn = plan.bodyA;
+    b.hinge = hingeCount();
+    b.hangsOn = plan.bodyA;
     hinges_.push_back(hinge);
 
     // Those above it need not be in order in the world, but they are in this list.
@@ -967,7 +1016,8 @@ void World::placeOnHinges(const std::vector<int>& hinges) {
             Body& body = bodies_[linkage.bodyOf(link)];
             body.position = body.positionBefore = linkage.pose(link).position;
             body.turn = body.turnBefore = linkage.pose(link).turn;
-            body.velocity = linkage.twist(link).velocity, body.spin = linkage.twist(link).spin;
+            body.velocity = linkage.twist(link).velocity;
+            body.spin = linkage.twist(link).spin;
         }
     }
 }
@@ -1046,7 +1096,10 @@ bool World::isThrown(int baseOfTree, const std::vector<int>& things, bool hasWei
     World trial = *this;
     trial.keepOnlyWhatTouches(baseOfTree, things);
     if (!hasWeight) trial.settings_.gravity = {};
-    for (Hinge& hinge : trial.hinges_) hinge.goal = {hinge.angle, 0}, hinge.speed = 0;
+    for (Hinge& hinge : trial.hinges_) {
+        hinge.goal = {hinge.angle, 0};
+        hinge.speed = 0;
+    }
     for (Body& body : trial.bodies_) body.velocity = body.spin = {};
     const auto speedOf = [](const Body& body) {
         const double way = length(body.position - body.positionBefore) + length(wayBetween(body.turnBefore, body.turn)) * body.reach;
@@ -1117,7 +1170,9 @@ void World::leadApart() {
             for (int own = thing.firstPiece; own < pieceCount() && pieces_[own].body == body; ++own) {
                 const Nearest near = nearest(inWay, moving(pieces_[own]).placed, {}, {0, true});
                 if (near.gap >= 0) continue;
-                deep -= near.gap, out = out - near.normal * near.gap, away = away - (thing.position - inWay.position) * near.gap;
+                deep -= near.gap;
+                out = out - near.normal * near.gap;
+                away = away - (thing.position - inWay.position) * near.gap;
             }
         }
         if (length(out) < deep / 2) out = away;
@@ -1246,7 +1301,9 @@ void World::holdAt(int body, const Pose& pose) {
     Body& own = bodies_[body];
     if ((own.motion != Motion::Free && !own.isHeld) || own.hinge >= 0) return;
     const Pose there = pose * opposite(own.givenAxes);
-    own.motion = Motion::Still, own.isHeld = true, own.isAsleep = false;
+    own.motion = Motion::Still;
+    own.isHeld = true;
+    own.isAsleep = false;
     own.position = own.positionBefore = there.position;
     own.turn = own.turnBefore = there.turn;
     own.velocity = own.spin = {};
@@ -1260,7 +1317,8 @@ void World::holdAt(int body, const Pose& pose) {
 void World::letGo(int body) {
     Body& own = bodies_[body];
     if (!own.isHeld) return;
-    own.motion = Motion::Free, own.isHeld = false;
+    own.motion = Motion::Free;
+    own.isHeld = false;
     wake(body);
     wakeTreeOn(body);
 }
@@ -1268,7 +1326,10 @@ void World::letGo(int body) {
 void World::wakeTreeOn(int base) {
     std::vector<int> own;
     for (int i = 0; i < hingeCount(); ++i) {
-        if (hinges_[i].base == base) own.push_back(i), wake(hinges_[i].body);
+        if (hinges_[i].base == base) {
+            own.push_back(i);
+            wake(hinges_[i].body);
+        }
     }
     placeOnHinges(own);
     noteWhatIsOnPath();
@@ -1299,7 +1360,8 @@ std::vector<Touch> World::touches() const {
     for (const Contact& contact : contacts_) {
         if (contact.sinceSeconds < 0) continue;
         Touch touch;
-        touch.bodyA = contact.bodyA, touch.bodyB = contact.bodyB;
+        touch.bodyA = contact.bodyA;
+        touch.bodyB = contact.bodyB;
         touch.normal = contact.normal;
         touch.sinceSeconds = contact.sinceSeconds;
         touch.gapMetres = 1e300;
@@ -1418,7 +1480,8 @@ std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<Moving>& 
             const Placed& at = pieces[i].placed;
             const double room = wayAhead(body) + 2 * touchingGap(*piece.shape, *piece.shape);
             const Vec3 around{room, room, room};
-            bounds.middle = at.position, bounds.reach = piece.shape->reach + room;
+            bounds.middle = at.position;
+            bounds.reach = piece.shape->reach + room;
             bounds.high = Vec3{at.farthest({1, 0, 0}).x, at.farthest({0, 1, 0}).y, at.farthest({0, 0, 1}).z} + around;
             if (piece.shape->kind == Shape::Kind::Polytope) {
                 bounds.low = Vec3{at.farthest({-1, 0, 0}).x, at.farthest({0, -1, 0}).y, at.farthest({0, 0, -1}).z} - around;
@@ -1504,12 +1567,18 @@ void World::findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>
             }
             found.pop_back();
         }
-        if (part > 0 && known) near.hasParted = true, near.partedAlong = known->normal;
+        if (part > 0 && known) {
+            near.hasParted = true;
+            near.partedAlong = known->normal;
+        }
     }
     keepThoseBefore(UINT64_MAX);
     contacts_.swap(found);
     for (Look& look : looks) {
-        if (look.isDue) look.isDue = false, look.turned = 0;
+        if (look.isDue) {
+            look.isDue = false;
+            look.turned = 0;
+        }
     }
 }
 
@@ -1541,7 +1610,10 @@ void World::carryOver(const Contact& before, Contact& contact) {
         double least = 1e300;
         for (int i = 0; i < contact.pushes.count; ++i) {
             const double apart = length(contact.pushes[i].armA - before.pushes[k].armA);
-            if (!isKnown[i] && apart < least) least = apart, nearest = i;
+            if (!isKnown[i] && apart < least) {
+                least = apart;
+                nearest = i;
+            }
         }
         if (!isUsed[k] && nearest >= 0) take(k, nearest);
     }
@@ -1551,10 +1623,12 @@ void World::carryOver(const Contact& before, Contact& contact) {
 bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
                         Contact& contact) const {
     contact.pair = pair.pair;
-    contact.pieceA = static_cast<int>(pair.pair >> 32), contact.pieceB = static_cast<int>(pair.pair & 0xffffffffu);
+    contact.pieceA = static_cast<int>(pair.pair >> 32);
+    contact.pieceB = static_cast<int>(pair.pair & 0xffffffffu);
     const PlacedPiece& pieceA = pieces_[contact.pieceA];
     const PlacedPiece& pieceB = pieces_[contact.pieceB];
-    contact.bodyA = pieceA.body, contact.bodyB = pieceB.body;
+    contact.bodyA = pieceA.body;
+    contact.bodyB = pieceB.body;
 
     const double touching = touchingGap(*pieceA.shape, *pieceB.shape);
     const double falling = length(settings_.gravity) * seconds * seconds;
@@ -1604,7 +1678,9 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
         return point.gap - opening * meetsAfter < std::min(pair.gap, 0.0) - deep;
     };
     if (meetsAfter > 0 && points.count > 0 && std::all_of(points.points, points.points + points.count, risesAgain)) {
-        meetsAfter = 0, placedA = a.placed, placedB = b.placed;
+        meetsAfter = 0;
+        placedA = a.placed;
+        placedB = b.placed;
         near = nearest(placedA, placedB, near.normal, {}, &corners);
         points = contactPoints(placedA, placedB, near, farthestGap);
     }
@@ -1622,14 +1698,18 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
         contact.isOnEdge = true;
     }
     contact.rollingLever = radius * rollingResistanceBetween(pieceA.material, pieceB.material);
-    if (before) contact.sinceSeconds = before->sinceSeconds, contact.stops = before->stops;
+    if (before) {
+        contact.sinceSeconds = before->sinceSeconds;
+        contact.stops = before->stops;
+    }
 
     const Vec3 centreA = a.centre + a.velocity * meetsAfter, centreB = b.centre + b.velocity * meetsAfter;
     for (int i = 0; i < points.count; ++i) {
         const ContactPoint& point = points.points[i];
         Push push;
         push.feature = point.feature;
-        push.armA = point.onA - centreA, push.armB = point.onB - centreB;
+        push.armA = point.onA - centreA;
+        push.armB = point.onB - centreB;
         const double opening = dot(contact.normal, b.velocity + cross(b.spin, push.armB) - a.velocity - cross(a.spin, push.armA));
         push.gap = point.gap - opening * meetsAfter;
         contact.touches |= push.gap + std::min(opening, 0.0) * seconds - falling <= touching;
@@ -1695,12 +1775,15 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
     std::vector<Joint>& joints = keptJoints;
     std::vector<Row>& rows = keptRows;
     std::vector<Group>& groups = keptGroups;
-    joints.clear(), rows.clear(), groups.clear();
+    joints.clear();
+    rows.clear();
+    groups.clear();
     movers.assign(bodies_.size(), {});
     for (size_t i = 0; i < bodies_.size(); ++i) {
         const Body& body = bodies_[i];
         Mover& mover = movers[i];
-        mover.velocity = body.velocity, mover.spin = body.spin;
+        mover.velocity = body.velocity;
+        mover.spin = body.spin;
         mover.isFree = body.motion == Motion::Free && !body.isAsleep;
         if (!mover.isFree) continue;
         mover.inverseMass = body.inverseMass;
@@ -1728,13 +1811,18 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         const Mover& b = movers[contact.bodyB];
         if (!a.isFree && !b.isFree) continue;
         Joint& joint = joints.emplace_back();
-        joint.a = contact.bodyA, joint.b = contact.bodyB, joint.contact = static_cast<int>(i);
-        joint.first = static_cast<int>(rows.size()), joint.count = contact.pushes.count;
+        joint.a = contact.bodyA;
+        joint.b = contact.bodyB;
+        joint.contact = static_cast<int>(i);
+        joint.first = static_cast<int>(rows.size());
+        joint.count = contact.pushes.count;
         joint.normal = contact.normal;
         joint.across1 = normalize(cross(joint.normal, std::fabs(joint.normal.x) < 0.6 ? Vec3{1, 0, 0} : Vec3{0, 1, 0}));
         joint.across2 = cross(joint.normal, joint.across1);
-        joint.friction = contact.friction, joint.restitution = contact.restitution;
-        joint.rollingLever = contact.rollingLever, joint.isOnEdge = contact.isOnEdge;
+        joint.friction = contact.friction;
+        joint.restitution = contact.restitution;
+        joint.rollingLever = contact.rollingLever;
+        joint.isOnEdge = contact.isOnEdge;
         joint.isLinked = a.linkage || b.linkage;
         const int inWay = inWayOfArmOnPath(joint.a, joint.b);
         const bool isStuck = inWay >= 0 && bodies_[treeOf(inWay)].motion == Motion::Still;
@@ -1750,10 +1838,12 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         for (int k = 0; k < contact.pushes.count; ++k) {
             const Push& push = contact.pushes[k];
             Row& row = rows.emplace_back();
-            row.firstArmA = push.armA, row.firstArmB = push.armB;
+            row.firstArmA = push.armA;
+            row.firstArmB = push.armB;
             row.firstGap = push.gap;
             row.pushed = push.pushed;
-            row.rubbed1 = dot(push.rubbed, joint.across1), row.rubbed2 = dot(push.rubbed, joint.across2);
+            row.rubbed1 = dot(push.rubbed, joint.across1);
+            row.rubbed2 = dot(push.rubbed, joint.across2);
         }
         if (!joint.isLinked) prepare(joint, &rows[joint.first], a, b);
         movers[joint.a].isNear = movers[joint.b].isNear = true;
@@ -1829,8 +1919,10 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
     std::vector<const Group*> hits, strong;
     std::vector<Bouncing> bouncing;
     std::vector<double> gains;
-    hits.reserve(groups.size()), strong.reserve(groups.size());
-    bouncing.reserve(movers.size()), gains.reserve(movers.size());
+    hits.reserve(groups.size());
+    strong.reserve(groups.size());
+    bouncing.reserve(movers.size());
+    gains.reserve(movers.size());
     const auto twiceTurning = [](const Body& body, const Mat3& axes, Vec3 spin, Vec3 other) {
         const Vec3 own = intoAxesOf(axes, spin), ownOther = intoAxesOf(axes, other);
         return body.inertia.x * own.x * ownOther.x + body.inertia.y * own.y * ownOther.y + body.inertia.z * own.z * ownOther.z;
@@ -1862,7 +1954,8 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         forEach([&](const Bouncing& then, const Body& body, Mover& mover) {
             mover.velocity = then.velocity + (mover.velocity - then.velocity) * share;
             mover.spin = then.spin + (mover.spin - then.spin) * share;
-            mass += body.mass, momentum = momentum + mover.velocity * body.mass;
+            mass += body.mass;
+            momentum = momentum + mover.velocity * body.mass;
             along += body.mass * dot(mover.velocity, mover.velocity);
             turning += twiceTurning(body, mat3Of(body.turn), mover.spin, mover.spin);
         });
@@ -1936,7 +2029,9 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
             forEach([&](int body, Mover& mover) {
                 ++things;
                 if (mover.linkage) {
-                    row = mover.linkage, isHung |= !row->isLoose(), gained += row->energyGained();
+                    row = mover.linkage;
+                    isHung |= !row->isLoose();
+                    gained += row->energyGained();
                 } else {
                     const Before& began = partBefore[body];
                     gained += (twiceMoving(bodies_[body], bodies_[body].turn, mover.velocity, mover.spin) -
@@ -1981,7 +2076,8 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         settle([](Linkage& linkage) { return linkage.begin(), true; });
         for (Joint& joint : joints) {
             if (!joint.mayHit) continue;
-            movers[joint.a].showApproach(), movers[joint.b].showApproach();
+            movers[joint.a].showApproach();
+            movers[joint.b].showApproach();
             for (int i = 0; i < joint.count; ++i) {
                 Row& row = rows[joint.first + i];
                 row.approach = joint.openingSpeed(row, movers[joint.a], movers[joint.b]);
@@ -2036,7 +2132,8 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
                 const Pose there = linkage.pose(link);
                 mover.moved = mover.moved + there.position - body.position;
                 mover.turned = mover.turned + wayBetween(body.turn, there.turn);
-                body.position = there.position, body.turn = there.turn;
+                body.position = there.position;
+                body.turn = there.turn;
             }
         }
         for (size_t i = 0; i < movers.size(); ++i) {
@@ -2078,7 +2175,8 @@ int World::moveBodies(int part, std::vector<Look>& looks) {
         }
         solveUntilAllAgree(false);
 
-        hits.clear(), strong.clear();
+        hits.clear();
+        strong.clear();
         for (const Group& group : groups) {
             if (isHit(group)) {
                 hits.push_back(&group);
@@ -2211,7 +2309,8 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
         for (const Linkage& linkage : linkagesOf(own)) had.push_back(linkage.isDriven() ? 0 : linkage.energy());
         if (base.motion == Motion::Free) {
             const Pose there = between({base.positionBefore, base.turnBefore}, {base.position, base.turn}, share);
-            base.position = there.position, base.turn = there.turn;
+            base.position = there.position;
+            base.turn = there.turn;
             went[tree] = wentNow(base);
         }
         for (int i : own) {
@@ -2225,14 +2324,16 @@ void World::stopAtWhatWasMissed(std::vector<NearPair>& pairs, const std::vector<
             linkages[i].takeBack(gained, true);
             if (!linkages[i].isLoose()) continue;
             const Twist twist = linkages[i].twist(linkages[i].firstWithBody());
-            base.velocity = twist.velocity, base.spin = twist.spin;
+            base.velocity = twist.velocity;
+            base.spin = twist.spin;
         }
         std::vector<Pose> before;
         for (int hinge : own) before.push_back({bodies_[hinges_[hinge].body].positionBefore, bodies_[hinges_[hinge].body].turnBefore});
         placeOnHinges(own);
         for (size_t i = 0; i < own.size(); ++i) {
             Body& body = bodies_[hinges_[own[i]].body];
-            body.positionBefore = before[i].position, body.turnBefore = before[i].turn;
+            body.positionBefore = before[i].position;
+            body.turnBefore = before[i].turn;
             went[&body - bodies_.data()] = wentNow(body);
         }
     };

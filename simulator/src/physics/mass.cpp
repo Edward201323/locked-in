@@ -88,8 +88,14 @@ MainAxes mainAxesOf(const Mat3& inertia) {
     const int kMostRounds = 50;
     for (int round = 0; round < kMostRounds; ++round) {
         int p = 0, q = 1;
-        if (std::fabs(m[0][2]) > std::fabs(m[p][q])) p = 0, q = 2;
-        if (std::fabs(m[1][2]) > std::fabs(m[p][q])) p = 1, q = 2;
+        if (std::fabs(m[0][2]) > std::fabs(m[p][q])) {
+            p = 0;
+            q = 2;
+        }
+        if (std::fabs(m[1][2]) > std::fabs(m[p][q])) {
+            p = 1;
+            q = 2;
+        }
         if (std::fabs(m[p][q]) <= negligible) break;
         isTurned = true;
         // Jacobi's way: turn in the plane of p and q until nothing is left between them.
@@ -97,15 +103,18 @@ MainAxes mainAxesOf(const Mat3& inertia) {
         const double c = std::cos(angle), s = std::sin(angle);
         for (int k = 0; k < 3; ++k) {
             const double a = m[k][p], b = m[k][q];
-            m[k][p] = c * a - s * b, m[k][q] = s * a + c * b;
+            m[k][p] = c * a - s * b;
+            m[k][q] = s * a + c * b;
         }
         for (int k = 0; k < 3; ++k) {
             const double a = m[p][k], b = m[q][k];
-            m[p][k] = c * a - s * b, m[q][k] = s * a + c * b;
+            m[p][k] = c * a - s * b;
+            m[q][k] = s * a + c * b;
         }
         for (int k = 0; k < 3; ++k) {
             const double a = axes[k][p], b = axes[k][q];
-            axes[k][p] = c * a - s * b, axes[k][q] = s * a + c * b;
+            axes[k][p] = c * a - s * b;
+            axes[k][q] = s * a + c * b;
         }
     }
     MainAxes found;

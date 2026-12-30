@@ -74,7 +74,10 @@ Mix nearestOfTetrahedron(const Corner* corners) {
         if (!isFlat && origin * inner > 0) continue;
         const Mix mix = nearestOfTriangle(corners, i, j, k);
         const Vec3 nearestPoint = pointOf(corners, mix);
-        if (dot(nearestPoint, nearestPoint) < least) least = dot(nearestPoint, nearestPoint), best = mix;
+        if (dot(nearestPoint, nearestPoint) < least) {
+            least = dot(nearestPoint, nearestPoint);
+            best = mix;
+        }
     }
     return best;
 }
@@ -116,12 +119,15 @@ Vec3 onCylinderBesideEdge(const Placed& cylinder, Vec3 from, Vec3 to, double sha
         on = point;
         if (out > around) {
             const double kept = around / out, outward = (point.x * along.x + point.y * along.y) / out;
-            on.x *= kept, on.y *= kept;
-            slope += (1 - kept) * out * outward, growth += (1 - kept) * across + kept * outward * outward;
+            on.x *= kept;
+            on.y *= kept;
+            slope += (1 - kept) * out * outward;
+            growth += (1 - kept) * across + kept * outward * outward;
         }
         if (std::fabs(point.z) > end) {
             on.z = std::copysign(end, point.z);
-            slope += (point.z - on.z) * along.z, growth += along.z * along.z;
+            slope += (point.z - on.z) * along.z;
+            growth += along.z * along.z;
         }
         const Vec3 apart = point - on;
         if (slope * slope <= fine * growth * dot(apart, apart)) break;
@@ -150,15 +156,20 @@ bool onRimBesideCylinder(const Placed& rim, const Placed& other, Vec3 near, doub
     const int kMost = 10;
     for (int i = 0; i < kMost; ++i) {
         const Vec3 fromMiddle = axisX * cosine + axisY * sine, along = axisY * cosine - axisX * sine;
-        point = middle + fromMiddle, on = point;
+        point = middle + fromMiddle;
+        on = point;
         const double beside = std::sqrt(point.x * point.x + point.y * point.y);
         double growth = 0;
         if (beside > around) {
             const double kept = around / beside, outward = (point.x * along.x + point.y * along.y) / beside;
-            on.x *= kept, on.y *= kept;
+            on.x *= kept;
+            on.y *= kept;
             growth += (1 - kept) * (along.x * along.x + along.y * along.y) + kept * outward * outward;
         }
-        if (std::fabs(point.z) > end) on.z = std::copysign(end, point.z), growth += along.z * along.z;
+        if (std::fabs(point.z) > end) {
+            on.z = std::copysign(end, point.z);
+            growth += along.z * along.z;
+        }
         const Vec3 apart = point - on;
         const double slope = dot(apart, along);
         growth -= dot(apart, fromMiddle);
@@ -167,9 +178,11 @@ bool onRimBesideCylinder(const Placed& rim, const Placed& other, Vec3 near, doub
         if (growth > 0 && slope * slope <= fine * growth * dot(apart, apart)) break;
         step = std::clamp(step, -kFarthest, kFarthest);
         const double x = cosine - sine * step, y = sine + cosine * step, size = std::sqrt(x * x + y * y);
-        cosine = x / size, sine = y / size;
+        cosine = x / size;
+        sine = y / size;
     }
-    onRim = other.position + other.turn * point, onOther = other.position + other.turn * on;
+    onRim = other.position + other.turn * point;
+    onOther = other.position + other.turn * on;
     return true;
 }
 
@@ -253,7 +266,11 @@ Cores nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double fa
         const Mix next = nearestOfUpToThree(corners, known->count);
         const Vec3 found = pointOf(corners, next);
         isFromKnown = dot(found, found) > kTouchingMetres * kTouchingMetres;
-        if (isFromKnown) keepOnly(next), nearestPoint = found, squared = dot(found, found);
+        if (isFromKnown) {
+            keepOnly(next);
+            nearestPoint = found;
+            squared = dot(found, found);
+        }
         known->count = 0;
     }
     const auto takeIfNearer = [&](const Corner* offered, int count) {
@@ -344,7 +361,11 @@ public:
     }
     void tryNormal(Vec3 normal, double headStart = 0) {
         const double gap = gapAlong(a_, b_, normal);
-        if (gap + headStart > best_ + 1e-12) best_ = gap + headStart, gap_ = gap, normal_ = normal;
+        if (gap + headStart > best_ + 1e-12) {
+            best_ = gap + headStart;
+            gap_ = gap;
+            normal_ = normal;
+        }
     }
     void trySides(const Placed& placed, double sign) {
         const Shape& shape = *placed.shape;

@@ -29,7 +29,10 @@ int faceTowards(const Shape& shape, Vec3 direction) {
     double most = -1e300;
     for (size_t i = 0; i < shape.faces.size(); ++i) {
         const double along = dot(shape.faces[i].plane.normal, direction);
-        if (along > most) most = along, best = static_cast<int>(i);
+        if (along > most) {
+            most = along;
+            best = static_cast<int>(i);
+        }
     }
     return best;
 }
@@ -74,7 +77,10 @@ Outline sideTowards(const Shape& shape, Vec3 direction) {
             bool isLowestIn = !leans;
             for (int k = 0; k < kAround; ++k) {
                 const double angle = 2 * M_PI * k / kAround;
-                if (!isLowestIn && lowestAngle < angle) outline.add(3, farthest), isLowestIn = true;
+                if (!isLowestIn && lowestAngle < angle) {
+                    outline.add(3, farthest);
+                    isLowestIn = true;
+                }
                 outline.add(10 + k, {shape.half.x * std::cos(angle), shape.half.y * std::sin(angle), farthest.z});
             }
             if (!isLowestIn) outline.add(3, farthest);
@@ -197,7 +203,10 @@ Edge edgeAcross(const Placed& placed, Vec3 direction) {
                 const Vec3 to = shape.corners[shape.faceCorners[face.first + (k + 1) % face.count]];
                 if (dot(from - on, from - on) > 0 && dot(to - on, to - on) > 0) continue;
                 const double slope = std::fabs(dot(to - from, local)) / length(to - from);
-                if (slope < least) least = slope, edge = {true, from, to};
+                if (slope < least) {
+                    least = slope;
+                    edge = {true, from, to};
+                }
             }
         }
     }
@@ -251,7 +260,10 @@ void keepMostTelling(ContactPoint* all, int count, ContactPoints& found) {
             const Vec3 at = all[around[i]].onA, before = all[around[(i + count - 1) % count]].onA;
             const Vec3 taken = cross(at - before, all[around[(i + 1) % count]].onA - at);
             const double lost = dot(taken, taken);
-            if (lost < least && around[i] != deepest) least = lost, dropped = i;
+            if (lost < least && around[i] != deepest) {
+                least = lost;
+                dropped = i;
+            }
         }
         std::copy(around + dropped + 1, around + count--, around + dropped);
     }

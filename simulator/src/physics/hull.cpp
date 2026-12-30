@@ -29,8 +29,14 @@ Range rangeAlong(const std::vector<Vec3>& points, Vec3 direction) {
     Range range;
     for (size_t i = 0; i < points.size(); ++i) {
         const double along = dot(direction, points[i]);
-        if (along < range.low) range.low = along, range.lowest = i;
-        if (along > range.high) range.high = along, range.highest = i;
+        if (along < range.low) {
+            range.low = along;
+            range.lowest = i;
+        }
+        if (along > range.high) {
+            range.high = along;
+            range.highest = i;
+        }
     }
     return range;
 }
@@ -168,7 +174,10 @@ private:
                 const double high = above(facet.plane, points_[point]);
                 if (high <= negligible_) continue;
                 facet.outside.push_back(point);
-                if (high > facet.farthestAbove) facet.farthestAbove = high, facet.farthest = point;
+                if (high > facet.farthestAbove) {
+                    facet.farthestAbove = high;
+                    facet.farthest = point;
+                }
                 break;
             }
         }
@@ -255,7 +264,10 @@ private:
         its.farthestAbove = 0;
         for (const int other : its.outside) {
             const double high = above(its.plane, points_[other]);
-            if (high > its.farthestAbove) its.farthestAbove = high, its.farthest = other;
+            if (high > its.farthestAbove) {
+                its.farthestAbove = high;
+                its.farthest = other;
+            }
         }
         if (its.farthest >= 0) waiting_.push_back(facet);
     }
@@ -344,7 +356,10 @@ private:
         Corner corner{at, kNone, 0};
         for (size_t i = 0; i < sides_.size(); ++i) {
             const double high = above(sides_[i].plane, at);
-            if (high > corner.out) corner.out = high, corner.side = i;
+            if (high > corner.out) {
+                corner.out = high;
+                corner.side = i;
+            }
         }
         return corner;
     }

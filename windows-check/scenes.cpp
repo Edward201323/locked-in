@@ -107,7 +107,8 @@ void balls() {
         World world = emptyWorld();
         world.add(bodyOf(floorBelow(), {}, stuff(0.4), Motion::Still));
         BodyPlan plan = bodyOf(ball({0.04, 0.04, 0.04}), {{0, 0, radius}, {}}, stuff(0.4, 0, 0.01));
-        plan.velocity = {0.2, 0, 0}, plan.spin = {0, 0.2 / radius, 0};
+        plan.velocity = {0.2, 0, 0};
+        plan.spin = {0, 0.2 / radius, 0};
         const int body = world.add(plan);
         run(world, 5);
         say("roll_way_mm", 1000 * world.pose(body).position.x);
@@ -138,10 +139,14 @@ void balls() {
         while (bounces < 3 && world.seconds() < 5) {
             world.step();
             const double now = world.pose(body).position.z - radius;
-            if (now > before) isRising = true, top = std::max(top, now);
+            if (now > before) {
+                isRising = true;
+                top = std::max(top, now);
+            }
             if (isRising && now < before) {
                 say("bounce_" + std::to_string(restitution).substr(0, 4) + "_" + std::to_string(++bounces), top * 1000);
-                isRising = false, top = 0;
+                isRising = false;
+                top = 0;
             }
             before = now;
         }
@@ -180,7 +185,10 @@ const Files& files() {
     static const Files read = [] {
         Files f;
         std::string error;
-        if (!loadArm(TEST_URDF, TEST_JOINT_MAP, f.arm, error)) std::printf("%s\n", error.c_str()), std::exit(1);
+        if (!loadArm(TEST_URDF, TEST_JOINT_MAP, f.arm, error)) {
+            std::printf("%s\n", error.c_str());
+            std::exit(1);
+        }
         std::map<std::string, Mesh> meshes;
         for (const Link& link : f.arm.robot.links) {
             for (const Visual& visual : link.visuals) {
