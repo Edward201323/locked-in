@@ -24,8 +24,12 @@ public:
         forEach([&](const physics::PressedPoint& point, double signOnSecond) {
             middle = middle + point.point * point.pushNewtons;
             rubNewtons = rubNewtons + point.rubNewtons * signOnSecond;
-            pushes += point.pushNewtons, most += point.friction * point.pushNewtons;
-            if (point.pushNewtons > hardest) hardest = point.pushNewtons, axis = point.normal;
+            pushes += point.pushNewtons;
+            most += point.friction * point.pushNewtons;
+            if (point.pushNewtons > hardest) {
+                hardest = point.pushNewtons;
+                axis = point.normal;
+            }
         });
         middle = middle * (1 / pushes);
         double turning = 0, mostTurning = 0;
@@ -53,7 +57,8 @@ bool isSliding(PointsOfTouch touch) {
     const double kFastestCreepMetresPerSecond = 0.002;
     double way = 0, pushes = 0;
     for (Points point = touch.first; point != touch.last; ++point) {
-        way += length(point->slides) * point->pushNewtons, pushes += point->pushNewtons;
+        way += length(point->slides) * point->pushNewtons;
+        pushes += point->pushNewtons;
     }
     Friction own;
     own.add(touch, 1);
@@ -83,7 +88,8 @@ PartTouch touchFrom(PointsOfTouch range, const std::vector<BodyOwner>& ownerOfBo
     touch.at = middle * (1 / touch.pressNewtons);
     const BodyOwner &a = ownerOfBody[range.first->bodyA], &b = ownerOfBody[range.first->bodyB];
     const bool isByA = isPresser(a, b, push);
-    touch.presser = isByA ? a.partId : b.partId, touch.pressed = isByA ? b.partId : a.partId;
+    touch.presser = isByA ? a.partId : b.partId;
+    touch.pressed = isByA ? b.partId : a.partId;
     touch.pushNewtons = push * (isByA ? 1 : -1);
     return touch;
 }

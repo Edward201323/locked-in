@@ -211,7 +211,10 @@ std::vector<std::vector<double>> Grab::posesFor(const GrabScene& scene, Vec3 at,
         for (int i = 0; i < kRolls; ++i) {
             joints[chain_[4].jointIndex] = 2 * M_PI * i / kRolls - M_PI;
             const double along = dot(mat3Of(gripperAt(scene, joints).turn).x, across);
-            if (along > best) best = along, roll = joints[chain_[4].jointIndex];
+            if (along > best) {
+                best = along;
+                roll = joints[chain_[4].jointIndex];
+            }
         }
         joints[chain_[4].jointIndex] = roll;
         if (!turnTo(scene, joints, at, across, kRounds)) continue;
@@ -353,7 +356,9 @@ std::optional<std::vector<std::vector<double>>> Grab::wayTo(const GrabScene& sce
             const auto lifted = [&](std::vector<double> joints) {
                 Pose pose;
                 for (int k = 0; k < kJointCount; ++k) pose[k] = poseValueFor(arm_, k, joints);
-                pose[1] = shoulder * kRadiansPerDegree, pose[2] = elbow * kRadiansPerDegree, pose[3] = 0;
+                pose[1] = shoulder * kRadiansPerDegree;
+                pose[2] = elbow * kRadiansPerDegree;
+                pose[3] = 0;
                 return modelJointsFor(arm_, pose);
             };
             way = {lifted(from), lifted(to), to};

@@ -562,7 +562,9 @@ void ScenePhysics::goTo(double seconds) {
 void ScenePhysics::showReplay() {
     const RecordedWorld& recorded = *replay_->recorded;
     const double step = replay_->seconds * physics::World::kStepsPerSecond;
-    moved_.clear(), opened_.clear(), robotJoints_.clear();
+    moved_.clear();
+    opened_.clear();
+    robotJoints_.clear();
     for (size_t i = 0; i < recorded.parts.size(); ++i) {
         const RecordedWorld::OfPart& of = recorded.parts[i];
         const Part& part = recorded.scene.layout.parts[i];

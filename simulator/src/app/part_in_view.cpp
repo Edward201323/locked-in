@@ -55,7 +55,9 @@ bool pressOrReleaseLamp(ToolInHand& inHand, const Pointer& pointer, const ViewOf
     const std::optional<Grip> onArrow = editor.lampIsPicked() ? gripOnHandle(inHand.tool, pointer, editor, view) : std::nullopt;
     if (onArrow) {
         inHand.grip = *onArrow;
-        std::get<ArrowDrag>(inHand.grip).pressedX = pointer.x, std::get<ArrowDrag>(inHand.grip).pressedY = pointer.y;
+        ArrowDrag& arrow = std::get<ArrowDrag>(inHand.grip);
+        arrow.pressedX = pointer.x;
+        arrow.pressedY = pointer.y;
     } else if (!editor.cannotChange() && isOnLamp(pointer, editor, view)) {
         editor.select(SceneEditor::kLamp);
         inHand.grip = lampDragFrom(pointer, editor, view);
@@ -97,7 +99,8 @@ bool pressOrReleaseInView(ToolInHand& inHand, CanBePicked usable, const Pointer&
     if (const std::optional<Grip> onHandle = gripOnHandle(inHand.tool, pointer, editor, view)) {
         inHand.grip = *onHandle;
         if (ArrowDrag* const arrow = std::get_if<ArrowDrag>(&inHand.grip)) {
-            arrow->pressedX = pointer.x, arrow->pressedY = pointer.y;
+            arrow->pressedX = pointer.x;
+            arrow->pressedY = pointer.y;
             const std::optional<PartUnderRay> behind = partUnderRay(ray, view.items, view.linkPosesInRoom, view.meshes);
             if (behind && behind->partId != arrow->partId) arrow->partBehind = behind->partId;
         }

@@ -532,7 +532,10 @@ bool addRecordedWorld(const fs::path& ofWorld, const fs::path& toRecording, std:
     to << from.rdbuf();
     to.close();
     std::error_code ignored;
-    if (from && !to.fail()) return fs::remove(ofWorld, ignored), true;
+    if (from && !to.fail()) {
+        fs::remove(ofWorld, ignored);
+        return true;
+    }
     error = "its world could not be added to it";
     return false;
 }

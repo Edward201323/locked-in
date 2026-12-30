@@ -178,7 +178,10 @@ void takeChosenFiles(InputQueue& input, MenuState& menu, const ArmSession& sessi
     std::vector<std::filesystem::path> dropped = std::exchange(input.droppedFiles, {});
     std::vector<std::filesystem::path> picked = std::exchange(input.filesFromPanel, {});
     if (dropped.empty() && picked.empty()) return;
-    if (editor.refusesToChange()) dropped.clear(), picked.clear();
+    if (editor.refusesToChange()) {
+        dropped.clear();
+        picked.clear();
+    }
     if (picked.size() == 1 && dropped.empty() && menu.build.filesAskedAbout.empty() && isToolboxOpen(menu)) {
         editor.addFiles(picked, FilesBecome::OnePart, NewPartsGo::IntoTheHand);
         return;
