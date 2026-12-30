@@ -215,13 +215,7 @@ double deepestOf(const std::vector<LinkSurface>& surfaces, const std::vector<Mat
     return deepest;
 }
 
-void testProtection() {
-    test("scene: the arm is kept out of every table, wherever they are and wherever it stands");
-    const Arm& arm = loaded().arm;
-    SceneLayout layout = startingLayout(loaded().robot);
-    const ArmCollision collision(arm, loaded().meshes, layout);
-
-    const double kSpacing = 0.003;
+std::vector<LinkSurface> surfacesOfMovingLinks(const Arm& arm, double spacing) {
     std::vector<LinkSurface> surfaces;
     for (size_t i = 0; i < arm.robot.links.size(); ++i) {
         std::vector<Vec3> corners;
@@ -231,10 +225,16 @@ void testProtection() {
             }
         }
         const bool isBase = static_cast<int>(i) == arm.robot.root;
-        if (!corners.empty() && !isBase) surfaces.push_back({static_cast<int>(i), surfacePoints(corners, kSpacing)});
+        if (!corners.empty() && !isBase) surfaces.push_back({static_cast<int>(i), surfacePoints(corners, spacing)});
     }
+    return surfaces;
+}
 
-    Random random(73);
+void testArmIsKeptOutOfTables(SceneLayout& layout, const ArmCollision& collision, Random& random) {
+    test("scene: the arm is kept out of every table, wherever they are and wherever it stands");
+    const Arm& arm = loaded().arm;
+    const double kSpacing = 0.003;
+    const std::vector<LinkSurface> surfaces = surfacesOfMovingLinks(arm, kSpacing);
     const Part armAtStart = *layout.arm();
     int inTable = 0, clear = 0, inTiltedOrHanging = 0, refused = 0;
     for (int trial = 0; trial < 80; ++trial) {
@@ -267,33 +267,38 @@ void testProtection() {
         const std::vector<Mat4> inRoom = inWorld(worldFromPart(robot, layout.floorZ), linkPoses);
 
         const double got = collision.surfacePenetrationMetres(linkPoses).value();
+        const size_t kFirstTable = 1, kFirstLiftedTable = 2;
         const auto deepestWith = [&](double movedOutBy, size_t tablesFrom) {
             return deepestOf(surfaces, inRoom, [&](Vec3 place) {
-                double depth = tablesFrom == 1 ? layout.floorZ - place.z + movedOutBy : -1e9;
+                double depth = tablesFrom == kFirstTable ? layout.floorZ - place.z + movedOutBy : -1e9;
                 for (size_t i = tablesFrom; i < layout.parts.size(); ++i) {
                     depth = std::max(depth, signedDepthInTable(layout.parts[i], layout.floorZ, place, movedOutBy));
                 }
                 return depth;
             });
         };
-        const double least = deepestWith(-kSpacing, 1), most = deepestWith(kSpacing, 1);
+        const double least = deepestWith(-kSpacing, kFirstTable), most = deepestWith(kSpacing, kFirstTable);
         CHECK_MSG(got >= least && got <= most, "got " + number(got * 1000) + " mm, and it has to be from " +
                                                    number(least * 1000) + " to " + number(most * 1000));
         ++(got > 0 ? inTable : clear);
-        if (tables > 1 && deepestWith(-kSpacing, 2) > 0) ++inTiltedOrHanging;
+        if (tables > 1 && deepestWith(-kSpacing, kFirstLiftedTable) > 0) ++inTiltedOrHanging;
         CHECK(!collision.wouldHitArm(layout, modelJoints));
 
         if (got > 0) continue;
         const Vec3 tip = transformPoint(worldFromPart(robot, layout.floorZ), tipPosition(arm, linkPoses));
         SceneLayout withTableInArm = layout;
-        withTableInArm.parts.push_back(tableOf({0.2, 0.2, 0.05}, tip.x, tip.y, std::max(tip.z - layout.floorZ - 0.03, 0.0)));
+        const double up = std::max(tip.z - layout.floorZ - 0.03, 0.0);
+        withTableInArm.parts.push_back(tableOf({0.2, 0.2, 0.05}, tip.x, tip.y, up));
         CHECK(collision.wouldHitArm(withTableInArm, modelJoints));
         ++refused;
     }
     CHECK_MSG(inTable > 10 && clear > 10, std::to_string(inTable) + " in one, " + std::to_string(clear) + " clear");
     CHECK_MSG(inTiltedOrHanging > 3 && refused > 10,
-              std::to_string(inTiltedOrHanging) + " in one that hangs or leans, " + std::to_string(refused) + " refused");
+              std::to_string(inTiltedOrHanging) + " in one that hangs or leans, " +
+                  std::to_string(refused) + " refused");
+}
 
+void testTargetIsPushedOutOfTables(SceneLayout& layout, const ArmCollision& collision, Random& random) {
     test("scene: the gripper's target is pushed out of tables and the floor");
     layout = startingLayout(loaded().robot);
     layout.parts.push_back(tableOf({0.3, 0.3, 0.04}, 0.2, 0.2, 0.2, {0, 0, 30}));
@@ -304,7 +309,8 @@ void testProtection() {
         const auto depthAt = [&](Vec3 at) {
             double depth = layout.floorZ - at.z;
             for (const Part& part : layout.parts) {
-                if (part.shape == PartShape::Table) depth = std::max(depth, signedDepthInTable(part, layout.floorZ, at, 0));
+                if (part.shape != PartShape::Table) continue;
+                depth = std::max(depth, signedDepthInTable(part, layout.floorZ, at, 0));
             }
             return depth;
         };
@@ -314,21 +320,28 @@ void testProtection() {
     }
 }
 
-void testPartFiles(const std::string& folder) {
-    const std::string path = folder + "/part-file.stl";
-    const std::vector<Triangle> box = boxTriangles({10, 20, 30}, {50, 40, 40});
-    PartFile file;
-    std::string error;
+void testProtection() {
+    SceneLayout layout = startingLayout(loaded().robot);
+    const ArmCollision collision(loaded().arm, loaded().meshes, layout);
+    Random random(73);
+    testArmIsKeptOutOfTables(layout, collision, random);
+    testTargetIsPushedOutOfTables(layout, collision, random);
+}
 
+void testPartFileInMillimetres(const std::vector<Triangle>& box, const std::string& path, PartFile& file) {
     test("part file: a file in millimetres comes out in metres, with its middle at the origin");
+    std::string error;
     writeFile(path, binaryStl(box));
     CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
     CHECK_VEC(file.mesh->mesh.low, Vec3({-0.02, -0.01, -0.005}), 1e-8);
     CHECK_VEC(file.mesh->mesh.high, Vec3({0.02, 0.01, 0.005}), 1e-8);
     CHECK(file.remark.empty());
     CHECK(file.mesh->shape->triangleCount() == 12);
+}
 
+void testPartFilesOfText(const std::vector<Triangle>& box, const std::string& path, PartFile& file) {
     test("part file: text files are read too, also untidy ones");
+    std::string error;
     std::string untidy = asciiStl(box);
     for (char& c : untidy) c = c == '\n' ? '\r' : static_cast<char>(std::toupper(c));
     for (const std::string& text : {asciiStl(box), untidy}) {
@@ -337,13 +350,19 @@ void testPartFiles(const std::string& folder) {
         CHECK(file.mesh->mesh.triangleCount() == 12);
         CHECK_VEC(file.mesh->mesh.high, Vec3({0.02, 0.01, 0.005}), 1e-8);
     }
+}
 
+void testNotesAfterTriangles(const std::vector<Triangle>& box, const std::string& path, PartFile& file) {
     test("part file: what a program wrote after the triangles of a binary file is passed over");
+    std::string error;
     writeFile(path, binaryStl(box) + "some notes of the program");
     CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
     CHECK(file.mesh->mesh.triangleCount() == 12);
+}
 
+void testUnitOfPartFile(const std::string& path, PartFile& file) {
     test("part file: a file in metres is known by its size, and one of an impossible size is made to fit");
+    std::string error;
     writeFile(path, binaryStl(boxTriangles({0, 0, 0}, {0.3, 0.1, 0.2})));
     CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
     CHECK_VEC(file.mesh->mesh.high, Vec3({0.15, 0.05, 0.1}), 1e-7);
@@ -352,8 +371,12 @@ void testPartFiles(const std::string& folder) {
     CHECK_MSG(readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error), error);
     CHECK_VEC(file.mesh->mesh.high, Vec3({0.1, 0.1 / 3, 0.2 / 3}), 1e-7);
     CHECK_MSG(contains(file.remark, "3000 cm long") && contains(file.remark, "20 cm"), file.remark);
+}
 
+void testBrokenPartFiles(const std::string& folder, const std::vector<Triangle>& box, const std::string& path,
+                         PartFile& file) {
     test("part file: what is wrong with a file is said in words, with its name");
+    std::string error;
     const float notANumber = std::numeric_limits<float>::quiet_NaN();
     const float farAway = 1e30f;
     const std::string whole = binaryStl(box);
@@ -388,8 +411,11 @@ void testPartFiles(const std::string& folder) {
     CHECK_MSG(contains(error, "nowhere.stl is not there"), error);
     CHECK(!readPartFile(folder, StlUnits::Unknown, kNotCancelled, file, error));
     CHECK_MSG(contains(error, "is not a file"), error);
+}
 
+void testHugePartFiles(const std::string& path, PartFile& file) {
     test("part file: a huge file is refused at once, without reading it");
+    std::string error;
     const auto started = std::chrono::steady_clock::now();
     std::string header(80, '\0');
     const uint32_t triangles = 60000000;
@@ -404,11 +430,27 @@ void testPartFiles(const std::string& folder) {
     CHECK_MSG(contains(error, "is too big: it has 3,000 MB") || contains(error, "is not an STL file"), error);
     CHECK_MSG(secondsSince(started) < 1, number(secondsSince(started)) + " s");
     std::filesystem::remove(path);
+}
 
+void testReadingIsCancelled(const std::vector<Triangle>& box, const std::string& path, PartFile& file) {
     test("part file: reading stops when it is not needed any more");
-    writeFile(path, whole);
+    std::string error;
+    writeFile(path, binaryStl(box));
     const std::atomic<bool> cancelled{true};
     CHECK(!readPartFile(path, StlUnits::Unknown, cancelled, file, error));
+}
+
+void testPartFiles(const std::string& folder) {
+    const std::string path = folder + "/part-file.stl";
+    const std::vector<Triangle> box = boxTriangles({10, 20, 30}, {50, 40, 40});
+    PartFile file;
+    testPartFileInMillimetres(box, path, file);
+    testPartFilesOfText(box, path, file);
+    testNotesAfterTriangles(box, path, file);
+    testUnitOfPartFile(path, file);
+    testBrokenPartFiles(folder, box, path, file);
+    testHugePartFiles(path, file);
+    testReadingIsCancelled(box, path, file);
 }
 
 std::shared_ptr<const ReadyMesh> read(const std::vector<Triangle>& triangles, const std::string& folder) {
@@ -483,9 +525,31 @@ bool open(const std::string& folder, SavedScene& scene, std::string& error) {
     return openScene(folder, loaded().robot, 100, kNotCancelled, scene, error);
 }
 
-void testSceneFiles(const std::string& folder) {
+void checkCrowdedScenesAreRefused(const std::string& path, const std::string& good) {
+    SavedScene opened;
+    std::string error;
+    std::string crowd = good.substr(0, good.find("<part"));
+    const size_t partAt = good.find("<part");
+    const std::string part = good.substr(partAt, good.find("/>", partAt) + 2 - partAt);
+    for (size_t i = 0; i <= kMostPartsInScene; ++i) crowd += part;
+    writeFile(path + "/scene.xml", crowd + "</scene>");
+    CHECK(!open(path, opened, error));
+    CHECK_MSG(contains(error, "more than " + std::to_string(kMostPartsInScene) + " parts"), error);
+    std::string robots = good.substr(0, good.find("</scene>"));
+    const size_t oneAt = robots.find("<part", robots.find("shape=\"so101\"") - 60);
+    const std::string one = robots.substr(oneAt, robots.find("/>", oneAt) + 2 - oneAt);
+    for (size_t i = 0; i < kMostRobotsInScene - 1; ++i) robots += one;
+    writeFile(path + "/scene.xml", robots + "</scene>");
+    CHECK(!open(path, opened, error));
+    CHECK_MSG(contains(error, "more than " + std::to_string(kMostRobotsInScene) + " robots"), error);
+}
+
+struct SavedAndOpened {
+    SavedScene saved, opened;
+};
+
+SavedAndOpened testOpenedSceneIsSame(const std::string& folder, const std::string& path) {
     test("scene file: a scene is the same when it is opened again, to the last digit");
-    const std::string path = folder + "/scene";
     const SavedScene saved = sceneWithEverything(folder);
     std::string error;
     CHECK(!isScene(path));
@@ -513,7 +577,10 @@ void testSceneFiles(const std::string& folder) {
         CHECK_MSG(again == original, "part " + std::to_string(i));
     }
     CHECK(opened.layout.parts[3].stl == opened.layout.parts[6].stl);
+    return {saved, opened};
+}
 
+void testWhatWouldBeSavedAlike(const SavedScene& saved, const SavedScene& opened) {
     test("scene file: a scene that is opened again counts as the one that was saved, and one with a change does not");
     CHECK(wouldBeSavedAlike(opened.layout, saved.layout));
     SceneLayout changed = opened.layout;
@@ -533,16 +600,24 @@ void testSceneFiles(const std::string& folder) {
     CHECK(!wouldBeSavedAlike(changed, saved.layout));
     changed.lampAt.reset();
     CHECK(!wouldBeSavedAlike(changed, saved.layout) && !wouldBeSavedAlike(saved.layout, changed));
+}
 
+void testSavingWhatWasOpened(const std::string& path, const SavedScene& opened) {
     test("scene file: saving what was opened writes the same files");
+    std::string error;
     const std::map<std::string, std::string> files = filesIn(path);
     CHECK_MSG(files.size() == 4, std::to_string(files.size()));
     CHECK_MSG(saveScene(path, opened, error), error);
     CHECK(filesIn(path) == files);
+}
 
+void testSavingRemovesUnusedMeshes(const std::string& path, const SavedScene& saved) {
     test("scene file: saving again takes away the STL files that are not used any more, and no others");
+    std::string error;
+    SavedScene opened;
     SavedScene smaller = saved;
-    smaller.layout.parts.resize(smaller.layout.parts.size() - 2);
+    const size_t kCupAndBin = 2;
+    smaller.layout.parts.resize(smaller.layout.parts.size() - kCupAndBin);
     smaller.layout.parts.erase(smaller.layout.parts.begin() + 4, smaller.layout.parts.end() - 4);
     writeFile(path + "/mine.stl", "somebody's");
     writeFile(path + "/part-of-something.stl", "somebody's");
@@ -551,19 +626,25 @@ void testSceneFiles(const std::string& folder) {
     CHECK(filesIn(path).count("mine.stl") == 1 && filesIn(path).count("part-of-something.stl") == 1);
     CHECK_MSG(open(path, opened, error), error);
     CHECK(opened.layout.parts.size() == 8);
+}
 
+void testFailedSaveKeepsScene(const std::string& path, const SavedScene& saved) {
     test("scene file: a scene that cannot be saved leaves the one that was there as it was");
+    std::string error;
     const std::map<std::string, std::string> before = filesIn(path);
     std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
     CHECK(!saveScene(path, saved, error));
     std::filesystem::permissions(path, std::filesystem::perms::owner_all);
     CHECK_MSG(contains(error, "Could not save scene"), error);
     CHECK(filesIn(path) == before);
+}
 
+void testBrokenSceneFiles(const std::string& path, const SavedScene& saved) {
     test("scene file: a scene with anything wrong is not opened, and the reason is given");
+    std::string error;
     const std::string good = readFile(path + "/scene.xml");
     std::string meshFile;
-    for (const auto& [name, data] : before) {
+    for (const auto& [name, data] : filesIn(path)) {
         if (name.size() > 20 && contains(good, name)) meshFile = name;
     }
     CHECK(!meshFile.empty());
@@ -609,22 +690,21 @@ void testSceneFiles(const std::string& folder) {
         CHECK_MSG(contains(error, "Could not open scene: ") && contains(error, words), error);
         CHECK(untouched.layout == saved.layout);
     }
-    std::string crowd = good.substr(0, good.find("<part"));
-    const std::string part = good.substr(good.find("<part"), good.find("/>", good.find("<part")) + 2 - good.find("<part"));
-    for (size_t i = 0; i <= kMostPartsInScene; ++i) crowd += part;
-    writeFile(path + "/scene.xml", crowd + "</scene>");
-    CHECK(!open(path, opened, error));
-    CHECK_MSG(contains(error, "more than " + std::to_string(kMostPartsInScene) + " parts"), error);
-    std::string robots = good.substr(0, good.find("</scene>"));
-    const size_t oneAt = robots.find("<part", robots.find("shape=\"so101\"") - 60);
-    const std::string one = robots.substr(oneAt, robots.find("/>", oneAt) + 2 - oneAt);
-    for (size_t i = 0; i < kMostRobotsInScene - 1; ++i) robots += one;
-    writeFile(path + "/scene.xml", robots + "</scene>");
-    CHECK(!open(path, opened, error));
-    CHECK_MSG(contains(error, "more than " + std::to_string(kMostRobotsInScene) + " robots"), error);
+    checkCrowdedScenesAreRefused(path, good);
     std::filesystem::remove(path + "/scene.xml");
+    SavedScene opened;
     CHECK(!open(path, opened, error));
     CHECK_MSG(contains(error, "its scene.xml is missing"), error);
+}
+
+void testSceneFiles(const std::string& folder) {
+    const std::string path = folder + "/scene";
+    const auto [saved, opened] = testOpenedSceneIsSame(folder, path);
+    testWhatWouldBeSavedAlike(saved, opened);
+    testSavingWhatWasOpened(path, opened);
+    testSavingRemovesUnusedMeshes(path, saved);
+    testFailedSaveKeepsScene(path, saved);
+    testBrokenSceneFiles(path, saved);
 }
 
 void checkUsualMaterials(const SceneLayout& layout, bool areRobotsAnchored, const std::string& ofTables = "Table top") {
@@ -639,26 +719,29 @@ void checkUsualMaterials(const SceneLayout& layout, bool areRobotsAnchored, cons
 }
 
 void testSceneFilesWithoutArm(const std::string& folder) {
-    test("scene file: a scene without the robot that follows the arm opens as it was saved, and so does an empty floor");
+    test("scene file: a scene without the robot that follows the arm opens as it was saved, "
+         "and so does an empty floor");
     const std::string path = folder + "/scene-without-arm";
     SavedScene withoutArm = sceneWithEverything(folder);
     std::vector<Part>& parts = withoutArm.layout.parts;
-    parts.erase(std::remove_if(parts.begin(), parts.end(), [](const Part& part) { return part.followsArm; }), parts.end());
-    CHECK(std::count_if(parts.begin(), parts.end(), [](const Part& part) { return part.shape == PartShape::Robot; }) == 1);
+    const auto followsArm = [](const Part& part) { return part.followsArm; };
+    parts.erase(std::remove_if(parts.begin(), parts.end(), followsArm), parts.end());
+    CHECK(std::count_if(parts.begin(), parts.end(), [](const Part& part) { return part.shape == PartShape::Robot; }) ==
+          1);
     const SavedScene emptyFloor{{-0.0657, {}, 9.8}, withoutArm.view};
     for (const SavedScene& saved : {withoutArm, emptyFloor}) {
         SavedScene opened;
         std::string error;
         CHECK_MSG(saveScene(path, saved, error), error);
         CHECK_MSG(open(path, opened, error), error);
-        CHECK(opened.layout.parts.size() == saved.layout.parts.size() && wouldBeSavedAlike(opened.layout, saved.layout));
-        CHECK(std::none_of(opened.layout.parts.begin(), opened.layout.parts.end(), [](const Part& part) { return part.followsArm; }));
+        CHECK(opened.layout.parts.size() == saved.layout.parts.size() &&
+              wouldBeSavedAlike(opened.layout, saved.layout));
+        CHECK(std::none_of(opened.layout.parts.begin(), opened.layout.parts.end(), followsArm));
     }
 }
 
-void testOlderSceneFiles(const std::string& folder) {
+void testSceneFromBeforeTablesWereParts(const std::string& path) {
     test("scene file: a scene saved before tables were parts looks the same");
-    const std::string path = folder + "/older-scene";
     std::filesystem::create_directories(path);
     const auto part = [](const std::string& name, const std::string& place) {
         return "<part name=\"" + name + "\" shape=\"box\" width=\"0.04\" depth=\"0.04\" height=\"0.04\" "
@@ -681,15 +764,21 @@ void testOlderSceneFiles(const std::string& folder) {
     const Mat4 worldFromArm = worldFromPart(*opened.layout.arm(), opened.layout.floorZ);
     for (int i = 0; i < 16; ++i) CHECK_NEAR(worldFromArm.m[i], Mat4().m[i], 1e-12);
     CHECK_NEAR(opened.layout.floorZ, top - 0.2, 1e-12);
-    const auto middleOf = [&](size_t i) { return positionOf(worldFromPart(opened.layout.parts[i], opened.layout.floorZ)); };
+    const auto middleOf = [&](size_t i) {
+        return positionOf(worldFromPart(opened.layout.parts[i], opened.layout.floorZ));
+    };
     CHECK(opened.layout.parts[1].shape == PartShape::Table && !opened.layout.parts[1].isPainted);
     CHECK_VEC(middleOf(1), Vec3({0.05, -0.02, top - 0.1}), 1e-12);
     CHECK_VEC(middleOf(2), Vec3({0.2, 0.1, top + 0.03 + 0.02}), 1e-12);
     CHECK_VEC(middleOf(3), Vec3({0.36, 0.1, top + 0.02}), 1e-12);
     CHECK_VEC(middleOf(4), Vec3({0.5, 0.1, top - 0.2 + 0.02}), 1e-12);
     checkUsualMaterials(opened.layout, true);
+}
 
+void testGridFromBeforeEachPartHadOne(const std::string& folder, const std::string& path) {
     test("scene file: a grid from before each thing had its own is on the tables, and only there");
+    SavedScene opened;
+    std::string error;
     const std::string onTables = readFile(path + "/scene.xml");
     const auto withGrid = [&](const std::string& text) {
         writeFile(path + "/scene.xml", text);
@@ -709,12 +798,17 @@ void testOlderSceneFiles(const std::string& folder) {
     CHECK(withGrid(before).empty());
     std::string tables;
     for (const Part& each : two.layout.parts) tables += each.shape == PartShape::Table ? each.name + "|" : "";
-    const std::string on = withGrid(std::regex_replace(before, std::regex("table_grid=\"false\""), "table_grid=\"true\""));
+    const std::regex noGrid("table_grid=\"false\"");
+    const std::string on = withGrid(std::regex_replace(before, noGrid, "table_grid=\"true\""));
     CHECK_MSG(on == tables && !tables.empty(), on);
-    const std::string kept = withGrid(std::regex_replace(own, std::regex("table_grid=\"false\""), "table_grid=\"true\""));
+    const std::string kept = withGrid(std::regex_replace(own, noGrid, "table_grid=\"true\""));
     CHECK_MSG(!kept.empty() && kept != on, kept);
+}
 
+void testRobotsThatDoNotSayTheyAreAnchored(const std::string& folder, const std::string& path) {
     test("scene file: an SO-101 of a scene that says nothing of it is anchored, and else as the scene says");
+    SavedScene opened;
+    std::string error;
     const SavedScene withRobots = sceneWithEverything(folder);
     const auto robotsOf = [](const SceneLayout& layout) {
         std::vector<Part> robots;
@@ -725,7 +819,8 @@ void testOlderSceneFiles(const std::string& folder) {
     };
     CHECK_MSG(saveScene(path, withRobots, error), error);
     CHECK_MSG(open(path, opened, error), error);
-    CHECK(robotsOf(opened.layout).size() == 2 && robotsOf(withRobots.layout)[0].isAnchored != robotsOf(withRobots.layout)[1].isAnchored);
+    CHECK(robotsOf(opened.layout).size() == 2 &&
+          robotsOf(withRobots.layout)[0].isAnchored != robotsOf(withRobots.layout)[1].isAnchored);
     CHECK(wouldBeSavedAlike(opened.layout, withRobots.layout));
     const std::string asSaved = readFile(path + "/scene.xml");
     const std::regex anchoredOfRobot("(shape=\"so101\"[^>]*) anchored=\"[a-z]*\"");
@@ -737,8 +832,12 @@ void testOlderSceneFiles(const std::string& folder) {
     writeFile(path + "/scene.xml", std::regex_replace(asSaved, anchoredOfRobot, "$1 anchored=\"perhaps\""));
     CHECK(!open(path, opened, error));
     CHECK_MSG(contains(error, "the anchored of part <9> & \"more\" is missing or wrong"), error);
+}
 
+void testSceneFromBeforeMaterials(const std::string& folder, const std::string& path) {
     test("scene file: a scene saved before parts had a material opens as it was, with the materials of new parts");
+    SavedScene opened;
+    std::string error;
     SavedScene everything = sceneWithEverything(folder);
     CHECK_MSG(saveScene(path, everything, error), error);
     std::string text = readFile(path + "/scene.xml");
@@ -757,8 +856,12 @@ void testOlderSceneFiles(const std::string& folder) {
         makeOf(again, {"", original.densityKgPerM3, original.friction, original.bounce, 0, original.look});
         CHECK_MSG(again == original, "part " + std::to_string(i));
     }
+}
 
+void testSceneFromBeforeLooks(const std::string& path) {
     test("scene file: in a scene saved before materials had a look, a part looks like what it is made of");
+    SavedScene opened;
+    std::string error;
     SavedScene ofAll;
     for (const PartMaterial& material : kPartMaterials) {
         ofAll.layout.parts.push_back(tableOf({0.3, 0.2, 0.05}, 0, 0, 0));
@@ -771,7 +874,7 @@ void testOlderSceneFiles(const std::string& folder) {
     robot.followsArm = robot.isAnchored = true;
     ofAll.layout.parts.push_back(robot);
     CHECK_MSG(saveScene(path, ofAll, error), error);
-    text = readFile(path + "/scene.xml");
+    const std::string text = readFile(path + "/scene.xml");
     const std::string withoutLooks = std::regex_replace(text, std::regex(" look=\"[^\"]*\""), "");
     CHECK(withoutLooks != text);
     writeFile(path + "/scene.xml", withoutLooks);
@@ -782,6 +885,15 @@ void testOlderSceneFiles(const std::string& folder) {
         CHECK_MSG(materialOf(opened.layout.parts[i]) == &kPartMaterials[i], kPartMaterials[i].name);
     }
     CHECK(opened.layout.parts[std::size(kPartMaterials)].look == kPlastic.look);
+}
+
+void testOlderSceneFiles(const std::string& folder) {
+    const std::string path = folder + "/older-scene";
+    testSceneFromBeforeTablesWereParts(path);
+    testGridFromBeforeEachPartHadOne(folder, path);
+    testRobotsThatDoNotSayTheyAreAnchored(folder, path);
+    testSceneFromBeforeMaterials(folder, path);
+    testSceneFromBeforeLooks(path);
 }
 
 void testColorsOfRobots(const std::string& folder) {
@@ -805,26 +917,30 @@ void testColorsOfRobots(const std::string& folder) {
     CHECK_MSG(open(path, opened, error), error);
     CHECK(wouldBeSavedAlike(opened.layout, saved.layout) && opened.layout.parts.size() == 4);
     if (opened.layout.parts.size() != 4) return;
-    CHECK(paintOfPrintedPieces(opened.layout.parts[0]) && paintOfPrintedPieces(opened.layout.parts[2]) && !paintOfPrintedPieces(opened.layout.parts[3]));
-    CHECK(length(*paintOfPrintedPieces(opened.layout.parts[0]) - *paintOfPrintedPieces(opened.layout.parts[2])) > 0.1);
+    const auto paint = paintOfPrintedPieces(opened.layout.parts[0]);
+    const auto otherPaint = paintOfPrintedPieces(opened.layout.parts[2]);
+    CHECK(paint && otherPaint && !paintOfPrintedPieces(opened.layout.parts[3]));
+    CHECK(length(*paint - *otherPaint) > 0.1);
     SceneLayout changed = opened.layout;
     changed.parts[2].color.hue = 0.7;
     CHECK(!wouldBeSavedAlike(changed, saved.layout) && haveSameSurroundings(changed, saved.layout));
 
     const std::regex colorOfRobot("(<part [^>]*shape=\"so101\"[^>]*) painted=\"[^>]*\" brightness=\"[^\"]*\"");
-    const std::string withColors = readFile(path + "/scene.xml"), without = std::regex_replace(withColors, colorOfRobot, "$1");
+    const std::string withColors = readFile(path + "/scene.xml");
+    const std::string without = std::regex_replace(withColors, colorOfRobot, "$1");
     CHECK(without.size() < withColors.size());
     writeFile(path + "/scene.xml", without);
     CHECK_MSG(open(path, opened, error), error);
     for (const Part& part : opened.layout.parts) CHECK_MSG(!part.isPainted, part.name);
 }
 
-void testMaterials(const std::string& folder) {
+double weigh(Part part, double density) {
+    part.densityKgPerM3 = density;
+    return massKg(part);
+}
+
+void testWeightOfShapes() {
     test("scene: a part weighs its volume times its density");
-    const auto weigh = [](Part part, double density) {
-        part.densityKgPerM3 = density;
-        return massKg(part);
-    };
     CHECK_NEAR(weigh(partOf(PartShape::Box, {0.1, 0.2, 0.3}), 620), 3.72, 1e-12);
     CHECK_NEAR(weigh(partOf(PartShape::Ball, {0.1, 0.1, 0.1}), 1100), M_PI * 0.1 * 0.1 * 0.1 / 6 * 1100, 1e-12);
     CHECK_NEAR(weigh(partOf(PartShape::Cylinder, {0.1, 0.1, 0.2}), 7850), M_PI * 0.05 * 0.05 * 0.2 * 7850, 1e-12);
@@ -836,7 +952,9 @@ void testMaterials(const std::string& folder) {
     CHECK_NEAR(weigh(partOf(PartShape::Cup, size), 620), M_PI / 4 * (whole - hollow) * 620, 1e-12);
     CHECK_NEAR(weigh(partOf(PartShape::Bin, size), 620), (whole - hollow) * 620, 1e-12);
     CHECK_NEAR(weigh(partOf(PartShape::Table, {0.6, 0.4, 0.1}), 700), 70 * (0.24 - 4 * kRoundedOffOneCorner), 1e-12);
+}
 
+void testWeightOfFileParts(const std::string& folder) {
     test("scene: a part from a file weighs what its mesh holds, also stretched, turned or with its faces inside out");
     Part tetrahedron = partOf(makeReady(wedge(folder)));
     CHECK_NEAR(weigh(tetrahedron, 1000), 0.008, 1e-8);
@@ -846,7 +964,9 @@ void testMaterials(const std::string& folder) {
     std::vector<Triangle> insideOut = boxTriangles({5, 5, 5}, {25, 35, 45});
     for (Triangle& triangle : insideOut) std::swap(triangle[0], triangle[1]);
     CHECK_NEAR(weigh(partOf(read(insideOut, folder)), 1000), 0.024, 1e-7);
+}
 
+void testLookOfPlastic() {
     test("scene: plastic looks as parts did before materials had a look, and no other material looks like it");
     CHECK(kPlastic.look == (MaterialLook{0.45, 0, Pattern::None, 0}) && kTableTop.look == kPlastic.look);
     CHECK(Part{}.look == kPlastic.look);
@@ -859,9 +979,12 @@ void testMaterials(const std::string& folder) {
             CHECK_MSG((one.look == other.look) == looksTheSame, std::string(one.name) + " and " + other.name);
         }
     }
+}
 
+std::vector<Part> testPlasticPartsLookAsBefore(const std::string& folder) {
     test("scene: a part of plastic is drawn as parts were before materials had a look, whatever its shape and color");
-    std::vector<Part> plastic = {partOf(PartShape::Box, {0.04, 0.05, 0.06}), partOf(PartShape::Ball, {0.04, 0.05, 0.06}),
+    std::vector<Part> plastic = {partOf(PartShape::Box, {0.04, 0.05, 0.06}),
+                                 partOf(PartShape::Ball, {0.04, 0.05, 0.06}),
                                  partOf(PartShape::Cylinder, {0.04, 0.05, 0.06}), partOf(makeReady(wedge(folder))),
                                  partOf(PartShape::Cup, {0.04, 0.05, 0.06}), partOf(PartShape::Bin, {0.04, 0.05, 0.06}),
                                  tableOf({0.6, 0.4, 0.1}, 0, 0, 0)};
@@ -873,7 +996,10 @@ void testMaterials(const std::string& folder) {
         CHECK(length(drawn.color - screenRgbOf(plastic[i].color) * 0.93) == 0);
         CHECK(drawn.roughness == 0.45 && drawn.metallic == 0 && drawn.pattern == Pattern::None);
     }
+    return plastic;
+}
 
+void testLooksOfMaterials(const std::vector<Part>& plastic) {
     test("scene: a part has the look of its material and its own color, and a table that is not painted a bare one");
     for (const PartMaterial& material : kPartMaterials) {
         for (Part part : plastic) {
@@ -894,7 +1020,9 @@ void testMaterials(const std::string& folder) {
     CHECK(length(looksOf(plank)[0].material.patternAlong - Vec3{0, 0, 1}) == 0);
     plank.sizeMetres.y = 0.2;
     CHECK(length(looksOf(plank)[0].material.patternAlong - Vec3{0, 1, 0}) == 0);
+}
 
+void testWhichMaterialPartHas() {
     test("scene: a material is known by its numbers and its look, and a number of one's own makes it none of them");
     Part box = partOf(PartShape::Box, {0.04, 0.04, 0.04});
     Part table = tableOf({0.6, 0.4, 0.1}, 0, 0, 0);
@@ -912,7 +1040,9 @@ void testMaterials(const std::string& folder) {
     makeOf(box, kPartMaterials[1]);
     box.look = kPlastic.look;
     CHECK(!materialOf(box));
+}
 
+void testMaterialIsChangeToSave() {
     test("scene: another material is a change to undo and to save, but nothing stands anywhere else for it");
     const SceneLayout start = startingLayout(loaded().robot);
     checkUsualMaterials(start, false, "Oak");
@@ -926,6 +1056,16 @@ void testMaterials(const std::string& folder) {
     SceneLayout onMoon = start;
     onMoon.gravityMetresPerSecond2 = 1.6;
     CHECK(!(onMoon == start) && haveSameSurroundings(onMoon, start));
+}
+
+void testMaterials(const std::string& folder) {
+    testWeightOfShapes();
+    testWeightOfFileParts(folder);
+    testLookOfPlastic();
+    const std::vector<Part> plastic = testPlasticPartsLookAsBefore(folder);
+    testLooksOfMaterials(plastic);
+    testWhichMaterialPartHas();
+    testMaterialIsChangeToSave();
 }
 
 void testSeveralFilesAsOnePart(const std::string& folder) {

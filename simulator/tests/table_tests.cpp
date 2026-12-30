@@ -24,7 +24,9 @@ Part partOf(int id, PartShape shape, Vec3 sizeMetres, double x, double y, double
     part.name = "part " + std::to_string(id);
     part.shape = shape;
     part.sizeMetres = sizeMetres;
-    part.xMetres = x, part.yMetres = y, part.upMetres = up;
+    part.xMetres = x;
+    part.yMetres = y;
+    part.upMetres = up;
     giveUsualMaterial(part);
     return part;
 }
@@ -60,7 +62,9 @@ void testForm() {
     test("table: also a tiny or a huge one that is open below holds together");
     for (const Vec3 size : {Vec3{0.06, 0.06, 0.4}, Vec3{2, 2, 1}, Vec3{0.06, 2, 0.4}, Vec3{0.1, 0.1, 1}}) {
         const TableForm small = tableFormOf(size);
-        for (const TableForm::Block& block : small.stand) CHECK(std::min({block.size.x, block.size.y, block.size.z}) > 0);
+        for (const TableForm::Block& block : small.stand) {
+            CHECK(std::min({block.size.x, block.size.y, block.size.z}) > 0);
+        }
         CHECK(volumeOf(small) > 0 && volumeOf(small) < size.x * size.y * size.z);
     }
 
@@ -68,7 +72,8 @@ void testForm() {
     const Part table = newTable();
     for (const PartLook& look : looksOf(table)) {
         const Mesh mesh = makeMeshFor(look.mesh);
-        const Vec3 low = transformPoint(look.partFromMesh, mesh.low), high = transformPoint(look.partFromMesh, mesh.high);
+        const Vec3 low = transformPoint(look.partFromMesh, mesh.low);
+        const Vec3 high = transformPoint(look.partFromMesh, mesh.high);
         const bool isTop = look.mesh.piece != PieceOfPart::Stand;
         CHECK_NEAR(high.z, isTop ? kNewTableMetres.z / 2 : form.undersideZ(), 1e-6);
         CHECK_NEAR(low.z, isTop ? form.undersideZ() : -kNewTableMetres.z / 2, 1e-6);
@@ -99,7 +104,8 @@ void testTouching() {
     SceneLayout layout;
     CHECK_NEAR(groundUpAt({0, {newTable()}}, 0.2, 0.69), 0.73, 1e-12);
     layout.parts = {newTable(), partOf(2, PartShape::Box, {0.04, 0.04, 0.04}, 0.2, 0.1, 0.74),
-                    partOf(3, PartShape::Box, {0.04, 0.04, 0.04}, 0.2, -0.3, 0.30), partOf(4, PartShape::Box, {0.04, 0.04, 0.04}, 0.7, 0, 0.75)};
+                    partOf(3, PartShape::Box, {0.04, 0.04, 0.04}, 0.2, -0.3, 0.30),
+                    partOf(4, PartShape::Box, {0.04, 0.04, 0.04}, 0.7, 0, 0.75)};
     ScenePhysics physics;
     physics.play(layout);
     for (int picture = 0; picture < 180; ++picture) physics.letTimePass(kPicture);
@@ -119,9 +125,11 @@ void testArmAtTable() {
     Random random(31);
     int inBoth = 0, underOpenTable = 0;
     for (int i = 0; i < 400; ++i) {
-        const Pose degrees{random.between(-100, 100), random.between(-60, 95), random.between(-90, 90), random.between(-90, 90), random.between(-90, 90), 0.3};
+        const Pose degrees{random.between(-100, 100), random.between(-60, 95), random.between(-90, 90),
+                           random.between(-90, 90), random.between(-90, 90), 0.3};
         const std::vector<Mat4> links = forwardKinematics(program.arm.robot, program.joints(degrees));
-        const double inOpen = open.surfacePenetrationMetres(links).value(), inSlab = slab.surfacePenetrationMetres(links).value();
+        const double inOpen = open.surfacePenetrationMetres(links).value();
+        const double inSlab = slab.surfacePenetrationMetres(links).value();
         if (inOpen > 0) {
             CHECK_NEAR(inOpen, inSlab, 1e-9);
             ++inBoth;
@@ -168,7 +176,8 @@ void testOldTables(const std::string& folder) {
     CHECK(canBeDrawnAsGround(fresh) && materialOfGround(fresh).pattern == Pattern::Oak);
     SavedScene saved, again;
     saved.layout.parts = {fresh};
-    CHECK_MSG(saveScene(fs::path(folder) / "oak", saved, error) && openScene(fs::path(folder) / "oak", nullptr, 1, kNotCancelled, again, error), error);
+    const fs::path oak = fs::path(folder) / "oak";
+    CHECK_MSG(saveScene(oak, saved, error) && openScene(oak, nullptr, 1, kNotCancelled, again, error), error);
     CHECK(wouldBeSavedAlike(saved.layout, again.layout));
 }
 
@@ -183,7 +192,9 @@ void testOak() {
             for (int k = 0; k < kAlong; ++k) {
                 const float across = (i + 0.5f) / kAcross * 0.6f - 0.3f, along = (k + 0.5f) / kAlong * 1.4f - 0.7f;
                 const float3 here = pathtracer::oakColor(color, pathtracer::vec3(0.0125f, across, along), pixelMetres);
-                sum[0] += here.x, sum[1] += here.y, sum[2] += here.z;
+                sum[0] += here.x;
+                sum[1] += here.y;
+                sum[2] += here.z;
             }
         }
         const double count = kAcross * kAlong;
