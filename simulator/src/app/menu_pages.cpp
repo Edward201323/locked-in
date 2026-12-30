@@ -56,7 +56,7 @@ void drawMotorQuestion(Column& column, PageContext& context) {
     if (driving) {
         session.start(Source::DriveArm);
     } else {
-        session.start(Source::PlayOnArm, menu.recordingAndTable->recordingFile);
+        session.start(Source::PlayOnArm, menu.checkedRecording->recordingFile);
     }
 }
 
@@ -203,7 +203,7 @@ ButtonPair Column::buttonPair(const std::string& leftLabel, const std::string& r
 }
 
 int Column::buttonRow(const std::vector<NamedButton>& buttons, double height) {
-    const auto wordsOf = [](const NamedButton& button) { return std::string(button.look.words ? button.look.words : button.label); };
+    const auto wordsOf = [](const NamedButton& button) { return std::string(button.look.shownInsteadOfLabel ? button.look.shownInsteadOfLabel : button.label); };
     double room = width - (buttons.size() - 1) * kGap;
     for (const NamedButton& button : buttons) room -= ui.widthWithKey(wordsOf(button), button.look.textSize);
     int pressed = -1;
@@ -217,8 +217,8 @@ int Column::buttonRow(const std::vector<NamedButton>& buttons, double height) {
     return pressed;
 }
 
-int Column::choice(const std::vector<std::string>& labels, int current, bool enabled, int faint) {
-    const int picked = ui.segmentedChoice(left, y, width, kChoiceHeight, labels, current, enabled, faint);
+int Column::choice(const std::vector<std::string>& labels, int current, bool enabled, int faintButClickable) {
+    const int picked = ui.segmentedChoice(left, y, width, kChoiceHeight, labels, current, enabled, faintButClickable);
     y += kChoiceHeight + kGap;
     return picked;
 }
@@ -236,7 +236,7 @@ void Column::caption(const std::string& label, const std::string& atRight) {
     y += kHeight + 5;
 }
 
-void Column::name(const std::string& label) {
+void Column::fieldLabel(const std::string& label) {
     ui.textInRow(left, y, kFieldHeight, label, theme::textSize, theme::ink);
 }
 
@@ -247,7 +247,7 @@ void Column::note(const std::string& words) {
 const char* const kServoNames[kJointCount] = {"Shoulder pan", "Shoulder lift", "Elbow",
                                               "Wrist flex",   "Wrist roll",    "Gripper"};
 
-ServoShown servoShown(const Sliders& sliders, int joint, double value) {
+ServoReading servoReading(const Sliders& sliders, int joint, double value) {
     const bool isGripper = joint == kGripper;
     const double number = std::round(isGripper ? value * 100 : value / kRadiansPerDegree) + 0.0;  // No "-0".
     char words[32];
@@ -256,9 +256,9 @@ ServoShown servoShown(const Sliders& sliders, int joint, double value) {
     return {words, std::clamp((value - sliders.low[joint]) / range, 0.0, 1.0)};
 }
 
-void Column::search(int id, std::string& words, const std::string& whenEmpty) {
-    const FieldResult result = ui.textField(id, left, y, width, words, kLongestName, whenEmpty);
-    if (result == FieldResult::Cancelled) words.clear();
+void Column::searchField(int id, std::string& searchedFor, const std::string& whenEmpty) {
+    const FieldResult result = ui.textField(id, left, y, width, searchedFor, kLongestName, whenEmpty);
+    if (result == FieldResult::Cancelled) searchedFor.clear();
     y += kFieldHeight;
 }
 
@@ -355,7 +355,7 @@ void drawWristChoice(Column& column, MenuState& menu, SceneControls& controls) {
     if (robots.size() < 2) return;
     const Part* const chosen = controls.hand.chosen();
     const double left = column.left + kValueLeft, width = column.width - kValueLeft;
-    column.name("Wrist of");
+    column.fieldLabel("Wrist of");
     if (column.ui.dropDown(left, column.y, width, "Wrist of", chosen->name, menu.openList == OpenList::WristOf)) {
         openOrClose(menu, OpenList::WristOf);
     }

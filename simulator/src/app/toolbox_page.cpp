@@ -46,7 +46,7 @@ void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& t
     const double width = (column.width - (kInRow - 1) * kBetween) / kInRow;
     int lines = 1;
     for (const Thing& thing : things) lines = std::max(lines, column.ui.linesOnTile(thing.name, width));
-    const double height = kHeightWithOneLine + (lines - 1) * theme::tileLineHeight;
+    const double height = kHeightWithOneLine + (lines - 1) * theme::tileLineSpacing;
     SceneEditor& editor = context.sceneControls.editor;
     const bool canAdd = !editor.cannotChange();
     double left = column.left;
@@ -65,7 +65,7 @@ void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& t
 
 void drawToolboxPage(Column& column, PageContext& context) {
     std::string& search = context.menu.build.toolboxSearch;
-    column.search(kToolboxSearchField, search, "Search the Toolbox");
+    column.searchField(kToolboxSearchField, search, "Search the Toolbox");
     column.sectionGap();
     bool hasFound = false;
     for (const ThingGroup& group : kGroups) {

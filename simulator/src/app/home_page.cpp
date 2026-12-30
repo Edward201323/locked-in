@@ -25,7 +25,7 @@ void drawTools(Column& column, ToolInHand& inHand, SceneEditor& editor) {
         if (column.ui.toolButton(left, column.y, width, kHeight, entry.name, entry.icon, inHand.tool == entry.tool)) {
             inHand.take(entry.tool);
             if (entry.tool == Tool::Select) editor.selectNothing();
-            editor.notice = {};  // What the tool does is said instead.
+            editor.notice = {};
         }
         left += width + kGap;
     }
@@ -70,18 +70,17 @@ void drawFilesQuestion(Column& column, BuildState& build, SceneEditor& editor) {
     if (answer || isCancelled) files.clear();
 }
 
-// What is typed was for what was picked before.
-void followSelection(Ui& ui, PageContext& context) {
+void resetForNewSelection(Ui& ui, PageContext& context) {
     MenuState& menu = context.menu;
     BuildState& build = menu.build;
     const SceneEditor& editor = context.sceneControls.editor;
     const std::vector<std::string>& recordings = context.recordings.names;
     const int id = editor.lampIsPicked() ? SceneEditor::kLamp : editor.selected() ? editor.selected()->id : 0;
-    if (build.partShown == id) return;
-    build.partShown = id;
+    if (build.shownSelection == id) return;
+    build.shownSelection = id;
     build.scrollsToPicked = true;
     build.choosingMaterial = false;
-    build.colorsWhatOpens = false;
+    build.colorsMovingPiece = false;
     if (menu.openList == OpenList::MovesOf || menu.openList == OpenList::Grab) menu.openList = OpenList::None;
     menu.renaming = false;
     if (id != 0 && !context.session.notice.isWarning) context.session.notice = {};
@@ -93,12 +92,12 @@ void followSelection(Ui& ui, PageContext& context) {
 
 }
 
-void followSceneName(MenuState& menu, const SceneEditor& editor) {
+void showOpenWorldInNameField(MenuState& menu, const SceneEditor& editor) {
     BuildState& build = menu.build;
     const bool isInSight = menu.open && menu.section == Section::World;
     const bool isGivenUp = !isInSight && !editor.sceneName().empty() && build.sceneNameField != editor.sceneName();
-    if (build.sceneNameShown == editor.sceneName() && !isGivenUp) return;
-    build.sceneNameShown = editor.sceneName();
+    if (build.worldInNameField == editor.sceneName() && !isGivenUp) return;
+    build.worldInNameField = editor.sceneName();
     build.sceneNameField = editor.sceneName().empty() ? editor.scenes.nextFreeName() : editor.sceneName();
 }
 
@@ -112,7 +111,7 @@ void drawHomePage(Column& column, PageContext& context) {
     }
     drawTools(column, context.menu.inHand, context.sceneControls.editor);
     drawActions(column, context);
-    followSelection(column.ui, context);
+    resetForNewSelection(column.ui, context);
     drawExplorer(column, context);
     drawProperties(column, context);
     build.numberProblem = column.ui.typedNumberProblem();

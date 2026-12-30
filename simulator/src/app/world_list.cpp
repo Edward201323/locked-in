@@ -7,15 +7,14 @@
 
 namespace {
 
-// The one that is picked in the list. As long as none is, the one that is open. Empty if there is neither.
-std::string pickedWorld(const WorldsState& worlds, const SceneEditor& editor) {
+std::string pickedOrOpenWorld(const WorldsState& worlds, const SceneEditor& editor) {
     if (editor.scenes.isListed(worlds.picked)) return worlds.picked;
     return editor.scenes.isListed(editor.sceneName()) ? editor.sceneName() : "";
 }
 
 void drawList(Column& column, WorldsState& worlds, const SceneEditor& editor, double& wheelNotches) {
     const double kRoomForOpen = 48, kRoomAtRight = 10;
-    const std::string picked = pickedWorld(worlds, editor);
+    const std::string picked = pickedOrOpenWorld(worlds, editor);
     const std::vector<std::string>& names = editor.scenes.names;
     const VisibleRows rows = beginList(column, worlds.scroll, names.size(), kMostWorldRows, wheelNotches);
     for (size_t i = 0; i < rows.count; ++i) {
@@ -79,7 +78,7 @@ void drawActions(Column& column, PageContext& context, const std::string& name) 
     if (pressed == kDelete) {
         worlds.picked = name;
         worlds.asksToDelete = true;
-        worlds.recordingCount = editor.scenes.recordingCount(name);
+        worlds.recordingsInWorldToDelete = editor.scenes.recordingCount(name);
     }
 }
 
@@ -133,7 +132,7 @@ void drawWorlds(Column& column, PageContext& context) {
     column.y += kListHeadHeight + kGap;
     if (folded.count(kYourWorlds)) return;
     drawList(column, worlds, editor, context.wheelNotches);
-    const std::string picked = pickedWorld(worlds, editor);
+    const std::string picked = pickedOrOpenWorld(worlds, editor);
     if (picked.empty()) worlds.renaming = false;
     if (worlds.renaming) {
         drawNewName(column, worlds, editor, picked);

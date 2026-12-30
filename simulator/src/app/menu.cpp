@@ -124,7 +124,7 @@ void drawNoteOverView(Ui& ui, PageContext& context) {
     context.menu.noteHeight = column.y - top;
 }
 
-bool sayNo(MenuState& menu, ArmSession& session) {
+bool cancelCurrentTask(MenuState& menu, ArmSession& session) {
     const bool mayStay = menu.leaving.step == LeavingScene::Step::Asked || menu.leaving.step == LeavingScene::Step::WaitingForArms;
     if (session.motorsOn()) {
         session.sendRealArmToRest();
@@ -148,7 +148,7 @@ bool sayNo(MenuState& menu, ArmSession& session) {
     return true;
 }
 
-void letGo(MenuState& menu, SceneControls& controls) {
+void letGoOfSelection(MenuState& menu, SceneControls& controls) {
     SceneEditor& editor = controls.editor;
     const bool onScenePage = scenePageIsShown(menu), canHold = onScenePage || lampCanBeMovedFrom(menu);
     if (editor.partToPlace()) {
@@ -457,7 +457,7 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         if (canPlay) pressPlay(menu, session, recordings, controls);
     }
 
-    if (keys.escape && !sayNo(menu, session)) letGo(menu, controls);
+    if (keys.escape && !cancelCurrentTask(menu, session)) letGoOfSelection(menu, controls);
 }
 
 void forgetRecordings(MenuState& menu) {
@@ -473,7 +473,7 @@ void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& 
     } else if (session.notice.text == kAddArmFirstWords) {
         session.notice = {};
     }
-    std::optional<RecordingAndTable>& known = menu.recordingAndTable;
+    std::optional<CheckedRecording>& known = menu.checkedRecording;
     const std::string file = recordings.pathToPlay(menu.recordingForRealArm);
     const Part* const arm = layout.arm();
     const bool armStillPlaysIt = arm && arm->job.kind == ArmJob::Kind::Recording && arm->job.recording == menu.recordingForRealArm;
@@ -482,7 +482,7 @@ void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& 
     if (menu.page != Page::ConfirmPlayOnArm) {
         known.reset();
     } else if (!known || !haveSameSurroundings(known->surroundings, layout)) {
-        known = RecordingAndTable{file, surroundingsOfArm(layout), session.recordingIntoTableMetres(file)};
+        known = CheckedRecording{file, surroundingsOfArm(layout), session.recordingIntoTableMetres(file)};
     }
 }
 
@@ -492,7 +492,7 @@ void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& sessi
     if (busy && !menu.wasBusy) menu.section = sectionOfTask(menu, session);
     menu.wasBusy = busy;
 
-    followSceneName(menu, sceneControls.editor);
+    showOpenWorldInNameField(menu, sceneControls.editor);
     PageContext context{frame, menu, session, recordings, sceneControls, target, wheelNotches};
     if (frame.menuOpen) drawPage(ui, context);
     drawRail(ui, context);

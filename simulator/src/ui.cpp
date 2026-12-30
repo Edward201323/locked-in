@@ -105,7 +105,7 @@ size_t endOfCharacterAt(const std::string& words, size_t start) {
 
 // Calls for each character with its place in the font. The words are UTF-8.
 template <typename Call>
-void forEachCharacter(const std::string& words, Call call) {
+void forEachFontIndexInUtf8(const std::string& words, Call call) {
     for (size_t at = 0; at < words.size();) {
         const size_t end = endOfCharacterAt(words, at);
         const unsigned char first = static_cast<unsigned char>(words[at]);
@@ -344,7 +344,7 @@ double Ui::beginScroll(int id, double x, double y, double w, double h) {
     return scroll.at;
 }
 
-void Ui::scrollTo(int id, double visibleHeight, double contentHeight, double top, double bottom) {
+void Ui::scrollIntoView(int id, double visibleHeight, double contentHeight, double top, double bottom) {
     Scroll& scroll = scrolls_[id];
     scroll.at = std::max(std::min(scroll.at, top), bottom - visibleHeight);
     scroll.contentHeight = contentHeight;
@@ -410,7 +410,7 @@ void Ui::triangle(IconPoint a, IconPoint b, IconPoint c, Color color) {
 
 double Ui::textWidth(const std::string& words, double size) const {
     double width = 0;
-    forEachCharacter(words, [&](int index) { width += advance_[index]; });
+    forEachFontIndexInUtf8(words, [&](int index) { width += advance_[index]; });
     return width * size / fontSize_;
 }
 
@@ -418,7 +418,7 @@ void Ui::text(double x, double y, const std::string& words, double size, Color c
     double pen = std::round(x * pixelsPerPoint_) / pixelsPerPoint_;
     const double top = std::round(y * pixelsPerPoint_) / pixelsPerPoint_;
     const double pointsPerAtlasPixel = size / fontSize_;
-    forEachCharacter(words, [&](int index) {
+    forEachFontIndexInUtf8(words, [&](int index) {
         glyph(pen, top, index, pointsPerAtlasPixel, color);
         pen += advance_[index] * pointsPerAtlasPixel;
     });
@@ -505,11 +505,11 @@ void Ui::strokes(const IconStroke& points, double width, Color color) {
 void Ui::picture(Picture kind, double x, double y, double w, double h) {
     const double unit = std::min(w / kPictureUnitsAcross, h / kPictureUnitsDown);
     const IconPoint corner{x + (w - kPictureUnitsAcross * unit) / 2, y + (h - kPictureUnitsDown * unit) / 2};
-    for (const PaintedShape& shape : shapesOf(kind)) {
-        const IconStroke outline = moved(shape.outline, corner, unit);
+    for (const PaintedShape& shape : shapesBackToFront(kind)) {
+        const IconStroke outline = moved(shape.convexOutlineOrLine, corner, unit);
         const Color color = theme::hex(shape.rgb);
-        if (shape.strokeWidth > 0) {
-            strokes(outline, shape.strokeWidth * unit, color);
+        if (shape.lineWidth > 0) {
+            strokes(outline, shape.lineWidth * unit, color);
             continue;
         }
         for (size_t i = 2; i < outline.size(); ++i) triangle(outline[0], outline[i - 1], outline[i], color);
@@ -612,7 +612,7 @@ bool Ui::button(double x, double y, double w, double h, const std::string& label
         if (hovered) back = lighter(back);
     }
     rect(x, y, w, h, faded(back, shown), kCornerRadius);
-    labelWithKey({x + kRoomAtSides, y, w - 2 * kRoomAtSides, h}, look.words ? look.words : label, look.textSize,
+    labelWithKey({x + kRoomAtSides, y, w - 2 * kRoomAtSides, h}, look.shownInsteadOfLabel ? look.shownInsteadOfLabel : label, look.textSize,
                  faded(ink, shown), faded(keyInk, shown), true);
     return clicked;
 }
@@ -635,17 +635,17 @@ bool Ui::signButton(double x, double y, double w, double h, const std::string& l
 }
 
 int Ui::segmentedChoice(double x, double y, double w, double h, const std::vector<std::string>& labels, int current,
-                        bool enabled, int faint) {
+                        bool enabled, int faintButClickable) {
     const double kEdge = 3;
     const float shown = enabled ? 1 : kDisabled;
     rect(x, y, w, h, faded(theme::field, shown), 7);
     const double kRoomAtSides = 2;
     std::vector<double> widths(labels.size(), (w - 2 * kEdge) / labels.size());
-    std::vector<double> needed;
-    for (const std::string& label : labels) needed.push_back(widthWithKey(label, theme::textSize) + 2 * kRoomAtSides);
-    if (*std::max_element(needed.begin(), needed.end()) > widths[0]) {  // Some would be cut: the short ones make room.
-        const double spare = w - 2 * kEdge - std::accumulate(needed.begin(), needed.end(), 0.0);
-        for (size_t i = 0; i < labels.size() && spare > 0; ++i) widths[i] = needed[i] + spare / labels.size();
+    std::vector<double> neededWidths;
+    for (const std::string& label : labels) neededWidths.push_back(widthWithKey(label, theme::textSize) + 2 * kRoomAtSides);
+    if (*std::max_element(neededWidths.begin(), neededWidths.end()) > widths[0]) {  // Some would be cut: the short ones make room.
+        const double spare = w - 2 * kEdge - std::accumulate(neededWidths.begin(), neededWidths.end(), 0.0);
+        for (size_t i = 0; i < labels.size() && spare > 0; ++i) widths[i] = neededWidths[i] + spare / labels.size();
     }
     int picked = -1;
     double left = x + kEdge;
@@ -655,8 +655,8 @@ int Ui::segmentedChoice(double x, double y, double w, double h, const std::vecto
         const bool clicked = addClickable(labels[i], hovered) && enabled;
         const bool isCurrent = i == current;
         if (isCurrent) rect(left, y + kEdge, each, h - 2 * kEdge, faded(theme::button, shown), kCornerRadius);
-        const Color ink = isCurrent || (hovered && i != faint) ? theme::ink : theme::dim;
-        const float inkShown = i == faint ? kDisabled : shown;
+        const Color ink = isCurrent || (hovered && i != faintButClickable) ? theme::ink : theme::dim;
+        const float inkShown = i == faintButClickable ? kDisabled : shown;
         labelWithKey({left + kRoomAtSides, y, each - 2 * kRoomAtSides, h}, labels[i], theme::textSize,
                      faded(ink, inkShown), faded(theme::faint, inkShown), true);
         if (clicked) picked = i;
@@ -700,11 +700,11 @@ bool Ui::tile(double x, double y, double w, double h, const std::string& label, 
     const bool hovered = enabled && hovering(x, y, w, h);
     const bool clicked = addClickable(label, hovered) && enabled;
     rect(x, y, w, h, selected ? theme::accent : hovered ? theme::buttonHover : theme::field, 8);
-    const double wordsTop = y + h - kRoomBelow - kWordsHeight - (lines.size() - 1) * theme::tileLineHeight;
+    const double wordsTop = y + h - kRoomBelow - kWordsHeight - (lines.size() - 1) * theme::tileLineSpacing;
     picture(kind, x + kRoomAtSides, y + kRoomAbove, w - 2 * kRoomAtSides, wordsTop - y - kRoomAbove);
     for (size_t i = 0; i < lines.size(); ++i) {
         const double left = x + (w - textWidth(lines[i], theme::smallTextSize)) / 2;
-        textInRow(left, wordsTop + i * theme::tileLineHeight, kWordsHeight, lines[i], theme::smallTextSize, theme::ink);
+        textInRow(left, wordsTop + i * theme::tileLineSpacing, kWordsHeight, lines[i], theme::smallTextSize, theme::ink);
     }
     if (!enabled) rect(x, y, w, h, faded(theme::panel, 1 - kDisabled), 8);
     return clicked;
@@ -719,13 +719,13 @@ bool Ui::toolButton(double x, double y, double w, double h, const std::string& l
 }
 
 bool Ui::row(double x, double y, double w, double h, const std::string& label, bool selected, bool enabled,
-             double wordsEndAt) {
+             double labelEndsAt) {
     const double kRoomAtSides = 10;
     const bool hovered = enabled && hovering(x, y, w, h);
     const bool clicked = addClickable(label, hovered) && enabled;
     const float shown = enabled ? 1 : kDisabled;
     if (selected || hovered) rect(x, y, w, h, faded(selected ? theme::accent : theme::rowHover, shown), 4);
-    const double end = std::min(w - kRoomAtSides, wordsEndAt);
+    const double end = std::min(w - kRoomAtSides, labelEndsAt);
     const std::string words = shortenedTo(end - kRoomAtSides, label, theme::textSize);
     textInRow(x + kRoomAtSides, y, h, words, theme::textSize, faded(selected ? theme::onAccent : theme::ink, shown));
     return clicked;
@@ -746,10 +746,10 @@ RowClick Ui::treeRow(double x, double y, double w, double h, const TreeRow& row)
 
     const double nameLeft = iconLeft + kIconSize + kGap;
     const double right = x + w - kRoomAtRight;
-    const std::string kind = shortenedTo((right - nameLeft) / 2, row.kind, theme::smallTextSize);
+    const std::string kind = shortenedTo((right - nameLeft) / 2, row.wordsAtRight, theme::smallTextSize);
     const double nameRoom = right - nameLeft - kGap - textWidth(kind, theme::smallTextSize);
     const Color kindInk = row.warns ? theme::warning : row.isAtWork && !row.selected ? theme::atWork : faded(ink, 0.85f);
-    textInRow(nameLeft, y, h, shortenedTo(nameRoom, row.words, theme::textSize), theme::textSize, ink);
+    textInRow(nameLeft, y, h, shortenedTo(nameRoom, row.shownName, theme::textSize), theme::textSize, ink);
     textEndingAt(right, y, h, kind, theme::smallTextSize, kindInk);
     if (!clicked) return RowClick::None;
     return isOnSign ? RowClick::FoldSign : RowClick::Row;
@@ -774,7 +774,7 @@ bool Ui::foldingLine(double x, double y, double w, double h, const std::string& 
     return clicked;
 }
 
-bool Ui::dropDown(double x, double y, double w, const std::string& label, const std::string& words, bool isOpen,
+bool Ui::dropDown(double x, double y, double w, const std::string& label, const std::string& currentChoice, bool isOpen,
                   bool enabled) {
     const double kHeight = 34, kEdge = 9, kSmallestWords = 0.8, kNarrow = 120;
     const double kArrowRoom = w < kNarrow ? 20 : 24;
@@ -783,13 +783,13 @@ bool Ui::dropDown(double x, double y, double w, const std::string& label, const 
     const Color ink = faded(theme::ink, enabled ? 1 : kDisabled);
     drawFieldBack({x, y, w, kHeight}, isOpen, hovered, enabled);
     const double room = w - kEdge - kArrowRoom;
-    const double size = theme::textSize * std::clamp(room / textWidth(words, theme::textSize), kSmallestWords, 1.0);
-    textInRow(x + kEdge, y, kHeight, shortenedTo(room, words, size), size, ink);
+    const double size = theme::textSize * std::clamp(room / textWidth(currentChoice, theme::textSize), kSmallestWords, 1.0);
+    textInRow(x + kEdge, y, kHeight, shortenedTo(room, currentChoice, size), size, ink);
     icon(Icon::Down, x + w - kArrowRoom / 2, y + kHeight / 2, 16, ink);
     return clicked;
 }
 
-void Ui::label(double x, double y, double w, double h, const std::string& words) {
+void Ui::labelWithUnit(double x, double y, double w, double h, const std::string& words) {
     labelWithKey({x, y, w, h}, words, theme::textSize, theme::ink, theme::faint, false);
 }
 
@@ -805,10 +805,10 @@ void Ui::caption(double x, double y, double h, const std::string& label) {
 }
 
 bool Ui::slider(int id, double x, double y, double w, const std::string& label, const std::string& valueText,
-                double& fraction, bool enabled, const SliderNote& atEnd) {
+                double& fraction, bool enabled, const SliderNote& afterValue) {
     const double kHeight = 34;
     const double kLabelWidth = 92, kGap = 8;
-    const double noteWidth = atEnd.words.empty() ? 0 : 46, valueWidth = atEnd.words.empty() ? 70 : 42;
+    const double noteWidth = afterValue.words.empty() ? 0 : 46, valueWidth = afterValue.words.empty() ? 70 : 42;
     const double longestValue = valueWidth + kGap - 2;
     const double kTrackHeight = 6, kKnobSize = 16;
     const double trackLeft = x + kLabelWidth + kGap;
@@ -832,7 +832,7 @@ bool Ui::slider(int id, double x, double y, double w, const std::string& label, 
 
     const double trackTop = y + (kHeight - kTrackHeight) / 2;
     const double knobMiddle = trackLeft + kKnobSize / 2 + clampedToUnit(fraction) * knobTravel;
-    const bool lit = atEnd.isLit || (enabled && (draggedSlider_ == id || hovered));
+    const bool lit = afterValue.isLit || (enabled && (draggedSlider_ == id || hovered));
     textInRow(x, y, kHeight, shortenedTo(kLabelWidth, label, theme::textSize), theme::textSize, faded(theme::ink, shown));
     rect(trackLeft, trackTop, trackWidth, kTrackHeight, faded(theme::field, shown), kTrackHeight / 2);
     rect(trackLeft, trackTop, knobMiddle - trackLeft, kTrackHeight,
@@ -840,7 +840,7 @@ bool Ui::slider(int id, double x, double y, double w, const std::string& label, 
     dot(knobMiddle, y + kHeight / 2, kKnobSize / 2, enabled ? theme::ink : theme::faint);
     const double valueSize = theme::textSize * std::min(1.0, longestValue / textWidth(valueText, theme::textSize));
     textEndingAt(x + w - noteWidth, y, kHeight, valueText, valueSize, faded(theme::ink, shown));
-    if (noteWidth > 0) textEndingAt(x + w, y, kHeight, atEnd.words, theme::textSize, atEnd.isAlarm ? theme::alarm : theme::dim);
+    if (noteWidth > 0) textEndingAt(x + w, y, kHeight, afterValue.words, theme::textSize, afterValue.isAlarm ? theme::alarm : theme::dim);
     return changed;
 }
 
@@ -999,7 +999,7 @@ FieldResult Ui::textField(int id, double x, double y, double w, std::string& tex
     return result;
 }
 
-FieldResult Ui::quietTextField(int id, double right, double y, double h, double widest, std::string& text,
+FieldResult Ui::inlineEditableText(int id, double right, double y, double h, double widest, std::string& text,
                                size_t maxLength) {
     const double kEdge = 6;
     const double kLeastWidth = 40;
@@ -1042,10 +1042,10 @@ bool Ui::editNumber(const NumberField& field, double textLeft, double& value) {
         focusesNextNumber_ = true;
     }
     const std::optional<double> typed = numberIn(numberText_);
-    const bool fits = typed && *typed >= field.low && *typed <= field.high;
+    const bool fits = typed && *typed >= field.lowShown && *typed <= field.highShown;
     if (!fits) {
         typedNumberProblem_ =
-            std::string(field.name) + " can be " + shortNumber(field.low) + " to " + shortNumber(field.high) + ".";
+            std::string(field.name) + " can be " + shortNumber(field.lowShown) + " to " + shortNumber(field.highShown) + ".";
         return false;
     }
     if (numberText_ == textBefore) return false;
@@ -1066,9 +1066,9 @@ bool Ui::dragNumber(const NumberField& field, bool pressed, double& value) {
     }
     if (!numberPress_->isDrag) return false;
     const double steps = std::round(pointsDragged);
-    const double wanted = numberPress_->value * field.shownPerUnit + steps * field.perPointDragged;
+    const double wanted = numberPress_->value * field.shownPerUnit + steps * field.shownPerPointDragged;
     const double before = value;
-    value = std::min(std::max(wanted, field.low), field.high) / field.shownPerUnit;
+    value = std::min(std::max(wanted, field.lowShown), field.highShown) / field.shownPerUnit;
     return value != before;
 }
 
@@ -1107,12 +1107,11 @@ bool Ui::numberField(const NumberField& field, double x, double y, double w, dou
         textInRow(textLeft, y, kHeight, text, size, faded(theme::ink, shown));
     }
     textInRow(nameLeft, y, kHeight, field.shortName, theme::textSize, faded(theme::dim, shown));
-    drawColoredEdge(box, faded(field.edge, shown));
+    drawColoredLeftEdge(box, faded(field.edge, shown));
     return dragged || typed;
 }
 
-// A strip along the left side, inside the rounded corners.
-void Ui::drawColoredEdge(const Box& box, Color color) {
+void Ui::drawColoredLeftEdge(const Box& box, Color color) {
     const double kWidth = 3;
     clip(box.x, box.y, kWidth, box.h);
     rect(box.x, box.y, box.w, box.h, color, kCornerRadius);

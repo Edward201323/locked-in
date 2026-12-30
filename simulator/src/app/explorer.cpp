@@ -69,7 +69,7 @@ std::vector<ExplorerRow> allRows(const MenuState& menu, const SceneEditor& edito
         const Kind kind = kindOf(part.shape);
         const bool isPicked = &part == picked;
         const bool overlaps = editor.isInsideAnother(part.id);
-        const bool isOpen = menu.build.openRobots.count(part.id) > 0;
+        const bool isOpen = menu.build.robotsShowingJoints.count(part.id) > 0;
         TreeRow look{part.name, part.name, overlaps ? "overlaps" : part.robot ? jobWords(part.job) : kind.name, kind.icon, 1};
         if (part.robot) look.isOpen = isOpen;
         look.isAtWork = part.robot && !overlaps && jobs.isPlaying(part.id);
@@ -92,9 +92,8 @@ std::vector<ExplorerRow> foundRows(const MenuState& menu, const SceneEditor& edi
     if (trimSpaces(search).empty()) return allRows(menu, editor, jobs, false);
     std::vector<ExplorerRow> found;
     for (ExplorerRow& row : allRows(menu, editor, jobs, true)) {
-        if (!isFoundBy(search, row.look.words)) continue;
-        // Without its robot above it a joint has to say which one it belongs to.
-        if (row.joint) row.look.kind = editor.nameOf(row.partId);
+        if (!isFoundBy(search, row.look.shownName)) continue;
+        if (row.joint) row.look.wordsAtRight = editor.nameOf(row.partId);
         row.look.depth = 0;
         row.look.isOpen.reset();
         found.push_back(std::move(row));
@@ -107,15 +106,15 @@ void click(const ExplorerRow& row, RowClick where, BuildState& build, SceneEdito
     build.pickedJoint.reset();
     if (row.joint) {
         build.pickedJoint = BuildState::Joint{row.partId, *row.joint};
-        build.openRobots.insert(row.partId);
+        build.robotsShowingJoints.insert(row.partId);
         build.foldedSections.erase("Move");
     }
     if (row.partId) editor.select(row.partId);
     if (!row.partId) editor.selectNothing();
     const bool foldsOrOpens = row.look.isOpen && (wasPicked || where == RowClick::FoldSign);
     if (!foldsOrOpens) return;
-    if (*row.look.isOpen) build.openRobots.erase(row.partId);
-    if (!*row.look.isOpen) build.openRobots.insert(row.partId);
+    if (*row.look.isOpen) build.robotsShowingJoints.erase(row.partId);
+    if (!*row.look.isOpen) build.robotsShowingJoints.insert(row.partId);
 }
 
 size_t mostRowsFor(const SceneEditor& editor) {
@@ -150,14 +149,14 @@ void drawExplorer(Column& column, PageContext& context) {
     const double height = std::min(contentHeight, mostRowsFor(editor) * kTreeRowHeight + 2 * kListEdge);
     ui.rect(column.left, column.y, column.width, height, theme::field, 6);
     if (build.search != searchBefore) {
-        ui.scrollTo(kTreeScroll, height, contentHeight, 0, height);
+        ui.scrollIntoView(kTreeScroll, height, contentHeight, 0, height);
         build.scrollsToPicked = build.search.empty();
     }
     if (std::exchange(build.scrollsToPicked, false)) {
         const auto picked = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.look.selected; });
         const double rowTop = (picked - rows.begin()) * kTreeRowHeight;
         if (picked != rows.end()) {
-            ui.scrollTo(kTreeScroll, height, contentHeight, rowTop, rowTop + kTreeRowHeight + 2 * kListEdge);
+            ui.scrollIntoView(kTreeScroll, height, contentHeight, rowTop, rowTop + kTreeRowHeight + 2 * kListEdge);
         }
     }
     const double top = column.y - ui.beginScroll(kTreeScroll, column.left, column.y, column.width, height) + kListEdge;

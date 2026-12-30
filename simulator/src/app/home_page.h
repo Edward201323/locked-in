@@ -59,8 +59,6 @@ const std::string* drawRecordingRows(Column& column, PageContext& context, const
 AtRight cableWords(bool isPluggedIn);
 
 const char* savedOrNot(const SceneEditor& editor);
-// All that are saved, and what can be done with the one that is picked. In world_list.cpp.
 void drawWorlds(Column& column, PageContext& context);
 bool drawListHead(Column& column, double top, const std::string& name, size_t count, bool isOpen);
-// Those that come with the program. A click opens a copy of one. In default_worlds.cpp.
 void drawDefaultWorlds(Column& column, PageContext& context);

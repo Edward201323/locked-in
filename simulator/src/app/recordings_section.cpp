@@ -13,7 +13,7 @@ Notice nameTakenNotice(const std::string& name) {
     return {"There is already a recording called " + name + ". Pick another name.", true};
 }
 
-std::string whyItStaysAsItIs(const std::string& name, const RecordingList& recordings) {
+std::string whyItCannotBeChanged(const std::string& name, const RecordingList& recordings) {
     if (recordings.cameAlongWithWorld(name)) return "This one comes with this world. Save the world to rename or delete it.";
     if (recordings.comesWithProgram(name)) return "This one comes with the program. It is in every world, and cannot be renamed or deleted.";
     return "";
@@ -53,7 +53,7 @@ bool renameSelectedRecording(const std::string& name, MenuState& menu, ArmSessio
 }
 
 void drawNameField(Column& column, MenuState& menu, ArmSession& session, RecordingList& recordings, SceneEditor& editor) {
-    column.name("Name");
+    column.fieldLabel("Name");
     const FieldResult result = column.ui.textField(kRecordingNameField, column.left + kValueLeft, column.y, column.width - kValueLeft,
                                                    menu.nameField, kLongestSavedName);
     column.y += kFieldHeight + kGap;
@@ -74,7 +74,7 @@ void drawNameField(Column& column, MenuState& menu, ArmSession& session, Recordi
     }
 }
 
-void drawThoseOfNoWorld(Column& column, PageContext& context) {
+void drawUnassignedRecordings(Column& column, PageContext& context) {
     RecordingList& recordings = context.recordings;
     ArmSession& session = context.session;
     const SceneEditor& editor = context.sceneControls.editor;
@@ -93,7 +93,7 @@ void drawThoseOfNoWorld(Column& column, PageContext& context) {
     }
 }
 
-void drawWaysToShowIt(Column& column, PageContext& context) {
+void drawRecordingActions(Column& column, PageContext& context) {
     const double kShowHeight = 38;
     const std::string name = context.menu.selectedRecording;
     const RecordingList& recordings = context.recordings;
@@ -127,7 +127,7 @@ void drawWaysToShowIt(Column& column, PageContext& context) {
         player.show(file, replays ? WorldPlayer::How::Replay : runs ? WorldPlayer::How::RunAgain : WorldPlayer::How::Film);
     }
     if (wantsToChange && !canChange) {
-        const std::string why = whyItStaysAsItIs(name, recordings);
+        const std::string why = whyItCannotBeChanged(name, recordings);
         session.notice = {why.empty() ? "Press Reset or stop the arm first." : why, true};
     } else if (pressed == 1) {
         session.notice = {};
@@ -172,18 +172,18 @@ void drawRecordingsOfWorld(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     RecordingList& recordings = context.recordings;
     const std::vector<std::string>& names = recordings.names;
-    Column wide{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
+    Column fullWidth{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
     if (std::count(names.begin(), names.end(), menu.selectedRecording) == 0 && !menu.renaming) menu.selectedRecording.clear();
-    const std::string* const clicked = drawRecordingRows(wide, context, names, menu.selectedRecording, true, kRows);
-    drawWaysToShowIt(wide, context);
-    if (menu.renaming) drawNameField(wide, menu, context.session, recordings, context.sceneControls.editor);
-    column.y = wide.y + 2;
+    const std::string* const clicked = drawRecordingRows(fullWidth, context, names, menu.selectedRecording, true, kRows);
+    drawRecordingActions(fullWidth, context);
+    if (menu.renaming) drawNameField(fullWidth, menu, context.session, recordings, context.sceneControls.editor);
+    column.y = fullWidth.y + 2;
     column.note("To give a recording to an arm, click the arm.");
     if (clicked) {
         menu.selectedRecording = *clicked;
         menu.renaming = false;
     }
-    wide.y = column.y;
-    drawThoseOfNoWorld(wide, context);
-    column.y = wide.y;
+    fullWidth.y = column.y;
+    drawUnassignedRecordings(fullWidth, context);
+    column.y = fullWidth.y;
 }

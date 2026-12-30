@@ -10,11 +10,11 @@
 
 namespace {
 
-const double kEdge = 5, kBetween = 4, kButtonHigh = 28, kTextSize = 13, kRoomAtSides = 18, kFromTheView = 8;
+const double kEdge = 5, kBetween = 4, kThingButtonHeight = 28, kTextSize = 13, kRoomAtSides = 18, kFromTheView = 8;
 
-struct AtThing {
-    enum class Does { Grab, StopGrabbing, LetGo, Copy, Delete, Anchor, PutDown };
-    Does does;
+struct ThingButton {
+    enum class Action { Grab, StopGrabbing, LetGo, Copy, Delete, Anchor, PutDown };
+    Action action;
     std::string label;
     std::string words;
     ButtonLook look;
@@ -22,25 +22,25 @@ struct AtThing {
 };
 
 double overlapOf(const ScreenRect& a, const ScreenRect& b) {
-    const double wide = std::min(a.right, b.right) - std::max(a.left, b.left);
-    const double high = std::min(a.bottom, b.bottom) - std::max(a.top, b.top);
-    return std::max(wide, 0.0) * std::max(high, 0.0);
+    const double width = std::min(a.right, b.right) - std::max(a.left, b.left);
+    const double height = std::min(a.bottom, b.bottom) - std::max(a.top, b.top);
+    return std::max(width, 0.0) * std::max(height, 0.0);
 }
 
 std::optional<ScreenRect> rectOnScreen(const Part& part, const MenuState& menu, const SceneEditor& editor, const ViewOfScene& view) {
     const double kAroundArrow = 9;
     std::optional<ScreenRect> all;
-    const auto hold = [&](const ScreenPoint& at, double around) {
+    const auto include = [&](const ScreenPoint& at, double around) {
         if (!all) all = ScreenRect{at.x, at.y, at.x, at.y};
         all->left = std::min(all->left, at.x - around), all->right = std::max(all->right, at.x + around);
         all->top = std::min(all->top, at.y - around), all->bottom = std::max(all->bottom, at.y + around);
     };
     const BoxAround box = boxAround(part, view);
     for (int i = 0; i < 8; ++i) {
-        if (const std::optional<ScreenPoint> corner = view.camera.project(box.corner(i), view.size)) hold(*corner, 0);
+        if (const std::optional<ScreenPoint> corner = view.camera.project(box.corner(i), view.size)) include(*corner, 0);
     }
     for (const NamedHandle& handle : handlesOnScreen(menu.inHand, editor, view)) {
-        if (handle.name != "lamp") hold(handle.at, kAroundArrow);
+        if (handle.name != "lamp") include(handle.at, kAroundArrow);
     }
     return all;
 }
@@ -75,44 +75,44 @@ ScreenRect placeFor(double width, double height, const ScreenRect& thing, const 
     return *best;
 }
 
-std::vector<AtThing> buttonsFor(const Part& part, const MenuState& menu, const SceneControls& controls) {
-    using Does = AtThing::Does;
+std::vector<ThingButton> buttonsFor(const Part& part, const MenuState& menu, const SceneControls& controls) {
+    using Action = ThingButton::Action;
     const SceneEditor& editor = controls.editor;
     const Grabber& grabber = controls.grabber;
     const auto look = [](ButtonKind kind, bool enabled) { return ButtonLook{kind, enabled, kTextSize}; };
-    std::vector<AtThing> all;
+    std::vector<ThingButton> all;
     const Part* const held = grabber.thingHeld();
     if (grabber.isAtWork() && !part.robot) {
-        all.push_back({Does::StopGrabbing, "Stop grabbing", "Stop", look(ButtonKind::Stop, true)});
+        all.push_back({Action::StopGrabbing, "Stop grabbing", "Stop", look(ButtonKind::Stop, true)});
     } else if (held == &part) {
-        all.push_back({Does::LetGo, "Let go", "Let go", look(ButtonKind::Main, true)});
+        all.push_back({Action::LetGo, "Let go", "Let go", look(ButtonKind::Main, true)});
     } else if (Grabber::canBeTaken(part) && controls.hand.chosen()) {
         const std::string inGripper = held ? controls.hand.chosen()->name + " holds " + held->name + ". Let go of it first." : "";
         const std::string whyNot = held ? inGripper : grabber.whyNot(menu.moveRealArm);
         const bool canBegin = whyNot.empty() && (controls.physics.isOn() || !editor.isBusy());
-        AtThing grab{Does::Grab, "Grab", "Grab", look(ButtonKind::Main, canBegin), whyNot};
+        ThingButton grab{Action::Grab, "Grab", "Grab", look(ButtonKind::Main, canBegin), whyNot};
         grab.look.saysWhyNot = !whyNot.empty();
         all.push_back(grab);
     }
     if (!editor.isAsPlaced()) return all;
     const bool canChange = !editor.isLocked(part), hangs = editor.selectedHangsInTheAir();
-    all.push_back({Does::Copy, "Copy", "Copy", look(ButtonKind::Plain, !editor.cannotChange())});
-    all.push_back({Does::Delete, "Delete", "Delete", look(ButtonKind::Plain, canChange || (part.followsArm && !editor.cannotChange()))});
+    all.push_back({Action::Copy, "Copy", "Copy", look(ButtonKind::Plain, !editor.cannotChange())});
+    all.push_back({Action::Delete, "Delete", "Delete", look(ButtonKind::Plain, canChange || (part.followsArm && !editor.cannotChange()))});
     const char* const anchor = part.isAnchored ? "Unanchor" : "Anchor";
-    all.push_back({Does::Anchor, anchor, anchor, look(ButtonKind::Plain, canChange)});
-    if (hangs || !part.robot) all.push_back({Does::PutDown, "Put down", "Put down", look(ButtonKind::Plain, hangs && canChange)});
+    all.push_back({Action::Anchor, anchor, anchor, look(ButtonKind::Plain, canChange)});
+    if (hangs || !part.robot) all.push_back({Action::PutDown, "Put down", "Put down", look(ButtonKind::Plain, hangs && canChange)});
     return all;
 }
 
 struct Row {
-    std::vector<AtThing> buttons;
+    std::vector<ThingButton> buttons;
     std::vector<double> widths;
     double width = 2 * kEdge - kBetween;
 };
 
 Row rowFor(Ui& ui, const Part& part, const MenuState& menu, const SceneControls& controls) {
     Row row{buttonsFor(part, menu, controls)};
-    for (const AtThing& button : row.buttons) {
+    for (const ThingButton& button : row.buttons) {
         row.widths.push_back(ui.textWidth(button.words, kTextSize) + kRoomAtSides);
         row.width += row.widths.back() + kBetween;
     }
@@ -123,33 +123,33 @@ bool fitsInView(const Row& row, double viewWidth) {
     return row.width + 2 * kFromTheView <= viewWidth;
 }
 
-bool isPressed(Ui& ui, const AtThing& button, double left, double top, double width) {
+bool isPressed(Ui& ui, const ThingButton& button, double left, double top, double width) {
     ButtonLook look = button.look;
-    look.words = button.words.c_str();
-    return ui.button(left, top, width, kButtonHigh, button.label, look);
+    look.shownInsteadOfLabel = button.words.c_str();
+    return ui.button(left, top, width, kThingButtonHeight, button.label, look);
 }
 
-void press(const AtThing& button, const Part& part, MenuState& menu, const RecordingList& recordings, SceneControls& controls) {
+void press(const ThingButton& button, const Part& part, MenuState& menu, const RecordingList& recordings, SceneControls& controls) {
     SceneEditor& editor = controls.editor;
-    switch (button.does) {
-        case AtThing::Does::Grab:
+    switch (button.action) {
+        case ThingButton::Action::Grab:
             if (button.whyNot.empty()) return beginGrab(menu, controls, recordings, part);
             editor.notice = {button.whyNot, true};
             return;
-        case AtThing::Does::StopGrabbing:
+        case ThingButton::Action::StopGrabbing:
             return controls.grabber.stop();
-        case AtThing::Does::LetGo:
+        case ThingButton::Action::LetGo:
             return controls.grabber.letGo();
-        case AtThing::Does::Copy:
+        case ThingButton::Action::Copy:
             return editor.copySelected();
-        case AtThing::Does::Delete:
+        case ThingButton::Action::Delete:
             return editor.deleteSelected();
-        case AtThing::Does::Anchor: {
+        case ThingButton::Action::Anchor: {
             Part changed = part;
             changed.isAnchored = !changed.isAnchored;
             return editor.changeSelected(changed, kWholeEdit);
         }
-        case AtThing::Does::PutDown:
+        case ThingButton::Action::PutDown:
             return editor.putSelectedDown();
     }
 }
@@ -167,12 +167,12 @@ void drawThingButtons(Ui& ui, const ViewOfScene& view, MenuState& menu, const Re
     const std::optional<ScreenRect> thing = rectOnScreen(*part, menu, controls.editor, view);
     if (row.buttons.empty() || !fitsInView(row, view.size.width)) return;
     const ScreenRect bottomRight{view.size.width * 1.0, view.size.height * 1.0, view.size.width * 1.0, view.size.height * 1.0};
-    const ScreenRect place = placeFor(row.width, kButtonHigh + 2 * kEdge, thing.value_or(bottomRight), ball, view.size);
+    const ScreenRect place = placeFor(row.width, kThingButtonHeight + 2 * kEdge, thing.value_or(bottomRight), ball, view.size);
     menu.buttonsAtThing = place;
     menu.thingOnScreen = thing;
     ui.panel(place.left, place.top, place.right - place.left, place.bottom - place.top, theme::rail, 8);
     double left = place.left + kEdge;
-    const AtThing* pressed = nullptr;
+    const ThingButton* pressed = nullptr;
     for (size_t i = 0; i < row.buttons.size(); ++i) {
         if (isPressed(ui, row.buttons[i], left, place.top + kEdge, row.widths[i])) pressed = &row.buttons[i];
         left += row.widths[i] + kBetween;
@@ -187,15 +187,15 @@ void drawThingButtonsWithoutRoomInView(Column& column, PageContext& context) {
     const Row row = rowFor(column.ui, *part, context.menu, controls);
     if (row.buttons.empty() || fitsInView(row, context.frame.view.width)) return;
     double left = 0;
-    const AtThing* pressed = nullptr;
+    const ThingButton* pressed = nullptr;
     for (size_t i = 0; i < row.buttons.size(); ++i) {
         if (left > 0 && left + row.widths[i] > column.width) {
             left = 0;
-            column.y += kButtonHigh + kBetween;
+            column.y += kThingButtonHeight + kBetween;
         }
         if (isPressed(column.ui, row.buttons[i], column.left + left, column.y, row.widths[i])) pressed = &row.buttons[i];
         left += row.widths[i] + kBetween;
     }
-    column.y += kButtonHigh + 2 * kBetween;
+    column.y += kThingButtonHeight + 2 * kBetween;
     if (pressed) press(*pressed, *part, context.menu, context.recordings, controls);
 }

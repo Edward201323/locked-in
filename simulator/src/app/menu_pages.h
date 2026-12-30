@@ -35,15 +35,13 @@ struct Column {
     ButtonPair buttonPair(const std::string& leftLabel, const std::string& rightLabel,
                           ButtonKind leftKind = ButtonKind::Plain);
     int buttonRow(const std::vector<NamedButton>& buttons, double height = kButtonHeight);
-    int choice(const std::vector<std::string>& labels, int current, bool enabled = true, int faint = -1);
+    int choice(const std::vector<std::string>& labels, int current, bool enabled = true, int faintButClickable = -1);
     void title(const std::string& label);
     void caption(const std::string& label, const std::string& atRight = "");
-    // A line with a name at the left, for what the caller draws at kValueLeft.
-    void name(const std::string& label);
+    void fieldLabel(const std::string& label);
     void note(const std::string& words);
     void sectionGap() { y += kSectionGap; }
-    // A field for a part of the name that is looked for. Esc empties it.
-    void search(int id, std::string& words, const std::string& whenEmpty);
+    void searchField(int id, std::string& searchedFor, const std::string& whenEmpty);
 
     Ui& ui;
     double left;
@@ -51,7 +49,6 @@ struct Column {
     double y;
 };
 
-// What the pages show and change.
 struct PageContext {
     const MenuFrame& frame;
     MenuState& menu;
@@ -64,21 +61,18 @@ struct PageContext {
 
 bool barIsShown(const PageContext& context);
 
-// A joint's name, its place between its limits, and its angle in words.
-struct ServoShown {
-    std::string words;
-    double fraction;
+struct ServoReading {
+    std::string valueInWords;
+    double fractionOfRange;
 };
 extern const char* const kServoNames[kJointCount];
-ServoShown servoShown(const Sliders& sliders, int joint, double value);
+ServoReading servoReading(const Sliders& sliders, int joint, double value);
 
 std::string formatted(const char* format, double value);
 std::string trimSpaces(const std::string& text);
-// The field for the world's name has that of the world that is open, until something else is typed.
-void followSceneName(MenuState& menu, const SceneEditor& editor);
+void showOpenWorldInNameField(MenuState& menu, const SceneEditor& editor);
 bool isFoundBy(const std::string& search, const std::string& name);
 
-// A list with a fixed number of rows in sight. It takes the wheel while the mouse is on it.
 struct VisibleRows {
     size_t first;
     size_t count;
@@ -90,7 +84,6 @@ VisibleRows beginList(Column& column, ListScroll& scroll, size_t rowCount, size_
 void drawOpenList(Column& column, double left, double width, size_t rowCount,
                   const std::function<void(size_t row, double left, double top, double width)>& drawRow);
 
-// What the arm does or is asked about, and what ends it: at the top of every page for as long as that lasts.
 void drawPinned(Column& column, PageContext& context);
 void drawLeavingQuestion(Column& column, PageContext& context);
 void drawDeleteWorldQuestion(Column& column, PageContext& context);

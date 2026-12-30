@@ -9,7 +9,7 @@ namespace {
 
 const double kSettingsHeight = 34;
 
-void drawPlayAndReset(Column& column, PageContext& context) {
+void drawPlayControls(Column& column, PageContext& context) {
     const double kStepWidth = 52, kKeepWidth = 58, kResetWidth = 66;
     Ui& ui = column.ui;
     SceneControls& controls = context.sceneControls;
@@ -37,15 +37,15 @@ void drawPlayAndReset(Column& column, PageContext& context) {
     const bool resetPressed = fromRight(kResetWidth, "Reset", now != PlayState::Idle);
     const bool keepPressed = canKeep && fromRight(kKeepWidth, "Keep", true);
     const bool stepPressed = canStep && fromRight(kStepWidth, "Step", true);
-    const auto wide = [&](const char* label, const char* words, bool enabled) {
+    const auto mainButton = [&](const char* label, const char* words, bool enabled) {
         return ui.button(column.left, column.y, right - column.left, kTallButtonHeight, label, {ButtonKind::Main, enabled, theme::bigTextSize, words});
     };
     if (now == PlayState::Waiting) {
-        const bool somethingElseSaysCancel = !context.menu.pinned.text.empty() || !context.menu.build.filesAskedAbout.empty();
-        if (wide("Cancel Play", somethingElseSaysCancel ? "Cancel Play" : "Cancel", physics.isWaiting())) pressReset(context.session, controls);
+        const bool anotherCancelIsShown = !context.menu.pinned.text.empty() || !context.menu.build.filesAskedAbout.empty();
+        if (mainButton("Cancel Play", anotherCancelIsShown ? "Cancel Play" : "Cancel", physics.isWaiting())) pressReset(context.session, controls);
     } else if (now == PlayState::Going) {
-        if (wide("Pause physics", context.session.motorsOn() && physics.isOn() ? "Pause physics" : spaceIsForThis ? "Pause (Space)" : "Pause", true)) pressPause(context.session, controls);
-    } else if (wide("Play physics", spaceIsForThis ? "Play (Space)" : "Play", now == PlayState::Paused || !controls.editor.isBusy())) {
+        if (mainButton("Pause physics", context.session.motorsOn() && physics.isOn() ? "Pause physics" : spaceIsForThis ? "Pause (Space)" : "Pause", true)) pressPause(context.session, controls);
+    } else if (mainButton("Play physics", spaceIsForThis ? "Play (Space)" : "Play", now == PlayState::Paused || !controls.editor.isBusy())) {
         pressPlay(context.menu, context.session, context.recordings, controls);
     }
     if (stepPressed) pressStep(controls);
@@ -146,7 +146,7 @@ void drawGravity(Column& column, MenuState& menu, SceneEditor& editor) {
 void drawPhysicsBar(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     SceneControls& controls = context.sceneControls;
-    drawPlayAndReset(column, context);
+    drawPlayControls(column, context);
     column.y += kTallButtonHeight + kGap;
     drawSettings(column, context);
     if (menu.openList == OpenList::Speed) drawSpeeds(column, menu, controls.physics);
