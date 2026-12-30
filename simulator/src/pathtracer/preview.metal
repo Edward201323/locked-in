@@ -169,18 +169,32 @@ inline ReprojectedPlace reprojectedIntoPictureBefore(SeenSurface surface, float3
     return before;
 }
 
+constant float kSameFaceCosine = 0.98f;
+
+inline float3 fromPlaceToSurfaceBefore(ReprojectedPlace place, SeenSurface other, uint2 pixelBefore,
+                                       constant Preview& preview, constant View& viewBefore) {
+    const float2 finePixel = float2(pixelBefore * kFinePixelsAcrossPixel + preview.tracedFinePixelBefore);
+    const float2 inPicture = (finePixel + 0.5f + preview.jitterBefore) /
+                             float2(kFinePixelsAcrossPixel * preview.sizeBefore);
+    return viewBefore.eye + directionThrough(viewBefore, inPicture) / other.inverseDepth - place.point;
+}
+
 inline bool wasThere(ReprojectedPlace place, SeenSurface other, uint2 pixelBefore, constant Preview& preview,
                      constant View& viewBefore) {
     if (other.ownerAndFlag != place.ownerAndFlag) return false;
     if (abs(other.inverseDepth - place.inverseDepth) > 0.03f * place.inverseDepth) return false;
-    const float2 finePixel = float2(pixelBefore * kFinePixelsAcrossPixel + preview.tracedFinePixelBefore);
-    const float2 inPicture = (finePixel + 0.5f + preview.jitterBefore) /
-                             float2(kFinePixelsAcrossPixel * preview.sizeBefore);
-    const float3 toOther =
-        viewBefore.eye + directionThrough(viewBefore, inPicture) / other.inverseDepth - place.point;
+    const float3 toOther = fromPlaceToSurfaceBefore(place, other, pixelBefore, preview, viewBefore);
     const float pixelWidth = 2.0f * length(viewBefore.up) / float(preview.sizeBefore.y) / place.inverseDepth;
     const float distanceFromPlane = max(abs(dot(toOther, place.normal)), abs(dot(toOther, other.normal)));
     return distanceFromPlane < 0.12f * length(toOther) + 0.5f * pixelWidth && dot(other.normal, place.normal) > 0.9f;
+}
+
+inline bool wasInSamePolishedPlane(ReprojectedPlace place, float3 normal, float pixelWidth, SeenSurface other,
+                                   uint2 pixelBefore, constant Preview& preview, constant View& viewBefore) {
+    const bool isSameFace = other.ownerAndFlag == place.ownerAndFlag && dot(other.normal, normal) > kSameFaceCosine;
+    if (!isSameFace) return false;
+    const float3 toOther = fromPlaceToSurfaceBefore(place, other, pixelBefore, preview, viewBefore);
+    return abs(dot(toOther, normal)) < 0.001f + 0.5f * pixelWidth;
 }
 
 constant float kMaxDirectionChangeOverHistory = 0.1f;
@@ -419,6 +433,21 @@ inline float2 placeOfMirrorImageBefore(SeenSurface own, float3 direction, float 
                   0.5f - 0.5f * dot(fromEye, viewBefore.up) / (depth * dot(viewBefore.up, viewBefore.up)));
 }
 
+inline float averageImageNearnessAround(uint2 at, SeenSurface own, int2 size, texture2d<float, access::read> shine,
+                                        texture2d<uint, access::read> surfaces) {
+    float sum = 0.0f, count = 0.0f;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const uint2 pixel = uint2(clamp(int2(at) + int2(x, y), int2(0), size - 1));
+            const SeenSurface other = unpacked(surfaces.read(pixel).xy);
+            if (other.ownerAndFlag != own.ownerAndFlag || dot(other.normal, own.normal) < kSameFaceCosine) continue;
+            sum += shine.read(pixel).x;
+            count += 1.0f;
+        }
+    }
+    return sum / max(count, 1.0f);
+}
+
 inline float3 averageShineAround(uint2 at, SeenSurface own, int2 size, texture2d<float, access::read> rest,
                                  texture2d<uint, access::read> surfaces) {
     float3 sum = float3(0.0f);
@@ -428,7 +457,7 @@ inline float3 averageShineAround(uint2 at, SeenSurface own, int2 size, texture2d
             const int2 neighbour = int2(at) + 2 * int2(x, y);
             if (any(neighbour < 0) || any(neighbour >= size)) continue;
             const SeenSurface other = unpacked(surfaces.read(uint2(neighbour)).xy);
-            if (other.ownerAndFlag != own.ownerAndFlag || dot(other.normal, own.normal) < 0.98f) continue;
+            if (other.ownerAndFlag != own.ownerAndFlag || dot(other.normal, own.normal) < kSameFaceCosine) continue;
             sum += rest.read(uint2(neighbour)).xyz;
             count += 1.0f;
         }
@@ -470,17 +499,8 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
     ReusableLight light = {matteLightIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
     const SeenSurface own = unpacked(surfaces.read(at).xy);
     const float alpha = shineIn.read(at).y;
-    float imageNearness = 0.0f, imageCount = 0.0f;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            const uint2 pixel = uint2(clamp(int2(at) + int2(x, y), int2(0), int2(preview.width, preview.height) - 1));
-            const SeenSurface other = unpacked(surfaces.read(pixel).xy);
-            if (other.ownerAndFlag != own.ownerAndFlag || dot(other.normal, own.normal) < 0.98f) continue;
-            imageNearness += shineIn.read(pixel).x;
-            imageCount += 1.0f;
-        }
-    }
-    imageNearness /= max(imageCount, 1.0f);
+    const float imageNearness =
+        averageImageNearnessAround(at, own, int2(preview.width, preview.height), shineIn, surfaces);
     const float3 direction = directionThroughPixel(preview, view, at);
     ReprojectedPlace place = kNoPlaceBefore;
     if (preview.hasPictureBefore) {
@@ -563,17 +583,8 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
                 const bool isInside = all(neighbour >= 0) && all(neighbour < sizeBefore);
                 const uint2 pixel = uint2(clamp(neighbour, int2(0), sizeBefore - 1));
                 const SeenSurface other = unpacked(surfacesBefore.read(pixel).xy);
-                bool isUsable =
-                    isInside && other.ownerAndFlag == place.ownerAndFlag && dot(other.normal, own.normal) > 0.98f;
-                if (isUsable) {
-                    const float2 finePixel = float2(pixel * kFinePixelsAcrossPixel + preview.tracedFinePixelBefore);
-                    const float2 seenAt = (finePixel + 0.5f + preview.jitterBefore) /
-                                          float2(kFinePixelsAcrossPixel * preview.sizeBefore);
-                    const float3 toOther =
-                        viewBefore.eye + directionThrough(viewBefore, seenAt) / other.inverseDepth - place.point;
-                    isUsable = abs(dot(toOther, own.normal)) < 0.001f + 0.5f * pixelWidth;
-                }
-                if (!isUsable) {
+                if (!isInside ||
+                    !wasInSamePolishedPlane(place, own.normal, pixelWidth, other, pixel, preview, viewBefore)) {
                     allWereThere = false;
                     continue;
                 }
