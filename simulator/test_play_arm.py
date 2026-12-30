@@ -838,8 +838,9 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
     for n, (way, (before, then)) in enumerate(ways.items()):
         folder = folder_that_tells(f"way {n}")
         is_opened = "opened" in way
+        is_deleted_before = is_opened or way.startswith("the question")
         run = simulate(folder, port, [
-            "wait 0.3", *before, *([] if is_opened or way.startswith("the question") else DELETE_ARM), "state gone",
+            "wait 0.3", *before, *([] if is_deleted_before else DELETE_ARM), "state gone",
             *then, "state tried",
             "wait 0.5", "quit",
         ], STUDIO_STYLE)

@@ -622,16 +622,15 @@ def the_wrist_view_goes_round(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
 
-    def off(state: dict, name: str) -> float:
+    def eye_seen_from_gripper(state: dict, name: str):
         gripper = base_pose(state, name) @ check_fk.expected(poses_in_degrees(state)[name])["gripper_link"]
-        return 1000 * float(
-            np.linalg.norm(np.linalg.inv(gripper) @ np.array([*numbers(state, "eye"), 1]) - np.array([*EYE, 1]))
-        )
-    EYE = [0, 0, 0]
-    first = run["one"]
-    gripper = base_pose(first, ONE) @ check_fk.expected(poses_in_degrees(first)[ONE])["gripper_link"]
-    EYE = list((np.linalg.inv(gripper) @ np.array([*numbers(first, "eye"), 1]))[:3])
-    check("the eye is at the gripper", np.linalg.norm(EYE) < 0.12, EYE)
+        return np.linalg.inv(gripper) @ np.array([*numbers(state, "eye"), 1])
+
+    first_eye = list(eye_seen_from_gripper(run["one"], ONE)[:3])
+    millimetres_off = lambda state, name: 1000 * float(
+        np.linalg.norm(eye_seen_from_gripper(state, name) - np.array([*first_eye, 1]))
+    )
+    check("the eye is at the gripper", np.linalg.norm(first_eye) < 0.12, first_eye)
     for state, name in (
         ("two", TWO),
         ("three", THREE),
@@ -644,8 +643,8 @@ def the_wrist_view_goes_round(check, root, port):
     ):
         check(
             f"{state}: one looks from {name}",
-            run[state]["chosen_arm"] == name and off(run[state], name) < 1,
-            (run[state]["chosen_arm"], off(run[state], name)),
+            run[state]["chosen_arm"] == name and millimetres_off(run[state], name) < 1,
+            (run[state]["chosen_arm"], millimetres_off(run[state], name)),
         )
         check(f"{state}: ... and it is said", f"Wrist of {name}" in run[state]["texts"], run[state]["chosen_arm"])
     check(

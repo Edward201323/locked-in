@@ -132,15 +132,11 @@ def build_parts(check, root, port):
     check("a swatch colours it", box("green").color != box("turned").color, box("green").color)
     check("... and the sliders do", all_close(box("own_color").color, [0.5, 1, 0], 0.02), box("own_color").color)
 
-    copy = box("copied", "box-2")
+    original, copy = box("copied"), box("copied", "box-2")
+    looks = lambda part: (part.size, part.turns, part.color, part.shape)
     check(
         "Copy makes one just like it, beside it",
-        (
-            (copy.size, copy.turns, copy.color, copy.shape) == (
-                lambda b: (b.size, b.turns, b.color, b.shape)
-            )(box("copied"))
-            and copy.place != box("copied").place
-        ),
+        looks(copy) == looks(original) and copy.place != original.place,
         copy,
     )
     check(

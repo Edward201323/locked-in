@@ -543,9 +543,7 @@ def keeps_the_grip(check, root, port):
     )
 
 
-def sliders_lead_and_change_nothing(check, root, port):
-    folder = make_folder(root, "sliders", {})
-    write_scene(folder, "one", [scene_files.part_xml("box", "box", (0.04,) * 3, (0.3, 0.15, 0.3))])
+def check_slider_leads_arm(check, folder, port):
     run = simulate(folder, port, [
         *open_and_wait("one"), "click-on SO-101", "wait 0.1", "state start",
         "slide Shoulder pan 0.7", "wait 2", "state placed",
@@ -589,6 +587,8 @@ def sliders_lead_and_change_nothing(check, root, port):
     )
     check("Reset takes the arm back too", abs(pan("reset") - pan("start")) < 1e-3, pan("reset"))
 
+
+def check_thing_is_dragged_while_arm_moves(check, folder, port):
     run = simulate(folder, port, [
         *open_and_wait("one"), "click-on SO-101", "wait 0.1", "state start",
         "slide Shoulder pan 1", "wait 0.2", "dragpart box 40 20", "wait 0.6", "state dragged",
@@ -601,6 +601,7 @@ def sliders_lead_and_change_nothing(check, root, port):
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
+    pan = lambda name: test_play_arm.pose_in_degrees(run[name])[PAN]
     place = lambda name: menu_state.things(run[name])["box"].place
     steps = lambda name: number(run[name], "undo_steps") - number(run["start"], "undo_steps")
     check(
@@ -629,6 +630,13 @@ def sliders_lead_and_change_nothing(check, root, port):
         ),
         (pan("typed_undone"), pan("arrived"), steps("arrived")),
     )
+
+
+def sliders_lead_and_change_nothing(check, root, port):
+    folder = make_folder(root, "sliders", {})
+    write_scene(folder, "one", [scene_files.part_xml("box", "box", (0.04,) * 3, (0.3, 0.15, 0.3))])
+    check_slider_leads_arm(check, folder, port)
+    check_thing_is_dragged_while_arm_moves(check, folder, port)
 
 
 def first_touch_only_asks(check, root, port):

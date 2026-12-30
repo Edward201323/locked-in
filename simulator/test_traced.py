@@ -183,7 +183,8 @@ def start(check, root, port):
         ),
         (first["style"], first["traced"], first["traces_started"]),
     )
-    check_honest(check, first, "after half a second"), check_finished(check, done, "a little later")
+    check_honest(check, first, "after half a second")
+    check_finished(check, done, "a little later")
     check("Studio has no traced picture", traced_value(run["studio"], "traced") == "off", run["studio"]["traced"])
     check_honest(check, run["studio"], "in Studio")
 
@@ -267,7 +268,8 @@ def switching(check, root, port):
             (run[f"studio{n}"]["style"], run[f"traced{n}"]["style"]),
             ("studio", "traced"),
         )
-        check_honest(check, run[f"studio{n}"], f"switch {n}, in Studio"), check_honest(
+        check_honest(check, run[f"studio{n}"], f"switch {n}, in Studio")
+        check_honest(
             check,
             run[f"traced{n}"],
             f"switch {n}, in Traced",
@@ -354,7 +356,8 @@ def while_the_view_moves(check, root, port):
         run["gliding"]["gliding"] == "1" and 20 < place_around_arm(run["gliding"])[1] < 85,
         run["gliding"]["gliding"],
     )
-    check_honest(check, run["gliding"], "gliding", True), check_looks_from(check, run["top"], "top", "and arrives")
+    check_honest(check, run["gliding"], "gliding", True)
+    check_looks_from(check, run["top"], "top", "and arrives")
     check(
         "dragging takes over from the glide",
         (
@@ -428,7 +431,8 @@ def while_the_arm_moves(check, root, port):
     )
     check.ran_clean(run)
     for n in range(8): check_honest(check, run[f"moving{n}"], f"moving, look {n}", True)
-    check_finished(check, run["paused"], "paused"), check_honest(check, run["resumed"], "moving again", True)
+    check_finished(check, run["paused"], "paused")
+    check_honest(check, run["resumed"], "moving again", True)
     at = [number(run[name], "jobs_at") for name in ("moving0", "moving7", "paused", "resumed", "live")]
     check(
         "the recording went on, but for the pause",
@@ -467,7 +471,8 @@ def while_the_arm_moves(check, root, port):
         ),
         (live["traced"], live["traced_moment"], run["live_on"]["traced_moment"]),
     )
-    check_honest(check, live, "live", True), check_finished(check, run["stopped"], "stopped")
+    check_honest(check, live, "live", True)
+    check_finished(check, run["stopped"], "stopped")
 
 
 def from_the_wrist(check, root, port):
@@ -488,7 +493,8 @@ def from_the_wrist(check, root, port):
             [round(v, 5) for v in got],
         )
         check_honest(check, run[name], name, name != "paused")
-    check_finished(check, run["still"], "still"), check_finished(check, run["paused"], "paused")
+    check_finished(check, run["still"], "still")
+    check_finished(check, run["paused"], "paused")
     check(
         "the wrist rolled by a good deal in between",
         abs(numbers(run["moving7"], "traced_joints")[ROLL] - numbers(run["still"], "traced_joints")[ROLL]) > 0.2,
@@ -558,7 +564,8 @@ def target(check, root, port):
         len(set(asked)) == 1 and run["let_go"]["traced"] == "done",
         asked,
     )
-    check_honest(check, run["dragging"], "dragging", True), check_finished(check, run["dragged"], "dragged")
+    check_honest(check, run["dragging"], "dragging", True)
+    check_finished(check, run["dragged"], "dragged")
     moved = largest_difference(numbers(run["dragged"], "ik_target"), numbers(run["shown"], "ik_target"))
     check(
         "dragging it moves the arm, as in Studio",
@@ -1003,7 +1010,8 @@ def without_the_chip(check, root, port):
         f"exit {run.code}: {run.err.strip()[-200:]}",
     )
     if "done" in run.states:
-        check_honest(check, run["done"], "a chip that comes round"), check(
+        check_honest(check, run["done"], "a chip that comes round")
+        check(
             "... without the note",
             not run["done"]["traced_trouble"],
             run["done"]["traced_trouble"],
@@ -1133,15 +1141,14 @@ def without_the_arm(check, root, port):
 def odd_starts(check, root, port):
     folder = make_folder(root, "odd", {})
     run = simulate(folder, port, [WAIT_UNTIL_TRACED, "state small", "quit"], ["--size", 400, 300, *FEW_SAMPLES])
-    check.ran_clean(run), check_finished(check, run["small"], "in the smallest window")
+    check.ran_clean(run)
+    check_finished(check, run["small"], "in the smallest window")
     run = simulate(folder, port, ["state first", WAIT_UNTIL_TRACED, "state hidden", "quit"], [
         "--size", 520, 320, "--hide-menu", "--grid", "--object", "ball", 0.25, 0.1, "--trace-samples", 40,
     ])
-    check.ran_clean(run), check_honest(check, run["first"], "with the menu hidden, at first"), check_finished(
-        check,
-        run["hidden"],
-        "with the menu hidden",
-    )
+    check.ran_clean(run)
+    check_honest(check, run["first"], "with the menu hidden, at first")
+    check_finished(check, run["hidden"], "with the menu hidden")
     check(
         "--trace-samples holds for the finished picture",
         float(run["hidden"]["traced_samples"]) == 40,
@@ -1164,7 +1171,8 @@ def odd_starts(check, root, port):
         run.code == 0 and "escaped" in run.states,
         f"exit {run.code}: {run.err[-100:]}",
     )
-    check_finished(check, run["posed"], "a fixed pose"), check_finished(
+    check_finished(check, run["posed"], "a fixed pose")
+    check_finished(
         check,
         run["front"],
         "a fixed pose from the front",

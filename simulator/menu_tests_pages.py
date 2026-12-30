@@ -624,8 +624,8 @@ def one_stop(check, root, port):
         for step in (f"click-on {page}", "wait 0.1", f"state {when}, {page}")
     ]
     stops = lambda state: [text.words for text in menu_texts(state) if re.match(r"Stop\b", text.words)]
-    said = {"while it is asked about the motors": [], "while the arm plays": ["Stop: back to rest"]}
-    asked, on_arm = said
+    asked, on_arm = "while it is asked about the motors", "while the arm plays"
+    said = {asked: [], on_arm: ["Stop: back to rest"]}
     on_screen, live = "while a recording plays on screen", "while it follows the arm"
     run = simulate(folder, port, [
         "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "click-on Keys",
