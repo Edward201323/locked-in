@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -11,8 +12,6 @@
 #include "materials.h"
 #include "physics/world.h"
 #include "unit_testing.h"
-
-// The real arm's files as the tests of the physics take them, and a world with it.
 
 using physics::BodyPlan;
 using physics::Motion;
@@ -33,7 +32,10 @@ inline const ArmFiles& armFiles() {
     static const ArmFiles files = [] {
         ArmFiles read;
         std::string error;
-        if (!loadArm(TEST_URDF, TEST_JOINT_MAP, read.arm, error)) std::printf("%s\n", error.c_str()), std::exit(1);
+        if (!loadArm(TEST_URDF, TEST_JOINT_MAP, read.arm, error)) {
+            std::printf("%s\n", error.c_str());
+            std::exit(1);
+        }
         std::map<std::string, Mesh> meshes;
         for (const Link& link : read.arm.robot.links) {
             for (const Visual& visual : link.visuals) {
@@ -60,17 +62,24 @@ inline std::vector<double> modelAngles(const std::vector<double>& degrees) {
     return angles;
 }
 
-// The arm on the floor, anchored or loose.
+inline Robot robotHolding(double kg) {
+    const double kCubeSide = 0.02, inertia = kg * kCubeSide * kCubeSide / 6;
+    Robot robot = armFiles().arm.robot;
+    robot.links[armFiles().arm.tipLink].mass = {kg, {}, {{inertia, 0, 0}, {0, inertia, 0}, {0, 0, inertia}}};
+    return robot;
+}
+
 struct ArmScene {
     World world;
     ArmInWorld arm;
     int floor = -1;
 
-    explicit ArmScene(const std::vector<double>& angles, const ArmMotors& motors = kArmMotors, bool letsThingsSleep = false,
-                      const Robot& robot = armFiles().arm.robot, bool hasFloor = true, Motion base = Motion::Still)
+    explicit ArmScene(const std::vector<double>& angles, const ArmMotors& motors = kArmMotors,
+                      bool letsThingsSleep = false, const Robot& robot = armFiles().arm.robot, bool hasFloor = true,
+                      Motion motionOfBase = Motion::Still)
         : world(physics::Settings{{0, 0, -kGravity}, letsThingsSleep}) {
         if (hasFloor) floor = world.add(bodyOf(physics::floorBelow(), {}, physicsOf(kTableTop), Motion::Still));
-        arm = addArm(world, robot, armFiles().pieces, armFiles().onFloor, angles, motors, base);
+        arm = addArm(world, robot, armFiles().pieces, armFiles().onFloor, angles, motors, motionOfBase);
     }
     int hinge(int streamedJoint) const { return arm.hingeOfJoint[armFiles().arm.jointMaps[streamedJoint].modelJoint]; }
     int body(const std::string& link) const {
@@ -89,16 +98,24 @@ struct ArmScene {
     std::string armTouches() const {
         std::string said;
         for (const Touch& touch : world.touches()) {
-            if (isOfArm(touch.bodyA) || isOfArm(touch.bodyB)) said += number(touch.bodyA) + " and " + number(touch.bodyB) + " ";
+            if (!isOfArm(touch.bodyA) && !isOfArm(touch.bodyB)) continue;
+            said += number(touch.bodyA) + " and " + number(touch.bodyB) + " ";
         }
         return said;
     }
 };
 
-// A recording.
+inline bool haveSamePoses(const World& a, const World& b) {
+    for (int body = 0; body < a.bodyCount(); ++body) {
+        const physics::Pose poseA = a.pose(body), poseB = b.pose(body);
+        if (std::memcmp(&poseA, &poseB, sizeof poseA) != 0) return false;
+    }
+    return true;
+}
+
 struct Sample {
     double seconds;
-    std::vector<double> angles;  // Of the model.
+    std::vector<double> angles;
 };
 
 inline std::vector<Sample> samplesOf(const std::string& path) {
@@ -118,7 +135,6 @@ inline std::vector<Sample> samplesOf(const std::string& path) {
     return samples;
 }
 
-// Between two samples it goes evenly.
 inline std::vector<double> anglesAt(const std::vector<Sample>& samples, double seconds) {
     const auto next = std::upper_bound(samples.begin(), samples.end(), seconds,
                                        [](double wanted, const Sample& sample) { return wanted < sample.seconds; });
@@ -131,3 +147,18 @@ inline std::vector<double> anglesAt(const std::vector<Sample>& samples, double s
     }
     return angles;
 }
+
+class RecordingGoals {
+public:
+    explicit RecordingGoals(const std::vector<Sample>& samples) : samples_(samples) {}
+    physics::Goal goalAt(double seconds, int modelJoint) {
+        while (next_ + 1 < samples_.size() && samples_[next_].seconds < seconds) ++next_;
+        const Sample &a = samples_[next_ - 1], &b = samples_[next_];
+        const double speed = (b.angles[modelJoint] - a.angles[modelJoint]) / (b.seconds - a.seconds);
+        return {a.angles[modelJoint] + speed * (seconds - a.seconds), speed};
+    }
+
+private:
+    const std::vector<Sample>& samples_;
+    size_t next_ = 1;
+};

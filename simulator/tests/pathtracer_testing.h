@@ -34,8 +34,8 @@ inline Settings fewThreads() {
     return settings;
 }
 
-inline const double kTurn = 6.283185307179586;
-inline const double kSureStandardErrors = 5.5;
+inline const double kTwoPi = 6.283185307179586;
+inline const double kAllowedStandardErrors = 5.5;
 
 inline int g_checks = 0;
 inline int g_failures = 0;
@@ -101,18 +101,18 @@ struct Tally {
         count += other.count;
     }
     double mean() const { return sum / count; }
-    double error() const {
+    double standardError() const {
         return std::sqrt(std::max(squares / count - mean() * mean(), 0.0) / std::max(count - 1, 1LL));
     }
 };
 
 inline void checkMean(const Tally& tally, double wanted, double within, const char* what, int line,
                       const std::string& where = "") {
-    check(tally.error() * 3 <= within, "enough samples to tell", line,
-          where + "standard error " + number(tally.error()) + " for a tolerance of " + number(within));
-    check(std::fabs(tally.mean() - wanted) <= within + kSureStandardErrors * tally.error(), what, line,
-          where + "got " + number(tally.mean()) + " +- " + number(tally.error()) + ", wanted " + number(wanted) +
-              " within " + number(within));
+    check(tally.standardError() * 3 <= within, "enough samples to tell", line,
+          where + "standard error " + number(tally.standardError()) + " for a tolerance of " + number(within));
+    check(std::fabs(tally.mean() - wanted) <= within + kAllowedStandardErrors * tally.standardError(), what, line,
+          where + "got " + number(tally.mean()) + " +- " + number(tally.standardError()) + ", wanted " +
+              number(wanted) + " within " + number(within));
 }
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
@@ -138,66 +138,74 @@ struct IndependentDice {
     float between(double low, double high) { return static_cast<float>(low + next() * (high - low)); }
     float3 inBox(float size) { return vec3(between(-size, size), between(-size, size), between(-size, size)); }
     float3 direction() {
-        const double z = 2 * next() - 1, turn = kTurn * next(), r = std::sqrt(1 - z * z);
+        const double z = 2 * next() - 1, turn = kTwoPi * next(), r = std::sqrt(1 - z * z);
         return vec3(static_cast<float>(r * std::cos(turn)), static_cast<float>(r * std::sin(turn)),
                     static_cast<float>(z));
     }
 };
 
-struct Soup {
+struct TriangleSoup {
     std::vector<float> vertices;
     std::vector<uint32_t> indices;
 
-    uint32_t corner(float3 p, float3 n) {
+    uint32_t addCorner(float3 p, float3 n) {
         vertices.insert(vertices.end(), {p.x, p.y, p.z, n.x, n.y, n.z});
         return static_cast<uint32_t>(vertices.size() / kFloatsPerVertex - 1);
     }
-    void triangle(float3 a, float3 b, float3 c) {
+    void addTriangle(float3 a, float3 b, float3 c) {
         const float3 across = simd::cross(b - a, c - a);
         const float3 n = simd::length(across) > 0 ? simd::normalize(across) : vec3(0, 0, 1);
-        const uint32_t first = corner(a, n);
-        corner(b, n);
-        corner(c, n);
+        const uint32_t first = addCorner(a, n);
+        addCorner(b, n);
+        addCorner(c, n);
         indices.insert(indices.end(), {first, first + 1, first + 2});
     }
-    void quad(float3 a, float3 b, float3 c, float3 d) {
-        triangle(a, b, c);
-        triangle(a, c, d);
+    void addQuad(float3 a, float3 b, float3 c, float3 d) {
+        addTriangle(a, b, c);
+        addTriangle(a, c, d);
+    }
+    void flipNormalsOfLastTriangle() {
+        for (size_t corner = vertices.size() - kFloatsPerTriangle; corner < vertices.size();
+             corner += kFloatsPerVertex) {
+            for (size_t k = kFloatsBeforeNormal; k < kFloatsPerVertex; ++k) vertices[corner + k] *= -1;
+        }
     }
     std::shared_ptr<const Shape> shape() const { return std::make_shared<Shape>(vertices, kFloatsPerVertex, indices); }
 };
 
-inline Soup ball(float radius, int across, double opening = 0, bool flat = false, bool inside = false) {
-    Soup soup;
-    const int around = 2 * across;
-    auto at = [&](int i, int j) {
-        const double top = 1 - 2 * opening, z = std::cos(std::acos(top) + (kTurn / 2 - std::acos(top)) * i / across);
-        const double r = std::sqrt(std::max(1 - z * z, 0.0)), turn = kTurn * (j % around) / around;
+enum class Normals { Smooth, Flat };
+enum class Facing { Outward, Inward };
+
+inline TriangleSoup ball(float radius, int rows, double openShare = 0, Normals normals = Normals::Smooth,
+                         Facing facing = Facing::Outward) {
+    TriangleSoup soup;
+    const int columns = 2 * rows;
+    const double openingAngle = std::acos(1 - 2 * openShare);
+    const auto pointAt = [&](int row, int column) {
+        const double z = std::cos(openingAngle + (kTwoPi / 2 - openingAngle) * row / rows);
+        const double r = std::sqrt(std::max(1 - z * z, 0.0)), turn = kTwoPi * (column % columns) / columns;
         return vec3(static_cast<float>(r * std::cos(turn)), static_cast<float>(r * std::sin(turn)),
                     static_cast<float>(z));
     };
-    auto add = [&](float3 a, float3 b, float3 c) {
+    const auto addFace = [&](float3 a, float3 b, float3 c) {
         if (simd::length(simd::cross(b - a, c - a)) < 1e-9f) return;
-        if (flat) {
-            soup.triangle(a * radius, b * radius, c * radius);
-            if (!inside) return;
-            for (size_t corner = soup.vertices.size() - kFloatsPerTriangle; corner < soup.vertices.size();
-                 corner += kFloatsPerVertex) {
-                for (size_t k = kFloatsBeforeNormal; k < kFloatsPerVertex; ++k) soup.vertices[corner + k] *= -1;
-            }
+        if (normals == Normals::Flat) {
+            soup.addTriangle(a * radius, b * radius, c * radius);
+            if (facing == Facing::Inward) soup.flipNormalsOfLastTriangle();
             return;
         }
-        const float side = inside ? -1.0f : 1.0f;
-        const uint32_t first = soup.corner(a * radius, a * side);
-        soup.corner(b * radius, b * side);
-        soup.corner(c * radius, c * side);
+        const float side = facing == Facing::Inward ? -1.0f : 1.0f;
+        const uint32_t first = soup.addCorner(a * radius, a * side);
+        soup.addCorner(b * radius, b * side);
+        soup.addCorner(c * radius, c * side);
         soup.indices.insert(soup.indices.end(), {first, first + 1, first + 2});
     };
-    for (int i = 0; i < across; ++i) {
-        for (int j = 0; j < around; ++j) {
-            const float3 a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), d = at(i, j + 1);
-            add(a, b, c);
-            add(a, c, d);
+    for (int row = 0; row < rows; ++row) {
+        for (int column = 0; column < columns; ++column) {
+            const float3 a = pointAt(row, column), b = pointAt(row + 1, column);
+            const float3 c = pointAt(row + 1, column + 1), d = pointAt(row, column + 1);
+            addFace(a, b, c);
+            addFace(a, c, d);
         }
     }
     return soup;
@@ -209,41 +217,63 @@ inline Shape shapeLike(const Mesh& mesh) {
     return Shape(mesh.vertices, kFloatsPerVertex, indices);
 }
 
-inline Soup randomSoup(int count, uint64_t seed, float reach, float size) {
+inline TriangleSoup randomSoup(int count, uint64_t seed, float reach, float size) {
     IndependentDice dice(seed);
-    Soup soup;
+    TriangleSoup soup;
     for (int i = 0; i < count; ++i) {
         const float3 middle = dice.inBox(reach);
-        soup.triangle(middle + dice.inBox(size), middle + dice.inBox(size), middle + dice.inBox(size));
+        soup.addTriangle(middle + dice.inBox(size), middle + dice.inBox(size), middle + dice.inBox(size));
+    }
+    return soup;
+}
+
+inline TriangleSoup trianglesBackToBack(IndependentDice& dice) {
+    TriangleSoup soup;
+    for (int i = 0; i < 200; ++i) {
+        const float3 a = dice.inBox(1), b = dice.inBox(1), c = dice.inBox(1);
+        soup.addTriangle(a, b, c);
+        soup.addTriangle(c, b, a);
+    }
+    return soup;
+}
+
+inline TriangleSoup flatGrid() {
+    TriangleSoup soup;
+    for (int i = 0; i < 20; ++i) {
+        for (int j = 0; j < 20; ++j) {
+            soup.addQuad(vec3(i, j, 0), vec3(i + 1, j, 0), vec3(i + 1, j + 1, 0), vec3(i, j + 1, 0));
+        }
     }
     return soup;
 }
 
 inline Ray trickyRay(const Shape& shape, IndependentDice& dice) {
+    enum Trick { AnyDirection, ToCorner, ToEdge, AlongAxis, AlongAxisThroughCorner, FromCorner, FromInsideTriangle };
+    const int kTricks = 7;
     const Box& box = shape.box();
     const float3 middle = (box.low + box.high) * 0.5f, half = simd::max((box.high - box.low) * 0.5f, vec3(1e-6f));
     Ray ray;
     ray.origin = middle + dice.inBox(1.6f) * half;
     const size_t triangle = static_cast<size_t>(dice.next() * shape.triangleCount());
-    const uint32_t* at = &shape.indices()[3 * std::min(triangle, shape.triangleCount() - 1)];
-    const float3 a = shape.corners()[at[0]].position;
-    const float3 b = shape.corners()[at[1]].position;
-    const float3 c = shape.corners()[at[2]].position;
-    switch (static_cast<int>(dice.next() * 7)) {
-        case 0:
+    const uint32_t* cornerNumbers = &shape.indices()[3 * std::min(triangle, shape.triangleCount() - 1)];
+    const float3 a = shape.corners()[cornerNumbers[0]].position;
+    const float3 b = shape.corners()[cornerNumbers[1]].position;
+    const float3 c = shape.corners()[cornerNumbers[2]].position;
+    switch (static_cast<Trick>(static_cast<int>(dice.next() * kTricks))) {
+        case AnyDirection:
             ray.direction = dice.direction();
             break;
-        case 1:
+        case ToCorner:
             ray.direction = a - ray.origin;
             break;
-        case 2:
+        case ToEdge:
             ray.direction = a + (b - a) * static_cast<float>(dice.next()) - ray.origin;
             break;
-        case 3:
+        case AlongAxis:
             ray.direction = vec3(0);
             ray.direction[static_cast<int>(dice.next() * 3)] = dice.next() < 0.5 ? -1.0f : 1.0f;
             break;
-        case 4: {
+        case AlongAxisThroughCorner: {
             const int axis = static_cast<int>(dice.next() * 3);
             ray.origin = a;
             ray.origin[axis] = box.low[axis] - half[axis];
@@ -251,11 +281,11 @@ inline Ray trickyRay(const Shape& shape, IndependentDice& dice) {
             ray.direction[axis] = 1;
             break;
         }
-        case 5:
+        case FromCorner:
             ray.origin = a;
             ray.direction = dice.direction();
             break;
-        default:
+        case FromInsideTriangle:
             ray.origin = (a + b + c) / 3.0f;
             ray.direction = dice.direction();
             break;
@@ -264,20 +294,56 @@ inline Ray trickyRay(const Shape& shape, IndependentDice& dice) {
     return ray;
 }
 
+enum class AimFromInside { AtCorner, AtMiddleOfEdge, AtPlaceOnEdge, Anywhere };
+
+inline AimFromInside aimOfRay(size_t number) { return static_cast<AimFromInside>(number % 4); }
+
+inline Ray rayFromInsideUnitBall(const Shape& ball, AimFromInside aim, IndependentDice& dice) {
+    const float3 from = dice.inBox(0.5f);
+    const size_t firstIndex = 3 * static_cast<size_t>(dice.next() * ball.triangleCount());
+    const float3 a = ball.corners()[ball.indices()[firstIndex]].position;
+    const float3 b = ball.corners()[ball.indices()[firstIndex + 1]].position;
+    float3 to = a;
+    if (aim == AimFromInside::AtMiddleOfEdge) to = (a + b) * 0.5f;
+    if (aim == AimFromInside::AtPlaceOnEdge) to = a + (b - a) * static_cast<float>(dice.next());
+    if (aim == AimFromInside::Anywhere) to = from + dice.direction();
+    return {from, simd::normalize(to - from)};
+}
+
 inline const Look kGreyPlastic = {vec3(0.5f), vec3(0), 0.5f, 0, kPlain};
+inline const Look kLightPlastic = {vec3(0.8f), vec3(0), 0.5f, 0, kPlain};
+inline const Look kPureWhitePlastic = {vec3(1), vec3(0), 0.5f, 0, kPlain};
+
+inline World worldInManyPlaces(IndependentDice& dice) {
+    World world;
+    const int round = world.add(ball(0.2f, 6).shape()), soup = world.add(randomSoup(60, 8, 0.2f, 0.16f).shape());
+    for (int i = 0; i < 80; ++i) {
+        const Mat4 where =
+            translation({dice.between(-1, 1), dice.between(-1, 1), dice.between(-1, 1)}) *
+            rotationAboutAxis({dice.next() - 0.5, dice.next() - 0.5, dice.next() + 0.1}, dice.next() * kTwoPi);
+        world.place(i % 2 ? round : soup, where, kGreyPlastic);
+    }
+    world.finish();
+    return world;
+}
+
+inline Ray rayAmongManyPlaces(int number, IndependentDice& dice) {
+    const float3 alongAxis = number % 2 ? vec3(0, 0, -1) : vec3(1, 0, 0);
+    return {dice.inBox(1.2f), number % 3 ? dice.direction() : alongAxis};
+}
 
 inline void addSoftbox(World& world, const Softbox& box) {
     world.room.softboxes[world.room.softboxCount] = box;
     ++world.room.softboxCount;
 }
 
-inline void evenRoom(World& world, float level) {
+inline void lightRoomEvenly(World& world, float level) {
     world.room.skyColor = vec3(1);
     world.room.skyBrightnessAtHorizon = level;
     world.room.skyBrightnessAddedOverhead = 0;
 }
 
-inline void floorOf(World& world, float color) {
+inline void addPaperFloor(World& world, float color) {
     const float kClearOfRoundingMetres = 0.001f;
     Room& room = world.room;
     room.hasPaper = true;
@@ -292,7 +358,7 @@ inline void floorOf(World& world, float color) {
     room.wallLampBrightness = 0;
 }
 
-inline View pointView(Vec3 at, Vec3 from) { return viewOf(from, at, 0.0005, 4, 4); }
+inline View viewOfPoint(Vec3 at, Vec3 from) { return viewOf(from, at, 0.0005, 4, 4); }
 
 inline Softbox softboxAt(Vec3 centre, double halfWidth, double halfHeight, Vec3 radiance, double spotShareOfPower,
                          double spotSigmaOverHalfSize) {
@@ -300,30 +366,83 @@ inline Softbox softboxAt(Vec3 centre, double halfWidth, double halfHeight, Vec3 
     return makeSoftbox(centre, across * halfWidth, up * halfHeight, radiance, spotShareOfPower, spotSigmaOverHalfSize);
 }
 
-inline std::shared_ptr<World> studioWithPattern(LookKind kind, const Mat4& placeOfThing) {
+inline Softbox evenSoftboxAbove(double heightMetres, double radiance = 1) {
+    return makeSoftbox({0, 0, heightMetres}, {0.5, 0, 0}, {0, 0.3, 0}, {radiance, radiance, radiance}, 0, 0.3);
+}
+
+inline const float kFloorColor = 0.5f;
+inline const double kFloorBrdf = 0.5 / 3.14159265;
+inline const double kPolygonLightUnderSoftbox = 0.4911567;
+
+inline World floorUnderSoftbox(double heightMetres, double radiance = 1) {
+    World world;
+    addPaperFloor(world, kFloorColor);
+    addSoftbox(world, evenSoftboxAbove(heightMetres, radiance));
+    return world;
+}
+
+inline void coverLeftHalfOfFloor(World& world, float sheetHeightMetres) {
+    const float z = sheetHeightMetres;
+    TriangleSoup sheet;
+    sheet.addQuad(vec3(-20, -20, z), vec3(0, -20, z), vec3(0, 20, z), vec3(-20, 20, z));
+    world.place(world.add(sheet.shape()), Mat4(), kGreyPlastic);
+}
+
+inline World whiteHollowBallInEvenRoom() {
+    World world;
+    lightRoomEvenly(world, 1);
+    world.place(world.add(ball(1, 60, 0.1, Normals::Flat, Facing::Inward).shape()), Mat4(), kPureWhitePlastic);
+    world.finish();
+    return world;
+}
+
+inline View viewFromMiddleOfBall(int pixels) { return viewOf({0, 0, 0}, {0.3, 1, -0.4}, 1.2, pixels, pixels); }
+
+inline World tinyClosedBallUnderSoftbox() {
+    World world = floorUnderSoftbox(2);
+    const TriangleSoup tinyBall = ball(0.002f, 24, 0, Normals::Smooth, Facing::Inward);
+    world.place(world.add(tinyBall.shape()), translation({0, 0, 1}), kGreyPlastic);
+    world.finish();
+    return world;
+}
+
+inline View viewFromMiddleOfTinyBall(int pixels) {
+    return viewOf({0, 0, 1}, {0.001, 0.0005, 0.9992}, 1.2, pixels, pixels);
+}
+
+inline std::shared_ptr<World> emptyStudio(float skyBrightness) {
     auto world = std::make_shared<World>();
-    floorOf(*world, 0.385f);
-    evenRoom(*world, 0.25f);
+    addPaperFloor(*world, 0.385f);
+    lightRoomEvenly(*world, skyBrightness);
+    return world;
+}
+
+inline Softbox studioSoftbox() { return softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2); }
+
+inline std::shared_ptr<World> studioWithPattern(LookKind kind, const Mat4& placeOfThing) {
+    const auto world = emptyStudio(0.25f);
     const float isMetal = kind == kBrushedMetal ? 1.0f : 0.0f;
     const Look look{vec3(0.55f, 0.35f, 0.18f), vec3(1, 0, 0), 0.4f, isMetal, kind};
     static const std::shared_ptr<const Shape> thing = ball(0.03f, 48).shape();
     world->place(world->add(thing), placeOfThing, look);
-    addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+    addSoftbox(*world, studioSoftbox());
     world->finish();
     return world;
 }
 
 inline std::shared_ptr<World> smallStudio() {
-    auto world = std::make_shared<World>();
-    floorOf(*world, 0.385f);
-    evenRoom(*world, 0.25f);
-    Soup things = ball(0.1f, 24);
-    Soup hollow = ball(0.1f, 24, 0.2, true, true);
-    const int solid = world->add(things.shape()), cup = world->add(hollow.shape());
-    world->place(solid, translation({0, 0, 0.1}), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain});
+    const auto world = emptyStudio(0.25f);
+    const TriangleSoup closedBall = ball(0.1f, 24);
+    const TriangleSoup openBall = ball(0.1f, 24, 0.2, Normals::Flat, Facing::Inward);
+    const int solid = world->add(closedBall.shape()), cup = world->add(openBall.shape());
+    world->place(solid, translation({0, 0, 0.1}), kLightPlastic);
     world->place(solid, translation({0.22, 0, 0.1}), {vec3(0.62f), vec3(0), 0.34f, 1, kPlain});
-    world->place(cup, translation({-0.22, 0, 0.1}), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain});
-    addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
+    world->place(cup, translation({-0.22, 0, 0.1}), kLightPlastic);
+    addSoftbox(*world, studioSoftbox());
     world->finish();
     return world;
+}
+
+inline View viewOfSmallStudio(int width = 1280, int height = 800) {
+    return viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, width, height);
 }

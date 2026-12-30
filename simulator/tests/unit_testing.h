@@ -210,19 +210,19 @@ inline std::vector<Triangle> cylinderTriangles(double radius, double height, int
     return triangles;
 }
 
-// What a line of points, each at a distance from the z axis and a height, leaves behind when it goes round. The line has to
-// come back to the axis or to where it began, with the solid on its left.
-inline std::vector<Triangle> turnedRound(const std::vector<std::pair<double, double>>& line, int sides) {
+inline std::vector<Triangle> turnedRound(const std::vector<std::pair<double, double>>& anticlockwiseOutlineRadiusZ,
+                                         int sides) {
     std::vector<Triangle> triangles;
-    for (size_t i = 0; i < line.size(); ++i) {
-        const auto [fromAxis, low] = line[i];
-        const auto [toAxis, high] = line[(i + 1) % line.size()];
+    for (size_t i = 0; i < anticlockwiseOutlineRadiusZ.size(); ++i) {
+        const auto [fromAxis, low] = anticlockwiseOutlineRadiusZ[i];
+        const auto [toAxis, high] = anticlockwiseOutlineRadiusZ[(i + 1) % anticlockwiseOutlineRadiusZ.size()];
         for (int side = 0; side < sides; ++side) {
             const auto at = [&](double far, double z, int corner) {
                 const double angle = 2 * M_PI * (corner % sides) / sides;
                 return Vec3{far * std::cos(angle), far * std::sin(angle), z};
             };
-            const Vec3 a = at(fromAxis, low, side), b = at(fromAxis, low, side + 1), c = at(toAxis, high, side + 1), d = at(toAxis, high, side);
+            const Vec3 a = at(fromAxis, low, side), b = at(fromAxis, low, side + 1);
+            const Vec3 c = at(toAxis, high, side + 1), d = at(toAxis, high, side);
             if (fromAxis > 0) triangles.push_back({a, b, c});
             if (toAxis > 0) triangles.push_back({a, c, d});
         }
@@ -234,7 +234,8 @@ inline Vec3 normalOf(const Triangle& t) {
     return normalize(cross(t[1] - t[0], t[2] - t[0]));
 }
 
-inline std::string binaryStl(const std::vector<Triangle>& triangles, const std::string& header = "made by unit_tests.cpp") {
+inline std::string binaryStl(const std::vector<Triangle>& triangles,
+                             const std::string& header = "made by unit_tests.cpp") {
     std::string data(80, '\0');
     std::copy(header.begin(), header.begin() + std::min<size_t>(header.size(), 80), data.begin());
     const uint32_t count = static_cast<uint32_t>(triangles.size());

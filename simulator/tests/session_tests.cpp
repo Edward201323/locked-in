@@ -1,5 +1,3 @@
-// What reaches the arm goes through ArmSession. Here stand-ins take the place of the scripts: they write down that they were started, and what
-// they are told.
 
 #include "session_tests.h"
 
@@ -17,9 +15,10 @@
 
 namespace {
 
-const Source kEveryRun[] = {Source::LiveArm,           Source::PlayOnScreen, Source::RecordByHand, Source::RecordWithSliders,
-                            Source::PoseOnScreen,      Source::DriveArm,     Source::PlayOnArm};
+const Source kEveryRun[] = {Source::LiveArm,      Source::PlayOnScreen, Source::RecordByHand, Source::RecordWithSliders,
+                            Source::PoseOnScreen, Source::DriveArm,     Source::PlayOnArm};
 const Pose kSomePose{0.1, 0.2, 0.3, 0.4, 0.5, 0.6};
+const int kLongEnoughToStart = 250;
 
 struct ArmAndScene {
     ArmAndScene() {
@@ -36,12 +35,14 @@ struct ArmAndScene {
 
 class PretendScripts {
 public:
-    // Each has a folder that none had before it: a script that was stopped can leave a process that still writes into its own.
+    // No two may share a folder: a stopped script can leave a process that still writes into its own.
     explicit PretendScripts(const std::string& folder) : folder_(folder + "-" + std::to_string(++made_)) {
         std::filesystem::create_directories(folder_ + "/recordings");
-        for (const char* const name : {"stream_angles.py", "drive_arm.py", "play_on_arm.py", "record.py", "record_sliders.py"}) {
+        for (const char* const name :
+             {"stream_angles.py", "drive_arm.py", "play_on_arm.py", "record.py", "record_sliders.py"}) {
             const std::string path = folder_ + "/" + name;
-            writeFile(path, "#!/bin/sh\ntrap 'exit 0' INT\necho \"" + std::string(name) + "\" >> '" + folder_ + "/started'\ncat >> '" + folder_ + "/heard'\n");
+            writeFile(path, "#!/bin/sh\ntrap 'exit 0' INT\necho \"" + std::string(name) + "\" >> '" + folder_ +
+                                "/started'\ncat >> '" + folder_ + "/heard'\n");
             std::filesystem::permissions(path, std::filesystem::perms::owner_all);
         }
     }
@@ -60,8 +61,9 @@ private:
 };
 
 SceneLayout withoutArm(SceneLayout layout) {
-    layout.parts.erase(std::remove_if(layout.parts.begin(), layout.parts.end(), [](const Part& part) { return part.followsArm; }),
-                       layout.parts.end());
+    std::vector<Part>& parts = layout.parts;
+    const auto followsArm = [](const Part& part) { return part.followsArm; };
+    parts.erase(std::remove_if(parts.begin(), parts.end(), followsArm), parts.end());
     return layout;
 }
 
@@ -69,14 +71,7 @@ void pause(int milliseconds) {
     std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
 }
 
-}
-
-void testSession(const std::string& folder) {
-    const int kLongEnoughToStart = 250;
-    static ArmAndScene with;
-    SceneLayout layout = with.layout;
-    ArmCollision collision(with.arm, with.meshes, layout);
-
+void testRunsWithArm(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
     test("session: with the arm in the scene each run starts its script");
     for (const Source kind : kEveryRun) {
         const PretendScripts scripts(folder + "/with-arm");
@@ -86,7 +81,10 @@ void testSession(const std::string& folder) {
         CHECK(waitUntil([&] { return !scripts.started().empty(); }, 5));
         session.stop();
     }
+}
 
+void testRunsWithoutArm(const std::string& folder, const ArmAndScene& with, SceneLayout& layout,
+                        ArmCollision& collision) {
     test("session: without the arm no run begins and no script is started, and that is said");
     layout = withoutArm(with.layout);
     for (const Source kind : kEveryRun) {
@@ -94,13 +92,18 @@ void testSession(const std::string& folder) {
         ArmSession session(scripts.options(), with.arm, collision);
         session.start(kind, "take");
         CHECK(session.source == Source::None);
-        CHECK_MSG(session.notice.isWarning && session.notice.text.find("no SO-101") != std::string::npos, session.notice.text);
+        CHECK_MSG(session.notice.isWarning && session.notice.text.find("no SO-101") != std::string::npos,
+                  session.notice.text);
         pause(kLongEnoughToStart);
         CHECK_MSG(scripts.started().empty(), scripts.started());
         session.stop();
     }
+}
 
+void testCountdownsWithoutArm(const std::string& folder, const ArmAndScene& with, SceneLayout& layout,
+                              ArmCollision& collision) {
     test("session: without the arm no recording counts down, by hand or with the sliders");
+    layout = withoutArm(with.layout);
     for (const bool isByHand : {true, false}) {
         const PretendScripts scripts(folder + "/countdown");
         ArmSession session(scripts.options(), with.arm, collision);
@@ -112,53 +115,71 @@ void testSession(const std::string& folder) {
         CHECK_MSG(scripts.started().empty(), scripts.started());
         session.stop();
     }
+}
 
+void testHowToFreeArm(const std::string& folder, const ArmAndScene& with, SceneLayout& layout,
+                      ArmCollision& collision) {
     test("session: in each run and countdown it says what frees the arm, and in none that nothing has to be pressed");
     layout = with.layout;
-    {
-        const PretendScripts scripts(folder + "/frees");
-        ArmSession session(scripts.options(), with.arm, collision);
-        CHECK(session.howToFreeArm().empty());
-        for (const Source kind : kEveryRun) {
-            session.source = kind;
-            CHECK_MSG(session.howToFreeArm().find("Press \"") == 0, session.howToFreeArm());
-            session.returnToRest = ReturnToRest::RealArmReturning;
-            CHECK_MSG(session.howToFreeArm().find("going back to rest") != std::string::npos, session.howToFreeArm());
-            session.returnToRest = ReturnToRest::NotAsked;
-        }
-        session.source = Source::None;
-        session.returnToRest = ReturnToRest::RealArmReturning;  // As the last run left it.
-        CHECK(session.howToFreeArm().empty());
-        session.startSliderRecording("take", 0);
-        CHECK(session.howToFreeArm() == "Press \"Cancel\" first.");
+    const PretendScripts scripts(folder + "/frees");
+    ArmSession session(scripts.options(), with.arm, collision);
+    CHECK(session.howToFreeArm().empty());
+    for (const Source kind : kEveryRun) {
+        session.source = kind;
+        CHECK_MSG(session.howToFreeArm().find("Press \"") == 0, session.howToFreeArm());
+        session.returnToRest = ReturnToRest::RealArmReturning;
+        CHECK_MSG(session.howToFreeArm().find("going back to rest") != std::string::npos, session.howToFreeArm());
+        session.returnToRest = ReturnToRest::NotAsked;
     }
+    session.source = Source::None;
+    session.returnToRest = ReturnToRest::RealArmReturning;
+    CHECK(session.howToFreeArm().empty());
+    session.startSliderRecording("take", 0);
+    CHECK(session.howToFreeArm() == "Press \"Cancel\" first.");
+}
 
+void testCollisionWithoutArm(const ArmAndScene& with, SceneLayout& layout, ArmCollision& collision) {
     test("session: without the arm nothing is measured to the tables, and no pose counts as safe");
-    {
-        const std::vector<double> folded = modelJointsFor(with.arm, kFoldedPose);
-        const std::vector<Mat4> linkPoses = forwardKinematics(with.arm.robot, folded);
-        CHECK(collision.worldFromArm() && collision.surfacePenetrationMetres(linkPoses));
-        layout = withoutArm(with.layout);
-        CHECK(!collision.worldFromArm() && !collision.surfacePenetrationMetres(linkPoses));
-        CHECK(collision.penetrationWithMarginMetres(folded) > 1);
-        CHECK(!collision.wouldHitArm(with.layout, folded));
-        CHECK(collision.outlinePoints(folded).empty());
-    }
+    const std::vector<double> folded = modelJointsFor(with.arm, kFoldedPose);
+    const std::vector<Mat4> linkPoses = forwardKinematics(with.arm.robot, folded);
+    CHECK(collision.worldFromArm() && collision.surfacePenetrationMetres(linkPoses));
+    layout = withoutArm(with.layout);
+    CHECK(!collision.worldFromArm() && !collision.surfacePenetrationMetres(linkPoses));
+    CHECK(collision.penetrationWithMarginMetres(folded) > 1);
+    CHECK(!collision.wouldHitArm(with.layout, folded));
+    CHECK(collision.outlinePoints(folded).empty());
+}
 
-    test("session: if the arm were lost while its motors are on, no goal would be sent any more, but it could still be sent to rest");
+void testArmLostWhileDriven(const std::string& folder, const ArmAndScene& with, SceneLayout& layout,
+                            ArmCollision& collision) {
+    test("session: if the arm were lost while its motors are on, no goal would be sent any more, "
+         "but it could still be sent to rest");
     layout = with.layout;
-    {
-        const PretendScripts scripts(folder + "/lost");
-        ArmSession session(scripts.options(), with.arm, collision);
-        session.start(Source::DriveArm);
-        session.sendPose(kSomePose);
-        CHECK(waitUntil([&] { return scripts.heard().find("0.10000 0.20000") != std::string::npos; }, 5));
-        const std::string before = scripts.heard();
-        layout = withoutArm(with.layout);
-        session.sendPose({0.9, 0.9, 0.9, 0.9, 0.9, 0.9});
-        session.sendRealArmToRest();
-        CHECK(waitUntil([&] { return scripts.heard() == before + "q\n"; }, 5));
-        CHECK_MSG(scripts.heard() == before + "q\n", scripts.heard());
-        session.stop();
-    }
+    const PretendScripts scripts(folder + "/lost");
+    ArmSession session(scripts.options(), with.arm, collision);
+    session.start(Source::DriveArm);
+    session.sendPose(kSomePose);
+    CHECK(waitUntil([&] { return scripts.heard().find("0.10000 0.20000") != std::string::npos; }, 5));
+    const std::string before = scripts.heard();
+    layout = withoutArm(with.layout);
+    session.sendPose({0.9, 0.9, 0.9, 0.9, 0.9, 0.9});
+    session.sendRealArmToRest();
+    CHECK(waitUntil([&] { return scripts.heard() == before + "q\n"; }, 5));
+    CHECK_MSG(scripts.heard() == before + "q\n", scripts.heard());
+    session.stop();
+}
+
+}
+
+void testSession(const std::string& folder) {
+    static ArmAndScene with;
+    SceneLayout layout = with.layout;
+    ArmCollision collision(with.arm, with.meshes, layout);
+
+    testRunsWithArm(folder, with, collision);
+    testRunsWithoutArm(folder, with, layout, collision);
+    testCountdownsWithoutArm(folder, with, layout, collision);
+    testHowToFreeArm(folder, with, layout, collision);
+    testCollisionWithoutArm(with, layout, collision);
+    testArmLostWhileDriven(folder, with, layout, collision);
 }
