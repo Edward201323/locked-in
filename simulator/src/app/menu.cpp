@@ -68,7 +68,8 @@ void drawPage(Ui& ui, PageContext& context) {
 
     const bool hasPartsAbove = column.y > kPageMargin;
     const double scrollTop = hasPartsAbove ? column.y : 0;
-    const double marginAtTop = hasPartsAbove && !hasBar ? 0 : kPageMargin;  // drawPinned ends with a gap.
+    const bool pinnedLeftAGap = hasPartsAbove && !hasBar;
+    const double marginAtTop = pinnedLeftAGap ? 0 : kPageMargin;
     const double scrolledDown =
         ui.beginScroll(static_cast<int>(section), left, scrollTop, width, frame.view.height - scrollTop);
     const double contentTop = scrollTop - scrolledDown;
@@ -124,7 +125,7 @@ void drawNoteOverView(Ui& ui, PageContext& context) {
     context.menu.noteHeight = column.y - top;
 }
 
-bool sayNo(MenuState& menu, ArmSession& session) {
+bool cancelCurrentTask(MenuState& menu, ArmSession& session) {
     const bool mayStay = menu.leaving.step == LeavingScene::Step::Asked || menu.leaving.step == LeavingScene::Step::WaitingForArms;
     if (session.motorsOn()) {
         session.sendRealArmToRest();
@@ -148,7 +149,7 @@ bool sayNo(MenuState& menu, ArmSession& session) {
     return true;
 }
 
-void letGo(MenuState& menu, SceneControls& controls) {
+void letGoOfSelection(MenuState& menu, SceneControls& controls) {
     SceneEditor& editor = controls.editor;
     const bool onScenePage = scenePageIsShown(menu), canHold = onScenePage || lampCanBeMovedFrom(menu);
     if (editor.partToPlace()) {
@@ -166,6 +167,20 @@ void letGo(MenuState& menu, SceneControls& controls) {
         editor.selectNothing();
     } else if (controls.player.isShown()) {
         controls.player.close();
+    }
+}
+
+void followRecordingForRealArm(MenuState& menu, const ArmSession& session, const RecordingList& recordings, const SceneLayout& layout) {
+    std::optional<CheckedRecording>& known = menu.checkedRecording;
+    const std::string file = recordings.pathToPlay(menu.recordingForRealArm);
+    const Part* const arm = layout.arm();
+    const bool armStillPlaysIt = arm && arm->job.kind == ArmJob::Kind::Recording && arm->job.recording == menu.recordingForRealArm;
+    const bool isAnotherFile = known && known->recordingFile != file;
+    if (menu.page == Page::ConfirmPlayOnArm && (!armStillPlaysIt || isAnotherFile)) menu.page = Page::Main;
+    if (menu.page != Page::ConfirmPlayOnArm) {
+        known.reset();
+    } else if (!known || !haveSameSurroundings(known->surroundings, layout)) {
+        known = CheckedRecording{file, surroundingsOfArm(layout), session.recordingIntoTableMetres(file)};
     }
 }
 
@@ -247,8 +262,8 @@ SavedView SceneControls::currentView() const {
 ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints) {
     const double height = windowPoints.height;
     if (!interactive) return {static_cast<double>(windowPoints.width), height};
-    // In a small window the page gives way, so that the view keeps half of it for as long as that goes.
-    const double pageWidth = std::clamp(windowPoints.width / 2 - kRailWidth, kLeastPageWidth, kPageWidth);
+    const double widthLeavingHalfForTheView = windowPoints.width / 2 - kRailWidth;
+    const double pageWidth = std::clamp(widthLeavingHalfForTheView, kLeastPageWidth, kPageWidth);
     return {std::max(windowPoints.width - kRailWidth - (menuOpen ? pageWidth : 0), 1.0), height};
 }
 
@@ -457,7 +472,7 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         if (canPlay) pressPlay(menu, session, recordings, controls);
     }
 
-    if (keys.escape && !sayNo(menu, session)) letGo(menu, controls);
+    if (keys.escape && !cancelCurrentTask(menu, session)) letGoOfSelection(menu, controls);
 }
 
 void forgetRecordings(MenuState& menu) {
@@ -473,17 +488,7 @@ void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& 
     } else if (session.notice.text == kAddArmFirstWords) {
         session.notice = {};
     }
-    std::optional<RecordingAndTable>& known = menu.recordingAndTable;
-    const std::string file = recordings.pathToPlay(menu.recordingForRealArm);
-    const Part* const arm = layout.arm();
-    const bool armStillPlaysIt = arm && arm->job.kind == ArmJob::Kind::Recording && arm->job.recording == menu.recordingForRealArm;
-    const bool isAnotherFile = known && known->recordingFile != file;
-    if (menu.page == Page::ConfirmPlayOnArm && (!armStillPlaysIt || isAnotherFile)) menu.page = Page::Main;
-    if (menu.page != Page::ConfirmPlayOnArm) {
-        known.reset();
-    } else if (!known || !haveSameSurroundings(known->surroundings, layout)) {
-        known = RecordingAndTable{file, surroundingsOfArm(layout), session.recordingIntoTableMetres(file)};
-    }
+    followRecordingForRealArm(menu, session, recordings, layout);
 }
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
@@ -492,7 +497,7 @@ void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& sessi
     if (busy && !menu.wasBusy) menu.section = sectionOfTask(menu, session);
     menu.wasBusy = busy;
 
-    followSceneName(menu, sceneControls.editor);
+    showOpenWorldInNameField(menu, sceneControls.editor);
     PageContext context{frame, menu, session, recordings, sceneControls, target, wheelNotches};
     if (frame.menuOpen) drawPage(ui, context);
     drawRail(ui, context);

@@ -11,7 +11,7 @@ namespace {
 struct Thing {
     const char* name;
     Picture picture;
-    std::optional<PartShape> shape;  // None is a file that has to be picked first.
+    std::optional<PartShape> shapeUnlessFile;
 };
 
 struct ThingGroup {
@@ -46,15 +46,15 @@ void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& t
     const double width = (column.width - (kInRow - 1) * kBetween) / kInRow;
     int lines = 1;
     for (const Thing& thing : things) lines = std::max(lines, column.ui.linesOnTile(thing.name, width));
-    const double height = kHeightWithOneLine + (lines - 1) * theme::tileLineHeight;
+    const double height = kHeightWithOneLine + (lines - 1) * theme::tileLineSpacing;
     SceneEditor& editor = context.sceneControls.editor;
     const bool canAdd = !editor.cannotChange();
     double left = column.left;
     for (const Thing& thing : things) {
-        const bool isInHand = thing.shape && editor.partToPlace() && editor.partToPlace()->part.shape == *thing.shape;
+        const bool isInHand = thing.shapeUnlessFile && editor.partToPlace() && editor.partToPlace()->part.shape == *thing.shapeUnlessFile;
         if (column.ui.tile(left, column.y, width, height, thing.name, thing.picture, canAdd, isInHand)) {
-            if (thing.shape) editor.takeInHand(*thing.shape);
-            if (!thing.shape) context.menu.build.fileDialogRequested = true;
+            if (thing.shapeUnlessFile) editor.takeInHand(*thing.shapeUnlessFile);
+            if (!thing.shapeUnlessFile) context.menu.build.fileDialogRequested = true;
         }
         left += width + kBetween;
     }
@@ -65,7 +65,7 @@ void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& t
 
 void drawToolboxPage(Column& column, PageContext& context) {
     std::string& search = context.menu.build.toolboxSearch;
-    column.search(kToolboxSearchField, search, "Search the Toolbox");
+    column.searchField(kToolboxSearchField, search, "Search the Toolbox");
     column.sectionGap();
     bool hasFound = false;
     for (const ThingGroup& group : kGroups) {

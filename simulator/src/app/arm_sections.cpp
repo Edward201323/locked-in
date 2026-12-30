@@ -32,12 +32,12 @@ void drawServos(Column& column, PageContext& context) {
     const Pose shown = usable || controls.editor.waitingToSave() ? sliders.goal : hand.pose();
     std::optional<Pose> wanted;
     for (int k = 0; k < kJointCount; ++k) {
-        ServoShown servo = servoShown(sliders, k, shown[k]);
+        ServoReading servo = servoReading(sliders, k, shown[k]);
         SliderNote note = loadOf(motorLoads, controls.arm, k);
         note.isLit = picked == k;
-        if (column.ui.slider(k, column.left, column.y, column.width, kServoNames[k], servo.words, servo.fraction, usable, note)) {
+        if (column.ui.slider(k, column.left, column.y, column.width, kServoNames[k], servo.valueInWords, servo.fractionOfRange, usable, note)) {
             if (!wanted) wanted = sliders.goal;
-            (*wanted)[k] = sliders.low[k] + servo.fraction * (sliders.high[k] - sliders.low[k]);
+            (*wanted)[k] = sliders.low[k] + servo.fractionOfRange * (sliders.high[k] - sliders.low[k]);
         }
         column.y += kSliderHeight;
     }
@@ -48,14 +48,15 @@ void drawServos(Column& column, PageContext& context) {
     if (isTheRealOne) session.sendPose(sliders.goal);
 }
 
-void drawWhereTheGripperIs(Column& column, const GripperTarget& target, const SceneControls& controls) {
+void drawGripperPosition(Column& column, const GripperTarget& target, const SceneControls& controls) {
     const double kHeight = 26;
     const std::vector<Mat4> links = controls.hand.linksInRoom();
     if (controls.arm.tipLink < 0 || links.empty()) return;
     const bool outOfReach = target.shown && target.missDistance > kReachTolerance;
     const Vec3 at = target.shown ? target.position : tipPosition(controls.arm, links);
     char position[64];
-    std::snprintf(position, sizeof position, "x %.1f   y %.1f   z %.1f cm", at.x * 100 + 0.0, at.y * 100 + 0.0, at.z * 100 + 0.0);
+    std::snprintf(position, sizeof position, "x %.1f   y %.1f   z %.1f cm",
+                  withoutMinusZero(at.x * 100), withoutMinusZero(at.y * 100), withoutMinusZero(at.z * 100));
     const std::string name = outOfReach ? formatted("%.1f cm out of reach", target.missDistance * 100) : "Gripper at";
     const Color ink = outOfReach ? theme::warning : theme::ink;
     column.ui.textInRow(column.left, column.y, kHeight, name, theme::textSize, outOfReach ? theme::warning : theme::dim);
@@ -87,7 +88,7 @@ void drawMovesOf(Column& column, MenuState& menu, SceneEditor& editor, const std
     const auto chosen = std::find_if(moves.begin(), moves.end(), [&](const auto& one) { return one.job == job.recording; });
     const double left = column.left + kValueLeft - 4, width = column.width - kValueLeft + 8;
     const auto wordsOf = [](const RecordingList::MovesOfArm& one) { return one.arm.empty() ? std::string("SO-101") : one.arm; };
-    column.name("Moves of");
+    column.fieldLabel("Moves of");
     if (column.ui.dropDown(left, column.y, width, "Moves of", chosen == moves.end() ? "" : wordsOf(*chosen), menu.openList == OpenList::MovesOf)) {
         openOrClose(menu, OpenList::MovesOf);
     }
@@ -101,7 +102,7 @@ void drawMovesOf(Column& column, MenuState& menu, SceneEditor& editor, const std
     });
 }
 
-void drawPlayedPart(Column& column, PageContext& context, int arm) {
+void drawPlaybackPosition(Column& column, PageContext& context, int arm) {
     const double kTimeHeight = 18;
     SceneControls& controls = context.sceneControls;
     const std::optional<ArmJobs::Position> at = controls.physics.jobs.positionOf(arm);
@@ -125,9 +126,9 @@ void drawRecordingToPlay(Column& column, PageContext& context, bool canChange) {
     for (const std::string& name : recordings.names) {
         if (!recordings.movesIn(name).empty()) names.push_back(name);
     }
-    Column wide{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
-    const std::string* const clicked = drawRecordingRows(wide, context, names, playedNow, canChange, kRecordingRows);
-    column.y = wide.y;
+    Column fullWidth{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
+    const std::string* const clicked = drawRecordingRows(fullWidth, context, names, playedNow, canChange, kRecordingRows);
+    column.y = fullWidth.y;
     if (std::count(names.begin(), names.end(), playedNow) == 0) {
         column.note(playedNow.empty() ? "Pick the recording it plays." : playedNow + " is not among the recordings of this world. Pick another one.");
         column.y += kGap;
@@ -140,7 +141,7 @@ void drawRecordingToPlay(Column& column, PageContext& context, bool canChange) {
         context.sceneControls.physics.jobs.loop(robot.id, loops);
     }
     column.y += kToggleHeight + kGap;
-    drawPlayedPart(column, context, robot.id);
+    drawPlaybackPosition(column, context, robot.id);
     if (clicked && *clicked != playedNow) {
         giveJob(editor, {ArmJob::Kind::Recording, movesFor(recordings.movesIn(*clicked), robot.name).job, robot.job.loops});
     }
@@ -164,7 +165,7 @@ void drawThingsToGrab(Column& column, PageContext& context) {
     if (wanted) beginGrab(context.menu, context.sceneControls, context.recordings, *wanted);
 }
 
-void drawWhatTheArmCanDo(Column& column, PageContext& context) {
+void drawArmActions(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     SceneControls& controls = context.sceneControls;
     Grabber& grabber = controls.grabber;
@@ -178,17 +179,20 @@ void drawWhatTheArmCanDo(Column& column, PageContext& context) {
     grab.look.saysWhyNot = !whyNot.empty();
     if (grabber.isAtWork()) grab = {"Stop grabbing", {ButtonKind::Stop, true}};
     if (!grabber.isAtWork() && grabber.thingHeld()) grab = {"Let go", {ButtonKind::Main, true}};
+    enum { kGrab, kRest, kWristView };
     const int pressed = column.buttonRow({grab, {"Back to rest", {ButtonKind::Plain, canRest}}, {"Wrist view (5)", {}}});
-    if (pressed == 1) hand.goToRest();
-    if (pressed == 2) controls.lookFromWristOf(robot.id);
-    if (pressed == 0 && grabber.isAtWork()) {
-        grabber.stop();
-    } else if (pressed == 0 && grabber.thingHeld()) {
-        grabber.letGo();
-    } else if (pressed == 0 && !whyNot.empty()) {
-        controls.editor.notice = {whyNot, true};
-    } else if (pressed == 0) {
-        openOrClose(menu, OpenList::Grab);
+    if (pressed == kRest) hand.goToRest();
+    if (pressed == kWristView) controls.lookFromWristOf(robot.id);
+    if (pressed == kGrab) {
+        if (grabber.isAtWork()) {
+            grabber.stop();
+        } else if (grabber.thingHeld()) {
+            grabber.letGo();
+        } else if (!whyNot.empty()) {
+            controls.editor.notice = {whyNot, true};
+        } else {
+            openOrClose(menu, OpenList::Grab);
+        }
     }
     if (!canGrab || grabber.isAtWork() || grabber.thingHeld()) {
         if (menu.openList == OpenList::Grab) menu.openList = OpenList::None;
@@ -229,9 +233,9 @@ void drawMoveSection(Column& column, PageContext& context) {
     const Part robot = *editor.selected();
     if (!hand.chosen() || hand.chosen()->id != robot.id) return;
     const bool canChange = !editor.isLocked(robot);
-    Column wide{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
-    const int picked = wide.choice({"Hold still", "Sliders", "Recording"}, static_cast<int>(robot.job.kind), canChange);
-    column.y = wide.y;
+    Column fullWidth{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
+    const int picked = fullWidth.choice({"Hold still", "Sliders", "Recording"}, static_cast<int>(robot.job.kind), canChange);
+    column.y = fullWidth.y;
     if (picked >= 0 && picked != static_cast<int>(robot.job.kind)) {
         const auto kind = static_cast<ArmJob::Kind>(picked);
         const auto& names = context.recordings.names;
@@ -249,11 +253,11 @@ void drawMoveSection(Column& column, PageContext& context) {
         drawRecordingToPlay(column, context, canChange);
     } else {
         drawServos(column, context);
-        drawWhereTheGripperIs(column, context.target, controls);
+        drawGripperPosition(column, context.target, controls);
     }
-    wide.y = column.y;
-    drawWhatTheArmCanDo(wide, context);
-    column.y = wide.y - kGap;
+    fullWidth.y = column.y;
+    drawArmActions(fullWidth, context);
+    column.y = fullWidth.y - kGap;
 }
 
 AtRight cableWords(bool isPluggedIn) {
@@ -261,7 +265,7 @@ AtRight cableWords(bool isPluggedIn) {
 }
 
 void drawRealArmSection(Column& column, PageContext& context) {
-    const double kHalf = 160.0 / 330;
+    const double kShareOfFollowButton = 160.0 / 330;
     MenuState& menu = context.menu;
     ArmSession& session = context.session;
     const WorldPlayer& player = context.sceneControls.player;
@@ -271,17 +275,19 @@ void drawRealArmSection(Column& column, PageContext& context) {
         column.note(context.menu.realArmIsPluggedIn ? "Its motors are off. You can move it by hand." : "Plug in its cable and its power to use it.");
         column.y += 10;
     }
-    Column wide{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
-    const double showWidth = std::round(wide.width * kHalf) - kGap;
-    if (column.ui.button(wide.left, wide.y, showWidth, kButtonHeight, kFollowLabel, {ButtonKind::Plain, isFree && !isFollowed, theme::textSize, "Show it here"})) {
+    Column fullWidth{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
+    const double followWidth = std::round(fullWidth.width * kShareOfFollowButton) - kGap;
+    if (column.ui.button(fullWidth.left, fullWidth.y, followWidth, kButtonHeight, kFollowLabel,
+                         {ButtonKind::Plain, isFree && !isFollowed, theme::textSize, "Show it here"})) {
         session.start(Source::LiveArm);
     }
-    const double recordLeft = showWidth + kGap;
-    if (column.ui.button(wide.left + recordLeft, wide.y, wide.width - recordLeft, kButtonHeight, "Record by hand", {ButtonKind::Plain, isFree && !player.isRecording()})) {
+    const double recordLeft = followWidth + kGap;
+    if (column.ui.button(fullWidth.left + recordLeft, fullWidth.y, fullWidth.width - recordLeft, kButtonHeight, "Record by hand",
+                         {ButtonKind::Plain, isFree && !player.isRecording()})) {
         session.startHandRecording(context.recordings.pathOf(context.recordings.nextTakeName()), context.frame.frameStart);
     }
     column.y += kButtonHeight + 10;
-    column.ui.rect(wide.left, column.y, wide.width, 1, theme::line);
+    column.ui.rect(fullWidth.left, column.y, fullWidth.width, 1, theme::line);
     column.y += 10;
     const bool isIdle = session.source == Source::None && !session.countingDown();
     const bool canTick = isIdle && (menu.moveRealArm || !context.sceneControls.physics.jobs.playSomething());

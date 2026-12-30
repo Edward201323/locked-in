@@ -9,7 +9,7 @@ namespace {
 
 const double kSettingsHeight = 34;
 
-void drawPlayAndReset(Column& column, PageContext& context) {
+void drawPlayControls(Column& column, PageContext& context) {
     const double kStepWidth = 52, kKeepWidth = 58, kResetWidth = 66;
     Ui& ui = column.ui;
     SceneControls& controls = context.sceneControls;
@@ -37,15 +37,17 @@ void drawPlayAndReset(Column& column, PageContext& context) {
     const bool resetPressed = fromRight(kResetWidth, "Reset", now != PlayState::Idle);
     const bool keepPressed = canKeep && fromRight(kKeepWidth, "Keep", true);
     const bool stepPressed = canStep && fromRight(kStepWidth, "Step", true);
-    const auto wide = [&](const char* label, const char* words, bool enabled) {
+    const auto mainButton = [&](const char* label, const char* words, bool enabled) {
         return ui.button(column.left, column.y, right - column.left, kTallButtonHeight, label, {ButtonKind::Main, enabled, theme::bigTextSize, words});
     };
     if (now == PlayState::Waiting) {
-        const bool somethingElseSaysCancel = !context.menu.pinned.text.empty() || !context.menu.build.filesAskedAbout.empty();
-        if (wide("Cancel Play", somethingElseSaysCancel ? "Cancel Play" : "Cancel", physics.isWaiting())) pressReset(context.session, controls);
+        const bool anotherCancelIsShown = !context.menu.pinned.text.empty() || !context.menu.build.filesAskedAbout.empty();
+        if (mainButton("Cancel Play", anotherCancelIsShown ? "Cancel Play" : "Cancel", physics.isWaiting())) pressReset(context.session, controls);
     } else if (now == PlayState::Going) {
-        if (wide("Pause physics", context.session.motorsOn() && physics.isOn() ? "Pause physics" : spaceIsForThis ? "Pause (Space)" : "Pause", true)) pressPause(context.session, controls);
-    } else if (wide("Play physics", spaceIsForThis ? "Play (Space)" : "Play", now == PlayState::Paused || !controls.editor.isBusy())) {
+        const bool pausesOnlyPhysics = context.session.motorsOn() && physics.isOn();
+        const char* const pause = pausesOnlyPhysics ? "Pause physics" : spaceIsForThis ? "Pause (Space)" : "Pause";
+        if (mainButton("Pause physics", pause, true)) pressPause(context.session, controls);
+    } else if (mainButton("Play physics", spaceIsForThis ? "Play (Space)" : "Play", now == PlayState::Paused || !controls.editor.isBusy())) {
         pressPlay(context.menu, context.session, context.recordings, controls);
     }
     if (stepPressed) pressStep(controls);
@@ -72,7 +74,8 @@ bool drawRecordButton(Column& column, double left, double width, bool enabled) {
     const bool pressed = ui.button(left, column.y, width, kSettingsHeight, "Record the world", {ButtonKind::Plain, enabled, theme::textSize, ""});
     const float shown = enabled ? 1 : 0.45f;
     Color light = theme::record, ink = theme::ink;
-    light.a *= shown, ink.a *= shown;
+    light.a *= shown;
+    ink.a *= shown;
     ui.rect(left + kEdge, column.y + (kSettingsHeight - kLight) / 2, kLight, kLight, light, kLight / 2);
     ui.textInRow(left + kTextLeft, column.y, kSettingsHeight, "Record", theme::textSize, ink);
     return pressed;
@@ -91,14 +94,19 @@ void drawSettings(Column& column, PageContext& context) {
     const Places& place = column.width < kNarrowest ? kNarrow : kWide;
     const bool isOwnWorld = !editor.cannotChange();
     bool wanted = menu.physicsWanted;
-    if (column.ui.toggle(column.left, column.y + (kSettingsHeight - kToggleHeight) / 2, place.physicsWidth, "Physics", wanted, isOwnWorld)) switchPhysics(menu, controls);
+    if (column.ui.toggle(column.left, column.y + (kSettingsHeight - kToggleHeight) / 2, place.physicsWidth, "Physics", wanted, isOwnWorld)) {
+        switchPhysics(menu, controls);
+    }
     const std::string speed = std::string(place.beforeSpeed) + kSpeedNames[std::min(speedNow(controls.physics), 3)];
-    if (column.ui.dropDown(column.left + place.speedLeft, column.y, place.speedWidth, "Speed", speed, menu.openList == OpenList::Speed)) openOrClose(menu, OpenList::Speed);
+    if (column.ui.dropDown(column.left + place.speedLeft, column.y, place.speedWidth, "Speed", speed, menu.openList == OpenList::Speed)) {
+        openOrClose(menu, OpenList::Speed);
+    }
     const double gravity = editor.layout().gravityMetresPerSecond2;
     const GravityOfPlace* const like = placeWithGravity(gravity);
     const std::string words = like ? like->name : formatted("%.1f", gravity);
     if (!isOwnWorld && menu.openList == OpenList::Gravity) menu.openList = OpenList::None;
-    if (column.ui.dropDown(column.left + place.gravityLeft, column.y, place.gravityWidth, "Gravity like on", words, menu.openList == OpenList::Gravity, isOwnWorld)) {
+    if (column.ui.dropDown(column.left + place.gravityLeft, column.y, place.gravityWidth, "Gravity like on", words,
+                           menu.openList == OpenList::Gravity, isOwnWorld)) {
         openOrClose(menu, OpenList::Gravity);
     }
     const bool canRecord = controls.player.whyNotRecord().empty();
@@ -146,7 +154,7 @@ void drawGravity(Column& column, MenuState& menu, SceneEditor& editor) {
 void drawPhysicsBar(Column& column, PageContext& context) {
     MenuState& menu = context.menu;
     SceneControls& controls = context.sceneControls;
-    drawPlayAndReset(column, context);
+    drawPlayControls(column, context);
     column.y += kTallButtonHeight + kGap;
     drawSettings(column, context);
     if (menu.openList == OpenList::Speed) drawSpeeds(column, menu, controls.physics);

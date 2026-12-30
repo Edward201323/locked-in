@@ -186,6 +186,6 @@ const std::vector<IconStroke>& strokesOf(Icon icon) {
     return kStrokes.at(icon);
 }
 
-const std::vector<PaintedShape>& shapesOf(Picture picture) {
+const std::vector<PaintedShape>& shapesBackToFront(Picture picture) {
     return kPictures.at(picture);
 }

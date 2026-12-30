@@ -41,7 +41,6 @@ struct ListScroll {
     double notches = 0;
 };
 
-// What the pages keep on which the scene is built.
 struct BuildState {
     struct Joint {
         int partId;
@@ -53,27 +52,26 @@ struct BuildState {
     };
 
     std::string sceneNameField;
-    std::optional<std::string> sceneNameShown;
+    std::optional<std::string> worldInNameField;
     std::string partNameField;
     std::string partNameBefore;
-    int partShown = 0;
+    int shownSelection = 0;
     bool scrollsToPicked = false;
     std::string numberProblem;
     std::optional<RefusedMass> refusedMass;
     bool fileDialogRequested = false;
-    std::vector<std::filesystem::path> filesAskedAbout;  // Several at once: one object, or separate parts?
+    std::vector<std::filesystem::path> filesAskedAbout;
 
     std::string search;
     std::string toolboxSearch;
-    std::set<int> openRobots;  // Those that show their joints.
+    std::set<int> robotsShowingJoints;
     std::optional<Joint> pickedJoint;
     std::set<std::string> foldedSections{kRealArmSection, kMoreOfWeight};
     bool choosingMaterial = false;
     bool showsColorSliders = false;
-    bool colorsWhatOpens = false;  // Of a part that opens, its lid, door or drawer, and not its frame.
+    bool colorsMovingPiece = false;
 };
 
-// Quitting, starting a new scene or opening another one. If the scene is not saved, that is asked about first.
 struct LeavingScene {
     enum class Step { NotLeaving, Asked, WaitingForArms, SavingFirst, Agreed };
     enum class To { Quit, NewScene, SavedScene, DefaultWorld };
@@ -85,14 +83,12 @@ struct LeavingScene {
     double buttonsTop = 0;
 };
 
-// Worked out while the menu asks whether to play the recording on the real arm.
-struct RecordingAndTable {
-    std::string recordingFile;  // The one that is played if the answer is yes.
+struct CheckedRecording {
+    std::string recordingFile;
     SceneLayout surroundings;
     double intoTableMetres = 0;
 };
 
-// The list of the worlds that are saved, and what one does with the one that is picked in it.
 struct WorldsState {
     std::string picked;
     ListScroll scroll;
@@ -100,7 +96,7 @@ struct WorldsState {
     bool renaming = false;
     std::string nameField;
     bool asksToDelete = false;
-    size_t recordingCount = 0;  // Of the one that is asked about.
+    size_t recordingsInWorldToDelete = 0;
 };
 
 struct ScreenRect {
@@ -126,14 +122,14 @@ struct MenuState {
     ListScroll recordingScroll;
     BuildState build;
     ToolInHand inHand;
-    std::optional<RecordingAndTable> recordingAndTable;
+    std::optional<CheckedRecording> checkedRecording;
     LeavingScene leaving;
     WorldsState worlds;
     double noteHeight = 80;
     std::optional<ScreenRect> buttonsAtThing;
     std::optional<ScreenRect> thingOnScreen;
     bool wasBusy = false;
-    Notice pinned;  // What the arm does or is asked about, if anything.
+    Notice pinned;
     std::string pinnedOfWorld;
     Notice shownStatus;
     double statusChangedAt = 0;
@@ -207,12 +203,9 @@ ViewSize viewSize(bool interactive, bool menuOpen, WindowSize windowPoints);
 FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& sceneControls, bool& menuOpen);
 void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session, const RecordingList& recordings,
                     SceneControls& controls, Ui& ui);
-// A page on which the scene is built is open: its parts can be picked and dragged in the 3D view.
 bool scenePageIsShown(const MenuState& menu);
 
-// The joint whose robot is picked, if one of its joints is what is meant.
 std::optional<int> pickedJoint(const MenuState& menu, const SceneEditor& editor);
-// What Anchor, Copy and Delete are for: the picked part, but not when a joint of it is meant.
 const Part* partToChange(const MenuState& menu, const SceneEditor& editor);
 void showPartClickedInView(MenuState& menu);
 bool lampCanBeMovedFrom(const MenuState& menu);
@@ -230,9 +223,7 @@ void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to,
 void stayInScene(MenuState& menu, ArmSession& session);
 void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sceneControls);
 bool mayQuit(const MenuState& menu);
-// Another world is open now, and what is on these pages is of the one before.
 void forgetRecordings(MenuState& menu);
-// Once a frame: what was said or asked while the arm was there or not, or stood elsewhere.
 void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& recordings, const SceneLayout& layout);
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,

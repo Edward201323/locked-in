@@ -66,7 +66,7 @@ std::string leavingQuestion(const LeavingScene& leaving) {
 
 std::string deletingWorldQuestion(const WorldsState& worlds, const SceneEditor& editor) {
     const std::string whichOne = worlds.picked == editor.sceneName() ? " It is the one that is open." : "";
-    const std::string with = worlds.recordingCount ? " with its " + recordingsInWords(worlds.recordingCount) : "";
+    const std::string with = worlds.recordingsInWorldToDelete ? " with its " + recordingsInWords(worlds.recordingsInWorldToDelete) : "";
     return "Delete the world " + worlds.picked + "?" + whichOne + " It goes into the Trash" + with +
            ", so you can get it back.";
 }
@@ -116,13 +116,12 @@ std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
         return editor.hasUsualSurroundings() ? question : question + surroundingsQuestion(editor.layout());
     }
     const std::string questionWithName = question + " Then it plays " + menu.recordingForRealArm + ".";
-    const double intoTable = menu.recordingAndTable ? menu.recordingAndTable->intoTableMetres : 0;
+    const double intoTable = menu.checkedRecording ? menu.checkedRecording->intoTableMetres : 0;
     if (!isWorthSaying(intoTable)) return questionWithName;
     return "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
            questionWithName;
 }
 
-// Empty if nothing is inside anything else.
 std::string whatOverlaps(const SceneEditor& editor) {
     if (editor.insideEachOther().empty()) return "";
     const Placement::Pair& pair = editor.insideEachOther()[0];
@@ -166,7 +165,6 @@ Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
     return {toolHint(menu.inHand.tool, *editor.selected()), false};
 }
 
-// What is asked, or what the arm does. Empty when there is neither.
 Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const SceneEditor& editor,
                      const Readings& readings, double armIntoTableMetres, double frameStart) {
     if (menu.leaving.step == LeavingScene::Step::Asked) return {leavingQuestion(menu.leaving), true};
@@ -183,7 +181,9 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
         return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
     const bool followsSliders = session.source == Source::DriveArm && session.sliders.ready && session.returnToRest == ReturnToRest::NotAsked;
-    if (followsSliders && session.motors.status == "Motors on. The arm follows the sliders.") return {"The real arm follows the sliders" + whoseSliders(editor.layout()) + ".", false};
+    if (followsSliders && session.motors.status == "Motors on. The arm follows the sliders.") {
+        return {"The real arm follows the sliders" + whoseSliders(editor.layout()) + ".", false};
+    }
     if (session.motorsOn()) return {session.motors.status, false};
     if (session.countingDown()) return {countdownText(session, frameStart), false};
     if (session.source == Source::RecordByHand) return {handRecordingText(session, frameStart), false};
@@ -213,8 +213,7 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
     return {};
 }
 
-// The one thing that matters most: the pinned message, or news and hints about the scene.
-Notice statusLine(const MenuState& menu, const ArmSession& session, const SceneEditor& editor) {
+Notice mostImportantNotice(const MenuState& menu, const ArmSession& session, const SceneEditor& editor) {
     const Notice& pinned = menu.pinned;
     const Task task = currentTask(menu, session);
     if (isQuestion(task) || (session.motorsOn() && session.closeRequested)) return pinned;
@@ -272,7 +271,7 @@ void followMessages(MenuState& menu, const ArmSession& session, const SceneContr
     if (session.source != Source::None) menu.lastHadSourceAt = frameStart;
     menu.pinned = pinnedMessage(menu, session, editor, readings, armIntoTableMetres, frameStart);
     menu.pinnedOfWorld = controls.player.news();
-    Notice status = statusLine(menu, session, editor);
+    Notice status = mostImportantNotice(menu, session, editor);
     const bool armGoesThroughTable = controls.physics.playsArmsOnly() && isWorthSaying(armIntoTableMetres);
     if (armGoesThroughTable && !status.isWarning) {
         status = {"Here the arm is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this world.", true};

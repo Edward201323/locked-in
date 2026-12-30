@@ -23,15 +23,15 @@ const Color kPlainTableSwatch = theme::hex(0x5A5B5C);
 const Color kPlainRobotSwatch = theme::hex(0xE7E5E1);
 
 void lineLabel(Column& column, const std::string& words) {
-    column.ui.label(column.left, column.y, kFieldsLeft - kGap, kLineHeight, words);
+    column.ui.labelWithUnit(column.left, column.y, kFieldsLeft - kGap, kLineHeight, words);
 }
 
 struct AxisField {
     int id;
     const char* name;
     double& value;
-    double low, high;
-    double perPointDragged;
+    double lowShown, highShown;
+    double shownPerPointDragged;
     bool canChange = true;
     double shownPerUnit = 1;
 };
@@ -41,7 +41,7 @@ bool drawAxisField(Column& column, int axis, const AxisField& field) {
     const double kFieldRowHeight = 30;
     const double width = (column.width - kFieldsLeft - 2 * kGapBetween) / 3;
     const double left = column.left + kFieldsLeft + axis * (width + kGapBetween);
-    const NumberField look{field.id, field.name, kAxisNames[axis], field.low, field.high, field.perPointDragged,
+    const NumberField look{field.id, field.name, kAxisNames[axis], field.lowShown, field.highShown, field.shownPerPointDragged,
                            theme::axes[axis], field.shownPerUnit};
     return column.ui.numberField(look, left, column.y + (kLineHeight - kFieldRowHeight) / 2, width, field.value,
                                  field.canChange);
@@ -50,21 +50,20 @@ bool drawAxisField(Column& column, int axis, const AxisField& field) {
 bool drawLengthField(Column& column, int axis, int id, const char* name, double& metres, const Range& allowed,
                      bool canChange) {
     const double kCentimetres = 100;
-    const double kShownParts = 100;  // Two decimals. The limits are rounded inwards, so that what is shown is allowed.
+    const double kShownStepsPerCentimetre = 100;
     const double kRounding = 1e-6;
-    const double low = std::ceil(allowed.low * kCentimetres * kShownParts - kRounding) / kShownParts;
-    const double high = std::floor(allowed.high * kCentimetres * kShownParts + kRounding) / kShownParts;
-    // Of a side far thinner than the others, which has to keep its share of them, no other size may fit.
-    return drawAxisField(column, axis, {id, name, metres, low, high, 0.1, canChange && low <= high, kCentimetres});
+    const double lowestShown = std::ceil(allowed.low * kCentimetres * kShownStepsPerCentimetre - kRounding) / kShownStepsPerCentimetre;
+    const double highestShown = std::floor(allowed.high * kCentimetres * kShownStepsPerCentimetre + kRounding) / kShownStepsPerCentimetre;
+    const bool anyShownLengthIsAllowed = lowestShown <= highestShown;
+    return drawAxisField(column, axis, {id, name, metres, lowestShown, highestShown, 0.1, canChange && anyShownLengthIsAllowed, kCentimetres});
 }
 
 HowFar howFarFor(const Ui& ui, int field) {
     return ui.draggingNumber(field) ? HowFar::AsFarAsItFits : HowFar::WhollyOrNotAtAll;
 }
 
-// In all that follows each field gets the part as it is by then: a field that ends its edit when another begins can
-// have changed it.
 
+// Read editor.selected() anew for each field, as the field before may just have changed the part.
 void drawSize(Column& column, SceneEditor& editor) {
     const char* const names[3] = {"Part width", "Part depth", "Part height"};
     lineLabel(column, "Size (cm)");
@@ -208,7 +207,6 @@ Color swatchOfPlain(const Part& part) {
     return hasTableTopsOwnLook(part) ? kPlainTableSwatch : toColor(part.look.bareColor);
 }
 
-// Returns which one was picked, or -1.
 int drawChoice(Column& column, const std::string& label, const std::vector<std::string>& choices, int now, bool canChange) {
     const double kChoiceHeight = 30;
     lineLabel(column, label);
@@ -235,14 +233,13 @@ const char* nameOfMovingPiece(const Part& part) {
     }
 }
 
-// One that opens has two colors. The swatches and the sliders change that of the piece that is picked above them.
 PartColor& colorToChange(const BuildState& build, Part& part) {
-    return hasMovingPiece(part) && build.colorsWhatOpens ? part.opening.color : part.color;
+    return hasMovingPiece(part) && build.colorsMovingPiece ? part.opening.color : part.color;
 }
 
 void drawColoredPiece(Column& column, BuildState& build, const Part& part) {
-    const int picked = drawChoice(column, "Color of", {isControl(part) ? "Base" : "Frame", nameOfMovingPiece(part)}, build.colorsWhatOpens, true);
-    if (picked >= 0) build.colorsWhatOpens = picked == 1;
+    const int picked = drawChoice(column, "Color of", {isControl(part) ? "Base" : "Frame", nameOfMovingPiece(part)}, build.colorsMovingPiece, true);
+    if (picked >= 0) build.colorsMovingPiece = picked == 1;
 }
 
 void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
@@ -279,7 +276,6 @@ void drawSwatches(Column& column, BuildState& build, SceneEditor& editor) {
     column.y += size + 6;
 }
 
-// `words` are made after the change, so that the number goes with the knob.
 void drawPartSlider(Column& column, SceneEditor& editor, int id, const char* label,
                     const std::function<double(const Part&)>& fractionOf,
                     const std::function<void(Part&, double)>& setFraction,
@@ -345,36 +341,43 @@ void drawOpening(Column& column, SceneEditor& editor) {
 
 std::string stateOfControl(const Part& part, double share) {
     const std::string onOrOff = isOnAt(part, share) ? "On" : "Off";
-    return part.shape == PartShape::Knob ? onOrOff + formatted(", turned %.0f°", angleOf(part, share) / kRadiansPerDegree + 0.0) : onOrOff;
+    return part.shape == PartShape::Knob ? onOrOff + formatted(", turned %.0f°", withoutMinusZero(angleOf(part, share) / kRadiansPerDegree)) : onOrOff;
 }
 
-void drawControl(Column& column, SceneEditor& editor, const ScenePhysics& physics) {
-    const Part part = *editor.selected();
+void drawStateOfControl(Column& column, const Part& part, const ScenePhysics& physics) {
     const auto moved = physics.opened().find(part.id);
     lineLabel(column, "Now");
     column.ui.textEndingAt(column.left + column.width, column.y, kLineHeight,
                            stateOfControl(part, moved != physics.opened().end() ? moved->second.share : part.opening.share), theme::textSize, theme::ink);
     column.y += kLineHeight;
-    if (part.shape == PartShape::Switch) {
-        const int picked = drawChoice(column, "Set to", {"Off", "On"}, isOnAt(part, part.opening.share), !editor.cannotChange());
-        if (picked >= 0) {
-            Part changed = *editor.selected();
-            changed.opening.share = picked;
-            editor.changeSelected(changed, kWholeEdit);
-        }
-    }
-    if (part.shape == PartShape::Knob) {
-        const double degrees = controlFormOf(part).highest / kRadiansPerDegree;
-        drawPartSlider(
-            column, editor, kPartControlTurn, "Turned", [](const Part& part) { return part.opening.share; },
-            [=](Part& part, double fraction) { part.opening.share = std::clamp(std::round(fraction * degrees) / std::round(degrees), 0.0, 1.0); },
-            [=](const Part& part) { return formatted("%.0f°", part.opening.share * degrees); });
-    }
-    const auto shareIn = [](const Range& range, double value) { return (value - range.low) / (range.high - range.low); };
-    const auto valueAt = [](const Range& range, double fraction, double step) {
-        return range.nearestTo(roundedTo(range.low + fraction * (range.high - range.low), step));
-    };
-    const Range sides = sideRangeOf(part, 0), resistances = resistanceRangeOf(part);
+}
+
+void drawSwitchSetting(Column& column, SceneEditor& editor, const Part& part) {
+    const int picked = drawChoice(column, "Set to", {"Off", "On"}, isOnAt(part, part.opening.share), !editor.cannotChange());
+    if (picked < 0) return;
+    Part changed = *editor.selected();
+    changed.opening.share = picked;
+    editor.changeSelected(changed, kWholeEdit);
+}
+
+void drawKnobTurn(Column& column, SceneEditor& editor, const Part& part) {
+    const double degrees = controlFormOf(part).highest / kRadiansPerDegree;
+    drawPartSlider(
+        column, editor, kPartControlTurn, "Turned", [](const Part& part) { return part.opening.share; },
+        [=](Part& part, double fraction) { part.opening.share = std::clamp(std::round(fraction * degrees) / std::round(degrees), 0.0, 1.0); },
+        [=](const Part& part) { return formatted("%.0f°", part.opening.share * degrees); });
+}
+
+double shareIn(const Range& range, double value) {
+    return (value - range.low) / (range.high - range.low);
+}
+
+double valueAt(const Range& range, double share, double step) {
+    return range.nearestTo(roundedTo(range.low + share * (range.high - range.low), step));
+}
+
+void drawControlSize(Column& column, SceneEditor& editor, const Part& part) {
+    const Range sides = sideRangeOf(part, 0);
     const double around = part.sizeMetres.x - controlSizeOf(part), kSizeStep = 0.0005;
     const Range sizes{sides.low - around, sides.high - around};
     const char* const sizeName = part.shape == PartShape::Button ? "Cap width" : part.shape == PartShape::Switch ? "Lever height" : "Knob width";
@@ -382,12 +385,25 @@ void drawControl(Column& column, SceneEditor& editor, const ScenePhysics& physic
         column, editor, kPartControlSize, sizeName, [=](const Part& part) { return shareIn(sizes, controlSizeOf(part)); },
         [=](Part& part, double fraction) { giveControlSize(part, valueAt(sizes, fraction, kSizeStep)); },
         [](const Part& part) { return formatted("%.1f mm", controlSizeOf(part) * 1000); }, HowFar::AsFarAsItFits);
+}
+
+void drawResistance(Column& column, SceneEditor& editor, const Part& part) {
+    const Range resistances = resistanceRangeOf(part);
     const bool turns = part.shape == PartShape::Knob;
     const double shownPerUnit = turns ? 100 : 1, step = turns ? 0.0005 : 0.05;
     drawPartSlider(
         column, editor, kPartResistance, "Resistance", [=](const Part& part) { return shareIn(resistances, part.resistance); },
         [=](Part& part, double fraction) { part.resistance = valueAt(resistances, fraction, step); },
         [=](const Part& part) { return formatted("%.2f", part.resistance * shownPerUnit) + (turns ? " N cm" : " N"); });
+}
+
+void drawControl(Column& column, SceneEditor& editor, const ScenePhysics& physics) {
+    const Part part = *editor.selected();
+    drawStateOfControl(column, part, physics);
+    if (part.shape == PartShape::Switch) drawSwitchSetting(column, editor, part);
+    if (part.shape == PartShape::Knob) drawKnobTurn(column, editor, part);
+    drawControlSize(column, editor, part);
+    drawResistance(column, editor, part);
     if (part.shape == PartShape::Button) column.note("It springs back when nothing presses it.");
 }
 
@@ -399,8 +415,7 @@ void drawGridBox(Column& column, SceneEditor& editor) {
     column.y += kToggleHeight;
 }
 
-// Each step to the right is as many times denser, so that wood and steel both have room.
-double densityFraction(double density) {
+double densityOnLogScale(double density) {
     return std::log(density / kDensityKgPerM3.low) / std::log(kDensityKgPerM3.high / kDensityKgPerM3.low);
 }
 
@@ -445,15 +460,14 @@ void makeWeigh(Part& part, double grams, const Part& before) {
     part.densityKgPerM3 = isAsBefore ? before.densityKgPerM3 : kDensityKgPerM3.nearestTo(grams / gramsOfDensity(part, 1));
 }
 
-// How it touches, where that is not as it looks. Nothing if there is nothing to say.
-std::string hollowsWords(const Part& part) {
+std::string hollowTouchNote(const Part& part) {
     if (!part.stl) return "";
     if (!part.stl->hasPiecesReady()) return "Where it is hollow is still being worked out.";
     if (!part.stl->body.get().isInsideKnown) return kInsideUnknownWords;
     const Vec3 stretch = stretchOf(part);
     const double millimetres = part.stl->pieces.get().farthestOff * std::max({stretch.x, stretch.y, stretch.z}) * 1000;
-    const double kNotWorthSaying = 0.25;
-    if (millimetres < kNotWorthSaying) return "";
+    const double kLeastMillimetresWorthSaying = 0.25;
+    if (millimetres < kLeastMillimetresWorthSaying) return "";
     return "Where it is hollow, it touches up to " + formatted("%.1f mm", millimetres) + " beside what you see.";
 }
 
@@ -486,7 +500,7 @@ void drawMass(Column& column, BuildState& build, SceneEditor& editor) {
     const double top = column.y, kRoomForField = 12;
     Column bar{column.ui, column.left, column.width - kRoomForField, column.y};
     drawPartSlider(
-        bar, editor, kPartMassSlider, "Mass", [](const Part& part) { return densityFraction(part.densityKgPerM3); },
+        bar, editor, kPartMassSlider, "Mass", [](const Part& part) { return densityOnLogScale(part.densityKgPerM3); },
         [&](Part& part, double fraction) {
             const double grams = toTwoDigits(gramsOfDensity(part, densityBeforeRounding(fraction)));
             makeWeigh(part, possible.nearestTo(grams), editor.selectedBefore(kPartMassSlider));
@@ -501,7 +515,7 @@ void drawMass(Column& column, BuildState& build, SceneEditor& editor) {
 void drawWeight(Column& column, BuildState& build, SceneEditor& editor) {
     const double kLineBelow = 30;
     drawMass(column, build, editor);
-    if (const std::string words = hollowsWords(*editor.selected()); !words.empty()) column.note(words);
+    if (const std::string words = hollowTouchNote(*editor.selected()); !words.empty()) column.note(words);
     const bool wasFolded = build.foldedSections.count(kMoreOfWeight) > 0;
     if (column.ui.foldingLine(column.left - kSectionInset, column.y, column.width + 2 * kSectionInset, kLineBelow,
                               "More: friction, bounce, density", !wasFolded, kMoreOfWeight)) {
@@ -519,7 +533,7 @@ void drawWeight(Column& column, BuildState& build, SceneEditor& editor) {
     slider(kPartFriction, "Friction", &Part::friction);
     slider(kPartBounce, "Bounce", &Part::bounce);
     drawPartSlider(
-        column, editor, kPartDensity, "Density", [](const Part& part) { return densityFraction(part.densityKgPerM3); },
+        column, editor, kPartDensity, "Density", [](const Part& part) { return densityOnLogScale(part.densityKgPerM3); },
         [](Part& part, double fraction) { part.densityKgPerM3 = densityAt(fraction); },
         [](const Part& part) { return formatted("%.0f kg/m³", part.densityKgPerM3); });
 }
@@ -547,14 +561,13 @@ void drawPressers(Column& column, const Part& part, const TouchesShown& touches,
     if (pressers.size() > kMostShown) column.note("and by " + std::to_string(pressers.size() - kMostShown) + " more");
 }
 
-// The part's name stands at the right of the caption, and can be changed there.
-void drawPartName(Column& column, double top, BuildState& build, SceneEditor& editor) {
+void drawPartName(Column& column, double captionTop, BuildState& build, SceneEditor& editor) {
     const double kHeight = 24;
     const double kCaptionRoom = 90;
     const Part& part = *editor.selected();
     if (editor.cannotChange()) {
         const std::string shown = column.ui.shortenedTo(column.width - kCaptionRoom, part.name, theme::textSize);
-        column.ui.textEndingAt(column.left + column.width, top - 2, kHeight, shown, theme::textSize, theme::dim);
+        column.ui.textEndingAt(column.left + column.width, captionTop - 2, kHeight, shown, theme::textSize, theme::dim);
         return;
     }
     if (!column.ui.typingIn(kPartNameField)) {
@@ -563,7 +576,7 @@ void drawPartName(Column& column, double top, BuildState& build, SceneEditor& ed
     }
     const std::string shownBefore = build.partNameField;
     const FieldResult result =
-        column.ui.quietTextField(kPartNameField, column.left + column.width, top - 2, kHeight,
+        column.ui.inlineEditableText(kPartNameField, column.left + column.width, captionTop - 2, kHeight,
                                  column.width - kCaptionRoom, build.partNameField, kLongestName);
     if (result == FieldResult::Cancelled) build.partNameField = build.partNameBefore;
     if (build.partNameField == shownBefore) return;
