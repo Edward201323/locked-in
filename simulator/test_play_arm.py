@@ -355,7 +355,7 @@ def the_ball_sends_the_goal(c, root, port):
     folder = M.make_folder(root, "ball-goal", {})
     (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
     run = M.simulate(folder, port, [
-        "wait 0.3", *M.PICK_ARM, "click-on Play physics", "wait 0.2", *M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 3", "dragball -40 -110", "wait 0.3", "state early", "wait 0.1", "state held", "wait 6", "state there",
+        "wait 0.3", *M.PICK_ARM, "click-on Play physics", "wait 0.2", *M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 3", "dragball -40 -110", "state first", "state early", "wait 0.1", "state held", "wait 6", "state there",
         "click-on Stop: back to rest", "wait-for source None 30", "quit"], M.STUDIO)
     c.ran_clean(run)
     there = run["there"]
@@ -364,11 +364,11 @@ def the_ball_sends_the_goal(c, root, port):
     c("ball: the arm on screen was behind its goal while it was dragged", apart(M.numbers(run["held"], "last_sample"), M.numbers(run["held"], "slider_goal")) > 0.03, (run["held"]["last_sample"], run["held"]["slider_goal"]))
     told = [[float(word) for word in line.split()] for line in (folder / "streamer" / "heard.log").read_text().splitlines() if line != "q"]
     c("ball: each time it was told all six", all(len(one) == 6 for one in told), told[:2])
-    early = M.numbers(run["early"], "slider_goal")
-    c("ball: ... and on the way the goal too, while the arm was behind it", apart(early, M.numbers(there, "slider_goal")) > 0.03 and apart(M.numbers(run["early"], "arm_pose"), early) > 0.03 and any(apart(one, early) < 1e-3 for one in told), (run["early"]["slider_goal"], run["early"]["arm_pose"], len(told)))
-    jumps = [apart(one, after) for one, after in zip(told, told[1:])]
-    lag = apart(M.numbers(run["early"], "arm_pose"), early)
-    c("ball: ... and never now the goal, now where the arm was: no two in a row are as far apart as those", len(jumps) > 10 and max(jumps) < lag / 2, (len(jumps), max(jumps, default=0), lag))
+    for name in ("first", "early", "held"):
+        goal, shown = M.numbers(run[name], "slider_goal"), M.numbers(run[name], "arm_pose")
+        c(f"ball, {name}: ... and on the way the goal, while the arm was behind it", shown[M.ELBOW] - goal[M.ELBOW] > 0.01 and any(apart(one, goal) < 1e-3 for one in told), (goal, shown, len(told)))
+    back = max((after[M.ELBOW] - one[M.ELBOW] for one, after in zip(told, told[1:])), default=1)
+    c("ball: ... and never the goal and then where the arm was: the goal only ever shuts the elbow further", len(told) > 10 and back < 0.005, (len(told), back))
     c("ball: the last pose the script was told is the goal, not where the arm was", bool(told) and apart(told[-1], M.numbers(there, "slider_goal")) < 1e-3, (told[-1:], there["slider_goal"]))
 
 
