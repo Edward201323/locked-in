@@ -121,6 +121,8 @@ struct MenuState {
     bool realArmIsPluggedIn = false;
     std::string recordingForRealArm;
     std::optional<double> gapAboveMotorsButton;
+    double motorQuestionTop = 0;
+    std::optional<std::string> savesWhenArmsAreThereAs;
     ListScroll recordingScroll;
     BuildState build;
     ToolInHand inHand;
@@ -223,6 +225,7 @@ void closeKeys(MenuState& menu);
 void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now);
 
 void saveScene(MenuState& menu, SceneControls& sceneControls);
+void followSaving(MenuState& menu, SceneControls& sceneControls);
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen = "");
 void stayInScene(MenuState& menu, ArmSession& session);
 void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sceneControls);

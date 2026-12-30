@@ -199,7 +199,7 @@ def the_picked_arm_is_moved(c, root, port):
         how = "with physics" if physics else "without physics"
         play = ["click-on Play physics", "wait 0.2"] if physics else PLAY_ARMS
         run = M.simulate(folder, port, [
-            *Y.open_scene("arms"), "wait 0.2", f"click-on {TWO}", "wait 0.1", "state start", *play, "wait 0.2", "state on", "slide Shoulder lift 0.35", "slide Elbow 0.45", "wait 2.5", "state two_moved", "shot two", "wait 0.2",
+            *Y.open_scene("arms"), "wait 0.2", f"click-on {TWO}", "wait 0.1", "state start", *play, "wait 0.2", "state on", "slide Shoulder lift 0.35", "slide Elbow 0.55", "wait 2.5", "state two_moved", "shot two", "wait 0.2",
             f"click-on {THREE}", "wait 0.1", "state three_picked", "slide Shoulder pan 0.7", "slide Shoulder lift 0.3", "wait 2.5", "state three_moved", f"click-on {FOUR}", "wait 0.1", "state four_picked", "slide Shoulder pan 0.7", "wait 2.5", "state four_moved", f"click-on {ONE}", "wait 0.1", "state one_picked",
             f"click-on {TWO}", "wait 0.1", "state two_again", "click-on Reset", "wait 0.2", "state after", "quit"], M.STUDIO)
         c.ran_clean(run)

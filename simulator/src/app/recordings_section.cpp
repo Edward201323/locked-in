@@ -157,7 +157,7 @@ void drawDeleteRecordingQuestion(Column& column, PageContext& context) {
 
 void offerArmIfMissing(Column& column, PageContext& context) {
     if (context.session.hasArm()) return;
-    column.note(kNoArmWords + std::string(" Without one nothing can be moved, recorded or played."));
+    column.note(kNoArmWords + std::string(" Without one there is no arm to move, record or play."));
     column.y += 8;
     if (column.tallButton("Add SO-101", {ButtonKind::Main})) addArmTo(context.sceneControls, context.frame.frameStart);
     column.y += kSectionGap - kGap;

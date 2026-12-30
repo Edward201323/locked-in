@@ -12,6 +12,8 @@
 #include "../control_part.h"
 namespace {
 
+const char* const kSavesOnceStill = "The world is saved as soon as its arm stands still.";
+
 std::string rateText(const Readings& readings) {
     char text[64];
     std::snprintf(text, sizeof text, "%.0f samples a second", readings.samplesPerSecond);
@@ -72,10 +74,16 @@ std::string deletingWorldQuestion(const WorldsState& worlds, const SceneEditor& 
 }
 
 std::optional<Notice> scenePageNews(const MenuState& menu, const SceneEditor& editor) {
+    if (menu.savesWhenArmsAreThereAs) return Notice{kSavesOnceStill, false};
     if (editor.isBusy()) return Notice{editor.busyWith(), false};
     if (!menu.build.numberProblem.empty()) return Notice{menu.build.numberProblem, true};
     if (!editor.notice.text.empty()) return editor.notice;
     return std::nullopt;
+}
+
+std::string whoseSliders(const SceneLayout& layout) {
+    const auto robots = std::count_if(layout.parts.begin(), layout.parts.end(), [](const Part& part) { return part.robot != nullptr; });
+    return robots > 1 && layout.arm() ? " of " + layout.arm()->name : "";
 }
 
 bool isWorthSaying(double intoTableMetres) {
@@ -110,9 +118,10 @@ std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
     if (menu.page == Page::ConfirmDriveArm) {
         return editor.hasUsualSurroundings() ? question : question + surroundingsQuestion(editor.layout());
     }
+    const std::string plays = "The real arm plays " + menu.recordingForRealArm + ". ";
     const double intoTable = menu.recordingAndTable ? menu.recordingAndTable->intoTableMetres : 0;
-    if (!isWorthSaying(intoTable)) return question;
-    return "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
+    if (!isWorthSaying(intoTable)) return plays + question;
+    return plays + "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
            question;
 }
 
@@ -164,7 +173,7 @@ Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
 Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const SceneEditor& editor,
                      const Readings& readings, double armIntoTableMetres, double frameStart) {
     if (menu.leaving.step == LeavingScene::Step::Asked) return {leavingQuestion(menu.leaving), true};
-    if (menu.leaving.step == LeavingScene::Step::WaitingForArms) return {"The world is saved as soon as its arm stands still.", false};
+    if (menu.leaving.step == LeavingScene::Step::WaitingForArms) return {kSavesOnceStill, false};
     if (menu.leaving.step == LeavingScene::Step::SavingFirst) return {editor.busyWith(), false};
     if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) {
         return {motorQuestion(menu, editor), true};
@@ -177,7 +186,7 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
         return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
     const bool followsSliders = session.source == Source::DriveArm && session.sliders.ready && session.returnToRest == ReturnToRest::NotAsked;
-    if (followsSliders && session.motors.status == "Motors on. The arm follows the sliders.") return {"The real arm follows the sliders.", false};
+    if (followsSliders && session.motors.status == "Motors on. The arm follows the sliders.") return {"The real arm follows the sliders" + whoseSliders(editor.layout()) + ".", false};
     if (session.motorsOn()) return {session.motors.status, false};
     if (session.countingDown()) return {countdownText(session, frameStart), false};
     if (session.source == Source::RecordByHand) return {handRecordingText(session, frameStart), false};

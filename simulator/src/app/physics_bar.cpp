@@ -15,9 +15,10 @@ void drawPlayAndReset(Column& column, PageContext& context) {
     SceneControls& controls = context.sceneControls;
     const PlayState now = playStateOf(context.session, controls);
     const bool spaceStopsRealArm = context.session.motorsOn() || context.session.source == Source::RecordByHand;
+    const bool spaceIsForThis = !spaceStopsRealArm && !ui.editing();
     if (now == PlayState::Recording) {
         if (ui.button(column.left, column.y, column.width, kTallButtonHeight, "Stop and save the world",
-                      {ButtonKind::Stop, true, theme::bigTextSize, spaceStopsRealArm ? "Stop and save" : "Stop and save (Space)"})) {
+                      {ButtonKind::Stop, true, theme::bigTextSize, spaceIsForThis ? "Stop and save (Space)" : "Stop and save"})) {
             stopRecordingTheWorld(context.session, controls);
         }
         return;
@@ -43,8 +44,8 @@ void drawPlayAndReset(Column& column, PageContext& context) {
         const bool somethingElseSaysCancel = !context.menu.pinned.text.empty() || !context.menu.build.filesAskedAbout.empty();
         if (wide("Cancel Play", somethingElseSaysCancel ? "Cancel Play" : "Cancel", physics.isWaiting())) pressReset(context.session, controls);
     } else if (now == PlayState::Going) {
-        if (wide("Pause physics", context.session.motorsOn() && physics.isOn() ? "Pause physics" : spaceStopsRealArm ? "Pause" : "Pause (Space)", true)) pressPause(context.session, controls);
-    } else if (wide("Play physics", spaceStopsRealArm ? "Play" : "Play (Space)", now == PlayState::Paused || !controls.editor.isBusy())) {
+        if (wide("Pause physics", context.session.motorsOn() && physics.isOn() ? "Pause physics" : spaceIsForThis ? "Pause (Space)" : "Pause", true)) pressPause(context.session, controls);
+    } else if (wide("Play physics", spaceIsForThis ? "Play (Space)" : "Play", now == PlayState::Paused || !controls.editor.isBusy())) {
         pressPlay(context.menu, context.session, context.recordings, controls);
     }
     if (stepPressed) pressStep(controls);

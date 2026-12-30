@@ -37,7 +37,7 @@ void drawActions(Column& column, PageContext& context) {
     SceneEditor& editor = context.sceneControls.editor;
     enum { kAdd, kUndo, kSave };
     const bool canUndo = !editor.cannotChange() && editor.canUndo() && !editor.isBusy();
-    const bool canSave = editor.hasUnsavedChanges() && !editor.isBusy();
+    const bool canSave = editor.hasUnsavedChanges() && !editor.isBusy() && !menu.savesWhenArmsAreThereAs;
     const int pressed = column.buttonRow({{"+ Box", {ButtonKind::Main, !editor.cannotChange()}},
                                           {"Undo", {ButtonKind::Plain, canUndo, theme::textSize, "Undo (Cmd Z)"}},
                                           {"Save", {ButtonKind::Plain, canSave, theme::textSize, "Save (Cmd S)"}}});

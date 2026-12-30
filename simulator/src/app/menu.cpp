@@ -1,6 +1,7 @@
 #include "menu.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <GLFW/glfw3.h>
 
@@ -167,6 +168,10 @@ void letGo(MenuState& menu, SceneControls& controls) {
     } else if (controls.player.isShown()) {
         controls.player.close();
     }
+}
+
+bool armsAreOnTheirWay(const SceneControls& controls) {
+    return controls.editor.isAsPlaced() && controls.hand.someArmMoves();
 }
 
 }
@@ -346,6 +351,7 @@ bool mustAskBeforeMoving(const MenuState& menu, const ArmSession& session, const
 void askBeforeMotorsGoOn(MenuState& menu, Page question) {
     menu.page = question;
     menu.gapAboveMotorsButton.reset();
+    menu.motorQuestionTop = 0;
     menu.openList = OpenList::None;
 }
 
@@ -370,8 +376,21 @@ void saveScene(MenuState& menu, SceneControls& sceneControls) {
     const bool savesAsTyped = !typed.empty() && (nameIsInSight || editor.sceneName().empty());
     const std::string known = editor.sceneName().empty() ? editor.scenes.nextFreeName() : editor.sceneName();
     const std::string name = savesAsTyped ? typed : known;
-    if (name != editor.sceneName() && editor.scenes.isTaken(name)) menu.section = Section::World;
-    editor.save(name, sceneControls.currentView());
+    const bool isRefused = name != editor.sceneName() && editor.scenes.isTaken(name);
+    if (isRefused) menu.section = Section::World;
+    menu.savesWhenArmsAreThereAs.reset();
+    if (!isRefused && !editor.isBusy() && armsAreOnTheirWay(sceneControls)) {
+        editor.notice = {};
+        menu.savesWhenArmsAreThereAs = name;
+    } else {
+        editor.save(name, sceneControls.currentView());
+    }
+}
+
+void followSaving(MenuState& menu, SceneControls& sceneControls) {
+    const bool isLeaving = menu.leaving.step != LeavingScene::Step::NotLeaving;
+    if (!menu.savesWhenArmsAreThereAs || isLeaving || sceneControls.editor.isBusy() || armsAreOnTheirWay(sceneControls)) return;
+    sceneControls.editor.save(*std::exchange(menu.savesWhenArmsAreThereAs, std::nullopt), sceneControls.currentView());
 }
 
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen) {
@@ -392,8 +411,8 @@ void stayInScene(MenuState& menu, ArmSession& session) {
 void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sceneControls) {
     SceneEditor& editor = sceneControls.editor;
     LeavingScene& leaving = menu.leaving;
-    const bool armsAreOnTheirWay = session.motorsOn() || (editor.isAsPlaced() && sceneControls.hand.someArmMoves());
-    if (leaving.step == LeavingScene::Step::WaitingForArms && !armsAreOnTheirWay) {
+    const bool mustWait = session.motorsOn() || armsAreOnTheirWay(sceneControls);
+    if (leaving.step == LeavingScene::Step::WaitingForArms && !mustWait) {
         saveScene(menu, sceneControls);
         leaving.step = LeavingScene::Step::SavingFirst;
     }
@@ -401,6 +420,7 @@ void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sc
         leaving.step = editor.hasUnsavedChanges() ? LeavingScene::Step::NotLeaving : LeavingScene::Step::Agreed;
     }
     if (leaving.step != LeavingScene::Step::Agreed || leaving.to == LeavingScene::To::Quit) return;
+    menu.savesWhenArmsAreThereAs.reset();
     if (leaving.to == LeavingScene::To::NewScene) editor.startNewScene();
     if (leaving.to == LeavingScene::To::SavedScene) editor.open(leaving.sceneToOpen);
     if (leaving.to == LeavingScene::To::DefaultWorld) editor.openCopyOfDefault(leaving.sceneToOpen);
@@ -444,6 +464,7 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
 void forgetRecordings(MenuState& menu) {
     if (menu.page != Page::ConfirmDriveArm) menu.page = Page::Main;
     menu.renaming = false;
+    menu.savesWhenArmsAreThereAs.reset();
     menu.selectedRecording.clear();
 }
 

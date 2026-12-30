@@ -109,7 +109,7 @@ void drawSavingWorld(Column& column, PageContext& context) {
     const auto button = [&](double left, const char* label, const char* words, bool enabled) {
         return column.ui.button(column.left + left, column.y, half, kButtonHeight, label, {ButtonKind::Plain, enabled, theme::textSize, words});
     };
-    if (button(0, "Save", "Save (Cmd S)", !editor.isBusy()) || result == FieldResult::Accepted) saveScene(menu, context.sceneControls);
+    if (button(0, "Save", "Save (Cmd S)", !editor.isBusy() && !menu.savesWhenArmsAreThereAs) || result == FieldResult::Accepted) saveScene(menu, context.sceneControls);
     if (button(half + kGap, "New", "New world", editor.mayLeaveScene())) leaveScene(menu, editor, LeavingScene::To::NewScene);
     column.y += kButtonHeight;
 }

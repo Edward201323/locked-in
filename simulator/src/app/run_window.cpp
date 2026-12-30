@@ -506,7 +506,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             }
             editor.setArmAhead(armSlidersMoved(session, arm));
             editor.finishBackgroundWork();
-            if (savingByKey && !editor.isBusy()) {
+            if (savingByKey && !editor.isBusy() && !menu.savesWhenArmsAreThereAs) {
                 // What the editor says is only on the pages where the world is built.
                 if (!scenePageIsShown(menu)) toast = {editor.notice.text, frameStart + kToastSeconds};
                 savingByKey = false;
@@ -548,6 +548,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             if (!recordedBefore.empty() && !worldPlayer.isRecording()) menu.selectedRecording = recordedBefore;
             placeArmThatCameBack();
             followLeaving(menu, session, sceneControls);
+            followSaving(menu, sceneControls);
             if (menu.leaving.step == LeavingScene::Step::Asked || menu.leaving.step == LeavingScene::Step::WaitingForArms) ui.stopEditing();
             if (std::exchange(menu.build.fileDialogRequested, false)) askForStlFiles(window, input.filesFromPanel);
 

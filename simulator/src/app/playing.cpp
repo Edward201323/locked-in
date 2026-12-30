@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 
 #include "menu_pages.h"
 
@@ -16,12 +17,16 @@ bool someArmHasRecording(const SceneLayout& layout) {
                        [](const Part& part) { return part.robot && part.job.kind == ArmJob::Kind::Recording; });
 }
 
-bool playsOnRealArm(MenuState& menu, const ArmSession& session, SceneEditor& editor) {
+bool playsOnRealArm(MenuState& menu, const ArmSession& session, const RecordingList& recordings, SceneEditor& editor) {
     const Part* const arm = editor.layout().arm();
     const bool isWanted = menu.moveRealArm && arm && arm->job.kind == ArmJob::Kind::Recording && session.source == Source::None;
     if (!isWanted) return false;
     if (!NameOfMoves(arm->job.recording).arm.empty()) {
         editor.notice = {arm->job.recording + " was made by an arm on screen, so it stays on the screen. The real arm plays only what was made with its own.", true};
+        return true;
+    }
+    if (!std::filesystem::exists(recordings.pathToPlay(arm->job.recording))) {
+        editor.notice = {"The recording " + arm->job.recording + " is not there, so the real arm cannot play it. Give " + arm->name + " another one.", true};
         return true;
     }
     menu.recordingForRealArm = arm->job.recording;
@@ -62,7 +67,7 @@ void pressPlay(MenuState& menu, ArmSession& session, const RecordingList& record
     if (physics.isOn()) return physics.play(editor.layout());
     if (physics.playsArmsOnly() && physics.jobs.playSomething()) return physics.goOnWithArmsOnly();
     if (physics.playsArmsOnly()) physics.reset();
-    if (playsOnRealArm(menu, session, editor)) return;
+    if (playsOnRealArm(menu, session, recordings, editor)) return;
     if (!menu.physicsWanted && !someArmHasRecording(editor.layout())) {
         editor.notice = {"With physics off only recordings play, and no arm here has one. Tick Physics, or give an arm a recording.", true};
         return;

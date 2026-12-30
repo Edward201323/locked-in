@@ -37,6 +37,7 @@ void drawSupply(Column& column, const MotorRun& motors) {
 void drawMotorQuestion(Column& column, MenuState& menu, ArmSession& session, SceneEditor& editor) {
     const double kUsualGap = 64;
     const bool driving = menu.page == Page::ConfirmDriveArm;
+    column.y = menu.motorQuestionTop = std::max(menu.motorQuestionTop, column.y);
     if (column.tallButton("Cancel", {ButtonKind::Main, true, theme::bigTextSize, "Cancel (Esc)"})) menu.page = Page::Main;
     const double top = column.y - kGap;
     if (!menu.gapAboveMotorsButton) {
@@ -98,7 +99,12 @@ void drawTaskButtons(Column& column, PageContext& context) {
             if (column.wideButton("Cancel")) session.cancelCountdown();
             return;
         case Task::RecordByHand:
-            if (column.wideButton("Stop and save (Space)", ButtonKind::Stop) || context.frame.keys.space) session.armScript.stop();
+            if (column.ui.button(column.left, column.y, column.width, kButtonHeight, "Stop and save (Space)",
+                                 {ButtonKind::Stop, true, theme::textSize, column.ui.editing() ? "Stop and save" : "Stop and save (Space)"}) ||
+                context.frame.keys.space) {
+                session.armScript.stop();
+            }
+            column.y += kButtonHeight + kGap;
             return;
         case Task::None:
             break;
