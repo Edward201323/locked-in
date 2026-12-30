@@ -410,6 +410,9 @@ void testSharpness() {
             pause(0.05);
             CHECK(preview.render(world, at(0), settings, kMsForSmallPictures, PreviewKind::StandingStill, nullptr));
         } while (preview.width() < kWidth && seconds() < started + kPatienceSeconds);
+        const bool isEnlarging = preview.width() == kWidth;
+        CHECK_MSG(isEnlarging, "no enlarger after " + number(kPatienceSeconds) + " s");
+        if (!isEnlarging) return;
         for (int i = 1; i <= 40; ++i) {
             pause(kSoLongThatSpeedIsNotLearned);
             CHECK(preview.render(world, at(i), settings, kMsForSmallPictures, PreviewKind::WhileMoving, nullptr));
