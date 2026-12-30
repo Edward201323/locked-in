@@ -45,7 +45,7 @@ const double kBounceSpeedTolerance = 0.001;    // m/s. A hit that is worked out 
 // A light thing between heavy ones is pushed to and fro, and it takes many rounds until all pushes on it agree. With one alone
 // it is pressed deep into what lies under it. What is no more than this many times as heavy counts as alike.
 const double kSimilarMassRatio = 1.5;
-const double kToleratedShareOfDepth = 0.03;  // Of the allowed depth. Pushes that let nothing sink deeper than this in one part agree.
+const double kToleratedShareOfAllowedDepth = 0.03;  // Of the allowed depth. Pushes that let nothing sink deeper than this in one part agree.
 const int kMaxRoundsUntilSolved = 16;
 const int kMaxEndStops = 4;
 const double kDirectSpeedTolerance = 1e-6;
@@ -54,7 +54,7 @@ const double kDiagonalRegularization = 1e-9;
 const double kMinCouplingOfRigidFace = 0.7;
 const int kMinFacePoints = 3;
 const double kGapSearchSafetyFactor = 1.01;  // More than the search for the nearest points is ever off.
-const double kSharpCornerOvershoot = std::sqrt(3) - 1;  // A real corner sticks out of a rounded one by this share of the margin.
+const double kSharpCornerOvershootPerMargin = std::sqrt(3) - 1;  // A real corner sticks out of a rounded one by this share of the margin.
 const double kStillSpeed = 0.003;    // m/s, of the fastest point.
 const double kStillSecondsUntilAsleep = 0.5;
 
@@ -107,31 +107,31 @@ Mat3 inverseOf(const Mat3& m) {
 // about one of the two as well, half of it before and half of it after.
 Quat rotatedWithoutTorque(const Quat& turn, Vec3 angularMomentum, Vec3 inverseInertia, double seconds) {
     const double inverse[3]{inverseInertia.x, inverseInertia.y, inverseInertia.z};
-    int third = 0;
-    double least = 1e300;
+    int symmetryAxis = 0;
+    double asymmetry = 1e300;
     for (int i = 0; i < 3; ++i) {
         const double difference = std::fabs(inverse[(i + 1) % 3] - inverse[(i + 2) % 3]);
-        if (difference < least) {
-            least = difference;
-            third = i;
+        if (difference < asymmetry) {
+            asymmetry = difference;
+            symmetryAxis = i;
         }
     }
-    const int first = (third + 1) % 3, second = (third + 2) % 3;
+    const int first = (symmetryAxis + 1) % 3, second = (symmetryAxis + 2) % 3;
     Quat now = turn;
     const auto turnAbout = [&](int axis, double time) {
         const Vec3 ownMomentum = intoAxesOf(mat3Of(now), angularMomentum);
         const double angle = (axis == 0 ? ownMomentum.x : axis == 1 ? ownMomentum.y : ownMomentum.z) * (inverse[axis] - inverse[first]) * time;
         now = now * turnAlong({axis == 0 ? angle : 0, axis == 1 ? angle : 0, axis == 2 ? angle : 0});
     };
-    const double perSecond = inverse[third] - inverse[first];
+    const double perSecond = inverse[symmetryAxis] - inverse[first];
     const double radiansSquared = dot(angularMomentum, angularMomentum) * perSecond * perSecond * seconds * seconds;
-    const bool needsSeveral = least > 0 && radiansSquared > kMaxRadiansPerRotation * kMaxRadiansPerRotation;
+    const bool needsSeveral = asymmetry > 0 && radiansSquared > kMaxRadiansPerRotation * kMaxRadiansPerRotation;
     const int rotations = needsSeveral ? static_cast<int>(std::min(std::ceil(std::sqrt(radiansSquared) / kMaxRadiansPerRotation), 100.0)) : 1;
     const double secondsEach = needsSeveral ? seconds / rotations : seconds;
     for (int i = 0; i < rotations; ++i) {
-        if (least > 0) turnAbout(second, secondsEach / 2);
-        turnAbout(third, secondsEach);
-        if (least > 0) turnAbout(second, secondsEach / 2);
+        if (asymmetry > 0) turnAbout(second, secondsEach / 2);
+        turnAbout(symmetryAxis, secondsEach);
+        if (asymmetry > 0) turnAbout(second, secondsEach / 2);
     }
     return normalized(turnAlong(angularMomentum * (inverse[first] * seconds)) * now);
 }
@@ -180,10 +180,17 @@ struct SolverBody {
     }
 };
 
-void limitSpinAboutLength(SolverBody& mover) {
-    if (!mover.isSlender || mover.isRound || !mover.isNearSomething) return;
-    const double spinAboutLength = dot(mover.spin, mover.longAxis);
-    mover.spin = mover.spin + mover.longAxis * (std::clamp(spinAboutLength, -kMaxSpinAboutLength, kMaxSpinAboutLength) - spinAboutLength);
+void applyOppositeImpulses(SolverBody& a, SolverBody& b, Vec3 impulse, Vec3 angularImpulseA, Vec3 angularImpulseB) {
+    a.applyImpulse(impulse * -1, angularImpulseA * -1, b);
+    b.applyImpulse(impulse, angularImpulseB, a);
+    const bool areLinksOfOneArm = a.linkage && a.linkage == b.linkage;
+    if (areLinksOfOneArm) a.readVelocity();
+}
+
+void limitSpinAboutLength(SolverBody& solverBody) {
+    if (!solverBody.isSlender || solverBody.isRound || !solverBody.isNearSomething) return;
+    const double spinAboutLength = dot(solverBody.spin, solverBody.longAxis);
+    solverBody.spin = solverBody.spin + solverBody.longAxis * (std::clamp(spinAboutLength, -kMaxSpinAboutLength, kMaxSpinAboutLength) - spinAboutLength);
 }
 
 // What each round of the solver reads comes first, as it then is in as few lines of the processor's memory as can be.
@@ -197,7 +204,7 @@ struct ContactRow {
     bool isActive = true;  // Or else its push stays as it is.
     double normalMass = 0;
     Vec3 armA, armB;
-    double coupling[ContactPoints::kMost]{};  // How much faster each point of the joint opens for a push at this one.
+    double coupling[ContactPoints::kMost]{};  // How much faster each point of the contact opens for a push at this one.
     double frictionMass11 = 0, frictionMass12 = 0, frictionMass22 = 0;
     double slidingFrictionMass = 0;
     Vec3 spinPerImpulseA, spinPerImpulseB;    // The spin that a push along the normal gives, for each newton second.
@@ -232,7 +239,7 @@ struct SolverContact {
     }
 };
 
-// How two movers go faster for a push on b, and the same against a.
+// How two solverBodies go faster for a push on b, and the same against a.
 struct VelocityChange {
     Twist a, b;
 
@@ -242,9 +249,9 @@ struct VelocityChange {
 };
 
 VelocityChange velocityChangeOf(const SolverBody& a, const SolverBody& b, Vec3 impulse, Vec3 angularImpulseA, Vec3 angularImpulseB) {
-    const auto alone = [](const SolverBody& mover, Vec3 ownImpulse, Vec3 ownAngularImpulse) {
-        if (!mover.linkage) return Twist{ownImpulse * mover.inverseMass, mover.inverseInertia * ownAngularImpulse};
-        return mover.linkage->twistFor(mover.link, mover.linkage->speedChangesFrom(mover.link, ownImpulse, ownAngularImpulse));
+    const auto alone = [](const SolverBody& solverBody, Vec3 ownImpulse, Vec3 ownAngularImpulse) {
+        if (!solverBody.linkage) return Twist{ownImpulse * solverBody.inverseMass, solverBody.inverseInertia * ownAngularImpulse};
+        return solverBody.linkage->twistFor(solverBody.link, solverBody.linkage->speedChangesFrom(solverBody.link, ownImpulse, ownAngularImpulse));
     };
     VelocityChange change{alone(a, impulse * -1, angularImpulseA * -1), alone(b, impulse, angularImpulseB)};
     if (!a.linkage || a.linkage != b.linkage) return change;
@@ -267,15 +274,15 @@ void setFrictionMasses(ContactRow& row, double k11, double k12, double k22) {
     row.slidingFrictionMass = 1 / ((k11 + k22) / 2 + std::hypot((k11 - k22) / 2, k12));
 }
 
-void setArms(ContactRow& row, const SolverContact& joint, Vec3 armA, Vec3 armB) {
+void setArms(ContactRow& row, const SolverContact& contact, Vec3 armA, Vec3 armB) {
     row.armA = armA;
     row.armB = armB;
-    row.momentA = cross(armA, joint.normal);
-    row.momentB = cross(armB, joint.normal);
+    row.momentA = cross(armA, contact.normal);
+    row.momentB = cross(armB, contact.normal);
 }
 
 // How fast a push at this point alone moves two that hang on no hinge.
-void setRowMasses(ContactRow& row, const SolverContact& joint, const SolverBody& a, const SolverBody& b) {
+void setRowMasses(ContactRow& row, const SolverContact& contact, const SolverBody& a, const SolverBody& b) {
     const Vec3 armA = row.armA, armB = row.armB;
     row.spinPerImpulseA = a.inverseInertia * row.momentA;
     row.spinPerImpulseB = b.inverseInertia * row.momentB;
@@ -285,95 +292,94 @@ void setRowMasses(ContactRow& row, const SolverContact& joint, const SolverBody&
         return dot(cross(armA, along), a.inverseInertia * cross(armA, other)) +
                dot(cross(armB, along), b.inverseInertia * cross(armB, other));
     };
-    const double k11 = masses + coupling(joint.tangent1, joint.tangent1);
-    const double k22 = masses + coupling(joint.tangent2, joint.tangent2);
-    const double k12 = coupling(joint.tangent1, joint.tangent2);
+    const double k11 = masses + coupling(contact.tangent1, contact.tangent1);
+    const double k22 = masses + coupling(contact.tangent2, contact.tangent2);
+    const double k12 = coupling(contact.tangent1, contact.tangent2);
     setFrictionMasses(row, k11, k12, k22);
 }
 
-void setMassesOfFree(SolverContact& joint, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
-    for (int i = 0; i < joint.rowCount; ++i) setRowMasses(rows[i], joint, a, b);
-    for (int i = 0; i < joint.rowCount; ++i) {
+void setMassesOfFree(SolverContact& contact, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
+    for (int i = 0; i < contact.rowCount; ++i) setRowMasses(rows[i], contact, a, b);
+    for (int i = 0; i < contact.rowCount; ++i) {
         ContactRow& row = rows[i];
-        for (int k = 0; k < joint.rowCount; ++k) {
+        for (int k = 0; k < contact.rowCount; ++k) {
             row.coupling[k] = a.inverseMass + b.inverseMass + dot(row.momentA, rows[k].spinPerImpulseA) + dot(row.momentB, rows[k].spinPerImpulseB);
         }
     }
-    if (joint.rollingLeverMetres > 0) {
+    if (contact.rollingLeverMetres > 0) {
         const Mat3 &ofA = a.inverseInertia, &ofB = b.inverseInertia;
-        joint.rollingMass = inverseOf({ofA.x + ofB.x, ofA.y + ofB.y, ofA.z + ofB.z});
+        contact.rollingMass = inverseOf({ofA.x + ofB.x, ofA.y + ofB.y, ofA.z + ofB.z});
     }
 }
 
-// The same for a joint of which one side, or both, hang on hinges.
-void setMassesOfHinged(SolverContact& joint, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
+// The same for a contact of which one side, or both, hang on hinges.
+void setMassesOfHinged(SolverContact& contact, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
     const auto changeAlong = [&](const ContactRow& row, Vec3 direction) { return velocityChangeOf(a, b, direction, cross(row.armA, direction), cross(row.armB, direction)); };
-    for (int i = 0; i < joint.rowCount; ++i) {
+    for (int i = 0; i < contact.rowCount; ++i) {
         ContactRow& row = rows[i];
-        const VelocityChange byNormal = changeAlong(row, joint.normal);
-        for (int k = 0; k < joint.rowCount; ++k) {
-            row.coupling[k] = dot(joint.normal, byNormal.separationSpeed(rows[k].armA, rows[k].armB));
+        const VelocityChange byNormal = changeAlong(row, contact.normal);
+        for (int k = 0; k < contact.rowCount; ++k) {
+            row.coupling[k] = dot(contact.normal, byNormal.separationSpeed(rows[k].armA, rows[k].armB));
         }
         row.normalMass = row.coupling[i] > kMinSpeedPerImpulse ? 1 / row.coupling[i] : 0;
-        const Vec3 separation1 = changeAlong(row, joint.tangent1).separationSpeed(row.armA, row.armB);
-        const Vec3 separation2 = changeAlong(row, joint.tangent2).separationSpeed(row.armA, row.armB);
-        const double k11 = dot(joint.tangent1, separation1), k22 = dot(joint.tangent2, separation2);
+        const Vec3 separation1 = changeAlong(row, contact.tangent1).separationSpeed(row.armA, row.armB);
+        const Vec3 separation2 = changeAlong(row, contact.tangent2).separationSpeed(row.armA, row.armB);
+        const double k11 = dot(contact.tangent1, separation1), k22 = dot(contact.tangent2, separation2);
         const double minimum = kMinSpeedPerImpulse + 1e-6 * (k11 + k22);  // It may be able to go one way only.
-        setFrictionMasses(row, k11 + minimum, dot(joint.tangent1, separation2), k22 + minimum);
+        setFrictionMasses(row, k11 + minimum, dot(contact.tangent1, separation2), k22 + minimum);
     }
-    if (joint.rollingLeverMetres > 0) {
+    if (contact.rollingLeverMetres > 0) {
         Mat3 spinPerAngularImpulse;
         for (Vec3* column : {&spinPerAngularImpulse.x, &spinPerAngularImpulse.y, &spinPerAngularImpulse.z}) {
             const VelocityChange change = velocityChangeOf(a, b, {}, *column, *column);
             *column = change.b.spin - change.a.spin;
         }
-        joint.rollingMass = inverseOf(spinPerAngularImpulse);
+        contact.rollingMass = inverseOf(spinPerAngularImpulse);
     }
 }
 
 // How a push at each point would move the two. It takes long, and most of what is near never pushes. So it waits until something
 // does.
-void ensureMasses(SolverContact& joint, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
-    if (joint.hasMasses) return;
-    joint.hasMasses = true;
-    (joint.isHinged ? setMassesOfHinged : setMassesOfFree)(joint, rows, a, b);
+void ensureMasses(SolverContact& contact, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
+    if (contact.hasMasses) return;
+    contact.hasMasses = true;
+    (contact.isHinged ? setMassesOfHinged : setMassesOfFree)(contact, rows, a, b);
 }
 
 // What follows from the arms and from how the two bodies stand.
-void prepare(SolverContact& joint, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
-    for (int i = 0; i < joint.rowCount; ++i) {
+void prepare(SolverContact& contact, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
+    for (int i = 0; i < contact.rowCount; ++i) {
         ContactRow& row = rows[i];
         if (a.isSlender || b.isSlender) {
             const Vec3 armA = a.swungSinceSearch * row.armAAtSearch, armB = b.swungSinceSearch * row.armBAtSearch;
-            setArms(row, joint, armA, armB);
-            row.gapBeforeMoving = row.gapAtSearch + dot(joint.normal, armB - row.armBAtSearch - armA + row.armAAtSearch) -
+            setArms(row, contact, armA, armB);
+            row.gapBeforeMoving = row.gapAtSearch + dot(contact.normal, armB - row.armBAtSearch - armA + row.armAAtSearch) -
                              dot(row.momentB, b.turnAcrossLongAxis()) + dot(row.momentA, a.turnAcrossLongAxis());
         } else {
-            setArms(row, joint, row.armAAtSearch, row.armBAtSearch);
+            setArms(row, contact, row.armAAtSearch, row.armBAtSearch);
             row.gapBeforeMoving = row.gapAtSearch;
         }
     }
-    joint.hasMasses = false;
+    contact.hasMasses = false;
 }
 
-void resistRolling(SolverContact& joint, ContactRow* rows, SolverBody& a, SolverBody& b) {
+void resistRolling(SolverContact& contact, ContactRow* rows, SolverBody& a, SolverBody& b) {
     double totalNormalImpulse = 0;
     int pressingRows = 0;
-    for (int i = 0; i < joint.rowCount; ++i) {
+    for (int i = 0; i < contact.rowCount; ++i) {
         totalNormalImpulse += rows[i].normalImpulse;
         pressingRows += rows[i].normalImpulse > 0;
     }
-    if (joint.isOnEdge && pressingRows > 2) totalNormalImpulse = 0;  // It lies flat, and those points keep it from turning already.
-    if (totalNormalImpulse == 0 && dot(joint.rollingImpulse, joint.rollingImpulse) == 0) return;
-    if (totalNormalImpulse > 0) ensureMasses(joint, rows, a, b);
-    Vec3 wanted = joint.rollingImpulse - joint.rollingMass * (b.spin - a.spin);
-    const double maxRollingImpulse = joint.rollingLeverMetres * totalNormalImpulse, size = length(wanted);
+    const bool liesFlat = contact.isOnEdge && pressingRows > 2;
+    if (liesFlat) totalNormalImpulse = 0;
+    if (totalNormalImpulse == 0 && dot(contact.rollingImpulse, contact.rollingImpulse) == 0) return;
+    if (totalNormalImpulse > 0) ensureMasses(contact, rows, a, b);
+    Vec3 wanted = contact.rollingImpulse - contact.rollingMass * (b.spin - a.spin);
+    const double maxRollingImpulse = contact.rollingLeverMetres * totalNormalImpulse, size = length(wanted);
     if (size > maxRollingImpulse) wanted = wanted * (maxRollingImpulse / size);
-    const Vec3 change = wanted - joint.rollingImpulse;
-    joint.rollingImpulse = wanted;
-    a.applyAngularImpulse(change * -1, b);
-    b.applyAngularImpulse(change, a);
-    if (joint.isHinged) a.readVelocity();
+    const Vec3 change = wanted - contact.rollingImpulse;
+    contact.rollingImpulse = wanted;
+    applyOppositeImpulses(a, b, {}, change, change);
 }
 
 // All that touches between the same two bodies, which can have several pieces each. It is worked out together. One after the
@@ -388,9 +394,9 @@ struct BodyPairContacts {
     SolverContact* begin() const { return first; }
     SolverContact* end() const { return last; }
     bool isHinged() const { return first->isHinged; }
-    int jointCount() const { return static_cast<int>(last - first); }
+    int contactCount() const { return static_cast<int>(last - first); }
     bool hasFriction() const {
-        return std::any_of(first, last, [](const SolverContact& joint) { return joint.friction > 0; });
+        return std::any_of(first, last, [](const SolverContact& contact) { return contact.friction > 0; });
     }
 };
 
@@ -404,9 +410,7 @@ struct ImpulseSum {
         angularImpulseB = angularImpulseB + cross(row.armB, added);
     }
     void applyTo(const BodyPairContacts& group, double share) const {
-        group.a.applyImpulse(impulse * -share, angularImpulseA * -share, group.b);
-        group.b.applyImpulse(impulse * share, angularImpulseB * share, group.a);
-        if (group.isHinged()) group.a.readVelocity();  // Both may be links of one arm.
+        applyOppositeImpulses(group.a, group.b, impulse * share, angularImpulseA * share, angularImpulseB * share);
     }
 };
 
@@ -418,19 +422,20 @@ void solveFriction(const BodyPairContacts& group) {
     double wantedWork = 0;
     bool isAnyExcess = false;
     ImpulseSum total, excess;
-    for (SolverContact& joint : group) {
-        for (int i = 0; i < joint.rowCount; ++i) {
-            ContactRow& row = group.rows[joint.firstRow + i];
+    for (SolverContact& contact : group) {
+        for (int i = 0; i < contact.rowCount; ++i) {
+            ContactRow& row = group.rows[contact.firstRow + i];
             row.frictionChange1 = row.frictionChange2 = 0;
             if (row.normalImpulse == 0 && row.frictionImpulse1 == 0 && row.frictionImpulse2 == 0) continue;
-            ensureMasses(joint, group.rows + joint.firstRow, a, b);
+            ensureMasses(contact, group.rows + contact.firstRow, a, b);
             ++rowsWithFriction;
             const Vec3 slidingVelocity = b.velocityAt(row.armB) - a.velocityAt(row.armA);
-            const double sliding1 = dot(slidingVelocity, joint.tangent1), sliding2 = dot(slidingVelocity, joint.tangent2);
+            const double sliding1 = dot(slidingVelocity, contact.tangent1), sliding2 = dot(slidingVelocity, contact.tangent2);
             double wanted1 = row.frictionImpulse1 - row.frictionMass11 * sliding1 - row.frictionMass12 * sliding2;
             double wanted2 = row.frictionImpulse2 - row.frictionMass12 * sliding1 - row.frictionMass22 * sliding2;
-            const double maxFriction = joint.friction * row.normalImpulse;
-            if (wanted1 * wanted1 + wanted2 * wanted2 > maxFriction * maxFriction) {
+            const double maxFriction = contact.friction * row.normalImpulse;
+            const bool isSliding = wanted1 * wanted1 + wanted2 * wanted2 > maxFriction * maxFriction;
+            if (isSliding) {
                 // It slides. What would stop this point does not go straight against the way it slides, but friction must.
                 wanted1 = row.frictionImpulse1 - row.slidingFrictionMass * sliding1;
                 wanted2 = row.frictionImpulse2 - row.slidingFrictionMass * sliding2;
@@ -444,14 +449,14 @@ void solveFriction(const BodyPairContacts& group) {
                 if (held > maxFriction) {
                     const double kept = maxFriction / held;
                     isAnyExcess = true;
-                    excess.add(row, joint.tangent1 * (row.frictionImpulse1 * (kept - 1)) + joint.tangent2 * (row.frictionImpulse2 * (kept - 1)));
+                    excess.add(row, contact.tangent1 * (row.frictionImpulse1 * (kept - 1)) + contact.tangent2 * (row.frictionImpulse2 * (kept - 1)));
                     row.frictionImpulse1 *= kept;
                     row.frictionImpulse2 *= kept;
                 }
             }
             row.frictionChange1 = wanted1 - row.frictionImpulse1;
             row.frictionChange2 = wanted2 - row.frictionImpulse2;
-            total.add(row, joint.tangent1 * row.frictionChange1 + joint.tangent2 * row.frictionChange2);
+            total.add(row, contact.tangent1 * row.frictionChange1 + contact.tangent2 * row.frictionChange2);
             wantedWork -= sliding1 * row.frictionChange1 + sliding2 * row.frictionChange2;
         }
     }
@@ -463,8 +468,8 @@ void solveFriction(const BodyPairContacts& group) {
                               dot(total.angularImpulseA, change.a.spin);
         if (workOfTotal > 0) share = std::clamp(wantedWork / workOfTotal, 1.0 / rowsWithFriction, 1.0);
     }
-    for (const SolverContact& joint : group) {
-        for (ContactRow* row = group.rows + joint.firstRow; row < group.rows + joint.firstRow + joint.rowCount; ++row) {
+    for (const SolverContact& contact : group) {
+        for (ContactRow* row = group.rows + contact.firstRow; row < group.rows + contact.firstRow + contact.rowCount; ++row) {
             row->frictionImpulse1 += share * row->frictionChange1;
             row->frictionImpulse2 += share * row->frictionChange2;
         }
@@ -482,20 +487,20 @@ struct DirectRow {
     Linkage::EndStop stop;
 };
 
-void solveDirectly(const SolverContact& joint, ContactRow* rows, SolverBody& a, SolverBody& b) {
+void solveDirectly(const SolverContact& contact, ContactRow* rows, SolverBody& a, SolverBody& b) {
     DirectRow direct[kMaxDirectRows];
     int count = 0;
     const auto isPressing = [&](int i) { return rows[i].isActive && rows[i].normalImpulse > 0 && rows[i].normalMass > 0; };
-    for (int i = 0; i < joint.rowCount; ++i) {
+    for (int i = 0; i < contact.rowCount; ++i) {
         if (!isPressing(i)) continue;
         ContactRow& row = rows[i];
         DirectRow& pointRow = direct[count++];
         pointRow.row = &row;
         pointRow.impulse = row.normalImpulse;
-        pointRow.maxImpulse = joint.maxImpulse;
+        pointRow.maxImpulse = contact.maxImpulse;
         pointRow.impulseScale = row.impulseScale / row.massScale * row.coupling[i];
-        pointRow.missingSpeed = row.targetSpeed - joint.separationSpeed(row, a, b) - pointRow.impulseScale * row.normalImpulse;
-        for (int k = 0, column = 0; k < joint.rowCount; ++k) {
+        pointRow.missingSpeed = row.targetSpeed - contact.separationSpeed(row, a, b) - pointRow.impulseScale * row.normalImpulse;
+        for (int k = 0, column = 0; k < contact.rowCount; ++k) {
             if (isPressing(k)) pointRow.coupling[column++] = row.coupling[k];
         }
     }
@@ -514,7 +519,7 @@ void solveDirectly(const SolverContact& joint, ContactRow* rows, SolverBody& a, 
         for (int i = 0; i <= count; ++i) {
             const ContactRow* const row = direct[i].row;
             direct[i].coupling[count] = endStopRow.coupling[i] =
-                row ? dot(joint.normal, change.separationSpeed(row->armA, row->armB)) : linkage.speedChangeAt(*stop, direct[i].stop);
+                row ? dot(contact.normal, change.separationSpeed(row->armA, row->armB)) : linkage.speedChangeAt(*stop, direct[i].stop);
         }
         ++count;
     }
@@ -571,57 +576,53 @@ void solveDirectly(const SolverContact& joint, ContactRow* rows, SolverBody& a, 
         angularImpulseA = angularImpulseA + each->row->momentA * added;
         angularImpulseB = angularImpulseB + each->row->momentB * added;
     }
-    a.applyImpulse(joint.normal * -addedImpulse, angularImpulseA * -1, b);
-    b.applyImpulse(joint.normal * addedImpulse, angularImpulseB, a);
-    a.readVelocity();
+    applyOppositeImpulses(a, b, contact.normal * addedImpulse, angularImpulseA, angularImpulseB);
 }
 
-// Pushes at the points of one joint until each opens as fast as it should, or no longer pushes. They are solved together: if
+// Pushes at the points of one contact until each opens as fast as it should, or no longer pushes. They are solved together: if
 // each were left as the first round makes it, a box would lean towards the corner that comes last. A change that makes no
 // point open faster or slower by more than `fine` ends it. False if there was none but such.
-bool solveContactInRounds(SolverContact& joint, ContactRow* rows, SolverBody& a, SolverBody& b, int rounds, double speedTolerance) {
+bool solveContactInRounds(SolverContact& contact, ContactRow* rows, SolverBody& a, SolverBody& b, int rounds, double speedTolerance) {
     double separationSpeeds[ContactPoints::kMost]{}, impulseBefore[ContactPoints::kMost];
     bool mayPress = false;
-    for (int i = 0; i < joint.rowCount; ++i) {
-        if (rows[i].isActive) separationSpeeds[i] = joint.separationSpeed(rows[i], a, b);
+    for (int i = 0; i < contact.rowCount; ++i) {
+        if (rows[i].isActive) separationSpeeds[i] = contact.separationSpeed(rows[i], a, b);
         impulseBefore[i] = rows[i].normalImpulse;
         mayPress |= rows[i].isActive && (rows[i].normalImpulse > 0 || separationSpeeds[i] < rows[i].targetSpeed);
     }
     if (!mayPress) return false;
-    ensureMasses(joint, rows, a, b);
+    ensureMasses(contact, rows, a, b);
     bool changes = true, hasChanged = false, isAnyAdded = false;
-    for (int round = 0; changes && round < (joint.rowCount > 1 ? rounds : 1); ++round) {
+    for (int round = 0; changes && round < (contact.rowCount > 1 ? rounds : 1); ++round) {
         changes = false;
-        for (int i = 0; i < joint.rowCount; ++i) {
+        for (int i = 0; i < contact.rowCount; ++i) {
             ContactRow& row = rows[i];
             if (!row.isActive) continue;
             const double change = -row.normalMass * row.massScale * (separationSpeeds[i] - row.targetSpeed) - row.impulseScale * row.normalImpulse;
-            const double newImpulse = std::clamp(row.normalImpulse + change, 0.0, joint.maxImpulse), added = newImpulse - row.normalImpulse;
+            const double newImpulse = std::clamp(row.normalImpulse + change, 0.0, contact.maxImpulse), added = newImpulse - row.normalImpulse;
             if (added == 0) continue;
             isAnyAdded = true;
             changes |= std::fabs(added) * row.coupling[i] > speedTolerance;
             hasChanged |= changes;
             row.normalImpulse = newImpulse;
-            for (int k = 0; k < joint.rowCount; ++k) separationSpeeds[k] += row.coupling[k] * added;
+            for (int k = 0; k < contact.rowCount; ++k) separationSpeeds[k] += row.coupling[k] * added;
         }
     }
     if (!isAnyAdded) return false;
     double addedImpulse = 0;
     Vec3 angularImpulseA, angularImpulseB;
-    for (int i = 0; i < joint.rowCount; ++i) {
+    for (int i = 0; i < contact.rowCount; ++i) {
         const double added = rows[i].normalImpulse - impulseBefore[i];
         addedImpulse += added;
         angularImpulseA = angularImpulseA + rows[i].momentA * added;
         angularImpulseB = angularImpulseB + rows[i].momentB * added;
     }
-    a.applyImpulse(joint.normal * -addedImpulse, angularImpulseA * -1, b);
-    b.applyImpulse(joint.normal * addedImpulse, angularImpulseB, a);
-    if (joint.isHinged) a.readVelocity();  // Both may be links of one arm.
+    applyOppositeImpulses(a, b, contact.normal * addedImpulse, angularImpulseA, angularImpulseB);
     return hasChanged;
 }
 
-bool isRigidFace(const SolverContact& joint, const ContactRow* rows) {
-    for (int i = 0; i < joint.rowCount; ++i) {
+bool isRigidFace(const SolverContact& contact, const ContactRow* rows) {
+    for (int i = 0; i < contact.rowCount; ++i) {
         for (int k = 0; k < i; ++k) {
             const double squaredScale = rows[i].coupling[i] * rows[k].coupling[k];
             if (rows[i].coupling[k] < kMinCouplingOfRigidFace * std::sqrt(squaredScale)) return false;
@@ -635,49 +636,49 @@ bool canSolveDirectly(const BodyPairContacts& group) {
     const SolverBody& hinged = group.a.linkage ? group.a : group.b;
     const Linkage& linkage = *hinged.linkage;
     if (linkage.isLed() || linkage.isLoose() || !linkage.hasOnlySlidesAbove(hinged.link)) return false;
-    return std::all_of(group.begin(), group.end(), [&](SolverContact& joint) {
-        if (!joint.isCalm || joint.rowCount < kMinFacePoints) return false;
-        ContactRow* const rows = group.rows + joint.firstRow;
-        ensureMasses(joint, rows, group.a, group.b);
-        return isRigidFace(joint, rows);
+    return std::all_of(group.begin(), group.end(), [&](SolverContact& contact) {
+        if (!contact.isCalm || contact.rowCount < kMinFacePoints) return false;
+        ContactRow* const rows = group.rows + contact.firstRow;
+        ensureMasses(contact, rows, group.a, group.b);
+        return isRigidFace(contact, rows);
     });
 }
 
 [[gnu::noinline]] void solveDirectlyInRounds(const BodyPairContacts& group, int rounds) {
-    const bool isSingle = group.jointCount() == 1;
+    const bool isSingle = group.contactCount() == 1;
     bool isChanging = true;
     for (int round = 0; isChanging && round < (isSingle ? kDirectRounds + 1 : rounds); ++round) {
         isChanging = false;
-        for (SolverContact& joint : group) {
-            ContactRow* const rows = group.rows + joint.firstRow;
-            const bool wasUnsolved = solveContactInRounds(joint, rows, group.a, group.b, 1, kDirectSpeedTolerance);
-            if (wasUnsolved && round < kDirectRounds) solveDirectly(joint, rows, group.a, group.b);
+        for (SolverContact& contact : group) {
+            ContactRow* const rows = group.rows + contact.firstRow;
+            const bool wasUnsolved = solveContactInRounds(contact, rows, group.a, group.b, 1, kDirectSpeedTolerance);
+            if (wasUnsolved && round < kDirectRounds) solveDirectly(contact, rows, group.a, group.b);
             isChanging |= wasUnsolved;
         }
     }
 }
 
 bool solveInRounds(const BodyPairContacts& group, int rounds, double speedTolerance) {
-    if (group.jointCount() == 1) {
+    if (group.contactCount() == 1) {
         return solveContactInRounds(*group.first, group.rows + group.first->firstRow, group.a, group.b, rounds, speedTolerance);
     }
     bool changes = true, hasChanged = false;
     for (int round = 0; changes && round < rounds; ++round) {
         changes = false;
-        for (SolverContact& joint : group) changes |= solveContactInRounds(joint, group.rows + joint.firstRow, group.a, group.b, 1, speedTolerance);
+        for (SolverContact& contact : group) changes |= solveContactInRounds(contact, group.rows + contact.firstRow, group.a, group.b, 1, speedTolerance);
         hasChanged |= changes;
     }
     return hasChanged;
 }
 
-// `pushesApart` is off the second time round. What the spring added to the speed is taken out again then, so that things
+// `separatesOverlaps` is off the second time round. What the spring added to the speed is taken out again then, so that things
 // that were inside each other are not thrown.
 void solveNormals(const BodyPairContacts& group, const SoftContact& spring, bool separatesOverlaps, double substepStart) {
     bool isAnyActive = false;
-    for (SolverContact& joint : group) {
-        for (int i = 0; i < joint.rowCount; ++i) {
-            ContactRow& row = group.rows[joint.firstRow + i];
-            const double gap = joint.gapNow(row, group.a, group.b);
+    for (SolverContact& contact : group) {
+        for (int i = 0; i < contact.rowCount; ++i) {
+            ContactRow& row = group.rows[contact.firstRow + i];
+            const double gap = contact.gapNow(row, group.a, group.b);
             row.targetSpeed = 0;
             row.massScale = 1;
             row.impulseScale = 0;
@@ -691,23 +692,24 @@ void solveNormals(const BodyPairContacts& group, const SoftContact& spring, bool
                 row.impulseScale = spring.impulseScale;
             }
             isAnyActive |= row.isActive;
-            if (joint.pressedAfterSeconds >= 0 || !row.isActive) continue;
-            const double speed = joint.separationSpeed(row, group.a, group.b);
+            if (contact.pressedAfterSeconds >= 0 || !row.isActive) continue;
+            const double speed = contact.separationSpeed(row, group.a, group.b);
             if (speed < row.targetSpeed) {
-                joint.pressedAfterSeconds = substepStart + (gap > 0 ? std::min(gap / -speed, kSubstepSeconds) : 0);
+                contact.pressedAfterSeconds = substepStart + (gap > 0 ? std::min(gap / -speed, kSubstepSeconds) : 0);
             }
         }
     }
     if (!isAnyActive) return;
-    const int rounds = group.jointCount() > 1 ? 16 : 4;  // Several touches take longer to agree.
+    const int kRoundsForOneContact = 4, kRoundsForSeveralContacts = 16;
+    const int rounds = group.contactCount() > 1 ? kRoundsForSeveralContacts : kRoundsForOneContact;  // Several touches take longer to agree.
     if (group.isHinged() && canSolveDirectly(group)) {
         solveDirectlyInRounds(group, rounds);
     } else {
         solveInRounds(group, rounds, 0);
     }
-    for (const SolverContact& joint : group) {
-        for (int i = 0; i < joint.rowCount; ++i) {
-            if (group.rows[joint.firstRow + i].normalImpulse > 0) group.a.isPushed = group.b.isPushed = true;
+    for (const SolverContact& contact : group) {
+        for (int i = 0; i < contact.rowCount; ++i) {
+            if (group.rows[contact.firstRow + i].normalImpulse > 0) group.a.isPushed = group.b.isPushed = true;
         }
     }
 }
@@ -715,8 +717,8 @@ void solveNormals(const BodyPairContacts& group, const SoftContact& spring, bool
 void solve(const BodyPairContacts& group, const SoftContact& spring, bool separatesOverlaps, double substepStart) {
     group.a.readVelocity();
     group.b.readVelocity();
-    for (SolverContact& joint : group) {
-        if (joint.rollingLeverMetres > 0) resistRolling(joint, group.rows + joint.firstRow, group.a, group.b);
+    for (SolverContact& contact : group) {
+        if (contact.rollingLeverMetres > 0) resistRolling(contact, group.rows + contact.firstRow, group.a, group.b);
     }
     solveNormals(group, spring, separatesOverlaps, substepStart);
     if (group.hasFriction()) solveFriction(group);
@@ -726,12 +728,13 @@ void solve(const BodyPairContacts& group, const SoftContact& spring, bool separa
 bool isUnsolved(const BodyPairContacts& group) {
     group.a.readVelocity();
     group.b.readVelocity();
-    for (const SolverContact& joint : group) {
-        for (const ContactRow* row = group.rows + joint.firstRow; row < group.rows + joint.firstRow + joint.rowCount; ++row) {
-            if (!row->isActive || (joint.isHinged && row->normalMass == 0)) continue;  // Or no push moves it.
-            const double speedIfReleased = row->normalImpulse > 0 ? row->normalImpulse / row->normalMass : 0;  // What taking the push away would change.
-            const double speedChange = -row->massScale * (joint.separationSpeed(*row, group.a, group.b) - row->targetSpeed) - row->impulseScale * speedIfReleased;
-            if (speedChange > group.speedTolerance || std::min(-speedChange, speedIfReleased) > group.speedTolerance) return true;
+    for (const SolverContact& contact : group) {
+        for (const ContactRow* row = group.rows + contact.firstRow; row < group.rows + contact.firstRow + contact.rowCount; ++row) {
+            const bool isImmovable = contact.isHinged && row->normalMass == 0;
+            if (!row->isActive || isImmovable) continue;  // Or no push moves it.
+            const double speedLostIfReleased = row->normalImpulse > 0 ? row->normalImpulse / row->normalMass : 0;  // What taking the push away would change.
+            const double speedChange = -row->massScale * (contact.separationSpeed(*row, group.a, group.b) - row->targetSpeed) - row->impulseScale * speedLostIfReleased;
+            if (speedChange > group.speedTolerance || std::min(-speedChange, speedLostIfReleased) > group.speedTolerance) return true;
         }
     }
     return false;
@@ -780,17 +783,17 @@ std::optional<double> timeUntilPassing(const Moving& a, const Moving& b) {
 bool isHit(const ContactRow& row) { return row.normalImpulse > 0 && row.approachSpeed < -kMinBounceSpeed; }
 
 bool isHit(const BodyPairContacts& group) {
-    return std::any_of(group.begin(), group.end(), [&](const SolverContact& joint) {
-        const ContactRow* const first = group.rows + joint.firstRow;
-        return joint.mayBounce && std::any_of(first, first + joint.rowCount, [](const ContactRow& row) { return isHit(row); });
+    return std::any_of(group.begin(), group.end(), [&](const SolverContact& contact) {
+        const ContactRow* const first = group.rows + contact.firstRow;
+        return contact.mayBounce && std::any_of(first, first + contact.rowCount, [](const ContactRow& row) { return isHit(row); });
     });
 }
 
 // False if it is done.
 bool bounce(const BodyPairContacts& group) {
-    for (const SolverContact& joint : group) {
-        for (ContactRow* row = group.rows + joint.firstRow; row < group.rows + joint.firstRow + joint.rowCount; ++row) {
-            row->targetSpeed = -joint.restitution * row->approachSpeed;
+    for (const SolverContact& contact : group) {
+        for (ContactRow* row = group.rows + contact.firstRow; row < group.rows + contact.firstRow + contact.rowCount; ++row) {
+            row->targetSpeed = -contact.restitution * row->approachSpeed;
             row->massScale = 1;
             row->impulseScale = 0;
             row->isActive = isHit(*row);
@@ -798,8 +801,8 @@ bool bounce(const BodyPairContacts& group) {
     }
     group.a.readVelocity();
     group.b.readVelocity();
-    const int kRounds = 16;  // More than to press. A hit is over at once and nothing sets it right later.
-    const bool changes = solveInRounds(group, kRounds, kBounceSpeedTolerance);
+    const int kRoundsOfBounce = 16;  // More than to press. A hit is over at once and nothing sets it right later.
+    const bool changes = solveInRounds(group, kRoundsOfBounce, kBounceSpeedTolerance);
     if (group.hasFriction()) solveFriction(group);
     return changes;
 }
@@ -816,15 +819,15 @@ struct EnergyMember {
 };
 
 bool isPressing(const BodyPairContacts& group) {
-    return std::any_of(group.begin(), group.end(), [&](const SolverContact& joint) {
-        const ContactRow* const row = group.rows + joint.firstRow;
-        return std::any_of(row, row + joint.rowCount, [](const ContactRow& each) { return each.normalImpulse > 0; });
+    return std::any_of(group.begin(), group.end(), [&](const SolverContact& contact) {
+        const ContactRow* const row = group.rows + contact.firstRow;
+        return std::any_of(row, row + contact.rowCount, [](const ContactRow& each) { return each.normalImpulse > 0; });
     });
 }
 
 int firstBodyOf(const Linkage& linkage) { return linkage.bodyOf(linkage.firstLinkWithBody()); }
 
-void groupByEnergy(const std::vector<const BodyPairContacts*>& pressedGroups, bool includesHinged, const std::vector<SolverBody>& movers, std::vector<int>& indexOfBody,
+void groupByEnergy(const std::vector<const BodyPairContacts*>& pressedGroups, bool includesHinged, const std::vector<SolverBody>& solverBodies, std::vector<int>& indexOfBody,
                   std::vector<EnergyMember>& members) {
     for (const EnergyMember& each : members) indexOfBody[each.body] = -1;
     members.clear();
@@ -833,17 +836,17 @@ void groupByEnergy(const std::vector<const BodyPairContacts*>& pressedGroups, bo
         return at;
     };
     const auto indexOf = [&](int body) {
-        const SolverBody& mover = movers[body];
-        if (!mover.isFree || (mover.linkage && (!includesHinged || mover.linkage->isDriven()))) return -1;
-        if (mover.linkage) body = firstBodyOf(*mover.linkage);
+        const SolverBody& solverBody = solverBodies[body];
+        if (!solverBody.isFree || (solverBody.linkage && (!includesHinged || solverBody.linkage->isDriven()))) return -1;
+        if (solverBody.linkage) body = firstBodyOf(*solverBody.linkage);
         if (indexOfBody[body] < 0) {
             indexOfBody[body] = static_cast<int>(members.size());
-            members.push_back({body, indexOfBody[body], mover.velocity, mover.spin, false});
+            members.push_back({body, indexOfBody[body], solverBody.velocity, solverBody.spin, false});
         }
         return indexOfBody[body];
     };
-    const auto bringsEnergy = [&](const SolverBody& mover) {
-        return mover.linkage || (!mover.isFree && dot(mover.velocity, mover.velocity) + dot(mover.spin, mover.spin) > 0);
+    const auto bringsEnergy = [&](const SolverBody& solverBody) {
+        return solverBody.linkage || (!solverBody.isFree && dot(solverBody.velocity, solverBody.velocity) + dot(solverBody.spin, solverBody.spin) > 0);
     };
     for (const BodyPairContacts* const group : pressedGroups) {
         const int indexA = indexOf(group->first->bodyA), indexB = indexOf(group->first->bodyB);
@@ -1483,7 +1486,8 @@ std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<Moving>& 
             bounds.middle = at.position;
             bounds.reach = piece.shape->reach + margin;
             bounds.high = Vec3{at.farthest({1, 0, 0}).x, at.farthest({0, 1, 0}).y, at.farthest({0, 0, 1}).z} + marginOnAllAxes;
-            if (piece.shape->kind == Shape::Kind::Polytope) {
+            const bool isSymmetric = piece.shape->kind != Shape::Kind::Polytope;
+            if (!isSymmetric) {
                 bounds.low = Vec3{at.farthest({-1, 0, 0}).x, at.farthest({0, -1, 0}).y, at.farthest({0, 0, -1}).z} - marginOnAllAxes;
             } else {
                 bounds.low = at.position * 2 - bounds.high;  // The others are alike on both sides of their middle.
@@ -1514,11 +1518,12 @@ std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<Moving>& 
             if (body.parentBody == pieces_[all[j].piece].body || other.parentBody == pieces_[all[i].piece].body) continue;
             if (&body == &other || (!canBePushed(body) && !canBePushed(other))) continue;
             // As the rest of its arm, a jaw that gives way goes through what stands still, and no link of its own arm is in its way.
-            if ((givesWay(body) || givesWay(other)) &&
-                (body.motion == Motion::Still || other.motion == Motion::Still ||
-                 treeOf(pieces_[all[i].piece].body) == treeOf(pieces_[all[j].piece].body))) {
-                continue;
-            }
+            const bool isYieldingJaw = givesWay(body) || givesWay(other);
+            const auto isStillOrOwnArm = [&] {
+                return body.motion == Motion::Still || other.motion == Motion::Still ||
+                       treeOf(pieces_[all[i].piece].body) == treeOf(pieces_[all[j].piece].body);
+            };
+            if (isYieldingJaw && isStillOrOwnArm()) continue;
             if (!isMoving(body) && !isMoving(other)) continue;
             const uint64_t pair = pairOf(all[i].piece, all[j].piece);
             if (std::binary_search(passing_.begin(), passing_.end(), pair)) continue;
@@ -1549,14 +1554,14 @@ void World::findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>
         const Contact* const oldContact = isKnown ? &*nextOld++ : nullptr;
         const PlacedPiece& pieceA = pieces_[nearPair.pair >> 32];
         const PlacedPiece& pieceB = pieces_[nearPair.pair & 0xffffffffu];
-        const SearchState &lookA = searches[pieceA.body], &lookB = searches[pieceB.body];
-        if (!lookA.isDue && !lookB.isDue) {
+        const SearchState &searchA = searches[pieceA.body], &searchB = searches[pieceB.body];
+        if (!searchA.isDue && !searchB.isDue) {
             if (oldContact) newContacts.push_back(*oldContact);
             continue;
         }
-        const double seconds = (kSubsteps - substep) * kSubstepSeconds, travel = lookA.maxTravel + lookB.maxTravel;
+        const double seconds = (kSubsteps - substep) * kSubstepSeconds, travel = searchA.maxTravel + searchB.maxTravel;
         const double maxGap = maxGapToMeet(pieceA, pieceB, seconds) +
-                                 kSharpCornerOvershoot * (pieceA.shape->margin + pieceB.shape->margin);
+                                 kSharpCornerOvershootPerMargin * (pieceA.shape->margin + pieceB.shape->margin);
         const bool isSurelyFar = substep > 0 && nearPair.gap - (travel - nearPair.travelAtSearch) > kGapSearchSafetyFactor * maxGap;
         if (!isSurelyFar) {
             nearPair.travelAtSearch = travel;
@@ -1574,10 +1579,10 @@ void World::findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>
     }
     keepOldContactsBefore(UINT64_MAX);
     contacts_.swap(newContacts);
-    for (SearchState& look : searches) {
-        if (look.isDue) {
-            look.isDue = false;
-            look.turnedRadians = 0;
+    for (SearchState& search : searches) {
+        if (search.isDue) {
+            search.isDue = false;
+            search.turnedRadians = 0;
         }
     }
 }
@@ -1633,7 +1638,7 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
     const double touchDistance = touchingGap(*pieceA.shape, *pieceB.shape);
     const double fallMetres = length(settings_.gravity) * seconds * seconds;
     const double gapToMeet = maxGapToMeet(pieceA, pieceB, seconds);
-    const double maxGap = gapToMeet + kSharpCornerOvershoot * (pieceA.shape->margin + pieceB.shape->margin);
+    const double maxGap = gapToMeet + kSharpCornerOvershootPerMargin * (pieceA.shape->margin + pieceB.shape->margin);
     const bool wasPressing = before && before->presses;
     Corners corners;
     Nearest closest = nearest(a.placed, b.placed, before ? before->normal : Vec3{0, 0, 0}, {maxGap, !wasPressing}, &corners);
@@ -1781,17 +1786,17 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
     solverBodies.assign(bodies_.size(), {});
     for (size_t i = 0; i < bodies_.size(); ++i) {
         const Body& body = bodies_[i];
-        SolverBody& mover = solverBodies[i];
-        mover.velocity = body.velocity;
-        mover.spin = body.spin;
-        mover.isFree = body.motion == Motion::Free && !body.isAsleep;
-        if (!mover.isFree) continue;
-        mover.inverseMass = body.inverseMass;
-        mover.inverseInertia = tensorInRoom(mat3Of(body.turn), body.inverseInertia);
+        SolverBody& solverBody = solverBodies[i];
+        solverBody.velocity = body.velocity;
+        solverBody.spin = body.spin;
+        solverBody.isFree = body.motion == Motion::Free && !body.isAsleep;
+        if (!solverBody.isFree) continue;
+        solverBody.inverseMass = body.inverseMass;
+        solverBody.inverseInertia = tensorInRoom(mat3Of(body.turn), body.inverseInertia);
         if (isInTree(body)) continue;
-        mover.isSlender = isSlender(body) && dot(body.spin, body.spin) > 0;
-        if (mover.isSlender) mover.longAxis = mover.longAxisAtSearch = mat3Of(body.turn) * body.longAxis;
-        mover.isRound = body.isRoundCylinder;
+        solverBody.isSlender = isSlender(body) && dot(body.spin, body.spin) > 0;
+        if (solverBody.isSlender) solverBody.longAxis = solverBody.longAxisAtSearch = mat3Of(body.turn) * body.longAxis;
+        solverBody.isRound = body.isRoundCylinder;
     }
     std::vector<int> awakeHinges;
     for (int i = 0; i < hingeCount(); ++i) {
@@ -1856,28 +1861,28 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
             while (heaps[body] != body) body = heaps[body] = heaps[heaps[body]];
             return body;
         };
-        for (const SolverContact& joint : solverContacts) {
-            if (solverBodies[joint.bodyA].isFree && solverBodies[joint.bodyB].isFree) heaps[heapOf(joint.bodyA)] = heapOf(joint.bodyB);
+        for (const SolverContact& contact : solverContacts) {
+            if (solverBodies[contact.bodyA].isFree && solverBodies[contact.bodyB].isFree) heaps[heapOf(contact.bodyA)] = heapOf(contact.bodyB);
         }
         std::vector<bool> isShaken(bodies_.size());
-        for (const SolverContact& joint : solverContacts) {
-            if (joint.mayBounce) isShaken[heapOf(solverBodies[joint.bodyA].isFree ? joint.bodyA : joint.bodyB)] = true;
+        for (const SolverContact& contact : solverContacts) {
+            if (contact.mayBounce) isShaken[heapOf(solverBodies[contact.bodyA].isFree ? contact.bodyA : contact.bodyB)] = true;
         }
-        for (SolverContact& joint : solverContacts) {
-            joint.isCalm = joint.isCalm && !isShaken[heapOf(solverBodies[joint.bodyA].isFree ? joint.bodyA : joint.bodyB)];
+        for (SolverContact& contact : solverContacts) {
+            contact.isCalm = contact.isCalm && !isShaken[heapOf(solverBodies[contact.bodyA].isFree ? contact.bodyA : contact.bodyB)];
         }
     }
 
     // They are in order already unless a body has several pieces.
     const auto comesFirst = [](const SolverContact& x, const SolverContact& y) { return x.bodyA != y.bodyA ? x.bodyA < y.bodyA : x.bodyB < y.bodyB; };
     if (!std::is_sorted(solverContacts.begin(), solverContacts.end(), comesFirst)) std::stable_sort(solverContacts.begin(), solverContacts.end(), comesFirst);
-    for (SolverContact& joint : solverContacts) {
-        const bool isSame = !groups.empty() && groups.back().first->bodyA == joint.bodyA && groups.back().first->bodyB == joint.bodyB;
+    for (SolverContact& contact : solverContacts) {
+        const bool isSame = !groups.empty() && groups.back().first->bodyA == contact.bodyA && groups.back().first->bodyB == contact.bodyB;
         if (isSame) ++groups.back().last;
         if (isSame) continue;
-        const double smallestSide = std::min(bodies_[joint.bodyA].smallestSide, bodies_[joint.bodyB].smallestSide);
-        const double fine = kToleratedShareOfDepth * allowedDepth(smallestSide) / kSubstepSeconds;
-        groups.push_back({&joint, &joint + 1, rows.data(), solverBodies[joint.bodyA], solverBodies[joint.bodyB], fine, -1, -1});
+        const double smallestSide = std::min(bodies_[contact.bodyA].smallestSide, bodies_[contact.bodyB].smallestSide);
+        const double fine = kToleratedShareOfAllowedDepth * allowedDepth(smallestSide) / kSubstepSeconds;
+        groups.push_back({&contact, &contact + 1, rows.data(), solverBodies[contact.bodyA], solverBodies[contact.bodyB], fine, -1, -1});
     }
 
     const auto isMuchLighter = [&](int body, int other) {
@@ -1893,9 +1898,9 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
 
     // What an arm squeezes comes nearer in each part again, because the arm is heavy and driven. That is no blow that is over.
     std::vector<bool> isHeld(bodies_.size());
-    for (const SolverContact& joint : solverContacts) {
-        if (!joint.isHinged) continue;
-        for (int body : {joint.bodyA, joint.bodyB}) isHeld[body] = isHeld[body] || solverBodies[body].isFree;
+    for (const SolverContact& contact : solverContacts) {
+        if (!contact.isHinged) continue;
+        for (int body : {contact.bodyA, contact.bodyB}) isHeld[body] = isHeld[body] || solverBodies[body].isFree;
     }
 
     // Again after each change of what the motors of a tree do, as a push on it then has another effect.
@@ -1904,16 +1909,16 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
         for (Linkage& linkage : linkages) {
             if (changes(linkage)) others.push_back(&linkage);
         }
-        const auto isOther = [&](const SolverBody& mover) {
-            return mover.linkage && std::find(others.begin(), others.end(), mover.linkage) != others.end();
+        const auto isOther = [&](const SolverBody& solverBody) {
+            return solverBody.linkage && std::find(others.begin(), others.end(), solverBody.linkage) != others.end();
         };
-        for (SolverContact& joint : solverContacts) {
-            SolverBody &a = solverBodies[joint.bodyA], &b = solverBodies[joint.bodyB];
-            if (isOther(a) || isOther(b)) prepare(joint, &rows[joint.firstRow], a, b);
+        for (SolverContact& contact : solverContacts) {
+            SolverBody &a = solverBodies[contact.bodyA], &b = solverBodies[contact.bodyB];
+            if (isOther(a) || isOther(b)) prepare(contact, &rows[contact.firstRow], a, b);
         }
     };
 
-    std::vector<MotionState> partBefore(solverBodies.size());
+    std::vector<MotionState> stateBeforeSubstep(solverBodies.size());
     std::vector<char> isFast(solverBodies.size());
     std::vector<int> places(solverBodies.size(), -1);
     std::vector<const BodyPairContacts*> hits, strong;
@@ -1938,9 +1943,9 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
             }
         };
         double before = 0, pressed = 0, mixed = 0, gained = 0;
-        forEach([&](const EnergyMember& then, const Body& body, const SolverBody& mover) {
-            const MotionState& began = partBefore[then.body];
-            const Vec3 faster = mover.velocity - then.velocity, spun = mover.spin - then.spin;
+        forEach([&](const EnergyMember& then, const Body& body, const SolverBody& solverBody) {
+            const MotionState& began = stateBeforeSubstep[then.body];
+            const Vec3 faster = solverBody.velocity - then.velocity, spun = solverBody.spin - then.spin;
             const Mat3 axes = mat3Of(body.turn);
             before += twiceMoving(body, began.turn, began.velocity, began.spin);
             pressed += body.mass * dot(then.velocity, then.velocity) + twiceTurning(body, axes, then.spin, then.spin);
@@ -1951,21 +1956,21 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
         const double share = gained > 0 ? std::clamp((std::sqrt(std::max(root, 0.0)) - mixed) / gained, 0.0, 1.0) : 0;
         double mass = 0, along = 0, turning = 0;
         Vec3 momentum;
-        forEach([&](const EnergyMember& then, const Body& body, SolverBody& mover) {
-            mover.velocity = then.velocity + (mover.velocity - then.velocity) * share;
-            mover.spin = then.spin + (mover.spin - then.spin) * share;
+        forEach([&](const EnergyMember& then, const Body& body, SolverBody& solverBody) {
+            solverBody.velocity = then.velocity + (solverBody.velocity - then.velocity) * share;
+            solverBody.spin = then.spin + (solverBody.spin - then.spin) * share;
             mass += body.mass;
-            momentum = momentum + mover.velocity * body.mass;
-            along += body.mass * dot(mover.velocity, mover.velocity);
-            turning += twiceTurning(body, mat3Of(body.turn), mover.spin, mover.spin);
+            momentum = momentum + solverBody.velocity * body.mass;
+            along += body.mass * dot(solverBody.velocity, solverBody.velocity);
+            turning += twiceTurning(body, mat3Of(body.turn), solverBody.spin, solverBody.spin);
         });
         if (root >= 0 && share > 0) return;
         const Vec3 together = momentum * (1 / mass);
         const double shared = mass * dot(together, together), own = along + turning - shared;
         const double kept = own > 0 ? std::sqrt(std::clamp((before - shared) / own, 0.0, 1.0)) : 1;
-        forEach([&](const EnergyMember&, const Body&, SolverBody& mover) {
-            mover.velocity = together + (mover.velocity - together) * kept;
-            mover.spin = mover.spin * kept;
+        forEach([&](const EnergyMember&, const Body&, SolverBody& solverBody) {
+            solverBody.velocity = together + (solverBody.velocity - together) * kept;
+            solverBody.spin = solverBody.spin * kept;
         });
     };
     const auto keepEnergy = [&] {
@@ -1973,11 +1978,11 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
         for (const EnergyMember& each : bouncing) {
             if (bouncing[each.leader].getsEnergy) continue;
             const Body& body = bodies_[each.body];
-            const SolverBody& mover = solverBodies[each.body];
-            const MotionState& began = partBefore[each.body];
+            const SolverBody& solverBody = solverBodies[each.body];
+            const MotionState& began = stateBeforeSubstep[each.body];
             const auto [least, most] = std::minmax({body.inertia.x, body.inertia.y, body.inertia.z});
-            gains[each.leader] += body.mass * (dot(mover.velocity, mover.velocity) - dot(began.velocity, began.velocity)) +
-                                  most * dot(mover.spin, mover.spin) - least * dot(began.spin, began.spin);
+            gains[each.leader] += body.mass * (dot(solverBody.velocity, solverBody.velocity) - dot(began.velocity, began.velocity)) +
+                                  most * dot(solverBody.spin, solverBody.spin) - least * dot(began.spin, began.spin);
         }
         const bool mayGain = std::any_of(gains.begin(), gains.end(), [](double gain) { return gain > 0; });
         if (!mayGain) return;
@@ -1985,9 +1990,9 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
         for (const EnergyMember& each : bouncing) {
             if (bouncing[each.leader].getsEnergy || gains[each.leader] == -INFINITY) continue;
             const Body& body = bodies_[each.body];
-            const SolverBody& mover = solverBodies[each.body];
-            const MotionState& began = partBefore[each.body];
-            gains[each.leader] += twiceMoving(body, body.turn, mover.velocity, mover.spin) - twiceMoving(body, began.turn, began.velocity, began.spin);
+            const SolverBody& solverBody = solverBodies[each.body];
+            const MotionState& began = stateBeforeSubstep[each.body];
+            gains[each.leader] += twiceMoving(body, body.turn, solverBody.velocity, solverBody.spin) - twiceMoving(body, began.turn, began.velocity, began.spin);
         }
         for (size_t first = 0; first < bouncing.size(); ++first) {
             if (gains[first] > 0) keepEnergyOf(first);
@@ -2017,24 +2022,24 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
                 }
             };
             const auto forEachBody = [&](auto&& act) {
-                forEach([&](int body, SolverBody& mover) {
-                    if (!mover.linkage) return act(bodies_[body], mover);
-                    for (int link = mover.linkage->firstLinkWithBody(); link < mover.linkage->count(); ++link) {
-                        SolverBody& each = solverBodies[mover.linkage->bodyOf(link)];
+                forEach([&](int body, SolverBody& solverBody) {
+                    if (!solverBody.linkage) return act(bodies_[body], solverBody);
+                    for (int link = solverBody.linkage->firstLinkWithBody(); link < solverBody.linkage->count(); ++link) {
+                        SolverBody& each = solverBodies[solverBody.linkage->bodyOf(link)];
                         each.readVelocity();
-                        act(bodies_[mover.linkage->bodyOf(link)], each);
+                        act(bodies_[solverBody.linkage->bodyOf(link)], each);
                     }
                 });
             };
-            forEach([&](int body, SolverBody& mover) {
+            forEach([&](int body, SolverBody& solverBody) {
                 ++things;
-                if (mover.linkage) {
-                    row = mover.linkage;
+                if (solverBody.linkage) {
+                    row = solverBody.linkage;
                     isHung |= !row->isLoose();
                     gained += row->energyGained();
                 } else {
-                    const MotionState& began = partBefore[body];
-                    gained += (twiceMoving(bodies_[body], bodies_[body].turn, mover.velocity, mover.spin) -
+                    const MotionState& began = stateBeforeSubstep[body];
+                    gained += (twiceMoving(bodies_[body], bodies_[body].turn, solverBody.velocity, solverBody.spin) -
                                twiceMoving(bodies_[body], began.turn, began.velocity, began.spin)) / 2;
                 }
             });
@@ -2043,82 +2048,82 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
                 row->removeEnergy(gained, row->isPushedFromOutside());
                 continue;
             }
-            forEachBody([&](const Body& body, const SolverBody& mover) { mass += body.mass, momentum = momentum + mover.velocity * body.mass; });
+            forEachBody([&](const Body& body, const SolverBody& solverBody) { mass += body.mass, momentum = momentum + solverBody.velocity * body.mass; });
             const Vec3 together = isHung ? Vec3{} : momentum * (1 / mass);
             double twice = 0;
-            forEachBody([&](const Body& body, const SolverBody& mover) { twice += twiceMoving(body, body.turn, mover.velocity - together, mover.spin); });
+            forEachBody([&](const Body& body, const SolverBody& solverBody) { twice += twiceMoving(body, body.turn, solverBody.velocity - together, solverBody.spin); });
             const double kept = twice > 0 ? std::sqrt(std::max(1 - 2 * gained / twice, 0.0)) : 1;
-            forEach([&](int, SolverBody& mover) {
-                if (mover.linkage) return mover.linkage->scaleSpeeds(kept, together);
-                mover.velocity = together + (mover.velocity - together) * kept;
-                mover.spin = mover.spin * kept;
+            forEach([&](int, SolverBody& solverBody) {
+                if (solverBody.linkage) return solverBody.linkage->scaleSpeeds(kept, together);
+                solverBody.velocity = together + (solverBody.velocity - together) * kept;
+                solverBody.spin = solverBody.spin * kept;
             });
         }
     };
 
     const bool hasUndriven = std::any_of(linkages.begin(), linkages.end(), [](const Linkage& linkage) { return !linkage.isDriven(); });
-    const int firstPart = substep;
-    bool isLookDue = false;
-    for (; !isLookDue && substep < kSubsteps; ++substep) {
-        for (SolverBody& mover : solverBodies) {
-            limitSpinAboutLength(mover);
-            mover.isPushed = false;
-            if (mover.isFree && !mover.linkage) mover.velocity = mover.velocity + settings_.gravity * kSubstepSeconds;
+    const int firstSubstep = substep;
+    bool isSearchDue = false;
+    for (; !isSearchDue && substep < kSubsteps; ++substep) {
+        for (SolverBody& solverBody : solverBodies) {
+            limitSpinAboutLength(solverBody);
+            solverBody.isPushed = false;
+            if (solverBody.isFree && !solverBody.linkage) solverBody.velocity = solverBody.velocity + settings_.gravity * kSubstepSeconds;
         }
         updateSupplyVolts();
         for (size_t i = 0; i < solverBodies.size(); ++i) {
-            const SolverBody& mover = solverBodies[i];
+            const SolverBody& solverBody = solverBodies[i];
             isFast[i] = false;
-            if (!mover.isFree || !mover.isNearSomething || mover.linkage) continue;
-            partBefore[i] = {mover.velocity, mover.spin, bodies_[i].turn};
-            isFast[i] = dot(mover.spin, mover.spin) * kSubstepSeconds * kSubstepSeconds > kFastTurnRadians * kFastTurnRadians;
+            if (!solverBody.isFree || !solverBody.isNearSomething || solverBody.linkage) continue;
+            stateBeforeSubstep[i] = {solverBody.velocity, solverBody.spin, bodies_[i].turn};
+            isFast[i] = dot(solverBody.spin, solverBody.spin) * kSubstepSeconds * kSubstepSeconds > kFastTurnRadians * kFastTurnRadians;
         }
         settle([](Linkage& linkage) { return linkage.begin(), true; });
-        for (SolverContact& joint : solverContacts) {
-            if (!joint.mayBounce) continue;
-            solverBodies[joint.bodyA].readApproachVelocity();
-            solverBodies[joint.bodyB].readApproachVelocity();
-            for (int i = 0; i < joint.rowCount; ++i) {
-                ContactRow& row = rows[joint.firstRow + i];
-                row.approachSpeed = joint.separationSpeed(row, solverBodies[joint.bodyA], solverBodies[joint.bodyB]);
+        for (SolverContact& contact : solverContacts) {
+            if (!contact.mayBounce) continue;
+            solverBodies[contact.bodyA].readApproachVelocity();
+            solverBodies[contact.bodyB].readApproachVelocity();
+            for (int i = 0; i < contact.rowCount; ++i) {
+                ContactRow& row = rows[contact.firstRow + i];
+                row.approachSpeed = contact.separationSpeed(row, solverBodies[contact.bodyA], solverBodies[contact.bodyB]);
             }
         }
-        for (SolverContact& joint : solverContacts) {
-            SolverBody& a = solverBodies[joint.bodyA];
-            SolverBody& b = solverBodies[joint.bodyB];
-            a.applyAngularImpulse(joint.rollingImpulse * -1, b);
-            b.applyAngularImpulse(joint.rollingImpulse, a);
-            for (int i = 0; i < joint.rowCount; ++i) {
-                const ContactRow& row = rows[joint.firstRow + i];
+        for (SolverContact& contact : solverContacts) {
+            SolverBody& a = solverBodies[contact.bodyA];
+            SolverBody& b = solverBodies[contact.bodyB];
+            a.applyAngularImpulse(contact.rollingImpulse * -1, b);
+            b.applyAngularImpulse(contact.rollingImpulse, a);
+            for (int i = 0; i < contact.rowCount; ++i) {
+                const ContactRow& row = rows[contact.firstRow + i];
                 const Vec3 total =
-                    joint.normal * row.normalImpulse + joint.tangent1 * row.frictionImpulse1 + joint.tangent2 * row.frictionImpulse2;
+                    contact.normal * row.normalImpulse + contact.tangent1 * row.frictionImpulse1 + contact.tangent2 * row.frictionImpulse2;
                 a.applyImpulseAt(total, row.armA, -1, b);
                 b.applyImpulseAt(total, row.armB, 1, a);
             }
         }
         settle([](Linkage& linkage) { return linkage.updateSaturatedMotors(); });
-        const double partBegan = substep * kSubstepSeconds;
+        const double substepStart = substep * kSubstepSeconds;
         // One that is squeezed is what makes this worth its time. Then all that disagree are solved again, not only what
         // touches that one: it is squeezed by what others push onto it.
-        const auto solveUntilAllAgree = [&](bool pushesApart) {
-            bool anyDisagree = std::any_of(groups.begin(), groups.end(), [&](const BodyPairContacts& group) {
+        const auto solveUntilAllAreSolved = [&](bool separatesOverlaps) {
+            bool isAnyUnsolved = std::any_of(groups.begin(), groups.end(), [&](const BodyPairContacts& group) {
                 const bool isUneven = isSqueezed[group.first->bodyA] || isSqueezed[group.first->bodyB];
                 return isUneven && !group.isHinged() && isUnsolved(group);
             });
-            if (!anyDisagree) return;
+            if (!isAnyUnsolved) return;
             for (BodyPairContacts& group : groups) group.pushCountWhenSolvedA = group.pushCountWhenSolvedB = -1;
-            for (int round = 1; anyDisagree && round < kMaxRoundsUntilSolved; ++round) {
-                anyDisagree = false;
+            for (int round = 1; isAnyUnsolved && round < kMaxRoundsUntilSolved; ++round) {
+                isAnyUnsolved = false;
                 for (BodyPairContacts& group : groups) {
                     if (!stillNeedsSolving(group)) continue;
-                    solve(group, spring, pushesApart, partBegan);
-                    anyDisagree = true;
+                    solve(group, spring, separatesOverlaps, substepStart);
+                    isAnyUnsolved = true;
                 }
                 for (Linkage& linkage : linkages) linkage.applyEndStopsAndFriction();
             }
         };
-        for (const BodyPairContacts& group : groups) solve(group, spring, true, partBegan);
-        solveUntilAllAgree(true);
+        for (const BodyPairContacts& group : groups) solve(group, spring, true, substepStart);
+        solveUntilAllAreSolved(true);
         for (Linkage& linkage : linkages) {
             linkage.applyEndStopsAndFriction();
             bool isPushed = false;
@@ -2128,52 +2133,53 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
             linkage.move(isPushed);
             for (int link = linkage.firstLinkWithBody(); link < linkage.count(); ++link) {
                 Body& body = bodies_[linkage.bodyOf(link)];
-                SolverBody& mover = solverBodies[linkage.bodyOf(link)];
+                SolverBody& solverBody = solverBodies[linkage.bodyOf(link)];
                 const Pose there = linkage.pose(link);
-                mover.movedSinceSearch = mover.movedSinceSearch + there.position - body.position;
-                mover.turnedSinceSearch = mover.turnedSinceSearch + wayBetween(body.turn, there.turn);
+                solverBody.movedSinceSearch = solverBody.movedSinceSearch + there.position - body.position;
+                solverBody.turnedSinceSearch = solverBody.turnedSinceSearch + wayBetween(body.turn, there.turn);
                 body.position = there.position;
                 body.turn = there.turn;
             }
         }
         for (size_t i = 0; i < solverBodies.size(); ++i) {
-            SolverBody& mover = solverBodies[i];
+            SolverBody& solverBody = solverBodies[i];
             Body& body = bodies_[i];
-            if ((!mover.isFree && body.motion != Motion::OnPath) || mover.linkage) continue;
-            Vec3 way = mover.velocity * kSubstepSeconds;
+            if ((!solverBody.isFree && body.motion != Motion::OnPath) || solverBody.linkage) continue;
+            Vec3 moved = solverBody.velocity * kSubstepSeconds;
             // The speed at the end of the part is a little more than on the way, for a thing that falls freely.
-            if (mover.isFree && !mover.isPushed) way = way - settings_.gravity * (kSubstepSeconds * kSubstepSeconds / 2);
-            mover.movedSinceSearch = mover.movedSinceSearch + way;
-            body.position = body.position + way;
-            if (mover.isFree && !body.hasUniformInertia && dot(mover.spin, mover.spin) > 1e-4) {
-                const Vec3 angularMomentum = tensorInRoom(mat3Of(body.turn), body.inertia) * mover.spin;
+            const bool fallsFreely = solverBody.isFree && !solverBody.isPushed;
+            if (fallsFreely) moved = moved - settings_.gravity * (kSubstepSeconds * kSubstepSeconds / 2);
+            solverBody.movedSinceSearch = solverBody.movedSinceSearch + moved;
+            body.position = body.position + moved;
+            if (solverBody.isFree && !body.hasUniformInertia && dot(solverBody.spin, solverBody.spin) > 1e-4) {
+                const Vec3 angularMomentum = tensorInRoom(mat3Of(body.turn), body.inertia) * solverBody.spin;
                 const Quat turned = rotatedWithoutTorque(body.turn, angularMomentum, body.inverseInertia, kSubstepSeconds);
-                mover.turnedSinceSearch = mover.turnedSinceSearch + wayBetween(body.turn, turned);
+                solverBody.turnedSinceSearch = solverBody.turnedSinceSearch + wayBetween(body.turn, turned);
                 body.turn = turned;
-                mover.spin = tensorInRoom(mat3Of(body.turn), body.inverseInertia) * angularMomentum;
+                solverBody.spin = tensorInRoom(mat3Of(body.turn), body.inverseInertia) * angularMomentum;
             } else {
-                mover.turnedSinceSearch = mover.turnedSinceSearch + mover.spin * kSubstepSeconds;
-                body.turn = normalized(turnAlong(mover.spin * kSubstepSeconds) * body.turn);
+                solverBody.turnedSinceSearch = solverBody.turnedSinceSearch + solverBody.spin * kSubstepSeconds;
+                body.turn = normalized(turnAlong(solverBody.spin * kSubstepSeconds) * body.turn);
             }
-            if (!mover.isSlender) continue;
+            if (!solverBody.isSlender) continue;
             const Mat3 turn = mat3Of(body.turn);
-            mover.inverseInertia = tensorInRoom(turn, body.inverseInertia);
-            const Vec3 across = cross(mover.longAxisAtSearch, mover.longAxis = turn * body.longAxis);
-            mover.swungSinceSearch = mat3Of(normalized({1 + dot(mover.longAxisAtSearch, mover.longAxis), across.x, across.y, across.z}));
+            solverBody.inverseInertia = tensorInRoom(turn, body.inverseInertia);
+            const Vec3 across = cross(solverBody.longAxisAtSearch, solverBody.longAxis = turn * body.longAxis);
+            solverBody.swungSinceSearch = mat3Of(normalized({1 + dot(solverBody.longAxisAtSearch, solverBody.longAxis), across.x, across.y, across.z}));
         }
         // A long thin body spins about its length for next to nothing. With the arms and axes from the start of the step
         // a push across it would seem to do that a little too, and soon it would spin like mad.
-        for (SolverContact& joint : solverContacts) {
-            if (solverBodies[joint.bodyA].isSlender || solverBodies[joint.bodyB].isSlender) {
-                prepare(joint, &rows[joint.firstRow], solverBodies[joint.bodyA], solverBodies[joint.bodyB]);
+        for (SolverContact& contact : solverContacts) {
+            if (solverBodies[contact.bodyA].isSlender || solverBodies[contact.bodyB].isSlender) {
+                prepare(contact, &rows[contact.firstRow], solverBodies[contact.bodyA], solverBodies[contact.bodyB]);
             }
         }
         settle([](Linkage& linkage) { return linkage.updateSaturatedMotors(); });
         for (int round = 0; round < kRelaxationRounds; ++round) {
-            for (const BodyPairContacts& group : groups) solve(group, spring, false, partBegan);
+            for (const BodyPairContacts& group : groups) solve(group, spring, false, substepStart);
             for (Linkage& linkage : linkages) linkage.applyEndStopsAndFriction();
         }
-        solveUntilAllAgree(false);
+        solveUntilAllAreSolved(false);
 
         hits.clear();
         strong.clear();
@@ -2200,9 +2206,9 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
         // A blow is over at once and must not be there again in the next part.
         for (const BodyPairContacts* group : hits) {
             if (isHeld[group->first->bodyA] || isHeld[group->first->bodyB]) continue;
-            for (const SolverContact& joint : *group) {
-                for (int i = 0; i < joint.rowCount; ++i) {
-                    ContactRow& row = rows[joint.firstRow + i];
+            for (const SolverContact& contact : *group) {
+                for (int i = 0; i < contact.rowCount; ++i) {
+                    ContactRow& row = rows[contact.firstRow + i];
                     if (isHit(row)) row.normalImpulse = row.frictionImpulse1 = row.frictionImpulse2 = 0;
                 }
             }
@@ -2210,18 +2216,19 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
 
         // The points where something touches move as if on a straight line. On a circle they are off it by half the angle's
         // square, times the radius. Before that shows, in the next part, another corner may be the lowest.
-        const double kOffTheLine = 0.1;  // Of the allowed depth.
+        const double kToleratedArcShareOfAllowedDepth = 0.1;  // Of the allowed depth.
         for (size_t i = 0; i < bodies_.size(); ++i) {
-            const SolverBody& mover = solverBodies[i];
-            if (!mover.isFree || !mover.isNearSomething || mover.linkage || bodies_[i].hasUniformInertia) continue;
-            const double turning = length(mover.spin) * kSubstepSeconds;
+            const SolverBody& solverBody = solverBodies[i];
+            if (!solverBody.isFree || !solverBody.isNearSomething || solverBody.linkage || bodies_[i].hasUniformInertia) continue;
+            const double turning = length(solverBody.spin) * kSubstepSeconds;
             searches[i].turnedRadians += turning;
             const double angle = searches[i].turnedRadians + turning;
-            searches[i].isDue = bodies_[i].reach * angle * angle / 2 > kOffTheLine * allowedDepth(bodies_[i].smallestSide);
-            isLookDue |= searches[i].isDue;
+            const double arcHeight = bodies_[i].reach * angle * angle / 2;
+            searches[i].isDue = arcHeight > kToleratedArcShareOfAllowedDepth * allowedDepth(bodies_[i].smallestSide);
+            isSearchDue |= searches[i].isDue;
         }
     }
-    if (isLookDue) {
+    if (isSearchDue) {
         for (size_t i = 0; i < bodies_.size(); ++i) {
             // How far a long thin one has swung is only known since here.
             searches[i].isDue = searches[i].isDue || solverBodies[i].isSlender;
@@ -2236,22 +2243,22 @@ int World::moveBodies(int substep, std::vector<SearchState>& searches) {
         bodies_[i].velocity = solverBodies[i].velocity;
         bodies_[i].spin = solverBodies[i].spin;
     }
-    for (const SolverContact& joint : solverContacts) {
-        Contact& contact = contacts_[joint.contactIndex];
-        contact.rollingImpulse = joint.rollingImpulse;
+    for (const SolverContact& contact : solverContacts) {
+        Contact& stored = contacts_[contact.contactIndex];
+        stored.rollingImpulse = contact.rollingImpulse;
         bool isNear = false;
-        for (int k = 0; k < joint.rowCount; ++k) {
-            const ContactRow& row = rows[joint.firstRow + k];
-            TouchPoint& push = contact.points[k];
-            push.gap = joint.gapNow(row, solverBodies[joint.bodyA], solverBodies[joint.bodyB]);
+        for (int k = 0; k < contact.rowCount; ++k) {
+            const ContactRow& row = rows[contact.firstRow + k];
+            TouchPoint& push = stored.points[k];
+            push.gap = contact.gapNow(row, solverBodies[contact.bodyA], solverBodies[contact.bodyB]);
             push.normalImpulse = row.normalImpulse;
-            push.frictionImpulse = joint.tangent1 * row.frictionImpulse1 + joint.tangent2 * row.frictionImpulse2;
-            isNear |= push.gap <= touchingGap(*pieces_[contact.pieceA].shape, *pieces_[contact.pieceB].shape);
+            push.frictionImpulse = contact.tangent1 * row.frictionImpulse1 + contact.tangent2 * row.frictionImpulse2;
+            isNear |= push.gap <= touchingGap(*pieces_[stored.pieceA].shape, *pieces_[stored.pieceB].shape);
         }
-        contact.presses = joint.pressedAfterSeconds >= 0 || (firstPart > 0 && contact.presses);
-        contact.touches = contact.presses || isNear;
-        if (!contact.touches) contact.sinceSeconds = -1;
-        if (contact.presses && contact.sinceSeconds < 0) contact.sinceSeconds = seconds() + joint.pressedAfterSeconds;
+        stored.presses = contact.pressedAfterSeconds >= 0 || (firstSubstep > 0 && stored.presses);
+        stored.touches = stored.presses || isNear;
+        if (!stored.touches) stored.sinceSeconds = -1;
+        if (stored.presses && stored.sinceSeconds < 0) stored.sinceSeconds = seconds() + contact.pressedAfterSeconds;
     }
     return substep;
 }
@@ -2376,11 +2383,11 @@ void World::stopWhatPassedThrough(std::vector<NearPair>& pairs, const std::vecto
         if (!isKnown && !hasParted) {
             time = timeUntilNearer(a, b, -touchingGap(*pieceA.shape, *pieceB.shape), kStepSeconds, nullptr);
         } else if (mayRewindTree && (!isLed(bodyA) || isRewindableTree(pieceA.body)) && (!isLed(bodyB) || isRewindableTree(pieceB.body))) {
-            const int kMostStops = 8;  // In a row, or it could hang there for ever.
+            const int kMaxInterruptedSteps = 8;  // In a row, or it could hang there for ever.
             const Vec3 along = isKnown ? known->normal : partedAlong;
             const double depth = allowedDepth(std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide));
             const bool endsApart = gapAlong(moving(pieceA).placed, moving(pieceB).placed, along) > -depth;
-            if (isKnown && !endsApart && known->interruptedSteps < kMostStops) time = timeUntilDeep(a, b, along);
+            if (isKnown && !endsApart && known->interruptedSteps < kMaxInterruptedSteps) time = timeUntilDeep(a, b, along);
             if (isKnown) known->interruptedSteps = time ? known->interruptedSteps + 1 : 0;
             if (!time && mayHavePassed(pieceA, pieceB) && !(endsApart && gapAlong(a.placed, b.placed, along) > -depth)) {
                 time = timeUntilPassing(a, b);
@@ -2424,14 +2431,14 @@ void World::putStillThingsToSleep() {
 }
 
 void Playback::advance(double seconds, const std::function<void(World&)>& beforeStep) {
-    const double kRounding = 1e-6;  // Of a step. Sums of frame times are never exact.
+    const double kRoundingInSteps = 1e-6;  // Of a step. Sums of frame times are never exact.
     shownShareOfStep_ += seconds * World::kStepsPerSecond;
-    while (shownShareOfStep_ > 1 + kRounding) {
+    while (shownShareOfStep_ > 1 + kRoundingInSteps) {
         if (beforeStep) beforeStep(world_);
         world_.step();
         shownShareOfStep_ -= 1;
     }
-    if (shownShareOfStep_ > 1 - kRounding) shownShareOfStep_ = 1;
+    if (shownShareOfStep_ > 1 - kRoundingInSteps) shownShareOfStep_ = 1;
 }
 
 Pose Playback::shownPose(int body) const {
