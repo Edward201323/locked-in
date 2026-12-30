@@ -79,7 +79,7 @@ bool poseArm(StepRun& run, const std::string& arguments) {
     if (numbers.size() < kJointCount) return false;
     Pose typed;
     std::copy(numbers.begin(), numbers.begin() + kJointCount, typed.begin());
-    setPose(run.handles.state.arm, poseFromDegrees(typed), run.handles.armWithoutPhysics);
+    setPose(run.handles.state.controls.arm, poseFromDegrees(typed), run.handles.armWithoutPhysics);
     return true;
 }
 
@@ -203,7 +203,7 @@ bool dragBetween(StepRun& run, const std::string& arguments) {
 bool dragGripperTarget(StepRun& run, const std::string& arguments) {
     const std::vector<double> numbers = numbersIn(arguments);
     const StateSources& state = run.handles.state;
-    const std::optional<ScreenPoint> targetAt = targetOnScreen(state.target, state.camera, state.currentView());
+    const std::optional<ScreenPoint> targetAt = targetOnScreen(state.target, state.controls.camera, state.currentView());
     if (numbers.size() < 2 || !targetAt) return false;
     startDrag(run, {{targetAt->x, targetAt->y}, {targetAt->x + numbers[0], targetAt->y + numbers[1]}});
     return true;
@@ -245,7 +245,7 @@ bool dragPart(StepRun& run, const std::string& arguments) {
     Point move;
     if (!(in >> name >> move.x >> move.y)) return false;
     const StateSources& state = run.handles.state;
-    const std::vector<Part>& parts = state.editor.layout().parts;
+    const std::vector<Part>& parts = state.controls.editor.layout().parts;
     const auto part = std::find_if(parts.begin(), parts.end(), [&](const Part& known) { return known.name == name; });
     return part != parts.end() && dragFrom(run, nearestVisiblePoint(*part, state.viewOfScene()), move);
 }
@@ -256,7 +256,7 @@ bool movePart(StepRun& run, const std::string& arguments) {
     double x = 0, y = 0;
     if (!(in >> name >> x >> y)) return false;
     const StateSources& state = run.handles.state;
-    const std::vector<Part>& parts = state.editor.layout().parts;
+    const std::vector<Part>& parts = state.controls.editor.layout().parts;
     const auto part = std::find_if(parts.begin(), parts.end(), [&](const Part& known) { return known.name == name; });
     if (part == parts.end()) return false;
     const ViewOfScene view = state.viewOfScene();
@@ -273,9 +273,9 @@ bool movePart(StepRun& run, const std::string& arguments) {
 bool liftPickedPart(StepRun& run, const std::string& arguments) {
     const ParsedNumber upPoints = firstNumberIn(arguments);
     const StateSources& state = run.handles.state;
-    const Part* const picked = state.editor.selected();
+    const Part* const picked = state.controls.editor.selected();
     if (!upPoints.isValid || !picked) return false;
-    for (const NamedHandle& handle : handlesOnScreen(state.menu.inHand, state.editor, state.viewOfScene())) {
+    for (const NamedHandle& handle : handlesOnScreen(state.menu.inHand, state.controls.editor, state.viewOfScene())) {
         if (handle.name == "+z") return dragFrom(run, Point{handle.at.x, handle.at.y}, {0, -upPoints.value});
     }
     return false;
@@ -286,8 +286,8 @@ bool pointAt(StepRun& run, const std::string& arguments) {
     run.scripted.restsAt.reset();
     if (numbers.size() < 3) return arguments.empty();
     const StateSources& state = run.handles.state;
-    const Vec3 inRoom{numbers[0] / 100, numbers[1] / 100, state.editor.layout().floorZ + numbers[2] / 100};
-    const std::optional<ScreenPoint> at = state.camera.project(inRoom, state.currentView());
+    const Vec3 inRoom{numbers[0] / 100, numbers[1] / 100, state.controls.editor.layout().floorZ + numbers[2] / 100};
+    const std::optional<ScreenPoint> at = state.controls.camera.project(inRoom, state.currentView());
     if (!at) return false;
     run.scripted.restsAt = Point{at->x, at->y};
     return true;
@@ -303,7 +303,7 @@ bool dragHandle(StepRun& run, const std::string& arguments) {
     Point move;
     const StateSources& state = run.handles.state;
     if (!(in >> name >> move.x >> move.y)) return false;
-    for (const NamedHandle& handle : handlesOnScreen(state.menu.inHand, state.editor, state.viewOfScene())) {
+    for (const NamedHandle& handle : handlesOnScreen(state.menu.inHand, state.controls.editor, state.viewOfScene())) {
         if (handle.name == name) return dragFrom(run, Point{handle.at.x, handle.at.y}, move);
     }
     return false;

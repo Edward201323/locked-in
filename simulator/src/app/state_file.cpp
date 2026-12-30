@@ -80,7 +80,7 @@ void writeMenu(std::ostream& out, const StateSources& from, double now) {
     out << "status=" << menu.shownStatus.text << "\n";
     out << "status_is_warning=" << menu.shownStatus.isWarning << "\n";
     out << "following=" << menu.shownActivity << "\n";
-    out << "toast=" << messageOverView(menu, from.toast, now).text << "\n";
+    out << "toast=" << messageOverView(menu, from.controls.toast, now).text << "\n";
     out << "controls=";
     ListSeparator separator;
     for (const std::string& control : from.ui.labelsOnScreen()) {
@@ -132,29 +132,29 @@ void writePlaybackAndRecording(std::ostream& out, const ArmSession& session, dou
 void writeArm(std::ostream& out, const StateSources& from) {
     const ArmSession& session = from.session;
     const ScreenPoint notShown{-1, -1, 0};
-    const ScreenPoint targetAt = targetOnScreen(from.target, from.camera, from.currentView()).value_or(notShown);
-    const Part* const chosen = from.hand.chosen();
-    const bool hasJob = chosen && (from.hand.movedBy() == ArmInHand::MovedBy::Job || from.physics.jobs.isPlaying(chosen->id));
-    const std::optional<std::vector<double>> ledTo = hasJob ? from.physics.jointsLedTo(chosen->id) : std::nullopt;
-    const bool sessionLeads = from.hand.movedBy() == ArmInHand::MovedBy::Session;
-    const Sliders& sliders = from.hand.sliders();
-    out << "have_ranges=" << (sliders.ready && from.hand.slidersUsable()) << "\n";
+    const ScreenPoint targetAt = targetOnScreen(from.target, from.controls.camera, from.currentView()).value_or(notShown);
+    const Part* const chosen = from.controls.hand.chosen();
+    const bool hasJob = chosen && (from.controls.hand.movedBy() == ArmInHand::MovedBy::Job || from.controls.physics.jobs.isPlaying(chosen->id));
+    const std::optional<std::vector<double>> ledTo = hasJob ? from.controls.physics.jointsLedTo(chosen->id) : std::nullopt;
+    const bool sessionLeads = from.controls.hand.movedBy() == ArmInHand::MovedBy::Session;
+    const Sliders& sliders = from.controls.hand.sliders();
+    out << "have_ranges=" << (sliders.ready && from.controls.hand.slidersUsable()) << "\n";
     writePose(out, "slider_goal", sliders.goal);
     writePose(out, "slider_low", sliders.low);
     writePose(out, "slider_high", sliders.high);
-    writePose(out, "led_pose", sessionLeads ? session.screenArm.arm.pose : ledTo ? armWith(from.arm, *ledTo).pose : from.hand.pose());
+    writePose(out, "led_pose", sessionLeads ? session.screenArm.arm.pose : ledTo ? armWith(from.controls.arm, *ledTo).pose : from.controls.hand.pose());
     writePose(out, "rest_pose", session.screenArm.restPose);
     out << "ik_shown=" << from.target.shown << "\n";
     out << "ik_grabbed=" << from.target.grabbed << "\n";
     out << "ik_miss=" << from.target.missDistance << "\n";
     writePoint(out, "ik_target", from.target.position);
     out << "ik_ball_at=" << targetAt.x << " " << targetAt.y << "\n";
-    const std::vector<Mat4> linkPoses = forwardKinematics(from.arm.robot, from.armOnScreen.modelJoints);
-    const std::optional<double> depth = from.collision.surfacePenetrationMetres(linkPoses);
+    const std::vector<Mat4> linkPoses = forwardKinematics(from.controls.arm.robot, from.controls.armOnScreen.modelJoints);
+    const std::optional<double> depth = from.controls.collision.surfacePenetrationMetres(linkPoses);
     out << "arm_depth=";
     if (depth) out << *depth;
     out << "\n";
-    const ArmCollision& ownWay = chosen && chosen->followsArm ? from.hand.collision() : from.collision;
+    const ArmCollision& ownWay = chosen && chosen->followsArm ? from.controls.hand.collision() : from.controls.collision;
     out << "self_depth=" << -ownWay.nearestParts(linkPoses).distanceMetres << "\n";
     out << "supply_now=" << session.motors.supplyVolts << "\n";
     out << "supply_lowest=" << session.motors.lowestSupplyVolts << "\n";
@@ -176,19 +176,19 @@ void writeViewpoint(std::ostream& out, const std::string& prefix, const Viewpoin
 }
 
 void writeView(std::ostream& out, const StateSources& from) {
-    out << "style=" << from.renderer.style() << "\n";
+    out << "style=" << from.controls.renderer.style() << "\n";
     out << "menu_open=" << from.menu.open << "\n";
     out << "shown=" << sectionName(from.menu.section) << "\n";
     out << "view_width=" << from.currentView().width << "\n";
-    const std::vector<Part>& parts = from.editor.layout().parts;
-    out << "table_grid=" << hasGridOnFirstTable(from.editor.layout()) << "\n";
+    const std::vector<Part>& parts = from.controls.editor.layout().parts;
+    out << "table_grid=" << hasGridOnFirstTable(from.controls.editor.layout()) << "\n";
     out << "grids=";
     for (const Part& part : parts) out << (part.hasGrid ? part.name + "|" : "");
     out << "\n";
-    out << "light=" << studio::lightRigs()[from.lightRig].name << "\n";
-    writeViewpoint(out, "", from.camera.viewpoint());
-    out << "gliding=" << from.camera.gliding() << "\n";
-    out << "from_wrist=" << from.camera.looksFromWrist() << "\n";
+    out << "light=" << studio::lightRigs()[from.controls.lightRig].name << "\n";
+    writeViewpoint(out, "", from.controls.camera.viewpoint());
+    out << "gliding=" << from.controls.camera.gliding() << "\n";
+    out << "from_wrist=" << from.controls.camera.looksFromWrist() << "\n";
 }
 
 const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};
@@ -205,7 +205,7 @@ void writePart(std::ostream& out, const Part& part, double floorZ) {
 void writeHandles(std::ostream& out, const StateSources& from) {
     out << "handles=";
     if (scenePageIsShown(from.menu)) {
-        for (const NamedHandle& handle : handlesOnScreen(from.menu.inHand, from.editor, from.viewOfScene())) {
+        for (const NamedHandle& handle : handlesOnScreen(from.menu.inHand, from.controls.editor, from.viewOfScene())) {
             out << handle.name << " " << handle.at.x << " " << handle.at.y << "|";
         }
     }
@@ -220,7 +220,7 @@ void writeMaterial(std::ostream& out, const Part& part) {
 }
 
 void writeScene(std::ostream& out, const StateSources& from) {
-    const SceneEditor& editor = from.editor;
+    const SceneEditor& editor = from.controls.editor;
     const SceneLayout& layout = editor.layout();
     out << "scene=" << editor.sceneName() << "\n";
     out << "scene_unsaved=" << editor.hasUnsavedChanges() << "\n";
@@ -337,18 +337,18 @@ void writeTouches(std::ostream& out, const TouchesShown& touches, const SceneEdi
 
 void writeMotorLoads(std::ostream& out, const StateSources& from) {
     out << "motor_loads=";
-    const Part* const follower = from.editor.layout().arm();
-    const std::vector<double> loads = follower ? from.physics.motorLoadsOf(follower->id) : std::vector<double>{};
-    for (const ArmToModelJoint& map : from.arm.jointMaps) {
+    const Part* const follower = from.controls.editor.layout().arm();
+    const std::vector<double> loads = follower ? from.controls.physics.motorLoadsOf(follower->id) : std::vector<double>{};
+    for (const ArmToModelJoint& map : from.controls.arm.jointMaps) {
         if (!loads.empty()) out << loads[map.modelJoint] * 100 << " ";
     }
     out << "\n";
 }
 
 void writePhysics(std::ostream& out, const StateSources& from) {
-    const ScenePhysics& physics = from.physics;
+    const ScenePhysics& physics = from.controls.physics;
     out << "physics=" << (physics.isWaiting() ? "waiting" : physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
-    const WorldPlayer& player = from.player;
+    const WorldPlayer& player = from.controls.player;
     const char* const kHow[] = {"replay", "run_again", "film"};
     out << "recorded_world=" << (player.isOpening() ? "opening" : player.isShown() ? kHow[static_cast<int>(player.how())] : "none") << "\n";
     out << "recorded_world_name=" << player.nameOfShown() << "\nrecorded_world_seconds=" << player.shownSeconds() << "\n";
@@ -360,55 +360,55 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     writePlaces(out, from.sceneItems);
     writeOpenings(out, from.sceneItems);
     writeControlSettings(out, from.sceneItems);
-    writePose(out, "arm_pose", from.armOnScreen.pose);
+    writePose(out, "arm_pose", from.controls.armOnScreen.pose);
     out.precision(usual);
-    writeTouches(out, from.touches, from.editor);
+    writeTouches(out, from.controls.touches, from.controls.editor);
     writeMotorLoads(out, from);
 }
 
 void writeJobs(std::ostream& out, const StateSources& from) {
     const char* const kNames[] = {"hold_still", "sliders", "recording"};
     const char* const kMovers[] = {"nothing", "session", "job", "placing"};
-    const ArmJobs& jobs = from.physics.jobs;
-    const Part* const chosen = from.hand.chosen();
-    out << "chosen_arm=" << (chosen ? chosen->name : "") << "\nchosen_moved_by=" << nameOf(from.hand.movedBy(), kMovers) << "\n";
-    out << "chosen_usable=" << from.hand.slidersUsable() << "\n";
-    out << "chosen_moving=" << from.hand.isMoving() << "\n";
-    writePose(out, "chosen_pose", from.hand.pose());
+    const ArmJobs& jobs = from.controls.physics.jobs;
+    const Part* const chosen = from.controls.hand.chosen();
+    out << "chosen_arm=" << (chosen ? chosen->name : "") << "\nchosen_moved_by=" << nameOf(from.controls.hand.movedBy(), kMovers) << "\n";
+    out << "chosen_usable=" << from.controls.hand.slidersUsable() << "\n";
+    out << "chosen_moving=" << from.controls.hand.isMoving() << "\n";
+    writePose(out, "chosen_pose", from.controls.hand.pose());
     out << "jobs_on=" << jobs.areOn() << "\njobs_seconds=" << jobs.seconds();
     const ArmJobs::Position longest = jobs.positionInLongest().value_or(ArmJobs::Position{});
-    out << "\njobs_at=" << longest.seconds << "\njobs_total=" << longest.total << "\njobs_going=" << from.physics.isGoing() << "\njobs=";
+    out << "\njobs_at=" << longest.seconds << "\njobs_total=" << longest.total << "\njobs_going=" << from.controls.physics.isGoing() << "\njobs=";
     ListSeparator separator;
-    for (const Part& part : from.editor.layout().parts) {
+    for (const Part& part : from.controls.editor.layout().parts) {
         if (!part.robot) continue;
         out << separator.next() << part.name << ":" << nameOf(part.job.kind, kNames) << ":" << part.job.recording;
     }
     out << "\nloops=";
     separator = {};
-    for (const Part& part : from.editor.layout().parts) {
+    for (const Part& part : from.controls.editor.layout().parts) {
         if (!part.robot || !part.job.loops) continue;
         out << separator.next() << part.name;
     }
     out << "\narm_poses=";
     separator = {};
-    for (const Part& part : from.editor.layout().parts) {
+    for (const Part& part : from.controls.editor.layout().parts) {
         if (!part.robot) continue;
-        const auto now = from.physics.robotJoints().find(part.id);
-        const std::vector<double>& joints = part.followsArm ? from.armOnScreen.modelJoints : now != from.physics.robotJoints().end() ? now->second : part.joints;
+        const auto now = from.controls.physics.robotJoints().find(part.id);
+        const std::vector<double>& joints = part.followsArm ? from.controls.armOnScreen.modelJoints : now != from.controls.physics.robotJoints().end() ? now->second : part.joints;
         out << separator.next() << part.name << ":";
-        for (int k = 0; k < kJointCount; ++k) out << (k ? " " : "") << poseValueFor(from.arm, k, joints);
+        for (int k = 0; k < kJointCount; ++k) out << (k ? " " : "") << poseValueFor(from.controls.arm, k, joints);
     }
     out << "\n";
 }
 
 void writeGrab(std::ostream& out, const StateSources& from) {
-    const Part* const chosen = from.hand.chosen();
-    const Grabbing* const grabbing = chosen ? from.physics.grabbingOf(chosen->id) : nullptr;
-    const Part* const thing = grabbing ? from.editor.layout().find(grabbing->thing) : nullptr;
+    const Part* const chosen = from.controls.hand.chosen();
+    const Grabbing* const grabbing = chosen ? from.controls.physics.grabbingOf(chosen->id) : nullptr;
+    const Part* const thing = grabbing ? from.controls.editor.layout().find(grabbing->thing) : nullptr;
     out << "grab=" << wordsFor(grabbing ? grabbing->grab.doing() : Grab::Doing::Nothing) << "\n";
     out << "grab_thing=" << (thing ? thing->name : "") << "\n";
-    out << "grab_at_work=" << from.grabber.isAtWork() << "\n";
-    out << "grab_why_not=" << from.grabber.whyNot(from.menu.moveRealArm) << "\n";
+    out << "grab_at_work=" << from.controls.grabber.isAtWork() << "\n";
+    out << "grab_why_not=" << from.controls.grabber.whyNot(from.menu.moveRealArm) << "\n";
 }
 
 void writeStats(std::ostream& out, const StateSources& from) {
@@ -423,8 +423,8 @@ void writeStats(std::ostream& out, const StateSources& from) {
     writePose(out, "last_sample", from.armWithoutPhysics.pose);
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
-    out << "filming=" << from.captures.video.filming() << "\n";
-    out << "video_pictures=" << from.captures.video.frames() << "\n";
+    out << "filming=" << from.controls.captures.video.filming() << "\n";
+    out << "video_pictures=" << from.controls.captures.video.frames() << "\n";
 }
 
 void writeTracing(std::ostream& out, const Progress* progress, const TracedViews& tracedViews) {
@@ -467,5 +467,5 @@ void writeState(std::ostream& out, const StateSources& from) {
     writeJobs(out, from);
     writeGrab(out, from);
     writeStats(out, from);
-    writeTracing(out, from.renderer.progress(), from.tracedViews);
+    writeTracing(out, from.controls.renderer.progress(), from.tracedViews);
 }
