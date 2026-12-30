@@ -41,6 +41,15 @@ std::string numbered(const std::string& name, int number) {
     return name.substr(0, kLongestSavedName - ending.size()) + ending;
 }
 
+fs::path unfinishedNameOf(const fs::path& path) {
+    return path.parent_path() / (kUnfinishedStart + path.filename().string());
+}
+
+void markAsSavedNow(const fs::path& world) {
+    std::error_code ignored;
+    fs::last_write_time(world / kSceneFile, fs::file_time_type::clock::now(), ignored);
+}
+
 using Bring = std::function<bool(const fs::path& from, const fs::path& to, std::string& error)>;
 
 bool bringAsManyRecordingsAsPossible(const fs::path& from, const fs::path& to, const Bring& bring, std::string& error) {
@@ -63,7 +72,7 @@ bool bringAsManyRecordingsAsPossible(const fs::path& from, const fs::path& to, c
 }
 
 bool copyRecording(const fs::path& from, const fs::path& to, std::string& error) {
-    const fs::path unfinished = to.parent_path() / (kUnfinishedStart + to.filename().string());
+    const fs::path unfinished = unfinishedNameOf(to);
     std::error_code failed, ignored;
     copyFileKeepingItsTime(from, unfinished, failed);
     if (failed) error = failed.message();
@@ -82,12 +91,12 @@ bool renameWithoutReplacing(const fs::path& from, const fs::path& to, std::strin
 }
 
 bool copyWorld(const fs::path& from, const fs::path& to, const std::atomic<bool>& cancelled, std::string& error) {
-    const fs::path unfinished = to.parent_path() / (kUnfinishedStart + to.filename().string());
+    const fs::path unfinished = unfinishedNameOf(to);
     std::error_code failed, ignored;
-    fs::remove_all(unfinished, ignored);  // Of a copy that was broken off.
+    fs::remove_all(unfinished, ignored);
     const bool isCopied = copyAllIn(from, unfinished, cancelled, failed);
     if (failed) error = failed.message();
-    fs::last_write_time(unfinished / kSceneFile, fs::file_time_type::clock::now(), ignored);  // The one saved last.
+    markAsSavedNow(unfinished);
     if (isCopied && renameWithoutReplacing(unfinished, to, error)) return true;
     fs::remove_all(unfinished, ignored);
     return false;

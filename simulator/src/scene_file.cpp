@@ -25,6 +25,7 @@
 namespace {
 const int kVersion = 3;
 const int kFirstVersionWithMaterials = 3;
+const PartMaterial& kTableMaterialBeforeFilesNamedIt = kTableTop;
 const char* const kMeshFileStart = "part-";
 const char* const kMeshFileEnd = ".stl";
 const size_t kMostBytesInSceneFile = 1000000;
@@ -342,6 +343,21 @@ Opening controlFrom(Attributes& attributes) {
 const Range kPlaceBeyondMenu{-5, 5};
 const Range kUpBeyondMenu{0, 10};
 
+void readRobot(const tinyxml2::XMLElement& element, Attributes& attributes, const Reading& reading, Part& part) {
+    const size_t jointCount = reading.robot->foldedJoints.size();
+    part.robot = reading.robot;
+    part.followsArm = attributes.flag("follows_arm");
+    if (!part.followsArm || element.Attribute("joints")) part.joints = jointsFrom(attributes, "joints", jointCount);
+    if (element.Attribute("motor_goals")) part.motorGoals = jointsFrom(attributes, "motor_goals", jointCount);
+    const bool isFromBeforeLooseRobots = !element.Attribute("anchored");
+    part.isAnchored = isFromBeforeLooseRobots || attributes.flag("anchored");
+    const bool isFromBeforeColoredRobots = !element.Attribute("painted");
+    part.isPainted = !isFromBeforeColoredRobots && attributes.flag("painted");
+    if (!isFromBeforeColoredRobots) part.color = colorFrom(attributes);
+    if (element.Attribute("job")) part.job = jobFrom(attributes);
+    if (element.Attribute("loop")) part.job.loops = attributes.flag("loop");
+}
+
 Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading& reading, std::string& file,
               std::string& trouble) {
     Part part;
@@ -356,19 +372,9 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.upMetres = attributes.number(reading.version == 1 ? "lift" : "up", kUpBeyondMenu);
     part.turnDegrees = attributes.vector(kTurnNames, kTurnDegrees);
     giveUsualMaterial(part);
-    if (part.shape == PartShape::Table) makeOf(part, kTableTop);  // As all tables were before files said so.
+    if (part.shape == PartShape::Table) makeOf(part, kTableMaterialBeforeFilesNamedIt);
     if (part.shape == PartShape::Robot) {
-        part.robot = reading.robot;
-        part.followsArm = attributes.flag("follows_arm");
-        if (!part.followsArm || element.Attribute("joints")) part.joints = jointsFrom(attributes, "joints", reading.robot->foldedJoints.size());
-        if (element.Attribute("motor_goals")) part.motorGoals = jointsFrom(attributes, "motor_goals", reading.robot->foldedJoints.size());
-        const bool isFromBeforeLooseRobots = !element.Attribute("anchored");
-        part.isAnchored = isFromBeforeLooseRobots || attributes.flag("anchored");
-        const bool isFromBeforeColoredRobots = !element.Attribute("painted");
-        part.isPainted = !isFromBeforeColoredRobots && attributes.flag("painted");
-        if (!isFromBeforeColoredRobots) part.color = colorFrom(attributes);
-        if (element.Attribute("job")) part.job = jobFrom(attributes);
-        if (element.Attribute("loop")) part.job.loops = attributes.flag("loop");
+        readRobot(element, attributes, reading, part);
         return part;
     }
     if (part.shape == PartShape::Stl) file = attributes.text("file");
@@ -405,7 +411,7 @@ void addArmOnTableOfVersion1(const tinyxml2::XMLElement& element, const Reading&
     Attributes attributes(element, "the table", trouble);
     for (Part& part : layout.parts) {
         if (part.shape != PartShape::Table) continue;
-        makeOf(part, kTableTop);
+        makeOf(part, kTableMaterialBeforeFilesNamedIt);
         part.hasGrid = reading.hadGridOnTables;
         part.sizeMetres = sizeFrom(attributes, part);
         part.xMetres = attributes.number("x", kPlaceBeyondMenu);

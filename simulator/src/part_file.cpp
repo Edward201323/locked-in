@@ -58,6 +58,11 @@ std::string troubleOfSize(const std::string& beginning, size_t size) {
     return "";
 }
 
+void cutOffNotesAfterTriangles(std::string& data) {
+    const std::optional<BinaryStl> binary = binaryStlWith(data, data.size());
+    if (binary && data.size() > binary->bytesPromised) data.resize(binary->bytesPromised);
+}
+
 std::string readTrouble(const std::filesystem::path& path, std::string& data) {
     size_t size = 0;
     const std::string trouble = troubleBeforeReading(path, size);
@@ -71,10 +76,7 @@ std::string readTrouble(const std::filesystem::path& path, std::string& data) {
     data.resize(size);
     file.read(&data[alreadyRead], static_cast<std::streamsize>(size - alreadyRead));
     data.resize(alreadyRead + static_cast<size_t>(file.gcount()));
-    if (const std::optional<BinaryStl> binary = binaryStlWith(data, data.size())) {
-        // Some programs write notes of their own at the end.
-        if (data.size() > binary->bytesPromised) data.resize(binary->bytesPromised);
-    }
+    cutOffNotesAfterTriangles(data);
     return "";
 }
 

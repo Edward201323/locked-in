@@ -114,7 +114,8 @@ Mesh makeRoundedSlab(Vec3 size, double cornerRadius, double edgeRadius) {
     for (int place = 0; place < kPlaces; ++place) {
         addTriangle(mesh, {{0, 0, size.z / 2}, {0, 0, 1}}, at(ringsFromTop.front(), place), at(ringsFromTop.front(), place + 1));
         for (size_t i = 0; i + 1 < ringsFromTop.size(); ++i) {
-            addQuad(mesh, at(ringsFromTop[i + 1], place), at(ringsFromTop[i + 1], place + 1), at(ringsFromTop[i], place + 1), at(ringsFromTop[i], place));
+            const Ring &above = ringsFromTop[i], &below = ringsFromTop[i + 1];
+            addQuad(mesh, at(below, place), at(below, place + 1), at(above, place + 1), at(above, place));
         }
         addTriangle(mesh, {{0, 0, -size.z / 2}, {0, 0, -1}}, at(ringsFromTop.back(), place + 1), at(ringsFromTop.back(), place));
     }
@@ -216,7 +217,8 @@ Mesh makeBin(Vec3 size, double wall, double cornerRadius, double edgeRadius) {
 
 Mesh joined(const std::vector<std::pair<Mesh, Mat4>>& meshes) {
     Mesh all;
-    all.low = {1e300, 1e300, 1e300}, all.high = all.low * -1;
+    all.low = {1e300, 1e300, 1e300};
+    all.high = all.low * -1;
     for (const auto& [mesh, place] : meshes) {
         const Vec3 origin = transformPoint(place, {});
         for (size_t v = 0; v < mesh.vertices.size(); v += kFloatsPerVertex) {
@@ -226,7 +228,8 @@ Mesh joined(const std::vector<std::pair<Mesh, Mat4>>& meshes) {
             for (double value : {position.x, position.y, position.z, normal.x, normal.y, normal.z}) {
                 all.vertices.push_back(static_cast<float>(value));
             }
-            all.low = minPerAxis(all.low, position), all.high = maxPerAxis(all.high, position);
+            all.low = minPerAxis(all.low, position);
+            all.high = maxPerAxis(all.high, position);
         }
     }
     return all;

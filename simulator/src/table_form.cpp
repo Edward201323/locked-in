@@ -20,8 +20,10 @@ double depthInBlock(const TableForm::Block& block, Vec3 point) {
 
 TableForm tableFormOf(Vec3 size) {
     if (size.z < kLowestOpenTableMetres) return {{size, {}}, {}};
-    const double shortest = std::min(size.x, size.y);  // A tiny table has thinner legs, so that there is still room between them.
-    const double leg = std::min(kLegMetres, 0.2 * shortest), fromEdge = std::min(kLegsFromEdgeMetres, 0.15 * shortest);
+    const double kThickestLegOfTinyTable = 0.2, kFarthestLegFromEdgeOfTinyTable = 0.15;
+    const double shortest = std::min(size.x, size.y);
+    const double leg = std::min(kLegMetres, kThickestLegOfTinyTable * shortest);
+    const double fromEdge = std::min(kLegsFromEdgeMetres, kFarthestLegFromEdgeOfTinyTable * shortest);
     const double frameWidth = leg * kFrameWidthMetres / kLegMetres;
     const double high = size.z / 2, underside = high - kTopMetres, legLength = underside + high;
     const double legX = size.x / 2 - fromEdge - leg / 2, legY = size.y / 2 - fromEdge - leg / 2;
