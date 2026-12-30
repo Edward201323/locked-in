@@ -24,7 +24,7 @@ Control control(const ControlForm& form, const Material& material, double resist
         case ControlKind::Button: {
             const double preload = kPreloadOfButton * resistance;
             hinge.spring.push = -preload - massOf(plan.moving.pieces).kg * kEarthGravity;
-            hinge.spring.perAngle = -(resistance - preload) / form.onAboveAngle;
+            hinge.spring.perAngle = -(resistance - preload) / form.turnsOnAbove;
             hinge.friction.perSpeed = -hinge.spring.perAngle * kSettleSeconds;
             break;
         }

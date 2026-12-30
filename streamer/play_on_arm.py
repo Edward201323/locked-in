@@ -33,7 +33,7 @@ PLAY_DEGREES_PER_SECOND = 120
 GLIDE_DEGREES_PER_SECOND = 45
 FOLD_DEGREES_PER_SECOND = 30
 RETURN_DEGREES_PER_SECOND = 60
-ARRIVE_SPEED = 10
+ARRIVE_DEGREES_PER_SECOND = 10
 MARGIN_TICKS = 20
 REST_TOLERANCE_TICKS = round(6 * TICKS_PER_DEGREE)
 FAR_START_TICKS = round(15 * TICKS_PER_DEGREE)
@@ -467,7 +467,7 @@ def retrace_home(driver: Driver, track: list[list[int]], index: int, stop: StopR
         steps += 1
         degrees_left = farthest(pose, home) / TICKS_PER_DEGREE
         ease_in = min(1, steps / (CONTROL_HZ / 2))
-        max_step = step_for(min(driver.return_speed(), ARRIVE_SPEED + 2 * degrees_left) * ease_in)
+        max_step = step_for(min(driver.return_speed(), ARRIVE_DEGREES_PER_SECOND + 2 * degrees_left) * ease_in)
         while index > 0 and (pose == pose_without_pushing(index) or farthest(pose_without_pushing(index - 1), pose) <= max_step):
             index -= 1
             pushed_side = [pushed if side(goal, position) == pushed else 0 for goal, position, pushed in zip(track[index], start, pushed_side)]

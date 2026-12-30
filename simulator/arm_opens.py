@@ -77,7 +77,7 @@ def where_handle_is(shape: str, size, handle_at, turn: float, hinge: str = "righ
     return float(handle_at[0] - handle_from_middle[0]), float(handle_at[1] - handle_from_middle[1])
 
 
-def fingertips(pose) -> tuple:
+def fingertip_frame(pose) -> tuple:
     gripper = check_fk.link_poses([*pose, GRIPPER_AROUND_BAR])["gripper_link"]
     rotation = gripper[:3, :3]
     between_tips = gripper[:3, 3] + rotation @ BETWEEN_FINGERTIPS_IN_GRIPPER
@@ -96,7 +96,7 @@ def pose_at_handle(thing: Thing, opened: float, distance_before: float, gripper:
     )
 
     def errors(pose):
-        between_tips, pointing, opening_direction = fingertips(pose)
+        between_tips, pointing, opening_direction = fingertip_frame(pose)
         distance = between_tips + opening_direction * gap_to_fixed_finger + pointing * distance_before - bar
         tilt_error = math.asin(max(-1, min(1, pointing[2]))) - tilt
         return [*(10 * distance), tilt_error, opening_direction @ along_bar]
@@ -116,7 +116,7 @@ def motor_goals(pose, gripper: float, force_by_fingers=None) -> list[float]:
         for joint in range(5):
             turned = list(pose)
             turned[joint] += tiny_turn
-            fingers_moved = fingertips(turned)[0] - fingertips(pose)[0]
+            fingers_moved = fingertip_frame(turned)[0] - fingertip_frame(pose)[0]
             torques[joint] += force_by_fingers @ fingers_moved / math.radians(tiny_turn)
     goals = [
         value + FULL_TORQUE_LAG_DEGREES * torque / stall_torque

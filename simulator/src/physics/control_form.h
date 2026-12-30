@@ -24,7 +24,7 @@ struct ControlForm {
     Pose hinge;
     bool slides = false;
     double lowest = 0, highest = 0;
-    double onAboveAngle = 0;
+    double turnsOnAbove = 0;
     double lever = 0;
 };
 

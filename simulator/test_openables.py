@@ -789,7 +789,7 @@ def check_is_opened(check, name: str, thing: arm_opens.Thing, states: list, at_l
         if 0.1 * whole < share and pose_in_degrees(state)[5] < 0.06
     ]
     away = [
-        math.dist(openings_by_name(state)[name].of(bar), 100 * arm_opens.fingertips(pose_in_degrees(state)[:5])[0])
+        math.dist(openings_by_name(state)[name].of(bar), 100 * arm_opens.fingertip_frame(pose_in_degrees(state)[:5])[0])
         for state in while_it_opens
     ]
     half_a_bar_cm = 2.5

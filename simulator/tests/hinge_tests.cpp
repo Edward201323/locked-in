@@ -75,10 +75,10 @@ struct Chain {
         }
         return sum;
     }
-    Pose hingeSeenFromA(int i) const { return world.pose(hingePlans[i].bodyA) * hingePlans[i].hingeInA; }
-    Pose hingeSeenFromB(int i) const { return world.pose(hingePlans[i].bodyB) * hingePlans[i].hingeInB; }
-    double openingMetres(int i) const { return length(hingeSeenFromB(i).position - hingeSeenFromA(i).position); }
-    double tiltRadians(int i) const { return length(cross(mat3Of(hingeSeenFromB(i).turn).z, mat3Of(hingeSeenFromA(i).turn).z)); }
+    Pose hingeInWorldFromA(int i) const { return world.pose(hingePlans[i].bodyA) * hingePlans[i].hingeInA; }
+    Pose hingeInWorldFromB(int i) const { return world.pose(hingePlans[i].bodyB) * hingePlans[i].hingeInB; }
+    double openingMetres(int i) const { return length(hingeInWorldFromB(i).position - hingeInWorldFromA(i).position); }
+    double tiltRadians(int i) const { return length(cross(mat3Of(hingeInWorldFromB(i).turn).z, mat3Of(hingeInWorldFromA(i).turn).z)); }
 };
 
 Chain rodsInARow(const std::vector<double>& kilograms, double length, bool alternatesAxes, double angle,

@@ -199,7 +199,7 @@ void testButtonForce() {
     double farthestOff = 0;
     for (const PartMaterial& material : {kPlastic, kMetal}) {
         for (const ControlCase& each : everySizeAndResistance(ControlKind::Button, material)) {
-            const double preload = each.resistance / 2, stiffness = preload / each.form.onAboveAngle;
+            const double preload = each.resistance / 2, stiffness = preload / each.form.turnsOnAbove;
             for (double share : {0.45, 0.6, 0.8, 0.97, 1.03, 1.2, 2.0}) {
                 World world(kAlwaysAwake);
                 const ControlInWorld thing = addControl(world, each.plan, {}, Motion::Still);

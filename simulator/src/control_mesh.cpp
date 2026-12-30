@@ -56,12 +56,12 @@ Mesh makeControlLight(const ControlForm& form) {
 
 std::vector<ControlLight> lightsOf(const ControlForm& form) {
     const double top = form.base.size.z / 2 + kProud;
-    if (form.kind != ControlKind::Knob) return {{{0, 0, top}, form.onAboveAngle}};
+    if (form.kind != ControlKind::Knob) return {{{0, 0, top}, form.turnsOnAbove}};
     std::vector<ControlLight> lights;
     const double away = form.moving.size.x / 2 + kDotsFromKnob;
     for (int i = 0; i < kDotsOfKnob; ++i) {
         const double angle = form.highest * i / (kDotsOfKnob - 1), at = kPointerAtZero - angle;
-        lights.push_back({{away * std::cos(at), away * std::sin(at), top}, std::max(form.onAboveAngle, angle - kLitBeforeDot)});
+        lights.push_back({{away * std::cos(at), away * std::sin(at), top}, std::max(form.turnsOnAbove, angle - kLitBeforeDot)});
     }
     return lights;
 }

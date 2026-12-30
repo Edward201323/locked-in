@@ -490,7 +490,7 @@ def play_a_whole_recording(rec, track, glide, targets):
         max(outward) <= play_on_arm.step_for(play_on_arm.PLAY_DEGREES_PER_SECOND)
         and max(back) <= play_on_arm.step_for(play_on_arm.RETURN_DEGREES_PER_SECOND)
     )
-    assert max(back[-5:]) <= play_on_arm.step_for(play_on_arm.ARRIVE_SPEED + 6)
+    assert max(back[-5:]) <= play_on_arm.step_for(play_on_arm.ARRIVE_DEGREES_PER_SECOND + 6)
     error = max(
         abs(a - b)
         for k, pose in enumerate(bus.sent[glide : glide + 270])
