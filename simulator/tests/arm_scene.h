@@ -12,8 +12,6 @@
 #include "physics/world.h"
 #include "unit_testing.h"
 
-// The real arm's files as the tests of the physics take them, and a world with it.
-
 using physics::BodyPlan;
 using physics::Motion;
 using physics::Touch;
@@ -60,7 +58,6 @@ inline std::vector<double> modelAngles(const std::vector<double>& degrees) {
     return angles;
 }
 
-// The arm on the floor, anchored or loose.
 struct ArmScene {
     World world;
     ArmInWorld arm;
@@ -95,10 +92,9 @@ struct ArmScene {
     }
 };
 
-// A recording.
 struct Sample {
     double seconds;
-    std::vector<double> angles;  // Of the model.
+    std::vector<double> angles;
 };
 
 inline std::vector<Sample> samplesOf(const std::string& path) {
@@ -118,7 +114,6 @@ inline std::vector<Sample> samplesOf(const std::string& path) {
     return samples;
 }
 
-// Between two samples it goes evenly.
 inline std::vector<double> anglesAt(const std::vector<Sample>& samples, double seconds) {
     const auto next = std::upper_bound(samples.begin(), samples.end(), seconds,
                                        [](double wanted, const Sample& sample) { return wanted < sample.seconds; });
