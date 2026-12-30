@@ -56,6 +56,16 @@ private:
         Vec3 thingAt;
         std::vector<double> above;
     };
+    struct Reach {
+        Grasp grasp;
+        std::vector<double> there;
+        double seconds;
+    };
+    struct Held {
+        const Pieces& thing;
+        const Pieces& others;
+        physics::Pose hand;
+    };
     struct Free {
         const Pieces& others;
         const Pieces& thing;
@@ -63,6 +73,7 @@ private:
     };
 
     std::string planTake(const GrabScene& scene, const std::vector<double>& joints);
+    std::vector<Reach> reachesFor(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, bool& fitsBetween) const;
     std::string findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const;
     bool fitJaw(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, double& jaw) const;
     std::optional<std::vector<std::vector<double>>> wayTo(const GrabScene& scene, const std::vector<double>& from,
@@ -80,6 +91,12 @@ private:
     std::vector<std::vector<double>> posesFor(const GrabScene& scene, Vec3 at, Vec3 across, const std::vector<double>& near) const;
     bool isWithinLimits(const std::vector<double>& joints) const;
     double secondsBetween(const std::vector<double>& from, const std::vector<double>& to) const;
+
+    std::vector<double> whereArmHangs(const GrabScene& scene, const std::vector<double>& told) const;
+    void beginFrom(const std::vector<double>& now, const std::vector<double>& told);
+    std::optional<double> metresDownToTouch(const GrabScene& scene, const Held& held, Vec3 from, Vec3 across, std::vector<double> joints) const;
+    void beginPuttingDown(const std::vector<double>& now, const std::vector<double>& told, std::vector<std::vector<double>> way, Vec3 from,
+                          Vec3 across, double down);
 
     void begin(Leg leg);
     void legIsDone(const GrabScene& scene);
