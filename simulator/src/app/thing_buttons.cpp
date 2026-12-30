@@ -32,8 +32,10 @@ std::optional<ScreenRect> rectOnScreen(const Part& part, const MenuState& menu, 
     std::optional<ScreenRect> all;
     const auto include = [&](const ScreenPoint& at, double around) {
         if (!all) all = ScreenRect{at.x, at.y, at.x, at.y};
-        all->left = std::min(all->left, at.x - around), all->right = std::max(all->right, at.x + around);
-        all->top = std::min(all->top, at.y - around), all->bottom = std::max(all->bottom, at.y + around);
+        all->left = std::min(all->left, at.x - around);
+        all->right = std::max(all->right, at.x + around);
+        all->top = std::min(all->top, at.y - around);
+        all->bottom = std::max(all->bottom, at.y + around);
     };
     const BoxAround box = boxAround(part, view);
     for (int i = 0; i < 8; ++i) {
@@ -48,7 +50,9 @@ std::optional<ScreenRect> rectOnScreen(const Part& part, const MenuState& menu, 
 ScreenRect placeFor(double width, double height, const ScreenRect& thing, const std::optional<ScreenPoint>& ball, ViewSize view) {
     const double kGapToThing = 14, kThingCounts = 20, kBallAround = 16;
     const double right = view.width, bottom = view.height;
-    std::vector<ScreenRect> inTheWay = {{0, 0, 330, 48}, {right - 116, 0, right, 66}, {0, bottom - 110, 110, bottom}, {110, bottom - 56, right, bottom}};
+    const ScreenRect chips{0, 0, 330, 48}, readings{right - 116, 0, right, 66};
+    const ScreenRect axes{0, bottom - 110, 110, bottom}, message{110, bottom - 56, right, bottom};
+    std::vector<ScreenRect> inTheWay = {chips, readings, axes, message};
     if (ball) inTheWay.push_back({ball->x - kBallAround, ball->y - kBallAround, ball->x + kBallAround, ball->y + kBallAround});
     const double middleX = (thing.left + thing.right - width) / 2, middleY = (thing.top + thing.bottom - height) / 2;
     const double farRight = view.width - width - kFromTheView, farDown = view.height - height - kFromTheView;

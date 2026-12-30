@@ -43,8 +43,9 @@ bool renameSelectedRecording(const std::string& name, MenuState& menu, ArmSessio
         session.notice = {"Could not rename " + menu.selectedRecording + ": " + error, true};
     } else {
         const bool isInFile = editor.recordingWasRenamed(menu.selectedRecording, name, error);
-        session.notice = isInFile ? Notice{"Renamed " + menu.selectedRecording + " to " + name + ".", false}
-                                  : Notice{"Renamed " + menu.selectedRecording + " to " + name + ", but the saved world still asks for " + menu.selectedRecording + ": " + error + ". Save the world.", true};
+        const std::string renamed = "Renamed " + menu.selectedRecording + " to " + name;
+        const std::string oldNameInFile = ", but the saved world still asks for " + menu.selectedRecording + ": " + error + ". Save the world.";
+        session.notice = isInFile ? Notice{renamed + ".", false} : Notice{renamed + oldNameInFile, true};
         menu.selectedRecording = name;
     }
     menu.nameField = menu.selectedRecording;
@@ -114,11 +115,12 @@ void drawRecordingActions(Column& column, PageContext& context) {
     const bool runs = column.ui.button(column.left + half + kGap, column.y, half, kShowHeight, "Run again", look(ButtonKind::Plain, canRunAgain));
     column.y += kShowHeight + kGap;
     const bool canChange = mayChangeRecording(name, recordings, session, context.sceneControls);
+    enum { kSaveAsVideo, kRename, kDelete };
     const int pressed = column.buttonRow({{"Save as video", look(ButtonKind::Plain, canShow)},
                                           {"Rename", look(ButtonKind::Plain, canChange)},
                                           {"Delete recording", {ButtonKind::Plain, canChange, theme::textSize, "Delete", isChosen}}});
-    const bool wantsToShow = replays || runs || pressed == 0;
-    const bool wantsToChange = pressed == 1 || pressed == 2;
+    const bool wantsToShow = replays || runs || pressed == kSaveAsVideo;
+    const bool wantsToChange = pressed == kRename || pressed == kDelete;
     if (wantsToShow && !canShow) {
         session.notice = {whyNot, !whyNot.empty()};
     } else if (runs && !canRunAgain) {
@@ -129,12 +131,12 @@ void drawRecordingActions(Column& column, PageContext& context) {
     if (wantsToChange && !canChange) {
         const std::string why = whyItCannotBeChanged(name, recordings);
         session.notice = {why.empty() ? "Press Reset or stop the arm first." : why, true};
-    } else if (pressed == 1) {
+    } else if (pressed == kRename) {
         session.notice = {};
         context.menu.nameField = name;
         context.menu.renaming = true;
         column.ui.focus(kRecordingNameField);
-    } else if (pressed == 2) {
+    } else if (pressed == kDelete) {
         context.menu.page = Page::ConfirmDelete;
     }
     if (!canChange) context.menu.renaming = false;

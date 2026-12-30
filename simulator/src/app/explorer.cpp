@@ -10,11 +10,12 @@ namespace {
 
 const int kTreeScroll = 101;
 const double kTreeRowHeight = 28;
+const int kSceneItself = 0;
 const size_t kRowsWithNothingPicked = 7, kRowsBesideArm = 4, kRowsBesideThing = 5;
 
 struct ExplorerRow {
     TreeRow look;
-    int partId = 0;  // 0 is the scene itself.
+    int partId = kSceneItself;
     std::optional<int> joint = std::nullopt;
 };
 
@@ -109,12 +110,18 @@ void click(const ExplorerRow& row, RowClick where, BuildState& build, SceneEdito
         build.robotsShowingJoints.insert(row.partId);
         build.foldedSections.erase("Move");
     }
-    if (row.partId) editor.select(row.partId);
-    if (!row.partId) editor.selectNothing();
+    if (row.partId == kSceneItself) {
+        editor.selectNothing();
+    } else {
+        editor.select(row.partId);
+    }
     const bool foldsOrOpens = row.look.isOpen && (wasPicked || where == RowClick::FoldSign);
     if (!foldsOrOpens) return;
-    if (*row.look.isOpen) build.robotsShowingJoints.erase(row.partId);
-    if (!*row.look.isOpen) build.robotsShowingJoints.insert(row.partId);
+    if (*row.look.isOpen) {
+        build.robotsShowingJoints.erase(row.partId);
+    } else {
+        build.robotsShowingJoints.insert(row.partId);
+    }
 }
 
 size_t mostRowsFor(const SceneEditor& editor) {

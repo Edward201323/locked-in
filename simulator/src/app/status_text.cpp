@@ -181,7 +181,9 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
         return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
     const bool followsSliders = session.source == Source::DriveArm && session.sliders.ready && session.returnToRest == ReturnToRest::NotAsked;
-    if (followsSliders && session.motors.status == "Motors on. The arm follows the sliders.") return {"The real arm follows the sliders" + whoseSliders(editor.layout()) + ".", false};
+    if (followsSliders && session.motors.status == "Motors on. The arm follows the sliders.") {
+        return {"The real arm follows the sliders" + whoseSliders(editor.layout()) + ".", false};
+    }
     if (session.motorsOn()) return {session.motors.status, false};
     if (session.countingDown()) return {countdownText(session, frameStart), false};
     if (session.source == Source::RecordByHand) return {handRecordingText(session, frameStart), false};

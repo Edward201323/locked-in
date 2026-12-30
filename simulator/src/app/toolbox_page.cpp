@@ -11,7 +11,7 @@ namespace {
 struct Thing {
     const char* name;
     Picture picture;
-    std::optional<PartShape> shape;  // None is a file that has to be picked first.
+    std::optional<PartShape> shapeUnlessFile;
 };
 
 struct ThingGroup {
@@ -51,10 +51,10 @@ void drawTiles(Column& column, PageContext& context, const std::vector<Thing>& t
     const bool canAdd = !editor.cannotChange();
     double left = column.left;
     for (const Thing& thing : things) {
-        const bool isInHand = thing.shape && editor.partToPlace() && editor.partToPlace()->part.shape == *thing.shape;
+        const bool isInHand = thing.shapeUnlessFile && editor.partToPlace() && editor.partToPlace()->part.shape == *thing.shapeUnlessFile;
         if (column.ui.tile(left, column.y, width, height, thing.name, thing.picture, canAdd, isInHand)) {
-            if (thing.shape) editor.takeInHand(*thing.shape);
-            if (!thing.shape) context.menu.build.fileDialogRequested = true;
+            if (thing.shapeUnlessFile) editor.takeInHand(*thing.shapeUnlessFile);
+            if (!thing.shapeUnlessFile) context.menu.build.fileDialogRequested = true;
         }
         left += width + kBetween;
     }
