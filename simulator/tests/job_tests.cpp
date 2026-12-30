@@ -13,16 +13,16 @@ View standard(int width = 1280, int height = 800) {
 
 void pause(double seconds) { std::this_thread::sleep_for(std::chrono::duration<double>(std::max(seconds, 0.0))); }
 
-template <class Wanted>
-bool wait(Job& job, Job::Print& print, Wanted wanted, double patience = 5) {
-    for (const double until = seconds() + patience; seconds() < until; pause(0.0002)) {
-        if (job.takeNewestPicture(print) && wanted(print)) return true;
+template <class IsWanted>
+bool waitForPicture(Job& job, Job::Print& print, IsWanted isWanted, double patienceSeconds = 5) {
+    for (const double until = seconds() + patienceSeconds; seconds() < until; pause(0.0002)) {
+        if (job.takeNewestPicture(print) && isWanted(print)) return true;
     }
     return false;
 }
 
-View onTheWay(double turn, int width = 1280, int height = 800) {
-    return viewOf({0.9 * std::sin(turn), -0.9 * std::cos(turn), 0.45}, {0, 0, 0.09}, 0.6, width, height);
+View viewTurnedBy(double radians, int width = 1280, int height = 800) {
+    return viewOf({0.9 * std::sin(radians), -0.9 * std::cos(radians), 0.45}, {0, 0, 0.09}, 0.6, width, height);
 }
 
 bool isPreview(const Job::Print& print) { return print.quality == Job::Quality::Preview; }
@@ -34,57 +34,58 @@ bool fits(const Job::Print& print, const View& view) {
            print.bgra.size() == pixels * 4 && (full || isPreview(print));
 }
 
-const auto kAny = [](const Job::Print&) { return true; };
-const auto kRefined = [](const Job::Print& print) { return !isPreview(print); };
+const auto kAnyPicture = [](const Job::Print&) { return true; };
+const auto kRefinedPicture = [](const Job::Print& print) { return !isPreview(print); };
 
 void testMoving() {
     test("job: while things move there are previews all the time, and then what stands still is refined", [] {
         const auto world = smallStudio();
-        std::atomic<int> inside{0}, together{0};
+        std::atomic<int> setupsRunning{0}, overlappingSetups{0};
         const auto setup = [&] {
-            together += ++inside > 1;
+            overlappingSetups += ++setupsRunning > 1;
             pause(0.001);
-            --inside;
+            --setupsRunning;
             return world;
         };
         Settings settings = fewThreads();
         settings.samplesPerPixel = 1 << 20;
         Job job(settings);
         Job::Print print;
-        long last = 0, seen = 0;
-        int previews = 0, back = 0, stale = 0, wrong = 0, failures = 0;
-        double longest = 0;
+        long lastRequest = 0, newestSeen = 0;
+        int previews = 0, outOfOrder = 0, stale = 0, wrongSize = 0, failures = 0;
+        double longestCallSeconds = 0;
         for (int i = 0; i < 250; ++i) {
             const double before = seconds();
-            last = job.requestPicture(setup, onTheWay(0.01 * i));
+            lastRequest = job.requestPicture(setup, viewTurnedBy(0.01 * i));
             const bool got = job.takeNewestPicture(print);
-            longest = std::max(longest, seconds() - before);
+            longestCallSeconds = std::max(longestCallSeconds, seconds() - before);
             if (got) {
                 previews += isPreview(print);
-                back += print.requestNumber < seen;
-                stale += !isPreview(print) && print.requestNumber != last;
-                wrong += !fits(print, standard());
-                seen = print.requestNumber;
+                outOfOrder += print.requestNumber < newestSeen;
+                stale += !isPreview(print) && print.requestNumber != lastRequest;
+                wrongSize += !fits(print, standard());
+                newestSeen = print.requestNumber;
             }
             failures += !job.failureReason().empty();
             pause(0.004);
         }
         CHECK_MSG(previews >= 5, "only " + number(previews) + " previews in a second");
-        CHECK(wait(job, print, [&](const Job::Print& one) {
-            back += one.requestNumber < seen;
-            stale += !isPreview(one) && one.requestNumber != last;
-            wrong += !fits(one, standard());
-            seen = one.requestNumber;
+        CHECK(waitForPicture(job, print, [&](const Job::Print& one) {
+            outOfOrder += one.requestNumber < newestSeen;
+            stale += !isPreview(one) && one.requestNumber != lastRequest;
+            wrongSize += !fits(one, standard());
+            newestSeen = one.requestNumber;
             return !isPreview(one);
         }));
-        CHECK(print.requestNumber == last);
-        CHECK_MSG(back == 0, number(back) + " prints were of an older moment than the one before");
+        CHECK(print.requestNumber == lastRequest);
+        CHECK_MSG(outOfOrder == 0, number(outOfOrder) + " prints were of an older moment than the one before");
         CHECK_MSG(stale == 0, number(stale) + " refined prints were not of the last moment");
-        CHECK_MSG(wrong == 0, number(wrong) + " prints were not as large as they said, or larger than the window");
-        CHECK(together == 0);
+        CHECK_MSG(wrongSize == 0,
+                  number(wrongSize) + " prints were not as large as they said, or larger than the window");
+        CHECK(overlappingSetups == 0);
         CHECK_MSG(failures == 0 && job.failureReason().empty(),
                   "being stopped was taken for a chip that gives up, " + number(failures) + " times");
-        CHECK_MSG(longest < 0.1, "a call took " + number(longest * 1000) + " ms");
+        CHECK_MSG(longestCallSeconds < 0.1, "a call took " + number(longestCallSeconds * 1000) + " ms");
     });
     test("job: after another size none of the old one comes", [] {
         const auto world = smallStudio();
@@ -99,7 +100,7 @@ void testMoving() {
             job.requestPicture(setup, standard());
             pause(0.03 * dice.next());
             const long second = job.requestPicture(setup, standard(800, 1000));
-            CHECK(wait(job, print, kAny));
+            CHECK(waitForPicture(job, print, kAnyPicture));
             wrong += print.requestNumber != second || !fits(print, standard(800, 1000));
         }
         CHECK_MSG(wrong == 0, number(wrong) + " of 30 had the size from before");
@@ -114,9 +115,9 @@ void testSlowly() {
         Job job(settings);
         Job::Print print;
         const auto setup = [&] { return world; };
-        const auto at = [](int i) { return onTheWay(0.001 * i, 2880, 1800); };
-        long last = job.requestPicture(setup, at(0));
-        CHECK(wait(job, print, kRefined));
+        const auto at = [](int step) { return viewTurnedBy(0.001 * step, 2880, 1800); };
+        long lastRequest = job.requestPicture(setup, at(0));
+        CHECK(waitForPicture(job, print, kRefinedPicture));
         const std::vector<double> unevenGapsSeconds = {
             .075, .13, .125, .06, .095, .135, .115, .14, .13, .05, .135, .04,
             .115, .08, .125, .075, .07, .15, .115, .125, .125, .115, .1, .14};
@@ -125,29 +126,29 @@ void testSlowly() {
             .055, .095, .115, .075, .1, .125, .055, .13, .075, .04, .07, .105};
         for (const std::vector<double>& gaps :
              {std::vector<double>(14, 0.16), std::vector<double>(14, 0.06), unevenGapsSeconds, moreUnevenGapsSeconds}) {
-            int before = 0, drops = 0, seen = 0, i = 0;
+            int widthBefore = 0, sizeDrops = 0, requestsShown = 0, step = 0;
             double due = seconds();
-            for (const double apart : gaps) {
-                last = job.requestPicture(setup, at(++i));
-                bool some = false;
-                for (due += apart; seconds() < due; pause(0.0005)) {
+            for (const double gapSeconds : gaps) {
+                lastRequest = job.requestPicture(setup, at(++step));
+                bool gotPicture = false;
+                for (due += gapSeconds; seconds() < due; pause(0.0005)) {
                     if (!job.takeNewestPicture(print)) continue;
-                    some = true;
-                    if (i > 2) {
-                        drops += print.width < 0.75 * before;
-                        before = print.width;
+                    gotPicture = true;
+                    if (step > 2) {
+                        sizeDrops += print.width < 0.75 * widthBefore;
+                        widthBefore = print.width;
                     }
                 }
-                seen += some && i > 2;
+                requestsShown += gotPicture && step > 2;
             }
             const std::string first = "with " + number(gaps[0]) + ", " + number(gaps[1]) + " s and so on between them ";
-            CHECK_MSG(seen >= static_cast<int>(gaps.size()) - 4,
-                      first + "only " + number(seen) + " of " + number(static_cast<int>(gaps.size()) - 2) +
-                      " were shown");
-            CHECK_MSG(drops <= 1, first + number(drops) + " were much smaller than the one before");
+            CHECK_MSG(requestsShown >= static_cast<int>(gaps.size()) - 4,
+                      first + "only " + number(requestsShown) + " of " + number(static_cast<int>(gaps.size()) - 2) +
+                          " were shown");
+            CHECK_MSG(sizeDrops <= 1, first + number(sizeDrops) + " were much smaller than the one before");
         }
-        CHECK(wait(job, print, kRefined));
-        CHECK(print.requestNumber == last);
+        CHECK(waitForPicture(job, print, kRefinedPicture));
+        CHECK(print.requestNumber == lastRequest);
     });
 }
 
@@ -158,7 +159,7 @@ void testStopped() {
         MetalPreview preview;
         const std::atomic<bool> stop{true};
         for (int i = 0; i < 20; ++i) {
-            CHECK(!preview.render(world, onTheWay(0.01 * i), settings, 45, PreviewKind::StandingStill, &stop));
+            CHECK(!preview.render(world, viewTurnedBy(0.01 * i), settings, 45, PreviewKind::StandingStill, &stop));
             CHECK_MSG(preview.failure().empty(), preview.failure());
         }
         CHECK(preview.render(world, standard(), settings, 45, PreviewKind::StandingStill, nullptr) &&
@@ -166,14 +167,14 @@ void testStopped() {
     });
 }
 
-struct Shown {
+struct BgraPicture {
     const unsigned char* bgra;
     int width, height;
 };
 
-double wrongShareOfDetail(const Shown& moving, const Shown& finished) {
+double wrongShareOfDetail(const BgraPicture& moving, const BgraPicture& finished) {
     const double kDetailBeyondGrain = 12;
-    const auto detailAt = [&](const Shown& picture, int x, int y) {
+    const auto detailAt = [&](const BgraPicture& picture, int x, int y) {
         const auto green = [&](int column, int row) {
             const size_t ownColumn = static_cast<size_t>(column) * picture.width / finished.width;
             const size_t ownRow = static_cast<size_t>(row) * picture.height / finished.height;
@@ -194,7 +195,7 @@ double wrongShareOfDetail(const Shown& moving, const Shown& finished) {
     return std::sqrt(wrong / all);
 }
 
-double meanLevelsOff(const Shown& moving, const Shown& finished) {
+double meanLevelsOff(const BgraPicture& moving, const BgraPicture& finished) {
     double sum = 0;
     for (int y = 0; y < finished.height; ++y) {
         for (int x = 0; x < finished.width; ++x) {
@@ -208,8 +209,7 @@ double meanLevelsOff(const Shown& moving, const Shown& finished) {
     return sum / (3.0 * finished.width * finished.height);
 }
 
-// How far patches a few pixels wide stand out from those around them, on the average, in levels of 255.
-double blotchesIn(const Shown& moving, const Shown& finished) {
+double meanBlotchOutOf255(const BgraPicture& moving, const BgraPicture& finished) {
     const int kPatchPixels = 8;
     const auto levelsOffOf = [&](int patchColumn, int patchRow) {
         double sum = 0;
@@ -235,10 +235,10 @@ double blotchesIn(const Shown& moving, const Shown& finished) {
     return sum / ((across - 2) * (down - 2));
 }
 
-double roughnessOfShadowIn(const Shown& moving, const Shown& finished) {
-    const int kSpot = 6;
-    const double kSmooth = 1.5, kDark = 120, kSlope = 4;
-    const auto levelAt = [](const Shown& picture, int x, int y) {
+double shadowRoughnessOutOf255(const BgraPicture& moving, const BgraPicture& finished) {
+    const int kSpotRadiusPixels = 6;
+    const double kMostSpotWhenFinished = 1.5, kBrightestShadow = 120, kLeastShadowSlope = 4;
+    const auto levelAt = [](const BgraPicture& picture, int x, int y) {
         double sum = 0;
         for (int row = y - 1; row <= y + 1; ++row) {
             for (int column = x - 1; column <= x + 1; ++column) {
@@ -247,20 +247,24 @@ double roughnessOfShadowIn(const Shown& moving, const Shown& finished) {
         }
         return sum / 9;
     };
-    const auto spotAt = [&](const Shown& picture, int x, int y) {
-        return levelAt(picture, x, y) - (levelAt(picture, x - kSpot, y) + levelAt(picture, x + kSpot, y) +
-                                         levelAt(picture, x, y - kSpot) + levelAt(picture, x, y + kSpot)) / 4;
+    const auto spotContrastAt = [&](const BgraPicture& picture, int x, int y) {
+        return levelAt(picture, x, y) -
+               (levelAt(picture, x - kSpotRadiusPixels, y) + levelAt(picture, x + kSpotRadiusPixels, y) +
+                levelAt(picture, x, y - kSpotRadiusPixels) + levelAt(picture, x, y + kSpotRadiusPixels)) /
+                   4;
     };
     double sum = 0;
     size_t count = 0;
-    for (int y = kSpot + 1; y < finished.height - kSpot - 1; ++y) {
-        for (int x = kSpot + 1; x < finished.width - kSpot - 1; ++x) {
-            if (levelAt(finished, x, y) > kDark || std::fabs(spotAt(finished, x, y)) > kSmooth) continue;
+    for (int y = kSpotRadiusPixels + 1; y < finished.height - kSpotRadiusPixels - 1; ++y) {
+        for (int x = kSpotRadiusPixels + 1; x < finished.width - kSpotRadiusPixels - 1; ++x) {
+            if (levelAt(finished, x, y) > kBrightestShadow ||
+                std::fabs(spotContrastAt(finished, x, y)) > kMostSpotWhenFinished)
+                continue;
             const double slope =
-                std::hypot(levelAt(finished, x + kSpot, y) - levelAt(finished, x - kSpot, y),
-                           levelAt(finished, x, y + kSpot) - levelAt(finished, x, y - kSpot));
-            if (slope < kSlope) continue;
-            const double wrong = spotAt(moving, x, y) - spotAt(finished, x, y);
+                std::hypot(levelAt(finished, x + kSpotRadiusPixels, y) - levelAt(finished, x - kSpotRadiusPixels, y),
+                           levelAt(finished, x, y + kSpotRadiusPixels) - levelAt(finished, x, y - kSpotRadiusPixels));
+            if (slope < kLeastShadowSlope) continue;
+            const double wrong = spotContrastAt(moving, x, y) - spotContrastAt(finished, x, y);
             sum += wrong * wrong;
             ++count;
         }
@@ -287,7 +291,7 @@ void testSharpness() {
         const int kWidth = 2560, kHeight = 1600;
         const auto world = smallStudio();
         const Settings settings = fewThreads();
-        const auto at = [](int i) { return onTheWay(0.004 * i, kWidth, kHeight); };
+        const auto at = [](int i) { return viewTurnedBy(0.004 * i, kWidth, kHeight); };
         MetalPreview preview;
         CHECK(preview.render(world, at(0), settings, 45, PreviewKind::StandingStill, nullptr));
         waitUntilScalerIsMade();
@@ -309,8 +313,8 @@ void testSharpness() {
         const Settings settings = fewThreads();
         const auto at = [piece = std::shared_ptr<const Shape>(ball(0.012f, 24).shape())](int i) {
             auto world = std::make_shared<World>();
-            floorOf(*world, 0.385f);
-            evenRoom(*world, 0.25f);
+            addPaperFloor(*world, 0.385f);
+            lightRoomEvenly(*world, 0.25f);
             const int shape = world->add(piece);
             for (int thing = 0; thing < kThingsOutOfSight; ++thing) {
                 const double x = (thing % kAcross - 7.5) * 0.03, y = (thing / kAcross - 9.5) * 0.03;
@@ -346,8 +350,8 @@ void testSharpness() {
         const Settings settings = fewThreads();
         const auto at = [piece = std::shared_ptr<const Shape>(ball(0.02f, 48).shape())](int i) {
             auto world = std::make_shared<World>();
-            floorOf(*world, 0.385f);
-            evenRoom(*world, 0.05f);
+            addPaperFloor(*world, 0.385f);
+            lightRoomEvenly(*world, 0.05f);
             world->place(world->add(piece), translation({0.0015 * i - 0.03, 0, 0.03}), kGreyPlastic);
             addSoftbox(*world, softboxAt({-0.5, -0.3, 0.9}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
             world->finish();
@@ -364,8 +368,8 @@ void testSharpness() {
         std::vector<unsigned char> finished;
         CHECK(exposure.developBgra(finished));
         CHECK(preview.width() == kWidth && preview.height() == kHeight);
-        const double rough =
-            roughnessOfShadowIn({preview.bgra(), preview.width(), preview.height()}, {finished.data(), kWidth, kHeight});
+        const double rough = shadowRoughnessOutOf255({preview.bgra(), preview.width(), preview.height()},
+                                                     {finished.data(), kWidth, kHeight});
         CHECK_MSG(rough < 1.0, number(rough) + " levels rough");
     });
     test("job: the table's edge that mirrors a lamp is a whole bright line while the camera moves", [] {
@@ -453,7 +457,7 @@ void testSharpness() {
             while (exposure.expose(16)) {}
             std::vector<unsigned char> finished;
             CHECK(exposure.developBgra(finished));
-            const Shown moving{preview.bgra(), preview.width(), preview.height()};
+            const BgraPicture moving{preview.bgra(), preview.width(), preview.height()};
             const double wrong = wrongShareOfDetail(moving, {finished.data(), kWidth, kHeight});
             const double levelsOff = meanLevelsOff(moving, {finished.data(), kWidth, kHeight});
             CHECK_MSG(wrong < mostWrong, name + number(wrong) + " of the fine detail is wrong");
@@ -472,8 +476,8 @@ void testSharpness() {
             const auto at = [color = color, metal = std::shared_ptr<const Shape>(ball(0.06f, 48).shape()),
                              dragged = std::shared_ptr<const Shape>(ball(0.02f, 24).shape())](int i) {
                 auto world = std::make_shared<World>();
-                floorOf(*world, 0.385f);
-                evenRoom(*world, 0.25f);
+                addPaperFloor(*world, 0.385f);
+                lightRoomEvenly(*world, 0.25f);
                 world->place(world->add(metal), translation({0, 0, 0.06}),
                              {vec3(color), vec3(1, 0, 0), 0.4f, 1, kBrushedMetal});
                 world->place(world->add(dragged), translation({0.002 * i - 0.12, -0.09, 0.02}), kGreyPlastic);
@@ -491,8 +495,8 @@ void testSharpness() {
             while (exposure.expose(16)) {}
             std::vector<unsigned char> finished;
             CHECK(exposure.developBgra(finished));
-            const double blotches =
-                blotchesIn({preview.bgra(), preview.width(), preview.height()}, {finished.data(), kWidth, kHeight});
+            const double blotches = meanBlotchOutOf255({preview.bgra(), preview.width(), preview.height()},
+                                                       {finished.data(), kWidth, kHeight});
             CHECK_MSG(blotches < mostBlotches,
                       "color " + number(color) + ": " + number(blotches) + " levels of blotches");
         }
@@ -504,8 +508,8 @@ void testSharpness() {
         const auto at = [screw = std::shared_ptr<const Shape>(ball(0.001f, 48).shape()),
                          dragged = std::shared_ptr<const Shape>(ball(0.002f, 24).shape())](int i) {
             auto world = std::make_shared<World>();
-            floorOf(*world, 0.385f);
-            evenRoom(*world, 0.05f);
+            addPaperFloor(*world, 0.385f);
+            lightRoomEvenly(*world, 0.05f);
             world->place(world->add(screw), translation({0, 0, 0.001}), {vec3(0.75f), vec3(0), 0.22f, 1, kPlain});
             world->place(world->add(dragged), translation({0.0001 * i - 0.004, 0.006, 0.002}), kGreyPlastic);
             addSoftbox(*world, softboxAt({0.4, -0.5, 0.5}, 0.15, 0.1, {30, 30, 30}, 0.8, 0.2));
@@ -546,13 +550,13 @@ void testSharpness() {
     test("job: a thing that gets another color or shape shows nothing of the old one", [] {
         const int kWidth = 1280, kHeight = 800;
         const Settings settings = fewThreads();
-        const View view = onTheWay(0, kWidth, kHeight);
+        const View view = viewTurnedBy(0, kWidth, kHeight);
         const auto worldWithBall = [ball = std::shared_ptr<const Shape>(ball(0.1f, 24).shape()),
                                     smallBall = std::shared_ptr<const Shape>(ball(0.06f, 24).shape())](
                                        bool isSmall, float3 color) {
             auto world = std::make_shared<World>();
-            floorOf(*world, 0.385f);
-            evenRoom(*world, 0.25f);
+            addPaperFloor(*world, 0.385f);
+            lightRoomEvenly(*world, 0.25f);
             const int shape = world->add(isSmall ? smallBall : ball);
             world->place(shape, translation({0, 0, isSmall ? 0.06 : 0.1}), {color, vec3(0), 0.5f, 0, kPlain});
             addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
@@ -588,15 +592,15 @@ void testSharpness() {
         const Settings settings = fewThreads();
         const auto worldWithBall = [shape = std::shared_ptr<const Shape>(ball(0.1f, 24).shape())](Vec3 middle, int partId) {
             auto world = std::make_shared<World>();
-            floorOf(*world, 0.385f);
-            evenRoom(*world, 0.25f);
+            addPaperFloor(*world, 0.385f);
+            lightRoomEvenly(*world, 0.25f);
             world->place(world->add(shape), translation(middle), {vec3(0.8f), vec3(0), 0.5f, 0, kPlain}, partId);
             addSoftbox(*world, softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2));
             world->finish();
             return world;
         };
         const auto before = worldWithBall({0, 0, 0.1}, 1), after = worldWithBall({0.15, 0.1, 0.16}, 2);
-        const auto at = [](int i) { return onTheWay(0.004 * i, kWidth, kHeight); };
+        const auto at = [](int i) { return viewTurnedBy(0.004 * i, kWidth, kHeight); };
         const auto pictureAfter = [&](const std::shared_ptr<const World>& first) {
             MetalPreview preview;
             CHECK(preview.render(first, at(0), settings, 45, PreviewKind::StandingStill, nullptr));
@@ -608,7 +612,6 @@ void testSharpness() {
             const size_t bytes = static_cast<size_t>(preview.width()) * preview.height() * 4;
             return std::vector<unsigned char>(preview.bgra(), preview.bgra() + bytes);
         };
-        // Pictures that remember nothing of the first world are the same, whatever was in it.
         const std::vector<unsigned char> afterABall = pictureAfter(before);
         const std::vector<unsigned char> afterAnother = pictureAfter(worldWithBall({-0.2, 0.1, 0.1}, 3));
         CHECK_MSG(afterABall == afterAnother, "the picture depends on the ball that is gone");
@@ -638,14 +641,14 @@ void testSharpness() {
     test("job: a part that is added or deleted leaves no ghost and brings few white dots", [] {
         const int kWidth = 1280, kHeight = 800;
         const Settings settings = fewThreads();
-        const View view = onTheWay(0, kWidth, kHeight);
-        Soup tableTop;
-        tableTop.quad(vec3(-0.5f, -0.5f, 0), vec3(0.5f, -0.5f, 0), vec3(0.5f, 0.5f, 0), vec3(-0.5f, 0.5f, 0));
+        const View view = viewTurnedBy(0, kWidth, kHeight);
+        TriangleSoup tableTop;
+        tableTop.addQuad(vec3(-0.5f, -0.5f, 0), vec3(0.5f, -0.5f, 0), vec3(0.5f, 0.5f, 0), vec3(-0.5f, 0.5f, 0));
         const auto worldWithBalls = [table = tableTop.shape(), ball = ball(0.1f, 24).shape()](
                                         const std::vector<std::pair<int, Vec3>>& partsAndMiddles) {
             auto world = std::make_shared<World>();
-            floorOf(*world, 0.385f);
-            evenRoom(*world, 0.05f);
+            addPaperFloor(*world, 0.385f);
+            lightRoomEvenly(*world, 0.05f);
             world->place(world->add(table), translation({0, 0, 0.001}), {vec3(0.1f), vec3(0), 0.27f, 0, kPlain});
             const int shape = world->add(ball);
             for (const auto& [part, middle] : partsAndMiddles) {
@@ -694,7 +697,8 @@ void testSharpness() {
             const auto [width, height] = size;
             const std::string named = number(width) + " x " + number(height) + ": ";
             MetalPreview& preview = previews[size];
-            const bool rendered = preview.render(world, onTheWay(0.01 * i, width, height), settings, 45, kind, nullptr);
+            const bool rendered =
+                preview.render(world, viewTurnedBy(0.01 * i, width, height), settings, 45, kind, nullptr);
             CHECK_MSG(rendered, named + preview.failure());
             if (!rendered) return;
             CHECK_MSG(preview.width() <= width && preview.height() <= height, named + number(preview.width()));
@@ -726,10 +730,10 @@ void testLast() {
         const std::vector<unsigned char> wanted = alone.developedRgb();
         Job job(settings);
         Job::Print print;
-        job.requestPicture(setup, onTheWay(1, 320, 200));
-        CHECK(wait(job, print, kRefined));
+        job.requestPicture(setup, viewTurnedBy(1, 320, 200));
+        CHECK(waitForPicture(job, print, kRefinedPicture));
         const long request = job.requestPicture(setup, view);
-        CHECK(wait(job, print, [](const Job::Print& one) { return one.quality == Job::Quality::Clean; }, 20));
+        CHECK(waitForPicture(job, print, [](const Job::Print& one) { return one.quality == Job::Quality::Clean; }, 20));
         CHECK(print.requestNumber == request && !isPreview(print));
         CHECK(!wanted.empty());
         CHECK_NEAR(print.samplesPerPixel, alone.samplesPerPixel(), 1e-9, "samples: ");
@@ -787,26 +791,27 @@ void testRest() {
         Job job(settings);
         Job::Print print;
         job.requestPicture(setup, view);
-        CHECK(wait(job, print, kRefined));
-        const double rested = seconds();
-        const auto after = [&](double seconds_) {
-            for (; seconds() < rested + seconds_; pause(0.01)) job.pauseWhileHidden();
+        CHECK(waitForPicture(job, print, kRefinedPicture));
+        const double restStarted = seconds();
+        const auto footprintAfterRestOf = [&](double restSeconds) {
+            for (; seconds() < restStarted + restSeconds; pause(0.01)) job.pauseWhileHidden();
             return memoryFootprintGB();
         };
-        const double footprintOnceTidied = after(3), soon = after(9), later = after(11);
-        const std::string is = number(footprintOnceTidied) + " GB, " + number(soon) + " after nine seconds and " +
-            number(later) + " after eleven";
-        CHECK_MSG(soon > footprintOnceTidied - 0.1, "it was given back too soon: " + is);
-        CHECK_MSG(later < footprintOnceTidied - 0.9, "too much is held: " + is);
-        const double before = seconds();
+        const double footprintOnceTidied = footprintAfterRestOf(3), afterNineSeconds = footprintAfterRestOf(9),
+                     afterElevenSeconds = footprintAfterRestOf(11);
+        const std::string footprints = number(footprintOnceTidied) + " GB, " + number(afterNineSeconds) +
+                                       " after nine seconds and " + number(afterElevenSeconds) + " after eleven";
+        CHECK_MSG(afterNineSeconds > footprintOnceTidied - 0.1, "it was given back too soon: " + footprints);
+        CHECK_MSG(afterElevenSeconds < footprintOnceTidied - 0.9, "too much is held: " + footprints);
+        const double callStarted = seconds();
         const long request = job.requestPicture(setup, view);
-        CHECK_MSG(seconds() - before < 0.1, "a call took " + number((seconds() - before) * 1000) + " ms");
-        CHECK(wait(job, print, kRefined));
+        CHECK_MSG(seconds() - callStarted < 0.1, "a call took " + number((seconds() - callStarted) * 1000) + " ms");
+        CHECK(waitForPicture(job, print, kRefinedPicture));
         CHECK(print.requestNumber == request && fits(print, view) && job.failureReason().empty());
     });
 }
 
-void breakDown(const Job& job) {
+void waitUntilChipGivesUp(const Job& job) {
     setenv("SO101_FAIL_METAL", "0+", 1);
     for (const double until = seconds() + 5; job.failureReason().empty() && seconds() < until; pause(0.0002)) {}
     CHECK(!job.failureReason().empty());
@@ -827,7 +832,7 @@ void testTrouble() {
             Job job(settings);
             Job::Print print;
             job.requestPicture(setup, standard());
-            breakDown(job);
+            waitUntilChipGivesUp(job);
             const double gaveUp = seconds();
             CHECK(!job.takeNewestPicture(print));
             unsetenv("SO101_FAIL_METAL");
@@ -835,7 +840,7 @@ void testTrouble() {
             int early = 0;
             long last = 0;
             for (int i = 0; seconds() < gaveUp + 1.8; ++i) {
-                last = job.requestPicture(setup, onTheWay(0.01 * i));
+                last = job.requestPicture(setup, viewTurnedBy(0.01 * i));
                 pause(0.01);
                 early += job.takeNewestPicture(print);
             }
@@ -845,7 +850,7 @@ void testTrouble() {
                 others += one.requestNumber != last;
                 return !isPreview(one);
             };
-            CHECK(wait(job, print, isRefined));
+            CHECK(waitForPicture(job, print, isRefined));
             CHECK_MSG(others == 0 && print.requestNumber == last,
                       "after the trouble something else was shown than what was asked for last");
             CHECK(job.failureReason().empty());
@@ -855,12 +860,12 @@ void testTrouble() {
         Job::Print print;
         setenv("SO101_FAIL_METAL", "0+", 1);
         const long request = job.requestPicture([&] { return world; }, standard());
-        breakDown(job);
+        waitUntilChipGivesUp(job);
         const double gaveUp = seconds();
         while (seconds() < gaveUp + 2.5) pause(0.01);
         CHECK(!job.takeNewestPicture(print) && !job.failureReason().empty() && !job.refiningFailed());
         unsetenv("SO101_FAIL_METAL");
-        CHECK(wait(job, print, kRefined));
+        CHECK(waitForPicture(job, print, kRefinedPicture));
         const double after = seconds() - gaveUp;
         CHECK_MSG(after > 5.5 && after < 7.5,
                   "it came back after " + number(after) + " s, not after two and then four");
@@ -872,9 +877,9 @@ void testTrouble() {
         const auto studioTheChipHasNotSeen = smallStudio();
         setenv("SO101_FAIL_METAL", "0+", 1);
         const long request = job.requestPicture([&] { return studioTheChipHasNotSeen; }, standard());
-        breakDown(job);
+        waitUntilChipGivesUp(job);
         unsetenv("SO101_FAIL_METAL");
-        CHECK(wait(job, print, kRefined));
+        CHECK(waitForPicture(job, print, kRefinedPicture));
         CHECK(print.requestNumber == request && job.failureReason().empty());
     });
     test("job: if only the refined picture fails, the best there is stays without trouble, and it is tried again", [&] {
@@ -898,7 +903,7 @@ void testTrouble() {
                 failures += !job.failureReason().empty();
                 return one.requestNumber == request && !isPreview(one);
             };
-            CHECK(wait(job, print, isRefined, 10));
+            CHECK(waitForPicture(job, print, isRefined, 10));
             const double after = seconds() - from;
             CHECK_MSG(after > soonest && after < latest && failures == before,
                       std::string(what) + ": it came after " + number(after) + " s");
@@ -918,12 +923,12 @@ void testTrouble() {
         setenv("SO101_FAIL_METAL", "r1+", 1);
         asked = seconds();
         best = {};
-        request = job.requestPicture([&] { return world; }, onTheWay(0.3));
+        request = job.requestPicture([&] { return world; }, viewTurnedBy(0.3));
         until(asked + 2.6, request);
         CHECK(job.refiningFailed());
         asked = seconds();
         best = {};
-        request = job.requestPicture([&] { return world; }, onTheWay(0.6));
+        request = job.requestPicture([&] { return world; }, viewTurnedBy(0.6));
         CHECK(!job.refiningFailed());
         comesBack(asked, 0, request, 1.4, 2.6, "asked for half a second after a failure");
         double samples = print.samplesPerPixel;
@@ -955,7 +960,7 @@ void testTrouble() {
             return world;
         };
         job.requestPicture(setup, standard());
-        breakDown(job);
+        waitUntilChipGivesUp(job);
         unsetenv("SO101_FAIL_METAL");
         job.pauseWhileHidden();
         const int before = setups;
@@ -967,49 +972,50 @@ void testTrouble() {
 void testUnwanted() {
     test("job: one that was stopped is not handed out afterwards", [] {
         const auto quickToTraceRoom = std::make_shared<World>();
-        evenRoom(*quickToTraceRoom, 0.5f);
+        lightRoomEvenly(*quickToTraceRoom, 0.5f);
         quickToTraceRoom->finish();
         const auto setup = [&] { return quickToTraceRoom; };
         Settings settings = fewThreads();
         settings.samplesPerPixel = 1 << 20;
-        std::vector<double> due;
+        std::vector<double> secondsToRefined;
         for (int i = 0; i < 5; ++i) {
             Job job(settings);
             Job::Print print;
             const double asked = seconds();
             job.requestPicture(setup, standard());
-            CHECK(wait(job, print, kRefined));
-            due.push_back(seconds() - asked);
+            CHECK(waitForPicture(job, print, kRefinedPicture));
+            secondsToRefined.push_back(seconds() - asked);
         }
-        std::sort(due.begin(), due.end());
+        std::sort(secondsToRefined.begin(), secondsToRefined.end());
         IndependentDice dice(61);
-        int late = 0, seen = 0, met = 0;
+        int handedOutLate = 0, firstPictures = 0, stoppedInTime = 0;
         for (int i = 0; i < 80; ++i) {
             Job job(settings);
             Job::Print print;
             const double asked = seconds();
             const long first = job.requestPicture(setup, standard());
-            seen += wait(job, print, kAny) && print.requestNumber == first;
-            pause(asked + due[2] - 0.03 * dice.next() - seconds());
-            met += !(job.takeNewestPicture(print) && !isPreview(print));
+            firstPictures += waitForPicture(job, print, kAnyPicture) && print.requestNumber == first;
+            pause(asked + secondsToRefined[2] - 0.03 * dice.next() - seconds());
+            stoppedInTime += !(job.takeNewestPicture(print) && !isPreview(print));
             if (i % 2) {
                 job.pauseWhileHidden();
                 for (int look = 0; look < 40; ++look) {
-                    late += job.takeNewestPicture(print);
+                    handedOutLate += job.takeNewestPicture(print);
                     pause(0.001);
                 }
             } else {
                 const long second = job.requestPicture(setup, standard());
                 CHECK(second > first);
-                CHECK(wait(job, print, [&](const Job::Print& one) {
-                    late += one.requestNumber != second && !isPreview(one);
+                CHECK(waitForPicture(job, print, [&](const Job::Print& one) {
+                    handedOutLate += one.requestNumber != second && !isPreview(one);
                     return one.requestNumber == second;
                 }));
             }
         }
-        CHECK_MSG(late == 0, number(late) + " of 80 stopped pictures were handed out afterwards");
-        CHECK_MSG(seen == 80, "a picture came in only " + number(seen) + " of 80 rounds");
-        CHECK_MSG(met >= 40, "only " + number(met) + " of 80 were stopped before their refined picture was there");
+        CHECK_MSG(handedOutLate == 0, number(handedOutLate) + " of 80 stopped pictures were handed out afterwards");
+        CHECK_MSG(firstPictures == 80, "a picture came in only " + number(firstPictures) + " of 80 rounds");
+        CHECK_MSG(stoppedInTime >= 40,
+                  "only " + number(stoppedInTime) + " of 80 were stopped before their refined picture was there");
     });
 }
 
