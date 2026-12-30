@@ -25,7 +25,7 @@ struct Poke {
 enum class PokesCounted { All, OnlyThroughOppositeSides };
 
 std::vector<HeapBody> bodiesOf(const HeapScene& heap);
-Depth deepestIn(const physics::World& world, const std::vector<HeapBody>& bodies);
+Depth deepestForItsSizeIn(const physics::World& world, const std::vector<HeapBody>& bodies);
 double energyOf(const physics::World& world, const std::vector<HeapBody>& bodies, int body);
 double pokeMetres(const physics::World& world, const std::vector<HeapBody>& bodies, int edges, int wall, PokesCounted counted);
 Poke deepestPokeIn(const physics::World& world, const std::vector<HeapBody>& bodies, PokesCounted counted);

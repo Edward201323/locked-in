@@ -31,7 +31,7 @@ private:
         std::vector<SolverContact> contacts;
         std::vector<ContactRow> rows;
         std::vector<BodyPairContacts> groups;
-        std::vector<char> isSqueezed, isHeldByArm, isFast;
+        std::vector<char> isSqueezed, touchesHinged, isFast;
         std::vector<MotionState> motionBefore;
         std::vector<const BodyPairContacts*> hits, pressedGroups;
         std::vector<int> memberOfBody;
@@ -49,7 +49,7 @@ private:
     double maxImpulseOf(const World::Contact& stored) const;
     void keepCalmOnlyInUndisturbedHeaps();
     void groupContactsByBodies();
-    void findSqueezedAndHeldBodies();
+    void findSqueezedAndHingeTouchingBodies();
 
     void runSubstep();
     void applyGravity();
@@ -60,7 +60,7 @@ private:
     void measureApproachSpeeds();
     void applyImpulsesOfLastSubstep();
     void solveOnceForAll(bool separatesOverlaps);
-    void solveUntilAllAreSolved(bool separatesOverlaps);
+    void solveMoreIfSqueezed(bool separatesOverlaps);
     void applyEndStopsAndFriction();
     void moveLinkages();
     void moveBodiesWithoutHinges();
@@ -102,7 +102,7 @@ private:
     std::vector<BodyPairContacts>& groups_;
     std::vector<Linkage> linkages_;
     bool hasUndrivenLinkage_ = false;
-    std::vector<char>&isSqueezed_, &isHeldByArm_, &isFast_;
+    std::vector<char>&isSqueezed_, &touchesHinged_, &isFast_;
 
     std::vector<MotionState>& motionBefore_;
     std::vector<const BodyPairContacts*>&hits_, &pressedGroups_;

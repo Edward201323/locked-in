@@ -248,7 +248,7 @@ public:
         return true;
     }
 
-    enum class Outcome { Converged, NoNearerPoint, CoresOverlap };
+    enum class Outcome { GoodEnough, GaveUp, CoresOverlap };
 
     Outcome run() {
         const int kMostRounds = 64, kRoundsForTwoRound = 4;
@@ -260,17 +260,17 @@ public:
             if (mix_.count > 0) {
                 const double along = dot(nearestPoint_, corner.difference);
                 lowerBound_ = std::max(along, 0.0) / std::sqrt(squaredDistance_);
-                if (lowerBound_ > farEnough_ || squaredDistance_ - along <= tolerance_ * squaredDistance_) return Outcome::Converged;
-                if (isAmongCorners(corner)) return Outcome::NoNearerPoint;
+                if (lowerBound_ > farEnough_ || squaredDistance_ - along <= tolerance_ * squaredDistance_) return Outcome::GoodEnough;
+                if (isAmongCorners(corner)) return Outcome::GaveUp;
             }
             const ConvexMix next = mix_.count == 3 ? nearestOfTetrahedron(corners_) : nearestOfUpToThree(corners_, mix_.count + 1);
-            if (next.count == 0) return lowerBound_ > kTouchingMetres ? Outcome::NoNearerPoint : Outcome::CoresOverlap;
+            if (next.count == 0) return lowerBound_ > kTouchingMetres ? Outcome::GaveUp : Outcome::CoresOverlap;
             const Vec3 nearer = pointOf(corners_, next);
-            if (dot(nearer, nearer) >= squaredDistance_) return Outcome::NoNearerPoint;
+            if (dot(nearer, nearer) >= squaredDistance_) return Outcome::GaveUp;
             moveTo(next, nearer);
             if (squaredDistance_ <= kTouchingMetres * kTouchingMetres) return Outcome::CoresOverlap;
         }
-        return Outcome::NoNearerPoint;
+        return Outcome::GaveUp;
     }
 
     void saveCorners(Corners& known) const {
@@ -361,7 +361,7 @@ CoreGap nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double 
     if (known) known->count = 0;
     const GjkSearch::Outcome outcome = search.run();
     if (outcome == GjkSearch::Outcome::CoresOverlap) return {};
-    if (startedFromKnown && outcome != GjkSearch::Outcome::Converged) return nearestOfCores(a, b, direction, farEnough, isRough, known);
+    if (startedFromKnown && outcome != GjkSearch::Outcome::GoodEnough) return nearestOfCores(a, b, direction, farEnough, isRough, known);
     if (known) search.saveCorners(*known);
     return search.result();
 }
@@ -467,11 +467,11 @@ Placed Moving::after(double seconds) const {
     return {placed.shape, centre + velocity * seconds + turned * (placed.position - centre), turned * placed.turn};
 }
 
-double Moving::maxRotationSpeed() const {
+double Moving::maxPointSpeedFromSpin() const {
     return length(spin) * (length(placed.position - centre) + placed.shape->coreReach);
 }
 
-double Moving::maxRotationSpeedAlong(Vec3 direction) const {
+double Moving::maxPointSpeedFromSpinAlong(Vec3 direction) const {
     return length(cross(spin, direction)) * (length(placed.position - centre) + placed.shape->coreReach);
 }
 
@@ -479,7 +479,7 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
                                       Corners* corners) {
     const int kMostRounds = 40;
     const double closeEnough = 0.1 * std::fabs(gap);
-    const double fastest = length(a.velocity - b.velocity) + a.maxRotationSpeed() + b.maxRotationSpeed();
+    const double fastest = length(a.velocity - b.velocity) + a.maxPointSpeedFromSpin() + b.maxPointSpeedFromSpin();
     double time = 0;
     Vec3 guess;
     for (int round = 0; round < kMostRounds; ++round) {
@@ -488,8 +488,8 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
         if (found.gap > tooFar) return std::nullopt;
         const double left = found.gap - gap;
         if (left <= closeEnough) return time;
-        const double closing = dot(found.normal, a.velocity - b.velocity) + a.maxRotationSpeedAlong(found.normal) +
-                               b.maxRotationSpeedAlong(found.normal);
+        const double closing = dot(found.normal, a.velocity - b.velocity) + a.maxPointSpeedFromSpinAlong(found.normal) +
+                               b.maxPointSpeedFromSpinAlong(found.normal);
         if (closing <= 0) return std::nullopt;
         time += left / closing;
         if (time >= seconds) return std::nullopt;

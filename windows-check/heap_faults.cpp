@@ -89,11 +89,14 @@ double pokeMetres(const Shape& edges, const Pose& atEdges, const Shape& wall, co
             for (const Shape::Face& side : wall.faces) {
                 const double fromHeight = dot(side.plane.normal, from) - side.plane.offset,
                              toHeight = dot(side.plane.normal, to) - side.plane.offset;
-                const double crossing = fromHeight / (fromHeight - toHeight);
+                if (fromHeight <= 0 && toHeight <= 0) continue;
                 if (fromHeight > 0 && toHeight > 0) {
                     entry = 1;
                     exit = 0;
-                } else if (fromHeight > 0 && crossing > entry) {
+                    continue;
+                }
+                const double crossing = fromHeight / (fromHeight - toHeight);
+                if (fromHeight > 0 && crossing > entry) {
                     entry = crossing;
                     entrySide = side.plane.normal;
                 } else if (fromHeight <= 0 && toHeight > 0 && crossing < exit) {
@@ -136,7 +139,7 @@ std::vector<HeapBody> bodiesOf(const HeapScene& heap) {
     return bodies;
 }
 
-Depth deepestIn(const World& world, const std::vector<HeapBody>& bodies) {
+Depth deepestForItsSizeIn(const World& world, const std::vector<HeapBody>& bodies) {
     const double kAllowedMetres = 0.001, kAllowedShareOfSide = 0.1;
     Depth deepest;
     for (int i = 0; i < static_cast<int>(bodies.size()); ++i) {
@@ -173,11 +176,12 @@ double energyOf(const World& world, const std::vector<HeapBody>& bodies, int num
 }
 
 double pokeMetres(const World& world, const std::vector<HeapBody>& bodies, int edges, int wall, PokesCounted counted) {
+    const Pose poseOfEdges = world.pose(edges), poseOfWall = world.pose(wall);
     double most = 0;
     for (const Piece& one : bodies[edges].plan.pieces) {
         for (const Piece& other : bodies[wall].plan.pieces) {
             most = std::max(
-                most, pokeMetres(*one.shape, world.pose(edges) * one.pose, *other.shape, world.pose(wall) * other.pose, counted));
+                most, pokeMetres(*one.shape, poseOfEdges * one.pose, *other.shape, poseOfWall * other.pose, counted));
         }
     }
     return most;
@@ -210,8 +214,8 @@ void WallPassings::look(const World& world) {
             const Vec3 at = (intoHollow * world.pose(static_cast<int>(k) + 1)).position;
             const size_t pair = h * things_.size() + k;
             const bool isInsideNow = isInside(hollow, at);
-            const bool wentOverRim = std::max(at.z, lastPositions_[pair].z) >= rimHeight;
-            if (!isFirstLook && isInsideNow != isInside_[pair] && !wentOverRim) {
+            const bool staysBelowRim = std::max(at.z, lastPositions_[pair].z) < rimHeight;
+            if (!isFirstLook && isInsideNow != isInside_[pair] && staysBelowRim) {
                 if (count_++ == 0) firstSeconds_ = world.seconds();
             }
             isInside_[pair] = isInsideNow;

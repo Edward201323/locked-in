@@ -34,7 +34,7 @@ def arm_model(loose, grams=0, step=0.0005, contact_seconds=0.001, friction=0.4, 
         base.pos = [0, 0, -hand.low]
         base.add_freejoint()
         spec.worldbody.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[2, 2, 0.1], contype=0, conaffinity=1, **contact)
-        if feet == "balls_at_corners":
+        if feet == "points":
             for geom in list(base.geoms):
                 geom.contype = 0
             for x, y in hand.foot:
@@ -102,10 +102,10 @@ def main():
         cases = [(0, 1, 0, {})]
     else:
         cases_with_other_settings = [(0, 1, 0, settings) for settings in (
-            {"speed": 0.25}, {"feet": "balls_at_corners"}, {"contact_seconds": 0.004}, {"step": 0.00025, "contact_seconds": 0.0005},
+            {"speed": 0.25}, {"feet": "points"}, {"contact_seconds": 0.004}, {"step": 0.00025, "contact_seconds": 0.0005},
             {"friction": 1.0})]
         cases += cases_with_other_settings
-        cases += [(pan, way, 0, {"feet": "balls_at_corners"}) for pan in (90, -35) for way in (1, -1)]
+        cases += [(pan, way, 0, {"feet": "points"}) for pan in (90, -35) for way in (1, -1)]
     print("pan  way      grams  MuJoCo  by hand  difference  leaned while settling  slid mm  settings")
     with ProcessPoolExecutor(12) as pool:
         for (pan, way, grams, settings), (angle, settled, slid), hand in pool.map(compare, cases):

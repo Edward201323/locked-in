@@ -104,7 +104,7 @@ void flipIfInsideOut(Surface& surface) {
 }
 
 physics::Mass massInside(const Surface& surface) {
-    physics::InsideOfTriangles inside;
+    physics::VolumeOfTriangles inside;
     const auto corner = [&](size_t i) { return surface.points[surface.corners[i]]; };
     for (size_t t = 0; t < surface.corners.size(); t += 3) inside.add(corner(t), corner(t + 1), corner(t + 2));
     return inside.massPerDensity();
@@ -122,7 +122,7 @@ StlBody stlBodyOf(const studio::MeshData& welded) {
     flipIfInsideOut(surface);
     const physics::Mass own = massInside(surface);
     if (!(own.kg > kMinVolumeShareOfHull * body.hull.massPerDensity.kg)) return body;
-    const Vec3 inertia = physics::mainAxesOf(own.inertia).inertia;
+    const Vec3 inertia = physics::principalAxesOf(own.inertia).inertia;
     if (!isInside(body.hull, own.centre) || !(std::min({inertia.x, inertia.y, inertia.z}) > 0)) return body;
     body.massPerDensity = own;
     body.isInsideKnown = true;

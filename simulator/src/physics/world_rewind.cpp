@@ -160,7 +160,7 @@ void StepRewinder::rewindIfPassedThrough(const World::NearPair& near) {
     const bool mayRewindTree = !World::isInTree(bodyA) || !World::isInTree(bodyB);
     if (!wentFarEnoughToCheck(pieceA.body, contact, mayRewindTree) && !wentFarEnoughToCheck(pieceB.body, contact, mayRewindTree)) return;
 
-    const auto canRewind = [&](int body) { return !world_.isLed(bodies_[body]) || isRewindableTree(body); };
+    const auto canRewind = [&](int body) { return !world_.isOnPathOrHinged(bodies_[body]) || isRewindableTree(body); };
     const Moving a = motionOf(pieceA), b = motionOf(pieceB);
     std::optional<double> time;
     if (!contact && !near.hasSeparated) {

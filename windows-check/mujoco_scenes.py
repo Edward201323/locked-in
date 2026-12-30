@@ -138,7 +138,7 @@ def bounces(damping, height=0.3, stiffness=4e6):
     return tops
 
 
-def bounces_with_first_as_by(restitution):
+def bounce_heights_after_fitting_first(restitution):
     low, high = 0.0, 8000.0
     for _ in range(12):
         middle = (low + high) / 2
@@ -211,7 +211,7 @@ def main():
     tasks["ball_down_10deg_speed"] = (ball_down, (), 5 / 7 * G * math.sin(math.radians(10)), "m/s")
     lists = {}
     for e in (0.3, 0.5, 0.75):
-        lists[tuple(f"bounce_{e:.2f}_{n}" for n in (1, 2, 3))] = (bounces_with_first_as_by, (e,), [300 * e ** (2 * n) for n in (1, 2, 3)], "mm")
+        lists[tuple(f"bounce_{e:.2f}_{n}" for n in (1, 2, 3))] = (bounce_heights_after_fitting_first, (e,), [300 * e ** (2 * n) for n in (1, 2, 3)], "mm")
     lists[("stack_moved_mm", "stack_floor_N")] = (stack, (), [0, 5 * 620 * 0.04**3 * G], "mm, N")
     tasks["stack_overhang_mm"] = (overhang, (), 20, "mm")
 

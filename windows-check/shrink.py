@@ -41,8 +41,8 @@ def shrink(things, has_fault):
         while start < len(things):
             tries = [(s, things[:s] + things[s + size:]) for s in range(start, len(things), size)][:TRIES_AT_ONCE]
             with ThreadPoolExecutor(TRIES_AT_ONCE) as pool:
-                still_faulty = list(pool.map(has_fault, [kept for _, kept in tries]))
-            hit = next((each for each, is_faulty in zip(tries, still_faulty) if is_faulty), None)
+                still_faulty = pool.map(has_fault, [kept for _, kept in tries])
+                hit = next((each for each, is_faulty in zip(tries, still_faulty) if is_faulty), None)
             if hit:
                 start, things = hit
                 found = True

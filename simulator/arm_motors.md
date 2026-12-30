@@ -1,7 +1,7 @@
 # Where the numbers of the arm's motors come from
 
 The numbers are in `src/arm_motors.h`, `src/arm_body.cpp` and `src/physics/openable.cpp`.
-To simulate another arm, change `kArmMotors`.
+To simulate another arm, change `kArmMotors`. Every joint needs a gear that its `ServoKind` lists: with `kServo12Volts` all six are 345.
 
 ## The servo: Feetech STS3215 (`kServo7Volts`, `kServo12Volts`)
 
@@ -14,25 +14,27 @@ To simulate another arm, change `kArmMotors`.
 
 The sheets of the C044 and the C046 don't give the ohms of the winding. They are the voltage divided by the stall current.
 
-Friction in the gears, as a share of the load they bear (`frictionPerLoad`):
+Friction in the gears, as a share of the load that they bore in the substep before (`frictionPerLoad`):
 
-- **1:345:** 0.21, and 0.056 N m of dry friction, with 2.45 ohms. Rhoban measured it on a test stand (github.com/Rhoban/bam, `feetech_sts3215_7_4V/m3.json`). The log of the real arm says the same of its shoulder at rest (`tests/real_runs.txt`).
+- **1:345:** 0.21, and 0.056 N m of dry friction, with 2.45 ohms (the model has the 2.5 of the sheet). Rhoban measured it on a test stand (github.com/Rhoban/bam, `feetech_sts3215_7_4V/m3.json`). The log of the real arm says the same of its shoulder at rest (`tests/real_runs.txt`).
 - **1:191:** 0.05, give or take as much, from the elbow in that log and in `tests/real_sag.txt`.
 - **1:147:** 0.12, from its sheet: it stalls at 1.41 N m, and the winding alone would give 1.87. The wrist bears too little to tell.
 - **1:345 at 12 V:** a guess, the same as the other 1:345.
+
+Friction that grows with speed: a motor that turns freely draws a little current. What that drives against, less the dry friction, is taken to grow with speed.
 
 `kDryFriction` is 0.056 N m. The log says 0.05 to 0.14 for the four joints for which it can tell.
 The log can't tell dry friction from friction that grows with speed, because nearly everything in it moves at 42 degrees per second or stands still.
 
 ## The arm (`kArmMotors`)
 
-- **Supply:** measured (`tests/real_runs.txt`). The motors report 4.9 V when idle, and less the more they draw.
+- **Supply:** measured (`tests/real_runs.txt`). The motors report 4.9 V when idle, and less the more they draw; the model has 4.87 V and loses 0.3 V for each ampere. The voltage follows from what the motors did in the substep before. A motor that is pushed backwards can feed the others, but the voltage never rises above 4.87.
 - **Gears:** those of a leader arm, as which this one is calibrated, from its shop (wiki.seeedstudio.com/lerobot_so100m_new: C044, C001, C044 and three C046, for 7.4 V on a 5 V supply). LeRobot's documents say the same, and how far each joint sags and lags fits. Nobody has read the labels on the motors. A follower arm has 1:345 in all six joints.
 - **`kFullVoltageDegrees`:** how far a joint lags when its motor gets the full voltage. Rhoban measured 10.8 degrees with an oscilloscope, with the servo's usual settings, which `streamer/` leaves as they are, and fitted 9.2. The lags of the real shoulder, elbow and wrist fit 10, give or take 1.
 - **Rotor inertia:** 0.028 kg m2 for 1:345 is the "armature" in the model of the arm's makers (TheRobotStudio/SO-ARM100, `so101_new_calib.xml`). Rhoban found 0.023 to 0.026. Not measured on this arm.
 - **`kDampingSeconds`:** a guess, just enough that no joint swings, not even the shoulder that turns the stretched arm.
 - **No torque limit:** `streamer/` sets neither P, I and D nor a limit, so all six motors may give all they can.
-- **`kExtraTravel`:** the angles of the URDF and of the real arm agree to about 3 degrees (`joint_map.txt`). At rest the real shoulder is 1.8 degrees past the URDF's stop. The real gripper opens to 112 degrees where the URDF says 100, but closes no farther.
+- **`kExtraTravel`:** the angles of the URDF and of the real arm agree to about 3 degrees at the shoulder lift and the elbow, 5 at the wrist flex and 15 at the wrist roll; the pan was only checked for direction (`joint_map.txt`). At rest the real shoulder is 1.8 degrees past the URDF's stop. The real gripper opens to 112 degrees where the URDF says 100, but closes no farther.
 - **Friction of its plastic on a table:** 0.4, an estimate that decides when a loose arm slides. Printed plastic on printed plastic was measured at 0.12 to 0.38 (doi.org/10.1177/1464420720978997). To measure this arm, tilt a board under it, folded, until it slides: the tangent of that angle is the friction.
 
 ## Things that open (`openable.cpp`)

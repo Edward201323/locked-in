@@ -92,7 +92,7 @@ StepSolver::StepSolver(World& world, int firstSubstep, std::vector<World::Search
       rows_(buffers.rows),
       groups_(buffers.groups),
       isSqueezed_(buffers.isSqueezed),
-      isHeldByArm_(buffers.isHeldByArm),
+      touchesHinged_(buffers.touchesHinged),
       isFast_(buffers.isFast),
       motionBefore_(buffers.motionBefore),
       hits_(buffers.hits),
@@ -104,7 +104,7 @@ StepSolver::StepSolver(World& world, int firstSubstep, std::vector<World::Search
     setUpLinkages();
     setUpContacts();
     groupContactsByBodies();
-    findSqueezedAndHeldBodies();
+    findSqueezedAndHingeTouchingBodies();
 
     motionBefore_.assign(bodies_.size(), {});
     isFast_.assign(bodies_.size(), false);
@@ -131,7 +131,7 @@ void StepSolver::runSubstep() {
 
     const bool kSeparatesOverlaps = true;
     solveOnceForAll(kSeparatesOverlaps);
-    solveUntilAllAreSolved(kSeparatesOverlaps);
+    solveMoreIfSqueezed(kSeparatesOverlaps);
 
     moveLinkages();
     moveBodiesWithoutHinges();
@@ -142,7 +142,7 @@ void StepSolver::runSubstep() {
         solveOnceForAll(!kSeparatesOverlaps);
         applyEndStopsAndFriction();
     }
-    solveUntilAllAreSolved(!kSeparatesOverlaps);
+    solveMoreIfSqueezed(!kSeparatesOverlaps);
 
     findHits();
     bounceHits();
@@ -282,17 +282,17 @@ void StepSolver::groupContactsByBodies() {
     }
 }
 
-void StepSolver::findSqueezedAndHeldBodies() {
+void StepSolver::findSqueezedAndHingeTouchingBodies() {
     const auto isMuchLighter = [](const SolverBody& body, const SolverBody& other) {
         return body.isFree && other.isFree && body.inverseMass > kSimilarMassRatio * other.inverseMass;
     };
     isSqueezed_.assign(bodies_.size(), false);
-    isHeldByArm_.assign(bodies_.size(), false);
+    touchesHinged_.assign(bodies_.size(), false);
     for (const BodyPairContacts& group : groups_) {
         const int bodyA = group.first->bodyA, bodyB = group.first->bodyB;
         if (group.isHinged()) {
-            if (group.a.isFree) isHeldByArm_[bodyA] = true;
-            if (group.b.isFree) isHeldByArm_[bodyB] = true;
+            if (group.a.isFree) touchesHinged_[bodyA] = true;
+            if (group.b.isFree) touchesHinged_[bodyB] = true;
         } else {
             if (isMuchLighter(group.a, group.b)) isSqueezed_[bodyA] = true;
             if (isMuchLighter(group.b, group.a)) isSqueezed_[bodyB] = true;
@@ -371,7 +371,7 @@ void StepSolver::solveOnceForAll(bool separatesOverlaps) {
     for (const BodyPairContacts& group : groups_) solve(group, contactSpring(), separatesOverlaps, substep_ * kSubstepSeconds);
 }
 
-void StepSolver::solveUntilAllAreSolved(bool separatesOverlaps) {
+void StepSolver::solveMoreIfSqueezed(bool separatesOverlaps) {
     bool isAnyUnsolved = std::any_of(groups_.begin(), groups_.end(), [&](const BodyPairContacts& group) {
         const bool isAnySqueezed = isSqueezed_[group.first->bodyA] || isSqueezed_[group.first->bodyB];
         return isAnySqueezed && !group.isHinged() && isUnsolved(group);
@@ -486,7 +486,7 @@ void StepSolver::bounceHits() {
 
 void StepSolver::forgetImpulsesOfHits() {
     for (const BodyPairContacts* group : hits_) {
-        if (isHeldByArm_[group->first->bodyA] || isHeldByArm_[group->first->bodyB]) continue;
+        if (touchesHinged_[group->first->bodyA] || touchesHinged_[group->first->bodyB]) continue;
         for (const SolverContact& contact : *group) {
             for (int i = 0; i < contact.rowCount; ++i) {
                 ContactRow& row = rows_[contact.firstRow + i];

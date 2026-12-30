@@ -185,12 +185,12 @@ void World::carryOverImpulses(const Contact& before, Contact& contact) {
     }
 }
 
-double World::secondsUntilMeeting(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing, double seconds,
+double World::secondsUntilBestSample(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing, double seconds,
                                   const Nearest& closest, Corners& corners) {
     const Shape &shapeA = *a.placed.shape, &shapeB = *b.placed.shape;
     const double touchDistance = touchingGap(shapeA, shapeB);
-    const double closingMetres = (dot(closest.normal, a.velocity - b.velocity) + a.maxRotationSpeedAlong(closest.normal) +
-                                  b.maxRotationSpeedAlong(closest.normal)) * seconds;
+    const double closingMetres = (dot(closest.normal, a.velocity - b.velocity) + a.maxPointSpeedFromSpinAlong(closest.normal) +
+                                  b.maxPointSpeedFromSpinAlong(closest.normal)) * seconds;
     if (!wasPressing && closest.gap > -touchDistance / 2 && closingMetres > std::max(closest.gap, touchDistance / 10)) {
         const double turnRadians = std::max(length(a.spin), length(b.spin)) * seconds;
         const double arcHeight = std::max(bodyA.reach, bodyB.reach) * turnRadians * turnRadians / 8;
@@ -229,7 +229,7 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
     if (closest.gap > maxGap) return false;
 
     double meetingSeconds =
-        secondsUntilMeeting(a, b, bodies_[contact.bodyA], bodies_[contact.bodyB], wasPressing, seconds, closest, corners);
+        secondsUntilBestSample(a, b, bodies_[contact.bodyA], bodies_[contact.bodyB], wasPressing, seconds, closest, corners);
     Placed placedA = a.after(meetingSeconds), placedB = b.after(meetingSeconds);
     if (meetingSeconds > 0 || !wasPressing) closest = nearest(placedA, placedB, closest.normal, {}, &corners);
     ContactPoints points = contactPoints(placedA, placedB, closest, gapToMeet);

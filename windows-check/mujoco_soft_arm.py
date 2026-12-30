@@ -46,7 +46,7 @@ def compare(case):
 
 
 def main():
-    argparse.ArgumentParser(description="The table of mujoco_arm.py again, with motors as soft as those in simulator/src/arm_motors.h.").parse_args()
+    argparse.ArgumentParser(description="The table of mujoco_arm.py again, with soft motors: 4.8 V, and the full voltage at 3 degrees (the simulator has 4.87 V and 10).").parse_args()
     cases = [(pan, way, grams) for pan in (0, 90, -35) for way in (1, -1) for grams in (0, 50, 150)]
     print("pan  way      grams  shoulder is  was sent  hand, as sent  hand, as they were   elbow   wrist (sent -75, -5)")
     with ProcessPoolExecutor(4) as pool:

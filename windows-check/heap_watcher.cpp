@@ -29,11 +29,10 @@ public:
         const int kEarlySteps = 720, kStepsPerLook = 60;
         for (long step = 0;; ++step) {
             passings_.look(world_);
-            measureEnergy(step);
-            if (outcome_.isBroken) break;
+            if (!measureEnergy(step)) break;
             if (how == Watch::EveryEarlyStep && step > 0 && step <= kEarlySteps) lookClosely(step);
             if (step > 0 && step % kStepsPerLook == 0) {
-                noteDepth(deepestIn(world_, bodies_));
+                noteDepth(deepestForItsSizeIn(world_, bodies_));
                 noteThingsBelowFloor();
                 if (areAllAsleep()) {
                     outcome_.restedAtSeconds = world_.seconds();
@@ -52,14 +51,14 @@ public:
 private:
     static constexpr int kStepsPerHop = 24;
 
-    void measureEnergy(long step) {
+    bool measureEnergy(long step) {
         std::vector<double>& now = energies_[step % kStepsPerHop];
         const std::vector<double> hopAgo = now;
         double total = 0;
         for (int body = 0; body < bodyCount(); ++body) total += now[body] = energyOf(world_, bodies_, body);
         if (!std::isfinite(total)) {
             outcome_.isBroken = true;
-            return;
+            return false;
         }
         if (step == 0) outcome_.startJoules = total;
         if (total - leastEnergy_ > outcome_.gainedJoules) {
@@ -69,6 +68,7 @@ private:
         leastEnergy_ = std::min(leastEnergy_, total);
         if (step >= kStepsPerHop) noteHop(total - totalEnergies_[step - kStepsPerHop], hopAgo, now);
         totalEnergies_.push_back(total);
+        return true;
     }
 
     void noteHop(double totalGain, const std::vector<double>& before, const std::vector<double>& now) {
@@ -96,7 +96,7 @@ private:
     }
 
     void lookClosely(long step) {
-        const Depth depth = deepestIn(world_, bodies_);
+        const Depth depth = deepestForItsSizeIn(world_, bodies_);
         stepsDeep_ = depth.metres > 0.001 ? stepsDeep_ + 1 : 0;
         stepsVeryDeep_ = depth.metres > 0.005 ? stepsVeryDeep_ + 1 : 0;
         outcome_.longestDeepSeconds = std::max(outcome_.longestDeepSeconds, stepsDeep_ * World::kStepSeconds);
@@ -129,7 +129,7 @@ private:
         outcome_.wallPassings = passings_.count();
         outcome_.firstWallPassingSeconds = passings_.firstSeconds();
         if (std::isfinite(outcome_.gainedJoules)) {
-            outcome_.deepestAtEnd = deepestIn(world_, bodies_);
+            outcome_.deepestAtEnd = deepestForItsSizeIn(world_, bodies_);
             outcome_.pokesAtEndMetres = deepestPokeIn(world_, bodies_, PokesCounted::All).metres;
             outcome_.throughAtEndMetres = deepestPokeIn(world_, bodies_, PokesCounted::OnlyThroughOppositeSides).metres;
         }

@@ -201,7 +201,7 @@ private:
                                            : dot(body.velocity, body.velocity) + dot(body.spin, body.spin) > 0;
     }
     static bool isInTree(const Body& body) { return body.hinge >= 0 || body.isTreeBase; }
-    static bool isLed(const Body& body) { return body.motion == Motion::OnPath || isInTree(body); }
+    static bool isOnPathOrHinged(const Body& body) { return body.motion == Motion::OnPath || isInTree(body); }
     static bool canBePushed(const Body& body) { return body.motion == Motion::Free && !body.isOnPath; }
     bool givesWay(const Body& body) const { return body.hinge >= 0 && hinges_[body.hinge].givesWay; }
     static bool isSlender(const Body& body) { return dot(body.longAxis, body.longAxis) > 0; }
@@ -234,7 +234,7 @@ private:
     double maxGapToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const;
     bool findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
                      Contact& contact) const;
-    static double secondsUntilMeeting(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing,
+    static double secondsUntilBestSample(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing,
                                       double seconds, const Nearest& closest, Corners& corners);
     static void carryOverImpulses(const Contact& before, Contact& contact);
     void wakeTouched();

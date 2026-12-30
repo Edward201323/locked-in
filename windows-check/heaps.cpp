@@ -195,7 +195,7 @@ int printDetail(const HeapScene& heap, double maxSeconds) {
     std::vector<double> depths, lastEnergy(bodyCount), lastSpeed(bodyCount);
     double lastTotal = 0;
     for (long step = 0; world.seconds() < maxSeconds; ++step) {
-        const Depth depth = deepestIn(world, bodies);
+        const Depth depth = deepestForItsSizeIn(world, bodies);
         depths.push_back(depth.metres);
         if (depth.metres > worst.depth.metres) worst = {depth, world.seconds(), gapListedBetween(world, depth.bodyA, depth.bodyB)};
 

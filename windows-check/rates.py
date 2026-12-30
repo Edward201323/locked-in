@@ -41,7 +41,7 @@ def main():
     options = parser.parse_args()
     columns = options.by.split(",") if options.by else []
     files = {name: read(path) for name, path in (each.split("=")[:2] for each in options.files)}
-    common_seeds = set.intersection(*(set(rows) for rows in files.values()))
+    common_seeds = set.intersection(*(set(rows) for rows in files.values())) if options.same else set()
     groups = {}
     for name, rows in files.items():
         for seed, row in rows.items():

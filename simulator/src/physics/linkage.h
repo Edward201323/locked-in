@@ -97,6 +97,7 @@ public:
     Twist approachTwist(int link) const { return twistFor(link, hasSprings_ ? speedsBefore_ : speeds_); }
     Pose pose(int link) const { return next_.poses[link]; }
 
+    // Copy the result to keep it: the next speedChangesFrom or twistChangeFrom of this linkage overwrites it.
     const std::vector<double>& speedChangesFrom(int link, Vec3 impulse, Vec3 angularImpulse) const;
     Twist twistFor(int link, const std::vector<double>& speeds) const;
 
