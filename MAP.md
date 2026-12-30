@@ -5,17 +5,17 @@ Which file does what, and which test covers what. The rules are in `AGENTS.md`. 
 ## How it fits together
 - The real arm (serial port) or a recording -> `streamer/stream_angles.py` -> UDP on 127.0.0.1:18400, one line of text a sample -> `UdpReceiver` in `src/udp.cpp` -> `runWindow` in `src/app/run_window.cpp` -> `forwardKinematics` -> a list of `DrawItem` (`src/scene.h`) -> `Renderer` -> the picked `Style`.
 - `src/main.cpp` reads the options, loads the arm and picks what to do. `src/app/` is the program: `run_window.cpp` has the frame loop, the files around it the menu, the camera and what feeds the arm. It starts the Python scripts as child processes.
-- `src/physics/` knows bodies and hinges, and nothing of the arm, the scene or the window. `src/app/scene_physics.cpp` turns the scene into bodies for it.
+- `src/physics/` knows bodies and hinges, and nothing of the scene or the window. `src/app/scene_physics.cpp` turns the scene into bodies for it.
 - Styles draw the scene: `src/styles/traced` (the default, path-traced) and `src/styles/studio`. The path tracer in `src/pathtracer` takes its shapes, lamps and materials from Studio.
-- On screen a scene is called a world. Each saved one is a folder in `scenes/` with `scene.xml`, its STL files and its `recordings/`. Recordings that belong to no world yet are in `streamer/recordings/`.
+- On screen a scene is called a world. Each saved one is a folder in `scenes/`, beside `simulator/`, with `scene.xml`, its STL files and, if it has any, its `recordings/`. Recordings that belong to no world yet are in `streamer/recordings/`.
 
-All paths up to the part about `streamer/` begin in `simulator/`. A `.h` is named only if it has no `.cpp`.
+From here to the part about `streamer/`, paths begin in `simulator/`, or in the folder that the heading names. Where a `.cpp` is named, its `.h` belongs to it.
 
 ## The real arm: what must stay true
-- **With no arm in the scene, `ArmSession::start` begins nothing and `sendPose` sends nothing**, whoever asks: `src/app/arm_session.cpp`.
-- **Nothing that is sent to the real arm may come from `armOnScreen_`**, which is where physics has the arm. `armWithoutPhysics_` is where the sliders, the recording or the real arm have it. Both are in `src/app/run_window.cpp`; `test_play_arm.py` proves it on pretend servos.
-- Only the arm with `followsArm` can lead or follow the real one. `Grab` and the arms' jobs go through `ArmJobs`, never through `ArmSession`, so nothing of them can reach the real arm.
-- Which moves of a recorded world may go to the real arm: `RecordedWorld::mayMoveRealArm` in `src/app/recorded_world.cpp`, and the same rule in `may_move_arm` in `../streamer/play_on_arm.py`.
+- **With no arm in the scene that follows the real one (`SceneLayout::arm()`), `ArmSession::start` begins nothing and `sendPose` sends nothing**, whoever asks: `src/app/arm_session.cpp` and `src/app/arm_session_motion.cpp`.
+- **Nothing that is sent to the real arm may come from `armOnScreen_`**, which is where physics has the arm. `armWithoutPhysics_` is the pose that came in from a script or in which the arm was placed. Both are in `src/app/run_window.cpp`; `test_play_arm.py` proves it on pretend servos.
+- Only two sources move it, `Source::DriveArm` (sliders and ball) and `Source::PlayOnArm` (a recording), both only with "Move the real arm" ticked and after the question in `src/app/menu_pages.cpp`. Play asks it too if the arm that follows has a recording as its job (`playsOnRealArm` in `src/app/playing.cpp`).
+- `ArmJobs` and `Grab` themselves only move arms on screen and send nothing. But the world can be recorded meanwhile, and such a recording can be played on the real arm later. Only moves that were made with its own arm, by hand or with the sliders, are let through: `RecordedWorld::mayMoveRealArm` in `src/app/recorded_world.cpp`, and once more `may_move_arm` in `../streamer/play_on_arm.py`.
 
 ## Menu (`src/app/`)
 - `menu.cpp`: the rail with the pages (`kRailPages`), the layout around them, what a key does (`applyShortcuts`, `handleMenuKeys`), asking before unsaved work is left (`leaveScene`, `followLeaving`), saving once the arms have stopped (`followSaving`), asking before the motors go on (`askBeforeMotorsGoOn`). `menu.h`: what the menu remembers (`MenuState`).
@@ -27,18 +27,18 @@ All paths up to the part about `streamer/` begin in `simulator/`. A `.h` is name
   - `recordings_section.cpp`: "Recordings of this world", shown when nothing is picked, and those of no world yet (`drawUnassignedRecordings`).
 - `toolbox_page.cpp`: the table of things that can be added.
 - `world_page.cpp`, `world_list.cpp`: the World page and its list of worlds, with the heading that folds a list (`drawListHead`). `default_worlds.cpp`: the group of default worlds.
-- `physics_bar.cpp`: how the bar above each page looks: Reset, Keep, Step, Play, Physics, Speed, gravity, Record.
+- `physics_bar.cpp`: how the bar above the pages looks (not on Keys, nor while nothing can be played: `barIsShown` in `menu_pages.cpp`): Reset, Keep, Step, Play, Physics, Speed, gravity, Record.
 - `playing.cpp`: what the buttons of that bar do, whatever plays: physics, the arms' recordings, a recorded world or a script (`playStateOf`, `pressPlay`, `pressReset`, `pressStep`, `stopRecordingTheWorld`). Keep is `keepAsItIsNow` in `scene_editor.cpp`.
-- `thing_buttons.cpp`: the buttons beside the picked thing: Grab, Copy, Delete, Anchor, Put down. `placeFor` finds where they fit. If the view is too narrow (`fitsInView`), they are in the menu, over the Properties. No click goes through them: `buttonsAtThing` in `menu.h`.
+- `thing_buttons.cpp`: the buttons beside the picked thing: Grab, Copy, Delete, Anchor, Put down. `placeFor` finds where they fit. If the view is too narrow (`fitsInView`), they are in the menu, over the Properties. No click goes through them to the scene. Where they are: `buttonsAtThing` in `menu.h`.
 - `status_text.cpp`: what the menu says (`followMessages`). What the arm does or is asked about is pinned; the rest is shown for a while over the 3D view.
 - `overlay.cpp`: what is drawn over the 3D view.
-- `src/ui.cpp`: buttons, sliders and colors (`Ui`, `theme`). The second of two quick clicks only counts for the button that the first one pressed (`addClickable`). `src/icons.cpp`: `Icon`, and `Picture` for the Toolbox. `src/textedit.cpp`: typing in a field. The letters are made by `tools/make_font.py`.
+- `src/ui.cpp`: buttons, sliders and colors (`Ui`, `theme`). The second of two quick clicks only counts for a button with the same label as the first one pressed (`addClickable`). `src/icons.cpp`: `Icon`, and `Picture` for the Toolbox. `src/textedit.cpp`: typing in a field. The letters are made by `tools/make_font.py`.
 
 ## Window, input and options (`src/app/`)
 - `run_window.cpp`: the frame loop (`RunningWindow`). `window.cpp`: opening the window, its size and its monitor.
 - `user_input.cpp`: keys and the mouse (`kShortcutKeys`, `readPointer`). Esc sends the real arm to rest from every page while its motors are on, and never closes the window.
 - `view_camera.cpp`: the camera and its fixed views (`ViewCamera`, `goToPreset`), and the camera on the wrist (`kWristCamera`). Gliding from view to view: `src/camera.cpp` (`CameraGlide`).
-- `frame_stats.cpp`: how fast it draws, and the window's title: only the branch, "physics sim" and the length of a video that is being recorded (`windowTitle`, `builtFromBranch`).
+- `frame_stats.cpp`: how fast it draws, and the window's title: only the branch and "physics sim" (`windowTitle`, `builtFromBranch`), to which `showTitle` in `run_window.cpp` adds the length of a video that is being recorded.
 - `refresh_clock.cpp`: when a moving picture is shown: `RefreshClock` counts the monitor's refreshes, `waitForRefreshAfterPicture` in `run_window.cpp` waits for one.
 - `captures.cpp`: saving pictures and videos (`Captures`), with `src/png.cpp` and `src/video.mm`.
 - `options.cpp`: the command line (`kUsage`, `parseOptions`). `trace_to_file.cpp`: `--traced`. `command_checks.cpp`: `--dump-fk`, `--check-ik`, `--check-self`, `--check-table`.
@@ -47,12 +47,12 @@ All paths up to the part about `streamer/` begin in `simulator/`. A `.h` is name
 
 ## The scene and its editor
 - `src/scene_layout.cpp`: a scene is a `SceneLayout` of `Part`s; tables and robots are parts too (`PartShape`). Where a part stands: `worldFromPart`. The arm can be deleted: `SceneLayout::arm()` is null then, and the next SO-101 that is added follows the real one.
-- `src/app/scene_editor.cpp`: every change goes through `SceneEditor`: add, copy, delete, undo, new, open, save. While physics is on, a change resets it first (`refusesToChange`). While a save waits for the arms, `pendingSave_` holds the name and the view, and `isBusy` is true until the file is written.
-- `src/app/scene_editor_placing.cpp`: a tile of the Toolbox puts a thing into the hand (`PartToPlace`); only the click that puts it down changes the scene. `src/app/see_through.cpp` draws it in green or red meanwhile.
+- `src/app/scene_editor.cpp`: every change goes through `SceneEditor`: add, copy, delete, undo, new, open, save. While physics is on, a change resets it first (`refusesToChange`); only Loop of a recording changes while it plays. While a save waits for the arms, `pendingSave_` holds the name and the view, and `isBusy` is true until the file is written.
+- `src/app/scene_editor_placing.cpp`: a tile of the Toolbox puts a thing into the hand (`PartToPlace`); only putting it down, with a click or Enter, changes the scene. `src/app/see_through.cpp` draws it in green or red meanwhile.
 - `src/app/scene_editor_worlds.cpp`: copying, renaming and deleting worlds; on the disk: `src/world_files.cpp` and `src/trash.mm` (the Mac's Trash).
-- `src/scene_file.cpp`: `scene.xml` (`saveScene`, `openScene`, `renameRecordingsInScene`), with the view, light and time speed (`SavedView`).
+- `src/scene_file.cpp`: `scene.xml` (`saveScene`, `openScene`, `renameRecordingsInScene`), with the view, light and time speed (`SavedView`). Robots in files from before arms could be loose are opened anchored.
 - `src/app/scene_list.cpp`: the list of worlds, and where the recordings of each are (`recordingsOf`).
-- Default worlds come with the program and are never written to: `default_worlds/NAME/scene.xml`. They are made by `tools/make_default_worlds.py`: change that and run it. Any folder there with a `scene.xml` is listed, first those of `kFirstDefaultWorlds` in `src/app/scene_list.cpp`. One is opened as a copy without a name (`openCopyOfDefault` in `src/app/scene_editor.cpp`), and its recordings come along (`recordingsThatCameAlong` there, `cameAlongWithWorld` in `src/app/recording_list.cpp`).
+- Default worlds come with the program and are never written to: `default_worlds/NAME/scene.xml`. They are made by `tools/make_default_worlds.py`: change that and run it. Any folder there with a `scene.xml` is listed, first those of `kFirstDefaultWorlds` in `src/app/scene_list.cpp`. One is opened as a copy without a name (`openCopyOfDefault` in `src/app/scene_editor_worlds.cpp`), and its recordings come along (`recordingsThatCameAlong` in `src/app/scene_editor.cpp`, `cameAlongWithWorld` in `src/app/recording_list.h`).
 - `tools/make_two_arms.py`: works out the recordings of the default world "Two arms". A line in them keeps them away from the real arm.
 
 ## Things in the scene (`src/`)
@@ -60,22 +60,22 @@ All paths up to the part about `streamer/` begin in `simulator/`. A `.h` is name
 - `part_looks.cpp`: how a part is drawn with its material. The color of an SO-101 is only on its printed pieces (`paintOfPrintedPieces`).
 - `part_mesh.cpp`, `shapes.cpp`: the meshes of parts. `mesh_list.cpp`: all meshes that are in use (`MeshList`). Forgetting the rest: `forgetUnusedMeshes` in `styles/studio/studio.cpp`, `forgetShapesLongUnused` in `pathtracer/chip.mm`.
 - `part_file.cpp`: reads a part's STL file, or several as one part, and says what is wrong with a bad one (`readPartFiles`). `ready_mesh.cpp`: what the styles and the physics need of it. The Mac's file panel: `app/choose_files.mm`.
-- `table_form.cpp`: the measures of a table, for the physics, the solids, the arm and the picture alike (`tableFormOf`): a low one is a slab, one of 40 cm or more a top on four legs. `table_mesh.cpp`: its meshes. The top of the first level table on the floor gets the finest light: `firstLevelTableOnFloor` in `app/scene_items.cpp`.
+- `table_form.cpp`: the measures of a table, for the physics, the solids, the arm and the picture alike (`tableFormOf`): a low one is a slab, one of 40 cm or more a top on four legs. `table_mesh.cpp`: its meshes. The top of the first table that stands level on the floor, has not moved and has a look that allows it gets the finest light: `firstLevelTableOnFloor` in `app/scene_items.cpp`.
 - `openable_part.cpp`: things that open, as parts: from a `Part` with its `Opening` to `physics/openable_form.cpp`, and the smallest sizes. `openable_mesh.cpp`: their two pieces.
 - `control_part.cpp`: a push button, a switch and a knob, as parts: how it is set is `Opening::share`, how hard it resists `Part::resistance`. `control_mesh.cpp`: base, what moves, pointer, lights; `looksOfControl` in `part_looks.cpp`.
 - `moving_piece.cpp`: what things that open share with buttons, switches and knobs.
-- `robot_model.cpp`: robots as parts (`RobotModel`). `app/arm_model.cpp`: the arm as the program has it (`Arm`), and its folded pose (`kFoldedPose`).
+- `robot_model.cpp`: robots as parts (`RobotModel`). `app/arm_model.h`: the arm as the program has it (`Arm`), and its folded pose (`kFoldedPose`).
 
 ## Parts in the 3D view (`src/app/`)
 - `scene_items.cpp`: what is drawn of the scene.
 - `part_in_view.cpp`: picking, dragging, lifting, and the frames around parts. `part_handles.cpp`: the arrows of Move and the handles of Scale and Rotate. `tool_in_hand.h`: the tool in hand and what it holds.
 - `view_of_scene.cpp`: from the mouse to the room, and the box around a part.
-- `touches_in_view.cpp`: "Show touches", drawn over the finished picture in both looks. `part_touches.cpp`: makes the points where two things press on each other into one touch, says how near it is to sliding, and has the words for it.
+- `touches_in_view.cpp`: "Show touches", drawn over the finished picture in both looks. `part_touches.cpp`: makes the points where two things press on each other in about the same direction into one touch, says how near it is to sliding, and has the words for it.
 
 ## Keeping things out of each other
-- `src/solids/placement.cpp`: how far a part can go, when a dragged one climbs, where a new one lands, what is in the way, what it carries (`Placement`, `withChanged`, `onFreePlace`). A new thing that opens stands where the arm reaches it: `placedInReachOf` in `src/app/scene_editor.cpp`.
+- `src/solids/placement.cpp`: how far a part can go, when a dragged one climbs, where a new one lands, what is in the way, what it carries (`Placement`, `withChanged`, `onFreePlace`). If the program picks the place, a new thing that opens gets one that the arm should reach: `placedInReachOf` in `src/app/scene_editor.cpp`.
 - `src/solids/touching.cpp`: whether two things are inside each other, and where they meet. `src/solids/solid.cpp`: their real shape. `src/solids/part_bodies.cpp`: from a `Part` to its solids.
-- `src/app/arm_collision.cpp`: keeps the arm off every table and the floor (`Surfaces`, `ArmCollision`, `surfacePenetrationMetres`, `wouldHitArm`). Other parts don't stop the arm, they are only marked.
+- `src/app/arm_collision.cpp`: keeps the arm off every table and the floor (`Surfaces`, `ArmCollision`, `surfacePenetrationMetres`, `wouldHitArm`). It knows no other parts: without physics the arm goes through them, and they are only marked.
 - `src/selfcollision.cpp`: the arm against itself.
 - `src/penetration.h`: an arm that is inside something may stay as deep or come out, not go deeper (for `src/ik.cpp` and `src/simulated_arm.cpp`). `src/surface_points.h`: points all over a mesh, for `src/selfcollision.cpp`.
 - `src/app/recording_check.cpp`: whether a recording goes into the table that is set.
@@ -85,25 +85,25 @@ All paths up to the part about `streamer/` begin in `simulator/`. A `.h` is name
 - `src/kinematics.cpp` (forward), `src/ik.cpp` (inverse), `src/math3d.h`.
 - `src/app/arm_session.cpp`: what feeds the arm: starting and stopping the scripts, recording, going back to rest (`ArmSession`, `Source`, `ReturnToRest`). `howToFreeArm` says how to end it before the arm can be deleted. `src/app/arm_session_motion.cpp`: the arm on screen that it moves. `src/app/arm_cable.cpp`: whether the real arm's cable is in.
 - `src/simulated_arm.cpp`: the arm on screen that sliders move. `src/app/gripper_target.cpp`: the orange ball at the gripper.
-- `src/app/arm_in_hand.cpp`: which arm the sliders, the ball and the wrist view are for: the SO-101 that was picked last (`ArmInHand`). Only if `movedBy` says `MovedBy::Session` is anything sent to the real arm. One that was on its way when another was picked goes on until it is there (`underWay_`). If the real arm rests a little inside the table, the first touch of a slider starts from the folded pose (`startClearOfTheTable`).
-- `src/app/arm_jobs.cpp`: what each arm does while the world plays: hold still, go by the sliders, or play a recording (`ArmJobs`, saved as `ArmJob` in `src/scene_layout.h`). It starts no script. Once an `ArmSession` leads the arm that follows, its job is over (`leaveFollowerToSession`).
+- `src/app/arm_in_hand.cpp`: which arm on screen the sliders, the ball and the wrist view are for: the SO-101 that was picked last (`ArmInHand`). `movedBy` says who moves it: the `ArmSession`, its job, or how it was placed. Its sliders and the ball only reach the real arm with `MovedBy::Session`. One that was on its way when another was picked goes on until it is there (`underWay_`). If the real arm rests a little inside the table, the first touch of a slider starts from the folded pose (`startClearOfTheTable`).
+- `src/app/arm_jobs.cpp`: what each arm does while the world plays: hold still, go by the sliders, or play a recording (`ArmJobs`, saved as `ArmJob` in `src/scene_layout.h`). With physics its clock goes on step by step, without it with the picture. An arm whose recording has ended, and does not loop, goes by the sliders from then on. Once an `ArmSession` leads the arm that follows, its job is over (`leaveFollowerToSession`).
 - `src/app/grab.cpp`: Grab: from the thing's sides to the pose, whether the way is free, and the motion, one step of physics at a time (`Grab`). `src/app/grabber.cpp`: why the button is off, and what is said (`Grabber`).
-- `src/app/recording_list.cpp`: the recordings of the open world, and `demo`, which is in every world (`RecordingList`). `pathOf` gives whole paths to the scripts, as two worlds can have a recording of the same name.
+- `src/app/recording_list.cpp`: the recordings of the open world, and `demo`, which is in every world (`RecordingList`). `pathOf` gives whole paths to the scripts, as two worlds can have a recording of the same name. The first save of a world moves the recordings that belonged to none into it, and Save As copies them (`moveRecordings`, `copyRecordings` in `src/world_files.cpp`). One that gets another name keeps its arms, also in the saved file and in undo: `recordingWasRenamed` in `src/app/scene_editor.cpp`.
 - `src/app/recorded_world.cpp`: the file of a recording of the whole world (`WorldRecorder` writes, `RecordedWorld` reads): lines that begin with `#w`, below the samples for the real arm. `src/app/world_player.cpp`: "Record the world", "Replay", "Run again", "Save as video" (`WorldPlayer`); the editor shows the recorded world in place of the open one (`borrow`, `giveBack` in `src/app/scene_editor.cpp`).
 
 ## Physics of the scene
 - `src/app/scene_physics.cpp`: from the parts to bodies (`bodiesOf`), and the run: play, pause, step, reset, record, replay, grab (`ScenePhysics`). It never writes into `SceneLayout`. Play waits until the convex pieces of STL parts are ready (`isWaiting`); `src/app/piece_work.cpp` works them out beside the window's thread, `src/stl_body.cpp` makes them and the weight (`StlBody`, `piecesOf`).
 - `src/arm_body.cpp`: an arm as bodies with motors (`addArm`): weights from the URDF, convex pieces, end stops, a base that stands still or is loose. Pieces that are within 1 mm of each other when the arm is folded may always go through each other. `src/arm_motors.h`: the motors, their one supply, their gears and how those rub; where each number comes from: `arm_motors.md`.
-- `src/app/led_arm.cpp`: how the arm follows while physics is on (`LedArm`, led by an `ArmLead`): its motors follow the sliders or a recording, or it goes just as the real arm is measured. In that case only the jaw gives way (`setGivesWay`), until nothing touches it any more (`putUntouchedJawBackOnPath`), and a loose base is held where it was placed. Motors aim a little above where the arm hangs, so Keep saves both (`Part::motorGoals`), or it would lose its grip.
-- Loose arms: `roomFromArmOnScreen` in `src/app/run_window.cpp` is where the base is on screen; the ball follows it (`moveTargetWithBase` in `src/app/gripper_target.cpp`). `ArmCollision` goes by where the arm was placed. That one tipped over is said by `src/app/tipping_news.cpp`.
+- `src/app/led_arm.cpp`: how the arm follows while physics is on (`LedArm`, led by an `ArmLead`): its motors follow the sliders or a recording, or it goes along the measured path of the real arm, smoothed. In that case only the jaw gives way (`setGivesWay`), until nothing has touched it for a few steps (`putUntouchedJawBackOnPath`), and a loose base is held where it was placed. Motors aim a little above where the arm hangs, so Keep saves both (`Part::motorGoals`), or it would lose its grip.
+- Loose arms: `roomFromArmOnScreen` in `src/app/run_window.cpp` is where the base of the arm that follows the real one is on screen. The ball goes along with the base of the arm that was picked (`roomFromBase` in `src/app/arm_in_hand.cpp`, `moveTargetWithBase` in `src/app/gripper_target.cpp`). `ArmCollision` goes by where the arm was placed. That one tipped over is said by `src/app/tipping_news.cpp`.
 
 ## Physics engine (`src/physics/`)
-- `world.cpp`: bodies, hinges, a step and sleeping (`World`, `BodyPlan`). A copy of a `World` is its saved state. Things may be from 5 mm to 1 m, and one may stand on a thing that weighs a tenth as much, not a hundredth (`physics_tests --sizes`).
-- `step_solver.cpp`: the four substeps of a step, in order (`StepSolver`). `contact_solver.cpp`: the pushes and friction between two bodies. `step_energy.cpp`: no bounce adds energy to a group of touching things that no motor or path drives, nor to hinges (`removeEnergyGainedOnHinges`). `solver_limits.h`: limits that several of these share.
+- `world.cpp`: bodies, hinges, a step and sleeping (`World`, `BodyPlan`). A copy of a `World` is its saved state. Things may be from 5 mm to 1 m, and one may stand on a thing that weighs a tenth as much, not a hundredth (`physics_tests --sizes`). Smaller, it went wrong like this: at 4 mm tall cylinders tip a degree early, at 2 mm things slip out of a grip, at 1.5 mm stacks fall.
+- `step_solver.cpp`: the four substeps of a step, in order (`StepSolver`). An arm that follows the real one presses with at most `kMaxArmContactNewtons` at each point against something anchored, and so does its jaw against anything. `contact_solver.cpp`: the pushes and friction between two bodies. `step_energy.cpp`: no bounce adds energy to a group of touching things that no motor, path or spring drives, nor to hinges (`removeEnergyGainedOnHinges`). `solver_limits.h`: limits that several of these share.
 - `world_contacts.cpp`: which pieces are near and where they touch. `world_rewind.cpp`: going back in time when something went through something.
 - `world_passing.cpp`: what may pass through what. An arm that begins over 2 mm deep inside another one or inside a thing that opens goes through it until they are apart (`letPassUntilApart`); so does one that follows the real arm and crushes another (`letPassCrushedArms`).
 - `material.h`: what friction and bounce do. The numbers: `../materials.h`.
-- `shape.cpp`: shapes (`polytope` takes any convex one). `hull.cpp`: one with few sides around any points. `convex_pieces.cpp`: cuts a closed mesh, whose triangles must all face outward, into about 40 convex pieces that leave its hollows free. `hollow.cpp`: the cup and the bin.
+- `shape.cpp`: shapes (`polytope` takes any convex one). `hull.cpp`: one with few sides around any points. `convex_pieces.cpp`: cuts a closed mesh, whose triangles must all face outward, into convex pieces that leave its hollows free: one if it has none, usually up to about 40, more if too few lie side by side. `hollow.cpp`: the cup and the bin.
 - `nearest.cpp`: the nearest points of two shapes, and when they will meet. `contact_points.cpp`: where they touch. `sight.cpp`: whether a third thing stands before a touch.
 - `mass.cpp`: weight and inertia. `rigid.cpp`: turns and poses.
 - `linkage.cpp`: a tree of hinges, solved by how fast each one turns and how its base moves (`Linkage`). Hinges can form chains and trees, not rings. A hinge is a `HingePlan` in `world.h`; if `slides` is set, its angles are metres and its torques newtons. `isDriven`: whether a motor, a path or a spring gives it energy on purpose.
@@ -131,7 +131,7 @@ All paths up to the part about `streamer/` begin in `simulator/`. A `.h` is name
 - `make_app.sh`, `make_icon.py`: the Mac app and its icon.
 - `name_after_branch.sh`: macOS names a program in the Dock after its file, so each build also makes `build/named/BRANCH`.
 - `physics_film.cpp`: films of the physics.
-- `arm_opens.py`, `arm_uses.py` (in `simulator/`): work out recordings in which the arm opens a box or a cabinet by its handle, or uses a button, a switch and a knob; for the tests, the default worlds and the film.
+- `arm_opens.py`, `arm_uses.py` (in `simulator/`): work out recordings in which the arm opens a box or a cabinet by its handle, or uses a button, a switch and a knob, for the tests in Python. `make_default_worlds.py` takes from `arm_opens.py` where the arm reaches a handle. The tests in C++ and the film have their own: `tests/arm_opens.h`, `tests/arm_uses.h`.
 
 ## streamer/ (Python; talks to the arm through LeRobot)
 **These move the real arm:**

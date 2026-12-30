@@ -106,18 +106,18 @@ def pose_at_handle(thing: Thing, opened: float, distance_before: float, gripper:
     return list(found.x)
 
 
-def motor_goals(pose, gripper: float, force_on_fingers=None) -> list[float]:
+def motor_goals(pose, gripper: float, force_by_fingers=None) -> list[float]:
     model_angles = [
         math.radians(offset + scale * value) for (scale, offset), value in zip(SCALES_AND_OFFSETS, [*pose, gripper])
     ]
     torques = arm_torques.torques_at(ROBOT, model_angles)[:5]
-    if force_on_fingers is not None:
+    if force_by_fingers is not None:
         tiny_turn = 1e-3
         for joint in range(5):
             turned = list(pose)
             turned[joint] += tiny_turn
             fingers_moved = fingers(turned)[0] - fingers(pose)[0]
-            torques[joint] += force_on_fingers @ fingers_moved / math.radians(tiny_turn)
+            torques[joint] += force_by_fingers @ fingers_moved / math.radians(tiny_turn)
     goals = [
         value + FULL_TORQUE_LAG_DEGREES * torque / stall_torque
         for value, torque, stall_torque in zip(pose, torques, STALL_TORQUES_AT_4_87_VOLTS)
@@ -125,7 +125,7 @@ def motor_goals(pose, gripper: float, force_on_fingers=None) -> list[float]:
     return [*goals, gripper]
 
 
-def pose_moved_by_hand(pose, gripper: float, _force_on_fingers=None) -> list[float]:
+def pose_moved_by_hand(pose, gripper: float, _force_by_fingers=None) -> list[float]:
     shut_on_air = GRIPPER_AROUND_BAR * (gripper - GRIPPER_ON_BAR) / (GRIPPER_AROUND_BAR - GRIPPER_ON_BAR)
     return [*pose, shut_on_air]
 
@@ -138,7 +138,7 @@ def between(a, b, share: float) -> list[float]:
     return [start + (end - start) * share for start, end in zip(a, b)]
 
 
-def opening(things: list, rest: list[float], before: float = 0.5, by_hand: bool = False) -> tuple[list, list]:
+def opening(things: list, rest: list[float], before: float = 0.5, *, by_hand: bool = False) -> tuple[list, list]:
     recorded_pose = pose_moved_by_hand if by_hand else motor_goals
     poses = [list(rest)] * round(before * SAMPLES_PER_SECOND)
     let_go_seconds = []
@@ -161,10 +161,10 @@ def opening(things: list, rest: list[float], before: float = 0.5, by_hand: bool 
         move(SECONDS["go"] / 2, lambda share: between(begin, raised_clear_of_opened_things, share))
         move(SECONDS["go"] / 2, lambda share: between(raised_clear_of_opened_things, before_handle, share))
 
-        def follow_handle(opened, distance_before, gripper, force_on_fingers=None):
+        def follow_handle(opened, distance_before, gripper, force_by_fingers=None):
             nonlocal pose
             pose = pose_at_handle(thing, opened, distance_before, gripper, pose)
-            return recorded_pose(pose, gripper, force_on_fingers)
+            return recorded_pose(pose, gripper, force_by_fingers)
 
         def pull_open(share):
             force = thing.direction_of_pull(share) * thing.pull_newtons

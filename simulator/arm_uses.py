@@ -22,7 +22,7 @@ FINGERTIP_IN_GRIPPER = np.array([-0.0095, -0.0009, -0.1045])
 FINGER_SIDE_IN_GRIPPER = np.array([-0.0105, -0.0009, -0.1045])
 FIXED_FINGER_FACE_IN_GRIPPER_X = -0.0079
 HALF_FINGER = 0.004
-JAW_SHUT_DEGREES, JAW_SQUEEZE_DEGREES, JAW_OPEN_DEGREES = -10, 8, 100
+JAW_SHUT_DEGREES, JAW_SQUEEZE_DEGREES, JAW_WIDEST_USED_DEGREES = -10, 8, 100
 JAW_METRES_PER_DEGREE = 0.0018
 WAITS_ABOVE = 0.03
 USUAL_RESISTANCE = {"button": 3.8, "switch": 1.84, "knob": 0.01}
@@ -160,7 +160,7 @@ def turn(knob: Control, degrees_clockwise: float) -> list:
     begins = knob.direction_from_shoulder - turn_radians / 2
     ends = begins + turn_radians
     jaw_touching = JAW_SHUT_DEGREES + 2 * radius / JAW_METRES_PER_DEGREE
-    wide, tight = min(JAW_OPEN_DEGREES, jaw_touching + 20), jaw_touching - JAW_SQUEEZE_DEGREES
+    wide, tight = min(JAW_WIDEST_USED_DEGREES, jaw_touching + 20), jaw_touching - JAW_SQUEEZE_DEGREES
     around_knob = knob.in_room(0, 0, 0.003)
     above_knob = around_knob + UP * WAITS_ABOVE
     held = np.array([FIXED_FINGER_FACE_IN_GRIPPER_X + radius, FINGERTIP_IN_GRIPPER[1], FINGERTIP_IN_GRIPPER[2]])
