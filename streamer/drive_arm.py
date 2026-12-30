@@ -61,8 +61,11 @@ class Goals:
         self.done = False
 
     def poll(self) -> list[float] | None:
-        for words in self.commands.poll():
-            if words[0] == "q":
+        if self.done:
+            return self.latest
+        for line in self.commands.waiting_lines():
+            words = line.split()
+            if words[:1] == [b"q"]:
                 self.done = True
             elif len(words) == len(JOINTS):
                 try:
@@ -74,7 +77,7 @@ class Goals:
         return self.latest
 
 
-def extend_track(track: list[list[int]], pose: list[int]) -> None:
+def update_track(track: list[list[int]], pose: list[int]) -> None:
     if farthest(pose, track[-1]) < TRACK_SPACING_TICKS:
         return
     for index, earlier in enumerate(track[:-1]):
@@ -95,7 +98,7 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
                 break
             if wanted is not None:
                 pose = step_toward(pose, to_ticks(wanted, driver.calibration), step_for(EDIT_SPEED))
-            extend_track(track, pose)
+            update_track(track, pose)
             driver.send(pose)
     except Blocked as error:
         had_trouble = True
@@ -137,7 +140,8 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
     try:
         if not in_position_mode(bus):
             return 1
-        driver = PatientDriver(bus, calibration, udp_port, return_speed=EDIT_SPEED, log=log)
+        driver = PatientDriver(bus, calibration, udp_port, log)
+        driver.return_speed = EDIT_SPEED
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
         if not at_rest(home, calibration):
@@ -157,7 +161,7 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
         track, had_trouble = follow_goals(driver, goals, home, stop)
         print("Going back to rest...", flush=True)
         retrace_home_patiently(driver, track, stop)
-        driver.wait_until_arrived(home)
+        driver.wait_for_arrival(home)
         print("Back at rest.", flush=True)
         return 1 if had_trouble else 0
     except KeyboardInterrupt:

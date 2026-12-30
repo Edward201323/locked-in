@@ -80,20 +80,20 @@ def record(path: pathlib.Path | None, calibration: dict, goals: Goals, hz: float
     arm = PretendArm(calibration, hz, exact)
     tell_the_sliders(arm.lows, arm.highs, arm.pose)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    saved = 0
+    sent = 0
     sample_time = time.time()
     with path.open("x") if path else contextlib.nullcontext() as file:
         if file:
             how_it_was_made = "# made with the simulator's sliders: a pretend arm, not measured on the real one\n"
             file.write(recording_header(recorded_now(hz) + how_it_was_made, calibration))
 
-        def save_pose() -> None:
-            nonlocal saved
-            line = format_sample(saved, sample_time, arm.pose)
+        def send_and_save_pose() -> None:
+            nonlocal sent
+            line = format_sample(sent, sample_time, arm.pose)
             sock.sendto(line.encode(), (HOST, udp_port))
             if file:
                 file.write(f"{line} 0.000\n")
-            saved += 1
+            sent += 1
 
         wanted = arm.rest
         try:
@@ -105,7 +105,7 @@ def record(path: pathlib.Path | None, calibration: dict, goals: Goals, hz: float
                     break
                 arm.move_toward(wanted)
                 sample_time = time.time()
-                save_pose()
+                send_and_save_pose()
         except KeyboardInterrupt:
             pass
         last = wanted if exact else arm.rest
@@ -114,8 +114,8 @@ def record(path: pathlib.Path | None, calibration: dict, goals: Goals, hz: float
                 break
             arm.move_toward(last)
             sample_time += 1 / hz
-            save_pose()
-    return saved
+            send_and_save_pose()
+    return sent
 
 
 def main() -> int:

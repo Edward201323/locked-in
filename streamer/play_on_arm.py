@@ -92,6 +92,7 @@ def may_move_arm(path: pathlib.Path) -> bool:
     return has_samples and bool(makers) and makers <= MAKERS_ON_THE_ARM_ITSELF
 
 
+# Without this, printing to a simulator that has quit would fail and leave the motors on.
 class Quiet:
     def __init__(self, stream) -> None:
         self.stream = stream
@@ -163,7 +164,7 @@ def farthest(a: list[int], b: list[int]) -> int:
     return max(abs(x - y) for x, y in zip(a, b))
 
 
-def farthest_behind(measured: list[int], goal: list[int]) -> tuple[int, str]:
+def farthest_off(measured: list[int], goal: list[int]) -> tuple[int, str]:
     return max((abs(position - target), joint) for position, target, joint in zip(measured, goal, JOINTS))
 
 
@@ -201,10 +202,10 @@ def tell_the_sliders(lows: list[float], highs: list[float], pose: list[float]) -
 
 
 class Driver:
-    def __init__(self, bus, calibration: dict, udp_port: int = PORT, return_speed: float = RETURN_SPEED) -> None:
+    def __init__(self, bus, calibration: dict, udp_port: int = PORT) -> None:
         self.bus = bus
         self.calibration = calibration
-        self.return_speed = return_speed
+        self.return_speed = RETURN_SPEED
         self.steps_behind = 0
         self.next_step = time.perf_counter()
         self.volts_before_start = self.lowest_volts = None
@@ -240,6 +241,7 @@ class Driver:
         return volts
 
     def wait_for_contact(self) -> None:
+        # Send no goal here: a servo that has just restarted would jump to it.
         deadline = time.perf_counter() + CONTACT_SECONDS
         while True:
             try:
@@ -261,7 +263,7 @@ class Driver:
             time.sleep(delay)
         else:
             self.next_step = time.perf_counter()
-        lag, joint = farthest_behind(self.read(), pose)
+        lag, joint = farthest_off(self.read(), pose)
         self.read_volts()
         self.steps_behind = self.steps_behind + 1 if lag > MAX_LAG_TICKS else 0
         if self.steps_behind >= MAX_LAG_STEPS:
@@ -278,16 +280,8 @@ def write_log_line(log, text: str) -> None:
 
 
 class PatientDriver(Driver):
-    def __init__(
-        self,
-        bus,
-        calibration: dict,
-        udp_port: int = PORT,
-        return_speed: float = RETURN_SPEED,
-        log=None,
-        patient: bool = True,
-    ) -> None:
-        super().__init__(bus, calibration, udp_port, return_speed)
+    def __init__(self, bus, calibration: dict, udp_port: int = PORT, log=None, patient: bool = True) -> None:
+        super().__init__(bus, calibration, udp_port)
         self.log = log
         self.patient = patient
         self.steps_sent = self.steps_waited = 0
@@ -326,7 +320,7 @@ class PatientDriver(Driver):
             steps_without_moving = steps_waited_for_supply = 0
             last_moved_to = self.measured
             while self.patient:
-                lag, joint = farthest_behind(self.measured, pose)
+                lag, joint = farthest_off(self.measured, pose)
                 behind = lag > WAITING_LAG_TICKS
                 supply_is_low = self.volts is not None and self.volts < WAITING_VOLTS
                 wait_for_supply = supply_is_low and steps_waited_for_supply < MAX_SAG_WAIT_SECONDS * CONTROL_HZ
@@ -353,7 +347,7 @@ class PatientDriver(Driver):
         for _ in range(round(REST_MOTORS_SECONDS * CONTROL_HZ)):
             self.send_once(here)
 
-    def wait_until_arrived(self, pose: list[int]) -> None:
+    def wait_for_arrival(self, pose: list[int]) -> None:
         for _ in range(round(MAX_ARRIVAL_SECONDS * CONTROL_HZ)):
             if farthest(self.measured, pose) <= SETTLE_TICKS:
                 return
@@ -424,7 +418,7 @@ def fold_to_rest(driver: PatientDriver, start: list[int], calibration: dict, sto
             print(f"Could not fold the arm to rest: {error}. Putting it back where it was...", file=sys.stderr, flush=True)
             retrace_home(driver, path, sent, stop)
             return None
-        driver.wait_until_arrived(rest)
+        driver.wait_for_arrival(rest)
         return rest
     finally:
         driver.patient = was_patient
@@ -440,7 +434,7 @@ def go_straight_home(driver: PatientDriver, home: list[int], stop: StopRequests)
         if error:
             print(f"Could not go straight back to rest: {error}. Going back the way it came instead...", file=sys.stderr, flush=True)
             return False
-        driver.wait_until_arrived(home)
+        driver.wait_for_arrival(home)
         return True
     finally:
         driver.patient = was_patient
@@ -539,7 +533,7 @@ def confirm_far_start(home: list[int], first_pose: list[int]) -> None:
 
 
 def play_track(driver: PatientDriver, track: list[list[int]], duration: float, speed: float, stop: StopRequests) -> tuple[int, bool]:
-    glide_steps = len(track) - 1 - math.ceil(duration / speed * CONTROL_HZ)
+    steps_besides_recording = len(track) - 1 - math.ceil(duration / speed * CONTROL_HZ)
     sent = 0
     asked_to_stop = False
     try:
@@ -548,7 +542,7 @@ def play_track(driver: PatientDriver, track: list[list[int]], duration: float, s
                 print("\nStopping early.")
                 asked_to_stop = True
                 break
-            recording_seconds = max(index - glide_steps, 0) / CONTROL_HZ * speed
+            recording_seconds = max(index - steps_besides_recording, 0) / CONTROL_HZ * speed
             driver.playback_place = (min(recording_seconds, duration), duration)
             driver.send(track[index])
             sent = index

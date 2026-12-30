@@ -302,7 +302,7 @@ class Commands:
         self.unfinished_line = b""
         self.closed = False
 
-    def poll(self) -> list[list[str]]:
+    def waiting_lines(self) -> list[bytes]:
         while not self.closed and select.select([self.descriptor], [], [], 0)[0]:
             data = os.read(self.descriptor, 4096)
             if not data:
@@ -310,7 +310,10 @@ class Commands:
                 break
             self.unfinished_line += data
         *lines, self.unfinished_line = self.unfinished_line.split(b"\n")
-        return [words for words in (line.decode(errors="replace").split() for line in lines) if words]
+        return lines
+
+    def poll(self) -> list[list[str]]:
+        return [words for words in (line.decode(errors="replace").split() for line in self.waiting_lines()) if words]
 
 
 class Playback:

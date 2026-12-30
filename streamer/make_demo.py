@@ -126,25 +126,25 @@ def sample_curve(knots: list[Knot], move_seconds: list[float]) -> list[list[floa
     return [curve(poses, times, stops, sample / HZ) for sample in range(round(times[-1] * HZ) + 1)]
 
 
-def overspeed_of_each_move(samples: list[list[float]], knots: list[Knot], move_seconds: list[float]) -> list[float]:
+def share_of_top_speed_of_each_move(samples: list[list[float]], knots: list[Knot], move_seconds: list[float]) -> list[float]:
     starts = [0.0]
     for knot, seconds in zip(knots, move_seconds):
         starts.append(starts[-1] + knot.stay_seconds + seconds)
-    overspeed = [0.0] * len(move_seconds)
+    shares = [0.0] * len(move_seconds)
     for sample in range(1, len(samples)):
         move = min(len(move_seconds), bisect.bisect_right(starts, sample / HZ)) - 1
-        overspeed[move] = max(overspeed[move], seconds_at_full_speed(samples[sample - 1], samples[sample]) * HZ)
-    return overspeed
+        shares[move] = max(shares[move], seconds_at_full_speed(samples[sample - 1], samples[sample]) * HZ)
+    return shares
 
 
 def samples_within_speed(knots: list[Knot]) -> list[list[float]]:
     move_seconds = [max(SHORTEST_MOVE_SECONDS, 1.25 * seconds_at_full_speed(a.pose, b.pose)) for a, b in zip(knots, knots[1:])]
     for _ in range(TIMING_TRIES):
         samples = sample_curve(knots, move_seconds)
-        overspeed = overspeed_of_each_move(samples, knots, move_seconds)
-        if max(overspeed) <= 1.0:
+        shares = share_of_top_speed_of_each_move(samples, knots, move_seconds)
+        if max(shares) <= 1.0:
             break
-        move_seconds = [seconds * max(1.0, 1.03 * over) for seconds, over in zip(move_seconds, overspeed)]
+        move_seconds = [seconds * max(1.0, 1.03 * share) for seconds, share in zip(move_seconds, shares)]
     return samples
 
 
