@@ -55,7 +55,8 @@ void drawGripperPosition(Column& column, const GripperTarget& target, const Scen
     const bool outOfReach = target.shown && target.missDistance > kReachTolerance;
     const Vec3 at = target.shown ? target.position : tipPosition(controls.arm, links);
     char position[64];
-    std::snprintf(position, sizeof position, "x %.1f   y %.1f   z %.1f cm", at.x * 100 + 0.0, at.y * 100 + 0.0, at.z * 100 + 0.0);
+    std::snprintf(position, sizeof position, "x %.1f   y %.1f   z %.1f cm",
+                  withoutMinusZero(at.x * 100), withoutMinusZero(at.y * 100), withoutMinusZero(at.z * 100));
     const std::string name = outOfReach ? formatted("%.1f cm out of reach", target.missDistance * 100) : "Gripper at";
     const Color ink = outOfReach ? theme::warning : theme::ink;
     column.ui.textInRow(column.left, column.y, kHeight, name, theme::textSize, outOfReach ? theme::warning : theme::dim);
@@ -178,17 +179,20 @@ void drawArmActions(Column& column, PageContext& context) {
     grab.look.saysWhyNot = !whyNot.empty();
     if (grabber.isAtWork()) grab = {"Stop grabbing", {ButtonKind::Stop, true}};
     if (!grabber.isAtWork() && grabber.thingHeld()) grab = {"Let go", {ButtonKind::Main, true}};
+    enum { kGrab, kRest, kWristView };
     const int pressed = column.buttonRow({grab, {"Back to rest", {ButtonKind::Plain, canRest}}, {"Wrist view (5)", {}}});
-    if (pressed == 1) hand.goToRest();
-    if (pressed == 2) controls.lookFromWristOf(robot.id);
-    if (pressed == 0 && grabber.isAtWork()) {
-        grabber.stop();
-    } else if (pressed == 0 && grabber.thingHeld()) {
-        grabber.letGo();
-    } else if (pressed == 0 && !whyNot.empty()) {
-        controls.editor.notice = {whyNot, true};
-    } else if (pressed == 0) {
-        openOrClose(menu, OpenList::Grab);
+    if (pressed == kRest) hand.goToRest();
+    if (pressed == kWristView) controls.lookFromWristOf(robot.id);
+    if (pressed == kGrab) {
+        if (grabber.isAtWork()) {
+            grabber.stop();
+        } else if (grabber.thingHeld()) {
+            grabber.letGo();
+        } else if (!whyNot.empty()) {
+            controls.editor.notice = {whyNot, true};
+        } else {
+            openOrClose(menu, OpenList::Grab);
+        }
     }
     if (!canGrab || grabber.isAtWork() || grabber.thingHeld()) {
         if (menu.openList == OpenList::Grab) menu.openList = OpenList::None;
@@ -273,11 +277,13 @@ void drawRealArmSection(Column& column, PageContext& context) {
     }
     Column fullWidth{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};
     const double followWidth = std::round(fullWidth.width * kShareOfFollowButton) - kGap;
-    if (column.ui.button(fullWidth.left, fullWidth.y, followWidth, kButtonHeight, kFollowLabel, {ButtonKind::Plain, isFree && !isFollowed, theme::textSize, "Show it here"})) {
+    if (column.ui.button(fullWidth.left, fullWidth.y, followWidth, kButtonHeight, kFollowLabel,
+                         {ButtonKind::Plain, isFree && !isFollowed, theme::textSize, "Show it here"})) {
         session.start(Source::LiveArm);
     }
     const double recordLeft = followWidth + kGap;
-    if (column.ui.button(fullWidth.left + recordLeft, fullWidth.y, fullWidth.width - recordLeft, kButtonHeight, "Record by hand", {ButtonKind::Plain, isFree && !player.isRecording()})) {
+    if (column.ui.button(fullWidth.left + recordLeft, fullWidth.y, fullWidth.width - recordLeft, kButtonHeight, "Record by hand",
+                         {ButtonKind::Plain, isFree && !player.isRecording()})) {
         session.startHandRecording(context.recordings.pathOf(context.recordings.nextTakeName()), context.frame.frameStart);
     }
     column.y += kButtonHeight + 10;

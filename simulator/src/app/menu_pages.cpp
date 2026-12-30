@@ -34,6 +34,16 @@ void drawSupply(Column& column, const MotorRun& motors) {
     column.y += kHeight + kGap;
 }
 
+double topAwayFromPress(double usualTop, double highestTop, double lowestTop, double pressY) {
+    const double clearance = std::clamp((lowestTop - highestTop - kButtonHeight) / 2, kGap, kButtonHeight);
+    const double above = pressY - kButtonHeight - clearance;
+    const double below = pressY + clearance;
+    const double top = std::max(highestTop, std::min(usualTop, lowestTop));
+    const bool isAwayAlready = top <= above || top >= below;
+    if (isAwayAlready) return top;
+    return below <= lowestTop || above < highestTop ? below : above;
+}
+
 void drawMotorQuestion(Column& column, PageContext& context) {
     const double kUsualGap = 64;
     MenuState& menu = context.menu;
@@ -42,13 +52,8 @@ void drawMotorQuestion(Column& column, PageContext& context) {
     const bool driving = menu.page == Page::ConfirmDriveArm;
     column.y = menu.motorQuestionTop = std::max(menu.motorQuestionTop, column.y);
     if (column.tallButton("Cancel", {ButtonKind::Main, true, theme::bigTextSize, "Cancel (Esc)"})) menu.page = Page::Main;
-    const double first = column.y;
-    const double last = context.frame.view.height - kButtonHeight - kSectionGap;
-    const double clearance = std::clamp((last - first - kButtonHeight) / 2, kGap, kButtonHeight);
-    const double above = menu.motorQuestionPressY - kButtonHeight - clearance;
-    const double below = menu.motorQuestionPressY + clearance;
-    column.y = std::max(first, std::min(first - kGap + kUsualGap, last));
-    if (column.y > above && column.y < below) column.y = below <= last || above < first ? below : above;
+    const double lowestTop = context.frame.view.height - kButtonHeight - kSectionGap;
+    column.y = topAwayFromPress(column.y - kGap + kUsualGap, column.y, lowestTop, menu.motorQuestionPressY);
     const char* const action = driving ? "Switch the motors on" : "Switch the motors on and play";
     if (!column.wideButton(action, ButtonKind::Plain, !editor.waitingToSave())) return;
     menu.page = Page::Main;
@@ -125,7 +130,8 @@ void drawPinnedOfWorld(Column& column, PageContext& context) {
     if (!barIsShown(context)) {
         if (player.isRecording() && column.wideButton("Stop and save the world", ButtonKind::Stop)) stopRecordingTheWorld(context.session, context.sceneControls);
         const char* const words = player.wantsFilmPicture() ? "Cancel" : "Close";
-        if (player.isShown() && column.ui.button(column.left, column.y, column.width, kButtonHeight, "Close recording", {ButtonKind::Stop, true, theme::textSize, words})) {
+        if (player.isShown() && column.ui.button(column.left, column.y, column.width, kButtonHeight, "Close recording",
+                                                {ButtonKind::Stop, true, theme::textSize, words})) {
             player.close();
         }
         if (player.isShown()) column.y += kButtonHeight + kGap;
@@ -249,7 +255,7 @@ const char* const kServoNames[kJointCount] = {"Shoulder pan", "Shoulder lift", "
 
 ServoReading servoReading(const Sliders& sliders, int joint, double value) {
     const bool isGripper = joint == kGripper;
-    const double number = std::round(isGripper ? value * 100 : value / kRadiansPerDegree) + 0.0;  // No "-0".
+    const double number = withoutMinusZero(std::round(isGripper ? value * 100 : value / kRadiansPerDegree));
     char words[32];
     std::snprintf(words, sizeof words, isGripper ? "%.0f%%" : "%.0f°", number);
     const double range = sliders.high[joint] - sliders.low[joint];
@@ -347,6 +353,35 @@ bool barIsShown(const PageContext& context) {
 
 namespace {
 
+void drawCameraChoice(Column& column, SceneControls& sceneControls) {
+    const ViewPreset presets[] = {ViewPreset::Home, ViewPreset::Front, ViewPreset::Side, ViewPreset::Top};
+    const int kWrist = 4;
+    const bool hasWrist = sceneControls.hand.chosen();
+    const int picked = column.choice({"Home (1)", "Front (2)", "Side (3)", "Top (4)", "Wrist (5)"},
+                                     sceneControls.camera.looksFromWrist() ? kWrist : -1, true, hasWrist ? -1 : kWrist);
+    if (!hasWrist) column.note(kNoWristWords);
+    if (picked == kWrist) {
+        sceneControls.lookFromWrist();
+    } else if (picked >= 0) {
+        sceneControls.goToPreset(presets[picked]);
+    }
+}
+
+void drawPictureAndVideoButtons(Column& column, Captures& captures) {
+    const double half = (column.width - kGap) / 2;
+    const bool filming = captures.video.filming();
+    if (column.ui.button(column.left, column.y, half, kTallButtonHeight, "Picture (P)",
+                         {ButtonKind::Plain, true, theme::bigTextSize})) {
+        captures.pictureRequest = PictureRequest::ViewOnly;
+    }
+    if (column.ui.button(column.left + half + kGap, column.y, half, kTallButtonHeight,
+                         filming ? "Stop video (V)" : "Video (V)",
+                         {filming ? ButtonKind::Stop : ButtonKind::Plain, true, theme::bigTextSize})) {
+        captures.videoToggleRequested = true;
+    }
+    column.y += kTallButtonHeight + kSectionGap;
+}
+
 void drawWristChoice(Column& column, MenuState& menu, SceneControls& controls) {
     std::vector<const Part*> robots;
     for (const Part& part : controls.editor.layout().parts) {
@@ -371,21 +406,11 @@ void drawWristChoice(Column& column, MenuState& menu, SceneControls& controls) {
 }
 
 void drawViewPage(Column& column, PageContext& context) {
-    const ViewPreset presets[] = {ViewPreset::Home, ViewPreset::Front, ViewPreset::Side, ViewPreset::Top};
-    const int kWrist = 4;
     const double kSectionGapAfterChoice = kSectionGap - kGap;
     SceneControls& sceneControls = context.sceneControls;
     column.title("View");
     column.caption("Camera");
-    const bool hasWrist = sceneControls.hand.chosen();
-    const int picked = column.choice({"Home (1)", "Front (2)", "Side (3)", "Top (4)", "Wrist (5)"},
-                                     sceneControls.camera.looksFromWrist() ? kWrist : -1, true, hasWrist ? -1 : kWrist);
-    if (!hasWrist) column.note(kNoWristWords);
-    if (picked == kWrist) {
-        sceneControls.lookFromWrist();
-    } else if (picked >= 0) {
-        sceneControls.goToPreset(presets[picked]);
-    }
+    drawCameraChoice(column, sceneControls);
     drawWristChoice(column, context.menu, sceneControls);
     column.y += kSectionGapAfterChoice;
 
@@ -402,18 +427,7 @@ void drawViewPage(Column& column, PageContext& context) {
     column.y += kSectionGapAfterChoice;
 
     column.caption("Save");
-    const double half = (column.width - kGap) / 2;
-    const bool filming = sceneControls.captures.video.filming();
-    if (column.ui.button(column.left, column.y, half, kTallButtonHeight, "Picture (P)",
-                         {ButtonKind::Plain, true, theme::bigTextSize})) {
-        sceneControls.captures.pictureRequest = PictureRequest::ViewOnly;
-    }
-    if (column.ui.button(column.left + half + kGap, column.y, half, kTallButtonHeight,
-                         filming ? "Stop video (V)" : "Video (V)",
-                         {filming ? ButtonKind::Stop : ButtonKind::Plain, true, theme::bigTextSize})) {
-        sceneControls.captures.videoToggleRequested = true;
-    }
-    column.y += kTallButtonHeight + kSectionGap;
+    drawPictureAndVideoButtons(column, sceneControls.captures);
 
     column.ui.toggle(column.left, column.y, column.width, "Show touches", sceneControls.touches.wanted);
     column.y += kToggleHeight;

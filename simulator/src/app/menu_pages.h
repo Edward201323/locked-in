@@ -69,6 +69,7 @@ extern const char* const kServoNames[kJointCount];
 ServoReading servoReading(const Sliders& sliders, int joint, double value);
 
 std::string formatted(const char* format, double value);
+inline double withoutMinusZero(double value) { return value + 0.0; }
 std::string trimSpaces(const std::string& text);
 void showOpenWorldInNameField(MenuState& menu, const SceneEditor& editor);
 bool isFoundBy(const std::string& search, const std::string& name);
