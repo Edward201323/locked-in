@@ -114,7 +114,8 @@ void StepSolver::removeEnergyGainedBy(size_t leader) {
         const Vec3 velocityChange = bounced.velocity - unbounced.velocity, spinChange = bounced.spin - unbounced.spin;
         const Mat3 axes = mat3Of(body.turn);
         allowed += twiceEnergy(body, before.turn, before.velocity, before.spin);
-        constantTerm += body.mass * dot(unbounced.velocity, unbounced.velocity) + twiceSpinEnergy(body, axes, unbounced.spin, unbounced.spin);
+        constantTerm +=
+            body.mass * dot(unbounced.velocity, unbounced.velocity) + twiceSpinEnergy(body, axes, unbounced.spin, unbounced.spin);
         halfLinearTerm += body.mass * dot(unbounced.velocity, velocityChange) + twiceSpinEnergy(body, axes, unbounced.spin, spinChange);
         squareTerm += body.mass * dot(velocityChange, velocityChange) + twiceSpinEnergy(body, axes, spinChange, spinChange);
     });
@@ -175,7 +176,9 @@ void StepSolver::removeEnergyGainedOnHingesBy(size_t leader) {
             gained += now.linkage->energyGained();
         } else {
             const MotionState& before = motionBefore_[member.body];
-            gained += (twiceEnergy(body, body.turn, now.velocity, now.spin) - twiceEnergy(body, before.turn, before.velocity, before.spin)) / 2;
+            gained += (twiceEnergy(body, body.turn, now.velocity, now.spin) -
+                       twiceEnergy(body, before.turn, before.velocity, before.spin)) /
+                      2;
         }
     });
     if (!lastLinkage || gained <= 0) return;

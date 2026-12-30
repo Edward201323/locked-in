@@ -26,7 +26,9 @@ World emptyWorld() { return World(Settings{{0, 0, -kGravity}, false}); }
 void run(World& world, double seconds) {
     for (long i = std::lround(seconds * World::kStepsPerSecond); i > 0; --i) world.step();
 }
-double lean(const World& world, int body) { return std::acos(std::clamp(mat3Of(world.pose(body).turn).z.z, -1.0, 1.0)) / kRadiansPerDegree; }
+double lean(const World& world, int body) {
+    return std::acos(std::clamp(mat3Of(world.pose(body).turn).z.z, -1.0, 1.0)) / kRadiansPerDegree;
+}
 
 double turningPoint(double no, double yes, const std::function<bool(double)>& does) {
     for (int i = 0; i < 16; ++i) {
@@ -73,7 +75,8 @@ void slopes() {
 void pushes() {
     for (const auto& [name, shape] : {std::pair("box", box({0.05, 0.05, 0.15})), std::pair("cylinder", cylinder({0.05, 0.05, 0.15}))}) {
         for (double friction : {0.25, 0.4}) {
-            say(std::string("push_height_mm_") + name + "_" + std::to_string(friction).substr(0, 4), 1000 * turningPoint(0.02, 0.145, [&, shape = shape](double height) {
+            say(std::string("push_height_mm_") + name + "_" + std::to_string(friction).substr(0, 4),
+                1000 * turningPoint(0.02, 0.145, [&, shape = shape](double height) {
                     World world = emptyWorld();
                     world.add(bodyOf(floorBelow(), {}, stuff(friction), Motion::Still));
                     const int body = world.add(bodyOf(shape, {{0, 0, 0.075}, {}}, stuff(friction)));
@@ -164,7 +167,8 @@ void stack() {
             World askew = emptyWorld();
             askew.add(bodyOf(floorBelow(), {}, stuff(0.4), Motion::Still));
             int body = 0;
-            for (int i = 0; i < 5; ++i) body = askew.add(bodyOf(box({0.04, 0.04, 0.04}), {{i == 4 ? shift : 0, 0, (i + 0.5) * 0.04}, {}}, stuff(0.4)));
+            for (int i = 0; i < 5; ++i)
+                body = askew.add(bodyOf(box({0.04, 0.04, 0.04}), {{i == 4 ? shift : 0, 0, (i + 0.5) * 0.04}, {}}, stuff(0.4)));
             run(askew, 3);
             return lean(askew, body) > 5;
         }));
@@ -192,7 +196,8 @@ const Files& files() {
             }
         }
         f.pieces = armPiecesOf(f.arm.robot, meshes, modelJointsFor(f.arm, kFoldedPose));
-        for (const Piece& piece : f.pieces.ofLink[f.arm.robot.root]) f.lowest = std::min(f.lowest, piece.pose.position.z + piece.shape->farthest({0, 0, -1}).z);
+        for (const Piece& piece : f.pieces.ofLink[f.arm.robot.root])
+            f.lowest = std::min(f.lowest, piece.pose.position.z + piece.shape->farthest({0, 0, -1}).z);
         return f;
     }();
     return read;
@@ -255,7 +260,8 @@ void stiffArm() {
 }
 
 int main(int argc, char** argv) {
-    const std::pair<const char*, void (*)()> parts[] = {{"slopes", slopes}, {"pushes", pushes}, {"balls", balls}, {"stack", stack}, {"torques", armTorques}, {"stiff", stiffArm}};
+    const std::pair<const char*, void (*)()> parts[] = {{"slopes", slopes}, {"pushes", pushes},      {"balls", balls},
+                                                        {"stack", stack},   {"torques", armTorques}, {"stiff", stiffArm}};
     for (const auto& [name, part] : parts) {
         if (argc < 2 || std::string(argv[1]) == name) part();
     }

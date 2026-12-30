@@ -129,7 +129,8 @@ void World::findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>
         if (!isSurelyFar) {
             nearPair.travelAtSearch = travel;
             newContacts.emplace_back();
-            if (findContact(nearPair, pieces[nearPair.pair >> 32], pieces[nearPair.pair & 0xffffffffu], oldContact, seconds, newContacts.back())) {
+            if (findContact(nearPair, pieces[nearPair.pair >> 32], pieces[nearPair.pair & 0xffffffffu], oldContact, seconds,
+                            newContacts.back())) {
                 newContacts.back().presses = substep > 0 && oldContact && oldContact->presses;
                 continue;
             }
@@ -227,7 +228,8 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
     pair.gap = closest.gap;
     if (closest.gap > maxGap) return false;
 
-    double meetingSeconds = secondsUntilMeeting(a, b, bodies_[contact.bodyA], bodies_[contact.bodyB], wasPressing, seconds, closest, corners);
+    double meetingSeconds =
+        secondsUntilMeeting(a, b, bodies_[contact.bodyA], bodies_[contact.bodyB], wasPressing, seconds, closest, corners);
     Placed placedA = a.after(meetingSeconds), placedB = b.after(meetingSeconds);
     if (meetingSeconds > 0 || !wasPressing) closest = nearest(placedA, placedB, closest.normal, {}, &corners);
     ContactPoints points = contactPoints(placedA, placedB, closest, gapToMeet);

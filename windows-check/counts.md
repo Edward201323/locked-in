@@ -151,7 +151,7 @@ So the 1 cm heap of `--timing` **misses its limit**. That one heap got 0.09 ms s
 
 # Counts from before the change
 
-These helped to choose it. "Finer" stands for a copy of the simulator that cuts the step of the whole world (`finer_steps.py`), not for what was built.
+These helped to choose it. "Finer" stands for a copy of the simulator that cuts the step of the whole world (`finer_steps.py`, which no longer fits the physics; it is in git up to `8ba3e04`), not for what was built.
 
 **Correction, 27 December, 05:35: the rows "a wall sticks out through another" below are wrong.** They mostly counted edges that lie less than 1 mm too deep across a rim. Every counted heap was replayed with a stricter measure: in on one side of a wall and out on the opposite one. It finds the known stuck cases (all 135 of 05, 18 of 22 of 06) and flags none of the others. What is left:
 
@@ -164,7 +164,7 @@ These helped to choose it. "Finer" stands for a copy of the simulator that cuts 
 That is far too few to compare the choices.
 
 ## What was counted
-`heaps --look FIRST COUNT THREADS KIND`, always FIRST = 1. The seeds are scattered, so number k is seed `scattered(k)` in `heaps.cpp`, and every choice gets the same heaps.
+`heaps --look FIRST COUNT THREADS KIND`, always FIRST = 1. The seeds are scattered, so number k is seed `scatteredSeed(k)` in `random_heap.cpp`, and every choice gets the same heaps.
 
 | Choice | Environment | alike | mixed |
 |---|---|---|---|

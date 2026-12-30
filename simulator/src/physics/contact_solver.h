@@ -88,8 +88,8 @@ struct SolverContact {
     Mat3 rollingMass;
 
     double gapNow(const ContactRow& row, const SolverBody& solverA, const SolverBody& solverB) const {
-        return row.gapBeforeMoving + dot(normal, solverB.movedSinceSearch - solverA.movedSinceSearch) + dot(row.momentB, solverB.turnedSinceSearch) -
-               dot(row.momentA, solverA.turnedSinceSearch);
+        return row.gapBeforeMoving + dot(normal, solverB.movedSinceSearch - solverA.movedSinceSearch) +
+               dot(row.momentB, solverB.turnedSinceSearch) - dot(row.momentA, solverA.turnedSinceSearch);
     }
     double separationSpeed(const ContactRow& row, const SolverBody& solverA, const SolverBody& solverB) const {
         return dot(normal, solverB.velocity - solverA.velocity) + dot(row.momentB, solverB.spin) - dot(row.momentA, solverA.spin);

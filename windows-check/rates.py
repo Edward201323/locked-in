@@ -1,9 +1,5 @@
-"""How many of 10,000 heaps have each fault, from files of `heaps --look`. python rates.py [--by made_of,moving_start] [--same] NAME=FILE ...
-
---same counts only the seeds that all files have.
-"""
+import argparse
 import csv
-import sys
 
 FAULTS = {
     "over 5 mm deep for a moment": lambda r: r["moving_mm"] > 5,
@@ -16,36 +12,53 @@ FAULTS = {
     "gained over 1 % energy": lambda r: r["gained_share"] > 0.01,
     "centre below the floor": lambda r: r["broken"] > 0,
 }
-WORDS = {"end_a", "end_b", "hop_of", "awake_of", "made_of"}
+WORD_COLUMNS = {"end_a", "end_b", "hop_of", "awake_of", "made_of"}
 
 
 def read(path):
-    return {r["seed"]: {k: v if k in WORDS else float(v) for k, v in r.items()} for r in csv.DictReader(open(path), delimiter="\t") if r["step_ms"]}
+    with open(path) as file:
+        rows = [row for row in csv.DictReader(file, delimiter="\t") if row["step_ms"]]
+    return {row["seed"]: {k: v if k in WORD_COLUMNS else float(v) for k, v in row.items()} for row in rows}
+
+
+def group_name(file_name, row, columns):
+    return (file_name, *(("rest", "moving")[int(row[c])] if c == "moving_start" else row[c] for c in columns))
+
+
+def quantile(values, share):
+    return sorted(values)[int(share * (len(values) - 1))] if values else 0
+
+
+def print_row(title, cells):
+    print(f"| {title} | " + " | ".join(cells) + " |")
 
 
 def main():
-    words, by, same = sys.argv[1:], [], False
-    if words[0] == "--by":
-        by, words = words[1].split(","), words[2:]
-    if words[0] == "--same":
-        same, words = True, words[1:]
-    files = {w.split("=")[0]: read(w.split("=")[1]) for w in words}
-    seeds = set.intersection(*(set(f) for f in files.values())) if same else None
+    parser = argparse.ArgumentParser(description="How many of 10,000 heaps have each fault, from files of `heaps --look`.")
+    parser.add_argument("--by", default="", metavar="COLUMNS", help="one column of the table for each value of these, such as made_of,moving_start")
+    parser.add_argument("--same", action="store_true", help="count only the seeds that all files have")
+    parser.add_argument("files", nargs="+", metavar="NAME=FILE")
+    options = parser.parse_args()
+    columns = options.by.split(",") if options.by else []
+    files = {name: read(path) for name, path in (each.split("=")[:2] for each in options.files)}
+    common_seeds = set.intersection(*(set(rows) for rows in files.values()))
     groups = {}
     for name, rows in files.items():
-        for seed, r in rows.items():
-            if seeds is None or seed in seeds:
-                groups.setdefault((name, *(("rest", "moving")[int(r[b])] if b == "moving_start" else r[b] for b in by)), []).append(r)
-    print("| Fault, per 10,000 heaps | " + " | ".join(" ".join(g) for g in groups) + " |\n|---|" + "---|" * len(groups))
-    print("| (heaps counted) | " + " | ".join(str(len(r)) for r in groups.values()) + " |")
-    for fault, bad in FAULTS.items():
-        print(f"| {fault} | " + " | ".join(f"{10000 * sum(map(bad, r)) / len(r):.0f}" for r in groups.values()) + " |")
-    middle = lambda v, share: sorted(v)[int(share * (len(v) - 1))] if v else 0
-    deep = {g: [x["very_deep_ms"] for x in r if x["moving_mm"] > 5] for g, r in groups.items()}
-    print("| ms over 5 mm deep: middle, 90 %, most | " + " | ".join(f"{middle(v, .5):.0f}, {middle(v, .9):.0f}, {middle(v, 1):.0f}" for v in deep.values()) + " |")
-    poke = {g: [x["through_mm"] for x in r if x.get("through_mm", 0) > 2] for g, r in groups.items()}
-    print("| mm that stick out: middle, most | " + " | ".join(f"{middle(v, .5):.0f}, {middle(v, 1):.0f}" for v in poke.values()) + " |")
-    print("| ms of stepping, all together | " + " | ".join(f"{sum(x['step_ms'] for x in r):.0f}" for r in groups.values()) + " |")
+        for seed, row in rows.items():
+            if not options.same or seed in common_seeds:
+                groups.setdefault(group_name(name, row, columns), []).append(row)
+
+    print_row("Fault, per 10,000 heaps", (" ".join(name) for name in groups))
+    print("|---|" + "---|" * len(groups))
+    print_row("(heaps counted)", (str(len(rows)) for rows in groups.values()))
+    for fault, has_fault in FAULTS.items():
+        print_row(fault, (f"{10000 * sum(map(has_fault, rows)) / len(rows):.0f}" for rows in groups.values()))
+    deep_ms = [[r["very_deep_ms"] for r in rows if r["moving_mm"] > 5] for rows in groups.values()]
+    print_row("ms over 5 mm deep: middle, 90 %, most", (", ".join(f"{quantile(ms, share):.0f}" for share in (0.5, 0.9, 1)) for ms in deep_ms))
+    through_mm = [[r["through_mm"] for r in rows if r.get("through_mm", 0) > 2] for rows in groups.values()]
+    print_row("mm that stick out: middle, most", (", ".join(f"{quantile(mm, share):.0f}" for share in (0.5, 1)) for mm in through_mm))
+    print_row("ms of stepping, all together", (f"{sum(r['step_ms'] for r in rows):.0f}" for rows in groups.values()))
 
 
-main()
+if __name__ == "__main__":
+    main()

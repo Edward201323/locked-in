@@ -23,7 +23,8 @@ struct CutAcrossGap {
     Vec3 normal;
     double at;
 };
-const CutAcrossGap kCutsThatFreeTheFingers[] = {{"wrist_roll_follower_so101_v1.stl", {0, 0, 1}, 0.039}, {"moving_jaw_so101_v1.stl", {0, 1, 0}, -0.022}};
+const CutAcrossGap kCutsThatFreeTheFingers[] = {{"wrist_roll_follower_so101_v1.stl", {0, 0, 1}, 0.039},
+                                                {"moving_jaw_so101_v1.stl", {0, 1, 0}, -0.022}};
 
 bool endsWith(const std::string& text, const std::string& end) {
     return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;

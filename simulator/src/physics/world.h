@@ -234,8 +234,8 @@ private:
     double maxGapToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const;
     bool findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
                      Contact& contact) const;
-    static double secondsUntilMeeting(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing, double seconds,
-                                      const Nearest& closest, Corners& corners);
+    static double secondsUntilMeeting(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing,
+                                      double seconds, const Nearest& closest, Corners& corners);
     static void carryOverImpulses(const Contact& before, Contact& contact);
     void wakeTouched();
     void wake(int body);

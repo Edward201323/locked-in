@@ -35,13 +35,17 @@ Quat rotatedWithoutTorque(const Quat& turn, Vec3 angularMomentum, Vec3 inverseIn
     Quat now = turn;
     const auto turnAbout = [&](int axis, double time) {
         const Vec3 ownMomentum = intoAxesOf(mat3Of(now), angularMomentum);
-        const double angle = (axis == 0 ? ownMomentum.x : axis == 1 ? ownMomentum.y : ownMomentum.z) * (inverse[axis] - inverse[first]) * time;
+        const double angle = (axis == 0   ? ownMomentum.x
+                              : axis == 1 ? ownMomentum.y
+                                          : ownMomentum.z) *
+                             (inverse[axis] - inverse[first]) * time;
         now = now * turnAlong({axis == 0 ? angle : 0, axis == 1 ? angle : 0, axis == 2 ? angle : 0});
     };
     const double perSecond = inverse[symmetryAxis] - inverse[first];
     const double radiansSquared = dot(angularMomentum, angularMomentum) * perSecond * perSecond * seconds * seconds;
     const bool needsSeveral = asymmetry > 0 && radiansSquared > kMaxRadiansPerRotation * kMaxRadiansPerRotation;
-    const int rotations = needsSeveral ? static_cast<int>(std::min(std::ceil(std::sqrt(radiansSquared) / kMaxRadiansPerRotation), 100.0)) : 1;
+    const int rotations =
+        needsSeveral ? static_cast<int>(std::min(std::ceil(std::sqrt(radiansSquared) / kMaxRadiansPerRotation), 100.0)) : 1;
     const double secondsEach = needsSeveral ? seconds / rotations : seconds;
     for (int i = 0; i < rotations; ++i) {
         if (asymmetry > 0) turnAbout(second, secondsEach / 2);
@@ -267,7 +271,8 @@ void StepSolver::groupContactsByBodies() {
         }
         const double smallestSide = std::min(bodies_[contact.bodyA].smallestSide, bodies_[contact.bodyB].smallestSide);
         const double speedTolerance = kToleratedShareOfAllowedDepth * allowedDepth(smallestSide) / kSubstepSeconds;
-        groups_.push_back({&contact, &contact + 1, rows_.data(), solverBodies_[contact.bodyA], solverBodies_[contact.bodyB], speedTolerance, -1, -1});
+        groups_.push_back({&contact, &contact + 1, rows_.data(), solverBodies_[contact.bodyA], solverBodies_[contact.bodyB],
+                           speedTolerance, -1, -1});
     }
 }
 
@@ -293,7 +298,8 @@ void StepSolver::applyGravity() {
     for (SolverBody& solverBody : solverBodies_) {
         limitSpinAboutLength(solverBody);
         solverBody.isPushed = false;
-        if (solverBody.isFree && !solverBody.linkage) solverBody.velocity = solverBody.velocity + world_.settings_.gravity * kSubstepSeconds;
+        if (solverBody.isFree && !solverBody.linkage)
+            solverBody.velocity = solverBody.velocity + world_.settings_.gravity * kSubstepSeconds;
     }
 }
 

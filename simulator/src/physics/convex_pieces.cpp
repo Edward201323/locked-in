@@ -262,10 +262,13 @@ std::vector<ConcaveEdge> concaveEdgesOf(const std::vector<Vec3>& points, const s
     for (size_t i = 0; i + 1 < sides.size(); ++i) {
         const Side &a = sides[i], &b = sides[i + 1];
         if (a.from != b.to || a.to != b.from) continue;
-        const Vec3 normalA = normalize(outwardNormalTimesTwiceArea(triangles[a.triangle])), normalB = normalize(outwardNormalTimesTwiceArea(triangles[b.triangle]));
+        const Vec3 normalA = normalize(outwardNormalTimesTwiceArea(triangles[a.triangle])),
+                   normalB = normalize(outwardNormalTimesTwiceArea(triangles[b.triangle]));
         const Vec3 from = points[a.from], to = points[a.to];
         const double bend = -dot(cross(normalA, normalB), normalize(to - from));
-        const double narrowerWidth = std::min(length(outwardNormalTimesTwiceArea(triangles[a.triangle])), length(outwardNormalTimesTwiceArea(triangles[b.triangle]))) / length(to - from);
+        const double narrowerWidth = std::min(length(outwardNormalTimesTwiceArea(triangles[a.triangle])),
+                                              length(outwardNormalTimesTwiceArea(triangles[b.triangle]))) /
+                                     length(to - from);
         if (bend > kMinBend + rounding / narrowerWidth) edges.push_back({from, to, normalA, normalB, bend * length(to - from)});
     }
     return edges;
@@ -297,7 +300,9 @@ public:
         std::vector<Plane> planes = planesAtConcaveEdges(part);
         planes.push_back(planeAlongSurfaceNearWorst(part));
         const std::vector<Plane> others = planesThroughWorst(part);
-        const auto isCutBy = [&](const std::vector<Plane>& some, bool mayBeThin) { return cutByBestPlane(some, mayBeThin, part, oneSide, otherSide); };
+        const auto isCutBy = [&](const std::vector<Plane>& some, bool mayBeThin) {
+            return cutByBestPlane(some, mayBeThin, part, oneSide, otherSide);
+        };
         if (!isCutBy(planes, false) && !isCutBy(others, false) && !isCutBy(planes, true) && !isCutBy(others, true)) return false;
         measureDeviation(oneSide);
         measureDeviation(otherSide);
@@ -362,7 +367,8 @@ private:
             countOver += heights[k] > 0;
             countBelow += heights[k] < 0;
         }
-        if (countOver == 0 && countBelow == 0) return (dot(outwardNormalTimesTwiceArea(triangle), plane.normal) > 0 ? below : over).push_back(triangle);
+        if (countOver == 0 && countBelow == 0)
+            return (dot(outwardNormalTimesTwiceArea(triangle), plane.normal) > 0 ? below : over).push_back(triangle);
         if (countOver == 0) return below.push_back(triangle);
         if (countBelow == 0) return over.push_back(triangle);
         const auto addSide = [&](double sign, std::vector<Triangle>& side) {
@@ -409,7 +415,8 @@ private:
                     const Vec3 at = (cross(cuts[j].normal, cuts[k].normal) * cuts[i].offset +
                                      cross(cuts[k].normal, cuts[i].normal) * cuts[j].offset + along * cuts[k].offset) *
                                     (1 / determinant);
-                    const bool isCutOff = std::any_of(cuts.begin(), cuts.end(), [&](const Plane& cut) { return heightAbove(cut, at) > rounding_; });
+                    const bool isCutOff =
+                        std::any_of(cuts.begin(), cuts.end(), [&](const Plane& cut) { return heightAbove(cut, at) > rounding_; });
                     if (!isCutOff && length(mesh_.nearestTo(at) - at) > rounding_ && mesh_.contains(at)) part.points.push_back(at);
                 }
             }
@@ -422,7 +429,8 @@ private:
         part.maxDeviation = 0;
         std::vector<Triangle> left = part.hullTriangles;
         std::sort(left.begin(), left.end(), [](const Triangle& a, const Triangle& b) {
-            return dot(outwardNormalTimesTwiceArea(a), outwardNormalTimesTwiceArea(a)) < dot(outwardNormalTimesTwiceArea(b), outwardNormalTimesTwiceArea(b));
+            return dot(outwardNormalTimesTwiceArea(a), outwardNormalTimesTwiceArea(a)) <
+                   dot(outwardNormalTimesTwiceArea(b), outwardNormalTimesTwiceArea(b));
         });
         while (!left.empty()) {
             const Triangle t = left.back();
@@ -549,20 +557,24 @@ void mergeParts(const ConvexCutter& cutter, std::vector<Part>& parts, double goo
     std::vector<bool> isMerged(parts.size());
     const auto pairWithAllBefore = [&](size_t b) {
         for (size_t a = 0; a < b && !cutter.isCalledOff(); ++a) {
-            if (!isMerged[a] && areNear(parts[a], parts[b], 1e-4 * cutter.size())) pairs.push_back({a, b, cutter.joined(parts[a], parts[b])});
+            if (!isMerged[a] && areNear(parts[a], parts[b], 1e-4 * cutter.size()))
+                pairs.push_back({a, b, cutter.joined(parts[a], parts[b])});
         }
     };
     for (size_t b = 1; b < parts.size(); ++b) pairWithAllBefore(b);
     size_t count = parts.size();
     const size_t kMostPieces = 40;
     while (!pairs.empty() && !cutter.isCalledOff()) {
-        const auto best = std::min_element(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.both.maxDeviation < b.both.maxDeviation; });
+        const auto best = std::min_element(
+            pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.both.maxDeviation < b.both.maxDeviation; });
         if (best->both.maxDeviation > goodEnough && count <= kMostPieces) break;
         const size_t a = best->a, b = best->b;
         parts.push_back(std::move(best->both));
         isMerged[a] = isMerged[b] = true;
         isMerged.push_back(false);
-        pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [&](const Pair& pair) { return isMerged[pair.a] || isMerged[pair.b]; }), pairs.end());
+        pairs.erase(
+            std::remove_if(pairs.begin(), pairs.end(), [&](const Pair& pair) { return isMerged[pair.a] || isMerged[pair.b]; }),
+            pairs.end());
         pairWithAllBefore(parts.size() - 1);
         --count;
     }
@@ -590,7 +602,8 @@ ConvexPieces convexPiecesOf(const std::vector<Vec3>& points, const std::vector<u
     std::vector<Part> parts = {cutter.whole(triangles)}, uncuttable;
     if (parts[0].maxDeviation <= goodEnough) return {{hullAround(points)}, parts[0].maxDeviation};
     while (!parts.empty() && parts.size() + uncuttable.size() < kMostParts && !isCalledOff) {
-        const auto worst = std::max_element(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.maxDeviation < b.maxDeviation; });
+        const auto worst = std::max_element(parts.begin(), parts.end(),
+                                            [](const Part& a, const Part& b) { return a.maxDeviation < b.maxDeviation; });
         if (worst->maxDeviation <= goodEnough) break;
         const Part part = std::move(*worst);
         parts.erase(worst);

@@ -59,7 +59,8 @@ void Linkage::place(const std::vector<double>& angles, Placement& placement) con
         placement.axes[3] = {1, 0, 0};
         placement.axes[4] = {0, 1, 0};
         placement.axes[5] = {0, 0, 1};
-        for (int link = baseFreedoms_ - 1; link < links; ++link) std::copy_n(&placement.axes[3], 3, &placement.velocityPerSpeed[link * links]);
+        for (int link = baseFreedoms_ - 1; link < links; ++link)
+            std::copy_n(&placement.axes[3], 3, &placement.velocityPerSpeed[link * links]);
     }
     for (int link = baseFreedoms_; link < links; ++link) {
         const Hinge& own = hinge(link);
@@ -80,7 +81,8 @@ void Linkage::place(const std::vector<double>& angles, Placement& placement) con
             if (k >= baseFreedoms_ && hinge(k).slides) {
                 placement.velocityPerSpeed[link * links + k] = placement.velocityPerSpeed[k * links + k];
             } else {
-                placement.velocityPerSpeed[link * links + k] = cross(placement.axes[k], placement.poses[link].position - placement.origins[k]);
+                placement.velocityPerSpeed[link * links + k] =
+                    cross(placement.axes[k], placement.poses[link].position - placement.origins[k]);
             }
         }
     }
@@ -96,7 +98,8 @@ void Linkage::findInertia(const Placement& placement, Matrix& inertia) const {
             const Vec3 linearPerSpeed = placement.velocityPerSpeed[link * links + i] * massOf(link);
             const Vec3 angularPerSpeed = inertiaTimes(turn, inertiaOf(link), placement.axes[i]);
             for (int k = i; k >= 0; k = parentLinks_[k]) {
-                inertia.at(i, k) += dot(linearPerSpeed, placement.velocityPerSpeed[link * links + k]) + dot(angularPerSpeed, placement.axes[k]);
+                inertia.at(i, k) +=
+                    dot(linearPerSpeed, placement.velocityPerSpeed[link * links + k]) + dot(angularPerSpeed, placement.axes[k]);
             }
         }
         if (link >= baseFreedoms_ && hinge(link).motor) inertia.at(link, link) += hinge(link).motor->rotorInertia;
@@ -125,20 +128,25 @@ const std::vector<double>& Linkage::torquesToKeepSpeeds(const Placement& placeme
         } else {
             if (parentLink >= 0) {
                 const Vec3 arm = point - placement.poses[parentLink].position;
-                current.linearAcceleration = parent.linearAcceleration + cross(parent.angularAcceleration, arm) + cross(parent.angularVelocity, cross(parent.angularVelocity, arm));
+                current.linearAcceleration = parent.linearAcceleration + cross(parent.angularAcceleration, arm) +
+                                             cross(parent.angularVelocity, cross(parent.angularVelocity, arm));
             }
             const Vec3 relativeAngularVelocity = placement.axes[link] * speeds[link], arm = centre - point;
             current.angularVelocity = parent.angularVelocity + relativeAngularVelocity;
             current.angularAcceleration = parent.angularAcceleration + cross(parent.angularVelocity, relativeAngularVelocity);
-            current.linearAcceleration = current.linearAcceleration + cross(current.angularAcceleration, arm) + cross(current.angularVelocity, cross(current.angularVelocity, arm));
+            current.linearAcceleration = current.linearAcceleration + cross(current.angularAcceleration, arm) +
+                                         cross(current.angularVelocity, cross(current.angularVelocity, arm));
             if (hinge(link).slides) {
-                current.linearAcceleration = current.linearAcceleration + cross(parent.angularVelocity, placement.velocityPerSpeed[link * links + link] * (2 * speeds[link]));
+                current.linearAcceleration =
+                    current.linearAcceleration +
+                    cross(parent.angularVelocity, placement.velocityPerSpeed[link * links + link] * (2 * speeds[link]));
             }
         }
 
         const Mat3 turn = mat3Of(placement.poses[link].turn);
         const Vec3 inertia = inertiaOf(link), force = (current.linearAcceleration - gravity_) * massOf(link);
-        const Vec3 torque = inertiaTimes(turn, inertia, current.angularAcceleration) + cross(current.angularVelocity, inertiaTimes(turn, inertia, current.angularVelocity));
+        const Vec3 torque = inertiaTimes(turn, inertia, current.angularAcceleration) +
+                            cross(current.angularVelocity, inertiaTimes(turn, inertia, current.angularVelocity));
         for (int k = link; k >= 0; k = parentLinks_[k]) {
             torques[k] += dot(placement.velocityPerSpeed[link * links + k], force) + dot(placement.axes[k], torque);
         }
@@ -224,7 +232,8 @@ void Linkage::begin() {
     endStopImpulsesBefore_.assign(links, 0);
     outsideImpulsesOnBase_.assign(baseFreedoms_, 0);
     for (int i = 0; i < links; ++i) {
-        for (int k = 0; k < links; ++k) momentumWithoutImpulses_[i] += inertia_.at(i, k) * (speeds_[k] + accelerationsHalfway[k] * substepSeconds_);
+        for (int k = 0; k < links; ++k)
+            momentumWithoutImpulses_[i] += inertia_.at(i, k) * (speeds_[k] + accelerationsHalfway[k] * substepSeconds_);
         if (i < baseFreedoms_) continue;
         impulses_[i] = endStopImpulsesBefore_[i] = hinge(i).endStopImpulse;
     }
@@ -290,7 +299,8 @@ bool Linkage::updateSaturatedMotors() {
         hasSpeedPerImpulse_ = true;
         for (int i = 0; i < links; ++i) {
             speeds_[i] = 0;
-            for (int k = 0; k < links; ++k) speeds_[i] += speedPerImpulse_.at(i, k) * (momentumWithoutImpulses_[k] + driveImpulses[k] + impulses_[k]);
+            for (int k = 0; k < links; ++k)
+                speeds_[i] += speedPerImpulse_.at(i, k) * (momentumWithoutImpulses_[k] + driveImpulses[k] + impulses_[k]);
         }
         applyDryFriction();
         if (round + 1 == kMostRounds) break;
@@ -380,7 +390,9 @@ void Linkage::applyEndStops() {
         if (!stop) continue;
         const double impulseBefore = endStopImpulseOf(*stop);
         const double added =
-            std::max(impulseBefore + (stop->targetSpeed - stop->sign * speeds_[i]) / speedPerImpulse_.at(i, i), 0.0) * stop->sign - hinge(i).endStopImpulse;
+            std::max(impulseBefore + (stop->targetSpeed - stop->sign * speeds_[i]) / speedPerImpulse_.at(i, i), 0.0) *
+                stop->sign -
+            hinge(i).endStopImpulse;
         if (added == 0) continue;
         hinge(i).endStopImpulse += added;
         addHingeImpulse(i, added);
@@ -421,7 +433,9 @@ void Linkage::applyDryFriction() {
             Hinge& own = hinge(i);
             const double maxImpulse = maxDryFrictionImpulses_[i];
             if (maxImpulse <= 0) continue;
-            const double added = std::clamp(own.dryFrictionImpulse - speeds_[i] / speedPerImpulse_.at(i, i), -maxImpulse, maxImpulse) - own.dryFrictionImpulse;
+            const double added =
+                std::clamp(own.dryFrictionImpulse - speeds_[i] / speedPerImpulse_.at(i, i), -maxImpulse, maxImpulse) -
+                own.dryFrictionImpulse;
             if (added == 0) continue;
             changes |= std::fabs(added) * speedPerImpulse_.at(i, i) > kNegligibleSpeedChange;
             own.dryFrictionImpulse += added;
@@ -585,7 +599,8 @@ void Linkage::removeEnergy(double joules, bool mayBrakeWholeTree) {
 
 void Linkage::scaleSpeeds(double share, Vec3 commonVelocity) {
     const double common[3]{commonVelocity.x, commonVelocity.y, commonVelocity.z};
-    for (int i = 0; i < count(); ++i) speeds_[i] = i < baseFreedoms_ && i < 3 ? common[i] + (speeds_[i] - common[i]) * share : speeds_[i] * share;
+    for (int i = 0; i < count(); ++i)
+        speeds_[i] = i < baseFreedoms_ && i < 3 ? common[i] + (speeds_[i] - common[i]) * share : speeds_[i] * share;
     storeHingeSpeeds();
 }
 

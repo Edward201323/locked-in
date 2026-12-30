@@ -73,7 +73,9 @@ public:
     std::optional<EndStop> endStopOf(int link) const;
     double endStopImpulseOf(const EndStop& stop) const { return hinge(stop.link).endStopImpulse * stop.sign; }
     double speedAwayFrom(const EndStop& stop) const { return speeds_[stop.link] * stop.sign; }
-    double speedChangeAt(const EndStop& stop, const EndStop& by) const { return speedPerImpulse_.at(stop.link, by.link) * stop.sign * by.sign; }
+    double speedChangeAt(const EndStop& stop, const EndStop& by) const {
+        return speedPerImpulse_.at(stop.link, by.link) * stop.sign * by.sign;
+    }
     Twist twistChangeFrom(int link, const EndStop& by) const;
     void addEndStopImpulse(const EndStop& stop, double addedImpulse);
     int parentLink(int link) const { return parentLinks_[link]; }

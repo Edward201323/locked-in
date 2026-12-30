@@ -215,7 +215,8 @@ Vec3 nearestOnCylinderToCorners(const Placed& cylinder, const ActiveCorners& oth
 }
 
 bool nearestBetweenCylinders(const Placed& a, const Placed& b, Vec3 nearA, Vec3 nearB, double tolerance, SupportPoint& found) {
-    if (!nearestBetweenRoundSides(a, b, found.onA, found.onB) && !nearestBetweenRimAndCylinder(a, b, nearB, tolerance, found.onA, found.onB) &&
+    if (!nearestBetweenRoundSides(a, b, found.onA, found.onB) &&
+        !nearestBetweenRimAndCylinder(a, b, nearB, tolerance, found.onA, found.onB) &&
         !nearestBetweenRimAndCylinder(b, a, nearA, tolerance, found.onB, found.onA)) {
         return false;
     }
@@ -311,7 +312,8 @@ private:
     }
 
     bool isAmongCorners(const SupportPoint& corner) const {
-        return std::any_of(corners_, corners_ + mix_.count, [&](const SupportPoint& each) { return isSame(each.difference, corner.difference); });
+        return std::any_of(corners_, corners_ + mix_.count,
+                           [&](const SupportPoint& each) { return isSame(each.difference, corner.difference); });
     }
 
     void replaceIfNearer(const SupportPoint* offered, int count) {
@@ -517,7 +519,8 @@ double timeOfMeeting(const Moving& a, const Moving& b, double gap, double second
         const bool haveMet = late.gap < gap;
         const double between = late.time - early.time;
         const double openingChange = late.openingSpeed - early.openingSpeed;
-        const double whereTangentsMeet = openingChange > 0 ? (early.gap - late.gap + late.openingSpeed * between) / openingChange : between / 2;
+        const double whereTangentsMeet =
+            openingChange > 0 ? (early.gap - late.gap + late.openingSpeed * between) / openingChange : between / 2;
         const bool mayMeet = haveMet || early.gap + early.openingSpeed * whereTangentsMeet < gap;
         if (mayMeet ? early.gap - gap <= closeEnough : between <= minInterval) break;
         double time = early.time + between / 2;

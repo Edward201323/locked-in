@@ -44,7 +44,8 @@ struct VelocityChange {
 VelocityChange velocityChangeOf(const SolverBody& a, const SolverBody& b, Vec3 impulse, Vec3 angularImpulseA, Vec3 angularImpulseB) {
     const auto alone = [](const SolverBody& solverBody, Vec3 ownImpulse, Vec3 ownAngularImpulse) {
         if (!solverBody.linkage) return Twist{ownImpulse * solverBody.inverseMass, solverBody.inverseInertia * ownAngularImpulse};
-        return solverBody.linkage->twistFor(solverBody.link, solverBody.linkage->speedChangesFrom(solverBody.link, ownImpulse, ownAngularImpulse));
+        return solverBody.linkage->twistFor(solverBody.link,
+                                            solverBody.linkage->speedChangesFrom(solverBody.link, ownImpulse, ownAngularImpulse));
     };
     VelocityChange change{alone(a, impulse * -1, angularImpulseA * -1), alone(b, impulse, angularImpulseB)};
     if (!a.linkage || a.linkage != b.linkage) return change;
@@ -93,7 +94,8 @@ void setMassesOfFree(SolverContact& contact, ContactRow* rows, const SolverBody&
     for (int i = 0; i < contact.rowCount; ++i) {
         ContactRow& row = rows[i];
         for (int k = 0; k < contact.rowCount; ++k) {
-            row.coupling[k] = a.inverseMass + b.inverseMass + dot(row.momentA, rows[k].spinPerImpulseA) + dot(row.momentB, rows[k].spinPerImpulseB);
+            row.coupling[k] = a.inverseMass + b.inverseMass + dot(row.momentA, rows[k].spinPerImpulseA) +
+                              dot(row.momentB, rows[k].spinPerImpulseB);
         }
     }
     if (contact.rollingLeverMetres > 0) {
@@ -103,7 +105,9 @@ void setMassesOfFree(SolverContact& contact, ContactRow* rows, const SolverBody&
 }
 
 void setMassesOfHinged(SolverContact& contact, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
-    const auto changeAlong = [&](const ContactRow& row, Vec3 direction) { return velocityChangeOf(a, b, direction, cross(row.armA, direction), cross(row.armB, direction)); };
+    const auto changeAlong = [&](const ContactRow& row, Vec3 direction) {
+        return velocityChangeOf(a, b, direction, cross(row.armA, direction), cross(row.armB, direction));
+    };
     for (int i = 0; i < contact.rowCount; ++i) {
         ContactRow& row = rows[i];
         const VelocityChange byNormal = changeAlong(row, contact.normal);
@@ -196,7 +200,8 @@ void solveFriction(const BodyPairContacts& group) {
                 if (held > maxFriction) {
                     const double kept = maxFriction / held;
                     isAnyExcess = true;
-                    excess.add(row, contact.tangent1 * (row.frictionImpulse1 * (kept - 1)) + contact.tangent2 * (row.frictionImpulse2 * (kept - 1)));
+                    excess.add(row, contact.tangent1 * (row.frictionImpulse1 * (kept - 1)) +
+                                        contact.tangent2 * (row.frictionImpulse2 * (kept - 1)));
                     row.frictionImpulse1 *= kept;
                     row.frictionImpulse2 *= kept;
                 }
@@ -287,7 +292,8 @@ private:
             for (int i = 0; i <= count_; ++i) {
                 const ContactRow* const point = rows_[i].point;
                 rows_[i].coupling[count_] = added.coupling[i] =
-                    point ? dot(contact_.normal, change.separationSpeed(point->armA, point->armB)) : linkage_.speedChangeAt(*stop, rows_[i].stop);
+                    point ? dot(contact_.normal, change.separationSpeed(point->armA, point->armB))
+                          : linkage_.speedChangeAt(*stop, rows_[i].stop);
             }
             ++count_;
         }
@@ -378,8 +384,10 @@ bool solveContactInRounds(SolverContact& contact, ContactRow* rows, SolverBody& 
         for (int i = 0; i < contact.rowCount; ++i) {
             ContactRow& row = rows[i];
             if (!row.isActive) continue;
-            const double change = -row.normalMass * row.massScale * (separationSpeeds[i] - row.targetSpeed) - row.impulseScale * row.normalImpulse;
-            const double newImpulse = std::clamp(row.normalImpulse + change, 0.0, contact.maxImpulse), added = newImpulse - row.normalImpulse;
+            const double change =
+                -row.normalMass * row.massScale * (separationSpeeds[i] - row.targetSpeed) - row.impulseScale * row.normalImpulse;
+            const double newImpulse = std::clamp(row.normalImpulse + change, 0.0, contact.maxImpulse),
+                         added = newImpulse - row.normalImpulse;
             if (added == 0) continue;
             isAnyAdded = true;
             changes |= std::fabs(added) * row.coupling[i] > speedTolerance;
@@ -445,7 +453,8 @@ bool solveInRounds(const BodyPairContacts& group, int rounds, double speedTolera
     bool changes = true, hasChanged = false;
     for (int round = 0; changes && round < rounds; ++round) {
         changes = false;
-        for (SolverContact& contact : group) changes |= solveContactInRounds(contact, group.rows + contact.firstRow, group.a, group.b, 1, speedTolerance);
+        for (SolverContact& contact : group)
+            changes |= solveContactInRounds(contact, group.rows + contact.firstRow, group.a, group.b, 1, speedTolerance);
         hasChanged |= changes;
     }
     return hasChanged;
@@ -504,7 +513,9 @@ SoftContact softContactForSubstep() {
 void limitSpinAboutLength(SolverBody& solverBody) {
     if (!solverBody.isSlender || solverBody.isRound || !solverBody.isNearSomething) return;
     const double spinAboutLength = dot(solverBody.spin, solverBody.longAxis);
-    solverBody.spin = solverBody.spin + solverBody.longAxis * (std::clamp(spinAboutLength, -kMaxSpinAboutLength, kMaxSpinAboutLength) - spinAboutLength);
+    solverBody.spin =
+        solverBody.spin +
+        solverBody.longAxis * (std::clamp(spinAboutLength, -kMaxSpinAboutLength, kMaxSpinAboutLength) - spinAboutLength);
 }
 
 void prepare(SolverContact& contact, ContactRow* rows, const SolverBody& a, const SolverBody& b) {
@@ -541,7 +552,8 @@ bool isUnsolved(const BodyPairContacts& group) {
             const bool isImmovable = contact.isHinged && row->normalMass == 0;
             if (!row->isActive || isImmovable) continue;
             const double speedLostIfReleased = row->normalImpulse > 0 ? row->normalImpulse / row->normalMass : 0;
-            const double speedChange = -row->massScale * (contact.separationSpeed(*row, group.a, group.b) - row->targetSpeed) - row->impulseScale * speedLostIfReleased;
+            const double speedChange = -row->massScale * (contact.separationSpeed(*row, group.a, group.b) - row->targetSpeed) -
+                                       row->impulseScale * speedLostIfReleased;
             if (speedChange > group.speedTolerance || std::min(-speedChange, speedLostIfReleased) > group.speedTolerance) return true;
         }
     }

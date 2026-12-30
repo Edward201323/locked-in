@@ -59,7 +59,8 @@ private:
     bool wentFarEnoughToCheck(int body, bool wereInContact, bool mayRewindTree) const;
     bool mayHavePassed(const PlacedPiece& pieceA, const PlacedPiece& pieceB) const;
     World::Contact* contactOf(uint64_t pair) const;
-    std::optional<double> timeUntilTooDeepOrPassing(const World::NearPair& near, World::Contact* contact, const Moving& a, const Moving& b) const;
+    std::optional<double> timeUntilTooDeepOrPassing(const World::NearPair& near, World::Contact* contact, const Moving& a,
+                                                    const Moving& b) const;
     void rewindTree(int tree, double share, bool isStuck);
     void rewindBody(Body& body, double seconds);
 

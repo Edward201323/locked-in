@@ -206,7 +206,8 @@ private:
             facets_[first + i].neighbours = {horizon[i].facet, first + (i + 1) % count, first + (i + count - 1) % count};
             Facet& neighbour = facets_[horizon[i].facet];
             for (int k = 0; k < 3; ++k) {
-                if (neighbour.corners[k] == horizon[i].to && neighbour.corners[(k + 1) % 3] == horizon[i].from) neighbour.neighbours[k] = first + i;
+                if (neighbour.corners[k] == horizon[i].to && neighbour.corners[(k + 1) % 3] == horizon[i].from)
+                    neighbour.neighbours[k] = first + i;
             }
         }
         handOut(orphanedPoints, first);
@@ -228,7 +229,8 @@ private:
         for (const int i : visibleFacets) {
             const Facet& facet = facets_[i];
             for (int k = 0; k < 3; ++k) {
-                if (!facets_[facet.neighbours[k]].isRemoved) horizon.push_back({facet.corners[k], facet.corners[(k + 1) % 3], facet.neighbours[k]});
+                if (!facets_[facet.neighbours[k]].isRemoved)
+                    horizon.push_back({facet.corners[k], facet.corners[(k + 1) % 3], facet.neighbours[k]});
             }
         }
     }
@@ -355,7 +357,8 @@ private:
     }
 
     std::vector<Corner>::const_iterator farthestCorner() const {
-        return std::max_element(corners_.begin(), corners_.end(), [](const Corner& a, const Corner& b) { return a.heightAboveSides < b.heightAboveSides; });
+        return std::max_element(corners_.begin(), corners_.end(),
+                                [](const Corner& a, const Corner& b) { return a.heightAboveSides < b.heightAboveSides; });
     }
 
     const std::vector<FlatSide>& sides_;
@@ -382,7 +385,8 @@ std::vector<Plane> fewEnclosingPlanes(const std::vector<FlatSide>& sides, const 
         if (side.area < kLargeShare * wholeArea || count() == kMostLargeSides) break;
         intersection.cutBy(side.plane);
     }
-    while (intersection.farthestCornerHeight() > size || (count() < kMostSides && intersection.farthestCornerHeight() > kNegligibleShareOfSize * size)) {
+    while (intersection.farthestCornerHeight() > size ||
+           (count() < kMostSides && intersection.farthestCornerHeight() > kNegligibleShareOfSize * size)) {
         intersection.cutBy(intersection.sideBelowFarthestCorner());
     }
     return {intersection.planes().begin() + kPlanesOfStartBox, intersection.planes().end()};

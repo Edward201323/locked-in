@@ -33,7 +33,8 @@ bool hitsShape(const Shape& shape, Vec3 start, Vec3 direction, Interval interval
             interval.clipToBelowZero(start.z, direction.z);
             break;
         case Shape::Kind::Ball:
-            interval.clipToUnitCircle({start.x / half.x, start.y / half.y, start.z / half.z}, {direction.x / half.x, direction.y / half.y, direction.z / half.z});
+            interval.clipToUnitCircle({start.x / half.x, start.y / half.y, start.z / half.z},
+                                      {direction.x / half.x, direction.y / half.y, direction.z / half.z});
             break;
         case Shape::Kind::Cylinder:
             interval.clipToBelowZero(start.z - half.z, direction.z);

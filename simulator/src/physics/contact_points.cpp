@@ -336,7 +336,8 @@ ContactPoints contactPoints(const Placed& a, const Placed& b, const Nearest& nea
         }
     }
     found.normal = nearest.normal;
-    if (!nearest.isDeep && addPointsAlongParallelEdges(a, b, nearest.gap - gapAlong(a, b, nearest.normal), farthestGap, found)) return found;
+    if (!nearest.isDeep && addPointsAlongParallelEdges(a, b, nearest.gap - gapAlong(a, b, nearest.normal), farthestGap, found))
+        return found;
     if (nearest.gap <= farthestGap) addPoint(found, 0, nearest.middle - found.normal * (nearest.gap / 2), nearest.gap);
     return found;
 }

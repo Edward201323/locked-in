@@ -56,8 +56,9 @@ inline bool writeHeap(const std::string& path, const HeapScene& scene, const std
         std::string material = t.material;
         for (char& c : material) c = c == ' ' ? '_' : c;
         std::fprintf(file, "%s %s", t.kind.c_str(), material.c_str());
-        for (double x : {t.size.x, t.size.y, t.size.z, t.wall, t.pose.position.x, t.pose.position.y, t.pose.position.z, t.pose.turn.w,
-                         t.pose.turn.x, t.pose.turn.y, t.pose.turn.z, t.velocity.x, t.velocity.y, t.velocity.z, t.spin.x, t.spin.y, t.spin.z}) {
+        for (double x : {t.size.x, t.size.y, t.size.z, t.wall, t.pose.position.x, t.pose.position.y, t.pose.position.z,
+                         t.pose.turn.w, t.pose.turn.x, t.pose.turn.y, t.pose.turn.z, t.velocity.x, t.velocity.y, t.velocity.z,
+                         t.spin.x, t.spin.y, t.spin.z}) {
             std::fprintf(file, " %a", x);
         }
         std::fprintf(file, "\n");
@@ -74,9 +75,9 @@ inline HeapScene readHeap(const std::string& path) {
         HeapThing t;
         in >> t.kind >> t.material;
         for (char& c : t.material) c = c == '_' ? ' ' : c;
-        for (double* x : {&t.size.x, &t.size.y, &t.size.z, &t.wall, &t.pose.position.x, &t.pose.position.y, &t.pose.position.z, &t.pose.turn.w,
-                          &t.pose.turn.x, &t.pose.turn.y, &t.pose.turn.z, &t.velocity.x, &t.velocity.y, &t.velocity.z, &t.spin.x, &t.spin.y,
-                          &t.spin.z}) {
+        for (double* x : {&t.size.x, &t.size.y, &t.size.z, &t.wall, &t.pose.position.x, &t.pose.position.y, &t.pose.position.z,
+                          &t.pose.turn.w, &t.pose.turn.x, &t.pose.turn.y, &t.pose.turn.z, &t.velocity.x, &t.velocity.y,
+                          &t.velocity.z, &t.spin.x, &t.spin.y, &t.spin.z}) {
             std::string word;
             in >> word;
             *x = std::strtod(word.c_str(), nullptr);

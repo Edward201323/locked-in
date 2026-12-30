@@ -70,10 +70,12 @@ void World::keepOnlyTouching(int baseOfTree, const std::vector<int>& things) {
     for (int body = 0; body < bodyCount(); ++body) {
         const int tree = treeOf(body);
         if (bodies_[body].motion != Motion::Free || stays[tree]) continue;
-        stays[tree] = std::count(bodiesToKeep.begin(), bodiesToKeep.end(), body) > 0 || std::any_of(bodiesToKeep.begin(), bodiesToKeep.end(), [&](int each) {
-            const std::pair<int, int> trees = std::minmax({tree, treeOf(each)});
-            return std::count(passingTrees_.begin(), passingTrees_.end(), trees) == 0 && nearestOf(each, body).gap < kInterlockedMetres;
-        });
+        stays[tree] = std::count(bodiesToKeep.begin(), bodiesToKeep.end(), body) > 0 ||
+                      std::any_of(bodiesToKeep.begin(), bodiesToKeep.end(), [&](int each) {
+                          const std::pair<int, int> trees = std::minmax({tree, treeOf(each)});
+                          return std::count(passingTrees_.begin(), passingTrees_.end(), trees) == 0 &&
+                                 nearestOf(each, body).gap < kInterlockedMetres;
+                      });
     }
     const auto isLeftOutPair = [&](const std::pair<int, int>& trees) {
         const bool staysFirst = stays[trees.first], staysSecond = stays[trees.second];
@@ -129,7 +131,9 @@ bool World::wouldThrow(int baseOfTree, const std::vector<int>& things, bool hasW
 Nearest World::nearestOf(int bodyA, int bodyB) const {
     Nearest closest;
     closest.gap = INFINITY;
-    const auto reachOf = [](const Shape& shape) { return shape.kind == Shape::Kind::Floor ? INFINITY : shape.coreReach + 2 * shape.margin; };
+    const auto reachOf = [](const Shape& shape) {
+        return shape.kind == Shape::Kind::Floor ? INFINITY : shape.coreReach + 2 * shape.margin;
+    };
     for (int a = bodies_[bodyA].firstPiece; a < pieceCount() && pieces_[a].body == bodyA; ++a) {
         const Placed placedA = moving(pieces_[a]).placed;
         for (int b = bodies_[bodyB].firstPiece; b < pieceCount() && pieces_[b].body == bodyB; ++b) {
@@ -180,7 +184,9 @@ void World::pushPassingThingsApart() {
         const double excessShare = std::max(1 - kMaxSeparationSpeed / std::max(length(unwanted), 1e-9), 0.0);
         const Vec3 wantedChange = direction * std::max(kMaxSeparationSpeed - speedAlong, 0.0) - unwanted * excessShare;
         wake(body);
-        thing.velocity = thing.velocity + wantedChange * std::min(kSeparationAcceleration * kStepSeconds / std::max(length(wantedChange), 1e-9), 1.0);
+        thing.velocity =
+            thing.velocity +
+            wantedChange * std::min(kSeparationAcceleration * kStepSeconds / std::max(length(wantedChange), 1e-9), 1.0);
     }
 }
 
