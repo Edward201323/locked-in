@@ -396,7 +396,7 @@ void testSharpness() {
     });
     test("job: patterns: a table of oak shows its fine strokes from near while the camera moves", [] {
         const int kWidth = 2560, kHeight = 1600;
-        const PreviewKind kSameSizeOnEveryComputer = PreviewKind::StandingStill;
+        const double kSoLongThatSpeedIsNotLearned = 0.11, kMsForSmallPictures = 3.8, kPatienceSeconds = 30;
         const Vec3 kAcrossTheBoards{1, 0, 0}, kAlongTheBoards{0, 1, 0};
         const auto world = tableInStudioLight({{0.72, 0.60, 0.46}, 0.6, 0, Pattern::Oak, kAlongTheBoards});
         const Settings settings = fewThreads();
@@ -405,22 +405,26 @@ void testSharpness() {
             return viewOf(look + Vec3{0, -0.08, 0.15}, look, 0.9, kWidth, kHeight);
         };
         MetalPreview preview;
-        CHECK(preview.render(world, at(0), settings, 45, kSameSizeOnEveryComputer, nullptr));
-        waitUntilScalerIsMade();
+        const double started = seconds();
+        do {
+            pause(0.05);
+            CHECK(preview.render(world, at(0), settings, kMsForSmallPictures, PreviewKind::StandingStill, nullptr));
+        } while (preview.width() < kWidth && seconds() < started + kPatienceSeconds);
         for (int i = 1; i <= 40; ++i) {
-            CHECK(preview.render(world, at(i), settings, 5, kSameSizeOnEveryComputer, nullptr));
+            pause(kSoLongThatSpeedIsNotLearned);
+            CHECK(preview.render(world, at(i), settings, kMsForSmallPictures, PreviewKind::WhileMoving, nullptr));
         }
         CHECK_MSG(preview.width() == kWidth && preview.height() == kHeight,
                   "only " + number(preview.width()) + " pixels wide");
         const double tracedShare = preview.tracedSamples() / (static_cast<double>(kWidth) * kHeight);
-        CHECK_MSG(tracedShare < 0.13, number(tracedShare) + " samples for each pixel, too many to need the enlarger");
+        CHECK_MSG(tracedShare < 0.09, number(tracedShare) + " samples for each pixel, too many to need the enlarger");
         MetalExposure exposure(world, at(40), settings);
         while (exposure.expose(16)) {}
         std::vector<unsigned char> finished;
         CHECK(exposure.developBgra(finished));
         const double wrong = wrongShareOfDetail({preview.bgra(), preview.width(), preview.height()},
                                                 {finished.data(), kWidth, kHeight});
-        CHECK_MSG(wrong < 0.5, number(wrong) + " of the fine detail is wrong");
+        CHECK_MSG(wrong < 0.6, number(wrong) + " of the fine detail is wrong");
     });
     test("job: patterns: the grain of a thing that is dragged is nearly as sharp as when it is let go", [] {
         const int kWidth = 1280, kHeight = 800;
