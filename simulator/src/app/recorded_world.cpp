@@ -99,10 +99,11 @@ struct WorldLine {
 };
 
 std::optional<WorldLine> worldLineFrom(const std::string& text) {
-    if (!RecordedWorld::isLineOfWorld(text)) return std::nullopt;
-    WorldLine line;
-    line.words.str(text.substr(kMark.size()));
-    if (!(line.words >> line.kind >> line.step >> line.part)) return std::nullopt;
+    std::optional<WorldLine> line;
+    if (!RecordedWorld::isLineOfWorld(text)) return line;
+    line.emplace();
+    line->words.str(text.substr(kMark.size()));
+    if (!(line->words >> line->kind >> line->step >> line->part)) line.reset();
     return line;
 }
 
@@ -253,7 +254,8 @@ std::vector<RecordedMoves::Moment> RecordedWorld::movesToldTo(const std::string&
     };
     for (std::string line; std::getline(in, line);) {
         const bool isCutOff = in.eof();
-        std::optional<WorldLine> ofWorld = isCutOff ? std::nullopt : worldLineFrom(line);
+        if (isCutOff) continue;
+        std::optional<WorldLine> ofWorld = worldLineFrom(line);
         if (!ofWorld) continue;
         const long step = ofWorld->step;
         if (ofWorld->kind == "until") end = step;
@@ -617,7 +619,8 @@ bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string&
         isLed = true;
         isMadeByOthers = isMadeByOthers || !isMadeByHandOrSliders(maker);
     }
-    if (!isLed || isMadeByOthers || placesBeforeItIsLed > 1) return true;
+    const bool movedBeforeItWasLed = placesBeforeItIsLed > 1;
+    if (!isLed || isMadeByOthers || movedBeforeItWasLed) return true;
     const std::shared_ptr<const RecordedMoves> moves = RecordedMoves::ofArmIn(recording.string(), nameOf[*tied]);
     if (!moves) return true;
 

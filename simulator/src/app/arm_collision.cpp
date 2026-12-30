@@ -185,7 +185,8 @@ double ArmCollision::deepestIn(const Surfaces& surfaces, const std::vector<Mat4>
     const double deepest = deepestInAllOf(surfaces);
     if (deepest <= 0 || !surfaces.hasOpenTablesBelowArm()) return deepest;
     const Surfaces::IsInTop isInTop = [&](const Surfaces::DepthAt& depthInTop) { return deepestInto(depthInTop, linkPosesInArm) > 0; };
-    return std::max(deepest, deepestInAllOf(surfaces.withEnteredTablesSolidToFloor(isInTop)));
+    const Surfaces upIsTheWayOut = surfaces.withEnteredTablesSolidToFloor(isInTop);
+    return std::max(deepest, deepestInAllOf(upIsTheWayOut));
 }
 
 double ArmCollision::deepestInto(const Surfaces::DepthAt& depthAt, const std::vector<Mat4>& linkPosesInArm) const {

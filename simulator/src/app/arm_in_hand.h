@@ -54,7 +54,7 @@ private:
         double roomAtTableMetres = 0;
 
         bool hasFurtherToGo() const;
-        void standAt(const std::vector<double>& joints, const Pose& pose);
+        void standAt(std::vector<double> joints, const Pose& pose);
     };
 
     const Part* follower() const { return editor_.layout().arm(); }
@@ -67,7 +67,7 @@ private:
     void stepTheOthers(double frameSeconds, double frameStart, Toast& toast);
     void stepTheOneLed(double frameSeconds, double frameStart, bool targetGrabbed, Toast& toast);
     void put(const std::vector<double>& joints);
-    void standAt(const std::vector<double>& joints);
+    void standAt(std::vector<double> joints);
     void followWayToRest();
     Pose poseOf(const std::vector<double>& joints) const;
     std::vector<double> jointsFor(const Pose& pose) const;

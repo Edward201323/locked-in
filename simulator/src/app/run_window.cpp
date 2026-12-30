@@ -263,7 +263,7 @@ private:
     void drawPartToPlace(const Frame& frame, const SceneView& scene);
 
     void followSession(const Frame& frame);
-    void saveSceneByKey(const Frame& frame);
+    void sayWhenSavedByKey(const Frame& frame);
     void updateSceneAndFiles(const Frame& frame);
     void drawInterface(Frame& frame);
     void drawMarksInView(const Frame& frame, const MenuFrame& menuFrame);
@@ -647,24 +647,23 @@ void RunningWindow::followSession(const Frame& frame) {
 void RunningWindow::updateSceneAndFiles(const Frame& frame) {
     handleMenuKeys(frame.keys, menu_, session_, recordings_, sceneControls_, ui_);
     if (frame.keys.enter && editor_.putPartToPlaceOnFreePlace()) sayWhatWasAdded(editor_, toast_, frame.start);
-    saveSceneByKey(frame);
-    sceneControls_.goToOpenedScene();
-    showRecordingsOfWorld(frame.start);
-    takeChosenFiles(input_, menu_, session_, editor_);
-    if (scenePageIsShown(menu_)) editor_.lookAtScene(frame.start);
-}
-
-void RunningWindow::saveSceneByKey(const Frame& frame) {
     if (frame.keys.save && !isQuestion(currentTask(menu_, session_))) {
         saveScene(menu_, sceneControls_);
         savingByKey_ = true;
     }
     editor_.setJointsOfSliders(armSlidersMoved(session_, arm_));
     editor_.finishBackgroundWork();
-    if (savingByKey_ && !editor_.isBusy()) {
-        if (!scenePageIsShown(menu_)) toast_ = {editor_.notice.text, frame.start + kToastSeconds};
-        savingByKey_ = false;
-    }
+    sayWhenSavedByKey(frame);
+    sceneControls_.goToOpenedScene();
+    showRecordingsOfWorld(frame.start);
+    takeChosenFiles(input_, menu_, session_, editor_);
+    if (scenePageIsShown(menu_)) editor_.lookAtScene(frame.start);
+}
+
+void RunningWindow::sayWhenSavedByKey(const Frame& frame) {
+    if (!savingByKey_ || editor_.isBusy()) return;
+    if (!scenePageIsShown(menu_)) toast_ = {editor_.notice.text, frame.start + kToastSeconds};
+    savingByKey_ = false;
 }
 
 void RunningWindow::drawInterface(Frame& frame) {

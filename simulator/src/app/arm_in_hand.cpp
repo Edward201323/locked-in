@@ -27,8 +27,8 @@ bool ArmInHand::Led::hasFurtherToGo() const {
     return isLedHere && (sliders.goal != moved.pose || wayToRest.size() > 1);
 }
 
-void ArmInHand::Led::standAt(const std::vector<double>& joints, const Pose& pose) {
-    jointsPut = joints;
+void ArmInHand::Led::standAt(std::vector<double> joints, const Pose& pose) {
+    jointsPut = std::move(joints);
     moved = {pose, {}};
     sliders.goal = pose;
 }
@@ -264,7 +264,10 @@ void ArmInHand::put(const std::vector<double>& joints) {
     standAt(editor_.whereItStands(*chosen()));
 }
 
-void ArmInHand::standAt(const std::vector<double>& joints) { led_.standAt(joints, poseOf(joints)); }
+void ArmInHand::standAt(std::vector<double> joints) {
+    const Pose pose = poseOf(joints);
+    led_.standAt(std::move(joints), pose);
+}
 
 std::vector<double> ArmInHand::joints() const {
     const Part* const robot = chosen();

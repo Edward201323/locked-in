@@ -528,10 +528,10 @@ void ScenePhysics::recordWithoutPhysics(double seconds) {
     const std::vector<double> follower = jobs.jointsOfFollower().value_or(armLead_.joints);
     const RobotJoints others = jobs.jointsOfOthers();
     const auto makerOfJob = [](bool isPlaying) { return isPlaying ? MadeBy::Recording : MadeBy::Sliders; };
-    const MadeBy makerOfFollower = jobs.jointsOfFollower() ? makerOfJob(jobs.followerIsPlaying()) : followerIsLedBy;
+    const auto makerOfFollower = [&] { return jobs.jointsOfFollower() ? makerOfJob(jobs.followerIsPlaying()) : followerIsLedBy; };
     for (; notRecordedYet_ >= physics::World::kStepSeconds; notRecordedYet_ -= physics::World::kStepSeconds) {
         for (const auto& [part, joints] : others) recorder_->told(part, {joints, false}, makerOfJob(jobs.isPlaying(part)));
-        recorder_->followerIsLed(follower, armLead_.isMeasured, makerOfFollower);
+        recorder_->followerIsLed(follower, armLead_.isMeasured, makerOfFollower());
         recorder_->stepIsDone();
     }
 }
