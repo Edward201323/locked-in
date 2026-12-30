@@ -51,7 +51,9 @@ Part boxOf(Vec3 size, double x, double y, double up) {
     Part box;
     box.name = "box";
     box.sizeMetres = size;
-    box.xMetres = x, box.yMetres = y, box.upMetres = up;
+    box.xMetres = x;
+    box.yMetres = y;
+    box.upMetres = up;
     return box;
 }
 
@@ -290,7 +292,8 @@ void testDrawing() {
     test("control part: the base and what moves have a color each");
     for (const PartShape shape : kControls) {
         Part part = partOf(shape);
-        part.color = {0.1, 0.5, 0.9}, part.opening.color = {0.6, 0.7, 0.8};
+        part.color = {0.1, 0.5, 0.9};
+        part.opening.color = {0.6, 0.7, 0.8};
         const std::vector<PartLook> looks = looksOf(part);
         CHECK(length(looks[0].material.color - screenRgbOf(part.color) * 0.93) < 1e-12 && length(looks[1].material.color - screenRgbOf(part.opening.color) * 0.93) < 1e-12);
     }
@@ -399,8 +402,10 @@ void testPhysics(const std::string& folder) {
         for (const double share : {0.0, 1.0}) {
             for (const bool isAnchored : {true, false}) {
                 Part part = partOf(shape);
-                part.opening.share = share, part.isAnchored = isAnchored;
-                part.xMetres = 0.1, part.upMetres = isAnchored ? 0.3 : 0;
+                part.opening.share = share;
+                part.isAnchored = isAnchored;
+                part.xMetres = 0.1;
+                part.upMetres = isAnchored ? 0.3 : 0;
                 part.turnDegrees = {0, 0, 40};
                 const SceneLayout layout = layoutOf({part});
                 ScenePhysics physics;
@@ -431,7 +436,8 @@ void testPhysics(const std::string& folder) {
     Part steel = boxOf({0.044, 0.044, 0.044}, 0, 0, reachMetres(button, {0, 0, 1}) + reachMetres(button, {0, 0, -1}) + 0.02);
     makeOf(steel, kMetal);
     Part second = partOf(PartShape::Switch), third = partOf(PartShape::Knob, 0.019, 0.4);
-    second.xMetres = 0.2, third.xMetres = 0.3;
+    second.xMetres = 0.2;
+    third.xMetres = 0.3;
     second.opening.share = 1;
     const SceneLayout layout = layoutOf({button, steel, second, third});
     const std::string file = folder + "/pressed.txt";

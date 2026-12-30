@@ -20,7 +20,9 @@ Part partOf(int id, PartShape shape, Vec3 sizeMetres, double x, double y, double
     part.name = "part " + std::to_string(id);
     part.shape = shape;
     part.sizeMetres = sizeMetres;
-    part.xMetres = x, part.yMetres = y, part.upMetres = up;
+    part.xMetres = x;
+    part.yMetres = y;
+    part.upMetres = up;
     makeOf(part, material);
     return part;
 }
@@ -41,7 +43,8 @@ Part slopeOf(int id, double degrees, const PartMaterial& material = kPlastic) {
 Part onSlope(Part part, const Part& slope, double along, double across) {
     part.turnDegrees = slope.turnDegrees;
     const Vec3 at = transformPoint(worldFromPart(slope, 0), {along, across, slope.sizeMetres.z / 2 + part.sizeMetres.z / 2});
-    part.xMetres = at.x, part.yMetres = at.y;
+    part.xMetres = at.x;
+    part.yMetres = at.y;
     part.upMetres = at.z - reachMetres(part, {0, 0, -1});
     return part;
 }
@@ -385,7 +388,8 @@ void testHollowParts(const std::string& folder) {
     test("scene physics: a ring from a file falls over a peg to the ground");
     const Part ring = partOfFile(1, turnedRound({{10, 0}, {20, 0}, {20, 10}, {10, 10}}, 48), folder);
     Part above = ring;
-    above.xMetres = 0.001, above.upMetres = 0.08;
+    above.xMetres = 0.001;
+    above.upMetres = 0.08;
     const Fallen onPeg = letFall({0, {above, anchored(partOf(2, PartShape::Cylinder, {0.016, 0.016, 0.06}, 0, 0, 0))}, 9.8}, 2);
     CHECK_VEC(middleOf(onPeg.physics.moved().at(1)), (Vec3{0, 0, 0.005}), 0.0025);
     CHECK_MSG(onPeg.turnedDegrees(1) < 200 && middleOf(onPeg.physics.moved().at(1)).z < 0.0055, words(middleOf(onPeg.physics.moved().at(1))));
@@ -514,7 +518,8 @@ void testArmInScene() {
     SceneLayout withCup = scene.layout;
     const Part ball = partOf(77, PartShape::Ball, cube(0.03), 0.2, -0.1, withCup.arm()->upMetres);
     const Part cup = partOf(78, PartShape::Cup, cube(0.07), 0.24, 0.05, withCup.arm()->upMetres);
-    withCup.parts.push_back(ball), withCup.parts.push_back(cup);
+    withCup.parts.push_back(ball);
+    withCup.parts.push_back(cup);
     const double tableZ = withCup.floorZ + withCup.arm()->upMetres;
     ScenePhysics hand;
     hand.leadArm({scene.joints(keys[0].degrees), false});

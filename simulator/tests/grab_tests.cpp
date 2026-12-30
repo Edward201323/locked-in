@@ -55,7 +55,8 @@ Reach reachPointingDown(double tipsAboveTable) {
     for (double lift = -100; lift <= 100; lift += kEvery) {
         for (double elbow = -96; elbow <= 96; elbow += kEvery) {
             Pose pose{};
-            pose[1] = lift * kRadiansPerDegree, pose[2] = elbow * kRadiansPerDegree;
+            pose[1] = lift * kRadiansPerDegree;
+            pose[2] = elbow * kRadiansPerDegree;
             const std::vector<double> straight = modelJointsFor(arm, pose);
             const double model = (straight[arm.jointMaps[1].modelJoint] + straight[arm.jointMaps[2].modelJoint]);
             std::vector<double> joints = straight;
@@ -67,7 +68,8 @@ Reach reachPointingDown(double tipsAboveTable) {
             const Mat4 gripper = base * forwardKinematics(arm.robot, joints)[arm.gripperLink];
             if (std::fabs(gripper.at(2, 3) - 0.1055 - tipsAboveTable - startScene().layout.arm()->upMetres - startScene().layout.floorZ) > 0.003) continue;
             const double away = std::hypot(gripper.at(0, 3) - shoulder.x, gripper.at(1, 3) - shoulder.y);
-            reach.nearestMetres = std::min(reach.nearestMetres, away), reach.farthestMetres = std::max(reach.farthestMetres, away);
+            reach.nearestMetres = std::min(reach.nearestMetres, away);
+            reach.farthestMetres = std::max(reach.farthestMetres, away);
         }
     }
     return reach;
@@ -155,7 +157,10 @@ Trial impossibleTrial(unsigned seed) {
 SceneLayout sceneWith(const Part& thing) {
     SceneLayout layout = startScene().layout;
     for (Part& part : layout.parts) {
-        if (part.shape == PartShape::Table) part.sizeMetres.x = 1.2, part.xMetres = 0.25;
+        if (part.shape == PartShape::Table) {
+            part.sizeMetres.x = 1.2;
+            part.xMetres = 0.25;
+        }
     }
     layout.parts.push_back(thing);
     return layout;
@@ -238,7 +243,8 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed, bool t
     std::vector<Trial> trials;
     for (int i = 0; i < things; ++i) trials.push_back(possibleTrial(seed * 1000 + i));
     for (int i = 0; i < impossible; ++i) trials.push_back(impossibleTrial(seed * 1000 + i));
-    startScene(), reachOver(0.05);
+    startScene();
+    reachOver(0.05);
     std::vector<Outcome> outcomes(trials.size());
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
@@ -256,7 +262,8 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed, bool t
         const bool isRight = trial.isPossible ? outcome.isHeld && outcome.liftedMetres > 0.1
                                               : !outcome.said.empty() && outcome.seconds == 0 && outcome.armMovedDegrees < 0.1;
         Count& count = trial.isPossible ? held : refused;
-        ++count.of, count.right += isRight;
+        ++count.of;
+        count.right += isRight;
         if (isRight && !tellsMore) continue;
         std::printf("%s %s | %s: held %d, lifted %.0f mm, %.1f s, arm moved %.1f deg. %s\n", isRight ? "ok  " : "NOT ", number(static_cast<double>(i)).c_str(),
                     trial.what.c_str(), outcome.isHeld, 1000 * outcome.liftedMetres, outcome.seconds, outcome.armMovedDegrees, outcome.said.c_str());

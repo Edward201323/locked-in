@@ -30,7 +30,9 @@ Part anotherArm(const std::vector<double>& joints, double x, double y, double up
     other.name = "SO-101-2";
     other.followsArm = false;
     other.joints = joints;
-    other.xMetres = x, other.yMetres = y, other.upMetres = up;
+    other.xMetres = x;
+    other.yMetres = y;
+    other.upMetres = up;
     return other;
 }
 
@@ -144,7 +146,8 @@ void testOthers() {
         layout.parts.push_back(anotherArm(folded(), 0.17, 0.2, layout.parts[0].upMetres));
         layout.parts.back().isAnchored = isAnchored;
         Pose from = kLowOverTable, to = kLowOverTable;
-        from[0] = 40, to[0] = -80;
+        from[0] = 40;
+        to[0] = -80;
         ScenePhysics physics;
         physics.leadArm({startScene().joints(from), false});
         physics.play(layout);
@@ -195,7 +198,8 @@ void testTippingOver() {
     const std::vector<double> stretched = startScene().joints(kStretchedTooFar);
     layout.parts.push_back(anotherArm(stretched, 0, -0.5, 0));
     layout.parts.push_back(anotherArm(stretched, 0, 0.6, 0));
-    layout.parts.back().id = 4, layout.parts.back().isAnchored = true;
+    layout.parts.back().id = 4;
+    layout.parts.back().isAnchored = true;
     ScenePhysics physics;
     physics.leadArm({folded(), false});
     physics.play(layout);
@@ -246,7 +250,8 @@ MostMotion mostMotionDuring(ScenePhysics& physics, const SceneLayout& layout, do
         const std::vector<double> arm = *physics.armJoints(), other = physics.robotJoints().at(kOtherArmId);
         const double turned = std::max(degreesApart(arm, armBefore), degreesApart(other, otherBefore));
         most.degreesPerSecond = std::max(most.degreesPerSecond, turned / kPictureSeconds);
-        armBefore = arm, otherBefore = other;
+        armBefore = arm;
+        otherBefore = other;
     }
     return most;
 }
@@ -277,7 +282,8 @@ void testAnyPose() {
     for (const bool isAnchored : {true, false}) {
         SceneLayout layout = startScene().layout;
         layout.parts.resize(1);
-        layout.parts[0].isAnchored = isAnchored, layout.parts[0].upMetres = 0;
+        layout.parts[0].isAnchored = isAnchored;
+        layout.parts[0].upMetres = 0;
         int deepInFloor = 0;
         for (const Starts& starts : kStarts) {
             Random random(starts.seed);
@@ -325,7 +331,8 @@ void testInsideEachOther() {
             physics.letTimePass(kPictureSeconds);
             for (const int id : {kArmId, kOtherArmId}) {
                 const Vec3 gone = middleOf(physics.moved().at(id)) - middleOf(placeIn(layout, id));
-                highest = std::max(highest, gone.z), farthest = std::max(farthest, std::hypot(gone.x, gone.y));
+                highest = std::max(highest, gone.z);
+                farthest = std::max(farthest, std::hypot(gone.x, gone.y));
             }
         }
         CHECK_MSG(highest < 0.1 && farthest < 0.4, number(off) + ": up " + number(highest) + ", away " + number(farthest));

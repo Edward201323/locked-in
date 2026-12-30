@@ -274,7 +274,8 @@ void testDrawing() {
         for (const PartMaterial& material : {kPlastic, kWood, kMetal}) {
             Part part = partOf(shape, 0.4);
             makeOf(part, material);
-            part.color = {0.1, 0.5, 0.9}, part.opening.color = {0.6, 0.7, 0.8};
+            part.color = {0.1, 0.5, 0.9};
+            part.opening.color = {0.6, 0.7, 0.8};
             const std::vector<PartLook> looks = looksOf(part);
             CHECK(looks.size() == 2);
             if (looks.size() != 2) continue;
@@ -303,7 +304,8 @@ SceneLayout layoutOf(std::vector<Part> parts) {
 }
 
 Part withMiddleAt(Part part, Vec3 middle) {
-    part.xMetres = middle.x, part.yMetres = middle.y;
+    part.xMetres = middle.x;
+    part.yMetres = middle.y;
     part.upMetres = middle.z - reachMetres(part, {0, 0, -1});
     return part;
 }
@@ -368,7 +370,10 @@ void testPlacing() {
             const double front = -reachMetres(part, {-1, 0, 0});
             // As high and as far to the side as the part of it that reaches farthest.
             Vec3 farthestReachingPoint = middleOfHandleBarInRoom(part);
-            if (shape == PartShape::CabinetWithDoor && share > 0) farthestReachingPoint.y = -0.0575, farthestReachingPoint.z = 0.17;
+            if (shape == PartShape::CabinetWithDoor && share > 0) {
+                farthestReachingPoint.y = -0.0575;
+                farthestReachingPoint.z = 0.17;
+            }
             const SceneLayout layout = layoutOf({part, boxOf({0.02, 0.02, 0.02}, {-0.4, farthestReachingPoint.y, farthestReachingPoint.z})});
             const double free = front - (-0.4 + 0.01);
             const std::string which = nameOf(shape) + " " + number(share);

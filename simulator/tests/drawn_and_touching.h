@@ -46,8 +46,10 @@ inline std::vector<SurfacePoint> surfacePointsOf(const PlacedShape& boxOrCylinde
             for (int i = 0; i <= along; ++i) {
                 for (int k = 0; k <= across; ++k) {
                     Vec3 at, outward;
-                    alongAxis(at, axis) = side * alongAxis(half, axis), alongAxis(outward, axis) = side;
-                    alongAxis(at, u) = (2.0 * i / along - 1) * alongAxis(half, u), alongAxis(at, v) = (2.0 * k / across - 1) * alongAxis(half, v);
+                    alongAxis(at, axis) = side * alongAxis(half, axis);
+                    alongAxis(outward, axis) = side;
+                    alongAxis(at, u) = (2.0 * i / along - 1) * alongAxis(half, u);
+                    alongAxis(at, v) = (2.0 * k / across - 1) * alongAxis(half, v);
                     if (isBox || std::hypot(at.x, at.y) <= half.x) add(at, outward);
                 }
             }
@@ -112,7 +114,8 @@ inline MeshFaults meshFaultsOf(const Mesh& mesh) {
         for (int k = 0; k < 3; ++k) {
             const Vec3 normal = cornerNormal(mesh, 3 * t + k);
             faults.wrongNormals += (length(wound) > 1e-14 && dot(wound, normal) <= 0) || std::fabs(length(normal) - 1) > 1e-5;
-            ++edges[{keyOf(corners[k]), keyOf(corners[(k + 1) % 3])}], --edges[{keyOf(corners[(k + 1) % 3]), keyOf(corners[k])}];
+            ++edges[{keyOf(corners[k]), keyOf(corners[(k + 1) % 3])}];
+            --edges[{keyOf(corners[(k + 1) % 3]), keyOf(corners[k])}];
         }
     }
     faults.openEdges = std::count_if(edges.begin(), edges.end(), [](const auto& edge) { return edge.second != 0; });

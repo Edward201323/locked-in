@@ -81,7 +81,10 @@ HandedOver handOver(double xOffMetres, double yOffMetres) {
     const double kSecondsUntilInMiddle = 12.5, kSeconds = 28;
     SceneLayout layout = openedWorld(name).layout;
     for (Part& part : layout.parts) {
-        if (part.name == "block") part.xMetres += xOffMetres, part.yMetres += yOffMetres;
+        if (part.name == "block") {
+            part.xMetres += xOffMetres;
+            part.yMetres += yOffMetres;
+        }
     }
     const int block = partCalled("block", layout).id;
     const Part& goal = partCalled("goal", layout);

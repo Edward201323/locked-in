@@ -22,7 +22,9 @@ Part partOf(int id, PartShape shape, Vec3 sizeMetres, Vec3 at, const PartMateria
     part.name = "part " + std::to_string(id);
     part.shape = shape;
     part.sizeMetres = sizeMetres;
-    part.xMetres = at.x, part.yMetres = at.y, part.upMetres = at.z;
+    part.xMetres = at.x;
+    part.yMetres = at.y;
+    part.upMetres = at.z;
     makeOf(part, material);
     return part;
 }
@@ -225,7 +227,8 @@ void testSliding() {
     CHECK_MSG(spins.size() == 1 && spins[0].hold == Hold::Slides && spins[0].nearSliding > 0.95, words(spins));
     CHECK_MSG(length(spins[0].pushNewtons + Vec3{0, 0, spins[0].pressNewtons}) < 0.02 * spins[0].pressNewtons, words(spins[0].pushNewtons));
     BlockOnSlope slope = blockOnSlopeOf(8, kPlastic, kPlastic);
-    slope.block.shape = PartShape::Ball, slope.block.sizeMetres = cube(0.03);
+    slope.block.shape = PartShape::Ball;
+    slope.block.sizeMetres = cube(0.03);
     ScenePhysics physics;
     physics.play({0, {slope.plate, slope.block}, kGravity});
     letTimePass(physics, 0.6);
@@ -314,7 +317,10 @@ void testSlippingOut() {
         const std::vector<PartTouch> touches = grip.physics.touchesSeenFrom(kFromAbove);
         double presses = 0, near = 0;
         for (const PartTouch& touch : touches) {
-            if (touch.presser == 1 && touch.pressed == RaisedBlock::kBlockId) presses += touch.pressNewtons, near = touch.nearSliding;
+            if (touch.presser == 1 && touch.pressed == RaisedBlock::kBlockId) {
+                presses += touch.pressNewtons;
+                near = touch.nearSliding;
+            }
         }
         const std::string which = number(grams) + " g: " + words(touches);
         const double friction = std::sqrt(slippery * kPlastic.friction), share = grams / 1000 * kGravity / (friction * presses);
@@ -358,7 +364,10 @@ void testLooseArm() {
         Vec3 sum;
         double newtons = 0;
         for (const PartTouch& touch : touches) {
-            if (involves(arm.id, touch) && touch.presser != touch.pressed) sum = sum + touch.at * touch.pressNewtons, newtons += touch.pressNewtons;
+            if (involves(arm.id, touch) && touch.presser != touch.pressed) {
+                sum = sum + touch.at * touch.pressNewtons;
+                newtons += touch.pressNewtons;
+            }
         }
         return sum * (1 / newtons);
     };
@@ -454,12 +463,16 @@ void testOnlyReads() {
     SceneLayout layout = heapOf(24);
     Part robot = startScene().layout.parts[0];
     robot.id = 2000;
-    robot.upMetres = 0, robot.xMetres = -0.8;
+    robot.upMetres = 0;
+    robot.xMetres = -0.8;
     layout.parts.push_back(robot);
     const std::vector<double> folded = modelJointsFor(startScene().arm, kFoldedPose), ahead = startScene().joints({0, 40, 0, 20, 0, 0.3});
     ScenePhysics looked, alone;
     size_t seen = 0;
-    for (ScenePhysics* physics : {&looked, &alone}) physics->leadArm({folded, false}), physics->play(layout);
+    for (ScenePhysics* physics : {&looked, &alone}) {
+        physics->leadArm({folded, false});
+        physics->play(layout);
+    }
     for (int picture = 0; picture < 300; ++picture) {
         for (ScenePhysics* physics : {&looked, &alone}) {
             physics->leadArm({picture < 60 ? folded : ahead, false});
@@ -504,7 +517,8 @@ void testSight() {
         int inside = 0;
         for (int i = 0; i < kPoints; ++i) inside += isInside(screen, eye + (touches[0].at - eye) * (static_cast<double>(i) / kPoints));
         if (inside > 0 && inside < 8) continue;  // It only grazes it.
-        ++tried, behind += inside > 0;
+        ++tried;
+        behind += inside > 0;
         wrong += touches[0].isBehind != (inside > 0);
     }
     CHECK_MSG(wrong == 0, number(wrong) + " of " + number(tried));
