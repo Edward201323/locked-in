@@ -17,7 +17,7 @@ PieceWork::~PieceWork() {
     for (const Job& job : jobs_) job.mesh->piecesAreCalledOff = true;
 }
 
-void PieceWork::workOutAllOf(const SceneLayout& layout) {
+void PieceWork::startCuttingPiecesOf(const SceneLayout& layout) {
     const size_t kMostAtOnce = 4;
     const auto isDone = [](const Job& job) { return job.done.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
     jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), isDone), jobs_.end());
@@ -26,7 +26,7 @@ void PieceWork::workOutAllOf(const SceneLayout& layout) {
         const auto isOfThis = [&](const Job& job) { return job.mesh == part.stl; };
         if (!lacksPieces(part) || std::any_of(jobs_.begin(), jobs_.end(), isOfThis)) continue;
         jobs_.push_back({part.stl, std::async(std::launch::async, [mesh = part.stl.get()] {
-            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);  // The picture comes first.
+            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
             mesh->pieces.wait();
         })});
     }

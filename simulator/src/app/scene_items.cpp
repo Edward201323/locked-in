@@ -37,15 +37,14 @@ DrawItem makeBall(double x, double y, double surfaceHeight, Renderer& renderer) 
     return ball;
 }
 
-bool isOnFloor(const Part& part) {
+bool standsLevelOnFloor(const Part& part) {
     const double kOnFloorMetres = 0.0001;
     return isTurnedOnlyAboutZ(part) && part.upMetres < kOnFloorMetres;
 }
 
-// Only one table can be what all stands on, with the finest light and the mirror image of the arm, and only while it stays level.
-const Part* groundTableOf(const SceneLayout& layout, const PartPlaces& moved) {
+const Part* firstLevelTableOnFloor(const SceneLayout& layout, const PartPlaces& moved) {
     const auto found = std::find_if(layout.parts.begin(), layout.parts.end(), [&](const Part& part) {
-        return part.shape == PartShape::Table && canBeDrawnAsGround(part) && isOnFloor(part) && !moved.count(part.id);
+        return part.shape == PartShape::Table && canBeDrawnAsGround(part) && standsLevelOnFloor(part) && !moved.count(part.id);
     });
     return found != layout.parts.end() ? &*found : nullptr;
 }
@@ -57,9 +56,8 @@ ItemOfPart makeGroundTable(const Part& table, double floorZ, MeshList& meshes, c
     top.partId = table.id;
     top.partFromMesh = translation(form.top.middle);
     top.item.role = Role::Platform;
-    top.item.model = top.asPlaced = worldFromPart(table, floorZ) * top.partFromMesh;
+    top.item.model = top.roomFromMeshAsPlaced = worldFromPart(table, floorZ) * top.partFromMesh;
     top.item.material = materialOfGround(table);
-    // The styles round the edges of a board more than those of linoleum, and one that is open below also has an underside.
     const bool isSameMesh = before && isLinoleum(before->item) == isLinoleum(top.item) &&
                             length(transformPoint(before->partFromMesh, {}) - form.top.middle) == 0 &&
                             length(meshes[before->item.meshIndex].high - form.top.size * 0.5) == 0;
@@ -86,12 +84,11 @@ void showRobot(const Part& part, double floorZ, const std::vector<ArmPart>& piec
     }
 }
 
-// As they were placed.
-void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& meshes, SceneItems& items) {
+void showPartsAsPlaced(const SceneLayout& layout, const PartPlaces& moved, MeshList& meshes, SceneItems& items) {
     const std::map<PartMeshKey, MeshHandle> before = std::exchange(items.meshOfPart, {});
     const std::vector<ItemOfPart> itemsBefore = std::exchange(items.parts, {});
-    const Part* const groundTable = groundTableOf(layout, moved);
-    const Part* const groundTableBefore = groundTableOf(items.shown, items.moved);
+    const Part* const groundTableTop = firstLevelTableOnFloor(layout, moved);
+    const Part* const groundTableBefore = firstLevelTableOnFloor(items.shown, items.moved);
     const auto meshOf = [&](const PartMeshKey& key, const Part& part) {
         MeshHandle& mesh = items.meshOfPart[key];
         if (mesh) return mesh;
@@ -101,7 +98,7 @@ void showParts(const SceneLayout& layout, const PartPlaces& moved, MeshList& mes
     };
     for (const Part& part : layout.parts) {
         if (part.followsArm) continue;
-        const bool isGround = &part == groundTable;
+        const bool isGround = &part == groundTableTop;
         const std::vector<PartLook> looks = part.robot ? std::vector<PartLook>{} : isGround ? standOf(part) : looksOf(part);
         for (const PartLook& look : looks) meshOf(look.mesh, part);
         const Part* const partBefore = items.shown.find(part.id);
@@ -145,7 +142,7 @@ double farthestCorner(Vec3 centre, const Mat4& model, const Mesh& mesh) {
 double farthestAsPlaced(Vec3 centre, const std::vector<ItemOfPart>& items, const MeshList& meshes) {
     double farthest = 0;
     for (const ItemOfPart& thing : items) {
-        farthest = std::max(farthest, farthestCorner(centre, thing.asPlaced, meshes[thing.item.meshIndex]));
+        farthest = std::max(farthest, farthestCorner(centre, thing.roomFromMeshAsPlaced, meshes[thing.item.meshIndex]));
     }
     return farthest;
 }
@@ -159,32 +156,29 @@ double farthestMoved(Vec3 centre, const SceneItems& items, const MeshList& meshe
     return farthest;
 }
 
-// The flat part of the paper reaches a little further than this. It does not move with the table. Around what is placed
-// it gets bigger in steps, as all of it is lit anew then. The bigger it is, the darker it looks, so behind what physics
-// moves it grows evenly, and no more once that is far away.
 DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& meshes, const DrawItem* before) {
     const Vec3 kCentre{0.09, 0, 0};
     const Vec3 kUsualHalf{0.26, 0.20, 0};
     const double kUsuallyAllWithinMetres = 0.7;
-    const double kStepMetres = 0.25;
+    const double kRelightStepMetres = 0.25;
     const double kFarthestMovedMetres = 2;
     const double kArmReachesMetres = 0.45;
     const Part* const arm = layout.arm();
     const auto armReaches = [&](const Mat4& place) {
         return std::hypot(place.at(0, 3) - kCentre.x, place.at(1, 3) - kCentre.y) + kArmReachesMetres;
     };
-    const double placed = std::max({farthestAsPlaced(kCentre, items.groundTable, meshes),
+    const double placed = std::max({farthestAsPlaced(kCentre, items.groundTableTop, meshes),
                                     farthestAsPlaced(kCentre, items.parts, meshes),
                                     arm ? armReaches(worldFromPart(*arm, layout.floorZ)) : 0});
-    const double aroundPlaced =
-        placed <= kUsuallyAllWithinMetres ? kUsuallyAllWithinMetres : std::ceil(placed / kStepMetres) * kStepMetres;
+    const double aroundPlacedInSteps =
+        placed <= kUsuallyAllWithinMetres ? kUsuallyAllWithinMetres : std::ceil(placed / kRelightStepMetres) * kRelightStepMetres;
     const double movedArm = arm && items.moved.count(arm->id) ? armReaches(items.moved.at(arm->id)) : 0;
     const double moved =
         std::min(std::max(farthestMoved(kCentre, items, meshes), movedArm), kFarthestMovedMetres);
-    const double all = std::max(aroundPlaced, moved);
+    const double all = std::max(aroundPlacedInSteps, moved);
     const double halfOfSquare = all / std::sqrt(2.0);
     const Vec3 half = all <= kUsuallyAllWithinMetres ? kUsualHalf : Vec3{halfOfSquare, halfOfSquare, 0};
-    const Part* const table = groundTableOf(layout, items.moved);
+    const Part* const table = firstLevelTableOnFloor(layout, items.moved);
     Mesh sizeOnly;
     sizeOnly.low = kCentre - half + Vec3{0, 0, layout.floorZ};
     sizeOnly.high = kCentre + half + Vec3{0, 0, layout.floorZ + (table ? table->upMetres + table->sizeMetres.z : 0)};
@@ -199,8 +193,7 @@ DrawItem makeRoom(const SceneLayout& layout, const SceneItems& items, MeshList& 
     return room;
 }
 
-// Takes the parts that physics moves to where it has them.
-void moveParts(const ScenePhysics& physics, MeshList& meshes, SceneItems& items) {
+void movePartsToWherePhysicsHasThem(const ScenePhysics& physics, MeshList& meshes, SceneItems& items) {
     std::map<int, std::vector<Mat4>> linksOfRobot;
     for (const auto& [id, joints] : physics.robotJoints()) linksOfRobot[id] = items.shown.find(id)->robot->linkPoses(joints);
     items.moved = physics.moved();
@@ -219,7 +212,7 @@ void moveParts(const ScenePhysics& physics, MeshList& meshes, SceneItems& items)
         const auto links = linksOfRobot.find(thing.partId);
         if (links == linksOfRobot.end() && !items.moved.count(thing.partId)) continue;
         if (links != linksOfRobot.end()) {
-            const ArmPart& piece = items.armParts[thing.armPart];
+            const ArmPart& piece = items.armParts[thing.indexInArmParts];
             thing.partFromMesh = links->second[piece.link] * piece.linkFromMesh;
         }
         thing.item.model = placeOf(*items.shown.find(thing.partId), items) * thing.partFromMesh;
@@ -228,14 +221,14 @@ void moveParts(const ScenePhysics& physics, MeshList& meshes, SceneItems& items)
 }
 
 void showLayout(const SceneLayout& layout, const ScenePhysics& physics, MeshList& meshes, SceneItems& items) {
-    showParts(layout, physics.moved(), meshes, items);
-    const std::vector<ItemOfPart> tableBefore = std::exchange(items.groundTable, {});
-    if (const Part* const table = groundTableOf(layout, physics.moved())) {
+    showPartsAsPlaced(layout, physics.moved(), meshes, items);
+    const std::vector<ItemOfPart> tableBefore = std::exchange(items.groundTableTop, {});
+    if (const Part* const table = firstLevelTableOnFloor(layout, physics.moved())) {
         const ItemOfPart* const before = tableBefore.empty() ? nullptr : &tableBefore[0];
-        items.groundTable = {makeGroundTable(*table, layout.floorZ, meshes, before)};
+        items.groundTableTop = {makeGroundTable(*table, layout.floorZ, meshes, before)};
     }
     items.shown = layout;
-    moveParts(physics, meshes, items);
+    movePartsToWherePhysicsHasThem(physics, meshes, items);
 }
 
 template <typename OfPart>
@@ -285,8 +278,7 @@ double distanceToTriangle(Vec3 from, Vec3 direction, const float* vertices) {
     return distance > 0 ? distance : kNothingMet;
 }
 
-// In lengths of the ray's direction, which the model matrix leaves as they are.
-double distanceTo(const Mat4& model, const Mesh& mesh, const Ray& ray) {
+double distanceInRayLengths(const Mat4& model, const Mesh& mesh, const Ray& ray) {
     const Mat4 meshFromWorld = inverse(model);
     const Vec3 from = transformPoint(meshFromWorld, ray.from);
     const Vec3 direction = transformPoint(meshFromWorld, ray.from + ray.direction) - from;
@@ -334,7 +326,7 @@ void followLayout(const SceneLayout& layout, const ScenePhysics& physics, MeshLi
     if (!showsTheSame) {
         showLayout(layout, physics, meshes, items);
     } else if (someAreMoved) {
-        moveParts(physics, meshes, items);
+        movePartsToWherePhysicsHasThem(physics, meshes, items);
     }
 }
 
@@ -349,42 +341,42 @@ Opened openedOf(const Part& part, const SceneItems& items) {
     return {placeOf(part, items) * physics::matrixOf(movingPoseOf(part)), part.opening.share};
 }
 
-void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const std::vector<Mat4>& linkPoses,
+void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const std::vector<Mat4>& linkPosesInRoom,
                    std::vector<DrawItem>& drawItems) {
     drawItems.clear();
     const auto addPart = [&](const ItemOfPart& thing) {
         drawItems.push_back(thing.item);
         drawItems.back().partId = thing.partId;
     };
-    for (const ItemOfPart& table : sceneItems.groundTable) addPart(table);
+    for (const ItemOfPart& table : sceneItems.groundTableTop) addPart(table);
     drawItems.insert(drawItems.end(), sceneItems.objects.begin(), sceneItems.objects.end());
     for (const ItemOfPart& thing : sceneItems.parts) addPart(thing);
     if (showTargetMarker) drawItems.push_back(sceneItems.targetMarker);
     if (const Part* const arm = sceneItems.shown.arm()) {
         const std::optional<Vec3> paint = paintOfPrintedPieces(*arm);
         for (const ArmPart& part : sceneItems.armParts) {
-            drawItems.push_back({part.meshIndex, linkPoses[part.link] * part.linkFromMesh, {}, part.role, nullptr, 0, paint});
+            drawItems.push_back({part.meshIndex, linkPosesInRoom[part.link] * part.linkFromMesh, {}, part.role, nullptr, 0, paint});
         }
     }
-    drawItems.push_back(sceneItems.room);  // Last: the tracer takes the room from the last one.
+    drawItems.push_back(sceneItems.room);  // Stays last: the tracer and SeeThrough take the last item for the room.
 }
 
 std::optional<PartUnderRay> partUnderRay(const Ray& ray, const SceneItems& sceneItems,
-                                         const std::vector<Mat4>& linkPoses, const MeshList& meshes) {
+                                         const std::vector<Mat4>& linkPosesInRoom, const MeshList& meshes) {
     double nearest = kNothingMet;
     int found = 0;
     const auto look = [&](int partId, const Mat4& model, int meshIndex) {
-        const double distance = distanceTo(model, meshes[meshIndex], ray);
+        const double distance = distanceInRayLengths(model, meshes[meshIndex], ray);
         if (distance >= nearest) return;
         nearest = distance;
         found = partId;
     };
     if (const Part* const arm = sceneItems.shown.arm()) {
         for (const ArmPart& part : sceneItems.armParts) {
-            look(arm->id, linkPoses[part.link] * part.linkFromMesh, part.meshIndex);
+            look(arm->id, linkPosesInRoom[part.link] * part.linkFromMesh, part.meshIndex);
         }
     }
-    for (const std::vector<ItemOfPart>* const items : {&sceneItems.groundTable, &sceneItems.parts}) {
+    for (const std::vector<ItemOfPart>* const items : {&sceneItems.groundTableTop, &sceneItems.parts}) {
         for (const ItemOfPart& thing : *items) look(thing.partId, thing.item.model, thing.item.meshIndex);
     }
     if (nearest == kNothingMet) return std::nullopt;

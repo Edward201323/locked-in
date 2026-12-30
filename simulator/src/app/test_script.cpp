@@ -79,7 +79,7 @@ bool poseArm(StepRun& run, const std::string& arguments) {
     if (numbers.size() < kJointCount) return false;
     Pose typed;
     std::copy(numbers.begin(), numbers.begin() + kJointCount, typed.begin());
-    setPose(run.handles.state.arm, poseFromDegrees(typed), run.handles.armFromSamples);
+    setPose(run.handles.state.arm, poseFromDegrees(typed), run.handles.armWithoutPhysics);
     return true;
 }
 
@@ -209,8 +209,7 @@ bool dragGripperTarget(StepRun& run, const std::string& arguments) {
     return true;
 }
 
-// The place nearest to the part's middle where nothing hides it.
-std::optional<Point> whereToGrab(const Part& part, const ViewOfScene& view) {
+std::optional<Point> nearestVisiblePoint(const Part& part, const ViewOfScene& view) {
     const double kStepPoints = 6;
     const int kMostSteps = 60;
     const Vec3 middle = transformPoint(placeOf(part, view.items), {});
@@ -218,7 +217,7 @@ std::optional<Point> whereToGrab(const Part& part, const ViewOfScene& view) {
     if (!at) return std::nullopt;
     const auto isPartAt = [&](Point point) {
         const Ray ray{view.camera.viewpoint().eye, view.camera.rayThrough(point.x, point.y, view.size)};
-        const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
+        const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPosesInRoom, view.meshes);
         return found && found->partId == part.id;
     };
     for (int around = 0; around <= kMostSteps; ++around) {
@@ -248,7 +247,7 @@ bool dragPart(StepRun& run, const std::string& arguments) {
     const StateSources& state = run.handles.state;
     const std::vector<Part>& parts = state.editor.layout().parts;
     const auto part = std::find_if(parts.begin(), parts.end(), [&](const Part& known) { return known.name == name; });
-    return part != parts.end() && dragFrom(run, whereToGrab(*part, state.viewOfScene()), move);
+    return part != parts.end() && dragFrom(run, nearestVisiblePoint(*part, state.viewOfScene()), move);
 }
 
 bool movePart(StepRun& run, const std::string& arguments) {
@@ -261,9 +260,9 @@ bool movePart(StepRun& run, const std::string& arguments) {
     const auto part = std::find_if(parts.begin(), parts.end(), [&](const Part& known) { return known.name == name; });
     if (part == parts.end()) return false;
     const ViewOfScene view = state.viewOfScene();
-    const std::optional<Point> from = whereToGrab(*part, view);
+    const std::optional<Point> from = nearestVisiblePoint(*part, view);
     if (!from) return false;
-    const std::optional<PartUnderRay> grabbed = partUnderRay(rayThrough(from->x, from->y, view.camera, view.size), view.items, view.linkPoses, view.meshes);
+    const std::optional<PartUnderRay> grabbed = partUnderRay(rayThrough(from->x, from->y, view.camera, view.size), view.items, view.linkPosesInRoom, view.meshes);
     if (!grabbed) return false;
     const std::optional<ScreenPoint> to = view.camera.project(grabbed->at + Vec3{x / 100 - part->xMetres, y / 100 - part->yMetres, 0}, view.size);
     if (!to) return false;
@@ -469,7 +468,6 @@ ScriptedPointer TestScript::takeScriptedPointer(double frameStart, double sinceS
     if (scripted_.drag) {
         const double seconds = frameStart - scripted_.dragStartedAt;
         pointer.dragAt = dragPointAfter(*scripted_.drag, seconds);
-        // It gets to its end, however long a picture took.
         if (!pointer.dragAt && !scripted_.dragWasAtItsEnd) pointer.dragAt = scripted_.drag->to;
         scripted_.dragWasAtItsEnd = seconds >= kDragMovesSeconds;
         if (!pointer.dragAt) scripted_.drag.reset();

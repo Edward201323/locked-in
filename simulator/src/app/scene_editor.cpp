@@ -21,7 +21,7 @@ const std::vector<NamedColor> kPartColors = {
 namespace {
 
 const size_t kMostUndoSteps = 100;
-const size_t kMostTrianglesHeld = 2 * kMostTrianglesInScene;  // Undo steps keep the files of parts deleted since.
+const size_t kMostTrianglesWithUndoSteps = 2 * kMostTrianglesInScene;
 const size_t kLongestBaseName = 18;
 const char* const kLockedWords = "The tables and the robot stay as they are while the arm is at work.";
 struct Place {
@@ -29,7 +29,7 @@ struct Place {
 };
 const Place kNearFrontCorner{0.25, -0.12};
 const Place kBesideArm{0, -0.25};
-const PartColor kColorOfFrame{0.10, 0.03, 0.95};  // White, as one of those above.
+const PartColor kWhiteFrame{0.10, 0.03, 0.95};
 
 bool jointsAreNear(const std::vector<double>& a, const std::vector<double>& b, double radians) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](double x, double y) { return std::fabs(x - y) < radians; });
@@ -217,7 +217,7 @@ std::string SceneEditor::whyArmForbids(const SceneLayout& after) const {
     if (!howToFreeArm.empty()) return arm->name + " is in use, so it has to stay. " + howToFreeArm;
     if (surroundingsAreLocked()) return kLockedWords;
     const bool isInTheWay = collision_.wouldHitArm(after, followerJoints()) ||
-                            (armAhead_ && collision_.wouldHitArm(after, *armAhead_));
+                            (jointsOfSliders_ && collision_.wouldHitArm(after, *jointsOfSliders_));
     return isInTheWay ? "The arm would be in a table then. Move the arm first." : "";
 }
 
@@ -253,7 +253,7 @@ void SceneEditor::rememberForUndo(EditId edit) {
     editsEnded();
     openEdit_ = edit;
     undoSteps_.push_back({layout_, selectedId_, std::nullopt, std::nullopt});
-    while (undoSteps_.size() > kMostUndoSteps || trianglesHeld() > kMostTrianglesHeld) {
+    while (undoSteps_.size() > kMostUndoSteps || trianglesHeld() > kMostTrianglesWithUndoSteps) {
         undoSteps_.erase(undoSteps_.begin());
     }
     forgetScenesNoLongerReachable();
@@ -338,7 +338,7 @@ void SceneEditor::giveUpEdit() {
     if (openEdit_ != kWholeEdit) takeLastStepBack();
 }
 
-Vec3 SceneEditor::floorRisePerMetreOfSelected() {
+Vec3 SceneEditor::floorRisePerMetreLongerOfSelected() {
     const double kShareLonger = 0.01;
     Vec3 rise;
     const Part* const arm = layout_.arm();
@@ -362,9 +362,9 @@ SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Pa
     const Part from = *selected();
     const double resized = length(changed.sizeMetres - from.sizeMetres);
     const double turned = length(changed.turnDegrees - from.turnDegrees);
-    const double kStepOpened = 0.02;  // Two degrees of a door.
+    const double kStepOpenedShare = 0.02;
     const double opened = std::fabs(changed.opening.share - from.opening.share);
-    const double stepsNeeded = std::max({resized / kStepMetres, turned / kStepDegrees, opened / kStepOpened});
+    const double stepsNeeded = std::max({resized / kStepMetres, turned / kStepDegrees, opened / kStepOpenedShare});
     const int steps = std::clamp(static_cast<int>(std::ceil(stepsNeeded)), 1, kMostSteps);
     const auto fits = [&](double share) { return whyNot(before, placement_.withChanged(before, between(from, changed, share))).empty(); };
     double fitting = 0;
@@ -389,7 +389,7 @@ void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar
     if (!part || *part == changed || refusesToChange()) return;
     const Vec3 way{changed.xMetres - part->xMetres, changed.yMetres - part->yMetres, changed.upMetres - part->upMetres};
     if (howFar == HowFar::AsFarAsItFits && length(way) > 0) {
-        const std::optional<int> stoppedBy = moveSelectedStraight(way, edit);
+        const std::optional<int> stoppedBy = moveSelectedUntilBlocked(way, edit);
         if (stoppedBy) notice = {nameOf(*stoppedBy) + " is in the way.", true};
         return;
     }
@@ -404,7 +404,7 @@ void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar
     notice = why.empty() ? Notice{} : Notice{why, true};
 }
 
-std::optional<int> SceneEditor::moveSelectedStraight(Vec3 way, EditId edit) {
+std::optional<int> SceneEditor::moveSelectedUntilBlocked(Vec3 way, EditId edit) {
     const Placement::StraightWay possible = placement_.straightWay(layout_, *selected(), way);
     SceneLayout after = layout_;
     Part& moved = *after.find(selectedId_);
@@ -473,11 +473,11 @@ void SceneEditor::slideSelected(Vec3 from, Vec3 along, double metres, EditId edi
         notice = {kLockedWords, true};
         return;
     }
-    moveSelectedStraight(along * wanted, edit);
+    moveSelectedUntilBlocked(along * wanted, edit);
 }
 
 void SceneEditor::putSelectedDown() {
-    if (selected() && !refusesToChange()) moveSelectedStraight({0, 0, -selected()->upMetres}, kWholeEdit);
+    if (selected() && !refusesToChange()) moveSelectedUntilBlocked({0, 0, -selected()->upMetres}, kWholeEdit);
 }
 
 bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId edit) {
@@ -579,7 +579,7 @@ bool SceneEditor::isInsideAnother(int partId) const {
 void SceneEditor::lookAtScene(double now) {
     const double kSecondsBetweenLooksAtMovingArm = 0.1;
     if (!isAsPlaced()) {
-        seen_ = {};  // The parts are somewhere else. When they are back all is looked at anew.
+        seen_ = {};
         return;
     }
     placement_.setArmJoints(followerJoints());
@@ -591,7 +591,7 @@ void SceneEditor::lookAtScene(double now) {
     if (!robot_->solidsAreReady()) return;
     if (!sameLayout || !sameArm) seen_.insideEachOther = placement_.insideEachOther(layout_, Placement::kDeepestAtRestMetres);
     seen_.selectedHangs = selected() && placement_.hangsInTheAir(layout_, *selected());
-    seen_.floorRisePerMetre = floorRisePerMetreOfSelected();
+    seen_.floorRisePerMetreLonger = floorRisePerMetreLongerOfSelected();
     seen_.layout = layout_;
     seen_.armJoints = armOnScreen_.modelJoints;
     seen_.selectedId = selectedId_;
@@ -614,7 +614,7 @@ std::string SceneEditor::nameFor(const std::string& base) const {
     }
 }
 
-std::optional<Part> SceneEditor::whereItStandsAtStart(Part arm) {
+std::optional<Part> SceneEditor::armWhereItStandsAtStart(Part arm) {
     arm.xMetres = emptyScene_.arm()->xMetres;
     arm.yMetres = emptyScene_.arm()->yMetres;
     arm.upMetres = groundUpAt(layout_, arm.xMetres, arm.yMetres);
@@ -626,7 +626,7 @@ std::optional<Part> SceneEditor::whereItStandsAtStart(Part arm) {
 
 bool SceneEditor::addPart(Part part, double nearX, double nearY) {
     part.id = nextId_;
-    std::optional<Part> placed = part.followsArm ? whereItStandsAtStart(part) : std::nullopt;
+    std::optional<Part> placed = part.followsArm ? armWhereItStandsAtStart(part) : std::nullopt;
     if (!placed) placed = placement_.onFreePlace(layout_, part, nearX, nearY);
     return addPlaced(part.name, placed);
 }
@@ -646,24 +646,21 @@ bool SceneEditor::addPlaced(const std::string& name, const std::optional<Part>& 
     return true;
 }
 
-// Its front looks at the arm, and it stands where that can reach the handle and has room to pull, without reaching over another
-// one that opens: from the arm they are that far apart.
-std::optional<Part> SceneEditor::inReachOf(const Part& arm, Part part) {
-    // From where the arm stands to the middle of a new one. Its fingers follow a door and a drawer towards itself, but a lid away.
-    const Range reachMetres = isControl(part) ? Range{0.19, 0.24} : part.shape == PartShape::BoxWithLid ? Range{0.33, 0.37} : Range{0.42, 0.47};
-    const Range kPanDegrees{-95, 95};  // It turns by 110, and needs some of that for a handle at the side.
-    const double kApartDegrees = 45, kControlsApartDegrees = 20;
+std::optional<Part> SceneEditor::placedInReachOf(const Part& arm, Part part) {
+    const Range fromArmToMiddleMetres = isControl(part) ? Range{0.19, 0.24} : part.shape == PartShape::BoxWithLid ? Range{0.33, 0.37} : Range{0.42, 0.47};
+    const Range kEasyPanDegrees{-95, 95};
+    const double kApartAroundArmDegrees = 45, kControlsApartAroundArmDegrees = 20;
     const auto degreesAt = [&](double x, double y) { return std::round(std::atan2(y - arm.yMetres, x - arm.xMetres) / kRadiansPerDegree); };
     const auto isBesideOthers = [&](double degrees) {
         return std::none_of(layout_.parts.begin(), layout_.parts.end(), [&](const Part& other) {
-            const double apart = isControl(part) && isControl(other) ? kControlsApartDegrees : kApartDegrees;
+            const double apart = isControl(part) && isControl(other) ? kControlsApartAroundArmDegrees : kApartAroundArmDegrees;
             return hasMovingPiece(other) && std::fabs(std::remainder(degreesAt(other.xMetres, other.yMetres) - degrees, 360)) < apart;
         });
     };
     Placement::Wishes wishes;
     wishes.isGood = [&](double x, double y) {
-        return reachMetres.holds(std::hypot(x - arm.xMetres, y - arm.yMetres)) &&
-               kPanDegrees.holds(std::remainder(degreesAt(x, y) - arm.turnDegrees.z, 360)) && isBesideOthers(degreesAt(x, y));
+        return fromArmToMiddleMetres.holds(std::hypot(x - arm.xMetres, y - arm.yMetres)) &&
+               kEasyPanDegrees.holds(std::remainder(degreesAt(x, y) - arm.turnDegrees.z, 360)) && isBesideOthers(degreesAt(x, y));
     };
     wishes.turnAt = degreesAt;
     part.id = nextId_;
@@ -690,8 +687,8 @@ std::optional<Part> SceneEditor::newPartOf(PartShape shape) {
     }
     if (shape != PartShape::Table && shape != PartShape::Robot) part.color = nextColor();
     if (hasMovingPiece(part)) {
-        while (isSameColor(part.color, kColorOfFrame)) part.color = nextColor();
-        part.opening.color = std::exchange(part.color, kColorOfFrame);
+        while (isSameColor(part.color, kWhiteFrame)) part.color = nextColor();
+        part.opening.color = std::exchange(part.color, kWhiteFrame);
     }
     return part;
 }
@@ -703,7 +700,7 @@ bool SceneEditor::addWhereItIsUseful(const Part& part) {
     if (part.followsArm) near = {armAtStart.xMetres, armAtStart.yMetres};
     if (part.robot && arm) near = {arm->xMetres + kBesideArm.x, arm->yMetres + kBesideArm.y};
     if (!hasMovingPiece(part)) return addPart(part, near.x, near.y);
-    const std::optional<Part> placed = inReachOf(arm ? *arm : armAtStart, part);
+    const std::optional<Part> placed = placedInReachOf(arm ? *arm : armAtStart, part);
     return !placed && isControl(part) ? addPart(part, near.x, near.y) : addPlaced(part.name, placed);
 }
 
@@ -879,7 +876,6 @@ void SceneEditor::addReadFiles(const std::vector<ReadFile>& files, std::vector<s
         remark = read.file.remark;
     }
     if (!added.empty()) {
-        // All the files of one go are one step for undo.
         undoSteps_ = undoStepsBefore;
         openEdit_ = openEditBefore;
         const SceneLayout after = std::exchange(layout_, before);
@@ -922,7 +918,6 @@ void SceneEditor::save(const std::string& name, const SavedView& view, bool wait
     placeArmAsShown();
     const SavedScene scene{ownLayout(), view};
     const std::filesystem::path folder = scenes.pathOf(name);
-    // Those of a world that had no name go with it. One that is saved under another name stays as it is, with all it has.
     const auto takeRecordings = !isAnotherWorld ? nullptr : sceneName_.empty() ? moveRecordings : copyRecordings;
     const std::filesystem::path recordings = scenes.recordingsOf(sceneName_), cameAlong = recordingsThatCameAlong();
     workChangesWorld_ = isAnotherWorld;
@@ -987,7 +982,7 @@ void SceneEditor::openFrom(const std::filesystem::path& folder, const WhichWorld
 void SceneEditor::clearScene() {
     rememberSceneForUndo();
     layout_ = emptyScene_;
-    for (Part& part : layout_.parts) part.id = nextId_++;  // They are others than those of the scene before.
+    for (Part& part : layout_.parts) part.id = nextId_++;
     sceneName_.clear();
     copyOf_.clear();
     selectNothing();

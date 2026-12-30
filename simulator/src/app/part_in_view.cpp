@@ -44,8 +44,8 @@ bool isStillThere(const CameraPose& now, const CameraPose& before) {
 const double kDragBeginsAfterPoints = 2;
 
 void dragArrowOnceMoved(ArrowDrag& arrow, const Pointer& pointer, const Ray& ray, SceneEditor& editor) {
-    if (std::hypot(pointer.x - arrow.pressedX, pointer.y - arrow.pressedY) > kDragBeginsAfterPoints) arrow.isClick = false;
-    if (!arrow.isClick) dragArrow(arrow, ray, editor);
+    if (std::hypot(pointer.x - arrow.pressedX, pointer.y - arrow.pressedY) > kDragBeginsAfterPoints) arrow.isClickSoFar = false;
+    if (!arrow.isClickSoFar) dragArrow(arrow, ray, editor);
 }
 
 bool pressOrReleaseLamp(ToolInHand& inHand, const Pointer& pointer, const ViewOfScene& view, SceneEditor& editor) {
@@ -75,8 +75,8 @@ bool pressOrReleaseInView(ToolInHand& inHand, CanBePicked usable, const Pointer&
             const PressInView* const press = std::get_if<PressInView>(&grip);
             return press && isStillThere(view.camera.freeView, press->cameraBefore) && editor.putPartToPlaceDown();
         }
-        if (const LevelDrag* const drag = std::get_if<LevelDrag>(&grip)) return drag->isClick;
-        if (const ArrowDrag* const arrow = std::get_if<ArrowDrag>(&grip); arrow && arrow->isClick && arrow->partBehind) {
+        if (const LevelDrag* const drag = std::get_if<LevelDrag>(&grip)) return drag->isClickSoFar;
+        if (const ArrowDrag* const arrow = std::get_if<ArrowDrag>(&grip); arrow && arrow->isClickSoFar && arrow->partBehind) {
             editor.select(*arrow->partBehind);
             return true;
         }
@@ -91,19 +91,19 @@ bool pressOrReleaseInView(ToolInHand& inHand, CanBePicked usable, const Pointer&
         inHand.grip = PressInView{std::nullopt, view.camera.freeView};
         return false;
     }
-    editor.editsEnded();  // So that Esc gives up only what this press begins, and not what was typed before.
+    editor.editsEnded();
     const Ray ray = rayThrough(pointer.x, pointer.y, view.camera, view.size);
     const bool moves = inHand.tool == Tool::Move && !editor.cannotChange();
     if (const std::optional<Grip> onHandle = gripOnHandle(inHand.tool, pointer, editor, view)) {
         inHand.grip = *onHandle;
         if (ArrowDrag* const arrow = std::get_if<ArrowDrag>(&inHand.grip)) {
             arrow->pressedX = pointer.x, arrow->pressedY = pointer.y;
-            const std::optional<PartUnderRay> behind = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
+            const std::optional<PartUnderRay> behind = partUnderRay(ray, view.items, view.linkPosesInRoom, view.meshes);
             if (behind && behind->partId != arrow->partId) arrow->partBehind = behind->partId;
         }
         return false;
     }
-    const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
+    const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPosesInRoom, view.meshes);
     const bool lampIsHidden = !editor.lampIsPicked() && found && length(found->at - ray.from) < length(editor.lampAt() - ray.from);
     if (!lampIsHidden && isOnLamp(pointer, editor, view)) {
         inHand.grip = PressInView{SceneEditor::kLamp, view.camera.freeView};
@@ -129,7 +129,7 @@ void pointPartToPlace(SceneEditor& editor, bool isInView, const Pointer& pointer
         return;
     }
     const Ray ray = rayThrough(pointer.x, pointer.y, view.camera, view.size);
-    const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPoses, view.meshes);
+    const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPosesInRoom, view.meshes);
     editor.pointPartToPlaceAt(found ? found->at : onLevelPlane(ray, view.items.shown.floorZ));
 }
 
@@ -158,10 +158,10 @@ void dragWithTool(ToolInHand& inHand, const Pointer& pointer, const ViewCamera& 
     LevelDrag* const drag = std::get_if<LevelDrag>(&inHand.grip);
     if (!drag || drag->partId != part->id) return;
     if (std::hypot(pointer.x - drag->pressedX, pointer.y - drag->pressedY) > kDragBeginsAfterPoints) {
-        drag->isClick = false;
+        drag->isClickSoFar = false;
     }
     const std::optional<Vec3> under = onLevelPlane(ray, drag->grabbedAt.z);
-    if (drag->isClick || !under) return;
+    if (drag->isClickSoFar || !under) return;
     editor.dragSelectedTo(drag->partXBefore + under->x - drag->grabbedAt.x,
                           drag->partYBefore + under->y - drag->grabbedAt.y, kDragEdit);
 }

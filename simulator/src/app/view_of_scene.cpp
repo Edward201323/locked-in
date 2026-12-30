@@ -35,7 +35,7 @@ BoxAround boxAround(const Part& part, const ViewOfScene& view) {
         for (int i = 0; i < 8; ++i) addPoint(piece.corner(i));
     };
     for (const ArmPart& piece : view.items.armParts) {
-        if (part.followsArm) add(view.linkPoses[piece.link] * piece.linkFromMesh, piece.meshIndex);
+        if (part.followsArm) add(view.linkPosesInRoom[piece.link] * piece.linkFromMesh, piece.meshIndex);
     }
     for (const ItemOfPart& piece : view.items.parts) {
         if (piece.partId == part.id) add(piece.item.model, piece.item.meshIndex);

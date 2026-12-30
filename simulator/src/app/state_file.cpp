@@ -139,7 +139,7 @@ void writeViewpoint(std::ostream& out, const std::string& prefix, const Viewpoin
     const Vec3 ahead = axes.forward;
     const double heading = std::atan2(ahead.y, ahead.x);
     const double pitch = std::atan2(ahead.z, std::hypot(ahead.x, ahead.y));
-    const double roll = std::atan2(axes.right.z, axes.up.z);  // Above zero when the picture's right side is raised.
+    const double roll = std::atan2(axes.right.z, axes.up.z);
     writePoint(out, (prefix + "eye").c_str(), from.eye);
     out << prefix << "heading_deg=" << heading / kRadiansPerDegree << "\n";
     out << prefix << "pitch_deg=" << pitch / kRadiansPerDegree << "\n";
@@ -216,7 +216,6 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "lamp_was_moved=" << editor.layout().lampAt.has_value() << "\n";
     out << "picked_hangs=" << editor.selectedHangsInTheAir() << "\n";
     if (editor.selected()) {
-        // Along the axes of the part: the lowest and the highest corner of the frame that is drawn around it.
         const BoxAround box = boxAround(*editor.selected(), from.viewOfScene());
         out << "picked_frame=" << box.low.x * 100 << " " << box.low.y * 100 << " " << box.low.z * 100 << " " << box.high.x * 100 << " "
             << box.high.y * 100 << " " << box.high.z * 100 << "\n";
@@ -236,7 +235,7 @@ void writeScene(std::ostream& out, const StateSources& from) {
         writeMaterial(out, part);
         separator = "|";
     }
-    out << "\npieces=";  // How many convex ones an STL part has, and how far they are off in millimetres.
+    out << "\npieces=";
     separator = "";
     for (const Part& part : layout.parts) {
         if (!part.stl || !part.stl->hasPiecesReady()) continue;
@@ -253,7 +252,6 @@ void writeScene(std::ostream& out, const StateSources& from) {
     out << "\nfiles_asked_about=" << from.menu.build.filesAskedAbout.size() << "\n";
 }
 
-// The places are in centimetres and exact, each with the three rows of its turn.
 void writePhysics(std::ostream& out, const StateSources& from) {
     const ScenePhysics& physics = from.physics;
     out << "physics=" << (physics.isWaiting() ? "waiting" : physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
@@ -272,7 +270,6 @@ void writePhysics(std::ostream& out, const StateSources& from) {
         for (int i = 0; i < 9; ++i) out << (i ? " " : "") << place.at(i / 3, i % 3);
         separator = "|";
     }
-    // What opens: how far, how hard, the side of its hinge and its color as it was set, then how far it is open now and where it is.
     out << "\nopenings=";
     separator = "";
     for (const Part& part : from.sceneItems.shown.parts) {
@@ -307,9 +304,8 @@ void writePhysics(std::ostream& out, const StateSources& from) {
         separator = "|";
     }
     out << "\n";
-    writePose(out, "arm_pose", from.armOnScreen.pose);  // Where physics has it, if it is on.
+    writePose(out, "arm_pose", from.armOnScreen.pose);
     out.precision(usual);
-    // Who presses whom, where they touch in centimetres, how hard they press, how near they are to sliding, and if something is in front of it.
     const auto nameOfPart = [&](int id) { return id == 0 ? std::string("floor") : from.editor.nameOf(id); };
     out << "shows_touches=" << from.touches.wanted << "\ntouches=";
     separator = "";
@@ -386,7 +382,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "fps=" << from.stats.readings.framesPerSecond << "\n";
     out << "branch=" << builtFromBranch() << "\n";
     out << "latency_ms=" << from.stats.readings.latencyMs << "\n";
-    writePose(out, "last_sample", from.armFromSamples.pose);
+    writePose(out, "last_sample", from.armWithoutPhysics.pose);
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
     out << "filming=" << from.captures.video.filming() << "\n";

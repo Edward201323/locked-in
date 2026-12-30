@@ -88,7 +88,7 @@ void dragTargetWithMouse(GripperTarget& target, const Pointer& pointer, const Vi
     target.position = collision.pushedOutOfSurfaces(target.position, kLeastFromSurfaces);
 }
 
-void followBase(GripperTarget& target, const Mat4& roomFromArm) {
+void moveTargetWithBase(GripperTarget& target, const Mat4& roomFromArm) {
     const bool hasGone = !std::equal(std::begin(roomFromArm.m), std::end(roomFromArm.m), std::begin(target.roomFromArm.m));
     if (!hasGone) return;
     if (!target.grabbed) target.position = transformPoint(roomFromArm, inArmFrame(target));

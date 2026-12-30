@@ -54,21 +54,18 @@ Part resized(const Part& part, int axis, double metres) {
     return changed;
 }
 
-// How far the side gets outwards in the room if the part is made that long.
-double sideMoves(const Part& part, int axis, int end, double metres, double floorRisePerMetre) {
-    const double floorRise = floorRisePerMetre * (metres - alongAxis(part.sizeMetres, axis));
+double metresSideMovesOutwards(const Part& part, int axis, int end, double metres, double floorRisePerMetreLonger) {
+    const double floorRise = floorRisePerMetreLonger * (metres - alongAxis(part.sizeMetres, axis));
     const SideOfPart before = sideOf(part, axis, end, 0);
     return dot(sideOf(resized(part, axis, metres), axis, end, floorRise).middle - before.middle, before.outwards);
 }
 
-// A part grows from its middle, but its bottom stays on the floor. So the side it stands on does not follow the mouse,
-// unless the floor goes down. Then the one on top does not.
-bool canFollowMouse(const Part& part, int axis, int end, double floorRisePerMetre) {
+bool canFollowMouse(const Part& part, int axis, int end, double floorRisePerMetreLonger) {
     const double kLeastShare = 0.1;
     const double metres = alongAxis(part.sizeMetres, axis);
-    Part box = part;
-    box.shape = PartShape::Box;  // Near enough, and far quicker than a mesh.
-    return sideMoves(box, axis, end, metres * 1.01, floorRisePerMetre) > metres * 0.01 * kLeastShare;
+    Part quickStandIn = part;
+    quickStandIn.shape = PartShape::Box;
+    return metresSideMovesOutwards(quickStandIn, axis, end, metres * 1.01, floorRisePerMetreLonger) > metres * 0.01 * kLeastShare;
 }
 
 double metresPerPoint(const ViewCamera& camera, ViewSize view, double depth) {
@@ -84,11 +81,9 @@ bool isInView(const ScreenPoint& point, ViewSize view) {
     return point.x > kEdge && point.y > kEdge && point.x < view.width - kEdge && point.y < view.height - kEdge;
 }
 
-// On the line that goes out of the side: a bit away from it if there is room, else farther out, else nearer to the
-// part's middle. A side of a big part can be out of sight.
-std::optional<ScreenPoint> freePlace(const ScreenPoint& onSide, const ScreenPoint& farther, double pointsToMiddle,
+std::optional<ScreenPoint> freePlaceOnLineOutwards(const ScreenPoint& onSide, const ScreenPoint& farther, double pointsToMiddle,
                                      const std::vector<SideHandle>& taken, ViewSize view) {
-    const double kAway = 24, kStep = 6, kFarthest = 120;
+    const double kAwayPoints = 24, kStepPoints = 6, kFarthestPoints = 120;
     const double kBetweenHandles = 2 * kGrabRadiusPoints;
     const double points = pointsBetween(onSide, farther);
     const auto placeAt = [&](double away) {
@@ -101,10 +96,10 @@ std::optional<ScreenPoint> freePlace(const ScreenPoint& onSide, const ScreenPoin
             return pointsBetween(place, other.at) < kBetweenHandles;
         });
     };
-    for (double away = kAway; away <= kFarthest; away += kStep) {
+    for (double away = kAwayPoints; away <= kFarthestPoints; away += kStepPoints) {
         if (isFree(placeAt(away))) return placeAt(away);
     }
-    for (double away = kAway - kStep; away >= -pointsToMiddle; away -= kStep) {
+    for (double away = kAwayPoints - kStepPoints; away >= -pointsToMiddle; away -= kStepPoints) {
         if (isFree(placeAt(away))) return placeAt(away);
     }
     return std::nullopt;
@@ -125,21 +120,20 @@ std::vector<SideHandle> sideHandles(const SceneEditor& editor, const ViewOfScene
             const SideOfPart side = sideOf(part, axis, end, view.items.shown.floorZ);
             const Vec3 look = normalize(side.middle - view.camera.viewpoint().eye);
             const bool isSeenEndOn = !nearestAlong(side.middle, side.outwards, {view.camera.viewpoint().eye, look});
-            if (isSeenEndOn || !canFollowMouse(part, axis, end, editor.floorRisePerMetre(axis))) continue;
+            if (isSeenEndOn || !canFollowMouse(part, axis, end, editor.floorRisePerMetreLonger(axis))) continue;
             const std::optional<ScreenPoint> onSide = view.camera.project(side.middle, view.size);
             if (!onSide) continue;
             const double kAheadPoints = 10;
             const Vec3 ahead = side.outwards * (kAheadPoints * metresPerPoint(view.camera, view.size, onSide->depth));
             const std::optional<ScreenPoint> farther = view.camera.project(side.middle + ahead, view.size);
             if (!farther) continue;
-            const auto at = freePlace(*onSide, *farther, pointsBetween(*onSide, *middle), handles, view.size);
+            const auto at = freePlaceOnLineOutwards(*onSide, *farther, pointsBetween(*onSide, *middle), handles, view.size);
             if (at) handles.push_back({axis, end, *onSide, *at});
         }
     }
     return handles;
 }
 
-// While one is held, only that one is there, as far from its side as it was grabbed.
 std::vector<SideHandle> sideHandlesShown(const ToolInHand& inHand, const SceneEditor& editor, const ViewOfScene& view) {
     const SideDrag* const held = std::get_if<SideDrag>(&inHand.grip);
     if (!held) return sideHandles(editor, view);
@@ -267,17 +261,15 @@ std::vector<MoveArrow> lampArrows(const ToolInHand& inHand, const SceneEditor& e
 
 Vec3 pointOn(const Ring& ring, double degrees) {
     const double angle = degrees * kRadiansPerDegree;
-    const Vec3 quarterOn = cross(ring.about, ring.atZero);
-    return ring.middle + (ring.atZero * std::cos(angle) + quarterOn * std::sin(angle)) * ring.radiusMetres;
+    const Vec3 quarterOn = cross(ring.about, ring.towardsZeroDegrees);
+    return ring.middle + (ring.towardsZeroDegrees * std::cos(angle) + quarterOn * std::sin(angle)) * ring.radiusMetres;
 }
 
-// Rotation's numbers are turns about the room's x first, then y, then z. So the later ones turn the axes of the
-// earlier ones with them.
 std::array<Ring, 3> ringsOf(const Part& part, const ViewOfScene& view) {
     const double kMargin = 12, kBetweenRings = 14, kSmallest = 44, kLargestShareOfView = 0.34;
     const Mat4 aboutZ = rotationAboutAxis({0, 0, 1}, part.turnDegrees.z * kRadiansPerDegree);
     const Mat4 aboutYThenZ = aboutZ * rotationAboutAxis({0, 1, 0}, part.turnDegrees.y * kRadiansPerDegree);
-    const Mat4 turnedBy[3] = {aboutYThenZ, aboutZ, Mat4{}};
+    const Mat4 turnedByLaterAxes[3] = {aboutYThenZ, aboutZ, Mat4{}};
 
     const BoxAround box = boxAround(part, view);
     const Vec3 middle = transformPoint(box.roomFromBox, {});
@@ -289,19 +281,16 @@ std::array<Ring, 3> ringsOf(const Part& part, const ViewOfScene& view) {
     const double innermost = std::min(std::max(farthestCorner / metres + kMargin, kSmallest), largest);
     std::array<Ring, 3> rings;
     for (int axis = 0; axis < 3; ++axis) {
-        // Two of them can have the same axis, so none is as wide as another.
         const double radius = (innermost + axis * kBetweenRings) * metres;
-        rings[axis] = {middle, column(turnedBy[axis], axis), column(turnedBy[axis], (axis + 1) % 3), radius};
+        rings[axis] = {middle, column(turnedByLaterAxes[axis], axis), column(turnedByLaterAxes[axis], (axis + 1) % 3), radius};
     }
     return rings;
 }
 
-// Where on the ring the mouse is. Of a ring seen from its edge one can only tell how far the mouse goes along it, on
-// the half that is nearer.
 std::optional<double> degreesUnderMouse(const Ring& ring, double x, double y, const ViewCamera& camera, ViewSize view) {
     const double kFlattest = 0.2;
     const Vec3 toEye = camera.viewpoint().eye - ring.middle;
-    const Vec3 quarterOn = cross(ring.about, ring.atZero);
+    const Vec3 quarterOn = cross(ring.about, ring.towardsZeroDegrees);
     if (std::fabs(dot(normalize(toEye), ring.about)) < kFlattest) {
         const Vec3 nearest = normalize(toEye - ring.about * dot(toEye, ring.about));
         const Vec3 onNearSide = ring.middle + nearest * ring.radiusMetres;
@@ -311,13 +300,13 @@ std::optional<double> degreesUnderMouse(const Ring& ring, double x, double y, co
         if (!from || !to) return std::nullopt;
         const double right = to->x - from->x, down = to->y - from->y;
         const double radians = ((x - from->x) * right + (y - from->y) * down) / (right * right + down * down);
-        return (std::atan2(dot(nearest, quarterOn), dot(nearest, ring.atZero)) + radians) / kRadiansPerDegree;
+        return (std::atan2(dot(nearest, quarterOn), dot(nearest, ring.towardsZeroDegrees)) + radians) / kRadiansPerDegree;
     }
     const Vec3 ray = camera.rayThrough(x, y, view);
     const double distance = -dot(toEye, ring.about) / dot(ray, ring.about);
     if (!(distance > 0)) return std::nullopt;
     const Vec3 at = ray * distance + toEye;
-    return std::atan2(dot(at, quarterOn), dot(at, ring.atZero)) / kRadiansPerDegree;
+    return std::atan2(dot(at, quarterOn), dot(at, ring.towardsZeroDegrees)) / kRadiansPerDegree;
 }
 
 double pointsFromLine(double x, double y, const ScreenPoint& a, const ScreenPoint& b) {
@@ -516,16 +505,15 @@ void dragSide(const SideDrag& drag, const Ray& mouse, SceneEditor& editor) {
     const Part& before = editor.selectedBefore(kSideEdit);
     const Range allowed = allowedSideOf(before, drag.axis);
     const double sideBefore = alongAxis(before.sizeMetres, drag.axis);
-    // For a turned ball or cylinder, how far its side gets is not in proportion to its size.
-    double tried = sideBefore, movedByTried = 0;
+    double sizeBefore = sideBefore, movedBefore = 0;
     double side = allowed.nearestTo(sideBefore + *away);
-    for (int i = 0; i < kMostTries && side != tried; ++i) {
-        const double moved = sideMoves(before, drag.axis, drag.end, side, editor.floorRisePerMetre(drag.axis));
-        const double perMetre = (moved - movedByTried) / (side - tried);
-        tried = side;
-        movedByTried = moved;
-        if (std::fabs(*away - moved) < kNearEnoughMetres || !(perMetre > 0)) break;
-        side = allowed.nearestTo(side + (*away - moved) / perMetre);
+    for (int i = 0; i < kMostTries && side != sizeBefore; ++i) {
+        const double moved = metresSideMovesOutwards(before, drag.axis, drag.end, side, editor.floorRisePerMetreLonger(drag.axis));
+        const double movedPerMetreOfSize = (moved - movedBefore) / (side - sizeBefore);
+        sizeBefore = side;
+        movedBefore = moved;
+        if (std::fabs(*away - moved) < kNearEnoughMetres || !(movedPerMetreOfSize > 0)) break;
+        side = allowed.nearestTo(side + (*away - moved) / movedPerMetreOfSize);
     }
     const double steps = std::round((side - sideBefore) / kStepMetres);
     side = steps == 0 ? sideBefore : allowed.nearestTo(sideBefore + steps * kStepMetres);
@@ -546,7 +534,6 @@ void dragRing(RingDrag& drag, const Pointer& pointer, const ViewCamera& camera, 
     if (!kTurnDegrees.holds(wanted)) {
         const double wholeTurnBack = std::copysign(360, -wanted);
         if (!kTurnDegrees.holds(turn + wholeTurnBack)) return;
-        // The part gets the number of the same turn first, for it goes from there to what is wanted.
         turn += wholeTurnBack;
         editor.changeSelected(changed, kTurnEdit, HowFar::WhollyOrNotAtAll);
         drag.turnedDegrees += wholeTurnBack;

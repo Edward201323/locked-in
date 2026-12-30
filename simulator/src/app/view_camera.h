@@ -51,17 +51,15 @@ public:
     void stopGlide();
     bool gliding() const;
 
-    // Until the free view is steered or sent somewhere, which then goes on from where it was.
     void lookFromWrist() { looksFromWrist_ = true; }
     bool looksFromWrist() const { return looksFromWrist_; }
     void followGripper(const Mat4& roomFromGripper) { roomFromGripper_ = roomFromGripper; }
-    // Once a frame. When the arm goes, whoever looks from its wrist glides to Home.
-    void followArm();
+    void glideHomeWhenArmLeaves();
 
     void turn(double pointsRight, double pointsDown);
     void moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart);
 
-    CameraPose freeView;  // What the mouse and the keys steer.
+    CameraPose freeView;
 
 private:
     struct Glide {
@@ -74,9 +72,9 @@ private:
     CameraPose besideArm(CameraPose fromStartingPlace) const;
 
     double freeVerticalFovRadians_;
-    CameraPose home_;  // As if the arm stood where it does at first.
+    CameraPose homeForArmAtStart_;
     const SceneLayout& layout_;
-    Part armLastSeen_;  // Without the arm the views look there still.
+    Part armLastSeen_;
     bool animatesViewChanges_;
     std::optional<Glide> glide_;
     bool looksFromWrist_ = false;

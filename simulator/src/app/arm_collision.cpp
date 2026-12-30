@@ -52,29 +52,28 @@ Surfaces::Surfaces(const Part& arm, const SceneLayout& layout)
         const Mat4 tableFromWorld = inverse(worldFromPart(part, layout.floorZ));
         const bool standsOnFloor = isTurnedOnlyAboutZ(part) && part.upMetres < kOnFloorMetres;
         const TableForm form = tableFormOf(part.sizeMetres);
-        const bool isBelowArm = standsOnFloor && part.upMetres + part.sizeMetres.z < arm.upMetres + kOnFloorMetres;
-        tables_.push_back({tableFromWorld * worldFromArm_, part.sizeMetres, form, isBelowArm, standsOnFloor && !form.isOpenBelow()});
+        const bool isOnFloorBelowArm = standsOnFloor && part.upMetres + part.sizeMetres.z < arm.upMetres + kOnFloorMetres;
+        tables_.push_back({tableFromWorld * worldFromArm_, part.sizeMetres, form, isOnFloorBelowArm, standsOnFloor && !form.isOpenBelow()});
     }
 }
 
-bool Surfaces::canFillTables() const {
-    return std::any_of(tables_.begin(), tables_.end(), [](const TableNearArm& table) { return table.isBelowArm && !table.reachesToFloor; });
+bool Surfaces::hasOpenTablesBelowArm() const {
+    return std::any_of(tables_.begin(), tables_.end(), [](const TableNearArm& table) { return table.isOnFloorBelowArm && !table.isSolidToFloor; });
 }
 
-Surfaces Surfaces::withEnteredTablesFilled(const IsInTop& isInTop) const {
+Surfaces Surfaces::withEnteredTablesSolidToFloor(const IsInTop& isInTop) const {
     Surfaces filled = *this;
     for (TableNearArm& table : filled.tables_) {
-        if (!table.isBelowArm || table.reachesToFloor) continue;
-        table.reachesToFloor = isInTop([&](Vec3 point) { return depthInTop(table.form, transformPoint(table.tableFromArm, point)); });
+        if (!table.isOnFloorBelowArm || table.isSolidToFloor) continue;
+        table.isSolidToFloor = isInTop([&](Vec3 point) { return depthInTop(table.form, transformPoint(table.tableFromArm, point)); });
     }
     return filled;
 }
 
-double Surfaces::depthInTable(const TableNearArm& table, Vec3 point) const {
-    const Vec3 p = transformPoint(table.tableFromArm, point);
-    if (!table.reachesToFloor) {
+double Surfaces::depthInTable(const TableNearArm& table, Vec3 pointInArm) const {
+    const Vec3 p = transformPoint(table.tableFromArm, pointInArm);
+    if (!table.isSolidToFloor) {
         const double inTop = depthInTop(table.form, p);
-        // From above the top is always nearer than what it rests on.
         return p.z >= table.form.undersideZ() ? inTop : std::max(inTop, depthInStand(table.form, p));
     }
     const double beside = distanceFromTableOutline(table.size, p.x, p.y);
@@ -83,33 +82,31 @@ double Surfaces::depthInTable(const TableNearArm& table, Vec3 point) const {
     return -(outside + std::min(std::max(beside, over), 0.0));
 }
 
-double Surfaces::depthAt(Vec3 point) const {
-    double deepest = floorZ_ - transformPoint(worldFromArm_, point).z;
-    for (const TableNearArm& table : tables_) deepest = std::max(deepest, depthInTable(table, point));
+double Surfaces::depthAt(Vec3 pointInArm) const {
+    double deepest = floorZ_ - transformPoint(worldFromArm_, pointInArm).z;
+    for (const TableNearArm& table : tables_) deepest = std::max(deepest, depthInTable(table, pointInArm));
     return deepest;
 }
 
-Vec3 Surfaces::pushedOut(Vec3 point, double clearance) const {
+Vec3 Surfaces::pushedOut(Vec3 pointInArm, double clearance) const {
     const Mat4 armFromWorld = inverse(worldFromArm_);
-    // Up is the way out of a table that stands on the floor, as if it were pulled over it. Only an arm that stands beside or
-    // under one that is open below may have it underneath.
     for (const TableNearArm& table : tables_) {
-        const Vec3 p = transformPoint(table.tableFromArm, point);
+        const Vec3 p = transformPoint(table.tableFromArm, pointInArm);
         const double missing = table.size.z / 2 + clearance - p.z;
-        if (!(table.reachesToFloor || table.isBelowArm) || missing <= 0 || distanceFromTableOutline(table.size, p.x, p.y) > 0) continue;
-        const Vec3 world = transformPoint(worldFromArm_, point) + Vec3{0, 0, missing};
-        point = transformPoint(armFromWorld, world);
+        if (!(table.isSolidToFloor || table.isOnFloorBelowArm) || missing <= 0 || distanceFromTableOutline(table.size, p.x, p.y) > 0) continue;
+        const Vec3 world = transformPoint(worldFromArm_, pointInArm) + Vec3{0, 0, missing};
+        pointInArm = transformPoint(armFromWorld, world);
     }
     const int kMostSteps = 6;
     const double kSmallMetres = 1e-6;
     for (int step = 0; step < kMostSteps; ++step) {
-        const double missing = depthAt(point) + clearance;
+        const double missing = depthAt(pointInArm) + clearance;
         if (missing <= kSmallMetres) break;
-        const auto slope = [&](Vec3 way) { return (depthAt(point - way) - depthAt(point + way)) / (2 * kSmallMetres); };
+        const auto slope = [&](Vec3 way) { return (depthAt(pointInArm - way) - depthAt(pointInArm + way)) / (2 * kSmallMetres); };
         const Vec3 outwards{slope({kSmallMetres, 0, 0}), slope({0, kSmallMetres, 0}), slope({0, 0, kSmallMetres})};
-        point = point + normalize(outwards) * missing;
+        pointInArm = pointInArm + normalize(outwards) * missing;
     }
-    return point;
+    return pointInArm;
 }
 
 ArmCollision::ArmCollision(const Arm& arm, const MeshFiles& meshFiles, const SceneLayout& layout)
@@ -144,80 +141,79 @@ std::optional<Mat4> ArmCollision::worldFromArm() const {
     return surfaces->worldFromArm();
 }
 
-std::optional<double> ArmCollision::surfacePenetrationMetres(const std::vector<Mat4>& linkPoses) const {
+std::optional<double> ArmCollision::surfacePenetrationMetres(const std::vector<Mat4>& linkPosesInArm) const {
     const Surfaces* const surfaces = surfacesNow();
     if (!surfaces) return std::nullopt;
-    return deepestIn(*surfaces, linkPoses);
+    return deepestIn(*surfaces, linkPosesInArm);
 }
 
 bool ArmCollision::wouldHitArm(const SceneLayout& layout, const std::vector<double>& modelJoints) const {
     const Surfaces* const surfaces = surfacesNow();
     const Part* const arm = layout.arm();
     if (!surfaces || !arm) return false;
-    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJoints);
-    const double deepestNow = deepestIn(*surfaces, linkPoses);
-    return deepestIn(Surfaces(*arm, layout), linkPoses) > std::max(deepestNow, 0.0);
+    const std::vector<Mat4> linkPosesInArm = forwardKinematics(arm_.robot, modelJoints);
+    const double deepestNow = deepestIn(*surfaces, linkPosesInArm);
+    return deepestIn(Surfaces(*arm, layout), linkPosesInArm) > std::max(deepestNow, 0.0);
 }
 
-Vec3 ArmCollision::pushedOutOfSurfaces(Vec3 point, double clearance) const {
+Vec3 ArmCollision::pushedOutOfSurfaces(Vec3 pointInWorld, double clearance) const {
     const Surfaces* const surfaces = surfacesNow();
-    if (!surfaces) return point;
-    const Vec3 inArm = transformPoint(inverse(surfaces->worldFromArm()), point);
-    return transformPoint(surfaces->worldFromArm(), surfaces->pushedOut(inArm, clearance));
+    if (!surfaces) return pointInWorld;
+    const Vec3 pointInArm = transformPoint(inverse(surfaces->worldFromArm()), pointInWorld);
+    return transformPoint(surfaces->worldFromArm(), surfaces->pushedOut(pointInArm, clearance));
 }
 
-SelfCollision::Nearest ArmCollision::nearestParts(const std::vector<Mat4>& linkPoses) const {
-    return self_.nearest(linkPoses);
+SelfCollision::Nearest ArmCollision::nearestParts(const std::vector<Mat4>& linkPosesInArm) const {
+    return self_.nearest(linkPosesInArm);
 }
 
 double ArmCollision::penetrationWithMarginMetres(const std::vector<double>& modelJoints) const {
-    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJoints);
-    return std::max(surfacePenetrationWithMarginMetres(linkPoses), selfPenetrationWithMarginMetres(linkPoses));
+    const std::vector<Mat4> linkPosesInArm = forwardKinematics(arm_.robot, modelJoints);
+    return std::max(surfacePenetrationWithMarginMetres(linkPosesInArm), selfPenetrationWithMarginMetres(linkPosesInArm));
 }
 
-double ArmCollision::surfacePenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const {
+double ArmCollision::surfacePenetrationWithMarginMetres(const std::vector<Mat4>& linkPosesInArm) const {
     const Surfaces* const surfaces = surfacesNow();
     if (!surfaces) return kNoPoseIsSafe;
-    return deepestIn(*surfaces, linkPoses) + kSurfaceMarginMetres;
+    return deepestIn(*surfaces, linkPosesInArm) + kSurfaceMarginMetres;
 }
 
-double ArmCollision::deepestIn(const Surfaces& surfaces, const std::vector<Mat4>& linkPoses) const {
-    const auto deepestInAll = [&](const Surfaces& all) { return deepestInto([&](Vec3 point) { return all.depthAt(point); }, linkPoses); };
-    const double deepest = deepestInAll(surfaces);
-    if (deepest <= 0 || !surfaces.canFillTables()) return deepest;
-    const Surfaces::IsInTop isInTop = [&](const Surfaces::DepthAt& depthInTop) { return deepestInto(depthInTop, linkPoses) > 0; };
-    return std::max(deepest, deepestInAll(surfaces.withEnteredTablesFilled(isInTop)));
+double ArmCollision::deepestIn(const Surfaces& surfaces, const std::vector<Mat4>& linkPosesInArm) const {
+    const auto deepestInAllOf = [&](const Surfaces& all) { return deepestInto([&](Vec3 point) { return all.depthAt(point); }, linkPosesInArm); };
+    const double deepest = deepestInAllOf(surfaces);
+    if (deepest <= 0 || !surfaces.hasOpenTablesBelowArm()) return deepest;
+    const Surfaces::IsInTop isInTop = [&](const Surfaces::DepthAt& depthInTop) { return deepestInto(depthInTop, linkPosesInArm) > 0; };
+    return std::max(deepest, deepestInAllOf(surfaces.withEnteredTablesSolidToFloor(isInTop)));
 }
 
-double ArmCollision::deepestInto(const Surfaces::DepthAt& depthAt, const std::vector<Mat4>& linkPoses) const {
+double ArmCollision::deepestInto(const Surfaces::DepthAt& depthAt, const std::vector<Mat4>& linkPosesInArm) const {
     const int linkOnTable = arm_.robot.root;
     double deepest = -1e300;
     for (const LinkOutline& outline : outlines_) {
         if (outline.link == linkOnTable) continue;
         for (const Vec3& point : outline.points) {
-            deepest = std::max(deepest, depthAt(transformPoint(linkPoses[outline.link], point)));
+            deepest = std::max(deepest, depthAt(transformPoint(linkPosesInArm[outline.link], point)));
         }
     }
-    // The outline is exact where a link is lowest, but the table's edge can go into a link between two of its points.
-    return self_.deepestInto(depthAt, linkPoses, linkOnTable, deepest);
+    return self_.deepestInto(depthAt, linkPosesInArm, linkOnTable, deepest);
 }
 
-double ArmCollision::selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPoses) const {
-    return kSelfMarginMetres - self_.nearest(linkPoses, kSelfMarginMetres).distanceMetres;
+double ArmCollision::selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPosesInArm) const {
+    return kSelfMarginMetres - self_.nearest(linkPosesInArm, kSelfMarginMetres).distanceMetres;
 }
 
 std::vector<Vec3> ArmCollision::outlinePoints(const std::vector<double>& modelJoints) const {
     const std::optional<Mat4> fromArm = worldFromArm();
     if (!fromArm) return {};
-    const std::vector<Mat4> linkPoses = forwardKinematics(arm_.robot, modelJoints);
+    const std::vector<Mat4> linkPosesInArm = forwardKinematics(arm_.robot, modelJoints);
     std::vector<Vec3> points;
     for (const LinkOutline& outline : outlines_) {
-        const Mat4 worldFromLink = *fromArm * linkPoses[outline.link];
+        const Mat4 worldFromLink = *fromArm * linkPosesInArm[outline.link];
         for (const Vec3& point : outline.points) points.push_back(transformPoint(worldFromLink, point));
     }
     return points;
 }
 
-void ArmCollision::ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses) {
-    self_.ignoreContactsAlreadyIn(linkPoses, kSelfMarginMetres);
+void ArmCollision::ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPosesInArm) {
+    self_.ignoreContactsAlreadyIn(linkPosesInArm, kSelfMarginMetres);
 }

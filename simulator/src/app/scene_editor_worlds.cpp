@@ -20,8 +20,7 @@ bool SceneEditor::refusesTakenName(const std::string& name) {
     return isTaken;
 }
 
-// Undo can come back to it, so all that is remembered goes by the new name too. Without a name it counts as never saved.
-void SceneEditor::worldIsCalled(const std::string& from, const std::string& to) {
+void SceneEditor::renameRememberedWorld(const std::string& from, const std::string& to) {
     auto saved = savedLayouts_.extract(from);
     if (saved && !to.empty()) {
         saved.key() = to;
@@ -55,7 +54,7 @@ bool SceneEditor::renameWorld(const std::string& from, const std::string& to) {
         notice = {"Could not rename " + from + ": " + error, true};
         return false;
     }
-    worldIsCalled(from, to);
+    renameRememberedWorld(from, to);
     notice = {"Renamed " + from + " to " + to + ".", false};
     return true;
 }
@@ -89,6 +88,6 @@ void SceneEditor::deleteWorld(const std::string& name) {
         return;
     }
     if (isOpen) clearScene();
-    worldIsCalled(name, "");
+    renameRememberedWorld(name, "");
     notice = {"Put " + name + " into the Trash." + (isOpen ? " Undo brings its parts back." : ""), false};
 }

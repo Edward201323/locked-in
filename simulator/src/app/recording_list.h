@@ -10,16 +10,13 @@ double recordingSeconds(const std::string& path);
 std::string minutesAndSeconds(double seconds);
 std::string recordingsInWords(size_t count);
 
-// Those of the world that is open. The one that comes with the program is in every world, as the last.
 class RecordingList {
 public:
     explicit RecordingList(const std::filesystem::path& programFolder);
 
-    // Returns whether it is another folder than before.
     bool showFolder(const std::filesystem::path& folder, const std::filesystem::path& cameAlong = {});
     void rescanIfDue(double now);
     void rescanNextFrame();
-    // Those of no world, into the one that is open.
     bool addThoseOfNoWorld(std::string& error);
 
     std::string pathOf(const std::string& name) const;
@@ -39,7 +36,7 @@ public:
     const std::vector<MovesOfArm>& movesIn(const std::string& name) const;
 
     std::vector<std::string> names;
-    size_t countOfNoWorld = 0;  // While a saved world is open. Without one they are in the list.
+    size_t countOfNoWorld = 0;
 
 private:
     struct Known {

@@ -12,5 +12,4 @@ struct RecordedSample {
 };
 std::optional<RecordedSample> parseRecordedSample(const std::string& line);
 
-// How far the recording takes the arm into the table that is set. Not more than 0 if it stays clear of it.
 double deepestInTableMetres(const std::string& recordingPath, const Arm& arm, const ArmCollision& collision);

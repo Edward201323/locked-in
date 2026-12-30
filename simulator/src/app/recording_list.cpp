@@ -99,9 +99,8 @@ void RecordingList::rescanIfDue(double now) {
     }
     for (const auto& [name, file] : cameAlong_) add(name);
     if (std::filesystem::exists(builtIn_)) add(kBuiltInRecording);
-    // One whose folder was taken away meanwhile would hide them.
-    const bool isSavedWorld = folder_ != ofNoWorld_ && isScene(folder_.parent_path());
-    countOfNoWorld = isSavedWorld ? recordingsIn(ofNoWorld_).size() : 0;
+    const bool isSavedWorldStillThere = folder_ != ofNoWorld_ && isScene(folder_.parent_path());
+    countOfNoWorld = isSavedWorldStillThere ? recordingsIn(ofNoWorld_).size() : 0;
 }
 
 void RecordingList::add(const std::string& name) {

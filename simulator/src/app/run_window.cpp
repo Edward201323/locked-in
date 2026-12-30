@@ -150,14 +150,12 @@ bool saveScreenshot(const std::string& path, Renderer& renderer, int width, int 
     return saved;
 }
 
-// A window that draws each picture as it comes would show some for one refresh and some for two. So the next frame, and with
-// it the next picture, begins with a refresh of the monitor.
 void waitForRefreshAfterPicture(RefreshClock& clock, long refreshAtStart, double frameStart, double framePeriod,
-                                double leastSeconds) {
+                                double leastFrameSeconds) {
     const double kMayBeLateByRefreshes = 0.15;
-    const double refreshesUsed = std::max(glfwGetTime() - frameStart, leastSeconds) / framePeriod;
+    const double refreshesUsed = std::max(glfwGetTime() - frameStart, leastFrameSeconds) / framePeriod;
     const long whole = std::max(1L, static_cast<long>(std::ceil(refreshesUsed - kMayBeLateByRefreshes)));
-    clock.waitForRefresh(refreshAtStart + whole, framePeriod + leastSeconds);
+    clock.waitForRefresh(refreshAtStart + whole, framePeriod + leastFrameSeconds);
 }
 
 void waitForNextFrame(double frameStart, double framePeriod) {
@@ -215,7 +213,7 @@ int reportScreenshot(const std::string& path, bool saved) {
 
 }
 
-int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collision,
+int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collisionOfPlacedArm,
               SceneLayout& layout) {
     const bool interactive = !options.fixedPose && options.tracedPath.empty();
     UdpReceiver receiver;
@@ -235,10 +233,10 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         return 1;
     }
 
-    ArmOnScreen armFromSamples;  // As the sliders, a recording or the real arm have it. Until one of them does, it is at rest.
+    ArmOnScreen armWithoutPhysics;
     const Pose poseAtStart = options.fixedPose.value_or(kFoldedPose);
-    setPose(arm, poseAtStart, armFromSamples);
-    ArmOnScreen armOnScreen = armFromSamples;  // While physics is on, where it has the arm.
+    setPose(arm, poseAtStart, armWithoutPhysics);
+    ArmOnScreen armOnScreen = armWithoutPhysics;
     SceneItems sceneItems = makeSceneItems(arm, meshFiles, layout, options.objects, renderer);
     std::vector<DrawItem> drawItems;
     Sample lastSample;
@@ -251,7 +249,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     Captures captures(options);
     const std::filesystem::path looseRecordings = std::filesystem::path(options.streamerDir) / "recordings";
     RecordingList recordings(looseRecordings);
-    ArmSession session(options, arm, collision);
+    ArmSession session(options, arm, collisionOfPlacedArm);
     MenuState menu;
     menu.open = !options.menuHidden;
     menu.recordingScroll.notches = options.testInput.scrollNotches;
@@ -259,17 +257,17 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     TouchesShown touches;
     SeeThrough seeThrough;
     TippingNews tippingNews;
-    SceneEditor editor(session, collision, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings, options.defaultWorlds}, layout);
+    SceneEditor editor(session, collisionOfPlacedArm, armOnScreen, physics, {projectDir(options) / "scenes", looseRecordings, options.defaultWorlds}, layout);
     session.worldIsChanging = [&] { return editor.isChangingWorld(); };
     session.recordedWorldIsShown = [&] { return editor.isBorrowed(); };
     const auto showRecordingsOfWorld = [&](double now) {
         if (recordings.showFolder(editor.scenes.recordingsOf(editor.sceneName()), editor.recordingsThatCameAlong())) forgetRecordings(menu);
         recordings.rescanIfDue(now);
     };
-    ArmInHand hand(arm, meshFiles, armOnScreen, session, collision, editor, physics);
+    ArmInHand hand(arm, meshFiles, armOnScreen, session, collisionOfPlacedArm, editor, physics);
     Grabber grabber(arm, session, editor, physics, hand);
     WorldPlayer worldPlayer(arm, session, editor, physics, hand);
-    SceneControls sceneControls{camera, renderer, captures, lightRig, toast, arm, collision, armOnScreen,
+    SceneControls sceneControls{camera, renderer, captures, lightRig, toast, arm, collisionOfPlacedArm, armOnScreen,
                                 editor, physics, touches, hand, grabber, worldPlayer};
 
     if (interactive && options.followLiveArm) {
@@ -291,19 +289,18 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     bool screenshotSaved = false;
     bool savingByKey = false;
     std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
-    // Where the arm stands on screen. `collision`, which keeps the real one off the tables, goes by where it was placed.
-    const auto roomFromArm = [&]() -> std::optional<Mat4> {
+    const auto roomFromArmOnScreen = [&]() -> std::optional<Mat4> {
         const Part* const standing = layout.arm();
         if (!standing) return std::nullopt;
         const auto moved = physics.moved().find(standing->id);
         return moved != physics.moved().end() ? moved->second : worldFromPart(*standing, layout.floorZ);
     };
     const auto inRoom = [&](const std::vector<Mat4>& links) {
-        const std::optional<Mat4> base = roomFromArm();
+        const std::optional<Mat4> base = roomFromArmOnScreen();
         return base ? inWorld(*base, links) : std::vector<Mat4>{};
     };
     const auto takeTargetAlong = [&] {
-        if (const std::optional<Mat4> base = hand.roomFromBase()) followBase(target, *base);
+        if (const std::optional<Mat4> base = hand.roomFromBase()) moveTargetWithBase(target, *base);
     };
     std::vector<Mat4> linkPosesInRoom = inRoom(linkPoses);
     const auto idOfArm = [&] { return editor.ownLayout().arm() ? editor.ownLayout().arm()->id : 0; };
@@ -313,8 +310,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const bool isOther = std::exchange(shownId, idOfArm()) != idOfArm(), isPosed = std::exchange(shownJoints, joints) != joints;
         const bool isNew = isOther || isPosed;
         if (!isNew || session.source != Source::None) return;
-        if (joints.empty()) setPose(arm, poseAtStart, armFromSamples);
-        if (!joints.empty()) armFromSamples = armWith(arm, joints);
+        if (joints.empty()) setPose(arm, poseAtStart, armWithoutPhysics);
+        if (!joints.empty()) armWithoutPhysics = armWith(arm, joints);
     };
     ArmCable armCable(options.armCableFiles);
     Section sectionBefore = menu.section;
@@ -322,12 +319,12 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     const auto placeArmThatCameBack = [&] {
         if (linkPosesInRoom.empty()) linkPosesInRoom = inRoom(linkPoses);
     };
-    const StateSources stateSources{window, interactive, ui, renderer, arm, collision, armFromSamples, armOnScreen,
+    const StateSources stateSources{window, interactive, ui, renderer, arm, collisionOfPlacedArm, armWithoutPhysics, armOnScreen,
                                     receiver, session, target, menu, recordings, camera, lightRig,
                                     captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
                                     physics, touches, hand, grabber, worldPlayer};
     TestScript testScript(options.testInput,
-                          {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, sceneControls, stateSources});
+                          {ui, input, armWithoutPhysics, menu.recordingScroll.notches, quitRequested, sceneControls, stateSources});
 
     while (!quitRequested && !mayQuit(menu)) {
         if (glfwWindowShouldClose(window)) {
@@ -369,11 +366,10 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         takeTargetAlong();
         const bool followsHere = hand.movedBy() == ArmInHand::MovedBy::Session;
         const bool targetActive = arm.tipLink >= 0 && ballIsWanted(menu, sceneControls) && hand.slidersUsable();
-        // From the wrist the mouse holds nothing: what is dragged could move the arm, and with it the camera, and so run away.
-        const bool mouseMayHold = !camera.looksFromWrist();
-        const TargetGrab grab = grabOrReleaseTarget(target, targetActive && mouseMayHold, pointer, pointerOnMenu,
+        const bool mouseCanDragWithoutMovingCamera = !camera.looksFromWrist();
+        const TargetGrab grab = grabOrReleaseTarget(target, targetActive && mouseCanDragWithoutMovingCamera, pointer, pointerOnMenu,
                                                     pointerHistory.turningCamera, camera, view);
-        const bool viewIsUsable = interactive && mouseMayHold && !target.grabbed && !pointerHistory.pressBeganOnMenu;
+        const bool viewIsUsable = interactive && mouseCanDragWithoutMovingCamera && !target.grabbed && !pointerHistory.pressBeganOnMenu;
         const CanBePicked partsUsable = viewIsUsable && scenePageIsShown(menu)     ? CanBePicked::All
                                         : viewIsUsable && lampCanBeMovedFrom(menu) ? CanBePicked::OnlyTheLamp
                                                                                    : CanBePicked::Nothing;
@@ -400,7 +396,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         const bool armHeldForScreenshot = screenshotDue(options, stats, frameStart);
         const bool newSampleArrived = interactive && !armHeldForScreenshot && receiver.drain(lastSample) > 0;
         if (newSampleArrived) {
-            setPose(arm, lastSample.measured, armFromSamples);
+            setPose(arm, lastSample.measured, armWithoutPhysics);
             stats.sampleDrawn(lastSample);
         }
         const bool mayOnlyAsk = mustAskBeforeMoving(menu, session, hand);
@@ -429,19 +425,19 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (!pointer.down && !ui.editing() && !hand.someArmMoves()) editor.editsEnded();
 
         if (session.source != Source::None) physics.jobs.leaveFollowerToSession();
-        physics.leadArm({armFromSamples.modelJoints, session.followsRealArm()});
+        physics.leadArm({armWithoutPhysics.modelJoints, session.followsRealArm()});
         physics.prepare(layout);
         physics.followClock(frameStart);
         grabber.follow();
         const std::optional<std::vector<double>> physicalJoints = physics.armJoints();
-        armOnScreen = physicalJoints ? armWith(arm, *physicalJoints) : armFromSamples;
+        armOnScreen = physicalJoints ? armWith(arm, *physicalJoints) : armWithoutPhysics;
         linkPoses = forwardKinematics(arm.robot, armOnScreen.modelJoints);
         linkPosesInRoom = inRoom(linkPoses);
         takeTargetAlong();
         tippingNews.follow(physics, layout, frameStart, toast);
         const std::vector<Mat4> linksInHand = hand.linksInRoom();
         if (arm.gripperLink >= 0 && !linksInHand.empty()) camera.followGripper(linksInHand[arm.gripperLink]);
-        camera.followArm();
+        camera.glideHomeWhenArmLeaves();
         const Viewpoint from = camera.viewpoint();
         touches.now = touches.wanted ? physics.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
         const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRig, from.up, layout.lampAt};
@@ -458,7 +454,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         if (options.benchFrames > 0 && !testScript.hasStepsLeft()) {
             const double renderMs = timeOneRender(renderer, viewWidth, viewHeight, sinceStart, scene, drawItems);
             stats.addBenchFrame(renderMs, viewWidth, viewHeight);
-            moveForBench(arm, stats.benchFrames(), camera, armFromSamples);
+            moveForBench(arm, stats.benchFrames(), camera, armWithoutPhysics);
             if (stats.benchDone(options.benchFrames)) quitRequested = true;
         } else if (nobodySeesThePicture(window, captures, worldPlayer, testScript, options)) {
             renderer.pauseWhileHidden();
@@ -505,10 +501,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
                 saveScene(menu, sceneControls);
                 savingByKey = true;
             }
-            editor.setArmAhead(armSlidersMoved(session, arm));
+            editor.setJointsOfSliders(armSlidersMoved(session, arm));
             editor.finishBackgroundWork();
             if (savingByKey && !editor.isBusy()) {
-                // What the editor says is only on the pages where the world is built.
                 if (!scenePageIsShown(menu)) toast = {editor.notice.text, frameStart + kToastSeconds};
                 savingByKey = false;
             }
@@ -526,7 +521,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             menu.realArmIsPluggedIn = armCable.isPluggedIn(frameStart);
             keepOnlyTheNewest(editor.notice, session, newsBefore);
             followMessages(menu, session, sceneControls, stats.readings,
-                           collision.surfacePenetrationMetres(linkPoses).value_or(0), frameStart);
+                           collisionOfPlacedArm.surfacePenetrationMetres(linkPoses).value_or(0), frameStart);
             const MenuFrame menuFrame{frameStart, keys, menuOpenThisFrame, view, windowPoints.width, stats.readings};
             const Vec3 tip = target.shown ? tipPosition(arm, linksInHand) : Vec3{};
             const bool isPickShown = scenePageIsShown(menu) && editor.selected();
@@ -575,9 +570,8 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         stats.workDone((glfwGetTime() - frameStart) * 1000);
         glfwSwapBuffers(window);
         if (options.benchFrames <= 0 && renderProgress && renderProgress->isDrawnWhenPictureCame) {
-            // Pictures that come faster than a video takes them would be left out of it unevenly.
-            const double leastSeconds = captures.video.filming() ? 1 / kVideoFramesPerSecond : 0;
-            waitForRefreshAfterPicture(refreshClock, refreshAtStart, frameStart, framePeriod, leastSeconds);
+            const double leastFrameSeconds = captures.video.filming() ? 1 / kVideoFramesPerSecond : 0;
+            waitForRefreshAfterPicture(refreshClock, refreshAtStart, frameStart, framePeriod, leastFrameSeconds);
         } else if (options.benchFrames <= 0) {
             waitForNextFrame(frameStart, framePeriod);
         }
@@ -590,7 +584,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
 
     worldPlayer.end();
     if (captures.video.filming()) captures.stopVideo(": the simulator was closed", toast);
-    stats.printSummary(options, renderer, receiver, lastSample.seq, armFromSamples.pose);
+    stats.printSummary(options, renderer, receiver, lastSample.seq, armWithoutPhysics.pose);
     glfwTerminate();
     if (testScript.failed) return kTestScriptFailedExitCode;
     return reportScreenshot(options.screenshotPath, screenshotSaved);

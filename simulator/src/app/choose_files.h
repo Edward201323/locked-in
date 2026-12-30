@@ -5,5 +5,5 @@
 
 struct GLFWwindow;
 
-// Shows the Mac's own panel for picking files. What is picked goes to the end of `chosen`, which has to outlive the window.
+// `chosen` has to outlive the window: the panel writes to it later.
 void askForStlFiles(GLFWwindow* window, std::vector<std::filesystem::path>& chosen);
