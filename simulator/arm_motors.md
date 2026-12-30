@@ -42,3 +42,16 @@ The log can't tell dry friction from friction that grows with speed, because nea
 - **Lid 1.25, door 0.25:** guesses, as a share of the largest torque of the moving part's weight on earth. Above 1 a lid stays at any angle. Below, a door opens by itself once the cabinet leans by more than the arc sine of the share.
 - **Drawer 0.36:** wood sliding on wood, the mean of four pairs of chestnut (mdpi.com/1999-4907/13/7/1078; 0.47 before it slides, but here one number is for both). That the rails also keep the drawer from tilting is left out: a drawer that is far out would press on them harder than its weight.
 - **Light 0.5, stiff 5:** measured with the SO-101 opening each of the three by its handle, 12 cm wide and of plastic. With half the friction a lid still stays where the arm lets go of it, 55 degrees up, and falls shut from below 51. With a quarter it fell. With five times the friction a lid and a door stay at any angle, with 25 % to spare. The arm opens those too, but only while they are anchored: it tips or drags loose ones.
+
+## What the arm's parts weigh (`tests/arm_weights.py`)
+
+`physics_tests arm` compares the weights in the URDF with the sum of these.
+
+- **Printed parts and servos:** what TheRobotStudio's CAD gives them. With them alone, each of even density, every link of the original URDF comes out, its centre to 0.01 mm. A shop's printed set for one arm weighs 281 g (roboticgen3d.com/marketplace/so-101-robot-arm-kit), these 284 g.
+- **Servo, 58 g:** Feetech's data sheet says 55 g, but not whether that includes the horns (about 3 g) and the cable (about 2 g). So this may be 3 g too much or 5 g too little.
+- **Screws:** steel, pan head (DIN 7985, micrometals.co.in/iso-14583-din-7985-screw-weight-chart). Which go where: huggingface.co/docs/lerobot/en/so101, and the holes for them in the meshes.
+- **Board, 16 g:** Waveshare's Bus Servo Adapter (A), waveshare.com/bus-servo-adapter-a.htm.
+
+## The same numbers in Python (`arm_opens.py`)
+
+`STALL_TORQUES_AT_4_87_VOLTS` and `FULL_TORQUE_LAG_DEGREES` follow from `src/arm_motors.h`. Of `LAG_SECONDS`, 0.1 is the damping, and the rest is for each motor's own speed. Change them when the motors change.
