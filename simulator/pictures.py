@@ -22,7 +22,10 @@ def png_pixels(path: pathlib.Path) -> tuple[int, int, list[bytes]]:
         at += 12 + length
     raw = zlib.decompress(packed)
     row = 1 + 3 * width
-    assert len(raw) == row * height and all(raw[y * row] == 0 for y in range(height)), f"{path} is not a plain RGB picture"
+    assert len(raw) == row * height and all(
+        raw[y * row] == 0
+        for y in range(height)
+    ), f"{path} is not a plain RGB picture"
     return width, height, [raw[y * row + 1:(y + 1) * row] for y in range(height)]
 
 

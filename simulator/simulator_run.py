@@ -119,8 +119,18 @@ class TemporaryDisk:
 
     def __enter__(self):
         self.place.mkdir()
-        subprocess.run(["hdiutil", "create", "-size", "24m", "-fs", "APFS", "-volname", "so101 test", str(self.image), "-quiet"], check=True)
-        subprocess.run(["hdiutil", "attach", str(self.image), "-nobrowse", "-mountpoint", str(self.place), "-quiet"], check=True)
+        subprocess.run([
+            "hdiutil", "create", "-size", "24m", "-fs", "APFS", "-volname", "so101 test", str(self.image), "-quiet",
+        ], check=True)
+        subprocess.run([
+            "hdiutil",
+            "attach",
+            str(self.image),
+            "-nobrowse",
+            "-mountpoint",
+            str(self.place),
+            "-quiet",
+        ], check=True)
         return self
 
     def __exit__(self, *_):
@@ -133,7 +143,11 @@ class TemporaryDisk:
         return self.place / ".Trashes" / str(os.getuid())
 
     def in_trash(self) -> list[str]:
-        return sorted(path.name for path in self.trash().iterdir() if path.name != ".DS_Store") if self.trash().exists() else []
+        return (
+            sorted(path.name for path in self.trash().iterdir() if path.name != ".DS_Store")
+            if self.trash().exists()
+            else []
+        )
 
 
 def wave_samples(seconds: float = 8.0):
@@ -162,7 +176,8 @@ def move_recordings_to_world(folder: pathlib.Path, world: str) -> None:
 
 class Run:
     def __init__(self, folder, done, seconds):
-        self.folder, self.out, self.err, self.code, self.seconds = folder, done.stdout, done.stderr, done.returncode, seconds
+        self.folder, self.seconds = folder, seconds
+        self.out, self.err, self.code = done.stdout, done.stderr, done.returncode
         self.states = {}
         for file in (folder / "states").glob("*.txt"):
             self.states[file.stem] = dict(line.split("=", 1) for line in file.read_text().splitlines() if "=" in line)
@@ -189,8 +204,17 @@ def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout
         elif verb == "shot":
             step = f"shot {folder / (rest + '.png')}"
         script.append(step)
-    command = [str(SIMULATOR), "--port", str(port), "--streamer", str(folder / "streamer"), "--screenshots", str(folder / "shots"),
-               "--videos", str(folder / "videos")]
+    command = [
+        str(SIMULATOR),
+        "--port",
+        str(port),
+        "--streamer",
+        str(folder / "streamer"),
+        "--screenshots",
+        str(folder / "shots"),
+        "--videos",
+        str(folder / "videos"),
+    ]
     if script:
         command += ["--do", "; ".join(script)]
     started = time.perf_counter()
@@ -213,7 +237,11 @@ class Checks:
         return self(what, abs(got - wanted) <= within, f"{got:.4g}, wanted {wanted:.4g} within {within:g}")
 
     def ran_clean(self, run: Run) -> None:
-        self("the simulator finished without a failed step", run.code == 0, f"exit {run.code}: {run.err.strip()[-300:]}")
+        self(
+            "the simulator finished without a failed step",
+            run.code == 0,
+            f"exit {run.code}: {run.err.strip()[-300:]}",
+        )
 
 
 def rest_of_pretend_servos() -> list[float]:
@@ -224,13 +252,25 @@ STL_HEADER_BYTES, STL_BYTES_PER_TRIANGLE = 84, 50
 
 
 def write_stl(path: pathlib.Path, triangles, count=None, times=1) -> None:
-    head = b"made by test_menu.py".ljust(STL_HEADER_BYTES - 4) + struct.pack("<I", len(triangles) * times if count is None else count)
-    path.write_bytes(head + times * b"".join(struct.pack("<12fH", 0, 0, 0, *(v for corner in triangle for v in corner), 0) for triangle in triangles))
+    head = (
+        b"made by test_menu.py".ljust(STL_HEADER_BYTES - 4)
+        + struct.pack("<I", len(triangles) * times if count is None else count)
+    )
+    path.write_bytes(
+        head
+        + times * b"".join(
+            struct.pack("<12fH", 0, 0, 0, *(v for corner in triangle for v in corner), 0)
+            for triangle in triangles
+        )
+    )
 
 
 def chosen_scenarios(scenarios) -> list:
     if not SIMULATOR.exists():
-        sys.exit(f"No simulator at {SIMULATOR}. Build it first: cmake -S simulator -B simulator/build && cmake --build simulator/build")
+        sys.exit(
+            f"No simulator at {SIMULATOR}. Build it first: cmake -S simulator -B simulator/build && cmake --build "
+            "simulator/build"
+        )
     words = [word for word in sys.argv[1:] if not word.startswith("-")]
     wanted = [s for s in scenarios if not words or any(word in s.__name__ for word in words)]
     if not wanted:
@@ -242,7 +282,10 @@ def only_alone_or_only_shared(wanted: list, alone: tuple) -> list:
     if "--alone" in sys.argv or "--shared" in sys.argv:
         wanted = [s for s in wanted if (s in alone) == ("--alone" in sys.argv)]
     if not wanted:
-        sys.exit("None of these scenarios " + ("needs the Mac to itself." if "--alone" in sys.argv else "can share the Mac: they need --alone."))
+        sys.exit(
+            "None of these scenarios "
+            + ("needs the Mac to itself." if "--alone" in sys.argv else "can share the Mac: they need --alone.")
+        )
     return wanted
 
 
@@ -255,10 +298,19 @@ def run_in_turns(turns: list, suite: str) -> int:
         try:
             scenario(checks, root, free_port())
         except (Exception, SystemExit):
-            checks("the scenario ran to its end", False, traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split("\n")[-3].strip())
+            checks(
+                "the scenario ran to its end",
+                False,
+                traceback.format_exc().strip().split("\n")[-1] + " | " + traceback.format_exc().strip().split(
+                    "\n"
+                )[-3].strip(),
+            )
         return checks
 
-    print(f"Running {sum(map(len, turns))} scenarios, up to four at a time" + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows."))
+    print(
+        f"Running {sum(map(len, turns))} scenarios, up to four at a time"
+        + (". Leave their windows alone." if "--show" in sys.argv else ", with no windows.")
+    )
     finished = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         for turn in turns: finished += pool.map(run, turn)
@@ -280,7 +332,11 @@ def run_in_turns(turns: list, suite: str) -> int:
             break
         time.sleep(1)
     if failed:
-        print(f"\n{failed} of {total} checks FAILED in {time.perf_counter() - started:.0f} s. What each scenario wrote is kept in {root}")
+        print(
+            "\n"
+            f"{failed} of {total} checks FAILED in {time.perf_counter() - started:.0f} s. What each scenario wrote "
+            f"is kept in {root}"
+        )
         return 1
     shutil.rmtree(root, ignore_errors=True)
     print(f"\nAll {total} {suite} checks passed in {time.perf_counter() - started:.0f} s.")

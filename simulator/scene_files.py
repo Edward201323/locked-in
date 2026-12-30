@@ -8,7 +8,13 @@ FLOOR_METRES = -0.032400259705825822
 EARTH_GRAVITY, MOON_GRAVITY = 9.8, 1.6
 SECONDS_PER_PICTURE = 1 / 60
 SECONDS_PER_STEP = 1 / 240
-MATERIALS = {"Plastic": (620, 0.4, 0.3), "Wood": (700, 0.45, 0.4), "Metal": (7850, 0.35, 0.5), "Rubber": (1100, 0.9, 0.75), "Ice": (917, 0.03, 0.05)}
+MATERIALS = {
+    "Plastic": (620, 0.4, 0.3),
+    "Wood": (700, 0.45, 0.4),
+    "Metal": (7850, 0.35, 0.5),
+    "Rubber": (1100, 0.9, 0.75),
+    "Ice": (917, 0.03, 0.05),
+}
 TABLE_TOP_METRES = 0.03
 
 
@@ -45,19 +51,38 @@ def physics_seconds(state: dict) -> float:
 def part_xml(name, shape, size, at, turn=(0, 0, 0), material="Plastic", anchored=False, file=None) -> str:
     density, friction, bounce = MATERIALS[material]
     yes = lambda so: "true" if so else "false"
-    return (f'<part name="{name}" shape="{shape}" x="{at[0]!r}" y="{at[1]!r}" up="{at[2]!r}" turn_x="{turn[0]!r}" turn_y="{turn[1]!r}" turn_z="{turn[2]!r}" ' + (f'file="{file}" ' if file else "") +
-            f'width="{size[0]!r}" depth="{size[1]!r}" height="{size[2]!r}" keep_proportions="false" painted="true" hue="0.58" strength="0.65" brightness="0.8" '
-            f'anchored="{yes(anchored)}" density="{density}" friction="{friction}" bounce="{bounce}" look="{material}"/>')
+    return (
+        f'<part name="{name}" shape="{shape}" x="{at[0]!r}" y="{at[1]!r}" up="{at[2]!r}" turn_x="{turn[0]!r}" '
+        f'turn_y="{turn[1]!r}" turn_z="{turn[2]!r}" '
+        + (f'file="{file}" ' if file else "")
+        + f'width="{size[0]!r}" depth="{size[1]!r}" height="{size[2]!r}" keep_proportions="false" painted="true" '
+        'hue="0.58" strength="0.65" brightness="0.8" '
+        f'anchored="{yes(anchored)}" density="{density}" friction="{friction}" bounce="{bounce}" look="{material}"/>'
+    )
 
 
 TABLE_XML = part_xml("table", "table", (0.52, 0.40, TABLE_TOP_METRES), (0.09, 0.0, 0.0), material="Wood", anchored=True)
-ARM_XML = '<part name="SO-101" shape="so101" x="0" y="0" up="0.03" turn_x="0" turn_y="0" turn_z="0" follows_arm="true"/>'
+ARM_XML = (
+    '<part name="SO-101" shape="so101" x="0" y="0" up="0.03" '
+    'turn_x="0" turn_y="0" turn_z="0" follows_arm="true"/>'
+)
 
 
-def write_scene(folder: pathlib.Path, name: str, parts: list, gravity=EARTH_GRAVITY, usual=(ARM_XML, TABLE_XML)) -> pathlib.Path:
+def write_scene(
+    folder: pathlib.Path,
+    name: str,
+    parts: list,
+    gravity=EARTH_GRAVITY,
+    usual=(ARM_XML, TABLE_XML),
+) -> pathlib.Path:
     file = folder / "scenes" / name / "scene.xml"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f'<scene version="3" floor="{FLOOR_METRES!r}" gravity="{gravity!r}">\n<view x="0.9" y="-1.1" z="0.6" heading="126" pitch="-22" table_grid="false"/>\n' + "\n".join([*usual, *parts]) + "\n</scene>\n")
+    file.write_text(
+        f'<scene version="3" floor="{FLOOR_METRES!r}" gravity="{gravity!r}">\n'
+        '<view x="0.9" y="-1.1" z="0.6" heading="126" pitch="-22" table_grid="false"/>\n'
+        + "\n".join([*usual, *parts])
+        + "\n</scene>\n"
+    )
     return file
 
 

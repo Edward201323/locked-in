@@ -35,7 +35,10 @@ class ShownText:
     def __repr__(self): return f"{self.words!r} at {self.left:.0f}..{self.right:.0f}, {self.top:.0f}..{self.bottom:.0f}"
 
     def touches(self, other) -> bool:
-        return min(self.right, other.right) - max(self.left, other.left) > 0.5 and min(self.bottom, other.bottom) - max(self.top, other.top) > 0.5
+        return (
+            min(self.right, other.right) - max(self.left, other.left) > 0.5
+            and min(self.bottom, other.bottom) - max(self.top, other.top) > 0.5
+        )
 
 
 def menu_texts(state: dict) -> list:
@@ -75,10 +78,14 @@ class ShownPart:
     def __init__(self, text: str):
         name, shape, size, place, turns, color, middle, flags = text.split(":")
         self.name, self.shape = name, shape
-        self.size, self.place, self.turns, self.color, self.middle = ([float(v) for v in words.split()] for words in (size, place, turns, color, middle))
+        self.size, self.place, self.turns, self.color, self.middle = (
+            [float(v) for v in words.split()]
+            for words in (size, place, turns, color, middle)
+        )
         self.follows_arm, self.is_plain = "follows" in flags, "plain" in flags
 
     def __eq__(self, other): return vars(self) == vars(other)
+
     def __repr__(self): return str(vars(self))
 
 
@@ -126,7 +133,11 @@ def explorer_rows(state: dict) -> list[str]:
 def toolbox_tiles(state: dict) -> list[str]:
     shown = controls(state)
     offered = shown[len(PHYSICS_BAR_LABELS.split("|")):shown.index("Home")]
-    return [label for label in offered if label not in ("Shapes", "Containers", "Things that open", "Controls", "Things")]
+    return [
+        label
+        for label in offered
+        if label not in ("Shapes", "Containers", "Things that open", "Controls", "Things")
+    ]
 
 
 def arms_that_follow(state: dict) -> list[str]:
