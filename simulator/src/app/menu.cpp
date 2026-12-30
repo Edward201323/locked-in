@@ -1,7 +1,6 @@
 #include "menu.h"
 
 #include <algorithm>
-#include <utility>
 
 #include <GLFW/glfw3.h>
 
@@ -168,10 +167,6 @@ void letGo(MenuState& menu, SceneControls& controls) {
     } else if (controls.player.isShown()) {
         controls.player.close();
     }
-}
-
-void saveUnderNameThatWaits(MenuState& menu, SceneControls& controls) {
-    controls.editor.save(*std::exchange(menu.savesWhenArmsAreThereAs, std::nullopt), controls.currentView());
 }
 
 bool armsAreOnTheirWay(const SceneControls& controls) {
@@ -354,7 +349,7 @@ bool mustAskBeforeMoving(const MenuState& menu, const ArmSession& session, const
 
 void askBeforeMotorsGoOn(MenuState& menu, Page question) {
     menu.page = question;
-    menu.gapAboveMotorsButton.reset();
+    menu.motorQuestionPressY = menu.pressY;
     menu.motorQuestionTop = 0;
     menu.openList = OpenList::None;
 }
@@ -375,6 +370,7 @@ void sayWhatWasAdded(const SceneEditor& editor, Toast& toast, double now) {
 
 void saveScene(MenuState& menu, SceneControls& sceneControls) {
     SceneEditor& editor = sceneControls.editor;
+    if (editor.waitingToSave()) return;
     const std::string typed = trimSpaces(menu.build.sceneNameField);
     const bool nameIsInSight = menu.open && menu.section == Section::World && menu.leaving.step == LeavingScene::Step::NotLeaving;
     const bool savesAsTyped = !typed.empty() && (nameIsInSight || editor.sceneName().empty());
@@ -382,25 +378,19 @@ void saveScene(MenuState& menu, SceneControls& sceneControls) {
     const std::string name = savesAsTyped ? typed : known;
     const bool isRefused = name != editor.sceneName() && editor.scenes.isTaken(name);
     if (isRefused) menu.section = Section::World;
-    menu.savesWhenArmsAreThereAs.reset();
-    if (!isRefused && !editor.isBusy() && armsAreOnTheirWay(sceneControls)) {
-        editor.notice = {};
-        menu.savesWhenArmsAreThereAs = name;
-    } else {
-        editor.save(name, sceneControls.currentView());
-    }
+    editor.save(name, sceneControls.currentView(), armsAreOnTheirWay(sceneControls));
 }
 
 void followSaving(MenuState& menu, SceneControls& sceneControls) {
     const bool isLeaving = menu.leaving.step != LeavingScene::Step::NotLeaving;
-    if (!menu.savesWhenArmsAreThereAs || isLeaving || sceneControls.editor.isBusy() || armsAreOnTheirWay(sceneControls)) return;
-    saveUnderNameThatWaits(menu, sceneControls);
+    if (isLeaving || sceneControls.hand.someArmMoves()) return;
+    sceneControls.editor.finishWaitingSave();
 }
 
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen) {
     const bool isLeavingAlready = menu.leaving.step == LeavingScene::Step::WaitingForArms || menu.leaving.step == LeavingScene::Step::SavingFirst;
     if (isLeavingAlready) return;
-    const bool mustAsk = editor.hasUnsavedChanges();
+    const bool mustAsk = editor.waitingToSave() || editor.hasUnsavedChanges();
     const double buttonsTop = menu.leaving.step == LeavingScene::Step::Asked ? menu.leaving.buttonsTop : 0;
     menu.leaving = {mustAsk ? LeavingScene::Step::Asked : LeavingScene::Step::Agreed, to, sceneToOpen,
                     editor.scenes.recordingCount(editor.sceneName()), buttonsTop};
@@ -417,8 +407,8 @@ void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sc
     LeavingScene& leaving = menu.leaving;
     const bool mustWait = session.motorsOn() || armsAreOnTheirWay(sceneControls);
     if (leaving.step == LeavingScene::Step::WaitingForArms && !mustWait) {
-        if (menu.savesWhenArmsAreThereAs) {
-            saveUnderNameThatWaits(menu, sceneControls);
+        if (editor.waitingToSave()) {
+            editor.finishWaitingSave();
         } else {
             saveScene(menu, sceneControls);
         }
@@ -427,8 +417,9 @@ void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sc
     if (leaving.step == LeavingScene::Step::SavingFirst && !editor.isBusy()) {
         leaving.step = editor.hasUnsavedChanges() ? LeavingScene::Step::NotLeaving : LeavingScene::Step::Agreed;
     }
-    if (leaving.step != LeavingScene::Step::Agreed || leaving.to == LeavingScene::To::Quit) return;
-    menu.savesWhenArmsAreThereAs.reset();
+    if (leaving.step != LeavingScene::Step::Agreed) return;
+    editor.cancelWaitingSave();
+    if (leaving.to == LeavingScene::To::Quit) return;
     if (leaving.to == LeavingScene::To::NewScene) editor.startNewScene();
     if (leaving.to == LeavingScene::To::SavedScene) editor.open(leaving.sceneToOpen);
     if (leaving.to == LeavingScene::To::DefaultWorld) editor.openCopyOfDefault(leaving.sceneToOpen);
@@ -472,7 +463,6 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
 void forgetRecordings(MenuState& menu) {
     if (menu.page != Page::ConfirmDriveArm) menu.page = Page::Main;
     menu.renaming = false;
-    menu.savesWhenArmsAreThereAs.reset();
     menu.selectedRecording.clear();
 }
 

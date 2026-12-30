@@ -24,6 +24,7 @@ struct NamedColor {
     PartColor color;
 };
 extern const std::vector<NamedColor> kPartColors;
+extern const std::string kSavesOnceStill;
 
 // Changes with the same id that follow each other, such as those of one drag, are one step for undo until editsEnded.
 using EditId = int;
@@ -77,8 +78,8 @@ public:
 
     // The sliders have the arm there already. The arm on screen follows some frames later.
     void setArmAhead(std::optional<std::vector<double>> modelJoints) { armAhead_ = std::move(modelJoints); }
-    bool isAsPlaced() const { return !physicsIsInUse() && !cannotChange(); }
-    bool cannotChange() const { return physics_.isRecording() || isBorrowed(); }
+    bool isAsPlaced() const { return !physicsIsInUse() && !physics_.isRecording() && !isBorrowed(); }
+    bool cannotChange() const { return waitingToSave() || physics_.isRecording() || isBorrowed(); }
     bool physicsIsInUse() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
     bool recordingIsGoingOn() const { return session_.recordingIsGoingOn() || physics_.isRecording(); }
     bool refusesToChange();
@@ -95,6 +96,7 @@ public:
     void putSelectedDown();
     bool poseArm(int id, const std::vector<double>& modelJoints, EditId edit);
     std::vector<double> whereItStands(const Part& robot) const;
+    bool canUseFoldedPose(const std::vector<double>& joints) const;
     void keepAsItIsNow();
     void loopRecordingOfSelected(bool loops);
     void changeGravity(double metresPerSecond2, EditId edit);
@@ -136,7 +138,10 @@ public:
     const std::string& sceneName() const { return sceneName_; }
     std::filesystem::path recordingsThatCameAlong() const;
     bool hasUnsavedChanges() const;
-    void save(const std::string& name, const SavedView& view);
+    void save(const std::string& name, const SavedView& view, bool waitForArms = false);
+    bool waitingToSave() const { return pendingSave_.has_value(); }
+    void finishWaitingSave();
+    void cancelWaitingSave() { pendingSave_.reset(); }
     void open(const std::string& name);
     // It has no name then, as a new world.
     void openCopyOfDefault(const std::string& name);
@@ -149,15 +154,15 @@ public:
     void deleteWorld(const std::string& name);
 
     void finishBackgroundWork();
-    bool isBusy() const { return work_.isBusy(); }
-    const std::string& busyWith() const { return work_.whatItDoes(); }
+    bool isBusy() const { return waitingToSave() || work_.isBusy(); }
+    const std::string& busyWith() const { return waitingToSave() ? kSavesOnceStill : work_.whatItDoes(); }
     // For another scene, saved or new. While the arm is at work it goes by the tables of this one.
     // A recording that is played or made belongs to the world that is open.
     bool mayLeaveScene() const {
-        return !isBusy() && !surroundingsAreLocked() && !cannotChange() && !recordingIsGoingOn();
+        return !work_.isBusy() && !surroundingsAreLocked() && !isBorrowed() && !recordingIsGoingOn();
     }
     // It is about to be another world or to get another name, or its recordings are being copied.
-    bool isChangingWorld() const { return isBusy() && workChangesWorld_; }
+    bool isChangingWorld() const { return waitingToSave() || (work_.isBusy() && workChangesWorld_); }
 
     // Set by opening a scene, for the camera to go there.
     std::optional<SavedView> takeOpenedView();
@@ -172,6 +177,10 @@ private:
     struct WhichWorld {
         std::string name;
         std::string copyOf;
+    };
+    struct PendingSave {
+        std::string name;
+        SavedView view;
     };
     struct UndoStep {
         SceneLayout layout;
@@ -269,6 +278,7 @@ private:
     std::string copyOf_;
     std::map<std::string, SceneLayout> savedLayouts_;  // Without a name, the default world that was opened last.
     std::optional<SavedView> openedView_;
+    std::optional<PendingSave> pendingSave_;
     bool workChangesWorld_ = false;
     BackgroundWork work_;
 };

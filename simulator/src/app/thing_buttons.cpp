@@ -96,8 +96,8 @@ std::vector<AtThing> buttonsFor(const Part& part, const MenuState& menu, const S
     }
     if (!editor.isAsPlaced()) return all;
     const bool canChange = !editor.isLocked(part), hangs = editor.selectedHangsInTheAir();
-    all.push_back({Does::Copy, "Copy", "Copy", look(ButtonKind::Plain, true)});
-    all.push_back({Does::Delete, "Delete", "Delete", look(ButtonKind::Plain, part.followsArm || canChange)});
+    all.push_back({Does::Copy, "Copy", "Copy", look(ButtonKind::Plain, !editor.cannotChange())});
+    all.push_back({Does::Delete, "Delete", "Delete", look(ButtonKind::Plain, canChange || (part.followsArm && !editor.cannotChange()))});
     const char* const anchor = part.isAnchored ? "Unanchor" : "Anchor";
     all.push_back({Does::Anchor, anchor, anchor, look(ButtonKind::Plain, canChange)});
     if (hangs || !part.robot) all.push_back({Does::PutDown, "Put down", "Put down", look(ButtonKind::Plain, hangs && canChange)});

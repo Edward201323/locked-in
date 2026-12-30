@@ -199,7 +199,7 @@ void writeScene(std::ostream& out, const StateSources& from) {
     const SceneLayout& layout = editor.layout();
     out << "scene=" << editor.sceneName() << "\n";
     out << "scene_unsaved=" << editor.hasUnsavedChanges() << "\n";
-    out << "scene_busy=" << (editor.isBusy() || from.menu.savesWhenArmsAreThereAs) << "\n";
+    out << "scene_busy=" << editor.isBusy() << "\n";
     out << "picked_world=" << from.menu.worlds.picked << "\n";
     out << "tool=" << nameOf(from.menu.inHand.tool, kTestToolNames) << "\n";
     writeHandles(out, from);

@@ -10,6 +10,8 @@
 #include "../openable_part.h"
 #include "../styles/studio/light_rig.h"
 
+const std::string kSavesOnceStill = "The world is saved as soon as its arm stands still.";
+
 const std::vector<NamedColor> kPartColors = {
     {"Red", {0.01, 0.75, 0.85}},   {"Orange", {0.08, 0.80, 0.95}}, {"Yellow", {0.13, 0.75, 0.95}},
     {"Green", {0.38, 0.55, 0.65}}, {"Blue", {0.58, 0.65, 0.80}},   {"Purple", {0.76, 0.40, 0.70}},
@@ -28,6 +30,10 @@ struct Place {
 const Place kNearFrontCorner{0.25, -0.12};
 const Place kBesideArm{0, -0.25};
 const PartColor kColorOfFrame{0.10, 0.03, 0.95};  // White, as one of those above.
+
+bool jointsAreNear(const std::vector<double>& a, const std::vector<double>& b, double radians) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](double x, double y) { return std::fabs(x - y) < radians; });
+}
 
 bool isSameColor(const PartColor& a, const PartColor& b) {
     return a.hue == b.hue && a.strength == b.strength && a.brightness == b.brightness;
@@ -180,6 +186,7 @@ bool SceneEditor::refusesToChange() {
 }
 
 bool SceneEditor::refusesAsWorldIsLocked() {
+    if (waitingToSave()) return true;
     if (!cannotChange()) return false;
     const std::string howToFreeArm = session_.howToFreeArm();
     const std::string howToEndRecording = howToFreeArm.empty() ? "Press \"Stop and save\" first." : howToFreeArm;
@@ -231,8 +238,8 @@ std::string SceneEditor::whyNot(const SceneLayout& before, const SceneLayout& af
 }
 
 bool SceneEditor::isBusyWithSomethingElse() {
-    if (work_.isBusy()) notice = {"Wait a moment: " + busyWith(), true};
-    return work_.isBusy();
+    if (isBusy()) notice = {"Wait a moment: " + busyWith(), true};
+    return isBusy();
 }
 
 bool SceneEditor::refusesAsRecordingIsGoingOn() {
@@ -521,16 +528,20 @@ std::vector<SceneEditor::UndoStep>::iterator SceneEditor::stepOfPosing(int id) {
 
 std::vector<double> SceneEditor::whereItStands(const Part& robot) const { return robot.joints.empty() ? robot_->foldedJoints : robot.joints; }
 
+bool SceneEditor::canUseFoldedPose(const std::vector<double>& joints) const {
+    const double kAsGoodAsRestRadians = 3 * kRadiansPerDegree;
+    const auto& folded = robot_->foldedJoints;
+    return layout_.arm() && jointsAreNear(joints, folded, kAsGoodAsRestRadians) &&
+           collision_.surfacePenetrationWithMarginMetres(robot_->linkPoses(folded)) <= 0;
+}
+
 void SceneEditor::placeArmAsShown() {
-    const double kSameRadians = 1e-4, kAsGoodAsRestRadians = 3 * kRadiansPerDegree;
+    const double kSameRadians = 1e-4;
     if (!isAsPlaced() || !layout_.arm()) return;
     Part& arm = *layout_.find(layout_.arm()->id);
     const std::vector<double> shown = followerJoints();
-    const auto isNear = [&](const std::vector<double>& other, double radians) {
-        return std::equal(shown.begin(), shown.end(), other.begin(), other.end(), [&](double a, double b) { return std::fabs(a - b) < radians; });
-    };
-    if (isNear(whereItStands(arm), kSameRadians)) return;
-    arm.joints = isNear(robot_->foldedJoints, kAsGoodAsRestRadians) ? std::vector<double>{} : shown;
+    if (jointsAreNear(shown, whereItStands(arm), kSameRadians)) return;
+    arm.joints = canUseFoldedPose(shown) ? std::vector<double>{} : shown;
     arm.motorGoals.clear();
 }
 
@@ -892,12 +903,22 @@ bool SceneEditor::hasUnsavedChanges() const {
     return !(canBeEmpty && wouldBeSavedAlike(ownLayout(), emptyScene_));
 }
 
-void SceneEditor::save(const std::string& name, const SavedView& view) {
+void SceneEditor::finishWaitingSave() {
+    if (!pendingSave_) return;
+    const PendingSave pending = *std::exchange(pendingSave_, std::nullopt);
+    save(pending.name, pending.view);
+}
+
+void SceneEditor::save(const std::string& name, const SavedView& view, bool waitForArms) {
     if (isBusyWithSomethingElse()) return;
-    if (name.empty()) return save(scenes.nextFreeName(), view);
+    if (name.empty()) return save(scenes.nextFreeName(), view, waitForArms);
     const bool isAnotherWorld = name != sceneName_;
     if (isAnotherWorld && (refusesAsRecordingIsGoingOn() || refusesTakenName(name))) return;
     notice = {};
+    if (waitForArms) {
+        pendingSave_ = PendingSave{name, view};
+        return;
+    }
     placeArmAsShown();
     const SavedScene scene{ownLayout(), view};
     const std::filesystem::path folder = scenes.pathOf(name);

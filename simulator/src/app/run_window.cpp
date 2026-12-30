@@ -327,7 +327,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
                                     captures, toast, input, stats, tracedViews, editor, sceneItems, linkPosesInRoom,
                                     physics, touches, hand, grabber, worldPlayer};
     TestScript testScript(options.testInput,
-                          {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, physics, stateSources});
+                          {ui, input, armFromSamples, menu.recordingScroll.notches, quitRequested, sceneControls, stateSources});
 
     while (!quitRequested && !mayQuit(menu)) {
         if (glfwWindowShouldClose(window)) {
@@ -354,6 +354,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
 
         const ScriptedPointer scriptedPointer = testScript.takeScriptedPointer(frameStart, sinceStart);
         Pointer pointer = readPointer(window, scriptedPointer, ui, pointerHistory);
+        if (!pointer.down || pointer.pressedNow || pointer.menuPressedNow) menu.pressY = pointer.y;
         const bool pointerOnMenu = ui.isOnPanel(pointer.x, pointer.y);
         if (pointer.pressedNow && !pointerOnMenu) ui.stopEditing();
         double wheelNotches = std::exchange(input.scrollNotches, 0);
@@ -492,6 +493,13 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             const std::string armSaidBefore = session.motors.status + session.notice.text;
             session.readScriptOutput(frameStart);
             const bool runEnded = session.endRunIfScriptExited(frameStart, recordings, toast);
+            if (runEnded && session.motors.backAtRest) {
+                if (receiver.drain(lastSample) > 0) setPose(arm, lastSample.measured, armFromSamples);
+                if (editor.canUseFoldedPose(armFromSamples.modelJoints)) {
+                    setPose(arm, kFoldedPose, armFromSamples);
+                    if (!physics.isOn()) armOnScreen = armFromSamples;
+                }
+            }
             if (session.motors.status + session.notice.text != armSaidBefore) editor.notice = {};
             if (runEnded && std::exchange(session.closeRequested, false)) {
                 leaveScene(menu, editor, LeavingScene::To::Quit);
@@ -506,7 +514,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
             }
             editor.setArmAhead(armSlidersMoved(session, arm));
             editor.finishBackgroundWork();
-            if (savingByKey && !editor.isBusy() && !menu.savesWhenArmsAreThereAs) {
+            if (savingByKey && !editor.isBusy()) {
                 // What the editor says is only on the pages where the world is built.
                 if (!scenePageIsShown(menu)) toast = {editor.notice.text, frameStart + kToastSeconds};
                 savingByKey = false;

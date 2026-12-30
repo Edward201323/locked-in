@@ -12,8 +12,6 @@
 #include "../control_part.h"
 namespace {
 
-const char* const kSavesOnceStill = "The world is saved as soon as its arm stands still.";
-
 std::string rateText(const Readings& readings) {
     char text[64];
     std::snprintf(text, sizeof text, "%.0f samples a second", readings.samplesPerSecond);
@@ -74,7 +72,6 @@ std::string deletingWorldQuestion(const WorldsState& worlds, const SceneEditor& 
 }
 
 std::optional<Notice> scenePageNews(const MenuState& menu, const SceneEditor& editor) {
-    if (menu.savesWhenArmsAreThereAs) return Notice{kSavesOnceStill, false};
     if (editor.isBusy()) return Notice{editor.busyWith(), false};
     if (!menu.build.numberProblem.empty()) return Notice{menu.build.numberProblem, true};
     if (!editor.notice.text.empty()) return editor.notice;

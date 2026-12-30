@@ -518,6 +518,45 @@ def leaves_when_the_arm_is_there(c, root, port):
         c(f"{how} changes nothing: it waits, saves and quits", "waits" in run.states and "later" not in run.states and abs(pan - R.pose(there_free)[0]) < 0.5, (list(run.states), pan))
 
 
+def a_repeated_touch_never_starts_the_motors(c, root, port):
+    for width, height in SIZES:
+        folder = M.make_folder(root, f"repeat-{width}", {})
+        args = M.STUDIO + ["--size", width, height]
+        begin = ["wait 0.3", "click-on SO-101", "click-on Real arm", "tick Move the real arm", f"wheel {width - 230} {height - 200} -12", "wait 0.1", "state sliders"]
+        click = f"click {width - 200} 249"
+        run = M.simulate(folder, port, [*begin, click, "wait 0.2", click, "wait 0.8", "state again", "quit"], args)
+        c.ran_clean(run)
+        lift = written(run["sliders"], "Shoulder lift")
+        c(f"{width}: the pointer is on Shoulder lift", len(lift) == 1 and lift[0].top < 249 < lift[0].bottom, lift)
+        again = run["again"]
+        c(f"{width}: clicking there again leaves the question open and the motors off",
+          (again["page"], again["motors_on"], again["source"]) == ("ConfirmEdit", "0", "None"), (again["page"], again["source"]))
+        switch = written(again, "Switch the motors on")
+        if not c(f"{width}: the switch is in sight and away from the click", len(switch) == 1 and switch[0].bottom < height and abs((switch[0].top + switch[0].bottom) / 2 - 249) > 20, switch): continue
+        at = switch[0]
+        confirm = f"click {(at.left + at.right) / 2:.0f} {(at.top + at.bottom) / 2:.0f}"
+        run = M.simulate(folder, port, [*begin, click, click, "wait 0.6", "state twice", confirm, "wait-for motors_on 1 10", "state on",
+                                        "click-on Stop: back to rest", "wait-for source None 30", "quit"], args)
+        c.ran_clean(run)
+        c(f"{width}: only a separate click on the switch starts the pretend motors", (run["twice"]["motors_on"], run["on"]["motors_on"]) == ("0", "1"), run["twice"]["status"])
+
+        elbow = f"click {width - 200} 283"
+        run = M.simulate(folder, port, [*begin, elbow, "key tab", "wait 0.2", "key tab", "wait 0.2", elbow, "wait 0.6", "state back", "quit"], args)
+        c.ran_clean(run)
+        c(f"{width}: after the question moves out over the view and back the same click still cannot confirm",
+          (run["back"]["page"], run["back"]["motors_on"]) == ("ConfirmEdit", "0"), run["back"]["status"])
+
+        folder = M.make_folder(root, f"repeat-ball-play-{width}", {"wave": M.wave(4)})
+        play = f"click {width - 300} 36"
+        run = M.simulate(folder, port, ["wait 0.3", *M.OPEN_REAL_ARM, "tick Move the real arm", "state ready", "dragball 0 0", "wait 1.5", "dragball 0 0", "wait 1.5", "state ball",
+                                        "key esc", *M.plays("wave"), play, "wait 0.6", play, "wait 0.3", "state play", "quit"], args)
+        c.ran_clean(run)
+        c(f"{width}: touching the ball twice only asks", (run["ball"]["page"], run["ball"]["motors_on"], run["ball"]["arm_pose"]) ==
+          ("ConfirmEdit", "0", run["ready"]["arm_pose"]), run["ball"]["status"])
+        c(f"{width}: pressing Play twice only asks", (run["play"]["page"], run["play"]["motors_on"], run["play"]["physics"]) ==
+          ("ConfirmArmPlayback", "0", "off"), run["play"]["status"])
+
+
 def cancel_stays_in_its_place(c, root, port):
     """The world is recorded, and that ends while it is asked whether the motors may go on, here pretend ones. The question stays where it is then: a click where
     Cancel was must never be one on the button that switches them on."""
@@ -571,6 +610,76 @@ def saves_an_arm_that_is_there(c, root, port):
     run = M.simulate(folder, port, [*Y.open_scene("mine"), *M.PICK_ARM, "wait 0.1", "slide Shoulder pan 0.95", "click-on Save", "wait 0.1", "click-on World", "click-on other", "click-on Open", "wait 0.1", "click-on Do not save", "wait 0.2", M.READ, "wait 5", "state left", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("who leaves without saving before the arm is there changes neither world", run["left"]["scene"] == "other" and before == {name: file.read_bytes() for name, file in files.items()}, run["left"]["scene"])
+
+
+def physics_waits_for_save(c, root, port):
+    ways = {"Home": ["click-on Save"], "World": ["click-on World", "click-on Save"], "Cmd-S": ["key cmd-s"]}
+    args = M.STUDIO + ["--size", 900, 600]
+    for how, action in (("Home", "click-on Play physics"), ("World", "click-on Play physics"), ("Cmd-S", "step"), ("Cmd-S", "key space"),
+                        ("Home", "click-on Record the world"), ("Cmd-S", "click-on Grab")):
+        folder = M.make_folder(root, f"wait-{how}-{action.replace(' ', '-')}", {})
+        start, pick = ["wait 0.3"], []
+        if action == "click-on Grab":
+            Y.write_scene(folder, "world-01", [Y.part("cube", "box", (0.03,) * 3, (0.2, 0.0, Y.TABLE_TOP))])
+            start, pick = Y.open_scene("world-01"), ["click-on cube"]
+        run = M.simulate(folder, port, [*start, "click-on SO-101", "slide Shoulder pan 1", *ways[how], "wait 0.1", *pick, "state waiting", action,
+                                        "wait 0.2", "state tried", M.READ, "wait 0.2", "state saved", "quit"], args)
+        c.ran_clean(run)
+        what = f"{how}, then {action}"
+        waiting, tried, saved = (run[name] for name in ("waiting", "tried", "saved"))
+        c(f"{what}: Save was waiting for the arm", waiting["chosen_moving"] == waiting["scene_busy"] == "1" and R.pose(waiting)[0] < 90, waiting["status"])
+        if pick: c(f"{what}: the arm could otherwise grab the cube", waiting["grab_why_not"] == "", waiting["grab_why_not"])
+        c(f"{what}: the arm goes on without starting physics, a recording or a grab",
+          (tried["physics"], tried["world_is_recorded"], tried["grab_at_work"], tried["chosen_moving"], tried["scene_busy"]) == ("off", "", "0", "1", "1"), (tried["physics"], tried["status"]))
+        c(f"{what}: the world is saved", (saved["scene"], saved["scene_unsaved"], saved["chosen_moving"]) == ("world-01", "0", "0"), saved["status"])
+        opened = M.simulate(folder, port, [*Y.open_scene("world-01"), "state opened", "quit"], args)
+        c.ran_clean(opened)
+        c.near(f"{what}: a fresh run finds the arm at 110 degrees", R.pose(opened["opened"])[0], 110, 0.1)
+
+    folder = M.make_folder(root, "save-at-table", {})
+    Y.write_scene(folder, "mine", [])
+    run = M.simulate(folder, port, [*Y.open_scene("mine"), "click-on SO-101", "slide Elbow 0.3", "wait-for chosen_moving 0 20", "state before",
+                                    "slide Shoulder lift 1", "key cmd-s", "state waits", "click-on Play physics", M.READ, "state stopped", "quit"], args)
+    c.ran_clean(run)
+    stopped = run["stopped"]
+    c("Save waits even on the way to the table", run["waits"]["scene_busy"] == run["waits"]["chosen_moving"] == "1", run["waits"]["status"])
+    c("it finishes at the table with physics off", (stopped["physics"], stopped["chosen_moving"], stopped["scene_unsaved"]) == ("off", "0", "0")
+      and R.pose(run["before"])[1] + 10 < R.pose(stopped)[1] < 95, R.pose(stopped))
+    opened = M.simulate(folder, port, [*Y.open_scene("mine"), "state opened", "quit"], args)
+    c.ran_clean(opened)
+    c("it opens where the table stopped the arm", A.apart(R.pose(opened["opened"]), R.pose(stopped)) < 0.5, R.pose(opened["opened"]))
+
+
+def renaming_does_not_cancel_save(c, root, port):
+    folder = M.make_folder(root, "rename-during-save", {})
+    args = M.STUDIO + ["--size", 900, 600]
+    rename = ["click-on Rename", "type ^Two", "key enter"]
+    run = M.simulate(folder, port, ["wait 0.3", *M.save_as("One"), "click-on SO-101", "click-on Red", "slide Shoulder pan 1", "key cmd-s",
+                                    "click-on World", "click-on One", "state waiting", *rename, "wait-for chosen_moving 0 20", M.READ, "state saved", *rename, "wait 0.2", "state renamed", "quit"], args)
+    c.ran_clean(run)
+    waiting, saved, renamed = (run[name] for name in ("waiting", "saved", "renamed"))
+    c("Rename was tried during the save", waiting["scene_busy"] == waiting["chosen_moving"] == "1", waiting["status"])
+    c("Rename waits until One is saved", (saved["scene"], saved["scene_unsaved"]) == ("One", "0"), (saved["scene"], saved["status"]))
+    c("then it can be renamed", (renamed["scene"], renamed["scene_unsaved"]) == ("Two", "0"), renamed["status"])
+    opened = M.simulate(folder, port, [*Y.open_scene("Two"), "state opened", "quit"], args)
+    c.ran_clean(opened)
+    arm = M.things(opened["opened"])["SO-101"]
+    c("Two opens with the red arm", arm.color == M.things(waiting)["SO-101"].color and not arm.is_plain, arm.color)
+    c.near("... at 110 degrees", R.pose(opened["opened"])[0], 110, 0.1)
+
+
+def gripper_after_the_motors_stop(c, root, port):
+    folder = M.make_folder(root, "gripper-after-stop", {})
+    run = M.simulate(folder, port, [
+        "wait 0.3", *M.OPEN_REAL_ARM, "tick Move the real arm", "slide Shoulder pan 0.7", "click-on Switch the motors on", "wait 0.9", "state on",
+        "click-on Stop: back to rest", "wait 1.3", "wait-for source None 20", "untick Move the real arm", "state off", "slide Gripper 0.3", "wait 0.1", "state trying",
+        "wait-for chosen_moving 0 10", "state opened", "quit"], M.STUDIO + ["--size", 1280, 800])
+    c.ran_clean(run)
+    off, opened = run["off"], run["opened"]
+    c("the pretend motors ran and returned to rest", (run["on"]["motors_on"], off["back_at_rest"], off["motors_on"], off["with_real_arm"]) == ("1", "1", "0", "0"), off["status"])
+    c("the gripper moves without a table warning", run["trying"]["toast"] != "The table is in the way" and R.pose(run["trying"])[5] > R.pose(off)[5], run["trying"]["toast"])
+    c.near("the gripper reaches 30 percent without another trip to rest", R.pose(opened)[5], 0.3, 0.001)
+    c("the arm stays clear of the table", all(M.number(run[name], "arm_depth") <= 0 for name in ("off", "trying", "opened")), [run[name]["arm_depth"] for name in ("off", "trying", "opened")])
 
 
 def says_which_and_what(c, root, port):
@@ -671,7 +780,8 @@ def nothing_is_out_of_reach(c, root, port):
         c(f"{name}: all of it is there", not missing, (missing, M.controls(run[name])))
 
 
-SCENARIOS = [saves_the_arm_as_shown, records_beside_the_real_arm, pauses_only_physics, leaves_when_the_arm_is_there, cancel_stays_in_its_place, saves_an_arm_that_is_there, says_which_and_what, no_is_no_with_the_motors_on, keeps_the_grip, saves_what_is_open, two_clicks_are_for_one_button, always_within_reach, the_question_is_about_what_is_there, as_slow_as_the_world, four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
+SCENARIOS = [a_repeated_touch_never_starts_the_motors, physics_waits_for_save, renaming_does_not_cancel_save, gripper_after_the_motors_stop,
+             saves_the_arm_as_shown, records_beside_the_real_arm, pauses_only_physics, leaves_when_the_arm_is_there, cancel_stays_in_its_place, saves_an_arm_that_is_there, says_which_and_what, no_is_no_with_the_motors_on, keeps_the_grip, saves_what_is_open, two_clicks_are_for_one_button, always_within_reach, the_question_is_about_what_is_there, as_slow_as_the_world, four_pages, nothing_is_out_of_reach, beside_play, under_more, next_free_name, beside_the_thing, keeps_how_it_ended, sliders_lead_and_change_nothing, first_touch_only_asks, recorded_here_plays_there]
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ void drawServos(Column& column, PageContext& context) {
     const std::vector<double> motorLoads = controls.physics.motorLoadsOf(hand.chosen()->id);
     const std::optional<int> picked = pickedJoint(menu, controls.editor);
     const bool usable = hand.slidersUsable();
-    const Pose shown = usable ? sliders.goal : hand.pose();
+    const Pose shown = usable || controls.editor.waitingToSave() ? sliders.goal : hand.pose();
     std::optional<Pose> wanted;
     for (int k = 0; k < kJointCount; ++k) {
         ServoShown servo = servoShown(sliders, k, shown[k]);
@@ -173,7 +173,7 @@ void drawWhatTheArmCanDo(Column& column, PageContext& context) {
     const std::string whyNot = grabber.whyNot(menu.moveRealArm);
     const bool canGrab = whyNot.empty() && (controls.physics.isOn() || !controls.editor.isBusy());
     const bool isMovedOnScreen = hand.movedBy() == ArmInHand::MovedBy::Job || hand.movedBy() == ArmInHand::MovedBy::Placing;
-    const bool canRest = isMovedOnScreen && !(menu.moveRealArm && robot.followsArm);
+    const bool canRest = isMovedOnScreen && hand.slidersUsable() && !(menu.moveRealArm && robot.followsArm);
     NamedButton grab{"Grab a thing", {ButtonKind::Plain, canGrab}};
     grab.look.saysWhyNot = !whyNot.empty();
     if (grabber.isAtWork()) grab = {"Stop grabbing", {ButtonKind::Stop, true}};
@@ -266,7 +266,7 @@ void drawRealArmSection(Column& column, PageContext& context) {
     ArmSession& session = context.session;
     const WorldPlayer& player = context.sceneControls.player;
     const bool isFollowed = session.source == Source::LiveArm;
-    const bool isFree = !mustBeFinishedFirst(currentTask(menu, session)) && !player.isShown();
+    const bool isFree = !mustBeFinishedFirst(currentTask(menu, session)) && !player.isShown() && !context.sceneControls.editor.waitingToSave();
     if (!session.motorsOn()) {
         column.note(context.menu.realArmIsPluggedIn ? "Its motors are off. You can move it by hand." : "Plug in its cable and its power to use it.");
         column.y += 10;

@@ -83,6 +83,7 @@ void pressPause(ArmSession& session, SceneControls& controls) {
 }
 
 void pressStep(SceneControls& controls) {
+    if (!controls.physics.isOn() && controls.editor.isBusy()) return;
     controls.editor.editsEnded();
     controls.editor.notice = {};
     controls.physics.step(controls.editor.layout());

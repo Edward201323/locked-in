@@ -120,9 +120,9 @@ struct MenuState {
     bool moveRealArm = false;
     bool realArmIsPluggedIn = false;
     std::string recordingForRealArm;
-    std::optional<double> gapAboveMotorsButton;
+    double pressY = 0;
+    double motorQuestionPressY = 0;
     double motorQuestionTop = 0;
-    std::optional<std::string> savesWhenArmsAreThereAs;
     ListScroll recordingScroll;
     BuildState build;
     ToolInHand inHand;

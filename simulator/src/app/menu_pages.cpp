@@ -34,18 +34,23 @@ void drawSupply(Column& column, const MotorRun& motors) {
     column.y += kHeight + kGap;
 }
 
-void drawMotorQuestion(Column& column, MenuState& menu, ArmSession& session, SceneEditor& editor) {
+void drawMotorQuestion(Column& column, PageContext& context) {
     const double kUsualGap = 64;
+    MenuState& menu = context.menu;
+    ArmSession& session = context.session;
+    SceneEditor& editor = context.sceneControls.editor;
     const bool driving = menu.page == Page::ConfirmDriveArm;
     column.y = menu.motorQuestionTop = std::max(menu.motorQuestionTop, column.y);
     if (column.tallButton("Cancel", {ButtonKind::Main, true, theme::bigTextSize, "Cancel (Esc)"})) menu.page = Page::Main;
-    const double top = column.y - kGap;
-    if (!menu.gapAboveMotorsButton) {
-        const bool isUnderMouse = column.ui.hovering(column.left, top + kUsualGap - kButtonHeight, column.width, 3 * kButtonHeight);
-        menu.gapAboveMotorsButton = isUnderMouse ? kUsualGap + 3 * kButtonHeight : kUsualGap;
-    }
-    column.y = top + *menu.gapAboveMotorsButton;
-    if (!column.wideButton(driving ? "Switch the motors on" : "Switch the motors on and play")) return;
+    const double first = column.y;
+    const double last = context.frame.view.height - kButtonHeight - kSectionGap;
+    const double clearance = std::clamp((last - first - kButtonHeight) / 2, kGap, kButtonHeight);
+    const double above = menu.motorQuestionPressY - kButtonHeight - clearance;
+    const double below = menu.motorQuestionPressY + clearance;
+    column.y = std::max(first, std::min(first - kGap + kUsualGap, last));
+    if (column.y > above && column.y < below) column.y = below <= last || above < first ? below : above;
+    const char* const action = driving ? "Switch the motors on" : "Switch the motors on and play";
+    if (!column.wideButton(action, ButtonKind::Plain, !editor.waitingToSave())) return;
     menu.page = Page::Main;
     if (const Part* const arm = editor.layout().arm()) editor.select(arm->id);
     if (driving) {
@@ -90,7 +95,7 @@ void drawTaskButtons(Column& column, PageContext& context) {
             if (column.tallButton("Stop: back to rest", {ButtonKind::Stop, true, theme::bigTextSize, "Stop: back to rest (Esc)"})) session.sendRealArmToRest();
             return;
         case Task::ConfirmMotors:
-            return drawMotorQuestion(column, menu, session, context.sceneControls.editor);
+            return drawMotorQuestion(column, context);
         case Task::ConfirmDelete:
             return drawDeleteRecordingQuestion(column, context);
         case Task::ConfirmDeleteWorld:

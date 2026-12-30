@@ -11,6 +11,7 @@
 
 #include "../png.h"
 #include "part_handles.h"
+#include "playing.h"
 
 namespace {
 
@@ -145,7 +146,7 @@ bool pressKey(StepRun& run, const std::string& name) {
 }
 
 bool stepPhysics(StepRun& run, const std::string&) {
-    run.handles.physics.step(run.handles.state.editor.layout());
+    pressStep(run.handles.controls);
     return true;
 }
 

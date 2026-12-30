@@ -130,6 +130,7 @@ ArmInHand::MovedBy ArmInHand::movedBy() const {
 
 bool ArmInHand::slidersUsable() const {
     const MovedBy by = movedBy();
+    if (by == MovedBy::Placing && editor_.waitingToSave()) return false;
     return by == MovedBy::Session ? session_.slidersUsable() : by != MovedBy::Nothing;
 }
 
