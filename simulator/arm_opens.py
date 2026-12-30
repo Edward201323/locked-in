@@ -12,10 +12,10 @@ sys.path[:0] = [str(HERE), str(HERE / "tests")]
 import arm_torques  # noqa: E402
 import check_fk  # noqa: E402
 
-WALL = 0.004
+WALL_THICKNESS = 0.004
 HANDLE_BAR_FROM_EDGE, HANDLE_BAR_FROM_FACE = 0.010, 0.030
 TABLE_TOP_BELOW_ARM_ORIGIN = -0.0024
-SHOULDER = 0.0388
+SHOULDER_X = 0.0388
 BETWEEN_FINGERTIPS_IN_GRIPPER = np.array([-0.003, 0, -0.092])
 FULL_TORQUE_LAG_DEGREES = 10
 STALL_TORQUES_AT_4_87_VOLTS = [1.83, 2.51, 1.83, 1.23, 1.23]
@@ -24,7 +24,7 @@ GRIPPER_AROUND_BAR, GRIPPER_ON_BAR = 0.245, 0.0245
 STOPS_BEFORE_HANDLE = 0.05
 GAP_TO_FIXED_FINGER_WHILE_OPEN = 0.006
 RAISED_LIFT_ELBOW_WRIST = (-50, 70, 30)
-SECONDS = dict(go=1.6, reach=1.0, close=0.6, pull=2.0, let_go=0.4, back=0.8)
+STEP_SECONDS = dict(go=1.6, reach=1.0, close=0.6, pull=2.0, let_go=0.4, back=0.8)
 SAMPLES_PER_SECOND = 50
 FIRST_SAMPLE_SECONDS = 1000
 
@@ -54,13 +54,13 @@ class Thing:
             return np.array([-width / 2 - HANDLE_BAR_FROM_FACE - opened, 0, 0]), np.array([0, 1, 0])
         if self.shape == "cabinet_with_door":
             handle_side = 1 if self.hinge == "right" else -1
-            hinge = np.array([-width / 2 + WALL, -handle_side * depth / 2, 0])
+            hinge = np.array([-width / 2 + WALL_THICKNESS, -handle_side * depth / 2, 0])
             bar_when_shut = np.array(
                 [-width / 2 - HANDLE_BAR_FROM_FACE, handle_side * (depth / 2 - HANDLE_BAR_FROM_EDGE), 0]
             )
             swing = Rotation.from_euler("z", handle_side * opened, degrees=True)
             return hinge + swing.apply(bar_when_shut - hinge), np.array([0, 0, 1])
-        hinge = np.array([width / 2, 0, height / 2 - WALL])
+        hinge = np.array([width / 2, 0, height / 2 - WALL_THICKNESS])
         bar_when_shut = np.array([-width / 2 + HANDLE_BAR_FROM_EDGE, 0, height / 2 + HANDLE_BAR_FROM_FACE])
         swing = Rotation.from_euler("y", opened, degrees=True)
         return hinge + swing.apply(bar_when_shut - hinge), np.array([0, 1, 0])
@@ -77,8 +77,8 @@ def where_handle_is(shape: str, size, handle_at, turn: float, hinge: str = "righ
     return float(handle_at[0] - handle_from_middle[0]), float(handle_at[1] - handle_from_middle[1])
 
 
-def fingers(pose) -> tuple:
-    gripper = check_fk.expected([*pose, GRIPPER_AROUND_BAR])["gripper_link"]
+def fingertip_frame(pose) -> tuple:
+    gripper = check_fk.link_poses([*pose, GRIPPER_AROUND_BAR])["gripper_link"]
     rotation = gripper[:3, :3]
     between_tips = gripper[:3, 3] + rotation @ BETWEEN_FINGERTIPS_IN_GRIPPER
     pointing, opening_direction = -gripper[:3, 2], gripper[:3, 0]
@@ -96,7 +96,7 @@ def pose_at_handle(thing: Thing, opened: float, distance_before: float, gripper:
     )
 
     def errors(pose):
-        between_tips, pointing, opening_direction = fingers(pose)
+        between_tips, pointing, opening_direction = fingertip_frame(pose)
         distance = between_tips + opening_direction * gap_to_fixed_finger + pointing * distance_before - bar
         tilt_error = math.asin(max(-1, min(1, pointing[2]))) - tilt
         return [*(10 * distance), tilt_error, opening_direction @ along_bar]
@@ -116,7 +116,7 @@ def motor_goals(pose, gripper: float, force_by_fingers=None) -> list[float]:
         for joint in range(5):
             turned = list(pose)
             turned[joint] += tiny_turn
-            fingers_moved = fingers(turned)[0] - fingers(pose)[0]
+            fingers_moved = fingertip_frame(turned)[0] - fingertip_frame(pose)[0]
             torques[joint] += force_by_fingers @ fingers_moved / math.radians(tiny_turn)
     goals = [
         value + FULL_TORQUE_LAG_DEGREES * torque / stall_torque
@@ -150,7 +150,7 @@ def opening(things: list, rest: list[float], before: float = 0.5, *, by_hand: bo
     for thing in things:
         begin = poses[-1]
         bar, _ = thing.handle_bar(0)
-        pan_to_bar = -math.degrees(math.atan2(bar[1], bar[0] - SHOULDER))
+        pan_to_bar = -math.degrees(math.atan2(bar[1], bar[0] - SHOULDER_X))
         pose = pose_at_handle(
             thing, 0, STOPS_BEFORE_HANDLE, GRIPPER_AROUND_BAR, [pan_to_bar, 0, 20, 20, thing.first_guess_of_wrist_roll]
         )
@@ -158,8 +158,8 @@ def opening(things: list, rest: list[float], before: float = 0.5, *, by_hand: bo
         raised_clear_of_opened_things = [
             (begin[0] + before_handle[0]) / 2, *RAISED_LIFT_ELBOW_WRIST, before_handle[4], GRIPPER_AROUND_BAR,
         ]
-        move(SECONDS["go"] / 2, lambda share: between(begin, raised_clear_of_opened_things, share))
-        move(SECONDS["go"] / 2, lambda share: between(raised_clear_of_opened_things, before_handle, share))
+        move(STEP_SECONDS["go"] / 2, lambda share: between(begin, raised_clear_of_opened_things, share))
+        move(STEP_SECONDS["go"] / 2, lambda share: between(raised_clear_of_opened_things, before_handle, share))
 
         def follow_handle(opened, distance_before, gripper, force_by_fingers=None):
             nonlocal pose
@@ -176,12 +176,12 @@ def opening(things: list, rest: list[float], before: float = 0.5, *, by_hand: bo
         def open_gripper(share):
             return follow_handle(thing.opens, 0, GRIPPER_ON_BAR + (GRIPPER_AROUND_BAR - GRIPPER_ON_BAR) * share)
 
-        move(SECONDS["reach"], lambda share: follow_handle(0, STOPS_BEFORE_HANDLE * (1 - share), GRIPPER_AROUND_BAR))
-        move(SECONDS["close"], close_gripper)
-        move(SECONDS["pull"], pull_open)
-        move(SECONDS["let_go"], open_gripper)
+        move(STEP_SECONDS["reach"], lambda share: follow_handle(0, STOPS_BEFORE_HANDLE * (1 - share), GRIPPER_AROUND_BAR))
+        move(STEP_SECONDS["close"], close_gripper)
+        move(STEP_SECONDS["pull"], pull_open)
+        move(STEP_SECONDS["let_go"], open_gripper)
         let_go_seconds.append(len(poses) / SAMPLES_PER_SECOND)
-        move(SECONDS["back"], lambda share: follow_handle(thing.opens, STOPS_BEFORE_HANDLE * share, GRIPPER_AROUND_BAR))
+        move(STEP_SECONDS["back"], lambda share: follow_handle(thing.opens, STOPS_BEFORE_HANDLE * share, GRIPPER_AROUND_BAR))
 
     return samples_of(poses, [0] * 5 if by_hand else LAG_SECONDS), let_go_seconds
 

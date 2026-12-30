@@ -473,7 +473,7 @@ WORLDS = [
 
 
 def typed_pose(spot: int) -> list[str]:
-    (x, y), turn = arm_uses.spot(*SPOTS_AROUND_ARM[spot])
+    (x, y), turn = arm_uses.place_from_shoulder(*SPOTS_AROUND_ARM[spot])
     return [
         *type_in("Part up", "50"), *type_in("Turn about Z", f"{turn:.0f}"), *type_in("Part X", f"{100 * x:.1f}"),
         *type_in("Part Y", f"{100 * y:.1f}"), "click-on Put down",
@@ -493,7 +493,7 @@ def placed_pose(state: dict, name: str) -> arm_uses.Control:
 
 def recording_for(state: dict, turn: float) -> tuple:
     button, switch, knob = (placed_pose(state, name) for name in TILES.values())
-    return arm_uses.using([
+    return arm_uses.recording_of([
         (button, arm_uses.press(button)),
         (switch, arm_uses.flip(switch, not settings(state)[SWITCH].is_on)),
         (knob, arm_uses.turn(knob, turn)),
@@ -533,7 +533,7 @@ def check_the_arm_uses(check, root, port, which: int):
         (saved["inside_each_other"], saved["status"]),
     )
     for name, spot in zip(TILES.values(), world["spots"]):
-        (x, y), turn = arm_uses.spot(*SPOTS_AROUND_ARM[spot])
+        (x, y), turn = arm_uses.place_from_shoulder(*SPOTS_AROUND_ARM[spot])
         part = things(saved)[name]
         check(
             f"{name}: it stands where that was typed",

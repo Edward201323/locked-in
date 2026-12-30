@@ -89,12 +89,12 @@ def stacking() -> str:
 
 def open_things() -> str:
     sys.path[:0] = [str(HERE.parent)]
-    from arm_opens import SHOULDER, where_handle_is
+    from arm_opens import SHOULDER_X, where_handle_is
     box, cabinet, drawers = (0.12, 0.12, 0.08), (0.12, 0.12, 0.10), (0.11, 0.12, 0.10)
 
     def at(shape, size, line, away, aside, turn):
         c, s = math.cos(math.radians(line)), math.sin(math.radians(line))
-        return where_handle_is(shape, size, (SHOULDER + away * c - aside * s, away * s + aside * c), turn)
+        return where_handle_is(shape, size, (SHOULDER_X + away * c - aside * s, away * s + aside * c), turn)
     lid, door, drawer = at("box_with_lid", box, -30, 0.18, -0.18, 60), at("cabinet_with_door", cabinet, 40, 0.32, 0.15, 40), at("cabinet_with_drawer", drawers, 0, 0.31, 0, 0)
     box_floor_thickness = 0.004
     return world((-0.36, -0.74, 0.62), (0.22, 0.0, 0.03), [

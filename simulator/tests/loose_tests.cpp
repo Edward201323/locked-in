@@ -100,7 +100,7 @@ struct Tumbler {
     double widestHingeGap() const {
         double widest = 0;
         for (const HingePlan& plan : plans) {
-            const Pose a = world.pose(plan.bodyA) * plan.inA, b = world.pose(plan.bodyB) * plan.inB;
+            const Pose a = world.pose(plan.bodyA) * plan.hingeInA, b = world.pose(plan.bodyB) * plan.hingeInB;
             const double apart = length(a.position - b.position);
             const double tilted = length(cross(mat3Of(a.turn).z, mat3Of(b.turn).z));
             widest = std::max({widest, apart, tilted});
@@ -127,8 +127,8 @@ private:
             HingePlan hinge;
             hinge.bodyA = parent;
             hinge.bodyB = add(rod);
-            hinge.inA = {placeOnParent, turnAlong({0, 0, side < 0 ? M_PI : 0}) * axisTurn};
-            hinge.inB = {{}, axisTurn};
+            hinge.hingeInA = {placeOnParent, turnAlong({0, 0, side < 0 ? M_PI : 0}) * axisTurn};
+            hinge.hingeInB = {{}, axisTurn};
             hinge.angle = 0.4 + 0.3 * i;
             hinge.speed = jointSpeed * (side + i);
             CHECK(world.addHinge(hinge) == static_cast<int>(plans.size()));
@@ -198,7 +198,7 @@ void testWheelTurnsItsBase() {
         HingePlan axle;
         axle.bodyA = world.add(base);
         axle.bodyB = world.add(wheel);
-        axle.inA.position = {0, 0, 0.03};
+        axle.hingeInA.position = {0, 0, 0.03};
         axle.motor = someMotor();
         const int hinge = world.addHinge(axle);
         world.setGoal(hinge, {1, 0});
@@ -252,8 +252,8 @@ void testPendulumOnCart() {
         HingePlan pin;
         pin.bodyA = world.add(cart);
         pin.bodyB = world.add(rod);
-        pin.inA.turn = kHingeAboutY;
-        pin.inB.turn = kHingeAboutY;
+        pin.hingeInA.turn = kHingeAboutY;
+        pin.hingeInB.turn = kHingeAboutY;
         pin.angle = 0.05;
         const int hinge = world.addHinge(pin);
 
@@ -280,8 +280,8 @@ void testSleeperOnHeldBase() {
     HingePlan pin;
     pin.bodyA = base;
     pin.bodyB = rod;
-    pin.inA = {{0.15, 0, 0.1}, kHingeAboutY};
-    pin.inB = {{0, 0, 0.05}, kHingeAboutY};
+    pin.hingeInA = {{0.15, 0, 0.1}, kHingeAboutY};
+    pin.hingeInB = {{0, 0, 0.05}, kHingeAboutY};
     world.addHinge(pin);
     const int lying = world.add(bodyOf(box({0.05, 0.05, 0.05}), {{0, 0, 0.125}, {}}));
     stepFor(world, 20);
@@ -328,7 +328,7 @@ std::vector<BodyWithMass> bodiesWithMassOf(const ArmInWorld& arm) {
     std::map<int, Mass> masses;
     for (size_t link = 0; link < robot.links.size(); ++link) {
         Mass& mass = masses[arm.bodyOfLink[link]];
-        if (robot.links[link].mass.kg > 0) mass = together(mass, movedBy(robot.links[link].mass, linkInBody[link]));
+        if (robot.links[link].mass.kg > 0) mass = combined(mass, movedBy(robot.links[link].mass, linkInBody[link]));
     }
     std::vector<BodyWithMass> bodies;
     for (const auto& [body, mass] : masses) bodies.push_back({body, mass});
@@ -419,7 +419,7 @@ void checkStandsStill(const std::vector<double>& degrees, bool letsThingsSleep) 
     const Pose end = scene.world.pose(scene.arm.base);
     const double movedAtFirst = length(settled.position - armFiles().onFloor.position);
     const double creptMetres = length(end.position - settled.position);
-    const double creptRadians = length(wayBetween(settled.turn, end.turn));
+    const double creptRadians = length(rotationVectorBetween(settled.turn, end.turn));
     std::printf("      %.0f mm to spare: went %.4f mm at first, crept %.6f mm, %.1e rad, joints %.1e rad, at most %.1e m/s, asleep at %.1f s\n",
                 marginMetres * 1000, movedAtFirst * 1000, creptMetres * 1000, creptRadians, farthestJointTurn, topSpeed,
                 asleepAt);
@@ -568,7 +568,7 @@ BaseMotion baseMotionDuring(const std::vector<double>& from, const std::vector<d
         }
         scene.world.step();
         const Pose now = scene.world.pose(scene.arm.base);
-        const double moved = length(now.position - before.position), turned = length(wayBetween(before.turn, now.turn));
+        const double moved = length(now.position - before.position), turned = length(rotationVectorBetween(before.turn, now.turn));
         motion.farthestMetres = std::max(motion.farthestMetres, moved + kTurnLeverMetres * turned);
         motion.largestLeanDegrees = std::max(motion.largestLeanDegrees, leanDegrees(scene));
     }
@@ -686,7 +686,7 @@ void testHolding() {
     world.holdAt(base, armFiles().onFloor);
     const auto isInPlace = [&] {
         const Pose now = world.pose(base);
-        return length(now.position - armFiles().onFloor.position) < 1e-12 && length(wayBetween(now.turn, {})) < 1e-12;
+        return length(now.position - armFiles().onFloor.position) < 1e-12 && length(rotationVectorBetween(now.turn, {})) < 1e-12;
     };
     CHECK(isInPlace());
     for (int k = 0; k < kGripper; ++k) world.setOnPath(scene.hinge(k), true);

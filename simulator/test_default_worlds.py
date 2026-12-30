@@ -296,7 +296,7 @@ def a_block_goes_into_the_bin(check, root, port):
     high = test_play_arm.pose_beside_box(*block, side, 0.10, 10)
     over = test_play_arm.pose_beside_box(*bin_, side, 0.10, 10)
     turned = lambda pose, more: [*pose[:4], pose[4] + more, pose[5]]
-    pan = lambda at: math.degrees(math.atan2(at[1], at[0] - arm_opens.SHOULDER))
+    pan = lambda at: math.degrees(math.atan2(at[1], at[0] - arm_opens.SHOULDER_X))
     align = -(float(parts["green block"].get("turn_z")) - pan(block))
     align = (align + 45) % 90 - 45
     low, high, over = (turned(pose, align) for pose in (low, high, over))
@@ -543,10 +543,10 @@ def place_of_part(part) -> tuple[float, float]: return float(part.get("x")), flo
 
 def pose_around_sides(x: float, y: float, side: float, up: float, lean: float, turned: float) -> list[float]:
     begin = test_play_arm.pose_beside_box(x, y, side, up, lean)
-    way = math.radians(turned) + math.atan2(y, x - arm_opens.SHOULDER)
+    way = math.radians(turned) + math.atan2(y, x - arm_opens.SHOULDER_X)
 
     def off(pose):
-        links = check_fk.expected([*pose, test_play_arm.OPEN_GRIPPER])
+        links = check_fk.link_poses([*pose, test_play_arm.OPEN_GRIPPER])
         tip = links["gripper_frame_link"][:3, 3]
         opens = links["gripper_link"][:3, 0]
         ahead = -links["gripper_link"][:3, 2]
@@ -566,7 +566,7 @@ def pose_around_sides(x: float, y: float, side: float, up: float, lean: float, t
 
 def carrying(part, to, over: float, lean: float, down: float) -> list:
     at, side = place_of_part(part), float(part.get("width"))
-    pan = math.degrees(math.atan2(at[1], at[0] - arm_opens.SHOULDER))
+    pan = math.degrees(math.atan2(at[1], at[0] - arm_opens.SHOULDER_X))
     turned = 0 if part.get("shape") in ("ball", "cylinder", "cup") else (45 + float(part.get("turn_z")) - pan) % 90 - 45
     low, above, high, there, there_low = (
         pose_around_sides(*where, side, up, leans, turned)
@@ -689,9 +689,9 @@ def a_block_goes_over_the_wall(check, root, port):
 def all_dominoes_fall(check, root, port):
     name, parts = "Dominoes", parts_in_file("Dominoes")
     x, y = place_of_part(parts["domino-1"])
-    away, degrees = math.hypot(x - arm_opens.SHOULDER, y), math.degrees(math.atan2(y, x - arm_opens.SHOULDER))
+    away, degrees = math.hypot(x - arm_opens.SHOULDER_X, y), math.degrees(math.atan2(y, x - arm_opens.SHOULDER_X))
     at = lambda more, up, lean=0: pose_reaching(
-        arm_opens.SHOULDER + away * math.cos(math.radians(degrees + more)),
+        arm_opens.SHOULDER_X + away * math.cos(math.radians(degrees + more)),
         away * math.sin(math.radians(degrees + more)),
         up,
         lean,

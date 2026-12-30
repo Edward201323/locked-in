@@ -54,7 +54,7 @@ def lean_degrees_of(state: dict, name="SO-101") -> float: return places(state)[n
 
 
 def link_in_room(state: dict, link: str, key="arm_pose") -> np.ndarray:
-    return base_pose(state) @ check_fk.expected(pose_in_degrees(state, key))[link]
+    return base_pose(state) @ check_fk.link_poses(pose_in_degrees(state, key))[link]
 
 
 def is_anchored(state: dict, name="SO-101") -> bool: return materials(state)[name].is_anchored

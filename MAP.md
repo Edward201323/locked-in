@@ -149,7 +149,7 @@ Read the arm only, but open its serial port:
 Writes to the arm's servos, without moving them:
 - `calibrate_leader.py`: calibrates the arm: each joint is moved from end to end by hand. The other scripts need the calibration it saves in LeRobot's folder. The leader and the follower each have a file there.
 
-What an angle of 0 is does not change with a calibration: `MEASURED_WITH` in `stream_angles.py`, the calibration of 5 December 2026 that rest and `simulator/joint_map.txt` were measured with. How old recordings lead the real arm to the same poses after a new calibration: `on_this_arm` in `play_on_arm.py`.
+What an angle of 0 is does not change with a calibration: `REFERENCE_CALIBRATION` in `stream_angles.py`, the calibration of 5 December 2026 that rest and `simulator/joint_map.txt` were measured with. How old recordings lead the real arm to the same poses after a new calibration: `on_this_arm` in `play_on_arm.py`.
 
 No arm:
 - `record_sliders.py`: records a pretend arm posed with the sliders.

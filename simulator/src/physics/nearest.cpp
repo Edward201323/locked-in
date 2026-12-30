@@ -249,13 +249,13 @@ void keepOnly(const ConvexMix& kept, SupportPoint* corners, ConvexMix& mix) {
         mix.indices[i] = i;
     }
 }
-void placeCorners(const Corners& known, const Placed& a, const Placed& b, SupportPoint* corners) {
+void placeCorners(const StartingCorners& known, const Placed& a, const Placed& b, SupportPoint* corners) {
     for (int i = 0; i < known.count; ++i) {
         const Vec3 onA = a.position + a.turn * known.ofA[i], onB = b.position + b.turn * known.ofB[i];
         corners[i] = {onA - onB, onA, onB};
     }
 }
-void saveCorners(const SupportPoint* corners, int count, const Placed& a, const Placed& b, Corners& known) {
+void saveCorners(const SupportPoint* corners, int count, const Placed& a, const Placed& b, StartingCorners& known) {
     known.count = count;
     for (int i = 0; i < count; ++i) {
         known.ofA[i] = intoAxesOf(a.turn, corners[i].onA - a.position);
@@ -263,7 +263,7 @@ void saveCorners(const SupportPoint* corners, int count, const Placed& a, const 
     }
 }
 
-CoreGap nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double farEnough, bool isRough, Corners* known) {
+CoreGap nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double farEnough, bool isRough, StartingCorners* known) {
     const double kFineShareOfSquaredDistance = 1e-9, kRoughShareOfSquaredDistance = 1e-4, kTouchingMetres = 1e-9;
     const int kMostRounds = 64, kRoundsForTwoRound = 4;
     const double tolerance = isRough ? kRoughShareOfSquaredDistance : kFineShareOfSquaredDistance;
@@ -413,7 +413,7 @@ double gapAlong(const Placed& a, const Placed& b, Vec3 normal) {
     return dot(normal, b.farthest(normal * -1) - a.farthest(normal));
 }
 
-Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& wanted, Corners* corners) {
+Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const SearchLimits& limits, StartingCorners* corners) {
     const bool aIsFloor = a.shape->kind == Shape::Kind::Floor;
     if (aIsFloor || b.shape->kind == Shape::Kind::Floor) {
         Nearest found;
@@ -428,8 +428,8 @@ Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& want
     if (!(length(direction) > 0)) direction = {0, 0, 1};
     const double margins = a.shape->margin + b.shape->margin;
     const double betweenBalls = length(there.position) - a.shape->coreReach - b.shape->coreReach - margins;
-    if (betweenBalls > wanted.ignoredBeyond) return {normalize(there.position), betweenBalls, {}, false};
-    const CoreGap cores = nearestOfCores(here, there, direction, wanted.ignoredBeyond + margins, wanted.isLowerBoundEnough, corners);
+    if (betweenBalls > limits.ignoredBeyond) return {normalize(there.position), betweenBalls, {}, false};
+    const CoreGap cores = nearestOfCores(here, there, direction, limits.ignoredBeyond + margins, limits.isLowerBoundEnough, corners);
     if (!cores.areSeparate) {
         Nearest deep = nearestOfOverlapping(here, there, guess);
         deep.middle = deep.middle + a.position;
@@ -442,22 +442,22 @@ Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& want
     return found;
 }
 
-Placed Moving::after(double seconds) const {
+Placed MovingShape::after(double seconds) const {
     if (dot(spin, spin) == 0) return {placed.shape, placed.position + velocity * seconds, placed.turn};
     const Mat3 turned = mat3Of(turnAlong(spin * seconds));
     return {placed.shape, centre + velocity * seconds + turned * (placed.position - centre), turned * placed.turn};
 }
 
-double Moving::maxCoreSpeedFromSpin() const {
+double MovingShape::maxCoreSpeedFromSpin() const {
     return length(spin) * (length(placed.position - centre) + placed.shape->coreReach);
 }
 
-double Moving::maxCoreSpeedFromSpinAlong(Vec3 direction) const {
+double MovingShape::maxCoreSpeedFromSpinAlong(Vec3 direction) const {
     return length(cross(spin, direction)) * (length(placed.position - centre) + placed.shape->coreReach);
 }
 
-std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double gap, double seconds, const Nearest* now,
-                                      Corners* corners) {
+std::optional<double> timeUntilNearer(const MovingShape& a, const MovingShape& b, double gap, double seconds, const Nearest* now,
+                                      StartingCorners* corners) {
     const int kMostRounds = 40;
     const double closeEnough = 0.1 * std::fabs(gap);
     const double fastest = length(a.velocity - b.velocity) + a.maxCoreSpeedFromSpin() + b.maxCoreSpeedFromSpin();
@@ -479,7 +479,7 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
     return time;
 }
 
-double timeOfMeeting(const Moving& a, const Moving& b, double gap, double seconds, const Nearest& now, Corners& corners) {
+double timeOfMeeting(const MovingShape& a, const MovingShape& b, double gap, double seconds, const Nearest& now, StartingCorners& corners) {
     struct Moment {
         double time, gap, openingSpeed;
         Vec3 normal;

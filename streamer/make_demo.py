@@ -7,7 +7,7 @@ import sys
 from typing import NamedTuple
 
 from play_on_arm import at_rest, limits, rest_pose, to_angles, to_ticks
-from stream_angles import GRIPPER_DEGREES, JOINTS, MEASURED_WITH, RECORDINGS, format_sample, recording_header
+from stream_angles import GRIPPER_DEGREES, JOINTS, REFERENCE_CALIBRATION, RECORDINGS, format_sample, recording_header
 
 NAME = "demo"
 HZ = 120
@@ -196,7 +196,7 @@ def check_table(path: pathlib.Path) -> int:
 
 
 def main() -> int:
-    calibration = MEASURED_WITH
+    calibration = REFERENCE_CALIBRATION
     rest = to_angles(rest_pose(calibration), calibration)
     lows, highs = limits(calibration)
     samples = smooth(samples_within_speed(to_knots(rest, lows, highs)))

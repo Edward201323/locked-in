@@ -322,7 +322,7 @@ struct ThingUnderLid {
         thing = world.add(bodyOf(shape, {at, randomTurn(random)}, physicsOf(kWood)));
     }
     Vec3 positionInLid() const {
-        return (opposite(world.pose(lid)) * world.pose(thing)).position - lidMiddle;
+        return (inverseOf(world.pose(lid)) * world.pose(thing)).position - lidMiddle;
     }
     bool isNearSomethingOrAboveLid() const {
         const int thingPiece = world.pieceCount() - 1;

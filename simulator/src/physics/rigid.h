@@ -24,7 +24,7 @@ inline Quat operator*(Quat a, Quat b) {
     return {a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
             a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w};
 }
-inline Quat opposite(Quat q) { return {q.w, -q.x, -q.y, -q.z}; }
+inline Quat inverseOf(Quat q) { return {q.w, -q.x, -q.y, -q.z}; }
 inline Quat normalized(Quat q) {
     const double scale = 1 / std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
     return {q.w * scale, q.x * scale, q.y * scale, q.z * scale};
@@ -41,7 +41,7 @@ inline Quat turnAlong(Vec3 way) {
     const double scale = angle > 1e-6 ? std::sin(angle / 2) / angle : 0.5 - angle * angle / 48;
     return {std::cos(angle / 2), way.x * scale, way.y * scale, way.z * scale};
 }
-Vec3 wayBetween(Quat from, Quat to);
+Vec3 rotationVectorBetween(Quat from, Quat to);
 
 struct Pose {
     Vec3 position;
@@ -51,8 +51,8 @@ struct Pose {
 inline Pose operator*(const Pose& a, const Pose& b) {
     return {a.position + mat3Of(a.turn) * b.position, normalized(a.turn * b.turn)};
 }
-inline Pose opposite(const Pose& pose) {
-    const Quat back = opposite(pose.turn);
+inline Pose inverseOf(const Pose& pose) {
+    const Quat back = inverseOf(pose.turn);
     return {mat3Of(back) * (pose.position * -1), back};
 }
 Pose between(const Pose& from, const Pose& to, double share);

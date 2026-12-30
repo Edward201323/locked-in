@@ -182,8 +182,8 @@ void solveFriction(const BodyPairContacts& group) {
             if (row.normalImpulse == 0 && row.frictionImpulse1 == 0 && row.frictionImpulse2 == 0) continue;
             ensureMasses(contact, group.rows + contact.firstRow, a, b);
             ++rowsWithFriction;
-            const Vec3 slidingVelocity = b.velocityAt(row.armB) - a.velocityAt(row.armA);
-            const double sliding1 = dot(slidingVelocity, contact.tangent1), sliding2 = dot(slidingVelocity, contact.tangent2);
+            const Vec3 relativeVelocity = b.velocityAt(row.armB) - a.velocityAt(row.armA);
+            const double sliding1 = dot(relativeVelocity, contact.tangent1), sliding2 = dot(relativeVelocity, contact.tangent2);
             double wanted1 = row.frictionImpulse1 - row.frictionMass11 * sliding1 - row.frictionMass12 * sliding2;
             double wanted2 = row.frictionImpulse2 - row.frictionMass12 * sliding1 - row.frictionMass22 * sliding2;
             const double maxFriction = contact.friction * row.normalImpulse;

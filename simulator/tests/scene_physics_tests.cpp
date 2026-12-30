@@ -358,7 +358,7 @@ void testWeightOfFiles(const std::string& folder) {
         return physics::movedBy({arm->volume, {}, arm->inertiaPerDensity}, {(low + high) * 0.5 - middleOfL, {}});
     };
     const physics::Mass wanted =
-        physics::together(armOf({0, 0, 0}, {0.08, 0.03, 0.02}), armOf({0, 0, 0.02}, {0.02, 0.03, 0.08}));
+        physics::combined(armOf({0, 0, 0}, {0.08, 0.03, 0.02}), armOf({0, 0, 0.02}, {0.02, 0.03, 0.08}));
     const StlBody& body = l.stl->body.get();
     CHECK_NEAR(body.massPerDensity.kg / wanted.kg, 1, 1e-6);
     CHECK_MSG(length(body.massPerDensity.centre - wanted.centre) < 1e-8, words(body.massPerDensity.centre));

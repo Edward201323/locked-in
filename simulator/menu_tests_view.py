@@ -454,7 +454,7 @@ def wrist_view(check, root, port):
     level, rolled = (up - axis * (up @ axis) for up in (level, rolled))
     turned = degrees(math.atan2(np.cross(level, rolled) @ axis, level @ rolled))
     check.near("the wrist rolls by 45 degrees, and so does the picture", turned, 45, 1e-4)
-    closed = check_fk.expected([0, 0, 0, 0, 0, 0])
+    closed = check_fk.link_poses([0, 0, 0, 0, 0, 0])
     tip_on_jaw = np.linalg.inv(closed["moving_jaw_so101_v1_link"]) @ closed["gripper_link"] @ [
         -0.0026, -0.0001, -0.1026, 1,
     ]

@@ -15,10 +15,10 @@ import time
 
 import stream_angles
 from play_on_arm import at_rest, rest_pose
-from stream_angles import JOINTS, LAST_TICK, LEROBOT_TICKS_PER_TURN, MEASURED_WITH, TICKS_PER_TURN, tick_shift, was_calibrated
+from stream_angles import JOINTS, LAST_TICK, LEROBOT_TICKS_PER_TURN, REFERENCE_CALIBRATION, TICKS_PER_TURN, tick_shift, was_calibrated
 
 FILES = {
-    "leader": stream_angles.CALIBRATION,
+    "leader": stream_angles.CALIBRATION_FILE,
     "follower": pathlib.Path.home() / ".cache/huggingface/lerobot/calibration/robots/so_follower/my_follower_arm.json",
 }
 JOINT_MAP = pathlib.Path(__file__).resolve().parent.parent / "simulator" / "joint_map.txt"
@@ -31,7 +31,7 @@ JOINT_NAMES = {
     "gripper": "Gripper",
 }
 MODEL_TURNS = {"shoulder_pan": 220, "shoulder_lift": 200, "elbow_flex": 194, "wrist_flex": 190, "gripper": 110}
-LEVEL = 92.8
+WRIST_ROLL_WHEN_LEVEL_DEGREES = 92.8
 SHORT_DEGREES = 4
 OTHER_PLACE_DEGREES = 8
 IMPOSSIBLE_EXTRA_DEGREES = 40
@@ -231,7 +231,7 @@ def calibration_from_ends(tracks: dict[str, Track], stored: dict) -> dict:
 def joints_unlike_the_leaders(calibration: dict) -> list[str]:
     unlike = []
     for joint in MODEL_TURNS:
-        leader, calibrated_joint = MEASURED_WITH[joint], calibration[joint]
+        leader, calibrated_joint = REFERENCE_CALIBRATION[joint], calibration[joint]
         shift = tick_shift(leader, calibrated_joint)
         end_differences = [(calibrated_joint[end] - leader[end] - shift) / TICKS_PER_DEGREE for end in ("range_min", "range_max")]
         if min(end_differences) > OTHER_PLACE_DEGREES or max(end_differences) < -OTHER_PLACE_DEGREES:
@@ -252,7 +252,7 @@ def check_which_arm(arm: str, calibration: dict) -> None:
 
 
 def reaches_rest(calibration: dict) -> bool:
-    calibration = calibration | {"wrist_roll": MEASURED_WITH["wrist_roll"]}
+    calibration = calibration | {"wrist_roll": REFERENCE_CALIBRATION["wrist_roll"]}
     return at_rest(rest_pose(calibration), calibration)
 
 
@@ -260,7 +260,7 @@ def level_shift() -> float:
     for line in JOINT_MAP.read_text().splitlines():
         fields = line.split()
         if fields[:1] == ["wrist_roll"]:
-            return (LEVEL - float(fields[2])) / float(fields[1])
+            return (WRIST_ROLL_WHEN_LEVEL_DEGREES - float(fields[2])) / float(fields[1])
     raise NotSaved(f"There is no wrist_roll in {JOINT_MAP}.")
 
 

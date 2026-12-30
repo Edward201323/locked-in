@@ -10,10 +10,10 @@ namespace physics {
 
 struct ConvexPieces {
     std::vector<Hull> hulls;
-    double farthestOff = 0;
+    double maxDeviationMetres = 0;
 };
 
 ConvexPieces convexPiecesOf(const std::vector<Vec3>& points, const std::vector<uint32_t>& corners,
-                            const std::atomic<bool>& isCalledOff);
+                            const std::atomic<bool>& isCancelled);
 
 }

@@ -63,7 +63,7 @@ def record_a_take(scratch):
         f"{fastest:.0f} degrees/s,"
         " starts and ends at rest, stays inside the arm's range."
     )
-    assert moved > math.radians(20) and fastest <= record_sliders.SLIDER_SPEED + 1
+    assert moved > math.radians(20) and fastest <= record_sliders.SLIDER_DEGREES_PER_SECOND + 1
     assert play_on_arm.at_rest(
         play_on_arm.to_ticks(poses[0], test_play_on_arm.CAL),
         test_play_on_arm.CAL,
@@ -107,7 +107,7 @@ def go_exactly_where_it_is_sent(scratch, rest):
     there = [k for k, pose in enumerate(poses) if is_near(pose, near)]
     assert there, "never got to the pose that was sent"
     leaving = max(k for k in range(there[0]) if is_near(poses[k], rest))
-    cap = math.radians(record_sliders.EXACT_SPEED) / 120
+    cap = math.radians(record_sliders.EXACT_DEGREES_PER_SECOND) / 120
     assert there[0] - leaving <= 3, f"took {there[0] - leaving} samples to cover a hundredth of a radian"
     assert all(
         abs(poses[k][j] - poses[k - 1][j]) <= cap + 1e-5
@@ -152,11 +152,11 @@ def follow_within_speed_and_acceleration():
                 assert abs(speed[k]) / record_sliders.DEGREE[k] <= 2, "arrived at more than a crawl"
         pose, speed = nearer, quicker
     print(
-        f"fastest {fastest:.1f} degrees/s (cap {record_sliders.SLIDER_SPEED}), hardest change of speed "
+        f"fastest {fastest:.1f} degrees/s (cap {record_sliders.SLIDER_DEGREES_PER_SECOND}), hardest change of speed "
         f"{hardest:.1f} degrees/s2"
         f" (limit {record_sliders.SLIDER_ACCEL})"
     )
-    assert fastest <= record_sliders.SLIDER_SPEED + 1e-6
+    assert fastest <= record_sliders.SLIDER_DEGREES_PER_SECOND + 1e-6
     assert hardest <= record_sliders.SLIDER_ACCEL + 1e-6
     assert pose == wanted and speed == [0.0] * 6, (pose, speed)
 

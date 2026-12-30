@@ -27,7 +27,7 @@ import check_fk  # noqa: E402
 import stream_angles  # noqa: E402
 
 REGISTERS = {address: name for name, (address, _) in STS_SMS_SERIES_CONTROL_TABLE.items()}
-CALIBRATION_BEFORE = stream_angles.MEASURED_WITH
+CALIBRATION_BEFORE = stream_angles.REFERENCE_CALIBRATION
 COUNTS_PER_DEGREE = 4096 / 360
 NINE_DEGREES_FURTHER = round(9 * COUNTS_PER_DEGREE)
 FACTORY_SETTINGS = {
@@ -37,7 +37,7 @@ FACTORY_SETTINGS = {
 GRIPPER_LEVEL_AT = (
     CALIBRATION_BEFORE["wrist_roll"]["homing_offset"]
     + 2047.5
-    + (calibrate_leader.LEVEL - 15) * 4095 / 360
+    + (calibrate_leader.WRIST_ROLL_WHEN_LEVEL_DEGREES - 15) * 4095 / 360
     + 7 * COUNTS_PER_DEGREE
 )
 failures = 0
@@ -286,8 +286,8 @@ def sent_to_simulator(calibration: dict, at: dict[str, float]) -> list[float]:
     PRETEND_ARM = PretendArm(calibration, ends_of_leader())
     PRETEND_ARM.counts_without_jump = dict(at)
     with tempfile.TemporaryDirectory() as folder:
-        stream_angles.CALIBRATION = pathlib.Path(folder) / "my_leader_arm.json"
-        stream_angles.CALIBRATION.write_text(json.dumps(calibration))
+        stream_angles.CALIBRATION_FILE = pathlib.Path(folder) / "my_leader_arm.json"
+        stream_angles.CALIBRATION_FILE.write_text(json.dumps(calibration))
         bus, _ = stream_angles.open_bus("pretend arm")
     reading = bus.sync_read("Present_Position")
     return [reading[joint] for joint in stream_angles.JOINTS]
@@ -297,8 +297,8 @@ def open_arm(stored: dict, file: dict, drive: bool):
     global PRETEND_ARM
     PRETEND_ARM = PretendArm(stored, ends_of_leader())
     with tempfile.TemporaryDirectory() as folder:
-        stream_angles.CALIBRATION = pathlib.Path(folder) / "my_leader_arm.json"
-        stream_angles.CALIBRATION.write_text(json.dumps(file))
+        stream_angles.CALIBRATION_FILE = pathlib.Path(folder) / "my_leader_arm.json"
+        stream_angles.CALIBRATION_FILE.write_text(json.dumps(file))
         try:
             stream_angles.open_bus("pretend arm", handshake=drive)
             return True, "", PRETEND_ARM.written
@@ -384,7 +384,7 @@ def check_that_the_same_numbers_are_sent(ends, new):
 
 
 def check_against_the_model():
-    links = check_fk.expected([0, 10, 20, -10, calibrate_leader.level_shift(), 0.25])
+    links = check_fk.link_poses([0, 10, 20, -10, calibrate_leader.level_shift(), 0.25])
     side, hinge = links["gripper_link"][:3, 0], links["moving_jaw_so101_v1_link"][:3, 2]
     check(
         "held level, the model's moving finger opens level with the table",

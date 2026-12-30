@@ -351,8 +351,8 @@ def check_way_back():
         for a, b in zip([away] + track, track)
     ]
     check(
-        "no joint goes faster than RETURN_SPEED on it",
-        max(steps) <= stream_angles.RETURN_SPEED * 1.01,
+        "no joint goes faster than the return speed on it",
+        max(steps) <= stream_angles.RETURN_DEGREES_PER_SECOND * 1.01,
         f"peak {max(steps):.1f} degrees/s",
     )
     check(

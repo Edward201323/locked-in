@@ -60,7 +60,7 @@ double degreesFromUpright(const Pose& pose) { return std::acos(std::min(mat3Of(p
 double angleFromPoses(const World& world, const ControlInWorld& thing, const ControlForm& form) {
     const Pose base = world.pose(thing.base) * form.hinge, moving = world.pose(thing.moving) * form.hinge;
     if (form.slides) return dot(moving.position - base.position, mat3Of(base.turn).z);
-    const Quat turn = (opposite(base) * moving).turn;
+    const Quat turn = (inverseOf(base) * moving).turn;
     const double angle = 2 * std::atan2(turn.z, turn.w);
     if (angle < form.lowest - 1) return angle + 2 * M_PI;
     if (angle > form.highest + 1) return angle - 2 * M_PI;
@@ -103,7 +103,7 @@ void addPushingFinger(World& world, Vec3 from, Vec3 direction, double side, doub
     HingePlan slide;
     slide.bodyA = world.add(post);
     slide.bodyB = world.add(finger);
-    slide.inA = opposite(post.pose) * rail;
+    slide.hingeInA = inverseOf(post.pose) * rail;
     slide.slides = true;
     slide.motor = constantForceMotor(force);
     const int hinge = world.addHinge(slide);
@@ -199,7 +199,7 @@ void testButtonForce() {
     double farthestOff = 0;
     for (const PartMaterial& material : {kPlastic, kMetal}) {
         for (const ControlCase& each : everySizeAndResistance(ControlKind::Button, material)) {
-            const double preload = each.resistance / 2, stiffness = preload / each.form.onAbove;
+            const double preload = each.resistance / 2, stiffness = preload / each.form.turnsOnAbove;
             for (double share : {0.45, 0.6, 0.8, 0.97, 1.03, 1.2, 2.0}) {
                 World world(kAlwaysAwake);
                 const ControlInWorld thing = addControl(world, each.plan, {}, Motion::Still);

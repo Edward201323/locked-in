@@ -100,7 +100,8 @@ bool World::wouldThrow(int baseOfTree, const std::vector<int>& things, bool hasW
     }
     for (Body& body : trial.bodies_) body.velocity = body.spin = {};
     const auto speedOf = [](const Body& body) {
-        const double travel = length(body.position - body.positionBefore) + length(wayBetween(body.turnBefore, body.turn)) * body.reach;
+        const double travel = length(body.position - body.positionBefore) +
+                              length(rotationVectorBetween(body.turnBefore, body.turn)) * body.reach;
         return std::max(travel * kStepsPerSecond, length(body.velocity) + length(body.spin) * body.reach);
     };
     std::vector<double> highestPotential(things.size(), -INFINITY);

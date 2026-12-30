@@ -11,7 +11,7 @@ import check_fk  # noqa: E402
 from stream_angles import format_sample  # noqa: E402
 
 MIDDLE = (0.2, 0.0)
-SHOULDER = 0.0388
+SHOULDER_X = 0.0388
 REST = [1.58, -93.28, 95.60, 78.73, 86.37, 0.13]
 FOLDED = (0.02762, -1.7763029864195181, 1.5569089278723629, 1.4089265850398867, 1.7692993877991494, 0, 0.10319929408849242)
 BACK = [0, -40, -60, 40, -13, 0.4]
@@ -23,10 +23,10 @@ PER_SECOND = 100
 
 
 def pose_with_fingers_beside_block(x: float, y: float, side: float, up: float, gap: float, lean: float = 0) -> list[float]:
-    way = math.atan2(y, x - SHOULDER)
+    way = math.atan2(y, x - SHOULDER_X)
 
     def off(turns):
-        links = check_fk.expected([*turns, OPEN])
+        links = check_fk.link_poses([*turns, OPEN])
         tip, opens, ahead = links["gripper_frame_link"][:3, 3], links["gripper_link"][:3, 0], -links["gripper_link"][:3, 2]
         leans = math.degrees(math.atan2(ahead[0] * math.cos(way) + ahead[1] * math.sin(way), -ahead[2]))
         away = side / 2 + gap

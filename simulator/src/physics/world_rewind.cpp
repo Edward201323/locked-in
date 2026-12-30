@@ -7,7 +7,7 @@ namespace physics {
 
 namespace {
 
-std::optional<double> timeUntilDeep(const Moving& a, const Moving& b, Vec3 normal) {
+std::optional<double> timeUntilDeep(const MovingShape& a, const MovingShape& b, Vec3 normal) {
     const double depth = allowedDepth(std::min(a.placed.shape->smallestSide, b.placed.shape->smallestSide));
     const auto gapAfter = [&](double seconds) {
         return nearest(a.after(seconds), b.after(seconds), normal, {0, true}).gap;
@@ -25,7 +25,7 @@ std::optional<double> timeUntilDeep(const Moving& a, const Moving& b, Vec3 norma
     return early;
 }
 
-std::optional<double> timeUntilPassing(const Moving& a, const Moving& b) {
+std::optional<double> timeUntilPassing(const MovingShape& a, const MovingShape& b) {
     const double depth = allowedDepth(std::min(a.placed.shape->smallestSide, b.placed.shape->smallestSide));
     const Nearest now = nearest(a.placed, b.placed, {}, {1e300, true});
     const double allowedGap = std::min(now.gap, 0.0) - 2 * depth;
@@ -53,14 +53,14 @@ private:
     };
 
     static Travel travelOf(const Body& body);
-    Moving motionOf(const PlacedPiece& piece) const;
+    MovingShape motionOf(const PlacedPiece& piece) const;
     bool canStopAlone(int body) const;
     bool isRewindableTree(int body) const;
     bool wentFarEnoughToCheck(int body, bool wereInContact, bool mayRewindTree) const;
     bool mayHavePassed(const PlacedPiece& pieceA, const PlacedPiece& pieceB) const;
     World::Contact* contactOf(uint64_t pair) const;
-    std::optional<double> timeUntilTooDeepOrPassing(const World::NearPair& near, World::Contact* contact, const Moving& a,
-                                                    const Moving& b) const;
+    std::optional<double> timeUntilTooDeepOrPassing(const World::NearPair& near, World::Contact* contact, const MovingShape& a,
+                                                    const MovingShape& b) const;
     void rewindTree(int tree, double share, bool isStuck);
     void rewindBody(Body& body, double seconds);
 
@@ -81,10 +81,10 @@ StepRewinder::StepRewinder(World& world, const std::vector<double>& expectedTrav
 }
 
 StepRewinder::Travel StepRewinder::travelOf(const Body& body) {
-    return {mat3Of(body.turnBefore), body.position - body.positionBefore, wayBetween(body.turnBefore, body.turn)};
+    return {mat3Of(body.turnBefore), body.position - body.positionBefore, rotationVectorBetween(body.turnBefore, body.turn)};
 }
 
-Moving StepRewinder::motionOf(const PlacedPiece& piece) const {
+MovingShape StepRewinder::motionOf(const PlacedPiece& piece) const {
     const Vec3 before = bodies_[piece.body].positionBefore;
     const auto& [turn, moved, turned] = travels_[piece.body];
     return {{piece.shape.get(), before + turn * piece.position, turn * piece.turn}, before,
@@ -161,7 +161,7 @@ void StepRewinder::rewindIfPassedThrough(const World::NearPair& near) {
     if (!wentFarEnoughToCheck(pieceA.body, contact, mayRewindTree) && !wentFarEnoughToCheck(pieceB.body, contact, mayRewindTree)) return;
 
     const auto canRewind = [&](int body) { return !world_.isOnPathOrHinged(bodies_[body]) || isRewindableTree(body); };
-    const Moving a = motionOf(pieceA), b = motionOf(pieceB);
+    const MovingShape a = motionOf(pieceA), b = motionOf(pieceB);
     std::optional<double> time;
     if (!contact && !near.hasSeparated) {
         time = timeUntilNearer(a, b, -touchingGap(*pieceA.shape, *pieceB.shape), World::kStepSeconds, nullptr);
@@ -179,8 +179,8 @@ void StepRewinder::rewindIfPassedThrough(const World::NearPair& near) {
     }
 }
 
-std::optional<double> StepRewinder::timeUntilTooDeepOrPassing(const World::NearPair& near, World::Contact* contact, const Moving& a,
-                                                              const Moving& b) const {
+std::optional<double> StepRewinder::timeUntilTooDeepOrPassing(const World::NearPair& near, World::Contact* contact, const MovingShape& a,
+                                                              const MovingShape& b) const {
     const int kMaxInterruptedSteps = 8;
     const PlacedPiece& pieceA = world_.pieces_[near.pair >> 32];
     const PlacedPiece& pieceB = world_.pieces_[near.pair & 0xffffffffu];
@@ -242,7 +242,7 @@ void StepRewinder::rewindTree(int tree, double share, bool isStuck) {
 
 void StepRewinder::rewindBody(Body& body, double seconds) {
     const Pose rewound = between({body.positionBefore, body.turnBefore}, {body.position, body.turn}, seconds * World::kStepsPerSecond);
-    body.spin = mat3Of(rewound.turn * opposite(body.turn)) * body.spin;
+    body.spin = mat3Of(rewound.turn * inverseOf(body.turn)) * body.spin;
     body.velocity = body.velocity - world_.settings_.gravity * (World::kStepSeconds - seconds);
     body.position = rewound.position;
     body.turn = rewound.turn;

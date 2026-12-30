@@ -25,7 +25,7 @@ Mass ofDensity(double density, const Mass& perDensity) {
     return {density * perDensity.kg, perDensity.centre, scaledColumns(perDensity.inertia, {density, density, density})};
 }
 
-Mass together(const Mass& a, const Mass& b) {
+Mass combined(const Mass& a, const Mass& b) {
     if (a.kg == 0) return b;
     Mass both;
     both.kg = a.kg + b.kg;

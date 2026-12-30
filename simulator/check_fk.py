@@ -49,7 +49,7 @@ def base_link(robot) -> str:
     return base
 
 
-def expected(pose: list[float]) -> dict[str, np.ndarray]:
+def link_poses(pose: list[float]) -> dict[str, np.ndarray]:
     robot = ET.parse(URDF).getroot()
     scale_and_offset = joint_map()
     joints = robot.findall("joint")
@@ -93,7 +93,7 @@ def main() -> int:
         )
     worst = 0.0
     for pose in POSES:
-        want, got = expected(pose), simulated(pose)
+        want, got = link_poses(pose), simulated(pose)
         assert want.keys() == got.keys(), (sorted(want), sorted(got))
         error = max(np.abs(want[link] - got[link]).max() for link in want)
         worst = max(worst, error)

@@ -47,7 +47,7 @@ struct Chain {
         plan.pieces[0].pose.position = kOutOfTheWay;
         post = world.add(plan);
     }
-    void hang(const Mass& mass, Vec3 size, const Pose& inA, const Pose& inB, double angle = 0,
+    void hang(const Mass& mass, Vec3 size, const Pose& hingeInA, const Pose& hingeInB, double angle = 0,
               double colliderOffsetY = 0) {
         BodyPlan rod;
         rod.pieces = {{box(size), {mass.centre + Vec3{0, colliderOffsetY, 0}, {}}, {}}};
@@ -55,7 +55,7 @@ struct Chain {
         HingePlan hinge;
         hinge.bodyA = links.empty() ? post : links.back();
         hinge.bodyB = world.add(rod);
-        hinge.inA = inA, hinge.inB = inB, hinge.angle = angle;
+        hinge.hingeInA = hingeInA, hinge.hingeInB = hingeInB, hinge.angle = angle;
         links.push_back(hinge.bodyB), plans.push_back(rod);
         hinges.push_back(world.addHinge(hinge)), hingePlans.push_back(hinge);
     }
@@ -75,10 +75,10 @@ struct Chain {
         }
         return sum;
     }
-    Pose hingeInA(int i) const { return world.pose(hingePlans[i].bodyA) * hingePlans[i].inA; }
-    Pose hingeInB(int i) const { return world.pose(hingePlans[i].bodyB) * hingePlans[i].inB; }
-    double openingMetres(int i) const { return length(hingeInB(i).position - hingeInA(i).position); }
-    double tiltRadians(int i) const { return length(cross(mat3Of(hingeInB(i).turn).z, mat3Of(hingeInA(i).turn).z)); }
+    Pose hingeInWorldFromA(int i) const { return world.pose(hingePlans[i].bodyA) * hingePlans[i].hingeInA; }
+    Pose hingeInWorldFromB(int i) const { return world.pose(hingePlans[i].bodyB) * hingePlans[i].hingeInB; }
+    double openingMetres(int i) const { return length(hingeInWorldFromB(i).position - hingeInWorldFromA(i).position); }
+    double tiltRadians(int i) const { return length(cross(mat3Of(hingeInWorldFromB(i).turn).z, mat3Of(hingeInWorldFromA(i).turn).z)); }
 };
 
 Chain rodsInARow(const std::vector<double>& kilograms, double length, bool alternatesAxes, double angle,
@@ -150,7 +150,7 @@ void testUnevenPendulum() {
     const Mass straight = massOfBox(0.1, {0.1, 0.02, 0.03}, {0.05, 0.01, 0});
     const Pose askewPose{{0.09, 0.02, 0.03}, turnAlong({0.4, 0.7, 0.1})};
     const Mass askew = movedBy(massOfBox(0.2, {0.03, 0.06, 0.02}, {}), askewPose);
-    const Mass uneven = together(straight, askew);
+    const Mass uneven = combined(straight, askew);
     const Vec3 axis = normalize(Vec3{0.2, 0.9, -0.3});
     const Vec3 levelX = normalize(cross(axis, {0, 0, 1}));
     const Quat hingeAxes = quatOf({levelX, cross(axis, levelX), axis});
@@ -342,8 +342,8 @@ void testEndStops() {
         hinge.bodyA = world.add(bodyOf(box({0.01, 0.01, 0.01}), {}, {}, Motion::Still));
         hinge.bodyB = world.add(bodyOf(box({0.3, 0.02, 0.02}), {}));
         const double kStop = 0.7;
-        hinge.inA.turn = isUpper ? kHingeAboutY : opposite(kHingeAboutY);
-        hinge.inB = {{-0.15, 0, 0}, hinge.inA.turn};
+        hinge.hingeInA.turn = isUpper ? kHingeAboutY : inverseOf(kHingeAboutY);
+        hinge.hingeInB = {{-0.15, 0, 0}, hinge.hingeInA.turn};
         hinge.lowest = -kStop, hinge.highest = kStop;
         const int rod = world.addHinge(hinge);
         double farthest = 0;
@@ -365,7 +365,7 @@ void testBoxOnHeldPlank() {
         HingePlan hinge;
         hinge.bodyA = world.add(bodyOf(box({0.02, 0.02, 0.02}), {{0, 0, 0.3}, {}}, {}, Motion::Still));
         hinge.bodyB = world.add(bodyOf(box({0.3, 0.1, 0.02}), {}));
-        hinge.inA.turn = kHingeAboutY, hinge.inB = {{-0.16, 0, 0}, kHingeAboutY};
+        hinge.hingeInA.turn = kHingeAboutY, hinge.hingeInB = {{-0.16, 0, 0}, kHingeAboutY};
         hinge.highest = 0;
         world.addHinge(hinge);
         BodyPlan lying = bodyOf(box({0.04, 0.04, 0.04}), {{0.2, 0, 0.3305}, {}});
@@ -483,7 +483,7 @@ struct Lever {
         HingePlan hingePlan;
         hingePlan.bodyA = world.add(post);
         hingePlan.bodyB = rod = world.add(plan);
-        hingePlan.inA.turn = hingePlan.inB.turn = kHingeAboutY;
+        hingePlan.hingeInA.turn = hingePlan.hingeInB.turn = kHingeAboutY;
         hingePlan.angle = angle, hingePlan.motor = motor;
         hinge = world.addHinge(hingePlan);
     }
@@ -526,7 +526,7 @@ void testMotorTorqueFallsWithSpeed() {
     for (double maxDrive : {1.0, 0.5}) {
         for (double kg : {0.05, 0.5}) {
             Motor motor = someMotor();
-            motor.mostDrive = maxDrive;
+            motor.maxDrive = maxDrive;
             Lever lever(motor, kg, M_PI / 2);
             lever.world.setGoal(lever.hinge, {-1000, 0});
             double lastAngles[3]{M_PI / 2, M_PI / 2, M_PI / 2}, off = 0, fastest = 0;
@@ -575,7 +575,7 @@ void testMotorGivesWay() {
     for (double maxDrive : {1.0, 0.5}) {
         for (double loadPerStallTorque : {1.1, 1.5, 3.0}) {
             Motor motor = someMotor();
-            motor.mostDrive = maxDrive;
+            motor.maxDrive = maxDrive;
             const double stallTorque = kStallTorque * maxDrive;
             Lever lever(motor, loadPerStallTorque * stallTorque / (kGravity * Lever::kMiddle));
             const Goal outOfReach{-1, 0};
@@ -615,7 +615,7 @@ void testMotorPressesOnWall() {
     test("motor: it presses with its torque on what it cannot move, and stands still there");
     for (double maxDrive : {1.0, 0.5}) {
         Motor motor = someMotor();
-        motor.mostDrive = maxDrive;
+        motor.maxDrive = maxDrive;
         Lever lever(motor, 0.2, 0, false);
         Material smooth;
         smooth.friction = 0;

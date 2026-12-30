@@ -60,7 +60,7 @@ ControlForm formOf(ControlKind kind, double size) {
             form.hinge = {{0, 0, top}, kUpsideDown};
             form.slides = true;
             form.highest = travel;
-            form.onAbove = kCapIsOnAt * travel;
+            form.turnsOnAbove = kCapIsOnAt * travel;
             break;
         }
         case ControlKind::Switch: {
@@ -79,7 +79,7 @@ ControlForm formOf(ControlKind kind, double size) {
             form.touch = {{0, 0, top + height}, {}};
             form.hinge = {{0, 0, top}, kUpsideDown};
             form.highest = kKnobTurns;
-            form.onAbove = kKnobIsOnAt;
+            form.turnsOnAbove = kKnobIsOnAt;
             break;
         }
     }
@@ -88,10 +88,10 @@ ControlForm formOf(ControlKind kind, double size) {
 
 Pose movingAt(const ControlForm& form, double angle) {
     const Pose way = form.slides ? Pose{{0, 0, angle}, {}} : Pose{{}, turnAlong({0, 0, angle})};
-    return form.hinge * way * opposite(form.hinge);
+    return form.hinge * way * inverseOf(form.hinge);
 }
 
-bool isOn(const ControlForm& form, double angle) { return angle > form.onAbove; }
+bool isOn(const ControlForm& form, double angle) { return angle > form.turnsOnAbove; }
 
 double shareOf(const ControlForm& form, double angle) {
     return std::clamp((angle - form.lowest) / (form.highest - form.lowest), 0.0, 1.0);

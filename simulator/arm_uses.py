@@ -9,7 +9,7 @@ from arm_opens import (
     RAISED_LIFT_ELBOW_WRIST,
     SAMPLES_PER_SECOND,
     SCALES_AND_OFFSETS,
-    SHOULDER,
+    SHOULDER_X,
     TABLE_TOP_BELOW_ARM_ORIGIN,
     between,
     motor_goals,
@@ -39,7 +39,7 @@ class Control:
 
     @property
     def direction_from_shoulder(self) -> float:
-        return math.atan2(self.at[1], self.at[0] - SHOULDER)
+        return math.atan2(self.at[1], self.at[0] - SHOULDER_X)
 
     @property
     def button_travel(self) -> float:
@@ -58,10 +58,10 @@ class Control:
         ])
 
 
-def spot(distance_from_shoulder: float, degrees_to_left: float, turned_from_arm: float = 0) -> tuple:
+def place_from_shoulder(distance_from_shoulder: float, degrees_to_left: float, turned_from_arm: float = 0) -> tuple:
     direction = math.radians(degrees_to_left)
     at = (
-        round(SHOULDER + distance_from_shoulder * math.cos(direction), 3),
+        round(SHOULDER_X + distance_from_shoulder * math.cos(direction), 3),
         round(distance_from_shoulder * math.sin(direction), 3),
     )
     return at, degrees_to_left + turned_from_arm
@@ -79,7 +79,7 @@ def pose_pointing_down(
     across_opening = np.array([-math.sin(fingers_open_along), math.cos(fingers_open_along), 0])
 
     def errors(pose):
-        gripper = check_fk.expected([*pose, 0])["gripper_link"]
+        gripper = check_fk.link_poses([*pose, 0])["gripper_link"]
         distance = gripper[:3, 3] + gripper[:3, :3] @ point_in_gripper - place
         return [*(10 * distance), gripper[:3, 2] @ outward, gripper[:3, 0] @ across_opening]
 
@@ -182,7 +182,7 @@ def shares(seconds: float) -> list[float]:
     return [smooth(n / steps) for n in range(1, steps + 1)]
 
 
-def using(jobs: list, rest: list[float], before: float = 0.5) -> tuple[list, list]:
+def recording_of(jobs: list, rest: list[float], before: float = 0.5) -> tuple[list, list]:
     poses, spans = [list(rest)] * round(before * SAMPLES_PER_SECOND), []
 
     def pose_for(control: Control, move: Move, first_guess) -> list[float]:

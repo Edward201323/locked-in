@@ -129,9 +129,9 @@ StlBody stlBodyOf(const studio::MeshData& welded) {
     return body;
 }
 
-physics::ConvexPieces piecesOf(const studio::MeshData& welded, const StlBody& body, const std::atomic<bool>& isCalledOff) {
+physics::ConvexPieces piecesOf(const studio::MeshData& welded, const StlBody& body, const std::atomic<bool>& isCancelled) {
     if (!body.isInsideKnown) return {{body.hull}, 0};
     Surface surface = surfaceOf(welded);
     flipIfInsideOut(surface);
-    return physics::convexPiecesOf(surface.points, surface.corners, isCalledOff);
+    return physics::convexPiecesOf(surface.points, surface.corners, isCancelled);
 }

@@ -98,7 +98,7 @@ Vec3 smallestSizeOf(OpenableKind kind, double wall) {
 
 Pose openedBy(const OpenableForm& form, double opened) {
     const Pose way = form.slides ? Pose{{0, 0, opened}, {}} : Pose{{}, turnAlong({0, 0, opened})};
-    return form.hinge * way * opposite(form.hinge);
+    return form.hinge * way * inverseOf(form.hinge);
 }
 
 double volumeOf(const OpenableForm& form) {

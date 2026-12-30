@@ -17,7 +17,7 @@ inline std::vector<PlacedShape> placedShapesOf(const std::vector<physics::Piece>
 }
 
 inline double metresOutside(const PlacedShape& boxOrCylinder, Vec3 point) {
-    const Vec3 at = (opposite(boxOrCylinder.pose) * physics::Pose{point, {}}).position,
+    const Vec3 at = (inverseOf(boxOrCylinder.pose) * physics::Pose{point, {}}).position,
                half = boxOrCylinder.shape->half;
     const double x = std::max(std::fabs(at.x) - half.x, 0.0), y = std::max(std::fabs(at.y) - half.y, 0.0);
     const double z = std::max(std::fabs(at.z) - half.z, 0.0);

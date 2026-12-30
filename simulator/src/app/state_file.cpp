@@ -262,7 +262,7 @@ void writeScene(std::ostream& out, const StateSources& from) {
     for (const Part& part : layout.parts) {
         if (!part.stl || !part.stl->hasPiecesReady()) continue;
         const physics::ConvexPieces& pieces = part.stl->pieces.get();
-        out << separator.next() << part.name << ":" << pieces.hulls.size() << ":" << pieces.farthestOff * 1000;
+        out << separator.next() << part.name << ":" << pieces.hulls.size() << ":" << pieces.maxDeviationMetres * 1000;
     }
     out << "\ninside_each_other=";
     separator = {};

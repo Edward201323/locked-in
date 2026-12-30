@@ -192,7 +192,7 @@ double Grab::secondsBetween(const std::vector<double>& from, const std::vector<d
 bool Grab::turnTo(const GrabScene& scene, std::vector<double>& joints, Vec3 at, Vec3 across, int rounds) const {
     const double kThereMetres = 0.0005, kThereRadians = 4 * kRadiansPerDegree;
     const physics::Pose base = scene.world.pose(scene.arm.base);
-    const physics::Pose wanted = opposite(base) * physics::Pose{at, physics::quatOf(pointingDown(across))};
+    const physics::Pose wanted = inverseOf(base) * physics::Pose{at, physics::quatOf(pointingDown(across))};
     const PoseMiss miss = solveIkForPose(arm_.robot, joints, chain_, arm_.gripperLink, physics::matrixOf(wanted), rounds);
     return miss.metres < kThereMetres && miss.radians < kThereRadians;
 }
@@ -202,7 +202,7 @@ std::vector<std::vector<double>> Grab::posesFor(const GrabScene& scene, Vec3 at,
     const int kRolls = 8, kRounds = 40;
     const physics::Pose base = scene.world.pose(scene.arm.base);
     const Mat4 shoulder = forwardKinematics(arm_.robot, near)[arm_.robot.joints[chain_[0].jointIndex].child];
-    const Vec3 inBase = (opposite(base) * physics::Pose{at, {}}).position;
+    const Vec3 inBase = (inverseOf(base) * physics::Pose{at, {}}).position;
     const double pan = -std::atan2(inBase.y - shoulder.at(1, 3), inBase.x - shoulder.at(0, 3));
     std::vector<std::vector<double>> found;
     for (const auto& [lift, elbow] : kSeeds) {
@@ -329,7 +329,7 @@ std::optional<std::vector<std::vector<double>>> Grab::wayTo(const GrabScene& sce
         double gap = 1;
         if (!holdsThing) gap = gapBetween(arm, free.thing, free.metres);
         if (holdsThing) {
-            const Pieces along = moved(free.thing, physics::poseOf(links[arm_.gripperLink]) * opposite(hand));
+            const Pieces along = moved(free.thing, physics::poseOf(links[arm_.gripperLink]) * inverseOf(hand));
             arm.insert(arm.end(), along.begin(), along.end());
         }
         return Room{std::min(gap, gapBetween(arm, free.others, free.metres)), selfDepth_(forwardKinematics(arm_.robot, joints))};
@@ -430,7 +430,7 @@ std::optional<double> Grab::metresDownToTouch(const GrabScene& scene, const Held
     const int kRounds = 12;
     for (double down = 0; down < kDeepestMetres; down += kEveryMetres) {
         if (!turnTo(scene, joints, from - kUp * down, across, kRounds) || !isWithinLimits(joints)) return std::nullopt;
-        const Pieces thing = moved(held.thing, gripperAt(scene, joints) * opposite(held.hand));
+        const Pieces thing = moved(held.thing, gripperAt(scene, joints) * inverseOf(held.hand));
         const bool thingTouches = gapBetween(thing, held.others, kEveryMetres) < kEveryMetres;
         if (thingTouches || gapBetween(armPieces(scene, linksAt(scene, joints)), held.others, kFreeBesideThingMetres) < kFreeBesideThingMetres) return down;
     }
@@ -460,7 +460,7 @@ std::string Grab::letGo(const GrabScene& scene, const std::vector<double>& joint
     now[jaw_] = jawAngle(scene);
     const Pieces thing = piecesOf(scene, true), others = piecesOf(scene, false);
     const physics::Pose hand = gripperAt(scene, now), thingAt = scene.world.pose(scene.thing);
-    const Vec3 inHand = (opposite(hand) * thingAt).position, sideways = mat3Of(hand.turn).x;
+    const Vec3 inHand = (inverseOf(hand) * thingAt).position, sideways = mat3Of(hand.turn).x;
     const double heading = std::hypot(sideways.x, sideways.y) > kLeastLevelShare ? std::atan2(sideways.y, sideways.x) : 0;
     for (int turn = 0; turn < kTurns; ++turn) {
         const double angle = heading + zeroThenOutwards(turn) * 2 * M_PI / kTurns;
@@ -491,8 +491,8 @@ bool Grab::isPressedByFingers(const GrabScene& scene) const {
     for (const physics::PressedPoint& point : scene.world.pressedPoints()) {
         if (point.bodyA != scene.thing && point.bodyB != scene.thing) continue;
         const int other = point.bodyA == scene.thing ? point.bodyB : point.bodyA;
-        byJaw = byJaw || (other == jawBody && point.pushNewtons > 0);
-        byHand = byHand || (other == handBody && point.pushNewtons > 0);
+        byJaw = byJaw || (other == jawBody && point.normalNewtons > 0);
+        byHand = byHand || (other == handBody && point.normalNewtons > 0);
     }
     return byJaw && byHand;
 }
@@ -503,7 +503,7 @@ bool Grab::isOnSomething(const GrabScene& scene) const {
     for (const physics::PressedPoint& point : scene.world.pressedPoints()) {
         if (point.bodyA != scene.thing && point.bodyB != scene.thing) continue;
         const int other = point.bodyA == scene.thing ? point.bodyB : point.bodyA;
-        if (!isOfArm(scene, other)) newtons += point.pushNewtons;
+        if (!isOfArm(scene, other)) newtons += point.normalNewtons;
     }
     return newtons > kLeastNewtons;
 }

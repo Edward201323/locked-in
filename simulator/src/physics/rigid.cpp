@@ -17,8 +17,8 @@ Quat quatOf(const Mat3& m) {
     return normalized(q);
 }
 
-Vec3 wayBetween(Quat from, Quat to) {
-    Quat way = to * opposite(from);
+Vec3 rotationVectorBetween(Quat from, Quat to) {
+    Quat way = to * inverseOf(from);
     if (way.w < 0) way = {-way.w, -way.x, -way.y, -way.z};
     const Vec3 axis{way.x, way.y, way.z};
     const double sine = length(axis);
@@ -29,7 +29,7 @@ Pose between(const Pose& from, const Pose& to, double share) {
     if (share <= 0) return from;
     if (share >= 1) return to;
     return {from.position + (to.position - from.position) * share,
-            normalized(turnAlong(wayBetween(from.turn, to.turn) * share) * from.turn)};
+            normalized(turnAlong(rotationVectorBetween(from.turn, to.turn) * share) * from.turn)};
 }
 
 Mat4 matrixOf(const Pose& pose) {

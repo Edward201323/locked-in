@@ -169,7 +169,7 @@ std::vector<Vec3> pointsOn(const Shape& shape) {
 }
 
 double deepestPointOf(const Shape& shape, const Pose& pose, const Shape& other, const Pose& poseOfOther) {
-    const Pose inOther = opposite(poseOfOther) * pose;
+    const Pose inOther = inverseOf(poseOfOther) * pose;
     const Mat3 turn = mat3Of(inOther.turn);
     double deepest = 0;
     for (Vec3 p : pointsOn(shape)) deepest = std::max(deepest, depthOfPointIn(other, inOther.position + turn * p));
@@ -214,7 +214,7 @@ Depth deepestOverlapIn(const Scene& scene) {
     return most;
 }
 
-double radiansBetween(Quat a, Quat b) { return length(wayBetween(a, b)); }
+double radiansBetween(Quat a, Quat b) { return length(rotationVectorBetween(a, b)); }
 
 double farthestCornerMove(const Shape& shape, const Pose& before, const Pose& after) {
     double farthest = 0;

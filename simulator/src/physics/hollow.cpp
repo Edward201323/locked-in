@@ -10,7 +10,7 @@ namespace {
 Mass massPerDensityOf(const Shape& shape) { return {shape.volume, shape.centreOfMass, shape.inertiaPerDensity}; }
 
 Mass massWithoutHollow(const Shape& whole, const Shape& hollow, double hollowHeight, double density) {
-    return together(ofDensity(density, massPerDensityOf(whole)),
+    return combined(ofDensity(density, massPerDensityOf(whole)),
                     ofDensity(-density, movedBy(massPerDensityOf(hollow), {{0, 0, hollowHeight}, {}})));
 }
 

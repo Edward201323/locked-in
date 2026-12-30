@@ -11,7 +11,7 @@ import time
 from drive_arm import Goals
 from play_on_arm import limits, rest_pose, tell_the_sliders, to_angles
 from stream_angles import (
-    CALIBRATION,
+    CALIBRATION_FILE,
     GRIPPER_DEGREES,
     HOST,
     JOINTS,
@@ -23,16 +23,16 @@ from stream_angles import (
     recording_header,
 )
 
-SLIDER_SPEED = 40
+SLIDER_DEGREES_PER_SECOND = 40
 SLIDER_ACCEL = 60
-EXACT_SPEED = 1.25 * SLIDER_SPEED
+EXACT_DEGREES_PER_SECOND = 1.25 * SLIDER_DEGREES_PER_SECOND
 DEGREE = [math.radians(1)] * 5 + [1 / GRIPPER_DEGREES]
 
 
 def follow(pose: list[float], speed: list[float], wanted: list[float], hz: float) -> tuple[list[float], list[float]]:
     new_pose, new_speed = [], []
     for position, velocity, goal, degree in zip(pose, speed, wanted, DEGREE):
-        fastest, max_change = SLIDER_SPEED * degree, SLIDER_ACCEL * degree / hz
+        fastest, max_change = SLIDER_DEGREES_PER_SECOND * degree, SLIDER_ACCEL * degree / hz
         distance = goal - position
         speed_that_can_stop = math.sqrt(2 * SLIDER_ACCEL * degree * abs(distance))
         wanted_speed = math.copysign(min(fastest, speed_that_can_stop), distance)
@@ -60,7 +60,7 @@ class PretendArm:
 
     def move_toward(self, target: list[float]) -> None:
         if self.exact:
-            self.pose = step_at_most(self.pose, target, [EXACT_SPEED * degree / self.hz for degree in DEGREE])
+            self.pose = step_at_most(self.pose, target, [EXACT_DEGREES_PER_SECOND * degree / self.hz for degree in DEGREE])
             return
         self.pose, self.speed = follow(self.pose, self.speed, target, self.hz)
         for joint, (low, high) in enumerate(zip(self.lows, self.highs)):
@@ -130,15 +130,15 @@ def main() -> int:
         parser.error("give a name for the recording, or --no-save, not both")
     if sys.stdin.isatty():
         sys.exit("This is started by the simulator's menu, which sends it the poses to move to.")
-    if not CALIBRATION.exists():
-        sys.exit(f"No calibration at {CALIBRATION}, so the sliders' limits are unknown. Run streamer/calibrate_leader.py first.")
+    if not CALIBRATION_FILE.exists():
+        sys.exit(f"No calibration at {CALIBRATION_FILE}, so the sliders' limits are unknown. Run streamer/calibrate_leader.py first.")
     path = None
     if args.name:
         path = RECORDINGS / f"{args.name.removesuffix('.txt')}.txt"
         if path.exists():
             sys.exit(f"{path} already exists; pick another name.")
         path.parent.mkdir(parents=True, exist_ok=True)
-    count = record(path, json.loads(CALIBRATION.read_text()), Goals(), args.hz, args.udp_port, args.exact)
+    count = record(path, json.loads(CALIBRATION_FILE.read_text()), Goals(), args.hz, args.udp_port, args.exact)
     print(f"Saved {path} ({count} samples)" if path else "Finished.", flush=True)
     return 0
 

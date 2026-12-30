@@ -93,8 +93,8 @@ def check_its_speeds_and_travel(poses, highs, lows):
         check(f"{joint} never goes faster than its cap", fastest <= cap * 1.02, f"{fastest:.1f} of {cap} degrees/s")
     check(
         "no joint outruns what play_on_arm.py will follow",
-        all(cap <= play_on_arm.PLAY_SPEED for cap in make_demo.FASTEST),
-        f"playback follows up to {play_on_arm.PLAY_SPEED} degrees/s",
+        all(cap <= play_on_arm.PLAY_DEGREES_PER_SECOND for cap in make_demo.FASTEST),
+        f"playback follows up to {play_on_arm.PLAY_DEGREES_PER_SECOND} degrees/s",
     )
     for k, joint in enumerate(stream_angles.JOINTS):
         swing = (max(pose[k] for pose in poses) - min(pose[k] for pose in poses)) / degree[k]
