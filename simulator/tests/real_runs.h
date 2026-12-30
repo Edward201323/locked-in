@@ -10,6 +10,7 @@
 
 #include "arm_scene.h"
 
+constexpr double kTicksPerTurn = 4096;
 using Ticks = std::array<double, kJointCount>;
 
 inline std::vector<std::istringstream> linesOf(const std::string& path) {
@@ -25,7 +26,10 @@ struct Calibration {
     Ticks least{}, most{};
     ::Pose pose(const Ticks& ticks) const {
         ::Pose pose{};
-        for (int k = 0; k < kAngleCount; ++k) pose[k] = (ticks[k] - (least[k] + most[k]) / 2) * 2 * M_PI / 4096;
+        for (int k = 0; k < kAngleCount; ++k) {
+            const double middle = (least[k] + most[k]) / 2;
+            pose[k] = (ticks[k] - middle) * 2 * M_PI / kTicksPerTurn;
+        }
         pose[kGripper] = (ticks[kGripper] - least[kGripper]) / (most[kGripper] - least[kGripper]);
         return pose;
     }
@@ -53,7 +57,12 @@ inline Ticks readTicks(std::istringstream& in) {
     for (double& tick : ticks) in >> tick;
     return ticks;
 }
+inline bool isTipBelowFoot(const Calibration& calibration, const Ticks& ticks) {
+    const Arm& arm = armFiles().arm;
+    return tipPosition(arm, forwardKinematics(arm.robot, calibration.modelJoints(ticks))).z < 0;
+}
 inline RealRuns readRealRuns(const std::string& path) {
+    const double kSecondsToRecover = 2;
     RealRuns read;
     double leaningUntil = -1;
     for (std::istringstream& line : linesOf(path)) {
@@ -67,18 +76,17 @@ inline RealRuns readRealRuns(const std::string& path) {
             RealRun run;
             std::string day, time, kind;
             line >> day >> time >> kind >> run.idleVolts >> run.lowestVolts;
-            run.name = day + " " + time, run.isToFit = kind == "fit";
+            run.name = day + " " + time;
+            run.isToFit = kind == "fit";
             read.runs.push_back(run);
             leaningUntil = -1;
         } else {
             RealRow row;
             row.seconds = std::stod(word);
-            row.goal = readTicks(line), row.measured = readTicks(line);
+            row.goal = readTicks(line);
+            row.measured = readTicks(line);
             line >> row.volts >> row.lowestVolts;
-            const Arm& arm = armFiles().arm;
-            const double kSecondsToRecover = 2;
-            const bool isTipBelowFoot = tipPosition(arm, forwardKinematics(arm.robot, read.calibration.modelJoints(row.goal))).z < 0;
-            if (isTipBelowFoot) leaningUntil = row.seconds + kSecondsToRecover;
+            if (isTipBelowFoot(read.calibration, row.goal)) leaningUntil = row.seconds + kSecondsToRecover;
             row.isClearOfTable = row.seconds > leaningUntil;
             read.runs.back().rows.push_back(row);
         }
@@ -86,18 +94,23 @@ inline RealRuns readRealRuns(const std::string& path) {
     return read;
 }
 
-template <class Each>
-void replay(const RealRun& run, const Calibration& calibration, ArmScene& scene, Each&& afterEachGoal) {
+constexpr int kNoRow = -1;
+
+template <class AfterEachGoal>
+void replay(const RealRun& run, const Calibration& calibration, ArmScene& scene, AfterEachGoal&& afterEachGoal) {
     const std::vector<RealRow>& rows = run.rows;
     const auto goalAt = [&](double seconds) {
         size_t i = 0;
         while (i + 2 < rows.size() && rows[i + 1].seconds <= seconds) ++i;
         const double share = std::min(1.0, (seconds - rows[i].seconds) / (rows[i + 1].seconds - rows[i].seconds));
         Ticks ticks{};
-        for (int k = 0; k < kJointCount; ++k) ticks[k] = rows[i].goal[k] + share * (rows[i + 1].goal[k] - rows[i].goal[k]);
+        for (int k = 0; k < kJointCount; ++k) {
+            ticks[k] = rows[i].goal[k] + share * (rows[i + 1].goal[k] - rows[i].goal[k]);
+        }
         return calibration.modelJoints(ticks);
     };
     const double kSecondsPerGoal = 1 / 60.0;
+    const double kMeanLagOfSteppedGoal = kSecondsPerGoal / 2;
     size_t next = 0;
     for (long i = 0; next < rows.size(); ++i) {
         const double now = i * kSecondsPerGoal;
@@ -105,11 +118,11 @@ void replay(const RealRun& run, const Calibration& calibration, ArmScene& scene,
         for (int k = 0; k < kJointCount; ++k) {
             const int joint = armFiles().arm.jointMaps[k].modelJoint;
             const double speed = (nextGoal[joint] - goal[joint]) / kSecondsPerGoal;
-            scene.world.setGoal(scene.hinge(k), {goal[joint] - speed * kSecondsPerGoal / 2, speed});
+            scene.world.setGoal(scene.hinge(k), {goal[joint] - speed * kMeanLagOfSteppedGoal, speed});
         }
         scene.run(kSecondsPerGoal);
         const bool isLogged = now + kSecondsPerGoal / 2 >= rows[next].seconds;
-        afterEachGoal(now, isLogged ? static_cast<int>(next) : -1);
+        afterEachGoal(isLogged ? static_cast<int>(next) : kNoRow);
         next += isLogged;
     }
 }
