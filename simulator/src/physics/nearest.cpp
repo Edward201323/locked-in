@@ -223,109 +223,145 @@ bool nearestBetweenCylinders(const Placed& a, const Placed& b, Vec3 nearA, Vec3 
     return true;
 }
 
-CoreGap nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double farEnough, bool isRough, Corners* known) {
-    const double kFineShareOfSquaredDistance = 1e-9, kRoughShareOfSquaredDistance = 1e-4;
-    const double kTouchingMetres = 1e-9;
-    const int kMostRounds = 64;
-    SupportPoint corners[4];
-    ConvexMix mix;
-    Vec3 nearestPoint = direction;
-    double squaredDistance = 1e300, lowerBound = 0;
-    const auto keepOnly = [&](const ConvexMix& next) {
-        mix = next;
-        for (int i = 0; i < mix.count; ++i) {
-            if (mix.indices[i] != i) corners[i] = corners[mix.indices[i]];
-            mix.indices[i] = i;
+class GjkSearch {
+public:
+    GjkSearch(const Placed& a, const Placed& b, Vec3 direction, double farEnough, bool isRough)
+        : a_(a),
+          b_(b),
+          farEnough_(farEnough),
+          isRough_(isRough),
+          tolerance_(isRough ? kRoughShareOfSquaredDistance : kFineShareOfSquaredDistance),
+          isARound_(isRoundCylinder(*a.shape)),
+          isBRound_(isRoundCylinder(*b.shape)),
+          nearestPoint_(direction) {}
+
+    bool startFrom(const Corners& known) {
+        for (int i = 0; i < known.count; ++i) {
+            const Vec3 onA = a_.position + a_.turn * known.ofA[i], onB = b_.position + b_.turn * known.ofB[i];
+            corners_[i] = {onA - onB, onA, onB};
         }
-    };
-    bool startedFromKnown = false, hasConverged = false;
-    if (known && known->count > 0) {
-        for (int i = 0; i < known->count; ++i) {
-            const Vec3 onA = a.position + a.turn * known->ofA[i], onB = b.position + b.turn * known->ofB[i];
-            corners[i] = {onA - onB, onA, onB};
-        }
-        const ConvexMix next = nearestOfUpToThree(corners, known->count);
-        const Vec3 found = pointOf(corners, next);
-        startedFromKnown = dot(found, found) > kTouchingMetres * kTouchingMetres;
-        if (startedFromKnown) {
-            keepOnly(next);
-            nearestPoint = found;
-            squaredDistance = dot(found, found);
-        }
-        known->count = 0;
+        const ConvexMix next = nearestOfUpToThree(corners_, known.count);
+        const Vec3 found = pointOf(corners_, next);
+        if (!(dot(found, found) > kTouchingMetres * kTouchingMetres)) return false;
+        moveTo(next, found);
+        return true;
     }
-    const auto replaceIfNearer = [&](const SupportPoint* offered, int count) {
+
+    enum class Outcome { Converged, NoNearerPoint, CoresOverlap };
+
+    Outcome run() {
+        const int kMostRounds = 64, kRoundsForTwoRound = 4;
+        const bool isOneRound = (isARound_ && hasPointOrFlatCore(*b_.shape)) || (isBRound_ && hasPointOrFlatCore(*a_.shape));
+        for (int round = 0; round < kMostRounds; ++round) {
+            if (mix_.count > 0 && isOneRound) offerPointOnCylinder();
+            if (mix_.count > 0 && isARound_ && isBRound_ && round < kRoundsForTwoRound) offerPointsOnBothCylinders();
+            const SupportPoint& corner = addFarthestCorner();
+            if (mix_.count > 0) {
+                const double along = dot(nearestPoint_, corner.difference);
+                lowerBound_ = std::max(along, 0.0) / std::sqrt(squaredDistance_);
+                if (lowerBound_ > farEnough_ || squaredDistance_ - along <= tolerance_ * squaredDistance_) return Outcome::Converged;
+                if (isAmongCorners(corner)) return Outcome::NoNearerPoint;
+            }
+            const ConvexMix next = mix_.count == 3 ? nearestOfTetrahedron(corners_) : nearestOfUpToThree(corners_, mix_.count + 1);
+            if (next.count == 0) return lowerBound_ > kTouchingMetres ? Outcome::NoNearerPoint : Outcome::CoresOverlap;
+            const Vec3 nearer = pointOf(corners_, next);
+            if (dot(nearer, nearer) >= squaredDistance_) return Outcome::NoNearerPoint;
+            moveTo(next, nearer);
+            if (squaredDistance_ <= kTouchingMetres * kTouchingMetres) return Outcome::CoresOverlap;
+        }
+        return Outcome::NoNearerPoint;
+    }
+
+    void saveCorners(Corners& known) const {
+        known.count = mix_.count;
+        for (int i = 0; i < mix_.count; ++i) {
+            known.ofA[i] = intoAxesOf(a_.turn, corners_[i].onA - a_.position);
+            known.ofB[i] = intoAxesOf(b_.turn, corners_[i].onB - b_.position);
+        }
+    }
+
+    CoreGap result() const {
+        const bool isOnlyBound = isRough_ || lowerBound_ > farEnough_;
+        return {true, nearestPoint_, isOnlyBound ? lowerBound_ : std::sqrt(squaredDistance_), pointOnA(), pointOnB()};
+    }
+
+private:
+    static constexpr double kFineShareOfSquaredDistance = 1e-9, kRoughShareOfSquaredDistance = 1e-4;
+    static constexpr double kTouchingMetres = 1e-9;
+
+    Vec3 pointOnA() const { return mixed(corners_, mix_, [](const SupportPoint& corner) { return corner.onA; }); }
+    Vec3 pointOnB() const { return mixed(corners_, mix_, [](const SupportPoint& corner) { return corner.onB; }); }
+
+    void moveTo(const ConvexMix& next, Vec3 nearer) {
+        mix_ = next;
+        for (int i = 0; i < mix_.count; ++i) {
+            if (mix_.indices[i] != i) corners_[i] = corners_[mix_.indices[i]];
+            mix_.indices[i] = i;
+        }
+        nearestPoint_ = nearer;
+        squaredDistance_ = dot(nearer, nearer);
+    }
+
+    const SupportPoint& addFarthestCorner() {
+        SupportPoint& corner = corners_[mix_.count];
+        corner.onA = a_.farthestOfCore(nearestPoint_ * -1);
+        corner.onB = b_.farthestOfCore(nearestPoint_);
+        corner.difference = corner.onA - corner.onB;
+        return corner;
+    }
+
+    bool isAmongCorners(const SupportPoint& corner) const {
+        return std::any_of(corners_, corners_ + mix_.count, [&](const SupportPoint& each) { return isSame(each.difference, corner.difference); });
+    }
+
+    void replaceIfNearer(const SupportPoint* offered, int count) {
         const ConvexMix next = nearestOfUpToThree(offered, count);
         const Vec3 nearer = pointOf(offered, next);
         const double nearerSquared = dot(nearer, nearer);
-        if (!(nearerSquared < squaredDistance) || nearerSquared <= kTouchingMetres * kTouchingMetres) return;
-        std::copy(offered, offered + count, corners);
-        keepOnly(next);
-        nearestPoint = nearer;
-        squaredDistance = nearerSquared;
-    };
-    const bool aIsRound = isRoundCylinder(*a.shape), bIsRound = isRoundCylinder(*b.shape);
-    const bool isOneRound = (aIsRound && hasPointOrFlatCore(*b.shape)) || (bIsRound && hasPointOrFlatCore(*a.shape));
-    const double fineOnRound = (isRough ? kRoughShareOfSquaredDistance : kFineShareOfSquaredDistance) / 10;
-    const int kRoundsForTwoRound = 4;
-    ActiveCorners last;
-    const auto offerPointOnCylinder = [&] {
-        const ActiveCorners now = activeCornersOf(corners, mix, aIsRound);
-        if (now.count == last.count && std::equal(now.ends, now.ends + now.count, last.ends, isSame)) return;
-        last = now;
-        const Vec3 on = nearestOnCylinderToCorners(aIsRound ? a : b, now, fineOnRound);
+        if (!(nearerSquared < squaredDistance_) || nearerSquared <= kTouchingMetres * kTouchingMetres) return;
+        std::copy(offered, offered + count, corners_);
+        moveTo(next, nearer);
+    }
+
+    void offerPointOnCylinder() {
+        const ActiveCorners now = activeCornersOf(corners_, mix_, isARound_);
+        if (now.count == lastOffered_.count && std::equal(now.ends, now.ends + now.count, lastOffered_.ends, isSame)) return;
+        lastOffered_ = now;
+        const Vec3 on = nearestOnCylinderToCorners(isARound_ ? a_ : b_, now, tolerance_ / 10);
         SupportPoint offered[3];
         for (int i = 0; i < now.count; ++i) {
-            const Vec3 onA = aIsRound ? on : now.ends[i], onB = aIsRound ? now.ends[i] : on;
+            const Vec3 onA = isARound_ ? on : now.ends[i], onB = isARound_ ? now.ends[i] : on;
             offered[i] = {onA - onB, onA, onB};
         }
         replaceIfNearer(offered, now.count);
-    };
-    const auto offerPointsOnBothCylinders = [&] {
-        const Vec3 onA = mixed(corners, mix, [](const SupportPoint& corner) { return corner.onA; });
-        const Vec3 onB = mixed(corners, mix, [](const SupportPoint& corner) { return corner.onB; });
+    }
+
+    void offerPointsOnBothCylinders() {
         SupportPoint offered;
-        if (nearestBetweenCylinders(a, b, onA, onB, fineOnRound, offered)) replaceIfNearer(&offered, 1);
-    };
-    for (int round = 0; round < kMostRounds; ++round) {
-        if (mix.count > 0 && isOneRound) offerPointOnCylinder();
-        if (mix.count > 0 && aIsRound && bIsRound && round < kRoundsForTwoRound) offerPointsOnBothCylinders();
-        SupportPoint& corner = corners[mix.count];
-        corner.onA = a.farthestOfCore(nearestPoint * -1);
-        corner.onB = b.farthestOfCore(nearestPoint);
-        corner.difference = corner.onA - corner.onB;
-        if (mix.count > 0) {
-            const double along = dot(nearestPoint, corner.difference);
-            lowerBound = std::max(along, 0.0) / std::sqrt(squaredDistance);
-            hasConverged = lowerBound > farEnough || squaredDistance - along <= (isRough ? kRoughShareOfSquaredDistance : kFineShareOfSquaredDistance) * squaredDistance;
-            if (hasConverged) break;
-            bool isKnown = false;
-            for (int i = 0; i < mix.count; ++i) isKnown |= isSame(corners[i].difference, corner.difference);
-            if (isKnown) break;
-        }
-        const ConvexMix next = mix.count == 3 ? nearestOfTetrahedron(corners) : nearestOfUpToThree(corners, mix.count + 1);
-        if (next.count == 0 && lowerBound > kTouchingMetres) break;
-        if (next.count == 0) return {};
-        const Vec3 nearer = pointOf(corners, next);
-        const double nearerSquared = dot(nearer, nearer);
-        if (nearerSquared >= squaredDistance) break;
-        keepOnly(next);
-        nearestPoint = nearer;
-        squaredDistance = nearerSquared;
-        if (squaredDistance <= kTouchingMetres * kTouchingMetres) return {};
+        if (nearestBetweenCylinders(a_, b_, pointOnA(), pointOnB(), tolerance_ / 10, offered)) replaceIfNearer(&offered, 1);
     }
-    if (startedFromKnown && !hasConverged) return nearestOfCores(a, b, direction, farEnough, isRough, known);
-    if (known) {
-        known->count = mix.count;
-        for (int i = 0; i < mix.count; ++i) {
-            known->ofA[i] = intoAxesOf(a.turn, corners[i].onA - a.position);
-            known->ofB[i] = intoAxesOf(b.turn, corners[i].onB - b.position);
-        }
-    }
-    const bool isOnlyBound = isRough || lowerBound > farEnough;
-    return {true, nearestPoint, isOnlyBound ? lowerBound : std::sqrt(squaredDistance),
-            mixed(corners, mix, [](const SupportPoint& corner) { return corner.onA; }),
-            mixed(corners, mix, [](const SupportPoint& corner) { return corner.onB; })};
+
+    const Placed &a_, &b_;
+    const double farEnough_;
+    const bool isRough_;
+    const double tolerance_;
+    const bool isARound_, isBRound_;
+    SupportPoint corners_[4];
+    ConvexMix mix_;
+    Vec3 nearestPoint_;
+    double squaredDistance_ = 1e300, lowerBound_ = 0;
+    ActiveCorners lastOffered_;
+};
+
+CoreGap nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double farEnough, bool isRough, Corners* known) {
+    GjkSearch search(a, b, direction, farEnough, isRough);
+    const bool startedFromKnown = known && known->count > 0 && search.startFrom(*known);
+    if (known) known->count = 0;
+    const GjkSearch::Outcome outcome = search.run();
+    if (outcome == GjkSearch::Outcome::CoresOverlap) return {};
+    if (startedFromKnown && outcome != GjkSearch::Outcome::Converged) return nearestOfCores(a, b, direction, farEnough, isRough, known);
+    if (known) search.saveCorners(*known);
+    return search.result();
 }
 
 class ShallowestExit {

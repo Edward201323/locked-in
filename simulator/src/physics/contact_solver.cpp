@@ -225,106 +225,142 @@ void solveFriction(const BodyPairContacts& group) {
     total.applyTo(group, share);
 }
 
-const int kMaxDirectRows = ContactPoints::kMost + kMaxEndStops;
+class DirectSolver {
+public:
+    DirectSolver(const SolverContact& contact, ContactRow* rows, SolverBody& a, SolverBody& b)
+        : contact_(contact), a_(a), b_(b), hinged_(a.linkage ? a : b), linkage_(*hinged_.linkage) {
+        addPressingPoints(rows);
+        addPushingEndStops();
+    }
 
-struct DirectRow {
-    double impulse = 0, maxImpulse = INFINITY, missingSpeed = 0, impulseScale = 0;
-    double coupling[kMaxDirectRows];
-    ContactRow* row = nullptr;
-    Linkage::EndStop stop;
-};
+    void solve() {
+        int unsolved[kMaxRows], unsolvedCount = count_;
+        std::iota(unsolved, unsolved + count_, 0);
+        while (unsolvedCount > 1) {
+            double changes[kMaxRows];
+            solveEquations(unsolved, unsolvedCount, changes);
+            const int stopping = applyUntilFirstLimit(unsolved, unsolvedCount, changes);
+            if (stopping < 0) break;
+            unsolved[stopping] = unsolved[--unsolvedCount];
+        }
+        applyImpulses();
+    }
 
-void solveDirectly(const SolverContact& contact, ContactRow* rows, SolverBody& a, SolverBody& b) {
-    DirectRow direct[kMaxDirectRows];
-    int count = 0;
-    const auto isPressing = [&](int i) { return rows[i].isActive && rows[i].normalImpulse > 0 && rows[i].normalMass > 0; };
-    for (int i = 0; i < contact.rowCount; ++i) {
-        if (!isPressing(i)) continue;
-        ContactRow& row = rows[i];
-        DirectRow& pointRow = direct[count++];
-        pointRow.row = &row;
-        pointRow.impulse = row.normalImpulse;
-        pointRow.maxImpulse = contact.maxImpulse;
-        pointRow.impulseScale = row.impulseScale / row.massScale * row.coupling[i];
-        pointRow.missingSpeed = row.targetSpeed - contact.separationSpeed(row, a, b) - pointRow.impulseScale * row.normalImpulse;
-        for (int k = 0, column = 0; k < contact.rowCount; ++k) {
-            if (isPressing(k)) pointRow.coupling[column++] = row.coupling[k];
+private:
+    static constexpr int kMaxRows = ContactPoints::kMost + kMaxEndStops;
+
+    struct Row {
+        double impulse = 0, maxImpulse = INFINITY, missingSpeed = 0, impulseScale = 0;
+        double coupling[kMaxRows];
+        ContactRow* point = nullptr;
+        Linkage::EndStop stop;
+    };
+
+    void addPressingPoints(ContactRow* points) {
+        const auto isPressing = [](const ContactRow& point) { return point.isActive && point.normalImpulse > 0 && point.normalMass > 0; };
+        for (int i = 0; i < contact_.rowCount; ++i) {
+            ContactRow& point = points[i];
+            if (!isPressing(point)) continue;
+            Row& row = rows_[count_++];
+            row.point = &point;
+            row.impulse = point.normalImpulse;
+            row.maxImpulse = contact_.maxImpulse;
+            row.impulseScale = point.impulseScale / point.massScale * point.coupling[i];
+            row.missingSpeed = point.targetSpeed - contact_.separationSpeed(point, a_, b_) - row.impulseScale * point.normalImpulse;
+            for (int k = 0, column = 0; k < contact_.rowCount; ++k) {
+                if (isPressing(points[k])) row.coupling[column++] = point.coupling[k];
+            }
         }
     }
-    const int contactRowCount = count;
-    const SolverBody& hinged = a.linkage ? a : b;
-    Linkage& linkage = *hinged.linkage;
-    for (int link = hinged.link; link >= linkage.firstHinge() && count < contactRowCount + kMaxEndStops; link = linkage.parentLink(link)) {
-        const std::optional<Linkage::EndStop> stop = linkage.endStopOf(link);
-        if (!stop || linkage.endStopImpulseOf(*stop) <= 0) continue;
-        DirectRow& endStopRow = direct[count];
-        endStopRow.stop = *stop;
-        endStopRow.impulse = linkage.endStopImpulseOf(*stop);
-        endStopRow.missingSpeed = stop->targetSpeed - linkage.speedAwayFrom(*stop);
-        const Twist twistOfStop = linkage.twistChangeFrom(hinged.link, *stop);
-        const VelocityChange change = a.linkage ? VelocityChange{twistOfStop, {}} : VelocityChange{{}, twistOfStop};
-        for (int i = 0; i <= count; ++i) {
-            const ContactRow* const row = direct[i].row;
-            direct[i].coupling[count] = endStopRow.coupling[i] =
-                row ? dot(contact.normal, change.separationSpeed(row->armA, row->armB)) : linkage.speedChangeAt(*stop, direct[i].stop);
+
+    void addPushingEndStops() {
+        const int maxCount = count_ + kMaxEndStops;
+        for (int link = hinged_.link; link >= linkage_.firstHinge() && count_ < maxCount; link = linkage_.parentLink(link)) {
+            const std::optional<Linkage::EndStop> stop = linkage_.endStopOf(link);
+            if (!stop || linkage_.endStopImpulseOf(*stop) <= 0) continue;
+            Row& added = rows_[count_];
+            added.stop = *stop;
+            added.impulse = linkage_.endStopImpulseOf(*stop);
+            added.missingSpeed = stop->targetSpeed - linkage_.speedAwayFrom(*stop);
+            const Twist twist = linkage_.twistChangeFrom(hinged_.link, *stop);
+            const VelocityChange change = a_.linkage ? VelocityChange{twist, {}} : VelocityChange{{}, twist};
+            for (int i = 0; i <= count_; ++i) {
+                const ContactRow* const point = rows_[i].point;
+                rows_[i].coupling[count_] = added.coupling[i] =
+                    point ? dot(contact_.normal, change.separationSpeed(point->armA, point->armB)) : linkage_.speedChangeAt(*stop, rows_[i].stop);
+            }
+            ++count_;
         }
-        ++count;
     }
-    int unsolved[kMaxDirectRows], unsolvedCount = count;
-    std::iota(unsolved, unsolved + count, 0);
-    while (unsolvedCount > 1) {
-        double matrix[kMaxDirectRows][kMaxDirectRows], changes[kMaxDirectRows];
-        for (int i = 0; i < unsolvedCount; ++i) {
-            const DirectRow& each = direct[unsolved[i]];
-            for (int k = 0; k < unsolvedCount; ++k) matrix[i][k] = each.coupling[unsolved[k]];
-            matrix[i][i] += each.impulseScale + kDiagonalRegularization * matrix[i][i];
-            changes[i] = each.missingSpeed;
+
+    void solveEquations(const int* unsolved, int size, double* changes) const {
+        double matrix[kMaxRows][kMaxRows];
+        for (int i = 0; i < size; ++i) {
+            const Row& row = rows_[unsolved[i]];
+            for (int k = 0; k < size; ++k) matrix[i][k] = row.coupling[unsolved[k]];
+            matrix[i][i] += row.impulseScale + kDiagonalRegularization * matrix[i][i];
+            changes[i] = row.missingSpeed;
         }
-        for (int i = 0; i < unsolvedCount; ++i) {
-            for (int below = i + 1; below < unsolvedCount; ++below) {
+        for (int i = 0; i < size; ++i) {
+            for (int below = i + 1; below < size; ++below) {
                 const double factor = matrix[below][i] / matrix[i][i];
-                for (int k = i; k < unsolvedCount; ++k) matrix[below][k] -= factor * matrix[i][k];
+                for (int k = i; k < size; ++k) matrix[below][k] -= factor * matrix[i][k];
                 changes[below] -= factor * changes[i];
             }
         }
-        for (int i = unsolvedCount - 1; i >= 0; --i) {
-            for (int k = i + 1; k < unsolvedCount; ++k) changes[i] -= matrix[i][k] * changes[k];
+        for (int i = size - 1; i >= 0; --i) {
+            for (int k = i + 1; k < size; ++k) changes[i] -= matrix[i][k] * changes[k];
             changes[i] /= matrix[i][i];
         }
+    }
+
+    int applyUntilFirstLimit(const int* unsolved, int size, const double* changes) {
         double share = 1;
         int stopping = -1;
-        const auto limitOf = [&](int i) { return changes[i] < 0 ? 0 : direct[unsolved[i]].maxImpulse; };
-        for (int i = 0; i < unsolvedCount; ++i) {
-            const double room = limitOf(i) - direct[unsolved[i]].impulse;
+        const auto limitOf = [&](int i) { return changes[i] < 0 ? 0 : rows_[unsolved[i]].maxImpulse; };
+        for (int i = 0; i < size; ++i) {
+            const double room = limitOf(i) - rows_[unsolved[i]].impulse;
             if (std::fabs(changes[i]) * share > std::fabs(room)) {
                 share = room / changes[i];
                 stopping = i;
             }
         }
-        for (int i = 0; i < unsolvedCount; ++i) {
-            DirectRow& each = direct[unsolved[i]];
-            const double newImpulse = i == stopping ? limitOf(i) : std::clamp(each.impulse + share * changes[i], 0.0, each.maxImpulse), added = newImpulse - each.impulse;
-            each.impulse = newImpulse;
-            for (int k = 0; k < count; ++k) direct[k].missingSpeed -= (each.coupling[k] + (k == unsolved[i] ? each.impulseScale : 0)) * added;
+        for (int i = 0; i < size; ++i) {
+            Row& row = rows_[unsolved[i]];
+            const double newImpulse = i == stopping ? limitOf(i) : std::clamp(row.impulse + share * changes[i], 0.0, row.maxImpulse);
+            const double added = newImpulse - row.impulse;
+            row.impulse = newImpulse;
+            for (int k = 0; k < count_; ++k) {
+                rows_[k].missingSpeed -= (row.coupling[k] + (k == unsolved[i] ? row.impulseScale : 0)) * added;
+            }
         }
-        if (stopping < 0) break;
-        unsolved[stopping] = unsolved[--unsolvedCount];
+        return stopping;
     }
-    double addedImpulse = 0;
-    Vec3 angularImpulseA, angularImpulseB;
-    for (DirectRow* each = direct; each < direct + count; ++each) {
-        if (!each->row) {
-            linkage.addEndStopImpulse(each->stop, each->impulse - linkage.endStopImpulseOf(each->stop));
-            continue;
+
+    void applyImpulses() {
+        double addedImpulse = 0;
+        Vec3 angularImpulseA, angularImpulseB;
+        for (Row* row = rows_; row < rows_ + count_; ++row) {
+            if (!row->point) {
+                linkage_.addEndStopImpulse(row->stop, row->impulse - linkage_.endStopImpulseOf(row->stop));
+                continue;
+            }
+            const double added = row->impulse - row->point->normalImpulse;
+            row->point->normalImpulse = row->impulse;
+            addedImpulse += added;
+            angularImpulseA = angularImpulseA + row->point->momentA * added;
+            angularImpulseB = angularImpulseB + row->point->momentB * added;
         }
-        const double added = each->impulse - each->row->normalImpulse;
-        each->row->normalImpulse = each->impulse;
-        addedImpulse += added;
-        angularImpulseA = angularImpulseA + each->row->momentA * added;
-        angularImpulseB = angularImpulseB + each->row->momentB * added;
+        applyOppositeImpulses(a_, b_, contact_.normal * addedImpulse, angularImpulseA, angularImpulseB);
     }
-    applyOppositeImpulses(a, b, contact.normal * addedImpulse, angularImpulseA, angularImpulseB);
-}
+
+    const SolverContact& contact_;
+    SolverBody &a_, &b_;
+    const SolverBody& hinged_;
+    Linkage& linkage_;
+    Row rows_[kMaxRows];
+    int count_ = 0;
+};
 
 bool solveContactInRounds(SolverContact& contact, ContactRow* rows, SolverBody& a, SolverBody& b, int rounds, double speedTolerance) {
     double separationSpeeds[ContactPoints::kMost]{}, impulseBefore[ContactPoints::kMost];
@@ -396,7 +432,7 @@ bool canSolveDirectly(const BodyPairContacts& group) {
         for (SolverContact& contact : group) {
             ContactRow* const rows = group.rows + contact.firstRow;
             const bool wasUnsolved = solveContactInRounds(contact, rows, group.a, group.b, 1, kDirectSpeedTolerance);
-            if (wasUnsolved && round < kDirectRounds) solveDirectly(contact, rows, group.a, group.b);
+            if (wasUnsolved && round < kDirectRounds) DirectSolver(contact, rows, group.a, group.b).solve();
             isChanging |= wasUnsolved;
         }
     }

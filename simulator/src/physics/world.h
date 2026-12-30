@@ -78,6 +78,7 @@ struct PressedPoint {
 
 class World {
     friend class StepSolver;
+    friend class StepRewinder;
 
 public:
     static constexpr double kStepsPerSecond = 240;
@@ -225,12 +226,16 @@ private:
     void setVelocitiesAlongPaths();
     void updateSupplyVolts();
     std::vector<Moving> movingPieces() const;
+    bool mayMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB) const;
+    bool arePassing(int pieceA, int pieceB) const;
     std::vector<NearPair> pairsThatAreNear(const std::vector<Moving>& pieces) const;
     double maxTravelInStep(const Body& body) const;
     void findContacts(std::vector<NearPair>& pairs, const std::vector<Moving>& pieces, std::vector<SearchState>& searches, int substep);
     double maxGapToMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB, double seconds) const;
     bool findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
                      Contact& contact) const;
+    static double secondsUntilMeeting(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing, double seconds,
+                                      const Nearest& closest, Corners& corners);
     static void carryOverImpulses(const Contact& before, Contact& contact);
     void wakeTouched();
     void wake(int body);

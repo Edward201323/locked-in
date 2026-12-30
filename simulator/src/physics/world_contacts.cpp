@@ -11,6 +11,40 @@ namespace {
 const double kGapSearchSafetyFactor = 1.01;
 const double kSharpCornerOvershootPerMargin = std::sqrt(3) - 1;
 
+struct Bounds {
+    Vec3 low, high;
+    int piece;
+    Vec3 middle;
+    double reach;
+};
+
+Bounds boundsOf(int piece, const Placed& at, double maxTravel) {
+    const Shape& shape = *at.shape;
+    if (shape.kind == Shape::Kind::Floor) return {{-1e300, -1e300, -1e300}, {1e300, 1e300, 1e300}, piece, {}, 1e100};
+    const double margin = maxTravel + 2 * touchingGap(shape, shape);
+    const Vec3 marginOnAllAxes{margin, margin, margin};
+    const Vec3 high = Vec3{at.farthest({1, 0, 0}).x, at.farthest({0, 1, 0}).y, at.farthest({0, 0, 1}).z} + marginOnAllAxes;
+    const bool isSymmetric = shape.kind != Shape::Kind::Polytope;
+    const Vec3 low = isSymmetric ? at.position * 2 - high
+                                 : Vec3{at.farthest({-1, 0, 0}).x, at.farthest({0, -1, 0}).y, at.farthest({0, 0, -1}).z} - marginOnAllAxes;
+    return {low, high, piece, at.position, shape.reach + margin};
+}
+
+bool overlapAcrossX(const Bounds& a, const Bounds& b) {
+    if (a.low.y > b.high.y || b.low.y > a.high.y || a.low.z > b.high.z || b.low.z > a.high.z) return false;
+    const Vec3 between = b.middle - a.middle;
+    const double reach = a.reach + b.reach;
+    return dot(between, between) <= reach * reach;
+}
+
+double allowedDepthOf(const Placed& a, const Placed& b) {
+    return allowedDepth(std::min(a.shape->smallestSide, b.shape->smallestSide));
+}
+
+double separationSpeedAt(Vec3 normal, const Moving& a, Vec3 armA, const Moving& b, Vec3 armB) {
+    return dot(normal, b.velocity + cross(b.spin, armB) - a.velocity - cross(a.spin, armA));
+}
+
 double rollingRadius(const Placed& placed, Vec3 normal) {
     const Vec3 half = placed.shape->half;
     if (placed.shape->kind == Shape::Kind::Ball) return (half.x + half.y + half.z) / 3;
@@ -24,69 +58,41 @@ bool rollsUnevenly(const Shape& shape) {
 
 }
 
+bool World::mayMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB) const {
+    const Body &a = bodies_[pieceA.body], &b = bodies_[pieceB.body];
+    if (a.parentBody == pieceB.body || b.parentBody == pieceA.body) return false;
+    if (&a == &b || (!canBePushed(a) && !canBePushed(b))) return false;
+    if (givesWay(a) || givesWay(b)) {
+        const bool isAnyStill = a.motion == Motion::Still || b.motion == Motion::Still;
+        if (isAnyStill || treeOf(pieceA.body) == treeOf(pieceB.body)) return false;
+    }
+    return isMoving(a) || isMoving(b);
+}
+
+bool World::arePassing(int pieceA, int pieceB) const {
+    if (std::binary_search(passing_.begin(), passing_.end(), pairOf(pieceA, pieceB))) return true;
+    if (passingTrees_.empty()) return false;
+    const std::pair<int, int> trees = std::minmax({treeOf(pieces_[pieceA].body), treeOf(pieces_[pieceB].body)});
+    return std::count(passingTrees_.begin(), passingTrees_.end(), trees) > 0;
+}
+
 std::vector<World::NearPair> World::pairsThatAreNear(const std::vector<Moving>& pieces) const {
-    struct Bounds {
-        Vec3 low, high;
-        int piece;
-        Vec3 middle;
-        double reach;
-    };
     std::vector<Bounds> all;
     all.reserve(pieces_.size());
     for (size_t i = 0; i < pieces_.size(); ++i) {
-        const PlacedPiece& piece = pieces_[i];
-        const Body& body = bodies_[piece.body];
-        if (body.isLeftOut) continue;
-        Bounds bounds{{-1e300, -1e300, -1e300}, {1e300, 1e300, 1e300}, static_cast<int>(i), {}, 1e100};
-        if (piece.shape->kind != Shape::Kind::Floor) {
-            const Placed& at = pieces[i].placed;
-            const double margin = maxTravelInStep(body) + 2 * touchingGap(*piece.shape, *piece.shape);
-            const Vec3 marginOnAllAxes{margin, margin, margin};
-            bounds.middle = at.position;
-            bounds.reach = piece.shape->reach + margin;
-            bounds.high = Vec3{at.farthest({1, 0, 0}).x, at.farthest({0, 1, 0}).y, at.farthest({0, 0, 1}).z} + marginOnAllAxes;
-            const bool isSymmetric = piece.shape->kind != Shape::Kind::Polytope;
-            if (!isSymmetric) {
-                bounds.low = Vec3{at.farthest({-1, 0, 0}).x, at.farthest({0, -1, 0}).y, at.farthest({0, 0, -1}).z} - marginOnAllAxes;
-            } else {
-                bounds.low = at.position * 2 - bounds.high;
-            }
-        }
-        all.push_back(bounds);
+        const Body& body = bodies_[pieces_[i].body];
+        if (!body.isLeftOut) all.push_back(boundsOf(static_cast<int>(i), pieces[i].placed, maxTravelInStep(body)));
     }
     std::sort(all.begin(), all.end(), [](const Bounds& a, const Bounds& b) {
         return a.low.x != b.low.x ? a.low.x < b.low.x : a.piece < b.piece;
     });
-    const auto areTangled = [this](int bodyA, int bodyB) {
-        const std::pair<int, int> trees = std::minmax({treeOf(bodyA), treeOf(bodyB)});
-        return std::count(passingTrees_.begin(), passingTrees_.end(), trees) > 0;
-    };
     std::vector<uint64_t> found;
     found.reserve(8 * all.size());
     for (size_t i = 0; i < all.size(); ++i) {
-        const Body& body = bodies_[pieces_[all[i].piece].body];
         for (size_t j = i + 1; j < all.size() && all[j].low.x <= all[i].high.x; ++j) {
-            if (all[i].low.y > all[j].high.y || all[j].low.y > all[i].high.y || all[i].low.z > all[j].high.z ||
-                all[j].low.z > all[i].high.z) {
-                continue;
-            }
-            const Vec3 between = all[j].middle - all[i].middle;
-            const double reach = all[i].reach + all[j].reach;
-            if (dot(between, between) > reach * reach) continue;
-            const Body& other = bodies_[pieces_[all[j].piece].body];
-            if (body.parentBody == pieces_[all[j].piece].body || other.parentBody == pieces_[all[i].piece].body) continue;
-            if (&body == &other || (!canBePushed(body) && !canBePushed(other))) continue;
-            const bool isYieldingJaw = givesWay(body) || givesWay(other);
-            const auto isStillOrOwnArm = [&] {
-                return body.motion == Motion::Still || other.motion == Motion::Still ||
-                       treeOf(pieces_[all[i].piece].body) == treeOf(pieces_[all[j].piece].body);
-            };
-            if (isYieldingJaw && isStillOrOwnArm()) continue;
-            if (!isMoving(body) && !isMoving(other)) continue;
-            const uint64_t pair = pairOf(all[i].piece, all[j].piece);
-            if (std::binary_search(passing_.begin(), passing_.end(), pair)) continue;
-            if (!passingTrees_.empty() && areTangled(pieces_[all[i].piece].body, pieces_[all[j].piece].body)) continue;
-            found.push_back(pair);
+            const int pieceA = all[i].piece, pieceB = all[j].piece;
+            if (!overlapAcrossX(all[i], all[j]) || !mayMeet(pieces_[pieceA], pieces_[pieceB]) || arePassing(pieceA, pieceB)) continue;
+            found.push_back(pairOf(pieceA, pieceB));
         }
     }
     std::sort(found.begin(), found.end());
@@ -178,6 +184,29 @@ void World::carryOverImpulses(const Contact& before, Contact& contact) {
     }
 }
 
+double World::secondsUntilMeeting(const Moving& a, const Moving& b, const Body& bodyA, const Body& bodyB, bool wasPressing, double seconds,
+                                  const Nearest& closest, Corners& corners) {
+    const Shape &shapeA = *a.placed.shape, &shapeB = *b.placed.shape;
+    const double touchDistance = touchingGap(shapeA, shapeB);
+    const double closingMetres = (dot(closest.normal, a.velocity - b.velocity) + a.maxRotationSpeedAlong(closest.normal) +
+                                  b.maxRotationSpeedAlong(closest.normal)) * seconds;
+    if (!wasPressing && closest.gap > -touchDistance / 2 && closingMetres > std::max(closest.gap, touchDistance / 10)) {
+        const double turnRadians = std::max(length(a.spin), length(b.spin)) * seconds;
+        const double arcHeight = std::max(bodyA.reach, bodyB.reach) * turnRadians * turnRadians / 8;
+        std::optional<double> time;
+        if (arcHeight > allowedDepthOf(a.placed, b.placed)) time = timeUntilNearer(a, b, -touchDistance, seconds, &closest, &corners);
+        return time ? *time : timeOfMeeting(a, b, -touchDistance, seconds, closest, corners);
+    }
+    if (!rollsUnevenly(shapeA) && !rollsUnevenly(shapeB) && !isSlender(bodyA) && !isSlender(bodyB)) return 0;
+    const auto swingSpeed = [&](const Body& body) {
+        const Vec3 across = cross(closest.normal, body.spin);
+        return body.reach * (isSlender(body) ? std::fabs(dot(across, mat3Of(body.turn) * body.longAxis)) : length(across));
+    };
+    const double normalSpeed = std::fabs(dot(closest.normal, a.velocity - b.velocity)) + swingSpeed(bodyA) + swingSpeed(bodyB);
+    const double maxTravel = std::min(shapeA.smallestSide, shapeB.smallestSide) / 2;
+    return seconds / 2 * normalSpeed > maxTravel ? maxTravel / normalSpeed : seconds / 2;
+}
+
 bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const Contact* before, double seconds,
                         Contact& contact) const {
     contact.pair = pair.pair;
@@ -198,36 +227,14 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
     pair.gap = closest.gap;
     if (closest.gap > maxGap) return false;
 
-    double meetingSeconds = 0;
-    const double closingMetres = (dot(closest.normal, a.velocity - b.velocity) + a.maxRotationSpeedAlong(closest.normal) +
-                            b.maxRotationSpeedAlong(closest.normal)) * seconds;
-    if (!wasPressing && closest.gap > -touchDistance / 2 && closingMetres > std::max(closest.gap, touchDistance / 10)) {
-        const double turnRadians = std::max(length(a.spin), length(b.spin)) * seconds;
-        const double reach = std::max(bodies_[contact.bodyA].reach, bodies_[contact.bodyB].reach);
-        std::optional<double> time;
-        if (reach * turnRadians * turnRadians / 8 > allowedDepth(std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide))) {
-            time = timeUntilNearer(a, b, -touchDistance, seconds, &closest, &corners);
-        }
-        meetingSeconds = time ? *time : timeOfMeeting(a, b, -touchDistance, seconds, closest, corners);
-    } else if (rollsUnevenly(*pieceA.shape) || rollsUnevenly(*pieceB.shape) || isSlender(bodies_[contact.bodyA]) ||
-               isSlender(bodies_[contact.bodyB])) {
-        const auto swingSpeed = [&](const Body& body) {
-            const Vec3 across = cross(closest.normal, body.spin);
-            return body.reach * (isSlender(body) ? std::fabs(dot(across, mat3Of(body.turn) * body.longAxis)) : length(across));
-        };
-        const double normalSpeed = std::fabs(dot(closest.normal, a.velocity - b.velocity)) + swingSpeed(bodies_[contact.bodyA]) +
-                               swingSpeed(bodies_[contact.bodyB]);
-        const double maxTravel = std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide) / 2;
-        meetingSeconds = seconds / 2 * normalSpeed > maxTravel ? maxTravel / normalSpeed : seconds / 2;
-    }
+    double meetingSeconds = secondsUntilMeeting(a, b, bodies_[contact.bodyA], bodies_[contact.bodyB], wasPressing, seconds, closest, corners);
     Placed placedA = a.after(meetingSeconds), placedB = b.after(meetingSeconds);
     if (meetingSeconds > 0 || !wasPressing) closest = nearest(placedA, placedB, closest.normal, {}, &corners);
     ContactPoints points = contactPoints(placedA, placedB, closest, gapToMeet);
     const auto onlyGrazes = [&](const ContactPoint& point) {
         const Vec3 armA = point.onA - a.centre - a.velocity * meetingSeconds, armB = point.onB - b.centre - b.velocity * meetingSeconds;
-        const double separationSpeed = dot(points.normal, b.velocity + cross(b.spin, armB) - a.velocity - cross(a.spin, armA));
-        const double depth = allowedDepth(std::min(pieceA.shape->smallestSide, pieceB.shape->smallestSide));
-        return point.gap - separationSpeed * meetingSeconds < std::min(pair.gap, 0.0) - depth;
+        const double gapNow = point.gap - separationSpeedAt(points.normal, a, armA, b, armB) * meetingSeconds;
+        return gapNow < std::min(pair.gap, 0.0) - allowedDepthOf(a.placed, b.placed);
     };
     if (meetingSeconds > 0 && points.count > 0 && std::all_of(points.points, points.points + points.count, onlyGrazes)) {
         meetingSeconds = 0;
@@ -260,7 +267,7 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
         push.feature = point.feature;
         push.armA = point.onA - centreA;
         push.armB = point.onB - centreB;
-        const double separationSpeed = dot(contact.normal, b.velocity + cross(b.spin, push.armB) - a.velocity - cross(a.spin, push.armA));
+        const double separationSpeed = separationSpeedAt(contact.normal, a, push.armA, b, push.armB);
         push.gap = point.gap - separationSpeed * meetingSeconds;
         contact.touches |= push.gap + std::min(separationSpeed, 0.0) * seconds - fallMetres <= touchDistance;
         contact.points.add(push);
