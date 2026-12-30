@@ -223,6 +223,7 @@ void testRecordingsMoveIntoWorld(const std::string& folder, const fs::path& loos
     CHECK_MSG(now.size() == 6 && now[longestName.substr(0, 20) + " 2.txt"].rfind("second a name", 0) == 0,
               std::to_string(now.size()));
     CHECK_MSG(moveRecordings(fs::path(folder) / "no such folder", recordingsOf(world), error), error);
+    CHECK(everythingIn(recordingsOf(world)) == now);
 }
 
 void testCopyLeavesRecordings(const std::string& folder, const fs::path& world) {

@@ -368,7 +368,7 @@ void testSlippingOut() {
     test("touches: a grip nears slipping as the weight of what it holds over what friction at both fingers could bear, and slips where that is 1");
     const double side = 0.03, slippery = 0.02;
     const double friction = std::sqrt(slippery * kPlastic.friction);
-    const double kBornForFingersThatAreNotParallel = 0.1;
+    const double kMostExtraFromFingersNotParallel = 0.1;
     int held = 0, slipped = 0;
     double hardestPressingNewtons = 0;
     for (const double grams : {20.0, 60.0, 120.0, 180.0, 240.0, 330.0, 450.0}) {
@@ -391,9 +391,10 @@ void testSlippingOut() {
         }
         ++held;
         hardestPressingNewtons = std::max(hardestPressingNewtons, pressingNewtons);
-        const double shareBorn = weight / (friction * pressingNewtons);
-        CHECK_MSG(nearSliding > shareBorn - 0.005 && nearSliding < shareBorn + kBornForFingersThatAreNotParallel,
-                  which + number(shareBorn));
+        const double shareOfFriction = weight / (friction * pressingNewtons);
+        CHECK_MSG(nearSliding > shareOfFriction - 0.005 &&
+                      nearSliding < shareOfFriction + kMostExtraFromFingersNotParallel,
+                  which + number(shareOfFriction));
     }
     CHECK_MSG(held == 5 && slipped == 2, number(held) + " held, " + number(slipped) + " slipped");
 }

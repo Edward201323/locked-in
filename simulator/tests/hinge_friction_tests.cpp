@@ -286,8 +286,8 @@ void testPendulumRunsDown() {
     for (long i = stepsIn(60); i > 0; --i) {
         const double speed = swinging.world.turningSpeed(0), angle = swinging.world.angle(0);
         swinging.world.step();
-        const bool turnsBack = speed != 0 && speed * swinging.world.turningSpeed(0) <= 0;
-        if (!turnsBack) continue;
+        const bool isAtTurn = !(speed == 0 || speed * swinging.world.turningSpeed(0) > 0);
+        if (!isAtTurn) continue;
         const double workOfWeight = weight * (std::sin(angle) - std::sin(angleOfLastTurn));
         const double workOfFriction = dry * std::fabs(angle - angleOfLastTurn);
         CHECK_MSG(std::fabs(workOfWeight - workOfFriction) < 0.002 * weight,

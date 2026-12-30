@@ -350,6 +350,7 @@ public:
         : exposure_(scene.world, scene.view, fewThreads()), width_(scene.view.width), height_(scene.view.height) {
         while (exposure_.expose(16)) {}
         CHECK(exposure_.developBgra(bgra_));
+        bgra_.resize(picture().bytes());
     }
     BgraPicture picture() const { return {bgra_.data(), width_, height_}; }
 
@@ -709,9 +710,9 @@ void testWindowsOfAnySize() {
             CHECK_MSG(rendered, named + preview.failure());
             if (!rendered) return;
             CHECK_MSG(preview.width() <= width && preview.height() <= height, named + number(preview.width()));
-            const std::vector<unsigned char> bgra = copyOf(pictureOf(preview));
+            const BgraPicture shown = pictureOf(preview);
             const auto isNeitherBlackNorWhite = [](int c) { return c != 0 && c != 255; };
-            CHECK_MSG(std::any_of(bgra.begin(), bgra.end(), isNeitherBlackNorWhite), named + "it is empty");
+            CHECK_MSG(std::any_of(shown.bgra, shown.bgra + shown.bytes(), isNeitherBlackNorWhite), named + "it is empty");
         };
         for (const auto& size : sizes) fitsAndWorks(size, 0, PreviewKind::StandingStill);
         waitUntilScalerIsMade();

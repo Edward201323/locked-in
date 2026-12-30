@@ -640,12 +640,13 @@ void testColourOfThickPieces(const Candidate& engine) {
     test(engine.name + ": light through plastic: a thick piece is as bright as its colour says", [&] {
         const double kThickColourTolerance = 0.035;
         for (float colour : {0.8f, 0.5f, 0.2f}) {
+            const auto thickBall = ballOfSteps(kThickRadiusInSteps).shape();
             const auto picturesWithAlbedo = [&](float3 scatterAlbedo, uint32_t firstSeed) {
                 auto world = std::make_shared<World>();
                 lightRoomEvenly(*world, 1);
                 Look look = plasticOf(scatterAlbedo);
                 look.color = vec3(colour);
-                world->place(world->add(ballOfSteps(kThickRadiusInSteps).shape()), Mat4(), look);
+                world->place(world->add(thickBall), Mat4(), look);
                 world->finish();
                 return picturesOfSeveralSeeds(engine, world, viewOfBallOfSteps(kThickRadiusInSteps), 800, 24,
                                               firstSeed);

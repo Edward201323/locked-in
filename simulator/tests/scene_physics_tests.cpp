@@ -95,8 +95,8 @@ void testFalling() {
         layout.parts[0].bounce = 0;
         ScenePhysics physics;
         physics.play(layout);
-        const auto hasLanded = [&] { return middleOf(physics.moved().at(1)).z <= kFloorZ + kBallRadius + 0.0005; };
-        while (!hasLanded() && physics.seconds() < 5) physics.letTimePass(kPictureSeconds);
+        const auto isFalling = [&] { return middleOf(physics.moved().at(1)).z > kFloorZ + kBallRadius + 0.0005; };
+        while (isFalling() && physics.seconds() < 5) physics.letTimePass(kPictureSeconds);
         const double secondsByFormula = std::sqrt(2 * kFallMetres / place.metresPerSecond2);
         CHECK_NEAR(physics.seconds(), secondsByFormula, kPictureSeconds);
         CHECK_VEC(middleOf(physics.moved().at(1)), Vec3({0.1, 0.2, 0}), 0.0006);

@@ -614,7 +614,7 @@ void testSavingWhatWasOpened(const std::string& path, const SavedScene& opened) 
 void testSavingRemovesUnusedMeshes(const std::string& path, const SavedScene& saved) {
     test("scene file: saving again takes away the STL files that are not used any more, and no others");
     std::string error;
-    SavedScene opened;
+    SavedScene opened = saved;
     SavedScene smaller = saved;
     const size_t kCupAndBin = 2;
     smaller.layout.parts.resize(smaller.layout.parts.size() - kCupAndBin);
@@ -740,7 +740,7 @@ void testSceneFilesWithoutArm(const std::string& folder) {
     }
 }
 
-void testSceneFromBeforeTablesWereParts(const std::string& path) {
+void testSceneFromBeforeTablesWereParts(const std::string& path, SavedScene& opened) {
     test("scene file: a scene saved before tables were parts looks the same");
     std::filesystem::create_directories(path);
     const auto part = [](const std::string& name, const std::string& place) {
@@ -754,7 +754,6 @@ void testSceneFromBeforeTablesWereParts(const std::string& path) {
                   part("on-table", "x=\"0.2\" y=\"0.1\" lift=\"0.03\"") +
                   part("on-its-edge", "x=\"0.36\" y=\"0.1\" lift=\"0\"") +
                   part("on-floor", "x=\"0.5\" y=\"0.1\" lift=\"0\"") + "</scene>");
-    SavedScene opened;
     std::string error;
     CHECK_MSG(open(path, opened, error), error);
     CHECK(opened.layout.parts.size() == 5);
@@ -775,9 +774,8 @@ void testSceneFromBeforeTablesWereParts(const std::string& path) {
     checkUsualMaterials(opened.layout, true);
 }
 
-void testGridFromBeforeEachPartHadOne(const std::string& folder, const std::string& path) {
+void testGridFromBeforeEachPartHadOne(const std::string& folder, const std::string& path, SavedScene& opened) {
     test("scene file: a grid from before each thing had its own is on the tables, and only there");
-    SavedScene opened;
     std::string error;
     const std::string onTables = readFile(path + "/scene.xml");
     const auto withGrid = [&](const std::string& text) {
@@ -805,9 +803,8 @@ void testGridFromBeforeEachPartHadOne(const std::string& folder, const std::stri
     CHECK_MSG(!kept.empty() && kept != on, kept);
 }
 
-void testRobotsThatDoNotSayTheyAreAnchored(const std::string& folder, const std::string& path) {
+void testRobotsThatDoNotSayTheyAreAnchored(const std::string& folder, const std::string& path, SavedScene& opened) {
     test("scene file: an SO-101 of a scene that says nothing of it is anchored, and else as the scene says");
-    SavedScene opened;
     std::string error;
     const SavedScene withRobots = sceneWithEverything(folder);
     const auto robotsOf = [](const SceneLayout& layout) {
@@ -834,9 +831,8 @@ void testRobotsThatDoNotSayTheyAreAnchored(const std::string& folder, const std:
     CHECK_MSG(contains(error, "the anchored of part <9> & \"more\" is missing or wrong"), error);
 }
 
-void testSceneFromBeforeMaterials(const std::string& folder, const std::string& path) {
+void testSceneFromBeforeMaterials(const std::string& folder, const std::string& path, SavedScene& opened) {
     test("scene file: a scene saved before parts had a material opens as it was, with the materials of new parts");
-    SavedScene opened;
     std::string error;
     SavedScene everything = sceneWithEverything(folder);
     CHECK_MSG(saveScene(path, everything, error), error);
@@ -858,9 +854,8 @@ void testSceneFromBeforeMaterials(const std::string& folder, const std::string& 
     }
 }
 
-void testSceneFromBeforeLooks(const std::string& path) {
+void testSceneFromBeforeLooks(const std::string& path, SavedScene& opened) {
     test("scene file: in a scene saved before materials had a look, a part looks like what it is made of");
-    SavedScene opened;
     std::string error;
     SavedScene ofAll;
     for (const PartMaterial& material : kPartMaterials) {
@@ -889,11 +884,13 @@ void testSceneFromBeforeLooks(const std::string& path) {
 
 void testOlderSceneFiles(const std::string& folder) {
     const std::string path = folder + "/older-scene";
-    testSceneFromBeforeTablesWereParts(path);
-    testGridFromBeforeEachPartHadOne(folder, path);
-    testRobotsThatDoNotSayTheyAreAnchored(folder, path);
-    testSceneFromBeforeMaterials(folder, path);
-    testSceneFromBeforeLooks(path);
+    // In a fresh one for each, nobody would notice what opening a scene leaves there of the one before.
+    SavedScene alwaysOverwritten;
+    testSceneFromBeforeTablesWereParts(path, alwaysOverwritten);
+    testGridFromBeforeEachPartHadOne(folder, path, alwaysOverwritten);
+    testRobotsThatDoNotSayTheyAreAnchored(folder, path, alwaysOverwritten);
+    testSceneFromBeforeMaterials(folder, path, alwaysOverwritten);
+    testSceneFromBeforeLooks(path, alwaysOverwritten);
 }
 
 void testColorsOfRobots(const std::string& folder) {

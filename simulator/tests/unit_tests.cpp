@@ -853,8 +853,8 @@ void testLongChamfer(const std::string& folder) {
     smoothNormals(mesh, kUsualLimitDegrees);
     for (size_t corner = 0; corner < cornerCount(mesh); ++corner) {
         const Vec3 facing = normalOf(triangleAt(mesh, corner / 3));
-        const bool isOnLongChamfer = std::fabs(facing.x) <= 1e-3 && facing.z <= -0.1 && facing.z >= -0.5;
-        if (!isOnLongChamfer) continue;
+        const bool isElsewhere = std::fabs(facing.x) > 1e-3 || facing.z > -0.1 || facing.z < -0.5;
+        if (isElsewhere) continue;
         const double leans = degreesBetween(cornerNormal(mesh, corner), facing);
         CHECK_MSG(leans < 0.1, "the chamfer leans by " + number(leans));
     }
@@ -3482,12 +3482,14 @@ void testSlab() {
     CHECK_VEC(extent.low, slab.low, 1e-7);
     CHECK_VEC(extent.high, slab.high, 1e-7);
     bool haveUnitNormals = true, topFacesUp = true;
+    for (size_t corner = 0; corner < cornerCount(slab); ++corner) {
+        haveUnitNormals = haveUnitNormals && std::fabs(length(cornerNormal(slab, corner)) - 1) < 1e-6;
+    }
     int inwards = 0;
     for (size_t t = 0; t < slab.triangleCount(); ++t) {
         const Triangle corners = triangleAt(slab, t);
         const Vec3 normals[3] = {cornerNormal(slab, t * 3), cornerNormal(slab, t * 3 + 1),
                                  cornerNormal(slab, t * 3 + 2)};
-        for (const Vec3& n : normals) haveUnitNormals = haveUnitNormals && std::fabs(length(n) - 1) < 1e-6;
         const bool isOnTop = corners[0].z == 0 && corners[1].z == 0 && corners[2].z == 0;
         if (isOnTop) topFacesUp = topFacesUp && normals[0].z > 0.99;
         const Vec3 winding = windingNormal(corners);
