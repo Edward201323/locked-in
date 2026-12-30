@@ -117,7 +117,7 @@ void testArmAtTable() {
     onSlab.floorZ += kNewTableMetres.z - 0.39;
     const ArmCollision open(program.arm, program.meshes, program.layout), slab(program.arm, program.meshes, onSlab);
     Random random(31);
-    int inBoth = 0, onlyInSlab = 0;
+    int inBoth = 0, underOpenTable = 0;
     for (int i = 0; i < 400; ++i) {
         const Pose degrees{random.between(-100, 100), random.between(-60, 95), random.between(-90, 90), random.between(-90, 90), random.between(-90, 90), 0.3};
         const std::vector<Mat4> links = forwardKinematics(program.arm.robot, program.joints(degrees));
@@ -126,12 +126,12 @@ void testArmAtTable() {
             CHECK_NEAR(inOpen, inSlab, 1e-9);
             ++inBoth;
         } else if (inSlab > 0) {
-            ++onlyInSlab;  // Beside the table and then under it.
+            ++underOpenTable;
         } else {
             CHECK_MSG(inOpen <= 1e-9 && inOpen < inSlab + 1e-9, number(inOpen) + " " + number(inSlab));
         }
     }
-    CHECK_MSG(inBoth > 60 && onlyInSlab < 40, std::to_string(inBoth) + " " + std::to_string(onlyInSlab));
+    CHECK_MSG(inBoth > 60 && underOpenTable < 40, std::to_string(inBoth) + " " + std::to_string(underOpenTable));
 
     test("table: the gripper's goal is kept over the table, and is free under the one that the arm stands beside");
     const Vec3 pushed = open.pushedOutOfSurfaces({0.25, 0.1, program.layout.floorZ + 0.5}, 0.01);

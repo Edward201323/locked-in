@@ -210,13 +210,11 @@ inline std::vector<Triangle> cylinderTriangles(double radius, double height, int
     return triangles;
 }
 
-// What a line of points, each at a distance from the z axis and a height, leaves behind when it goes round. The line has to
-// come back to the axis or to where it began, with the solid on its left.
-inline std::vector<Triangle> turnedRound(const std::vector<std::pair<double, double>>& line, int sides) {
+inline std::vector<Triangle> turnedRound(const std::vector<std::pair<double, double>>& anticlockwiseOutlineRadiusZ, int sides) {
     std::vector<Triangle> triangles;
-    for (size_t i = 0; i < line.size(); ++i) {
-        const auto [fromAxis, low] = line[i];
-        const auto [toAxis, high] = line[(i + 1) % line.size()];
+    for (size_t i = 0; i < anticlockwiseOutlineRadiusZ.size(); ++i) {
+        const auto [fromAxis, low] = anticlockwiseOutlineRadiusZ[i];
+        const auto [toAxis, high] = anticlockwiseOutlineRadiusZ[(i + 1) % anticlockwiseOutlineRadiusZ.size()];
         for (int side = 0; side < sides; ++side) {
             const auto at = [&](double far, double z, int corner) {
                 const double angle = 2 * M_PI * (corner % sides) / sides;

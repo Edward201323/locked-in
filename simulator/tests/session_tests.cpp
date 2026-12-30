@@ -1,5 +1,3 @@
-// What reaches the arm goes through ArmSession. Here stand-ins take the place of the scripts: they write down that they were started, and what
-// they are told.
 
 #include "session_tests.h"
 
@@ -36,7 +34,7 @@ struct ArmAndScene {
 
 class PretendScripts {
 public:
-    // Each has a folder that none had before it: a script that was stopped can leave a process that still writes into its own.
+    // No two may share a folder: a stopped script can leave a process that still writes into its own.
     explicit PretendScripts(const std::string& folder) : folder_(folder + "-" + std::to_string(++made_)) {
         std::filesystem::create_directories(folder_ + "/recordings");
         for (const char* const name : {"stream_angles.py", "drive_arm.py", "play_on_arm.py", "record.py", "record_sliders.py"}) {
@@ -127,7 +125,7 @@ void testSession(const std::string& folder) {
             session.returnToRest = ReturnToRest::NotAsked;
         }
         session.source = Source::None;
-        session.returnToRest = ReturnToRest::RealArmReturning;  // As the last run left it.
+        session.returnToRest = ReturnToRest::RealArmReturning;
         CHECK(session.howToFreeArm().empty());
         session.startSliderRecording("take", 0);
         CHECK(session.howToFreeArm() == "Press \"Cancel\" first.");

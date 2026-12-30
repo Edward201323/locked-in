@@ -566,7 +566,7 @@ double degreesBetween(Vec3 a, Vec3 b) {
     return std::atan2(length(cross(a, b)), dot(a, b)) / kRadiansPerDegree;
 }
 
-double furthestFromFacets(const Mesh& mesh) {
+double mostDegreesFromFacets(const Mesh& mesh) {
     double most = 0;
     for (size_t corner = 0; corner < mesh.vertices.size() / kFloatsPerVertex; corner += 3) {
         const Vec3 a = cornerPosition(mesh, corner);
@@ -576,27 +576,27 @@ double furthestFromFacets(const Mesh& mesh) {
     return most;
 }
 
-struct Turned {
+struct TurnedPart {
     std::vector<Triangle> triangles;
     std::vector<Vec3> facing;
 };
 struct ProfileStep {
-    double r0, z0, r1, z1, out0, up0, out1, up1;
+    double upperRadius, upperZ, lowerRadius, lowerZ, upperOut, upperUp, lowerOut, lowerUp;
 };
 
-Turned turnedPart(const std::vector<ProfileStep>& profileTopToBottom, int slices) {
-    Turned part;
-    for (const ProfileStep& s : profileTopToBottom) {
+TurnedPart turnedPart(const std::vector<ProfileStep>& profileTopToBottom, int slices) {
+    TurnedPart part;
+    for (const ProfileStep& step : profileTopToBottom) {
         for (int slice = 0; slice < slices; ++slice) {
             Vec3 at[4], n[4];
             for (int k = 0; k < 4; ++k) {
                 const double angle = 2 * M_PI * ((slice + (k == 1 || k == 2)) % slices) / slices;
                 const bool lower = k >= 2;
-                double r = lower ? s.r1 : s.r0;
+                double r = lower ? step.lowerRadius : step.upperRadius;
                 if (std::fabs(r) < 1e-9) r = 0;
-                const double out = lower ? s.out1 : s.out0;
-                at[k] = asFloats({r * std::cos(angle), r * std::sin(angle), lower ? s.z1 : s.z0});
-                n[k] = {out * std::cos(angle), out * std::sin(angle), lower ? s.up1 : s.up0};
+                const double out = lower ? step.lowerOut : step.upperOut;
+                at[k] = asFloats({r * std::cos(angle), r * std::sin(angle), lower ? step.lowerZ : step.upperZ});
+                n[k] = {out * std::cos(angle), out * std::sin(angle), lower ? step.lowerUp : step.upperUp};
             }
             const int cuts[2][2][3] = {{{0, 3, 2}, {0, 2, 1}}, {{0, 3, 1}, {1, 3, 2}}};
             for (const auto& t : cuts[slice % 2]) {
@@ -620,7 +620,7 @@ void addArc(std::vector<ProfileStep>& profileTopToBottom, double r, double z, do
     }
 }
 
-double furthestFromTruth(const Turned& part, double limit, const std::string& folder) {
+double mostDegreesFromTruth(const TurnedPart& part, double limit, const std::string& folder) {
     Mesh mesh = meshOf(part.triangles, folder);
     CHECK(mesh.triangleCount() == part.triangles.size());
     smoothNormals(mesh, limit);
@@ -693,8 +693,8 @@ void testNormals(const std::string& folder) {
             const std::vector<Vec3> outline{{-x, 0, 0}, {x, 0, 0}, {x, 0, 0.02}, {0, 0, 0.02 + rise}, {-x, 0, 0.02}};
             Mesh house = meshOf(barTriangles(outline, 0.07), folder);
             smoothNormals(house, 35);
-            CHECK_MSG(furthestFromFacets(house) < 1e-3,
-                      "a roof of " + number(pitch) + " degrees leans by " + number(furthestFromFacets(house)));
+            CHECK_MSG(mostDegreesFromFacets(house) < 1e-3,
+                      "a roof of " + number(pitch) + " degrees leans by " + number(mostDegreesFromFacets(house)));
         }
     }
 
@@ -709,17 +709,17 @@ void testNormals(const std::string& folder) {
         boss.push_back({R + f, 0, plate, 0, 0, 1, 0, 1});
         boss.push_back({plate, 0, plate, -thick, 1, 0, 1, 0});
         boss.push_back({plate, -thick, 0, -thick, 0, -1, 0, -1});
-        CHECK_NEAR(furthestFromTruth(turnedPart(boss, slices), 35, folder), 0, 0.05);
+        CHECK_NEAR(mostDegreesFromTruth(turnedPart(boss, slices), 35, folder), 0, 0.05);
         std::vector<ProfileStep> dome;
         addArc(dome, 0, 0.01, 0.01, M_PI / 2, 0, 18, false);
         dome.push_back({0.01, 0.01, 0.01, 0, 1, 0, 1, 0});
         dome.push_back({0.01, 0, 0, 0, 0, -1, 0, -1});
-        CHECK_NEAR(furthestFromTruth(turnedPart(dome, slices), 35, folder), 0, 0.05);
+        CHECK_NEAR(mostDegreesFromTruth(turnedPart(dome, slices), 35, folder), 0, 0.05);
         const double out = std::cos(std::atan2(0.008, 0.02)), up = std::sin(std::atan2(0.008, 0.02));
         const std::vector<ProfileStep> cone{{0, 0.02, 0.004, 0.02, 0, 1, 0, 1},
                                             {0.004, 0.02, 0.012, 0, out, up, out, up},
                                             {0.012, 0, 0, 0, 0, -1, 0, -1}};
-        CHECK_NEAR(furthestFromTruth(turnedPart(cone, slices), 35, folder), 0, 0.05);
+        CHECK_NEAR(mostDegreesFromTruth(turnedPart(cone, slices), 35, folder), 0, 0.05);
     }
 
     test("smoothNormals: coarse and fine rings are smooth, and a box is a box under any limit");
@@ -739,14 +739,14 @@ void testNormals(const std::string& folder) {
         addArc(dome, 0, 0.01, 0.01, M_PI / 2, 0, 18, false);
         dome.push_back({0.01, 0.01, 0.01, 0, 1, 0, 1, 0});
         dome.push_back({0.01, 0, 0, 0, 0, -1, 0, -1});
-        CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(3), 48), 35, folder), 0, 1);
-        CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(6), 24), 35, folder), 0, 0.05);
-        CHECK_NEAR(furthestFromTruth(turnedPart(bossOf(6), 96), 35, folder), 0, 0.05);
-        CHECK_NEAR(furthestFromTruth(turnedPart(dome, 24), 35, folder), 0, 0.05);
+        CHECK_NEAR(mostDegreesFromTruth(turnedPart(bossOf(3), 48), 35, folder), 0, 1);
+        CHECK_NEAR(mostDegreesFromTruth(turnedPart(bossOf(6), 24), 35, folder), 0, 0.05);
+        CHECK_NEAR(mostDegreesFromTruth(turnedPart(bossOf(6), 96), 35, folder), 0, 0.05);
+        CHECK_NEAR(mostDegreesFromTruth(turnedPart(dome, 24), 35, folder), 0, 0.05);
         for (double limit : {100.0, 180.0}) {
             Mesh box = meshOf(boxTriangles({0, 0, 0}, {0.01, 0.01, 0.01}), folder);
             smoothNormals(box, limit);
-            CHECK_NEAR(furthestFromFacets(box), 0, 1e-3);
+            CHECK_NEAR(mostDegreesFromFacets(box), 0, 1e-3);
         }
     }
 
@@ -900,17 +900,17 @@ void testNormals(const std::string& folder) {
             for (const Triangle& t : boxTriangles(other, other + Vec3{s, s, s})) both.push_back(t);
             Mesh touching = meshOf(both, folder);
             smoothNormals(touching, 35);
-            CHECK(furthestFromFacets(touching) < 1e-3);
+            CHECK(mostDegreesFromFacets(touching) < 1e-3);
         }
         const Vec3 a{0, 0, 0}, b{s, 0, 0}, c{0, s, 0};
         Mesh sheet = meshOf({{a, b, c}, {a, c, b}}, folder);
         smoothNormals(sheet, 35);
-        CHECK(furthestFromFacets(sheet) < 1e-3);
+        CHECK(mostDegreesFromFacets(sheet) < 1e-3);
     }
 
     const double radius = 0.02, height = 0.05;
     const std::vector<Triangle> cylinder = cylinderTriangles(radius, height, 32);
-    auto furthestOnCylinder = [&](const Mesh& mesh, size_t triangles) {
+    auto mostDegreesFromCylinder = [&](const Mesh& mesh, size_t triangles) {
         double most = 0;
         for (size_t corner = 0; corner < triangles * 3; ++corner) {
             const Vec3 p = cornerPosition(mesh, corner), n = cornerNormal(mesh, corner);
@@ -937,7 +937,7 @@ void testNormals(const std::string& folder) {
         std::string error;
         CHECK_MSG(loadStl(folder + "/minus-zero.stl", mesh, error), error);
         smoothNormals(mesh, 35);
-        CHECK_NEAR(furthestOnCylinder(mesh, mesh.triangleCount()), 0, 0.01);
+        CHECK_NEAR(mostDegreesFromCylinder(mesh, mesh.triangleCount()), 0, 0.01);
     }
 
     test("smoothNormals: triangles with no area, or next to none, do not tilt their neighbours");
@@ -953,7 +953,7 @@ void testNormals(const std::string& folder) {
         Mesh mesh = meshOf(triangles, folder);
         CHECK(mesh.triangleCount() == 5 * cylinder.size());
         smoothNormals(mesh, 35);
-        CHECK_NEAR(furthestOnCylinder(mesh, cylinder.size()), 0, 0.01);
+        CHECK_NEAR(mostDegreesFromCylinder(mesh, cylinder.size()), 0, 0.01);
         bool finite = true;
         for (float value : mesh.vertices) finite = finite && std::isfinite(value);
         CHECK(finite);
@@ -1013,7 +1013,7 @@ void testNormals(const std::string& folder) {
     {
         Mesh wheel = meshOf(cylinderTriangles(radius, height, 6000), folder);
         smoothNormals(wheel, 35);
-        CHECK_NEAR(furthestOnCylinder(wheel, wheel.triangleCount()), 0, 0.1);
+        CHECK_NEAR(mostDegreesFromCylinder(wheel, wheel.triangleCount()), 0, 0.1);
     }
 
     test("smoothNormals: on the real arm's parts flat faces are flat, round ones round, and edges survive");
@@ -2412,10 +2412,10 @@ double shorterTurn(double from, double to) {
 
 const GlideLimits kAppLimits{{0.07, 0, 0.12}, 0.6, 0.01};
 
-CameraPose lookingFrom(double azimuth, double elevation, double away = 1) {
-    const double a = azimuth * kRadiansPerDegree, e = elevation * kRadiansPerDegree;
+CameraPose lookingFrom(double azimuthDegrees, double elevationDegrees, double distance = 1) {
+    const double a = azimuthDegrees * kRadiansPerDegree, e = elevationDegrees * kRadiansPerDegree;
     const Vec3 out{std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
-    return {kAppLimits.armCentre + out * away, std::atan2(-out.y, -out.x), -e};
+    return {kAppLimits.armCentre + out * distance, std::atan2(-out.y, -out.x), -e};
 }
 
 std::string words(const CameraPose& pose) {
@@ -2432,7 +2432,7 @@ double elevationOf(const CameraPose& pose) {
     return std::atan2(out.z, std::hypot(out.x, out.y));
 }
 
-std::vector<Vec3> pointsAllOver(const Mesh& mesh, double apart) {
+std::vector<Vec3> thinnedSurfacePoints(const Mesh& mesh, double spacing) {
     std::vector<Vec3> points;
     std::set<std::array<int, 3>> taken;
     for (size_t i = 0; i < mesh.vertices.size(); i += kFloatsPerTriangle) {
@@ -2440,13 +2440,13 @@ std::vector<Vec3> pointsAllOver(const Mesh& mesh, double apart) {
         const Vec3 b = cornerPosition(mesh, i / kFloatsPerVertex + 1);
         const Vec3 c = cornerPosition(mesh, i / kFloatsPerVertex + 2);
         const double longestSide = std::max({length(a - b), length(b - c), length(c - a)});
-        const int n = std::max(1, static_cast<int>(std::ceil(longestSide / apart)));
+        const int n = std::max(1, static_cast<int>(std::ceil(longestSide / spacing)));
         for (int j = 0; j <= n; ++j) {
             for (int k = 0; j + k <= n; ++k) {
                 const Vec3 point = a + (b - a) * (static_cast<double>(j) / n) + (c - a) * (static_cast<double>(k) / n);
-                const std::array<int, 3> cell{static_cast<int>(std::floor(point.x / apart)),
-                                              static_cast<int>(std::floor(point.y / apart)),
-                                              static_cast<int>(std::floor(point.z / apart))};
+                const std::array<int, 3> cell{static_cast<int>(std::floor(point.x / spacing)),
+                                              static_cast<int>(std::floor(point.y / spacing)),
+                                              static_cast<int>(std::floor(point.z / spacing))};
                 if (taken.insert(cell).second) points.push_back(point);
             }
         }
@@ -2457,8 +2457,8 @@ std::vector<Vec3> pointsAllOver(const Mesh& mesh, double apart) {
 class Cloud {
 public:
     void add(const Vec3& point) { cells_[cellOf(point)].push_back(point); }
-    double nearestUpToCell(const Vec3& to) const {
-        double best = kCell;
+    double distanceUpToOneCell(const Vec3& to) const {
+        double best = kCellMetres;
         const Cell middle = cellOf(to);
         for (int i = 0; i < 27; ++i) {
             const auto found = cells_.find({middle[0] + i / 9 - 1, middle[1] + i / 3 % 3 - 1, middle[2] + i % 3 - 1});
@@ -2470,11 +2470,11 @@ public:
 
 private:
     using Cell = std::array<int, 3>;
-    static constexpr double kCell = 0.04;
+    static constexpr double kCellMetres = 0.04;
     static Cell cellOf(const Vec3& p) {
-        return {static_cast<int>(std::floor(p.x / kCell)),
-                static_cast<int>(std::floor(p.y / kCell)),
-                static_cast<int>(std::floor(p.z / kCell))};
+        return {static_cast<int>(std::floor(p.x / kCellMetres)),
+                static_cast<int>(std::floor(p.y / kCellMetres)),
+                static_cast<int>(std::floor(p.z / kCellMetres))};
     }
     std::map<Cell, std::vector<Vec3>> cells_;
 };
@@ -2684,7 +2684,7 @@ void testCamera() {
         std::map<std::string, std::vector<Vec3>> outlines, surfaces;
         for (const auto& [path, mesh] : meshes) {
             outlines[path] = outermostPoints(mesh, 160);
-            surfaces[path] = pointsAllOver(mesh, 0.004);
+            surfaces[path] = thinnedSurfacePoints(mesh, 0.004);
         }
         const char* names[] = {"shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"};
         const double folded[] = {0, -108, 88, 72, 15, -4}, stretched[] = {0, 0, 0, 0, 0, 20};
@@ -2725,14 +2725,14 @@ void testCamera() {
                     spot.eye = arm[static_cast<size_t>(random.next() * arm.size())] +
                                random.direction() * random.between(0.02, 0.1);
                 }
-                const double toPoints = points.nearestUpToCell(spot.eye), toSurface = surface.nearestUpToCell(spot.eye);
+                const double toPoints = points.distanceUpToOneCell(spot.eye), toSurface = surface.distanceUpToOneCell(spot.eye);
                 if (spot.eye.z < kAppLimits.lowestEyeMetres || toSurface < 0.02) continue;
                 if (behind) {
                     const Vec3 out = spot.eye - kAppLimits.armCentre;
                     double onTheWay = 9;
                     for (double away = length(out); away < kAppLimits.clearRadiusMetres; away += 0.01) {
                         const Vec3 eye = kAppLimits.armCentre + normalize(out) * away;
-                        onTheWay = std::min(onTheWay, surface.nearestUpToCell(eye));
+                        onTheWay = std::min(onTheWay, surface.distanceUpToOneCell(eye));
                     }
                     if (onTheWay > 0.005) continue;
                 }
@@ -2741,8 +2741,8 @@ void testCamera() {
                 for (const auto& [from, to] : {std::pair(spot, view), std::pair(view, spot)}) {
                     double nearPoints = 9, nearSurface = 9, straight = 9;
                     for (const Vec3& eye : eyesAlongCheckedGlide(from, to, arm)) {
-                        nearPoints = std::min(nearPoints, points.nearestUpToCell(eye));
-                        nearSurface = std::min(nearSurface, surface.nearestUpToCell(eye));
+                        nearPoints = std::min(nearPoints, points.distanceUpToOneCell(eye));
+                        nearSurface = std::min(nearSurface, surface.distanceUpToOneCell(eye));
                     }
                     const std::string which = "from " + words(from) + " to " + words(to) + ": ";
                     CHECK_MSG(nearPoints > std::min(0.02, 0.989 * toPoints),
@@ -2756,7 +2756,7 @@ void testCamera() {
                     const CameraGlide unknowing(from, to, kAppLimits);
                     for (int i = 0; i <= 100; ++i) {
                         const Vec3 eye = unknowing.at(i * CameraGlide::kDurationSeconds / 100).eye;
-                        straight = std::min(straight, surface.nearestUpToCell(eye));
+                        straight = std::min(straight, surface.distanceUpToOneCell(eye));
                     }
                     if (straight < 0.01) ++inTheWay;
                 }
@@ -2923,7 +2923,7 @@ uint32_t bigEndian(const std::string& bytes, size_t at) {
     return value;
 }
 
-uint32_t checksumOf(const std::string& bytes, size_t from, size_t size) {
+uint32_t crc32Of(const std::string& bytes, size_t from, size_t size) {
     static uint32_t table[256];
     static bool made = false;
     if (!made) {
@@ -2956,7 +2956,7 @@ std::vector<PngChunk> pngChunks(const std::string& png) {
             break;
         }
         chunks.push_back({png.substr(at + 4, 4), png.substr(at + 8, size)});
-        CHECK_MSG(bigEndian(png, at + 8 + size) == checksumOf(png, at + 4, 4 + size),
+        CHECK_MSG(bigEndian(png, at + 8 + size) == crc32Of(png, at + 4, 4 + size),
                   "the " + chunks.back().type + " chunk's checksum is wrong");
         at += 12 + size;
     }
@@ -3259,9 +3259,9 @@ void testLightRigs() {
             CHECK_MSG(!rig.softboxes.empty() && rig.softboxes.size() <= kMostSoftboxes, name);
             CHECK_MSG(lightPoints(rig).size() == kLightPoints, name + " has " + number(lightPoints(rig).size()));
             for (const Softbox& box : rig.softboxes) {
-                const double kLongestShadowPerHeight = 1.6;  // As far as Studio's sharp shadows on the paper reach.
+                const double kReachOfStudiosShadowsPerHeight = 1.6;
                 const double shadowPerHeight = std::hypot(box.centre.x, box.centre.y) / box.centre.z;
-                CHECK_MSG(shadowPerHeight < kLongestShadowPerHeight, name + ": " + number(shadowPerHeight));
+                CHECK_MSG(shadowPerHeight < kReachOfStudiosShadowsPerHeight, name + ": " + number(shadowPerHeight));
             }
         }
         CHECK(lightRigNamed("Candle") == -1);
@@ -3541,7 +3541,7 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(folder);
     const std::string scratch = folder.string();
 
-    const std::vector<std::pair<std::string, std::function<void()>>> all = {
+    const std::vector<std::pair<std::string, std::function<void()>>> suites = {
         {"math", [&] { testMath(); }},
         {"stl", [&] { testStl(scratch); }},
         {"normals", [&] { testNormals(scratch); }},
@@ -3574,11 +3574,10 @@ int main(int argc, char** argv) {
         {"control part", [&] { testControlParts(scratch); }},
         {"session", [&] { testSession(scratch); }},
     };
-    // Without words all of them run, and otherwise those whose name one of the words is in.
-    const std::vector<std::string> asked(argv + 1, argv + argc);
-    for (const auto& suite : all) {
+    const std::vector<std::string> askedNames(argv + 1, argv + argc);
+    for (const auto& suite : suites) {
         const auto isAsked = [&](const std::string& word) { return contains(suite.first, word); };
-        if (asked.empty() || std::any_of(asked.begin(), asked.end(), isAsked)) suite.second();
+        if (askedNames.empty() || std::any_of(askedNames.begin(), askedNames.end(), isAsked)) suite.second();
     }
     endTest();
 

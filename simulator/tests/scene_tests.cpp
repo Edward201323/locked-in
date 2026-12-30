@@ -34,7 +34,6 @@ Part partOf(const std::shared_ptr<const ReadyMesh>& stl) {
     return part;
 }
 
-// The arm as the program loads it.
 struct Loaded {
     Loaded() {
         std::string error;
@@ -70,8 +69,7 @@ Mesh wedge(const std::string& folder) {
     return meshOf(triangles, folder);
 }
 
-// Points all over a part, in its own axes. The corners of its hull are among them.
-std::vector<Vec3> pointsOf(const Part& part) {
+std::vector<Vec3> hullPointsInPartAxes(const Part& part) {
     std::vector<Vec3> points;
     const Vec3 half = part.sizeMetres * 0.5;
     const auto add = [&](double x, double y, double z) { points.push_back({x * half.x, y * half.y, z * half.z}); };
@@ -97,7 +95,7 @@ std::vector<Vec3> pointsOf(const Part& part) {
 
 double lowestOf(const Part& part, const Mat4& pose) {
     double lowest = 1e9;
-    for (const Vec3& point : pointsOf(part)) lowest = std::min(lowest, transformPoint(pose, point).z);
+    for (const Vec3& point : hullPointsInPartAxes(part)) lowest = std::min(lowest, transformPoint(pose, point).z);
     return lowest;
 }
 
@@ -197,9 +195,7 @@ struct LinkSurface {
     std::vector<Vec3> points;
 };
 
-// How deep a place in the room is in a table, whose outline is moved out by some metres. Under one that stands on the
-// floor nothing can be. Minus how far it is from it if it is outside.
-double depthInTable(const Part& table, double floorZ, Vec3 place, double movedOutBy) {
+double signedDepthInTable(const Part& table, double floorZ, Vec3 place, double movedOutBy) {
     const Vec3 p = transformPoint(inverse(worldFromPart(table, floorZ)), place);
     const double beside = distanceFromTableOutline(table.sizeMetres, p.x, p.y) - movedOutBy;
     const bool standsOnFloor = isTurnedOnlyAboutZ(table) && table.upMetres == 0;
@@ -275,7 +271,7 @@ void testProtection() {
             return deepestOf(surfaces, inRoom, [&](Vec3 place) {
                 double depth = tablesFrom == 1 ? layout.floorZ - place.z + movedOutBy : -1e9;
                 for (size_t i = tablesFrom; i < layout.parts.size(); ++i) {
-                    depth = std::max(depth, depthInTable(layout.parts[i], layout.floorZ, place, movedOutBy));
+                    depth = std::max(depth, signedDepthInTable(layout.parts[i], layout.floorZ, place, movedOutBy));
                 }
                 return depth;
             });
@@ -308,7 +304,7 @@ void testProtection() {
         const auto depthAt = [&](Vec3 at) {
             double depth = layout.floorZ - at.z;
             for (const Part& part : layout.parts) {
-                if (part.shape == PartShape::Table) depth = std::max(depth, depthInTable(part, layout.floorZ, at, 0));
+                if (part.shape == PartShape::Table) depth = std::max(depth, signedDepthInTable(part, layout.floorZ, at, 0));
             }
             return depth;
         };
@@ -546,7 +542,7 @@ void testSceneFiles(const std::string& folder) {
 
     test("scene file: saving again takes away the STL files that are not used any more, and no others");
     SavedScene smaller = saved;
-    smaller.layout.parts.resize(smaller.layout.parts.size() - 2);  // Without the cup and the bin.
+    smaller.layout.parts.resize(smaller.layout.parts.size() - 2);
     smaller.layout.parts.erase(smaller.layout.parts.begin() + 4, smaller.layout.parts.end() - 4);
     writeFile(path + "/mine.stl", "somebody's");
     writeFile(path + "/part-of-something.stl", "somebody's");
@@ -631,7 +627,6 @@ void testSceneFiles(const std::string& folder) {
     CHECK_MSG(contains(error, "its scene.xml is missing"), error);
 }
 
-// The robots of a scene that was saved before anything could be anchored were held.
 void checkUsualMaterials(const SceneLayout& layout, bool areRobotsAnchored, const std::string& ofTables = "Table top") {
     CHECK(layout.gravityMetresPerSecond2 == 9.8);
     for (const Part& part : layout.parts) {

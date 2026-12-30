@@ -129,7 +129,7 @@ void testListing(const fs::path& worlds) {
     writeWorld(worlds / "older", "<scene/>");
     fs::last_write_time(worlds / "older" / "scene.xml", now - std::chrono::hours(3));
     fs::last_write_time(worlds / "old" / "scene.xml", now - std::chrono::hours(2));
-    writeFile((worlds / "older" / "something new").string(), "in its folder");  // That is not saving it.
+    writeFile((worlds / "older" / "something new").string(), "in its folder");
     SceneList list(worlds, worlds / "loose");
     list.rescan();
     CHECK(list.names.size() == 5);
@@ -139,7 +139,6 @@ void testListing(const fs::path& worlds) {
     CHECK_MSG(list.names[0] == "older", list.names[0]);
 }
 
-// A child process saves, copies and renames without an end, and is killed at any moment.
 void testBreakingOff(const std::string& folder) {
     test("worlds: whenever the program is killed, each world that was saved is whole");
     const fs::path worlds = fs::path(folder) / "killed";
