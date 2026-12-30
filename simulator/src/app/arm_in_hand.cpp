@@ -27,6 +27,12 @@ bool ArmInHand::Led::hasFurtherToGo() const {
     return isLedHere && (sliders.goal != moved.pose || wayToRest.size() > 1);
 }
 
+void ArmInHand::Led::standAt(const std::vector<double>& joints, const Pose& pose) {
+    jointsPut = joints;
+    moved = {pose, {}};
+    sliders.goal = pose;
+}
+
 ArmInHand::ArmInHand(const Arm& arm, const MeshFiles& meshes, const ArmOnScreen& follower, ArmSession& session,
                      const ArmCollision& collisionOfFollower, SceneEditor& editor, ScenePhysics& physics)
     : arm_(arm),
@@ -61,8 +67,9 @@ void ArmInHand::beginFrame() {
 
 bool ArmInHand::wasPutElsewhere() const {
     if (led_.takenAs != MovedBy::Placing || !chosen()) return false;
-    const bool waits = !led_.isMoving && led_.sliders.goal == led_.moved.pose;
-    return chosen()->joints != led_.jointsOfPart || (waits && chosen()->followsArm && follower_.modelJoints != led_.jointsPut);
+    if (chosen()->joints != led_.jointsOfPart) return true;
+    const bool isDone = !led_.isMoving && led_.sliders.goal == led_.moved.pose;
+    return isDone && chosen()->followsArm && follower_.modelJoints != led_.jointsPut;
 }
 
 void ArmInHand::goOnWhenPhysicsBegins() {
@@ -93,10 +100,8 @@ void ArmInHand::take() {
     layoutBefore_ = editor_.layout();
     surroundings_ = asIfItFollowed(layoutBefore_, id_);
     if (goesOn || !chosen()) return;
-    led_.jointsPut = led_.takenAs == MovedBy::Job ? physics_.jointsLedTo(id_).value_or(joints()) : joints();
+    standAt(led_.takenAs == MovedBy::Job ? physics_.jointsLedTo(id_).value_or(joints()) : joints());
     led_.jointsOfPart = chosen()->joints;
-    led_.moved = {poseOf(led_.jointsPut), {}};
-    led_.sliders.goal = led_.moved.pose;
     led_.isMoving = false;
     led_.wayToRest.clear();
     led_.blockedSince.reset();
@@ -155,9 +160,7 @@ void ArmInHand::followGrab() {
     if (wasTouched) physics_.stopGrabbing(id_);
     const bool isGrabbing = isLed && grabbing && grabbing->grab.isMoving();
     if (!wasTouched && isLed && (isGrabbing || followsGrab_)) {
-        led_.jointsPut = physics_.jobs.jointsOf(id_).value_or(led_.jointsPut);
-        led_.moved = {poseOf(led_.jointsPut), {}};
-        led_.sliders.goal = led_.moved.pose;
+        standAt(physics_.jobs.jointsOf(id_).value_or(led_.jointsPut));
     }
     followsGrab_ = isGrabbing;
 }
@@ -192,21 +195,25 @@ void ArmInHand::stepTheOthers(double frameSeconds, double frameStart, Toast& toa
     othersMove_ = false;
     if (underWay_.empty()) return;
     const std::vector<double> contactsOfChosen = led_.contactsAt;
-    for (Led& other : underWay_) {
+    const auto asIfChosen = [&](Led& other, const auto& doIt) {
         const int chosenId = std::exchange(id_, other.id);
         std::swap(led_, other);
-        goOnWhenPhysicsBegins();
-        if (led_.takenAs == movedBy() && !wasPutElsewhere()) {
-            surroundings_ = asIfItFollowed(editor_.layout(), id_);
-            ignoreContactsAt(led_.contactsAt);
-            stepTheOneLed(frameSeconds, frameStart, false, toast);
-            othersMove_ = othersMove_ || led_.isMoving;
-        } else {
-            led_.sliders.goal = led_.moved.pose;
-        }
+        doIt();
         std::swap(led_, other);
         id_ = chosenId;
-    }
+    };
+    const auto goOnOrStayHere = [&] {
+        goOnWhenPhysicsBegins();
+        if (led_.takenAs != movedBy() || wasPutElsewhere()) {
+            led_.sliders.goal = led_.moved.pose;
+            return;
+        }
+        surroundings_ = asIfItFollowed(editor_.layout(), id_);
+        ignoreContactsAt(led_.contactsAt);
+        stepTheOneLed(frameSeconds, frameStart, false, toast);
+        othersMove_ = othersMove_ || led_.isMoving;
+    };
+    for (Led& other : underWay_) asIfChosen(other, goOnOrStayHere);
     underWay_.erase(std::remove_if(underWay_.begin(), underWay_.end(), [](const Led& led) { return !led.hasFurtherToGo(); }), underWay_.end());
     surroundings_ = asIfItFollowed(editor_.layout(), id_);
     if (!contactsOfChosen.empty()) ignoreContactsAt(contactsOfChosen);
@@ -237,7 +244,8 @@ void ArmInHand::stepTheOneLed(double frameSeconds, double frameStart, bool targe
     }
     if (step.moved || !step.blocked) led_.blockedSince.reset();
     if (step.blocked && !led_.blockedSince) led_.blockedSince = frameStart;
-    if (!led_.blockedSince || frameStart - *led_.blockedSince <= kStuckAfterSeconds || targetGrabbed) return;
+    const bool isStuck = led_.blockedSince && frameStart - *led_.blockedSince > kStuckAfterSeconds;
+    if (!isStuck || targetGrabbed) return;
     led_.sliders.goal = led_.moved.pose;
     led_.wayToRest.clear();
     led_.blockedSince.reset();
@@ -253,10 +261,10 @@ void ArmInHand::put(const std::vector<double>& joints) {
     const bool isThere = editor_.poseArm(id_, joints, kPoseEdit);
     led_.jointsOfPart = chosen()->joints;
     if (isThere) return;
-    led_.jointsPut = editor_.whereItStands(*chosen());
-    led_.moved = {poseOf(led_.jointsPut), {}};
-    led_.sliders.goal = led_.moved.pose;
+    standAt(editor_.whereItStands(*chosen()));
 }
+
+void ArmInHand::standAt(const std::vector<double>& joints) { led_.standAt(joints, poseOf(joints)); }
 
 std::vector<double> ArmInHand::joints() const {
     const Part* const robot = chosen();
