@@ -258,7 +258,9 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(c, root, port):
     c("... while it was running, and the box was ticked", (now["recorded_world"], now["physics"], now["picked"], now["with_real_arm"]) == ("run_again", "playing", A.ONE, "1"), (now["recorded_world"], now["physics"], now["picked"], now["with_real_arm"]))
     slid = run["slid"]
     c("... and still when the elbow was tried", (slid["recorded_world"], slid["recorded_world_name"], slid["physics"], slid["with_real_arm"]) == ("run_again", "by-sliders", "playing", "1"), (slid["recorded_world"], slid["recorded_world_name"], slid["physics"], slid["with_real_arm"]))
-    c("... whose slider is locked", slid["chosen_usable"] == "0", slid["chosen_usable"])
+    c("... whose slider is there and locked", "Elbow" in M.controls(now) and "Elbow" in M.controls(slid) and (now["chosen_usable"], slid["chosen_usable"]) == ("0", "0"), (now["chosen_usable"], slid["chosen_usable"], M.controls(slid)))
+    could_not = re.findall(r'^\[do\] could not do "(.+)"$', run.err, re.M)
+    c("... so it cannot be dragged, nor is there a question to say yes to", could_not == ["slide Elbow 0.6", "click-on Switch the motors on"], run.err[-300:])
     c("... and nothing asked to move the real arm", not any(run[state]["page"].startswith("Confirm") for state in ("arm_picked", "slid", "tried")), (slid["page"], run["tried"]["page"]))
     c("the box was ticked for all that follows", run["ticked"]["with_real_arm"] == "1", run["ticked"]["with_real_arm"])
     for state in ("replay", "again", "tried"):

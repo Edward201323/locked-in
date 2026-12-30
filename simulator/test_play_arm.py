@@ -352,24 +352,28 @@ def the_arm_is_sent_the_same(c, root, port):
 
 
 def the_ball_sends_the_goal(c, root, port):
+    """The pretend arm tells the program all the time that it still rests. So a pose of the arm on screen that is sent stands out among the goals."""
     folder = M.make_folder(root, "ball-goal", {})
-    (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
+    body = PRETEND_SERVOS.format(streamer=str(M.STREAMER))
+    stays = "first = []\nas_it_is = P.format_sample\ndef at_rest(seq, t, values):\n    first.append(values)\n    return as_it_is(seq, t, first[0])\nP.format_sample = at_rest\n"
+    assert body.count("parser = argparse") == 1
+    (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + body.replace("parser = argparse", stays + "parser = argparse"))
     run = M.simulate(folder, port, [
-        "wait 0.3", *M.PICK_ARM, "click-on Play physics", "wait 0.2", *M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 3", "dragball -40 -110", "state first", "state early", "wait 0.1", "state held", "wait 6", "state there",
+        "wait 0.3", *M.PICK_ARM, "click-on Play physics", "wait 0.2", *M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 3", "dragball -40 -110", "state first", "state early", "wait 0.3", "state held", "wait 3", "state there",
         "click-on Stop: back to rest", "wait-for source None 30", "quit"], M.STUDIO)
     c.ran_clean(run)
-    there = run["there"]
+    there, shown = run["there"], M.numbers(run["there"], "arm_pose")
     apart = lambda one, other: max(abs(a - b) for a, b in zip(one, other))
-    c("ball: physics was on, and the real arm was led by the ball", (there["physics"], there["source"], run["early"]["ik_grabbed"], run["held"]["ik_grabbed"]) == ("playing", "Edit", "1", "1"), (there["physics"], there["source"], run["early"]["ik_grabbed"], run["held"]["ik_grabbed"]))
-    c("ball: the arm on screen was behind its goal while it was dragged", apart(M.numbers(run["held"], "last_sample"), M.numbers(run["held"], "slider_goal")) > 0.03, (run["held"]["last_sample"], run["held"]["slider_goal"]))
     told = [[float(word) for word in line.split()] for line in (folder / "streamer" / "heard.log").read_text().splitlines() if line != "q"]
-    c("ball: each time it was told all six", all(len(one) == 6 for one in told), told[:2])
+    c("ball: each time it was told all six", len(told) > 10 and all(len(one) == 6 for one in told), told[:2])
     for name in ("first", "early", "held"):
-        goal, shown = M.numbers(run[name], "slider_goal"), M.numbers(run[name], "arm_pose")
-        c(f"ball, {name}: ... and on the way the goal, while the arm was behind it", shown[M.ELBOW] - goal[M.ELBOW] > 0.01 and any(apart(one, goal) < 1e-3 for one in told), (goal, shown, len(told)))
-    back = max((after[M.ELBOW] - one[M.ELBOW] for one, after in zip(told, told[1:])), default=1)
-    c("ball: ... and never the goal and then where the arm was: the goal only ever shuts the elbow further", len(told) > 10 and back < 0.005, (len(told), back))
-    c("ball: the last pose the script was told is the goal, not where the arm was", bool(told) and apart(told[-1], M.numbers(there, "slider_goal")) < 1e-3, (told[-1:], there["slider_goal"]))
+        state, goal = run[name], M.numbers(run[name], "slider_goal")
+        c(f"ball, {name}: physics is on, and the ball leads the real arm", (state["physics"], state["source"], state["ik_grabbed"]) == ("playing", "Edit", "1"), (state["physics"], state["source"], state["ik_grabbed"]))
+        c(f"ball, {name}: the arm on screen still rests, away from the goal", apart(M.numbers(state, "arm_pose"), shown) < 1e-3 and apart(goal, shown) > 0.03, (state["arm_pose"], goal))
+        c(f"ball, {name}: ... and the goal is what the script is told", any(apart(one, goal) < 1e-4 for one in told), (goal, len(told)))
+    nearest = min((apart(one, shown) for one in told[2:]), default=0)  # The first two goals are still beside it.
+    c("ball: never is it told where the arm on screen is", nearest > 0.005, (nearest, told[:4], shown))
+    c("ball: the last pose the script was told is the goal", bool(told) and apart(told[-1], M.numbers(there, "slider_goal")) < 1e-4, (told[-1:], there["slider_goal"]))
 
 
 def a_recording_is_saved_the_same(c, root, port):

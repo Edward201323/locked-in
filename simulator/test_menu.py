@@ -1083,7 +1083,7 @@ def fold_home(c, root, port):
     run = simulate(folder, port, [
         *PICK_ARM, "untick Physics", record, "wait 0.3", *turned, "state turned", rest, "wait 0.3", "state folding", "wait 11", "state folded", *save, "state saved",
         *PICK_ARM, record, "wait 0.3", *again, "state again", rest, "wait 11", "state folded_again", *save, "state saved_again",
-        *BOX, *PICK_ARM, record, "wait 0.3", "slide Elbow 0.7", "wait 3.2", "slide Wrist roll 0.2", "wait 3", "state still_recorded", "close", "wait 0.5", "state asked", "click-on Quit without saving", "wait 20",
+        *BOX, *PICK_ARM, record, "wait 0.3", "slide Elbow 0.6", "wait 3.2", "slide Wrist roll 0.2", "wait 3", "state still_recorded", "close", "wait 0.5", "state asked", "click-on Quit without saving", "wait 20",
     ], STUDIO, timeout=150)
     c.ran_clean(run)
     c("the wrist is far from where it rests", degrees(abs(numbers(run["turned"], "led_pose")[ROLL] - REST[ROLL])) > 150, run["turned"]["led_pose"])

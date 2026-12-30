@@ -375,7 +375,7 @@ def two_clicks_are_for_one_button(c, root, port):
     run = M.simulate(folder, port, [*begin, *twice(at), "wait 0.6", "state asked", f"click {at[0]:.0f} {at[1]:.0f}", "wait 0.6", "state once_more", "quit"], M.STUDIO)
     c.ran_clean(run)
     c("two on Play with the real arm ticked only ask", run["asked"]["page"] == "ConfirmArmPlayback" and run["asked"]["motors_on"] == "0" and not list((folder / "streamer").glob("*.log")), (run["asked"]["page"], run["asked"]["motors_on"]))
-    c("... and a click there later does not say yes either", run["once_more"]["page"] == "ConfirmArmPlayback" and run["once_more"]["motors_on"] == "0" and M.controls(run["once_more"]).count("Switch the motors on and play") == 1, (run["once_more"]["page"], run["once_more"]["motors_on"]))
+    c("... and a click there later does not say yes either", run["once_more"]["page"] == "ConfirmArmPlayback" and run["once_more"]["motors_on"] == "0" and all(M.says(run[state], "Switch the motors on and play") for state in ("asked", "once_more")), (run["once_more"]["page"], run["once_more"]["motors_on"]))
 
 
 def saves_the_arm_as_shown(c, root, port):

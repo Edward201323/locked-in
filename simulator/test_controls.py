@@ -87,7 +87,9 @@ def come_from_the_toolbox(c, root, port):
             c(f"{what}, {name}: Properties say how it is set", {"Base", WHAT_MOVES[name], SIZE_IS[name], "Resistance"} <= said and ({"Off", "On"} <= said) == (name == SWITCH) and ("Turned" in said) == (name == KNOB), said)
             c(f"{what}, {name}: ... and not how it opens, nor three sizes that do not fit together", not {"Open", "Frame", "Light", "Stiff", "Part width", "Part height", "Keep proportions"} & said, said)
         for name in TILES.values():
-            sides = set(M.handles(run[f"{name}-scaled"]))
+            scaled = run[f"{name}-scaled"]
+            c(f"{what}, {name}: it is picked, with Scale", (scaled["picked"], scaled["tool"]) == (name, "scale"), (scaled["picked"], scaled["tool"]))
+            sides = set(M.handles(scaled))
             c(f"{what}, {name}: Scale has handles beside it, and none for its height, which is always the same", sides and sides <= {"+x", "-x", "+y", "-y"}, sides)
         c(f"{what}: three have three colors", len({tuple(setting.color) for setting in settings(run[KNOB]).values()}) == 3, run[KNOB]["settings"])
         for name, state in run.states.items(): M.is_tidy(c, f"{what}, {name}", state)
@@ -160,7 +162,7 @@ def changed_while_playing(c, root, port):
         steps = [*begin, "click-on Play physics", "wait 2", "state later", "click-on Reset", "wait 0.1", "state reset"]
         for name, (which, tried) in tries.items():
             for mode in ("off", "on"):
-                steps += [*O.MENU_TOP, f"click-on {which}", "wait 0.1", *([] if mode == "off" else ["click-on Play physics", "wait 0.3"]), *tried, "wait 0.1", f"state {name} {mode}", "click-on Undo", "wait 0.1", f"state {name} {mode} undone"]
+                steps += [*O.MENU_TOP, f"click-on {which}", "wait 0.1", *([] if mode == "off" else ["click-on Play physics", "wait-for physics playing 5", "wait 0.3"]), *tried, "wait 0.1", f"state {name} {mode}", "click-on Undo", "wait 0.1", f"state {name} {mode} undone"]
         run = M.simulate(folder, port, [*steps, "quit"], M.STUDIO, timeout=150)
         c.ran_clean(run)
         start, later = run["start"], run["later"]
@@ -237,7 +239,7 @@ def the_arm_uses(c, root, port, which: int):
         *Y.open_scene("uses"), *R.ON_SCREEN_ONLY, "state start", "click-on SO-101", "wait 0.1", "wheel 1000 600 -400", "wait 0.1", "click-on Recording", "wait 0.1", *O.MENU_TOP, "state job", *W.RECORD, *(step for n in range(looks) for step in (f"wait {EVERY - 0.05}", f"state at_{n}")),
         *W.STOP, "wait 0.1", "state end", "click-on Reset", "wait 0.1", "state reset",
         *W.shown("take-01", "replay", "Replay"), *(step for n in range(looks) for step in (f"wait {EVERY - 0.05}", f"state replay_{n}")), "wait-for physics paused 20", "wait 0.1", "state replay_end", "click-on Reset", "wait 0.2", "state closed", *W.TO_LIST,
-        "click-on Run again", "wait-for recorded_world run_again 10", f"wait {R.lasts(recording) + 1.5}", "state again_end", "click-on Reset", "wait 0.2", "quit"], M.STUDIO, timeout=240)
+        "click-on Run again", "wait-for recorded_world run_again 10", "wait-for physics paused 90", "wait 0.1", "state again_end", "click-on Reset", "wait 0.2", "quit"], M.STUDIO, timeout=240)
     c.ran_clean(run)
     c("nothing is sent to the real arm", all(state["motors_on"] == state["with_real_arm"] == "0" for state in run.states.values()), "")
     start, end = run["start"], run["end"]
@@ -258,6 +260,7 @@ def the_arm_uses(c, root, port, which: int):
     apart = {name: abs(settings(run["replay_end"])[name].now - last[name].now) for name in TILES.values()}
     c("the replay ends as the run did", max(apart.values()) < 1e-3, apart)
     c("... and closed, the world is as it was", run["closed"]["settings"] == start["settings"] and everything(run["closed"]) == everything(run["reset"]), run["closed"]["settings"])
+    c("run again goes on to the end", M.number(run["again_end"], "physics_seconds") > M.number(run["again_end"], "recorded_world_seconds") - 0.1 > R.lasts(recording), (run["again_end"]["physics_seconds"], run["again_end"]["recorded_world_seconds"]))
     c("run again comes to the same end", max(abs(settings(run["again_end"])[name].now - last[name].now) for name in TILES.values()) < 1e-6, (run["again_end"]["settings"], end["settings"]))
 
 
