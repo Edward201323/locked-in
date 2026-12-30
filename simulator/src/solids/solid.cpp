@@ -118,6 +118,54 @@ struct Bounds {
     }
 };
 
+struct PieceSums {
+    double volume = 0, area = 0;
+    Vec3 areaVector;
+    Bounds bounds;
+};
+
+bool hasLargeHole(const PieceSums& piece) {
+    const double kLargestHole = 0.02;
+    return length(piece.areaVector) > kLargestHole * piece.area;
+}
+
+std::vector<double> outwardSignsEvenIfTrianglesAreFlipped(const std::vector<PieceSums>& pieces) {
+    const size_t kMostPiecesLookedAt = 300;
+    const auto largest = std::max_element(pieces.begin(), pieces.end(), [](const PieceSums& a, const PieceSums& b) {
+        return std::fabs(a.volume) < std::fabs(b.volume);
+    });
+    const double signOfFile = largest->volume < 0 ? -1 : 1;
+    std::vector<double> signs(pieces.size(), signOfFile);
+    if (pieces.size() > kMostPiecesLookedAt) return signs;
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        const bool isFlippedInFile = pieces[i].volume * signOfFile < 0;
+        if (!isFlippedInFile) continue;
+        const bool isWallOfHollow = std::any_of(pieces.begin(), pieces.end(), [&](const PieceSums& other) {
+            return other.volume * signOfFile > 0 && other.bounds.holds(pieces[i].bounds);
+        });
+        if (!isWallOfHollow) signs[i] = -signOfFile;
+    }
+    return signs;
+}
+
+using TriangleMiddle = std::array<float, 3>;
+using TriangleOrder = std::vector<uint32_t>::iterator;
+
+int widestAxisOf(const std::vector<TriangleMiddle>& middles, TriangleOrder begin, TriangleOrder end) {
+    TriangleMiddle low = middles[*begin], high = low;
+    for (auto triangle = begin; triangle != end; ++triangle) {
+        for (int axis = 0; axis < 3; ++axis) {
+            low[axis] = std::min(low[axis], middles[*triangle][axis]);
+            high[axis] = std::max(high[axis], middles[*triangle][axis]);
+        }
+    }
+    int widest = 0;
+    for (int axis = 1; axis < 3; ++axis) {
+        if (high[axis] - low[axis] > high[widest] - low[widest]) widest = axis;
+    }
+    return widest;
+}
+
 }
 
 Solid::Solid(const studio::MeshData& mesh) : unstretched_(unstretchedMeshOf(mesh)) {
@@ -171,13 +219,8 @@ void Solid::findPieces(UnstretchedMesh& unstretched, std::vector<double>& outwar
         groups.join(corners[i], corners[i + 2]);
     }
 
-    struct Sums {
-        double volume = 0, area = 0;
-        Vec3 areaVector;
-        Bounds bounds;
-    };
     std::vector<uint32_t> pieceOfRoot(unstretched.pointsOfMesh.size(), kNone);
-    std::vector<Sums> sums;
+    std::vector<PieceSums> sums;
     unstretched.pieceOfTriangle.resize(corners.size() / 3);
     for (size_t i = 0; i < corners.size(); i += 3) {
         uint32_t& piece = pieceOfRoot[groups.rootOf(corners[i])];
@@ -199,23 +242,11 @@ void Solid::findPieces(UnstretchedMesh& unstretched, std::vector<double>& outwar
         sums[piece].areaVector = sums[piece].areaVector + area;
     }
 
-    // Some files have all or some of their triangles the wrong way round.
-    const auto largest = std::max_element(sums.begin(), sums.end(), [](const Sums& a, const Sums& b) {
-        return std::fabs(a.volume) < std::fabs(b.volume);
-    });
-    const double signOfFile = largest->volume < 0 ? -1 : 1;
-    const size_t kMostPiecesLookedAt = 300;
-    outwardSignOfPiece.assign(sums.size(), signOfFile);
     for (size_t i = 0; i < sums.size(); ++i) {
-        const double kLargestHole = 0.02;
-        unstretched.pieces[i].isOpen = length(sums[i].areaVector) > kLargestHole * sums[i].area;
+        unstretched.pieces[i].isOpen = hasLargeHole(sums[i]);
         unstretched.hasOpenPieces = unstretched.hasOpenPieces || unstretched.pieces[i].isOpen;
-        if (sums[i].volume * signOfFile >= 0 || sums.size() > kMostPiecesLookedAt) continue;
-        const bool isWallOfHollow = std::any_of(sums.begin(), sums.end(), [&](const Sums& other) {
-            return other.volume * signOfFile > 0 && other.bounds.holds(sums[i].bounds);
-        });
-        if (!isWallOfHollow) outwardSignOfPiece[i] = -signOfFile;
     }
+    outwardSignOfPiece = outwardSignsEvenIfTrianglesAreFlipped(sums);
 }
 
 void Solid::findOutward(UnstretchedMesh& unstretched, const std::vector<double>& outwardSignOfPiece) {
@@ -247,7 +278,7 @@ void Solid::sortIntoTree(UnstretchedMesh& unstretched) {
     const uint32_t kMostInLeaf = 4;
     const size_t triangleCount = unstretched.corners.size() / 3;
     const int threads = triangleCount > kWorthManyThreads ? 0 : 1;
-    std::vector<std::array<float, 3>> middles(triangleCount);
+    std::vector<TriangleMiddle> middles(triangleCount);
     for (size_t i = 0; i < triangleCount; ++i) {
         const Point a = unstretched.pointsOfMesh[unstretched.corners[3 * i]];
         const Point b = unstretched.pointsOfMesh[unstretched.corners[3 * i + 1]];
@@ -257,38 +288,27 @@ void Solid::sortIntoTree(UnstretchedMesh& unstretched) {
     std::vector<uint32_t> order(triangleCount);
     std::iota(order.begin(), order.end(), 0u);
 
-    // Level by level, each node cut in two halves with as many triangles, so that the halves can be cut side by side.
     unstretched.nodes.push_back({0, static_cast<uint32_t>(triangleCount)});
     size_t levelBegin = 0;
     while (levelBegin < unstretched.nodes.size()) {
         const size_t levelEnd = unstretched.nodes.size();
-        std::vector<size_t> toCut;
+        std::vector<size_t> nodesToHalve;
         for (size_t i = levelBegin; i < levelEnd; ++i) {
-            if (unstretched.nodes[i].triangleCount > kMostInLeaf) toCut.push_back(i);
+            if (unstretched.nodes[i].triangleCount > kMostInLeaf) nodesToHalve.push_back(i);
         }
-        pathtracer::inParallel(static_cast<int>(toCut.size()), threads, [&](int i) {
-            const Node& node = unstretched.nodes[toCut[i]];
-            const auto begin = order.begin() + node.firstTriangleOrNode;
-            std::array<float, 3> low = middles[*begin], high = low;
-            for (auto triangle = begin; triangle != begin + node.triangleCount; ++triangle) {
-                for (int axis = 0; axis < 3; ++axis) {
-                    low[axis] = std::min(low[axis], middles[*triangle][axis]);
-                    high[axis] = std::max(high[axis], middles[*triangle][axis]);
-                }
-            }
-            int widest = 0;
-            for (int axis = 1; axis < 3; ++axis) {
-                if (high[axis] - low[axis] > high[widest] - low[widest]) widest = axis;
-            }
-            std::nth_element(begin, begin + node.triangleCount / 2, begin + node.triangleCount,
+        pathtracer::inParallel(static_cast<int>(nodesToHalve.size()), threads, [&](int i) {
+            const Node& node = unstretched.nodes[nodesToHalve[i]];
+            const auto begin = order.begin() + node.firstTriangle(), end = order.begin() + node.endTriangle();
+            const int widest = widestAxisOf(middles, begin, end);
+            std::nth_element(begin, begin + node.triangleCount / 2, end,
                              [&](uint32_t a, uint32_t b) { return middles[a][widest] < middles[b][widest]; });
         });
-        for (const size_t i : toCut) {
-            const Node cut = unstretched.nodes[i];
+        for (const size_t i : nodesToHalve) {
+            const Node whole = unstretched.nodes[i];
             unstretched.nodes[i] = {static_cast<uint32_t>(unstretched.nodes.size()), 0};
-            const uint32_t half = cut.triangleCount / 2;
-            unstretched.nodes.push_back({cut.firstTriangleOrNode, half});
-            unstretched.nodes.push_back({cut.firstTriangleOrNode + half, cut.triangleCount - half});
+            const uint32_t half = whole.triangleCount / 2;
+            unstretched.nodes.push_back({whole.firstTriangle(), half});
+            unstretched.nodes.push_back({whole.firstTriangle() + half, whole.triangleCount - half});
         }
         levelBegin = levelEnd;
     }
@@ -324,12 +344,12 @@ void Solid::drawIn(Vec3 stretch) {
             box.low = {std::min(box.low.x, low.x), std::min(box.low.y, low.y), std::min(box.low.z, low.z)};
             box.high = {std::max(box.high.x, high.x), std::max(box.high.y, high.y), std::max(box.high.z, high.z)};
         };
-        if (node.triangleCount == 0) {
-            box = boxes_[node.firstTriangleOrNode];
-            add(boxes_[node.firstTriangleOrNode + 1].low, boxes_[node.firstTriangleOrNode + 1].high);
+        if (!node.isLeaf()) {
+            box = boxes_[node.child(0)];
+            add(boxes_[node.child(1)].low, boxes_[node.child(1)].high);
             continue;
         }
-        const uint32_t* const corners = &unstretched.corners[3 * node.firstTriangleOrNode];
+        const uint32_t* const corners = &unstretched.corners[3 * node.firstTriangle()];
         box = {points_[corners[0]], points_[corners[0]]};
         for (uint32_t k = 1; k < 3 * node.triangleCount; ++k) add(points_[corners[k]], points_[corners[k]]);
     }

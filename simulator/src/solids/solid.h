@@ -19,6 +19,11 @@ public:
     };
     struct Node {
         uint32_t firstTriangleOrNode, triangleCount;
+
+        bool isLeaf() const { return triangleCount > 0; }
+        uint32_t firstTriangle() const { return firstTriangleOrNode; }
+        uint32_t endTriangle() const { return firstTriangleOrNode + triangleCount; }
+        uint32_t child(uint32_t firstOrSecond) const { return firstTriangleOrNode + firstOrSecond; }
     };
     struct Piece {
         uint32_t somePoint;
